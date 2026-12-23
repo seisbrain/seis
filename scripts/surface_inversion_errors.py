@@ -70,7 +70,7 @@ def runs(rng, between, top, bottom, periods, data, deepest, line):
 
 
 if __name__ == "__main__":
-    warnings.simplefilter("ignore", sw.ExtrapolationWarning)
+    warnings.simplefilter("ignore", sw.RiskySettingWarning)
     for name, setting in SETTINGS.items():
         rng = np.random.default_rng(2026)
         out = [r for _ in range(160) for r in runs(rng, *setting)]

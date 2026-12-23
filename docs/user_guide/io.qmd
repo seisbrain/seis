@@ -64,9 +64,9 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 | `netcdf`, `zarr` | 1D and 3D velocity models, grids | read whole; NetCDF 4 and zarr need [`seis[io]`](#install-the-optional-formats) |
 | `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf`, memory-mapped |
 | `stationxml` | stations | FDSN StationXML |
-| `quakeml` | events | QuakeML 1.2, read and written in Rust as ObsPy reads and writes it; `legacy_obspy=True` runs ObsPy |
+| `quakeml` | events | QuakeML 1.2, read and written in Rust as ObsPy reads and writes it. Values the format does not allow (a latitude of `35,1`) are read as missing, and one `AdjustedWarning` names them |
 | `hypoinverse.crh` | 1D velocity models | one wave: give `vp_vs_ratio=` or a second CRH file (`s_source=`) |
-| `growclust.vzmodel` | 1D velocity models | `datum=`, `vp_vs_ratio=`, `gradient_step=` (default 250 m) |
+| `growclust.vzmodel` | 1D velocity models | only with `format="growclust.vzmodel"`, as its velocities are linear between the lines: write a table of layers as CSV; `datum=`, `vp_vs_ratio=`, `gradient_step=` (default 250 m) |
 | `nonlinloc.layer` | 1D velocity models | `LAYER` statements; gradient layers need `gradient_step=` (m) |
 | `nonlinloc.model` | 3D velocity models | `<root>.P.mod` and `<root>.S.mod` grids |
 | `hypodd.inp` | 1D velocity models | only with `format="hypodd.inp"` |
@@ -151,7 +151,7 @@ tables = sio.read_events(folder / "catalog.xml")
 print(tables)
 ```
 
-QuakeML is read straight into the tables. For the catalog `obspy.read_events` would give (every element, `extra` from other namespaces, ObsPy's warnings), read it with `seis.io.quakeml.read_quakeml`, which returns it frozen:
+QuakeML is read straight into the tables. For the catalog `obspy.read_events` would give (every element, `extra` from other namespaces, ObsPy's warnings), read it with `seis.io.quakeml.read_quakeml`:
 
 ```{python}
 events = sio.quakeml.read_quakeml(folder / "catalog.xml")
@@ -168,13 +168,13 @@ GrowClust and HypoDD take one differential-time table, whoever made it: `locate.
 | `network`, `station`, `location`, `channel` | required | the station; `location` and `channel` may be `""`, and are `""` where the two picks differ (for a cross-correlation measurement those of the records, of several components the first that counted) |
 | `phase` | required | `"P"` or `"S"` |
 | `dt` | required | travel time at event 1 minus travel time at event 2 (s), as measured |
-| `weight` | required | a-priori weight (HypoDD's; GrowClust does not read it) |
+| `weight` | required | a-priori weight, not negative (HypoDD's; GrowClust does not read it) |
+| `kind` | required | `"ct"` (catalog) or `"cc"` (cross-correlation) |
 | `cc` | optional | correlation coefficient in [-1, 1]; NaN: none measured (catalog times, dt.cc files). A failed correlation is not a row |
-| `kind` | optional | `"ct"` (catalog) or `"cc"` (cross-correlation); inferred from `cc` where missing |
 | `origin_time_correction` | optional | correction (s) to the catalog's origin times, as in HypoDD's dt.cc (OTC); NaN: none |
 | `pick_id_1`, `pick_id_2`, `travel_time_1`, `travel_time_2`, `lag`, `n_components` | provenance | the picks paired, their travel times (s), and a correlation's lag (s) and component count; kept, and used by no program (HypoDD writes given travel times to dt.ct; they must agree with `dt`) |
 
-Both relocators use `dt - origin_time_correction`, once, and both programs' dt.cc readers fill the column; `dt` itself always stays as measured. GrowClust reads `cc` as its correlation (NaN as 1.0), so its tables need the column. CSV and Parquet keep every column of the table:
+Both relocators use `dt - origin_time_correction`, once, and both programs' dt.cc readers fill the column; `dt` itself always stays as measured. GrowClust ranks pairs by `cc`; its `fill_cc` says what a missing one counts as. CSV and Parquet keep every column of the table:
 
 ```{python}
 from seis import locate

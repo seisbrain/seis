@@ -380,7 +380,7 @@ def test_the_image_and_the_picks_of_swprocess(second):
     np.testing.assert_allclose(twice.data * places[-1], theirs, rtol=0, atol=1e-11)
 
     image = shot.dispersion_phase_shift(speeds, approx_freq=band)
-    with pytest.warns(sw.PeriodSkippedWarning):
+    with pytest.warns(sw.DataSkippedWarning):
         got = surface.pick_dispersion(image)
     peaks = peaks[np.searchsorted(f, 1 / got.period.to_numpy() - 1e-6)]
     apart, true = np.abs(got.velocity - peaks), truth(got.period)

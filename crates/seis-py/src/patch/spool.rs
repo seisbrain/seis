@@ -7,7 +7,7 @@ use pyo3::exceptions::PyBaseException;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use super::join::{by_channel, by_dtype};
+use super::join::{by_channel, by_dtype, no_overlap};
 use super::process::{PyStep, amount, choice, count};
 use super::values::{self, raised, retold};
 use super::write::{PyWriter, unwritten};
@@ -21,7 +21,8 @@ const CONFLICTS: [(&str, Conflict); 3] = [
     ("keep_first", Conflict::KeepFirst),
 ];
 
-/// The most intervals a sample is moved by where patches join in time.
+/// The most intervals a sample is moved by where patches join in time, whose
+/// clocks drift. (Along other dimensions dasrust's bound is a fifth of a step.)
 const MOVED: f64 = 1.0;
 
 /// What a spool is of, which `update()` goes by.
@@ -361,6 +362,9 @@ impl PySpool {
             };
             let (mut joined, mut short) = (vec![], None);
             for patches in groups {
+                if dim != "time" {
+                    no_overlap(&patches, dim, conflict).map_err(raised)?;
+                }
                 // (a sample that comes this little before a window is its first, so
                 // that a clock some microseconds ahead cuts no other windows)
                 let early = match align && dim == "time" {

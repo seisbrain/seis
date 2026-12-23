@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from seis.citations._bib import STYLES, Reference, lookup, render
 from seis.citations._marks import cite, keys_of, marks, name_of
-from seis.warnings import CitationScanWarning
+from seis.warnings import FileSkippedWarning
 
 
 def of(obj) -> tuple[Reference, ...]:
@@ -75,11 +75,10 @@ def scan(paths=".", *, root: str | None = None):
     Find the seis functions, classes and modules a project uses, and the
     references each needs.
 
-    The files are parsed, never imported or run. Imports of seis are
-    followed through their aliases (``import seis.locate.nonlinloc as
-    nll``, then ``nll.locate(...)``; ``from seis import pick``; star
-    imports; assignments such as ``locate = nll.locate``), with Python's
-    scoping (a parameter or variable of the same name shadows an alias).
+    The files are parsed, never imported or run. Every use of an imported name
+    counts (``import seis.locate.nonlinloc as nll``, then ``nll.locate(...)``;
+    ``from seis import pick``), also of a variable with that name; an
+    assignment to another name (``locate = nll.locate``) is not followed.
     Importing a seis module is a use of it, and so of its module's
     references. Method calls on objects (``st.filter()``) are not
     followed: the function or class that made the object is the use.
@@ -112,7 +111,7 @@ def scan(paths=".", *, root: str | None = None):
 
     Warns
     -----
-    CitationScanWarning
+    FileSkippedWarning
         Files or notebook cells that could not be read (a syntax error, a
         file that is not a notebook), listed and left out; the rest are
         scanned.
@@ -140,7 +139,7 @@ def scan(paths=".", *, root: str | None = None):
         warnings.warn(
             f"{len(errors)} files or cells could not be read and were left "
             f"out: {listed}",
-            CitationScanWarning,
+            FileSkippedWarning,
             stacklevel=2,
         )
     rows = []

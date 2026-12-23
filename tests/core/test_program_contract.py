@@ -37,6 +37,8 @@ from shared import (
 )
 
 from seis.core import tables as T
+from seis.core._keys import is_obspy
+from seis.core._obspy import pin_references
 from seis.core._params import Defaults
 from seis.core.select import preferred_origins
 from seis.core.stations import channel_table
@@ -111,7 +113,7 @@ def _growclust_data():
     data = _catalog_data(
         n_events=12, event_radius=2000.0, depth_range=(8000.0, 10000.0), seed=5
     )
-    data.dts = catalog_differential_times(data.input)
+    data.dts = catalog_differential_times(data.input).assign(cc=1.0)
     return data
 
 
@@ -168,7 +170,7 @@ def _real_data():
 
 #: ph2dt and hypoDD parameters for the small catalog.
 _PH2DT = dict(min_links=2, min_observations=4, max_pair_station_distance=200000.0)
-_HYPODD = dict(min_obs_ct=4, max_centroid_distance=200000.0)
+_HYPODD = dict(min_obs=4, max_centroid_distance=200000.0)
 #: The synthetic catalog is about 2 km off, beyond GrowClust's default
 #: limits on cluster shifts.
 _GROWCLUST = dict(hshiftmax=10000.0, vshiftmax=10000.0)
@@ -260,7 +262,9 @@ PROGRAMS = {
         package="seis.associate.real",
         verb="associate",
         data=_real_data,
-        call=lambda f, x, d, **kw: f(x, d.inventory, (6000.0, 3500.0), **kw),
+        call=lambda f, x, d, **kw: f(
+            x, d.inventory, (6000.0, 3500.0), **{"search_radius": 40e3} | kw
+        ),
         bad=(dict(std0=-1.0), "std0"),
         summary=origins,
         skip={
@@ -393,8 +397,8 @@ def test_inf_is_no_limit_for_pairs():
 @pytest.mark.parametrize("name", ["output", "return_arrays", "with_angles", "inplace"])
 def test_no_keyword_chooses_the_return_type(name):
     """No public program or core function takes a keyword that chooses its
-    return type, and none changes the input (``inplace``, everything is
-    immutable): other kinds come from ``seis.core.to_obspy``,
+    return type, and none changes the input (``inplace``): other kinds come
+    from ``seis.core.to_catalog``,
     ``to_pydantic`` and ``to_tables``, raw arrays from ``<verb>_arrays``,
     take-off angles from their own functions
     (``seis.core.grid.travel_time_and_angles``,
@@ -450,6 +454,9 @@ def test_input_is_unchanged(prog, kind):
         skip_unless_applies(prog, "input kinds")
     given = fresh(prog.data().input, kind)
     before = copy.deepcopy(given)
+    if is_obspy(given, "Catalog"):  # (its references remember their objects)
+        for event in given:
+            pin_references(event)
     pickled = pickle.dumps(given)
     result = prog.run(given)
     assert result is not given
@@ -479,7 +486,7 @@ def test_a_layered_model_is_a_table(prog):
 
 
 def test_inplace_is_gone(prog):
-    """Everything is immutable: ``inplace`` is an unknown keyword."""
+    """No input is changed: ``inplace`` is an unknown keyword."""
     with pytest.raises(TypeError, match="inplace"):
         prog.run(fresh(prog.data().input), inplace=True)
 
@@ -580,8 +587,9 @@ def test_receivers_are_at_the_sensor(prog):
     )
 
 
-#: Programs whose one position per station ignores the pick times.
-_STATION_LEVEL = ("growclust",)
+#: Programs whose one position per station ignores the pick times (`seis.locate`
+#: is `invert_velocity_model()`).
+_STATION_LEVEL = ("growclust", "hypodd", "octo", "real", "locate")
 
 
 def test_receivers_are_in_the_epoch_of_the_pick(prog):

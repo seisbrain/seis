@@ -25,7 +25,7 @@ C = np.array([tr.data for tr in CUR])
 PARAMS = {
     "stretching": dict(lag_window=(10.0, 60.0), freqmin=0.5, freqmax=2.0),
     "mwcs": dict(lag_window=(10.0, 60.0), window_length=10.0, freqmin=0.5, freqmax=2.0),
-    "wcc": dict(lag_window=(10.0, 60.0), window_length=10.0),
+    "wcc": dict(lag_window=(10.0, 60.0), window_length=10.0, max_dvv=0.006),
     "dtw": dict(lag_window=(10.0, 60.0), max_dvv=0.02),
 }
 
@@ -48,13 +48,12 @@ KEYS = {
     "wcc": [
         "at_bound",
         "cc",
-        "default_max_dvv",
         "delay",
         "dvv",
         "dvv_error",
         "intercept",
-        "max_dvv",
         "n_windows",
+        "safe_max_dvv",
         "status",
         "used",
         "window_cc",
@@ -67,7 +66,7 @@ KEYS = {
 METHODS = list(PARAMS)
 
 #: The outputs that are one float per call, not arrays.
-SCALARS = {"default_max_dvv", "max_dvv"}
+SCALARS = {"safe_max_dvv"}
 
 
 def _call(method, reference=R, current=C, **extra):
@@ -126,6 +125,8 @@ def test_binding_errors():
         _dvv.check_params("wcc", window_length=1.0)
     with pytest.raises(ValueError, match="freqmin and freqmax are required"):
         _dvv.check_params("stretching", lag_window=(1.0, 2.0))
+    with pytest.raises(ValueError, match="max_dvv: must be given"):
+        _dvv.check_params("wcc", lag_window=(1.0, 2.0), window_length=1.0)
     with pytest.raises(ValueError, match="window_length is required"):
         _dvv.check_params("mwcs", lag_window=(1.0, 2.0), freqmin=1.0, freqmax=2.0)
     for bad in (0.0, -0.1, np.nan):
@@ -205,7 +206,7 @@ def calls(draw):
             kw |= {"window_length": draw(st.floats(0.05, 2.0))}
         if method in ("stretching", "dtw"):
             kw |= {"max_dvv": draw(st.floats(0.001, 0.99))}
-        if method == "wcc" and draw(st.booleans()):
+        if method == "wcc":
             kw |= {"max_dvv": draw(st.one_of(st.floats(0.001, 10.0), st.just(np.inf)))}
         if method == "dtw":
             kw |= {"b": draw(st.integers(1, 4))}
@@ -233,8 +234,7 @@ def test_fuzz_never_crashes(call):
     assert np.isnan(out["dvv"][~ok]).all()
     assert set(out["status"].tolist()) <= set(wf.DVV_STATUS)
     if method == "wcc":
-        assert out["max_dvv"] == kw.get("max_dvv", out["default_max_dvv"])
-        assert out["default_max_dvv"] > 0
+        assert out["safe_max_dvv"] > 0
 
 
 SCRIPT = """
@@ -250,7 +250,7 @@ kw = dict(start_lag=-80.0, lag_window=(10.0, 60.0), side="both")
 out = [
     wf.stretching_arrays(r, c, 20.0, freqmin=0.5, freqmax=2.0, **kw),
     wf.mwcs_arrays(r, c, 20.0, window_length=8.0, freqmin=0.5, freqmax=2.0, **kw),
-    wf.wcc_arrays(r, c, 20.0, window_length=8.0, **kw),
+    wf.wcc_arrays(r, c, 20.0, window_length=8.0, max_dvv=0.006, **kw),
     wf.dtw_arrays(r, c, 20.0, max_dvv=0.02, b=2, **kw),
 ]
 sys.stdout.buffer.write(pickle.dumps(out))

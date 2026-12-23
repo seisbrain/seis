@@ -50,7 +50,8 @@ def _assert_same(got, want) -> None:
 @pytest.mark.parametrize("path", FILES)
 class TestObsPyFiles:
     def test_tables(self, path):
-        """The table read is the one of ObsPy's inventory, with its warnings."""
+        """The table read is the one of ObsPy's inventory, with its warnings
+        (one of seis for all channels without coordinates)."""
         with warnings.catch_warnings(record=True) as want:
             warnings.simplefilter("always")
             table = seis.core.channel_table(obspy.read_inventory(str(path)))
@@ -58,7 +59,10 @@ class TestObsPyFiles:
             warnings.simplefilter("always")
             pd.testing.assert_frame_equal(sio.read_stations(path), table)
         assert {str(w.message) for w in got} >= {
-            str(w.message) for w in want if "Proceed with caution" not in str(w.message)
+            str(w.message)
+            for w in want
+            if "Proceed with caution" not in str(w.message)
+            and "complete set of coordinates" not in str(w.message)
         }
 
     def test_whole(self, path):
@@ -261,7 +265,7 @@ def test_tables_in_obspys_other_formats(tmp_path):
 
 def test_dropped_channels_are_warned_of_at_the_call():
     data = TWO.replace(b"<Depth>0</Depth>", b"", 1)
-    with pytest.warns(UserWarning, match=r"Channel 00\.HHZ of station A") as caught:
+    with pytest.warns(UserWarning, match=r"left out: A\.00\.HHZ") as caught:
         assert sio.read_stations(data)["channel"].tolist() == ["HHN"]
     assert [w.filename for w in caught] == [__file__]
 

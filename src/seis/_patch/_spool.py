@@ -13,7 +13,7 @@ from seis._patch._processing import Processing, _restored
 from seis._seis import patch as _bindings
 from seis.citations import cite
 from seis.citations._bib import OBSPY
-from seis.warnings import ChannelSkippedWarning, FileSkippedWarning
+from seis.warnings import FileSkippedWarning, MissingWaveformWarning
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -225,10 +225,12 @@ class Spool(Processing):
         Join the patches that follow one another, or cut them to a length.
 
         Patches join where the next one starts within a fifth of a step of
-        where the last one ends, as DASCore's do. The joined patch has one
-        evenly spaced coordinate from its first label, so labels move a
-        little: times by at most one interval. A patch that would need more
-        than that starts another one.
+        where the last one ends, as DASCore's do. Evenly spaced labels get one
+        even spacing from the first one on, so they move a little: times by at
+        most one step, other labels by at most a fifth of one (and by what
+        float32 labels are rounded). A patch that would need more than that
+        starts another one, as a cable's section with another channel spacing
+        does. Labels that are not evenly spaced join as they are.
 
         Where patches have station codes (network, station, location and
         channel), each channel joins along ``time`` with its own next piece,
@@ -284,7 +286,10 @@ class Spool(Processing):
         ------
         ValueError
             If a processing step waits, or if patches that follow one another
-            differ in another attr and `conflict` is ``"raise"``.
+            differ in another attr and `conflict` is ``"raise"``. Also if
+            patches overlap along another dimension than time: `concatenate()`
+            puts the spectra of several events, which all count from 0, in one
+            patch. Cut sections of a cable that overlap with `select()` first.
 
         Examples
         --------
@@ -332,7 +337,7 @@ class Spool(Processing):
 
         Warns
         -----
-        ChannelSkippedWarning
+        MissingWaveformWarning
             For channels whose samples lie between those of the others, as
             their clock is off or runs at another rate. They get patches of
             their own.
@@ -542,7 +547,7 @@ class Spool(Processing):
 
         Warns
         -----
-        ChannelSkippedWarning
+        MissingWaveformWarning
             For log channels, which are left out: traces of text, or with a
             sampling rate of 0 Hz.
         """
@@ -634,7 +639,7 @@ def spool(obj) -> Spool:
     -----
     FileSkippedWarning
         For files without waveforms, of a directory when it is indexed.
-    ChannelSkippedWarning
+    MissingWaveformWarning
         For channels of a miniSEED file in an encoding that is not read
         (Steim-3), of a directory when it is indexed, and for ObsPy's traces
         of log channels (`Spool.from_obspy()`): they are left out. The log
@@ -704,7 +709,7 @@ def _made(raw: _bindings.Spool) -> Spool:
         _warn.warn_events(FileSkippedWarning, what, whole, noun="file(s)")
         parts = [f"{path} ({why})" for path, why, partly in files if partly]
         what = "read without the channels that seis cannot decode"
-        _warn.warn_events(ChannelSkippedWarning, what, parts, noun="file(s)")
+        _warn.warn_events(MissingWaveformWarning, what, parts, noun="file(s)")
     return Spool._of(raw)
 
 

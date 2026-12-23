@@ -5,6 +5,8 @@ Result rows shared by the relocation programs (`seis.locate.hypodd`,
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -13,6 +15,7 @@ from seis.core._keys import keys
 from seis.core.geo import gps2dist_azimuth, metres_to_degrees
 from seis.core.select import _reference_arrivals, join_stations
 from seis.core.stations import StationsLike
+from seis.warnings import AdjustedWarning
 
 NSLC = ["network", "station", "location", "channel"]
 
@@ -33,9 +36,8 @@ def carried_arrivals(
     relocation started from; several of one pick too, e.g. Pg and Pn), in
     their order: its pick, phase and time weight, with the
     epicentral distance (degrees) and azimuth recomputed from the new
-    epicentre to the pick's receiver (`seis.core.select.join_stations()`:
-    by channel, else location, else station, in the epoch of the pick's
-    time; NaN without coordinates). Take-off angles and residuals are
+    epicentre to the pick's receiver (`seis.core.select.join_stations()`,
+    NaN without coordinates). Take-off angles and residuals are
     left empty: those of the old hypocentre do not hold at the new one.
     """
     arr = _reference_arrivals(tables, one_per_pick=False)
@@ -56,7 +58,9 @@ def carried_arrivals(
             np.datetime64("NaT", "ns"),
         )[pick]
     )
-    station = join_stations(codes, stations, how="left")
+    with warnings.catch_warnings():  # (the relocation has named the stations)
+        warnings.simplefilter("ignore", AdjustedWarning)
+        station = join_stations(codes, stations, how="left")
     distance, azimuth, _ = gps2dist_azimuth(
         origins["latitude"].to_numpy(dtype=np.float64)[new],
         origins["longitude"].to_numpy(dtype=np.float64)[new],

@@ -6,7 +6,7 @@ import obspy.taup
 import pytest
 
 from seis.taup.compat import Arrival, Arrivals, SeismicPhase, TauPyModel
-from seis.warnings import PhaseSkippedWarning
+from seis.warnings import DataSkippedWarning
 
 
 @pytest.fixture(scope="module")
@@ -152,7 +152,7 @@ def test_arrival_checks_as_obspy(model):
 
 
 def test_skipped_phases_warn(model):
-    with pytest.warns(PhaseSkippedWarning, match="Pb"):
+    with pytest.warns(DataSkippedWarning, match="Pb"):
         assert len(model.get_travel_times(10.0, 10.0, ["Pb", "P"])) == 1
 
 

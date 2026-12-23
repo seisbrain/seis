@@ -17,7 +17,7 @@ from seis.core import tables as T
 from seis.core.select import _hints, phase_kind, pick_errors
 from seis.core.times import to_datetime64
 from seis.warnings import (
-    ChannelSkippedWarning,
+    MissingWaveformWarning,
     PickSkippedWarning,
     SuspectPickWarning,
 )
@@ -57,7 +57,7 @@ def read_picks(picks) -> Rows:
             raise ValueError(f"picks: a pick table needs the columns {missing}")
         return Rows("frame", picks)
     kind = T.check_input(picks)
-    tables = T.to_tables(picks, need_origin=False)
+    tables = T.to_tables(picks)
     return Rows(kind, tables.picks, tables)
 
 
@@ -93,11 +93,11 @@ class Plan:
 
 
 def warn_unnamed(lanes: _lanes.Lanes, otherwise: str = "") -> None:
-    """One `ChannelSkippedWarning` counting the lanes without a channel code,
+    """One `MissingWaveformWarning` counting the lanes without a channel code,
     for what picks by component; ``otherwise`` says how else."""
     if unnamed := int(np.sum(lanes.channel == "")):
         _warn.warn(
-            ChannelSkippedWarning,
+            MissingWaveformWarning,
             f"{unnamed} channel(s) left out: they have no channel code, which "
             "gives the component to pick; give the patch the codes, as the text "
             f"coordinate channel{otherwise}",
@@ -132,42 +132,47 @@ def components(picks: pd.DataFrame) -> list[str]:
     ]
 
 
-def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters):
+def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters, window):
     """
-    The lane of each pick of ``rows`` (positions in ``picks``): the first
-    of its component ``letters`` (a str per row) with a lane of the pick's
-    station, location and band and instrument codes (where the pick has
-    them) that holds the pick's time (`Lanes.find()`, as
-    `seis.waveform.correlation_differential_times()` finds them); a lane
-    of exactly the pick's location (an empty one too) before one of
-    another location for a pick without one.
+    The lane of each pick of ``rows`` (positions in ``picks``): that of the
+    pick's station, location and band and instrument codes (where the pick
+    has them) which holds the pick's time and, of several records, the
+    ``window`` around it (s before and after; `Lanes.find()`), of the first of
+    its component ``letters`` (a str per row) with one. An empty location is
+    one too: channels without a location code go before the others. Picks that
+    several channels hold are left out with one `PickSkippedWarning`.
     Returns the rows found, the lanes that hold them, the position among
     those and the sample position (fractional) of each, and the rows
     without one. Refuses lanes whose codes do not tell them apart
     (`Lanes.check_codes()`).
     """
-    times = np.atleast_1d(to_datetime64(picks["time"]))
-    ns = times.view(np.int64)
+    ns = np.atleast_1d(to_datetime64(picks["time"])).view(np.int64)
     net, sta, loc, cha = (
         _text(picks, c) for c in ("network", "station", "location", "channel")
     )
-    found, lane, index, missing = [], [], [], []
+    found, lane, index, missing, several = [], [], [], [], {}
     for i, wanted in zip(rows, letters, strict=True):
-        k, x = -1, np.nan
         pick = (net[i], sta[i], loc[i], cha[i], ns[i])
-        # A lane of the pick's own location first (an empty location is a
-        # location too), then of any location where the pick has none.
-        tries = [(c, exact) for exact in (True, False) for c in wanted]
-        for letter, exact in [] if np.isnat(times[i]) else tries:
-            k, x = lanes.find(pick, letter, exact_location=exact)
-            if k >= 0:
-                break
-        if k < 0:
+        holders = [lanes.find(pick, c, window) for c in wanted]
+        own = [[h for h in held if lanes.location[h[0]] == loc[i]] for held in holders]
+        held = next(filter(None, own + holders), [])
+        if not held:
             missing.append(i)
-            continue
-        found.append(i)
-        lane.append(k)
-        index.append(x)
+        elif len(held) > 1:
+            several[i] = ", ".join(sorted(lanes.ids[k] for k, _ in held))
+        else:
+            found.append(i)
+            lane.append(held[0][0])
+            index.append(held[0][1])
+    labels = pick_labels(picks.iloc[list(several)])
+    _warn.warn_events(
+        PickSkippedWarning,
+        "left unchanged: several channels of their station hold them, and their "
+        "codes do not say which; give the picks its codes, or select one of the "
+        "channels",
+        [f"{pick} ({ids})" for pick, ids in zip(labels, several.values(), strict=True)],
+        noun="pick(s)",
+    )
     lanes.check_codes(set(lane))
     return (
         np.asarray(found, dtype=np.int64),
@@ -177,10 +182,10 @@ def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters):
     )
 
 
-def plan(lanes: _lanes.Lanes, given: Rows) -> Plan:
+def plan(lanes: _lanes.Lanes, given: Rows, window: tuple[float, float]) -> Plan:
     """
     The P picks of ``given`` (`p_picks()`) paired with the vertical lane
-    that holds them; the others are left out with one
+    that holds them and the ``window`` around them; the others are left out with one
     `PickSkippedWarning` per reason.
     """
     picks = given.picks
@@ -194,7 +199,7 @@ def plan(lanes: _lanes.Lanes, given: Rows) -> Plan:
     )
     wanted = np.flatnonzero(is_p)
     rows, used, trace, index, missing = find_lanes(
-        lanes, picks, wanted, ["Z"] * len(wanted)
+        lanes, picks, wanted, ["Z"] * len(wanted), window
     )
     _warn.warn_events(
         PickSkippedWarning,

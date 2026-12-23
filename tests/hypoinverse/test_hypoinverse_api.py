@@ -42,10 +42,10 @@ from seis.locate.hypoinverse import (
 )
 from seis.warnings import (
     DuplicatePickWarning,
-    LocalMinimumWarning,
     LocationFailedWarning,
     MissingStationWarning,
     PickSkippedWarning,
+    PoorFitWarning,
     SeisWarning,
 )
 
@@ -424,7 +424,7 @@ def test_helpers(dataset):
     assert weight_code(float("nan"), (0.1, 0.2)) == 0
     assert weight_code(0.15, (0.1, 0.2)) == 1
     assert weight_code(1.0, (0.1, 0.2)) == 4
-    assert DEFAULTS["trial_depth"] == 5000.0
+    assert DEFAULTS["trial_depth"] is None  # an event's own depth, else 5000 m
     assert HYPOINVERSE_DEFAULTS["trial_depth"] == 7000.0
     assert "use_catalog_trial" not in HYPOINVERSE_DEFAULTS
     # The preset passes as keywords to both layers; there is no switch.
@@ -511,9 +511,7 @@ def test_fixed_catalog_depth_does_not_drift(dataset):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         first = locate(dataset.catalog[:3], stations, dataset.model)
-        fixed = locate(
-            first, stations, dataset.model, fix_depth=True, trial_depth=2000.0
-        )
+        fixed = locate(first, stations, dataset.model, fix_depth=True)
     ta = hp.origin_table(first)
     tb = hp.origin_table(fixed).query("preferred").reset_index(drop=True)
     assert (ta["depth_datum"] == 1500.0).all()
@@ -523,6 +521,41 @@ def test_fixed_catalog_depth_does_not_drift(dataset):
         oa, ob = a.preferred_origin(), b.preferred_origin()
         assert ob.depth == pytest.approx(oa.depth, abs=1.0)
         assert horizontal(oa, ob) < 10.0
+
+
+def test_a_given_trial_depth_counts_for_every_event(dataset):
+    """Also for events with a depth of their own, free or held."""
+    cat = dataset.catalog[:3]
+
+    def depths(column="depth", **kw):
+        out = locate(cat, dataset.inventory, dataset.model, **kw)
+        return hp.origin_table(out)[column].to_numpy()
+
+    held = depths("model_depth", trial_depth=8000.0, fix_depth=True)
+    np.testing.assert_array_equal(held, 8000.0)
+    # without iterations a location stays near its start
+    own = depths(max_iterations=0)
+    given = depths(max_iterations=0, trial_depth=30000.0)
+    assert (np.abs(given - own) > 1000.0).all()
+
+
+def test_picks_of_a_large_uncertainty_are_counted(dataset):
+    """They get code 4, which Hypoinverse does not use."""
+    cat = T.to_tables(dataset.catalog[:1])
+    is_s = (cat.picks["phase_hint"].astype(str) == "S").to_numpy()
+    picks = cat.picks.assign(uncertainty=np.where(is_s, 0.5, 0.05))
+    rule = r"not used, as their uncertainty is over .* weight_thresholds \(0.4 s\)"
+    with pytest.warns(PickSkippedWarning, match=f"^{is_s.sum()} pick.*{rule}"):
+        one = locate(cat.replace(picks=picks), dataset.inventory, dataset.model)
+    limits = pd.Series(DEFAULTS["weight_thresholds"])
+    with pytest.warns(PickSkippedWarning, match=rule):
+        two = locate(
+            cat.replace(picks=picks),
+            dataset.inventory,
+            dataset.model,
+            weight_thresholds=limits,
+        )
+    assert one.origins["depth"].tolist() == two.origins["depth"].tolist()
 
 
 def test_depth_datum_counts_each_site_once(dataset):
@@ -697,9 +730,8 @@ def test_crust_models(dataset):
     # S velocities are only needed for S picks.
     m = dataset.model
     slow = velocity.layered_model(m.depth, m.vp, np.full(len(m.vp), 0.5))  # < 1 m/s
-    p_only = cat.substitute(
-        cat[0], cat[0].replace(picks=[p for p in cat[0].picks if p.phase_hint == "P"])
-    )
+    p_only = cat.copy()
+    p_only[0].picks = [p for p in cat[0].picks if p.phase_hint == "P"]
     origin = locate(p_only, dataset.inventory, slow)[0].preferred_origin()
     assert horizontal(origin, dataset.truth.iloc[0]) < 10.0
     with pytest.raises(ValueError, match="velocit"):
@@ -867,17 +899,11 @@ def test_depth_type_is_operator_assigned_only_where_held(dataset):
 
 def _delayed(catalog, delays):
     """``catalog`` with each pick later by its station and phase's delay."""
-    events = []
+    catalog = catalog.copy()
     for event in catalog:
-        picks = [
-            p.replace(
-                time=p.time
-                + delays.get((p.waveform_id.station_code, p.phase_hint), 0.0)
-            )
-            for p in event.picks
-        ]
-        events.append(event.replace(picks=picks))
-    return catalog.replace(events=events)
+        for p in event.picks:
+            p.time += delays.get((p.waveform_id.station_code, p.phase_hint), 0.0)
+    return catalog
 
 
 def test_station_delays_cancel_late_picks(dataset):
@@ -1005,11 +1031,11 @@ def test_station_delays_of_unpicked_stations_are_fine(dataset):
 
 
 def other_minimum(catalog, data, **kw) -> list[str]:
-    """The messages of the `LocalMinimumWarning` of a location."""
+    """The messages of the `PoorFitWarning` of a location."""
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         hp.locate(catalog, data.inventory, data.model, **kw)
-    return [str(w.message) for w in caught if w.category is LocalMinimumWarning]
+    return [str(w.message) for w in caught if w.category is PoorFitWarning]
 
 
 def shallow_events(n_events: int):
@@ -1033,14 +1059,14 @@ def test_shallow_events_at_a_wrong_depth_warn():
     improves clearly: one warning names them. Starts that find them give none."""
     data = shallow_events(8)
     truth = data.truth.set_index("event_id")["depth"]
-    with pytest.warns(LocalMinimumWarning) as caught:
+    with pytest.warns(PoorFitWarning) as caught:
         table = hp.origin_table(
             hp.locate(data.catalog, data.inventory, data.model, use_catalog_trial=False)
         ).set_index("event_id")
     wrong = table.index[(table["depth"] - truth).abs() > 2000.0]
     assert len(wrong) >= 5
     assert (table.loc[wrong, "depth_uncertainty"] < 1500.0).all()
-    (message,) = [str(w.message) for w in caught if w.category is LocalMinimumWarning]
+    (message,) = [str(w.message) for w in caught if w.category is PoorFitWarning]
     assert message.startswith(f"{len(wrong)} event(s) for which another start")
     assert "the lower RMS need not be the right one" in message
 
@@ -1059,7 +1085,7 @@ def test_shallow_events_at_a_wrong_depth_warn():
         )
         assert said == f"given {given}; other {other}"
     # a depth that is held, or a location without iterations, has no start
-    held = dict(use_catalog_trial=False, trial_depth=8000.0, fix_depth=True)
+    held = dict(trial_depth=8000.0, fix_depth=True)
     assert other_minimum(data.catalog, data, **held) == []
     assert other_minimum(data.catalog, data, max_iterations=0) == []
 
@@ -1067,7 +1093,7 @@ def test_shallow_events_at_a_wrong_depth_warn():
 MINIMUM_SCRIPT = """
 import pickle, sys, warnings
 import seis.locate.hypoinverse as hp
-from seis.warnings import LocalMinimumWarning
+from seis.warnings import PoorFitWarning
 from seis.core import to_tables
 from shared import make_synthetic
 from test_hypoinverse_api import shallow_events
@@ -1083,7 +1109,7 @@ def run(data, **kw):
                  "origins.creation_time", "arrivals.origin_id",
                  "arrivals.resource_id", "arrivals.creation_time"):
         del columns[name]
-    return columns, [w.category is LocalMinimumWarning for w in caught]
+    return columns, [w.category is PoorFitWarning for w in caught]
 
 check, results = hp.core._warn_other_minimum, []
 for data in (shallow_events(8), make_synthetic(n_events=12, pick_noise=0.05, seed=8)):
@@ -1122,26 +1148,6 @@ def test_a_start_that_stops_far_from_the_stations_is_no_other_minimum():
     with warnings.catch_warnings():  # located all the same, so no other warning
         warnings.simplefilter("error")
         hp.locate(event, data.inventory, data.model, d2far=15000.0, **kw)
-
-
-def test_each_start_is_checked_for_itself():
-    """The start 12000 m below the top reaches the lowest RMS, but with two
-    readings fewer; the one at 500 m, which finds the right depth of 25 m
-    with all of them, is named all the same."""
-    vp = np.array([4500.0, 5600.0, 6100.0, 6700.0, 7900.0])
-    tops = [0.0, 3000.0, 10000.0, 20000.0, 32000.0]
-    data = make_synthetic(
-        n_events=80,
-        n_stations=6,
-        model=velocity.layered_model(tops, vp, vp / 1.75),
-        station_radius=60000.0,
-        depth_range=(20.0, 300.0),
-        pick_noise=0.15,
-        seed=2,
-    )
-    kw = dict(use_catalog_trial=False)
-    (said,) = other_minimum(data.catalog[56:57], data, **kw)
-    assert "given 5570 m, RMS 0.17 s; other 13 m, RMS 0.089 s" in said
 
 
 KM_MODELS = {

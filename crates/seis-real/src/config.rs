@@ -1,7 +1,7 @@
 //! Settings of the association, in REAL's units (degrees, km, s, km/s),
 //! with the defaults of seis's main API (LOC-FLOW's settings for machine-
 //! learning picks); settings that depend on the stations or the model are
-//! `None` and computed from them.
+//! `None` and computed from them, and `search_radius` must be given.
 
 use crate::error::{RealError, Result};
 
@@ -11,14 +11,13 @@ pub const MAX_NODES: usize = 1 << 20;
 /// Most iterations of each stage of the simulated annealing.
 pub const MAX_ANNEALING_ITERATIONS: usize = 10_000_000;
 
-/// The association's settings. Every field has a default
-/// ([`Config::default`]); `None` fields are computed from the stations
-/// and the model ([`crate::associate`]).
+/// The association's settings. Every field but `search_radius` has a
+/// default ([`Config::default`]); the other `None` fields are computed from
+/// the stations and the model ([`crate::associate`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     /// Half-width of the grid around the initiating station, in latitude
-    /// (degrees; REAL's `rx`). Default twice the median distance between
-    /// a station and its nearest neighbour.
+    /// (degrees; REAL's `rx`). Required.
     pub search_radius: Option<f64>,
     /// Deepest grid node (km; `rh`).
     pub max_depth: f64,
@@ -143,8 +142,18 @@ impl Config {
         let err = |m: &str| Err(RealError::Config(m.to_string()));
         let positive = |v: f64| v.is_finite() && v > 0.0;
         let non_negative = |v: f64| v.is_finite() && v >= 0.0;
-        if !self.search_radius.is_none_or(positive) {
-            return err("search_radius: must be finite and positive");
+        match self.search_radius {
+            None => {
+                return err(
+                    "search_radius: must be given, the half-width (m) of the grid of trial \
+                     sources around the first station with a pick; about the distance between \
+                     stations, such as 40000 for a regional network",
+                );
+            }
+            Some(v) if !positive(v) => {
+                return err("search_radius: must be finite and positive");
+            }
+            _ => {}
         }
         if !self.grid_spacing.is_none_or(positive) {
             return err("horizontal_spacing: must be finite and positive");
@@ -230,9 +239,14 @@ mod tests {
 
     #[test]
     fn defaults_are_valid_and_bad_values_refused() {
-        assert!(Config::default().checked().is_ok());
+        let good = Config {
+            search_radius: Some(0.4),
+            ..Config::default()
+        };
+        assert!(good.clone().checked().is_ok());
         type Change = Box<dyn Fn(&mut Config)>;
         let bad: Vec<Change> = vec![
+            Box::new(|c| c.search_radius = None),
             Box::new(|c| c.search_radius = Some(0.0)),
             Box::new(|c| c.grid_spacing = Some(f64::NAN)),
             Box::new(|c| c.max_depth = -1.0),
@@ -256,7 +270,7 @@ mod tests {
             Box::new(|c| c.sanum = MAX_ANNEALING_ITERATIONS + 1),
         ];
         for (i, f) in bad.iter().enumerate() {
-            let mut c = Config::default();
+            let mut c = good.clone();
             f(&mut c);
             assert!(c.checked().is_err(), "case {i}");
         }

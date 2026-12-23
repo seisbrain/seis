@@ -24,7 +24,7 @@ from seis.locate.hypoinverse._catalog import (
     check_thresholds,
     layered_model,
 )
-from seis.warnings import LocalMinimumWarning, PickSkippedWarning
+from seis.warnings import PickSkippedWarning, PoorFitWarning
 
 CrustModel = _hyp.CrustModel
 """
@@ -47,7 +47,7 @@ def _python_names(settings) -> dict:
     return out
 
 
-DEFAULTS = Defaults(_python_names(_hyp.DEFAULTS))
+DEFAULTS = Defaults(_python_names(_hyp.DEFAULTS) | {"trial_depth": None})
 """
 Default values of the parameters left ``None``.
 
@@ -55,7 +55,8 @@ From the Rust binding (read-only; ``dict(DEFAULTS)`` is a mutable copy):
 the location settings of `locate_arrays()` and `locate()` (those
 of the seis reference wrapper's command file), ``vp_vs_ratio`` and
 ``s_offset``, and the catalog settings of `locate()`. Weightings are
-``(start_iteration, cutoff, factor1, factor2)``.
+``(start_iteration, cutoff, factor1, factor2)``. ``trial_depth`` is None: an
+event starts at its own depth, else at 5000 m.
 """
 
 HYPOINVERSE_DEFAULTS = Defaults(_python_names(_hyp.defaults(hypoinverse=True)))
@@ -71,7 +72,7 @@ own = hypo.HYPOINVERSE_DEFAULTS | {"trial_depth": 10000.0}
 located = hypo.locate(cat, inv, model, **own)
 ```
 
-They differ from `DEFAULTS` in ``trial_depth`` (7000 m) and
+They differ from `DEFAULTS` in ``trial_depth`` (7000 m, for every event) and
 ``reading_error`` (0.15 s).
 """
 
@@ -124,8 +125,8 @@ _SECOND_STARTS = (500.0, 12000.0)
 def _binding(settings: dict) -> dict:
     """Location settings with the binding's names."""
     out = dict(settings)
-    if "trial_depth" in out:
-        depth = out.pop("trial_depth")
+    depth = out.pop("trial_depth", None)
+    if depth is not None:
         out["trial_depths"] = (
             [float(depth)] if np.ndim(depth) == 0 else np.asarray(depth, float).tolist()
         )
@@ -577,9 +578,9 @@ def locate(
         or without a time are left out with a warning.
     stations : Inventory or DataFrame
         Coordinates of the picked channels: the receiver of each pick
-        (`seis.core.stations.StationLookup`: by channel, else location,
-        else station, in the epoch of the pick time), at the elevation of
-        its sensor (`seis.core.stations.receiver_elevation()`; at sea level
+        (`seis.core.stations.StationLookup`: the first listed channel that
+        fits it, else the first of its station), at the elevation of its
+        sensor (`seis.core.stations.receiver_elevation()`; at sea level
         without an elevation).
     velocity_model : pandas.DataFrame, CrustModel, str or PathLike
         A 1D model (`seis.core.velocity.layered_model()`), whose top is
@@ -607,15 +608,14 @@ def locate(
     use_catalog_trial : bool, default True
         Start from each event's reference origin (preferred, else last): its
         epicenter (a latitude or longitude of exactly 0 counts as not given,
-        as in Hypoinverse's files), its depth below sea level converted to a
-        model depth with the depth datum at that epicenter (depths at or
-        above the model top count as not given, unless ``fix_depth``), and its
-        time (else the earliest pick). Otherwise each event starts below the
-        station of the earliest weighted P, 2 s before it, at ``trial_depth``.
+        as in Hypoinverse's files), its time (else the earliest pick) and,
+        without ``trial_depth``, its depth. Otherwise each event starts below
+        the station of the earliest weighted P, 2 s before it.
     weight_thresholds : sequence of float, default (0.05, 0.1, 0.2, 0.4)
         Pick uncertainties (s) at or below which weight codes 0, 1, 2 and 3
         are assigned (1 to 4 finite, non-negative values in increasing
-        order); larger uncertainties get code 4 (unused). A pick's
+        order); larger uncertainties get code 4 (unused), with a
+        `PickSkippedWarning`. A pick's
         uncertainty follows seis's shared rule
         (`seis.core.select.derived_uncertainty()`): its
         ``time_errors.uncertainty``, else the mean of the lower and upper
@@ -637,9 +637,11 @@ def locate(
         them on events of known location (see the
         [Hypoinverse guide](../user-guide/hypoinverse.qmd#station-residuals)).
         Each arrival's ``time_correction`` is its delay (none where 0).
-    trial_depth : float or sequence of float, default 5000.0
-        Trial depth (m, model depth); with several, the best result is kept
-        [ZTR]. A depth within 200 m of a layer top of the model, also one
+    trial_depth : float or sequence of float, optional
+        Trial depth (m, model depth) [ZTR]; with several, the best result is
+        kept. One that you give counts for every event. Without one, an event
+        starts at its own depth (below the model top), else at 5000 m. A depth
+        within 200 m of a layer top of the model, also one
         from an event's own origin, starts 500 m below that top, because a
         start at a layer top can trap the depth. If the layer there is
         thinner than 1 km, the start is 500 m below the next top, or in the
@@ -721,22 +723,20 @@ def locate(
         datum, principal errors, remark and quality letter, which
         `origin_table()` gives as columns. Other events are unchanged.
         `locate_arrays()` gives the raw arrays. ``catalog`` is not changed.
-        An ObsPy result is immutable (`seis.core.to_catalog()`) and shares
-        every unchanged object with it (events that were not located, and
-        the picks and other origins of the others); `seis.core.to_obspy()`
-        gives an editable copy. A pydantic result shares them too: deepcopy
-        it to edit them.
+        A pydantic result shares its unchanged objects (picks, other origins,
+        ...) with it: deepcopy it to edit them.
 
     Warns
     -----
     PickSkippedWarning
         Rejected picks, picks without a station code or of a phase seis does
         not know, without a time or with an infinite or negative time
-        uncertainty, or more than 6 minutes from their event's reference
-        minute (skipped as Hypoinverse does).
+        uncertainty or one over the last of ``weight_thresholds``, or more
+        than 6 minutes from their event's reference minute (skipped as
+        Hypoinverse does).
     MissingStationWarning
         Picks on channels without coordinates.
-    MissingElevationWarning
+    AdjustedWarning
         Stations without an elevation, taken at sea level.
     DuplicatePickWarning
         Second P or S picks of an event at a station.
@@ -744,11 +744,11 @@ def locate(
         Events that cannot be located, located with fewer than
         ``min_picks`` weighted readings, or whose iterations stopped far
         from the stations (``d2far``); they are unchanged.
-    LocalMinimumWarning
-        Events that a start 500 m or 12000 m below the model top takes to a
-        depth more than 1000 m away with an RMS lower by a fifth or more, and
-        by more than 0.01 s: their depth may be wrong by more than its
-        uncertainty. The warning names both depths and their RMS; the lower RMS
+    PoorFitWarning
+        Each event is also started at 500 m and at 12000 m below the model top.
+        If one of these ends more than 1000 m away with an RMS lower by a fifth,
+        the warning names the event: its depth may be wrong by more than its
+        uncertainty. It names both depths and their RMS; the lower RMS
         need not be the right one, as with a wrong velocity model. The result is
         that of ``trial_depth`` all the same. Not given with ``fix_depth``.
 
@@ -782,7 +782,7 @@ def locate(
     ``"#"``. The damping is halved after 3/5 of ``max_iterations``.
 
     Objects that repeat a resource id within an event (e.g. a pick appended
-    twice) are used once, with a `DuplicateWarning`; events that the event
+    twice) are used once, with a `DataSkippedWarning`; events that the event
     tables leave out are unchanged, with an `EventSkippedWarning`
     (`seis.core.tables`).
 
@@ -823,7 +823,7 @@ def locate(
         # Built only when needed, so a model without usable S velocities
         # still locates P-only catalogs.
         s_kw = {"s_model": layered_model(velocity_model, "S")}
-    if use_catalog_trial:
+    if use_catalog_trial and trial_depth is None:
         _catalog.trial_model_depths(inputs, p_model, **_binding(settings))
     data: dict[str, Any] = dict(
         **inputs.arrays(),
@@ -844,13 +844,10 @@ def _warn_other_minimum(
     inputs: _catalog.Inputs, out: dict, data: dict, settings: dict
 ) -> None:
     """
-    One `LocalMinimumWarning` for the located events of ``out`` (located from
+    One `PoorFitWarning` for the located events of ``out`` (located from
     ``data`` with ``settings``) which one of the starts at `_SECOND_STARTS`
-    takes to a depth more than 1000 m away with a clearly lower RMS: by a fifth
-    or more, and by more than 0.01 s, with the same number of weighted readings
-    or one less at most, as leaving out readings lowers the RMS too. Each start
-    is checked for itself, and of those that pass the one with the lowest RMS is
-    named. ``out`` stays as it is.
+    takes to a depth more than 1000 m away with an RMS lower by a fifth. Of two
+    such starts the one with the lower RMS is named. ``out`` stays as it is.
     """
     free = {"trial_model_depth": np.full(len(inputs.events), np.nan)}
     rms = out["rms"]
@@ -865,19 +862,17 @@ def _warn_other_minimum(
             & ~second["stopped_far"]
             & (np.abs(out["depth"] - second["depth"]) > 1000.0)
             & (second["rms"] < 0.8 * rms)
-            & (rms - second["rms"] > 0.01)
-            & (second["n_weighted"] >= out["n_weighted"] - 1)
             & (second["rms"] < other)
         )
         other[better] = second["rms"][better]
         other_depth[better] = second["depth"][better]
     ids = inputs.events["event_id"].to_numpy(dtype=object)
     _warn.warn_events(
-        LocalMinimumWarning,
+        PoorFitWarning,
         "for which another start finds another depth with a clearly lower RMS, so "
         "that the depth given may be wrong by more than its uncertainty; the lower "
         "RMS need not be the right one: compare the depths from several starts "
-        "(trial_depth, with use_catalog_trial=False) with what is known of the area",
+        "(trial_depth) with what is known of the area",
         [
             f"{ids[k]} (given {out['depth'][k]:.0f} m, RMS {rms[k]:.2g} s; "
             f"other {other_depth[k]:.0f} m, RMS {other[k]:.2g} s)"
@@ -1004,7 +999,7 @@ def origin_table(catalog) -> pd.DataFrame:
     An event that was not located keeps its input origins: compare the
     preferred origin ids before and after `locate()` to find it.
     """
-    tables = T.to_tables(catalog, need_origin=False, read_picks=False)
+    tables = T.to_tables(catalog, read_picks=False)
     origins = tables.origins
     mine = origins["method_id"] == f"smi:local/seis/method/{_catalog.PROGRAM}"
     out = origins[mine.to_numpy()].reset_index(drop=True)

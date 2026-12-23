@@ -1,6 +1,7 @@
 """
-Helpers the engines share: the nodes of a store (`axis()`) and its
-sampling as a function of distance (`rate_groups()`).
+Helpers the engines share: the nodes of a store (`axis()`), its sampling as
+a function of distance (`rate_groups()`), and where the traces of a layered
+model start and end.
 """
 
 from __future__ import annotations
@@ -10,6 +11,49 @@ from collections.abc import Callable, Sequence
 
 import numpy as np
 from numpy.typing import ArrayLike
+
+from seis._seis import qseis as _qseis
+
+#: The highest ``max_frequency`` of an engine of layered media, and its
+#: default, as a fraction of a block's sampling rate: half the Nyquist
+#: frequency, where the taper above it reaches the Nyquist frequency.
+MAX_FREQUENCY_FRACTION = float(_qseis.MAX_FREQUENCY_FRACTION)
+
+#: The shortest time from a trace's first sample to its first P arrival, in
+#: periods of ``max_frequency``: the band-limited response rings before
+#: the arrival, and the traces lose what rings more than a sample before
+#: their first sample. A step loses at most 1 % of itself from one period
+#: on (0.1 % from one and a half); whole-space traces lost up to 1.8 % of
+#: their peak at one period.
+MIN_LEAD_PERIODS = float(_qseis.MIN_LEAD_PERIODS)
+
+#: The default lead, in periods of the lowest ``max_frequency`` of a store:
+#: a step then loses 0.01 % of itself, whole-space traces lost under 0.1 %
+#: of their peak, and an explosion's static displacement kilometres away,
+#: far below the peak, under 1 % of itself (7 % at two periods).
+LEAD_PERIODS = float(_qseis.LEAD_PERIODS)
+
+
+def default_duration(vp, vs, sd, rd, d, before, rate: float) -> float:
+    """1.25 times the time that the slowest wave of a model takes over each
+    trace's source-receiver distance, and the time ``before`` that (s: a lead):
+    the longest over the traces, in whole samples."""
+    slowest = float(np.min(np.where(vs > 0.05 * vp, vs, vp)))
+    if not (math.isfinite(slowest) and slowest > 0):
+        raise ValueError("vp and vs must be positive")
+    dz = np.abs(sd[:, None] - rd[None, :])[:, :, None]
+    arrival = 1.25 * np.hypot(d[None, None, :], dz) / slowest
+    return math.ceil(float(np.max(arrival + before)) * rate) / rate
+
+
+def check_duration(duration: float | None, before: float) -> None:
+    """Refuse a duration that ends before the first P arrival, ``before`` (s)
+    after the start."""
+    if duration is not None and duration <= before:
+        raise ValueError(
+            f"duration: {duration:g} s hold no wave, as the traces start {before:g} s "
+            f"before the first P arrival (lead): add these {before:g} s to it"
+        )
 
 
 def axis(values, name: str) -> np.ndarray:

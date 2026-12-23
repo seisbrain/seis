@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 from obspy import UTCDateTime
 
+from seis._seis import hypoinverse as _hyp
 from seis.core import tables as T
 from seis.core.stations import StationLookup, StationsLike
 from seis.core.times import to_datetime64, to_utcdatetimes
@@ -232,17 +233,15 @@ def locate(
         models place stations on the model surface, and S travel times use
         the model's S velocities.
     trial_depth
-        Trial depth in m below the model top (ZTR command, in km), used
-        for events without a catalog depth.
+        Trial depth in m below the model top (ZTR command, in km) of every
+        event; without one an event starts at its catalog depth, else at 5000 m.
     fix_depth
-        Hold each event's depth fixed at its trial depth: the catalog depth
-        when used, else ``trial_depth``. The trials are then written to the
-        terminators (``H71`` terminator format 1), as Hypoinverse ignores
-        fix codes with trials from the archive headers (format 3).
+        Hold each event's depth fixed at its trial depth. The trials are then
+        written to the terminators (``H71`` terminator format 1), as Hypoinverse
+        ignores fix codes with trials from the archive headers (format 3).
     use_catalog_trial
         Start from each event's reference origin, as
-        `seis.locate.hypoinverse.locate()` describes (the depth converted to
-        a model depth with the depth datum at the origin's epicenter);
+        `seis.locate.hypoinverse.locate()` describes;
         otherwise Hypoinverse starts below the earliest station.
     min_picks
         Minimum number of readings for a location (MIN command).
@@ -274,7 +273,9 @@ def locate(
     are unchanged, listed in one ``LocationFailedWarning``.
     """
     T.check_input(catalog)
-    trial_depth = float(DEFAULTS.value("trial_depth", trial_depth))
+    own_depth = trial_depth is None
+    if own_depth:
+        (trial_depth,) = _hyp.DEFAULTS["trial_depths"]
     fix_depth = bool(DEFAULTS.value("fix_depth", fix_depth))
     use_catalog_trial = DEFAULTS.value("use_catalog_trial", use_catalog_trial)
     min_picks = int(DEFAULTS.value("min_picks", min_picks))
@@ -293,12 +294,9 @@ def locate(
         weight_thresholds=DEFAULTS.value("weight_thresholds", weight_thresholds),
         use_catalog_trial=use_catalog_trial,
     )
-    if use_catalog_trial:
-        _catalog.trial_model_depths(
-            inputs,
-            _catalog.layered_model(velocity_model, "P"),
-            trial_depths=[trial_depth],
-        )
+    if use_catalog_trial and own_depth:
+        p_model = _catalog.layered_model(velocity_model, "P")
+        _catalog.trial_model_depths(inputs, p_model)
     # Hypoinverse honours fix codes only with terminator trials, and takes
     # the header time as a trial origin time.
     trials_on_terminator = fix_depth or not use_catalog_trial

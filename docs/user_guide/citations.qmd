@@ -32,7 +32,7 @@ print(citations.format(citations.of(nll.locate)))
 
 ## What counts as a use
 
-- **Imports and names:** importing a seis module or function, and every name or attribute that leads to one through the imports, whatever the aliases (`import seis.locate.hypoinverse as hypo`, then `hypo.locate(...)`). A variable or parameter of the same name hides the alias, as in Python.
+- **Imports and names:** importing a seis module or function, and every use of the imported name (`import seis.locate.hypoinverse as hypo`, then `hypo.locate(...)`). A variable with the name of an imported seis module counts as a use.
 - **Programs:** anything used from a program's package cites the program's papers (`seis.locate.nonlinloc` for NonLinLoc); a function adds the papers of its own method.
 - **Methods on objects** (`spool.pass_filter(...)`) are not followed: the function or class that made the object is the use, so `seis.spool`, `seis.Patch` and `seis.Spool` cite ObsPy and SciPy, whose methods processing and the removal of responses follow. A method with papers of its own, such as `stalta`, names them in the API reference. Importing ObsPy cites ObsPy too.
 - **Choices by keyword:** a function cites the papers of every method it can run (the travel-time solvers of `nll.locate`, the characteristic functions of `pick.trigger`); cite the ones your settings use.

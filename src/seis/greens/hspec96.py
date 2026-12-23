@@ -10,8 +10,8 @@ the FFT period), with the asymptotic part of each kernel integrated
 analytically; P-SV and SH propagate through compound matrices. Every
 trace is band-limited at ``max_frequency`` (flat to it, then a
 half-cosine taper to zero at twice it, with the same padding of the
-transform as `seis.greens.qseis`), zero phase, and starts at ``t0``
-before the first P arrival.
+transform as `seis.greens.qseis`), zero phase, and starts and ends by the
+same rules as that engine's.
 """
 
 from __future__ import annotations
@@ -22,16 +22,32 @@ import numpy as np
 import pandas as pd
 
 from seis._seis import hspec96 as _hspec96
+from seis._seis import qseis as _qseis
 from seis.citations import cite
 from seis.core import _warn
 from seis.core._checks import positive
 from seis.core._params import Defaults
 from seis.core.velocity import _layer_table
-from seis.greens._engine import axis, rate_groups
+from seis.greens._engine import (
+    LEAD_PERIODS,
+    MAX_FREQUENCY_FRACTION,
+    MIN_LEAD_PERIODS,
+    axis,
+    check_duration,
+    default_duration,
+    rate_groups,
+)
 from seis.greens._store import MODEL_COLUMNS, Store, layered_block
-from seis.warnings import WavenumberCapWarning
+from seis.warnings import RiskySettingWarning
 
-__all__ = ["DEFAULTS", "ENGINE", "LEAD_FRACTION", "compute", "compute_arrays"]
+__all__ = [
+    "DEFAULTS",
+    "ENGINE",
+    "LEAD_PERIODS",
+    "MIN_LEAD_PERIODS",
+    "compute",
+    "compute_arrays",
+]
 
 #: The engine name in a store's manifest.
 ENGINE = "hspec96"
@@ -43,14 +59,6 @@ binding (read-only; ``dict(DEFAULTS)`` is a mutable copy). A default of
 ``None`` is chosen per call, as `compute()` describes.
 """
 
-#: The default duration as a multiple of the time an S wave at 90 % of the
-#: slowest S velocity takes to the farthest receiver.
-DURATION_FACTOR = 1.25
-
-#: The default lead of every trace before its first P arrival, as a fraction
-#: of the longest trace of a store: a band-limited trace rings before its
-#: arrivals.
-LEAD_FRACTION = 0.05
 
 _NAMES = tuple(DEFAULTS)
 
@@ -62,15 +70,12 @@ def _json_value(value):
     return value
 
 
-def _default_duration(model: pd.DataFrame, sd, rd, distances) -> float:
-    """`DURATION_FACTOR` times the travel time at 90 % of the slowest S
-    velocity over the longest source-receiver distance."""
-    dz = max(np.max(sd) - np.min(rd), np.max(rd) - np.min(sd), 0.0)
-    r = math.hypot(float(np.max(distances)), float(dz))
-    vs = float(model["vs"].min())
-    if not vs > 0:
-        raise ValueError("the model's vs must be positive")
-    return DURATION_FACTOR * r / (0.9 * vs)
+def _default_lead(params: dict, rate: float) -> float:
+    """`LEAD_PERIODS` periods of the ``max_frequency`` at a sampling rate."""
+    highest = params.get("max_frequency")
+    return LEAD_PERIODS / (
+        MAX_FREQUENCY_FRACTION * rate if highest is None else highest
+    )
 
 
 _CITE = ("herrmann2013cps", "bouchon1981", "wang1980")
@@ -121,7 +126,7 @@ def compute_arrays(
     top_boundary, bottom_boundary : str, optional
         As for `compute()`.
     lead : float, optional
-        As for `compute()`; `LEAD_FRACTION` of the trace length if None.
+        As for `compute()`.
     reduction_velocity : float, optional
         As for `compute()`.
 
@@ -133,7 +138,7 @@ def compute_arrays(
         source depth, receiver depth and distance), ``static`` (the
         displacement after the window, as ``data`` without time),
         ``cap_limited`` (bool per source and receiver depth: a
-        `WavenumberCapWarning` names those that are true), ``dt``
+        `RiskySettingWarning` names those that are true), ``dt``
         (s), ``lead`` (s), ``max_frequency`` (Hz, the top of the flat
         band),
         ``xleng`` (m, the one used), ``nfft`` and ``alpha`` (the damping,
@@ -143,17 +148,19 @@ def compute_arrays(
     Raises
     ------
     ValueError
-        For a model without density or Q, fluid layers, bad values or a
-        request too large for memory.
+        For a model without density or Q, fluid layers, bad values, a
+        ``duration`` that ends before the first P arrival or a request too
+        large for memory.
 
     Warns
     -----
-    WavenumberCapWarning
+    RiskySettingWarning
         For source and receiver depths whose static displacement the
         low-frequency wavenumber cap leaves inaccurate (one depth under a
         free surface, or near it with one of them on it).
     """
     params = DEFAULTS.collect(locals(), _NAMES)
+    _hspec96.check_params(**params)
     out = _arrays(
         _layer_table(velocity_model, MODEL_COLUMNS, program=ENGINE),
         source_depths=axis(source_depths, "source_depths"),
@@ -189,14 +196,19 @@ def _arrays(
     names = list(_hspec96.COMPONENTS if components is None else components)
     rate = positive("sampling_rate", sampling_rate)
     dt = 1.0 / rate
+    lead = params.setdefault("lead", _default_lead(params, rate))
+    layers = [np.ascontiguousarray(model[c].to_numpy()) for c in MODEL_COLUMNS]
     if duration is None:
-        duration = _default_duration(model, sd, rd, d)
-    dur = positive("duration", duration)
+        dur = default_duration(*layers[1:3], sd, rd, d, lead, rate)
+    else:
+        dur, before = positive("duration", duration), lead
+        if (reduction := params.get("reduction_velocity")) is not None:
+            tp = _qseis.first_p_times(layers, sd, rd, d, layers=True)
+            before += float(np.max(tp - d / reduction))
+        check_duration(dur, before)
     n = max(round(dur * rate) + 1, 2)
-    if params.get("lead") is None:
-        params = {**params, "lead": LEAD_FRACTION * (n - 1) * dt}
     out = _hspec96.compute(
-        *(model[c].to_numpy() for c in MODEL_COLUMNS),
+        *layers,
         sd,
         rd,
         d,
@@ -208,7 +220,7 @@ def _arrays(
     )
     return {
         **out,
-        "lead": float(params["lead"]),
+        "lead": float(lead),
         "source_depths": sd,
         "receiver_depths": rd,
         "distances": d,
@@ -225,7 +237,7 @@ def _capped_pairs(out: dict) -> list[str]:
 
 def _warn_capped(pairs: list[str]) -> None:
     _warn.warn_events(
-        WavenumberCapWarning,
+        RiskySettingWarning,
         "end hspec96's wavenumber sum, capped at low frequency, short of what "
         "their static displacement needs: their static and late displacement "
         "may be far off (a larger alp, a higher max_frequency or a shorter "
@@ -280,9 +292,10 @@ def compute(
         Hz: a number, a function of a distance array, or ``(from_distance,
         rate)`` rows; distances of each rate (and duration) form one block.
     duration : float, callable or table, optional
-        Trace length (s), given the same ways; if None, `DURATION_FACTOR`
-        times the time an S wave at 90 % of the slowest S velocity takes
-        over the longest source-receiver distance of each block.
+        Trace length (s) from ``lead`` before the first P arrival on, given
+        the same ways; if None, to 1.25 times the time that the slowest S
+        wave of the model takes over the largest source-receiver distance
+        after that arrival.
     components : sequence of str, optional
         Basis components (``ZSS`` ... ``REX``, ``ZVF`` ... ``THF``); all
         fifteen if None.
@@ -319,12 +332,13 @@ def compute(
         The boundary conditions: ``"free"``, ``"halfspace"`` (the adjacent
         layer continues) or ``"rigid"``.
     lead : float, optional
-        The time (s, at least 0) from the first sample of each trace to its
-        first P arrival, or to distance / ``reduction_velocity`` when that
-        is set: a band-limited trace rings before its arrivals. One for
-        every block (stores join only with equal leads); if None,
-        `LEAD_FRACTION` of the longest trace, added to the default
-        durations. A trace may not start after its first P arrival.
+        The time (s) from the first sample of each trace to its first P
+        arrival, or to distance / ``reduction_velocity`` when that is set:
+        a band-limited trace rings before its arrivals. One for every block
+        (stores join only with equal leads); if None, `LEAD_PERIODS`
+        periods of the lowest ``max_frequency`` of the blocks. A trace must
+        start at least `MIN_LEAD_PERIODS` of them before its first P
+        arrival (not with ``legacy_hspec96``).
     reduction_velocity : float, optional
         m/s; ``inf`` starts every trace ``lead`` before the origin time.
     legacy_hspec96 : bool, default False
@@ -343,12 +357,13 @@ def compute(
     Raises
     ------
     ValueError
-        For a model without density or Q, fluid layers, bad values or a
-        request too large for memory.
+        For a model without density or Q, fluid layers, bad values, a
+        ``duration`` that ends before the first P arrival or a request too
+        large for memory.
 
     Warns
     -----
-    WavenumberCapWarning
+    RiskySettingWarning
         For source and receiver depths whose static displacement the
         low-frequency wavenumber cap leaves inaccurate (one depth under a
         free surface, or near it with one of them on it).
@@ -376,6 +391,7 @@ def compute(
     ```
     """
     params = DEFAULTS.collect(locals(), _NAMES)
+    _hspec96.check_params(**params)
     model = _layer_table(velocity_model, MODEL_COLUMNS, program=ENGINE)
     d = axis(distances, "distances")
     sd = axis(source_depths, "source_depths")
@@ -383,17 +399,10 @@ def compute(
     if sampling_rate is None:
         raise ValueError("sampling_rate is required")
     rates = rate_groups(d.tolist(), sampling_rate, duration)
-    durations = [
-        _default_duration(model, sd, rd, d[idx]) if given is None else given
-        for idx, _, given in rates
-    ]
-    if lead is None:
-        # one lead for every block (seismograms align traces on their first
-        # samples), which default durations add to their length
-        params["lead"] = LEAD_FRACTION * max(durations)
+    # one for every block, as seismograms align traces on their first samples
+    params.setdefault("lead", _default_lead(params, min(rate for _, rate, _ in rates)))
     blocks, groups, capped = [], [], []
-    for (idx, rate, given), dur in zip(rates, durations, strict=True):
-        dur = dur + params["lead"] if given is None else dur
+    for idx, rate, dur in rates:
         arrays = _arrays(
             model,
             source_depths=sd,

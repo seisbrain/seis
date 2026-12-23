@@ -15,9 +15,8 @@ import seis.pick as ap
 from seis.core import tables as T
 from seis.core._schema import PICK_SCHEMA
 from seis.warnings import (
+    MissingWaveformWarning,
     PickSkippedWarning,
-    StationSkippedWarning,
-    SuspectPickWarning,
 )
 
 PICK_COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"] + list(ap.EXTRA_COLUMNS)
@@ -181,16 +180,27 @@ def test_ar_aic_groups_and_skips():
         tr.stats.channel = tr.stats.channel.replace("N", "1").replace("E", "2")
     st[1].stats.starttime += 0.5  # trimmed to the common span
     st += Stream([trace("HHZ", onset_signal(3), station="C")])  # no horizontals
-    with pytest.warns(StationSkippedWarning, match=r"1 station\(s\).*XX\.C\.\.HH\?"):
+    with pytest.warns(MissingWaveformWarning, match=r"1 station\(s\).*XX\.C\.\.HH\?"):
         df = ap.ar_aic(st, s_pick=False)
     assert df["phase_hint"].tolist() == ["P"] and df["station"].tolist() == ["A"]
     rates = st[:3].copy()
     rates[1].stats.sampling_rate = 50.0
-    grid = st[:3].copy()
-    grid[1].stats.starttime += 0.005  # half a sample
-    for bad in (rates, grid):
-        with pytest.warns(StationSkippedWarning, match="sampling rates or sample"):
-            assert ap.ar_aic(bad).empty
+    with pytest.warns(MissingWaveformWarning, match="different sampling rates"):
+        assert ap.ar_aic(rates).empty
+
+
+@pytest.mark.parametrize("late", [0.0002, 0.004, 0.005, -0.005])
+def test_ar_aic_pairs_the_nearest_samples(late):
+    """Components up to half a sample apart: the picks of P stay, those of S
+    have the times of their own component."""
+    stream = station_stream(2)
+    want = ap.ar_aic(stream)
+    for tr in stream[1:]:
+        tr.stats.starttime += late
+    got = ap.ar_aic(stream)
+    moved = (got["time"] - want["time"]).dt.total_seconds()
+    by_phase = dict(zip(got["phase_hint"], moved, strict=True))
+    assert by_phase == {"P": 0.0, "S": pytest.approx(late, abs=1e-9)}
 
 
 def test_ar_aic_keeps_every_recording():
@@ -200,23 +210,10 @@ def test_ar_aic_keeps_every_recording():
     for tr in second:
         tr.stats.starttime += 3600
     lonely = Stream([trace("HHZ", onset_signal(6), station="A", start=T0 + 7200)])
-    with pytest.warns(StationSkippedWarning, match="at the same time"):
+    with pytest.warns(MissingWaveformWarning, match="at the same time"):
         df = ap.ar_aic(first + second + lonely)
     p = np.sort(seconds(df[df["phase_hint"] == "P"]))
     np.testing.assert_allclose(p, [25.0, 3625.0], atol=0.1)
-
-
-def test_ar_aic_warns_of_long_records():
-    """One P and one S for a record of any length."""
-    st = station_stream(4)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        ap.ar_aic(st)
-    for tr in st:
-        quiet = np.random.default_rng(1).normal(size=int(310 * RATE))
-        tr.data = np.concatenate([quiet, tr.data])
-    with pytest.warns(SuspectPickWarning, match=r"^1 record\(s\) longer than 300 s"):
-        assert len(ap.ar_aic(st)) == 2
 
 
 def test_refine_moves_late_picks_to_the_onset(stream):
@@ -300,6 +297,45 @@ def test_refine_prefers_the_pick_location():
     np.testing.assert_allclose(
         seconds(ap.refine(Stream([other]), pick)), 25.3, atol=0.02
     )
+    # whatever the names of their horizontals, of which N is looked for first
+    blank.stats.channel, other.stats.channel = "HH1", "HHN"
+    s = pick.assign(channel="HH", phase_hint="S")
+    np.testing.assert_allclose(
+        seconds(ap.refine(Stream([blank, other]), s)), 25.0, atol=0.02
+    )
+
+
+@pytest.mark.parametrize("codes", [("HHZ", "HNZ"), ("00.HHZ", "10.HHZ")])
+def test_several_channels_hold_a_pick(codes):
+    """A pick whose codes do not say which is left, whatever the order of the
+    records; one with the codes is refined and measured on its channel."""
+    stream = Stream()
+    for code, at in zip(codes, (2500, 2530), strict=True):
+        location, _, channel = code.rpartition(".")
+        one = trace(channel, onset_signal(6, at=at))
+        one.stats.location = location
+        stream.append(one)
+    ids = [tr.id for tr in stream]
+    picks = pd.DataFrame(
+        {
+            "network": "XX",
+            "station": "A",
+            "location": ["", stream[0].stats.location],
+            "channel": ["", stream[0].stats.channel[:2]],
+            "phase_hint": "P",
+            "time": [T0.ns + int(25.1e9)] * 2,
+        }
+    ).astype({"time": "datetime64[ns]"})
+    message = rf"^1 pick\(s\) left unchanged: several .*\({', '.join(ids)}\)"
+    for records in (stream, stream[::-1]):
+        with pytest.warns(PickSkippedWarning, match=message):
+            times = seconds(ap.refine(records, picks))
+        np.testing.assert_allclose(times, [25.1, 25.0], atol=0.02)
+        with pytest.warns(PickSkippedWarning, match=message):
+            out = ap.polarity(
+                records, picks.assign(time=pd.Timestamp(T0.ns + 25 * 10**9))
+            )
+        assert out["p_up"].isna().tolist() == [True, False]
 
 
 def test_refine_arrays():

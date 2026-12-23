@@ -12,7 +12,7 @@ import xarray as xr
 from patch_helpers import START, make_patch, numbered
 
 import seis
-from seis.warnings import ChannelSkippedWarning
+from seis.warnings import MissingWaveformWarning
 
 
 class TestTimeseries:
@@ -209,7 +209,7 @@ class TestObsPy:
             (seis.spool, stream),
             (seis.spool, [stream, stream[:1]]),
         ):
-            with pytest.warns(ChannelSkippedWarning) as caught:
+            with pytest.warns(MissingWaveformWarning) as caught:
                 assert [patch.shape for patch in make(given)] == [(1, 3000)]
             assert len(caught) == 1 and caught[0].filename == __file__
             message = str(caught[0].message)

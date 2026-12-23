@@ -29,8 +29,8 @@ use seis_real::{Config, Model, Phase, Picks, Row, Station, Table, associate as r
 use crate::common::settings::{apply, dump};
 use crate::common::units::{km, m};
 use crate::common::{
-    Addresses, Built, Columns, Rows, Strings, detach, detach_with, functions, rows_checked,
-    same_len, settings, value_error, view,
+    Addresses, Built, Columns, MAX_ROWS, Rows, Strings, detach, detach_with, functions,
+    rows_checked, same_len, settings, value_error, view,
 };
 
 /// Metres of one degree of arc (REAL's 111.19 km).
@@ -277,10 +277,6 @@ fn texts(
     Ok(v)
 }
 
-/// The broadcast rows (stride 0) a call accepts for its stations or picks;
-/// arrays that store their rows are bounded by their memory.
-const MAX_BROADCAST_ROWS: usize = 10_000_000;
-
 /// An output column.
 enum Col {
     F(Vec<f64>),
@@ -394,7 +390,7 @@ fn associate<'py>(
             ("station_longitude", &lon),
             ("station_elevation", &elev),
         ],
-        MAX_BROADCAST_ROWS,
+        MAX_ROWS,
     )?;
     let network = texts(station_network, "station_network", n_stations, |_| {
         String::new()
@@ -412,7 +408,7 @@ fn associate<'py>(
     if let Some(w) = &weight {
         rows.push(("pick_weight", w));
     }
-    let n_picks = rows_checked(&rows, MAX_BROADCAST_ROWS)?;
+    let n_picks = rows_checked(&rows, MAX_ROWS)?;
     drop(rows);
     let (columns, resolved) = detach(py, || {
         let ones = Array1::from_elem(if weight.is_some() { 0 } else { n_picks }, 1.0);
@@ -703,7 +699,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         "max_annealing_iterations",
         seis_real::config::MAX_ANNEALING_ITERATIONS,
     )?;
-    limits.set_item("max_broadcast_rows", MAX_BROADCAST_ROWS)?;
     m.add("LIMITS", limits)?;
     Ok(())
 }

@@ -59,6 +59,12 @@ MARKUP = re.compile(
     r"|^\s*>"  # a quote
 )
 FRONT = ("title", "subtitle")
+# A program's card on the front page: its name and the page of its guide
+CARD = re.compile(
+    r"^\[\[(?P<name>[^\]]+)\]\{\.gd-cta-title\}"
+    r".*\]\((?P<page>user-guide/[\w-]+)\.qmd(?P<anchor>#[\w-]+)?\)",
+    re.MULTILINE,
+)
 # Line breaks would end the HTML block; Quarto reads "{{" as a shortcode even
 # when escaped (it decodes entities first), so neither may appear
 UNSAFE = re.compile(r"[\x00-\x1f\x7f]|\{\{|\}\}")
@@ -154,9 +160,32 @@ def validate(record: object) -> list[dict]:
     return sorted(studies, key=lambda s: s["slug"])
 
 
+def guides(home: Path = HERE.parent / "index.qmd") -> dict[str, str]:
+    """The guide of each program on the front page, as a link from these pages."""
+    return {
+        card["name"]: f"../{card['page']}.html{card['anchor'] or ''}"
+        for card in CARD.finditer(_read(home))
+    }
+
+
+def _tags(study: dict) -> str:
+    """The seis programs a study runs, as tags that link to their guides. The
+    studies name them as the front page's cards do."""
+    links = guides()
+    tags = [
+        f'<a href="{html.escape(links[name])}">{html.escape(name)}</a>'
+        for name in study.get("programs", [])
+        if name in links
+    ]
+    return f'<span class="seis-study-programs">{" ".join(tags)}</span>' if tags else ""
+
+
 def _meta_line(study: dict) -> str:
-    """Region, programs and the seis version, as one line."""
-    parts = [study.get("region"), ", ".join(study.get("programs", [])) or None]
+    """Region, programs without a card on the front page (those of an older
+    studies.json) and the seis version, as one line."""
+    links = guides()
+    others = [name for name in study.get("programs", []) if name not in links]
+    parts = [study.get("region"), ", ".join(others) or None]
     if study.get("seis_version"):
         seis = f"seis {study['seis_version']}"
         if study.get("seis_commit"):
@@ -171,7 +200,7 @@ def study_page(study: dict) -> str:
     """The page that embeds one study."""
     url = html.escape(SITE + study["path"])
     title = html.escape(study["title"])
-    # The summary and meta line are static text, so the docs search finds them;
+    # The summary, tags and meta line are static text, so the docs search finds them;
     # the fallback's text comes from case-studies.html, so it does not
     lines = [
         "---",
@@ -185,6 +214,7 @@ def study_page(study: dict) -> str:
         "```{=html}",
         f'<div class="seis-study" data-src="{url}">',
         f'<p class="seis-study-summary">{html.escape(study["description"])}</p>',
+        *([f"<p>{tags}</p>"] if (tags := _tags(study)) else []),
         f'<p class="seis-study-meta">{html.escape(_meta_line(study))} · '
         f'<a href="{url}">View on its own</a></p>',
         f'<iframe class="seis-study-frame" src="{url}" title="{title}"></iframe>',
@@ -228,10 +258,11 @@ def index_page(studies: list[dict]) -> str:
             f'<li><a href="{href}">{html.escape(numbered_title(study))}</a>: '
             f"{html.escape(study['description'])}"
         )
-        meta = _meta_line(study)
-        items.append(
-            f"{item} <em>{html.escape(meta)}.</em></li>" if meta else item + "</li>"
-        )
+        if meta := _meta_line(study):
+            item += f" <em>{html.escape(meta)}.</em>"
+        if tags := _tags(study):
+            item += f" {tags}"
+        items.append(item + "</li>")
     # Raw HTML, so that nothing in studies.json is read as Markdown or a shortcode
     listing = (
         "\n".join(

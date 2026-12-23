@@ -7,7 +7,6 @@ checks the fast path against the general rule it replaces.
 from __future__ import annotations
 
 import datetime as dt
-import warnings
 from fractions import Fraction
 
 import numpy as np
@@ -21,12 +20,12 @@ from obspy import UTCDateTime
 from obspy.core import event as ev
 from shared import as_kind
 
-from seis.core import _frozen, select, times
 from seis.core import _objects as O
 from seis.core import _obspy as B
 from seis.core import _relative as relative
+from seis.core import select, times
 from seis.core import tables as T
-from seis.warnings import DuplicateWarning, EventSkippedWarning, TimeOutOfRangeWarning
+from seis.warnings import AdjustedWarning, DataSkippedWarning
 
 
 def _phase_rule(hints) -> np.ndarray:
@@ -139,6 +138,7 @@ def _dt_frame(n, phases=("P", "S", "Pg", "s")):
             "dt": rng.normal(size=n),
             "weight": 1.0,
             "cc": 0.5,
+            "kind": "cc",
         }
     )
 
@@ -261,16 +261,11 @@ class TestReadPicks:
         cat = _catalog(read_far=True)
         cat.events[0].magnitudes.append(cat.events[0].magnitudes[0].copy())
         with (
-            pytest.warns(EventSkippedWarning, match="smi:fp/1"),
-            pytest.warns(DuplicateWarning, match="magnitudes"),
+            pytest.warns(AdjustedWarning, match="smi:fp/1"),
+            pytest.warns(DataSkippedWarning, match="magnitudes"),
         ):
             t = T.to_tables(cat, read_picks=False)
-        assert t.events["event_id"].tolist() == ["smi:fp/0"]
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", EventSkippedWarning)
-            with pytest.warns(TimeOutOfRangeWarning):
-                t = T.to_tables(cat, read_picks=False, need_origin=False)
-        assert len(t.events) == 2
+        assert len(t.events) == 2 and t.origins["time"].isna().sum() == 1
 
     def test_frames_skip_the_pick_tables(self):
         # The pick tables of frames are not read (nor checked) either.
@@ -329,7 +324,7 @@ class TestDtEvents:
             pd.DataFrame(
                 {"event_id_1": [1, 2], "event_id_2": [2, 3], "network": "XX"}
                 | {"station": "A", "location": "", "channel": ""}
-                | {"phase": "P", "dt": 0.1, "weight": 1.0}
+                | {"phase": "P", "dt": 0.1, "weight": 1.0, "kind": "ct"}
             )
         )
         found = relative.dt_events(dt_in, np.array([1, 2]))
@@ -393,7 +388,6 @@ class TestDtTable:
         assert list(out.columns) == [
             *relative.DT_COLUMNS,
             "cc",
-            "kind",
             "pick_id_1",
             "pick_id_2",
         ]
@@ -449,17 +443,6 @@ class TestDtKinds:
             | extra
         )
 
-    def test_inferred_where_missing(self):
-        # Tables without kind (made before it) read as before: cc rows where
-        # cc is finite, catalog rows elsewhere.
-        out = relative.check_differential_times(self._table(cc=[0.9, np.nan, -0.2]))
-        assert out["kind"].tolist() == ["cc", "ct", "cc"]
-        assert out["kind"].dtype == "str"
-        out = relative.check_differential_times(self._table())
-        # No cc is made up: a table without one stays without one.
-        assert list(out.columns) == [*relative.DT_COLUMNS, "kind"]
-        assert out["kind"].tolist() == ["ct"] * 3
-
     def test_given_kinds_are_kept(self):
         # A cross-correlation time without a coefficient (a dt.cc row) stays a
         # "cc" row, told apart from catalog ones.
@@ -468,25 +451,17 @@ class TestDtKinds:
         assert out["kind"].tolist() == ["cc", "ct", "cc"]
         assert out["cc"].isna().tolist() == [True, True, False]
 
-    def test_old_and_new_tables_concatenated(self):
-        old = self._table(cc=[0.7, np.nan, np.nan])
-        new = self._table(cc=[np.nan], kind=["cc"])
-        both = pd.concat([old, new], ignore_index=True)
-        out = relative.check_differential_times(both)
-        assert out["kind"].tolist() == ["cc", "ct", "ct", "cc"]
-        empty = self._table(kind=["", None, "ct"], cc=[0.5, 0.5, 0.5])
-        out = relative.check_differential_times(empty)
-        assert out["kind"].tolist() == ["cc", "cc", "ct"]
-
-    @pytest.mark.parametrize("bad", ["CC", "catalog", 1])
+    @pytest.mark.parametrize("bad", ["CC", "catalog", 1, "", None])
     def test_unknown_kind(self, bad):
-        with pytest.raises(ValueError, match="kind must be one of"):
+        with pytest.raises(ValueError, match=r"missing columns \['kind'\]"):
+            relative.check_differential_times(self._table())
+        with pytest.raises(ValueError, match=r"kind\[1\]: must be"):
             relative.check_differential_times(self._table(kind=["ct", bad, "cc"]))
 
     def test_catalog_tables_are_ct(self, small_synthetic):
         dt = relative.catalog_differential_times(small_synthetic.catalog)
         assert len(dt) and set(dt["kind"]) == {"ct"}
-        columns = [*relative.DT_COLUMNS, "cc", "kind", "pick_id_1", "pick_id_2"]
+        columns = [*relative.DT_COLUMNS, "cc", "pick_id_1", "pick_id_2"]
         assert list(dt.columns) == columns
         empty = relative.catalog_differential_times(small_synthetic.catalog[:1])
         assert list(empty.columns) == columns and not len(empty)
@@ -618,10 +593,6 @@ class TestObsPyMakers:
         assert not B._agree(make=broken)
         slow = B._makers(False)
         assert slow[0] is ev.ResourceIdentifier and slow[3] is ev.QuantityError
-        # The frozen makers on ObsPy's own: copies of its objects.
-        error = B._frozen_maker(ev.QuantityError, "QuantityError")(uncertainty=1.0)
-        assert type(error) is _frozen.QuantityError and error.uncertainty == 1.0
-        assert error == ev.QuantityError(uncertainty=1.0)
 
     def test_slow_makers_build_the_same_catalog(self, monkeypatch):
         from shared import make_synthetic

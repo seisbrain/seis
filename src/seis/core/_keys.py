@@ -98,8 +98,8 @@ def is_pydantic(obj, *names: str) -> bool:
 
 def is_obspy(obj, *names: str) -> bool:
     """
-    Whether ``obj`` is an object of one of ObsPy's event classes ``names``
-    (a frozen one too). Does not import ObsPy.
+    Whether ``obj`` is an object of one of ObsPy's event classes ``names``.
+    Does not import ObsPy.
     """
     return _of_schema(obj, "obspy.core.event", names)
 

@@ -337,10 +337,8 @@ def test_the_default_duration_covers_the_slowest_wave():
     assert out["data"].shape[-1] == math.ceil(want * 5.0) + 1
     np.testing.assert_allclose(out["t0"].ravel(), [1.25, 2.5])
     [block] = greens.qseis.compute(MODEL, **GRID, sampling_rate=5.0)
-    end = block.get_array("t0") + block.get_array("time")[-1]
-    assert end.max() == pytest.approx(
-        1.25 * np.hypot(20000.0, 5000.0) / 2300.0, abs=0.2
-    )
+    after = block.get_array("time")[-1] - block.attrs["lead"]  # (the first P)
+    assert after == pytest.approx(1.25 * np.hypot(20000.0, 5000.0) / 2300.0, abs=0.2)
 
 
 def test_the_default_duration_reaches_the_first_arrival():
@@ -398,9 +396,9 @@ def test_a_fluid_layer_on_top():
         (dict(duration=1e308), "more than the limit"),
         (dict(duration=0.0), "duration: must be finite and positive"),
         (dict(distances=[20000.0, 10000.0]), "distances: must increase"),
-        # (its lead of a period starts the windows long before the origin,
-        # and they settle too late; `arrays` reaches the frequency step)
-        (dict(max_frequency=1e-5), "needs an FFT of more than"),
+        # (its lead starts the windows long before the origin, and they settle
+        # too late; `arrays` reaches the frequency step)
+        (dict(max_frequency=1e-5, duration=5e5), "needs an FFT of more than"),
         (dict(distances=[]), "non-empty"),
         (dict(source_depths=[np.nan]), "source_depths: must be finite"),
         (dict(distances=[0.0, 1000.0]), "distances: must be finite and > 0"),
@@ -408,8 +406,8 @@ def test_a_fluid_layer_on_top():
         (dict(components=["ZSS", "ZSS"]), "given twice"),
         (dict(slowness_window=(1.0, 0.0, 0.0, 0.0)), "slowness_window"),
         (dict(wavelet_duration_samples=1.0), "wavelet_duration_samples"),
-        (dict(duration=0.01), "no wave arrives"),
-        (dict(legacy_qseis=True, wavelet_duration_samples=80.0), "longer than"),
+        (dict(duration=0.01), "0.01 s hold no wave"),
+        (dict(legacy_qseis=True, wavelet_duration_samples=80.0), "hold no wave"),
     ],
 )
 def test_bad_inputs_raise_value_error(change, message):

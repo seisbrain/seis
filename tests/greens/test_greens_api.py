@@ -28,11 +28,10 @@ from seis import core, greens, source
 from seis.core._mechanism import tensor_from_planes
 from seis.greens._source import as_sources
 from seis.warnings import (
-    CoarseStoreWarning,
-    MissingElevationWarning,
+    AdjustedWarning,
+    MissingStationWarning,
+    RiskySettingWarning,
     SeisWarning,
-    ShortSourceWarning,
-    TimeOutOfRangeWarning,
 )
 
 T = obspy.UTCDateTime(2020, 1, 1)
@@ -187,13 +186,6 @@ def test_the_origin_of_an_event_as_a_source():
     plain.moment_tensor.derived_origin_id = ResourceIdentifier("smi:local/nowhere")
     with pytest.raises(ValueError, match="derived_origin_id smi:local/nowhere names"):
         _source_of(ev)
-    # one of a year that tables do not hold does not take the event along
-    old = Origin(
-        latitude=0.0, longitude=0.0, depth=0.0, time=obspy.UTCDateTime(1500, 1, 1)
-    )
-    ev = Event(origins=[first, old], focal_mechanisms=[mechanism(1e15, first)])
-    with pytest.warns(TimeOutOfRangeWarning):
-        assert _source_of(ev).depth == first.depth
     # the origin needs a time: the first origin's does not stand in
     ev = Event(origins=[first, Origin(latitude=0.1, longitude=0.2, depth=5000.0)])
     with pytest.raises(ValueError, match="no origin with a time"):
@@ -393,7 +385,7 @@ def test_event_seismograms_equal_source_seismograms(kind):
     src = greens.source(0.0, 0.0, 3000.0, T, moment_tensor=[1e15, -1e15, 0, 0, 0, 0])
     sta = stations([0.01], [0.0])
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", CoarseStoreWarning)
+        warnings.simplefilter("ignore", RiskySettingWarning)
         events = kind(obspy.Catalog([ev]))
         a = greens.seismograms(small_store(), events, sta)
         b = greens.seismograms(small_store(), src, sta)
@@ -413,7 +405,7 @@ def test_stations_without_an_elevation_are_at_sea_level():
     table = stations([0.018, 0.036], [0.0, 0.0]).assign(station=["A", "B"])
     src = greens.source(0.0, 0.0, 3000.0, T, moment_tensor=[1e15] * 3 + [0.0] * 3)
     want = greens.seismograms(store, src, table.assign(elevation=0.0))
-    with pytest.warns(MissingElevationWarning, match="^2 station"):
+    with pytest.warns(AdjustedWarning, match="^2 station"):
         out = greens.seismograms(store, src, table.assign(elevation=np.nan))
     for a, b in zip(out, want, strict=True):
         np.testing.assert_array_equal(a.data, b.data)
@@ -467,7 +459,7 @@ def test_seismograms_are_a_patch_per_station():
 # ------------------------------------------------------------- functions
 
 
-@pytest.mark.filterwarnings("ignore::seis.warnings.ShortSourceWarning")
+@pytest.mark.filterwarnings("ignore::seis.warnings.RiskySettingWarning")
 def test_source_time_functions_and_forces():
     store = small_store()
     out = _rows(store, source_time_function=[25.0, 25.0], stf_sampling_rate=50.0)
@@ -532,7 +524,10 @@ def test_options_and_errors():
         greens.seismograms(store, src, sta, channel_prefix="X")
     with pytest.raises(ValueError, match="no stations"):
         greens.seismograms(store, src, sta.iloc[:0])
-    with pytest.raises(ValueError, match="finite latitudes"):
+    with (
+        pytest.warns(MissingStationWarning, match="without a latitude"),
+        pytest.raises(ValueError, match="no stations"),
+    ):
         greens.seismograms(store, src, sta.assign(latitude=np.nan))
     (st,) = greens.seismograms(
         store,
@@ -551,7 +546,7 @@ def test_grouping():
     store = small_store()
     rows = {"distance": 1000.0, "azimuth": [0.0, 90.0, 45.0], "interpolation": "linear"}
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", CoarseStoreWarning)
+        warnings.simplefilter("ignore", RiskySettingWarning)
         out = _rows(store, **rows, group=[5, 2, 5])
         one = _rows(store, **rows)
         rt = _rows(store, **rows, group=[5, 2, 5], components="ZRT")
@@ -565,9 +560,9 @@ def test_grouping():
 
 def test_warnings():
     store = small_store()
-    with pytest.warns(CoarseStoreWarning, match="a tenth of the shortest S"):
+    with pytest.warns(RiskySettingWarning, match="a tenth of the shortest S"):
         _rows(store, distance=1000.0, interpolation="linear")
-    with pytest.warns(CoarseStoreWarning):
+    with pytest.warns(RiskySettingWarning):
         _rows(
             store,
             distance=1000.0,
@@ -577,14 +572,14 @@ def test_warnings():
         )
     # The shortest S wavelength at 5 Hz is 692.8 m.
     args = {"distance": 10.0, "interpolation": "linear"}
-    with pytest.warns(CoarseStoreWarning):
+    with pytest.warns(RiskySettingWarning):
         _rows(small_store(distances=[0.0, 70.0]), **args)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         _rows(small_store(distances=[0.0, 69.0]), **args)
     # The store's max_frequency is 5 Hz.
     for name, duration in (("triangle", 0.39), ("boxcar", 0.39), ("brune", 0.19)):
-        with pytest.warns(ShortSourceWarning, match="too short"):
+        with pytest.warns(RiskySettingWarning, match="too short"):
             _rows(store, source_time_function=name, duration=duration)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -639,7 +634,7 @@ def test_gaps_between_blocks():
     whole = small_store(distances=[0.0, 1000.0, 2000.0, 3000.0])
     joined = greens.concat([a, b])
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", CoarseStoreWarning)
+        warnings.simplefilter("ignore", RiskySettingWarning)
         # Between the blocks: corners from both.
         out = _rows(joined, distance=1500.0, interpolation="linear")
         both = _rows(
@@ -672,7 +667,7 @@ def test_basis_options():
     with pytest.raises(ValueError, match="location"):
         greens.basis_seismograms(store, (0.0, 0.0), sta)
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", CoarseStoreWarning)
+        warnings.simplefilter("ignore", RiskySettingWarning)
         g = greens.basis_seismograms(
             store, (0.0, 0.0, 3500.0), sta, elements=["Fz"], quantity="velocity"
         )

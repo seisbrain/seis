@@ -394,25 +394,6 @@ fn station_picks(raw: Grouped, p_window: f64, s_window: f64, legacy: bool) -> Ve
         .collect()
 }
 
-/// Twice the median distance (degrees) from a station to its nearest
-/// neighbour, or `None` with fewer than two stations or all co-located.
-fn default_radius(points: &[Point]) -> Option<f64> {
-    if points.len() < 2 {
-        return None;
-    }
-    let nearest: Vec<f64> = (0..points.len())
-        .into_par_iter()
-        .map(|i| {
-            (0..points.len())
-                .filter(|&j| j != i)
-                .map(|j| points[i].distance(&points[j], true))
-                .fold(f64::INFINITY, f64::min)
-        })
-        .collect();
-    let r = 2.0 * median(&nearest);
-    (r > 0.0).then_some(r)
-}
-
 /// The stations' extent (degrees): the distance between the corners of
 /// their latitude and longitude ranges, REAL's (`legacy`), or with the
 /// longitudes taken about their circular mean, so that a network across
@@ -519,35 +500,7 @@ pub fn associate(
     let latcenter = config.latitude_center.unwrap_or_else(|| {
         stations.iter().map(|s| s.latitude).sum::<f64>() / stations.len().max(1) as f64
     });
-    let Some(rx) = config.search_radius.or_else(|| default_radius(&points)) else {
-        if stations.is_empty() {
-            let r = Resolved {
-                search_radius: f64::NAN,
-                grid_spacing: f64::NAN,
-                longitude_spacing: f64::NAN,
-                latitude_center: latcenter,
-                association_cutoff_distance: f64::NAN,
-                vp0,
-                vs0,
-                surface_p_velocity: s_vp0,
-                surface_s_velocity: s_vs0,
-                p_window: f64::NAN,
-                s_window: f64::NAN,
-                min_interevent_time: f64::NAN,
-                max_nearest_distance: f64::NAN,
-                max_depth: config.max_depth,
-                grid_shape: (0, 0, 0),
-                n_candidates: 0,
-                n_selected: 0,
-                n_spread: 0,
-                n_too_far: 0,
-            };
-            return empty(r);
-        }
-        return Err(RealError::Config(
-            "search_radius has no default with fewer than two separate stations; give it".into(),
-        ));
-    };
+    let rx = config.search_radius.expect("checked");
     let dx = config.grid_spacing.unwrap_or(rx / 5.0);
     let (rh, dh) = (config.max_depth, config.depth_spacing);
     // REAL reads past its table for deeper nodes (zeros); refuse them

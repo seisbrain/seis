@@ -17,7 +17,7 @@ from shared import fresh_value_error, run_with_threads
 
 import seis.waveform as wf
 from seis.test import assert_runs_on_seis_pool
-from seis.warnings import MissingWindowWarning
+from seis.warnings import MissingWaveformWarning
 
 RATE = 100.0
 PER_TRACE = ["shift", "cluster", "stack_cc"]
@@ -161,7 +161,7 @@ def test_fuzz_streams(offsets, rate):
     assert len(clusters.traces) == len(traces) == len(clusters.pairs.data)
     assert clusters.linkage.shape == (max(len(traces) - 1, 0), 4)
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", MissingWindowWarning)  # empty traces
+        warnings.simplefilter("ignore", MissingWaveformWarning)  # empty traces
         out = wf.trim_to(obspy.Stream(traces), clusters, pre=0.0, post=0.0)
     # A trace not moved keeps its first sample; one moved, the sample
     # nearest its reference time, if inside.

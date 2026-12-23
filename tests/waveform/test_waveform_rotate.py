@@ -19,7 +19,7 @@ import seis.waveform as wf
 from seis import greens
 from seis.core import geo
 from seis.greens import wholespace
-from seis.warnings import ChannelSkippedWarning
+from seis.warnings import MissingWaveformWarning
 
 T0 = obspy.UTCDateTime("2024-01-01")
 #: Orientations (azimuth, dip) of a sensor turned and tilted in its hole, of
@@ -240,7 +240,7 @@ class TestOrientations:
             same(wf.rotate(spool, "->ZNE", inventory=inv), obspy.Stream(traces))
         # beside turned horizontals too, which are cut to the common stretch
         inv = inventory(("A", NORTH | {"N": (10.0, 0.0), "E": (100.0, 0.0)}))
-        with pytest.warns(ChannelSkippedWarning, match=r"1 record.*XX\.B\.\.HHZ"):
+        with pytest.warns(MissingWaveformWarning, match=r"1 record.*XX\.B\.\.HHZ"):
             found = channels(wf.rotate(spool, "->ZNE", inventory=inv))
         assert {code[-1]: len(x) for code, x in found.items()} == {
             "Z": 500,
@@ -323,7 +323,9 @@ class TestOrientations:
             first = inventory(("A", turned), end_date=change)
             return first + inventory(("A", after), start_date=change)
 
-        with pytest.warns(ChannelSkippedWarning, match="cut the records at the change"):
+        with pytest.warns(
+            MissingWaveformWarning, match="cut the records at the change"
+        ):
             assert not len(wf.rotate(traces, "->ZNE", inventory=epochs(TILTED)))
         expected = wf.rotate(traces, "->ZNE", inventory=inventory(("A", turned)))
         same(wf.rotate(traces, "->ZNE", inventory=epochs(turned)), expected)
@@ -373,7 +375,7 @@ class TestOrientations:
 
     def test_in_one_plane(self):
         of = {"Z": (0.0, -90.0), "1": (30.0, 0.0), "2": (210.0, 0.0)}
-        with pytest.warns(ChannelSkippedWarning, match=r"2 record.*in one plane"):
+        with pytest.warns(MissingWaveformWarning, match=r"2 record.*in one plane"):
             found = wf.rotate(
                 station(letters="Z12"), "->ZNE", inventory=inventory(("A", of))
             )
@@ -412,7 +414,7 @@ class TestOrientations:
         name = "start_date" if seconds > 0 else "end_date"
         end = T0 if seconds > 0 else traces[0].stats.endtime
         inv = inventory(("A", TILTED), **{name: end + seconds})
-        with pytest.warns(ChannelSkippedWarning, match="no one orientation"):
+        with pytest.warns(MissingWaveformWarning, match="no one orientation"):
             assert not len(wf.rotate(traces, "->ZNE", inventory=inv))
         inv = inventory(("A", TILTED), **{name: end + seconds / 500.0})
         assert len(wf.rotate(traces, "->ZNE", inventory=inv)) == 3
@@ -421,7 +423,7 @@ class TestOrientations:
         traces = station(letters="Z12") + station("B", letters="Z12")
         missing = {"Z": (0.0, -90.0), "1": (None, None), "2": (90.0, 0.0)}
         inv = inventory(("A", missing))
-        with pytest.warns(ChannelSkippedWarning, match=r"5 record\(s\)"):
+        with pytest.warns(MissingWaveformWarning, match=r"5 record\(s\)"):
             found = wf.rotate(
                 seis.Spool(map(seis.Patch.from_obspy, traces)), "->ZNE", inventory=inv
             )
@@ -516,7 +518,7 @@ class TestTimes:
         early = trace("XX.A..HHE", n=500)
         late = trace("XX.A..HHE", n=600, start=4.0, seed=3)
         within = trace("XX.A..HHE", n=100, start=1.0, seed=4)
-        with pytest.warns(ChannelSkippedWarning, match=r"1 record\(s\).*HHE"):
+        with pytest.warns(MissingWaveformWarning, match=r"1 record\(s\).*HHE"):
             found = wf.rotate(
                 kind(obspy.Stream([north, early, late, within])),
                 "NE->RT",
@@ -539,7 +541,7 @@ class TestTimes:
         assert {tr.stats.sampling_rate for tr in found} == {100.0}
         other = [trace("XX.A..HHN"), trace("XX.A..HHE", rate=50.0)]
         with pytest.warns(
-            ChannelSkippedWarning, match=r"2 record\(s\) left out: no NE"
+            MissingWaveformWarning, match=r"2 record\(s\) left out: no NE"
         ):
             assert not len(wf.rotate(obspy.Stream(other), "NE->RT", back_azimuth=40.0))
         # (over a million samples these rates drift apart by two samples)
@@ -547,12 +549,12 @@ class TestTimes:
             trace(f"XX.A..HH{c}", n=2_000_000, rate=r)
             for c, r in (("N", 100.0), ("E", 100.0001))
         ]
-        with pytest.warns(ChannelSkippedWarning, match=r"2 record\(s\)"):
+        with pytest.warns(MissingWaveformWarning, match=r"2 record\(s\)"):
             wf.rotate(obspy.Stream(far), "NE->RT", back_azimuth=40.0)
 
     def test_without_partner(self):
         traces = [*station(), trace("XX.B..HHN"), trace("XX.C..HHZ")]
-        with pytest.warns(ChannelSkippedWarning) as caught:
+        with pytest.warns(MissingWaveformWarning) as caught:
             found = wf.rotate(obspy.Stream(traces), "NE->RT", back_azimuth=40.0)
         assert len(caught) == 1 and "XX.B..HHN" in str(caught[0].message)
         assert sorted(tr.id for tr in found.to_obspy()) == [
@@ -565,14 +567,14 @@ class TestTimes:
     def test_every_record_is_counted(self):
         traces = [trace("XX.A..HHN", start=10.0 * k) for k in range(24)]
         with pytest.warns(
-            ChannelSkippedWarning, match=r"^23 record\(s\).*or an earlier record"
+            MissingWaveformWarning, match=r"^23 record\(s\).*or an earlier record"
         ):
             wf.rotate([*traces, trace("XX.A..HHE")], "NE->RT", back_azimuth=1.0)
 
     def test_horizontals_of_other_names(self):
         """1 and 2 stay, with a warning of what to do first."""
         traces = [*station(), *station("B", "Z12"), *station("C", "Z1")]
-        with pytest.warns(ChannelSkippedWarning) as caught:
+        with pytest.warns(MissingWaveformWarning) as caught:
             found = wf.rotate(traces, "NE->RT", back_azimuth={"XX.A": 40.0})
         assert len(caught) == 1
         message = str(caught[0].message)
@@ -583,14 +585,14 @@ class TestTimes:
     def test_bands_are_apart(self):
         """Locations, bands and instruments are not mixed."""
         codes = ["XX.A.00.HHN", "XX.A.10.HHE", "XX.A.00.BHE", "XX.A.00.HNE"]
-        with pytest.warns(ChannelSkippedWarning, match=r"4 record\(s\)"):
+        with pytest.warns(MissingWaveformWarning, match=r"4 record\(s\)"):
             assert not len(
                 wf.rotate(obspy.Stream(map(trace, codes)), "NE->RT", back_azimuth=1.0)
             )
 
     def test_patch_left_empty(self):
         patch = seis.Patch.from_obspy(trace("XX.A..HHN"))
-        with pytest.warns(ChannelSkippedWarning):
+        with pytest.warns(MissingWaveformWarning):
             found = wf.rotate(patch, "NE->RT", back_azimuth=1.0)
         assert isinstance(found, seis.Patch) and found.size == 0
 
@@ -604,7 +606,7 @@ class TestPatches:
         spool = seis.spool(tmp_path / "z.mseed")
         assert len(spool) == 1
         inv = inventory(("A", NORTH), ("B", NORTH))
-        with pytest.warns(ChannelSkippedWarning, match=r"XX\.C\.\.HHZ"):
+        with pytest.warns(MissingWaveformWarning, match=r"XX\.C\.\.HHZ"):
             found = wf.rotate(spool, "->ZNE", inventory=inv)
         assert found[0].get_array("station").to_pylist() == ["A", "B"]
         assert not found[0]._raw.is_loaded

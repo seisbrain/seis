@@ -11,8 +11,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
-from functools import partial
-from itertools import pairwise, product
+from itertools import product
 from types import MappingProxyType
 from typing import Any, cast
 
@@ -32,15 +31,9 @@ from seis.core._params import Defaults, reject_unknown
 from seis.core.velocity import _check_density, _checked_1d, velocity_at
 from seis.source import _catalog as C
 from seis.warnings import (
-    ChannelSkippedWarning,
-    ClippedWarning,
-    EnergyFailedWarning,
-    FewStationsWarning,
     FitFailedWarning,
-    MagnitudeFailedWarning,
-    PoorFitWarning,
+    MissingWaveformWarning,
     ResponseWarning,
-    SpectrumSkippedWarning,
 )
 
 # Citations shared by the functions that use the same equations
@@ -68,34 +61,6 @@ _CITE_FIT = (
 )
 _CITE_LOCAL = ("hutton1987", "bakun1984", "iaspei2013")
 
-#: Samples on a record's flat top that make it clipped: the default
-#: ``clip_samples`` (`clipped_traces()`).
-CLIP_SAMPLES = 10
-
-#: Full scale of a 24-bit digitizer (counts), and how far from it, as a share
-#: of it, a record lies that is stuck there (`_at_full_scale()`).
-_FULL_SCALE = 2.0**23
-_FULL_SCALE_BAND = 0.05
-#: A noisy plateau (`clipped_traces()`) reaches within this share of a
-#: record's range of its extreme, and stays within twice it, ...
-_FLAT_BAND = 0.01
-#: ... for at least this many samples, ...
-_FLAT_RUN = 5
-#: ... with a spread at most this many times its noise (median absolute
-#: deviations of the samples and of their second differences over sqrt(6):
-#: a constant plus noise, not a curve), ...
-_FLAT_NOISE = 1.5
-#: ... for at least this share of its half cycle (between the samples at
-#: or beyond the median around it), ...
-_FLAT_SHARE = 0.25
-#: ... and for this share, unless it has steep shoulders: the samples
-#: beside it at least this many ``_FLAT_BAND`` below its median level,
-#: for a run of at least ``_FLAT_STEEP_RUN`` samples (beside a shorter
-#: one, any fast wave is steep).
-_FLAT_STRONG = 0.4
-_FLAT_STEEP = 2.5
-_FLAT_STEEP_RUN = 8
-
 #: Former names of keywords of `spectra()` and `fit_spectra()`.
 _REPLACED = {
     "freq_min": "use freqmin",
@@ -109,7 +74,7 @@ _REPLACED = {
 DEFAULTS = Defaults(
     {
         **{k: v for k, v in _src.DEFAULTS.items() if k != "phase"},
-        "clip_samples": CLIP_SAMPLES,
+        "clip_samples": 10,
         "min_snr": 2.0,
     }
 )
@@ -122,11 +87,11 @@ kg/m³, ``free_surface``, ``p_radiation``, ``s_radiation``,
 ``geometric_spreading``, ``spreading_exponent``, ``spreading_cutoff`` in
 m, ``weighting``, ``radius_constant``, ``t_star_min``, ``t_star_max`` in
 s, ``fc_min``, ``fc_max`` in Hz, the shape ``n`` and ``gamma``,
-``mw_variability``, ``max_misfit``, ``energy_freqmin``,
+``max_misfit``, ``energy_freqmin``,
 ``energy_freqmax`` in Hz), the averages (``n_iqr``) and local
 magnitudes (``distance_correction``, ``ml_window_length`` in s,
 ``min_snr``, the least amplitude over that of the noise), and
-``clip_samples``, the samples on a flat top that make a record clipped
+``clip_samples``, the samples at full scale that make a record clipped
 (`clipped_traces()`). ``phase`` is the default phase of
 `spectra()`.
 """
@@ -155,13 +120,6 @@ _REMOVE = "remove the instrument response (remove_response(output=...))"
 #: Wood-Anderson record (its natural period is 0.8 s).
 _WA_EDGE = 1.0
 
-#: Below this number of stations the sites of an ML's stations don't average out.
-_FEW_STATIONS = 3
-
-#: Below this median ``snr`` of its fits, noise lowers the stress drop of an
-#: event by 10 % (fc of 3 Hz) to a half (14 Hz) or more (`source_parameters()`).
-LOW_SNR = 5.0
-
 _SPECTRA = ("taper_halfwidth", "smooth_width", "freqmin", "freqmax", "motion")
 _FIT = (
     "free_surface",
@@ -178,7 +136,6 @@ _FIT = (
     "fc_max",
     "n",
     "gamma",
-    "mw_variability",
     "max_misfit",
     "energy_freqmin",
     "energy_freqmax",
@@ -242,287 +199,24 @@ def _elementwise(function, *arrays):
     return float(out) if out.ndim == 0 else out
 
 
-def _clip_samples(value) -> int:
-    """``clip_samples`` checked: an integer of at least 0 (0: no check)."""
-    value = DEFAULTS.value("clip_samples", value)
-    if isinstance(value, bool) or not isinstance(value, int | np.integer) or value < 0:
-        raise ValueError(f"clip_samples must be an integer >= 0, not {value!r}")
-    return int(value)
-
-
-def _extremes(records) -> tuple[float, float]:
-    """The largest and the smallest finite sample of a channel's records
-    (minus and plus infinity without one)."""
-    top, bottom = -np.inf, np.inf
-    for x in records:
-        finite = x[np.isfinite(x)]
-        if len(finite):
-            top = max(top, float(finite.max()))
-            bottom = min(bottom, float(finite.min()))
-    return top, bottom
-
-
-def _full_scale_side(values: np.ndarray, extremes: tuple[float, float]) -> int:
+def clipped_traces(waveforms, *, clip_samples=None, full_scale=None) -> pd.DataFrame:
     """
-    The side, 1 or -1, on which a record is stuck at the full scale of a
-    24-bit digitizer, else 0: its finite samples ``values`` are whole numbers
-    (raw counts) with their median within `_FULL_SCALE_BAND` of it, and the
-    ``extremes`` of its channel are not beyond (its digitizer would have more
-    bits).
-    """
-    low, high = (_FULL_SCALE * (1.0 + s * _FULL_SCALE_BAND) for s in (-1, 1))
-    if not low <= max(extremes[0], -extremes[1]) <= high or not len(values):
-        return 0
-    median = np.median(values)
-    if abs(median) < low or not np.array_equal(values, np.rint(values)):
-        return 0
-    return 1 if median > 0 else -1
+    Find clipped records.
 
+    A digitizer that saturates holds its full-scale value, so a clipped record
+    has a flat top, where an unclipped one has a peak. A record is clipped if at
+    least ``clip_samples`` samples are at the largest or at the smallest value of
+    its channel, or at or beyond ``full_scale`` or ``-full_scale``.
 
-def _at_full_scale(data: np.ndarray, side: int) -> int:
-    """The finite samples at full scale on ``side`` (`_full_scale_side()`), 0
-    for 0."""
-    level = _FULL_SCALE * (1.0 - _FULL_SCALE_BAND)
-    return int(((side * data >= level) & np.isfinite(data)).sum()) if side else 0
+    The largest and smallest values are those of all the channel's records in
+    ``waveforms``, so give records of another gain or digitizer in a separate
+    call. A channel of one constant value is dead, not clipped, unless
+    ``full_scale`` says so.
 
-
-def _flat_samples(
-    data: np.ndarray,
-    extremes: tuple[float, float] | None = None,
-    *,
-    stretch: bool = False,
-) -> int:
-    """
-    The flat-top samples of ``data`` (`clipped_traces()`), non-finite ones
-    being gaps: those at its largest or smallest value (within 1e-9 of the
-    peak, for records scaled by a gain), or, if more, those in noisy
-    plateaus at either (`_plateaus()`); 0 for a constant record or one
-    without valid samples.
-    With ``extremes``, the largest and smallest values of the whole record
-    that ``data`` is a window of, a plateau is found only among the
-    samples within 2 % of the record's range of the record's extreme on
-    its side: a digitizer saturates only there, and a quiet window's
-    broad noisy trough is no clip. In a ``stretch`` of the record the
-    samples at its largest or smallest value count only there too, those
-    of a constant one as well.
-    """
-    data = np.asarray(data, dtype=np.float64)
-    valid = np.isfinite(data)
-    values = data if valid.all() else data[valid]
-    if not len(values):
-        return 0
-    hi, lo = values.max(), values.min()
-    floor = (-np.inf, -np.inf)
-    if extremes is not None:
-        top, bottom = extremes
-        near = 2.0 * _FLAT_BAND * (top - bottom)
-        floor = (top - near, -(bottom + near))
-    if hi == lo and not stretch:  # a dead (constant) record is not clipped
-        return 0
-    tol = 1e-9 * max(abs(hi), abs(lo))
-    sides = (values >= hi - tol, hi >= floor[0]), (values <= lo + tol, -lo >= floor[1])
-    exact = max(at.sum() if near or not stretch else 0 for at, near in sides)
-    median = float(np.median(values))
-    band = _FLAT_BAND * (hi - lo)
-    return int(
-        max(
-            exact,
-            _plateaus(data, valid, median, hi - median, band, 1.0, floor[0]),
-            _plateaus(data, valid, median, median - lo, band, -1.0, floor[1]),
-        )
-    )
-
-
-def _channel_flats(lanes: _lanes.Lanes) -> list[int]:
-    """
-    The flat-top samples of each lane (`_flat_samples()`), judged at the
-    extremes of all the lanes of its channel, since full scale belongs to
-    the channel, or those of a lane stuck at full scale
-    (`_at_full_scale()`). A flat top that a gap divides counts whole on both
-    sides: the samples at full scale that end one lane and begin the next.
-    """
-    flat = [0] * len(lanes)
-    for channel in lanes.by_channel:
-        extremes = _extremes(map(lanes.samples, channel))
-        if not extremes[0] > extremes[1] and not _full_scale_side(
-            np.array(extremes[:1]), extremes
-        ):
-            continue  # constant below full scale, or without a finite sample
-        for k in channel:
-            x = lanes.samples(k)
-            stuck = _at_full_scale(x, _full_scale_side(x[np.isfinite(x)], extremes))
-            flat[k] = max(stuck, _flat_samples(x, extremes, stretch=True))
-        tol = 1e-9 * max(map(abs, extremes))
-        for a, b in pairwise(sorted(channel, key=lanes.start.item)):
-            if lanes.start[b] <= lanes.end[a]:
-                continue
-            for level in extremes:
-                end = _leading(lanes.samples(a)[::-1], level, tol)
-                begin = _leading(lanes.samples(b), level, tol)
-                if end and begin:
-                    flat[a] = max(flat[a], end + begin)
-                    flat[b] = max(flat[b], end + begin)
-    return flat
-
-
-def _leading(x: np.ndarray, level: float, tol: float) -> int:
-    """How many samples ``x`` begins with that lie at ``level``."""
-    at = np.abs(np.asarray(x, dtype=np.float64) - level) <= tol
-    return len(at) if at.all() else int(np.argmin(at))
-
-
-def _plateaus(data, valid, median, top, band, sign, floor=-np.inf) -> int:
-    """
-    The samples of ``data`` in noisy plateaus at its extreme on one side
-    (``sign`` 1: the largest value, ``top`` above the median; -1: the
-    smallest): runs of valid samples within two ``band`` of it that reach
-    within one, of at least `_FLAT_RUN` samples, whose spread is at most
-    `_FLAT_NOISE` times their noise (a constant plus noise; a smooth
-    peak's spread is its curve; both robust to the few samples of the
-    approach), and that last at least `_FLAT_STRONG` of their half
-    cycle, or `_FLAT_SHARE` of it between steep shoulders; a half cycle
-    the record's ends cut is unknown, and counts none. None where the
-    extreme is within four ``band`` of the median: that side has no
-    excursion (a quiet baseline below one-sided peaks, or a record
-    saturated most of the time, which only its samples at the extreme
-    can show). Only samples at or beyond ``floor`` (times ``sign``) make
-    runs.
-    """
-    if top <= 4.0 * band:
-        return 0
-    enter = sign * median + top - band
-    stay = max(enter - band, floor)
-    # (Compared with the sign, not on a negated copy of a long record.)
-    above = (data >= stay if sign > 0 else data <= -stay) & valid
-    edges = np.flatnonzero(np.diff(above, prepend=False, append=False))
-    starts, ends = edges[::2], edges[1::2]
-    keep = ends - starts >= _FLAT_RUN
-    n, beyond, flat = len(data), None, 0
-    for s, e in zip(starts[keep].tolist(), ends[keep].tolist(), strict=True):
-        run = sign * data[s:e]
-        if run.max() < enter:
-            continue
-        d2 = np.diff(run, 2)
-        noise = np.median(np.abs(d2 - np.median(d2))) / np.sqrt(6.0)
-        level = np.median(run)
-        if not np.median(np.abs(run - level)) <= _FLAT_NOISE * noise:
-            continue
-        if beyond is None:  # (a gap inside a half cycle does not end it)
-            beyond = valid & (data <= median if sign > 0 else data >= median)
-        length = e - s
-        # (A half cycle longer than length / _FLAT_SHARE fails anyway, so
-        # each search stops there: the work is linear in the record.)
-        room = int(length / _FLAT_SHARE) - length
-        first, after = _next(beyond, s - 1, -1, room), _next(beyond, e, 1, room)
-        half = after - first - 1
-        if length < _FLAT_SHARE * half:
-            continue
-        if first < 0 or after >= n:
-            continue  # a half cycle the record's ends cut (a step): unknown
-        # (Both neighbours exist, the half cycle being closed; a gap is none.)
-        steep = (
-            length >= _FLAT_STEEP_RUN
-            and valid[s - 1]
-            and valid[e]
-            and level - max(sign * data[s - 1], sign * data[e]) >= _FLAT_STEEP * band
-        )
-        if steep or length >= _FLAT_STRONG * half:
-            flat += length
-    return flat
-
-
-def _next(stop: np.ndarray, start: int, step: int, room: int) -> int:
-    """The first index from ``start`` on (``step`` 1) or back (-1) at
-    which ``stop`` is True, among the ``room + 1`` samples from there;
-    else the index just past them, or ``len(stop)`` (-1) at the end.
-    Searched in growing chunks: a short half cycle costs little."""
-    n, i, size = len(stop), start, 64
-    last = start + step * room
-    while 0 <= i < n and step * (last - i) >= 0:
-        k = min(size, step * (last - i) + 1)
-        back = stop[max(i - k + 1, 0) : i + 1][::-1]
-        chunk = stop[i : i + k] if step > 0 else back
-        hit = np.flatnonzero(chunk)
-        if len(hit):
-            return i + step * int(hit[0])
-        i += step * len(chunk)
-        size *= 2
-    return i
-
-
-def _warn_clipped(names: list[str], clip_samples: int, what: str) -> None:
-    _warn.warn_events(
-        ClippedWarning,
-        f"flat-topped (at least {clip_samples} samples at or near their "
-        f"largest or smallest value: clipped?) left out{what}",
-        names,
-        noun="record(s)",
-        count=len(names),
-    )
-
-
-def clipped_traces(waveforms, *, clip_samples=None) -> pd.DataFrame:
-    """
-    Find flat-topped (clipped) records.
-
-    A digitizer that saturates holds its full-scale value, so a clipped
-    record has a flat top, where an unclipped one has a peak. A record's
-    flat-top samples (``flat_samples``) are the largest of four counts:
-    its samples at its largest or at its smallest value (within 1e-9 of
-    it, the larger of the two), its samples in noisy plateaus near its
-    largest value, those near its smallest, and those at full scale of a
-    record that is stuck there.
-
-    Full scale belongs to the channel, so each side counts only where it
-    comes within 2 % of the range of all the channel's records in
-    ``waveforms`` of their extreme: quiet noise of a few counts before a loud
-    stretch is not clipped. Where one record ends at that extreme and the
-    channel's next begins at it, a gap divided the flat top, and its
-    samples on both sides count in both. Records are of one channel by
-    their codes; one without codes is judged alone. Give records of
-    different full scales (another digitizer or gain, or scaled by
-    themselves) in separate calls: those that saturate at a lower level
-    are not found beside louder ones.
-
-    A record stuck at full scale for most of its length has no peak to
-    compare with. It is found for 24-bit digitizers only: whole numbers
-    (raw counts) whose median lies within 5 % of 8,388,608 or -8,388,608
-    counts, of a channel without a sample beyond that. All its samples in
-    that band count, also those of a constant record.
-
-    A noisy plateau is a run of at least 5 valid samples that comes
-    within 1 % of the record's range of the extreme and stays within 2 %
-    (NaN ends a run). It is a constant plus
-    noise: the median absolute deviation of its samples is at most 1.5
-    times that of their second differences over sqrt(6), where a smooth
-    peak's spread is its curve. And it lasts at least 40 % of its half
-    cycle (the samples between those at or beyond the median around it;
-    gaps inside count, the record's ends cut it and leave it unknown), or
-    at least 25 % between steep shoulders if it has at least 8 samples:
-    the samples beside it are at least 2.5 % of the range below its
-    median. A side whose extreme lies within 4 % of the range of the
-    median has no plateaus (no excursion).
-
-    The test is a heuristic. It misses plateaus with noise above about
-    1 % of their level, or with noise that is not white (filtered noise,
-    whose second differences are small); plateaus that a spike or an
-    overshoot beyond them sets more than 1 % of the range below the
-    record's extreme; mild clips (true amplitude within about 10 % of
-    full scale, a limit that depends on the sampling rate and the
-    wave's shape) unless their samples sit exactly at full scale; noisy
-    plateaus of fewer than 5 samples (clipped signals above about a tenth
-    of the sampling rate); and noisy plateaus on the median's side (a
-    record saturated most of the time) at another level than 24 bits, or
-    after the counts were scaled or their mean was taken off. It can take a
-    channel of a digitizer with more bits, whose offset happens to lie
-    there, for a stuck one, and a noisy smooth wave
-    whose top stays within 2 % of its peak for 40 % of its half cycle (a
-    flat-topped wave, such as ``tanh(3 sin(2 pi f t))`` sampled 50 times
-    a cycle) for a clipped one; a sine with a third harmonic of a ninth
-    of its amplitude, the flattest such sum, is not. Run it on the raw
-    records (counts): removing the response (a deconvolution with a
-    high-pass) bends the flat tops, so response-removed records hide most
-    clipping.
+    Clipping with noise on top (analog telemetry), and a channel that is stuck
+    near full scale, are not found without ``full_scale``: give a value a little
+    below the level where the records flatten. Run it on the raw counts:
+    removing the response bends the flat tops.
 
     Parameters
     ----------
@@ -530,8 +224,11 @@ def clipped_traces(waveforms, *, clip_samples=None) -> pd.DataFrame:
         Records, best the raw counts: a stream, or a `seis.Patch` or
         `seis.Spool` (anything `seis.spool()` reads).
     clip_samples : int, default 10
-        Flat-top samples that make a record clipped (`DEFAULTS`); 0 marks
+        Samples at full scale that make a record clipped (`DEFAULTS`); 0 marks
         none.
+    full_scale : float, optional
+        The absolute value from which on samples are at full scale (counts, or
+        the unit of ``waveforms``; default None: not checked).
 
     Returns
     -------
@@ -541,23 +238,15 @@ def clipped_traces(waveforms, *, clip_samples=None) -> pd.DataFrame:
         gaps (masked samples) is split at them, each stretch a record with
         a row of its own. ``network``, ``station``, ``location``, ``channel``,
         ``starttime``, ``patch`` (the place of the row's patch in
-        ``seis.spool(waveforms)``, from 0), ``flat_samples`` (flat-top samples, the
-        larger count) and ``clipped``.
+        ``seis.spool(waveforms)``, from 0), ``flat_samples`` (the samples at full
+        scale, on the side with more of them) and ``clipped``.
 
     Notes
     -----
-    The records of a quiet channel (a few counts), or of a slow one
-    without noise (whose peak spans samples of one value), can also sit at
-    their extreme for many samples, and a record constant but for a few
-    spikes sits at its median extreme. `wood_anderson()` leaves the records
-    this finds clipped out, and `spectra()` applies the test to each signal
-    window, both with a `ClippedWarning`. In a window, the 1 % and 2 %
-    bands are of the window's range, the samples at its extreme count
-    wherever that lies, and a noisy plateau is found only among the samples
-    within 2 % of the channel's whole range (all its records given)
-    of the channel's extreme on that side: a quiet window's broad noisy
-    trough is no clip. SourceSpec detects clipping from the shape of the
-    amplitude distribution instead (About source parameters).
+    A quiet channel (a few counts), or one that is constant but for a few spikes,
+    can also be at its largest or smallest value for many samples.
+    SourceSpec detects clipping from the shape of the amplitude distribution
+    instead (About source parameters).
 
     Examples
     --------
@@ -569,16 +258,28 @@ def clipped_traces(waveforms, *, clip_samples=None) -> pd.DataFrame:
     print(table["clipped"].sum(), "of", len(table), "clipped")  # 0 of 6 clipped
     ```
     """
-    n = _clip_samples(clip_samples)
+    n = DEFAULTS.value("clip_samples", clip_samples)
+    if isinstance(n, bool) or not isinstance(n, int | np.integer) or n < 0:
+        raise ValueError(f"clip_samples: must be an integer of at least 0, got {n!r}")
+    full = np.inf if full_scale is None else positive("full_scale", full_scale)
     lanes = _lanes.lanes(waveforms)
-    flat = _channel_flats(lanes)
+    flat = np.zeros(len(lanes), dtype=np.int64)
+    for channel in lanes.by_channel:
+        finite = [x[np.isfinite(x)] for x in map(lanes.samples, channel)]
+        top = max((float(x.max()) for x in finite if len(x)), default=0.0)
+        bottom = min((float(x.min()) for x in finite if len(x)), default=0.0)
+        if top == bottom:  # dead, or without a sample
+            top, bottom = np.inf, -np.inf
+        for k, x in zip(channel, finite, strict=True):
+            high, low = x >= min(top, full), x <= max(bottom, -full)
+            flat[k] = max(high.sum(), low.sum())
     return pd.DataFrame(
         {
             **{c: pd.array(v, dtype="str") for c, v in lanes.codes().items()},
             "starttime": pd.to_datetime(lanes.start, unit="ns"),
             "patch": lanes.patch,
-            "flat_samples": np.array(flat, dtype=np.int64),
-            "clipped": np.array([n > 0 and f >= n for f in flat], dtype=bool),
+            "flat_samples": flat,
+            "clipped": (n > 0) & (flat >= n),
         }
     )
 
@@ -986,39 +687,6 @@ def _windows(phase: str, p, s, origin, window_length, pre, noise_pre):
     return start, end, noise_end - (end - start), noise_end
 
 
-def _measured(lanes: _lanes.Lanes, k: int, first: int, n: int) -> bool:
-    """Whether the kernels measure ``n`` samples of a lane from ``first`` on: not
-    with a missing one, or with more than a quarter beyond the ends."""
-    begin, stop = max(first, 0), min(first + n, int(lanes.npts[k]))
-    inside = stop - begin
-    return 0 < inside == lanes.finite(k, begin, stop) and (n - inside) * 4 <= n
-
-
-def _spectra_record(lanes: _lanes.Lanes, pick: int, w: tuple, k: int) -> tuple:
-    """What puts the records of one channel in order for `spectra()`: first those
-    of which both windows ``w`` (`_windows()`) are measured, then those with the
-    most of them, then those at a rate that each component of the instrument has
-    among its first: only at one rate are they combined."""
-
-    def windows(k: int) -> tuple:
-        s, e, a, b = (lanes.since(t, k) for t in w)
-        # (the samples as in spectrum.rs: the noise as many as the signal, to its end)
-        signal, n, noise, m = (
-            math.floor(t * lanes.rate[k] + 0.5) for t in (s, e - s, a, b - a)
-        )
-        both = [_measured(lanes, k, i, n + 1) for i in (signal, noise + m - n)]
-        return not all(both), -lanes.held(k, (min(w), max(w)))
-
-    net, sta, loc, channel = map(str, lanes.codes(k).values())
-    shared = True
-    for component in lanes.by_instrument[net, sta, loc, channel[:-1]].values():
-        keys = {i: windows(i) for i in component if lanes.holds(i, pick)}
-        first = min(keys.values(), default=None)
-        rates = [lanes.rate[i] for i, key in keys.items() if key == first]
-        shared &= not rates or lanes.rate[k] in rates
-    return *windows(k), not shared
-
-
 def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
     """The rows of `spectra()`: one per channel of each picked station."""
     refs = C.origins(tables)
@@ -1047,8 +715,7 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
             missing.append(f"{pk.network}.{pk.station}")
             continue
         pick = s if phase == "S" else p
-        key = partial(_spectra_record, lanes, pick, w)
-        found, without = lanes.covering(positions, pick, (min(w), max(w)), key)
+        found, without = lanes.covering(positions, pick, (min(w), max(w)))
         missing += [f"{code} ({pk.event_id})" for code in without]
         for i in found:
             codes = lanes.codes(i)
@@ -1155,7 +822,6 @@ def spectra(
     freqmin=None,
     freqmax=None,
     motion=None,
-    clip_samples=None,
     **kwargs,
 ) -> Patch:
     """
@@ -1168,7 +834,9 @@ def spectra(
     S-P time) and lasts ``window_length`` (a P window ends at the S
     pick). The noise window, as long, ends ``noise_pre_time`` before the
     P pick plus its length, and at most where a P window would start (at
-    the origin time without a P pick). Each window is tapered, its
+    the origin time without a P pick). Of several records of a channel, the
+    first listed that holds all from the one window to the other without a
+    missing sample is used. Each window is tapered, its
     amplitude spectrum ``|DFT| Δt`` integrated to displacement, cut to
     ``[freqmin, freqmax]``, smoothed in log frequency and sampled on a
     common log-spaced grid; the channels of an instrument (location and
@@ -1177,10 +845,10 @@ def spectra(
     the one `fit_spectra()` fits. Select the components to combine with
     `seis.Spool.select()` first (SourceSpec's default combines all three).
     An event without a pick of ``phase`` is left out with an
-    `EventSkippedWarning`, a channel of which no record holds the pick with a
-    `MissingWaveformWarning`, and an instrument with a flat-topped (clipped)
-    signal window with a `ClippedWarning` (`clipped_traces()`; check the raw records
-    too, as removing the response hides most clipping).
+    `EventSkippedWarning`, and a channel of which no record holds the pick with a
+    `MissingWaveformWarning`. Clipping is not looked for here: run
+    `clipped_traces()` on the raw counts and leave out what it marks, before you
+    remove the response.
 
     Parameters
     ----------
@@ -1210,10 +878,6 @@ def spectra(
     motion : str, optional
         The waveforms' ground motion: ``"displacement"`` (m),
         ``"velocity"`` (m/s, default) or ``"acceleration"`` (m/s²).
-    clip_samples : int, optional
-        Flat-top samples of a signal window (`clipped_traces()`; a noisy
-        plateau only near the extremes of the channel's whole record) that
-        make it clipped (default 10; 0: no check).
     **kwargs
         Unknown keywords raise ``TypeError``.
 
@@ -1233,7 +897,7 @@ def spectra(
         phase. ``spec.select(station="S01")`` takes the spectra of a station,
         ``spec.select(combined=spec.get_array("combined"))`` the combined
         ones. Windows without a spectrum are left out with a
-        `SpectrumSkippedWarning`.
+        `MissingWaveformWarning`.
 
     Examples
     --------
@@ -1259,7 +923,6 @@ def spectra(
     noise_pre = not_negative(
         "noise_pre_time", DEFAULTS.value("noise_pre_time", noise_pre_time)
     )
-    clip = _clip_samples(clip_samples)
     T.check_input(catalog)
     tables = T.to_tables(catalog)
     lanes = _lanes.lanes(waveforms)
@@ -1269,8 +932,6 @@ def spectra(
     _check_motion(lanes, used, motion)
     band = DEFAULTS.value("freqmin", freqmin), DEFAULTS.value("freqmax", freqmax)
     _check_band(lanes, used, *band)
-    if clip:
-        rows = _unclipped(rows, lanes, clip)
     rel = np.array([r["relative"] for r in rows], dtype=np.float64).reshape(-1, 4)
     lanes, lane = lanes.used([r["lane"] for r in rows])
     out = _src.spectra(
@@ -1314,47 +975,6 @@ def _check_band(lanes: _lanes.Lanes, used, freqmin: float, freqmax: float) -> No
     )
 
 
-def _unclipped(rows: list[dict], lanes: _lanes.Lanes, clip: int) -> list[dict]:
-    """
-    The rows of `spectra()` without the instruments (groups) of which a
-    channel's signal window is flat-topped, its noisy plateaus found only
-    near the extremes of all the lanes of the channel (`_flat_samples()`),
-    or at full scale in a lane that is stuck there (`_at_full_scale()`), with
-    one `ClippedWarning`; the groups renumbered.
-    """
-    used, extremes, sides = {r["lane"] for r in rows}, {}, {}
-    channels = [c for c in lanes.by_channel if not used.isdisjoint(c)]
-    lanes.check_codes([k for channel in channels for k in channel])
-    for channel in channels:
-        both = _extremes(map(lanes.samples, channel))
-        extremes |= dict.fromkeys(channel, both)
-        for k in used.intersection(channel):
-            x = lanes.samples(k)
-            sides[k] = _full_scale_side(x[np.isfinite(x)], both)
-    clipped, names = set(), []
-    for r in rows:
-        d, rate = lanes.samples(r["lane"]), lanes.rate[r["lane"]]
-        # the window's samples as the Rust spectra plan it (spectrum.rs,
-        # plan: start and length rounded half away from zero)
-        s, e = r["relative"][:2]
-        if not (np.isfinite(s) and np.isfinite(e) and e >= s):
-            continue  # no window (the spectrum's status says why)
-        start = int(np.copysign(np.floor(abs(s * rate) + 0.5), s * rate))
-        n = int(np.floor((e - s) * rate + 0.5)) + 1
-        window = d[max(start, 0) : max(start + n, 0)]
-        stuck = _at_full_scale(window, sides[r["lane"]])
-        if max(stuck, _flat_samples(window, extremes=extremes[r["lane"]])) >= clip:
-            clipped.add(r["group"])
-            names.append(
-                f"{r['event_id']}:{r['network']}.{r['station']}."
-                f"{r['location']}.{r['channel']}"
-            )
-    _warn_clipped(names, clip, " with their instrument's other channels")
-    kept = [r for r in rows if r["group"] not in clipped]
-    groups = {g: k for k, g in enumerate(dict.fromkeys(r["group"] for r in kept))}
-    return [dict(r, group=groups[r["group"]]) for r in kept]
-
-
 def _spectra_patch(rows, out, phase) -> Patch:
     """The patch of `spectra()` from its rows and the binding's output."""
     first = {}
@@ -1370,7 +990,7 @@ def _spectra_patch(rows, out, phase) -> Patch:
     status = out["status"]
     ok = status == 0
     _warn.warn_events(
-        SpectrumSkippedWarning,
+        MissingWaveformWarning,
         "have no spectrum (see seis.source.SPECTRUM_STATUS)",
         [
             f"{m['event_id']}:{m['network']}.{m['station']}.{m['location']}."
@@ -1483,7 +1103,6 @@ def fit_spectra_arrays(
     fc_max=None,
     n=None,
     gamma=None,
-    mw_variability=None,
     max_misfit=None,
     energy_freqmin=None,
     energy_freqmax=None,
@@ -1520,7 +1139,7 @@ def fit_spectra_arrays(
         As for `fit_spectra()`.
     t_star_min, t_star_max, fc_min, fc_max, n, gamma : optional
         As for `fit_spectra()`.
-    mw_variability, max_misfit, energy_freqmin, energy_freqmax : optional
+    max_misfit, energy_freqmin, energy_freqmax : optional
         As for `fit_spectra()`.
     **kwargs
         Unknown keywords raise ``TypeError``.
@@ -1579,7 +1198,6 @@ def fit_spectra(
     fc_max=None,
     n=None,
     gamma=None,
-    mw_variability=None,
     max_misfit=None,
     energy_freqmin=None,
     energy_freqmax=None,
@@ -1657,8 +1275,6 @@ def fit_spectra(
         directly comparable with Brune's; compare shapes by ``misfit``. With
         ``n <= 1.5`` the shape's energy is infinite and the radiated energy
         has `ENERGY_STATUS` 5.
-    mw_variability : float, optional
-        Allowed Mw above and below the spectrum's range (default 0.1).
     max_misfit : float, optional
         Largest root-mean-square misfit (magnitude units) of a fit to keep
         (default none).
@@ -1690,7 +1306,7 @@ def fit_spectra(
         without an energy (energy status other than 0, most often 3: the
         noise integral is at least the signal's) keep their other
         parameters, with NaN energy, Me and apparent stress, and are
-        named in one `EnergyFailedWarning`.
+        named in one `FitFailedWarning`.
 
     Notes
     -----
@@ -1825,7 +1441,7 @@ def fit_spectra(
     )
     lost = table[(table["status"] == 0) & (table["energy_status"] != 0)]
     _warn.warn_events(
-        EnergyFailedWarning,
+        FitFailedWarning,
         "have no radiated energy, Me or apparent stress "
         "(see seis.source.ENERGY_STATUS)",
         named(lost, "energy_status"),
@@ -1864,7 +1480,8 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     -------
     pandas.DataFrame
         One row per event with a usable fit: ``event_id``, ``n_stations``
-        (distinct stations with a usable fit), and for each of ``mw``,
+        (distinct stations with a usable fit), ``snr`` (the median
+        signal-to-noise ratio of the fits averaged for fc), and for each of ``mw``,
         ``m0`` (N·m), ``fc`` (Hz), ``t_star`` (s), ``radius`` (m), ``stress_drop`` (Pa),
         ``quality_factor``, ``energy`` (J), ``apparent_stress`` (Pa) and
         ``me`` the value with ``<name>_lower`` and ``<name>_upper``
@@ -1874,9 +1491,7 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
         (fits averaged: one per instrument, as in SourceSpec; which ones,
         `averaged_fits()`), and
         ``mw_stations``, ``energy_stations`` and ``me_stations`` (distinct
-        stations among the fits averaged, the magnitudes' station count),
-        and ``n_iqr`` (the outlier limit, ``inf`` for none, which
-        `spectral_magnitudes()` reads).
+        stations among the fits averaged, the magnitudes' station count).
 
     Notes
     -----
@@ -1903,23 +1518,14 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     interval $[10^{\bar{x} - \sigma}, 10^{\bar{x} + \sigma}]$.
 
     Noise adds to the spectra above the corner, which lowers fc and the
-    stress drop of every station alike, so the intervals do not show it. An
-    event whose averaged fits have a median ``snr`` below 5 is named in a
-    `PoorFitWarning`.
+    stress drop of every station alike, so the intervals do not show it: keep
+    ``params[params.snr >= 5]``.
     """
-    k = _n_iqr(n_iqr)
-    good, out, weights = _averages(fits, k)
-    if "snr" in good:
-        snr = pd.Series(floats(good["snr"], "fits.snr"))[weights["fc"] > 0]
-        snr = snr.groupby(good["event_id"], sort=False)
-        _warn.warn_events(
-            PoorFitWarning,
-            f"with a median signal-to-noise ratio (snr) below {LOW_SNR:g}: noise "
-            "lowers fc and the stress drop, by about half at 3, and the intervals "
-            "do not show it",
-            [f"{e} ({x:.1f})" for e, x in snr.median().items() if x < LOW_SNR],
-        )
-    out["n_iqr"] = np.inf if k is None else k
+    good, out, weights = _averages(fits, _n_iqr(n_iqr))
+    snr = good["snr"] if "snr" in good else np.full(len(good), np.nan)
+    snr = pd.Series(floats(snr, "fits.snr")).where(weights["fc"] > 0)
+    snr = snr.groupby(pd.factorize(good["event_id"])[0]).median()
+    out.insert(2, "snr", snr.to_numpy())
     return out
 
 
@@ -1982,7 +1588,7 @@ def _averages(fits: pd.DataFrame, k: float | None):
     """
     The good fits of ``fits`` (status 0) in event order, with ``_row``,
     their position in ``fits``; the table of `source_parameters()` without
-    its ``n_iqr`` column; and each good fit's weight in its event's
+    its ``snr``; and each good fit's weight in its event's
     average of each parameter.
     """
     required = ("event_id", "network", "station", "status", "mw")
@@ -2047,52 +1653,8 @@ def _averages(fits: pd.DataFrame, k: float | None):
     return good, out, weights
 
 
-# The columns of source_parameters() that spectral_magnitudes() reads.
-_MAGNITUDE_FIELDS = (
-    "mw",
-    "mw_lower",
-    "mw_upper",
-    "mw_stations",
-    "me",
-    "me_lower",
-    "me_upper",
-    "me_stations",
-    "m0",
-    "fc",
-    "stress_drop",
-    "energy",
-    "t_star",
-    "radius",
-)
-
-
-def _check_parameters(parameters: pd.DataFrame, again: pd.DataFrame) -> None:
-    """
-    Raise a ``ValueError`` naming the first of the event ids and
-    `_MAGNITUDE_FIELDS` where ``parameters`` differs from ``again``, the
-    parameters recomputed from the fits.
-    """
-    differ = "parameters are not the source_parameters() of fits: {} differs"
-    ids = parameters["event_id"].astype(str)
-    if ids.duplicated().any() or set(ids) != set(again["event_id"]):
-        raise ValueError(differ.format("event_id"))
-    redo = again.set_index("event_id").loc[ids]
-    for name in _MAGNITUDE_FIELDS:
-        mine = parameters[name].to_numpy(dtype=np.float64)
-        # (Station counts are counts: equal, not close.)
-        rtol = 0.0 if name.endswith("_stations") else 1e-9
-        if not np.allclose(
-            redo[name].to_numpy(dtype=np.float64),
-            mine,
-            rtol=rtol,
-            atol=0.0,
-            equal_nan=True,
-        ):
-            raise ValueError(differ.format(name))
-
-
 @cite("satriano2024sourcespec", *_CITE_MOMENT, *_CITE_ENERGY_MAGNITUDE)
-def spectral_magnitudes(catalog, fits: pd.DataFrame, parameters: pd.DataFrame):
+def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr=None):
     r"""
     Add the moment and energy magnitudes of `source_parameters()`, with
     their station magnitudes, to their events.
@@ -2118,47 +1680,25 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, parameters: pd.DataFrame):
     catalog : obspy.core.event.Catalog, pydantic catalog or EventTables
         The events.
     fits : pandas.DataFrame
-        The table of `fit_spectra()` that ``parameters`` averages.
-    parameters : pandas.DataFrame
-        The table of `source_parameters()` of ``fits``.
+        The table of `fit_spectra()`. To leave out events, leave out their fits.
+    n_iqr : float, optional
+        Outlier limit in interquartile ranges, as in `source_parameters()`
+        (default 1.5); ``numpy.inf`` keeps every fit.
 
     Returns
     -------
     obspy.core.event.Catalog, pydantic catalog or EventTables
         The catalog, of the kind of ``catalog``, with the magnitudes.
-        Events without a magnitude raise a `MagnitudeFailedWarning`.
-
-    Raises
-    ------
-    ValueError
-        If ``parameters`` is not the table of `source_parameters()` of
-        ``fits``: a column is missing, or its event ids or a value it
-        uses differ from the parameters of ``fits`` (the error names the
-        column).
+        Events without a magnitude raise a `FitFailedWarning`.
     """
-    missing = [
-        c
-        for c in ("event_id", "n_iqr", *_MAGNITUDE_FIELDS)
-        if c not in parameters.columns
-    ]
-    if missing:
-        raise ValueError(
-            f"parameters must be a table of source_parameters(); missing {missing}"
-        )
-    limit = pd.unique(parameters["n_iqr"].to_numpy(dtype=np.float64))
-    if len(limit) > 1:
-        raise ValueError("parameters must come from one source_parameters() call")
-    good, again, weights = _averages(fits, _n_iqr(limit[0]) if len(limit) else None)
-    _check_parameters(parameters, again)
+    good, par, weights = _averages(fits, _n_iqr(n_iqr))
     T.check_input(catalog)
     tables = T.to_tables(catalog)
     refs = C.origins(tables)
-    # The magnitudes are the recomputed parameters (event ids as str, as
-    # the tables', counts as int), which the check found equal.
-    par = again[again["event_id"].isin(refs.index)]
+    par = par[par["event_id"].isin(refs.index)]
     has = np.isfinite(par["mw"].to_numpy(dtype=np.float64))
     lost = set(refs.index) - set(par.loc[has, "event_id"])
-    _warn.warn_events(MagnitudeFailedWarning, "have no moment magnitude", sorted(lost))
+    _warn.warn_events(FitFailedWarning, "have no moment magnitude", sorted(lost))
     par = par[has]
     ids = par["event_id"].to_numpy(dtype=object)
     origin_ids = refs.loc[ids, "resource_id"].to_numpy(dtype=object)
@@ -2320,8 +1860,9 @@ def horizontal_peaks(waveforms) -> pd.DataFrame:
     The two horizontal components of an instrument (channels ending in N
     and E, else 1 and 2, of one location and band) are cut to their
     common span; for traces in segments, the common spans of every pair
-    of segments (with one sampling rate and sample times within 1% of an
-    interval) are measured together. The combinations (Boore et al., 2006; Boore, 2010):
+    of segments (with one sampling rate) are measured together, paired sample
+    by sample, up to half a sample apart. The combinations (Boore et al., 2006;
+    Boore, 2010):
     ``larger`` (the larger of the two peaks), ``geometric_mean``
     (``sqrt(peak1 peak2)``), ``vector_sum`` (the peak of
     ``sqrt(x1² + x2²)``), ``rotd50`` and ``rotd100`` (the median and the
@@ -2386,7 +1927,7 @@ def horizontal_peaks(waveforms) -> pd.DataFrame:
 
 
 @cite("uhrhammer1990", *OBSPY)
-def wood_anderson(waveforms, *, motion=None, clip_samples=None):
+def wood_anderson(waveforms, *, motion=None):
     """
     Simulate a Wood-Anderson seismometer: its displacement (m).
 
@@ -2395,6 +1936,8 @@ def wood_anderson(waveforms, *, motion=None, clip_samples=None):
     measured by Uhrhammer & Collins, 1990), applied in the frequency domain as
     ObsPy's ``simulate_seismometer`` does without its taper, mean
     removal and PITSA detrend (remove the mean and taper first if needed).
+    Clipping is not looked for here: run `clipped_traces()` on the raw counts and
+    leave out what it marks, before you remove the response.
 
     Parameters
     ----------
@@ -2405,32 +1948,17 @@ def wood_anderson(waveforms, *, motion=None, clip_samples=None):
     motion : str, optional
         ``"displacement"`` (m), ``"velocity"`` (m/s, default) or
         ``"acceleration"`` (m/s²).
-    clip_samples : int, optional
-        Flat-top samples that make a record clipped, each judged with the
-        other records of its channel (`clipped_traces()`; default 10; 0: no
-        check).
 
     Returns
     -------
     Patch or Spool
         Wood-Anderson displacement (m) with the coordinates of the input: a
-        patch for a patch, else a spool. Flat-topped (clipped) records are
-        left out with a `ClippedWarning` (`clipped_traces()`; check the raw
-        records too, as removing the response hides most clipping), so
-        `local_magnitudes()` uses none; a patch keeps its other channels.
+        patch for a patch, else a spool.
     """
     params = {"motion": DEFAULTS.value("motion", motion)}
     _src.check_spectra_params(**params)
-    clip = _clip_samples(clip_samples)
     lanes = _lanes.lanes(waveforms)
     _check_motion(lanes, range(len(lanes)), motion)
-    if clip:
-        bad = np.array(_channel_flats(lanes), dtype=np.int64) >= clip
-        starts = lanes.start.view("datetime64[ns]")
-        _warn_clipped(
-            [f"{lanes.ids[k]} at {starts[k]}Z" for k in np.flatnonzero(bad)], clip, ""
-        )
-        lanes = lanes.take(~bad)
     out = _src.wood_anderson(lanes.data, lanes.rate, **params)
     return lanes.like(out, data_units="m", data_type="displacement")
 
@@ -2482,31 +2010,6 @@ def _first_noise(quiet, length: float):
     return np.maximum(quiet - length, _WA_EDGE)
 
 
-def _ml_record(
-    lanes: _lanes.Lanes, window: tuple[int, int], quiet: int, noise: bool, k: int
-) -> tuple:
-    """What puts the records of one channel in order for `local_magnitudes()`:
-    first those with a peak in ``window`` (ns), then those with the most of it,
-    then, if ``noise`` counts, those with a peak in the noise that ends at
-    ``quiet`` (ns), then with the most noise."""
-
-    def peak(start: float, end: float) -> bool:
-        a, b = (math.floor(t * lanes.rate[k] + 0.5) for t in (start, end))
-        return _measured(lanes, k, a, b + 1 - a)
-
-    length = (window[1] - window[0]) / C.NS
-    start, last = lanes.since(window[0], k), lanes.since(quiet, k)
-    first = float(_first_noise(last, length))
-    quieter = noise and last - first >= _WA_EDGE and peak(first, last)
-    most = window[1] - window[0], quiet - int(lanes.start[k]) - round(_WA_EDGE * C.NS)
-    return (
-        not peak(start, start + length),
-        -lanes.held(k, window),
-        not quieter,
-        -min(most) if quieter else 0,
-    )
-
-
 @cite(*_CITE_LOCAL, "uhrhammer1990", *OBSPY)
 def local_magnitudes(
     catalog,
@@ -2526,13 +2029,12 @@ def local_magnitudes(
     For each event's reference origin and each station with a pick, the
     peak absolute Wood-Anderson displacement of each horizontal channel
     (ending in N, E, 1 or 2) is read from ``signal_pre_time`` before the
-    S pick (else the P pick) for ``ml_window_length``, of several records that
-    hold it one whose noise before P can be measured too; a channel of which
-    no record holds that pick is left out with a `MissingWaveformWarning`,
-    and one whose peak is less than ``min_snr`` times that of the noise before
-    P with a `ChannelSkippedWarning`; a `FewStationsWarning` names the events
-    that lost whole stations to this and have an ML of fewer than three. A channel's
-    ML is `local_magnitude()` at the hypocentral distance; a station's the mean of its
+    S pick (else the P pick) for ``ml_window_length``, of several records of a
+    channel on the first listed that holds this window without a missing sample;
+    a channel of which no record holds that pick is left out with a
+    `MissingWaveformWarning`, and one whose peak is less than ``min_snr`` times
+    that of the noise before P with a `MissingWaveformWarning`. A channel's ML is
+    `local_magnitude()` at the hypocentral distance; a station's the mean of its
     channels; the event's the mean of its stations after rejecting outliers beyond
     ``n_iqr`` interquartile ranges, with the standard deviation as its uncertainty, none
     from one station (see Notes).
@@ -2550,7 +2052,10 @@ def local_magnitudes(
     signal_pre_time : float, optional
         Window start before the pick (s, default 1).
     ml_window_length : float, optional
-        Window length (s, default 15).
+        Window length (s, default 15). A station without an S pick is measured
+        from its P pick: make the window several seconds longer than S - P
+        (about 1 s for every 8 km) plus ``signal_pre_time``, so that it holds
+        the S wave, or its ML is that of the P wave.
     min_snr : float, optional
         The least ratio of a channel's peak to that of the noise (default 2; 0:
         no check). The noise window, as long, ends ``signal_pre_time`` before
@@ -2558,7 +2063,8 @@ def local_magnitudes(
         into the record, after the edge effects of the simulation. A record
         with less than 1 s of noise is not checked: with the defaults, one that
         starts less than 3 s before the P pick. Nor is one with missing samples
-        in it.
+        in it. Leaving out noise favours stations that read high, so leave out
+        events with few stations too: ``ml[ml.station_count >= 3]``.
     n_iqr : float, optional
         Outlier limit in interquartile ranges (default 1.5); ``numpy.inf``
         keeps every station.
@@ -2571,7 +2077,9 @@ def local_magnitudes(
         The catalog, of the kind of ``catalog``, with an ``ML`` magnitude
         per event (preferred when the event had no preferred magnitude), an
         ``AML`` amplitude per channel (zero-to-peak, m, its pick and
-        window) and an ``ML`` station magnitude per amplitude. The
+        window; its ``snr`` is the channel's peak over that of the noise before
+        P, missing where that can't be measured or is zero) and an ``ML`` station
+        magnitude per amplitude. The
         magnitude's station magnitude contributions weigh each channel by
         its station's share of the average (equal shares, 0 for an
         outlier) divided among the station's channels, so the weighted
@@ -2632,9 +2140,7 @@ def local_magnitudes(
             quiet = int(pd.Timestamp(refs.at[pk.event_id, "time"]).value)
         else:
             quiet = int(pd.Timestamp(pk.p_time).value) - round(pre * C.NS)
-        window = begin, finish
-        key = partial(_ml_record, lanes, window, quiet, min_snr > 0)
-        found, without = lanes.covering(horizontal, t_ns, window, key)
+        found, without = lanes.covering(horizontal, t_ns, (begin, finish))
         missing += [f"{code} ({pk.event_id})" for code in without]
         for i in found:
             codes = lanes.codes(i)
@@ -2683,14 +2189,14 @@ def local_magnitudes(
         )
 
     out = measure(slice(None), start, start + length)
-    table = table.assign(distance=geo.distance, **out, snr=np.inf)
-    known = np.flatnonzero((quiet - first >= _WA_EDGE) & (min_snr > 0))
+    table = table.assign(distance=geo.distance, **out, snr=np.nan)
+    known = np.flatnonzero(quiet - first >= _WA_EDGE)
     noise = measure(known, first[known], quiet[known])["amplitude"]
-    with np.errstate(divide="ignore", invalid="ignore"):
-        table.loc[known, "snr"] = out["amplitude"][known] / noise
+    noise = np.where(noise > 0, noise, np.nan)  # QuakeML has no infinite ratio
+    table.loc[known, "snr"] = out["amplitude"][known] / noise
     weak = (table["status"] == 0) & (table["snr"] < min_snr)
     _warn.warn_events(
-        ChannelSkippedWarning,
+        MissingWaveformWarning,
         f"with a peak less than {min_snr:g} times that of the noise before P left out",
         [
             f"{r.network}.{r.station}.{r.location}.{r.channel} "
@@ -2708,6 +2214,7 @@ def local_magnitudes(
         type=["AML"] * len(good),
         category=["point"] * len(good),
         unit=["m"] * len(good),
+        snr=good["snr"].to_numpy(dtype=np.float64),
         magnitude_hint=["ML"] * len(good),
         pick_id=good["pick_id"].to_numpy(dtype=object),
         network=good["network"].to_numpy(dtype=object),
@@ -2723,7 +2230,6 @@ def local_magnitudes(
     )
     good = good.assign(amplitude_id=amplitudes["resource_id"].to_numpy(dtype=object))
     magnitudes, station_rows = _event_local_magnitudes(tables, refs, good, k)
-    _warn_few_stations(magnitudes, good, table[weak])
     return T.output_results(
         catalog,
         tables,
@@ -2732,25 +2238,6 @@ def local_magnitudes(
             "magnitudes": magnitudes,
             "events": C.station_magnitude_events(station_rows),
         },
-    )
-
-
-def _warn_few_stations(magnitudes, good: pd.DataFrame, weak: pd.DataFrame) -> None:
-    """One `FewStationsWarning` for the events of ``magnitudes`` with fewer than
-    `_FEW_STATIONS` stations that lost a station to noise: one with channels in
-    ``weak`` and none in ``good``."""
-    station = ["event_id", "network", "station"]
-    lost = pd.MultiIndex.from_frame(weak[station])
-    lost = lost.difference(pd.MultiIndex.from_frame(good[station]))
-    few = magnitudes[
-        (magnitudes["station_count"] < _FEW_STATIONS).to_numpy(dtype=bool)
-        & magnitudes["event_id"].isin(lost.get_level_values("event_id")).to_numpy()
-    ]
-    _warn.warn_events(
-        FewStationsWarning,
-        f"have a local magnitude of fewer than {_FEW_STATIONS} stations, after "
-        "others were left out as noise: it carries the sites of these stations",
-        few["event_id"] + " (" + few["station_count"].astype(int).astype(str) + ")",
     )
 
 
@@ -2773,7 +2260,7 @@ def _event_local_magnitudes(tables, refs, good: pd.DataFrame, k: float | None):
     keep = np.isfinite(s["value"])
     ids = np.asarray(events, dtype=object)
     lost = sorted(set(refs.index) - set(ids[keep]))
-    _warn.warn_events(MagnitudeFailedWarning, "have no local magnitude", lost)
+    _warn.warn_events(FitFailedWarning, "have no local magnitude", lost)
     # Each channel's weight: its station's share over the station's channels.
     stations["weight"] = s["weight"] / stations["size"].to_numpy()
     stations["event_ml"] = s["value"][codes]

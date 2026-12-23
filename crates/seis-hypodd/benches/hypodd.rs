@@ -63,7 +63,7 @@ fn hypodd_config(solver: Solver) -> HypoddConfig {
         min_ds: -999.0,
         max_ds: -999.0,
         max_gap: -999.0,
-        obs_ct: 8,
+        min_obs: 8,
         solver,
         iterations: vec![set(-9.0), set(6.0)],
         ..HypoddConfig::new(SyntheticConfig::default().model)

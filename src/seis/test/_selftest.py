@@ -674,7 +674,7 @@ def _check_greens(data: _Data) -> str:
     tensor = np.array([-0.4, 0.1, 0.3, 0.2, -0.5, 0.6]) * 1e15
     one, other = (
         at_station(
-            engine.compute(model, duration=16.0, lead=4.0, **grid),
+            engine.compute(model, duration=16.0, **grid),
             tensor,
             source_time_function="brune",
             duration=1.0,
@@ -739,7 +739,12 @@ def _check_real(data: _Data) -> str:
     half_space = velocity.layered_model([0.0], [6000.0], [3500.0])
     ex = examples.make_synthetic(model=half_space)
     picks = ex.catalog.picks
-    out = real.associate(picks.drop(columns="event_id"), ex.inventory, (6000.0, 3500.0))
+    out = real.associate(
+        picks.drop(columns="event_id"),
+        ex.inventory,
+        (6000.0, 3500.0),
+        search_radius=40_000.0,
+    )
 
     def groups(table):
         """The pick ids of each event, as a set of sets."""
@@ -792,7 +797,7 @@ def _check_growclust(data: _Data) -> str:
     start = _perturbed(data.located)
     dt = locate.catalog_differential_times(start)
     origins = _preferred(
-        grow.relocate(start, ex.inventory, ex.model, differential_times=dt)
+        grow.relocate(start, ex.inventory, ex.model, differential_times=dt, fill_cc=1.0)
     )
     moved = ex.truth[
         ex.truth["event_id"].isin(origins.index[origins["program"] == "growclust"])
@@ -889,8 +894,7 @@ def _check_isola(data: _Data) -> str:
         source_depths=depths,
         distances=[33000.0, 33250.0, 33500.0],
         sampling_rate=1.0,
-        duration=100.0,
-        lead=8.0,  # traces that start before the origin time, as the window does
+        duration=110.0,
     )
     event = {"event_id": ["event"], "time": ["2024-01-01"], "depth": [8000.0]}
     event |= {"latitude": [0.0], "longitude": [0.0]}
@@ -1093,8 +1097,8 @@ CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("TauP travel times", _check_taup),
     ("surface-wave dispersion", _check_surface),
     ("Green's functions", _check_greens),
-    ("waves in a section", _check_specfem2d),
     ("subspace detection", _check_detect),
+    ("waves in a section", _check_specfem2d),
     ("Octo association", _check_octo),
     ("REAL association", _check_real),
     ("Hypoinverse location", _check_hypoinverse),

@@ -196,10 +196,10 @@ fn attenuation_and_band_change_the_traces() {
     // the flat band as requested, whatever the FFT grid
     assert_eq!(band.max_frequency, 1.0);
     assert_ne!(causal.data, band.data);
-    // with no reduction velocity each trace starts 5 % of its length
-    // before its first P arrival
+    // with no reduction velocity each trace starts four periods of
+    // max_frequency (2.5 Hz) before its first P arrival
     // (the direct P wave in the top layer)
-    let first = causal.t0[0] + 0.05 * 99.0 * 0.1;
+    let first = causal.t0[0] + 4.0 / 2.5;
     assert!((first - 3000.0f64.hypot(1000.0) / 4500.0).abs() < 1e-9);
 }
 
@@ -312,13 +312,12 @@ fn bad_requests_are_refused() {
         legacy_hspec96: true,
         ..p
     };
-    // a band below the frequency step of the longest padding; a huge one
-    // is the Nyquist frequency if legacy
+    // a huge band is the Nyquist frequency if legacy
     let band = |f| Params {
         max_frequency: Some(f),
         ..Params::default()
     };
-    refuse(&good, &band(1e-5), &model, "at least one frequency step");
+
     // legacy runs compute up to max_frequency, two steps of 1 / 6.4 s
     refuse(&good, &legacy(band(0.15625)), &model, "two frequency steps");
     assert!(compute(&model, &good, &legacy(band(0.3125))).is_ok());
@@ -341,13 +340,13 @@ fn bad_requests_are_refused() {
     refuse(&endless, &params, &model, "end at a finite time");
     let nyquist = compute(&model, &good, &legacy(band(1e30))).unwrap();
     assert_eq!(nyquist.max_frequency, 5.0);
-    // a trace may not start after its first arrival, unless legacy
+    // a trace starts a period before its first arrival, unless legacy
     let late = Params {
         reduction_velocity: Some(100.0),
         lead: Some(0.0),
         ..Params::default()
     };
-    refuse(&good, &late, &model, "after its first P arrival");
+    refuse(&good, &late, &model, "before its first P arrival");
     assert!(compute(&model, &good, &legacy(late)).is_ok());
     // traces that end before the origin time leave hprep96's source
     // spacing at zero
@@ -539,8 +538,8 @@ fn far_short_windows_in_a_crust_match_long_ones() {
     }
 }
 
-/// A window that starts at its first arrival and fills its FFT period would
-/// read the static displacement next to that arrival wrapped around from
+/// A window that starts a period before its first arrival, the least, and
+/// fills its FFT period would read the static displacement next to that arrival wrapped around from
 /// the next period, whose band-limited onset reaches back to it, and the
 /// static correction would carry the error into every sample (23 times
 /// the static at 511 samples in the whole space). The FFT keeps
@@ -558,8 +557,8 @@ fn windows_that_fill_their_period_keep_the_static() {
         };
         let params = Params {
             alp: 2.0,
-            lead: Some(0.0),
-            xleng: Some(300000.0),
+            lead: Some(0.4),
+            xleng: Some(600000.0),
             ..Params::default()
         };
         compute(&crust(), &req, &params).unwrap()

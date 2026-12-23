@@ -43,9 +43,9 @@ Settings of the association, from the Rust binding (read-only;
 along the surface, at REAL's 111.19 km a degree; ``max_depth`` and
 ``depth_spacing`` below sea level), velocities in m/s, times in s, angles
 and positions in degrees. ``None`` is computed from the data (see
-`associate_arrays()`). The pick thresholds, ``std0``, ``dtps``, ``nrt``,
-``drt`` and ``rsel`` are the settings of LOC-FLOW for
-machine-learning picks (Zhang et al., 2022).
+`associate_arrays()`), but ``search_radius`` must be given. The pick
+thresholds, ``std0``, ``dtps``, ``nrt``, ``drt`` and ``rsel`` are the settings
+of LOC-FLOW for machine-learning picks (Zhang et al., 2022).
 """
 
 #: Metres of a degree of arc (REAL's 111.19 km).
@@ -74,10 +74,8 @@ _TABLE_COLUMNS = ("phase", "depth", "distance", "time", "ray_parameter")
 LIMITS = MappingProxyType(dict(_real.LIMITS))
 """
 Largest inputs of a call (more are a ValueError): nodes of the search grid
-(``max_grid_nodes``) and of a travel-time table (``max_table_nodes``),
-annealing iterations (``max_annealing_iterations``, ``sanum``), and rows of
-stations or picks given as broadcast arrays, which have no memory of their
-own (``max_broadcast_rows``). Read-only.
+(``max_grid_nodes``) and of a travel-time table (``max_table_nodes``), and
+annealing iterations (``max_annealing_iterations``, ``sanum``). Read-only.
 """
 
 #: The settings `associate()` names in its signature.
@@ -109,10 +107,21 @@ _KEYWORDS = (
 
 
 def _settings(params: Mapping, function: str) -> dict:
-    """The settings of ``params`` that are not None; ``TypeError`` for
-    unknown names."""
+    """The settings of ``params`` that are not None, checked before any data is
+    read; ``TypeError`` for unknown names, ``ValueError`` for a
+    ``search_radius`` in degrees."""
     reject_unknown(function, {k: v for k, v in params.items() if k not in DEFAULTS})
-    return {k: v for k, v in params.items() if v is not None}
+    settings = {k: v for k, v in params.items() if v is not None}
+    _real.check_params(**settings)
+    # (the binding has checked that it is a number, of whatever type)
+    radius = float(settings["search_radius"])
+    if radius < _SHORTEST_RADIUS:
+        raise ValueError(
+            f"search_radius: must be in metres and at least {_SHORTEST_RADIUS:g}, got "
+            f"{radius:g} (REAL's option is in degrees: {radius:g} degrees are "
+            f"{radius * _M_PER_DEGREE:.0f} m)"
+        )
+    return settings
 
 
 def _constant(model) -> tuple[float, float]:
@@ -381,13 +390,7 @@ def associate_arrays(
     PickSkippedWarning
         With ``legacy_real``, for picks after REAL's 2,700,000 s.
     """
-    station_latitude = _view(station_latitude, "station_latitude")
-    station_longitude = _view(station_longitude, "station_longitude")
-    station_elevation = _view(station_elevation, "station_elevation")
-    pick_station = _view(pick_station, "pick_station")
-    pick_phase = _view(pick_phase, "pick_phase")
-    pick_weight = _view(pick_weight, "pick_weight")
-    times = as_1d(_view(pick_time, "pick_time"), np.float64, "pick_time")
+    times = as_1d(pick_time, np.float64, "pick_time")
     if _legacy(params) and times is not None:
         rows = np.flatnonzero(times > _MAXTIME)
         _warn.warn_events(PickSkippedWarning, _LATE, rows, noun="pick(s)")
@@ -415,9 +418,8 @@ def _arrays(
     _debug_input_addresses=None,
     **params,
 ) -> dict:
-    """`associate_arrays()` without its checks of the array views
-    (`_view()`) and its warning, for the callers that give one aggregated
-    warning of their own."""
+    """`associate_arrays()` without its warning, for the callers that give one
+    aggregated warning of their own."""
     legacy = _legacy(params)
     model, attrs = _model(velocity_model, legacy)
     settings = {**attrs, **_settings(params, "associate_arrays")}
@@ -454,25 +456,6 @@ _LATE = (
     "from left out (REAL's limit, kept by legacy_real; as REAL, a station's "
     "picks listed after one may go too)"
 )
-
-
-def _view(x, name: str) -> np.ndarray | None:
-    """``x`` as a one-dimensional array without converting it (a view of
-    an array or of what exposes one), None for None; ``ValueError`` for
-    another dimension, or for one that repeats a value (stride 0) over
-    more rows than ``LIMITS["max_broadcast_rows"]``, before any copy."""
-    if x is None:
-        return None
-    a = np.asarray(x)
-    if a.ndim != 1:
-        raise ValueError(f"{name}: must be one-dimensional, got {a.ndim}-dimensional")
-    limit = LIMITS["max_broadcast_rows"]
-    if a.strides[0] == 0 and a.size > limit:
-        raise ValueError(
-            f"{name} repeats one value over {a.size} rows; broadcast arrays "
-            f"may have at most {limit}"
-        )
-    return a
 
 
 def _warn_skipped(hints, skipped: np.ndarray, late: np.ndarray) -> None:
@@ -526,13 +509,13 @@ def _weights(picks: pd.DataFrame) -> np.ndarray:
 
 
 def _warn_events(out: dict) -> None:
-    """One `EventSkippedWarning` when more than one in ten candidate events
-    of a binding's result were left out by ``nxd`` or ``std0``, and one
-    `SearchEdgeWarning` for events at the deepest depth searched."""
+    """One `EventSkippedWarning` for the candidate events of a binding's result
+    that were left out by ``nxd`` or ``std0``, and one `SearchEdgeWarning` for
+    events at the deepest depth searched."""
     resolved, n = out["resolved"], len(out["time"])
     far, spread = resolved["n_too_far"], resolved["n_spread"]
     lost = far + spread
-    if lost > 0.1 * (n + lost):
+    if lost:
         rules = {
             "nearest station beyond nxd times the stations' extent": far,
             "spread of the origin times above std0 (raise it, or give a finer "
@@ -546,22 +529,6 @@ def _warn_events(out: dict) -> None:
     bottom = resolved["max_depth"]
     # (the relocation stops at the deepest depth itself)
     warn_depth_edges(out["depth"], "max_depth", 0.0, bottom, within=1.0)
-
-
-def _check_model_params(params: Mapping, function: str) -> dict:
-    """The settings, checked before any data is read; ``ValueError`` for a
-    ``search_radius`` in degrees."""
-    settings = _settings(params, function)
-    _real.check_params(**settings)
-    # (the binding has checked that it is a number, of whatever type)
-    radius = float(settings.get("search_radius", _SHORTEST_RADIUS))
-    if radius < _SHORTEST_RADIUS:
-        raise ValueError(
-            f"search_radius: must be in metres and at least {_SHORTEST_RADIUS:g}, got "
-            f"{radius:g} (REAL's option is in degrees: {radius:g} degrees are "
-            f"{radius * _M_PER_DEGREE:.0f} m)"
-        )
-    return settings
 
 
 @cite("zhang2019real", "zhang2022locflow", "ingber1989")
@@ -580,8 +547,8 @@ def associate_tables(
     picks, rejected ones (``evaluation_status``, where ``picks`` has it),
     picks without a time and picks at unknown stations are left out
     with a warning. As in `associate()`, only the stations with picks take
-    part, so that the defaults that come from the stations (the search
-    radius, the latitude centre and the cutoff distance) are the same.
+    part, so that the defaults that come from the stations (the latitude
+    centre and the cutoff distance) are the same.
 
     Parameters
     ----------
@@ -627,7 +594,7 @@ def associate_tables(
         2,700,000 s.
     MissingStationWarning
         For picks at stations not in ``stations``.
-    MissingElevationWarning
+    AdjustedWarning
         For stations without an elevation, taken at sea level.
     EventSkippedWarning, SearchEdgeWarning
         As `associate()`.
@@ -636,7 +603,7 @@ def associate_tables(
     --------
     associate_arrays : Gives the raw arrays.
     """
-    settings = _check_model_params(params, "associate_tables")
+    settings = _settings(params, "associate_tables")
     require_columns(stations, ("id", "latitude", "longitude", "elevation"), "stations")
     require_columns(picks, ("station", "phase", "time"), "picks")
     index = unique_ids(stations["id"].astype(str))
@@ -779,12 +746,11 @@ def associate(
         An Inventory (seis's or ObsPy's) or a station DataFrame
         (`seis.core.stations.channel_table()`). A station of the
         associator is a network and station code, at the receiver of its first
-        location code with picks: two sensors of a station
-        (location codes) count as one, and of their picks of one phase in one
-        window that of the larger ``probability`` is used, else the earlier.
-        Picks without coordinates (`seis.core.stations.StationLookup`) are left
-        out with a `MissingStationWarning`, and picks of a sensor at another
-        position give a `StationPositionWarning`.
+        listed channel (an `AdjustedWarning` where others of it are
+        elsewhere): two sensors of a station (location codes) count as one, and
+        of their picks of one phase in one window that of the larger
+        ``probability`` is used, else the earlier. Picks at stations without
+        coordinates are left out with a `MissingStationWarning`.
     velocity_model
         A ``(vp, vs)`` pair of velocities (m/s; straight rays), a 1D model
         with constant velocities (`seis.core.velocity.layered_model()`, or the
@@ -793,11 +759,12 @@ def associate(
         `seis.associate.real.io.read_travel_time_table()`). Layered models
         raise ``ValueError``: give their table,
         `seis.taup.travel_time_table()`, with ``vp0`` and ``vs0``.
-    search_radius : float, optional
+    search_radius : float
         Half-width of the grid of trial hypocentres around the initiating
         station (m along the surface, at REAL's 111.19 km a degree; REAL's
-        ``rx``). Default twice the median distance from a station to its
-        nearest neighbour. Less than 100 m is refused as a radius in degrees.
+        ``rx``), required: about the distance between stations, such as 40000
+        for a regional network. Less than 100 m is refused as a radius in
+        degrees.
     horizontal_spacing : float, optional
         Horizontal spacing of the grid (m; ``dx``). Default a fifth of
         ``search_radius``.
@@ -830,7 +797,7 @@ def associate(
     std0 : float, optional
         Largest spread of the origin times implied by an event's picks (s).
         On a grid coarser than some 8 km that of true events is larger: raise
-        it to 2 there (by default, with stations more than 20 km apart).
+        it to 2 there.
     dtps : float, optional
         Smallest S minus P time of a station (s).
     nrt : float, optional
@@ -898,14 +865,13 @@ def associate(
         2,700,000 s.
     MissingStationWarning
         For picks at stations without coordinates.
-    StationPositionWarning
-        For stations with picks of receivers at different positions: that of
-        the first location code is used.
-    MissingElevationWarning
+    AdjustedWarning
+        For stations with sensors at different positions: that of the first
+        listed channel is used.
         For stations without an elevation, taken at sea level.
     EventSkippedWarning
-        When more than one in ten candidate events are left out by ``std0`` or
-        ``nxd``, with the number by each.
+        For candidate events left out by ``std0`` or ``nxd``, with the number
+        by each.
     SearchEdgeWarning
         For events at the deepest depth searched (``max_depth``, or the last node
         with ``sanum=0``), and for a ``max_depth`` of less than 500 m.
@@ -923,12 +889,14 @@ def associate(
     model = layered_model([0.0], [6000.0], [3500.0])
     ds = make_synthetic(n_events=4, n_stations=16, model=model)
     picks = ds.catalog.picks.drop(columns="event_id")
-    events = real.associate(picks, ds.inventory, (6000.0, 3500.0))
+    events = real.associate(
+        picks, ds.inventory, (6000.0, 3500.0), search_radius=40_000.0
+    )
     print(len(events.events), "events")  # 4
     ```
     """
     keywords = DEFAULTS.collect(locals(), _KEYWORDS)
-    settings = _check_model_params({**params, **keywords}, "associate")
+    settings = _settings({**params, **keywords}, "associate")
     model, attrs = _model(velocity_model, _legacy(settings))
     prepared = prepare(picks, stations, MissingStationWarning)
     picks, use = prepared.picks, prepared.use

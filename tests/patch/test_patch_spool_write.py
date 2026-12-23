@@ -182,7 +182,7 @@ class TestFolder:
     def test_a_spectrum_is_left_out(self, tmp_path):
         """No file holds it, and it does not keep the others."""
         patches = [trace("A"), trace("B").dft("time")]
-        with pytest.warns(sw.PatchSkippedWarning, match=r"1 patch.* patch 1: "):
+        with pytest.warns(sw.FileSkippedWarning, match=r"1 patch.* patch 1: "):
             assert write(patches, tmp_path) == [
                 "IU.A.00.BHZ__2024-01-01T00-00-00.mseed"
             ]
@@ -204,7 +204,7 @@ class TestFolder:
         files = seis.spool([tmp_path / "in" / name for name in "ABC"])
         odd = seis.Patch(np.zeros((1, 200)) + 0j, trace("D").coords, trace().dims)
         os.remove(tmp_path / "in" / "B")
-        with pytest.warns(sw.PatchSkippedWarning) as caught:
+        with pytest.warns(sw.FileSkippedWarning) as caught:
             out = write([*files, odd], tmp_path / "out", "{station}")
         assert out == ["A", "C"]
         (warning,) = caught
@@ -219,7 +219,7 @@ class TestFolder:
             write([trace(station)], tmp_path / "in", "{station}.mseed")
         spool = seis.spool(tmp_path / "in")
         os.remove(tmp_path / "in" / "A.mseed")
-        with pytest.warns(sw.PatchSkippedWarning, match=r"1 patch.*: patch 0: .*A\."):
+        with pytest.warns(sw.FileSkippedWarning, match=r"1 patch.*: patch 0: .*A\."):
             spool.write(tmp_path / "out", "MSEED", name="{station}")
         assert names(tmp_path / "out") == ["B", "C"]
 

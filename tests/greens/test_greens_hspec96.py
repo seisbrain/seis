@@ -19,7 +19,7 @@ from seis import io as sio
 from seis.core.velocity import layered_model, layered_to_grid
 from seis.greens import hspec96
 from seis.test import assert_runs_on_seis_pool
-from seis.warnings import WavenumberCapWarning
+from seis.warnings import RiskySettingWarning
 
 MEDIUM = {"vp": 6000.0, "vs": 3464.0, "density": 2700.0}
 COMPONENTS = greens.MOMENT_COMPONENTS + greens.FORCE_COMPONENTS
@@ -137,7 +137,8 @@ def test_store_blocks_and_manifest():
     assert blocks[0].get_array("component").to_pylist() == ["ZSS", "THF"]
     # the flat band, half the Nyquist frequency
     assert store.index["max_frequency"].tolist() == [2.5, 1.25]
-    assert store.index["lead"].tolist() == [0.05 * 25.0] * 2
+    # four periods of the lowest
+    assert store.index["lead"].tolist() == [4.0 / 1.25] * 2
     manifest = store.manifest
     assert manifest["engine"] == "hspec96"
     pd.testing.assert_frame_equal(store.model, crust())
@@ -147,9 +148,71 @@ def test_store_blocks_and_manifest():
     assert params["reduction_velocity"] is None and params["alp"] == 2.5
     assert [b["sampling_rate"] for b in params["blocks"]] == [10.0, 5.0]
     assert all(b["xleng"] > 2 * 30000.0 for b in params["blocks"])
-    # traces start before the first P arrival, by default 5 % of the window
-    t0 = blocks[0].get_array("t0")
-    assert np.all(t0 < np.hypot(5000.0, [[5000.0, 10000.0]]) / 4500.0)
+
+
+@pytest.mark.parametrize("kw", [{}, {"max_frequency": 0.5}])
+def test_both_engines_start_and_end_their_traces_alike(kw):
+    """Four periods of ``max_frequency`` before the first P arrival, to 1.25
+    times the time of the slowest wave after it; so their stores join."""
+    kw = dict(
+        source_depths=[5000.0, 8000.0],
+        distances=[5000.0, 30000.0, 60000.0],
+        sampling_rate=[(0.0, 8.0), (40000.0, 4.0)],
+        components=["ZEX"],
+        **kw,
+    )
+    stores = [engine.compute(crust(), **kw) for engine in (hspec96, greens.qseis)]
+    for one, other in zip(*stores, strict=True):
+        assert one.shape == other.shape
+        assert one.attrs["lead"] == other.attrs["lead"]
+        np.testing.assert_array_equal(one.get_array("t0"), other.get_array("t0"))
+        rate = 1.0 / float(one.get_coord("time").step)
+        slowest = np.hypot(one.get_array("distance").max(), 8000.0) / 2600.0
+        after = (one.shape[-1] - 1) / rate - one.attrs["lead"] - 1.25 * slowest
+        assert 0.0 <= after + 1e-9 < 1.0 / rate + 1e-9
+
+
+@pytest.mark.parametrize("engine", [hspec96, greens.qseis])
+def test_the_default_traces_hold_the_waves(engine):
+    """Low frequencies pass long after the S arrival at 5.9 s: with the end at
+    1.25 times that, the velocity peaked at the last sample."""
+    model = crust().iloc[:1].assign(vp=6000.0, vs=3500.0)
+    kw = dict(source_depths=[5e3], distances=[20e3], sampling_rate=10.0)
+    kw |= dict(max_frequency=0.2, components=greens.MOMENT_COMPONENTS)
+    default, long = (
+        np.diff(engine.compute(model, duration=t, **kw)[0].data[0, 0, 0])
+        for t in (None, 50.0)
+    )
+    peak = np.abs(long).max()
+    assert np.abs(default[:, -1]).max() < 0.1 * peak
+    assert np.abs(long[:, default.shape[1] :]).max() < 0.1 * peak
+
+
+@pytest.mark.parametrize("engine", [hspec96, greens.qseis])
+def test_a_lead_or_a_duration_too_short(engine):
+    kw = dict(
+        source_depths=[8000.0],
+        distances=[60000.0],
+        sampling_rate=1.0,
+        max_frequency=0.1,
+        components=["ZEX"],
+    )
+    with pytest.raises(ValueError, match=r"30 s hold no wave.*40 s before.*add these"):
+        engine.compute(crust(), duration=30.0, **kw)
+    with pytest.raises(ValueError, match=r"lead|max_frequency \(10"):
+        engine.compute(crust(), duration=30.0, lead=5.0, **kw)
+    (block,) = engine.compute(crust(), duration=30.0, lead=10.0, **kw)
+    assert block.attrs["lead"] == 10.0
+
+
+def test_a_duration_too_short_with_a_reduction_velocity():
+    """The traces start 40 s before the origin time, 50 s before the P wave."""
+    kw = dict(source_depths=[8e3], distances=[60e3], reduction_velocity=np.inf)
+    kw |= dict(sampling_rate=1.0, max_frequency=0.1, components=["ZEX"])
+    for duration in (30.0, 45.0):
+        with pytest.raises(ValueError, match=r"hold no wave.* 5\d\.\d+ s before"):
+            hspec96.compute(crust(), duration=duration, **kw)
+    assert hspec96.compute(crust(), duration=80.0, **kw)[0].shape[-1] == 81
 
 
 def test_inf_parameters_are_kept_as_text_and_default_duration():
@@ -165,10 +228,9 @@ def test_inf_parameters_are_kept_as_text_and_default_duration():
 
     params = json.loads(store.manifest["parameters"])
     assert params["reduction_velocity"] == "inf"
-    want = hspec96.DURATION_FACTOR * np.hypot(10000.0, 8000.0) / (0.9 * 2600.0)
-    # (the default duration adds the lead, a fraction of the longest one)
-    want += hspec96.LEAD_FRACTION * want
-    assert store[0].shape[-1] == round(want * 4.0) + 1
+    # from the lead before the origin time, four periods of 1 Hz
+    want = 4.0 + 1.25 * np.hypot(10000.0, 8000.0) / 2600.0
+    assert store[0].shape[-1] == np.ceil(want * 4.0) + 1
 
 
 @pytest.mark.parametrize("name", ["top.csv", "depth.csv", "model.parquet"])
@@ -219,7 +281,7 @@ def test_model_forms():
     fluid = m.assign(vs=[0.0, 3460.0, 4400.0])
     with pytest.raises(ValueError, match="fluid layers"):
         hspec96.compute_arrays(fluid, **kw)
-    with pytest.raises(ValueError, match="vs must be positive"):
+    with pytest.raises(ValueError, match="fluid layers"):
         hspec96.compute_arrays(fluid, **{**kw, "duration": None})
 
 
@@ -237,7 +299,12 @@ def test_model_forms():
         ({"source_depths": [-5.0]}, ValueError, "not negative"),
         # finite, but the traces end at no finite time
         (
-            {"sampling_rate": 1e-308, "duration": 1.6e308},
+            {
+                "sampling_rate": 1e-308,
+                "duration": 1.6e308,
+                "lead": 0.0,
+                "legacy_hspec96": True,
+            },
             ValueError,
             "end at a finite time",
         ),
@@ -453,14 +520,14 @@ def test_one_lead_for_every_block():
         duration=[(0.0, 10.0), (10000.0, 30.0)],
         components=["ZEX"],
     )
+    # (four periods of the lowest max_frequency)
     leads = [
         np.hypot(b.get_array("distance"), 5000.0) / MEDIUM["vp"]
         - b.get_array("t0").ravel()
         for b in store
     ]
-    np.testing.assert_allclose(np.concatenate(leads), hspec96.LEAD_FRACTION * 30.0)
-    # default durations add the lead: a near block still reaches past its
-    # first arrival by its own default length
+    np.testing.assert_allclose(np.concatenate(leads), hspec96.LEAD_PERIODS / 0.5)
+    # a near block ends by its own distance
     store = hspec96.compute(
         whole_space_model(),
         source_depths=[1000.0],
@@ -471,7 +538,8 @@ def test_one_lead_for_every_block():
     near = store[0]
     tp = np.hypot(1000.0, 1000.0) / MEDIUM["vp"]
     start = near.get_array("t0").item()
-    assert start < tp < start + (near.shape[-1] - 1) * 0.1 - 0.5
+    end = start + (near.shape[-1] - 1) * 0.1
+    assert start < tp < 1.25 * np.hypot(1000.0, 1000.0) / MEDIUM["vs"] <= end < 1.0
     with pytest.raises(ValueError, match="sampling_rate is required"):
         hspec96.compute(whole_space_model(), source_depths=[5000.0], distances=[1.0])
 
@@ -493,14 +561,14 @@ def test_warns_where_the_wavenumber_cap_limits_the_statics():
     kw = dict(source_depths=[0.0, 8000.0], receiver_depths=[0.0])
     kw |= dict(components=["ZVF", "RVF"], duration=10.0)
     message = r"^1 depth pair\(s\) \(source/receiver, m\) end .* the cap\): 0/0$"
-    with pytest.warns(WavenumberCapWarning, match=message) as record:
+    with pytest.warns(RiskySettingWarning, match=message) as record:
         out = hspec96.compute_arrays(
             model, distances=[500.0, 2000.0], sampling_rate=10.0, **kw
         )
     assert [w.filename for w in record] == [__file__]
     assert out["cap_limited"].tolist() == [[True], [False]]
     # two blocks, both limited: one warning
-    with pytest.warns(WavenumberCapWarning, match=message) as record:
+    with pytest.warns(RiskySettingWarning, match=message) as record:
         store = hspec96.compute(
             model,
             distances=[500.0, 1000.0, 2000.0],
@@ -510,7 +578,7 @@ def test_warns_where_the_wavenumber_cap_limits_the_statics():
     assert len(store) == 2
     assert [w.filename for w in record] == [__file__]
     with warnings.catch_warnings():
-        warnings.simplefilter("error", WavenumberCapWarning)
+        warnings.simplefilter("error", RiskySettingWarning)
         out = hspec96.compute_arrays(
             model, distances=[2000.0], sampling_rate=10.0, **kw
         )

@@ -1,7 +1,3 @@
-### Changed
-
-- Where a station has several instruments, the deep-learning pickers pick each by itself and keep the picks of one at each time. The others are now picked in every gap of the first, however short, where one of its components is missing, and where its records disagree ([#146](https://github.com/seisbrain/seis/issues/146)). In 30 minutes in which `HH*` lacks 20 s of every two minutes beside a complete `BH*`, PhaseNet finds 71 picks instead of 60, and 73 without the gaps. The warning names the instruments, and no longer the seconds in which nothing is picked, as another is picked there.
-
 ### Fixed
 
 - The deep-learning pickers join overlapping records sampled above some 20 kHz. Rounded times made them look misaligned, and both were left out as records that disagree ([#191](https://github.com/seisbrain/seis/issues/191)).

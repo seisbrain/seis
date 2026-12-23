@@ -25,7 +25,7 @@ The columns of each kind:
   (`seis.core.stations.channel_table()`).
 - differential times: ``event_id_1``, ``event_id_2``, ``network``,
   ``station``, ``location``, ``channel``, ``phase``, ``dt`` (s),
-  ``weight``, optionally ``cc``, ``kind`` and ``origin_time_correction``
+  ``weight``, ``kind``, optionally ``cc`` and ``origin_time_correction``
   (s), and the provenance columns ``pick_id_1``, ``pick_id_2``,
   ``travel_time_1``, ``travel_time_2`` (s), ``lag`` (s) and
   ``n_components`` where present (`seis.locate.check_differential_times()`;

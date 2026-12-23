@@ -39,9 +39,9 @@ from seis.locate.hypoinverse import (
 from seis.test.reference import hypoinverse as reference
 from seis.test.reference.hypoinverse.formats import PhaseLine
 from seis.warnings import (
-    DuplicateWarning,
+    AdjustedWarning,
+    DataSkippedWarning,
     LocationFailedWarning,
-    MissingElevationWarning,
     MissingStationWarning,
     PickSkippedWarning,
     SeisWarning,
@@ -51,16 +51,9 @@ from seis.warnings import (
 @pytest.fixture(scope="module")
 def dataset():
     ds = make_synthetic(n_events=3, seed=5, pick_noise=0.03)
-    events = [
-        ev.replace(
-            picks=[
-                p.replace(resource_id=f"smi:local/pick/{e}/{k}")
-                for k, p in enumerate(ev.picks)
-            ]
-        )
-        for e, ev in enumerate(ds.catalog)
-    ]
-    ds.catalog = ds.catalog.replace(events=events)
+    for e, event in enumerate(ds.catalog):
+        for k, pick in enumerate(event.picks):
+            pick.resource_id = f"smi:local/pick/{e}/{k}"
     return ds
 
 
@@ -242,13 +235,10 @@ def test_input_is_unchanged(dataset):
     deep = cat.copy()
     out = run(cat, dataset)
     assert pickle.dumps(cat) == before and cat == deep
-    # Frozen copies of the ordinary input's objects; new origins are not
-    # in the input.
+    # Copies of the input's objects; new origins are not in the input.
     assert out[0].picks[0] == cat[0].picks[0]
+    assert out[0].picks[0] is not cat[0].picks[0]
     assert len(cat[0].origins) == 1 and len(out[0].origins) == 2
-    # A frozen input shares its unchanged objects with the output.
-    frozen = dataset.catalog
-    assert run(frozen, dataset)[0].picks[0] is frozen[0].picks[0]
     tables = T.to_tables(dataset.catalog)
     frames = copy.deepcopy(tables.as_dict())
     out = run(tables, dataset)
@@ -286,7 +276,7 @@ def test_defaults_are_read_only():
     assert type(copied) is dict and json.loads(json.dumps(DEFAULTS)) == {
         k: list(v) if isinstance(v, tuple) else v for k, v in DEFAULTS.items()
     }
-    assert DEFAULTS["trial_depth"] == 5000.0
+    assert DEFAULTS["trial_depth"] is None
     assert DEFAULTS["weight_thresholds"] == (0.05, 0.1, 0.2, 0.4)
     assert DEFAULTS["vp_vs_ratio"] == 1.73 and DEFAULTS["s_offset"] == 0.0
 
@@ -349,15 +339,15 @@ def test_events_without_ids_get_one(dataset):
 
 def test_repeated_pick_id_uses_the_first(dataset):
     # A pick appended twice is used once (the core keeps the first of a
-    # repeated resource id, with a DuplicateWarning); the event is located
+    # repeated resource id, with a DataSkippedWarning); the event is located
     # as without the copy. Before the migration the copy was left out as a
     # duplicate pick of its channel, with a DuplicatePickWarning.
     cat = to_obspy(dataset.catalog)
     base = run(cat, dataset)
     cat[1].picks.append(copy.deepcopy(cat[1].picks[0]))
-    with pytest.warns(DuplicateWarning, match="smi:local/pick/1/0") as rec:
+    with pytest.warns(DataSkippedWarning, match="smi:local/pick/1/0") as rec:
         out = run(cat, dataset)
-    assert [r.category for r in rec] == [DuplicateWarning]
+    assert [r.category for r in rec] == [DataSkippedWarning]
     assert [len(e.origins) for e in out] == [2] * len(cat)
     got, want = out[1].preferred_origin(), base[1].preferred_origin()
     assert (got.time, got.latitude, got.longitude, got.depth) == (
@@ -421,8 +411,8 @@ def test_nan_and_infinite_uncertainties(dataset):
     picks[16].time = None  # left out, in the same warning
     with pytest.warns(PickSkippedWarning, match="infinite or negative") as record:
         origin = run(cat, dataset)[0].preferred_origin()
-    assert len(record) == 1
-    message = str(record[0].message)
+    message, unused = (str(w.message) for w in record)
+    assert unused.startswith("2 pick(s) not used") and ids[8] in unused
     assert message.startswith("4 pick(s)")
     assert all(ids[k] in message for k in (2, 4, 14, 16))
     assert (
@@ -487,7 +477,7 @@ def test_crust_model_catalog(dataset):
 
 
 def test_a_channel_without_coordinates_is_missing(dataset):
-    """A channel without a finite latitude and longitude has no coordinates:
+    """A station without a finite latitude and longitude has no coordinates:
     its picks are left out with a warning. A channel that has them but no
     elevation has that of the station's others; a station without any is at
     sea level, which one warning says."""
@@ -507,7 +497,7 @@ def test_a_channel_without_coordinates_is_missing(dataset):
         ("longitude", np.nan),
     ):
         missing = stations.copy()
-        missing.loc[row, column] = value
+        missing.loc[stations["station"] == first.station_code, column] = value
         with pytest.warns(MissingStationWarning, match=first.get_seed_string()):
             out = locate(cat, missing, dataset.model)
         arrivals = out[0].preferred_origin().arrivals
@@ -516,10 +506,10 @@ def test_a_channel_without_coordinates_is_missing(dataset):
     bad = stations.copy()
     bad.loc[row, "elevation"] = np.nan
     with warnings.catch_warnings():
-        warnings.simplefilter("error", MissingElevationWarning)
+        warnings.simplefilter("error", AdjustedWarning)
         locate(cat, bad, dataset.model)
     bad.loc[stations["station"] == first.station_code, "elevation"] = np.nan
-    with pytest.warns(MissingElevationWarning, match=r"^1 station.*XX\.S000$"):
+    with pytest.warns(AdjustedWarning, match=r"^1 station.*XX\.S000$"):
         out = locate(cat, bad, dataset.model)
     same = locate(cat, stations, dataset.model)[0].preferred_origin()
     assert out[0].preferred_origin().latitude == same.latitude

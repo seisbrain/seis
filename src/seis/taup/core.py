@@ -48,7 +48,7 @@ from seis.core.velocity import (
     layer_nodes,
     require_1d,
 )
-from seis.warnings import DepthClampedWarning, PhaseSkippedWarning
+from seis.warnings import AdjustedWarning, DataSkippedWarning
 
 DEFAULTS = Defaults(_taup.DEFAULTS)
 """
@@ -197,21 +197,25 @@ def _layered_model(model: pd.DataFrame):
     The binding's model of a layered model: each layer's velocities from its
     top to the next layer's (a discontinuity there), the first up to the
     surface (as `seis.core.velocity.velocity_at()` extends it) and the last
-    down to the centre of a planet of `seis.core.geo.EARTH_RADIUS`, cut at
-    sea level (the profile's surface), without a core (its core boundaries
-    at the centre).
+    down to the centre of a planet of `seis.core.geo.EARTH_RADIUS`, without a
+    core (its core boundaries at the centre).
     """
     model = check_layered_model(model)
     radius = geo.EARTH_RADIUS
-    deepest = float(model["depth"].iloc[-1])
+    first, deepest = model["depth"].iloc[[0, -1]].tolist()
+    if first < 0.0:
+        raise ValueError(
+            f"velocity_model: its first top is {-first:g} m above sea level, but TauP "
+            "counts depths from the model's surface: shift the tops to start at 0, "
+            "and count the depths of sources and stations from there "
+            f"(datum={-first} does that in the functions that take it)"
+        )
     if deepest >= radius:
         raise ValueError(
             f"a layer top at {deepest} m is below the centre of the planet ({radius} m)"
         )
     depth, vp = layer_nodes(model, radius, "P")
     _, vs = layer_nodes(model, radius, "S")
-    keep = np.repeat(depth[1::2] > 0.0, 2)
-    depth, vp, vs = np.maximum(depth[keep], 0.0), vp[keep], vs[keep]
     depth[0] = 0.0
     return _build(model.attrs["name"], depth, vp, vs, [None, radius, radius])
 
@@ -303,7 +307,7 @@ def _grid_phases(grid_phases) -> dict[str, list[str]]:
 
 def _warn_skipped(skipped) -> None:
     _warn.warn_events(
-        PhaseSkippedWarning,
+        DataSkippedWarning,
         "left out, as the model cannot have them or their arrivals cannot be computed",
         [f"{name} ({reason})" for name, reason in skipped],
         noun="phase(s)",
@@ -349,7 +353,7 @@ def travel_times_arrays(
     ``receiver_depth[k]``, ``distance[k]`` apart; the inputs broadcast
     together. Queries run in parallel and the result does not depend on the
     number of threads. Phases the model cannot have are left out with a
-    `PhaseSkippedWarning`.
+    `DataSkippedWarning`.
 
     Parameters
     ----------
@@ -383,7 +387,7 @@ def travel_times_arrays(
         (`seis.core.velocity.layered_model()`, which a crustal ``.nd`` file
         read with `seis.io.read_velocity_model()` is), which becomes a planet
         of `seis.core.geo.EARTH_RADIUS` m, each layer constant and the last
-        down to the centre, cut at sea level. A model is built on
+        down to the centre; no top may be above sea level. A model is built on
         first use: a bundled one once per process, any other once per
         content (the last 16 are kept), and each keeps its corrections for
         the last 128 pairs of source and receiver depths.
@@ -437,8 +441,8 @@ class _Pairs:
     The queries of a catalog function: every event (its reference origin)
     at every station (its first channel), in that order, with the model's
     top at the station (`_tops()`), the source and receiver depths in the
-    model (sources above its top moved down to it, with a
-    `DepthClampedWarning`) and the distances (m along the model's surface,
+    model (sources above its top moved down to it, with an
+    `AdjustedWarning`) and the distances (m along the model's surface,
     great-circle arcs on its sphere).
     """
 
@@ -473,7 +477,7 @@ class _Pairs:
         source_depth = depth + top[s]
         above = source_depth < 0
         _warn.warn_events(
-            DepthClampedWarning,
+            AdjustedWarning,
             "above the model's top, moved down to it",
             ref["event_id"].iloc[np.unique(e[above])],
         )
@@ -532,6 +536,8 @@ def travel_times(
     and ObsPy's, without ellipticity corrections). The model's surface hangs
     at ``datum`` (as in `seis.greens`): a source's depth in the model is its
     ``depth + datum``, a receiver's ``datum - (elevation - burial depth)``.
+    A station deeper than the source gets no direct wave, as in ObsPy;
+    `travel_time_table()` and `travel_time_grids()` have it.
 
     Parameters
     ----------
@@ -539,12 +545,12 @@ def travel_times(
         Anything `seis.core.tables.to_tables()` reads. Events without a
         reference origin with a time and a position are left out with an
         `EventSkippedWarning`; sources above the model's top are moved down
-        to it with a `DepthClampedWarning`.
+        to it with an `AdjustedWarning`.
     stations : Inventory or DataFrame
         Station coordinates (`seis.core.stations.channel_table()`); one
         receiver per network and station, at its first channel's elevation
-        less its burial depth (missing ones count as 0, elevations with a
-        `seis.warnings.MissingElevationWarning`).
+        less its burial depth (missing ones count as 0, elevations with an
+        `seis.warnings.AdjustedWarning`).
     velocity_model : str, os.PathLike or pandas.DataFrame, default "iasp91"
         The model, as for `travel_times_arrays()`.
     phases : str or sequence of str, default ("ttall",)
@@ -573,7 +579,7 @@ def travel_times(
 
     Warns
     -----
-    PhaseSkippedWarning
+    DataSkippedWarning
         For phases the model cannot have, and with the number of
         event-station pairs that get no arrival of any of ``phases``. The
         direct wave of a local event leaves the source upward and is ``p``
@@ -588,10 +594,12 @@ def travel_times(
     n = len(q.event)
     if none := np.count_nonzero(np.bincount(k, minlength=n) == 0):
         _warn.warn(
-            PhaseSkippedWarning,
+            DataSkippedWarning,
             f"{none} of {n} event-station pair(s) without an arrival of any phase "
             f"asked for ({', '.join(names)}); a wave that leaves the source upward, "
-            "as the first of a local event does, is p or s, not P or S",
+            "as the first of a local event does, is p or s, not P or S; a station "
+            "deeper than the source gets no direct wave (travel_time_table and "
+            "travel_time_grids have it)",
         )
     seconds = out["time"]
     origin = q.ref["time"].to_numpy(dtype="datetime64[ns]")[q.event[k]]
@@ -1251,7 +1259,7 @@ def travel_time_table(
         receiver), NaN where no phase of a label arrives. The rows go phase
         by phase and depth by depth over the distances. The attrs are
         ``model`` (its name), ``spacing`` (m) and ``receiver_depth`` (m).
-        Phases the model cannot have give one `PhaseSkippedWarning`.
+        Phases the model cannot have give one `DataSkippedWarning`.
 
     Raises
     ------
@@ -1335,9 +1343,9 @@ def travel_time_grids(
         per network, station and location, labelled ``NET_STA_LOC``
         (`seis.core.grid.station_label()`), at the first channel's receiver
         (elevation less burial depth; missing ones count as 0, elevations
-        with a `seis.warnings.MissingElevationWarning`); a label
-        whose channels or epochs are at different positions gives a
-        `seis.warnings.StationPositionWarning`.
+        with an `seis.warnings.AdjustedWarning`); a label
+        whose channels or epochs are at different positions gives an
+        `seis.warnings.AdjustedWarning`.
     velocity_model : str, os.PathLike or pandas.DataFrame, default "iasp91"
         The model, as for `travel_times_arrays()`.
     projection : Projection or str, optional

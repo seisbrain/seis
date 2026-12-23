@@ -44,10 +44,10 @@ from seis.core._keys import id_string
 from seis.core._relative import check_differential_times, station_codes
 from seis.core._uncertainty import standard_deviation
 from seis.core.stations import (
-    StationLookup,
     StationsLike,
+    channel_table,
+    first_channels,
     receiver_elevation,
-    split_positions,
 )
 from seis.exceptions import ProgramError
 from seis.locate.hypodd import DEFAULTS
@@ -168,59 +168,26 @@ _FIRST_ARRIVAL = re.compile(r"[PpSs]|[PS][gnbGNB*]")
 
 
 class _Stations:
-    """
-    The stations of the run files: each network and station under one code,
-    at the receiver of its first datum written (else its first channel
-    listed), found by `seis.core.stations.StationLookup` where its channels
-    or epochs are at several positions.
-    """
+    """The stations of the run files: each network and station under one code,
+    at its first listed channel."""
 
     def __init__(self, stations: StationsLike):
-        self._lookup = StationLookup(stations)
-        table = self._lookup.channels
-        keys = list(zip(table["network"], table["station"], strict=True))
-        #: The channel-table row of each station.
-        self.rows: dict[tuple[str, str], int] = {}
-        for i, key in enumerate(keys):
-            self.rows.setdefault(key, i)
-        names = np.array([".".join(k) for k in keys], dtype=object)
-        self._moved = set(split_positions(names, table))
-        self._placed: set[tuple[str, str]] = set()
-        position = table[["latitude", "longitude"]].to_numpy(np.float64)
-        self._located = np.isfinite(position).all(axis=1)
+        self._table = first_channels(channel_table(stations))
         #: The station code of each station.
-        self.codes = station_codes(keys, 7)
+        self.codes = station_codes(self._keys(), 7)
 
-    def use(self, network, station, location, channel, time) -> bool:
-        """Whether a datum of this channel at ``time`` has coordinates; the
-        first of a station gives its position."""
-        key = (network, station)
-        if key not in self.rows:
-            return False
-        row = self.rows[key]
-        if f"{network}.{station}" in self._moved:
-            codes = pd.DataFrame(
-                [[network, station, location, channel]],
-                columns=["network", "station", "location", "channel"],
-            )
-            row = int(self._lookup._resolve_by_station(codes, [time])[0])
-        if row < 0 or not self._located[row]:
-            return False
-        if key not in self._placed:
-            self._placed.add(key)
-            self.rows[key] = row
-        return True
+    def _keys(self) -> list[tuple[str, str]]:
+        return list(zip(self._table["network"], self._table["station"], strict=True))
 
     def text(self, datum: float) -> str:
         """station.dat, the receivers' elevations from ``datum`` (km below
         sea level), as the port gives them."""
-        # In the order the stations are listed.
-        table = self._lookup.channels.iloc[list(self.rows.values())]
+        table = self._table
         return "".join(
             f"{self.codes[k]:<7} {lat:.17g} {lon:.17g} "
             f"{_value(z + datum * 1000.0):.17g}\n"
             for k, lat, lon, z in zip(
-                self.rows,
+                self._keys(),
                 table["latitude"],
                 table["longitude"],
                 receiver_elevation(table),
@@ -258,8 +225,7 @@ def _phase_file(events, objects, stations: _Stations) -> tuple[str, int]:
                 continue
             phase = hint[0].upper()
             key = (wid.network_code or "", wid.station_code or "")
-            channel = (wid.location_code or "", wid.channel_code or "")
-            if not stations.use(*key, *channel, pick.time):
+            if key not in stations.codes:
                 continue
             if (key, phase) in seen:
                 continue
@@ -275,8 +241,7 @@ def _phase_file(events, objects, stations: _Stations) -> tuple[str, int]:
 
 def _dt_file(table, numbers, events, stations: _Stations, kind: str) -> tuple[str, int]:
     """dt.ct or dt.cc of a differential time table (rows of unknown events
-    or stations dropped with a warning), a station's epoch the one open at
-    the origin time of a row's first event; and the rows written."""
+    or stations dropped with a warning); and the rows written."""
     table = check_differential_times(table)
     # A catalog row's travel times: its own where both are given (they must
     # agree with dt), else dt and 0, row by row (a joined table has both).
@@ -291,18 +256,14 @@ def _dt_file(table, numbers, events, stations: _Stations, kind: str) -> tuple[st
         tt2 = np.where(both, given[:, 1], 0.0)
     table = table.assign(tt1=tt1, tt2=tt2)
     origin = events["time"].to_dict()
-    channel = table.reindex(
-        columns=["network", "station", "location", "channel"], fill_value=""
-    )
     keep = np.array(
         [
-            e1 in origin
-            and e2 in origin
-            and stations.use(*codes, np.datetime64(origin[e1], "ns"))
-            for e1, e2, codes in zip(
+            e1 in origin and e2 in origin and (network, station) in stations.codes
+            for e1, e2, network, station in zip(
                 table["event_id_1"],
                 table["event_id_2"],
-                channel.itertuples(index=False),
+                table["network"],
+                table["station"],
                 strict=True,
             )
         ],
@@ -344,13 +305,10 @@ def _dt_file(table, numbers, events, stations: _Stations, kind: str) -> tuple[st
 
 def _hypodd_inp(files: dict, model: pd.DataFrame, data: str, opt: dict) -> str:
     """hypoDD.inp in the version 2 format."""
-    iterations = opt["iterations"]
-    if iterations is None:
-        iterations = DEFAULTS[f"iterations_{data}"]
     # (a copy) The distance cutoffs WDCC and WDCT, m in seis, are km here;
     # seis's "off" (infinite or not positive) is hypoDD's -9, as hypoDD reads
     # other negative values as cutoffs (-0.009 changed its residuals).
-    iterations = np.array(iterations, dtype=np.float64)
+    iterations = np.array(opt["iterations"], dtype=np.float64)
     iterations[:, [4, 8]] /= 1000.0
     cutoffs = iterations[:, [3, 4, 7, 8]]
     on = (cutoffs > 0) & (cutoffs < np.inf)
@@ -362,9 +320,12 @@ def _hypodd_inp(files: dict, model: pd.DataFrame, data: str, opt: dict) -> str:
     lines += [files.get(k) or "-" for k in ("cc", "ct", "event", "station")]
     lines += ["hypoDD.loc", "hypoDD.reloc", "hypoDD.sta", "hypoDD.res", "hypoDD.src"]
     idat = {"cc": 1, "ct": 2, "both": 3}[data]
+    # (OBSCC for cross-correlation data, OBSCT for catalog data; hypoDD adds
+    # them for both)
+    min_obs = f"{opt['min_obs']} 0" if data == "cc" else f"0 {opt['min_obs']}"
     lines += [
         f"{idat} 3 {opt['max_centroid_distance'] / 1000.0}",
-        f"{opt['min_obs_cc']} {opt['min_obs_ct']} -9 -9 -9",
+        f"{min_obs} -9 -9 -9",
         f"2 {1 if opt['solver'] == 'svd' else 2} "
         f"{1 if opt['remove_airquakes'] else 0} {len(iterations)}",
         *(
@@ -486,8 +447,7 @@ def relocate(
     min_observations: int | None = None,
     max_observations: int | None = None,
     max_centroid_distance: float | None = None,
-    min_obs_cc: int | None = None,
-    min_obs_ct: int | None = None,
+    min_obs: int | None = None,
     solver: str | None = None,
     iterations: Sequence[Sequence[float]] | None = None,
     remove_airquakes: bool | None = None,
@@ -536,11 +496,10 @@ def relocate(
     min_weight, max_pair_station_distance, max_separation, max_neighbors,
     min_links, min_observations, max_observations
         As in `seis.locate.hypodd.ph2dt_differential_times()` (lengths in m).
-    max_centroid_distance, min_obs_cc, min_obs_ct, iterations, remove_airquakes
+    max_centroid_distance, min_obs, iterations, remove_airquakes
         As in `seis.locate.hypodd.relocate()` (lengths in m).
     solver
-        "svd" or "lsqr"; by default as `seis.locate.hypodd.relocate()`
-        chooses. SVD takes at most `MAX_SVD_EVENTS` events.
+        "svd" (default) or "lsqr". SVD takes at most `MAX_SVD_EVENTS` events.
     workdir
         Directory in which to keep the run files; a temporary one is used
         and deleted when None.
@@ -577,10 +536,9 @@ def relocate(
         "max_centroid_distance": DEFAULTS.value(
             "max_centroid_distance", max_centroid_distance
         ),
-        "min_obs_cc": DEFAULTS.value("min_obs_cc", min_obs_cc),
-        "min_obs_ct": DEFAULTS.value("min_obs_ct", min_obs_ct),
+        "min_obs": DEFAULTS.value("min_obs", min_obs),
         "remove_airquakes": DEFAULTS.value("remove_airquakes", remove_airquakes),
-        "iterations": iterations,
+        "iterations": DEFAULTS.value("iterations", iterations),
     }
     datum = float(km_model(velocity_model)["depth"].values[0])
     # For the output only: the picks are read from the objects, and the
@@ -589,8 +547,7 @@ def relocate(
     numbers = {name: k for k, name in enumerate(tables.events["event_id"], start=1)}
     events, objects = _events(catalog, numbers, datum)
     n = len(events)
-    if solver is None:
-        solver = "svd" if n <= DEFAULTS["auto_svd_events"] else "lsqr"
+    solver = DEFAULTS.value("solver", solver)
     if solver not in ("svd", "lsqr"):
         raise ValueError("solver must be 'svd' or 'lsqr'")
     if solver == "svd" and n > MAX_SVD_EVENTS:
@@ -642,8 +599,6 @@ def relocate(
             if "ct" in files and "cc" in files
             else next(k for k in ("ct", "cc") if k in files)
         )
-        if "ct" not in files:
-            opt["min_obs_ct"] = 0
         _write(wd, "station.dat", stas.text(datum))
         _write(wd, "hypoDD.inp", _hypodd_inp(files, velocity_model, data, opt))
         proc = run_program("hypoDD", ["hypoDD.inp"], cwd=wd, timeout=timeout)

@@ -49,7 +49,9 @@ pub use model::Model;
 /// with `seis-hspec96` (`seis_greens::band`): non-legacy runs pad their
 /// windows to [`MIN_WINDOW_PERIODS`] periods of `max_frequency` and so
 /// that the damping undone at their end stays below [`MAX_UNDAMPING`].
-pub use seis_greens::band::{MAX_FREQUENCY_FRACTION, MAX_UNDAMPING, MIN_WINDOW_PERIODS, band};
+pub use seis_greens::band::{
+    LEAD_PERIODS, MAX_FREQUENCY_FRACTION, MAX_UNDAMPING, MIN_LEAD_PERIODS, MIN_WINDOW_PERIODS, band,
+};
 
 /// `f·τ` at which QSEIS's wavelet of duration τ, a normalised squared
 /// half-sine, attenuates by 2 %: its spectrum `sinc(fτ) / (1 − (fτ)²)` is
@@ -61,15 +63,6 @@ pub const MAX_FREQUENCY_TAU: f64 = 0.176_812_262_765_858_8;
 /// [`Params::legacy_qseis`] when [`Params::wavelet_duration_samples`] is
 /// None.
 pub const LEGACY_WAVELET_SAMPLES: f64 = 4.0;
-
-/// The shortest time from a trace's first sample to its first P arrival,
-/// in periods of [`Output::max_frequency`] (not with
-/// [`Params::legacy_qseis`]). The band-limited response rings before each
-/// arrival, and the traces are the running sum of their velocity from the
-/// first sample: whatever rings before it is lost from every later
-/// sample, 28 % of a step at no lead, 6 % at half a period and 1.5 % at
-/// one (`tests::leads_of_a_period_keep_the_step`).
-pub const MIN_LEAD_PERIODS: f64 = 1.0;
 
 /// The basis components, in the order of [`Output::data`].
 ///

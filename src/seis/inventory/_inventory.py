@@ -25,7 +25,7 @@ import pandas as pd
 from seis._optional import import_obspy
 from seis._seis import response as _rs
 from seis.citations import cite
-from seis.core._keys import is_inventory, keys
+from seis.core._keys import is_inventory
 from seis.core.stations import CHANNEL_COLUMNS, _bounds, split_positions
 from seis.core.times import MAX_SECONDS, _scalar_ns
 from seis.inventory import _diagnostics
@@ -302,11 +302,10 @@ class Inventory(_Immutable):
     the same file for them.
     """
 
-    __slots__ = ("_contents", "_kept", "_until")
+    __slots__ = ("_contents", "_kept")
 
     _contents: _Contents
     _kept: tuple[np.ndarray, ...]
-    _until: dict[str, np.ndarray]  # (of the kinds asked for, see `_ends()`)
 
     def __init__(self, *_args, **_kwargs):
         raise TypeError(
@@ -321,7 +320,7 @@ class Inventory(_Immutable):
         if kept is None:
             kept = tuple(np.arange(len(contents.frames[kind])) for kind in _KINDS)
         self = object.__new__(cls)
-        self._set(_contents=contents, _kept=kept, _until={})
+        self._set(_contents=contents, _kept=kept)
         return self
 
     def __getattr__(self, name: str) -> NoReturn:
@@ -508,8 +507,7 @@ class Inventory(_Immutable):
         time : time, optional
             Epochs of networks, stations and channels that contain this time
             (``datetime64``, ``UTCDateTime`` or text, in UTC): from their
-            start up to their end, and at the end too where no other epoch of
-            the same codes contains it.
+            start up to, not including, their end.
         starttime : time, optional
             Epochs that end at or after this time.
         endtime : time, optional
@@ -588,42 +586,16 @@ class Inventory(_Immutable):
 
     def _is_open(self, kind: str, rows: np.ndarray, time) -> np.ndarray:
         """Whether the epochs of ``rows`` of ``kind`` contain ``time`` (us; one,
-        or one for each): from the start up to the end, and the end too where
-        no other epoch of the same codes in the inventory contains it."""
-        start = self._contents.epochs[kind][0][rows]
-        return (start <= time) & (time < self._ends(kind)[rows])
-
-    def _ends(self, kind: str) -> np.ndarray:
-        """The first time (us) that is no more in the epoch of each row of
-        ``kind``; only those of the rows in the inventory hold."""
-        if kind not in self._until:
-            rows = self._kept[_KINDS.index(kind)]
-            start, end = (bound[rows] for bound in self._contents.epochs[kind])
-            names = keys(self._contents.frames[kind].iloc[rows], *_CODES[kind])
-            code = pd.factorize(names)[0]
-            # How many epochs of its codes contain each end: those that have
-            # started by then less those that have ended. One number orders
-            # the times within the codes.
-            rank = np.unique(np.concatenate([start, end]), return_inverse=True)[1]
-            starts, ends = (rank + np.tile(code, 2) * len(rank)).reshape(2, -1)
-            real = start <= end
-            started, ended = (
-                np.searchsorted(np.sort(of[real]), ends, side="right")
-                for of in (starts, ends)
-            )
-            alone = (started == ended) & (end < _OPEN["end_date"])
-            until = np.zeros(len(self._contents.frames[kind]), dtype=np.int64)
-            until[rows] = end + alone
-            self._until[kind] = until
-        return self._until[kind]
+        or one for each): from the start up to, not including, the end."""
+        start, end = self._contents.epochs[kind]
+        return (start[rows] <= time) & (time < end[rows])
 
     # -- one channel -----------------------------------------------------------
 
-    def _find(self, seed_ids: list[str], times=None) -> tuple[np.ndarray, ...]:
-        """The channels of these ids (``times``, us: those open at the time of
-        their id; of several those whose station and network are open too, if
-        there are any): their rows, the places of their ids, which do not
-        decrease, and whether station and network are open too."""
+    def _find(self, seed_ids: list[str], times=None) -> tuple[np.ndarray, np.ndarray]:
+        """The channels of these ids, as listed (``times``, us: those open at the
+        time of their id): their rows, and the places of their ids, which do not
+        decrease."""
         contents, kept = self._contents, self._kept[2]
         found = contents.doc.lookup(seed_ids)
         rows = found["channels"]
@@ -631,16 +603,10 @@ class Inventory(_Immutable):
         place = np.searchsorted(kept, rows)
         use = place < len(kept)
         use[use] = kept[place[use]] == rows[use]
-        rows, which = rows[use], which[use]
-        whole = np.ones(len(rows), dtype=bool)
         if times is not None:
             at = np.asarray(times, dtype=np.int64)[which]
-            above = zip(_KINDS, self._above(rows), strict=True)
-            network, station, channel = (self._is_open(*of, at) for of in above)
-            whole = network & station & channel
-            use = whole | (channel & ~np.isin(which, which[whole]))
-            rows, which, whole = rows[use], which[use], whole[use]
-        return rows, which, whole
+            use &= self._is_open("channels", rows, at)
+        return rows[use], which[use]
 
     def _above(self, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The networks and the stations of these channels, and they."""
@@ -674,8 +640,7 @@ class Inventory(_Immutable):
             ``network.station.location.channel``.
         time : time, optional
             A time (UTC) in the channel's epoch, as for `select()`; needed if
-            the channel was moved. Of several epochs that contain it, those
-            whose station and network are open too count, if there are any.
+            the channel was moved.
 
         Returns
         -------
@@ -739,37 +704,25 @@ class Inventory(_Immutable):
 
     def _responses(
         self, seed_ids: list[str], times: list[int]
-    ) -> tuple[np.ndarray, ...]:
-        """`_find()` of the channels with a response, at times in ns, and
-        whether the epoch of each ends then, and that of its station or its
-        network."""
-        us = np.array([_microseconds(t) for t in times], dtype=np.int64)
-        found = self._find(seed_ids, us)
-        has = self._contents.frames["channels"]["has_response"].to_numpy()[found[0]]
-        rows, which, whole = (of[has] for of in found)
-        above = zip(_KINDS, self._above(rows), strict=True)
-        until = [self._contents.epochs[kind][1][of] for kind, of in above]
-        *above, own = np.array(until) == us[which]
-        return rows, which, whole, own, np.logical_or(*above)
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """`_find()` of the channels with a response, at times in ns."""
+        rows, which = self._find(seed_ids, [_microseconds(t) for t in times])
+        has = self._contents.frames["channels"]["has_response"].to_numpy()[rows]
+        return rows[has], which[has]
 
     def _begun(
         self, seed_ids: list[str], times: list[int], ends: list[int]
     ) -> tuple[np.ndarray, ...]:
         """The epochs with a response that begin after the time and before the
-        end (ns) of their id: rows, the places of their ids, and when (us): at
-        the last start of the channel's, its station's and its network's epoch,
-        if the channel's has not ended by then."""
+        end (ns) of their id: rows, the places of their ids, and when (us)."""
         after, before = (
             np.array([_microseconds(t) for t in of], dtype=np.int64)
             for of in (times, ends)
         )
-        rows, which, _ = self._find(seed_ids)
-        above = zip(_KINDS, self._above(rows), strict=True)
-        starts = [self._contents.epochs[kind][0][of] for kind, of in above]
-        begin = np.maximum.reduce(starts)
+        rows, which = self._find(seed_ids)
+        begin = self._contents.epochs["channels"][0][rows]
         use = self._contents.frames["channels"]["has_response"].to_numpy()[rows]
         use = use & (begin > after[which]) & (begin < before[which])
-        use &= self._is_open("channels", rows, begin)
         return rows[use], which[use], begin[use]
 
     def _locations(self) -> list[list[str]]:
@@ -1061,7 +1014,7 @@ def read_inventory(path, *, format: str | None = None) -> Inventory:
     if format is None and stationxml._sniff(src, None):
         format = "STATIONXML"
     if format is not None and format.upper() == "STATIONXML":
-        doc = stationxml.read_document(src, stacklevel=2)
+        doc = stationxml.read_document(src)
         if doc is not None:
             return Inventory._of(_Contents(doc))
     else:

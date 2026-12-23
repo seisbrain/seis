@@ -65,7 +65,7 @@ def image(patch, **kwargs):
 def quietly(images, **kwargs) -> pd.DataFrame:
     """The curves, without the warnings of periods left out."""
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", sw.PeriodSkippedWarning)
+        warnings.simplefilter("ignore", sw.DataSkippedWarning)
         return surface.pick_dispersion(images, **kwargs)
 
 
@@ -82,7 +82,7 @@ def errors(curve, truth, mode=0):
 def test_the_curve_of_a_line(shots, truth, soil):
     """The table is that of the fundamental mode, and goes into the inversion."""
     images = image(shots(4))
-    with pytest.warns(sw.PeriodSkippedWarning) as caught:
+    with pytest.warns(sw.DataSkippedWarning) as caught:
         got = surface.pick_dispersion(images)
     assert np.abs(errors(got, truth)[0]).max() < 0.02
     assert list(got) == [
@@ -156,7 +156,7 @@ def two(shots):
 def test_the_strongest_curve(two, truth):
     """It is the fundamental mode; a warning gives a point of the other one, with
     which it is picked."""
-    with pytest.warns(sw.CurveWarning) as caught:
+    with pytest.warns(sw.PoorFitWarning) as caught:
         got = quietly(two, min_height=0.0)
     assert set(got["mode"]) == {0}
     assert np.median(np.abs(errors(got, truth)[0])) < 0.02
@@ -175,8 +175,8 @@ def test_a_higher_mode_on_purpose(two, truth, how):
     else:
         given = dict(image=two.select(velocity=(260.0, 500.0), frequency=(25.0, 51.0)))
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", sw.PeriodSkippedWarning)
-        warnings.simplefilter("error", sw.CurveWarning)
+        warnings.simplefilter("ignore", sw.DataSkippedWarning)
+        warnings.simplefilter("error", sw.PoorFitWarning)
         got = surface.pick_dispersion(**given, mode=1, min_height=0.3)
     assert len(got) >= 10 and set(got["mode"]) == {1}
     assert np.median(np.abs(errors(got, truth, 1)[0])) < 0.02
@@ -194,7 +194,7 @@ def test_points_on_the_pieces_of_a_curve(shots, truth):
     assert (1 / one.period).min() > 24 and (1 / both.period).min() < 17
     assert len(quietly(images)) < len(both)
     assert np.abs(errors(both, truth)[0]).max() < 0.01
-    with pytest.warns(sw.CurveWarning, match=r"1 point\(s\) of guide.*600 m/s"):
+    with pytest.warns(sw.PoorFitWarning, match=r"1 point\(s\) of guide.*600 m/s"):
         lost = quietly(images, guide=[*points, (0.05, 600.0)])
     pd.testing.assert_frame_equal(lost, both)
 
@@ -206,16 +206,16 @@ def test_limits(shots):
     """What a limit leaves out is counted with it."""
     images = image(shots(3))
     whole = quietly(images)
-    with pytest.warns(sw.PeriodSkippedWarning, match="max_wavelength, 31.3 m"):
+    with pytest.warns(sw.DataSkippedWarning, match="max_wavelength, 31.3 m"):
         surface.pick_dispersion(images)
     longer = quietly(images, max_wavelength=60.0)
     assert (longer.velocity * longer.period).max() > LENGTH / 3
     assert len(longer) > len(whole)
-    with pytest.warns(sw.PeriodSkippedWarning, match="min_wavelength, 10 m"):
+    with pytest.warns(sw.DataSkippedWarning, match="min_wavelength, 10 m"):
         shorter = surface.pick_dispersion(images, min_wavelength=10.0)
     assert (shorter.velocity * shorter.period).min() >= 10.0
     noisy = image(shots(1, noise=2.0))
-    with pytest.warns(sw.PeriodSkippedWarning, match="below min_height, 0.5"):
+    with pytest.warns(sw.DataSkippedWarning, match="below min_height, 0.5"):
         high = surface.pick_dispersion(noisy)
     assert (high.height >= 0.5).all()
 
@@ -224,7 +224,7 @@ def test_too_few_velocities(shots):
     images = shots(1).dispersion_phase_shift(
         np.arange(100.0, 700.0, 40.0), approx_resolution=1.0, approx_freq=(4.5, 51.0)
     )
-    with pytest.warns(sw.CurveWarning, match="too few velocities"):
+    with pytest.warns(sw.PoorFitWarning, match="too few velocities"):
         quietly(images)
 
 
@@ -248,7 +248,7 @@ def test_noise_alone():
         ("velocity", "frequency"),
         {"data_units": "dimensionless", "line_length": 2000.0, "line_spacing": 1.0},
     )
-    with pytest.warns(sw.PeriodSkippedWarning):
+    with pytest.warns(sw.DataSkippedWarning):
         got = surface.pick_dispersion(images, min_height=0.999)
     assert not len(got) and "uncertainty" in got
 

@@ -15,7 +15,7 @@ from shared import in_parts_of
 import seis
 from seis import pick
 from seis.core import _lanes
-from seis.warnings import ChannelSkippedWarning, StationSkippedWarning
+from seis.warnings import MissingWaveformWarning
 
 PICKERS = {
     "trigger": lambda w, picks: pick.trigger(w, phases={"Z": "P", "N": "S"}),
@@ -231,7 +231,9 @@ def test_components_that_start_apart():
 def test_no_time_all_components_share():
     z, n, e = three_component(4)
     apart = [trace("HHZ", z), trace("HHN", n[:2000]), trace("HHE", e, start=T0 + 20)]
-    with pytest.warns(StationSkippedWarning, match="no time they all share: XX.A..HHZ"):
+    with pytest.warns(
+        MissingWaveformWarning, match="no time they all share: XX.A..HHZ"
+    ):
         assert pick.ar_aic(apart).empty
 
 
@@ -247,7 +249,7 @@ def test_log_channels_are_left_out(data):
             warnings.simplefilter("always")
             got = function([logs[0], *st, *logs[1:]], picks)
         said = [] if name in BY_COMPONENT else ["XX.A..LOG, XX.A..ACE"]
-        assert [w.category for w in caught] == len(said) * [ChannelSkippedWarning]
+        assert [w.category for w in caught] == len(said) * [MissingWaveformWarning]
         assert [str(w.message).split(": ")[-1] for w in caught] == said
         same_table(got, function(st, picks))
 
@@ -345,9 +347,9 @@ def test_channels_without_codes(picker):
     x = onset_signal(1, at=2200)
     time = seis.get_coord(start="2024-01-01", step=1 / RATE, shape=len(x))
     cable = seis.Patch([x, x, x], {"time": time}, ("distance", "time"))
-    with pytest.warns(ChannelSkippedWarning, match=r"^3 channel\(s\) left out"):
+    with pytest.warns(MissingWaveformWarning, match=r"^3 channel\(s\) left out"):
         assert picker(cable).empty
-    with pytest.warns(ChannelSkippedWarning, match=r'phases=\{"": "P"\}$'):
+    with pytest.warns(MissingWaveformWarning, match=r'phases=\{"": "P"\}$'):
         assert set(picker([trace("", x), trace("HHZ", x)])["channel"]) == {"HHZ"}
     picks = picker(cable, phases={"": "P"})  # (no warning)
     assert len(picks) % 3 == 0 and set(picks["phase_hint"]) == {"P"}

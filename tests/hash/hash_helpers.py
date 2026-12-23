@@ -27,11 +27,10 @@ def add_arrivals(dataset, sigma: float | None = None):
     model at the origin (as a location program would write them).
     """
     stations = {s.code: s for s in dataset.inventory[0]}
-    events = []
-    for event in dataset.catalog:
+    catalog = dataset.catalog.copy()
+    for event in catalog:
         origin = reference_origin(event)
         depth = origin.depth
-        arrivals = list(origin.arrivals)
         for pick in event.picks:
             if pick.phase_hint != "P":
                 continue
@@ -48,9 +47,8 @@ def add_arrivals(dataset, sigma: float | None = None):
                 distance=kilometers2degrees(dist_m / 1000.0),
                 takeoff_angle_errors=QuantityError(uncertainty=sigma),
             )
-            arrivals.append(arr)
-        events.append(event.substitute(origin, origin.replace(arrivals=arrivals)))
-    return dataclasses.replace(dataset, catalog=dataset.catalog.replace(events=events))
+            origin.arrivals.append(arr)
+    return dataclasses.replace(dataset, catalog=catalog)
 
 
 def sp_ratios(dataset, tensor, min_amplitude=0.05):
@@ -75,16 +73,14 @@ def sp_ratios(dataset, tensor, min_amplitude=0.05):
 
 def true_origins(dataset):
     """Move every preferred origin to the true hypocenter."""
-    events = []
+    catalog = dataset.catalog.copy()
     for event, truth in zip(
-        dataset.catalog, dataset.truth.itertuples(index=False), strict=True
+        catalog, dataset.truth.itertuples(index=False), strict=True
     ):
         origin = reference_origin(event)
-        moved = origin.replace(
-            latitude=truth.latitude, longitude=truth.longitude, depth=truth.depth
-        )
-        events.append(event.substitute(origin, moved))
-    return dataclasses.replace(dataset, catalog=dataset.catalog.replace(events=events))
+        origin.latitude, origin.longitude = truth.latitude, truth.longitude
+        origin.depth = truth.depth
+    return dataclasses.replace(dataset, catalog=catalog)
 
 
 def shifted(model, metres):

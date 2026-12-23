@@ -25,7 +25,7 @@ from seis.core._checks import require_columns
 from seis.core._params import Defaults
 from seis.core.select import _keep, phase_kind, phase_picks, timed_picks
 from seis.core.tables import conform, to_tables
-from seis.warnings import MissingWindowWarning
+from seis.warnings import MissingWaveformWarning
 
 CLUSTER_DEFAULTS = Defaults(_xcorr.CLUSTER_DEFAULTS)
 """Defaults of the keywords of `cluster()` and `cluster_arrays()`."""
@@ -252,7 +252,9 @@ def cluster(
         includes the traces' offset from whole samples, can exceed it by
         up to a sample. Each pair compares the part of the shorter trace
         that stays inside the other at every lag, so traces must overlap
-        by more than ``2 * max_lag``.
+        by more than ``2 * max_lag``. Two traces of one length are compared
+        both ways, and the two correlations at each lag averaged, so that
+        their order does not matter.
     linkage : str, default "single"
         How clusters are joined: ``"single"`` (by their most similar
         pair), ``"complete"`` (least similar), ``"average"`` or
@@ -394,9 +396,7 @@ def _pick_table(picks, phase: str) -> pd.DataFrame:
         hint = table["phase_hint"].to_numpy(dtype=object)
         table = table[_keep(table, hint, phase_kind(hint), (phase,))]
     else:
-        table = phase_picks(
-            to_tables(picks, need_origin=False), (phase,), arrivals=False
-        )
+        table = phase_picks(to_tables(picks), (phase,), arrivals=False)
     table = timed_picks(table)
     cols = ["network", "station", "location", "channel", "event_id", "resource_id"]
     out = pd.DataFrame(
@@ -603,7 +603,7 @@ def trim_to(
 
     Warns
     -----
-    MissingWindowWarning
+    MissingWaveformWarning
         One, counting the traces left out: without a pick of ``phase`` in
         their time span, with picks of more than one event in it, or with
         a window that is not all inside the trace.
@@ -701,7 +701,7 @@ def trim_to(
     reasons.append(f"{len(outside)} with a window beyond their data")
     dropped = [k for k, w in enumerate(windows) if w is None]
     _warn.warn_events(
-        MissingWindowWarning,
+        MissingWaveformWarning,
         f"left out ({'; '.join(r for r in reasons if not r.startswith('0 '))})",
         [lanes.ids[k] for k in dropped],
         noun="trace(s)",

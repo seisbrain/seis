@@ -52,8 +52,7 @@ def on_disk(src: Source) -> Generator[str]:
 def read_events(src: Source, format: str | None = None, **options) -> EventTables:
     """
     The event tables of a file read by ``obspy.read_events`` (``format``
-    None: detected by ObsPy). Events without a usable origin are kept
-    (``to_tables(..., need_origin=False)``).
+    None: detected by ObsPy).
     """
     import obspy
 
@@ -65,7 +64,7 @@ def read_events(src: Source, format: str | None = None, **options) -> EventTable
     except Exception as e:  # (ObsPy's readers raise many kinds)
         what = format or "an event file"
         raise ValueError(f"{src.name}: not readable as {what}: {e}") from e
-    return to_tables(catalog, need_origin=False)
+    return to_tables(catalog)
 
 
 def write_events(catalog, dest, format: str, **options) -> None:

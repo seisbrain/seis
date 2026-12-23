@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import re
+from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -14,7 +15,7 @@ from seis.core import _lanes
 from seis.core import tables as T
 from seis.core.select import NSLC
 from seis.core.times import to_datetime64
-from seis.pick._channels import lanes_for_seisbench
+from seis.pick._channels import by_instrument
 from seis.pick._model import Clocks, annotation_spool
 
 if TYPE_CHECKING:
@@ -259,50 +260,71 @@ def annotations(waveforms) -> Spool:
 
     if not isinstance(waveforms, obspy.Stream):
         raise TypeError(f"expected an obspy Stream, not {type(waveforms).__name__}")
-    return _annotations(waveforms)
+    return annotation_spool(_rows(waveforms))
 
 
-def _annotations(waveforms: obspy.Stream, clocks: Clocks | None = None) -> Spool:
-    """`annotations()`, with the times put back where the stream has those of
-    `clocks`."""
+def _rows(waveforms: obspy.Stream, code=None, clocks: Clocks | None = None) -> zip:
+    """The rows of `annotation_spool()` of SeisBench's annotations of the
+    instrument `code`, with the times put back where they are those of `clocks`."""
     codes = {name: [tr.stats[name] for tr in waveforms] for name in NSLC}
+    output, codes["instrument"] = codes.pop("channel"), [code] * len(waveforms)
     start = np.array([tr.stats.starttime.ns for tr in waveforms], dtype=np.int64)
     rate = np.array([tr.stats.sampling_rate for tr in waveforms], dtype=float)
     if clocks is not None:
         npts = np.array([max(len(tr), 1) for tr in waveforms], dtype=np.int64)
         start, rate = clocks.stretches(codes, start, rate, npts)
     data = [tr.data for tr in waveforms]
-    columns = (*codes.values(), start.tolist(), rate.tolist(), data)
-    return annotation_spool(zip(*columns, strict=True))
+    columns = (*codes.values(), output, start.tolist(), rate.tolist(), data)
+    return zip(*columns, strict=True)
 
 
-def _plain(lanes: _lanes.Lanes, model) -> tuple[obspy.Stream, Clocks]:
+def _plain(lanes: _lanes.Lanes, clocks: Clocks, of: np.ndarray) -> obspy.Stream:
     """
-    The lanes as a plain ObsPy Stream, with writable copies of the samples,
-    which SeisBench changes in place.
+    The lanes `of` an instrument as a plain ObsPy Stream, with writable copies of
+    the samples, which SeisBench changes in place.
 
     A trace has the rate that its file states and the time that its recorder
     counted, as in `seis.pick.model_pick()`, so that SeisBench does not
-    resample for a clock that drifts; the second item puts the times back.
+    resample for a clock that drifts; `clocks` puts the times back.
     """
     import obspy
 
-    clocks = Clocks(lanes, getattr(model, "sampling_rate", None), by_station=True)
-    codes = {name: column.tolist() for name, column in lanes.codes().items()}
+    codes = {name: column.tolist() for name, column in lanes.codes(of).items()}
     traces = []
-    for k in range(len(lanes)):
-        header = {name: codes[name][k] for name in NSLC}
+    for i, k in enumerate(of.tolist()):
+        header = {name: codes[name][i] for name in NSLC}
         header["sampling_rate"] = float(clocks.rates[k])
         header["starttime"] = obspy.UTCDateTime(ns=int(clocks.start[k]))
         traces.append(obspy.Trace(np.array(lanes.samples(k)), header))
-    return obspy.Stream(traces), clocks
+    return obspy.Stream(traces)
 
 
-def _recorded(found, clocks: Clocks) -> pd.DataFrame:
-    """The table of SeisBench's picks or detections in the waveforms that
-    `_plain()` gave with `clocks`, at the times recorded."""
+def _each(model, waveforms, params: dict) -> tuple[Clocks, Iterator[tuple]]:
+    """The clocks of the waveforms, and each instrument code with the plain stream
+    of its channels."""
+    _require_seisbench()
+    lanes, of = by_instrument(model, params, waveforms)
+    clocks = Clocks(lanes, getattr(model, "sampling_rate", None))
+    return clocks, ((code, _plain(lanes, clocks, ks)) for code, ks in of.items())
+
+
+def _classified(model, waveforms, params: dict, what: str, none: str) -> pd.DataFrame:
+    """The table of what (``picks`` or ``detections``) a SeisBench model finds,
+    each instrument by itself, at the times recorded; ``ValueError`` with `none`
+    if it finds no such thing."""
+    clocks, streams = _each(model, waveforms, params)
+    found, instrument = [], []
+    for code, plain in streams:
+        of = getattr(model.classify(plain, **params), what, None)
+        if of is None:
+            raise ValueError(none)
+        found += of
+        instrument += [code] * len(of)
     frame = _pick_frame(found)
     codes = dict(zip(NSLC, _codes(frame["trace_id"]), strict=True))
+    codes["instrument"] = instrument
+    ids = zip(*(codes[name] for name in (*NSLC[:3], "instrument")), strict=True)
+    frame["trace_id"] = list(map(".".join, ids))
     for name in ("time", "start_time", "end_time"):
         time = frame[name].to_numpy("datetime64[ns]")
         true = clocks.true(codes, time.astype(np.int64)).astype("datetime64[ns]")
@@ -333,7 +355,9 @@ def characteristic(model, waveforms, **params) -> Spool:
     Returns
     -------
     Spool
-        Probabilities between 0 and 1, as `annotations()` gives them.
+        Probabilities between 0 and 1, as `annotations()` gives them. The attr
+        ``instrument`` is the code of the instrument, such as ``HH``:
+        ``spool.select(instrument="HH")``.
 
     Raises
     ------
@@ -347,16 +371,17 @@ def characteristic(model, waveforms, **params) -> Spool:
 
     Warns
     -----
-    ChannelSkippedWarning
+    MissingWaveformWarning
         For channels without a channel code, whose component is not known
         (left out).
-    ModelComponentsWarning
-        For stations with several instruments at the same time (``HH*`` and
-        ``LH*``): SeisBench takes them as one, the last by code over the
-        others, which can lose all picks. Select one before.
 
     Notes
     -----
+    SeisBench takes all instruments of a station as one, the last by code over
+    the others, so it is given one instrument (``HH``, then ``LH``) at a time,
+    and of that the components that the model reads. A hydrophone (``HDH``) goes
+    with each instrument beside it.
+
     SeisBench preprocesses in place with ObsPy's methods, so it is given a
     plain ObsPy Stream with writable copies of the samples. Where the clock
     of a digitizer drifted, its traces have the rate that the file states, so
@@ -374,9 +399,12 @@ def characteristic(model, waveforms, **params) -> Spool:
     cf = seisbench.characteristic(model, st)
     ```
     """
-    _require_seisbench()
-    plain, clocks = _plain(lanes_for_seisbench(model, params, waveforms), model)
-    return _annotations(model.annotate(plain, **params), clocks)
+    clocks, streams = _each(model, waveforms, params)
+    return annotation_spool(
+        row
+        for code, plain in streams
+        for row in _rows(model.annotate(plain, **params), code, clocks)
+    )
 
 
 def pick(model, waveforms, **params) -> pd.DataFrame:
@@ -402,7 +430,8 @@ def pick(model, waveforms, **params) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        The pick table of `picks_table()`.
+        The pick table of `picks_table()`; ``channel`` is the code of the
+        instrument, such as ``HH``.
 
     Raises
     ------
@@ -418,12 +447,13 @@ def pick(model, waveforms, **params) -> pd.DataFrame:
 
     Warns
     -----
-    ChannelSkippedWarning, ModelComponentsWarning
+    MissingWaveformWarning
         As `characteristic()`.
 
     Notes
     -----
-    SeisBench is given a plain ObsPy Stream, as in `characteristic()`.
+    SeisBench is given a plain ObsPy Stream of one instrument at a time, as in
+    `characteristic()`.
 
     Examples
     --------
@@ -436,13 +466,8 @@ def pick(model, waveforms, **params) -> pd.DataFrame:
     picks = seisbench.pick(model, st, P_threshold=0.3)
     ```
     """
-    _require_seisbench()
-    plain, clocks = _plain(lanes_for_seisbench(model, params, waveforms), model)
-    output = model.classify(plain, **params)
-    picks = getattr(output, "picks", None)
-    if picks is None:
-        raise ValueError(
-            f"{type(model).__name__} gives no picks; for detections use "
-            "detections_table(model.classify(stream).detections)"
-        )
-    return _recorded(picks, clocks)
+    none = (
+        f"{type(model).__name__} gives no picks; for detections use "
+        "detections_table(model.classify(stream).detections)"
+    )
+    return _classified(model, waveforms, params, "picks", none)

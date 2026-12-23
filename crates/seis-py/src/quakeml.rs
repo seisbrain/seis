@@ -4,14 +4,14 @@
 //! dict with one table per class of ObsPy's event objects (``tables``, in
 //! the order of ``SCHEMA``), each a dict of columns and ``__extra__``
 //! (each object's range of ``extras``, or None), the ``extras`` items, the
-//! root's ``nsmap`` and the reader's ``warnings``.
+//! root's ``nsmap`` and the values that the format does not allow or that
+//! Python must read (``noted``).
 //!
 //! The reader's columns: text, enumerations and resource ids as lists of
 //! ``str`` or None, booleans as lists; numbers and times (integer
 //! nanoseconds) as ``(values, missing, deferred)``: a numpy array, a
-//! boolean array of the missing rows, and None or a dict of rows whose
-//! text Python converts (forms the reader does not convert exactly as
-//! Python would; times outside ``int64`` as integers); a child as an
+//! boolean array of the missing rows, and None or a dict of rows (of times)
+//! whose text Python reads, or outside ``int64`` as integers; a child as an
 //! ``int64`` array of rows in the child class's table (-1: none); a list
 //! as arrays of first rows and counts. The writer takes lists: values or
 //! None, times as ``(ns, precision)``, lists as ``(first row, count)``.
@@ -25,7 +25,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList, PyString, PyTuple};
 use seis_quakeml::schema::{Cls, Kind};
 use seis_quakeml::store::{
-    Cell, ColKind, Column, ExtraItem, ExtraValue, Store, Table, Time, Warning, columns,
+    Cell, ColKind, Column, ExtraItem, ExtraValue, Noted, Store, Table, Time, columns,
 };
 
 use crate::common;
@@ -38,8 +38,7 @@ fn error(e: &seis_quakeml::Error) -> PyErr {
 }
 
 /// How Python converts a column: ``rid`` (resource ids), ``text``,
-/// ``float``, ``setter_float`` (``Amplitude.snr``), ``int``, ``plane``
-/// (``preferredPlane``), ``time``, ``bool``, ``child`` or ``list``.
+/// ``float``, ``int``, ``time``, ``bool``, ``child`` or ``list``.
 fn convert(kind: Kind, col: ColKind) -> &'static str {
     match (kind, col) {
         (_, ColKind::Child(_)) => "child",
@@ -47,8 +46,6 @@ fn convert(kind: Kind, col: ColKind) -> &'static str {
         (Kind::Rid | Kind::RidOrEmpty | Kind::PublicId | Kind::CommentId | Kind::OwnText, _) => {
             "rid"
         }
-        (Kind::SetterFloat, _) => "setter_float",
-        (Kind::PreferredPlane, _) => "plane",
         (_, ColKind::Float) => "float",
         (_, ColKind::Int) => "int",
         (_, ColKind::Time) => "time",
@@ -80,17 +77,6 @@ fn schema(py: Python<'_>) -> PyResult<Bound<'_, PyList>> {
         })
         .collect::<Vec<_>>();
     PyList::new(py, classes)
-}
-
-/// The values of each enumeration of the schema, by ObsPy's name of it.
-fn enumerations(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
-    let d = PyDict::new(py);
-    for field in Cls::ALL.iter().flat_map(|c| c.def().fields) {
-        if let Kind::Enum(e) = field.kind {
-            d.set_item(e.name, e.values)?;
-        }
-    }
-    Ok(d)
 }
 
 /// A numeric column as ``(values, missing, deferred)``: a numpy array
@@ -249,32 +235,16 @@ fn extras<'py>(py: Python<'py>, items: &[ExtraItem]) -> PyResult<Bound<'py, PyDi
     Ok(d)
 }
 
-fn warnings<'py>(py: Python<'py>, ws: &[Warning]) -> PyResult<Bound<'py, PyList>> {
-    let items = ws
-        .iter()
-        .map(|w| match w {
-            Warning::Enum {
-                attr,
-                value,
-                enumeration,
-            } => PyTuple::new(py, ["enum", attr, value.as_str(), enumeration]),
-            Warning::EventType { value } => PyTuple::new(py, ["event_type", value.as_str()]),
-            Warning::Deferred { cls, column, row } => PyTuple::new(
-                py,
-                [
-                    "deferred".into_pyobject(py)?.into_any(),
-                    cls.index().into_pyobject(py)?.into_any(),
-                    columns(*cls)[*column]
-                        .name
-                        .as_str()
-                        .into_pyobject(py)?
-                        .into_any(),
-                    row.into_pyobject(py)?.into_any(),
-                ],
-            ),
-        })
-        .collect::<PyResult<Vec<_>>>()?;
-    PyList::new(py, items)
+/// ``(name, value, of, time)`` of each of the values noted, ``time`` the class,
+/// column and row of a time that Python reads, or None.
+fn noted<'py>(py: Python<'py>, values: &[Noted]) -> PyResult<Bound<'py, PyList>> {
+    let items = values.iter().map(|v| {
+        let time = v
+            .time
+            .map(|(cls, column, row)| (cls.index(), columns(cls)[column].name.clone(), row));
+        (&v.name, &v.value, &v.of, time)
+    });
+    PyList::new(py, items.collect::<Vec<_>>())
 }
 
 fn to_py<'py>(py: Python<'py>, store: &Store) -> PyResult<Bound<'py, PyDict>> {
@@ -286,7 +256,7 @@ fn to_py<'py>(py: Python<'py>, store: &Store) -> PyResult<Bound<'py, PyDict>> {
     d.set_item("tables", PyList::new(py, tables)?)?;
     d.set_item("extras", extras(py, &store.extras)?)?;
     d.set_item("nsmap", PyList::new(py, &store.nsmap)?)?;
-    d.set_item("warnings", warnings(py, &store.warnings)?)?;
+    d.set_item("noted", noted(py, &store.noted)?)?;
     Ok(d)
 }
 
@@ -435,18 +405,9 @@ fn write<'py>(py: Python<'py>, store: Bound<'py, PyDict>) -> PyResult<Bound<'py,
     Ok(PyBytes::new(py, text.as_bytes()))
 }
 
-/// ObsPy's event type of the text of a ``<type>`` element: the value, None,
-/// or ``ValueError`` for one that drops the event.
-#[pyfunction]
-fn event_type(text: Option<&str>) -> PyResult<Option<&'static str>> {
-    seis_quakeml::read::event_type(text).map_err(PyValueError::new_err)
-}
-
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("SCHEMA", schema(m.py())?)?;
-    m.add("ENUMERATIONS", enumerations(m.py())?)?;
     m.add_function(wrap_pyfunction!(read, m)?)?;
     m.add_function(wrap_pyfunction!(write, m)?)?;
-    m.add_function(wrap_pyfunction!(event_type, m)?)?;
     Ok(())
 }

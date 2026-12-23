@@ -57,12 +57,12 @@ filtered = waveforms.pass_filter(time=(1.0, 15.0))  # 1 to 15 Hz
 cc = wf.correlation_differential_times(cat, filtered)
 ct = locate.catalog_differential_times(cat)
 relocated = grow.relocate(
-    cat, ex.inventory, ex.model, differential_times=pd.concat([ct, cc])
+    cat, ex.inventory, ex.model, differential_times=pd.concat([ct, cc]), fill_cc=0.0
 )
 cc[["event_id_2", "station", "channel", "phase", "dt", "cc", "weight", "lag"]].head(3)
 ```
 
-`lag` is the delay found, added to the second event's pick; `dt` is the catalog differential time corrected by it; `weight` is `cc²` (HypoDD's data weight), while GrowClust selects on `cc` (`min_cc`).
+`lag` is the delay found, added to the second event's pick; `dt` is the catalog differential time corrected by it; `weight` is `cc²` (HypoDD's data weight), while GrowClust ranks the pairs by `cc`: `fill_cc=0.0` puts the catalog times, which have none, below the measured ones.
 
 | Choice | Default | Keyword |
 |---|---|---|
@@ -70,15 +70,15 @@ cc[["event_id_2", "station", "channel", "phase", "dt", "cc", "weight", "lag"]].h
 | Search | delays up to ±0.3 s; a peak on the edge is a failure | `max_lag` |
 | Channels | P on `Z`, S on the horizontals (`N`, `E`, `1`, `2`) both events have | `channels={"P": "Z", "S": "NE12"}` |
 | Components | correlation functions averaged before the peak is found; `"best"` takes the highest peak | `combine="mean"` |
-| Sign | positive peaks only; a negative peak (reversed polarity) is a failure | `allow_negative` |
+| Sign | the largest positive peak; for records of opposite polarity it is wrong, by up to half a period, and `cc` can still be high | `allow_negative` |
 
 : Measurement choices {tbl-colwidths="[16,60,24]"}
 
-A channel belongs to a pick if it matches its network, station and component letter and its patch holds the pick time (and its location and band, when the pick has them). Both records of a pair come from one instrument (location, band and instrument code), or from two bands of one sensor, such as `BH` and `HH`: between a seismometer (`HH`) and an accelerometer (`HN`), the difference of their responses would count as a delay of the earthquakes. Of several instruments, the one with the most components whose records hold both windows, without missing samples, is taken, then `HH` before `HN`, then the one whose records of the two events are the fastest; `location` and `channel` say which it was (of several components the first that counted). To use another, select it first: `filtered.select(channel="HN*")`. Two picks that name one instrument are measured on it. Where they name different ones, as `HNZ` for a large event and `HHZ` for a small one, any that recorded both events is taken. How the delay is refined to a fraction of a sample: [About waveform processing](../about/waveform.qmd#cross-correlation).
+A channel belongs to a pick if it matches its network, station and component letter and its patch holds the pick time. Both records are from the same instrument (location and first two letters of the channel): the first by code that recorded both picks. To use another, select it: `filtered.select(channel="HH*")`, as at stations with both `BH*` and `HH*`, where `BH*` comes first, or where a station changed from one to the other. Between a seismometer (`HH`) and an accelerometer (`HN`), the difference of their responses would count as a delay of the earthquakes. `location` and `channel` say which it was (of several components the first that counted); the codes of the picks are not used. How the delay is refined to a fraction of a sample: [About waveform processing](../about/waveform.qmd#cross-correlation).
 
 ### Find the pairs left out
 
-The table holds only the pairs measured. One `MissingWaveformWarning` counts the pairs without usable waveforms (picks on channels with no record at all, counted apart with their stations, as for stations you did not fetch; records of the two events of different instruments, with their stations; no record of the channels at one or both events; a window that leaves its patch, as at a gap); pairs whose correlation failed (most often a peak at `max_lag`) are left out without a warning. `wf.CORRELATION_STATUS` lists the reasons, and `wf.correlation_differential_times_arrays` returns each row's status. Two records of a pair at different sampling rates are compared at the slower rate (the faster one resampled to it). Here one station's S has no horizontals, and a search of ±0.05 s is too narrow for picks off by 30 ms:
+The table holds only the pairs measured. One `MissingWaveformWarning` counts the pairs without usable waveforms (picks at stations with no record of the channels, counted apart with their stations, as for stations you did not fetch; no records of one instrument at both events; a window that leaves its patch, as at a gap); pairs whose correlation failed (most often a peak at `max_lag`) are left out without a warning. `wf.CORRELATION_STATUS` lists the reasons, and `wf.correlation_differential_times_arrays` returns each row's status. Two records of a pair at different sampling rates are compared at the slower rate (the faster one resampled to it). Here one station's S has no horizontals, and a search of ±0.05 s is too narrow for picks off by 30 ms:
 
 ```{python}
 import warnings
@@ -205,7 +205,7 @@ windows = wf.trim_to(waveforms, picks, pre=2.0, post=6.0)
 windows[0]
 ```
 
-Each window says where it was cut in its coordinates: `reference_time` (the pick), `event_id` and `pick_id`, so `windows.select(event_id="ev3")` takes those of one event. `windows.to_obspy()` puts them in the traces' `stats.window`. A window starts at the sample nearest `pick - pre`, at most half a sample from it; `offset` is the difference (s). Records without a pick in their time span, with picks of more than one event, or whose window reaches beyond their data are left out with one `MissingWindowWarning`.
+Each window says where it was cut in its coordinates: `reference_time` (the pick), `event_id` and `pick_id`, so `windows.select(event_id="ev3")` takes those of one event. `windows.to_obspy()` puts them in the traces' `stats.window`. A window starts at the sample nearest `pick - pre`, at most half a sample from it; `offset` is the difference (s). Records without a pick in their time span, with picks of more than one event, or whose window reaches beyond their data are left out with one `MissingWaveformWarning`.
 
 ### Cluster similar waveforms
 

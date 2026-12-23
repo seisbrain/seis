@@ -278,7 +278,7 @@ class TestIndex:
         path.write_bytes(waves + other)
         what = r"1 file.*cannot decode: .*0\.mseed \(.*LHZ \(encoding 19, STEIM-3"
         for of, n in ((path, 1), ([path], 1), (archive, 6)):
-            with pytest.warns(sw.ChannelSkippedWarning, match=what) as caught:
+            with pytest.warns(sw.MissingWaveformWarning, match=what) as caught:
                 spool = seis.spool(of)
             assert len(caught) == 1 and caught[0].filename == __file__
             assert len(spool) == n
@@ -429,7 +429,7 @@ class TestOpenings:
             "steps": spool.detrend("time").remove_response(inventory),
         }
         channels, gaps = spool.get_channels(), spool.get_gaps()
-        with pytest.warns(sw.PatchSkippedWarning, match="could not be|left out"):
+        with pytest.warns(sw.FileSkippedWarning, match="could not be|left out"):
             spool.write(tmp_path / "out", "MSEED", name=DEFAULT + ".mseed")
         for path in away:
             path.with_suffix(".away").rename(path)

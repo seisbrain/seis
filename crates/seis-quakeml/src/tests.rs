@@ -4,7 +4,7 @@ use proptest::prelude::*;
 
 use crate::error::ErrorKind;
 use crate::schema::Cls;
-use crate::store::{Cell, Column, ExtraValue, Store, Time, Warning, columns};
+use crate::store::{Cell, Column, ExtraValue, Noted, Store, Time, columns};
 use crate::{read, write};
 
 const HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -102,17 +102,22 @@ fn reads_every_kind_of_field() {
         [Some("from location".into())]
     );
     assert_eq!(texts(&s, Cls::Origin, "evaluation_mode"), [None]);
-    assert!(s.warnings.contains(&Warning::Enum {
-        attr: "evaluation_mode",
-        value: "bogus".into(),
-        enumeration: "EvaluationMode",
-    }));
-    assert_eq!(floats(&s, Cls::Origin, "latitude"), [Cell::Val(10.5)]);
-    // Not finite: left to Python (whose setter raises).
+    let noted = |name: &str, value: &str, of: &str| Noted {
+        name: name.into(),
+        value: value.into(),
+        of: Some(of.into()),
+        time: None,
+    };
     assert_eq!(
-        floats(&s, Cls::Origin, "depth"),
-        [Cell::Text("1e400".into())]
+        s.noted,
+        [
+            noted("depth", "1e400", "origin smi:o1"),
+            noted("evaluationMode", "bogus", "origin smi:o1"),
+            noted("arrival timeWeight", "x", "origin smi:o1"),
+        ]
     );
+    assert_eq!(floats(&s, Cls::Origin, "latitude"), [Cell::Val(10.5)]);
+    assert_eq!(floats(&s, Cls::Origin, "depth"), [Cell::None]);
     let Column::Time(t) = col(&s, Cls::Origin, "time") else {
         panic!()
     };
@@ -127,7 +132,7 @@ fn reads_every_kind_of_field() {
         panic!()
     };
     assert_eq!(b, &[Some(true)]);
-    // Two arrivals; one with a value Python must convert.
+    // Two arrivals; one with a value that is no number.
     assert_eq!(s.table(Cls::Arrival).rows, 2);
     assert_eq!(
         texts(&s, Cls::Arrival, "pick_id"),
@@ -137,10 +142,7 @@ fn reads_every_kind_of_field() {
         texts(&s, Cls::Arrival, "phase"),
         [Some("P".into()), Some(String::new())]
     );
-    assert_eq!(
-        floats(&s, Cls::Arrival, "time_weight")[1],
-        Cell::Text("x".into())
-    );
+    assert_eq!(floats(&s, Cls::Arrival, "time_weight")[1], Cell::None);
     // Errors, with extra.
     let err = floats(&s, Cls::Error, "uncertainty");
     assert!(err.contains(&Cell::Val(0.5)));
@@ -183,26 +185,21 @@ fn reads_every_kind_of_field() {
 }
 
 #[test]
-fn drops_events_of_bad_types() {
-    let two = "<event publicID=\"a\"><type>quarry</type></event>\
-               <event publicID=\"b\"><type>null</type></event>\
-               <event publicID=\"c\"><type>other</type></event>";
-    let s = read(doc(two).as_bytes(), false).unwrap();
-    assert_eq!(s.table(Cls::Event).rows, 2);
+fn types_of_events() {
+    let some = "<event publicID=\"a\"><type>quarry</type></event>\
+                <event publicID=\"b\"><type>null</type></event>\
+                <event publicID=\"c\"><type>other</type></event>";
+    let s = read(doc(some).as_bytes(), false).unwrap();
     assert_eq!(
         texts(&s, Cls::Event, "event_type"),
-        [Some("not reported".into()), Some("other event".into())]
+        [
+            None,
+            Some("not reported".into()),
+            Some("other event".into())
+        ]
     );
-    assert_eq!(
-        s.warnings,
-        [Warning::EventType {
-            value: "quarry".into()
-        }]
-    );
-    let Column::List(v) = col(&s, Cls::Catalog, "events") else {
-        panic!()
-    };
-    assert_eq!(v, &[(0, 2)]);
+    assert_eq!(s.noted[0].name, "type");
+    assert_eq!(s.noted[0].of.as_deref(), Some("event a"));
 }
 
 #[test]
@@ -216,7 +213,7 @@ fn reads_in_parallel_as_serially() {
     assert_eq!(a.table(Cls::Event).rows, 3000);
     assert_eq!(a.tables, b.tables);
     assert_eq!(a.extras, b.extras);
-    assert_eq!(a.warnings, b.warnings);
+    assert_eq!(a.noted, b.noted);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
         .build()
@@ -347,10 +344,6 @@ fn round_trips_through_the_writer() {
     assert!(text.contains("<waveformID networkCode=\"NC\" stationCode=\"A\"></waveformID>"));
     assert!(text.contains("<nodalPlanes preferredPlane=\"2\">"));
     assert!(text.contains("<value>1e-06</value>"));
-    assert!(
-        text.contains("<depth>\n          <value>1e400</value>"),
-        "{text}"
-    );
     assert!(text.ends_with("  </eventParameters>\n</q:quakeml>\n"));
 }
 
@@ -520,7 +513,7 @@ fn reads_and_writes_unusual_values() {
     let Column::Int(month) = col(&s, Cls::CompositeTime, "month") else {
         panic!()
     };
-    assert_eq!(month, &[Cell::Text("1.0".into())]); // (int("1.0") fails in Python)
+    assert_eq!(month, &[Cell::None]); // (`1.0` is no integer)
     let Column::Int(unc) = col(&s, Cls::IntError, "uncertainty") else {
         panic!()
     };
@@ -543,12 +536,7 @@ fn reads_and_writes_unusual_values() {
         panic!()
     };
     assert_eq!(p[0], Cell::None);
-    assert!(matches!(p[1], Cell::Val(2) | Cell::Text(_)));
     let out = write(&s).unwrap();
-    assert!(
-        out.contains("<month>\n            <value>1.0</value>"),
-        "{out}"
-    );
     assert!(
         out.contains("<value>2020-01-02T03:04:05.123456789Z</value>"),
         "{out}"

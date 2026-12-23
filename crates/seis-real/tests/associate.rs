@@ -355,12 +355,13 @@ fn elevations_and_fixed_centres() {
 }
 
 #[test]
-fn defaults_from_the_stations() {
+fn defaults_from_the_radius_and_the_stations() {
     let case = synthetic(5, 3, 6, 0.0, false, 0, 30.0);
     let a = case
         .run(
             &HOMOGENEOUS,
             &Config {
+                search_radius: Some(0.25),
                 sanum: 0,
                 ..Config::default()
             },
@@ -368,12 +369,7 @@ fn defaults_from_the_stations() {
         .unwrap();
     assert_eq!(a.events.len(), 3);
     let r = &a.resolved;
-    assert!(
-        r.search_radius > 0.15 && r.search_radius < 0.3,
-        "{}",
-        r.search_radius
-    );
-    assert!((r.grid_spacing - r.search_radius / 5.0).abs() < 1e-12);
+    assert_eq!((r.search_radius, r.grid_spacing), (0.25, 0.05));
     assert!((r.latitude_center - 42.75).abs() < 0.01);
     for e in &a.events {
         assert_eq!(
@@ -393,7 +389,7 @@ fn empty_and_degenerate_inputs() {
     };
     assert!(
         empty
-            .run(&HOMOGENEOUS, &Config::default())
+            .run(&HOMOGENEOUS, &config(false))
             .unwrap()
             .events
             .is_empty()
@@ -607,6 +603,7 @@ fn small_networks_keep_their_events() {
         p.0 = 30.0 + model.time(phase, d, 4.0, false, false);
     }
     let config = |nxd, legacy_real| Config {
+        search_radius: Some(0.01),
         latitude_center: Some(42.75),
         nxd,
         legacy_real,

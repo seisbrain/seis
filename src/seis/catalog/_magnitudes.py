@@ -49,7 +49,7 @@ _KEYWORDS = {method: tuple(DEFAULTS[method]) for method in COMPLETENESS_METHODS}
 def _magnitudes(catalog, *, in_time_order: bool = False) -> np.ndarray:
     """The magnitude of each event of ``catalog``, without the events that
     have none (or, in the order of time, no origin time)."""
-    tables = T.to_tables(catalog, need_origin=in_time_order, read_picks=False)
+    tables = T.to_tables(catalog, read_picks=False)
     magnitudes = preferred_magnitudes(tables)
     usable = magnitudes.notna().to_numpy()
     skip_events("without a magnitude", magnitudes.index[~usable])

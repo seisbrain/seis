@@ -86,14 +86,15 @@ for ax in axes[-1]:
 |---|---|
 | `quantity` | `"displacement"` (m, default), `"velocity"` or `"acceleration"` |
 | `components` | `"ZNE"` (default) or `"ZRT"` (R away from the source) |
-| `sampling_rate` | output rate (Hz); traces at other rates are resampled |
+| `sampling_rate` | output rate (Hz), needed where the traces used have several; those at other rates are resampled |
 | `interpolation` | `"linear"` (default) between grid nodes, or `"nearest"` |
+| `max_frequency` | the highest frequency (Hz) that you use the seismograms to: the two warnings below are then about the band below it. Nothing is filtered |
 | `receiver_depth` | depth of every receiver below the model's top (m); from the station's elevation and burial depth by default |
 | `datum` | elevation of the model's top (m above sea level); each station's ground by default, so the model hangs below every station and a source's store depth is its depth plus the station's elevation |
 
 : Seismogram keywords {tbl-colwidths="[25,75]"}
 
-`seis.warnings.CoarseStoreWarning` means the grid is too coarse for linear interpolation: its nodes are more than a tenth of an S wavelength apart at the store's `max_frequency`, or at the inverse of the shortest source duration if that is lower. Use a finer grid, `interpolation="nearest"`, or a longer source time function. `seis.warnings.ShortSourceWarning` means a source time function is too short for the store (a triangle or boxcar below 2/`max_frequency`, others below 1/`max_frequency`), so the seismograms hold frequencies the store does not.
+A `seis.warnings.RiskySettingWarning` has one of two reasons. The grid is too coarse for linear interpolation: its nodes are more than a tenth of an S wavelength apart at the store's `max_frequency`, or at the inverse of the shortest source duration if that is lower. Use a finer grid, `interpolation="nearest"`, or a longer source time function; if you filter the seismograms, give the highest frequency you keep as `max_frequency`. Or a source time function is too short for the store (a triangle or boxcar below 2/`max_frequency`, others below 1/`max_frequency`), so the seismograms hold frequencies the store does not.
 
 ## Invert for a moment tensor
 

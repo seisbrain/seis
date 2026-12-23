@@ -1,9 +1,7 @@
 ### Added
 
-- `octo.associate` gives a `SuspectPickWarning` when many S picks of its events are at the time of their station's P pick, as pickers of horizontal channels give them: they make the depths kilometres too shallow. The Phase picking guide has the lines that leave them out.
 - `octo.associate` and `real.associate` give a `SearchEdgeWarning` for events at the bottom of the depths searched (Octo also at the top, below stations higher up), and for a range of depths of less than 500 m, which was probably meant in km.
-- `real.associate` gives an `EventSkippedWarning` when more than one in ten candidate events are left out by `std0` or `nxd`, with the number by each.
-- `pick.ar_aic` gives a `SuspectPickWarning` for records longer than 300 s, as it picks one P and one S in each. The Phase picking guide tells how to pick P and S of continuous records.
+- `real.associate` gives an `EventSkippedWarning` for the candidate events left out by `std0` or `nxd`, with the number by each.
 - `select.phase_picks` takes a pick table without events too.
 
 ### Changed

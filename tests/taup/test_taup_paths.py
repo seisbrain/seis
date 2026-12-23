@@ -49,7 +49,7 @@ from shared import run_with_threads
 from seis import core, taup
 from seis.core import geo, velocity
 from seis.taup.compat import TauPyModel
-from seis.warnings import DepthClampedWarning, PhaseSkippedWarning
+from seis.warnings import AdjustedWarning, DataSkippedWarning
 
 R = 6371000.0
 DEG = R * math.pi / 180.0
@@ -209,7 +209,7 @@ def models():
 # ---------------------------------------------------------------- ObsPy
 
 
-@pytest.mark.filterwarnings("ignore::seis.warnings.PhaseSkippedWarning")
+@pytest.mark.filterwarnings("ignore::seis.warnings.DataSkippedWarning")
 def _checked(problems: list, check, *args):
     """Run ``check(*args)``, adding the message of its AssertionError to
     ``problems`` (so a comparison reports every case that differs)."""
@@ -235,7 +235,7 @@ def test_obspy_random_paths(obspy_models, models):
     assert compared > 100
 
 
-@pytest.mark.filterwarnings("ignore::seis.warnings.PhaseSkippedWarning")
+@pytest.mark.filterwarnings("ignore::seis.warnings.DataSkippedWarning")
 def test_obspy_random_pierce_points(obspy_models, models):
     compared = failed = 0
     problems = []
@@ -429,7 +429,7 @@ def test_compat_paths_as_obspy(models, obspy_models):
     assert len(models["iasp91"].get_ray_paths(10.0, 35.0, [])) == 0
     # a phase name is a list of one
     assert len(models["iasp91"].get_pierce_points(10.0, 35.0, "P")) == 1
-    with pytest.warns(PhaseSkippedWarning, match="Pb"):
+    with pytest.warns(DataSkippedWarning, match="Pb"):
         assert len(models["iasp91"].get_ray_paths(10.0, 10.0, ["Pb", "P"])) == 1
     with pytest.raises(NotImplementedError, match="ray_param_tol"):
         models["iasp91"].get_ray_paths(10.0, 35.0, ray_param_tol=0.1)
@@ -615,10 +615,10 @@ def test_arrays_errors_and_warnings():
         taup.pierce_points_arrays(0.0, 1e6, extra_depths=[R])
     with pytest.raises(ValueError, match="1D"):
         taup.pierce_points_arrays(0.0, 1e6, extra_depths=np.zeros((2, 2)))
-    with pytest.warns(PhaseSkippedWarning, match="Pb"):
+    with pytest.warns(DataSkippedWarning, match="Pb"):
         r = taup.ray_paths_arrays(10000.0, 10 * DEG, phases=["Pb", "P"])
     assert set(r["phase"].to_pylist()) == {"P"}
-    with pytest.warns(PhaseSkippedWarning, match="Pb"):
+    with pytest.warns(DataSkippedWarning, match="Pb"):
         taup.pierce_points_arrays(10000.0, 10 * DEG, phases=["Pb", "P"])
     # no queries: no points
     empty = taup.pierce_points_arrays([], [], phases="P", extra_depths=1000.0)
@@ -794,12 +794,10 @@ def test_catalog_edge_cases(synthetic):
         assert len(df) == 0 and "point_travel_time" in df.columns
     # a source above the model's top is moved down to it, and its depth is
     # the top's
-    ev = synthetic.catalog[0]
-    up = ev.replace(
-        origins=[ev.origins[0].replace(depth=-5000.0)], preferred_origin_id=None
-    )
+    up = synthetic.catalog[0].copy()
+    up.origins[0].depth = -5000.0
     chans = _stations(synthetic, elevation=[100.0, 100.0])
-    with pytest.warns(DepthClampedWarning, match="1 event"):
+    with pytest.warns(AdjustedWarning, match="1 event"):
         df = taup.pierce_points(_obspy.Catalog([up]), chans, CRUST, phases="P")
     assert set(df["station"]) == {"S000", "S001"}
     assert (df.groupby("arrival")["point_depth"].first() == -100.0).all()
@@ -808,9 +806,9 @@ def test_catalog_edge_cases(synthetic):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         taup.pierce_points(synthetic.catalog[:1], chans, CRUST, phases=["p", "Pb"])
-    skipped = [w for w in caught if issubclass(w.category, PhaseSkippedWarning)]
+    skipped = [w for w in caught if issubclass(w.category, DataSkippedWarning)]
     assert len(skipped) == 1 and "Pb" in str(skipped[0].message)
-    with pytest.warns(PhaseSkippedWarning, match="Pb"):
+    with pytest.warns(DataSkippedWarning, match="Pb"):
         taup.ray_paths(synthetic.catalog[:1], chans, CRUST, phases=["p", "Pb"])
 
 
@@ -949,9 +947,9 @@ def test_depths_near_a_discontinuity_are_on_it():
 def test_catalog_longitudes_wrap(synthetic):
     """Longitudes are in [-180, 180): a PP to the antipode of (0, 0) runs
     over the north pole and down the meridian at -180 degrees."""
-    ev = synthetic.catalog[0]
-    at = ev.origins[0].replace(latitude=0.0, longitude=0.0, depth=10000.0)
-    cat = obspy.Catalog([ev.replace(origins=[at], preferred_origin_id=None)])
+    cat = synthetic.catalog[:1].copy()
+    at = cat[0].origins[0]
+    at.latitude, at.longitude, at.depth = 0.0, 0.0, 10000.0
     chans = _stations(synthetic, latitude=[0.0, 10.0], longitude=[180.0, 179.0])
     for f in (taup.ray_paths, taup.pierce_points):
         df = f(cat, chans, phases="PP")

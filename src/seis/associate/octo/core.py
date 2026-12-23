@@ -48,7 +48,6 @@ from seis.exceptions import FormatError
 from seis.warnings import (
     MissingStationWarning,
     PickSkippedWarning,
-    SuspectPickWarning,
 )
 
 DEFAULTS = Defaults(
@@ -823,13 +822,11 @@ def associate(
         An Inventory (seis's or ObsPy's) or a station DataFrame
         (`seis.core.stations.channel_table()`). A station of the
         associator is a network and station code, at the receiver of its first
-        location code with picks (elevation less burial depth, at sea level
-        without an elevation, with a `MissingElevationWarning`); with
-        `StationTables`, of its first location code, as they are made for it.
-        Two sensors of a station (location codes) count as one: an event takes
-        the earliest of their picks of a phase that fits it, and picks of a
-        sensor at another position give a `StationPositionWarning`. Picks
-        without coordinates (`seis.core.stations.StationLookup`) are left out
+        listed channel (elevation less burial depth), with an `AdjustedWarning`
+        where it has no elevation (sea level is used) or others of it are
+        elsewhere. Two sensors of a station (location
+        codes) count as one: an event takes the earliest of their picks of a
+        phase that fits it. Picks at stations without coordinates are left out
         with a `MissingStationWarning`.
     velocity_model
         The association model: a 1D model (a table of constant layers,
@@ -919,17 +916,10 @@ def associate(
         rejected picks.
     MissingStationWarning
         For picks at stations without coordinates.
-    StationPositionWarning
-        For stations with picks of receivers at different positions, or
-        elsewhere than their `StationTables`: that of the first location code
-        is used.
-    MissingElevationWarning
+    AdjustedWarning
+        For stations with sensors at different positions: that of the first
+        listed channel is used.
         For stations without an elevation, taken at sea level.
-    SuspectPickWarning
-        When many S picks of the events are at the time of their station's P
-        pick, where the event predicts them later: probably P arrivals on
-        horizontal channels, which make the depths too shallow. It can miss
-        picks that have moved the event itself.
     SearchEdgeWarning
         For events at the bottom of ``depth_range``, or at its top where stations
         stand well above it, and for a ``depth_range`` of less than 500 m.
@@ -954,13 +944,7 @@ def associate(
     # Bad values fail before the picks are read.
     _po.check_params(**_settings(params, "associate"))
     velocity_model, location_model = map(_model_file, (velocity_model, location_model))
-    # (station tables are made for the places of the stations, not of the picks)
-    tables = any(
-        getattr(model, "kind", None) == "station_tables"
-        or isinstance(model, StationTables)
-        for model in (velocity_model, location_model)
-    )
-    prepared = prepare(picks, stations, MissingStationWarning, tables=tables)
+    prepared = prepare(picks, stations, MissingStationWarning)
     _warn_skipped(prepared.picks["phase_hint"], prepared.usable)
     first = prepared.stations
     ids = first["key"].tolist()
@@ -1022,13 +1006,6 @@ def associate(
         **params,
     )
     pick = out["assignment_pick"]
-    _warn_s_at_p(
-        out["assignment_event"],
-        station[pick],
-        phase[pick],
-        seconds[pick],
-        out["assignment_residual"],
-    )
     # (an event is at the centre of a node no larger than this)
     node = float(
         DEFAULTS.value("min_node_size_location", params.get("min_node_size_location"))
@@ -1055,34 +1032,6 @@ def associate(
         residual=out["assignment_residual"],
     )
     return T.new_events("octo", origins, prepared.picks, **arrivals)
-
-
-#: S picks closer to the P pick of their station than this (s), where the event
-#: predicts them more than twice as late, are probably P arrivals. No S of an
-#: event is, however close: its prediction is as early.
-_S_AT_P = 0.15
-
-
-def _warn_s_at_p(event, station, phase, time, residual) -> None:
-    """One `SuspectPickWarning` when more than one in twenty S picks of the
-    events (arrays of a value per associated pick) are at the time of the P
-    pick of their station (`_S_AT_P`)."""
-    a = pd.DataFrame(
-        {"event": event, "station": station, "time": time, "residual": residual}
-    )
-    s, p = a[phase == 1], a[phase == 0]
-    pairs = s.merge(p, on=["event", "station"], suffixes=("_s", "_p"))
-    after = pairs["time_s"] - pairs["time_p"]
-    predicted = after - (pairs["residual_s"] - pairs["residual_p"])
-    n = int(((after.abs() < _S_AT_P) & (predicted > 2 * _S_AT_P)).sum())
-    if n > 0.05 * len(s):
-        _warn.warn(
-            SuspectPickWarning,
-            f"{n} of {len(s)} S picks of the events are within {_S_AT_P:g} s of the P "
-            "pick of their station: they are probably P arrivals on horizontal "
-            "channels, which makes depths too shallow. Leave out S picks close to a P "
-            "pick",
-        )
 
 
 def _time_before(model, sx, sy, sz, xlim, ylim, depth_range) -> float:

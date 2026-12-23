@@ -32,10 +32,9 @@ from seis.pick import (
 )
 from seis.pick import weights as W
 from seis.warnings import (
-    ChannelSkippedWarning,
-    ModelComponentsWarning,
-    ModelDataSkippedWarning,
-    ModelPreprocessingWarning,
+    AdjustedWarning,
+    MissingWaveformWarning,
+    RiskySettingWarning,
     SeisWarning,
 )
 
@@ -60,7 +59,7 @@ def test_model_pick_gives_the_seisbench_table(synthetic, data):
     assert list(picks.columns) == COLUMNS
     assert len(picks)
     assert set(picks["phase_hint"]) <= {"P", "S"}
-    assert (picks["channel"] == "").all()
+    assert (picks["channel"] == "HH").all()
     assert set(picks["station"]) <= {"S000", "S001"}
     assert picks["time"].is_monotonic_increasing
     assert (picks["start_time"] <= picks["time"]).all()
@@ -561,7 +560,7 @@ def test_clocks_that_drift(switching, monkeypatch, piece, clock, parts):
     def find(clock):
         given = [*clock.spool(st, *PARTS[parts]), *EXACT.spool(beside, ALL)]
         with warnings.catch_warnings():
-            warnings.simplefilter("error", ModelDataSkippedWarning)
+            warnings.simplefilter("error", MissingWaveformWarning)
             found = model_pick(seis.Spool(given), "phasenet", **kw)
         return (found[found["station"] == s].reset_index(drop=True) for s in "AB")
 
@@ -595,7 +594,7 @@ def test_the_clock_is_not_the_first_channels(switching, monkeypatch, piece, fron
             other = obspy.Trace(np.arange(n, dtype=np.int32), header)
             given = [seis.Patch.from_obspy(other), *clock.spool(st, files)]
         with warnings.catch_warnings():
-            warnings.simplefilter("error", ModelDataSkippedWarning)
+            warnings.simplefilter("error", MissingWaveformWarning)
             return model_pick(seis.Spool(given), "phasenet", **kw)
 
     clock = Clock(10_000_015, 10_000_012, 10_000_016)
@@ -611,8 +610,8 @@ def silent(function, *args):
 
 
 @pytest.mark.parametrize("piece", [60_000, 10**9])
-class TestInstrumentsTakeTurns:
-    """Two instruments of a station, HH at 100 Hz and BH at 40 Hz."""
+class TestTwoInstruments:
+    """Of a station, HH at 100 Hz and BH at 40 Hz."""
 
     @staticmethod
     def picks(patches):
@@ -631,38 +630,6 @@ class TestInstrumentsTakeTurns:
             for tr in recording(seconds, 40.0)
         ]
 
-    def test_the_gaps_of_the_first_cost_nothing(self, switching, monkeypatch, piece):
-        """20 s are missing every two minutes (seis issue #146): beside the picks
-        of HH are those of BH in its gaps."""
-        monkeypatch.setattr(_model, "PIECE", piece)
-        hh = EXACT.spool(
-            recording(900), [(k, k + 10_000) for k in range(0, 90_000, 12_000)]
-        )
-        bh = self.bh(900)
-
-        def seconds(found, first, last):
-            """Of what is picked from `first` to `last` of each two minutes,
-            but for 2 s at either end, the times when it starts and ends."""
-            start, end = (
-                (found[name] - pd.Timestamp(T0.datetime)).dt.total_seconds()
-                for name in ("start_time", "end_time")
-            )
-            since = (start - first) % 120
-            inside = (since > 2) & (since + end - start < last - first - 2)
-            return found[inside & (start > 5) & (end < 850)].reset_index(drop=True)
-
-        with pytest.warns(ChannelSkippedWarning, match=r"XX\.A\. \(HH, BH\)"):
-            both = self.picks([*hh, *bh])
-        for alone, first, last in ((hh, 2.5, 97.5), (bh, 97.5, 122.5)):
-            want = seconds(self.picks(alone), first, last)
-            got = seconds(both, first, last)
-            assert len(got) == len(want) > 20
-            # (resampled in pieces, BH is the same but for rounding)
-            close = dict(atol=2e-3, rtol=0)
-            names = ["phase_hint", "start_time", "time", "end_time", "strength"]
-            got, want = got[names], want[names]
-            pd.testing.assert_frame_equal(got, want, check_exact=False, **close)
-
     @pytest.mark.parametrize("ppm", [0.0, 0.02, 0.5])
     def test_each_has_its_clock(self, switching, monkeypatch, piece, ppm):
         """HH is in files that share a second, at the rate that they state, and
@@ -672,16 +639,15 @@ class TestInstrumentsTakeTurns:
         files = [(k, min(k + 30_100, 90_000)) for k in range(0, 90_000, 30_000)]
         hh = EXACT.spool(recording(900), files)
         bh = self.bh(900, (1 + ppm * 1e-6) / 40)
-        want = silent(self.picks, hh)
-        with pytest.warns(ChannelSkippedWarning) as caught:
-            got = self.picks([*bh, *hh])
-        assert len(caught) == 1 and len(want) > 100
-        same_rows(got, want)
-        assert len(silent(self.picks, bh)) > 100
+        got = silent(self.picks, [*bh, *hh])
+        for code, alone in (("HH", hh), ("BH", bh)):
+            want = silent(self.picks, alone)
+            assert len(want) > 100
+            same_rows(got[got["channel"] == code].reset_index(drop=True), want)
 
     def test_a_step_that_waits(self, switching, monkeypatch, piece):
-        """BH is in files, of which a part is read beside each gap of HH: what a
-        step makes of a file is let go before the next one is made."""
+        """In files of 90 and 100 s: what a step makes of a file is let go before
+        the next ones are made."""
         monkeypatch.setattr(_model, "PIECE", piece)
         hh = EXACT.spool(
             recording(900), [(k, k + 9000) for k in range(0, 90_000, 10_000)]
@@ -700,32 +666,9 @@ class TestInstrumentsTakeTurns:
             return out
 
         monkeypatch.setattr(_lanes.Lanes, "_patch", patch)
-        with pytest.warns(ChannelSkippedWarning):
-            got = self.picks(waiting)
+        got = self.picks(waiting)
         assert 0 < max(held) <= (6 if piece == 60_000 else 1)
-        with pytest.warns(ChannelSkippedWarning):
-            same_rows(got, self.picks(waiting.load()))
-
-    def test_what_goes_on_is_found_once(self, switching, monkeypatch, piece):
-        """Where another instrument takes over."""
-        monkeypatch.setattr(_model, "PIECE", piece)
-        hh = [(k, k + 12_000) for k in range(0, 90_000, 15_000)]
-        with pytest.warns(ChannelSkippedWarning):
-            found = model_detection(
-                [*EXACT.spool(recording(900), hh), *self.bh(900)],
-                "eqtransformer",
-                weights="synthetic",
-                detection_threshold=0.5,
-            )
-        start, end = (
-            (found[name] - pd.Timestamp(T0.datetime)).dt.total_seconds().to_numpy()
-            for name in ("start_time", "end_time")
-        )
-        joints = np.array([150 * k + at for k in range(6) for at in (5, 115)])[1:]
-        near = [(start <= at + 0.02) & (end >= at - 0.02) for at in joints]
-        assert [k.sum() for k in near] == [k.any() for k in near]
-        across = [(start < at - 0.1) & (end > at + 0.1) for at in joints]
-        assert np.sum(across) > 1
+        same_rows(got, self.picks(waiting.load()))
 
 
 def test_rates_without_the_drift():
@@ -820,7 +763,7 @@ def test_nothing_found_on_a_clock_that_drifts(synthetic):
         given = SLOW.spool(recording(seconds), [(0, 100 * seconds)])
         kw = dict(weights="synthetic")
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", ModelDataSkippedWarning)
+            warnings.simplefilter("ignore", MissingWaveformWarning)
             picks = model_pick(given, "phasenet", **kw, p_threshold=1, s_threshold=1)
             both = [picks, model_detection(given, **kw, detection_threshold=1)]
             cf = model_characteristic(given, "phasenet", **kw)
@@ -861,9 +804,9 @@ def test_channels_without_a_component(synthetic, fake_seisbench, data):
     time = seis.get_coord(start="2024-01-01", step=0.01, shape=4000)
     coords = {"time": time, "distance": np.arange(3.0)}
     cable = seis.Patch(np.ones((3, 4000)), coords, ("distance", "time"))
-    with pytest.warns(ChannelSkippedWarning, match=r"3 channel\(s\) left out"):
+    with pytest.warns(MissingWaveformWarning, match=r"3 channel\(s\) left out"):
         assert not len(model_pick(cable, "phasenet", weights="synthetic"))
-    with pytest.warns(ChannelSkippedWarning):
+    with pytest.warns(MissingWaveformWarning):
         assert not model_seen(cable, model_pick)
     coded = cable.update_attrs(channel="HHZ", station="A")
     with pytest.raises(ValueError, match="several channels of a patch"):
@@ -880,10 +823,10 @@ def test_what_is_left_out_touches_nothing(synthetic, fake_seisbench, data):
         st += obspy.Trace(tr.data.astype(dtype), header)
     want = model_characteristic(data[0], "phasenet", weights="synthetic")
     for given in (st, seis.spool(st)):
-        with pytest.warns(ChannelSkippedWarning, match="2 channel"):
+        with pytest.warns(MissingWaveformWarning, match="2 channel"):
             cf = model_characteristic(given, "phasenet", weights="synthetic")
         assert cf == want
-        with pytest.warns(ChannelSkippedWarning):
+        with pytest.warns(MissingWaveformWarning):
             assert [tr.id for tr in model_seen(given, model_pick)] == [data[0].id]
 
 
@@ -899,7 +842,7 @@ def test_annotations_without_samples(synthetic, data):
 def test_times_of_annotations(rate):
     """As ObsPy rounds them, at any rate."""
     tr = obspy.Trace(np.zeros(3200, "f4"), {"sampling_rate": rate, "starttime": T0})
-    row = ("XX", "A", "", "PhaseNet_P", T0.ns, rate, tr.data)
+    row = ("XX", "A", "", "HH", "PhaseNet_P", T0.ns, rate, tr.data)
     [patch] = _model.annotation_spool([row])
     assert patch.get_coord("time") == seis.Patch.from_obspy(tr).get_coord("time")
 
@@ -1038,18 +981,18 @@ def stream(*specs):
 def test_warnings_name_what_seisbench_warns_about(synthetic):
     short = stream(("A", "HHZ", 0, 500, 100.0), ("B", "HHZ", 0, 4000, 100.0))
     notes = warned(model_characteristic, short, "phasenet", weights="synthetic")
-    assert "shorter than the model's window" in notes[ModelDataSkippedWarning]
+    assert "shorter than the model's window" in notes[MissingWaveformWarning]
     both = stream(*[("A", c, 0, 4000, 100.0) for c in ("HHZ", "HHN", "HHE", "HH1")])
     notes = warned(model_characteristic, both, "phasenet", weights="synthetic")
-    assert set(notes) == {ModelComponentsWarning}
-    assert notes[ModelComponentsWarning].startswith("1 station(s) have both")
-    assert "XX.A." in notes[ModelComponentsWarning]
+    assert set(notes) == {RiskySettingWarning}
+    assert notes[RiskySettingWarning].startswith("1 station(s) have both")
+    assert "XX.A." in notes[RiskySettingWarning]
     clash = stream(("A", "HHZ", 0, 4000, 100.0), ("A", "HHZ", 10, 4000, 100.0))
     notes = warned(model_characteristic, clash, "phasenet", weights="synthetic")
-    assert "disagreed" in notes[ModelDataSkippedWarning]
+    assert "disagreed" in notes[MissingWaveformWarning]
     one = stream(("A", "HHZ", 0, 4000, 100.0), ("B", "HHZ", 0, 2, 250.0))
     notes = warned(model_characteristic, one, "phasenet", weights="synthetic")
-    assert "single sample" in notes[ModelPreprocessingWarning]
+    assert "single sample" in notes[AdjustedWarning]
 
 
 def test_the_stations_a_warning_lists_are_capped(synthetic):
@@ -1061,11 +1004,11 @@ def test_the_stations_a_warning_lists_are_capped(synthetic):
     notes = warned(
         model_characteristic, stream(*specs), "phasenet", weights="synthetic"
     )
-    text = notes[ModelComponentsWarning]
+    text = notes[RiskySettingWarning]
     assert text.startswith("25 station(s)") and text.endswith("and 5 more")
     with warnings.catch_warnings():  # each kind filtered on its own
         warnings.simplefilter("error")
-        warnings.simplefilter("ignore", ModelComponentsWarning)
+        warnings.simplefilter("ignore", RiskySettingWarning)
         model_characteristic(stream(*specs), "phasenet", weights="synthetic")
 
 
@@ -1075,7 +1018,7 @@ def test_a_band_pass_above_nyquist_becomes_a_high_pass(synthetic, monkeypatch):
     monkeypatch.setitem(_registry.WEIGHTS, ("phasenet", "synthetic"), entry)
     slow = stream(("A", "HHZ", 0, 2000, 50.0))
     notes = warned(model_characteristic, slow, "phasenet", weights="synthetic")
-    assert "high-pass" in notes[ModelPreprocessingWarning]
+    assert "high-pass" in notes[AdjustedWarning]
 
 
 # ---------------------------------------------------------------- arrays
@@ -1190,14 +1133,15 @@ class Model:
 
 
 def model_seen(given, function) -> obspy.Stream:
-    """What ``function`` gives a SeisBench model of ``given``."""
+    """What ``function`` gives a SeisBench model of ``given``, nothing if it
+    does not call it."""
     seen, model = [], Model()
     for name in ("annotate", "classify"):
         call = getattr(model, name)
         setattr(model, name, lambda st, call=call: (seen.append(st), call(st))[1])
     function(given, model)
-    [stream] = seen
-    return stream
+    assert len(seen) < 2
+    return sum(seen, obspy.Stream())
 
 
 @pytest.fixture

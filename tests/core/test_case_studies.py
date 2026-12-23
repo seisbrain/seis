@@ -88,6 +88,38 @@ def test_write_then_check_and_stale_pages(refresh, tmp_path):
     ]
 
 
+def test_programs_are_tags_that_link_to_their_guides(refresh, tmp_path):
+    record = _record("01-a")
+    record["studies"][0]["programs"] = [
+        "Locate · Hypoinverse",
+        "Measure · Aftershocks",
+        "An <old> name",
+    ]
+    refresh.write(record, tmp_path)
+    for name in ("01-a.qmd", "index.qmd"):
+        text = (tmp_path / name).read_text(encoding="utf-8")
+        assert (
+            '<span class="seis-study-programs">'
+            '<a href="../user-guide/hypoinverse.html">Locate · Hypoinverse</a> '
+            '<a href="../user-guide/catalog.html#etas">Measure · Aftershocks</a></span>'
+        ) in text
+        # The line with the region has only the name without a card
+        assert "Somewhere · An &lt;old&gt; name · seis 0.1.0" in text
+        assert text.count("Locate · Hypoinverse") == 1
+    record["studies"][0]["programs"] = []
+    refresh.write(record, tmp_path)
+    assert "seis-study-programs" not in (tmp_path / "01-a.qmd").read_text("utf-8")
+
+
+def test_every_card_of_the_front_page_has_a_guide(refresh):
+    home = (DOCS.parent / "index.qmd").read_text(encoding="utf-8")
+    guides = refresh.guides()
+    assert len(guides) == home.count("{.gd-cta-title}") > 20
+    for link in guides.values():
+        page = link.removeprefix("../user-guide/").split("#")[0]
+        assert (DOCS.parent / "user_guide" / page.replace(".html", ".qmd")).is_file()
+
+
 def test_empty_list(refresh, tmp_path):
     refresh.write({"schema": 1, "studies": {}}, tmp_path)
     refresh.write(_record("01-a"), tmp_path)

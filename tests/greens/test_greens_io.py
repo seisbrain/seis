@@ -17,7 +17,7 @@ from shared import slow
 import seis.io as sio
 from seis import greens
 from seis.greens import _io
-from seis.warnings import CoarseStoreWarning, SeisWarning
+from seis.warnings import RiskySettingWarning, SeisWarning
 
 zarr = pytest.importorskip("zarr")
 
@@ -74,7 +74,7 @@ def test_reads_are_lazy(tmp_path, monkeypatch):
     assert set(chunks) == {"blocks/0/data/c/1/0/0/0/0"}
     chunks.clear()
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", CoarseStoreWarning)
+        warnings.simplefilter("ignore", RiskySettingWarning)
         got = greens.seismograms_arrays(
             lazy,
             source_depth=3500.0,

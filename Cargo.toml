@@ -43,7 +43,7 @@ license = "GPL-3.0-only"
 rust-version = "1.91"
 
 [workspace.dependencies]
-dasrust-core = { path = "/home/derrick/Gits/daso3/worktrees/m2-dispersion/crates/dasrust-core", default-features = false, features = ["kernels"] }
+dasrust-core = { git = "https://github.com/DASDAE/dasrust", rev = "1860c392a51e2b956a55cb88c2368ba8b702b998", default-features = false, features = ["kernels"] }
 ndarray = "0.17"
 rayon = "1.12"
 thiserror = "2"

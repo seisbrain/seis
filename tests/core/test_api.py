@@ -4,8 +4,10 @@ programs that follow them: one function for a task, its options with their
 real defaults in the signature, everything rarely used in ``settings`` under
 the original program's names, the same option names everywhere.
 
-A program that is done adds a row to `PROGRAMS`, and a new option name a line
-to `OPTIONS`, on purpose.
+To add a program: a line in `PROGRAMS` for each of its functions, and one in
+`INPUTS` or `OPTIONS` for each parameter that isn't there yet. The tests stay
+as they are. Keep one entry to a line and the lines in alphabetical order, so
+that branches that add programs merge.
 """
 
 from __future__ import annotations
@@ -18,18 +20,21 @@ import pytest
 from shared import Unreadable
 
 from seis.core._params import Defaults
+from seis.examples import DEFAULT_MODEL as MODEL
 
-#: The packages, each with its functions besides ``io`` and ``SETTINGS``. A
-#: function has the parameters of its binding, ``DEFAULTS`` there.
-PROGRAMS = {"seis.locate.growclust": ("relocate",)}
+#: Every public function: where in ``seis._seis`` its defaults are, and what a
+#: call needs besides the parameters without a default.
+PROGRAMS = {
+    "seis.locate.growclust.relocate": ("growclust.DEFAULTS", {"velocity_model": MODEL}),
+}
 
 #: What a function reads.
 INPUTS = {
     "catalog": "the events, of any kind",
-    "stations": "an inventory or a station table",
-    "velocity_model": "a table or a file",
     "differential_times": "the table of seis.locate.check_differential_times()",
     "grids": "travel-time grids of the stations",
+    "stations": "an inventory or a station table",
+    "velocity_model": "a table or a file",
 }
 
 #: The options, each with its meaning, the same in every program. Limits begin
@@ -45,68 +50,97 @@ OPTIONS = {
     "settings": "the original program's other parameters, by its own names",
 }
 
-CASES = [
-    pytest.param(importlib.import_module(package), name, id=f"{package}.{name}")
-    for package, names in PROGRAMS.items()
-    for name in names
-]
+PACKAGES = sorted({name.rpartition(".")[0] for name in PROGRAMS})
 
 
-def options(module, name) -> dict:
+def found(path: str):
+    """What a dotted ``path`` names."""
+    module, _, name = path.rpartition(".")
+    return getattr(importlib.import_module(module), name)
+
+
+def rusts(defaults: str) -> Defaults:
+    return Defaults(found(f"seis._seis.{defaults}"))
+
+
+def parameters(function) -> dict:
+    return dict(inspect.signature(function).parameters)
+
+
+def options(function) -> dict:
     """The options of a function and their defaults."""
-    parameters = inspect.signature(getattr(module, name)).parameters.values()
-    assert all(p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY) for p in parameters)
-    return {p.name: p.default for p in parameters if p.name not in INPUTS}
+    given = {k: p for k, p in parameters(function).items() if k not in INPUTS}
+    assert all(p.kind is p.KEYWORD_ONLY for p in given.values())
+    return {k: p.default for k, p in given.items()}
 
 
-@pytest.mark.parametrize("package", PROGRAMS)
+def functions(package: str) -> dict:
+    """The rows of a package: its functions and their defaults in Rust."""
+    return {
+        name.rpartition(".")[2]: (found(name), rusts(defaults))
+        for name, (defaults, _) in PROGRAMS.items()
+        if name.rpartition(".")[0] == package
+    }
+
+
+@pytest.mark.parametrize("package", PACKAGES)
 def test_public_names(package):
     module = importlib.import_module(package)
-    assert set(module.__all__) == {"SETTINGS", "io", *PROGRAMS[package]}
+    names = set(module.__all__) - {"io", "legacy"}
+    assert names == {"SETTINGS", *functions(package)}
+
+
+@pytest.mark.parametrize("package", PACKAGES)
+def test_legacy_functions_have_the_same_signatures(package):
+    module = importlib.import_module(package)
+    legacy = getattr(module, "legacy", None)
+    for name in getattr(legacy, "__all__", ()):
+        new, old = (parameters(getattr(m, name)) for m in (module, legacy))
+        assert [(p.name, p.kind, p.default) for p in old.values()] == [
+            (p.name, p.kind, p.default) for p in new.values()
+        ]
 
 
 def test_option_names():
     """No program calls an option by a name of its own, and the list has none
     that no program uses."""
-    used = [name for case in CASES for name in options(*case.values)]
-    assert set(used) == set(OPTIONS)
+    used = {name for path in PROGRAMS for name in options(found(path))}
+    assert used == set(OPTIONS)
     assert not [name for name in used if name.startswith("legacy")]
 
 
-@pytest.mark.parametrize("module, name", CASES)
-def test_defaults_are_rusts(module, name):
-    """The signature and ``SETTINGS`` have every parameter of the binding,
-    each once, with its default. An option that the binding does not know is
-    None: not given."""
-    binding = importlib.import_module(f"seis._seis.{module.__name__.split('.')[-1]}")
-    given = options(module, name)
-    real = {k: v for k, v in given.items() if v is not None}
-    assert not real.keys() & module.SETTINGS.keys()
-    assert {**real, **module.SETTINGS} == binding.DEFAULTS
-    assert isinstance(module.SETTINGS, Defaults)
+@pytest.mark.parametrize("package", PACKAGES)
+def test_defaults_are_rusts(package):
+    """Every parameter of the binding is an option of the function or one of
+    ``SETTINGS``, with its default. An option that the binding doesn't know
+    is the wrapper's own."""
+    settings = importlib.import_module(package).SETTINGS
+    assert isinstance(settings, Defaults)
+    known = set()
+    for function, rust in functions(package).values():
+        given = options(function)
+        assert not given.keys() & settings.keys()
+        assert {k: (given | settings).get(k, "none") for k in rust} == rust
+        known |= rust.keys()
+    assert settings.keys() <= known
 
 
-@pytest.mark.parametrize("module, name", CASES)
-def test_a_wrong_setting_is_an_error(module, name):
+@pytest.mark.parametrize(
+    "path", [path for path in PROGRAMS if "settings" in parameters(found(path))]
+)
+def test_a_wrong_setting_is_an_error(path):
     """It lists the right ones, before the catalog is read."""
-    function = getattr(module, name)
-    needed = [
-        p.name
-        for p in inspect.signature(function).parameters.values()
-        if p.default is p.empty and p.name != "catalog"
-    ]
-    model = importlib.import_module("seis.examples").DEFAULT_MODEL
+    function = found(path)
+    defaults, needs = PROGRAMS[path]
+    settings = rusts(defaults).keys() - options(function).keys()
+    required = [k for k, p in parameters(function).items() if p.default is p.empty]
+    call = dict.fromkeys(required, Unreadable()) | needs
     with pytest.raises(ValueError, match="no 'bogus'; there are") as error:
-        function(
-            Unreadable(),
-            velocity_model=model,
-            settings={"bogus": 1},
-            **dict.fromkeys(needed),
-        )
-    assert all(name in str(error.value) for name in module.SETTINGS)
+        function(**call, settings={"bogus": 1})
+    assert all(name in str(error.value) for name in settings)
 
 
-@pytest.mark.parametrize("package", PROGRAMS)
+@pytest.mark.parametrize("package", PACKAGES)
 def test_the_guide_has_every_setting(package):
     """In its table of settings, with the default."""
     module = importlib.import_module(package)

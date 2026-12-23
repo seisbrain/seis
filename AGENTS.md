@@ -83,9 +83,9 @@ Every program package has the same shape and the same names. A new program copie
 
 - One function for a task. It takes a catalog, or whatever its natural input is, and gives the same kind back. No public `<verb>_tables` or `<verb>_arrays`: tests of the arithmetic call the binding or a private function.
 - About ten options, with their real defaults in the signature. `None` only where "not given" means something. An option has the same name in every program: a new name needs a line in `OPTIONS` of `tests/core/test_api.py` and, where programs share it, in the conventions page.
-- Everything that is rarely changed goes in `settings={...}`, by the original's own names, in SI units. The package's `SETTINGS` has the names and defaults, `seis.core._params.check_settings` refuses a wrong name and a setting the run cannot use, and the guide ends with a table of them.
+- Everything that is rarely changed goes in `settings={...}`, by the original's own names, in SI units. The package's one flat `SETTINGS` has the names and defaults (of two functions with settings, each checks its own part), `seis.core._params.check_settings` refuses a wrong name and a setting the run cannot use, and the guide ends with a table of them.
 - The binding takes the options and the settings by these same names, so Python has no list that translates them.
-- The original's errors, where a comparison needs them, are in a sub-module `legacy`, not in an option.
+- The original's errors, where a comparison needs them, are in a sub-module `legacy`, whose functions have the same names and signatures, not in an option.
 - No former name is remembered: a removed keyword is a plain `TypeError`, and the changelog says what to write.
 - What no public call reaches is deleted, in Python and in Rust, but for what the comparison with the original needs.
 

@@ -207,8 +207,8 @@ os.chdir(home)
 - **Origin** (new, preferred): the most probable time and place; errors from the covariance and the 68 % ellipsoid (m).
 - **Quality:** phase and station counts, `standard_error` (RMS, s), gaps, station distances (degrees).
 - **Arrivals:** linked to picks, with residual, posterior weight, distance, azimuth (to the station), take-off angle and the ray's `takeoff_azimuth`, which HASH uses.
-- **Comments:** how the search ended, the largest probability and Vp/Vs; for an event that was not located, why.
-- **A depth at the top of the search** is a bound and not a measurement, and gives no warning. It usually means missing station `delays` or a model that does not fit near the surface: sources above the ground look like shallow events.
+- **Comments:** how the search ended, the largest probability and Vp/Vs, and a depth at the top of the search; for an event that was not located, why.
+- **A depth at the top of the search** is a bound and not a measurement: the origin's comment says "the depth is at the top of the search: not resolved". It usually means missing station `delays` or a model that does not fit near the surface: sources above the ground look like shallow events.
 - **Outliers:** `arrivals` whose `time_residual` is large have a small `time_weight`; [list them](hypoinverse.qmd#find-outliers), as a wrong pick or phase is best corrected.
 
 ## Coming from NonLinLoc

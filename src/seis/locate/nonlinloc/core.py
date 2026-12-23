@@ -835,8 +835,9 @@ class _Located:
     """
     What a call located: the binding's results ``out`` of the events ``order``
     (rows of ``tables.events``, ``event_ids`` their ids) from ``picks``
-    (`seis.locate.nonlinloc._catalog.collect()`) in ``projection``, and which
-    of them are ``located``.
+    (`seis.locate.nonlinloc._catalog.collect()`) in ``projection``, which of
+    them are ``located``, which have their best point ``at_top`` of the search,
+    and why the others ``failed`` (row: reason).
     """
 
     tables: T.EventTables
@@ -845,6 +846,7 @@ class _Located:
     out: dict
     projection: Projection
     located: np.ndarray
+    at_top: np.ndarray
     failed: dict[int, str]
 
     @property
@@ -858,7 +860,7 @@ def _locate_catalog(legacy: bool, catalog, stations: StationsLike, *args, **opti
     if r is None:
         return T.output_results(catalog, T.to_tables(catalog), {})
     rows = _catalog.result_rows(
-        r.tables, r.picks, r.order, r.out, r.projection, r.located
+        r.tables, r.picks, r.order, r.out, r.projection, r.located, r.at_top
     )
     rows["events"] = not_located(_catalog.PROGRAM, "NonLinLoc", r.event_ids, r.failed)
     return T.output_results(catalog, r.tables, rows)
@@ -1075,7 +1077,9 @@ def _locate(
     located[list(failed)] = False
     _warn_edges(ids[order], out, search_grid, sides)
     _warn_misfit(ids[order], out, picks["error"].to_numpy(dtype=np.float64))
-    return _Located(tables, picks, order, out, projection, located, failed)
+    distance, spacing = _to_sides(out["hypocenter"], search_grid)
+    at_top = distance[:, 2, 0] <= spacing[2, 0] / 2
+    return _Located(tables, picks, order, out, projection, located, at_top, failed)
 
 
 #: The sides of the search grid: names of the low and the high end of an axis.
@@ -1155,7 +1159,7 @@ def _warn_edges(ids: np.ndarray, out: dict, search_grid, sides) -> None:
     variance = np.diagonal(out["covariance"], axis1=1, axis2=2)
     near |= distance < np.sqrt(np.maximum(variance, 0.0))[:, :, None]
     near &= located[:, None, None]
-    near[:, 2, 0] = False  # a depth at the top is a bound (the guide says)
+    near[:, 2, 0] = False  # the top gives the origin a comment
     _warn.warn_events(
         SearchEdgeWarning,
         "at a side of the search volume, or within one standard deviation of it, so "

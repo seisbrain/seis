@@ -112,6 +112,10 @@ def label_delays(
     return out
 
 
+#: In the comment of an origin whose depth the search volume bounds.
+_AT_TOP = "; the depth is at the top of the search: not resolved"
+
+
 def result_rows(
     tables: T.EventTables,
     picks: pd.DataFrame,
@@ -119,12 +123,14 @@ def result_rows(
     res: dict,
     projection: Projection,
     located: np.ndarray,
+    at_top: np.ndarray,
 ) -> dict[str, pd.DataFrame]:
     """
     New ``origins`` and ``arrivals`` rows (`seis.core.tables.new_rows()`)
     of the ``located`` events of ``res``, the result of
     the binding's ``locate`` for rows ``order`` of
-    ``tables.events`` and the picks of `collect()`.
+    ``tables.events`` and the picks of `collect()`. A comment says which have
+    their depth ``at_top`` of the search.
     """
     ids = tables.events["event_id"].to_numpy(dtype=object)[order]
     rows = np.flatnonzero(located)
@@ -151,7 +157,8 @@ def result_rows(
     comments = [
         (
             f"NonLinLoc (seis): {info[j]}; prob_max {res['prob_max'][k]:.6g}; "
-            f"Vp/Vs {res['vp_vs'][k]:.4g} ({int(res['vp_vs_pairs'][k])} pairs)",
+            f"Vp/Vs {res['vp_vs'][k]:.4g} ({int(res['vp_vs_pairs'][k])} pairs)"
+            + (_AT_TOP if at_top[k] else ""),
             f"rectangular x {hypo[j, 0]:.1f} y {hypo[j, 1]:.1f} m "
             f"({projection.trans or projection.to_string()})",
         )

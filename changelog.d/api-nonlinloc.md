@@ -24,5 +24,5 @@
 ### Removed
 
 - NonLinLoc: the grid search (`search="grid"`), whose results the oct-tree gives sooner, `pdf_grid`, `keep_pdf`, and the prior weights, instruments, `duplicates` and `exclude` of `locate_arrays`. Reject a pick to leave it out.
-- NonLinLoc: the `SearchEdgeWarning` for events at the top of the search volume. Shallow events are often there, and the comment on the depth is in the [guide](../docs/user_guide/nonlinloc.qmd#read-the-results).
+- NonLinLoc: the `SearchEdgeWarning` for events at the top of the search volume. The comment of their origin says it: "the depth is at the top of the search: not resolved".
 - NonLinLoc: `LIMITS`, `STATUS`, `REASONS`, `DROP_REASONS` and `IGNORE_REASONS`. The warnings and the comments of the events say in words what the codes mean.

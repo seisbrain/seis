@@ -684,8 +684,8 @@ def edges(hypocenter, expectation, deviation: float, status) -> dict:
 
 
 def test_a_place_at_a_side_of_the_search_warns():
-    """One within half a spacing of a side or the bottom; at the top it is a
-    bound, which the guide explains, and gives no warning."""
+    """One within half a spacing of a side or the bottom; at the top the
+    origin's comment says so."""
     grid = ([5, 5, 5], [0.0, 0.0, -1000.0], [1000.0, 1000.0, 1000.0])
     best = [
         [2000.0, 4000.0, -900.0],  # top and north
@@ -700,6 +700,25 @@ def test_a_place_at_a_side_of_the_search_warns():
     assert [str(w.message).rpartition(": ")[2] for w in got] == [
         "a (north), b (west, north)"
     ]
+
+
+@pytest.mark.parametrize("locate", [nll.locate, nll.legacy.locate])
+def test_a_depth_at_the_top_of_the_search_has_a_comment(synthetic, locate):
+    ds = synthetic
+    depth = ds.truth.set_index("event_id")["depth"]
+    depth = depth[[depth.idxmin(), depth.idxmax()]]
+    top = depth.mean()  # one event is above it, one below
+    assert depth.min() < top - 1500.0 and depth.max() > top + 1500.0
+    grid = ((101, 101, 21), (-50000.0, -50000.0, top), (1000.0, 1000.0, 1000.0))
+    two = T.to_tables(ds.catalog).select(depth.index)
+    out = locate(two, ds.inventory, ds.model, settings={"search_grid": grid})
+    origins = out.origins.query("preferred").set_index("event_id")
+    said = {
+        e: any("top of the search: not resolved" in c for c in comments)
+        for e, comments in origins["comments"].items()
+    }
+    assert said == (depth < top).to_dict()
+    assert origins.loc[depth.idxmin(), "depth"] < top + 500.0
 
 
 def test_probability_at_a_side_of_the_search_grid_warns():

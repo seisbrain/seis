@@ -2113,8 +2113,9 @@ def local_magnitudes(
         Window start before the pick (s, default 1).
     ml_window_length : float, optional
         Window length (s, default 15). A station without an S pick is measured
-        from its P pick: make the window longer than S - P (about 1 s for every
-        8 km), or its ML is that of the P wave.
+        from its P pick: make the window several seconds longer than S - P
+        (about 1 s for every 8 km) plus ``signal_pre_time``, so that it holds
+        the S wave, or its ML is that of the P wave.
     min_snr : float, optional
         The least ratio of a channel's peak to that of the noise (default 2; 0:
         no check). The noise window, as long, ends ``signal_pre_time`` before

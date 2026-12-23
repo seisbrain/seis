@@ -825,22 +825,22 @@ fn digest(out: &FieldOutput) -> u64 {
 
 /// Few and many groups give the results that they gave when the means over the
 /// samples were taken one group after the other: one stress on every platform,
-/// and by the rule of `SEIS_GOLDEN_EXACT` the digest of the few, recorded with
-/// `--release`. (The last bits of the many depend on the processor: the product
-/// of large matrices is computed with the widest vectors it has.)
+/// and by the rule of `SEIS_GOLDEN_EXACT` the digests, recorded with
+/// `--release` (a debug build rounds the second otherwise, and so do other
+/// math functions of the system than those of the CI).
 #[test]
 fn golden_fields() {
     let cases = [
         (
             6,
             None,
-            Some(0x2fc7_34c3_e4a4_9c7b),
+            0x2fc7_34c3_e4a4_9c7b,
             [0.551586235647, 61.633293239247, 15.483981196830],
         ),
         (
             1100,
             Some(2.0),
-            None,
+            0x14d1_cf50_6cfd_f455,
             [0.638011837059, 66.803439134083, 14.499556784348],
         ),
     ];
@@ -872,7 +872,7 @@ fn golden_fields() {
             "{n}: {}",
             s.shmax_uncertainty
         );
-        if let Some(expected) = expected.filter(|_| exact_golden()) {
+        if exact_golden() {
             assert_eq!(digest(&out), expected, "{n}: {:#x}", digest(&out));
         }
     }

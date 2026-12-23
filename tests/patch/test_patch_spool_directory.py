@@ -20,7 +20,7 @@ import seis.exceptions as se
 import seis.warnings as sw
 from seis import pick
 
-INDEX = ".dasrust_index.sqlite3"
+INDEX = ".dasrust_index_rust.sqlite3"
 DEFAULT = "{network}.{station}.{location}.{channel}__{time_min:%Y-%m-%dT%H-%M-%S}"
 
 
@@ -105,7 +105,7 @@ class TestIndex:
         seis.spool(archive)
         base = sqlite3.connect(archive / INDEX)
         base.execute("PRAGMA foreign_keys = ON")  # a file's patches go with it
-        base.execute("UPDATE meta_data SET last_indexed_ns = 0, native_indexed_ns = 0")
+        base.execute("UPDATE meta_data SET last_indexed_ns = 0")
         if not every:
             base.execute("DELETE FROM sources WHERE source_path LIKE '%2.mseed'")
         base.commit()

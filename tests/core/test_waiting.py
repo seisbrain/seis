@@ -37,6 +37,10 @@ def picks():
     return T.to_tables(events().catalog).picks
 
 
+def catalogued() -> dict:
+    return {"catalog": events().catalog, "stations": events().inventory}
+
+
 class Model:
     """What seis calls of a SeisBench model."""
 
@@ -130,6 +134,14 @@ CALLS: dict[str, tuple[Callable[[], list], Callable[[Any, seis.Spool], Any]]] = 
     "source.peak_ground_motion": of_records(),
     "source.horizontal_peaks": of_records(),
     "source.clipped_traces": of_records(),
+    "surface.measure_dispersion": (
+        records,
+        lambda f, spool: f(spool, [0.1, 0.2], **catalogued()),
+    ),
+    "surface.dispersion_energy": (
+        records,
+        lambda f, spool: f(spool, [0.1, 0.2], [2e3, 5e3], **catalogued()),
+    ),
     "source.isola.moment_tensors": (
         regional,
         lambda f, spool: f(

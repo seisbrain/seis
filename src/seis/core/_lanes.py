@@ -471,19 +471,21 @@ class Lanes:
 
     def coordinate(self, name: str) -> list:
         """The value of a coordinate for each lane: that of its channel, or
-        the one along no dimension; None for the lanes of a patch without
-        either."""
+        the only one, along no dimension or one of a single label; None for
+        the lanes of a patch without either."""
         values: dict[int, np.ndarray] = {}
         out = []
         for p, row in zip(self.patch.tolist(), self.row.tolist(), strict=True):
             if p not in values:
                 patch = self._spool[p]
-                on = patch.coords.dim_map.get(name, ("time",))
-                found = [] if "time" in on else patch.coords[name].values
+                time, _ = _axes(patch)
+                on = patch.coords.dim_map.get(name, (time,))
+                found = [] if time in on else patch.coords[name].values
                 found = np.atleast_1d(np.asarray(found))
-                if not on:  # (several along no dimension are of no channel)
-                    lanes = patch.size // max(len(patch.get_coord("time")), 1)
-                    found = np.repeat(found, lanes if len(found) == 1 else 0)
+                if len(found) == 1:
+                    found = np.repeat(found, _lane_count(patch))
+                elif not on:  # (several along no dimension are of no channel)
+                    found = found[:0]
                 values[p] = found
             out.append(values[p][row] if len(values[p]) else None)
         return out
@@ -658,7 +660,7 @@ def _rows(patch: Patch, where: dict[str, tuple[int, int]]) -> np.ndarray:
 
 def _lane_count(patch: Patch) -> int:
     """The number of lanes of a patch."""
-    return patch.size // max(patch.shape[patch.get_axis("time")], 1)
+    return patch.size // max(patch.shape[patch.get_axis(_axes(patch)[0])], 1)
 
 
 def _recoded(coords: dict, attrs: dict, codes: dict[str, np.ndarray]) -> dict:
@@ -668,7 +670,9 @@ def _recoded(coords: dict, attrs: dict, codes: dict[str, np.ndarray]) -> dict:
     if "channel" in coords and coords["channel"][1]._raw.is_text:
         on = coords["channel"][0]
         coords["channel"] = on, channels if on else channels[0]
-    else:  # (one code for the patch)
+    elif "seed_id" not in coords or any(
+        attrs.get(n) not in (None, "") or (n in coords and n != "channel") for n in NSLC
+    ):  # (one code for the patch; beside ids alone it would hide the others)
         attrs = attrs | {"channel": channels[0]}
     rows = list(zip(*codes.values(), strict=True))
     made = {

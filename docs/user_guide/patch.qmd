@@ -47,7 +47,7 @@ seis.Patch(
 )
 ```
 
-Each dimension has a coordinate of its name; other coordinates name the dimension they lie along, as `depth` does. `seis.get_coord` keeps evenly spaced labels as their start and exact step, so times do not drift; it also takes the labels themselves, as for `distance` here. The step of times is in seconds: `step=1` is 1 s, where DASCore's `get_coord` takes the integer 1 as 1 ns.
+Each dimension has a coordinate of its name; other coordinates name the dimension they lie along, as `depth` does. If a patch has ids (`seed_id`) and no codes, seis reads the codes from the ids; only `write()` needs the codes themselves. `seis.get_coord` keeps evenly spaced labels as their start and exact step, so times do not drift; it also takes the labels themselves, as for `distance` here. The step of times is in seconds: `step=1` is 1 s, where DASCore's `get_coord` takes the integer 1 as 1 ns.
 
 ::: {.callout-important}
 ## A patch reads your array, it does not copy it

@@ -1,0 +1,585 @@
+"""
+Multiple filter analysis of surface waves, behind
+`seis.surface.measure_dispersion()` and `seis.surface.dispersion_energy()`:
+which records are measured, over what distance, and the curve of each.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+
+import seis.warnings as sw
+from seis._patch import Spool, spool
+from seis.core import _lanes, _warn
+from seis.core.geo import gps2dist_azimuth
+from seis.core.select import NSLC, join_stations, usable_origins
+from seis.core.tables import to_tables
+from seis.core.times import epoch_ns
+
+#: The last letter of the codes of the channels that each wave is measured on. The
+#: radial one holds Rayleigh waves too, but also Love waves that left the great
+#: circle, which are the larger ones where the source sends few Rayleigh waves.
+COMPONENTS = {"rayleigh": "Z", "love": "T"}
+
+#: The filters' centres are this many of their widths apart, so that an arrival
+#: moves by less than half the width of its envelope from one to the next.
+SPACING = 0.4
+
+#: How much of a record, in periods, has to lie before or after the velocities
+#: searched, to tell the noise.
+NOISE_PERIODS = 10.0
+
+#: The curve ends where the squared width of the envelope is this share off that
+#: of a single arrival.
+MAX_ODD = 0.3
+
+#: The error of an arrival time, in periods, that the source of an earthquake adds:
+#: its phase changes with the period, most near the zeros of its radiation. With this
+#: 95 % of the errors for random mechanisms are below twice the stated ones.
+SOURCE_ERROR = 0.1
+
+#: Why a period has no velocity, as the warnings say it.
+REASONS = {
+    "near": "fewer than min_wavelengths wavelengths from the source",
+    "weak": "the wave is below min_snr times the noise",
+    "short": f"fewer than {NOISE_PERIODS:g} periods of record before or after "
+    "the velocities searched, to tell the noise; give longer records",
+    "jump": "beyond a jump of the curve",
+    "cycle": "phase velocities only: the reference model is more than a quarter of a "
+    "cycle from the nearest one",
+}
+
+
+# -------------------------------------------------------------------- records
+
+
+def _by_source(waveforms) -> tuple[Spool, list[str], list[int]]:
+    """The waveforms with one source of correlations to a patch, the id of
+    that source ("" for other waveforms), and the patch each came from."""
+    given = spool(waveforms)
+    patches, sources, came_from = [], [], []
+    for p, patch in enumerate(given):
+        ids = [""]
+        if "source_seed_id" in patch.coords:
+            ids = np.atleast_1d(patch.coords["source_seed_id"].values).tolist()
+        for i, name in enumerate(ids):
+            if len(ids) > 1:
+                one = patch.select(source_seed_id=(i, i + 1), samples=True)
+            patches.append(one if len(ids) > 1 else patch)
+            sources.append(name)
+            came_from.append(p)
+    return (given if len(patches) == len(given) else Spool(patches)), sources, came_from
+
+
+def _positions(rows: pd.DataFrame, stations) -> np.ndarray:
+    """Latitudes and longitudes of the channels ``rows``, NaN for those that
+    ``stations`` lacks."""
+    joined = join_stations(rows, stations, how="left")
+    lost = joined["latitude"].isna().to_numpy()
+    _warn.warn_events(
+        sw.MissingStationWarning,
+        "left out (no coordinates)",
+        (rows["network"] + "." + rows["station"])[lost],
+        noun="station(s)",
+    )
+    return joined[["latitude", "longitude"]].to_numpy(dtype=np.float64).T
+
+
+def _covered(start, end, origin, distance, velocities) -> np.ndarray:
+    """Whether records from ``start`` to ``end`` hold the arrivals of both
+    ``velocities``, from a source at ``origin`` (all in ns) and ``distance``."""
+    slowest, fastest = velocities
+    return (start - origin <= 1e9 * distance / fastest) & (
+        end - origin >= 1e9 * distance / slowest
+    )
+
+
+def _catalog_sources(catalog, stations, lanes, chosen, velocities):
+    """Of each event and record that holds its surface waves: the record, the
+    number of the event, its id, the distance and the origin time."""
+    origins, usable, _ = usable_origins(
+        to_tables(catalog, read_picks=False), ("time", "latitude", "longitude")
+    )
+    _warn.warn_events(
+        sw.EventSkippedWarning,
+        "left out (no reference origin with a time, latitude and longitude)",
+        origins["event_id"][~usable],
+    )
+    origins = origins[usable].reset_index(drop=True)
+    time = epoch_ns(origins["time"])
+    rows = pd.DataFrame(lanes.codes(chosen))
+    begin, end = lanes.start[chosen], lanes.end[chosen]
+    at = _positions(rows.assign(time=begin.view("datetime64[ns]")), stations)
+    event = origins[["latitude", "longitude"]].to_numpy(dtype=np.float64).T
+    far = gps2dist_azimuth(*event[:, :, None], *at[:, None, :])[0]
+    e, k = np.nonzero(_covered(begin, end, time[:, None], far, velocities))
+    _warn.warn_events(
+        sw.EventSkippedWarning,
+        "left out (no record holds the surface waves)",
+        origins["event_id"].drop(np.unique(e)),
+    )
+    return chosen[k], e, origins["event_id"].to_numpy()[e], far[e, k], time[e]
+
+
+def find_records(
+    waveforms, wave, velocities, *, catalog, stations, distance, origin_time
+) -> tuple[pd.DataFrame, _lanes.Lanes]:
+    """
+    The records to measure, a row for each source and lane that holds the
+    arrivals of both ``velocities``, and the lanes. The index numbers the pairs
+    of event and lane, whatever is left out. ``start`` is the time from the
+    source to the lane's first sample (s).
+    """
+    waveforms, sources, came_from = _by_source(waveforms)
+    lanes = _lanes.lanes(waveforms, lags=True)
+    lags = bool(lanes.lag.any())
+    if lags and not lanes.lag.all():
+        raise ValueError("waveforms: some have dates and some have lags")
+    if (distance is None) == (stations is None) or (
+        (catalog is None) != (lags or distance is not None)
+    ):
+        raise ValueError(
+            "say where the sources are: with catalog= and stations=, with "
+            "stations= for correlations, or with distance="
+        )
+    if (origin_time is None) != (lags or distance is None):
+        raise ValueError(
+            "origin_time: needed with distance=, and only for waveforms with dates"
+        )
+
+    source = np.array(sources, dtype=object)[lanes.patch]
+    ids = np.array([i if i.strip(".") else "" for i in lanes.ids], dtype=object)
+    letters = [c[-1:] for c in lanes.channel]
+    of = COMPONENTS[wave]
+    chosen = np.flatnonzero(
+        [
+            c in ("", of) and s[-1:] in ("", c)
+            for c, s in zip(letters, source, strict=True)
+        ]
+    )
+    if len(lanes) and not len(chosen):
+        how = (
+            "; seis.waveform.rotate(waveforms, 'NE->RT', back_azimuth=...) makes it"
+            if of == "T"
+            else ""
+        )
+        raise ValueError(
+            f"waveforms: no channel code ends in {of}, as {wave} waves need{how}"
+        )
+    event, event_id, origin = 0, "", 0
+    if origin_time is not None:
+        origin = int(epoch_ns([origin_time])[0])
+    if catalog is not None:
+        chosen, event, event_id, far, origin = _catalog_sources(
+            catalog, stations, lanes, chosen, velocities
+        )
+    elif distance is not None:
+        far = np.asarray(distance, dtype=np.float64)
+        if far.shape not in ((), (len(lanes),)):
+            raise ValueError(
+                f"distance: must be one number, or one for each of {len(lanes)} records"
+            )
+        if not ((far >= 0) & (far < np.inf)).all():
+            raise ValueError("distance: must be finite and not negative")
+        far = np.broadcast_to(far, len(lanes))[chosen]
+    else:
+        if not all(source):
+            raise ValueError(
+                "waveforms: correlations without the id of their source "
+                "(source_seed_id) need distance="
+            )
+        # of A with B and B with A in one patch the first, and not A with A
+        pairs = zip(np.array(came_from)[lanes.patch], source, ids, strict=True)
+        pairs = pd.Series([(p, *sorted(pair)) for p, *pair in pairs])[chosen]
+        chosen = chosen[~pairs.duplicated() & (source != ids)[chosen]]
+        ends = [i.split(".") for i in (*source[chosen], *ids[chosen])]
+        ends = _positions(pd.DataFrame(ends, columns=list(NSLC)), stations)
+        far = gps2dist_azimuth(*ends[:, : len(chosen)], *ends[:, len(chosen) :])[0]
+        known = np.isfinite(far)
+        chosen, far = chosen[known], far[known]
+    table = pd.DataFrame(
+        {
+            "lane": chosen,
+            "event_id": event_id,
+            "source_seed_id": source[chosen],
+            "seed_id": ids[chosen],
+            "distance": far,
+            "start": [
+                -lanes.since(o, k)
+                for o, k in zip(
+                    np.broadcast_to(origin, len(chosen)).tolist(),
+                    chosen.tolist(),
+                    strict=True,
+                )
+            ],
+        },
+        index=chosen + len(lanes) * event,
+    )
+    begin, end = lanes.start[chosen], lanes.end[chosen]
+    if lags:  # (either side of a correlation will do)
+        begin, end = np.maximum(begin, -end), np.maximum(end, -begin)
+    held = _covered(begin, end, origin, far, velocities)
+    names = [i or f"record {n}" for n, i in table["seed_id"].items()]
+    _warn.warn_events(
+        sw.MissingWaveformWarning,
+        "left out (they begin after the fastest wave or end before the slowest)",
+        np.array(names, dtype=object)[~held],
+        noun="record(s)",
+        count=int((~held).sum()),
+    )
+    return table[held], lanes
+
+
+# -------------------------------------------------------------------- filters
+
+
+def filter_width(alpha: float) -> float:
+    """The width of a filter over its centre frequency: exp(-alpha (f/f0 - 1)²)
+    is a Gaussian of this standard deviation in f/f0."""
+    return 1.0 / np.sqrt(2.0 * alpha)
+
+
+def shortest_period(step, alpha: float):
+    """The shortest period (s) that records of samples ``step`` (s) apart can be
+    measured at: twice the width above its last filter is still below the
+    Nyquist frequency."""
+    w = filter_width(alpha)
+    return 2.0 * step * (1.0 + 2.0 * w) * (1.0 + 2.5 * w)
+
+
+def centres(periods, alpha: float) -> np.ndarray:
+    """The periods of the filters that measure ``periods``: they go further, as
+    a sloping spectrum shifts the period of an arrival, and as the curvature at
+    a period needs its neighbours."""
+    w = filter_width(alpha)
+    ends = (
+        np.log(periods.min() / (1.0 + 2.5 * w)),
+        np.log(periods.max() * (1.0 + 2.5 * w)),
+    )
+    n = int(np.ceil((ends[1] - ends[0]) / (SPACING * w))) + 1
+    return np.exp(np.linspace(*ends, n))
+
+
+def filtered(lanes, record, periods, velocities, alpha) -> SimpleNamespace | None:
+    """
+    A record through a Gaussian filter around each of ``periods``: the analytic
+    signals (``samples``, a row for each), their times after the source (``time``,
+    ``step`` apart), and which of the times before and after the ``window`` of
+    the velocities tell the noise (``quiet``). None if a sample is not finite.
+    """
+    k, longest = int(record.lane), periods.max()
+    step = 1.0 / float(lanes.rate[k])
+    begin, end = (record.distance / v for v in reversed(velocities))
+    margin = 1.5 * NOISE_PERIODS * longest
+    x, start, count = None, record.start, int(lanes.npts[k])
+    if lanes.lag[k]:
+        x, start = _folded(lanes.samples(k), start / step, end / step)
+        start, count = start * step, len(x)
+    first = max(int((begin - margin - start) / step), 0)
+    last = min(int((end + margin - start) / step) + 2, count)
+    x = lanes.read([k], [first], [last - first])[0] if x is None else x[first:last]
+    start += first * step
+    x = np.asarray(x, dtype=np.float64)
+    if not np.isfinite(x).all():
+        return None
+    x = x - x.mean()
+    # only what is outside the velocities is tapered, over a period at most
+    time = start + step * np.arange(len(x))
+    rise = np.clip(begin - time[0], step, longest)
+    fall = np.clip(time[-1] - end, step, longest)
+    ramp = np.minimum((time - time[0]) / rise, (time[-1] - time) / fall)
+    x *= np.sin(0.5 * np.pi * np.clip(ramp, 0.0, 1.0)) ** 2
+
+    # as many zeros as the longest filter rings, and at least four samples of the
+    # shortest period
+    room = len(x) + longest / filter_width(alpha) / step
+    n = 1 << int(np.ceil(np.log2(room)))
+    m = n
+    while m > 2 and 8.0 * n * step / m <= periods.min():
+        m //= 2
+    frequency = np.fft.rfftfreq(n, step)[: m // 2]
+    gain = 2.0 * np.exp(-alpha * (frequency * periods[:, None] - 1.0) ** 2)
+    spectra = np.zeros((len(periods), m), dtype=np.complex128)
+    spectra[:, : m // 2] = gain * np.fft.rfft(x, n)[: m // 2]
+    samples = np.fft.ifft(spectra) * (m / n)
+    time = start + step * (n // m) * np.arange(m)
+    inside = time <= start + step * (len(x) - 1)
+    time, samples = time[inside], samples[:, inside]
+    before = time > max(start + rise, 0.0 if lanes.lag[k] else -np.inf)
+    quiet = before & (time < begin), (time > end) & (time < time[-1] - fall)
+    return SimpleNamespace(
+        time=time,
+        step=step * (n // m),
+        samples=samples,
+        quiet=quiet,
+        window=(begin, end),
+    )
+
+
+def _folded(x, first: float, last: float) -> tuple[np.ndarray, float]:
+    """A correlation whose first sample is ``first`` samples after zero lag, the
+    longer side at positive lags, and its own first. As far as it has both
+    sides it is their mean, if both hold the wave (up to ``last``)."""
+    if -first > first + len(x) - 1:
+        x, first = x[::-1], -(first + len(x) - 1)
+    middle = -round(2.0 * first) / 2.0  # (of a sample, or halfway between two)
+    if middle < last:
+        return x, first
+    x = x.astype(np.float64)
+    both = x[: round(2.0 * middle) + 1]
+    both[:] = 0.5 * (both + both[::-1])
+    return x, -middle
+
+
+# --------------------------------------------------------------------- curves
+
+
+def _arrivals(waves, periods, alpha) -> SimpleNamespace:
+    """
+    The maxima of the envelopes between the velocities searched, by filter:
+    their time, angular frequency, phase and width (s), the filter's ``band``
+    (rad/s) and the signal-to-noise ratio. ``rows`` are the ends of each
+    filter's, and ``short`` the filters without a measure of the noise.
+    """
+    time, step, z = waves.time, waves.step, waves.samples
+    e = np.abs(z)
+    inside = (time[1:-1] >= waves.window[0]) & (time[1:-1] <= waves.window[1])
+    top = (e[:, 1:-1] > e[:, :-2]) & (e[:, 1:-1] >= e[:, 2:]) & (e[:, :-2] > 0)
+    row, k = np.nonzero(top & (e[:, 2:] > 0) & inside)
+    k += 1
+    # a parabola through the logarithm of the envelope, exact for a Gaussian
+    before, at, after = (np.log(e[row, k + i]) for i in (-1, 0, 1))
+    bend = 2.0 * at - before - after
+    # rounding errors of a silent record have maxima too, some of them flat
+    row, k, before, at, after, bend = (
+        v[bend > 0] for v in (row, k, before, at, after, bend)
+    )
+    offset = 0.5 * (after - before) / bend
+    height = np.exp(at + 0.25 * (after - before) * offset)
+    turn = [np.angle(z[row, k + i] * np.conj(z[row, k + i - 1])) for i in (0, 1)]
+    speed, change = 0.5 * (turn[0] + turn[1]), turn[1] - turn[0]
+
+    # the louder of what is before and after the wave, by the median of the envelope,
+    # which short arrivals hardly change
+    noise, told = np.zeros(len(periods)), np.zeros(len(periods), dtype=bool)
+    for part in waves.quiet:
+        enough = part.sum() * step >= NOISE_PERIODS * periods
+        if enough.any():
+            middle = np.median(e[np.ix_(enough, part)], axis=1)
+            noise[enough] = np.maximum(noise[enough], middle / np.sqrt(np.log(4.0)))
+            told |= enough
+    with np.errstate(divide="ignore"):
+        snr = np.where(told[row], height / noise[row], 0.0)
+    return SimpleNamespace(
+        rows=np.searchsorted(row, np.arange(len(periods) + 1)),
+        row=row,
+        time=time[k] + step * offset,
+        omega=(speed + change * offset) / step,
+        phase=np.angle(z[row, k]) + speed * offset + 0.5 * change * offset**2,
+        width=step / np.sqrt(bend),
+        band=2.0 * np.pi / periods[row] * filter_width(alpha),
+        snr=snr,
+        short=~told,
+    )
+
+
+def _follow(found, at: int, direction: int, min_snr: float) -> tuple[list[int], str]:
+    """The arrivals after ``at`` towards longer (1) or shorter periods (-1),
+    always the nearest one, and why they end."""
+    chain, row = [at], int(found.row[at]) + direction
+    while 0 <= row < len(found.rows) - 1:
+        here = np.arange(found.rows[row], found.rows[row + 1])
+        if found.short[row]:
+            return chain, "short"
+        if not len(here):
+            return chain, "jump"
+        last = chain[-1]
+        apart = np.abs(found.time[here] - found.time[last])
+        new = here[np.argmin(apart)]
+        slower = direction * (found.omega[last] - found.omega[new])
+        if apart.min() > found.width[last] or slower <= 0:
+            return chain, "jump"
+        if found.snr[new] < min_snr:
+            return chain, "weak"
+        chain.append(new)
+        row += direction
+    return chain, "weak"
+
+
+def _starts(found, periods, wanted, distance, options) -> tuple[list[int], str]:
+    """Arrivals to follow the curve from, best first, and why there are none:
+    the one nearest to ``options.start``, else the strongest at each period from
+    the longest, where the higher modes are weakest."""
+    usable = ~found.short
+    if options.start is None:
+        usable &= periods <= 1.01 * wanted.max()
+    else:
+        off = np.abs(np.log(periods / options.start[0]))
+        usable &= off == off.min()
+    starts, why = [], "short"
+    for row in np.flatnonzero(usable)[::-1]:
+        here = np.arange(found.rows[row], found.rows[row + 1])
+        far = here[found.time[here] >= options.min_wavelengths * periods[row]]
+        why = "near" if len(here) > len(far) == 0 else "weak"
+        if len(far):
+            best = found.snr[far]
+            if options.start is not None:
+                best = -np.abs(found.time[far] - distance / options.start[1])
+            starts.append(far[np.argmax(best)])
+    return [at for at in starts if found.snr[at] >= options.min_snr], why
+
+
+def _slope(x, y, reach) -> np.ndarray:
+    """The slope of the curve ``y`` at each of the increasing ``x``, over
+    ``reach`` to both sides or to the ends."""
+    low, high = np.maximum(x - reach, x[0]), np.minimum(x + reach, x[-1])
+    return (np.interp(high, x, y) - np.interp(low, x, y)) / (high - low)
+
+
+def _curve(found, at: int, min_snr: float) -> SimpleNamespace:
+    """
+    The arrivals of one wave around ``at`` (``chain``, by increasing frequency),
+    why they end at long and at short periods (``ends``), and how far the
+    envelope is off that of one arrival, as a share of its squared width
+    (``odd``).
+
+    The slope of the curve tells the width of a single arrival's envelope.
+    Another wave shows where it is wider or narrower: at a zero of the source's
+    spectrum, or where two modes overlap, the curve ends.
+    """
+    longer, end = _follow(found, at, 1, min_snr)
+    shorter, begin = _follow(found, at, -1, min_snr)
+    chain, start = np.array(longer[:0:-1] + shorter), len(longer) - 1
+    omega, band = found.omega[chain], found.band[chain]
+    if omega[-1] - omega[0] < band[0]:  # (what only overlapping filters see)
+        return SimpleNamespace(chain=chain[:0], ends=(begin, begin))
+    single = 1.0 + (_slope(omega, found.time[chain], band) * band**2) ** 2
+    odd = (found.width[chain] * band) ** 2 / single - 1.0
+    torn = np.abs(odd) > MAX_ODD
+    if torn[start]:
+        return SimpleNamespace(chain=chain[:0], ends=("jump", "jump"))
+    before, after = np.flatnonzero(torn[:start]), start + np.flatnonzero(torn[start:])
+    low, high = omega[0], omega[-1]
+    # filters less than a width from a jump still see what makes it
+    if len(before):
+        low, end = omega[before[-1] + 1] + band[before[-1] + 1], "jump"
+    if len(after):
+        high, begin = omega[after[0] - 1] - band[after[0] - 1], "jump"
+    part = slice(np.searchsorted(omega, low), np.searchsorted(omega, high, "right"))
+    return SimpleNamespace(
+        chain=chain[part], ends=(end, begin), odd=(odd / single)[part]
+    )
+
+
+def measure(waves, periods, wanted, distance, options, reference) -> SimpleNamespace:
+    """
+    The curve of one record at the periods ``wanted``: ``why`` each has none
+    (""), the ``velocity`` and its ``uncertainty``, a row for the group and one
+    for the phase velocities, NaN where there is none, the ``snr`` and the
+    ``n_wavelengths``. Phase velocities need those of a ``reference``; see
+    `_phases()`.
+    """
+    found = _arrivals(waves, periods, options.alpha)
+    out = SimpleNamespace(why=np.full(len(wanted), "", dtype=object), settled=True)
+    for name in ("velocity", "uncertainty", "cycles_from_reference"):
+        setattr(out, name, np.full((2, len(wanted)), np.nan))
+    for name in ("snr", "n_wavelengths"):
+        setattr(out, name, np.full(len(wanted), np.nan))
+    starts, why = _starts(found, periods, wanted, distance, options)
+    for at in starts:
+        curve = _curve(found, at, options.min_snr)
+        chain, why = curve.chain, curve.ends[1]
+        omega, time, band = found.omega[chain], found.time[chain], found.band[chain]
+        reach = np.minimum(omega - omega[:1], omega[-1:] - omega)
+        wide = reach >= band
+        if wide.any():
+            break
+    else:
+        out.why[:] = why
+        return out
+    ask = 2.0 * np.pi / wanted
+    out.why[ask < omega[0]], out.why[ask > omega[-1]] = curve.ends
+
+    # A filter averages the arrival time over its band, a Gaussian of variance
+    # band²/2 in power: that adds a quarter of band² times the curvature.
+    reach = np.minimum(reach, 2.0 * band)
+    lower, upper = (np.interp(omega + s * reach, omega, time) for s in (-1, 1))
+    added = (lower - 2.0 * time + upper)[wide] * (0.5 * band[wide] / reach[wide]) ** 2
+    added = np.interp(omega, omega[wide], added)
+
+    # noise, or other waves, as a share of the wave
+    near = np.abs(omega[:, None] - omega) <= band[:, None]
+    other = np.sqrt(4.0 / 3.0 * (near @ curve.odd**2) / near.sum(axis=1))
+    other = np.maximum(other, 1.0 / found.snr[chain])
+    error = other * band * found.width[chain] ** 2 / np.sqrt(2.0)
+    source = options.source_error * 2.0 * np.pi / omega
+    error = np.sqrt(error**2 + added**2 + source**2)
+
+    time_at = np.interp(ask, omega, time - added)
+    out.velocity[0] = distance / time_at
+    out.uncertainty[0] = out.velocity[0] * np.interp(ask, omega, error) / time_at
+    out.snr = np.interp(ask, omega, found.snr[chain])
+    out.n_wavelengths = time_at / wanted
+    out.why[(out.why == "") & (out.n_wavelengths < options.min_wavelengths)] = "near"
+    if reference is not None and (out.why == "").any():
+        _phases(out, found, chain, other, ask, distance, reference)
+    out.velocity[:, out.why != ""] = np.nan
+    return out
+
+
+def _phases(out, found, chain, other, ask, distance, reference) -> None:
+    """Add to the curve ``out`` its phase velocities and how many cycles they are
+    from the ``reference``, if that settles their number (``settled``)."""
+    omega, time, band = found.omega[chain], found.time[chain], found.band[chain]
+    # the phase k r, less the turn that the filter's band gives it, unwrapped
+    turned = 0.5 * np.arctan(band**2 * _slope(omega, time, band))
+    kr = omega * time - found.phase[chain] + 0.25 * np.pi - turned
+    step = np.diff(kr) - 0.5 * (time[1:] + time[:-1]) * np.diff(omega)
+    kr[1:] -= 2.0 * np.pi * np.cumsum(np.round(step / (2.0 * np.pi)))
+    kr = np.interp(ask, omega, kr)
+    # one count of cycles for the curve, from the longest period, where a wrong
+    # reference matters least
+    cycles = (ask * distance / reference - kr) / (2.0 * np.pi)
+    longest = np.argmin(np.where(out.why == "", ask, np.inf))
+    whole = np.round(cycles[longest])
+    out.settled = bool(abs(cycles[longest] - whole) <= 0.25)
+    if out.settled:
+        kr += 2.0 * np.pi * whole
+        turned = 0.1 * np.interp(ask, omega, turned)
+        error = np.hypot(np.interp(ask, omega, other), turned)
+        out.velocity[1] = ask * distance / kr
+        out.uncertainty[1] = out.velocity[1] / kr * error
+        out.cycles_from_reference[1] = cycles - whole
+
+
+def result(records, wave: str, periods, curves) -> pd.DataFrame:
+    """The table of the ``curves`` of ``records``, a row for each velocity."""
+    v = {
+        k: np.reshape([getattr(c, k) for c in curves], (-1, 2, len(periods)))
+        for k in ("velocity", "uncertainty", "cycles_from_reference")
+    }
+    curve, kind, p = at = np.nonzero(np.isfinite(v["velocity"]))
+    of_wave = {
+        k: np.reshape([getattr(c, k) for c in curves], (-1, len(periods)))[curve, p]
+        for k in ("snr", "n_wavelengths")
+    }
+    number = np.array([c.record for c in curves], dtype=np.int64)[curve]
+    of = records.loc[number].reset_index(drop=True)
+    return pd.DataFrame(
+        {
+            "record": number,
+            **{k: of[k] for k in ("event_id", "source_seed_id", "seed_id")},
+            "wave": wave,
+            "velocity_type": np.array(["group", "phase"])[kind],
+            "mode": 0,
+            "period": periods[p],
+            "velocity": v["velocity"][at],
+            "uncertainty": v["uncertainty"][at],
+            "distance": of["distance"],
+            **of_wave,
+            "cycles_from_reference": v["cycles_from_reference"][at],
+        }
+    )

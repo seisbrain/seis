@@ -145,17 +145,17 @@ benchmarks = ["taup"]
 
 [surface]
 name = "Surface-wave dispersion"
-does = "dispersion of surface waves, and S velocities from it"
+does = "dispersion of surface waves, in a model or measured on records, and S velocities from it"
 task = "Surface waves"
 package = "seis.surface"
 import = "from seis import surface"
-functions = ["dispersion", "sensitivity", "invert_dispersion"]
+functions = ["dispersion", "sensitivity", "measure_dispersion", "invert_dispersion"]
 crates = ["seis-surface"]
 about = "surface"
-original = "Computer Programs in Seismology 3.30 (Herrmann), with the search for modes and the derivatives from papers"
+original = "Computer Programs in Seismology 3.30 (Herrmann), with the search for modes, the derivatives, the measurement of curves and the inversion from papers"
 licence = "MIT"
-oracle = "`vendor/cps` (Fortran): srfdis96, srfdrr96 and srfdrl96; PyPI `disba==0.7.0` (BSD-3-Clause)"
-papers = ["herrmann2013cps", "dunkin1965", "wittrick1971", "cercato2007"]
+oracle = "`vendor/cps` (Fortran): srfdis96, srfdrr96 and srfdrl96, and sacmft96 for measured curves; PyPI `disba==0.7.0` (BSD-3-Clause)"
+papers = ["herrmann2013cps", "dunkin1965", "wittrick1971", "cercato2007", "dziewonski1969", "lin2008"]
 selftest = ["surface-wave dispersion"]
 oracle_tests = ["surface"]
 benchmarks = ["surface"]

@@ -34,7 +34,8 @@ namespaces, by task (with the alias the documentation imports them as):
 - `seis.catalog` (``catalog``): completeness magnitudes and b-values,
   declustering, and planes of events.
 - `seis.surface` (``surface``): dispersion of surface waves in layered
-  models, its partial derivatives, and S velocities from measured curves.
+  models and its partial derivatives, curves measured from earthquakes and
+  from noise, and S velocities from them.
 - `seis.core`: event and station tables, velocity models, grids and
   projections shared by every task.
 - `seis.greens` (``greens``): Green's-function stores and synthetic

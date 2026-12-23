@@ -501,7 +501,7 @@ def _check_taup(data: _Data) -> str:
 
 
 def _check_surface(data: _Data) -> str:
-    from seis import surface
+    from seis import Patch, surface
     from seis.core import velocity
 
     # Rayleigh's own case: vp = sqrt(3) vs has c = sqrt(2 - 2 / sqrt(3)) vs
@@ -531,6 +531,14 @@ def _check_surface(data: _Data) -> str:
     found, *_ = surface.invert_dispersion(curves, start, vp_rule="fixed")
     off = float(np.abs(found.vs / crust.vs - 1.0).max())
     _expect(off < 1e-4, f"S velocities from dispersion curves {off:.1e} off")
+    # an impulse that comes over 900 km in 300 s does so at every period
+    start = "2024-01-01"
+    record = Patch.from_timeseries(np.eye(1, 1200, 300), start=start, step=1.0)
+    curve = surface.measure_dispersion(
+        record, [10.0, 20.0, 40.0], distance=9e5, origin_time=start
+    )
+    off = float(np.abs(curve.velocity / 3000.0 - 1.0).max())
+    _expect(len(curve) == 3 and off < 1e-6, f"measured velocities {off:.1e} off")
     return f"Rayleigh and {len(c)} Love modes as their equations have them"
 
 

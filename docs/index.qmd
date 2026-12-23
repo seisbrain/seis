@@ -28,7 +28,7 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 
 [[Travel times · TauP]{.gd-cta-title} [Any phase, rays, pierce points]{.gd-cta-desc}](user-guide/taup.qmd){.gd-cta-card}
 
-[[Surface waves · Dispersion]{.gd-cta-title} [Rayleigh and Love modes, sensitivities]{.gd-cta-desc}](user-guide/surface.qmd){.gd-cta-card}
+[[Surface waves · Dispersion]{.gd-cta-title} [Rayleigh and Love modes, curves from records]{.gd-cta-desc}](user-guide/surface.qmd){.gd-cta-card}
 
 [[Pick · PhaseNet, EQTransformer]{.gd-cta-title} [Deep learning, without PyTorch]{.gd-cta-desc}](user-guide/model_pick.qmd){.gd-cta-card}
 
@@ -78,7 +78,7 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 - **I want a b-value:** [Catalog statistics](user-guide/catalog.qmd).
 - **I want synthetic seismograms:** [Green's functions](user-guide/greens.qmd), in a whole space or a layered model ([QSEIS](user-guide/qseis.qmd) or [hspec96](user-guide/hspec96.qmd)).
 - **I want travel times of any phase (P, PcP, PKiKP, ...):** [TauP](user-guide/taup.qmd).
-- **I want the dispersion of surface waves in a model, or a model from measured curves:** [Surface waves](user-guide/surface.qmd).
+- **I want the dispersion of surface waves, in a model or on my records, or a model from measured curves:** [Surface waves](user-guide/surface.qmd).
 - **I have files from an original program:** each program page reads them (for example [From Hypoinverse files](user-guide/hypoinverse.qmd#from-hypoinverse-files)); shared formats are in [Files and formats](user-guide/io.qmd).
 
 Next: the [Tutorial](user-guide/workflow.qmd) runs these steps on your own picks. seis is experimental: see [Validation and limits](about/seis.qmd#validation-and-limits).

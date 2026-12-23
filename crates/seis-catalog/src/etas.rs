@@ -481,7 +481,7 @@ impl Region {
         each(
             "region",
             latitudes,
-            "must have latitudes from -90 to 90",
+            "must have latitudes from -90 to 90, each before its longitude",
             |x| x.abs() <= 90.0,
         )?;
         let longitudes = corners.iter().map(|c| &c[1]);
@@ -711,6 +711,11 @@ impl<'a> Problem<'a> {
         let time: Vec<f64> = used.iter().map(|&i| (e.time[i] - start) / DAY).collect();
         let explained = |k: &usize| time[*k] >= 0.0 && region.contains(place[*k].0, place[*k].1);
         let targets: Vec<usize> = (0..used.len()).filter(explained).collect();
+        if !place.iter().any(|p| region.contains(p.0, p.1)) {
+            let rule = "must have events of the completeness magnitude or larger in it \
+                (a corner is a latitude, then a longitude)";
+            return Err(CheckError::value("region", rule).got("none"));
+        }
         let explained: Vec<f64> = targets.iter().map(|&k| magnitude[k]).collect();
         let b_value = b_value(&explained, completeness_magnitude, &bins)?;
 
@@ -2032,7 +2037,8 @@ mod tests {
             latitude: vec![0.0; catalog.time.len()],
             ..catalog
         };
-        assert!(error(&elsewhere, 3.0, all()).contains("magnitudes"));
+        let message = error(&elsewhere, 3.0, all());
+        assert!(message.starts_with("region: must have events"), "{message}");
 
         let error = |model: Model, start, end, max_magnitude| {
             let params = SimulationParams {

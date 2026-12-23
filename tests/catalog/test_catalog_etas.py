@@ -318,6 +318,16 @@ def test_input_that_makes_no_sense(simulated):
         catalog.fit_etas(tables, 3.0, [(40, 0), (44, 5), (44, 0), (41, 5)])
     with pytest.raises(ValueError, match="region: must not have sides that cross"):
         catalog.simulate_etas(MODEL, REGION * 2, *TIMES)
+    order = r"\(a corner is a latitude, then a longitude\), got none"
+    with pytest.raises(ValueError, match=f"^region: must have events .* {order}"):
+        catalog.fit_etas(tables, 3.0, [(10, 40), (15, 40), (15, 44), (10, 44)])
+    turned = [corner[::-1] for corner in REGION]
+    for function in (
+        lambda: catalog.fit_etas(tables, 3.0, turned),
+        lambda: catalog.simulate_etas(MODEL, turned, *TIMES),
+    ):
+        with pytest.raises(ValueError, match="90, each before its longitude"):
+            function()
     with pytest.raises(ValueError, match="end: must be after the start"):
         catalog.fit_etas(tables, 3.0, REGION, end="2009-01-01")
     with pytest.raises(ValueError, match="completeness_magnitude"):

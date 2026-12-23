@@ -122,8 +122,8 @@ def fit_etas(
     Raises
     ------
     ValueError
-        If the region has no clear inside, or fewer than two different
-        magnitudes are in it.
+        If the region has no clear inside, no event is in it (the longitudes
+        may come first), or fewer than two different magnitudes are.
 
     Warns
     -----

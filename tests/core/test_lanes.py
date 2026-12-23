@@ -907,11 +907,15 @@ class TestLike:
             "seed_id": ["XX.A..HHN", "YY.B.10.HHN"],
             "time": seis.get_coord(start="2024-01-01", step=0.01, shape=10),
         }
-        patch = seis.Patch(noise(20).reshape(2, 10), coords, ("seed_id", "time"))
-        lanes = _lanes.lanes(patch)
-        out = lanes.pieces([_lanes.Piece(k, 0, 5, channel="HHR") for k in (0, 1)])
-        assert _lanes.lanes(out).ids == ["XX.A..HHR", "YY.B.10.HHR"]
-        assert out.get_array("seed_id").to_pylist() == ["XX.A..HHR", "YY.B.10.HHR"]
+        for empty in ({}, {"network": ("seed_id", ["", ""])}):
+            patch = seis.Patch(
+                noise(20).reshape(2, 10), coords | empty, ("seed_id", "time")
+            )
+            lanes = _lanes.lanes(patch)
+            out = lanes.pieces([_lanes.Piece(k, 0, 5, channel="HHR") for k in (0, 1)])
+            want = ["XX.A..HHR", "YY.B.10.HHR"]
+            assert _lanes.lanes(out).ids == want
+            assert out.get_array("seed_id").to_pylist() == want
 
     def test_used(self):
         """Each lane once, and the place of each choice."""

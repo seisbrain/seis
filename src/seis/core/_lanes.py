@@ -671,7 +671,9 @@ def _recoded(coords: dict, attrs: dict, codes: dict[str, np.ndarray]) -> dict:
         on = coords["channel"][0]
         coords["channel"] = on, channels if on else channels[0]
     elif "seed_id" not in coords or any(
-        attrs.get(n) not in (None, "") or (n in coords and n != "channel") for n in NSLC
+        attrs.get(n)
+        or (n in coords and n != "channel" and any(np.asarray(coords[n][1]).tolist()))
+        for n in NSLC
     ):  # (one code for the patch; beside ids alone it would hide the others)
         attrs = attrs | {"channel": channels[0]}
     rows = list(zip(*codes.values(), strict=True))

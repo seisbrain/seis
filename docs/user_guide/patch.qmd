@@ -301,6 +301,19 @@ sorted(str(path.relative_to(results)) for path in results.glob("*/*"))
 
 `name` takes the codes, `time_min`, `time_max`, the attrs and the `index` of a patch, or is a function that gets the patch. Without it, names are like `IU.ANMO.00.BHZ__2024-01-01T00-00-00.mseed`.
 
+### Save anything else {#save-anything}
+
+miniSEED and SAC hold records and nothing else. Save a correlation, a spectrum or a patch with coordinates of its own with DASCore, in its DASDAE format. It comes back as it was:
+
+```{python}
+import dascore
+
+pairs = patch.correlate(seed_id=patch.get_array("seed_id")[0])
+pairs.to_dascore().io.write(folder / "pairs.h5", "dasdae")
+again = seis.spool(dascore.spool(folder / "pairs.h5"))[0]
+print(again == pairs)
+```
+
 ## Convert
 
 ```{python}

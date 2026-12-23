@@ -476,6 +476,10 @@ class Lanes:
                     "give them different codes, or select one"
                 )
 
+    def stated(self, lane: int, name: str):
+        """The attr ``name`` of the patch of a lane, None without."""
+        return self._spool[int(self.patch[lane])].attrs.get(name)
+
     def units(self, lanes) -> list[str]:
         """The units (``data_units``) that the patch of each of ``lanes``
         states, "" without."""

@@ -305,6 +305,15 @@ source.peak_ground_motion(wa)[["station", "channel", "peak"]]
 
 `local_magnitudes(catalog, inv, wa)` then gives ML from the events' picks; one `MissingWaveformWarning` lists the picked stations without a record, and the channels of which no record holds the pick. Compare it with an agency's ML of the same origin (`magnitude.origin_id`): an event can hold magnitudes of several origins. The case study [Crandall Canyon: source size](../case_studies/13-crandall-canyon-source.qmd) does all of this for the 2007 sequence in Utah.
 
+**Spectra need records of their own.** These corners suit magnitudes and peaks, but `spectra` reads 0.5 to 30 Hz, and a fit takes what `pre_filt` cut above 16 Hz for the source: corner frequencies of 3 to 8 Hz came out as 18 to 26 Hz, and stress drops 18 to 700 times too large. Remove the response with corners outside the band:
+
+```{python}
+broad = good.remove_response(inv, output="VEL", pre_filt=(0.15, 0.3, 40, 45), water_level=60)
+# spec = source.spectra(catalog, broad)
+```
+
+or keep the band inside them: `freqmin` at or above the second corner, `freqmax` at or below the third (`source.spectra(catalog, vel, freqmax=16)`). Otherwise `spectra` gives a `ResponseWarning`. It reads the attr `pre_filt` that `remove_response` writes, so it can't see the filter of records from a file or from ObsPy.
+
 ## Peak ground motion
 
 `peak_ground_motion` gives the largest absolute value of each channel of each patch, with the patch's `starttime`, in the records' units (velocity records give PGV in m/s); `horizontal_peaks` combines the two horizontal components of each instrument as gmprocess does:

@@ -29,6 +29,7 @@ from seis.warnings import (
     ClippedWarning,
     EventSkippedWarning,
     MissingWaveformWarning,
+    ResponseWarning,
     SpectrumSkippedWarning,
 )
 
@@ -240,6 +241,27 @@ def test_stations_without_an_s_pick_are_routine():
         spec = source.spectra(tables, d.stream)
         source.spectra(tables, d.stream, phase="P")
     assert set(labels(spec, "station")) == set(kept.station)
+
+
+def test_a_band_beyond_the_pre_filt_warns():
+    """A fit takes the taper of the response removal for the source."""
+    d = dataset()
+
+    def spectra(corners, **band):
+        records = [p.update_attrs(pre_filt=corners) for p in d.waveforms]
+        return source.spectra(d.catalog, seis.Spool(records), **band)
+
+    with pytest.warns(ResponseWarning, match=r"0.5 to 30 Hz.*\(0.3 to 16 Hz\)") as got:
+        spectra((0.15, 0.3, 16.0, 19.0))
+    assert len(got) == 1
+    with pytest.warns(ResponseWarning, match=r"\(1 to 40 Hz\)"):
+        spectra((0.5, 1.0, 40.0, 45.0))
+    nyquist = 1 / (2 * d.waveforms[0].get_coord("time").step / np.timedelta64(1, "s"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        spectra((0.15, 0.3, 16.0, 19.0), freqmax=16)
+        spectra((0.15, 0.3, 40.0, 45.0))
+        spectra((0.15, 0.3, nyquist, 2 * nyquist), freqmax=0.9 * nyquist)
 
 
 def _clipped(

@@ -418,6 +418,14 @@ def louder(channel, factor, **changes):
 
 
 class TestRemoveResponse:
+    def test_states_its_pre_filt(self):
+        """The band that is left goes with the samples."""
+        patch, inventory = seis.Patch.from_obspy(obspy.read()), obspy.read_inventory()
+        out = patch.remove_response(inventory, pre_filt=(0.05, 0.1, 30, 35))
+        assert out.attrs["pre_filt"] == (0.05, 0.1, 30.0, 35.0)
+        assert out.pass_filter(time=(1, 5)).attrs["pre_filt"] == out.attrs["pre_filt"]
+        assert "pre_filt" not in patch.remove_response(inventory).attrs
+
     @pytest.mark.parametrize("output", ["VEL", "DISP", "ACC", "DEF", "vel"])
     def test_is_obspys(self, output):
         stream, inventory = obspy.read(), obspy.read_inventory()

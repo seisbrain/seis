@@ -35,6 +35,7 @@ from seis.warnings import (
     EnergyFailedWarning,
     FitFailedWarning,
     MagnitudeFailedWarning,
+    ResponseWarning,
     SpectrumSkippedWarning,
 )
 
@@ -1136,7 +1137,9 @@ def spectra(
         Events with picks.
     waveforms : obspy.Stream, Patch or Spool
         Ground motion in SI units (``motion``), the instrument response
-        removed (e.g. ``spool.remove_response(inventory, output="VEL")``): a
+        removed (e.g. ``spool.remove_response(inventory, output="VEL")``; a
+        ``pre_filt`` whose second and third corner lie inside ``freqmin`` to
+        ``freqmax`` gives a `ResponseWarning`): a
         `seis.Patch` or `seis.Spool`, or anything `seis.spool()` reads, such
         as a stream.
     phase : str, optional
@@ -1213,6 +1216,8 @@ def spectra(
     used = [r["lane"] for r in rows]
     lanes.check_codes(used)
     _check_motion(lanes, used, motion)
+    band = DEFAULTS.value("freqmin", freqmin), DEFAULTS.value("freqmax", freqmax)
+    _check_band(lanes, used, *band)
     if clip:
         rows = _unclipped(rows, lanes, clip)
     rel = np.array([r["relative"] for r in rows], dtype=np.float64).reshape(-1, 4)
@@ -1236,6 +1241,26 @@ def _check_motion(lanes: _lanes.Lanes, used, motion: str | None) -> None:
     motion = DEFAULTS.value("motion", motion)
     advice = f'give the motion of the samples (now motion="{motion}"), {_REMOVE}'
     lanes.check_units(used, (_lanes.MOTION[motion],), advice)
+
+
+def _check_band(lanes: _lanes.Lanes, used, freqmin: float, freqmax: float) -> None:
+    """The `ResponseWarning` about the lanes whose ``pre_filt``
+    (`seis.Patch.remove_response()`) passes less than the band."""
+    outside = []
+    for k in used:
+        top = min(freqmax, lanes.rate[k] / 2)
+        corners = lanes.stated(k, "pre_filt")
+        if corners and not (corners[1] <= freqmin and top <= corners[2]):
+            outside.append(f"{lanes.ids[k]} ({corners[1]:g} to {corners[2]:g} Hz)")
+    _warn.warn_events(
+        ResponseWarning,
+        f"with the response removed in less than the band of the spectra "
+        f"({freqmin:g} to {freqmax:g} Hz), so that a fit takes pre_filt for the "
+        "source: give freqmin and freqmax within its second and third corner, or "
+        "wider corners",
+        outside,
+        noun="channel(s)",
+    )
 
 
 def _unclipped(rows: list[dict], lanes: _lanes.Lanes, clip: int) -> list[dict]:

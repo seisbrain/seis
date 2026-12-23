@@ -599,6 +599,14 @@ class TestAboveSeaLevel:
         with pytest.raises(ValueError, match=r"\(-2000 m, now -1000 m\)"):
             octo.associate(picks, moved, tables, **SMALL, **search)
 
+    def test_station_tables_of_nearly_the_same_depths(self, mountain):
+        """As far as positions of one station may differ."""
+        picks, channels, _ = mountain
+        search = {"min_depth": -3000.0, "max_depth": 20_000.0}
+        tables = octo.station_tables(HALF_SPACE, channels, **search)
+        moved = channels.assign(elevation=channels["elevation"] + 0.5)
+        assert len(octo.associate(picks, moved, tables, **search).events)
+
     def test_settings_that_station_tables_do_not_use(self, mountain):
         picks, channels, _ = mountain
         tables = octo.station_tables(HALF_SPACE, channels, min_depth=-3000.0)

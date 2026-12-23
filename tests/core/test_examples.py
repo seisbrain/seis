@@ -114,7 +114,7 @@ def test_every_program_runs_on_the_synthetic_example():
         "hypoinverse": located,
         "nonlinloc": seis.locate.nonlinloc.locate(ex.catalog, ex.inventory, ex.model),
         "growclust": seis.locate.growclust.relocate(
-            located, ex.inventory, ex.model, differential_times=dt
+            located, ex.inventory, ex.model, differential_times=dt, fill_cc=1.0
         ),
         "hypodd": seis.locate.hypodd.relocate(
             located, ex.inventory, ex.model, differential_times=dt

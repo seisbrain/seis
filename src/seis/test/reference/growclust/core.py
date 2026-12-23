@@ -26,7 +26,6 @@ from seis.test.reference import km_model
 from seis.test.reference._events import attach_origin, make_origin, reference_origin
 from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
-from seis.warnings import MissingCorrelationWarning
 
 PROGRAM = "growclust"
 
@@ -207,6 +206,7 @@ def write_inputs(
     stations: seis.Inventory | Inventory | pd.DataFrame,
     differential_times: pd.DataFrame,
     velocity_model: pd.DataFrame,
+    fill_cc: float | None = None,
 ) -> tuple[dict[str, int], float, float]:
     """
     Write the event list, station list, cross-correlation data and velocity
@@ -236,15 +236,15 @@ def write_inputs(
     """
     numbers = event_numbers(catalog)
     dt = check_differential_times(differential_times)
-    if "cc" not in dt.columns:
-        if len(dt):
-            warnings.warn(
-                f"the {len(dt)} differential time(s) have no cc column, so "
-                "GrowClust's rxcor is set to 1.0 for all of them",
-                MissingCorrelationWarning,
-                stacklevel=2,
-            )
-        dt = dt.assign(cc=np.nan)
+    # GrowClust's rxcor (which min_cc selects on) is the correlation
+    # coefficient as given, or fill_cc where there is none, never weight.
+    # Computed here, not by the rewrite's code, so that the oracle checks its
+    # mapping.
+    dt = dt.assign(rxcor=dt["cc"] if "cc" in dt.columns else np.nan)
+    if fill_cc is not None:
+        dt = dt.fillna({"rxcor": fill_cc})
+    if dt["rxcor"].isna().any():
+        raise ValueError("cc is missing in some rows: give fill_cc")
     depths, located, listed = [], [], set()
     with open(os.path.join(workdir, "evlist.txt"), "w") as fh:
         for event, (key, number) in zip(catalog, numbers.items(), strict=True):
@@ -299,18 +299,14 @@ def write_inputs(
                 f"{row.elevation:.17g}\n"
             )
 
-    # GrowClust's rxcor (which min_cc selects on) is the correlation
-    # coefficient as given, or 1.0 where none was measured (NaN), never
-    # weight; the time written is dt less any origin time correction (which
-    # the original does not read). Computed here, not by the rewrite's code,
-    # so that the oracle checks its mapping.
-    cc = dt["cc"].to_numpy(dtype=float)
+    # The time written is dt less any origin time correction (which the
+    # original does not read).
     otc = (
         dt["origin_time_correction"].fillna(0.0).to_numpy(dtype=float)
         if "origin_time_correction" in dt.columns
         else 0.0
     )
-    dt = dt.assign(rxcor=np.where(np.isnan(cc), 1.0, cc), dt=dt["dt"] - otc)
+    dt = dt.assign(dt=dt["dt"] - otc)
     # READ_XCORDATA reads dt and rxcor list-directed from lines of up to
     # 100 characters. Rounding rxcor to four decimals reorders near-tied
     # pairs, and with them which mergers the original accepts.
@@ -400,6 +396,7 @@ def relocate(
     velocity_model: pd.DataFrame,
     *,
     differential_times: pd.DataFrame,
+    fill_cc: float | None = None,
     min_cc: float | None = None,
     max_pair_station_distance: float | None = None,
     max_rms: float | None = None,
@@ -447,13 +444,14 @@ def relocate(
         Table with columns event_id_1, event_id_2 (event ids as
         `seis.core._relative.event_numbers()` names them), network,
         station, location, channel, phase (P/S), dt (travel time 1 minus
-        travel time 2, s), weight (not read), and optionally cc, the
+        travel time 2, s), weight and kind (not read), and optionally cc, the
         cross-correlation coefficient that GrowClust reads as rxcor (as
-        given; 1.0 where NaN, none measured, or the column is missing,
-        which also warns), and origin_time_correction (s, subtracted from
+        given), and origin_time_correction (s, subtracted from
         dt; NaN none). Unlike the rewrite, no ``cc`` value is refused: the
         original reads what it is given. See
         `seis.locate.catalog_differential_times()`.
+    fill_cc
+        The cc of the rows without one; None: such rows are an error.
     min_cc, max_pair_station_distance, max_rms
         rmin, delmax and rmsmax of GrowClust: the correlation and station
         distance (m) used for event-pair similarity, and the maximum RMS
@@ -500,7 +498,7 @@ def relocate(
     catalog = to_obspy(catalog)  # (an ordinary copy, to add origins to)
     with working_directory(workdir) as wd:
         _, max_depth, max_distance = write_inputs(
-            wd, catalog, stations, differential_times, velocity_model
+            wd, catalog, stations, differential_times, velocity_model, fill_cc
         )
         model = check_layered_model(velocity_model)
         vp_vs = float((model["vp"].values / model["vs"].values).mean())

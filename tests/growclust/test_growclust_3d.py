@@ -1,12 +1,11 @@
 """GrowClust3D through ``seis.locate.growclust``: 3-D travel-time grids
 (``seis.core.grid``) in a laterally heterogeneous medium against
 a 1-D approximation, NonLinLoc grid files, station labels, projections
-(the shared ``seis.core.proj.Projection``, ``legacy_growclust``) and the
+(the shared ``seis.core.proj.Projection``) and the
 ``relocate_3d`` binding."""
 
 from __future__ import annotations
 
-import re
 import warnings
 from collections import Counter
 
@@ -31,8 +30,8 @@ from seis import Spool, locate
 from seis.core.grid import make_grid, station_label
 from seis.core.proj import Projection
 from seis.core.velocity import layered_model
-from seis.locate.growclust import DEFAULTS, relocate, relocate_arrays, relocate_tables
-from seis.warnings import GridSourceWarning, MissingStationWarning
+from seis.locate.growclust import relocate, relocate_arrays, relocate_tables
+from seis.warnings import MissingStationWarning
 
 
 @pytest.fixture(scope="module")
@@ -168,8 +167,7 @@ def test_missing_grids_and_projection_checks(data):
         )
     with pytest.raises(ValueError, match="NONE"):
         relocate(*args, differential_times=dts, grids=bare, projection="NONE")
-    # relocate_arrays compares the grids' frames too, taking a NonLinLoc
-    # frame as read or as GrowClust3D reads it (relocate_tables decides).
+    # relocate_arrays compares the grids' frames too.
     grid = grids[0]
     [nll], [simple] = (
         with_attrs([grid], projection=Projection.from_trans(trans))
@@ -179,11 +177,8 @@ def test_missing_grids_and_projection_checks(data):
     for g in (grid, nll, simple):
         with pytest.raises(ValueError, match="differs from the relocation"):
             relocate_arrays(*arrays, grids=[g], p_grid=[0], projection=other)
-    for frame in (nll.attrs["projection"], _legacy(nll.attrs["projection"])):
-        relocate_arrays(*arrays, grids=[nll], p_grid=[0], projection=frame)
-    # legacy_growclust is a bool.
-    with pytest.raises(ValueError, match="legacy_growclust: must be True or False"):
-        relocate(*args, differential_times=dts, grids=grids, legacy_growclust="False")
+    frame = nll.attrs["projection"]
+    relocate_arrays(*arrays, grids=[nll], p_grid=[0], projection=frame)
     # Grids that are not travel-time grids, or not grids, and bad labels.
     velocity = make_grid(
         np.ones((2, 2, 2)), origin=(0, 0, 0), spacing=(1, 1, 1), grid_type="VELOCITY"
@@ -225,8 +220,7 @@ def test_missing_grids_and_projection_checks(data):
             grids=data["grids"],
             min_ray_parameter=0.1e-3,
         )
-    # With a velocity model it applies, with or without a projection;
-    # legacy_growclust (grids only) is refused there, False accepted.
+    # With a velocity model it applies, with or without a projection.
     model = layered_model(depth=[0.0], vp=[VP], vs=[VP / VPVS])
     for proj in (None, data["projection"]):
         relocate(
@@ -236,27 +230,11 @@ def test_missing_grids_and_projection_checks(data):
             projection=proj,
             min_ray_parameter=0.1e-3,
         )
-        relocate(
-            *args,
-            model,
-            differential_times=dts,
-            projection=proj,
-            legacy_growclust=False,
-        )
-        with pytest.raises(ValueError, match="legacy_growclust applies only"):
-            relocate(
-                *args,
-                model,
-                differential_times=dts,
-                projection=proj,
-                legacy_growclust=True,
-            )
-    assert DEFAULTS["legacy_growclust"] is False
 
 
 def test_station_labels_and_locations(data):
     """Grids are found by network and station: the one location there is,
-    or the first channel's; a grid away from its station warns."""
+    or the first channel's."""
     args, dts = (data["catalog"], data["stations"]), data["dts"]
     _, base = with_arrays(relocate, *args, differential_times=dts, grids=data["grids"])
 
@@ -297,34 +275,6 @@ def test_station_labels_and_locations(data):
         pytest.raises(ValueError, match="no station has travel-time grids"),
     ):
         relocate(data["catalog"], stations, differential_times=data["dts"], grids=other)
-    # A grid whose source is not at its station: used, with a warning
-    # naming the distance.
-    away = with_attrs(data["grids"][2:3], source=(0.0, 0.0, 0.0))
-    moved = replaced(data["grids"], away)
-    off = re.escape(f"{np.hypot(*data['station_xy'][2]):.2g}")
-    with pytest.warns(
-        GridSourceWarning, match=rf"1 station\(s\).*: XX.S02 \({off} m\)"
-    ):
-        _, res = with_arrays(relocate, *args, differential_times=dts, grids=moved)
-    np.testing.assert_array_equal(res["events"]["depth"], base["events"]["depth"])
-    # A grid without a projection is compared in the relocation frame.
-    bare = with_attrs(moved, projection=None)
-    with pytest.warns(GridSourceWarning, match=rf": XX.S02 \({off} m\)"):
-        relocate(
-            *args,
-            differential_times=dts,
-            grids=bare,
-            projection=data["projection"],
-        )
-    # Within 1 m (and with the station's burial depth) it does not warn.
-    near = [
-        g.update_attrs(source=tuple(np.add(g.attrs["source"], (0.4, -0.4, 10.0))))
-        for g in data["grids"]
-    ]
-    buried = data["stations"].assign(depth=10.0)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        relocate(data["catalog"], buried, differential_times=data["dts"], grids=near)
 
 
 def write_nll(
@@ -348,8 +298,7 @@ def write_nll(
 
 def test_nonlinloc_grid_files(tmp_path, data):
     """NonLinLoc TIME files (as Grid2Time or seis.io.write_grid write
-    them) read memory-mapped, in NonLinLoc's own frame by default and
-    in GrowClust3D's with legacy_growclust."""
+    them) read memory-mapped, in NonLinLoc's own frame."""
     args, dts = (data["catalog"], data["stations"]), data["dts"]
     nll = Projection.from_trans("TRANS_MERC WGS-84 36 -117 20")
     files = []
@@ -383,12 +332,12 @@ def test_nonlinloc_grid_files(tmp_path, data):
         cols = ("latitude", "longitude", "depth", "time_offset", "mad_h")
         return np.column_stack([ev[c] for c in cols]), r["bootstrap"]["latitude"]
 
-    # GrowClust3D's reading of the WGS-84 header: PROJ's WGS84, the frame of
-    # the in-memory grids, so the results are those, bit for bit (as the
-    # port's read_nll_grid gave before the shared projection).
+    # GrowClust3D's reading of the WGS-84 header, PROJ's WGS84, given to the
+    # grids by hand: the frame of the in-memory grids, so the results are
+    # those, bit for bit.
     proj_frame = run(data["grids"])
-    legacy = run(files, legacy_growclust=True)
-    for a, b in zip(legacy, proj_frame, strict=True):
+    theirs = run(with_attrs(files, projection=data["projection"]))
+    for a, b in zip(theirs, proj_frame, strict=True):
         np.testing.assert_array_equal(a, b)
     # NonLinLoc's own WGS-84 (1/f = 298.254 instead of 298.257223563)
     # moves the events of this dataset (within 3000 m of the projection
@@ -398,19 +347,11 @@ def test_nonlinloc_grid_files(tmp_path, data):
     x1, y1 = data["projection"].to_xy(default[:, 0], default[:, 1])
     shift = np.hypot(x1 - x0, y1 - y0)
     assert 0 < shift.max() < 1e-3, shift.max()
-    # A PROJ projection given with NonLinLoc-frame grids differs; with
-    # legacy_growclust it is the grids' frame.
+    # A PROJ projection given with NonLinLoc-frame grids differs.
     with pytest.raises(ValueError, match="differs from the relocation projection"):
         relocate(
             *args, differential_times=dts, grids=files, projection=data["projection"]
         )
-    relocate(
-        *args,
-        differential_times=dts,
-        grids=files,
-        projection=data["projection"],
-        legacy_growclust=True,
-    )
     # A UTM-style header: false easting and scale factor are honoured.
     utm_stem = tmp_path / "utm.P.S00.time"
     write_nll(
@@ -424,27 +365,23 @@ def test_nonlinloc_grid_files(tmp_path, data):
     utm = Projection.from_string(grid.attrs["projection"])
     assert (utm.scale, utm.false_easting, utm.ellipsoid) == (0.9996, 500000.0, "WGS-84")
     # PROJ 9.5.1 (+proj=tmerc +lat_0=36 +lon_0=-117 +k_0=0.9996
-    # +x_0=500000 +ellps=WGS84) through GrowClust3D's reading (m; the km
-    # pins times 1000, to 1 um).
-    x, y = utm.with_proj_ellipsoid().to_xy(36.5, -117.5)
-    assert (x, y) == pytest.approx((455222.2001952508, 55575.84742478494), abs=1e-6)
+    # +x_0=500000 +ellps=WGS84), within what the ellipsoids differ by (m).
+    x, y = utm.to_xy(36.5, -117.5)
+    assert (x, y) == pytest.approx((455222.2001952508, 55575.84742478494), abs=0.01)
 
 
 @pytest.mark.parametrize(
-    "transform, kind, legacy",
+    "transform, kind",
     [
-        ("TRANS AZIMUTHAL_EQUIDIST WGS-84 36 -117 20", "aeqd_sphere", "aeqd"),
-        ("TRANS SIMPLE 36 -117 20", "simple", None),
-        ("TRANSFORM  SDC LatOrig 36  LongOrig -117  RotCW 20", "sdc", None),
+        ("TRANS AZIMUTHAL_EQUIDIST WGS-84 36 -117 20", "aeqd_sphere"),
+        ("TRANS SIMPLE 36 -117 20", "simple"),
+        ("TRANSFORM  SDC LatOrig 36  LongOrig -117  RotCW 20", "sdc"),
     ],
 )
-# (one distance grid serves every station, so its source is not theirs)
-@pytest.mark.filterwarnings("ignore::seis.warnings.GridSourceWarning")
-def test_nonlinloc_frames_are_accepted(tmp_path, data, transform, kind, legacy):
-    """NonLinLoc's AZIMUTHAL_EQUIDIST, SIMPLE and SDC grids (refused before
-    seis shared its projections) relocate in NonLinLoc's own formulas;
-    GrowClust3D reads AZIMUTHAL_EQUIDIST as PROJ's aeqd and refuses the
-    others (PORTING.md, deviation 41)."""
+def test_nonlinloc_frames_are_accepted(tmp_path, data, transform, kind):
+    """NonLinLoc's AZIMUTHAL_EQUIDIST, SIMPLE and SDC grids relocate in
+    NonLinLoc's own formulas; GrowClust3D reads AZIMUTHAL_EQUIDIST as PROJ's
+    aeqd and refuses the others (PORTING.md, deviation 41)."""
     args, dts = (data["catalog"], data["stations"]), data["dts"]
     # Distance grids of a homogeneous medium: the frame changes only the
     # stations' and events' projected positions.
@@ -461,13 +398,10 @@ def test_nonlinloc_frames_are_accepted(tmp_path, data, transform, kind, legacy):
         relocate, *args, differential_times=dts, grids=grids, vp_vs_ratio=VPVS
     )
     assert res["summary"]["n_relocated"] >= 6
-    if legacy is None:
-        with pytest.raises(ValueError, match=f"GrowClust3D cannot read a {kind}"):
-            relocate(*args, differential_times=dts, grids=grids, legacy_growclust=True)
-    else:
-        _, old = with_arrays(
-            relocate, *args, differential_times=dts, grids=grids, legacy_growclust=True
-        )
+    if kind == "aeqd_sphere":
+        proj = Projection.from_proj("aeqd", "WGS84", 36.0, -117.0, 20.0)
+        theirs = with_attrs(grids, projection=proj)
+        _, old = with_arrays(relocate, *args, differential_times=dts, grids=theirs)
         assert old["summary"]["n_relocated"] >= 6
         # The spherical and geodesic frames differ by up to 0.33 % of the
         # distance from the origin here (36N): the stations, 15000 to
@@ -503,11 +437,6 @@ def test_projection_pins():
     # infinity (and relocation refuses such events).
     x, _ = Projection.from_proj("tmerc", "WGS84", 0.0, 0.0).to_xy(0.0, [80.0, 85.0])
     assert np.isfinite(x[0]) and np.isinf(x[1])
-
-
-def _legacy(text: str) -> Projection:
-    """GrowClust3D's reading of a projection's text."""
-    return Projection.from_string(text).with_proj_ellipsoid()
 
 
 def raw_args(n_events=3, n_stations=2):
@@ -751,7 +680,7 @@ def test_fuzzing_3d_reaches_the_success_path():
 
 def build_lookup_case(d: Draws):
     """Grids with labels of random networks, stations and locations
-    (some the dataset's), with random phases and sources, and a projection
+    (some the dataset's), with random phases, and a projection
     or none: the station lookup either relocates or raises ValueError."""
     data = _small()
     names = [f"S{k:02d}" for k in range(4)]
@@ -763,17 +692,14 @@ def build_lookup_case(d: Draws):
         sta = d.choice([*names, "ZZ"])
         loc = d.choice(["", "00", "10"])
         phase = bad_phase if n == 0 and bad_phase else d.choice(["P", "S"])
-        attrs = {"source": (d.real(-30000, 30000), d.real(-30000, 30000), 0.0)}
-        if d.choice([False, False, False, True]):
-            attrs["projection"] = None
+        attrs = {"projection": None} if d.choice([False, False, False, True]) else {}
         label = station_label(net, sta, loc)
         [grid] = with_attrs(base, station=label, phase=phase, **attrs)
         grids[label, phase] = grid
     projection = d.choice(
         [None, None, data["projection"], data["projection"], "NONE", "SIMPLE 36 -117 0"]
     )
-    legacy = d.choice([None, False, True])
-    return data, Spool(grids.values()), projection, legacy
+    return data, Spool(grids.values()), projection
 
 
 _SMALL = {}
@@ -786,7 +712,7 @@ def _small():
 
 
 def lookup_outcome(case) -> str:
-    data, grids, projection, legacy = case
+    data, grids, projection = case
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -796,7 +722,6 @@ def lookup_outcome(case) -> str:
                 differential_times=data["dts"],
                 grids=grids,
                 projection=projection,
-                legacy_growclust=legacy,
             )
     except ValueError:
         return "error"

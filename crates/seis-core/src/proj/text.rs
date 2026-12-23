@@ -285,40 +285,6 @@ impl Projection {
         )
     }
 
-    /// GrowClust3D's reading of a NonLinLoc projection (`nllgrid.jl`,
-    /// `check_proj`): NonLinLoc ellipsoids become PROJ ones by
-    /// [`Ellipsoid::growclust3d_proj_name`] and the spherical
-    /// `AZIMUTHAL_EQUIDIST` becomes PROJ's geodesic `aeqd`. Projections on
-    /// PROJ or custom ellipsoids are returned as they are; `NONE`, `SIMPLE`
-    /// and `SDC` have no GrowClust3D equivalent.
-    pub fn growclust3d(&self) -> Result<Self> {
-        let kind = match self.kind {
-            ProjectionKind::Identity | ProjectionKind::Simple | ProjectionKind::Sdc => {
-                return Err(ProjError::Unsupported(format!(
-                    "{} has no GrowClust3D equivalent",
-                    self.kind.name()
-                )));
-            }
-            ProjectionKind::AzimuthalEquidistantSphere => ProjectionKind::AzimuthalEquidistant,
-            k => k,
-        };
-        let ell = self.ellipsoid.expect("these kinds have an ellipsoid");
-        let ell = match ell.id {
-            EllipsoidId::Nll(name) => {
-                let proj = Ellipsoid::growclust3d_proj_name(name)
-                    .ok_or_else(|| ProjError::UnknownEllipsoid(name.to_string()))?;
-                Ellipsoid::proj(proj).expect("GrowClust3D's names are PROJ ellipsoids")
-            }
-            _ => ell,
-        };
-        let p = Self::new(kind, Some(ell), self.lat0, self.lon0, self.rotation)?;
-        if kind == ProjectionKind::TransverseMercator {
-            p.with_scale_and_false_easting(self.k0, self.false_easting)
-        } else {
-            Ok(p)
-        }
-    }
-
     /// The projection of its lossless text form (the inverse of
     /// `to_string()`, exact).
     pub fn from_string(text: &str) -> Result<Self> {

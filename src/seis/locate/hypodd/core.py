@@ -38,29 +38,14 @@ from seis.locate.hypodd._catalog import (
 )
 from seis.warnings import (
     LocationFailedWarning,
-    QualityWarning,
     UnlinkedGroupsWarning,
 )
 
-DEFAULTS = Defaults(
-    {
-        **_hypodd.DEFAULTS,
-        # Catalog API: solver=None takes SVD up to this many events, else
-        # LSQR. SVD time grows with the cube of the number of events: on one
-        # core, with the default 12 iterations, a synthetic catalog took 2.4
-        # s at 50 events, 10 s at 100 and 88 s at 200, against 0.2 to 0.7 s
-        # for LSQR (see the crate's PORTING.md).
-        "auto_svd_events": 50,
-    }
-)
+DEFAULTS = Defaults(_hypodd.DEFAULTS)
 """
 Defaults of the parameters left ``None``, from the Rust crate: ph2dt's
-under ``"ph2dt"``, hypoDD's at the top level, with the default iteration
-sets for cross-correlation, catalog and both kinds of data as
-``iterations_cc``, ``iterations_ct`` and ``iterations_both`` ((n, 10)
-arrays). ``solver`` ("lsqr") is the default of `relocate_arrays()` only:
-`relocate()` and `relocate_tables()` choose by the number of events (SVD
-up to ``auto_svd_events``, else LSQR) when ``solver`` is None.
+under ``"ph2dt"``, hypoDD's at the top level (``iterations`` an (n, 10)
+array).
 """
 
 LIMITS = MappingProxyType(dict(_hypodd.LIMITS))
@@ -104,13 +89,8 @@ _ELLIPSE_95 = math.sqrt(-2.0 * math.log(0.05)) / 1.96
 #: (`STATUS`); only these take the cluster's message as their reason.
 _CLUSTER_FAILED = 9
 
-#: Columns of the iteration sets holding the type weights of
-#: cross-correlation (WTCCP, WTCCS) and catalog (WTCTP, WTCTS) data.
-_TYPE_WEIGHT_COLUMNS = {"cc": (1, 2), "ct": (5, 6)}
-
 EVENT_RESULT_COLUMNS = (
     "status",
-    "invalid_row",
     "cluster",
     "latitude",
     "longitude",
@@ -265,8 +245,7 @@ def relocate_arrays(
     cross_dt: dict | None = None,
     phases: str | None = None,
     max_centroid_distance: float | None = None,
-    min_obs_cc: int | None = None,
-    min_obs_ct: int | None = None,
+    min_obs: int | None = None,
     min_pair_station_distance: float | None = None,
     max_pair_station_distance: float | None = None,
     max_azimuthal_gap: float | None = None,
@@ -310,18 +289,16 @@ def relocate_arrays(
         As in `relocate()`.
     min_pair_station_distance, max_pair_station_distance : float
         As in `relocate()`.
-    min_obs_cc, min_obs_ct : int
+    min_obs : int
         As in `relocate()`.
-    solver : str, default "lsqr"
-        "svd" (location errors) or "lsqr" (ISOLV); clusters of more than
-        ``LIMITS["max_svd_events"]`` events are a ValueError with SVD.
+    solver : str, default "svd"
+        As in `relocate()`.
     remove_airquakes : bool
         As in `relocate()`.
     iterations : array_like, optional
         (n, 10) array of iteration sets (NITER, WTCCP, WTCCS, WRCC, WDCC, WTCTP, WTCTS,
         WRCT, WDCT, DAMP), as in hypoDD.inp but with the distance cutoffs WDCC and
-        WDCT in m; by default
-        ``DEFAULTS["iterations_<cc|ct|both>"]`` for the data given (see Notes).
+        WDCT in m; by default ``DEFAULTS["iterations"]`` (see Notes).
     cluster : int, default 0
         Relocate only this cluster (1-based; 0 for all) (CID).
     event_ids : array_like, optional
@@ -368,19 +345,20 @@ def relocate_arrays(
     The ``origin_time_correction`` of ``cross_dt`` is subtracted from ``dt``; NaN is
     unknown (-999 in dt.cc), and such rows are dropped, as hypoDD drops them.
 
-    In ``iterations`` a cutoff (WRCC, WDCC, WRCT, WDCT) of ``inf`` is none, and so is
+    By default catalog times lead in the first two sets of ``iterations`` and
+    correlation times in the last two. Weights of data that are not given do nothing.
+    A cutoff (WRCC, WDCC, WRCT, WDCT) of ``inf`` is none, and so is
     one that is not positive, as -9 in the user guide. A type
-    weight (WTCCP, WTCCS, WTCTP, WTCTS) of -9, which the user guide calls "data not
-    used", is read as -999, as the original program reads it: a weight of 999
-    (negative weights are used with their magnitude). Use 0 to leave a type of data
-    out of a set. A set with a residual or distance cutoff removes data of either
+    weight (WTCCP, WTCCS, WTCTP, WTCTS) of 0 leaves a type of data out of a set. One
+    of -9 for data that are given is an error: the user guide calls it "data not
+    used", but the original program computes with 999 (negative weights are used with
+    their magnitude). A set with a residual or distance cutoff removes data of either
     weight for the rest of the run, and so does an iteration repeated without its air
     quakes.
     The distance cutoffs of the first set also apply before the clusters are formed,
     to the separations of the locations given: a pair beyond them links nothing.
-    `relocate()` and `relocate_tables()` warn of a -9 type weight for data that
-    are given. Warnings and errors name a set by its row counted from 1 ("iteration set
-    2" is the second row); no result holds a set number.
+    Errors name a set by its row counted from 1 ("iteration set 2" is the second
+    row); no result holds a set number.
 
     In ``residuals``, the ``residual`` of a differential time of events $i$ and $j$
     at the receiver of pick $k$ is its double difference at the final locations (s):
@@ -396,7 +374,7 @@ def relocate_arrays(
     $T_k(\mathbf{x})$ the travel time (s) from the relocated hypocentre $\mathbf{x}$
     and $\delta t_0$ the change of origin time (s). Its ``weight`` is that of the last
     iteration: the input weight times the iteration set's type weight (with its sign;
-    -9 is read as -999, and the solution uses the magnitude) times, once an iteration
+    the solution uses the magnitude) times, once an iteration
     of the cluster has succeeded and with a distance cutoff WD (WDCC or WDCT), the
     distance weight $\max\left(0, 1 - (s / \mathrm{WD})^a\right)^a$ ($a$ 5 for
     cross-correlation data, 3 for catalog data; $s$ the separation where the
@@ -428,8 +406,7 @@ def relocate_arrays(
         cross_dt=cross_dt,
         phases=phases,
         max_centroid_distance=max_centroid_distance,
-        min_obs_cc=min_obs_cc,
-        min_obs_ct=min_obs_ct,
+        min_obs=min_obs,
         min_pair_station_distance=min_pair_station_distance,
         max_pair_station_distance=max_pair_station_distance,
         max_azimuthal_gap=max_azimuthal_gap,
@@ -767,8 +744,7 @@ m; the uncertainties are 95% half-widths, see `relocate_tables()`).
 _HYPODD_KEYWORDS = (
     "phases",
     "max_centroid_distance",
-    "min_obs_cc",
-    "min_obs_ct",
+    "min_obs",
     "min_pair_station_distance",
     "max_pair_station_distance",
     "max_azimuthal_gap",
@@ -800,38 +776,14 @@ def _check(opt: dict, velocity_model) -> pd.DataFrame:
     table = checked_differential_times(opt["differential_times"])
     if opt["solver"] is not None and opt["solver"] not in ("svd", "lsqr"):
         raise ValueError(f"solver: must be 'svd' or 'lsqr', got {opt['solver']!r}")
+    kinds = data_kinds(table)
     _hypodd.check_params(
-        data="cc",
+        data=kinds[0] if len(kinds) == 1 else "both",
         model=model,
         iterations=_iterations(opt["iterations"]),
         **{k: opt[k] for k in _HYPODD_KEYWORDS if k != "iterations"},
     )
-    _warn_type_weights(opt["iterations"], data_kinds(table))
     return table
-
-
-def _warn_type_weights(iterations, kinds: list[str]) -> None:
-    """A `QualityWarning` for type weights of -9 of the data
-    ``kinds`` given ("cc", "ct") in valid iteration sets (see
-    `relocate_arrays()`); those of data not given do nothing. Sets are
-    numbered from 1, as in the errors of the Rust crate."""
-    if iterations is None:
-        return
-    columns = [c for k in kinds for c in _TYPE_WEIGHT_COLUMNS[k]]
-    table = _iterations(iterations)
-    assert table is not None  # (iterations is not None)
-    weights = table[:, columns]
-    sets = np.flatnonzero((weights == -9).any(axis=1))
-    if len(sets):
-        _warn.warn(
-            QualityWarning,
-            f"iteration set(s) {', '.join(str(i + 1) for i in sets)} give a type "
-            "weight (WTCCP, WTCCS, WTCTP or WTCTS) of -9, which the user guide "
-            "calls 'data not used' but hypoDD reads as -999: those data weigh "
-            "999. Give 0 to leave them out of a set. (A set with any cutoff, WRCC, "
-            "WDCC, WRCT or WDCT, removes data of either weight for the rest of the "
-            "run, and so does an iteration repeated without its air quakes.)",
-        )
 
 
 def _run(
@@ -851,31 +803,23 @@ def _run(
     table = _check(opt, velocity_model)
     read = keep_picks and read_arrivals(catalog)
     inputs = collect(catalog, stations, read_picks=read)
-    n = len(inputs.event_ids)
-    solver = opt["solver"]
-    if solver is None:
-        solver = "svd" if n <= DEFAULTS["auto_svd_events"] else "lsqr"
-    elif solver == "svd" and n > LIMITS["max_svd_events"]:
-        raise ValueError(
-            f"solver='svd' takes at most {LIMITS['max_svd_events']} events "
-            f"(its time grows with the cube of the number of events); there "
-            f"are {n}: use solver='lsqr'"
-        )
     data, dropped = differential_time_columns(table, inputs)
     dropped.warn()
-    hypodd_options: dict[str, Any] = {k: opt[k] for k in _HYPODD_KEYWORDS}
-    hypodd_options["solver"] = solver
     result = relocate_arrays(
         inputs.events,
         inputs.stations,
         velocity_model,
         catalog_dt=data.get("ct"),
         cross_dt=data.get("cc"),
-        **hypodd_options,
+        **{k: opt[k] for k in _HYPODD_KEYWORDS},
     )
     _warn_unlinked(result)
     frame = _origin_frame(inputs, result)
     frame.attrs["selection"] = {k: int(v) for k, v in result["selection"].items()}
+    log = result["iterations"]  # (a cluster's iterations in order)
+    frame.attrs["condition_number"] = dict(
+        zip(log["cluster"].tolist(), log["cnd"].tolist(), strict=True)
+    )
     return inputs, frame
 
 
@@ -899,8 +843,8 @@ def _warn_unlinked(result: dict) -> None:
     _warn.warn_events(
         UnlinkedGroupsWarning,
         "with groups of events that no differential time links, relocated as one: "
-        "the positions of the groups relative to each other mean nothing. Give "
-        "min_obs_cc (4 to 8), or min_obs_ct with catalog times, to keep them apart",
+        "the positions of the groups relative to each other mean nothing. A larger "
+        "min_obs can keep them apart",
         [
             f"{cluster} (groups of {', '.join(map(str, of['events'].iloc[:5]))}"
             f"{', ...' if len(of) > 5 else ''} events)"
@@ -1009,8 +953,7 @@ def relocate_tables(
     differential_times: pd.DataFrame,
     phases: str | None = None,
     max_centroid_distance: float | None = None,
-    min_obs_cc: int | None = None,
-    min_obs_ct: int | None = None,
+    min_obs: int | None = None,
     min_pair_station_distance: float | None = None,
     max_pair_station_distance: float | None = None,
     max_azimuthal_gap: float | None = None,
@@ -1045,7 +988,7 @@ def relocate_tables(
         As in `relocate()`.
     min_pair_station_distance, max_pair_station_distance : float
         As in `relocate()`.
-    min_obs_cc, min_obs_ct : int
+    min_obs : int
         As in `relocate()`.
     remove_airquakes : bool
         As in `relocate()`.
@@ -1081,7 +1024,9 @@ def relocate_tables(
         kind (s; ``rms_cc``, ``rms_ct``). ``attrs["selection"]`` holds the counts
         of the data selection (the ``selection`` of `relocate_arrays()`, as ints:
         rows read, observations kept, and those dropped by ``max_centroid_distance`` and
-        the other limits). `relocate_arrays()` gives the raw arrays.
+        the other limits), and ``attrs["condition_number"]`` the condition number of the
+        last iteration of each ``cluster`` (HypoDD's CND). `relocate_arrays()` gives the
+        raw arrays.
 
     Raises
     ------
@@ -1111,8 +1056,7 @@ def relocate(
     differential_times: pd.DataFrame,
     phases: str | None = None,
     max_centroid_distance: float | None = None,
-    min_obs_cc: int | None = None,
-    min_obs_ct: int | None = None,
+    min_obs: int | None = None,
     min_pair_station_distance: float | None = None,
     max_pair_station_distance: float | None = None,
     max_azimuthal_gap: float | None = None,
@@ -1144,13 +1088,9 @@ def relocate(
     max_centroid_distance : float, default 150000
         Largest station distance (m) from the events' centroid (DIST); ``inf`` is no
         limit, and so is a negative one; 0 keeps no station.
-    min_obs_cc : int, default 0
-        Cross-correlation observations that link a pair into a cluster (OBSCC). With
-        cross-correlation times only, 0 turns clustering off: groups that nothing links
-        are then relocated as one cluster, with an ``UnlinkedGroupsWarning``.
-    min_obs_ct : int, default 8
-        Catalog observations that link a pair into a cluster (OBSCT); with both kinds
-        their sum is used, and 0 turns clustering off.
+    min_obs : int, default 8
+        Pairs with at least this many differential times, of either kind, link events
+        into clusters (OBSCC, OBSCT); 0 relocates all events as one cluster.
     min_pair_station_distance : float, default 0
         Drop observations at stations nearer (m) to the pair (MINDS).
     max_pair_station_distance : float, default inf
@@ -1161,14 +1101,15 @@ def relocate(
         ``inf`` is no limit, and so is one that is not positive.
     start : str, default "catalog"
         Start from the "catalog" locations or the cluster "centroid" (ISTART).
-    solver : str, optional
-        "svd" (location errors; at most 200 events) or "lsqr" (ISOLV); by default SVD up
-        to 50 events, else LSQR.
+    solver : str, default "svd"
+        "svd" (location errors; at most ``LIMITS["max_svd_events"]``, 200, events in a
+        cluster) or "lsqr" (any number, no errors, and a damping to choose) (ISOLV).
     remove_airquakes : bool, default True
         Remove events relocated above the model top; False resets their depth (IAQ).
     iterations : array_like, optional
         Iteration sets, an (n, 10) array (NSET and the iteration lines; see
-        `relocate_arrays()`); by default for the data given.
+        `relocate_arrays()`); by default ``DEFAULTS["iterations"]``, where catalog
+        times lead in the first two sets and correlation times in the last two.
 
     Returns
     -------
@@ -1199,10 +1140,10 @@ def relocate(
         `ph2dt_differential_times()` among them), ``differential_times`` that is not
         a DataFrame, or a ``velocity_model`` that is neither a table nor a path.
     ValueError
-        Invalid parameters or tables (checked before the catalog is read), such as
-        ``solver="svd"`` with more than ``LIMITS["max_svd_events"]`` events; a 3D
+        Invalid parameters or tables (checked before the catalog is read); a 3D
         ``velocity_model`` (HypoDD supports 1D models only;
-        `seis.locate.growclust.relocate()` takes travel-time grids of 3D ones).
+        `seis.locate.growclust.relocate()` takes travel-time grids of 3D ones); a
+        cluster too large for ``solver="svd"``.
 
     Warns
     -----
@@ -1215,15 +1156,11 @@ def relocate(
     StationPositionWarning
         Stations whose differential times are of sensors at different positions.
     DifferentialTimeSkippedWarning
-        Differential times of unknown events, left out, and those with a negative
-        weight or one above 0 but below 1e-5 (hypoDD uses no weight below 1e-5).
+        Differential times of unknown events, left out.
     UnlinkedGroupsWarning
         Clusters of groups of events that no differential time links.
     LocationFailedWarning
         Events HypoDD does not relocate (named in one warning).
-    QualityWarning
-        A type weight of -9 in ``iterations`` for data that are given: hypoDD reads it
-        as -999, a weight of 999, not "data not used" (see `relocate_arrays()`).
 
     Notes
     -----
@@ -1255,32 +1192,32 @@ def relocate(
     distance, and `seis.waveform.correlation_differential_times()` measures pairs by
     cross-correlation; ``pd.concat`` joins them. ``kind`` tells the rows apart: "ct"
     rows are hypoDD's catalog data (dt.ct), "cc" rows its cross-correlation data
-    (dt.cc); where it is missing it is inferred from ``cc`` (finite: "cc").
-    The kinds present choose the data hypoDD uses (IDAT) and the default
-    ``iterations``; an empty table is catalog data. ``dt`` is the travel time at
-    event 1 minus at event 2, less ``origin_time_correction`` where given (DT - OTC,
-    as hypoDD applies dt.cc's OTC), and ``weight`` the data weight (it may be the
-    correlation coefficient); ``cc`` is not used. Catalog rows with both optional
-    travel_time_1 and travel_time_2 must agree with dt. Rows with a weight below 1e-5
-    are not used, with a warning unless the weight is 0 (the tables of seis have
-    no negative weights). A
-    station and phase may have a catalog and a cross-correlation row for the same pair:
-    hypoDD uses both, each with its own weight.
+    (dt.cc). The kinds present are the data hypoDD uses (IDAT); an empty table is
+    catalog data. ``dt`` is the travel time at event 1 minus at event 2, less
+    ``origin_time_correction`` where given (DT - OTC, as hypoDD applies dt.cc's OTC),
+    and ``weight`` the data weight (it may be the correlation coefficient); ``cc`` is
+    not used. Catalog rows with both optional
+    travel_time_1 and travel_time_2 must agree with dt. Weights below 1e-5 are not
+    used. A station and phase may have a catalog and a cross-correlation row for the
+    same pair: hypoDD uses both, each with its own weight.
 
     ``max_centroid_distance`` is hypoDD's DIST; ph2dt's MAXDIST is the
     ``max_pair_station_distance`` of `ph2dt_differential_times()`. The defaults,
     150000 m and 500000 m, are the user
     guide's.
 
-    ``solver=None`` takes SVD when there are at most ``DEFAULTS["auto_svd_events"]``
-    (50) events, where it takes a few seconds and gives location errors, else LSQR. SVD
-    time grows with the cube of the number of events; more than
-    ``LIMITS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
+    The time of SVD grows with the cube of the number of events of a cluster. With LSQR
+    choose DAMP, the last column of ``iterations``, so that the condition number
+    (``attrs["condition_number"]`` of `relocate_tables()`) is between about 40 and 80,
+    as the user guide advises: the default, 70, is too much for a small cluster and
+    holds its events near where they started.
 
     Objects that `seis.core.tables.to_tables()` leaves out (repeated resource ids
     within an event, times out of range) are named by its own warnings. The
     location errors are 1.96 sigma (95%
-    confidence) relative errors within the cluster. With SVD the error of
+    confidence) relative errors within the cluster. The stated errors (95%) are
+    usually much too small: they count every pair as independent and leave out the
+    error of the velocity model. With SVD the error of
     parameter $n$ (m, or s for the origin time) is
 
     $$

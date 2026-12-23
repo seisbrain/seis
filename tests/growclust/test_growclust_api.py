@@ -52,7 +52,7 @@ def dataset():
 
 @pytest.fixture(scope="module")
 def dts(dataset):
-    return catalog_differential_times(dataset.catalog)
+    return catalog_differential_times(dataset.catalog).assign(cc=1.0)
 
 
 def offsets(lat, lon, dep):
@@ -178,7 +178,7 @@ def test_unrelocated_and_unusable_events(dataset, dts):
             "phase": "P",
             "dt": [0.1, 0.0],
             "weight": 0.9,
-            "cc": np.nan,
+            "cc": 1.0,
             "kind": "ct",
         }
     )
@@ -389,8 +389,9 @@ def test_lower_level_functions():
         max_distance=70000.0,
         distance_spacing=1000.0,
     )
+    # Only the extent follows the data.
     big = table_grid(200000.0, 1000000.0)
-    assert big["depth_spacing"] == 1600.0 and big["distance_spacing"] == 2100.0
+    assert big == grid | dict(max_depth=310000.0, max_distance=1020000.0)
     # Up to the next whole km, as the reference wrapper's control file.
     assert table_grid(10001.0, 50001.0)["max_depth"] == 26000.0
     # weight= (HypoDD's column) names cc, also next to cc; cc is
@@ -406,6 +407,8 @@ def test_lower_level_functions():
 
     t = travel_time_tables(DEFAULT_MODEL, 10000.0, 50000.0, distance_spacing=5000.0)
     assert t.p.shape == (15, 51)
+    grid = travel_time_tables(DEFAULT_MODEL, 10000.0, 50000.0, depth_spacing=None).grid
+    assert (grid["depth_spacing"], grid["distance_spacing"]) == (500.0, 1000.0)
     assert t.fine_model[0][0] == 0.0
 
 
@@ -907,9 +910,8 @@ def test_every_keyword_reaches_rust(dataset, dts):
     from seis.core.proj import Projection
     from seis.locate.growclust import DEFAULTS
 
-    # (legacy_growclust is read in Python: tests/growclust/test_growclust_3d.py)
     # (the grid keywords reach the tables: test_grid_keywords_give_the_grid)
-    python_side = {"min_ray_parameter", "legacy_growclust", *GRID}
+    python_side = {"min_ray_parameter", *GRID}
     assert set(NON_DEFAULT) | python_side == set(DEFAULTS)
     args = (dataset.catalog, dataset.inventory, dataset.model)
     proj = Projection.from_proj("tmerc", "WGS84", 35.0, -117.0)
@@ -1181,7 +1183,7 @@ def test_large_differential_times_are_skipped(dataset, dts, monkeypatch):
     from seis.warnings import DifferentialTimeSkippedWarning
 
     big = dts.copy()
-    big.loc[big.index[:3], "dt"] = [40.0, -45.0, np.inf]
+    big.loc[big.index[:3], "dt"] = [40.0, -45.0, 60.0]
     # The same pair and dt at another station counts too (the message
     # names it once).
     other = next(s for s in dts["station"] if s != big["station"].iloc[0])

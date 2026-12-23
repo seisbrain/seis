@@ -277,17 +277,7 @@ class TimeOutOfRangeWarning(SkippedWarning, AdjustedWarning):
     Those of fields a program does not need (creation times and the like)
     are stored as missing. A pick or origin time out of range leaves that
     pick or origin out of the tables (and an event whose reference origin it
-    is, with an `EventSkippedWarning`), and an event GrowClust relocates to
-    one is reported as not relocated.
-    """
-
-
-class MissingCorrelationWarning(AdjustedWarning):
-    """
-    Cross-correlation differential times without a coefficient (no ``cc``
-    column, or ``cc`` NaN, as in a dt.cc file), given to a program that reads
-    one (GrowClust's rxcor): it is taken as 1.0, which passes every
-    ``min_cc`` cut.
+    is, with an `EventSkippedWarning`).
     """
 
 
@@ -326,8 +316,9 @@ class QualityWarning(SeisWarning):
 class UnlinkedGroupsWarning(QualityWarning):
     """
     Groups of events that no differential time links, which HypoDD relocated as
-    one cluster: their positions relative to each other mean nothing. Its
-    clustering is off where ``min_obs_ct`` and ``min_obs_cc`` ask for no links.
+    one cluster: their positions relative to each other mean nothing. Pairs lost
+    in the iterations can leave them so, and so does ``min_obs`` 0, which turns
+    clustering off.
     """
 
 
@@ -473,14 +464,6 @@ class OutsideModelWarning(QualityWarning):
     """Events outside GrowClust's velocity model or travel-time grids."""
 
 
-class GridSourceWarning(QualityWarning):
-    """
-    A travel-time grid given to GrowClust whose source is more than 1 m from
-    its station (the grid of another station, or computed in another frame).
-    The grid is used anyway.
-    """
-
-
 # --------------------------------------------------------------------------
 # Others
 # --------------------------------------------------------------------------
@@ -525,13 +508,11 @@ __all__ = [
     "FileSkippedWarning",
     "FitFailedWarning",
     "GridFailedWarning",
-    "GridSourceWarning",
     "IllConditionedWarning",
     "LocalMinimumWarning",
     "LocationFailedWarning",
     "MagnitudeFailedWarning",
     "MechanismFailedWarning",
-    "MissingCorrelationWarning",
     "MissingElevationWarning",
     "MissingModeWarning",
     "MissingRayWarning",

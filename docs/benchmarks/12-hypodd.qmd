@@ -17,7 +17,7 @@ import _plots as bp
 
 The benchmark compares seis with `ph2dt` and `hypoDD` for differential times and relocation of clustered events using P and S picks from 30 stations.
 
-Runtime drops when both switch from SVD to LSQR above 50 events. seis's HypoDD is a clean-room implementation; the original binaries are only run, as black boxes.
+Up to 50 events are solved with SVD and more with LSQR, in both, so the runtime drops there. seis's HypoDD is a clean-room implementation; the original binaries are only run, as black boxes.
 
 No bugs fixed; the differences are listed in [Differences from the original](../about/hypodd.qmd#differences-from-the-original).
 

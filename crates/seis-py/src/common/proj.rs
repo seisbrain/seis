@@ -279,17 +279,6 @@ impl PyProjection {
         })
     }
 
-    /// GrowClust3D's reading of this projection (``nllgrid.jl``,
-    /// ``check_proj``): NonLinLoc ellipsoids become PROJ ones by its name map
-    /// (``International`` becomes ``new_intl``) and the spherical
-    /// ``AZIMUTHAL_EQUIDIST`` becomes PROJ's ``aeqd``. ``NONE``, ``SIMPLE``
-    /// and ``SDC`` have no equivalent (``ValueError``).
-    fn with_proj_ellipsoid(&self) -> PyResult<Self> {
-        Ok(Self {
-            inner: self.inner.growclust3d().map_err(value_error)?,
-        })
-    }
-
     /// The kind: ``"identity"`` (NonLinLoc ``NONE``), ``"simple"``,
     /// ``"sdc"``, ``"aeqd_sphere"`` (NonLinLoc ``AZIMUTHAL_EQUIDIST``),
     /// ``"aeqd"``, ``"tmerc"``, ``"merc"`` or ``"lcc"``.

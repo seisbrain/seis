@@ -127,7 +127,7 @@ sio.write_events(core.to_pydantic(mechanisms), tmp / "pydantic.xml")
 assert len(nll.locate(tables, stations, model).origins) > len(tables.origins)
 dt = locate.catalog_differential_times(located)
 hdd.relocate(located, stations, model, differential_times=dt)
-grow.relocate(located, stations, model, differential_times=dt)
+grow.relocate(located, stations, model, differential_times=dt, fill_cc=1.0)
 
 store = greens.wholespace.compute(
     vp=6000.0, vs=3500.0, density=2700.0, source_depths=[5000.0, 15000.0],

@@ -152,18 +152,6 @@ def test_proj_names_have_no_nonlinloc_form():
         assert p.trans is None and p.transform is None
 
 
-def test_growclust3d_reading():
-    p = Projection.from_trans("AZIMUTHAL_EQUIDIST WGS-84 40 -120 15")
-    q = p.with_proj_ellipsoid()
-    assert q.kind == "aeqd" and q.ellipsoid == "WGS84" and q.ellipsoid_table == "proj"
-    assert q.rotation == 15.0
-    tm = Projection.from_trans("TRANS_MERC International 40 -120 0")
-    assert tm.with_proj_ellipsoid().ellipsoid == "new_intl"
-    for trans in ("NONE", "SIMPLE 40 -120 0", "SDC 40 -120 0"):
-        with pytest.raises(ValueError):
-            Projection.from_trans(trans).with_proj_ellipsoid()
-
-
 def test_attributes():
     p = Projection.from_trans("NONE")
     assert p.kind == "identity" and p.ellipsoid is None and p.a is None

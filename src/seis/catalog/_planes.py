@@ -193,7 +193,7 @@ def event_planes(
     uncertainties of each origin, at their confidence levels: the horizontal
     ellipse, else the horizontal uncertainty, else those of latitude and
     longitude; and that of the depth. Many relocated catalogs have none, such
-    as those of `seis.locate.hypodd.relocate()` for more than 50 events. State
+    as those of `seis.locate.hypodd.relocate()` with ``solver="lsqr"``. State
     them with ``horizontal_uncertainty`` and ``depth_uncertainty``.
 
     **The number of events.** A few events can be close to a plane by chance.

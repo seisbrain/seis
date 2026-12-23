@@ -28,6 +28,7 @@ members = [
   "crates/seis-surface",
   "crates/seis-taup",
   "crates/seis-testsupport",
+  "crates/seis-velocity",
   "crates/seis-waveform",
   "crates/seis-xcorr",
   "crates/seis-xml",

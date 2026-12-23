@@ -76,6 +76,10 @@ def pair() -> list:
     return [reference, *current]
 
 
+def correlations() -> list:
+    return [p.correlate(seed_id=None, max_lag=1.0) for p in records()]
+
+
 def displacements() -> list:
     return together(source.wood_anderson(events().waveforms))
 
@@ -136,6 +140,11 @@ CALLS: dict[str, tuple[Callable[[], list], Callable[[Any, seis.Spool], Any]]] = 
     "waveform.mwcs": of_pair(**BAND, window_length=10.0),
     "waveform.wcc": of_pair(**LAGS, window_length=10.0),
     "waveform.dtw": of_pair(**LAGS),
+    "waveform.reject_windows": of_records(),
+    "waveform.stack": (
+        correlations,
+        lambda f, spool: f(spool, length=86400.0, step=3600.0),
+    ),
     "source.spectra": (records, lambda f, spool: f(events().catalog, spool)),
     "source.wood_anderson": of_records(),
     "source.local_magnitudes": (

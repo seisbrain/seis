@@ -854,6 +854,14 @@ def test_a_box_is_met_exactly():
     assert mesh.check()["crossing_time"] > 0.2 * flat.check()["crossing_time"]
 
 
+def test_a_box_across_an_uneven_layer_is_met_exactly():
+    line = pd.DataFrame({"x": [0.0, 2000.0], "depth": [240.0, 360.0]})
+    box = sf2.body([600, 1200, 1200, 600], [190, 190, 530, 530], **SOIL)
+    section = sf2.section(ROCK, **KEYS, interfaces={1: line}, bodies=[box])
+    mesh = sf2.mesh(section, max_frequency=10.0)
+    assert area(mesh, 2) == pytest.approx(600 * 340, rel=1e-9)
+
+
 def test_bodies():
     around = np.linspace(0, 2 * np.pi, 50, endpoint=False)
     basin = sf2.body([300, 700, 1200, 1700], [-40, 240, 200, -40], **SOIL)
@@ -885,8 +893,9 @@ def test_a_slanted_dyke():
     assert area(mesh, 2) == pytest.approx(120 * 550, rel=0.1)
     # smaller than an element, and beside the section
     speck = sf2.body([700, 701, 701], [150, 150, 151], **SOIL)
+    square = sf2.body([700, 701, 701, 700], [150, 150, 151, 151], **SOIL)
     outside = sf2.body([3000, 3100, 3100], [150, 150, 250], **SOIL)
-    for lost in (speck, outside):
+    for lost in (speck, square, outside):
         section = sf2.section(ROCK, **KEYS, bodies=[dyke, lost])
         with pytest.raises(ValueError, match=r"bodies\[1\]: holds the middle of no"):
             sf2.mesh(section, max_frequency=10.0)

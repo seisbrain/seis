@@ -870,7 +870,6 @@ reference:
         - warnings.WavenumberCapWarning
         - warnings.ExtrapolationWarning
         - warnings.OutsideModelWarning
-        - warnings.GridSourceWarning
         - warnings.ResponseWarning
         - warnings.CompatWarning
         - warnings.CitationScanWarning

@@ -286,8 +286,7 @@ def test_no_station_inside_a_three_d_model():
 
 def test_a_three_d_velocity_model_is_refused(tmp_path):
     """A 3D velocity model, given or as a file, is refused before any work,
-    naming the grids that replace it; GrowClust3D's reading of the model's
-    frame works on its grids."""
+    naming the grids that replace it."""
     ex = load("synthetic3d")
     args, dts = (ex.catalog, ex.inventory), ex.differential_times.assign(cc=1.0)
     path = tmp_path / "model.nc"
@@ -299,14 +298,3 @@ def test_a_three_d_velocity_model_is_refused(tmp_path):
         with pytest.raises(ValueError, match=match):
             relocate_tables(events_table(ex.catalog), ex.inventory, model,
                             differential_times=dts)  # fmt: skip
-    legacy = projection_of(ex.model[0]).with_proj_ellipsoid()
-    grids = model_grids(ex.inventory, ex.model, phases=("P",))
-    _, res = with_arrays(
-        relocate,
-        *args,
-        differential_times=dts,
-        grids=grids,
-        projection=legacy,
-        legacy_growclust=True,
-    )
-    assert (res["events"]["cluster_size"] > 1).any()

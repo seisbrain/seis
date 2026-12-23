@@ -9,3 +9,8 @@
 - GrowClust: a missing `cc` (NaN, or no such column) is an error unless the new `fill_cc` says what it counts as. Before, NaN counted as fully correlated. Write `fill_cc=1.0` for that, as for catalog times alone, or `fill_cc=0.0` to rank those times below measured ones, in place of `.assign(cc=0.0)`. `MissingCorrelationWarning` is gone.
 - GrowClust and HypoDD: differential time tables need the column `kind`, `"ct"` (catalog) or `"cc"` (cross-correlation); every function of seis that makes such a table writes it. Before, a missing one was guessed from `cc`. Add `.assign(kind="ct")` or `.assign(kind="cc")` to a table of your own.
 - GrowClust: the travel-time tables are always every 500 m in depth and every 1000 m in distance unless you give `depth_spacing` or `distance_spacing`; only their extent follows the events and stations. Before, events below 60 km or stations beyond 480 km made them coarser, which moved every other event.
+
+### Removed
+
+- GrowClust: `legacy_growclust`, which read the projections of NonLinLoc grids as GrowClust3D does, and `Projection.with_proj_ellipsoid`. To compare with GrowClust3D give the grids its projection: `grid.update_attrs(projection=proj.Projection.from_proj("tmerc", "WGS84", lat, lon, rotation).to_string())`.
+- GrowClust: `GridSourceWarning`, for a grid whose source is more than 1 m from its station, and the check for relocated times after 2262 or before 1677.

@@ -533,49 +533,6 @@ def test_result_times_are_exact_to_the_ns(dataset, dts):
     )
 
 
-def test_relocated_times_near_the_end_of_datetime64(dataset, dts):
-    """A relocated time is converted over the whole ``datetime64[ns]``
-    range (before: input times above 9.2e9 s plus a positive offset gave
-    NaT on rows reported as relocated); one beyond it is reported as not
-    relocated, with time NaT, the input location and a
-    :class:`seis.warnings.TimeOutOfRangeWarning`."""
-    from seis.warnings import TimeOutOfRangeWarning
-
-    ev = locate.events_table(dataset.catalog)
-    at = ev.assign(time=np.full(len(ev), np.datetime64(int(9.2e18), "ns")))
-    table, res = with_arrays(
-        relocate_tables,
-        at,
-        dataset.inventory,
-        dataset.model,
-        differential_times=dts,
-        **SHIFTS,
-    )
-    offsets = res["events"]["time_offset"]
-    assert (offsets > 0).any() and (offsets < 0).any()
-    assert table["relocated"].all() and table["time"].notna().all()
-    # 50 us before the last time datetime64[ns] holds: the later ones are lost.
-    end = np.iinfo(np.int64).max - 50_000
-    late = ev.assign(time=np.full(len(ev), np.datetime64(end, "ns")))
-    with pytest.warns(TimeOutOfRangeWarning) as record:
-        table, res = with_arrays(
-            relocate_tables,
-            late,
-            dataset.inventory,
-            dataset.model,
-            differential_times=dts,
-            **SHIFTS,
-        )
-    lost = res["events"]["time_offset"] * 1e9 > 50_000
-    assert 0 < lost.sum() < len(ev)
-    assert str(record[0].message).startswith(f"{lost.sum()} event(s) with a")
-    assert table["time"][lost].isna().all() and table["time"][~lost].notna().all()
-    assert not table["relocated"][lost].any() and table["relocated"][~lost].all()
-    np.testing.assert_array_equal(table["latitude"][lost], ev["latitude"][lost])
-    assert table["horizontal_uncertainty"][lost].isna().all()
-    assert (table["cluster"] >= 1).all()
-
-
 def test_tables_need_a_dataframe(dataset, dts):
     with pytest.raises(TypeError, match="events: must be a pandas DataFrame"):
         relocate_tables(

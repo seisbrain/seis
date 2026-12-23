@@ -46,11 +46,9 @@ from seis.locate._relocated import carried_arrivals, read_arrivals
 from seis.locate.growclust._catalog import PROGRAM, n_events, notes, origin_rows
 from seis.warnings import (
     DifferentialTimeSkippedWarning,
-    GridSourceWarning,
     LocationFailedWarning,
     MissingStationWarning,
     OutsideModelWarning,
-    TimeOutOfRangeWarning,
 )
 
 #: Keyword names that differ from the binding's (Rust) parameter names.
@@ -111,13 +109,9 @@ _GRID_NAMES = {
 }
 _GRID_KEYWORDS = tuple(_GRID_NAMES)
 
-#: Keywords of the Python layer alone (not parameters of the binding).
-_PYTHON_KEYWORDS = ("legacy_growclust",)
-
 DEFAULTS = Defaults(
     {k: _growclust.DEFAULTS[_RUST_NAMES.get(k, k)] for k in _KEYWORDS}
     | dict.fromkeys(_GRID_KEYWORDS)
-    | {"legacy_growclust": False}
 )
 """
 Defaults of the options of `relocate_tables()` and `relocate()`.
@@ -130,9 +124,7 @@ velocity model it scales the S ray-parameter cut of the travel-time tables
 and None means the model's mean Vp/Vs, not the value here; it has no other
 effect there, since the model's Vs is always given. With grids it converts
 a station's only grid to its missing phase (S = P x factor, P = S /
-factor), and None means the value here. ``legacy_growclust`` is the one
-default of the Python layer (GrowClust3D's reading of grid projections).
-The grid keywords ``min_depth`` ... ``distance_spacing`` default to None: the grid of
+factor), and None means the value here. The grid keywords ``min_depth`` ... ``distance_spacing`` default to None: the grid of
 `table_grid()` for the events and stations of the call.
 """
 
@@ -248,11 +240,6 @@ points (``depth`` in m below the model top, or radius with
 #: the distance from its station.
 _GRID_KINDS = {"TIME": "volume", "TIME2D": "distance"}
 
-#: Largest distance (m) between a grid's source and its station's
-#: coordinates before `GridSourceWarning`.
-_SOURCE_TOLERANCE = 1.0
-
-
 def _time_grid(grid) -> Patch:
     """``grid``, checked to be a ``TIME`` or ``TIME2D`` grid."""
     grid_type = G.check_grid(grid).attrs["grid_type"]
@@ -282,36 +269,6 @@ def _frame(projection) -> Projection | None:
             "projection: NONE (x longitude, y latitude in degrees) is not a frame in m"
         )
     return projection
-
-
-def _growclust3d(projection: Projection) -> Projection:
-    """
-    GrowClust3D's reading of a projection (``legacy_growclust``): a
-    NonLinLoc ellipsoid becomes the PROJ ellipsoid of its ``check_proj``
-    name map (``International`` becomes ``new_intl``) and NonLinLoc's
-    spherical ``AZIMUTHAL_EQUIDIST`` PROJ's geodesic ``aeqd``. ``SIMPLE`` and
-    ``SDC`` have no GrowClust3D equivalent.
-    """
-    if projection.ellipsoid_table == "proj":
-        return projection
-    try:
-        return projection.with_proj_ellipsoid()
-    except ValueError as e:
-        raise ValueError(
-            f"legacy_growclust: GrowClust3D cannot read a {projection.kind} "
-            f"projection ({e})"
-        ) from None
-
-
-def _same_frame(frame: Projection, projection: Projection) -> bool:
-    """Whether a grid's projection is the relocation frame, as read or as
-    GrowClust3D reads it (``legacy_growclust``)."""
-    if frame == projection:
-        return True
-    try:
-        return _growclust3d(frame) == projection
-    except ValueError:
-        return False
 
 
 def model_nodes(
@@ -643,7 +600,7 @@ def relocate_arrays(
         grids = [_time_grid(g) for g in grids]
         for g in grids:
             frame = G.projection_of(g)
-            if frame is not None and not _same_frame(frame, projection):
+            if frame is not None and frame != projection:
                 raise ValueError(
                     f"grid projection {frame!r} differs from the relocation "
                     f"projection {projection!r}"
@@ -683,8 +640,7 @@ def _config(options: Mapping, three_d: bool, grids: bool = False) -> dict:
     skipped), checked by the binding's ``check_params`` so that a bad value
     fails before any work.
     ``three_d``: GrowClust3D (a projection or grids); ``grids``:
-    travel-time grids, which the table-only keywords cannot apply to and
-    ``legacy_growclust`` needs."""
+    travel-time grids, which the table-only keywords cannot apply to."""
     unknown = sorted(set(options) - set(DEFAULTS))
     reject_unknown("relocate_arrays", dict.fromkeys(unknown), _REPLACED)
     given = {k: v for k, v in options.items() if v is not None}
@@ -699,16 +655,7 @@ def _config(options: Mapping, three_d: bool, grids: bool = False) -> dict:
             "tables of a velocity_model, not to grids"
         )
     _check_grid({k: given[k] for k in _GRID_KEYWORDS if k in given})
-    legacy = given.get("legacy_growclust", False)
-    if not isinstance(legacy, bool | np.bool_):
-        raise ValueError(f"legacy_growclust: must be True or False, got {legacy!r}")
-    if not grids and legacy:
-        raise ValueError("legacy_growclust applies only to travel-time grids (grids=)")
-    config = {
-        k: v
-        for k, v in given.items()
-        if k not in _TABLE_ONLY and k not in _PYTHON_KEYWORDS
-    }
+    config = {k: v for k, v in given.items() if k not in _TABLE_ONLY}
     _growclust.check_params(three_d=three_d, **_rust(config))
     return config
 
@@ -972,61 +919,19 @@ def _location_grids(grids) -> dict[str, dict[str, dict[str, Patch]]]:
     return out
 
 
-def _check_sources(used, stas: pd.DataFrame, projection: Projection) -> None:
-    """
-    `GridSourceWarning` for grids whose ``source`` attr (x, y,
-    depth, m) is more than 1 m from their station's position in the grid's
-    frame (``projection`` for grids without one) and depth below sea level
-    (elevation and burial depth, as `seis.locate.nonlinloc.travel_time_grids()`
-    places it).
-    """
-    by_frame: dict[str, tuple[list, list]] = {}
-    for k, grid in used:
-        source = grid.attrs.get("source")
-        frame = grid.attrs.get("projection") or projection.to_string()
-        if source is not None:
-            rows, sources = by_frame.setdefault(frame, ([], []))
-            rows.append(k)
-            sources.append(source)
-    names = []
-    for frame, (rows, sources) in by_frame.items():
-        st = stas.iloc[rows]
-        x, y = Projection.from_string(frame).to_xy(
-            st["latitude"].to_numpy(np.float64), st["longitude"].to_numpy(np.float64)
-        )
-        z = -receiver_elevation(st)
-        xyz = np.column_stack([x, y, z])
-        off = np.sqrt(((np.asarray(sources, dtype=np.float64) - xyz) ** 2).sum(axis=1))
-        far = ~(off <= _SOURCE_TOLERANCE)
-        names += [
-            f"{n}.{s} ({d:.3g} m)"
-            for n, s, d in zip(
-                st["network"][far], st["station"][far], off[far], strict=True
-            )
-        ]
-    _warn.warn_events(
-        GridSourceWarning,
-        "with travel-time grids whose source is more than 1 m from the "
-        "station's coordinates (grids of another station or frame?) used anyway",
-        names,
-        noun="station(s)",
-    )
-
-
 def _station_grids(
     grids,
     stas: pd.DataFrame,
     arrays: dict,
     projection,
-    legacy: bool = False,
 ):
     """
     The time grids and per-station indices for ``relocate_3d``, and the
     projection: each station takes the grids of its network and
     station, of the one location there is or else of its first channel's
     location; differential times at stations without any grid are dropped
-    with a warning. The grids' projections (GrowClust3D's reading with
-    ``legacy``) must be equal, and equal to ``projection`` when given.
+    with a warning. The grids' projections must be equal, and equal to
+    ``projection`` when given.
     """
     by_station = _location_grids(grids)
     used: list[tuple[int, Patch]] = []
@@ -1063,9 +968,6 @@ def _station_grids(
     frames = [G.projection_of(g) for _, g in used]
     frames = [_frame(p) for p in frames if p is not None]
     projection = _frame(projection)
-    if legacy:
-        frames = [_growclust3d(p) for p in frames]
-        projection = None if projection is None else _growclust3d(projection)
     if projection is None:
         known = set(frames)
         if not used:
@@ -1087,7 +989,6 @@ def _station_grids(
                 f"{projection!r} (projections compare every parameter exactly; "
                 "take the grids' own with seis.core.grid.projection_of)"
             )
-    _check_sources(used, stas, projection)
     return [grid for _, grid in used], p_idx, s_idx, projection
 
 
@@ -1192,7 +1093,6 @@ def relocate_tables(
     nbeststa: int | None = None,
     torgdifmax: float | None = None,
     shallow: str | None = None,
-    legacy_growclust: bool | None = None,
 ):
     r"""
     Relocate events given as tables with GrowClust or GrowClust3D.
@@ -1242,7 +1142,7 @@ def relocate_tables(
         As in `relocate()`; GrowClust3D only.
     shallow : str
         As in `relocate()`; GrowClust3D only.
-    p_only, legacy_growclust : bool
+    p_only : bool
         As in `relocate()`.
 
     Returns
@@ -1302,13 +1202,8 @@ def relocate_tables(
         left out.
     MissingElevationWarning
         Stations without an elevation, taken at sea level.
-    GridSourceWarning
-        A grid's ``source`` is more than 1 m from its station.
     OutsideModelWarning
         Events outside the velocity model or grids.
-    TimeOutOfRangeWarning
-        A relocated time outside ``datetime64[ns]``: the event is reported
-        as not relocated.
 
     Notes
     -----
@@ -1355,7 +1250,8 @@ def relocate_tables(
     Differential times: ``cc`` is the cross-correlation coefficient that
     GrowClust reads as rxcor (``min_cc``, ``min_pair_cc`` and
     ``min_cc_keep`` select on it), in [-1, 1], and ``fill_cc`` is read
-    where it is missing (NaN, or no column ``cc``). ``weight`` is not read. GrowClust relocates ``dt`` less any ``origin_time_correction``
+    where it is missing (NaN, or no column ``cc``). ``weight`` is not read.
+    GrowClust relocates ``dt`` less any ``origin_time_correction``
     (the dt.cc convention; the original reads no correction, since it never
     mixes catalog and cross-correlation times).
 
@@ -1364,19 +1260,9 @@ def relocate_tables(
     ``vp_vs_ratio`` for the other. A station takes the grids whose label
     has its network and station: of the one location there is, or else of
     the location of its first channel (the one whose coordinates are
-    used); a grid whose ``source`` is more than 1 m from the station warns.
-    Projections are read in NonLinLoc's own ellipsoid table (the frame
-    NonLinLoc computed the grids in) and compare equal only when every
-    parameter is equal. ``legacy_growclust=True`` reads them as GrowClust3D
-    does instead: NonLinLoc's ellipsoid names become PROJ's (``WGS-84``
-    PROJ's ``WGS84``, whose flattening differs, ``International`` PROJ's
-    ``new_intl``, 230.5 m smaller), NonLinLoc's spherical
-    ``AZIMUTHAL_EQUIDIST`` PROJ's geodesic ``aeqd``, and ``SIMPLE`` and
-    ``SDC`` grids are refused. The two readings place a point up to 4 mm
-    apart per 100 km from the projection origin with ``WGS-84``, 8 mm with
-    ``Clarke-1880``, 0.18 m with ``Sphere``, 4.1 m with ``International``
-    and, with ``AZIMUTHAL_EQUIDIST``, up to 0.33 % of the distance at 36°N
-    (0.67 % at the equator, 0.25 % at 60°N).
+    used). Projections are read in NonLinLoc's own ellipsoid table (the
+    frame NonLinLoc computed the grids in) and compare equal only when every
+    parameter is equal.
 
     A 3D velocity model (`seis.core.velocity.velocity_grid()`) is a
     ``ValueError``: compute its grids with
@@ -1437,7 +1323,7 @@ def relocate_tables(
     )
     if grids is not None:
         unique, p_idx, s_idx, projection = _station_grids(
-            grids, stas, arrays, projection, legacy_growclust is True
+            grids, stas, arrays, projection
         )
         results = relocate_arrays(
             **arrays,
@@ -1499,24 +1385,6 @@ def relocate_tables(
     return table
 
 
-def _shifted(ns: np.ndarray, seconds: np.ndarray) -> np.ndarray:
-    """
-    ``ns`` (int64 nanoseconds, not NaT) shifted by ``seconds`` (rounded to
-    the nanosecond), ``_NAT`` where the result is not a ``datetime64[ns]``
-    time (or the shift not finite).
-    """
-    out = np.full(len(ns), _NAT, dtype=np.int64)
-    ok = np.abs(seconds) < 1e9  # (NaN not)
-    shift = np.zeros(len(ns), dtype=np.int64)
-    shift[ok] = np.round(seconds[ok] * 1e9).astype(np.int64)
-    up = ok & (shift >= 0)
-    down = ok & (shift < 0)
-    ok[up] = ns[up] <= np.iinfo(np.int64).max - shift[up]
-    ok[down] = ns[down] > _NAT - shift[down]
-    out[ok] = ns[ok] + shift[ok]
-    return out
-
-
 def _result_table(
     ids, ns, events: pd.DataFrame, rows, used: np.ndarray, results: dict
 ) -> pd.DataFrame:
@@ -1546,20 +1414,9 @@ def _result_table(
     out["rms_p"] = nan.copy()
     out["rms_s"] = nan.copy()
     moved = ev["cluster_size"] > 1
-    times = _shifted(ns[rows], ev["time_offset"])
-    lost = moved & (times == _NAT)
-    _warn.warn_events(
-        TimeOutOfRangeWarning,
-        "with a relocated time outside datetime64[ns] (1677-09-21 to "
-        "2262-04-11) reported as not relocated, with time NaT",
-        ids[rows[lost]],
-        noun="event(s)",
-    )
-    out["time"][rows[lost]] = _NAT
-    moved &= ~lost
     r = rows[moved]
     out["relocated"][r] = True
-    out["time"][r] = times[moved]
+    out["time"][r] += np.round(ev["time_offset"][moved] * 1e9).astype(np.int64)
     out["latitude"][r] = ev["latitude"][moved]
     out["longitude"][r] = ev["longitude"][moved]
     out["depth"][r] = ev["depth"][moved]
@@ -1575,10 +1432,9 @@ def _result_table(
     reason = np.full(n, "no usable origin", dtype=object)
     reason[rows] = "no link to another event within the limits"
     reason[rows[~np.isin(np.arange(len(rows)), used)]] = "no usable differential times"
-    reason[rows[lost]] = "relocated time out of range"
     reason[out["relocated"]] = ""
     out["reason"] = pd.array(reason, dtype="str")
-    left = pd.Series(reason[rows[~moved & ~lost]]).value_counts()
+    left = pd.Series(reason[rows[~moved]]).value_counts()
     _warn.warn_events(
         LocationFailedWarning,
         f"of {n} not relocated (the column reason and the events' comments say which)",
@@ -1629,7 +1485,6 @@ def relocate(
     nbeststa: int | None = None,
     torgdifmax: float | None = None,
     shallow: str | None = None,
-    legacy_growclust: bool | None = None,
     **extra,
 ):
     """
@@ -1735,10 +1590,6 @@ def relocate(
     shallow : str, default "flat"
         GrowClust3D: travel times above the grid top: ``"flat"``,
         ``"reflect"``, ``"linear"`` or ``"throw"``.
-    legacy_growclust : bool, default False
-        GrowClust3D: read the projections of grids (and ``projection``) as
-        GrowClust3D does, mapping NonLinLoc's ellipsoids to PROJ's (see
-        `relocate_tables()`).
     **extra
         No other keywords: an unknown one raises ``TypeError``, as Python
         does, and a keyword of the original program or of the former API
@@ -1781,9 +1632,7 @@ def relocate(
         Objects that repeat a resource id within an event are used once.
     TimeOutOfRangeWarning
         Times outside ``datetime64[ns]`` of objects GrowClust does not use
-        are dropped (the shared warning, not
-        `seis.warnings.TimeOutOfRangeWarning`, which is for
-        relocated times).
+        are dropped.
     EventSkippedWarning
         Events that the tables leave out are unchanged.
 
@@ -1868,7 +1717,7 @@ def relocate(
             "seis.locate.growclust.relocate_tables"
         )
     T.check_input(catalog)
-    options = DEFAULTS.collect(locals(), _KEYWORDS + _GRID_KEYWORDS + _PYTHON_KEYWORDS)
+    options = DEFAULTS.collect(locals())
     # Parameters and sizes are checked before anything is read or copied.
     velocity_model, config = _checked(options, velocity_model, grids, projection)
     _check_sizes(n_events(catalog), None, len(differential_times), config)

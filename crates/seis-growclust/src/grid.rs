@@ -613,8 +613,7 @@ mod tests {
     /// NonLinLoc headers are read by the shared parser
     /// (`seis_core::grid::GridHeader`, which replaced this module's
     /// `parse_nll_header`): what GrowClust3D needs of them, in NonLinLoc's
-    /// ellipsoid table, and GrowClust3D's own reading (PORTING.md,
-    /// deviations 40 and 41).
+    /// ellipsoid table (PORTING.md, deviations 40 and 42).
     #[test]
     fn nll_headers_through_the_shared_parser() {
         use seis_core::grid::GridHeader;
@@ -631,9 +630,6 @@ mod tests {
         let p = p.unwrap();
         assert_eq!((p.origin(), p.rotation()), ((39.665, -119.69), 0.0));
         assert_eq!(p.ellipsoid().unwrap().id, EllipsoidId::Nll("WGS-84"));
-        // GrowClust3D's reading: PROJ's WGS84.
-        let legacy = p.growclust3d().unwrap();
-        assert_eq!(legacy.ellipsoid().unwrap().id, EllipsoidId::Proj("WGS84"));
         // A TRANS line: labelled as GrowClust3D's `read_nll_head` reads
         // it (as TRANSFORM), or positional as a TRANS statement; the same.
         let lam = "2 2 2 0 0 0 1 1 1 TIME FLOAT\nSTA 0 0 0\nTRANS LAMBERT RefEllipsoid \
@@ -662,7 +658,6 @@ mod tests {
                       TRANSFORM  SIMPLE LatOrig 30 LongOrig 10 RotCW 5\n";
         let p = parse(simple).unwrap().0.unwrap();
         assert_eq!((p.kind(), p.ellipsoid()), (ProjectionKind::Simple, None));
-        assert!(p.growclust3d().is_err());
         // NonLinLoc's later TRANS_MERC fields (GridLib.c).
         let utm = "2 2 2 0 0 0 1 1 1 TIME FLOAT\nSTA 0 0 0\nTRANSFORM  TRANS_MERC RefEllipsoid \
                    WGS-84  LatOrig 0.0  LongOrig -117.0  RotCW 0.0  UseFalseEasting 1  \

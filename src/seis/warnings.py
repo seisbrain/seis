@@ -288,8 +288,7 @@ class TimeOutOfRangeWarning(SkippedWarning, AdjustedWarning):
     Those of fields a program does not need (creation times and the like)
     are stored as missing. A pick or origin time out of range leaves that
     pick or origin out of the tables (and an event whose reference origin it
-    is, with an `EventSkippedWarning`), and an event GrowClust relocates to
-    one is reported as not relocated.
+    is, with an `EventSkippedWarning`).
     """
 
 
@@ -496,14 +495,6 @@ class OutsideModelWarning(QualityWarning):
     """Events outside GrowClust's velocity model or travel-time grids."""
 
 
-class GridSourceWarning(QualityWarning):
-    """
-    A travel-time grid given to GrowClust whose source is more than 1 m from
-    its station (the grid of another station, or computed in another frame).
-    The grid is used anyway.
-    """
-
-
 # --------------------------------------------------------------------------
 # Others
 # --------------------------------------------------------------------------
@@ -550,7 +541,6 @@ __all__ = [
     "FileSkippedWarning",
     "FitFailedWarning",
     "GridFailedWarning",
-    "GridSourceWarning",
     "IllConditionedWarning",
     "LocalMinimumWarning",
     "LocationFailedWarning",

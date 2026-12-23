@@ -910,9 +910,8 @@ def test_every_keyword_reaches_rust(dataset, dts):
     from seis.core.proj import Projection
     from seis.locate.growclust import DEFAULTS
 
-    # (legacy_growclust is read in Python: tests/growclust/test_growclust_3d.py)
     # (the grid keywords reach the tables: test_grid_keywords_give_the_grid)
-    python_side = {"min_ray_parameter", "legacy_growclust", *GRID}
+    python_side = {"min_ray_parameter", *GRID}
     assert set(NON_DEFAULT) | python_side == set(DEFAULTS)
     args = (dataset.catalog, dataset.inventory, dataset.model)
     proj = Projection.from_proj("tmerc", "WGS84", 35.0, -117.0)

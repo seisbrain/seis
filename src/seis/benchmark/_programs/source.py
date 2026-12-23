@@ -1,5 +1,5 @@
-"""Source spectra and fits: `seis.source.spectra_arrays` and
-`fit_spectra_arrays` against SourceSpec 1.8's functions for the same steps
+"""Source spectra and fits: the arithmetic of `seis.source.spectra` and
+`fit_spectra` (their binding) against SourceSpec 1.8's functions for the same steps
 (taper, spectrum, band cut, log smoothing and resampling, noise weight,
 Brune fit with TNC), one record at a time, through
 ``seis.test.reference.source``: S windows of 501 samples at 100 Hz,
@@ -12,6 +12,7 @@ import pandas as pd
 
 import seis.test.reference.source as reference
 from seis import examples, source
+from seis._seis import source as _src
 from seis.benchmark._harness import Case
 
 TITLE = "Source spectra"
@@ -62,8 +63,8 @@ def run_seis(case, inputs, threads):
     records, first, noise = inputs
     n = len(records)
     t0, n0 = first / RATE, noise / RATE
-    out = source.spectra_arrays(
-        records,
+    out = _src.spectra(
+        list(records),
         np.full(n, RATE),
         np.arange(n),
         np.full(n, t0),
@@ -73,10 +74,10 @@ def run_seis(case, inputs, threads):
         np.full(n, -1),
         freqmin=FMIN,
         freqmax=FMAX,
-        smooth_width=SMOOTH,
+        spectral_smooth_width_decades=SMOOTH,
     )
     one = np.ones(n)
-    source.fit_spectra_arrays(
+    _src.fit_spectra(
         out["frequency"],
         out["signal"],
         out["noise"],
@@ -88,7 +89,7 @@ def run_seis(case, inputs, threads):
         one * V,
         one * RHO,
         one * V,
-        one * RAD,
+        radiation=RAD,
     )
 
 

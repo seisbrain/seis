@@ -60,7 +60,7 @@ pub use seis_greens::band::{
 pub const MAX_FREQUENCY_TAU: f64 = 0.176_812_262_765_858_8;
 
 /// The duration in samples of QSEIS's wavelet with
-/// [`Params::legacy_qseis`] when [`Params::wavelet_duration_samples`] is
+/// [`Params::legacy_qseis`] when [`Params::wavelet_duration`] is
 /// None.
 pub const LEGACY_WAVELET_SAMPLES: f64 = 4.0;
 
@@ -76,7 +76,7 @@ pub const COMPONENTS: [&str; 15] = [
 ];
 
 /// The wavenumber sampling factor of [`Params::legacy_qseis`] runs
-/// without [`Params::wavenumber_sampling`] (QSEIS reads one from its input
+/// without [`Params::sample_rate`] (QSEIS reads one from its input
 /// file and has no automatic step).
 pub const LEGACY_WAVENUMBER_SAMPLING: f64 = 10.0;
 
@@ -101,7 +101,7 @@ pub const MAX_WAVENUMBERS: usize = 1 << 20;
 pub const MAX_WORK: usize = 100_000_000_000;
 /// The most sublayers a model is divided into. The time of a first arrival
 /// grows with their square, 0.3 s a trace at the limit; ak135, iasp91 and
-/// PREM have up to 1,100 with the default [`Params::gradient_resolution`].
+/// PREM have up to 1,100 with the default resolution.
 pub const MAX_SUBLAYERS: usize = 1 << 13;
 /// The most values of an output (source depths times receiver depths
 /// times distances times components times samples), 2 GiB.
@@ -146,7 +146,7 @@ pub struct Params {
     /// from the first to the second and down from the third to the fourth.
     /// All zero for the full wave field (the limits are then found by a
     /// scan of the integrand).
-    pub slowness_window: [f64; 4],
+    pub slw: [f64; 4],
     /// Wavenumber sampling relative to the spatial Nyquist rate of the
     /// largest source-receiver distance r (QSEIS's `sample_rate`), at least
     /// 1: the wavenumber step is `π / (sampling × r)` (r the largest
@@ -155,19 +155,19 @@ pub struct Params {
     /// on rings `2π / dk` apart, and their first arrival comes
     /// `seis_greens::band::image_periods` FFT periods after the latest
     /// window's end, damped by 1e-3 (three periods at the default
-    /// `aliasing_suppression`, ten at 0.5); with
+    /// `supp_factor`, ten at 0.5); with
     /// [`Params::legacy_qseis`], which reproduces QSEIS and its fixed step,
     /// None is [`LEGACY_WAVENUMBER_SAMPLING`].
-    pub wavenumber_sampling: Option<f64>,
+    pub sample_rate: Option<f64>,
     /// Factor (0 to 1, exclusive) to which waves wrapped around from
     /// after the window are damped at its start (QSEIS's `supp_factor`,
     /// the complex-frequency technique).
-    pub aliasing_suppression: f64,
+    pub supp_factor: f64,
     /// QSEIS's `isurf`: 0 with the free surface, 1 without it (the model
     /// continues upward as its top layer: a whole space for a
     /// homogeneous model), 2 without it but with the amplitude and wave
     /// form of a surface receiver corrected.
-    pub filter_surface_effects: usize,
+    pub isurf: usize,
     /// The top of the flat band in Hz: the traces are tapered to zero at
     /// twice it ([`band`]), so at most half the Nyquist frequency (the
     /// default, if None; [`MAX_FREQUENCY_FRACTION`]). Not with
@@ -176,14 +176,17 @@ pub struct Params {
     /// Duration τ of QSEIS's wavelet in samples (QSEIS's
     /// `wavelet_duration`), at least 1; [`LEGACY_WAVELET_SAMPLES`] if None.
     /// With [`Params::legacy_qseis`] only.
-    pub wavelet_duration_samples: Option<f64>,
+    pub wavelet_duration: Option<f64>,
     /// Apply the earth-flattening transformation for a spherical
     /// Earth (QSEIS's `sw_flat_earth_transform`).
-    pub flat_earth: bool,
-    /// Gradient resolution of vp, vs and density as fractions (QSEIS's
-    /// `vp_res`, `vs_res`, `ro_res`, there in percent): the most a value
-    /// changes over a sublayer of a gradient layer.
-    pub gradient_resolution: [f64; 3],
+    pub sw_flat_earth_transform: bool,
+    /// The most vp changes over a sublayer of a gradient, as a fraction (in
+    /// QSEIS's input in percent, like the next two).
+    pub vp_res: f64,
+    /// The most vs changes.
+    pub vs_res: f64,
+    /// The most the density changes.
+    pub ro_res: f64,
     /// Band-limit with QSEIS's wavelet at real frequencies, integrate with
     /// its running sum and cut the near field as the original does, for
     /// comparisons with it only (PORTING.md): no taper, no check of the
@@ -197,14 +200,16 @@ impl Default for Params {
             t_start: 0.0,
             t_reduce: 0.0,
             sw_algorithm: 0,
-            slowness_window: [0.0; 4],
-            wavenumber_sampling: None,
-            aliasing_suppression: 0.1,
-            filter_surface_effects: 0,
+            slw: [0.0; 4],
+            sample_rate: None,
+            supp_factor: 0.1,
+            isurf: 0,
             max_frequency: None,
-            wavelet_duration_samples: None,
-            flat_earth: false,
-            gradient_resolution: [0.001; 3],
+            wavelet_duration: None,
+            sw_flat_earth_transform: false,
+            vp_res: 0.001,
+            vs_res: 0.001,
+            ro_res: 0.001,
             legacy_qseis: false,
         }
     }
@@ -233,32 +238,30 @@ impl Params {
                  accurate",
             ));
         }
-        let s = self.slowness_window;
+        let s = self.slw;
         if s.iter().any(|v| !v.is_finite()) {
-            return Err(invalid("slowness_window values must be finite"));
+            return Err(invalid("slw values must be finite"));
         }
         if !(s == [0.0; 4]
             || (s[0] >= 0.0 && s[0] <= s[1] && s[1] <= s[2] && s[2] <= s[3] && s[2] > 0.0))
         {
             return Err(invalid(
-                "slowness_window: must be four slownesses 0 <= s1 <= s2 <= s3 <= s4 with \
+                "slw: must be four slownesses 0 <= s1 <= s2 <= s3 <= s4 with \
                  s3 > 0 (s/m), or all zero for the full wave field",
             ));
         }
-        if let Some(w) = self.wavenumber_sampling
+        if let Some(w) = self.sample_rate
             && !(w.is_finite() && w >= 1.0)
         {
-            return Err(invalid("wavenumber_sampling: must be at least 1"));
+            return Err(invalid("sample_rate: must be at least 1"));
         }
-        if !(self.aliasing_suppression > 0.0 && self.aliasing_suppression < 1.0) {
-            return Err(invalid(
-                "aliasing_suppression: must be between 0 and 1 (exclusive)",
-            ));
+        if !(self.supp_factor > 0.0 && self.supp_factor < 1.0) {
+            return Err(invalid("supp_factor: must be between 0 and 1 (exclusive)"));
         }
-        if self.filter_surface_effects > 2 {
+        if self.isurf > 2 {
             return Err(invalid(format!(
-                "filter_surface_effects: must be 0, 1 or 2, got {}",
-                self.filter_surface_effects
+                "isurf: must be 0, 1 or 2, got {}",
+                self.isurf
             )));
         }
         if let Some(f) = self.max_frequency {
@@ -269,36 +272,38 @@ impl Params {
             }
             if self.legacy_qseis {
                 return Err(invalid(
-                    "max_frequency does not apply with legacy_qseis, which band-limits with \
-                     QSEIS's wavelet: give wavelet_duration_samples",
+                    "max_frequency: does not apply to legacy runs, which band-limit with \
+                     QSEIS's wavelet: give wavelet_duration",
                 ));
             }
         }
-        if let Some(w) = self.wavelet_duration_samples {
+        if let Some(w) = self.wavelet_duration {
             if !(w.is_finite() && w >= 1.0) {
                 return Err(invalid(format!(
-                    "wavelet_duration_samples: must be at least 1, got {w}"
+                    "wavelet_duration: must be at least 1, got {w}"
                 )));
             }
             if !self.legacy_qseis {
                 return Err(invalid(
-                    "wavelet_duration_samples applies only with legacy_qseis: give \
+                    "wavelet_duration applies only with legacy_qseis: give \
                      max_frequency",
                 ));
             }
         }
-        if self
-            .gradient_resolution
-            .iter()
-            .any(|v| !(v.is_finite() && *v > 0.0))
-        {
-            return Err(invalid("gradient_resolution values must be positive"));
+        for (name, v) in [
+            ("vp_res", self.vp_res),
+            ("vs_res", self.vs_res),
+            ("ro_res", self.ro_res),
+        ] {
+            if !(v.is_finite() && v > 0.0) {
+                return Err(invalid(format!("{name}: must be finite and positive")));
+            }
         }
         Ok(())
     }
 
     fn full_wave(&self) -> bool {
-        self.slowness_window == [0.0; 4]
+        self.slw == [0.0; 4]
     }
 }
 
@@ -514,7 +519,7 @@ pub fn compute_with_starts(
                         return Err(QseisError::Failed(format!(
                             "non-finite values in the traces of source depth {zs} m, \
                              receiver depth {zr} m, distance {} m (a window starting \
-                             long after the origin with strong aliasing_suppression \
+                             long after the origin with strong supp_factor \
                              overflows the undamping)",
                             distances[id]
                         )));
@@ -542,7 +547,7 @@ pub fn compute_with_starts(
 /// depth, distance)`: the arrival the windows of [`compute_with_starts`]
 /// must start before. Direct ray and head waves
 /// (`seis_greens::traveltime::first_p`) through the model's layers,
-/// flattened with [`Params::flat_earth`]. With the sample interval `dt`
+/// flattened with [`Params::sw_flat_earth_transform`]. With the sample interval `dt`
 /// (s), its gradients are cut into the sublayers of a run at that
 /// sampling, so the times are those [`compute_with_starts`] checks; without
 /// it, into sublayers at most 1 % apart.
@@ -588,9 +593,7 @@ fn not_finite() -> QseisError {
 
 /// The legacy wavelet's duration in samples.
 fn wavelet_samples(params: &Params) -> f64 {
-    params
-        .wavelet_duration_samples
-        .unwrap_or(LEGACY_WAVELET_SAMPLES)
+    params.wavelet_duration.unwrap_or(LEGACY_WAVELET_SAMPLES)
 }
 
 /// The top of the flat band (Hz) of traces sampled at `dt`.
@@ -635,18 +638,18 @@ fn check_request(
     if distances.iter().any(|r| !(r.is_finite() && *r > 0.0)) {
         return Err(invalid("distances: must be finite and > 0 (m)"));
     }
-    if params.flat_earth
+    if params.sw_flat_earth_transform
         && distances
             .iter()
             .any(|r| *r >= std::f64::consts::PI * model::EARTH_RADIUS)
     {
         return Err(invalid(
-            "with flat_earth, distances must be shorter than half the Earth's circumference",
+            "with sw_flat_earth_transform, distances must be shorter than half the Earth's circumference",
         ));
     }
-    if params.filter_surface_effects == 2 && receiver_depths.iter().any(|z| *z > 0.0) {
+    if params.isurf == 2 && receiver_depths.iter().any(|z| *z > 0.0) {
         return Err(invalid(
-            "filter_surface_effects=2 corrects surface receivers only: every receiver \
+            "isurf=2 corrects surface receivers only: every receiver \
              depth must be 0",
         ));
     }
@@ -805,7 +808,7 @@ fn grid(params: &Params, sampling: Sampling, end: f64, settle: f64) -> Result<Gr
     let (fft, damped) = if params.legacy_qseis {
         (sampling.n.next_power_of_two(), sampling.n - 1)
     } else {
-        let damping = -params.aliasing_suppression.ln();
+        let damping = -params.supp_factor.ln();
         let fft = seis_greens::band::fft_length(sampling.n, dt, fmax, damping, end, settle)
             .ok_or_else(|| {
                 invalid(format!(
@@ -822,7 +825,7 @@ fn grid(params: &Params, sampling: Sampling, end: f64, settle: f64) -> Result<Gr
     };
     let nt = fft / 2;
     let df = 1.0 / (fft as f64 * dt);
-    let fi = params.aliasing_suppression.ln() / (std::f64::consts::TAU * dt * damped as f64);
+    let fi = params.supp_factor.ln() / (std::f64::consts::TAU * dt * damped as f64);
     if !(df.is_finite() && df > 0.0 && fi.is_finite()) {
         return Err(invalid(
             "dt is out of range: the frequencies of the window are not finite",
@@ -877,7 +880,7 @@ fn run(
     // No periodic image of the source arrives before this (s after the
     // origin time) with the automatic wavenumber step.
     let end = t0_shifted.iter().fold(f64::NEG_INFINITY, |a, &t| a.max(t)) + twindow;
-    let damping = -params.aliasing_suppression.ln();
+    let damping = -params.supp_factor.ln();
     let image_time = end.max(0.0) + seis_greens::band::image_periods(damping) / df;
     let structure = model::Structure::new(
         model,

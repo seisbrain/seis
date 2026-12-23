@@ -7,7 +7,8 @@
 //! ``sampling_rate`` (Hz) per trace. Per-row inputs are 1-D (or 2-D for
 //! spectra) float64 or int64 arrays read as views. Parameters are keyword
 //! arguments (``**params``); those left ``None`` take the Rust defaults
-//! (``DEFAULTS``), and the ``check_*_params`` functions check them without
+//! (``SPECTRA_DEFAULTS`` and the like, for each function of
+//! ``seis.source``), and the ``check_*_params`` functions check them without
 //! data. Rows run in parallel on seis's pool; results do not depend on
 //! the number of threads. Outputs are Rust vectors moved into numpy.
 
@@ -21,7 +22,7 @@ use seis_source::peaks as pk;
 use seis_source::spectrum::{self, Motion, Rows, SpectraParams};
 use seis_source::{model, stats};
 
-use crate::common::settings::{Setting, apply, choice, choice_name, dump};
+use crate::common::settings::{Setting, Settings, apply, choice, choice_name, dump};
 use crate::common::traces::{Traces, arrays, slices};
 use crate::common::{
     Addresses, Columns, MAX_ROWS, array_arg, detach, functions, rows_checked, settings,
@@ -61,8 +62,10 @@ const MOTIONS: &[(&str, Motion)] = &[
     ("acceleration", Motion::Acceleration),
 ];
 const PHASES: &[(&str, Phase)] = &[("P", Phase::P), ("S", Phase::S)];
-const WEIGHTINGS: &[(&str, Weighting)] =
-    &[("noise", Weighting::Noise), ("uniform", Weighting::Uniform)];
+const WEIGHTINGS: &[(&str, Weighting)] = &[
+    ("noise", Weighting::Noise),
+    ("no_weight", Weighting::Uniform),
+];
 const SPREADINGS: &[(&str, SpreadingModel)] = &[
     ("r_power_n", SpreadingModel::PowerLaw),
     ("boatwright", SpreadingModel::Boatwright),
@@ -80,16 +83,16 @@ named!(SpreadingName, SpreadingModel, SPREADINGS);
 named!(CorrectionName, DistanceCorrection, CORRECTIONS);
 
 settings! { SpectraParams {
-    taper_halfwidth, smooth_width, "freqmin" => freq_min, "freqmax" => freq_max,
-    motion as MotionName,
+    taper_halfwidth, "spectral_smooth_width_decades" => smooth_width,
+    "freqmin" => freq_min, "freqmax" => freq_max, "quantity" => motion as MotionName,
 } }
 
 settings! { FitParams {
-    phase as PhaseName, weighting as WeightingName, geometric_spreading as SpreadingName,
-    spreading_exponent, spreading_cutoff, free_surface, "p_radiation" => radiation_p,
-    "s_radiation" => radiation_s,
-    radius_constant, t_star_min, t_star_max, fc_min, fc_max, n, gamma, max_misfit,
-    "energy_freqmin" => energy_freq_min, "energy_freqmax" => energy_freq_max,
+    phase as PhaseName, weighting as WeightingName,
+    "geom_spread_model" => geometric_spreading as SpreadingName,
+    "geom_spread_n_exponent" => spreading_exponent,
+    "geom_spread_cutoff_distance" => spreading_cutoff, free_surface,
+    radiation, radius_constant, t_star, fc, n, gamma,
 } }
 
 /// The parameters of the local magnitude.
@@ -106,7 +109,23 @@ struct SimulationParams {
     motion: Motion,
 }
 
-settings! { SimulationParams { motion as MotionName } }
+settings! { SimulationParams { "quantity" => motion as MotionName } }
+
+impl Default for LocalParams {
+    fn default() -> Self {
+        Self {
+            distance_correction: DistanceCorrection::HuttonBoore1987,
+        }
+    }
+}
+
+impl Default for SimulationParams {
+    fn default() -> Self {
+        Self {
+            motion: Motion::Velocity,
+        }
+    }
+}
 
 fn spectra_params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<SpectraParams> {
     let mut p = SpectraParams::default();
@@ -123,9 +142,7 @@ fn fit_params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<Fi
 }
 
 fn local_params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<LocalParams> {
-    let mut p = LocalParams {
-        distance_correction: DistanceCorrection::HuttonBoore1987,
-    };
+    let mut p = LocalParams::default();
     apply(&mut p, params, function)?;
     Ok(p)
 }
@@ -223,11 +240,11 @@ fn spectra<'py>(
 /// frequencies) and per spectrum ``distance`` (m), ``travel_time`` (s),
 /// ``source_density``, ``station_density`` (kg/m³), ``source_velocity``,
 /// ``station_velocity`` (of the phase) and ``source_shear_velocity``
-/// (m/s) and ``radiation``. Returns a dict of columns.
+/// (m/s). Returns a dict of columns.
 #[pyfunction]
 #[pyo3(signature = (
     frequency, signal, noise, weight, distance, travel_time, source_density, source_velocity,
-    source_shear_velocity, station_density, station_velocity, radiation,
+    source_shear_velocity, station_density, station_velocity,
     _debug_input_addresses=false, **params
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -244,7 +261,6 @@ fn fit_spectra<'py>(
     source_shear_velocity: &Bound<'py, PyAny>,
     station_density: &Bound<'py, PyAny>,
     station_velocity: &Bound<'py, PyAny>,
-    radiation: &Bound<'py, PyAny>,
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -266,7 +282,6 @@ fn fit_spectra<'py>(
         one(source_shear_velocity, "source_shear_velocity")?,
         one(station_density, "station_density")?,
         one(station_velocity, "station_velocity")?,
-        one(radiation, "radiation")?,
     ];
     let names = [
         "distance",
@@ -276,7 +291,6 @@ fn fit_spectra<'py>(
         "source_shear_velocity",
         "station_density",
         "station_velocity",
-        "radiation",
     ];
     let mut v = Vec::with_capacity(per.len());
     for (arr, name) in per.iter().zip(names) {
@@ -294,7 +308,6 @@ fn fit_spectra<'py>(
         source_shear_velocity: v[4],
         station_density: v[5],
         station_velocity: v[6],
-        radiation: v[7],
     };
     let fits = detach(py, || fit::fit_spectra(&x, &p))?.map_err(value_error)?;
     let out = Columns::new(py);
@@ -306,12 +319,6 @@ fn fit_spectra<'py>(
     .put(
         "n_frequencies",
         fits.iter().map(|f| f.n_frequencies).collect::<Vec<i64>>(),
-    )?
-    .put(
-        "t_star_at_bound",
-        fits.iter()
-            .map(|f| f.t_star_at_bound)
-            .collect::<Vec<bool>>(),
     )?
     .put("misfit", col(&|f| f.misfit))?
     .put("energy", col(&|f| f.energy))?
@@ -333,8 +340,8 @@ fn fit_spectra<'py>(
     ];
     for (name, get) in &bounded {
         out.put(name, col(&|f| get(f).value))?
-            .put(&format!("{name}_lower"), col(&|f| get(f).lower))?
-            .put(&format!("{name}_upper"), col(&|f| get(f).upper))?;
+            .put(&format!("{name}_lower_uncertainty"), col(&|f| get(f).lower))?
+            .put(&format!("{name}_upper_uncertainty"), col(&|f| get(f).upper))?;
     }
     let out = out.into_dict();
     a.attach(&out)?;
@@ -429,7 +436,7 @@ fn horizontals<'py>(
     Ok(out.into_dict())
 }
 
-/// The Wood-Anderson displacement (m) of each trace (``motion`` its
+/// The Wood-Anderson displacement (m) of each trace (``quantity`` its
 /// ground motion), as a list of new arrays.
 #[pyfunction]
 #[pyo3(signature = (traces, sampling_rate, **params))]
@@ -439,9 +446,7 @@ fn wood_anderson<'py>(
     sampling_rate: &Bound<'py, PyAny>,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyList>> {
-    let mut p = SimulationParams {
-        motion: Motion::Velocity,
-    };
+    let mut p = SimulationParams::default();
     apply(&mut p, params, "wood_anderson")?;
     let mut a = Addresses::new(false);
     let t = Traces::new(traces, sampling_rate, "traces")?;
@@ -720,27 +725,18 @@ fn radiation_pattern<'py>(
     Ok(out.into_dict())
 }
 
-/// The Rust defaults by Python name, with the catalog layer's.
-fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
-    let d = dump(py, &SpectraParams::default())?;
-    let fit = dump(py, &FitParams::default())?;
-    d.update(fit.as_mapping())?;
-    d.update(
-        dump(
-            py,
-            &LocalParams {
-                distance_correction: DistanceCorrection::HuttonBoore1987,
-            },
-        )?
-        .as_mapping(),
-    )?;
-    d.set_item("window_length", spectrum::WINDOW_LENGTH)?;
-    d.set_item("signal_pre_time", spectrum::SIGNAL_PRE_TIME)?;
-    d.set_item("noise_pre_time", spectrum::NOISE_PRE_TIME)?;
-    d.set_item("density", fit::DENSITY)?;
-    d.set_item("n_iqr", stats::N_IQR)?;
-    d.set_item("ml_window_length", local::ML_WINDOW_LENGTH)?;
-    Ok(d)
+/// The defaults of ``settings`` and those of the catalog layer, ``more``.
+fn defaults<'py, S: Settings>(
+    m: &Bound<'py, PyModule>,
+    function: &str,
+    settings: &S,
+    more: &[(&str, f64)],
+) -> PyResult<()> {
+    let d = dump(m.py(), settings)?;
+    for (name, value) in more {
+        d.set_item(name, value)?;
+    }
+    m.add(format!("{function}_DEFAULTS"), d)
 }
 
 fn status_dict<'py>(py: Python<'py>, codes: &[(i64, &str)]) -> PyResult<Bound<'py, PyDict>> {
@@ -759,7 +755,26 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         decompose_moment_tensors,
     );
     let py = m.py();
-    m.add("DEFAULTS", defaults(py)?)?;
+    let more = [
+        ("window_length", spectrum::WINDOW_LENGTH),
+        ("pre", spectrum::PRE),
+        ("noise_pre_time", spectrum::NOISE_PRE_TIME),
+    ];
+    defaults(m, "SPECTRA", &SpectraParams::default(), &more)?;
+    defaults(m, "FIT_SPECTRA", &FitParams::default(), &[])?;
+    // (the phase is that of the spectra)
+    m.getattr("FIT_SPECTRA_DEFAULTS")?.del_item("phase")?;
+    m.add("DENSITY", fit::DENSITY)?;
+    let more = [
+        ("window_length", local::ML_WINDOW_LENGTH),
+        ("pre", spectrum::PRE),
+        ("n_iqr", stats::N_IQR),
+    ];
+    defaults(m, "LOCAL_MAGNITUDES", &LocalParams::default(), &more)?;
+    defaults(m, "WOOD_ANDERSON", &SimulationParams::default(), &[])?;
+    let averages = PyDict::new(py);
+    averages.set_item("n_iqr", stats::N_IQR)?;
+    m.add("SOURCE_PARAMETERS_DEFAULTS", averages)?;
     m.add("SPECTRUM_STATUS", status_dict(py, &spectrum::STATUS)?)?;
     m.add("FIT_STATUS", status_dict(py, &fit::STATUS)?)?;
     m.add("ENERGY_STATUS", status_dict(py, &fit::ENERGY_STATUS)?)?;

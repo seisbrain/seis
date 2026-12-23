@@ -43,9 +43,7 @@ def spectra_call(**kw):
 
 def fit_call(**kw):
     per = [np.array([v]) for v in (2e4, 6.0, 2500.0, 3500.0, 3500.0, 2500.0, 3000.0)]
-    return _src.fit_spectra(
-        F, SIG, SIG * 0.01, np.ones_like(SIG), *per, ONE * 0.6, **kw
-    )
+    return _src.fit_spectra(F, SIG, SIG * 0.01, np.ones_like(SIG), *per, **kw)
 
 
 def local_call(**kw):
@@ -117,26 +115,12 @@ def test_outputs_are_moved():
     assert all(moved(v) for v in s.values())
 
 
-def test_public_array_functions_match_the_bindings():
-    out = source.spectra_arrays([X], R, [0], [10.0], [15.0], [0.0], [5.0], [0])
-    np.testing.assert_array_equal(out["signal"], spectra_call()["signal"])
-    per = [[v] for v in (2e4, 6.0, 2500.0, 3500.0, 3500.0, 2500.0, 3000.0, 0.6)]
-    fit = source.fit_spectra_arrays(
-        F, SIG, SIG * 0.01, np.ones_like(SIG), *per, phase="S"
-    )
-    assert np.isfinite(fit["mw"][0])  # a fit (its fc at the upper bound)
-    np.testing.assert_array_equal(fit["mw"], fit_call()["mw"])
-    loc = source.local_magnitudes_arrays([X], R, [0], [1.0], [5.0], [1e4])
-    np.testing.assert_array_equal(loc["ml"], local_call()["ml"])
-    assert source.PHASE == "S" and "phase" not in source.DEFAULTS
-
-
 @pytest.mark.parametrize(
     ("call", "match"),
     [
         (lambda: spectra_call(freqmin=-1.0), "freqmin"),
-        (lambda: spectra_call(smooth_width=0.0), "smooth_width"),
-        (lambda: spectra_call(motion=3), "motion"),
+        (lambda: spectra_call(spectral_smooth_width_decades=0.0), "spectral_smooth"),
+        (lambda: spectra_call(quantity=3), "quantity"),
         (lambda: spectra_call(nope=1), "nope"),
         (
             lambda: _src.spectra([X], R, I0 + 1, ONE, ONE, ONE, ONE, I0),
@@ -150,17 +134,18 @@ def test_public_array_functions_match_the_bindings():
             "int64",
         ),
         (lambda: fit_call(phase="SH"), "phase"),
-        (lambda: fit_call(t_star_min=0.3), "t_star"),
-        (lambda: fit_call(geometric_spreading="cubic"), "geometric_spreading"),
+        (lambda: fit_call(t_star=(0.3, 0.2)), "t_star"),
+        (lambda: fit_call(geom_spread_model="cubic"), "geom_spread_model"),
         (
-            lambda: _src.fit_spectra(F, SIG[:, :5], SIG, SIG, *[ONE] * 8),
+            lambda: _src.fit_spectra(F, SIG[:, :5], SIG, SIG, *[ONE] * 7),
             "frequenc",
         ),
-        (lambda: _src.fit_spectra(F, SIG, SIG, SIG, *[ONE] * 7, ONE[:0]), "radiation"),
+        (lambda: _src.fit_spectra(F, SIG, SIG, SIG, *[ONE] * 6, ONE[:0]), "velocity"),
+        (lambda: fit_call(radiation=0.0), "radiation"),
         (lambda: local_call(distance_correction="richter"), "distance_correction"),
         (lambda: _src.local_magnitudes([X], R, I0 + 3, ONE, ONE, ONE), "trace"),
         (lambda: _src.wood_anderson([X], R[:0]), "sampling_rate"),
-        (lambda: _src.wood_anderson([X], R, motion="jerk"), "motion"),
+        (lambda: _src.wood_anderson([X], R, quantity="jerk"), "quantity"),
         (lambda: _src.horizontals([X], []), "second"),
         (
             lambda: _src.summarize(ONE, ONE, ONE, np.array([0, 2], dtype=np.int64)),
@@ -192,7 +177,7 @@ def test_broadcast_inputs_cannot_claim_huge_outputs():
     big = np.broadcast_to(1.0, (n,))
     with pytest.raises(ValueError, match="spectra"):
         block = np.broadcast_to(SIG, (n, len(F)))
-        _src.fit_spectra(F, block, block, block, *[big] * 8)
+        _src.fit_spectra(F, block, block, block, *[big] * 7)
     with pytest.raises(ValueError, match="rows"):
         _src.local_magnitudes([X], R, np.broadcast_to(np.int64(0), (n,)), big, big, big)
     offsets = np.array([0, n], dtype=np.int64)
@@ -211,9 +196,9 @@ def test_check_params_accept_defaults():
     _src.check_spectra_params()
     _src.check_fit_params()
     _src.check_local_params(distance_correction="bakun_joyner_1984")
-    assert set(source.STATUS) == set(range(7))
+    assert set(source.STATUS) == set(range(6))
     assert set(source.ENERGY_STATUS) == set(range(6))
-    assert source.LIMITS["max_rows"] > 0
+    assert _src.LIMITS["max_rows"] > 0
 
 
 FUZZ = settings(
@@ -254,7 +239,7 @@ def test_fuzz_spectra(data, rate, rows):
 def test_fuzz_fit_spectra(nf, per, spec):
     f = np.geomspace(0.5, 30, nf)
     s = np.resize(spec if len(spec) else np.ones(1), nf)[None, :].copy()
-    p = [np.array([v]) for v in per[:8]]
+    p = [np.array([v]) for v in per[:7]]
     with np.errstate(all="ignore"):
         noise = s * per[8]
     out = check(lambda: _src.fit_spectra(f, s, noise, np.abs(s), *p))
@@ -277,7 +262,7 @@ def test_fuzz_shapes(nf, n, gamma, mw, fc):
     per = [np.array([v]) for v in (2e4, 6.0, 2500.0, 3500.0, 3500.0, 2500.0, 3000.0)]
     out = check(
         lambda: _src.fit_spectra(
-            f, s, s * 0.01, np.ones_like(s), *per, ONE * 0.6, n=n, gamma=gamma
+            f, s, s * 0.01, np.ones_like(s), *per, n=n, gamma=gamma
         )
     )
     valid = all(np.isfinite(v) and v > 0 for v in (n, gamma))

@@ -35,6 +35,7 @@ from obspy.core.event import Catalog
 from seis import Spool, examples
 from seis.core import _lanes
 from seis.core.grid import geometry
+from seis.core.stations import channel_table, first_channels
 from seis.core.tables import to_catalog
 from seis.core.times import to_utcdatetimes
 from seis.test.reference._programs import PROGRAMS, available_programs
@@ -789,6 +790,13 @@ def assert_same_layers(got: pd.DataFrame, want: pd.DataFrame) -> None:
     """Two 1D velocity models are equal to the last bit, and their names."""
     pd.testing.assert_frame_equal(got, want, check_exact=True)
     assert got.attrs == want.attrs
+
+
+def station_table(stations) -> pd.DataFrame:
+    """A table with a row for each station, its first channel's position, as
+    users write them."""
+    rows = first_channels(channel_table(stations)).reset_index(drop=True)
+    return rows[["network", "station", "latitude", "longitude", "elevation"]]
 
 
 def by_station(grids: Spool) -> dict[tuple[str, str], Spool]:

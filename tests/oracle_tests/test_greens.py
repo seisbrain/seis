@@ -4,7 +4,7 @@
 (``seis.test.reference.hspec96``). The original computes in single
 precision (its kernels and spectra are ``complex``, its Bessel functions
 Abramowitz and Stegun's approximations to 1e-8) and prints 4 digits of
-``xleng``; the rewrite runs with ``legacy_hspec96=True`` at the original's
+``xleng``; the rewrite runs with ``legacy=True`` at the original's
 ``xleng`` (a relative change of 1e-4 in it moves the traces by up to 3e-3
 of their peak). Each trace must agree to 5e-4 of its peak (or of 1e-3 of
 the largest trace of its source kind at its distance, for nodal traces);
@@ -12,7 +12,7 @@ observed up to 1.4e-4.
 
 **QSEIS** against the original (``seis.test.reference.qseis``). Both
 compute the step-response Green's functions of the same model, depths and
-distances; seis with ``legacy_qseis=True``, QSEIS's wavelet and time
+distances; seis with ``legacy=True``, QSEIS's wavelet and time
 integration (seis's default band-limits the spectra with a taper instead).
 The original runs with its start time later by half the wavelet less half
 a sample: seis centres the wavelet on time zero and ends the time
@@ -31,10 +31,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from greens_helpers import hspec96_arrays, qseis_arrays
 from shared import requires_reference
 
-from seis import greens
-from seis.greens import hspec96
 from seis.test.reference import hspec96 as reference
 from seis.test.reference.qseis import BASIS, green_functions
 
@@ -131,12 +130,12 @@ def test_hspec96_matches_the_original(
     )
     want = reference.compute_arrays(model, time_shift=-1.0, **kw)
     for i in range(len(source_depths)):
-        got = hspec96.compute_arrays(
+        got = hspec96_arrays(
             model,
             **{**kw, "source_depths": [source_depths[i]]},
-            legacy_hspec96=True,
+            legacy=True,
             xleng=float(want["xleng"][i, 0]),
-            reduction_velocity=np.inf,
+            vred=np.inf,
             lead=1.0,
         )
         assert got["components"] == want["components"]
@@ -197,13 +196,13 @@ CASES = {
     "deep-receiver": ("crust", 1000.0, 8000.0, [5000.0, 15000.0], {}),
     "same-depth": ("crust", 3000.0, 3000.0, [5000.0, 15000.0], {}),
     "below-receiver": ("crust", 12000.0, 500.0, [8000.0, 30000.0], {}),
-    "no-surface": ("crust", 5000.0, 0.0, [10000.0], {"filter_surface_effects": 1}),
+    "no-surface": ("crust", 5000.0, 0.0, [10000.0], {"isurf": 1}),
     "surface-corrected": (
         "crust",
         5000.0,
         0.0,
         [10000.0],
-        {"filter_surface_effects": 2},
+        {"isurf": 2},
     ),
     "transforms": ("crust", 3000.0, 0.0, [8000.0, 16000.0], {"sw_algorithm": 4}),
     "slowness-window": (
@@ -211,7 +210,7 @@ CASES = {
         5000.0,
         0.0,
         [10000.0, 20000.0],
-        {"slowness_window": (5e-5, 1e-4, 5e-4, 7e-4), "sw_algorithm": 1},
+        {"slw": (5e-5, 1e-4, 5e-4, 7e-4), "sw_algorithm": 1},
     ),
     "reduced": (
         "low-velocity",
@@ -226,14 +225,14 @@ CASES = {
         10000.0,
         0.0,
         [50000.0, 90000.0],
-        {"flat_earth": True},
+        {"sw_flat_earth_transform": True},
     ),
     "strong-damping": (
         "low-velocity",
         4000.0,
         0.0,
         [12000.0],
-        {"wavelet_duration_samples": 4.0, "aliasing_suppression": 0.01},
+        {"wavelet_duration": 4.0, "supp_factor": 0.01},
     ),
     "seafloor": ("ocean", 6000.0, 1500.0, [8000.0, 16000.0], {}),
 }
@@ -243,8 +242,8 @@ def compare(model, source_depth, receiver_depth, distances, dt, n, controls):
     """Run both and assert every basis trace agrees within `QSEIS_TOLERANCE`."""
     # QSEIS's usual wavenumber sampling unless given (seis's default is
     # finer).
-    controls = {"wavenumber_sampling": 2.5, **controls}
-    tau = controls.get("wavelet_duration_samples", 4.0) * dt
+    controls = {"sample_rate": 2.5, **controls}
+    tau = controls.get("wavelet_duration", 4.0) * dt
     original = dict(controls)
     original["t_start"] = controls.get("t_start", 0.0) + 0.5 * (tau - dt)
     want = green_functions(
@@ -256,16 +255,16 @@ def compare(model, source_depth, receiver_depth, distances, dt, n, controls):
         n=n,
         **original,
     )
-    got = greens.qseis.compute_arrays(
-        **model,
+    got = qseis_arrays(
+        list(model.values()),
         source_depths=[source_depth],
         receiver_depths=[receiver_depth],
         distances=distances,
         sampling_rate=1.0 / dt,
         duration=dt * (n - 1),
         components=list(BASIS),
-        gradients=True,
-        legacy_qseis=True,
+        layers=False,
+        legacy=True,
         **controls,
     )
     t_reduce = controls.get("t_reduce", 0.0)
@@ -319,9 +318,11 @@ def test_qseis_bundled_example():
         t_start=180.0,
         t_reduce=degree / 6.5,
         sw_algorithm=2,
-        wavenumber_sampling=1.0,
-        aliasing_suppression=0.01,
-        flat_earth=True,
-        gradient_resolution=(0.0025, 0.0025, 0.05),
+        sample_rate=1.0,
+        supp_factor=0.01,
+        sw_flat_earth_transform=True,
+        vp_res=0.0025,
+        vs_res=0.0025,
+        ro_res=0.05,
     )
     compare(model, 1000.0, 0.0, [60.0 * degree, 90.0 * degree], 2.0, 160, controls)

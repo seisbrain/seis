@@ -202,13 +202,13 @@ pub struct Params {
     /// The boundary condition at the bottom (hprep96 `-BH`, `-BF`, `-BR`).
     pub bottom_boundary: Boundary,
     /// The time (s, at least 0) from the start of each trace to its first
-    /// P arrival, or to distance / `reduction_velocity` when that is set
+    /// P arrival, or to distance / `vred` when that is set
     /// (hprep96's `TSHIFT` is `-lead`); `None` for
     /// `seis_greens::band::LEAD_PERIODS` periods of `max_frequency`.
     pub lead: Option<f64>,
     /// The reduction velocity in m/s (hprep96's `VRED`; infinity for traces
     /// that all start at `-lead`), `None` to start at the first P arrival.
-    pub reduction_velocity: Option<f64>,
+    pub vred: Option<f64>,
     /// Reproduce hprep96, hspec96 and hpulse96 where the rewrite improves
     /// them (see `PORTING.md`): no taper at the top of the band, no
     /// correction of the static offset aliased from the following FFT
@@ -229,7 +229,7 @@ impl Default for Params {
             top_boundary: Boundary::Free,
             bottom_boundary: Boundary::Halfspace,
             lead: None,
-            reduction_velocity: None,
+            vred: None,
             legacy_hspec96: false,
         }
     }
@@ -260,11 +260,11 @@ impl Params {
         if let Some(v) = self.max_frequency {
             positive(v, "max_frequency")?;
         }
-        if let Some(v) = self.reduction_velocity
+        if let Some(v) = self.vred
             && v.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
         {
             return Err(Error::Input(
-                "reduction_velocity: must be positive (infinity: t0 = -lead)".into(),
+                "vred: must be positive (infinity: t0 = -lead)".into(),
             ));
         }
         if let Some(v) = self.lead
@@ -495,7 +495,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         for &hr in &rd {
             for &r in &dist {
                 let tp = first_p(model, hs, hr, r);
-                let start = params.reduction_velocity.map_or(tp, |v| r / (v / 1000.0)) - lead;
+                let start = params.vred.map_or(tp, |v| r / (v / 1000.0)) - lead;
                 // the band-limited response rings before the arrival, and
                 // the inverse FFT wraps what comes before a trace into it,
                 // amplified by the damping (the original allows it)
@@ -505,7 +505,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
                         "a trace would start at {start:.3} s, less than 1 / max_frequency \
                          ({least:.3} s) before its first P arrival at {tp:.3} s (source depth {} \
                          m, receiver depth {} m, distance {} m): raise lead or \
-                         reduction_velocity, as the band-limited response rings before the arrival",
+                         vred, as the band-limited response rings before the arrival",
                         hs * 1000.0,
                         hr * 1000.0,
                         r * 1000.0
@@ -875,7 +875,7 @@ mod tests {
                 ..Params::default()
             },
             Params {
-                reduction_velocity: Some(0.0),
+                vred: Some(0.0),
                 ..Params::default()
             },
             Params {

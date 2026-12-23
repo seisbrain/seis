@@ -58,20 +58,22 @@ def write_input(
     t_start: float = 0.0,
     t_reduce: float = 0.0,
     sw_algorithm: int = 0,
-    slowness_window: Sequence[float] = (0.0, 0.0, 0.0, 0.0),
-    wavenumber_sampling: float = 2.5,
-    aliasing_suppression: float = 0.1,
-    filter_surface_effects: int = 0,
-    wavelet_duration_samples: float = 4.0,
-    flat_earth: bool = False,
-    gradient_resolution: Sequence[float] = (0.001, 0.001, 0.001),
+    slw: Sequence[float] = (0.0, 0.0, 0.0, 0.0),
+    sample_rate: float = 2.5,
+    supp_factor: float = 0.1,
+    isurf: int = 0,
+    wavelet_duration: float = 4.0,
+    sw_flat_earth_transform: bool = False,
+    vp_res: float = 0.001,
+    vs_res: float = 0.001,
+    ro_res: float = 0.001,
 ) -> None:
     """
     Write a QSEIS input file computing the Green's functions of all six
     source types with the tapered Heaviside wavelet (a step source).
 
-    Inputs are in SI units (m, s, m/s, kg/m³, s/m; ``gradient_resolution``
-    as fractions) and are converted to QSEIS's (km, km/s, g/cm³, s/km,
+    Inputs are in SI units (m, s, m/s, kg/m³, s/m; ``vp_res``, ``vs_res`` and
+    ``ro_res`` as fractions) and are converted to QSEIS's (km, km/s, g/cm³, s/km,
     percent). The model is QSEIS's: nodes from the free surface down, with
     values linear between nodes at different depths.
     """
@@ -85,13 +87,13 @@ def write_input(
         f"{_g(t_start)} {_g(dt * (n - 1))} {int(n)}",
         f"1 {_g(t_reduce / km)}",
         str(int(sw_algorithm)),
-        " ".join(_g(s * km) for s in slowness_window),
-        _g(wavenumber_sampling),
-        _g(aliasing_suppression),
-        str(int(filter_surface_effects)),
+        " ".join(_g(s * km) for s in slw),
+        _g(sample_rate),
+        _g(supp_factor),
+        str(int(isurf)),
         "0 0.0",
         "0",
-        f"{_g(wavelet_duration_samples)} 2",
+        f"{_g(wavelet_duration)} 2",
         "(1.0,0.0)",
         "0",
         "# no roots",
@@ -102,8 +104,8 @@ def write_input(
         "0",
         "0",
         "0.0",
-        "1" if flat_earth else "0",
-        " ".join(_g(100.0 * g) for g in gradient_resolution),
+        "1" if sw_flat_earth_transform else "0",
+        " ".join(_g(100.0 * g) for g in (vp_res, vs_res, ro_res)),
         str(len(depth)),
     ]
     for i, row in enumerate(zip(depth, vp, vs, density, qp, qs, strict=True)):

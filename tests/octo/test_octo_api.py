@@ -1103,7 +1103,7 @@ class TestCatalog:
             picks, dataset.inventory, dataset.model, depth_range=(0, 30000.0), **STRICT
         )
         assert isinstance(tables, T.EventTables)
-        cat = T.to_obspy(tables)
+        cat = T.to_catalog(tables)
         assert isinstance(cat, Catalog)
         assert len(cat) == len(dataset.truth)
         true_ids = set(T.to_tables(dataset.catalog).picks["resource_id"])
@@ -1131,8 +1131,8 @@ class TestCatalog:
             picks, dataset.inventory, dataset.model, depth_range=(0, 30000.0), **STRICT
         )
         for located in (
-            T.to_obspy(hi.locate(tables, dataset.inventory, dataset.model)),
-            T.to_obspy(nll.locate(tables, dataset.inventory, dataset.model)),
+            T.to_catalog(hi.locate(tables, dataset.inventory, dataset.model)),
+            T.to_catalog(nll.locate(tables, dataset.inventory, dataset.model)),
         ):
             assert len(located) == len(dataset.truth)
             for event in located:

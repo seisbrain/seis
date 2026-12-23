@@ -64,6 +64,7 @@ from shared import isola_example, requires_reference
 
 import seis.source.isola as isola
 from seis import greens, source
+from seis.greens._synth import basis_arrays
 from seis.source.isola import io
 from seis.test.reference import isola as ref
 
@@ -295,9 +296,9 @@ def test_forward():
         source_depths=[depth],
         distances=ex.distance,
         sampling_rate=1 / dt,
-        duration=1023 * dt,
+        duration=1007 * dt,  # (after a lead of 16 samples)
     )
-    out = greens.basis_seismograms_arrays(
+    out = basis_arrays(
         store,
         source_depth=depth,
         receiver_depth=0.0,
@@ -343,14 +344,14 @@ def test_event20_end_to_end():
         source_depths=depths,
         distances=ex.distance,
         sampling_rate=1 / dt,
-        duration=1023 * dt,
+        duration=1023 * dt - 8.0,  # (after a lead of 8 s)
         max_frequency=0.5,
     )
     ns = len(ex.distance)
 
     def elementary(start, stop):
         k = stop - start
-        out = greens.basis_seismograms_arrays(
+        out = basis_arrays(
             store,
             source_depth=np.repeat(depths[start:stop], ns),
             receiver_depth=0.0,

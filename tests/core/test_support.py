@@ -11,6 +11,7 @@ import math
 import re
 import warnings
 from contextlib import nullcontext
+from functools import partial
 
 import numpy as np
 import pandas as pd
@@ -25,7 +26,7 @@ import seis.locate.hypoinverse as hypo
 from seis import examples, greens, source
 from seis.core import _pydantic as sc
 from seis.core import _relative as relative
-from seis.core import select, to_obspy, traveltime, velocity
+from seis.core import select, to_catalog, traveltime, velocity
 from seis.core import tables as T
 from seis.core.velocity import (
     layer_nodes,
@@ -215,7 +216,7 @@ class TestRelative:
         # A pP pick is left out wherever picks are read for the programs:
         # phase_picks (HASH, Hypoinverse, NonLinLoc, HypoDD), pick_table and
         # catalog differential times (GrowClust, HypoDD).
-        cat = to_obspy(small_synthetic.catalog)
+        cat = to_catalog(small_synthetic.catalog)
         pick = cat.events[0].picks[0]
         assert pick.phase_hint == "P"
         before = (
@@ -306,7 +307,7 @@ class TestRelative:
     def test_missing_depth_is_skipped(self, small_synthetic):
         # An origin without a depth is not a surface hypocentre: its event
         # is left out of the pairs, with one warning naming it.
-        cat = to_obspy(small_synthetic.catalog)
+        cat = to_catalog(small_synthetic.catalog)
         full = relative.catalog_differential_times(cat, max_separation=1e6)
         first = cat.events[0]
         first.preferred_origin().depth = None
@@ -341,7 +342,7 @@ class TestRelative:
     def test_catalog_differential_times_brute_force(self):
         from shared import make_synthetic
 
-        cat = to_obspy(make_synthetic(n_events=8, n_stations=5, seed=7).catalog)
+        cat = to_catalog(make_synthetic(n_events=8, n_stations=5, seed=7).catalog)
         e = cat.events
         # Arrival weights, a repeated pick (the first one counts) and an
         # event without a reference origin.
@@ -457,12 +458,12 @@ class TestVelocity:
             {"depth": [0.0, 4e3], "vp": [5e3, 6e3], "vs": [2.9e3, 3.5e3]}
         ).assign(density=rho, qp=300.0, qs=150.0)
         table.to_csv(path := tmp_path / "model.csv", index=False)
-        columns = {name: table[name].to_numpy() for name in table}
         grid = dict(source_depths=[2e3], distances=[1e4], sampling_rate=2.0)
         medium = dict(vp=5e3, vs=2.9e3, density=density)
         data = examples.make_source(n_events=1, n_stations=2)
-        spectra = (data.catalog, data.inventory, data.model)
-        spectra += (source.spectra(data.catalog, data.waveforms),)
+        spectra = source.spectra(data.catalog, data.waveforms)
+        fit = partial(source.fit_spectra, data.catalog, data.inventory)
+        model = data.model
         for make in (
             lambda: layered_model(
                 table["depth"], table["vp"], table["vs"], density=rho
@@ -471,10 +472,9 @@ class TestVelocity:
             lambda: dispersion(table, [1.0, 2.0]),
             lambda: greens.hspec96.compute(table, duration=20.0, **grid),
             lambda: greens.qseis.compute(table, duration=20.0, **grid),
-            lambda: greens.qseis.compute_arrays(**columns, duration=20.0, **grid),
             lambda: greens.wholespace.compute(**medium, **grid),
-            lambda: greens.wholespace.compute_arrays(**medium, **grid),
-            lambda: source.fit_spectra(*spectra, density=density),
+            lambda: fit(model, spectra, density=density),
+            lambda: fit(model.assign(density=density), spectra),
         ):
             with pytest.raises(ValueError, match=got) if refused else nullcontext():
                 make()
@@ -593,13 +593,18 @@ class TestVelocity:
         unnamed = pd.DataFrame(dict(m))
         assert check(unnamed).attrs == {"name": "seis"} and unnamed.attrs == {}
 
+    def test_a_masked_value_is_a_missing_one(self):
+        vs = np.ma.masked_values([1800.0, -1.0], -1.0)
+        with pytest.raises(ValueError, match="must be finite"):
+            velocity.layered_model([0.0, 100.0], [3000.0, 4000.0], vs)
+
     def test_a_taup_profile_is_no_layered_model(self):
         """Its velocities are linear between the rows."""
         profile = pd.DataFrame(
             {"depth": [0.0, 4.0], "vp": [5000.0, 6000.0], "vs": [3000.0, 3500.0]}
         ).assign(discontinuity="")
         for check in (velocity.check_layered_model, velocity.check_velocity_model):
-            with pytest.raises(ValueError, match=r"TauP profile.*from_profile\(\)"):
+            with pytest.raises(ValueError, match=r"TauP profile.*from_profile\("):
                 check(profile)
 
     def test_check_velocity_model(self):
@@ -875,7 +880,7 @@ class TestPickTableGuarantees:
     def test_rows_in_catalog_order(self, small_synthetic):
         # Hypoinverse relies on it: event_index never decreases and is never
         # -1, also with repeated event ids.
-        cat = to_obspy(small_synthetic.catalog)
+        cat = to_catalog(small_synthetic.catalog)
         doubled = cat + cat.copy()
         table = events.pick_table(doubled)
         index = table["event_index"].to_numpy()
@@ -888,7 +893,7 @@ class TestPickTableGuarantees:
             ]
 
     def test_repeated_pick_keeps_the_event(self, small_synthetic):
-        cat = to_obspy(small_synthetic.catalog)
+        cat = to_catalog(small_synthetic.catalog)
         bad = cat.events[1]
         bad.picks.append(copy.deepcopy(bad.picks[0]))  # the same id again
         with pytest.warns(DataSkippedWarning, match=re.escape(bad.resource_id.id)):
@@ -1100,7 +1105,7 @@ class TestRelocationInputs:
         assert list(out.columns) == relative.DT_COLUMNS
 
     def test_event_numbers_name_copies(self, small_synthetic):
-        cat = small_synthetic.catalog + to_obspy(small_synthetic.catalog)
+        cat = small_synthetic.catalog + to_catalog(small_synthetic.catalog)
         numbers = relative.event_numbers(cat)
         first = cat[0].resource_id.id
         n = len(small_synthetic.catalog)

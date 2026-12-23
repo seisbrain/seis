@@ -12,7 +12,7 @@ Background on `seis.catalog`: its methods, validation and licence. To use it, se
 - **Declustering:** the windows of @gardner1974, the links of @reasenberg1985, and the nearest neighbours of @baiesi2004 and @zaliapin2008, divided as by @zaliapin2013.
 - **ETAS:** the model of @ogata1998 and @zhuang2002, as in version 4.1.0 of the program [etas](https://github.com/lmizrahi/etas) of @mizrahi2021.
 - **Planes of events:** @truttmann2023, and version 0.1.1 of their program, [hypo_fault_imaging](https://github.com/sandrotruttmann/hypo_fault_imaging).
-- **Faults that events lie on:** @sawaki2025, and version 0.2.0 of their program, [FaultNVC](https://www.gsj.jp/publications/pub/openfile/openfile0759.html); the clusters of @campello2013, and the trials of @hennig2007.
+- **Faults that events lie on:** @sawaki2025, and version 0.2.0 of their program, [FaultNVC](https://www.gsj.jp/publications/pub/openfile/openfile0759.html); the clusters of @campello2013, the trials of @hennig2007 and the sizes of @ouillon2008.
 - **Instability of a plane:** @vavrycuk2014.
 
 ## Method
@@ -43,7 +43,7 @@ which for $\Delta \to 0$ is their $\ln 10 \; b^2 \sigma_{\bar{M}}$. It covers th
 - It is common practice, and the default of SeismoStats.
 - @woessner2005 found former techniques 0.2 too low on average in the aftershocks of the 1992 Landers earthquake. That is one sequence, not a rule for every catalog: in their synthetic catalogs the fullest bin was about 0.1 too low, as [Mignan and Woessner (2012)](https://doi.org/10.5078/corssa-00180805) report. Only the abstract of the paper of 2005 was read.
 
-`correction=0` gives the fullest bin itself, which is right for a catalog that has every event from some magnitude on and few or none below it, such as one that was cut there.
+A `correction` of 0 gives the fullest bin itself, which is right for a catalog that has every event from some magnitude on and few or none below it, such as one that was cut there.
 
 **Goodness of fit.** For each cutoff, with $B_j$ the number of events in bin $j$ or above and $S_j = n \, 10^{-b (M_j - M_c)}$ the same number by the law fitted there,
 
@@ -71,13 +71,13 @@ $$
 t_j - t_i \le \tau, \qquad d_{ij} \le \min\left(f \, r(M_i) + r(M_1), \; 30\ \text{km}\right), \qquad r(M) = 0.011 \cdot 10^{0.4 M}\ \text{km},
 $$
 
-where $d_{ij}$ is the distance between hypocentres, $f$ is `radius_factor` and $M_1$ is the largest magnitude of the cluster of $i$ so far. The time $\tau$ is `tau_min` for an event that is in no cluster or is the largest of its own; at a time $t$ after the largest event it is
+where $d_{ij}$ is the distance between hypocentres, $f$ is `rfact` and $M_1$ is the largest magnitude of the cluster of $i$ so far. The time $\tau$ is `taumin` for an event that is in no cluster or is the largest of its own; at a time $t$ after the largest event it is
 
 $$
 \tau = \frac{-\ln(1 - p) \, t}{10^{2 (\Delta M - 1) / 3}}, \qquad \Delta M = (1 - x_k) M_1 - M_c,
 $$
 
-between `tau_min` and `tau_max`: the time within which the next aftershock is expected with probability $p$, if their rate falls as $1/t$. A link between two clusters makes them one.
+between `taumin` and `taumax`: the time within which the next aftershock is expected with probability $p$ (`p1`), if their rate falls as $1/t$. A link between two clusters makes them one.
 
 **Nearest neighbours.** The parent of an event is the earlier event with the least $\eta = t \, r^{d} \, 10^{-b M}$, with $t$ in years, $r$ in km and $M$ the magnitude of the earlier event. Its factors, the rescaled time $t \, 10^{-b M / 2}$ and the rescaled distance $r^d \, 10^{-b M / 2}$, are given too, as the two groups of events are clearest in a plot of one against the other. The links with $\eta$ below the threshold make the clusters. Without a `threshold`, two normal distributions are fitted to $\log_{10} \eta$ by expectation maximization, starting from the split of the values with the least variance on both sides, and the threshold is where an event is as likely to be of the one as of the other. It comes with a `PoorFitWarning` if the sum of the two distributions has one peak instead of two, or if the fit has not converged in 2000 steps. If the two do not cross between their means, there is no threshold, and `ValueError` is raised.
 
@@ -155,7 +155,7 @@ The default is 8, not the paper's 5. That loses planes on sparse faults, as in t
 
 **The distance** between two events $k$ and $l$ with positions $\mathbf{x}$ and normals $\mathbf{n}$ is $\sqrt{|\mathbf{x}_k - \mathbf{x}_l|^2 / s^2 + 2\,(1 - |\mathbf{n}_k \cdot \mathbf{n}_l|)}$, where $s^2$ is the sum of the variances of the positions along the three axes. So two planes at a right angle are as far apart as two places at $1.4\,s$.
 
-**The groups** are those of HDBSCAN [@campello2013]. Two events are then as far apart as the largest of their distance and the distances of each to its neighbour number `min_events`. As a limit on this distance falls, the events fall apart into groups, and those of at least `min_events` form a hierarchy. Of a group and those within it, the ones with the greater excess of mass are taken: the sum over the events of how much farther the inverse of the limit can rise until the event leaves the group. A plane is fitted to each group by its covariance, as above, and those with $\lambda_2 / \lambda_3$ above `min_planarity` are kept.
+**The groups** are those of HDBSCAN [@campello2013]. Two events are then as far apart as the largest of their distance and the distances of each to its neighbour number `min_events`. As a limit on this distance falls, the events fall apart into groups, and those of at least `min_events` form a hierarchy. Of a group and those within it, the ones with the greater excess of mass are taken: the sum over the events of how much farther the inverse of the limit can rise until the event leaves the group. A plane is fitted to each group by its covariance, as above, and those with $\lambda_2 / \lambda_3$ above `min_planarity` are kept. Its sides are $\sqrt{12}$ times the standard deviation of the events along the strike and the dip, those of a rectangle that the events fill evenly [@ouillon2008], and its centre is their mean.
 
 **Scattered events.** Groups that are far apart split at a large distance, so in the paper each has the scattered events of its neighbourhood too. seis leaves out the events of less than a third of the density (the inverse of the limit) at which half of the group is still together. On a plane the density goes with the square root of the events per area, so a fault ends where these are nine times sparser than on most of it. With a half, faults with few events towards their ends came out too short, and with a quarter some scattered events stayed.
 
@@ -173,7 +173,7 @@ The default is 8, not the paper's 5. That loses planes on sparse faults, as in t
 
 What each method makes of the b-value, over 1000 catalogs of about 2000 events with b = 1, rounded to 0.1. Each cell has the mean error of b, and how often b ± 1.96 standard deviations holds the truth, which should be 95 %.
 
-| Events are missing | default (+ 0.2) | `correction=0` | `"goodness_of_fit"` | with 90 % | `"b_value_stability"` | `b_positive` |
+| Events are missing | default (+ 0.2) | `correction` of 0 | `"goodness_of_fit"` | with 90 % | `"b_value_stability"` | `b_positive` |
 |---|---|---|---|---|---|---|
 | none above 0.95, all below | 0 %, 94 % | 0 %, 96 % | 0 %, 96 % | 0 %, 96 % | 0 %, 94 % | 0 %, 94 % |
 | gradually, half of them at 0.9 | −1 %, 93 % | −5 %, 40 % | −6 %, 28 % | −14 %, 0 % | −2 %, 81 % | −10 %, 4 % |
@@ -237,17 +237,18 @@ Events on made-up faults of any strike and a dip of 20 to 90 degrees, 3 to 9 km 
 
 | Faults, events on each, scattered events | Faults found | Error of the normal, cone (medians) | Cone holds the true normal | Length, width (medians) |
 |---|---|---|---|---|
-| 1, 100 to 500, none | 100 % | 0.2°, 1.0° | 100 % | 1.00, 1.04 |
-| 1, 100 to 500, 10 % | 100 % | 0.3°, 1.0° | 100 % | 1.00, 1.05 |
-| 1, 100 to 500, 30 % | 100 % | 0.5°, 1.4° | 99 % | 1.01, 1.07 |
-| 3, 100 to 500, 10 % | 76 % | 0.4°, 1.7° | 98 % | 1.01, 1.08 |
-| 3, 100 to 500, 10 %, errors of 200 m | 39 % | 2.2°, 8.1° | 98 % | 1.12, 1.40 |
-| 3, 100 to 500, 30 % | 74 % | 0.6°, 2.3° | 99 % | 1.02, 1.14 |
-| 6, 50 to 500, 10 % | 60 % | 0.6°, 2.2° | 99 % | 1.01, 1.07 |
-| 4, 30 to 80, 10 % | 30 % | 2.2°, 12° | 96 % | 0.97, 1.02 |
-| 8, 200 to 1,000, 20 %, centres in 40 by 40 by 3 km | 98 % | 0.2°, 1.0° | 98 % | 1.02, 1.08 |
+| 1, 100 to 500, none | 100 % | 0.2°, 1.0° | 100 % | 1.00, 1.01 |
+| 1, 100 to 500, 10 % | 100 % | 0.3°, 1.0° | 100 % | 1.00, 1.01 |
+| 1, 100 to 500, 30 % | 100 % | 0.5°, 1.4° | 99 % | 1.00, 1.01 |
+| 3, 100 to 500, 10 % | 76 % | 0.4°, 1.7° | 98 % | 0.99, 1.00 |
+| 3, 100 to 500, 10 %, errors of 200 m | 39 % | 2.2°, 8.1° | 98 % | 1.01, 1.07 |
+| 3, 100 to 500, 30 % | 74 % | 0.6°, 2.3° | 99 % | 0.99, 1.01 |
+| 6, 50 to 500, 10 % | 60 % | 0.6°, 2.2° | 99 % | 0.97, 0.99 |
+| 4, 30 to 80, 10 % | 30 % | 2.2°, 12° | 96 % | 0.96, 1.02 |
+| 8, 200 to 1,000, 20 %, centres in 40 by 40 by 3 km | 98 % | 0.2°, 1.0° | 98 % | 0.99, 1.00 |
 
-- **Sizes** are those of the rectangle that holds all events, so errors of location make them too large, and so does a scattered event close to the fault. Of the planes in the first row of three faults, one in ten was more than 12 % too long, and one in ten more than 31 % too wide. Where the events thin out towards the ends of a fault, the rectangle stops short of the last ones: with normally distributed events by 10 % of the length beside other faults, and by 28 % on a fault alone. Events far away can so change the length of a single fault: 40 events 6 km away made it 4 to 23 % longer in four made-up catalogs, as the fault is then a group among others.
+- **Sizes** are those of a rectangle that the events fill evenly, so one event has little say. From the first event to the last, a scattered event close to the fault or the location errors make it larger. In the first row of three faults one plane in ten was then more than 28 % too wide, and with errors of 200 m half of them more than 40 %; here that is 4 % and 7 %. On a fault alone the length is a little less sure than from the first event to the last, 1.8 % off instead of 0.9 % (medians).
+- **Events that crowd in the middle of a fault** make it come out too small: with normally distributed events each side is 3.5 standard deviations long, and holds 92 % of them.
 - **What is returned is mostly a fault.** In the rows of several faults, 95 to 98 % of the planes were of one fault, and 82 % of those with 30 to 80 events. A random cloud of 500 or 3,000 events, a dense ball of 300 and events along a line gave none, but for 2 planes in 100 lines.
 - **What is not found** is mostly missed by the clusters, not dropped by the trials: of 120 faults in catalogs of three, the clusters had 108 and the trials kept 96.
 - **`membership`** is right where it is high. In the first row of three faults, 97 % of the events with at least 0.95 were on that fault, 80 % of those from 0.8 to 0.95, 72 % from 0.6 to 0.8 and 66 % below.
@@ -303,12 +304,12 @@ The planes of events follow the paper and the authors' program, which was read. 
 - **Known b and a:** for 100,000 events of b = 0.7, 1.0 and 1.5, continuous and in bins of 0.1 and 0.5, `b_value` and `b_positive` are within three standard deviations of the truth, and `a_value` is within 0.01 b.
 - **Uncertainty:** over 3000 catalogs of 300 events, the true b is within one standard deviation in about 68 % and within 1.96 in about 95 %, for `b_value` and `b_positive`, in bins of 0, 0.1 and 0.5.
 - **Known completeness:** all three methods find the magnitude below which four of five events were removed (maximum curvature without its correction, goodness of fit with 97 %).
-- **CLUSTER2000** on 200 synthetic catalogs of 60 events, with radius factors of 3, 10 and 20: `decluster_links` gives the same clusters in all of the 390 cases that do not depend on the known differences in distance (below), with 13,276 events in clusters.
+- **CLUSTER2000** on 200 synthetic catalogs of 60 events, with radius factors of 3, 10 and 20: `method="links"` gives the same clusters in all of the 390 cases that do not depend on the known differences in distance (below), with 13,276 events in clusters.
 - **bruces 0.5.0** on 12 synthetic catalogs of 333 to 978 events: the nearest-neighbour distances agree within the differences of distance and year (1.3 to 1.7 %), and the main shocks by windows are the same but for 2 events, which bruces has in the window of an aftershock. The fitted threshold agrees within 2 % with that of a Gaussian mixture of scikit-learn.
 - **Planted sequences:** aftershocks 0.1 % inside each limit of the windows and links are found, those 0.1 % outside are not. Windows and nearest neighbours are the same as by comparing all pairs one by one.
 - **etas 4.1.0** on its example, the 4454 earthquakes of magnitude 3.6 and larger in California from 1971 to 2021, with the 2350 in its polygon from 1981 to 2006 to explain. With one term of its likelihood mended ([below](#differences-from-etas)) and with its three simplifications, seis finds the same parameters within 2 % of their uncertainties, and the probability of each event to be a background event within 0.001. The numbers of events, their magnitudes, distances and delays in 100 simulated catalogs of each program have the same distributions: `tests/oracle_tests/test_catalog.py`.
 - **hypo_fault_imaging 0.1.1** on its example, the 314 relocated events of the St. Léonard sequence with their location errors, at a distance of 100 m, with `min_events=5` and 1000 samples: 233 events have a plane in both, 231 of them the same ones. The normals of these are 0.17° apart (median) and 0.6° at most, which is the scatter of the samples: with exact locations, they agree to 0.02°. Both find the same two main planes, with strike and dip of 102° and 89°, and of 270° and 85° (to 0.1°). Smaller runs of the same are in `tests/oracle_tests/test_catalog.py`.
-- **FaultNVC 0.2.0** (with `hdbscan` 0.8.44 and no `cluster_selection_epsilon`) on its first example, 2,300 made-up events, with three settings, and on 5 catalogs of three made-up faults. seis's rule on scattered events was left out, which FaultNVC doesn't have: 17 of the 21 planes that seis then returns have exactly the events of one of the program, with the same strike and dip to 0.2° and length and width to 20 m: `tests/oracle_tests/test_catalog.py`. In the other 4 the program has one event more, whose links to two groups have exactly the same length ([below](#differences-from-faultnvc)). At St. Léonard, with 20, 30 and 50 neighbours, both have the same two planes, but for one event on one of them. Among all planes of the program, seis returns those that its trials find again. Run here, the program gives the planes that its archive has for the example.
+- **FaultNVC 0.2.0** (with `hdbscan` 0.8.44 and no `cluster_selection_epsilon`) on its first example, 2,300 made-up events, with three settings, and on 5 catalogs of three made-up faults. seis's rule on scattered events was left out, which FaultNVC doesn't have: 17 of the 21 planes that seis then returns have exactly the events of one of the program, with the same strike and dip to 0.2°: `tests/oracle_tests/test_catalog.py`. In the other 4 the program has one event more, whose links to two groups have exactly the same length ([below](#differences-from-faultnvc)). At St. Léonard, with 20, 30 and 50 neighbours, both have the same two planes, but for one event on one of them. Among all planes of the program, seis returns those that its trials find again. Run here, the program gives the planes that its archive has for the example.
 - **Clusters:** 3,000 random sets of up to 45 points, many with equal distances, give the clusters of the definition, evaluated from the top down with all pairs.
 - **Known planes and faults:** [above](#known-planes).
 
@@ -321,7 +322,7 @@ The planes of events follow the paper and the authors' program, which was read. 
 
 ## Differences from CLUSTER2000
 
-- The defaults of `tau_min` (1 day) and `p` (0.95) are those that @vanstiphout2012 give as standard. CLUSTER2000 has 2 days and 0.99 built in. For its results: `decluster_links(catalog, 1.5, tau_min=2 * 86400, p=0.99)`.
+- The defaults of `taumin` (1 day) and `p1` (0.95) are those that @vanstiphout2012 give as standard. CLUSTER2000 has 2 days and 0.99 built in. For its results: `decluster(catalog, method="links", completeness_magnitude=1.5, settings={"taumin": 2 * 86400, "p1": 0.99})`.
 - The completeness magnitude is an argument. CLUSTER2000 always has 1.5, whatever smallest magnitude it is given.
 - An event in no cluster reaches $f \, r(M)$. CLUSTER2000 adds 11 m, the radius of an event of magnitude 0.
 - Distances are not reduced by the errors of the locations, which CLUSTER2000 can do.
@@ -344,13 +345,14 @@ etas also has a completeness that changes in time and space, a background and pr
 - The uncertainty is a cone in degrees, not the parameters of a Kent distribution.
 - Location errors can be an ellipse in any direction. The program takes errors along east, north and depth.
 - Positions are latitude, longitude and depth on the ellipsoid, not coordinates of a flat Earth. At 5° of longitude from the centre of such coordinates, at 37° N, north is off by 3°, and every strike with it.
-- The mean location error, strike and dip are not rounded to whole metres and degrees, and `max_time_difference` counts seconds. The program loses the minutes of origin times and cuts time differences to whole hours.
+- The mean location error, strike and dip are not rounded to whole metres and degrees, and `max_time_separation` counts seconds. The program loses the minutes of origin times and cuts time differences to whole hours.
 - Classification of the faults, focal mechanisms and stress, which the program does too, are not in this function; for the last two there is `compare_planes`.
 
 ## Differences from FaultNVC
 
 - FaultNVC returns every group, flat or not. seis tests them with halves of the events, and returns those that are flat and found again. A random cloud of 500 events has about four groups.
-- Scattered events that are far from the others of a group are not on its plane. FaultNVC has them there, which makes faults too large: in 20 catalogs of three faults with 510 events, 60 scattered ones made the largest 1.8 times as long and 2.3 times as wide as it is, and here 1.02 and 1.09 times. With 150 scattered events, the smallest was 2.6 and 4.0 times as large, and is 1.02 and 1.09 times here.
+- Scattered events that are far from the others of a group are not on its plane. FaultNVC has them there, which makes faults too large: in 20 catalogs of three faults with 510 events, 60 scattered ones made the largest 1.8 times as long and 2.3 times as wide as it is, and here 1.02 and 1.09 times, from the first event to the last. With 150 scattered events, the smallest was 2.6 and 4.0 times as large, and is 1.02 and 1.09 times here.
+- The size of a plane is that of a rectangle which its events fill evenly ([why](#known-faults)). In FaultNVC it reaches from the first event to the last.
 - A catalog of one fault gives its plane. FaultNVC cuts it into pieces.
 - `min_events` is one number. FaultNVC has three, for the normals, the neighbour in the distance and the smallest group.
 - `cluster_selection_epsilon`, a distance without a unit below which FaultNVC joins groups, is left out. Its first example needs 0.3 to have one fault in one piece; a larger `min_events` does the same.
@@ -361,7 +363,7 @@ etas also has a completeness that changes in time and space, a background and pr
 
 These functions look at every pair of events:
 
-- `decluster_nearest_neighbors`: 100,000 events take 5 to 8 s on 24 threads, or a minute on one.
+- `decluster` with nearest neighbours: 100,000 events take 5 to 8 s on 24 threads, or a minute on one.
 - `fit_etas`: 10,500 events took 0.6 s and 15 MB, and 94,000 events 19 s and 100 MB, on 8 threads (etas took 37 s and 590 MB for the smaller catalog, on one).
 - `fault_planes`, in every trial: with 200 trials on 8 threads, 1,000 events take 0.1 s, 10,000 take 8 s and 30,000 take 33 s, on a machine with other work.
 
@@ -386,7 +388,7 @@ The functions `fit_etas` and `simulate_etas` are a derivative work of etas 4.1.0
 - The ETAS model has one completeness magnitude for all times, no depths, and round zones of aftershocks, which those of large ruptures are not.
 - No keyword holds a parameter fixed, or gives other distributions than those above.
 - `event_planes` has no choice of `max_separation`, and takes the errors of location of different events as independent. So does `fault_planes`.
-- The planes are rectangles that hold all their events. A fault that bends is one plane or several.
+- The planes are rectangles, and their [size](#known-faults) takes the events as spread evenly. A fault that bends is one plane or several.
 - `compare_planes` gives no uncertainty of its own: it depends on those of the planes, the mechanisms and the stress.
 
 ## References

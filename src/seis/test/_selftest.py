@@ -550,7 +550,7 @@ def _check_specfem2d(data: _Data) -> str:
 
     rock = {"vp": 3464.0, "vs": 2000.0, "density": 2300.0}
     model = velocity.layered_model([0.0], [3464.0], [2000.0], density=[2300.0])
-    section = sf2.section(model, x=(0.0, 4000.0), bottom=2000.0)
+    section = sf2.section(model, x=(0.0, 4000.0), max_depth=2000.0)
     mesh = sf2.mesh(section, max_frequency=10.0)
     source = sf2.source(2000.0, 300.0, moment_tensor=[1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
     receiver = pd.DataFrame({"x": [2500.0], "depth": [0.0]})
@@ -571,7 +571,6 @@ def _check_greens(data: _Data) -> str:
         "source_depths": [8000.0],
         "distances": [5950.0, 6000.0, 6050.0],  # the station is at 6 km
         "sampling_rate": 20.0,
-        "max_frequency": 1.0,
     }
     station = pd.DataFrame(
         {
@@ -588,7 +587,11 @@ def _check_greens(data: _Data) -> str:
             0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=tensor, **source
         )
         [patch] = greens.seismograms(
-            store, source, station, components="ZRT", interpolation="nearest"
+            store,
+            source,
+            station,
+            components="ZRT",
+            settings={"interpolation": "nearest"},
         )
         return patch.data
 
@@ -612,7 +615,7 @@ def _check_greens(data: _Data) -> str:
     tensor = np.array([-0.4, 0.1, 0.3, 0.2, -0.5, 0.6]) * 1e15
     one, other = (
         at_station(
-            engine.compute(model, duration=16.0, **grid),
+            engine.compute(model, duration=12.0, max_frequency=1.0, **grid),
             tensor,
             source_time_function="brune",
             duration=1.0,
@@ -831,7 +834,7 @@ def _check_isola(data: _Data) -> str:
         source_depths=depths,
         distances=[33000.0, 33250.0, 33500.0],
         sampling_rate=1.0,
-        duration=110.0,
+        duration=94.0,
     )
     event = {"event_id": ["event"], "time": ["2024-01-01"], "depth": [8000.0]}
     event |= {"latitude": [0.0], "longitude": [0.0]}
@@ -973,9 +976,9 @@ def _check_catalog(data: _Data) -> str:
     )
     source = {"events": events}
     for name, found in {
-        "windows": catalog.decluster_windows(source),
-        "links": catalog.decluster_links(source, 2.0),
-        "neighbours": catalog.decluster_nearest_neighbors(source, threshold=1e-5),
+        "windows": catalog.decluster(source, method="windows"),
+        "links": catalog.decluster(source, method="links", completeness_magnitude=2.0),
+        "neighbours": catalog.decluster(source, settings={"threshold": 1e-5}),
     }.items():
         clusters = found["cluster_id"].tolist()
         _expect(clusters == [0, 0, 0, 1, 2], f"clusters by {name}: {clusters}")
@@ -992,7 +995,9 @@ def _check_catalog(data: _Data) -> str:
         }
     )
     errors = {"horizontal_uncertainty": 5.0, "depth_uncertainty": 5.0}
-    planes = catalog.event_planes({"events": fault}, 150.0, n_trials=100, **errors)
+    planes = catalog.event_planes(
+        {"events": fault}, max_separation=150.0, n_trials=100, **errors
+    )
     dip = planes["dip"].median()
     _expect(abs(dip - 45.0) < 1.0, f"a fault with a dip of {dip:.1f}, not 45")
     faults, _ = catalog.fault_planes({"events": fault}, n_trials=50, **errors)

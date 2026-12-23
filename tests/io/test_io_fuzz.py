@@ -29,7 +29,8 @@ from shared import layers_dataset
 
 import seis.io as sio
 from seis.core.stations import channel_table
-from seis.io import _registry, _source, table
+from seis.io import _registry, _source
+from seis.io._format import KINDS
 
 READERS = {
     "stations": sio.read_stations,
@@ -46,19 +47,19 @@ def _valid_files() -> list[bytes]:
     out = []
     for fmt in ("csv", "parquet"):
         buf = io.BytesIO()
-        sio.write_stations(stations(), buf, format=fmt)
+        sio.write_stations(stations(), buf, file_format=fmt)
         out.append(buf.getvalue())
         buf = io.BytesIO()
-        sio.write_differential_times(differential_times(), buf, format=fmt)
+        sio.write_differential_times(differential_times(), buf, file_format=fmt)
         out.append(buf.getvalue())
     buf = io.BytesIO()
-    sio.write_stations(stations(), buf, format="stationxml")
+    sio.write_stations(stations(), buf, file_format="stationxml")
     out.append(buf.getvalue())
     out.append(model_1d().to_csv(index=False).encode())
     out.append(bytes(layers_dataset(model_1d()).to_netcdf(engine="scipy")))
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "model.nc"
-        sio.write_velocity_model(model_3d(), path, engine="scipy")
+        sio.write_velocity_model(model_3d(), path)
         out.append(path.read_bytes())
     return out
 
@@ -141,11 +142,11 @@ def test_event_readers_take_any_bytes(data):
 @given(text=st.text(max_size=200), kind=st.sampled_from(FAST[:3]))
 def test_readers_take_any_text(text, kind):
     _call(READERS[kind], text=text)
-    _call(READERS[kind], text=text, format="csv")
+    _call(READERS[kind], text=text, file_format="csv")
 
 
 @settings(max_examples=100, deadline=None)
-@given(data=contents(), kind=st.sampled_from([None, *sio.KINDS]))
+@given(data=contents(), kind=st.sampled_from([None, *KINDS]))
 def test_detection_takes_any_bytes(data, kind):
     try:
         name = sio.detect_format(data, kind)
@@ -206,7 +207,7 @@ def test_valid_tables_read_the_same_however_encoded(data):
         ("differential_times", differential_times(), sio.read_differential_times),
     ):
         buf = io.BytesIO()
-        table.write_csv(sample, buf)
+        sample.to_csv(buf, index=False)
         want = reader(buf.getvalue())
         got = reader(data.draw(perturbed(buf.getvalue())))
         pd.testing.assert_frame_equal(got, want, obj=kind)
@@ -236,7 +237,7 @@ def test_any_station_codes_round_trip_through_csv(codes, coords):
         latitude=values[0], longitude=values[1], elevation=values[2], depth=values[3]
     )
     buf = io.BytesIO()
-    sio.write_stations(df, buf, format="csv")
+    sio.write_stations(df, buf, file_format="csv")
     got = sio.read_stations(buf.getvalue(), "csv")
     pd.testing.assert_frame_equal(got, channel_table(df))
 

@@ -26,7 +26,7 @@ class SeisError(Exception):
 class FormatError(SeisError, ValueError):
     """A format that cannot be detected, is unknown, or does not hold the
     kind of data asked for. The message names the formats to choose from
-    and the ``format=`` to pass."""
+    for ``file_format``."""
 
 
 class MissingOriginTimeError(SeisError, ValueError):

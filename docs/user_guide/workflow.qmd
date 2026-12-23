@@ -56,7 +56,7 @@ model = ex.model
 ```python
 import seis.io as sio
 
-picks = sio.read_events("picks.xml").picks    # QuakeML; or pd.read_csv with a datetime64 time
+picks = sio.read_events("picks.xml").picks    # QuakeML; CSV: pd.read_csv(path, dtype=str, na_filter=False)
 stations = sio.read_stations("stations.xml")  # StationXML, CSV or Parquet
 model = sio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
 ```

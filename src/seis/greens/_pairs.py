@@ -1,7 +1,7 @@
 """
 Stores for given sources and receivers: `compute_for_pairs()` chooses the
-grid and the band that `seis.greens.hspec96` is asked for. Its docstring says
-how well each choice below does.
+grid and the band that `seis.greens.hspec96` is asked for. How well each choice
+below does is on the page "About Green's-function stores".
 """
 
 from __future__ import annotations
@@ -62,8 +62,8 @@ def compute_for_pairs(
     Compute a store for given sources and receivers, on a grid it chooses.
 
     `seis.greens.hspec96.compute()` takes the grid of a store; this takes the
-    source-receiver pairs, and asks it for a grid on which
-    `seismograms()` interpolates each of them well up to ``max_frequency``.
+    source-receiver pairs, and asks it for a grid on which `seismograms()`
+    interpolates each of them well up to ``max_frequency``.
 
     Parameters
     ----------
@@ -74,15 +74,16 @@ def compute_for_pairs(
         The horizontal distance, source depth and receiver depth (m) of each
         pair: arrays of one shape, or of shapes that numpy broadcasts to one,
         such as one depth for all. Depths are below the model's first top;
-        receivers are on it if None.
+        receivers are on it if None. A source on a layer boundary is in the
+        layer below it.
     max_frequency : float
-        The highest frequency (Hz) that the seismograms are used to; at most
-        a quarter of the sampling rate.
+        The highest frequency (Hz) you use the seismograms to; at most a
+        quarter of the sampling rate. They hold higher ones too, less
+        exactly: filter those out.
     sampling_rate : float
         Hz.
     duration : float
-        How long the traces go on after the first P arrival (s). They start
-        four periods of the store's band before it.
+        How long the traces go on after the first P wave (s).
     components : sequence of str, optional
         Basis components, as for `seis.greens.hspec96.compute()`; all fifteen
         if None. `MOMENT_COMPONENTS` are enough for moment tensors.
@@ -90,10 +91,7 @@ def compute_for_pairs(
     Returns
     -------
     Store
-        A store that covers every pair. It holds frequencies to four times
-        ``max_frequency``, or to two periods before the first arrival if that
-        is more, and at most a quarter of the sampling rate (``max_frequency``
-        in its index).
+        A store that covers every pair, for `seismograms()`.
 
     Raises
     ------
@@ -103,45 +101,11 @@ def compute_for_pairs(
         If hspec96 refuses the store, mostly for its size: ask for a lower
         ``max_frequency`` or ``sampling_rate`` or a shorter ``duration``, or
         for stores of fewer pairs, and make the seismograms from each.
-        (`concat()` joins only stores of one lead, which
-        `seis.greens.hspec96.compute()` takes.)
 
     Warns
     -----
     RiskySettingWarning
         As `seis.greens.hspec96.compute()`.
-
-    Notes
-    -----
-    The store holds frequencies above ``max_frequency`` too, which are
-    interpolated less accurately: filter the seismograms to it, and give
-    `seismograms()` the same ``max_frequency``.
-
-    The store has the pairs' own distances and depths or, where that is fewer
-    nodes, a grid:
-
-    - Distances at most a tenth of the shortest S wavelength at
-      ``max_frequency`` apart (for sources less than 8 km below the receivers
-      less in proportion to their depth, down to a 30th), and a tenth of the
-      distance to the shallowest source.
-    - Depths at most a 24th of the S wavelength in their layer apart, a tenth
-      of the shortest S wavelength, and a tenth of the distance to the nearest
-      receiver (or source), with a source depth on either side of each
-      interface.
-
-    Against exact distances from 1 to 60 km (relative L2 of seismograms
-    band-passed to 0.02-0.08 Hz), the interpolation is within 1 % out to two
-    source depths and, beyond, within 1 % for sources at 15 and 9 km, 1.8 % at
-    6 and 4 km and 2.6 % at 2.5 km. Higher bands do better, within 1 % at
-    0.075-0.3 and 0.25-1 Hz for sources at 2.5 to 15 km. The grid
-    of depths adds little: moment tensors inverted from 8 and 30 stations at 22
-    to 100 km, with elevations of 0 to 1.2 km, are within 1 % of the truth
-    (0.02-0.1 Hz).
-
-    The band of the store changes seismograms filtered to ``max_frequency`` by
-    at most 1.2 % and an inverted tensor by at most 0.6 %, against a band of a
-    quarter of the sampling rate (sources at 2 to 15 km, stations at 2.5 to 30
-    km).
 
     Examples
     --------
@@ -163,6 +127,8 @@ def compute_for_pairs(
     )
     store.index[["distance_min", "distance_max", "max_frequency"]]
     ```
+
+    More in the [guide](../user-guide/hspec96.qmd#compute-a-store-for-your-stations).
     """
     rate = positive("sampling_rate", sampling_rate)
     highest = positive("max_frequency", max_frequency)
@@ -217,7 +183,7 @@ def for_pairs(
     components,
 ) -> Store:
     """`compute_for_pairs()` with a `model_table()` and checked arrays."""
-    from seis.greens import hspec96
+    from seis.greens.hspec96.core import _compute
 
     distances, source_depths, receiver_depths = np.broadcast_arrays(
         distances, source_depths, receiver_depths
@@ -248,15 +214,19 @@ def for_pairs(
     least = BAND_PERIODS / first if first else math.inf
     band = min(max(BAND_FACTOR * max_frequency, least), sampling_rate / 4)
     try:
-        return hspec96.compute(
+        return _compute(
+            False,
             model,
             source_depths=sources,
             distances=grid,
             receiver_depths=receivers,
             sampling_rate=sampling_rate,
-            duration=duration + hspec96.LEAD_PERIODS / band,
+            duration=duration,
             components=components,
             max_frequency=band,
+            lead=None,
+            settings=None,
+            good_to=max_frequency,
         )
     except ValueError as e:
         raise GreensStoreError(

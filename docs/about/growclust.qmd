@@ -128,7 +128,7 @@ print(f"3D model: {spread(three_d):.0f} m, layered model: {spread(one_d):.0f} m"
 ## Differences from the original
 
 - **Precision:** double precision, so grid-search near-ties can differ and results agree statistically ([Validation](#validation)).
-- **Velocity model:** GrowClust interpolates between model points; seis uses thin constant layers (`gradient_step`) and does not round the fine model.
+- **Velocity model:** GrowClust interpolates between model points; seis uses constant layers, for a gradient thin ones (`gradient_step`; GrowClust samples every 250 m by default), and does not round the fine model.
 - **Bootstrap:** one random stream per resample (independent of the thread count); fixes the original's broken nonzero `iseed` (gfortran), non-uniform resampling and skipped first pair.
 - **Uncertainties** leave out the resamples in which the event stayed alone ([above](#method)).
 - **Limits and errors:** no array limits; where the original stops (e.g. an origin-time correction above 50 s), `ValueError`, and so where no time is good, with which the original relocates all the same.

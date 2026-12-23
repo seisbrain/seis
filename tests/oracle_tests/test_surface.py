@@ -35,7 +35,7 @@ makes, to rounding, but for the first and the last channel, which it gives half
 the weight. It picks the maximum at each frequency.
 
 **SeisLib** measures phase velocities between two stations: of an earthquake as
-`seis.surface.measure_dispersion()` does with ``source_phase=0``, and of noise at
+`seis.surface.measure_dispersion()` does with a ``source_phase`` of 0, and of noise at
 the zeros of the correlation's spectrum. **NoisePy** picks group velocities as the
 maxima of a wavelet transform with 12 periods in an octave. These three methods
 are not seis's, so what is compared is how far both are from the known velocities.
@@ -43,6 +43,7 @@ are not seis's, so what is compared is how far both are from the known velocitie
 
 from __future__ import annotations
 
+from functools import partial
 from types import SimpleNamespace
 
 import numpy as np
@@ -130,13 +131,12 @@ def lasts(model, periods, **keywords) -> np.ndarray:
     return np.isfinite(arrays(longer)["phase_velocity"])
 
 
-def by_difference(module, model, periods, properties, **keywords) -> dict:
+def by_difference(sensitivity, model, periods, properties, **keywords) -> dict:
     """The group velocity and its derivatives as the originals make them, from
-    the results of ``module`` at periods 0.5 % shorter and longer."""
+    the results of ``sensitivity`` at periods 0.5 % shorter and longer."""
     h = 0.005
     first, second = (
-        arrays(module.sensitivity(model, periods / (1 + by), **keywords))
-        for by in (h, -h)
+        arrays(sensitivity(model, periods / (1 + by), **keywords)) for by in (h, -h)
     )
     mean = {k: 0.5 * (first[k] + second[k]) for k in first}
     out = {"velocity": mean["group_velocity"]}
@@ -154,8 +154,9 @@ def by_difference(module, model, periods, properties, **keywords) -> dict:
 @pytest.mark.parametrize("name", MODELS)
 def test_the_originals(name, wave, spherical):
     model, periods = MODELS[name], periods_of(name)
-    keywords = {"wave": wave, "n_modes": 3, "spherical": spherical}
-    want = arrays(reference.sensitivity(model, periods, **keywords))
+    keywords = {"wave": wave, "n_modes": 3, "settings": {"spherical": spherical}}
+    originals = partial(reference.sensitivity, spherical=spherical)
+    want = arrays(originals(model, periods, wave=wave, n_modes=3))
     got = arrays(surface.sensitivity(model, periods, **keywords))
     exists = lasts(model, periods, **keywords)
     assert exists.sum() >= 12
@@ -166,8 +167,8 @@ def test_the_originals(name, wave, spherical):
     properties = ["dvs"] + ["dvp"] * (wave == "rayleigh")
     if not spherical:  # (the originals move only one layer of a sphere)
         properties.append("dthickness")
-    ours = by_difference(surface, model, periods, properties, **keywords)
-    theirs = by_difference(reference, model, periods, properties, **keywords)
+    ours = by_difference(surface.sensitivity, model, periods, properties, **keywords)
+    theirs = by_difference(originals, model, periods, properties, wave=wave, n_modes=3)
     np.testing.assert_allclose(
         ours["velocity"][exists], want["group_velocity"][exists], rtol=GROUP
     )
@@ -289,7 +290,7 @@ def test_the_largest_envelopes_are_those_of_sacmft96(kind, distance):
         time=STEP * np.arange(len(x)),
         step=STEP,
         samples=np.fft.ifft(analytic)[:, : len(x)],
-        quiet=(),
+        quiet=np.zeros(len(x), bool),
         window=(distance / 5000.0, distance / 2000.0),
     )
     found = _measurement._arrivals(waves, periods, 50.0)
@@ -433,7 +434,7 @@ def test_an_earthquake_at_two_stations_as_in_seislib(crust, near, far):
         periods,
         distance=far - near,
         velocity_model=guess,
-        source_phase=0.0,
+        settings={"source_phase": 0.0},
     )
     got = got[got.velocity_type == "phase"]
     assert len(got) == len(periods)

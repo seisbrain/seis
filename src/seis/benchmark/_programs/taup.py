@@ -9,10 +9,9 @@ that ``TauPyModel`` then loads) against seis's reader and build. ``table``
 computes every arrival of the phases P and S in iasp91 on a grid of
 distances (0 to 100 degrees) by 100 source depths (0 to 99 km): ObsPy
 with ``get_travel_times`` per distance and depth (one depth-corrected
-model per depth), seis with `seis.taup.travel_times_arrays` over the
-whole grid at once. Both compute the same arrivals; neither picks the
-first (`seis.taup.travel_time_table` does that, with its own phase
-groups, which ObsPy has no counterpart of)."""
+model per depth), seis over the whole grid at once. Both compute the same
+arrivals; neither picks the first (`seis.taup.travel_time_table` does that,
+which ObsPy has no counterpart of)."""
 
 from __future__ import annotations
 
@@ -22,7 +21,6 @@ from pathlib import Path
 import numpy as np
 import obspy.taup
 
-from seis import taup
 from seis._seis import taup as _taup
 from seis.benchmark._harness import Case
 
@@ -81,7 +79,7 @@ def run_seis(case, inputs, threads):
     depths, degrees = inputs
     z = np.repeat(depths * 1000.0, len(degrees))
     x = np.tile(np.radians(degrees) * RADIUS * 1000.0, len(depths))
-    taup.travel_times_arrays(z, x, phases=["P", "S"], velocity_model="iasp91")
+    _taup.Model.builtin("iasp91").travel_times(z, x, np.zeros_like(z), ["P", "S"])
     return None
 
 

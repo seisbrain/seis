@@ -284,30 +284,39 @@ def test_equal_bounds_fix_t_star_and_fc():
         fit(t_star_min=0.03, t_star_max=0.02)
 
 
-def test_t_star_at_a_bound_is_no_good_fit():
-    """fc makes up for a t* beyond its bound: such fits have a status, are
-    counted in the warning and left out of the averages."""
+def test_t_star_at_a_bound_is_marked_and_counts():
+    """fc makes up for a t* beyond its bound: a column marks such fits, which
+    keep their status and count in the averages, as in SourceSpec. A fixed t*
+    is at no bound, nor is that of a fit without values."""
     d = dataset()
 
     def fit(**kw):
         return source.fit_spectra(d.catalog, d.inventory, d.model, s_spectra(), **kw)
 
-    # (With t* too high, some fits reach the upper bound of fc first.)
-    for kw, statuses in (
-        (dict(t_star_max=T_STAR / 2), {7}),
-        (dict(t_star_min=2 * T_STAR), {4, 7}),
-    ):
-        with pytest.warns(FitFailedWarning, match=r"^16 .*\(status 7\)") as got:
-            beyond = fit(**kw)
-        assert len(got) == 1
-        assert set(beyond.status) == statuses and beyond.fc.notna().all()
-        assert source.source_parameters(beyond).empty
-    assert source.STATUS[7] == "t* at a bound of its search"
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         inside = fit(t_star_min=T_STAR / 2, t_star_max=2 * T_STAR)
-        assert (inside.status == 0).all()
-        source.source_parameters(inside)
+        less = fit(t_star_max=T_STAR / 2)
+        fixed = fit(t_star_min=T_STAR / 2, t_star_max=T_STAR / 2)
+        average = source.source_parameters(less)
+        without = source.source_parameters(less[~less.t_star_at_bound])
+    assert inside.t_star_at_bound.dtype == bool and not inside.t_star_at_bound.any()
+    assert (less.status == 0).all() and less.t_star_at_bound.all()
+    assert (fixed.status == 0).all() and not fixed.t_star_at_bound.any()
+    assert (average.n_stations == 8).all() and without.empty
+    assert source.averaged_fits(less)["mw_used"].any()
+    # Less attenuation than the true one: a lower fc makes up for it.
+    assert (average.fc.to_numpy() < np.array(FC)).all()
+    # (With t* too high, some fits reach the upper bound of fc instead.)
+    with pytest.warns(FitFailedWarning, match=r"\(status 4\)"):
+        more = fit(t_star_min=2 * T_STAR)
+    assert set(more.status) == {0, 4}
+    assert more.t_star_at_bound[more.status == 0].all()
+    with pytest.warns(FitFailedWarning, match=r"^16 .*\(status 1\)"):
+        none = source.fit_spectra(
+            d.catalog, d.inventory, d.model, s_spectra().select(frequency=(5.0, 5.4))
+        )
+    assert none.t_star.isna().all() and not none.t_star_at_bound.any()
 
 
 def test_noisy_events_warn():

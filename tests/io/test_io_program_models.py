@@ -235,7 +235,7 @@ def test_hypodd(files):
 def test_growclust(files, tmp_path):
     ds = dataset()
     tables = to_tables(ds.catalog)
-    dts = catalog_differential_times(ds.catalog)
+    dts = catalog_differential_times(ds.catalog).assign(cc=1.0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         want = grow.relocate(tables, ds.inventory, ds.model, differential_times=dts)

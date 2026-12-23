@@ -252,7 +252,9 @@ def cluster(
         includes the traces' offset from whole samples, can exceed it by
         up to a sample. Each pair compares the part of the shorter trace
         that stays inside the other at every lag, so traces must overlap
-        by more than ``2 * max_lag``.
+        by more than ``2 * max_lag``. Two traces of one length are compared
+        both ways, and the two correlations at each lag averaged, so that
+        their order does not matter.
     linkage : str, default "single"
         How clusters are joined: ``"single"`` (by their most similar
         pair), ``"complete"`` (least similar), ``"average"`` or

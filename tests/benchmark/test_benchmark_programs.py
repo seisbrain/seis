@@ -42,6 +42,7 @@ SMALL = {
     "source": (2, {}),
     "taup": (1, {"DEPTHS": 2}),
     "surface": (3, {"MODES": 2}),
+    "specfem2d": (4, {"DURATION": 0.2}),
 }
 
 #: The programs whose original is always installed.
@@ -94,6 +95,7 @@ def test_seis_side(monkeypatch, cache, name, case):
         "hypodd",
         "isola",
         "surface",
+        "specfem2d",
     )
     check_rows(got, reps=2, scopes=("call", "engine") if engine else ("call",))
 
@@ -303,6 +305,7 @@ def write_programs(folder: Path, *names: str) -> Path:
         ("hypodd", ["ph2dt", "hypoDD"]),
         ("isola", ["isola_nocova"]),
         ("surface", ["srfdis96", "srfdrr96"]),
+        ("specfem2d", ["xmeshfem2D", "xspecfem2D"]),
         ("real", ["REAL"]),
     ],
 )

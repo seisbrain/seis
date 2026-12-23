@@ -15,7 +15,6 @@ from seis._seis import hash as _hash
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import as_1d
-from seis.core._fixed_depths import ASSIGNED, fixed_depths
 from seis.core._params import Defaults
 from seis.core.stations import StationsLike
 from seis.core.velocity import layer_nodes
@@ -71,8 +70,8 @@ The functions of this module share it, each taking the keys it has: the
 search parameters of `focal_mechanisms_arrays()` (all but
 ``max_output`` and ``use_sp_ratios`` also of `focal_mechanisms()`);
 ``azimuth_uncertainty``, ``takeoff_uncertainty`` and ``depth_uncertainty``
-of `focal_mechanisms()` and `focal_mechanism_inputs()`; the
-``table_*`` keys of `takeoff_table()`.
+of `focal_mechanisms()` and `focal_mechanism_inputs()` (``None`` for the last
+two: the catalog's own); the ``table_*`` keys of `takeoff_table()`.
 """
 
 LIMITS = MappingProxyType(dict(_hash.LIMITS))
@@ -470,12 +469,13 @@ def focal_mechanism_inputs(
         this far.
     azimuth_uncertainty : float, default 5
         Azimuth standard deviation without velocity models (degrees).
-    takeoff_uncertainty : float, default 10
-        Takeoff angle standard deviation without velocity models, unless the
-        arrival has one (degrees).
-    depth_uncertainty : float, default 1000
-        Source depth standard deviation with velocity models, unless the
-        origin has one (m).
+    takeoff_uncertainty : float, optional
+        Takeoff angle standard deviation (degrees) of all arrivals without
+        velocity models. If not given, each arrival's own, and 10 where it
+        has none.
+    depth_uncertainty : float, optional
+        Depth standard deviation (m) of all sources with velocity models.
+        If not given, each origin's own, and 1000 where it has none.
     max_depth : float, default 100000
         Deepest source of the takeoff tables (m below sea level); deeper
         events are skipped.
@@ -557,9 +557,6 @@ def _gather(
     azimuth_uncertainty = float(
         DEFAULTS.value("azimuth_uncertainty", azimuth_uncertainty)
     )
-    takeoff_uncertainty = float(
-        DEFAULTS.value("takeoff_uncertainty", takeoff_uncertainty)
-    )
     tables = []
     if model_list:
         reach = DEFAULTS["table_max_distance"]
@@ -575,6 +572,7 @@ def _gather(
         bool(model_list),
         sp_ratios=sp_ratios,
         takeoff_uncertainty=takeoff_uncertainty,
+        depth_uncertainty=depth_uncertainty,
         bottom=min(float(t.depths[-1]) for t in tables) if tables else None,
     )
     _warn.warn_events(EventSkippedWarning, "left out", inputs.skipped)
@@ -598,10 +596,9 @@ def _gather(
         "use_sp_ratios": sp_ratios is not None,
     }
     if tables:
-        sigma = float(DEFAULTS.value("depth_uncertainty", depth_uncertainty))
         arrays["tables"] = tables
         arrays["depth"] = ev["depth"].to_numpy(dtype=np.float64)
-        arrays["depth_sigma"] = ev["depth_error"].fillna(sigma).to_numpy(np.float64)
+        arrays["depth_sigma"] = ev["depth_error"].to_numpy(np.float64)
     else:
         arrays["takeoff"] = obs["takeoff"].to_numpy(dtype=np.float64)
         arrays["azimuth_sigma"] = np.full(len(obs), azimuth_uncertainty)
@@ -657,8 +654,8 @@ def focal_mechanisms(
 
     Each event's reference origin (preferred, else last) and its P picks
     with a positive or negative polarity are used; impulsive onsets weigh
-    twice as much as emergent ones, and a pick without an ``onset`` counts
-    as emergent (with ``sp_ratios`` as impulsive). Picks of other phases,
+    twice as much as emergent ones, and a pick counts as impulsive unless its
+    ``onset`` says otherwise. Picks of other phases,
     without a polarity or undecidable are not used, nor are rejected ones
     (``evaluation_status``). A station
     counts once an event, with its first such pick
@@ -671,10 +668,9 @@ def focal_mechanisms(
       distances come from ``stations`` (the receiver of each pick,
       `seis.core.stations.StationLookup`). This is HASH's own approach
       (hash_driver2). Origin depths and the models' depths are in m below sea level.
-    * otherwise: the azimuth, takeoff angle (and its uncertainty, else
-      ``takeoff_uncertainty``) and distance of the origin's arrival for each
-      pick are used (as written by Hypoinverse or NonLinLoc), perturbed by
-      ``azimuth_uncertainty`` and the takeoff angle uncertainty
+    * otherwise: the azimuth, takeoff angle and distance of the origin's
+      arrival for each pick are used (as written by Hypoinverse or
+      NonLinLoc), perturbed by ``azimuth_uncertainty`` and ``takeoff_uncertainty``
       (hash_driver1). The azimuth is the ray's take-off azimuth where the
       arrival has one (NonLinLoc's, which differs from the station azimuth
       in 3D models; ``takeoff_azimuth`` in the event tables, ``extra`` in
@@ -705,7 +701,7 @@ def focal_mechanisms(
         velocity models.
     sp_ratios : DataFrame, optional
         S/P ratio table; when given, the polarities of emergent picks are not
-        used, those of picks without an ``onset`` are.
+        used.
     min_observations : int, default 8
         Fewest polarities (plus S/P ratios) for a mechanism.
     max_azimuthal_gap : float, default 90
@@ -733,16 +729,18 @@ def focal_mechanisms(
         Assumed noise of log10 S/P ratios.
     azimuth_uncertainty : float, default 5
         Azimuth standard deviation without velocity models (degrees).
-    takeoff_uncertainty : float, default 10
-        Takeoff angle standard deviation without velocity models, unless the
-        arrival has one (degrees).
-    depth_uncertainty : float, default 1000
-        Source depth standard deviation with velocity models, unless the
-        origin has one (m). An origin's depth uncertainty becomes a standard
-        deviation by its confidence level (`depth_errors.confidence_level`):
-        a 95% uncertainty is divided by 1.96, a 50% one (GrowClust's
-        bootstrap median absolute deviation) multiplied by 1.4826, and one
-        without a level is used as it is. Arrivals' takeoff angle
+    takeoff_uncertainty : float, optional
+        Takeoff angle standard deviation (degrees) of all arrivals without
+        velocity models. If not given, each arrival's own, and 10 where it
+        has none.
+    depth_uncertainty : float, optional
+        Depth standard deviation (m) of all sources with velocity models.
+        If not given, each origin's own, and 1000 where it has none. An
+        origin's depth uncertainty becomes a standard deviation by its
+        confidence level (`depth_errors.confidence_level`): a 95% uncertainty
+        is divided by 1.96, a 50% one (GrowClust's bootstrap median absolute
+        deviation) multiplied by 1.4826, and one without a level is used as
+        it is. Arrivals' takeoff angle
         uncertainties are converted the same way.
     max_depth : float, default 100000
         Deepest source of the takeoff tables (m below sea level); deeper
@@ -789,12 +787,10 @@ def focal_mechanisms(
         ``sp_noise``, as P/S ratios or logarithms do. They can have a good
         grade. Not with ``legacy_hash_v12``, whose misfits are those of a
         wrong mechanism.
-        Another for events with a mechanism whose depth no location found: of the depth
-        type ``"operator assigned"``, or exactly the depth of many others; and,
-        with velocity models, for those less than 100 m below the top of a model
-        or above it, as depths in km are that were read as metres. With
-        them, a depth uncertainty of 5000 m or more lets the grade show it, and
-        gives no warning.
+        Another for events with a mechanism whose depth was fixed (of the
+        depth type ``"operator assigned"``). With velocity models, a depth
+        uncertainty of 5000 m or more lets the grade show it, and gives no
+        warning.
     MissingStationWarning
         For polarities and S/P ratios at stations without coordinates, which
         are not used.
@@ -821,12 +817,10 @@ def focal_mechanisms(
     station and sp_ratio (linear, corrected for site effects). With it,
     mechanisms are found from polarities and ratios together (hash_driver3).
 
-    ``depth_uncertainty`` applies to origins without a depth uncertainty or
-    with 0; their own, as a standard deviation, takes precedence. 0 or less
-    means 1000 m, as in HASH. Trial depths above the model's surface are
-    clamped to it without a warning. Give depths that were fixed, not found,
-    the error they may have, 5000 m or more: with 1000 m a mechanism from a
-    wrong depth can be graded A.
+    A depth uncertainty of 0 or less means 1000 m, as in HASH. Trial depths
+    above the model's surface are clamped to it without a warning. HASH
+    takes each depth as it is: a wrong or fixed one gives wrong mechanisms of
+    good grades. For fixed depths give ``depth_uncertainty=5000.0``.
 
     An uncertainty $u$ given at confidence level $p$ (%) becomes the
     standard deviation
@@ -993,43 +987,24 @@ def _warn_coverage(out: dict, polarity: np.ndarray) -> None:
 #: Trial depths that vary by at least this much (m, one standard deviation)
 #: show in the grade that a fixed depth can be wrong (`_warn_fixed_depths()`).
 FIXED_DEPTH_ERROR = 5000.0
-#: A source less than this (m) below the top of a model is at the top
-#: (`_warn_fixed_depths()`): depths in km that were read as metres are.
-AT_THE_TOP = 100.0
 
 
 def _warn_fixed_depths(events: pd.DataFrame, solved: np.ndarray, arrays: dict) -> None:
     """
     The `PoorFitWarning` about the events with a mechanism (``solved``)
-    whose depth was fixed (`fixed_depths()`), or with takeoff tables
-    (``arrays``) is at their top or above, unless the trial depths vary by at
-    least `FIXED_DEPTH_ERROR`.
+    whose depth the catalog marks as fixed, unless takeoff tables (``arrays``)
+    and trial depths that vary by `FIXED_DEPTH_ERROR` show it in the grade.
     """
-    depth, kind = events["depth"].to_numpy(), events["depth_type"].to_numpy()
-    fixed = fixed_depths(depth, kind)
-    top, instead = np.zeros(len(events), dtype=bool), "stations, velocity_models and "
+    fixed = solved & (events["depth_type"] == "operator assigned").to_numpy()
+    give = "stations, velocity_models and "
     if "tables" in arrays:
-        surface = max(float(t.depths[0]) for t in arrays["tables"])
-        top, instead = depth < surface + AT_THE_TOP, ""
-        solved = solved & (arrays["depth_sigma"] < FIXED_DEPTH_ERROR)
-    found = (fixed | top) & solved
-    why = np.where(top, "at the top of the model or above", "as many others")
-    why = np.where(kind == ASSIGNED, ASSIGNED, why)
-    if not found.any():
-        return
-    named = [
-        f"{event} ({z:g} m, {reason})"
-        for event, z, reason in zip(
-            events["event_id"][found], depth[found], why[found], strict=True
-        )
-    ]
-    _warn.warn(
+        fixed &= arrays["depth_sigma"] < FIXED_DEPTH_ERROR
+        give = ""
+    _warn.warn_events(
         PoorFitWarning,
-        _warn.warning_message("whose depth is in doubt", named)
-        + ". A wrong depth gives wrong mechanisms of good grades. Give depths in m, "
-        f"and where they were fixed {instead}their error, {FIXED_DEPTH_ERROR:g} m "
-        "or more: the depth_uncertainty of the origins, or "
-        f"depth_uncertainty={FIXED_DEPTH_ERROR} where they have none",
+        "whose depth was fixed (operator assigned). A wrong depth gives wrong "
+        f"mechanisms of good grades: give {give}depth_uncertainty={FIXED_DEPTH_ERROR}",
+        events["event_id"][fixed].tolist(),
     )
 
 

@@ -209,8 +209,8 @@ def read_xcordat_inputs(
             "phase": pd.array(np.where(is_s, "S", "P"), dtype="str"),
             "dt": sign * d["dt"],
             "weight": d["rxcor"] ** 2,
-            "cc": d["rxcor"],
             "kind": pd.array(["cc"] * n, dtype="str"),
+            "cc": d["rxcor"],
             "origin_time_correction": sign * d["otc"],
         }
     )

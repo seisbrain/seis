@@ -138,17 +138,26 @@ def borehole():
     return picks, deep, table.reset_index(drop=True), model
 
 
-@pytest.mark.parametrize("program", [octo, real], ids=["octo", "real"])
-def test_events_do_not_depend_on_which_sensor_has_picks(program, borehole):
+#: The programs, and what each needs for the network of `borehole`.
+SMALL = pytest.mark.parametrize(
+    ("program", "options"),
+    [(octo, {}), (real, {"search_radius": 1e3})],
+    ids=["octo", "real"],
+)
+
+
+@SMALL
+def test_events_do_not_depend_on_which_sensor_has_picks(program, options, borehole):
     """Nor on the order of the picks."""
     picks, deep, table, _ = borehole
     v = (6000.0, 3500.0)
     both = pd.concat([picks, deep], ignore_index=True)
-    alone = program.associate(picks, table[table["location"] == ""], v).origins
+    first = table[table["location"] == ""]
+    alone = program.associate(picks, first, v, **options).origins
     assert len(alone) == 1
     for p in (picks, both, both.iloc[::-1]):
         with pytest.warns(StationPositionWarning, match="12 station.*first listed"):
-            got = program.associate(p, table, v).origins
+            got = program.associate(p, table, v, **options).origins
         want = alone[["latitude", "depth"]]
         np.testing.assert_allclose(got[["latitude", "depth"]], want, rtol=1e-12)
 
@@ -168,7 +177,7 @@ def test_station_tables_are_at_the_places_of_the_association(borehole):
 PROGRAMS = {
     "octo": lambda picks, ds, **kw: octo.associate(picks, ds.inventory, ds.model, **kw),
     "real": lambda picks, ds, **kw: real.associate(
-        picks, ds.inventory, (6000.0, 3500.0), **kw
+        picks, ds.inventory, (6000.0, 3500.0), **{"search_radius": 4e4, **kw}
     ),
 }
 

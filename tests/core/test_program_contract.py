@@ -113,7 +113,7 @@ def _growclust_data():
     data = _catalog_data(
         n_events=12, event_radius=2000.0, depth_range=(8000.0, 10000.0), seed=5
     )
-    data.dts = catalog_differential_times(data.input)
+    data.dts = catalog_differential_times(data.input).assign(cc=1.0)
     return data
 
 
@@ -170,7 +170,7 @@ def _real_data():
 
 #: ph2dt and hypoDD parameters for the small catalog.
 _PH2DT = dict(min_links=2, min_observations=4, max_pair_station_distance=200000.0)
-_HYPODD = dict(min_obs_ct=4, max_centroid_distance=200000.0)
+_HYPODD = dict(min_obs=4, max_centroid_distance=200000.0)
 #: The synthetic catalog is about 2 km off, beyond GrowClust's default
 #: limits on cluster shifts.
 _GROWCLUST = dict(hshiftmax=10000.0, vshiftmax=10000.0)
@@ -262,7 +262,9 @@ PROGRAMS = {
         package="seis.associate.real",
         verb="associate",
         data=_real_data,
-        call=lambda f, x, d, **kw: f(x, d.inventory, (6000.0, 3500.0), **kw),
+        call=lambda f, x, d, **kw: f(
+            x, d.inventory, (6000.0, 3500.0), **{"search_radius": 40e3} | kw
+        ),
         bad=(dict(std0=-1.0), "std0"),
         summary=origins,
         skip={

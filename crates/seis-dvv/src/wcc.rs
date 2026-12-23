@@ -25,11 +25,11 @@
 //! dominant frequency `f_k`, so its other peaks lie about whole periods
 //! `1 / f_k` from the main one. Bounds below half a period, `max_dvv *
 //! |t_k| < 1 / (2 f_k)` in every window, keep those peaks out of the
-//! search. The default `max_dvv` (`None`) is the largest such value,
-//! [`default_max_dvv`], with `f_k` the mean frequency of the power
-//! spectrum of the reference's tapered window `k`. This is a rule of
-//! thumb, not a guarantee: a change beyond it, or a correlation whose
-//! peaks are not a period apart, can still skip a cycle.
+//! search. The largest such value, [`safe_max_dvv`], with `f_k` the mean
+//! frequency of the power spectrum of the reference's tapered window `k`,
+//! is given with the results. This is a rule of thumb, not a guarantee: a
+//! change beyond it, or a correlation whose peaks are not a period apart,
+//! can still skip a cycle.
 
 use std::sync::Arc;
 
@@ -58,8 +58,8 @@ pub struct Params {
     /// Step between windows (s); `None`: half the window length.
     pub window_step: Option<f64>,
     /// Largest `|dv/v|` searched: each window's delay is sought within
-    /// `max_dvv` times its central lag (inf: every lag of the window);
-    /// `None`: [`default_max_dvv`] of the reference's frequency content.
+    /// `max_dvv` times its central lag (inf: every lag of the window),
+    /// required.
     pub max_dvv: Option<f64>,
     /// Fit delay against lag with an intercept (else through the origin).
     pub fit_intercept: bool,
@@ -83,14 +83,21 @@ impl Params {
     pub fn validate(&self) -> Result<()> {
         lag_window(self.lag_window)?;
         window_seconds(self.window_length, self.window_step)?;
-        if let Some(v) = self.max_dvv
-            && (v.is_nan() || v <= 0.0)
-        {
-            return Err(DvvError::invalid(format!(
-                "max_dvv: must be positive (inf: no limit), got {v}"
-            )));
-        }
+        self.largest()?;
         Ok(())
+    }
+
+    /// `max_dvv`, checked.
+    fn largest(&self) -> Result<f64> {
+        match self.max_dvv {
+            None => Err(DvvError::invalid(
+                "max_dvv: must be given, the largest change to look for, such as 0.01",
+            )),
+            Some(v) if v.is_nan() || v <= 0.0 => Err(DvvError::invalid(format!(
+                "max_dvv: must be positive (inf: no limit), got {v}"
+            ))),
+            Some(v) => Ok(v),
+        }
     }
 }
 
@@ -101,7 +108,7 @@ impl Params {
 /// (NaN: no energy) sets no limit, and with none left the result is
 /// infinite.
 #[must_use]
-pub fn default_max_dvv(window_frequency: &[f64], window_lag: &[f64]) -> f64 {
+pub fn safe_max_dvv(window_frequency: &[f64], window_lag: &[f64]) -> f64 {
     window_frequency
         .iter()
         .zip(window_lag)
@@ -129,9 +136,9 @@ fn mean_frequency(spectrum: &[Complex<f64>], df: f64) -> f64 {
 }
 
 /// The length windows are transformed at: the least from `n` of no prime
-/// factor past 5. The mean frequency of a window, and so the default of
-/// `max_dvv`, is a sum over its bins, hence not dasrust's `transform_length`,
-/// which skips the odd ones.
+/// factor past 5. The mean frequency of a window, and so `safe_max_dvv`, is
+/// a sum over its bins, hence not dasrust's `transform_length`, which skips
+/// the odd ones.
 fn fft_len(n: usize) -> usize {
     let smooth = |m: &usize| {
         let divided = |mut m: usize, p: usize| {
@@ -178,10 +185,8 @@ pub struct Output {
     /// The mean frequency (Hz) of the power spectrum of each tapered
     /// window of the reference (NaN for a window without energy).
     pub window_frequency: Vec<f64>,
-    /// The `max_dvv` searched: the parameter, or `default_max_dvv`.
-    pub max_dvv: f64,
-    /// [`default_max_dvv`] of `window_frequency` and `window_lag`.
-    pub default_max_dvv: f64,
+    /// [`safe_max_dvv`] of `window_frequency` and `window_lag`.
+    pub safe_max_dvv: f64,
 }
 
 /// What is shared by every current trace.
@@ -334,6 +339,7 @@ impl Setup {
 /// window (or than a side of it).
 pub fn wcc(input: &Input<'_>, params: &Params) -> Result<Output> {
     params.validate()?;
+    let max_dvv = params.largest()?;
     let g = input.geometry(lag_window(params.lag_window)?, params.side)?;
     let fs = g.sampling_rate;
     let (len, step) = window_samples(&g, params.window_length, params.window_step, 3)?;
@@ -345,8 +351,6 @@ pub fn wcc(input: &Input<'_>, params: &Params) -> Result<Output> {
         .iter()
         .map(|&s| g.lag(s) + (len - 1) as f64 / (2.0 * fs))
         .collect();
-    let default = default_max_dvv(&setup.frequency, &window_lag);
-    let max_dvv = params.max_dvv.unwrap_or(default);
     let bounds: Vec<f64> = window_lag.iter().map(|t| max_dvv * t.abs()).collect();
     let rows = per_row(
         input.current.nrows(),
@@ -375,10 +379,9 @@ pub fn wcc(input: &Input<'_>, params: &Params) -> Result<Output> {
         window_cc: Array2::from_elem((n, nw), f64::NAN),
         at_bound: Array2::from_elem((n, nw), false),
         used: Array2::from_elem((n, nw), false),
+        safe_max_dvv: safe_max_dvv(&setup.frequency, &window_lag),
         window_lag,
         window_frequency: setup.frequency.clone(),
-        max_dvv,
-        default_max_dvv: default,
     };
     for (r, row) in rows.into_iter().enumerate() {
         let fitted = row.and_then(|delays| {
@@ -436,6 +439,7 @@ mod tests {
             side,
             window_length: Some(6.0),
             window_step: Some(6.0),
+            max_dvv: Some(0.01),
             ..Params::default()
         }
     }
@@ -595,10 +599,10 @@ mod tests {
     }
 
     #[test]
-    fn default_bound_follows_the_frequency_content() {
+    fn safe_bound_follows_the_frequency_content() {
         // Tones of 1, 2 and 4 Hz under a decaying envelope: every window's
-        // frequency is the tone's, and the default bound is half its period
-        // at the latest window; an explicit max_dvv is searched as given.
+        // frequency is the tone's, and the safe bound is half its period
+        // at the latest window, whatever is searched.
         let fs = 20.0;
         for f in [1.0, 2.0, 4.0] {
             let tone = |i: usize| {
@@ -620,18 +624,16 @@ mod tests {
             }
             let k = out.window_lag.len() - 1;
             let latest = 0.5 / (out.window_frequency[k] * out.window_lag[k]);
-            assert_relative_eq!(out.default_max_dvv, latest, max_relative = 1e-3);
-            assert_eq!(out.max_dvv, out.default_max_dvv);
+            assert_relative_eq!(out.safe_max_dvv, latest, max_relative = 1e-3);
             assert_eq!(out.status[0], 0);
             p.max_dvv = Some(0.3);
             let wide = wcc(&inp, &p).unwrap();
-            assert_eq!(wide.max_dvv, 0.3);
-            assert_eq!(wide.default_max_dvv, out.default_max_dvv);
+            assert_eq!(wide.safe_max_dvv, out.safe_max_dvv);
         }
     }
 
     #[test]
-    fn default_bound_takes_the_tightest_window() {
+    fn safe_bound_takes_the_tightest_window() {
         // 1 Hz (amplitude 3) up to 30 s and 8 Hz after: the late windows
         // set the bound, far below what the 1 Hz windows, or the mean
         // frequency of all windows together, would allow. A change of
@@ -656,6 +658,7 @@ mod tests {
         let p = Params {
             window_length: Some(5.0),
             window_step: Some(5.0),
+            max_dvv: Some(0.0011),
             ..params((5.0, 55.0), Side::Causal)
         };
         let out = wcc(&inp, &p).unwrap();
@@ -663,8 +666,8 @@ mod tests {
         assert_relative_eq!(out.window_frequency[first], 1.0, max_relative = 0.1);
         assert_relative_eq!(out.window_frequency[last], 8.0, max_relative = 0.05);
         let latest = 0.5 / (out.window_frequency[last] * out.window_lag[last]);
-        assert_relative_eq!(out.default_max_dvv, latest);
-        assert!(out.default_max_dvv < 0.0013);
+        assert_relative_eq!(out.safe_max_dvv, latest);
+        assert!((0.0011..0.0013).contains(&out.safe_max_dvv));
         assert_eq!(out.status[0], 0);
         assert_relative_eq!(out.dvv[0], -0.0008, epsilon = 1e-4);
         // Scaled by 1e150 (powers near overflow), the frequencies stay.
@@ -680,15 +683,11 @@ mod tests {
         for (a, b) in scaled.window_frequency.iter().zip(&out.window_frequency) {
             assert_relative_eq!(*a, *b, max_relative = 1e-12);
         }
-        assert_relative_eq!(
-            scaled.default_max_dvv,
-            out.default_max_dvv,
-            max_relative = 1e-12
-        );
+        assert_relative_eq!(scaled.safe_max_dvv, out.safe_max_dvv, max_relative = 1e-12);
     }
 
     #[test]
-    fn default_bound_without_energy() {
+    fn safe_bound_without_energy() {
         // A reference silent in every window (its only sample beyond the
         // last one) has no window frequency and no limit.
         let fs = 20.0;
@@ -704,13 +703,9 @@ mod tests {
         let out = wcc(&inp, &params((5.0, 55.0), Side::Causal)).unwrap();
         assert!(out.window_lag.iter().all(|t| t + 3.0 < 54.0));
         assert!(out.window_frequency.iter().all(|f| f.is_nan()));
-        assert_eq!(out.default_max_dvv, f64::INFINITY);
-        assert_eq!(out.max_dvv, f64::INFINITY);
-        assert_eq!(
-            default_max_dvv(&[2.0, f64::NAN], &[0.0, 5.0]),
-            f64::INFINITY
-        );
-        assert_eq!(default_max_dvv(&[2.0, 1.0], &[-5.0, 2.0]), 0.05);
+        assert_eq!(out.safe_max_dvv, f64::INFINITY);
+        assert_eq!(safe_max_dvv(&[2.0, f64::NAN], &[0.0, 5.0]), f64::INFINITY);
+        assert_eq!(safe_max_dvv(&[2.0, 1.0], &[-5.0, 2.0]), 0.05);
     }
 
     #[test]
@@ -770,14 +765,10 @@ mod tests {
             start_lag: -80.0,
         };
         // Delays of up to 0.29 s, about half a period at the windows'
-        // dominant frequencies (1.7 Hz): above the default bound.
+        // dominant frequencies (1.7 Hz): at the safe bound.
         for side in [Side::Acausal, Side::Both] {
-            let p = Params {
-                max_dvv: Some(0.01),
-                ..params((5.0, 75.0), side)
-            };
-            let out = wcc(&inp, &p).unwrap();
-            assert!(out.default_max_dvv < 0.0045);
+            let out = wcc(&inp, &params((5.0, 75.0), side)).unwrap();
+            assert!(out.safe_max_dvv < 0.0045);
             assert_relative_eq!(out.dvv[0], 0.004, epsilon = 5e-4);
         }
     }

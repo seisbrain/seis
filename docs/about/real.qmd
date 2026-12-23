@@ -65,7 +65,7 @@ REAL seeds its relocation from the clock, so the refined locations are compared 
 - **No magnitudes** (REAL's preliminary ML from pick amplitudes): use `seis.source`. No resolution file.
 - **Absolute times and calendar dates**, where REAL writes day 32 past the end of a month.
 - **No `nxd` by default** (REAL's is 0.5, which `legacy_real` and `compat` keep). The limit holds the depth too, so on networks of 1 to 5 km radius it dropped 11 to 31 of 40 synthetic events at depths of 0.3 to 5 km; without it all are found, and no false ones. On networks of 10 to 80 km radius all 40 are found with and without it.
-- **Stations** are network and station codes, as REAL's; of the picks of its sensors within a window, the one of largest weight stays, whatever their order. REAL compares each pick only with the one before it, so that the most probable may go or a less probable one stay beside it. With equal weights both rules keep the same picks. The default `latitude_center` is the stations' mean latitude (REAL's is 0, which distorts the grid away from the equator), and the default `search_radius` twice the median nearest-station distance.
+- **Stations** are network and station codes, as REAL's; of the picks of its sensors within a window, the one of largest weight stays, whatever their order. REAL compares each pick only with the one before it, so that the most probable may go or a less probable one stay beside it. With equal weights both rules keep the same picks. The default `latitude_center` is the stations' mean latitude (REAL's is 0, which distorts the grid away from the equator).
 
 The full list, with the original lines and the tests, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-real/PORTING.md).
 

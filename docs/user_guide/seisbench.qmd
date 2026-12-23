@@ -53,11 +53,12 @@ print(len(located.events), "events,", len(located.picks), "picks")
 4 events, 78 picks
 ```
 
-The table has the columns of the shared pick schema, as `seis.pick`'s tables do, plus `strength` (the model's probability at the pick) and `start_time` and `end_time` (where it crossed the threshold); `period` is not there. SeisBench picks a whole instrument, so `channel` is empty; the associator and locators take the station's coordinates.
+The table has the columns of the shared pick schema, as `seis.pick`'s tables do, plus `strength` (the model's probability at the pick) and `start_time` and `end_time` (where it crossed the threshold); `period` is not there. SeisBench picks a whole instrument, so `channel` is the instrument's code, such as `HH`; the associator and locators take the coordinates of its location.
 
 | Column | From SeisBench's `Pick` |
 |---|---|
 | `network`, `station`, `location` | `trace_id` (`NET.STA.LOC`) |
+| `channel` | none: the code of the instrument that SeisBench was given (empty from `picks_table()`) |
 | `time` | `peak_time` (`start_time` for a pick without one) |
 | `phase_hint` | `phase` |
 | `strength` | `peak_value` |
@@ -66,7 +67,7 @@ The table has the columns of the shared pick schema, as `seis.pick`'s tables do,
 
 ## Instruments and missing components {#instruments}
 
-SeisBench picks per instrument, the channels of one network, station and location code: a pick has no channel, and two location codes at one station (a borehole and a surface sensor, say) are two instruments, each with its own picks. Two sensors with one location code (`HH*` and `LH*`) are one to SeisBench: the last by code overwrites the others, which can lose all picks. seis warns about these stations; select one sensor before picking (`seis.pick.model_pick` with the name of a model does it for you). By default (`strict=False`) a missing component is filled with zeros, so a vertical-only station (`EHZ`) still gets S picks, from its vertical record alone. Find those instruments, and pass `strict=True` to pick only where every component is recorded:
+SeisBench takes all channels of one network, station and location code as one instrument, of which the last by code overwrites the others: `LHZ` beside `HHZ` can lose all picks. So `pick()` and `characteristic()` give it one instrument at a time (`HH`, then `LH`), and `channel` says which one a pick is of. To pick one only, select it: `waveforms.select(channel="HH*")`. By default (`strict=False`) a missing component is filled with zeros, so a vertical-only station (`EHZ`) still gets S picks, from its vertical record alone. Find those instruments, and pass `strict=True` to pick only where every component is recorded:
 
 ```python
 from collections import defaultdict
@@ -75,7 +76,7 @@ components = defaultdict(set)
 codes = ("network", "station", "location", "channel")
 for patch in data.waveforms:
     for *instrument, channel in zip(*(patch.get_array(c).to_pylist() for c in codes)):
-        components[tuple(instrument)].add(channel[-1])
+        components[(*instrument, channel[:-1])].add(channel[-1])
 partial = {key for key, found in components.items() if len(found) < 3}
 
 picks = seisbench.pick(model, data.waveforms, strict=True, P_threshold=0.1, S_threshold=0.1)

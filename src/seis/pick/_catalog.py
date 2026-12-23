@@ -134,40 +134,45 @@ def components(picks: pd.DataFrame) -> list[str]:
 
 def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters, window):
     """
-    The lane of each pick of ``rows`` (positions in ``picks``): the first
-    of its component ``letters`` (a str per row) with a lane of the pick's
-    station, location and band and instrument codes (where the pick has
-    them) that holds the pick's time and, of several, the ``window`` around it
-    (s before and after; `Lanes.find()`); a lane
-    of exactly the pick's location (an empty one too) before one of
-    another location for a pick without one.
+    The lane of each pick of ``rows`` (positions in ``picks``): that of the
+    pick's station, location and band and instrument codes (where the pick
+    has them) which holds the pick's time and, of several records, the
+    ``window`` around it (s before and after; `Lanes.find()`), of the first of
+    its component ``letters`` (a str per row) with one. An empty location is
+    one too: channels without a location code go before the others. Picks that
+    several channels hold are left out with one `PickSkippedWarning`.
     Returns the rows found, the lanes that hold them, the position among
     those and the sample position (fractional) of each, and the rows
     without one. Refuses lanes whose codes do not tell them apart
     (`Lanes.check_codes()`).
     """
-    times = np.atleast_1d(to_datetime64(picks["time"]))
-    ns = times.view(np.int64)
+    ns = np.atleast_1d(to_datetime64(picks["time"])).view(np.int64)
     net, sta, loc, cha = (
         _text(picks, c) for c in ("network", "station", "location", "channel")
     )
-    found, lane, index, missing = [], [], [], []
+    found, lane, index, missing, several = [], [], [], [], {}
     for i, wanted in zip(rows, letters, strict=True):
-        k, x = -1, np.nan
         pick = (net[i], sta[i], loc[i], cha[i], ns[i])
-        # A lane of the pick's own location first (an empty location is a
-        # location too), then of any location where the pick has none.
-        tries = [(c, exact) for exact in (True, False) for c in wanted]
-        for letter, exact in [] if np.isnat(times[i]) else tries:
-            k, x = lanes.find(pick, letter, exact, window)
-            if k >= 0:
-                break
-        if k < 0:
+        holders = [lanes.find(pick, c, window) for c in wanted]
+        own = [[h for h in held if lanes.location[h[0]] == loc[i]] for held in holders]
+        held = next(filter(None, own + holders), [])
+        if not held:
             missing.append(i)
-            continue
-        found.append(i)
-        lane.append(k)
-        index.append(x)
+        elif len(held) > 1:
+            several[i] = ", ".join(sorted(lanes.ids[k] for k, _ in held))
+        else:
+            found.append(i)
+            lane.append(held[0][0])
+            index.append(held[0][1])
+    labels = pick_labels(picks.iloc[list(several)])
+    _warn.warn_events(
+        PickSkippedWarning,
+        "left unchanged: several channels of their station hold them, and their "
+        "codes do not say which; give the picks its codes, or select one of the "
+        "channels",
+        [f"{pick} ({ids})" for pick, ids in zip(labels, several.values(), strict=True)],
+        noun="pick(s)",
+    )
     lanes.check_codes(set(lane))
     return (
         np.asarray(found, dtype=np.int64),

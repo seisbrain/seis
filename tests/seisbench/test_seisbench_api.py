@@ -251,7 +251,7 @@ def test_waveforms_without_samples(fake_seisbench, stream):
         model = Model(picks=[])
         assert seisbench.pick(model, given).empty
         assert not len(seisbench.characteristic(model, given))
-        assert [len(args[1]) for args in model.calls] == [0, 0]
+        assert not model.calls
 
 
 def test_masked_samples_split_a_trace(fake_seisbench, stream):
@@ -277,7 +277,7 @@ def test_channels_of_a_patch(fake_seisbench, stream):
         model = Model(picks=[])
         with pytest.warns(ChannelSkippedWarning, match="1 channel"):
             function(model, bare)
-        assert len(model.calls[0][1]) == 0
+        assert not model.calls
 
 
 def test_pick(fake_seisbench, stream):
@@ -286,7 +286,7 @@ def test_pick(fake_seisbench, stream):
     ((name, given, kwargs),) = model.calls
     assert (name, kwargs) == ("classify", {"P_threshold": 0.2, "S_threshold": 0.1})
     assert type(given) is obspy.Stream
-    expected = seisbench.picks_table(sample_picks())
+    expected = seisbench.picks_table(sample_picks()).assign(channel="HH")
     pd.testing.assert_frame_equal(picks.drop(columns=NEW), expected.drop(columns=NEW))
 
 

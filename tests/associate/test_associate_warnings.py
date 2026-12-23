@@ -1,6 +1,6 @@
-"""What `octo.associate` and `real.associate` say of doubtful events: S picks at
-the time of a P, events at the ends of the depths searched, candidates left out,
-and lengths in another unit; and that they are quiet otherwise."""
+"""What `octo.associate` and `real.associate` say of doubtful events: at the ends
+of the depths searched, candidates left out, and lengths in another unit; and that
+they are quiet otherwise."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import re
 import warnings
 
 import numpy as np
-import pandas as pd
 import pytest
 
 import seis.associate.octo as octo
@@ -17,7 +16,7 @@ from seis.associate import _picks
 from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
 from seis.examples import make_synthetic
-from seis.warnings import EventSkippedWarning, SearchEdgeWarning, SuspectPickWarning
+from seis.warnings import EventSkippedWarning, SearchEdgeWarning
 
 V = (6000.0, 3500.0)
 MODEL = layered_model([0.0], [V[0]], [V[1]])
@@ -37,17 +36,9 @@ def run(program, *args, **options):
     return out, {w.category: str(w.message) for w in caught}
 
 
-def with_s_at_p(picks, share=1.0):
-    """The picks of ``share`` of the stations with an S pick 30 ms after each P."""
-    stations = sorted(picks["station"].unique())
-    some = picks["station"].isin(stations[: round(share * len(stations))])
-    p = picks[(picks["phase_hint"] == "P") & some]
-    s = p.assign(
-        phase_hint="S",
-        time=p["time"] + pd.Timedelta("30ms"),
-        resource_id=p["resource_id"] + "/s",
-    )
-    return pd.concat([picks, s], ignore_index=True)
+def associate(picks, inventory, **options):
+    """REAL's events, on a grid for stations some 20 km apart."""
+    return real.associate(picks, inventory, V, **{"search_radius": 40e3} | options)
 
 
 class TestOcto:
@@ -59,23 +50,6 @@ class TestOcto:
             station_radius=radius, event_radius=radius / 5, depth_range=deep
         )
         out, said = run(octo.associate, picks, ds.inventory, V)
-        assert len(out.events) == 5 and said == {}
-
-    def test_s_picks_at_the_time_of_a_p(self):
-        ds, picks = synthetic(station_radius=15000.0, event_radius=3000.0)
-        out, said = run(octo.associate, with_s_at_p(picks), ds.inventory, V)
-        a = out.picks.pivot_table(
-            index=["event_id", "station"], columns="phase_hint", values="time"
-        )
-        at_p = int(((a["S"] - a["P"]) < pd.Timedelta("0.15s")).sum())
-        assert at_p > 10
-        message = said.pop(SuspectPickWarning)
-        assert message.startswith(f"{at_p} of 60 S picks of the events are within 0.15")
-        assert said == {}
-
-    def test_few_s_picks_at_the_time_of_a_p_are_left_to_chance(self):
-        ds, picks = synthetic(n_stations=30, station_radius=15000.0)
-        out, said = run(octo.associate, with_s_at_p(picks, 0.03), ds.inventory, V)
         assert len(out.events) == 5 and said == {}
 
     def test_events_below_the_depths_searched(self):
@@ -108,12 +82,12 @@ class TestOcto:
 class TestReal:
     def test_quiet_on_good_picks(self):
         ds, picks = synthetic()
-        out, said = run(real.associate, picks, ds.inventory, V)
+        out, said = run(associate, picks, ds.inventory)
         assert len(out.events) == 5 and said == {}
 
     def test_events_below_the_depths_searched(self):
         ds, picks = synthetic(depth_range=(14000.0, 18000.0))
-        out, said = run(real.associate, picks, ds.inventory, V, max_depth=12e3)
+        out, said = run(associate, picks, ds.inventory, max_depth=12e3)
         np.testing.assert_allclose(out.origins["depth"], 12e3, atol=0.1)
         message = said.pop(SearchEdgeWarning)
         assert message.startswith("5 of 5 events are at the bottom")
@@ -123,7 +97,7 @@ class TestReal:
         """Without the relocation the search ends there, not at ``max_depth``."""
         ds, picks = synthetic(depth_range=(14000.0, 18000.0))
         options = {"max_depth": 11e3, "sanum": 0}
-        out, said = run(real.associate, picks, ds.inventory, V, **options)
+        out, said = run(associate, picks, ds.inventory, **options)
         assert (out.origins["depth"] == 10e3).all()
         message = "5 of 5 events are at the bottom of the depths searched (10000 m"
         assert said[SearchEdgeWarning].startswith(message)
@@ -131,31 +105,40 @@ class TestReal:
     def test_events_lost_to_the_spread_after_the_pick_selection(self):
         """And one that another rule leaves out too isn't said to be lost to it."""
         ds, picks = synthetic(n_events=1, seed=8, pick_noise=0.35)
-        out, said = run(real.associate, picks, ds.inventory, V)
+        out, said = run(associate, picks, ds.inventory)
         assert len(out.events) == 0
         message = "1 of 1 candidate events left out: spread of the origin times"
         assert said[EventSkippedWarning].startswith(message)
-        assert len(real.associate(picks, ds.inventory, V, std0=0.55).events) == 1
+        assert len(associate(picks, ds.inventory, std0=0.55).events) == 1
         ds, picks = synthetic(n_events=1)
         for std0 in (0.4, 2.0):
             options = {"std0": std0, "max_azimuthal_gap": 10}
-            out, said = run(real.associate, picks, ds.inventory, V, **options)
+            out, said = run(associate, picks, ds.inventory, **options)
             assert len(out.events) == 0 and said == {}
+
+    def test_one_event_lost_of_many(self):
+        ds, picks = synthetic(n_events=12, n_stations=16, seed=0, pick_noise=0.3)
+        out, said = run(associate, picks, ds.inventory)
+        assert len(out.events) == 11
+        message = "1 of 12 candidate events left out: spread of the origin times"
+        assert said[EventSkippedWarning].startswith(message)
 
     def test_depths_in_km(self):
         ds, picks = synthetic()
         with pytest.warns(SearchEdgeWarning, match="max_depth spans only 20 m"):
-            real.associate(picks, ds.inventory, V, max_depth=20, depth_spacing=2)
+            associate(picks, ds.inventory, max_depth=20, depth_spacing=2)
 
     def test_events_under_a_small_network(self):
         """Events deeper than half the network's extent, which REAL's ``nxd`` drops."""
         ds, picks = synthetic(
             station_radius=1000.0, event_radius=200.0, depth_range=(2500.0, 3500.0)
         )
-        out, said = run(real.associate, picks, ds.inventory, V)
+        out, said = run(associate, picks, ds.inventory, search_radius=1e3)
         assert len(out.events) == 5 and said == {}
         for options in ({"nxd": 0.5}, {"legacy_real": True}):
-            out, said = run(real.associate, picks, ds.inventory, V, **options)
+            out, said = run(
+                associate, picks, ds.inventory, search_radius=1e3, **options
+            )
             assert len(out.events) == 0
             assert said == {
                 EventSkippedWarning: "5 of 5 candidate events left out: nearest "
@@ -163,18 +146,18 @@ class TestReal:
             }
 
     def test_events_of_a_wide_network(self):
-        """A default grid too coarse for ``std0``."""
+        """A grid too coarse for ``std0``."""
         ds, picks = synthetic(
             n_events=10, n_stations=24, station_radius=300e3, event_radius=150e3
         )
-        out, said = run(real.associate, picks, ds.inventory, V)
+        out, said = run(associate, picks, ds.inventory, search_radius=200e3)
         n = len(out.events)
         assert n < 9
         message = said.pop(EventSkippedWarning)
         assert f"of {n + int(message.split()[0])} candidate events" in message
         assert "spread of the origin times above std0" in message
         assert "nxd" not in message
-        out, said = run(real.associate, picks, ds.inventory, V, std0=2.0)
+        out, said = run(associate, picks, ds.inventory, search_radius=200e3, std0=2.0)
         assert len(out.events) == 10 and EventSkippedWarning not in said
         tables = real.associate_tables(
             picks.assign(phase=picks["phase_hint"]),
@@ -183,6 +166,7 @@ class TestReal:
             .assign(id=lambda t: t["station"]),
             V,
             std0=2.0,
+            search_radius=200e3,
         )
         assert len(tables[0]) == 10
 
@@ -196,9 +180,19 @@ class TestReal:
         rule = "search_radius: must be in metres and at least 100"
         match = re.escape(f"{rule}, got {float(radius):g} ")
         with pytest.raises(ValueError, match=match):
-            real.associate(picks, ds.inventory, V, search_radius=radius)
+            associate(picks, ds.inventory, search_radius=radius)
         with pytest.raises(ValueError, match=r"0\.4 degrees are 44476 m"):
-            real.associate(picks, ds.inventory, V, search_radius=0.4)
+            associate(picks, ds.inventory, search_radius=0.4)
+        places = [40.0, 40.1], [12.0, 12.1], [0.0, 0.0]
+        with pytest.raises(ValueError, match=match):
+            real.associate_arrays(
+                *places,
+                [1.0, 2.0],
+                [0, 1],
+                [0, 0],
+                velocity_model=V,
+                search_radius=radius,
+            )
 
 
 def test_depth_edges():

@@ -114,29 +114,6 @@ impl Ellipsoid {
         Ok(e)
     }
 
-    /// GrowClust3D's PROJ name for a NonLinLoc ellipsoid name in a grid
-    /// header (`nllgrid.jl`, `check_proj`). It maps `International` to
-    /// `new_intl`, although NonLinLoc's `International` is PROJ's `intl`,
-    /// and keeps the names of ellipsoids whose NonLinLoc values are
-    /// Snyder's rounded ones.
-    pub fn growclust3d_proj_name(nll_name: &str) -> Option<&'static str> {
-        Some(match nll_name {
-            "WGS-84" => "WGS84",
-            "GRS-80" => "GRS80",
-            "WGS-72" => "WGS72",
-            "Australian" => "aust_SA",
-            "Krasovsky" => "krass",
-            "International" => "new_intl",
-            "Hayford-1909" => "intl",
-            "Clarke-1880" => "clrk80",
-            "Clarke-1866" => "clrk66",
-            "Airy" => "airy",
-            "Bessel" => "bessel",
-            "Sphere" => "sphere",
-            _ => return None,
-        })
-    }
-
     /// The name in its table, if any.
     pub fn name(&self) -> Option<&'static str> {
         match self.id {

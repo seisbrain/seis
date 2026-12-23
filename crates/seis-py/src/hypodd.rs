@@ -399,15 +399,15 @@ fn iteration_array(sets: &[IterationSet]) -> Array2<f64> {
 
 // The hypoDD parameters (keyword arguments of :func:`relocate`).
 settings! { HypoddConfig {
-    phases, "max_centroid_distance" => max_dist as Metres, "min_obs_cc" => obs_cc,
-    "min_obs_ct" => obs_ct, "min_pair_station_distance" => min_ds as Metres,
+    phases, "max_centroid_distance" => max_dist as Metres, min_obs,
+    "min_pair_station_distance" => min_ds as Metres,
     "max_pair_station_distance" => max_ds as Metres, "max_azimuthal_gap" => max_gap,
     start, solver, remove_airquakes, cluster,
 } }
 
 /// The hypoDD configuration for `data` and `model` from the keyword
 /// parameters `params` (unknown names are ``TypeError`` of `function`), the
-/// ``iterations`` sets (default: those of `data`) and ``event_ids``,
+/// ``iterations`` sets (by default `default_iterations`) and ``event_ids``,
 /// validated.
 fn hypodd_config(
     data: DataTypes,
@@ -426,7 +426,7 @@ fn hypodd_config(
     )?;
     c.iterations = match iterations {
         Some(a) => iteration_sets(a)?,
-        None => default_iterations(data),
+        None => default_iterations(),
     };
     c.event_ids = match event_ids {
         Some(a) => {
@@ -447,11 +447,11 @@ fn placeholder_model() -> PyResult<LayeredModel> {
 /// Check the parameters of :func:`relocate` (keyword arguments, with the
 /// ``iterations`` sets and ``event_ids`` arrays it takes) without any data:
 /// ``TypeError`` for an unknown name, ``ValueError`` for a bad value or an
-/// invalid combination (``HypoddConfig::validate``). ``data`` (``"cc"``,
-/// ``"ct"`` or ``"both"``, the differential times that will be given)
-/// chooses the default iteration sets. ``model``, the ``(model_top,
-/// model_vp, model_vs)`` arrays of :func:`relocate`, is checked first, as
-/// :func:`relocate` checks it; by default no model is checked.
+/// invalid combination (``HypoddConfig::validate``). ``data`` is ``"cc"``,
+/// ``"ct"`` or ``"both"``, the differential times that will be given.
+/// ``model``, the ``(model_top, model_vp, model_vs)`` arrays of
+/// :func:`relocate`, is checked first, as :func:`relocate` checks it; by
+/// default no model is checked.
 #[pyfunction]
 #[pyo3(signature = (*, data="both", model=None, iterations=None, event_ids=None, **params))]
 fn check_params(
@@ -493,7 +493,7 @@ fn relocation<'py>(
     to_m(&mut r.residuals.separation);
     let out = Columns::new(py);
     let events = columns!(py, r.events;
-        status, invalid_row, cluster, "latitude" => lat, "longitude" => lon, depth, time,
+        status, cluster, "latitude" => lat, "longitude" => lon, depth, time,
         x, y, z, initial_x, initial_y, initial_z, "x_error" => ex, "y_error" => ey,
         "z_error" => ez, "time_error" => et, n_cc_p, n_cc_s, n_ct_p, n_ct_s, rms_cc, rms_ct,
     );
@@ -948,8 +948,7 @@ fn parse_hypodd_inp<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyD
     d.set_item("model_vs", metres(p.model.vs()).into_pyarray(py))?;
     d.set_item("phases", p.phases.put(py)?)?;
     d.set_item("max_centroid_distance", m(p.max_dist))?;
-    d.set_item("min_obs_cc", p.obs_cc)?;
-    d.set_item("min_obs_ct", p.obs_ct)?;
+    d.set_item("min_obs", p.min_obs)?;
     d.set_item("min_pair_station_distance", m(p.min_ds))?;
     d.set_item("max_pair_station_distance", m(p.max_ds))?;
     d.set_item("max_azimuthal_gap", p.max_gap)?;
@@ -1196,18 +1195,13 @@ fn parse_sta<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
 }
 
 /// The Rust defaults of the parameters: ph2dt's under ``ph2dt``, the
-/// others hypoDD's, with the default iteration sets for each kind of data
-/// as ``iterations_cc``, ``iterations_ct`` and ``iterations_both``.
+/// others hypoDD's, with the default ``iteration_array`` as ``iterations``.
 fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("ph2dt", dump(py, &Ph2dtConfig::default())?)?;
     HypoddConfig::new(placeholder_model()?).dump(&d)?;
-    for (name, data) in DATA {
-        d.set_item(
-            format!("iterations_{name}"),
-            iteration_array(&default_iterations(*data)).into_pyarray(py),
-        )?;
-    }
+    let iterations = iteration_array(&default_iterations()).into_pyarray(py);
+    d.set_item("iterations", iterations)?;
     Ok(d)
 }
 
@@ -1221,16 +1215,11 @@ fn event_status(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
             "not selected (cluster or event ids)",
         ),
         (EventStatus::InvalidEvent, "invalid event values"),
-        (
-            EventStatus::InvalidCatalogDt,
-            "invalid catalog differential time",
-        ),
-        (
-            EventStatus::InvalidCrossDt,
-            "invalid cross-correlation differential time",
-        ),
         (EventStatus::Unlinked, "no usable differential times"),
-        (EventStatus::Isolated, "too few links to other events"),
+        (
+            EventStatus::Isolated,
+            "no pair with min_obs differential times",
+        ),
         (
             EventStatus::RemovedByCutoff,
             "all data removed by the cutoffs or as too light",

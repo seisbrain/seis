@@ -16,7 +16,7 @@
 
 use ndarray::ArrayView1;
 
-use seis_check::{CheckError, Rows, check_indices, each};
+use seis_check::{CheckError, Rows, all_finite, check_indices, each};
 
 use crate::error::Result;
 
@@ -116,6 +116,17 @@ fn check_rows(
     Ok(each(&name, phase, "must be 0 (P) or 1 (S)", |&v| {
         Phase::from_code(v).is_some()
     })?)
+}
+
+/// Error unless the data weights of `table` are finite and not negative.
+fn check_weights(table: &str, weight: &Col<'_, f64>) -> Result<()> {
+    let name = format!("{table}.weight");
+    Ok(each(
+        &name,
+        weight,
+        "must be finite and not negative",
+        |w| w.is_finite() && *w >= 0.0,
+    )?)
 }
 
 /// Length of an optional column, `n` without it.
@@ -498,7 +509,8 @@ impl CatalogDtRef<'_> {
         self.ev1.is_empty()
     }
 
-    /// Check lengths, indices and phase codes.
+    /// Check lengths, indices and phase codes, and that times are finite and
+    /// weights finite and not negative.
     pub fn validate(&self, n_events: usize, n_stations: usize) -> Result<()> {
         const T: &str = "catalog_dt";
         let rows = Rows::checked(T, self.ev1.len(), MAX_DIFF_TIMES)?;
@@ -508,13 +520,11 @@ impl CatalogDtRef<'_> {
         rows.column("travel_time_2", self.tt2.len())?;
         rows.column("weight", self.weight.len())?;
         rows.column("phase", self.phase.len())?;
+        all_finite("catalog_dt.travel_time_1", self.tt1)?;
+        all_finite("catalog_dt.travel_time_2", self.tt2)?;
+        check_weights(T, &self.weight)?;
         let events = [("event_1", &self.ev1), ("event_2", &self.ev2)];
         check_rows(T, &events, &self.station, &self.phase, n_events, n_stations)
-    }
-
-    /// Whether observation `k` has finite values.
-    pub fn is_valid(&self, k: usize) -> bool {
-        self.tt1[k].is_finite() && self.tt2[k].is_finite() && self.weight[k].is_finite()
     }
 }
 
@@ -646,7 +656,9 @@ impl CrossDtRef<'_> {
         self.ev1.is_empty()
     }
 
-    /// Check lengths, indices and phase codes.
+    /// Check lengths, indices and phase codes, and that times are finite and
+    /// weights finite and not negative; of the corrections, NaN is allowed
+    /// (unknown).
     pub fn validate(&self, n_events: usize, n_stations: usize) -> Result<()> {
         const T: &str = "cross_dt";
         let n = self.ev1.len();
@@ -657,14 +669,16 @@ impl CrossDtRef<'_> {
         rows.column("weight", self.weight.len())?;
         rows.column("phase", self.phase.len())?;
         rows.column("origin_time_correction", opt_len(&self.otc, n))?;
+        all_finite("cross_dt.dt", self.dt)?;
+        check_weights(T, &self.weight)?;
+        if let Some(otc) = &self.otc {
+            let rule = "must be finite, or NaN if unknown";
+            each("cross_dt.origin_time_correction", otc, rule, |v| {
+                !v.is_infinite()
+            })?;
+        }
         let events = [("event_1", &self.ev1), ("event_2", &self.ev2)];
         check_rows(T, &events, &self.station, &self.phase, n_events, n_stations)
-    }
-
-    /// Whether observation `k` has a finite time, weight and correction
-    /// (NaN, the unknown correction, is allowed; infinities are not).
-    pub fn is_valid(&self, k: usize) -> bool {
-        self.dt[k].is_finite() && self.weight[k].is_finite() && !self.otc_at(k).is_infinite()
     }
 
     /// Origin time correction of observation `k` (NaN if unknown).
@@ -926,19 +940,37 @@ mod tests {
             picks: (NO_ROW, NO_ROW),
         });
         assert!(c.view().validate(2, 1).is_ok());
-        assert!(!c.is_empty() && !c.view().is_empty() && c.view().is_valid(0));
-        c.tt2[0] = f64::NAN;
-        assert!(!c.view().is_valid(0));
+        assert!(!c.is_empty() && !c.view().is_empty());
+        let message = |c: &CatalogDt| c.view().validate(2, 1).unwrap_err().to_string();
+        let mut bad = c.clone();
+        bad.tt2[0] = f64::NAN;
+        assert_eq!(
+            message(&bad),
+            "catalog_dt.travel_time_2[0]: must be finite, got NaN"
+        );
+        for (weight, got) in [(f64::INFINITY, "inf"), (-0.5, "-0.5")] {
+            c.weight[0] = weight;
+            let rule = "must be finite and not negative";
+            let want = format!("catalog_dt.weight[0]: {rule}, got {got}");
+            assert_eq!(message(&c), want);
+        }
         c.weight.pop();
         assert!(c.view().validate(2, 1).is_err());
         let mut x = CrossDt::default();
         x.push((0, 1, 0), 0.01, 0.9, Phase::S, f64::NAN);
         assert!(x.view().validate(2, 1).is_ok());
         assert!(!x.is_empty() && !x.view().is_empty());
-        assert!(x.view().is_valid(0) && x.view().otc_at(0).is_nan());
+        assert!(x.view().otc_at(0).is_nan());
         assert!(x.view().validate(1, 1).is_err());
-        x.otc[0] = f64::INFINITY;
-        assert!(!x.view().is_valid(0));
+        let mut bad = x.clone();
+        bad.otc[0] = f64::INFINITY;
+        assert!(bad.view().validate(2, 1).is_err());
+        let mut bad = x.clone();
+        bad.dt[0] = f64::NAN;
+        assert!(bad.view().validate(2, 1).is_err());
+        let mut bad = x.clone();
+        bad.weight[0] = -1.0;
+        assert!(bad.view().validate(2, 1).is_err());
         let none = CrossDtRef {
             otc: None,
             ..x.view()

@@ -20,6 +20,8 @@ Each rule says what it applies to, gives an example and names the code that impl
 | Stress | Pa | stress drop | | `seis.source.source_parameters` |
 | Frequency | Hz | keywords and arrays | `freqmin=0.5` | |
 | Force | N | point forces | | |
+| Line force, line moment | N/m, N·m/m: per metre of the line | sources across a section | `source(0.0, 20.0, force=[0.0, 0.0, -1e4])` | `seis.simulate.specfem2d.source` |
+| Strain, strain rate | m/m, 1/s, positive where the ground or cable gets longer | along a cable | `quantity="strain"` | `seis.simulate.specfem2d.simulate` |
 | Ground motion | m, m/s, m/s² | instrument-corrected waveforms (the attr `data_units` of a patch) and peak ground motion | `velocity = patch.remove_response(inv, output="VEL")` (m/s) | `seis.source.peak_ground_motion` |
 | Angle | degrees | latitude, longitude, azimuth, takeoff, strike, dip, rake, plunge | `strike=30.0` | |
 | Magnitude, ratio, weight, correlation coefficient | dimensionless | | | |
@@ -51,6 +53,8 @@ Each rule says what it applies to, gives an example and names the code that impl
 | x | m east of the projection origin, for a projection without a rotation | | `seis.core.proj.Projection.to_xy` |
 | y | m north of the projection origin, for a projection without a rotation; a rotation r turns both axes r counter-clockwise, so north lies r clockwise from y (NonLinLoc's and GrowClust's convention) | `SIMPLE 0 0 30`: y points to azimuth 330, x to 60 | `seis.core.proj.Projection.to_xy` |
 | z | m up, where an interface names a vertical axis; a depth is named `depth` (m below sea level, positive down), as on the depth axis of seis's grids and velocity models | a 3D model on dims `(x, y, depth)` | `seis.core.velocity.velocity_grid`, `seis.core.grid.make_grid` |
+
+A vertical section has x in m along it, towards its `azimuth` (degrees clockwise from north, 90 if not given), `depth` as above, z up and y across it, 90° anticlockwise of x seen from above: for a section towards the east these are the axes of the table (`seis.simulate.specfem2d`).
 
 A grid is a patch (`seis.core.grid`), and the grids of several stations and phases are one spool. A grid names its projection in its attr `projection` when it has one (`seis.core.grid.projection_of`; `seis.core.proj.as_projection` reads one); a grid without one is in an unnamed local frame. NonLinLoc's `TRANS NONE` is the identity: it takes degrees as its km, so x is 1000 times the longitude, not a distance east. The equations of the about notes write a hypocentre as $(x, y, z)$ with $z$ its depth ([notation](shared_methods.qmd#notation)).
 

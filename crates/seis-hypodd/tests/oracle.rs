@@ -1463,7 +1463,7 @@ fn example2_distance_weights_match_oracle() {
 /// first iteration on, negative weights included (black-box finding,
 /// PORTING.md, *Light data*). Example 2: the rows in use at the end of the
 /// data named, by the cutoff that is on; with WTCCS 1e-6 the cc S rows,
-/// with WTCCP and WTCCS -9 (read as -999) all cc rows, and with WTCTS 1e-6
+/// with WTCCP and WTCCS -999 all cc rows, and with WTCTS 1e-6
 /// the ct S rows, each also with no cutoff, where they are kept.
 #[test]
 #[ignore = "slow in debug builds; run with --release --include-ignored"]
@@ -1489,8 +1489,8 @@ fn example2_light_data_removal_matches_oracle() {
         s
     };
     fn negative(s: &mut IterationSet) {
-        s.wt_ccp = -9.0;
-        s.wt_ccs = -9.0;
+        s.wt_ccp = -999.0;
+        s.wt_ccs = -999.0;
     }
     // (case, sets, the IDX kinds counted (1 ccP .. 4 ctS, less 1), kept)
     const CC_S: &[usize] = &[1];
@@ -1513,9 +1513,9 @@ fn example2_light_data_removal_matches_oracle() {
             CC_S,
             false,
         ),
-        ("cc -9, no cutoff", vec![light(1, negative)], CC, true),
+        ("cc -999, no cutoff", vec![light(1, negative)], CC, true),
         (
-            "cc -9, WRCT 6",
+            "cc -999, WRCT 6",
             vec![light(1, |s| {
                 negative(s);
                 s.wr_ct = 6.0
@@ -1524,7 +1524,7 @@ fn example2_light_data_removal_matches_oracle() {
             false,
         ),
         (
-            "cc -9, WDCT 4 km",
+            "cc -999, WDCT 4 km",
             vec![light(1, |s| {
                 negative(s);
                 s.wd_ct = 4.0

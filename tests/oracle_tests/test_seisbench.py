@@ -52,7 +52,7 @@ def assert_same_streams(a, b):
 
 def test_pick(phasenet, data):
     found = phasenet.classify(data.stream.copy(), **THRESHOLDS).picks
-    direct = seisbench.picks_table(found).drop(columns=NEW)
+    direct = seisbench.picks_table(found).drop(columns=NEW).assign(channel="HH")
     for waveforms in (data.waveforms, data.stream):
         picks = seisbench.pick(phasenet, waveforms, **THRESHOLDS)
         pd.testing.assert_frame_equal(picks.drop(columns=NEW), direct)

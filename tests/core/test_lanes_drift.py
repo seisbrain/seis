@@ -238,7 +238,7 @@ class TestTimes:
     def test_the_sample_at_a_time(self, lanes, second):
         time = (T0 + 1.0001 * second).ns
         at = ("XX", "A", "", "HHZ", time)
-        lane, index = lanes.find(at, "Z")
+        ((lane, index),) = lanes.find(at, "Z")
         assert (lane, index) == (0, pytest.approx(100.0 * second, abs=0.05))
         assert lanes.since(time, 0) == pytest.approx(second, abs=5e-4)
         label = lanes.times([round(index)], [0]).astype("i8")[0]
@@ -357,9 +357,8 @@ class TestComponents:
         lanes = _lanes.lanes(seis.spool(components["jump"]))
         (comps,) = lanes.by_instrument.values()
         origin = (T0 + 45.0).ns
-        found = _catalog._select(lanes, comps, 100.0, origin, 800, False, None)
-        assert found is not None
-        _, trio = found
+        trio = _catalog._select(lanes, comps, origin, 800, 0)
+        assert trio is not None
         assert len({first for _, first, _ in trio}) == 1
 
     def test_cluster(self, tmp_path):

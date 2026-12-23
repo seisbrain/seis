@@ -10,11 +10,9 @@
 //!    ([`Spreading`]) and the moment coefficient `C` ([`moment_coefficient`]),
 //!    and then magnitudes, `Y(f) = (2/3)(log10 M(f) - 9.1)`.
 //! 2. [`Shape::magnitude`] is fitted to `Y` in weighted least squares, the
-//!    weights those of the spectra (noise weighting) or 1, within
-//!    SourceSpec's bounds and from its initial values: `fc0` the first
-//!    maximum of the weight above 0.5, `Mw0` the mean of `Y` from the
-//!    first weight above 0.5 up to it (bounds the extremes there widened by
-//!    `mw_variability`), `fc` within a decade of `fc0`, `t*` within
+//!    weights those of the spectra (noise weighting) or 1. `fc` lies within a
+//!    decade of SourceSpec's initial value, the first maximum of the weight
+//!    above 0.5, and `t*` within
 //!    `[t_star_min, t_star_max]`; equal bounds fix a parameter, which
 //!    the fit then leaves out. The minimum is the lowest of those that
 //!    bounded Levenberg-Marquardt finds from the local minima of a grid
@@ -148,8 +146,6 @@ pub struct FitParams {
     pub n: f64,
     /// Corner sharpness `γ` of the source spectrum ([`Shape`]).
     pub gamma: f64,
-    /// Relative widening of the Mw bounds.
-    pub mw_variability: f64,
     /// Largest misfit of a fit; `None` for no limit.
     pub max_misfit: Option<f64>,
     /// Lowest frequency of the energy integral (Hz); `None`: the spectrum's.
@@ -176,7 +172,6 @@ impl Default for FitParams {
             fc_max: None,
             n: Shape::BRUNE.n,
             gamma: Shape::BRUNE.gamma,
-            mw_variability: 0.1,
             max_misfit: None,
             energy_freq_min: None,
             energy_freq_max: None,
@@ -216,7 +211,6 @@ impl FitParams {
             return Err(SourceError::invalid("fc_max must be at least fc_min"));
         }
         self.shape().validate()?;
-        nonnegative("mw_variability", self.mw_variability)?;
         if let Some(m) = self.max_misfit {
             positive("max_misfit", m)?;
         }
@@ -682,51 +676,29 @@ pub fn fit_shape(
     }
 }
 
-/// SourceSpec's initial values and bounds of a fit of `y` with weights
-/// `w` (on frequencies `f`): `None` when the weights give no range.
-fn start(f: &[f64], y: &[f64], w: &[f64], p: &FitParams) -> Option<[(f64, f64); 3]> {
+/// The bounds of a fit with weights `w` on frequencies `f`: none of Mw, and
+/// of fc those around SourceSpec's initial value. `None` when the weights
+/// give no range.
+fn start(f: &[f64], w: &[f64], p: &FitParams) -> Option<[(f64, f64); 3]> {
     let n = f.len();
     // Equal weights (SourceSpec's fallback for a noise window of zeros)
     // have no maximum to start from: start as for uniform weighting.
     let equal = w.iter().all(|&v| v == 1.0);
-    let (i0, i1) = match p.weighting {
+    let i = match p.weighting {
         Weighting::Noise if !equal => {
             let i0 = w.iter().position(|&v| v > 0.5)?;
-            let maxima: Vec<usize> = (1..n - 1)
-                .filter(|&i| w[i] > w[i - 1] && w[i] > w[i + 1] && w[i] > 0.5)
-                .collect();
-            let first = *maxima.first()?;
-            let i1 = if first == i0 {
-                maxima.get(1).copied().unwrap_or(i0 + 5)
+            let mut maxima =
+                (1..n - 1).filter(|&i| w[i] > w[i - 1] && w[i] > w[i + 1] && w[i] > 0.5);
+            let first = maxima.next()?;
+            if first == i0 {
+                maxima.next().unwrap_or(i0 + 5)
             } else {
                 first
-            };
-            (i0, i1)
+            }
         }
-        _ => (0, n / 2),
+        _ => n / 2,
     };
-    let seg = &y[i0..i1.min(n)];
-    if seg.is_empty() {
-        return None;
-    }
-    let fc0 = f[i1.min(n - 1)];
-    let lo = seg.iter().copied().fold(f64::INFINITY, f64::min);
-    let hi = seg.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let v = if p.mw_variability > 0.0 {
-        p.mw_variability
-    } else {
-        1e-6
-    };
-    let mut mw = (lo - lo.abs() * v, hi + hi.abs() * v);
-    // A corner more gradual than Brune's (γ < 1) lowers the spectrum below
-    // fc by up to (2/3) log10(2) (1/γ - 1) more: room for its plateau.
-    let gamma = p.gamma;
-    if gamma < 1.0 {
-        mw.1 += 2.0 / 3.0 * std::f64::consts::LOG10_2 * (1.0 / gamma - 1.0);
-    }
-    if !(mw.0.is_finite() && mw.1.is_finite() && fc0.is_finite() && fc0 > 0.0) {
-        return None;
-    }
+    let fc0 = f[i.min(n - 1)];
     // Explicit bounds hold; a missing one is a decade from the start (or
     // from the other bound when the start is outside it).
     let fc = (
@@ -735,6 +707,7 @@ fn start(f: &[f64], y: &[f64], w: &[f64], p: &FitParams) -> Option<[(f64, f64); 
         p.fc_max
             .unwrap_or_else(|| (fc0 * 10.0).max(p.fc_min.map_or(0.0, |a| a * 10.0))),
     );
+    let mw = (f64::NEG_INFINITY, f64::INFINITY);
     Some([mw, fc, (p.t_star_min, p.t_star_max)])
 }
 
@@ -800,7 +773,7 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
     if n < 4 {
         return Fit::failed(1, n);
     }
-    let Some(bounds) = start(&f, &y, &w, p) else {
+    let Some(bounds) = start(&f, &w, p) else {
         return Fit::failed(2, n);
     };
     let shape = p.shape();
@@ -1161,23 +1134,23 @@ mod tests {
         assert_relative_eq!(o.params[2], 0.03, epsilon = 1e-12);
     }
 
+    /// A magnitude near 0, one below it, and one whose corner lies below the
+    /// band: SourceSpec's bounds, 10 % around the low frequencies' values,
+    /// leave out each of them.
     #[test]
-    fn start_bounds_hold_negative_magnitudes() {
-        // SourceSpec's `Mw_0_min * 0.9`, `Mw_0_max * 1.1` would give the
-        // empty interval (-0.45, -0.55) for a plateau at -0.5.
-        let f = grid();
-        let y: Vec<f64> = f
-            .iter()
-            .map(|&f| brune_magnitude(f, -0.5, 1e6, 0.0))
-            .collect();
-        let w = vec![1.0; f.len()];
-        let p = FitParams {
-            weighting: Weighting::Uniform,
-            ..FitParams::default()
-        };
-        let [mw, _, _] = start(&f, &y, &w, &p).unwrap();
-        assert!(mw.0 < -0.5 && mw.1 > -0.5, "{mw:?}");
-        assert_relative_eq!(mw.0, -0.55, epsilon = 1e-6);
+    fn mw_has_no_bounds() {
+        for (mw, fc) in [(0.0, 20.0), (-0.5, 20.0), (6.0, 0.15)] {
+            let c = case(mw, fc, 0.03, 20_000.0, 1);
+            let p = FitParams {
+                weighting: Weighting::Uniform,
+                fc_min: Some(0.05),
+                ..FitParams::default()
+            };
+            let fit = fit_spectra(&inputs(&c), &p).unwrap()[0];
+            assert_eq!(fit.status, 0, "{mw}");
+            assert_relative_eq!(fit.mw.value, mw, epsilon = 1e-5);
+            assert_relative_eq!(fit.fc.value, fc, max_relative = 1e-4);
+        }
     }
 
     #[test]
@@ -1457,7 +1430,7 @@ mod tests {
         assert_eq!(q.lower, q.value - tt / (t.value + t.upper));
         // The radius, where the interval of a corner below the band (0.5 Hz
         // on) does; in the band, the lowest frequency bounds it.
-        let one = fit(0.1, 2e-3, 0.3);
+        let one = fit(0.1, 2e-3, 0.02);
         assert!(one.fc.value < one.fc.lower && one.fc.value < 0.5);
         assert_eq!(one.radius.upper, f64::INFINITY);
         assert_eq!(one.stress_drop.lower, one.stress_drop.value);
@@ -1609,8 +1582,7 @@ mod tests {
 
     #[test]
     fn gradual_corners_reach_their_plateau() {
-        // Below fc a gradual corner is further below its plateau than the
-        // Mw bounds of SourceSpec's start allow; the shape widens them.
+        // Below fc a gradual corner is further below its plateau than Brune's.
         for gamma in [0.5, 0.3, 0.25] {
             let s = Shape { n: 2.0, gamma };
             let c = shaped_case(2.0, 3.0, 0.015, 20_000.0, 1, s);

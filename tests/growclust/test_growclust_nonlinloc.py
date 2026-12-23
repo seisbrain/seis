@@ -184,7 +184,7 @@ def test_a_three_d_velocity_model():
     ex = load("synthetic3d")
     one_d = examples.load("synthetic").model
     projection = projection_of(ex.model[0])
-    args, dts = (ex.catalog, ex.inventory), ex.differential_times
+    args, dts = (ex.catalog, ex.inventory), ex.differential_times.assign(cc=1.0)
     grids = model_grids(ex.inventory, ex.model)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -254,23 +254,24 @@ def test_no_station_inside_a_three_d_model():
     ex = load("synthetic3d")
     frame = ex.model[0].attrs["projection"]
     far = ex.inventory.copy()
+    dts = ex.differential_times.assign(cc=1.0)
     for s in far[0]:
         north(s, 2.0)
     with pytest.warns(GridFailedWarning):
         assert model_grids(far, ex.model) == Spool()
     with pytest.raises(ValueError, match="no station has travel-time grids"):
-        relocate(ex.catalog, far, differential_times=ex.differential_times, grids=[])
+        relocate(ex.catalog, far, differential_times=dts, grids=[])
     with pytest.warns(MissingStationWarning, match="16 station"):
         _, res = with_arrays(
             relocate,
             ex.catalog,
             far,
-            differential_times=ex.differential_times,
+            differential_times=dts,
             grids=[],
             projection=frame,
         )
     assert (res["events"]["cluster_size"] == 1).all()
-    empty = ex.differential_times.iloc[:0]
+    empty = dts.iloc[:0]
     grids = model_grids(ex.inventory, ex.model, phases=("P",))
     _, res = with_arrays(
         relocate,
@@ -285,10 +286,9 @@ def test_no_station_inside_a_three_d_model():
 
 def test_a_three_d_velocity_model_is_refused(tmp_path):
     """A 3D velocity model, given or as a file, is refused before any work,
-    naming the grids that replace it; GrowClust3D's reading of the model's
-    frame works on its grids."""
+    naming the grids that replace it."""
     ex = load("synthetic3d")
-    args, dts = (ex.catalog, ex.inventory), ex.differential_times
+    args, dts = (ex.catalog, ex.inventory), ex.differential_times.assign(cc=1.0)
     path = tmp_path / "model.nc"
     sio.write_velocity_model(ex.model, path)
     match = "GrowClust supports 1D velocity models only; .*travel_time_grids.*grids="
@@ -298,14 +298,3 @@ def test_a_three_d_velocity_model_is_refused(tmp_path):
         with pytest.raises(ValueError, match=match):
             relocate_tables(events_table(ex.catalog), ex.inventory, model,
                             differential_times=dts)  # fmt: skip
-    legacy = projection_of(ex.model[0]).with_proj_ellipsoid()
-    grids = model_grids(ex.inventory, ex.model, phases=("P",))
-    _, res = with_arrays(
-        relocate,
-        *args,
-        differential_times=dts,
-        grids=grids,
-        projection=legacy,
-        legacy_growclust=True,
-    )
-    assert (res["events"]["cluster_size"] > 1).any()

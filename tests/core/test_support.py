@@ -37,7 +37,6 @@ from seis.test.reference import _events as events
 from seis.warnings import (
     DuplicateWarning,
     EventSkippedWarning,
-    MissingCorrelationWarning,
 )
 
 
@@ -160,13 +159,14 @@ class TestRelative:
                 "phase": ["p"],
                 "dt": [0.1],
                 "weight": [1.0],
+                "kind": ["ct"],
             }
         )
         out = relative.check_differential_times(dt)
         assert out["phase"].tolist() == ["P"] and out["event_id_1"].tolist() == ["1"]
         assert out["location"].tolist() == [""]  # (missing codes are "")
         # No cc is made up.
-        assert list(out.columns) == [*relative.DT_COLUMNS, "kind"]
+        assert list(out.columns) == relative.DT_COLUMNS
         # The optional and provenance columns are kept, in the schema's
         # order, and other columns left out.
         extra = {c: [0.5] for c in reversed(relative.DT_PROVENANCE)}
@@ -242,7 +242,7 @@ class TestRelative:
     def test_catalog_differential_times(self, small_synthetic):
         cat = small_synthetic.catalog
         dt = relative.catalog_differential_times(cat, max_separation=1e6)
-        columns = [*relative.DT_COLUMNS, "cc", "kind", "pick_id_1", "pick_id_2"]
+        columns = [*relative.DT_COLUMNS, "cc", "pick_id_1", "pick_id_2"]
         assert list(dt.columns) == columns
         n_pairs = len(cat.events) * (len(cat.events) - 1) // 2
         assert len(dt) == n_pairs * 12
@@ -1048,23 +1048,14 @@ class TestDifferentialTimeWeights:
         assert dt["weight"].tolist() == pytest.approx(expected)
 
 
-class TestGrowClustInputs:
-    def test_rxcor(self):
-        dt = pd.DataFrame(
-            {"cc": [0.9, np.nan, 0.4, -1.0], "weight": [0.1, 0.2, 0.3, 0.4]}
-        )
-        assert relative.growclust_rxcor(dt).tolist() == [0.9, 1.0, 0.4, -1.0]
-        for bad in (np.inf, -np.inf, 1.5):
-            with pytest.raises(ValueError, match=r"cc: must lie in \[-1, 1\]"):
-                relative.growclust_rxcor(dt.assign(cc=[0.9, np.nan, bad, 0.0]))
-
+class TestRelocationInputs:
     @staticmethod
     def _table(**extra):
         return pd.DataFrame(
             {"event_id_1": ["a", "a"], "event_id_2": ["b", "b"]}
             | {"network": ["XX", "XX"], "station": ["A", "B"], "phase": ["P", "S"]}
             | {"location": ["", ""], "channel": ["", ""]}
-            | {"dt": [0.5, 0.7], "weight": [0.6, 0.9]}
+            | {"dt": [0.5, 0.7], "weight": [0.6, 0.9], "kind": ["cc", "cc"]}
             | extra
         )
 
@@ -1077,20 +1068,18 @@ class TestGrowClustInputs:
         out = relative.check_differential_times(table)
         assert out["dt"].tolist() == [0.5, 0.7]
 
-    def test_growclust_reference_warns(self, small_synthetic, tmp_path):
+    def test_growclust_reference_needs_a_cc(self, small_synthetic, tmp_path):
         from seis.test.reference.growclust.core import write_inputs
 
-        dt = relative.catalog_differential_times(small_synthetic.catalog).drop(
-            columns="cc"
-        )
-        with pytest.warns(MissingCorrelationWarning, match="no cc column"):
-            write_inputs(
-                tmp_path,
-                small_synthetic.catalog,
-                small_synthetic.inventory,
-                dt,
-                small_synthetic.model,
-            )
+        data = small_synthetic
+        dt = relative.catalog_differential_times(data.catalog)
+        args = (tmp_path, data.catalog, data.inventory, dt, data.model)
+        with pytest.raises(ValueError, match="give fill_cc"):
+            write_inputs(*args)
+        write_inputs(*args, fill_cc=0.25)
+        lines = (tmp_path / "xcordata.txt").read_text().splitlines()
+        rxcor = {line.split()[2] for line in lines if not line.startswith("#")}
+        assert {float(v) for v in rxcor} == {0.25}
 
     def test_ids_as_text(self):
         # astype(str) of a pydantic id is its repr; the ids must come back.
@@ -1105,10 +1094,10 @@ class TestGrowClustInputs:
         dt = pd.DataFrame(
             {"event_id_1": ["a"], "event_id_2": ["b"], "network": ["XX"]}
             | {"station": ["A"], "location": [""], "channel": [""]}
-            | {"phase": ["P"], "dt": [0.5], "weight": [1.0]}
+            | {"phase": ["P"], "dt": [0.5], "weight": [1.0], "kind": ["ct"]}
         )
         out = relative.check_differential_times(dt)
-        assert list(out.columns) == [*relative.DT_COLUMNS, "kind"]
+        assert list(out.columns) == relative.DT_COLUMNS
 
     def test_event_numbers_name_copies(self, small_synthetic):
         cat = small_synthetic.catalog + to_obspy(small_synthetic.catalog)

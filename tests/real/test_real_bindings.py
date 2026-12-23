@@ -61,6 +61,8 @@ class TestSettings:
         R.check_params(search_radius=0.1, _native=True)
         with pytest.raises(TypeError, match="unexpected keyword"):
             R.check_params(nonsense=1)
+        with pytest.raises(ValueError, match="search_radius: must be given"):
+            R.check_params()
 
     @pytest.mark.parametrize(
         "kw",
@@ -83,7 +85,7 @@ class TestSettings:
     )
     def test_bad_values(self, kw):
         with pytest.raises((ValueError, TypeError)):
-            R.check_params(**kw)
+            R.check_params(**{"search_radius": 1e4, **kw})
 
 
 class TestTable:
@@ -212,13 +214,22 @@ class TestAssociate:
 
     def test_no_picks(self, case):
         st_, pk, _ = case
-        out = R.associate(**arrays(st_, pk.iloc[:0]), model=(VP, VS))
+        out = R.associate(
+            **arrays(st_, pk.iloc[:0]), model=(VP, VS), search_radius=35_000.0
+        )
         assert all(len(v) == 0 for k, v in out.items() if k != "resolved")
 
     def test_no_stations(self):
         e = np.empty(0)
         out = R.associate(
-            e, e, e, e, np.empty(0, INT), np.empty(0, INT), model=(VP, VS)
+            e,
+            e,
+            e,
+            e,
+            np.empty(0, INT),
+            np.empty(0, INT),
+            model=(VP, VS),
+            search_radius=35_000.0,
         )
         assert len(out["time"]) == 0
 
@@ -255,17 +266,17 @@ class TestAssociate:
         a = arrays(st_, pk)
         a["pick_phase"] = a["pick_phase"][:-1]
         with pytest.raises(ValueError, match="elements"):
-            R.associate(**a, model=(VP, VS))
+            R.associate(**a, model=(VP, VS), search_radius=35_000.0)
         a = arrays(st_, pk)
         a["station_elevation"] = a["station_elevation"][:-1]
         with pytest.raises(ValueError, match="elements"):
-            R.associate(**a, model=(VP, VS))
+            R.associate(**a, model=(VP, VS), search_radius=35_000.0)
 
     @pytest.mark.parametrize("model", [(VP,), (VP, "x"), "table", None])
     def test_rejects_bad_models(self, case, model):
         st_, pk, _ = case
         with pytest.raises(ValueError, match="model"):
-            R.associate(**arrays(st_, pk), model=model)
+            R.associate(**arrays(st_, pk), model=model, search_radius=35_000.0)
 
     def test_rejects_unknown_settings(self, case):
         with pytest.raises(TypeError, match="unexpected keyword"):
@@ -385,7 +396,7 @@ pk, _ = picks(st, 30, gap=8.0, false_picks=80, noise=0.05)
 out = {}
 for legacy in (False, True):
     out[legacy] = dict(R.associate(**arrays(st, pk), model=(VP, VS), sanum=300,
-                                   legacy_real=legacy))
+                                   search_radius=9000.0, legacy_real=legacy))
     out[legacy].pop("resolved")
 pickle.dump(out, sys.stdout.buffer)
 """

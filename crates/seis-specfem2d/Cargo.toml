@@ -1,0 +1,17 @@
+[package]
+name = "seis-specfem2d"
+description = "Waves in a vertical section by spectral elements (SPECFEM2D)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+seis-check = { path = "../seis-check" }
+rayon.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+seis-testsupport = { path = "../seis-testsupport" }
+proptest.workspace = true

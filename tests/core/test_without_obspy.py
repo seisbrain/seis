@@ -127,7 +127,7 @@ sio.write_events(core.to_pydantic(mechanisms), tmp / "pydantic.xml")
 assert len(nll.locate(tables, stations, model).origins) > len(tables.origins)
 dt = locate.catalog_differential_times(located)
 hdd.relocate(located, stations, model, differential_times=dt)
-grow.relocate(located, stations, model, differential_times=dt)
+grow.relocate(located, stations, model, differential_times=dt, fill_cc=1.0)
 
 store = greens.wholespace.compute(
     vp=6000.0, vs=3500.0, density=2700.0, source_depths=[5000.0, 15000.0],
@@ -141,7 +141,8 @@ greens.basis_seismograms(store, event, stations, interpolation="nearest")
 
 picks = tables.picks.drop(columns="event_id")
 speeds = 6000.0, 3500.0
-sio.write_events(real.associate(picks, stations, speeds), tmp / "real.xml")
+found = real.associate(picks, stations, speeds, search_radius=40_000.0)
+sio.write_events(found, tmp / "real.xml")
 sio.write_events(octo.associate(picks, stations, model), tmp / "octo.xml")
 assert not [m for m in sys.modules if m.startswith("obspy.")]
 """

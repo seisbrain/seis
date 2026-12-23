@@ -127,7 +127,7 @@ def varied_cc_dts(dataset, seed=6):
     from 0.2 to 1, each row within about 0.3 of it, clipped to [-1, 1]),
     with every seventh a catalog time (kind "ct", cc NaN) and every
     eleventh a cross-correlation time without a coefficient (kind "cc", cc
-    NaN, as read from a dt.cc file), which both read as 1.0, so that
+    NaN, as read from a dt.cc file), read as ``fill_cc``, so that
     ``min_cc_keep`` (rmincut) and ``min_pair_cc`` (rpsavgmin) cut some rows
     and pairs.
     """
@@ -277,11 +277,12 @@ def test_correlation_cuts_match_reference(dataset):
     """``min_cc_keep`` (rmincut) and ``min_pair_cc`` (rpsavgmin) cut rows
     and pairs in both programs alike, on correlations from -1 to 1 with
     some not measured (catalog times and cross-correlation times without a
-    coefficient, NaN; both read 1.0), mapped independently. Each cut
+    coefficient, NaN; both take ``fill_cc``), mapped independently. Each cut
     removes data here and changes the result, so the comparison checks that
     both reach the original."""
     dts = varied_cc_dts(dataset)
-    kw = dict(min_cc_keep=0.1, min_pair_cc=0.45, hshiftmax=10000.0, vshiftmax=10000.0)
+    kw = dict(fill_cc=1.0, min_cc_keep=0.1, min_pair_cc=0.45)
+    kw |= dict(hshiftmax=10000.0, vshiftmax=10000.0)
     unmeasured = (dts["kind"] == "cc") & dts["cc"].isna()
     rxcor = dts["cc"].fillna(1.0)
     assert 0.05 < unmeasured.mean() < 0.1 and 0.15 < dts["cc"].isna().mean() < 0.3
@@ -302,6 +303,11 @@ def test_correlation_cuts_match_reference(dataset):
                 **{**kw, **relaxed},
             )
         assert [summary(e) for e in other] != mine, relaxed
+    # The unmeasured ones ranked below the others: not good, but used. (Observed
+    # 2.2 m, a choice of the grid search in single precision: see above.)
+    ref, new = run_both(dataset, dts, kw | dict(fill_cc=0.0, min_cc_keep=0.0))
+    assert assert_same(ref, new, LOOSE) >= 8
+    assert [summary(e) for e in new] != mine
 
 
 @pytest.mark.parametrize(

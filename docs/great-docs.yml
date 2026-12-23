@@ -129,6 +129,7 @@ user_guide:
       - greens.qmd
       - qseis.qmd
       - hspec96.qmd
+      - specfem2d.qmd
   # programs.py: end
   - section: Reference
     contents:
@@ -202,6 +203,7 @@ sections:
           - greens.qmd
           - qseis.qmd
           - hspec96.qmd
+          - specfem2d.qmd
       # programs.py: end
   # Case Studies: seis on real data, embedded from the case-studies site
   # (https://seisbrain.github.io/seis_studies/). The pages are generated
@@ -353,6 +355,21 @@ reference:
         - surface.invert_dispersion
         - surface.DEFAULTS
         - surface.LIMITS
+    - title: Simulations
+      desc: Waves in a vertical section through layered ground, by spectral elements (SPECFEM2D).
+      contents:
+        - simulate.specfem2d.section
+        - simulate.specfem2d.mesh
+        - simulate.specfem2d.source
+        - simulate.specfem2d.cable
+        - simulate.specfem2d.requirements
+        - simulate.specfem2d.simulate
+        - simulate.specfem2d.Section
+        - simulate.specfem2d.Mesh
+        - simulate.specfem2d.Source
+        - simulate.specfem2d.Cable
+        - simulate.specfem2d.DEFAULTS
+        - simulate.specfem2d.LIMITS
     - title: Picking
       desc: Characteristic functions, triggers and pickers on patches, spools, files and ObsPy streams.
       contents:
@@ -643,9 +660,7 @@ reference:
         - source.isola.DEFAULTS
         - source.isola.LIMITS
         - source.isola.MAX_CONDITION_NUMBER
-        - source.isola.MAX_NOISE_MISFIT
         - source.isola.MIN_VARIANCE_REDUCTION
-        - source.isola.WINDOW_SAMPLES
     - subtitle: ISOLA files
       desc: ISOLA's input and output files, read and written in seis's units.
       contents:
@@ -833,7 +848,6 @@ reference:
         - warnings.DifferentialTimeSkippedWarning
         - warnings.RatioSkippedWarning
         - warnings.SpectrumSkippedWarning
-        - warnings.ClippedWarning
         - warnings.DuplicateWarning
         - warnings.FailedWarning
         - warnings.LocationFailedWarning
@@ -845,7 +859,6 @@ reference:
         - warnings.DvvFailedWarning
         - warnings.AdjustedWarning
         - warnings.DepthClampedWarning
-        - warnings.MissingCorrelationWarning
         - warnings.MissingElevationWarning
         - warnings.StationPositionWarning
         - warnings.ModelPreprocessingWarning
@@ -857,8 +870,6 @@ reference:
         - warnings.IllConditionedWarning
         - warnings.PoorFitWarning
         - warnings.SuspectPickWarning
-        - warnings.FewStationsWarning
-        - warnings.PickUncertaintyWarning
         - warnings.ModelComponentsWarning
         - warnings.CycleSkippingWarning
         - warnings.CurveWarning
@@ -868,7 +879,6 @@ reference:
         - warnings.WavenumberCapWarning
         - warnings.ExtrapolationWarning
         - warnings.OutsideModelWarning
-        - warnings.GridSourceWarning
         - warnings.ResponseWarning
         - warnings.CompatWarning
         - warnings.CitationScanWarning

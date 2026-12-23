@@ -44,7 +44,7 @@ A mode must be slower than the S waves of the half-space. A faster wave loses en
 
 **The filters** are $e^{-\alpha (f/f_k - 1)^2}$, with a width of $1/\sqrt{2\alpha}$ of their frequency $f_k$: 10 % with the default $\alpha = 50$. They are 0.4 widths apart. A record's spectrum is seldom flat, so what passes a filter has another mean frequency than the filter. The period is therefore measured on the wave at the envelope's maximum and not taken from the filter. The velocities at the periods asked for are interpolated.
 
-**Which maximum.** The curve starts at the strongest one at the longest period, where higher modes are weakest, or nearest to `start`. From there it goes on to the nearest maximum behind the next filter, in both directions, until that is further away than the envelope is wide. If this gives no curve, the strongest maximum at the next shorter period is tried, and so on.
+**Which maximum.** The curve starts at the strongest one at the longest period, where higher modes are weakest, or nearest to `start`. From there it goes on to the nearest maximum behind the next filter, in both directions, until that is further away than the envelope is wide. If this gives no curve, the strongest maximum at the next shorter period is tried, and so on. Periods at which the record is too short to tell the noise are tried last, as their maximum can be noise.
 
 **One wave or two.** The envelope of a single wave group behind a filter of width $\beta$ (rad/s) has the width $\tau$ with $(\beta\tau)^2 = 1 + (\beta^2\, dt/d\omega)^2$, where $t(\omega)$ is the arrival time along the curve. Where two modes overlap, or the source sends out next to nothing, the envelope is wider or narrower. If $(\beta\tau)^2$ is more than 30 % off, the curve ends one filter width before. A smaller difference counts in the uncertainty.
 
@@ -68,7 +68,7 @@ A wrong $N$ adds the same phase at all periods, and a wrong model about the same
 
 : What `uncertainty` holds {tbl-colwidths="[45,55]"}
 
-The noise is the louder of what is before and after the velocities searched, from the median of the envelope there.
+The noise is the louder of what is before and after the velocities searched, from the median of the envelope there. It takes ten periods of record; with less, `snr` is NaN, `min_snr` isn't applied and `uncertainty` leaves the noise out.
 
 ### Picking on an image {#picking}
 

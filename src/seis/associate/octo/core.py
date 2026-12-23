@@ -48,7 +48,6 @@ from seis.exceptions import FormatError
 from seis.warnings import (
     MissingStationWarning,
     PickSkippedWarning,
-    SuspectPickWarning,
 )
 
 DEFAULTS = Defaults(
@@ -922,11 +921,6 @@ def associate(
         listed channel is used.
     MissingElevationWarning
         For stations without an elevation, taken at sea level.
-    SuspectPickWarning
-        When many S picks of the events are at the time of their station's P
-        pick, where the event predicts them later: probably P arrivals on
-        horizontal channels, which make the depths too shallow. It can miss
-        picks that have moved the event itself.
     SearchEdgeWarning
         For events at the bottom of ``depth_range``, or at its top where stations
         stand well above it, and for a ``depth_range`` of less than 500 m.
@@ -1013,13 +1007,6 @@ def associate(
         **params,
     )
     pick = out["assignment_pick"]
-    _warn_s_at_p(
-        out["assignment_event"],
-        station[pick],
-        phase[pick],
-        seconds[pick],
-        out["assignment_residual"],
-    )
     # (an event is at the centre of a node no larger than this)
     node = float(
         DEFAULTS.value("min_node_size_location", params.get("min_node_size_location"))
@@ -1046,34 +1033,6 @@ def associate(
         residual=out["assignment_residual"],
     )
     return T.new_events("octo", origins, prepared.picks, **arrivals)
-
-
-#: S picks closer to the P pick of their station than this (s), where the event
-#: predicts them more than twice as late, are probably P arrivals. No S of an
-#: event is, however close: its prediction is as early.
-_S_AT_P = 0.15
-
-
-def _warn_s_at_p(event, station, phase, time, residual) -> None:
-    """One `SuspectPickWarning` when more than one in twenty S picks of the
-    events (arrays of a value per associated pick) are at the time of the P
-    pick of their station (`_S_AT_P`)."""
-    a = pd.DataFrame(
-        {"event": event, "station": station, "time": time, "residual": residual}
-    )
-    s, p = a[phase == 1], a[phase == 0]
-    pairs = s.merge(p, on=["event", "station"], suffixes=("_s", "_p"))
-    after = pairs["time_s"] - pairs["time_p"]
-    predicted = after - (pairs["residual_s"] - pairs["residual_p"])
-    n = int(((after.abs() < _S_AT_P) & (predicted > 2 * _S_AT_P)).sum())
-    if n > 0.05 * len(s):
-        _warn.warn(
-            SuspectPickWarning,
-            f"{n} of {len(s)} S picks of the events are within {_S_AT_P:g} s of the P "
-            "pick of their station: they are probably P arrivals on horizontal "
-            "channels, which makes depths too shallow. Leave out S picks close to a P "
-            "pick",
-        )
 
 
 def _time_before(model, sx, sy, sz, xlim, ylim, depth_range) -> float:

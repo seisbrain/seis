@@ -574,7 +574,8 @@ class TestCodes:
 
 class TestChoice:
     def test_find(self):
-        """The first lane that holds the window around a pick, else the pick."""
+        """The first record of each channel that holds the window around a pick,
+        else the pick."""
         at = lambda s: (START + s).ns  # noqa: E731
         lanes = _lanes.lanes(
             [*overlapping(), trace(noise(500), code="XX.A.10.HHZ", start=START - 9)]
@@ -588,7 +589,7 @@ class TestChoice:
             (10.9, 0.0, 2),
         ):
             pick = ("XX", "A", "", "HH", at(seconds))
-            lane, index = lanes.find(pick, "Z", window=(0.5, after))
+            ((lane, index),) = lanes.find(pick, "Z", window=(0.5, after))
             assert lane == best
             first = (lanes.start[best] - START.ns) / NS
             assert index == pytest.approx((seconds - first) * 100, abs=1e-6)
@@ -598,13 +599,15 @@ class TestChoice:
             ("XX", "B", "", "HHZ", at(1.0)),  # another station
             ("XX", "A", "20", "HHZ", at(1.0)),  # another location
         ]:
-            lane, index = lanes.find(pick, "Z")
-            assert lane == -1 and np.isnan(index)
-        # a pick without a location may be on any, unless it must be empty
+            assert lanes.find(pick, "Z") == []
+        # a pick without a location may be on any
         early = ("XX", "A", "", "", at(-8.0))
-        assert lanes.find(early, "Z")[0] == 3
-        assert lanes.find(early, "Z", exact_location=True)[0] == -1
-        assert lanes.find(early, "N")[0] == -1
+        assert [k for k, _ in lanes.find(early, "Z")] == [3]
+        assert lanes.find(early, "N") == []
+        # the first of equals of a channel, and one of each channel
+        two = [trace(noise(9)), trace(noise(9)), trace(noise(9), code="XX.A..HNZ")]
+        found = _lanes.lanes(two).find(("XX", "A", "", "", at(0)), "Z")
+        assert found == [(0, 0.0), (2, 0.0)]
 
     def test_find_the_last_sample(self):
         """Its time can be rounded up, past the exact time of the sample."""
@@ -614,10 +617,10 @@ class TestChoice:
             for k in (0, 1):
                 one, last = lanes.take([k]), lanes.npts[k] - 1
                 pick = ("XX", "A", "", "HHZ", int(one.end[0]))
-                lane, index = one.find(pick, "Z")
+                ((lane, index),) = one.find(pick, "Z")
                 assert lane == 0 and last - 1e-6 < index <= last
                 after = (*pick[:4], pick[4] + 2)
-                assert one.find(after, "Z")[0] == -1
+                assert one.find(after, "Z") == []
 
     def test_covering_without_samples(self):
         """A record without samples contains no time."""
@@ -651,11 +654,6 @@ class TestChoice:
         for order in ([hole, clean], [clean, hole]):
             lanes = _lanes.lanes(order)
             k = order.index(hole)
-            assert lanes.missing(k).tolist() == [299, 400, 500]
-            assert lanes.finite(k, 0, 9999) == 997 and lanes.finite(k, 600, 9999) == 400
-            first = np.array([-5, 299, 300, 400, 999, 2000])
-            count = lanes.finite([k, k, k, k, 1 - k, k], first, first + 100)
-            assert count.tolist() == [95, 99, 100, 99, 0, 0]
             for seconds, begin, end, chosen in (
                 (2.0, 1.0, 2.0, 0),  # (both hold it)
                 (3.5, 2.5, 3.5, order.index(clean)),
@@ -680,22 +678,22 @@ class TestChoice:
         assert lanes.common([0, 1, 2]) == ([50, 0, 25], 400)
         assert lanes.common([0, 2]) == ([25, 0], 450)
         a, b = z.copy(), z.copy()
-        a.stats.starttime += 0.0202  # 2 % of a sample off the grid
-        b.stats.starttime += 0.00505  # about halfway
+        a.stats.starttime += 0.0204  # 40 % of a sample off the grid
+        b.stats.starttime += 0.005  # halfway
         late, fast = trace(noise(9), start=START + 60), trace(noise(900), 200.0)
-        near = trace(noise(500), start=START + 0.02005)  # within 1 %
         empty = trace(np.zeros(0))
-        lanes = _lanes.lanes([z, a, b, late, fast, near, empty])
-        assert [lanes.common([0, k]) for k in (1, 2, 3, 4, 6)] == [None] * 5
-        assert lanes.common([0, 5]) == ([2, 0], 498)
+        lanes = _lanes.lanes([z, a, b, late, fast, empty])
+        assert lanes.common([0, 1]) == ([2, 0], 498)
+        assert lanes.common([0, 2]) == ([1, 0], 499)
+        assert [lanes.common([0, k]) for k in (3, 4, 5)] == [None] * 3
         # rates that differ in their last digits, and lanes on either side
         traces = [z.copy() for _ in range(4)]
         traces[1].stats.sampling_rate = 100.00001
-        traces[2].stats.starttime += 0.00008
-        traces[3].stats.starttime -= 0.00008
+        traces[2].stats.starttime += 0.004
+        traces[3].stats.starttime -= 0.004
         lanes = _lanes.lanes(traces)
         assert lanes.common([0, 1, 2, 3]) == ([0] * 4, 500)
-        assert lanes.common([2, 3]) is None
+        assert lanes.common([2, 3]) == ([0, 1], 499)
 
     def test_common_is_the_nearest_samples(self):
         """It is ObsPy's `slice()` of each to the common span (but for a
@@ -717,7 +715,7 @@ class TestChoice:
                 if start <= end:
                     cut = [tr.slice(start, end) for tr in group]
                     late, early = (tr.stats.starttime for tr in cut)
-                    if abs(late - early) <= 0.01 / rate:
+                    if abs(late - early) <= 0.5 / rate:
                         count = min(len(tr.data) for tr in cut)
                 if count < 2:
                     assert out is None or out[1] == 1

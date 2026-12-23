@@ -1,0 +1,129 @@
+---
+title: "About SPECFEM2D"
+---
+
+Background on `seis.simulate.specfem2d`; to use it, see [Waves in a section](../user-guide/specfem2d.qmd).
+
+## Based on
+
+[SPECFEM2D](https://github.com/SPECFEM/specfem2d) 8.1.0 (commit `dc4b6536`) by Dimitri Komatitsch, Jeroen Tromp and many others [@komatitsch1998; @komatitsch1999]. The Rust crate `seis-specfem2d` is a port of the part of it that simulates elastic waves: the elements, the forces in them, the absorbing edges and the time steps. The mesh of flat layers, the choice of element size and time step, and strain along a cable are seis's own.
+
+## Method
+
+The section is cut into quadrilaterals. Within each, the displacement is a polynomial of degree 4 along both axes, given by its values at 5 by 5 points, and integrals are sums over the same points. The mass matrix is then diagonal, and each step gives the acceleration at a point as force over mass. The displacement goes forward in time by central differences.
+
+**Free surface.** An edge with nothing beyond it is free of traction. The method needs no equation for it.
+
+**Absorbing edges** push back with the traction that a wave arriving head-on would have [@stacey1988]: density times P velocity times the velocity along the normal, and density times S velocity times the velocity along the edge. A wave that comes at a slant is partly reflected:
+
+| Angle from head-on | P as P | P as S | SV as P | SV as SV | SH |
+|---|---|---|---|---|---|
+| 0° | 0 % | 0 % | 0 % | 0 % | 0 % |
+| 20° | 1 % | 1 % | 2 % | 9 % | 3 % |
+| 40° | 0 % | 5 % | 41 % | 13 % | 13 % |
+| 60° | 13 % | 13 % | 41 % | 34 % | 33 % |
+| 80° | 56 % | 10 % | 20 % | 71 % | 70 % |
+
+: Displacement of the reflected wave over that of the incident one, for plane waves and $V_P/V_S = \sqrt 3$, from the edge's equation {tbl-colwidths="[25,15,15,15,15,15]"}
+
+SH waves in simulations agree with this to about 1 % of the incident wave between 5° and 45°. Surface waves have no such formula; in simulations, 6 to 11 % of their peak came back from a side. The guide says [how far away to keep the edges](../user-guide/specfem2d.qmd#edges).
+
+**Element size and time step.** An element is no longer than the shortest S wavelength at the mesh's highest frequency, over `elements_per_wavelength`. The time step is at most 0.3 of the shortest time a P wave takes between two points, measured across the element where it is slanted.
+
+## A line is not a point {#line-and-point}
+
+In a section, the source is a line, and waves spread as circles and not as spheres. Two things follow:
+
+- **They decay more slowly.** Far away, the peak of a body wave falls with the root of the distance and not with the distance. A surface wave does not decay at all, where it falls with the root of the distance on the earth.
+- **The pulse is another one.** The far parts of the line are heard after the near ones, so each pulse gets a tail. Far away, the pulse is the one of a point source with its spectrum divided by the root of the frequency and its phase turned by 45°.
+
+```{python}
+#| echo: false
+#| fig-alt: "Left: the vertical motion of a line and a point explosion at 1 km. They arrive together; that of the line is later in phase and has a longer tail. Right: peaks from 0.5 to 4 km, those of the line fall to 0.2 of the first, those of the point to 0.07."
+import matplotlib.pyplot as plt
+import numpy as np
+from seis.test import line_source
+
+x = np.array([500.0, 1000.0, 1500.0, 2000.0, 3000.0, 4000.0])
+time = -0.4 + 5e-3 * np.arange(900)
+motion = [
+    line_source.half_space(
+        x, 300.0, 0.0, vp=3464.0, vs=2000.0, density=2300.0, explosion=True, point=point,
+        series=line_source.ricker(time, 4.0), step=5e-3, max_frequency=20.0,
+    )["up"]
+    for point in (False, True)
+]
+fig, (left, right) = plt.subplots(1, 2, figsize=(8, 3.2), layout="constrained")
+for u, name, style in zip(motion, ("line", "point"), ("-", "--")):
+    left.plot(time, u[1] / np.abs(u[1]).max(), style, label=name)
+    right.loglog(x / 1000, np.abs(u).max(axis=1) / np.abs(u[0]).max(), style)
+left.set(xlabel="time (s)", ylabel="vertical motion / its peak", xlim=(0.0, 1.2))
+left.legend(frameon=False)
+right.set(xlabel="distance (km)", ylabel="peak / that at 0.5 km")
+right.set_xticks([0.5, 1, 2, 4], ["0.5", "1", "2", "4"], minor=False)
+right.minorticks_off();
+```
+
+These are exact solutions for an explosion 300 m deep in a half-space (`seis.test.line_source`), not simulations.
+
+What you may compare with a record of a real source:
+
+| Compare | With care | Do not compare |
+|---|---|---|
+| arrival times, and which waves there are | the shape of a pulse: shifted onto each other, the two above have a correlation of 0.95 to 0.98 | amplitudes |
+| velocities and dispersion of surface waves | times of peaks: they are 0.02 to 0.035 s late for this pulse of 4 Hz | the decay with distance |
+| how a change of the ground changes a record | ratios of amplitudes: between neighbours on a cable, or of two components, for one and the same wave | the size of a source |
+
+: Simulation in a section and record {tbl-colwidths="[30,40,30]"}
+
+A source or a structure away from the section, and waves that arrive from beside it, are not in the simulation at all. seis does not convert one kind of record into the other.
+
+## Validation
+
+| Reference | Agreement | Where |
+|---|---|---|
+| SPECFEM2D 8.1.0, in double precision, on the same mesh with the same steps: three layers, bent elements, forces and moment tensors, P-SV and SH, free and absorbing edges, also an uneven top that absorbs | 1e-14 to 1.2e-13 of the largest value; the tests allow 1e-12 | `tests/oracle_tests/test_specfem2d.py` |
+| the exact motion of a half-space from a line: Garvin's problem (an explosion) [@garvin1956], Lamb's (a force) [@lamb1904], strain, SH waves | at the default element size and up to 1.5 km, 0.2 to 0.4 % for forces and 0.4 to 3 % for explosions, by their place in the element; falling with the size | `tests/specfem2d/test_specfem2d_physics.py` |
+| pairs of forces, for each part of a moment tensor, P-SV and SH (SPECFEM2D has none for SH) | 1e-4 | `tests/specfem2d/test_specfem2d_physics.py` |
+| plane P, SV and SH waves | 0.5 % | `crates/seis-specfem2d/tests/motion.rs` |
+| the exact solutions themselves: Garvin's in closed form against a sum over wavenumbers, for sources 1 to 3000 m deep; Lamb's against Garvin's by reciprocity; SH as a sum over the line | 7e-9; 1e-6; 1e-10 | `tests/specfem2d/test_specfem2d_physics.py` |
+| the longest time step that is allowed, for 6000 steps after an impulse, in elements of many shapes | no growth | `crates/seis-specfem2d/tests/motion.rs` |
+| reciprocity; sums of sources; thread counts | 1e-11; 1e-10; the same bits | `crates/seis-specfem2d/tests/motion.rs` |
+
+The tolerance of the first row is that of rounding: both programs add the same numbers in another order. SPECFEM2D is built in single precision unless told otherwise; the tests build it in double.
+
+## Differences from SPECFEM2D
+
+- **Pulses are positive.** SPECFEM2D multiplies its Ricker wavelet by −1. So there the peak of an explosion's pulse, at time 0, pulls inwards, while the sign of a force is turned back. The peak of a Ricker wavelet has a smaller lobe of the other sign before and after it: in seis the first motion from an explosion is inwards, and the large one outwards.
+- **Moment tensors in bent elements** act exactly where they are. SPECFEM2D interpolates the element's geometry to the source, which changes the motion by 1e-5 in strongly bent elements.
+- **Moment tensors make SH waves too.** SPECFEM2D stops at one.
+- **The Gaussian and the step** have their peak or their end at 1. SPECFEM2D's Gaussian is divided by $2\pi^2 f^2$, and its step has another width.
+- **A mesh too coarse for its frequency is an error,** as are samples of a pulse with too much above it. The time step is shorter in slanted elements, where SPECFEM2D only warns by the distance of the points.
+- **Strain along a cable** is not in SPECFEM2D.
+
+Every difference, with its test, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-specfem2d/PORTING.md).
+
+## Performance
+
+A run of 967 steps with 100 receivers, on a machine that was busy with other work:
+
+| Elements | seis, one thread | seis, 8 threads | SPECFEM2D, one core |
+|---|---|---|---|
+| 200 | 0.06 s | 0.07 s | 0.14 s |
+| 1,800 | 0.45 s | 0.26 s | 0.73 s |
+| 7,200 | 1.9 s | 0.74 s | 3.1 s |
+
+SPECFEM2D's times are those of the mesher and the solver in double precision, with their files. The largest run takes 17 MB in seis. `seis benchmark --program specfem2d` repeats the comparison.
+
+## Limits
+
+- Ground is elastic and isotropic, in flat layers. There are no fluids, no attenuation and no topography.
+- Absorbing edges are those of Stacey only. SPECFEM2D also has absorbing layers (PML), which reflect less and are not ported.
+- At the default element size, 3 S wavelengths from the source at the pulse's frequency, an explosion is about 0.8 % off and a force 0.2 %. [Errors grow with distance](../user-guide/specfem2d.qmd#choose-the-mesh). An explosion or moment tensor on a side of an element is up to 3 % off, and on a boundary of layers up to 7 %, as the strain there is not continuous from one element to the next.
+- All columns of elements are as narrow as the slowest layer needs, so a thin slow layer on top makes everything under it costly.
+
+## Licence and attribution
+
+SPECFEM2D is under the GNU General Public License, version 3 or later; its notice is in `crates/seis-specfem2d/LICENSE-SPECFEM2D`. The crate, as the rest of seis, is GPL-3.0-only. SPECFEM2D itself is downloaded and built for the tests only.
+
+## References

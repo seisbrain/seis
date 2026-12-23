@@ -37,7 +37,7 @@ The first term is the misfit of the arrival times, with residuals $r$ and uncert
 
 **The search** takes Gauss-Newton steps, damped as Levenberg and Marquardt do where one doesn't lower the sum. Damping changes the path, not what is sought. The sum has edges where the first arrival changes from one ray to another, and an earthquake can have a least misfit in more than one layer. So before the search may end, every earthquake is located again from the middle of each layer. The search ends when a full step would lower the sum by less than 1e-6, or when five steps lowered it by less than 1e-3. In the second case it counts as converged if a full step would move no unknown by more than its uncertainty.
 
-**Other start models.** `n_trials` start models are drawn from the uncertainties, and the search is run from each. If one ends lower, it becomes the result. `vp_spread` and `vs_spread` say how far the others ended from it. With a `top_uncertainty` each start model has tops of its own too, drawn from a normal distribution and kept in order. The result keeps the tops that were given, so none of these replaces it. The edges make several shallow minima, so another `seed` can move a velocity a little: by up to 0.2 of its uncertainty in the data set where this was tried.
+**Other start models.** `n_trials` start models are drawn from the uncertainties, and the search is run from each. If one ends lower, it becomes the result. `vp_spread` and `vs_spread` say how far the others ended from it. With a `top_uncertainty` each start model has tops of its own too, drawn from a normal distribution and kept in order. The result keeps the tops that were given, so none of these replaces it, and the uncertainties of the velocities are the root of the sum of the squares of their own and the spread. The edges make several shallow minima, so another `seed` can move a velocity a little: by up to 0.2 of its uncertainty in the data set where this was tried.
 
 **The uncertainties** are those of all unknowns together, at the answer: those of a depth include the doubt about the velocities.
 
@@ -58,18 +58,18 @@ The uncertainties hold if the picks and the tops of the layers are right. `scrip
 : What the errors come to {tbl-colwidths="[24,15,17,14,15,15]"}
 
 - **Wrong tops are the danger**, and most often nothing warns of them. The first layer takes the blame: with its lower end 700 m too deep, its velocity came out 32 % too low in one case.
-- **`top_uncertainty` gives them their part.** The spread then holds what other tops do to the velocities. Of the root of the sum of the squares of uncertainty and spread:
+- **`top_uncertainty` gives them their part** of the uncertainties of the velocities:
 
-| Tops off by | `top_uncertainty` | Velocities within 1, 2 of it | Runs that warned |
-|---|---|---|---|
-| 500 m | 0 | 37, 56 % | 24 % |
-| 500 m | 500 m | 68, 91 % | 82 % |
-| 1000 m | 0 | 32, 52 % | 42 % |
-| 1000 m | 1000 m | 80, 95 % | 79 % |
-| 1000 m | 2000 m | 96, 100 % | 73 % |
-| 0 | 1000 m | 99, 100 % | 73 % |
+| Tops off by | `top_uncertainty` | Velocities within 1, 2 uncertainties |
+|---|---|---|
+| 500 m | 0 | 27, 46 % |
+| 500 m | 500 m | 68, 91 % |
+| 1000 m | 0 | 18, 34 % |
+| 1000 m | 1000 m | 80, 95 % |
+| 1000 m | 2000 m | 96, 100 % |
+| 0 | 1000 m | 99, 100 % |
 
-: Velocities and their spread {tbl-colwidths="[20,20,35,25]"}
+: Velocities with and without `top_uncertainty` {tbl-colwidths="[30,30,40]"}
 
 - **Depths, origin times and delays** don't have this part: with tops off by 1000 m, 48 % of the depths were within two uncertainties.
 - **Real earths have structure in all directions**, and thousands of picks don't average it out: see [On real data](#on-real-data).

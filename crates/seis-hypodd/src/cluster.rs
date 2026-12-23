@@ -1,15 +1,14 @@
 //! Grouping events into clusters of well-linked events.
 //!
 //! An event pair is a link when it has at least a threshold number of
-//! observations (OBSCC for cross-correlation data, OBSCT for catalog data;
-//! with both data types their sum is compared with the total count, as the
-//! user guide documents). Clusters are the connected components of the
-//! link graph, reported by decreasing size. Clusters of one size come in
-//! the original's order (black-box finding, PORTING.md, *Cluster
-//! numbers*): a cluster's key is the smallest, over its links, of the
-//! larger event id of the link, and the largest key comes first. A
-//! threshold of zero disables clustering: every event with data forms one
-//! cluster.
+//! observations, of either kind: the original's OBSCC for cross-correlation
+//! data, OBSCT for catalog data and their sum for both, as the user guide
+//! documents. Clusters are the connected components of the link graph,
+//! reported by decreasing size. Clusters of one size come in the original's
+//! order (black-box finding, PORTING.md, *Cluster numbers*): a cluster's key
+//! is the smallest, over its links, of the larger event id of the link, and
+//! the largest key comes first. A threshold of zero disables clustering:
+//! every event with data forms one cluster.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -58,16 +57,6 @@ impl DataTypes {
     pub fn uses_catalog(self) -> bool {
         self != Self::Cross
     }
-
-    /// The cross-correlation value, the catalog value or their sum,
-    /// according to the data used.
-    pub(crate) fn combine(self, cc: usize, ct: usize) -> usize {
-        match self {
-            Self::Cross => cc,
-            Self::Catalog => ct,
-            Self::Both => cc + ct,
-        }
-    }
 }
 
 /// Result of [`cluster_events`].
@@ -81,37 +70,23 @@ pub(crate) struct Clustering {
 }
 
 /// Cluster the events with the (unique) identifiers `ids` from the event
-/// pairs (rows) of the cross-correlation observations (`cc`) and of the
-/// catalog observations (`ct`), one entry per observation.
+/// `pairs` (rows) of the observations, one entry per observation: a pair
+/// links with at least `min_obs` of them.
 pub(crate) fn cluster_events(
     ids: Col<'_, i64>,
-    cc: &[(usize, usize)],
-    ct: &[(usize, usize)],
-    data: DataTypes,
-    obs_cc: usize,
-    obs_ct: usize,
+    pairs: &[(usize, usize)],
+    min_obs: usize,
 ) -> Clustering {
     let n_events = ids.len();
-    let mut counts: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
+    let mut counts: HashMap<(usize, usize), usize> = HashMap::new();
     let mut has_data = vec![false; n_events];
-    let key = |a: usize, b: usize| (a.min(b), a.max(b));
-    if data.uses_cross() {
-        for &(a, b) in cc {
-            counts.entry(key(a, b)).or_default().0 += 1;
-            has_data[a] = true;
-            has_data[b] = true;
-        }
+    for &(a, b) in pairs {
+        *counts.entry((a.min(b), a.max(b))).or_default() += 1;
+        has_data[a] = true;
+        has_data[b] = true;
     }
-    if data.uses_catalog() {
-        for &(a, b) in ct {
-            counts.entry(key(a, b)).or_default().1 += 1;
-            has_data[a] = true;
-            has_data[b] = true;
-        }
-    }
-    let threshold = data.combine(obs_cc, obs_ct);
     let members: Vec<usize> = (0..n_events).filter(|&i| has_data[i]).collect();
-    if threshold == 0 {
+    if min_obs == 0 {
         return Clustering {
             clusters: if members.is_empty() {
                 Vec::new()
@@ -124,8 +99,8 @@ pub(crate) fn cluster_events(
     let mut parent: Vec<usize> = (0..n_events).collect();
     // Per event with links, the smallest over them of the larger event id.
     let mut first: Vec<Option<i64>> = vec![None; n_events];
-    for ((a, b), (ncc, nct)) in counts {
-        if data.combine(ncc, nct) >= threshold && a != b {
+    for ((a, b), n) in counts {
+        if n >= min_obs && a != b {
             let larger = ids[a].max(ids[b]);
             for e in [a, b] {
                 first[e] = Some(first[e].map_or(larger, |v| v.min(larger)));
@@ -178,34 +153,20 @@ mod tests {
             (3, 4),
         ];
         let ids = Col::from(&[10, 11, 12, 13, 14, 15]);
-        let r = cluster_events(ids, &[], &ct, DataTypes::Catalog, 0, 3);
+        let r = cluster_events(ids, &ct, 3);
         assert_eq!(r.clusters, vec![vec![3, 4], vec![0, 1]]);
         assert_eq!(r.isolated, vec![2]);
         // Threshold 1 joins 2.
-        let r = cluster_events(ids, &[], &ct, DataTypes::Catalog, 0, 1);
+        let r = cluster_events(ids, &ct, 1);
         assert_eq!(r.clusters, vec![vec![0, 1, 2], vec![3, 4]]);
         // No clustering.
-        let r = cluster_events(ids, &[], &ct, DataTypes::Catalog, 5, 0);
+        let r = cluster_events(ids, &ct, 0);
         assert_eq!(r.clusters, vec![vec![0, 1, 2, 3, 4]]);
         assert!(r.isolated.is_empty());
-        // Catalog data ignored for cross-correlation-only runs.
-        let r = cluster_events(ids, &[], &ct, DataTypes::Cross, 0, 0);
+        let r = cluster_events(ids, &[], 0);
         assert!(r.clusters.is_empty());
-        // Both: the counts add up.
-        let cc = vec![(1, 2), (2, 1)];
-        let r = cluster_events(ids, &cc, &ct, DataTypes::Both, 1, 2);
-        assert_eq!(r.clusters, vec![vec![0, 1, 2], vec![3, 4]]);
-        let r = cluster_events(ids, &cc, &[], DataTypes::Cross, 2, 0);
-        assert_eq!(r.clusters, vec![vec![1, 2]]);
         // Self pairs never link.
-        let r = cluster_events(
-            Col::from(&[1, 2]),
-            &[],
-            &[(0, 0), (0, 0)],
-            DataTypes::Catalog,
-            0,
-            1,
-        );
+        let r = cluster_events(Col::from(&[1, 2]), &[(0, 0), (0, 0)], 1);
         assert_eq!(r.isolated, vec![0]);
     }
 
@@ -217,7 +178,7 @@ mod tests {
         // Rows 0-2 and 3-5: chains of three events, 0-1-2 and 3-4-5.
         let ct = [(0, 1), (2, 1), (4, 3), (4, 5)];
         let first = |ids: [i64; 6], ct: &[(usize, usize)]| {
-            let r = cluster_events(Col::from(&ids), &[], ct, DataTypes::Catalog, 0, 1);
+            let r = cluster_events(Col::from(&ids), ct, 1);
             assert_eq!(r.clusters.len(), 2);
             assert!(r.clusters.contains(&vec![0, 1, 2]) && r.clusters.contains(&vec![3, 4, 5]));
             r.clusters[0][0]
@@ -241,17 +202,10 @@ mod tests {
         let ids = Col::from(&[10, 11, 12, 1, 2, 20]);
         let twice: Vec<_> = [(0, 1), (1, 2), (3, 5), (4, 5)].repeat(2);
         let weak = [twice, vec![(3, 4)]].concat();
-        let r = cluster_events(ids, &[], &weak, DataTypes::Catalog, 0, 2);
+        let r = cluster_events(ids, &weak, 2);
         assert_eq!(r.clusters, vec![vec![3, 4, 5], vec![0, 1, 2]]);
         // Size comes first.
-        let r = cluster_events(
-            Col::from(&[1, 2, 3, 98, 99]),
-            &[],
-            &[(0, 1), (1, 2), (3, 4)],
-            DataTypes::Catalog,
-            0,
-            1,
-        );
+        let r = cluster_events(Col::from(&[1, 2, 3, 98, 99]), &[(0, 1), (1, 2), (3, 4)], 1);
         assert_eq!(r.clusters, vec![vec![0, 1, 2], vec![3, 4]]);
     }
 }

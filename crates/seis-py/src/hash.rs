@@ -537,13 +537,11 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let g = TableGrid::default();
     let d = dump(py, &HashParams::default())?;
     debug_assert_eq!(d.len(), HashParams::NAMES.len());
-    // Ray uncertainties (degrees) of the catalog API without velocity
-    // models, which fills the per-observation arrays from them, and its
-    // source depth uncertainty (m) with velocity models, which fills
-    // depth_sigma.
+    // The catalog API's: the azimuths' uncertainty (degrees) without velocity
+    // models; None takes the catalog's own uncertainties.
     d.set_item("azimuth_uncertainty", 5.0)?;
-    d.set_item("takeoff_uncertainty", 10.0)?;
-    d.set_item("depth_uncertainty", m(seis_hash::DEFAULT_DEPTH_SIGMA))?;
+    d.set_item("takeoff_uncertainty", py.None())?;
+    d.set_item("depth_uncertainty", py.None())?;
     d.set_item("table_min_depth", m(g.depth_min))?;
     d.set_item("table_max_depth", m(g.depth_max))?;
     d.set_item("table_depth_spacing", m(g.depth_step))?;

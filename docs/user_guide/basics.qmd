@@ -16,10 +16,10 @@ What every program takes and returns, in which units. The location, relocation a
 |---|---|
 | Associate | `octo.associate(picks, stations, model)`: a pick table, not a catalog |
 | Locate | `hypo.locate(catalog, stations, model)`, `nll.locate(catalog, stations, model)` |
-| Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.ph2dt_differential_times` (pair selection) |
+| Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.ph2dt_differential_times` (pair selection); GrowClust needs `fill_cc=1.0` with these, which have no correlations |
 | Find a velocity model | `locate.invert_velocity_model(catalog, stations, model)`: a model to start from; returns the new model, the station delays, the catalog relocated and a table of the fit |
 | Mechanisms | `hash.focal_mechanisms(catalog, stations, velocity_models)`: one model or several |
-| Moment tensors | `isola.moment_tensors(catalog, stations, velocity_model, waveforms, freqmin=..., freqmax=...)`: a 1D model (or None and `store=`) and records |
+| Moment tensors | `isola.moment_tensors(catalog, stations, velocity_model, waveforms, freqmin=..., freqmax=..., window_length=...)`: a 1D model (or None and `store=`) and records |
 | Stress | `satsi.stress_tensor(catalog)`: focal mechanisms only; returns a dict and a DataFrame, not a catalog |
 | Stress of many groups | `satsi.stress_field(catalog, horizontal_spacing=5_000)`: focal mechanisms, with locations for a grid; returns three DataFrames |
 | Pick | `pick.filterpicker(waveforms)` and the other pickers: waveforms only |
@@ -50,7 +50,7 @@ An inventory (`seis.Inventory` or `obspy.Inventory`), or a DataFrame with `netwo
 
 Every program finds a pick's receiver with the same rule (`seis.core.stations.StationLookup`): a pick is at the first listed channel that fits its codes and is open at its time; if none fits, at the first listed channel of its station that is open then, else at the first listed.
 
-- **Codes:** a pick's empty location or channel code fits every one (a SeisBench pick names no channel), and `HH` fits `HHZ`; a channel with exactly the pick's codes comes first. The pick keeps its own codes.
+- **Codes:** a pick's empty location or channel code fits every one, and `HH`, as a pick of a deep-learning model names its instrument, fits `HHZ`; a channel with exactly the pick's codes comes first. The pick keeps its own codes.
 - **Several positions:** a `StationPositionWarning` names the stations whose sensors are more than 1 m apart and whose picks do not say which one they are of. Give codes and times to the picks, or leave the other sensors out of the stations.
 - **One position per station:** GrowClust, HypoDD, Octo, REAL and `seis.locate.invert_velocity_model` take that of the station's first listed channel, with a `StationPositionWarning` where others are elsewhere. For a station that was moved, give an inventory of the time of your data. NonLinLoc has one position per location code, that of the receiver of its first pick.
 - **Elevation:** the receiver is at the station elevation less the channel's burial depth (`seis.core.stations.receiver_elevation`), in every program that uses elevations (HASH's takeoff tables are for receivers at the surface, as in HASH; Octo's PyOcto-compatible classes take your station table as PyOcto does).
@@ -96,6 +96,7 @@ Evenly sampled grids are [patches](patch.qmd) in a map projection (`seis.core.pr
 | `locate.invert_velocity_model` | yes (to start from) | no | no |
 | HASH | yes | no | no |
 | ISOLA | yes (or a `seis.greens` store) | no | no |
+| SPECFEM2D | yes, with densities | no | no |
 
 : Velocity models by program {tbl-colwidths="[25,20,25,30]"}
 
@@ -222,6 +223,7 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 | `from seis import source` | source parameters and magnitudes |
 | `from seis import catalog` | completeness magnitudes and b-values, declustering, the ETAS model, and planes of events |
 | `from seis import greens` | stores of Green's functions and synthetic seismograms; `greens.qseis`, the reflectivity method for layered models; `greens.hspec96`, wavenumber integration for layered models |
+| `import seis.simulate.specfem2d as sf2` | waves in a vertical section through layered ground, by spectral elements |
 
 : {.table-stack}
 

@@ -20,8 +20,10 @@ Required columns (`DT_COLUMNS`):
 - ``phase``: ``"P"`` or ``"S"``.
 - ``dt``: the measured differential travel time (s), travel time at event
   1 minus travel time at event 2, as the measurement gave it.
-- ``weight``: the a-priori weight of the observation (HypoDD's data
-  weight; GrowClust does not read it).
+- ``weight``: the a-priori weight of the observation, not negative (HypoDD's
+  data weight; GrowClust does not read it).
+- ``kind``: ``"ct"`` for a catalog time (HypoDD's dt.ct) or ``"cc"`` for a
+  cross-correlation time (dt.cc).
 
 Optional columns (`DT_OPTIONAL`):
 
@@ -29,10 +31,7 @@ Optional columns (`DT_OPTIONAL`):
   correlation was measured (a catalog time, or a dt.cc time, whose file
   holds no coefficient), never a failed correlation: a failed correlation
   is not a measurement, and its row is dropped where it is made. GrowClust
-  reads ``cc`` (NaN as 1.0) and needs the column.
-- ``kind``: ``"ct"`` for a catalog time (HypoDD's dt.ct) or ``"cc"`` for a
-  cross-correlation time (dt.cc); where missing, ``"cc"`` where ``cc`` is
-  finite, else ``"ct"``.
+  reads ``cc``, and its ``fill_cc`` where there is none.
 - ``origin_time_correction``: a correction (s) of the measurement to the
   catalog's origin times, as HypoDD's dt.cc OTC (USGS OFR 01-113). Every
   program uses ``dt - origin_time_correction``
@@ -58,14 +57,14 @@ import pandas as pd
 from scipy.spatial import KDTree
 
 from seis.core import _objects, _warn, geo, select, tables
-from seis.core._checks import floats, require_columns
+from seis.core._checks import each, floats, require_columns
 from seis.core._keys import id_strings
 from seis.warnings import EventSkippedWarning
 
 #: Required columns of a differential time table (see the module
 #: docstring): dt is the travel time at event 1 minus the travel time at
 #: event 2 (the HypoDD dt.cc convention); weight is the observation's
-#: a-priori weight.
+#: a-priori weight and kind one of `DT_KINDS`.
 DT_COLUMNS = [
     "event_id_1",
     "event_id_2",
@@ -76,12 +75,13 @@ DT_COLUMNS = [
     "phase",
     "dt",
     "weight",
+    "kind",
 ]
 
 #: Optional columns read by the programs: the correlation coefficient
-#: ``cc`` (NaN: none measured), the ``kind`` of the row (`DT_KINDS`) and
-#: the ``origin_time_correction`` (s; `travel_time_differences()`).
-DT_OPTIONAL = ["cc", "kind", "origin_time_correction"]
+#: ``cc`` (NaN: none measured) and the ``origin_time_correction`` (s;
+#: `travel_time_differences()`).
+DT_OPTIONAL = ["cc", "origin_time_correction"]
 
 #: Provenance columns, kept as given and read by no program.
 DT_PROVENANCE = [
@@ -105,23 +105,6 @@ _TEXT = ("network", "station", "location", "channel")
 _IDS = ("pick_id_1", "pick_id_2")
 #: Float columns besides ``dt``, ``weight`` and ``cc``.
 _FLOATS = ("origin_time_correction", "travel_time_1", "travel_time_2", "lag")
-
-
-def growclust_rxcor(dt: pd.DataFrame) -> np.ndarray:
-    """
-    GrowClust's rxcor of each differential time: ``cc`` as given, and 1.0
-    where NaN (no correlation measured, which counts as fully correlated).
-    ``cc`` outside [-1, 1], infinite included, is a ``ValueError``.
-    """
-    cc = dt["cc"].to_numpy(dtype=np.float64)
-    bad = np.flatnonzero(np.abs(cc) > 1.0)  # (infinite included, NaN not)
-    if len(bad):
-        raise ValueError(
-            "cc: must lie in [-1, 1], or be NaN where no correlation was "
-            f"measured; {len(bad)} differential time(s) are not, e.g. "
-            f"{float(cc[bad[0]])} in row {bad[0]}"
-        )
-    return np.where(np.isnan(cc), 1.0, cc)
 
 
 def travel_time_differences(dt: pd.DataFrame) -> np.ndarray:
@@ -185,11 +168,10 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     The table is the one of `seis.locate.catalog_differential_times()`
     (columns in the [io guide](../user-guide/io.qmd#differential-times)).
     Ids become text (ObsPy and pydantic resource ids give their id), the
-    station codes text (missing ``""``), ``phase`` P or S (a first
+    station codes text (missing ``""``) and ``phase`` P or S (a first
     arrival: ``P``, ``Pg``, ``Pn``...; ``pP``, ``PKP`` and other phases
-    are a ``ValueError``), and ``kind`` is filled in: "cc" where ``cc`` is
-    finite, else "ct", where not given. No ``cc`` is made up: a table
-    without one stays without one.
+    are a ``ValueError``). No ``cc`` is made up: a table without one stays
+    without one.
 
     Parameters
     ----------
@@ -197,9 +179,9 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
         Differential times with the columns ``event_id_1``,
         ``event_id_2``, ``network``, ``station``, ``location``,
         ``channel``, ``phase``, ``dt`` (s, travel time at event 1 minus
-        travel time at event 2) and ``weight``; optionally ``cc``
-        (correlation coefficient, NaN where none was measured), ``kind``
-        ("ct" catalog, "cc" cross-correlation) and
+        travel time at event 2), ``weight`` and ``kind`` ("ct" catalog, "cc"
+        cross-correlation); optionally ``cc`` (correlation coefficient, NaN
+        where none was measured) and
         ``origin_time_correction`` (s), and the provenance columns
         ``pick_id_1``, ``pick_id_2``, ``travel_time_1``,
         ``travel_time_2``, ``lag`` and ``n_components``. Other columns are
@@ -208,13 +190,14 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        The table with the required columns, ``kind``, and the optional
-        and provenance columns that ``dt`` has, in that order.
+        The table with the required columns and the optional and
+        provenance columns that ``dt`` has, in that order.
 
     Raises
     ------
     ValueError
-        If a required column is missing, a phase is not a P or S first
+        If a required column is missing, a ``dt`` is not finite, a ``weight``
+        is not finite or negative, a phase is not a P or S first
         arrival, a ``kind`` is not "ct" or "cc", or an
         ``origin_time_correction`` is infinite.
 
@@ -230,10 +213,8 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     [About the shared methods](../about/shared_methods.qmd).
     """
     require_columns(dt, DT_COLUMNS, "differential times")
-    given = dt["kind"] if "kind" in dt.columns else None
-    columns = [c for c in DT_ALL_COLUMNS if c in dt.columns and c != "kind"]
     # (No copy: pandas copies a column on write, and only a few change.)
-    out = dt[columns]
+    out = dt[[c for c in DT_ALL_COLUMNS if c in dt.columns]]
     out["event_id_1"] = id_strings(out["event_id_1"])
     out["event_id_2"] = id_strings(out["event_id_2"])
     for c in _TEXT:
@@ -246,6 +227,10 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     for c in ("dt", "weight", "cc", *_FLOATS):
         if c in out.columns and out[c].dtype != np.float64:
             out[c] = floats(out[c], f"differential times.{c}")
+    values, weight = out["dt"].to_numpy(), out["weight"].to_numpy()
+    each("differential times.dt", values, np.isfinite(values), "must be finite")
+    good = np.isfinite(weight) & (weight >= 0.0)
+    each("differential times.weight", weight, good, "must be finite and not negative")
     if "n_components" in out.columns:
         # A count: int64, or float64 with NaN where some are missing (as a
         # catalog table joined to a correlation one has them).
@@ -265,32 +250,17 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
             f"not {bad}"
         )
     out["phase"] = pd.array(kinds, dtype="str").take(codes)
-    cc = out["cc"] if "cc" in out.columns else pd.Series(np.nan, index=out.index)
-    out["kind"] = _dt_kinds(given, cc)
-    return out[[c for c in DT_ALL_COLUMNS if c in out.columns]]
-
-
-def _dt_kinds(kind: pd.Series | None, cc: pd.Series):
-    """``kind`` (None: not given) checked, missing values inferred from ``cc``."""
-    if kind is None:
-        codes = np.full(len(cc), -1, np.intp)
-    else:
-        # Each distinct value looked up once (missing ones are code -1).
-        codes, values = pd.factorize(kind)
-        values = np.asarray(values, dtype=object)
-        found = pd.Index(DT_KINDS).get_indexer(values)
-        bad = (found < 0) & (values != "")
-        if bad.any():
-            raise ValueError(
-                f"differential time kind must be one of {list(DT_KINDS)} (or "
-                f"missing, to infer it from cc), not {values[bad][0]!r}"
-            )
-        codes = np.append(found, -1)[codes]
-    unread = codes < 0
-    if unread.any():
-        finite = np.isfinite(cc.to_numpy(dtype=np.float64))
-        codes = np.where(unread, finite.astype(np.intp), codes)
-    return pd.array(list(DT_KINDS), dtype="str").take(codes)
+    # (Each distinct value looked up once.)
+    codes, given = pd.factorize(out["kind"], use_na_sentinel=False)
+    found = pd.Index(DT_KINDS).get_indexer(given)[codes]
+    each(
+        "differential times.kind",
+        out["kind"],
+        found >= 0,
+        'must be "ct" (catalog) or "cc" (cross-correlation)',
+    )
+    out["kind"] = pd.array(list(DT_KINDS), dtype="str").take(found)
+    return out
 
 
 class DtEvents(NamedTuple):
@@ -419,8 +389,8 @@ def dt_table(picks: pd.DataFrame, travel_times, pick_1, pick_2, weight=None):
             "phase": text(columns["phase"][p1]),
             "dt": travel[p1] - travel[p2],
             "weight": weight,
-            "cc": np.full(len(p1), np.nan),
             "kind": text(["ct"] * len(p1)),
+            "cc": np.full(len(p1), np.nan),
             "pick_id_1": text(pick_ids[p1]),
             "pick_id_2": text(pick_ids[p2]),
         }
@@ -758,7 +728,6 @@ __all__ = [
     "dt_table",
     "event_numbers",
     "events_table",
-    "growclust_rxcor",
     "max_station_distance",
     "pick_pairs",
     "station_codes",

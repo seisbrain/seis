@@ -28,7 +28,6 @@ from seis.core import tables as T
 from seis.warnings import (
     DuplicateWarning,
     PickSkippedWarning,
-    PickUncertaintyWarning,
     SeisWarning,
     SuspectPickWarning,
 )
@@ -171,8 +170,8 @@ def test_pick_table_in_and_out():
 
 @pytest.mark.parametrize("kind", ["frame", "categorical", "obspy"])
 def test_undecidable_is_no_polarity(kind):
-    """Picks that a catalog marks so are measured, and the warning on their
-    uncertainties can be followed without ``overwrite`` (issue #140)."""
+    """Picks that a catalog marks so are measured without ``overwrite``
+    (issue #140)."""
     t = np.arange(3000) / 100.0
     x = np.where(t >= 10.0, np.sin(2 * np.pi * 4 * (t - 10.0)), 0.0)
     x += 0.02 * np.random.default_rng(0).standard_normal(3000)
@@ -193,10 +192,9 @@ def test_undecidable_is_no_polarity(kind):
         out = out if kind != "obspy" else T.to_tables(out).picks
         return out["polarity"].tolist()
 
-    with pytest.warns(PickUncertaintyWarning, match="pass pick_uncertainty="):
-        assert labels() == ["undecidable", "negative"]
-    assert labels(pick_uncertainty=0.01) == ["positive", "negative"]
-    assert labels(pick_uncertainty=0.01, overwrite=True) == ["positive"] * 2
+    assert labels(pick_uncertainty="own") == ["undecidable", "negative"]
+    assert labels() == ["positive", "negative"]
+    assert labels(overwrite=True) == ["positive"] * 2
 
 
 @pytest.mark.parametrize("kind", ["frame", "tables"])
@@ -248,7 +246,8 @@ def test_uncertainties_at_a_confidence_level_are_standard_deviations():
     )
 
     def p_up(table, **columns):
-        return pick.polarity(st_, table.assign(**columns))["p_up"].to_numpy()
+        table = table.assign(**columns)
+        return pick.polarity(st_, table, pick_uncertainty="own")["p_up"].to_numpy()
 
     two = picks.iloc[:2]
     sigma = p_up(two, uncertainty=0.02)
@@ -256,9 +255,7 @@ def test_uncertainties_at_a_confidence_level_are_standard_deviations():
         got = p_up(two, uncertainty=0.02 * quantile, confidence_level=level)
         np.testing.assert_allclose(got, sigma, rtol=1e-12)
         # unconverted, the 95 % half-width is too wide for most picks
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", PickUncertaintyWarning)
-            assert not np.allclose(p_up(two, uncertainty=0.02 * quantile), sigma)
+        assert not np.allclose(p_up(two, uncertainty=0.02 * quantile), sigma)
     for level in (68.27, np.nan):
         np.testing.assert_array_equal(
             p_up(two, uncertainty=0.02, confidence_level=level), sigma
@@ -283,7 +280,7 @@ def test_uncertainties_at_a_confidence_level_are_standard_deviations():
     mixed.loc[2, "phase_hint"] = "S"
     mixed.loc[3, "station"] = "Z"
     with pytest.warns(PickSkippedWarning) as record:
-        out = pick.polarity(st_, mixed)
+        out = pick.polarity(st_, mixed, pick_uncertainty="own")
     skipped = [str(w.message) for w in record]
     assert any("not P picks" in m and "XX.C." in m for m in skipped)
     assert any("no vertical" in m and "XX.Z." in m for m in skipped)
@@ -295,60 +292,37 @@ def test_uncertainties_at_a_confidence_level_are_standard_deviations():
     assert out["polarity"].tolist()[2:] == ["", "", ""]
 
 
-def test_pick_uncertainty_replaces_wide_catalog_uncertainties():
-    """Picks with a network catalog's weight-class uncertainties (0.15 s)
-    are undecidable with their own; ``pick_uncertainty=`` replaces them
-    for every pick, and the default run says so once."""
-    signs = [1.0, -1.0] * 5
-    st_ = stream_of(*signs)
+def test_the_uncertainties_of_the_picks():
+    """Those of a network catalog are weight classes (0.15 s), with which no
+    pick is decided: they count only where they are asked for."""
+    st_ = stream_of(*[1.0, -1.0] * 5)
     picks = pd.concat(
         [picks_table([T0 + 20.0]).assign(station=chr(65 + k)) for k in range(10)],
         ignore_index=True,
     )
     wide = picks.assign(uncertainty=0.15)
-    expected = ["positive", "negative"] * 5
-    with pytest.warns(PickUncertaintyWarning) as record:
-        own = pick.polarity(st_, wide)
-    assert len(record) == 1 and record[0].filename == __file__
-    assert str(record[0].message).startswith(
-        "10 of 10 measured picks are undecidable, and 10 of the 10 of them with "
-        "their own time uncertainties (median 0.15 s) would be decided with 0.01 s"
-    )
-    assert (own["polarity"] == "undecidable").all()
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        given = pick.polarity(st_, wide, pick_uncertainty=0.01)
-        # The picks' own small uncertainties decide: no warning.
-        assert (
-            pick.polarity(st_, picks.assign(uncertainty=0.01))["polarity"].tolist()
-            == expected
+        own = pick.polarity(st_, wide, pick_uncertainty="own")
+        assert (own["polarity"] == "undecidable").all()
+        given = pick.polarity(st_, wide)
+        assert given["polarity"].tolist() == ["positive", "negative"] * 5
+        # as picks without any, which "own" gives the default too
+        for same in (
+            pick.polarity(st_, picks, pick_uncertainty="own"),
+            pick.polarity(st_, wide, pick_uncertainty=0.01),
+        ):
+            np.testing.assert_array_equal(same["p_up"], given["p_up"])
+        finer = pick.polarity(st_, wide, pick_uncertainty=0.02)
+        np.testing.assert_array_equal(
+            finer["p_up"],
+            pick.polarity(st_, picks.assign(uncertainty=0.02), pick_uncertainty="own")[
+                "p_up"
+            ],
         )
-        # The sign method reads no uncertainty.
-        pick.polarity(st_, wide, method="sign")
-    assert given["polarity"].tolist() == expected
-    # A value other than the default is the one used for every pick.
-    finer = pick.polarity(st_, wide, pick_uncertainty=0.02)
-    np.testing.assert_array_equal(
-        finer["p_up"], pick.polarity(st_, picks.assign(uncertainty=0.02))["p_up"]
-    )
-    assert not np.allclose(finer["p_up"], given["p_up"])
-    # The same as picks without uncertainties of their own.
-    pd.testing.assert_frame_equal(
-        given.drop(columns="uncertainty"),
-        pick.polarity(st_, picks).drop(columns="uncertainty"),
-    )
-    # Undecidable for want of signal: no warning, whatever the uncertainty.
-    flat = obspy.Stream([tr.copy() for tr in st_])
-    for tr in flat:
-        tr.data = np.random.default_rng(1).normal(size=N)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        pick.polarity(flat, wide)
-        pick.polarity(flat, picks)
-        # Most picks undecidable for want of signal, one for its own wide
-        # uncertainty: that one does not explain the rest.
-        mixed = obspy.Stream([*flat[:9], st_[9]])
-        pick.polarity(mixed, picks.assign(uncertainty=[np.nan] * 9 + [0.15]))
+        assert not np.allclose(finer["p_up"], given["p_up"])
+    with pytest.raises(ValueError, match=r'pick_uncertainty: must .* or "own"'):
+        pick.polarity(st_, picks, pick_uncertainty="its own")
 
 
 def test_filterpicker_picks():
@@ -511,7 +485,7 @@ def test_skipped_picks_warn():
         ignore_index=True,
     )
     with pytest.warns(PickSkippedWarning) as record:
-        out = pick.polarity(st_, picks)
+        out = pick.polarity(st_, picks, pick_uncertainty="own")
     text = " | ".join(str(w.message) for w in record)
     assert len(record) == 4, text
     for what in ("not P picks", "no vertical", "noise window", "pick uncertainty"):

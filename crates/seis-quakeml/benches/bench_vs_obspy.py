@@ -8,7 +8,7 @@ Usage::
 Reads the files (each a QuakeML document) and writes them back, each
 measurement in a fresh process so that its peak memory (``ru_maxrss``) is
 its own: ObsPy's ``obspy.read_events``; ``seis.io.quakeml.read_quakeml``
-(a frozen ObsPy catalog); ``seis.io.read_events`` (event tables) and,
+(an ObsPy catalog); ``seis.io.read_events`` (event tables) and,
 the route it replaces, ``obspy.read_events`` then ``seis.core.to_tables``;
 and the writers (``Catalog.write`` and ``seis.io.quakeml.write_quakeml``,
 to memory, of catalogs read beforehand, not timed). Every case runs once

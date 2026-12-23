@@ -140,7 +140,10 @@ import seis.locate.growclust as grow
 from seis import locate
 
 dt = locate.catalog_differential_times(located)
-relocated = grow.relocate(located, stations, model, differential_times=dt)
+# fill_cc=1.0: catalog times have no correlation; count them all alike
+relocated = grow.relocate(
+    located, stations, model, differential_times=dt, fill_cc=1.0
+)
 check(relocated)
 ```
 

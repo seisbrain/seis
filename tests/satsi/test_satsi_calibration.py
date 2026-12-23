@@ -115,8 +115,8 @@ def test_the_warning_marks_uncertainties_that_are_too_small():
 
 
 def warned(planes, group=None) -> bool:
-    """Whether a warning says that all faults have about one direction: of one
-    group, or of a row of groups."""
+    """Whether a warning says that the mechanisms are too alike: of one group,
+    or of a row of groups."""
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         if group is None:
@@ -124,7 +124,7 @@ def warned(planes, group=None) -> bool:
         else:
             row = dict(groups=labels(group), neighbors=chain(8), n_bootstrap=0)
             satsi.stress_field(tables(*planes), **row)
-    return any("faults have about one direction" in str(w.message) for w in caught)
+    return any("are too alike" in str(w.message) for w in caught)
 
 
 @pytest.mark.parametrize("n_groups", [1, 8])

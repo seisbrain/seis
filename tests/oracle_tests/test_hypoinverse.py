@@ -135,6 +135,8 @@ CASES = {
     # datum (stations at 400 m); the reference writes the trials to the
     # terminators so that the original holds them fixed.
     "fixed_catalog_depth": ({"fix_depth": True}, 400.0),
+    # A given depth counts for every event, at its catalog epicentre.
+    "given_depth": ({"trial_depth": 8000.0}, 0.0),
 }
 
 

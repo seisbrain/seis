@@ -143,8 +143,7 @@ class ChannelSkippedWarning(SkippedWarning):
     Channels left out: those without a channel code by `seis.pick.trigger()`,
     `filterpicker()`, `baer()` and `model_pick()`, which pick by component, the
     last letter of the code; by `model_pick()` also those sampled at 2 Hz or
-    less, and at each time all but one instrument where a station has several;
-    by `seis.waveform.rotate()` those without the other components at the same
+    less; by `seis.waveform.rotate()` those without the other components at the same
     times, or without an orientation; by `seis.source.local_magnitudes()` those
     that hardly stand above the noise; by `seis.waveform.reject_windows()` those
     out of the ordinary, in a window; by `seis.Spool.concatenate()` those whose
@@ -189,14 +188,6 @@ class SpectrumSkippedWarning(SkippedWarning):
     """
 
 
-class ClippedWarning(SkippedWarning):
-    """
-    Flat-topped (clipped) records left out: at least ``clip_samples``
-    samples at their largest or smallest value, or on noisy plateaus near
-    it (see `seis.source.clipped_traces()`).
-    """
-
-
 class DuplicateWarning(SkippedWarning):
     """
     Objects (picks, origins, magnitudes, focal mechanisms) that repeat a
@@ -229,9 +220,7 @@ class MechanismFailedWarning(FailedWarning):
 class FitFailedWarning(FailedWarning):
     """
     Spectra without a usable fit (see `seis.source.STATUS`); their rows
-    are kept with the status and left out of the event averages. Or groups of
-    events that look like a fault to `seis.catalog.fault_planes()`, but not in
-    enough of its trials.
+    are kept with the status and left out of the event averages.
     """
 
 
@@ -279,15 +268,6 @@ class DepthClampedWarning(AdjustedWarning):
     """Source depths outside a model or table, moved to its edge."""
 
 
-class MissingCorrelationWarning(AdjustedWarning):
-    """
-    Cross-correlation differential times without a coefficient (no ``cc``
-    column, or ``cc`` NaN, as in a dt.cc file), given to a program that reads
-    one (GrowClust's rxcor): it is taken as 1.0, which passes every
-    ``min_cc`` cut.
-    """
-
-
 class MissingElevationWarning(AdjustedWarning):
     """Stations without an elevation, taken at sea level."""
 
@@ -322,8 +302,9 @@ class QualityWarning(SeisWarning):
 class UnlinkedGroupsWarning(QualityWarning):
     """
     Groups of events that no differential time links, which HypoDD relocated as
-    one cluster: their positions relative to each other mean nothing. Its
-    clustering is off where ``min_obs_ct`` and ``min_obs_cc`` ask for no links.
+    one cluster: their positions relative to each other mean nothing. Pairs lost
+    in the iterations can leave them so, and so does ``min_obs`` 0, which turns
+    clustering off.
     """
 
 
@@ -373,38 +354,19 @@ class PoorFitWarning(QualityWarning):
     of `seis.catalog.fit_etas()` that stopped before its best model; such a fit
     with a ``branching_ratio`` or a ``tau`` that a wrong region gives; a velocity
     model that depends on the start model; S/P ratios that misfit their mechanism
-    by far more than their noise; event averages of spectra with little more
-    signal than noise; a fitted threshold of
+    by far more than their noise; a fitted threshold of
     `seis.catalog.decluster_nearest_neighbors()` that may mean nothing, as the
     distances do not form two groups; or events whose depths were fixed, which
     `seis.catalog.event_planes()` and `seis.catalog.fault_planes()` find on a
-    level plane that is no fault, and which, as those at the top of the velocity
-    model, can have a wrong mechanism of a good grade in `seis.source.hash`.
+    level plane that is no fault, and which can have a wrong mechanism of a
+    good grade in `seis.source.hash`.
     """
 
 
 class SuspectPickWarning(QualityWarning):
     """
-    Picks that are probably not what they say, which make wrong results: S picks
-    at the time of a P (`seis.associate.octo.associate()`), P picks after
-    the first motion (`seis.pick.polarity()`), or the one P and one S that
-    `seis.pick.ar_aic()` gives for a long record.
-    """
-
-
-class FewStationsWarning(QualityWarning):
-    """
-    Local magnitudes of fewer than three stations, after others were left out
-    as noise. Such a magnitude carries the sites of its stations: weak events
-    keep those that read high, and come out too large.
-    """
-
-
-class PickUncertaintyWarning(QualityWarning):
-    """
-    `seis.pick.polarity()`: most picks are undecidable because of their own
-    time uncertainties, which the default would decide (set
-    ``pick_uncertainty=``, unless they are errors of the onset).
+    P picks after the first motion, whose polarity would be that of a later
+    swing (`seis.pick.polarity()`).
     """
 
 
@@ -412,8 +374,7 @@ class ModelComponentsWarning(QualityWarning):
     """
     Stations with both 1 and N (or 2 and E) components, which a picking
     model takes as one instrument. Select one, or pass
-    ``flexible_horizontal_components=False``. Or stations with several
-    instruments at the same time, which a SeisBench model takes as one.
+    ``flexible_horizontal_components=False``.
     """
 
 
@@ -423,7 +384,7 @@ class CycleSkippingWarning(QualityWarning):
     period away (cycle skipping): in some window, ``max_dvv`` times its
     central lag exceeds half a period of the reference's dominant
     frequency there (see `seis.waveform.wcc()`). The measurement is made as
-    asked; the default ``max_dvv`` lowers the risk. Or phase velocities whose
+    asked; the message says how large ``max_dvv`` may be. Or phase velocities whose
     number of cycles the velocity model does not settle
     (`seis.surface.measure_dispersion()`): longer periods, nearer stations or a
     better model do.
@@ -442,13 +403,11 @@ class CoarseStoreWarning(QualityWarning):
     """
     Linear interpolation between grid nodes of a Green's-function store more
     than a tenth of the shortest S wavelength apart (at the store's
-    ``max_frequency``, or the inverse of the shortest source duration if
-    lower): the seismograms are approximate. Midway between nodes a tenth of
+    ``max_frequency``, the one given to `seis.greens.seismograms()`, or the
+    inverse of the shortest source duration, the lowest of them): the
+    seismograms are approximate. Midway between nodes a tenth of
     a wavelength apart, a pulse of that frequency loses up to 5% of its
     amplitude. Use a finer store, or ``interpolation="nearest"``.
-
-    Also a store of `seis.greens.compute_for_pairs()` whose distances had to
-    be further apart than the depth of its sources asks.
     """
 
 
@@ -465,6 +424,8 @@ class ShortSourceWarning(QualityWarning):
     A triangle or boxcar shorter than 2/``max_frequency`` of the
     Green's-function store, or another source time function shorter than
     1/``max_frequency``: the seismograms hold frequencies the store does not.
+    If you filter those out, give `seis.greens.seismograms()` the highest you
+    use as ``max_frequency``.
     """
 
 
@@ -487,14 +448,6 @@ class ExtrapolationWarning(QualityWarning):
 
 class OutsideModelWarning(QualityWarning):
     """Events outside GrowClust's velocity model or travel-time grids."""
-
-
-class GridSourceWarning(QualityWarning):
-    """
-    A travel-time grid given to GrowClust whose source is more than 1 m from
-    its station (the grid of another station, or computed in another frame).
-    The grid is used anyway.
-    """
 
 
 # --------------------------------------------------------------------------
@@ -525,7 +478,6 @@ __all__ = [
     "AdjustedWarning",
     "ChannelSkippedWarning",
     "CitationScanWarning",
-    "ClippedWarning",
     "CoarseStoreWarning",
     "CompatWarning",
     "CurveWarning",
@@ -539,17 +491,14 @@ __all__ = [
     "EventSkippedWarning",
     "ExtrapolationWarning",
     "FailedWarning",
-    "FewStationsWarning",
     "FileSkippedWarning",
     "FitFailedWarning",
     "GridFailedWarning",
-    "GridSourceWarning",
     "IllConditionedWarning",
     "LocalMinimumWarning",
     "LocationFailedWarning",
     "MagnitudeFailedWarning",
     "MechanismFailedWarning",
-    "MissingCorrelationWarning",
     "MissingElevationWarning",
     "MissingModeWarning",
     "MissingRayWarning",
@@ -564,7 +513,6 @@ __all__ = [
     "PeriodSkippedWarning",
     "PhaseSkippedWarning",
     "PickSkippedWarning",
-    "PickUncertaintyWarning",
     "PolarityCoverageWarning",
     "PoorFitWarning",
     "QualityWarning",

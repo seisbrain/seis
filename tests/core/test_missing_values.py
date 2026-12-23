@@ -106,6 +106,7 @@ def test_growclust_leaves_out_an_event_without_a_depth(dataset, kind):
                 dataset.inventory,
                 dataset.model,
                 differential_times=dt,
+                fill_cc=1.0,
             )
             for d in (np.array(depth, dtype=float), column(depth, kind))
         )
@@ -129,7 +130,7 @@ def pick_table(dataset):
 def associate(program, picks, stations):
     """The events and assignments, and the messages of the warnings."""
     limits = {"xlim": (-2e4, 4e4), "ylim": (-2e4, 4e4), "depth_range": (0.0, 2e4)}
-    kw = {"time_before": 30.0, **limits} if program is octo else {}
+    kw = {"time_before": 30.0, **limits} if program is octo else {"search_radius": 4e4}
     with warnings.catch_warnings(record=True) as told:
         warnings.simplefilter("always")
         out = program.associate_tables(picks, stations, (6000.0, 3464.0), **kw)

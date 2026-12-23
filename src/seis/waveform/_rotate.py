@@ -230,7 +230,7 @@ def _instruments(lanes: _lanes.Lanes, sets: tuple[str, ...]):
                     for k in (each[_overlap(lanes, each, group)] if group else each)
                 ]
             for group in groups:
-                if span := lanes.common(group, within=0.5):
+                if span := lanes.common(group):
                     begin = lanes.times(span[0][:1], group[:1])[0].astype(np.int64)
                     spans.append((int(begin), rank, group, *span))
         used: set[int] = set()

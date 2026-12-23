@@ -454,6 +454,7 @@ def test_keywords_reach_seisbench_alike(stream, key):
     theirs = sb.picks_table(output.picks).sort_values(
         ["time", "network", "station", "location", "phase_hint"], ignore_index=True
     )
+    theirs = theirs.assign(channel="HH")  # (SeisBench does not say it)
     assert len(ours) and len(theirs)
     assert_same_table(
         ours, theirs, Explainer(theirs_cf, {"P": "P", "S": "S"}, thr, TOL)

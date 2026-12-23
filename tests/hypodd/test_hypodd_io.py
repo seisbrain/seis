@@ -200,7 +200,7 @@ def test_relocation_outputs_round_trip(tmp_path, arrays):
         inputs.stations,
         _model(),
         catalog_dt=ct,
-        min_obs_ct=4,
+        min_obs=4,
         solver="svd",
     )
     io.write_reloc(r["events"], inputs.events, tmp_path / "r")
@@ -314,7 +314,7 @@ def test_writer_and_reader_errors(tmp_path):
 
 #: hypoDD.inp parameters of the read_inputs tests: SVD, and links of 4
 #: observations, as the small synthetic catalog needs.
-INP = dict(solver="svd", min_obs_ct=4, min_obs_cc=4)
+INP = dict(solver="svd", min_obs=4)
 
 
 def test_impossible_dates_are_errors():
@@ -492,16 +492,18 @@ def test_read_inputs_errors(tmp_path):
 
 def test_both_kinds_selected_one_without_rows(tmp_path):
     """IDAT selects both kinds, and every dt.cc time has an unknown OTC: the
-    table holds catalog rows only, so read_inputs gives min_obs_ct hypoDD's
-    threshold for both kinds, the sum, and relocates as relocate_arrays
-    with both."""
-    write_hypodd_files(tmp_path, min_obs_ct=4, min_obs_cc=3, solver="svd")
+    table holds catalog rows only, and min_obs is the sum of OBSCC and OBSCT
+    all the same, so that it relocates as relocate_arrays with both."""
+    write_hypodd_files(tmp_path, min_obs=7, solver="svd")
+    path = tmp_path / "hypoDD.inp"
+    assert "\n0 7 -9" in path.read_text()
+    path.write_text(path.read_text().replace("\n0 7 -9", "\n3 4 -9"))
     cc = tmp_path / "dt.cc"
     cc.write_text(re.sub(r"(?m)^(#\s+\S+\s+\S+)\s+\S+", r"\1 -999", cc.read_text()))
     with pytest.warns(DifferentialTimeSkippedWarning, match="OTC -999"):
         inputs = io.read_inputs(tmp_path / "hypoDD.inp")
     assert set(inputs["differential_times"]["kind"]) == {"ct"}
-    assert (inputs["min_obs_ct"], inputs["min_obs_cc"]) == (7, 3)
+    assert inputs["min_obs"] == 7
     out = hypodd.relocate_tables(**inputs)
     expected = hypodd.relocate_arrays(**file_arrays(tmp_path))["events"]
     np.testing.assert_array_equal(out["status"], expected["status"])

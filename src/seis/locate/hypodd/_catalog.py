@@ -265,10 +265,6 @@ class Dropped:
     #: Unknown stations (network.station), and the rows at them.
     stations: list = field(default_factory=list)
     station_rows: int = 0
-    #: Rows of known events and stations with a negative weight, and with
-    #: a weight above 0 but below 1e-5.
-    negative: int = 0
-    light: int = 0
 
     def warn(self) -> None:
         """At most one warning per cause."""
@@ -286,23 +282,6 @@ class Dropped:
             noun="differential time(s)",
             count=self.station_rows,
         )
-        parts = []
-        if self.negative:
-            parts.append(
-                f"{self.negative} differential time(s) with a negative weight not "
-                "used: no weight below 1e-5 is, as in HypoDD's user guide. (A "
-                "negative pick weight "
-                "is ph2dt's flag of a pick to use always; the tables of seis "
-                "weigh a pair (|w1| + |w2|) / 2, never negative.) Give "
-                "abs(weight) to use them"
-            )
-        if self.light:
-            parts.append(
-                f"{self.light} differential time(s) with a weight above 0 but below "
-                "1e-5 not used, as in HypoDD's user guide"
-            )
-        if parts:
-            _warn.warn(DifferentialTimeSkippedWarning, "; ".join(parts))
 
 
 #: Separator of network and station codes in station keys.
@@ -357,8 +336,7 @@ def checked_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
 def data_kinds(table: pd.DataFrame) -> list[str]:
     """The kinds of data a checked table (`checked_differential_times()`)
     gives hypoDD: "cc" with a cross-correlation row, "ct" with a catalog
-    row or none (an empty table is catalog data without rows). They choose
-    the default iteration sets (IDAT)."""
+    row or none (an empty table is catalog data without rows) (IDAT)."""
     kind = table["kind"].to_numpy(dtype=object)
     is_cc = kind == "cc"
     return ["cc"] * bool(is_cc.any()) + ["ct"] * bool((~is_cc).any() or not len(kind))
@@ -375,11 +353,9 @@ def differential_time_columns(
     applied here (`seis.core._relative.travel_time_differences()`, DT -
     OTC as hypoDD applies it), to ``dt`` and to the catalog rows'
     ``travel_time_1``, so hypoDD gets no correction of its own. Rows of
-    events or stations not in ``inputs`` are dropped. Rows with a negative
-    weight, or one above 0 but below 1e-5, are kept, and counted: the crate
-    drops them when it reads them (no weight below 1e-5; the original drops
-    them at its first iteration set with a cutoff, PORTING.md). Returns the
-    columns by kind and what was dropped.
+    events or stations not in ``inputs`` are dropped. (The crate drops weights
+    below 1e-5 when it reads them; the original at its first iteration set with a
+    cutoff, PORTING.md.) Returns the columns by kind and what was dropped.
     """
     events = dt_events(table, inputs.event_ids)
     e1, e2, events_ok = events.event_1, events.event_2, events.known
@@ -394,8 +370,6 @@ def differential_time_columns(
         event_rows=int((~events_ok).sum()),
         stations=stations,
         station_rows=int(no_station.sum()),
-        negative=int((keep & (weight < 0)).sum()),
-        light=int((keep & (weight > 0) & (weight < 1e-5)).sum()),
     )
     is_cc = (table["kind"] == "cc").to_numpy()
     phase = phase_codes(table["phase"])

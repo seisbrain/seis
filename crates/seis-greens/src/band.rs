@@ -47,6 +47,17 @@ pub fn band(f: f64, max_frequency: f64) -> f64 {
 /// reaches the Nyquist frequency.
 pub const MAX_FREQUENCY_FRACTION: f64 = 0.25;
 
+/// The shortest time from a trace's first sample to its first P arrival,
+/// in periods of `max_frequency` (not when the engines reproduce their
+/// originals). The band-limited response rings before each arrival, and a
+/// trace loses what rings before its first sample: QSEIS's, the running sum
+/// of a velocity, 28 % of a step at no lead, 6 % at half a period and
+/// 1.5 % at one (`seis-qseis`'s `leads_of_a_period_keep_the_step`).
+pub const MIN_LEAD_PERIODS: f64 = 1.0;
+
+/// The default of that time.
+pub const LEAD_PERIODS: f64 = 4.0;
+
 /// The shortest FFT period, in periods of `max_frequency`. Over 128 periods
 /// QSEIS's whole-space traces of a band at a tenth of the sampling rate in
 /// a 6 s window keep within 1.7 % of their peaks with damping factors of

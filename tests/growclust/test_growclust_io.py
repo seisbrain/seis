@@ -100,7 +100,7 @@ def test_read_xcordat_inputs(tmp_path):
     # The shared differential-time schema, weight (seis's correlation
     # weight, cc squared) included, so the table runs in HypoDD as read
     # (before: no weight, location or channel).
-    assert list(dts.columns) == [*DT_COLUMNS, "cc", "kind", "origin_time_correction"]
+    assert list(dts.columns) == [*DT_COLUMNS, "cc", "origin_time_correction"]
     assert list(dts["location"]) == list(dts["channel"]) == [""] * 3
     np.testing.assert_allclose(dts["weight"], np.square([0.93, -0.5, 0.7]))
     pd.testing.assert_frame_equal(check_differential_times(dts), dts)

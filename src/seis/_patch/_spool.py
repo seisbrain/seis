@@ -284,7 +284,10 @@ class Spool(Processing):
         ------
         ValueError
             If a processing step waits, or if patches that follow one another
-            differ in another attr and `conflict` is ``"raise"``.
+            differ in another attr and `conflict` is ``"raise"``. Also if
+            patches overlap along another dimension than time: `concatenate()`
+            puts the spectra of several events, which all count from 0, in one
+            patch. Cut sections of a cable that overlap with `select()` first.
 
         Examples
         --------

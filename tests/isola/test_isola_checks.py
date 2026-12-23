@@ -26,16 +26,13 @@ from shared import restated
 from seis import greens
 from seis.core import tables as T
 from seis.source import isola
-from seis.source.isola import _catalog as C
 from seis.source.isola import core
 from seis.warnings import (
     CoarseStoreWarning,
     EventSkippedWarning,
-    MissingStationWarning,
     MissingWaveformWarning,
     PoorFitWarning,
     ShortWindowWarning,
-    StationPositionWarning,
 )
 
 NAMES = "ABCDE"
@@ -73,74 +70,49 @@ def faster(stream, names):
     return obspy.Stream(out)
 
 
-@pytest.mark.parametrize(
-    ("fast", "left_out"), [("AB", "AB"), ("CDE", "AB"), ("AC", "AC")]
-)
-def test_the_rate_of_the_most_stations(fast, left_out):
-    """Whatever the order of the records; the lower of two as frequent."""
-    stream = faster(dataset().stream, fast)
-    if left_out == "AC":  # (two and two)
-        stream = obspy.Stream([tr for tr in stream if tr.stats.station != "E"])
-    names = [n for n in NAMES if stream.select(station=n)]
-    want = sorted(set(names) - set(left_out))
-    for order in (names, names[::-1]):
-        given = obspy.Stream([tr for n in order for tr in stream.select(station=n)])
-        out, said = run(given)
-        assert sorted(used(out)) == want
+def test_records_of_several_rates():
+    """An error, until one is chosen: whatever the order of the records."""
+    stream = faster(dataset().stream, "AB")
+    for given in (stream, stream[::-1]):
+        with pytest.raises(
+            ValueError,
+            match=r"rates of 2 and 4 Hz: give the one to use as sampling_rate,",
+        ):
+            run(given)
+    for rate, names in ((2.0, "CDE"), (4.0, "AB")):
+        out, said = run(stream, sampling_rate=rate)
+        assert used(out) == names
         (message,) = said[MissingWaveformWarning]
-        assert "2 station(s) at another sampling rate" in message
-        assert "patch.resample()" in message
-        rates = "4 Hz, not 2 Hz" if fast == left_out else "2 Hz, not 4 Hz"
-        for name in left_out:
-            assert f"XX.{name} (smi:local/isola-test/0: {rates})" in message
-
-
-def test_stations_that_cannot_be_used_have_no_vote_on_the_rate():
-    """Three at the faster rate, whose components are at two positions each or
-    that have none, against two that are fine."""
-    stream = faster(dataset().stream, "CDE")
-    codes = [(s, tr.stats.channel) for s in NAMES for tr in stream.select(station=s)]
-    channels = pd.DataFrame(codes, columns=["station", "channel"]).merge(STATIONS)
-    channels = channels.assign(location="", depth=0.0)
-    north = channels["station"].isin([*"CDE"]) & channels["channel"].str.endswith("N")
-    split = channels.assign(latitude=channels["latitude"] + 0.01 * north)
-    unknown = channels.assign(
-        latitude=channels["latitude"].mask(channels["station"].isin([*"CDE"]))
-    )
-    alone, _ = run(obspy.Stream([tr for tr in stream if tr.stats.station in "AB"]))
-    for stations, warning in (
-        (split, StationPositionWarning),
-        (unknown, MissingStationWarning),
-    ):
-        out, said = run(stream, stations)
-        assert used(out) == "AB"
-        assert set(said) == {warning}
-        assert all(f"XX.{name} (" in said[warning][0] for name in "CDE")
-        a, b = (x.focal_mechanisms["moment_tensor"].iloc[0][0] for x in (alone, out))
-        assert a.tensor == b.tensor
+        assert f"{5 - len(names)} station(s) without three components" in message
+        assert "at the sampling rate used" in message
+    # a record of another time does not count
+    late = restated(stream[0], starttime=T0 + 1000)
+    assert used(run(obspy.Stream([late, *stream]), sampling_rate=2.0)[0]) == "CDE"
+    same = dataset().stream
+    assert used(run(obspy.Stream([late, *same]))[0]) == NAMES
+    out, said = run(same.slice(None, T0))  # nor is there one of the window
+    (message,) = said[MissingWaveformWarning]
+    assert not len(out.focal_mechanisms) and "do not cover the window" in message
 
 
 def test_every_reason_of_a_station_left_out():
     a, b, c, d, e = (dataset().stream.select(station=n) for n in NAMES)
     holed = b[0].copy()
     holed.data = np.ma.masked_array(holed.data, np.arange(len(holed)) == 100)
-    other = [restated(tr, channel=f"HN{tr.stats.channel[-1]}") for tr in e]
     given = [*a[1:], holed, *b[1:], *c.slice(T0 - 20, T0 + 50), *faster(d, "D")]
-    out, said = run(obspy.Stream([*given, *e, *other]))
+    out, said = run(obspy.Stream([*given, *e]), sampling_rate=RATE)
     assert used(out) == "E"
     text = {m[: m.index(": XX.")]: m for m in said[MissingWaveformWarning]}
-    for name, reason in {
-        "A": "without three components",
+    for names, reason in {
+        "AD": "without three components",
         "B": "with a gap or missing samples (NaN) in the window",
         "C": "do not cover the window",
-        "D": "at another sampling rate",
-        "E": "with several sensors",
     }.items():
         (message,) = (m for why, m in text.items() if reason in why)
-        assert message.startswith("1 station(s) ") and f"XX.{name} (" in message
-        assert name != "E" or "XX.E..HNZ" in message
-        assert name != "C" or ("0: 100 s)" in message and "window_length=" in message)
-    assert len(text) == 5
+        assert message.startswith(f"{len(names)} station(s) ")
+        assert all(f"XX.{name} (" in message for name in names)
+        assert names != "C" or "window_length=" in message
+    assert len(text) == 3
     out, said = run(dataset().stream.select(component="[ZN]"))
     assert not len(out.focal_mechanisms)
     (message,) = said[MissingWaveformWarning]
@@ -171,42 +143,19 @@ def test_a_store_that_does_not_reach_the_trial_sources(datum, depths, need, abov
     assert len(out.focal_mechanisms) == 1 and EventSkippedWarning not in said
 
 
-@pytest.fixture
-def windows(monkeypatch):
-    """The samples of the windows that `moment_tensors()` takes."""
-    monkeypatch.setattr(core, "WINDOW_SAMPLES", 20)
-    lengths, original = [], C.records
-
-    def keep(*args, **kw):
-        rec = original(*args, **kw)
-        lengths.append(rec.data.shape[-1])
-        return rec
-
-    monkeypatch.setattr(C, "records", keep)
-    return lengths
+def test_the_window_must_be_given():
+    """The error says which length holds the S waves: here the farthest
+    station's distance from the source, 59.4 km, over 2000 m/s."""
+    with pytest.raises(ValueError, match=r"^window_length: needed, .* waves: 30 for"):
+        run(dataset().stream, window_length=None)
 
 
-def test_the_default_window_holds_the_s_waves(windows):
-    """The farthest station's distance (58.9 km) over 2000 m/s, as far as all
-    records go; and the first samples alone with a covariance matrix."""
-    stream = dataset().stream
-    _, said = run(stream, window_length=None)
-    assert ShortWindowWarning not in said
-    _, said = run(stream.slice(T0 - 20, T0 + 25), window_length=None)
-    assert ShortWindowWarning not in said
-    _, said = run(stream, window_length=None, covariance="toeplitz")
-    assert windows == [59, 50, 20]
+def test_a_given_window_that_ends_before_the_s_waves():
+    (message,) = run(dataset().stream, window_length=11.5)[1][ShortWindowWarning]
     # an S wave from 8 km depth takes 10.0 s to the nearest station; the records'
     # first samples are 0.4 s after the origin time
-    (message,) = said[ShortWindowWarning]
-    assert "(9.9 s; 5 of 5 stations)" in message and "window_length=" in message
-
-
-def test_a_given_window_that_ends_before_the_s_waves(windows):
-    (message,) = run(dataset().stream, window_length=11.5)[1][ShortWindowWarning]
-    assert "(11.4 s; 3 of 5 stations)" in message
+    assert "(11.4 s; 3 of 5 stations)" in message and "window_length=" in message
     assert ShortWindowWarning not in run(dataset().stream, window_length=30.0)[1]
-    assert windows == [23, 60]
 
 
 def test_errors_of_the_centroid_are_not_below_its_grid():
@@ -237,21 +186,6 @@ def noisy(stream, scale):
     return stream
 
 
-def test_a_misfit_far_above_the_noise():
-    """Only of a solution that something else than the noise misfits."""
-    stream = noisy(dataset().stream, 0.02)
-    _, said = run(stream, covariance="noise")
-    assert PoorFitWarning not in said
-    for tr in stream.select(station="E"):
-        tr.data = -0.8 * tr.data
-    _, said = run(stream, covariance="noise", min_variance_reduction=0.0)
-    (message,) = said[PoorFitWarning]
-    assert "more than 1.5 times the noise" in message
-    assert "errors stated hold the noise only" in message
-    _, said = run(stream, min_variance_reduction=0.0)
-    assert PoorFitWarning not in said
-
-
 def test_the_stations_that_fit_worst():
     """A dead one, then one of the wrong polarity."""
     stream = dataset().stream.copy()
@@ -276,7 +210,7 @@ def test_an_offset_of_the_records_is_no_signal():
     moved = stream.copy()
     for k, tr in enumerate(moved):
         tr.data = tr.data + (-1) ** k * offset
-    for kw in ({}, {"covariance": "noise"}):
+    for kw in ({}, {"covariance": "noise", "noise_duration": 110.0}):
         (a, _), (b, _) = (run(st, **kw) for st in (stream, moved))
         a, b = (
             x.focal_mechanisms["moment_tensor"].iloc[0][0].tensor.model_dump()
@@ -288,83 +222,36 @@ def test_an_offset_of_the_records_is_no_signal():
     run(dataset().stream.slice(T0))
 
 
-def test_the_offset_is_of_the_record_that_begins_earlier():
-    """Of two that hold the window, whatever their order."""
-    stream = dataset().stream.copy()
-    want, _ = run(stream)
-    for tr in stream:
-        tr.data = tr.data + 1e-5
-    short = stream.slice(T0, T0 + 150, nearest_sample=False)
-    middle = stream.slice(T0 - 5, T0 + 160, nearest_sample=False)
+@pytest.mark.parametrize("sensor", ["", "10"])
+def test_a_record_with_missing_samples_beside_a_whole_one(sensor):
+    """The whole one is used, of the channel or of another sensor, whatever their
+    order."""
+    clean = dataset().stream
+    want, _ = run(clean)
     a = want.focal_mechanisms["moment_tensor"].iloc[0][0]
-    for given in (stream + short, short + stream, short + middle + stream):
+    stream = obspy.Stream([restated(tr, location=sensor) for tr in clean])
+    for tr in stream:
+        tr.data = tr.data.copy()
+        tr.data[round((T0 + 50 - tr.stats.starttime) * RATE)] = np.nan
+    for given in (stream + clean, clean + stream):
         out, said = run(given)
         assert not said
         b = out.focal_mechanisms["moment_tensor"].iloc[0][0]
-        assert b.variance_reduction == pytest.approx(a.variance_reduction, abs=1e-3)
-        assert b.scalar_moment == pytest.approx(a.scalar_moment, rel=1e-6)
-
-
-@pytest.mark.parametrize(
-    ("since", "missing", "sensor"),
-    [
-        (-20, (-20, 0), ""),  # nothing for the median
-        (-10, (-20, 0), ""),
-        (-10, (50, 52), ""),  # in the window
-        (0, (50, 52), "10"),
-    ],
-)
-def test_records_with_missing_samples_come_last(since, missing, sensor):
-    """Beside a clean one of the channel, or of another sensor, whatever their
-    order and however much earlier they begin."""
-    stream = dataset().stream.copy()
-    for tr in stream:
-        tr.data = tr.data + 1e-5 * (not sensor)
-    clean = stream.slice(T0 + since, nearest_sample=False).copy()
-    want, _ = run(clean)
-    for tr in stream:
-        t = tr.times(reftime=T0)
-        tr.data[(t >= missing[0]) & (t < missing[1])] = np.nan
-        tr.stats.location = sensor
-    a = want.focal_mechanisms["moment_tensor"].iloc[0][0]
-    for given in (stream + clean, clean + stream):
-        out, said = run(given)
-        assert list(said) == [MissingWaveformWarning] * bool(sensor)
-        b = out.focal_mechanisms["moment_tensor"].iloc[0][0]
         assert a.tensor == b.tensor and a.variance_reduction == b.variance_reduction
-
-
-@pytest.mark.parametrize(("end", "length"), [(200, 59), (25, 50)])
-def test_missing_samples_after_the_first_window(windows, end, length):
-    """In what is taken for the farthest station too (59 samples, not 20), or as
-    far as the record without them goes."""
-    stream = dataset().stream.copy()
-    vertical = stream[0]
-    clean = stream[:1].slice(T0 - 5, T0 + end, nearest_sample=False).copy()
-    vertical.data[round((T0 + 20 - vertical.stats.starttime) * RATE)] = np.nan
-    want, _ = run(stream[1:] + clean, window_length=None)
-    a = want.focal_mechanisms["moment_tensor"].iloc[0][0]
-    for given in (stream + clean, clean + stream):
-        out, said = run(given, window_length=None)
-        b = out.focal_mechanisms["moment_tensor"].iloc[0][0]
-        assert a.tensor == b.tensor and a.variance_reduction == b.variance_reduction
-        assert MissingWaveformWarning not in said
-    assert windows == [length] * 3
 
 
 @pytest.mark.parametrize(
     ("since", "options"),
     [
-        (30.0, {}),  # in the window: the station is left out
-        (-5.0, {"covariance": "noise", "noise_duration": 10.0}),  # and here
-        (-15.0, {"covariance": "noise"}),  # the noise of all is as short
-        (15.0, {"window_length": None}),  # and here the window
+        (30.0, {}),  # in the window
+        (-5.0, {"covariance": "noise", "noise_duration": 10.0}),  # in the noise
     ],
 )
-def test_missing_samples_are_a_gap(windows, since, options):
-    """Half a second of NaN at one station, or masked. (Before, the event had no
-    moment tensor: "data must be finite", without the station.)"""
-    options = {"window_length": 10.0 if "covariance" in options else 60.0} | options
+def test_missing_samples_are_a_gap(since, options):
+    """Half a second of NaN at one station, or masked: it is left out. (Before,
+    the event had no moment tensor: "data must be finite", without the
+    station.)"""
+    options = {"window_length": 10.0 if options else 60.0} | options
     noisy = dataset().stream.copy()
     rng = np.random.default_rng(0)
     for tr in noisy:
@@ -384,11 +271,8 @@ def test_missing_samples_are_a_gap(windows, since, options):
     a, b = (x.focal_mechanisms["moment_tensor"].iloc[0][0] for x in (nan, masked))
     for name in ("scalar_moment", "variance_reduction"):
         assert getattr(a, name) == pytest.approx(getattr(b, name), rel=1e-9)
-    assert windows[0] == windows[1]
-    left_out = "noise_duration" in options or since == 30.0
-    assert used(nan) == ("ACDE" if left_out else NAMES)
-    if since != 15.0:
-        assert any("XX.B (" in message for message in said[MissingWaveformWarning])
+    assert used(nan) == "ACDE"
+    assert any("XX.B (" in message for message in said[MissingWaveformWarning])
 
 
 @pytest.mark.parametrize("missing", [slice(5, 6), slice(0, 40)])
@@ -419,7 +303,7 @@ def test_a_transient_before_the_origin_time_is_no_offset():
 
 
 @pytest.mark.parametrize("unused", [{"weight": 0.0}, dict.fromkeys(USE, False)])
-def test_a_station_that_is_not_used_counts_for_nothing(unused, windows):
+def test_a_station_that_is_not_used_counts_for_nothing(unused):
     """Three at another rate, the farthest and a dead one among them."""
     stream = faster(dataset().stream, "CDE")
     for tr in stream.select(station="D"):
@@ -427,46 +311,33 @@ def test_a_station_that_is_not_used_counts_for_nothing(unused, windows):
     settings = pd.DataFrame({"network": "XX", "station": list(NAMES)})
     settings[["weight", *USE]] = [1.0, True, True, True]
     settings.loc[2:, list(unused)] = list(unused.values())
-    kw = dict(window_length=None, min_variance_reduction=1.0)
-    out, said = run(stream, station_settings=settings, **kw)
+    out, said = run(stream, station_settings=settings, min_variance_reduction=1.0)
     assert used(out) == "AB"
-    # (B, at 40.1 km, sets the window)
-    assert windows == [41] and MissingWaveformWarning not in said
+    assert MissingWaveformWarning not in said
     assert not any(f"XX.{name}" in said[PoorFitWarning][0] for name in "CDE")
     assert out.magnitudes["station_count"].iloc[-1] == 2
+    with pytest.raises(ValueError, match="waves: 21 for"):  # (of B, at 40.1 km)
+        run(stream, station_settings=settings, window_length=None)
 
 
-def test_another_band_of_the_sensor_used_is_no_news():
-    """As BH beside HH is routine (here BX beside XX); another location or
-    instrument is named."""
-    stream = dataset().stream
-    first = stream.select(station="A")
-    for code, location, named in (
-        ("BX", "", False),
-        ("XN", "", True),
-        ("BX", "10", True),
-    ):
-        extra = [
-            restated(tr, channel=code + tr.stats.channel[-1], location=location)
-            for tr in first
-        ]
-        _, said = run(obspy.Stream([*stream, *extra]))
-        if not named:
-            assert MissingWaveformWarning not in said
-            continue
-        (message,) = said[MissingWaveformWarning]
-        assert "with several sensors" in message
-        assert message.endswith(
-            f"XX.A (smi:local/isola-test/0: XX.A.{location}.{code}Z)"
-        )
-
-
-def test_records_shorter_than_the_default_window():
-    """200 s at 2 Hz are too short for 1024 samples; the warning says so."""
-    out, said = run(dataset().stream, window_length=None)
-    assert not len(out.focal_mechanisms)
-    (message,) = said[MissingWaveformWarning]
-    assert "(window_length= sets it)" in message and "0: 512 s)" in message
+def test_the_first_sensor_by_its_codes():
+    """Of several with the window, whatever their order: HH before HN, and an
+    empty location code before 10."""
+    a = dataset().stream.select(station="A")
+    rest = [tr for tr in dataset().stream if tr.stats.station != "A"]
+    sensors = [("", "HH"), ("", "HN"), ("10", "BH")]
+    records = [
+        restated(tr, channel=code + tr.stats.channel[-1], location=location)
+        for location, code in sensors
+        for tr in a
+    ]
+    for given in (records, records[::-1]):
+        out, said = run(obspy.Stream([*given, *rest]))
+        assert not said
+        ids = out.focal_mechanisms["waveform_ids"].iloc[0]
+        first = [i for i in ids if i.station_code == "A"]
+        assert [i.channel_code for i in first] == ["HHZ", "HHN", "HHE"]
+        assert {i.location_code or "" for i in first} == {""}
 
 
 @pytest.mark.parametrize(("freqmax", "coarse"), [(0.1, False), (0.45, True)])

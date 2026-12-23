@@ -36,7 +36,7 @@ pub struct TraceId {
 }
 
 impl TraceId {
-    /// ``NET.STA.LOC``: where one instrument is picked at each time.
+    /// ``NET.STA.LOC``.
     #[must_use]
     pub fn site(&self) -> String {
         format!("{}.{}.{}", self.network, self.station, self.location)

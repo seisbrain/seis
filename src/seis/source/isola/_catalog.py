@@ -5,9 +5,8 @@ and waveforms, and its result rows, all in SI base units.
 
 from __future__ import annotations
 
-import itertools
 import math
-from collections import Counter
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -17,7 +16,7 @@ import pandas as pd
 
 from seis.core._checks import floats
 from seis.core._keys import pydantic_schema
-from seis.core._lanes import MOTION, Lanes, same_rate
+from seis.core._lanes import MOTION, Lanes, equal_rates, same_rate
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.proj import Projection
@@ -47,22 +46,6 @@ STATION_SETTINGS = {
 #: Sub-sample misalignment (fraction of a sample) allowed between the
 #: three components of a station.
 ALIGNMENT = 0.01
-
-#: The noise record of the ``"noise"`` covariance without a
-#: ``noise_duration``, in windows: as much before the window as every
-#: station has, up to this, and at least one window. In a 160-sample
-#: window of displacement band-passed to 0.02-0.08 Hz, a record as long
-#: as the window leaves the errors up to 1.6 times too small at 1 Hz and
-#: 1.9 at 2 Hz; four windows, 1.26 and 1.44, and 1.33 on velocity records
-#: at 1 Hz (`tests/isola/test_isola_calibration.py`).
-#: What matters is a tenth of the record against the noise's correlation,
-#: about ``sampling_rate / (freqmax - freqmin)`` samples.
-NOISE_WINDOWS = 4
-
-
-#: A speed (m/s) below that of the S waves on most paths: the default window
-#: ends after them, and at most stations after the surface waves.
-SLOWEST_S = 2000.0
 
 
 def check_station_settings(settings: pd.DataFrame | None) -> pd.DataFrame | None:
@@ -201,108 +184,57 @@ class Records:
     sampling_rate: float
 
 
-#: Why a station whose window is there is not used.
-OTHER_RATE = (
-    "at another sampling rate than most stations of their event, not used: resample "
-    "the records to one rate (patch.resample())"
-)
-
 #: Why a station whose records end too early, or begin too late, is not used.
 TOO_SHORT = (
-    "whose records do not cover the window from the origin time on, of the length "
-    "given here (window_length= sets it)"
+    "whose records do not cover the window from the origin time on (window_length=)"
 )
 
-#: Why a sensor of a station that is used is not.
-OTHER_SENSOR = (
-    "with several sensors, of which the first with a whole window at the event's "
-    "sampling rate is used, and left out"
-)
+#: Why a station whose window is there, but not the noise, is not used.
+NO_NOISE = "without the noise before the window (noise_duration=)"
 
 
 def _instruments(lanes: Lanes) -> dict[tuple[str, str], list[dict[str, list[int]]]]:
     """The instruments of each (network, station) with lanes of all three
-    components (Z, N and E), in the order of the first such lane of each:
-    the lanes of each component."""
-    out: dict[tuple[str, str], list[dict[str, list[int]]]] = {}
-    for (network, station, *_), comps in lanes.by_instrument.items():
+    components (Z, N and E), by location and channel code: the lanes of each
+    component."""
+    out: dict[tuple[str, str], list[dict[str, list[int]]]] = defaultdict(list)
+    for sensor in sorted(lanes.by_instrument):
+        comps = lanes.by_instrument[sensor]
         if comps.keys() >= set(COMPONENTS):
-            out.setdefault((network, station), []).append(comps)
-    for instruments in out.values():
-        instruments.sort(key=lambda comps: min(comps[c][0] for c in COMPONENTS))
+            out[sensor[:2]].append(comps)
     return out
 
 
 def _select(
-    lanes: Lanes,
-    comps: dict[str, list[int]],
-    rate: float,
-    origin_ns: int,
-    n: int,
-    noise: bool,
-    noise_duration: float | None,
-    reach: int = 0,
-):
+    lanes: Lanes, comps: dict[str, list[int]], origin_ns: int, n: int, before: int
+) -> list[tuple[int, int, float]] | None:
     """
-    One instrument's window of ``n`` samples: the first three lanes, one per
-    component, at the sampling rate ``rate`` that cover it (with ``noise``, and
-    the noise of `records()` before it) and align within `ALIGNMENT` samples. Of
-    a component, the one with the most samples of a window that may go on to
-    ``reach`` samples comes first, then the one with the most before it. The most
-    samples to take before the window, and the lanes with the sample and time each
-    starts at (`_window()`), or None. Lanes are not joined.
+    One instrument's window of ``n`` samples: of each component the first lane
+    that holds it and ``before`` samples before it (`_window()`). None if a
+    component has none, or if they do not align within `ALIGNMENT` samples. Lanes
+    are not joined.
     """
-    before, more = 0, 0
-    if noise and noise_duration is not None:
-        before = round(noise_duration * rate)
-    elif noise:
-        before, more = n, (NOISE_WINDOWS - 1) * n
-
-    def key(window: tuple[int, int, float]) -> tuple:
-        k, first, _ = window
-        begin, end = _unbroken(lanes, k, first)
-        long = max(n, min(reach, end - first))
-        quiet = min(max(before + more, n), first - begin)
-        return -long, -quiet, lanes.order[k]
-
-    covering = [
-        [
-            (k, *w)
-            for k in comps[c]
-            if same_rate(lanes.rate[k], rate)
-            and (w := _window(lanes, k, origin_ns, n, before)) is not None
-        ]
-        for c in COMPONENTS
-    ]
-    for of in covering:
-        if len(of) > 1:
-            of.sort(key=key)
-    for trio in itertools.product(*covering):
-        starts = [start for *_, start in trio]
-        if (
-            max(starts) - min(starts)
-            <= lanes.apart([k for k, *_ in trio], ALIGNMENT) / rate
-        ):
-            return before + more, trio
-    return None
-
-
-def _unbroken(lanes: Lanes, k: int, first: int) -> tuple[int, int]:
-    """Where the samples of lane ``k`` around ``first`` begin and end: at its ends
-    or at missing samples, which end a record as a gap does."""
-    lanes.samples(k)  # (held for the window, so that a patch is made once)
-    gone = lanes.missing(k)
-    at = np.searchsorted(gone, first)
-    return int(np.append(-1, gone)[at]) + 1, int(np.append(gone, lanes.npts[k])[at])
+    trio = []
+    for c in COMPONENTS:
+        windows = (_window(lanes, k, origin_ns, n, before) for k in comps[c])
+        if (window := next(filter(None, windows), None)) is None:
+            return None
+        trio.append(window)
+    ks, _, starts = zip(*trio, strict=True)
+    apart = (max(starts) - min(starts)) * lanes.rate[ks[0]]
+    return trio if apart <= lanes.apart(list(ks), ALIGNMENT) else None
 
 
 def _why_not(
     lanes: Lanes, own: list[dict[str, list[int]]], origin_ns: int, length: float
 ) -> str:
     """Why none of a station's instruments has a window of ``length`` s from
-    the origin time on, at any one sampling rate."""
+    the origin time on."""
     if not own:
-        return "without three components (Z, N, E, or 1, 2 rotated to N, E)"
+        return (
+            "without three components (Z, N, E, or 1, 2 rotated to N, E) at the "
+            "sampling rate used"
+        )
 
     def reach(ks: list[int]) -> bool:
         """Whether the records ``ks`` begin and end outside of the window."""
@@ -315,17 +247,17 @@ def _why_not(
     if any(all(reach(comps[c]) for c in COMPONENTS) for comps in own):
         return (
             "with a gap or missing samples (NaN) in the window, or components of "
-            "different sampling rates or sample times"
+            "different sample times"
         )
     return TOO_SHORT
 
 
 def _window(
     lanes: Lanes, k: int, origin_ns: int, n: int, before: int
-) -> tuple[int, float] | None:
+) -> tuple[int, int, float] | None:
     """
-    The first sample of lane ``k`` at or after the origin time, and its
-    time after the origin (s); None if the lane does not have ``n`` samples
+    Lane ``k``, its first sample at or after the origin time, and the time of
+    that after the origin (s); None if the lane does not have ``n`` samples
     from it and ``before`` more before it, none of them missing.
     """
     rate = float(lanes.rate[k])
@@ -333,28 +265,19 @@ def _window(
     first = int(np.ceil(offset - 1e-6))
     if first - before < 0 or first + n > lanes.npts[k]:
         return None  # (a record of another time is not read)
-    begin, end = _unbroken(lanes, k, first)
-    if first - before < begin or first + n > end:
+    if not np.isfinite(lanes.samples(k)[first - before : first + n]).all():
         return None
-    return first, (first - offset) / rate
-
-
-def _last_common(rows: list[list[np.ndarray]]) -> np.ndarray:
-    """(station, component, time): the last samples of every record, as
-    many as the shortest has."""
-    m = min(len(x) for r in rows for x in r)
-    return np.array([[x[len(x) - m :] for x in r] for r in rows])
+    return k, first, (first - offset) / rate
 
 
 def records(
-    event_id: str,
+    origin,
     lanes: Lanes,
     lookup: StationLookup,
     settings: pd.DataFrame | None,
-    origin_ns: int,
     *,
     window_length: float | None,
-    window_samples: int,
+    sampling_rate: float | None,
     freqmin: float,
     freqmax: float,
     noise: bool,
@@ -365,38 +288,29 @@ def records(
     missing_waveforms: dict[str, list[str]],
     missing_stations: list,
     split_stations: list,
-    missing_noise: list,
-    short_noise: list,
     no_elevation: list,
-    epicentre: tuple[float, float] | None = None,
 ) -> Records | None:
     """
-    The usable records of an event: every station of ``lanes`` (or of
-    ``settings``) with coordinates and three components covering the window
-    at the sampling rate that the most of them have (the lower of two that
-    as many have), the window's length ``window_length`` (s)
-    or ``window_samples``, or with ``epicentre`` (latitude, longitude) more, as
-    far as every record goes, for the S waves (`SLOWEST_S`) of the farthest
-    station; and with ``noise`` the ``noise_duration`` (s)
-    before it (else one to `NOISE_WINDOWS` windows, as much as every
-    station has); each at the receiver ``lookup`` resolves for
-    its chosen channels at the origin time (a
-    `seis.warnings.StationPositionWarning` and none where their
-    rows disagree on the position). Stations left out are added to
-    ``missing_waveforms`` under the reason, ``missing_stations`` and, where
-    the three components are at different positions, ``split_stations``; those
-    whose window is covered but not the noise before it, to
-    ``missing_noise``. Without a ``noise_duration``, the station that
-    cuts the others' noise to less than they have is added to
-    ``short_noise``, those without an elevation, taken at sea level, to
-    ``no_elevation``. Patches that state other units than those of
-    ``motion`` are refused, as are used channels of one patch with the same
-    codes.
+    The usable records of an event (a row of its ``origin``): every station of
+    ``lanes`` (or of ``settings``) with coordinates and three components covering
+    the window of ``window_length`` (s) from the origin time on, of the records at
+    ``sampling_rate`` (None: that of all, else a ``ValueError``), and with
+    ``noise`` the ``noise_duration`` (s) before it; of several instruments, the
+    first by location and channel code that has them. Each is at the receiver
+    ``lookup`` resolves for its channels at the origin time. Stations left out
+    are added to ``missing_waveforms`` under the reason, ``missing_stations``
+    and, where the three components are at different positions,
+    ``split_stations``; those without an elevation, taken at sea level, to
+    ``no_elevation``. Patches that state other units than those of ``motion``
+    are refused, as are used channels of one patch with the same codes.
     """
     if settings is not None:
         wanted = list(zip(settings["network"], settings["station"], strict=True))
     else:
         wanted = list(lanes.by_station)
+    if sampling_rate is not None:
+        lanes = lanes.take(same_rate(lanes.rate, sampling_rate))
+    event_id, origin_ns = origin.event_id, int(origin.time.value)
     instruments = _instruments(lanes)
     live = lookup.open_at(origin_ns)
     live_stations = set(zip(live["network"], live["station"], strict=True))
@@ -404,125 +318,81 @@ def records(
     missing_stations.extend(
         f"{'.'.join(key)} ({event_id})" for key in wanted if key not in live_stations
     )
+    if not known:
+        return None
+    if window_length is None:
+        at = live.set_index(["network", "station"]).loc[known]
+        away = geometry(pd.DataFrame([origin]), at)[0].max()
+        farthest = math.hypot(away, origin.depth)
+        raise ValueError(
+            "window_length: needed, in s from the origin time. The farthest station's "
+            "distance from the source over 2000 m/s holds the S waves: "
+            f"{math.ceil(farthest / 2000)} for event {event_id}"
+        )
+    if noise and noise_duration is None:
+        raise ValueError(
+            'noise_duration: needed with covariance="noise", the seconds before the '
+            "origin time to take the noise from: best four times window_length, "
+            f"{4 * window_length:g}"
+        )
+    rate = sampling_rate
+    if rate is None:
+        window = origin_ns, origin_ns + round(window_length * 1e9)
+        own = (comps[c] for key in known for comps in instruments[key] for c in comps)
+        here = [k for ks in own for k in ks if lanes.held(k, window) > 0]
+        rates = np.unique(equal_rates(lanes.rate[here]))
+        if len(rates) > 1:
+            raise ValueError(
+                f"event {event_id}: the records have sampling rates of "
+                f"{' and '.join(f'{r:g}' for r in rates)} Hz: give the one to use as "
+                "sampling_rate, or bring all to one with "
+                f'patch.resample(time=({rates[0]:g}, "Hz"))'
+            )
+        rate = float(rates.max(initial=0.0))
+    n = max(round(window_length * rate), 1)  # (no record, no rate)
+    before = round(noise_duration * rate) if noise and noise_duration else 0
 
-    def samples(rate: float) -> int:
-        """Of the window."""
-        return window_samples if window_length is None else round(window_length * rate)
-
-    def windows(rate: float, noise: bool, noise_duration: float | None) -> dict:
-        """The first instrument of each station with a window at ``rate``, and
-        the window (`_select()`)."""
-        args = (rate, origin_ns, samples(rate), noise, noise_duration)
-        out = {}
-        for key in known:
-            for comps in instruments.get(key, []):
-                if window := _select(lanes, comps, *args):
-                    out[key] = comps, window
-                    break
-        return out
-
-    def sensor(comps: dict[str, list[int]]) -> tuple[str, str]:
-        """The location and the instrument letter, whatever the band."""
-        k = comps["Z"][0]
-        return lanes.location[k], lanes.channel[k][1:2]
-
-    def leave_out(why: str, key, more: str = "") -> None:
-        name = f"{'.'.join(key)} ({event_id}{more})"
-        missing_waveforms.setdefault(why, []).append(name)
-
-    verticals = [k for key in known for c in instruments.get(key, []) for k in c["Z"]]
-    rates: list[float] = []
-    for rate in np.unique(lanes.rate[verticals]).tolist():
-        if not rates or not same_rate(rate, rates[-1]):
-            rates.append(rate)
-    at_rate = {rate: windows(rate, noise, noise_duration) for rate in rates}
+    chosen = {}
+    for key in known:
+        own = instruments[key]
+        trios = (_select(lanes, comps, origin_ns, n, before) for comps in own)
+        if trio := next(filter(None, trios), None):
+            chosen[key] = trio
+            continue
+        why = _why_not(lanes, own, origin_ns, window_length)
+        if noise and any(_select(lanes, comps, origin_ns, n, 0) for comps in own):
+            why = NO_NOISE
+        missing_waveforms.setdefault(why, []).append(f"{'.'.join(key)} ({event_id})")
+    if not chosen:
+        return None
+    if noise and before < 2:
+        raise ValueError(
+            f"noise_duration={noise_duration} s is {before} "
+            f"sample(s) at {rate} Hz: the noise covariance needs 2 or more"
+        )
+    taken = [k for trio in chosen.values() for k, *_ in trio]
+    lanes.check_codes(taken)
+    advice = f'give the motion of the records (now motion="{motion}")'
+    lanes.check_units(taken, (MOTION[motion],), advice)
     # the three components of a station need a position, and the same one
-    every = [(r, key) for r in rates for key in at_rate[r]]
-    trios = [[k for k, *_ in at_rate[r][key][1][1]] for r, key in every]
-    ids = pd.DataFrame(lanes.codes(np.array(trios, dtype=np.int64).ravel()))
-    at = np.full(len(ids), origin_ns, dtype="datetime64[ns]")
+    at = np.full(len(taken), origin_ns, dtype="datetime64[ns]")
+    ids = pd.DataFrame(lanes.codes(taken))
     receivers = lookup.resolve(ids, at).reshape(-1, 3)
     whole = (receivers >= 0).all(axis=1)
     split = split_positions(
         np.repeat(np.flatnonzero(whole), 3),
         lookup.channels.iloc[receivers[whole].ravel()],
     )
-    fault = {every[i]: missing_stations for i in np.flatnonzero(~whole)}
-    fault |= {every[i]: split_stations for i in split}
-    receiver = dict(zip(every, receivers[:, 0].tolist(), strict=True))
-    # the rate of the most stations that can be used, the lower of two, whatever
-    # their order
-    usable = Counter(r for r, key in every if (r, key) not in fault)
-    rate = max(rates, key=lambda r: (usable[r], -r), default=np.nan)
-    chosen = at_rate.get(rate, {})
-    quiet = {key for r in rates for key in windows(r, False, None)} if noise else set()
-    for key in known:
-        own = instruments.get(key, [])
-        if key in chosen:
-            rest = {sensor(c): lanes.ids[c["Z"][0]] for c in own}
-            del rest[sensor(chosen[key][0])]
-            if rest:
-                leave_out(OTHER_SENSOR, key, f": {', '.join(rest.values())}")
-        elif other := [r for r in rates if key in at_rate[r]]:
-            if well := [r for r in other if (r, key) not in fault]:
-                leave_out(OTHER_RATE, key, f": {well[0]:g} Hz, not {rate:g} Hz")
-            else:
-                fault[other[0], key].append(f"{'.'.join(key)} ({event_id})")
-        elif key in quiet:
-            missing_noise.append(f"{'.'.join(key)} ({event_id})")
-        else:
-            length = window_samples / rate if window_length is None else window_length
-            why = _why_not(lanes, own, origin_ns, length)
-            leave_out(why, key, f": {length:.4g} s" if why == TOO_SHORT else "")
-    if not chosen:
+    names = [f"{'.'.join(key)} ({event_id})" for key in chosen]
+    missing_stations.extend(names[i] for i in np.flatnonzero(~whole))
+    split_stations.extend(names[i] for i in split)
+    good = [i for i in np.flatnonzero(whole).tolist() if i not in split]
+    if not good:
         return None
-    if noise and noise_duration is not None and round(noise_duration * rate) < 2:
-        raise ValueError(
-            f"noise_duration={noise_duration} s is {round(noise_duration * rate)} "
-            f"sample(s) at {rate} Hz: the noise covariance needs 2 or more"
-        )
-
-    def check(windows: list) -> None:
-        """The codes and the units of the records taken."""
-        taken = [k for _, trio in windows for k, *_ in trio]
-        lanes.check_codes(taken)
-        advice = f'give the motion of the records (now motion="{motion}")'
-        lanes.check_units(taken, (MOTION[motion],), advice)
-
-    check([window for _, window in chosen.values()])
-    rows, kept, of = [], [], []
-    for key, (comps, window) in chosen.items():
-        if (rate, key) in fault:
-            fault[rate, key].append(f"{'.'.join(key)} ({event_id})")
-            continue
-        rows.append(receiver[rate, key])
-        kept.append(window)
-        of.append(comps)
-    if not rows:
-        return None
-    n = samples(rate)
-    if epicentre is not None:
-        at = lookup.channels.iloc[rows][["latitude", "longitude"]].to_numpy(np.float64)
-        farthest = gps2dist_azimuth(*epicentre, at[:, 0], at[:, 1])[0].max()
-
-        reach = max(n, math.ceil(farthest / SLOWEST_S * rate))
-        args = rate, origin_ns, n, noise, noise_duration, reach
-        kept = [_select(lanes, comps, *args) for comps in of]
-        check(kept)
-        ends = (_unbroken(lanes, k, i)[1] - i for _, trio in kept for k, i, _ in trio)
-        n = min(reach, *ends)
-    data, noise_rows, offset, start, used = [], [], [], [], []
-    for before, trio in kept:
-        begin = [_unbroken(lanes, k, first)[0] for k, first, _ in trio]
-        parts = [
-            np.asarray(
-                lanes.samples(k)[max(first - before, i) : first + n], dtype=np.float64
-            )
-            for (k, first, _), i in zip(trio, begin, strict=True)
-        ]
-        data.append(np.stack([p[-n:] for p in parts]))
-        if noise:
-            noise_rows.append([p[:-n] for p in parts])
+    rows, kept = receivers[good, 0], [list(chosen.values())[i] for i in good]
+    data, offset, start, used = [], [], [], []
+    for trio in kept:
+        data.append([lanes.samples(k)[i - before : i + n] for k, i, _ in trio])
         quiet = [lanes.samples(k)[max(first - n, 0) : first] for k, first, _ in trio]
         # (the median, as a mean would take in a transient; of the samples that
         # are there)
@@ -530,17 +400,7 @@ def records(
         offset.append([np.median(x) if len(x) else 0.0 for x in quiet])
         start.append(trio[0][2])
         used.extend(k for k, *_ in trio)
-    if noise and noise_duration is None:
-        # (each at most NOISE_WINDOWS windows)
-        have = [min(len(x) for x in r) for r in noise_rows]
-        least, most = min(have), max(have)
-        for row, m in zip(rows, have, strict=True):
-            if m == least < most:
-                name = ".".join(lookup.channels.iloc[row][["network", "station"]])
-                short_noise.append(
-                    f"{name} ({event_id}: {least} samples, others up to {most}; "
-                    f"a window is {data[0].shape[-1]})"
-                )
+    samples = np.array(data, dtype=np.float64)
     table = at_sea_level(lookup.channels.iloc[rows], no_elevation)
     table = table.reset_index(drop=True)
     ground, burial = (table[c].to_numpy(np.float64) for c in ("elevation", "depth"))
@@ -581,8 +441,8 @@ def records(
         fmax = np.where(s["freqmax"].isna(), fmax, s["freqmax"].to_numpy())
     return Records(
         stations=table,
-        data=np.ascontiguousarray(np.stack(data)),
-        noise=_last_common(noise_rows) if noise else None,
+        data=np.ascontiguousarray(samples[..., before:]),
+        noise=samples[..., :before] if noise else None,
         offset=np.array(offset),
         weights=np.ascontiguousarray(weights),
         freqmin=np.ascontiguousarray(fmin, dtype=np.float64),

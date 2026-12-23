@@ -1672,6 +1672,7 @@ dependencies = [
  "seis-satsi",
  "seis-slopes",
  "seis-source",
+ "seis-specfem2d",
  "seis-stationxml",
  "seis-surface",
  "seis-taup",
@@ -1773,6 +1774,17 @@ dependencies = [
  "realfft",
  "seis-check",
  "seis-waveform",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-specfem2d"
+version = "0.0.1"
+dependencies = [
+ "proptest",
+ "rayon",
+ "seis-check",
+ "seis-testsupport",
  "thiserror",
 ]
 

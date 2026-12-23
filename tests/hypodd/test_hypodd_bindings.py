@@ -95,7 +95,7 @@ def test_relocate_borrows_inputs_and_moves_outputs(arrays):
         MODEL,
         catalog_dt=ct,
         cross_dt=cc,
-        min_obs_ct=4,
+        min_obs=4,
         solver="svd",
         _debug_input_addresses=True,
     )
@@ -121,7 +121,7 @@ def test_relocate_borrows_inputs_and_moves_outputs(arrays):
         inputs.stations,
         MODEL,
         catalog_dt=ct,
-        min_obs_ct=4,
+        min_obs=4,
         _debug_input_addresses=True,
     )
     assert out["_input_addresses"]["events['time']"] == _data_address(strided["time"])
@@ -156,7 +156,7 @@ def test_array_depths_are_below_sea_level(arrays):
     assert float(up["depth"][0]) == -1000.0
     events = {**inputs.events, "depth": inputs.events["depth"] - 1000.0}
     stations = {**inputs.stations, "elevation": inputs.stations["elevation"] + 1000.0}
-    kw = dict(catalog_dt=catalog_dt(arrays), min_obs_ct=4, solver="svd")
+    kw = dict(catalog_dt=catalog_dt(arrays), min_obs=4, solver="svd")
     a = hypodd.relocate_arrays(inputs.events, inputs.stations, model, **kw)
     b = hypodd.relocate_arrays(events, stations, up, **kw)
     assert (a["events"]["status"] == 0).all()
@@ -196,7 +196,7 @@ def test_model_arrays_reach_rust_without_a_copy(arrays, monkeypatch):
         inputs.stations,
         model,
         catalog_dt=catalog_dt(arrays),
-        min_obs_ct=4,
+        min_obs=4,
     )
     assert (out["events"]["status"] == 0).all()
     assert seen["vp"] == own["vp"] and seen["vs"] == own["vs"]
@@ -238,7 +238,7 @@ def test_input_validation(arrays):
         (dict(phases="Q"), "phases"),
         (dict(start="x"), "start"),
         (dict(solver="x"), "solver"),
-        (dict(min_obs_ct=-1), "negative"),
+        (dict(min_obs=-1), "negative"),
         (dict(iterations=np.ones((1, 9))), r"\(n, 10\)"),
         (dict(iterations=np.ones((0, 10))), r"\(n, 10\)"),
         (dict(iterations=np.full((1, 10), 0.5)), "whole number"),
@@ -284,15 +284,10 @@ def test_invalid_values_fail_single_events(arrays):
     ct = catalog_dt(arrays)
     ct["travel_time_1"] = ct["travel_time_1"].copy()
     ct["travel_time_1"][0] = np.nan
-    r = hypodd.relocate_arrays(
-        inputs.events, inputs.stations, MODEL, catalog_dt=ct, min_obs_ct=4
-    )
-    status = r["events"]["status"]
-    first = (int(ct["event_1"][0]), int(ct["event_2"][0]))
-    assert status[first[0]] == 3 and status[first[1]] == 3
-    assert r["events"]["invalid_row"][first[0]] == 0
-    assert np.isnan(r["events"]["latitude"][first[0]])
-    assert (np.delete(status, first) == 0).all()
+    with pytest.raises(ValueError, match=r"catalog_dt.travel_time_1\[0\]: must be f"):
+        hypodd.relocate_arrays(
+            inputs.events, inputs.stations, MODEL, catalog_dt=ct, min_obs=4
+        )
 
 
 def finite_or_nan(x):
@@ -386,7 +381,7 @@ def ph2dt_and_relocate(case) -> str:
             stations,
             MODEL,
             catalog_dt=dt,
-            min_obs_ct=1,
+            min_obs=1,
             iterations=[[2, -9, -9, -9, -9, 1, 0.5, -9, -9, 5]],
         )
     except ValueError:
@@ -496,7 +491,7 @@ def build_relocate_case(d: Draws):
         params = d.choice(
             [
                 dict(max_centroid_distance=np.nan),
-                dict(min_obs_ct=-1),
+                dict(min_obs=-1),
                 dict(phases="X"),
                 dict(iterations=np.full((1, 10), 1.5)),
             ]
@@ -513,8 +508,7 @@ def relocate_outcome(case) -> str:
     events, stations, data, params, perturb = case
     top, vp, vs = model_columns(MODEL)
     kw = dict(
-        min_obs_ct=1,
-        min_obs_cc=1,
+        min_obs=1,
         iterations=np.array([[2, 1, 0.5, -9, -9, 1, 0.5, -9, -9, 5]], dtype=float),
     )
     try:
@@ -536,8 +530,9 @@ def test_fuzz_relocate(case):
 
 def test_relocate_fuzzing_reaches_validation_and_success():
     """Over a fixed sample of 300 cases (seeded as above): every
-    perturbation is reached, the invalid indices, phase codes, lengths and
-    parameters are errors, the bad values fail only their events, and
+    perturbation is reached, the invalid indices, phase codes, lengths,
+    times, weights and parameters are errors, a bad event or an unknown
+    correction costs only its own data, and
     clean tables relocate (``pytest -s`` prints the counts). Measured:
     25 to 32 errors per invalid kind and no success; 25 to 28 successes
     per bad-value kind and no error; 31 of 32 clean tables relocate (one
@@ -549,10 +544,13 @@ def test_relocate_fuzzing_reaches_validation_and_success():
         outcomes[relocate_outcome(build_relocate_case(Draws(rng=rng)))] += 1
     print(dict(sorted(outcomes.items())))
     assert sum(outcomes.values()) == 300, outcomes
-    for p in ("event index", "station index", "phase", "length", "parameter"):
+    for p in (
+        *("event index", "station index", "phase", "length", "parameter"),
+        *("nan time", "inf weight"),
+    ):
         assert outcomes[f"{p}: error"] >= 15, (p, outcomes)
         assert outcomes[f"{p}: relocated"] + outcomes[f"{p}: ok"] == 0, (p, outcomes)
-    for p in ("nan time", "inf weight", "nan event", "unknown otc"):
+    for p in ("nan event", "unknown otc"):
         assert outcomes[f"{p}: error"] == 0, (p, outcomes)
         assert outcomes[f"{p}: relocated"] + outcomes[f"{p}: ok"] >= 15, (p, outcomes)
     clean = outcomes["none: relocated"] + outcomes["none: ok"]
@@ -866,7 +864,7 @@ ct = {k: v for k, v in p["dt"].items() if k not in ("pick_1", "pick_2")}
 out = []
 for solver in ("svd", "lsqr"):
     r = hypodd.relocate_arrays(inputs.events, inputs.stations, d.model, catalog_dt=ct,
-                               min_obs_ct=4, solver=solver)
+                               min_obs=4, solver=solver)
     out.append(r["events"])
 out.append(p["dt"])
 # Eight copies of the table: several of format_dt_ct's parallel groups of
@@ -911,7 +909,7 @@ POOL_CODE = {
     " min_links=2, min_observations=4)\n",
     "relocate_arrays": _POOL_SETUP
     + "h.relocate_arrays(events, stations, model, catalog_dt=ct,"
-    " min_obs_ct=4, solver='lsqr')\n",
+    " min_obs=4, solver='lsqr')\n",
     "travel_times": "import numpy as np\n"
     "from seis.core.velocity import layered_model\n"
     "import seis.locate.hypodd as h\n"
@@ -923,7 +921,7 @@ POOL_CODE = {
     "relocate": _POOL_SETUP + "dt = h.ph2dt_differential_times(catalog, inventory,"
     " min_links=2, min_observations=4, max_pair_station_distance=200000.0)\n"
     "h.relocate(catalog, inventory, model, differential_times=dt,"
-    " min_obs_ct=4, max_centroid_distance=200000.0, solver='lsqr')\n",
+    " min_obs=4, max_centroid_distance=200000.0, solver='lsqr')\n",
 }
 
 

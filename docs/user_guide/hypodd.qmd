@@ -84,37 +84,37 @@ len(dt)
 
 ## Choose the main options
 
-`None` takes `seis.locate.hypodd.DEFAULTS` (ph2dt's in `DEFAULTS["ph2dt"]`), except for `solver`: `None` chooses it by the number of events, as in the table, while `DEFAULTS["solver"]` is `"lsqr"` for any number.
+`None` takes `seis.locate.hypodd.DEFAULTS` (ph2dt's in `DEFAULTS["ph2dt"]`).
 
 | Option | Default | Meaning |
 |---|---|---|
 | `differential_times` | required | Catalog and cross-correlation differential times (the table `seis.locate.check_differential_times` checks, dt in s). |
 | `phases` | `"PS"` | `"P"`, `"S"` or `"PS"`. |
 | `max_centroid_distance` | 150000 | Largest station distance (m) from the cluster centroid. |
-| `min_obs_ct`, `min_obs_cc` | 8, 0 | Catalog and cross-correlation observations linking a pair into a cluster. Give `min_obs_cc` 4 to 8 with cross-correlation times only: 0 then relocates groups that nothing links as one cluster (`UnlinkedGroupsWarning`). |
-| `solver` | SVD up to 50 events, else LSQR | `"svd"` (errors; ≤ 200 events per call) or `"lsqr"`. |
-| `iterations` | for the data given | (n, 10) array ([below](#iteration-sets)). |
+| `min_obs` | 8 | Pairs with at least this many differential times, of either kind, link events into clusters. Give a lower number where few stations record each pair, and 0 to relocate all events as one cluster. |
+| `solver` | `"svd"` | `"svd"` (errors; ≤ 200 events in a cluster) or `"lsqr"` (any number; no errors, and [a damping to choose](#large-clusters)). |
+| `iterations` | four sets | (n, 10) array ([below](#iteration-sets)). |
 
 All options: [`seis.locate.hypodd.relocate`](../reference/locate.hypodd.relocate.qmd). Depths are in m below sea level and elevations above it, in the arrays too; HypoDD's surface is the model top, and stations below it are moved onto it.
 
 ### Set the iterations {#iteration-sets}
 
-One row per set, as hypoDD.inp's iteration lines with WDCC and WDCT (the largest separation of a cross-correlation or catalog pair) in m. `inf` puts a cutoff off, as any value that is not positive does; with a weight of 0 that data does not move the events in the set, but still counts in `damp` and in the errors; -9 weighs 999, with a warning. A set with any cutoff on drops both for the rest of the run, and so does an iteration repeated without its air quakes. WDCC and WDCT of the first set also drop pairs before the clusters are formed, so a small one can split a cluster or leave events out.
+One row per set, as hypoDD.inp's iteration lines with WDCC and WDCT (the largest separation of a cross-correlation or catalog pair) in m. `inf` puts a cutoff off, as any value that is not positive does; with a weight of 0 that data does not move the events in the set, but still counts in `damp` and in the errors; -9 is an error for data that are given. A set with any cutoff on drops both for the rest of the run, and so does an iteration repeated without its air quakes. WDCC and WDCT of the first set also drop pairs before the clusters are formed, so a small one can split a cluster or leave events out.
 
-| Column | Meaning | Default, catalog data only |
+| Column | Meaning | Default |
 |---|---|---|
-| NITER | Iterations. | 4, 4, 4 |
-| WTCCP, WTCCS | Cross-correlation P, S weights. | 0 |
-| WRCC | Cross-correlation residual cutoff: < 1 in s, else × the residuals' spread. | `inf` |
+| NITER | Iterations. | 4, 4, 4, 4 |
+| WTCCP, WTCCS | Cross-correlation P, S weights. | 0.01, 0.005 in the first two sets, then 1, 0.5 |
+| WRCC | Cross-correlation residual cutoff: < 1 in s, else × the residuals' spread. | `inf`, `inf`, 6, 4 |
 | WDCC | Cross-correlation pair separation limit (m); once an iteration of the cluster has succeeded, it also weights the pairs it keeps down with their separation. | `inf` |
-| WTCTP, WTCTS | Catalog P, S weights. | 1, 0.5 |
-| WRCT | Catalog residual cutoff. | `inf`, 6, 4 |
+| WTCTP, WTCTS | Catalog P, S weights. | 1, 0.5 in the first two sets, then 0.01, 0.005 |
+| WRCT | Catalog residual cutoff. | `inf`, 6, 6, 4 |
 | WDCT | Catalog pair separation limit (m); once an iteration of the cluster has succeeded, it also weights the pairs it keeps down with their separation. | `inf` |
 | DAMP | LSQR damping. | 70 |
 
 : The columns of an iteration set {tbl-colwidths="[22,53,25]"}
 
-The default depends on the data (`DEFAULTS["iterations_ct"]`, `"iterations_cc"`, `"iterations_both"`), so give runs with and without cross-correlation times the same schedule to compare them. [Cross-correlate and cluster](xcorr.qmd#cross-correlation-differential-times) has the times measured on waveforms:
+By default catalog times lead in the first two sets and correlation times in the last two. Weights of data that are not given do nothing. [Cross-correlate and cluster](xcorr.qmd#cross-correlation-differential-times) has the times measured on waveforms:
 
 ```{python}
 #| code-fold: true
@@ -142,12 +142,23 @@ import seis.waveform as wf
 
 filtered = waveforms.pass_filter(time=(1.0, 15.0))  # 1 to 15 Hz
 cc = wf.correlation_differential_times(ex.catalog, filtered)
-schedule = hdd.DEFAULTS["iterations_both"]
-args = (ex.catalog, ex.inventory, ex.model)
-catalog_only = hdd.relocate(*args, differential_times=dt, iterations=schedule)
 with_cc = hdd.relocate(
-    *args, differential_times=pd.concat([dt, cc]), iterations=schedule
+    ex.catalog, ex.inventory, ex.model, differential_times=pd.concat([dt, cc])
 )
+```
+
+### More than 200 events {#large-clusters}
+
+The time of SVD grows with the cube of the number of events (a minute or so for 200), so a cluster of more than 200 needs `solver="lsqr"`. It gives no location errors, and its damping has to be chosen: set DAMP so that the condition number is between about 40 and 80, as HypoDD's user guide advises [@waldhauser2001]; a higher DAMP lowers it. The default of 70 is too much for a small cluster and holds its events near where they started: for 12 made-up events it gave a condition number of 6 and depths 1300 m off, and a DAMP of 10 one of 38 and 100 m.
+
+```{python}
+schedule = hdd.DEFAULTS["iterations"].copy()
+schedule[:, 9] = 10.0  # DAMP
+out = hdd.relocate_tables(
+    ex.catalog, ex.inventory, ex.model,
+    differential_times=dt, solver="lsqr", iterations=schedule,
+)
+out.attrs["condition_number"]  # by cluster, in the last iteration
 ```
 
 ## Read the results
@@ -155,10 +166,10 @@ with_cc = hdd.relocate(
 - **Relocated:** a new preferred origin (method `smi:local/seis/method/hypodd`) with seis's own `cluster`, `cluster_size`, `n_dt_p` and `n_dt_s` (columns of `core.to_tables(cat).origins`, `origin.extra` in ObsPy), and a comment with its cluster and data counts by kind.
 - **Not relocated:** origins kept, with a comment giving the reason; events without a complete origin are unchanged.
 - **Errors:** with `solver="svd"` only; 95% (1.96 σ per axis; the horizontal ellipse 2.4477 σ, 95% in two dimensions for uncorrelated east and north errors), relative to the cluster.
-- **The errors are too small with catalog times:** they take every differential time to have an error of its own, but catalog times share picks. For made-up clusters with the right velocity model, the 95% held the true relative depth in 43% of the events and the epicentre in 22% (with independent errors, 94% of both). A wrong model adds to that: relocate again with velocities 5% higher and lower and another Vp/Vs, and do not read what changes.
+- **The stated errors (95%) are usually much too small:** they count every pair as independent and leave out the error of the velocity model. Catalog times share picks: for made-up clusters with the right velocity model, the 95% held the true relative depth in 43% of the events and the epicentre in 22% (with independent errors, 94% of both). For the model, relocate again with velocities 5% higher and lower and another Vp/Vs, and do not read what changes.
 - **Depths just under a layer top:** an event that comes to lie a few tens of metres under a layer top can jump by kilometres, in hypoDD too; do not use its depth ([About HypoDD](../about/hypodd.qmd#validation)).
 - **Arrivals:** the new origin carries the arrivals of the origin it started from (picks, phases, weights; distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and `velocity_models`.
-- **Table:** `relocate_tables` gives cluster and its size, status (`seis.locate.hypodd.STATUS`), P and S counts and RMS residuals; `attrs["selection"]` counts the data kept and dropped.
+- **Table:** `relocate_tables` gives cluster and its size, status (`seis.locate.hypodd.STATUS`), P and S counts and RMS residuals; `attrs["selection"]` counts the data kept and dropped, and `attrs["condition_number"]` holds that of each cluster.
 - **[Warnings](basics.qmd#warnings):** `EventSkippedWarning`, `PickSkippedWarning`, `DuplicatePickWarning`, `MissingStationWarning`, `MissingElevationWarning`, `DifferentialTimeSkippedWarning`, `UnlinkedGroupsWarning`, `LocationFailedWarning` (not relocated), and `StationPositionWarning` (a station with sensors at different positions: HypoDD has one position per station, that of its first listed channel, so give an inventory of the time of your data for a station that was moved).
 
 ## Relocate from HypoDD files {#from-hypodd-files}
@@ -187,7 +198,7 @@ os.chdir("../..")
 ```
 
 - **Selections** (hypoDD.inp's CID k, a single cluster, and ID lines, a list of events) raise `ValueError`. For CID k, set CID to 0 and keep the rows with `cluster == k` (clusters are relocated independently); for ID lines, remove them and keep those events in `inputs["catalog"]["events"]` and their pairs in `inputs["differential_times"]`. `relocate_arrays` takes both.
-- **dt.cc:** `dt` keeps DT as written and `origin_time_correction` the pair's OTC (origin-time correction), which both relocators subtract ([differential times](io.qmd#differential-times)); unknown corrections (OTC -999) are dropped. `cc` is NaN (the file holds weights), which GrowClust reads as fully correlated with a warning: set it from your correlations where you have them.
+- **dt.cc:** `dt` keeps DT as written and `origin_time_correction` the pair's OTC (origin-time correction), which both relocators subtract ([differential times](io.qmd#differential-times)); unknown corrections (OTC -999) are dropped. `cc` is NaN (the file holds weights): GrowClust needs your correlations there, or a `fill_cc`.
 - **Unknown stations** in `phase.dat` are dropped with a `MissingStationWarning`.
 - Readers and writers of every HypoDD file: [reference](../reference/index.qmd#hypodd-files).
 
@@ -196,7 +207,7 @@ os.chdir("../..")
 | HypoDD | seis |
 |---|---|
 | Distances and separations in km (MAXSEP, DIST, WDCT, ...) | m; hypoDD's -9 for no limit is `inf` |
-| LSQR errors | None (NaN): for errors take `solver="svd"` (up to 200 events), or GrowClust's bootstrap |
+| LSQR errors | None (NaN); the default, `solver="svd"` (up to 200 events in a cluster), gives errors |
 
 All differences: [About HypoDD](../about/hypodd.qmd#differences-from-the-original).
 

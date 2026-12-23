@@ -3,7 +3,7 @@ QuakeML 1.2 event files, read and written by seis's Rust reader and
 writer (`seis._seis.quakeml`).
 
 `read_quakeml()` returns the catalog ObsPy's ``obspy.read_events`` reads,
-as a frozen ObsPy catalog (`seis.core`): every element and attribute of
+as an ObsPy catalog: every element and attribute of
 QuakeML's basic event description, the elements and attributes of other
 namespaces in ``extra`` (as ObsPy keeps them). `write_quakeml()` writes the
 QuakeML ObsPy's writer writes, of an ObsPy catalog, event tables or a pydantic
@@ -90,7 +90,7 @@ def _rows_of(t: dict, cols, rows: list[int]) -> dict:
 
 
 class _Builder:
-    """The objects of a store, class by class: frozen ObsPy objects
+    """The objects of a store, class by class: ObsPy objects
     (``kind`` "obspy") or plain ones (`seis.core._objects.PlainKit`)."""
 
     def __init__(self, store: dict, kind: str):
@@ -199,10 +199,9 @@ class _Builder:
 
     def catalog(self):
         """The ObsPy catalog, built as ObsPy's reader builds it."""
-        from obspy.core.event import ResourceIdentifier
+        from obspy.core.event import Catalog, ResourceIdentifier
 
-        from seis.core import _frozen
-        from seis.core._obspy import frozen_rids, obspy_bind, obspy_rid
+        from seis.core._obspy import obspy_bind, obspy_rid
 
         self.events()
         _, _, _, cols = _SCHEMA[_CATALOG]
@@ -210,17 +209,14 @@ class _Builder:
         values = {a: self.column(a, c, ch, t[a])[0] for a, c, ch, _ in cols}
         rid = values.pop("resource_id")
         if rid is None:  # (ObsPy's Catalog makes one)
-            rid = frozen_rids([obspy_rid(ResourceIdentifier().id)])[0]
+            rid = obspy_rid(ResourceIdentifier().id)
         if values.get("creation_info") is None:
             values["creation_info"] = self.k.new("CreationInfo")
-        nsmap = {p or None: uri for p, uri in self.store["nsmap"]}
-        cat = _frozen.Catalog.__new__(_frozen.Catalog)
+        cat = Catalog.__new__(Catalog)
         d = cat.__dict__
-        d["events"] = _frozen.FrozenList(values.pop("events"))
-        d["comments"] = _frozen.FrozenList(values.pop("comments"))
         d["resource_id"] = rid
         d.update(values)
-        d["nsmap"] = _frozen.freeze(nsmap)
+        d["nsmap"] = {p or None: uri for p, uri in self.store["nsmap"]}
         r = t["__extra__"][0]
         if r is not None:
             d["extra"] = self.extra(*r)
@@ -231,10 +227,7 @@ class _Builder:
 def _obspy_read(src: Source):
     import io
 
-    from seis.core import _frozen
-
-    data = io.BytesIO(src.data())
-    return _frozen.freeze(import_obspy().read_events(data, "QUAKEML"))
+    return import_obspy().read_events(io.BytesIO(src.data()), "QUAKEML")
 
 
 def _read_catalog(src: Source):
@@ -247,15 +240,15 @@ def _read_catalog(src: Source):
 
 def read_quakeml(source=None, *, text=None):
     """
-    Read a QuakeML 1.2 file as the catalog ObsPy reads.
+    Read a QuakeML 1.2 file as an ObsPy catalog.
 
-    The catalog equals ``obspy.read_events(source)``'s, frozen (see
-    `seis.core`): the same objects, ``extra``, resource ids and references.
-    Values that the format does not allow (a latitude of ``35,1``, an event
-    type of ``quarry``) are read as missing, and one
-    `seis.warnings.AdjustedWarning` names them. A time with a space and a time
-    zone (``2020-01-01 12:00:00-05:00``), which ObsPy drops or reads wrongly, is
-    the time it says. Events are read in parallel for large files.
+    The objects, ``extra``, resource ids and references are those of
+    ``obspy.read_events(source)``, but for two differences. Values that the
+    format does not allow (a latitude of ``35,1``, an event type of ``quarry``)
+    are read as missing, and one `seis.warnings.AdjustedWarning` names them. A
+    time with a space and a time zone (``2020-01-01 12:00:00-05:00``), which
+    ObsPy drops or reads wrongly, is the time it says. Events are read in
+    parallel for large files.
 
     Parameters
     ----------
@@ -267,7 +260,7 @@ def read_quakeml(source=None, *, text=None):
     Returns
     -------
     obspy.core.event.Catalog
-        A frozen ObsPy catalog.
+        An ObsPy catalog.
 
     Raises
     ------
@@ -458,7 +451,7 @@ def _plain_catalog(obj):
 
 
 def quakeml_bytes(catalog) -> bytes:
-    """The QuakeML file of an ObsPy catalog (frozen or not), event tables or a
+    """The QuakeML file of an ObsPy catalog, event tables or a
     pydantic catalog or event, as ObsPy's writer writes it."""
     with paused_gc():
         if is_obspy(catalog, "Event"):  # (as ObsPy's Event.write)
@@ -477,7 +470,7 @@ def write_quakeml(catalog, path) -> None:
     Parameters
     ----------
     catalog : Catalog, Event or EventTables
-        An ObsPy catalog or event (frozen or not), event tables or a
+        An ObsPy catalog or event, event tables or a
         pydantic catalog or event. Only the first kind needs ObsPy.
     path : str, os.PathLike or file object
         A path, written atomically and compressed by a ``.gz``, ``.bz2``,

@@ -29,8 +29,7 @@ Kinds and missing values ("no value" is NaN):
     nested structures that no program reads (moment tensors, station
     magnitudes, ...), kept so that the tables lose nothing the pydantic
     schema holds. The tables, and objects built from them, hold their own
-    copies; an object output of an object input of the same kind shares
-    the input's unchanged objects.
+    copies.
 
 Units are QuakeML's: depths and elevations in metres, epicentral distances
 in degrees, horizontal slowness in s/degree, angles in degrees (takeoff

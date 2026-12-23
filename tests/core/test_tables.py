@@ -22,7 +22,7 @@ from hypothesis import strategies as st
 from obspy import UTCDateTime
 from obspy.core import event as ev
 from obspy.core.util import AttribDict
-from shared import as_kind, assert_frozen
+from shared import as_kind
 
 import seis
 from seis.core import _objects, _obspy, select
@@ -1284,8 +1284,7 @@ class TestResults:
         expected = T.attach(full_tables, results)
         ignore = {"creation_time", "time", "scaling_time", "reference"}
         assert_tables_equal(t, expected, ignore=ignore, by_event=True)
-        # Attached to frozen copies of the ordinary input's events (a
-        # frozen input's objects are shared: TestFrozenOutputs).
+        # Attached to copies of the input's events.
         assert out.events[0] is not full.events[0]
         assert out.events[0].picks[0] == full.events[0].picks[0]
         assert out.events[0].picks[0] is not full.events[0].picks[0]
@@ -2030,9 +2029,8 @@ class TestResultFields:
         if kind != "tables":
             ids = [c.resource_id.id for c in out.events[1].comments]
             assert len(set(ids)) == len(ids)
-            # (An unchanged frozen event is shared; pydantic ones are copies.)
-            assert (out.events[0] is source.events[0]) == (kind == "obspy")
-            assert out.events[0].comments[0] is source.events[0].comments[0]
+            shared = out.events[0].comments[0] is source.events[0].comments[0]
+            assert shared == (kind == "pydantic")
 
     def test_confidence_levels(self, full_tables):
         results = _one_origin(
@@ -2499,16 +2497,8 @@ class TestCopiedOriginReferences:
             assert theirs.origins[0].arrivals[0].resource_id is None
             self._assert_resolve_within(mine)
             self._assert_resolve_within(theirs)
-            # (Frozen copies of the ordinary input's objects.)
             assert mine.picks[0] == theirs.picks[0]
             assert mine.amplitudes[0] == theirs.amplitudes[0]
-            # Of a frozen input, objects that refer to nothing copied are
-            # shared.
-            frozen = T.to_catalog(cat)
-            out = T.output_results(frozen, T.to_tables(frozen), results)
-            self._assert_resolve_within(out.events[0])
-            assert out.events[0].picks[0] is frozen.events[0].picks[0]
-            assert out.events[0].amplitudes[0] is frozen.events[0].amplitudes[0]
 
     def test_other_events_keep_their_references(self):
         # An event that is not changed, sharing the copied origin, still
@@ -2589,8 +2579,7 @@ class TestPlanCache:
 class TestOutputLists:
     """
     A pydantic output shares objects with the input but no list: appending
-    to any of its lists never reaches the input (ObsPy outputs are frozen:
-    tests/core/test_frozen.py).
+    to any of its lists never reaches the input.
     """
 
     @staticmethod
@@ -2656,12 +2645,10 @@ class TestOutputLists:
 class TestUpdateChildren:
     """`update_children()`: objects of the events changed by a function."""
 
-    @pytest.mark.parametrize("kind", ["obspy", "frozen", "pydantic"])
+    @pytest.mark.parametrize("kind", ["obspy", "pydantic"])
     @pytest.mark.parametrize("single", [False, True])
     def test_only_the_named_objects_change(self, full, kind, single):
-        source = {"obspy": T.to_obspy, "frozen": T.to_catalog}.get(kind, T.to_pydantic)(
-            T.to_tables(full)
-        )
+        source = as_kind(T.to_tables(full), kind)
         source = source.events[0] if single else source
         before = T.to_tables(source)
         row = before.origins.iloc[0]
@@ -2675,10 +2662,7 @@ class TestUpdateChildren:
             source, "origins", {row["event_id"]: {row["resource_id"]: deeper}}
         )
         assert seen == [row["depth"]]
-        assert T.object_kind(out) == ("pydantic" if kind == "pydantic" else "obspy")
-        if kind != "pydantic":
-            assert assert_frozen(out)
-        assert isinstance(out, type(source)) or kind == "obspy"
+        assert T.object_kind(out) == kind and type(out) is type(source)
         after = T.to_tables(out)
         want = before.origins
         want.loc[0, "depth"] += 1000.0
@@ -2688,12 +2672,11 @@ class TestUpdateChildren:
         # A changed object has lists of its own.
         new, old = (T.events_of(x)[0].origins[0] for x in (out, source))
         assert new is not old and new.arrivals and new.comments
-        if kind == "pydantic":
-            assert new.arrivals is not old.arrivals
-            assert new.comments is not old.comments
-        # The source is unchanged, and its unchanged objects are shared.
+        assert new.arrivals is not old.arrivals
+        assert new.comments is not old.comments
+        # The source is unchanged; a pydantic result shares its other objects.
         pd.testing.assert_frame_equal(T.to_tables(source).origins, before.origins)
-        if kind != "obspy":
+        if kind == "pydantic":
             events, given = T.events_of(out), T.events_of(source)
             assert events[0] is not given[0]
             assert all(

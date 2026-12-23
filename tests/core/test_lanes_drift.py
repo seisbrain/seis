@@ -280,10 +280,7 @@ class TestSource:
                 record(path, samples, late, code=trace.id, zero=zero)
             catalog = core.to_catalog(data.catalog)
             for pick_ in catalog[0].picks:
-                after = (pick_.time - zero) * drift
-                catalog = catalog.substitute(
-                    pick_, pick_.replace(time=pick_.time + after)
-                )
+                pick_.time += (pick_.time - zero) * drift
             out.append((seis.spool(path), catalog))
         assert len(steps(out[1][0]) | steps(out[0][0])) == 2
         return data.inventory, out

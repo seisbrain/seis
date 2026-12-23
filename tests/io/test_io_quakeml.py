@@ -27,7 +27,7 @@ from seis._seis import quakeml as _q
 
 import seis.io as sio
 from seis import core
-from seis.core import _frozen, to_obspy, to_tables
+from seis.core import to_obspy, to_tables
 from seis.io import quakeml
 from seis.warnings import AdjustedWarning
 
@@ -102,7 +102,7 @@ def assert_reads_as_obspy(data: bytes) -> None:
         try:
             # (which leaves out an event of a type that is not QuakeML's)
             good = data.replace(b"<type>quarry</type>", b"")
-            theirs = _frozen.freeze(obspy.read_events(io.BytesIO(good), "QUAKEML"))
+            theirs = obspy.read_events(io.BytesIO(good), "QUAKEML")
         except Exception:
             with pytest.raises(ValueError):
                 quakeml.read_quakeml(data)
@@ -111,11 +111,7 @@ def assert_reads_as_obspy(data: bytes) -> None:
 
 
 def obspy_text(cat) -> bytes:
-    """ObsPy's QuakeML of a catalog (of an ordinary copy of a frozen one,
-    whose namespaces are a dict again, as ObsPy's reader gives them)."""
-    if _frozen.is_frozen(cat):
-        cat = _frozen.thaw(cat)
-        cat.nsmap = dict(cat.nsmap)
+    """ObsPy's QuakeML of a catalog."""
     buf = io.BytesIO()
     cat.write(buf, "QUAKEML")
     return buf.getvalue()
@@ -135,10 +131,7 @@ class TestObsPyFiles:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             cat = obspy.read_events(path, "QUAKEML")
-            ours = quakeml.quakeml_bytes(cat)
-            assert ours == obspy_text(cat)
-            # A frozen catalog (seis's) writes the same.
-            assert quakeml.quakeml_bytes(_frozen.freeze(cat)) == ours
+            assert quakeml.quakeml_bytes(cat) == obspy_text(cat)
 
     def test_tables_without_objects(self, path):
         with warnings.catch_warnings():
@@ -297,7 +290,7 @@ def test_round_trips_with_obspy(tmp_path, synthetic):
     quakeml.write_quakeml(cat, path)
     assert path.read_bytes() == obspy_text(cat)
     back = obspy.read_events(path)
-    assert differences(_frozen.freeze(back), quakeml.read_quakeml(path)) == []
+    assert differences(back, quakeml.read_quakeml(path)) == []
     tables = sio.read_events(path)
     quakeml.write_quakeml(tables, tmp_path / "t.xml.gz")
     tables_equal(sio.read_events(tmp_path / "t.xml.gz"), tables)
@@ -475,8 +468,6 @@ def test_resource_ids_bind_to_their_objects():
     assert event.resource_id.get_referred_object() is event
     assert cat.resource_id.get_referred_object() is cat
     assert event._format == "QUAKEML"
-    with pytest.raises(TypeError):
-        event.origins.append(None)
 
 
 def test_catalog_without_id_gets_one():
@@ -750,15 +741,10 @@ def test_references_stay_in_their_event(route):
     assert first[0].preferred_origin() is not second[0].preferred_origin()
 
 
-def test_writes_events_and_frozen_catalogs(tmp_path):
+def test_writes_events(tmp_path):
     cat = quakeml.read_quakeml(DATA / "quakeml_1.2_origin.xml")
     sio.write_events(cat[0], tmp_path / "one.xml", format="quakeml")
     assert len(quakeml.read_quakeml(tmp_path / "one.xml")) == 1
-    # A frozen catalog's own write: the Rust writer, the bytes ObsPy writes.
-    cat.write(tmp_path / "cat.xml", format="QUAKEML")
-    assert (tmp_path / "cat.xml").read_bytes() == obspy_text(cat)
-    cat[0].write(tmp_path / "event.xml", format="quakeml")
-    assert len(quakeml.read_quakeml(tmp_path / "event.xml")) == 1
 
 
 def test_writes_unusual_values_as_obspy():

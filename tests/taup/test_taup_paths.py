@@ -794,10 +794,8 @@ def test_catalog_edge_cases(synthetic):
         assert len(df) == 0 and "point_travel_time" in df.columns
     # a source above the model's top is moved down to it, and its depth is
     # the top's
-    ev = synthetic.catalog[0]
-    up = ev.replace(
-        origins=[ev.origins[0].replace(depth=-5000.0)], preferred_origin_id=None
-    )
+    up = synthetic.catalog[0].copy()
+    up.origins[0].depth = -5000.0
     chans = _stations(synthetic, elevation=[100.0, 100.0])
     with pytest.warns(DepthClampedWarning, match="1 event"):
         df = taup.pierce_points(_obspy.Catalog([up]), chans, CRUST, phases="P")
@@ -949,9 +947,9 @@ def test_depths_near_a_discontinuity_are_on_it():
 def test_catalog_longitudes_wrap(synthetic):
     """Longitudes are in [-180, 180): a PP to the antipode of (0, 0) runs
     over the north pole and down the meridian at -180 degrees."""
-    ev = synthetic.catalog[0]
-    at = ev.origins[0].replace(latitude=0.0, longitude=0.0, depth=10000.0)
-    cat = obspy.Catalog([ev.replace(origins=[at], preferred_origin_id=None)])
+    cat = synthetic.catalog[:1].copy()
+    at = cat[0].origins[0]
+    at.latitude, at.longitude, at.depth = 0.0, 0.0, 10000.0
     chans = _stations(synthetic, latitude=[0.0, 10.0], longitude=[180.0, 179.0])
     for f in (taup.ray_paths, taup.pierce_points):
         df = f(cat, chans, phases="PP")

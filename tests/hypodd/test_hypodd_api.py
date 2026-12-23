@@ -15,7 +15,7 @@ import pytest
 from hypodd_helpers import PH, SMALL, exact_dataset, relative
 from obspy import UTCDateTime
 from obspy.core.event import Arrival, Event, Origin, Pick, WaveformStreamID
-from shared import Unreadable
+from shared import Unreadable, as_kind
 
 import seis.locate.hypodd as hypodd
 from seis.core import to_obspy
@@ -1202,60 +1202,27 @@ def _list_lengths(catalog):
     return out
 
 
-@pytest.mark.parametrize("kind", ["frozen", "obspy", "pydantic"])
-def test_unchanged_input_and_shared_objects(dataset, kind):
-    """Results share unchanged objects with a frozen or pydantic input (an
-    ordinary ObsPy input is frozen first: copied). The input equals a deep
-    copy taken before the call."""
-    from seis.core._frozen import is_frozen
-    from seis.core.tables import to_pydantic
-
-    catalog = dataset.catalog if kind == "frozen" else to_obspy(dataset.catalog)
-    if kind == "pydantic":
-        catalog = to_pydantic(catalog)
+@pytest.mark.parametrize("kind", ["obspy", "pydantic"])
+def test_unchanged_input(dataset, kind):
+    """The input equals a deep copy taken before the call, also after the lists
+    of the result are changed. A pydantic result shares the unchanged objects."""
+    catalog = as_kind(dataset.catalog, kind)
     inputs = list(catalog.events)
     deep = copy.deepcopy(catalog)
-    before = [len(e.origins) for e in inputs]
-    lengths = _list_lengths(catalog)
     preferred = [str(e.preferred_origin_id) for e in inputs]
     out = dd(hypodd.relocate, catalog, dataset.inventory, dataset.model)
-    if kind == "pydantic":
-        assert type(out) is type(catalog)
-    else:
-        assert is_frozen(out)
-    # A new catalog of new events with new lists (an unchanged frozen list
-    # is shared) ...
-    assert out is not catalog and all(
-        a is not b
-        and a.origins is not b.origins
-        and (a.picks is not b.picks) != (kind == "frozen")
-        for a, b in zip(out.events, inputs, strict=True)
-    )
-    assert _list_lengths(catalog) == lengths and catalog == deep
-    assert [str(e.preferred_origin_id) for e in inputs] == preferred
-    assert all(len(e.origins) == n + 1 for e, n in zip(out.events, before, strict=True))
-    assert all(
-        str(e.preferred_origin_id) != p
-        for e, p in zip(out.events, preferred, strict=True)
-    )
-    # ... sharing the unchanged objects in them (frozen copies of an
-    # ordinary input's).
-    pick, origin = out.events[0].picks[0], out.events[0].origins[0]
-    if kind == "obspy":
-        assert pick == inputs[0].picks[0] and pick is not inputs[0].picks[0]
-        assert origin == inputs[0].origins[0]
-    else:
-        assert pick is inputs[0].picks[0]
-        assert origin is inputs[0].origins[0]
-    if kind == "pydantic":
-        # Adding to the lists of the result leaves the input unchanged.
-        for obj in [out, *out.events]:
-            for value in vars(obj).values():
-                if isinstance(value, list):
-                    value.append(None)
-    else:
-        with pytest.raises(TypeError, match="immutable"):
-            out.events[0].picks.append(None)
+    assert type(out) is type(catalog) and catalog == deep
+    for new, old, before in zip(out.events, inputs, preferred, strict=True):
+        assert len(new.origins) == len(old.origins) + 1
+        assert str(new.preferred_origin_id) != before
+        for name in ("picks", "origins"):
+            a, b = getattr(new, name)[0], getattr(old, name)[0]
+            assert a == b and (a is b) == (kind == "pydantic")
+    lengths = _list_lengths(catalog)
+    for obj in [out, *out.events]:
+        for value in vars(obj).values():
+            if isinstance(value, list):
+                value.append(None)
     assert _list_lengths(catalog) == lengths and catalog == deep
 
 

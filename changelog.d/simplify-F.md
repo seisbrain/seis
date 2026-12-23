@@ -11,8 +11,10 @@
 - The channels without coordinates that a StationXML file holds are named in one `ChannelSkippedWarning`, not in one ObsPy warning each.
 - `seis citations` and `seis.citations.scan` count every use of an imported name, also where a variable has the name of the module, and don't follow an assignment to another name (`x = nll`).
 - A time outside 1677 to 2262, which the event tables cannot hold, counts as missing, and one `AdjustedWarning` names the objects. Before, such a pick or origin was left out of the tables with its arrivals, and an event with it. Programs leave out picks and origins without a time, and say so.
+- **ObsPy catalogs that seis returns are ordinary ones, yours to change:** `pick.time += 0.05`, `event.picks.append(pick)` and `catalog.append(event)` work as in ObsPy (which means that `catalog.append` now changes the catalog). They share nothing with the input. Tables made from a catalog hold what it was then: after an edit, make them again with `seis.core.to_tables(catalog)`. `seis.core.to_obspy` is the same function as `seis.core.to_catalog`.
 
 ### Removed
 
+- `replace` and `substitute` of the catalogs, events, picks and other ObsPy objects that seis returned. Set the attribute instead: `pick.time = time`. (`EventTables.replace` stays.)
 - The option `legacy_obspy` of the QuakeML reader and writer. ObsPy's own are `obspy.read_events(path)` and `catalog.write(path, "QUAKEML")`.
 - The option `need_origin` of `seis.core.to_tables`, `seis.core.tables.ESSENTIAL_TIMES` and the warning `TimeOutOfRangeWarning`, now an `AdjustedWarning`.

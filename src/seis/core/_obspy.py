@@ -1,29 +1,31 @@
 """
-ObsPy's event objects: how seis makes them, and binds their references.
+ObsPy's event objects: how seis makes and copies them, and binds their
+references.
 
-One of the modules that need ObsPy (with `seis.core._frozen`, the classes it
-makes); `seis.core` imports it only to take or make ObsPy objects, so event
-tables and pydantic catalogs work without it.
+The module that needs ObsPy: `seis.core` imports it only to take or make ObsPy
+objects, so event tables and pydantic catalogs work without it.
 """
 
 from __future__ import annotations
 
+import copy
 import os
 import warnings
-from typing import Any
 
 import numpy as np
 
-from seis.core import _frozen, _objects  # (before ObsPy: its error names the extra)
+from seis._optional import import_obspy
+from seis.core import _objects
 from seis.core._schema import ERROR_FIELDS, NAMESPACE
-from seis.core.tables import PREFERRED
+from seis.core.tables import PREFERRED, events_of
 from seis.core.times import to_utcdatetimes
 
+import_obspy()  # (its error names the extra)
 # isort: split
-from obspy import UTCDateTime
-from obspy.core import event as _ev
-from obspy.core.event import resourceid as _resourceid
-from obspy.core.util import AttribDict
+from obspy import UTCDateTime  # noqa: E402
+from obspy.core import event as _ev  # noqa: E402
+from obspy.core.event import resourceid as _resourceid  # noqa: E402
+from obspy.core.util import AttribDict  # noqa: E402
 
 # ------------------------------------------------- resource ids and errors
 #
@@ -150,11 +152,7 @@ def _slow_rids(values: list) -> list:
 
 
 def _slow_bind(rid, obj) -> None:
-    token = _frozen.BINDING.set(True)  # (a frozen id too)
-    try:
-        rid.set_referred_object(obj, warn=False)
-    finally:
-        _frozen.BINDING.reset(token)
+    rid.set_referred_object(obj, warn=False)
 
 
 def _makers(fast: bool) -> tuple:
@@ -169,80 +167,19 @@ def _makers(fast: bool) -> tuple:
 obspy_rid, obspy_rids, obspy_bind, obspy_error, obspy_attribs = _makers(_agree())
 
 
-def frozen_rids(rids: list) -> list:
-    """The new resource ids ``rids`` (None stays None) made frozen
-    (`seis.core._frozen.ResourceIdentifier`), for frozen objects."""
-    cls = _frozen.ResourceIdentifier
-    for rid in rids:
-        if rid is not None:
-            rid.__class__ = cls
-    return rids
-
-
-def rid_for(obj, rid: str):
-    """A new resource id ``rid`` for (a copy of) ``obj``: frozen for a
-    frozen object."""
-    out = obspy_rid(rid)
-    if _frozen.is_frozen(obj):
-        out.__class__ = _frozen.ResourceIdentifier
-    return out
-
-
-def _frozen_maker(make, name: str):
-    """A maker of objects of the frozen class ``name`` with the attributes
-    ``make`` (one of the makers above) gives: set directly as ours set
-    them, else copied from ObsPy's object."""
-    cls = getattr(_frozen, name)
-    new = cls.__new__
-    if make is _obspy_error:
-
-        def frozen(
-            uncertainty=None,
-            lower_uncertainty=None,
-            upper_uncertainty=None,
-            confidence_level=None,
-        ):
-            obj = new(cls)
-            obj.__dict__.update(
-                uncertainty=uncertainty,
-                lower_uncertainty=lower_uncertainty,
-                upper_uncertainty=upper_uncertainty,
-                confidence_level=confidence_level,
-            )
-            return obj
-
-    elif make is _obspy_attribs:
-
-        def frozen(**values):
-            obj = new(cls)
-            obj.__dict__.update(values)
-            return obj
-
-    else:
-
-        def frozen(**values):
-            obj = new(cls)
-            obj.__dict__.update(make(**values).__dict__)
-            return obj
-
-    return frozen
-
-
 class ObsPyKit(_objects.Kit):
     """
-    Makes frozen ObsPy event objects (`seis.core._frozen`) with the
-    attributes their ``__init__`` would set (every property, empty
-    containers, ``QuantityError`` for errors, the resource id bound to its
-    object), from values of the right types; lists become `FrozenList`.
+    Makes ObsPy event objects with the attributes their ``__init__`` would
+    set (every property, empty containers, ``QuantityError`` for errors, the
+    resource id bound to its object), from values of the right types.
     """
 
     kind = "obspy"
 
     def __init__(self):
-        self._ev = _frozen
         self._specs = {}
-        self.error = _frozen_maker(obspy_error, "QuantityError")
-        self.attribs = _frozen_maker(obspy_attribs, "AttribDict")
+        self.error = obspy_error
+        self.attribs = obspy_attribs
 
     def fields(self, name: str) -> tuple:
         """The attributes of class ``name`` (its properties and containers)."""
@@ -254,7 +191,7 @@ class ObsPyKit(_objects.Kit):
     def _spec(self, name):
         spec = self._specs.get(name)
         if spec is None:
-            cls = getattr(self._ev, name)
+            cls = getattr(_ev, name)
             if not hasattr(cls, "_properties"):  # e.g. QuantityError, an AttribDict
                 spec = self._specs[name] = (cls, None, (), (), None)
                 return spec
@@ -275,13 +212,10 @@ class ObsPyKit(_objects.Kit):
             return self.error(**values) if name == "QuantityError" else cls(**values)
         assert known.issuperset(values), set(values) - known
         data = dict(static)
-        for field in containers:
-            data[field] = _frozen.EMPTY
         data.update(values)
         for field in containers:
-            v = data[field]
-            if type(v) is not _frozen.FrozenList:
-                data[field] = _frozen.FrozenList(v) if v else _frozen.EMPTY
+            if data.get(field) is None:
+                data[field] = []
         for field in errors:
             if data[field] is None:
                 data[field] = self.error()
@@ -300,23 +234,16 @@ class ObsPyKit(_objects.Kit):
         cls, static, containers, errors, known = self._spec(name)
         assert static is not None and known.issuperset(columns), name
         base = dict(static)
-        base.update(dict.fromkeys(containers))  # (in `new()`'s key order)
         names = tuple(columns)
-        given = tuple(f for f in containers if f in columns)
-        for field in containers:
-            if field not in columns:
-                base[field] = _frozen.EMPTY
         bound = "resource_id" in base
         make, update, error = cls.__new__, base.copy, self.error
-        frozen, empty = _frozen.FrozenList, _frozen.EMPTY
         out = []
         for row in zip(*columns.values(), strict=True):
             data = update()
             data.update(zip(names, row, strict=True))
-            for field in given:
-                v = data[field]
-                if type(v) is not frozen:
-                    data[field] = frozen(v) if v else empty
+            for field in containers:
+                if data.get(field) is None:
+                    data[field] = []
             for field in errors:
                 if data[field] is None:
                     data[field] = error()
@@ -328,11 +255,11 @@ class ObsPyKit(_objects.Kit):
         return out
 
     def rid(self, rid: str):
-        return frozen_rids([obspy_rid(rid)])[0]
+        return obspy_rid(rid)
 
     def rids(self, values: list) -> list:
         """`rid()` of each id string (None stays None)."""
-        return frozen_rids(obspy_rids(values))
+        return obspy_rids(values)
 
     def exact(self, ns: int) -> UTCDateTime:
         """The time of integer nanoseconds since 1970 (of any size)."""
@@ -347,8 +274,6 @@ class ObsPyKit(_objects.Kit):
         return UTCDateTime(value)
 
     def finish_event(self, event):
-        # (Not ObsPy's ``scope_resource_ids()``, which cannot change a
-        # frozen event's ids: its references are bound to its objects.)
         scope_references(event)
         return event
 
@@ -369,26 +294,54 @@ class ObsPyKit(_objects.Kit):
         )
         if attributes.get("comments") is None:
             attributes["comments"] = []  # (QuakeML writing iterates them)
-        return self._ev.Catalog(events=events, **attributes)
+        return _ev.Catalog(events=events, **attributes)
 
 
 def updated(obj, updates: dict):
-    """`seis.core._objects.updated()` of an ObsPy object."""
-    target = type(obj).__new__(type(obj))
-    target.__dict__.update(obj.__dict__)
-    if _frozen.is_frozen(obj):
-        updates = {
-            k: _frozen.FrozenList(v) if type(v) is list else v
-            for k, v in updates.items()
-        }
-    rid = obj.__dict__.get("resource_id")
-    if rid is not None and "resource_id" not in updates:
-        updates = {"resource_id": rid_for(obj, rid.id), **updates}
-    target.__dict__.update(updates)
+    """`seis.core._objects.updated()` of an ObsPy object: ``obj`` itself."""
+    obj.__dict__.update(updates)
     rid = updates.get("resource_id")
     if rid is not None:
-        obspy_bind(rid, target)
-    return target
+        obspy_bind(rid, obj)
+    return obj
+
+
+#: The values that copies of an object share with it.
+_SHARED = frozenset({type(None), str, float, int, bool})
+
+
+def copied(obj):
+    """
+    A copy of an ObsPy catalog or event, which shares nothing that can be
+    changed with it, as its ``copy()`` (which takes some five times as long).
+    The references of each event are bound to the objects of the copy.
+    """
+    if isinstance(obj, _ev.Event | _ev.Catalog):
+        for event in events_of(obj):
+            pin_references(event)
+    return _copied(obj)
+
+
+def _copied(v):
+    if type(v) in _SHARED:
+        return v
+    if type(v) is list:
+        return [x if type(x) in _SHARED else _copied(x) for x in v]
+    if type(v) is UTCDateTime:
+        return UTCDateTime(ns=v.ns, precision=v.precision)
+    if isinstance(v, _RID):
+        return obspy_rid(v.id)
+    if not isinstance(v, AttribDict | _ev.Catalog):
+        return copy.deepcopy(v)
+    new = object.__new__(type(v))
+    d = new.__dict__
+    for name, x in v.__dict__.items():
+        d[name] = x if type(x) in _SHARED else _copied(x)
+    if d.get("resource_id") is not None:
+        obspy_bind(d["resource_id"], new)
+    if isinstance(v, _ev.Event):
+        scope_references(new)
+    return new
 
 
 # ------------------------------------------------------------- references
@@ -433,49 +386,41 @@ def _plan(cls, _outer: tuple = ()) -> tuple:
     return plan
 
 
-def _parts(obj):
-    """
-    ``(attribute, index, object)`` for each object nested in an ObsPy
-    ``obj`` that may hold references (``index`` None for a nested
-    attribute, else the position in a container): the one traversal that
-    walking, sharing and relinking all follow (see `_plan()`).
-    """
-    _, nested, containers = _plan(type(obj))
-    d = obj.__dict__
-    for name in nested:
-        value = d.get(name)
-        if value is not None:
-            yield name, None, value
-    for name in containers:
-        for i, value in enumerate(d.get(name) or ()):
-            if hasattr(value, "_properties"):
-                yield name, i, value
-
-
 def _walk_references(obj, bind) -> None:
     """``bind(rid, event list)`` for every reference within ``obj``."""
+    refs, nested, containers = _plan(type(obj))
     d = obj.__dict__
-    for name in _plan(type(obj))[0]:
+    for name in refs:
         bind(d.get(name), _REFERENCE_TARGETS[name])
-    for _, _, part in _parts(obj):
-        _walk_references(part, bind)
+    for name in nested:
+        if d.get(name) is not None:
+            _walk_references(d[name], bind)
+    for name in containers:
+        for part in d.get(name) or ():
+            if hasattr(part, "_properties"):
+                _walk_references(part, bind)
 
 
-def _event_references(event, visit) -> None:
+def _event_references(event, visit, parts=None) -> None:
     """``visit(rid, event list)`` for every reference within an ObsPy
-    event's objects and its preferred ids."""
-    for attr in _RELINK_ORDER:
-        for obj in getattr(event, attr):
-            _walk_references(obj, visit)
+    event's objects (or ``parts`` of them) and its preferred ids."""
+    for obj in _objects_of(event) if parts is None else parts:
+        _walk_references(obj, visit)
     for name, column in PREFERRED.items():
         visit(getattr(event, column), name)
 
 
-def scope_references(event) -> None:
+def _objects_of(event):
+    for name in _objects.KINDS:
+        if name != "arrivals":  # (their origins hold them)
+            yield from getattr(event, name)
+
+
+def scope_references(event, parts=None) -> None:
     """Bind the references within ``event`` (arrivals' picks, preferred
-    ids, ...) to its objects of their ids, the last of those that repeat an
-    id, as ObsPy's ``Event.scope_resource_ids`` scopes them, so that they
-    never resolve to an object of another catalog."""
+    ids, ...), or within ``parts`` of its objects and its preferred ids, to
+    its objects of their ids, the first of those that repeat an id (the one the
+    tables keep), so that they never resolve to an object of another catalog."""
     lookup: dict = {}
 
     def bind(rid, attr):
@@ -483,14 +428,15 @@ def scope_references(event) -> None:
             return
         table = lookup.get(attr)
         if table is None:
-            table = lookup[attr] = {
-                o.resource_id.id: o for o in getattr(event, attr) if o.resource_id
-            }
+            table = lookup[attr] = {}
+            for o in getattr(event, attr):
+                if o.resource_id:
+                    table.setdefault(o.resource_id.id, o)
         obj = table.get(rid.id)
         if obj is not None:
             obspy_bind(rid, obj)
 
-    _event_references(event, bind)
+    _event_references(event, bind, parts)
 
 
 def pin_references(event) -> None:
@@ -508,118 +454,3 @@ def pin_references(event) -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # (ObsPy's "object no longer exists")
         _event_references(event, pin)
-
-
-#: The event lists in an order in which objects refer only to objects of
-#: earlier lists (arrivals, held by origins, to picks; station magnitudes
-#: to origins and amplitudes; magnitudes to origins and station
-#: magnitudes; focal mechanisms to origins and magnitudes).
-_RELINK_ORDER = (
-    "picks",
-    "amplitudes",
-    "origins",
-    "station_magnitudes",
-    "magnitudes",
-    "focal_mechanisms",
-)
-
-
-def _relinked(obj, lookup: dict):
-    """
-    ``obj`` with its references to ids of ``lookup`` (event list name to
-    {id: object}) that resolve to another object replaced by new resource
-    ids bound to the object of ``lookup``, on a shallow copy (with copies
-    of the nested objects on the way); ``obj`` itself is not changed.
-    """
-    d = obj.__dict__
-    changes: dict[str, Any] = {}
-    for name in _plan(type(obj))[0]:
-        rid = d.get(name)
-        target = None if rid is None else lookup[_REFERENCE_TARGETS[name]].get(rid.id)
-        if target is not None and rid.get_referred_object() is not target:
-            changes[name] = rid_for(obj, rid.id)
-            obspy_bind(changes[name], target)
-    for name, i, part in _parts(obj):
-        new = _relinked(part, lookup)
-        if new is part:
-            continue
-        if i is None:
-            changes[name] = new
-        else:
-            if name not in changes:
-                changes[name] = list(d[name])
-            changes[name][i] = new
-    if not changes:
-        return obj
-    return updated(obj, changes)
-
-
-def relink(event, updates: dict, force: bool = False) -> None:
-    """
-    Make the output's references name the output's objects: where
-    ``updates`` (from `seis.core._objects.with_ids()`) replace objects
-    of the caller's ObsPy ``event`` by copies, every reference to an id of
-    the event's objects that resolves to another object than the first
-    with that id in the output (the one the tables keep) is bound to that
-    object, list by list, on copies of the objects holding them, so the
-    caller's objects keep their own references. With ``force``, the
-    references of objects that ``updates`` does not replace are checked
-    too (an event whose objects were replaced by its ``replace()``).
-    """
-    if not force and not any(
-        any(
-            a is not b for a, b in zip(updates[attr], getattr(event, attr), strict=True)
-        )
-        for attr in _RELINK_ORDER
-        if attr in updates
-    ):
-        return  # (nothing copied: the references stand)
-    lookup = {}
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")  # (ObsPy's "object no longer exists")
-        for attr in _RELINK_ORDER:
-            current = updates.get(attr, getattr(event, attr))
-            new = [_relinked(o, lookup) for o in current]
-            if any(a is not b for a, b in zip(new, current, strict=True)):
-                updates[attr] = new
-            lookup[attr] = first_by_id(o for o in new if o.resource_id is not None)
-
-
-def first_by_id(objs) -> dict:
-    """
-    {id: object} of ``objs``, the first of those that repeat an id: the one
-    the tables keep (see `seis.core.tables._finish()`).
-    """
-    out = {}
-    for o in objs:
-        out.setdefault(o.resource_id.id, o)
-    return out
-
-
-def bind_references(event, updates: dict, added: dict) -> None:
-    """
-    Bind every reference within the new ObsPy objects (arrivals' picks, a
-    moment tensor's origin, ...) and the new preferred ids to the objects
-    of ``event`` they name, so that they never resolve to an object of
-    another catalog with the same id.
-    """
-    lookup = {}
-
-    def bind(rid, attr):
-        if rid is None:
-            return
-        table = lookup.get(attr)
-        if table is None:
-            table = lookup[attr] = first_by_id(
-                o for o in getattr(event, attr) if o.resource_id
-            )
-        obj = table.get(rid.id)
-        if obj is not None:
-            obspy_bind(rid, obj)
-
-    for objs in added.values():
-        for obj in objs:
-            _walk_references(obj, bind)
-    for name, column in PREFERRED.items():
-        if column in updates:
-            bind(updates[column], name)

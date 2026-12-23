@@ -51,16 +51,9 @@ from seis.warnings import (
 @pytest.fixture(scope="module")
 def dataset():
     ds = make_synthetic(n_events=3, seed=5, pick_noise=0.03)
-    events = [
-        ev.replace(
-            picks=[
-                p.replace(resource_id=f"smi:local/pick/{e}/{k}")
-                for k, p in enumerate(ev.picks)
-            ]
-        )
-        for e, ev in enumerate(ds.catalog)
-    ]
-    ds.catalog = ds.catalog.replace(events=events)
+    for e, event in enumerate(ds.catalog):
+        for k, pick in enumerate(event.picks):
+            pick.resource_id = f"smi:local/pick/{e}/{k}"
     return ds
 
 
@@ -242,13 +235,10 @@ def test_input_is_unchanged(dataset):
     deep = cat.copy()
     out = run(cat, dataset)
     assert pickle.dumps(cat) == before and cat == deep
-    # Frozen copies of the ordinary input's objects; new origins are not
-    # in the input.
+    # Copies of the input's objects; new origins are not in the input.
     assert out[0].picks[0] == cat[0].picks[0]
+    assert out[0].picks[0] is not cat[0].picks[0]
     assert len(cat[0].origins) == 1 and len(out[0].origins) == 2
-    # A frozen input shares its unchanged objects with the output.
-    frozen = dataset.catalog
-    assert run(frozen, dataset)[0].picks[0] is frozen[0].picks[0]
     tables = T.to_tables(dataset.catalog)
     frames = copy.deepcopy(tables.as_dict())
     out = run(tables, dataset)

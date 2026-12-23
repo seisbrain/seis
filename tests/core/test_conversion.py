@@ -22,6 +22,7 @@ import pytest
 from _rich import rich_catalog
 from obspy import UTCDateTime, read_events
 from obspy.core import event as ev
+from obspy.core.util import AttribDict
 from shared import as_kind
 
 from seis.core import _keys, to_obspy
@@ -160,26 +161,74 @@ def _models(model) -> list:
     return out
 
 
+class TestObsPyOutput:
+    """An ObsPy catalog that seis returns is an ordinary one, which shares
+    nothing with the input."""
+
+    @staticmethod
+    def _parts(obj) -> list:
+        """The lists, times and event objects within ``obj``."""
+        if isinstance(obj, list):
+            return [obj, *(y for x in obj for y in TestObsPyOutput._parts(x))]
+        if isinstance(obj, ev.Catalog | AttribDict):
+            values = obj.__dict__.values()
+            return [obj, *(y for x in values for y in TestObsPyOutput._parts(x))]
+        return [obj] if isinstance(obj, UTCDateTime) else []
+
+    def _outputs(self, cat) -> list:
+        t = T.to_tables(cat)
+        first = {cat[0].picks[0].resource_id.id: lambda pick: {"polarity": "negative"}}
+        return [
+            T.to_catalog(cat),
+            T.output_results(cat, t, _new_origin(t, t.events["event_id"][0])),
+            T.update_children(cat, "picks", {t.events["event_id"][0]: first}),
+        ]
+
+    def test_shares_nothing_and_can_be_edited(self):
+        cat = T.to_catalog(rich_catalog())
+        cat[0].extra = AttribDict(note=AttribDict(value=[1, 2], namespace="n"))
+        before = copy.deepcopy(cat)
+        given = self._parts(cat)
+        for out in self._outputs(cat):
+            parts = self._parts(out)
+            assert not {id(x) for x in given} & {id(x) for x in parts}
+            assert len({id(x) for x in parts}) == len(parts)
+            assert {type(x).__module__.split(".")[0] for x in parts} <= {
+                "obspy",
+                "builtins",
+            }
+            assert out[0].extra == cat[0].extra
+            out[0].picks[0].time += 1.0
+            out[0].picks.append(ev.Pick())
+            out[0].extra.note.value.append(3)
+            assert cat == before
+            assert T.to_tables(out).picks["time"][0] - T.to_tables(cat).picks["time"][
+                0
+            ] == pd.Timedelta("1s")
+
+    def test_references_stay_within_each_catalog(self):
+        """Also those of the input that were bound to nothing."""
+        cat = T.to_catalog(rich_catalog())
+        event = cat[0]
+        origin = event.origins[0]
+        event.preferred_origin_id = origin.resource_id.id
+        for out in self._outputs(cat):
+            assert event.preferred_origin() is origin
+            for e in (event, out[0]):
+                for arrival in e.origins[0].arrivals:
+                    pick = arrival.pick_id.get_referred_object()
+                    assert any(pick is p for p in e.picks)
+            assert any(out[0].preferred_origin() is o for o in out[0].origins)
+
+
 class TestNeverAbort:
-    def test_untouched_bad_events_pass_through(self):
+    def test_untouched_events_pass_through(self):
         cat = _awkward_catalog()
-        bad = cat.events[2]
-        # Its reference origin cannot be read: the event is left out.
-        bad.origins[0].time = UTCDateTime(2500, 1, 1)
-        with pytest.warns(EventSkippedWarning, match="smi:local/awkward/2"):
-            t = T.to_tables(cat)
-        assert "smi:local/awkward/2" not in set(t.events["event_id"])
+        other = cat.events[2]
+        t = T.to_tables(cat)
         out = T.output_results(cat, t, _new_origin(t, "smi:local/awkward/1"))
-        # A frozen copy of the ordinary input's event ...
-        assert out.events[2] is not bad and out.events[2] == bad
+        assert out.events[2] is not other and out.events[2] == other
         assert len(out.events[1].origins) == 2
-        # ... and a frozen input's event itself.
-        frozen = out
-        with pytest.warns(EventSkippedWarning, match="smi:local/awkward/2"):
-            t = T.to_tables(frozen)
-        again = T.output_results(frozen, t, _new_origin(t, "smi:local/awkward/0"))
-        assert again.events[2] is frozen.events[2]
-        assert len(again.events[0].origins) == len(frozen.events[0].origins) + 1
 
     def test_repeated_pick_keeps_its_event(self):
         cat = _awkward_catalog()

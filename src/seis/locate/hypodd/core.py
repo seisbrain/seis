@@ -1296,10 +1296,8 @@ def relocate(
     times 2.4477/1.96, so that it holds 95% in two dimensions if they are
     uncorrelated (HypoDD gives no covariance).
 
-    ``catalog`` is not changed. An ObsPy result is immutable
-    (`seis.core.to_catalog()`) and shares unchanged objects (picks, origins,
-    ...) with it; `seis.core.to_obspy()` gives an editable copy. A pydantic
-    result shares them too: deepcopy it to edit them.
+    ``catalog`` is not changed. A pydantic result shares its unchanged objects
+    (picks, origins, ...) with it: deepcopy it to edit them.
 
     Examples
     --------

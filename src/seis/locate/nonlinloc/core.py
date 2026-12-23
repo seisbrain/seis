@@ -1603,11 +1603,8 @@ def locate(
         summary and the rectangular coordinates. Events not located keep
         their origins. `locate_arrays()` gives the raw arrays (the pdf
         samples of ``keep_scatter`` and the pdf of ``keep_pdf`` included).
-        ``catalog`` is not changed. An ObsPy result is immutable
-        (`seis.core.to_catalog()`) and shares unchanged objects (picks,
-        unchanged origins, ...) with ``catalog``; `seis.core.to_obspy()`
-        gives an editable copy. A pydantic result shares them too: deepcopy
-        it to edit them.
+        ``catalog`` is not changed. A pydantic result shares its unchanged
+        objects (picks, other origins, ...) with it: deepcopy it to edit them.
 
     Warns
     -----

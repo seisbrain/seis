@@ -176,9 +176,9 @@ def test_stream_does_not_depend_on_ids(synthetic):
     """Random event ids (as ObsPy and associators make) leave the random
     stream, and so the scatter-based errors, as they were."""
     cat = synthetic.catalog[:2]
-    renamed = cat.replace(
-        events=[e.replace(resource_id=ResourceIdentifier()) for e in cat]
-    )
+    renamed = cat.copy()
+    for event in renamed:
+        event.resource_id = ResourceIdentifier()
     args = (synthetic.inventory, synthetic.model)
     kw = dict(n_samples=40)
     a, b = nll.locate(cat, *args, **kw), nll.locate(renamed, *args, **kw)
@@ -1257,14 +1257,9 @@ def test_networks_across_the_antimeridian():
         sta.longitude = turn(sta.longitude)
         for cha in sta.channels:
             cha.longitude = turn(cha.longitude)
-    ds.catalog = ds.catalog.replace(
-        events=[
-            e.replace(
-                origins=[o.replace(longitude=turn(o.longitude)) for o in e.origins]
-            )
-            for e in ds.catalog
-        ]
-    )
+    for event in ds.catalog:
+        for o in event.origins:
+            o.longitude = turn(o.longitude)
     lons = [s.longitude for s in ds.inventory[0]]
     assert min(lons) < -179 and max(lons) > 179
     cat = nll.locate(ds.catalog, ds.inventory, ds.model)

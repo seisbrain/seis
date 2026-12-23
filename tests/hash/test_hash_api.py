@@ -935,26 +935,21 @@ def test_parameters_are_checked_before_the_catalog_is_read(dataset):
             focal_mechanisms(Unreadable(), dataset.inventory, dataset.model, **kw)
 
 
-def test_input_catalog_is_unchanged_and_shared(dataset):
+def test_input_catalog_is_unchanged(dataset):
     cat = dataset.catalog[:3] + Catalog([Event(resource_id="smi:local/no-origin")])
     with pytest.warns(EventSkippedWarning):
         out = focal_mechanisms(cat, dataset.inventory, dataset.model, n_trials=5)
     assert out is not cat and len(out) == len(cat)
     assert all(not e.focal_mechanisms for e in cat)
     assert all(e.preferred_focal_mechanism_id is None for e in cat)
-    # Each changed event is new and shares the unchanged objects (picks,
-    # origins) with the input, which is immutable; an unchanged event is
-    # the input's.
     for old, new in zip(cat[:3], out[:3], strict=True):
-        assert new is not old
-        assert all(a is b for a, b in zip(new.picks, old.picks, strict=True))
-        assert all(a is b for a, b in zip(new.origins, old.origins, strict=True))
+        assert new.picks == old.picks and new.origins == old.origins
         assert new.preferred_focal_mechanism() is new.focal_mechanisms[0]
-    assert out[3] is cat[3] and not out[3].focal_mechanisms
+    assert out[3] == cat[3] and out[3] is not cat[3]
     # Nothing to solve: a new catalog of the same events.
     with pytest.warns(EventSkippedWarning):
         empty = focal_mechanisms(cat[3:], dataset.inventory, dataset.model)
-    assert empty is not cat and empty[0] is cat[3]
+    assert empty[0] == cat[3]
 
 
 def test_input_equals_its_deep_copy(dataset):

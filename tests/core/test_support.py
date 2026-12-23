@@ -263,10 +263,8 @@ class TestRelative:
             )
             == 0
         )
-        first = cat.events[0]
-        no_origin = cat.substitute(
-            first, first.replace(origins=[], preferred_origin_id=None)
-        )
+        no_origin = cat.copy()
+        no_origin[0].origins, no_origin[0].preferred_origin_id = [], None
         fewer = relative.catalog_differential_times(no_origin, max_separation=1e6)
         assert len(fewer) == (n_pairs - (len(cat.events) - 1)) * 12
         one = relative.catalog_differential_times(cat.events[0], max_separation=1e6)
@@ -376,9 +374,9 @@ class TestRelative:
         }
         far = relative.max_station_distance(cat, coords)
         assert 0 < far < 200000
-        empty = cat.replace(
-            events=[e.replace(origins=[], preferred_origin_id=None) for e in cat]
-        )
+        empty = cat.copy()
+        for event in empty:
+            event.origins, event.preferred_origin_id = [], None
         assert relative.max_station_distance(empty, coords) == 0.0
 
 

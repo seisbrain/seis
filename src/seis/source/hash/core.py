@@ -852,10 +852,8 @@ def focal_mechanisms(
     objects repeating a resource id within an event) are reported with a
     `DuplicateWarning`.
 
-    An ObsPy result is immutable (`seis.core.to_catalog()`) and shares
-    unchanged objects (picks, origins, ...) with ``catalog``, so a full copy
-    of the catalog is avoided; `seis.core.to_obspy()` gives an editable
-    copy. A pydantic result shares them too: deepcopy it to edit them.
+    A pydantic result shares its unchanged objects (picks, origins, ...) with
+    ``catalog``: deepcopy it to edit them.
 
     Nodal plane 1 of each mechanism is the solution and plane 2 its
     auxiliary plane; the mechanism holds the azimuthal gap, the polarity

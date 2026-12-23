@@ -18,7 +18,7 @@ from hypothesis import strategies as st
 from pick_helpers import RATE, T0, mechanism_waveforms, trace, wavelet
 from seis._seis import pick as _pick
 from seis._seis.common import _data_address
-from shared import assert_frozen, run_with_threads
+from shared import run_with_threads
 
 import seis
 import seis.locate.hypoinverse as hypo
@@ -373,8 +373,6 @@ def test_catalogs(kind):
     }[kind]
     out = pick.polarity(st_, given)
     assert T.object_kind(out) == kind
-    if kind == "obspy":  # as every ObsPy catalog seis returns
-        assert_frozen(out)
     picks = T.to_tables(out).picks
     assert picks["polarity"].tolist() == ["positive", "negative"]
     comments = [c[-1] for c in picks["comments"]]
@@ -444,16 +442,13 @@ def test_catalog_unchanged_and_references():
     assert out.picks["polarity"].tolist() == ["positive", "negative"]
     for name, df in tables.as_dict().items():
         pd.testing.assert_frame_equal(df, frames[name])
-    # Events without measured picks: copied, or shared when frozen.
+    # Events without measured picks are copied too.
     two = catalog_of(st_)
     two.events.append(obspy.core.event.Event())
     measured = pick.polarity(st_, two)
     assert measured[1] is not two[1]
     assert T.to_obspy(measured)[1] == two[1]
-    frozen = T.to_catalog(two)
-    measured = pick.polarity(st_, frozen)
-    assert measured[1] is frozen[1] and measured[0] is not frozen[0]
-    assert frozen[0].picks[0].polarity is None
+    assert two[0].picks[0].polarity is None
     # Picks sharing an id: the tables hold the first, which alone changes.
     dup = catalog_of(st_)
     twin = dup[0].picks[0].copy()

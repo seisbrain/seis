@@ -370,21 +370,16 @@ def test_pairs_without_an_arrival(synthetic):
 
 
 def test_travel_times_skips_and_clamps(synthetic):
-    cat = synthetic.catalog
-    ev0 = cat[0]
-    up = ev0.replace(
-        origins=[ev0.origins[0].replace(depth=-500.0)], preferred_origin_id=None
-    )
-    none = cat[1].replace(origins=[], preferred_origin_id=None)
-    import obspy
-
-    small = obspy.Catalog([up, none, cat[2]])
+    small = synthetic.catalog[:3].copy()
+    up, none, last = small
+    up.origins[0].depth = -500.0
+    none.origins, none.preferred_origin_id = [], None
     with (
         pytest.warns(EventSkippedWarning, match="1 event"),
         pytest.warns(DepthClampedWarning, match="1 event"),
     ):
         df = taup.travel_times(small, synthetic.inventory, CRUST, phases="ttp")
-    assert set(df["event_id"]) == {str(up.resource_id), str(cat[2].resource_id)}
+    assert set(df["event_id"]) == {str(up.resource_id), str(last.resource_id)}
 
 
 def test_travel_times_receivers_below_and_above(synthetic):
@@ -826,11 +821,8 @@ def test_slow_surface_waves_are_skipped():
 def test_catalog_times_past_2262_are_errors(synthetic):
     from obspy import UTCDateTime
 
-    event = synthetic.catalog[0]
-    late = event.preferred_origin().replace(time=UTCDateTime(2262, 4, 11, 23, 47, 16))
-    catalog = synthetic.catalog.replace(
-        events=[event.replace(origins=[late], preferred_origin_id=late.resource_id)]
-    )
+    catalog = synthetic.catalog[:1].copy()
+    catalog[0].preferred_origin().time = UTCDateTime(2262, 4, 11, 23, 47, 16)
     with pytest.raises(ValueError, match="2262"):
         taup.travel_times(catalog, synthetic.inventory, phases=["s", "S"])
 

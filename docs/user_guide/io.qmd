@@ -151,7 +151,7 @@ tables = sio.read_events(folder / "catalog.xml")
 print(tables)
 ```
 
-QuakeML is read straight into the tables. For the catalog `obspy.read_events` would give (every element, `extra` from other namespaces, ObsPy's warnings), read it with `seis.io.quakeml.read_quakeml`, which returns it frozen:
+QuakeML is read straight into the tables. For the catalog `obspy.read_events` would give (every element, `extra` from other namespaces, ObsPy's warnings), read it with `seis.io.quakeml.read_quakeml`:
 
 ```{python}
 events = sio.quakeml.read_quakeml(folder / "catalog.xml")

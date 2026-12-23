@@ -697,9 +697,8 @@ def test_crust_models(dataset):
     # S velocities are only needed for S picks.
     m = dataset.model
     slow = velocity.layered_model(m.depth, m.vp, np.full(len(m.vp), 0.5))  # < 1 m/s
-    p_only = cat.substitute(
-        cat[0], cat[0].replace(picks=[p for p in cat[0].picks if p.phase_hint == "P"])
-    )
+    p_only = cat.copy()
+    p_only[0].picks = [p for p in cat[0].picks if p.phase_hint == "P"]
     origin = locate(p_only, dataset.inventory, slow)[0].preferred_origin()
     assert horizontal(origin, dataset.truth.iloc[0]) < 10.0
     with pytest.raises(ValueError, match="velocit"):
@@ -867,17 +866,11 @@ def test_depth_type_is_operator_assigned_only_where_held(dataset):
 
 def _delayed(catalog, delays):
     """``catalog`` with each pick later by its station and phase's delay."""
-    events = []
+    catalog = catalog.copy()
     for event in catalog:
-        picks = [
-            p.replace(
-                time=p.time
-                + delays.get((p.waveform_id.station_code, p.phase_hint), 0.0)
-            )
-            for p in event.picks
-        ]
-        events.append(event.replace(picks=picks))
-    return catalog.replace(events=events)
+        for p in event.picks:
+            p.time += delays.get((p.waveform_id.station_code, p.phase_hint), 0.0)
+    return catalog
 
 
 def test_station_delays_cancel_late_picks(dataset):

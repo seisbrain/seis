@@ -37,6 +37,8 @@ from shared import (
 )
 
 from seis.core import tables as T
+from seis.core._keys import is_obspy
+from seis.core._obspy import pin_references
 from seis.core._params import Defaults
 from seis.core.select import preferred_origins
 from seis.core.stations import channel_table
@@ -393,8 +395,8 @@ def test_inf_is_no_limit_for_pairs():
 @pytest.mark.parametrize("name", ["output", "return_arrays", "with_angles", "inplace"])
 def test_no_keyword_chooses_the_return_type(name):
     """No public program or core function takes a keyword that chooses its
-    return type, and none changes the input (``inplace``, everything is
-    immutable): other kinds come from ``seis.core.to_obspy``,
+    return type, and none changes the input (``inplace``): other kinds come
+    from ``seis.core.to_catalog``,
     ``to_pydantic`` and ``to_tables``, raw arrays from ``<verb>_arrays``,
     take-off angles from their own functions
     (``seis.core.grid.travel_time_and_angles``,
@@ -450,6 +452,9 @@ def test_input_is_unchanged(prog, kind):
         skip_unless_applies(prog, "input kinds")
     given = fresh(prog.data().input, kind)
     before = copy.deepcopy(given)
+    if is_obspy(given, "Catalog"):  # (its references remember their objects)
+        for event in given:
+            pin_references(event)
     pickled = pickle.dumps(given)
     result = prog.run(given)
     assert result is not given
@@ -479,7 +484,7 @@ def test_a_layered_model_is_a_table(prog):
 
 
 def test_inplace_is_gone(prog):
-    """Everything is immutable: ``inplace`` is an unknown keyword."""
+    """No input is changed: ``inplace`` is an unknown keyword."""
     with pytest.raises(TypeError, match="inplace"):
         prog.run(fresh(prog.data().input), inplace=True)
 

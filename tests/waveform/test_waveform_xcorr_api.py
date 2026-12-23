@@ -602,8 +602,7 @@ def test_missing_and_partial_waveforms():
     assert "non-finite" in str(rec[0].message)
     assert 0 < len(part) < len(full)
     # No pairs at all, a lone Trace.
-    one = noisy.replace(events=noisy[:1])
-    empty = wf.correlation_differential_times(one, st[0])
+    empty = wf.correlation_differential_times(noisy[:1], st[0])
     assert list(empty.columns) == XCORR_COLUMNS
     assert len(empty) == 0
 

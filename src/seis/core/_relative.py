@@ -58,7 +58,7 @@ import pandas as pd
 from scipy.spatial import KDTree
 
 from seis.core import _objects, _warn, geo, select, tables
-from seis.core._checks import require_columns
+from seis.core._checks import floats, require_columns
 from seis.core._keys import id_strings
 from seis.warnings import EventSkippedWarning
 
@@ -245,11 +245,11 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
             out[c] = id_strings(ids.where(ids.notna(), ""))
     for c in ("dt", "weight", "cc", *_FLOATS):
         if c in out.columns and out[c].dtype != np.float64:
-            out[c] = pd.to_numeric(out[c]).astype(np.float64)
+            out[c] = floats(out[c], f"differential times.{c}")
     if "n_components" in out.columns:
         # A count: int64, or float64 with NaN where some are missing (as a
         # catalog table joined to a correlation one has them).
-        n = pd.to_numeric(out["n_components"]).astype(np.float64)
+        n = floats(out["n_components"], "differential times.n_components")
         whole = np.isfinite(n).all() and (n == np.round(n)).all()
         out["n_components"] = n.astype(np.int64) if whole else n
     if "origin_time_correction" in out.columns:

@@ -33,7 +33,7 @@ from seis.citations import cite
 from seis.citations._bib import EIKONAL
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._checks import as_1d, require_columns
+from seis.core._checks import as_1d, floats, require_columns
 from seis.core._params import Defaults, reject_unknown
 from seis.core.geo import wrap_longitude
 from seis.core.proj import Projection, as_projection
@@ -653,6 +653,7 @@ def associate_tables(
     require_columns(stations, ("id", "x", "y", "depth"), "stations")
     require_columns(picks, ("station", "phase", "time"), "picks")
     index = unique_ids(stations["id"].astype(str))
+    x, y, depth = (floats(stations[c], f"stations.{c}") for c in ("x", "y", "depth"))
     kind, ns, ok = usable_picks(picks["phase"], picks["time"])
     _warn_skipped(picks["phase"], ok)
     bad = rejected(picks)
@@ -669,8 +670,8 @@ def associate_tables(
     station = np.where(ok, station, -1).astype(np.int64)
     used = np.isin(np.arange(len(index)), station)
     max_distance, max_depth = _table_extent(
-        stations["x"],
-        stations["y"],
+        x,
+        y,
         xlim,
         ylim,
         depth_range,
@@ -680,7 +681,7 @@ def associate_tables(
     assoc = resolve_model(
         velocity_model, ids, max_distance=max_distance, max_depth=max_depth, **model_kw
     )
-    _check_search_depths(assoc, depth_range, stations["depth"], "velocity model", used)
+    _check_search_depths(assoc, depth_range, depth, "velocity model", used)
     loc = None
     if location_model is not None:
         loc = resolve_model(
@@ -690,21 +691,19 @@ def associate_tables(
             max_depth=max_depth,
             **model_kw,
         )
-        _check_search_depths(
-            loc, depth_range, stations["depth"], "location model", used
-        )
+        _check_search_depths(loc, depth_range, depth, "location model", used)
     seconds, phase, reference = relative_inputs(kind, ns, station >= 0)
     delays = {
         f"station_{p}_delay": np.nan_to_num(
-            stations[f"{p}_delay"].to_numpy(dtype=np.float64), nan=0.0
+            floats(stations[f"{p}_delay"], f"stations.{p}_delay"), nan=0.0
         )
         for p in "ps"
         if f"{p}_delay" in stations.columns
     }
     out = associate_arrays(
-        stations["x"].to_numpy(dtype=np.float64),
-        stations["y"].to_numpy(dtype=np.float64),
-        stations["depth"].to_numpy(dtype=np.float64),
+        x,
+        y,
+        depth,
         seconds,
         station,
         phase,

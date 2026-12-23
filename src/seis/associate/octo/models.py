@@ -20,7 +20,7 @@ import pandas as pd
 from seis._seis import octo as _po
 from seis.citations import cite
 from seis.citations._bib import EIKONAL
-from seis.core._checks import positive
+from seis.core._checks import floats, positive
 from seis.core.stations import (
     StationsLike,
     at_sea_level,
@@ -353,7 +353,7 @@ def _station_depths(stations) -> tuple[list[str], np.ndarray]:
         raise ValueError(_Z_RENAMED)
     if {"id", "depth"} <= cols and not {"latitude", "longitude"} & cols:
         ids = stations["id"].astype(str).tolist()
-        depth = stations["depth"].to_numpy(dtype=float)
+        depth = floats(stations["depth"], "stations.depth")
     else:
         first = at_sea_level(first_channels(channel_table(stations)))
         ids = (first["network"] + "." + first["station"]).tolist()

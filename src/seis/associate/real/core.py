@@ -21,7 +21,7 @@ from seis.associate._picks import (
 from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._checks import as_1d, positive, require_columns
+from seis.core._checks import as_1d, floats, positive, require_columns
 from seis.core._params import Defaults, reject_unknown
 from seis.core.geo import azimuthal_gaps
 from seis.core.select import rejected, warn_rejected
@@ -659,7 +659,11 @@ def associate_tables(
     # of the search grid and cutoff come from them)
     used = np.unique(station[use])
     kept = stations.iloc[used]
-    warn_sea_level(index[used][kept["elevation"].isna()])
+    latitude, longitude, elevation = (
+        floats(kept[c], f"stations.{c}") for c in ("latitude", "longitude", "elevation")
+    )
+    unknown = np.isnan(elevation)
+    warn_sea_level(index[used][unknown])
     row = np.full(len(index), -1, dtype=np.int64)
     row[used] = np.arange(len(used))
     codes = {
@@ -671,9 +675,9 @@ def associate_tables(
         else index[used].tolist(),
     }
     out = _arrays(
-        kept["latitude"].to_numpy(dtype=np.float64),
-        kept["longitude"].to_numpy(dtype=np.float64),
-        kept["elevation"].fillna(0.0).to_numpy(dtype=np.float64),
+        latitude,
+        longitude,
+        np.where(unknown, 0.0, elevation),
         seconds[use],
         row[station[use]],
         phase[use],

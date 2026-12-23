@@ -43,9 +43,9 @@ The first term is the misfit of the arrival times, with residuals $r$ and uncert
 
 **Geometry.** Distances are on a plane, those of the earth's surface near the middle of the stations and earthquakes, and layers are flat. Receivers are at their elevation. The first layer reaches up to the highest one, and no earthquake is above it. First arrivals are direct waves and head waves, also those along the underside of a faster layer where the receiver and the earthquake are both below it, as in boreholes or on the sea floor.
 
-## How far to trust the uncertainties
+## How far to trust it {#how-far-to-trust-the-uncertainties}
 
-They hold if the picks and the tops of the layers are right. `scripts/velocity_model_errors.py` draws 100 earths for each row below, whose velocities are as far from the start model as its default uncertainties say, with 60 earthquakes at 16 stations, picks with errors of 0.05 s and station delays of 0.15 s. Good uncertainties hold 68 % of the errors within one of them and 95 % within two.
+The uncertainties hold if the picks and the tops of the layers are right. `scripts/velocity_model_errors.py` draws 100 earths for each row below, whose velocities are as far from the start model as its default uncertainties say, with 60 earthquakes at 16 stations, picks with errors of 0.05 s and station delays of 0.15 s. Good uncertainties hold 68 % of the errors within one of them and 95 % within two.
 
 | What is wrong | Median error of velocities | within 1, 2 uncertainties | Median error of depths | within 1, 2 | Runs that warned |
 |---|---|---|---|---|---|

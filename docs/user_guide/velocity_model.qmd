@@ -125,7 +125,7 @@ len(wrong)
 ```
 
 - **Look at the delays on a map.** Neighbours should be alike, late on sediments and early on hard rock. One that stands out may have a wrong clock or wrong coordinates.
-- **Run it on two halves of the earthquakes.** The uncertainties leave out tops at the wrong depth and an earth that isn't layered. With thousands of picks these matter more than the errors of the picks, and the halves show by how much. [How far to trust the uncertainties](../about/velocity_model.qmd#how-far-to-trust-the-uncertainties) has the numbers.
+- **Run it on two halves of the earthquakes.** The uncertainties leave out tops at the wrong depth and an earth that isn't layered. With thousands of picks these matter more than the errors of the picks, and the halves show by how much. [How far to trust it](../about/velocity_model.qmd#how-far-to-trust-the-uncertainties) has the numbers.
 
 ## Coming from VELEST
 

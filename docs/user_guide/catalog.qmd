@@ -516,13 +516,15 @@ ax.legend(frameon=False)
 plt.show()
 ```
 
-**How sure it is.** The search is repeated 200 times, each time with a random half of the events, moved within their location errors, and only planes that come back in at least 80 % of these trials are returned:
+### Check the result {#check-faults}
+
+**How sure a fault is.** The search is repeated 200 times, each time with a random half of the events, moved within their location errors, and only planes that come back in at least 80 % of these trials are returned:
 
 - `plane_fraction` is the part of the trials that found the plane.
 - `normal_uncertainty` is the angle around its normal that holds 95 % of its normals in the trials.
 - `membership` of an event is the part of these trials in which it was on the plane. In made-up catalogs 97 % of the events with 0.95 or more were on that fault, but only about half of those below 0.6.
 
-**What it misses.** A fault that is not in the table can still be there. In made-up catalogs of three faults that often cross, 75 % of the faults were found with location errors of 50 m, and 37 % with 200 m ([more cases](../about/catalog.qmd#known-faults)). Three keywords change that:
+**What is missed.** A fault that is not in the table can still be there. In made-up catalogs of three faults that often cross, 75 % of the faults were found with location errors of 50 m, and 37 % with 200 m ([more cases](../about/catalog.qmd#known-faults)). Three keywords change that:
 
 | Keyword | Default | |
 |---|---|---|

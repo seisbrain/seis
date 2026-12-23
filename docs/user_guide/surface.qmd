@@ -342,13 +342,15 @@ for ink, muted, paper, colors in themes.values():
 
 : What you know, and how to say it {tbl-colwidths="[45,55]"}
 
-Before you trust a result:
+## Check the result
+
+Before you trust a model of `invert_dispersion()`:
 
 - **Look for a `PoorFitWarning`.** A misfit above 1.2 usually means layers too thick at the top, a curve given the wrong mode, or uncertainties that are too small.
 - **Start from a second model.** Quite different models can fit equally well, and `vs_uncertainty` says nothing about the others. If the results differ by more than their uncertainties, the curves alone don't decide.
 - **Compare `vs_uncertainty` with `start_vs_uncertainty`.** Where they are the same share of Vs, the curves say nothing about the layer.
 
-[How far to trust the uncertainties](../about/surface.qmd#how-far-to-trust-the-uncertainties) has the numbers.
+[How far to trust it](../about/surface.qmd#how-far-to-trust-the-uncertainties) has the numbers.
 
 ## Coming from Computer Programs in Seismology
 

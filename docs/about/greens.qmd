@@ -78,6 +78,8 @@ The interpolated basis traces are combined for the moment tensor and force at th
 
 The band of the store is a quarter of the sampling rate. What hspec96 refuses, mostly for its work limit, is asked for again: on distances an eighth of the wavelength apart whatever the depth (with a `CoarseStoreWarning`), then to a lower frequency, four times `max_frequency` or what puts two periods before the first arrival if that is more. A band-limited onset starts before the arrival, and what falls before the origin time is lost.
 
+### How far to trust it
+
 The largest error of the interpolation, midway between the distances of the grid, against exact distances from 1 to 60 km (relative L2 of the seismograms of the six moment-tensor elements, band-passed; a crust of three layers with S velocities from 2.9 km/s; displacement and velocity and traces of 60 and 150 s, in the higher bands velocity and 60 s):
 
 | Source depth | 0.02–0.08 Hz, to two source depths | 0.02–0.08 Hz, beyond | 0.075–0.3 Hz | 0.25–1 Hz |

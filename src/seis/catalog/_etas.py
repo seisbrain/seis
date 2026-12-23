@@ -17,6 +17,7 @@ from seis.catalog._magnitudes import DEFAULTS
 from seis.citations import cite
 from seis.core import tables as T
 from seis.core._warn import warn
+from seis.core.select import reference_origins
 from seis.core.times import epoch_seconds, from_seconds
 from seis.warnings import PoorFitWarning
 
@@ -65,9 +66,11 @@ def fit_etas(
         catalog a margin around it.
     start, end : datetime-like, optional
         The first and the last time of the events to explain, by default
-        those of the catalog. Earlier events count as triggers only: with a
-        ``start`` some years after that of the catalog, the first events are
-        not taken for background events for want of their triggers.
+        those of all events of the catalog, also of the small ones and those
+        without a magnitude: a time without larger events counts. Earlier
+        events count as triggers only: with a ``start`` some years after that
+        of the catalog, the first events are not taken for background events
+        for want of their triggers.
     magnitude_bin : float, optional
         The width of the bins to which the magnitudes are rounded (default
         0.1); 0 for magnitudes that are not.
@@ -169,10 +172,11 @@ def fit_etas(
     """
     params = DEFAULTS["fit_etas"].collect(locals())
     corners = _corners(region)
-    for name, time in (("start", start), ("end", end)):
-        if time is not None:
-            params[name] = float(epoch_seconds(time))
-    ids, columns = _events(catalog)
+    tables = T.to_tables(catalog, read_picks=False)
+    times = reference_origins(tables)["time"]
+    params["start"] = float(epoch_seconds(times.min() if start is None else start))
+    params["end"] = float(epoch_seconds(times.max() if end is None else end))
+    ids, columns = _events(tables)
     found = _catalog.fit_etas(*columns, completeness_magnitude, corners, **params)
     if not found["converged"]:
         warn(PoorFitWarning, "the fit of the ETAS model stopped before its best one")
@@ -246,8 +250,9 @@ def simulate_etas(
     Raises
     ------
     ValueError
-        If a parameter is missing or cannot be, or the model gives more than
-        5 million events, as one with a branching ratio above 1 can.
+        If the region has no clear inside, a parameter is missing or cannot
+        be, or the model gives more than 5 million events, as one with a
+        branching ratio above 1 can.
 
     Warns
     -----

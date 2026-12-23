@@ -220,6 +220,20 @@ def test_events_that_cannot_be_used_are_left_out(simulated):
     assert events["event_id"].tolist() == left.tolist()
 
 
+@pytest.mark.filterwarnings("ignore::seis.warnings.EventSkippedWarning")
+def test_small_events_count_for_the_time_of_a_catalog(simulated):
+    """Also an event without a magnitude shows that nothing larger was missed."""
+    table = summary(simulated[0])
+    more = table.iloc[[0, 0]].assign(event_id=["small", "unknown"])
+    more["time"] = pd.to_datetime(["2005-01-01", "2025-01-01"])
+    more["magnitude"] = [1.0, np.nan]
+    events = {"events": pd.concat([table, more])}
+    window = {"start": "2005-01-01", "end": "2025-01-01"}
+    given, _ = catalog.fit_etas(events, 3.0, REGION, **window)
+    found, _ = catalog.fit_etas(events, 3.0, REGION)
+    pd.testing.assert_frame_equal(found, given)
+
+
 def test_a_fit_that_stops_early_warns(simulated, monkeypatch):
     real = _etas._catalog.fit_etas
 
@@ -240,6 +254,8 @@ def test_input_that_makes_no_sense(simulated):
         catalog.fit_etas(tables, 3.0, [40, 41, 42])
     with pytest.raises(ValueError, match="region: must not have sides that cross"):
         catalog.fit_etas(tables, 3.0, [(40, 0), (44, 5), (44, 0), (41, 5)])
+    with pytest.raises(ValueError, match="region: must not have sides that cross"):
+        catalog.simulate_etas(MODEL, REGION * 2, *TIMES)
     with pytest.raises(ValueError, match="end: must be after the start"):
         catalog.fit_etas(tables, 3.0, REGION, end="2009-01-01")
     with pytest.raises(ValueError, match="completeness_magnitude"):

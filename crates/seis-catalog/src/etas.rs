@@ -149,7 +149,8 @@ pub struct Fit {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Params {
     /// The first and the last time (s) of the events that the model explains;
-    /// by default those of the catalog. Earlier events trigger only.
+    /// by default those of all events given, small ones too. Earlier events
+    /// trigger only.
     pub start: Option<f64>,
     pub end: Option<f64>,
     /// Width of the bins that magnitudes are rounded to.
@@ -433,9 +434,9 @@ pub struct Region {
     corners: Vec<(f64, f64)>,
     /// The longitude in the middle of the region.
     middle: f64,
-    /// Points on the outline, counter-clockwise, as unit vectors: the first
-    /// is also the last.
-    outline: Vec<[f64; 3]>,
+    /// Points on the outline (degrees), counter-clockwise: the first is also
+    /// the last.
+    outline: Vec<(f64, f64)>,
     /// Square kilometres.
     area: f64,
 }
@@ -447,25 +448,35 @@ fn ends(values: impl Iterator<Item = f64>) -> (f64, f64) {
     })
 }
 
-/// Whether two sides cross, each between two corners. Sides that only touch
-/// do not.
-fn cross(a: ((f64, f64), (f64, f64)), b: ((f64, f64), (f64, f64))) -> bool {
-    let turn = |(p, q): ((f64, f64), (f64, f64)), r: (f64, f64)| {
-        (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0)
-    };
-    turn(a, b.0) * turn(a, b.1) < 0.0 && turn(b, a.0) * turn(b, a.1) < 0.0
+type Corner = (f64, f64);
+
+/// The turn from `q` to `r` as seen from `p`: 0 if they are in line.
+fn turn(p: Corner, q: Corner, r: Corner) -> f64 {
+    (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0)
+}
+
+/// Whether two sides cross or touch, each between two corners.
+fn touch((a, b): (Corner, Corner), (c, d): (Corner, Corner)) -> bool {
+    let apart = |a: f64, b: f64, c: f64, d: f64| a.max(b) < c.min(d) || c.max(d) < a.min(b);
+    !apart(a.0, b.0, c.0, d.0)
+        && !apart(a.1, b.1, c.1, d.1)
+        && turn(a, b, c) * turn(a, b, d) <= 0.0
+        && turn(c, d, a) * turn(c, d, b) <= 0.0
 }
 
 /// The longest step (degrees) between points on the outline of a region.
 const OUTLINE_STEP: f64 = 1.0;
+/// A side bent by no more than this (km) on a map counts as straight.
+const LEAST_BEND: f64 = 1e-6;
+/// The most places that are tried for one inside a region: enough for the
+/// smallest part of its box that a region may have.
+const MAX_TRIES: usize = 10_000_000;
 
 impl Region {
     /// The region with the given corners, each a latitude and a longitude
     /// (degrees), in either direction. The longitudes of one across the
     /// antimeridian go on beyond 180.
     pub fn new(corners: &[[f64; 2]]) -> Result<Self> {
-        let n = corners.len();
-        require("region", n, n >= 3, "must have at least 3 corners")?;
         let latitudes = corners.iter().map(|c| &c[0]);
         each(
             "region",
@@ -477,18 +488,24 @@ impl Region {
         each("region", longitudes, "must have finite longitudes", |x| {
             x.is_finite()
         })?;
-        let corners: Vec<_> = corners.iter().map(|&[lat, lon]| (lat, lon)).collect();
+        let mut corners: Vec<_> = corners.iter().map(|&[lat, lon]| (lat, lon)).collect();
+        corners.dedup();
+        if corners.len() > 1 && corners.first() == corners.last() {
+            corners.pop();
+        }
+        let n = corners.len();
+        require("region", n, n >= 3, "must have at least 3 corners")?;
         let (south, north) = ends(corners.iter().map(|c| c.0));
         let (west, east) = ends(corners.iter().map(|c| c.1));
         let rule = "must be at most 180 degrees of longitude wide";
         require("region", east - west, east - west <= 180.0, rule)?;
         let side = |i: usize| (corners[i], corners[(i + 1) % n]);
-        let crossed = (0..n).any(|i| (0..i).any(|j| cross(side(i), side(j))));
-        if crossed {
-            return Err(CheckError::value(
-                "region",
-                "must not have sides that cross",
-            ));
+        // (neighbours share a corner; one that goes back along the other
+        // touches a third side too)
+        let touches = |i: usize| (i + 2..(n + i - 1).min(n)).any(|j| touch(side(i), side(j)));
+        if (0..n).any(touches) {
+            let rule = "must not have sides that cross or touch";
+            return Err(CheckError::value("region", rule));
         }
         let (mut twice, mut area, mut outline) = (0.0, 0.0, Vec::new());
         for (i, &(lat, lon)) in corners.iter().enumerate() {
@@ -502,11 +519,11 @@ impl Region {
             let steps = (up.abs().max(right.abs()) / OUTLINE_STEP).ceil().max(1.0);
             outline.extend((0..steps as usize).map(|k| {
                 let part = k as f64 / steps;
-                geo::unit_vector(lat + part * up, lon + part * right)
+                (lat + part * up, lon + part * right)
             }));
         }
         let box_area = (east - west) * (north - south);
-        let wide = twice.abs() > 2e-6 * box_area;
+        let wide = twice.abs() > 2e-5 * box_area;
         require("region", twice.abs() / 2.0, wide, "must have an area")?;
         if twice < 0.0 {
             outline.reverse();
@@ -536,17 +553,18 @@ impl Region {
     }
 
     /// A random place inside.
-    fn random(&self, rng: &mut Rng) -> (f64, f64) {
+    fn random(&self, rng: &mut Rng) -> Result<(f64, f64)> {
         let (south, north) = ends(self.corners.iter().map(|c| c.0.to_radians().sin()));
         let (west, east) = ends(self.corners.iter().map(|c| c.1));
-        loop {
+        for _ in 0..MAX_TRIES {
             let up = south + (north - south) * rng.uniform();
             let latitude = up.clamp(-1.0, 1.0).asin().to_degrees();
             let longitude = west + (east - west) * rng.uniform();
             if self.contains(latitude, longitude) {
-                return (latitude, geo::wrap_dlon(longitude));
+                return Ok((latitude, geo::wrap_dlon(longitude)));
             }
         }
+        Err(CheckError::value("region", "must have an area"))
     }
 
     /// The part of the aftershocks around a place that are inside and at most
@@ -559,13 +577,13 @@ impl Region {
         let east = [-sin_lon, cos_lon, 0.0];
         let north = [-sin_lat * cos_lon, -sin_lat * sin_lon, cos_lat];
         let dot = |a: &[f64; 3], b: &[f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        // Points of the outline on a map with true distances and directions
-        // from the place.
-        let on_map = |q: &[f64; 3]| {
-            let (x, y) = (dot(q, &east), dot(q, &north));
+        // A point on a map with true distances and directions from the place.
+        let on_map = |(latitude, longitude): (f64, f64)| {
+            let q = geo::unit_vector(latitude, longitude);
+            let (x, y) = (dot(&q, &east), dot(&q, &north));
             let far = x.hypot(y);
             let scale = if far > 0.0 {
-                EARTH_RADIUS * far.atan2(dot(q, &up)) / far
+                EARTH_RADIUS * far.atan2(dot(&q, &up)) / far
             } else {
                 0.0
             };
@@ -573,26 +591,43 @@ impl Region {
         };
         let mut part = Jet::zero();
         let mut turned = 0.0;
-        let mut a = on_map(&self.outline[0]);
-        for q in &self.outline[1..] {
-            let b = on_map(q);
-            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-            let cross = a.0 * b.1 - a.1 * b.0;
-            let length = dx.hypot(dy);
-            if cross != 0.0 {
-                let distance = cross.abs() / length;
-                let along = |v: (f64, f64)| (v.0 * dx + v.1 * dy) / length / distance;
-                let sign = cross.signum() / TAU;
-                turned += sign * (along(b).atan() - along(a).atan());
-                // (the variable in which the integral is as smooth for a place
-                // on the outline as for one far from it)
-                for (x, weight) in quadrature(along(a).asinh(), along(b).asinh(), 1.0) {
-                    let cosh = x.cosh();
-                    let r2 = (distance * cosh).powi(2).min(reach2);
-                    part.add_exp(-sign * weight / cosh, &law.beyond(zone, r2));
+        let mut from = self.outline[0];
+        let mut a = on_map(from);
+        let mut ahead = Vec::new();
+        for &corner in &self.outline[1..] {
+            ahead.push((corner, on_map(corner)));
+            while let Some(&(to, b)) = ahead.last() {
+                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                let length = dx.hypot(dy);
+                // A side is straight in latitude and longitude, as in
+                // `contains`, and so bent on the map, by this at most. It is
+                // halved until that is little for its distance.
+                let bend = 0.25 * length * (to.1 - from.1).to_radians().abs();
+                let at = -(a.0 * dx + a.1 * dy) / (length * length);
+                let at = at.clamp(0.0, 1.0);
+                let nearest = (a.0 + at * dx).hypot(a.1 + at * dy);
+                if bend > (0.01 * nearest).max(LEAST_BEND) {
+                    let middle = (0.5 * (from.0 + to.0), 0.5 * (from.1 + to.1));
+                    ahead.push((middle, on_map(middle)));
+                    continue;
                 }
+                let cross = a.0 * b.1 - a.1 * b.0;
+                if cross != 0.0 {
+                    let distance = cross.abs() / length;
+                    let along = |v: (f64, f64)| (v.0 * dx + v.1 * dy) / length / distance;
+                    let sign = cross.signum() / TAU;
+                    turned += sign * (along(b).atan() - along(a).atan());
+                    // (the variable in which the integral is as smooth for a
+                    // place on the outline as for one far from it)
+                    for (x, weight) in quadrature(along(a).asinh(), along(b).asinh(), 1.0) {
+                        let cosh = x.cosh();
+                        let r2 = (distance * cosh).powi(2).min(reach2);
+                        part.add_exp(-sign * weight / cosh, &law.beyond(zone, r2));
+                    }
+                }
+                (from, a) = (to, b);
+                ahead.pop();
             }
-            a = b;
         }
         part.value += turned;
         part
@@ -664,12 +699,13 @@ impl<'a> Problem<'a> {
         let reference_magnitude = magnitude::lowest(completeness_magnitude, &bins)?;
         let least = reference_magnitude - 1e-4 * params.magnitude_bin;
         let large: Vec<usize> = (0..e.len()).filter(|&i| e.magnitude[i] >= least).collect();
-        let (&first, &last) = large.first().zip(large.last()).ok_or_else(|| {
+        if large.is_empty() {
             let rule = "must not be above all magnitudes";
-            CheckError::value("completeness_magnitude", rule).got(completeness_magnitude)
-        })?;
-        let start = finite("start", params.start.unwrap_or(e.time[first]))?;
-        let end = finite("end", params.end.unwrap_or(e.time[last]))?;
+            let error = CheckError::value("completeness_magnitude", rule);
+            return Err(error.got(completeness_magnitude));
+        }
+        let start = finite("start", params.start.unwrap_or(e.time[0]))?;
+        let end = finite("end", params.end.unwrap_or(e.time[e.len() - 1]))?;
         require("end", end, end > start, "must be after the start")?;
         let used: Vec<usize> = large.into_iter().filter(|&i| e.time[i] <= end).collect();
 
@@ -1061,7 +1097,7 @@ impl Default for SimulationParams {
     }
 }
 
-/// The most events that a simulation draws.
+/// The most events of a simulation.
 pub const MAX_EVENTS: usize = 5_000_000;
 
 /// The result of [`simulate`]: a value for each event, in the order of time.
@@ -1150,10 +1186,10 @@ pub fn simulate(
         }
     }
     let n_earlier = quakes.len();
-    let mut drawn = 0;
-    let mut draw = || {
-        drawn += 1;
-        if drawn > MAX_EVENTS {
+    let mut n = 0;
+    let mut count = || {
+        n += 1;
+        if n > MAX_EVENTS {
             let rule = format!("must give at most {MAX_EVENTS} events in this time");
             return Err(CheckError::value("parameters", rule));
         }
@@ -1161,10 +1197,10 @@ pub fn simulate(
     };
     let mut background = exponential(&mut rng);
     while background < model.background_rate * duration {
-        draw()?;
+        count()?;
         quakes.push(Quake {
             time: background / model.background_rate,
-            place: region.random(&mut rng),
+            place: region.random(&mut rng)?,
             above: magnitude(&mut rng),
             parent: -1,
         });
@@ -1172,7 +1208,8 @@ pub fn simulate(
     }
     // The aftershocks of one event after the other, those of aftershocks
     // too. Without the taper their number grows as `growth` of the logarithm
-    // of the time; the taper then takes some away.
+    // of the time; the taper from the start on then takes some away, and
+    // after 40 `tau` all of them.
     let a = 1.0 - law.p;
     let scale = law.c.powf(a);
     let grown = |t: f64| growth(a, (t / law.c).ln_1p());
@@ -1184,8 +1221,9 @@ pub fn simulate(
             above,
             parent,
         } = quakes[k];
-        let rate = scale * (law.ln_rate + law.alpha * above).exp();
-        let (from, to) = ((-time).max(0.0), duration - time);
+        let from = (-time).max(0.0);
+        let to = (duration - time).min(from + 40.0 * law.tau);
+        let rate = scale * (law.ln_rate + law.alpha * above - from / law.tau).exp();
         let (mut g, last) = (grown(from), grown(to));
         let own = if k < n_earlier {
             parent
@@ -1197,11 +1235,11 @@ pub fn simulate(
             if g >= last {
                 break;
             }
-            draw()?;
             let delay = (law.c * growth_inverse(a, g).exp_m1()).max(from).min(to);
-            if rng.uniform() >= (-delay / law.tau).exp() {
+            if rng.uniform() >= ((from - delay) / law.tau).exp() {
                 continue;
             }
+            count()?;
             let r2 = law.zone(above) * (exponential(&mut rng) / law.rho).exp_m1();
             let azimuth = TAU * rng.uniform();
             quakes.push(Quake {
@@ -1493,24 +1531,53 @@ mod tests {
         assert!(error(&[[0.0, 0.0], [1.0, 200.0], [1.0, 0.0]]).contains("180"));
         // The corners of a trapezium in the wrong order.
         assert!(error(&[[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 2.0]]).contains("cross"));
+        // Twice around, a side there and back, and two triangles at a corner.
+        let square = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
+        assert!(error(&[square, square].concat()).contains("touch"));
+        for back in [[2.0, 0.0], [-1.0, 0.0], [0.5, 0.0]] {
+            let spike = [square[0], square[1], square[2], [1.0, 0.0], back];
+            assert_eq!(back[0] == 0.5, Region::new(&spike).is_ok());
+        }
+        let middle = [0.5, 0.5];
+        let pinched = [square[0], square[1], middle, square[2], square[3], middle];
+        assert!(error(&pinched).contains("touch"));
+        let twice = Region {
+            corners: [square, square]
+                .concat()
+                .iter()
+                .map(|c| (c[0], c[1]))
+                .collect(),
+            ..region()
+        };
+        assert!(twice.random(&mut Rng::new(1)).is_err());
+        // The first corner again at the end is fine.
+        let closed = Region::new(&[&square[..], &square[..1]].concat()).unwrap();
+        assert!(closed.contains(0.5, 0.5));
     }
 
     /// The part of the aftershocks in the region against the places of many
-    /// simulated ones, of events in the middle, near an edge and outside.
+    /// simulated ones, of events in the middle, near an edge and outside: with
+    /// zones of 10 km, and of 10 m a few metres from a side.
     #[test]
     fn the_part_of_the_aftershocks_in_the_region_is_right() {
+        let slanted = Region::new(&[[40.0, 177.0], [41.5, 182.0], [44.0, 182.5], [44.0, 177.0]]);
+        let slanted = slanted.unwrap();
         let region = region();
-        let law = law_of(&[-3.0, 1.2, 4.0].into(), [100f64.ln(), 0.7f64.ln()]);
-        let zone = law.zone(0.0);
         let mut rng = Rng::new(3);
-        for (latitude, longitude) in [
-            (42.0, 180.0),
-            (40.05, -179.0),
-            (40.0, 180.0),
-            (44.0, 182.5),
-            (39.9, 181.0),
-            (45.0, 176.5),
+        for (region, latitude, longitude, zone) in [
+            (&region, 42.0, 180.0, 100.0),
+            (&region, 40.05, -179.0, 100.0),
+            (&region, 40.0, 180.0, 100.0),
+            (&region, 44.0, 182.5, 100.0),
+            (&region, 39.9, 181.0, 100.0),
+            (&region, 45.0, 176.5, 100.0),
+            (&region, 40.000_01, 179.9, 1e-4),
+            (&region, 44.000_05, 179.9, 1e-4),
+            (&region, 43.9999, 181.4, 1e-4),
+            (&slanted, 40.750_05, 179.5, 1e-4),
+            (&slanted, 40.7499, 179.5, 1e-4),
         ] {
+            let law = law_of(&[-3.0, 1.2, 4.0].into(), [f64::ln(zone), 0.7f64.ln()]);
             for reach in [f64::INFINITY, 60.0] {
                 let n = 200_000;
                 let inside = (0..n).filter(|_| {
@@ -1530,6 +1597,131 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A main shock a metre from a side, whose aftershocks are within some ten
+    /// metres: more corners on the sides don't change its fit.
+    #[test]
+    fn corners_on_the_sides_of_a_region_do_not_matter() {
+        let square = [[40.0, 0.0], [40.0, 1.0], [41.0, 1.0], [41.0, 0.0]];
+        let region = Region::new(&square).unwrap();
+        let model = Model {
+            background_rate: 0.0,
+            k: 0.2,
+            alpha: 1.5,
+            c: 600.0,
+            p: 1.1,
+            tau: 1e8,
+            d: 100.0,
+            gamma: 0.0,
+            q: 2.0,
+            b_value: 1.0,
+            reference_magnitude: 3.0,
+        };
+        let main = Events {
+            time: &[-1.0],
+            latitude: &[40.000_01],
+            longitude: &[0.5],
+            magnitude: &[7.0],
+        };
+        let params = SimulationParams {
+            seed: 10,
+            ..SimulationParams::default()
+        };
+        let end = 30.0 * DAY;
+        let s = simulate(&model, &region, 0.0, end, &main, &params).unwrap();
+        let rows: Vec<usize> = (0..s.time.len()).filter(|&i| s.in_region[i]).collect();
+        let with = |first: &[f64], x: &[f64]| -> Vec<f64> {
+            let inside = rows.iter().map(|&i| x[i]);
+            first.iter().copied().chain(inside).collect()
+        };
+        let events = Events {
+            time: &with(main.time, &s.time),
+            latitude: &with(main.latitude, &s.latitude),
+            longitude: &with(main.longitude, &s.longitude),
+            magnitude: &with(main.magnitude, &s.magnitude),
+        };
+        let params = Params {
+            start: Some(0.0),
+            end: Some(end),
+            magnitude_bin: 0.0,
+            ..Params::default()
+        };
+        let mut fine = Vec::new();
+        for (i, a) in square.iter().enumerate() {
+            let b = square[(i + 1) % 4];
+            let at = |k: i32, j: usize| a[j] + f64::from(k) / 100.0 * (b[j] - a[j]);
+            fine.extend((0..100).map(|k| [at(k, 0), at(k, 1)]));
+        }
+        let one = fit(&events, 3.0, &region, &params).unwrap();
+        let other = fit(&events, 3.0, &Region::new(&fine).unwrap(), &params).unwrap();
+        assert!(one.converged && one.event.len() > 40);
+        let k = one.get("k");
+        assert!(k.lower < 0.2 && 0.2 < k.upper, "{k:?}");
+        for (a, b) in one.parameters.iter().zip(&other.parameters) {
+            let away = (a.value - b.value).abs();
+            assert!(away < 0.01 * a.uncertainty || a.uncertainty.is_nan());
+        }
+    }
+
+    /// Small events are not explained, but were observed.
+    #[test]
+    fn small_events_count_for_the_time_of_a_catalog() {
+        let events = Events {
+            time: &[-9.0 * DAY, 0.0, DAY, 365.0 * DAY],
+            latitude: &[42.0; 4],
+            longitude: &[180.0; 4],
+            magnitude: &[2.0, 3.0, 4.0, 2.0],
+        };
+        let given = Params {
+            start: Some(-9.0 * DAY),
+            end: Some(365.0 * DAY),
+            ..Params::default()
+        };
+        // (as text, in which NaN is the same as NaN)
+        let fit = |params| format!("{:?}", fit(&events, 3.0, &region(), &params).unwrap());
+        assert_eq!(fit(Params::default()), fit(given));
+    }
+
+    /// A short `tau` in a long time leaves few aftershocks, and those before
+    /// the start are none of the simulation.
+    #[test]
+    fn a_forecast_long_after_an_earthquake_has_few_aftershocks() {
+        let simulate = |tau, age: f64, seed| {
+            let model = Model {
+                background_rate: 0.0,
+                p: 0.2,
+                tau,
+                ..MODEL
+            };
+            let main = Events {
+                time: &[-age],
+                latitude: &[42.0],
+                longitude: &[180.0],
+                magnitude: &[8.0],
+            };
+            let params = SimulationParams {
+                seed,
+                max_magnitude: 3.0,
+            };
+            let s = simulate(&model, &region(), 0.0, 365.0 * DAY, &main, &params).unwrap();
+            let law = Law::new(&model.theta());
+            let mut after = Jet::zero();
+            law.add_time(&mut after, age / DAY, 365.0);
+            let n = (law.ln_rate + MODEL.alpha * 5.05).exp() * after.value;
+            (s.parent.iter().filter(|&&p| p == 0).count() as f64, n)
+        };
+        assert_eq!(simulate(60.0, DAY, 0).0, 0.0);
+        let (mut all, mut mean) = (0.0, 0.0);
+        for seed in 0..100 {
+            let (n, expected) = simulate(3.0 * DAY, 6.0 * DAY, seed);
+            all += n;
+            mean += expected;
+        }
+        assert!(
+            mean > 1000.0 && (all - mean).abs() < 3.0 * mean.sqrt(),
+            "{all} {mean}"
+        );
     }
 
     #[test]

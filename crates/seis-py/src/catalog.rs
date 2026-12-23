@@ -361,7 +361,7 @@ fn decluster_nearest_neighbors<'py>(
 ///
 /// ``region`` is a list of corners, each a latitude and a longitude
 /// (degrees). The parameters ``start`` and ``end`` (s) are those of the first
-/// and the last event by default; ``as_original`` fits as the original does,
+/// and the last event given by default; ``as_original`` fits as the original does,
 /// for the tests. Returns a dict of ``parameters``, a list of tuples of the
 /// name, the value, its uncertainty, the ends of its 95 % interval and its
 /// resolution; the float ``area`` (m^2) and the bool ``converged``; and, for

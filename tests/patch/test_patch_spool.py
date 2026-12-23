@@ -37,6 +37,42 @@ def stream():
     return st + other
 
 
+def cable(start, step=1.0, n=1000, dtype="f8"):
+    """Two samples of each channel of a cable, from the distance `start` (m)
+    on; a channel's samples tell where it was recorded."""
+    distance = (start + step * np.arange(n)).astype(dtype)
+    coords = {
+        "distance": seis.get_coord(distance, units="m"),
+        "time": make_patch(n=2).coords["time"],
+    }
+    data = np.repeat(start + step * np.arange(n)[:, None], 2, axis=1)
+    return seis.Patch(data, coords, ("distance", "time"))
+
+
+def windows(at, length, overlap):
+    """The channels of a section at `at` in the windows of a length (m) that it
+    fills, counted from its first."""
+    far, step = np.abs(at - at[0]), abs(at[1] - at[0])
+    starts = np.arange(0, far[-1] + step - length + 1e-6, length - overlap)
+    return [at[(far > k - 1e-6) & (far < k + length - 1e-6)] for k in starts]
+
+
+def assert_channels(spool, samples, moved):
+    """The patches hold these channels, each once and in this order, labelled
+    within `moved` (m) of where they were recorded."""
+
+    def first(channels):
+        return channels[0], len(channels)
+
+    found = sorted(spool, key=lambda patch: first(patch.data[:, 0]))
+    order = sorted(range(len(samples)), key=lambda k: first(samples[k]))
+    assert len(found) == len(order)
+    for patch, k in zip(found, order, strict=True):
+        np.testing.assert_array_equal(patch.data[:, 0], samples[k])
+        distance = patch.get_array("distance")
+        np.testing.assert_allclose(distance, samples[k], rtol=0, atol=moved)
+
+
 def write_records(
     path,
     starts,
@@ -394,6 +430,84 @@ class TestChunk:
         bare = [seis.Patch(p.data, {"time": p.coords["time"]}, p.dims) for p in spool]
         shapes = [p.shape for p in seis.Spool(bare).chunk(time=None)]
         assert shapes == ([(1, 1000)] * 2 if rate == 99.0 else [(1, 2000)])
+
+    @pytest.mark.parametrize("sign", [1, -1])
+    @pytest.mark.parametrize("overlap", [None, 0, 20])
+    def test_other_spacings_stay_apart(self, sign, overlap):
+        """Steps up to 5 % apart on one grid labelled the channel recorded at
+        1000 m 1019.99 m (dasrust #75)."""
+        parts = [cable(0.0, sign), cable(1000.0 * sign, 1.04 * sign)]
+        own = [part.data[:, 0] for part in parts]
+        if overlap is None:
+            joined = seis.Spool(parts).chunk(distance=None)
+        else:
+            joined = seis.Spool(parts).chunk(distance=100, overlap=overlap)
+            own = [w for at in own for w in windows(at, 100, overlap)]
+        assert_channels(joined, own, 1e-9)
+
+    @pytest.mark.parametrize("off", [0.0, 0.15, -0.15, -5.0])
+    @pytest.mark.parametrize(
+        ("step", "dtype"), [(1.0, "f8"), (-1.0, "f8"), (0.1, "f8"), (0.25, "f4")]
+    )
+    def test_channels_of_one_spacing_join(self, step, dtype, off):
+        """Also where the next one starts a little off, or was recorded too."""
+        start = (1000 + off) * step
+        parts = [cable(0.0, step, dtype=dtype), cable(start, step, dtype=dtype)]
+        twice = 5 if off == -5 else 0
+        whole = np.concatenate([parts[0].data[:, 0], parts[1].data[twice:, 0]])
+        moved = abs(step) * (abs(off) if abs(off) < 1 else 0) + 1e-4
+        joined = seis.Spool(parts).chunk(distance=None)
+        assert_channels(joined, [whole], moved)
+        length = 100 * abs(step)
+        joined = seis.Spool(parts).chunk(distance=length, keep_partial=True)
+        cut = [whole[k : k + 100] for k in range(0, len(whole), 100)]
+        assert_channels(joined, cut, moved)
+
+    def test_a_spacing_held_back(self):
+        """The even spacing of both would move the 1000th channel by 0.25 m."""
+        parts = [cable(0.0), cable(1000.0, 1.0005)]
+        whole = np.concatenate([part.data[:, 0] for part in parts])
+        joined = seis.Spool(parts).chunk(distance=None)
+        assert_channels(joined, [whole], 0.2002)
+        moved = np.abs(joined[0].get_array("distance") - whole).max()
+        assert moved > 0.199
+
+    @pytest.mark.parametrize("sign", [1, -1])
+    @pytest.mark.parametrize("drift", [False, True])
+    def test_joining_sections_again(self, sign, drift):
+        """Loses no channel: on one grid the last label of the second section
+        came 0.07 m from the first of the third, as if recorded twice."""
+        starts, step, n = [0.0, 100.0, 197.1], [1.0, 0.971, 0.971], 100
+        if drift:  # 32 sections, each 0.19 m further off
+            starts, step, n = np.arange(32) * 9.81, [1.0] * 32, 10
+        parts = [
+            cable(sign * at, sign * by, n) for at, by in zip(starts, step, strict=True)
+        ]
+        want = np.sort(np.concatenate([part.data[:, 0] for part in parts]))
+        once = seis.Spool(parts).chunk(distance=None)
+        turns = seis.Spool(parts[:1])
+        for part in parts[1:]:
+            turns = seis.Spool([*turns, part]).chunk(distance=None)
+        for made in (once, once.chunk(distance=None), turns):
+            found = np.sort(np.concatenate([p.data[:, 0] for p in made]))
+            np.testing.assert_array_equal(found, want)
+            for patch in made:
+                assert (np.diff(sign * patch.data[:, 0]) > 0).all()
+
+    @pytest.mark.parametrize(("step", "patches"), [(25, 1), (26, 2)])
+    def test_whole_numbers(self, step, patches):
+        """Channel numbers 25 apart join; 26 apart, they stay apart from them."""
+        labels = [
+            k + by * np.arange(100, dtype="i4") for k, by in ((0, 25), (2500, step))
+        ]
+        parts = [
+            seis.Patch(at.astype("f8"), {"channel": at}, "channel") for at in labels
+        ]
+        joined = seis.Spool(parts).chunk(channel=None)
+        assert len(joined) == patches
+        for of in (lambda p: p.data, lambda p: p.get_array("channel")):
+            found = np.sort(np.concatenate([of(patch) for patch in joined]))
+            np.testing.assert_array_equal(found, np.concatenate(labels))
 
     def test_joining_in_turns(self):
         """As in one call, also where the starts are off the grid."""

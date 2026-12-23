@@ -225,10 +225,12 @@ class Spool(Processing):
         Join the patches that follow one another, or cut them to a length.
 
         Patches join where the next one starts within a fifth of a step of
-        where the last one ends, as DASCore's do. The joined patch has one
-        evenly spaced coordinate from its first label, so labels move a
-        little: times by at most one interval. A patch that would need more
-        than that starts another one.
+        where the last one ends, as DASCore's do. Evenly spaced labels get one
+        even spacing from the first one on, so they move a little: times by at
+        most one step, other labels by at most a fifth of one (and by what
+        float32 labels are rounded). A patch that would need more than that
+        starts another one, as a cable's section with another channel spacing
+        does. Labels that are not evenly spaced join as they are.
 
         Where patches have station codes (network, station, location and
         channel), each channel joins along ``time`` with its own next piece,

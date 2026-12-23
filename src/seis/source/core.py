@@ -36,7 +36,6 @@ from seis.warnings import (
     EnergyFailedWarning,
     FitFailedWarning,
     MagnitudeFailedWarning,
-    PoorFitWarning,
     ResponseWarning,
     SpectrumSkippedWarning,
 )
@@ -124,10 +123,6 @@ _REMOVE = "remove the instrument response (remove_response(output=...))"
 #: Seconds after which the start of a record no longer rings in its simulated
 #: Wood-Anderson record (its natural period is 0.8 s).
 _WA_EDGE = 1.0
-
-#: Below this median ``snr`` of its fits, noise lowers the stress drop of an
-#: event by 10 % (fc of 3 Hz) to a half (14 Hz) or more (`source_parameters()`).
-LOW_SNR = 5.0
 
 _SPECTRA = ("taper_halfwidth", "smooth_width", "freqmin", "freqmax", "motion")
 _FIT = (
@@ -1526,7 +1521,8 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     -------
     pandas.DataFrame
         One row per event with a usable fit: ``event_id``, ``n_stations``
-        (distinct stations with a usable fit), and for each of ``mw``,
+        (distinct stations with a usable fit), ``snr`` (the median
+        signal-to-noise ratio of the fits averaged for fc), and for each of ``mw``,
         ``m0`` (N·m), ``fc`` (Hz), ``t_star`` (s), ``radius`` (m), ``stress_drop`` (Pa),
         ``quality_factor``, ``energy`` (J), ``apparent_stress`` (Pa) and
         ``me`` the value with ``<name>_lower`` and ``<name>_upper``
@@ -1565,22 +1561,15 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     interval $[10^{\bar{x} - \sigma}, 10^{\bar{x} + \sigma}]$.
 
     Noise adds to the spectra above the corner, which lowers fc and the
-    stress drop of every station alike, so the intervals do not show it. An
-    event whose averaged fits have a median ``snr`` below 5 is named in a
-    `PoorFitWarning`.
+    stress drop of every station alike, so the intervals do not show it: keep
+    ``params[params.snr >= 5]``.
     """
     k = _n_iqr(n_iqr)
     good, out, weights = _averages(fits, k)
-    if "snr" in good:
-        snr = pd.Series(floats(good["snr"], "fits.snr"))[weights["fc"] > 0]
-        snr = snr.groupby(good["event_id"], sort=False)
-        _warn.warn_events(
-            PoorFitWarning,
-            f"with a median signal-to-noise ratio (snr) below {LOW_SNR:g}: noise "
-            "lowers fc and the stress drop, by about half at 3, and the intervals "
-            "do not show it",
-            [f"{e} ({x:.1f})" for e, x in snr.median().items() if x < LOW_SNR],
-        )
+    snr = good["snr"] if "snr" in good else np.full(len(good), np.nan)
+    snr = pd.Series(floats(snr, "fits.snr")).where(weights["fc"] > 0)
+    snr = snr.groupby(pd.factorize(good["event_id"])[0]).median()
+    out.insert(2, "snr", snr.to_numpy())
     out["n_iqr"] = np.inf if k is None else k
     return out
 

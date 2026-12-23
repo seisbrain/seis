@@ -146,7 +146,7 @@ The band can have gaps, so a corner between its ends is not necessarily well rec
 | 4 | 0.68 | 3 |
 | 3 | 0.52 | 1 |
 
-A higher corner frequency suffers more. Trust corner frequencies of fits with an `snr` above about 10; `source_parameters` names events with a median below 5 in a `PoorFitWarning`. The windows matter too: `window_length` (5 s by default) should be several times 1/fc.
+A higher corner frequency suffers more. Trust corner frequencies of fits with an `snr` above about 10; the column `snr` of `source_parameters` is the median of an event's fits, so keep `params[params.snr >= 5]`. The windows matter too: `window_length` (5 s by default) should be several times 1/fc.
 
 **Small events: the fc–t\* trade-off.** When fc is near or above the top of the band, the corner and the attenuation both steepen the fall-off, so a lower fc with a lower t\*, or a higher fc with a higher t\*, fit about equally well. Many fits with fc at `fc_max` (status 4), and stress drops that change systematically with magnitude, are this trade-off, not the source. Fix t\* with equal bounds, from a regional Q (t\* = travel time / Q) or from the larger events' fits, and compare fc and the misfit with the free fit; equal `fc_min` and `fc_max` fix fc the same way. A fixed parameter has no uncertainty and is never at a bound, and a wrong one is not seen: for an event with fc = 8 Hz and t\* = 0.02 s, half the true t\* gave 0.4 times the stress drop, and twice the true one 14 times. The bounds hold for every spectrum of the call, so this example fixes one t\* from the median travel time, a test of how fc depends on t\*; a constant Q, with t\* growing with each path's travel time, takes one call per group of similar travel times:
 

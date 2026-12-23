@@ -380,8 +380,7 @@ class PoorFitWarning(QualityWarning):
     of `seis.catalog.fit_etas()` that stopped before its best model; such a fit
     with a ``branching_ratio`` or a ``tau`` that a wrong region gives; a velocity
     model that depends on the start model; S/P ratios that misfit their mechanism
-    by far more than their noise; event averages of spectra with little more
-    signal than noise; a fitted threshold of
+    by far more than their noise; a fitted threshold of
     `seis.catalog.decluster_nearest_neighbors()` that may mean nothing, as the
     distances do not form two groups; or events whose depths were fixed, which
     `seis.catalog.event_planes()` and `seis.catalog.fault_planes()` find on a

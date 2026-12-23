@@ -2,6 +2,7 @@
 
 - `seis.source.clipped_traces` has one rule: a record is clipped if at least `clip_samples` samples are at the largest or smallest value of its channel, or at or beyond ±`full_scale`, a new option (counts, default None: not checked). Clipping with noise on top (analog telemetry) and channels stuck near full scale are only found with it: give a value a little below the level where the records flatten.
 - `seis.source.local_magnitudes` writes the signal-to-noise ratio of each channel, its peak over that of the noise before P, into the `snr` of its `AML` amplitude, also with `min_snr=0`.
+- `seis.source.source_parameters` has a column `snr` in place of its `PoorFitWarning` about noisy events: keep `params[params.snr >= 5]`.
 
 ### Removed
 

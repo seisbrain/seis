@@ -32,7 +32,6 @@ from seis.warnings import (
     FitFailedWarning,
     MagnitudeFailedWarning,
     MissingStationWarning,
-    PoorFitWarning,
     SeisWarning,
 )
 
@@ -319,7 +318,7 @@ def test_t_star_at_a_bound_is_marked_and_counts():
     assert none.t_star.isna().all() and not none.t_star_at_bound.any()
 
 
-def test_noisy_events_warn():
+def test_the_snr_of_an_event_tells_its_noise():
     """Noise lowers fc and the stress drop of all stations alike."""
     kw = dict(n_events=2, n_stations=8, mw=3.0, fc=8.0, t_star=T_STAR)
 
@@ -333,13 +332,13 @@ def test_noisy_events_warn():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         fits, good = average(0.005)
-        source.source_parameters(fits.drop(columns="snr"))
-        source.source_parameters(fits.assign(snr=np.nan))  # no noise
-    np.testing.assert_allclose(good.fc, 8.0, rtol=0.05)
-    match = r"^2 event.*signal-to-noise ratio \(snr\) below 5: .*event/0 \([23]\.\d\)"
-    with pytest.warns(PoorFitWarning, match=match) as got:
+        without = source.source_parameters(fits.drop(columns="snr"))
         _, noisy = average(0.03)
-    assert len(got) == 1
+    np.testing.assert_allclose(good.fc, 8.0, rtol=0.05)
+    used = fits[source.averaged_fits(fits).fc_used]
+    np.testing.assert_allclose(good.snr, used.groupby("event_id").snr.median())
+    assert (good.snr > 5).all() and (noisy.snr < 5).all()
+    assert without.snr.isna().all()
     assert (noisy.fc + 2 * noisy.fc_upper < 8.0).any()
 
 
@@ -362,7 +361,7 @@ def test_values_without_an_upper_bound_judge_no_outlier(name):
 
 @pytest.mark.parametrize("backend", ["numpy_nullable", "pyarrow"])
 def test_missing_values_of_nullable_types_are_nan(backend):
-    """An event whose snr is not known has its averages, and no warning."""
+    """An event whose snr is not known has its averages."""
     plain = s_fits().assign(snr=lambda x: x.snr.where(x.event_id != x.event_id[0]))
     fits = plain.convert_dtypes(dtype_backend=backend)
     assert fits.snr.isna().sum() == 8 and fits.snr[0] is pd.NA
@@ -378,10 +377,7 @@ def test_missing_values_of_nullable_types_are_nan(backend):
     pd.testing.assert_frame_equal(
         source.source_parameters(objects), source.source_parameters(unknown)
     )
-    # The other event is named.
-    noisy = fits.assign(snr=fits.snr * 0 + 2)
-    with pytest.warns(PoorFitWarning, match=r"^1 event.*event/1 \(2\.0\)"):
-        source.source_parameters(noisy)
+    assert source.source_parameters(fits).snr.isna().tolist() == [True, False]
 
 
 def test_spectral_shapes():

@@ -364,6 +364,8 @@ def stress_field(
     of the method, so many of them know the stress no better than few. Where a
     group with neighbours has only such, they are drawn, and left out to
     choose the ``damping``, all together. Its uncertainties are then large.
+    With errors of 15 degrees the mechanisms of one fault are no longer told
+    from varied ones, and the uncertainties are too small.
     Where the faults of all groups have about one direction, the
     uncertainties are too small, mostly without a warning. The
     ``plane_spread`` of all mechanisms together, from `stress_tensor()`, tells

@@ -38,9 +38,11 @@ const ALIKE: f64 = 0.01;
 const MAX_TRIALS: usize = 60;
 
 /// The mechanisms of a group are alike if the mean of their moment tensors, of
-/// size 1 each, is at least this large. Those of one fault with errors of 15
-/// degrees are; those of all faults close to failure in one stress are not.
-const COHERENCE: f64 = 0.75;
+/// size 1 each, is at least this large: just more than two conjugate sets of
+/// faults reach in equal numbers, best oriented at a friction of 0.6 (cos(atan
+/// 0.6) = 0.86), as those of an ordinary volume know its stress. The events of
+/// one fault reach it with errors of 10 degrees, but not with 15.
+const COHERENCE: f64 = 0.87;
 
 /// Added to the diagonal of the matrix of a group, as a part of its trace: more
 /// than rounding leaves there, and too little to change the stress.

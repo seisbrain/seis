@@ -64,7 +64,12 @@ smallest, with $\mathbf{t}$ the right side of the first equation, over all pairs
 
 **Uncertainties.** Each sample draws from the mechanisms of all groups together, and repeats the inversion with the same `damping`. This alone would show the scatter of the mechanisms, but not that the damping draws each stress toward those of its neighbours, away from the truth. To damp by $\lambda$ is to expect that the stresses of neighbours differ by a random amount, whose variance in each of the five elements is that of the slips over $\lambda$ [@wahba1983]. So each sample also draws such differences between neighbours, with the variance of the slips from the misfit of the predictions. With a strong damping they are small, and with a weak one the mechanisms of the group decide.
 
-**Groups of one kind of mechanism.** The mechanisms of one fault, or of a tight cluster, all miss the stress in the same way ([below](#alike-mechanisms)). Drawn one by one, they would give a small uncertainty around a wrong stress, and as each one left out is predicted well by its likes, the damping would come out too weak for the neighbours to help. So where the mean of the moment tensors of a group, each of size 1, has a size of 0.75 or more, its mechanisms are drawn, and left out, all together. In the samples without them only the neighbours decide, and the uncertainty then spans both answers. If all its neighbours are empty, the uncertainty is near 80°: one fault does not determine a stress. A group without neighbours, or the only one with mechanisms, has nothing else, so its mechanisms are drawn one by one, and it gets the warning of `stress_tensor`.
+**Groups of one kind of mechanism.** The mechanisms of one fault, or of a tight cluster, all miss the stress in the same way ([below](#alike-mechanisms)). Drawn one by one, they would give a small uncertainty around a wrong stress, and as each one left out is predicted well by its likes, the damping would come out too weak for the neighbours to help. So where the mean of the moment tensors of a group, each of size 1, has a size of 0.87 or more, its mechanisms are drawn, and left out, all together. In the samples without them only the neighbours decide, and the uncertainty then spans both answers. If all its neighbours are empty, the uncertainty is near 80°: one fault does not determine a stress. A group without neighbours, or the only one with mechanisms, has nothing else, so its mechanisms are drawn one by one, and it gets the warning of `stress_tensor`.
+
+The limit is just above what an ordinary volume reaches. Two conjugate sets of faults, in equal numbers and best oriented in the stress, have a mean of size $1/\sqrt{1 + \mu^2}$, which is 0.86 at a friction $\mu$ of 0.6, and scatter makes it smaller. Such mechanisms know the stress, and are drawn one by one. No limit tells all cases apart:
+
+- **One fault with large errors.** The mechanisms of one fault have a mean of 0.98 with errors of 5°, 0.92 with 10° and 0.82 with 15°. With 15° they are drawn one by one, and the uncertainty is too small. In 1200 rows of three cells for each error, the middle one with 10 to 75 mechanisms of one fault, it held S1 in 99 % and 97 % with errors of 5° and 10°, but in 32 % with 15°. Where a tenth of 40 mechanisms are on other faults, it was 98 % with errors of 5° and 41 % with 10°.
+- **Conjugate faults at a low friction.** At a friction of 0.4 the mean is 0.93. With errors of 8° or less most such groups are drawn all together, and the uncertainty of SHmax is about 65°, where 1° to 3° would do.
 
 ## How far to trust it {#how-well-it-recovers-a-known-stress}
 
@@ -171,16 +176,16 @@ Fields of 6 by 6 cells of a known stress, with 4 or 20 mechanisms in a cell on a
 
 With `damp_time=True`, a cell has up to four neighbours in space, with the same stress, and one in time, with another. The one damping that predicts best is then strong, and hides the change, so the periods stand apart by default. Larger cells hide less of it: with 2 by 2 cells and errors of 8°, a turn of 20° came out as 14° with 100 mechanisms in each period and 16° with 300, held in 85 %. What `damp_time=True` gives in return are uncertainties that are about a quarter narrower where the stress is steady. A weaker tie across time is not offered: with a tenth of the damping, 20° came out as 15°.
 
-**Cells of one fault.** In fields that turn by 5° from cell to cell, 6 of the 36 cells had 40 mechanisms of one fault, with errors of 5° to 15°, and the others 20 of varied faults. In the cells of one fault, the uncertainties held S1, S2 and S3 in 94 to 98 % of the cases, with an error of S1 of 5° to 14° and an uncertainty of 13° to 28°. Each such cell alone, as in `stress_tensor`, is 35° wrong, and its uncertainty of 3° to 12° holds the truth in 2 to 13 %. This help comes from neighbours with other faults.
+**Cells of one fault.** In fields that turn by 5° from cell to cell, 6 of the 36 cells had 40 mechanisms of one fault, and the others 20 of varied faults. In the cells of one fault, the uncertainties held S1, S2 and S3 in 97 to 99 % of the cases with errors of 5° or 10°, with an error of S1 of 8° to 9° and an uncertainty of 16° to 18°. With errors of 15° they held them in 12 to 19 %, with an error of 24° and an uncertainty of 9°. Each such cell alone, as in `stress_tensor`, is 35° wrong, and its uncertainty of 3° to 12° holds the truth in 2 to 13 %. This help comes from neighbours with other faults.
 
 **A region of one fault direction.** If the faults of every cell have about the same direction, all are wrong alike, and the uncertainties do not show it. In 40 fields for each row, with 20 mechanisms in a cell, a stress that turns by 5° from cell to cell, and errors of 5° or 10°:
 
 | Faults | Held | Error of S1 | Fields with a warning |
 |---|---|---|---|
-| All in one direction | 18 % | 30° to 37° | 100 % |
-| Within about 5° of it | 18 to 27 % | 30° to 35° | 100 % |
-| Within about 10° | 21 to 34 % | 28° to 30° | 100 % (errors of 5°), none (10°) |
-| Within about 15° | 37 to 42 % | 20° | none |
+| All in one direction | 15 % | 27° | 100 % |
+| Within about 5° of it | 5 to 32 % | 24° to 26° | 100 % |
+| Within about 10° | 8 to 18 % | 21° | 100 % (errors of 5°), none (10°) |
+| Within about 15° | 24 to 30 % | 18° | none |
 | Within about 30° | 69 to 81 % | 5° to 6° | none |
 | Random | 97 to 99 % | 3° | none |
 | Close to failure (instability above 0.7 to 0.95) | 98 to 100 % | 3° to 10° | none |
@@ -191,8 +196,8 @@ The `plane_spread` of the whole region tells more. In 1320 regions of 12 cells w
 
 | `plane_spread` of the region | S1 wrong by | Held | SHmax wrong by | Held | Close to failure: S1 wrong by | Held |
 |---|---|---|---|---|---|---|
-| below 18° (warned) | 23° | 21 % | 10° | 39 % | | |
-| 18° to 24° | 20° | 30 % | 5° | 48 % | 2° | 100 % |
+| below 18° (warned) | 22° | 14 % | 16° | 22 % | | |
+| 18° to 24° | 22° | 20 % | 11° | 33 % | 2° | 99 % |
 | 24° to 30° | 9° | 55 % | 4° | 64 % | 4° | 99 % |
 | 30° to 33° | 7° | 67 % | 3° | 75 % | 7° | 99 % |
 | above 33° | 4° | 81 % | 2° | 82 % | 2° | 100 % |

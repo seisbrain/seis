@@ -69,7 +69,7 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Self {
-            max_lag: 1.0,
+            max_lag: 0.3,
             linkage: linkage::Method::Single,
             min_cc: 0.5,
         }

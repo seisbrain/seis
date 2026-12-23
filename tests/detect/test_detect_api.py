@@ -363,8 +363,8 @@ def test_a_channel_that_is_missing_throughout(data, missing):
     # There is no noise of all channels; with zeros for the one that is missing,
     # that of the others gives thresholds.
     theory = dh.thresholds(detectors)
-    with pytest.warns(MissingWaveformWarning, match="thresholds of theory"):
-        same(dh.thresholds(detectors, two), theory)
+    with pytest.raises(ValueError, match=r"noise: no .* 17 minutes .*S000..HH\[ENZ\]"):
+        dh.thresholds(detectors, two)
     with pytest.warns(MissingWaveformWarning, match="thresholds of theory"):
         ready = dh.thresholds(detectors, filled)
     here = detectors.table["station"] == "S000"
@@ -552,9 +552,9 @@ def test_thresholds(data):
     short = records.select(
         time=(None, records[0].get_array("time")[0] + np.timedelta64(600, "s"))
     )
-    with pytest.warns(MissingWaveformWarning, match="thresholds of theory"):
-        theory = dh.thresholds(detectors, short)
-    same(theory, dh.thresholds(detectors))
+    for none in (short, []):
+        with pytest.raises(ValueError, match="noise: no detector has the 17 minutes"):
+            dh.thresholds(detectors, none)
     # The highest rate gives a threshold below the commonest statistic, if at
     # all, and that is the threshold.
     from seis.detect import _law

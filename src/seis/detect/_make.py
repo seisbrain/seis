@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 
 import numpy as np
@@ -9,7 +10,7 @@ import pandas as pd
 
 from seis._seis import xcorr as _xcorr
 from seis.citations import cite
-from seis.core import _checks, _warn
+from seis.core import _checks, _lanes, _warn
 from seis.core.select import preferred_magnitudes, used_picks
 from seis.core.tables import to_tables
 from seis.warnings import MissingWaveformWarning
@@ -52,9 +53,10 @@ def make_detectors(
     noise : obspy.Stream, Patch, Spool or None
         Records of the same stations, filtered in the same way, that are mostly
         noise. Those to scan do if earthquakes are rare in them; for a swarm take
-        some from before it. Up to a day of them is used, without the events of the
-        catalog. None for thresholds from theory, which are far off where the noise
-        is not like it.
+        some from before it. Up to a day of them is used, without the events that the
+        detectors of the same instrument are made of. None for thresholds from theory,
+        which are far off where the noise is not like it; the detectors with less
+        than 17 minutes of noise get them too, with a warning.
     pre : float
         Start of the window (s before the pick).
     post : float
@@ -63,7 +65,8 @@ def make_detectors(
     phase : str, default "P"
         Which picks to cut around, ``"P"`` or ``"S"``.
     max_lag : float, default 1.0
-        How far a pick may be off (s): the longest delay between two events.
+        How far a pick may be off (s): the longest delay between two events. It takes
+        nothing off the windows, which are read with what lies beside them.
     min_cc : float, default 0.5
         Lowest correlation with which events are joined in a group.
     energy : float, default 0.9
@@ -113,7 +116,7 @@ def make_detectors(
     of_station = {key: rows for key, rows in picks.groupby(["network", "station"])}
     used: set[str] = set()
     rows, events, bases, windows = [], [], [], []
-    for records in instruments(waveforms):
+    for records in instruments(_lanes.some(waveforms)):
         here = of_station.get(records.site[:2])
         if here is None:
             continue
@@ -184,7 +187,7 @@ def _groups(
     of the records, and their windows lined up."""
     rate = records.rate
     size, before = split(pre + post, pre, rate)
-    lag = round(alike["max_lag"] * rate)
+    lag = math.floor(alike["max_lag"] * rate + 0.5)  # (as the kernel rounds)
 
     def cut(reference):
         first = np.rint(reference).astype(np.int64) - before

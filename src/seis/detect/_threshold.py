@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from seis.core import _warn
+from seis.core import _lanes, _warn
 from seis.warnings import MissingWaveformWarning
 
 from . import _law
@@ -34,13 +34,20 @@ def with_thresholds(detectors: Detectors, noise, rate: float) -> Detectors:
     """
     table = detectors.table
     laws: dict[int, _law.Law] = {}
-    for records in instruments(noise) if noise is not None else ():
+    for records in instruments(_lanes.lanes(noise)) if noise is not None else ():
         bank = Bank(detectors, records)
         if len(bank.rows):
             found = _fitted(detectors, bank, records)
             laws.update(zip(bank.rows.tolist(), found, strict=False))
     without = [i for i in range(len(table)) if i not in laws]
     if noise is not None:
+        if not laws:
+            sites = zip(instrument_names(table), table["components"], strict=True)
+            names = sorted({f"{name}[{of}]" for name, of in sites})[: _warn.MAX_LISTED]
+            raise ValueError(
+                "noise: no detector has the 17 minutes that it needs, on all of its "
+                f"channels and without its events: {', '.join(names)}"
+            )
         _warn.warn_events(
             MissingWaveformWarning,
             "with less than 17 minutes of noise on all of their channels have the "

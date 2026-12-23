@@ -715,7 +715,8 @@ class TestRates:
 
 
 def test_nothing_is_left():
-    with pytest.warns(MissingWaveformWarning, match="2 trace"):
+    with pytest.warns(MissingWaveformWarning, match="2 record"):
         out = wf.trim_to(cable(2), TestPatches.PICKS, pre=1.0, post=2.0)
     assert isinstance(out, seis.Spool) and len(out) == 0
-    assert wf.cluster(out).traces.empty
+    with pytest.raises(ValueError, match="waveforms: there are none"):
+        wf.cluster(out)

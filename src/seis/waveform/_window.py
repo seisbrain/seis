@@ -40,6 +40,7 @@ class Clusters:
         A row for each trace, in input order: its ``seed_id``, ``starttime`` and
         ``patch`` (the place of its patch in ``seis.spool(waveforms)``), and
 
+        - ``event_id``, of a window that `trim_to()` cut at a pick, else ``""``.
         - ``cluster``, numbered from 0 in the order of the first trace of each. A
           trace that is like no other is a cluster by itself.
         - ``time_shift``: the time (s) to add to the trace's times to line it up with
@@ -101,7 +102,7 @@ def _square(values: np.ndarray, n: int, diagonal, sign: int = 1) -> np.ndarray:
 def cluster(
     waveforms,
     *,
-    max_lag: float = 1.0,
+    max_lag: float = 0.3,
     linkage: str = "single",
     min_cc: float = 0.5,
 ) -> Clusters:
@@ -118,9 +119,9 @@ def cluster(
         anything that `seis.spool()` reads. They are compared as they are, so filter
         them first. The windows of `trim_to()` are compared pick to pick, other
         traces from their first samples.
-    max_lag : float, default 1.0
+    max_lag : float, default 0.3
         Longest delay (s) that is looked for between two traces, either way. So much
-        at each end of a trace is not compared: take it short for short windows.
+        at each end of a trace is not compared.
     linkage : str, default "single"
         How clusters are joined: by their most similar pair (``"single"``), the least
         similar one (``"complete"``), or the mean of the pairs (``"average"``) or of
@@ -156,9 +157,9 @@ def cluster(
     """
     params = dict(max_lag=max_lag, linkage=linkage, min_cc=min_cc)
     _xcorr.check_cluster_params(**params)
-    lanes = _lanes.lanes(waveforms)
+    lanes = _lanes.some(waveforms)
     ids, rates, n = lanes.ids, _lanes.equal_rates(lanes.rate), len(lanes)
-    other = [ids[k] for k in np.flatnonzero(rates != rates[:1])]
+    other = [ids[k] for k in np.flatnonzero(rates != rates[0])]
     if other:
         raise ValueError(
             f"the traces must share one sampling rate: {ids[0]} has "
@@ -170,10 +171,11 @@ def cluster(
         raise ValueError(
             f"non-finite samples in {_listed(bad)}; fill or remove them first"
         )
-    if n > 1 and lanes.npts.max() <= 2 * round(max_lag * rates[0]) + 1:
+    # (halves up, as the kernel rounds)
+    if n > 1 and lanes.npts.max() < 2 * math.floor(max_lag * rates[0] + 0.5) + 2:
         raise ValueError(
-            "max_lag: must be less than half the length of the longest trace, "
-            f"{lanes.npts.max() / rates[0]:g} s, not {max_lag:g} s"
+            f"max_lag: without {max_lag:g} s at each end nothing is left of the "
+            f"longest trace, {lanes.npts.max() / rates[0]:g} s"
         )
     starts, origins = lanes.start, _origins(lanes)
     out = _xcorr.cluster(data, rates, (starts - origins) / _NS, **params)
@@ -183,6 +185,9 @@ def cluster(
             "seed_id": pd.Series(ids, dtype="str"),
             "starttime": starts.astype("datetime64[ns]"),
             "patch": lanes.patch,
+            "event_id": pd.Series(
+                [x or "" for x in lanes.coordinate("event_id")], dtype="str"
+            ),
             "cluster": out["cluster"],
             "time_shift": out["shift"],
             "stack_cc": out["stack_cc"],
@@ -195,7 +200,7 @@ def cluster(
         _square(out["cc"], n, 1.0),
         {**dict.fromkeys(pair, np.arange(n)), "lag": (pair, lag)},
         pair,
-        {**params, "sampling_rate": float(rates[0]) if n else math.nan},
+        {**params, "sampling_rate": float(rates[0])},
     )
     return Clusters(traces, pairs, out["linkage"])
 
@@ -216,25 +221,23 @@ def _pick_table(picks, phase: str) -> pd.DataFrame:
         {c: table[c].fillna("").astype(str).to_numpy(dtype=object) for c in cols}
     )
     out["time"] = table["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
-    out["p"] = np.arange(len(out))
     return out
 
 
-def _match(lanes: _lanes.Lanes, picks: pd.DataFrame):
-    """The pick of each lane (a row of ``picks``, or -1): the first listed on
-    its own channel, else the first of its instrument; and the lanes with
-    picks of several events."""
+def _match(lanes: _lanes.Lanes, picks: pd.DataFrame) -> tuple[list[int], list[int]]:
+    """The lane and the pick (a row of ``picks``) of each window: for every lane
+    one of each event that it holds a pick of, in order of time. Of several picks
+    of an event it is the first listed of its own channel, else of its instrument."""
     order = picks.sort_values("time", kind="stable")
     groups = {
-        key: (g["time"].to_numpy(), g["p"].to_numpy())
+        key: (g["time"].to_numpy(), g.index.to_numpy())
         for key, g in order.groupby(["network", "station"], sort=False)
     }
-    loc = picks["location"].to_numpy(dtype=object)
-    cha = picks["channel"].to_numpy(dtype=object)
-    event = picks["event_id"].to_numpy(dtype=object)
     none = (np.zeros(0, np.int64), np.zeros(0, np.int64))
-    chosen = np.full(len(lanes), -1, dtype=np.int64)
-    ambiguous = []
+    names = ("location", "channel", "event_id", "time")
+    loc, cha, event, time = (picks[name].tolist() for name in names)
+    lane: list[int] = []
+    chosen: list[int] = []
     codes = zip(*lanes.codes().values(), strict=True)
     for k, (network, station, location, channel) in enumerate(codes):
         times, rows = groups.get((network, station), none)
@@ -242,16 +245,17 @@ def _match(lanes: _lanes.Lanes, picks: pd.DataFrame):
         hi = np.searchsorted(times, lanes.end[k], side="right")
         found = [
             p
-            for p in np.sort(rows[lo:hi])
+            for p in np.sort(rows[lo:hi]).tolist()
             if (not loc[p] or loc[p] == location)
             and (len(cha[p]) < 2 or cha[p][:2] == channel[:2])
         ]
-        if len({event[p] or f"#{p}" for p in found}) > 1:
-            ambiguous.append(k)
-        elif found:
-            exact = [p for p in found if loc[p] == location and cha[p] == channel]
-            chosen[k] = (exact or found)[0]
-    return chosen, ambiguous
+        found.sort(key=lambda p: (loc[p], cha[p]) != (location, channel))
+        of_event: dict = {}
+        for p in found:
+            of_event.setdefault(event[p] or p, p)
+        chosen += sorted(of_event.values(), key=time.__getitem__)
+        lane += [k] * len(of_event)
+    return lane, chosen
 
 
 def _check_clustering(lanes: _lanes.Lanes, clusters: Clusters) -> None:
@@ -347,12 +351,15 @@ def trim_to(
     phase: str = "P",
 ) -> Spool:
     """
-    Cut each trace to a window around its pick, or around where a cluster lines up.
+    Cut a window around each pick, or around where the traces of a cluster line up.
+
+    A record gives a window for each event that it holds a pick of: of several picks
+    of one event, that of its own channel, or else the first of its instrument.
 
     Parameters
     ----------
     waveforms : obspy.Stream, Patch or Spool
-        The traces: anything that `seis.spool()` reads.
+        The records, of each event or continuous: anything that `seis.spool()` reads.
     references : Catalog, EventTables, pandas.DataFrame or Clusters
         What to cut around: the picks of a catalog, or of a table with at least
         ``network``, ``station``, ``time`` and ``phase_hint``. Or the clusters that
@@ -368,13 +375,13 @@ def trim_to(
     Returns
     -------
     Spool
-        The windows, a patch of one channel each, in input order. They keep the true
-        times of their samples, and all of one sampling rate have the same number of
-        samples: the first is the one nearest to ``reference - pre``. New coordinates
-        say where each was cut: ``reference_time``, ``offset`` (s, from
-        ``reference - pre`` to the first sample), and ``event_id`` and ``pick_id``,
-        or ``cluster``. Traces without a pick, with picks of several events, or too
-        short for the window are left out, with a warning.
+        The windows, a patch of one channel each, in the order of the records and
+        then of time. They keep the true times of their samples, and all of one
+        sampling rate have the same number of samples: the first is the one nearest
+        to ``reference - pre``. New coordinates say where each was cut:
+        ``reference_time``, ``offset`` (s, from ``reference - pre`` to the first
+        sample), and ``event_id`` and ``pick_id``, or ``cluster``. Records without a
+        pick and windows beyond the data are left out, with a warning.
 
     Examples
     --------
@@ -405,45 +412,43 @@ def trim_to(
     if pre + post < 0:
         raise ValueError(f"pre + post must not be negative, not {pre + post}")
     pre_ns, post_ns = round(float(pre) * _NS), round(float(post) * _NS)
-    lanes = _lanes.lanes(waveforms)
-    reasons: list[str] = []
-    windows: list[Patch | None] = [None] * len(lanes)
+    if phase not in ("P", "S"):
+        raise ValueError(f"phase: must be 'P' or 'S', got {phase!r}")
+    lanes = _lanes.some(waveforms)
     if isinstance(references, Clusters):
+        if phase != "P":
+            raise ValueError("phase: clusters have none")
         _check_clustering(lanes, references)
-        traces = references.traces
-        ref = traces["reference_time"].to_numpy(dtype="datetime64[ns]")
-        for k, label in enumerate(traces["cluster"]):
-            ref_ns = int(ref[k].astype(np.int64))
-            info = {"cluster": int(label)}
-            windows[k] = _window(lanes, k, ref_ns, pre_ns, post_ns, info)
-        unreferenced: set[int] = set()
+        rows, of = references.traces, list(range(len(lanes)))
+        labels = pd.DataFrame({"cluster": rows["cluster"].astype(int)})
+        times = rows["reference_time"].to_numpy("datetime64[ns]").astype(np.int64)
     else:
-        if phase not in ("P", "S"):
-            raise ValueError(f"phase: must be 'P' or 'S', got {phase!r}")
-        table = _pick_table(references, phase)
-        chosen, ambiguous = _match(lanes, table)
-        lanes.check_codes(np.flatnonzero(chosen >= 0))
-        times = table["time"].to_numpy()
-        picks, events = (table[c].to_numpy() for c in ("resource_id", "event_id"))
-        for k in np.flatnonzero(chosen >= 0).tolist():
-            p = chosen[k]
-            info = {"pick_id": picks[p], "event_id": events[p]}
-            windows[k] = _window(lanes, k, int(times[p]), pre_ns, post_ns, info)
-        missing = int(np.sum(chosen < 0)) - len(ambiguous)
-        reasons += [
-            f"{missing} without a {phase} pick in their time span",
-            f"{len(ambiguous)} with {phase} picks of more than one event",
-        ]
-        unreferenced = set(np.flatnonzero(chosen < 0).tolist())
-    outside = [k for k, w in enumerate(windows) if w is None and k not in unreferenced]
-    reasons.append(f"{len(outside)} with a window beyond their data")
-    dropped = [k for k, w in enumerate(windows) if w is None]
+        picks = _pick_table(references, phase)
+        of, chosen = _match(lanes, picks)
+        lanes.check_codes(sorted(set(of)))
+        rows = picks.iloc[chosen]
+        labels = rows[["resource_id", "event_id"]]
+        labels = labels.set_axis(["pick_id", "event_id"], axis=1)
+        times = rows["time"].to_numpy()
+        without = sorted(set(range(len(lanes))).difference(of))
+        _warn.warn_events(
+            MissingWaveformWarning,
+            f"without a {phase} pick in their time span left out",
+            [lanes.ids[k] for k in without],
+            noun="record(s)",
+            count=len(without),
+        )
+    windows = [
+        _window(lanes, k, int(time), pre_ns, post_ns, info)
+        for k, time, info in zip(of, times, labels.to_dict("records"), strict=True)
+    ]
+    beyond = [lanes.ids[k] for k, w in zip(of, windows, strict=True) if w is None]
     _warn.warn_events(
         MissingWaveformWarning,
-        f"left out ({'; '.join(r for r in reasons if not r.startswith('0 '))})",
-        [lanes.ids[k] for k in dropped],
-        noun="trace(s)",
-        count=len(dropped),
+        "that reach beyond the data left out, of",
+        beyond,
+        noun="window(s)",
+        count=len(beyond),
     )
     return Spool([w for w in windows if w is not None])
 

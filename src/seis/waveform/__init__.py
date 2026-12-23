@@ -8,8 +8,8 @@ catalog's pick pairs by waveform cross-correlation (HypoDD's dt.cc,
 GrowClust's xcordata).
 
 `cluster()` clusters waveforms by similarity and finds the shifts that line
-them up; `trim_to()` cuts each trace to a window around its pick or its
-lined-up reference time from a clustering.
+them up; `trim_to()` cuts windows around the picks, or around where the
+traces of a cluster line up.
 
 `rotate()` turns the components of each station: north and east into
 radial and transverse, and back, or those of any orientation into up, north

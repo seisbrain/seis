@@ -177,8 +177,21 @@ def test_pair_selection_and_components():
     none = r"no two events within 10000 m \(max_separation\) have 9 pairs of P picks"
     with pytest.raises(ValueError, match=none):
         wf.correlation_differential_times(noisy, st, min_obs=9, **only)
-    with pytest.raises(ValueError, match="min_obs: must be at least 1, not 0"):
+    with pytest.raises(ValueError, match="min_obs: must be at least 1, got 0"):
         wf.correlation_differential_times(noisy, st, min_obs=0)
+    with pytest.raises(TypeError, match="min_obs: must be an integer, got float"):
+        wf.correlation_differential_times(noisy, st, min_obs=2.5)
+    # What counts is what was measured, not the picks that there are.
+    upright = st.select(channel="*Z")
+    some = obspy.Stream([tr for tr in upright if tr is not upright[0]])
+    with pytest.warns(MissingWaveformWarning):
+        every = wf.correlation_differential_times(noisy, some)
+        enough = wf.correlation_differential_times(noisy, some, min_obs=8)
+        with pytest.raises(ValueError, match="no two events have 9 pairs of picks tha"):
+            wf.correlation_differential_times(noisy, some, min_obs=9)
+    lone = every.groupby(["event_id_1", "event_id_2"])["dt"].transform("size") == 7
+    assert 0 < lone.sum() < len(every)
+    pd.testing.assert_frame_equal(enough, every[~lone].reset_index(drop=True))
     # Only the phases that are named, and nothing is said of the other.
     every = wf.correlation_differential_times(noisy, st)
     with warnings.catch_warnings():
@@ -236,7 +249,12 @@ def test_nothing_measured_is_an_error(data):
     """With all the reasons, also those that are quiet otherwise."""
     noisy, st, _, alone = data
     none = f"none of the {len(alone)} pairs of picks was measured: "
+    elsewhere = st.copy()
+    for tr in elsewhere:
+        tr.stats.network = "ZZ"
     with pytest.raises(ValueError, match=none + r".* without any record of the comp"):
+        wf.correlation_differential_times(noisy, elsewhere)
+    with pytest.raises(ValueError, match="waveforms: there are none"):
         wf.correlation_differential_times(noisy, obspy.Stream())
     flat = st.copy()
     for tr in flat:

@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from seis.citations import cite
-from seis.core import _checks, _warn
+from seis.core import _checks, _lanes, _warn
 from seis.warnings import MissingWaveformWarning
 
 from ._bank import Bank
@@ -103,7 +103,7 @@ def scan(
     idle: dict[str, float] = {}
     spans: list[tuple] = []
     seen: set[int] = set()
-    for records in instruments(waveforms):
+    for records in instruments(_lanes.some(waveforms)):
         bank = Bank(detectors, records, fill_value)
         if len(bank.rows):
             seen.update(bank.rows.tolist())

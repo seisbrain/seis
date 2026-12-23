@@ -9,7 +9,7 @@ import pandas as pd
 
 from seis._seis import xcorr as _xcorr
 from seis.citations import cite
-from seis.core import _lanes, _warn
+from seis.core import _checks, _lanes, _warn
 from seis.core._params import Defaults, check_settings
 from seis.core._relative import dt_table, pick_pairs
 from seis.warnings import MissingWaveformWarning
@@ -74,7 +74,7 @@ def correlation_differential_times(
     max_separation : float, default 10000.0
         Largest distance (m) between the hypocentres of two events.
     min_obs : int, default 1
-        Fewest pairs of picks of these ``components`` that two events must have.
+        Fewest pairs of picks that must have been measured for two events.
     components : dict of str to str
         The phases to measure, ``"P"``, ``"S"`` or both, and the components of each,
         by the last letter of their channel codes. By default P on ``"Z"`` and S on
@@ -128,23 +128,27 @@ def correlation_differential_times(
     params = dict(pre=pre, post=post, max_lag=max_lag, **settings)
     _xcorr.check_params(**params)
     rule = _letters(components)
-    if min_obs < 1:
-        raise ValueError(f"min_obs: must be at least 1, not {min_obs}")
+    min_obs = _checks.count("min_obs", min_obs)
     links = pick_pairs(catalog, max_separation=max_separation)
     picks, travel = links.picks, links.travel_times
     event = pd.factorize(picks["event_id"])[0]
     pairs = pd.DataFrame({"pick_1": links.pick_1, "pick_2": links.pick_2})
     pairs = pairs[picks["phase"].isin(list(rule)).to_numpy(dtype=bool)[links.pick_1]]
-    of_events = pairs.groupby([event[pairs["pick_1"]], event[pairs["pick_2"]]])
-    pairs = pairs[of_events["pick_1"].transform("size") >= min_obs]
+
+    def enough(pairs):
+        """The pairs of picks of two events that have ``min_obs`` of these."""
+        events = [event[pairs[name]] for name in ("pick_1", "pick_2")]
+        return pairs[pairs.groupby(events)["pick_1"].transform("size") >= min_obs]
+
+    pairs = enough(pairs)
     if not len(pairs):
         raise ValueError(
             f"catalog: no two events within {max_separation:g} m (max_separation) have "
             f"{min_obs} pairs of {' or '.join(rule)} picks (min_obs)"
         )
+    lanes = _lanes.some(waveforms)
     pick_1, pick_2 = pairs["pick_1"].to_numpy(), pairs["pick_2"].to_numpy()
     used = np.unique(np.concatenate([pick_1, pick_2]))
-    lanes = _lanes.lanes(waveforms)
     letters = [rule[phase] for phase in picks["phase"].iloc[used]]
     trace, index, known, named = _held(
         lanes, picks.iloc[used], letters, (pre, post, max_lag)
@@ -180,7 +184,12 @@ def correlation_differential_times(
     absent = ~(known[at_1] & known[at_2])
     stations = (picks["network"] + "." + picks["station"]).to_numpy(dtype=object)
     _report(out["status"], absent, stations[np.unique(pick_1[absent])].tolist())
-    ok = out["status"] == 0
+    measured = pairs.reset_index(drop=True)[out["status"] == 0]
+    ok = enough(measured).index.to_numpy()
+    if not len(ok):
+        raise ValueError(
+            f"min_obs: no two events have {min_obs} pairs of picks that were measured"
+        )
     cc = out["cc"][ok]
     table = dt_table(picks, travel, pick_1[ok], pick_2[ok], weight=cc**2)
     of = trace_1[ok, out["component"][ok]]

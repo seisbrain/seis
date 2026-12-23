@@ -25,7 +25,12 @@ from seis.core.velocity import layered_to_grid, velocity_grid
 from seis.locate import nonlinloc as nll
 from seis.locate.nonlinloc import core
 from seis.locate.nonlinloc.core import _velocity_model
-from seis.warnings import GridFailedWarning, PickSkippedWarning
+from seis.warnings import (
+    GridFailedWarning,
+    LocationFailedWarning,
+    PickSkippedWarning,
+    SearchEdgeWarning,
+)
 
 
 @pytest.fixture(scope="module")
@@ -122,6 +127,132 @@ def test_default_search_spans_the_model(ex, monkeypatch):
     for times, _ in grids:
         assert geometry(times) == geometry(ex.model[0])
         assert projection_of(times) == frame
+
+
+@pytest.fixture(scope="module")
+def model_grids(ex):
+    return nll.travel_time_angle_grids(ex.inventory, ex.model)
+
+
+def searches(monkeypatch) -> list:
+    """The search grids of the locations from here on."""
+    seen = []
+    real = core._locate
+
+    def spy(*args, **kw):
+        seen.append(inspect.signature(real).bind(*args, **kw).arguments["search_grid"])
+        return real(*args, **kw)
+
+    monkeypatch.setattr(core, "_locate", spy)
+    return seen
+
+
+def caught(category, *args, **kw) -> tuple:
+    """The catalog that ``locate`` gives and its one warning of ``category``."""
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        out = nll.locate(*args, **kw)
+    [said] = [str(w.message) for w in record if w.category is category]
+    return out, said
+
+
+def part(grids, **ranges):
+    """``grids`` cut to the ranges (m) of their dims."""
+    return [g.select(**ranges) for g in grids]
+
+
+@pytest.mark.parametrize("margin", [None, 200000.0])
+def test_the_search_ends_where_the_grids_of_a_3d_model_end(
+    ex, model_grids, margin, monkeypatch
+):
+    """``grids=`` of a 3D model locates as ``velocity_model=`` does: the
+    automatic search grid ends at the grids, also within a given ``margin``,
+    and no pick is dropped (all were, as ``grid_too_small``)."""
+    seen = searches(monkeypatch)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = nll.locate(ex.catalog, ex.inventory, grids=model_grids, margin=margin)
+        nll.locate(ex.catalog, ex.inventory, velocity_model=ex.model)
+    epi, depth, _, _ = errors(out, ex.truth, projection_of(ex.model[0]))
+    assert len(epi) == 12 and epi.max() < 0.04 and depth.max() < 0.1
+    (shape, origin, _), (model_shape, model_origin, _) = seen
+    if margin is not None:
+        assert (shape[:2], origin[:2]) == (model_shape[:2], model_origin[:2])
+    for a, (n, o) in enumerate(zip(shape, origin, strict=True)):
+        first, step, nodes = (v[a] for v in geometry(model_grids[0]))
+        assert o >= first and o + (n - 1) * 1000.0 <= first + (nodes - 1) * step
+
+
+def test_the_search_ends_at_the_area_that_all_grids_share(ex, model_grids, monkeypatch):
+    """3D grids of different areas: the search covers what they share, so
+    every pick is used, the stations outside it included. An event beyond is
+    rejected at a side, and the warning says that the grids end there."""
+    seen = searches(monkeypatch)
+    half = len(model_grids) // 2
+    west = part(model_grids[:half], x=(None, 3000.0))
+    south = part(model_grids[half:], y=(None, -1000.0))
+    out, said = caught(
+        LocationFailedWarning, ex.catalog, ex.inventory, grids=[*west, *south]
+    )
+    [(shape, origin, spacing)] = seen
+    ends = [o + (n - 1) * s for n, o, s in zip(shape, origin, spacing, strict=True)]
+    assert 2000.0 < ends[0] <= 3000.0 and -2000.0 < ends[1] <= -1000.0
+    x, y = xy(projection_of(ex.model[0]), ex.truth["latitude"], ex.truth["longitude"]).T
+    inside = (x < ends[0] - 1000.0) & (y < ends[1] - 1000.0)
+    beyond = (x > ends[0] + 1000.0) | (y > ends[1] + 1000.0)
+    assert inside.any() and beyond.any()
+    origins = [e.preferred_origin() for e in out]
+    for k in np.flatnonzero(inside):
+        assert origins[k].quality.used_phase_count == len(ex.catalog[k].picks)
+        got = xy(
+            projection_of(ex.model[0]), [origins[k].latitude], [origins[k].longitude]
+        )
+        assert np.hypot(*(got[0] - (x[k], y[k]))) < 100.0
+    _, _, named = said.partition(
+        "larger travel-time grids, which end the search grid ("
+    )
+    sides = named.split(")")[0].split(", ")
+    assert "east" in sides and "north" in sides
+
+
+def test_an_event_at_the_end_of_the_grids_is_named(ex, model_grids):
+    """The `SearchEdgeWarning` of a location at a side where the grids end
+    the search says that larger travel-time grids widen it."""
+    small = part(model_grids, x=(None, 5000.0))
+    _, said = caught(
+        SearchEdgeWarning, ex.catalog, ex.inventory, grids=small, search="grid"
+    )
+    assert "larger travel-time grids, which end the search grid (" in said
+
+
+def test_grids_that_share_no_area(ex, model_grids):
+    half = len(model_grids) // 2
+    apart = [
+        *part(model_grids[:half], x=(None, -10000.0)),
+        *part(model_grids[half:], x=(10000.0, None)),
+    ]
+    with pytest.raises(ValueError, match=r"^grids: must share an area of at least"):
+        nll.locate(ex.catalog, ex.inventory, grids=apart)
+
+
+def test_a_given_search_grid_beyond_the_grids(ex, model_grids, monkeypatch):
+    """A given search grid stays as it is; the warning of its dropped picks
+    gives its extent and names what to change."""
+    seen = searches(monkeypatch)
+    search = ([61, 41, 16], [-60000.0, -20000.0, 0.0], [2000.0, 1000.0, 1000.0])
+    _, said = caught(
+        PickSkippedWarning,
+        ex.catalog,
+        ex.inventory,
+        grids=model_grids,
+        search_grid=search,
+    )
+    assert seen == [search]
+    assert "x -60000 to 60000 m, y -20000 to 20000 m, depth 0 to 15000 m" in said
+    for name in ("search_grid", "margin", "max_depth", "grid_too_small"):
+        assert name in said
+    n_picks = sum(len(e.picks) for e in ex.catalog)
+    assert said.startswith(f"{n_picks} pick(s)")
 
 
 def test_a_given_search_grid_inside_the_model(ex):

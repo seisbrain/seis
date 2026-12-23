@@ -91,7 +91,7 @@ pick.refine(patch, picks, window=(1.0, 0.5))       # AIC onsets
 pick.characteristic(patch, "classic", sta=0.5, lta=10.0)  # a patch of functions
 ```
 
-Each takes anything `seis.spool()` reads whose patches have evenly spaced times and at most one other dimension. `characteristic` gives a patch for a patch and a spool for the rest. Each channel of each patch is picked on its own (`ar_aic`: the three components of a station together, in one patch or three), so a gap never makes a pick; an ObsPy trace with gaps (masked samples) is split at them.
+Each takes anything `seis.spool()` reads whose patches have evenly spaced times and at most one other dimension. `characteristic` gives a patch for a patch and a spool for the rest. Each channel of each patch is picked on its own (`ar_aic`: the three components of a station together, in one patch or three), so a gap never makes a pick; an ObsPy trace with gaps (masked samples) is split at them. A station with two instruments (`HH`, `HN`) has the picks of both: to pick one only, select it, `waveforms.select(channel="HH*")`.
 
 Each function has an `*_arrays` form on numpy arrays that returns a dict of arrays: sample indices, no times (`characteristic_arrays` returns the functions themselves, `refine_arrays` one sample per pick; [API reference](../reference/index.qmd#picking)).
 
@@ -107,7 +107,7 @@ An S wave often triggers the vertical again, as a P pick, and six of them make a
 
 | Function | Pick | `strength` |
 |---|---|---|
-| `model_pick(waveforms, "phasenet" \| "eqtransformer")` | P and S per station, where the model's probability peaks | the probability at the pick |
+| `model_pick(waveforms, "phasenet" \| "eqtransformer")` | P and S per instrument, where the model's probability peaks | the probability at the pick |
 | `trigger(waveforms, "classic" \| "recursive" \| "delayed" \| "carl" \| "z" \| "filterpicker")` | first sample above `on`; `end_time` is the last before it falls below `off` | maximum of the function during the trigger |
 | `filterpicker(waveforms)` | onset before each confirmed trigger, with `uncertainty` and `polarity`; `period` is the trigger band's | function at the trigger |
 | `baer(waveforms)` | first P of each channel, with `polarity`; `onset` impulsive or emergent | amplitude ratio after/before the pick |

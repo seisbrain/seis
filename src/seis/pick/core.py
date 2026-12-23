@@ -1019,7 +1019,7 @@ def refine(waveforms, picks: pd.DataFrame, *, window: Sequence[float] | None = N
         A pick table with ``network``, ``station`` and ``time`` columns
         (anything `seis.core.times.to_datetime64()` reads, numbers as
         seconds since 1970), and optionally ``location``, ``channel`` and
-        ``phase_hint`` (SeisBench's pick tables have no channel).
+        ``phase_hint``.
     window : sequence of float, optional
         ``(before, after)`` seconds around each pick (default
         ``DEFAULTS["refine"]``: 1 s before, 0.5 s after).

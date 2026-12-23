@@ -38,8 +38,8 @@ A weight's file is SeisBench's own, downloaded from its host (or its mirror) on 
 | A clock that drifts | A rate less than 1e-4 off the model's, or within 1e-5 of a ratio of whole numbers to it, is taken as that rate: 99.99998 Hz, the rate of a day whose last sample is 17 ms late, as 100 Hz. All records of an instrument are annotated on the time that its clock counted, so that files that follow each other or share samples are one recording, and components stay together after a gap. The picks are then put back on the true time. | Each record is resampled by itself. | [Clocks that drift](#clocks-that-drift) |
 | Recordings of more than 4 million samples | `model_pick` and `model_detection` annotate them in pieces. | They are annotated whole. | [Long recordings](#long-recordings) |
 | Channels that the model does not read (`LOG`, `LDO`) | Left out before anything else. | They are filtered and resampled too. One at 1 Hz stops EQTransformer, whose band-pass cannot be applied to it. | No picks from SeisBench |
-| Channels sampled at 2 Hz or less | Left out, with a warning that names them. | Resampled to 100 Hz, or an error from the filter. | [Several instruments](#several-instruments) |
-| Several instruments at one station and location (`HH*`, `BH*`, `HN*`) | One is picked at each time, with a warning that names the station. | All are taken as one, and the last by code overwrites the others. | [Several instruments](#several-instruments) |
+| Channels sampled at 2 Hz or less | Left out, with a warning that names them. | Resampled to 100 Hz, or an error from the filter. | [Low sampling rates](#low-rates) |
+| Several instruments at one station and location (`HH*`, `BH*`, `HN*`) | Each is picked by itself, and the table says which. | All are taken as one, and the last by code overwrites the others. | [Several instruments](#several-instruments) |
 
 Up to a second of a record is cut. Where a whole number of samples would take more (99.98 Hz, which is 4999 to 5000), the record is resampled as in SeisBench, and its picks depend on its length; of a long recording only those of the last piece do.
 
@@ -49,41 +49,11 @@ Other differences (typed errors where SeisBench fails, limits, the order of the 
 
 A station often records the same ground motion more than once under one location code: `HH*` at 100 Hz, `BH*` at 40 Hz, `LH*` at 1 Hz, an accelerometer `HN*`. SeisBench sees only the last letter of the code, so `LHZ` takes the place of `HHZ`. In 3 hours of synthetic records PhaseNet finds 515 picks in `HH*`, none with `LH*` beside it, and 435 with `VHZ`, of which 253 are among the 515.
 
-seis annotates each instrument by itself, never two in one window, as their gains and responses differ, and keeps the predictions of one at each time. That is the one with the most components there, then the one sampled fastest (from the model's rate on all count the same), then a high-gain one (`HH` before `HN`), then the first by code. The others are picked:
+seis annotates each instrument by itself, never two in one window, as their gains and responses differ. What one of them recorded changes no pick of another, and `channel` says which instrument a pick is of (the attr `instrument` for probabilities). SeisBench's own model objects are given one instrument at a time too. A hydrophone (`HDH`), which some models for the sea floor read, goes with each instrument beside it.
 
-- **in every gap of the first**, however short, and for the seconds at each end of its records that the model does not predict (its `blinding`: 2.5 s of PhaseNet, 5 s of EQTransformer). They are read for whole windows around the gap.
-- **where a component of the first is missing** and they have it: two horizontals of `HH*` whose vertical failed for an hour leave that hour to a complete `BH*`.
-- **where records of the first disagree.** Overlapping records of one channel with other samples are left out, as in SeisBench. A warning names the channels and says for how long each is missing.
+## Low sampling rates {#low-rates}
 
-A NaN among the samples of the first is no gap: the windows that hold it have no predictions, and no other instrument is picked in their place.
-
-In six hours of synthetic records of one station (weights `original` and their thresholds), `HH*` at 100 Hz lacks 20 s of every two minutes and `BH*` at 40 Hz is complete. "Again" counts the picks of the whole `HH*` that are found within 0.5 s:
-
-| Picks of | PhaseNet | again | EQTransformer | again |
-|---|---|---|---|---|
-| `HH*` without the gaps | 1,032 | | 917 | |
-| `BH*` alone | 913 | 859 | 917 | 892 |
-| `HH*` with the gaps alone | 819 | 750 | 665 | 622 |
-| both | 997 | 917 | 897 | 848 |
-
-Another instrument takes over for at least half a second, as the records of two instruments of one recorder begin and end up to a sample apart. A pick or a detection that goes on where another takes over is one, with the higher of the two probabilities.
-
-Picks of 4 hours of six stations of the La Habra sequence (weights `original`). One instrument is continuous, and `HH*` was cut to records around the events, as a triggered recorder keeps them. The whole `HH*` gives 1,734 picks with PhaseNet and 1,031 with EQTransformer:
-
-| Continuous | Records of `HH*` | PhaseNet: all as one | one at a time | EQTransformer: all as one | one at a time |
-|---|---|---|---|---|---|
-| `BH*`, 40 Hz | 25 s | 1,663 | 1,388 | 800 | 923 |
-| `BH*`, 40 Hz | 180 s | 1,710 | 1,612 | 918 | 900 |
-| `EHZ` alone | 25 s | 1,191 | 617 | 699 | 891 |
-| `EHZ` alone | 180 s | 1,504 | 1,420 | 921 | 902 |
-
-The rows of 180 s were measured when nothing was picked yet in gaps of `HH*` shorter than a window.
-
-Picks also change where only the windows begin elsewhere: with the whole `HH*` from 4 to 11 s later on, 7 % of PhaseNet's picks and 13 to 17 % of EQTransformer's are not found again.
-
-A station with a vertical alone, and records of three components shorter than a window, is picked from the vertical. SeisBench puts the horizontals of the short records beside it, from which PhaseNet gains and EQTransformer loses. To have that, give the horizontals the code of the vertical's instrument (`EHN`, `EHE`) before picking.
-
-At 2 Hz the Nyquist frequency is the lower corner of EQTransformer's band-pass, and there is nothing left to find. Of the 1,734 picks of PhaseNet in the six stations above it finds again, with each record resampled, 1,267 at 40 Hz, 454 at 10 Hz, 93 at 4 Hz, 3 at 2.5 Hz, 2 at 2 Hz and none at 1 Hz (within 0.5 s).
+At 2 Hz the Nyquist frequency is the lower corner of EQTransformer's band-pass, and there is nothing left to find. In 4 hours of six stations of the La Habra sequence at 100 Hz (weights `original`) PhaseNet finds 1,734 picks. With each record resampled it finds again 1,267 of them at 40 Hz, 454 at 10 Hz, 93 at 4 Hz, 3 at 2.5 Hz, 2 at 2 Hz and none at 1 Hz (within 0.5 s).
 
 ## Clocks that drift
 
@@ -97,11 +67,11 @@ SeisBench resamples a record at 99.9991 Hz, so its picks between 99.99 and 100.0
 
 At 99.95 Hz resampling is the better way, so the limit is not wider.
 
-The clock of an instrument is taken from all of its records: at each time it runs at the rate of the longest record there, and in a gap at the last one. The drift is known from the rates only. Two instruments of a station are compared by the true time. Files that state 100 Hz and start by a clock that drifts are not joined, as in SeisBench's merge, once a start is more than 1 % of a sample off: `spool.chunk(time=None)` joins them, with one even step from the first sample to the last. `model_characteristic` gives an unbroken stretch one even step from its first to its last sample, so over files of several rates the samples between are off by the difference (1.7 ms for an hour of which one half is 1.9e-6 slower).
+The clock of an instrument is taken from all of its records: at each time it runs at the rate of the longest record there, and in a gap at the last one. The drift is known from the rates only. Files that state 100 Hz and start by a clock that drifts are not joined, as in SeisBench's merge, once a start is more than 1 % of a sample off: `spool.chunk(time=None)` joins them, with one even step from the first sample to the last. `model_characteristic` gives an unbroken stretch one even step from its first to its last sample, so over files of several rates the samples between are off by the difference (1.7 ms for an hour of which one half is 1.9e-6 slower).
 
 ## Long recordings
 
-`model_pick` and `model_detection` read about 4 million samples at a time (three channels at 100 Hz for almost four hours) and let them go. Stations with fewer samples are annotated whole, as SeisBench does, several at once. A longer recording is cut between windows: each piece starts with the first window that reaches past the samples the last piece completed, so every sample gets the sum of the same windows in the same order, and a pick that is still on at the end of a piece is finished by the next. The probabilities are those of the whole recording, bit for bit, for a model that neither filters nor resamples its data.
+`model_pick` and `model_detection` read about 4 million samples at a time (three channels at 100 Hz for almost four hours) and let them go. Instruments with fewer samples are annotated whole, as SeisBench does, several at once. A longer recording is cut between windows: each piece starts with the first window that reaches past the samples the last piece completed, so every sample gets the sum of the same windows in the same order, and a pick that is still on at the end of a piece is finished by the next. The probabilities are those of the whole recording, bit for bit, for a model that neither filters nor resamples its data.
 
 A filter needs samples before and after a piece. seis reads as many as its response takes to fall by 1e-20, 10 s for EQTransformer's band-pass from 1 Hz. A Fourier resampling gets 10 s. Against one call on the whole recording (three components, the weights `original`, thresholds of 0.1, on 16 threads):
 

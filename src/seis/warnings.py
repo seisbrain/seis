@@ -146,8 +146,7 @@ class ChannelSkippedWarning(SkippedWarning):
     Channels left out: those without a channel code by `seis.pick.trigger()`,
     `filterpicker()`, `baer()` and `model_pick()`, which pick by component, the
     last letter of the code; by `model_pick()` also those sampled at 2 Hz or
-    less, and at each time all but one instrument where a station has several;
-    by `seis.waveform.rotate()` those without the other components at the same
+    less; by `seis.waveform.rotate()` those without the other components at the same
     times, or without an orientation; by `seis.source.local_magnitudes()` those
     that hardly stand above the noise; by `seis.waveform.reject_windows()` those
     out of the ordinary, in a window; by `seis.Spool.concatenate()` those whose
@@ -427,8 +426,7 @@ class ModelComponentsWarning(QualityWarning):
     """
     Stations with both 1 and N (or 2 and E) components, which a picking
     model takes as one instrument. Select one, or pass
-    ``flexible_horizontal_components=False``. Or stations with several
-    instruments at the same time, which a SeisBench model takes as one.
+    ``flexible_horizontal_components=False``.
     """
 
 

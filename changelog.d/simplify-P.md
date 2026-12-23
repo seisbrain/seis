@@ -1,0 +1,3 @@
+### Changed
+
+- The deep-learning pickers pick each instrument of a station by itself, and `channel` holds its code (`HH`, `HN`; it was empty). Before, one of them was picked at each time, with a warning, so that picks of a vertical `EHZ` were lost beside a noisier `HNZ`, `HNN`, `HNE`. A station with two instruments now has two picks of each arrival; to pick one only, select it: `spool.select(channel="HH*")`. The probabilities of `model_characteristic` say it in the attr `instrument`: `cf.select(instrument="HH")`. SeisBench model objects are given one instrument at a time too, where `LH*` beside `HH*` left no picks.

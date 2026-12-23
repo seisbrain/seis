@@ -19,11 +19,7 @@ from seis.core import _lanes, _warn
 from seis.core._params import reject_unknown
 from seis.core.select import NSLC
 from seis.pick import weights as W
-from seis.pick._channels import (
-    lanes_for,
-    lanes_for_seisbench,
-    one_at_a_time,
-)
+from seis.pick._channels import lanes_for
 from seis.warnings import (
     ModelComponentsWarning,
     ModelDataSkippedWarning,
@@ -220,8 +216,6 @@ def _settings(
             f"got {blinding[0]:g} s and {blinding[1]:g} s"
         )
     lanes = lanes_for(entry, values, waveforms)
-    given = _given(lanes, Clocks(lanes, rate))
-    lanes = one_at_a_time(lanes, given, _pipeline(entry, values))
     return net or W._network(model, name), entry, values, lanes
 
 
@@ -237,9 +231,9 @@ def _pipeline(entry: dict, values: dict) -> dict:
     }
 
 
-def _alike(codes: Mapping, names: Iterable[str]) -> dict[Hashable, np.ndarray]:
-    """The rows of columns of codes by those called `names`."""
-    names = list(names)
+def _alike(codes: Mapping) -> dict[Hashable, np.ndarray]:
+    """The rows of columns of codes by instrument."""
+    names = [*NSLC[:3], "instrument"]
     columns = {name: np.asarray(codes[name], dtype=object) for name in names}
     return pd.DataFrame(columns).groupby(names).indices
 
@@ -269,25 +263,20 @@ class Clocks:
     or as 100 Hz where none is stated (`_without_drift()`), and the starts are
     moved to the time of that clock: nothing is resampled for it, and samples
     that follow each other, or are in two files, still do and are. `true()`
-    puts times back, and `stretches()` those of evenly spaced samples.
-
-    Each instrument has its own clock, or, if `by_station`, each network,
-    station and location, for models that take all channels there as one.
+    puts times back, and `stretches()` those of evenly spaced samples. Each
+    instrument has its own clock.
     """
 
-    def __init__(
-        self, lanes: _lanes.Lanes, rate: float | None, by_station: bool = False
-    ):
+    def __init__(self, lanes: _lanes.Lanes, rate: float | None):
         rates, of_lane = np.unique(lanes.rate, return_inverse=True)
         near = np.array([_without_drift(r, rate) for r in rates.tolist()], dtype=float)
         self.rates, self.start = near[of_lane], lanes.start.copy()
         ahead = lanes.rate / self.rates * lanes.speed - 1.0
-        self._names = NSLC[:3] if by_station else (*NSLC[:3], "instrument")
         codes = lanes.codes() | {"instrument": [c[:-1] for c in lanes.channel]}
         #: By these codes the first start of a clock, and at some times after it
         #: (ns) how far it is ahead: straight lines between these.
         self._ahead: dict[Hashable, tuple[int, np.ndarray, np.ndarray]] = {}
-        for key, of in _alike(codes, self._names).items() if ahead.any() else ():
+        for key, of in _alike(codes).items() if ahead.any() else ():
             first = int(lanes.start[of].min())
             start = lanes.start[of] - first
             lasts = lanes.npts[of] * lanes.step[of]
@@ -308,7 +297,7 @@ class Clocks:
     def true(self, codes: Mapping, time: np.ndarray) -> np.ndarray:
         """`time` (ns) by the clocks of `codes`, as it was."""
         out = time.copy()
-        for key, of in _alike(codes, self._names).items() if self._ahead else ():
+        for key, of in _alike(codes).items() if self._ahead else ():
             first, at, by = self._ahead[key]
             ahead = np.interp(time[of] - first, at + by, by)
             out[of] -= np.rint(ahead).astype(np.int64)
@@ -324,11 +313,9 @@ class Clocks:
 def _given(lanes: _lanes.Lanes, clocks: Clocks) -> dict:
     """What seis-ml is given of the lanes, but for their samples and how many
     there are."""
-    last = lanes.start + np.rint(lanes.npts * lanes.step).astype(np.int64)
     return dict(
         sampling_rate=clocks.rates,
         start=clocks.start,
-        recorded=(lanes.start, last),
         dtype=lanes.dtype,
         **{f"trace_{name}": code.tolist() for name, code in lanes.codes().items()},
     )
@@ -401,25 +388,6 @@ def _rules(labels: tuple, values: dict, kind: str) -> list[tuple[int, float, str
     return [(i, values["detection_threshold"], "detection")]
 
 
-def _across(frame: pd.DataFrame, instrument: list[str]) -> pd.DataFrame:
-    """
-    `frame` with what is found of one instrument to where another takes over,
-    and of that from there on, as one: the higher peak, from the first start to
-    the last end. The two may be a tenth of a second apart, as each has its own
-    probabilities.
-    """
-    keys = ["trace_id", "rule"]
-    frame = frame.assign(instrument=instrument).sort_values([*keys, "start_time"])
-    last = frame.shift()
-    since = (frame["start_time"] - last["end_time"]).dt.total_seconds()
-    goes_on = (frame[keys] == last[keys]).all(axis=1) & (since <= 0.1)
-    goes_on &= frame["instrument"] != last["instrument"]
-    of = frame.groupby((~goes_on).cumsum())
-    best = frame.loc[of["peak_value"].idxmax()]
-    ends = {"start_time": of["start_time"].min(), "end_time": of["end_time"].max()}
-    return best.assign(**{name: x.to_numpy() for name, x in ends.items()})
-
-
 def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
     """The picks or detections in `lanes`, as SeisBench's ``classify`` gives
     them, in the table of `seis.pick.seisbench`; with the warnings of
@@ -441,7 +409,7 @@ def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
         **_pipeline(entry, values),
     )
     _warn_input(found)
-    sites = (found[name].to_pylist() for name in NSLC[:3])
+    ids = (found[name].to_pylist() for name in (*NSLC[:3], "instrument"))
     start, end, peak = (
         clocks.true(found, found[name]).astype("datetime64[ns]")
         for name in ("start", "end", "peak")
@@ -449,8 +417,7 @@ def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
     phase = [labels[rules[r][0]] if kind == "pick" else None for r in found["rule"]]
     frame = pd.DataFrame(
         {
-            "trace_id": list(map(".".join, zip(*sites, strict=True))),
-            "rule": found["rule"],
+            "trace_id": list(map(".".join, zip(*ids, strict=True))),
             "time": peak,
             "start_time": start,
             "end_time": end,
@@ -459,9 +426,6 @@ def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
             "polarity": pd.Series([None] * len(peak), dtype=object),
         }
     )
-    instrument = found["instrument"].to_pylist()
-    if len(set(instrument)) > 1:
-        frame = _across(frame, instrument)
     if kind == "detection":
         frame["time"] = frame["start_time"]
     return _sort(_sb()._table(frame))
@@ -469,14 +433,8 @@ def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
 
 def _seisbench_detections(model, waveforms, kwargs: dict) -> pd.DataFrame:
     """A SeisBench model's detections of `waveforms`, as a table."""
-    _sb()._require_seisbench()
-    lanes = lanes_for_seisbench(model, kwargs, waveforms)
-    plain, clocks = _sb()._plain(lanes, model)
-    output = model.classify(plain, **kwargs)
-    detections = getattr(output, "detections", None)
-    if detections is None:
-        raise ValueError(f"{type(model).__name__} has no detection output")
-    return _sb()._recorded(detections, clocks)
+    none = f"{type(model).__name__} has no detection output"
+    return _sb()._classified(model, waveforms, kwargs, "detections", none)
 
 
 def _seisbench_keywords(model, params: Mapping[str, Any], kind: str) -> dict:
@@ -508,20 +466,22 @@ def _seisbench_keywords(model, params: Mapping[str, Any], kind: str) -> dict:
 
 
 def annotation_spool(rows: Iterable[tuple]) -> Spool:
-    """Annotations (network, station, location, output of the model, start in
-    ns, sampling rate, samples) as a patch for each instrument and stretch,
-    with a channel for each output."""
+    """Annotations (network, station, location, instrument code, output of the
+    model, start in ns, sampling rate, samples) as a patch for each instrument
+    and stretch, with a channel for each output, and the code as an attr if it
+    is known (not None)."""
     stretches: dict[tuple, list] = {}
     for *site, output, start, rate, data in rows:
         of = (*site, start, rate, len(data))
         stretches.setdefault(of, []).append((output, data))
     patches = []
-    for (*site, start, rate, count), found in stretches.items():
+    for (*site, code, start, rate, count), found in stretches.items():
         outputs, data = zip(*found, strict=True)
         coords = recorded([[*site, output] for output in outputs])
         # (rounded as the times of ObsPy's traces are)
         time = {"time": time_grid(start, rate, count)}
-        patches.append(Patch(np.stack(data), coords | time, ("seed_id", "time")))
+        attrs = {} if code is None else {"instrument": code}
+        patches.append(Patch(np.stack(data), coords | time, ("seed_id", "time"), attrs))
     return Spool(patches)
 
 
@@ -548,9 +508,9 @@ def model_pick(waveforms, model="phasenet", *, weights=None, **params) -> pd.Dat
     waveforms : obspy.Stream, Patch or Spool
         Raw waveforms, any rate and any number of stations: a stream, or a
         `seis.Patch` or `seis.Spool` (anything `seis.spool()` reads, such as
-        the path of a miniSEED file). Each ``NET.STA.LOC`` is picked on its
-        own, at each time from one instrument (see `Notes`). Traces are split
-        at gaps (masked samples); overlaps are merged.
+        the path of a miniSEED file). Each instrument (``HH``, ``BH``) is picked
+        by itself. Traces are split at gaps (masked samples); overlaps are
+        merged.
     model : str or seisbench.models.WaveformModel
         ``"phasenet"`` or ``"eqtransformer"``, run by seis without PyTorch;
         or a SeisBench model object, run by SeisBench (and PyTorch, the
@@ -588,8 +548,9 @@ def model_pick(waveforms, model="phasenet", *, weights=None, **params) -> pd.Dat
         `seis.pick.seisbench.picks_table()`: the pick schema without
         ``event_id``, plus ``strength`` (the probability at the pick),
         ``start_time`` and ``end_time`` (where the probability rose above
-        the threshold and fell below half of it). ``channel`` is empty, as
-        the model picks an instrument's components together.
+        the threshold and fell below half of it). ``channel`` is the code of
+        the instrument, such as ``HH``, as the model picks its components
+        together.
 
     Raises
     ------
@@ -617,23 +578,18 @@ def model_pick(waveforms, model="phasenet", *, weights=None, **params) -> pd.Dat
         one instrument.
     ChannelSkippedWarning
         For channels left out: those without a channel code, whose component
-        is not known, those sampled at 2 Hz or less, in which the models find
-        nothing, and all but one instrument where a station has several.
+        is not known, and those sampled at 2 Hz or less, in which the models
+        find nothing.
 
     The first three are what SeisBench warns about. There is one warning per
     kind and call.
 
     Notes
     -----
-    Channels of other components (``LOG``) are not read. Where a station has
-    records of several instruments (the channel code without its last letter,
-    such as ``HH`` and ``BH``) at the same time, each is picked by itself, and at
-    each time the picks of one are kept: that of the most components there, then
-    the one sampled fastest (from the model's rate on all are alike), then a
-    high-gain one (``HH`` before ``HN``), then the first by code. So the others
-    are picked in the gaps of the first, where one of its components is missing,
-    and where its records disagree. To choose otherwise, pick the station by
-    itself: ``spool.select(station="ABC", channel="BH*")``.
+    Channels of other components (``LOG``) are not read. A station with several
+    instruments (the channel code without its last letter, such as ``HH`` and
+    ``HN``) has the picks of each in the table, so two of one arrival. To pick
+    one only, select it: ``spool.select(channel="HH*")``.
 
     A record whose rate is no whole multiple of the model's (40 or 125 Hz for
     100 Hz) is cut at its end, by less than a second, to a whole number of
@@ -767,7 +723,9 @@ def model_characteristic(
         large archive at a time. Its channels are the model's
         outputs, named as SeisBench names them: ``channel``
         ``PhaseNet_P``, ``PhaseNet_S``, ``PhaseNet_N``,
-        ``EQTransformer_Detection``, ...
+        ``EQTransformer_Detection``, ... The attr ``instrument`` is the code
+        of the instrument, such as ``HH``:
+        ``spool.select(instrument="HH")``.
 
     Raises
     ------
@@ -808,17 +766,17 @@ def model_characteristic(
         model, weights, "model_characteristic", "characteristic", params, waveforms
     )
     ann = _annotate(net, entry, values, lanes)
-    sites = (ann[name].to_pylist() for name in NSLC[:3])
+    codes = (ann[name].to_pylist() for name in (*NSLC[:3], "instrument"))
     outputs = [f"{_NAMES[model]}_{entry['labels'][int(i)]}" for i in ann["label"]]
     starts, rates = ann["start"].tolist(), ann["sampling_rate"].tolist()
     return annotation_spool(
-        zip(*sites, outputs, starts, rates, ann["data"], strict=True)
+        zip(*codes, outputs, starts, rates, ann["data"], strict=True)
     )
 
 
 def _sort(df: pd.DataFrame) -> pd.DataFrame:
-    """Both engines' tables in one order: by time, then id and phase."""
-    keys = ["time", "network", "station", "location", "phase_hint"]
+    """Both engines' tables in one order: by time, then codes and phase."""
+    keys = ["time", *NSLC, "phase_hint"]
     return df.sort_values(keys, kind="stable", ignore_index=True)
 
 

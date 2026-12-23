@@ -37,6 +37,11 @@ PROGRAMS = {
     "seis.surface.measure_dispersion": (None, {}),
     "seis.surface.pick_dispersion": (None, {}),
     "seis.surface.sensitivity": ("surface.DEFAULTS", {}),
+    "seis.taup.pierce_points": (None, {}),
+    "seis.taup.ray_paths": (None, {}),
+    "seis.taup.travel_time_grids": (None, {}),
+    "seis.taup.travel_time_table": (None, {}),
+    "seis.taup.travel_times": (None, {}),
     "seis.waveform.reject_windows": (None, {}),
     "seis.waveform.stack": (None, {}),
 }
@@ -63,11 +68,16 @@ INPUTS = {
 #: The options, each with its meaning, the same in every program. Limits begin
 #: with min_ or max_, numbers of something with n_.
 OPTIONS = {
+    "datum": "elevation of the model's surface (m above sea level)",
+    "extra_depths": "more depths to give pierce points at (m below sea level)",
     "fill_cc": "correlation of the differential times that have none",
     "freqmax": "upper end of the frequency band (Hz)",
     "freqmin": "lower end of the frequency band (Hz)",
+    "grid_spacing": "spacing of the nodes of a travel-time table or grid (m)",
     "guide": "points (period, velocity) that the curve passes",
     "lag_window": "the lags that are compared, from and to (s)",
+    "max_depth": "largest depth (m)",
+    "max_distance": "largest distance (m)",
     "max_dvv": "largest relative change of velocity that is searched",
     "max_over_std": "largest sample of a window in standard deviations of its channel",
     "max_rms": "largest RMS residual that is accepted (s)",
@@ -77,6 +87,9 @@ OPTIONS = {
     "min_snr": "least signal-to-noise ratio",
     "n_bootstrap": "number of bootstrap resamples",
     "n_modes": "number of modes, from the fundamental one up",
+    "phases": "the phases that are computed",
+    "projection": "map projection of the frame",
+    "receiver_depth": "depth of the receiver (m)",
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
     "side": "the lags of a correlation that are used: causal, acausal or both",

@@ -11,6 +11,8 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
+import taup_helpers as th
+from seis._seis import taup as _taup
 from shared import layers_dataset, node_grid
 
 import seis.io as sio
@@ -49,7 +51,7 @@ def no_warnings(f, *args, **kwargs):
 
 
 def test_arrays_units_and_order():
-    r = taup.travel_times_arrays([10000.0, 100000.0], 30 * DEG, phases=["S", "P", "pP"])
+    r = th.travel_times([10000.0, 100000.0], 30 * DEG, phases=["S", "P", "pP"])
     assert r["index"].tolist() == [0, 0, 0, 1, 1, 1]
     assert r["phase"].to_pylist() == ["P", "pP", "S"] * 2
     assert np.all(np.diff(r["time"][:3]) > 0) and np.all(np.diff(r["time"][3:]) > 0)
@@ -61,39 +63,35 @@ def test_arrays_units_and_order():
 
 
 def test_arrays_broadcast_and_receiver_depth():
-    a = taup.travel_times_arrays(10000.0, [20 * DEG, 40 * DEG], phases="P")
-    b = taup.travel_times_arrays(
+    a = th.travel_times(10000.0, [20 * DEG, 40 * DEG], phases="P")
+    b = th.travel_times(
         [10000.0, 10000.0], [20 * DEG, 40 * DEG], receiver_depth=[0.0, 0.0], phases="P"
     )
     np.testing.assert_array_equal(a["time"], b["time"])
-    buried = taup.travel_times_arrays(
-        10000.0, 90 * DEG, receiver_depth=50000.0, phases="P"
-    )
+    buried = th.travel_times(10000.0, 90 * DEG, receiver_depth=50000.0, phases="P")
     assert buried["time"][0] == pytest.approx(772.34, abs=0.02)  # TauP Java
 
 
 def test_arrays_errors():
     with pytest.raises(ValueError, match="phase"):
-        taup.travel_times_arrays(0.0, 1.0, phases="Xyz")
+        th.travel_times(0.0, 1.0, phases="Xyz")
     with pytest.raises(ValueError, match="phase names"):
-        taup.travel_times_arrays(0.0, 1.0, phases=[])
+        th.travel_times(0.0, 1.0, phases=[])
     with pytest.raises(ValueError, match="phase names"):
-        taup.travel_times_arrays(0.0, 1.0, phases=[1])
-    with pytest.raises(ValueError, match="1D array"):
-        taup.travel_times_arrays(np.zeros((2, 2)), 1.0)
+        th.travel_times(0.0, 1.0, phases=[1])
     with pytest.raises(ValueError):
-        taup.travel_times_arrays(-1.0, 1.0, phases="P")
+        th.travel_times(-1.0, 1.0, phases="P")
     with pytest.raises(ValueError):
-        taup.travel_times_arrays(0.0, np.nan, phases="P")
-    with pytest.raises(ValueError):
-        taup.travel_times_arrays([0.0, 1.0, 2.0], [1.0, 2.0], phases="P")
+        th.travel_times(0.0, np.nan, phases="P")
 
 
-def test_arrays_skipped_phases_warn_once():
+def test_skipped_phases_warn_once(synthetic):
     with pytest.warns(DataSkippedWarning, match=r"1 phase\(s\).*Pb") as w:
-        r = taup.travel_times_arrays([0.0, 5000.0], 1000.0, phases=["P", "Pb"])
+        df = taup.travel_times(
+            synthetic.catalog, synthetic.inventory, phases=["p", "P", "Pb"]
+        )
     assert len(w) == 1
-    assert "Pb" not in r["phase"].to_pylist()
+    assert len(df) and "Pb" not in set(df["phase"])
 
 
 def _no_moho():
@@ -111,8 +109,8 @@ def _no_moho():
 
 
 def test_p_prime_p_prime_is_pkppkp():
-    a = taup.travel_times_arrays(0.0, 60 * DEG, phases="P'P'")
-    b = taup.travel_times_arrays(0.0, 60 * DEG, phases="PKPPKP")
+    a = th.travel_times(0.0, 60 * DEG, phases="P'P'")
+    b = th.travel_times(0.0, 60 * DEG, phases="PKPPKP")
     np.testing.assert_array_equal(a["time"], b["time"])
     assert a["phase"].to_pylist() == ["P'P'"] * len(a["time"])
 
@@ -125,13 +123,11 @@ def test_model_inputs(tmp_path):
     d = 25 * DEG
 
     def p_time(model):
-        return taup.travel_times_arrays(10000.0, d, phases="P", velocity_model=model)[
-            "time"
-        ][0]
+        return th.travel_times(10000.0, d, phases="P", velocity_model=model)["time"][0]
 
     assert p_time("PREM") == p_time("prem") == p_time(str(_bundled("prem.nd")))
     profile = taup.io.read_nd(_bundled("prem.nd"))
-    assert taup.is_profile(profile) and not taup.is_profile(CRUST)
+    assert tcore._is_profile(profile) and not tcore._is_profile(CRUST)
     assert p_time(profile) == p_time("prem")
     path = tmp_path / "crust.tvel"
     path.write_text(TVEL)
@@ -192,9 +188,9 @@ def test_layered_model(monkeypatch):
     # what the error says to do: 1 km below sea level is 6 km below the top
     shifted = above.assign(depth=above["depth"] + 5000.0)
     at = {"velocity_model": shifted, "receiver_depth": 5000.0}
-    arrays = taup.travel_times_arrays(6000.0, 20000.0, phases="p", **at)
+    arrays = th.travel_times(6000.0, 20000.0, phases="p", **at)
     table = taup.travel_time_table(
-        grid_phases={"P": ["p"]}, max_distance=20000.0, max_depth=6000.0, **at
+        phases=["P"], max_distance=20000.0, max_depth=6000.0, **at
     )
     node = table[(table["depth"] == 6000.0) & (table["distance"] == 20000.0)]
     assert node["time"].tolist() == pytest.approx(arrays["time"][:1])
@@ -227,10 +223,8 @@ def test_layered_model(monkeypatch):
     low = velocity.layered_model(
         [1000.0, 20000.0, 35000.0], [5800.0, 6500.0, 8040.0], [3360.0, 3750.0, 4470.0]
     )
-    a = taup.travel_times_arrays(10000.0, 50 * DEG / 10, phases="P", velocity_model=low)
-    b = taup.travel_times_arrays(
-        10000.0, 50 * DEG / 10, phases="P", velocity_model=CRUST
-    )
+    a = th.travel_times(10000.0, 50 * DEG / 10, phases="P", velocity_model=low)
+    b = th.travel_times(10000.0, 50 * DEG / 10, phases="P", velocity_model=CRUST)
     assert a["time"].tolist() == b["time"].tolist()
 
 
@@ -243,7 +237,7 @@ def test_layered_models_have_no_core():
         [3300.0, 3700.0, 4500.0, 4600.0],
     )
     assert tcore._model(m).discontinuities["cmb"] == R
-    r = taup.travel_times_arrays(
+    r = th.travel_times(
         60000.0, [0.0, 1000.0, 300000.0], phases=["ttall"], velocity_model=m
     )
     phases = r["phase"].to_pylist()
@@ -255,7 +249,7 @@ def test_layered_models_have_no_core():
 
 def test_profile_checks():
     good = _no_moho()
-    assert taup.is_profile(good) and not taup.is_profile(CRUST)
+    assert tcore._is_profile(good) and not tcore._is_profile(CRUST)
     with pytest.raises(ValueError, match=r"needs the columns \['vs'\]"):
         tcore._model(good.drop(columns="vs"))
     with pytest.raises(ValueError, match="real numbers"):
@@ -316,8 +310,8 @@ def test_a_profile_is_a_table(tmp_path):
     profile = taup.io.read_nd(_bundled("prem.nd"))
     profile.to_csv(tmp_path / "prem.csv", index=False)
     back = pd.read_csv(tmp_path / "prem.csv")
-    want = taup.travel_times_arrays(1e4, 5e6, phases="PcP", velocity_model=profile)
-    got = taup.travel_times_arrays(1e4, 5e6, phases="PcP", velocity_model=back)
+    want = th.travel_times(1e4, 5e6, phases="PcP", velocity_model=profile)
+    got = th.travel_times(1e4, 5e6, phases="PcP", velocity_model=back)
     assert got["time"].tolist() == want["time"].tolist() and len(want["time"]) == 1
     # no name at all: an empty column read back is one of NaN
     back = back.assign(discontinuity=np.nan)
@@ -361,7 +355,7 @@ def test_travel_times_of_a_catalog(synthetic):
         origin["latitude"], origin["longitude"], st["latitude"], st["longitude"]
     )
     assert row["distance"] == pytest.approx(float(dist))
-    r = taup.travel_times_arrays(
+    r = th.travel_times(
         origin["depth"],
         row["distance"],
         phases=["p", "P", "s", "S"],
@@ -394,6 +388,11 @@ def test_pairs_without_an_arrival(synthetic):
         f"{without} of {n} event-station pair(s) without an arrival of any phase "
         "asked for (P, S)"
     )
+    # the paths and pierce points say the same
+    for function in (taup.ray_paths, taup.pierce_points):
+        with pytest.warns(DataSkippedWarning) as caught:
+            function(ds.catalog, ds.inventory, CRUST, phases=["P", "S"])
+        assert [str(w.message) for w in caught] == [message]
     both = ["p", "P", "s", "S"]
     df = no_warnings(taup.travel_times, ds.catalog, ds.inventory, CRUST, phases=both)
     assert len(df.groupby(["event_id", "station"])) == n
@@ -410,6 +409,22 @@ def test_travel_times_skips_and_clamps(synthetic):
     ):
         df = taup.travel_times(small, synthetic.inventory, CRUST, phases="ttp")
     assert set(df["event_id"]) == {str(up.resource_id), str(last.resource_id)}
+
+
+def test_sources_above_the_ground_warn_once(synthetic):
+    """One warning for a call, with the number of events, whatever the number of
+    stations, their elevations and the phases."""
+    high = synthetic.catalog[:3].copy()
+    for event in high[:2]:
+        event.origins[0].depth = -2500.0
+    chans = core.channel_table(synthetic.inventory)
+    chans = chans.assign(elevation=100.0 * (chans["station"].rank(method="dense") - 1))
+    for function in (taup.travel_times, taup.ray_paths, taup.pierce_points):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            function(high, chans, CRUST, phases=["p", "P", "s", "S"])
+        [message] = [str(w.message) for w in caught if w.category is AdjustedWarning]
+        assert message.startswith("2 event(s) above the model's top"), message
 
 
 def test_travel_times_receivers_below_and_above(synthetic):
@@ -432,7 +447,7 @@ def test_travel_times_receivers_below_and_above(synthetic):
         )
         for st, top, rd in cases:
             row = df[df["station"] == st].iloc[0]
-            r = taup.travel_times_arrays(
+            r = th.travel_times(
                 origin["depth"] + top,
                 row["distance"],
                 receiver_depth=rd,
@@ -467,7 +482,7 @@ def test_travel_time_table():
     assert t["phase"].dtype == "str" and t.index.equals(pd.RangeIndex(len(nodes)))
     assert t.attrs == {"model": "seis", "spacing": 5000.0, "receiver_depth": 0.0}
     # the first of the P phases at one node, from the arrays
-    r = taup.travel_times_arrays(10000.0, 50000.0, phases="ttp", velocity_model=CRUST)
+    r = th.travel_times(10000.0, 50000.0, phases="ttp", velocity_model=CRUST)
     k = np.argmin(r["time"])
     [node] = t.query("phase == 'P' and distance == 50000 and depth == 10000").to_dict(
         "records"
@@ -477,22 +492,24 @@ def test_travel_time_table():
     assert node_grid(t, "P").loc[0.0, 0.0] == 0.0
 
 
-def test_travel_time_table_phase_lists():
-    t = taup.travel_time_table(
-        CRUST,
-        grid_phases={"Pg": ["Pg"], "first": ["p", "P", "Pn", "Pg"]},
-        grid_spacing=10000.0,
-        max_distance=300000.0,
-        max_depth=10000.0,
+def test_travel_time_table_options(synthetic):
+    both = taup.travel_time_table(CRUST, max_distance=5000.0, max_depth=5000.0)
+    for phase in ("P", "S"):
+        one = taup.travel_time_table(
+            CRUST, phases=[phase], max_distance=5000.0, max_depth=5000.0
+        )
+        want = both[both["phase"] == phase].reset_index(drop=True)
+        pd.testing.assert_frame_equal(one, want)
+    # a string is one name
+    one = taup.travel_time_table(
+        CRUST, phases="S", max_distance=5000.0, max_depth=5000.0
     )
-    assert t["phase"].unique().tolist() == ["Pg", "first"]
-    pg, first = (node_grid(t, p).to_numpy() for p in ("Pg", "first"))
-    assert np.isnan(pg).any() and np.isfinite(first).all()
-    assert ((first <= pg) | np.isnan(pg)).all()
-    with pytest.raises(ValueError, match="grid_phases is a mapping"):
-        taup.travel_time_table(grid_phases=["P"])
-    with pytest.raises(ValueError, match="labels"):
-        taup.travel_time_table(grid_phases={"": ["P"]})
+    assert set(one["phase"]) == {"S"}
+    for bad in ([], ["Pn"], ["P", "PcP"], "PP", "PS", "", {"P": ["Pg"]}):
+        with pytest.raises(ValueError, match="phases: must be 'P', 'S' or both"):
+            taup.travel_time_table(phases=bad)
+        with pytest.raises(ValueError, match="phases: must be 'P', 'S' or both"):
+            taup.travel_time_grids(synthetic.inventory, phases=bad)
     with pytest.raises(ValueError, match="grid_spacing"):
         taup.travel_time_table(grid_spacing=0.0)
     with pytest.raises(ValueError, match="max_depth"):
@@ -562,6 +579,10 @@ def test_grids_locate_with_nonlinloc(synthetic):
 def test_grids_errors(synthetic):
     with pytest.raises(ValueError, match="no stations"):
         taup.travel_time_grids(core.channel_table(synthetic.inventory).iloc[:0])
+    with pytest.raises(ValueError, match="no stations"):
+        taup.travel_times(
+            synthetic.catalog, core.channel_table(synthetic.inventory).iloc[:0]
+        )
 
 
 def test_grids_keep_station_elevations(synthetic):
@@ -630,14 +651,10 @@ def test_phase_names_must_end_at_the_receiver():
     stops there (found by review: ``Pv410`` won P's first arrival by 6.9 s
     with a NaN incidence angle)."""
     with pytest.raises(ValueError, match="Pv410 ends in v410"):
-        taup.travel_time_table(
-            grid_phases={"P": ["P"], "Pmix": ["P", "Pv410"]},
-            max_distance=2000.0,
-            max_depth=2000.0,
-        )
+        th.travel_times(0.0, 10 * DEG, phases=["P", "Pv410"])
     for name in ("Pv410", "PKi", "PKKdiff", "PP^410", ""):
         with pytest.raises(ValueError, match="invalid phase name"):
-            taup.travel_times_arrays(0.0, 10 * DEG, phases=[name])
+            th.travel_times(0.0, 10 * DEG, phases=[name])
 
 
 def test_small_planets_and_the_antipode(tmp_path, synthetic):
@@ -654,9 +671,9 @@ def test_small_planets_and_the_antipode(tmp_path, synthetic):
     profile = taup.io.read_nd(crust)
     profile.attrs["radius"] = 1.0
     with pytest.raises(ValueError, match="radius attr"):
-        taup.travel_times_arrays(0.0, 1000.0, velocity_model=profile)
+        th.travel_times(0.0, 1000.0, phases="P", velocity_model=profile)
     profile.attrs["radius"] = 60000.0
-    small = taup.travel_times_arrays(0.0, 1000.0, phases="P", velocity_model=profile)
+    small = th.travel_times(0.0, 1000.0, phases="P", velocity_model=profile)
     assert len(small["time"]) and np.isfinite(small["time"]).all()
     with pytest.raises(ValueError, match="past the antipode"):
         taup.travel_time_table(max_distance=math.pi * R + 1.0)
@@ -676,11 +693,11 @@ def test_unknown_model_names():
 
     for name in ("iasp92", "ak135f", "jb"):
         with pytest.raises(ValueError, match=r"unknown model .*ak135, iasp91, prem"):
-            taup.travel_times_arrays(0.0, 1000.0, velocity_model=name)
+            th.travel_times(0.0, 1000.0, phases="P", velocity_model=name)
         with pytest.raises(ValueError, match="obspy/taup/data"):
             TauPyModel(name)
     with pytest.raises(FileNotFoundError):
-        taup.travel_times_arrays(0.0, 1000.0, velocity_model="models/iasp92")
+        th.travel_times(0.0, 1000.0, phases="P", velocity_model="models/iasp92")
 
 
 # ---------------------------------------------------------------- files
@@ -714,7 +731,7 @@ def test_a_model_in_metres_is_refused(tmp_path):
     path = tmp_path / "metres.tvel"
     path.write_text("m\nm\n0 5800 3400\n6371000 5800 3400\n")
     with pytest.raises(ValueError, match=r"slowness layers.*units, m and m/s \(km"):
-        taup.travel_times_arrays(0.0, 1000.0, velocity_model=path)
+        th.travel_times(0.0, 1000.0, phases="P", velocity_model=path)
 
 
 def test_seis_io_formats(tmp_path):
@@ -740,14 +757,6 @@ def test_seis_io_formats(tmp_path):
     )
 
 
-def test_defaults_are_read_only():
-    assert taup.DEFAULTS["velocity_model"] == "iasp91"
-    assert dict(taup.DEFAULTS["grid_phases"]) == {"P": ("ttp",), "S": ("tts",)}
-    with pytest.raises(TypeError):
-        taup.DEFAULTS["phases"] = ("P",)  # type: ignore[index]
-    assert taup.MODELS == ("ak135", "iasp91", "prem")
-
-
 # ---------------------------------------------------------------- review
 
 
@@ -755,8 +764,8 @@ def test_huge_distances_wrap():
     """A huge finite distance is its remainder of a lap (ObsPy's loop never
     ends for 1e30 m)."""
     degrees = 1e30 / R * (180.0 / math.pi) % 360.0
-    a = taup.travel_times_arrays(10000.0, 1e30, phases="P")
-    b = taup.travel_times_arrays(10000.0, degrees * DEG, phases="P")
+    a = th.travel_times(10000.0, 1e30, phases="P")
+    b = th.travel_times(10000.0, degrees * DEG, phases="P")
     assert len(a["time"]) == 1
     assert a["time"] == pytest.approx(b["time"], rel=1e-9)
 
@@ -779,22 +788,17 @@ def test_tables_of_a_deeper_receiver():
     )
 
 
-def test_tables_warn_skipped_phases_once(synthetic):
+def test_tables_warn_skipped_phases_once(synthetic, monkeypatch):
+    """A phase that the model cannot have, once for P and S and all depths."""
+    groups = {"P": ["0kmps", "p", "P"], "S": ["0kmps", "s", "S"]}
+    monkeypatch.setattr(tcore, "_FIRST", groups)
+    small = {"max_distance": 2000.0, "max_depth": 2000.0}
     with pytest.warns(DataSkippedWarning, match="0kmps") as record:
-        table = taup.travel_time_table(
-            grid_phases={"P": ["0kmps", "p", "P"], "S": ["0kmps", "s", "S"]},
-            max_distance=2000.0,
-            max_depth=2000.0,
-        )
+        table = taup.travel_time_table(**small)
     assert len([w for w in record if w.category is DataSkippedWarning]) == 1
     assert np.isfinite(table["time"]).all()
     with pytest.warns(DataSkippedWarning) as record:
-        taup.travel_time_grids(
-            synthetic.inventory,
-            grid_phases={"P": ["0kmps", "p", "P"]},
-            max_distance=2000.0,
-            max_depth=2000.0,
-        )
+        taup.travel_time_grids(synthetic.inventory, **small)
     assert len([w for w in record if w.category is DataSkippedWarning]) == 1
 
 
@@ -807,7 +811,7 @@ def test_sizes_are_checked_before_arrays_are_made(synthetic, monkeypatch):
         taup.travel_time_table(grid_spacing=50.0, max_distance=1e6, max_depth=1e6)
     with pytest.raises(ValueError, match="times grid_spacing"):
         taup.travel_time_grids(synthetic.inventory, grid_spacing=1e-310)
-    monkeypatch.setattr(tcore, "LIMITS", {"max_queries": 10})
+    monkeypatch.setattr(tcore, "_MAX_QUERIES", 10)
     with pytest.raises(ValueError, match="split the catalog"):
         taup.travel_times(synthetic.catalog, synthetic.inventory, phases="P")
 
@@ -816,10 +820,8 @@ def test_model_inputs_review(tmp_path):
     # a compressed TauP file is read as one (ak135 has a fluid core)
     gz = tmp_path / "ak135.tvel.gz"
     gz.write_bytes(gzip.compress(_bundled("ak135.tvel").read_bytes()))
-    a = taup.travel_times_arrays(10000.0, 150 * DEG, phases="PKP", velocity_model=gz)
-    b = taup.travel_times_arrays(
-        10000.0, 150 * DEG, phases="PKP", velocity_model="ak135"
-    )
+    a = th.travel_times(10000.0, 150 * DEG, phases="PKP", velocity_model=gz)
+    b = th.travel_times(10000.0, 150 * DEG, phases="PKP", velocity_model="ak135")
     assert a["time"].tolist() == b["time"].tolist() and len(a["time"])
     # a 3D model is a ValueError, as its file is
     grid = velocity.layered_to_grid(
@@ -830,7 +832,7 @@ def test_model_inputs_review(tmp_path):
         projection="AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
     )
     with pytest.raises(ValueError, match="1D velocity models only"):
-        taup.travel_times_arrays(0.0, 1000.0, velocity_model=grid)
+        th.travel_times(0.0, 1000.0, phases="P", velocity_model=grid)
 
 
 def test_errors_name_the_first_bad_query_in_metres():
@@ -838,13 +840,13 @@ def test_errors_name_the_first_bad_query_in_metres():
     z[3], z[40] = -1.0, 7e6
     for _ in range(10):
         with pytest.raises(ValueError, match=r"source_depth\[3\]: .* m\), got -1$"):
-            taup.travel_times_arrays(z, 1000.0, phases="P")
+            th.travel_times(z, 1000.0, phases="P")
 
 
 def test_slow_surface_waves_are_skipped():
     slow = "0." + "0" * 305 + "1kmps"
-    with pytest.warns(DataSkippedWarning, match="too small"):
-        r = taup.travel_times_arrays(0.0, 1000.0, phases=[slow, "4kmps"])
+    r = th.travel_times(0.0, 1000.0, phases=[slow, "4kmps"])
+    assert "too small" in r["skipped"][0][1]
     assert np.isfinite(r["time"]).all() and set(r["phase"].to_pylist()) == {"4kmps"}
 
 
@@ -865,12 +867,9 @@ def test_results_are_read_only():
         assert not t[name].values.flags.writeable
 
 
-def test_limits_and_defaults():
-    assert taup.LIMITS["max_queries"] == 2**26
-    assert taup.LIMITS["max_slowness_layers"] == 10_000
-    assert taup.DEFAULTS["receiver_depth"] == 0.0
-    with pytest.raises(TypeError):
-        taup.LIMITS["max_queries"] = 1
+def test_limits():
+    assert _taup.LIMITS["max_queries"] == 2**26
+    assert _taup.LIMITS["max_slowness_layers"] == 10_000
 
 
 def test_import_seis_reaches_taup():
@@ -892,6 +891,5 @@ def test_runs_on_the_seis_pool():
         "from seis import taup\n"
         "from seis.taup.compat import TauPyModel\n"
         "TauPyModel('iasp91').get_travel_times(10.0, 30.0)\n"
-        "taup.travel_times_arrays([0.0, 1e4, 2e4], 1e6)\n"
         "taup.travel_time_table(max_distance=3000.0, max_depth=3000.0)\n"
     )

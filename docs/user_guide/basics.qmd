@@ -36,7 +36,7 @@ What every program takes and returns, in which units. The location, relocation a
   | `hdd.relocate_tables` | a catalog or event tables, stations and differential times | one DataFrame row per event: its new location, errors and status |
   | `octo.associate_tables` | pick and station DataFrames shaped like PyOcto's, in m | PyOcto-shaped events and assignments, in m |
 
-- **Arrays:** each program also has an `_arrays` form on numpy arrays, for pipelines that skip catalogs (`locate_arrays`, `relocate_arrays`, `focal_mechanisms_arrays`, `associate_arrays`). It also returns what a catalog cannot hold, such as NonLinLoc's pdf samples and GrowClust's bootstrap samples. Numbers come back as numpy arrays and text columns as pyarrow string arrays: `.to_pylist()` (or `.as_py()` of one value) gives Python strings.
+- **Arrays:** each program also has an `_arrays` form on numpy arrays, for pipelines that skip catalogs (`locate_arrays`, `relocate_arrays`, `focal_mechanisms_arrays`, `associate_arrays`). It also returns what a catalog cannot hold, such as NonLinLoc's pdf samples and GrowClust's bootstrap samples. Numbers come back as numpy arrays and text columns as pyarrow string arrays (numpy arrays from HASH): `.to_pylist()` (or `.as_py()` of one value) gives Python strings.
 - **Read:** picks, each event's preferred origin (else its last) and its arrivals. Of each event, the first P and the first S pick at a station are used, and picks whose evaluation status is rejected are not ([Check your picks](check_picks.qmd)).
 - **Phases:** first arrivals only: `P`, `Pg`, `Pn`, `Pb`, `P*` and the same for S (`seis.core.select.FIRST_ARRIVALS`). Depth and core phases (`pP`, `PKP`) are ignored.
 

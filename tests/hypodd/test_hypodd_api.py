@@ -451,7 +451,7 @@ def test_picks_left_out_are_named(dataset):
         ),
         (
             MissingStationWarning,
-            "1 pick(s) at stations without coordinates dropped: XX.NOPE",
+            "1 pick(s) at stations without coordinates left out: XX.NOPE",
         ),
         (
             DuplicatePickWarning,
@@ -939,7 +939,7 @@ def test_unknown_differential_time_rows_are_dropped(dataset):
     assert [w.category for w in record].count(DifferentialTimeSkippedWarning) == 2
     # A row of an unknown event at an unknown station counts once, as of an
     # unknown event.
-    assert events.startswith("4 differential time(s) of unknown (or skipped)")
+    assert events.startswith("4 differential time(s) of unknown or left-out")
     assert "smi:local/unknown" in events and "smi:local/other" in events
     assert stations.startswith("2 differential time(s) at stations without")
     assert "XX.NOPE" in stations

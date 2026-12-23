@@ -103,7 +103,7 @@ def test_read_files_of_the_published_formats(formats):
     # The pick at XYZ, which station.dat does not list, is dropped and named.
     with pytest.warns(
         MissingStationWarning,
-        match=r"^1 pick\(s\) at 1 station\(s\) without coordinates, dropped: XYZ$",
+        match=r"^1 pick\(s\) at 1 station\(s\) without coordinates left out: XYZ$",
     ):
         phase_events, picks = io.read_phase(formats / "phase.dat", stations=stations)
     _frames_equal(phase_events, events.iloc[:2])
@@ -358,7 +358,7 @@ def test_read_inputs_relocates_as_relocate_arrays(tmp_path):
     parameters all carry over. File names are read from the directory of
     hypoDD.inp, not the working directory."""
     write_hypodd_files(tmp_path, **INP)
-    with pytest.warns(DifferentialTimeSkippedWarning, match=r"OTC -999\) dropped"):
+    with pytest.warns(DifferentialTimeSkippedWarning, match=r"OTC -999\) left out"):
         inputs = io.read_inputs(tmp_path / "hypoDD.inp")
     out = hypodd.relocate_tables(**inputs)
     expected = hypodd.relocate_arrays(**file_arrays(tmp_path))["events"]

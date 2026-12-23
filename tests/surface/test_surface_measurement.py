@@ -236,8 +236,8 @@ def test_one_record_of_many_events(earthquakes, measured):
         )
     texts = [str(w.message) for w in caught if w.category is sw.EventSkippedWarning]
     assert len(texts) == 2
-    assert "no reference origin" in texts[0] and "nowhere" in texts[0]
-    assert "no record holds the surface waves" in texts[1] and "late" in texts[1]
+    assert "without a reference origin" in texts[0] and "nowhere" in texts[0]
+    assert "surface waves no record holds" in texts[1] and "late" in texts[1]
     want = measured[(measured.seed_id == "XX.D..XXZ") & (measured.wave == "rayleigh")]
     want = want[want.event_id.isin(events.event_id[:3])]
     np.testing.assert_allclose(got.velocity, want.velocity, rtol=1e-6)

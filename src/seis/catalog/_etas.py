@@ -16,10 +16,9 @@ from seis.catalog._decluster import _events
 from seis.catalog._magnitudes import DEFAULTS
 from seis.citations import cite
 from seis.core import tables as T
-from seis.core._warn import warn
+from seis.core._warn import search_stopped
 from seis.core.select import reference_origins
 from seis.core.times import epoch_seconds, from_seconds
-from seis.warnings import PoorFitWarning
 
 
 def _corners(region) -> list[list[float]]:
@@ -179,7 +178,8 @@ def fit_etas(
     ids, columns = _events(tables)
     found = _catalog.fit_etas(*columns, completeness_magnitude, corners, **params)
     if not found["converged"]:
-        warn(PoorFitWarning, "the fit of the ETAS model stopped before its best one")
+        what = "a region that the seismicity fills, or more events"
+        search_stopped("parameters", what)
     names = ("parameter", "value", "uncertainty", "lower", "upper", "resolution")
     parameters = pd.DataFrame(found["parameters"], columns=names)
     parameters.attrs = {

@@ -458,7 +458,7 @@ def _filtered(found, periods, velocities):
             yield record, waves
     _warn.warn_events(
         sw.MissingWaveformWarning,
-        "left out (samples that are NaN or infinite)",
+        "with samples that are NaN or infinite left out",
         broken,
         noun="record(s)",
         count=len(broken),

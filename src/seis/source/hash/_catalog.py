@@ -122,7 +122,7 @@ def _known(values) -> np.ndarray:
 
 
 def _events(tables: T.EventTables, bottom: float | None):
-    """The events with a usable reference origin, and the skipped ones."""
+    """The events with a usable reference origin, and those left out."""
     ev = tables.events
     position = ["latitude", "longitude", "depth"]
     ref, complete, _ = usable_origins(tables, position)

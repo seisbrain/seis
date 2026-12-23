@@ -47,7 +47,6 @@ from seis.locate._relocated import carried_arrivals, read_arrivals
 from seis.locate.growclust._catalog import PROGRAM, n_events, origin_rows
 from seis.warnings import (
     DifferentialTimeSkippedWarning,
-    EventSkippedWarning,
     GridSourceWarning,
     MissingCorrelationWarning,
     MissingStationWarning,
@@ -887,11 +886,8 @@ def _inputs(
     depth = events["depth"].to_numpy(np.float64)
     # (An unknown depth is not taken as 0: the event is left out.)
     usable = (ns != _NAT) & np.isfinite(lat) & np.isfinite(lon) & np.isfinite(depth)
-    _warn.warn_events(
-        EventSkippedWarning,
-        "without a usable origin (time, latitude, longitude and depth) left out",
-        ids[~usable],
-        noun="event(s)",
+    _warn.skip_events(
+        "without a usable origin (time, latitude, longitude and depth)", ids[~usable]
     )
     rows = np.flatnonzero(usable)
     index = pd.Index(ids[rows])

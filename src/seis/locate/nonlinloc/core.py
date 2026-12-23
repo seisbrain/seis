@@ -58,7 +58,6 @@ from seis.locate import _delays
 from seis.locate.nonlinloc._catalog import collect, label_delays, result_rows
 from seis.warnings import (
     DuplicatePickWarning,
-    EventSkippedWarning,
     GridFailedWarning,
     LocationFailedWarning,
     PickSkippedWarning,
@@ -1019,8 +1018,8 @@ def locate_arrays(
     Warns
     -----
     PickSkippedWarning
-        One warning per call counting the picks the location dropped, by
-        reason (`DROP_REASONS`) and phase, e.g. `"60 pick(s) dropped by the
+        One warning per call counting the picks the location left out, by
+        reason (`DROP_REASONS`) and phase, e.g. `"60 pick(s) left out of the
         location: no_grid (S 55, P 5)"`; the rows are in `dropped_pick`.
     DuplicatePickWarning
         The same for picks dropped as duplicates.
@@ -1110,7 +1109,7 @@ def locate_arrays(
 
 def _warn_dropped(out: dict, phase) -> None:
     """
-    The warnings of `locate_arrays` about the picks the location dropped:
+    The warnings of `locate_arrays` about the picks the location left out:
     one `DuplicatePickWarning` and one `PickSkippedWarning` (the other
     reasons), each counting the picks by reason and phase.
     """
@@ -1134,7 +1133,7 @@ def _warn_dropped(out: dict, phase) -> None:
         ]
         _warn.warn_events(
             category,
-            "dropped by the location",
+            "left out of the location",
             items,
             noun="pick(s)",
             count=int(keep.sum()),
@@ -1634,12 +1633,7 @@ def locate(
         .to_numpy(dtype=object)[np.setdiff1d(np.arange(len(ev)), order)]
         .tolist()
     )
-    _warn.warn_events(
-        EventSkippedWarning,
-        "without usable picks skipped",
-        skipped,
-        count=len(skipped),
-    )
+    _warn.skip_events("without usable picks", skipped)
     if not len(order):
         return T.output_results(catalog, tables, {})
 

@@ -23,13 +23,23 @@ from seis.core._params import Defaults
 from seis.examples import DEFAULT_MODEL as MODEL
 
 #: Every public function: where in ``seis._seis`` its defaults are (None for one
-#: that has no binding), and what a call needs besides the parameters without a
-#: default.
+#: that has no binding, ``:mwcs`` for one entry of them), and what a call needs
+#: besides the parameters without a default.
 PROGRAMS = {
     "seis.detect.associate": (None, {}),
     "seis.detect.make_detectors": (None, {}),
     "seis.detect.scan": (None, {}),
+    "seis.dvv.dtw": ("dvv.DEFAULTS:dtw", {}),
+    "seis.dvv.mwcs": ("dvv.DEFAULTS:mwcs", {}),
+    "seis.dvv.stretching": ("dvv.DEFAULTS:stretching", {}),
+    "seis.dvv.wcc": ("dvv.DEFAULTS:wcc", {}),
     "seis.locate.growclust.relocate": ("growclust.DEFAULTS", {"velocity_model": MODEL}),
+    "seis.surface.dispersion": ("surface.DEFAULTS", {}),
+    "seis.surface.dispersion_energy": (None, {}),
+    "seis.surface.invert_dispersion": (None, {}),
+    "seis.surface.measure_dispersion": (None, {}),
+    "seis.surface.pick_dispersion": (None, {}),
+    "seis.surface.sensitivity": ("surface.DEFAULTS", {}),
     "seis.taup.pierce_points": (None, {}),
     "seis.taup.ray_paths": (None, {}),
     "seis.taup.travel_time_grids": (None, {}),
@@ -37,6 +47,8 @@ PROGRAMS = {
     "seis.taup.travel_times": (None, {}),
     "seis.waveform.cluster": ("xcorr.CLUSTER_DEFAULTS", {}),
     "seis.waveform.correlation_differential_times": ("xcorr.DEFAULTS", {}),
+    "seis.waveform.reject_windows": (None, {}),
+    "seis.waveform.stack": (None, {}),
     "seis.waveform.trim_to": (None, {}),
 }
 
@@ -48,15 +60,24 @@ GUIDES = {
 #: What a function reads.
 INPUTS = {
     "catalog": "the events, of any kind",
+    "correlations": "patches of Patch.correlate()",
+    "current": "the waveforms compared with the reference",
+    "curves": "a table of dispersion curves",
     "detections": "the table of seis.detect.scan()",
     "detectors": "those of seis.detect.make_detectors()",
     "differential_times": "the table of seis.locate.check_differential_times()",
+    "distance": "from the source to each channel, in place of stations (m)",
     "grids": "travel-time grids of the stations",
+    "image": "patches of heights by velocity and frequency",
     "noise": "records without the events of the catalog",
+    "periods": "of the waves (s)",
+    "reference": "one waveform",
     "references": "the events with their picks, or the result of a clustering",
     "stations": "an inventory or a station table",
+    "velocities": "of the waves (m/s): a list, or a pair to search between",
     "velocity_model": "a table or a file",
-    "waveforms": "the records, of any kind",
+    "waveforms": "anything seis.spool() reads",
+    "windows": "patches of equal length",
 }
 
 #: The options, each with its meaning, the same in every program. Limits begin
@@ -69,20 +90,29 @@ OPTIONS = {
     "false_alarm_rate": "false detections that are expected in a day",
     "fill_cc": "correlation of the differential times that have none",
     "fill_value": "what stands for samples that are missing",
+    "freqmax": "upper end of the frequency band (Hz)",
+    "freqmin": "lower end of the frequency band (Hz)",
     "grid_spacing": "spacing of the nodes of a travel-time table or grid (m)",
+    "guide": "points (period, velocity) that the curve passes",
+    "lag_window": "the lags that are compared, from and to (s)",
     "linkage": "how the similarity of two clusters follows from that of their members",
     "max_depth": "largest depth (m)",
     "max_distance": "largest distance (m)",
+    "max_dvv": "largest relative change of velocity that is searched",
     "max_lag": "longest delay between two waveforms that is looked for (s)",
+    "max_over_std": "largest sample of a window in standard deviations of its channel",
     "max_rms": "largest RMS residual that is accepted (s)",
     "max_separation": "largest distance between the hypocentres of two events (m)",
     "max_time_difference": "how far the origin times of one event may differ (s)",
     "min_cc": "correlation from which two waveforms are alike",
     "min_good_cc": "correlation from which a time is good; the others are used too",
+    "min_height": "least height of a peak",
     "min_obs": "fewest times that must link two events",
     "min_separation": "least time between two detections (s)",
+    "min_snr": "least signal-to-noise ratio",
     "min_stations": "fewest stations that must have detected an event",
     "n_bootstrap": "number of bootstrap resamples",
+    "n_modes": "number of modes, from the fundamental one up",
     "phase": "the picks that a window is cut at, P or S",
     "phases": "the phases that are computed",
     "post": "end of the window (s after the pick)",
@@ -91,6 +121,15 @@ OPTIONS = {
     "receiver_depth": "depth of the receiver (m)",
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
+    "side": "the lags of a correlation that are used: causal, acausal or both",
+    "smoothing_length": "depths over which a change of the model is alike (m)",
+    "vp_rule": "how vp follows vs",
+    "vs_uncertainty": "of the start model (m/s)",
+    "wave": "rayleigh or love",
+    "wavelengths": "the least and the largest that are picked (m)",
+    "window_length": "of the windows that a record is cut into (s)",
+    "window_step": "from one window to the next (s)",
+    "zero_lag": "time from the first sample to zero lag (s)",
 }
 
 PACKAGES = sorted({name.rpartition(".")[0] for name in PROGRAMS})
@@ -103,7 +142,11 @@ def found(path: str):
 
 
 def rusts(defaults: str | None) -> Defaults:
-    return Defaults(found(f"seis._seis.{defaults}") if defaults else {})
+    if not defaults:
+        return Defaults({})
+    path, _, entry = defaults.partition(":")
+    values = found(f"seis._seis.{path}")
+    return Defaults(values[entry] if entry else values)
 
 
 def settings_of(package: str) -> Defaults:
@@ -119,10 +162,11 @@ def parameters(function) -> dict:
 
 
 def options(function) -> dict:
-    """The options of a function and their defaults."""
+    """The options of a function and their defaults, None for one that must be
+    given, as in Rust."""
     given = {k: p for k, p in parameters(function).items() if k not in INPUTS}
     assert all(p.kind is p.KEYWORD_ONLY for p in given.values())
-    return {k: p.default for k, p in given.items()}
+    return {k: None if p.default is p.empty else p.default for k, p in given.items()}
 
 
 def functions(package: str) -> dict:
@@ -165,7 +209,7 @@ def test_option_names():
 def test_defaults_are_rusts(package):
     """Every parameter of the binding is an option of the function or one of
     ``SETTINGS``, with its default. An option that the binding doesn't know
-    is the wrapper's own."""
+    is the wrapper's own, and so are the settings of functions without one."""
     settings = settings_of(package)
     assert isinstance(settings, Defaults)
     known = set()
@@ -174,7 +218,8 @@ def test_defaults_are_rusts(package):
         assert not given.keys() & settings.keys()
         assert {k: (given | settings).get(k, "none") for k in rust} == rust
         known |= rust.keys()
-    assert settings.keys() <= known
+    bound = all(rust for _, rust in functions(package).values())
+    assert settings.keys() <= known or not bound
 
 
 @pytest.mark.parametrize(

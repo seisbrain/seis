@@ -1,7 +1,6 @@
 """
 Wall time of the dv/v measurements of seis against SeisDvv.jl, on 1000
-current traces of 4000 samples (a coda of 200 s at 20 Hz, measured from 20
-to 180 s).
+current traces of 4000 samples (200 s at 20 Hz, measured from 20 to 180 s).
 
 SeisDvv.jl runs through `seis.test.reference.dvv` (set ``SEIS_SEISDVV_PROJECT``
 and ``SEIS_JULIA``) on one Julia thread, its loop over current traces
@@ -35,18 +34,18 @@ FS = 20.0
 TIMER = """
 import json, sys, time
 import numpy as np
-import seis.waveform as wf
-from seis import examples
+from seis import dvv, examples
 n, method, params = int(sys.argv[1]), sys.argv[2], json.loads(sys.argv[3])
 params = {k: (np.inf if v == "inf" else v) for k, v in params.items()}
 ref, cur = examples.make_dvv_pair(dvv=np.linspace(-0.01, 0.01, n), noise=0.2,
                                  duration=199.95, seed=1)
-r, c = ref.data[0], np.concatenate([p.data for p in cur])
-f = getattr(wf, method + "_arrays")
+ref, cur = (w.select(lag_time=(0, None)) for w in (ref, cur))
+settings = {k: params.pop(k) for k in list(params) if k in dvv.SETTINGS}
+f = getattr(dvv, method)
 best = np.inf
 for _ in range(3):
     t0 = time.perf_counter()
-    f(r, c, 20.0, lag_window=(20.0, 180.0), **params)
+    f(ref, cur, lag_window=(20.0, 180.0), **params, settings=settings)
     best = min(best, time.perf_counter() - t0)
 print(best)
 """
@@ -75,8 +74,9 @@ def main():
     reference, current = examples.make_dvv_pair(
         dvv=np.linspace(-0.01, 0.01, N), noise=0.2, duration=199.95, seed=1
     )
-    r = reference.data[0]
-    c = np.concatenate([p.data for p in current])
+    after = (0, None)  # the positive lags
+    r = reference.select(lag_time=after).data[0]
+    c = np.concatenate([p.data for p in current.select(lag_time=after)])
     assert c.shape == (N, 4000), c.shape
     jobs = [
         dict(

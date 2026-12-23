@@ -17,7 +17,7 @@
 //! windows by the same `|delay| <= max_dvv * |lag|`). Integer lags are
 //! searched one sample beyond it, so that a delay at the bound can be told
 //! from one inside: a window whose refined delay exceeds the bound is
-//! `at_bound` and not fitted. Bounding the search keeps a window from
+//! not fitted. Bounding the search keeps a window from
 //! jumping to a correlation peak a whole period away (cycle skipping) when
 //! the real delays are smaller than half a period.
 //!
@@ -69,7 +69,7 @@ impl Default for Params {
     fn default() -> Self {
         Self {
             lag_window: None,
-            side: Side::Causal,
+            side: Side::Both,
             window_length: None,
             window_step: None,
             max_dvv: None,
@@ -103,7 +103,7 @@ impl Params {
 
 /// The largest `max_dvv` that keeps the search of every window within half
 /// a period of its frequency: the smallest `1 / (2 f_k |t_k|)` over the
-/// windows of frequency `window_frequency` (Hz) and central lag
+/// windows of mean frequency `window_frequency` (Hz) and central lag
 /// `window_lag` (s); a window with a frequency or lag that is not positive
 /// (NaN: no energy) sets no limit, and with none left the result is
 /// infinite.
@@ -173,19 +173,11 @@ pub struct Output {
     /// The delay of each window (s): positive when the current trace
     /// arrives later; NaN for a window without a positive correlation.
     pub delay: Array2<f64>,
-    /// The correlation coefficient of each window at its delay.
-    pub window_cc: Array2<f64>,
-    /// The window's delay lies beyond its search bound (`max_dvv` times
-    /// its central lag): the correlation peak within the bound sits at the
-    /// bound, and the window is not fitted.
-    pub at_bound: Array2<bool>,
-    /// The window's delay was fitted (finite and not `at_bound`, of a
-    /// measured trace).
+    /// The window's delay was fitted: finite, not beyond the search bound
+    /// (`max_dvv` times its central lag), and of a measured trace.
     pub used: Array2<bool>,
-    /// The mean frequency (Hz) of the power spectrum of each tapered
-    /// window of the reference (NaN for a window without energy).
-    pub window_frequency: Vec<f64>,
-    /// [`safe_max_dvv`] of `window_frequency` and `window_lag`.
+    /// [`safe_max_dvv`] of the mean frequency of each tapered window of the
+    /// reference and of `window_lag`.
     pub safe_max_dvv: f64,
 }
 
@@ -376,22 +368,16 @@ pub fn wcc(input: &Input<'_>, params: &Params) -> Result<Output> {
         n_windows: Vec::with_capacity(n),
         status: Vec::with_capacity(n),
         delay: Array2::from_elem((n, nw), f64::NAN),
-        window_cc: Array2::from_elem((n, nw), f64::NAN),
-        at_bound: Array2::from_elem((n, nw), false),
         used: Array2::from_elem((n, nw), false),
         safe_max_dvv: safe_max_dvv(&setup.frequency, &window_lag),
         window_lag,
-        window_frequency: setup.frequency.clone(),
     };
     for (r, row) in rows.into_iter().enumerate() {
         let fitted = row.and_then(|delays| {
             let (mut x, mut y, mut cc) = (vec![], vec![], 0.0);
             for (k, &(d, c)) in delays.iter().enumerate() {
                 out.delay[[r, k]] = d;
-                out.window_cc[[r, k]] = c;
-                let beyond = d.abs() > bounds[k];
-                out.at_bound[[r, k]] = beyond;
-                if d.is_finite() && !beyond {
+                if d.abs() <= bounds[k] {
                     out.used[[r, k]] = true;
                     x.push(out.window_lag[k]);
                     y.push(d);
@@ -461,7 +447,7 @@ mod tests {
             assert!(out.cc[k] > 0.9 && out.cc[k] <= 1.0);
         }
         assert!(out.delay.row(1).iter().all(|d| d.abs() < 1e-9));
-        assert!(out.window_cc.row(1).iter().all(|c| (c - 1.0).abs() < 1e-9));
+        assert_relative_eq!(out.cc[1], 1.0, max_relative = 1e-9);
     }
 
     #[test]
@@ -489,8 +475,8 @@ mod tests {
     #[test]
     fn delays_beyond_the_bound_are_left_out() {
         // A pure shift of 0.3 s: the windows whose bound, max_dvv times
-        // the central lag, is below 0.3 s are at the bound and not fitted;
-        // the others find the shift.
+        // the central lag, is below 0.3 s are not fitted; the others find
+        // the shift.
         let fs = 10.0;
         let r = Array1::from_shape_fn(600, |i| coda(i as f64 / fs));
         let c = Array2::from_shape_fn((1, 600), |(_, i)| coda((i as f64 - 3.0) / fs));
@@ -506,7 +492,6 @@ mod tests {
         let beyond: Vec<bool> = out.window_lag.iter().map(|t| 0.02 * t < 0.3).collect();
         assert!(beyond.iter().any(|&b| b) && beyond.iter().any(|&b| !b));
         for (k, &b) in beyond.iter().enumerate() {
-            assert_eq!(out.at_bound[[0, k]], b, "window {k}");
             assert_eq!(out.used[[0, k]], !b, "window {k}");
             if !b {
                 assert_relative_eq!(out.delay[[0, k]], 0.3, epsilon = 1e-3);
@@ -542,14 +527,13 @@ mod tests {
         p.max_dvv = Some(f64::INFINITY);
         let full = wcc(&inp, &p).unwrap();
         assert!(far(&full) >= 5, "{:?}", full.delay);
-        assert!(full.at_bound.iter().all(|&b| !b));
+        assert!(full.used.iter().all(|&u| u));
         p.max_dvv = Some(0.005);
         let bounded = wcc(&inp, &p).unwrap();
         assert_eq!(far(&bounded), 0, "{:?}", bounded.delay);
         for (k, &t) in bounded.window_lag.iter().enumerate() {
             let d = bounded.delay[[0, k]];
             assert_eq!(bounded.used[[0, k]], d.abs() <= 0.005 * t);
-            assert_eq!(bounded.at_bound[[0, k]], d.abs() > 0.005 * t);
         }
     }
 
@@ -581,12 +565,7 @@ mod tests {
         let mut p = params((30.0, 55.0), Side::Causal);
         p.max_dvv = Some(0.0017); // bounds of 0.56 to 0.88 samples
         let out = wcc(&inp, &p).unwrap();
-        assert!(
-            out.used.iter().all(|&u| u),
-            "{:?} {:?}",
-            out.at_bound,
-            out.delay
-        );
+        assert!(out.used.iter().all(|&u| u), "{:?}", out.delay);
         assert!(out.delay.iter().all(|d| d.abs() < 0.5 / fs));
         assert_eq!(out.status[0], 0);
     }
@@ -600,9 +579,8 @@ mod tests {
 
     #[test]
     fn safe_bound_follows_the_frequency_content() {
-        // Tones of 1, 2 and 4 Hz under a decaying envelope: every window's
-        // frequency is the tone's, and the safe bound is half its period
-        // at the latest window, whatever is searched.
+        // Tones of 1, 2 and 4 Hz under a decaying envelope: the safe bound
+        // is half the period at the latest window, whatever is searched.
         let fs = 20.0;
         for f in [1.0, 2.0, 4.0] {
             let tone = |i: usize| {
@@ -619,12 +597,8 @@ mod tests {
             };
             let mut p = params((5.0, 55.0), Side::Causal);
             let out = wcc(&inp, &p).unwrap();
-            for &fk in &out.window_frequency {
-                assert_relative_eq!(fk, f, max_relative = 0.05);
-            }
-            let k = out.window_lag.len() - 1;
-            let latest = 0.5 / (out.window_frequency[k] * out.window_lag[k]);
-            assert_relative_eq!(out.safe_max_dvv, latest, max_relative = 1e-3);
+            let latest = 0.5 / (f * out.window_lag.last().unwrap());
+            assert_relative_eq!(out.safe_max_dvv, latest, max_relative = 0.05);
             assert_eq!(out.status[0], 0);
             p.max_dvv = Some(0.3);
             let wide = wcc(&inp, &p).unwrap();
@@ -662,15 +636,12 @@ mod tests {
             ..params((5.0, 55.0), Side::Causal)
         };
         let out = wcc(&inp, &p).unwrap();
-        let (first, last) = (0, out.window_lag.len() - 1);
-        assert_relative_eq!(out.window_frequency[first], 1.0, max_relative = 0.1);
-        assert_relative_eq!(out.window_frequency[last], 8.0, max_relative = 0.05);
-        let latest = 0.5 / (out.window_frequency[last] * out.window_lag[last]);
-        assert_relative_eq!(out.safe_max_dvv, latest);
+        let latest = 0.5 / (8.0 * out.window_lag.last().unwrap());
+        assert_relative_eq!(out.safe_max_dvv, latest, max_relative = 0.05);
         assert!((0.0011..0.0013).contains(&out.safe_max_dvv));
         assert_eq!(out.status[0], 0);
         assert_relative_eq!(out.dvv[0], -0.0008, epsilon = 1e-4);
-        // Scaled by 1e150 (powers near overflow), the frequencies stay.
+        // Scaled by 1e150 (powers near overflow), the bound stays.
         let big = &r * 1e150;
         let scaled = wcc(
             &Input {
@@ -680,16 +651,13 @@ mod tests {
             &p,
         )
         .unwrap();
-        for (a, b) in scaled.window_frequency.iter().zip(&out.window_frequency) {
-            assert_relative_eq!(*a, *b, max_relative = 1e-12);
-        }
         assert_relative_eq!(scaled.safe_max_dvv, out.safe_max_dvv, max_relative = 1e-12);
     }
 
     #[test]
     fn safe_bound_without_energy() {
         // A reference silent in every window (its only sample beyond the
-        // last one) has no window frequency and no limit.
+        // last one) has no limit.
         let fs = 20.0;
         let mut r = Array1::zeros(1200);
         r[1080] = 1.0;
@@ -702,7 +670,6 @@ mod tests {
         };
         let out = wcc(&inp, &params((5.0, 55.0), Side::Causal)).unwrap();
         assert!(out.window_lag.iter().all(|t| t + 3.0 < 54.0));
-        assert!(out.window_frequency.iter().all(|f| f.is_nan()));
         assert_eq!(out.safe_max_dvv, f64::INFINITY);
         assert_eq!(safe_max_dvv(&[2.0, f64::NAN], &[0.0, 5.0]), f64::INFINITY);
         assert_eq!(safe_max_dvv(&[2.0, 1.0], &[-5.0, 2.0]), 0.05);

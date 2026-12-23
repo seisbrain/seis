@@ -169,8 +169,8 @@ def _real_data():
 
 
 #: ph2dt and hypoDD parameters for the small catalog.
-_PH2DT = dict(min_links=2, min_observations=4, max_pair_station_distance=200000.0)
-_HYPODD = dict(min_obs=4, max_centroid_distance=200000.0)
+_PH2DT = dict(min_obs=4, settings=dict(maxdist=200000.0))
+_HYPODD = dict(min_obs=4, settings=dict(dist=200000.0))
 #: The synthetic catalog is about 2 km off, beyond GrowClust's default
 #: limits on cluster shifts.
 _GROWCLUST = dict(settings=dict(hshiftmax=10000.0, vshiftmax=10000.0))
@@ -206,10 +206,11 @@ PROGRAMS = {
         verb="relocate",
         data=_hypodd_data,
         call=lambda f, x, d, **kw: f(
-            x, d.inventory, d.model, differential_times=d.dts, **_HYPODD, **kw
+            x, d.inventory, d.model, differential_times=d.dts, **(_HYPODD | kw)
         ),
         bad=(dict(solver="qr"), "solver"),
         summary=origins,
+        defaults="SETTINGS",
     ),
     "nonlinloc": Program(
         package="seis.locate.nonlinloc",
@@ -348,8 +349,9 @@ def test_result_kind_is_fixed(prog):
     "name, key, beyond",
     [
         ("hash", "max_station_distance", 5e6),
-        ("hypodd", "max_pair_station_distance", 5e6),
-        ("hypodd", "max_azimuthal_gap", 360.0),
+        ("hypodd", "max_station_distance", 5e6),
+        ("hypodd", "dist", 5e6),
+        ("hypodd", "maxgap", 360.0),
         ("nonlinloc", "max_station_grid_distance", 5e6),
         ("growclust", "delmax", 5e6),
         ("growclust", "max_rms", 1e3),
@@ -383,18 +385,14 @@ def test_inf_is_no_limit_for_pairs():
     from seis.locate.hypodd import ph2dt_differential_times
 
     d = _hypodd_data()
-    for function, args, keys in (
-        (catalog_differential_times, (d.input,), ("max_separation",)),
-        (
-            ph2dt_differential_times,
-            (d.input, d.inventory),
-            ("max_separation", "max_pair_station_distance"),
+    pairs = (d.input, d.inventory)
+    for run in (
+        lambda far: catalog_differential_times(d.input, max_separation=far),
+        lambda far: ph2dt_differential_times(
+            *pairs, min_obs=4, max_separation=far, settings={"maxdist": far}
         ),
     ):
-        kw = dict(min_observations=4)
-        far, inf = (
-            function(*args, **kw, **dict.fromkeys(keys, v)) for v in (5e6, np.inf)
-        )
+        far, inf = run(5e6), run(np.inf)
         assert len(inf) > 0
         pd.testing.assert_frame_equal(inf, far)
 

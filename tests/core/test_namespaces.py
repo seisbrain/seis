@@ -82,7 +82,7 @@ PRIVATE = {
     "seis.io.grid": ["header_path", "FORMATS"],
     "seis.io.stationxml": ["read_stations", "inventory_of", "write_inventory"],
     "seis.locate.growclust.io": ["velocity_model_of"],
-    "seis.locate.hypodd.io": ["EVENT_FLOATS", "RELOC_COLUMNS", "velocity_model_of"],
+    "seis.locate.hypodd.io": ["EVENT_FLOATS", "RELOC_COLUMNS", "write_res"],
     "seis.locate.hypoinverse": ["read_dataset", "read_archive", "write_archive"],
     "seis.locate.nonlinloc": ["parse_obs", "format_control", "control_inputs"],
     "seis.locate.nonlinloc.io": ["format_grid_header", "parse_control"],

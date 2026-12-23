@@ -27,6 +27,8 @@ from seis.examples import DEFAULT_MODEL as MODEL
 #: default.
 PROGRAMS = {
     "seis.locate.growclust.relocate": ("growclust.DEFAULTS", {"velocity_model": MODEL}),
+    "seis.locate.hypodd.ph2dt_differential_times": ("hypodd.PH2DT_DEFAULTS", {}),
+    "seis.locate.hypodd.relocate": ("hypodd.DEFAULTS", {"velocity_model": MODEL}),
 }
 
 #: What a function reads.
@@ -42,12 +44,19 @@ INPUTS = {
 #: with min_ or max_, numbers of something with n_.
 OPTIONS = {
     "fill_cc": "correlation of the differential times that have none",
+    "max_neighbors": "number of neighbors to which an event is linked",
+    "max_obs": "most times of a pair of events",
     "max_rms": "largest RMS residual that is accepted (s)",
+    "max_separation": "largest distance between the hypocenters of a pair (m)",
+    "max_station_distance": "largest distance of a station that is used (m)",
     "min_good_cc": "correlation from which a time is good; the others are used too",
     "min_obs": "fewest times that must link two events",
     "n_bootstrap": "number of bootstrap resamples",
+    "schedule": "the sets of iterations, a row for each",
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
+    "solver": "how the equations are solved",
+    "start_from": "the locations from which a relocation starts",
 }
 
 PACKAGES = sorted({name.rpartition(".")[0] for name in PROGRAMS})

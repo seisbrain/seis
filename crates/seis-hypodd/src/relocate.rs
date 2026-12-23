@@ -338,7 +338,7 @@ impl HypoddConfig {
         not_nan("MAXGAP", self.max_gap)?;
         if self.iterations.iter().all(|s| s.niter == 0) {
             return Err(Error::Config(
-                "at least one iteration is needed (NITER of every set is 0)".into(),
+                "at least one iteration is needed (every set has 0)".into(),
             ));
         }
         for (k, s) in self.iterations.iter().enumerate() {
@@ -357,14 +357,14 @@ impl HypoddConfig {
                 || of(self.data.uses_catalog(), s.wt_cts)
             {
                 return Err(Error::Config(format!(
-                    "iteration set {}: a type weight (WTCCP, WTCCS, WTCTP, WTCTS) of -9 for \
-                     data that are given; 0 leaves them out (hypoDD computes with 999)",
+                    "iteration set {}: a weight of -9 for data that are given; 0 leaves them \
+                     out (hypoDD computes with 999)",
                     k + 1
                 )));
             }
             if self.solver == Solver::Lsqr && s.damp < 0.0 {
                 return Err(Error::Config(format!(
-                    "iteration set {}: DAMP must not be negative",
+                    "iteration set {}: the damping must not be negative",
                     k + 1
                 )));
             }
@@ -649,16 +649,16 @@ pub struct SelectionStats {
 /// They are kept out of [`Relocation`], whose `Debug` text the golden
 /// results pin.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SelectionDetail {
+struct SelectionDetail {
     /// Observations dropped only because their station is farther than
     /// DIST from the centroid: of usable event pairs (two different
     /// events), a valid station, a phase that `phases` takes, a usable
     /// weight and, for cross-correlation data, a known origin time
     /// correction.
-    pub station_distance: usize,
+    station_distance: usize,
     /// Observations dropped because their events are farther apart than the
     /// distance cutoff of the first iteration set (WDCC, WDCT).
-    pub distance_cutoff: usize,
+    distance_cutoff: usize,
 }
 
 /// Result of [`relocate`].
@@ -828,7 +828,7 @@ pub fn relocate(
 }
 
 /// [`relocate`], and the [`SelectionDetail`] counts of its data selection.
-pub fn relocate_counted(
+fn relocate_counted(
     events: EventsRef<'_>,
     stations: StationsRef<'_>,
     ct: Option<CatalogDtRef<'_>>,
@@ -1975,7 +1975,15 @@ fn solve_iteration(
             } else {
                 1.0
             };
-            let var = ss / dof;
+            // Data no more than the unknowns less the four mean shifts are
+            // fitted whatever their errors: their misfit (0 but for
+            // rounding) says nothing of the errors.
+            let weighted = used.iter().filter(|&&l| w.weight[l] != 0.0).count();
+            let var = if weighted + 4 > ncols {
+                ss / dof
+            } else {
+                f64::NAN
+            };
             let err: Vec<f64> = s
                 .cov_diag
                 .iter()
@@ -2332,6 +2340,32 @@ mod tests {
         assert_eq!(r.events.cluster, vec![1; 10]);
         assert_eq!(r.stations.station.len(), 12);
         assert_eq!(r.selection.ct_kept, ct.len());
+    }
+
+    /// Weighted data no more than the unknowns less the four mean shifts fit
+    /// exactly, whatever their errors: no error, rather than one of 0.
+    #[test]
+    fn no_error_without_redundant_data() {
+        let s = scenario(10);
+        let ct = s.catalog_dt();
+        let errors = |sets: Vec<IterationSet>| {
+            let r = run(
+                &s,
+                Some(&ct),
+                None,
+                &config(Solver::Svd, DataTypes::Catalog, sets),
+            );
+            assert_eq!(relocated(&r).len(), 10);
+            [r.events.ex, r.events.ey, r.events.ez, r.events.et].concat()
+        };
+        assert!(errors(vec![set(2, 0.0)]).iter().all(|e| e.is_finite()));
+        let without = IterationSet {
+            wt_ctp: 0.0,
+            wt_cts: 0.0,
+            ..set(1, 0.0)
+        };
+        let none = errors(vec![set(2, 0.0), without]);
+        assert!(none.iter().all(|e| e.is_nan()));
     }
 
     #[test]
@@ -3230,7 +3264,7 @@ mod tests {
         let mut cfg = base.clone();
         cfg.iterations.push(set(1, 1.0));
         cfg.iterations[1].damp = -1.0;
-        assert!(second(&cfg).contains("iteration set 2: DAMP"));
+        assert!(second(&cfg).contains("iteration set 2: the damping"));
         let mut cfg = base.clone();
         cfg.iterations.push(set(1, 1.0));
         cfg.iterations[1].wt_ctp = f64::NAN;
@@ -3241,7 +3275,7 @@ mod tests {
         (cfg.iterations[1].wt_ccp, cfg.iterations[1].wt_ccs) = (-9.0, -9.0);
         assert!(go(&cfg).is_ok());
         cfg.iterations[1].wt_cts = -9.0;
-        assert!(second(&cfg).contains("iteration set 2: a type weight"));
+        assert!(second(&cfg).contains("iteration set 2: a weight"));
         assert!(second(&cfg).contains("0 leaves them out"));
         let mut cfg = base.clone();
         cfg.max_dist = f64::NAN;

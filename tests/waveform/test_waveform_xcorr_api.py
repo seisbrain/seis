@@ -770,16 +770,17 @@ def test_growclust_and_hypodd_take_the_table(measured):
             for d in (dt, both)
         )
         relocated = hdd.relocate(catalog, inv, DEFAULT_MODEL, differential_times=dt)
-        table = hdd.relocate_tables(
-            catalog, inv, DEFAULT_MODEL, differential_times=both
-        )
+        joined = hdd.relocate(
+            to_tables(catalog), inv, DEFAULT_MODEL, differential_times=both
+        ).origins
     assert len(alone) == len(catalog) and len(relocated) == len(catalog)
     # The measured times are used, alone and next to the catalog's.
     assert alone["n_dt_p"].sum() > 0
     counts = (t.set_index("event_id")["n_dt_p"].sort_index() for t in (mixed, alone))
     assert np.greater(*counts).any()
-    assert table["relocated"].any()
-    assert table["n_cc_p"].sum() > 0 and table["n_ct_p"].sum() > 0
+    # (HypoDD's comment has the number of each kind)
+    used = joined["comments"].str[0].dropna()
+    assert len(used) and not used.str.contains(r"\b0 P").any()
 
 
 def _dt_cc_table(dt, third, otc=0.0, dt_values=None):

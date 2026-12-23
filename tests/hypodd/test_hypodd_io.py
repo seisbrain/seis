@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import warnings
-from io import BytesIO
 
 import numpy as np
 import pandas as pd
@@ -13,23 +12,18 @@ from hypodd_helpers import (
     OTC,
     file_arrays,
     relocate_in_file_frame,
-    synthetic_arrays,
+    sets,
+    table,
     write_hypodd_files,
 )
 from obspy import UTCDateTime
+from seis._seis import hypodd as _hypodd
 
 import seis.io as sio
 import seis.locate.hypodd as hypodd
 from seis.core._relative import travel_time_differences
-from seis.core.velocity import layered_model
 from seis.locate.hypodd import io
 from seis.warnings import DataSkippedWarning, MissingStationWarning
-
-
-@pytest.fixture
-def arrays():
-    return synthetic_arrays()
-
 
 #: Small input files written from the format descriptions of the user
 #: guide (Waldhauser, 2001, OFR 01-113, and its 2012 update), so that the
@@ -150,13 +144,13 @@ def test_read_files_of_the_published_formats(formats):
     assert io.read_ph2dt_inp(formats / "ph2dt.inp") == {
         "station_file": "station.dat",
         "phase_file": "phase.dat",
-        "min_weight": 0.0,
-        "max_pair_station_distance": 500000.0,
+        "minwght": 0.0,
+        "maxdist": 500000.0,
         "max_separation": 10000.0,
         "max_neighbors": 10,
-        "min_links": 8,
-        "min_observations": 8,
-        "max_observations": 50,
+        "minlnk": 8,
+        "min_obs": 8,
+        "max_obs": 50,
     }
 
 
@@ -182,62 +176,6 @@ def test_published_formats_round_trip(formats, tmp_path):
         dt = read(formats / name, events=events, stations=stations)
         write(dt, out / name)
         _frames_equal(read(out / name, events=events, stations=stations), dt)
-
-
-def test_relocation_outputs_round_trip(tmp_path, arrays):
-    inputs, picks, _ = arrays
-    p = hypodd.ph2dt_differential_times_arrays(
-        inputs.events,
-        inputs.stations,
-        picks,
-        min_links=2,
-        min_observations=4,
-        max_pair_station_distance=200000.0,
-    )
-    ct = {k: v for k, v in p["dt"].items() if k not in ("pick_1", "pick_2")}
-    r = hypodd.relocate_arrays(
-        inputs.events,
-        inputs.stations,
-        _model(),
-        catalog_dt=ct,
-        min_obs=4,
-        solver="svd",
-    )
-    io.write_reloc(r["events"], inputs.events, tmp_path / "r")
-    reloc = io.read_reloc(tmp_path / "r")
-    ev = r["events"]
-    assert len(reloc) == len(ev["status"])
-    np.testing.assert_allclose(reloc["latitude"], ev["latitude"], atol=1e-6)
-    np.testing.assert_allclose(reloc["z_error"], ev["z_error"], atol=0.05)
-    np.testing.assert_allclose(reloc["time"], ev["time"], atol=5e-4)
-    io.write_loc(r["events"], inputs.events, tmp_path / "l")
-    assert len(io.read_reloc(tmp_path / "l")) == len(reloc)
-    io.write_res(r["residuals"], inputs.events["id"], inputs.codes, tmp_path / "res")
-    res = io.read_res(tmp_path / "res")
-    assert len(res) == len(r["residuals"]["kind"])
-    np.testing.assert_allclose(res["residual"], r["residuals"]["residual"], atol=1e-9)
-    io.write_sta(r["stations"], inputs.codes, inputs.stations, tmp_path / "sta")
-    sta = io.read_sta(tmp_path / "sta")
-    assert list(sta["station"]) == [inputs.codes[k] for k in r["stations"]["station"]]
-    # each writer writes the same to a binary file object, and returns None
-    for write, args, name in (
-        (io.write_reloc, (r["events"], inputs.events), "r"),
-        (io.write_loc, (r["events"], inputs.events), "l"),
-        (io.write_res, (r["residuals"], inputs.events["id"], inputs.codes), "res"),
-        (io.write_sta, (r["stations"], inputs.codes, inputs.stations), "sta"),
-    ):
-        out = BytesIO()
-        assert write(*args, out) is None
-        assert out.getvalue() == (tmp_path / name).read_bytes()
-
-
-def _model():
-
-    return layered_model(
-        [0.0, 4000.0, 15000.0, 30000.0],
-        [5000.0, 6000.0, 6600.0, 8000.0],
-        np.array([5000.0, 6000.0, 6600.0, 8000.0]) / 1.75,
-    )
 
 
 def test_writer_and_reader_errors(tmp_path):
@@ -294,7 +232,7 @@ def test_writer_and_reader_errors(tmp_path):
         tmp_path / "h",
         data="ct",
         event_ids=[3, 4],
-        iterations=[[1] + [1.0] * 9],
+        schedule=sets([1] + [1.0] * 9),
     )
     inp = io.read_hypodd_inp(tmp_path / "h")
     assert list(inp["event_ids"]) == [3, 4] and inp["files"]["dt_ct"] is None
@@ -352,16 +290,16 @@ def test_impossible_dates_in_hypodd_loc_name_the_file(tmp_path):
         io.read_reloc(text=loc)
 
 
-def test_read_inputs_relocates_as_relocate_arrays(tmp_path):
-    """relocate_tables on read_inputs gives what relocate_arrays gives on the
-    file contents: the names, units, origin time corrections and hypoDD.inp
+def test_read_inputs_relocates_as_the_files(tmp_path):
+    """relocate on read_inputs gives what the binding gives on the file
+    contents: the names, units, origin time corrections and hypoDD.inp
     parameters all carry over. File names are read from the directory of
     hypoDD.inp, not the working directory."""
     write_hypodd_files(tmp_path, **INP)
     with pytest.warns(DataSkippedWarning, match=r"OTC -999\) left out"):
         inputs = io.read_inputs(tmp_path / "hypoDD.inp")
-    out = hypodd.relocate_tables(**inputs)
-    expected = hypodd.relocate_arrays(**file_arrays(tmp_path))["events"]
+    out = table(hypodd.relocate(**inputs))
+    expected = _hypodd.relocate(**file_arrays(tmp_path))["events"]
     assert out["relocated"].all() and (expected["status"] == 0).all()
     assert list(out["event_id"].astype(int)) == list(range(1, len(out) + 1))
     for column in ("latitude", "longitude"):
@@ -380,14 +318,14 @@ def test_read_inputs_without_elevations(tmp_path):
     path.write_text("\n".join(lines) + "\n")
     inputs = io.read_inputs(tmp_path / "hypoDD.inp")
     assert (inputs["stations"]["elevation"] == 0.0).all()
-    assert hypodd.relocate_tables(**inputs)["relocated"].all()
+    assert table(hypodd.relocate(**inputs))["relocated"].all()
 
 
 def test_read_inputs_numbers_equal_clusters_as_the_files(tmp_path):
     """Two clusters of one size in an event.dat that is not in the order of
-    its ids: relocate_tables numbers them as relocate_arrays does with the
-    files' ids, so the CID of hypoDD.inp selects the same events either way.
-    (relocate_tables numbers events by row, so read_inputs sorts them.)"""
+    its ids: relocate numbers them as the binding does with the files' ids, so
+    the CID of hypoDD.inp is that of the same events either way. (relocate
+    numbers events by row, so read_inputs sorts them.)"""
     write_hypodd_files(tmp_path, data="ct", **INP)
     events = io.read_events(tmp_path / "event.dat")
     stations = io.read_stations(tmp_path / "station.dat")
@@ -404,10 +342,10 @@ def test_read_inputs_numbers_equal_clusters_as_the_files(tmp_path):
     io.write_events(events, tmp_path / "event.dat")
     io.write_dt_ct(dt, tmp_path / "dt.ct")
     arrays = file_arrays(tmp_path)
-    result = hypodd.relocate_arrays(**{**arrays, "cross_dt": None})
+    result = _hypodd.relocate(**{**arrays, "cross_dt": None})
     expected = pd.Series(result["events"]["cluster"], index=events["id"])
     assert (expected == np.repeat([1, 2], half)).all()
-    out = hypodd.relocate_tables(**io.read_inputs(tmp_path / "hypoDD.inp"))
+    out = table(hypodd.relocate(**io.read_inputs(tmp_path / "hypoDD.inp")))
     cluster = out.set_index(out["event_id"].astype(int))["cluster"]
     assert (cluster.sort_index() == expected.sort_index()).all()
 
@@ -454,29 +392,29 @@ def test_read_inputs_by_data_selection(tmp_path):
     assert (got["origin_time_correction"] != 0).any()
     # The table of the shared schema, ids as text with the catalog's, so it
     # round trips through CSV and Parquet unchanged.
-    assert got["event_id_1"].dtype == cc["catalog"]["events"]["event_id"].dtype
-    assert set(got["event_id_1"]) <= set(cc["catalog"]["events"]["event_id"])
+    assert got["event_id_1"].dtype == cc["catalog"].events["event_id"].dtype
+    assert set(got["event_id_1"]) <= set(cc["catalog"].events["event_id"])
     for name in ("dt.csv", "dt.parquet"):
         sio.write_differential_times(got, tmp_path / name)
         pd.testing.assert_frame_equal(sio.read_differential_times(tmp_path / name), got)
-    # The same as relocate_arrays on the files, unknown OTCs included.
-    out = hypodd.relocate_tables(**cc)
+    # The same as the binding on the files, unknown OTCs included.
+    out = table(hypodd.relocate(**cc))
     arrays = file_arrays(tmp_path)
     del arrays["catalog_dt"]
-    expected = hypodd.relocate_arrays(**arrays)["events"]
+    expected = _hypodd.relocate(**arrays)["events"]
     assert out["relocated"].all()
     np.testing.assert_allclose(out["latitude"], expected["latitude"], atol=1e-9)
     np.testing.assert_array_equal(out["n_cc_p"], expected["n_cc_p"])
 
 
 def test_read_inputs_errors(tmp_path):
-    """A cluster or event selection, which relocate_tables does not take, and a
+    """A cluster or event selection, which relocate does not take, and a
     data file hypoDD.inp does not name are ValueErrors."""
     write_hypodd_files(tmp_path, data="ct", cluster=1, **INP)
-    with pytest.raises(ValueError, match=r"cluster 1 \(CID\).*cluster == 1"):
+    with pytest.raises(ValueError, match=r"cluster 1 \(CID\).*origins of cluster 1"):
         io.read_inputs(tmp_path / "hypoDD.inp")
     write_hypodd_files(tmp_path, data="ct", event_ids=[1, 2], **INP)
-    with pytest.raises(ValueError, match=r"2 event\(s\) \(ID lines\).*event_ids"):
+    with pytest.raises(ValueError, match=r"2 event\(s\) \(ID lines\).*event_id_1"):
         io.read_inputs(tmp_path / "hypoDD.inp")
     io.write_hypodd_inp(
         {"events": "event.dat", "stations": "station.dat"},
@@ -493,7 +431,7 @@ def test_read_inputs_errors(tmp_path):
 def test_both_kinds_selected_one_without_rows(tmp_path):
     """IDAT selects both kinds, and every dt.cc time has an unknown OTC: the
     table holds catalog rows only, and min_obs is the sum of OBSCC and OBSCT
-    all the same, so that it relocates as relocate_arrays with both."""
+    all the same, so that it relocates as the binding with both."""
     write_hypodd_files(tmp_path, min_obs=7, solver="svd")
     path = tmp_path / "hypoDD.inp"
     assert "\n0 7 -9" in path.read_text()
@@ -504,40 +442,27 @@ def test_both_kinds_selected_one_without_rows(tmp_path):
         inputs = io.read_inputs(tmp_path / "hypoDD.inp")
     assert set(inputs["differential_times"]["kind"]) == {"ct"}
     assert inputs["min_obs"] == 7
-    out = hypodd.relocate_tables(**inputs)
-    expected = hypodd.relocate_arrays(**file_arrays(tmp_path))["events"]
-    np.testing.assert_array_equal(out["status"], expected["status"])
+    out = table(hypodd.relocate(**inputs))
+    expected = _hypodd.relocate(**file_arrays(tmp_path))["events"]
+    np.testing.assert_array_equal(out["relocated"], expected["status"] == 0)
     np.testing.assert_allclose(out["latitude"], expected["latitude"], atol=1e-9)
 
 
-def test_the_alternative_to_an_event_selection(tmp_path):
-    """The documented alternative to ID lines (only those events and their
-    differential times, through read_inputs and relocate_tables) relocates
-    them as relocate_arrays does with the selection."""
+def test_a_phase_selection_is_of_the_times(tmp_path):
+    """IPHA 1 (P) leaves the S times out of the table."""
+    write_hypodd_files(tmp_path, data="ct", phases="P", **INP)
+    dt = io.read_inputs(tmp_path / "hypoDD.inp")["differential_times"]
+    assert set(dt["phase"]) == {"P"}
     write_hypodd_files(tmp_path, data="ct", **INP)
-    arrays = file_arrays(tmp_path)
-    del arrays["cross_dt"]  # (IDAT: catalog data)
-    ids = arrays["events"]["id"][::2]
-    expected = hypodd.relocate_arrays(**arrays, event_ids=ids)["events"]
-    inputs = io.read_inputs(tmp_path / "hypoDD.inp")
-    events, dt = inputs["catalog"]["events"], inputs["differential_times"]
-    text = ids.astype(str)  # (the tables' ids are text)
-    keep = events["event_id"].isin(text)
-    inputs["catalog"] = {"events": events[keep]}
-    inputs["differential_times"] = dt[
-        dt["event_id_1"].isin(text) & dt["event_id_2"].isin(text)
-    ]
-    out = hypodd.relocate_tables(**inputs)
-    assert out["relocated"].all() and len(out) == len(ids)
-    for name in ("latitude", "longitude"):
-        np.testing.assert_array_equal(out[name], expected[name][keep.to_numpy()])
+    both = io.read_inputs(tmp_path / "hypoDD.inp")["differential_times"]
+    assert len(dt) == (both["phase"] == "P").sum() < len(both)
 
 
 @pytest.mark.parametrize("top_shift", [-1500.0, 1500.0])
 def test_read_inputs_keeps_the_frame_of_the_files(tmp_path, top_shift):
     """
     hypoDD reads depths, layer tops and elevations in one frame whose surface
-    is depth 0, and does not use its first layer top. relocate_tables on
+    is depth 0, and does not use its first layer top. relocate on
     read_inputs therefore equals the crate run on the raw file values (the
     frame of the Rust oracle tests) with the layer tops moved by
     ``top_shift`` m, and a different first top changes nothing. With the
@@ -550,7 +475,7 @@ def test_read_inputs_keeps_the_frame_of_the_files(tmp_path, top_shift):
     np.testing.assert_array_equal(
         inputs["velocity_model"].depth, [0.0, *inp["model_top"][1:]]
     )
-    out = hypodd.relocate_tables(**inputs)
+    out = table(hypodd.relocate(**inputs))
     raw = relocate_in_file_frame(tmp_path, kinds=("ct",))
     assert out["relocated"].all()
     for column in ("latitude", "longitude"):
@@ -568,7 +493,7 @@ def test_read_inputs_keeps_the_frame_of_the_files(tmp_path, top_shift):
 
 
 def test_read_inputs_rejects_layers_above_the_surface(tmp_path):
-    """A second layer top at or above depth 0 has no place in relocate_tables,
+    """A second layer top at or above depth 0 has no place in relocate,
     whose model top is hypoDD's surface."""
     write_hypodd_files(tmp_path, data="ct", top_shift=-4000.0, **INP)
     with pytest.raises(ValueError, match=r"layer top other than the first"):
@@ -576,20 +501,13 @@ def test_read_inputs_rejects_layers_above_the_surface(tmp_path):
 
 
 def test_write_hypodd_inp_distance_cutoffs(tmp_path):
-    """WDCC and WDCT are m in seis and km in hypoDD.inp; a cutoff that is
-    infinite or not positive is off, written as hypoDD's -9 (which reads
-    -0.009 as a cutoff), and reads back as infinite."""
-    iterations = [[4, 0, 0, np.inf, np.inf, 1, 0.5, np.inf, 10000.0, 70]]
+    """WDCC and WDCT are m in seis and km in hypoDD.inp; an infinite cutoff is
+    written as hypoDD's -9 and reads back as infinite."""
+    schedule = sets([4, 0, 0, np.inf, np.inf, 1, 0.5, np.inf, 10000.0, 70])
     path = tmp_path / "hypoDD.inp"
     io.write_hypodd_inp(
-        {}, [0.0], [5000.0], [3000.0], path, data="ct", iterations=iterations
+        {}, [0.0], [5000.0], [3000.0], path, data="ct", schedule=schedule
     )
     row = next(line for line in path.read_text().splitlines() if line.startswith("4 "))
     assert row.split()[4] == "-9" and float(row.split()[8]) == 10.0
-    back = io.read_hypodd_inp(path)["iterations"]
-    assert back[0, 4] == np.inf and back[0, 8] == 10000.0
-    iterations[0][4] = -0.5  # any value that is not positive is off
-    io.write_hypodd_inp(
-        {}, [0.0], [5000.0], [3000.0], path, data="ct", iterations=iterations
-    )
-    assert io.read_hypodd_inp(path)["iterations"][0, 4] == np.inf
+    pd.testing.assert_frame_equal(io.read_hypodd_inp(path)["schedule"], schedule)

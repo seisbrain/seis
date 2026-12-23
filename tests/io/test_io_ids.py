@@ -148,8 +148,6 @@ def test_hypodd_writers_refuse_text_ids(tmp_path):
         hio.write_phase(
             events.assign(id=[1, 2]), picks.assign(event_id="x"), tmp_path / "phase.dat"
         )
-    with pytest.raises(ValueError, match="ids: event id 'a'"):
-        hio.write_res({}, ["a"], ["A"], tmp_path / "hypoDD.res")
     with pytest.raises(ValueError, match=r"event_ids: event id 1\.9"):
         hio.write_hypodd_inp(
             {}, [0.0], [5.0], [3.0], tmp_path / "hypoDD.inp", data="ct", event_ids=[1.9]

@@ -14,43 +14,38 @@
 //! The crate keeps the original's km and km/s: lengths are converted here,
 //! scalars as they are read or written, event, residual and model columns
 //! by a bounded Rust-side km copy (one value per row, made after the table
-//! recorded the caller's arrays, so inputs stay borrowed), ray coordinates
-//! at their point of use and result columns in place before they move into
+//! recorded the caller's arrays, so inputs stay borrowed) and result columns in place before they move into
 //! numpy (`to_metres`). Parameters are
 //! keyword arguments (``**params``) that default to ``None``, which takes
-//! the Rust default (``DEFAULTS``); ``check_params`` and
+//! the Rust default (``DEFAULTS``, ``PH2DT_DEFAULTS``); ``check_params`` and
 //! ``check_ph2dt_params`` check them without data. Unknown parameters
 //! raise ``TypeError``; invalid parameters and inconsistent tables raise
 //! ``ValueError`` (naming a column as ``table['column']``); bad values of
 //! single events (NaN, out-of-range coordinates) fail only those events,
 //! as the status columns report.
 
-use numpy::ndarray::{Array1, Array2, ArrayView1, ArrayView2};
+use numpy::ndarray::{Array1, Array2, ArrayView2};
 use numpy::{IntoPyArray, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use rayon::prelude::*;
 use seis_hypodd::cluster::DataTypes;
 use seis_hypodd::control::{self, HypoddControl, HypoddFiles, Ph2dtControl};
 use seis_hypodd::data::{
     CatalogDt, CatalogDtRef, CrossDt, CrossDtRef, Events, EventsRef, PicksRef, StationsRef,
 };
-use seis_hypodd::output::{self, EventColumns, ResidualColumns, StationColumns};
-use seis_hypodd::ph2dt::{Ph2dtConfig, Ph2dtResult, Ph2dtStatus};
+use seis_hypodd::output;
+use seis_hypodd::ph2dt::Ph2dtConfig;
 use seis_hypodd::relocate::{
-    EventStatus, HypoddConfig, IterationSet, MAX_SVD_EVENTS, PhaseSelection, Relocation, Solver,
-    StartLocations, default_iterations,
+    EventStatus, HypoddConfig, IterationSet, PhaseSelection, Relocation, Solver, StartLocations,
+    default_iterations,
 };
-use seis_hypodd::velocity::Ray;
-use seis_hypodd::{Phase, io, velocity::LayeredModel};
+use seis_hypodd::{io, velocity::LayeredModel};
 
-use crate::common::settings::{
-    Setting, Settings, apply, apply_with, choice, choice_name, dump, skip_none, unexpected_keyword,
-};
-use crate::common::units::{M_PER_KM, Metres, km, km_bounded, m, to_m};
+use crate::common::settings::{Setting, Settings, apply, choice, choice_name, dump};
+use crate::common::units::{Metres, km, km_bounded, m, to_m};
 use crate::common::{
     Addresses, Columns, MAX_ROWS, Strings, Table, Text, columns, detach, detach_serial,
-    detach_with, functions, limit, rows_checked, settings, value_error, view, view_opt,
+    detach_with, functions, settings, value_error, view, view_opt,
 };
 
 /// A float64 column (m) of `t` as km, copied (at most `max` rows).
@@ -174,16 +169,43 @@ fn events_dict<'py>(py: Python<'py>, mut e: Events) -> PyResult<Bound<'py, PyDic
 
 // The ph2dt parameters (keyword arguments of :func:`ph2dt`).
 settings! { Ph2dtConfig {
-    min_weight, "max_pair_station_distance" => max_dist as Metres, "max_separation" => max_sep as Metres,
-    "max_neighbors" => max_ngh, "min_links" => min_lnk, "min_observations" => min_obs,
-    "max_observations" => max_obs,
+    "max_separation" => max_sep as Metres, "max_neighbors" => max_ngh, min_obs, max_obs,
+    "minwght" => min_weight, "maxdist" => max_dist as Metres, "minlnk" => min_lnk,
 } }
+
+/// Error unless the limit `value` is above 0: only infinity is no limit.
+fn above_zero(name: &str, value: f64) -> PyResult<()> {
+    if value > 0.0 {
+        return Ok(());
+    }
+    Err(value_error(format!(
+        "{name}: must be above 0 (inf for no limit), got {value}"
+    )))
+}
+
+/// Error unless the count `value` is at least 1.
+fn at_least_one(name: &str, value: usize) -> PyResult<()> {
+    if value > 0 {
+        return Ok(());
+    }
+    Err(value_error(format!("{name}: must be at least 1, got 0")))
+}
 
 /// The ph2dt configuration from the keyword parameters of `function`,
 /// validated.
 fn ph2dt_config(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<Ph2dtConfig> {
     let mut c = Ph2dtConfig::default();
     apply(&mut c, params, function)?;
+    for (name, value) in [("max_separation", c.max_sep), ("maxdist", c.max_dist)] {
+        above_zero(name, m(value))?;
+    }
+    for (name, value) in [
+        ("max_neighbors", c.max_ngh),
+        ("min_obs", c.min_obs),
+        ("max_obs", c.max_obs),
+    ] {
+        at_least_one(name, value)?;
+    }
     c.validate().map_err(value_error)?;
     Ok(c)
 }
@@ -196,48 +218,14 @@ fn check_ph2dt_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
     ph2dt_config(params, "check_ph2dt_params").map(drop)
 }
 
-fn ph2dt_result<'py>(py: Python<'py>, mut r: Ph2dtResult) -> PyResult<Bound<'py, PyDict>> {
-    to_m(&mut r.outliers.separation);
-    let s = &mut r.stats;
-    for v in [
-        &mut s.avg_offset,
-        &mut s.avg_offset_strong,
-        &mut s.max_offset_strong,
-    ] {
-        *v = m(*v);
-    }
-    let out = Columns::new(py);
-    out.put("status", r.status)?
-        .put("invalid_row", r.invalid_row)?
-        .put_value("dt", catalog_dt_dict(py, r.dt)?)?;
-    let outliers = columns!(py, r.outliers;
-        "event_1" => ev1, "event_2" => ev2, station, phase, separation,
-        "travel_time_1" => tt1, "travel_time_2" => tt2, "pick_1" => pick1, "pick_2" => pick2,
-    );
-    out.put_value("outliers", outliers.into_dict())?;
-    let stats = columns!(py, r.stats;
-        scalar low_weight_picks, scalar duplicate_picks, scalar bad_station_picks,
-        scalar failed_events, scalar p_pairs_total, scalar s_pairs_total, scalar outliers,
-        scalar far_observations, scalar p_selected, scalar s_selected,
-        scalar weakly_linked_events, scalar linked_pairs, scalar avg_links_per_pair,
-        scalar avg_offset, scalar avg_offset_strong, scalar max_offset_strong,
-    );
-    out.put_value("stats", stats.into_dict())?;
-    Ok(out.into_dict())
-}
-
 /// Catalog differential times from absolute picks (ph2dt).
 ///
 /// ``events`` (id, time, latitude, longitude, depth in m), ``stations``
 /// (latitude, longitude, elevation in m) and ``picks`` (event and station
 /// rows, time: travel time in s, weight, phase) are dicts of columns.
-/// Returns a dict with ``dt`` (event_1, event_2, station, travel_time_1,
-/// travel_time_2, weight, phase, pick_1, pick_2: rows of the input
-/// tables), ``outliers`` (the same without the weight, plus the
-/// separation in m), ``status`` (per event; see ``PH2DT_STATUS``),
-/// ``invalid_row`` (the invalid pick of an event with status 3, else -1)
-/// and ``stats``. The parameters (``**params``) are those of
-/// ``DEFAULTS["ph2dt"]``.
+/// Returns a dict of the columns event_1, event_2, station, travel_time_1,
+/// travel_time_2, weight, phase, pick_1 and pick_2 (rows of the input
+/// tables). The parameters (``**params``) are those of ``PH2DT_DEFAULTS``.
 #[pyfunction]
 #[pyo3(signature = (events, stations, picks, *, _debug_input_addresses=false, **params))]
 fn ph2dt<'py>(
@@ -259,7 +247,7 @@ fn ph2dt<'py>(
         t.record(&mut a);
     }
     let r = detach(py, || seis_hypodd::ph2dt(ev, st, pk, &config))?.map_err(value_error)?;
-    let out = ph2dt_result(py, r)?;
+    let out = catalog_dt_dict(py, r.dt)?;
     a.attach(&out)?;
     Ok(out)
 }
@@ -288,7 +276,7 @@ const PHASES: &[(&str, PhaseSelection)] = &[
     ("PS", PhaseSelection::Both),
 ];
 
-/// The names of the start locations (``start``).
+/// The names of the start locations (``start_from``).
 const STARTS: &[(&str, StartLocations)] = &[
     ("catalog", StartLocations::Catalog),
     ("centroid", StartLocations::Centroid),
@@ -332,12 +320,13 @@ fn data_of(s: &str) -> PyResult<DataTypes> {
 /// them, and far fewer are ever useful.
 const MAX_ITERATIONS: f64 = 1e5;
 
-/// Iteration sets of an (n, 10) array (NITER WTCCP WTCCS WRCC WDCC WTCTP
-/// WTCTS WRCT WDCT DAMP; the distance cutoffs WDCC and WDCT in m).
+/// The iteration sets of a ``schedule``, an (n, 10) array (NITER WTCCP WTCCS
+/// WRCC WDCC WTCTP WTCTS WRCT WDCT DAMP; the distance cutoffs WDCC and WDCT
+/// in m).
 fn iteration_sets(a: ArrayView2<'_, f64>) -> PyResult<Vec<IterationSet>> {
     if a.ncols() != 10 || a.nrows() == 0 {
         return Err(value_error(format!(
-            "iterations: must be an (n, 10) array with n > 0, got shape ({}, {})",
+            "schedule: must have at least one row and 10 columns, got shape ({}, {})",
             a.nrows(),
             a.ncols()
         )));
@@ -349,7 +338,7 @@ fn iteration_sets(a: ArrayView2<'_, f64>) -> PyResult<Vec<IterationSet>> {
         if !(n >= 0.0 && n.fract() == 0.0) {
             // Sets are numbered from 1, as in the crate's errors.
             return Err(value_error(format!(
-                "iteration set {}: NITER must be a whole number >= 0, got {n}",
+                "iteration set {}: n_iterations must be a whole number >= 0, got {n}",
                 k + 1
             )));
         }
@@ -399,134 +388,112 @@ fn iteration_array(sets: &[IterationSet]) -> Array2<f64> {
 
 // The hypoDD parameters (keyword arguments of :func:`relocate`).
 settings! { HypoddConfig {
-    phases, "max_centroid_distance" => max_dist as Metres, min_obs,
-    "min_pair_station_distance" => min_ds as Metres,
-    "max_pair_station_distance" => max_ds as Metres, "max_azimuthal_gap" => max_gap,
-    start, solver, remove_airquakes, cluster,
+    "max_station_distance" => max_ds as Metres, min_obs, solver, "start_from" => start,
+    "dist" => max_dist as Metres, "minds" => min_ds as Metres, "maxgap" => max_gap,
+    "iaq" => remove_airquakes,
 } }
 
 /// The hypoDD configuration for `data` and `model` from the keyword
-/// parameters `params` (unknown names are ``TypeError`` of `function`), the
-/// ``iterations`` sets (by default `default_iterations`) and ``event_ids``,
-/// validated.
+/// parameters `params` (unknown names are ``TypeError`` of `function`) and
+/// the iteration sets of `schedule` (by default `default_iterations`).
 fn hypodd_config(
     data: DataTypes,
     model: LayeredModel,
-    iterations: Option<ArrayView2<'_, f64>>,
-    event_ids: Option<ArrayView1<'_, i64>>,
+    schedule: Option<ArrayView2<'_, f64>>,
     params: Option<&Bound<'_, PyDict>>,
     function: &str,
 ) -> PyResult<HypoddConfig> {
     let mut c = HypoddConfig::new(model);
     c.data = data;
-    apply_with(
-        params,
-        skip_none(|n| HypoddConfig::NAMES.contains(&n), |n, v| c.set(n, v)),
-        |n| unexpected_keyword(function, n),
-    )?;
-    c.iterations = match iterations {
+    apply(&mut c, params, function)?;
+    c.iterations = match schedule {
         Some(a) => iteration_sets(a)?,
         None => default_iterations(),
     };
-    c.event_ids = match event_ids {
-        Some(a) => {
-            limit("the length of event_ids", a.len(), seis_hypodd::MAX_EVENTS)?;
-            a.to_vec()
-        }
-        None => Vec::new(),
-    };
-    c.validate().map_err(value_error)?;
     Ok(c)
 }
 
-/// The model of :func:`defaults` and :func:`check_params` (no model given).
+/// Error where the crate, as the original, takes a limit that is not
+/// positive for none.
+fn check_limits(c: &HypoddConfig) -> PyResult<()> {
+    for (name, value) in [
+        ("max_station_distance", m(c.max_ds)),
+        ("dist", m(c.max_dist)),
+        ("maxgap", c.max_gap),
+    ] {
+        above_zero(name, value)?;
+    }
+    if !(c.min_ds >= 0.0 && c.min_ds.is_finite()) {
+        return Err(value_error(format!(
+            "minds: must be finite and not negative, got {}",
+            m(c.min_ds)
+        )));
+    }
+    at_least_one("min_obs", c.min_obs)?;
+    for (k, s) in c.iterations.iter().enumerate() {
+        for (name, value) in [
+            ("max_residual_cc", s.wr_cc),
+            ("max_separation_cc", m(s.wd_cc)),
+            ("max_residual_ct", s.wr_ct),
+            ("max_separation_ct", m(s.wd_ct)),
+        ] {
+            above_zero(&format!("iteration set {}: {name}", k + 1), value)?;
+        }
+    }
+    Ok(())
+}
+
+/// The model of :func:`defaults` (none is given).
 fn placeholder_model() -> PyResult<LayeredModel> {
     LayeredModel::new(&[0.0], &[6.0], &[1.73]).map_err(value_error)
 }
 
-/// Check the parameters of :func:`relocate` (keyword arguments, with the
-/// ``iterations`` sets and ``event_ids`` arrays it takes) without any data:
-/// ``TypeError`` for an unknown name, ``ValueError`` for a bad value or an
-/// invalid combination (``HypoddConfig::validate``). ``data`` is ``"cc"``,
-/// ``"ct"`` or ``"both"``, the differential times that will be given.
-/// ``model``, the ``(model_top, model_vp, model_vs)`` arrays of
-/// :func:`relocate`, is checked first, as :func:`relocate` checks it; by
-/// default no model is checked.
+/// Check the parameters of :func:`relocate` (keyword arguments and the
+/// ``schedule``) and its ``model``, the ``(model_top, model_vp, model_vs)``
+/// arrays, without any data: ``TypeError`` for an unknown name,
+/// ``ValueError`` for a bad value or an invalid combination. ``data`` is
+/// ``"cc"``, ``"ct"`` or ``"both"``, the differential times that will be
+/// given.
 #[pyfunction]
-#[pyo3(signature = (*, data="both", model=None, iterations=None, event_ids=None, **params))]
+#[pyo3(signature = (*, data, model, schedule=None, **params))]
 fn check_params(
     data: &str,
-    model: Option<(
+    model: (
         PyReadonlyArray1<'_, f64>,
         PyReadonlyArray1<'_, f64>,
         PyReadonlyArray1<'_, f64>,
-    )>,
-    iterations: Option<PyReadonlyArray2<'_, f64>>,
-    event_ids: Option<PyReadonlyArray1<'_, i64>>,
+    ),
+    schedule: Option<PyReadonlyArray2<'_, f64>>,
     params: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<()> {
-    let data = data_of(data)?;
-    let model = match &model {
-        Some((top, vp, vs)) => self::model(top, vp, vs)?,
-        None => placeholder_model()?,
-    };
-    hypodd_config(
-        data,
-        model,
-        view_opt(&iterations, "iterations")?,
-        view_opt(&event_ids, "event_ids")?,
-        params,
-        "check_params",
-    )
-    .map(drop)
+    let model = self::model(&model.0, &model.1, &model.2)?;
+    let schedule = view_opt(&schedule, "schedule")?;
+    let c = hypodd_config(data_of(data)?, model, schedule, params, "check_params")?;
+    check_limits(&c)?;
+    c.validate().map_err(value_error)
 }
 
 fn relocation<'py>(
     py: Python<'py>,
     mut r: Relocation,
-    detail: seis_hypodd::SelectionDetail,
     message: Text,
 ) -> PyResult<Bound<'py, PyDict>> {
-    // The offsets, errors and adjustments are the crate's m already.
+    // The errors are the crate's m already.
     to_m(&mut r.events.depth);
-    to_m(&mut r.clusters.depth);
-    to_m(&mut r.residuals.separation);
     let out = Columns::new(py);
     let events = columns!(py, r.events;
         status, cluster, "latitude" => lat, "longitude" => lon, depth, time,
-        x, y, z, initial_x, initial_y, initial_z, "x_error" => ex, "y_error" => ey,
-        "z_error" => ez, "time_error" => et, n_cc_p, n_cc_s, n_ct_p, n_ct_s, rms_cc, rms_ct,
+        "x_error" => ex, "y_error" => ey, "z_error" => ez, "time_error" => et, n_cc_p, n_cc_s, n_ct_p, n_ct_s, rms_cc, rms_ct,
     );
     out.put_value("events", events.into_dict())?;
-    let clusters = columns!(py, r.clusters;
-        number, n_events, status, "latitude" => lat, "longitude" => lon, depth,
-        text "message" = message,
-    );
+    let clusters = columns!(py, r.clusters; number, text "message" = message);
     out.put_value("clusters", clusters.into_dict())?;
-    let stations = columns!(py, r.stations;
-        station, n_cc_p, n_cc_s, n_ct_p, n_ct_s, rms_cc, rms_ct, cluster,
-    );
-    out.put_value("stations", stations.into_dict())?;
     let residuals = columns!(py, r.residuals;
-        station, "event_1" => ev1, "event_2" => ev2, kind, input_row, dt, weight_apriori,
-        residual, weight, separation, cluster,
+        station, "event_1" => ev1, "event_2" => ev2, kind, residual, weight,
     );
     out.put_value("residuals", residuals.into_dict())?;
-    let iterations = columns!(py, r.iterations;
-        cluster, iteration, successful, events_pct, ct_pct, cc_pct, rms_ct, rms_ct_change,
-        rms_cc, rms_cc_change, rms_station, rms_station_row, dx, dy, dz, dt, os, airquakes,
-        cnd, "mean_x_error" => mean_ex, "mean_y_error" => mean_ey, "mean_z_error" => mean_ez,
-        "mean_time_error" => mean_et,
-    );
+    let iterations = columns!(py, r.iterations; cluster, cnd);
     out.put_value("iterations", iterations.into_dict())?;
-    let selection = columns!(py, r.selection;
-        scalar stations_used, scalar cc_read, scalar ct_read, scalar cc_kept, scalar ct_kept,
-        scalar cc_unknown_otc, scalar bad_station, scalar pair_station_distance, scalar gap,
-    )
-    .into_dict();
-    selection.set_item("station_distance", detail.station_distance)?;
-    selection.set_item("distance_cutoff", detail.distance_cutoff)?;
-    out.put_value("selection", selection)?;
     Ok(out.into_dict())
 }
 
@@ -540,18 +507,17 @@ fn relocation<'py>(
 /// station, dt, weight, phase, optional origin_time_correction with NaN
 /// for unknown) hold the differential times (give at least one). The
 /// layered model has layer tops ``model_top`` (m) and velocities
-/// ``model_vp`` and ``model_vs`` (m/s). ``iterations`` is an (n, 10)
-/// array of sets (NITER WTCCP WTCCS WRCC WDCC WTCTP WTCTS WRCT WDCT DAMP);
-/// by default the ``iterations_<data>`` of ``DEFAULTS`` for the data
-/// given. The other parameters (``**params``) are those of ``DEFAULTS``
-/// (see :func:`check_params`). Returns a dict of tables (dicts of
-/// columns): ``events`` (one row per input event; see ``seis.locate.hypodd.STATUS``),
-/// ``clusters``, ``stations``, ``residuals``, ``iterations``, and the
-/// ``selection`` counts.
+/// ``model_vp`` and ``model_vs`` (m/s). ``schedule`` is an (n, 10)
+/// array of iteration sets (NITER WTCCP WTCCS WRCC WDCC WTCTP WTCTS WRCT
+/// WDCT DAMP), by default ``SCHEDULE``. The other parameters
+/// (``**params``) are those of ``DEFAULTS``. Returns a dict of tables (dicts
+/// of columns): ``events`` (one row per input event; ``status`` as in
+/// ``EVENT_STATUS``), ``clusters``, ``residuals`` (those of the last
+/// iteration) and ``iterations``.
 #[pyfunction]
 #[pyo3(signature = (
     events, stations, model_top, model_vp, model_vs, *, catalog_dt=None, cross_dt=None,
-    iterations=None, event_ids=None, _debug_input_addresses=false, **params
+    schedule=None, _debug_input_addresses=false, **params
 ))]
 #[allow(clippy::too_many_arguments)]
 fn relocate<'py>(
@@ -563,8 +529,7 @@ fn relocate<'py>(
     model_vs: PyReadonlyArray1<'py, f64>,
     catalog_dt: Option<Bound<'py, PyDict>>,
     cross_dt: Option<Bound<'py, PyDict>>,
-    iterations: Option<PyReadonlyArray2<'py, f64>>,
-    event_ids: Option<PyReadonlyArray1<'py, i64>>,
+    schedule: Option<PyReadonlyArray2<'py, f64>>,
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -579,11 +544,12 @@ fn relocate<'py>(
     let config = hypodd_config(
         data,
         model(&model_top, &model_vp, &model_vs)?,
-        view_opt(&iterations, "iterations")?,
-        view_opt(&event_ids, "event_ids")?,
+        view_opt(&schedule, "schedule")?,
         params,
         "relocate",
     )?;
+    check_limits(&config)?;
+    config.validate().map_err(value_error)?;
     let e = Table::new("events", events);
     let s = Table::new("stations", stations);
     let ct = catalog_dt.as_ref().map(|d| Table::new("catalog_dt", d));
@@ -599,117 +565,15 @@ fn relocate<'py>(
     {
         t.record(&mut a);
     }
-    let (r, detail, message) = detach_with(py, |u| {
-        let (mut r, detail) = seis_hypodd::relocate_counted(ev, st, ctv, ccv, &config)?;
+    let (r, message) = detach_with(py, |u| {
+        let mut r = seis_hypodd::relocate(ev, st, ctv, ccv, &config)?;
         let [message] = u.take([&mut r.clusters.message]);
-        Ok::<_, seis_hypodd::Error>((r, detail, message))
+        Ok::<_, seis_hypodd::Error>((r, message))
     })?
     .map_err(value_error)?;
-    let out = relocation(py, r, detail, message)?;
+    let out = relocation(py, r, message)?;
     a.attach(&out)?;
     Ok(out)
-}
-
-/// First-arrival rays of ``phase`` (0 P, 1 S) through the layered model
-/// (layer tops ``model_top`` in m, ``model_vp`` and ``model_vs`` in m/s)
-/// from sources to receivers given by east and north offsets (m) and
-/// depths (m, positive down from the model's datum; a receiver at
-/// elevation e m is at depth -e). Returns a dict of ``time`` (s),
-/// ``dtdx``, ``dtdy``, ``dtdz`` (derivatives of the time with respect to
-/// the source position, s/m), ``takeoff`` (degrees from the downward
-/// vertical), ``azimuth`` (degrees clockwise from north, from the source
-/// to the receiver) and ``refracted`` (a head wave). Unlike ``relocate``,
-/// sources are not moved off layer tops or below the surface.
-#[pyfunction]
-#[pyo3(signature = (
-    model_top, model_vp, model_vs, phase, source_x, source_y, source_depth,
-    receiver_x, receiver_y, receiver_depth
-))]
-#[allow(clippy::too_many_arguments)]
-fn travel_times<'py>(
-    py: Python<'py>,
-    model_top: PyReadonlyArray1<'py, f64>,
-    model_vp: PyReadonlyArray1<'py, f64>,
-    model_vs: PyReadonlyArray1<'py, f64>,
-    phase: PyReadonlyArray1<'py, i64>,
-    source_x: PyReadonlyArray1<'py, f64>,
-    source_y: PyReadonlyArray1<'py, f64>,
-    source_depth: PyReadonlyArray1<'py, f64>,
-    receiver_x: PyReadonlyArray1<'py, f64>,
-    receiver_y: PyReadonlyArray1<'py, f64>,
-    receiver_depth: PyReadonlyArray1<'py, f64>,
-) -> PyResult<Bound<'py, PyDict>> {
-    let model = model(&model_top, &model_vp, &model_vs)?;
-    let ph = view(&phase, "phase")?;
-    let c = [
-        view(&source_x, "source_x")?,
-        view(&source_y, "source_y")?,
-        view(&source_depth, "source_depth")?,
-        view(&receiver_x, "receiver_x")?,
-        view(&receiver_y, "receiver_y")?,
-        view(&receiver_depth, "receiver_depth")?,
-    ];
-    // Limited only when every input is broadcast (no memory behind its
-    // rows): stored inputs already bound the outputs.
-    let n = rows_checked(
-        &[
-            ("phase", &ph),
-            ("source_x", &c[0]),
-            ("source_y", &c[1]),
-            ("source_depth", &c[2]),
-            ("receiver_x", &c[3]),
-            ("receiver_y", &c[4]),
-            ("receiver_depth", &c[5]),
-        ],
-        MAX_ROWS,
-    )?;
-    let phases = ph
-        .iter()
-        .enumerate()
-        .map(|(k, &p)| {
-            Phase::from_code(p).ok_or_else(|| {
-                value_error(format!(
-                    "phase codes must be 0 (P) or 1 (S); row {k} is {p}"
-                ))
-            })
-        })
-        .collect::<PyResult<Vec<Phase>>>()?;
-    if let Some(k) = (0..n).find(|&k| c.iter().any(|a| !a[k].is_finite())) {
-        return Err(value_error(format!(
-            "coordinates: must be finite; row {k} is not"
-        )));
-    }
-    let (columns, refracted) = detach(py, || {
-        let rays: Vec<Ray> = (0..n)
-            .into_par_iter()
-            .map(|k| {
-                model.ray(
-                    phases[k],
-                    [km(c[0][k]), km(c[1][k]), km(c[2][k])],
-                    [km(c[3][k]), km(c[4][k]), km(c[5][k])],
-                )
-            })
-            .collect();
-        let col = |f: fn(&Ray) -> f64| rays.iter().map(f).collect::<Vec<f64>>();
-        (
-            [
-                ("time", col(|r| r.time)),
-                // s/km to s/m
-                ("dtdx", col(|r| r.dtdx / M_PER_KM)),
-                ("dtdy", col(|r| r.dtdy / M_PER_KM)),
-                ("dtdz", col(|r| r.dtdz / M_PER_KM)),
-                ("takeoff", col(|r| r.takeoff)),
-                ("azimuth", col(|r| r.azimuth)),
-            ],
-            rays.iter().map(|r| r.refracted).collect::<Vec<bool>>(),
-        )
-    })?;
-    let out = Columns::new(py);
-    for (name, v) in columns {
-        out.put(name, v)?;
-    }
-    out.put("refracted", refracted)?;
-    Ok(out.into_dict())
 }
 
 /// Station codes, a text column without nulls ([`Strings::extract_valid`]:
@@ -911,7 +775,9 @@ fn format_ph2dt_inp(
     phase_file: String,
     params: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<String> {
-    let config = ph2dt_config(params, "format_ph2dt_inp")?;
+    let mut config = Ph2dtConfig::default();
+    apply(&mut config, params, "format_ph2dt_inp")?;
+    config.validate().map_err(value_error)?;
     Ok(control::format_ph2dt_inp(&Ph2dtControl {
         station_file: file_name("station_file", station_file)?,
         phase_file: file_name("phase_file", phase_file)?,
@@ -927,7 +793,8 @@ const FILE_KEYS: [&str; 9] = [
 /// Read hypoDD.inp (version 2): dict with ``files`` (dt_cc, dt_ct, events,
 /// stations, loc, reloc, sta, res, src; None when not given), ``data``
 /// ('cc', 'ct' or 'both'), the model columns and the other parameters by
-/// their names in :func:`relocate` (``iterations`` an (n, 10) array).
+/// their names in :func:`relocate` (``schedule`` an (n, 10) array), with
+/// ``phases``, ``cluster`` and ``event_ids``, which only the file has.
 #[pyfunction]
 fn parse_hypodd_inp<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
     let c = control::parse_hypodd_inp(text).map_err(value_error)?;
@@ -946,19 +813,9 @@ fn parse_hypodd_inp<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyD
     d.set_item("model_top", metres(p.model.top()).into_pyarray(py))?;
     d.set_item("model_vp", metres(p.model.vp()).into_pyarray(py))?;
     d.set_item("model_vs", metres(p.model.vs()).into_pyarray(py))?;
+    p.dump(&d)?;
+    d.set_item("schedule", iteration_array(&p.iterations).into_pyarray(py))?;
     d.set_item("phases", p.phases.put(py)?)?;
-    d.set_item("max_centroid_distance", m(p.max_dist))?;
-    d.set_item("min_obs", p.min_obs)?;
-    d.set_item("min_pair_station_distance", m(p.min_ds))?;
-    d.set_item("max_pair_station_distance", m(p.max_ds))?;
-    d.set_item("max_azimuthal_gap", p.max_gap)?;
-    d.set_item("start", p.start.put(py)?)?;
-    d.set_item("solver", p.solver.put(py)?)?;
-    d.set_item("remove_airquakes", p.remove_airquakes)?;
-    d.set_item(
-        "iterations",
-        iteration_array(&p.iterations).into_pyarray(py),
-    )?;
     d.set_item("cluster", p.cluster)?;
     d.set_item("event_ids", p.event_ids.into_pyarray(py))?;
     Ok(d)
@@ -966,11 +823,14 @@ fn parse_hypodd_inp<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyD
 
 /// Write hypoDD.inp (version 2, the model as IMOD 1). ``files`` maps the
 /// keys of :func:`parse_hypodd_inp` to file names (missing or None: not
-/// given); ``data`` is 'cc', 'ct' or 'both' (IDAT); the other arguments
-/// are those of :func:`relocate`.
+/// given); ``data`` is 'cc', 'ct' or 'both' (IDAT); ``phases`` 'P', 'S' or
+/// 'PS' (IPHA), ``cluster`` one cluster (CID; 0 for all) and ``event_ids``
+/// the events (ID; none for all); the other arguments are those of
+/// :func:`relocate`.
 #[pyfunction]
 #[pyo3(signature = (
-    files, model_top, model_vp, model_vs, *, data, iterations=None, event_ids=None, **params
+    files, model_top, model_vp, model_vs, *, data, phases=None, cluster=0, event_ids=None,
+    schedule=None, **params
 ))]
 #[allow(clippy::too_many_arguments)]
 fn format_hypodd_inp(
@@ -979,18 +839,27 @@ fn format_hypodd_inp(
     model_vp: PyReadonlyArray1<'_, f64>,
     model_vs: PyReadonlyArray1<'_, f64>,
     data: &str,
-    iterations: Option<PyReadonlyArray2<'_, f64>>,
+    phases: Option<Bound<'_, PyAny>>,
+    cluster: usize,
     event_ids: Option<PyReadonlyArray1<'_, i64>>,
+    schedule: Option<PyReadonlyArray2<'_, f64>>,
     params: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<String> {
-    let config = hypodd_config(
+    let mut config = hypodd_config(
         data_of(data)?,
         model(&model_top, &model_vp, &model_vs)?,
-        view_opt(&iterations, "iterations")?,
-        view_opt(&event_ids, "event_ids")?,
+        view_opt(&schedule, "schedule")?,
         params,
         "format_hypodd_inp",
     )?;
+    if let Some(name) = phases {
+        config.phases = PhaseSelection::get(&name, "phases")?;
+    }
+    config.cluster = cluster;
+    if let Some(ids) = view_opt(&event_ids, "event_ids")? {
+        config.event_ids = ids.to_vec();
+    }
+    config.validate().map_err(value_error)?;
     for (k, _) in files.iter() {
         let k: String = k
             .extract()
@@ -1024,124 +893,6 @@ fn format_hypodd_inp(
         src: name("src")?,
     };
     Ok(control::format_hypodd_inp(&HypoddControl { files, config }))
-}
-
-/// The result columns of `t`, with `depth` its ``depth`` in km
-/// (`km_column`); offsets and errors are m, as in the crate.
-fn event_columns<'a>(t: &'a Table<'_>, depth: &'a Array1<f64>) -> PyResult<EventColumns<'a>> {
-    Ok(EventColumns {
-        lat: t.f64("latitude")?,
-        lon: t.f64("longitude")?,
-        depth: depth.view(),
-        time: t.f64("time")?,
-        x: t.f64("x")?,
-        y: t.f64("y")?,
-        z: t.f64("z")?,
-        ex: t.f64("x_error")?,
-        ey: t.f64("y_error")?,
-        ez: t.f64("z_error")?,
-        initial_x: t.f64("initial_x")?,
-        initial_y: t.f64("initial_y")?,
-        initial_z: t.f64("initial_z")?,
-        rms_cc: t.f64("rms_cc")?,
-        rms_ct: t.f64("rms_ct")?,
-        status: t.i64("status")?,
-        cluster: t.i64("cluster")?,
-        n_cc_p: t.i64("n_cc_p")?,
-        n_cc_s: t.i64("n_cc_s")?,
-        n_ct_p: t.i64("n_ct_p")?,
-        n_ct_s: t.i64("n_ct_s")?,
-    })
-}
-
-/// Write hypoDD.reloc from ``results`` (``relocate()['events']``) and the
-/// input ``events``.
-#[pyfunction]
-fn format_reloc(
-    py: Python<'_>,
-    results: &Bound<'_, PyDict>,
-    events: &Bound<'_, PyDict>,
-) -> PyResult<String> {
-    let (r, e) = (Table::new("results", results), Table::new("events", events));
-    let (depth, ekm) = (
-        km_column(&r, "depth", seis_hypodd::MAX_EVENTS)?,
-        EventKm::of(&e)?,
-    );
-    let (r, e) = (event_columns(&r, &depth)?, events_ref(&e, &ekm)?);
-    py.detach(|| output::format_reloc(&r, e))
-        .map_err(value_error)
-}
-
-/// Write hypoDD.loc from ``results`` (``relocate()['events']``) and the
-/// input ``events``.
-#[pyfunction]
-fn format_loc(
-    py: Python<'_>,
-    results: &Bound<'_, PyDict>,
-    events: &Bound<'_, PyDict>,
-) -> PyResult<String> {
-    let (r, e) = (Table::new("results", results), Table::new("events", events));
-    let (depth, ekm) = (
-        km_column(&r, "depth", seis_hypodd::MAX_EVENTS)?,
-        EventKm::of(&e)?,
-    );
-    let (r, e) = (event_columns(&r, &depth)?, events_ref(&e, &ekm)?);
-    py.detach(|| output::format_loc(&r, e)).map_err(value_error)
-}
-
-/// Write hypoDD.res from ``residuals`` (``relocate()['residuals']``), the
-/// event ``ids`` and station ``codes``.
-#[pyfunction]
-fn format_res(
-    py: Python<'_>,
-    residuals: &Bound<'_, PyDict>,
-    ids: PyReadonlyArray1<'_, i64>,
-    codes_: &Bound<'_, PyAny>,
-) -> PyResult<String> {
-    let c = codes(codes_, "codes")?;
-    let t = Table::new("residuals", residuals);
-    let separation = km_column(&t, "separation", seis_hypodd::MAX_DIFF_TIMES)?;
-    let cols = ResidualColumns {
-        dt: t.f64("dt")?,
-        weight_apriori: t.f64("weight_apriori")?,
-        residual: t.f64("residual")?,
-        weight: t.f64("weight")?,
-        separation: separation.view(),
-        station: t.i64("station")?,
-        ev1: t.i64("event_1")?,
-        ev2: t.i64("event_2")?,
-        kind: t.i64("kind")?,
-    };
-    let ids = view(&ids, "ids")?;
-    py.detach(|| output::format_res(&cols, ids, &c))
-        .map_err(value_error)
-}
-
-/// Write hypoDD.sta from ``residuals`` (``relocate()['stations']``), the
-/// station ``codes`` and the ``stations`` columns.
-#[pyfunction]
-fn format_sta(
-    py: Python<'_>,
-    residuals: &Bound<'_, PyDict>,
-    codes_: &Bound<'_, PyAny>,
-    stations: &Bound<'_, PyDict>,
-) -> PyResult<String> {
-    let c = codes(codes_, "codes")?;
-    let t = Table::new("station_residuals", residuals);
-    let cols = StationColumns {
-        rms_cc: t.f64("rms_cc")?,
-        rms_ct: t.f64("rms_ct")?,
-        station: t.i64("station")?,
-        n_cc_p: t.i64("n_cc_p")?,
-        n_cc_s: t.i64("n_cc_s")?,
-        n_ct_p: t.i64("n_ct_p")?,
-        n_ct_s: t.i64("n_ct_s")?,
-        cluster: t.i64("cluster")?,
-    };
-    let s = Table::new("stations", stations);
-    let s = stations_ref(&s)?;
-    py.detach(|| output::format_sta(&cols, &c, s))
-        .map_err(value_error)
 }
 
 /// Read hypoDD.reloc or hypoDD.loc: dict of columns (time in s since
@@ -1194,15 +945,9 @@ fn parse_sta<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
     .into_dict())
 }
 
-/// The Rust defaults of the parameters: ph2dt's under ``ph2dt``, the
-/// others hypoDD's, with the default ``iteration_array`` as ``iterations``.
+/// The Rust defaults of the parameters of :func:`relocate`.
 fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
-    let d = PyDict::new(py);
-    d.set_item("ph2dt", dump(py, &Ph2dtConfig::default())?)?;
-    HypoddConfig::new(placeholder_model()?).dump(&d)?;
-    let iterations = iteration_array(&default_iterations()).into_pyarray(py);
-    d.set_item("iterations", iterations)?;
-    Ok(d)
+    dump(py, &HypoddConfig::new(placeholder_model()?))
 }
 
 /// Descriptions of the status codes of :func:`relocate`.
@@ -1210,19 +955,18 @@ fn event_status(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let d = PyDict::new(py);
     for (s, name) in [
         (EventStatus::Relocated, "relocated"),
-        (
-            EventStatus::NotSelected,
-            "not selected (cluster or event ids)",
-        ),
         (EventStatus::InvalidEvent, "invalid event values"),
-        (EventStatus::Unlinked, "no usable differential times"),
+        (
+            EventStatus::Unlinked,
+            "no differential times at stations within dist and max_station_distance",
+        ),
         (
             EventStatus::Isolated,
             "no pair with min_obs differential times",
         ),
         (
             EventStatus::RemovedByCutoff,
-            "all data removed by the cutoffs or as too light",
+            "the schedule removed all its differential times",
         ),
         (EventStatus::AirQuake, "relocated above the surface"),
         (EventStatus::ClusterFailed, "its cluster failed"),
@@ -1233,54 +977,19 @@ fn event_status(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     Ok(d)
 }
 
-/// Descriptions of the per-cluster status codes of :func:`relocate`.
-fn cluster_status(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
-    use seis_hypodd::relocate::cluster_status::{FAILED, NOT_SELECTED, RELOCATED};
-    let d = PyDict::new(py);
-    for (code, name) in [
-        (RELOCATED, "relocated"),
-        (NOT_SELECTED, "not selected (cluster)"),
-        (FAILED, "failed (see its message)"),
-    ] {
-        d.set_item(code, name)?;
-    }
-    Ok(d)
-}
-
-/// Descriptions of the per-event status codes of :func:`ph2dt`.
-fn ph2dt_status(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
-    let d = PyDict::new(py);
-    for (s, name) in [
-        (Ph2dtStatus::Linked, "linked"),
-        (Ph2dtStatus::Unlinked, "no linked neighbor"),
-        (Ph2dtStatus::InvalidEvent, "invalid event values"),
-        (Ph2dtStatus::InvalidPick, "invalid pick"),
-    ] {
-        d.set_item(s.code(), name)?;
-    }
-    Ok(d)
-}
-
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m;
-        ph2dt, check_ph2dt_params, relocate, check_params, travel_times, parse_stations,
+        ph2dt, check_ph2dt_params, relocate, check_params, parse_stations,
         format_stations, parse_phase, format_phase, parse_events, format_events, parse_dt_ct,
         parse_dt_cc, format_dt_ct, format_dt_cc, parse_ph2dt_inp, format_ph2dt_inp,
-        parse_hypodd_inp, format_hypodd_inp, format_reloc, format_loc, format_res,
-        format_sta, parse_reloc, parse_res, parse_sta,
+        parse_hypodd_inp, format_hypodd_inp, parse_reloc, parse_res, parse_sta,
     );
     m.add("DEFAULTS", defaults(m.py())?)?;
-    // The largest inputs of a call (``seis.locate.hypodd.LIMITS``).
-    let limits = PyDict::new(m.py());
-    limits.set_item("max_events", seis_hypodd::MAX_EVENTS)?;
-    limits.set_item("max_stations", seis_hypodd::MAX_STATIONS)?;
-    limits.set_item("max_picks", seis_hypodd::MAX_PICKS)?;
-    limits.set_item("max_diff_times", seis_hypodd::MAX_DIFF_TIMES)?;
-    limits.set_item("max_broadcast_rays", MAX_ROWS)?;
-    limits.set_item("max_svd_events", MAX_SVD_EVENTS)?;
-    m.add("LIMITS", limits)?;
+    m.add("PH2DT_DEFAULTS", dump(m.py(), &Ph2dtConfig::default())?)?;
+    m.add(
+        "SCHEDULE",
+        iteration_array(&default_iterations()).into_pyarray(m.py()),
+    )?;
     m.add("EVENT_STATUS", event_status(m.py())?)?;
-    m.add("PH2DT_STATUS", ph2dt_status(m.py())?)?;
-    m.add("CLUSTER_STATUS", cluster_status(m.py())?)?;
     Ok(())
 }

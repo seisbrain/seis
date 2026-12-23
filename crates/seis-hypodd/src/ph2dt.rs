@@ -68,15 +68,16 @@ pub struct Ph2dtConfig {
 }
 
 impl Default for Ph2dtConfig {
-    /// The values suggested in the user guide, and a MINWGHT that leaves out
-    /// the picks of weight 0.
+    /// The values suggested in the user guide, with a MINWGHT that leaves out
+    /// the picks of weight 0 and a MINLNK that leaves MINOBS (8, as the
+    /// guide's MINLNK) to say when a neighbour is strong.
     fn default() -> Self {
         Self {
             min_weight: 1e-5,
             max_dist: 500.0,
             max_sep: 10.0,
             max_ngh: 10,
-            min_lnk: 8,
+            min_lnk: 1,
             min_obs: 8,
             max_obs: 50,
         }

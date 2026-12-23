@@ -16,7 +16,7 @@ from seis._seis import growclust as _growclust
 from seis.core import _warn
 from seis.core import grid as G
 from seis.core import tables as T
-from seis.core._checks import require_columns
+from seis.core._checks import floats, require_columns
 from seis.core._keys import id_strings
 from seis.core._params import Defaults, reject_unknown
 from seis.core._relative import (
@@ -883,9 +883,9 @@ def _inputs(
     if not pd.Index(ids).is_unique:
         raise ValueError("event_id values must be unique")
     ns, t = _event_times(events["time"])
-    lat = events["latitude"].to_numpy(np.float64)
-    lon = events["longitude"].to_numpy(np.float64)
-    depth = events["depth"].to_numpy(np.float64)
+    lat = floats(events["latitude"])
+    lon = floats(events["longitude"])
+    depth = floats(events["depth"])
     # (An unknown depth is not taken as 0: the event is left out.)
     usable = (ns != _NAT) & np.isfinite(lat) & np.isfinite(lon) & np.isfinite(depth)
     _warn.skip_events(
@@ -1557,9 +1557,9 @@ def _result_table(
     out = {
         "event_id": pd.array(ids, dtype="str"),
         "time": ns.copy(),
-        "latitude": events["latitude"].to_numpy(np.float64).copy(),
-        "longitude": events["longitude"].to_numpy(np.float64).copy(),
-        "depth": events["depth"].to_numpy(np.float64).copy(),
+        "latitude": floats(events["latitude"]).copy(),
+        "longitude": floats(events["longitude"]).copy(),
+        "depth": floats(events["depth"]).copy(),
     }
     nan = np.full(n, np.nan)
     for name in ("horizontal_uncertainty", "depth_uncertainty", "time_uncertainty"):

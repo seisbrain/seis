@@ -146,8 +146,7 @@ class ChannelSkippedWarning(SkippedWarning):
     Channels left out: those without a channel code by `seis.pick.trigger()`,
     `filterpicker()`, `baer()` and `model_pick()`, which pick by component, the
     last letter of the code; by `model_pick()` also those sampled at 2 Hz or
-    less, and at each time all but one instrument where a station has several;
-    by `seis.waveform.rotate()` those without the other components at the same
+    less; by `seis.waveform.rotate()` those without the other components at the same
     times, or without an orientation; by `seis.source.local_magnitudes()` those
     that hardly stand above the noise; by `seis.waveform.reject_windows()` those
     out of the ordinary, in a window; by `seis.Spool.concatenate()` those whose
@@ -389,18 +388,8 @@ class PoorFitWarning(QualityWarning):
 
 class SuspectPickWarning(QualityWarning):
     """
-    Picks that are probably not what they say, which make wrong results: S picks
-    at the time of a P (`seis.associate.octo.associate()`), P picks after
-    the first motion (`seis.pick.polarity()`), or the one P and one S that
-    `seis.pick.ar_aic()` gives for a long record.
-    """
-
-
-class PickUncertaintyWarning(QualityWarning):
-    """
-    `seis.pick.polarity()`: most picks are undecidable because of their own
-    time uncertainties, which the default would decide (set
-    ``pick_uncertainty=``, unless they are errors of the onset).
+    P picks after the first motion, whose polarity would be that of a later
+    swing (`seis.pick.polarity()`).
     """
 
 
@@ -408,8 +397,7 @@ class ModelComponentsWarning(QualityWarning):
     """
     Stations with both 1 and N (or 2 and E) components, which a picking
     model takes as one instrument. Select one, or pass
-    ``flexible_horizontal_components=False``. Or stations with several
-    instruments at the same time, which a SeisBench model takes as one.
+    ``flexible_horizontal_components=False``.
     """
 
 
@@ -419,7 +407,7 @@ class CycleSkippingWarning(QualityWarning):
     period away (cycle skipping): in some window, ``max_dvv`` times its
     central lag exceeds half a period of the reference's dominant
     frequency there (see `seis.waveform.wcc()`). The measurement is made as
-    asked; the default ``max_dvv`` lowers the risk. Or phase velocities whose
+    asked; the message says how large ``max_dvv`` may be. Or phase velocities whose
     number of cycles the velocity model does not settle
     (`seis.surface.measure_dispersion()`): longer periods, nearer stations or a
     better model do.
@@ -558,7 +546,6 @@ __all__ = [
     "PeriodSkippedWarning",
     "PhaseSkippedWarning",
     "PickSkippedWarning",
-    "PickUncertaintyWarning",
     "PolarityCoverageWarning",
     "PoorFitWarning",
     "QualityWarning",

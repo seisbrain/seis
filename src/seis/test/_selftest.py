@@ -739,7 +739,12 @@ def _check_real(data: _Data) -> str:
     half_space = velocity.layered_model([0.0], [6000.0], [3500.0])
     ex = examples.make_synthetic(model=half_space)
     picks = ex.catalog.picks
-    out = real.associate(picks.drop(columns="event_id"), ex.inventory, (6000.0, 3500.0))
+    out = real.associate(
+        picks.drop(columns="event_id"),
+        ex.inventory,
+        (6000.0, 3500.0),
+        search_radius=40_000.0,
+    )
 
     def groups(table):
         """The pick ids of each event, as a set of sets."""

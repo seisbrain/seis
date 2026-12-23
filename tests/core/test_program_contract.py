@@ -260,7 +260,9 @@ PROGRAMS = {
         package="seis.associate.real",
         verb="associate",
         data=_real_data,
-        call=lambda f, x, d, **kw: f(x, d.inventory, (6000.0, 3500.0), **kw),
+        call=lambda f, x, d, **kw: f(
+            x, d.inventory, (6000.0, 3500.0), **{"search_radius": 40e3} | kw
+        ),
         bad=(dict(std0=-1.0), "std0"),
         summary=origins,
         skip={

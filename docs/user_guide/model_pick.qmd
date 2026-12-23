@@ -41,7 +41,7 @@ print(len(located.events), "events,", len(located.picks), "picks")
 4 events, 78 picks
 ```
 
-The table has the columns of `seis.pick.seisbench.picks_table()`: the shared pick schema, plus `strength` (the model's probability at the pick) and `start_time` and `end_time` (where the probability rose above the threshold and fell below half of it). The model picks an instrument's components together, so `channel` is empty; the associator and locators take the station's coordinates.
+The table has the columns of `seis.pick.seisbench.picks_table()`: the shared pick schema, plus `strength` (the model's probability at the pick) and `start_time` and `end_time` (where the probability rose above the threshold and fell below half of it). The model picks an instrument's components together, so `channel` is the instrument's code, such as `HH`; the associator and locators take the coordinates of its location.
 
 A path or a spool may hold more than fits in memory, such as a year of one station in day files: the pickers read about 4 million samples at a time. A recorder at another rate than the model's whose clock is off by more than 1e-5, such as 200.01 Hz for a model at 100 Hz, is the exception: each unbroken record is read whole, which takes 2.6 GB for 6 hours of three channels. Files that follow each other are one record, so pick some hours at a time.
 
@@ -125,7 +125,7 @@ detections[["time", "end_time", "station", "strength"]].head(3)
 
 ## Probabilities
 
-`pick.model_characteristic` returns the model's probabilities, named as SeisBench names them: `PhaseNet_P`, `PhaseNet_S`, `PhaseNet_N` (noise); `EQTransformer_P`, `EQTransformer_S`, `EQTransformer_Detection`. The result is a `seis.Spool` with a patch for each instrument and interval, whose channels are the outputs:
+`pick.model_characteristic` returns the model's probabilities, named as SeisBench names them: `PhaseNet_P`, `PhaseNet_S`, `PhaseNet_N` (noise); `EQTransformer_P`, `EQTransformer_S`, `EQTransformer_Detection`. The result is a `seis.Spool` with a patch for each instrument and interval, whose channels are the outputs. The attr `instrument` is the instrument's code (`cf.select(instrument="HH")`):
 
 ```python
 cf = pick.model_characteristic(data.waveforms, "phasenet")
@@ -150,28 +150,19 @@ Each patch of a spool is one contiguous record. Overlapping records of one chann
 - `ModelDataSkippedWarning`: parts shorter than the model's window (not annotated), and overlapping records that disagree (left out; the channels are named).
 - `ModelPreprocessingWarning`: a band-pass that reaches a record's Nyquist frequency (applied as a high-pass).
 - `ModelComponentsWarning`: stations with both 1 and N components (taken as one; select one, or pass `flexible_horizontal_components=False`).
-- `ChannelSkippedWarning`: stations with [several instruments](#several-instruments), of which one is picked at each time, channels sampled at 2 Hz or less, and channels without a channel code, whose component is not known. Give a patch the codes, as the text coordinate `channel`.
+- `ChannelSkippedWarning`: channels sampled at 2 Hz or less, and channels without a channel code, whose component is not known. Give a patch the codes, as the text coordinate `channel`.
 
 By default a missing component is filled with zeros, so a vertical-only station still gets S picks, from its vertical record alone. Pass `strict=True` to annotate only where every component is recorded.
 
 ### Several instruments at one station {#several-instruments}
 
-Where one location has several instruments at the same time (`HH*` and `BH*`), one is picked: that of the most components, then the fastest, then `HH` before `HN`. The others are picked in its gaps, where one of its components is missing, and where its records disagree. The warning names the instruments of each station:
-
-```
-1 station(s) have several instruments at the same time, of which one is picked: ...: XX.ABC. (HH, BH)
-```
-
-To pick `BH*` at one station, pick it apart from the others. `select(channel="BH*")` on the whole network would drop the stations without `BH*`:
+Each instrument (`HH`, `HN`) is picked by itself, and `channel` holds its code, so a station with two has two picks of each arrival. To pick one only, select it:
 
 ```python
-import pandas as pd
-
-abc = spool.select(station="ABC", channel="BH*")
-stations = set(spool.get_channels()["station"]) - {"ABC"}
-others = spool.select(station=sorted(stations))
-picks = pd.concat([pick.model_pick(abc), pick.model_pick(others)], ignore_index=True)
+picks = pick.model_pick(waveforms.select(channel="HH*"), "phasenet")
 ```
+
+With the picks of all, no program counts a station twice. Octo takes the earliest of a station's picks of a phase that fits an event, and REAL that of the larger `probability`. Programs that take a catalog use the first one listed and count the others in a `DuplicatePickWarning` ([Check your picks](check_picks.qmd)).
 
 ## Windows as arrays
 

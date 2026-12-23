@@ -9,8 +9,8 @@ program use:
 
 1. the channel (network, station, location and channel);
 2. else the location (network, station and location), for picks that
-   name no channel or a channel the inventory lacks (SeisBench picks have
-   an empty channel);
+   name no channel or one the inventory lacks (those of deep-learning
+   models name an instrument, such as ``HH``);
 3. else the station (network and station).
 
 The candidates are those of the first level with rows whose epoch

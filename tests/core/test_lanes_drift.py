@@ -238,7 +238,7 @@ class TestTimes:
     def test_the_sample_at_a_time(self, lanes, second):
         time = (T0 + 1.0001 * second).ns
         at = ("XX", "A", "", "HHZ", time)
-        lane, index = lanes.find(at, "Z")
+        ((lane, index),) = lanes.find(at, "Z")
         assert (lane, index) == (0, pytest.approx(100.0 * second, abs=0.05))
         assert lanes.since(time, 0) == pytest.approx(second, abs=5e-4)
         label = lanes.times([round(index)], [0]).astype("i8")[0]

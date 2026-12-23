@@ -150,35 +150,44 @@ def borehole():
     return picks, deep, table.reset_index(drop=True), model
 
 
-@pytest.mark.parametrize("program", [octo, real], ids=["octo", "real"])
-def test_the_order_of_sensors_apart_does_not_move_events(program, borehole):
+#: The programs, and what each needs for the network of `borehole`.
+SMALL = pytest.mark.parametrize(
+    ("program", "options"),
+    [(octo, {}), (real, {"search_radius": 1e3})],
+    ids=["octo", "real"],
+)
+
+
+@SMALL
+def test_the_order_of_sensors_apart_does_not_move_events(program, options, borehole):
     """Nor that of the picks, nor that of the stations."""
     picks, deep, table, _ = borehole
     v = (6000.0, 3500.0)
     both = pd.concat([picks, deep], ignore_index=True)
-    alone = program.associate(picks, table, v).origins[["latitude", "depth"]]
+    alone = program.associate(picks, table, v, **options).origins
+    alone = alone[["latitude", "depth"]]
     assert len(alone) == 1
     for p in (both, both.iloc[::-1]):
         for stations in (table, table.iloc[::-1]):
             with pytest.warns(StationPositionWarning, match="location ''"):
-                got = program.associate(p, stations, v)
+                got = program.associate(p, stations, v, **options)
             np.testing.assert_allclose(
                 got.origins[["latitude", "depth"]], alone, rtol=1e-12
             )
 
 
-@pytest.mark.parametrize("program", [octo, real], ids=["octo", "real"])
-def test_a_sensor_without_picks_does_not_place_the_station(program, borehole):
+@SMALL
+def test_a_sensor_without_picks_does_not_place_the_station(program, options, borehole):
     """Picks of the borehole sensors alone are at these, with no warning."""
     _, deep, table, _ = borehole
     v = (6000.0, 3500.0)
     own = table[table["location"] == "10"]
     with warnings.catch_warnings():
         warnings.simplefilter("error", StationPositionWarning)
-        want = program.associate(deep, own, v).origins["depth"].tolist()
+        want = program.associate(deep, own, v, **options).origins["depth"].tolist()
         for stations in (table, table.iloc[::-1]):
-            got = program.associate(deep, stations, v).origins["depth"].tolist()
-            assert len(got) == 1 and got == pytest.approx(want, rel=1e-12)
+            got = program.associate(deep, stations, v, **options).origins["depth"]
+            assert len(got) == 1 and got.tolist() == pytest.approx(want, rel=1e-12)
 
 
 def test_station_tables_are_at_the_places_of_the_association(borehole):
@@ -199,7 +208,7 @@ def test_station_tables_are_at_the_places_of_the_association(borehole):
 PROGRAMS = {
     "octo": lambda picks, ds, **kw: octo.associate(picks, ds.inventory, ds.model, **kw),
     "real": lambda picks, ds, **kw: real.associate(
-        picks, ds.inventory, (6000.0, 3500.0), **kw
+        picks, ds.inventory, (6000.0, 3500.0), **{"search_radius": 4e4, **kw}
     ),
 }
 

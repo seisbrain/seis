@@ -22,9 +22,7 @@ from seis.core.times import to_datetime64
 from seis.pick import _catalog as C
 from seis.warnings import (
     PickSkippedWarning,
-    PickUncertaintyWarning,
     StationSkippedWarning,
-    SuspectPickWarning,
 )
 
 DEFAULTS = Defaults(_pick.DEFAULTS)
@@ -797,10 +795,6 @@ def ar_aic_arrays(z, n, e, sampling_rate, **params) -> dict[str, np.ndarray]:
 
 _HORIZONTALS = (("N", "E"), ("1", "2"))
 
-#: Records longer than this (s) may hold more events than the one that
-#: `ar_aic()` picks.
-_LONG_RECORD = 300.0
-
 
 def _stations(lanes: _lanes.Lanes) -> tuple[list[list[int]], list[str]]:
     """
@@ -843,9 +837,10 @@ def ar_aic(waveforms, **params) -> pd.DataFrame:
     channel code without its last letter); a group needs a vertical (``Z``)
     and two horizontals (``N`` and ``E``, or ``1`` and ``2``). Each vertical
     segment (gaps split traces) is paired with the horizontal segments that
-    overlap it most, and the three are trimmed to their common span; they
-    must have one sampling rate and sample grid. Groups without that are
-    left out with a `StationSkippedWarning`.
+    overlap it most, and the three are trimmed to their common span.
+    Components are paired sample by sample, up to half a sample apart; they
+    must have one sampling rate. Groups without that are left out with a
+    `StationSkippedWarning`.
 
     Parameters
     ----------
@@ -874,9 +869,7 @@ def ar_aic(waveforms, **params) -> pd.DataFrame:
     -----
     StationSkippedWarning
         For groups left out (no vertical and two horizontals at the same
-        time, or components of different sampling rates or sample times).
-    SuspectPickWarning
-        For records longer than 300 s.
+        time, or components of different sampling rates).
 
     Notes
     -----
@@ -909,21 +902,12 @@ def ar_aic(waveforms, **params) -> pd.DataFrame:
     spans = [(group, lanes.common(group)) for group in found]
     _warn.warn_events(
         StationSkippedWarning,
-        "left out: components of different sampling rates or sample times (bring "
-        "them to common times first, patch.interpolate(time=...)), or no time they "
-        "all share",
+        "left out: components of different sampling rates (resample them first), or "
+        "no time they all share",
         [lanes.ids[group[0]] for group, span in spans if span is None],
         noun="station(s)",
     )
     used = [(group, *span) for group, span in spans if span is not None]
-    long = [lanes.ids[g[0]] for g, _, n in used if n > _LONG_RECORD * lanes.rate[g[0]]]
-    _warn.warn_events(
-        SuspectPickWarning,
-        f"longer than {_LONG_RECORD:g} s, each with one P and one S pick: cut windows "
-        "around the events first",
-        long,
-        noun="record(s)",
-    )
 
     def component(c: int) -> list[np.ndarray]:
         cut = [lanes.samples(g[c])[at[c] : at[c] + n] for g, at, n in used]
@@ -1019,7 +1003,7 @@ def refine(waveforms, picks: pd.DataFrame, *, window: Sequence[float] | None = N
         A pick table with ``network``, ``station`` and ``time`` columns
         (anything `seis.core.times.to_datetime64()` reads, numbers as
         seconds since 1970), and optionally ``location``, ``channel`` and
-        ``phase_hint`` (SeisBench's pick tables have no channel).
+        ``phase_hint``.
     window : sequence of float, optional
         ``(before, after)`` seconds around each pick (default
         ``DEFAULTS["refine"]``: 1 s before, 0.5 s after).
@@ -1040,7 +1024,8 @@ def refine(waveforms, picks: pd.DataFrame, *, window: Sequence[float] | None = N
     Warns
     -----
     PickSkippedWarning
-        Picks without a trace are kept unchanged with a warning.
+        Picks without a trace, or that several channels hold (see Notes), are
+        kept unchanged with a warning.
 
     Notes
     -----
@@ -1055,15 +1040,15 @@ def refine(waveforms, picks: pd.DataFrame, *, window: Sequence[float] | None = N
     with variances of ddof 0, and the new pick is sample $\hat{k} + 1$ for
     the $\hat{k}$ with the smallest finite AIC among $2 \le k \le n - 2$.
 
-    A pick's trace is a trace of its station whose location and band and
-    instrument codes are the pick's (where the pick has them; a trace of
-    exactly the pick's location, an empty one too, before any other) and
-    that holds the pick's time (of overlapping traces, the one in which
-    the pick is farthest from the ends), as `polarity()` finds it. Its
+    A pick is refined on the channel of its station that holds its time, of
+    the pick's location, band and instrument codes where it has them, as in
+    `polarity()`. Where several do, such as ``HHZ`` and ``HNZ`` for a pick
+    without a channel code, it is kept unchanged. The
     component is the pick's own (the last letter of a three-letter
     channel code); a pick without one is refined on the first component
     holding it of those of its phase hint in `seis.waveform.CHANNELS`
-    (P on Z; S on N, E, 1, then 2).
+    (P on Z; S on N, E, 1, then 2). Of overlapping traces of the channel, it
+    is the one in which the pick is farthest from the ends.
     """
     require_columns(picks, ("network", "station", "time"), "picks")
     out = picks.copy()
@@ -1194,52 +1179,6 @@ def polarity_arrays(
     return dict(r)
 
 
-def _measured(p: C.Plan, chosen: np.ndarray, uncertainty, params: dict) -> dict:
-    """The polarities of the ``chosen`` picks of a plan, with the time
-    ``uncertainty`` of each of them (None: that of ``params``)."""
-
-    def kernel(data, rates, trace, picks):
-        own = None if uncertainty is None else uncertainty[picks]
-        index = p.index[chosen[picks]]
-        return _pick.polarity(data, rates, trace, index, own, **params)
-
-    return p.lanes.at_picks(kernel, p.trace[chosen])
-
-
-def _check_own_uncertainties(p: C.Plan, r: dict, params: dict) -> None:
-    """
-    One `PickUncertaintyWarning` when most measured picks (late ones
-    included) are undecidable in spite of their time, and measuring those
-    with their own time uncertainties again with the default uncertainty
-    decides most of them.
-    """
-    status = np.asarray(r["status"])
-    measured = (status == 0) | (status == C.LATE)
-    undecidable = (status == 0) & (np.asarray(r["polarity"]) == 0)
-    n_undecidable = int(undecidable.sum())
-    if 2 * n_undecidable <= int(measured.sum()):
-        return
-    again = np.flatnonzero(undecidable & np.isfinite(p.uncertainty))
-    if not len(again):
-        return
-    r2 = _measured(p, again, None, params)
-    n_fixed = int((np.asarray(r2["polarity"]) != 0).sum())
-    if 2 * n_fixed > n_undecidable:
-        default = DEFAULTS["polarity"]["pick_uncertainty"]
-        median = float(np.median(p.uncertainty[again]))
-        _warn.warn(
-            PickUncertaintyWarning,
-            f"{n_undecidable} of {int(measured.sum())} measured picks are "
-            f"undecidable, and {n_fixed} of the {len(again)} of them with their "
-            f"own time uncertainties (median {median:g} s) would be decided "
-            f"with {default:g} s: "
-            "uncertainties that are not onset-time errors (such as a catalog's "
-            "weight classes) spread the onset too wide; pass pick_uncertainty= "
-            "to set every pick's. If the uncertainties are errors of the onset, "
-            "leave them: the polarities cannot be told",
-        )
-
-
 @cite("pugh2016", "lomax2012")
 def polarity(
     waveforms,
@@ -1247,7 +1186,7 @@ def polarity(
     *,
     method: str | None = None,
     min_probability: float | None = None,
-    pick_uncertainty: float | None = None,
+    pick_uncertainty: float | str | None = None,
     pick_offset: float | None = None,
     noise_window: float | None = None,
     window: float | None = None,
@@ -1289,16 +1228,15 @@ def polarity(
         ``"pugh"``: the probability (0.5 to 1) at or above which a polarity
         is positive or negative; below it, undecidable (default
         ``DEFAULTS["polarity"]["min_probability"]``, 0.7).
-    pick_uncertainty : float, optional
-        ``"pugh"``: the standard deviation (s) of every pick's time, which
-        replaces the picks' own. By default each pick takes its own: its
-        ``time_errors`` uncertainty, else the mean of its lower and upper
-        uncertainties, as a standard deviation (divided by the normal
-        quantile of its confidence level: 1.96 at 95 %; one without a
-        level is one), else ``DEFAULTS["polarity"]["pick_uncertainty"]``
-        (0.01 s). Set it for picks whose uncertainties are not onset-time
-        errors, such as a network catalog's weight classes (0.03 to 0.5 s),
-        which make most polarities undecidable.
+    pick_uncertainty : float or "own", optional
+        ``"pugh"``: the standard deviation (s) of every pick's time, default
+        0.01; ``"own"`` takes each pick's: its ``time_errors`` uncertainty,
+        else the mean of its lower and upper uncertainties, as a standard
+        deviation (divided by the normal quantile of its confidence level:
+        1.96 at 95 %; one without a level is one), and 0.01 s for a pick
+        without. A network catalog's are often weight classes (0.03 to
+        0.5 s), not onset-time errors: with them most polarities are
+        undecidable.
     pick_offset : float, optional
         ``"pugh"``: the mean of the onset time after the pick, in pick-time
         standard deviations (default 1): pickers and analysts pick the
@@ -1340,15 +1278,10 @@ def polarity(
     -----
     PickSkippedWarning
         One per reason for the picks left unchanged: not P picks, no
-        vertical trace of their station holding them, or a
-        `POLARITY_STATUS` (a window outside the trace, non-finite samples,
-        a negative or infinite pick uncertainty).
-    PickUncertaintyWarning
-        ``"pugh"`` with the picks' own uncertainties: most picks are
-        undecidable, and most of these would be decided with
-        ``DEFAULTS["polarity"]["pick_uncertainty"]`` (pass
-        ``pick_uncertainty=`` to set every pick's, unless they are errors of
-        the onset).
+        vertical trace of their station holding them, several vertical
+        channels holding them (see Notes), or a `POLARITY_STATUS` (a window
+        outside the trace, non-finite samples, a negative or infinite pick
+        uncertainty).
     SuspectPickWarning
         ``"pugh"``: picks after the first motion, whose polarity would be that of a
         later swing: in the 0.1 s before the onset is expected, or 10 pick
@@ -1375,11 +1308,11 @@ def polarity(
     and 18), where $\tau$ is the pick time, $\sigma_\tau$ its uncertainty
     and $\delta$ is ``pick_offset``; ``p_down = 1 - p_up``.
 
-    A pick's trace is the vertical trace of its station whose location
-    and band and instrument codes are the pick's (where the pick has
-    them) and that holds the pick's time (of overlapping traces, the one
-    in which the pick is farthest from the ends), as in
-    `seis.waveform.correlation_differential_times()`. The method and its
+    A pick is measured on the vertical channel of its station that holds its
+    time, of the pick's location, band and instrument codes where it has
+    them. Where several do, such as ``HHZ`` and ``HNZ`` for a pick without a
+    channel code, it is left unchanged. Of overlapping traces of the channel,
+    it is the one in which the pick is farthest from the ends. The method and its
     validation are in the [About the pickers](../about/pick.qmd)
     note. Picks run in parallel in Rust; the results do not depend on the
     number of threads.
@@ -1404,6 +1337,10 @@ def polarity(
     picks[["time", "polarity", "p_up", "p_down"]]
     ```
     """
+    own = isinstance(pick_uncertainty, str)
+    if own and pick_uncertainty != "own":
+        raise ValueError('pick_uncertainty: must be a number (s) or "own"')
+    pick_uncertainty = None if own else pick_uncertainty
     params = DEFAULTS["polarity"].collect(locals(), _POLARITY_KEYWORDS)
     _pick.check_params("polarity", **params)
     overwrite = DEFAULTS["polarity"]["overwrite"] if overwrite is None else overwrite
@@ -1411,13 +1348,13 @@ def polarity(
         raise ValueError(f"overwrite must be True or False, not {overwrite!r}")
     rows = C.read_picks(picks)
     p = C.plan(_lanes.lanes(waveforms), rows)
-    # A given pick_uncertainty replaces the picks' own (the binding fills
-    # every pick with it when no per-pick values are given).
-    own = None if pick_uncertainty is not None else p.uncertainty
-    r = _measured(p, np.arange(len(p.trace)), own, params)
+
+    def kernel(data, rates, trace, picks):
+        uncertainty = p.uncertainty[picks] if own else None
+        return _pick.polarity(data, rates, trace, p.index[picks], uncertainty, **params)
+
+    r = p.lanes.at_picks(kernel, p.trace)
     method = params.get("method", DEFAULTS["polarity"]["method"])
-    if method == "pugh" and own is not None:
-        _check_own_uncertainties(p, r, params)
     res = C.results(rows.picks, p, r, POLARITY_STATUS, bool(overwrite), method)
     if rows.kind == "frame":
         return C.write_frame(picks, res)

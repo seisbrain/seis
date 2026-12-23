@@ -874,7 +874,6 @@ reference:
         - warnings.IllConditionedWarning
         - warnings.PoorFitWarning
         - warnings.SuspectPickWarning
-        - warnings.PickUncertaintyWarning
         - warnings.ModelComponentsWarning
         - warnings.CycleSkippingWarning
         - warnings.CurveWarning

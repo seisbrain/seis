@@ -26,12 +26,11 @@ use seis_core::geom::dot;
 use seis_core::rng::Rng;
 use std::f64::consts::{LN_10, PI, TAU};
 
-use crate::decluster::{Events, Timeline};
+use crate::decluster::{DAY, Events, Timeline};
 use crate::magnitude::{self, BValue, b_value, check_magnitudes};
 
 /// Radius of the sphere (km).
 const EARTH_RADIUS: f64 = 6371.0;
-const DAY: f64 = 86_400.0;
 /// Square metres of a square kilometre.
 const M2: f64 = 1e6;
 

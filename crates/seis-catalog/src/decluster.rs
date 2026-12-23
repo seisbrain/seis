@@ -17,11 +17,11 @@ use seis_check::{CheckError, Result, each, nonnegative, positive, require, requi
 use seis_core::geo;
 use seis_core::groups::root;
 
-use crate::magnitude::{MAX_MAGNITUDE, check_magnitudes};
+use crate::magnitude::{check_completeness, check_magnitudes};
 
 /// Radius of the sphere (m).
 const EARTH_RADIUS: f64 = 6_371_000.0;
-const DAY: f64 = 86_400.0;
+pub(crate) const DAY: f64 = 86_400.0;
 /// The unit of time of the nearest-neighbour distance (s): a Julian year.
 const YEAR: f64 = 365.25 * DAY;
 
@@ -321,13 +321,7 @@ pub fn links(
     params: &Params,
 ) -> Result<Clusters> {
     params.validate()?;
-    let limit = MAX_MAGNITUDE;
-    within(
-        "completeness_magnitude",
-        completeness_magnitude,
-        -limit,
-        limit,
-    )?;
+    check_completeness(completeness_magnitude)?;
     let e = Timeline::new(events)?;
     require_len("depth", depth.len(), e.len())?;
     each("depth", depth, "must not be infinite", |z| !z.is_infinite())?;

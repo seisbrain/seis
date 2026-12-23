@@ -404,7 +404,7 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::planes::tests::Catalog;
+    use crate::planes::tests::{Catalog, angle};
     use seis_core::geom::sdr_to_vectors;
 
     /// Strike, dip and centre (m to the north, to the east and down) of
@@ -453,10 +453,8 @@ mod tests {
     }
 
     /// The angle (degrees) between a plane found and a fault.
-    fn off(planes: &FaultPlanes, p: usize, [strike, dip]: [f64; 2]) -> f64 {
-        let normal = |s, d| sdr_to_vectors(s, d, 0.0).0;
-        let (a, b) = (normal(strike, dip), normal(planes.strike[p], planes.dip[p]));
-        norm(&cross(&a, &b)).atan2(dot(&a, &b).abs()).to_degrees()
+    fn off(planes: &FaultPlanes, p: usize, fault: [f64; 2]) -> f64 {
+        angle(fault, [planes.strike[p], planes.dip[p]])
     }
 
     /// The fault that most events of a plane are on, and how many are.

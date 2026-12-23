@@ -53,7 +53,7 @@ settings! { Model {
 settings! { SimulationParams { max_magnitude, seed } }
 
 settings! { PlanesParams {
-    max_time_difference, min_events, min_planarity, "n_trials" => n_samples, seed,
+    max_time_difference, min_events, min_planarity, n_trials, seed,
     confidence_level,
 } }
 

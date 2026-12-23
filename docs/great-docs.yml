@@ -656,7 +656,7 @@ reference:
         - source.satsi.LIMITS
         - source.satsi.MAX_CONDITION_NUMBER
     - title: Catalog
-      desc: Completeness magnitudes and b-values of catalogs, declustering, and fault planes from events.
+      desc: Completeness magnitudes and b-values of catalogs, declustering, the ETAS model, and fault planes from events.
       contents:
         - catalog.completeness_magnitude
         - catalog.completeness_magnitude_arrays
@@ -670,6 +670,8 @@ reference:
         - catalog.event_planes
         - catalog.fault_planes
         - catalog.compare_planes
+        - catalog.fit_etas
+        - catalog.simulate_etas
         - catalog.COMPLETENESS_METHODS
         - catalog.DEFAULTS
     - title: Green's functions

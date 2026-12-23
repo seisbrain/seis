@@ -416,18 +416,18 @@ oracle_tests = ["source"]
 benchmarks = ["source"]
 
 [catalog]
-name = "Catalog statistics, declustering, planes of events"
-does = "completeness magnitudes and b-values, declustering, and planes of events"
+name = "Catalog statistics, declustering, ETAS, planes of events"
+does = "completeness magnitudes and b-values, declustering, the ETAS model, and planes of events"
 task = "Catalog"
 package = "seis.catalog"
 import = "from seis import catalog"
-functions = ["completeness_magnitude", "b_value", "b_positive", "decluster_windows", "decluster_links", "decluster_nearest_neighbors", "event_planes", "fault_planes", "compare_planes"]
+functions = ["completeness_magnitude", "b_value", "b_positive", "decluster_windows", "decluster_links", "decluster_nearest_neighbors", "event_planes", "fault_planes", "compare_planes", "fit_etas", "simulate_etas"]
 crates = ["seis-catalog"]
 about = "catalog"
-original = "hypo_fault_imaging 0.1.1 (Truttmann) and FaultNVC 0.2.0 (AIST) for the planes of events; the others from the papers (SeismoStats, AGPL-3.0, CLUSTER2000, no licence stated, and bruces, BSD-3, are the tests' references)"
-licence = "GPL-3; BSD-3"
-oracle = "in environments of their own, SeismoStats 1.0.1 (AGPL-3.0: run it, never read it; `SEIS_SEISMOSTATS_PYTHON`), bruces 0.5.0 (`SEIS_BRUCES_PYTHON`), hypo_fault_imaging 0.1.1 (`SEIS_FAULT_IMAGING_PYTHON`) and FaultNVC 0.2.0 (`SEIS_FAULTNVC_PYTHON`); CLUSTER2000 (no licence: run it, never read it), which `scripts/build_reference.sh` downloads"
-papers = ["wiemer2000", "woessner2005", "aki1965", "vanderelst2021", "gardner1974", "reasenberg1985", "zaliapin2013", "truttmann2023", "sawaki2025", "campello2013", "hennig2007", "vavrycuk2014"]
+original = "hypo_fault_imaging 0.1.1 (Truttmann) and FaultNVC 0.2.0 (AIST) for the planes of events, etas 4.1.0 (Mizrahi) for the ETAS model; the others from the papers (SeismoStats, AGPL-3.0, CLUSTER2000, no licence stated, and bruces, BSD-3, are the tests' references)"
+licence = "GPL-3; BSD-3; MIT"
+oracle = "in environments of their own, SeismoStats 1.0.1 (AGPL-3.0: run it, never read it; `SEIS_SEISMOSTATS_PYTHON`), bruces 0.5.0 (`SEIS_BRUCES_PYTHON`), hypo_fault_imaging 0.1.1 (`SEIS_FAULT_IMAGING_PYTHON`), FaultNVC 0.2.0 (`SEIS_FAULTNVC_PYTHON`) and etas 4.1.0 (`SEIS_ETAS_PYTHON`); CLUSTER2000 (no licence: run it, never read it), which `scripts/build_reference.sh` downloads"
+papers = ["wiemer2000", "woessner2005", "aki1965", "vanderelst2021", "gardner1974", "reasenberg1985", "zaliapin2013", "truttmann2023", "sawaki2025", "campello2013", "hennig2007", "vavrycuk2014", "ogata1998", "zhuang2002", "mizrahi2021"]
 selftest = ["catalog statistics"]
 oracle_tests = ["catalog"]
 benchmarks = []

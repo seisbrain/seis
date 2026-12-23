@@ -41,6 +41,7 @@ Each rule says what it applies to, gives an example and names the code that impl
 | Channel `depth` | m below the ground surface (burial), as StationXML | channel tables | a borehole sensor at `depth=150.0` | `seis.core.stations.channel_table` |
 | Receiver position | the channel's elevation less its burial depth, $e_r = e - d$; its depth below sea level is $-e_r$ | every program that uses receiver elevations | `elevation=1520.0, depth=150.0` puts the receiver at 1370 m | `seis.core.stations.receiver_elevation` |
 | Missing elevation | that of another channel of the station at the same latitude and longitude, else sea level, with one `MissingElevationWarning` that counts the stations | every program that takes a station table and uses elevations; the array interfaces and `octo`'s own station tables take no missing elevation | `elevation=NaN` is read as 0 m | `seis.core.stations.at_sea_level` |
+| Region | the corners of a polygon, each `(latitude, longitude)`, in either direction. Its sides are straight in latitude and longitude, so that one with four corners can be a box of these. Across the antimeridian the longitudes go on beyond 180 | keywords | `region=[(-20, 175), (-20, 185), (-15, 185), (-15, 175)]` | `seis.catalog.fit_etas` |
 | Epicentral and hypocentral distance | m, whatever the geometry: seis's own on the WGS84 ellipsoid (or the 6371 km sphere where the docstring says so); a program's as the original computes it (Hypoinverse's map projection, NonLinLoc's rectangular frame), as its about note says | keywords, arrays, tables (not QuakeML's degrees, above) | | `seis.core.geo.gps2dist_azimuth` |
 
 ### Local Cartesian coordinates
@@ -234,6 +235,7 @@ These conventions hold for `seis.greens` and every engine that writes its stores
 | `seis.test.reference` | the original programs' files and units, which it runs as oracles | |
 | A program's file readers and writers (`<program>.io`) | the file's own text format; the values they hand seis callers and take from them follow this page ([Units](#units)) | `hdd.io.read_dt_cc` |
 | The nearest-neighbour distance of `catalog.decluster_nearest_neighbors` (`threshold`, `nearest_neighbor_distance`, `rescaled_time`, `rescaled_distance`) | years and km to the power of the fractal dimension, as they are published, so that published thresholds can be used | `threshold=1e-5` |
+| The background rate of `catalog.fit_etas` and `catalog.simulate_etas` (`background_rate`) | events per day in the whole region, a number that can be judged; per second it would be of the order of 1e-6 | `0.2`: one in five days |
 | A `legacy_*` switch | changes behaviour (reproduces the original's bugs), never conventions | `legacy_hash_v12=True` |
 
 Every other public interface follows this page without exception. A change to a convention changes this page first.

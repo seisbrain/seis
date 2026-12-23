@@ -47,7 +47,7 @@ def _python_names(settings) -> dict:
     return out
 
 
-DEFAULTS = Defaults(_python_names(_hyp.DEFAULTS))
+DEFAULTS = Defaults(_python_names(_hyp.DEFAULTS) | {"trial_depth": None})
 """
 Default values of the parameters left ``None``.
 
@@ -55,7 +55,8 @@ From the Rust binding (read-only; ``dict(DEFAULTS)`` is a mutable copy):
 the location settings of `locate_arrays()` and `locate()` (those
 of the seis reference wrapper's command file), ``vp_vs_ratio`` and
 ``s_offset``, and the catalog settings of `locate()`. Weightings are
-``(start_iteration, cutoff, factor1, factor2)``.
+``(start_iteration, cutoff, factor1, factor2)``. ``trial_depth`` is None: an
+event starts at its own depth, else at 5000 m.
 """
 
 HYPOINVERSE_DEFAULTS = Defaults(_python_names(_hyp.defaults(hypoinverse=True)))
@@ -71,7 +72,7 @@ own = hypo.HYPOINVERSE_DEFAULTS | {"trial_depth": 10000.0}
 located = hypo.locate(cat, inv, model, **own)
 ```
 
-They differ from `DEFAULTS` in ``trial_depth`` (7000 m) and
+They differ from `DEFAULTS` in ``trial_depth`` (7000 m, for every event) and
 ``reading_error`` (0.15 s).
 """
 
@@ -124,8 +125,8 @@ _SECOND_STARTS = (500.0, 12000.0)
 def _binding(settings: dict) -> dict:
     """Location settings with the binding's names."""
     out = dict(settings)
-    if "trial_depth" in out:
-        depth = out.pop("trial_depth")
+    depth = out.pop("trial_depth", None)
+    if depth is not None:
         out["trial_depths"] = (
             [float(depth)] if np.ndim(depth) == 0 else np.asarray(depth, float).tolist()
         )
@@ -607,11 +608,9 @@ def locate(
     use_catalog_trial : bool, default True
         Start from each event's reference origin (preferred, else last): its
         epicenter (a latitude or longitude of exactly 0 counts as not given,
-        as in Hypoinverse's files), its depth below sea level converted to a
-        model depth with the depth datum at that epicenter (depths at or
-        above the model top count as not given, unless ``fix_depth``), and its
-        time (else the earliest pick). Otherwise each event starts below the
-        station of the earliest weighted P, 2 s before it, at ``trial_depth``.
+        as in Hypoinverse's files), its time (else the earliest pick) and,
+        without ``trial_depth``, its depth. Otherwise each event starts below
+        the station of the earliest weighted P, 2 s before it.
     weight_thresholds : sequence of float, default (0.05, 0.1, 0.2, 0.4)
         Pick uncertainties (s) at or below which weight codes 0, 1, 2 and 3
         are assigned (1 to 4 finite, non-negative values in increasing
@@ -637,9 +636,11 @@ def locate(
         them on events of known location (see the
         [Hypoinverse guide](../user-guide/hypoinverse.qmd#station-residuals)).
         Each arrival's ``time_correction`` is its delay (none where 0).
-    trial_depth : float or sequence of float, default 5000.0
-        Trial depth (m, model depth); with several, the best result is kept
-        [ZTR]. A depth within 200 m of a layer top of the model, also one
+    trial_depth : float or sequence of float, optional
+        Trial depth (m, model depth) [ZTR]; with several, the best result is
+        kept. One that you give counts for every event. Without one, an event
+        starts at its own depth (below the model top), else at 5000 m. A depth
+        within 200 m of a layer top of the model, also one
         from an event's own origin, starts 500 m below that top, because a
         start at a layer top can trap the depth. If the layer there is
         thinner than 1 km, the start is 500 m below the next top, or in the
@@ -823,7 +824,7 @@ def locate(
         # Built only when needed, so a model without usable S velocities
         # still locates P-only catalogs.
         s_kw = {"s_model": layered_model(velocity_model, "S")}
-    if use_catalog_trial:
+    if use_catalog_trial and trial_depth is None:
         _catalog.trial_model_depths(inputs, p_model, **_binding(settings))
     data: dict[str, Any] = dict(
         **inputs.arrays(),
@@ -877,7 +878,7 @@ def _warn_other_minimum(
         "for which another start finds another depth with a clearly lower RMS, so "
         "that the depth given may be wrong by more than its uncertainty; the lower "
         "RMS need not be the right one: compare the depths from several starts "
-        "(trial_depth, with use_catalog_trial=False) with what is known of the area",
+        "(trial_depth) with what is known of the area",
         [
             f"{ids[k]} (given {out['depth'][k]:.0f} m, RMS {rms[k]:.2g} s; "
             f"other {other_depth[k]:.0f} m, RMS {other[k]:.2g} s)"

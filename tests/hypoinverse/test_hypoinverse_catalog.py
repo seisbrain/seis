@@ -286,7 +286,7 @@ def test_defaults_are_read_only():
     assert type(copied) is dict and json.loads(json.dumps(DEFAULTS)) == {
         k: list(v) if isinstance(v, tuple) else v for k, v in DEFAULTS.items()
     }
-    assert DEFAULTS["trial_depth"] == 5000.0
+    assert DEFAULTS["trial_depth"] is None
     assert DEFAULTS["weight_thresholds"] == (0.05, 0.1, 0.2, 0.4)
     assert DEFAULTS["vp_vs_ratio"] == 1.73 and DEFAULTS["s_offset"] == 0.0
 

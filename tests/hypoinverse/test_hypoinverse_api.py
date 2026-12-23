@@ -424,7 +424,7 @@ def test_helpers(dataset):
     assert weight_code(float("nan"), (0.1, 0.2)) == 0
     assert weight_code(0.15, (0.1, 0.2)) == 1
     assert weight_code(1.0, (0.1, 0.2)) == 4
-    assert DEFAULTS["trial_depth"] == 5000.0
+    assert DEFAULTS["trial_depth"] is None  # an event's own depth, else 5000 m
     assert HYPOINVERSE_DEFAULTS["trial_depth"] == 7000.0
     assert "use_catalog_trial" not in HYPOINVERSE_DEFAULTS
     # The preset passes as keywords to both layers; there is no switch.
@@ -511,9 +511,7 @@ def test_fixed_catalog_depth_does_not_drift(dataset):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         first = locate(dataset.catalog[:3], stations, dataset.model)
-        fixed = locate(
-            first, stations, dataset.model, fix_depth=True, trial_depth=2000.0
-        )
+        fixed = locate(first, stations, dataset.model, fix_depth=True)
     ta = hp.origin_table(first)
     tb = hp.origin_table(fixed).query("preferred").reset_index(drop=True)
     assert (ta["depth_datum"] == 1500.0).all()
@@ -523,6 +521,22 @@ def test_fixed_catalog_depth_does_not_drift(dataset):
         oa, ob = a.preferred_origin(), b.preferred_origin()
         assert ob.depth == pytest.approx(oa.depth, abs=1.0)
         assert horizontal(oa, ob) < 10.0
+
+
+def test_a_given_trial_depth_counts_for_every_event(dataset):
+    """Also for events with a depth of their own, free or held."""
+    cat = dataset.catalog[:3]
+
+    def depths(column="depth", **kw):
+        out = locate(cat, dataset.inventory, dataset.model, **kw)
+        return hp.origin_table(out)[column].to_numpy()
+
+    held = depths("model_depth", trial_depth=8000.0, fix_depth=True)
+    np.testing.assert_array_equal(held, 8000.0)
+    # without iterations a location stays near its start
+    own = depths(max_iterations=0)
+    given = depths(max_iterations=0, trial_depth=30000.0)
+    assert (np.abs(given - own) > 1000.0).all()
 
 
 def test_depth_datum_counts_each_site_once(dataset):
@@ -1059,7 +1073,7 @@ def test_shallow_events_at_a_wrong_depth_warn():
         )
         assert said == f"given {given}; other {other}"
     # a depth that is held, or a location without iterations, has no start
-    held = dict(use_catalog_trial=False, trial_depth=8000.0, fix_depth=True)
+    held = dict(trial_depth=8000.0, fix_depth=True)
     assert other_minimum(data.catalog, data, **held) == []
     assert other_minimum(data.catalog, data, max_iterations=0) == []
 

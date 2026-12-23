@@ -396,7 +396,7 @@ oracle = "PyPI `pysatsi==0.2.6`, in an environment of its own (`SEIS_PYSATSI_PYT
 papers = ["michael1984", "michael1987", "hardebeck2006", "skoumal2026pysatsi", "vavrycuk2014", "lund2007", "wahba1983"]
 selftest = ["SATSI stress tensor"]
 oracle_tests = ["satsi"]
-benchmarks = []
+benchmarks = ["satsi"]
 
 [source]
 name = "Source parameters"
@@ -430,7 +430,7 @@ oracle = "in environments of their own, SeismoStats 1.0.1 (AGPL-3.0: run it, nev
 papers = ["wiemer2000", "woessner2005", "aki1965", "vanderelst2021", "gardner1974", "reasenberg1985", "zaliapin2013", "truttmann2023", "sawaki2025", "campello2013", "hennig2007", "vavrycuk2014", "ogata1998", "zhuang2002", "mizrahi2021"]
 selftest = ["catalog statistics"]
 oracle_tests = ["catalog"]
-benchmarks = []
+benchmarks = ["etas"]
 
 [greens]
 name = "Green's functions, whole space"

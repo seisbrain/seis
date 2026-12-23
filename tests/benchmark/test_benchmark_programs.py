@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -42,6 +43,8 @@ SMALL = {
     "source": (2, {}),
     "taup": (1, {"DEPTHS": 2}),
     "surface": (3, {"MODES": 2}),
+    "satsi": (4, {"SAMPLES": {"tensor": 5, "field": 5}, "MECHANISMS_PER_CELL": 12}),
+    "etas": (1, {}),
 }
 
 #: The programs whose original is always installed.
@@ -270,6 +273,71 @@ def test_original_side_of_dvv_is_timed_by_julia(monkeypatch, cache, case):
     assert len(batch) == 4 and repeat == 1
     assert batch[0]["method"] == case and batch[0]["current"].shape[0] == size
     assert batch[0]["params"] == dict(lag_window=mod.LAG_WINDOW, **mod.PARAMS[case])
+
+
+def test_a_script_times_itself_after_a_warm_up(monkeypatch):
+    """The original's process gets the arrays and settings, and leaves out the
+    first call and all that is before it."""
+    script = """
+import time
+
+def prepare(given):
+    assert given["x"].tolist() == [1.0, 2.0] and given["name"] == "a"
+    time.sleep(0.2)
+    return {"calls": 0}
+
+def run(given):
+    given["calls"] += 1
+    print("not a result")
+    time.sleep(0.2 if given["calls"] == 1 else 0.01)
+"""
+    python = program("_python")
+    monkeypatch.setenv("SEIS_SOME_PYTHON", sys.executable)
+    arrays, settings = {"x": np.array([1.0, 2.0])}, {"name": "a"}
+    got = python.seconds("SEIS_SOME_PYTHON", script, arrays, settings, 3)
+    assert len(got) == 3
+    assert 0.01 <= min(r["native"] for r in got) < 0.2
+    with pytest.raises(RuntimeError, match="the original failed"):
+        python.seconds("SEIS_SOME_PYTHON", script, arrays, {"name": "b"}, 1)
+
+
+def test_originals_in_environments_of_their_own(monkeypatch):
+    python = program("_python")
+    monkeypatch.delenv("SEIS_SOME_PYTHON", raising=False)
+    python.version.cache_clear()
+    assert python.missing("SEIS_SOME_PYTHON", "numpy", np.__version__) == (
+        f"numpy {np.__version__} not found (set SEIS_SOME_PYTHON to its Python)"
+    )
+    monkeypatch.setenv("SEIS_SOME_PYTHON", sys.executable)
+    python.version.cache_clear()
+    assert python.missing("SEIS_SOME_PYTHON", "numpy", np.__version__) is None
+    assert python.missing("SEIS_SOME_PYTHON", "numpy", "0") is not None
+    assert python.version("SEIS_SOME_PYTHON", "no-such-package") is None
+    python.version.cache_clear()
+
+
+@pytest.mark.parametrize(
+    ("name", "case"), [("satsi", "tensor"), ("satsi", "field"), ("etas", "fit")]
+)
+def test_original_side_of_python_programs(monkeypatch, cache, name, case):
+    """The originals get the mechanisms or events that seis gets."""
+    mod, size = small(monkeypatch, name)
+    record = Recorder(result=[{"native": 0.5}])
+    monkeypatch.setattr(mod._python, "seconds", record)
+    got = measure(mod, case, size, "original", threads=3)
+    assert got == [{"repeat": 0, "scope": "native", "seconds": 0.5}]
+    ((variable, script, arrays, settings, reps), _) = record.calls[0]
+    assert (variable, reps) == (mod.VARIABLE, 1)
+    compile(script, name, "exec")
+    inputs = mod.setup(case, size)
+    if name == "etas":
+        assert np.array_equal(arrays["magnitude"], inputs[0]["events"]["magnitude"])
+        assert settings["mc"] == mod.COMPLETENESS
+    else:
+        assert np.array_equal(arrays["strike"], inputs[0][0])
+        assert len(arrays["pairs"]) == (0 if case == "tensor" else 4)
+        assert settings["parameters"]["num_cpus"] == 3
+        assert settings["parameters"]["nboot"] == 5
 
 
 def test_nonlinloc_searches_the_originals_volume_without_it(monkeypatch, cache):

@@ -1,0 +1,50 @@
+---
+title: "Stress inversion"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers (docs/benchmarks/_plots.py), found
+# from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "docs/benchmarks/_plots.py").exists())
+sys.path.insert(0, str(top / "docs" / "benchmarks"))
+import _plots as bp
+```
+
+seis and pySATSI 0.2.6 find the stress from focal mechanisms, with bootstrap samples, the averages and uncertainties of the axes, SHmax and the misfit of each mechanism. Both get the same mechanisms, cells, damping and number of samples. The mechanisms are random faults that slip in a known stress, with errors of 10 degrees.
+
+pySATSI runs in an environment of its own, as it needs numpy below 2. Its time is that of its functions, called on data in memory: starting Python, reading files and writing them do not count. On several threads, pySATSI starts as many processes.
+
+seis draws other random samples than pySATSI, and counts the uncertainties and the differences between neighbours in another way; see [Differences from the original](../about/satsi.qmd#differences-from-the-original).
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.load_note("satsi"))
+print(bp.slower("satsi"))
+print(bp.problems("satsi"))
+```
+
+## One stress
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "satsi", "tensor")
+```
+
+## Cells of a grid
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "satsi", "field")
+```
+
+[Raw timings (satsi.csv)](data/satsi.csv)

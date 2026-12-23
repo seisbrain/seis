@@ -36,4 +36,6 @@ PROGRAMS = (
     "source",
     "taup",
     "surface",
+    "satsi",
+    "etas",
 )

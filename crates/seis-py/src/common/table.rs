@@ -2,8 +2,8 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 
-use numpy::ndarray::{ArrayView, ArrayView1, ArrayView2, Axis, Dimension};
-use numpy::{Element, PyReadonlyArray, PyReadonlyArray1, PyReadonlyArray2};
+use numpy::ndarray::{ArrayView, ArrayView1, Axis, Dimension};
+use numpy::{Element, PyReadonlyArray, PyReadonlyArray1};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
@@ -18,7 +18,6 @@ enum Held<'py> {
     F64(PyReadonlyArray1<'py, f64>),
     I64(PyReadonlyArray1<'py, i64>),
     Bool(PyReadonlyArray1<'py, bool>),
-    F64x2(PyReadonlyArray2<'py, f64>),
 }
 
 /// The numpy arrays a [`Table`] reads, with how it names them in errors.
@@ -48,7 +47,6 @@ macro_rules! column {
 column!(PyReadonlyArray1<'py, f64>, F64, "one-dimensional float64");
 column!(PyReadonlyArray1<'py, i64>, I64, "one-dimensional int64");
 column!(PyReadonlyArray1<'py, bool>, Bool, "one-dimensional bool");
-column!(PyReadonlyArray2<'py, f64>, F64x2, "two-dimensional float64");
 
 /// The columns of a table passed as a dict (``{"latitude": array, ...}``),
 /// read by name: numeric columns as views of the numpy arrays (no copy,
@@ -155,11 +153,6 @@ impl<'py> Table<'py> {
         self.item_opt(column)?
             .map(|item| self.array(column, item))
             .transpose()
-    }
-
-    /// A two-dimensional float64 column (its rows are the table's rows).
-    pub(crate) fn f64_2d(&self, column: &str) -> PyResult<ArrayView2<'_, f64>> {
-        self.array(column, self.item(column)?)
     }
 
     /// An int64 column.

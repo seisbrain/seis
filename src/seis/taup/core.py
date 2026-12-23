@@ -279,7 +279,7 @@ def _phase_list(phases, default: str = "phases") -> list[str]:
         phases = [phases]
     out = list(phases)
     if not out or not all(isinstance(p, str) for p in out):
-        raise ValueError(f"phases must be one or more phase names, not {phases!r}")
+        raise ValueError(f"phases: must be one or more phase names, got {phases!r}")
     return out
 
 
@@ -316,7 +316,7 @@ def _warn_skipped(skipped) -> None:
 def _vector(name: str, values) -> np.ndarray:
     a = np.asarray(values, dtype=np.float64)
     if a.ndim > 1:
-        raise ValueError(f"{name} must be a number or a 1D array, not shape {a.shape}")
+        raise ValueError(f"{name}: must be a number or a 1D array, got shape {a.shape}")
     return np.atleast_1d(a)
 
 
@@ -610,7 +610,7 @@ def _extra_depths(extra_depths) -> np.ndarray:
         return np.empty(0)
     extra = _vector("extra_depths", extra_depths)
     if not np.isfinite(extra).all():
-        raise ValueError(f"extra_depths must be finite, not {extra}")
+        raise ValueError(f"extra_depths: must be finite, got {extra}")
     return extra
 
 

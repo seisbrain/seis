@@ -107,7 +107,7 @@ def test_unknown_and_wrong_formats():
         sio.read_stations(text="x", format="netcdf")
     with pytest.raises(FormatError, match="'stationxml' does not write differential"):
         sio.write_differential_times(differential_times(), "x.xml", format="stationxml")
-    with pytest.raises(TypeError, match="format must be a str"):
+    with pytest.raises(TypeError, match="format: must be a str"):
         sio.read_stations(text="x", format=3)
     assert isinstance(FormatError("x"), ValueError)
 
@@ -205,12 +205,12 @@ def test_formats_table():
         "taup.tvel",
     ]
     assert set(sio.KINDS) == {k for kinds in df["reads"] for k in kinds}
-    with pytest.raises(ValueError, match="kind must be one of"):
+    with pytest.raises(ValueError, match="kind: must be one of"):
         sio.formats("catalog")
-    with pytest.raises(ValueError, match="kind must be one of"):
+    with pytest.raises(ValueError, match="kind: must be one of"):
         sio.detect_format(b"x", "catalog")
     _registry.check_kind("grid", allow_none=False)
-    with pytest.raises(ValueError, match="kind must be one of"):
+    with pytest.raises(ValueError, match="kind: must be one of"):
         _registry.check_kind(None, allow_none=False)
 
 

@@ -241,13 +241,13 @@ impl Params {
             if v.is_finite() && v > 0.0 {
                 Ok(())
             } else {
-                Err(Error::Input(format!("{name} must be finite and positive")))
+                Err(Error::Input(format!("{name}: must be finite and positive")))
             }
         };
         positive(self.alp, "alp")?;
         if self.alp > MAX_ALP {
             return Err(Error::Input(format!(
-                "alp must be at most {MAX_ALP}: the damping is undone by a factor up to \
+                "alp: must be at most {MAX_ALP}: the damping is undone by a factor up to \
                  exp(alp), which amplifies rounding errors"
             )));
         }
@@ -263,13 +263,13 @@ impl Params {
             && v.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
         {
             return Err(Error::Input(
-                "reduction_velocity must be positive (infinity: t0 = -lead)".into(),
+                "reduction_velocity: must be positive (infinity: t0 = -lead)".into(),
             ));
         }
         if let Some(v) = self.lead
             && !(v.is_finite() && v >= 0.0)
         {
-            return Err(Error::Input("lead must be finite and at least 0".into()));
+            return Err(Error::Input("lead: must be finite and at least 0".into()));
         }
         Ok(())
     }
@@ -365,16 +365,16 @@ fn check_request(req: &Request) -> Result<(), Error> {
     }
     if !req.source_depths.iter().all(depth_ok) || !req.receiver_depths.iter().all(depth_ok) {
         return Err(Error::Input(
-            "depths must be finite and not negative (below the model top)".into(),
+            "depths: must be finite and not negative (below the model top)".into(),
         ));
     }
     if !req.distances.iter().all(distance_ok) {
         return Err(Error::Input(
-            "distances must be finite and non-negative".into(),
+            "distances: must be finite and non-negative".into(),
         ));
     }
     if !(req.dt.is_finite() && req.dt > 0.0) {
-        return Err(Error::Input("dt must be finite and positive".into()));
+        return Err(Error::Input("dt: must be finite and positive".into()));
     }
     if req.n < 2 || req.n > MAX_SAMPLES {
         return Err(Error::Input(format!(
@@ -479,7 +479,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         .unwrap_or(seis_greens::band::MAX_FREQUENCY_FRACTION / dt);
     if !legacy && fmax > seis_greens::band::MAX_FREQUENCY_FRACTION / dt * (1.0 + 1e-9) {
         return Err(Error::Input(format!(
-            "max_frequency must be at most half the Nyquist frequency ({} Hz): the taper \
+            "max_frequency: must be at most half the Nyquist frequency ({} Hz): the taper \
              above it reaches twice it",
             0.25 / dt
         )));
@@ -593,7 +593,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
             ("one frequency step", df)
         };
         return Err(Error::Input(format!(
-            "max_frequency must be at least {steps} ({least:.3e} Hz; a step is 1 / ({nfft} \
+            "max_frequency: must be at least {steps} ({least:.3e} Hz; a step is 1 / ({nfft} \
              dt)): raise it or lengthen the traces",
         )));
     }
@@ -669,7 +669,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         }
         if sd.iter().chain(&rd).any(|&d| d > z * (1.0 + 1e-9)) {
             return Err(Error::Input(format!(
-                "depths must not be below the free or rigid bottom at the last top ({} m)",
+                "depths: must not be below the free or rigid bottom at the last top ({} m)",
                 z * 1000.0
             )));
         }

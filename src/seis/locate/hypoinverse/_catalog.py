@@ -86,19 +86,19 @@ def check_thresholds(thresholds) -> np.ndarray:
         limits = np.asarray(thresholds, dtype=np.float64)
     except (TypeError, ValueError):
         raise ValueError(
-            f"weight_thresholds must be a sequence of numbers, not {thresholds!r}"
+            f"weight_thresholds: must be a sequence of numbers, got {thresholds!r}"
         ) from None
     if limits.ndim != 1 or not 1 <= len(limits) <= MAX_THRESHOLDS:
         raise ValueError(
-            f"weight_thresholds must be a sequence of 1 to {MAX_THRESHOLDS} "
-            f"numbers (codes 0-3), not {thresholds!r}"
+            f"weight_thresholds: must be a sequence of 1 to {MAX_THRESHOLDS} "
+            f"numbers (codes 0-3), got {thresholds!r}"
         )
     if not (np.isfinite(limits).all() and (limits >= 0).all()):
         raise ValueError(
-            f"weight_thresholds must be finite and not negative, not {thresholds!r}"
+            f"weight_thresholds: must be finite and not negative, got {thresholds!r}"
         )
     if (np.diff(limits) <= 0).any():
-        raise ValueError(f"weight_thresholds must increase, not {thresholds!r}")
+        raise ValueError(f"weight_thresholds: must increase, got {thresholds!r}")
     return limits
 
 
@@ -213,7 +213,7 @@ def layered_model(
     model = _checked_1d(velocity_model, "Hypoinverse", THREE_D_ALTERNATIVE)
     wave = wave.upper()
     if wave not in ("P", "S"):
-        raise ValueError(f"wave must be 'P' or 'S', got {wave!r}")
+        raise ValueError(f"wave: must be 'P' or 'S', got {wave!r}")
     depth = model["depth"].to_numpy()
     # the velocities as they are (float64, contiguous); the tops are new
     return _hyp.CrustModel.layered(

@@ -152,7 +152,7 @@ def first_arrival(
         ("receiver_depth", receiver_depth),
     ):
         if not math.isfinite(value):
-            raise ValueError(f"{name} must be finite, got {value!r}")
+            raise ValueError(f"{name}: must be finite, got {value!r}")
     tops = model["depth"].values.astype(np.float64)  # (a copy)
     if source_depth < tops[0]:
         raise ValueError(
@@ -163,7 +163,7 @@ def first_arrival(
     # NonLinLoc's grids
     tops[0] = min(tops[0], receiver_depth)
     if source_depth < receiver_depth:
-        raise ValueError("source must not be above the receiver")
+        raise ValueError("source: must not be above the receiver")
     distance = float(abs(distance))
     best_t, best_takeoff = math.inf, math.nan
 

@@ -302,7 +302,7 @@ def _set(new, name: str, value) -> None:
     )
     if name in lists:
         if isinstance(value, str | bytes | Mapping) or not isinstance(value, Iterable):
-            raise TypeError(f"{name} must be a list, not {type(value).__name__}")
+            raise TypeError(f"{name}: must be a list, got {type(value).__name__}")
         d[name] = freeze(list(value))
         return
     from seis.core import _obspy  # (which imports this module)

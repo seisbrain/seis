@@ -32,7 +32,7 @@ fn float_array<'py>(
     name: &str,
 ) -> PyResult<Bound<'py, PyAny>> {
     np.call_method1("asarray", (v, np.getattr("float64")?))
-        .map_err(|e| PyValueError::new_err(format!("{name} must be numbers: {e}")))
+        .map_err(|e| PyValueError::new_err(format!("{name}: must be numbers: {e}")))
 }
 
 /// The coordinates `a` and `b` as two 1-D float64 arrays of one length,

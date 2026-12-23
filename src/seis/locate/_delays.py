@@ -42,7 +42,7 @@ def check_delays(
         ]
     if isinstance(delays, str) or not isinstance(delays, Sequence):
         raise ValueError(
-            f"delays must be a sequence of (station, phase, delay s), not {delays!r}"
+            f"delays: must be a sequence of (station, phase, delay s), got {delays!r}"
         )
     out: dict[tuple[str, str], float] = {}
     for entry in delays:

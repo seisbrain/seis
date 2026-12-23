@@ -570,7 +570,7 @@ fn invalid_parameters() {
                 legacy_qseis: true,
                 ..Params::default()
             },
-            "wavelet_duration_samples must be at least 1",
+            "wavelet_duration_samples: must be at least 1",
         ),
         (
             Params {
@@ -584,7 +584,7 @@ fn invalid_parameters() {
                 max_frequency: Some(0.0),
                 ..Params::default()
             },
-            "max_frequency must be positive",
+            "max_frequency: must be finite and positive",
         ),
         (
             Params {
@@ -628,11 +628,11 @@ fn invalid_requests() {
         ),
         (
             compute(&m, &[1e3], &[0.0], &[1e4], &[], s, &p),
-            "components must be",
+            "components: must be",
         ),
         (
             compute(&m, &[1e3], &[0.0], &[1e4], &[15], s, &p),
-            "components must be",
+            "components: must be",
         ),
         (
             compute(&m, &[-1.0], &[0.0], &[1e4], &[0], s, &p),
@@ -1366,7 +1366,7 @@ fn first_p_times_are_the_runs() {
         &Params::default(),
         Some(0.0),
     );
-    assert!(message(err.unwrap_err()).contains("dt must be"));
+    assert!(message(err.unwrap_err()).contains("dt: must be"));
     let many: Vec<f64> = (0..1000).map(f64::from).collect();
     let err = first_p_times(&crust(), &many, &many, &many, &Params::default(), None);
     assert!(matches!(err, Err(QseisError::Limit(_))));

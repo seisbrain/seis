@@ -1119,7 +1119,7 @@ fn text_column(obj: &Bound<'_, PyAny>, name: &str, n: usize) -> PyResult<Vec<Str
     let len = obj.len().map_err(|e| value_error(format!("{name}: {e}")))?;
     if len != n {
         return Err(value_error(format!(
-            "{name} must have length {n}, got {len}"
+            "{name}: must have length {n}, got {len}"
         )));
     }
     Strings::extract_owned(obj, name)
@@ -1296,7 +1296,7 @@ fn write_archive(py: Python<'_>, columns: &Bound<'_, PyDict>) -> PyResult<String
             let e = event[i];
             if e < last || e >= ne as i64 {
                 return Err(
-                    "phase_event must be non-decreasing event indices below the number of events"
+                    "phase_event: must be non-decreasing event indices below the number of events"
                         .to_string(),
                 );
             }
@@ -1344,7 +1344,7 @@ fn read_dataset<'py>(
         "header" => TrialSource::Header,
         other => {
             return Err(value_error(format!(
-                "trials must be \"none\", \"terminator\" or \"header\", got {other:?}"
+                "trials: must be \"none\", \"terminator\" or \"header\", got {other:?}"
             )));
         }
     };

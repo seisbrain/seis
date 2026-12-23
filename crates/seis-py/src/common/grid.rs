@@ -85,7 +85,7 @@ impl<'py> Grid3<'py> {
     pub(crate) fn extract(name: &str, obj: &Bound<'py, PyAny>) -> PyResult<Self> {
         Self::from_any(obj).ok_or_else(|| {
             value_error(format!(
-                "{name} must be a 3-dimensional float32 or float64 array"
+                "{name}: must be a 3-dimensional float32 or float64 array"
             ))
         })
     }

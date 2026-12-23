@@ -117,7 +117,7 @@ def _frozen_array(value, shape_ok, name: str) -> np.ndarray:
     if not shape_ok(arr.shape):
         raise ValueError(f"{name}: wrong shape {arr.shape}")
     if not np.all(np.isfinite(arr)):
-        raise ValueError(f"{name} must be finite")
+        raise ValueError(f"{name}: must be finite")
     arr.flags.writeable = False
     return arr
 
@@ -126,9 +126,9 @@ def _finite(value, name: str) -> float:
     try:
         out = float(value)
     except (TypeError, ValueError):
-        raise ValueError(f"{name} must be a number, not {value!r}") from None
+        raise ValueError(f"{name}: must be a number, got {value!r}") from None
     if not math.isfinite(out):
-        raise ValueError(f"{name} must be finite, not {out}")
+        raise ValueError(f"{name}: must be finite, got {out}")
     return out
 
 
@@ -205,12 +205,12 @@ def source(
     """
     lat = _finite(latitude, "latitude")
     if not -90.0 <= lat <= 90.0:
-        raise ValueError(f"latitude must be in [-90, 90], not {lat}")
+        raise ValueError(f"latitude: must be in [-90, 90], got {lat}")
     lon = _finite(longitude, "longitude")
     dep = _finite(depth, "depth")
     start = to_datetime64(time)
     if start.shape or np.isnat(start):
-        raise ValueError(f"time must be one time, not {time!r}")
+        raise ValueError(f"time: must be one time, got {time!r}")
     ns = np.datetime64(int(start.astype(np.int64)), "ns")
     if moment_tensor is None and force is None:
         raise ValueError("a source needs a moment_tensor, a force or both")
@@ -231,12 +231,13 @@ def source(
     stf = "step" if source_time_function is None else source_time_function
     sr = None if sampling_rate is None else _finite(sampling_rate, "sampling_rate")
     if sr is not None and sr <= 0:
-        raise ValueError(f"sampling_rate must be positive, not {sr}")
+        raise ValueError(f"sampling_rate: must be finite and positive, got {sr}")
     dur = None if duration is None else _finite(duration, "duration")
     if isinstance(stf, str):
         if stf not in SHAPES:
             raise ValueError(
-                f"source_time_function must be one of {SHAPES} or an array, not {stf!r}"
+                f"source_time_function: must be one of {SHAPES} or an array, "
+                f"got {stf!r}"
             )
         if stf == "step" and dur is not None:
             raise ValueError("a step has no duration")

@@ -134,7 +134,9 @@ def cells(
     """
     spacing = horizontal_spacing
     if spacing is not None and not 0 < spacing < np.inf:
-        raise ValueError(f"horizontal_spacing: must be above 0 (got {spacing})")
+        raise ValueError(
+            f"horizontal_spacing: must be finite and positive, got {spacing}"
+        )
     needed = {
         "latitude": spacing,
         "longitude": spacing,

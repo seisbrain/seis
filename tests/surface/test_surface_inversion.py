@@ -377,13 +377,13 @@ def test_vs_far_above_the_range_of_brocher_warns_once():
 def test_bad_input_is_an_error_that_names_it(data):
     start = layers(START)
     for column, value, message in [
-        ("velocity", np.nan, "row 7: velocity must be finite and positive, not nan"),
-        ("uncertainty", 0.0, "row 7: uncertainty must be finite and positive, not 0.0"),
-        ("uncertainty", -1.0, "row 7: uncertainty"),
-        ("period", np.inf, "row 7: period"),
-        ("mode", 0.5, "row 7: mode must be a whole number from 0 up"),
-        ("wave", "P", "row 7: wave must be rayleigh or love, not P"),
-        ("velocity_type", None, "row 7: velocity_type must be phase or group"),
+        ("velocity", np.nan, r"\bvelocity\[7\]: must be finite and positive, got nan"),
+        ("uncertainty", 0.0, r"uncertainty\[7\]: must be finite and positive, got 0.0"),
+        ("uncertainty", -1.0, r"curves.uncertainty\[7\]"),
+        ("period", np.inf, r"curves.period\[7\]"),
+        ("mode", 0.5, r"curves.mode\[7\]: must be a whole number from 0 up"),
+        ("wave", "P", r"curves.wave\[7\]: must be rayleigh or love, got P"),
+        ("velocity_type", None, r"curves.velocity_type\[7\]: must be phase or group"),
     ]:
         bad = data.assign(mode=0.0)
         bad[column] = bad[column].astype(object)

@@ -1,4 +1,7 @@
-"""Input checks shared by the program interfaces, with one message each."""
+"""
+Input checks shared by the program interfaces. Their messages have the form of
+the crate ``seis-check``: ``<name>[<row>]: <rule>, got <value>``.
+"""
 
 from __future__ import annotations
 
@@ -17,7 +20,7 @@ def require_columns(frame, columns: Iterable[str], what: str) -> None:
     """
     if not isinstance(frame, pd.DataFrame):
         raise TypeError(
-            f"{what} must be a pandas DataFrame, not {type(frame).__name__}"
+            f"{what}: must be a pandas DataFrame, got {type(frame).__name__}"
         )
     missing = [c for c in columns if c not in frame.columns]
     if missing:
@@ -33,7 +36,7 @@ def as_1d(x, dtype, name: str) -> np.ndarray | None:
         return None
     a = np.asarray(x, dtype=dtype)
     if a.ndim != 1:
-        raise ValueError(f"{name} must be one-dimensional, not {a.ndim}-dimensional")
+        raise ValueError(f"{name}: must be one-dimensional, got {a.ndim}-dimensional")
     return a
 
 
@@ -41,7 +44,7 @@ def positive(name: str, value) -> float:
     """``value`` as a float, ``ValueError`` unless it is finite and above 0."""
     v = float(value)
     if not (math.isfinite(v) and v > 0):
-        raise ValueError(f"{name} must be positive and finite, got {v}")
+        raise ValueError(f"{name}: must be finite and positive, got {v}")
     return v
 
 
@@ -49,7 +52,7 @@ def not_negative(name: str, value) -> float:
     """``value`` as a float, ``ValueError`` unless it is finite and at least 0."""
     v = float(value)
     if not (math.isfinite(v) and v >= 0):
-        raise ValueError(f"{name} must be finite and not negative, got {v}")
+        raise ValueError(f"{name}: must be finite and not negative, got {v}")
     return v
 
 

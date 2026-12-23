@@ -711,7 +711,7 @@ def _config(options: Mapping, three_d: bool, grids: bool = False) -> dict:
     _check_grid({k: given[k] for k in _GRID_KEYWORDS if k in given})
     legacy = given.get("legacy_growclust", False)
     if not isinstance(legacy, bool | np.bool_):
-        raise ValueError(f"legacy_growclust must be True or False, not {legacy!r}")
+        raise ValueError(f"legacy_growclust: must be True or False, got {legacy!r}")
     if not grids and legacy:
         raise ValueError("legacy_growclust applies only to travel-time grids (grids=)")
     config = {
@@ -735,7 +735,7 @@ def _check_grid(grid: Mapping) -> None:
         if isinstance(value, bool | np.bool_) or not isinstance(
             value, int | float | np.integer | np.floating
         ):
-            raise ValueError(f"{name}: must be a number (m), not {value!r}")
+            raise ValueError(f"{name}: must be a number (m), got {value!r}")
         if not math.isfinite(value):
             raise ValueError(f"{name}: must be finite, got {value}")
     for start, end, step in (
@@ -1444,7 +1444,7 @@ def relocate_tables(
     options = DEFAULTS.collect(locals())
     if not isinstance(events, pd.DataFrame):
         raise TypeError(
-            "events must be a pandas DataFrame (see seis.locate.events_table); for a "
+            "events: must be a pandas DataFrame (see seis.locate.events_table); for a "
             "catalog use seis.locate.growclust.relocate"
         )
     velocity_model, config = _checked(options, velocity_model, grids, projection)
@@ -1858,7 +1858,7 @@ def relocate(
     reject_unknown("relocate", extra, _REPLACED)
     if isinstance(catalog, pd.DataFrame):
         raise TypeError(
-            "catalog must be a Catalog, Event or event tables; for an events "
+            "catalog: must be a Catalog, Event or event tables; for an events "
             "table (event_id, time, latitude, longitude, depth) use "
             "seis.locate.growclust.relocate_tables"
         )

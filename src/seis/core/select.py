@@ -349,7 +349,7 @@ def phase_codes(phases) -> np.ndarray:
     codes = upper.map(PHASE_CODES)
     if codes.isna().any():
         bad = pd.unique(upper[codes.isna()])
-        raise ValueError(f"phases must be 'P' or 'S', not {bad[:5].tolist()}")
+        raise ValueError(f"phases: must be 'P' or 'S', got {bad[:5].tolist()}")
     return codes.to_numpy(dtype=np.int64)
 
 
@@ -829,7 +829,7 @@ def join_stations(
     for several joins.
     """
     if how not in ("inner", "left"):
-        raise ValueError(f"how must be 'inner' or 'left', not {how!r}")
+        raise ValueError(f"how: must be 'inner' or 'left', got {how!r}")
     times = rows["time"] if "time" in rows.columns else None
     out, pos = StationLookup(stations).join_with_positions(rows, times)
     if how == "inner":

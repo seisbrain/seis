@@ -251,7 +251,7 @@ def _iterations(iterations) -> np.ndarray | None:
         return None
     a = np.asarray(iterations, dtype=np.float64)
     if a.ndim != 2:
-        raise ValueError("iterations must be a two-dimensional (n, 10) array")
+        raise ValueError("iterations: must be a two-dimensional (n, 10) array")
     return a
 
 
@@ -799,14 +799,14 @@ def _check(opt: dict, velocity_model) -> pd.DataFrame:
     """
     if not isinstance(opt["differential_times"], pd.DataFrame):
         raise TypeError(
-            "differential_times must be a DataFrame: catalog differential times "
+            "differential_times: must be a DataFrame: catalog differential times "
             "(seis.locate.hypodd.ph2dt_differential_times), cross-correlation ones "
             "(seis.waveform.correlation_differential_times) or both in one table"
         )
     model = model_columns(velocity_model)
     table = checked_differential_times(opt["differential_times"])
     if opt["solver"] is not None and opt["solver"] not in ("svd", "lsqr"):
-        raise ValueError(f"solver must be 'svd' or 'lsqr', not {opt['solver']!r}")
+        raise ValueError(f"solver: must be 'svd' or 'lsqr', got {opt['solver']!r}")
     _hypodd.check_params(
         data="cc",
         model=model,

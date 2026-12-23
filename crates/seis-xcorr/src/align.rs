@@ -79,13 +79,13 @@ impl Params {
     pub fn validate(&self) -> Result<()> {
         if !(self.max_lag.is_finite() && self.max_lag >= 0.0) {
             return Err(XcorrError::invalid(format!(
-                "max_lag must be finite and not negative, not {}",
+                "max_lag: must be finite and not negative, got {}",
                 self.max_lag
             )));
         }
         if !(self.min_cc > -1.0 && self.min_cc <= 1.0) {
             return Err(XcorrError::invalid(format!(
-                "min_cc must be above -1 and at most 1, not {}",
+                "min_cc: must be above -1 and at most 1, got {}",
                 self.min_cc
             )));
         }
@@ -267,7 +267,7 @@ fn check<T: AsRef<[f64]>>(traces: &[T], rates: &[f64], starttime: &[f64]) -> Res
         .find(|(_, r)| !(r.is_finite() && **r > 0.0))
     {
         return Err(XcorrError::invalid(format!(
-            "sampling_rate[{i}] must be positive and finite, not {r}"
+            "sampling_rate[{i}]: must be finite and positive, got {r}"
         )));
     }
     if let Some((i, r)) = rates.iter().enumerate().find(|(_, r)| **r != rates[0]) {

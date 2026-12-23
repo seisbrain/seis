@@ -95,7 +95,7 @@ impl Params {
         window_seconds(self.window_length, self.window_step)?;
         if !(self.min_coherence.is_finite() && (0.0..=1.0).contains(&self.min_coherence)) {
             return Err(DvvError::invalid(format!(
-                "min_coherence must be in [0, 1], not {}",
+                "min_coherence: must be in [0, 1], got {}",
                 self.min_coherence
             )));
         }
@@ -105,7 +105,7 @@ impl Params {
         ] {
             if v.is_nan() || v <= 0.0 {
                 return Err(DvvError::invalid(format!(
-                    "{name} must be positive (inf: no limit), not {v}"
+                    "{name}: must be positive (inf: no limit), got {v}"
                 )));
             }
         }

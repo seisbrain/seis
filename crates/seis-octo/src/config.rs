@@ -122,7 +122,7 @@ impl Config {
             ("zlim", self.zlim),
         ] {
             if !(lo.is_finite() && hi.is_finite() && lo <= hi) {
-                return err(format!("{name} must be finite with the lower limit first"));
+                return err(format!("{name}: must be finite with the lower limit first"));
             }
         }
         // name, value, positive (not only non-negative), a length
@@ -152,9 +152,9 @@ impl Config {
                 let value = if length {
                     String::new()
                 } else {
-                    format!(", not {v}")
+                    format!(", got {v}")
                 };
-                return err(format!("{name} must be finite and {need}{value}"));
+                return err(format!("{name}: must be finite and {need}{value}"));
             }
         }
         for (name, v) in [
@@ -164,13 +164,13 @@ impl Config {
             seis_check::finite(name, v)?;
         }
         if self.n_picks == 0 {
-            return err("min_picks must be at least 1".into());
+            return err("min_picks: must be at least 1".into());
         }
         if self.refinement_iterations == 0 {
-            return err("refinement_iterations must be at least 1".into());
+            return err("refinement_iterations: must be at least 1".into());
         }
         if self.pick_cache_hash_size == 0 {
-            return err("pick_cache_hash_size must be at least 1".into());
+            return err("pick_cache_hash_size: must be at least 1".into());
         }
         let (depth, ret) = (self.location_split_depth, self.location_split_return);
         if !(ret >= 1 && ret < depth && depth <= MAX_LOCATION_SPLIT_DEPTH) {

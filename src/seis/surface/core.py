@@ -380,7 +380,7 @@ def invert_dispersion(
         raise ValueError("max_iterations: must be a whole number of at least 1")
     vp_rule = DEFAULTS.value("vp_rule", vp_rule)
     if vp_rule not in ("brocher", "fixed"):
-        raise ValueError(f"vp_rule: must be 'brocher' or 'fixed', not {vp_rule!r}")
+        raise ValueError(f"vp_rule: must be 'brocher' or 'fixed', got {vp_rule!r}")
     spherical = DEFAULTS.value("spherical", spherical)
 
     factor = _inversion.prior_factor(top, doubt / vs, smoothing_length)
@@ -438,7 +438,7 @@ def _find(waveforms, periods, velocities, wave, alpha, sources) -> SimpleNamespa
     periods = _positive("periods", periods)
     wave = DEFAULTS.value("wave", wave)
     if wave not in _measurement.COMPONENTS:
-        raise ValueError(f"wave: must be 'rayleigh' or 'love', not {wave!r}")
+        raise ValueError(f"wave: must be 'rayleigh' or 'love', got {wave!r}")
     alpha = float(DEFAULTS.value("alpha", alpha))
     if not 10.0 <= alpha < np.inf:
         raise ValueError("alpha: must be finite and at least 10")

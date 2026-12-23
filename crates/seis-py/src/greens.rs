@@ -118,7 +118,7 @@ fn corners<'py>(
     ];
     let p = a.view(&points, "points")?;
     if p.ncols() != 3 {
-        return Err(value_error("points must have 3 columns"));
+        return Err(value_error("points: must have 3 columns"));
     }
     for (x, name) in axes.iter().zip(seis_greens::interp::AXES) {
         check_axis(x, name).map_err(value_error)?;
@@ -224,10 +224,10 @@ fn set_arrays<'py>(sets: &Bound<'py, PyList>) -> PyResult<Vec<SetArrays<'py>>> {
         .map(|(i, s)| {
             let t = s
                 .cast::<PyTuple>()
-                .map_err(|_| value_error(format!("sets[{i}] must be a tuple")))?;
+                .map_err(|_| value_error(format!("sets[{i}]: must be a tuple")))?;
             if t.len() != 5 {
                 return Err(value_error(format!(
-                    "sets[{i}] must be (data, t0, static, slots, dt)"
+                    "sets[{i}]: must be (data, t0, static, slots, dt)"
                 )));
             }
             let name = |n: &str| format!("sets[{i}].{n}");
@@ -280,7 +280,7 @@ fn node_sets<'a>(arrays: &'a [SetArrays<'_>], a: &mut Addresses) -> PyResult<Vec
 /// Ranges from offsets (``offsets[i]..offsets[i + 1]``), checked against
 /// `len`.
 fn ranges(offsets: &[i64], len: usize, name: &str) -> PyResult<Vec<std::ops::Range<usize>>> {
-    let bad = || value_error(format!("{name} must increase from 0 to {len}"));
+    let bad = || value_error(format!("{name}: must increase from 0 to {len}"));
     if offsets.first() != Some(&0) || offsets.last().map(|&v| v as usize) != Some(len) {
         return Err(bad());
     }
@@ -390,7 +390,7 @@ fn synthesize<'py>(
     let (outputs, data, last) = detach(py, || -> PyResult<_> {
         if vectors.dim() != (kinds.len(), 6) {
             return Err(value_error(
-                "term_vector must have one row of 6 per term (term_kind)",
+                "term_vector: must have one row of 6 per term (term_kind)",
             ));
         }
         limit("the number of terms", kinds.len(), MAX_ROWS)?;
@@ -399,7 +399,7 @@ fn synthesize<'py>(
         let term_ranges = ranges(&term_offsets, weights.len(), "term_offsets")?;
         if term_ranges.len() != kinds.len() {
             return Err(value_error(
-                "term_offsets must have one more entry than terms",
+                "term_offsets: must have one more entry than terms",
             ));
         }
         let terms = (0..kinds.len())

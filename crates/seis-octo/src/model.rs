@@ -191,7 +191,7 @@ fn positive(name: &str, v: f64) -> Result<()> {
         Ok(())
     } else {
         Err(PyOctoError::Config(format!(
-            "{name} must be positive and finite, not {} m/s",
+            "{name}: must be finite and positive, got {} m/s",
             in_m(v)
         )))
     }
@@ -203,7 +203,7 @@ fn non_negative(name: &str, v: f64) -> Result<()> {
         Ok(())
     } else {
         Err(PyOctoError::Config(format!(
-            "{name} must not be negative or NaN, not {} m",
+            "{name}: must not be negative or NaN, got {} m",
             in_m(v)
         )))
     }

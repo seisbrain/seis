@@ -309,10 +309,10 @@ macro_rules! samples {
             fn extract(obj: &Bound<'py, PyAny>, name: &str) -> PyResult<Self> {
                 let a = obj
                     .cast::<PyUntypedArray>()
-                    .map_err(|_| PyValueError::new_err(format!("{name} must be a numpy array")))?;
+                    .map_err(|_| PyValueError::new_err(format!("{name}: must be a numpy array")))?;
                 if a.ndim() != 1 {
                     return Err(PyValueError::new_err(format!(
-                        "{name} must be one-dimensional, not {}-dimensional",
+                        "{name}: must be one-dimensional, got {}-dimensional",
                         a.ndim()
                     )));
                 }

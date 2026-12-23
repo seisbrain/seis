@@ -205,7 +205,7 @@ def layered_model_from_profile(
         for v, n in zip((depth, vp, vs), ("depth", "vp", "vs"), strict=True)
     )
     if not gradient_step > 0:
-        raise ValueError(f"gradient_step must be positive, got {gradient_step}")
+        raise ValueError(f"gradient_step: must be positive, got {gradient_step}")
     if not (len(depth) == len(vp) == len(vs)) or len(depth) == 0:
         raise ValueError("depth, vp and vs must be non-empty and equally long")
     if np.any(np.diff(depth) < 0):
@@ -244,7 +244,7 @@ def _relation(polynomial, values, name: str, low: float, high: float):
     """A relation of Brocher (2005), with a warning outside its range (m/s)."""
     values = np.asarray(values, dtype=np.float64)
     if not np.all(np.isfinite(values) & (values > 0)):
-        raise ValueError(f"{name} must be finite and positive")
+        raise ValueError(f"{name}: must be finite and positive")
     if np.any((values < low) | (values > high)):
         what = f"{name} outside {low:g} to {high:g} m/s, the range of Brocher (2005)"
         _warn.warn(sw.ExtrapolationWarning, what)
@@ -413,12 +413,12 @@ def check_layered_model(model) -> pd.DataFrame:
     if np.any(np.diff(depth) <= 0):
         raise ValueError("layer depths must be strictly increasing")
     if np.any(vp <= 0) or np.any(vs <= 0):
-        raise ValueError("velocities must be positive")
+        raise ValueError("velocities: must be positive")
     if np.any(vs >= vp):
-        raise ValueError("vs must be smaller than vp in every layer")
+        raise ValueError("vs: must be smaller than vp in every layer")
     for n in names[3:]:
         if np.any(columns[n] <= 0):
-            raise ValueError(f"{n} must be positive")
+            raise ValueError(f"{n}: must be positive")
     out = pd.DataFrame(columns)
     out.attrs["name"] = model.attrs.get("name", "seis")
     return out
@@ -480,7 +480,7 @@ def _velocities(model: pd.DataFrame, wave: str) -> np.ndarray:
     case-insensitive; anything else raises ``ValueError``)."""
     name = {"P": "vp", "S": "vs"}.get(wave.upper() if isinstance(wave, str) else "")
     if name is None:
-        raise ValueError(f"wave must be 'P' or 'S' (case-insensitive), not {wave!r}")
+        raise ValueError(f"wave: must be 'P' or 'S' (case-insensitive), got {wave!r}")
     return model[name].to_numpy()
 
 
@@ -529,7 +529,7 @@ def layer_nodes(
     vel = _velocities(model, wave)
     top = model["depth"].to_numpy()
     if bottom <= top[-1]:
-        raise ValueError("bottom must be below the top of the half-space")
+        raise ValueError("bottom: must be below the top of the half-space")
     depths, values = [], []
     tops = [*top, bottom]
     for i, v in enumerate(vel):
@@ -624,15 +624,15 @@ def layered_to_grid(
 def _axis(name: str, values, spacing: float | None) -> tuple[float, float, int]:
     c = np.asarray(values, dtype=np.float64)
     if c.ndim != 1 or len(c) == 0 or not np.all(np.isfinite(c)):
-        raise ValueError(f"{name} must be 1-D finite node coordinates (m)")
+        raise ValueError(f"{name}: must be 1-D finite node coordinates (m)")
     if spacing is None:
         if len(c) < 2:
             raise ValueError(f"{name} has one node; give its spacing")
         spacing = (c[-1] - c[0]) / (len(c) - 1)
     if not spacing > 0:
-        raise ValueError(f"{name} must increase")
+        raise ValueError(f"{name}: must increase")
     if not evenly_spaced(c, spacing):
-        raise ValueError(f"{name} must be evenly spaced")
+        raise ValueError(f"{name}: must be evenly spaced")
     return float(c[0]), float(spacing), len(c)
 
 
@@ -640,7 +640,7 @@ def _axes(x, y, depth, spacing):
     if spacing is None or np.ndim(spacing) == 0:
         spacing = (spacing,) * 3
     if len(spacing) != 3:
-        raise ValueError("spacing must be one value or three (x, y, depth)")
+        raise ValueError("spacing: must be one value or three (x, y, depth)")
     axes = [
         _axis(n, v, None if s is None else float(s))
         for n, v, s in zip(("x", "y", "depth"), (x, y, depth), spacing, strict=True)
@@ -780,7 +780,9 @@ def check_velocity_grid(model, *, cubic: bool = False) -> Spool:
     vp = grids["vp"]
     for name, grid in grids.items():
         if grid.attrs.get("grid_type") not in ("VELOCITY_METERS", "VELOCITY"):
-            raise ValueError(f"{name} must be a VELOCITY_METERS or VELOCITY grid (m/s)")
+            raise ValueError(
+                f"{name}: must be a VELOCITY_METERS or VELOCITY grid (m/s)"
+            )
         if geometry(grid) != geometry(vp):
             raise ValueError("vp and vs must have the same geometry")
         if projection_of(grid) is None or projection_of(grid) != projection_of(vp):
@@ -789,9 +791,9 @@ def check_velocity_grid(model, *, cubic: bool = False) -> Spool:
                 "x and y), in their attr projection"
             )
         if not np.all(np.isfinite(grid.data)) or not np.all(grid.data > 0):
-            raise ValueError(f"{name} must be finite and positive")
+            raise ValueError(f"{name}: must be finite and positive")
     if "vs" in grids and not np.all(grids["vs"].data < vp.data):
-        raise ValueError("vs must be smaller than vp everywhere")
+        raise ValueError("vs: must be smaller than vp everywhere")
     spacing = geometry(vp)[1]
     if cubic and not (spacing[0] == spacing[1] == spacing[2]):
         raise ValueError(f"the model needs equal spacings on all axes, not {spacing}")

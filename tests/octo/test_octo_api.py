@@ -615,7 +615,7 @@ class TestResolveModel:
     def test_errors(self):
         with pytest.raises(ValueError, match="max_distance"):
             po.resolve_model(layered_model(depth=[0.0], vp=[6000.0], vs=[3500.0]))
-        with pytest.raises(TypeError, match="model must be"):
+        with pytest.raises(TypeError, match="model: must be"):
             po.resolve_model(3.0)
         grid = velocity.layered_to_grid(
             layered_model(depth=[0.0], vp=[6000.0], vs=[3500.0]),
@@ -870,7 +870,7 @@ class TestArraysAndFrames:
         both = stations.assign(elevation=-stations["depth"])
         assert len(po.associate_tables(picks, both, model, **lim, **SMALL)[0]) > 0
         # anything but a DataFrame is a TypeError, as before
-        with pytest.raises(TypeError, match="stations must be a pandas DataFrame"):
+        with pytest.raises(TypeError, match="stations: must be a pandas DataFrame"):
             po.associate_tables(picks, dict(stations), model, **lim)
 
     def test_errors_state_si_units(self):
@@ -879,21 +879,21 @@ class TestArraysAndFrames:
         for make, expected in (
             (
                 lambda: po.TravelTimeModel.homogeneous(-6000.0, 3500.0, 1.0),
-                "p_velocity must be positive and finite, not -6000 m/s",
+                "p_velocity: must be finite and positive, got -6000 m/s",
             ),
             (
                 lambda: po.TravelTimeModel.homogeneous(
                     6000.0, 3500.0, 1.0, max_location_station_distance=-2000.0
                 ),
-                "max_location_station_distance must not be negative or NaN, not -2000",
+                "max_location_station_distance: must not be negative or NaN, got -2000",
             ),
             (
                 lambda: po.TravelTimeTable.homogeneous(6000.0, -3500.0, 1000.0, 3, 3),
-                "vs must be positive and finite, not -3500 m/s",
+                "vs: must be finite and positive, got -3500 m/s",
             ),
             (
                 lambda: po.TravelTimeTable.homogeneous(6000.0, 3500.0, -1000.0, 3, 3),
-                "grid_spacing must be positive and finite$",
+                "grid_spacing: must be finite and positive$",
             ),
         ):
             with pytest.raises(ValueError, match=expected):
@@ -906,16 +906,19 @@ class TestArraysAndFrames:
         for kw, expected in (
             (
                 dict(xlim=(1000, -1000)),
-                "xlim must be finite with the lower limit first$",
+                "xlim: must be finite with the lower limit first$",
             ),
             (
                 dict(depth_range=(1000, -1000)),
-                "depth_range must be finite with the lower limit first$",
+                "depth_range: must be finite with the lower limit first$",
             ),
-            (dict(min_node_size=-1000.0), "min_node_size must be finite and positive$"),
+            (
+                dict(min_node_size=-1000.0),
+                "min_node_size: must be finite and positive$",
+            ),
             (
                 dict(time_before=-1.0),
-                "time_before must be finite and not negative, not -1",
+                "time_before: must be finite and not negative, got -1",
             ),
         ):
             with pytest.raises(ValueError, match=expected):
@@ -1374,7 +1377,7 @@ class TestOctoAssociator:
         """The same check names PyOcto's zlim in compat (depth_range in the
         native API: `TestArraysAndFrames::test_errors_state_si_units`)."""
         stations, picks, _ = case
-        with pytest.raises(ValueError, match=r"^zlim must be finite with the lower"):
+        with pytest.raises(ValueError, match=r"^zlim: must be finite with the lower"):
             _assoc(zlim=(40.0, 0.0)).associate(picks, stations)
 
     def test_second_pass(self, case):
@@ -1667,7 +1670,7 @@ class TestOctoAssociator:
 def test_negative_counts_are_value_errors():
     """Unsigned settings refuse negative values with a ValueError (not an
     OverflowError), before the picks are read."""
-    with pytest.raises(ValueError, match="min_picks must not be negative"):
+    with pytest.raises(ValueError, match="min_picks: must not be negative"):
         po.associate(pd.DataFrame(), None, (VP_M, VS_M), min_picks=-1)
 
 

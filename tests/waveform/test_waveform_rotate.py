@@ -637,7 +637,7 @@ class TestRefused:
             wf.rotate(traces, "->ZNE", back_azimuth=1.0, inventory=inventory())
         for given_ in ("stations.xml", [inventory()]):
             with pytest.raises(
-                TypeError, match=r"^inventory must be.*read a file first"
+                TypeError, match=r"^inventory: must be.*read a file first"
             ):
                 wf.rotate(traces, "->ZNE", inventory=given_)
         with pytest.raises(ValueError, match=r"back_azimuth: none for XX\.A"):

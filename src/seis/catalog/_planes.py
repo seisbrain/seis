@@ -65,7 +65,7 @@ def _located(catalog, horizontal_uncertainty, depth_uncertainty):
     }
     for name, value in otherwise.items():
         if value is not None and not 0 <= value < np.inf:
-            raise ValueError(f"{name}: must be finite and not negative (got {value})")
+            raise ValueError(f"{name}: must be finite and not negative, got {value}")
     origins, usable, _ = usable_origins(T.to_tables(catalog, read_picks=False))
     skip_events("without a hypocentre or an origin time", origins["event_id"][~usable])
     origins = origins[usable].reset_index(drop=True)

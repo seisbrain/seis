@@ -280,7 +280,7 @@ def test_writer_and_reader_errors(tmp_path):
         io.write_hypodd_inp(
             {"nope": "x.dat"}, [0.0], [5000.0], [3000.0], tmp_path / "h", data="ct"
         )
-    with pytest.raises(ValueError, match="data must be"):
+    with pytest.raises(ValueError, match="data: must be"):
         io.write_hypodd_inp({}, [0.0], [5.0], [3.0], tmp_path / "h", data="xx")
     with pytest.raises(ValueError, match="must be a str"):
         io.write_hypodd_inp(

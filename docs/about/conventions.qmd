@@ -178,6 +178,7 @@ What two programs both take has one name, whatever the originals call it:
 | Random numbers | `seed` for the run, `random_stream` for the stream of each event in arrays | HASH, NonLinLoc; `seed` in every program that draws |
 
 - **No limit is `inf`.** Every setting that leaves out data, stations or events beyond a largest distance, gap, residual or time accepts it. `None` is not "no limit" but the default, which some programs work out from the data, as REAL its `max_station_distance`. Values that switch a limit off in an original's files, such as hypoDD's -9, are read as `inf`, or 0 for a smallest value.
+- **A refusal has one form:** the parameter, the row where one row of a column is wrong, the rule and the value, as `max_distance: must be finite and positive, got 0` and `stations.latitude[3]: must be finite, got NaN`.
 
 ## Data model
 

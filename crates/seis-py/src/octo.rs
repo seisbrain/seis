@@ -227,7 +227,7 @@ fn parse_phase(phase: &str) -> PyResult<Phase> {
         "P" => Ok(Phase::P),
         "S" => Ok(Phase::S),
         _ => Err(value_error(format!(
-            "phase must be \"P\" or \"S\", not {phase:?}"
+            "phase: must be \"P\" or \"S\", got {phase:?}"
         ))),
     }
 }
@@ -493,8 +493,8 @@ fn config(
     apply(&mut c, params.as_ref(), function)?;
     c.checked().map_err(|e| {
         let msg = e.to_string();
-        match msg.strip_prefix("zlim ") {
-            Some(rest) if !in_km => value_error(format!("depth_range {rest}")),
+        match msg.strip_prefix("zlim: ") {
+            Some(rest) if !in_km => value_error(format!("depth_range: {rest}")),
             _ => value_error(msg),
         }
     })

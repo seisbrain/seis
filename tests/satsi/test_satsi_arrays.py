@@ -221,7 +221,7 @@ def test_bad_arrays():
         satsi.stress_tensor_arrays(strike, dip, rake[:3])
     with pytest.raises(ValueError, match=r"dip\[0\]: must be from 0 to 90"):
         satsi.stress_tensor_arrays(strike, dip + 90, rake)
-    with pytest.raises(ValueError, match="strike must have 1 dimension"):
+    with pytest.raises(ValueError, match="strike: must have 1 dimension"):
         satsi.stress_tensor_arrays(*(np.ones((2, 2)),) * 3)
     with pytest.raises(TypeError, match="unexpected keyword"):
         _satsi.check_params(colour="red")

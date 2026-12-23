@@ -143,36 +143,36 @@ impl Config {
         let positive = |v: f64| v.is_finite() && v > 0.0;
         let non_negative = |v: f64| v.is_finite() && v >= 0.0;
         if !self.search_radius.is_none_or(positive) {
-            return err("search_radius must be positive and finite");
+            return err("search_radius: must be finite and positive");
         }
         if !self.grid_spacing.is_none_or(positive) {
-            return err("horizontal_spacing must be positive and finite");
+            return err("horizontal_spacing: must be finite and positive");
         }
         if !non_negative(self.max_depth) {
-            return err("max_depth must be finite and not negative");
+            return err("max_depth: must be finite and not negative");
         }
         if !positive(self.depth_spacing) {
-            return err("depth_spacing must be positive and finite");
+            return err("depth_spacing: must be finite and positive");
         }
         if !non_negative(self.min_interevent_time) {
-            return err("min_interevent_time must be finite and not negative");
+            return err("min_interevent_time: must be finite and not negative");
         }
         if self.max_gap.is_nan() || self.max_gap < 0.0 {
-            return err("max_azimuthal_gap must not be negative or NaN");
+            return err("max_azimuthal_gap: must not be negative or NaN");
         }
         if !self.association_cutoff_distance.is_none_or(|v| v > 0.0) {
-            return err("max_station_distance must be positive");
+            return err("max_station_distance: must be positive");
         }
         if let Some((lat, lon)) = self.search_center
             && !((-90.0..=90.0).contains(&lat) && lon.is_finite())
         {
-            return err("search_center must be a latitude in [-90, 90] and a finite longitude");
+            return err("search_center: must be a latitude in [-90, 90] and a finite longitude");
         }
         if !self
             .latitude_center
             .is_none_or(|v| v.is_finite() && v.abs() < 89.0)
         {
-            return err("latitude_center must be within 89 degrees of the equator");
+            return err("latitude_center: must be within 89 degrees of the equator");
         }
         for (name, v) in [
             ("vp0", self.vp0),
@@ -181,37 +181,39 @@ impl Config {
             ("surface_s_velocity", self.surface_s_velocity),
         ] {
             if !v.is_none_or(positive) {
-                return err(&format!("{name} must be positive and finite"));
+                return err(&format!("{name}: must be finite and positive"));
             }
         }
         if self.n_picks < 1 {
-            return err("min_picks must be at least 1");
+            return err("min_picks: must be at least 1");
         }
         if !(non_negative(self.std0) && self.std0 < 1e7) {
-            return err("std0 must be finite, not negative and below 1e7 s");
+            return err("std0: must be finite, not negative and below 1e7 s");
         }
         if !self.dtps.is_finite() {
-            return err("dtps must be finite");
+            return err("dtps: must be finite");
         }
         if !positive(self.nrt) {
-            return err("nrt must be positive and finite");
+            return err("nrt: must be finite and positive");
         }
         for (name, v) in [("drt", self.drt), ("nxd", self.nxd), ("rnps", self.rnps)] {
             if !non_negative(v) {
-                return err(&format!("{name} must be finite and not negative"));
+                return err(&format!("{name}: must be finite and not negative"));
             }
         }
         if !positive(self.rsel) {
-            return err("rsel must be positive and finite");
+            return err("rsel: must be finite and positive");
         }
         if !self.rweig.is_finite() {
-            return err("rweig must be finite");
+            return err("rweig: must be finite");
         }
         if !(self.sacoef > 0.0 && self.sacoef <= 1.0) {
-            return err("sacoef must be in (0, 1]");
+            return err("sacoef: must be in (0, 1]");
         }
         if self.sanum > MAX_ANNEALING_ITERATIONS {
-            return err(&format!("sanum must be at most {MAX_ANNEALING_ITERATIONS}"));
+            return err(&format!(
+                "sanum: must be at most {MAX_ANNEALING_ITERATIONS}"
+            ));
         }
         Ok(self)
     }

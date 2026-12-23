@@ -74,8 +74,8 @@ def test_source_checks():
         ({"latitude": 91.0}, "latitude"),
         ({"longitude": "x"}, "number"),
         ({"depth": np.inf}, "finite"),
-        ({"time": None}, "time must be one time"),
-        ({"time": ["2020-01-01"]}, "time must be one time"),
+        ({"time": None}, "time: must be one time"),
+        ({"time": ["2020-01-01"]}, "time: must be one time"),
         ({"time": "noon"}, "noon"),
         ({"moment_tensor": None, "force": None}, "moment_tensor, a force"),
         ({"moment_tensor": [1.0] * 5}, "shape"),
@@ -359,7 +359,7 @@ def test_event_sources():
             _source_of(bad)
     with pytest.raises(TypeError, match="Event"):
         greens.seismograms(small_store(), [1], stations([0.0], [0.0]))
-    with pytest.raises(ValueError, match="one event, not 2"):
+    with pytest.raises(ValueError, match="one event, got 2"):
         greens.basis_seismograms(
             small_store(), obspy.Catalog([ev, ev.copy()]), stations([0.0], [0.0])
         )
@@ -506,7 +506,7 @@ def test_options_and_errors():
     ]:
         with pytest.raises(ValueError, match=key):
             _rows(store, **{key: value})
-    with pytest.raises(ValueError, match="sampling_rate must be positive"):
+    with pytest.raises(ValueError, match="sampling_rate: must be finite and positive"):
         _rows(store, sampling_rate=-1.0)
     with pytest.raises(ValueError, match="outside the store"):
         _rows(store, distance=9000.0)
@@ -707,11 +707,11 @@ def test_rate_groups():
 
 
 def test_wholespace_options():
-    with pytest.raises(ValueError, match="sampling_rate must be positive"):
+    with pytest.raises(ValueError, match="sampling_rate: must be finite and positive"):
         greens.wholespace.compute_arrays(
             **MEDIUM, source_depths=[1.0], distances=[1.0], sampling_rate=0.0
         )
-    with pytest.raises(ValueError, match="duration must be positive"):
+    with pytest.raises(ValueError, match="duration: must be finite and positive"):
         greens.wholespace.compute_arrays(
             **MEDIUM,
             source_depths=[1.0],

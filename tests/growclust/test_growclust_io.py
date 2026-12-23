@@ -108,7 +108,7 @@ def test_read_xcordat_inputs(tmp_path):
     np.testing.assert_array_equal(
         io.read_xcordat_inputs(path, tdif_fmt=21)["dt"], [0.056, -0.25, -1.5]
     )
-    with pytest.raises(ValueError, match="tdif_fmt must be 12 or 21"):
+    with pytest.raises(ValueError, match="tdif_fmt: must be 12 or 21"):
         io.read_xcordat_inputs(path, tdif_fmt=1)
 
 

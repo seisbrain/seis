@@ -226,14 +226,14 @@ def test_model_forms():
 @pytest.mark.parametrize(
     ("kw", "error", "match"),
     [
-        ({"sampling_rate": 0.0}, ValueError, "sampling_rate must be positive"),
-        ({"duration": np.nan}, ValueError, "duration must be positive"),
+        ({"sampling_rate": 0.0}, ValueError, "sampling_rate: must be finite"),
+        ({"duration": np.nan}, ValueError, "duration: must be finite and positive"),
         ({"source_depths": []}, ValueError, "non-empty"),
         ({"distances": [[1.0]]}, ValueError, "non-empty 1-D"),
         ({"components": ["ZZZ"]}, ValueError, "unknown component"),
         ({"top_boundary": "open"}, ValueError, "'free', 'halfspace' or 'rigid'"),
         ({"bottom_boundary": 3}, ValueError, "bottom_boundary: expected a str"),
-        ({"alp": -1.0}, ValueError, "alp must be finite and positive"),
+        ({"alp": -1.0}, ValueError, "alp: must be finite and positive"),
         ({"source_depths": [-5.0]}, ValueError, "not negative"),
         # finite, but the traces end at no finite time
         (
@@ -276,7 +276,7 @@ def test_defaults_and_check_params():
     _hspec96.check_params(alp=3.0, top_boundary="rigid")
     with pytest.raises(TypeError, match="nonsense"):
         _hspec96.check_params(nonsense=1)
-    with pytest.raises(ValueError, match="reduction_velocity must be positive"):
+    with pytest.raises(ValueError, match="reduction_velocity: must be positive"):
         _hspec96.check_params(reduction_velocity=0.0)
     assert list(COMPONENTS) == _hspec96.COMPONENTS
     assert _hspec96.TAPER == 0.5 and _hspec96.MAX_SAMPLES == 1 << 24
@@ -330,7 +330,7 @@ def test_binding_refuses_bad_arrays_and_sizes():
         _hspec96.compute(*args[:6], sd.astype(np.float32), *args[7:])
     with pytest.raises(ValueError, match="numpy array"):
         _hspec96.compute(*args[:6], [8000.0], *args[7:])
-    with pytest.raises(ValueError, match="n must be 2 to"):
+    with pytest.raises(ValueError, match="n: must be 2 to"):
         _hspec96.compute(*_binding_args(sd, rd, d, n=1))
     with pytest.raises(ValueError, match="too large"):
         big = np.linspace(0.0, 1e5, 2000)

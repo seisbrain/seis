@@ -27,7 +27,7 @@ def _corners(region) -> list[list[float]]:
     corners = np.asarray(region, dtype=np.float64)
     if corners.ndim != 2 or corners.shape[1] != 2:
         raise ValueError(
-            "region must be a sequence of corners, each a latitude and a longitude"
+            "region: must be a sequence of corners, each a latitude and a longitude"
         )
     return corners.tolist()
 
@@ -304,7 +304,7 @@ def simulate_etas(
         parameters = dict(zip(names, parameters["value"], strict=True))
     missing = [x for x in _catalog.ETAS_PARAMETERS if x not in parameters]
     if missing:
-        raise ValueError(f"parameters must have {', '.join(missing)}")
+        raise ValueError(f"parameters: must have {', '.join(missing)}")
     model = {name: float(parameters[name]) for name in _catalog.ETAS_PARAMETERS}
     corners = _corners(region)
     ids, columns = pd.Index([]), [np.empty(0)] * 4

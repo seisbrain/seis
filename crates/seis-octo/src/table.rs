@@ -126,7 +126,7 @@ impl TravelTimeTable {
             if !(v.is_finite() && v > 0.0) {
                 // built from m/s in Python (km/s here)
                 return Err(PyOctoError::Table(format!(
-                    "{name} must be positive and finite, not {} m/s",
+                    "{name}: must be finite and positive, got {} m/s",
                     in_m(v)
                 )));
             }
@@ -170,7 +170,7 @@ impl TravelTimeTable {
         }
         if !vp.iter().chain(vs).all(|v| v.is_finite() && *v > 0.0) {
             return Err(PyOctoError::Table(
-                "velocities must be positive and finite".into(),
+                "velocities: must be finite and positive".into(),
             ));
         }
         let solve = |v: &[f64]| -> Result<Vec<f64>> {
@@ -450,7 +450,7 @@ fn check_shape(nx: usize, nz: usize, delta: f64) -> Result<()> {
     // no value: a table file holds km, seis's API m
     if !(delta.is_finite() && delta > 0.0) {
         return Err(PyOctoError::Table(
-            "grid_spacing must be positive and finite".into(),
+            "grid_spacing: must be finite and positive".into(),
         ));
     }
     Ok(())

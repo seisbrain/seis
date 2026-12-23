@@ -167,7 +167,7 @@ def _solver(solver: str | None) -> str:
     """The travel-time solver, checked before any work."""
     solver = DEFAULTS.value("solver", solver)
     if solver not in ("fmm", "plfd"):
-        raise ValueError(f"solver must be 'fmm' or 'plfd', got {solver!r}")
+        raise ValueError(f"solver: must be 'fmm' or 'plfd', got {solver!r}")
     return solver
 
 
@@ -288,7 +288,7 @@ def _model_inputs(model: Spool, phases: list[str], projection, mode):
     for phase in phases:
         name = _MODEL_VARIABLE.get(phase)
         if name is None:
-            raise ValueError(f"phase must be 'P' or 'S', got {phase!r}")
+            raise ValueError(f"phase: must be 'P' or 'S', got {phase!r}")
         if name not in grids:
             raise ValueError(f"phase {phase} needs {name} in the 3D velocity model")
         # SLOW_LEN = spacing / velocity of each cell, as Vel2Grid makes it
@@ -614,9 +614,9 @@ def _travel_time_grids(
     max_memory = int(DEFAULTS.value("max_memory", max_memory))
     solver = _solver(solver)
     if max_memory < 0:
-        raise ValueError(f"max_memory must be >= 0, got {max_memory}")
+        raise ValueError(f"max_memory: must be >= 0, got {max_memory}")
     if mode not in ("2D", "3D"):
-        raise ValueError(f"mode must be '2D' or '3D', got {mode!r}")
+        raise ValueError(f"mode: must be '2D' or '3D', got {mode!r}")
     phases = list(phases)
     if not phases:
         raise ValueError("no phases")
@@ -1610,7 +1610,7 @@ def locate(
     margin = not_negative("margin", DEFAULTS.value("margin", margin))
     solver = _solver(solver)
     if max_depth is not None and not math.isfinite(float(max_depth)):
-        raise ValueError(f"max_depth must be finite, got {max_depth!r}")
+        raise ValueError(f"max_depth: must be finite, got {max_depth!r}")
     projection = _projection(grids, as_projection(projection))
     if model is not None:
         search_grid = _model_search_grid(bounds, search_grid, max_depth, spacing)

@@ -193,7 +193,7 @@ def test_given_catalog_and_cross_correlation_times(dataset):
     # The differential times are required: HypoDD selects no pairs itself.
     with pytest.raises(TypeError, match="differential_times"):
         hypodd.relocate(*args)
-    with pytest.raises(TypeError, match="differential_times must be a DataFrame"):
+    with pytest.raises(TypeError, match="differential_times: must be a DataFrame"):
         hypodd.relocate_tables(*args, differential_times=dt.to_dict())
 
 

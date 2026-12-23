@@ -454,7 +454,7 @@ pub fn associate(
         Model::Homogeneous { vp, vs } => {
             if !(vp.is_finite() && *vp > 0.0 && vs.is_finite() && *vs > 0.0) {
                 return Err(RealError::Config(
-                    "the velocities must be positive and finite".into(),
+                    "the velocities must be finite and positive".into(),
                 ));
             }
             (
@@ -605,7 +605,7 @@ pub fn associate(
     seis_check::checked_product("the number of grid nodes", &shape, config::MAX_NODES)?;
     if tint >= 1.0e7 {
         return Err(RealError::Config(
-            "min_interevent_time must be below 1e7 s".into(),
+            "min_interevent_time: must be below 1e7 s".into(),
         ));
     }
 

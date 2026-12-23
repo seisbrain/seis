@@ -464,14 +464,14 @@ pub(crate) fn array_arg<'py, T: Element, D: Dimension>(
     let want = numpy::dtype::<T>(py);
     let Ok(untyped) = obj.cast::<PyUntypedArray>() else {
         return Err(PyValueError::new_err(format!(
-            "{name} must be a numpy array of {want}; pass np.ascontiguousarray({name}, \
+            "{name}: must be a numpy array of {want}; pass np.ascontiguousarray({name}, \
              dtype=np.{want})"
         )));
     };
     let dtype = untyped.dtype();
     if !dtype.is_equiv_to(&want) {
         return Err(PyValueError::new_err(format!(
-            "{name} must have dtype {want}, not {dtype}; pass \
+            "{name}: must have dtype {want}, got {dtype}; pass \
              np.ascontiguousarray({name}, dtype=np.{want})"
         )));
     }
@@ -479,7 +479,7 @@ pub(crate) fn array_arg<'py, T: Element, D: Dimension>(
         && untyped.ndim() != ndim
     {
         return Err(PyValueError::new_err(format!(
-            "{name} must have {ndim} dimension(s), not {}",
+            "{name}: must have {ndim} dimension(s), got {}",
             untyped.ndim()
         )));
     }
@@ -825,7 +825,7 @@ impl ArrowStrings {
     pub(crate) fn extract(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
         let Some(chunks) = arrow_chunks(obj, name)? else {
             return Err(PyValueError::new_err(format!(
-                "{name} must be an Arrow string array or a pandas str Series; \
+                "{name}: must be an Arrow string array or a pandas str Series; \
                  convert it with pyarrow.array({name})"
             )));
         };
@@ -938,7 +938,7 @@ impl Strings {
             .map(Self::Owned)
             .map_err(|_| {
                 PyValueError::new_err(format!(
-                    "{name} must be an Arrow string array (e.g. pyarrow \
+                    "{name}: must be an Arrow string array (e.g. pyarrow \
                      large_string, a pandas str Series) or a sequence of str"
                 ))
             })
@@ -951,7 +951,7 @@ impl Strings {
         let nulls = column.null_count();
         if nulls > 0 {
             return Err(PyValueError::new_err(format!(
-                "{name} must not hold missing values (nulls); {nulls} of {} are",
+                "{name}: must not hold missing values (nulls); {nulls} of {} are",
                 column.len()
             )));
         }
@@ -1003,7 +1003,7 @@ impl Strings {
 /// A non-negative count from Python as ``usize``.
 pub(crate) fn count(name: &str, v: i64) -> PyResult<usize> {
     usize::try_from(v)
-        .map_err(|_| PyValueError::new_err(format!("{name} must not be negative, got {v}")))
+        .map_err(|_| PyValueError::new_err(format!("{name}: must not be negative, got {v}")))
 }
 
 /// `size` if it is at most `max` ([`seis_check::check_size`]).
@@ -1555,7 +1555,7 @@ fn _data_address(array: &Bound<'_, PyAny>) -> PyResult<usize> {
         return address(&a);
     }
     Err(PyValueError::new_err(
-        "array must be a numpy array of float64, int64 or bool",
+        "array: must be a numpy array of float64, int64 or bool",
     ))
 }
 
@@ -1596,7 +1596,7 @@ mod testing {
             }
             (Some(d), None) | (None, Some(d)) if d > 9 => {
                 return Err(PyValueError::new_err(format!(
-                    "decimals must be 0 to 9, got {d}"
+                    "decimals: must be 0 to 9, got {d}"
                 )));
             }
             (Some(_), None) => time::CivilTime::from_epoch_round_seconds,
@@ -1788,7 +1788,7 @@ mod testing {
     ) -> PyResult<Bound<'py, PyDict>> {
         let ndim = array
             .cast::<PyUntypedArray>()
-            .map_err(|_| PyValueError::new_err("array must be a numpy array"))?
+            .map_err(|_| PyValueError::new_err("array: must be a numpy array"))?
             .ndim();
         let address = if ndim == 1 {
             view(&array_arg::<f64, Ix1>(array, "array")?, "array")?.as_ptr()

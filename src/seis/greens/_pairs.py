@@ -178,7 +178,7 @@ def compute_for_pairs(
     highest = positive("max_frequency", max_frequency)
     if highest > rate / 4:
         raise ValueError(
-            f"max_frequency must be at most a quarter of the sampling rate ({rate} "
+            f"max_frequency: must be at most a quarter of the sampling rate ({rate} "
             f"Hz), got {highest}"
         )
     given = {
@@ -189,7 +189,7 @@ def compute_for_pairs(
     pairs = {k: np.asarray(v, dtype=np.float64) for k, v in given.items()}
     for name, values in pairs.items():
         if not values.size or not np.all(np.isfinite(values) & (values >= 0)):
-            raise ValueError(f"{name} must be finite and not negative, and not empty")
+            raise ValueError(f"{name}: must be finite and not negative, and not empty")
     store, coarse = for_pairs(
         model_table(velocity_model),
         **pairs,

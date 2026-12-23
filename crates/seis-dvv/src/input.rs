@@ -33,7 +33,7 @@ impl Side {
             "acausal" => Ok(Self::Acausal),
             "both" => Ok(Self::Both),
             _ => Err(DvvError::invalid(format!(
-                "side must be one of {:?}, not {name:?}",
+                "side: must be one of {:?}, got {name:?}",
                 Self::NAMES
             ))),
         }
@@ -126,7 +126,7 @@ pub(crate) fn lag_window(window: Option<(f64, f64)>) -> Result<(f64, f64)> {
     };
     if !(lo.is_finite() && hi.is_finite() && lo >= 0.0 && hi > lo) {
         return Err(DvvError::invalid(format!(
-            "lag_window must be (min_lag, max_lag) with 0 <= min_lag < max_lag (s), not \
+            "lag_window: must be (min_lag, max_lag) with 0 <= min_lag < max_lag (s), got \
              ({lo}, {hi})"
         )));
     }

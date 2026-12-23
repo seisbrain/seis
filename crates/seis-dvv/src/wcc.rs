@@ -87,7 +87,7 @@ impl Params {
             && (v.is_nan() || v <= 0.0)
         {
             return Err(DvvError::invalid(format!(
-                "max_dvv must be positive (inf: no limit), not {v}"
+                "max_dvv: must be positive (inf: no limit), got {v}"
             )));
         }
         Ok(())

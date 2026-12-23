@@ -65,10 +65,10 @@ def test_binding_errors():
         _xcorr.check_cluster_params(ccreq=0.5)
     with pytest.raises(ValueError, match="linkage: expected a str"):
         _xcorr.check_cluster_params(linkage=1)
-    with pytest.raises(ValueError, match="max_lag must be finite"):
+    with pytest.raises(ValueError, match="max_lag: must be finite"):
         _xcorr.check_cluster_params(max_lag=np.inf)
     _xcorr.check_cluster_params(linkage=None, min_cc=1.0)
-    with pytest.raises(ValueError, match="data must be 1-D or 2-D"):
+    with pytest.raises(ValueError, match="data: must be 1-D or 2-D"):
         wf.cluster_arrays(np.zeros((2, 2, 2)), RATE)
     with pytest.raises(ValueError, match=r"data\[1\] 50"):
         wf.cluster_arrays(data, [RATE, 50.0])

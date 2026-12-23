@@ -256,7 +256,7 @@ def test_text_is_arrow_and_round_trips():
         lambda a: pa.chunked_array([a]),
     ):
         assert _hyp.write_stations(*(convert(raw[k]) for k in cols), *nums) == want
-    with pytest.raises(ValueError, match="station must not hold missing values"):
+    with pytest.raises(ValueError, match="station: must not hold missing values"):
         _hyp.write_stations(
             pa.array([None], pa.large_string()), ["B"], ["C"], [""], *[np.ones(1)] * 3
         )
@@ -851,9 +851,9 @@ def test_writer_validation():
         _hyp.write_stations(["A"], ["B"], ["C"], ["D"], one, one, np.ones(2))
     with pytest.raises(ValueError):
         _hyp.write_stations(["TOOLONG"], ["B"], ["C"], ["D"], one, one, one)
-    with pytest.raises(ValueError, match="network must have length 1"):
+    with pytest.raises(ValueError, match="network: must have length 1"):
         _hyp.write_delays(["A"], [], one)
-    with pytest.raises(ValueError, match="station must be an Arrow string array"):
+    with pytest.raises(ValueError, match="station: must be an Arrow string array"):
         _hyp.write_stations([1], ["B"], ["C"], ["D"], one, one, one)
     with pytest.raises(ValueError, match="station"):
         _hyp.write_delays(3, ["B"], one)

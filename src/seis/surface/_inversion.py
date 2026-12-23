@@ -39,8 +39,7 @@ def check_curves(curves) -> dict[str, np.ndarray]:
             good = (x >= 0) & (x % 1 == 0) if name == "mode" else (x > 0) & (x < np.inf)
         if not good.all():
             i = int(np.argmin(good))
-            row = f"curves, row {curves.index[i]}"
-            raise ValueError(f"{row}: {name} must be {what}, not {x[i]}")
+            raise ValueError(f"curves.{name}[{i}]: must be {what}, got {x[i]}")
         data[name] = x
     data["mode"] = data["mode"].astype(np.int64)
     return data

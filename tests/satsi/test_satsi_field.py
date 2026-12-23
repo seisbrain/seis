@@ -298,7 +298,7 @@ def test_mechanisms_that_are_alike():
         ({}, "give either a grid"),
         (dict(depth_breaks=[1.0], groups={}), "give either a grid"),
         (dict(depth_breaks=[1.0], neighbors=[]), "give either a grid"),
-        (dict(horizontal_spacing=0.0), "horizontal_spacing: must be above 0"),
+        (dict(horizontal_spacing=0.0), "horizontal_spacing: must be finite"),
         (dict(horizontal_spacing=1e-3), "at most 100000 can be"),
         (dict(horizontal_spacing=150.0, depth_breaks=range(99)), "at most 100000"),
         (dict(depth_breaks=[2.0, 1.0]), "depth_breaks: must be increasing"),

@@ -44,7 +44,7 @@ impl Setting for BoundaryName {
             .map_err(|_| expected(name, "a str", value))?;
         Boundary::from_name(&text).map(Self).ok_or_else(|| {
             value_error(format!(
-                "{name} must be 'free', 'halfspace' or 'rigid', not {text:?}"
+                "{name}: must be 'free', 'halfspace' or 'rigid', got {text:?}"
             ))
         })
     }
@@ -138,7 +138,7 @@ fn compute_py<'py>(
         .collect::<PyResult<Vec<_>>>()?;
     if !(2..=MAX_SAMPLES as i64).contains(&n) {
         return Err(value_error(format!(
-            "n must be 2 to {MAX_SAMPLES} samples, not {n}"
+            "n: must be 2 to {MAX_SAMPLES} samples, got {n}"
         )));
     }
     let n = n as usize;

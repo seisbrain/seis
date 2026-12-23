@@ -42,9 +42,7 @@ impl Setting for SideName {
         let text: String = value
             .extract()
             .map_err(|_| expected(name, "a str", value))?;
-        Side::from_name(&text)
-            .map(Self)
-            .map_err(|e| value_error(format!("{name}: {e}")))
+        Side::from_name(&text).map(Self).map_err(value_error)
     }
     fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         self.0.name().to_string().put(py)
@@ -117,7 +115,7 @@ fn check_params(method: &str, params: Option<&Bound<'_, PyDict>>) -> PyResult<()
         "wcc" => self::params(params, method, wcc::Params::validate).map(drop),
         "dtw" => self::params(params, method, dtw::Params::validate).map(drop),
         _ => Err(value_error(format!(
-            "method must be 'stretching', 'mwcs', 'wcc' or 'dtw', not {method:?}"
+            "method: must be 'stretching', 'mwcs', 'wcc' or 'dtw', got {method:?}"
         ))),
     }
 }

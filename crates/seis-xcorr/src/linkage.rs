@@ -39,7 +39,7 @@ impl Method {
             "average" => Ok(Self::Average),
             "weighted" => Ok(Self::Weighted),
             _ => Err(XcorrError::invalid(format!(
-                "linkage must be one of {:?}, not {name:?}",
+                "linkage: must be one of {:?}, got {name:?}",
                 Self::NAMES
             ))),
         }

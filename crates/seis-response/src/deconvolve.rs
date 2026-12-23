@@ -122,20 +122,20 @@ impl RemoveOptions {
             && !w.is_finite()
         {
             return Err(ResponseError::invalid(format!(
-                "water_level must be finite or None, got {w}"
+                "water_level: must be finite or None, got {w}"
             )));
         }
         if let Some([f1, f2, f3, f4]) = self.pre_filt
             && !([f1, f2, f3, f4].iter().all(|f| f.is_finite()) && f1 < f2 && f2 <= f3 && f3 < f4)
         {
             return Err(ResponseError::invalid(format!(
-                "pre_filt must be four finite frequencies f1 < f2 <= f3 < f4, got \
+                "pre_filt: must be four finite frequencies f1 < f2 <= f3 < f4, got \
                  ({f1}, {f2}, {f3}, {f4})"
             )));
         }
         if self.taper && !(0.0..=1.0).contains(&self.taper_fraction) {
             return Err(ResponseError::invalid(format!(
-                "taper_fraction must be between 0 and 1, got {}",
+                "taper_fraction: must be between 0 and 1, got {}",
                 self.taper_fraction
             )));
         }

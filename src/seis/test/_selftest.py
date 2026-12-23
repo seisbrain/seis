@@ -629,8 +629,7 @@ def _check_detect(data: _Data) -> str:
 
     ex = examples.make_swarm(4, 12, 3, duration=3600.0)
     band = ex.waveforms.pass_filter(time=(1.0, 10.0))
-    detectors = detect.make_detectors(ex.catalog, band, pre=1.0, post=8.0)
-    detectors = detect.set_thresholds(detectors, band)
+    detectors = detect.make_detectors(ex.catalog, band, band, pre=1.0, post=8.0)
     found = detect.associate(detect.scan(band, detectors), detectors, min_stations=3)
     new = found.origins.iloc[len(ex.catalog.events) :]
     apart = np.abs(new["time"].to_numpy()[:, None] - ex.truth["time"].to_numpy())

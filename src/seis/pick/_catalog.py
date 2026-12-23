@@ -134,7 +134,7 @@ def components(picks: pd.DataFrame) -> list[str]:
     """
     The trace components (last letters of channel codes) to look for each
     pick on, in order: its own where its channel code has one (three
-    letters or more), else by its phase hint (`seis.waveform.CHANNELS`:
+    letters or more), else by its phase hint (`CHANNELS`:
     P on Z, S on N, E, 1 or 2; none for other hints).
     """
     kind = phase_kind(_text(picks, "phase_hint"))

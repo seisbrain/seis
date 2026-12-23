@@ -240,22 +240,14 @@ reference:
       desc: Cross-correlation differential times, windows cut at picks or lined up by clustering similar waveforms, rotation of components, windows and stacks of ambient noise correlations, and local slopes on dense arrays (DAS). The processing of each record is on Patch and Spool.
       contents:
         - waveform.correlation_differential_times
-        - waveform.correlation_differential_times_arrays
         - waveform.trim_to
         - waveform.rotate
         - waveform.cluster
         - waveform.Clusters
-        - waveform.cluster_arrays
+        - waveform.SETTINGS
         - waveform.reject_windows
         - waveform.stack
         - waveform.local_slopes
-        - waveform.CHANNELS
-        - waveform.DEFAULTS
-        - waveform.CLUSTER_DEFAULTS
-        - waveform.CLUSTER_LIMITS
-        - waveform.CLUSTER_STATUS
-        - waveform.CORRELATION_LIMITS
-        - waveform.CORRELATION_STATUS
         - waveform.SLOPE_LIMITS
     - title: Velocity changes
       desc: The relative change of seismic velocity (dv/v) between a reference and later waveforms, noise correlations or codas of repeating earthquakes, by four methods.
@@ -387,10 +379,8 @@ reference:
       contents:
         - detect.make_detectors
         - detect.Detectors
-        - detect.set_thresholds
         - detect.scan
         - detect.associate
-        - detect.statistic_arrays
     - title: Association
       desc: Phase association, grouping picks into events.
 

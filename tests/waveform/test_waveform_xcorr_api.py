@@ -1,6 +1,6 @@
-"""`seis.waveform.correlation_differential_times` and its array form:
-synthetic truth, ObsPy's cross-correlation functions as the oracle, the
-relocation programs' inputs, and dt.cc files."""
+"""`seis.waveform.correlation_differential_times` and its binding: synthetic
+truth, ObsPy's cross-correlation functions as the oracle, the relocation
+programs' inputs, and dt.cc files."""
 
 from __future__ import annotations
 
@@ -16,9 +16,11 @@ from obspy.signal.cross_correlation import (
     xcorr_max,
     xcorr_pick_correction,
 )
+from seis._seis import xcorr as _xcorr
 from shared import make_synthetic
 from waveform_helpers import RATE, dataset_with_waveforms, shifted_pair
 
+import seis
 import seis.io as sio
 import seis.locate.growclust as grow
 import seis.locate.hypodd as hdd
@@ -37,6 +39,7 @@ from seis.examples import DEFAULT_MODEL
 from seis.warnings import MissingWaveformWarning
 
 KEYS = ["event_id_1", "event_id_2", "network", "station", "phase"]
+BEST = {"settings": {"combine": "best"}}
 #: The columns of a correlation table, in the order of the shared schema.
 XCORR_COLUMNS = [
     *DT_COLUMNS,
@@ -65,9 +68,9 @@ def single_picks(records) -> tuple[obspy.Catalog, obspy.Stream]:
 
 
 def arrays(a, b, i1=300.0, i2=300.0, **kw):
-    return wf.correlation_differential_times_arrays(
-        [a, b], RATE, [0], [i1], [1], [i2], **kw
-    )
+    """The measurement of two traces at `RATE`, with the picks at two samples."""
+    given = np.full(2, RATE), np.array([0]), np.array([i1]), np.array([1])
+    return _xcorr.measure([a, b], *given, np.array([i2]), **kw)
 
 
 def bandpass(x, freqmin=1.0, freqmax=15.0):
@@ -94,7 +97,8 @@ def test_known_shift_of_noisy_copies(shift, filtered, noise, samples):
     assert abs(out["lag"][0] - shift) < samples / RATE
     assert 0.9 < out["cc"][0] <= 1.0
     # dt: the travel-time difference less the lag.
-    out = arrays(a, b, pre=0.5, post=0.8, travel_time_1=[4.0], travel_time_2=[3.5])
+    travel = {"travel_time_1": np.array([4.0]), "travel_time_2": np.array([3.5])}
+    out = arrays(a, b, pre=0.5, post=0.8, **travel)
     np.testing.assert_allclose(out["dt"], 0.5 - out["lag"], rtol=0, atol=1e-12)
 
 
@@ -152,36 +156,62 @@ def test_synthetic_catalog_with_noise_and_filters():
     noisy, st, exact, _ = dataset_with_waveforms(noise=0.05)
     truth = catalog_differential_times(exact)
     filtered = st.copy().filter("bandpass", freqmin=1.0, freqmax=10.0, zerophase=True)
-    for stream, kw in ((st, {}), (filtered, {}), (st, {"combine": "best"})):
+    for stream, kw in ((st, {}), (filtered, {}), (st, BEST)):
         out = wf.correlation_differential_times(noisy, stream, **kw)
         m = out.merge(truth, on=KEYS, suffixes=("", "_true"))
         assert len(m) == len(truth)
         assert np.abs(m["dt"] - m["dt_true"]).max() < 0.005, kw
 
 
-def test_pair_selection_and_channels():
+def test_pair_selection_and_components():
     noisy, st, *_ = dataset_with_waveforms(n_events=4, noise=0.0)
-    links = pick_pairs(noisy, max_separation=6000.0, min_observations=3)
-    out = wf.correlation_differential_times(
-        noisy, st, max_separation=6000.0, min_observations=3
-    )
-    assert len(out) == len(links.pick_1)
-    # S on the vertical only (no S wavelet there: noise-free zeros, flat).
+    # Each pair of events has P and S of 8 stations.
+    links = pick_pairs(noisy, max_separation=10000.0)
+    out = wf.correlation_differential_times(noisy, st, min_obs=16)
+    assert len(out) == len(links.pick_1) == 64
+    wide = wf.correlation_differential_times(noisy, st, max_separation=12000.0)
+    assert len(wide) == 96
+    # Those of the phases that are measured count.
+    only = {"components": {"P": "Z"}}
+    assert len(wf.correlation_differential_times(noisy, st, min_obs=8, **only)) == 32
+    none = r"no two events within 10000 m \(max_separation\) have 9 pairs of P picks"
+    with pytest.raises(ValueError, match=none):
+        wf.correlation_differential_times(noisy, st, min_obs=9, **only)
+    with pytest.raises(ValueError, match="min_obs: must be at least 1, got 0"):
+        wf.correlation_differential_times(noisy, st, min_obs=0)
+    with pytest.raises(TypeError, match="min_obs: must be an integer, got float"):
+        wf.correlation_differential_times(noisy, st, min_obs=2.5)
+    # What counts is what was measured, not the picks that there are.
+    upright = st.select(channel="*Z")
+    some = obspy.Stream([tr for tr in upright if tr is not upright[0]])
+    with pytest.warns(MissingWaveformWarning):
+        every = wf.correlation_differential_times(noisy, some)
+        enough = wf.correlation_differential_times(noisy, some, min_obs=8)
+        with pytest.raises(ValueError, match="no two events have 9 pairs of picks tha"):
+            wf.correlation_differential_times(noisy, some, min_obs=9)
+    lone = every.groupby(["event_id_1", "event_id_2"])["dt"].transform("size") == 7
+    assert 0 < lone.sum() < len(every)
+    pd.testing.assert_frame_equal(enough, every[~lone].reset_index(drop=True))
+    # Only the phases that are named, and nothing is said of the other.
+    every = wf.correlation_differential_times(noisy, st)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        p_only = wf.correlation_differential_times(noisy, st, channels={"S": ""})
-    assert set(p_only["phase"]) == {"P"}
-    with pytest.warns(MissingWaveformWarning, match="without any record"):
-        no_p = wf.correlation_differential_times(noisy, st, channels={"P": "X"})
+        for phase, letters in (("P", "Z"), ("S", "ne")):
+            out = wf.correlation_differential_times(
+                noisy, st, components={phase: letters}
+            )
+            of = every[every["phase"] == phase].reset_index(drop=True)
+            pd.testing.assert_frame_equal(out, of)
+    with pytest.warns(MissingWaveformWarning, match="any record of the components"):
+        no_p = wf.correlation_differential_times(
+            noisy, st, components={"P": "X", "S": "NE"}
+        )
     assert set(no_p["phase"]) == {"S"}
-    best = wf.correlation_differential_times(noisy, st, combine="best")
+    best = wf.correlation_differential_times(noisy, st, **BEST)
     assert set(best["n_components"]) == {1, 2}
-    for bad, match in (
-        ({"Pg": "Z"}, "phases are P and S"),
-        ({"S": ["N"]}, "must be a str"),
-    ):
-        with pytest.raises(ValueError, match=match):
-            wf.correlation_differential_times(noisy, st, channels=bad)
+    for bad in ({"Pg": "Z"}, {"S": ["N"]}, {"S": ""}, {}):
+        with pytest.raises(ValueError, match="components: must be the phases"):
+            wf.correlation_differential_times(noisy, st, components=bad)
 
 
 def test_traces_are_matched_by_time():
@@ -215,17 +245,27 @@ def data():
     return noisy, st, starts, wf.correlation_differential_times(noisy, st)
 
 
-def test_no_records_at_all(data):
-    """All pairs are counted, none measured."""
-    noisy, *_, alone = data
-    with pytest.warns(MissingWaveformWarning, match="without any record"):
-        out = wf.correlation_differential_times(noisy, obspy.Stream())
-    assert out.empty and list(out) == list(alone)
+def test_nothing_measured_is_an_error(data):
+    """With all the reasons, also those that are quiet otherwise."""
+    noisy, st, _, alone = data
+    none = f"none of the {len(alone)} pairs of picks was measured: "
+    elsewhere = st.copy()
+    for tr in elsewhere:
+        tr.stats.network = "ZZ"
+    with pytest.raises(ValueError, match=none + r".* without any record of the comp"):
+        wf.correlation_differential_times(noisy, elsewhere)
+    with pytest.raises(ValueError, match="waveforms: there are none"):
+        wf.correlation_differential_times(noisy, obspy.Stream())
+    flat = st.copy()
+    for tr in flat:
+        tr.data[:] = 1.0
+    with pytest.raises(ValueError, match=f"{none}{len(alone)} with constant samples$"):
+        wf.correlation_differential_times(noisy, flat)
 
 
 class TestInstruments:
-    """The two records of a pair come from one instrument of the station: the
-    first by code that recorded both picks."""
+    """The two records of a pair come from one instrument of the station: the one
+    that both picks name, or else the first by code that recorded both."""
 
     @staticmethod
     def beside(st, code, location=""):
@@ -290,20 +330,43 @@ class TestInstruments:
             f"{n} without records of one instrument at both events"
         )
 
-    def test_the_first_by_code(self, data):
-        """Whatever the picks name; another one is selected first."""
-        noisy, st, _, alone = data
+    @staticmethod
+    def naming(noisy, codes):
+        """The catalog with a channel and a location for the picks of each event."""
         named = to_obspy(noisy)
-        for k, ev in enumerate(named):
+        for ev, (channel, location) in zip(named, codes, strict=True):
             for pick in ev.picks:
-                pick.waveform_id.channel_code = "HHZ" if k else "HNZ"
-        broad = self.beside(st, "BH")
+                pick.waveform_id.channel_code = channel
+                pick.waveform_id.location_code = location
+        return named
+
+    def test_the_one_that_both_picks_name(self, data):
+        """Else the first by code, though one of the picks names another."""
+        noisy, st, _, alone = data
+        broad = self.beside(st, "BH", "10")
+        both = st + broad
+        first = wf.correlation_differential_times(noisy, both)
         want = wf.correlation_differential_times(noisy, broad)
+        assert set(first["channel"]) == {"HHZ", "HHN"}  # (location "" is before "10")
         assert set(want["channel"]) == {"BHZ", "BHN"}
-        out = wf.correlation_differential_times(named, st + broad)
-        pd.testing.assert_frame_equal(out, want)
-        chosen = (st + broad).select(channel="HH*")
-        out = wf.correlation_differential_times(named, chosen)
+        for codes, result in (
+            ([("BHZ", "10")] * 4, want),
+            ([("BH", "")] * 4, want),
+            ([("BHZ", "00")] * 4, first),
+            ([("HNZ", "")] * 4, first),
+            ([("Z", "")] * 4, first),
+        ):
+            named = self.naming(noisy, codes)
+            out = wf.correlation_differential_times(named, both)
+            pd.testing.assert_frame_equal(out, result)
+        named = self.naming(noisy, [("HHZ", "")] + [("BHZ", "10")] * 3)
+        out = wf.correlation_differential_times(named, both)
+        of = self.of(out, noisy[0])
+        pd.testing.assert_frame_equal(out[of], first[of])
+        pd.testing.assert_frame_equal(out[~of], want[~of])
+        # Where the one that they name lacks a record, the other is taken.
+        lost = both.select(channel="HH*")
+        out = wf.correlation_differential_times(named, lost)
         pd.testing.assert_frame_equal(out, alone)
 
     @staticmethod
@@ -322,11 +385,8 @@ class TestInstruments:
         record of the same channel does as well."""
         noisy, st, *_ = data
         short = self.around(noisy, st, 0.1, 0.1)
-        with pytest.warns(MissingWaveformWarning, match="outside its record"):
-            out = wf.correlation_differential_times(
-                noisy, short + self.beside(st, "HN")
-            )
-        assert out.empty
+        with pytest.raises(ValueError, match=r"with a window outside its record$"):
+            wf.correlation_differential_times(noisy, short + self.beside(st, "HN"))
         good, piece = self.around(noisy, st, 0.6, 1.5), self.around(noisy, st, 0.8, 0.8)
         for records in (good + piece, piece + good):
             out = wf.correlation_differential_times(noisy, records)
@@ -335,7 +395,7 @@ class TestInstruments:
     def test_the_channel_of_the_table(self, data):
         """Is that of a component that counted."""
         noisy, st, *_, alone = data
-        best = wf.correlation_differential_times(noisy, st, combine="best")
+        best = wf.correlation_differential_times(noisy, st, **BEST)
         assert set(best["channel"]) == {"HHZ", "HHN", "HHE"}
         parts = [st.select(channel="HH[ZE]"), st.select(channel="HHN")]
         records = parts[0] + self.around(noisy, parts[1], 0.1, 0.1)
@@ -411,8 +471,8 @@ class TestUsableRecords:
         records[1].data[round((10 + 5.0) * 250)] = np.nan
         assert len(wf.correlation_differential_times(cat, records)) == 1
         records[1].data[round((10 + 0.5) * 250)] = np.nan
-        with pytest.warns(MissingWaveformWarning, match="non-finite"):
-            assert wf.correlation_differential_times(cat, records).empty
+        with pytest.raises(ValueError, match=r"1 with missing samples$"):
+            wf.correlation_differential_times(cat, records)
         other = self.pair(*[self.pulse(100.0, 10.0, 9.0)] * 2)
         for both in (records + other, other + records):
             out = wf.correlation_differential_times(cat, both)
@@ -435,30 +495,6 @@ class TestUsableRecords:
             np.testing.assert_allclose(out["dt"], [0.0], atol=1e-3)
 
 
-def test_a_fragment_at_a_faster_rate_is_counted():
-    """A record too short to be resampled holds no window; the other
-    stations are measured."""
-    noisy, st, *_ = dataset_with_waveforms(
-        n_events=3, n_stations=3, noise=0.0, rates={0: 200.0}
-    )
-    full = wf.correlation_differential_times(noisy, st)
-    p = next(p for p in noisy[0].picks if p.phase_hint == "P")
-    code, cut = p.waveform_id.get_seed_string(), obspy.Stream()
-    for tr in st:
-        if tr.id == code and tr.stats.sampling_rate == 200.0:
-            tr = tr.slice(p.time - 0.05, p.time + 0.046)
-            assert len(tr) <= 20 and tr.stats.starttime < p.time
-        cut += tr
-    with pytest.warns(MissingWaveformWarning, match="window outside its record"):
-        out = wf.correlation_differential_times(noisy, cut)
-    first = (full[["event_id_1", "event_id_2"]] == str(noisy[0].resource_id)).any(
-        axis=1
-    )
-    lost = first & (full["station"] == code.split(".")[1]) & (full["phase"] == "P")
-    assert 0 < lost.sum() < len(full)
-    pd.testing.assert_frame_equal(out, full[~lost].reset_index(drop=True))
-
-
 def test_missing_and_partial_waveforms():
     noisy, st, *_ = dataset_with_waveforms(n_events=3, n_stations=4, noise=0.0)
     full = wf.correlation_differential_times(noisy, st)
@@ -468,29 +504,25 @@ def test_missing_and_partial_waveforms():
         tr.data = np.ma.masked_array(tr.data, mask=np.zeros(len(tr.data), bool))
         tr.data.mask[:100] = True
     assert len(wf.correlation_differential_times(noisy, gappy)) == len(full)
-    # Short traces: windows outside them.
+    # Short traces: picks outside them.
     short = st.copy().trim(endtime=st[0].stats.starttime + 1)
-    with pytest.warns(MissingWaveformWarning, match="not measured") as rec:
-        assert len(wf.correlation_differential_times(noisy, short)) == 0
-    assert len(rec) == 1
-    # One trace with NaN, another resampled: counted by reason.
+    with pytest.raises(ValueError, match=r"none of the .* 8 without records of one"):
+        wf.correlation_differential_times(noisy, short)
+    # One trace with NaN.
     odd = st.copy()
     odd[0].data[:] = np.nan
-    odd[1].stats.sampling_rate = 50.0
-    with pytest.warns(MissingWaveformWarning) as rec:
+    with pytest.warns(MissingWaveformWarning, match="with missing samples$"):
         part = wf.correlation_differential_times(noisy, odd)
-    assert "non-finite" in str(rec[0].message)
     assert 0 < len(part) < len(full)
-    # No pairs at all, a lone Trace.
-    empty = wf.correlation_differential_times(noisy[:1], st[0])
-    assert list(empty.columns) == XCORR_COLUMNS
-    assert len(empty) == 0
+    # No pairs at all.
+    none = r"catalog: no two events .* have 1 pairs of P or S picks"
+    with pytest.raises(ValueError, match=none):
+        wf.correlation_differential_times(noisy[:1], st)
 
 
-def test_pairs_at_different_rates_are_measured_at_the_slower_rate():
-    """A pair of traces at 100 and 40 Hz is measured with the faster one
-    resampled to 40 Hz, not skipped (Green River: 114 pairs of 100 and
-    40 Hz records); the input stream is unchanged."""
+def test_records_of_two_rates():
+    """Are an error, which says what to do; so resampled, they are measured as well
+    as others."""
     # Each event's records sampled from the wavelets at its own rate, for
     # 40.02 s: 4002 samples at 100 Hz are 1600.8 at 40 Hz, which Fourier
     # resampling to 1600 samples (ObsPy's) would stretch by 18 ms.
@@ -498,45 +530,29 @@ def test_pairs_at_different_rates_are_measured_at_the_slower_rate():
         noise=0.0, pick_noise=0.03, seconds=40.02, rates={0: 40.0}
     )
     first = str(noisy[0].resource_id)
-    assert {tr.stats.sampling_rate for tr in mixed} == {40.0, 100.0}
-    before = [tr.copy() for tr in mixed]
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", MissingWaveformWarning)
-        out = wf.correlation_differential_times(noisy, mixed)
-    assert [tr.stats.sampling_rate for tr in mixed] == [
-        tr.stats.sampling_rate for tr in before
-    ]
-    assert all(
-        np.array_equal(a.data, b.data) for a, b in zip(mixed, before, strict=True)
-    )
+    message = r"waveforms: XX\.\w+\.\.HH has records of 40.0 and 100.0 Hz; resample"
+    with pytest.raises(ValueError, match=message):
+        wf.correlation_differential_times(noisy, mixed)
+    one = seis.spool(mixed).resample(time=np.timedelta64(25, "ms"))
+    out = wf.correlation_differential_times(noisy, one)
     truth = catalog_differential_times(exact)
     assert len(out) == len(truth)
     m = out.merge(truth, on=KEYS, suffixes=("", "_true"), validate="one_to_one")
-    mixed_rows = (m["event_id_1"] == first) | (m["event_id_2"] == first)
-    assert mixed_rows.sum() > 10
+    both = (m["event_id_1"] == first) | (m["event_id_2"] == first)
+    assert both.sum() > 10
     # within a twentieth of a 40 Hz sample
-    assert np.abs(m["dt"] - m["dt_true"])[mixed_rows].max() < 0.00125
-    assert (m.loc[mixed_rows, "cc"] > 0.9).all()
-
-
-def test_a_dead_channel_at_a_faster_rate_gives_no_measurement():
-    """A constant record stays constant when it is resampled: what rounding
-    would leave of it has no correlation with noise."""
-    records = [
-        (np.full(11_000, 4_661_104, dtype=np.int32), 1000.0, 1.0),
-        (np.random.default_rng(0).standard_normal(31), 1.0, 9.0),
-    ]
-    out = wf.correlation_differential_times(
-        *single_picks(records), pre=1.0, post=1.0, max_lag=2.0
-    )
-    assert len(out) == 0
+    assert np.abs(m["dt"] - m["dt_true"]).max() < 0.00125
+    assert (m["cc"] > 0.9).all()
+    # Those of an event that is in no pair may have another.
+    later = [ev.resource_id.id for ev in noisy][1:]
+    wf.correlation_differential_times(to_tables(noisy).select(later), mixed)
 
 
 @pytest.mark.parametrize("measured", [20.0001, 19.9999])
 def test_a_pick_late_in_a_record_at_a_measured_rate(measured):
     """A digitizer that measures its rate states 20.0001 Hz, which is 20 Hz
-    to `seis.core._lanes.same_rate()`: resampled for a record at 10 Hz, its
-    pick stays where it is in the waveform, hours after the first sample."""
+    to `seis.core._lanes.same_rate()`: its pick stays where it is in the waveform,
+    hours after the first sample."""
 
     def wave(time):
         near = np.abs(time) < 5.0
@@ -553,13 +569,12 @@ def test_a_pick_late_in_a_record_at_a_measured_rate(measured):
             (420_000, measured, 20_000.0),
             (2_000, 20.0, 50.0),
             (2_000, 20.0, 50.0),
-            (1_000, 10.0, 50.0),
         )
     ]
     out = wf.correlation_differential_times(
         *single_picks(records), pre=1.0, post=2.0, max_lag=0.5
     )
-    assert len(out) == 6
+    assert len(out) == 3
     assert np.abs(out["lag"]).max() < 0.001
     assert out["cc"].min() > 0.99
 
@@ -597,7 +612,7 @@ def test_missing_stations_are_counted_apart_from_missing_event_records():
     assert f"{n_gap} without records of one instrument at both events" in message
     assert (
         f"{n_lost} with a pick at 1 station(s) without any record of the "
-        f"channels in the waveforms: XX.{lost}"
+        f"components in the waveforms: XX.{lost}"
     ) in message
     assert len(out) == len(full) - n_lost - n_gap
 
@@ -613,7 +628,7 @@ def test_negative_peaks_and_failures_left_out_quietly():
         warnings.simplefilter("error")
         positive = wf.correlation_differential_times(noisy, flipped, max_lag=0.05)
         both = wf.correlation_differential_times(
-            noisy, flipped, max_lag=0.05, allow_negative=True
+            noisy, flipped, max_lag=0.05, settings={"allow_negative": True}
         )
     assert len(both) > len(positive)
     assert (both["cc"] < -0.99).any()
@@ -624,66 +639,9 @@ def test_parameters_are_checked_before_the_catalog():
     with pytest.raises(ValueError, match="max_lag: must be"):
         wf.correlation_differential_times(None, [], max_lag=-1.0)
     with pytest.raises(ValueError, match="combine: must be one of"):
-        wf.correlation_differential_times(None, [], combine="max")
+        wf.correlation_differential_times(None, [], settings={"combine": "max"})
     with pytest.raises(ValueError, match="not both be 0"):
-        wf.correlation_differential_times_arrays(
-            [[0.0]], 1.0, [0], [0], [0], [0], pre=0.0, post=0.0
-        )
-    with pytest.raises(TypeError, match="unexpected keyword"):
-        wf.correlation_differential_times(None, [], window=1.0)
-    assert set(wf.DEFAULTS) == {
-        "pre",
-        "post",
-        "max_lag",
-        "combine",
-        "allow_negative",
-        "channels",
-    }
-    assert wf.DEFAULTS["combine"] == "mean"
-    assert wf.DEFAULTS["channels"] == {"P": "Z", "S": "NE12"}
-    assert wf.CORRELATION_STATUS[0] == "measured"
-    assert wf.CORRELATION_LIMITS["max_rows"] > 0
-    with pytest.raises(TypeError):
-        wf.DEFAULTS["pre"] = 1.0  # type: ignore[index]
-
-
-def test_arrays_accept_two_dimensional_data_and_components():
-    a, b = shifted_pair(0.02, noise=0.0)
-    out = wf.correlation_differential_times_arrays(
-        np.stack([a, b]),
-        np.array([RATE, RATE]),
-        [[0, -1]],
-        [[300.0, 0]],
-        [[1, 1]],
-        [[300.0, 0]],
-    )
-    assert out["status"].tolist() == [0] and out["n_components"].tolist() == [1]
-    # Two picks on one trace within the search: the window would find
-    # itself (status 8); far enough apart, they are measured.
-    one = wf.correlation_differential_times_arrays(a, RATE, [0], [300.0], [0], [310.0])
-    assert one["status"].tolist() == [8] and np.isnan(one["lag"][0])
-    assert wf.CORRELATION_STATUS[8].startswith("both windows on the same samples")
-    two = wf.correlation_differential_times_arrays(
-        np.concatenate([a, a]), RATE, [0], [300.0], [0], [900.0]
-    )
-    assert two["status"].tolist() == [0]
-    assert two["lag"][0] == pytest.approx(0.0, abs=1e-4 / RATE)
-    # Masked samples (an ObsPy trace with gaps) count as missing data.
-    masked = np.ma.masked_array(b, mask=np.zeros(b.size, bool))
-    masked.mask[290:320] = True
-    out = wf.correlation_differential_times_arrays(
-        [a, masked], RATE, [0], [300.0], [1], [300.0]
-    )
-    assert out["status"].tolist() == [4]
-    masked.mask[:] = False
-    out = wf.correlation_differential_times_arrays(
-        [a, masked], RATE, [0], [300.0], [1], [300.0]
-    )
-    assert out["status"].tolist() == [0]
-    with pytest.raises(ValueError, match="1-D or 2-D"):
-        wf.correlation_differential_times_arrays(
-            np.zeros((1, 1, 1)), RATE, [0], [0], [0], [0]
-        )
+        wf.correlation_differential_times(None, [], pre=0.0, post=0.0)
 
 
 # -------------------------------------------------------------- ObsPy oracle

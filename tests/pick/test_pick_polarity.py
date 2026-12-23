@@ -226,6 +226,10 @@ def test_picks_after_the_first_motion_are_undecidable(kind):
     raw = pick.polarity_arrays(tr.data, RATE, [2006.0, 2000.0])
     assert raw["status"].tolist() == [5, 0]
     assert raw["polarity"].tolist() == [0, 1]
+    for data in (tr.data, np.clip(tr.data, -500, 500)):  # also of a clipped record
+        for uncertainty in (0.0, 0.001):
+            sure = pick.polarity_arrays(data, RATE, [2006.0, 2000.0], uncertainty)
+            assert sure["status"].tolist() == [5, 0]
     assert "before the pick" in pick.POLARITY_STATUS[5]
 
 

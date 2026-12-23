@@ -4,6 +4,7 @@ and lengths in another unit; and that they are quiet otherwise."""
 
 from __future__ import annotations
 
+import re
 import warnings
 
 import numpy as np
@@ -162,10 +163,15 @@ class TestReal:
         )
         assert len(tables[0]) == 10
 
-    @pytest.mark.parametrize("radius", [0.4, 99])
+    @pytest.mark.parametrize(
+        "radius",
+        [0.4, 99, np.float32(1), np.float64(0.4), np.int64(1), np.array(0.4)],
+        ids=lambda x: type(x).__name__,
+    )
     def test_a_radius_in_degrees(self, radius):
         ds, picks = synthetic(n_events=1)
-        match = rf"search_radius: must be in metres and at least 100, got {radius}"
+        rule = "search_radius: must be in metres and at least 100"
+        match = re.escape(f"{rule}, got {float(radius):g} ")
         with pytest.raises(ValueError, match=match):
             real.associate(picks, ds.inventory, V, search_radius=radius)
         with pytest.raises(ValueError, match=r"0\.4 degrees are 44476 m"):

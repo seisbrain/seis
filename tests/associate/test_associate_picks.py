@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import itertools
 import warnings
 
 import numpy as np
@@ -174,6 +175,24 @@ def test_real_takes_the_likelier_of_two_sensors(two_sensors):
     )
     got = PROGRAMS["real"](both, ds)
     assert len(got.events) == 4 and (got.picks["location"] == "20").all()
+
+
+@pytest.mark.parametrize("late", [0.0, 0.02])
+def test_real_takes_the_likeliest_of_three_sensors_in_any_order(two_sensors, late):
+    """Also with an unlikely pick between the two others, in time or in the rows."""
+    ds, one, _ = two_sensors
+    sensors = [
+        one.assign(
+            location=code,
+            probability=p,
+            time=one["time"] + pd.Timedelta(seconds=late * k),
+            resource_id=one["resource_id"] + code,
+        )
+        for k, (code, p) in enumerate([("00", 0.9), ("10", 0.1), ("20", 1.0)])
+    ]
+    for order in itertools.permutations(sensors):
+        got = PROGRAMS["real"](pd.concat(order, ignore_index=True), ds)
+        assert len(got.events) == 4 and (got.picks["location"] == "20").all()
 
 
 def test_no_usable_picks():

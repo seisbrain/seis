@@ -552,14 +552,15 @@ def _check_model_params(params: Mapping, function: str) -> dict:
     """The settings, checked before any data is read; ``ValueError`` for a
     ``search_radius`` in degrees."""
     settings = _settings(params, function)
-    radius = settings.get("search_radius")
-    if isinstance(radius, (int, float)) and 0 < radius < _SHORTEST_RADIUS:
+    _real.check_params(**settings)
+    # (the binding has checked that it is a number, of whatever type)
+    radius = float(settings.get("search_radius", _SHORTEST_RADIUS))
+    if radius < _SHORTEST_RADIUS:
         raise ValueError(
             f"search_radius: must be in metres and at least {_SHORTEST_RADIUS:g}, got "
             f"{radius:g} (REAL's option is in degrees: {radius:g} degrees are "
             f"{radius * _M_PER_DEGREE:.0f} m)"
         )
-    _real.check_params(**settings)
     return settings
 
 

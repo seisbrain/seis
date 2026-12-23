@@ -139,9 +139,11 @@ before, after = pd.Timedelta("10s"), pd.Timedelta("30s")
 windows = seis.Spool([
     window
     for p in found.itertuples()
-    for window in band.select(station=p.station, time=(p.time - before, p.time + after))
+    for window in band.select(
+        network=p.network, station=p.station, time=(p.time - before, p.time + after)
+    )
 ])
-picks = pick.ar_aic(windows).drop_duplicates(["station", "phase_hint", "time"])
+picks = pick.ar_aic(windows).drop_duplicates(["network", "station", "phase_hint", "time"])
 picks = pick.refine(band, picks)  # the S picks are some 0.2 s late
 events = octo.associate(picks, stations, model)
 ```

@@ -12,6 +12,8 @@
 //! Here its points are those of at least half the density that half of the
 //! points have, and its excess of mass is what they have above that.
 
+use seis_core::groups::root;
+
 /// Distances are not taken as smaller than this, so that points at one place
 /// have a density.
 const MIN_DISTANCE: f64 = 1e-9;
@@ -158,18 +160,10 @@ impl Hierarchy {
         }
     }
 
-    fn root(&mut self, mut i: usize) -> usize {
-        while self.parent[i] != i {
-            self.parent[i] = self.parent[self.parent[i]];
-            i = self.parent[i];
-        }
-        i
-    }
-
     /// Join the groups of two points. Links of one length count as one step:
     /// what they join piece by piece is no cluster on the way.
     fn join(&mut self, i: usize, j: usize, length: f64) {
-        let (i, j) = (self.root(i), self.root(j));
+        let (i, j) = (root(&mut self.parent, i), root(&mut self.parent, j));
         for root in [i, j] {
             if self.groups[root].length < length {
                 self.settle(root);
@@ -233,7 +227,7 @@ impl Hierarchy {
 
     /// The points of the clusters chosen, once all points are one group.
     fn chosen(mut self, is_one: impl Fn(&[usize]) -> bool) -> Vec<Vec<usize>> {
-        let root = self.root(0);
+        let root = root(&mut self.parent, 0);
         self.settle(root);
         let all = &self.clusters[self.groups[root].clusters[0]];
         let points = |first: usize, size: usize| -> Vec<usize> {

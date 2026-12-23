@@ -15,6 +15,7 @@
 use rayon::prelude::*;
 use seis_check::{CheckError, Result, each, nonnegative, positive, require, require_len, within};
 use seis_core::geo;
+use seis_core::groups::root;
 
 use crate::magnitude::{MAX_MAGNITUDE, check_magnitudes};
 
@@ -201,7 +202,7 @@ impl Timeline {
         let mut is_mainshock = vec![false; self.len()];
         let mut n = 0;
         for i in 0..self.len() {
-            let root = forest.root(i);
+            let root = root(&mut forest.parent, i);
             if ids[root] < 0 {
                 ids[root] = n;
                 n += 1;
@@ -234,17 +235,9 @@ impl Forest {
         }
     }
 
-    fn root(&mut self, mut i: usize) -> usize {
-        while self.parent[i] != i {
-            self.parent[i] = self.parent[self.parent[i]];
-            i = self.parent[i];
-        }
-        i
-    }
-
     /// The largest event of the cluster of event `i`, if it has others.
     fn largest_of_cluster(&mut self, i: usize) -> Option<usize> {
-        let root = self.root(i);
+        let root = root(&mut self.parent, i);
         self.joined[root].then_some(self.largest[root])
     }
 
@@ -351,7 +344,7 @@ pub fn links(
         });
         let near = params.radius_factor * source_radius(e.magnitude[i]);
         for j in e.after(i, tau) {
-            let (a, b) = (forest.root(i), forest.root(j));
+            let (a, b) = (root(&mut forest.parent, i), root(&mut forest.parent, j));
             if a == b {
                 continue;
             }
@@ -434,7 +427,10 @@ pub fn nearest_neighbors(events: &Events, params: &Params) -> Result<Neighbors> 
     let mut forest = Forest::new(e.len());
     for (j, link) in nearest.iter().enumerate() {
         if let Some(link) = link.filter(|link| link.eta() < threshold) {
-            let (a, b) = (forest.root(link.parent), forest.root(j));
+            let (a, b) = (
+                root(&mut forest.parent, link.parent),
+                root(&mut forest.parent, j),
+            );
             forest.join(a, b, &e.magnitude);
         }
     }

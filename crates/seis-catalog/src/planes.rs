@@ -8,7 +8,7 @@
 
 use rayon::prelude::*;
 use seis_check::{Result, all_finite, each, positive, require, require_len, within};
-use seis_core::geo::{unit_vector, wrap360};
+use seis_core::geo::{WGS84_A, WGS84_E2, local_axes, wrap360};
 use seis_core::geom::{Vec3, cross, dot, mean_axis, norm, symmetric_eigen3};
 use seis_core::neighbors::PointGrid;
 use seis_core::rng::Rng;
@@ -18,9 +18,6 @@ pub(crate) const MIN_FRACTION: f64 = 0.8;
 /// Most planes of samples held at a time (32 bytes each). A large catalog
 /// takes its turn in blocks of events.
 const MAX_HELD: usize = 10 << 20;
-/// The equatorial radius (km) and squared eccentricity of WGS84.
-pub(crate) const A: f64 = 6378.137;
-pub(crate) const E2: f64 = 6.694_379_990_14e-3;
 /// Where a sample gave no plane.
 const NO_PLANE: [f64; 4] = [f64::NAN; 4];
 
@@ -135,18 +132,6 @@ impl Hypocentre {
     }
 }
 
-/// Unit vectors to the east, to the north and up at a latitude and a
-/// longitude (degrees).
-pub(crate) fn local_axes(latitude: f64, longitude: f64) -> [Vec3; 3] {
-    let (sin_lat, cos_lat) = latitude.to_radians().sin_cos();
-    let (sin_lon, cos_lon) = longitude.to_radians().sin_cos();
-    [
-        [-sin_lon, cos_lon, 0.0],
-        [-sin_lat * cos_lon, -sin_lat * sin_lon, cos_lat],
-        unit_vector(latitude, longitude),
-    ]
-}
-
 pub(crate) fn hypocentres(events: &Events) -> Result<Vec<Hypocentre>> {
     let columns = [
         ("latitude", events.latitude),
@@ -169,9 +154,9 @@ pub(crate) fn hypocentres(events: &Events) -> Result<Vec<Hypocentre>> {
     let hypocentre = |i: usize| {
         let [east, north, up] = local_axes(events.latitude[i], events.longitude[i]);
         let sin_lat = up[2];
-        let radius = A / (1.0 - E2 * sin_lat * sin_lat).sqrt();
+        let radius = WGS84_A / (1.0 - WGS84_E2 * sin_lat * sin_lat).sqrt();
         let mut position = up.map(|x| (radius - events.depth[i] / 1000.0) * x);
-        position[2] -= E2 * radius * sin_lat;
+        position[2] -= WGS84_E2 * radius * sin_lat;
         let azimuth = events.error_azimuth[i].to_radians();
         let (sin, cos) = azimuth.sin_cos();
         let horizontal = |length: f64, e: f64, n: f64| {
@@ -428,9 +413,10 @@ pub(crate) mod tests {
         pub(crate) fn new(offsets: &[Vec3], [latitude, longitude]: [f64; 2], sigma: f64) -> Self {
             // The radii of the meridian and of the circle of latitude (m).
             let (sin, cos) = latitude.to_radians().sin_cos();
-            let w = 1.0 - 6.694_379_990_14e-3 * sin * sin;
-            let meridian = 6_378_137.0 * (1.0 - 6.694_379_990_14e-3) / w.powf(1.5) - 5000.0;
-            let parallel = (6_378_137.0 / w.sqrt() - 5000.0) * cos;
+            let w = 1.0 - WGS84_E2 * sin * sin;
+            let radius = 1000.0 * WGS84_A;
+            let meridian = radius * (1.0 - WGS84_E2) / w.powf(1.5) - 5000.0;
+            let parallel = (radius / w.sqrt() - 5000.0) * cos;
             let of = |f: &dyn Fn(&Vec3) -> f64| offsets.iter().map(f).collect::<Vec<_>>();
             let n = offsets.len();
             Self([

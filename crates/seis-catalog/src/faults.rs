@@ -16,15 +16,14 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use rayon::prelude::*;
 use seis_check::{Result, positive, require, within};
+use seis_core::geo::{WGS84_A as A, WGS84_E2 as E2, local_axes};
 use seis_core::geom::{Vec3, cross, dot, norm};
 use seis_core::neighbors::PointGrid;
 use seis_core::rng::Rng;
 use seis_core::stats::median_in_place;
 
 use crate::hdbscan;
-use crate::planes::{
-    A, E2, Events, Hypocentre, MIN_FRACTION, Scatter, cone, hypocentres, local_axes, strike_and_dip,
-};
+use crate::planes::{Events, Hypocentre, MIN_FRACTION, Scatter, cone, hypocentres, strike_and_dip};
 
 /// The least ratio of the middle to the smallest eigenvalue of the events
 /// around one, for these to have a normal.

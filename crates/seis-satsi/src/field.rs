@@ -17,6 +17,7 @@ use nalgebra::{Cholesky, SMatrix, SVector};
 use ndarray::{ArrayView1, ArrayView2};
 use rayon::prelude::*;
 use seis_check::{CheckError, check_indices, check_size, require_len};
+use seis_core::groups::root;
 use seis_core::lsqr::{LinearOperator, LsqrOptions, lsqr_op, par_norm};
 use seis_core::rng::Rng;
 
@@ -188,11 +189,11 @@ impl Field {
         for &[a, b] in &pairs {
             degree[a] += 1.0;
             degree[b] += 1.0;
-            let (a, b) = (first(&mut region, a), first(&mut region, b));
+            let (a, b) = (root(&mut region, a), root(&mut region, b));
             region[a.max(b)] = a.min(b);
         }
         for g in 0..n {
-            region[g] = first(&mut region, g);
+            region[g] = root(&mut region, g);
         }
         Self {
             n,
@@ -442,16 +443,6 @@ fn by_content(each: &[Products], group: &[usize], n_groups: usize) -> Vec<usize>
     }
     members.sort_by(|a, b| a.iter().map(key).cmp(b.iter().map(key)));
     members.concat()
-}
-
-/// The first group of the region that `g` is in, by the links to groups
-/// before it, which it shortens.
-fn first(region: &mut [usize], mut g: usize) -> usize {
-    while region[g] != g {
-        region[g] = region[region[g]];
-        g = region[g];
-    }
-    g
 }
 
 fn squared_distance(a: &Elements, b: &Elements) -> f64 {

@@ -22,6 +22,7 @@ use nalgebra::{Cholesky, SMatrix, SVector};
 use rayon::prelude::*;
 use seis_check::{CheckError, Result, each, finite, nonnegative, not_nan, positive, require};
 use seis_core::geo;
+use seis_core::geom::dot;
 use seis_core::rng::Rng;
 use std::f64::consts::{LN_10, PI, TAU};
 
@@ -410,7 +411,7 @@ fn squared_chord(distance: f64) -> f64 {
 
 fn chord2(a: &[f64; 3], b: &[f64; 3]) -> f64 {
     let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+    dot(&d, &d)
 }
 
 /// The place (degrees) at a distance (km) and an azimuth (radians) from
@@ -571,12 +572,7 @@ impl Region {
     /// the square root of `reach2` (km^2) from it: their distribution
     /// integrated along the outline, over the directions from the place.
     fn holds(&self, law: &Law, zone: f64, place: (f64, f64), reach2: f64) -> Jet<2> {
-        let (sin_lat, cos_lat) = place.0.to_radians().sin_cos();
-        let (sin_lon, cos_lon) = place.1.to_radians().sin_cos();
-        let up = [cos_lat * cos_lon, cos_lat * sin_lon, sin_lat];
-        let east = [-sin_lon, cos_lon, 0.0];
-        let north = [-sin_lat * cos_lon, -sin_lat * sin_lon, cos_lat];
-        let dot = |a: &[f64; 3], b: &[f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let [east, north, up] = geo::local_axes(place.0, place.1);
         // A point on a map with true distances and directions from the place.
         let on_map = |(latitude, longitude): (f64, f64)| {
             let q = geo::unit_vector(latitude, longitude);

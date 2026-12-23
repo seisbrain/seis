@@ -61,6 +61,7 @@ from seis.warnings import (
     GridFailedWarning,
     LocationFailedWarning,
     PickSkippedWarning,
+    PoorFitWarning,
     SearchEdgeWarning,
 )
 
@@ -804,6 +805,24 @@ def _grid_inputs(pairs) -> dict:
     }
 
 
+def _model_error_replaced(method: str | None, gau2) -> bool:
+    """Whether ``gau2`` takes the place of ``sigma_time``: in every EDT method,
+    unless it is False (``GAU_ANALYTIC`` reads only ``sigma_time``)."""
+    gau2 = DEFAULTS.value("gau2", gau2)
+    off = np.ndim(gau2) == 0 and not gau2
+    return DEFAULTS.value("method", method) != "GAU_ANALYTIC" and not off
+
+
+def _check_sigma_time(sigma_time, method: str | None, gau2) -> None:
+    """Refuse a ``sigma_time`` that would change nothing."""
+    if sigma_time is not None and _model_error_replaced(method, gau2):
+        raise ValueError(
+            "sigma_time: must be left out while gau2 is on, which replaces it (give "
+            "gau2=False with it, or the model error as gau2=(fraction, min, max)), "
+            f"got {sigma_time!r}"
+        )
+
+
 def _check_octree(octree) -> None:
     """``TypeError`` for an ``octree`` in the form of NonLinLoc's ``LOCSEARCH OCT``
     (with the scatter count)."""
@@ -916,12 +935,15 @@ def locate_arrays(
         ``"EDT"``, ``"EDT_OT_WT"``, ``"EDT_OT_WT_ML"`` or ``"GAU_ANALYTIC"``
         (``LOCMETH``).
     sigma_time : float, default 0.2
-        Travel-time error (s; ``LOCGAU``).
+        Travel-time (model) error (s; ``LOCGAU``), read only with
+        ``gau2=False`` or ``method="GAU_ANALYTIC"``: otherwise ``gau2``
+        replaces it, and giving it raises ``ValueError``.
     correlation_length : float, default 0.0
         Correlation length (m) of travel-time errors (``LOCGAU``).
     gau2 : tuple or bool, default (0.02, 0.05, 2.0)
-        ``LOCGAU2`` ``(fraction, min, max)`` (min and max in s), or False
-        for none.
+        The travel-time (model) error of the EDT methods, ``LOCGAU2``
+        ``(fraction, min, max)``: ``fraction`` of the travel time, at least
+        ``min`` and at most ``max`` (s); or False for ``sigma_time``.
     min_picks : int, default 4
         Fewest picks to locate an event (``LOCMETH``).
     max_picks : int, default 2000
@@ -1089,6 +1111,7 @@ def locate_arrays(
     """
     projection = as_projection(projection)
     _check_octree(octree)
+    _check_sigma_time(sigma_time, method, gau2)
     out = _locate(
         station,
         phase,
@@ -1451,11 +1474,14 @@ def locate(
     method : str, default "EDT_OT_WT"
         Likelihood, as in `locate_arrays()`.
     sigma_time : float, default 0.2
-        Travel-time error (s), as in `locate_arrays()`.
+        Travel-time (model) error (s), read only with ``gau2=False`` or
+        ``method="GAU_ANALYTIC"``, as in `locate_arrays()`.
     correlation_length : float, default 0.0
         Correlation length (m), as in `locate_arrays()`.
     gau2 : tuple or bool, default (0.02, 0.05, 2.0)
-        ``LOCGAU2`` parameters, as in `locate_arrays()`.
+        Model error ``(fraction, min, max)``: a fraction of the travel time,
+        at least ``min`` and at most ``max`` (s), added to the pick errors;
+        or False for ``sigma_time``. Raise it for a poor velocity model.
     min_picks : int, default 4
         Fewest picks to locate an event.
     max_picks : int, default 2000
@@ -1518,7 +1544,9 @@ def locate(
     Warns
     -----
     LocationFailedWarning
-        One warning listing the events not located.
+        One warning listing the events rejected because their best point is at a
+        side or the bottom of the search grid, naming the side and what to
+        raise, and one the others that were not located, with the reason.
     PickSkippedWarning
         Rejected picks, picks without a station code or of a phase seis does
         not know, without a time or with an infinite or negative time
@@ -1535,7 +1563,15 @@ def locate(
         Located events whose maximum likelihood is within half a node
         spacing of an edge of the search grid: one warning for the top
         (which the oct-tree search, as NonLinLoc, does not reject), one for
-        the other edges.
+        the other edges, and one for events of which much of the probability
+        is at a side or the bottom: the expectation is within one standard
+        deviation of it, so the uncertainties are too small.
+    PoorFitWarning
+        Located events whose RMS residual is more than 3 times the root mean
+        square of their pick and model errors: often events outside the search
+        grid, which can get a place inside it with small uncertainties, a wrong
+        velocity model or its units, or wrong picks, which the EDT methods may
+        have left out of a good location.
 
     Notes
     -----
@@ -1583,6 +1619,7 @@ def locate(
     delays = DEFAULTS.value("delays", params.pop("delays", None))
     station_delays = _delays.check_delays(delays)
     _check_octree(octree)
+    _check_sigma_time(sigma_time, method, gau2)
     T.check_input(catalog)
     _check_sources(velocity_model, grids, solver=solver, grid_spacing=grid_spacing)
     velocity_model = sio.as_velocity_model(velocity_model, program="NonLinLoc")
@@ -1611,6 +1648,12 @@ def locate(
     if max_depth is not None and not math.isfinite(float(max_depth)):
         raise ValueError(f"max_depth: must be finite, got {max_depth!r}")
     projection = _projection(grids, as_projection(projection))
+    widen = _widening(
+        search_grid is not None,
+        grids is not None,
+        model is not None,
+        max_depth is not None,
+    )
     if model is not None:
         search_grid = _model_search_grid(bounds, search_grid, max_depth, spacing)
     _nll.check_params(
@@ -1759,67 +1802,169 @@ def locate(
     _warn.warn_events(
         PickSkippedWarning, "not used", unused, noun="pick(s)", count=len(unused)
     )
-    located = _warn_failed(ev["event_id"].to_numpy(dtype=object)[order], result)
-    _warn_edges(ev["event_id"].to_numpy(dtype=object)[order], result, search_grid)
+    event_ids = ev["event_id"].to_numpy(dtype=object)[order]
+    sides = _side_labels(projection, search_grid)
+    located = _warn_failed(event_ids, result, search_grid, widen, sides)
+    _warn_edges(event_ids, result, search_grid, widen, sides)
+    _warn_misfit(event_ids, result, picks["error"].to_numpy(dtype=np.float64))
     results = result_rows(tables, picks, order, result, projection, located)
     return T.output_results(catalog, tables, results)
 
 
-def _warn_failed(ids: np.ndarray, result: dict) -> np.ndarray:
+def _widening(own_grid: bool, own_times: bool, model_3d: bool, cut: bool) -> str:
+    """What to change where the search grid is too small; ``cut``: a
+    ``max_depth`` was given."""
+    if own_grid:
+        return "a larger search_grid"
+    if model_3d:
+        deeper = "a larger max_depth (bottom), or " if cut else ""
+        return f"{deeper}a larger velocity model, which bounds the search"
+    too = ", with travel-time grids computed with the same" if own_times else ""
+    return f"a larger margin (sides) or max_depth (bottom){too}"
+
+
+#: The sides of the search grid: names of the low and the high end of an axis.
+_SIDES = (("west", "east"), ("south", "north"), ("top", "bottom"))
+
+
+def _side_labels(projection, search_grid) -> tuple:
+    """`_SIDES`, or in a frame that is turned against north the ends of x and y."""
+    shape, origin, spacing = (np.asarray(v, dtype=np.float64) for v in search_grid)
+    x, y, _ = origin + (shape - 1) * spacing / 2
+    lat, lon = projection.to_latlon(np.array([x, x + 100.0]), np.array([y, y]))
+    east = ((lon[1] - lon[0] + 180.0) % 360.0 - 180.0) * np.cos(np.radians(lat[0]))
+    if abs(lat[1] - lat[0]) < 0.2 * east:
+        return _SIDES
+    return (("low x", "high x"), ("low y", "high y"), _SIDES[2])
+
+
+def _to_sides(points, search_grid) -> tuple[np.ndarray, np.ndarray]:
     """
-    Whether each event of ``result`` (event ids ``ids``) was located; one
-    `LocationFailedWarning` lists the others, with the reason.
+    Distances (m) of ``points`` (n, 3) from the sides of ``search_grid``, (n,
+    axes, low and high end), negative outside, and its spacing (axes, 1).
+    """
+    shape, origin, spacing = (np.asarray(v, dtype=np.float64) for v in search_grid)
+    points = np.asarray(points, dtype=np.float64)
+    high = origin + (shape - 1) * spacing
+    return np.stack([points - origin, high - points], axis=-1), spacing[:, None]
+
+
+def _side_names(near: np.ndarray, sides) -> str:
+    """The names (of ``sides``) where ``near`` (axes, low and high end)."""
+    return ", ".join(sides[axis][end] for axis, end in np.argwhere(near))
+
+
+def _warn_failed(
+    ids: np.ndarray, result: dict, search_grid, widen: str, sides
+) -> np.ndarray:
+    """
+    Whether each event of ``result`` (event ids ``ids``) was located. One
+    `LocationFailedWarning` lists the events rejected because their best point
+    is at a side of ``search_grid``, naming the side and what to give
+    (``widen``), and one the others, with the reason.
     """
     status = np.array([STATUS[int(v)] for v in result["status"]], dtype=object)
     located = status == "located"
-    failed = []
+    distance, spacing = _to_sides(result["hypocenter"], search_grid)
+    nodes = distance / spacing
+    nodes[:, 2, 0] = np.inf  # the top rejects no event
+    failed, outside = [], []
     for k in np.flatnonzero(~located):
+        if status[k] == "rejected":
+            # the sides within a node, else the nearest (a large last cell)
+            near = nodes[k] <= max(1.0, nodes[k].min())
+            outside.append(f"{ids[k]} ({_side_names(near, sides)})")
+            continue
         reason = REASONS[int(result["reason"][k])]
         why = status[k] if reason == "none" else f"{status[k]}, {reason}"
         failed.append(f"{ids[k]} ({why})")
+    _warn.warn_events(
+        LocationFailedWarning,
+        "rejected, as their best point is at a side of the search grid, so they may "
+        f"lie outside it: give {widen}",
+        outside,
+        count=len(outside),
+    )
     _warn.warn_events(LocationFailedWarning, "not located", failed, count=len(failed))
     return located
 
 
-def _warn_edges(ids: np.ndarray, result: dict, search_grid) -> None:
+def _warn_edges(
+    ids: np.ndarray, result: dict, search_grid, widen: str, sides=_SIDES
+) -> None:
     """
-    One `SearchEdgeWarning` for the located events whose maximum-likelihood
-    hypocentre lies within half a node spacing of an edge of
-    ``search_grid``, naming the edges; one for the top, where the grid
-    bounds the depth from above.
+    `SearchEdgeWarning` for the located events that the edges of
+    ``search_grid`` bound: one for a maximum-likelihood hypocentre within half
+    a node spacing of the top, where the grid bounds the depth from above; one
+    for those as near to another edge; and one for the others of which much of
+    the probability lies at a side or the bottom, as their expectation is
+    within one standard deviation of it.
     """
-    shape, origin, spacing = (np.asarray(v, dtype=np.float64) for v in search_grid)
-    lo = origin
-    hi = origin + (shape - 1) * spacing
-    hypo = np.asarray(result["hypocenter"], dtype=np.float64)
-    near_lo = hypo <= lo + spacing / 2
-    near_hi = hypo >= hi - spacing / 2
+    distance, spacing = _to_sides(result["hypocenter"], search_grid)
     located = np.asarray(result["status"]) == 0
-    top = located & near_lo[:, 2]
-    near_lo[:, 2] = False  # the top has a warning of its own
-    names = (("west", "east"), ("south", "north"), ("top", "bottom"))
-    sides = []
-    for k in np.flatnonzero(located & (near_lo | near_hi).any(axis=1)):
-        edges = [
-            names[a][int(hi_side)]
-            for a in range(3)
-            for hi_side, near in ((False, near_lo), (True, near_hi))
-            if near[k, a]
-        ]
-        sides.append(f"{ids[k]} ({', '.join(edges)})")
+    edge = (distance <= spacing / 2) & located[:, None, None]
+    top = edge[:, 2, 0].copy()
+    edge[:, 2, 0] = False  # the top has a warning of its own
     _warn.warn_events(
         SearchEdgeWarning,
         f"with the maximum likelihood at the top of the search grid "
-        f"({lo[2]:g} m below sea level), where the grid bounds the depth: "
+        f"({search_grid[1][2]:g} m below sea level), where the grid bounds the depth: "
         "often a sign of missing station terms (delays) or a near-surface "
         "model that does not fit the data, not of a shallow source",
         ids[top].tolist(),
     )
+    at_edge = edge.any(axis=(1, 2))
     _warn.warn_events(
         SearchEdgeWarning,
         "with the maximum likelihood on an edge of the search grid, which "
         "bounds it: widen the grid (margin, max_depth or search_grid)",
-        sides,
+        [f"{ids[k]} ({_side_names(edge[k], sides)})" for k in np.flatnonzero(at_edge)],
+    )
+    distance, _ = _to_sides(result["expectation"], search_grid)
+    variance = np.diagonal(result["covariance"], axis1=1, axis2=2)
+    deviation = np.sqrt(np.maximum(variance, 0.0))[:, :, None]
+    cut = (distance < deviation) & (located & ~at_edge)[:, None, None]
+    cut[:, 2, 0] = False  # the ground, not the grid, ends the depths there
+    _warn.warn_events(
+        SearchEdgeWarning,
+        "with much of the probability at a side of the search grid, which cuts it "
+        f"off, so that their uncertainties are too small: give {widen}",
+        [
+            f"{ids[k]} ({_side_names(cut[k], sides)})"
+            for k in np.flatnonzero(cut.any(axis=(1, 2)))
+        ],
+    )
+
+
+#: RMS residual over the expected error of the arrivals from which a location
+#: is suspect.
+_MISFIT = 3.0
+
+
+def _warn_misfit(ids: np.ndarray, result: dict, error: np.ndarray) -> None:
+    """
+    One `PoorFitWarning` for the located events whose RMS residual is more
+    than `_MISFIT` times what the pick errors ``error`` (s, per pick) and the
+    model errors make likely: the root mean square of the used arrivals' errors.
+    """
+    used = result["arrival_ignored"] == 0
+    event = result["arrival_event"][used].astype(np.int64)
+    pick = result["arrival_pick"][used].astype(np.int64)
+    variance = error[pick] ** 2 + result["arrival_travel_time_error"][used] ** 2
+    total = np.bincount(event, variance, minlength=len(ids))
+    expected = np.sqrt(total / np.maximum(np.bincount(event, minlength=len(ids)), 1))
+    rms = result["rms"]
+    poor = (result["status"] == 0) & (rms > _MISFIT * expected)
+    _warn.warn_events(
+        PoorFitWarning,
+        f"with an RMS residual over {_MISFIT:g} times the pick and model errors, so "
+        "that their places and uncertainties may be wrong: they may lie outside the "
+        "search grid (margin, max_depth), or the velocity model, the stations' "
+        "coordinates or some picks are wrong",
+        [
+            f"{ids[k]} ({rms[k]:.2g} s for {expected[k]:.2g} s)"
+            for k in np.flatnonzero(poor)
+        ],
     )
 
 

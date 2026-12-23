@@ -354,17 +354,15 @@ class TestComponents:
         assert (off.abs() <= 0.003).all()
         assert not recwarn.list
 
-    @pytest.mark.parametrize("rate", [None, 100.0])
-    def test_isola(self, components, rate):
+    def test_isola(self, components):
         from seis.source.isola import _catalog
 
         lanes = _lanes.lanes(seis.spool(components["jump"]))
         (comps,) = lanes.by_instrument.values()
         origin = (T0 + 45.0).ns
-        found = _catalog._select(lanes, comps, rate, origin, 800, None, False, None)
+        found = _catalog._select(lanes, comps, 100.0, origin, 800, False, None)
         assert found is not None
-        rate, n, _, trio = found
-        assert (rate, n) == (100.0, 800)
+        _, trio = found
         assert len({first for _, first, _ in trio}) == 1
 
     def test_cluster(self, tmp_path):

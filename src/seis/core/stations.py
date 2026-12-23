@@ -44,7 +44,7 @@ import numpy as np
 import pandas as pd
 
 from seis.core import _warn
-from seis.core._checks import require_columns
+from seis.core._checks import floats, require_columns
 from seis.core._keys import is_inventory, keys
 from seis.core.times import _checked_ns, _scalar_ns
 from seis.warnings import MissingElevationWarning, StationPositionWarning
@@ -168,8 +168,9 @@ def _all_rows(stations: StationsLike) -> pd.DataFrame:
     for col in _CODES:
         df[col] = df[col].astype(object).where(df[col].notna(), "").astype(str)
     for col in ("latitude", "longitude", "elevation"):
-        df[col] = pd.to_numeric(df[col]).astype("float64")
-    df["depth"] = pd.to_numeric(df["depth"]).astype("float64").fillna(0.0)
+        df[col] = floats(df[col], f"stations.{col}")
+    depth = floats(df["depth"], "stations.depth")
+    df["depth"] = np.where(np.isnan(depth), 0.0, depth)
     start, early_start, late_start = _bounds(df["start_date"])
     end, early_end, late_end = _bounds(df["end_date"])
     # a start before datetime64[ns] or an end after it (StationXML's 2599 or

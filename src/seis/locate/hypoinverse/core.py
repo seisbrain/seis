@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -15,7 +16,7 @@ from seis.core import tables as T
 from seis.core._checks import as_1d
 from seis.core._params import Defaults, reject_unknown
 from seis.core.stations import StationsLike
-from seis.core.velocity import is_layered, require_1d
+from seis.core.velocity import _check_metres, is_layered, require_1d
 from seis.locate.hypoinverse import _catalog
 from seis.locate.hypoinverse._catalog import (
     STATUS,
@@ -23,7 +24,7 @@ from seis.locate.hypoinverse._catalog import (
     check_thresholds,
     layered_model,
 )
-from seis.warnings import PickSkippedWarning
+from seis.warnings import LocalMinimumWarning, PickSkippedWarning
 
 CrustModel = _hyp.CrustModel
 """
@@ -113,6 +114,11 @@ _REPLACED = {
     "workdir": "the rewrite runs in memory and writes no files",
     "timeout": "the rewrite runs in memory; there is no program to stop",
 }
+
+
+#: Depths below the model top (m) from which `locate()` starts each event with a
+#: free depth again, to find those whose location depends on the start.
+_SECOND_STARTS = (500.0, 12000.0)
 
 
 def _binding(settings: dict) -> dict:
@@ -225,7 +231,7 @@ def locate_arrays(
     pick_weight_code : array_like of int
         Hypoinverse weight codes 0-9; 4 and above are not used.
     p_model : CrustModel
-        P velocity model.
+        P velocity model (m/s; one in km/s raises ``ValueError``).
     s_model : CrustModel, optional
         S velocity model; otherwise S times are ``vp_vs_ratio`` times the P times
         plus ``s_offset`` [SAL].
@@ -417,6 +423,8 @@ def locate_arrays(
     ``str``.
     """
     settings = _binding(DEFAULTS.collect(locals(), _SETTINGS))
+    _check_units(p_model, "p_model")
+    _check_units(s_model, "s_model")
     f, i = np.float64, np.int64
     options = {
         "vp_vs_ratio": vp_vs_ratio,
@@ -476,6 +484,12 @@ def _model_path(velocity_model, s_velocity_model, vp_vs_ratio):
     return velocity_model, s_velocity_model, vp_vs_ratio
 
 
+def _check_units(model, name: str) -> None:
+    """Refuse a `CrustModel` of any kind whose velocities are in km/s."""
+    if isinstance(model, CrustModel):
+        _check_metres(np.array([model._fastest]), name)
+
+
 def _models(velocity_model, s_velocity_model, vp_vs_ratio, s_offset):
     """The P model and the S model keywords of ``locate_arrays``; none for a
     1D model (a table), whose S model `locate()` builds when needed."""
@@ -500,6 +514,8 @@ def _models(velocity_model, s_velocity_model, vp_vs_ratio, s_offset):
             f"or a read_crh result, got "
             f"{type(velocity_model).__name__}"
         )
+    _check_units(velocity_model, "velocity_model")
+    _check_units(s_velocity_model, "s_velocity_model")
     s = {"s_model": s_velocity_model, "vp_vs_ratio": vp_vs_ratio, "s_offset": s_offset}
     return velocity_model, {k: v for k, v in s.items() if v is not None}
 
@@ -726,6 +742,13 @@ def locate(
         Events that cannot be located, located with fewer than
         ``min_picks`` weighted readings, or whose iterations stopped far
         from the stations (``d2far``); they are unchanged.
+    LocalMinimumWarning
+        Events that a start 500 m or 12000 m below the model top takes to a
+        depth more than 1000 m away with an RMS lower by a fifth or more, and
+        by more than 0.01 s: their depth may be wrong by more than its
+        uncertainty. The warning names both depths and their RMS; the lower RMS
+        need not be the right one, as with a wrong velocity model. The result is
+        that of ``trial_depth`` all the same. Not given with ``fix_depth``.
 
     Notes
     -----
@@ -796,17 +819,65 @@ def locate(
         s_kw = {"s_model": layered_model(velocity_model, "S")}
     if use_catalog_trial:
         _catalog.trial_model_depths(inputs, p_model, **_binding(settings))
-    out = locate_arrays(
+    data: dict[str, Any] = dict(
         **inputs.arrays(),
-        **inputs.trials(),
         **inputs.delays(station_delays),
         p_model=p_model,
         station_site=inputs.station_site,
+        **inputs.trials(),
         **s_kw,
-        **settings,
     )
+    out = locate_arrays(**(data | settings))
     fixed = bool(DEFAULTS.value("fix_depth", fix_depth))
+    if not fixed and DEFAULTS.value("max_iterations", max_iterations) > 0:
+        _warn_other_minimum(inputs, out, data, settings)
     return T.output_results(catalog, inputs.tables, _results(inputs, out, fixed))
+
+
+def _warn_other_minimum(
+    inputs: _catalog.Inputs, out: dict, data: dict, settings: dict
+) -> None:
+    """
+    One `LocalMinimumWarning` for the located events of ``out`` (located from
+    ``data`` with ``settings``) which one of the starts at `_SECOND_STARTS`
+    takes to a depth more than 1000 m away with a clearly lower RMS: by a fifth
+    or more, and by more than 0.01 s, with the same number of weighted readings
+    or one less at most, as leaving out readings lowers the RMS too. Each start
+    is checked for itself, and of those that pass the one with the lowest RMS is
+    named. ``out`` stays as it is.
+    """
+    free = {"trial_model_depth": np.full(len(inputs.events), np.nan)}
+    rms = out["rms"]
+    located = (out["status"] == 0) & ~out["stopped_far"]
+    other, other_depth = np.full(len(rms), np.inf), np.full(len(rms), np.nan)
+    for start in _SECOND_STARTS:
+        trial = {"trial_depth": data["p_model"].min_depth + start}
+        second = _hyp.locate(**data | free, **_binding(settings | trial))
+        better = (
+            located
+            & (second["status"] == 0)
+            & ~second["stopped_far"]
+            & (np.abs(out["depth"] - second["depth"]) > 1000.0)
+            & (second["rms"] < 0.8 * rms)
+            & (rms - second["rms"] > 0.01)
+            & (second["n_weighted"] >= out["n_weighted"] - 1)
+            & (second["rms"] < other)
+        )
+        other[better] = second["rms"][better]
+        other_depth[better] = second["depth"][better]
+    ids = inputs.events["event_id"].to_numpy(dtype=object)
+    _warn.warn_events(
+        LocalMinimumWarning,
+        "for which another start finds another depth with a clearly lower RMS, so "
+        "that the depth given may be wrong by more than its uncertainty; the lower "
+        "RMS need not be the right one: compare the depths from several starts "
+        "(trial_depth, with use_catalog_trial=False) with what is known of the area",
+        [
+            f"{ids[k]} (given {out['depth'][k]:.0f} m, RMS {rms[k]:.2g} s; "
+            f"other {other_depth[k]:.0f} m, RMS {other[k]:.2g} s)"
+            for k in np.flatnonzero(np.isfinite(other))
+        ],
+    )
 
 
 def _results(inputs: _catalog.Inputs, out: dict, fix_depth: bool) -> dict:

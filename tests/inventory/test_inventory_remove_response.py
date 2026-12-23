@@ -442,6 +442,116 @@ def test_several_matches_use_the_first():
         given.remove_response(inv, hide_sensitivity_mismatch_warning=True)
 
 
+class TestChangesDuringTheRecord:
+    """The response at the start of a record is used to its end."""
+
+    CHANGE = "begins before the record ends"
+
+    def given(self, *later):
+        """Two channels, and an inventory with other epochs of the first
+        after 2 s and so on."""
+        rs = [seismometer(1500.0), seismometer(1600.0)]
+        st = stream_of(rs)
+        times = [T0 + 2 * (k + 1) for k in range(len(later))]
+        extra = [("S0", r, t, None) for r, t in zip(later, times, strict=True)]
+        return st, inventory_of(st, rs, extra=extra)
+
+    @pytest.mark.parametrize("method", METHODS)
+    def test_another_response(self, method):
+        st, inv = self.given(seismometer(3000.0), seismometer(4000.0))
+        spool = seis.Spool.from_obspy(st)
+        another = inventory_of(st[1:], [seismometer(3000.0)], start=T0 + 3)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            getattr(spool, method)([inv, another])
+        (one,) = (w for w in caught if self.CHANGE in str(w.message))
+        named = (f"XX.S{k}..HHZ at {str(T0 + 2 + k)[:19]}" for k in range(2))
+        assert str(one.message).endswith(f"time=...)): {', '.join(named)}.")
+        assert one.filename == __file__ and one.category is ResponseWarning
+        # Before the change there is nothing to say.
+        early = spool.select(time=(None, str(T0 + 2)))
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", self.CHANGE)
+            getattr(early, method)(inv)
+
+    @pytest.mark.parametrize("above", ["station", "network"])
+    @pytest.mark.parametrize("method", METHODS)
+    def test_another_epoch_of_the_station(self, method, above):
+        """Its channels may state no epoch of their own."""
+        st = stream_of([seismometer(1500.0)])
+        old, new = (inventory_of(st, [seismometer(s)]) for s in (1500.0, 6000.0))
+        first, second = (x[0] if above == "network" else x[0][0] for x in (old, new))
+        first.end_date = second.start_date = T0 + 2
+        # (one that ended long ago in the later epoch begins no more)
+        gone = inventory_of(st, [seismometer(9.0)], start=T0 - 99, end=T0 - 50)
+        new[0][0].channels += gone[0][0].channels
+        both = old + new
+        spool = seis.Spool.from_obspy(st)
+        with pytest.warns(ResponseWarning, match=self.CHANGE) as caught:
+            getattr(spool, method)(both)
+        (one,) = (w for w in caught if self.CHANGE in str(w.message))
+        assert str(one.message).endswith(f"XX.S0..HHZ at {str(T0 + 2)[:19]}.")
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", self.CHANGE)
+            getattr(spool.select(time=(None, str(T0 + 2))), method)(both)
+            getattr(spool.select(time=(str(T0 + 2), None)), method)(both)
+
+    @pytest.mark.parametrize("of", ["channel", "station", "network"])
+    @pytest.mark.parametrize("method", METHODS)
+    def test_at_the_change_of_two_inventories(self, method, of):
+        """The epoch that begins there counts, whatever their order."""
+        st = stream_of([seismometer(1500.0)])
+        epochs = [inventory_of(st, [seismometer(s)]) for s in (1500.0, 6000.0)]
+        for inv, end in zip(epochs, ("end_date", "start_date"), strict=True):
+            network = inv[0]
+            one = {"network": network, "station": network[0], "channel": network[0][0]}
+            setattr(one[of], end, T0 + 2)
+        late = seis.Spool.from_obspy(st).select(time=(str(T0 + 2), None))
+        want = getattr(late, method)(epochs[1])[0].data
+        for given in (epochs, epochs[::-1]):
+            with warnings.catch_warnings():
+                warnings.filterwarnings("error", "Found more than one")
+                out = getattr(late, method)(given)
+            np.testing.assert_array_equal(out[0].data, want)
+        assert not np.array_equal(getattr(late, method)(epochs[0])[0].data, want)
+
+    @pytest.mark.parametrize("of", [0, 1])
+    @pytest.mark.parametrize("method", METHODS)
+    def test_at_the_end_of_a_station(self, method, of):
+        """Or of a network: it still counts, beside one that ended before."""
+        st = stream_of([seismometer(1500.0)])
+        gone, ends = (inventory_of(st, [seismometer(s)]) for s in (6000.0, 1500.0))
+        for inv, end in ((gone, T0 - 86400), (ends, T0)):
+            (inv[0], inv[0][0])[of].end_date = end
+        spool = seis.Spool.from_obspy(st)
+        want = getattr(spool, method)(ends)[0].data
+        for given in ([gone, ends], [ends, gone]):
+            out = getattr(spool, method)(given)[0].data
+            np.testing.assert_array_equal(out, want)
+        assert not np.array_equal(getattr(spool, method)(gone)[0].data, want)
+
+    @pytest.mark.parametrize("method", METHODS)
+    def test_an_epoch_with_the_same_response(self, method):
+        """Many begin for another reason, as a new datalogger's clock."""
+        st, inv = self.given(seismometer(1500.0))
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", self.CHANGE)
+            getattr(seis.Spool.from_obspy(st), method)(inv)
+
+    def test_a_response_of_the_same_sensitivity(self):
+        """It matters to the response only."""
+        other = seismometer(1500.0)
+        sensor = other.response_stages[0]
+        sensor.poles = [2 * p for p in sensor.poles]
+        st, inv = self.given(other)
+        spool = seis.Spool.from_obspy(st)
+        with pytest.warns(ResponseWarning, match=self.CHANGE):
+            spool.remove_response(inv)
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", self.CHANGE)
+            spool.remove_sensitivity(inv)
+
+
 def polynomial_stream():
     tr = obspy.Trace(
         np.linspace(100.0, 2000.0, 500),

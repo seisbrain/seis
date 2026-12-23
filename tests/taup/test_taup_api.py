@@ -232,6 +232,8 @@ def test_profile_checks():
         tcore._model(good.assign(vp=["a", "b", "c", "d"]))
     with pytest.raises(ValueError):
         tcore._model(good.assign(vp=[5000.0, 5000.0, -1.0, 6000.0]))
+    with pytest.raises(ValueError, match=r"in m/s, got at most .*\(km/s\?\)"):
+        tcore._model(good.assign(vp=good["vp"] / 1e3, vs=good["vs"] / 1e3))
     # the binding, not the radius check, refuses depths that are not finite
     with pytest.raises(ValueError, match=r"(?i)depth") as e:
         tcore._model(good.assign(depth=[0.0, np.nan, 3000e3, R]))
@@ -346,6 +348,25 @@ def test_travel_times_of_a_catalog(synthetic):
         }
         and n_events * n_stations > 0
     )
+
+
+def test_pairs_without_an_arrival(synthetic):
+    """The direct waves of a local event go up from it, as p and s: asking for
+    P and S finds an arrival of few pairs, which one warning counts."""
+    ds = synthetic
+    n = len(ds.catalog) * len(core.station_table(ds.inventory))
+    with pytest.warns(PhaseSkippedWarning) as caught:
+        df = taup.travel_times(ds.catalog, ds.inventory, CRUST, phases=["P", "S"])
+    without = n - len(df.groupby(["event_id", "station"]))
+    assert 0 < without <= n
+    (message,) = (str(w.message) for w in caught)
+    assert message.startswith(
+        f"{without} of {n} event-station pair(s) without an arrival of any phase "
+        "asked for (P, S)"
+    )
+    both = ["p", "P", "s", "S"]
+    df = no_warnings(taup.travel_times, ds.catalog, ds.inventory, CRUST, phases=both)
+    assert len(df.groupby(["event_id", "station"])) == n
 
 
 def test_travel_times_skips_and_clamps(synthetic):
@@ -667,7 +688,7 @@ def test_a_model_in_metres_is_refused(tmp_path):
     millions of slowness layers: an error, not a hang."""
     path = tmp_path / "metres.tvel"
     path.write_text("m\nm\n0 5800 3400\n6371000 5800 3400\n")
-    with pytest.raises(ValueError, match="slowness layers"):
+    with pytest.raises(ValueError, match=r"slowness layers.*units, m and m/s \(km"):
         taup.travel_times_arrays(0.0, 1000.0, velocity_model=path)
 
 

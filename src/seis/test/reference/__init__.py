@@ -16,12 +16,8 @@ def km_model(model):
     """
     A 1D velocity model of seis (m, m/s) in the originals' units: layer
     tops in km, velocities in km/s, for the wrappers that write it into the
-    original programs' files.
+    original programs' files. It is no model for seis, which refuses km/s.
     """
-    from seis.core.velocity import check_layered_model, layered_model
+    from seis.core.velocity import check_layered_model
 
-    model = check_layered_model(model)
-    return layered_model(
-        *(model[n].values / 1000.0 for n in ("depth", "vp", "vs")),
-        name=model.attrs["name"],
-    )
+    return check_layered_model(model)[["depth", "vp", "vs"]] / 1000.0

@@ -39,7 +39,8 @@ def test_layered_model_reaches_rust_without_a_copy(monkeypatch):
     from seis.core.velocity import layered_model
     from seis.locate.hypoinverse import _catalog
 
-    model = layered_model([-1.0, 4.0, 15.0], [5.0, 6.0, 6.6], [2.9, 3.5, 3.8])
+    vp, vs = [5000.0, 6000.0, 6600.0], [2900.0, 3500.0, 3800.0]
+    model = layered_model([-1000.0, 4000.0, 15000.0], vp, vs)
     seen = []
 
     def layered(velocity, top):
@@ -50,8 +51,8 @@ def test_layered_model_reaches_rust_without_a_copy(monkeypatch):
     monkeypatch.setattr(_catalog, "_hyp", proxy)
     monkeypatch.setattr(velocity, "check_layered_model", lambda model: model)
     p, s = hp.layered_model(model, "P"), hp.layered_model(model, "S")
-    assert p.parameters()["velocity"].tolist() == [5.0, 6.0, 6.6]
-    assert s.parameters()["velocity"].tolist() == [2.9, 3.5, 3.8]
+    assert p.parameters()["velocity"].tolist() == vp
+    assert s.parameters()["velocity"].tolist() == vs
     (vp, top_p), (vs, top_s) = seen
     assert vp == common._data_address(model["vp"].to_numpy())
     assert vs == common._data_address(model["vs"].to_numpy())

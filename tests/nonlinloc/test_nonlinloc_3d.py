@@ -276,7 +276,7 @@ def small_model(x0: float = 100.0, n: int = 4, spacing: float = 0.1):
     rounding (x from ``x0``)."""
     x = x0 + spacing * np.arange(n)
     return velocity_grid(
-        np.full((n, n, n), 5.0),
+        np.full((n, n, n), 5000.0),
         1.75,
         x=x,
         y=spacing * np.arange(n),

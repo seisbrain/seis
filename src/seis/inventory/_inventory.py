@@ -741,13 +741,36 @@ class Inventory(_Immutable):
         self, seed_ids: list[str], times: list[int]
     ) -> tuple[np.ndarray, ...]:
         """`_find()` of the channels with a response, at times in ns, and
-        whether each ends at its time."""
+        whether the epoch of each ends then, and that of its station or its
+        network."""
         us = np.array([_microseconds(t) for t in times], dtype=np.int64)
         found = self._find(seed_ids, us)
         has = self._contents.frames["channels"]["has_response"].to_numpy()[found[0]]
         rows, which, whole = (of[has] for of in found)
-        ends = self._contents.epochs["channels"][1][rows] == us[which]
-        return rows, which, whole, ends
+        above = zip(_KINDS, self._above(rows), strict=True)
+        until = [self._contents.epochs[kind][1][of] for kind, of in above]
+        *above, own = np.array(until) == us[which]
+        return rows, which, whole, own, np.logical_or(*above)
+
+    def _begun(
+        self, seed_ids: list[str], times: list[int], ends: list[int]
+    ) -> tuple[np.ndarray, ...]:
+        """The epochs with a response that begin after the time and before the
+        end (ns) of their id: rows, the places of their ids, and when (us): at
+        the last start of the channel's, its station's and its network's epoch,
+        if the channel's has not ended by then."""
+        after, before = (
+            np.array([_microseconds(t) for t in of], dtype=np.int64)
+            for of in (times, ends)
+        )
+        rows, which, _ = self._find(seed_ids)
+        above = zip(_KINDS, self._above(rows), strict=True)
+        starts = [self._contents.epochs[kind][0][of] for kind, of in above]
+        begin = np.maximum.reduce(starts)
+        use = self._contents.frames["channels"]["has_response"].to_numpy()[rows]
+        use = use & (begin > after[which]) & (begin < before[which])
+        use &= self._is_open("channels", rows, begin)
+        return rows[use], which[use], begin[use]
 
     def _locations(self) -> list[list[str]]:
         """The location codes of the channels of each station of `stations`."""

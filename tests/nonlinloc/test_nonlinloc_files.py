@@ -387,6 +387,26 @@ def test_control_inputs_pass_to_locate_arrays():
     assert res["longitude"][0] == pytest.approx(float(lon), abs=1e-9)
 
 
+def test_control_inputs_leave_out_a_replaced_model_error():
+    """With ``LOCGAU2``, NLLoc's EDT methods do not read ``LOCGAU``'s error,
+    which `locate_arrays` refuses beside ``gau2``."""
+    text = (
+        "LOCSEARCH OCT 6 6 3 0.05 2000 200 0 1\n"
+        "LOCGRID 21 21 13 -10.0 -10.0 -1.0 1.0 1.0 1.0 PROB_DENSITY SAVE\n"
+        "LOCMETH EDT_OT_WT 9999.0 4 -1 -1 -1 -1 -1.0 1\nLOCGAU 0.1 0.0\n"
+    )
+    gau2 = "LOCGAU2 0.02 0.05 2.0\n"
+
+    def model_error(text):
+        kw = nll.io.read_control_inputs(text=text)["locate"]
+        return kw["sigma_time"], kw["gau2"]
+
+    assert model_error(text) == (0.1, False)
+    assert model_error(text + gau2) == (None, (0.02, 0.05, 2.0))
+    analytic = text.replace("EDT_OT_WT", "GAU_ANALYTIC") + gau2
+    assert model_error(analytic) == (0.1, (0.02, 0.05, 2.0))
+
+
 def test_obs_round_trip(tmp_path):
     """``write_obs`` takes the columns of ``read_obs`` and writes a file
     that reads back to them, to the format's precision; columns left out

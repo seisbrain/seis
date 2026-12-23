@@ -32,6 +32,7 @@ from seis.warnings import (
     LocationFailedWarning,
     MissingElevationWarning,
     MissingStationWarning,
+    MissingWaveformWarning,
     PickSkippedWarning,
     QualityWarning,
     SeisWarning,
@@ -99,7 +100,7 @@ def test_relocation_recovers_relative_locations(dataset):
     assert all(len(e.origins) == 1 for e in dataset.catalog)
 
 
-def test_lsqr_has_no_errors_unless_asked(dataset):
+def test_lsqr_has_no_errors(dataset):
     out = dd(
         hypodd.relocate,
         dataset.catalog,
@@ -109,16 +110,18 @@ def test_lsqr_has_no_errors_unless_asked(dataset):
     )
     origin = out[0].preferred_origin()
     assert origin.origin_uncertainty is None and origin.depth_errors.uncertainty is None
+    with pytest.raises(TypeError, match="lsqr_errors"):
+        hypodd.relocate(
+            dataset.catalog, dataset.inventory, dataset.model, lsqr_errors=True
+        )
     out = dd(
         hypodd.relocate,
         dataset.catalog,
         dataset.inventory,
         dataset.model,
         solver="lsqr",
-        lsqr_errors=True,
         iterations=DAMPED,
     )
-    assert out[0].preferred_origin().depth_errors.uncertainty > 0
     # LSQR moves the centroid too, and recovers the relative locations
     # (measured 0.0120 m and 0.0083 m; caps 1.3 x).
     h, z = relative(out, dataset.truth)
@@ -328,6 +331,32 @@ def test_skipped_events_dropped_data_and_failures(dataset):
     assert abs(row["time"] - pd.Timestamp(origin.time.datetime)).total_seconds() < 1e-6
     assert np.isnan(row["horizontal_uncertainty"]) and row["cluster"] == -1
     assert (frame["cluster"].iloc[12:14] == -1).all()
+
+
+def test_an_unusable_time_fails_both_events_in_any_order(dataset):
+    """Two times that are NaN, 0-1 and 0-2: all three events fail, whichever
+    row comes first, and the others are relocated the same."""
+    dt = core_dt(dataset.catalog).assign(kind="cc", cc=0.9)
+    ids = dataset.truth["event_id"].tolist()
+    rows = [
+        dt.index[(dt["event_id_1"] == ids[0]) & (dt["event_id_2"] == ids[k])][0]
+        for k in (1, 2)
+    ]
+    dt.loc[rows, "dt"] = np.nan
+    rest = dt.drop(index=rows)
+    frames = []
+    for first in (rows, rows[::-1]):
+        with pytest.warns(LocationFailedWarning, match=r"^3 event\(s\) not relocated"):
+            frames.append(
+                hypodd.relocate_tables(
+                    dataset.catalog,
+                    dataset.inventory,
+                    dataset.model,
+                    differential_times=pd.concat([dt.loc[first], rest]),
+                )
+            )
+    assert frames[0]["status"].tolist() == [4, 4, 4] + [0] * 9
+    pd.testing.assert_frame_equal(*frames)
 
 
 def test_warnings_point_at_the_caller(dataset):
@@ -564,10 +593,10 @@ def test_data_without_channel_codes_are_used(dataset, function):
 
 
 def test_pairs_of_picks_on_two_sensors_are_used(dataset):
-    """seis's own differential times have no location and channel where the
-    two picks of a pair are on different sensors: those of
-    catalog_differential_times and correlation_differential_times are all
-    used."""
+    """catalog_differential_times gives no location and channel where the two
+    picks of a pair are on different sensors, and such data are used.
+    correlation_differential_times compares records of one sensor only, and
+    says which."""
     import seis.waveform as wf
 
     both, _ = two_sensors(channel_table(dataset.inventory))
@@ -592,15 +621,19 @@ def test_pairs_of_picks_on_two_sensors_are_used(dataset):
         for p in tables.picks.itertuples()
         for c in ("Z" if p.phase_hint == "P" else "NE")
     )
-    for dt, n in (
-        (core_dt(tables), 1536),
-        (wf.correlation_differential_times(tables, stream), 1536),
+    ct = core_dt(tables)
+    with pytest.warns(MissingWaveformWarning, match="are of different instruments"):
+        cc = wf.correlation_differential_times(tables, stream)
+    assert 0 < (cc["channel"].str[:2] == "HN").sum() < (cc["channel"] != "").sum()
+    for dt, n, warned in (
+        (ct, 1536, "do not say which"),
+        (cc, (ct["channel"] != "").sum(), "the first listed, used"),
     ):
-        assert len(dt) == n and 0 < (dt["channel"] == "").sum() < n
+        assert len(dt) == n and (dt["channel"] != "").sum() == len(cc)
         kw = dict(differential_times=dt, min_obs_ct=0, min_obs_cc=0) | {
             "max_centroid_distance": SMALL["max_centroid_distance"]
         }
-        with pytest.warns(StationPositionWarning, match="do not say which"):
+        with pytest.warns(StationPositionWarning, match=warned):
             out = hypodd.relocate_tables(tables, both, dataset.model, **kw)
         selection = out.attrs["selection"]
         assert selection["ct_kept"] + selection["cc_kept"] == n
@@ -1672,7 +1705,7 @@ def test_shared_parameters_are_documented_alike():
                 shared.add(name)
             else:
                 seen[name] = (function.__name__, line, text)
-    assert {"min_weight", "max_observations", "phases", "lsqr_errors"} <= shared
+    assert {"min_weight", "max_observations", "phases"} <= shared
     assert "max_centroid_distance" in shared
 
 

@@ -31,10 +31,11 @@ class Spool(Processing):
     check their arguments and return at once; no samples are read. What
     uses the samples of a patch reads and computes them then: its
     `seis.Patch.data`, a picker or another function of seis that takes the
-    spool, `write()` and `load()`. The spool does not keep them, so a loop
-    holds one patch at a time and a second loop computes them again;
-    `load()` holds them all. On ``spool.set_backend("numpy")`` each step
-    computes when it is called.
+    spool, `write()` and `load()`. The spool does not keep them: a loop
+    computes and holds one patch at a time, one of a single channel on one
+    core, and a second loop computes them again. ``for patch in spool.load():``
+    computes all patches first, on all cores, and holds them all. On
+    ``spool.set_backend("numpy")`` each step computes when it is called.
 
     An error says which patch it is about. What depends on the samples, such
     as a file that cannot be read, is met when they are used.

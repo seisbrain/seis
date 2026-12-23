@@ -4,6 +4,8 @@ title: "Cross-correlate and cluster"
 
 Measure differential times by cross-correlation, cut windows at picks and line up similar waveforms. The functions here take a `seis.Patch`, a `seis.Spool` ([Work with patches](patch.qmd)), the path of a file or anything else `seis.spool()` reads, such as an ObsPy stream. Background, validation and licence: [About waveform processing](../about/waveform.qmd).
 
+This page is about earthquakes. To correlate the noise between stations, see [Correlate ambient noise](waveform.qmd#correlate-ambient-noise).
+
 ## Cross-correlation differential times
 
 `wf.correlation_differential_times(catalog, waveforms)` measures, for every pick pair that `locate.catalog_differential_times` makes, the delay that best aligns the two events' waveforms [@schaff2004]. It returns the differential-time table that [GrowClust](growclust.qmd) and [HypoDD](hypodd.qmd) take, with `kind` `"cc"`.

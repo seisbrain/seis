@@ -138,8 +138,9 @@ def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters, window):
     pick's station, location and band and instrument codes (where the pick
     has them) which holds the pick's time and, of several records, the
     ``window`` around it (s before and after; `Lanes.find()`), of the first of
-    its component ``letters`` (a str per row) with one. An empty location is
-    one too: channels without a location code go before the others. Picks that
+    its component ``letters`` (a str per row) with one. The empty location of a
+    pick with a channel code is one too: channels without a location code go
+    before the others. Picks that
     several channels hold are left out with one `PickSkippedWarning`.
     Returns the rows found, the lanes that hold them, the position among
     those and the sample position (fractional) of each, and the rows
@@ -154,8 +155,10 @@ def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters, window):
     for i, wanted in zip(rows, letters, strict=True):
         pick = (net[i], sta[i], loc[i], cha[i], ns[i])
         holders = [lanes.find(pick, c, window) for c in wanted]
-        own = [[h for h in held if lanes.location[h[0]] == loc[i]] for held in holders]
-        held = next(filter(None, own + holders), [])
+        if cha[i]:
+            own = [[h for h in x if lanes.location[h[0]] == loc[i]] for x in holders]
+            holders = own + holders
+        held = next(filter(None, holders), [])
         if not held:
             missing.append(i)
         elif len(held) > 1:

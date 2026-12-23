@@ -371,6 +371,16 @@ def test_local_magnitudes_options_and_failures():
             ml_window_length=5.0,
         )
     assert all(m.station_count == 7 for ev in cat for m in ev.magnitudes)
+    # A record that ends with the S pick has no window.
+    tables = T.to_tables(d.catalog)
+    s = tables.picks.query("station == 'S000' and phase_hint == 'S'")
+    cut = wa.to_obspy()
+    for tr in cut.select(station="S000"):
+        inside = s.time.between(tr.stats.starttime.datetime, tr.stats.endtime.datetime)
+        tr.trim(endtime=UTCDateTime(s.time[inside].iloc[0]) + 0.1)
+    with pytest.warns(MissingWaveformWarning, match="without a magnitude.*S000"):
+        cat = source.local_magnitudes(d.catalog, d.inventory, cut, n_iqr=np.inf)
+    assert all(m.station_count == 7 for ev in cat for m in ev.magnitudes)
     # Without horizontal channels no event gets an ML.
     with pytest.warns(FitFailedWarning):
         vertical = wa.select(channel="HHZ")

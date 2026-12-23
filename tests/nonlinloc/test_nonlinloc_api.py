@@ -374,6 +374,19 @@ def test_grids_count_each_receiver_once(synthetic):
             assert got[key] == want[key], key
 
 
+def test_grids_do_without_a_station_that_has_no_place(synthetic):
+    table = channel_table(synthetic.inventory)
+    lost = table["station"] == table["station"].iloc[0]
+    label = "_".join([*table.iloc[-1][["network", "station"]], "--"])
+    kw = dict(labels=[label], grid_spacing=1000.0)
+    given = table.assign(latitude=table["latitude"].mask(lost))
+    got = nll.travel_time_grids(given, synthetic.model, **kw)
+    want = nll.travel_time_grids(table[~lost], synthetic.model, **kw)
+    assert len(got) == len(want) > 0
+    for a, b in zip(got, want, strict=True):
+        np.testing.assert_array_equal(a.data, b.data)
+
+
 def test_warnings_and_skipped_data(synthetic):
     ds = synthetic
     cat = to_obspy(ds.catalog)

@@ -509,7 +509,7 @@ class Inventory(_Immutable):
             (``datetime64``, ``UTCDateTime`` or text, in UTC): from their
             start up to, not including, their end.
         starttime : time, optional
-            Epochs that end at or after this time.
+            Epochs that end after this time.
         endtime : time, optional
             Epochs that start at or before this time.
         sampling_rate : float, optional
@@ -558,7 +558,7 @@ class Inventory(_Immutable):
             if "endtime" in us:
                 keep &= start <= us["endtime"]
             if "starttime" in us:
-                keep &= end >= us["starttime"]
+                keep &= end > us["starttime"]
             if kind != "networks" and area is not None:
                 keep &= area(frame)
             return keep

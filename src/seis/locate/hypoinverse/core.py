@@ -610,7 +610,8 @@ def locate(
         epicenter (a latitude or longitude of exactly 0 counts as not given,
         as in Hypoinverse's files), its time (else the earliest pick) and,
         without ``trial_depth``, its depth. Otherwise each event starts below
-        the station of the earliest weighted P, 2 s before it.
+        the station of the earliest weighted P, 2 s before it, at a depth of
+        5000 m without ``trial_depth``, also with ``fix_depth``.
     weight_thresholds : sequence of float, default (0.05, 0.1, 0.2, 0.4)
         Pick uncertainties (s) at or below which weight codes 0, 1, 2 and 3
         are assigned (1 to 4 finite, non-negative values in increasing

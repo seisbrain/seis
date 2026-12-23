@@ -332,6 +332,15 @@ def test_coarse_warning_with_a_step_and_a_smooth_source():
         greens.seismograms(store, [step, smooth], stations([0.0], [0.01]))
 
 
+def test_a_store_without_the_band_used_is_refused():
+    store = small_store()
+    explosion = greens.source(0.0, 0.0, 3000.0, 0.0, moment_tensor=M_ISO)
+    highest = float(store.index["max_frequency"].min())
+    at = stations([0.0], [0.01])
+    with pytest.raises(ValueError, match=f"up to {highest:g} Hz, and up to"):
+        greens.seismograms(store, explosion, at, max_frequency=1.1 * highest)
+
+
 def test_finely_sampled_histories_warn():
     store = small_store()
     src = greens.source(

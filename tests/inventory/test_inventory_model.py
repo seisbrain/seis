@@ -165,7 +165,9 @@ def test_select(pair):
             if "time" in kwargs:
                 kept = _at(want, kwargs["time"])
             else:
-                kept = want.select(**kwargs)
+                # (an epoch of ObsPy's holds its end)
+                more = {k: t + 1e-6 for k, t in kwargs.items() if k == "starttime"}
+                kept = want.select(**kwargs | more)
         got = inv.select(**kwargs)
         assert _ids(got) == _obspy_ids(kept), kwargs
         stations = [s.code for net in kept for s in net]
@@ -409,6 +411,8 @@ def test_an_epoch_does_not_hold_its_end():
     second = second.replace("<Latitude>1<", "<Latitude>11<")
     third = channel(start="2014-01-01T00:00:00", end="2015-01-01T00:00:00")
     inv = read_inventory(_file(first, second, third))
+    later = inv.select(starttime="2012-01-01", endtime="2012-01-02")
+    assert later._kept[2].tolist() == [1]
     for time, row in {
         "2011-12-31T23:59:59.999999": 0,
         "2012-01-01": 1,

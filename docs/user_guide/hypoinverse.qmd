@@ -39,7 +39,7 @@ located = hypo.locate(sio.read_events("picks.xml"), sio.read_stations("stations.
 |---|---|---|
 | `trial_depth` | None | Trial depth (m below the model top; below sea level for gradient models); a list tries each and keeps the best. A `trial_depth` that you give counts for every event. Without one, an event starts at its own depth, else at 5000 m. A start within 200 m of a layer top is moved to 500 m below it, or below the next top if the layer is thinner than 1 km, because depths can get stuck there. The result can depend on the start, above all of [shallow events](#shallow-events). |
 | `fix_depth` | False | Hold the depth at the trial depth. Hypoinverse has no sources above its model: a fixed depth above the top is held at the top. |
-| `use_catalog_trial` | True | Start at each event's epicentre and time, else below the station with the earliest weighted P. |
+| `use_catalog_trial` | True | Start at each event's epicentre, time and, without a `trial_depth`, depth. False starts below the station with the earliest weighted P, at 5000 m, which `fix_depth=True` then holds. |
 | `min_picks` | 4 | Fewest weighted readings to locate. |
 | `vp_vs_ratio` | 1.73 | S time = `vp_vs_ratio` × P time + `s_offset`, for a `CrustModel` without `s_velocity_model`. |
 | `weight_thresholds` | (0.05, 0.1, 0.2, 0.4) | Uncertainty limits (s, one standard deviation) of weight codes 0-3; larger is code 4 (unused, with a warning). |

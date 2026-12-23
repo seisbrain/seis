@@ -305,7 +305,9 @@ def test_refine_prefers_the_pick_location():
     )
 
 
-@pytest.mark.parametrize("codes", [("HHZ", "HNZ"), ("00.HHZ", "10.HHZ")])
+@pytest.mark.parametrize(
+    "codes", [("HHZ", "HNZ"), ("00.HHZ", "10.HHZ"), ("HHZ", "10.HNZ")]
+)
 def test_several_channels_hold_a_pick(codes):
     """A pick whose codes do not say which is left, whatever the order of the
     records; one with the codes is refined and measured on its channel."""

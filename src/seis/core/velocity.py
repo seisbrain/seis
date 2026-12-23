@@ -58,7 +58,6 @@ import seis.warnings as sw
 from seis._patch import Patch, Spool
 from seis.citations import cite
 from seis.core import _warn
-from seis.core._arrays import unmasked
 from seis.core.grid import evenly_spaced, geometry, make_grid, projection_of
 from seis.core.proj import as_projection
 
@@ -154,7 +153,8 @@ def layered_model(
     given |= {n: v for n, v in more.items() if v is not None}
     arrays = {}
     for n, v in given.items():
-        v = unmasked(v) if np.ma.isMaskedArray(v) else np.asarray(v)
+        if np.ma.isMaskedArray(v):
+            v = np.ma.filled(v.astype(np.float64), np.nan)
         arrays[n] = _floats(np.atleast_1d(v), n)
     if any(a.ndim != 1 for a in arrays.values()):
         raise ValueError(f"{', '.join(arrays)} must be one-dimensional")

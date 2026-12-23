@@ -593,6 +593,11 @@ class TestVelocity:
         unnamed = pd.DataFrame(dict(m))
         assert check(unnamed).attrs == {"name": "seis"} and unnamed.attrs == {}
 
+    def test_a_masked_value_is_a_missing_one(self):
+        vs = np.ma.masked_values([1800.0, -1.0], -1.0)
+        with pytest.raises(ValueError, match="must be finite"):
+            velocity.layered_model([0.0, 100.0], [3000.0, 4000.0], vs)
+
     def test_a_taup_profile_is_no_layered_model(self):
         """Its velocities are linear between the rows."""
         profile = pd.DataFrame(

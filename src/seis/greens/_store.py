@@ -212,8 +212,6 @@ def _block_problems(block, where: str = "the block") -> list[str]:
     if missing:
         return [f"{where}: it has no coordinate for {missing}"]
     problems = []
-    if block.dtype != np.float32:
-        problems.append(f"{where}: values must be float32, not {block.dtype}")
     if 0 in block.shape:
         problems.append(f"{where}: no dim may be empty (shape {block.shape})")
     for dim in _SPATIAL[geometry]:

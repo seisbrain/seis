@@ -307,6 +307,12 @@ def test_the_default_duration_covers_the_slowest_wave():
     assert after == pytest.approx(1.25 * np.hypot(20000.0, 5000.0) / 2300.0, abs=0.2)
 
 
+def test_no_default_duration_without_velocities():
+    for engine in (greens.hspec96, greens.qseis):
+        with pytest.raises(ValueError, match="vp and vs must be positive"):
+            engine.compute(MODEL.assign(vp=0.0, vs=0.0), **GRID, sampling_rate=5.0)
+
+
 def test_the_default_duration_reaches_the_first_arrival():
     # 100 m from a source 100 m deep, 1.25 times the S time is 0.051 s,
     # 0.027 s after P: with the lead of 3.2 s that makes 16.1 samples,

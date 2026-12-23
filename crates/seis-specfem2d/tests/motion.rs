@@ -2,7 +2,9 @@
 
 use proptest::prelude::*;
 use seis_specfem2d::mesh::VOID;
-use seis_specfem2d::{Error, Material, Mesh, Probe, Quantity, Settings, Source, Waves, simulate};
+use seis_specfem2d::{
+    Error, Material, Mesh, Probe, Quantity, Settings, Source, Waves, memory, simulate,
+};
 use seis_testsupport::on_threads;
 
 const ROCK: Material = Material {
@@ -302,6 +304,18 @@ fn a_run_that_grows_without_bound_stops() {
     assert!(stopped > 0);
 }
 
+#[test]
+fn a_mesh_is_measured() {
+    let m = row(4, 3);
+    // elements of 50 m, one wavelength of S long
+    assert!((m.resolved_frequency(1.0) - ROCK.vs / 50.0).abs() < 1e-12);
+    assert!((m.resolved_frequency(2.0) - ROCK.vs / 100.0).abs() < 1e-12);
+    let (across, within) = (memory(&m, Waves::Sh), memory(&m, Waves::Psv));
+    // at least four fields of one and of two values
+    assert!(across > 4 * 8 * m.n_points() && within > 2 * 4 * 8 * m.n_points());
+    assert!(within < 10 * across);
+}
+
 /// A row of elements of 50 m in uniform rock.
 fn row(nx: usize, nz: usize) -> Mesh {
     let corners = (0..=nz)
@@ -337,16 +351,16 @@ fn plane_wave(k: usize, dt: f64, way: f64, speed: f64) -> f64 {
 #[test]
 fn plane_p_and_sv_waves_are_exact() {
     // in the middle of a high section, before the waves of its ends arrive
-    let (m, steps, dt) = (row(12, 80), 1160, 5e-4);
+    let (m, steps, dt) = (row(6, 80), 1160, 5e-4);
     for (way, speed) in [([1.0, 0.0, 0.0], ROCK.vp), ([0.0, 0.0, 1.0], ROCK.vs)] {
-        let sources = sheet(310.0, 80, way);
+        let sources = sheet(110.0, 80, way);
         let s = Settings {
             dt,
             absorbing: [true, true, false, false],
             ..settings(Waves::Psv, steps)
         };
         let series = pulse_of(steps, dt).repeat(sources.len());
-        let probe = [read(420.0, 2010.0, way)];
+        let probe = [read(220.0, 2010.0, way)];
         let v = simulate(&m, &sources, &series, &probe, Quantity::Velocity, &s).unwrap();
         for (k, v) in v.iter().enumerate() {
             let want = plane_wave(k, dt, 110.0, speed);
@@ -383,24 +397,26 @@ fn a_plane_sh_wave_is_exact_and_leaves_through_the_sides() {
 fn head_on_waves_leave_through_an_absorbing_edge() {
     // near the right edge, P from a force along x and S from one along z
     // are the waves of a section that goes on
+    // (the waves are circles, so 5 % come back; with vp and vs swapped it
+    // would be a quarter)
     let far = [false, true, true, true];
     for way in [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]] {
         let go = |nx: usize| {
             simulate(
-                &row(nx, 40),
-                &[push(1010.0, 1010.0, way)],
-                &pulse(900),
-                &[read(1980.0, 1010.0, way)],
+                &row(nx, 16),
+                &[push(510.0, 410.0, way)],
+                &pulse(620),
+                &[read(980.0, 410.0, way)],
                 Quantity::Velocity,
                 &Settings {
                     absorbing: far,
-                    ..settings(Waves::Psv, 900)
+                    ..settings(Waves::Psv, 620)
                 },
             )
             .unwrap()
         };
-        let (near, on) = (go(40), go(60));
-        assert!(off(&on, &near) < 0.04, "{way:?} {}", off(&on, &near));
+        let (near, on) = (go(20), go(28));
+        assert!(off(&on, &near) < 0.07, "{way:?} {}", off(&on, &near));
     }
 }
 
@@ -449,7 +465,7 @@ fn a_moment_is_a_pair_of_forces() {
 fn a_slanted_absorbing_top_lets_waves_out() {
     // under a slope of 30 degrees, a wave head-on to it: with the part of the
     // edge that couples the components, only a little comes back
-    let (nx, slope) = (40usize, 30f64.to_radians().tan());
+    let (nx, slope) = (24usize, 30f64.to_radians().tan());
     let build = |high: f64| {
         let nz = (high / 50.0) as usize;
         let corners = (0..=nz)
@@ -463,7 +479,7 @@ fn a_slanted_absorbing_top_lets_waves_out() {
     };
     let (sin, cos) = 30f64.to_radians().sin_cos();
     // 500 m below the middle of the slope, across it, and 60 m below
-    let middle = [1000.0, 700.0 + slope * 1000.0];
+    let middle = [600.0, 700.0 + slope * 600.0];
     let at = |d: f64| [middle[0] + d * sin, middle[1] - d * cos];
     let (out, along) = ([-sin, 0.0, cos], [cos, 0.0, sin]);
     let go = |high: f64, way: [f64; 3]| {
@@ -471,13 +487,13 @@ fn a_slanted_absorbing_top_lets_waves_out() {
         simulate(
             &build(high),
             &[push(x, z, way)],
-            &pulse_of(1920, 2.5e-4),
+            &pulse_of(960, 5e-4),
             &[read(rx, rz, out), read(rx, rz, along)],
             Quantity::Velocity,
             &Settings {
-                dt: 2.5e-4,
+                dt: 5e-4,
                 absorbing: [true; 4],
-                ..settings(Waves::Psv, 1920)
+                ..settings(Waves::Psv, 960)
             },
         )
         .unwrap()

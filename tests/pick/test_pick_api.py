@@ -300,6 +300,45 @@ def test_refine_prefers_the_pick_location():
     np.testing.assert_allclose(
         seconds(ap.refine(Stream([other]), pick)), 25.3, atol=0.02
     )
+    # whatever the names of their horizontals, of which N is looked for first
+    blank.stats.channel, other.stats.channel = "HH1", "HHN"
+    s = pick.assign(channel="HH", phase_hint="S")
+    np.testing.assert_allclose(
+        seconds(ap.refine(Stream([blank, other]), s)), 25.0, atol=0.02
+    )
+
+
+@pytest.mark.parametrize("codes", [("HHZ", "HNZ"), ("00.HHZ", "10.HHZ")])
+def test_several_channels_hold_a_pick(codes):
+    """A pick whose codes do not say which is left, whatever the order of the
+    records; one with the codes is refined and measured on its channel."""
+    stream = Stream()
+    for code, at in zip(codes, (2500, 2530), strict=True):
+        location, _, channel = code.rpartition(".")
+        one = trace(channel, onset_signal(6, at=at))
+        one.stats.location = location
+        stream.append(one)
+    ids = [tr.id for tr in stream]
+    picks = pd.DataFrame(
+        {
+            "network": "XX",
+            "station": "A",
+            "location": ["", stream[0].stats.location],
+            "channel": ["", stream[0].stats.channel[:2]],
+            "phase_hint": "P",
+            "time": [T0.ns + int(25.1e9)] * 2,
+        }
+    ).astype({"time": "datetime64[ns]"})
+    message = rf"^1 pick\(s\) left unchanged: several .*\({', '.join(ids)}\)"
+    for records in (stream, stream[::-1]):
+        with pytest.warns(PickSkippedWarning, match=message):
+            times = seconds(ap.refine(records, picks))
+        np.testing.assert_allclose(times, [25.1, 25.0], atol=0.02)
+        with pytest.warns(PickSkippedWarning, match=message):
+            out = ap.polarity(
+                records, picks.assign(time=pd.Timestamp(T0.ns + 25 * 10**9))
+            )
+        assert out["p_up"].isna().tolist() == [True, False]
 
 
 def test_refine_arrays():

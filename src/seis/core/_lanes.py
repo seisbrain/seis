@@ -536,19 +536,15 @@ class Lanes:
 
     # ----------------------------------------------------- choice of lanes
 
-    def on_channel(
-        self, pick: tuple, letter: str, exact_location: bool = False
-    ) -> list[int]:
+    def on_channel(self, pick: tuple, letter: str) -> list[int]:
         """The lanes of the station of ``pick`` (network, station, location,
         channel, time in ns), its location and band and instrument codes
-        where the pick has them, and component ``letter``, at any time.
-        With ``exact_location`` an empty location matches only an empty
-        one."""
+        where the pick has them, and component ``letter``, at any time."""
         net, sta, loc, cha, _ = pick
         out = []
         for k in self.by_station.get((net, sta), ()):
             channel = self.channel[k]
-            if ((loc or exact_location) and self.location[k] != loc) or (
+            if (loc and self.location[k] != loc) or (
                 len(cha) >= 2 and channel[:2] != cha[:2]
             ):
                 continue
@@ -556,16 +552,16 @@ class Lanes:
                 out.append(k)
         return out
 
-    def find(
-        self, pick: tuple, letter: str, exact_location: bool = False
-    ) -> tuple[int, float]:
-        """The lane of `on_channel()` that holds the pick's time farthest
-        from its ends (of overlapping ones the likeliest to hold the
-        windows; the first of equals); and the pick's sample position in
-        it. (-1, NaN) if none."""
-        lanes = self.on_channel(pick, letter, exact_location)
-        lane, index = self.holding(lanes, [pick[-1]])
-        return int(lane[0]), float(index[0])
+    def find(self, pick: tuple, letter: str) -> list[tuple[int, float]]:
+        """For each channel of `on_channel()` with a record that holds the
+        pick's time, the lane that holds it farthest from its ends (of
+        overlapping ones the likeliest to hold the windows; the first of
+        equals), and the pick's sample position in it."""
+        records: dict[str, list[int]] = {}
+        for k in self.on_channel(pick, letter):
+            records.setdefault(self.ids[k], []).append(k)
+        held = (self.holding(lanes, [pick[-1]]) for lanes in records.values())
+        return [(int(k[0]), float(x[0])) for k, x in held if k[0] >= 0]
 
     def holding(
         self, lanes: Collection[int], times, window: tuple[float, float] = (0.0, 0.0)

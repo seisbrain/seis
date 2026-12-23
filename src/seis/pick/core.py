@@ -1040,7 +1040,8 @@ def refine(waveforms, picks: pd.DataFrame, *, window: Sequence[float] | None = N
     Warns
     -----
     PickSkippedWarning
-        Picks without a trace are kept unchanged with a warning.
+        Picks without a trace, or that several channels hold (see Notes), are
+        kept unchanged with a warning.
 
     Notes
     -----
@@ -1055,15 +1056,15 @@ def refine(waveforms, picks: pd.DataFrame, *, window: Sequence[float] | None = N
     with variances of ddof 0, and the new pick is sample $\hat{k} + 1$ for
     the $\hat{k}$ with the smallest finite AIC among $2 \le k \le n - 2$.
 
-    A pick's trace is a trace of its station whose location and band and
-    instrument codes are the pick's (where the pick has them; a trace of
-    exactly the pick's location, an empty one too, before any other) and
-    that holds the pick's time (of overlapping traces, the one in which
-    the pick is farthest from the ends), as `polarity()` finds it. Its
+    A pick is refined on the channel of its station that holds its time, of
+    the pick's location, band and instrument codes where it has them, as in
+    `polarity()`. Where several do, such as ``HHZ`` and ``HNZ`` for a pick
+    without a channel code, it is kept unchanged. The
     component is the pick's own (the last letter of a three-letter
     channel code); a pick without one is refined on the first component
     holding it of those of its phase hint in `seis.waveform.CHANNELS`
-    (P on Z; S on N, E, 1, then 2).
+    (P on Z; S on N, E, 1, then 2). Of overlapping traces of the channel, it
+    is the one in which the pick is farthest from the ends.
     """
     require_columns(picks, ("network", "station", "time"), "picks")
     out = picks.copy()
@@ -1340,9 +1341,10 @@ def polarity(
     -----
     PickSkippedWarning
         One per reason for the picks left unchanged: not P picks, no
-        vertical trace of their station holding them, or a
-        `POLARITY_STATUS` (a window outside the trace, non-finite samples,
-        a negative or infinite pick uncertainty).
+        vertical trace of their station holding them, several vertical
+        channels holding them (see Notes), or a `POLARITY_STATUS` (a window
+        outside the trace, non-finite samples, a negative or infinite pick
+        uncertainty).
     PickUncertaintyWarning
         ``"pugh"`` with the picks' own uncertainties: most picks are
         undecidable, and most of these would be decided with
@@ -1375,11 +1377,11 @@ def polarity(
     and 18), where $\tau$ is the pick time, $\sigma_\tau$ its uncertainty
     and $\delta$ is ``pick_offset``; ``p_down = 1 - p_up``.
 
-    A pick's trace is the vertical trace of its station whose location
-    and band and instrument codes are the pick's (where the pick has
-    them) and that holds the pick's time (of overlapping traces, the one
-    in which the pick is farthest from the ends), as in
-    `seis.waveform.correlation_differential_times()`. The method and its
+    A pick is measured on the vertical channel of its station that holds its
+    time, of the pick's location, band and instrument codes where it has
+    them. Where several do, such as ``HHZ`` and ``HNZ`` for a pick without a
+    channel code, it is left unchanged. Of overlapping traces of the channel,
+    it is the one in which the pick is farthest from the ends. The method and its
     validation are in the [About the pickers](../about/pick.qmd)
     note. Picks run in parallel in Rust; the results do not depend on the
     number of threads.

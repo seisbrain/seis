@@ -251,7 +251,7 @@ picks = pick.polarity(patch, picks, overwrite=True)
 picks[["time", "polarity", "p_up", "p_down"]]
 ```
 
-Only P picks are measured, on the vertical channel of their station; other picks are left unchanged with a `PickSkippedWarning`. The waveforms are used as given, so filter them first if needed, [causally](#filtering-before-picking), and give `polarity` the same filtered records as the picker. The polarities of picks made on zero-phase filtered records were right by chance only (50 of 120 in a test). Picks after the first motion, as a trigger's often are, are `"undecidable"` with a `SuspectPickWarning`: [refine](#choose-a-method) them first. A `"positive"` or `"negative"` that a pick already has is kept unless `overwrite=True`; `"undecidable"` counts as no polarity and is measured again.
+Only P picks are measured, on the vertical channel of their station; other picks are left unchanged with a `PickSkippedWarning`, and so are those that do not say which of several vertical channels (`HHZ`, `HNZ`) they are on. The waveforms are used as given, so filter them first if needed, [causally](#filtering-before-picking), and give `polarity` the same filtered records as the picker. The polarities of picks made on zero-phase filtered records were right by chance only (50 of 120 in a test). Picks after the first motion, as a trigger's often are, are `"undecidable"` with a `SuspectPickWarning`: [refine](#choose-a-method) them first. A `"positive"` or `"negative"` that a pick already has is kept unless `overwrite=True`; `"undecidable"` counts as no polarity and is measured again.
 
 | Option | Default | Use |
 |---|---|---|

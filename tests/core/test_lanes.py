@@ -575,13 +575,13 @@ class TestCodes:
 
 class TestChoice:
     def test_find(self):
-        """The lane a pick is in farthest from its ends."""
+        """The lane a pick is in farthest from its ends, of each channel."""
         at = lambda s: (START + s).ns  # noqa: E731
         lanes = _lanes.lanes(
             [*overlapping(), trace(noise(500), code="XX.A.10.HHZ", start=START - 9)]
         )
         for seconds, best in ((1.0, 0), (3.5, 0), (4.9, 1), (10.9, 2)):
-            lane, index = lanes.find(("XX", "A", "", "HH", at(seconds)), "Z")
+            ((lane, index),) = lanes.find(("XX", "A", "", "HH", at(seconds)), "Z")
             assert lane == best
             first = (lanes.start[best] - START.ns) / NS
             assert index == pytest.approx((seconds - first) * 100, abs=1e-6)
@@ -591,18 +591,15 @@ class TestChoice:
             ("XX", "B", "", "HHZ", at(1.0)),  # another station
             ("XX", "A", "20", "HHZ", at(1.0)),  # another location
         ]:
-            lane, index = lanes.find(pick, "Z")
-            assert lane == -1 and np.isnan(index)
-        # a pick without a location may be on any, unless it must be empty
+            assert lanes.find(pick, "Z") == []
+        # a pick without a location may be on any
         early = ("XX", "A", "", "", at(-8.0))
-        assert lanes.find(early, "Z")[0] == 3
-        assert lanes.find(early, "Z", exact_location=True)[0] == -1
-        assert lanes.find(early, "N")[0] == -1
-        # the first of equals
-        assert (
-            _lanes.lanes([trace(noise(9))] * 2).find(("XX", "A", "", "", at(0)), "Z")[0]
-            == 0
-        )
+        assert [k for k, _ in lanes.find(early, "Z")] == [3]
+        assert lanes.find(early, "N") == []
+        # the first of equals of a channel, and one of each channel
+        two = [trace(noise(9)), trace(noise(9)), trace(noise(9), code="XX.A..HNZ")]
+        found = _lanes.lanes(two).find(("XX", "A", "", "", at(0)), "Z")
+        assert found == [(0, 0.0), (2, 0.0)]
 
     def test_find_the_last_sample(self):
         """Its time can be rounded up, past the exact time of the sample."""
@@ -612,10 +609,10 @@ class TestChoice:
             for k in (0, 1):
                 one, last = lanes.take([k]), lanes.npts[k] - 1
                 pick = ("XX", "A", "", "HHZ", int(one.end[0]))
-                lane, index = one.find(pick, "Z")
+                ((lane, index),) = one.find(pick, "Z")
                 assert lane == 0 and last - 1e-6 < index <= last
                 after = (*pick[:4], pick[4] + 2)
-                assert one.find(after, "Z")[0] == -1
+                assert one.find(after, "Z") == []
 
     def test_covering_without_samples(self):
         """A record without samples contains no time."""

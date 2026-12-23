@@ -124,6 +124,12 @@ def detect(src: Source, kind: str | None) -> Format:
             'with seis.io.read_velocity_model(path, "growclust.vzmodel"); else write '
             "it as CSV with the columns depth, vp, vs (m, m/s)"
         )
+    if kind == "events" and src.extension == ".csv":
+        raise FormatError(
+            f"{src.name}: a CSV file of events is a table, which every program takes "
+            'as {"events": pandas.read_csv(path)}, with the columns event_id, time '
+            "(UTC), latitude, longitude, depth (m, positive down) and magnitude"
+        )
     raise FormatError(
         f"no format{of} recognized in {src.name}; give file_format, one of "
         f"{[f.name for f in candidates]}"

@@ -925,8 +925,18 @@ class TestMappingInput:
             T.to_tables({"picks": [1, 2]})
 
     def test_rows_without_event(self):
-        with pytest.raises(ValueError, match="without an event_id"):
-            T.to_tables({"picks": pd.DataFrame({"time": [0.0]})})
+        blank = pd.DataFrame({"event_id": ["e", ""], "time": [0.0, 1.0]})
+        with pytest.raises(ValueError, match="picks has rows without an event_id"):
+            T.to_tables({"picks": blank})
+
+    @pytest.mark.parametrize("name", ["events", "picks", "arrivals"])
+    def test_no_column_event_id(self, name):
+        """As in a file whose column is ``id``: the error has its columns."""
+        table = pd.DataFrame({"id": [1], "lat": [35.0], "depth_km": [8.0]})
+        match = rf"{name}: there is no column event_id; .*\['id', 'lat', 'depth_km'\]"
+        with pytest.raises(ValueError, match=match):
+            T.to_tables({name: table})
+        assert not len(T.to_tables({name: table.iloc[:0]}).events)
 
     def test_duplicate_ids(self):
         picks = pd.DataFrame(

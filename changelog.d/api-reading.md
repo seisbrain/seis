@@ -17,9 +17,10 @@
   | `sio.quakeml.write_quakeml(catalog, path)`, `sio.stationxml.write_stationxml(stations, path)`, `sio.grid.read_grid(path)`, `sio.grid.write_grid(grid, path)` | `sio.write_events`, `sio.write_stations`, `sio.read_grid`, `sio.write_grid`, with `file_format` where the name of the file does not say it |
   | `grid.interpolate_latlon(g, latitude, longitude, depth)` | `x, y = grid.projection_of(g).to_xy(latitude, longitude)`, then `grid.interpolate(g, x, y, depth)` |
   | `tables.copy()` of event tables | `tables`, which never change |
-- Velocity models with gradients have one rule. A file whose velocities change linearly with depth (GrowClust's, HASH's, TauP's, NonLinLoc's `LAYER`) is refused, by its reader and by every program that takes its path, unless `gradient_step` says how thick (m) the layers may be that it is cut into; the error shows the call. Before, GrowClust's files were cut every 250 m and HASH's at their points without a word. `velocity.layered_model_from_profile` takes `gradient_step` by name and without a default.
+- Velocity models with gradients have one rule. A file whose velocities change linearly with depth (GrowClust's, HASH's, TauP's, NonLinLoc's `LAYER`) is refused, by its reader and by every program that takes its path, unless `gradient_step` says how thick (m) the layers may be that it is cut into; the error shows the call. Before, GrowClust's files were cut every 250 m and HASH's at their points without a word. `velocity.layered_model_from_profile` follows the same rule: it needs `gradient_step` only where the profile has gradients.
 - `seis.Patch.from_timeseries` takes `start` in seconds since 1970 too, as `select` does.
 - `patch.write(folder, "SAC")` makes the folder where it is not there. A path without an extension is a folder, as for `spool.write`.
+- A table of events or picks without a column `event_id` is refused with the columns that it has, and `sio.read_events` of a CSV file says what goes into the programs instead: `{"events": pandas.read_csv(path)}`.
 - An option that the format of a file does not take is an error that names the format and the option. Neighbouring layers with the same velocities in a NonLinLoc `LAYER` model are one layer.
 
 ### Removed

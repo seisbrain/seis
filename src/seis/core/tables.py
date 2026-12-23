@@ -752,6 +752,12 @@ def _normalize(
     # Arrivals take the event of their origin when they do not name one.
     if len(arrivals) and (arrivals["event_id"] == "").any():
         out["arrivals"] = _fill_arrival_events(arrivals, [out["origins"]])
+    for name, df in out.items():
+        if (df["event_id"] == "").any() and "event_id" not in frames[name]:
+            raise ValueError(
+                f"{name}: there is no column event_id; the columns are "
+                f"{list(frames[name].columns)}"
+            )
     # (First, so an event whose rows are all left out stays an event.)
     out["events"] = _add_missing_events(out)
     out["events"] = _prefer_flagged(

@@ -20,6 +20,7 @@ from io_helpers import (
 from shared import assert_same_grids
 
 import seis.io as sio
+from seis.core import to_tables
 from seis.core.stations import channel_table
 from seis.exceptions import FormatError
 from seis.io import _netcdf, _obspy, _registry
@@ -122,6 +123,20 @@ def test_undetected_content(tmp_path):
         sio.read_events(b"\x00\x01binary")
     with pytest.raises(FormatError, match="ObsPy did not read it either"):
         sio.read_stations(text="neither,stations\n1,2\n")
+
+
+def test_a_csv_file_of_events_is_a_table(tmp_path):
+    """The error says what goes into the programs instead, and it does."""
+    path = tmp_path / "regional.csv"
+    path.write_text(
+        "event_id,time,latitude,longitude,depth,magnitude\n"
+        "1,2020-01-01T00:00:05,35.0,-117.0,8000,2.5\n"
+    )
+    with pytest.raises(FormatError, match=r'\{"events": pandas\.read_csv\(path\)\}'):
+        sio.read_events(path)
+    tables = to_tables({"events": pd.read_csv(path)})
+    assert tables.origins["depth"].tolist() == [8000.0]
+    assert tables.magnitudes["mag"].tolist() == [2.5]
 
 
 def test_ambiguous_content(tmp_path):

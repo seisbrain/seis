@@ -288,7 +288,9 @@ def test_registered_kinds():
     assert model.attrs["name"] == "hash" and len(model) == 61
     assert model["vp"][0] == pytest.approx((4700.0 + 4990.9) / 2)
     assert model["vs"].iloc[-1] == pytest.approx(model["vp"].iloc[-1] / 1.75)
-    with pytest.raises(ValueError, match="give vp_vs_ratio="):
+    with pytest.raises(
+        ValueError, match=r"path, vp_vs_ratio=1.75, gradient_step=250.0\)"
+    ):
         sio.read_velocity_model(HASH / "vz.socal")
     # a catalog of the phase file runs through HASH
     result = hash.focal_mechanisms(tables, n_trials=2)

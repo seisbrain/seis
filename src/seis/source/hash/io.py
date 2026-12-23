@@ -575,8 +575,10 @@ def _read_velocity(
 ) -> pd.DataFrame:
     if vp_vs_ratio is None:
         raise ValueError(
-            f"{src.name}: a HASH velocity file holds P velocities only; give "
-            "vp_vs_ratio= (S = P / vp_vs_ratio) to seis.io.read_velocity_model"
+            f"{src.name}: a HASH velocity file holds P velocities, linear between "
+            "its points: give vp_vs_ratio (S = P / vp_vs_ratio) and gradient_step, "
+            "the largest thickness (m) of the layers to cut them into, as in "
+            "seis.io.read_velocity_model(path, vp_vs_ratio=1.75, gradient_step=250.0)"
         )
     d = _parse(_hash.parse_velocity, src)
     try:

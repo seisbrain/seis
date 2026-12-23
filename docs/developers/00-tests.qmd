@@ -123,4 +123,9 @@ cargo +nightly fuzz run --fuzz-dir fuzz/hash <target> -- -max_total_time=300
 
 CI (`.github/workflows/test.yaml`) runs the linters, a compile check of the fuzz targets, both coverage gates, the Rust tests with exact golden digests, and the Python tests against the built wheel (with `src/` removed) on Linux, macOS and Windows. It does not have the originals, so the oracle tests run only on developers' machines: run `pytest tests --oracle` before a pull request that changes a program.
 
-The slow tests of the two wavenumber-integration engines (`seis-qseis` and `seis-hspec96`), their coverage and the comparison of the two over a grid of models, run only on pull requests with the label `slow_tests`. Add it to a pull request that changes one of them or `seis-greens`.
+The label `slow_tests` on a pull request also runs, at once and on each push after (`.github/workflows/slow_tests.yaml`):
+
+- the Python tests against the built wheel, with the slow ones (`SEIS_SLOW_TESTS=1`) and those of [obsplus](https://niosh-mining.github.io/obsplus/)'s own classes, which skip where obsplus is not installed (`uv pip install --group obsplus`);
+- the slow tests of the two wavenumber-integration engines (`seis-qseis` and `seis-hspec96`), their coverage and the comparison of the two over a grid of models.
+
+Add it to a pull request that changes one of the engines or `seis-greens`, or how seis reads or makes pydantic catalogs.

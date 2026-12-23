@@ -1,7 +1,14 @@
-# The slow tests of the two wavenumber-integration engines (seis-qseis and
-# seis-hspec96): their line coverage (about 55 minutes) and the comparison of
-# the two over a grid of models (24 minutes). They run only on pull requests
-# with the label slow_tests, when the label is added and on each push after.
+# What is too slow, or needs too much, for every pull request. It runs only on
+# pull requests with the label slow_tests, when the label is added and on each
+# push after:
+#
+# - coverage-rust-engines, greens-matrix: the slow tests of the two
+#   wavenumber-integration engines (seis-qseis and seis-hspec96), their line
+#   coverage (about 55 minutes) and the comparison of the two over a grid of
+#   models (24 minutes).
+# - python: the Python suite against the built wheel, with the slow tests
+#   (SEIS_SLOW_TESTS=1) and those of obsplus's own classes, which no other job
+#   installs. The oracle tests, slow or not, run only locally.
 
 name: slow tests
 
@@ -26,6 +33,34 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  python:
+    name: slow Python tests, with obsplus
+    if: contains(github.event.pull_request.labels.*.name, 'slow_tests')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      # Tests only; no published file is built in this job.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
+      - name: Install the wheel, and obsplus
+        run: |
+          uv venv --python 3.14 .venv
+          uv pip install --python .venv ".[test,io]" --group obsplus
+          # Tests must import the installed wheel, never the source tree.
+          rm -rf src
+          # (without it, the tests that need obsplus would skip)
+          .venv/bin/python -c "import obsplus, seis; assert 'site-packages' in seis.__file__"
+      - name: Test
+        env:
+          SEIS_SLOW_TESTS: "1"
+        run: .venv/bin/python -m pytest tests -q -ra --durations=10 -p no:cacheprovider
+
   coverage-rust-engines:
     name: coverage (Rust, seis-qseis and seis-hspec96)
     if: contains(github.event.pull_request.labels.*.name, 'slow_tests')

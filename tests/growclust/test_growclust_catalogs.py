@@ -18,8 +18,9 @@ from obspy import UTCDateTime
 from obspy.core.event import Origin, ResourceIdentifier
 from shared import make_synthetic, station_table
 
-from seis import Inventory, locate
+from seis import Inventory
 from seis.core import to_catalog
+from seis.core._relative import events_table
 from seis.core.tables import to_pydantic, to_tables
 from seis.locate import catalog_differential_times
 from seis.locate.growclust import relocate
@@ -80,7 +81,7 @@ def test_reference_origin_is_the_events_own(dataset, dts, clean):
     to the other event's origin, which the port used before)."""
     cat = to_catalog(dataset.catalog)
     cat[1].preferred_origin_id = cat[2].origins[0].resource_id
-    ev = locate.events_table(cat)
+    ev = events_table(cat)
     own = cat[1].origins[-1]
     assert (ev["latitude"][1], ev["depth"][1]) == (own.latitude, own.depth)
     rows, _ = run(cat, dataset, dts)
@@ -101,7 +102,7 @@ def test_events_without_ids_and_repeated_events(dataset):
     cat[1].resource_id = None
     cat.append(cat[2].copy())
     dts = catalog_differential_times(cat).assign(cc=1.0)
-    ids = locate.events_table(cat)["event_id"]
+    ids = events_table(cat)["event_id"]
     assert ids.is_unique and ids[12] == f"{cat[2].resource_id}#2"
     assert {*dts["event_id_1"], *dts["event_id_2"]} <= set(ids)
     with warnings.catch_warnings():
@@ -295,7 +296,7 @@ def test_events_table_keeps_nanoseconds(dataset):
     cat = to_catalog(dataset.catalog)
     cat[3].origins = []
     cat[3].preferred_origin_id = None
-    ev = locate.events_table(cat)
+    ev = events_table(cat)
     assert pd.isna(ev["time"][3]) and ev["time"].dtype == "datetime64[ns]"
     for k in (0, 1, 2, 4):
         assert ev["time"][k].value == cat[k].preferred_origin().time.ns

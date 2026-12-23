@@ -204,22 +204,11 @@ def test_hypodd(files):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         dt = hdd.ph2dt_differential_times(tables, ds.inventory)
-        kw = dict(differential_times=dt, max_centroid_distance=200000.0, solver="svd")
+        kw = dict(differential_times=dt, max_station_distance=200000.0)
         want = hdd.relocate(tables, ds.inventory, ds.model, **kw)
         same_tables(hdd.relocate(tables, ds.inventory, files["csv"], **kw), want)
-        # relocate_tables takes a path too (its Raises section says so)
-        pd.testing.assert_frame_equal(
-            hdd.relocate_tables(tables, ds.inventory, files["csv"], **kw),
-            hdd.relocate_tables(tables, ds.inventory, ds.model, **kw),
-        )
-    args = ("P", [0.0], [0.0], [5000.0], [10000.0], [0.0], [0.0])
-    got = hdd.travel_times(files["csv"], *args)
-    for key, value in hdd.travel_times(ds.model, *args).items():
-        np.testing.assert_array_equal(got[key], value)
     with pytest.raises(ValueError, match="HypoDD supports 1D velocity models only"):
         hdd.relocate(tables, ds.inventory, files["3d"], **kw)
-    with pytest.raises(ValueError, match="HypoDD supports 1D velocity models only"):
-        hdd.travel_times(files["3d"], *args)
 
 
 # ---------------------------------------------------------------- GrowClust

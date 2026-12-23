@@ -883,9 +883,9 @@ def _inputs(
     if not pd.Index(ids).is_unique:
         raise ValueError("event_id values must be unique")
     ns, t = _event_times(events["time"])
-    lat = floats(events["latitude"])
-    lon = floats(events["longitude"])
-    depth = floats(events["depth"])
+    lat = floats(events["latitude"], "events.latitude")
+    lon = floats(events["longitude"], "events.longitude")
+    depth = floats(events["depth"], "events.depth")
     # (An unknown depth is not taken as 0: the event is left out.)
     usable = (ns != _NAT) & np.isfinite(lat) & np.isfinite(lon) & np.isfinite(depth)
     _warn.skip_events(

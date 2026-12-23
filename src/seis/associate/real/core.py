@@ -621,7 +621,11 @@ def associate_tables(
     # of the search grid and cutoff come from them)
     used = np.unique(station[use])
     kept = stations.iloc[used]
-    warn_sea_level(index[used][kept["elevation"].isna()])
+    latitude, longitude, elevation = (
+        floats(kept[c], f"stations.{c}") for c in ("latitude", "longitude", "elevation")
+    )
+    unknown = np.isnan(elevation)
+    warn_sea_level(index[used][unknown])
     row = np.full(len(index), -1, dtype=np.int64)
     row[used] = np.arange(len(used))
     codes = {
@@ -633,9 +637,9 @@ def associate_tables(
         else index[used].tolist(),
     }
     out = _arrays(
-        floats(kept["latitude"]),
-        floats(kept["longitude"]),
-        pd.Series(floats(kept["elevation"])).fillna(0.0).to_numpy(),
+        latitude,
+        longitude,
+        np.where(unknown, 0.0, elevation),
         seconds[use],
         row[station[use]],
         phase[use],

@@ -37,7 +37,9 @@ def check_delays(
         delays = [
             (name, phase, delay)
             for column, phase in _COLUMNS.items()
-            for name, delay in zip(names, floats(delays[column]), strict=True)
+            for name, delay in zip(
+                names, floats(delays[column], f"delays.{column}"), strict=True
+            )
             if not np.isnan(delay)
         ]
     if isinstance(delays, str) or not isinstance(delays, Sequence):

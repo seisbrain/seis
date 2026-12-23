@@ -609,6 +609,8 @@ def _column(kind: str, values, n: int, bad: dict | None = None, name: str = ""):
         # (bool("False") is True)
         if s.dtype.kind == "O" and any(isinstance(v, str) for v in s):
             raise ValueError("must be True or False, got text")
+        if s.dtype.kind == "f":  # (an Arrow column's NaN is not its null)
+            s = pd.Series(floats(s))
         if s.hasnans:  # (as objects: a column of numbers takes no False)
             s = s.astype(object).where(s.notna(), False)
         if (other := ~s.isin([False, True])).any():  # (0 and 1 are these)

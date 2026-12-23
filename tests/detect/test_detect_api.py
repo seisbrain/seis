@@ -1,0 +1,402 @@
+"""The functions of seis.detect: what they take, refuse and warn of, and what
+changes nothing."""
+
+from __future__ import annotations
+
+import dataclasses
+from pathlib import Path
+
+import detect_helpers as dh
+import numpy as np
+import pandas as pd
+import pytest
+from seis._seis import xcorr as _xcorr
+from shared import run_with_threads
+
+import seis
+from seis import detect
+from seis.core.tables import to_catalog
+from seis.exceptions import SeisError
+from seis.warnings import EventSkippedWarning, MissingWaveformWarning
+
+SCRIPT = """
+import pickle
+import detect_helpers as dh
+from seis import detect
+
+ex, records, detectors = dh.swarm(n_stations=2)
+found = detect.scan(records, detectors)
+events = detect.associate(found, detectors)
+tables = detectors.table, found, events.origins.drop(columns="creation_time")
+drop = "resource_id", "creation_time"
+values = [
+    column.to_numpy()
+    for table in tables
+    for name, column in table.items()
+    if name not in drop and column.dtype.kind in "iufM"
+]
+sys.stdout.buffer.write(pickle.dumps(values))
+"""
+
+
+@pytest.fixture(scope="module")
+def data():
+    return dh.swarm(n_stations=3)
+
+
+@pytest.fixture(scope="module")
+def detections(data):
+    _, records, detectors = data
+    return detect.scan(records, detectors)
+
+
+def same(a, b):
+    """Two results of the detectors, bit for bit."""
+    pd.testing.assert_frame_equal(a.table, b.table, check_exact=True)
+    pd.testing.assert_frame_equal(a.events, b.events, check_exact=True)
+    for x, y in zip((*a.bases, *a.waveforms), (*b.bases, *b.waveforms), strict=True):
+        np.testing.assert_array_equal(x, y)
+
+
+def test_the_groups_and_their_waveforms(data):
+    ex, _, detectors = data
+    table, events = detectors.table, detectors.events
+    assert repr(detectors) == (
+        f"Detectors({len(table)} detectors of 8 events at 3 stations)"
+    )
+    # Every event is in one detector of each station.
+    of = events.join(table["station"], on="detector")
+    assert (of.groupby(["event_id", "station"]).size() == 1).all()
+    assert len(of) == 24
+    assert (events.groupby("detector").size() == table["n_events"]).all()
+    for i, row in table.iterrows():
+        basis, windows = detectors.bases[i], detectors.waveforms[i]
+        assert basis.shape == (row["n_dimensions"], 3, 360)
+        assert windows.shape == (row["n_events"], 3, 360)
+        flat = basis.reshape(len(basis), -1)
+        np.testing.assert_allclose(flat @ flat.T, np.eye(len(basis)), atol=1e-12)
+        # As few dimensions as capture 90 % of the energy of the events.
+        rows = windows.reshape(len(windows), -1)
+        share = np.cumsum((rows @ flat.T) ** 2, axis=1) / (rows**2).sum(1)[:, None]
+        captured = share.mean(axis=0)
+        assert captured[-1] >= 0.9 and (captured[:-1] < 0.9).all()
+        mine = events[events["detector"] == i]
+        np.testing.assert_allclose(mine["energy_captured"], share[:, -1])
+        np.testing.assert_allclose(mine["amplitude"], np.linalg.norm(rows, axis=1))
+        assert row["energy_captured"] == pytest.approx(captured[-1])
+        assert mine["time"].is_monotonic_increasing
+    # Events are lined up: closer to each other than their picks (30 ms) are.
+    arrival = dh.arrivals(ex)
+    at = ex.truth["event_id"].map(lambda e: e)
+    off = [
+        (t.time - arrival[t.station][at[at == t.event_id].index[0]]).total_seconds()
+        for t in of.itertuples()
+    ]
+    assert pd.Series(off).groupby(of["detector"]).std().median() < 0.025
+
+
+def test_the_number_of_dimensions(data):
+    ex, records, _ = data
+    make = dict(dh.WINDOW, min_cc=0.3)
+    given = detect.make_detectors(ex.catalog, records, **make, n_dimensions=2)
+    assert (given.table["n_dimensions"] == np.minimum(given.table["n_events"], 2)).all()
+    whole = detect.make_detectors(ex.catalog, records, **make, energy=1.0)
+    assert (whole.table["n_dimensions"] == whole.table["n_events"]).all()
+    assert whole.table["energy_captured"].to_numpy() == pytest.approx(1.0)
+    pairs = detect.make_detectors(ex.catalog, records, **make, min_events=2)
+    assert (pairs.table["n_events"] >= 2).all()
+    single = detect.make_detectors(ex.catalog, records, **dh.WINDOW, min_cc=0.9999)
+    assert (single.table["n_dimensions"] == 1).all() and len(single.table) == 24
+
+
+def test_picks_of_s(data):
+    ex, records, _ = data
+    made = detect.make_detectors(
+        ex.catalog, records, pre=2.0, post=5.0, phase="S", min_cc=0.3
+    )
+    made = detect.set_thresholds(made, records)
+    found = detect.scan(records, made)
+    p, s = (
+        ex.catalog.picks.query("phase_hint == @phase and station == 'S000'")["time"]
+        for phase in "PS"
+    )
+    after = (s.to_numpy() - p.to_numpy()).mean() / np.timedelta64(1, "s")
+    here = found[found["station"] == "S000"]
+    arrival = dh.arrivals(ex)["S000"] + pd.Timedelta(seconds=after)
+    assert (dh.matched(here["time"], arrival) >= 0).mean() > 0.9
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"pre": -1.0}, "pre: must"),
+        ({"pre": 0.0, "post": 0.0}, "pre \\+ post: must be"),
+        ({"phase": "Pn"}, "phase: must be 'P' or 'S'"),
+        ({"energy": 0.0}, "energy: must be above 0 and at most 1"),
+        ({"energy": 1.1}, "energy: must be above 0 and at most 1"),
+        ({"n_dimensions": 0}, "n_dimensions: must be at least 1"),
+        ({"min_events": 0}, "min_events: must be at least 1"),
+        ({"min_cc": 2.0}, "min_cc"),
+        ({"max_lag": -1.0}, "max_lag"),
+    ],
+)
+def test_parameters_out_of_range(data, options, message):
+    ex, records, _ = data
+    with pytest.raises(ValueError, match=message):
+        detect.make_detectors(ex.catalog, records, **{**dh.WINDOW, **options})
+
+
+def test_other_parameters_out_of_range(data, detections):
+    ex, records, detectors = data
+    for rate in (0.0, np.nan, 1001.0):
+        with pytest.raises(ValueError, match="false_alarm_rate"):
+            detect.set_thresholds(detectors, false_alarm_rate=rate)
+    with pytest.raises(ValueError, match="min_separation"):
+        detect.scan(records, detectors, min_separation=-1.0)
+    made = detect.make_detectors(ex.catalog, records, **dh.WINDOW)
+    with pytest.raises(ValueError, match="call set_thresholds"):
+        detect.scan(records, made)
+    with pytest.raises(ValueError, match="min_stations"):
+        detect.associate(detections, detectors, min_stations=0)
+    with pytest.raises(ValueError, match="max_time_difference"):
+        detect.associate(detections, detectors, max_time_difference=0.0)
+    with pytest.raises(ValueError, match="cc"):
+        detect.associate(detections.drop(columns="cc"), detectors)
+    with pytest.raises(ValueError, match="other detectors"):
+        detect.associate(detections.assign(detector=99), detectors)
+    with pytest.raises(ValueError, match="don't have"):
+        detect.associate(detections.assign(event_id="none"), detectors)
+    slow = records.resample(time=20.0)
+    with pytest.raises(ValueError, match="its detectors 40"):
+        detect.scan(slow, detectors)
+    mixed = seis.spool([*records, *slow.select(channel="*")])
+    with pytest.raises((ValueError, SeisError), match="Hz"):
+        detect.scan(mixed, detectors)
+
+
+def test_events_without_waveforms(data):
+    ex, records, detectors = data
+    start = records[0].get_coord("time").values[0]
+    middle = ex.truth["time"][ex.truth["known"]].iloc[4]
+    late = records.select(time=(middle - pd.Timedelta(seconds=60), None))
+    with pytest.warns(MissingWaveformWarning, match="12 pick"):
+        made = detect.make_detectors(ex.catalog, late, **dh.WINDOW)
+    assert made.events["event_id"].nunique() == 4
+    # Of no event: no detectors, which find nothing.
+    first = ex.truth["time"].iloc[0] - pd.Timedelta(seconds=20)
+    early = records.select(time=(start, first))
+    with pytest.warns(MissingWaveformWarning, match="24 pick"):
+        none = detect.make_detectors(ex.catalog, early, **dh.WINDOW)
+    assert len(none.table) == len(none.events) == 0
+    none = detect.set_thresholds(none, records)
+    found = detect.scan(records, none)
+    assert len(found) == 0
+    assert found.dtypes.equals(detect.scan(records, detectors).dtypes)
+    assert detect.associate(found, none) is none.catalog
+
+
+def test_the_component_that_most_events_lack_is_left_out(data):
+    ex, records, _ = data
+    known = ex.truth["time"][ex.truth["known"]]
+    cut = known.iloc[6] - pd.Timedelta(seconds=60)
+    parts = [
+        *records.select(time=(None, cut), channel=["HHZ", "HHN"]),
+        *records.select(time=(cut, None)),
+    ]
+    two = seis.spool(parts).select(channel=["HHZ", "HHE"])
+    made = detect.make_detectors(ex.catalog, two, **dh.WINDOW)
+    assert (made.table["components"] == "Z").all()
+    assert made.events["event_id"].nunique() == 8
+
+
+def test_order_and_kind_of_input_change_nothing(data, detections):
+    ex, records, detectors = data
+    rng = np.random.default_rng(0)
+    tables = {
+        name: table.iloc[rng.permutation(len(table))]
+        for name in ("events", "origins", "picks", "magnitudes", "arrivals")
+        for table in [getattr(ex.catalog, name)]
+    }
+    shuffled = ex.catalog.replace(**tables)
+    patches = [p.select(channel=[c]) for p in records for c in ("HHN", "HHE", "HHZ")]
+    backwards = seis.spool(patches[::-1])
+
+    def run(catalog, waveforms):
+        made = detect.make_detectors(catalog, waveforms, **dh.WINDOW)
+        made = detect.set_thresholds(made, waveforms)
+        return made, detect.scan(waveforms, made)
+
+    made, found = run(shuffled, backwards)
+    same(made, detectors)
+    pd.testing.assert_frame_equal(found, detections, check_exact=True)
+    # ObsPy's objects, and detections in another order.
+    stream = records.to_obspy()
+    made = detect.make_detectors(to_catalog(ex.catalog), stream, **dh.WINDOW)
+    pd.testing.assert_frame_equal(made.table.iloc[:, :8], detectors.table.iloc[:, :8])
+    events = detect.associate(detections, detectors)
+    mixed = detections.iloc[rng.permutation(len(detections))]
+    again = detect.associate(mixed, detectors)
+    for name in ("event_id", "preferred_origin_id"):
+        assert again.events[name].notna().all()
+    ids = ["event_id", "time", "latitude", "longitude", "depth"]
+    pd.testing.assert_frame_equal(events.origins[ids], again.origins[ids])
+
+
+def test_threads_change_nothing():
+    here = Path(__file__).parent
+    run_with_threads(SCRIPT, path=[here, here.parent])
+
+
+def test_files_of_any_length_change_little(data, detections, tmp_path):
+    """The records as miniSEED files of 7 minutes, read a part at a time."""
+    _, records, detectors = data
+    records.chunk(time=420.0, keep_partial=True).write(tmp_path, "MSEED")
+    files = seis.spool(tmp_path)
+    assert len(files) > 50
+    found = detect.scan(files, detectors)
+    near = ["detector", "station", "time", "event_id"]
+    pd.testing.assert_frame_equal(found[near], detections[near])
+    np.testing.assert_allclose(found["statistic"], detections["statistic"], atol=1e-5)
+
+
+def test_parts_of_the_records_change_nothing(data, detections, monkeypatch):
+    """Detections are the same wherever the records are cut to be scanned."""
+    from seis.detect import _scan
+
+    _, records, detectors = data
+    monkeypatch.setattr(_scan, "CHUNK", 7919)
+    found = detect.scan(records, detectors)
+    exact = ["detector", "station", "time", "event_id", "n_channels"]
+    pd.testing.assert_frame_equal(found[exact], detections[exact])
+    np.testing.assert_allclose(found["statistic"], detections["statistic"], rtol=1e-9)
+
+
+def test_gaps_and_dead_channels(data, detections):
+    """A gap costs the windows that it is in; a channel that is missing or
+    still leaves the others."""
+    ex, records, detectors = data
+    first = records[0]
+    time, x = first.get_array("time"), np.array(first.data)
+    n = x.shape[1]
+    x[2, : n // 2] = 0.25  # (E stands still)
+    parts = [
+        dh.patch(x[:, : n // 3], "S000", time[0]),
+        dh.patch(x[:, n // 3 + 4000 :], "S000", time[n // 3 + 4000]),
+    ]
+    with pytest.warns(MissingWaveformWarning) as warned:
+        found = detect.scan(seis.spool(parts), detectors)
+    messages = " ".join(str(w.message) for w in warned)
+    assert "XX.S000..HHE (" in messages or "XX.S000..HHE" in messages
+    assert "XX.S000..HH[ENZ] (0.03 h)" in messages
+    half = time[n // 2]
+    assert set(found["n_channels"][found["time"] < half - np.timedelta64(9, "s")]) == {
+        2
+    }
+    assert set(found["n_channels"][found["time"] > half + np.timedelta64(2, "s")]) == {
+        3
+    }
+    plain = detections[detections["station"] == "S000"]
+    later = plain["time"] > half + np.timedelta64(2, "s")
+    exact = ["detector", "time", "event_id"]
+    pd.testing.assert_frame_equal(
+        found.loc[found["time"] > half + np.timedelta64(2, "s"), exact].reset_index(
+            drop=True
+        ),
+        plain.loc[later, exact].reset_index(drop=True),
+    )
+    # Two of three channels find most of the events of all three, without more
+    # false alarms.
+    lost = (time[n // 3] - np.timedelta64(9, "s"), time[n // 3 + 4000])
+    rest = plain[~plain["time"].between(*lost) & ~later]
+    two = found[found["time"] < half]
+    assert (dh.matched(rest["time"], two["time"]) >= 0).mean() > 0.6
+    assert (dh.matched(two["time"], dh.arrivals(ex)["S000"]) < 0).sum() <= 1
+
+
+def test_thresholds(data):
+    _, records, detectors = data
+    assert detectors.table["threshold"].between(0.0, 1.0, inclusive="neither").all()
+    fewer = detect.set_thresholds(detectors, records, false_alarm_rate=0.1)
+    more = detect.set_thresholds(detectors, records, false_alarm_rate=10.0)
+    assert (fewer.table["threshold"] > detectors.table["threshold"]).all()
+    assert (more.table["threshold"] < detectors.table["threshold"]).all()
+    short = records.select(
+        time=(None, records[0].get_array("time")[0] + np.timedelta64(600, "s"))
+    )
+    with pytest.warns(MissingWaveformWarning, match="thresholds of theory"):
+        theory = detect.set_thresholds(detectors, short)
+    same(theory, detect.set_thresholds(detectors))
+    # The highest rate gives a threshold below the commonest statistic, if at
+    # all, and that is the threshold.
+    from seis.detect import _law
+
+    assert _law.Law(0.0, 1.0, 100.0).level(1e3) == _law.Law(0.0, 1.0, 100.0).commonest
+
+
+def test_an_archive_longer_than_a_day_gives_its_noise_in_parts(data):
+    _, _, detectors = data
+    rng = np.random.default_rng(3)
+    records = dh.noise_records(rng, "white", ["S000"], days=2)
+    with pytest.warns(MissingWaveformWarning, match="thresholds of theory"):
+        ready = detect.set_thresholds(detectors, records)
+    here = ready.table["station"] == "S000"
+    theory = detect.set_thresholds(detectors).table["threshold"]
+    assert (ready.table["threshold"][here] < theory[here]).all()
+    assert (ready.table["threshold"][~here] == theory[~here]).all()
+
+
+def test_events_without_magnitudes_or_origins(data, detections):
+    ex, records, _ = data
+    bare = ex.catalog.replace(magnitudes=ex.catalog.magnitudes.iloc[:0])
+    made = detect.make_detectors(bare, records, **dh.WINDOW)
+    made = detect.set_thresholds(made, records)
+    found = detect.scan(records, made)
+    pd.testing.assert_series_equal(found["time"], detections["time"])
+    assert found[["magnitude", "magnitude_uncertainty"]].isna().all(axis=None)
+    events = detect.associate(found, made)
+    assert len(events.events) > 8 and not len(events.magnitudes)
+
+    lost = ex.catalog.events["event_id"].iloc[0]
+    some = ex.catalog.origins[ex.catalog.origins["event_id"] != lost]
+    made = dataclasses.replace(made, catalog=bare.replace(origins=some))
+    if (found["event_id"] == lost).any():
+        with pytest.warns(EventSkippedWarning, match="without an origin"):
+            detect.associate(found, made)
+    none = bare.replace(origins=ex.catalog.origins.iloc[:0])
+    made = dataclasses.replace(made, catalog=none)
+    with pytest.warns(EventSkippedWarning, match="without an origin"):
+        assert detect.associate(found, made) is none
+
+
+def test_events_of_stations(data, detections):
+    ex, _, detectors = data
+    pairs = detect.associate(detections, detectors, min_stations=2)
+    threes = detect.associate(detections, detectors, min_stations=3)
+    assert 8 < len(threes.events) <= len(pairs.events)
+    assert detect.associate(detections, detectors, min_stations=4) is ex.catalog
+    assert detect.associate(detections.iloc[:0], detectors) is ex.catalog
+    ones = detect.associate(detections, detectors, min_stations=1)
+    new = ones.origins.iloc[8:]
+    alone = new["associated_station_count"] == 1
+    assert alone.any() and new["time_uncertainty"][alone].isna().all()
+    # Two detections of a station within the time are not two stations.
+    twice = pd.concat([detections[detections["station"] == "S000"]] * 2)
+    twice["time"] += pd.to_timedelta(np.arange(len(twice)) % 2 * 0.1, unit="s")
+    assert detect.associate(twice, detectors) is ex.catalog
+
+
+def test_statistic_arrays_checks_the_waveforms():
+    t = np.arange(50) / 50.0
+    wave = np.sin(2 * np.pi * 4 * t)
+    basis = (wave / np.linalg.norm(wave)).reshape(1, 1, -1)
+    record = np.concatenate([np.zeros(30), wave, np.zeros(30)])
+    c = detect.statistic_arrays(record, basis)
+    assert c.shape == (61,) and c.argmax() == 30
+    assert c[30] == pytest.approx(1.0)
+    np.testing.assert_array_equal(detect.statistic_arrays([record], basis), c)
+    with pytest.raises(ValueError, match="orthonormal"):
+        detect.statistic_arrays(record, 2 * basis)
+    with pytest.raises(ValueError, match="finite"):
+        detect.statistic_arrays(np.where(record == 0, np.nan, record), basis)
+    with pytest.raises(ValueError, match="1 channels of at least 50 samples"):
+        _xcorr.subspace_statistic(np.zeros((2, 90)), basis, np.array([0, 1]))

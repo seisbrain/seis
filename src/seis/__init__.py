@@ -20,6 +20,8 @@ namespaces, by task (with the alias the documentation imports them as):
 - `seis.pick` (``pick``): pickers, PhaseNet and EQTransformer among them,
   triggers and polarities; `seis.pick.seisbench` (``seisbench``) runs
   SeisBench's models.
+- `seis.detect` (``detect``): detection of small earthquakes that look like
+  known ones.
 - `seis.associate`: phase association with `seis.associate.octo`
   (``octo``) and `seis.associate.real` (``real``).
 - `seis.locate`: location and relocation with
@@ -76,6 +78,7 @@ __getattr__, __dir__ = _lazy.attributes(
         "catalog",
         "citations",
         "core",
+        "detect",
         "examples",
         "exceptions",
         "greens",

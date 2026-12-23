@@ -1,0 +1,119 @@
+"""Shared data of the seis.detect tests."""
+
+from __future__ import annotations
+
+import functools
+
+import numpy as np
+import pandas as pd
+from scipy import signal
+
+import seis
+from seis import detect, examples
+from seis.core.select import phase_picks
+
+RATE = 40.0
+DAY = round(86400 * RATE)
+NOISE_START = np.datetime64("2024-06-01", "ns")
+
+#: The window of the detectors.
+WINDOW = {"pre": 1.0, "post": 8.0}
+
+
+def filtered(waveforms):
+    """The records in the band of the events, without a gap at the hours."""
+    return waveforms.chunk(time=None).pass_filter(time=(1.0, 10.0)).load()
+
+
+def noise(rng, kind: str, n: int) -> np.ndarray:
+    """
+    ``n`` samples of noise on three channels, in the band of the events:
+    ``"white"`` before the filter; ``"coloured"``, which falls with the
+    frequency from a peak at 2 Hz; or ``"traffic"``, white with a burst of 3 to
+    20 s at 4 to 8 Hz every 90 s on average, 3 to 10 times as large.
+    """
+    pad = 400
+    x = rng.normal(size=(3, n + 2 * pad))
+    if kind == "coloured":
+        spectrum = np.fft.rfft(x)
+        f = np.fft.rfftfreq(x.shape[1], 1 / RATE)
+        peak = 1 + 6 * np.exp(-(((f - 2) / 0.3) ** 2))
+        x = np.fft.irfft(spectrum * peak / np.maximum(f, 0.05) ** 1.5, x.shape[1])
+    elif kind == "traffic":
+        seconds = x.shape[1] / RATE
+        for _ in range(rng.poisson(seconds / 90)):
+            f, length = rng.uniform(4, 8), rng.uniform(3, 20)
+            size, at = rng.uniform(3, 10), rng.uniform(0, seconds)
+            low, high = max(at - 2 * length, 0.0), min(at + 2 * length, seconds)
+            i, j = int(low * RATE), int(high * RATE)
+            sos = signal.butter(2, (0.8 * f, 1.2 * f), "band", fs=RATE, output="sos")
+            burst = signal.sosfilt(sos, rng.normal(size=(3, j - i)))
+            t = np.arange(i, j) / RATE - at
+            x[:, i:j] += size * np.exp(-((2 * t / length) ** 2)) * burst / burst.std()
+    sos = signal.butter(4, (1.0, 10.0), "band", fs=RATE, output="sos")
+    return signal.sosfiltfilt(sos, x)[:, pad:-pad]
+
+
+def patch(data, station: str, start=NOISE_START, *, instrument="HH", units="m/s"):
+    """Three channels of a station as a patch."""
+    return seis.Patch.from_timeseries(
+        data,
+        start=start,
+        step=1 / RATE,
+        units=units,
+        channel=[f"XX.{station}..{instrument}{c}" for c in "ZNE"],
+    )
+
+
+def noise_records(rng, kind: str, stations, days: int = 1, first: int = 0):
+    """Days of noise at each station."""
+    return seis.spool(
+        [
+            patch(noise(rng, kind, DAY), code, NOISE_START + np.timedelta64(day, "D"))
+            for code in stations
+            for day in range(first, first + days)
+        ]
+    )
+
+
+@functools.cache
+def swarm(**options) -> tuple:
+    """A swarm, its records in the band of the detectors, and these with their
+    thresholds."""
+    ex = examples.make_swarm(**options)
+    records = filtered(ex.waveforms)
+    detectors = detect.make_detectors(ex.catalog, records, **WINDOW)
+    return ex, records, detect.set_thresholds(detectors, records)
+
+
+def arrivals(ex) -> pd.DataFrame:
+    """The true arrivals of P at each station (a column), a row for each
+    event: from the picks, as all events are nearly at one place."""
+    picks = phase_picks(ex.catalog, ("P",))
+    origin = picks["event_id"].map(ex.truth.set_index("event_id")["time"])
+    travel_time = (picks["time"] - origin).groupby(picks["station"]).mean()
+    return pd.DataFrame({s: ex.truth["time"] + t for s, t in travel_time.items()})
+
+
+def matched(times, arrival, within: float = 0.5) -> np.ndarray:
+    """The row of the nearest ``arrival`` for each of ``times``, -1 where none
+    is so near (s)."""
+    times, arrival = (np.asarray(x, "datetime64[ns]") for x in (times, arrival))
+    if not len(times) or not len(arrival):
+        return np.full(len(times), -1)
+    apart = np.abs(times[:, None] - arrival) / np.timedelta64(1, "s")
+    return np.where(apart.min(axis=1) <= within, apart.argmin(axis=1), -1)
+
+
+def half_found(magnitude, found) -> float:
+    """The magnitude at which half of the events are found, of a logistic curve
+    fitted to which of them are."""
+    from scipy.optimize import minimize
+
+    magnitude, sign = np.asarray(magnitude), np.where(found, 1.0, -1.0)
+
+    def misfit(p):
+        return np.logaddexp(0.0, -sign * (magnitude - p[0]) / abs(p[1])).sum()
+
+    start = [np.median(magnitude), 0.1]
+    return float(minimize(misfit, start, method="Nelder-Mead").x[0])

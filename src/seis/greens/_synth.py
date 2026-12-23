@@ -884,11 +884,11 @@ def basis_seismograms(
         A layered store.
     location : Source, Event, EventTables or tuple
         Where the source is: a `seis.greens.source()` (its position, depth
-        and origin time alone, not its source time function); one event, as `seismograms()` takes them (its
-        origin as there, the source time function timed as
-        [Conventions](../about/conventions.qmd#greens-functions) say); or
-        ``(latitude, longitude, depth)`` (degrees, m) with the origin time
-        1970-01-01.
+        and origin time alone, not its source time function); one event, as
+        `seismograms()` takes them (its origin as there, the source time
+        function timed as [Conventions](../about/conventions.qmd#greens-functions)
+        say); or ``(latitude, longitude, depth)`` (degrees, m) with the origin
+        time 1970-01-01.
     stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         As for `seismograms()`.
     elements : sequence of str, optional

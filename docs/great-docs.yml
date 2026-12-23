@@ -665,6 +665,7 @@ reference:
       desc: Stores of Green's functions, synthetic seismograms from them, and the whole-space engine.
       contents:
         - greens.Store
+        - greens.compute_for_pairs
         - greens.seismograms
         - greens.seismograms_arrays
         - greens.basis_seismograms

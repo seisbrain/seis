@@ -1,0 +1,21 @@
+### Added
+
+- `seis.source.isola.moment_tensors` says more of what makes a solution doubtful:
+  - A `ShortWindowWarning` for a window that ends before the S waves at some stations.
+  - A `PoorFitWarning` with `covariance="noise"` where the misfit is more than 1.5 times the noise (`MAX_NOISE_MISFIT`): the stated errors hold the noise only, and are then far too small.
+  - The three stations that fit worst, in the comment and in the `PoorFitWarning`.
+- `seis.taup.travel_times` counts the pairs of an event and a station without an arrival of any phase asked for in a `PhaseSkippedWarning`. The first arrivals of local events are `p` and `s`, not `P` and `S`.
+
+### Changed
+
+- Densities that are all below 50 kg/m³, those in g/cm³, are a `ValueError` in every program that takes them ("density: must be in kg/m³ (2700, not 2.7), got at most 3.3"). They gave an Mw 2 too low without a warning. A TauP profile in km/s is refused as other models are.
+- `seis.source.isola.moment_tensors`:
+  - The default window is the longer of ISOLA's 1024 samples and the farthest station's distance over 2000 m/s, as far as all records go. At 100 Hz, 1024 samples end before the S waves. Give `window_length=1024 / rate` for the old one. The `"toeplitz"`, `"nonstationary"` and `"noise"` covariances keep 1024 samples.
+  - The mean of the record before the origin time is removed. An offset leaked into the band.
+  - The errors of the centroid's depth and time are at least the spacing of the grid over √12, and not given where one value was searched. They were as small as 5e-26 m.
+  - Of stations with records of several sampling rates, those of the rate that most have are used, not those of the first station's. The `MissingWaveformWarning` of the stations left out gives the reason of each, and names the sensors not used of a station that has several.
+  - A `store=` whose source depths do not cover the trial depths plus the stations' elevations is said so, before the inversion.
+
+### Fixed
+
+- `seis.source.isola.moment_tensors` gave a `CoarseStoreWarning` for a `store=` that is fine enough for `freqmax`, as it judged the nodes at the store's highest frequency.

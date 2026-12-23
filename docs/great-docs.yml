@@ -625,6 +625,7 @@ reference:
         - source.isola.DEFAULTS
         - source.isola.LIMITS
         - source.isola.MAX_CONDITION_NUMBER
+        - source.isola.MAX_NOISE_MISFIT
         - source.isola.MIN_VARIANCE_REDUCTION
         - source.isola.WINDOW_SAMPLES
     - subtitle: ISOLA files
@@ -844,6 +845,7 @@ reference:
         - warnings.CycleSkippingWarning
         - warnings.CoarseStoreWarning
         - warnings.ShortSourceWarning
+        - warnings.ShortWindowWarning
         - warnings.WavenumberCapWarning
         - warnings.ExtrapolationWarning
         - warnings.OutsideModelWarning

@@ -638,6 +638,14 @@ def timed_picks(picks: pd.DataFrame) -> pd.DataFrame:
     return picks[timed]
 
 
+def used_picks(tables, phases=("P", "S")) -> pd.DataFrame:
+    """The picks of `phase_picks()` with a time, one for each event, station
+    and phase (`first_picks()`), without those that have a time weight of 0 in
+    the location of their event."""
+    picks = first_picks(timed_picks(phase_picks(tables, phases)))
+    return picks[picks["time_weight"] != 0.0]
+
+
 def pick_errors(rows: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     The time error of each pick, for the programs that weight picks by it.
@@ -904,5 +912,6 @@ __all__ = [
     "seed_ids",
     "timed_picks",
     "usable_origins",
+    "used_picks",
     "warn_rejected",
 ]

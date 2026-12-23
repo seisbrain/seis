@@ -1945,8 +1945,8 @@ def wood_anderson(waveforms, *, motion=None):
         Ground motion (``motion``) with the instrument response removed: a
         stream, or a `seis.Patch` or `seis.Spool` (anything `seis.spool()`
         reads). A trace with gaps (masked samples) is split at them.
-        It takes some ten times the memory of the longest trace: cut records of
-        days into windows around the events first.
+        It takes several times the memory of the records: cut those of days
+        into windows around the events first.
     motion : str, optional
         ``"displacement"`` (m), ``"velocity"`` (m/s, default) or
         ``"acceleration"`` (m/s²).

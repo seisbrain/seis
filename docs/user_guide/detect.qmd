@@ -106,20 +106,29 @@ plt.show()
 
 ## Relocate them {#relocate}
 
-The result goes where any catalog goes. Differential times by cross-correlation place the new events among the old ones ([HypoDD](hypodd.qmd)). Here every event is well above the noise. In real records many are not: keep only the times whose correlation is [above that of noise](xcorr.qmd#check-the-measurements), or the small events blur the picture:
+The result goes where any catalog goes. Differential times by cross-correlation place the new events among the old ones ([HypoDD](hypodd.qmd)). Many of the small events hardly rise above the noise, so keep only the times that correlate better than noise does ([more](xcorr.qmd#check-the-measurements)):
 
 ```{python}
+import pandas as pd
+
 import seis.locate.hypodd as hdd
 import seis.waveform as wf
 
+origin = catalog.origins.query("preferred").set_index("event_id")["time"]
+before = catalog.picks["event_id"].map(origin) - pd.Timedelta(3, "s")
+noise = catalog.replace(picks=catalog.picks.assign(time=before))
+limit = wf.correlation_differential_times(noise, records)["cc"].quantile(0.99)
+
 dt = wf.correlation_differential_times(catalog, records)
-relocated = hdd.relocate(catalog, ex.inventory, ex.model, differential_times=dt)
+good = dt[dt["cc"] >= limit]
+relocated = hdd.relocate(catalog, ex.inventory, ex.model, differential_times=good)
+moved = relocated.origins.query("preferred and cluster.notna()")["event_id"]
 
 
 def errors(result):
-    """How far the epicentres are from the true ones (m), but for a shift of
-    all of them, which no relative location can see."""
-    o = result.origins.query("preferred")
+    """How far the epicentres of the moved events are from the true ones (m),
+    but for a shift of all of them, which no relative location can see."""
+    o = result.origins.query("preferred and event_id in @moved")
     apart = np.abs(o["time"].to_numpy()[:, None] - truth["time"].to_numpy())
     true = truth.iloc[apart.argmin(axis=1)]
     north = (o["latitude"].to_numpy() - true["latitude"].to_numpy()) * 111190
@@ -127,9 +136,13 @@ def errors(result):
     return np.hypot(east - np.median(east), north - np.median(north))
 
 
+print(f"{len(good)} of {len(dt)} times, {len(moved)} of {len(origin)} events moved")
 for name, result in {"before": catalog, "after": relocated}.items():
-    print(f"{name}: {len(errors(result))} events, {np.median(errors(result)):.0f} m off")
+    middle, worst = np.quantile(errors(result), [0.5, 0.9])
+    print(f"{name}: half are within {middle:.0f} m, nine in ten within {worst:.0f} m")
 ```
+
+The other events have too few good times and stay where they were. With all times every event moves, but nine in ten of these are then within some 160 m only.
 
 The larger number of events also gives the [statistics of the catalog](catalog.qmd) more to work with: `catalog.magnitudes` has the magnitudes, with uncertainties.
 

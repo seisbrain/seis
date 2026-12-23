@@ -12,10 +12,8 @@ from seis._seis import xcorr as _xcorr
 from seis.citations import cite
 from seis.core import _checks, _warn
 from seis.core.select import (
-    first_picks,
-    phase_picks,
     preferred_magnitudes,
-    timed_picks,
+    used_picks,
 )
 from seis.core.tables import EventTables, to_tables
 from seis.warnings import MissingWaveformWarning
@@ -137,7 +135,7 @@ def make_detectors(
     catalog : Catalog or EventTables
         The events with their picks, and magnitudes for those of the
         detections: anything `seis.core.tables.to_tables()` accepts. Picks
-        that the location of an event gave no weight have no part in it.
+        with a time weight of 0 in the location of their event are left out.
     waveforms : obspy.Stream, Patch or Spool
         Records that hold the events: event waveforms or continuous ones, a
         stream or anything `seis.spool()` reads, filtered as the records to
@@ -235,8 +233,7 @@ def make_detectors(
     alike = {"max_lag": max_lag, "min_cc": min_cc}
     _xcorr.check_cluster_params(**alike)
     tables = to_tables(catalog)
-    picks = first_picks(timed_picks(phase_picks(tables, (phase,))))
-    picks = picks[picks["time_weight"] != 0.0]
+    picks = used_picks(tables, (phase,))
     # (in order of time, so that of the catalog does not matter)
     picks = picks.sort_values(["time", "event_id"], kind="stable")
     magnitude = preferred_magnitudes(tables)

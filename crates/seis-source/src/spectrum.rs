@@ -33,13 +33,14 @@
 //! Rows run in parallel; each depends only on its own data (and its group's
 //! window length), so results do not depend on the number of threads.
 
+use seis_check::{check_size, nonnegative, positive, require_len};
 use std::f64::consts::PI;
 
 use ndarray::{Array2, ArrayView1};
 use rayon::prelude::*;
 use realfft::RealFftPlanner;
 
-use crate::error::{Result, SourceError, at_most, non_negative, positive, same_len};
+use crate::error::{Result, SourceError};
 
 /// Default length of the signal window (s), SourceSpec's ``win_length``;
 /// the catalog layer's, which sets the windows.
@@ -131,7 +132,7 @@ impl SpectraParams {
     /// # Errors
     /// For a value out of range.
     pub fn validate(&self) -> Result<()> {
-        non_negative("taper_halfwidth", self.taper_halfwidth)?;
+        nonnegative("taper_halfwidth", self.taper_halfwidth)?;
         if self.taper_halfwidth > 0.5 {
             return Err(SourceError::invalid(format!(
                 "taper_halfwidth must be at most 0.5, got {}",
@@ -554,22 +555,21 @@ pub fn spectra(
 ) -> Result<Spectra> {
     p.validate()?;
     let n = rows.trace.len();
-    same_len(
-        n,
-        &[
-            ("signal_start", rows.signal_start.len()),
-            ("signal_end", rows.signal_end.len()),
-            ("noise_start", rows.noise_start.len()),
-            ("noise_end", rows.noise_end.len()),
-            ("group", rows.group.len()),
-        ],
-    )?;
-    same_len(traces.len(), &[("sampling_rate", rates.len())])?;
+    for (name, len) in [
+        ("signal_start", rows.signal_start.len()),
+        ("signal_end", rows.signal_end.len()),
+        ("noise_start", rows.noise_start.len()),
+        ("noise_end", rows.noise_end.len()),
+        ("group", rows.group.len()),
+    ] {
+        require_len(name, len, n)?;
+    }
+    require_len("sampling_rate", rates.len(), traces.len())?;
     if n > MAX_ROWS {
         return Err(SourceError::invalid(format!("more than {MAX_ROWS} rows")));
     }
     for (i, &r) in rates.iter().enumerate() {
-        positive(&format!("sampling_rate[{i}]"), r)?;
+        positive("sampling_rate", r).map_err(|e| e.at(i))?;
     }
     for (i, &t) in rows.trace.iter().enumerate() {
         if t < 0 || t as usize >= traces.len() {
@@ -597,7 +597,7 @@ pub fn spectra(
             groups.push(g);
         }
     }
-    at_most(
+    check_size(
         "spectra times frequencies",
         (n + groups.len()).saturating_mul(grid.len()),
         MAX_CELLS,

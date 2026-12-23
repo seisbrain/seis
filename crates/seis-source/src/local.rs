@@ -23,6 +23,7 @@
 //! constant is Hutton & Boore's at a magnification of 2080, not the
 //! nominal 2800).
 
+use seis_check::{check_size, require_len};
 use std::f64::consts::PI;
 
 use ndarray::ArrayView1;
@@ -30,7 +31,7 @@ use rayon::prelude::*;
 use realfft::RealFftPlanner;
 use realfft::num_complex::Complex;
 
-use crate::error::{Result, SourceError, at_most, same_len};
+use crate::error::{Result, SourceError};
 use crate::peaks::{check_rows, peak_in};
 use crate::spectrum::{MAX_ROWS, Motion};
 
@@ -199,15 +200,14 @@ pub fn local_magnitudes(
     correction: DistanceCorrection,
 ) -> Result<Magnitudes> {
     let n = trace.len();
-    at_most("the number of rows", n, MAX_ROWS)?;
-    same_len(
-        n,
-        &[
-            ("start", start.len()),
-            ("end", end.len()),
-            ("distance", distance.len()),
-        ],
-    )?;
+    check_size("the number of rows", n, MAX_ROWS)?;
+    for (name, len) in [
+        ("start", start.len()),
+        ("end", end.len()),
+        ("distance", distance.len()),
+    ] {
+        require_len(name, len, n)?;
+    }
     check_rows(traces.len(), rates, trace)?;
     let rows: Vec<(f64, i64, f64, i64)> = (0..n)
         .into_par_iter()

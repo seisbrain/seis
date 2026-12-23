@@ -9,6 +9,7 @@
 
 use ndarray::ArrayView1;
 use rayon::prelude::*;
+use seis_check::{positive, require_len};
 
 use crate::error::{Result, SourceError};
 
@@ -150,9 +151,9 @@ pub(crate) fn check_rows(
     rates: ArrayView1<'_, f64>,
     trace: ArrayView1<'_, i64>,
 ) -> Result<()> {
-    crate::error::same_len(traces, &[("sampling_rate", rates.len())])?;
+    require_len("sampling_rate", rates.len(), traces)?;
     for (i, &r) in rates.iter().enumerate() {
-        crate::error::positive(&format!("sampling_rate[{i}]"), r)?;
+        positive("sampling_rate", r).map_err(|e| e.at(i))?;
     }
     for (i, &t) in trace.iter().enumerate() {
         if t < 0 || t as usize >= traces {

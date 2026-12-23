@@ -3,6 +3,7 @@
 //! FILTER_PLAY), then integration of velocity to displacement by a
 //! running sum (`x_i = dt * sum_{k <= i} v_k`).
 
+use seis_check::positive;
 use seis_waveform::butterworth::Filter;
 
 use crate::error::{IsolaError, Result};
@@ -28,11 +29,7 @@ pub fn station_filter(
     sampling_rate: f64,
     n: usize,
 ) -> Result<Option<Filter>> {
-    if !(sampling_rate.is_finite() && sampling_rate > 0.0) {
-        return Err(IsolaError::invalid(format!(
-            "sampling_rate must be positive and finite, not {sampling_rate}"
-        )));
-    }
+    positive("sampling_rate", sampling_rate)?;
     if !(freq_min.is_finite() && freq_min >= 0.0) || freq_max.is_nan() || freq_max <= freq_min {
         return Err(IsolaError::invalid(format!(
             "each station needs 0 <= freqmin < freqmax (Hz), not {freq_min} and {freq_max}"

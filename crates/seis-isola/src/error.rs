@@ -14,6 +14,12 @@ pub enum IsolaError {
     TooLarge(String),
 }
 
+impl From<seis_check::CheckError> for IsolaError {
+    fn from(e: seis_check::CheckError) -> Self {
+        Self::Invalid(e.to_string())
+    }
+}
+
 impl IsolaError {
     /// [`IsolaError::Invalid`] with a message.
     pub fn invalid(message: impl Into<String>) -> Self {

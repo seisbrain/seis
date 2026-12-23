@@ -11,6 +11,12 @@ pub enum SourceError {
     Invalid(String),
 }
 
+impl From<seis_check::CheckError> for SourceError {
+    fn from(e: seis_check::CheckError) -> Self {
+        Self::Invalid(e.to_string())
+    }
+}
+
 impl SourceError {
     /// [`SourceError::Invalid`] with a formatted message.
     pub fn invalid(message: impl Into<String>) -> Self {
@@ -20,49 +26,3 @@ impl SourceError {
 
 /// Result of the source functions.
 pub type Result<T> = std::result::Result<T, SourceError>;
-
-/// `Err` naming `name` unless `value` is finite and positive.
-pub(crate) fn positive(name: &str, value: f64) -> Result<()> {
-    if value.is_finite() && value > 0.0 {
-        Ok(())
-    } else {
-        Err(SourceError::invalid(format!(
-            "{name} must be a finite positive number, got {value}"
-        )))
-    }
-}
-
-/// `Err` naming `name` unless `value` is finite and not negative.
-pub(crate) fn non_negative(name: &str, value: f64) -> Result<()> {
-    if value.is_finite() && value >= 0.0 {
-        Ok(())
-    } else {
-        Err(SourceError::invalid(format!(
-            "{name} must be a finite number >= 0, got {value}"
-        )))
-    }
-}
-
-/// `Err` unless every array length in `lengths` equals `n`.
-pub(crate) fn same_len(n: usize, lengths: &[(&str, usize)]) -> Result<()> {
-    for (name, len) in lengths {
-        if *len != n {
-            return Err(SourceError::invalid(format!(
-                "{name} has {len} values, expected {n}"
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// `Err` naming `what` if `n` is above `max` (inputs broadcast to lengths
-/// with no memory behind them must not size the outputs).
-pub(crate) fn at_most(what: &str, n: usize, max: usize) -> Result<()> {
-    if n <= max {
-        Ok(())
-    } else {
-        Err(SourceError::invalid(format!(
-            "{what}: {n} is more than {max}"
-        )))
-    }
-}

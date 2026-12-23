@@ -538,16 +538,9 @@ reference:
       desc: Relative relocation by hierarchical clustering of differential times.
       contents:
         - locate.growclust.relocate
-        - locate.growclust.relocate_tables
-        - locate.growclust.relocate_arrays
-        - locate.growclust.travel_time_tables
-        - locate.growclust.table_grid
-        - locate.growclust.TravelTimeTables
-        - locate.growclust.DEFAULTS
-        - locate.growclust.LIMITS
-        - locate.growclust.RESULT_COLUMNS
+        - locate.growclust.SETTINGS
     - subtitle: GrowClust files
-      desc: The *_inputs readers give the tables of relocate_tables; read_catalog and read_clusters give the output files as written.
+      desc: The *_inputs readers give the inputs of relocate; read_catalog and read_clusters give the output files as written.
       contents:
         - locate.growclust.io.read_evlist_inputs
         - locate.growclust.io.read_stlist_inputs

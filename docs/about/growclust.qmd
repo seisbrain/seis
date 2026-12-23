@@ -13,13 +13,13 @@ Background on `seis.locate.growclust`: where it comes from, how it was made and 
 
 GrowClust merges events into clusters, the most similar event pairs first, and relocates the two clusters of each merger relative to each other by a grid search that minimises the L1 norm of the differential-time residuals [@trugman2017]. The core works in km internally; the formulas below are in the API's metres and seconds.
 
-Before clustering, an observation is kept if its correlation coefficient is at least `min_cc_keep` (and it is a P time with `p_only`), and an event pair is kept if it has a kept observation, at least `min_good` good ones (defined below) and a mean correlation over all its observations of at least `min_pair_cc`. Event pairs are then ranked by their similarity coefficient [@trugman2017, eq. 1]:
+Before clustering, an observation is kept if its correlation coefficient is not negative, and an event pair is kept if it has a kept observation, at least `min_obs` good ones (defined below) and a mean correlation over all its observations of at least `rpsavgmin`. Event pairs are then ranked by their similarity coefficient [@trugman2017, eq. 1]:
 
 $$
 Z_{ij} = \sum_{k} c_{ij,k} \qquad \text{over } c_{ij,k} \ge c_{\min} \text{ and } \Delta_k \le \Delta_{\max},
 $$
 
-where $c_{ij,k}$ is the correlation coefficient (`cc`, the paper's $r_{ij,k}$) of events $i$ and $j$ at observation $k$, $c_{\min}$ is `min_cc`, $\Delta_k$ is the epicentral distance (m) of the station from the pair's mean epicentre and $\Delta_{\max}$ is `max_pair_station_distance`; these are the good observations. A pair with no good observation has $Z_{ij} = 0$ and comes last. GrowClust3D ranks by the mean of the `nbeststa` ($n_b$) largest correlations of all of a pair's kept observations instead, filling a pair with fewer than $n_b$ with `min_cc_keep`/2, as GrowClust3D.jl does [@trugman2023]:
+where $c_{ij,k}$ is the correlation coefficient (`cc`, the paper's $r_{ij,k}$) of events $i$ and $j$ at observation $k$, $c_{\min}$ is `min_cc`, $\Delta_k$ is the epicentral distance (m) of the station from the pair's mean epicentre and $\Delta_{\max}$ is `max_station_distance`; these are the good observations. A pair with no good observation has $Z_{ij} = 0$ and comes last. GrowClust3D ranks by the mean of the `nbeststa` ($n_b$) largest correlations of all of a pair's kept observations instead, with zeros for a pair that has fewer than $n_b$, as GrowClust3D.jl does with the default settings [@trugman2023]:
 
 $$
 Z_{ij}^{\mathrm{3D}} = \frac{1}{n_b} \sum_{m=1}^{n_b} c_{ij,(m)},
@@ -33,13 +33,13 @@ $$
 r_k = \left[ T_k(\mathbf{c}_A + \mathbf{o}^i) + \delta t^i - T_k(\mathbf{c}_B + \mathbf{o}^j) - \delta t^j \right] - \mathrm{dt}_k^{ij},
 $$
 
-the predicted minus the observed differential time, as GrowClust computes it, where event $i$ is in $A$ and $j$ in $B$, $\mathrm{dt}_k^{ij}$ is the observed differential time of event $i$ minus event $j$ (s; `dt` less any `origin_time_correction`, with the pair's events swapped and the sign changed where event 1 is in $B$), $T_k$ is the travel time (s) to the station of observation $k$, $\mathbf{c}_A$ and $\mathbf{c}_B$ are trial centroids of the two clusters (m), and $\mathbf{o}$ and $\delta t$ are an event's offsets from its cluster's centroid (m) and origin time (s), which the merger does not change. The two centroids move symmetrically, $\mathbf{c}_A = \mathbf{c}_0 + \boldsymbol{\delta}$ and $\mathbf{c}_B = \mathbf{c}_0 - \boldsymbol{\delta}$ about the midpoint $\mathbf{c}_0$ of the current centroids, and $\boldsymbol{\delta}$ is found by a grid search of 27 trials about the best so far, with half-widths that start at `boxwid`/2 (adjusted in depth near the surface) and shrink by a factor 0.67 (GrowClust3D: 2/3) in each of `n_iterations` steps. With `norm=1` (the default) each trial's misfit is the L1 norm [@trugman2017, eq. 2]:
+the predicted minus the observed differential time, as GrowClust computes it, where event $i$ is in $A$ and $j$ in $B$, $\mathrm{dt}_k^{ij}$ is the observed differential time of event $i$ minus event $j$ (s; `dt` less any `origin_time_correction`, with the pair's events swapped and the sign changed where event 1 is in $B$), $T_k$ is the travel time (s) to the station of observation $k$, $\mathbf{c}_A$ and $\mathbf{c}_B$ are trial centroids of the two clusters (m), and $\mathbf{o}$ and $\delta t$ are an event's offsets from its cluster's centroid (m) and origin time (s), which the merger does not change. The two centroids move symmetrically, $\mathbf{c}_A = \mathbf{c}_0 + \boldsymbol{\delta}$ and $\mathbf{c}_B = \mathbf{c}_0 - \boldsymbol{\delta}$ about the midpoint $\mathbf{c}_0$ of the current centroids, and $\boldsymbol{\delta}$ is found by a grid search of 27 trials about the best so far, with half-widths that start at `boxwid`/2 (adjusted in depth near the surface) and shrink by a factor 0.67 (GrowClust3D: 2/3) in each of `nit` steps. With `irelonorm=1` (the default) each trial's misfit is the L1 norm [@trugman2017, eq. 2]:
 
 $$
 \Phi = \sum_k \left\lvert r_k - \tau \right\rvert, \qquad \tau = \operatorname{med}_k(r_k),
 $$
 
-where $\tau$ is the origin-time difference (s) of cluster $B$ relative to $A$, the origin-time shift that minimises the norm; the merger shifts the origin times of $A$ by $-\tau/2$ and those of $B$ by $+\tau/2$. With `norm=2` the misfit is $\sum_k (r_k - \tau)^2$ with $\tau$ the mean, and with `norm=3` it is $\sum_k w_k (r_k - \tau)^2$ with $\tau$ the weighted mean, the weights $w_k = 1 / (0.1\ \mathrm{s} + \lvert r_k - \tau \rvert)$ updated from the previous mean over 10 iterations. The residuals are not weighted by their correlation coefficients: those only rank the pairs and select the data.
+where $\tau$ is the origin-time difference (s) of cluster $B$ relative to $A$, the origin-time shift that minimises the norm; the merger shifts the origin times of $A$ by $-\tau/2$ and those of $B$ by $+\tau/2$. With `irelonorm=2` the misfit is $\sum_k (r_k - \tau)^2$ with $\tau$ the mean, and with `irelonorm=3` it is $\sum_k w_k (r_k - \tau)^2$ with $\tau$ the weighted mean, the weights $w_k = 1 / (0.1\ \mathrm{s} + \lvert r_k - \tau \rvert)$ updated from the previous mean over 10 iterations. The residuals are not weighted by their correlation coefficients: those only rank the pairs and select the data.
 
 The merger is accepted if neither relocated centroid is shallower than the shallowest catalog event or the datum, whichever is shallower, if their centroids end at most `distmax2` apart (and started at most `distmax` apart), if the shift of each cluster of at least `nclustshiftmin` events, less the shift of the combined centroid, is at most `hshiftmax` horizontally and `vshiftmax` vertically, and if the residual statistics of the best trial are at most `max_rms` and `rmedmax`:
 
@@ -47,7 +47,7 @@ $$
 \mathrm{rms} = \sqrt{\frac{1}{n} \sum_{k=1}^{n} \left(r_k - \tau\right)^2}, \qquad r_{\mathrm{med}} = \operatorname{med}_k \left\lvert r_k - \tau \right\rvert,
 $$
 
-for the $n$ residuals of the merger (GrowClust3D takes $r_{\mathrm{med}}$ about the median of the $r_k - \tau$, the same as here for `norm=1`, and also rejects $\lvert \tau \rvert$ above `torgdifmax`). The paper also describes a minimum ratio of observed to possible links between the two clusters; neither the GrowClust program nor seis applies one. An accepted merger joins the two clusters and moves the merged cluster so that its centroid is the mean catalog location of its events and its mean origin-time offset is zero [@trugman2017]:
+for the $n$ residuals of the merger (GrowClust3D takes $r_{\mathrm{med}}$ about the median of the $r_k - \tau$, the same as here for `irelonorm=1`, and also rejects $\lvert \tau \rvert$ above `torgdifmax`). The paper also describes a minimum ratio of observed to possible links between the two clusters; neither the GrowClust program nor seis applies one. An accepted merger joins the two clusters and moves the merged cluster so that its centroid is the mean catalog location of its events and its mean origin-time offset is zero [@trugman2017]:
 
 $$
 \frac{1}{N_C} \sum_{e \in C} \mathbf{x}_e = \frac{1}{N_C} \sum_{e \in C} \mathbf{x}_e^{\mathrm{cat}}, \qquad \sum_{e \in C} \delta t_e = 0,
@@ -55,15 +55,15 @@ $$
 
 where $\mathbf{x}_e$ is the location of event $e$ of the merged cluster $C$ of $N_C$ events (latitude, longitude and depth for GrowClust, projected coordinates for GrowClust3D) and $\mathbf{x}_e^{\mathrm{cat}}$ its catalog location. Relocation is therefore relative: a cluster keeps the catalog centroid of its events.
 
-The reported `rms_p`, `rms_s` and `standard_error` of an event are the root mean squares of its final residuals $r_k$ (P, S, both) over its good observations with events of its own cluster, with the relocated origin times in $\delta t$ (no $\tau$ is subtracted).
+The reported RMS residuals of an event (those of P and S in the comment, of both in `standard_error`) are the root mean squares of its final residuals $r_k$ (P, S, both) over its good observations with events of its own cluster, with the relocated origin times in $\delta t$ (no $\tau$ is subtracted).
 
-With `n_bootstrap` $B$ resamples, each draws the kept observations with replacement (`samp_type=2`: $N_{\mathrm{ph}}$ draws from all of them; `samp_type=1`: within each pair, as many as it has) and reruns the clustering from the catalog, a resampled pair needing at least three observations (GrowClust3D: `min_good` - 2 good ones). The uncertainties are the median absolute deviations of the $B$ resampled locations of each event [@trugman2017, eq. 3]:
+With `n_bootstrap` $B$ resamples, each draws the kept observations with replacement (`samp_type=2`: $N_{\mathrm{ph}}$ draws from all of them; `samp_type=1`: within each pair, as many as it has) and reruns the clustering from the catalog, a resampled pair needing at least three observations (GrowClust3D: `min_obs` - 2 good ones). The uncertainties are the median absolute deviations of the $B$ resampled locations of each event [@trugman2017, eq. 3]:
 
 $$
 \mathrm{MAD}(X) = \operatorname{med}_b \left\lvert X_b - \operatorname{med}(X) \right\rvert,
 $$
 
-unscaled (not multiplied by 1.4826), for the depth (`depth_uncertainty`, m) and the origin time (`time_uncertainty`, s); `horizontal_uncertainty` (m) is $\sqrt{\mathrm{MAD}_{\mathrm{east}}^2 + \mathrm{MAD}_{\mathrm{north}}^2}$, with the MADs of latitude and longitude converted to m at the event's latitude (GrowClust3D: of the projected coordinates). Uncertainties need at least 3 resamples (GrowClust3D: 2). seis draws uniformly with an independent random stream per resample, where the original draws its first and last observation half as often, and keeps the first pair in the bootstrap's ranking ([PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-growclust/PORTING.md)).
+unscaled (not multiplied by 1.4826), for the depth (m) and the origin time (s); the horizontal uncertainty (m) is $\sqrt{\mathrm{MAD}_{\mathrm{east}}^2 + \mathrm{MAD}_{\mathrm{north}}^2}$, with the MADs of latitude and longitude converted to m at the event's latitude (GrowClust3D: of the projected coordinates). Uncertainties need at least 3 resamples (GrowClust3D: 2). seis draws uniformly with an independent random stream per resample, where the original draws its first and last observation half as often, and keeps the first pair in the bootstrap's ranking ([PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-growclust/PORTING.md)).
 
 ## How it was made
 
@@ -89,7 +89,7 @@ The `synthetic3d` example's differential times come from a laterally varying mod
 #| code-summary: "Setup: both relocations"
 import seis.locate.growclust as grow
 import seis.locate.nonlinloc as nll
-from seis import examples, locate
+from seis import examples
 from seis.core import channel_table, grid
 
 ex, ex3 = examples.load(), examples.load("synthetic3d")
@@ -97,10 +97,9 @@ dt3 = ex3.differential_times
 used = channel_table(ex3.inventory).merge(dt3[["network", "station"]].drop_duplicates())
 labels = set(map(grid.station_label, used.network, used.station, used.location))
 grids = nll.travel_time_grids(ex3.inventory, ex3.model, labels=sorted(labels))
-events = locate.events_table(ex3.catalog)
 kw = dict(differential_times=dt3, fill_cc=1.0)
-three_d = grow.relocate_tables(events, ex3.inventory, grids=grids, **kw)
-one_d = grow.relocate_tables(events, ex3.inventory, ex.model, **kw)
+three_d = grow.relocate(ex3.catalog, ex3.inventory, grids=grids, **kw)
+one_d = grow.relocate(ex3.catalog, ex3.inventory, ex.model, **kw)
 ```
 
 ```{python}
@@ -111,13 +110,15 @@ from seis.core import proj
 frame = proj.Projection.from_string(ex3.model[0].attrs["projection"])
 
 
-def spread(table):
+def spread(catalog):
     """RMS distance (m) of the clustered events from the truth, about
     their centroid."""
-    on = (table["cluster_size"] > 1).to_numpy()
-    x, y = frame.to_xy(table["latitude"].to_numpy(), table["longitude"].to_numpy())
-    tx, ty = frame.to_xy(ex3.truth["latitude"].values, ex3.truth["longitude"].values)
-    d = np.column_stack([x - tx, y - ty, table["depth"] - ex3.truth["depth"]])[on]
+    new = catalog.origins.query("preferred and cluster_size > 1")
+    true = ex3.truth.set_index("event_id").loc[new["event_id"]]
+    x, y = frame.to_xy(new["latitude"].to_numpy(), new["longitude"].to_numpy())
+    tx, ty = frame.to_xy(true["latitude"].to_numpy(), true["longitude"].to_numpy())
+    depth = new["depth"].to_numpy() - true["depth"].to_numpy()
+    d = np.column_stack([x - tx, y - ty, depth])
     return np.sqrt(((d - d.mean(axis=0)) ** 2).sum(axis=1).mean())
 
 
@@ -130,13 +131,14 @@ print(f"3D model: {spread(three_d):.0f} m, layered model: {spread(one_d):.0f} m"
 - **Velocity model:** GrowClust interpolates between model points; seis uses thin constant layers (`gradient_step`) and does not round the fine model.
 - **Bootstrap:** one random stream per resample (independent of the thread count); fixes the original's broken nonzero `iseed` (gfortran), non-uniform resampling and skipped first pair.
 - **Limits and errors:** no array limits; where the original stops (e.g. an origin-time correction above 50 s), `ValueError`.
-- **`tdifmax`** also drops large negative times, with a warning.
+- **`tdifmax`** is fixed at 30 s, and a large negative time is an error too, where the original stops at positive ones alone.
+- **Both orders:** a pair of events given both as A, B and as B, A is an error. The original takes them as two pairs.
 - **Station elevation:** each station is given the elevation of its sensor, the inventory's elevation less the channel's burial depth (the original takes one elevation per station; see [Stations](../user-guide/basics.qmd#stations)).
 - **Datum:** the mean elevation of the stations used, not all listed; depths are below sea level, not the datum.
 - **Above the model:** events relocated above the model top are listed by a `SearchEdgeWarning` (the original writes them silently).
 - **Not relocated:** the events that no cluster took in are counted in a `LocationFailedWarning`, with the reason in the result (the original writes their input locations).
-- **Differential times:** one table with HypoDD ([differential times](../user-guide/io.qmd#differential-times)). `dt` less its `origin_time_correction` is relocated, where the original ignores dt.cc's OTC (the xcordata reader keeps it, and leaves out an unknown one, −999, with a warning); rxcor is `cc`, or `fill_cc` where none was measured; phases are 0 (P) and 1 (S) in `relocate_arrays` and `parse_xcor`, not the file's 1 and 2.
-- **GrowClust3D grids:** NonLinLoc's `AZIMUTHAL_EQUIDIST`, `SIMPLE` and `SDC` grids work, with NonLinLoc's ellipsoids, and projections compare exactly (`==`). GrowClust3D reads them with PROJ's ellipsoids, and `AZIMUTHAL_EQUIDIST`, which is spherical in NonLinLoc, as PROJ's `aeqd`: positions differ by 4 mm in 100 000 m with `WGS-84` and 4.1 m with `International`, up to 0.33% of the distance with `AZIMUTHAL_EQUIDIST` at 36°N (0.67% at the equator).
+- **Differential times:** one table with HypoDD ([differential times](../user-guide/io.qmd#differential-times)). `dt` less its `origin_time_correction` is relocated, where the original ignores dt.cc's OTC (the xcordata reader keeps it, and leaves out an unknown one, −999, with a warning); rxcor is `cc`, or `fill_cc` where none was measured; a time with a negative correlation is not used, as with the original's `rmincut` of 0.
+- **GrowClust3D grids:** a station with S times and no S grid is an error, where GrowClust3D scales its P grid by Vp/Vs. NonLinLoc's `AZIMUTHAL_EQUIDIST`, `SIMPLE` and `SDC` grids work, with NonLinLoc's ellipsoids, and projections compare exactly (`==`). GrowClust3D reads them with PROJ's ellipsoids, and `AZIMUTHAL_EQUIDIST`, which is spherical in NonLinLoc, as PROJ's `aeqd`: positions differ by 4 mm in 100 000 m with `WGS-84` and 4.1 m with `International`, up to 0.33% of the distance with `AZIMUTHAL_EQUIDIST` at 36°N (0.67% at the equator).
 - **Catalogs:** events without a depth are left out with an `EventSkippedWarning` (not put at 0 m); new origins carry the arrivals of the origin they started from (distances and azimuths recomputed, no takeoff angles or residuals); depth and time MAD uncertainties are recorded at confidence level 50 (the horizontal one, the quadrature sum of the east and north MADs, without a level).
 - **3D models:** `seis.locate.nonlinloc.travel_time_grids` computes a 3D velocity model's grids, by an explicit call.
 
@@ -144,23 +146,19 @@ Every deviation, with the original routine, the reason and its test: [PORTING.md
 
 ## Controls of the original
 
-The keyword for each control-file, `grow_params.f90` or GrowClust3D.jl name. A keyword with no cross-program meaning keeps the original's name.
+What stands for each name of the control file, `grow_params.f90` and GrowClust3D.jl. Those of [`settings`](../user-guide/growclust.qmd#settings) keep their names.
 
-| Original | Keyword |
+| Original | seis |
 |---|---|
 | `fin_vzmdl` | `velocity_model` |
 | `ttabsrc = nllgrid`, `fdir_ttab` | `grids` |
-| `proj`, `lat0`, `lon0`, `rotANG` | `projection` |
-| `rmin`, `delmax`, `rmincut` | `min_cc`, `max_pair_station_distance`, `min_cc_keep` |
-| `rpsavgmin`, `ngoodmin`, `iponly` | `min_pair_cc`, `min_good`, `p_only` |
-| `tdifmax`, `rmsmax`, `rmedmax` | `tdifmax`, `max_rms`, `rmedmax` |
-| `distmax`, `distmax2`, `hshiftmax`, `vshiftmax`, `nclustshiftmin` | same names |
-| `boxwid`, `nit`, `irelonorm` | `boxwid`, `n_iterations`, `norm` |
-| `rayparam_min`, `vpvs_factor` | `min_ray_parameter`, `vp_vs_ratio` |
-| `tt_dep0`, `tt_dep1`, `tt_ddep` | `min_depth`, `max_depth`, `depth_spacing` (m) |
-| `tt_del0`, `tt_del1`, `tt_ddel` | `min_distance`, `max_distance`, `distance_spacing` (m) |
-| `nboot`, `samp_type`, `iseed` | `n_bootstrap`, `samp_type`, `seed` |
-| `maxlink`, `nbeststa`, `torgdifmax`, `shallowmode` (GrowClust3D) | `maxlink`, `nbeststa`, `torgdifmax`, `shallow` |
+| `proj`, `lat0`, `lon0`, `rotANG` | the projection of the `grids` |
+| `rmin`, `delmax`, `rmsmax`, `ngoodmin` | `min_cc`, `max_station_distance`, `max_rms`, `min_obs` |
+| `nboot`, `iseed` | `n_bootstrap`, `seed` |
+| `rmincut`, `iponly` | select rows of the differential times |
+| `tdifmax` | fixed at 30 s |
+| `rpsavgmin`, `distmax`, `distmax2`, `hshiftmax`, `vshiftmax`, `nclustshiftmin`, `rmedmax`, `boxwid`, `nit`, `irelonorm`, `samp_type`, `rayparam_min`, `vpvs_factor`, `tt_dep0`, `tt_dep1`, `tt_ddep`, `tt_del0`, `tt_del1`, `tt_ddel` | `settings` |
+| `maxlink`, `nbeststa`, `torgdifmax`, `shallowmode` (GrowClust3D) | `settings` of a run with `grids` |
 
 ## Licence and attribution
 
@@ -170,7 +168,7 @@ GrowClust is Copyright 2016-2024 Daniel T. Trugman (with Peter M. Shearer), and 
 
 - **Errors with catalog times:** too small, in the original as in seis, as the times share picks. The depth MAD held the true relative depth in 36% of the events of made-up clusters in GrowClust and in 40% in seis; a MAD holds 50%.
 - **Equal similarities:** GrowClust has no rule for pairs of equal similarity, and their order in the input decides which merges first, in the original as in seis. With catalog times of one `cc` most pairs tie. In a case study of 2,658 events 91 % of the pairs did, and two clusters of 496 and 397 events merged or stayed apart depending on two of 7.9 million times, or on the order of the pairs.
-- **Not included:** reading the control file (its settings are keywords), writing GrowClust's output files, and binary `xcordata`.
+- **Not included:** reading the control file (its numbers are [options and settings](../user-guide/growclust.qmd#from-growclust-files)), writing GrowClust's output files, and binary `xcordata`.
 - **GrowClust3D:** per-station 1D tables (`ttabsrc = "trace"`) and cubic grid interpolation are not ported; give per-station 1D times as distance grids.
 
 ## References

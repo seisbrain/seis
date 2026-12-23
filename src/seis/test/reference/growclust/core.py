@@ -350,7 +350,7 @@ def control_file(max_depth: float, max_distance: float, values: dict) -> str:
     and ``settings`` of `relocate()`, in seis's units (m, s/m), written in
     GrowClust's km and s/km.
     """
-    v = {**CONTROL, **values}
+    v: dict = {**CONTROL, **values}
     dep1 = math.ceil(max_depth * 1.5 + 10.0)
     del1 = math.ceil(max_distance + 20.0)
     table = {

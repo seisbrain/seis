@@ -1,6 +1,6 @@
 """Synthetic GrowClust benchmark data: clustered events, the EXAMPLE's
-stations and velocity model, and dt.cc differential times from the port's
-1-D tables (the datasets timed in PORTING.md, "Performance").
+stations and velocity model, and dt.cc differential times from TauP's
+travel times (as the datasets timed in PORTING.md, "Performance").
 
 usage: python make_dataset.py OUTDIR N_EVENTS TARGET_DTS [SEED]
 
@@ -17,8 +17,10 @@ import os
 import sys
 
 import numpy as np
-from seis._seis.growclust import TravelTimeTables
 from scipy.spatial import cKDTree
+
+import seis.io as sio
+from seis import taup
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EX = os.path.join(HERE, "..", "..", "..", "vendor", "growclust", "EXAMPLE")
@@ -37,22 +39,18 @@ sname = np.array([s[0] for s in st])
 slat = np.array([float(s[1]) for s in st])
 slon = np.array([float(s[2]) for s in st])
 vz = np.loadtxt(os.path.join(EX, "IN", "vzmodel.txt"))
-# the binding takes and gives m and m/s, the files and this script km
-tabs = TravelTimeTables(
-    1e3 * vz[:, 0],
-    1e3 * vz[:, 1],
-    1e3 * vz[:, 2],
+model = sio.read_velocity_model(
+    os.path.join(EX, "IN", "vzmodel.txt"),
+    format="growclust.vzmodel",
     vp_vs_ratio=1.732,
-    min_ray_parameter=0.0,
-    min_depth=0.0,
-    max_depth=26e3,
-    depth_spacing=1e3,
-    min_distance=0.0,
-    max_distance=200e3,
-    distance_spacing=2e3,
 )
-D, Z = np.asarray(tabs.distance) / 1e3, np.asarray(tabs.depth) / 1e3
-TP, TS = np.asarray(tabs.p), np.asarray(tabs.s)
+# seis takes and gives m, the files and this script km
+table = taup.travel_time_table(
+    model, grid_spacing=1e3, max_distance=200e3, max_depth=26e3
+).pivot(index=["phase", "distance"], columns="depth", values="time")
+TP, TS = table.loc["P"], table.loc["S"]
+D, Z = TP.index.to_numpy() / 1e3, TP.columns.to_numpy() / 1e3
+TP, TS = TP.to_numpy(), TS.to_numpy()
 
 
 def tt(table, d, z):
@@ -190,7 +188,7 @@ np.savez(
     event_1=e1,
     event_2=e2,
     station=rs,
-    phase=rph - 1,  # (relocate_arrays' codes: 0 P, 1 S; the files' 1 and 2)
+    phase=rph - 1,  # (seis's codes: 0 P, 1 S; the files' 1 and 2)
     dt=tdif,
     cc=rx,
     true_x=x,

@@ -154,7 +154,7 @@ def relocate(
     if (velocity_model is None) == (grids is None):
         raise ValueError("give either a velocity_model or grids")
     if grids is None:
-        velocity_model = _checked_1d(velocity_model, "GrowClust", THREE_D_ALTERNATIVE)
+        model = _checked_1d(velocity_model, "GrowClust", THREE_D_ALTERNATIVE)
         settings = check_settings(
             settings, SETTINGS, _GRID_SETTINGS, "a velocity_model"
         )
@@ -180,7 +180,7 @@ def relocate(
     channels = channel_table(stations)
     events, sites, arrays = inputs(tables, channels, differential_times, fill_cc)
     if grids is None:
-        out, top = _relocate_1d(arrays, sites, velocity_model, params)
+        out, top = _relocate_1d(arrays, sites, model, params)
     else:
         out, top = _relocate_3d(arrays, sites, grids, params)
     if out["warnings"]:

@@ -1,6 +1,6 @@
 """3-D benchmark inputs for a make_dataset.py dataset: P travel-time volume
 grids per station in NonLinLoc format (float, 0.5 km spacing, sampled from
-the same 1-D tables; events and stations projected with tmerc; GrowClust3D
+TauP's travel times; events and stations projected with tmerc; GrowClust3D
 derives S with Vp/Vs 1.732), and GrowClust3D.jl control files.
 
 usage: python make_grids.py DATASET
@@ -15,8 +15,9 @@ import shutil
 import sys
 
 import numpy as np
-from seis._seis.growclust import TravelTimeTables
 
+import seis.io as sio
+from seis import taup
 from seis.core.proj import Projection
 
 ds = sys.argv[1]
@@ -27,23 +28,16 @@ for sub in ("in", "grids", "out"):
 lat0, lon0 = float(d["lat0"]), float(d["lon0"])
 proj = Projection.from_proj("tmerc", "WGS84", lat0, lon0, 0.0)
 sx, sy = (v / 1e3 for v in proj.to_xy(d["slat"], d["slon"]))
-vz = np.loadtxt(f"{ds}/IN/vzmodel.txt")
-# seis takes and gives m and m/s, the files and this script km
-tabs = TravelTimeTables(
-    1e3 * vz[:, 0],
-    1e3 * vz[:, 1],
-    1e3 * vz[:, 2],
-    vp_vs_ratio=1.732,
-    min_ray_parameter=0.0,
-    min_depth=0.0,
-    max_depth=26e3,
-    depth_spacing=1e3,
-    min_distance=0.0,
-    max_distance=200e3,
-    distance_spacing=2e3,
+model = sio.read_velocity_model(
+    f"{ds}/IN/vzmodel.txt", format="growclust.vzmodel", vp_vs_ratio=1.732
 )
-D, Z = np.asarray(tabs.distance) / 1e3, np.asarray(tabs.depth) / 1e3
-TP = np.asarray(tabs.p)
+# seis takes and gives m, the files and this script km
+rows = taup.travel_time_table(
+    model, grid_spacing=1e3, max_distance=200e3, max_depth=26e3
+)
+TP = rows[rows["phase"] == "P"].pivot(index="distance", columns="depth", values="time")
+D, Z = TP.index.to_numpy() / 1e3, TP.columns.to_numpy() / 1e3
+TP = TP.to_numpy()
 
 
 def tt(dist, z):

@@ -240,7 +240,7 @@ def test_tiny_negative_weights_keep_their_flag(tmp_path):
         max_observations=2,
         max_pair_station_distance=200000.0,
     )
-    reference.relocate(*args, workdir=tmp_path, min_obs_ct=2, solver="lsqr", **ph)
+    reference.relocate(*args, workdir=tmp_path, min_obs=2, solver="lsqr", **ph)
     lines = (tmp_path / "phase.dat").read_text().splitlines()
     first = lines[1 : next(i for i, x in enumerate(lines) if i and x[0] == "#")]
     assert len(first) == len(origin.arrivals)
@@ -301,7 +301,7 @@ def test_reference_inputs_keep_exact_values(noisy, tmp_path):
         travel_time_1=values + tt2,
         travel_time_2=tt2,
     )
-    kw = dict(BOTH, workdir=tmp_path, min_obs_cc=4, solver="lsqr")
+    kw = dict(BOTH, workdir=tmp_path, solver="lsqr")
     datum = float(km_model(model)["depth"].values[0])
     stas = first_channels(channel_table(stations))
     elevation = receiver_elevation(stas) + datum * 1000.0
@@ -486,7 +486,7 @@ def test_cross_correlation_and_datum_match(noisy, tmp_path):
         max_pair_station_distance=200000.0,
     )[DT_COLUMNS]
     cc = dt.assign(weight=0.8)
-    kw = dict(solver="svd", min_obs_cc=4)
+    kw = dict(solver="svd")
     ours = hypodd.relocate(
         noisy.catalog,
         noisy.inventory,
@@ -540,7 +540,7 @@ def test_origin_time_corrections_match(noisy, tmp_path):
             cc.assign(dt=cc["dt"] - otc[::-1]).drop(columns="origin_time_correction"),
         ]
     )
-    kw = dict(solver="svd", min_obs_cc=4)
+    kw = dict(solver="svd")
     args = (noisy.catalog, noisy.inventory, noisy.model)
     ours = hypodd.relocate(*args, differential_times=table, **SMALL, **kw)
     same = hypodd.relocate(*args, differential_times=corrected, **SMALL, **kw)
@@ -654,7 +654,7 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
         model,
         catalog_dt=dt,
         max_centroid_distance=200000.0,
-        min_obs_ct=4,
+        min_obs=4,
         solver="lsqr",
         iterations=it,
     )
@@ -883,7 +883,6 @@ class TestNumbering:
             model,
             cross_dt=dt,
             workdir=path,
-            min_obs_cc=4,
             **BOTH,
         )
         numbers = event_numbers(cat)
@@ -936,8 +935,7 @@ def test_read_inputs_matches_the_compiled_hypodd(tmp_path, data, top_shift):
         data=data,
         top_shift=top_shift,
         solver="svd",
-        min_obs_ct=4,
-        min_obs_cc=4,
+        min_obs=4,
     )
     run_program("hypoDD", ["hypoDD.inp"], cwd=tmp_path, timeout=300)
     reloc = io.read_reloc(tmp_path / "hypoDD.reloc")

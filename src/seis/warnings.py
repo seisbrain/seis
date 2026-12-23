@@ -337,8 +337,9 @@ class QualityWarning(SeisWarning):
 class UnlinkedGroupsWarning(QualityWarning):
     """
     Groups of events that no differential time links, which HypoDD relocated as
-    one cluster: their positions relative to each other mean nothing. Its
-    clustering is off where ``min_obs_ct`` and ``min_obs_cc`` ask for no links.
+    one cluster: their positions relative to each other mean nothing. Pairs lost
+    in the iterations can leave them so, and so does ``min_obs`` 0, which turns
+    clustering off.
     """
 
 

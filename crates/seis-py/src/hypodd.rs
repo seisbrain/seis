@@ -399,8 +399,8 @@ fn iteration_array(sets: &[IterationSet]) -> Array2<f64> {
 
 // The hypoDD parameters (keyword arguments of :func:`relocate`).
 settings! { HypoddConfig {
-    phases, "max_centroid_distance" => max_dist as Metres, "min_obs_cc" => obs_cc,
-    "min_obs_ct" => obs_ct, "min_pair_station_distance" => min_ds as Metres,
+    phases, "max_centroid_distance" => max_dist as Metres, min_obs,
+    "min_pair_station_distance" => min_ds as Metres,
     "max_pair_station_distance" => max_ds as Metres, "max_azimuthal_gap" => max_gap,
     start, solver, remove_airquakes, cluster,
 } }
@@ -948,8 +948,7 @@ fn parse_hypodd_inp<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyD
     d.set_item("model_vs", metres(p.model.vs()).into_pyarray(py))?;
     d.set_item("phases", p.phases.put(py)?)?;
     d.set_item("max_centroid_distance", m(p.max_dist))?;
-    d.set_item("min_obs_cc", p.obs_cc)?;
-    d.set_item("min_obs_ct", p.obs_ct)?;
+    d.set_item("min_obs", p.min_obs)?;
     d.set_item("min_pair_station_distance", m(p.min_ds))?;
     d.set_item("max_pair_station_distance", m(p.max_ds))?;
     d.set_item("max_azimuthal_gap", p.max_gap)?;
@@ -1230,7 +1229,10 @@ fn event_status(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
             "invalid cross-correlation differential time",
         ),
         (EventStatus::Unlinked, "no usable differential times"),
-        (EventStatus::Isolated, "too few links to other events"),
+        (
+            EventStatus::Isolated,
+            "no pair with min_obs differential times",
+        ),
         (
             EventStatus::RemovedByCutoff,
             "all data removed by the cutoffs or as too light",

@@ -91,7 +91,7 @@ len(dt)
 | `differential_times` | required | Catalog and cross-correlation differential times (the table `seis.locate.check_differential_times` checks, dt in s). |
 | `phases` | `"PS"` | `"P"`, `"S"` or `"PS"`. |
 | `max_centroid_distance` | 150000 | Largest station distance (m) from the cluster centroid. |
-| `min_obs_ct`, `min_obs_cc` | 8, 0 | Catalog and cross-correlation observations linking a pair into a cluster. Give `min_obs_cc` 4 to 8 with cross-correlation times only: 0 then relocates groups that nothing links as one cluster (`UnlinkedGroupsWarning`). |
+| `min_obs` | 8 | Pairs with at least this many differential times, of either kind, link events into clusters. Give a lower number where few stations record each pair, and 0 to relocate all events as one cluster. |
 | `solver` | `"svd"` | `"svd"` (errors; ≤ 200 events in a cluster) or `"lsqr"` (any number; no errors, and [a damping to choose](#large-clusters)). |
 | `iterations` | for the data given | (n, 10) array ([below](#iteration-sets)). |
 

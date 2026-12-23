@@ -53,7 +53,7 @@ class TestUnlinkedGroups:
         return cc_times[a == b]
 
     def test_groups_relocated_as_one_are_told(self, dataset, apart):
-        out, told = run(hdd, dataset, apart)
+        out, told = run(hdd, dataset, apart, min_obs=0)
         assert out.origins.query("preferred")["cluster"].nunique() == 1
         message = told[sw.UnlinkedGroupsWarning]
         assert message.startswith("1 cluster(s) with groups of events")
@@ -64,10 +64,10 @@ class TestUnlinkedGroups:
         between = cc_times.drop(apart.index).assign(kind="ct", cc=np.nan)
         dt = pd.concat([apart, between], ignore_index=True)
         rows = [[5, 1, 1, -9, -9, ct, ct, -9, -9, 1] for ct in (0, 1)]
-        _, told = run(hdd, dataset, dt, min_obs_ct=0, iterations=rows[:1])
+        _, told = run(hdd, dataset, dt, min_obs=0, iterations=rows[:1])
         message = told[sw.UnlinkedGroupsWarning]
         assert message.endswith("1 (groups of 7, 5 events)")
-        _, told = run(hdd, dataset, dt, min_obs_ct=0, iterations=rows[1:])
+        _, told = run(hdd, dataset, dt, min_obs=0, iterations=rows[1:])
         assert sw.UnlinkedGroupsWarning not in told
 
     def test_a_negative_type_weight_links(self, dataset, cc_times):
@@ -85,13 +85,14 @@ class TestUnlinkedGroups:
         """Pairs of events: the message names five groups."""
         rank = pd.Series(range(12), index=dataset.truth["event_id"])
         a, b = (cc_times[f"event_id_{k}"].map(rank) // 2 for k in (1, 2))
-        _, told = run(hdd, dataset, cc_times[a == b])
+        _, told = run(hdd, dataset, cc_times[a == b], min_obs=0)
         assert "(groups of 2, 2, 2, 2, 2, ... events)" in told[sw.UnlinkedGroupsWarning]
 
     def test_groups_kept_apart_are_quiet(self, dataset, apart, cc_times):
-        for dt, kw in ((cc_times, {}), (apart, {"min_obs_cc": 4})):
-            _, told = run(hdd, dataset, dt, **kw)
+        for dt, clusters in ((cc_times, 1), (apart, 2)):
+            out, told = run(hdd, dataset, dt)
             assert sw.UnlinkedGroupsWarning not in told
+            assert out.origins.query("preferred")["cluster"].nunique() == clusters
         out, told = run(grow, dataset, apart, **WIDE)
         assert out.origins.query("preferred")["cluster"].nunique() == 2
 

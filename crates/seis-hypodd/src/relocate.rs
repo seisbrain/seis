@@ -288,10 +288,10 @@ pub struct HypoddConfig {
     /// events (ID) and a station; infinite or negative: no limit, and 0: no
     /// station, as the original reads them (probed; PORTING.md).
     pub max_dist: f64,
-    /// OBSCC: minimum cross-correlation observations per linked pair.
-    pub obs_cc: usize,
-    /// OBSCT: minimum catalog observations per linked pair.
-    pub obs_ct: usize,
+    /// Minimum observations, of either kind, of a pair that links its events
+    /// into a cluster (0: no clustering). OBSCC for cross-correlation data,
+    /// OBSCT for catalog data and their sum for both.
+    pub min_obs: usize,
     /// MINDS: minimum pair-station distance (km; not positive: off).
     pub min_ds: f64,
     /// MAXDS: maximum pair-station distance (km; infinite or not positive: off).
@@ -318,15 +318,15 @@ pub struct HypoddConfig {
 
 impl HypoddConfig {
     /// Defaults with the model `model`: both data types and phases, DIST
-    /// 150 km (the user guide's example), OBSCC 0, OBSCT 8, no pair-station or gap limits, catalog
-    /// start, SVD, air quakes removed and one default iteration set.
+    /// 150 km (the user guide's example), links of at least 8 observations, no
+    /// pair-station or gap limits, catalog start, SVD, air quakes removed and
+    /// one default iteration set.
     pub fn new(model: LayeredModel) -> Self {
         Self {
             data: DataTypes::Both,
             phases: PhaseSelection::Both,
             max_dist: 150.0,
-            obs_cc: 0,
-            obs_ct: 8,
+            min_obs: 8,
             min_ds: 0.0,
             max_ds: f64::INFINITY,
             max_gap: f64::INFINITY,
@@ -389,7 +389,7 @@ pub enum EventStatus {
     InvalidCrossDt,
     /// No differential times left after data selection (5).
     Unlinked,
-    /// Data, but too few to link it into a cluster (OBSCC, OBSCT) (6).
+    /// Data, but no pair with enough to link it into a cluster (`min_obs`) (6).
     Isolated,
     /// Lost all its data to the residual and distance cutoffs, or because
     /// their weights were below 1e-5 ([`MIN_DATA_WEIGHT`]) (7).
@@ -1046,20 +1046,8 @@ pub fn relocate_counted(
     }
 
     // Clustering.
-    let pairs = |is_cc: bool| -> Vec<(usize, usize)> {
-        obs.iter()
-            .filter(|o| o.cc == is_cc)
-            .map(|o| (o.ev1, o.ev2))
-            .collect()
-    };
-    let clustering = cluster_events(
-        events.id.view(),
-        &pairs(true),
-        &pairs(false),
-        config.data,
-        config.obs_cc,
-        config.obs_ct,
-    );
+    let pairs: Vec<(usize, usize)> = obs.iter().map(|o| (o.ev1, o.ev2)).collect();
+    let clustering = cluster_events(events.id.view(), &pairs, config.min_obs);
     for &e in &clustering.isolated {
         out.events.status[e] = EventStatus::Isolated.code();
     }
@@ -2556,7 +2544,7 @@ mod tests {
         off.wt_ccp = 0.0;
         off.wt_ccs = 0.0;
         let mut cfg = config(Solver::Svd, DataTypes::Both, vec![off, set(3, 0.0)]);
-        cfg.obs_ct = 0;
+        cfg.min_obs = 0;
         let r = run(&s, Some(&ct), Some(&cc), &cfg);
         assert_eq!(r.events.status[7], EventStatus::Relocated.code());
         assert!(
@@ -2625,7 +2613,7 @@ mod tests {
         cut.wd_cc = 1e-3;
         let sets = vec![set(1, 0.0), cut, set(3, 0.0)];
         let mut cfg = config(Solver::Svd, DataTypes::Both, sets);
-        cfg.obs_ct = 0;
+        cfg.min_obs = 0;
         let r = run(&s, Some(&ct), Some(&cc), &cfg);
         assert_eq!(r.events.status[7], EventStatus::RemovedByCutoff.code());
         assert!(r.residuals.kind.iter().all(|&k| k > 2));
@@ -3034,7 +3022,7 @@ mod tests {
             });
         }
         let mut cfg = config(Solver::Svd, DataTypes::Catalog, vec![set(1, 70.0)]);
-        cfg.obs_ct = 4;
+        cfg.min_obs = 4;
         cfg.model = LayeredModel::new(&[0.0], &[6.0], &[6.0 / 3.5]).unwrap();
         (ev, st, ct, cfg)
     }
@@ -3179,10 +3167,10 @@ mod tests {
             (set.wr_cc, set.wd_cc, set.wr_ct, set.wd_ct) = (-9.0, -9.0, -9.0, -9.0);
         }
         assert_eq!(format!("{:?}", go(&nines)), format!("{:?}", go(&base)));
-        // Isolated events: OBSCT above the available count.
+        // Isolated events: more observations asked for than there are.
         let mut cfg = base.clone();
         cfg.data = DataTypes::Catalog;
-        cfg.obs_ct = 1000;
+        cfg.min_obs = 1000;
         let r = go(&cfg);
         assert_eq!(r.events.status, vec![EventStatus::Isolated.code(); 8]);
         // Unknown origin time corrections are dropped with any data
@@ -3193,7 +3181,7 @@ mod tests {
         assert_eq!(r.selection.cc_unknown_otc, 1);
         let mut cfg = base.clone();
         cfg.data = DataTypes::Cross;
-        cfg.obs_cc = 4;
+        cfg.min_obs = 4;
         let r = run(&s, None, Some(&cc2), &cfg);
         assert_eq!(r.selection.cc_unknown_otc, 1);
         assert_eq!(r.selection.cc_kept, cc2.len() - 1);
@@ -3373,7 +3361,7 @@ mod tests {
         let all = s.catalog_dt_pairs(&(0..MAX_SVD_EVENTS).map(|i| (i, i + 1)).collect::<Vec<_>>());
         ct.clone_from(&all);
         let mut cfg = config(Solver::Svd, DataTypes::Catalog, vec![set(1, 0.0)]);
-        cfg.obs_ct = 1;
+        cfg.min_obs = 1;
         let e = relocate(
             s.catalog.view(),
             s.stations.view(),
@@ -3417,7 +3405,7 @@ mod tests {
         }
         // (With SVD the constraint's weight, 1, now bounds the steps.)
         let mut cfg = config(Solver::Lsqr, DataTypes::Cross, vec![set(1, 0.0)]);
-        cfg.obs_cc = 1;
+        cfg.min_obs = 1;
         cfg.max_dist = 43.1;
         cfg.min_ds = 10.0;
         cfg.max_ds = 99.9;

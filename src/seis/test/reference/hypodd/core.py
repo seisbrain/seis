@@ -362,9 +362,12 @@ def _hypodd_inp(files: dict, model: pd.DataFrame, data: str, opt: dict) -> str:
     lines += [files.get(k) or "-" for k in ("cc", "ct", "event", "station")]
     lines += ["hypoDD.loc", "hypoDD.reloc", "hypoDD.sta", "hypoDD.res", "hypoDD.src"]
     idat = {"cc": 1, "ct": 2, "both": 3}[data]
+    # (OBSCC for cross-correlation data, OBSCT for catalog data; hypoDD adds
+    # them for both)
+    min_obs = f"{opt['min_obs']} 0" if data == "cc" else f"0 {opt['min_obs']}"
     lines += [
         f"{idat} 3 {opt['max_centroid_distance'] / 1000.0}",
-        f"{opt['min_obs_cc']} {opt['min_obs_ct']} -9 -9 -9",
+        f"{min_obs} -9 -9 -9",
         f"2 {1 if opt['solver'] == 'svd' else 2} "
         f"{1 if opt['remove_airquakes'] else 0} {len(iterations)}",
         *(
@@ -486,8 +489,7 @@ def relocate(
     min_observations: int | None = None,
     max_observations: int | None = None,
     max_centroid_distance: float | None = None,
-    min_obs_cc: int | None = None,
-    min_obs_ct: int | None = None,
+    min_obs: int | None = None,
     solver: str | None = None,
     iterations: Sequence[Sequence[float]] | None = None,
     remove_airquakes: bool | None = None,
@@ -536,7 +538,7 @@ def relocate(
     min_weight, max_pair_station_distance, max_separation, max_neighbors,
     min_links, min_observations, max_observations
         As in `seis.locate.hypodd.ph2dt_differential_times()` (lengths in m).
-    max_centroid_distance, min_obs_cc, min_obs_ct, iterations, remove_airquakes
+    max_centroid_distance, min_obs, iterations, remove_airquakes
         As in `seis.locate.hypodd.relocate()` (lengths in m).
     solver
         "svd" (default) or "lsqr". SVD takes at most `MAX_SVD_EVENTS` events.
@@ -576,8 +578,7 @@ def relocate(
         "max_centroid_distance": DEFAULTS.value(
             "max_centroid_distance", max_centroid_distance
         ),
-        "min_obs_cc": DEFAULTS.value("min_obs_cc", min_obs_cc),
-        "min_obs_ct": DEFAULTS.value("min_obs_ct", min_obs_ct),
+        "min_obs": DEFAULTS.value("min_obs", min_obs),
         "remove_airquakes": DEFAULTS.value("remove_airquakes", remove_airquakes),
         "iterations": iterations,
     }
@@ -640,8 +641,6 @@ def relocate(
             if "ct" in files and "cc" in files
             else next(k for k in ("ct", "cc") if k in files)
         )
-        if "ct" not in files:
-            opt["min_obs_ct"] = 0
         _write(wd, "station.dat", stas.text(datum))
         _write(wd, "hypoDD.inp", _hypodd_inp(files, velocity_model, data, opt))
         proc = run_program("hypoDD", ["hypoDD.inp"], cwd=wd, timeout=timeout)

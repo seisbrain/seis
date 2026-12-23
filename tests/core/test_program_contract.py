@@ -168,7 +168,7 @@ def _real_data():
 
 #: ph2dt and hypoDD parameters for the small catalog.
 _PH2DT = dict(min_links=2, min_observations=4, max_pair_station_distance=200000.0)
-_HYPODD = dict(min_obs_ct=4, max_centroid_distance=200000.0)
+_HYPODD = dict(min_obs=4, max_centroid_distance=200000.0)
 #: The synthetic catalog is about 2 km off, beyond GrowClust's default
 #: limits on cluster shifts.
 _GROWCLUST = dict(hshiftmax=10000.0, vshiftmax=10000.0)

@@ -175,15 +175,14 @@ def test_given_catalog_and_cross_correlation_times(dataset):
         a = hypodd.relocate(
             *args,
             differential_times=cc,
-            min_obs_cc=4,
+            min_obs=4,
             iterations=[[10, 1.0, 0.5, -9, -9, -9, -9, -9, -9, 0]],
         )
         # (The catalog rows have no kind: inferred from cc, NaN, as "ct".)
         b = hypodd.relocate(
             *args,
             differential_times=pd.concat([dt[DT_COLUMNS], cc]),
-            min_obs_ct=4,
-            min_obs_cc=4,
+            min_obs=4,
             iterations=[[10, 1.0, 0.5, -9, -9, 1.0, 0.5, -9, -9, 0]],
         )
     for out in (a, b):
@@ -508,7 +507,7 @@ def test_stations_are_read_at_the_time_of_the_data(dataset):
     first datum's, with a warning."""
     times = [e.preferred_origin().time for e in dataset.catalog]
     kw = dict(
-        velocity_model=dataset.model, min_obs_ct=4, max_centroid_distance=200000.0
+        velocity_model=dataset.model, min_obs=4, max_centroid_distance=200000.0
     )
 
     def run(stations):
@@ -630,7 +629,7 @@ def test_pairs_of_picks_on_two_sensors_are_used(dataset):
         (cc, (ct["channel"] != "").sum(), "the first listed, used"),
     ):
         assert len(dt) == n and (dt["channel"] != "").sum() == len(cc)
-        kw = dict(differential_times=dt, min_obs_ct=0, min_obs_cc=0) | {
+        kw = dict(differential_times=dt, min_obs=0) | {
             "max_centroid_distance": SMALL["max_centroid_distance"]
         }
         with pytest.warns(StationPositionWarning, match=warned):
@@ -903,7 +902,7 @@ def test_a_large_cluster_needs_lsqr():
         }
     )
     args = (ex.catalog, ex.inventory, ex.model)
-    kw = dict(differential_times=dt, min_obs_ct=1)
+    kw = dict(differential_times=dt, min_obs=1)
     with pytest.raises(ValueError, match=r'at most 200 events .*solver="lsqr"'):
         hypodd.relocate_tables(*args, **kw)
 
@@ -1187,7 +1186,7 @@ def test_tables_in_and_out(dataset):
         stations,
         dataset.model,
         differential_times=cc,
-        min_obs_cc=4,
+        min_obs=4,
         iterations=[[4, 1.0, 0.5, -9, -9, -9, -9, -9, -9, 0]],
     )
     assert frame["relocated"].all() and (frame["n_ct_p"] == 0).all()
@@ -1472,7 +1471,7 @@ def test_result_columns_shared_with_growclust(dataset):
     dt = hypodd.ph2dt_differential_times(*args[:2], **PH)
     cc = dt[DT_COLUMNS].assign(weight=0.8, kind="cc")
     frame = hypodd.relocate_tables(
-        *args, differential_times=pd.concat([dt, cc]), min_obs_cc=4, **SMALL
+        *args, differential_times=pd.concat([dt, cc]), **SMALL
     )
     assert "vertical_uncertainty" not in frame.columns
     assert frame["depth_uncertainty"].gt(0).all()
@@ -1549,7 +1548,7 @@ def test_the_kind_column_tells_the_data_apart(dataset):
     assert set(dt["kind"]) == {"ct"}
     cc = dt.assign(cc=0.9, kind="cc")
     both = [[10, 1.0, 0.5, -9, -9, 1.0, 0.5, -9, -9, 0]]
-    kw = dict(min_obs_cc=4, iterations=both, **SMALL)
+    kw = dict(iterations=both, **SMALL)
     given = hypodd.relocate_tables(*args, differential_times=pd.concat([dt, cc]), **kw)
     assert given["n_cc_p"].gt(0).all() and given["n_ct_p"].gt(0).all()
     inferred = pd.concat([dt.assign(kind=None), cc.drop(columns="kind")])
@@ -1762,7 +1761,7 @@ def test_a_cluster_without_relocated_events_failed():
         model,
         catalog_dt=obs,
         solver="svd",
-        min_obs_ct=4,
+        min_obs=4,
         iterations=[(1, 1, 0.5, -9, -9000, 1, 0.5, -9, -9000, 70)],
     )
     status = [hypodd.STATUS[int(s)] for s in r["events"]["status"]]
@@ -1830,7 +1829,7 @@ def test_cutoffs_not_partners_when_partners_remain():
         model,
         catalog_dt=obs,
         solver="svd",
-        min_obs_ct=4,
+        min_obs=4,
         iterations=[no_cut, cut],
     )
     status = [hypodd.STATUS[int(s)] for s in r["events"]["status"]]
@@ -1896,7 +1895,7 @@ def test_max_distance_signs(dataset):
     ):
         hypodd.ph2dt_differential_times(*args[:2], max_pair_station_distance=-1.0)
     dt = hypodd.ph2dt_differential_times(*args[:2], **PH)
-    kw = dict(differential_times=dt, iterations=PLAIN, min_obs_ct=4)
+    kw = dict(differential_times=dt, iterations=PLAIN, min_obs=4)
     assert hypodd.relocate_tables(*args, max_centroid_distance=-1.0, **kw)[
         "relocated"
     ].all()
@@ -1943,7 +1942,7 @@ def test_origin_time_corrections_are_applied_once(dataset):
         ]
     )
     both = [[10, 1.0, 0.5, -9, -9, 1.0, 0.5, -9, -9, 0]]
-    kw = dict(min_obs_cc=4, iterations=both, **SMALL)
+    kw = dict(iterations=both, **SMALL)
     got = hypodd.relocate_tables(*args, differential_times=table, **kw)
     want = hypodd.relocate_tables(*args, differential_times=corrected, **kw)
     plain = hypodd.relocate_tables(*args, differential_times=pd.concat([dt, cc]), **kw)

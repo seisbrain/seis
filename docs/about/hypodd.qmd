@@ -104,12 +104,13 @@ The first iterations agree to under a metre RMS. After the long LSQR runs of exa
 
 - **Precision:** double precision throughout.
 - **Limits:** no compiled limits; table caps in `seis.locate.hypodd.LIMITS` (`max_events`, `max_stations`, `max_picks`, `max_diff_times`: 10 million, 1 million, 100 million, 50 million); SVD ≤ 200 events in a cluster (`LIMITS["max_svd_events"]`).
+- **Links:** one threshold, `min_obs` (8), for both kinds of data. The original has two and uses only their sum when it has both kinds.
 - **Solver:** SVD unless `solver="lsqr"` is given; hypoDD.inp always names one (ISOLV).
 - **ph2dt** keeps the first of repeated picks of a phase at a station.
 - **Depths:** every depth and elevation, the arrays of `relocate_arrays` included, is in m below (above) sea level; hypoDD's surface, the model's top, is converted to inside. `ph2dt_differential_times` takes no velocity model: ph2dt's pairs do not depend on the datum.
 - **Differential times:** one table with GrowClust ([differential times](../user-guide/io.qmd#differential-times)); dt.cc's DT and OTC are read into `dt` and `origin_time_correction`, and DT - OTC is relocated, as hypoDD does.
 - **LSQR errors** are not given (NaN); the original writes values that its user guide calls not meaningful.
-- **A warning the original does not give:** clusters of groups that no differential time links. With OBSCC 0 and cross-correlation times only, the original relocates such groups as one cluster too: two made-up groups ended 1315 m from their true depth difference in hypoDD and 1312 m in seis, both with a stated error of 24 m.
+- **A warning the original does not give:** clusters of groups that no differential time links. With clustering off (`min_obs=0`), the original relocates such groups as one cluster too: two made-up groups ended 1315 m from their true depth difference in hypoDD and 1312 m in seis, both with a stated error of 24 m.
 - **Failures:** a numerical failure fails only its cluster. There is no `legacy_*` switch.
 - **Station elevation:** each station is given the elevation of its sensor, the inventory's elevation less the channel's burial depth (the original takes one elevation per station; see [Stations](../user-guide/basics.qmd#stations)).
 - **Catalogs:** new origins carry the arrivals of the origin they started from (distances and azimuths recomputed, no takeoff angles or residuals); errors are recorded at confidence level 95, the horizontal ellipse along east and north with semi-axes of 2.4477 σ (the original's 1.96 σ errors times 1.249), which hold 95% in two dimensions if the east and north errors are uncorrelated (the original gives no covariance; 1.96 σ per axis holds 85.4%).
@@ -127,7 +128,7 @@ More, with the test of each: [PORTING.md](https://github.com/seisbrain/seis/blob
 | MAXNGH, MINLNK, MINOBS, MAXOBS (ph2dt) | `max_neighbors`, `min_links`, `min_observations`, `max_observations` |
 | dt.ct, dt.cc, IDAT | `differential_times` (rows of `kind` "ct" and "cc"; the kinds present are the data) |
 | IPHA, DIST | `phases`, `max_centroid_distance` of `relocate` |
-| OBSCC, OBSCT | `min_obs_cc`, `min_obs_ct` |
+| OBSCC, OBSCT | `min_obs`: OBSCC with cross-correlation times, OBSCT with catalog times, their sum with both |
 | MINDS, MAXDS, MAXGAP | `min_pair_station_distance`, `max_pair_station_distance`, `max_azimuthal_gap` |
 | ISTART, ISOLV, IAQ | `start`, `solver`, `remove_airquakes` |
 | NSET, iteration lines | `iterations` |

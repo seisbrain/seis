@@ -253,8 +253,7 @@ def relocate_arrays(
     cross_dt: dict | None = None,
     phases: str | None = None,
     max_centroid_distance: float | None = None,
-    min_obs_cc: int | None = None,
-    min_obs_ct: int | None = None,
+    min_obs: int | None = None,
     min_pair_station_distance: float | None = None,
     max_pair_station_distance: float | None = None,
     max_azimuthal_gap: float | None = None,
@@ -298,7 +297,7 @@ def relocate_arrays(
         As in `relocate()`.
     min_pair_station_distance, max_pair_station_distance : float
         As in `relocate()`.
-    min_obs_cc, min_obs_ct : int
+    min_obs : int
         As in `relocate()`.
     solver : str, default "svd"
         As in `relocate()`.
@@ -415,8 +414,7 @@ def relocate_arrays(
         cross_dt=cross_dt,
         phases=phases,
         max_centroid_distance=max_centroid_distance,
-        min_obs_cc=min_obs_cc,
-        min_obs_ct=min_obs_ct,
+        min_obs=min_obs,
         min_pair_station_distance=min_pair_station_distance,
         max_pair_station_distance=max_pair_station_distance,
         max_azimuthal_gap=max_azimuthal_gap,
@@ -754,8 +752,7 @@ m; the uncertainties are 95% half-widths, see `relocate_tables()`).
 _HYPODD_KEYWORDS = (
     "phases",
     "max_centroid_distance",
-    "min_obs_cc",
-    "min_obs_ct",
+    "min_obs",
     "min_pair_station_distance",
     "max_pair_station_distance",
     "max_azimuthal_gap",
@@ -878,8 +875,8 @@ def _warn_unlinked(result: dict) -> None:
     _warn.warn_events(
         UnlinkedGroupsWarning,
         "with groups of events that no differential time links, relocated as one: "
-        "the positions of the groups relative to each other mean nothing. Give "
-        "min_obs_cc (4 to 8), or min_obs_ct with catalog times, to keep them apart",
+        "the positions of the groups relative to each other mean nothing. A larger "
+        "min_obs can keep them apart",
         [
             f"{cluster} (groups of {', '.join(map(str, of['events'].iloc[:5]))}"
             f"{', ...' if len(of) > 5 else ''} events)"
@@ -988,8 +985,7 @@ def relocate_tables(
     differential_times: pd.DataFrame,
     phases: str | None = None,
     max_centroid_distance: float | None = None,
-    min_obs_cc: int | None = None,
-    min_obs_ct: int | None = None,
+    min_obs: int | None = None,
     min_pair_station_distance: float | None = None,
     max_pair_station_distance: float | None = None,
     max_azimuthal_gap: float | None = None,
@@ -1024,7 +1020,7 @@ def relocate_tables(
         As in `relocate()`.
     min_pair_station_distance, max_pair_station_distance : float
         As in `relocate()`.
-    min_obs_cc, min_obs_ct : int
+    min_obs : int
         As in `relocate()`.
     remove_airquakes : bool
         As in `relocate()`.
@@ -1092,8 +1088,7 @@ def relocate(
     differential_times: pd.DataFrame,
     phases: str | None = None,
     max_centroid_distance: float | None = None,
-    min_obs_cc: int | None = None,
-    min_obs_ct: int | None = None,
+    min_obs: int | None = None,
     min_pair_station_distance: float | None = None,
     max_pair_station_distance: float | None = None,
     max_azimuthal_gap: float | None = None,
@@ -1125,13 +1120,9 @@ def relocate(
     max_centroid_distance : float, default 150000
         Largest station distance (m) from the events' centroid (DIST); ``inf`` is no
         limit, and so is a negative one; 0 keeps no station.
-    min_obs_cc : int, default 0
-        Cross-correlation observations that link a pair into a cluster (OBSCC). With
-        cross-correlation times only, 0 turns clustering off: groups that nothing links
-        are then relocated as one cluster, with an ``UnlinkedGroupsWarning``.
-    min_obs_ct : int, default 8
-        Catalog observations that link a pair into a cluster (OBSCT); with both kinds
-        their sum is used, and 0 turns clustering off.
+    min_obs : int, default 8
+        Pairs with at least this many differential times, of either kind, link events
+        into clusters (OBSCC, OBSCT); 0 relocates all events as one cluster.
     min_pair_station_distance : float, default 0
         Drop observations at stations nearer (m) to the pair (MINDS).
     max_pair_station_distance : float, default inf

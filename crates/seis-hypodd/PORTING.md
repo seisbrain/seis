@@ -22,7 +22,7 @@ Items under *Black-box findings* were inferred or confirmed this way. The outlie
 Implemented:
 
 - **ph2dt.** MINWGHT, MAXDIST, MAXSEP, MAXNGH, MINLNK, MINOBS and MAXOBS; the outlier test; flagged (negative-weight) picks; duplicate picks; statistics.
-- **Clustering.** OBSCC and OBSCT, by connected components.
+- **Clustering.** By connected components of pairs with enough observations: one threshold, `min_obs`, for OBSCC (cross-correlation data), OBSCT (catalog data) and their sum (both), which is all the original uses of them. The reader and the writer of hypoDD.inp convert.
 - **1-D layered model.** IMOD 0 (constant Vp/Vs) and IMOD 1 (per-layer ratio). Direct and head waves, with partial derivatives, takeoff angle and azimuth.
 - **The double-difference system.**
   - Data handling: the IDAT, IPHA, DIST, MINDS, MAXDS and MAXGAP selections; ISTART; CID and the ID list.
@@ -141,7 +141,7 @@ Results: example 1 and example 2 are identical to the oracle (2012 observations 
   - **Origin-time precision.** The oracle prints seconds to hundredths, and from hour 17 on only even hundredths (the time of day as HHMMSSss is held in single precision). The port writes milliseconds. Tests allow half the oracle's resolution: 0.005 s, or 0.01 s at hour 17 or later.
   - **Column formats.** The writers reproduce lines of the local oracle byte for byte: hypoDD.reloc, .loc (magnitude with two decimals), .res and .sta, and ph2dt's event.dat, station.sel and dt.ct (`output::tests::writers_reproduce_oracle_lines`, `io::tests::writers_reproduce_oracle_lines`). The shipped example outputs, written by an older build, print the magnitude with one decimal.
 - **SVD errors with catalog times** (the same in both). The errors take every differential time to have noise of its own, but catalog times share picks. On eight made-up clusters of 20 events with noisy picks and the right velocity model, the binary's 95% error of the relative depth (its SVD output; version 2.1b) held the truth in 41% of the events (median 144 m, error 278 m RMS), and the port's in 41% (144 m, 278 m). With independent noise on each differential time the port's held it in 94%. The port keeps the formula; the guide says how far to trust it.
-- **Groups that nothing links** (the same in both; the port warns). With cross-correlation times only and OBSCC 0, the binary (version 2.1b) relocates all events as one cluster, also groups that no differential time links. On two made-up groups of six events, one started 1500 m too deep, it left their depth difference 1315 m wrong, with a median stated error of 24 m; the port's is 1312 m wrong, with 24 m, and an `UnlinkedGroupsWarning`. With OBSCC 8 both keep two clusters. Test: `tests/core/test_relocation_warnings.py::TestUnlinkedGroups`.
+- **Groups that nothing links** (the same in both; the port warns). With OBSCC 0, which turns clustering off, and cross-correlation times only, the binary (version 2.1b) relocates all events as one cluster, also groups that no differential time links. On two made-up groups of six events, one started 1500 m too deep, it left their depth difference 1315 m wrong, with a median stated error of 24 m; the port's is 1312 m wrong, with 24 m, and an `UnlinkedGroupsWarning`. With OBSCC 8, seis's default, both keep two clusters. Test: `tests/core/test_relocation_warnings.py::TestUnlinkedGroups`.
 - **Origin times.** The relocated origin time is the catalog time plus the origin-time adjustment (`relocate::tests::origin_times_follow_the_data`).
 
 ## Deliberate differences

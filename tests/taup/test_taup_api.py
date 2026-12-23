@@ -168,7 +168,7 @@ def _grid_path(tmp_path):
     return path
 
 
-def test_layered_model_above_sea_level_and_deep(monkeypatch):
+def test_layered_model(monkeypatch):
     built = []
 
     def build(name, depth, vp, vs, bounds):
@@ -178,7 +178,7 @@ def test_layered_model_above_sea_level_and_deep(monkeypatch):
     real = tcore._build
     monkeypatch.setattr(tcore, "_build", build)
     shifted = velocity.layered_model(
-        [-2000.0, 18000.0, 35000.0], [5800.0, 6500.0, 8040.0], [3360.0, 3750.0, 4470.0]
+        [0.0, 18000.0, 35000.0], [5800.0, 6500.0, 8040.0], [3360.0, 3750.0, 4470.0]
     )
     tcore._model(shifted)
     depth, vp, _, bounds = built.pop()
@@ -188,8 +188,8 @@ def test_layered_model_above_sea_level_and_deep(monkeypatch):
     above = velocity.layered_model(
         [-5000.0, -1000.0], [4000.0, 6000.0], [2000.0, 3500.0]
     )
-    tcore._model(above)
-    assert built.pop()[:3] == ([0.0, R], [6000.0, 6000.0], [3500.0, 3500.0])
+    with pytest.raises(ValueError, match=r"5000 m above sea level.*datum=5000.0"):
+        tcore._model(above)
     deep = velocity.layered_model([0.0, 7e6], [5000.0, 6000.0], [3000.0, 3500.0])
     with pytest.raises(ValueError, match="centre"):
         tcore._model(deep)

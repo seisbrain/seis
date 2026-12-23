@@ -6,3 +6,4 @@
 - The warnings of `seis.locate.nonlinloc.locate` about the sides of the search grid give one advice in all cases. One `SearchEdgeWarning` takes the place of two: for events at a side or the bottom, and for those within one standard deviation of it.
 - The `LocalMinimumWarning` of `seis.locate.hypoinverse.locate` has two limits, not four: another start ends more than 1 km away with an RMS lower by a fifth. It names a few more events.
 - `seis.locate.hypoinverse.locate` counts the picks that it does not use because their uncertainty is over the last of `weight_thresholds` (0.4 s) in a `PickSkippedWarning`. To use them, give larger `weight_thresholds`.
+- `seis.taup` refuses a layered model with a top above sea level, whose layers there it cut off. Shift the tops to start at 0, and give the height of the first as `datum=`.

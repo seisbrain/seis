@@ -137,7 +137,7 @@ The keywords of `locate` and `travel_time_grids` and the NonLinLoc statements th
 | `n_samples` | `LOCSEARCH` `num_scatter` |
 | `method` | `LOCMETH` method |
 | `sigma_time`, `correlation_length` | `LOCGAU` `SigmaT`, `CorrLen` |
-| `gau2` | `LOCGAU2` |
+| `gau2` | `LOCGAU2`, which replaces `SigmaT` in the EDT methods; seis refuses `sigma_time` given beside it, and `nll.io.read_control_inputs` leaves it out |
 | `min_picks`, `max_picks`, `min_s_picks` | `LOCMETH` `minNumberPhases`, `maxNumberPhases`, `minNumberSphases` |
 | `vp_vs_ratio` | `LOCMETH` `VpVsRatio` |
 | `max_station_grid_distance`, `min_station_grid_distance` | `LOCMETH` `maxDistStaGrid`, `minDistStaGrid` |

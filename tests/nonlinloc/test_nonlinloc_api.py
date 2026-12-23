@@ -1122,6 +1122,26 @@ def test_pick_uncertainty_default(synthetic):
     assert b > 5 * a
 
 
+def test_sigma_time_is_refused_where_gau2_replaces_it(synthetic):
+    """``sigma_time`` changed nothing by default, as ``gau2`` replaces it in the
+    EDT methods. Giving it there is an error, before the catalog is read;
+    it counts with ``gau2=False`` and in ``GAU_ANALYTIC``."""
+    ds = synthetic
+    match = "sigma_time: must be left out while gau2 is on.*got 0.5"
+    for kw in ({}, {"gau2": (0.05, 0.1, 2.0)}, {"method": "EDT"}):
+        with pytest.raises(ValueError, match=match):
+            nll.locate(Unreadable(), ds.inventory, ds.model, sigma_time=0.5, **kw)
+    with pytest.raises(ValueError, match=match):
+        nll.locate_arrays([], [], [], [], [0], [], None, sigma_time=0.5)
+
+    def error(**kw):
+        out = nll.locate(ds.catalog[:1], ds.inventory, ds.model, **kw)
+        return out[0].preferred_origin().depth_errors.uncertainty
+
+    for kw in ({"gau2": False}, {"method": "GAU_ANALYTIC"}):
+        assert error(sigma_time=0.5, **kw) > 2 * error(sigma_time=0.05, **kw)
+
+
 def test_station_frame_dataframe():
     """Station DataFrames with elevation in m and burial depth in m."""
     sta = stations()

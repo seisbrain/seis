@@ -279,7 +279,8 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 | `grids` | None | Precomputed grids labeled `NET_STA_LOC`, one projection; not with `velocity_model`. |
 | `search_grid` | covers all stations | `(shape, origin, spacing)` in m. |
 | `method` | `"EDT_OT_WT"` | `"EDT"`, `"EDT_OT_WT"`, `"EDT_OT_WT_ML"` or `"GAU_ANALYTIC"`. |
-| `sigma_time` | 0.2 | Model error added to pick errors (s). |
+| `gau2` | (0.02, 0.05, 2.0) | Model error added to the pick errors: a fraction of the travel time, at least and at most so many s. `(0.05, 0.1, 2.0)` for a poor model. |
+| `sigma_time` | 0.2 | One model error (s) for all travel times, only with `gau2=False` or `"GAU_ANALYTIC"`; elsewhere `gau2` replaces it, and giving it is an error. |
 | `pick_uncertainty` | 0.05 | Error of picks without one (s). A pick's own is a standard deviation: one at a confidence level is converted (0.196 s at 95 % is 0.100 s). |
 | `vp_vs_ratio` | None | S times from the P grids times this ratio; None uses S grids ([with both](../about/nonlinloc.qmd#s-picks-with-a-vpvs-ratio)). |
 | `solver` | `"plfd"` | `"plfd"` (Podvin–Lecomte finite differences) or `"fmm"` (fast marching) for grids computed from `velocity_model`. |

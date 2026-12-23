@@ -804,6 +804,24 @@ def _grid_inputs(pairs) -> dict:
     }
 
 
+def _model_error_replaced(method: str | None, gau2) -> bool:
+    """Whether ``gau2`` takes the place of ``sigma_time``: in every EDT method,
+    unless it is False (``GAU_ANALYTIC`` reads only ``sigma_time``)."""
+    gau2 = DEFAULTS.value("gau2", gau2)
+    off = np.ndim(gau2) == 0 and not gau2
+    return DEFAULTS.value("method", method) != "GAU_ANALYTIC" and not off
+
+
+def _check_sigma_time(sigma_time, method: str | None, gau2) -> None:
+    """Refuse a ``sigma_time`` that would change nothing."""
+    if sigma_time is not None and _model_error_replaced(method, gau2):
+        raise ValueError(
+            "sigma_time: must be left out while gau2 is on, which replaces it (give "
+            "gau2=False with it, or the model error as gau2=(fraction, min, max)), "
+            f"got {sigma_time!r}"
+        )
+
+
 def _check_octree(octree) -> None:
     """``TypeError`` for an ``octree`` in the form of NonLinLoc's ``LOCSEARCH OCT``
     (with the scatter count)."""
@@ -916,12 +934,15 @@ def locate_arrays(
         ``"EDT"``, ``"EDT_OT_WT"``, ``"EDT_OT_WT_ML"`` or ``"GAU_ANALYTIC"``
         (``LOCMETH``).
     sigma_time : float, default 0.2
-        Travel-time error (s; ``LOCGAU``).
+        Travel-time (model) error (s; ``LOCGAU``), read only with
+        ``gau2=False`` or ``method="GAU_ANALYTIC"``: otherwise ``gau2``
+        replaces it, and giving it raises ``ValueError``.
     correlation_length : float, default 0.0
         Correlation length (m) of travel-time errors (``LOCGAU``).
     gau2 : tuple or bool, default (0.02, 0.05, 2.0)
-        ``LOCGAU2`` ``(fraction, min, max)`` (min and max in s), or False
-        for none.
+        The travel-time (model) error of the EDT methods, ``LOCGAU2``
+        ``(fraction, min, max)``: ``fraction`` of the travel time, at least
+        ``min`` and at most ``max`` (s); or False for ``sigma_time``.
     min_picks : int, default 4
         Fewest picks to locate an event (``LOCMETH``).
     max_picks : int, default 2000
@@ -1089,6 +1110,7 @@ def locate_arrays(
     """
     projection = as_projection(projection)
     _check_octree(octree)
+    _check_sigma_time(sigma_time, method, gau2)
     out = _locate(
         station,
         phase,
@@ -1451,11 +1473,14 @@ def locate(
     method : str, default "EDT_OT_WT"
         Likelihood, as in `locate_arrays()`.
     sigma_time : float, default 0.2
-        Travel-time error (s), as in `locate_arrays()`.
+        Travel-time (model) error (s), read only with ``gau2=False`` or
+        ``method="GAU_ANALYTIC"``, as in `locate_arrays()`.
     correlation_length : float, default 0.0
         Correlation length (m), as in `locate_arrays()`.
     gau2 : tuple or bool, default (0.02, 0.05, 2.0)
-        ``LOCGAU2`` parameters, as in `locate_arrays()`.
+        Model error ``(fraction, min, max)``: a fraction of the travel time,
+        at least ``min`` and at most ``max`` (s), added to the pick errors;
+        or False for ``sigma_time``. Raise it for a poor velocity model.
     min_picks : int, default 4
         Fewest picks to locate an event.
     max_picks : int, default 2000
@@ -1583,6 +1608,7 @@ def locate(
     delays = DEFAULTS.value("delays", params.pop("delays", None))
     station_delays = _delays.check_delays(delays)
     _check_octree(octree)
+    _check_sigma_time(sigma_time, method, gau2)
     T.check_input(catalog)
     _check_sources(velocity_model, grids, solver=solver, grid_spacing=grid_spacing)
     velocity_model = sio.as_velocity_model(velocity_model, program="NonLinLoc")

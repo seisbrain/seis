@@ -13,7 +13,8 @@ This case study was conducted by an AI agent, and its results have not been revi
 ```{=html}
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/09-crandall-canyon-location/">
 <p class="seis-study-summary">Eight UUSS events of the Crandall Canyon mine collapse located from P picks alone with seis’s Hypoinverse and NonLinLoc in the Trail Mountain model, against the network catalog and the depths of Pechmann et al. (2008).</p>
-<p class="seis-study-meta">Crandall Canyon, Utah, USA · Hypoinverse, NonLinLoc · seis 0.1.0 (12fec0c), run 2026-12-19 · <a href="https://seisbrain.github.io/seis_studies/studies/09-crandall-canyon-location/">View on its own</a></p>
+<p><span class="seis-study-programs"><a href="../user-guide/hypoinverse.html">Locate · Hypoinverse</a> <a href="../user-guide/nonlinloc.html">Locate · NonLinLoc</a></span></p>
+<p class="seis-study-meta">Crandall Canyon, Utah, USA · seis 0.0.1 (a7a8943), run 2026-12-23 · <a href="https://seisbrain.github.io/seis_studies/studies/09-crandall-canyon-location/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/09-crandall-canyon-location/" title="Crandall Canyon: location"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>

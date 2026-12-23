@@ -42,101 +42,51 @@ def rotate(
     back_azimuth: float | Mapping[str, float] | None = None,
     inventory=None,
 ) -> Patch | Spool:
-    r"""
+    """
     Rotate the components of each instrument into other directions.
 
-    The components of one network, station, location and band and instrument
-    code (the channel code without its last letter) belong together, in
-    whatever patches they are. They are rotated over the stretches of time
-    that all of them cover.
+    The components of an instrument belong together, in whatever patches they are, and
+    are rotated over the times that all of them cover.
 
     Parameters
     ----------
-    waveforms : Patch, Spool or anything `seis.spool()` reads
-        The records, all components of a station in the same units (remove the
-        response first where their sensitivities differ).
+    waveforms : Patch, Spool or obspy.Stream
+        The records: anything that `seis.spool()` reads. All components of a station
+        must have the same units, so remove the response first where their
+        sensitivities differ.
     method : str
-        ``"NE->RT"``, north and east into radial (pointing away from the
-        source) and transverse (90° clockwise from radial, seen from above);
-        ``"RT->NE"``, back; or ``"->ZNE"``, three components of any directions
-        (``Z12``, ``Z23``, ``123``, ``UVW``, or ``ZNE`` of a sensor that is
-        not aligned) into up, north and east, by their azimuths and dips in
-        ``inventory``. Horizontals 1 and 2 need ``"->ZNE"`` before
-        ``"NE->RT"``.
+        ``"NE->RT"``: north and east into radial (away from the source) and transverse
+        (90° clockwise from radial, seen from above). ``"RT->NE"``: back. ``"->ZNE"``:
+        three components of any directions, such as 1, 2 and 3, U, V and W, or those of
+        a sensor that is not aligned, into up, north and east.
     back_azimuth : float, or mapping or pandas.Series of float
-        For ``"NE->RT"`` and ``"RT->NE"``: the azimuth from the station to the
-        source (degrees clockwise from north), one for all stations, or one
-        for each by its codes: ``{"IU.ANMO": 57.1, "IU.COLA": 231.4}``.
+        For ``"NE->RT"`` and ``"RT->NE"``: the azimuth from the station to the source
+        (degrees clockwise from north), one for all stations, or one for each by its
+        codes, such as ``{"IU.ANMO": 57.1, "IU.COLA": 231.4}``.
         `seis.core.geo.gps2dist_azimuth()` gives it.
     inventory : Inventory or pandas.DataFrame
-        For ``"->ZNE"``: the orientation of each channel at the time of its
-        record. A `seis.Inventory` or ObsPy's, or a table that
-        `seis.core.channel_table()` reads with the columns ``azimuth`` and
-        ``dip`` (degrees) beside its own.
+        For ``"->ZNE"``: the orientations of the channels.
 
     Returns
     -------
     Patch or Spool
-        A patch for a patch, else a spool. The patches
-        are those given, with the rotated samples in the place of the old ones
-        (R in that of N, T of E, and Z, N and E in the order of the components
-        above) and their channel codes (``HHR``), cut to the stretch that was
-        rotated. Other channels, such as Z in ``"NE->RT"``, are as they were,
-        and so is a vertical that points up in ``"->ZNE"``: it keeps the
-        samples that its horizontals do not have, where ObsPy cuts them.
-
-    Raises
-    ------
-    ValueError
-        For an unknown method, a station without a back azimuth, components of
-        one station in different units, channels of a patch that have the same
-        codes, and channels that have the new codes already at the same time.
-
-    Warns
-    -----
-    MissingWaveformWarning
-        For the records left out: those without the other components at the
-        same time, and for ``"->ZNE"`` those of which a component has no
-        orientation in the inventory at the start or the end of its record,
-        has several during it, or is not independent of the other two. (Time
-        between two epochs of one orientation counts as theirs.) A channel that
-        points up, north or east as its code says stays. Also for stations
-        whose horizontals have other names than the ones rotated, which stay
-        as they are.
-
-    Notes
-    -----
-    With the back azimuth $\beta$,
-
-    $$
-    u_R = -u_N \cos\beta - u_E \sin\beta, \qquad
-    u_T = u_N \sin\beta - u_E \cos\beta.
-    $$
-
-    A channel of azimuth $\alpha$ and dip $\delta$ (down from horizontal)
-    records $-u_Z \sin\delta + u_N \cos\delta \cos\alpha
-    + u_E \cos\delta \sin\alpha$; the three equations of an instrument are
-    solved for $u_Z$, $u_N$ and $u_E$, so its components need not be at right
-    angles.
-
-    Each sample is taken with the nearest one of the first component, up to
-    half a sampling interval away, and has its time. Where records of one
-    component overlap, the samples of the one that begins first are taken.
-    Sampling rates that are the same to 1 part in 100,000 are one, unless
-    the samples drift apart by more than half an interval.
+        A patch for a patch, else a spool: the records given, with the rotated samples
+        in the place of the old ones, under their new channel codes (``HHR``), cut to
+        the times that were rotated. Other channels stay as they were. What cannot be
+        rotated, for lack of a component or an orientation, is left out with a
+        `MissingWaveformWarning`.
 
     Examples
     --------
     ```python
-    import seis
     import seis.waveform as wf
+    from seis import examples
 
-    records = seis.spool("event.mseed")
-    inventory = seis.read_inventory("stations.xml")
-    zne = wf.rotate(records, "->ZNE", inventory=inventory)
-    back_azimuth = {"IU.ANMO": 57.1, "IU.COLA": 231.4}
-    zrt = wf.rotate(zne, "NE->RT", back_azimuth=back_azimuth)
+    records = examples.make_source(n_events=1, n_stations=4).waveforms
+    zrt = wf.rotate(records, "NE->RT", back_azimuth=57.1)
     ```
+
+    More in the [guide](../user-guide/patch.qmd#rotate-the-components).
     """
     if method not in _METHODS:
         raise ValueError(

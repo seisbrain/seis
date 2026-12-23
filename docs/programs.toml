@@ -183,7 +183,7 @@ does = "classic pickers, triggers and polarities"
 task = "Picking"
 package = "seis.pick"
 import = "from seis import pick"
-functions = ["filterpicker", "trigger", "baer", "ar_aic", "polarity"]
+functions = ["filterpicker", "trigger", "baer", "ar_aic", "refine", "polarity"]
 crates = ["seis-pick"]
 about = "pick"
 original = "FilterPicker (PyPI `filterpicker` 1.1.0), `obspy.signal.trigger`"
@@ -196,7 +196,7 @@ benchmarks = ["pick", "polarity"]
 
 [model_pick]
 name = "PhaseNet and EQTransformer"
-does = "PhaseNet and EQTransformer without PyTorch"
+does = "PhaseNet and EQTransformer without PyTorch, and SeisBench's other models with it"
 task = "Picking"
 package = "seis.pick"
 import = "from seis import pick"
@@ -211,30 +211,13 @@ selftest = ["deep-learning picks"]
 oracle_tests = ["ml"]
 benchmarks = []
 
-[seisbench]
-name = "SeisBench's pickers"
-does = "SeisBench's pickers, run by SeisBench (SeisBench's own: `import seisbench.models as sbm`)"
-task = "Picking"
-package = "seis.pick.seisbench"
-import = "from seis.pick import seisbench"
-functions = ["pick", "characteristic"]
-crates = []
-about = "seisbench"
-original = "SeisBench, called and not ported"
-licence = "GPL-3.0"
-oracle = "PyPI `seisbench==0.13.0` with torch"
-papers = ["woollam2022seisbench"]
-selftest = ["SeisBench conversions"]
-oracle_tests = ["seisbench"]
-benchmarks = []
-
 [detect]
 name = "Subspace detection"
 does = "small earthquakes that look like known ones, with magnitudes and picks"
 task = "Detection"
 package = "seis.detect"
 import = "from seis import detect"
-functions = ["make_detectors", "set_thresholds", "scan", "associate"]
+functions = ["make_detectors", "scan", "associate"]
 crates = ["seis-xcorr"]
 about = "detect"
 original = "Detex"

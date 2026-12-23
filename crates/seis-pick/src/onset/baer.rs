@@ -5,9 +5,9 @@
 //! The characteristic function is the envelope `E = (y² + ω y'²)²`
 //! (`ω = Σy² / Σy'²`, updated each sample) standardized by its running mean
 //! and standard deviation, which are updated while it stays below
-//! `update_threshold` (and always over the first `2 · noise_window`
+//! `update_threshold` (and always over the first `2 · noise_length`
 //! samples). A trigger starts where it exceeds `trigger_threshold`
-//! (after the first `2 · noise_window` samples) and becomes the pick once
+//! (after the first `2 · noise_length` samples) and becomes the pick once
 //! it has lasted at least `min_up` samples without dropping below the
 //! threshold for more than `max_down` samples (the bonus samples of the
 //! Fortran original for very strong values are commented out in
@@ -29,7 +29,7 @@ pub struct BaerParams {
     /// below this.
     pub update_threshold: f64,
     /// ``preset_len``: samples of the initial noise estimate.
-    pub noise_window: usize,
+    pub noise_length: usize,
     /// ``p_dur``: samples after the trigger over which the maximum
     /// amplitude is taken.
     pub amplitude_window: usize,
@@ -116,8 +116,8 @@ pub fn baer(
         }
     };
 
-    // preset(): the first `noise_window` samples (at most the data).
-    let n = p.noise_window.min(npts);
+    // preset(): the first `noise_length` samples (at most the data).
+    let n = p.noise_length.min(npts);
     let mut ysv = x[1];
     let mut rawold = ysv;
     let mut sumx = ysv;
@@ -138,7 +138,7 @@ pub fn baer(
         1.0
     };
     let mut omega = if yt > 0.0 { y2 / yt } else { 1.0 };
-    let len2 = 2 * p.noise_window;
+    let len2 = 2 * p.noise_length;
     let (mut ssx, mut ssx2, mut mean, mut num) = (0.0, 0.0, 0.0, 0.0);
     let (mut amp, mut pamp, mut noise) = (0.0f64, 0.0, 0.0);
     let (mut itar, mut ipkflg, mut dtime, mut end_dur) = (0usize, 0usize, 0usize, 0usize);
@@ -227,7 +227,7 @@ mod tests {
             min_up: 60,
             trigger_threshold: 7.0,
             update_threshold: 12.0,
-            noise_window: 100,
+            noise_length: 100,
             amplitude_window: 100,
         }
     }
@@ -294,12 +294,12 @@ mod tests {
         assert_eq!(baer(&[0.0; 500], 100.0, &params(), None).unwrap(), None);
         // A noise window longer than the data, and none.
         let long = BaerParams {
-            noise_window: 10_000,
+            noise_length: 10_000,
             ..params()
         };
         assert_eq!(baer(&x, 100.0, &long, None).unwrap(), None);
         let none = BaerParams {
-            noise_window: 0,
+            noise_length: 0,
             ..params()
         };
         assert!(baer(&event(1.0), 100.0, &none, None).unwrap().is_some());
@@ -343,7 +343,7 @@ mod tests {
             min_up in 0usize..80,
             noise in 0usize..100,
         ) {
-            let p = BaerParams { max_down, min_up, noise_window: noise, ..params() };
+            let p = BaerParams { max_down, min_up, noise_length: noise, ..params() };
             let mut cf = vec![0.0; x.len()];
             if let Some(pk) = baer(&x, 100.0, &p, Some(&mut cf)).unwrap() {
                 prop_assert!(pk.index > 2 * noise && pk.index < x.len());

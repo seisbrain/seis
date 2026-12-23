@@ -41,8 +41,8 @@ fuzz_target!(|data: &[u8]| {
         min_probability: b.f64(0.4, 1.1),
         pick_uncertainty: b.f64(-0.1, 0.2),
         pick_offset: b.f64(-3.0, 3.0),
-        noise_window: b.f64(-0.5, 5.0),
-        window: b.f64(-0.1, 1.0),
+        noise_length: b.f64(-0.5, 5.0),
+        window_length: b.f64(-0.1, 1.0),
     };
     let unc = b.bool().then_some(&uncertainty[..]);
     let Ok(out) = polarities(&traces, &rates, &trace, &index, unc, &p) else {
@@ -57,9 +57,7 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(r.status, f.status);
         assert_eq!(r.polarity, -f.polarity);
         assert_eq!(r.p_up.to_bits(), f.p_down.to_bits());
-        if r.status == Status::Late {
-            assert!((r.polarity, r.p_up, r.p_down) == (0, 0.5, 0.5), "{r:?}");
-        } else if r.status != Status::Measured {
+        if r.status != Status::Measured {
             assert!(r.polarity == 0 && r.p_up.is_nan());
         } else if p.method == Method::Pugh {
             assert!((0.0..=1.0).contains(&r.p_up), "{r:?}");

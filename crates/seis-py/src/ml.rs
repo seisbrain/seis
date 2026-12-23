@@ -518,7 +518,8 @@ fn lying(
     Ok((spans, dtypes, ids))
 }
 
-/// The picks and detections of `rules` (as of [`classify_annotations`]) in
+/// The picks and detections of `rules`, a list of ``(label, threshold, kind)``
+/// with kind ``"pick"`` or ``"detection"``, in
 /// traces whose samples are read as they are needed, about `longest` at a
 /// time: ``read(trace, first, count, again)`` gets three int64 arrays and one
 /// of booleans, whether more of the trace is read soon, and returns the float64
@@ -711,115 +712,6 @@ impl AnnotationColumns {
     }
 }
 
-/// Picks and detections of annotation traces (``label``, ``start`` in ns,
-/// ``sampling_rate``, float32 ``data``) under `rules`, a list of
-/// ``(label, threshold, kind)`` with kind ``"pick"`` or ``"detection"``:
-/// a dict of ``trace`` and ``rule`` (indices), ``start``, ``end``, ``peak``
-/// (ns) and ``peak_value``.
-#[pyfunction]
-#[pyo3(signature = (label, start, sampling_rate, data, rules, *, _debug_input_addresses=false))]
-fn classify_annotations<'py>(
-    py: Python<'py>,
-    label: &Bound<'py, PyAny>,
-    start: &Bound<'py, PyAny>,
-    sampling_rate: &Bound<'py, PyAny>,
-    data: &Bound<'py, PyAny>,
-    rules: Vec<(i64, f64, String)>,
-    _debug_input_addresses: bool,
-) -> PyResult<Bound<'py, PyDict>> {
-    let mut a = Addresses::new(_debug_input_addresses);
-    let labels = array_arg::<i64, Ix1>(label, "label")?;
-    let starts = array_arg::<i64, Ix1>(start, "start")?;
-    let rates = array_arg::<f64, Ix1>(sampling_rate, "sampling_rate")?;
-    let arrs: Vec<PyReadonlyArray<'py, f32, Ix1>> = array_list(data, "data")?;
-    let (labels, starts, rates) = (
-        a.view(&labels, "label")?,
-        a.view(&starts, "start")?,
-        a.view(&rates, "sampling_rate")?,
-    );
-    let n = arrs.len();
-    for (name, len) in [
-        ("label", labels.len()),
-        ("start", starts.len()),
-        ("sampling_rate", rates.len()),
-    ] {
-        if len != n {
-            return Err(value_error(format!(
-                "{name} has {len} values but there are {n} annotations"
-            )));
-        }
-    }
-    let views: Vec<_> = arrs
-        .iter()
-        .enumerate()
-        .map(|(i, x)| a.view(x, &format!("data[{i}]")))
-        .collect::<PyResult<_>>()?;
-    // Contiguous arrays are read in place, whatever their size; strided ones
-    // are copied, together at most as many samples as one trace may have.
-    let copied = views
-        .iter()
-        .filter(|v| v.as_slice().is_none())
-        .fold(0_usize, |s, v| s.saturating_add(v.len()));
-    limit(
-        "the samples of strided data, which are copied,",
-        copied,
-        seis_ml::MAX_SAMPLES,
-    )?;
-    let labels: Vec<usize> = labels
-        .iter()
-        .enumerate()
-        .map(|(i, &l)| {
-            usize::try_from(l).map_err(|_| value_error(format!("label[{i}] must not be negative")))
-        })
-        .collect::<PyResult<_>>()?;
-    let rules = class_rules(rules)?;
-    let found = detach(py, || {
-        // Strided arrays are copied.
-        let data: Vec<Cow<'_, [f32]>> = views
-            .iter()
-            .map(|v| {
-                v.as_slice()
-                    .map_or_else(|| Cow::Owned(v.to_vec()), Cow::Borrowed)
-            })
-            .collect();
-        let traces: Vec<classify::Trace<'_>> = data
-            .iter()
-            .enumerate()
-            .map(|(i, d)| classify::Trace {
-                label: labels[i],
-                start: starts[i],
-                sampling_rate: rates[i],
-                data: d,
-            })
-            .collect();
-        classify::classify(&traces, &rules).map(|found| {
-            let col = |f: fn(&classify::Found) -> i64| found.iter().map(f).collect::<Vec<_>>();
-            (
-                [
-                    col(|f| f.trace as i64),
-                    col(|f| f.rule as i64),
-                    col(|f| f.start),
-                    col(|f| f.end),
-                    col(|f| f.peak),
-                ],
-                found.iter().map(|f| f.peak_value).collect::<Vec<f32>>(),
-            )
-        })
-    })?
-    .map_err(value_error)?;
-    let ([trace, rule, start, end, peak], peak_value) = found;
-    let c = Columns::new(py);
-    c.put("trace", trace)?;
-    c.put("rule", rule)?;
-    c.put("start", start)?;
-    c.put("end", end)?;
-    c.put("peak", peak)?;
-    c.put("peak_value", peak_value)?;
-    let d = c.into_dict();
-    a.attach(&d)?;
-    Ok(d)
-}
-
 /// The network's output for windows ``(n, channels, samples)`` (float32),
 /// normalised as the model does first: ``(n, classes, samples)``.
 #[pyfunction]
@@ -888,6 +780,6 @@ fn predict<'py>(
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyNetwork>()?;
-    functions!(m; templates, template_slots, annotate, classify_annotations, pick, predict);
+    functions!(m; templates, template_slots, annotate, pick, predict);
     Ok(())
 }

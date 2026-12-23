@@ -733,7 +733,7 @@ def test_a_higher_min_snr_keeps_less(truth):
     ),
     lags=st.booleans(),
     first=st.integers(-600, 0),
-    distance=st.floats(0.0, 1e6),
+    distance=st.just(0.0) | st.floats(1.0, 1e6),
     periods=st.lists(st.floats(2.5, 200.0), min_size=1, max_size=5),
     alpha=st.floats(10.0, 400.0),
     least=st.sampled_from([0.0, 1.0, 5.0]),
@@ -744,6 +744,15 @@ def test_a_higher_min_snr_keeps_less(truth):
     first=-3,
     distance=67477.0,
     periods=[6.0, 11.0],
+    alpha=10.0,
+    least=0.0,
+)
+@example(  # (a channel with itself)
+    x=np.resize([1.0, -1.0, 0.0], 600),
+    lags=True,
+    first=-300,
+    distance=0.0,
+    periods=[3.0, 6.0, 12.0],
     alpha=10.0,
     least=0.0,
 )

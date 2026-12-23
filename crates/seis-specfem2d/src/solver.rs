@@ -471,13 +471,6 @@ impl Solver {
         }
     }
 
-    /// The acceleration that forces give their points at rest: the largest of
-    /// the pairs, as `step` takes them.
-    pub(crate) fn kick(&self, push: &[(usize, f64)]) -> f64 {
-        push.iter()
-            .fold(0.0, |m, &(n, f)| m.max((f * self.solid.inverse[n]).abs()))
-    }
-
     /// Whether no acceleration is above `most`, and all are numbers.
     pub(crate) fn sound(&self, most: f64) -> bool {
         let good = |a: &[f64]| a.iter().all(|a| a.abs() <= most);
@@ -673,25 +666,6 @@ mod tests {
             }
         }
         const { assert!(crate::MAX_COURANT < 0.57) };
-    }
-
-    #[test]
-    fn growth_is_noticed_long_before_the_numbers_end() {
-        let m = block(4, 4, 50.0);
-        for (part, good) in [(crate::MAX_COURANT, true), (0.99, false)] {
-            let dt = part * m.crossing_time();
-            let mut s = Solver::new(&m, Waves::Psv, [false; 4], dt);
-            let push = [(400, 1.0)];
-            let most = crate::run::MOST_GROWTH * s.kick(&push);
-            s.step(&push);
-            for _ in 0..2000 {
-                if s.sound(most) {
-                    s.step(&[]);
-                }
-            }
-            assert_eq!(s.sound(most), good);
-            assert!(s.sound(1e10 * most));
-        }
     }
 
     #[test]

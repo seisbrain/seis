@@ -346,7 +346,7 @@ fn the_longest_step_is_stable() {
 }
 
 #[test]
-fn a_motion_without_bound_is_an_error() {
+fn a_motion_too_large_for_numbers_is_an_error() {
     let m = mesh(4, 4, 0.0, false);
     let got = simulate(
         &m,
@@ -356,7 +356,7 @@ fn a_motion_without_bound_is_an_error() {
         Quantity::Velocity,
         &settings(Waves::Psv, 10),
     );
-    assert!(matches!(got, Err(Error::Unstable { .. })), "{got:?}");
+    assert!(matches!(got, Err(Error::TooLarge(_))), "{got:?}");
 }
 
 #[test]

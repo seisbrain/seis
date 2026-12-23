@@ -57,7 +57,7 @@ class Section:
 @dataclasses.dataclass(frozen=True, eq=False)
 class Mesh:
     """
-    Elements that fill a section, made by `mesh()` or from arrays.
+    Elements that fill a section, made by `mesh()`.
 
     The elements are quadrilaterals in ``nz`` rows and ``nx`` columns. The
     outer sides must be vertical and the bottom flat.
@@ -86,18 +86,13 @@ class Mesh:
         put = object.__setattr__
         for name in ("x", "depth"):
             put(self, name, frozen(getattr(self, name), np.float64))
-        material = np.asarray(self.material)
-        if material.dtype.kind not in "iu" and np.any(material != np.floor(material)):
-            raise ValueError("material: must be whole numbers, rows of materials")
-        put(self, "material", frozen(material, np.int64))
+        put(self, "material", frozen(self.material, np.int64))
         columns = {
             c: np.ascontiguousarray(self.materials[c], dtype=np.float64)
             for c in COLUMNS[1:]
         }
         put(self, "materials", pd.DataFrame(columns))
         put(self, "max_frequency", positive("max_frequency", self.max_frequency))
-        if any(a.ndim != 2 for a in (self.x, self.depth, self.material)):
-            raise ValueError("x, depth and material: must have two dimensions")
         resolved = self.check()["resolved_frequency"]
         if self.max_frequency > resolved * (1 + 1e-9):
             raise ValueError(

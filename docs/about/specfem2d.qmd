@@ -98,7 +98,7 @@ The tolerance of the first row is that of rounding: both programs add the same n
 - **Moment tensors in bent elements** act exactly where they are. SPECFEM2D interpolates the element's geometry to the source, which changes the motion by 1e-5 in strongly bent elements.
 - **Moment tensors make SH waves too.** SPECFEM2D stops at one.
 - **The Gaussian and the step** have their peak or their end at 1. SPECFEM2D's Gaussian is divided by $2\pi^2 f^2$, and its step has another width.
-- **A mesh too coarse for its frequency is an error,** as are samples of a pulse with too much above it and a run that becomes unstable. The time step is shorter in slanted elements, where SPECFEM2D only warns by the distance of the points.
+- **A mesh too coarse for its frequency is an error,** as are samples of a pulse with too much above it. The time step is shorter in slanted elements, where SPECFEM2D only warns by the distance of the points.
 - **Strain along a cable** is not in SPECFEM2D.
 
 Every difference, with its test, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-specfem2d/PORTING.md).
@@ -118,7 +118,6 @@ SPECFEM2D's times are those of the mesher and the solver in double precision, wi
 ## Limits
 
 - Ground is elastic and isotropic, in flat layers. There are no fluids, no attenuation and no topography.
-- On a slanted absorbing edge, which only the top of a mesh from arrays can have, a model that is its own mirror image gives records up to 0.9 % apart, as in SPECFEM2D.
 - Absorbing edges are those of Stacey only. SPECFEM2D also has absorbing layers (PML), which reflect less and are not ported.
 - At the default element size, 3 S wavelengths from the source at the pulse's frequency, an explosion is about 0.8 % off and a force 0.2 %. [Errors grow with distance](../user-guide/specfem2d.qmd#choose-the-mesh). An explosion or moment tensor on a side of an element is up to 3 % off, and on a boundary of layers up to 7 %, as the strain there is not continuous from one element to the next.
 - All columns of elements are as narrow as the slowest layer needs, so a thin slow layer on top makes everything under it costly.

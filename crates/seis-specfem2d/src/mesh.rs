@@ -373,54 +373,6 @@ impl Mesh {
         near.map(|(_, place)| place)
     }
 
-    /// The middle of the first part of the way from `a` to `b` that is outside
-    /// the mesh or in a cavity, by more than a millionth of an element: 0 is at
-    /// `a` and 1 at `b`. `None` if there is none.
-    pub fn gap(&self, a: [f64; 2], b: [f64; 2]) -> Option<f64> {
-        let way = [b[0] - a[0], b[1] - a[1]];
-        let ends = [0, 1].map(|d| [a[d].min(b[d]), a[d].max(b[d])]);
-        let meets = |s: [f64; 2], d: usize| s[0] <= ends[d][1] && s[1] >= ends[d][0];
-        let columns = (0..self.nx).filter(|&ix| meets(self.columns[ix], 0));
-        let cells = columns.flat_map(|ix| ix * self.nz..(ix + 1) * self.nz);
-        let mut parts = Vec::new();
-        for e in cells.filter(|&e| self.material(e).is_some()) {
-            let [across, up] = self.span(e);
-            if !meets(across, 0) || !meets(up, 1) {
-                continue;
-            }
-            // a cell has no angle beyond 180 degrees: cut the way at each side
-            let c = self.quad(e);
-            let slack = SLACK * self.size(e);
-            let (mut from, mut to) = (0.0f64, 1.0f64);
-            for (p, q) in [(0, 1), (1, 3), (3, 2), (2, 0)].map(|(p, q)| (c[p], c[q])) {
-                let side = [q[0] - p[0], q[1] - p[1]];
-                let length = side[0].hypot(side[1]);
-                let inward = |v: [f64; 2]| (side[0] * v[1] - side[1] * v[0]) / length;
-                let start = inward([a[0] - p[0], a[1] - p[1]]) + slack;
-                let rate = inward(way);
-                if rate > 0.0 {
-                    from = from.max(-start / rate);
-                } else if rate < 0.0 {
-                    to = to.min(-start / rate);
-                } else if start < 0.0 {
-                    to = -1.0;
-                }
-            }
-            if from <= to {
-                parts.push((from, to));
-            }
-        }
-        parts.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut reached = 0.0f64;
-        for (from, to) in parts {
-            if from > reached {
-                return Some(0.5 * (reached + from));
-            }
-            reached = reached.max(to);
-        }
-        (reached < 1.0).then(|| 0.5 * (reached + 1.0))
-    }
-
     /// What each point of an element adds to a value, its derivative along x
     /// and that along z, at a place.
     pub(crate) fn weights(&self, g: &Gll, p: &Place) -> [[f64; NN]; 3] {
@@ -519,35 +471,6 @@ mod tests {
             assert_eq!(at(50.0, 200.0 + 1e-5), Some(1));
             assert_eq!(at(50.0, 200.0 + 1e-3), None);
         }
-    }
-
-    #[test]
-    fn a_way_that_leaves_the_mesh_is_seen() {
-        // a dent of the surface, and a cavity
-        let corners = [0.0, 100.0]
-            .into_iter()
-            .flat_map(|z| [0.0, 100.0, 200.0, 300.0, 400.0].map(|x| [x, z]))
-            .collect::<Vec<_>>();
-        let dented = {
-            let mut c = corners.clone();
-            c[6][1] = 60.0;
-            Mesh::new(4, 1, c, vec![0; 4], vec![ROCK]).unwrap()
-        };
-        let hollow = Mesh::new(4, 1, corners, vec![0, 0, VOID, 0], vec![ROCK]).unwrap();
-        let near = |got: Option<f64>, want: f64| {
-            let got = got.unwrap();
-            assert!((got - want).abs() < 1e-4, "{got} {want}");
-        };
-        near(dented.gap([0.0, 100.0], [200.0, 100.0]), 0.5);
-        near(dented.gap([200.0, 100.0], [0.0, 100.0]), 0.5);
-        assert_eq!(dented.gap([0.0, 100.0], [100.0, 60.0]), None);
-        assert_eq!(dented.gap([0.0, 59.0], [400.0, 59.0]), None);
-        assert_eq!(dented.gap([100.0, 0.0], [100.0, 60.0]), None);
-        near(hollow.gap([0.0, 50.0], [400.0, 50.0]), 0.625);
-        near(hollow.gap([0.0, 50.0], [250.0, 50.0]), 0.9);
-        near(hollow.gap([-100.0, 50.0], [100.0, 50.0]), 0.25);
-        near(hollow.gap([250.0, 20.0], [250.0, 20.0]), 0.5);
-        assert_eq!(hollow.gap([150.0, 20.0], [150.0, 20.0]), None);
     }
 
     #[test]

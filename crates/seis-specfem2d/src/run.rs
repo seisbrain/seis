@@ -23,11 +23,7 @@ pub const MAX_COURANT: f64 = 0.5;
 
 /// How often the motion is searched for values out of bounds (steps).
 const WATCH: usize = 500;
-/// Most acceleration over what the forces of the sources give the points they
-/// act on. Those points are light, a small part of an element, so that waves
-/// are far below it, also after many steps between free edges.
-pub(crate) const MOST_GROWTH: f64 = 1e3;
-/// Largest acceleration at all.
+/// Largest acceleration.
 const MOST: f64 = 1e200;
 /// Largest part of a probe's direction: with motion below `MOST` a trace stays
 /// a number.
@@ -185,8 +181,8 @@ fn reads(mesh: &Mesh, g: &Gll, waves: Waves, k: usize, p: &Probe) -> Result<Weig
 ///
 /// # Errors
 ///
-/// For settings, sources or places that are not allowed, and a simulation
-/// that becomes unstable.
+/// For settings, sources or places that are not allowed, and a motion too
+/// large for numbers.
 pub fn simulate(
     mesh: &Mesh,
     sources: &[Source],
@@ -232,14 +228,6 @@ pub fn simulate(
 
     let mut solver = Solver::new(mesh, waves, settings.absorbing, dt);
     let mut push = Vec::new();
-    let mut most = 0.0f64;
-    for (k, weights) in pushes.iter().enumerate() {
-        let peak = series[k * steps..(k + 1) * steps]
-            .iter()
-            .fold(0.0, |m: f64, v| m.max(v.abs()));
-        most += solver.kick(weights) * peak;
-    }
-    let most = (MOST_GROWTH * most).min(MOST);
     for step in 0..steps {
         push.clear();
         for (k, weights) in pushes.iter().enumerate() {
@@ -262,11 +250,8 @@ pub fn simulate(
                     trace[step / every] = w.iter().map(|&(n, w)| w * field[n]).sum();
                 });
         }
-        if (step % WATCH == WATCH - 1 || step + 1 == steps) && !solver.sound(most) {
-            return Err(Error::Unstable {
-                time: format!("{:.6}", step as f64 * dt),
-                step: format!("{dt:e}"),
-            });
+        if (step % WATCH == WATCH - 1 || step + 1 == steps) && !solver.sound(MOST) {
+            return Err(Error::TooLarge(format!("{:.6}", step as f64 * dt)));
         }
     }
     Ok(data)

@@ -265,17 +265,19 @@ Declustering puts each event on one side: main shock or aftershock. The ETAS mod
 
 The model needs what declustering does not: a region, a catalog complete from one magnitude on, a few hundred events with aftershocks among them, and background events that are spread [evenly](#etas-region) over the region.
 
-The catalog of 400 main shocks from above, whose magnitudes have two decimals:
+Give the catalog, its [completeness magnitude](#completeness), and the region as the corners of a polygon, latitude first. The catalog of 400 main shocks from above is complete from magnitude 2, and its magnitudes have two decimals:
 
 ```{python}
-region = [(33.6, -118.7), (33.6, -115.3), (36.4, -115.3), (36.4, -118.7)]
+region = [(33.6, -118.7), (33.6, -115.3), (36.4, -115.3), (36.4, -118.7)]  # latitude, longitude
 parameters, events = catalog.fit_etas(tables, 2.0, region, magnitude_bin=0.01)
 parameters.set_index("parameter").map("{:.4g}".format)
 ```
 
-- There are 0.11 background events a day. The intervals (`lower` to `upper`) hold the truth in 95 % of catalogs like the model. A `resolution` near 1 says that the catalog decided the value, one near 0 that it was assumed.
-- An event has $k \, e^{\alpha (M - M_0)}$ direct aftershocks. The factor of 10 per magnitude that this catalog was made with is an `alpha` of 2.30.
-- Their rate falls with the time $t$ as $(t + c)^{-p} \, e^{-t / \tau}$. The sequences were cut after 30 days, which a `tau` of about 40 days follows.
+- There are 0.11 background events a day in the region. A `resolution` near 1 says that the catalog decided a value, one near 0 that it was assumed.
+- The intervals (`lower` to `upper`) hold the truth in about 95 % of catalogs that are like the model. They don't show the two errors that are often the largest: [a region that the seismicity doesn't fill](#etas-region), and [aftershocks that were missed](#etas-missing).
+- An event of magnitude $M$ has $k \, e^{\alpha (M - M_0)}$ direct aftershocks on average, with $M_0$ the `reference_magnitude`, half a bin below the completeness magnitude. The factor of 10 per magnitude that this catalog was made with is an `alpha` of 2.30.
+- Their rate falls with the time $t$ as $(t + c)^{-p} \, e^{-t / \tau}$. The sequences were cut after 30 days, which a `tau` of about 40 days follows. `c` and `tau` are in s.
+- Their density falls with the distance $r$ as $(r^2 + d \, e^{\gamma (M - M_0)})^{-q}$, with `d` in m².
 - `branching_ratio` is the mean number of direct aftershocks of an event. With an `alpha` as large as here it is that of rare, very large events, and tells little.
 
 `events` has the probability of each event to be a background event, the most probable parent of the others, and the numbers of aftershocks found and expected:
@@ -293,34 +295,12 @@ drawn = events[rng.random(len(events)) < events["background_probability"]]
 background = tables.select(drawn["event_id"])
 ```
 
-### Forecasts
-
-With `catalog=`, a simulation starts from the events before it and their aftershocks. One simulation is one possible future, so make many. Here an earthquake of magnitude 5 has just happened, and the question is the week after its first hour:
-
-```{python}
-now = pd.Timestamp("2020-01-01")
-large = {"event_id": "large", "time": now, "latitude": 35.0, "longitude": -117.0, "magnitude": 5.0}
-known = core.to_tables({"events": pd.concat([sequences, pd.DataFrame([large])])})
-week = now + pd.Timedelta("1h"), now + pd.Timedelta("7D")
-numbers, largest = [], []
-for seed in range(300):
-    future, _ = catalog.simulate_etas(
-        parameters, region, *week, catalog=known, max_magnitude=7.0, seed=seed
-    )
-    numbers.append(len(future.events))
-    largest.append(future.magnitudes["mag"].max())
-low, middle, high = np.quantile(numbers, [0.05, 0.5, 0.95])
-print(f"{low:.0f} to {high:.0f} events of magnitude 2 and larger (90 %), {middle:.0f} in the middle")
-print(f"one of magnitude 5 or larger with a probability of {np.mean(np.array(largest) >= 5):.0%}")
-```
-
-This takes the parameters as known, so the true range is somewhat wider.
-
 ### Choose a region that the seismicity fills {#etas-region}
 
 The background of the model is the same everywhere in the region. This is its largest simplification. If the background events are on a few faults, the model takes their closeness for triggering: aftershocks are too many, and last too long. Here they are all in a band across the middle, a tenth of the region:
 
 ```{python}
+#| warning: false
 truth = {
     "background_rate": 0.2, "k": 0.2, "alpha": 1.5, "c": 600, "p": 1.1, "tau": 1e8,
     "d": 1e6, "gamma": 1.2, "q": 1.7, "b_value": 1.0, "reference_magnitude": 2.95,
@@ -338,7 +318,9 @@ for name, corners in {"the whole region": wide, "the band": band}.items():
     )
 ```
 
-The intervals do not show this error. So look at a map first, and draw the region around the seismicity, not as a box around the study area. Signs of trouble are a `tau` longer than the catalog, a `branching_ratio` near 1 or above, and far fewer background events than declustering finds main shocks. Events outside the region still count as triggers, so do not cut the catalog itself.
+The intervals do not show this error. So look at a map first, and draw the region around the seismicity, not as a box around the study area. Events outside the region still count as triggers, so do not cut the catalog itself.
+
+A `PoorFitWarning`, hidden here, comes with a `branching_ratio` of 1 or more or a `tau` more than 10 times as long as the catalog. A smaller error of this kind gives none: with the background events in half of the region, a branching ratio of 0.57 came out as 0.86 ([numbers](../about/catalog.qmd#etas-truth)). Another sign is far fewer background events than declustering finds main shocks.
 
 ### Missing aftershocks {#etas-missing}
 
@@ -380,6 +362,37 @@ pd.DataFrame(compared).loc[["alpha", "k", "p", "c"]]
 | `start` | The first events have parents from before the catalog. Give a later time, and the events before it count as triggers only. |
 | `end` | The end of the catalog if it is later than the last event: a quiet time at the end is information too. |
 | `magnitude_bin` | The rounding of the magnitudes, 0.1 by default. |
+
+### Forecasts {#etas-forecasts}
+
+::: {.callout-important}
+A forecast is only as good as the fit. Don't make one from a fit that gave a `PoorFitWarning`: in three made-up catalogs with the background events in a tenth of the [region](#etas-region), the forecasts after a large earthquake were 30 to 45 % too low. Aftershocks that were [missed](#etas-missing) give no warning: a fit to the catalog above that lacks them expects a quarter fewer events after a magnitude 5.
+:::
+
+With `catalog=`, a simulation starts from the events up to its `start` and their aftershocks. One simulation is one possible future, so make many. Here an earthquake of magnitude 5 has just happened, and the question is the week after its first hour:
+
+```{python}
+now = pd.Timestamp("2020-01-01")
+large = {"event_id": "large", "time": now, "latitude": 35.0, "longitude": -117.0, "magnitude": 5.0}
+known = core.to_tables({"events": pd.concat([sequences, pd.DataFrame([large])])})
+numbers, largest = [], []
+for seed in range(300):
+    future, _ = catalog.simulate_etas(
+        parameters, region, now, now + pd.Timedelta("7D"),
+        catalog=known, max_magnitude=7.0, seed=seed,
+    )  # fmt: skip
+    late = (future.origins["time"] >= now + pd.Timedelta("1h")).to_numpy()
+    magnitudes = future.magnitudes["mag"][late]
+    numbers.append(len(magnitudes))
+    largest.append(magnitudes.max())
+low, middle, high = np.quantile(numbers, [0.05, 0.5, 0.95])
+print(f"{low:.0f} to {high:.0f} events of magnitude 2 and larger (90 %), {middle:.0f} in the middle")
+print(f"one of magnitude 5 or larger with a probability of {np.mean(np.array(largest) >= 5):.0%}")
+```
+
+The simulation starts with the earthquake, as the catalog has no aftershocks of the first hour, and these have aftershocks too. If you have them, start after the hour.
+
+This takes the parameters as known, so the true range is wider even where the model is right. `max_magnitude` is your choice: the largest magnitude that the region can have.
 
 ## The orientation of faults {#planes}
 
@@ -484,16 +497,34 @@ A plane within about a degree of the horizontal has no useful strike, and near t
 
 ## Which events are on the same fault {#faults}
 
-`catalog.fault_planes` finds the faults themselves: groups of events that are close to each other and have the same plane through the events around them. For the two faults above:
+`catalog.fault_planes` finds the faults themselves: groups of events that are close to each other and have the same plane through the events around them.
+
+::: {.callout-important}
+Leave out events whose depth was fixed. They lie on a level plane that is no fault, but is found again in nearly every trial (`plane_fraction`). In made-up catalogs, a tenth of the events at one depth was enough in half of the cases or more. A `PoorFitWarning` names such a depth, here and in `event_planes`. Fixed depths among others that are rounded to 1 km can go unnoticed.
+:::
+
+For the two faults above:
 
 ```{python}
 faults, members = catalog.fault_planes({"events": relocated})
 faults.round(2)
 ```
 
+Each fault is a rectangle: its centre (`latitude`, `longitude`, `depth` in m), its `length` along the strike and `width` along the dip (m). It holds all events of the fault, so errors of location make it larger. In made-up catalogs of three faults with 10 % scattered events, length and width were typically 1 % and 8 % too large, with errors of 200 m instead of 50 m 12 % and 40 %. `members` has the fault of each event, −1 for none:
+
 ```{python}
 members.head().round(2)
 ```
+
+::: {.callout-note title="Instead: your own events"}
+```python
+events = pd.read_csv("relocated.csv")
+events = events[events["depth"] != 10_000]   # a depth at which many were fixed
+faults, members = catalog.fault_planes({"events": events})
+```
+
+The columns are `event_id`, `time`, `latitude`, `longitude`, `depth`, `horizontal_uncertainty` and `depth_uncertainty`, the last three in m and the errors one standard deviation. For events without errors, state them with the keywords `horizontal_uncertainty` and `depth_uncertainty`, as for [`event_planes`](#planes).
+:::
 
 Use `event_planes` for the orientation at each event, such as where a fault bends or many small ones meet, and choose the distance over which it is averaged. Use `fault_planes` for how many faults there are, how large each is and which events are on it; it takes the nearest 50 events around each one (`max_neighbors`), however far they are, so there is no distance to choose.
 
@@ -522,9 +553,9 @@ plt.show()
 
 - `plane_fraction` is the part of the trials that found the plane.
 - `normal_uncertainty` is the angle around its normal that holds 95 % of its normals in the trials.
-- `membership` of an event is the part of these trials in which it was on the plane. In made-up catalogs 97 % of the events with 0.95 or more were on that fault, but only about half of those below 0.6.
+- `membership` of an event is the part of these trials in which it was on the plane. In made-up catalogs 97 % of the events with 0.95 or more were on that fault, but only half to two thirds of those below 0.6.
 
-**What is missed.** A fault that is not in the table can still be there. In made-up catalogs of three faults that often cross, 75 % of the faults were found with location errors of 50 m, and 37 % with 200 m ([more cases](../about/catalog.qmd#known-faults)). Three keywords change that:
+**What is missed.** A fault that is not in the table can still be there. In made-up catalogs of three faults that often cross, 76 % of the faults were found with location errors of 50 m, and 39 % with 200 m ([more cases](../about/catalog.qmd#known-faults)). Three keywords change that:
 
 | Keyword | Default | |
 |---|---|---|
@@ -532,13 +563,13 @@ plt.show()
 | `min_events` | 10 | The fewest events of a fault. Take more, such as 20 or 50, if one fault comes in pieces. |
 | `max_separation` | none | The longest distance (m) to the events around one, to keep far ones out where events are sparse. |
 
-Ten events are enough for a fault that is alone in its catalog. Beside larger faults, a small one needs about as many as `max_neighbors`: 50 with the defaults, and 25 with a `max_neighbors` of 20. With a `max_separation` shorter than the way to the other faults, 15 were enough ([numbers](../about/catalog.qmd#small-faults)).
+Ten events are enough for a fault that is alone in its catalog. Beside larger faults, a small one needs somewhat more than `max_neighbors`: 60 with the defaults, and 25 with a `max_neighbors` of 20. With a `max_separation` shorter than the way to the other faults, 15 were enough ([numbers](../about/catalog.qmd#small-faults)).
 
 Two parallel faults that are closer to each other than their events are, or two that cross at less than about 30 degrees, can come as one plane between them.
 
 ## Faults against mechanisms and stress {#mechanisms}
 
-A focal mechanism has two nodal planes, and the locations can say which one is the fault. `catalog.compare_planes` takes a table with `event_id`, `strike` and `dip`, from either function, and a catalog with focal mechanisms:
+A focal mechanism has two nodal planes, and the locations can say which one is the fault. `catalog.compare_planes` takes a table with `event_id`, `strike` and `dip`, from either function, and a catalog with focal mechanisms, such as the result of [HASH](hash.qmd). In tables of your own, these are `focal_mechanisms`, with the columns `event_id`, `strike_1`, `dip_1` and `rake_1` (degrees, Aki & Richards):
 
 ```{python}
 #| code-fold: true
@@ -566,7 +597,7 @@ compared.groupby("plane_id")[["mechanism_angle", "instability"]].median().round(
 ```
 
 - **`nodal_plane`** (1 or 2) is the one nearer to the plane, and `mechanism_angle` the angle (degrees) between the two. The nearer of two planes is close by chance, too: up to 10 degrees in 3 % of the cases, 20 degrees in 12 % and 30 degrees in 27 %. Compare the angle with these, and with `normal_uncertainty` and the uncertainty of the mechanism.
-- **`instability`** says how close the plane is to failure in a stress, here given by hand; `seis.source.satsi.stress_tensor` [finds one](satsi.qmd) from mechanisms, and you pass its first result on. It is 1 for the plane that fails first and 0 for the one that fails last [@vavrycuk2014], the median over friction coefficients of 0.4 to 1. A fault with a low value slips in a stress that favours others, or the stress there is another one.
+- **`instability`** says how close the plane is to failure in a stress, here given by hand; `seis.source.satsi` [finds one](satsi.qmd) from mechanisms, and you pass on the first result of `stress_tensor`, or a row of that of `stress_field`. Of a dict, the `tensor` is read, `[rr, tt, pp, rt, rp, tp]` with r up, t south, p east and tension positive. The value is 1 for the plane that fails first and 0 for the one that fails last [@vavrycuk2014], the median over friction coefficients of 0.4 to 1. A fault with a low value slips in a stress that favours others, or the stress there is another one.
 - Events without a mechanism have NaN.
 
 ## Coming from other programs {#coming-from}

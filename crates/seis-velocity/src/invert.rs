@@ -27,6 +27,8 @@ const LEAST_ERROR: f64 = 1e-3;
 /// A pick whose residual is more than this many times its uncertainty is
 /// taken for a wrong one: its uncertainty becomes the residual over this.
 const OUTLIER: f64 = 3.0;
+/// The least thickness (km) of a layer whose top a trial has moved.
+const THINNEST: f64 = 0.01;
 
 /// The unknowns of the model are ln Vp and ln Vs of the layers, then the
 /// delays of P and of S. Each is its start plus a sum of independent
@@ -35,7 +37,10 @@ pub(crate) struct Problem {
     pub events: Vec<Event>,
     /// The square of each pick's own uncertainty (s²).
     pub own: Vec<f64>,
+    /// The tops of the layers (km), and how far off each may be, in the trials
+    /// alone: one standard deviation.
     pub top: Vec<f64>,
+    pub top_error: Vec<f64>,
     /// ln of the start model's velocities (km/s), of P then of S, and their
     /// standard deviations.
     pub start: Vec<f64>,
@@ -112,9 +117,10 @@ impl Problem {
         n
     }
 
-    /// The model of y, with every event located in it, starting `from`.
-    fn state(&self, setting: &Setting, y: DVector<f64>, from: &[Hypocentre]) -> State {
-        let n_layers = self.top.len();
+    /// The model of y with these tops, with every event located in it, starting
+    /// `from`.
+    fn state(&self, setting: &Setting, top: &[f64], y: DVector<f64>, from: &[Hypocentre]) -> State {
+        let n_layers = top.len();
         let x = self.scaled(y.as_slice());
         let velocity = |first: usize| {
             let layer = |k: usize| (self.start[k] + x[k]).exp();
@@ -125,7 +131,7 @@ impl Problem {
             self.columns.delay[phase].iter().map(column).collect()
         };
         let model = Model {
-            top: self.top.clone(),
+            top: top.to_vec(),
             velocity: [velocity(0), velocity(n_layers)],
             delay: [delay(0), delay(1)],
         };
@@ -172,11 +178,12 @@ impl Problem {
     /// Locate every event again from within each layer, as its misfit may
     /// have more than one least depth. Returns how much that lowers it.
     fn relocate(&self, setting: &Setting, state: &mut State) -> f64 {
-        let last = self.top.len() - 1;
+        let top = state.model.top.clone();
+        let last = top.len() - 1;
         let middle = |k: usize| match k {
-            _ if last == 0 => self.top[0] + 10.0,
-            k if k == last => 1.5 * self.top[k] - 0.5 * self.top[k - 1],
-            k => 0.5 * (self.top[k] + self.top[k + 1]),
+            _ if last == 0 => top[0] + 10.0,
+            k if k == last => 1.5 * top[k] - 0.5 * top[k - 1],
+            k => 0.5 * (top[k] + top[k + 1]),
         };
         state.located = (self.events.par_iter().zip(&state.located))
             .map_init(Work::default, |work, (event, located)| {
@@ -239,7 +246,7 @@ impl Problem {
                     (0..g.len()).for_each(|i| damped[(i, i)] += damping);
                     step(&factor(damped), &g, &x, &self.scale, &self.bounds)
                 };
-                let new = self.state(setting, &state.y + &d, &from);
+                let new = self.state(setting, &state.model.top, &state.y + &d, &from);
                 let fall = state.objective - new.objective;
                 if fall > 0.0 {
                     let gain = fall / promise(&d);
@@ -267,7 +274,10 @@ impl Problem {
     fn settle(&self, setting: &mut Setting, mut state: State) -> End {
         for round in 1.. {
             let from: Vec<Hypocentre> = state.located.iter().map(|l| l.at).collect();
-            let (new, converged) = self.search(setting, self.state(setting, state.y, &from));
+            let (new, converged) = self.search(
+                setting,
+                self.state(setting, &state.model.top, state.y, &from),
+            );
             state = new;
             let (equations, h, _) = self.equations(setting, &state);
             let covariance = self.scaled_matrix(factor(h).inverse());
@@ -324,8 +334,9 @@ impl Problem {
     ) -> (End, Vec<[Vec<f64>; 2]>) {
         let n = self.n_unknowns();
         let from: Vec<Hypocentre> = self.events.iter().map(|e| e.start).collect();
-        let first = self.state(setting, DVector::zeros(n), &from);
+        let first = self.state(setting, &self.top, DVector::zeros(n), &from);
         let mut best = self.settle(setting, first);
+        let moves = self.top_error.iter().skip(1).any(|e| *e > 0.0);
         let trial = |trial: usize| {
             // The velocities are drawn from what the start model allows, and
             // moved as little as the bounds between the layers need.
@@ -340,12 +351,21 @@ impl Problem {
             let drawn = DVector::from_iterator(n, drawn);
             let unit = factor(DMatrix::identity(n, n));
             let y = step(&unit, &drawn, &self.start, &self.scale, &self.bounds);
-            self.search(setting, self.state(setting, y, &from)).0
+            let mut top = self.top.clone();
+            if moves {
+                for k in 1..top.len() {
+                    let moved = top[k] + random.normal() * self.top_error[k];
+                    top[k] = moved.max(top[k - 1] + THINNEST);
+                }
+            }
+            self.search(setting, self.state(setting, &top, y, &from)).0
         };
         let mut trials: Vec<State> = (0..n_trials).into_par_iter().map(trial).collect();
         let ends = trials.iter().map(|t| t.model.velocity.clone()).collect();
         let lower = |&i: &usize, &j: &usize| trials[i].objective.total_cmp(&trials[j].objective);
+        // (A model with other tops is not the one asked for.)
         if let Some(i) = (0..n_trials).min_by(lower)
+            && !moves
             && trials[i].objective < best.state.objective - STALLED
         {
             best = self.settle(setting, trials.swap_remove(i));

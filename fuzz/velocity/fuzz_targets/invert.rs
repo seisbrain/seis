@@ -15,6 +15,7 @@ fuzz_target!(|data: &[u8]| {
     let mut z = -3000.0;
     let mut depth = Vec::new();
     let [mut vp, mut vs, mut vp_uncertainty, mut vs_uncertainty] = [const { Vec::new() }; 4];
+    let top_uncertainty = [b.finite(0.0, 5000.0) * f64::from(b.bool()); 6];
     for i in 0..n_layers {
         z += b.finite(0.01, 20000.0);
         depth.push(z);
@@ -68,6 +69,7 @@ fuzz_target!(|data: &[u8]| {
         vs: &vs,
         vp_uncertainty: &vp_uncertainty,
         vs_uncertainty: &vs_uncertainty,
+        top_uncertainty: &top_uncertainty[..n_layers],
     };
     let of_stations = Stations {
         latitude: &stations[0],

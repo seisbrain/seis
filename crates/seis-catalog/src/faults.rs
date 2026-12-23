@@ -5,7 +5,8 @@
 //! events around each of them have the same orientation. The groups of close
 //! events are those of [`crate::hdbscan`], and a plane is fitted to each. The
 //! steps are those of `clustering.py` and `utils.py` of FaultNVC 0.2.0
-//! (BSD-3-Clause, `LICENSE-FAULTNVC`).
+//! (BSD-3-Clause, `LICENSE-FAULTNVC`), but for the events far from the others of
+//! a group, which are not on its plane here.
 //!
 //! How sure the planes and their events are is found by trials, as Hennig
 //! (2007) does for clusters of any kind: each takes a random half of the
@@ -38,6 +39,10 @@ const MAX_THICKNESS: f64 = 2.0;
 /// middle eigenvalue: events without scatter are off the plane by the curvature
 /// of the Earth.
 const FLAT: f64 = 1e-4;
+/// The least density of an event of a plane beside others, as a part of that
+/// which half of its events have. On a plane it goes with the square root of the
+/// events per area, so the plane ends where these are nine times sparser.
+const LEAST_DENSITY: f64 = 1.0 / 3.0;
 /// The event of no plane.
 const NONE: usize = usize::MAX;
 
@@ -57,6 +62,9 @@ pub struct Params {
     pub seed: u64,
     /// The percentage of the normals of the trials that the cone holds.
     pub confidence_level: f64,
+    /// Whether the groups are those of FaultNVC, for comparisons: each has all
+    /// events nearer to it than to another, and all events are never one.
+    pub as_original: bool,
 }
 
 impl Default for Params {
@@ -69,6 +77,7 @@ impl Default for Params {
             n_trials: 200,
             seed: 0,
             confidence_level: 95.0,
+            as_original: false,
         }
     }
 }
@@ -126,6 +135,7 @@ struct Search {
     min_planarity: f64,
     /// In km.
     max_separation: f64,
+    as_original: bool,
 }
 
 impl Search {
@@ -178,9 +188,12 @@ impl Search {
             let from_plane = |&i: &usize| dot(&offset(group[0], i), &normal) - dot(&mean, &normal);
             let mut off: Vec<f64> = group.iter().map(|i| from_plane(i).powi(2)).collect();
             let most = (MAX_THICKNESS * median_in_place(&mut across)).max(FLAT * middle);
-            middle > self.min_planarity * small && median_in_place(&mut off) <= most
+            !self.as_original
+                && middle > self.min_planarity * small
+                && median_in_place(&mut off) <= most
         };
-        let mut groups = hdbscan::clusters(events.len(), self.min_events, square, is_one);
+        let least = if self.as_original { 0.0 } else { LEAST_DENSITY };
+        let mut groups = hdbscan::clusters(events.len(), self.min_events, least, square, is_one);
         for i in groups.iter_mut().flatten() {
             *i = events[*i];
         }
@@ -275,8 +288,9 @@ fn trial(
 /// standard deviation of the positions, and `a` the angle between their
 /// normals. The clusters in these distances of which the events are flat enough
 /// (`min_planarity`) are planes, if at least 80 % of the trials find them again:
-/// a group with more than half of the events of both in common. All events that
-/// are dense enough can be one cluster.
+/// a group with more than half of the events of both in common. An event of
+/// less than a third of the density that half of a cluster has is not of it.
+/// All events that are dense enough can be one cluster, too.
 ///
 /// The order of the events doesn't matter.
 pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
@@ -308,6 +322,7 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
         min_events: params.min_events,
         min_planarity: params.min_planarity,
         max_separation: params.max_separation / 1000.0,
+        as_original: params.as_original,
     };
     let mut flat: Vec<(Vec<usize>, Scatter)> = search
         .groups(&at)

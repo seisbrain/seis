@@ -5,6 +5,8 @@ A plane through the events around each event of a catalog (the Rust crate
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import numpy as np
 import pandas as pd
 
@@ -17,10 +19,11 @@ from seis.core import tables as T
 from seis.core._checks import not_negative
 from seis.core._mechanism import mechanisms
 from seis.core._uncertainty import standard_deviation
-from seis.core._warn import skip_events
+from seis.core._warn import skip_events, warn
 from seis.core.select import usable_origins
 from seis.core.times import epoch_seconds
 from seis.source.satsi import DEFAULTS as SATSI
+from seis.warnings import PoorFitWarning
 
 
 def _location_errors(origins: pd.DataFrame, horizontal, depth) -> pd.DataFrame:
@@ -56,10 +59,28 @@ def _location_errors(origins: pd.DataFrame, horizontal, depth) -> pd.DataFrame:
     return pd.DataFrame(dict(zip(names, (*ellipse, vertical), strict=True)))
 
 
+def _warn_of_fixed_depths(depth: np.ndarray) -> None:
+    """Warn if many events have one depth, unless about as many have the next
+    one above or below: then the depths are only rounded."""
+    depths, n = np.unique(depth, return_counts=True)
+    beside = np.pad(n, 1)
+    beside = np.maximum(beside[:-2], beside[2:])
+    fixed = (n >= 10) & (n >= 0.05 * len(depth)) & (n >= 4 * beside)
+    if fixed.any():
+        at = " or ".join(f"{z:g}" for z in depths[fixed])
+        warn(
+            PoorFitWarning,
+            f"{n[fixed].sum()} of {len(depth)} events have a depth of exactly {at} m, "
+            "as if it was fixed: they lie on a level plane that is no fault, so leave "
+            "them out",
+        )
+
+
 def _located(catalog, horizontal_uncertainty, depth_uncertainty):
     """The ids of the events with a hypocentre, an origin time and location
     errors, in the order of the catalog, and the columns that the binding
-    takes. The others are left out, with a warning."""
+    takes. The others are left out, with a warning, and another one tells of
+    depths that were fixed."""
     otherwise = {
         "horizontal_uncertainty": horizontal_uncertainty,
         "depth_uncertainty": depth_uncertainty,
@@ -81,6 +102,7 @@ def _located(catalog, horizontal_uncertainty, depth_uncertainty):
     columns = columns.join(origins[["latitude", "longitude", "depth"]])[known]
     columns["time"] = epoch_seconds(origins["time"][known])
     arrays = {k: v.to_numpy(np.float64) for k, v in columns.items()}
+    _warn_of_fixed_depths(arrays["depth"])
     return origins["event_id"][known].array, arrays
 
 
@@ -170,6 +192,9 @@ def event_planes(
     EventSkippedWarning
         For events without a hypocentre, an origin time or location errors.
         They are left out, as neighbours too.
+    PoorFitWarning
+        If many events have exactly the same depth, as depths that were fixed
+        have. Their planes are level, and no faults.
 
     Notes
     -----
@@ -335,16 +360,26 @@ def fault_planes(
     EventSkippedWarning
         For events without a hypocentre, an origin time or location errors.
         They are left out.
+    PoorFitWarning
+        If many events have exactly the same depth, as depths that were fixed
+        have. They lie on a level plane that is no fault. Depths rounded to 1 km
+        do the same where all events are within a few km of depth.
 
     Notes
     -----
+    **Scattered events** near a fault are not counted to it: those at less than
+    a third of the density that half of its events have. A few that are close to
+    the fault by chance stay. In made-up catalogs of 510 events on three faults
+    with 60 scattered ones, the ``length`` was typically 2 % too large and the
+    ``width`` 10 %.
+
     **One fault alone.** All events are one plane if they are flat together,
     and no farther from it than the events around each one are from theirs.
-    Those that are much farther apart than most are left out as scattered.
+    Those at less than half the density of most are left out as scattered.
 
     **What it misses.** A fault that is not returned can still be there. In
-    made-up catalogs of three faults that often cross, 75 % of the faults were
-    found with location errors of 50 m, and 37 % with 200 m. Two faults that
+    made-up catalogs of three faults that often cross, 76 % of the faults were
+    found with location errors of 50 m, and 39 % with 200 m. Two faults that
     are closer to each other than their events are, or that cross at less than
     about 30 degrees, can come as one plane between them. If a fault zone is
     so thick that the ``max_neighbors`` events around one have no plane, it is
@@ -353,7 +388,7 @@ def fault_planes(
     **Small faults.** Around an event of a fault with fewer events than
     ``max_neighbors``, the nearest ones are also on other faults, and spoil the
     orientation. In made-up catalogs, a fault beside three larger ones needed
-    50 events to be found in at least 80 % of the cases, and 25 with a
+    60 events to be found in at least 80 % of the cases, and 25 with a
     ``max_neighbors`` of 20. With a ``max_separation`` shorter than the way to
     the other faults, 15 were enough, and 10 for a fault alone in its catalog.
 
@@ -363,10 +398,11 @@ def fault_planes(
     both are in both (Hennig 2007). In made-up catalogs
     ``normal_uncertainty`` held the true normal for 96 to 100 % of the planes,
     and 97 % of the events with a ``membership`` of at least 0.95 were on that
-    fault, but only about half of those below 0.6.
+    fault, but only half to two thirds of those below 0.6.
 
-    **The rectangle** holds all events of the plane, so a single one far from
-    the others makes it longer.
+    **The rectangle** holds all events of the plane. Where these thin out
+    towards the ends, it stops where they are about nine times sparser than on
+    most of the fault.
 
     **Many events.** The time of a trial grows with the square of their
     number: 10,000 events take about 10 s on 8 threads, and 30,000 half a
@@ -380,16 +416,16 @@ def fault_planes(
 
     from seis import catalog
 
-    # One fault strikes north and is vertical, the other is level.
+    # Two faults strike north. One is vertical, the other dips 45 degrees.
     a, b = np.random.default_rng(0).uniform(-300, 300, (2, 400))
-    level = np.arange(400) < 200
+    slope = np.arange(400) < 200
     events = pd.DataFrame(
         {
             "event_id": [f"event {i}" for i in range(400)],
             "time": pd.date_range("2024-01-01", periods=400, freq="h"),
             "latitude": a / 111_000,
-            "longitude": np.where(level, b, 1000) / 111_000,
-            "depth": np.where(level, 5000, 5000 + b),
+            "longitude": np.where(slope, b, 1000) / 111_000,
+            "depth": 5000 + b,
         }
     )
     planes, members = catalog.fault_planes(
@@ -427,9 +463,10 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
     catalog : EventTables, Mapping, or an ObsPy or pydantic Catalog
         The focal mechanisms: of each event the preferred, else the first, as
         in `seis.source.satsi`.
-    stress : dict, optional
-        The stress, from `seis.source.satsi.stress_tensor()`, of which the
-        ``tensor`` is read.
+    stress : dict or pandas.Series, optional
+        The stress: the first result of `seis.source.satsi.stress_tensor()`, or
+        a row of that of `seis.source.satsi.stress_field()`, such as
+        ``stress.iloc[0]``. Only the tensor is read.
 
     Returns
     -------
@@ -443,12 +480,14 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
         - ``instability``: with ``stress`` only, how close the plane is to
           failure in it, from 0 to 1, the plane that fails first (Vavryčuk
           2014). It is the median over the friction coefficients that
-          `seis.source.satsi` has as its default.
+          `seis.source.satsi` has as its default. NaN in a stress that the
+          mechanisms did not determine.
 
     Raises
     ------
     ValueError
-        If a strike of ``planes`` is infinite, or a dip is not from 0 to 90.
+        If a strike of ``planes`` is infinite, or a dip is not from 0 to 90, or
+        ``stress`` has no tensor.
 
     Warns
     -----
@@ -480,6 +519,7 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
     print(compared["nodal_plane"][0])  # 2.0
     ```
     """
+    tensor = None if stress is None else _tensor(stress)
     strike, dip = (planes[name].to_numpy(np.float64) for name in ("strike", "dip"))
     if np.isinf(strike).any():
         raise ValueError("strike: must be finite, or NaN for no plane")
@@ -495,9 +535,24 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
     which = np.where(to_other < to_given, 3 - which, which)
     which[np.isnan(angle)] = np.nan
     out = planes.assign(nodal_plane=which, mechanism_angle=angle)
-    if stress is not None:
-        out["instability"] = _instability(normal, stress["tensor"])
+    if tensor is not None:
+        out["instability"] = _instability(normal, tensor)
     return out
+
+
+def _tensor(stress) -> np.ndarray:
+    """The tensor ``[rr, tt, pp, rt, rp, tp]`` of a stress of
+    `seis.source.satsi`."""
+    names = [f"tensor_{x}" for x in ("rr", "tt", "pp", "rt", "rp", "tp")]
+    if isinstance(stress, Mapping | pd.Series):
+        if "tensor" in stress:
+            return np.asarray(stress["tensor"], np.float64)
+        if all(name in stress for name in names):
+            return np.array([stress[name] for name in names], np.float64)
+    raise ValueError(
+        "stress: must be the first result of satsi.stress_tensor() or one row of that "
+        f"of satsi.stress_field(), got {type(stress).__name__}"
+    )
 
 
 def _normals(strike, dip) -> np.ndarray:
@@ -518,6 +573,8 @@ def _angles(one: np.ndarray, other: np.ndarray) -> np.ndarray:
 def _instability(normal: np.ndarray, tensor) -> np.ndarray:
     """Vavryčuk's equation 16 for planes in a stress ``[rr, tt, pp, rt, rp,
     tp]``, tension positive."""
+    if np.isnan(tensor).any():
+        return np.full(len(normal), np.nan)
     rr, tt, pp, rt, rp, tp = tensor
     matrix = np.array([[rr, rt, rp], [rt, tt, tp], [rp, tp, pp]])
     traction = normal @ matrix

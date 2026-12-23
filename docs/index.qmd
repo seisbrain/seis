@@ -36,8 +36,6 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 
 [[Pick · Classic pickers]{.gd-cta-title} [STA/LTA, FilterPicker, Baer, AR-AIC]{.gd-cta-desc}](user-guide/pick.qmd){.gd-cta-card}
 
-[[Pick · SeisBench]{.gd-cta-title} [SeisBench's pickers, with PyTorch]{.gd-cta-desc}](user-guide/seisbench.qmd){.gd-cta-card}
-
 [[Detect · Subspace]{.gd-cta-title} [Small events that look like known ones]{.gd-cta-desc}](user-guide/detect.qmd){.gd-cta-card}
 
 [[Associate · Octo]{.gd-cta-title} [Octree search]{.gd-cta-desc}](user-guide/octo.qmd){.gd-cta-card}

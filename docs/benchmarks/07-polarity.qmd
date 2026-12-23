@@ -15,7 +15,7 @@ sys.path.insert(0, str(top / "docs" / "benchmarks"))
 import _plots as bp
 ```
 
-The benchmark measures only the throughput of `seis.pick.polarity_arrays` on 10 s traces with one onset of random polarity per trace.
+The benchmark measures only the throughput of `seis.pick.polarity`, without the search for the channel of each pick, on 10 s traces with one onset of random polarity per trace.
 
 ```{python}
 #| echo: false

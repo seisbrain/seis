@@ -100,7 +100,6 @@ user_guide:
     contents:
       - pick.qmd
       - model_pick.qmd
-      - seisbench.qmd
   - section: Detection
     contents:
       - detect.qmd
@@ -174,7 +173,6 @@ sections:
         contents:
           - pick.qmd
           - model_pick.qmd
-          - seisbench.qmd
       - section: Detection
         contents:
           - detect.qmd
@@ -374,53 +372,26 @@ reference:
         - simulate.specfem2d.Grid
         - simulate.specfem2d.DEFAULTS
     - title: Picking
-      desc: Characteristic functions, triggers and pickers on patches, spools, files and ObsPy streams.
+      desc: Triggers, pickers and polarities on patches, spools, files and ObsPy streams.
       contents:
-        - pick.characteristic
-        - pick.characteristic_arrays
-        - pick.trigger
-        - pick.trigger_arrays
-        - pick.trigger_onset_arrays
-        - pick.filterpicker
-        - pick.filterpicker_arrays
-        - pick.baer
-        - pick.baer_arrays
         - pick.ar_aic
-        - pick.ar_aic_arrays
-        - pick.refine
-        - pick.refine_arrays
+        - pick.baer
+        - pick.characteristic
+        - pick.filterpicker
         - pick.polarity
-        - pick.polarity_arrays
-        - pick.empty_picks
-        - pick.DEFAULTS
-        - pick.EXTRA_COLUMNS
-        - pick.METHODS
-        - pick.POLARITY_COMMENT
-        - pick.POLARITY_METHODS
-        - pick.POLARITY_STATUS
+        - pick.refine
+        - pick.trigger
     - subtitle: Deep-learning pickers
-      desc: PhaseNet and EQTransformer with SeisBench's pretrained weights, run without PyTorch, and the weights.
+      desc: PhaseNet and EQTransformer with SeisBench's pretrained weights, run without PyTorch, SeisBench's own models, and the weights.
       contents:
         - pick.model_pick
         - pick.model_detection
         - pick.model_characteristic
-        - pick.model_pick_arrays
-        - pick.model_detection_arrays
-        - pick.model_characteristic_arrays
         - pick.weights.available
         - pick.weights.info
         - pick.weights.fetch
         - pick.weights.cache_dir
         - pick.weights.MODELS
-    - subtitle: SeisBench
-      desc: Picks, detections and characteristic functions of SeisBench's deep-learning models as seis tables and patches.
-      contents:
-        - pick.seisbench.pick
-        - pick.seisbench.characteristic
-        - pick.seisbench.picks_table
-        - pick.seisbench.detections_table
-        - pick.seisbench.annotations
-        - pick.seisbench.EXTRA_COLUMNS
     - title: Detection
       desc: Subspace detection, finding small earthquakes that look like known ones in continuous records, after Detex.
       contents:
@@ -840,7 +811,6 @@ reference:
         - warnings.QualityWarning
         - warnings.SearchEdgeWarning
         - warnings.PoorFitWarning
-        - warnings.SuspectPickWarning
         - warnings.RiskySettingWarning
         - warnings.ResponseWarning
     - title: Exceptions

@@ -11,7 +11,7 @@ Each rule says what it applies to, gives an example and names the code that impl
 | Quantity | Unit | Applies to | Example | Code |
 |---|---|---|---|---|
 | Length: distance, depth, elevation, x, y, location error | m | keywords, `settings` and `DEFAULTS`, catalogs and event tables, `_tables` and `_arrays` inputs and outputs, velocity models, grids, projections, file readers' results and writers' inputs | `hash.focal_mechanisms(..., max_station_distance=120000.0)` | |
-| Time, duration, travel time, period | s | everywhere outside catalog and table time columns ([Time](#time)) | `pick.trigger(waveforms, "classic", sta=0.5, lta=10.0)` | |
+| Time, duration, travel time, period | s | everywhere outside catalog and table time columns ([Time](#time)) | `pick.trigger(waveforms, method="classic", sta=0.5, lta=10.0)` | |
 | Velocity | m/s | velocity models (`vp`, `vs`), keywords | `velocity.layered_model([0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0])` | `seis.core.velocity.layered_model` |
 | Slowness, ray parameter | s/m (a ray parameter at the model's surface: TauP's s/rad divided by its radius) | keywords and arrays, `seis.taup`'s `ray_parameter` | | `seis.taup.travel_times_arrays` |
 | Density | kg/m³ | velocity models (`density`), keywords | `source.fit_spectra(..., density=2700.0)` | |
@@ -123,7 +123,7 @@ The strike-slip is $M_{ne} = M_{en} = 10^{15}$ in north, east, down; t points so
 | float seconds from a stated reference | arrays: the docstring names the reference (the epoch, 1970-01-01T00:00:00 UTC, an origin time, a record's start) | `epoch_seconds(times)` | `seis.core.times.epoch_seconds` |
 | A sample's time | sample $k$ of a patch is at its start plus $k$ steps, the step an exact fraction of a second; the label in whole nanoseconds is rounded down (in a patch of an ObsPy trace to the nearest, as ObsPy has it) | at 3 Hz the samples are at 0, 0.333333333 and 0.666666666 s | `seis.get_coord`, `seis.Coord.step_exact` |
 | Epochs of networks, stations and channels | an epoch contains a time from its start up to, not including, its end: start ≤ t < end | where one epoch ends at midnight and the next starts then, midnight is in the next one | `seis.core.stations.StationLookup` |
-| Durations and windows | s, relative to the time they follow from | `pick.refine(waveforms, picks, window=(1.0, 0.5))`: 1 s before to 0.5 s after each pick | |
+| Durations and windows | s, relative to the time they follow from | `pick.refine(waveforms, picks, pre=1.0, post=0.5)`: 1 s before to 0.5 s after each pick | |
 
 ## Signs of derived quantities
 

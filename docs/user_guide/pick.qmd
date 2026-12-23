@@ -17,21 +17,21 @@ from seis import examples, pick
 data = examples.make_source(n_events=4, n_stations=10, noise=0.03, fc=3.0, t_star=0.08)
 
 picks = pick.model_pick(data.waveforms, "phasenet", p_threshold=0.1, s_threshold=0.1)
-picks[["time", "station", "phase_hint", "strength"]].head()
+picks[["time", "station", "phase_hint", "probability"]].head()
 ```
 
 ```
-                           time station phase_hint  strength
-0 2024-05-01 12:00:35.009474049    S009          P  0.374269
-1 2024-05-01 12:00:35.229474049    S008          P  0.797822
-2 2024-05-01 12:00:36.399474049    S009          S  0.233284
-3 2024-05-01 12:00:36.769474049    S008          S  0.212324
-4 2024-05-01 12:00:37.779474049    S003          P  0.446858
+                           time station phase_hint  probability
+0 2024-05-01 12:00:35.009474049    S009          P     0.374269
+1 2024-05-01 12:00:35.229474049    S008          P     0.797822
+2 2024-05-01 12:00:36.399474049    S009          S     0.233284
+3 2024-05-01 12:00:36.769474049    S008          S     0.212324
+4 2024-05-01 12:00:37.779474049    S003          P     0.446858
 ```
 
-`strength` is the model's probability at the pick, and `p_threshold` and `s_threshold` are the least a pick needs (0.3 by default for these weights; lower here, because the records are synthetic). `"eqtransformer"` instead of `"phasenet"` runs EQTransformer, and `pick.model_detection` gives its event detections.
+`probability` is the model's at the pick, and `p_threshold` and `s_threshold` are the least a pick needs (0.3 by default for these weights; lower here, because the records are synthetic). `"eqtransformer"` instead of `"phasenet"` runs EQTransformer, and `pick.model_detection` gives its event detections.
 
-The picks go straight to an associator and a locator. [Deep-learning pickers](model_pick.qmd) shows that, the other weights and every keyword. SeisBench's other models run through [SeisBench](seisbench.qmd), with PyTorch.
+The picks go straight to an associator and a locator. [Deep-learning pickers](model_pick.qmd) shows that, the other weights and every option, and how to give `model_pick` one of [SeisBench's other models](model_pick.qmd#seisbench-models).
 
 ## Use a classic picker {#classic-pickers}
 
@@ -66,12 +66,12 @@ picks[["time", "channel", "phase_hint", "polarity", "uncertainty", "strength"]]
 #| fig-cap: "The record, FilterPicker's characteristic function with its trigger threshold (dashed), and the pick (red)."
 import matplotlib.pyplot as plt
 
-cf = pick.characteristic(patch, "filterpicker")
+cf = pick.characteristic(patch, method="filterpicker")
 t_pick = (picks["time"][0] - picks["time"][0].normalize()).total_seconds()
 fig, (a, b) = plt.subplots(2, 1, sharex=True, figsize=(7, 3.5))
 a.plot(t, data, lw=0.5, color="k")
 b.plot(t, cf.data[0], lw=0.8)
-b.axhline(pick.DEFAULTS["filterpicker"]["trigger_threshold"], ls="--", lw=0.8, color="gray")
+b.axhline(10.0, ls="--", lw=0.8, color="gray")
 for ax in (a, b):
     ax.axvline(t_pick, color="C3", lw=1)
 a.set_ylabel("counts")
@@ -84,16 +84,16 @@ fig.tight_layout()
 The other classic pickers are called the same way:
 
 ```python
-pick.trigger(patch, "recursive", on=3.5, off=1.5)  # STA/LTA triggers
-pick.baer(patch)                                   # Baer-Kradolfer
-pick.ar_aic("event.mseed")                         # P and S, from Z, N and E (or 1, 2) of a station
-pick.refine(patch, picks, window=(1.0, 0.5))       # AIC onsets
-pick.characteristic(patch, "classic", sta=0.5, lta=10.0)  # a patch of functions
+pick.trigger(patch, on=3.5, off=1.5)          # STA/LTA triggers
+pick.baer(patch)                              # Baer-Kradolfer
+pick.ar_aic("event.mseed")                    # P and S, from Z, N and E (or 1, 2) of a station
+pick.refine(patch, picks, pre=1.0, post=0.5)  # AIC onsets
+pick.characteristic(patch, method="classic")  # a patch of functions
 ```
 
 Each takes anything `seis.spool()` reads whose patches have evenly spaced times and at most one other dimension. `characteristic` gives a patch for a patch and a spool for the rest. Each channel of each patch is picked on its own (`ar_aic`: the three components of a station together, in one patch or three), so a gap never makes a pick; an ObsPy trace with gaps (masked samples) is split at them. A station with two instruments (`HH`, `HN`) has the picks of both: to pick one only, select it, `waveforms.select(channel="HH*")`.
 
-Each function has an `*_arrays` form on numpy arrays that returns a dict of arrays: sample indices, no times (`characteristic_arrays` returns the functions themselves, `refine_arrays` one sample per pick; [API reference](../reference/index.qmd#picking)).
+A numpy array is made a patch first, as in the setup above: `seis.Patch.from_timeseries(data, start=..., step=0.01, channel="XX.A..HHZ")`.
 
 ::: {.callout-warning}
 ## Picks for association
@@ -107,14 +107,22 @@ An S wave often triggers the vertical again, as a P pick, and six of them make a
 
 | Function | Pick | `strength` |
 |---|---|---|
-| `model_pick(waveforms, "phasenet" \| "eqtransformer")` | P and S per instrument, where the model's probability peaks | the probability at the pick |
-| `trigger(waveforms, "classic" \| "recursive" \| "delayed" \| "carl" \| "z" \| "filterpicker")` | first sample above `on`; `end_time` is the last before it falls below `off` | maximum of the function during the trigger |
+| `model_pick(waveforms, "phasenet" \| "eqtransformer")` | P and S of each instrument, where the model's probability peaks | — (`probability`) |
+| `trigger(waveforms, method="classic" \| "recursive" \| "delayed" \| "carl" \| "z")` | first sample at or above `on`; `end_time` is the last before it falls below `off` | maximum of the function during the trigger |
 | `filterpicker(waveforms)` | onset before each confirmed trigger, with `uncertainty` and `polarity`; `period` is the trigger band's | function at the trigger |
-| `baer(waveforms)` | first P of each channel, with `polarity`; `onset` impulsive or emergent | amplitude ratio after/before the pick |
+| `baer(waveforms)` | first P of each record, with `polarity`; `onset` impulsive or emergent | amplitude ratio after/before the pick |
 | `ar_aic(waveforms)` | one P and one S for each record: [cut windows around the events first](#continuous-p-and-s) | — |
 | `refine(waveforms, picks)` | moves each `time` to the AIC minimum in a window around it | unchanged |
 
-Triggers start late, so `refine` is useful after them, and needed before `polarity`: 85 % of the polarities were right without it, and all with it. A pick without a channel code (SeisBench's) is refined on its phase's component: P on Z, S on the first of N, E, 1, 2 holding it. The carl function is in data units; its default thresholds (20 and −20) suit raw counts.
+Triggers start late: refine their picks, `pick.refine(waveforms, picks)`, above all before you ask for their [polarity](#polarities).
+
+### Which channel a pick is on {#which-channel}
+
+`refine` and `polarity` look for the channel of each pick:
+
+1. Of the channels of its network and station that hold its time, those with its `location` and the instrument of its `channel` count, where the pick has them.
+2. `refine` takes the component of the pick's `channel`. For a pick of a whole instrument (`HH`) or none it is that of the phase: `Z` for P, the first of `N`, `E`, `1` and `2` for S. `polarity` always takes `Z`.
+3. A pick that several channels hold (`HHZ` and `HNZ`, for one without a `channel`) or none stays as it is, with a `PickSkippedWarning`.
 
 ## Pick P and S of continuous records {#continuous-p-and-s}
 
@@ -149,23 +157,6 @@ events = octo.associate(picks, stations, model)
 ```
 
 The windows must be longer than the S−P time of the farthest station. In a test, 1 of 96 depths was more than 3 km off after [Hypoinverse](hypoinverse.qmd), and 35 without `refine`.
-
-## Set the main options
-
-These are the classic pickers' options; `model_pick`'s are in [Deep-learning pickers](model_pick.qmd#keywords). Options left `None` take `seis.pick.DEFAULTS[method]`. Windows are in seconds.
-
-| Method | Main options (default) |
-|---|---|
-| `filterpicker` | `filter_window` (3), `long_window` (5), `up_window` (0.2), `trigger_threshold` (10), `pick_threshold` (10) |
-| `classic`, `recursive`, `delayed` | `sta` (0.5), `lta` (10), `on` (3.5), `off` (1.5) |
-| `carl` | `sta` (5), `lta` (10), `ratio` (0.8), `quiet` (0.8), `on` (20), `off` (−20) |
-| `z` | `sta` (1), `on` (3), `off` (1) |
-| `trigger` | `max_length` (none), `delete_long` (False) |
-| `baer` | `trigger_threshold` (7), `update_threshold` (12), `max_down` (0.2), `min_up` (0.6) |
-| `ar_aic` | `low`, `high` (1, 20 Hz), `p_sta`, `p_lta`, `s_sta`, `s_lta`, `s_pick` (True) |
-| `refine` | `window` ((1.0, 0.5): before, after) |
-
-Every option is documented in the [API reference](../reference/index.qmd#picking).
 
 ## Filter before picking {#filtering-before-picking}
 
@@ -236,7 +227,7 @@ This is for networks whose S waves always come later than the limit: 0.3 s after
 `ar_aic` labels its picks itself (P on the vertical, S on the larger horizontal); stations without `Z` and two horizontals are left out with a `MissingWaveformWarning`. Map a component to `None` for picks without a phase hint, such as detections:
 
 ```{python}
-generic = pick.trigger(patch, "recursive", on=3.5, off=1.5, phases={"Z": None})
+generic = pick.trigger(patch, phases={"Z": None})
 generic[["time", "end_time", "channel", "phase_hint", "strength"]]
 ```
 
@@ -251,16 +242,18 @@ picks = pick.polarity(patch, picks, overwrite=True)
 picks[["time", "polarity", "p_up", "p_down"]]
 ```
 
-Only P picks are measured, on the vertical channel of their station; other picks are left unchanged with a `PickSkippedWarning`, and so are those that do not say which of several vertical channels (`HHZ`, `HNZ`) they are on. The waveforms are used as given, so filter them first if needed, [causally](#filtering-before-picking), and give `polarity` the same filtered records as the picker. The polarities of picks made on zero-phase filtered records were right by chance only (50 of 120 in a test). Picks after the first motion, as a trigger's often are, are `"undecidable"` with a `SuspectPickWarning`: [refine](#choose-a-method) them first. A `"positive"` or `"negative"` that a pick already has is kept unless `overwrite=True`; `"undecidable"` counts as no polarity and is measured again.
+Only P picks are measured, on the vertical channel of their station; other picks are left unchanged with a `PickSkippedWarning`, and so are those that do not say which of several vertical channels (`HHZ`, `HNZ`) they are on. The waveforms are used as given, so filter them first if needed, [causally](#filtering-before-picking), and give `polarity` the same filtered records as the picker. The polarities of picks made on zero-phase filtered records were right by chance only (50 of 120 in a test).
 
-| Option | Default | Use |
-|---|---|---|
-| `method` | `"pugh"` | `"sign"`: FilterPicker's sign rule over `window` after the pick, no probabilities |
-| `min_probability` | 0.7 | raise it for fewer, surer polarities; below it a pick is `"undecidable"` |
-| `pick_uncertainty` | 0.01 s for every pick | raise it for picks that are farther from their onsets; `"own"` takes each pick's (one at a confidence level as a standard deviation, 0.01 s for a pick without). A network catalog's are often weight classes (0.03 to 0.5 s), not onset errors: with them most polarities are undecidable |
-| `pick_offset` | 1 | where the first motion is expected after the pick, in pick uncertainties; −1 for picks on the first peak |
+**Refine picks before you ask for their polarity.** A pick after the first motion, as a trigger's often is, gets the polarity of a later swing, and nothing warns of it: of the polarities of a trigger's picks 85 % were right as they came, and all after `refine`.
 
-The rest is in the [API reference](../reference/index.qmd#picking).
+A `"positive"` or `"negative"` that a pick already has is kept unless `overwrite=True`; `"undecidable"` counts as no polarity and is measured again.
+
+The defaults suit picks within some 0.01 s of their onsets. For others:
+
+- **`pick_uncertainty`:** raise it for picks that are farther from their onsets. `"own"` takes each pick's (one at a confidence level as a standard deviation, 0.01 s for a pick without). A network catalog's are often weight classes (0.03 to 0.5 s), not onset errors: with them most polarities are undecidable.
+- **`pick_offset`:** where the first motion is expected after the pick, in pick uncertainties; −1 for picks on the first peak.
+- **`min_probability`:** raise it for fewer, surer polarities; below it a pick is `"undecidable"`.
+- **`method="sign"`:** FilterPicker's sign rule over `window_length` after the pick, no probabilities.
 
 ### From a located catalog to focal mechanisms
 
@@ -313,24 +306,27 @@ fm[fm["preferred"]][["strike_1", "dip_1", "rake_1", "station_polarity_count"]].r
 
 The warning (shortened here) is expected: `polarity` measures P picks only and says so for the 192 S picks it leaves unchanged. The true mechanism has strike 30°, dip 60° and rake 90° (or 210°, 30°, 90°); with 14 to 16 polarities per event, expect the mechanisms up to about 20° (rotation angle) from it, about as far as the spread of the acceptable planes that HASH reports as the fault plane uncertainty ([HASH](hash.qmd#find-mechanisms-for-a-catalog)). Picks at near-nodal stations, where the first motion is weak, come out undecidable, and HASH uses the others.
 
-## Trigger a function you already computed
+## All options {#options}
 
-`trigger_onset_arrays` applies the trigger logic to a characteristic function and returns sample indices (`trace`, `index`, `end_index`, `strength`), as ObsPy's `trigger_onset` does:
+A method has only the options of its row; an option of another method is an error. Times are in seconds.
 
-```{python}
-cf = pick.characteristic(patch, "recursive", sta=0.5, lta=10.0)
-rate = patch.tr.sampling_rate  # Hz
-onsets = pick.trigger_onset_arrays(cf.data, rate, on=3.5, off=1.5)
-np.column_stack((onsets["index"], onsets["end_index"]))
-```
+| `method` of `trigger` and `characteristic` | Options and defaults |
+|---|---|
+| `classic` | `sta` 0.5, `lta` 10, `on` 3.5, `off` 1.5 |
+| `recursive` | `sta` 0.5, `lta` 10, `on` 3.5, `off` 1.5 |
+| `delayed` | `sta` 0.5, `lta` 10, `on` 3.5, `off` 1.5 |
+| `carl` | `sta` 5, `lta` 10, `ratio` 0.8, `quiet` 0.8, `on` 20, `off` −20 |
+| `z` | `sta` 1, `on` 3, `off` 1 |
+| `filterpicker` | `filter_window` 3, `long_window` 5, `trigger_threshold` 10, `period_ratio` 2 (`characteristic` only) |
 
-Pick times lie on the sample grid, so rounding recovers the indices:
+`characteristic` takes no `on` and `off`. The function of `carl` is in the units of the data: its thresholds suit raw counts.
 
-```{python}
-seconds = (generic["time"] - patch.get_array("time")[0]).dt.total_seconds()
-(seconds * rate).round().astype(int).tolist()
-```
+| `method` of `polarity` | Options and defaults |
+|---|---|
+| `pugh` | `min_probability` 0.7, `pick_uncertainty` 0.01, `pick_offset` 1, `noise_length` 1 |
+| `sign` | `window_length` 0.03 |
 
+The other functions have one method, and their options and defaults are in the signature: [`filterpicker`](../reference/pick.filterpicker.qmd), [`baer`](../reference/pick.baer.qmd), [`ar_aic`](../reference/pick.ar_aic.qmd), [`refine`](../reference/pick.refine.qmd). Those of `model_pick`: [Deep-learning pickers](model_pick.qmd#options).
 
 ## Coming from ObsPy or filterpicker
 
@@ -339,8 +335,8 @@ seconds = (generic["time"] - patch.get_array("time")[0]).dt.total_seconds()
 | Windows in samples (`nsta`, `nlta`, `max_len`, `tdownmax`, ...) | seconds (`sta`, `lta`, `max_length`, `max_down`, ...) |
 | `pk_baer` returns a 1-based sample number, 1 for no pick | the same time, and no row for no pick |
 | `delayed_sta_lta` adds the leaving sample ([obspy#3823](https://github.com/obspy/obspy/issues/3823)) | the ratio of the two windows, not ObsPy's |
-| `ar_pick` | fixed prediction and acceptance; `legacy_obspy=True` restores ObsPy's |
-| filterpicker 1.1.0 | follows the paper; `legacy_filterpicker110=True` restores 1.1.0's picks |
+| `ar_pick` | fixed prediction and acceptance; `pick.legacy.ar_aic()` gives ObsPy's |
+| filterpicker 1.1.0 | follows the paper; `pick.legacy.filterpicker()` gives 1.1.0's picks |
 
 Details and the option names of the originals: [About the pickers](../about/pick.qmd).
 

@@ -206,8 +206,7 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 | `import seis.io as sio` | one reader and writer per kind of data |
 | `from seis import taup` | TauP travel times, ray parameters and angles of any phase |
 | `from seis import surface` | dispersion of surface waves, in a model or measured on records, and S velocities from it |
-| `from seis import pick` | classic pickers, triggers and polarities; PhaseNet and EQTransformer without PyTorch |
-| `from seis.pick import seisbench` | SeisBench's pickers, run by SeisBench (SeisBench's own: `import seisbench.models as sbm`) |
+| `from seis import pick` | classic pickers, triggers and polarities; PhaseNet and EQTransformer without PyTorch, and SeisBench's other models with it |
 | `from seis import detect` | small earthquakes that look like known ones, with magnitudes and picks |
 | `import seis.associate.octo as octo` | Octo phase association |
 | `import seis.associate.real as real` | REAL phase association |

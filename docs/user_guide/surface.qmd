@@ -427,9 +427,9 @@ curve = surface.pick_dispersion(images, min_height=1.25 / np.sqrt(len(channels))
 curve.iloc[::12].round(3)
 ```
 
-- **Heights are lower** than for shots, as the waves of many vehicles overlap. Channels that have nothing in common reach about one over the root of their number. With ten windows or more, 1.25 times that keeps them out; with a single one, take twice that.
+- **Heights are lower** than for shots, as the waves of many vehicles overlap. Channels that have nothing in common reach about one over the root of their number. A `min_height` of 1.25 times that keeps them out with ten windows or more, and 2 times that with a single one.
 - **Pick stretches of the cable**, `cable.select(distance=(2000.0, 2500.0))`, and compare neighbours, as the ground changes along it.
-- **See which mode it is.** The strongest can be another on a longer or shorter stretch. In a test cable with two modes it was the fundamental one on 500 and 1000 m, and the next on 250, 1500 and 2500 m. A `CurveWarning` came with 13 of the 14 wrong curves, but with most of the right ones too. Draw the image, and give `guide` a point of the curve you want: with one, all came out right.
+- **See which mode it is.** The strongest can be another on a longer or shorter stretch. In a test cable with two modes it was the fundamental one on 500 and 1000 m, and the next on 250, 1500 and 2500 m. A `CurveWarning` came with 13 of the 14 wrong curves, but with most of the right ones too. Draw the image, and give `guide` a point of the curve you want: with one, the picks followed the fundamental mode on every stretch.
 - **The traffic must be in line with the cable.** A wave from the side passes the channels too fast, and nothing in the image tells:
 
 | The traffic | The velocities, in tests on 500 m of cable | What to do |

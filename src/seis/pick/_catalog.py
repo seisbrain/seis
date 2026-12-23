@@ -7,20 +7,18 @@ results written back into the kind of input; the trace of each pick, for
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 
+from seis._seis import pick as _pick
 from seis.core import _lanes, _objects, _warn
 from seis.core import tables as T
 from seis.core.select import _hints, phase_kind, pick_errors
 from seis.core.times import to_datetime64
-from seis.warnings import (
-    MissingWaveformWarning,
-    PickSkippedWarning,
-    SuspectPickWarning,
-)
+from seis.warnings import MissingWaveformWarning, PickSkippedWarning
 from seis.waveform._xcorr import CHANNELS
 
 #: Start of the pick comment that holds the probabilities.
@@ -29,10 +27,8 @@ COMMENT_PREFIX = "seis.pick.polarity"
 #: A comment written by `polarity()` (other comments are kept).
 _GENERATED = re.compile(rf"{re.escape(COMMENT_PREFIX)} \w+: p_up=")
 
-_LABELS = {1: "positive", -1: "negative", 0: "undecidable"}
-
-#: The status (`seis.pick.POLARITY_STATUS`) of picks after the first motion.
-LATE = 5
+#: The first motions of the binding as QuakeML polarities.
+LABELS = {1: "positive", -1: "negative", 0: "undecidable"}
 
 
 @dataclass
@@ -102,6 +98,16 @@ def warn_unnamed(lanes: _lanes.Lanes, otherwise: str = "") -> None:
             "gives the component to pick; give the patch the codes, as the text "
             f"coordinate channel{otherwise}",
         )
+
+
+def not_none(lanes: _lanes.Lanes, components: Iterable[str]) -> _lanes.Lanes:
+    """The lanes of `components`; ``ValueError`` if there are none."""
+    if not len(lanes):
+        raise ValueError(
+            "no channel to pick: the waveforms have none of component "
+            + ", ".join(sorted(components))
+        )
+    return lanes
 
 
 def p_picks(rows: Rows) -> np.ndarray:
@@ -233,31 +239,22 @@ class Results:
 
 
 def results(
-    picks: pd.DataFrame, p: Plan, r: dict, status_text, overwrite: bool, method: str
+    picks: pd.DataFrame, p: Plan, r: dict, overwrite: bool, method: str
 ) -> Results:
     """
     The polarity label and comment of each pick of ``picks`` from the
     binding's result ``r`` for the rows of ``p`` (picks not measured are
-    left unchanged with one `PickSkippedWarning` per status; late ones are
-    undecidable, with one `SuspectPickWarning`). A polarity
+    left unchanged with one `PickSkippedWarning` per status). A polarity
     the pick already has (undecidable is none) is kept unless ``overwrite``.
     """
     n = len(picks)
     labels = pick_labels(picks)
     status = np.asarray(r["status"], dtype=np.int64)
-    ok = (status == 0) | (status == LATE)
-    _warn.warn_events(
-        SuspectPickWarning,
-        "come after the record has left the noise: their first motions are "
-        "before the pick, so their polarities are undecidable. Refine them first "
-        "(seis.pick.refine()), on the same record, filtered with zerophase=False",
-        [labels[i] for i in p.rows[status == LATE]],
-        noun="pick(s)",
-    )
+    ok = status == 0
     for code in np.unique(status[~ok]):
         _warn.warn_events(
             PickSkippedWarning,
-            f"left unchanged: {status_text[int(code)]}",
+            f"left unchanged: {_pick.POLARITY_STATUS[int(code)]}",
             [labels[i] for i in p.rows[status == code]],
             noun="pick(s)",
         )
@@ -272,9 +269,9 @@ def results(
         np.asarray(r["p_down"])[ok],
         strict=True,
     ):
-        written = overwrite or existing[row] in ("", _LABELS[0])
+        written = overwrite or existing[row] in ("", LABELS[0])
         if written:
-            polarity[row] = _LABELS[int(pol)]
+            polarity[row] = LABELS[int(pol)]
         p_up[row], p_down[row] = up, down
         if not np.isnan(up):
             comment[row] = f"{COMMENT_PREFIX} {method}: p_up={up:.6f} p_down={down:.6f}"
@@ -300,7 +297,7 @@ def write_frame(picks: pd.DataFrame, res: Results) -> pd.DataFrame:
     if rows:
         col = out["polarity"].copy()
         if isinstance(col.dtype, pd.CategoricalDtype):
-            new = sorted(set(_LABELS.values()) - set(col.cat.categories))
+            new = sorted(set(LABELS.values()) - set(col.cat.categories))
             col = col.cat.add_categories(new)
         elif not pd.api.types.is_string_dtype(col.dtype):
             col = col.astype(object)

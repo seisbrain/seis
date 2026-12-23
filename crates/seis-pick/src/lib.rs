@@ -193,10 +193,10 @@ pub mod defaults {
     /// Z-detector: `(sta, on, off)`.
     pub const Z: (f64, f64, f64) = (1.0, 3.0, 1.0);
     /// Baer-Kradolfer, ObsPy's tutorial at 100 Hz: `(max_down, min_up,
-    /// trigger_threshold, update_threshold, noise_window,
+    /// trigger_threshold, update_threshold, noise_length,
     /// amplitude_window)`, windows in seconds.
     pub const BAER: (f64, f64, f64, f64, f64, f64) = (0.2, 0.6, 7.0, 12.0, 1.0, 1.0);
-    /// AIC refinement window `(before, after)`.
+    /// AIC refinement window `(pre, post)` in seconds.
     pub const REFINE: (f64, f64) = (1.0, 0.5);
 }
 

@@ -26,7 +26,7 @@ Tolerances:
   ill-conditioned: PyTorch's own float32 differs from its float64 by 2e-4
   on random windows and tract's by 4e-4, so its tolerance is 1e-3.
 - Picks and detections: the same rows, every time to the nanosecond, the
-  strength within the tolerance. A row may differ only where a probability
+  probability within the tolerance. A row may differ only where a probability
   lies within the tolerance of a trigger level at the differing sample (a
   start, an end, a split), or two candidate peaks are within twice the
   tolerance of each other. Each such row is checked against SeisBench's
@@ -45,20 +45,21 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from shared import requires_reference
+from seis._seis import ml as _ml
+from shared import requires_reference, source_example
 
-from seis import examples
+import seis
+from seis import core, examples
+from seis.associate import octo
 from seis.core import _lanes
 from seis.pick import (
     _model,
     _registry,
     model_characteristic,
-    model_characteristic_arrays,
     model_detection,
     model_pick,
 )
 from seis.pick import weights as W
-from seis.pick.seisbench import core as sb
 from seis.warnings import SeisWarning
 
 pytestmark = requires_reference("seisbench")
@@ -243,7 +244,7 @@ def assert_same_table(ours, theirs, explain) -> int:
     assert list(ours.columns) == list(theirs.columns)
     ours = ours.drop(columns=NEW).reset_index(drop=True)
     theirs = theirs.drop(columns=NEW).reset_index(drop=True)
-    exact = [c for c in ours.columns if c != "strength"]
+    exact = [c for c in ours.columns if c != "probability"]
     keyed = ["network", "station", "location", "phase_hint"]
     times = ["time", "start_time", "end_time"]
     o = ours.assign(_o=np.arange(len(ours)))
@@ -255,7 +256,7 @@ def assert_same_table(ours, theirs, explain) -> int:
         theirs.iloc[matched["_t"].astype(int)][exact].reset_index(drop=True),
     )
     np.testing.assert_allclose(
-        matched["strength"], matched["strength_sb"], rtol=0, atol=explain.tol
+        matched["probability"], matched["probability_sb"], rtol=0, atol=explain.tol
     )
     left = ours.iloc[both["_o"][both["_t"].isna()].astype(int)]
     right = theirs.iloc[both["_t"][both["_o"].isna()].astype(int)]
@@ -275,7 +276,7 @@ def assert_same_table(ours, theirs, explain) -> int:
         if pair is not None:
             unpaired.remove(pair)
             assert explain(pair, row), (row, pair)
-            assert abs(row.strength - pair.strength) <= 2 * explain.tol
+            assert abs(row.probability - pair.probability) <= 2 * explain.tol
         else:
             assert explain(row), row
     for r in unpaired:
@@ -283,6 +284,29 @@ def assert_same_table(ours, theirs, explain) -> int:
     differing = len(left) + len(unpaired)
     assert differing <= max(2, 0.05 * len(theirs)), differing
     return differing
+
+
+def assert_same_rows(table, found):
+    """A table of a model object against the picks or detections of SeisBench."""
+
+    def ns(t):
+        return pd.Timestamp(t.ns)
+
+    theirs = [
+        (
+            *x.trace_id.split(".")[:3],
+            getattr(x, "phase", None) or "",
+            ns(getattr(x, "peak_time", x.start_time)),
+            ns(x.start_time),
+            ns(x.end_time),
+            float(x.peak_value),
+        )
+        for x in found
+    ]
+    names = ["network", "station", "location", "phase_hint", "time", "start_time"]
+    names += ["end_time", "probability"]
+    assert len(theirs)
+    assert sorted(table[names].itertuples(index=False, name=None)) == sorted(theirs)
 
 
 def half_of_the_highest(cf) -> dict:
@@ -305,6 +329,8 @@ def compare(model, weights, m, stream, theirs_cf, tol, of=None, **params):
     if it is given."""
     of = stream if of is None else of
     defaults = W.info(model, weights)["defaults"]
+    if defaults["p_threshold"] > 1:  # (iquique's: no P at all)
+        params.setdefault("p_threshold", 1.0)
     thr = {
         "P": params.get("p_threshold", defaults["p_threshold"]),
         "S": params.get("s_threshold", defaults["s_threshold"]),
@@ -339,7 +365,7 @@ def test_annotations_picks_and_detections_match_seisbench(stream, key):
     model, weights = key
     tol = TOLS.get(key, TOL)
     m = sb_model(model, weights)
-    theirs = quiet(sb.characteristic, m, stream.copy().split())
+    theirs = quiet(model_characteristic, stream, m)
     ours = quiet(model_characteristic, stream, model, weights=weights)
     assert_same_annotations(ours, theirs, tol)
     rows, differing = compare(model, weights, m, stream, theirs, tol)
@@ -366,7 +392,7 @@ def test_cut_records_match_seisbench(stream, model, rate):
         given.data = given.data[: n + 1 + k % (whole - 1)]
         tr.data = tr.data[:n]
     m = sb_model(model, "original")
-    theirs = quiet(sb.characteristic, m, cut.copy())
+    theirs = quiet(model_characteristic, cut, m)
     ours = quiet(model_characteristic, st, model, weights="original")
     assert_same_annotations(ours, theirs, TOL)
     half = half_of_the_highest(theirs)
@@ -383,7 +409,7 @@ def test_pieces_match_seisbench(stream, model, monkeypatch):
     stations = "S00[01245]" if model == "phasenet" else "S00[0125]"
     stream = stream.select(station=stations)
     m = sb_model(model, "original")
-    theirs = quiet(sb.characteristic, m, stream.copy().split())
+    theirs = quiet(model_characteristic, stream, m)
     reads, read = [], _lanes.Lanes.read
 
     def spied(self, lane, first, count, *again):
@@ -423,7 +449,7 @@ def test_keywords_reach_seisbench_alike(stream, key):
         "batch_size": 7,
     }
     plain = stream.copy().split()
-    theirs_cf = sb.annotations(quiet(m.annotate, plain.copy(), **direct))
+    theirs_cf = seis.spool(quiet(m.annotate, plain.copy(), **direct))
     ours_cf = quiet(model_characteristic, stream, model, weights=weights, **annotate)
     assert_same_annotations(ours_cf, theirs_cf, TOLS.get(key, TOL))
     # half the highest probability of each phase: picks, whatever the weights
@@ -442,19 +468,10 @@ def test_keywords_reach_seisbench_alike(stream, key):
     output = quiet(
         m.classify, plain.copy(), P_threshold=thr["P"], S_threshold=thr["S"], **direct
     )
-    ours = quiet(
-        model_pick,
-        stream,
-        model,
-        weights=weights,
-        p_threshold=thr["P"],
-        s_threshold=thr["S"],
-        **annotate,
-    )
-    theirs = sb.picks_table(output.picks).sort_values(
-        ["time", "network", "station", "location", "phase_hint"], ignore_index=True
-    )
-    theirs = theirs.assign(channel="HH")  # (SeisBench does not say it)
+    annotate |= {"p_threshold": thr["P"], "s_threshold": thr["S"]}
+    ours = quiet(model_pick, stream, model, weights=weights, **annotate)
+    theirs = quiet(model_pick, stream, m, **annotate)
+    assert_same_rows(theirs, output.picks)
     assert len(ours) and len(theirs)
     assert_same_table(
         ours, theirs, Explainer(theirs_cf, {"P": "P", "S": "S"}, thr, TOL)
@@ -467,25 +484,72 @@ def test_keywords_reach_seisbench_alike(stream, key):
     ids=str,
 )
 def test_windows_match_seisbench(key):
-    """`model_characteristic_arrays` against SeisBench's own normalisation
-    and network on the same windows."""
+    """The network against SeisBench's, with its own normalisation, on the same
+    windows."""
     import torch
 
     model, weights = key
     m = sb_model(model, weights)
-    info = W.info(model, weights)
-    n = round(info["window"] * info["sampling_rate"])
+    entry = _registry.WEIGHTS[key]
+    network = W._network(model, weights)
+    n = network.samples
     rng = np.random.default_rng(5)
     x = rng.standard_normal((6, 3, n)).astype(np.float32)
     x[:, :, n // 3 : n // 3 + 300] *= 30
     x[1] += 1e4  # a DC offset
     x[2, 1] = 0.5  # a constant component
-    out = model_characteristic_arrays(x, model, weights=weights)
+    needs = ("component_order", "norm", "norm_axes", "taper")
+    ours = _ml.predict(network, x, **{name: entry[name] for name in needs})
     with torch.no_grad():
         y = m(m.annotate_batch_pre(torch.from_numpy(x.copy()), {}))
     y = torch.stack(y, 1) if isinstance(y, tuple) else y
-    assert out["label"].to_pylist() == list(m.labels)
-    np.testing.assert_allclose(out["probability"], y.numpy(), rtol=0, atol=TOL)
+    assert list(entry["labels"]) == list(m.labels)
+    np.testing.assert_allclose(ours["prediction"], y.numpy(), rtol=0, atol=TOL)
+
+
+@pytest.mark.parametrize("model", ["phasenet", "eqtransformer"])
+def test_a_seisbench_object_gives_what_seisbench_gives(stream, model):
+    """To the bit, and the stream, which SeisBench filters and resamples in
+    place, is as before."""
+    m, before = sb_model(model, "original"), stream.copy()
+    plain = stream.copy().split()
+    ours = quiet(model_characteristic, stream, m)
+    assert_same_annotations(ours, seis.spool(quiet(m.annotate, plain.copy())), 0.0)
+    low = {"P_threshold": 0.05, "S_threshold": 0.05}
+    found = quiet(m.classify, plain.copy(), detection_threshold=0.01, **low)
+    picks = quiet(model_pick, stream, m, p_threshold=0.05, s_threshold=0.05)
+    assert_same_rows(picks, found.picks)
+    if model == "eqtransformer":
+        table = quiet(model_detection, stream, m, detection_threshold=0.01)
+        assert_same_rows(table, found.detections)
+    for one, two in zip(stream, before, strict=True):
+        assert one.stats == two.stats
+        np.testing.assert_array_equal(one.data, two.data)
+
+
+def test_picks_match_known_arrivals():
+    """PhaseNet picks 39 of the 40 P and 39 of the 40 S arrivals of Brune pulses
+    with 3% noise, a corner at 3 Hz and t* of 0.08 s, and these give the events."""
+    data = source_example(n_events=4, n_stations=10, noise=0.03, fc=3.0, t_star=0.08)
+    picks = model_pick(data.stream, "phasenet", p_threshold=0.1, s_threshold=0.1)
+    known = core.to_tables(data.catalog).picks
+    pairs = picks.merge(
+        known[["resource_id", "station", "phase_hint", "time"]],
+        on=["station", "phase_hint"],
+        suffixes=("", "_known"),
+    )
+    error = (pairs["time"] - pairs["time_known"]).dt.total_seconds()
+    matched = pairs[error.abs() < 0.2]
+    # one pick per known arrival and one known arrival per pick
+    assert matched["resource_id"].is_unique
+    assert matched["resource_id_known"].is_unique
+    counts = matched["phase_hint"].value_counts().to_dict()
+    print(f"PhaseNet picks: {len(picks)}, matching known arrivals: {counts} of 40 each")
+    assert len(matched) == len(picks)
+    assert counts["P"] >= 36 and counts["S"] >= 36
+    events = quiet(octo.associate, picks, data.inventory, data.model)
+    assert len(events.events) == 4
+    assert len(events.picks) >= 0.9 * len(picks)
 
 
 #: SeisBench's warnings and the part of seis's that says the same.

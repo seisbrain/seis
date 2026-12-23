@@ -1,9 +1,9 @@
-"""What a picking model reads of waveforms: its components, at rates at which
-it finds something."""
+"""What a picking model reads of waveforms: its components, at rates that it
+can be given."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from fractions import Fraction
 
 import numpy as np
 
@@ -11,72 +11,57 @@ from seis.core import _lanes, _warn
 from seis.pick import _catalog as C
 from seis.warnings import MissingWaveformWarning
 
-#: Channels sampled at this rate (Hz) or less are left out. The band-passes of
-#: the models start at their Nyquist frequency, and nothing is found in them:
-#: of 1,734 picks of PhaseNet in 4 h of six stations at 100 Hz, it finds 93 at
-#: 4 Hz, 3 at 2.5 Hz, 2 at 2 Hz and none at 1 Hz.
-SLOWEST = 2.0
-
 #: The other names of components.
 _SAME = {"1": "N", "2": "E", "N": "1", "E": "2"}
 
 
-def _read(waveforms, components: Iterable[str]) -> _lanes.Lanes:
-    """The lanes of `waveforms` of `components`, with a word on those whose
-    component is not known."""
-    if isinstance(waveforms, np.ndarray):
-        raise TypeError(
-            "the waveforms are an array: the functions on arrays, such as "
-            "model_pick_arrays(), take windows of data"
-        )
+def lanes_for(
+    waveforms, order: str, flexible: bool, rate: float | None, slowest: float = 0.0
+) -> tuple[_lanes.Lanes, np.ndarray]:
+    """The lanes of `waveforms` of the components `order` of a model (1 and 2
+    as N and E, or these as 1 and 2, if `flexible`), above `slowest` (Hz), and
+    the rate of each for a model at `rate` (`_even_rates()`). One warning counts
+    the lanes without a channel code, one names the slow ones."""
     lanes = _lanes.lanes(waveforms)
     C.warn_unnamed(lanes)
-    return lanes.take(np.array([c[-1:] in components for c in lanes.channel], bool))
-
-
-def _rows(order: str, flexible: bool) -> dict[str, int]:
-    """The row of a model's input that each component is, 1 and 2 as N and E, or
-    these as 1 and 2, if `flexible`."""
-    rows = {c: k for k, c in enumerate(order)}
-    return {a: rows[b] for a, b in _SAME.items() if flexible and b in rows} | rows
-
-
-def lanes_for(entry: dict, values: dict, waveforms) -> _lanes.Lanes:
-    """The lanes of `waveforms` in which the model of a registry `entry`, with the
-    keywords `values`, can find something, with a word on others of its
-    components."""
-    flexible = values["flexible_horizontal_components"]
-    lanes = _read(waveforms, _rows(entry["component_order"], flexible))
-    slow = lanes.rate <= SLOWEST
+    read = {*order, *(a for a, b in _SAME.items() if flexible and b in order)}
+    lanes = lanes.take(np.array([c[-1:] in read for c in lanes.channel], bool))
+    slow = lanes.rate <= slowest
     _warn.warn_events(
         MissingWaveformWarning,
-        f"left out, as the model finds nothing at {SLOWEST:g} Hz or less",
+        f"left out, as the model finds nothing at {slowest:g} Hz or less",
         [lanes.ids[k] for k in np.flatnonzero(slow)],
         noun="channel(s)",
     )
-    lanes = lanes.take(~slow)
+    lanes = C.not_none(lanes.take(~slow), read)
     lanes.check_codes(range(len(lanes)))
-    return lanes
+    return lanes, _even_rates(lanes, rate)
 
 
-def by_instrument(model, params: dict, waveforms) -> tuple[_lanes.Lanes, dict]:
+def _even_rates(lanes: _lanes.Lanes, rate: float | None) -> np.ndarray:
     """
-    The lanes of `waveforms` of the components of a SeisBench model, and which of
-    them are of each instrument code (`HH`).
+    The rate of each lane for a model at `rate`, which resamples by the ratio of
+    the two: `rate` itself for one within 1e-4 of it, else as a ratio of whole
+    numbers up to 10,000 (without a `rate`, as the file states it).
 
-    SeisBench takes all instruments of a station as one, so it is given those of
-    one code at a time. A hydrophone (`HDH`) goes with each instrument beside it.
+    A rate such as 99.9999998 Hz is that of a file that rounds the interval.
+    ``ValueError`` where the times of a record leave the ratio by a sample of the
+    model or more: its clock drifts.
     """
-    order = getattr(model, "component_order", None) or "ZNE"
-    flexible = params.get("flexible_horizontal_components", True)
-    lanes = _read(waveforms, _rows(order, flexible))
-    lanes.check_codes(range(len(lanes)))
-    code = np.array([c[:-1] for c in lanes.channel], dtype=str)
-    site = np.array([i.rpartition(".")[0] for i in lanes.ids], dtype=str)
-    beside = np.array([c[-1] == "H" for c in lanes.channel], dtype=bool)
-    beside &= np.isin(site, site[~beside])
-    of = {}
-    for one in np.unique(code[~beside]).tolist():
-        own = ~beside & (code == one)
-        of[one] = np.flatnonzero(own | (beside & np.isin(site, site[own])))
-    return lanes, of
+    if rate is None:
+        return lanes.rate
+    true = lanes.rate * lanes.speed
+    near = np.empty(len(lanes))
+    for r in np.unique(true).tolist():
+        most = max(1, int(10_000 * min(1.0, rate / r)))
+        ratio = Fraction(r / rate).limit_denominator(most)
+        near[true == r] = rate * (1.0 if abs(r / rate - 1) < 1e-4 else float(ratio))
+    off = lanes.npts * np.abs(rate / true - rate / near)
+    if (drift := np.flatnonzero(off >= 1.0)).size:
+        ids = [f"{lanes.ids[k]} ({true[k]:.10g} Hz)" for k in drift]
+        what = "have a clock that drifts, or an odd sampling rate"
+        raise ValueError(
+            f"waveforms: {_warn.warning_message(what, ids, noun='channel(s)')}; bring "
+            f"them to one rate first, as waveforms.resample(time={1 / rate:g}) does"
+        )
+    return near

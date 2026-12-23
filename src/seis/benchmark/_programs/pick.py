@@ -1,16 +1,16 @@
-"""Pickers: the arrays functions of `seis.pick` against ObsPy's
-triggers and pickers (``obspy.signal.trigger``) and FilterPicker 1.1.0
-(PyPI ``filterpicker``), through the oracle wrappers of the differential
-tests (``seis.test.reference.pick``: the same parameters, converted to each
-one's units). seis takes all traces in one call (in parallel); the
-originals loop over them."""
+"""Pickers: those of `seis.pick`, without the tables and patches that it makes of
+what they find, against ObsPy's triggers and pickers (``obspy.signal.trigger``)
+and FilterPicker 1.1.0 (PyPI ``filterpicker``), through the oracle wrappers of
+the differential tests (``seis.test.reference.pick``: the same parameters,
+converted to each one's units). seis takes all traces in one call (in
+parallel); the originals loop over them."""
 
 from __future__ import annotations
 
 import numpy as np
 
 import seis.test.reference.pick.core as reference
-from seis import pick
+from seis._seis import pick as _pick
 from seis.benchmark._harness import Case
 
 TITLE = "Pickers"
@@ -59,14 +59,15 @@ def setup(case, size):
 
 
 def run_seis(case, data, threads):
+    rate = np.full(len(data), RATE)
     if case == "filterpicker":
-        pick.filterpicker_arrays(data, RATE)
+        _pick.filterpicker(data, rate)
     elif case == "baer":
-        pick.baer_arrays(data, RATE)
+        _pick.baer(data, rate)
     elif case == "ar_aic":
-        pick.ar_aic_arrays(data[0::3], data[1::3], data[2::3], RATE)
+        _pick.ar_aic(data[0::3], data[1::3], data[2::3], rate[0::3])
     else:
-        pick.characteristic_arrays(data, RATE, case)
+        _pick.characteristic(data, rate, case)
 
 
 def run_original(case, data, threads):

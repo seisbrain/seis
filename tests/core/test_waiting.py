@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import inspect
 import re
-import sys
-import types
 import warnings
 from collections.abc import Callable
 from functools import cache, partial
@@ -14,7 +12,6 @@ from typing import Any
 
 import isola_helpers
 import numpy as np
-import obspy
 import pytest
 from ml_helpers import synthetic_entry
 from shared import doc_sections, documented_objects
@@ -39,16 +36,6 @@ def picks():
 
 def catalogued() -> dict:
     return {"catalog": events().catalog, "stations": events().inventory}
-
-
-class Model:
-    """What seis calls of a SeisBench model."""
-
-    def annotate(self, stream, **kwargs):
-        return obspy.Stream()
-
-    def classify(self, stream, **kwargs):
-        return types.SimpleNamespace(creator="PhaseNet", picks=[], detections=[])
 
 
 def together(spool: seis.Spool) -> list[seis.Patch]:
@@ -134,8 +121,8 @@ BAND = {**LAGS, "freqmin": 0.5, "freqmax": 2.0}
 
 #: The patches that each function is given, and how it is called with them.
 CALLS: dict[str, tuple[Callable[[], list], Callable[[Any, seis.Spool], Any]]] = {
-    "pick.characteristic": of_records("classic", sta=0.1, lta=1.0),
-    "pick.trigger": of_records("classic", sta=0.1, lta=1.0),
+    "pick.characteristic": of_records(method="classic", sta=0.1, lta=1.0),
+    "pick.trigger": of_records(method="classic", sta=0.1, lta=1.0),
     "pick.filterpicker": of_records(),
     "pick.baer": of_records(),
     "pick.ar_aic": of_records(),
@@ -144,8 +131,6 @@ CALLS: dict[str, tuple[Callable[[], list], Callable[[Any, seis.Spool], Any]]] = 
     "pick.model_pick": of_records("phasenet", **NETWORK),
     "pick.model_detection": of_records("eqtransformer", **NETWORK),
     "pick.model_characteristic": of_records("phasenet", **NETWORK),
-    "pick.seisbench.pick": (records, lambda f, spool: f(Model(), spool)),
-    "pick.seisbench.characteristic": (records, lambda f, spool: f(Model(), spool)),
     "detect.make_detectors": (
         hours,
         lambda f, spool: f(swarm().catalog, spool, **WINDOW),
@@ -205,7 +190,6 @@ CALLS: dict[str, tuple[Callable[[], list], Callable[[Any, seis.Spool], Any]]] = 
 #: Functions that take waveforms and use no samples of a patch.
 OTHERS = {
     "spool": "makes the spool, whose patches go on waiting",
-    "pick.seisbench.annotations": "takes the result of a SeisBench model",
     "source.fit_spectra": "takes the spectra that source.spectra computed",
 }
 WAVEFORMS = re.compile(
@@ -233,14 +217,12 @@ def test_every_function_of_waveforms_is_here():
 
 @pytest.fixture
 def networks(tmp_path, monkeypatch):
-    """Random weights of seis's models, and SeisBench installed."""
+    """Random weights of seis's models."""
     for model in ("phasenet", "eqtransformer"):
         entry = synthetic_entry(model, model, tmp_path)
         monkeypatch.setitem(_registry.WEIGHTS, (model, NETWORK["weights"]), entry)
     monkeypatch.setattr(_registry, "URLS", (tmp_path.as_uri() + "/",))
     monkeypatch.setenv("SEIS_CACHE", str(tmp_path / "cache"))
-    seisbench = types.SimpleNamespace(__version__="0.13.0")
-    monkeypatch.setitem(sys.modules, "seisbench", seisbench)
     W._network.cache_clear()
     yield
     W._network.cache_clear()

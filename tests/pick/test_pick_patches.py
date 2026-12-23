@@ -9,7 +9,8 @@ import numpy as np
 import obspy
 import pandas as pd
 import pytest
-from pick_helpers import RATE, T0, onset_signal, three_component, trace
+from pick_helpers import RATE, T0, of_one, onset_signal, three_component, trace
+from seis._seis import pick as _pick
 from shared import in_parts_of
 
 import seis
@@ -118,7 +119,7 @@ def test_errors_name_the_trace(name, size, picked, monkeypatch):
     picks = picks.assign(station=list(picked), time=time)
     call = PICKERS[name]
     if name == "polarity":
-        call = partial(pick.polarity, method="sign", window=0.05)
+        call = partial(pick.polarity, method="sign", window_length=0.05)
     elif name in ("filterpicker", "baer"):  # (of every vertical trace)
         st = st.select(station=f"[{picked}]")
     in_parts_of(size, monkeypatch)
@@ -158,9 +159,11 @@ class TestCharacteristic:
     @pytest.mark.parametrize("dims", [("distance", "time"), ("time", "distance")])
     def test_patch(self, dims):
         patch = self.patch(dims)
-        cf = pick.characteristic(patch, "classic", sta=0.1, lta=1.0)
+        cf = pick.characteristic(patch, method="classic", sta=0.1, lta=1.0)
         assert isinstance(cf, seis.Patch) and cf.dims == dims
-        want = pick.characteristic_arrays(self.X, RATE, "classic", sta=0.1, lta=1.0)
+        want = [
+            of_one("characteristic", x, "classic", sta=0.1, lta=1.0) for x in self.X
+        ]
         np.testing.assert_array_equal(cf.transpose("distance", "time").data, want)
         for name in dims:
             np.testing.assert_array_equal(
@@ -186,8 +189,8 @@ class TestCharacteristic:
     def test_units(self):
         """The functions are ratios, but carl's, which has the units of the
         samples."""
-        for method in pick.METHODS:
-            attrs = dict(pick.characteristic(self.patch(), method).attrs)
+        for method in _pick.METHODS:
+            attrs = dict(pick.characteristic(self.patch(), method=method).attrs)
             assert attrs["station"] == "A"
             assert attrs.get("data_units") == ("m/s" if method == "carl" else None)
 
@@ -221,7 +224,7 @@ def test_components_that_start_apart():
     picks = pick.ar_aic(late)
     same_table(picks, pick.ar_aic(shared))
     cut = (x[120:-30] for x in (z, n, e))
-    want = pick.ar_aic_arrays(*cut, RATE)
+    want = _pick.ar_aic(*([x] for x in cut), np.array([RATE]))
     at = [(t - (T0 + 1.2).ns) / 1e7 for t in picks["time"].astype("int64")]
     assert picks["phase_hint"].tolist() == ["P", "S"]
     assert at == [want["p"][0], want["s"][0]]
@@ -336,7 +339,8 @@ def test_a_trace_that_cannot_be_used(change, why):
         assert len(picks)
         for given in ([broken, *st], obspy.Stream([broken, *st])):
             same_table(PICKERS[name](given, None), picks)
-    assert pick.trigger(broken).empty
+    with pytest.raises(ValueError, match="none of component Z"):
+        pick.trigger(broken)
     with pytest.raises(ValueError, match=why):
         pick.trigger(broken, phases={"O": "P"})
 
@@ -347,8 +351,11 @@ def test_channels_without_codes(picker):
     x = onset_signal(1, at=2200)
     time = seis.get_coord(start="2024-01-01", step=1 / RATE, shape=len(x))
     cable = seis.Patch([x, x, x], {"time": time}, ("distance", "time"))
-    with pytest.warns(MissingWaveformWarning, match=r"^3 channel\(s\) left out"):
-        assert picker(cable).empty
+    with (
+        pytest.warns(MissingWaveformWarning, match=r"^3 channel\(s\) left out"),
+        pytest.raises(ValueError, match="no channel to pick"),
+    ):
+        picker(cable)
     with pytest.warns(MissingWaveformWarning, match=r'phases=\{"": "P"\}$'):
         assert set(picker([trace("", x), trace("HHZ", x)])["channel"]) == {"HHZ"}
     picks = picker(cable, phases={"": "P"})  # (no warning)

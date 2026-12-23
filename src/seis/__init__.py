@@ -17,9 +17,8 @@ namespaces, by task (with the alias the documentation imports them as):
 - `seis.io` (``sio``): one reader and writer per kind of data.
 - `seis.taup` (``taup``): travel times, ray parameters and angles of any
   phase in spherical models.
-- `seis.pick` (``pick``): pickers, PhaseNet and EQTransformer among them,
-  triggers and polarities; `seis.pick.seisbench` (``seisbench``) runs
-  SeisBench's models.
+- `seis.pick` (``pick``): pickers, PhaseNet, EQTransformer and SeisBench's
+  models among them, triggers and polarities.
 - `seis.detect` (``detect``): detection of small earthquakes that look like
   known ones.
 - `seis.associate`: phase association with `seis.associate.octo`

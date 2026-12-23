@@ -689,7 +689,8 @@ def _spool(obj, skipped: list[str]) -> Spool:
     if not isinstance(obj, Iterable) or isinstance(obj, bytes):
         raise TypeError(
             f"cannot make a spool of {type(obj).__name__}; give a path, patches, "
-            "an ObsPy stream or a DASCore spool"
+            "an ObsPy stream or a DASCore spool (seis.Patch.from_timeseries() makes "
+            "a patch of an array)"
         )
     items = list(obj)
     if items and all(isinstance(item, str | os.PathLike) for item in items):

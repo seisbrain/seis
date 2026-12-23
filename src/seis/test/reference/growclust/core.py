@@ -20,7 +20,7 @@ from seis.core._relative import (
     event_numbers,
     station_codes,
 )
-from seis.core.velocity import _nodes, check_layered_model
+from seis.core.velocity import _nodes
 from seis.exceptions import ProgramError
 from seis.test.reference import km_model
 from seis.test.reference._events import attach_origin, make_origin, reference_origin
@@ -29,39 +29,40 @@ from seis.test.reference._workdir import working_directory
 
 PROGRAM = "growclust"
 
-#: Values written to the control file for keywords given as None (those of
-#: the rewrite, `seis.locate.growclust.DEFAULTS`, in seis's units: m and
-#: s/m). The namelist parameters (``distmax`` ... ``samp_type``) given as
-#: None are not written, so the values compiled into grow_params.f90 apply.
-DEFAULTS = {
-    "min_cc": 0.6,
-    "max_pair_station_distance": 80000.0,
-    "max_rms": 0.2,
-    "min_pair_cc": 0.0,
-    "min_cc_keep": 0.0,
-    "min_good": 0,
-    "p_only": False,
-    "n_bootstrap": 0,
-    "min_ray_parameter": 0.0,
+#: The parameters of the control file that `relocate()` takes in ``settings``,
+#: and their values without them: the rewrite's (None: `control_file()` works
+#: it out from the events and stations).
+CONTROL = {
+    "vpvs_factor": 1.732,
+    "rayparam_min": 0.0,
+    "tt_dep0": 0.0,
+    "tt_dep1": None,
+    "tt_ddep": None,
+    "tt_del0": 0.0,
+    "tt_del1": None,
+    "tt_ddel": None,
+    "rpsavgmin": 0.0,
+    "rmincut": 0.0,
+    "iponly": 0,
 }
 
-#: The namelist (``&growclust_params``) name of each flat keyword.
-NAMELIST = {
-    "distmax": "distmax",
-    "distmax2": "distmax2",
-    "nclustshiftmin": "nclustshiftmin",
-    "hshiftmax": "hshiftmax",
-    "vshiftmax": "vshiftmax",
-    "rmedmax": "rmedmax",
-    "boxwid": "boxwid",
-    "n_iterations": "nit",
-    "norm": "irelonorm",
-    "tdifmax": "tdifmax",
-    "seed": "iseed",
-    "samp_type": "samp_type",
-}
+#: Those of the namelist (``&growclust_params``). One that isn't given is not
+#: written: the value compiled into grow_params.f90 applies.
+NAMELIST = (
+    "distmax",
+    "distmax2",
+    "nclustshiftmin",
+    "hshiftmax",
+    "vshiftmax",
+    "rmedmax",
+    "boxwid",
+    "nit",
+    "irelonorm",
+    "tdifmax",
+    "samp_type",
+)
 
-#: The namelist keywords that are lengths: given in m, written in km.
+#: The lengths among the settings: given in m, written in km.
 _LENGTHS = {"distmax", "distmax2", "hshiftmax", "vshiftmax", "boxwid"}
 
 #: Limits compiled into growclust (vendor/growclust/SRC).
@@ -341,29 +342,25 @@ def write_inputs(
     )
 
 
-def control_file(
-    max_depth: float,
-    max_distance: float,
-    *,
-    min_cc: float,
-    max_pair_station_distance: float,
-    max_rms: float,
-    min_pair_cc: float,
-    min_cc_keep: float,
-    min_good: int,
-    p_only: bool,
-    n_bootstrap: int,
-    vp_vs: float,
-    min_ray_parameter: float,
-) -> str:
-    """Return the GrowClust control (.inp) file: ``max_depth`` and
-    ``max_distance`` in km (as `write_inputs()` returns them),
-    ``max_pair_station_distance`` in m and ``min_ray_parameter`` in s/m (seis's
-    units), written in GrowClust's km and s/km."""
+def control_file(max_depth: float, max_distance: float, values: dict) -> str:
+    """
+    Return the GrowClust control (.inp) file: ``max_depth`` and
+    ``max_distance`` in km (as `write_inputs()` returns them), which size the
+    travel-time tables, and the ``values`` of its parameters by the options
+    and ``settings`` of `relocate()`, in seis's units (m, s/m), written in
+    GrowClust's km and s/km.
+    """
+    v = {**CONTROL, **values}
     dep1 = math.ceil(max_depth * 1.5 + 10.0)
-    ddep = max(0.5, math.ceil(dep1 / (MAX_DEPTH_NODES - 1) * 10) / 10)
     del1 = math.ceil(max_distance + 20.0)
-    ddel = max(1.0, math.ceil(del1 / (MAX_DISTANCE_NODES - 1) * 10) / 10)
+    table = {
+        "tt_dep1": dep1,
+        "tt_ddep": max(0.5, math.ceil(dep1 / (MAX_DEPTH_NODES - 1) * 10) / 10),
+        "tt_del1": del1,
+        "tt_ddel": max(1.0, math.ceil(del1 / (MAX_DISTANCE_NODES - 1) * 10) / 10),
+    }
+    given = {k: x for k, x in v.items() if k.startswith("tt_") and x is not None}
+    table |= {k: x / 1000.0 for k, x in given.items()}
     lines = [
         "* seis GrowClust run",
         "1",
@@ -376,12 +373,12 @@ def control_file(
         "vzfine.txt",
         "tt.pg",
         "tt.sg",
-        f"{vp_vs} {min_ray_parameter * 1000.0}",
-        f"0.0 {dep1} {ddep}",
-        f"0.0 {del1} {ddel}",
-        f"{min_cc} {max_pair_station_distance / 1000.0} {max_rms}",
-        f"{min_pair_cc} {min_cc_keep} {min_good} {1 if p_only else 0}",
-        f"{n_bootstrap} 1",
+        f"{v['vpvs_factor']} {v['rayparam_min'] * 1000.0}",
+        "{tt_dep0} {tt_dep1} {tt_ddep}".format(**table),
+        "{tt_del0} {tt_del1} {tt_ddel}".format(**table),
+        f"{v['min_cc']} {v['max_station_distance'] / 1000.0} {v['max_rms']}",
+        f"{v['rpsavgmin']} {v['rmincut']} {v['min_obs']} {v['iponly']}",
+        f"{v['n_bootstrap']} 1",
         "out.growclust_cat",
         "out.growclust_clust",
         "out.growclust_log",
@@ -397,27 +394,13 @@ def relocate(
     *,
     differential_times: pd.DataFrame,
     fill_cc: float | None = None,
-    min_cc: float | None = None,
-    max_pair_station_distance: float | None = None,
-    max_rms: float | None = None,
-    min_pair_cc: float | None = None,
-    min_cc_keep: float | None = None,
-    min_good: int | None = None,
-    p_only: bool | None = None,
-    n_bootstrap: int | None = None,
-    min_ray_parameter: float | None = None,
-    distmax: float | None = None,
-    distmax2: float | None = None,
-    nclustshiftmin: int | None = None,
-    hshiftmax: float | None = None,
-    vshiftmax: float | None = None,
-    rmedmax: float | None = None,
-    boxwid: float | None = None,
-    n_iterations: int | None = None,
-    norm: int | None = None,
-    tdifmax: float | None = None,
-    seed: int | None = None,
-    samp_type: int | None = None,
+    min_cc: float = 0.6,
+    max_station_distance: float = 80_000.0,
+    max_rms: float = 0.2,
+    min_obs: int = 0,
+    n_bootstrap: int = 0,
+    seed: int = 0,
+    settings: dict | None = None,
     workdir: str | os.PathLike | None = None,
     timeout: float | None = None,
 ) -> Catalog:
@@ -450,33 +433,18 @@ def relocate(
         dt; NaN none). Unlike the rewrite, no ``cc`` value is refused: the
         original reads what it is given. See
         `seis.locate.catalog_differential_times()`.
-    fill_cc
-        The cc of the rows without one; None: such rows are an error.
-    min_cc, max_pair_station_distance, max_rms
-        rmin, delmax and rmsmax of GrowClust: the correlation and station
-        distance (m) used for event-pair similarity, and the maximum RMS
-        residual allowed for a cluster merge.
-    min_pair_cc, min_cc_keep, min_good, p_only
-        Data cutoffs (rpsavgmin, rmincut, ngoodmin, iponly).
-    n_bootstrap
-        Number of bootstrap resamples (at most 100) for location errors.
-    min_ray_parameter
-        Minimum P ray parameter (s/m) for the travel-time tables, to avoid
-        predicting head waves (rayparam_min; negative selects 1/7.5 s/km).
-    distmax, distmax2, nclustshiftmin, hshiftmax, vshiftmax, rmedmax, boxwid, ...
-        ``n_iterations``, ``norm``, ``tdifmax``, ``seed`` and ``samp_type`` too:
-        The algorithm parameters compiled into grow_params.f90 (``norm`` is
-        irelonorm, ``seed`` iseed, ``n_iterations`` nit), written to a namelist when
-        given; lengths in m, written in km.
+    fill_cc, min_cc, max_station_distance, max_rms, min_obs, n_bootstrap, seed
+        As in `seis.locate.growclust.relocate()`: rmin, delmax, rmsmax,
+        ngoodmin, nboot (at most 100) and iseed of GrowClust.
+    settings
+        As in `seis.locate.growclust.relocate()`, and three that seis has
+        not, as rows of the table are left out instead: ``rmincut``,
+        ``iponly`` and ``tdifmax``.
     workdir
         Directory in which to keep the run files; a temporary one is used
         and deleted when None.
     timeout
         Seconds after which the run is aborted.
-
-    None takes the default: `DEFAULTS` for the control-file values,
-    the compiled value for the namelist ones (the rewrite's defaults,
-    `seis.locate.growclust.DEFAULTS`, are the same).
 
     Returns
     -------
@@ -484,26 +452,29 @@ def relocate(
     cluster) has a new preferred origin. Cluster membership and residuals
     are stored in origin comments. Unrelocated events are unchanged.
     """
-    given = {k: v for k, v in locals().items() if k in DEFAULTS}
-    control: dict[str, Any] = {
-        k: DEFAULTS[k] if v is None else v for k, v in given.items()
-    }
-    namelist = {
-        NAMELIST[k]: v / 1000.0 if k in _LENGTHS else v
-        for k, v in locals().items()
-        if k in NAMELIST and v is not None
-    }
-    if not 0 <= control["n_bootstrap"] <= MAX_BOOTSTRAP:
+    control = dict(settings or {})
+    namelist = {k: control.pop(k) for k in NAMELIST if k in control}
+    namelist = {k: v / 1000.0 if k in _LENGTHS else v for k, v in namelist.items()}
+    if seed:
+        namelist["iseed"] = seed
+    if unknown := sorted(set(control) - set(CONTROL)):
+        raise ValueError(f"settings: no {unknown}")
+    control |= dict(
+        min_cc=min_cc,
+        max_station_distance=max_station_distance,
+        max_rms=max_rms,
+        min_obs=min_obs,
+        n_bootstrap=n_bootstrap,
+    )
+    if not 0 <= n_bootstrap <= MAX_BOOTSTRAP:
         raise ValueError(f"n_bootstrap must be between 0 and {MAX_BOOTSTRAP}")
     catalog = to_catalog(catalog)  # (a copy, to add origins to)
     with working_directory(workdir) as wd:
         _, max_depth, max_distance = write_inputs(
             wd, catalog, stations, differential_times, velocity_model, fill_cc
         )
-        model = check_layered_model(velocity_model)
-        vp_vs = float((model["vp"].values / model["vs"].values).mean())
         with open(os.path.join(wd, "growclust.inp"), "w") as fh:
-            fh.write(control_file(max_depth, max_distance, vp_vs=vp_vs, **control))
+            fh.write(control_file(max_depth, max_distance, control))
         args = ["growclust.inp"]
         if namelist:
             with open(os.path.join(wd, "params.nml"), "w") as fh:
@@ -517,7 +488,7 @@ def relocate(
         if not os.path.exists(out) or os.path.getsize(out) == 0:
             raise ProgramError("growclust", proc.returncode, proc.stdout, proc.stderr)
         result = read_catalog(out)
-    _add_origins(catalog, result, control["n_bootstrap"])
+    _add_origins(catalog, result, n_bootstrap)
     return catalog
 
 

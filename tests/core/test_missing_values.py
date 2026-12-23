@@ -97,20 +97,21 @@ def test_a_missing_delay_is_none(dataset, program, kind):
 @pytest.mark.parametrize("kind", ["Float64", "NA"])
 def test_growclust_leaves_out_an_event_without_a_depth(dataset, kind):
     dt = locate.catalog_differential_times(dataset.catalog, max_separation=50e3)
-    events = locate.events_table(dataset.catalog)
-    depth = [*events["depth"][:-1], None]
+    origins = dataset.catalog.origins
+    depth = [*origins["depth"][:-1], None]
     with pytest.warns(match=r"^1 event\(s\) without a usable origin"):
         want, got = (
-            grow.relocate_tables(
-                events.assign(depth=d),
+            grow.relocate(
+                dataset.catalog.as_dict() | {"origins": origins.assign(depth=d)},
                 dataset.inventory,
                 dataset.model,
                 differential_times=dt,
                 fill_cc=1.0,
-            )
+            ).origins
             for d in (np.array(depth, dtype=float), column(depth, kind))
         )
-    pd.testing.assert_frame_equal(got, want)
+    place = ["event_id", "preferred", "time", "latitude", "longitude", "depth"]
+    pd.testing.assert_frame_equal(got[place], want[place])
 
 
 @pytest.fixture(scope="module")

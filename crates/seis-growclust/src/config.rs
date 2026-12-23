@@ -322,18 +322,19 @@ impl Config {
 
     /// Check the parameters (`INPUT_CHECK` and `PARAM_CHECK` of the
     /// original, without its array-size limits, plus checks for values that
-    /// would make the original divide by zero or loop forever).
+    /// would make the original divide by zero or loop forever). The errors
+    /// name the options as seis's Python interface does.
     pub fn validate(&self) -> Result<()> {
         for (name, v) in [
-            ("vp_vs_ratio", self.vpvs_factor),
-            ("min_ray_parameter", self.rayparam_min),
-            ("min_depth", self.tt_dep0),
-            ("max_depth", self.tt_dep1),
-            ("depth_spacing", self.tt_ddep),
-            ("min_distance", self.tt_del0),
-            ("max_distance", self.tt_del1),
-            ("distance_spacing", self.tt_ddel),
-            ("rmin", self.rmin),
+            ("vpvs_factor", self.vpvs_factor),
+            ("rayparam_min", self.rayparam_min),
+            ("tt_dep0", self.tt_dep0),
+            ("tt_dep1", self.tt_dep1),
+            ("tt_ddep", self.tt_ddep),
+            ("tt_del0", self.tt_del0),
+            ("tt_del1", self.tt_del1),
+            ("tt_ddel", self.tt_ddel),
+            ("min_cc", self.rmin),
             ("rpsavgmin", self.rpsavgmin),
             ("rmincut", self.rmincut),
             ("boxwid", self.boxwid),
@@ -345,8 +346,8 @@ impl Config {
         }
         // (infinite: no limit)
         for (name, v) in [
-            ("delmax", self.delmax),
-            ("rmsmax", self.rmsmax),
+            ("max_station_distance", self.delmax),
+            ("max_rms", self.rmsmax),
             ("distmax", self.distmax),
             ("distmax2", self.distmax2),
             ("hshiftmax", self.hshiftmax),
@@ -359,39 +360,44 @@ impl Config {
         if let Datum::Km(d) = self.datum {
             finite("datum", d)?;
         }
-        check_size("nboot", self.nboot, MAX_BOOT)?;
+        check_size("n_bootstrap", self.nboot, MAX_BOOT)?;
         if self.tt_dep0 < 0.0 || self.tt_dep1 < self.tt_dep0 || self.tt_ddep > self.tt_dep1 {
             return Err(GrowClustError::param(
-                "min_depth, max_depth, depth_spacing",
-                "need 0 <= min_depth <= max_depth and depth_spacing <= max_depth",
+                "tt_dep0, tt_dep1, tt_ddep",
+                "need 0 <= tt_dep0 <= tt_dep1 and tt_ddep <= tt_dep1",
             ));
         }
         if self.tt_del0 < 0.0 || self.tt_del1 < self.tt_del0 || self.tt_ddel > self.tt_del1 {
             return Err(GrowClustError::param(
-                "min_distance, max_distance, distance_spacing",
-                "need 0 <= min_distance <= max_distance and distance_spacing <= max_distance",
+                "tt_del0, tt_del1, tt_ddel",
+                "need 0 <= tt_del0 <= tt_del1 and tt_ddel <= tt_del1",
             ));
         }
         // (the message in m, the check on the km as given)
         let length = |name, km| require(name, in_m(km), km > 0.0, "must be positive");
-        length("depth_spacing", self.tt_ddep)?;
-        length("distance_spacing", self.tt_ddel)?;
+        length("tt_ddep", self.tt_ddep)?;
+        length("tt_ddel", self.tt_ddel)?;
         // GET_TT_FAST takes the spacing from the first two nodes.
         let nodes = |n: Option<usize>| n.is_some_and(|n| n >= 2);
         if !nodes(grid_count(self.tt_dep0, self.tt_dep1, self.tt_ddep)) {
             return Err(GrowClustError::param(
-                "min_depth, max_depth, depth_spacing",
+                "tt_dep0, tt_dep1, tt_ddep",
                 format!("table needs 2 to {MAX_GRID_NODES} depths"),
             ));
         }
         if !nodes(grid_count(self.tt_del0, self.tt_del1, self.tt_ddel)) {
             return Err(GrowClustError::param(
-                "min_distance, max_distance, distance_spacing",
+                "tt_del0, tt_del1, tt_ddel",
                 format!("table needs 2 to {MAX_GRID_NODES} distances"),
             ));
         }
-        require("rmsmax", self.rmsmax, self.rmsmax > 0.0, "must be positive")?;
-        length("delmax", self.delmax)?;
+        require(
+            "max_rms",
+            self.rmsmax,
+            self.rmsmax > 0.0,
+            "must be positive",
+        )?;
+        length("max_station_distance", self.delmax)?;
         length("hshiftmax", self.hshiftmax)?;
         length("vshiftmax", self.vshiftmax)?;
         require(
@@ -401,7 +407,7 @@ impl Config {
             "must not be negative",
         )?;
         length("boxwid", self.boxwid)?;
-        require("n_iterations", self.nit, self.nit > 0, "must be at least 1")?;
+        require("nit", self.nit, self.nit > 0, "must be at least 1")?;
         Ok(())
     }
 }

@@ -10,8 +10,8 @@
 //!
 //! The values are the shared [`GridValues`] of `seis_core::grid`, and
 //! NonLinLoc grid headers are read with `seis_core::grid::GridHeader`;
-//! interpolation stays here, since GrowClust3D's extrapolation, shallow
-//! modes and scale differ from NonLinLoc's rules.
+//! interpolation stays here, since GrowClust3D's extrapolation and
+//! shallow modes differ from NonLinLoc's rules.
 
 pub use seis_core::grid::GridValues;
 
@@ -25,11 +25,9 @@ pub const MAX_TIME_GRID_NODES: usize = 500_000_000;
 /// extrapolation gradient overflow.
 pub const MIN_GRID_SPACING_KM: f64 = 1e-6;
 
-/// Largest travel time (s) and scale of a grid: bounds that keep
-/// interpolated and extrapolated times finite.
+/// Largest travel time (s) of a grid: a bound that keeps interpolated and
+/// extrapolated times finite.
 pub const MAX_GRID_TIME: f64 = 1e6;
-/// Largest grid scale factor.
-pub const MAX_GRID_SCALE: f64 = 1e3;
 /// Largest absolute grid origin and spacing (km).
 pub const MAX_GRID_EXTENT_KM: f64 = 1e6;
 
@@ -81,8 +79,7 @@ pub enum GridKind {
 }
 
 /// One travel-time grid: values `values[i, j, k]` at `origin + (i, j, k) *
-/// spacing` (km), times `scale` (e.g. Vp/Vs to use a P grid for S, as
-/// GrowClust3D does when the S grid is missing).
+/// spacing` (km).
 #[derive(Clone, Copy, Debug)]
 pub struct TravelTimeGrid<'a> {
     /// Travel times (s).
@@ -94,8 +91,6 @@ pub struct TravelTimeGrid<'a> {
     pub origin: [f64; 3],
     /// Node spacing (km) along each axis.
     pub spacing: [f64; 3],
-    /// Factor applied to every value.
-    pub scale: f64,
 }
 
 /// Position of `u` on an axis: the lower node of the cell used, the
@@ -142,7 +137,7 @@ fn axis(u: f64, origin: f64, step: f64, n: usize) -> Axis {
 
 impl TravelTimeGrid<'_> {
     /// Check the geometry and values: positive finite spacing, finite
-    /// origin and scale, at least one node, finite values, and for
+    /// origin, at least one node, finite values, and for
     /// [`GridKind::Distance`] a first axis of length 1.
     pub fn validate(&self) -> Result<()> {
         let bad = |why: String| Err(GrowClustError::param("grid", why));
@@ -176,9 +171,6 @@ impl TravelTimeGrid<'_> {
                 self.origin.map(in_m),
                 in_m(MAX_GRID_EXTENT_KM)
             ));
-        }
-        if !(self.scale > 0.0 && self.scale <= MAX_GRID_SCALE) {
-            return bad(format!("scale: must be in (0, {MAX_GRID_SCALE}]"));
         }
         let ok = |v: f64| v.is_finite() && v.abs() <= MAX_GRID_TIME;
         let finite = match self.values {
@@ -236,7 +228,7 @@ impl TravelTimeGrid<'_> {
             GridValues::F64(a) => a.as_slice().and_then(|v| self.inside(v, u)),
             GridValues::F32(a) => a.as_slice().and_then(|v| self.inside(v, u)),
         };
-        Some(inside.unwrap_or_else(|| self.interpolate(u, flat)) * self.scale)
+        Some(inside.unwrap_or_else(|| self.interpolate(u, flat)))
     }
 
     /// The interpolated (and, outside the grid, extrapolated) value at grid
@@ -345,7 +337,6 @@ mod tests {
             kind,
             origin: [-1.0, 0.0, 0.0],
             spacing: [1.0, 2.0, 0.5],
-            scale: 1.0,
         }
     }
 
@@ -367,7 +358,6 @@ mod tests {
             single in any::<bool>(),
             station in (-1.5..1.5f64, -1.5..1.5f64),
             mode in 0usize..4,
-            scale in 0.5..2.0f64,
         ) {
             let shape = (n.0, n.1, n.2);
             let a = Array3::from_shape_fn(shape, |(i, j, k)| values[(i * 12 + j * 3 + k) % 36]);
@@ -401,7 +391,6 @@ mod tests {
                     kind: if single { GridKind::Distance } else { GridKind::Volume },
                     origin,
                     spacing,
-                    scale,
                 };
                 let u0 = if single { origin[0] } else { x };
                 let u1 = if single { (x - sx).hypot(y - sy) } else { y };
@@ -419,8 +408,7 @@ mod tests {
                     }
                 } else {
                     Some(g.interpolate([u0, u1, z], false))
-                }
-                .map(|t| t * scale);
+                };
                 let fast = g.time(x, y, z, sx, sy, shallow);
                 prop_assert_eq!(fast.map(f64::to_bits), general.map(f64::to_bits));
             }
@@ -470,15 +458,14 @@ mod tests {
             kind: GridKind::Volume,
             origin: [0.0; 3],
             spacing: [1.0; 3],
-            scale: 2.0,
         };
         assert_eq!(
             g.time(2.0, 2.0, 0.0, 0.0, 0.0, ShallowMode::Flat),
-            Some(6.0)
+            Some(3.0)
         );
         assert_eq!(
             g.time(0.5, 0.5, 3.0, 0.0, 0.0, ShallowMode::Flat),
-            Some(0.5)
+            Some(0.25)
         );
     }
 
@@ -504,7 +491,6 @@ mod tests {
             kind: GridKind::Volume,
             origin: [0.0; 3],
             spacing: [1.0; 3],
-            scale: 1.0,
         };
         let t = |z| g.time(0.0, 0.0, z, 0.0, 0.0, ShallowMode::Reflect).unwrap();
         assert!((t(-3.0) - 1.0).abs() < 1e-12);
@@ -531,7 +517,6 @@ mod tests {
             kind: GridKind::Distance,
             origin: [0.0; 3],
             spacing: [1.0; 3],
-            scale: 1.0,
         };
         g.validate().unwrap();
         // 3-4-5: station at (1, 1), source at (4, 5) and depth 0.
@@ -562,11 +547,6 @@ mod tests {
             "grid: origin [NaN, 0.0, 0.0] m must be finite and within \
              1000000000 m of zero"
         );
-        for scale in [f64::INFINITY, f64::NAN, 0.0, -1.0, 2e3] {
-            let mut g = ok;
-            g.scale = scale;
-            assert!(g.validate().is_err(), "{scale}");
-        }
         // A tiny spacing would make the extrapolation gradient overflow.
         for (k, v) in [(2, 1e-300), (0, 2e6), (1, f64::NAN)] {
             let mut g = ok;

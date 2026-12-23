@@ -19,7 +19,7 @@ pub enum GrowClustError {
     /// A travel time was requested outside the travel-time table.
     #[error(
         "position outside the travel-time table (distance {} m, depth {} m below the datum); \
-         extend max_distance or max_depth",
+         extend tt_del1 or tt_dep1",
         in_m(*.distance_km),
         in_m(*.depth_km)
     )]

@@ -24,7 +24,6 @@ fuzz_target!(|data: &[u8]| {
     let values32 = values.mapv(|v| v as f32);
     let origin = [b.f64(-20.0, 0.0), b.f64(-20.0, 0.0), b.f64(-3.0, 3.0)];
     let spacing = [b.f64(0.0, 10.0), b.f64(0.0, 10.0), b.f64(0.0, 10.0)];
-    let scale = b.f64(0.5, 2.0);
     let grid = TravelTimeGrid {
         values: if b.bool() {
             GridValues::F64(values.view())
@@ -34,7 +33,6 @@ fuzz_target!(|data: &[u8]| {
         kind,
         origin,
         spacing,
-        scale,
     };
     let valid = grid.validate().is_ok();
     for _ in 0..6 {

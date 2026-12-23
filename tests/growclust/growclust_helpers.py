@@ -17,9 +17,6 @@ import seis.io as sio
 from seis import Spool
 from seis.core.grid import make_grid, station_label
 from seis.core.proj import Projection
-from seis.core.velocity import layer_nodes
-from seis.examples import DEFAULT_MODEL
-from seis.locate.growclust import TravelTimeTables
 
 COMMENT = re.compile(
     r"GrowClust cluster (\d+) with (\d+) events; (\d+) pairs, (\d+) P and (\d+) S "
@@ -27,28 +24,27 @@ COMMENT = re.compile(
 )
 
 
-def small_tables(**params) -> TravelTimeTables:
-    """Tables of the default synthetic model for short distances."""
-    depth, vp = layer_nodes(DEFAULT_MODEL, 60000.0, "P")
-    _, vs = layer_nodes(DEFAULT_MODEL, 60000.0, "S")
-    grid = dict(
-        max_depth=30000.0,
-        depth_spacing=1000.0,
-        max_distance=60000.0,
-        distance_spacing=2000.0,
-    )
-    return TravelTimeTables(depth, vp, vs, **{**grid, **params})
+#: A uniform medium and the grid of its travel-time tables, as the binding's
+#: ``relocate`` takes them.
+MODEL = dict(
+    model_depth=np.array([0.0, 60000.0]),
+    model_vp=np.array([6000.0, 6000.0]),
+    model_vs=np.array([3500.0, 3500.0]),
+    tt_dep1=30000.0,
+    tt_ddep=1000.0,
+    tt_del1=60000.0,
+    tt_ddel=2000.0,
+)
 
 
 def cluster_arrays(n_events=8, n_stations=10, seed=0, noise=0.002):
     """
     Events within a kilometre, stations around them, and P and S
-    differential times (t1 - t2) for every event pair at every station,
-    computed from the tables of ``small_tables``. Returns the arrays of
-    ``relocate_arrays`` (without tables) and the true locations.
+    differential times (t1 - t2) for every event pair at every station, as
+    tables of ``MODEL`` give them. Returns the binding's arrays and the true
+    locations.
     """
     rng = np.random.default_rng(seed)
-    tables = small_tables()
     lat0, lon0 = 35.0, -117.0
     deg = 111194.92664455873  # m per degree
     coslat = np.cos(np.radians(lat0))
@@ -60,7 +56,10 @@ def cluster_arrays(n_events=8, n_stations=10, seed=0, noise=0.002):
     sx, sy = rad * np.sin(ang), rad * np.cos(ang)
     st_lat, st_lon = lat0 + sy / deg, lon0 + sx / (deg * coslat)
 
-    dist_axis, depth_axis = tables.distance, tables.depth
+    dist_axis = np.arange(0.0, MODEL["tt_del1"] + 1.0, MODEL["tt_ddel"])
+    depth_axis = np.arange(0.0, MODEL["tt_dep1"] + 1.0, MODEL["tt_ddep"])
+    path = np.hypot(dist_axis[:, None], depth_axis)
+    tables = [(k, path / MODEL[v][0]) for k, v in enumerate(("model_vp", "model_vs"))]
 
     def tt(table, d, dep):
         # Bilinear interpolation in the tables (as GrowClust does).
@@ -81,7 +80,7 @@ def cluster_arrays(n_events=8, n_stations=10, seed=0, noise=0.002):
             for k in range(n_stations):
                 da = np.hypot(sx[k] - x[a], sy[k] - y[a])
                 db = np.hypot(sx[k] - x[b], sy[k] - y[b])
-                for phase, table in ((0, tables.p), (1, tables.s)):
+                for phase, table in tables:
                     dt = tt(table, da, z[a]) - tt(table, db, z[b])
                     rows.append((a, b, k, phase, dt + rng.normal(0, noise), 0.9))
     e1, e2, st, ph, dt, w = (np.array(c) for c in zip(*rows, strict=True))
@@ -92,7 +91,6 @@ def cluster_arrays(n_events=8, n_stations=10, seed=0, noise=0.002):
         depth=z + rng.normal(0, 500.0, n_events),
         station_latitude=st_lat,
         station_longitude=st_lon,
-        station_elevation=np.zeros(n_stations),
         event_1=e1.astype(np.int64),
         event_2=e2.astype(np.int64),
         station=st.astype(np.int64),
@@ -124,8 +122,8 @@ def heterogeneous_dataset(n_events=12, n_stations=8, seed=3, noise=0.002):
     An ObsPy catalog (events in a 3000 m cluster at 8000 m depth, catalog
     errors up to 600 m), a station DataFrame, P and S differential times
     (t1 - t2) from the true field with correlations ``cc``, float32 P
-    ``TIME`` grids of the field (:mod:`seis.core.grid`), the projection and
-    the true projected positions.
+    and S ``TIME`` grids of the field (:mod:`seis.core.grid`), the projection
+    and the true projected positions.
     """
 
     proj = Projection.from_proj("tmerc", "WGS84", 36.0, -117.0, 20.0)
@@ -202,16 +200,17 @@ def heterogeneous_dataset(n_events=12, n_stations=8, seed=3, noise=0.002):
     X, Y, Z = np.meshgrid(gx, gx, gz, indexing="ij")
     grids = [
         make_grid(
-            true_time(X, Y, Z, sx[k], sy[k]).astype(np.float32),
+            (true_time(X, Y, Z, sx[k], sy[k]) * f).astype(np.float32),
             origin=(-6000.0, -6000.0, 0.0),
             spacing=(250.0, 250.0, 500.0),
             grid_type="TIME",
             projection=proj,
             station=station_label("XX", names[k]),
             source=(sx[k], sy[k], 0.0),
-            phase="P",
+            phase=phase,
         )
         for k in range(n_stations)
+        for phase, f in (("P", 1.0), ("S", VPVS))
     ]
     return dict(
         catalog=catalog,
@@ -288,11 +287,10 @@ seeded_cases = partial(shared.seeded_cases, draws=Draws)
 
 
 def with_arrays(call, *args, **kwargs):
-    """``call(*args, **kwargs)`` and the arrays of its :func:`relocate_arrays`
-    call (None without one), which it does not return."""
-    return shared.spy_arrays(
-        "seis.locate.growclust.core.relocate_arrays", call, *args, **kwargs
-    )
+    """``call(*args, **kwargs)`` and the arrays that the binding returned in it
+    (None without a call), which it does not return."""
+    name = "relocate_3d" if kwargs.get("grids") is not None else "relocate"
+    return shared.spy_arrays(f"seis._seis.growclust.{name}", call, *args, **kwargs)
 
 
 def read_vzmodel(path, **options):

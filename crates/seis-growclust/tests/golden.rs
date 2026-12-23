@@ -485,7 +485,6 @@ fn synthetic_3d_cases(out: &mut Vec<Case>) {
                         kind: GridKind::Volume,
                         origin: [-6.1, -6.2, 0.0],
                         spacing: [0.3, 0.35, 0.55],
-                        scale: 1.0,
                     })
                     .collect(),
                 n,

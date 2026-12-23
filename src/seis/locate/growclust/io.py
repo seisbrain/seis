@@ -6,15 +6,12 @@ list (``fin_stlist``), differential times (``fin_xcordat``, text format) and
 a velocity model (``fin_vzmdl``, read by `seis.io.read_velocity_model()`
 with ``format="growclust.vzmodel"``). `read_evlist_inputs()`,
 `read_stlist_inputs()` and `read_xcordat_inputs()` read the first three
-as the tables `seis.locate.growclust.relocate_tables()` takes
-(analysis-ready), given the format codes of the control file
-(``evlist_fmt``, ``stlist_fmt``, ``tdif_fmt``): depths in m below sea level
-in the events table, elevations in m, the differential time table of
-`seis.locate.check_differential_times()` (travel time 1 minus travel time
-2), and event ids as text in both tables. `read_catalog()` and
+as the catalog, stations and ``differential_times`` of
+`seis.locate.growclust.relocate()`, given the format codes of the control
+file (``evlist_fmt``, ``stlist_fmt``, ``tdif_fmt``). `read_catalog()` and
 `read_clusters()` read the relocated catalog (``fout_cat``) and cluster
-file (``fout_clust``) of a run as written (raw), under the result table's
-column names. Each reader takes a ``path`` (a path, ``bytes`` or a file
+file (``fout_clust``) of a run as written (raw), depths in m below sea
+level. Each reader takes a ``path`` (a path, ``bytes`` or a file
 object, compressed or not) or ``text=``. The files are parsed by the Rust
 crate's readers, the ones its control-file driver uses.
 """
@@ -27,6 +24,7 @@ import pyarrow as pa
 
 from seis._seis import growclust as _growclust
 from seis.core import _warn
+from seis.core import tables as T
 from seis.core.select import PHASE_CODES
 from seis.core.velocity import layered_model, layered_model_from_profile
 from seis.io._source import open_source
@@ -38,10 +36,12 @@ def _times(seconds: np.ndarray) -> np.ndarray:
     return np.round(np.asarray(seconds) * 1e6).astype(np.int64).view("datetime64[us]")
 
 
-def read_evlist_inputs(path=None, *, text: str | None = None, fmt: int) -> pd.DataFrame:
+def read_evlist_inputs(
+    path=None, *, text: str | None = None, fmt: int
+) -> T.EventTables:
     """
-    Read a GrowClust event list (``fin_evlist``) as the events of
-    `seis.locate.growclust.relocate_tables()`.
+    Read a GrowClust event list (``fin_evlist``) as the catalog of
+    `seis.locate.growclust.relocate()`.
 
     Parameters
     ----------
@@ -56,12 +56,9 @@ def read_evlist_inputs(path=None, *, text: str | None = None, fmt: int) -> pd.Da
 
     Returns
     -------
-    pandas.DataFrame
-        One row per event, the events table of
-        `seis.locate.growclust.relocate_tables()`: ``event_id`` (the file's
-        id as text), ``time`` (datetime64[us]), ``latitude``,
-        ``longitude``, ``depth`` (m below sea level, as in the file) and
-        ``magnitude``.
+    seis.core.tables.EventTables
+        The events (``event_id`` is the file's id as text), each with an origin
+        (depth in m below sea level, as in the file) and a magnitude.
 
     Raises
     ------
@@ -71,7 +68,7 @@ def read_evlist_inputs(path=None, *, text: str | None = None, fmt: int) -> pd.Da
     """
     src = open_source(path, text=text)
     d = _growclust.parse_event_list(src.text(), fmt, src.name)
-    return pd.DataFrame(
+    events = pd.DataFrame(
         {
             "event_id": pd.array(d["id"].astype(str), dtype="str"),
             "time": _times(d["time"]),
@@ -81,12 +78,13 @@ def read_evlist_inputs(path=None, *, text: str | None = None, fmt: int) -> pd.Da
             "magnitude": d["magnitude"],
         }
     )
+    return T.to_tables({"events": events})
 
 
 def read_stlist_inputs(path=None, *, text: str | None = None, fmt: int) -> pd.DataFrame:
     """
     Read a GrowClust station list (``fin_stlist``) as the stations of
-    `seis.locate.growclust.relocate_tables()`.
+    `seis.locate.growclust.relocate()`.
 
     Parameters
     ----------
@@ -103,7 +101,7 @@ def read_stlist_inputs(path=None, *, text: str | None = None, fmt: int) -> pd.Da
     -------
     pandas.DataFrame
         One row per station (the first of a repeated name), a station table
-        for `seis.locate.growclust.relocate_tables()`: ``network`` (empty, as
+        for `seis.locate.growclust.relocate()`: ``network`` (empty, as
         GrowClust matches stations by name alone), ``station``,
         ``latitude``, ``longitude`` and ``elevation`` (m; 0 for formats 0
         and 1, which have none).
@@ -133,7 +131,7 @@ def read_xcordat_inputs(
 ) -> pd.DataFrame:
     """
     Read GrowClust differential times (``fin_xcordat``, text format) as the
-    differential times of `seis.locate.growclust.relocate_tables()`.
+    ``differential_times`` of `seis.locate.growclust.relocate()`.
 
     Parameters
     ----------
@@ -237,9 +235,8 @@ def read_catalog(path=None, *, text: str | None = None) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        One row per event of the run's event list, in file order, with the
-        names of `seis.locate.growclust.RESULT_COLUMNS` where they mean the
-        same: ``event_id`` (text), ``time`` (relocated origin time,
+        One row per event of the run's event list, in file order: ``event_id``
+        (text), ``time`` (relocated origin time,
         datetime64[us]), ``latitude``, ``longitude``, ``depth`` (m below sea
         level), ``magnitude``, ``event_number`` (GrowClust's 1-based serial
         number), ``cluster``, ``cluster_size`` (the file's ``nbranch``; 1

@@ -651,7 +651,7 @@ def catalog_differential_times(
 
 def events_table(catalog) -> pd.DataFrame:
     """
-    Build the events table that the relocation programs' ``relocate_tables`` take.
+    Build the events table that `seis.locate.hypodd.relocate_tables()` takes.
 
     Parameters
     ----------
@@ -666,8 +666,7 @@ def events_table(catalog) -> pd.DataFrame:
         with id ``x``), ``time`` (``datetime64[ns]``), ``latitude``,
         ``longitude`` and ``depth`` (m below sea level) of each event's
         reference origin (the preferred one, else the last; NaN or NaT
-        without one). `seis.locate.growclust.relocate_tables()` and
-        `seis.locate.hypodd.relocate_tables()` take it as their events.
+        without one).
     """
     ref = select.reference_origins(tables.to_tables(catalog, read_picks=False))
     return pd.DataFrame(

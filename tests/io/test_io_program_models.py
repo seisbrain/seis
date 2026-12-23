@@ -243,10 +243,6 @@ def test_growclust(files, tmp_path):
             grow.relocate(tables, ds.inventory, files["csv"], differential_times=dts),
             want,
         )
-    a = grow.travel_time_tables(files["csv"], 20.0, 100.0)
-    b = grow.travel_time_tables(ds.model, 20.0, 100.0)
-    for name in ("p", "s", "depth", "distance"):
-        np.testing.assert_array_equal(getattr(a, name), getattr(b, name))
 
 
 # ------------------------------------------------------------------- PyOcto

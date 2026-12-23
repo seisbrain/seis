@@ -389,7 +389,7 @@ pub(crate) fn check_run_inputs(
     stations.validate()?;
     dts.validate(events.len(), stations.len())?;
     checked_product(
-        "nboot x number of events",
+        "n_bootstrap x number of events",
         &[cfg.nboot, events.len()],
         MAX_BOOT_VALUES,
     )?;
@@ -401,13 +401,14 @@ pub(crate) fn check_run_inputs(
 pub(crate) fn check_pairs(pairs: &PairData, cfg: &Config) -> Result<()> {
     if cfg.nboot > 0 && pairs.obs.len() > u32::MAX as usize {
         return Err(GrowClustError::param(
-            "nboot",
+            "n_bootstrap",
             "the bootstrap supports at most 2^32 - 1 differential times",
         ));
     }
     if let Some(t) = pairs.obs.tdif.iter().find(|t| t.abs() > cfg.tdifmax) {
         return Err(GrowClustError::Inconsistent(format!(
-            "differential time {t} s exceeds tdifmax {} s",
+            "a differential time of {} s exceeds tdifmax, {} s: take it out",
+            t.abs(),
             cfg.tdifmax
         )));
     }
@@ -426,7 +427,7 @@ pub(crate) fn check_table_extent(
     if max_dist > del_max {
         return Err(GrowClustError::Inconsistent(format!(
             "station distance {} m exceeds the travel-time table's last distance {} m: \
-             extend max_distance",
+             extend tt_del1",
             in_m(max_dist),
             in_m(del_max)
         )));
@@ -435,7 +436,7 @@ pub(crate) fn check_table_extent(
     if max_dep > dep_max {
         return Err(GrowClustError::Inconsistent(format!(
             "event depth {} m (below the datum) exceeds the travel-time table's last depth \
-             {} m: extend max_depth",
+             {} m: extend tt_dep1",
             in_m(max_dep),
             in_m(dep_max)
         )));
@@ -988,7 +989,7 @@ pub(crate) mod tests {
                     assert_eq!(
                         e.to_string(),
                         "position outside the travel-time table (distance 8499.144 m, depth \
-                         21150 m below the datum); extend max_distance or max_depth"
+                         21150 m below the datum); extend tt_del1 or tt_dep1"
                     );
                 }
             }
@@ -1240,7 +1241,7 @@ pub(crate) mod tests {
         assert_eq!(
             message(d.run(&setup(&datum), &datum)),
             "inconsistent input: event depth 7150 m (below the datum) exceeds the travel-time \
-             table's last depth 7000 m: extend max_depth"
+             table's last depth 7000 m: extend tt_dep1"
         );
         // station beyond the table
         let small = Config {
@@ -1250,7 +1251,7 @@ pub(crate) mod tests {
         assert_eq!(
             message(d.run(&setup(&small), &small)),
             "inconsistent input: station distance 37796.859 m exceeds the travel-time table's \
-             last distance 20000 m: extend max_distance"
+             last distance 20000 m: extend tt_del1"
         );
         // event below the table
         let shallow = Config {

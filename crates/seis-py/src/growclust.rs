@@ -1,14 +1,12 @@
 //! Bindings of the GrowClust rewrite (``seis._seis.growclust``).
 //!
 //! Inputs are borrowed numpy arrays (any strides that are whole multiples
-//! of the item size); outputs are Rust vectors moved into numpy, and the
-//! travel-time tables are lent to numpy from the table object. Algorithm
-//! parameters are keyword arguments (``**params``): the fields of
-//! ``seis_growclust::Config`` (and ``GrowClust3DOptions`` for
-//! ``relocate_3d``); a parameter that is omitted or None takes the Rust
-//! default, and ``check_params`` checks them without data. Invalid input,
-//! unknown parameters included (``"<name>: unknown parameter"``), raises
-//! ``ValueError``.
+//! of the item size); outputs are Rust vectors moved into numpy. Parameters
+//! are keyword arguments (``**params``): the options of
+//! ``seis.locate.growclust.relocate()`` by their names there and its
+//! ``settings`` by GrowClust's. One that is omitted or None takes its
+//! default (``DEFAULTS``), and ``check_params`` checks them without data.
+//! Invalid input, an unknown parameter included, raises ``ValueError``.
 //!
 //! Units: SI base units, as everywhere in seis: depths and distances in
 //! m, positive down, below sea level (a ``datum``, m above sea level,
@@ -18,21 +16,16 @@
 //! the boundary (`crate::common::units`), scalars as they are parsed and
 //! arrays as they are read or filled.
 //!
-//! The relocations and the table builds run on seis's rayon pool
-//! (``common::detach``). ``DEFAULTS`` holds every parameter's default,
-//! named as the keywords.
+//! The relocations run on seis's rayon pool (``common::detach``).
 
-use std::sync::Arc;
-
-use numpy::ndarray::{Array1, Array2, ArrayView, ArrayView1, Dimension, aview1};
-use numpy::{PyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1};
+use numpy::PyReadonlyArray1;
+use numpy::ndarray::{Array1, Array2, ArrayView1, ShapeBuilder};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList, PyString, PyTuple};
+use pyo3::types::{PyDict, PyList, PyTuple};
 use seis_check::CheckError;
 use seis_growclust::{
     Config, Datum, DiffTimes, Events, GridKind, GrowClust3DOptions, Norm, Output, SampleType,
-    ShallowMode, StationGrids, Stations, TdifFormat, TravelTimeGrid, TravelTimeModel,
-    TravelTimeTables, VelocityModel, VzModelType,
+    ShallowMode, StationGrids, Stations, TravelTimeGrid, TravelTimeModel, VelocityModel,
 };
 
 use crate::common::grid::Grid3;
@@ -72,26 +65,28 @@ impl Setting for PerMetre {
     }
 }
 
-// The parameters, the relocation's named as the fields of `Config` and the
-// tables' as in the rest of seis, lengths in m and `min_ray_parameter` in
-// s/m. `norm`, `samp_type`, `vzmodel_type` and
-// `tdif_fmt` take the original's integer codes; `datum` is the elevation
-// of the model top: ``"zero"`` (the default), ``"stations"`` (the mean
-// elevation of the stations that the differential times use) or a value
-// in m; event depths stay below elevation 0.
+// Lengths in m and `rayparam_min` in s/m; `irelonorm` and `samp_type` take
+// the original's integer codes.
 settings! { Config {
-    "vp_vs_ratio" => vpvs_factor, "min_ray_parameter" => rayparam_min as PerMetre,
-    "min_depth" => tt_dep0 as Metres, "max_depth" => tt_dep1 as Metres,
-    "depth_spacing" => tt_ddep as Metres, "min_distance" => tt_del0 as Metres,
-    "max_distance" => tt_del1 as Metres, "distance_spacing" => tt_ddel as Metres, rmin,
-    delmax as Metres, rmsmax, rpsavgmin, rmincut, distmax as Metres, distmax2 as Metres,
-    hshiftmax as Metres, vshiftmax as Metres, rmedmax, boxwid as Metres, tdifmax, ngoodmin,
-    nboot, nbranch_min, nclustshiftmin, "n_iterations" => nit, norm, samp_type, vzmodel_type, tdif_fmt, p_only,
-    seed, datum,
+    "min_cc" => rmin, "max_station_distance" => delmax as Metres, "max_rms" => rmsmax,
+    "min_obs" => ngoodmin, "n_bootstrap" => nboot, seed, rpsavgmin, distmax as Metres,
+    distmax2 as Metres, nclustshiftmin, hshiftmax as Metres, vshiftmax as Metres, rmedmax,
+    boxwid as Metres, nit, "irelonorm" => norm, samp_type, tt_dep0 as Metres,
+    tt_dep1 as Metres, tt_ddep as Metres, tt_del0 as Metres, tt_del1 as Metres,
+    tt_ddel as Metres, rayparam_min as PerMetre, vpvs_factor,
 } }
 
-// The GrowClust3D options of `relocate_3d`.
-settings! { GrowClust3DOptions { maxlink, nbeststa, torgdifmax, shallow } }
+// The settings of `relocate_3d` alone.
+settings! { GrowClust3DOptions { maxlink, nbeststa, torgdifmax, "shallowmode" => shallow } }
+
+/// The default configuration: the crate's, but for finer travel-time tables.
+fn default_config() -> Config {
+    Config {
+        tt_ddep: 0.5,
+        tt_ddel: 1.0,
+        ..Config::default()
+    }
+}
 
 /// An enum setting given by the original's integer code.
 macro_rules! code {
@@ -110,28 +105,6 @@ macro_rules! code {
 }
 code!(Norm);
 code!(SampleType);
-code!(VzModelType);
-code!(TdifFormat);
-
-impl Setting for Datum {
-    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-        if let Ok(s) = value.cast::<PyString>() {
-            return match s.to_str()? {
-                "zero" => Ok(Datum::Zero),
-                "stations" => Ok(Datum::MeanStationElevation),
-                other => Err(bad(name, format!("unknown datum {other:?}"))),
-            };
-        }
-        f64::get(value, name).map(|v| Datum::Km(km(v)))
-    }
-    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        match self {
-            Datum::Zero => "zero".to_string().put(py),
-            Datum::MeanStationElevation => "stations".to_string().put(py),
-            Datum::Km(d) => m(*d).put(py),
-        }
-    }
-}
 
 /// The names of GrowClust3D's ``shallowmode``s.
 const SHALLOW: &[(&str, ShallowMode)] = &[
@@ -152,17 +125,12 @@ impl Setting for ShallowMode {
 
 /// The configuration and, with `three_d`, the GrowClust3D options from the
 /// keyword parameters (None values skipped; another name is
-/// ``ValueError("<name>: unknown parameter")``), validated. With `tables`,
-/// the grid parameters not given are the tables'.
+/// ``ValueError("<name>: unknown parameter")``), validated.
 fn config(
     params: Option<&Bound<'_, PyDict>>,
     three_d: bool,
-    tables: Option<&Bound<'_, PyTables>>,
 ) -> PyResult<(Config, GrowClust3DOptions)> {
-    let (mut c, mut o) = (Config::default(), GrowClust3DOptions::default());
-    if let Some(t) = tables {
-        t.get().1.set(&mut c);
-    }
+    let (mut c, mut o) = (default_config(), GrowClust3DOptions::default());
     apply_with(
         params,
         skip_none(
@@ -183,197 +151,7 @@ fn config(
 #[pyfunction]
 #[pyo3(signature = (*, three_d=false, **params))]
 fn check_params(three_d: bool, params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
-    config(params, three_d, None).map(drop)
-}
-
-/// Travel-time tables of a layered model (GrowClust VZFILLIN and DEPTABLE).
-///
-/// ``depth`` (m below the model top, or radius with ``vzmodel_type=2``),
-/// ``vp`` and ``vs`` (m/s, 0 to use ``vp / vp_vs_ratio``) are points of
-/// the model. The grid and ray-parameter cut come from the keyword
-/// parameters (``min_depth``, ``max_depth``, ``depth_spacing``,
-/// ``min_distance``, ``max_distance``, ``distance_spacing`` in m,
-/// ``min_ray_parameter`` in s/m, ``vp_vs_ratio``, ``vzmodel_type``); other parameters are accepted and
-/// ignored. ``grid`` gives the six grid parameters the tables were built
-/// with.
-#[pyclass(frozen, name = "TravelTimeTables", module = "seis._seis.growclust")]
-struct PyTables(Arc<TravelTimeTables>, TableGrid, TableAxes);
-
-/// The table axes and the interpolated model in m and m/s, lent to numpy
-/// (the crate's tables are in km).
-struct TableAxes {
-    distance: Vec<f64>,
-    depth: Vec<f64>,
-    fine_depth: Vec<f64>,
-    fine_vp: Vec<f64>,
-    fine_vs: Vec<f64>,
-}
-
-impl TableAxes {
-    fn of(t: &TravelTimeTables) -> Self {
-        let metres = |v: &[f64]| v.iter().map(|&x| m(x)).collect();
-        Self {
-            distance: metres(&t.p.distance),
-            depth: metres(&t.p.depth),
-            fine_depth: metres(&t.fine_model.depth),
-            fine_vp: metres(&t.fine_model.vp),
-            fine_vs: metres(&t.fine_model.vs),
-        }
-    }
-}
-
-/// The grid parameters of a table build (GrowClust's TT_DEP0 to TT_DDEL, km
-/// as the crate holds them), in the order of [`TableGrid::NAMES`].
-#[derive(Clone, Copy)]
-struct TableGrid([f64; 6]);
-
-impl TableGrid {
-    const NAMES: [&'static str; 6] = [
-        "min_depth",
-        "max_depth",
-        "depth_spacing",
-        "min_distance",
-        "max_distance",
-        "distance_spacing",
-    ];
-
-    fn of(c: &Config) -> Self {
-        Self([
-            c.tt_dep0, c.tt_dep1, c.tt_ddep, c.tt_del0, c.tt_del1, c.tt_ddel,
-        ])
-    }
-
-    /// Put the grid into `c`, whose grid fields the relocation does not
-    /// read, so that its resolved settings report the tables' grid.
-    fn set(&self, c: &mut Config) {
-        [
-            c.tt_dep0, c.tt_dep1, c.tt_ddep, c.tt_del0, c.tt_del1, c.tt_ddel,
-        ] = self.0;
-    }
-
-    /// ``ValueError`` for a grid parameter given in `params` (not None)
-    /// that differs from the tables' (`given`: the parameters as parsed).
-    fn check_given(&self, given: &Config, params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
-        let Some(params) = params else {
-            return Ok(());
-        };
-        let given = Self::of(given);
-        for (k, name) in Self::NAMES.iter().enumerate() {
-            let set = params.get_item(name)?.is_some_and(|v| !v.is_none());
-            if set && given.0[k] != self.0[k] {
-                return Err(bad(
-                    name,
-                    format!(
-                        "{:?} differs from the tables' {:?} (the tables fix the grid: build them \
-                         with the grid parameters instead)",
-                        m(given.0[k]),
-                        m(self.0[k])
-                    ),
-                ));
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Lend ``array`` (owned by ``owner``'s tables) to numpy, read-only.
-fn lend<'py, D: Dimension>(
-    array: ArrayView<'_, f64, D>,
-    owner: &Bound<'py, PyTables>,
-) -> Bound<'py, PyArray<f64, D>> {
-    // SAFETY: the tables live in an Arc held by ``owner``, which becomes
-    // the array's base, and are never modified or reallocated.
-    let out = unsafe { PyArray::borrow_from_array(&array, owner.clone().into_any()) };
-    out.readwrite().make_nonwriteable();
-    out
-}
-
-fn table_view(t: &seis_growclust::TravelTimeTable) -> ArrayView<'_, f64, numpy::ndarray::Ix2> {
-    ArrayView::from_shape((t.n_del(), t.n_dep()), &t.time).expect("validated table shape")
-}
-
-#[pymethods]
-impl PyTables {
-    #[new]
-    #[pyo3(signature = (depth, vp, vs, **params))]
-    fn new(
-        py: Python<'_>,
-        depth: PyReadonlyArray1<'_, f64>,
-        vp: PyReadonlyArray1<'_, f64>,
-        vs: PyReadonlyArray1<'_, f64>,
-        params: Option<&Bound<'_, PyDict>>,
-    ) -> PyResult<Self> {
-        let (cfg, _) = config(params, false, None)?;
-        let n = seis_growclust::MAX_FINE_POINTS;
-        let (depth, vp, vs) = (
-            km_bounded("the number of model points", view(&depth, "depth")?, n)?,
-            km_bounded("the number of model points", view(&vp, "vp")?, n)?,
-            km_bounded("the number of model points", view(&vs, "vs")?, n)?,
-        );
-        let model = VelocityModel {
-            depth: depth.view(),
-            vp: vp.view(),
-            vs: vs.view(),
-        };
-        let t = detach(py, || TravelTimeTables::build(&model, &cfg))?.map_err(value_error)?;
-        let axes = TableAxes::of(&t);
-        Ok(Self(Arc::new(t), TableGrid::of(&cfg), axes))
-    }
-
-    /// The grid parameters the tables were built with: a dict of
-    /// ``min_depth``, ``max_depth``, ``depth_spacing``, ``min_distance``,
-    /// ``max_distance`` and ``distance_spacing`` (m), as given (``depth`` and ``distance`` are the nodes).
-    #[getter]
-    fn grid<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let d = PyDict::new(py);
-        for (name, value) in TableGrid::NAMES.iter().zip(self.1.0) {
-            d.set_item(name, m(value))?;
-        }
-        Ok(d)
-    }
-
-    /// Distances (m) of the table rows.
-    #[getter]
-    fn distance<'py>(slf: &Bound<'py, Self>) -> Bound<'py, PyArray1<f64>> {
-        lend(aview1(&slf.get().2.distance), slf)
-    }
-
-    /// Source depths (m) of the table columns.
-    #[getter]
-    fn depth<'py>(slf: &Bound<'py, Self>) -> Bound<'py, PyArray1<f64>> {
-        lend(aview1(&slf.get().2.depth), slf)
-    }
-
-    /// P travel times (s), shape ``(n_distances, n_depths)``; 0 where no
-    /// first arrival passes the ray-parameter cut. Read-only, not copied.
-    #[getter]
-    fn p<'py>(slf: &Bound<'py, Self>) -> Bound<'py, PyArray2<f64>> {
-        lend(table_view(&slf.get().0.p), slf)
-    }
-
-    /// S travel times (s), as ``p``.
-    #[getter]
-    fn s<'py>(slf: &Bound<'py, Self>) -> Bound<'py, PyArray2<f64>> {
-        lend(table_view(&slf.get().0.s), slf)
-    }
-
-    /// The interpolated model: ``(depth, vp, vs)`` (m, m/s).
-    #[getter]
-    #[allow(clippy::type_complexity)]
-    fn fine_model<'py>(
-        slf: &Bound<'py, Self>,
-    ) -> (
-        Bound<'py, PyArray1<f64>>,
-        Bound<'py, PyArray1<f64>>,
-        Bound<'py, PyArray1<f64>>,
-    ) {
-        let a = &slf.get().2;
-        (
-            lend(aview1(&a.fine_depth), slf),
-            lend(aview1(&a.fine_vp), slf),
-            lend(aview1(&a.fine_vs), slf),
-        )
-    }
+    config(params, three_d).map(drop)
 }
 
 /// Parse a GrowClust event list (the text of ``fin_evlist``) in format
@@ -674,7 +452,6 @@ struct Arrays<'py> {
     depth: PyReadonlyArray1<'py, f64>,
     station_latitude: PyReadonlyArray1<'py, f64>,
     station_longitude: PyReadonlyArray1<'py, f64>,
-    station_elevation: PyReadonlyArray1<'py, f64>,
     event_1: PyReadonlyArray1<'py, i64>,
     event_2: PyReadonlyArray1<'py, i64>,
     station: PyReadonlyArray1<'py, i64>,
@@ -701,6 +478,9 @@ impl<'py> Arrays<'py> {
     /// The views of the arrays, their data addresses recorded in `a`, with
     /// the event depths `depth` (km, [`Arrays::depth_km`]).
     fn inputs<'a>(&'a self, a: &mut Addresses, depth: ArrayView1<'a, f64>) -> PyResult<Inputs<'a>> {
+        let lat = a.view(&self.station_latitude, "station_latitude")?;
+        // (Elevations matter only to the crate's datum of the control file.)
+        let elev = ArrayView1::from_shape(lat.len().strides(0), &[0.0]);
         Ok(Inputs {
             events: Events {
                 time: a.view(&self.time, "time")?,
@@ -709,9 +489,9 @@ impl<'py> Arrays<'py> {
                 depth,
             },
             stations: Stations {
-                lat: a.view(&self.station_latitude, "station_latitude")?,
+                lat,
                 lon: a.view(&self.station_longitude, "station_longitude")?,
-                elev: a.view(&self.station_elevation, "station_elevation")?,
+                elev: elev.expect("one value, repeated"),
             },
             dts: DiffTimes {
                 ev1: a.view(&self.event_1, "event_1")?,
@@ -729,20 +509,17 @@ impl<'py> Arrays<'py> {
 /// algorithm).
 ///
 /// Events: origin ``time`` (s, any epoch), ``latitude``, ``longitude``
-/// (degrees) and ``depth`` (m below sea level; a ``datum`` moves only the
-/// top of the velocity model, never the depths given or returned).
-/// Stations: ``station_latitude``, ``station_longitude`` (degrees) and
-/// ``station_elevation`` (m; only used with ``datum="stations"``).
-/// Differential times, one row per observation: event indices ``event_1``
-/// and ``event_2``, station index ``station``, ``phase`` (0 = P, 1 = S,
-/// seis's codes; the original's 1 and 2 are not taken), ``dt`` (s, t1 - t2
-/// with the default ``tdif_fmt=12``) and ``cc`` (the cross-correlation
-/// coefficient, GrowClust's rxcor, which ``rmin``, ``rpsavgmin`` and
-/// ``rmincut`` select on). The travel-time tables come from ``tables``
-/// (a ``TravelTimeTables``, whose grid is fixed: a grid parameter given
-/// with it must equal the tables' ``grid``) or are built from
-/// ``model_depth`` (m), ``model_vp`` and ``model_vs`` (m/s) on the grid
-/// of the parameters.
+/// (degrees) and ``depth`` (m below sea level). Stations:
+/// ``station_latitude`` and ``station_longitude`` (degrees); GrowClust puts
+/// them all at the ``datum``. Differential times, one row per observation:
+/// event indices ``event_1`` and ``event_2``, station index ``station``,
+/// ``phase`` (0 = P, 1 = S, seis's codes; the original's 1 and 2 are not
+/// taken), ``dt`` (s, t1 - t2) and ``cc`` (the cross-correlation
+/// coefficient, GrowClust's rxcor). The travel-time tables are built from
+/// the points ``model_depth`` (m below the ``datum``), ``model_vp`` and
+/// ``model_vs`` (m/s), to ``tt_dep1`` and ``tt_del1``. ``datum`` (m above
+/// sea level) is the top of the model and moves no depth given or
+/// returned.
 ///
 /// Returns a dict with column dicts ``events`` (one row per input event;
 /// lengths in m), ``clusters``, ``merges``, a ``summary``
@@ -750,17 +527,16 @@ impl<'py> Arrays<'py> {
 /// predicted ``dt`` of the good P and S data, s, of every pair and 0
 /// without any; GrowClust3D's of the pairs within one cluster and NaN
 /// without any), ``bootstrap`` (None, or resampled locations of shape
-/// ``(nboot, n_events)`` and per-event statistics), ``datum``,
-/// ``warnings`` and ``settings`` (every parameter as resolved, named as the
-/// keywords; the grid parameters are those of the tables used). Missing values are NaN. With ``_debug_input_addresses``,
-/// also ``_input_addresses``: the data address of each input array as Rust
-/// read it.
+/// ``(n_bootstrap, n_events)`` and per-event statistics), ``datum``,
+/// ``warnings`` and ``settings`` (every parameter as resolved). Missing
+/// values are NaN. With ``_debug_input_addresses``, also
+/// ``_input_addresses``: the data address of each input array as Rust read
+/// it.
 #[pyfunction]
 #[pyo3(signature = (
-    time, latitude, longitude, depth, station_latitude, station_longitude, station_elevation,
-    event_1, event_2, station, phase, dt, cc,
-    *, tables=None, model_depth=None, model_vp=None, model_vs=None,
-    _debug_input_addresses=false, **params
+    time, latitude, longitude, depth, station_latitude, station_longitude, event_1, event_2,
+    station, phase, dt, cc,
+    *, model_depth, model_vp, model_vs, datum=0.0, _debug_input_addresses=false, **params
 ))]
 #[allow(clippy::too_many_arguments)]
 fn relocate<'py>(
@@ -771,21 +547,21 @@ fn relocate<'py>(
     depth: PyReadonlyArray1<'py, f64>,
     station_latitude: PyReadonlyArray1<'py, f64>,
     station_longitude: PyReadonlyArray1<'py, f64>,
-    station_elevation: PyReadonlyArray1<'py, f64>,
     event_1: PyReadonlyArray1<'py, i64>,
     event_2: PyReadonlyArray1<'py, i64>,
     station: PyReadonlyArray1<'py, i64>,
     phase: PyReadonlyArray1<'py, i64>,
     dt: PyReadonlyArray1<'py, f64>,
     cc: PyReadonlyArray1<'py, f64>,
-    tables: Option<Bound<'py, PyTables>>,
-    model_depth: Option<PyReadonlyArray1<'py, f64>>,
-    model_vp: Option<PyReadonlyArray1<'py, f64>>,
-    model_vs: Option<PyReadonlyArray1<'py, f64>>,
+    model_depth: PyReadonlyArray1<'py, f64>,
+    model_vp: PyReadonlyArray1<'py, f64>,
+    model_vs: PyReadonlyArray1<'py, f64>,
+    datum: f64,
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let (mut cfg, _) = config(params, false, tables.as_ref())?;
+    let (mut cfg, _) = config(params, false)?;
+    cfg.datum = Datum::Km(km(datum));
     let arrays = Arrays {
         time,
         latitude,
@@ -793,7 +569,6 @@ fn relocate<'py>(
         depth,
         station_latitude,
         station_longitude,
-        station_elevation,
         event_1,
         event_2,
         station,
@@ -809,80 +584,40 @@ fn relocate<'py>(
         dts,
     } = arrays.inputs(&mut addresses, depth.view())?;
     let nq = events.len();
-    let out = match (&tables, &model_depth, &model_vp, &model_vs) {
-        (Some(t), None, None, None) => {
-            t.get().1.check_given(&cfg, params)?;
-            t.get().1.set(&mut cfg);
-            let t = Arc::clone(&t.get().0);
-            detach(py, || {
-                seis_growclust::relocate_with_tables(&events, &stations, &dts, &t, &cfg)
-            })?
-        }
-        (None, Some(d), Some(p), Some(s)) => {
-            let n = seis_growclust::MAX_FINE_POINTS;
-            let (d, p, s) = (
-                km_bounded(
-                    "the number of model points",
-                    addresses.view(d, "model_depth")?,
-                    n,
-                )?,
-                km_bounded(
-                    "the number of model points",
-                    addresses.view(p, "model_vp")?,
-                    n,
-                )?,
-                km_bounded(
-                    "the number of model points",
-                    addresses.view(s, "model_vs")?,
-                    n,
-                )?,
-            );
-            let model = VelocityModel {
-                depth: d.view(),
-                vp: p.view(),
-                vs: s.view(),
-            };
-            detach(py, || {
-                seis_growclust::relocate(&events, &stations, &dts, &model, &cfg)
-            })?
-        }
-        _ => {
-            return Err(value_error(
-                "give either tables, or model_depth, model_vp and model_vs",
-            ));
-        }
+    let mut points = |a, name| {
+        let n = seis_growclust::MAX_FINE_POINTS;
+        km_bounded("the number of model points", addresses.view(a, name)?, n)
     };
+    let (d, p, s) = (
+        points(&model_depth, "model_depth")?,
+        points(&model_vp, "model_vp")?,
+        points(&model_vs, "model_vs")?,
+    );
+    let model = VelocityModel {
+        depth: d.view(),
+        vp: p.view(),
+        vs: s.view(),
+    };
+    let out = detach(py, || {
+        seis_growclust::relocate(&events, &stations, &dts, &model, &cfg)
+    })?;
     let result = into_dict(py, out.map_err(value_error)?, nq)?;
-    result.set_item("settings", settings(py, &cfg, None)?)?;
+    result.set_item("settings", dump(py, &cfg)?)?;
     addresses.attach(&result)?;
     Ok(result)
 }
 
-/// The resolved settings of a run, named as the keyword parameters, so
-/// callers (and tests) can see what reached the relocation.
-fn settings<'py>(
-    py: Python<'py>,
-    c: &Config,
-    opts: Option<&GrowClust3DOptions>,
-) -> PyResult<Bound<'py, PyDict>> {
-    let d = dump(py, c)?;
-    if let Some(o) = opts {
-        o.dump(&d)?;
-    }
-    Ok(d)
-}
-
-type GridSpec<'py> = (Grid3<'py>, GridKind, [f64; 3], [f64; 3], f64);
+type GridSpec<'py> = (Grid3<'py>, GridKind, [f64; 3], [f64; 3]);
 
 /// The grids of ``relocate_3d``: a list of ``(values, kind, origin,
-/// spacing, scale)`` tuples.
+/// spacing)`` tuples.
 fn grid_arrays<'py>(grids: &Bound<'py, PyList>) -> PyResult<Vec<GridSpec<'py>>> {
     let mut out = Vec::with_capacity(grids.len());
     for (k, item) in grids.iter().enumerate() {
         let name = format!("grids[{k}]");
-        let shape = || bad(&name, "expected (values, kind, origin, spacing, scale)");
+        let shape = || bad(&name, "expected (values, kind, origin, spacing)");
         let t = item.cast::<PyTuple>().map_err(|_| shape())?;
-        if t.len() != 5 {
+        if t.len() != 4 {
             return Err(shape());
         }
         let values = t.get_item(0)?;
@@ -901,17 +636,7 @@ fn grid_arrays<'py>(grids: &Bound<'py, PyList>) -> PyResult<Vec<GridSpec<'py>>> 
                 .map_err(|_| bad(&name, format!("{what} must be three numbers")))?;
             Ok([km(v.0), km(v.1), km(v.2)])
         };
-        let scale: f64 = t
-            .get_item(4)?
-            .extract()
-            .map_err(|_| bad(&name, "scale must be a number"))?;
-        out.push((
-            array,
-            kind,
-            triple(2, "origin")?,
-            triple(3, "spacing")?,
-            scale,
-        ));
+        out.push((array, kind, triple(2, "origin")?, triple(3, "spacing")?));
     }
     Ok(out)
 }
@@ -935,32 +660,29 @@ fn grid_index(
 /// Relocate events with differential times by the GrowClust3D algorithm
 /// (Trugman et al., 2023): events and stations are projected with
 /// ``projection`` (an ``seis._seis.common.Projection``, the shared
-/// ``seis.core.proj.Projection``) and travel times come either from
-/// ``tables`` (1-D, by epicentral distance) or from ``grids``.
+/// ``seis.core.proj.Projection``) and travel times come from ``grids``.
 ///
 /// The event, station and differential-time arrays are those of
 /// `relocate()` (depths in m below sea level; the grids define their
 /// own vertical reference, so there is no datum). ``grids`` is a list of
-/// ``(values, kind, origin, spacing, scale)``: ``values`` a 3-D float64 or
+/// ``(values, kind, origin, spacing)``: ``values`` a 3-D float64 or
 /// float32 array of travel times (s), read in place; ``kind``
 /// ``"volume"`` (axes x, y, depth in the projected frame) or
 /// ``"distance"`` (shape ``(1, n_distance, n_depth)``, by distance from the
-/// station); ``origin`` and ``spacing`` (m) of the three axes; ``scale`` a
-/// factor applied to the values. ``p_grid`` and ``s_grid`` give the grid
-/// index of each station (-1 for none; a missing phase uses the other
-/// phase's grid scaled by ``vpvs_factor``). ``maxlink``, ``nbeststa``,
-/// ``torgdifmax`` (s) and ``shallow`` (``"flat"``, ``"reflect"``,
-/// ``"linear"`` or ``"throw"``) are the GrowClust3D options; other
-/// keyword parameters are those of `relocate()`.
+/// station); ``origin`` and ``spacing`` (m) of the three axes. ``p_grid``
+/// and ``s_grid`` give the grid index of each station, -1 for none, which
+/// no differential time may need. The parameters are those of
+/// `relocate()` and ``maxlink``, ``nbeststa``, ``torgdifmax`` (s) and
+/// ``shallowmode`` (``"flat"``, ``"reflect"``, ``"linear"`` or
+/// ``"throw"``).
 ///
 /// Returns the dict of `relocate()`. With ``_debug_input_addresses``,
 /// also ``_input_addresses`` (the grids as ``"grids[k]"``).
 #[pyfunction]
 #[pyo3(signature = (
-    time, latitude, longitude, depth, station_latitude, station_longitude, station_elevation,
-    event_1, event_2, station, phase, dt, cc,
-    *, projection, tables=None, grids=None, p_grid=None, s_grid=None,
-    _debug_input_addresses=false, **params
+    time, latitude, longitude, depth, station_latitude, station_longitude, event_1, event_2,
+    station, phase, dt, cc,
+    *, projection, grids, p_grid, s_grid, _debug_input_addresses=false, **params
 ))]
 #[allow(clippy::too_many_arguments)]
 fn relocate_3d<'py>(
@@ -971,7 +693,6 @@ fn relocate_3d<'py>(
     depth: PyReadonlyArray1<'py, f64>,
     station_latitude: PyReadonlyArray1<'py, f64>,
     station_longitude: PyReadonlyArray1<'py, f64>,
-    station_elevation: PyReadonlyArray1<'py, f64>,
     event_1: PyReadonlyArray1<'py, i64>,
     event_2: PyReadonlyArray1<'py, i64>,
     station: PyReadonlyArray1<'py, i64>,
@@ -979,14 +700,13 @@ fn relocate_3d<'py>(
     dt: PyReadonlyArray1<'py, f64>,
     cc: PyReadonlyArray1<'py, f64>,
     projection: PyRef<'py, PyProjection>,
-    tables: Option<Bound<'py, PyTables>>,
-    grids: Option<Bound<'py, PyList>>,
-    p_grid: Option<PyReadonlyArray1<'py, i64>>,
-    s_grid: Option<PyReadonlyArray1<'py, i64>>,
+    grids: Bound<'py, PyList>,
+    p_grid: PyReadonlyArray1<'py, i64>,
+    s_grid: PyReadonlyArray1<'py, i64>,
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let (mut cfg, opts) = config(params, true, tables.as_ref())?;
+    let (cfg, opts) = config(params, true)?;
     let arrays = Arrays {
         time,
         latitude,
@@ -994,7 +714,6 @@ fn relocate_3d<'py>(
         depth,
         station_latitude,
         station_longitude,
-        station_elevation,
         event_1,
         event_2,
         station,
@@ -1002,10 +721,7 @@ fn relocate_3d<'py>(
         dt,
         cc,
     };
-    let specs = match &grids {
-        Some(g) => grid_arrays(g)?,
-        None => Vec::new(),
-    };
+    let specs = grid_arrays(&grids)?;
     let mut addresses = Addresses::new(_debug_input_addresses);
     let depth = arrays.depth_km(&mut addresses)?;
     let Inputs {
@@ -1014,14 +730,13 @@ fn relocate_3d<'py>(
         dts,
     } = arrays.inputs(&mut addresses, depth.view())?;
     let mut station_grids = StationGrids::default();
-    for (k, (a, kind, origin, spacing, scale)) in specs.iter().enumerate() {
+    for (k, (a, kind, origin, spacing)) in specs.iter().enumerate() {
         let name = format!("grids[{k}]");
         station_grids.grids.push(TravelTimeGrid {
             values: a.values(&name, &mut addresses)?,
             kind: *kind,
             origin: *origin,
             spacing: *spacing,
-            scale: *scale,
         });
     }
     let nq = events.len();
@@ -1031,60 +746,36 @@ fn relocate_3d<'py>(
         stations.len(),
         seis_growclust::MAX_STATIONS,
     )?;
-    let table_arc;
-    let model = match (&tables, &grids) {
-        (Some(t), None) => {
-            if p_grid.is_some() || s_grid.is_some() {
-                return Err(value_error("p_grid and s_grid need grids"));
-            }
-            t.get().1.check_given(&cfg, params)?;
-            t.get().1.set(&mut cfg);
-            table_arc = Arc::clone(&t.get().0);
-            TravelTimeModel::Tables(&table_arc)
-        }
-        (None, Some(_)) => {
-            let n = station_grids.grids.len();
-            station_grids.p = match &p_grid {
-                Some(a) => grid_index("p_grid", a, n, ns)?,
-                None => vec![None; ns],
-            };
-            station_grids.s = match &s_grid {
-                Some(a) => grid_index("s_grid", a, n, ns)?,
-                None => vec![None; ns],
-            };
-            TravelTimeModel::Grids(&station_grids)
-        }
-        _ => return Err(value_error("give either tables or grids")),
-    };
+    let n = specs.len();
+    station_grids.p = grid_index("p_grid", &p_grid, n, ns)?;
+    station_grids.s = grid_index("s_grid", &s_grid, n, ns)?;
+    let model = TravelTimeModel::Grids(&station_grids);
     let proj = &projection.inner;
     let out = detach(py, || {
         seis_growclust::relocate_3d(&events, &stations, &dts, model, proj, &cfg, &opts)
     })?;
     let result = into_dict(py, out.map_err(value_error)?, nq)?;
-    result.set_item("settings", settings(py, &cfg, Some(&opts))?)?;
+    let settings = dump(py, &cfg)?;
+    opts.dump(&settings)?;
+    result.set_item("settings", settings)?;
     addresses.attach(&result)?;
     Ok(result)
 }
 
-/// The defaults of every parameter, named as the keywords (the resolved
-/// ``settings`` of a run with none given, plus the GrowClust3D options).
+/// The defaults of every parameter. The ends of the travel-time tables are
+/// None: the caller works them out from the events and stations.
 fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
-    settings(py, &Config::default(), Some(&GrowClust3DOptions::default()))
+    let d = dump(py, &default_config())?;
+    GrowClust3DOptions::default().dump(&d)?;
+    d.set_item("tt_dep1", py.None())?;
+    d.set_item("tt_del1", py.None())?;
+    Ok(d)
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<PyTables>()?;
     functions!(m;
         relocate, relocate_3d, check_params, parse_event_list,
         parse_station_list, parse_xcor, parse_velocity_model, parse_catalog, parse_clusters,
     );
-    m.add("DEFAULTS", defaults(m.py())?)?;
-    // The largest inputs of a call (``seis.locate.growclust.LIMITS``).
-    let limits = PyDict::new(m.py());
-    limits.set_item("max_events", seis_growclust::MAX_EVENTS)?;
-    limits.set_item("max_stations", seis_growclust::MAX_STATIONS)?;
-    limits.set_item("max_diff_times", seis_growclust::MAX_DIFF_TIMES)?;
-    limits.set_item("max_boot_values", seis_growclust::MAX_BOOT_VALUES)?;
-    m.add("LIMITS", limits)?;
-    Ok(())
+    m.add("DEFAULTS", defaults(m.py())?)
 }

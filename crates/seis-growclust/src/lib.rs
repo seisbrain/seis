@@ -59,7 +59,7 @@ pub use data::{DiffTimes, Events, MAX_DIFF_TIMES, MAX_EVENTS, MAX_STATIONS, Stat
 pub use error::{GrowClustError, Result};
 pub use geo::DEGKM;
 pub use grid::{
-    GridKind, GridValues, MAX_GRID_EXTENT_KM, MAX_GRID_SCALE, MAX_GRID_TIME, MAX_TIME_GRID_NODES,
+    GridKind, GridValues, MAX_GRID_EXTENT_KM, MAX_GRID_TIME, MAX_TIME_GRID_NODES,
     MIN_GRID_SPACING_KM, ShallowMode, TravelTimeGrid,
 };
 pub use run::{

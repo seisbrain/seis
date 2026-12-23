@@ -295,7 +295,7 @@ mod tests {
         let ctl = small_example(d.path(), |c| c.config.rmsmax = -1.0);
         assert!(matches!(
             run_control_file(&ctl, None, d.path()),
-            Err(GrowClustError::Check(e)) if e.name == "rmsmax"
+            Err(GrowClustError::Check(e)) if e.name == "max_rms"
         ));
         let ctl = small_example(d.path(), |c| c.out_cat = "NO_SUCH_DIR/cat".into());
         assert!(matches!(

@@ -15,8 +15,8 @@ One subpackage per program, imported by name:
 station delays from the arrival times of a catalog, for the programs above.
 
 The relocation programs share their inputs: `events_table()` gives the
-starting locations of a catalog as the events table that their
-``relocate_tables`` take, `catalog_differential_times()` makes the
+starting locations of a catalog as the events table that HypoDD's
+``relocate_tables`` takes, `catalog_differential_times()` makes the
 differential time table from catalog picks (its columns are in the
 [io guide](../user-guide/io.qmd#differential-times)) and
 `check_differential_times()` validates one, such as cross-correlation

@@ -1826,6 +1826,7 @@ mod tests {
     /// intervals as often as they say, also where almost every event has an
     /// aftershock.
     #[test]
+    #[cfg_attr(coverage, ignore = "too slow with coverage: other jobs run it")]
     fn intervals_hold_the_truth_as_often_as_they_say() {
         let near_critical = Model {
             background_rate: 0.02,
@@ -1855,6 +1856,7 @@ mod tests {
     /// Of the events that a fit gives a probability of 0.3 of being
     /// background events, 30 % are.
     #[test]
+    #[cfg_attr(coverage, ignore = "too slow with coverage: other jobs run it")]
     fn background_probabilities_are_right() {
         let (mut expected, mut true_ones, mut n) = ([0.0; 5], [0.0; 5], [0.0; 5]);
         for seed in 0..100 {

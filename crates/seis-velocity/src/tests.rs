@@ -266,6 +266,7 @@ fn exact_times_give_the_model_back() {
 }
 
 #[test]
+#[cfg_attr(coverage, ignore = "too slow with coverage: other jobs run it")]
 fn uncertainties_hold_the_truth() {
     // Also with one pick in a hundred 2 s off, 40 and 20 times the noise.
     for wrong in [false, true] {

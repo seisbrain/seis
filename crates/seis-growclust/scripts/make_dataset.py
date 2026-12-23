@@ -37,20 +37,21 @@ sname = np.array([s[0] for s in st])
 slat = np.array([float(s[1]) for s in st])
 slon = np.array([float(s[2]) for s in st])
 vz = np.loadtxt(os.path.join(EX, "IN", "vzmodel.txt"))
+# the binding takes and gives m and m/s, the files and this script km
 tabs = TravelTimeTables(
-    vz[:, 0].copy(),
-    vz[:, 1].copy(),
-    vz[:, 2].copy(),
+    1e3 * vz[:, 0],
+    1e3 * vz[:, 1],
+    1e3 * vz[:, 2],
     vp_vs_ratio=1.732,
     min_ray_parameter=0.0,
     min_depth=0.0,
-    max_depth=26.0,
-    depth_spacing=1.0,
+    max_depth=26e3,
+    depth_spacing=1e3,
     min_distance=0.0,
-    max_distance=200.0,
-    distance_spacing=2.0,
+    max_distance=200e3,
+    distance_spacing=2e3,
 )
-D, Z = np.asarray(tabs.distance), np.asarray(tabs.depth)
+D, Z = np.asarray(tabs.distance) / 1e3, np.asarray(tabs.depth) / 1e3
 TP, TS = np.asarray(tabs.p), np.asarray(tabs.s)
 
 

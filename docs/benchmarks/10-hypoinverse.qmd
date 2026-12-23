@@ -17,6 +17,8 @@ import _plots as bp
 
 seis and `hyp2000` 1.41 locate events using noisy P and S picks from 16 stations and a four-layer velocity model. The original's time is its own run, without the Python that writes its files and reads its results.
 
+In small catalogs, locating is a small part of seis's call: 1 % for 10 events and 5 % for 100, on one thread. The rest is mostly reading the catalog and making the located one.
+
 seis also fixes 4 bugs of Hypoinverse; see [Differences from the original](../about/hypoinverse.qmd#differences-from-the-original).
 
 ```{python}

@@ -695,31 +695,6 @@ def slower(program: str) -> str:
     return f"\nseis's whole call is slower than the original {'; '.join(parts)}.\n"
 
 
-def why(program: str, case: str, text: str) -> str:
-    """``text`` with the case's numbers filled in from the data:
-    ``{one}`` and ``{all}`` (speed-ups on one and on all threads, as in
-    the summary), ``{threads}``, and ``{original_per}`` and ``{seis_per}``
-    (the original's and seis's one-thread time per unit of the case's
-    size, at the realistic size)."""
-    mod = _program(program)
-    spec = mod.CASES[case]
-    s = summary(program)
-    c = s[s["case"] == case]
-    size = realistic(c, spec)
-    every = speedups()
-    r = every[
-        (every["program"] == mod.TITLE) & (every["case"] == (spec.label or case))
-    ].iloc[0]
-    seis1 = _median(c, "seis", "call", 1, size)
-    return text.format(
-        one=_times(r["one"]),
-        all=_times(r["all"]),
-        threads=int(r["threads"]),
-        original_per=_seconds(float(f"{r['original_s'] / size:.2g}")),
-        seis_per=_seconds(float(f"{seis1 / size:.2g}")),
-    )
-
-
 def _ref_seconds(r: dict) -> str:
     """The original's time; for a threaded original also on all threads."""
     one = f"{r['original_s']:.4g}"

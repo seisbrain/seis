@@ -12,16 +12,15 @@
 //! 2. [`Shape::magnitude`] is fitted to `Y` in weighted least squares, the
 //!    weights those of the spectra (noise weighting) or 1. `fc` lies within a
 //!    decade of SourceSpec's initial value, the first maximum of the weight
-//!    above 0.5, and `t*` within
-//!    `[t_star_min, t_star_max]`; equal bounds fix a parameter, which
-//!    the fit then leaves out. The minimum is the lowest of those that
+//!    above 0.5, or within given bounds, and `t*` within its own; equal
+//!    bounds fix a parameter, which the fit then leaves out. The minimum is the lowest of those that
 //!    bounded Levenberg-Marquardt finds from the local minima of a grid
 //!    over `(fc, t*)`, `Mw` solved in closed form; SourceSpec uses SciPy's
 //!    truncated Newton from the initial values.
 //! 3. Uncertainties are the square roots of the diagonal of SciPy
 //!    ``curve_fit``'s covariance (`sigma = 1/sqrt(weight)`, not absolute),
 //!    `(Jᵀ W J)⁻¹ Σ w r² / (n - p)` over the `p` free parameters, as
-//!    SourceSpec reports them (`p = 3`); a fixed parameter's is 0.
+//!    SourceSpec reports them (`p = 3`); a fixed parameter has none (NaN).
 //! 4. Derived parameters: `M0`, the source radius, the static stress drop,
 //!    the quality factor `T / t*`, the radiated energy (Boatwright et al.
 //!    2002; Lancieri et al. 2012) with the finite-bandwidth correction, the
@@ -53,7 +52,7 @@ pub const ENERGY_STATUS: [(i64, &str); 6] = [
     (1, "no fit (status 1, 2 or 6)"),
     (
         2,
-        "fewer than 2 fitted frequencies with a finite noise spectrum in the energy band",
+        "fewer than 2 fitted frequencies with a finite noise spectrum",
     ),
     (
         3,
@@ -77,11 +76,8 @@ pub const STATUS: [(i64, &str); 7] = [
     ),
     (3, "corner frequency within 10% of its lower bound"),
     (4, "corner frequency at its upper bound"),
-    (5, "misfit above max_misfit"),
-    (
-        6,
-        "invalid distance, velocity, density or radiation pattern",
-    ),
+    (5, "t* at a bound"),
+    (6, "invalid distance, velocity or density"),
 ];
 
 /// The wave of the spectra.
@@ -126,32 +122,21 @@ pub struct FitParams {
     pub spreading_cutoff: f64,
     /// Free-surface amplification `F`.
     pub free_surface: f64,
-    /// Average P radiation pattern (Boore & Boatwright, 1984).
-    pub radiation_p: f64,
-    /// Average S radiation pattern (Boore & Boatwright, 1984).
-    pub radiation_s: f64,
+    /// Average radiation pattern of the phase; `None`: 0.52 for P and 0.62
+    /// for S (Boore & Boatwright, 1984).
+    pub radiation: Option<f64>,
     /// Constant `k` of the source radius `k β / fc`; `None`: 0.38 for P
     /// (Kaneko & Shearer, 2014) and 0.3724 for S (Brune, 1970).
     pub radius_constant: Option<f64>,
-    /// Lower bound of t* (s); equal to `t_star_max` it fixes t*.
-    pub t_star_min: f64,
-    /// Upper bound of t* (s).
-    pub t_star_max: f64,
-    /// Lower bound of fc (Hz); `None`: a decade below its initial value;
-    /// equal to `fc_max` it fixes fc.
-    pub fc_min: Option<f64>,
-    /// Upper bound of fc (Hz); `None`: a decade above its initial value.
-    pub fc_max: Option<f64>,
+    /// Bounds of t* (s); equal ones fix it.
+    pub t_star: (f64, f64),
+    /// Bounds of fc (Hz); equal ones fix it. `None`: a decade below and
+    /// above its initial value.
+    pub fc: Option<(f64, f64)>,
     /// High-frequency fall-off `n` of the source spectrum ([`Shape`]).
     pub n: f64,
     /// Corner sharpness `γ` of the source spectrum ([`Shape`]).
     pub gamma: f64,
-    /// Largest misfit of a fit; `None` for no limit.
-    pub max_misfit: Option<f64>,
-    /// Lowest frequency of the energy integral (Hz); `None`: the spectrum's.
-    pub energy_freq_min: Option<f64>,
-    /// Highest frequency of the energy integral (Hz); `None`: the spectrum's.
-    pub energy_freq_max: Option<f64>,
 }
 
 impl Default for FitParams {
@@ -163,18 +148,12 @@ impl Default for FitParams {
             spreading_exponent: 1.0,
             spreading_cutoff: 50_000.0,
             free_surface: 2.0,
-            radiation_p: 0.52,
-            radiation_s: 0.62,
+            radiation: None,
             radius_constant: None,
-            t_star_min: 0.001,
-            t_star_max: 0.25,
-            fc_min: None,
-            fc_max: None,
+            t_star: (0.001, 0.25),
+            fc: None,
             n: Shape::BRUNE.n,
             gamma: Shape::BRUNE.gamma,
-            max_misfit: None,
-            energy_freq_min: None,
-            energy_freq_max: None,
         }
     }
 }
@@ -186,50 +165,24 @@ impl FitParams {
     /// For a value out of range.
     pub fn validate(&self) -> Result<()> {
         nonnegative("spreading_exponent", self.spreading_exponent)?;
-        positive("spreading_cutoff", self.spreading_cutoff)?;
+        positive("geom_spread_cutoff_distance", self.spreading_cutoff)?;
         positive("free_surface", self.free_surface)?;
-        positive("p_radiation", self.radiation_p)?;
-        positive("s_radiation", self.radiation_s)?;
-        if let Some(k) = self.radius_constant {
-            positive("radius_constant", k)?;
-        }
-        nonnegative("t_star_min", self.t_star_min)?;
-        nonnegative("t_star_max", self.t_star_max)?;
-        if self.t_star_max < self.t_star_min {
-            return Err(SourceError::invalid(
-                "t_star_max must be at least t_star_min",
-            ));
-        }
-        for (name, v) in [("fc_min", self.fc_min), ("fc_max", self.fc_max)] {
-            if let Some(v) = v {
-                positive(name, v)?;
+        positive("radiation", self.average_radiation())?;
+        positive("radius_constant", self.radius_k())?;
+        let (low, high) = self.t_star;
+        nonnegative("t_star", low)?;
+        nonnegative("t_star", high)?;
+        let (fc_low, fc_high) = self.fc.unwrap_or((1.0, 1.0));
+        positive("fc", fc_low)?;
+        positive("fc", fc_high)?;
+        for (name, low, high) in [("t_star", low, high), ("fc", fc_low, fc_high)] {
+            if high < low {
+                return Err(SourceError::invalid(format!(
+                    "{name}: must be its lowest and highest value, got ({low}, {high})"
+                )));
             }
         }
-        if let (Some(a), Some(b)) = (self.fc_min, self.fc_max)
-            && b < a
-        {
-            return Err(SourceError::invalid("fc_max must be at least fc_min"));
-        }
-        self.shape().validate()?;
-        if let Some(m) = self.max_misfit {
-            positive("max_misfit", m)?;
-        }
-        for (name, v) in [
-            ("energy_freqmin", self.energy_freq_min),
-            ("energy_freqmax", self.energy_freq_max),
-        ] {
-            if let Some(v) = v {
-                nonnegative(name, v)?;
-            }
-        }
-        if let (Some(a), Some(b)) = (self.energy_freq_min, self.energy_freq_max)
-            && b <= a
-        {
-            return Err(SourceError::invalid(
-                "energy_freqmax must be above energy_freqmin",
-            ));
-        }
-        Ok(())
+        self.shape().validate()
     }
 
     /// The spreading model with its parameter.
@@ -257,10 +210,10 @@ impl FitParams {
     /// The average radiation pattern of the phase.
     #[must_use]
     pub fn average_radiation(&self) -> f64 {
-        match self.phase {
-            Phase::P => self.radiation_p,
-            Phase::S => self.radiation_s,
-        }
+        self.radiation.unwrap_or(match self.phase {
+            Phase::P => 0.52,
+            Phase::S => 0.62,
+        })
     }
 
     /// The source radius constant of the phase.
@@ -298,8 +251,6 @@ pub struct FitInputs<'a> {
     pub station_density: ArrayView1<'a, f64>,
     /// Velocity of the phase at the station (m/s).
     pub station_velocity: ArrayView1<'a, f64>,
-    /// Radiation pattern coefficient of each spectrum.
-    pub radiation: ArrayView1<'a, f64>,
 }
 
 /// One value with its lower and upper uncertainties.
@@ -314,11 +265,15 @@ pub struct Bounded {
 }
 
 impl Bounded {
-    const NAN: Self = Self {
-        value: f64::NAN,
-        lower: f64::NAN,
-        upper: f64::NAN,
-    };
+    const NAN: Self = Self::without_error(f64::NAN);
+
+    const fn without_error(value: f64) -> Self {
+        Self {
+            value,
+            lower: f64::NAN,
+            upper: f64::NAN,
+        }
+    }
 
     fn new(value: f64, low: f64, high: f64) -> Self {
         Self {
@@ -342,9 +297,6 @@ pub struct Fit {
     pub fc: Bounded,
     /// Attenuation t* (s).
     pub t_star: Bounded,
-    /// Whether a free t* is at a bound of its search: the spectrum asks for
-    /// less (or more) attenuation, and fc makes up for it.
-    pub t_star_at_bound: bool,
     /// Weighted RMS misfit (magnitude units).
     pub misfit: f64,
     /// Seismic moment (N·m).
@@ -373,7 +325,6 @@ impl Fit {
             mw: Bounded::NAN,
             fc: Bounded::NAN,
             t_star: Bounded::NAN,
-            t_star_at_bound: false,
             misfit: f64::NAN,
             m0: Bounded::NAN,
             radius: Bounded::NAN,
@@ -677,12 +628,12 @@ pub fn fit_shape(
 }
 
 /// The bounds of a fit with weights `w` on frequencies `f`: none of Mw, and
-/// of fc those given, else around SourceSpec's initial value. `None` when the
-/// weights give no range.
+/// of fc those given, else a decade around SourceSpec's initial value. `None`
+/// when the weights give no range.
 fn start(f: &[f64], w: &[f64], p: &FitParams) -> Option<[(f64, f64); 3]> {
     let mw = (f64::NEG_INFINITY, f64::INFINITY);
-    if let (Some(low), Some(high)) = (p.fc_min, p.fc_max) {
-        return Some([mw, (low, high), (p.t_star_min, p.t_star_max)]);
+    if let Some(fc) = p.fc {
+        return Some([mw, fc, p.t_star]);
     }
     let n = f.len();
     // Equal weights (SourceSpec's fallback for a noise window of zeros)
@@ -703,15 +654,7 @@ fn start(f: &[f64], w: &[f64], p: &FitParams) -> Option<[(f64, f64); 3]> {
         _ => n / 2,
     };
     let fc0 = f[i.min(n - 1)];
-    // Explicit bounds hold; a missing one is a decade from the start (or
-    // from the other bound when the start is outside it).
-    let fc = (
-        p.fc_min
-            .unwrap_or_else(|| (fc0 / 10.0).min(p.fc_max.map_or(f64::INFINITY, |b| b / 10.0))),
-        p.fc_max
-            .unwrap_or_else(|| (fc0 * 10.0).max(p.fc_min.map_or(0.0, |a| a * 10.0))),
-    );
-    Some([mw, fc, (p.t_star_min, p.t_star_max)])
+    Some([mw, (fc0 / 10.0, fc0 * 10.0), p.t_star])
 }
 
 /// The spectral integral of the radiated energy (m⁴/s): the trapezoid
@@ -735,7 +678,6 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
         x.source_shear_velocity[i],
         x.station_density[i],
         x.station_velocity[i],
-        x.radiation[i],
     ];
     if !(r.is_finite() && r > 0.0 && medium.iter().all(|v| v.is_finite() && *v > 0.0)) {
         return Fit::failed(6, 0);
@@ -746,7 +688,7 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
         medium[3],
         medium[4],
         p.free_surface,
-        medium[5],
+        p.average_radiation(),
     );
     let spreading = p.spreading();
     let (mut f, mut y, mut w, mut g, mut u, mut un) =
@@ -787,13 +729,13 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
     let (fc_lo, fc_hi) = bounds[1];
     let fc_free = fc_lo < fc_hi;
     let (ts_lo, ts_hi) = bounds[2];
+    let ts_free = ts_lo < ts_hi;
     let near = |bound: f64| (ts - bound).abs() <= 1e-8 + 1e-4 * bound;
-    let t_star_at_bound = ts_lo < ts_hi && (near(ts_lo) || near(ts_hi));
     let status = if fc_free && (fc - fc_lo).abs() <= 1e-8 + 0.1 * fc_lo {
         3
     } else if fc_free && (fc - fc_hi).abs() <= 1e-8 + 1e-4 * fc_hi {
         4
-    } else if p.max_misfit.is_some_and(|m| opt.misfit > m) {
+    } else if ts_free && (near(ts_lo) || near(ts_hi)) {
         5
     } else {
         0
@@ -816,42 +758,15 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
     );
     let ts_low = ts - e_ts;
     let tt = x.travel_time[i];
-    // A fixed t* (equal bounds, 0 included: Q infinite) fixes Q.
-    let quality = if bounds[2].0 == bounds[2].1 {
-        Bounded {
-            value: quality_factor(tt, ts),
-            lower: 0.0,
-            upper: 0.0,
-        }
-    } else {
-        let value = quality_factor(tt, ts);
-        Bounded {
-            value,
-            lower: value - quality_factor(tt, ts + e_ts),
-            // No upper bound where the interval of t* reaches zero (NaN without
-            // a travel time).
-            upper: if ts_low <= 0.0 {
-                value + f64::INFINITY
-            } else {
-                quality_factor(tt, ts_low) - value
-            },
-        }
-    };
-    // Radiated energy, with the noise energy subtracted. A limit that is a
-    // frequency of the grid keeps it, whichever way the grid rounded it.
-    let (e_lo, e_hi) = (
-        p.energy_freq_min.unwrap_or(f64::NEG_INFINITY) * (1.0 - 1e-9),
-        p.energy_freq_max.unwrap_or(f64::INFINITY) * (1.0 + 1e-9),
-    );
-    let band: Vec<usize> = (0..n)
-        .filter(|&k| f[k] >= e_lo && f[k] <= e_hi && un[k].is_finite())
-        .collect();
+    let quality = quality_factor(tt, ts);
+    // Radiated energy, with the noise energy subtracted.
+    let band: Vec<usize> = (0..n).filter(|&k| un[k].is_finite()).collect();
     let pick = |v: &[f64]| band.iter().map(|&k| v[k]).collect::<Vec<f64>>();
     let (energy, energy_status) = if band.len() >= 2 {
         let (fb, gb) = (pick(&f), pick(&g));
         let integral =
             energy_integral(&fb, &gb, &pick(&u), ts) - energy_integral(&fb, &gb, &pick(&un), ts);
-        let c = p.average_radiation() / (medium[5] * p.free_surface);
+        let c = 1.0 / p.free_surface;
         let total = match p.phase {
             Phase::P => 1.0 + S_TO_P_ENERGY,
             Phase::S => 1.0 + 1.0 / S_TO_P_ENERGY,
@@ -881,26 +796,52 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
             lower: e_mw,
             upper: e_mw,
         },
-        fc: Bounded {
-            value: fc,
-            lower: e_fc,
-            upper: e_fc,
+        // A fixed parameter has no error, nor has what follows from it alone.
+        fc: if fc_free {
+            Bounded {
+                value: fc,
+                lower: e_fc,
+                upper: e_fc,
+            }
+        } else {
+            Bounded::without_error(fc)
         },
-        t_star: Bounded {
-            value: ts,
-            lower: e_ts,
-            upper: e_ts,
+        t_star: if ts_free {
+            Bounded {
+                value: ts,
+                lower: e_ts,
+                upper: e_ts,
+            }
+        } else {
+            Bounded::without_error(ts)
         },
-        t_star_at_bound,
         misfit: opt.misfit,
         m0: Bounded::new(m0, m0_lo, m0_hi),
-        radius: Bounded::new(radius, r_lo, r_hi),
+        radius: if fc_free {
+            Bounded::new(radius, r_lo, r_hi)
+        } else {
+            Bounded::without_error(radius)
+        },
         stress_drop: Bounded::new(
             static_stress_drop(m0, radius),
             static_stress_drop(m0_lo, r_hi),
             static_stress_drop(m0_hi, r_lo),
         ),
-        quality_factor: quality,
+        quality_factor: if ts_free {
+            Bounded {
+                value: quality,
+                lower: quality - quality_factor(tt, ts + e_ts),
+                // No upper bound where the interval of t* reaches zero (NaN
+                // without a travel time).
+                upper: if ts_low <= 0.0 {
+                    quality + f64::INFINITY
+                } else {
+                    quality_factor(tt, ts_low) - quality
+                },
+            }
+        } else {
+            Bounded::without_error(quality)
+        },
         energy,
         energy_status,
         apparent_stress: Bounded::new(
@@ -941,7 +882,6 @@ pub fn fit_spectra(x: &FitInputs<'_>, p: &FitParams) -> Result<Vec<Fit>> {
         ("source_shear_velocity", x.source_shear_velocity.len()),
         ("station_density", x.station_density.len()),
         ("station_velocity", x.station_velocity.len()),
-        ("radiation", x.radiation.len()),
     ] {
         require_len(name, len, n)?;
     }
@@ -1146,7 +1086,7 @@ mod tests {
             let c = case(mw, fc, 0.03, 20_000.0, 1);
             let p = FitParams {
                 weighting: Weighting::Uniform,
-                fc_min: Some(0.05),
+                fc: Some((0.05, 100.0)),
                 ..FitParams::default()
             };
             let fit = fit_spectra(&inputs(&c), &p).unwrap()[0];
@@ -1196,7 +1136,6 @@ mod tests {
         tt: Array1<f64>,
         rho: Array1<f64>,
         v: Array1<f64>,
-        rad: Array1<f64>,
     }
 
     fn case(mw: f64, fc: f64, ts: f64, r: f64, n: usize) -> Case {
@@ -1230,7 +1169,6 @@ mod tests {
             tt: Array1::from_elem(n, r / 3500.0),
             rho: Array1::from_elem(n, 2700.0),
             v: Array1::from_elem(n, 3500.0),
-            rad: Array1::from_elem(n, 0.62),
         }
     }
 
@@ -1247,7 +1185,6 @@ mod tests {
             source_shear_velocity: c.v.view(),
             station_density: c.rho.view(),
             station_velocity: c.v.view(),
-            radiation: c.rad.view(),
         }
     }
 
@@ -1264,24 +1201,15 @@ mod tests {
     #[test]
     fn explicit_corner_frequency_bounds_hold() {
         let c = case(3.0, 6.0, 0.02, 1e4, 1);
-        for (lo, hi) in [
-            (Some(9.0), Some(12.0)),
-            (Some(9.0), None),
-            (None, Some(3.0)),
-        ] {
+        for (bounds, status) in [((9.0, 12.0), 3), ((0.3, 3.0), 4)] {
             let p = FitParams {
-                fc_min: lo,
-                fc_max: hi,
+                fc: Some(bounds),
                 ..FitParams::default()
             };
             let fit = &fit_spectra(&inputs(&c), &p).unwrap()[0];
             let fc = fit.fc.value;
-            assert!(
-                fc >= lo.unwrap_or(0.0) * (1.0 - 1e-12)
-                    && fc <= hi.unwrap_or(f64::INFINITY) * (1.0 + 1e-12),
-                "{lo:?} {hi:?}: {fc}"
-            );
-            assert_ne!(fit.status, 0, "{lo:?} {hi:?}: {fc}");
+            assert!(fc >= bounds.0 * (1.0 - 1e-12) && fc <= bounds.1 * (1.0 + 1e-12));
+            assert_eq!(fit.status, status, "{bounds:?}: {fc}");
         }
     }
 
@@ -1289,78 +1217,66 @@ mod tests {
     fn equal_bounds_fix_a_parameter() {
         let c = case(3.0, 6.0, 0.02, 1e4, 1);
         let fit_with = |p: FitParams| fit_spectra(&inputs(&c), &p).unwrap()[0];
-        // t* fixed at the truth: fc recovered, t* exact with no error, its Q
-        // with no interval, the free parameters' errors finite.
+        let none = |b: Bounded| b.value.is_finite() && b.lower.is_nan() && b.upper.is_nan();
+        // t* fixed at the truth: fc recovered, t* exact and Q, both without
+        // an error, the free parameters' errors finite.
         let fit = fit_with(FitParams {
-            t_star_min: 0.02,
-            t_star_max: 0.02,
+            t_star: (0.02, 0.02),
             ..FitParams::default()
         });
         assert_eq!(fit.status, 0);
         assert_eq!(fit.t_star.value, 0.02);
-        assert_eq!((fit.t_star.lower, fit.t_star.upper), (0.0, 0.0));
-        assert_eq!(fit.quality_factor.lower, 0.0);
-        assert_eq!(fit.quality_factor.upper, 0.0);
+        assert!(none(fit.t_star) && none(fit.quality_factor));
         assert_relative_eq!(fit.fc.value, 6.0, max_relative = 1e-6);
         assert!(fit.mw.lower.is_finite() && fit.fc.lower.is_finite());
         // t* fixed below the truth: fc drops to take up the high-frequency
         // decay (the fc-t* trade-off).
         let low = fit_with(FitParams {
-            t_star_min: 0.005,
-            t_star_max: 0.005,
+            t_star: (0.005, 0.005),
             ..FitParams::default()
         });
         assert_eq!(low.t_star.value, 0.005);
         assert!(low.fc.value < 6.0, "{}", low.fc.value);
-        // No attenuation: t* fixed at 0, Q infinite with no interval.
-        let none = fit_spectra(
+        // No attenuation: t* fixed at 0, Q infinite.
+        let free = fit_spectra(
             &inputs(&case(3.0, 6.0, 0.0, 1e4, 1)),
             &FitParams {
-                t_star_min: 0.0,
-                t_star_max: 0.0,
+                t_star: (0.0, 0.0),
                 ..FitParams::default()
             },
         )
         .unwrap()[0];
-        assert_eq!(none.status, 0);
-        assert_eq!(none.t_star.value, 0.0);
-        assert_relative_eq!(none.fc.value, 6.0, max_relative = 1e-6);
-        assert_eq!(none.quality_factor.value, f64::INFINITY);
-        assert_eq!(
-            (none.quality_factor.lower, none.quality_factor.upper),
-            (0.0, 0.0)
-        );
+        assert_eq!(free.status, 0);
+        assert_eq!(free.t_star.value, 0.0);
+        assert_relative_eq!(free.fc.value, 6.0, max_relative = 1e-6);
+        assert_eq!(free.quality_factor.value, f64::INFINITY);
         // fc fixed: neither status 3 nor 4 (at a bound), t* recovered.
         for fc in [6.0, 2.0, 20.0] {
             let fit = fit_with(FitParams {
-                fc_min: Some(fc),
-                fc_max: Some(fc),
+                fc: Some((fc, fc)),
                 ..FitParams::default()
             });
             assert_eq!(fit.status, 0, "{fc}");
             assert_eq!(fit.fc.value, fc);
-            assert_eq!((fit.fc.lower, fit.fc.upper), (0.0, 0.0));
-            assert_eq!(fit.radius.lower, 0.0);
+            assert!(none(fit.fc) && none(fit.radius));
+            // The stress drop has the error of the moment.
+            assert!(fit.stress_drop.lower.is_finite() && fit.stress_drop.upper.is_finite());
         }
         // Both fixed: Mw alone is fitted.
         let fit = fit_with(FitParams {
-            t_star_min: 0.02,
-            t_star_max: 0.02,
-            fc_min: Some(6.0),
-            fc_max: Some(6.0),
+            t_star: (0.02, 0.02),
+            fc: Some((6.0, 6.0)),
             ..FitParams::default()
         });
         assert_relative_eq!(fit.mw.value, 3.0, epsilon = 1e-9);
         // Reversed bounds are still refused.
         for p in [
             FitParams {
-                t_star_min: 0.03,
-                t_star_max: 0.02,
+                t_star: (0.03, 0.02),
                 ..FitParams::default()
             },
             FitParams {
-                fc_min: Some(3.0),
-                fc_max: Some(2.0),
+                fc: Some((3.0, 2.0)),
                 ..FitParams::default()
             },
         ] {
@@ -1412,12 +1328,12 @@ mod tests {
             }
             let p = FitParams {
                 weighting: Weighting::Uniform,
-                t_star_min: 0.0,
-                fc_min: Some(0.01),
+                t_star: (0.0, 0.25),
+                fc: Some((0.01, 100.0)),
                 ..FitParams::default()
             };
             let one = fit_spectra(&inputs(&c), &p).unwrap()[0];
-            assert_eq!(one.status, 0);
+            assert!(matches!(one.status, 0 | 5));
             one
         };
         // Q, where the interval of t* does.
@@ -1628,45 +1544,34 @@ mod tests {
             c.signal[[1, k]] = f64::NAN; // too few frequencies
         }
         c.weight.row_mut(2).fill(0.3); // no weight above 0.5
-        let p = FitParams {
-            max_misfit: Some(1e-30),
-            ..FitParams::default()
-        };
         // A weight with one maximum at 5 Hz.
         for i in 3..6 {
             for (k, &f) in c.f.clone().iter().enumerate() {
                 c.weight[[i, k]] = 1.0 / (1.0 + (f.ln() - 5f64.ln()).powi(2));
             }
         }
-        let fits = fit_spectra(&inputs(&c), &p).unwrap();
+        let fits = fit_spectra(&inputs(&c), &FitParams::default()).unwrap();
         assert_eq!(fits[0].status, 6);
         assert_eq!(fits[1].status, 1);
         assert_eq!(fits[2].status, 2);
-        assert_eq!(fits[3].status, 5);
+        assert_eq!(fits[3].status, 0);
         // fc bounds: the truth (3 Hz) below a given lower bound of 2.9 Hz...
         let p = FitParams {
-            fc_min: Some(2.9),
+            fc: Some((2.9, 50.0)),
             ..FitParams::default()
         };
         assert_eq!(fit_spectra(&inputs(&c), &p).unwrap()[3].status, 3);
-        // ... and above an upper bound (the weight's maximum, fc0, at 1.5 Hz
-        // below it, so that the bound holds).
-        for (k, &f) in c.f.clone().iter().enumerate() {
-            c.weight[[4, k]] = 1.0 / (1.0 + (f.ln() - 1.5f64.ln()).powi(2));
-        }
+        // ... and above an upper bound.
         let p = FitParams {
-            fc_max: Some(2.0),
-            fc_min: Some(0.1),
+            fc: Some((0.1, 2.0)),
             ..FitParams::default()
         };
         assert_eq!(fit_spectra(&inputs(&c), &p).unwrap()[4].status, 4);
-        // Boatwright spreading, P waves and an energy band.
+        // Boatwright spreading and P waves.
         let p = FitParams {
             geometric_spreading: SpreadingModel::Boatwright,
             phase: Phase::P,
             radius_constant: Some(0.32),
-            energy_freq_min: Some(1.0),
-            energy_freq_max: Some(10.0),
             ..FitParams::default()
         };
         let fits = fit_spectra(&inputs(&c), &p).unwrap();
@@ -1675,14 +1580,9 @@ mod tests {
         assert!(fit.energy > 0.0);
         // A fit that failed has no energy either.
         assert_eq!((fits[1].status, fits[1].energy_status), (1, 1));
-        // An energy band without two frequencies: status 2.
-        let last = *c.f.last().unwrap();
-        let band = FitParams {
-            energy_freq_min: Some(last),
-            energy_freq_max: None,
-            ..p
-        };
-        let fit = fit_spectra(&inputs(&c), &band).unwrap()[3];
+        // Without a noise spectrum there is no energy: status 2.
+        c.noise.row_mut(3).fill(f64::NAN);
+        let fit = fit_spectra(&inputs(&c), &p).unwrap()[3];
         assert!(fit.energy.is_nan());
         assert_eq!((fit.status, fit.energy_status), (0, 2));
         // Energy below the noise is NaN, status 3; the fit is unaffected.
@@ -1701,51 +1601,22 @@ mod tests {
         assert_eq!(fit.energy_status, 4);
     }
 
-    /// A free t* at a bound is marked and leaves the status alone; a fixed
-    /// one is at none, nor is that of a fit without values.
+    /// A free t* at a bound is a status of its own; a fixed one is at none.
     #[test]
-    fn t_star_at_a_bound_is_marked() {
-        let mut c = case(2.0, 3.0, 0.02, 10_000.0, 2);
-        c.r[1] = f64::NAN;
-        let fit = |t_star_min, t_star_max, max_misfit| {
+    fn t_star_at_a_bound_is_a_status() {
+        let c = case(2.0, 3.0, 0.02, 10_000.0, 1);
+        let status = |t_star| {
             let p = FitParams {
-                t_star_min,
-                t_star_max,
-                max_misfit,
+                t_star,
                 ..FitParams::default()
             };
-            let fits = fit_spectra(&inputs(&c), &p).unwrap();
-            assert_eq!((fits[1].status, fits[1].t_star_at_bound), (6, false));
-            (fits[0].status, fits[0].t_star_at_bound)
+            fit_spectra(&inputs(&c), &p).unwrap()[0].status
         };
-        assert_eq!(fit(0.001, 0.25, None), (0, false));
-        assert_eq!(fit(0.03, 0.25, None), (0, true));
-        assert_eq!(fit(0.001, 0.01, None), (0, true));
-        assert_eq!(fit(0.001, 0.01, Some(1e-30)), (5, true));
-        assert_eq!(fit(0.02, 0.02, None), (0, false));
-        assert_eq!(fit(0.01, 0.01, None), (0, false));
-    }
-
-    /// A limit of the energy band that is a frequency of the grid keeps it
-    /// however the two were rounded: 5 Hz is 4.999999999999999 Hz on the
-    /// grid of the default `SpectraParams`.
-    #[test]
-    fn energy_band_keeps_the_grid_frequencies_at_its_limits() {
-        let c = case(3.0, 6.0, 0.02, 1e4, 1);
-        let energy = |lo: f64, hi: f64| {
-            let p = FitParams {
-                energy_freq_min: Some(lo),
-                energy_freq_max: Some(hi),
-                ..FitParams::default()
-            };
-            fit_spectra(&inputs(&c), &p).unwrap()[0].energy
-        };
-        let (lo, hi) = (c.f[25], c.f[40]);
-        let want = energy(lo, hi);
-        assert_eq!(energy(lo.next_up(), hi.next_down()), want);
-        // half a grid step inside the band they are out
-        assert_ne!(energy(lo * 1.05, hi), want);
-        assert_ne!(energy(lo, hi * 0.95), want);
+        assert_eq!(status((0.001, 0.25)), 0);
+        assert_eq!(status((0.03, 0.25)), 5);
+        assert_eq!(status((0.001, 0.01)), 5);
+        assert_eq!(status((0.02, 0.02)), 0);
+        assert_eq!(status((0.01, 0.01)), 0);
     }
 
     #[test]
@@ -1766,37 +1637,27 @@ mod tests {
         assert!(fit_spectra(&x, &FitParams::default()).is_err());
         for p in [
             FitParams {
-                t_star_max: 0.0,
+                t_star: (0.3, 0.25),
                 ..FitParams::default()
             },
             FitParams {
-                t_star_min: 0.3,
+                t_star: (-0.1, 0.25),
                 ..FitParams::default()
             },
             FitParams {
-                fc_min: Some(5.0),
-                fc_max: Some(1.0),
+                radiation: Some(0.0),
                 ..FitParams::default()
             },
             FitParams {
-                fc_min: Some(-1.0),
+                fc: Some((5.0, 1.0)),
+                ..FitParams::default()
+            },
+            FitParams {
+                fc: Some((-1.0, 1.0)),
                 ..FitParams::default()
             },
             FitParams {
                 radius_constant: Some(0.0),
-                ..FitParams::default()
-            },
-            FitParams {
-                max_misfit: Some(0.0),
-                ..FitParams::default()
-            },
-            FitParams {
-                energy_freq_min: Some(5.0),
-                energy_freq_max: Some(1.0),
-                ..FitParams::default()
-            },
-            FitParams {
-                energy_freq_min: Some(-1.0),
                 ..FitParams::default()
             },
             FitParams {

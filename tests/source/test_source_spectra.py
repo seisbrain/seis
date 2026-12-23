@@ -197,20 +197,15 @@ def test_single_trace_input():
     [
         (dict(phase="Q"), "phase"),
         (dict(window_length=0.0), "window_length"),
-        (dict(signal_pre_time=-1.0), "signal_pre_time"),
-        (dict(noise_pre_time=np.nan), "noise_pre_time"),
+        (dict(pre=-1.0), "pre"),
+        (dict(settings={"noise_pre_time": np.nan}), "noise_pre_time"),
         (dict(freqmin=10.0, freqmax=5.0), "freq"),
-        (dict(motion="jerk"), "motion"),
+        (dict(quantity="jerk"), "quantity"),
     ],
 )
 def test_bad_parameters_raise_before_reading(kw, match):
     with pytest.raises(ValueError, match=match):
         source.spectra(None, None, **kw)
-
-
-def test_unknown_keyword():
-    with pytest.raises(TypeError, match="win_length"):
-        source.spectra(None, None, win_length=5.0)
 
 
 def test_events_without_origin_are_skipped():
@@ -233,8 +228,8 @@ def test_stations_without_a_pick_of_the_phase_have_no_spectrum():
         spec = source.spectra(tables, d.stream)
     assert len(got) == 1
     assert spec.shape[0] == 0 and spec.shape[1] > 0
-    fits = source.fit_spectra(d.catalog, d.inventory, d.model, spec)
-    assert fits.empty and {"station", "mw"} <= set(fits)
+    with pytest.raises(ValueError, match=r"^spectra: no combined spectrum is of an"):
+        source.fit_spectra(d.catalog, d.inventory, d.model, spec)
 
 
 def test_stations_without_an_s_pick_are_routine():

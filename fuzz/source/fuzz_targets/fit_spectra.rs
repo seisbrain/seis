@@ -40,7 +40,6 @@ fuzz_target!(|data: &[u8]| {
         per(&mut b, 1000.0, 3000.0),
         per(&mut b, 500.0, 8000.0),
     );
-    let radiation = per(&mut b, 0.0, 1.0);
     let x = FitInputs {
         frequency: frequency.view(),
         signal: signal.view(),
@@ -53,21 +52,13 @@ fuzz_target!(|data: &[u8]| {
         source_shear_velocity: bs.view(),
         station_density: rr.view(),
         station_velocity: vr.view(),
-        radiation: radiation.view(),
     };
     // Now and then a fixed t* or fc (equal bounds).
-    let t_star_min = b.f64(0.0, 0.05);
-    let t_star_max = if b.bool() {
-        t_star_min
-    } else {
-        b.f64(0.05, 0.3)
-    };
-    let fc_min = b.bool().then(|| b.f64(0.01, 5.0));
-    let fc_max = if b.bool() {
-        fc_min
-    } else {
-        b.bool().then(|| b.f64(5.0, 100.0))
-    };
+    let low = b.f64(0.0, 0.05);
+    let t_star = (low, if b.bool() { low } else { b.f64(0.05, 0.3) });
+    let low = b.f64(0.01, 5.0);
+    let high = if b.bool() { low } else { b.f64(5.0, 100.0) };
+    let fc = b.bool().then_some((low, high));
     let p = FitParams {
         phase: if b.bool() { Phase::P } else { Phase::S },
         weighting: if b.bool() {
@@ -80,12 +71,9 @@ fuzz_target!(|data: &[u8]| {
         } else {
             SpreadingModel::Boatwright
         },
-        t_star_min,
-        t_star_max,
-        fc_min,
-        fc_max,
-        max_misfit: b.bool().then(|| b.f64(0.0, 1.0)),
-        energy_freq_min: b.bool().then(|| b.f64(0.0, 5.0)),
+        t_star,
+        fc,
+        radiation: b.bool().then(|| b.f64(0.0, 1.0)),
         n: if b.bool() { 2.0 } else { b.f64(0.0, 6.0) },
         gamma: if b.bool() { 1.0 } else { b.f64(0.0, 6.0) },
         ..FitParams::default()
@@ -104,17 +92,16 @@ fuzz_target!(|data: &[u8]| {
         }
         for f in fits.iter().filter(|f| f.status == 0) {
             assert!(f.mw.value.is_finite() && f.fc.value > 0.0);
-            assert!(
-                f.t_star.value >= p.t_star_min - 1e-12 && f.t_star.value <= p.t_star_max + 1e-12
-            );
-            // A fixed parameter keeps its value, with no error.
-            if p.t_star_min == p.t_star_max {
-                assert_eq!((f.t_star.value, f.t_star.lower), (p.t_star_min, 0.0));
+            let (low, high) = p.t_star;
+            assert!(f.t_star.value >= low - 1e-12 && f.t_star.value <= high + 1e-12);
+            // A fixed parameter keeps its value, without an error.
+            if low == high {
+                assert!(f.t_star.value == low && f.t_star.lower.is_nan());
             }
-            if let (Some(lo), Some(hi)) = (p.fc_min, p.fc_max)
-                && lo == hi
+            if let Some((low, high)) = p.fc
+                && low == high
             {
-                assert_eq!((f.fc.value, f.fc.lower), (lo, 0.0));
+                assert!(f.fc.value == low && f.fc.lower.is_nan());
             }
         }
     }

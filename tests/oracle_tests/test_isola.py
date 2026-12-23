@@ -59,10 +59,9 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
-from isola_helpers import elementary_arrays, synthetic_data
+from isola_helpers import elementary_arrays, solve, synthetic_data
 from shared import isola_example, requires_reference
 
-import seis.source.isola as isola
 from seis import greens, source
 from seis.source.isola import io
 from seis.test.reference import isola as ref
@@ -143,7 +142,7 @@ def isola_run():
 def seis_run(ex, elementary, **kw):
     s = ex.settings
     dt = s["dt"]
-    return isola.moment_tensors_arrays(
+    return solve(
         ex.data,
         elementary,
         sampling_rate=1.0 / dt,
@@ -151,8 +150,7 @@ def seis_run(ex, elementary, **kw):
         freqmax=ex.stations["f4"].to_numpy(),
         weights=weights(ex),
         mode=io.MODES[s["mode"]],
-        time_shift_min=s["shift_first"] * dt,
-        time_shift_max=s["shift_last"] * dt,
+        time_shift=(s["shift_first"] * dt, s["shift_last"] * dt),
         time_shift_step=s["shift_step"] * dt,
         data_variance=s["data_variance"],
         n_samples=0,
@@ -178,7 +176,7 @@ def compare(out, theirs, dt: float, atol: float = 1e-4, tensor: float = 1e-4) ->
     p, s = out["best_point"], out["best_shift"]
     assert p + 1 == inv3["point"][0]
     assert round(out["shifts"][s] / dt) == inv3["shift"][0]
-    ps = out["point_shift"]
+    ps = np.nanargmax(out["correlation"], axis=1)
     shift = np.round(out["shifts"][ps] / dt).astype(np.int64)
     np.testing.assert_array_equal(shift, inv1["shift"].to_numpy())
     corr = out["correlation"][np.arange(len(ps)), ps]
@@ -195,7 +193,7 @@ def compare(out, theirs, dt: float, atol: float = 1e-4, tensor: float = 1e-4) ->
 def test_event20(legacy):
     """The example's records and ISOLA's elementary seismograms: the same
     grid search, with seis's exact per-shift normal equations or ISOLA's
-    (``legacy_isola``)."""
+    (`seis.source.isola.legacy`)."""
     ex = event20()
     out = seis_run(ex, ex.elementary, legacy_isola=legacy)
     compare(out, isola_run(), ex.settings["dt"])
@@ -247,14 +245,13 @@ def test_synthetic_modes(mode, grid):
         shift_last=last,
         **band,
     )
-    out = isola.moment_tensors_arrays(
+    out = solve(
         data,
         g,
         sampling_rate=1 / dt,
         mode=mode,
-        time_shift_min=first * dt,
+        time_shift=(first * dt, last * dt),
         time_shift_step=step * dt,
-        time_shift_max=last * dt,
         n_samples=0,
         n_bootstrap=0,
         **band,

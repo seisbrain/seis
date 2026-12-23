@@ -652,11 +652,8 @@ reference:
       desc: Centroid moment tensors from three-component waveforms by ISOLA's grid search, with data covariances, posterior samples and the Bayesian bootstrap.
       contents:
         - source.isola.moment_tensors
-        - source.isola.moment_tensors_arrays
-        - source.isola.DEFAULTS
-        - source.isola.LIMITS
-        - source.isola.MAX_CONDITION_NUMBER
-        - source.isola.MIN_VARIANCE_REDUCTION
+        - source.isola.SETTINGS
+        - source.isola.legacy.moment_tensors
     - subtitle: ISOLA files
       desc: ISOLA's input and output files, read and written in seis's units.
       contents:

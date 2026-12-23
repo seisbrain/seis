@@ -2,7 +2,7 @@
 //! CNSINV and FIXINV). Each trial source is reduced to per-station blocks
 //! (Gram matrices and cross-correlations of its elementary seismograms
 //! with the data), from which every time shift, station weighting
-//! (bootstrap, jackknife) and mode is solved without the seismograms.
+//! (bootstrap) and mode is solved without the seismograms.
 
 use ndarray::{ArrayView4, Axis};
 use seis_waveform::butterworth::Filter;

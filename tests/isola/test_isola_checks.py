@@ -12,13 +12,13 @@ import pytest
 from isola_helpers import (
     DEPTHS,
     MODEL,
-    QUICK,
     RATE,
     STATIONS,
     T0,
     TRUTH,
     catalog,
     dataset,
+    quick,
     records,
 )
 from shared import restated
@@ -40,10 +40,13 @@ USE = ("use_z", "use_n", "use_e")
 
 def run(stream, stations=STATIONS, **kw):
     """The rows of a quick inversion, and the text of its warnings by kind."""
-    kw = {"store": dataset().store, "n_samples": 0, "n_bootstrap": 0} | kw
+    kw = {"store": dataset().store, "n_bootstrap": 0} | kw
+    kw["settings"] = {"n_samples": 0} | kw.get("settings", {})
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        out = isola.moment_tensors(event_tables(), stations, None, stream, **QUICK | kw)
+        out = isola.moment_tensors(
+            event_tables(), stations, None, stream, **quick(**kw)
+        )
     said: dict[type, list[str]] = {}
     for w in caught:
         said.setdefault(w.category, []).append(str(w.message))
@@ -70,23 +73,13 @@ def faster(stream, names):
 
 
 def test_records_of_several_rates():
-    """An error, until one is chosen: whatever the order of the records."""
+    """An error, whatever the order of the records."""
     stream = faster(dataset().stream, "AB")
     for given in (stream, stream[::-1]):
-        with pytest.raises(
-            ValueError,
-            match=r"rates of 2 and 4 Hz: give the one to use as sampling_rate,",
-        ):
+        with pytest.raises(ValueError, match=r"rates of 2 and 4 Hz: select those of"):
             run(given)
-    for rate, names in ((2.0, "CDE"), (4.0, "AB")):
-        out, said = run(stream, sampling_rate=rate)
-        assert used(out) == names
-        (message,) = said[MissingWaveformWarning]
-        assert f"{5 - len(names)} station(s) without three components" in message
-        assert "at the sampling rate used" in message
     # a record of another time does not count
     late = restated(stream[0], starttime=T0 + 1000)
-    assert used(run(obspy.Stream([late, *stream]), sampling_rate=2.0)[0]) == "CDE"
     same = dataset().stream
     assert used(run(obspy.Stream([late, *same]))[0]) == NAMES
     out, said = run(same.slice(None, T0))  # nor is there one of the window
@@ -98,8 +91,8 @@ def test_every_reason_of_a_station_left_out():
     a, b, c, d, e = (dataset().stream.select(station=n) for n in NAMES)
     holed = b[0].copy()
     holed.data = np.ma.masked_array(holed.data, np.arange(len(holed)) == 100)
-    given = [*a[1:], holed, *b[1:], *c.slice(T0 - 20, T0 + 50), *faster(d, "D")]
-    out, said = run(obspy.Stream([*given, *e]), sampling_rate=RATE)
+    given = [*a[1:], holed, *b[1:], *c.slice(T0 - 20, T0 + 50), *d[1:]]
+    out, said = run(obspy.Stream([*given, *e]))
     assert used(out) == "E"
     text = {m[: m.index(": XX.")]: m for m in said[MissingWaveformWarning]}
     for names, reason in {
@@ -127,26 +120,17 @@ def test_every_reason_of_a_station_left_out():
     ],
 )
 def test_a_store_that_does_not_reach_the_trial_sources(datum, depths, need, above):
-    """Below the ground of a high station they are deeper than ``depths``."""
+    """Below the ground of a high station they are deeper than ``trial_depths``."""
     stations = STATIONS.assign(elevation=[0.0, 640.0, 0.0, 0.0, 0.0])
-    kw = dict(datum=datum, depths=depths)
-    if datum:
-        kw["receiver_depth"] = 0.0
-    out, said = run(dataset().stream, stations, **kw)
+    settings = dict(datum=datum, receiver_depth=0.0 if datum else None)
+    out, said = run(dataset().stream, stations, trial_depths=depths, settings=settings)
     assert not len(out.focal_mechanisms)
     (message,) = said[EventSkippedWarning]
     assert f"(6000 to 10000 m) do not cover the trial depths plus {above}" in message
     assert f"({need} m)" in message
-    assert ("give datum= and receiver_depth=0" in message) == (datum is None)
-    out, said = run(dataset().stream, stations, datum=0.0, receiver_depth=0.0)
+    assert ("the settings datum and receiver_depth=0" in message) == (datum is None)
+    out, said = run(dataset().stream, stations, settings={"receiver_depth": 0.0})
     assert len(out.focal_mechanisms) == 1 and EventSkippedWarning not in said
-
-
-def test_the_window_must_be_given():
-    """The error says which length holds the S waves: here the farthest
-    station's distance from the source, 59.4 km, over 2000 m/s."""
-    with pytest.raises(ValueError, match=r"^window_length: needed, .* waves: 30 for"):
-        run(dataset().stream, window_length=None)
 
 
 def test_a_given_window_that_ends_before_the_s_waves():
@@ -159,12 +143,12 @@ def test_a_given_window_that_ends_before_the_s_waves():
 
 def test_errors_of_the_centroid_are_not_below_its_grid():
     """A strong signal leaves the probability to one cell; its width is known."""
-    out, _ = run(dataset().stream, n_samples=10, data_variance=1e-30)
+    out, _ = run(dataset().stream, settings=dict(n_samples=10, data_variance=1e-30))
     row = out.origins.iloc[-1]
     assert row["depth_uncertainty"] == pytest.approx(1000.0 / np.sqrt(12.0))
     assert row["time_uncertainty"] == pytest.approx(0.5 / np.sqrt(12.0))
-    kw = dict(depths=[8000.0], time_shift_min=1.0, time_shift_max=1.0)
-    out, _ = run(dataset().stream, n_samples=10, **kw)
+    kw = dict(trial_depths=8000.0, time_shift=(1.0, 1.0), settings={"n_samples": 10})
+    out, _ = run(dataset().stream, **kw)
     assert out.origins.iloc[-1][["depth_uncertainty", "time_uncertainty"]].isna().all()
     # a spread over more cells is kept, and the spacing is that at the best
     nodes = np.array([1.0, 2.0, 6.0, 2.0])
@@ -185,14 +169,15 @@ def noisy(stream, scale):
     return stream
 
 
-def test_the_stations_that_fit_worst():
+def test_the_stations_that_fit_worst(monkeypatch):
     """A dead one, then one of the wrong polarity."""
     stream = dataset().stream.copy()
     for tr in stream.select(station="[BD]"):
         tr.data = (0.0 if tr.stats.station == "B" else -1.0) * tr.data
     settings = pd.DataFrame({"network": "XX", "station": list(NAMES)})
     settings["use_e"] = [True, True, True, True, False]
-    out, said = run(stream, min_variance_reduction=0.99, station_settings=settings)
+    monkeypatch.setattr(core, "MIN_VARIANCE_REDUCTION", 0.99)
+    out, said = run(stream, station_settings=settings)
     (message,) = said[PoorFitWarning]
     (comment,) = out.focal_mechanisms["comments"].iloc[0]
     worst = message[message.index("worst: ") + 7 : -1]
@@ -209,7 +194,7 @@ def test_an_offset_of_the_records_is_no_signal():
     moved = stream.copy()
     for k, tr in enumerate(moved):
         tr.data = tr.data + (-1) ** k * offset
-    for kw in ({}, {"covariance": "noise", "noise_duration": 110.0}):
+    for kw in ({}, {"covariance": "noise", "noise_length": 110.0}):
         (a, _), (b, _) = (run(st, **kw) for st in (stream, moved))
         a, b = (
             x.focal_mechanisms["moment_tensor"].iloc[0][0].tensor.model_dump()
@@ -243,7 +228,7 @@ def test_a_record_with_missing_samples_beside_a_whole_one(sensor):
     ("since", "options"),
     [
         (30.0, {}),  # in the window
-        (-5.0, {"covariance": "noise", "noise_duration": 10.0}),  # in the noise
+        (-5.0, {"covariance": "noise", "noise_length": 10.0}),  # in the noise
     ],
 )
 def test_missing_samples_are_a_gap(since, options):
@@ -302,7 +287,7 @@ def test_a_transient_before_the_origin_time_is_no_offset():
 
 
 @pytest.mark.parametrize("unused", [{"weight": 0.0}, dict.fromkeys(USE, False)])
-def test_a_station_that_is_not_used_counts_for_nothing(unused):
+def test_a_station_that_is_not_used_counts_for_nothing(monkeypatch, unused):
     """Three at another rate, the farthest and a dead one among them."""
     stream = faster(dataset().stream, "CDE")
     for tr in stream.select(station="D"):
@@ -310,13 +295,17 @@ def test_a_station_that_is_not_used_counts_for_nothing(unused):
     settings = pd.DataFrame({"network": "XX", "station": list(NAMES)})
     settings[["weight", *USE]] = [1.0, True, True, True]
     settings.loc[2:, list(unused)] = list(unused.values())
-    out, said = run(stream, station_settings=settings, min_variance_reduction=1.0)
+    monkeypatch.setattr(core, "MIN_VARIANCE_REDUCTION", 1.0)
+    out, said = run(stream, station_settings=settings)
     assert used(out) == "AB"
     assert MissingWaveformWarning not in said
     assert not any(f"XX.{name}" in said[PoorFitWarning][0] for name in "CDE")
     assert out.magnitudes["station_count"].iloc[-1] == 2
-    with pytest.raises(ValueError, match="waves: 21 for"):  # (of B, at 40.1 km)
-        run(stream, station_settings=settings, window_length=None)
+    # the Kagan angle of the bootstrap is not told of one station: always 0
+    for stations, angle in ((2, True), (1, False)):
+        out, _ = run(stream, station_settings=settings[:stations], n_bootstrap=5)
+        (comment,) = out.focal_mechanisms["comments"].iloc[0]
+        assert ("Kagan" in comment) == angle
 
 
 def test_the_first_sensor_by_its_codes():
@@ -361,4 +350,6 @@ def test_a_density_in_g_cm3_is_refused():
     """(It gave Mw 1.99 instead of 3.99.)"""
     model = MODEL.assign(density=MODEL["density"] / 1000)
     with pytest.raises(ValueError, match=r"density: must be in kg/m³ .*at most 3\.3"):
-        isola.moment_tensors(event_tables(), STATIONS, model, dataset().stream, **QUICK)
+        isola.moment_tensors(
+            event_tables(), STATIONS, model, dataset().stream, **quick()
+        )

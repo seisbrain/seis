@@ -27,6 +27,7 @@ from seis.examples import DEFAULT_MODEL as MODEL
 #: default.
 PROGRAMS = {
     "seis.locate.growclust.relocate": ("growclust.DEFAULTS", {"velocity_model": MODEL}),
+    "seis.source.isola.moment_tensors": ("isola.DEFAULTS", {"velocity_model": MODEL}),
 }
 
 #: What a function reads.
@@ -34,20 +35,34 @@ INPUTS = {
     "catalog": "the events, of any kind",
     "differential_times": "the table of seis.locate.check_differential_times()",
     "grids": "travel-time grids of the stations",
+    "station_settings": "a table of the stations to use, their weights and bands",
     "stations": "an inventory or a station table",
+    "store": "a store of Green's functions",
     "velocity_model": "a table or a file",
+    "waveforms": "the records",
 }
 
 #: The options, each with its meaning, the same in every program. Limits begin
 #: with min_ or max_, numbers of something with n_.
 OPTIONS = {
+    "covariance": "how the noise of the data is described",
     "fill_cc": "correlation of the differential times that have none",
+    "freqmax": "upper end of the band (Hz)",
+    "freqmin": "lower end of the band (Hz)",
+    "horizontal_spacing": "spacing of the trial positions (m)",
     "max_rms": "largest RMS residual that is accepted (s)",
+    "mechanism": "strike, dip and rake of a fixed mechanism (degrees)",
     "min_good_cc": "correlation from which a time is good; the others are used too",
     "min_obs": "fewest times that must link two events",
+    "mode": "what the moment tensor can be",
     "n_bootstrap": "number of bootstrap resamples",
+    "noise_length": "length of the noise before the records' window (s)",
+    "search_radius": "half the width of the square of trial positions (m)",
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
+    "time_shift": "first and last trial time after the origin time (s)",
+    "trial_depths": "depths that are tried (m)",
+    "window_length": "length of the records' window (s)",
 }
 
 PACKAGES = sorted({name.rpartition(".")[0] for name in PROGRAMS})

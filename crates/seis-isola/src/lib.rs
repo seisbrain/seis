@@ -59,7 +59,7 @@ pub mod signal;
 pub mod uncertainty;
 
 pub use covariance::Kind;
-pub use driver::{Arrays, Elementary, Inputs, Output, Params, Replicates, run};
+pub use driver::{Arrays, Elementary, Inputs, Output, Params, Solutions, run};
 pub use error::{IsolaError, Result};
 pub use search::Mode;
 pub use signal::Motion;

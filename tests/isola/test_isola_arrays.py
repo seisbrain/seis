@@ -1,5 +1,5 @@
-"""`seis.source.isola.moment_tensors_arrays` and its binding: synthetic
-truth, chunks, zero copy, validation, fuzzing and thread determinism."""
+"""The search of `seis.source.isola`'s binding: synthetic truth, chunks, zero copy,
+validation, fuzzing and thread determinism."""
 
 from __future__ import annotations
 
@@ -8,11 +8,10 @@ import sys
 
 import numpy as np
 import pytest
-from isola_helpers import elementary_arrays, synthetic_data
+from isola_helpers import elementary_arrays, solve, synthetic_data
 from seis._seis import isola as _isola
 from shared import Draws, run_fuzz, run_with_threads
 
-import seis.source.isola as isola
 from seis import source
 from seis.test import assert_runs_on_seis_pool
 
@@ -25,15 +24,14 @@ PLAIN = dict(
     freqmin=0.0,
     freqmax=np.inf,
     motion="displacement",
-    time_shift_min=-3.0,
-    time_shift_max=3.0,
+    time_shift=(-3.0, 3.0),
     n_samples=0,
     n_bootstrap=0,
 )
 
 
 def run(data, g, **kw):
-    return isola.moment_tensors_arrays(data, g, **(PLAIN | kw))
+    return solve(data, g, **(PLAIN | kw))
 
 
 def best(out):
@@ -51,12 +49,9 @@ def test_noise_free_truth(mode, truth):
     np.testing.assert_allclose(best(out), truth, atol=1e-6 * np.linalg.norm(truth))
     assert out["variance_reduction"][1, out["best_shift"]] > 1 - 1e-9
     assert out["correlation"][1, out["best_shift"]] == pytest.approx(1.0, abs=1e-9)
-    assert out["point_shift"][1] == out["best_shift"]
     np.testing.assert_allclose(
         out["synthetic"], out["data"], atol=1e-6 * np.abs(data).max()
     )
-    assert np.all(out["station_variance_reduction"] > 1 - 1e-9)
-    assert out["passes"] == 1
     assert out["probability"].sum() == pytest.approx(1.0)
     assert out["probability"].argmax() == np.ravel_multi_index(
         (1, out["best_shift"]), out["probability"].shape
@@ -73,7 +68,7 @@ def test_double_couple_and_fixed():
     data = synthetic_data(g, 2, dc)
     for kw in (
         dict(mode="double_couple"),
-        dict(mode="fixed", mechanism=(120, 40, -70)),
+        dict(mode="fixed", mechanism=(120.0, 40.0, -70.0)),
     ):
         out = run(data, g, **kw)
         assert out["best_point"] == 2
@@ -82,7 +77,7 @@ def test_double_couple_and_fixed():
     assert out["constrained"].dtype == bool
     # A strike of 0 is used as given (ISOLA makes it 0.1; PORTING.md).
     north = double_couple_tensor(0.0, 90.0, 0.0, 1e15)
-    out = run(synthetic_data(g, 0, north), g, mode="fixed", mechanism=(0, 90, 0))
+    out = run(synthetic_data(g, 0, north), g, mode="fixed", mechanism=(0.0, 90.0, 0.0))
     np.testing.assert_array_equal(best(out)[:3], 0.0)
     np.testing.assert_allclose(best(out), north, atol=1e-6 * 1e15)
 
@@ -107,22 +102,18 @@ def test_callable_chunks_match_the_array():
         np.testing.assert_array_equal(got["tensor"], want["tensor"])
         np.testing.assert_array_equal(got["correlation"], want["correlation"])
         assert calls[0][0] == 0
-    with pytest.raises(ValueError, match="n_points"):
-        run(data, chunk)
 
 
-def test_posterior_bootstrap_and_jackknife():
+def test_posterior_and_bootstrap():
     """The uncertainty outputs: samples by cell probability, one solution
-    per replicate and left-out station, reproducible by seed."""
+    per replicate, reproducible by seed."""
     g = elementary_arrays(n_points=3)
     rng = np.random.default_rng(1)
     data = (
         synthetic_data(g, 0, M)
         + 0.05 * np.abs(M).max() * rng.standard_normal((4, 3, 200)) * np.abs(g).max()
     )
-    kw = dict(
-        mode="full", n_samples=400, n_bootstrap=20, n_best=2, jackknife=True, seed=3
-    )
+    kw = dict(mode="full", n_samples=400, n_bootstrap=20, seed=3)
     out = run(data, g, **kw)
     p = out["probability"]
     assert np.isclose(np.nansum(p), 1.0)
@@ -132,11 +123,7 @@ def test_posterior_bootstrap_and_jackknife():
     np.add.at(counts, (s["point"], s["shift"]), 1)
     np.testing.assert_allclose(counts / 400, p, atol=1 / 400 + 1e-12)
     b = out["bootstrap"]
-    assert len(b["replicate"]) == 40 and set(b["replicate"]) == set(range(20))
-    assert np.all(np.diff(b["variance_reduction"].reshape(20, 2), axis=1) <= 0)
-    j = out["jackknife"]
-    assert sorted(j["station"]) == [0, 1, 2, 3]
-    assert np.isfinite(out["model_covariance"]).all()
+    assert b["tensor"].shape == (20, 6) and len(np.unique(b["tensor"][:, 0])) == 20
     again = run(data, g, **kw)
     np.testing.assert_array_equal(again["samples"]["tensor"], s["tensor"])
     other = run(data, g, **(kw | dict(seed=4)))
@@ -156,17 +143,13 @@ def test_covariances(covariance):
     out = run(data, g, mode="full", covariance=covariance, noise=noise)
     assert out["best_point"] == 1 and out["shifts"][out["best_shift"]] == 0.0
     np.testing.assert_allclose(best(out), M, atol=0.05 * np.linalg.norm(M))
-    assert out["passes"] == (1 if covariance == "noise" else 2)
-    assert np.isnan(out["data_variance"])
-    assert 0 < out["variance_reduction_cd"] <= 1
     # The correlation of the whitened records never exceeds 1.
     assert np.nanmax(out["correlation"]) <= 1 + 1e-12
 
 
 def test_weights_bands_and_data_variance():
-    """A zero weight leaves a component out (its records do not matter,
-    its fit is still reported); per-station bands; ISOLA's default data
-    variance from the farthest station, or the weakest without distances."""
+    """A zero weight leaves a component out (its records do not matter); per-station
+    bands; ISOLA's default data variance, from the farthest station used."""
     g = elementary_arrays()
     data = synthetic_data(g, 1, M)
     w = np.ones((4, 3))
@@ -175,7 +158,7 @@ def test_weights_bands_and_data_variance():
         weights=w,
         freqmin=[0.01, 0.02, 0.0, 0.01],
         freqmax=[0.3, 0.2, 0.4, np.inf],
-        distance=[1e4, 5e4, 2e4, 3e4],
+        distance=[1e4, 5e4, 6e4, 3e4],
         mode="full",
         n_samples=10,
     )
@@ -184,17 +167,11 @@ def test_weights_bands_and_data_variance():
     spoiled[2] *= -3.0
     other = run(spoiled, g, **kw)
     np.testing.assert_array_equal(other["tensor"], out["tensor"])
-    assert np.all(other["station_variance_reduction"][2] < 0)
-    assert np.all(out["station_variance_reduction"] > 1 - 1e-9)
     peak = np.abs(out["data"][1]).max()
-    assert out["data_variance"] == pytest.approx(peak**2)
-    assert run(data, g, data_variance=2.0, n_samples=10)["data_variance"] == 2.0
-    quiet = data.copy()
-    quiet[0] *= 1e-3
-    weakest = run(quiet, g, n_samples=10)
-    assert weakest["data_variance"] == pytest.approx(
-        np.abs(weakest["data"][0]).max() ** 2
-    )
+    for variance, same in ((peak**2, True), (2.0, False)):
+        given = run(data, g, data_variance=variance, **kw)
+        samples = (x["samples"]["tensor"] for x in (given, out))
+        assert np.array_equal(*samples) == same
 
 
 def test_inputs_reach_rust_without_copies():
@@ -207,20 +184,16 @@ def test_inputs_reach_rust_without_copies():
         distance=np.full(4, 1e4),
         noise=np.ones((4, 3, 50)),
     )
-    out = isola.moment_tensors_arrays(
-        data, g, **(PLAIN | arrays), _debug_input_addresses=True
-    )
+    ones = dict(n_points=3, chunk_points=3)
+    given = dict(data=data, elementary=lambda a, b: g[a:b], sampling_rate=1.0)
+    out = _isola.moment_tensors(**given, **arrays, **ones, _debug_input_addresses=True)
     seen = out["_input_addresses"]
     assert seen["data"] == data.ctypes.data
-    assert seen["elementary"] == g.ctypes.data
+    assert seen["elementary[0]"] == g.ctypes.data
     for key, value in arrays.items():
         assert seen[key] == value.ctypes.data, key
-    out = isola.moment_tensors_arrays(
-        data,
-        lambda a, b: g[a:b],
-        **(PLAIN | dict(n_points=3, chunk_points=2)),
-        _debug_input_addresses=True,
-    )
+    chunks = dict(n_points=3, chunk_points=2)
+    out = run(data, lambda a, b: g[a:b], **chunks, _debug_input_addresses=True)
     assert out["_input_addresses"]["elementary[0]"] == g.ctypes.data
     assert out["_input_addresses"]["elementary[1]"] == g[2:].ctypes.data
     assert "_input_addresses" not in run(data, g)
@@ -230,7 +203,7 @@ def test_outputs_are_moved_not_copied():
     g = elementary_arrays()
     out = run(synthetic_data(g, 0, M), g, n_samples=20, n_bootstrap=2)
     arrays = {k: v for k, v in out.items() if isinstance(v, np.ndarray)}
-    for part in ("samples", "bootstrap", "jackknife"):
+    for part in ("samples", "bootstrap"):
         arrays |= {f"{part}.{k}": v for k, v in out[part].items()}
     assert {"tensor", "data", "samples.tensor"} <= set(arrays)
     for key, arr in arrays.items():
@@ -241,13 +214,13 @@ def test_outputs_are_moved_not_copied():
     ("kw", "match"),
     [
         (dict(mode="best"), "mode"),
-        (dict(mode="fixed"), "mechanism"),
+        (dict(mode="fixed"), "mechanism: the fixed mode needs one"),
+        (dict(mechanism=(1.0, 2.0, 3.0)), "mechanism: has no effect"),
         (dict(covariance="white"), "covariance"),
-        (dict(time_shift_min=5.0, time_shift_max=1.0), "ordered"),
+        (dict(time_shift=(5.0, 1.0)), "in order"),
         (dict(time_shift_step=0.0), "time_shift_step"),
-        (dict(time_shift_max=500.0), "shorter than the records"),
+        (dict(time_shift=(0.0, 500.0)), "shorter than the records"),
         (dict(regularization=-1.0), "regularization"),
-        (dict(n_best=0), "n_best"),
         (dict(data_variance=0.0), "data_variance"),
         (dict(covariance="toeplitz", covariance_iterations=0), "covariance_iterations"),
         (dict(covariance="noise"), "noise"),
@@ -265,7 +238,7 @@ def test_bad_inputs(kw, match):
 def test_bad_arrays():
     g = elementary_arrays()
     data = synthetic_data(g, 0, M)
-    with pytest.raises(ValueError, match="3-D"):
+    with pytest.raises(ValueError, match="3"):
         run(data[0], g)
     with pytest.raises(ValueError, match="elementary"):
         run(data, g[:, :2])
@@ -279,7 +252,7 @@ def test_bad_arrays():
         run(data, lambda a, b: 1 / 0, n_points=3)
     with pytest.raises(TypeError, match="unexpected keyword"):
         _isola.check_params(colour="red")
-    _isola.check_params(mode="full", seed=3)
+    _isola.check_params(mode="full", seed=3, datum=0.0)
 
 
 class IsolaDraws(Draws):
@@ -304,20 +277,18 @@ def build(d: IsolaDraws):
         freqmin=d.choice([0.0, 0.01, -1.0, np.nan]),
         freqmax=d.choice([np.inf, 0.2, 0.0]),
         mode=d.choice(["full", "deviatoric", "double_couple", "fixed"]),
-        mechanism=d.choice([(10.0, 50.0, 80.0), (np.nan, 0.0, 0.0)]),
+        mechanism=d.choice([None, (10.0, 50.0, 80.0), (np.nan, 0.0, 0.0)]),
         covariance=d.choice(["none", "exponential", "toeplitz", "nonstationary"]),
-        time_shift_min=d.choice([-2.0, 0.0, np.inf]),
-        time_shift_max=d.choice([2.0, 0.0, -5.0]),
+        time_shift=(d.choice([-2.0, 0.0, np.inf]), d.choice([2.0, 0.0, -5.0])),
         n_samples=d.integer(0, 30),
         n_bootstrap=d.integer(0, 3),
-        jackknife=d.boolean(),
     )
     return data, g, kw
 
 
 def check(case):
     data, g, kw = case
-    out = isola.moment_tensors_arrays(data, g, **kw)
+    out = solve(data, g, **kw)
     return out["tensor"].shape[0] == g.shape[0]
 
 
@@ -333,16 +304,15 @@ def test_fuzz_never_crashes(sampled):
 SCRIPT = """
 import pickle, sys
 import numpy as np
-from isola_helpers import elementary_arrays, synthetic_data
-import seis.source.isola as isola
+from isola_helpers import elementary_arrays, solve, synthetic_data
 g = elementary_arrays(n_points=6, n_stations=5, n=160, seed=2)
 m = 1e15 * np.array([0.8, -0.3, -0.5, 0.4, -0.2, 0.6])
 rng = np.random.default_rng(5)
 data = synthetic_data(g, 4, m) + 1e-3 * rng.standard_normal((5, 3, 160)) * 1e15
-out = isola.moment_tensors_arrays(
+out = solve(
     data, g, sampling_rate=1.0, freqmin=0.01, freqmax=0.3, mode="full",
-    time_shift_min=-4, time_shift_max=4, n_samples=300, n_bootstrap=12,
-    n_best=2, jackknife=True, covariance="toeplitz", seed=8,
+    time_shift=(-4.0, 4.0), n_samples=300, n_bootstrap=12, covariance="toeplitz",
+    seed=8,
 )
 sys.stdout.buffer.write(pickle.dumps(out))
 """
@@ -351,28 +321,28 @@ sys.stdout.buffer.write(pickle.dumps(out))
 def test_thread_count_does_not_change_results():
     here = os.path.dirname(os.path.abspath(__file__))
     one, _ = run_with_threads(SCRIPT, path=[here, os.path.dirname(here)])
-    assert len(one["bootstrap"]["point"]) == 24 and len(one["samples"]["point"]) == 300
+    assert len(one["bootstrap"]["point"]) == 12 and len(one["samples"]["point"]) == 300
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
 def test_runs_on_the_seis_pool():
     assert_runs_on_seis_pool(
         "import numpy as np\n"
-        "import seis.source.isola as isola\n"
+        "from seis._seis import isola\n"
         "g = np.random.default_rng(0).standard_normal((40, 6, 3, 6, 400))\n"
-        "isola.moment_tensors_arrays(g[3].sum(axis=2), g, sampling_rate=1.0,"
-        " freqmin=0.0, freqmax=np.inf, mode='full', n_samples=0, n_bootstrap=50)\n",
+        "ones = np.ones(6)\n"
+        "isola.moment_tensors(g[3].sum(axis=2), lambda a, b: g[a:b], np.ones((6, 3)),"
+        " 0 * ones, np.inf * ones, 1.0, ones, n_points=40, chunk_points=40,"
+        " mode='full', n_samples=0, n_bootstrap=50)\n",
         threads=3,
     )
 
 
 def test_decomposition_of_the_best_tensor():
-    """The decomposition of seis.source agrees with the coefficients."""
+    """That of seis.source."""
     g = elementary_arrays()
     out = run(synthetic_data(g, 0, M), g, mode="full")
     parts = source.decompose_moment_tensor(best(out)).iloc[0]
     assert parts["scalar_moment"] == pytest.approx(
         np.sqrt((M[:3] ** 2).sum() + 2 * (M[3:] ** 2).sum()) / np.sqrt(2), rel=1e-6
     )
-    a = out["coefficients"][out["best_point"], out["best_shift"]]
-    assert a[5] == pytest.approx(M[:3].mean(), abs=1e-6 * np.abs(M).max())

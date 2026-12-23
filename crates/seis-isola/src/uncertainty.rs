@@ -1,6 +1,6 @@
 //! Uncertainty: posterior samples over the space-time grid (Vackář et
 //! al., 2017, eqs. 5-7), Bayesian-bootstrap station weights (BaBoo;
-//! Zahradník & Sokos, 2026) and the selection of the best cells.
+//! Zahradník & Sokos, 2026).
 
 use rayon::prelude::*;
 use seis_core::rng::Rng;
@@ -14,40 +14,6 @@ pub const POSTERIOR_STREAM: u64 = 1 << 40;
 
 /// The random stream of the posterior's allocation of samples to cells.
 pub const ALLOCATION_STREAM: u64 = 1 << 41;
-
-/// One solution kept by a bootstrap or jackknife replicate.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Candidate {
-    /// Trial source index.
-    pub point: usize,
-    /// Time shift index.
-    pub shift: usize,
-    /// Coefficients.
-    pub a: [f64; 6],
-    /// Correlation.
-    pub correlation: f64,
-    /// Variance reduction.
-    pub variance_reduction: f64,
-}
-
-/// Candidates ordered by correlation (descending, as the best solution
-/// is chosen: with a covariance, of the whitened data), then point and
-/// shift; NaN last.
-pub fn rank(c: &mut [Candidate]) {
-    let key = |c: &Candidate| {
-        if c.correlation.is_nan() {
-            f64::NEG_INFINITY
-        } else {
-            c.correlation
-        }
-    };
-    c.sort_by(|x, y| {
-        key(y)
-            .total_cmp(&key(x))
-            .then(x.point.cmp(&y.point))
-            .then(x.shift.cmp(&y.shift))
-    });
-}
 
 /// BaBoo's station weights of replicate `r`: a flat Dirichlet sample
 /// over the `used` stations, squared (it multiplies data and elementary
@@ -236,25 +202,6 @@ mod tests {
         assert_abs_diff_eq!(roots, 1.0, epsilon = 1e-12);
         assert_eq!(w, bootstrap_weights(7, 3, &[true, false, true, true]));
         assert_ne!(w, bootstrap_weights(7, 4, &[true, false, true, true]));
-    }
-
-    #[test]
-    fn ranking() {
-        // by correlation, not variance reduction (which a covariance
-        // makes differ)
-        let c = |p, corr| Candidate {
-            point: p,
-            shift: 0,
-            a: [0.0; 6],
-            correlation: corr,
-            variance_reduction: -corr,
-        };
-        let mut v = vec![c(0, 0.1), c(1, f64::NAN), c(2, 0.5), c(3, 0.5)];
-        rank(&mut v);
-        assert_eq!(
-            v.iter().map(|c| c.point).collect::<Vec<_>>(),
-            vec![2, 3, 0, 1]
-        );
     }
 
     #[test]

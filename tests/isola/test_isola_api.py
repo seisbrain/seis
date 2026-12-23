@@ -13,7 +13,6 @@ import pytest
 from isola_helpers import (
     DEPTHS,
     MODEL,
-    QUICK,
     RATE,
     STATIONS,
     T0,
@@ -22,8 +21,10 @@ from isola_helpers import (
     TRUTH,
     catalog,
     dataset,
+    quick,
     records,
 )
+from seis._seis import isola as _isola
 from shared import restated, slow
 
 import seis
@@ -59,7 +60,7 @@ def run(*args, **kw):
             stations,
             None,
             stream,
-            **({"store": d.store, "mode": "full"} | QUICK | kw),
+            **quick(**{"store": d.store, "mode": "full"} | kw),
         )
 
 
@@ -123,7 +124,7 @@ def test_double_couple_mode_and_source_time_function(monkeypatch):
         STATIONS,
         records(dc),
         mode="double_couple",
-        n_samples=0,
+        settings={"n_samples": None},
         n_bootstrap=0,
     )
     fm = out[0].preferred_focal_mechanism()
@@ -143,9 +144,9 @@ def test_double_couple_mode_and_source_time_function(monkeypatch):
             STATIONS,
             records(dc, source_time_function=shape, duration=duration),
             mode="deviatoric",
-            source_time_function=shape,
-            source_duration=duration,
-            n_samples=0,
+            settings=dict(
+                source_time_function=shape, source_duration=duration, n_samples=0
+            ),
             n_bootstrap=0,
         )
         mt = out[0].preferred_focal_mechanism().moment_tensor
@@ -176,19 +177,23 @@ def test_double_couple_mode_and_source_time_function(monkeypatch):
             assert a.stats.starttime == b.stats.starttime
             scale = np.abs(b.data).max()
             np.testing.assert_allclose(a.data, b.data, atol=1e-2 * scale)
-    arrays = isola.core.moment_tensors_arrays
+    arrays = _isola.moment_tensors
 
     def refused(*args, **kw):
         out = arrays(*args, **kw)
         return out | {"constrained": np.zeros_like(out["constrained"])}
 
-    monkeypatch.setattr(isola.core, "moment_tensors_arrays", refused)
+    monkeypatch.setattr(
+        isola.core,
+        "_isola",
+        SimpleNamespace(**vars(_isola) | {"moment_tensors": refused}),
+    )
     out = run(
         catalog(),
         STATIONS,
         records(dc),
         mode="double_couple",
-        n_samples=0,
+        settings={"n_samples": None},
         n_bootstrap=0,
     )
     mt = out[0].preferred_focal_mechanism().moment_tensor
@@ -202,11 +207,12 @@ def test_fixed_mechanism_and_its_reverse():
     from seis.source import double_couple_tensor
 
     dc = double_couple_tensor(30.0, 60.0, 90.0, 1e15)
-    kw = dict(mode="fixed", n_samples=0, n_bootstrap=0)
+    kw = dict(mode="fixed", settings={"n_samples": None})
     out = run(catalog(), STATIONS, records(dc), mechanism=(30.0, 60.0, 90.0), **kw)
     fm = out[0].preferred_focal_mechanism()
     np.testing.assert_allclose(tensor_of(fm), dc, atol=2e-3 * 1e15)
     assert fm.moment_tensor.inversion_type == "double couple"
+    assert "Kagan" not in fm.comments[0].text  # (it would be 0)
     with pytest.warns(EventSkippedWarning, match="negative moment"):
         out = isola.moment_tensors(
             catalog(),
@@ -215,15 +221,7 @@ def test_fixed_mechanism_and_its_reverse():
             records(dc),
             store=dataset().store,
             mechanism=(30.0, 60.0, -90.0),
-            **(
-                QUICK
-                | kw
-                | dict(
-                    depths=[TRUE_DEPTH],
-                    time_shift_min=TRUE_SHIFT,
-                    time_shift_max=TRUE_SHIFT,
-                )
-            ),
+            **quick(**kw, trial_depths=TRUE_DEPTH, time_shift=(TRUE_SHIFT, TRUE_SHIFT)),
         )
     assert len(out[0].focal_mechanisms) == 0
 
@@ -279,7 +277,7 @@ def test_station_settings_and_warnings(monkeypatch):
             stream,
             store=d.store,
             station_settings=settings,
-            **QUICK,
+            **quick(),
         )
     fm = out[0].preferred_focal_mechanism()
     assert fm.moment_tensor.data_used[0].station_count == 3
@@ -318,8 +316,8 @@ def test_missing_flags_of_station_settings_are_the_default(dtype, missing):
 
 def test_missing_numbers_of_the_tables():
     """A missing one of any type is NaN: the band of the function, and no
-    weight or trial source."""
-    from seis.source.isola._catalog import check_station_settings, check_trial_sources
+    weight."""
+    from seis.source.isola._catalog import check_station_settings
 
     one = pd.DataFrame({"network": "XX", "station": ["A", "B"]})
     for column in (pd.array([pd.NA, 0.1], "Float64"), np.array([pd.NA, 0.1], object)):
@@ -327,20 +325,17 @@ def test_missing_numbers_of_the_tables():
         np.testing.assert_array_equal(out["freqmin"], [np.nan, 0.1])
         with pytest.raises(ValueError, match="weights must be finite"):
             check_station_settings(one.assign(weight=column))
-        trial = pd.DataFrame({"latitude": column, "longitude": 0.0, "depth": 1.0})
-        with pytest.raises(ValueError, match="finite"):
-            check_trial_sources(trial)
     with pytest.raises(ValueError, match=r"station_settings\.weight: must be numbers"):
         check_station_settings(one.assign(weight=pd.to_timedelta(1.0, unit="s")))
 
 
-def test_skipped_events_and_poor_fits():
+def test_skipped_events_and_poor_fits(monkeypatch):
     d = dataset()
     cat = catalog(2)
     cat[1].origins[0].depth = None
     with pytest.warns(EventSkippedWarning, match="position"):
         out = isola.moment_tensors(
-            cat, STATIONS, None, d.stream, store=d.store, **QUICK
+            cat, STATIONS, None, d.stream, store=d.store, **quick()
         )
     assert len(out[1].focal_mechanisms) == 0
     with (
@@ -353,7 +348,7 @@ def test_skipped_events_and_poor_fits():
             None,
             d.stream.slice(T0, T0 + 10),
             store=d.store,
-            **QUICK,
+            **quick(),
         )
     with pytest.warns(EventSkippedWarning, match="below the model"):
         isola.moment_tensors(
@@ -362,7 +357,7 @@ def test_skipped_events_and_poor_fits():
             None,
             d.stream,
             store=d.store,
-            **(QUICK | dict(depths=[-500.0])),
+            **quick(trial_depths=[-500.0]),
         )
     rng = np.random.default_rng(0)
     noisy = obspy.Stream(
@@ -372,16 +367,11 @@ def test_skipped_events_and_poor_fits():
         ]
     )
     with pytest.warns(PoorFitWarning, match="variance reduction"):
-        isola.moment_tensors(catalog(), STATIONS, None, noisy, store=d.store, **QUICK)
-    with pytest.warns(PoorFitWarning, match="condition number"):
+        isola.moment_tensors(catalog(), STATIONS, None, noisy, store=d.store, **quick())
+    monkeypatch.setattr(isola.core, "MAX_CONDITION_NUMBER", 1.0)
+    with pytest.warns(PoorFitWarning, match="condition number above 1:"):
         isola.moment_tensors(
-            catalog(),
-            STATIONS,
-            None,
-            d.stream,
-            store=d.store,
-            **QUICK,
-            max_condition_number=1.0,
+            catalog(), STATIONS, None, d.stream, store=d.store, **quick()
         )
 
 
@@ -396,63 +386,60 @@ def test_trial_grids_and_mapping_streams():
             {"smi:local/isola-test/0": d.stream},
             search_radius=1000.0,
             horizontal_spacing=1000.0,
-            depths=[TRUE_DEPTH],
-            n_samples=0,
+            trial_depths=[TRUE_DEPTH],
+            settings={"n_samples": 0},
             n_bootstrap=0,
         )
     centroid = out[0].preferred_focal_mechanism().moment_tensor.derived_origin_id
     o = centroid.get_referred_object()
     assert (o.latitude, o.longitude) == (0.0, 0.0)
     assert "of 9" in out[0].preferred_focal_mechanism().comments[0].text
-    points = pd.DataFrame({"latitude": 0.0, "longitude": 0.0, "depth": DEPTHS})
-    out = run(catalog(), STATIONS, d.stream, trial_sources=points, n_samples=0)
-    o = out[0].preferred_focal_mechanism().moment_tensor.derived_origin_id
-    assert o.get_referred_object().depth == TRUE_DEPTH
 
 
 def test_best_solution_at_an_end_of_the_search():
     """A `SearchEdgeWarning` names each end of the search that the best
     solution is at: the true depth as the shallowest trial depth, the
-    true shift as the last one, the epicentre as the southernmost trial
-    source. A search of one value has no ends, and the true source inside
-    of all of them gives no warning."""
+    true shift as the last one, the epicentre at the edge of the grid. A
+    search of one value has no ends, and the true source inside of all of them
+    gives no warning."""
 
-    def edges(**kw) -> list[str]:
-        kw = dict(n_samples=0, n_bootstrap=0) | kw
+    def edges(latitude=0.0, **kw) -> list[str]:
+        kw = dict(settings={"n_samples": 0}, n_bootstrap=0) | kw
+        cat = catalog()
+        cat[0].origins[0].latitude = latitude
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            run(catalog(), STATIONS, dataset().stream, **kw)
+            run(cat, STATIONS, dataset().stream, **kw)
         return [str(w.message) for w in caught if w.category is SearchEdgeWarning]
 
-    (message,) = edges(depths=DEPTHS[2:])
+    (message,) = edges(trial_depths=DEPTHS[2:])
     assert message.endswith("smi:local/isola-test/0 (depth 8000 m)")
-    (message,) = edges(time_shift_max=TRUE_SHIFT)
+    (message,) = edges(time_shift=(-3.0, TRUE_SHIFT))
     assert message.endswith("(time shift 1 s)")
-    north = pd.DataFrame(
-        {"latitude": [0.0, 0.005, 0.01], "longitude": 0.0, "depth": TRUE_DEPTH}
-    )
-    (message,) = edges(trial_sources=north)
-    assert message.endswith("(edge of the trial sources)")
-    (message,) = edges(depths=DEPTHS[:3], time_shift_min=TRUE_SHIFT)
+    # (the epicentre given 500 m too far south)
+    grid = dict(trial_depths=TRUE_DEPTH, search_radius=500.0, horizontal_spacing=500.0)
+    (message,) = edges(latitude=-500.0 / 110574.0, **grid)
+    assert message.endswith("(edge of the grid)")
+    (message,) = edges(trial_depths=DEPTHS[:3], time_shift=(TRUE_SHIFT, 3.0))
     assert message.endswith("(time shift 1 s, depth 8000 m)")
-    assert edges() == []
-    one = dict(time_shift_min=TRUE_SHIFT, time_shift_max=TRUE_SHIFT)
-    assert edges(depths=[TRUE_DEPTH], **one) == []
-    around = pd.concat([north, north.assign(latitude=-0.005)])
-    assert edges(trial_sources=around) == []
-    # a source above the surface is not searched, and is no end
-    above = pd.DataFrame({"latitude": [-0.01], "longitude": 0.0, "depth": -100.0})
-    (message,) = edges(trial_sources=pd.concat([above, north]))
-    assert message.endswith("(edge of the trial sources)")
-    # the edge of a grid, and of sources on both sides of 180 degrees
+    assert edges() == edges(**grid) == []
+    assert edges(trial_depths=TRUE_DEPTH, time_shift=(TRUE_SHIFT, TRUE_SHIFT)) == []
     grid = isola._catalog.trial_sources(
-        SimpleNamespace(latitude=60.0, longitude=20.0), None, [1e3, 2e3], 1e3, 2e3
+        SimpleNamespace(latitude=60.0, longitude=20.0), [1e3, 2e3], 1e3, 2e3
     )
     edge = grid["edge"].to_numpy().reshape(5, 5, 2)
     assert not edge[1:-1, 1:-1].any() and edge.sum() == 2 * 16
-    lon = pd.DataFrame({"latitude": 0.0, "longitude": [179.0, -180.0, -179.0]})
-    table = isola._catalog.with_edges(lon)
-    assert table["edge"].tolist() == [True, False, True]
+
+
+def test_time_shifts_without_a_solution_are_no_end():
+    """The first and last that have one are: before the origin time the waves
+    of the nearest stations end before the window starts."""
+    points = pd.DataFrame({"depth": [1e3], "edge": [False]})
+    ends = isola.core._search_ends
+    shifts = np.arange(-3.0, 4.0)
+    assert ends(points, 0, shifts, 2, np.arange(2, 7)) == ["time shift -1 s"]
+    assert ends(points, 0, shifts, 3, np.arange(2, 7)) == []
+    assert ends(points, 0, shifts, 3, np.array([3])) == []
 
 
 def test_store_from_the_velocity_model():
@@ -464,14 +451,14 @@ def test_store_from_the_velocity_model():
         STATIONS.iloc[:2],
         MODEL,
         d.stream.select(station="[AB]"),
-        **(QUICK | dict(depths=[7000.0, 8000.0], n_samples=0, n_bootstrap=0)),
+        **quick(
+            trial_depths=[7000.0, 8000.0], settings={"n_samples": 0}, n_bootstrap=0
+        ),
     )
     fm = out[0].preferred_focal_mechanism()
     assert fm.moment_tensor.variance_reduction > 95.0
     with pytest.warns(EventSkippedWarning, match="quarter"):
-        isola.moment_tensors(
-            catalog(), STATIONS, MODEL, d.stream, **(QUICK | dict(freqmax=0.9))
-        )
+        isola.moment_tensors(catalog(), STATIONS, MODEL, d.stream, **quick(freqmax=0.9))
 
 
 def test_store_of_a_trial_grid_from_the_velocity_model(monkeypatch):
@@ -485,11 +472,11 @@ def test_store_of_a_trial_grid_from_the_velocity_model(monkeypatch):
     from seis.greens import hspec96
 
     d = dataset()
-    kw = QUICK | dict(
-        depths=[TRUE_DEPTH],
+    kw = quick(
+        trial_depths=[TRUE_DEPTH],
         horizontal_spacing=1500.0,
         search_radius=3000.0,
-        n_samples=0,
+        settings={"n_samples": 0},
         n_bootstrap=0,
         mode="full",
     )
@@ -545,10 +532,10 @@ def test_store_of_a_station_near_the_epicentre():
         exact, src, stations, quantity="velocity", sampling_rate=2.0, datum=0.0
     )
     stream = spool.to_obspy().trim(T0 - 20, T0 + 200, pad=True, fill_value=0.0)
-    kw = QUICK | dict(
+    kw = quick(
         horizontal_spacing=1500.0,
         search_radius=3000.0,
-        n_samples=0,
+        settings={"n_samples": 0},
         n_bootstrap=0,
         mode="full",
     )
@@ -580,7 +567,7 @@ def test_store_beyond_hspec96s_limit(monkeypatch):
     stream = dataset().stream  # (made with hspec96)
     monkeypatch.setattr(hspec96, "compute", refuse)
     with pytest.raises(GreensStoreError, match=r"isola-test/0.*XX\.A.*2e10.*store="):
-        isola.moment_tensors(catalog(), STATIONS, MODEL, stream, **QUICK)
+        isola.moment_tensors(catalog(), STATIONS, MODEL, stream, **quick())
 
 
 @pytest.mark.parametrize(
@@ -590,14 +577,14 @@ def test_model_without_shear_velocities(model):
     """An error that names them, not a skipped event."""
     d = dataset()
     with pytest.raises(ValueError, match="vs"):
-        isola.moment_tensors(catalog(), STATIONS, model, d.stream, **QUICK)
+        isola.moment_tensors(catalog(), STATIONS, model, d.stream, **quick())
 
 
 @pytest.mark.parametrize("model", [MODEL[:0], MODEL.assign(top=[np.nan, 1.0, 2.0])])
 def test_model_without_layers(model):
     d = dataset()
     with pytest.raises(ValueError, match="velocity_model: must have layers"):
-        isola.moment_tensors(catalog(), STATIONS, model, d.stream, **QUICK)
+        isola.moment_tensors(catalog(), STATIONS, model, d.stream, **quick())
 
 
 @slow  # 90 s
@@ -691,14 +678,14 @@ def test_a_short_window():
             stations,
             MODEL,
             seis.Spool(patches),
-            depths=[TRUE_DEPTH],
+            trial_depths=[TRUE_DEPTH],
             freqmin=0.03,
             freqmax=0.1,
             window_length=30.0,
-            source_time_function="triangle",
-            source_duration=1.0,
+            settings=dict(
+                source_time_function="triangle", source_duration=1.0, n_samples=0
+            ),
             mode="full",
-            n_samples=0,
             n_bootstrap=0,
         )
     fm = out[0].preferred_focal_mechanism()
@@ -712,13 +699,28 @@ def test_a_short_window():
         (dict(freqmin=-1.0), "freqmin"),
         (dict(freqmin=0.2), "below freqmax"),
         (dict(horizontal_spacing=0.0), "horizontal_spacing"),
-        (dict(noise_duration=-1.0), "noise_duration"),
+        (dict(covariance="noise", noise_length=-1.0), "noise_length: must be"),
+        (dict(noise_length=400.0), "no other covariance uses it"),
+        (dict(search_radius=999.0), "search_radius: smaller than horizontal_spacing"),
+        (dict(time_shift=(-100.0, 5.0)), r"time_shift: must be shorter than .*100 s"),
+        (dict(time_shift=(5.0, -5.0)), "time_shift: must be finite and in order"),
+        (dict(mechanism=(1.0, 2.0, 3.0)), "mechanism: has no effect"),
+        (dict(mode="fixed"), "mechanism: the fixed mode needs"),
+        (dict(mode="fixed", mechanism=(1.0, 2.0)), "mechanism"),
         (dict(search_radius=-1.0), "search_radius"),
-        (dict(depths=[np.nan]), "depths"),
+        (dict(trial_depths=[np.nan]), "trial_depths"),
         (dict(window_length=0.0), "window_length"),
-        (dict(source_time_function="ramp"), "source_time_function"),
-        (dict(source_time_function="triangle"), "source_duration"),
-        (dict(max_condition_number=np.nan), "max_condition_number"),
+        (dict(settings={"source_time_function": "ramp"}), "source_time_function"),
+        (dict(settings={"source_time_function": "triangle"}), "source_duration"),
+        (dict(settings={"source_duration": 1.0}), "a step has none"),
+        (dict(settings={"source_duration": -1.0}), "source_duration: must"),
+        (dict(settings={"receiver_depth": np.inf}), "receiver_depth: must"),
+        (dict(settings={"moving_window": 9.0}), "'moving_window' has no effect with c"),
+        (
+            dict(covariance="noise", settings={"data_variance": 1.0}),
+            "'data_variance' has no effect with covariance='noise'",
+        ),
+        (dict(mode="double_couple"), "'n_samples' has no effect with mode='double"),
         (dict(station_settings=[1]), "DataFrame"),
         (dict(station_settings=pd.DataFrame({"network": ["XX"]})), "station"),
         (
@@ -743,20 +745,13 @@ def test_a_short_window():
             ),
             "weights",
         ),
-        (dict(trial_sources=[1]), "DataFrame"),
-        (dict(trial_sources=pd.DataFrame({"latitude": [0.0]})), "lacks"),
-        (
-            dict(
-                trial_sources=pd.DataFrame(
-                    {"latitude": [0.0], "longitude": np.nan, "depth": 1.0}
-                )
-            ),
-            "finite",
-        ),
         (dict(mode="best"), "mode"),
-        (dict(store=None), "velocity_model or a store"),
-        (dict(datum=-100.0), "above the model's top"),
-        (dict(covariance="noise", noise_duration=0.2), "0 sample.*2 or more"),
+        (dict(store=None), "either a velocity_model or a store"),
+        (dict(settings={"datum": -100.0}), "above the model's top"),
+        (
+            dict(covariance="noise", noise_length=0.2),
+            "2 or more samples, got 0.2 s, 0 at",
+        ),
     ],
 )
 def test_bad_parameters(kw, match):
@@ -780,12 +775,12 @@ def test_noise_covariance_and_receiver_depth():
             for tr in padded
         ]
     )
-    noise = dict(covariance="noise", noise_duration=110.0)
+    noise = dict(covariance="noise", noise_length=110.0)
     out = run(catalog(), STATIONS, noisy, **noise, n_bootstrap=0)
     fm = out[0].preferred_focal_mechanism()
     np.testing.assert_allclose(tensor_of(fm), TRUTH, atol=0.02 * np.linalg.norm(TRUTH))
     with pytest.raises(
-        ValueError, match=r"^noise_duration: needed .* window_length, 400"
+        ValueError, match=r"^noise_length: .* four times window_length \(400 s\)"
     ):
         run(catalog(), STATIONS, noisy, covariance="noise")
     with pytest.warns(MissingWaveformWarning, match=r"5 station.*noise before"):
@@ -795,11 +790,10 @@ def test_noise_covariance_and_receiver_depth():
             None,
             d.stream,
             store=d.store,
-            **noise,
-            **QUICK,
+            **quick(**noise),
         )
-    a = run(receiver_depth=0.0, n_samples=0, n_bootstrap=0)
-    b = run(n_samples=0, n_bootstrap=0)
+    a = run(settings={"receiver_depth": 0.0, "n_samples": 0}, n_bootstrap=0)
+    b = run(settings={"n_samples": 0}, n_bootstrap=0)
     fa, fb = (x[0].preferred_focal_mechanism() for x in (a, b))
     np.testing.assert_array_equal(tensor_of(fa), tensor_of(fb))
 
@@ -819,7 +813,13 @@ def test_infinite_elevations_are_errors(column, value, shown):
     with pytest.raises(
         ValueError, match=rf"station XX\.B: the .*{shown}.*must be finite"
     ):
-        run(catalog(), stations, dataset().stream, n_samples=0, n_bootstrap=0)
+        run(
+            catalog(),
+            stations,
+            dataset().stream,
+            settings={"n_samples": 0},
+            n_bootstrap=0,
+        )
 
 
 def test_stations_without_an_elevation_are_at_sea_level(result):
@@ -829,7 +829,7 @@ def test_stations_without_an_elevation_are_at_sea_level(result):
     d = dataset()
     with pytest.warns(AdjustedWarning, match=r"^1 station.*: XX\.B$") as w:
         out = isola.moment_tensors(
-            catalog(), stations, None, d.stream, store=d.store, mode="full", **QUICK
+            catalog(), stations, None, d.stream, store=d.store, **quick(mode="full")
         )
     assert [r.category for r in w].count(AdjustedWarning) == 1
     fm, want = (x[0].preferred_focal_mechanism() for x in (out, result))
@@ -846,13 +846,12 @@ def test_records_need_one_rate_and_aligned_components():
     late = obspy.Stream([restated(a[0], starttime=a[0].stats.starttime + 0.3), *a[1:]])
     with pytest.raises(ValueError, match="sampling rates of 1 and 2 Hz"):
         run(catalog(), STATIONS, slow + other)
-    for bad, kw in ((slow, {"sampling_rate": 2.0}), (late, {})):
-        with pytest.warns(MissingWaveformWarning, match="XX.A"):
-            out = isola.moment_tensors(
-                catalog(), STATIONS, None, bad + other, store=d.store, **QUICK, **kw
-            )
-        mt = out[0].preferred_focal_mechanism().moment_tensor
-        assert mt.data_used[0].station_count == 4
+    with pytest.warns(MissingWaveformWarning, match="XX.A"):
+        out = isola.moment_tensors(
+            catalog(), STATIONS, None, late + other, store=d.store, **quick()
+        )
+    mt = out[0].preferred_focal_mechanism().moment_tensor
+    assert mt.data_used[0].station_count == 4
 
 
 def test_catalog_helpers():
@@ -861,7 +860,7 @@ def test_catalog_helpers():
     from seis.source.isola import _catalog as C
 
     origin = SimpleNamespace(latitude=0.0, longitude=0.0, depth=8000.0)
-    points = C.trial_sources(origin, None, None, 1000.0, 0.0)
+    points = C.trial_sources(origin, None, 1000.0, 0.0)
     np.testing.assert_array_equal(points["depth"], 8000.0 + 1000.0 * np.arange(-5, 6))
 
 
@@ -871,10 +870,9 @@ ORIGIN = SimpleNamespace(
 )
 
 
-def _records(traces, inventory, missing, split=None, **kw):
+def _records(traces, inventory, missing, noise_length=None):
     """`_catalog.records()` of station A's ``traces`` with the receivers of
-    ``inventory``, those not used for whatever reason in ``missing``; ``kw``:
-    ``noise`` and ``noise_duration``."""
+    ``inventory``, those not used for whatever reason in ``missing``."""
     from seis.core.stations import StationLookup
     from seis.source.isola import _catalog as C
 
@@ -885,23 +883,21 @@ def _records(traces, inventory, missing, split=None, **kw):
         StationLookup(inventory),
         None,
         window_length=100.0,
-        sampling_rate=None,
         freqmin=0.02,
         freqmax=0.1,
         datum=0.0,
         receiver_depth=None,
         missing_waveforms=reasons,
         missing_stations=missing,
-        split_stations=[] if split is None else split,
         no_elevation=[],
-        **({"noise": False, "noise_duration": None, "motion": "velocity"} | kw),
+        noise_length=noise_length,
     )
     missing.extend(name for names in reasons.values() for name in names)
     return rec
 
 
 def test_noise_records():
-    """``noise_duration`` of noise before the window, aligned; stations without
+    """``noise_length`` of noise before the window, aligned; stations without
     it are left out."""
     rate, window = 2.0, 200  # 100 s
 
@@ -918,7 +914,7 @@ def test_noise_records():
         )
         return obspy.Trace(np.arange(n) - before * rate + offset, header=stats)
 
-    def noise(histories, noise_duration):
+    def noise(histories, noise_length):
         """The stations used, the length of their noise and those left out, of
         stations A and B whose Z N E traces start ``histories`` s before T0,
         checked sample by sample."""
@@ -928,8 +924,7 @@ def test_noise_records():
             for j, (c, before) in enumerate(zip("ZNE", starts, strict=True))
         ]
         lacking: list[str] = []
-        kw = dict(noise=True, noise_duration=noise_duration)
-        rec = _records(traces, STATIONS.iloc[:2], lacking, **kw)
+        rec = _records(traces, STATIONS.iloc[:2], lacking, noise_length)
         if rec is None:
             return None, 0, lacking
         # every station's window starts at T0, sample 0 of the ramps
@@ -949,13 +944,15 @@ def test_noise_records():
     assert noise(histories, 130.0) == ("AB", 260, [])
     assert noise(histories, 131.0) == ("A", 262, ["XX.B (x)"])
     assert noise(histories, 600.0) == (None, 0, ["XX.A (x)", "XX.B (x)"])
-    with pytest.raises(ValueError, match=r"0 sample.*2 or more"):
+    with pytest.raises(
+        ValueError, match=r"2 or more samples, got 0\.2 s, 0 at 2\.0 Hz"
+    ):
         noise(histories, 0.2)
     assert noise(histories, 1.0) == ("AB", 2, [])
 
 
 def test_records_take_traces_at_one_position():
-    """A station whose components are at different positions is left out."""
+    """A station whose components are at different positions is an error."""
     from seis.warnings import AdjustedWarning
 
     a = dataset().stream.select(station="A")
@@ -974,11 +971,10 @@ def test_records_take_traces_at_one_position():
         location=z.stats.location, channel=[tr.stats.channel for tr in (z, n, e)]
     )
     rows["latitude"] = rows["latitude"].to_numpy() + np.array([0.0, 0.0, 0.1])
-    split: list[str] = []
-    assert _records([z, n, e], rows, missing, split) is None
-    assert (missing, split) == ([], ["XX.A (x)"])
+    with pytest.raises(ValueError, match=r"at one place, not those of XX\.A \(x\)"):
+        _records([z, n, e], rows, missing)
     rows["latitude"] = inventory["latitude"].iloc[0]
-    assert _records([z, n, e], rows, missing, split) is not None
+    assert _records([z, n, e], rows, missing) is not None
 
 
 def test_patches_spools_and_files_give_the_same_tensor(tmp_path):
@@ -992,7 +988,7 @@ def test_patches_spools_and_files_give_the_same_tensor(tmp_path):
     stream.write(path, "MSEED")
 
     def result(records):
-        out = run(cat, STATIONS, records, mode="deviatoric", n_samples=0)
+        out = run(cat, STATIONS, records, mode="deviatoric", settings={"n_samples": 0})
         fm = out[0].preferred_focal_mechanism()
         return tensor_of(fm), [w.get_seed_string() for w in fm.waveform_id]
 
@@ -1024,12 +1020,14 @@ def test_a_log_channel_of_every_event():
             None,
             given,
             store=dataset().store,
-            **(QUICK | {"mode": "deviatoric", "n_samples": 0}),
+            **quick(mode="deviatoric", settings={"n_samples": 0}),
         )
     said = [str(w.message) for w in caught if w.category is MissingWaveformWarning]
     (message,) = (m for m in said if "LOG" in m)
     assert message.count(".A..LOG") == 1
-    want = run(catalog(), STATIONS, stream, mode="deviatoric", n_samples=0)[0]
+    want = run(
+        catalog(), STATIONS, stream, mode="deviatoric", settings={"n_samples": 0}
+    )[0]
     for event in out:
         fm = event.preferred_focal_mechanism()
         assert tensor_of(fm) == pytest.approx(
@@ -1064,20 +1062,19 @@ def test_records_of_a_patch():
     np.testing.assert_allclose(rec.start, [0.3], atol=1e-12)
     first = np.array([1000.0, 2000.0, 0.0]) + 10
     np.testing.assert_array_equal(rec.data[0], first[:, None] + np.arange(200))
-    # (of the units a patch states, and of codes that name one channel)
-    stated = patch.update_attrs(data_units="m/s")
-    assert _records(stated, STATIONS.iloc[:1], missing) is not None
-    for units, right, motion in (
-        ("m/s", "m", "displacement"),
-        ("m", "m/s", "velocity"),
-    ):
-        with pytest.raises(ValueError, match=rf"not in {right}: .*{motion}"):
-            _records(
-                patch.update_attrs(data_units=units),
-                STATIONS.iloc[:1],
-                missing,
-                motion=motion,
-            )
+    # (of the motion that a patch states, and of codes that name one channel)
+    assert rec.motion == "velocity"
+    for units, motion in (("m/s", "velocity"), ("m", "displacement")):
+        stated = patch.update_attrs(data_units=units)
+        assert _records(stated, STATIONS.iloc[:1], missing).motion == motion
+    for units in ("m/s^2", "counts"):
+        with pytest.raises(ValueError, match="must all be velocity or all displacem"):
+            stated = patch.update_attrs(data_units=units)
+            _records(stated, STATIONS.iloc[:1], missing)
+    vertical, others = (patch.select(channel=c) for c in ("HHZ", "HH[NE]"))
+    mixed = [vertical.update_attrs(data_units="m"), others]
+    with pytest.raises(ValueError, match="must all be velocity or all displacement"):
+        _records(mixed, STATIONS.iloc[:1], missing)
     labels["channel"] = ("channel", ["HHE", "HHZ", "HHZ"])
     twice = seis.Patch(patch.data, labels, ("channel", "time"))
     north = patch.select(channel="HHN")
@@ -1110,24 +1107,27 @@ def test_gaps_and_the_first_instrument():
     assert [c for *_, c in _records(two, inventory, []).channels] == codes[4:]
 
 
-def test_components_at_different_positions():
-    """A station whose three channels are at different positions is not
-    used, with one warning."""
-    from seis.warnings import AdjustedWarning
-
+def test_displacement_gives_the_tensor_of_velocity(result):
+    """What the records state decides, not an option."""
     d = dataset()
-    a = d.stream.select(station="A")
-    rows = pd.concat([STATIONS.iloc[:1]] * 3).assign(
-        location=a[0].stats.location, channel=[tr.stats.channel for tr in a]
+    spool = seis.spool(d.stream)
+    moved = seis.Spool([patch.integrate("time") for patch in spool])
+    moved = seis.Spool([patch.update_attrs(data_units="m") for patch in moved])
+    fm = run(catalog(), STATIONS, moved)[0].preferred_focal_mechanism()
+    np.testing.assert_allclose(tensor_of(fm), TRUTH, atol=0.02 * np.linalg.norm(TRUTH))
+
+
+def test_the_function_with_isolas_errors(result):
+    """The same source, and errors of ISOLA's norm: those over the root of the
+    sample interval."""
+    d = dataset()
+    out = isola.legacy.moment_tensors(
+        catalog(), STATIONS, None, d.stream, **quick(store=d.store, mode="full")
     )
-    rows["latitude"] = rows["latitude"].to_numpy() + np.array([0.0, 0.0, 0.1])
-    stations = pd.concat([rows, STATIONS.iloc[1:]])
-    with pytest.warns(AdjustedWarning, match="components at different"):
-        out = isola.moment_tensors(
-            catalog(), stations, None, d.stream, store=d.store, **QUICK
-        )
-    used = out[0].preferred_focal_mechanism().moment_tensor.data_used
-    assert [u.station_count for u in used] == [4]
+    old, new = (x[0].preferred_focal_mechanism() for x in (out, result))
+    np.testing.assert_allclose(tensor_of(old), tensor_of(new), rtol=1e-3)
+    old, new = (x.moment_tensor.tensor.m_rr_errors.uncertainty for x in (old, new))
+    assert old / new == pytest.approx(np.sqrt(RATE), rel=0.2)
 
 
 def test_records_take_the_covering_segment_and_its_instrument():

@@ -5,7 +5,6 @@ and waveforms, and its result rows, all in SI base units.
 
 from __future__ import annotations
 
-import math
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -14,9 +13,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from seis._seis.patch import same_units
 from seis.core._checks import floats
 from seis.core._keys import pydantic_schema
-from seis.core._lanes import MOTION, Lanes, equal_rates, same_rate
+from seis.core._lanes import MOTION, Lanes, equal_rates
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.proj import Projection
@@ -88,23 +88,17 @@ def check_station_settings(settings: pd.DataFrame | None) -> pd.DataFrame | None
     return out.reset_index(drop=True)
 
 
-def trial_sources(
-    origin, trial: pd.DataFrame | None, depths, spacing: float, extent: float
-) -> pd.DataFrame:
+def trial_sources(origin, depths, spacing: float, extent: float) -> pd.DataFrame:
     """
-    The trial sources of an event: ``trial`` (latitude, longitude, depth)
-    as given, else a grid around the origin: ``depths`` (m below sea
-    level; the origin's depth plus `DEPTH_OFFSETS` if None) under every
-    node of a square of half-width ``extent`` and spacing ``spacing`` (m)
+    The trial sources of an event, a grid around its origin: ``depths`` (m below
+    sea level, increasing; the origin's depth plus `DEPTH_OFFSETS` if None) under
+    every node of a square of half-width ``extent`` and spacing ``spacing`` (m)
     centred on the epicentre, the nodes ordered south to north, then
-    west to east, each with its depths in increasing order. ``edge`` is
-    whether a node is on the edge of the square (none of a single node).
+    west to east. ``edge`` is whether a node is on the edge of the square (none
+    of a single node).
     """
-    if trial is not None:
-        return trial
     if depths is None:
         depths = origin.depth + DEPTH_OFFSETS
-    depths = np.sort(np.atleast_1d(np.asarray(depths, dtype=np.float64)))
     n = int(np.floor(extent / spacing + 1e-9)) if extent > 0 else 0
     axis = spacing * np.arange(-n, n + 1)
     y, x = np.meshgrid(axis, axis, indexing="ij")
@@ -127,39 +121,6 @@ def trial_sources(
 DEPTH_OFFSETS = 1000.0 * np.arange(-5.0, 6.0)
 
 
-def check_trial_sources(trial) -> pd.DataFrame | None:
-    """``trial_sources`` as float columns latitude, longitude and depth, or
-    None; ``ValueError`` for a bad table."""
-    if trial is None:
-        return None
-    if not isinstance(trial, pd.DataFrame):
-        raise ValueError(
-            f"trial_sources must be a DataFrame, not {type(trial).__name__}"
-        )
-    missing = {"latitude", "longitude", "depth"} - set(trial.columns)
-    if missing:
-        raise ValueError(f"trial_sources lacks the columns {sorted(missing)}")
-    out = pd.DataFrame(
-        {
-            c: floats(trial[c], f"trial_sources.{c}")
-            for c in ("latitude", "longitude", "depth")
-        }
-    )
-    if not len(out) or not np.isfinite(out.to_numpy()).all():
-        raise ValueError("trial_sources must have rows of finite values")
-    return out
-
-
-def with_edges(points: pd.DataFrame) -> pd.DataFrame:
-    """Trial sources of a table with ``edge``: whether one is the farthest
-    north, south, east or west of several."""
-    lon = points["longitude"]
-    # (the longitudes around the first one, for sources across 180 degrees)
-    at = points[["latitude"]].assign(longitude=(lon - lon.iloc[0] + 180.0) % 360.0)
-    ends = ((at == at.min()) | (at == at.max())) & (at.min() < at.max())
-    return points.assign(edge=ends.any(axis=1))
-
-
 @dataclass
 class Records:
     """
@@ -169,7 +130,8 @@ class Records:
     (station, 3; the median of up to a window of each record before the origin
     time, 0 of one that starts there), ``weights`` (station, 3), the
     per-station bands, ``start`` (s after the origin
-    of each station's first sample) and the channels used.
+    of each station's first sample), the channels used and the ``motion`` of
+    ``data``, "velocity" or "displacement".
     """
 
     stations: pd.DataFrame
@@ -182,6 +144,7 @@ class Records:
     start: np.ndarray
     channels: list[tuple[str, str, str, str]]
     sampling_rate: float
+    motion: str
 
 
 #: Why a station whose records end too early, or begin too late, is not used.
@@ -190,7 +153,7 @@ TOO_SHORT = (
 )
 
 #: Why a station whose window is there, but not the noise, is not used.
-NO_NOISE = "without the noise before the window (noise_duration=)"
+NO_NOISE = "without the noise before the window (noise_length=)"
 
 
 def _instruments(lanes: Lanes) -> dict[tuple[str, str], list[dict[str, list[int]]]]:
@@ -231,10 +194,7 @@ def _why_not(
     """Why none of a station's instruments has a window of ``length`` s from
     the origin time on."""
     if not own:
-        return (
-            "without three components (Z, N, E, or 1, 2 rotated to N, E) at the "
-            "sampling rate used"
-        )
+        return "without three components (Z, N, E, or 1, 2 rotated to N, E)"
 
     def reach(ks: list[int]) -> bool:
         """Whether the records ``ks`` begin and end outside of the window."""
@@ -276,40 +236,33 @@ def records(
     lookup: StationLookup,
     settings: pd.DataFrame | None,
     *,
-    window_length: float | None,
-    sampling_rate: float | None,
+    window_length: float,
     freqmin: float,
     freqmax: float,
-    noise: bool,
-    noise_duration: float | None,
+    noise_length: float | None,
     datum: float | None,
     receiver_depth: float | None,
-    motion: str,
     missing_waveforms: dict[str, list[str]],
     missing_stations: list,
-    split_stations: list,
     no_elevation: list,
 ) -> Records | None:
     """
     The usable records of an event (a row of its ``origin``): every station of
     ``lanes`` (or of ``settings``) with coordinates and three components covering
-    the window of ``window_length`` (s) from the origin time on, of the records at
-    ``sampling_rate`` (None: that of all, else a ``ValueError``), and with
-    ``noise`` the ``noise_duration`` (s) before it; of several instruments, the
+    the window of ``window_length`` (s) from the origin time on, and the
+    ``noise_length`` (s) before it, if any; of several instruments, the
     first by location and channel code that has them. Each is at the receiver
     ``lookup`` resolves for its channels at the origin time. Stations left out
-    are added to ``missing_waveforms`` under the reason, ``missing_stations``
-    and, where the three components are at different positions,
-    ``split_stations``; those without an elevation, taken at sea level, to
-    ``no_elevation``. Patches that state other units than those of ``motion``
-    are refused, as are used channels of one patch with the same codes.
+    are added to ``missing_waveforms`` under the reason and to
+    ``missing_stations``; those without an elevation, taken at sea level, to
+    ``no_elevation``. ``ValueError`` for records of several sampling rates or
+    motions, for a station whose three components are at different positions and
+    for used channels of one patch with the same codes.
     """
     if settings is not None:
         wanted = list(zip(settings["network"], settings["station"], strict=True))
     else:
         wanted = list(lanes.by_station)
-    if sampling_rate is not None:
-        lanes = lanes.take(same_rate(lanes.rate, sampling_rate))
     event_id, origin_ns = origin.event_id, int(origin.time.value)
     instruments = _instruments(lanes)
     live = lookup.open_at(origin_ns)
@@ -320,37 +273,19 @@ def records(
     )
     if not known:
         return None
-    if window_length is None:
-        at = live.set_index(["network", "station"]).loc[known]
-        away = geometry(pd.DataFrame([origin]), at)[0].max()
-        farthest = math.hypot(away, origin.depth)
+    window = origin_ns, origin_ns + round(window_length * 1e9)
+    own = (comps[c] for key in known for comps in instruments[key] for c in comps)
+    here = [k for ks in own for k in ks if lanes.held(k, window) > 0]
+    rates = np.unique(equal_rates(lanes.rate[here]))
+    if len(rates) > 1:
         raise ValueError(
-            "window_length: needed, in s from the origin time. The farthest station's "
-            "distance from the source over 2000 m/s holds the S waves: "
-            f"{math.ceil(farthest / 2000)} for event {event_id}"
+            f"event {event_id}: the records have sampling rates of "
+            f"{' and '.join(f'{r:g}' for r in rates)} Hz: select those of one, or "
+            f'bring all to one with patch.resample(time=({rates[0]:g}, "Hz"))'
         )
-    if noise and noise_duration is None:
-        raise ValueError(
-            'noise_duration: needed with covariance="noise", the seconds before the '
-            "origin time to take the noise from: best four times window_length, "
-            f"{4 * window_length:g}"
-        )
-    rate = sampling_rate
-    if rate is None:
-        window = origin_ns, origin_ns + round(window_length * 1e9)
-        own = (comps[c] for key in known for comps in instruments[key] for c in comps)
-        here = [k for ks in own for k in ks if lanes.held(k, window) > 0]
-        rates = np.unique(equal_rates(lanes.rate[here]))
-        if len(rates) > 1:
-            raise ValueError(
-                f"event {event_id}: the records have sampling rates of "
-                f"{' and '.join(f'{r:g}' for r in rates)} Hz: give the one to use as "
-                "sampling_rate, or bring all to one with "
-                f'patch.resample(time=({rates[0]:g}, "Hz"))'
-            )
-        rate = float(rates.max(initial=0.0))
+    rate = float(rates.max(initial=0.0))
     n = max(round(window_length * rate), 1)  # (no record, no rate)
-    before = round(noise_duration * rate) if noise and noise_duration else 0
+    before = round(noise_length * rate) if noise_length else 0
 
     chosen = {}
     for key in known:
@@ -360,19 +295,23 @@ def records(
             chosen[key] = trio
             continue
         why = _why_not(lanes, own, origin_ns, window_length)
-        if noise and any(_select(lanes, comps, origin_ns, n, 0) for comps in own):
+        if noise_length and any(
+            _select(lanes, comps, origin_ns, n, 0) for comps in own
+        ):
             why = NO_NOISE
         missing_waveforms.setdefault(why, []).append(f"{'.'.join(key)} ({event_id})")
     if not chosen:
         return None
-    if noise and before < 2:
+    if noise_length and before < 2:
         raise ValueError(
-            f"noise_duration={noise_duration} s is {before} "
-            f"sample(s) at {rate} Hz: the noise covariance needs 2 or more"
+            f"noise_length: needs 2 or more samples, got {noise_length} s, {before} at "
+            f"{rate} Hz"
         )
     taken = [k for trio in chosen.values() for k, *_ in trio]
     lanes.check_codes(taken)
-    advice = f'give the motion of the records (now motion="{motion}")'
+    moved = all(u and same_units(u, "m") for u in lanes.units(taken))
+    motion = "displacement" if moved else "velocity"
+    advice = "the records of an event must all be velocity or all displacement"
     lanes.check_units(taken, (MOTION[motion],), advice)
     # the three components of a station need a position, and the same one
     at = np.full(len(taken), origin_ns, dtype="datetime64[ns]")
@@ -383,10 +322,14 @@ def records(
         np.repeat(np.flatnonzero(whole), 3),
         lookup.channels.iloc[receivers[whole].ravel()],
     )
-    names = [f"{'.'.join(key)} ({event_id})" for key in chosen]
-    missing_stations.extend(names[i] for i in np.flatnonzero(~whole))
-    split_stations.extend(names[i] for i in split)
-    good = [i for i in np.flatnonzero(whole).tolist() if i not in split]
+    names = [".".join(key) for key in chosen]
+    if split:
+        raise ValueError(
+            "stations: all components of a station must be at one place, not those "
+            f"of {', '.join(names[i] for i in split)} ({event_id})"
+        )
+    missing_stations.extend(f"{names[i]} ({event_id})" for i in np.flatnonzero(~whole))
+    good = np.flatnonzero(whole).tolist()
     if not good:
         return None
     rows, kept = receivers[good, 0], [list(chosen.values())[i] for i in good]
@@ -420,7 +363,7 @@ def records(
             raise ValueError(
                 f"station {table['network'][i]}.{table['station'][i]}'s receiver "
                 f"is above the model's top ({top[i]} m above sea level): give a "
-                "higher datum"
+                "higher datum (settings)"
             )
     else:
         depth = np.full(len(table), float(receiver_depth))
@@ -442,7 +385,7 @@ def records(
     return Records(
         stations=table,
         data=np.ascontiguousarray(samples[..., before:]),
-        noise=samples[..., :before] if noise else None,
+        noise=samples[..., :before] if before else None,
         offset=np.array(offset),
         weights=np.ascontiguousarray(weights),
         freqmin=np.ascontiguousarray(fmin, dtype=np.float64),
@@ -450,6 +393,7 @@ def records(
         start=np.asarray(start, dtype=np.float64),
         channels=list(zip(*lanes.codes(used).values(), strict=True)),
         sampling_rate=float(rate),
+        motion=motion,
     )
 
 
@@ -532,7 +476,6 @@ __all__ = [
     "STATION_SETTINGS",
     "Records",
     "check_station_settings",
-    "check_trial_sources",
     "geometry",
     "moment_tensor",
     "records",

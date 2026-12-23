@@ -258,6 +258,7 @@ PROGRAMS = {
         ),
         bad=(dict(horizontal_spacing=0.0), "horizontal_spacing"),
         summary=mechanisms,
+        defaults="SETTINGS",
     ),
     "real": Program(
         package="seis.associate.real",

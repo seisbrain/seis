@@ -1,14 +1,10 @@
-"""
-ISOLA centroid moment tensors (Sokos & Zahradník; ISOLA-BaBoo 2024):
-`moment_tensors()` for catalogs and `moment_tensors_arrays()` for arrays.
-Every quantity is in SI base units (m, s, N·m, Hz; angles in degrees).
-"""
+"""Centroid moment tensors with ISOLA (Sokos & Zahradník; ISOLA-BaBoo 2024)."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
-from types import MappingProxyType
+import os
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -20,14 +16,14 @@ from seis._seis import isola as _isola
 from seis.citations import cite
 from seis.core import _lanes, _warn
 from seis.core import tables as T
-from seis.core._params import Defaults
+from seis.core._checks import not_negative, positive
+from seis.core._params import Defaults, check_settings
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.select import _located_origins
-from seis.core.stations import StationLookup, warn_sea_level
+from seis.core.stations import StationLookup, StationsLike, warn_sea_level
 from seis.exceptions import GreensStoreError
 from seis.source.isola import _catalog as C
 from seis.warnings import (
-    AdjustedWarning,
     EventSkippedWarning,
     MissingStationWarning,
     MissingWaveformWarning,
@@ -36,73 +32,42 @@ from seis.warnings import (
     SearchEdgeWarning,
 )
 
-_CITE = (
-    "sokos2008",
-    "sokos2013",
-    "zahradnik2018isola",
-    "zahradnik2025isola2024",
-    "zahradnik2026baboo",
-    "zahradnik2025isolababoo",
-    "vackar2017",
-    "kikuchi1991",
-)
-
-
+#: A condition number above it is an ill-posed inversion (Zahradník & Sokos,
+#: 2018).
 MAX_CONDITION_NUMBER = 10.0
-"""ISOLA's rule of thumb: a condition number above 10 is an ill-posed
-inversion (Zahradník & Sokos, 2018)."""
 
+#: A variance reduction below it is a poor fit (Vackář et al., 2017; Zahradník &
+#: Sokos, 2018).
 MIN_VARIANCE_REDUCTION = 0.5
-"""Fits below this variance reduction are poor (Vackář et al., 2017;
-Zahradník & Sokos, 2018)."""
-
 
 #: Trial-source data per call of the elementary seismograms (bytes).
 CHUNK_BYTES = 256 * 2**20
 
-_ENGINE = tuple(_isola.DEFAULTS)
+#: The parameters of the binding that are options of `moment_tensors()`.
+_OPTIONS = ("mode", "mechanism", "time_shift", "covariance", "n_bootstrap", "seed")
 
-DEFAULTS = Defaults(
-    {
-        **_isola.DEFAULTS,
-        "sampling_rate": None,
-        "depths": None,
-        "horizontal_spacing": 1000.0,
-        "search_radius": 0.0,
-        "source_time_function": "step",
-        "source_duration": None,
-        "datum": None,
-        "receiver_depth": None,
-        "max_condition_number": MAX_CONDITION_NUMBER,
-        "min_variance_reduction": MIN_VARIANCE_REDUCTION,
-    }
-)
+SETTINGS = Defaults({k: v for k, v in _isola.DEFAULTS.items() if k not in _OPTIONS})
 """
-Defaults of the parameters left ``None``. From the Rust binding: the
-inversion (``mode``, ``mechanism``, ``motion``), the time shifts
-(``time_shift_min``, ``time_shift_max``, s; ``time_shift_step`` None for
-one sample), the data covariance (``covariance``, ``data_variance`` m²
-or None for ISOLA's guess, ``correlation_time`` and ``moving_window`` s
-or None for ISOLA's 100 and 301 samples, ``regularization``,
-``covariance_iterations``) and the uncertainty (``n_samples``,
-``n_bootstrap``, ``n_best``, ``jackknife``, ``seed``), and
-``legacy_isola``. Of `moment_tensors()`: ``sampling_rate`` (Hz; None for the
-one rate that all records have), the trial
-sources (``depths`` None for the origin's depth plus
-`seis.source.isola._catalog.DEPTH_OFFSETS`, ``horizontal_spacing`` and
-``search_radius`` in m), the source time function
-(``source_time_function``, ``source_duration`` s), the model's top
-(``datum``, ``receiver_depth``, m) and the warning thresholds
-``max_condition_number`` and ``min_variance_reduction``.
+The ``settings`` of `moment_tensors()` and their defaults, in SI units. Give only
+those that you change; the [guide](../user-guide/isola.qmd#settings) says what each
+one does.
 """
 
-LIMITS = MappingProxyType(dict(_isola.LIMITS))
-"""
-Largest inputs of a call (more are a ValueError): ``max_cells`` trial
-sources times time shifts, ``max_shifts`` time shifts, ``max_samples``
-posterior samples, ``max_bootstrap`` replicates, ``max_kept`` bootstrap
-solutions in all and ``max_record`` samples per record.
-"""
+#: The settings of the elementary seismograms, which are computed here.
+_SEISMOGRAMS = ("source_time_function", "source_duration", "datum", "receiver_depth")
+
+#: The settings that a covariance uses, of those that not all of them use.
+_OF_COVARIANCE = {
+    "none": ("data_variance",),
+    "exponential": ("correlation_time", "covariance_iterations"),
+    "toeplitz": ("regularization", "covariance_iterations"),
+    "nonstationary": ("moving_window", "regularization", "covariance_iterations"),
+    "noise": ("regularization",),
+}
+
+#: The settings of the posterior, which the modes "double_couple" and "fixed"
+#: have not.
+_OF_POSTERIOR = ("n_samples", "data_variance")
 
 _INVERSION_TYPES = {
     "full": "general",
@@ -113,549 +78,115 @@ _INVERSION_TYPES = {
 _STF_TYPES = {"triangle": "triangle", "boxcar": "box car"}
 
 
-def _per_station(value, name: str, n: int) -> np.ndarray:
-    """A float per station: one for all, or one each."""
-    v = np.asarray(value, dtype=np.float64)
-    if v.ndim == 0:
-        return np.full(n, float(v))
-    if v.shape != (n,):
-        raise ValueError(
-            f"{name} must be one value or one per station ({n}), not {v.shape}"
-        )
-    return v
-
-
-@cite(*_CITE)
-def moment_tensors_arrays(
-    data,
-    elementary,
-    *,
-    sampling_rate: float,
-    freqmin,
-    freqmax,
-    weights=None,
-    distance=None,
-    noise=None,
-    n_points: int | None = None,
-    chunk_points: int | None = None,
-    mode: str | None = None,
-    mechanism=None,
-    motion: str | None = None,
-    time_shift_min: float | None = None,
-    time_shift_max: float | None = None,
-    time_shift_step: float | None = None,
-    covariance: str | None = None,
-    data_variance: float | None = None,
-    correlation_time: float | None = None,
-    moving_window: float | None = None,
-    regularization: float | None = None,
-    covariance_iterations: int | None = None,
-    n_samples: int | None = None,
-    n_bootstrap: int | None = None,
-    n_best: int | None = None,
-    jackknife: bool | None = None,
-    seed: int | None = None,
-    legacy_isola: bool | None = None,
-    _debug_input_addresses: bool = False,
-) -> dict[str, Any]:
-    r"""
-    The centroid moment tensor of one event from records and elementary
-    seismograms: ISOLA's grid search over trial sources and time shifts.
-
-    Parameters
-    ----------
-    data : array_like of float
-        Shape (station, 3, time): the records (``motion``, m/s or m) of
-        three components of each station, sample 0 at time 0 of the
-        elementary seismograms (the trial origin time); the components in
-        any order that ``elementary`` shares.
-    elementary : array_like of float or callable
-        Shape (trial source, station, 3, 6, time): the seismograms of the
-        unit elements ``Mrr, Mtt, Mpp, Mrt, Mrp, Mtp`` (1 N·m each,
-        QuakeML's order with r up, t south, p east) of each trial source,
-        in the motion, components and samples of ``data``; or a callable
-        ``elementary(start, stop)`` returning that array for trial sources
-        ``start`` to ``stop - 1``, called for ``chunk_points`` at a time
-        so that the search never holds them all.
-    sampling_rate : float
-        Hz, of ``data``, ``elementary`` and ``noise``.
-    freqmin, freqmax : float or array_like of float
-        The band (Hz), one for all stations or one each: ISOLA's causal
-        4th-order Butterworth band-pass, applied to records and elementary
-        seismograms alike. ``freqmin`` 0 is ``1 / (n dt)``, the record's
-        length; ``freqmax`` at or above the Nyquist frequency leaves a
-        high-pass; 0 and ``inf`` together leave the records unfiltered.
-    weights : array_like of float, optional
-        Shape (station, 3): ISOLA's weights, multiplying records and
-        elementary seismograms alike; 0 leaves a component out. All 1 if
-        None.
-    distance : array_like of float, optional
-        Per station (m): the epicentral distance, for the default
-        ``data_variance``.
-    noise : array_like of float, optional
-        Shape (station, 3, samples): noise before the event, in the
-        motion, components and sampling rate of ``data``, for
-        ``covariance="noise"``.
-    n_points : int, optional
-        The number of trial sources, needed when ``elementary`` is a
-        callable.
-    chunk_points : int, optional
-        Trial sources per call of a callable ``elementary``; all if None.
-    mode : str, default "deviatoric"
-        ``"full"`` (6 elements), ``"deviatoric"`` (5, no isotropic part),
-        ``"double_couple"`` (the deviatoric tensor constrained to a double
-        couple, ISOLA's LAGRA) or ``"fixed"`` (the double couple of
-        ``mechanism``, only its moment free).
-    mechanism : sequence of float, optional
-        Strike, dip and rake (degrees) of the ``"fixed"`` mode.
-    motion : str, default "velocity"
-        The ground motion of the inputs, ``"velocity"`` or
-        ``"displacement"``. Velocities are integrated to displacement
-        after filtering (ISOLA's running sum), so the fits compare
-        displacements.
-    time_shift_min, time_shift_max : float, default -10, 10
-        The range of the centroid time after time 0 of the records (s),
-        rounded to whole samples.
-    time_shift_step : float, optional
-        Step of the time shifts (s, rounded to whole samples); one sample
-        if None.
-    covariance : str, default "none"
-        The data covariance $C_D$: ``"none"`` (white noise of
-        ``data_variance``), or ISOLA 2024's ``"exponential"`` (a station's
-        residual variance with correlation ``exp(-|Δt| / correlation_time)``),
-        ``"toeplitz"`` (the residual's autocovariance),
-        ``"nonstationary"`` (the autocovariance scaled by the residual's
-        moving standard deviation over ``moving_window``), or
-        Bayesian ISOLA's ``"noise"`` (the autocovariance of ``noise``).
-        One block per station and component; the residual ones come from
-        the previous search's best fit, ``covariance_iterations`` times.
-        The autocovariances' lags are tapered to a tenth of their record
-        (untapered, ISOLA's residual ones understate the errors about
-        twice; ``legacy_isola`` keeps them), so they resolve correlations
-        up to a tenth of it. Band-passed noise is correlated over about
-        ``sampling_rate / (freqmax - freqmin)`` samples, so in narrow
-        bands the tapered ones still understate the errors. In the
-        calibration (`tests/isola/test_isola_calibration.py`: full mode,
-        a 160-sample window band-passed to 0.02-0.08 Hz), ``"toeplitz"``
-        and ``"nonstationary"`` understated them by up to 1.6 times at
-        1 Hz and 2 at 2 Hz (2 at 1 Hz on velocity records), ``"noise"``
-        with a record of four windows by up to 1.3 at 1 Hz and 1.4 at
-        2 Hz. ``"exponential"`` weighs the fit but understates the errors
-        several-fold at its default correlation: about 2 to 3.4 times for
-        white noise, 5.5 to 12 times in that band, and the centroid's 19
-        times on velocity records. Of these ``"noise"`` with a record of
-        four or more windows comes closest to the noise's part of the
-        errors, the only part any of them holds: those of the Green's
-        functions (the velocity model and the location) are not in them.
-    data_variance : float, optional
-        $\sigma^2$ (m², the variance of one sample of the filtered
-        displacement) of ``"none"``: scales the posterior and the model
-        covariance only. If None, the square of the largest filtered
-        displacement of the farthest used station (ISOLA's guide; the
-        weakest without ``distance``).
-    correlation_time : float, optional
-        Of ``"exponential"`` (s); ISOLA's 100 samples if None.
-    moving_window : float, optional
-        Of ``"nonstationary"`` (s); ISOLA's 301 samples if None.
-    regularization : float, default 0.01
-        Added to the diagonal of the ``"toeplitz"``, ``"nonstationary"``
-        and ``"noise"`` covariances, as a fraction of the largest variance
-        of the station's components (ISOLA's 1/100). The
-        ``"exponential"`` covariance is positive definite without it and,
-        as in ISOLA, takes none.
-    covariance_iterations : int, default 1
-        Searches with a residual covariance after the first (white) one.
-    n_samples : int, default 3000
-        Posterior samples of the tensor (``"full"`` and ``"deviatoric"``;
-        0 for none).
-    n_bootstrap : int, default 100
-        Bayesian-bootstrap replicates (ISOLA-BaBoo; 0 for none).
-    n_best : int, default 1
-        Solutions kept per replicate, by correlation (as the best one).
-    jackknife : bool, default False
-        Repeat the search without each used station.
-    seed : int, default 0
-        Seed of the posterior samples and the bootstrap weights.
-    legacy_isola : bool, default False
-        ISOLA's unshifted Gram matrix for every time shift, with a
-        covariance its fit of the plain (not whitened) data (the
-        correlation, and the double-couple and fixed-mechanism
-        solutions), its sample interval $\Delta t$ in the posterior's
-        misfit and model covariance (ISOLA's integral norm), and the
-        untapered residual autocovariance of ``"toeplitz"`` and
-        ``"nonstationary"``. seis's default is the Gram matrix of each
-        shift, with a covariance the whitened fit throughout, per-sample
-        variances without $\Delta t$ and tapered autocovariances. The
-        Gram matrices of the shifts cost little more than ISOLA's one
-        with the ``"toeplitz"`` and ``"noise"`` covariances (by a
-        recursion from shift to shift), but the ``"nonstationary"`` one
-        has no such structure: $O(n^2)$ per shift and component, about
-        10 times ISOLA's at 1024 samples and 67 shifts.
-
-    Returns
-    -------
-    dict
-        The space-time grid: ``shifts`` (s); per trial source and shift
-        ``tensor`` (N·m, 6 elements in QuakeML's order),
-        ``coefficients`` (ISOLA's $a_1 \dots a_6$, N·m),
-        ``correlation``, ``variance_reduction``, ``condition_number``,
-        ``constrained`` (the double-couple constraint was met) and
-        ``probability`` (posterior, NaN unless ``"full"`` or
-        ``"deviatoric"``); per trial source ``point_shift`` (its best
-        shift). The best solution: ``best_point``, ``best_shift`` (the
-        highest correlation), ``variance_reduction_cd`` (weighted by
-        $C_D^{-1}$), ``model_covariance`` (6 × 6, N²·m², of the tensor),
-        ``data`` and ``synthetic`` (station, 3, time; filtered
-        displacement, m), ``station_variance_reduction`` (station, 3),
-        ``data_variance`` (m², NaN with a residual covariance) and
-        ``passes`` (searches run). ``samples``, ``bootstrap`` and
-        ``jackknife`` are dicts of solutions: ``replicate`` (``station``
-        for the jackknife), ``point``, ``shift``, ``tensor`` (n, 6),
-        ``correlation`` and ``variance_reduction``.
-
-    Raises
-    ------
-    ValueError
-        For inputs of the wrong shape or with values that are not finite,
-        bad parameters, a covariance that is not positive definite or
-        inputs beyond `LIMITS`.
-
-    Notes
-    -----
-    Parameters left ``None`` take the value of `DEFAULTS`. float64 arrays
-    are read without a copy. Results do not depend on the number of
-    threads.
-
-    Records and elementary seismograms are band-passed per station and
-    integrated to displacement, then weighted by $w$. For trial source
-    $x$ and shift $\tau$ (a whole number of samples) the elementary
-    seismograms $G_\tau(t) = G(t - \tau)$ give ISOLA's coefficients
-    $a = (G_\tau^T C_D^{-1} G_\tau)^{-1} G_\tau^T C_D^{-1} d$ in the basis
-    of Kikuchi & Kanamori (1991; $a_6$ isotropic, 0 for
-    ``"deviatoric"``), the tensor
-    $M_{rr} = a_4 + a_5 + a_6$, $M_{tt} = -a_4 + a_6$,
-    $M_{pp} = -a_5 + a_6$, $M_{rt} = a_2$, $M_{rp} = a_3$,
-    $M_{tp} = -a_1$, the variance reduction
-    $\mathrm{VR} = 1 - \lVert w(d - s)\rVert^2 / \lVert w d\rVert^2$ and
-    the correlation $\sqrt{a^T G_\tau^T C_D^{-1} d / d^T C_D^{-1} d}$
-    (ISOLA's psi; $\sqrt{\mathrm{VR}}$ without a covariance). The best
-    solution has the highest correlation. The condition number is
-    $\sqrt{e_\mathrm{max} / e_\mathrm{min}}$ of the eigenvalues of the
-    Gram matrix (1 for a ``"fixed"`` mechanism: one unknown, its
-    moment).
-
-    The posterior over the grid (Vackář et al., 2017) weighs each cell by
-    $\sqrt{\det C_M}\,\exp(-\mathrm{misfit}/2)$, with
-    $C_M = \sigma^2 (G_\tau^T G_\tau)^{-1}$ (or
-    $(G_\tau^T C_D^{-1} G_\tau)^{-1}$) and
-    $\mathrm{misfit} = r^T C_D^{-1} r / \sigma^2$, with $\sigma^2$ and
-    $C_D$ per-sample variances (ISOLA multiplies $G^T G$ and the misfit
-    by $\Delta t$: ``legacy_isola``); samples are
-    shared among the cells by their probability and drawn from each
-    cell's Gaussian. The bootstrap (Zahradník et al., 2026) draws
-    Dirichlet(1, ..., 1) station weights per replicate and repeats the
-    search with them; each replicate has its own random stream, so the
-    results do not depend on the threads. See
-    [About ISOLA](../about/isola.qmd) for the differences from ISOLA.
-
-    Examples
-    --------
-    ```python
-    import numpy as np
-    import seis.source.isola as isola
-
-    rng = np.random.default_rng(0)
-    g = rng.standard_normal((2, 3, 3, 6, 200)).cumsum(-1)  # 2 trial sources
-    m = np.array([1.0, -0.5, -0.5, 0.2, 0.0, 0.3]) * 1e15
-    data = np.einsum("scet,e->sct", g[1], m)  # the truth at source 1, shift 0
-    out = isola.moment_tensors_arrays(
-        data, g, sampling_rate=1.0, freqmin=0.0, freqmax=np.inf,
-        mode="full", motion="displacement", time_shift_min=-2, time_shift_max=2,
-        n_samples=0, n_bootstrap=0,
-    )
-    print(out["best_point"], out["shifts"][out["best_shift"]])
-    print(out["tensor"][out["best_point"], out["best_shift"]] / 1e15)
-    ```
-    """
-    params = DEFAULTS.collect(locals(), _ENGINE)
-    if "mechanism" in params:
-        params["mechanism"] = [float(v) for v in np.atleast_1d(params["mechanism"])]
-    data = np.asarray(data, dtype=np.float64)
-    ns = data.shape[0] if data.ndim == 3 else 0
-    if data.ndim != 3:
-        raise ValueError(f"data must be 3-D (station, 3, time), not {data.ndim}-D")
-    if weights is None:
-        weights = np.ones((ns, 3))
-    rate = float(sampling_rate)
-    kwargs: dict[str, Any] = {}
-    if distance is not None:
-        kwargs["distance"] = np.asarray(distance, dtype=np.float64)
-    if noise is not None:
-        kwargs["noise"] = np.asarray(noise, dtype=np.float64)
-    if callable(elementary):
-        if n_points is None:
-            raise ValueError("n_points is needed when elementary is a callable")
-        kwargs["n_points"] = int(n_points)
-        if chunk_points is not None:
-            kwargs["chunk_points"] = int(chunk_points)
-
-        def chunk(start, stop, f=elementary):
-            return np.asarray(f(start, stop), dtype=np.float64)
-
-        source: Any = chunk
-    else:
-        source = np.asarray(elementary, dtype=np.float64)
-    return _isola.moment_tensors(
-        data,
-        source,
-        np.asarray(weights, dtype=np.float64),
-        _per_station(freqmin, "freqmin", ns),
-        _per_station(freqmax, "freqmax", ns),
-        rate,
-        _debug_input_addresses=_debug_input_addresses,
-        **kwargs,
-        **params,
-    )
-
-
-@cite(*_CITE)
+@cite(
+    "sokos2008",
+    "sokos2013",
+    "zahradnik2018isola",
+    "zahradnik2025isola2024",
+    "zahradnik2026baboo",
+    "zahradnik2025isolababoo",
+    "vackar2017",
+    "kikuchi1991",
+)
 def moment_tensors(
     catalog,
-    stations,
-    velocity_model,
+    stations: StationsLike,
+    velocity_model: pd.DataFrame | str | os.PathLike | None,
     waveforms,
     *,
     freqmin: float,
     freqmax: float,
+    window_length: float,
     store=None,
+    trial_depths: float | Sequence[float] | None = None,
+    horizontal_spacing: float = 1000.0,
+    search_radius: float = 0.0,
+    time_shift: tuple[float, float] = (-10.0, 10.0),
+    mode: str = "deviatoric",
+    mechanism: Sequence[float] | None = None,
+    covariance: str = "none",
+    noise_length: float | None = None,
+    n_bootstrap: int = 100,
+    seed: int = 0,
     station_settings: pd.DataFrame | None = None,
-    trial_sources: pd.DataFrame | None = None,
-    depths=None,
-    horizontal_spacing: float | None = None,
-    search_radius: float | None = None,
-    window_length: float | None = None,
-    noise_duration: float | None = None,
-    sampling_rate: float | None = None,
-    source_time_function: str | None = None,
-    source_duration: float | None = None,
-    datum: float | None = None,
-    receiver_depth: float | None = None,
-    max_condition_number: float | None = None,
-    min_variance_reduction: float | None = None,
-    mode: str | None = None,
-    mechanism=None,
-    motion: str | None = None,
-    time_shift_min: float | None = None,
-    time_shift_max: float | None = None,
-    time_shift_step: float | None = None,
-    covariance: str | None = None,
-    data_variance: float | None = None,
-    correlation_time: float | None = None,
-    moving_window: float | None = None,
-    regularization: float | None = None,
-    covariance_iterations: int | None = None,
-    n_samples: int | None = None,
-    n_bootstrap: int | None = None,
-    n_best: int | None = None,
-    jackknife: bool | None = None,
-    seed: int | None = None,
-    legacy_isola: bool | None = None,
+    settings: Mapping | None = None,
 ):
-    r"""
-    Compute centroid moment tensors of a catalog with ISOLA (Sokos &
-    Zahradník): a grid search over trial sources and time shifts fitting
-    three-component records with the seismograms of a 1D model.
+    """
+    Compute the centroid moment tensors of a catalog's events.
 
-    For each event's reference origin (preferred, else last), the window
-    of every station with three components (Z, N, E) starts at the
-    origin time and lasts ``window_length``; the median of up to as much
-    before it is removed from the record. The elementary seismograms
-    of each trial source (a vertical line of ``depths`` below the
-    epicentre by default, or a grid, or ``trial_sources``) come from a
-    Green's-function store: ``store``, or one computed for the event
-    from ``velocity_model`` with `seis.greens.compute_for_pairs()` at the
-    records' sampling rate. `moment_tensors_arrays()` then finds the best
-    trial source and time shift; the result adds to the event a focal
-    mechanism with the moment tensor, its centroid origin and its Mw.
+    ISOLA (Sokos & Zahradník, 2008) fits the records of each event with the
+    seismograms of a 1D model, at trial depths and times around its origin, and
+    takes the tensor, depth and time that fit best.
 
     Parameters
     ----------
-    catalog : Catalog or EventTables
-        Located events: an ObsPy or pydantic ``Catalog`` or
-        ``Event``, or event tables (`seis.core.tables.EventTables` or a
-        mapping of table names to DataFrames).
-    stations : Inventory or DataFrame
-        Station coordinates (see `seis.core.stations.channel_table()`).
-    velocity_model : pandas.DataFrame, path or None
-        A 1D model with density and Q (as for `seis.greens.hspec96.compute()`;
-        ISOLA's ``crustal.dat`` by `seis.source.isola.io.read_crustal()`);
-        None with ``store``.
-    waveforms : obspy.Stream, Patch, Spool or mapping
-        The records, corrected for the instrument response to ground
-        ``motion`` (m/s or m; records that state no unit are taken to be
-        in it) and sampled at one rate, a few times ``freqmax`` (else give
-        ``sampling_rate``). A stream, or a `seis.Patch` or `seis.Spool` (anything
-        `seis.spool()` reads), for all events, or a mapping of event ids
-        to them. A gap (masked samples) ends a record, and so do missing samples
-        (NaN): a record with some in the window does not hold it. Of several
-        sensors of a station, the first by location and channel code whose
-        records hold the window is used (``HH`` before ``HN``).
+    catalog : Catalog, Event or EventTables
+        Located events: an ObsPy or pydantic catalog or event, or event tables.
+    stations : Inventory or pandas.DataFrame
+        An Inventory (seis's or ObsPy's), or a table with ``network``,
+        ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
+    velocity_model : pandas.DataFrame, str, PathLike or None
+        A 1D model with density and Q (`seis.core.velocity.layered_model()`), or
+        the path of a file of one. None with a ``store``.
+    waveforms : Spool, Patch, Stream or mapping
+        The records of all events, or a mapping of event ids to those of each:
+        velocity or displacement, without the instrument response, at one
+        sampling rate. Those that state no unit (``data_units``) are taken as
+        velocity. A station needs three components, without a gap in the window.
     freqmin, freqmax : float
-        The band (Hz) of every station, unless ``station_settings`` gives
-        its own. Required: the band a 1D model can fit depends on the
-        event's size and distances (ISOLA's guide chooses it per event),
-        so no default would suit. Without ``store``, ``freqmax`` must lie
-        in the store's flat band, a quarter of the sampling rate.
-    store : seis.greens.Store, optional
-        A layered store covering the stations' distances and the trial
-        sources' depths below each station's model top (``datum``), used
-        instead of one computed from ``velocity_model``.
-    station_settings : DataFrame, optional
-        The stations to use: columns network and station, and optionally
-        ``use_z``, ``use_n``, ``use_e`` (bool, default True, also for a
-        missing value), ``weight`` (default 1) and ``freqmin``, ``freqmax``
-        (Hz, NaN for the function's). Every station of the waveforms if None.
-    trial_sources : DataFrame, optional
-        Columns latitude, longitude (degrees) and depth (m below sea
-        level), the same for every event; else the grid of ``depths``,
-        ``horizontal_spacing`` and ``search_radius``.
-    depths : array_like of float, optional
-        Trial depths (m below sea level) under each node; the origin's
-        depth and 1 to 5 km above and below it if None. Depths at or above
-        the model's top are left out.
-    horizontal_spacing : float, default 1000
-        Spacing (m) of the square grid of nodes centred on the epicentre.
-    search_radius : float, default 0
-        Half-width (m) of that grid; 0 for the epicentre alone.
+        The band (Hz) in which the records are fitted. ``freqmax`` can be at most
+        a quarter of the sampling rate.
     window_length : float
-        Length of the records' window (s) from the origin time on. Required:
-        the farthest station's distance from the source over 2000 m/s holds
-        its S waves.
-        Stations with shorter records are left out. The ``"toeplitz"``,
-        ``"nonstationary"`` and ``"noise"`` covariances are slow for windows
-        of many samples: resample the records to a few times ``freqmax``.
-    noise_duration : float, optional
-        Required with ``covariance="noise"``: the seconds before the origin
-        time to take the noise from, best four times ``window_length``.
-        Stations without it are left out.
-    sampling_rate : float, optional
-        Hz: only the records at this rate are used. If None, all records of
-        an event must have one rate.
-    source_time_function : str, default "step"
-        Of the elementary seismograms: ``"step"`` (a step of moment at
-        the centroid time), ``"triangle"`` or ``"boxcar"`` of
-        ``source_duration`` (s).
-    source_duration : float, optional
-        s, for a triangle or boxcar.
-    datum, receiver_depth : float, optional
-        The model top's elevation (m above sea level; each station's
-        ground if None) and the receivers' depth below it (m; each
-        sensor's own if None), as `seis.greens.basis_seismograms()`.
-        One ``datum`` and ``receiver_depth=0`` (ISOLA's flat model)
-        make a computed store cheaper.
-    max_condition_number : float, default 10
-        Above it a solution gets a `PoorFitWarning`.
-    min_variance_reduction : float, default 0.5
-        Below it a solution gets a `PoorFitWarning`.
-    mode, mechanism, motion, time_shift_min, time_shift_max, time_shift_step : optional
-        As in `moment_tensors_arrays()`; the time shifts are after the origin
-        time.
-    covariance, data_variance, correlation_time, moving_window : optional
-        As in `moment_tensors_arrays()`; ``"noise"`` takes the noise
-        before the window (``noise_duration``).
-    regularization, covariance_iterations : optional
-        As `moment_tensors_arrays()`.
-    n_samples, n_bootstrap, n_best, jackknife, seed, legacy_isola : optional
-        As `moment_tensors_arrays()`.
+        Length (s) of the records from the origin time on. The S waves of the
+        farthest station must be in it: its distance over 2000 m/s holds them.
+    store : seis.greens.Store, optional
+        Green's functions computed before, for the distances of the stations and
+        the trial depths, in place of ``velocity_model``.
+    trial_depths : float or sequence of float, optional
+        Depths (m below sea level) that are tried; by default the origin's and
+        those 1 to 5 km above and below it.
+    horizontal_spacing : float, default 1000.0
+        Spacing (m) of the trial positions around the epicenter.
+    search_radius : float, default 0.0
+        Half the width (m) of the square of these positions; with 0 the epicenter
+        alone.
+    time_shift : tuple of float, default (-10.0, 10.0)
+        First and last trial time of the centroid (s after the origin time).
+    mode : str, default "deviatoric"
+        What the tensor can be: ``"full"``, ``"deviatoric"`` (no change of
+        volume), ``"double_couple"`` or ``"fixed"``, the ``mechanism`` given, of
+        which only the moment is found.
+    mechanism : sequence of float, optional
+        Strike, dip and rake (degrees) of the mode ``"fixed"``.
+    covariance : str, default "none"
+        How the noise of the data is described: ``"none"`` (white noise),
+        ``"noise"`` (from the records before the event), or from the residuals,
+        ``"exponential"``, ``"toeplitz"`` or ``"nonstationary"``.
+    noise_length : float, optional
+        Seconds before the origin time from which ``covariance="noise"`` takes
+        the noise, best four times ``window_length``.
+    n_bootstrap : int, default 100
+        Number of bootstrap resamples of the stations; 0 for none.
+    seed : int, default 0
+        Seed of the random numbers.
+    station_settings : pandas.DataFrame, optional
+        The stations to use, by ``network`` and ``station``, and where they differ
+        ``weight``, ``freqmin``, ``freqmax`` (Hz), and ``use_z``, ``use_n`` and
+        ``use_e``, False to leave a component out. All stations by default.
+    settings : dict, optional
+        The other parameters, only those you change, such as
+        ``{"time_shift_step": 0.5}``: see `SETTINGS`.
 
     Returns
     -------
     Catalog or EventTables
-        The catalog, of the kind of ``catalog``, with for each event a new
-        preferred focal mechanism holding the moment tensor (N·m, with
-        one-sigma errors from the posterior samples, the scalar moment,
-        the fractions ``double_couple``, ``clvd`` and ``iso``, the
-        variance reduction in percent), its nodal planes and principal
-        axes, and the channels used (inversion type ``"zero trace"``
-        where ``"double_couple"`` refused the constraint); a centroid
-        origin (``origin_type`` ``"centroid"``, not preferred) at the best
-        trial source and time shift (plus half the ``source_duration`` of
-        a triangle or boxcar, which start at the shift), and an Mw
-        magnitude (not preferred) of the scalar moment.
-
-    Raises
-    ------
-    ValueError
-        If a parameter is invalid, ``window_length``, both of
-        ``velocity_model`` and ``store`` or (``covariance="noise"``)
-        ``noise_duration`` are missing, an event's records have several
-        sampling rates and no ``sampling_rate`` is given, a receiver lies
-        above the model's top, a
-        ``noise_duration`` is under two samples, or the store of an
-        event cannot be computed from ``velocity_model`` (a
-        `GreensStoreError`; for example, regional distances at a high
-        sampling rate exceed hspec96's work limit; the message names the
-        event and its stations): give a ``store`` then.
-
-    Warns
-    -----
-    EventSkippedWarning
-        For events without a reference origin with a time and position,
-        without usable stations or trial sources, whose inversion failed
-        (with the reason), or whose ``"fixed"`` mechanism fits only with
-        a negative moment (the reversed mechanism, rake + 180°).
-    MissingStationWarning
-        For stations without coordinates, which are not used.
-    AdjustedWarning
-        For stations without an elevation, taken at sea level.
-    MissingWaveformWarning
-        For stations not used, a warning for each reason: without three
-        components, with records that do not cover the window or have a
-        gap or missing samples in it, or (``covariance="noise"``) without the
-        noise before the window.
-    RiskySettingWarning
-        For events whose window ends before the S waves at some stations.
-        For a ``store`` whose nodes are too far apart for ``freqmax``.
-    PoorFitWarning
-        For solutions above ``max_condition_number`` or below
-        ``min_variance_reduction`` (with the three stations that fit
-        worst); the solutions are kept.
-    SearchEdgeWarning
-        For solutions whose best trial source or time shift is at an end
-        of the search: the shallowest or deepest trial depth, the edge of
-        the grid (the farthest north, south, east or west of
-        ``trial_sources``), or the first or last time shift. The
-        solutions are kept.
-
-    Notes
-    -----
-    Parameters left ``None`` take the value of `DEFAULTS`. ``catalog``
-    is not changed. The trial sources and stations are found with
-    `seis.core.geo.gps2dist_azimuth()`. The time of a station's first
-    sample after the origin time is the start of its elementary
-    seismograms, so records need not be sampled at the origin time.
-
-    The moment tensor's errors and the uncertainty of Mw are the
-    standard deviations of the posterior samples (``n_samples``), those
-    of the centroid's depth and time the standard deviations of the
-    posterior's probability over the trial sources and time shifts, at
-    least the spacing of these over √12 (none for the double-couple and
-    fixed modes, or where one value was searched). They hold the noise
-    only, not the errors of the velocity model and the location, which
-    are larger for most events with a good signal: in a test with a model
-    5 to 10 % off and an epicentre 4 km off, the true errors were 6 times
-    the stated ones with the default covariance and 34 times with
-    ``"noise"``. The spread of the solutions with other models shows them.
-    A comment records the variance reduction, the condition number, the
-    trial source and time shift, the three stations with the lowest
-    variance reduction and, with ``n_bootstrap``, the median Kagan angle
-    of the bootstrap solutions from the best one.
-    `moment_tensors_arrays()` gives every array of the search.
+        The catalog, of the kind given. Each event that was inverted has a new
+        preferred focal mechanism with its ``moment_tensor`` (N·m), nodal planes
+        and a comment on the fit, a centroid origin and a magnitude Mw.
 
     Examples
     --------
-    Records of a known source made with `seis.greens`, inverted with
-    the same store:
+    An earthquake made with `seis.greens`, and its tensor from the records:
 
     ```python
     import numpy as np
@@ -675,15 +206,14 @@ def moment_tensors(
                              "latitude": 0.0, "longitude": 0.0, "depth": 8000.0}))
     store = greens.hspec96.compute(model, source_depths=[7000.0, 8000.0, 9000.0],
                                    distances=np.arange(30e3, 50e3, 1e3),
-                                   sampling_rate=2.0, duration=120.0,
-                                   lead=10.0)  # start before the origin time
+                                   sampling_rate=2.0, duration=120.0, lead=10.0)
     truth = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
     src = greens.source(0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=truth)
-    spool = greens.seismograms(store, src, stations, quantity="velocity")
+    records = greens.seismograms(store, src, stations, quantity="velocity")
     out = isola.moment_tensors(
-        events, stations, None, spool, store=store, freqmin=0.02,
-        freqmax=0.1, depths=[7000.0, 8000.0, 9000.0], window_length=100.0,
-        mode="deviatoric", n_bootstrap=0,
+        events, stations, None, records, store=store,
+        freqmin=0.02, freqmax=0.1, window_length=100.0,
+        trial_depths=[7000.0, 8000.0, 9000.0],
     )
     (mt,) = out.focal_mechanisms["moment_tensor"].iloc[0]
     print(mt.scalar_moment, mt.double_couple, mt.variance_reduction)
@@ -691,43 +221,96 @@ def moment_tensors(
 
     More in the [ISOLA guide](../user-guide/isola.qmd).
     """
+    return _moment_tensors(False, **locals())
+
+
+def _moment_tensors(
+    legacy: bool,
+    catalog,
+    stations,
+    velocity_model,
+    waveforms,
+    *,
+    freqmin,
+    freqmax,
+    window_length,
+    store,
+    trial_depths,
+    horizontal_spacing,
+    search_radius,
+    time_shift,
+    mode,
+    mechanism,
+    covariance,
+    noise_length,
+    n_bootstrap,
+    seed,
+    station_settings,
+    settings,
+):
+    """`moment_tensors()`, or that of `seis.source.isola.legacy`."""
     from seis.greens import _pairs
 
     T.check_input(catalog)
-    engine = DEFAULTS.collect(locals(), _ENGINE)
-    _isola.check_params(**engine)
-    opts = _catalog_options(
-        freqmin=freqmin,
-        freqmax=freqmax,
-        depths=depths,
-        horizontal_spacing=horizontal_spacing,
-        search_radius=search_radius,
-        window_length=window_length,
-        noise_duration=noise_duration,
-        sampling_rate=sampling_rate,
-        source_time_function=source_time_function,
-        source_duration=source_duration,
-        max_condition_number=max_condition_number,
-        min_variance_reduction=min_variance_reduction,
+    if (velocity_model is None) == (store is None):
+        raise ValueError("give either a velocity_model or a store")
+    settings = check_settings(settings, SETTINGS)
+    params: dict[str, Any] = dict(
+        mode=mode,
+        mechanism=None if mechanism is None else tuple(map(float, mechanism)),
+        time_shift=tuple(map(float, time_shift)),
+        covariance=covariance,
+        n_bootstrap=n_bootstrap,
+        seed=seed,
+        **settings,
     )
-    settings = C.check_station_settings(station_settings)
-    trial = C.check_trial_sources(trial_sources)
-    if store is None and velocity_model is None:
-        raise ValueError("give a velocity_model or a store")
-    model = None if store is not None else _pairs.model_table(velocity_model)
+    _isola.check_params(**params)
+    others = {name for names in _OF_COVARIANCE.values() for name in names}
+    others -= {*_OF_COVARIANCE[covariance]}
+    check_settings(settings, SETTINGS, others, f"covariance={covariance!r}")
+    if mode in ("double_couple", "fixed"):
+        check_settings(settings, SETTINGS, _OF_POSTERIOR, f"mode={mode!r}")
+    if mode == "fixed":
+        params["n_bootstrap"] = 0  # (which would find the same mechanism)
+    opts = {k: params.pop(k, SETTINGS[k]) for k in _SEISMOGRAMS}
+    freqmin, freqmax = not_negative("freqmin", freqmin), float(freqmax)
+    if not freqmin < freqmax:
+        raise ValueError(f"freqmin: must be below freqmax, got {freqmin} and {freqmax}")
+    window_length = positive("window_length", window_length)
+    if max(map(abs, params["time_shift"])) >= window_length:
+        raise ValueError(
+            f"time_shift: must be shorter than window_length ({window_length:g} s), "
+            f"got {params['time_shift']}"
+        )
+    horizontal_spacing = positive("horizontal_spacing", horizontal_spacing)
+    search_radius = not_negative("search_radius", search_radius)
+    if 0 < search_radius < horizontal_spacing:
+        raise ValueError(
+            "search_radius: smaller than horizontal_spacing, it has no effect, got "
+            f"{search_radius} and {horizontal_spacing}"
+        )
+    if trial_depths is not None:
+        trial_depths = np.unique(np.asarray(trial_depths, dtype=np.float64))
+        if not len(trial_depths) or not np.isfinite(trial_depths).all():
+            raise ValueError("trial_depths: must be one or more finite depths")
+    if (covariance == "noise") != (noise_length is not None):
+        raise ValueError(
+            'noise_length: covariance="noise" needs it, best four times window_length '
+            f"({4 * window_length:g} s), and no other covariance uses it"
+        )
+    if noise_length is not None:
+        noise_length = positive("noise_length", noise_length)
+    station_settings = C.check_station_settings(station_settings)
+    model = None if velocity_model is None else _pairs.model_table(velocity_model)
     lookup = StationLookup(stations)
     tables = T.to_tables(catalog, read_picks=False)
     refs = _located_origins(tables)
-    noise = DEFAULTS.value("covariance", covariance) == "noise"
-    motion_name = DEFAULTS.value("motion", motion)
     missing_waveforms: dict[str, list[str]] = {}
     missing_stations: list[str] = []
-    split_stations: list[str] = []
     no_elevation: list[str] = []
     skipped: list[str] = []
     short: list[str] = []
     logs: list[str] = []
-    mode = DEFAULTS.value("mode", engine.get("mode"))
     events = []
     shared = None if isinstance(waveforms, Mapping) else _lanes.lanes(waveforms)
     for origin in C.rows_of(refs):
@@ -738,43 +321,35 @@ def moment_tensors(
             origin,
             lanes,
             lookup,
-            settings,
-            window_length=opts["window_length"],
-            sampling_rate=opts["sampling_rate"],
-            freqmin=opts["freqmin"],
-            freqmax=opts["freqmax"],
-            noise=noise,
-            noise_duration=opts["noise_duration"],
-            datum=datum,
-            receiver_depth=receiver_depth,
-            motion=motion_name,
+            station_settings,
+            window_length=window_length,
+            freqmin=freqmin,
+            freqmax=freqmax,
+            noise_length=noise_length,
+            datum=opts["datum"],
+            receiver_depth=opts["receiver_depth"],
             missing_waveforms=missing_waveforms,
             missing_stations=missing_stations,
-            split_stations=split_stations,
             no_elevation=no_elevation,
         )
         if rec is None:
             skipped.append(f"{origin.event_id} (no usable station)")
             continue
         points = C.trial_sources(
-            origin,
-            trial,
-            opts["depths"],
-            opts["horizontal_spacing"],
-            opts["search_radius"],
+            origin, trial_depths, horizontal_spacing, search_radius
         )
         points = points[points["depth"].to_numpy() + rec.stations["top"].min() > 0]
         if not len(points):
-            skipped.append(f"{origin.event_id} (no trial source below the model's top)")
+            skipped.append(f"{origin.event_id} (no trial depth below the model's top)")
             continue
         points = points.reset_index(drop=True)
-        if trial is not None:  # (of those that are searched)
-            points = C.with_edges(points)
-        if store is not None and (why := _beyond_store(store, points, rec, datum)):
+        if store is not None and (
+            why := _beyond_store(store, points, rec, opts["datum"])
+        ):
             skipped.append(f"{origin.event_id} ({why})")
             continue
         try:
-            out = _invert(rec, points, origin, model, store, opts, motion_name, engine)
+            out = _invert(rec, points, origin, model, store, opts, params, legacy)
         except GreensStoreError:
             raise
         except ValueError as e:
@@ -798,12 +373,6 @@ def moment_tensors(
         noun="station(s)",
     )
     warn_sea_level(no_elevation)
-    _warn.warn_events(
-        AdjustedWarning,
-        "with components at different positions, not used",
-        split_stations,
-        noun="station(s)",
-    )
     for why, names in missing_waveforms.items():
         _warn.warn_events(MissingWaveformWarning, why, names, noun="station(s)")
 
@@ -814,48 +383,8 @@ def moment_tensors(
         short,
     )
     _warn.warn_events(EventSkippedWarning, "without a moment tensor", skipped)
-    results = _rows(events, opts) if events else {}
+    results = _rows(events) if events else {}
     return T.output_results(catalog, tables, results)
-
-
-def _catalog_options(**values) -> dict[str, Any]:
-    """The checked Python-side options of `moment_tensors()`."""
-    out = {k: DEFAULTS.value(k, v) if k in DEFAULTS else v for k, v in values.items()}
-    for name in ("freqmin", "freqmax"):
-        v = float(out[name])
-        if math.isnan(v) or v < 0:
-            raise ValueError(f"{name} must be non-negative, not {out[name]!r}")
-        out[name] = v
-    if out["freqmin"] >= out["freqmax"]:
-        raise ValueError("freqmin must be below freqmax")
-    spacing = float(out["horizontal_spacing"])
-    extent = float(out["search_radius"])
-    if not (math.isfinite(spacing) and spacing > 0):
-        raise ValueError(f"horizontal_spacing must be positive, not {spacing!r}")
-    if not (math.isfinite(extent) and extent >= 0):
-        raise ValueError(f"search_radius must be non-negative, not {extent!r}")
-    out["horizontal_spacing"], out["search_radius"] = spacing, extent
-    if out["depths"] is not None:
-        d = np.atleast_1d(np.asarray(out["depths"], dtype=np.float64))
-        if d.ndim != 1 or not len(d) or not np.isfinite(d).all():
-            raise ValueError("depths must be finite values")
-        out["depths"] = d
-    for name in ("window_length", "noise_duration", "sampling_rate", "source_duration"):
-        v = out[name]
-        if v is not None and not (math.isfinite(float(v)) and float(v) > 0):
-            raise ValueError(f"{name} must be positive, not {v!r}")
-    stf = out["source_time_function"]
-    if stf not in ("step", "triangle", "boxcar"):
-        raise ValueError(
-            f"source_time_function must be 'step', 'triangle' or 'boxcar', not {stf!r}"
-        )
-    if (stf == "step") != (out["source_duration"] is None):
-        raise ValueError("a triangle or boxcar needs a source_duration, a step none")
-    for name in ("max_condition_number", "min_variance_reduction"):
-        out[name] = float(out[name])
-        if math.isnan(out[name]):
-            raise ValueError(f"{name} must be a number")
-    return out
 
 
 def _beyond_store(store, points: pd.DataFrame, rec, datum: float | None) -> str | None:
@@ -870,11 +399,11 @@ def _beyond_store(store, points: pd.DataFrame, rec, datum: float | None) -> str 
     above, advice = "the datum", ""
     if datum is None:
         above = "the stations' elevations"
-        advice = ", or give datum= and receiver_depth=0"
+        advice = ", or give the settings datum and receiver_depth=0"
     return (
         f"the store's source depths ({have[0]:.10g} to {have[1]:.10g} m) do not cover "
         f"the trial depths plus {above} ({need[0]:.10g} to {need[1]:.10g} m): compute "
-        f"the store for these, give other depths={advice}"
+        f"the store for these, give other trial_depths={advice}"
     )
 
 
@@ -893,8 +422,10 @@ def _before_s(rec, origin, model) -> list[str]:
     ]
 
 
-def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dict:
-    """`moment_tensors_arrays()` for one event."""
+def _invert(
+    rec, points, origin, model, store, opts, params: dict, legacy: bool
+) -> dict:
+    """The binding's results for one event."""
     from seis import greens
     from seis.greens import _pairs
 
@@ -902,11 +433,11 @@ def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dic
     depth = points["depth"].to_numpy(dtype=np.float64)
     top = rec.stations["top"].to_numpy()
     rdepth = rec.stations["receiver_depth"].to_numpy()
-    rate, ns = rec.sampling_rate, len(rec.stations)
+    rate, ns, motion = rec.sampling_rate, len(rec.stations), rec.motion
     n = rec.data.shape[-1]
     freqmax = float(rec.freqmax.max())
     if store is None:
-        if max(opts["freqmax"], freqmax) > rate / 4:
+        if freqmax > rate / 4:
             raise ValueError(
                 f"freqmax must be at most a quarter of the sampling rate ({rate} Hz), "
                 "the flat band of the computed store"
@@ -964,18 +495,20 @@ def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dic
     noise = rec.noise
     if noise is not None:
         noise = noise - np.median(noise, axis=-1, keepdims=True)
-    return moment_tensors_arrays(
+    return _isola.moment_tensors(
         rec.data - rec.offset[..., None],
         elementary,
-        sampling_rate=rate,
-        freqmin=rec.freqmin,
-        freqmax=rec.freqmax,
-        weights=rec.weights,
-        distance=epicentral,
-        noise=noise,
+        rec.weights,
+        rec.freqmin,
+        rec.freqmax,
+        rate,
+        epicentral,
         n_points=len(points),
         chunk_points=chunk,
-        **engine,
+        noise=noise,
+        motion=motion,
+        legacy_isola=legacy,
+        **params,
     )
 
 
@@ -990,15 +523,11 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
     row = source.decompose_moment_tensor(best[None]).iloc[0]
     vr = float(out["variance_reduction"][p, s])
     cn = float(out["condition_number"][p, s])
-    ill = (
-        f"{origin.event_id} (CN {cn:.1f})"
-        if cn > opts["max_condition_number"]
-        else None
-    )
+    ill = f"{origin.event_id} (CN {cn:.1f})" if cn > MAX_CONDITION_NUMBER else None
     worst = _worst_stations(rec, out)
     poor = (
         f"{origin.event_id} (VR {vr:.2f}; worst: {worst})"
-        if vr < opts["min_variance_reduction"]
+        if vr < MIN_VARIANCE_REDUCTION
         else None
     )
 
@@ -1063,8 +592,9 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
         f"trial source {p + 1} of {len(points)}; time shift "
         f"{shift:g} s; stations {data_used['station_count']}; worst fits {worst}"
     )
-    kagan = _bootstrap_kagan(out["bootstrap"], row)
-    if kagan is not None:
+    # (the weight of a single station changes nothing)
+    several = data_used["station_count"] > 1
+    if several and (kagan := _bootstrap_kagan(out["bootstrap"], row)) is not None:
         text += f"; bootstrap median Kagan angle {kagan:.1f} deg"
     skip = ("scalar_moment", "moment_magnitude", "iso", "clvd", "double_couple")
     mechanism_row = {
@@ -1077,7 +607,8 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
         ),
         "comments": (text,),
     }
-    ends = _search_ends(points, p, out["shifts"], s)
+    solved = np.flatnonzero(np.isfinite(out["correlation"]).any(axis=0))
+    ends = _search_ends(points, p, out["shifts"], s, solved)
     bound = f"{origin.event_id} ({', '.join(ends)})" if ends else None
     return origin_row, magnitude_row, mechanism_row, ill, poor, bound
 
@@ -1094,21 +625,22 @@ def _worst_stations(rec, out) -> str:
     return ", ".join(f"{names[i]} {fit[i]:.2f}" for i in order)
 
 
-def _search_ends(points: pd.DataFrame, p: int, shifts, s: int) -> list[str]:
+def _search_ends(points: pd.DataFrame, p: int, shifts, s: int, solved) -> list[str]:
     """The ends of the search that trial source ``p`` and time shift ``s``
-    are at; a search of one value has none."""
+    are at, of the time shifts those that have a solution (``solved``); a search
+    of one value has none."""
     depth = points["depth"].to_numpy()
     ends = []
-    if len(shifts) > 1 and s in (0, len(shifts) - 1):
+    if len(solved) > 1 and s in (solved[0], solved[-1]):
         ends.append(f"time shift {shifts[s]:g} s")
     if depth.min() < depth.max() and depth[p] in (depth.min(), depth.max()):
         ends.append(f"depth {depth[p]:g} m")
     if points["edge"][p]:
-        ends.append("edge of the trial sources")
+        ends.append("edge of the grid")
     return ends
 
 
-def _rows(events: list[tuple], opts) -> dict[str, pd.DataFrame]:
+def _rows(events: list[tuple]) -> dict[str, pd.DataFrame]:
     """The new origins, magnitudes and focal mechanisms of the events'
     `_event_rows()`."""
     origin_rows, magnitude_rows, mechanism_rows, ill, poor, bound = zip(
@@ -1116,20 +648,19 @@ def _rows(events: list[tuple], opts) -> dict[str, pd.DataFrame]:
     )
     _warn.warn_events(
         PoorFitWarning,
-        f"with a condition number above {opts['max_condition_number']:g}",
+        f"with a condition number above {MAX_CONDITION_NUMBER:g}",
         [x for x in ill if x is not None],
     )
     _warn.warn_events(
         PoorFitWarning,
-        f"with a variance reduction below {opts['min_variance_reduction']:g}",
+        f"with a variance reduction below {MIN_VARIANCE_REDUCTION:g}",
         [x for x in poor if x is not None],
     )
 
     _warn.warn_events(
         SearchEdgeWarning,
         "with the best solution at an end of the search, which bounds it: widen "
-        "the search (time_shift_min, time_shift_max, depths, search_radius "
-        "or trial_sources)",
+        "the search (time_shift, trial_depths or search_radius)",
         [x for x in bound if x is not None],
     )
     return {
@@ -1220,12 +751,4 @@ def _bootstrap_kagan(bootstrap: dict, best) -> float | None:
     return float(np.nanmedian(angles))
 
 
-__all__ = [
-    "CHUNK_BYTES",
-    "DEFAULTS",
-    "LIMITS",
-    "MAX_CONDITION_NUMBER",
-    "MIN_VARIANCE_REDUCTION",
-    "moment_tensors",
-    "moment_tensors_arrays",
-]
+__all__ = ["SETTINGS", "moment_tensors"]

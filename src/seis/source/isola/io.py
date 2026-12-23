@@ -9,10 +9,9 @@ s, Hz) and QuakeML's moment-tensor order; writers take them.
 The elementary seismograms of an ISOLA file are those of its six basis
 tensors (Kikuchi & Kanamori, 1991), which `read_elemse()` returns;
 `read_elemse_inputs()` returns those of the unit elements ``Mrr, Mtt,
-Mpp, Mrt, Mrp, Mtp`` that `seis.source.isola.moment_tensors_arrays()`
-takes, and `write_elemse()` converts them back. Records and elementary
-seismograms hold the components north, east and vertical (up), in this
-order (ISOLA's NS, EW, Z).
+Mpp, Mrt, Mrp, Mtp`` of a moment tensor, and `write_elemse()` converts them
+back. Records and elementary seismograms hold the components north, east and
+vertical (up), in this order (ISOLA's NS, EW, Z).
 """
 
 from __future__ import annotations
@@ -262,9 +261,8 @@ def write_inpinv(settings: dict, path) -> None:
         ``f4``, Hz; ISOLA reads the bands of ``allstat.dat``) and
         ``data_variance`` (m²). ISOLA searches the time shifts
         ``shift_first``, ``shift_first + shift_step`` and on up to
-        ``shift_last``, as `seis.source.isola.moment_tensors_arrays()`
-        with ``time_shift_min``, ``time_shift_step`` and
-        ``time_shift_max`` of these times ``dt``.
+        ``shift_last``, as `seis.source.isola.moment_tensors()` with these
+        times ``dt`` in ``time_shift`` and the setting ``time_shift_step``.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """
@@ -405,8 +403,7 @@ def read_elemse(path, *, n_stations: int) -> np.ndarray:
 def read_elemse_inputs(path, *, n_stations: int) -> np.ndarray:
     """
     Read an ISOLA file of elementary seismograms (``elemse<nn>.dat``) as
-    the elementary seismograms of
-    `seis.source.isola.moment_tensors_arrays()`.
+    those of the elements of a moment tensor.
 
     Parameters
     ----------

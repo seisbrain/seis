@@ -909,12 +909,11 @@ def _check_isola(data: _Data) -> str:
         store=store,
         freqmin=0.02,
         freqmax=0.15,
-        depths=depths,
         window_length=90.0,
-        time_shift_min=-2.0,
-        time_shift_max=2.0,
-        n_samples=100,
+        trial_depths=depths,
+        time_shift=(-2.0, 2.0),
         n_bootstrap=5,
+        settings={"n_samples": 100},
     )
     mechanisms = out.focal_mechanisms
     _expect(len(mechanisms) == 1, f"{len(mechanisms)} moment tensors")

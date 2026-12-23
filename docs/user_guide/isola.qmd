@@ -7,15 +7,16 @@ tbl-colwidths: [30, 20, 50]
 
 Background, validation and licence: [About ISOLA](../about/isola.qmd).
 
-## Invert a catalog
+## Invert a catalog {#example}
 
-The records are velocity (m/s), north, east and up (`?HZ`, `?HN`, `?HE`, or `1`, `2` rotated first), with the instrument response removed: a `seis.Patch`, a `seis.Spool` ([Work with patches](patch.qmd)), the path of a file or an ObsPy stream for all events, or a mapping of event ids to these. The Green's functions come from a `seis.greens` store; without one, `moment_tensors` computes a hspec96 store from the 1D `velocity_model`. Here, records of a known source made from the same store:
+An earthquake made with `seis.greens`, 1 s after the time that its catalog gives, and its moment tensor from the records:
 
 ```{python}
+#| code-fold: true
+#| code-summary: "Setup: an event, four stations and their records"
 import numpy as np
 import pandas as pd
 
-import seis.source.isola as isola
 from seis import core, greens, source
 
 model = pd.DataFrame({
@@ -28,128 +29,169 @@ stations = pd.DataFrame({
     "latitude": [0.3, -0.2, 0.05, -0.35], "longitude": [0.1, 0.3, -0.4, -0.15],
     "elevation": [0.0, 640.0, 0.0, 120.0],
 })
-depths = [6000.0, 7000.0, 8000.0, 9000.0, 10000.0]
-# deeper than `depths` by the highest station: the model's top is the ground there
-store = greens.hspec96.compute(
-    model, source_depths=np.arange(6000.0, 11001.0, 500.0),
-    distances=np.arange(30e3, 50e3, 500.0), sampling_rate=2.0, duration=150.0,
-    lead=15.0,  # the records start before the origin time, as the records must
-)
 t0 = np.datetime64("2024-01-01")
-truth = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
-src = greens.source(0.0, 0.0, 8000.0, t0 + np.timedelta64(1, "s"), moment_tensor=truth)
-spool = greens.seismograms(store, src, stations, quantity="velocity")
-
-events = core.EventTables(events=pd.DataFrame({  # the origin, 1 s early
+catalog = core.EventTables(events=pd.DataFrame({
     "event_id": ["example"], "time": [t0],
     "latitude": 0.0, "longitude": 0.0, "depth": 8000.0,
 }))
+store = greens.hspec96.compute(
+    model, source_depths=np.arange(6000.0, 11001.0, 500.0),
+    distances=np.arange(30e3, 50e3, 500.0), sampling_rate=2.0, duration=150.0,
+    lead=15.0,  # so that the records start before the origin time
+)
+truth = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
+src = greens.source(0.0, 0.0, 8000.0, t0 + np.timedelta64(1, "s"), moment_tensor=truth)
+records = greens.seismograms(store, src, stations, quantity="velocity")
+```
+
+```{python}
+import seis.source.isola as isola
+
 out = isola.moment_tensors(
-    events, stations, None, spool, store=store, freqmin=0.02, freqmax=0.1,
-    depths=depths, window_length=100.0, mode="deviatoric",
+    catalog, stations, model, records, freqmin=0.02, freqmax=0.1, window_length=100.0
 )
 fm = out.focal_mechanisms.iloc[0]
 (mt,) = fm["moment_tensor"]
 print(f"Mw {out.magnitudes['mag'].iloc[0]:.2f}, "
       f"DC {100 * mt.double_couple:.0f} %, VR {mt.variance_reduction:.1f} %")
 print(fm["comments"][0])
-out.origins[["origin_type", "time", "latitude", "longitude", "depth"]]
+out.origins[["origin_type", "time", "depth", "depth_uncertainty"]]
 ```
 
-- **Trial sources:** `depths` under the epicentre (by default the origin's depth and 1 to 5 km above and below it), on a square grid of `horizontal_spacing` out to `search_radius` (0, the epicentre only, by default), or any `trial_sources` table (latitude, longitude, depth). Without `store=`, `greens.compute_for_pairs` computes the Green's functions of each event on a grid fine enough for `freqmax`, and they are interpolated; for many events on one network, compute a store once and pass it. Its source depths are below each station's ground, so it must reach from `depths` plus the lowest elevation to `depths` plus the highest, or give `datum=0, receiver_depth=0`. Set `search_radius` to about twice the error of the epicentre: with one 4 km off, the mechanism was 9° off below the epicentre and 2° on a grid.
-- **Window:** `window_length` seconds from the origin time, which you must give: the distance of the farthest station from the source over 2000 m/s holds the S waves. Stations with shorter records are left out. A window that ends before the S waves at some stations is a `RiskySettingWarning`: such a solution is not to be trusted. The `"toeplitz"`, `"nonstationary"` and `"noise"` covariances are slow for windows of many samples: for those, resample records of a high rate first.
-- **Records:** three components at one sampling rate that cover the window. They should start well before the origin time: the median before it is removed, as an offset would leak into the band. If an event's records have several sampling rates, that is an error: use those of one with `sampling_rate=100.0`, or bring them to one first (`patch.resample(time=(20.0, "Hz"))`). A record with missing samples (NaN) in the window does not hold it, like one with a gap. A station left out is in a `MissingWaveformWarning` with the reason. The unit is that of `motion` (`"velocity"`, m/s, by default) unless the records state another, which is an error; records in counts state none, and give a wrong magnitude.
-- **Stations:** every station of the records with coordinates, or those of `station_settings` (columns `network`, `station`, and optionally `use_z`, `use_n`, `use_e`, `weight`, `freqmin`, `freqmax`). Of several sensors at one station, the first by location and channel code whose records hold the window is used (`HH` before `HN`); the channels used are in the result. A station of weight 0, or without a component to use, counts for nothing.
-- **Filter:** both records and Green's functions are band-passed between `freqmin` and `freqmax` (ISOLA's causal 4th-order Butterworth) and integrated to displacement.
-- **Sampling rate:** keep that of the records and of the store at 25 times `freqmax` or more, and do not decimate the records further. The moment then comes out at most about 0.5 % high; at 12 times it is up to 3 % high, which is still less than 0.01 in Mw ([why](../about/isola.qmd#sampling-rate)).
+### From your own files {#own-files}
 
-## Choose the main options
+```python
+import seis
+import seis.io as sio
 
-`None` takes the value in `seis.source.isola.DEFAULTS` ([Results](basics.qmd#results)).
+inventory = seis.read_inventory("stations.xml")
+records = seis.spool("waveforms/").remove_response(inventory, output="VEL")
+out = isola.moment_tensors(
+    sio.read_events("events.xml"), inventory, "model.csv", records,
+    freqmin=0.02, freqmax=0.1, window_length=100.0,
+)
+sio.write_events(out, "tensors.xml")
+```
+
+The model is a table of layers with density and Q: the columns `depth` (or `top`), `vp`, `vs`, `density`, `qp` and `qs`, in m, m/s and kg/m³ ([Velocity models](velocity_model.qmd)).
+
+## Prepare the records
+
+- **Motion:** velocity (m/s) or displacement (m), with the instrument response removed. The records say which in `data_units`; those that say nothing are taken as velocity. Records in counts say nothing either, and give a wrong magnitude.
+- **Components:** Z, N and E, or 1 and 2 [rotated](patch.qmd) to N and E first, all three at one place. Of several sensors of a station, the first by location and channel code whose records hold the window is used (`HH` before `HN`).
+- **Length:** from well before the origin time, whose median is removed as an offset, to the end of the window. A gap or missing samples (NaN) in the window leave the station out. A `MissingWaveformWarning` names each station left out, with the reason.
+- **Sampling rate:** one for all records of an event, else an error: select those of one, or `patch.resample(time=(20.0, "Hz"))`. Best is 25 times `freqmax` or more: the moment then comes out at most 0.5 % high, at 12 times up to 3 % ([why](../about/isola.qmd#sampling-rate)).
+- **Form:** anything that `seis.spool()` reads, for all events, or a dict of event ids to the records of each.
+
+## Choose the options
 
 | Option | Default | Meaning |
 |---|---|---|
-| `mode` | `"deviatoric"` | `"full"`, `"deviatoric"`, `"double_couple"`, or `"fixed"` with `mechanism` (strike, dip, rake). |
-| `freqmin`, `freqmax` | required | The band (Hz); without a store, `freqmax` at most a quarter of the sampling rate. |
-| `time_shift_min`, `time_shift_max` | -10, 10 | The centroid time's range (s) around the origin time; the step is one sample unless `time_shift_step`. |
-| `covariance` | `"none"` | The data covariance: `"none"` (ISOLA's constant variance), `"exponential"`, `"toeplitz"`, `"nonstationary"` (ISOLA 2024's types 2 to 4) or `"noise"` (pre-event noise, BayesISOLA). |
-| `n_samples` | 3000 | Posterior samples of the tensor over the space-time grid (none in the double-couple modes). |
-| `n_bootstrap` | 100 | Bayesian-bootstrap replicates (random station weights). |
-| `seed` | 0 | Random seed. |
+| `freqmin`, `freqmax` | required | The band (Hz) in which records and model are compared. It depends on the size and the distances of the event: low enough that the model fits, high enough to be above the noise. |
+| `window_length` | required | Seconds from the origin time. The distance of the farthest station over 2000 m/s holds the S waves; a window that ends before them is a `RiskySettingWarning`. |
+| `trial_depths` | origin ± 5 km | Depths (m) that are tried. |
+| `search_radius`, `horizontal_spacing` | 0, 1000 | Half the width of the square around the epicenter that is searched, and the spacing in it (m). |
+| `time_shift` | (-10, 10) | First and last trial time (s after the origin time). |
+| `mode` | `"deviatoric"` | What the tensor can be: `"full"` with a change of volume, `"deviatoric"` without, `"double_couple"`, or `"fixed"` with the strike, dip and rake of `mechanism`. |
+| `covariance` | `"none"` | How the noise is described, [below](#noise). |
+| `n_bootstrap` | 100 | Bootstrap resamples of the stations: how much the mechanism depends on single ones. |
+| `seed` | 0 | Seed of the random numbers. |
 
-Every option, with its unit, is in [`seis.source.isola.moment_tensors`](../reference/source.isola.moment_tensors.qmd).
+- **Search around the epicenter** out to about twice its error: with an epicenter 4 km off, the mechanism was 9° off without a search and 2° with one.
+- **At an end of the search**, a best depth, position or time is a `SearchEdgeWarning`: widen that range.
+- **Single stations:** give `station_settings`, a table of the stations to use with `network` and `station` and, where they differ, `weight`, `freqmin`, `freqmax`, and `use_z`, `use_n`, `use_e`, False to leave a component out.
 
-A `"noise"` covariance takes the record before the window, `noise_duration` seconds of it, which you must give: best four times `window_length`. Stations without it are left out. Its autocovariance is tapered to a tenth of that length, so it resolves correlations up to a tenth of the record; noise band-passed to a narrow band is correlated for longer (about one over the bandwidth), and the errors come out too small with a short record (in a 160-sample window of displacement at 0.02–0.08 Hz and 1 Hz, up to 1.6 times with one window, 1.26 with four; 1.9 and 1.44 at 2 Hz; 1.33 with four on velocity records). The other covariances are estimated from the residual of a first inversion without one, then the search is repeated (`covariance_iterations`); `"toeplitz"` and `"nonstationary"` taper their autocovariance alike, but their record is the window, so they understate the errors of a narrow band like one window of noise. `"exponential"` weighs the fit but understates the errors several-fold (2 to 3.4 times for white noise, up to 12 in a narrow band and 19 for the centroid on velocity records). Of the noise's part of the errors `"noise"` with four or more windows of pre-event noise gives the best estimate. A store computed from the model for regional distances and a high `freqmax` can exceed hspec96's work limit: an error says so and names `store=`. Take a lower `freqmax` or fewer stations, or compute the store yourself.
+Every option is in the [API reference](../reference/source.isola.moment_tensors.qmd).
 
-## Read the results
+### Compute the Green's functions once {#store}
 
-- **Moment tensor:** one `FocalMechanism` per event, preferred, with a `MomentTensor` (`m_rr`, `m_tt`, `m_pp`, `m_rt`, `m_rp`, `m_tp` in N·m; [Conventions](../about/conventions.qmd)), its scalar moment, DC, CLVD and ISO fractions and variance reduction (%), the nodal planes and principal axes of its best double couple, and the waveform ids used.
-- **Centroid:** a new origin (`origin_type` `"centroid"`, not preferred) at the best trial source and time, the tensor's `derived_origin_id`; the event's preferred origin is not changed. A triangle or boxcar source time function starts at the time shift, so its centroid time is half the `source_duration` later.
-- **Mw:** a new magnitude (`Mw`, not preferred), the tensor's `moment_magnitude_id`.
-- **Uncertainty:** the standard deviations of the posterior, as the tensor's element errors and the uncertainties of Mw and of the centroid's depth and time (these at least the spacing of the trial depths and time shifts over √12). The stated errors hold the noise only, not the errors of the velocity model and the location, which are larger for most events with a good signal. In a test with a model 5 to 10 % off and an epicentre 4 km off, the true errors were 6 times the stated ones with the default covariance and 34 times with `"noise"`. Repeat the inversion with other models and take the spread.
-- **Fit:** the comment holds the variance reduction, the condition number, the three stations that fit worst and the median Kagan angle of the bootstrap solutions from the best one. A station far below the others often has a wrong gain, orientation or clock: look at its records, or leave it out with `station_settings`.
-- **Warnings:** `EventSkippedWarning`, `MissingStationWarning`, `MissingWaveformWarning`, `PoorFitWarning` (condition number above `max_condition_number`, or variance reduction below `min_variance_reduction`), `RiskySettingWarning`, `SearchEdgeWarning` (the best trial source or time shift at an end of the search, which bounds it: widen it) ([Warnings](basics.qmd#warnings)).
-
-## Work with the arrays
-
-`moment_tensors_arrays` takes the records and the elementary seismograms (the seismograms of the six unit elements at every trial source) as arrays and returns everything the search computes: the tensor, correlation and variance reduction of every trial source and time shift, the probability of each cell, the posterior samples, the bootstrap and jackknife solutions and the fit of each station. The elementary seismograms can be a function returning a few trial sources at a time, so that large grids are never held in memory:
+Without `store=`, those of each event are computed from the model. For many events of one network, or other settings of [`seis.greens`](greens.qmd), compute a store first and give None for the model:
 
 ```{python}
-from seis.core import geo, times
-
-rate, n = 2.0, 200
-dist, az, _ = geo.gps2dist_azimuth(0.0, 0.0, stations["latitude"], stations["longitude"])
-elevation = stations["elevation"].to_numpy()
-ns = len(stations)
-window = spool.select(time=(t0, None))  # a patch per station, its channels Z, N, E
-data = np.stack([patch.data[:, :n] for patch in window])
-# the first sample of each station (s after the origin time)
-first = times.seconds_since([patch.get_array("time")[0] for patch in window], t0)
-
-def elementary(start, stop):
-    k = stop - start
-    g = greens.basis_seismograms_arrays(
-        store, source_depth=np.add.outer(depths[start:stop], elevation).ravel(), receiver_depth=0.0,
-        distance=np.tile(dist, k), azimuth=np.tile(az, k),
-        elements=("Mrr", "Mtt", "Mpp", "Mrt", "Mrp", "Mtp"), quantity="velocity",
-        components="ZNE", sampling_rate=rate, start=np.tile(first, k), npts=n,
-    )
-    return g["data"].reshape(k, ns, 3, 6, n)
-
-res = isola.moment_tensors_arrays(
-    data, elementary, n_points=len(depths), sampling_rate=rate,
-    freqmin=0.02, freqmax=0.1, mode="full", time_shift_min=-3.0,
-    time_shift_max=3.0, n_bootstrap=50,
+out = isola.moment_tensors(
+    catalog, stations, None, records, store=store,
+    freqmin=0.02, freqmax=0.1, window_length=100.0,
+    trial_depths=[6000.0, 7000.0, 8000.0, 9000.0, 10000.0],
 )
-p, s = res["best_point"], res["best_shift"]
-print(depths[p], res["shifts"][s], res["variance_reduction"][p, s].round(4))
-print(np.round(res["tensor"][p, s] / 1e15, 3))
-print(res["samples"]["tensor"].shape, res["bootstrap"]["tensor"].shape)
 ```
 
-Decompose any tensor with [`source.decompose_moment_tensor`](../reference/source.decompose_moment_tensor.qmd).
+Its source depths count from the ground of each station: from the first of the `trial_depths` plus the lowest elevation, to the last plus the highest. For a flat model give `settings={"datum": 0.0, "receiver_depth": 0.0}`. If a store of distant stations and high frequencies is too large to compute, an error says so: take a lower `freqmax` or leave the farthest stations out.
 
-## Use ISOLA's files
+### Describe the noise {#noise}
 
-`isola.io` reads ISOLA's inputs and results in seis's units, so a run prepared in ISOLA's GUI can be repeated:
+`covariance` decides how samples count, and how large the stated uncertainties are:
+
+| `covariance` | Noise | Stated uncertainties |
+|---|---|---|
+| `"none"` | Every sample alike, by the largest one of the farthest station | A rough guide |
+| `"noise"` | That of the records before the event, `noise_length` seconds | The best: 1 to 1.4 times too small with four times `window_length` |
+| `"toeplitz"`, `"nonstationary"` | That of the residuals of a first inversion; the second follows its size through the window | Up to 2 times too small in a narrow band |
+| `"exponential"` | The residuals' size, with a correlation that you set | 2 to 19 times too small |
+
+`"noise"` needs quiet records before the event; stations without them are left out. All but `"none"` and `"exponential"` are slow for windows of many samples: resample records of a high rate first. The [measurements](../about/isola.qmd#validation).
+
+## Read the results {#read-the-results}
+
+| Table | What is new for each event |
+|---|---|
+| `focal_mechanisms` | A preferred row: `strike_1`, `dip_1`, `rake_1` and those of plane 2, the axes, `waveform_ids` (the channels used), `comments`, and `moment_tensor`, a tuple of one tensor |
+| `origins` | The centroid (`origin_type` `"centroid"`, not preferred): its place and time, `depth_uncertainty` and `time_uncertainty` |
+| `magnitudes` | `mag`, of type `Mw`, and `mag_uncertainty` |
+
+- **Moment tensor:** `mt.tensor.m_rr`, `m_tt`, `m_pp`, `m_rt`, `m_rp`, `m_tp` (N·m; [Conventions](../about/conventions.qmd)) with `m_rr_errors.uncertainty` and so on, `mt.scalar_moment`, the shares `mt.double_couple`, `mt.clvd` and `mt.iso`, and `mt.variance_reduction` (%).
+- **Fit:** the comment has the variance reduction, the condition number, the three stations that fit worst and the median angle (Kagan) between the bootstrap's mechanisms and the best one. A station far below the others often has a wrong gain, orientation or clock. A `PoorFitWarning` names events with a condition number above 10 or a variance reduction below 0.5.
+- **Uncertainties** are of the noise alone, not of the model and the location, which matter more for most events with a good signal. With a model 5 to 10 % and an epicenter 4 km off, the true errors were 6 times the stated ones with the default covariance and 34 times with `"noise"`. Repeat the inversion with other models and take the spread.
+- **None** where there is no measure of it: of the tensor in the modes `"double_couple"` and `"fixed"`, of a depth or time of which one value was tried.
+- Events without a tensor are in an `EventSkippedWarning` with the reason, and stay as they were ([Warnings](basics.qmd#warnings)).
+
+## Settings {#settings}
+
+The other parameters, in `settings=`, in SI units. `seis.source.isola.SETTINGS` has the defaults. Give only those you change: a wrong name is an error, and so is one that the `covariance` or `mode` does not use.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `time_shift_step` | None | Step of the trial times (s); None: one sample. |
+| `source_time_function` | step | Of the source: `"step"`, `"triangle"` or `"boxcar"`, which start at the trial time. The centroid's time is that of their middle. |
+| `source_duration` | None | Duration (s) of a triangle or boxcar. |
+| `datum` | None | Elevation (m) of the model's top; None: the ground of each station. |
+| `receiver_depth` | None | Depth (m) of all receivers below the model's top; None: that of each sensor. |
+| `n_samples` | 3000 | Samples of the tensor from which its uncertainties come, at least 2; none with the modes `"double_couple"` and `"fixed"`. |
+| `data_variance` | None | For `"none"`: variance of the noise (m²) in the filtered displacement; None: the square of the largest sample of the farthest station. |
+| `correlation_time` | None | For `"exponential"`: time (s) over which the noise is correlated; None: 100 samples. |
+| `moving_window` | None | For `"nonstationary"`: window (s) in which the size of the residuals is taken; None: 301 samples. |
+| `regularization` | 0.01 | For `"toeplitz"`, `"nonstationary"` and `"noise"`: share of the largest variance that is added to the diagonal. |
+| `covariance_iterations` | 1 | For the covariances of the residuals: how often they are made anew and the search repeated. |
+
+: {tbl-colwidths="[26,12,62]"}
+
+## Use ISOLA's files {#from-isola-files}
+
+`isola.io` reads the files of ISOLA in SI units. Its records, model and settings of the stations, for the catalog and the coordinates that you give:
 
 ```python
-from seis.source.isola import io
+import seis
 
-table = io.read_allstat("invert/allstat.dat")
-settings = io.read_inpinv("invert/inpinv.dat")
-data = np.stack([io.read_raw(f"invert/{s}raw.dat")[["n", "e", "z"]].to_numpy().T
-                 for s in table["station"]])
-g = np.stack([io.read_elemse_inputs(f"invert/elemse{i:02d}.dat", n_stations=len(table))
-              for i in range(1, settings["n_sources"] + 1)])
-dt = settings["dt"]
-res = isola.moment_tensors_arrays(
-    data, g, sampling_rate=1 / dt, freqmin=table["f1"], freqmax=table["f4"],
-    weights=table[["weight_n", "weight_e", "weight_z"]].to_numpy() * table[["use"]].to_numpy(),
-    mode=io.MODES[settings["mode"]], time_shift_min=settings["shift_first"] * dt,
-    time_shift_step=settings["shift_step"] * dt, time_shift_max=settings["shift_last"] * dt,
-    data_variance=settings["data_variance"],
+table = isola.io.read_allstat("invert/allstat.dat")
+patches = []
+for name in table["station"]:
+    raw = isola.io.read_raw(f"invert/{name}raw.dat")
+    time = seis.get_coord(
+        start=t0, step=np.timedelta64(round(1e9 * raw["time"][1]), "ns"), shape=len(raw)
+    )
+    codes = {"network": "XX", "station": name, "location": ""}
+    coords = {"time": time, "channel": ["HHN", "HHE", "HHZ"]}
+    coords |= {k: ("channel", [v] * 3) for k, v in codes.items()}
+    patches.append(seis.Patch(raw[["n", "e", "z"]].to_numpy().T, coords, ("channel", "time")))
+station_settings = pd.DataFrame({
+    "network": "XX", "station": table["station"], "weight": table["weight_z"],
+    "freqmin": table["f1"], "freqmax": table["f4"],
+})[table["use"]]
+out = isola.moment_tensors(
+    catalog, stations, isola.io.read_crustal("green/crustal.dat"), seis.Spool(patches),
+    freqmin=0.02, freqmax=0.1, window_length=250.0, station_settings=station_settings,
 )
 ```
 
-ISOLA's results are read by `io.read_inv1`, `io.read_inv3` and `io.read_corr`. Its crustal model is read by `io.read_crustal` as the table of layers, with density and Q, that `velocity_model` takes: `isola.moment_tensors(cat, stations, io.read_crustal("crustal.dat"), waveforms, ...)`.
+`t0` is the origin time, at which ISOLA's records begin. Its results are read by `isola.io.read_inv1`, `read_inv3` and `read_corr`, its settings by `read_inpinv`.
+
+To compare results with the original's, `isola.legacy.moment_tensors` takes the same arguments and has [ISOLA's errors](../about/isola.qmd#differences-from-isola).

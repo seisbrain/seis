@@ -87,28 +87,28 @@ class TestRejectWindows:
         with pytest.warns(sw.ChannelSkippedWarning, match="18 .* above 2 times"):
             wf.reject_windows(windows, max_over_std=2.0)
 
-    def test_dead_and_missing(self):
+    def test_dead_and_broken(self):
         windows = noise(4)
 
         def dead(data):
             data[0], data[2, 7] = 5.0, np.nan
 
         windows[1] = changed(windows[1], dead)
-        short = windows[3].select(time=(0, 200), samples=True)
-        gaps = changed(windows[2], lambda data: data[1, 100:].fill(0.0))
         with pytest.warns(sw.ChannelSkippedWarning) as said:
-            out = wf.reject_windows([*windows[:2], gaps, short], min_fraction=0.8)
-        few, broken = texts(said)
-        assert few.startswith("4 channel(s) left out of windows, for less than 0.8")
-        assert "XX.B..HHZ at 2024-01-01T02:00:00" in few
-        assert broken.startswith("2 channel(s)") and "all the same or not all" in broken
+            out = wf.reject_windows(windows)
+        (text,) = texts(said)
+        assert text.startswith("2 channel(s)") and "all the same or not all" in text
         lost = [np.isnan(patch.data).all(axis=1).tolist() for patch in out]
-        assert lost == [
-            [False] * 3,
-            [True, False, True],
-            [False, True, False],
-            [True] * 3,
-        ]
+        assert lost == [[False] * 3, [True, False, True], [False] * 3, [False] * 3]
+
+    def test_a_quiet_station(self):
+        """Whose noise is of whole counts, many of them zero, is kept."""
+        data = np.random.default_rng(4).normal(size=5000).round().astype("i4")
+        assert (data == 0).mean() > 0.3
+        windows = seis.spool(record(data)).chunk(time=100)
+        assert all(
+            a == b for a, b in zip(wf.reject_windows(windows), windows, strict=True)
+        )
 
     @pytest.mark.parametrize("value", [0.0, 0.1, 1e-9])
     def test_constant_samples(self, value):
@@ -128,17 +128,6 @@ class TestRejectWindows:
         with pytest.warns(sw.ChannelSkippedWarning, match=r"^1 .* XX\.A\.\.HHZ at"):
             out = wf.reject_windows(windows)
         assert np.isnan(out[5].data).all()
-
-    def test_the_usual_level_is_of_whole_windows(self):
-        """Not of those whose gaps are zeros."""
-        data = np.random.default_rng(42).normal(size=10_000)
-        data.reshape(10, 1000)[:6, 50:] = 0
-        windows = seis.spool(record(data)).chunk(time=100)
-        with pytest.warns(sw.ChannelSkippedWarning) as said:
-            out = wf.reject_windows(windows, min_fraction=0.9)
-        (text,) = texts(said)
-        assert text.startswith("6 channel(s) left out of windows, for less than 0.9")
-        assert [np.isnan(p.data).all() for p in out] == [True] * 6 + [False] * 4
 
     @pytest.mark.parametrize("turned", [False, True])
     def test_a_fibre(self, turned):
@@ -186,9 +175,6 @@ class TestRejectWindows:
         for value in (0, -1.0, float("nan")):
             with pytest.raises(ValueError, match="max_over_std: must be above 0"):
                 wf.reject_windows(noise(), max_over_std=value)
-        for value in (0, 1.5):
-            with pytest.raises(ValueError, match="min_fraction: must be above 0 up"):
-                wf.reject_windows(noise(), min_fraction=value)
         assert len(wf.reject_windows([])) == 0
 
 
@@ -398,8 +384,6 @@ class TestStack:
             wf.stack(lags, length=10)
 
     def test_refused(self, windows):
-        with pytest.raises(ValueError, match=r"^method: must be 'linear', got 'pws'"):
-            wf.stack(windows, method="pws")
         with pytest.raises(ValueError, match=r"^step: needs the length"):
             wf.stack(windows, step=3600)
         for name in ("length", "step"):

@@ -25,16 +25,14 @@ _BLOCK = 4_000_000
 
 
 @cite("bensen2007")
-def reject_windows(
-    windows, *, max_over_std: float = 10.0, min_fraction: float | None = None
-) -> Patch | Spool:
+def reject_windows(windows, *, max_over_std: float = 10.0) -> Patch | Spool:
     """
     Leave the channels out of windows in which they recorded earthquakes or
     glitches rather than noise.
 
     Each channel is judged by itself, against its own usual level: the median
-    of the standard deviation over its windows that are not left out for
-    another reason.
+    of the standard deviation over the windows given, so give a month at a
+    time rather than a day.
 
     Parameters
     ----------
@@ -44,9 +42,6 @@ def reject_windows(
     max_over_std : float, default 10.0
         The largest sample a channel may have in a window, as a multiple of
         its usual level; its mean there is removed first.
-    min_fraction : float, optional
-        The least part (0 to 1) of the samples of the longest window that must
-        be there and not zero, for records whose gaps were filled with zeros.
 
     Returns
     -------
@@ -59,8 +54,8 @@ def reject_windows(
     -----
     ChannelSkippedWarning
         For the channels left out of windows, one for each reason: a sample
-        above `max_over_std`, too few samples, and samples that are all the
-        same or not all finite.
+        above `max_over_std`, and samples that are all the same or not all
+        finite.
 
     Notes
     -----
@@ -83,34 +78,27 @@ def reject_windows(
     """
     if not max_over_std > 0:
         raise ValueError(f"max_over_std: must be above 0, got {max_over_std}")
-    if min_fraction is not None and not 0 < min_fraction <= 1:
-        raise ValueError(f"min_fraction: must be above 0 up to 1, got {min_fraction}")
     of = [windows] if isinstance(windows, Patch) else spool(windows)
     lanes = _lanes.lanes(windows if isinstance(windows, Patch) else of)
-    std, peak, held = np.zeros((3, len(lanes)))
+    std, peak = np.zeros((2, len(lanes)))
     channels: dict[tuple, int] = {}
     channel = np.zeros(len(lanes), dtype=np.int64)
     ends = np.searchsorted(lanes.patch, np.arange(len(of) + 1))
     for patch, first, last in zip(of, ends[:-1], ends[1:], strict=True):
         if first == last:  # (without samples)
             continue
-        std[first:last], peak[first:last], held[first:last] = _levels(patch)
+        std[first:last], peak[first:last] = _levels(patch)
         # (also of a channel alone in its patch)
         others = (dim for dim in patch.dims if dim != "time")
         labels = _labels(patch, _lanes._axes(patch)[1] or next(others, None))
         rows = zip(lanes.ids[first:last], labels, strict=True)
         channel[first:last] = [channels.setdefault(row, len(channels)) for row in rows]
-    broken = ~np.isfinite(std)
-    short = np.zeros(len(lanes), dtype=bool)
-    if min_fraction is not None and len(lanes):
-        short = ~broken & (held < min_fraction * lanes.npts.max())
-    good = ~(broken | short)
-    usual = pd.Series(np.where(good, std, np.nan)).groupby(channel)
-    loud = good & (peak > max_over_std * usual.transform("median").to_numpy())
+    broken = np.isnan(std)
+    usual = pd.Series(std).groupby(channel).transform("median").to_numpy()
+    loud = peak > max_over_std * usual
     names = [code if code.strip(".") else str(label) for code, label in channels]
     for which, why in (
         (loud, f"samples above {max_over_std:g} times the usual level"),
-        (short, f"less than {min_fraction} of the samples, or too many zeros"),
         (broken, "samples that are all the same or not all finite"),
     ):
         _warn.warn_events(
@@ -122,7 +110,7 @@ def reject_windows(
             ],
             noun="channel(s)",
         )
-    out = ~good | loud
+    out = broken | loud
     made = [
         _without(patch, out[first:last]) if out[first:last].any() else patch
         for patch, first, last in zip(of, ends[:-1], ends[1:], strict=True)
@@ -131,11 +119,10 @@ def reject_windows(
 
 
 def _levels(patch: Patch) -> np.ndarray:
-    """The standard deviation (NaN for samples that are all the same or not all
-    finite), the largest sample without the mean, and the number of samples
-    that are not zero, of each channel."""
+    """The standard deviation and the largest sample without the mean of each
+    channel, NaN for samples that are all the same or not all finite."""
     rows = _lanes._rows(patch, {})
-    out = np.zeros((3, len(rows)))
+    out = np.zeros((2, len(rows)))
     size = max(_BLOCK // rows.shape[1], 1)
     for first in range(0, len(rows), size):
         block = rows[first : first + size]
@@ -143,10 +130,9 @@ def _levels(patch: Patch) -> np.ndarray:
             mean = block.mean(axis=1, dtype=np.float64)
             top, bottom = block.max(axis=1), block.min(axis=1)
             std = block.std(axis=1, dtype=np.float64)
-            std[top == bottom] = np.nan
             peak = np.maximum(top - mean, mean - bottom)
-        here = slice(first, first + size)
-        out[:, here] = std, peak, np.count_nonzero(block, axis=1)
+        out[:, first : first + size] = std, peak
+        out[:, first : first + size][:, (top == bottom) | ~np.isfinite(std)] = np.nan
     return out
 
 
@@ -177,10 +163,9 @@ def stack(
     *,
     length: float | None = None,
     step: float | None = None,
-    method: str = "linear",
 ) -> Spool:
     """
-    Average the correlations of many windows, pair by pair.
+    The mean of the correlations of many windows, pair by pair.
 
     A pair is found by its two labels, such as the SEED ids of its channels,
     not by its place, so windows may lack stations or have them in any order.
@@ -199,8 +184,6 @@ def stack(
     step : float, optional
         From the start of one period to that of the next (s), `length`
         without it. Periods with a shorter step overlap.
-    method : {"linear"}
-        ``"linear"`` is the mean.
 
     Returns
     -------
@@ -245,8 +228,6 @@ def stack(
     five_days = wf.stack(pairs, length=5 * 86400, step=86400)
     ```
     """
-    if method != "linear":
-        raise ValueError(f"method: must be 'linear', got {method!r}")
     if step is not None and length is None:
         raise ValueError("step: needs the length of the periods, as length=86400")
     for name, value in (("length", length), ("step", step)):

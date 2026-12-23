@@ -121,9 +121,9 @@ def correlation_differential_times_arrays(
         ``travel_time_1 - travel_time_2 - lag``), ``cc`` (the peak
         correlation coefficient), ``status`` (`CORRELATION_STATUS`, 0:
         measured), ``n_components`` (components correlated) and
-        ``component`` (the component ``combine="best"`` chose, -1
-        otherwise). ``lag``, ``dt`` and ``cc`` are NaN where ``status`` is
-        not 0.
+        ``component`` (the one ``combine="best"`` chose, or the first one
+        correlated). ``lag``, ``dt`` and ``cc`` are NaN and ``component`` -1
+        where ``status`` is not 0.
 
     Raises
     ------
@@ -293,9 +293,8 @@ def correlation_differential_times(
         The pairs measured, as the differential time table of the
         [io guide](../user-guide/io.qmd#differential-times): ``event_id_1``,
         ``event_id_2``, ``network``, ``station``, ``location`` and
-        ``channel`` (those of the records used, of several components the
-        first, ``""`` where the two events' differ; the channel of the
-        picks where both name the same), ``phase``,
+        ``channel`` (those of the records measured, of several components
+        the first that counted; ``""`` for two bands), ``phase``,
         ``dt`` (travel time at event 1 minus travel time at event 2, s,
         from the catalog's origin times: the picks' travel-time difference
         minus ``lag``), ``weight`` (``cc**2``), ``cc`` (the peak
@@ -331,11 +330,12 @@ def correlation_differential_times(
     delay of the earthquakes, some 10 ms for a seismometer and an
     accelerometer. Two bands of one sensor count as one instrument, as
     ``BH`` and ``HH``, but not a short-period and a broadband sensor, as
-    ``EH`` and ``HH``. Of several that hold both picks, the one with the
-    most components is taken, then one band before two, then a high-gain
-    seismometer (``HH`` before ``HN``), then the fastest, then the first by
-    code. Two picks that name channels of different instruments are still
-    measured, on the channels they name.
+    ``EH`` and ``HH``. Of several, the one with the most components whose
+    records hold both windows is taken, then one band before two, then a
+    high-gain seismometer (``HH`` before ``HN``), then the fastest, then the
+    first by code. Picks that name one instrument are measured on that. Where
+    they name different ones, as ``HHZ`` for a small event and ``HNZ`` for a
+    large one, any that recorded both events is taken.
 
     Two traces of a pair at different sampling rates are compared at the
     slower rate: the faster one is resampled to it (low-passed at 0.45
@@ -445,15 +445,17 @@ def correlation_differential_times(
     letters = [rule[str(picks["phase"].iat[p])] for p in used]
     width = max((len(w) for w in letters), default=1) or 1
     lanes = _lanes.lanes(waveforms)
-    held = _held(lanes, picks.iloc[used], letters, width)
-    lanes.check_codes(np.unique(held.trace[held.trace >= 0]))
+    window = tuple(DEFAULTS.value(k, params.get(k)) for k in ("pre", "post", "max_lag"))
+    held = _held(lanes, picks.iloc[used], letters, width, window)
     at_1 = np.searchsorted(used, links.pick_1)
     at_2 = np.searchsorted(used, links.pick_2)
-    one_1, one_2, apart = _one_instrument(held, at_1, at_2)
+    one_1, one_2, found, absent, apart = _one_instrument(held, at_1, at_2)
     trace_1, trace_2 = held.trace[at_1, one_1], held.trace[at_2, one_2]
-    both = (trace_1 >= 0) & (trace_2 >= 0)
+    both = found[:, None] & (trace_1 >= 0) & (trace_2 >= 0)
     kept = np.zeros(len(lanes), dtype=bool)
     kept[trace_1[both]] = kept[trace_2[both]] = True
+    asked = np.union1d(held.trace[held.own], np.flatnonzero(kept))
+    lanes.check_codes(asked[asked >= 0])
     place = np.cumsum(kept) - 1
     trace_1, trace_2 = (np.where(both, place[t], -1) for t in (trace_1, trace_2))
     lanes = lanes.take(kept)
@@ -471,8 +473,8 @@ def correlation_differential_times(
     stations = _text(picks["network"] + "." + picks["station"])
     _warn_missing(
         status,
-        held.absent[at_1] | held.absent[at_2],
-        [stations[p] for p in used[held.absent]],
+        absent,
+        [stations[p] for p in np.unique(links.pick_1[absent])],
         apart,
         [stations[p] for p in np.unique(links.pick_1[apart])],
     )
@@ -484,7 +486,7 @@ def correlation_differential_times(
     )
     return table.assign(
         location=location,
-        channel=table["channel"].where(table["channel"] != "", channel),
+        channel=channel,
         dt=out["dt"][ok],
         cc=cc,
         kind=pd.array(["cc"] * len(cc), dtype="str"),
@@ -494,29 +496,38 @@ def correlation_differential_times(
 
 
 class _Held(NamedTuple):
-    """The records that hold picks, for each instrument of the pick's station."""
+    """The records that hold picks, on each instrument of the pick's station."""
 
     #: The lane and the pick's sample position in it, of (picks, instruments,
     #: components); -1 and NaN where none holds the pick.
     trace: np.ndarray
     index: np.ndarray
+    #: Whether that record holds the pick's window too, as the first of a pair,
+    #: and the window moved by up to ``max_lag``, as the second.
+    first: np.ndarray
+    second: np.ndarray
     #: The sensor of (picks, instruments): the bands of one sensor have the same
     #: number; -1 where the station has no more instruments.
     sensor: np.ndarray
-    #: Picks that name their channel.
-    named: np.ndarray
-    #: Picks on channels with no record in the waveforms (stations not
-    #: downloaded), counted apart in the warning.
-    absent: np.ndarray
+    #: The (picks, instruments) that the codes of the pick allow and that have
+    #: records of the components, at any time.
+    own: np.ndarray
+    #: The location, band and instrument code of each pick, as a number.
+    name: np.ndarray
 
 
 def _held(
-    lanes: _lanes.Lanes, picks: pd.DataFrame, letters: list[str], width: int
+    lanes: _lanes.Lanes,
+    picks: pd.DataFrame,
+    letters: list[str],
+    width: int,
+    window: tuple[float, float, float],
 ) -> _Held:
     """The records of the components ``letters`` (a str per pick) that hold each
-    pick. The instruments of a station (location, band and instrument code)
-    are in the order in which one is preferred: a high-gain seismometer (``HH``
-    before ``HN``), then the fastest, then by code."""
+    pick and its ``window`` (``pre``, ``post`` and ``max_lag``, s). The
+    instruments of a station (location, band and instrument code) are in the
+    order in which one is preferred: a high-gain seismometer (``HH`` before
+    ``HN``), then the fastest, then by code."""
     stations: dict[tuple, list[tuple]] = {}
     for (*site, location, code), channels in lanes.by_instrument.items():
         of = [k for same in channels.values() for k in same]
@@ -533,73 +544,90 @@ def _held(
             sensor = location, code[:1] in _SHORT_PERIOD, code[1:]
             sensors[site][i] = numbers.setdefault(sensor, i)
     held = _Held(
-        np.full((*shape, width), -1, np.int64),
-        np.full((*shape, width), np.nan),
-        np.full(shape, -1, np.int64),
-        np.zeros(len(picks), dtype=bool),
-        np.zeros(len(picks), dtype=bool),
+        trace=np.full((*shape, width), -1, np.int64),
+        index=np.full((*shape, width), np.nan),
+        first=np.zeros((*shape, width), dtype=bool),
+        second=np.zeros((*shape, width), dtype=bool),
+        sensor=np.full(shape, -1, np.int64),
+        own=np.zeros(shape, dtype=bool),
+        name=np.zeros(len(picks), dtype=np.int64),
     )
     times = picks["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
     alike: dict[tuple, list[int]] = {}
     codes = (_text(picks[c]) for c in ("network", "station", "location", "channel"))
     for row, key in enumerate(zip(*codes, letters, strict=True)):
         alike.setdefault(key, []).append(row)
-    for (*codes, components), alike_rows in alike.items():
+    names: dict[tuple, int] = {}
+    for (*site, location, code, components), alike_rows in alike.items():
         rows = np.array(alike_rows)
-        held.sensor[rows] = sensors.get(tuple(codes[:2]), -1)
-        held.named[rows] = len(codes[3]) >= 2
-        held.absent[rows] = True
+        held.sensor[rows] = sensors.get(tuple(site), -1)
+        held.name[rows] = names.setdefault((location, code[:2]), len(names))
         for j, letter in enumerate(components):
-            of = np.array(lanes.on_channel((*codes, 0), letter), dtype=np.int64)
+            own = lanes.on_channel((*site, location, code, 0), letter)
+            held.own[np.ix_(rows, np.unique(instrument[own]))] = True
+            of = np.array(lanes.on_channel((*site, "", "", 0), letter), dtype=np.int64)
             for i in np.unique(instrument[of]):
-                held.absent[rows] = False
                 held.trace[rows, i, j], held.index[rows, i, j] = lanes.holding(
                     of[instrument[of] == i], times[rows]
                 )
+    # (whole samples as the kernel counts them, halves up)
+    there = np.nonzero(held.trace >= 0)
+    of, at = held.trace[there], np.floor(held.index[there] + 0.5)
+    pre, post, lag = (np.floor(t * lanes.rate[of] + 0.5) for t in window)
+    room = np.minimum(at - pre, lanes.npts[of] - 1 - (at + post))
+    held.first[there], held.second[there] = room >= 0, room >= lag
     return held
 
 
-def _one_instrument(
-    held: _Held, at_1: np.ndarray, at_2: np.ndarray
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _one_instrument(held: _Held, at_1: np.ndarray, at_2: np.ndarray) -> tuple:
     """
     The instrument of each pair's records at event 1 and at event 2 (places in
     ``held``): one sensor for both, as the records of two differ by more than
-    the delay of the events. Of several, that with the most components at both
-    events, then one instrument before two bands, then the station's first.
-    Where there is none, two picks that both name their channel have what they
-    name. And which of the other pairs have records of the channels.
+    the delay of the events. Of several, that with the most components whose
+    windows both records hold, then one instrument before two bands, then the
+    station's first. The codes of both picks have to allow it, but where these
+    name different instruments and none that they allow holds the windows, any
+    instrument will do.
+
+    Also which pairs have one, and of the others those with a pick whose
+    channels have no record at all and those whose picks lie in records of
+    different instruments.
     """
-    has = held.trace >= 0
+    holds = held.trace >= 0
     one_1, one_2, most = (np.zeros(len(at_1), dtype=np.int64) for _ in range(3))
-    places = itertools.product(range(has.shape[1]), repeat=2)
+    places = itertools.product(range(holds.shape[1]), repeat=2)
     places = sorted(places, key=lambda x: (x[0] != x[1], x))
 
-    def choose(i: int, j: int, rows: np.ndarray) -> None:
-        count = (has[at_1[rows], i] & has[at_2[rows], j]).sum(axis=1)
-        better = count > most[rows]
-        rows = rows[better]
-        one_1[rows], one_2[rows], most[rows] = i, j, count[better]
+    def choose(rows: np.ndarray, own: np.ndarray) -> None:
+        for i, j in places:
+            same = (held.sensor[:, i] == held.sensor[:, j]) & (held.sensor[:, i] >= 0)
+            k = rows[(same & own[:, i])[at_1[rows]] & own[at_2[rows], j]]
+            a, b = at_1[k], at_2[k]
+            whole = (held.first[a, i] & held.second[b, j]).sum(axis=1)
+            # (records without the windows are chosen last, to say why)
+            count = 2 * whole + (holds[a, i] & holds[b, j]).any(axis=1)
+            better = count > most[k]
+            k = k[better]
+            one_1[k], one_2[k], most[k] = i, j, count[better]
 
-    for i, j in places:
-        same = (held.sensor[:, i] == held.sensor[:, j]) & (held.sensor[:, i] >= 0)
-        choose(i, j, np.flatnonzero(same[at_1]))
-    named = np.flatnonzero((most == 0) & held.named[at_1] & held.named[at_2])
-    for i, j in places if len(named) else ():
-        choose(i, j, named)
-    some = has.any(axis=1)
-    return one_1, one_2, (most == 0) & (some[at_1] & some[at_2]).any(axis=1)
+    choose(np.arange(len(at_1)), held.own)
+    differ = held.name[at_1] != held.name[at_2]
+    choose(np.flatnonzero(differ & (most < 2)), np.ones_like(held.own))
+    found = most > 0
+    absent = ~held.own.any(axis=1)
+    some = (holds & held.own[:, :, None]).any(axis=1)
+    absent = ~found & (absent[at_1] | absent[at_2])
+    apart = ~found & (some[at_1] & some[at_2]).any(axis=1)
+    return one_1, one_2, found, absent, apart
 
 
 def _measured_on(
-    lanes: _lanes.Lanes, trace_1: np.ndarray, trace_2: np.ndarray, best: np.ndarray
+    lanes: _lanes.Lanes, trace_1: np.ndarray, trace_2: np.ndarray, component: np.ndarray
 ) -> list:
     """The location and channel of the records that rows were measured on, of
-    the first component or the one chosen (``best``, else -1); ``""`` where
-    those of the two events differ."""
-    both = (trace_1 >= 0) & (trace_2 >= 0)
-    j = np.where(best >= 0, best, both.argmax(axis=1))
-    lane_1, lane_2 = (t[np.arange(len(t)), j] for t in (trace_1, trace_2))
+    ``component``; ``""`` where those of the two events differ."""
+    rows = np.arange(len(component))
+    lane_1, lane_2 = trace_1[rows, component], trace_2[rows, component]
     out = []
     for codes in (lanes.location, lanes.channel):
         same = np.where(codes[lane_1] == codes[lane_2], codes[lane_1], "")

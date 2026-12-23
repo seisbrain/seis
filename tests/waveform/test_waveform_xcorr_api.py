@@ -324,24 +324,77 @@ class TestInstruments:
             out = wf.correlation_differential_times(noisy, rest + short)
         pd.testing.assert_frame_equal(out, alone[~changed].reset_index(drop=True))
 
-    def test_the_channel_of_the_table(self, data):
-        """That of the component chosen, or that of the picks."""
+    @staticmethod
+    def around(noisy, st, before, after):
+        """The records around each pick, from ``before`` to ``after`` it (s)."""
+        out = obspy.Stream()
+        for pick in (p for ev in noisy for p in ev.picks):
+            for tr in st.select(station=pick.waveform_id.station_code):
+                right = (tr.stats.channel[-1] == "Z") == (pick.phase_hint == "P")
+                if right and tr.stats.starttime < pick.time < tr.stats.endtime:
+                    out += tr.slice(pick.time - before, pick.time + after)
+        return out
+
+    def test_one_that_holds_the_windows(self, data):
+        """Whatever others hold the picks alone."""
         noisy, st, *_ = data
+        second = self.beside(st, "HN")
+        want = wf.correlation_differential_times(noisy, second)
+        assert set(want["channel"]) == {"HNZ", "HNN"}
+        short = self.around(noisy, st, 0.1, 0.1)
+        out = wf.correlation_differential_times(noisy, short + second)
+        pd.testing.assert_frame_equal(out, want)
+        # The window of event 2 moves by max_lag: here only the first fits.
+        kw = dict(pre=0.3, post=0.7, max_lag=0.5)
+        fits = self.around(noisy, st, 0.3, 0.7)
+        want = wf.correlation_differential_times(noisy, second, **kw)
+        out = wf.correlation_differential_times(noisy, fits + second, **kw)
+        pd.testing.assert_frame_equal(out, want)
+        # Without another the reason is the window.
+        with pytest.warns(MissingWaveformWarning, match="outside its record"):
+            assert wf.correlation_differential_times(noisy, short).empty
+
+    def test_picks_that_name_two(self, data):
+        """Are measured on one that holds both, if there is one."""
+        noisy, st, starts, alone = data
+        named = to_obspy(noisy)
+        for k, ev in enumerate(named):
+            for pick in ev.picks:
+                pick.waveform_id.channel_code = "HHZ" if k else "HNZ"
+        second = self.beside(st, "HN")
+        first = self.of(alone, noisy[0])
+        assert 0 < first.sum() < len(alone)
+        out = wf.correlation_differential_times(named, st + second)
+        pd.testing.assert_frame_equal(out, alone)
+        # Event 1 without records on HH: its pairs on HN, the others stay.
+        rest = obspy.Stream(tr for tr in st if tr.stats.starttime != starts[0])
+        out = wf.correlation_differential_times(named, rest + second)
+        on_second = wf.correlation_differential_times(noisy, second)
+        pd.testing.assert_frame_equal(out[~first], alone[~first])
+        pd.testing.assert_frame_equal(out[first], on_second[first])
+        # Each on its own only.
+        own = [tr for tr in second if tr.stats.starttime == starts[0]]
+        with pytest.warns(MissingWaveformWarning) as rec:
+            out = wf.correlation_differential_times(named, rest + obspy.Stream(own))
+        pd.testing.assert_frame_equal(out, alone[~first].reset_index(drop=True))
+        n = int(first.sum())
+        assert f"measured: {n} at 4 station(s) whose records" in str(rec[0].message)
+
+    def test_the_channel_of_the_table(self, data):
+        """Is that of a component that counted."""
+        noisy, st, *_, alone = data
         best = wf.correlation_differential_times(noisy, st, combine="best")
         assert set(best["channel"]) == {"HHZ", "HHN", "HHE"}
+        parts = [st.select(channel="HH[ZE]"), st.select(channel="HHN")]
+        records = parts[0] + self.around(noisy, parts[1], 0.1, 0.1)
+        out = wf.correlation_differential_times(noisy, records)
+        assert set(out["n_components"]) == {1}
+        assert (out["channel"] == np.where(out["phase"] == "P", "HHZ", "HHE")).all()
         named = to_obspy(noisy)
         for pick in (p for ev in named for p in ev.picks):
             pick.waveform_id.channel_code = "HHZ"
-        both = st + self.beside(st, "HN")
-        out = wf.correlation_differential_times(named, both)
-        assert set(out["channel"]) == {"HHZ"}
-        # Picks that name channels of two instruments are measured on those.
-        for pick in named[0].picks:
-            pick.waveform_id.channel_code = "HNZ"
-        out = wf.correlation_differential_times(named, both)
-        changed = self.of(out, noisy[0])
-        assert 0 < changed.sum() < len(out)
-        assert (out["channel"] == np.where(changed, "", "HHZ")).all()
+        out = wf.correlation_differential_times(named, st + self.beside(st, "HN"))
+        pd.testing.assert_frame_equal(out, alone)
 
     def test_the_relocation_programs_take_it(self, data, tmp_path):
         """The columns come back from files, and tell HypoDD the sensor."""

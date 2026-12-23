@@ -15,8 +15,8 @@ Required columns (`DT_COLUMNS`):
 - ``network``, ``station``, ``location``, ``channel``: the station
   (text); ``location`` and ``channel`` may be ``""``, and are ``""`` where
   the two picks of a pair differ. Those of a cross-correlation measurement
-  are the records' where the picks name none, of several components the
-  first. HypoDD takes the position of that sensor.
+  are the records', of several components the first that counted. HypoDD
+  takes the position of that sensor.
 - ``phase``: ``"P"`` or ``"S"``.
 - ``dt``: the measured differential travel time (s), travel time at event
   1 minus travel time at event 2, as the measurement gave it.

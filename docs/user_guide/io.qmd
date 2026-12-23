@@ -165,7 +165,7 @@ GrowClust and HypoDD take one differential-time table, whoever made it: `locate.
 | Column | | Meaning |
 |---|---|---|
 | `event_id_1`, `event_id_2` | required | the two events (text ids) |
-| `network`, `station`, `location`, `channel` | required | the station; `location` and `channel` may be `""`, and are `""` where the two picks differ (for a cross-correlation measurement those of the records, of several components the first) |
+| `network`, `station`, `location`, `channel` | required | the station; `location` and `channel` may be `""`, and are `""` where the two picks differ (for a cross-correlation measurement those of the records, of several components the first that counted) |
 | `phase` | required | `"P"` or `"S"` |
 | `dt` | required | travel time at event 1 minus travel time at event 2 (s), as measured |
 | `weight` | required | a-priori weight (HypoDD's; GrowClust does not read it) |

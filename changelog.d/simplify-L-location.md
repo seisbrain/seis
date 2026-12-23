@@ -4,3 +4,4 @@
 - `seis.locate.nonlinloc.locate` with 3D `grids=`: the search covers all of the volume that they share, as with a 3D `velocity_model=`, and `margin` is an error. It was the stations plus `margin`. For a smaller search give a `search_grid`.
 - `seis.locate.nonlinloc.locate` raises a `ValueError` if none of the `grids=` reaches all of the search grid. It gave two warnings and a catalog without new locations.
 - The warnings of `seis.locate.nonlinloc.locate` about the sides of the search grid give one advice in all cases. One `SearchEdgeWarning` takes the place of two: for events at a side or the bottom, and for those within one standard deviation of it.
+- The `LocalMinimumWarning` of `seis.locate.hypoinverse.locate` has two limits, not four: another start ends more than 1 km away with an RMS lower by a fifth. It names a few more events.

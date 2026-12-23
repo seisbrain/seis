@@ -746,10 +746,10 @@ def locate(
         ``min_picks`` weighted readings, or whose iterations stopped far
         from the stations (``d2far``); they are unchanged.
     LocalMinimumWarning
-        Events that a start 500 m or 12000 m below the model top takes to a
-        depth more than 1000 m away with an RMS lower by a fifth or more, and
-        by more than 0.01 s: their depth may be wrong by more than its
-        uncertainty. The warning names both depths and their RMS; the lower RMS
+        Each event is also started at 500 m and at 12000 m below the model top.
+        If one of these ends more than 1000 m away with an RMS lower by a fifth,
+        the warning names the event: its depth may be wrong by more than its
+        uncertainty. It names both depths and their RMS; the lower RMS
         need not be the right one, as with a wrong velocity model. The result is
         that of ``trial_depth`` all the same. Not given with ``fix_depth``.
 
@@ -847,11 +847,8 @@ def _warn_other_minimum(
     """
     One `LocalMinimumWarning` for the located events of ``out`` (located from
     ``data`` with ``settings``) which one of the starts at `_SECOND_STARTS`
-    takes to a depth more than 1000 m away with a clearly lower RMS: by a fifth
-    or more, and by more than 0.01 s, with the same number of weighted readings
-    or one less at most, as leaving out readings lowers the RMS too. Each start
-    is checked for itself, and of those that pass the one with the lowest RMS is
-    named. ``out`` stays as it is.
+    takes to a depth more than 1000 m away with an RMS lower by a fifth. Of two
+    such starts the one with the lower RMS is named. ``out`` stays as it is.
     """
     free = {"trial_model_depth": np.full(len(inputs.events), np.nan)}
     rms = out["rms"]
@@ -866,8 +863,6 @@ def _warn_other_minimum(
             & ~second["stopped_far"]
             & (np.abs(out["depth"] - second["depth"]) > 1000.0)
             & (second["rms"] < 0.8 * rms)
-            & (rms - second["rms"] > 0.01)
-            & (second["n_weighted"] >= out["n_weighted"] - 1)
             & (second["rms"] < other)
         )
         other[better] = second["rms"][better]

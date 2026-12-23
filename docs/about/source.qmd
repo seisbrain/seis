@@ -50,7 +50,7 @@ $$
 \hat{Y}(f) = M_w - \frac{2}{3\gamma} \log_{10}\!\left[1 + (f/f_c)^{\gamma n}\right] - \frac{2}{3} \, \pi f t^* \log_{10} e,
 $$
 
-minimizing $S = \sum_j w_j \left[Y(f_j) - \hat{Y}(f_j)\right]^2$ over $(M_w, f_c, t^*)$ within their bounds, with $w_j$ the weights of the spectrum (or 1, `weighting="uniform"`); the reported `misfit` is $\sqrt{S / \sum_j w_j}$, and the uncertainties are the square roots of the diagonal of $(\mathbf{J}^\mathsf{T} \mathbf{W} \mathbf{J})^{-1} S / (K - p)$ over the $p$ free parameters (3, fewer where equal bounds fix $f_c$ or $t^*$, whose uncertainty is then 0), with $\mathbf{J}$ the Jacobian of $\hat{Y}(f_j)$ with respect to $(M_w, f_c, t^*)$, $\mathbf{W} = \mathrm{diag}(w_j)$ and $K$ frequencies, as SciPy's `curve_fit` gives them. seis finds the minimum by a grid search and Levenberg–Marquardt from every local minimum of the grid, and keeps the lowest; SourceSpec's TNC ends in the minimum its starting values lead to ([PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md), difference 7).
+minimizing $S = \sum_j w_j \left[Y(f_j) - \hat{Y}(f_j)\right]^2$ over $M_w$, which has no bounds, and $f_c$ and $t^*$ within theirs, with $w_j$ the weights of the spectrum (or 1, `weighting="uniform"`); the reported `misfit` is $\sqrt{S / \sum_j w_j}$, and the uncertainties are the square roots of the diagonal of $(\mathbf{J}^\mathsf{T} \mathbf{W} \mathbf{J})^{-1} S / (K - p)$ over the $p$ free parameters (3, fewer where equal bounds fix $f_c$ or $t^*$, whose uncertainty is then 0), with $\mathbf{J}$ the Jacobian of $\hat{Y}(f_j)$ with respect to $(M_w, f_c, t^*)$, $\mathbf{W} = \mathrm{diag}(w_j)$ and $K$ frequencies, as SciPy's `curve_fit` gives them. seis finds the minimum by a grid search and Levenberg–Marquardt from every local minimum of the grid, and keeps the lowest; SourceSpec's TNC ends in the minimum its starting values lead to ([PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md), difference 7).
 
 **Moment and moment magnitude** [@iaspei2013, eq. 7a]:
 
@@ -185,6 +185,7 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 - Every sample of an even window enters the FFT (SourceSpec drops one and mislabels the frequencies).
 - Windows are not clipped to the trace: zero-padded, and refused when more than a quarter of the signal or noise window is outside.
 - A P window ends at the S pick, also when S follows P closely (SourceSpec's would then end before P).
+- Mw has no bounds; SourceSpec keeps it within 10 % of the values at the low frequencies, which is nothing for an Mw near 0.
 - Given `fc_min` and `fc_max` hold; SourceSpec widens them to its starting fc.
 - A fit with t* at a bound of its search counts in the averages, as in SourceSpec, and is marked in a column (`t_star_at_bound`), which SourceSpec does not do.
 - The fit is a grid search followed by bounded Levenberg–Marquardt, not TNC. $f_c$ and $t^*$ trade off, and some spectra have two minima of nearly the same misfit, one of them often at the upper bound of $f_c$. seis takes the lower one, and flags the fit (status 4) if that is at the bound; SourceSpec's TNC can end at the other.

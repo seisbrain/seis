@@ -88,8 +88,8 @@ settings! { FitParams {
     phase as PhaseName, weighting as WeightingName, geometric_spreading as SpreadingName,
     spreading_exponent, spreading_cutoff, free_surface, "p_radiation" => radiation_p,
     "s_radiation" => radiation_s,
-    radius_constant, t_star_min, t_star_max, fc_min, fc_max, n, gamma, mw_variability,
-    max_misfit, "energy_freqmin" => energy_freq_min, "energy_freqmax" => energy_freq_max,
+    radius_constant, t_star_min, t_star_max, fc_min, fc_max, n, gamma, max_misfit,
+    "energy_freqmin" => energy_freq_min, "energy_freqmax" => energy_freq_max,
 } }
 
 /// The parameters of the local magnitude.

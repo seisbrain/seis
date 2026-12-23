@@ -91,7 +91,7 @@ kg/m³, ``free_surface``, ``p_radiation``, ``s_radiation``,
 ``geometric_spreading``, ``spreading_exponent``, ``spreading_cutoff`` in
 m, ``weighting``, ``radius_constant``, ``t_star_min``, ``t_star_max`` in
 s, ``fc_min``, ``fc_max`` in Hz, the shape ``n`` and ``gamma``,
-``mw_variability``, ``max_misfit``, ``energy_freqmin``,
+``max_misfit``, ``energy_freqmin``,
 ``energy_freqmax`` in Hz), the averages (``n_iqr``) and local
 magnitudes (``distance_correction``, ``ml_window_length`` in s,
 ``min_snr``, the least amplitude over that of the noise), and
@@ -140,7 +140,6 @@ _FIT = (
     "fc_max",
     "n",
     "gamma",
-    "mw_variability",
     "max_misfit",
     "energy_freqmin",
     "energy_freqmax",
@@ -1140,7 +1139,6 @@ def fit_spectra_arrays(
     fc_max=None,
     n=None,
     gamma=None,
-    mw_variability=None,
     max_misfit=None,
     energy_freqmin=None,
     energy_freqmax=None,
@@ -1177,7 +1175,7 @@ def fit_spectra_arrays(
         As for `fit_spectra()`.
     t_star_min, t_star_max, fc_min, fc_max, n, gamma : optional
         As for `fit_spectra()`.
-    mw_variability, max_misfit, energy_freqmin, energy_freqmax : optional
+    max_misfit, energy_freqmin, energy_freqmax : optional
         As for `fit_spectra()`.
     **kwargs
         Unknown keywords raise ``TypeError``.
@@ -1236,7 +1234,6 @@ def fit_spectra(
     fc_max=None,
     n=None,
     gamma=None,
-    mw_variability=None,
     max_misfit=None,
     energy_freqmin=None,
     energy_freqmax=None,
@@ -1314,8 +1311,6 @@ def fit_spectra(
         directly comparable with Brune's; compare shapes by ``misfit``. With
         ``n <= 1.5`` the shape's energy is infinite and the radiated energy
         has `ENERGY_STATUS` 5.
-    mw_variability : float, optional
-        Allowed Mw above and below the spectrum's range (default 0.1).
     max_misfit : float, optional
         Largest root-mean-square misfit (magnitude units) of a fit to keep
         (default none).

@@ -4,10 +4,10 @@
 #[path = "common.rs"]
 mod common;
 
-use seis_core::lsqr::{LsqrOptions, SparseMatrix, lsqr};
-use seis_hypodd::solver::svd_solve;
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
+use seis_core::lsqr::{LsqrOptions, SparseMatrix, lsqr};
+use seis_hypodd::solver::svd_solve;
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

@@ -2,8 +2,8 @@
 //! options: errors are fine, panics are not, and parallel equals serial.
 #![no_main]
 
-use seis_response::deconvolve::{RemoveOptions, TraceSpec, remove_response};
 use libfuzzer_sys::fuzz_target;
+use seis_response::deconvolve::{RemoveOptions, TraceSpec, remove_response};
 
 mod common;
 use common::Bytes;

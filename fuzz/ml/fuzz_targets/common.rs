@@ -76,7 +76,8 @@ impl Bytes<'_> {
             0 => self.i64(),
             1 => i64::MAX - self.below(1000) as i64,
             _ => {
-                1_600_000_000_000_000_000 + self.below(4000) as i64 * 1_000_000
+                1_600_000_000_000_000_000
+                    + self.below(4000) as i64 * 1_000_000
                     + [0, 0, 0, 1, 499_999, 5_000_000][self.below(6)]
             }
         }
@@ -109,7 +110,10 @@ impl Bytes<'_> {
     pub fn params(&mut self, in_samples: usize) -> AnnotateParams {
         AnnotateParams {
             overlap: self.below(in_samples + 2),
-            blinding: (self.below(in_samples / 2 + 2), self.below(in_samples / 2 + 2)),
+            blinding: (
+                self.below(in_samples / 2 + 2),
+                self.below(in_samples / 2 + 2),
+            ),
             stacking: if self.bool() {
                 Stacking::Avg
             } else {

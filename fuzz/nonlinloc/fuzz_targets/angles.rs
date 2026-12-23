@@ -5,10 +5,10 @@
 #[path = "common.rs"]
 mod common;
 
-use seis_nonlinloc::angles::{angles_from_times, pack_split, unpack_split};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;
+use seis_nonlinloc::angles::{angles_from_times, pack_split, unpack_split};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

@@ -4,9 +4,9 @@
 #[path = "common.rs"]
 mod common;
 
-use seis_hypoinverse::formats::{read_delays, read_stations, write_delays, write_stations};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
+use seis_hypoinverse::formats::{read_delays, read_stations, write_delays, write_stations};
 
 fuzz_target!(|data: &[u8]| {
     let text = Bytes(data).text();

@@ -3,11 +3,11 @@
 
 mod common;
 
-use seis_source::local::{DistanceCorrection, local_magnitudes, wood_anderson_traces};
-use seis_source::spectrum::Motion;
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array1;
+use seis_source::local::{DistanceCorrection, local_magnitudes, wood_anderson_traces};
+use seis_source::spectrum::Motion;
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

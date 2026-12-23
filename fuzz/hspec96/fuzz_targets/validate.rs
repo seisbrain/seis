@@ -20,7 +20,13 @@ fuzz_target!(|data: &[u8]| {
     }
     if model.validate().is_ok() {
         assert!(model.top.windows(2).all(|w| w[0] < w[1]));
-        assert!(model.vs.iter().zip(&model.vp).all(|(s, p)| 0.0 < *s && s < p));
+        assert!(
+            model
+                .vs
+                .iter()
+                .zip(&model.vp)
+                .all(|(s, p)| 0.0 < *s && s < p)
+        );
     }
     let _ = b.params().validate();
 });

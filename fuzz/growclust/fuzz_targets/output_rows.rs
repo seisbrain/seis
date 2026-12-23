@@ -7,8 +7,8 @@
 
 #![no_main]
 
-use seis_growclust::io::{parse_catalog, parse_clusters};
 use libfuzzer_sys::fuzz_target;
+use seis_growclust::io::{parse_catalog, parse_clusters};
 
 /// Last column of a catalog line, of a cluster header and of a cluster
 /// event line.

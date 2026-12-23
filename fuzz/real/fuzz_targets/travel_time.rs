@@ -19,7 +19,13 @@ fuzz_target!(|data: &[u8]| {
     let mut rows = Vec::new();
     for iz in 0..nz {
         for ix in 0..nx {
-            let mut v = || if jitter { b.f64(-1.0, 50.0) } else { 1.0 + ix as f64 };
+            let mut v = || {
+                if jitter {
+                    b.f64(-1.0, 50.0)
+                } else {
+                    1.0 + ix as f64
+                }
+            };
             rows.push(Row {
                 distance: x0 + dx * ix as f64,
                 depth: dz * iz as f64,
@@ -36,7 +42,12 @@ fuzz_target!(|data: &[u8]| {
         rows.swap(0, 1);
     }
     let g = if b.bool() {
-        Some([b.f64(0.0, 2.0), b.f64(0.0, 30.0), b.f64(0.0, 0.1), b.f64(0.0, 3.0)])
+        Some([
+            b.f64(0.0, 2.0),
+            b.f64(0.0, 30.0),
+            b.f64(0.0, 0.1),
+            b.f64(0.0, 3.0),
+        ])
     } else {
         None
     };

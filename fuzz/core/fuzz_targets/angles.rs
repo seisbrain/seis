@@ -4,10 +4,10 @@
 #[path = "common.rs"]
 mod common;
 
-use seis_core::grid::angles::{pack, pack_split, unpack, unpack_split};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;
+use seis_core::grid::angles::{pack, pack_split, unpack, unpack_split};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

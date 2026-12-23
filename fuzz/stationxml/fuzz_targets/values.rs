@@ -1,9 +1,9 @@
 //! Numbers and dates as Python and ObsPy read them.
 #![no_main]
 
+use libfuzzer_sys::fuzz_target;
 use seis_stationxml::text::{Num, py_float, py_int, py_strip};
 use seis_stationxml::time::parse_iso;
-use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     let Ok(s) = std::str::from_utf8(data) else {
@@ -21,7 +21,9 @@ fuzz_target!(|data: &[u8]| {
         }
     }
     if let Num::Ok(i) = py_int(s) {
-        assert!(matches!(py_float(s), Num::Ok(f) if f == i as f64) || s.contains('_') || !s.is_ascii());
+        assert!(
+            matches!(py_float(s), Num::Ok(f) if f == i as f64) || s.contains('_') || !s.is_ascii()
+        );
     }
     let _ = py_strip(s);
     if let Some(ns) = parse_iso(s) {

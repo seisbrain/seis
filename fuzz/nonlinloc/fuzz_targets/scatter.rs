@@ -1,8 +1,8 @@
 #![no_main]
 //! Scatter (.scat) file bytes: parse, format back.
 
-use seis_nonlinloc::io::{format_scatter, parse_scatter};
 use libfuzzer_sys::fuzz_target;
+use seis_nonlinloc::io::{format_scatter, parse_scatter};
 
 fuzz_target!(|data: &[u8]| {
     if let Ok((p, s)) = parse_scatter(data) {

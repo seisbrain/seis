@@ -4,10 +4,10 @@
 
 mod common;
 
-use seis_source::spectrum::{Motion, Rows, SpectraParams, spectra};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array1;
+use seis_source::spectrum::{Motion, Rows, SpectraParams, spectra};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

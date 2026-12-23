@@ -4,9 +4,9 @@
 
 use std::borrow::Cow;
 
+use libfuzzer_sys::fuzz_target;
 use seis_response::grid::Grid;
 use seis_response::spectrum::spectra;
-use libfuzzer_sys::fuzz_target;
 
 mod common;
 use common::Bytes;

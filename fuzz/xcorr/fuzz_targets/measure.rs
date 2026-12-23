@@ -6,10 +6,10 @@
 
 mod common;
 
-use seis_xcorr::{Combine, Params, Rows, measure};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::{Array1, Array2};
+use seis_xcorr::{Combine, Params, Rows, measure};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

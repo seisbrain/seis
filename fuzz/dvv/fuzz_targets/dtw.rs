@@ -5,9 +5,9 @@
 
 mod common;
 
-use seis_dvv::{Input, dtw, dtw::Params};
 use common::{Bytes, check};
 use libfuzzer_sys::fuzz_target;
+use seis_dvv::{Input, dtw, dtw::Params};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

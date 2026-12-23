@@ -5,10 +5,10 @@
 use std::borrow::Cow;
 use std::f64::consts::PI;
 
+use libfuzzer_sys::fuzz_target;
 use seis_response::fir;
 use seis_response::grid::Grid;
 use seis_response::spline::{Spline, unwrap_degrees};
-use libfuzzer_sys::fuzz_target;
 
 mod common;
 use common::Bytes;

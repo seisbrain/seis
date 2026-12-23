@@ -26,14 +26,24 @@ fuzz_target!(|data: &[u8]| {
         r.push(if b.bool() { 0.0 } else { b.f64(0.0, 100.0) });
         d.push(b.f64(-200.0, 400.0));
     }
-    let phases: Vec<String> = (0..1 + b.below(3)).map(|_| PHASES[b.below(PHASES.len())].to_string()).collect();
+    let phases: Vec<String> = (0..1 + b.below(3))
+        .map(|_| PHASES[b.below(PHASES.len())].to_string())
+        .collect();
     if let Ok(tt) = travel_times(&model, &s, &r, &d, &phases) {
         assert!(tt.rows.windows(2).all(|w| w[0].index <= w[1].index));
-        assert!(tt.rows.iter().all(|row| row.index < n && row.time.is_finite()));
+        assert!(
+            tt.rows
+                .iter()
+                .all(|row| row.index < n && row.time.is_finite())
+        );
     }
     let zs: Vec<f64> = s.iter().take(3).copied().collect();
     if let Ok(f) = first_arrivals(&model, &d, &zs, r.first().copied().unwrap_or(0.0), &phases) {
         assert_eq!(f.time.len(), d.len() * zs.len());
-        assert!(f.time.iter().all(|t| t.is_nan() || (t.is_finite() && *t >= 0.0)));
+        assert!(
+            f.time
+                .iter()
+                .all(|t| t.is_nan() || (t.is_finite() && *t >= 0.0))
+        );
     }
 });

@@ -4,13 +4,13 @@
 
 mod common;
 
+use common::Bytes;
+use libfuzzer_sys::fuzz_target;
 use seis_source::model::{
     Shape, Spreading, apparent_stress, brune_gradient, brune_magnitude, energy_magnitude,
     finite_bandwidth_correction, moment_coefficient, moment_magnitude, quality_factor,
     radiation_pattern, seismic_moment, source_radius, static_stress_drop,
 };
-use common::Bytes;
-use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

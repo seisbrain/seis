@@ -4,10 +4,10 @@
 
 mod common;
 
-use seis_source::fit::{FitInputs, FitParams, Phase, SpreadingModel, Weighting, fit_spectra};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::{Array1, Array2};
+use seis_source::fit::{FitInputs, FitParams, Phase, SpreadingModel, Weighting, fit_spectra};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
@@ -57,9 +57,17 @@ fuzz_target!(|data: &[u8]| {
     };
     // Now and then a fixed t* or fc (equal bounds).
     let t_star_min = b.f64(0.0, 0.05);
-    let t_star_max = if b.bool() { t_star_min } else { b.f64(0.05, 0.3) };
+    let t_star_max = if b.bool() {
+        t_star_min
+    } else {
+        b.f64(0.05, 0.3)
+    };
     let fc_min = b.bool().then(|| b.f64(0.01, 5.0));
-    let fc_max = if b.bool() { fc_min } else { b.bool().then(|| b.f64(5.0, 100.0)) };
+    let fc_max = if b.bool() {
+        fc_min
+    } else {
+        b.bool().then(|| b.f64(5.0, 100.0))
+    };
     let p = FitParams {
         phase: if b.bool() { Phase::P } else { Phase::S },
         weighting: if b.bool() {

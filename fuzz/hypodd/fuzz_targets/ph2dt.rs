@@ -4,9 +4,9 @@
 #[path = "common.rs"]
 mod common;
 
-use seis_hypodd::ph2dt::{Ph2dtConfig, ph2dt};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
+use seis_hypodd::ph2dt::{Ph2dtConfig, ph2dt};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

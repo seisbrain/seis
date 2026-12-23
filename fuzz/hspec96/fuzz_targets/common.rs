@@ -41,11 +41,17 @@ impl Bytes<'_> {
     }
 
     pub fn components(&mut self) -> Vec<Component> {
-        (0..self.below(4)).map(|_| Component::ALL[self.below(15)]).collect()
+        (0..self.below(4))
+            .map(|_| Component::ALL[self.below(15)])
+            .collect()
     }
 
     pub fn option(&mut self, lo: f64, hi: f64) -> Option<f64> {
-        if self.bool() { Some(self.f64(lo, hi)) } else { None }
+        if self.bool() {
+            Some(self.f64(lo, hi))
+        } else {
+            None
+        }
     }
 
     pub fn params(&mut self) -> Params {

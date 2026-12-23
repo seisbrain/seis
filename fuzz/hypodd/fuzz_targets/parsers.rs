@@ -1,9 +1,9 @@
 #![no_main]
 //! Every file parser on arbitrary text, and the writers on what parses.
 
-use seis_hypodd::{control, io, output};
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array1;
+use seis_hypodd::{control, io, output};
 
 fuzz_target!(|data: &[u8]| {
     let Some((&which, rest)) = data.split_first() else {

@@ -7,11 +7,11 @@
 #[path = "common.rs"]
 mod common;
 
-use seis_nonlinloc::GridValues;
-use seis_nonlinloc::velocity::{ModelGridType, model_from_velocity};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::{Array3, s};
+use seis_nonlinloc::GridValues;
+use seis_nonlinloc::velocity::{ModelGridType, model_from_velocity};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

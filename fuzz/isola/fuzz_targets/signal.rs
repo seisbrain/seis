@@ -18,7 +18,11 @@ fuzz_target!(|data: &[u8]| {
     let rate = b.f64(0.1, 100.0);
     let fmin = b.f64(0.0, 10.0);
     let fmax = b.f64(0.0, 60.0);
-    let motion = if b.bool() { Motion::Velocity } else { Motion::Displacement };
+    let motion = if b.bool() {
+        Motion::Velocity
+    } else {
+        Motion::Displacement
+    };
     let mut x = b.floats(n, -1.0, 1.0);
     if let Ok(sos) = station_filter(fmin, fmax, rate, n) {
         // finite input of a sane size (f64::MAX overflows any filter)

@@ -35,8 +35,7 @@ impl Bytes<'_> {
                 15 => c.boxwid = self.f64(0.0, 10.0),
                 16 => c.nit = self.below(20),
                 17 => {
-                    c.norm =
-                        seis_growclust::Norm::from_code(self.below(5) as i64).unwrap_or(c.norm)
+                    c.norm = seis_growclust::Norm::from_code(self.below(5) as i64).unwrap_or(c.norm)
                 }
                 18 => c.tdifmax = self.f64(0.0, 50.0),
                 19 => c.seed = self.u8() as u64,

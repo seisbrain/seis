@@ -169,14 +169,16 @@ pd.DataFrame({
 })[1:].round(2)
 ```
 
-The stack goes straight into [`surface.measure_dispersion`](surface.qmd#measure-curves-from-noise). For [dv/v](dvv.qmd), make a stack for each period; `starttime` in the table is that of the first window in it:
+The stack goes straight into [`surface.measure_dispersion`](surface.qmd#measure-curves-from-noise). For [dv/v](dvv.qmd), make a stack for each period; `starttime` in the table is that of the first window in it. `window_step=3600` would start a period every hour:
 
 ```{python}
 pair = {"source_seed_id": "XX.A..HHZ", "seed_id": "XX.D..HHZ"}
-periods = wf.stack(correlations, length=6 * 3600)  # `step=3600`: one that starts every hour
-wf.stretching(
+from seis import dvv
+
+periods = wf.stack(correlations, window_length=6 * 3600)
+dvv.stretching(
     stack.select(**pair), periods.select(**pair),
-    lag_window=(8.0, 28.0), side="both", freqmin=0.1, freqmax=1.0,
+    lag_window=(8.0, 28.0), freqmin=0.1, freqmax=1.0,
 )[["starttime", "dvv", "dvv_error", "cc"]]
 ```
 
@@ -194,6 +196,9 @@ peak = np.abs(later.data[[10, 20, 30], :, 0]).argmax(axis=1) * 0.01
 print("arrivals (s):", peak, "true:", along[[10, 20, 30]] / 400.0)
 ```
 
+- **Periods** start at whole multiples of `window_step` from 1970-01-01 (UTC), and a window belongs to those in which it starts. The last ones can hold fewer windows, as `n_windows` says. Stacks can't be cut into periods, but one stack can be made of several, each counting as the windows it holds.
+- **Earthquakes under the microseisms:** `reject_windows` compares with the usual level of a channel, which without a filter is that of the microseisms. Filter first where smaller earthquakes matter, as with `windows.pass_filter(time=(0.1, 1.0))`.
+- **Two fibres:** the same distance along two of them isn't the same channel. Stack each by itself.
 - **A clock that is off:** records whose samples lie within a hundredth of the sampling interval of each other count as taken together. Channels farther off can't be in one patch with the others: `concatenate` leaves them in patches of their own and names them in a `MissingWaveformWarning`. `chunk` joins the files of one channel up to a fifth of an interval off, and these count as evenly sampled. Join the files and bring the records to whole steps first:
 
   ```{python}

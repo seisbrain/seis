@@ -19,7 +19,7 @@ import seis.locate.hypodd as hdd
 import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
 import seis.test as stest
-import seis.waveform as wf
+from seis import dvv
 from seis.exceptions import _SelfTestFailed
 from seis.test import _selftest
 
@@ -158,7 +158,7 @@ def test_a_wrong_result_is_reported():
         return pd.DataFrame({"dvv": [0.0] * len(current)})
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(wf, "stretching", wrong)
+        mp.setattr(dvv, "stretching", wrong)
         mp.setattr(_selftest, "CHECKS", only("dv/v"))
         result = stest.test(verbose=False)
     assert result["status"].tolist() == ["FAILED"]

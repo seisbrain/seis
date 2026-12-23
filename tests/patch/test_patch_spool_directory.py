@@ -20,7 +20,7 @@ import seis.exceptions as se
 import seis.warnings as sw
 from seis import pick
 
-INDEX = ".dasrust_index.sqlite3"
+INDEX = ".dasrust_index_rust.sqlite3"
 DEFAULT = "{network}.{station}.{location}.{channel}__{time_min:%Y-%m-%dT%H-%M-%S}"
 
 
@@ -105,7 +105,7 @@ class TestIndex:
         seis.spool(archive)
         base = sqlite3.connect(archive / INDEX)
         base.execute("PRAGMA foreign_keys = ON")  # a file's patches go with it
-        base.execute("UPDATE meta_data SET last_indexed_ns = 0, native_indexed_ns = 0")
+        base.execute("UPDATE meta_data SET last_indexed_ns = 0")
         if not every:
             base.execute("DELETE FROM sources WHERE source_path LIKE '%2.mseed'")
         base.commit()
@@ -117,11 +117,7 @@ class TestIndex:
                 pytest.skip("this system or user writes it all the same")
             with pytest.raises(ValueError, match="dasrust_index") as e:
                 seis.spool(archive)
-            if every:
-                assert "give seis.spool the paths of the files" in str(e.value)
-                assert "elsewhere" not in str(e.value)
-            else:  # (it stops at the first new file)
-                assert "Cannot write the index" in str(e.value)
+            assert "Cannot write the index" in str(e.value)
             assert len(seis.spool(by_time(archive))) == 6
         finally:
             archive.chmod(0o755)

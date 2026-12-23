@@ -1,6 +1,6 @@
 """
 Functions of many waveforms, in Rust: cross-correlation, clustering,
-rotation, velocity changes and local slopes. `seis.Patch` and `seis.Spool` have the
+rotation, noise correlations and local slopes. `seis.Patch` and `seis.Spool` have the
 processing of each one, such as filters and the instrument response.
 
 `correlation_differential_times()` measures the differential times of a
@@ -17,11 +17,6 @@ reference time from a clustering.
 radial and transverse, and back, or those of any orientation into up, north
 and east.
 
-`stretching()`, `mwcs()`, `wcc()` and `dtw()` measure the relative
-velocity change (dv/v) of current waveforms against a reference (coda
-wave interferometry on repeating-event codas or noise correlation
-functions), in Rust; each has an ``*_arrays`` form for numpy arrays.
-
 `reject_windows()` leaves earthquakes and glitches out of the windows of
 ambient noise, and `stack()` averages the correlations of the windows, all or
 by period. The steps between them are methods of `seis.Patch` and `seis.Spool`.
@@ -30,19 +25,6 @@ by period. The steps between them are methods of `seis.Patch` and `seis.Spool`.
 array, such as a DAS recording, and how sure it is.
 """
 
-from seis.waveform._dvv import (
-    DVV_DEFAULTS,
-    DVV_LIMITS,
-    DVV_STATUS,
-    dtw,
-    dtw_arrays,
-    mwcs,
-    mwcs_arrays,
-    stretching,
-    stretching_arrays,
-    wcc,
-    wcc_arrays,
-)
 from seis.waveform._noise import reject_windows, stack
 from seis.waveform._rotate import rotate
 from seis.waveform._slopes import SLOPE_LIMITS, local_slopes
@@ -72,26 +54,15 @@ __all__ = [
     "CORRELATION_LIMITS",
     "CORRELATION_STATUS",
     "DEFAULTS",
-    "DVV_DEFAULTS",
-    "DVV_LIMITS",
-    "DVV_STATUS",
     "SLOPE_LIMITS",
     "Clusters",
     "cluster",
     "cluster_arrays",
     "correlation_differential_times",
     "correlation_differential_times_arrays",
-    "dtw",
-    "dtw_arrays",
     "local_slopes",
-    "mwcs",
-    "mwcs_arrays",
     "reject_windows",
     "rotate",
     "stack",
-    "stretching",
-    "stretching_arrays",
     "trim_to",
-    "wcc",
-    "wcc_arrays",
 ]

@@ -1,4 +1,5 @@
-//! Fuzzed queries of `pierce_points_by`, as `pierce_points_arrays` makes them, with fuzzed extra depths:
+//! Fuzzed queries of `pierce_points_by`, as the binding makes them,
+//! with fuzzed extra depths:
 //! an error or finite points, by query and arrival, each ray from the
 //! source, never a panic. Pierce points are interpolated between the
 //! model's sampled rays, so they need not run forward: near a turn just

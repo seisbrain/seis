@@ -11,8 +11,10 @@ namespaces, by task (with the alias the documentation imports them as):
   dimensions, of networks and of distributed acoustic sensing (DAS), with
   DASCore's names.
 - ``seis.read_inventory`` and ``seis.Inventory``: station metadata.
-- `seis.waveform` (``wf``): cross-correlation, alignment, rotation and
-  velocity changes (dv/v).
+- `seis.waveform` (``wf``): cross-correlation, alignment, rotation, and
+  stacks of noise correlations.
+- `seis.dvv` (``dvv``): velocity changes (dv/v) from repeating earthquakes and
+  noise correlations.
 - `seis.inventory` (``inventory``): StationXML and instrument responses.
 - `seis.io` (``sio``): one reader and writer per kind of data.
 - `seis.taup` (``taup``): travel times, ray parameters and angles of any
@@ -80,6 +82,7 @@ __getattr__, __dir__ = _lazy.attributes(
         "citations",
         "core",
         "detect",
+        "dvv",
         "examples",
         "exceptions",
         "greens",

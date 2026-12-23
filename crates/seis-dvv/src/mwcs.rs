@@ -73,7 +73,7 @@ impl Default for Params {
     fn default() -> Self {
         Self {
             lag_window: None,
-            side: Side::Causal,
+            side: Side::Both,
             window_length: None,
             window_step: None,
             freqmin: None,

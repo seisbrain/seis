@@ -15,6 +15,7 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 
@@ -1248,11 +1249,9 @@ def _nodes_to_end(lo: float, hi: float, spacing: float, end: float) -> int:
     return _nodes_inside(lo, hi, spacing)
 
 
-def _common_area(grids) -> list[tuple[float, float]] | None:
-    """The first and last x and y that all 3D ``grids`` reach; None without any."""
-    boxes = [geometry(g) for g, _ in grids if g.ndim == 3]
-    if not boxes:
-        return None
+def _common_area(boxes) -> list[tuple[float, float]]:
+    """The first and last x and y that all ``boxes`` (``(origin, spacing,
+    shape)`` of 3D travel-time grids) reach."""
     return [
         (
             max(o[a] for o, _, _ in boxes),
@@ -1260,6 +1259,26 @@ def _common_area(grids) -> list[tuple[float, float]] | None:
         )
         for a in (0, 1)
     ]
+
+
+def _fitted(search_grid, boxes):
+    """
+    ``search_grid`` without a last node that ends at one of ``boxes``
+    (``(origin, spacing, shape)`` of travel-time grids or of a model) but is
+    beyond it by rounding in km, in which the locator compares the two.
+    """
+    shape, origin, spacing = search_grid
+    shape = list(shape)
+    for a, (lo, step) in enumerate(zip(origin, spacing, strict=True)):
+        node = (shape[a] - 1) * step
+        in_km = lo / 1000.0 + (shape[a] - 1) * (step / 1000.0)
+        for first, sp, n in boxes:
+            end = first[a] + (n[a] - 1) * sp[a]
+            end_in_km = first[a] / 1000.0 + (n[a] - 1) * (sp[a] / 1000.0)
+            if in_km > end_in_km and lo + node - end < 1e-6 * step:
+                shape[a] -= 1
+                break
+    return shape, origin, spacing
 
 
 def _cut_sides(xy_points, margin, area) -> np.ndarray:
@@ -1281,30 +1300,26 @@ def _search_grid(xy_points, z_top, max_depth, margin, spacing, area=None):
     ``travel_time_grids`` with the same ``margin``) covers it whatever the
     spacing; vertically, from ``z_top`` down to ``max_depth``.
 
-    With the ``area`` of 3D travel-time grids (`_common_area`) it ends where
-    they end (`_cut_sides`).
+    With an ``area``, the first and last x and y that all 3D travel-time grids
+    reach, it ends where they end.
     """
     origin, shape = [], []
-    cut = (
-        np.zeros((2, 2), bool) if area is None else _cut_sides(xy_points, margin, area)
-    )
     for a, v in enumerate(xy_points):
         lo, hi = min(v) - margin, max(v) + margin
-        if cut[a].any():
-            lo, hi = max(lo, area[a][0]), min(hi, area[a][1])
-            if hi - lo < spacing:
+        nodes = _nodes_inside
+        if area is not None:
+            first, last = area[a]
+            if max(lo, first) > min(hi, last):
                 raise ValueError(
-                    "grids: must share an area of at least search_spacing "
-                    f"({spacing:g} m) with each other and with the stations and "
-                    f"margin around them, got {'xy'[a]} from {lo:.0f} to {hi:.0f} m; "
-                    "leave out grids of other areas, or give a search_grid"
+                    "grids: must share an area with each other and with the stations "
+                    f"and margin around them, got none in {'xy'[a]}; leave out grids "
+                    "of other areas, or give a search_grid"
                 )
+            lo = max(lo, first)
+            if hi > last:
+                hi, nodes = last, partial(_nodes_to_end, end=last)
         origin.append(lo)
-        shape.append(
-            _nodes_to_end(lo, hi, spacing, hi)
-            if cut[a, 1]
-            else _nodes_inside(lo, hi, spacing)
-        )
+        shape.append(nodes(lo, hi, spacing))
     nz = math.ceil((max_depth - z_top) / spacing - 1e-9) + 1
     return [*shape, nz], [*origin, z_top], [spacing] * 3
 
@@ -1331,7 +1346,7 @@ def _model_search_grid(bounds, search_grid, max_depth, spacing):
             _nodes_to_end(lo, h, spacing, end)
             for lo, h, end in zip(origin, hi, model_hi, strict=True)
         ]
-        return n, list(origin), [spacing] * 3
+        return _fitted((n, list(origin), [spacing] * 3), [bounds])
     g_shape, g_origin, g_sp = search_grid
     for a, name in enumerate(("x", "y", "depth")):
         lo = float(g_origin[a])
@@ -1629,16 +1644,17 @@ def locate(
     Notes
     -----
     With ``grids``, the automatic search grid starts no higher than the
-    grids and ends at their bottom. Horizontally it ends where 3D grids
+    grids and ends at their bottom, or at the last node above a ``max_depth``
+    that is given, which they must reach. Horizontally it ends where 3D grids
     end, at the area that all of them cover, as an event beyond it has no
     travel times for some of the picks: ``margin`` does not reach farther,
     and the warnings of events at a side name the sides where the grids end
-    the search. It is a ``ValueError`` if they share no area. 2D grids do not
-    shorten it, so they must reach it (as those of `travel_time_grids()` with
-    the same ``margin`` do, for any ``search_spacing``). A ``search_grid`` or
-    ``max_depth`` that is given stays as it is. Picks whose grids do not
-    cover the search grid are dropped as ``grid_too_small`` with a
-    `PickSkippedWarning`, which names its extent.
+    the search. If they share no area, give a ``search_grid`` (without one it
+    is a ``ValueError``). 2D grids do not shorten it horizontally, so they
+    must reach it (as those of `travel_time_grids()` with the same ``margin``
+    do, for any ``search_spacing``). A ``search_grid`` that is given stays as
+    it is. Picks whose grids do not cover the search grid are dropped as
+    ``grid_too_small`` with a `PickSkippedWarning`, which names its extent.
 
     With a 3D model, the travel-time grids are on the model's nodes and in
     its frame (`travel_time_grids()`), and the automatic search grid
@@ -1760,12 +1776,22 @@ def locate(
             # inside the grids: NLLoc rejects grids the search grid leaves
             z_top = max([z_top, *(geometry(g)[0][-1] for g, _ in grids)])
             bottom = z_top + math.floor((bottom - z_top) / spacing) * spacing
-        area = None if grids is None else _common_area(grids)
+        boxes = [geometry(g) for g, _ in grids or () if g.ndim == 3]
+        area = _common_area(boxes) if boxes else None
         search_grid = _search_grid((ax, ay), z_top, bottom, margin, spacing, area)
         if area is not None:
-            cut = _cut_sides((ax, ay), margin, area)
-            ends = _side_names(cut, _side_labels(projection, search_grid))
-            widen = _widening(False, *given, ends=ends)
+            search_grid = _fitted(search_grid, boxes)
+            if params.get("search") != "grid" and min(search_grid[0][:2]) < 2:
+                raise ValueError(
+                    "search_spacing: must fit in the area that the grids share with "
+                    f"each other and with the stations and margin, got {spacing:g} m "
+                    f"({_extent(search_grid)}); an oct-tree search takes at least 2 "
+                    "nodes"
+                )
+            # the sides where the grids end it: also the bottom without max_depth
+            cut = np.vstack([_cut_sides((ax, ay), margin, area), [False, not given[2]]])
+            names = _side_names(cut, _side_labels(projection, search_grid))
+            widen = _widening(False, *given, ends=names, all_sides=bool(cut[:2].all()))
     shape, origin, sp = search_grid
     # S times from the P grids with vp_vs_ratio, as NLLoc's GTFILES P
     wanted = ("P",) if vp_vs_ratio is not None else ("P", "S")
@@ -1893,19 +1919,27 @@ def _extent(search_grid) -> str:
 
 
 def _widening(
-    own_grid: bool, own_times: bool, model_3d: bool, cut: bool, ends: str = ""
+    own_grid: bool,
+    own_times: bool,
+    model_3d: bool,
+    cut: bool,
+    ends: str = "",
+    all_sides: bool = False,
 ) -> str:
     """What to change where the search grid is too small; ``cut``: a
-    ``max_depth`` was given; ``ends``: the sides where travel-time grids end it."""
+    ``max_depth`` was given; ``ends``: where 3D travel-time grids end it, and
+    whether that is at ``all_sides`` (but the top and bottom)."""
     if own_grid:
         return "a larger search_grid"
     if model_3d:
         deeper = "a larger max_depth (bottom), or " if cut else ""
         return f"{deeper}a larger velocity model, which bounds the search"
     if ends:
+        rest = ["margin (sides)"] * (not all_sides) + ["max_depth (bottom)"] * cut
+        elsewhere = f"; elsewhere a larger {' or '.join(rest)}, which they must reach"
         return (
-            f"larger travel-time grids, which end the search grid ({ends}), and "
-            "where they do not, a larger margin (sides) or max_depth (bottom)"
+            f"larger travel-time grids, which end the search grid ({ends})"
+            f"{elsewhere if rest else ''}"
         )
     too = ", with travel-time grids computed with the same" if own_times else ""
     return f"a larger margin (sides) or max_depth (bottom){too}"

@@ -161,6 +161,12 @@ def part(grids, **ranges):
     return [g.select(**ranges) for g in grids]
 
 
+def by_halves_of_the_stations(grids):
+    labels = sorted({g.attrs["station"] for g in grids})
+    half = len(labels) // 2
+    return grids.select(station=labels[:half]), grids.select(station=labels[half:])
+
+
 @pytest.mark.parametrize("margin", [None, 200000.0])
 def test_the_search_ends_where_the_grids_of_a_3d_model_end(
     ex, model_grids, margin, monkeypatch
@@ -188,9 +194,8 @@ def test_the_search_ends_at_the_area_that_all_grids_share(ex, model_grids, monke
     every pick is used, the stations outside it included. An event beyond is
     rejected at a side, and the warning says that the grids end there."""
     seen = searches(monkeypatch)
-    half = len(model_grids) // 2
-    west = part(model_grids[:half], x=(None, 3000.0))
-    south = part(model_grids[half:], y=(None, -1000.0))
+    one, other = by_halves_of_the_stations(model_grids)
+    west, south = part(one, x=(None, 3000.0)), part(other, y=(None, -1000.0))
     out, said = caught(
         LocationFailedWarning, ex.catalog, ex.inventory, grids=[*west, *south]
     )
@@ -226,13 +231,64 @@ def test_an_event_at_the_end_of_the_grids_is_named(ex, model_grids):
 
 
 def test_grids_that_share_no_area(ex, model_grids):
-    half = len(model_grids) // 2
-    apart = [
-        *part(model_grids[:half], x=(None, -10000.0)),
-        *part(model_grids[half:], x=(10000.0, None)),
-    ]
-    with pytest.raises(ValueError, match=r"^grids: must share an area of at least"):
+    one, other = by_halves_of_the_stations(model_grids)
+    apart = [*part(one, x=(None, -10000.0)), *part(other, x=(10000.0, None))]
+    with pytest.raises(ValueError, match=r"^grids: must share an area"):
         nll.locate(ex.catalog, ex.inventory, grids=apart)
+
+
+def test_grids_that_share_less_than_a_step_of_the_search(ex, model_grids, monkeypatch):
+    """An oct-tree search needs two nodes and says so; a grid search does not."""
+    one, other = by_halves_of_the_stations(model_grids)
+    strip = [*part(one, x=(None, 0.0)), *part(other, x=(-1000.0, None))]
+    kw = dict(grids=strip, search_spacing=2000.0)
+    with pytest.raises(ValueError, match=r"^search_spacing: must fit in the area"):
+        nll.locate(ex.catalog, ex.inventory, **kw)
+    seen = searches(monkeypatch)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        nll.locate(ex.catalog, ex.inventory, search="grid", **kw)
+    assert seen[0][0][0] == 1
+    assert PickSkippedWarning not in {w.category for w in record}
+
+
+def test_the_last_node_is_inside_in_the_km_of_the_locator(ex, monkeypatch):
+    """The last y of these grids, 31000 m, is 30.999999999999993 km as the
+    locator computes it: a search node at 31 km was beyond, and every pick
+    dropped."""
+    seen = searches(monkeypatch)
+    y = -32000.0 + 1400.0 * np.arange(46)
+    depth = -1000.0 + 1400.0 * np.arange(20)
+    vp = np.full((46, 46, 20), 6000.0)
+    frame = projection_of(ex.model[0])
+    model = velocity_grid(vp, vp / 1.73, x=y, y=y, depth=depth, projection=frame)
+    grids = nll.travel_time_angle_grids(ex.inventory, model)
+    for kw in (dict(grids=grids), dict(velocity_model=model)):
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            nll.locate(ex.catalog, ex.inventory, **kw)
+        dropped = [str(w.message) for w in record if w.category is PickSkippedWarning]
+        assert not any("grid_too_small" in said for said in dropped)
+    assert [s[0][1] for s in seen] == [63, 63]
+
+
+def test_the_bottom_of_the_grids_is_named(ex, model_grids):
+    """Where the grids end the search below, a larger ``max_depth`` does not
+    help (it drops the picks): the warning asks for larger grids. A given
+    ``max_depth`` above their bottom is named."""
+    small = part(model_grids, depth=(None, 6000.0))
+    _, said = caught(LocationFailedWarning, ex.catalog, ex.inventory, grids=small)
+    assert "end the search grid (" in said and "bottom): smi" in said
+    assert "max_depth" not in said
+    _, said = caught(
+        LocationFailedWarning,
+        ex.catalog,
+        ex.inventory,
+        grids=model_grids,
+        max_depth=5000.0,
+    )
+    assert "a larger max_depth (bottom), which they must reach: " in said
+    assert "margin" not in said
 
 
 def test_a_given_search_grid_beyond_the_grids(ex, model_grids, monkeypatch):

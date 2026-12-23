@@ -194,7 +194,7 @@ def _ahead(found, ridge, j) -> float:
 def strongest(found, ridges, frequency) -> tuple[np.ndarray, np.ndarray | None]:
     """The ridge with the largest heights over the logarithm of the frequency,
     and the next one with half its frequencies or more in common with it, if that
-    is nearly as strong."""
+    is at least half as strong."""
     span = np.gradient(np.log(frequency))
     strength = np.array([np.sum(found.height[r] * span[found.row[r]]) for r in ridges])
     first, *others = np.argsort(-strength, kind="stable")
@@ -236,9 +236,9 @@ def pick(images, options) -> SimpleNamespace:
     """
     The curve of the mean of the ``images`` of `read()`: its ``table``; ``why``
     each period of the images has no velocity ("" for one); the points of the
-    guide that are ``lost``; the middle (period, velocity) of a ``rival`` nearly as
-    strong, or None; and whether the image is too ``coarse`` for its peak at each
-    row.
+    guide that are ``lost``; the middle (period, velocity) of a ``rival`` at
+    least half as strong, or None; and whether the image is too ``coarse`` for its
+    peak at each row.
     """
     frequency, slowness = images.frequency, images.slowness
     sums, total = images.groups.sum(axis=0), images.counts.sum()

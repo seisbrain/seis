@@ -20,6 +20,8 @@ Background on `seis.surface`; to use it, see [Surface waves](../user-guide/surfa
 | the group velocity and its derivatives | the same, along the dispersion curve; Rodi and others give the relation [@rodi1975] |
 | the inversion of dispersion curves | least squares with a covariance over depth [@valentine2020], written for seis in Python |
 | curves measured from records | multiple filter analysis [@dziewonski1969; @herrmann1973], written for seis in Python; `sacmft96` does the same |
+| the image of a line, `seis.Patch.dispersion_phase_shift()` | the phase-shift method [@park1998], written for dasrust with DASCore's interface |
+| curves picked on images | written for seis in Python; no program's rules were taken |
 | the P velocity and density of `vp_rule="brocher"` | Brocher's equations 9 and 1 [@brocher2005] |
 
 : What comes from where {tbl-colwidths="[40,60]"}
@@ -67,6 +69,19 @@ A wrong $N$ adds the same phase at all periods, and a wrong model about the same
 : What `uncertainty` holds {tbl-colwidths="[45,55]"}
 
 The noise is the louder of what is before and after the velocities searched, from the median of the envelope there.
+
+### Picking on an image {#picking}
+
+`pick_dispersion()` takes any image of velocity against frequency or period. That of `dispersion_phase_shift()` is
+
+$$A(c, f) = \left|\frac{1}{N}\sum_{n=1}^{N} \frac{X_n(f)}{|X_n(f)|}\, e^{2\pi i f x_n / c}\right|,$$
+
+with $X_n$ the spectrum of the channel at distance $x_n$ [@park1998]. It is 1 where the phases of all channels grow with the distance as those of a wave of velocity $c$ do. A line of length $L$ gives a wave a peak with a width of $1/(fL)$ in slowness, so the peaks are looked for and followed in slowness.
+
+- **The peaks** of the mean of all images are those of at least 0.3 of the highest at their frequency, placed by a parabola. Peaks outside the wavelengths allowed (twice the spacing to a third of the length) or below `min_height` are left out first, so that no curve is led by them.
+- **The ridges** link a peak to the one at the next frequency that is nearest to where the last four lead, within half a peak's width and 2 %. A ridge may miss two frequencies. One of fewer than 4 peaks, or shorter than 0.4 octaves, is left out.
+- **The curve** is the ridge with the largest sum of heights over the logarithm of the frequency, or the ridges through the points of `guide`. If another with half its frequencies in common has at least half its sum, a warning says so.
+- **The uncertainty** comes from three or more images by the jackknife: each is left out in turn, in up to 20 groups. For fewer it comes from the height $h$: phases that scatter normally have a variance of $-2\ln h$, and the slope of a line through those of all channels gives the error. 3 % of the peak's width is added for what all images have in common.
 
 ## The inversion
 
@@ -121,6 +136,37 @@ The rule was tested on 300 correlations for each row, of random earths, with bot
 
 How far apart the stations are matters most. Models good to 2 % never got the warning up to 9 wavelengths, in 14 % of the cases from 9 to 12, and in 47 % from 12 to 15. With stations 15 to 45 wavelengths apart they got it in 80 % of the cases, and of the curves for any kind of model 0 to 0.7 % were wrong without a warning. A band that is narrow for its distance doesn't settle the number either, whatever the model.
 
+### Picked curves {#picked-curves}
+
+**Shots.** The picker's constants were set on made-up records of 179 soils. Then two other sets were picked with the constants as they are:
+
+- **39 soils** with full synthetic seismograms (`seis.greens.hspec96`), lines of 24 to 96 channels and 11.5 to 475 m, and 1 to 18 shots.
+- **60 soils** with the first two modes added up, the second 0 to 1 times as strong as the first, a line of 48 channels and 94 m, and 4 shots.
+
+This is the share of velocities more than 5 % off, from all shots of a soil and from one:
+
+| `min_height` | 39 soils | one shot | 60 soils | one shot |
+|---|---|---|---|---|
+| none | 14.6 % | 20.3 % | 4.5 % | 7.4 % |
+| 0.3 | 1.9 % | 5.1 % | 0.6 % | 2.1 % |
+| 0.4 | 1.0 % | 3.5 % | 1.9 % | 2.0 % |
+| 0.5 | 0.8 % | 2.4 % | 2.0 % | 2.8 % |
+| 0.6 | 0.7 % | 0.7 % | 1.7 % | 0.7 % |
+
+: Wrong velocities by the least height {tbl-colwidths="[20,20,20,20,20]"}
+
+The aim was 1 %, and the 60 soils miss it. At 0.5, 17 of their 26 wrong velocities are one soil, whose second mode is as strong as the first and was picked throughout. The others are 5 to 7 % off, next to the longest wavelength allowed. The warning of a second curve was written after this and changes no velocity: at 0.5 it comes for that soil, and for 1 of the 59 others.
+
+**The uncertainty** at `min_height=0.5` held the true velocity in 69 % (39 soils) and 68 % (60 soils), and twice it in 92 and 88 %. From a single shot it was 71 and 73 %, and 95 and 92 %. It can't tell of a wrong mode, nor of two modes that make one peak, as happens near the longest wavelength.
+
+**Higher modes.** On 28 of 120 gathers with two modes, all from the sets for the constants, the second shows as a ridge of its own. With one or three points given on it, 6 or 7 of them gave no curve. Of the velocities of the others 4 % were more than 5 % off (`min_height=0.3`), and the median was 0.8 %. The uncertainty held the true velocity in a third of the cases and twice it in 57 %, so it is two to three times too small.
+
+**A cable with traffic** was made up with 500 channels 5 m apart and ten minutes of vehicles that send out two modes. In windows of 30 s, stretches of 100 channels gave the first mode with a median error of 0.2 to 0.4 %, none more than 5 %. The uncertainty held 57 to 60 % and twice it 91 to 93 %. The strongest curve was the second mode on stretches of 50, 300 and 500 channels; a point of `guide` gave the first on all of them.
+
+Channels that have nothing in common reach a height of $0.89/\sqrt{N}$ on average. The highest of an image is more, and falls towards that as images are averaged: in tests with 25 to 300 channels the largest was $2.5/\sqrt{N}$ for one window and $1.3/\sqrt{N}$ for ten. Of noise alone nothing was picked above $1.25/\sqrt{N}$ from three windows on, nor above $2/\sqrt{N}$ from one.
+
+**An earthquake at two stations.** `measure_dispersion()` takes $\pi/4$ off the phase of a correlation, as noise from all around needs. An earthquake in line with the stations has no such turn: with `source_phase=0` its velocities are right to 0.4 % in the tests, and with the default too low by an eighth of a wavelength over the distance, 1 to 4 % at 12 to 3 wavelengths.
+
 ### Models found {#how-far-to-trust-the-uncertainties}
 
 Their uncertainties hold near the model found, and take the start model's uncertainty as true. To see what that is worth, 160 earths were drawn at random for each of three settings:
@@ -167,6 +213,20 @@ The inversion and the measurement of curves are written in Python with numpy, fr
 **The inversion** is compared with SciPy's `least_squares`, given the same sum. For 354 random problems (24 layers, 64 data, the earth drawn as the start model's uncertainty says), both end at the same minimum in 353 and seis lower in one. Vs then agrees to 0.04 of its uncertainty, and the uncertainties to 0.4 %. For the 960 harder runs above, both end at the same minimum in 860, seis lower in 71 and SciPy in 29. Started from seis's answers, SciPy moves no Vs by more than 0.05 of its uncertainty, but for the 24 runs that warned of an early end.
 
 **Measured curves** are compared with those of the model of synthetic seismograms and of correlations of simulated noise, and with `sacmft96` on the same records. After seis's filters are ended where `sacmft96` ends its own, and for samples every 0.05 s, their arrival times agree to 0.02 s and their periods to 0.1 %.
+
+**Picked curves** are compared with three programs on the same made-up records:
+
+| | What is compared | Agreement |
+|---|---|---|
+| swprocess 0.3.0 (GPL-3.0-or-later) | the image of a shot | to rounding, once the first and last channels count half, as its integral over the line has it |
+| | the picks on it | its highest value at each frequency is seis's pick within half a step of its velocities; with a second mode half as strong, where the two differ it is the one that is off |
+| SeisLib 1.2.1 (MIT) | phase velocities of an earthquake at two stations | 0.5 %; from the true curve seis is at most 0.3 % off, SeisLib 0.4 % |
+| | phase velocities from noise at two stations | 0.5 %; seis at most 0.15 % off, SeisLib 0.5 % |
+| NoisePy 0.9.93 (MIT) | group velocities from noise at two stations | seis at most 0.7 % off on the image of `dispersion_energy()`, NoisePy 0.1 to 1.8 % |
+
+: Picks against other programs {tbl-colwidths="[24,32,44]"}
+
+NoisePy's module can't be imported from its release, so the test runs the one function that measures the curve.
 
 **On real records** there is no truth, but a published model of the central United States [@herrmann2011] to compare with. It is for the region and not for a path, so differences of a few percent are to be expected. The table has two earthquakes at 9 periods from 8 to 40 s, with stations of the US network 510 to 1380 km away:
 
@@ -226,6 +286,8 @@ The original's times include starting its processes and reading and writing its 
 
 `measure_dispersion()` takes 3 ms for a record of 34 minutes at 1 Hz (12 periods from 6 to 40 s), and 6 ms for one of an hour at 20 Hz. `sacmft96` takes 5 ms for the first, with its files. Records are measured one after the other, so memory doesn't grow with their number.
 
+`pick_dispersion()` takes 2 to 12 ms for an image. The images take longer: a window of 30 s of 500 channels at 50 Hz, on 400 velocities and 98 frequencies, takes 25 ms on one thread and 5 ms on eight. A day of such a cable takes about 15 s on eight threads and the time to read it. Each window is read and imaged in its turn, so memory doesn't grow with the length of the record.
+
 ## Licence and attribution
 
 Computer Programs in Seismology is under the MIT licence; the notice is in `crates/seis-surface/LICENSE-CPS`. The crate, as the rest of seis, is GPL-3.0-only. `sacmft96` serves as an oracle for the tests only: `vendor/cps` has its source, with routines written for seis in place of those that read SAC files and draw.
@@ -235,7 +297,8 @@ Computer Programs in Seismology is under the MIT licence; the notice is in `crat
 - The model is elastic. Attenuation changes velocities a little with the period (the originals ignore it too).
 - Layers are isotropic and constant. Velocities that change with depth are cut into thin layers.
 - Water can only be on top, and not at all in an inversion.
-- Curves are measured for the fundamental mode only. Phase velocities come from correlations and not from earthquakes, whose own phase is not known, nor from pairs of stations on the path of an earthquake.
+- `measure_dispersion()` measures the fundamental mode only. Phase velocities come from correlations and not from the record of an earthquake at one station, as the phase at its source is not known.
+- `pick_dispersion()` picks one curve at a time and doesn't know which mode it is. It doesn't correct for the wave near its source, for topography, or for waves that come from the side of the line.
 - A measured curve needs a wave that arrives apart from others. Two modes that overlap end it: in one test with the first higher mode five times as large, the curve was whole at 1200 km, and at 500 km lacked the periods where the two overlap.
 - The inversion finds the Vs of layers at fixed depths. It doesn't move interfaces, and has no attenuation or receiver functions.
 - Where the first two modes nearly touch (phase velocities less than about 3 % apart), a velocity changes abruptly with the model. The inversion then moves slowly and can stop too early; it warns.

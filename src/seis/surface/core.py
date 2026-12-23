@@ -957,8 +957,8 @@ def pick_dispersion(
         period, velocity = found.rival
         _warn.warn(
             sw.CurveWarning,
-            f"another curve, at {velocity:.4g} m/s and {period:.3g} s, is nearly as "
-            "strong: draw the image, and say with guide which of them to take",
+            f"another curve, at {velocity:.4g} m/s and {period:.3g} s, is at least "
+            "half as strong: draw the image, and say with guide which of them to take",
         )
     if velocity_model is not None and len(table):
         nearest = _nearest_mode(table, velocity_model)

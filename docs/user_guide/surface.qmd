@@ -346,7 +346,7 @@ higher = surface.pick_dispersion(
 ```{python}
 #| echo: false
 #| renderings: [light, dark]
-#| fig-alt: "Image of the shots over frequency (4 to 60 Hz) and phase velocity (100 to 600 m/s) with two bright ridges, and the picks on them: the fundamental mode from 275 m/s at 10 Hz to 170 m/s at 42 Hz, the first higher mode from about 410 m/s at 13 Hz to 250 m/s at 48 Hz."
+#| fig-alt: "Image of the shots over frequency (4 to 60 Hz) and phase velocity (100 to 600 m/s) with two bright ridges, and the picks on them: the fundamental mode from 275 m/s at 10 Hz to 170 m/s at 42 Hz, the first higher mode from about 400 m/s at 13 Hz to 240 m/s at 48 Hz."
 stack = np.mean([one.data for one in images], axis=0)
 hertz = images[0].get_array("frequency")
 for ink, muted, paper, colors in themes.values():
@@ -367,12 +367,15 @@ for ink, muted, paper, colors in themes.values():
     plt.show()
 ```
 
-Both go into [the inversion](#find-s-velocities-from-measured-curves):
+Both go into [the inversion](#find-s-velocities-from-measured-curves). Add to the uncertainty what it leaves out, the errors that all shots have in common, here 1 %:
 
 ```{python}
+both = pd.concat([fundamental, higher])
+both["uncertainty"] = np.hypot(both.uncertainty, 0.01 * both.velocity)
+
 start = soil.assign(vs=[220.0, 220.0, 400.0])     # what is known without the curves
 below, _ = surface.invert_dispersion(
-    pd.concat([fundamental, higher]), start, vs_uncertainty=100.0
+    both, start, vs_uncertainty=100.0, vp_rule="fixed"  # P velocities known, as from first arrivals
 )
 below[["depth", "vs", "vs_uncertainty"]].round(1)  # 180, 280 and 500 m/s are true
 ```
@@ -389,8 +392,8 @@ below[["depth", "vs", "vs_uncertainty"]].round(1)  # 180, 280 and 500 m/s are tr
 
 Before you use a curve:
 
-- **Draw it on the image.** With `min_height=0.5`, 1 to 2 % of the velocities picked on the shots of 99 made-up soils were more than 5 % off, and 2 to 3 % with a single shot; without it, 5 to 15 % ([numbers](../about/surface.qmd#picked-curves)). Most of the wrong ones are a whole curve on a higher mode. A `CurveWarning` tells of another curve that is nearly as strong, and gives a point for `guide`.
-- **The uncertainty** held the true velocity in 69 % of the cases, and twice it in 92 %. It leaves out what all shots have in common: the wrong mode, two modes that make one peak, waves too long for the line. On a higher mode it is too small: it held the truth in a third of the cases.
+- **Draw it on the image.** With `min_height=0.5`, 1 to 2 % of the velocities picked on several shots over made-up soils were more than 5 % off, and 2 to 3 % on a single shot; without it, 5 to 15 % and 7 to 20 % ([numbers](../about/surface.qmd#picked-curves)). Most of the wrong ones are a whole curve on a higher mode. A `CurveWarning` tells of another curve that is at least half as strong, and gives a point for `guide`.
+- **The uncertainty** held the true velocity in 69 % of the cases, and twice it in 88 to 92 %. It leaves out what all shots have in common: the wrong mode, two modes that make one peak, waves too long for the line. On a higher mode it is too small: it held the truth in a third of the cases.
 - **Don't trust a higher mode on a short line**, where the ridges of two modes run into each other. With a point given on it, 4 % of the velocities were more than 5 % off.
 
 ### A cable with traffic
@@ -400,7 +403,8 @@ Cut the records into windows and image each. They need not be correlated, as the
 ```{python}
 #| code-fold: true
 #| code-summary: "Setup: example data"
-# five minutes of a cable with 60 channels 5 m apart, 15 m beside a road with bumps
+# five minutes of a cable with 60 channels 5 m apart, 15 m beside a road with bumps,
+# and noise as strong as the waves
 channels = 5.0 * np.arange(60)
 f = np.fft.rfftfreq(15000, 0.02)[1:]
 heard = (f > 2) & (f < 22)
@@ -410,7 +414,7 @@ for _ in range(120):
     bump = rng.lognormal(0, 0.7) * np.exp(-2j * np.pi * f[heard] * rng.uniform(0, 300))
     traffic[:, heard] += bump * travelled(f[heard], far, 0) / np.sqrt(far)[:, None]
 cable = seis.Patch.from_timeseries(
-    recorded(traffic, 0.05), start="2024-01-01", step=0.02, distance=channels
+    recorded(traffic, 0.01), start="2024-01-01", step=0.02, distance=channels
 )
 ```
 
@@ -419,23 +423,32 @@ windows = seis.spool(cable).chunk(time=30)
 images = windows.dispersion_phase_shift(
     speeds, approx_resolution=0.2, approx_freq=(3.0, 20.0), direction="both"
 )
-curve = surface.pick_dispersion(images, min_height=2 / np.sqrt(len(channels)))
+curve = surface.pick_dispersion(images, min_height=1.25 / np.sqrt(len(channels)))
 curve.iloc[::12].round(3)
 ```
 
-- **Heights are lower** than for shots, as waves of many vehicles overlap. Channels that have nothing in common reach about one over the root of their number, so twice that is a good `min_height`.
-- **Take stretches** of some 100 to 1000 m, `cable.select(distance=(2000, 2500))`: the ground changes along a cable, and on long stretches a higher mode can be the strongest. In a test with two modes it was on 2.5 km, and the fundamental one on 1 km and less. Compare the curves of neighbouring stretches.
-- **The traffic must be in line with the cable.** A wave that comes from the side passes the channels too fast, and nothing in the image tells:
+- **Heights are lower** than for shots, as the waves of many vehicles overlap. Channels that have nothing in common reach about one over the root of their number. With ten windows or more, 1.25 times that keeps them out; with a single one, take twice that.
+- **Pick stretches of the cable**, `cable.select(distance=(2000.0, 2500.0))`, and compare neighbours, as the ground changes along it.
+- **See which mode it is.** The strongest can be another on a longer or shorter stretch. In a test cable with two modes it was the fundamental one on 500 and 1000 m, and the next on 250, 1500 and 2500 m. A `CurveWarning` came with 13 of the 14 wrong curves, but with most of the right ones too. Draw the image, and give `guide` a point of the curve you want: with one, all came out right.
+- **The traffic must be in line with the cable.** A wave from the side passes the channels too fast, and nothing in the image tells:
 
 | The traffic | The velocities, in tests on 500 m of cable | What to do |
 |---|---|---|
-| on a road along the cable, 15 m beside it | right to 0.3 % | |
-| the same, 100 m beside it | 1 % too high, the longest waves up to 5 % | give a smaller `max_wavelength` |
-| from everywhere | 2 % too high, the longest waves up to 10 % | the same |
-| on a road that crosses the cable | of no use | take the channels on one side of the crossing: 2 to 3 % too high |
-| from one side, at 45° to the cable | 42 % too high | take a stretch that a road runs along; to correlate the channels doesn't help |
+| on a road along the cable, 15 m beside it | right to 0.3 %, waves over 100 m to 1 % | |
+| the same, 100 m beside it | 1 % too high, waves over 100 m 4 % | give a smaller `max_wavelength` |
+| from everywhere | 1 to 2 % too high, waves over 100 m 8 % | the same |
+| at the place where a road crosses the cable | 2 % too high | |
+| all along a road that crosses the cable | of no use | correlate with the channel at the crossing (below): 3 % too high |
+| from one side, at 45° to the cable | 42 % too high | take a stretch that a road runs along; correlating doesn't help |
 
-: Where the waves come from {tbl-colwidths="[35,35,30]"}
+: Where the waves come from {tbl-colwidths="[33,33,34]"}
+
+For a road that crosses at 250 m:
+
+```python
+lags = windows.correlate(distance=250.0, normalize=True).select(lag_time=(0, None))
+images = lags.dispersion_phase_shift(speeds, source_distance=250.0, approx_freq=(3.0, 20.0))
+```
 
 ### Pick a curve by hand
 

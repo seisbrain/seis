@@ -166,13 +166,13 @@ does = "dispersion of surface waves, in a model or measured on records, and S ve
 task = "Surface waves"
 package = "seis.surface"
 import = "from seis import surface"
-functions = ["dispersion", "sensitivity", "measure_dispersion", "invert_dispersion"]
+functions = ["dispersion", "sensitivity", "measure_dispersion", "pick_dispersion", "invert_dispersion"]
 crates = ["seis-surface"]
 about = "surface"
-original = "Computer Programs in Seismology 3.30 (Herrmann), with the search for modes, the derivatives, the measurement of curves and the inversion from papers"
+original = "Computer Programs in Seismology 3.30 (Herrmann), with the search for modes, the derivatives, the measurement and picking of curves and the inversion from papers"
 licence = "MIT"
-oracle = "`vendor/cps` (Fortran): srfdis96, srfdrr96 and srfdrl96, and sacmft96 for measured curves; PyPI `disba==0.7.0` (BSD-3-Clause)"
-papers = ["herrmann2013cps", "dunkin1965", "wittrick1971", "cercato2007", "dziewonski1969", "lin2008"]
+oracle = "`vendor/cps` (Fortran): srfdis96, srfdrr96 and srfdrl96, and sacmft96 for measured curves; PyPI `disba==0.7.0` (BSD-3-Clause); for picked curves PyPI `swprocess==0.3.0` (GPL-3.0-or-later), `seislib==1.2.1` and `noisepy-seis==0.9.93` (MIT)"
+papers = ["herrmann2013cps", "dunkin1965", "wittrick1971", "cercato2007", "dziewonski1969", "lin2008", "park1998"]
 selftest = ["surface-wave dispersion"]
 oracle_tests = ["surface"]
 benchmarks = ["surface"]

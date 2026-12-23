@@ -239,7 +239,7 @@ reference:
   package: seis
   sections:
     - title: Waveforms
-      desc: Cross-correlation differential times, windows cut at picks or lined up by clustering similar waveforms, rotation of components, windows and stacks of ambient noise correlations, velocity changes (dv/v), and local slopes on dense arrays (DAS). The processing of each record is on Patch and Spool.
+      desc: Cross-correlation differential times, windows cut at picks or lined up by clustering similar waveforms, rotation of components, windows and stacks of ambient noise correlations, and local slopes on dense arrays (DAS). The processing of each record is on Patch and Spool.
       contents:
         - waveform.correlation_differential_times
         - waveform.correlation_differential_times_arrays
@@ -250,14 +250,6 @@ reference:
         - waveform.cluster_arrays
         - waveform.reject_windows
         - waveform.stack
-        - waveform.stretching
-        - waveform.stretching_arrays
-        - waveform.mwcs
-        - waveform.mwcs_arrays
-        - waveform.wcc
-        - waveform.wcc_arrays
-        - waveform.dtw
-        - waveform.dtw_arrays
         - waveform.local_slopes
         - waveform.CHANNELS
         - waveform.DEFAULTS
@@ -266,10 +258,16 @@ reference:
         - waveform.CLUSTER_STATUS
         - waveform.CORRELATION_LIMITS
         - waveform.CORRELATION_STATUS
-        - waveform.DVV_DEFAULTS
-        - waveform.DVV_LIMITS
-        - waveform.DVV_STATUS
         - waveform.SLOPE_LIMITS
+    - title: Velocity changes
+      desc: The relative change of seismic velocity (dv/v) between a reference and later waveforms, noise correlations or codas of repeating earthquakes, by four methods.
+      contents:
+        - dvv.stretching
+        - dvv.mwcs
+        - dvv.wcc
+        - dvv.dtw
+        - dvv.SETTINGS
+        - dvv.STATUS
     - title: Patches
       desc: Arrays of samples with labelled dimensions, of networks and of distributed acoustic sensing (DAS), with DASCore's names, and spools of them read from files.
       contents:
@@ -321,17 +319,10 @@ reference:
       desc: Travel times, ray parameters, angles, ray paths and pierce points of any seismic phase in spherical 1D models (TauP), and tables and grids of first arrivals for the programs that take them.
       contents:
         - taup.travel_times
-        - taup.travel_times_arrays
         - taup.ray_paths
-        - taup.ray_paths_arrays
         - taup.pierce_points
-        - taup.pierce_points_arrays
         - taup.travel_time_table
         - taup.travel_time_grids
-        - taup.is_profile
-        - taup.DEFAULTS
-        - taup.LIMITS
-        - taup.MODELS
     - subtitle: TauP files
       desc: TauP's model files, read as written into a profile of points.
       contents:
@@ -353,8 +344,7 @@ reference:
         - surface.dispersion_energy
         - surface.pick_dispersion
         - surface.invert_dispersion
-        - surface.DEFAULTS
-        - surface.LIMITS
+        - surface.SETTINGS
     - title: Simulations
       desc: Waves in a vertical section through layered ground, by spectral elements (SPECFEM2D).
       contents:

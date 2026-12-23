@@ -1,6 +1,6 @@
 """
 SeisDvv.jl (Tim Clements, MIT licence), the reference implementation of
-the dv/v measurements of `seis.waveform`, run through Julia as a
+the dv/v measurements of `seis.dvv`, run through Julia as a
 subprocess.
 
 The oracle needs Julia (``SEIS_JULIA``, else ``julia`` on the PATH) and a

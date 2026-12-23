@@ -29,8 +29,8 @@ COMPONENTS = {"rayleigh": "Z", "love": "T"}
 #: moves by less than half the width of its envelope from one to the next.
 SPACING = 0.4
 
-#: How much of a record, in periods, has to lie before or after the velocities
-#: searched to tell the noise. With less, a velocity has no signal-to-noise ratio.
+#: How much of a record, in periods, has to lie after the velocities searched to
+#: tell the noise. With less there is no signal-to-noise ratio.
 NOISE_PERIODS = 10.0
 
 #: The curve ends where the squared width of the envelope is this share off that
@@ -44,9 +44,11 @@ SOURCE_ERROR = 0.1
 
 #: Why a period has no velocity, as the warnings say it.
 REASONS = {
-    "near": "fewer than min_wavelengths wavelengths from the source",
-    "weak": "the wave is below min_snr times the noise",
-    "jump": "beyond a period whose envelope is not that of one wave",
+    "near": "fewer than min_wavelengths from the source",
+    "weak": "with a wave below min_snr times the noise",
+    "short": "with a record too short after the wave to tell the noise (take longer "
+    "ones, or min_snr=0)",
+    "jump": "beyond one whose envelope is not that of one wave",
 }
 
 #: What tells the number of cycles of a phase velocity: how far the S velocity of a
@@ -104,6 +106,18 @@ def _covered(start, end, origin, distance, velocities) -> np.ndarray:
     )
 
 
+def _warn_short(what: str, names, held) -> None:
+    """One warning of the records ``names`` that hold ``what``: not ``held``."""
+    _warn.warn_events(
+        sw.MissingWaveformWarning,
+        f"hold {what}; they must reach from the arrival at the largest of velocities "
+        "to that at the least",
+        np.asarray(names, dtype=object)[~held],
+        noun=f"of {len(held)} record(s)",
+        count=int((~held).sum()),
+    )
+
+
 def _catalog_sources(catalog, stations, lanes, chosen, velocities):
     """Of each event and record that holds its surface waves: the record, the
     number of the event, its id, the distance and the origin time."""
@@ -121,15 +135,19 @@ def _catalog_sources(catalog, stations, lanes, chosen, velocities):
     at = _positions(rows.assign(time=begin.view("datetime64[ns]")), stations)
     event = origins[["latitude", "longitude"]].to_numpy(dtype=np.float64).T
     far = gps2dist_azimuth(*event[:, :, None], *at[:, None, :])[0]
-    e, k = np.nonzero(_covered(begin, end, time[:, None], far, velocities))
+    held = _covered(begin, end, time[:, None], far, velocities)
+    e, k = np.nonzero(held)
     _warn.skip_events(
         "whose surface waves no record holds", origins["event_id"].drop(np.unique(e))
     )
+    known = np.isfinite(at).all(axis=0)
+    names = np.array(lanes.ids)[chosen[known]]
+    _warn_short("the surface waves of no event", names, held[:, known].any(axis=0))
     return chosen[k], e, origins["event_id"].to_numpy()[e], far[e, k], time[e]
 
 
 def find_records(
-    waveforms, wave, velocities, *, catalog, stations, distance, origin_time
+    waveforms, wave, velocities, *, catalog, stations, distance
 ) -> tuple[pd.DataFrame, _lanes.Lanes]:
     """
     The records to measure, a row for each source and lane that holds the
@@ -140,18 +158,18 @@ def find_records(
     waveforms, sources, came_from = _by_source(waveforms)
     lanes = _lanes.lanes(waveforms, lags=True)
     lags = bool(lanes.lag.any())
+    if not len(lanes):
+        raise ValueError("waveforms: there are none")
     if lags and not lanes.lag.all():
         raise ValueError("waveforms: some have dates and some have lags")
-    if (distance is None) == (stations is None) or (
-        (catalog is None) != (lags or distance is not None)
+    given = dict(catalog=catalog, stations=stations, distance=distance)
+    given = {name for name, value in given.items() if value is not None}
+    if given not in (
+        [{"stations"}, {"distance"}] if lags else [{"catalog", "stations"}]
     ):
         raise ValueError(
-            "say where the sources are: with catalog= and stations=, with "
-            "stations= for correlations, or with distance="
-        )
-    if (origin_time is None) != (lags or distance is None):
-        raise ValueError(
-            "origin_time: needed with distance=, and only for waveforms with dates"
+            "say where the sources are: with catalog and stations for records with "
+            "dates, with stations or distance for correlations"
         )
 
     source = np.array(sources, dtype=object)[lanes.patch]
@@ -164,7 +182,7 @@ def find_records(
             for c, s in zip(letters, source, strict=True)
         ]
     )
-    if len(lanes) and not len(chosen):
+    if not len(chosen):
         how = (
             "; seis.waveform.rotate(waveforms, 'NE->RT', back_azimuth=...) makes it"
             if of == "T"
@@ -174,8 +192,6 @@ def find_records(
             f"waveforms: no channel code ends in {of}, as {wave} waves need{how}"
         )
     event, event_id, origin = 0, "", 0
-    if origin_time is not None:
-        origin = int(epoch_ns([origin_time])[0])
     if catalog is not None:
         chosen, event, event_id, far, origin = _catalog_sources(
             catalog, stations, lanes, chosen, velocities
@@ -187,6 +203,12 @@ def find_records(
             raise ValueError(
                 "waveforms: correlations without the id of their source "
                 "(source_seed_id) need distance="
+            )
+        if (source == ids)[chosen].all():
+            raise ValueError(
+                "waveforms: correlations of channels with themselves only; put the "
+                "channels into one patch before correlate(), as "
+                "windows.concatenate(seed_id=None) does"
             )
         # of A with B and B with A in one patch the first, and not A with A
         pairs = zip(np.array(came_from)[lanes.patch], source, ids, strict=True)
@@ -220,13 +242,7 @@ def find_records(
         begin, end = np.maximum(begin, -end), np.maximum(end, -begin)
     held = _covered(begin, end, origin, far, velocities)
     names = [i or f"record {n}" for n, i in table["seed_id"].items()]
-    _warn.warn_events(
-        sw.MissingWaveformWarning,
-        "that begin after the fastest wave or end before the slowest left out",
-        np.array(names, dtype=object)[~held],
-        noun="record(s)",
-        count=int((~held).sum()),
-    )
+    _warn_short("no surface wave", names, held)
     return table[held], lanes
 
 
@@ -264,8 +280,8 @@ def filtered(lanes, record, periods, velocities, alpha) -> SimpleNamespace | Non
     """
     A record through a Gaussian filter around each of ``periods``: the analytic
     signals (``samples``, a row for each), their times after the source (``time``,
-    ``step`` apart), and which of the times before and after the ``window`` of
-    the velocities tell the noise (``quiet``). None if a sample is not finite.
+    ``step`` apart), and which of the times after the ``window`` of the velocities
+    tell the noise (``quiet``). None if a sample is not finite.
     """
     k, longest = int(record.lane), periods.max()
     step = 1.0 / float(lanes.rate[k])
@@ -305,8 +321,7 @@ def filtered(lanes, record, periods, velocities, alpha) -> SimpleNamespace | Non
     time = start + step * (n // m) * np.arange(m)
     inside = time <= start + step * (len(x) - 1)
     time, samples = time[inside], samples[:, inside]
-    before = time > max(start + rise, 0.0 if lanes.lag[k] else -np.inf)
-    quiet = before & (time < begin), (time > end) & (time < time[-1] - fall)
+    quiet = (time > end) & (time < time[-1] - fall)
     return SimpleNamespace(
         time=time,
         step=step * (n // m),
@@ -361,14 +376,12 @@ def _arrivals(waves, periods, alpha) -> SimpleNamespace:
     turn = [np.angle(z[row, k + i] * np.conj(z[row, k + i - 1])) for i in (0, 1)]
     speed, change = 0.5 * (turn[0] + turn[1]), turn[1] - turn[0]
 
-    # the louder of what is before and after the wave, by the median of the envelope,
-    # which short arrivals hardly change
+    # the median of the envelope, which short arrivals hardly change
     noise = np.full(len(periods), np.nan)
-    for part in waves.quiet:
-        enough = part.sum() * step >= NOISE_PERIODS * periods
-        if enough.any():
-            middle = np.median(e[np.ix_(enough, part)], axis=1)
-            noise[enough] = np.fmax(noise[enough], middle / np.sqrt(np.log(4.0)))
+    enough = waves.quiet.sum() * step >= NOISE_PERIODS * periods
+    if enough.any():
+        middle = np.median(e[np.ix_(enough, waves.quiet)], axis=1)
+        noise[enough] = middle / np.sqrt(np.log(4.0))
     with np.errstate(divide="ignore"):
         snr = height / noise[row]
     return SimpleNamespace(
@@ -384,7 +397,7 @@ def _arrivals(waves, periods, alpha) -> SimpleNamespace:
     )
 
 
-def _follow(found, at: int, direction: int, min_snr: float) -> tuple[list[int], str]:
+def _follow(found, at: int, direction: int) -> tuple[list[int], str]:
     """The arrivals after ``at`` towards longer (1) or shorter periods (-1),
     always the nearest one, and why they end."""
     chain, row = [at], int(found.row[at]) + direction
@@ -398,34 +411,39 @@ def _follow(found, at: int, direction: int, min_snr: float) -> tuple[list[int], 
         slower = direction * (found.omega[last] - found.omega[new])
         if apart.min() > found.width[last] or slower <= 0:
             return chain, "jump"
-        if found.snr[new] < min_snr:
-            return chain, "weak"
+        if found.fault[new]:
+            return chain, found.fault[new]
         chain.append(new)
         row += direction
     return chain, "weak"
 
 
-def _starts(found, periods, wanted, distance, options) -> tuple[list[int], str]:
-    """Arrivals to follow the curve from, best first, and why there are none:
-    the one nearest to ``options.start``, else the strongest at each period from
-    the longest, where the higher modes are weakest. Those of an unknown
-    signal-to-noise ratio come last: they can be noise."""
-    if options.start is None:
+def _starts(found, periods, wanted, distance, options) -> tuple[list[int], np.ndarray]:
+    """Arrivals to follow the curve from, best first, and why each filter has none
+    (""): the one nearest to ``options.guide``, else the strongest at each period
+    from the longest, where the higher modes are weakest. Those of an unknown
+    signal-to-noise ratio (with a ``min_snr`` of 0) come last: they can be noise."""
+    if options.guide is None:
         usable = periods <= 1.01 * wanted.max()
     else:
-        off = np.abs(np.log(periods / options.start[0]))
+        off = np.abs(np.log(periods / options.guide[0, 0]))
         usable = off == off.min()
-    starts, why = [], "weak"
-    for row in np.flatnonzero(usable)[::-1]:
+    starts, why = [], np.full(len(periods), "weak", dtype=object)
+    for row in range(len(periods))[::-1]:
         here = np.arange(found.rows[row], found.rows[row + 1])
         far = here[found.time[here] >= options.min_wavelengths * periods[row]]
-        why = "near" if len(here) > len(far) == 0 else "weak"
         if len(far):
             best = found.height[far]
-            if options.start is not None:
-                best = -np.abs(found.time[far] - distance / options.start[1])
-            starts.append(far[np.argmax(best)])
-    starts = [at for at in starts if not found.snr[at] < options.min_snr]
+            if options.guide is not None:
+                best = -np.abs(found.time[far] - distance / options.guide[0, 1])
+            at = far[np.argmax(best)]
+            why[row] = found.fault[at]
+            if usable[row] and not why[row]:
+                starts.append(at)
+        elif len(here):
+            why[row] = "near"
+    if options.guide is not None:
+        why[:] = why[usable]
     return sorted(starts, key=lambda at: np.isnan(found.snr[at])), why
 
 
@@ -436,7 +454,7 @@ def _slope(x, y, reach) -> np.ndarray:
     return (np.interp(high, x, y) - np.interp(low, x, y)) / (high - low)
 
 
-def _curve(found, at: int, min_snr: float) -> SimpleNamespace:
+def _curve(found, at: int) -> SimpleNamespace:
     """
     The arrivals of one wave around ``at`` (``chain``, by increasing frequency),
     why they end at long and at short periods (``ends``), and how far the
@@ -447,8 +465,8 @@ def _curve(found, at: int, min_snr: float) -> SimpleNamespace:
     Another wave shows where it is wider or narrower: at a zero of the source's
     spectrum, or where two modes overlap, the curve ends.
     """
-    longer, end = _follow(found, at, 1, min_snr)
-    shorter, begin = _follow(found, at, -1, min_snr)
+    longer, end = _follow(found, at, 1)
+    shorter, begin = _follow(found, at, -1)
     chain, start = np.array(longer[:0:-1] + shorter), len(longer) - 1
     omega, band = found.omega[chain], found.band[chain]
     if omega[-1] - omega[0] < band[0]:  # (what only overlapping filters see)
@@ -497,25 +515,30 @@ def measure(waves, periods, wanted, distance, options, reference) -> SimpleNames
     ``n_wavelengths``. Phase velocities need a `reference()`; see `_phases()`.
     """
     found = _arrivals(waves, periods, options.alpha)
-    out = SimpleNamespace(why=np.full(len(wanted), "", dtype=object), settled=True)
+    found.fault = np.where(np.isnan(found.snr), "short", "weak")
+    found.fault[np.nan_to_num(found.snr) >= options.min_snr] = ""
+    starts, why = _starts(found, periods, wanted, distance, options)
+    why = why[np.searchsorted(periods, 1.01 * wanted, "right") - 1]
+    out = SimpleNamespace(why=why, settled=True)
     for name in ("velocity", "uncertainty", "cycles_from_reference"):
         setattr(out, name, np.full((2, len(wanted)), np.nan))
     for name in ("snr", "n_wavelengths"):
         setattr(out, name, np.full(len(wanted), np.nan))
-    starts, why = _starts(found, periods, wanted, distance, options)
     for at in starts:
-        curve = _curve(found, at, options.min_snr)
-        chain, why = curve.chain, curve.ends[1]
+        curve = _curve(found, at)
+        chain = curve.chain
         omega, time, band = found.omega[chain], found.time[chain], found.band[chain]
         reach = np.minimum(omega - omega[:1], omega[-1:] - omega)
         wide = reach >= band
         if wide.any():
             break
     else:
-        out.why[:] = why
+        if starts:
+            why[why == ""] = curve.ends[1]
         return out
     ask = 2.0 * np.pi / wanted
-    out.why[ask < omega[0]], out.why[ask > omega[-1]] = curve.ends
+    why[:] = ""
+    why[ask < omega[0]], why[ask > omega[-1]] = curve.ends
 
     # A filter averages the arrival time over its band, a Gaussian of variance
     # band²/2 in power: that adds a quarter of band² times the curvature.
@@ -537,10 +560,10 @@ def measure(waves, periods, wanted, distance, options, reference) -> SimpleNames
     out.uncertainty[0] = out.velocity[0] * np.interp(ask, omega, error) / time_at
     out.snr = np.interp(ask, omega, found.snr[chain])
     out.n_wavelengths = time_at / wanted
-    out.why[(out.why == "") & (out.n_wavelengths < options.min_wavelengths)] = "near"
-    if reference is not None and (out.why == "").any():
+    why[(why == "") & (out.n_wavelengths < options.min_wavelengths)] = "near"
+    if reference is not None and (why == "").any():
         _phases(out, found, chain, other, ask, distance, reference, options)
-    out.velocity[:, out.why != ""] = np.nan
+    out.velocity[:, why != ""] = np.nan
     return out
 
 

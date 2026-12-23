@@ -2,49 +2,168 @@
 title: "TauP"
 ---
 
-`seis.taup` computes the travel times, ray parameters, takeoff and incidence angles, ray paths and pierce points of any seismic phase in a spherical 1D model, as ObsPy's TauP does [@crotwell1999; @krischer2015], and the tables and grids of first arrivals that other programs take. Background, validation and licence: [About TauP](../about/taup.qmd).
+`seis.taup` computes when seismic phases arrive, the paths of their rays and where these cross the layers of the Earth, in a spherical 1D model [@crotwell1999; @krischer2015]. It also makes the travel-time tables and grids that other programs take.
+
+Background, validation and licence: [About TauP](../about/taup.qmd).
 
 ## Travel times of a catalog
 
 ```{python}
 from seis import examples, taup
 
-ds = examples.make_synthetic()
-tt = taup.travel_times(ds.catalog, ds.inventory, "iasp91", phases=["p", "P", "s", "S"])
-print(tt[["station", "distance", "phase", "travel_time", "takeoff_angle"]].head(4))
+ex = examples.load()
+arrivals = taup.travel_times(ex.catalog, ex.inventory, ex.model)
+arrivals[["station", "distance", "phase", "time", "travel_time"]].head(4)
 ```
 
-- **Result:** one row per event, station and arrival, by time: `distance` (m along the model's surface), `phase`, `time` (the arrival as a datetime), `travel_time` (s), `ray_parameter` (s/m), `takeoff_angle` (degrees from the downward vertical), `incidence_angle` (degrees from the vertical at the receiver), `purist_distance` and `purist_name`.
-- **Phases:** any TauP name (`P`, `pP`, `PcP`, `PKiKP`, `Pdiff`, `P'P'`, `4kmps`, `Pv410p`, ...) or group (`ttp`, `tts`, `ttbasic`, `ttall`, the default). A name ends with a P or S leg, at the receiver (`Pv410p`, not `Pv410`), or is a surface-wave speed (`4kmps`); others are a `ValueError`. A phase the model cannot have is left out with a `DataSkippedWarning`. The direct wave of a local event leaves the source upward and is `p` or `s`, not `P` or `S`: for first arrivals at any distance give both, `phases=["p", "P", "s", "S"]`. Pairs of an event and a station without an arrival of any phase asked for are counted in a `DataSkippedWarning`. A station deeper than the source gets no direct wave, as in ObsPy; `travel_time_table` and `travel_time_grids` have it.
-- **Positions:** sources at their reference origin, receivers at their elevation less burial depth. The model's surface hangs at `datum` (m above sea level), by default each station's ground, so a source is `depth + datum` below it and a receiver `datum − (elevation − burial depth)` ([Datum](../about/conventions.qmd#datum)); a source above the surface is moved down to it with an `AdjustedWarning`. A layered model with tops above sea level is a `ValueError`: shift them to start at 0 and give `datum=`.
+`ex.model` is the model of layers that the example data were made with; for your own data [choose one](#choose-a-model). There is a row for each event, station and arrival, the earliest first:
 
-## Arrays of depths and distances
+| Column | Unit | |
+|---|---|---|
+| `event_id`, `network`, `station` | | Whose arrival it is. |
+| `distance` | m | From the event to the station, along the model's surface. |
+| `phase` | | Its name. |
+| `time`, `travel_time` | UTC, s | When it arrives, and how long it takes. |
+| `ray_parameter` | s/m | At the surface. |
+| `takeoff_angle` | degrees | From the downward vertical at the source: above 90 the ray leaves upward. |
+| `incidence_angle` | degrees | From the vertical at the station. |
+| `purist_distance`, `purist_name` | m | The distance with whole laps around the Earth, and the name with the depths at which the ray reflects or converts in this model. |
+
+: The columns of `travel_times` {tbl-colwidths="[34,12,54]"}
+
+### Get the first P and S {#first}
+
+By default you get all the waves that can be the first P or the first S. As the earliest come first, this leaves one P and one S for each event and station:
 
 ```{python}
-import numpy as np
-
-distance = np.radians([30.0, 60.0, 90.0]) * 6371000.0  # degrees to m on iasp91
-r = taup.travel_times_arrays(10000.0, distance, phases=["P", "S"])
-print(r["index"], r["phase"].to_pylist(), r["time"].round(2))
+wave = arrivals["phase"].str[0].str.upper()  # p, P, Pn, ... are P
+first = arrivals.assign(wave=wave).drop_duplicates(
+    ["event_id", "network", "station", "wave"]
+)
+first[["station", "wave", "phase", "travel_time"]].head(4)
 ```
 
-Inputs broadcast together; the result has one entry per arrival, with `index` the query it belongs to.
+### From your own files
 
-## Ray paths and pierce points
+```python
+import seis.io as sio
 
-```{python}
-paths = taup.ray_paths(ds.catalog, ds.inventory, "iasp91", phases=["p", "s"])
-print(paths[["station", "arrival", "phase", "point_distance", "point_depth", "point_travel_time"]].head(4))
+arrivals = taup.travel_times(
+    sio.read_events("events.xml"),  # QuakeML, NORDIC, ...
+    sio.read_stations("stations.xml"),  # StationXML, or CSV
+    "model.csv",
+)
+arrivals.to_csv("arrivals.csv", index=False)
 ```
 
-- **Result:** one row per point of each arrival's ray, from the source to the receiver: `arrival` numbers the arrivals of the call (the rows of one ray share it), and the point's columns start with `point_` (the arrival's `distance` and `travel_time` are in `travel_times`): `point_distance` (m along the model's surface from the source), `point_depth` (m below sea level), `point_latitude` and `point_longitude` on the great circle from the event through the station, `point_time` (when the ray is there) and `point_travel_time` (s). Events, stations, phases and `datum` are as for `travel_times`.
-- **Pierce points:** `taup.pierce_points` gives the points where each ray crosses a discontinuity of the model, turns, or reaches one of `extra_depths` (m below sea level, where ObsPy's `add_depth` is in km), which are no discontinuities: `pierce["point_depth"] == 300000.0` selects where the rays cross 300 km. The source's, receiver's and extra depths are exact. They are computed apart from the paths, as ObsPy's, interpolated between the model's sampled rays: where a path crosses the same depth they mostly agree to a few metres, but near a turn or in a triplication they can be tens or hundreds of km apart.
-- **Arrays:** `ray_paths_arrays` and `pierce_points_arrays` take depths (m below the model's surface) and distances as `travel_times_arrays` does, with one entry per point and `index` the query. Plot `point_distance / radius` as the angle and `radius - point_depth` as the radius on polar axes:
+`model.csv` has a row for each layer, with the depth of its top (m below the model's surface, the first 0) and its velocities (m/s):
+
+```
+depth,vp,vs
+0,5000,2900
+4000,6000,3500
+30000,8000,4600
+```
+
+[All formats](io.qmd).
+
+## One depth and one distance {#one-distance}
+
+Without a catalog, `TauPyModel` takes a depth in km and a distance in degrees, as in ObsPy:
 
 ```{python}
-R = 6371000.0  # iasp91's radius
+from seis.taup.compat import TauPyModel
+
+iasp91 = TauPyModel("iasp91")
+for a in iasp91.get_travel_times(10.0, 30.0, ["P", "PcP", "S"]):
+    print(a.name, round(a.time, 2), "s")
+```
+
+It is ObsPy's class, with its arguments and units: an ObsPy script needs only another import, `from seis.taup.compat import TauPyModel`. First arrivals at many depths and distances at once are a [table](#tables).
+
+## Choose the phases {#phases}
+
+`phases` takes one name or a list. The default is `["ttp", "tts"]`; `"ttall"` gives every phase, as ObsPy does by default:
+
+| Name | Arrivals |
+|---|---|
+| `"p"`, `"s"` | The direct wave that leaves the source upward: the first of a near event. |
+| `"P"`, `"S"` | The wave that leaves downward and turns: the first of a far event. |
+| `"pP"`, `"PcP"`, `"PKiKP"`, `"Pdiff"`, `"P'P'"`, `"Pv410p"`, `"4kmps"`, ... | Any other phase by TauP's name. |
+| `"ttp"`, `"tts"` | All that can be the first P, or the first S. |
+| `"ttbasic"`, `"ttall"` | The common phases, or all. Take them for few events: the paths of all phases soon have too many points for one call. |
+
+: Names of phases {tbl-colwidths="[45,55]"}
+
+- **First arrivals** at any distance are among the default phases ([one for each station](#first)). With `["P", "S"]` alone the stations near an event have no arrival; a warning counts them.
+- **A name ends** with the leg that reaches the station, P or S (`Pv410p`, not `Pv410`), or is the speed of a surface wave (`4kmps`). Any other is an error. A phase that the model cannot have is left out, with a warning.
+- **A station deeper than the event** gets no direct wave, as in ObsPy. `travel_time_table` and `travel_time_grids` have it.
+
+## Choose a model {#choose-a-model}
+
+| `velocity_model` | Model |
+|---|---|
+| `"iasp91"`, `"ak135"`, `"prem"` | Of the whole Earth; iasp91 is the default. |
+| `"model.nd"`, `"model.tvel"` | A TauP file of a whole planet, down to its centre. |
+| `"model.csv"`, ... or `velocity.layered_model(...)` as below | Layers of constant velocity, the last down to the centre of the Earth. It has no core, so no core phases. |
+
+: Velocity models {tbl-colwidths="[45,55]"}
+
+```{python}
+from seis.core import velocity
+
+model = velocity.layered_model(
+    [0.0, 4000.0, 30000.0],  # depths of the tops (m)
+    [5000.0, 6000.0, 8000.0],  # vp (m/s)
+    [2900.0, 3500.0, 4600.0],  # vs (m/s)
+)
+```
+
+- A `.nd` or `.tvel` file of the crust alone is an error, as TauP takes its last depth for the centre of the planet. Read it as layers, `sio.read_velocity_model(path, gradient_step=500.0)`, and give the result.
+- ObsPy's other models (jb, sp6, ...) are files in its folder `obspy/taup/data`: give the path of the `.nd` or `.tvel` file.
+
+### Say where the model's surface is {#datum}
+
+Depths in a model count from its surface. By default that is the ground of each station, so every station sees the whole model below it. `datum=2000.0` puts it 2000 m above sea level for all stations instead; no station may be above it.
+
+- **An event above the surface**, as in mountains, counts as at the surface, with a warning. In reality its waves arrive up to some tenths of a second later: 0.0 to 0.3 s for P and to 0.65 s for S, for an event 1500 m above a valley station.
+- **Layers above sea level** (a negative `depth`) are an error: add the height of the first to all depths and give it as `datum`.
+
+## Ray paths and pierce points {#rays}
+
+```{python}
+paths = taup.ray_paths(ex.catalog, ex.inventory, ex.model)
+paths[["station", "arrival", "phase", "point_distance", "point_depth"]].head(4)
+```
+
+A row for each point of a ray, from the event to the station. The points of one ray have the same `arrival`.
+
+| Column | Unit | |
+|---|---|---|
+| `point_distance` | m | From the event, along the model's surface. |
+| `point_depth` | m | Below sea level. |
+| `point_latitude`, `point_longitude` | degrees | On the great circle to the station. |
+| `point_time`, `point_travel_time` | UTC, s | When the ray is there. |
+
+: The columns of the points {tbl-colwidths="[40,12,48]"}
+
+`pierce_points` gives only the points where a ray crosses a discontinuity of the model or one of your `extra_depths` (m below sea level), and where it turns:
+
+```{python}
+points = taup.pierce_points(
+    ex.catalog, ex.inventory, ex.model, phases="ttp", extra_depths=5000.0
+)
+at_5_km = points[points["point_depth"] == 5000.0]
+at_5_km[["station", "point_latitude", "point_longitude"]].head(3)
+```
+
+Pierce points are interpolated, as in ObsPy. Where a path crosses the same depth they mostly agree to a few metres, but near the turning point of a ray they can be many km apart.
+
+The rays of the figure are from `TauPyModel`, with distances in radians and depths in km:
+
+```{python}
 rays = [("P", 30.0), ("P", 60.0), ("P", 90.0), ("PcP", 45.0), ("PKIKP", 150.0)]
-r = {(ph, d): taup.ray_paths_arrays(100000.0, np.radians(d) * R, phases=ph) for ph, d in rays}
+r = {(ph, d): iasp91.get_ray_paths(100.0, d, [ph])[0].path for ph, d in rays}
 ```
 
 ```{python}
@@ -52,6 +171,9 @@ r = {(ph, d): taup.ray_paths_arrays(100000.0, np.radians(d) * R, phases=ph) for 
 #| renderings: [light, dark]
 #| fig-alt: "Ray paths in iasp91 from a source at 100 km: P to 30, 60 and 90 degrees, PcP reflecting off the core to 45 degrees, and PKIKP through the inner core to 150 degrees."
 import matplotlib.pyplot as plt
+import numpy as np
+
+R = 6371000.0  # iasp91's radius
 
 themes = {
     "light": ("#191919", "#666666", "#ffffff", ["#257de0", "#f47230", "#00b894"]),
@@ -67,8 +189,7 @@ for ink, muted, paper, colors in themes.values():
         ax.plot(theta, np.full_like(theta, radius), color=muted, lw=0.8)
     color = dict(zip(["P", "PcP", "PKIKP"], colors))
     for (ph, d), path in r.items():
-        first = path["arrival"] == path["arrival"][0]
-        angle, radius = path["point_distance"][first] / R, R - path["point_depth"][first]
+        angle, radius = path["dist"], R - path["depth"] * 1000.0
         ax.plot(angle, radius, color=color[ph], lw=2, label=None if d in (60.0, 90.0) else ph)
         ax.annotate(f"{ph} {d:.0f}°", (angle[-1], R), xytext=(angle[-1], R * 1.09),
                     color=ink, ha="center", va="center", fontsize=8)
@@ -78,74 +199,62 @@ for ink, muted, paper, colors in themes.values():
     plt.show()
 ```
 
-## Tables and grids for other programs
+## Tables and grids for other programs {#tables}
 
-`travel_time_table` gives the first arrival of each label's phases on a grid of distance by source depth, with its ray parameter and angles. It has a row for each node, and NaN where no phase arrives:
+`travel_time_table` has the first P and the first S at each distance and source depth:
 
 ```{python}
 table = taup.travel_time_table(
-    ds.model,
-    grid_phases={"P": ["p", "P", "Pn"], "S": ["s", "S", "Sn"]},  # first of these
-    grid_spacing=1000.0, max_distance=150000.0, max_depth=30000.0,
+    ex.model, grid_spacing=1000.0, max_distance=150000.0, max_depth=30000.0
 )
-table.query("phase == 'P' and depth == 10000").head()
+p_10_km = table.query("phase == 'P' and depth == 10000")
+p_10_km[["distance", "time", "ray_parameter", "takeoff_angle"]].head(3)
 ```
 
-One phase as a grid of distances by depths, for a plot or a program of your own, is a pivot of its rows:
+`travel_time_grids` has the same times as a grid for each station and phase:
 
 ```{python}
-p, s = (
-    table[table.phase == phase].pivot(index="distance", columns="depth", values="time")
-    for phase in ("P", "S")
-)
-print(p.shape, p.loc[50000.0, 10000.0])
+grids = taup.travel_time_grids(ex.inventory, ex.model, max_depth=40000.0)
+grid = grids.select(station="XX_S000_--", phase="P")[0]
+at = grid.select(distance=(50000.0, 50000.0), depth=(10000.0, 10000.0))
+print(at.data.item(), "s at 50 km from a source at 10 km")
 ```
+
+`"XX_S000_--"` is the network, station and location (`--` for none). The attribute `source` of a grid is the place of the station, as in NonLinLoc's files, not of an event.
 
 | Program | Use |
 |---|---|
-| REAL, Octo | none needed: `associate` makes its own of the velocity model |
-| NonLinLoc, GrowClust | `grids = taup.travel_time_grids(inventory, model, ...)`, then `nll.locate(cat, inventory, grids=grids)` or `grow.relocate(..., grids=grids)` |
+| [REAL](real.qmd), [Octo](octo.qmd) | none needed: `associate` computes its own from the velocity model |
+| [NonLinLoc](nonlinloc.qmd) | `nll.locate(catalog, inventory, grids=grids)` |
+| [GrowClust](growclust.qmd) | `grow.relocate(catalog, inventory, grids=grids, differential_times=...)` |
 
-`travel_time_grids` gives one `TIME2D` grid per station and phase (P and S by default, as `nll.travel_time_grids` gives them), the table's times at the station's depth (a borehole station gets the ray straight down to it from the nodes above it, by reciprocity). The model hangs at each station's ground, or at `datum=`: a grid's depth axis, below sea level, starts there, so stations keep their elevation. An event must be below the top of every grid that locates it, so for events above sea level give a common `datum` at or above them. NonLinLoc's own grids keep a layered model's interfaces at their depths and extend its top layer up instead, so near the surface the two differ a little. NonLinLoc needs grids that reach the far corners of its search from every station: keep `max_distance` (default 300 km) beyond them.
+: Who takes them {tbl-colwidths="[20,80]"}
 
-## Choose a model
+| Option | Default | Meaning |
+|---|---|---|
+| `phases` | `("P", "S")` | `"P"`, `"S"` or both: the first arrival of each. |
+| `grid_spacing` | 1000 | Spacing (m) of the distances and depths. |
+| `max_distance` | 300000 | Largest distance (m), rounded up to the next node. For NonLinLoc it must reach from each station to the farthest corner of the search. |
+| `max_depth` | 100000 | Largest depth (m), rounded up to the next node: of the table below the model's surface, of the grids below sea level. |
+| `receiver_depth` | 0 | Of the table: depth of the station (m below the model's surface). |
+| `datum` | none | Of the grids: [the model's surface](#datum). An event must be below the top of every grid, so for events above sea level give a `datum` above them all. |
+| `projection` | none | Of the grids: the map projection of the stations; without it, one around their middle. |
 
-| `velocity_model` | Model |
-|---|---|
-| `"iasp91"`, `"ak135"`, `"prem"` (the default is iasp91) | bundled, built on first use |
-| path of a `.nd` or `.tvel` file | TauP's model files of a whole planet, read as written (`taup.io.read_nd`, `taup.io.read_tvel`); one under 1000 km in radius is refused |
-| path of another 1D model file, or a layered model (`velocity.layered_model`) | constant layers on a planet of 6371 km, the last layer down to the centre |
+: Options of the table and the grids {tbl-colwidths="[20,14,66]"}
 
-A layered model has no core, so core phases do not arrive in it; use a TauP model file for them. A crustal `.nd` or `.tvel` file is a layered model: read it with `sio.read_velocity_model(path, gradient_step=...)` and pass the result, or TauP takes its deepest point for the centre of a planet tens of km across. Another name than the bundled ones is a `ValueError`; ObsPy's other models (jb, sp6, ...) are read from their `.nd` files.
-
-## Run ObsPy code
-
-ObsPy scripts run with their import changed:
-
-```{python}
-from seis.taup.compat import TauPyModel  # in place of: from obspy.taup import TauPyModel
-
-model = TauPyModel(model="ak135")
-arrivals = model.get_travel_times(source_depth_in_km=55.0, distance_in_degree=67.0,
-                                  phase_list=["P", "pP", "S"])
-print(arrivals)
-```
-
-`TauPyModel`, `Arrivals` and `Arrival` keep ObsPy's arguments and units (km, degrees, s/rad).
+`seis.locate.nonlinloc.travel_time_grids` leaves the layers at their depths below sea level and lets the first one reach up to the stations, where TauP moves the whole model up, so the two differ a little near the surface.
 
 ## Coming from ObsPy
 
-| ObsPy 1.5.2 | `seis.taup` |
+| ObsPy | `seis.taup` |
 |---|---|
-| km, degrees, s/rad | m, m along the surface, s/m; `seis.taup.compat` keeps ObsPy's |
-| one call per distance and depth | arrays and whole tables in one call, in parallel |
-| `P'P'` refused | read as `PKPPKP` |
-| prints "Error with this phase, skipping it" | `DataSkippedWarning` |
-| `get_ray_paths`, `get_pierce_points` (per call, km and radians) | `ray_paths`, `pierce_points` and their `_arrays` forms (SI, catalogs and arrays, in parallel); `seis.taup.compat` has ObsPy's methods, `_geo` forms included |
-| `add_depth=` moves conversions named for a nearby depth (`P410s` converts at 410 km in PREM) | `extra_depths=` are no discontinuities (`P410s` converts at PREM's 400 km, as in TauP Java) |
-| planet flattening, `plot_rays` | not ported: use `obspy.taup` |
-| built-in models jb, 1066a, herrin, sp6, ... | iasp91, ak135 and PREM; others from their `.nd`/`.tvel` files |
+| Every phase by default (`ttall`) | Those that can be the first P or S (`["ttp", "tts"]`), so fewer rows; `phases="ttall"` gives every phase. `seis.taup.compat` keeps ObsPy's default |
+| `TauPyModel` | The same in `seis.taup.compat`, without the plots and planet flattening |
+| km, degrees, s/rad | m, m along the surface, s/m, but for `seis.taup.compat` |
+| `get_travel_times_geo`, `get_ray_paths_geo`, `get_pierce_points_geo` in a loop | `travel_times`, `ray_paths`, `pierce_points` of a whole catalog, in parallel |
+| `add_depth=` (km), which moves a conversion near it | `extra_depths=` (m), which moves none |
+| `P'P'` is refused | Read as `PKPPKP` |
 
-Details: [About TauP](../about/taup.qmd).
+All differences: [About TauP](../about/taup.qmd#differences-from-obspy).
 
 ## References

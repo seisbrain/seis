@@ -79,8 +79,8 @@ benchmarks = ["xcorr", "cluster"]
 name = "Velocity changes (dv/v)"
 does = "velocity changes (dv/v)"
 task = "Waveforms"
-package = "seis.waveform"
-import = "import seis.waveform as wf"
+package = "seis.dvv"
+import = "from seis import dvv"
 functions = ["stretching", "mwcs", "wcc", "dtw"]
 crates = ["seis-dvv"]
 about = "waveform"
@@ -89,7 +89,7 @@ licence = "—"
 oracle = "SeisDvv.jl (MIT), run through Julia (`SEIS_SEISDVV_PROJECT`)"
 papers = ["snieder2002"]
 selftest = ["dv/v"]
-oracle_tests = ["waveform"]
+oracle_tests = ["dvv"]
 benchmarks = ["dvv"]
 
 [slopes]

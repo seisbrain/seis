@@ -18,6 +18,7 @@ from seis.core import grid as G
 from seis.core import tables as T
 from seis.core._checks import floats, require_columns
 from seis.core._keys import id_strings
+from seis.core._keys import keys as row_keys
 from seis.core._params import Defaults, reject_unknown
 from seis.core._relative import (
     check_differential_times,
@@ -877,7 +878,8 @@ def _inputs(
     rxcor = _rxcor(dts) if "cc" in dts.columns else np.zeros(0)
     # The station-level coordinates: each station's first channel's
     # receiver (GrowClust has one position per station code).
-    first = first_channels(channel_table(stations)).reset_index(drop=True)
+    used = row_keys(dts, "network", "station")
+    first = at_sea_level(first_channels(channel_table(stations), used))
     # Ids as the differential times' (check_differential_times) are read.
     ids = id_strings(events["event_id"]).to_numpy(dtype=object)
     if not pd.Index(ids).is_unique:
@@ -896,15 +898,10 @@ def _inputs(
     phase_code, phases = pd.factorize(dts["phase"])
     is_s = (np.asarray(phases) == "S")[phase_code]
 
-    # Stations: the first row of each network and station that the
-    # differential times use; rows without finite coordinates count as
-    # missing.
     code, keys = _station_keys(dts["network"], dts["station"])
     _, st_keys = _station_keys(first["network"], first["station"])
     st_row = st_keys.get_indexer(keys)
     good = st_row >= 0
-    used = first.iloc[st_row[good]].dropna(subset=["latitude", "longitude"])
-    first.loc[used.index, "elevation"] = at_sea_level(used)["elevation"]
     coords = np.column_stack(
         [
             first["latitude"].to_numpy(np.float64),
@@ -912,7 +909,6 @@ def _inputs(
             receiver_elevation(first),
         ]
     )
-    good[good] = np.isfinite(coords[st_row[good]]).all(axis=1)
     _warn.warn_events(
         MissingStationWarning,
         "without coordinates, their differential times left out",

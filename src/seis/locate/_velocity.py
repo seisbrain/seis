@@ -14,12 +14,13 @@ from seis.citations import cite
 from seis.core import _warn, select
 from seis.core import tables as T
 from seis.core._checks import one_or_each
-from seis.core._keys import keys
+from seis.core._keys import isin, keys
 from seis.core._params import Defaults
 from seis.core.geo import azimuthal_gaps, gps2dist_azimuth, metres_to_degrees
 from seis.core.stations import (
     StationsLike,
     at_sea_level,
+    channel_table,
     first_channels,
     receiver_elevation,
 )
@@ -238,11 +239,11 @@ def _collect(tables: T.EventTables, stations: StationsLike):
     and ``event`` of a pick are rows of the other two, and ``first`` of an event
     is the row of its first pick; ``listed`` is its place in the catalog.
     """
-    located = select.located_picks(tables, stations)
+    known = keys(tables.picks, "network", "station")
+    places = first_channels(channel_table(stations), known)
+    located = select.located_picks(tables, places)
     located.warn(sw.PickSkippedWarning, sw.MissingStationWarning)
-    picks = located.picks.assign(
-        receiver=located.receiver, uncertainty=np.nan_to_num(located.sigma)
-    )
+    picks = located.picks.assign(uncertainty=np.nan_to_num(located.sigma))
     picks = select.first_picks(picks[located.usable])
     origins, usable, _ = select.usable_origins(tables)
     counts = np.bincount(picks["event"].to_numpy(np.int64), minlength=len(origins))
@@ -255,8 +256,8 @@ def _collect(tables: T.EventTables, stations: StationsLike):
     if picks.empty:
         raise ValueError("catalog: no event has an origin and enough picks")
     picks = picks.sort_values(["event_id", "network", "station", "phase"])
-    receivers = located.channels.iloc[np.unique(picks["receiver"])]
-    places = at_sea_level(first_channels(receivers))
+    used = isin(keys(places, "network", "station"), keys(picks, "network", "station"))
+    places = at_sea_level(places[used])
     places = places.sort_values(["network", "station"], ignore_index=True)
     first = np.flatnonzero(np.diff(picks["event"], prepend=-1))
     listed = picks["event"].to_numpy()[first]

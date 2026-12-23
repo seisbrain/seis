@@ -580,8 +580,9 @@ def test_receivers_are_at_the_sensor(prog):
     )
 
 
-#: Programs whose one position per station ignores the pick times.
-_STATION_LEVEL = ("growclust",)
+#: Programs whose one position per station ignores the pick times (`seis.locate`
+#: is `invert_velocity_model()`).
+_STATION_LEVEL = ("growclust", "hypodd", "octo", "real", "locate")
 
 
 def test_receivers_are_in_the_epoch_of_the_pick(prog):

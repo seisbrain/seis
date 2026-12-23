@@ -650,7 +650,7 @@ def ph2dt_differential_times(
     MissingStationWarning
         Picks at stations without coordinates, left out.
     StationPositionWarning
-        Stations whose picks are on sensors at different positions.
+        Stations with picks and sensors at different positions.
 
     Notes
     -----
@@ -665,13 +665,9 @@ def ph2dt_differential_times(
     ``catalog`` is anything `seis.core.tables.to_tables()` reads (an ObsPy or
     pydantic Catalog or Event, or event tables); ``stations`` an Inventory
     (station or channel level) or a DataFrame with network, station, latitude, longitude
-    and elevation (m), or a `seis.core.stations.channel_table()`. A pick's sensor is
-    that of its channel and location at its time
-    (`seis.core.stations.StationLookup`); HypoDD has one position per station
-    code, that of the station's first pick's sensor (a
-    `seis.warnings.StationPositionWarning` where other picks' are elsewhere).
-    Picks that fit several positions of their station (without channel codes, or at
-    a time no epoch holds) are used at its first listed channel with coordinates.
+    and elevation (m), or a `seis.core.stations.channel_table()`. HypoDD has one
+    position per station, that of its first listed channel; give an inventory of the
+    time of your data for a station that was moved.
     The P and S picks (`seis.core.select.phase_picks()`; the first per event,
     station and phase) of events with a complete reference origin (preferred, else
     last) at known stations are paired.
@@ -850,7 +846,7 @@ def _run(
     velocity_model = checked_model(velocity_model)
     table = _check(opt, velocity_model)
     read = keep_picks and read_arrivals(catalog)
-    inputs = collect(catalog, stations, read_picks=read)
+    inputs = collect(catalog, stations, table, read_picks=read)
     n = len(inputs.event_ids)
     solver = opt["solver"]
     if solver is None:
@@ -1213,7 +1209,7 @@ def relocate(
     MissingElevationWarning
         Stations without an elevation, taken at sea level.
     StationPositionWarning
-        Stations whose differential times are of sensors at different positions.
+        Stations with differential times and sensors at different positions.
     DifferentialTimeSkippedWarning
         Differential times of unknown events, left out, and those with a negative
         weight or one above 0 but below 1e-5 (hypoDD uses no weight below 1e-5).
@@ -1240,11 +1236,9 @@ def relocate(
 
     ``stations`` is an Inventory (station or channel level), a DataFrame with network,
     station, latitude, longitude and elevation (m), or a
-    `seis.core.stations.channel_table()`. Each station takes the position of the
-    sensor of its first differential time (its elevation less its burial depth): the
-    row's channel and location (`seis.core.stations.StationLookup`) at the origin time
-    of its first event. Rows that fit several positions of their station (files have no
-    channel codes) are used at its first listed channel with coordinates. Events
+    `seis.core.stations.channel_table()`. HypoDD has one position per station, that of
+    its first listed channel (its elevation less its burial depth); give an inventory of
+    the time of your data for a station that was moved. Events
     relocated above the top of ``velocity_model`` are air quakes, and stations below it
     are put on it.
 

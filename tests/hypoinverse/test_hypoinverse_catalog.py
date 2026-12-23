@@ -487,7 +487,7 @@ def test_crust_model_catalog(dataset):
 
 
 def test_a_channel_without_coordinates_is_missing(dataset):
-    """A channel without a finite latitude and longitude has no coordinates:
+    """A station without a finite latitude and longitude has no coordinates:
     its picks are left out with a warning. A channel that has them but no
     elevation has that of the station's others; a station without any is at
     sea level, which one warning says."""
@@ -507,7 +507,7 @@ def test_a_channel_without_coordinates_is_missing(dataset):
         ("longitude", np.nan),
     ):
         missing = stations.copy()
-        missing.loc[row, column] = value
+        missing.loc[stations["station"] == first.station_code, column] = value
         with pytest.warns(MissingStationWarning, match=first.get_seed_string()):
             out = locate(cat, missing, dataset.model)
         arrivals = out[0].preferred_origin().arrivals

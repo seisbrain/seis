@@ -779,12 +779,11 @@ def associate(
         An Inventory (seis's or ObsPy's) or a station DataFrame
         (`seis.core.stations.channel_table()`). A station of the
         associator is a network and station code, at the receiver of its first
-        location code with picks: two sensors of a station
-        (location codes) count as one, and of their picks of one phase in one
-        window that of the larger ``probability`` is used, else the earlier.
-        Picks without coordinates (`seis.core.stations.StationLookup`) are left
-        out with a `MissingStationWarning`, and picks of a sensor at another
-        position give a `StationPositionWarning`.
+        listed channel (a `StationPositionWarning` where others of it are
+        elsewhere): two sensors of a station (location codes) count as one, and
+        of their picks of one phase in one window that of the larger
+        ``probability`` is used, else the earlier. Picks at stations without
+        coordinates are left out with a `MissingStationWarning`.
     velocity_model
         A ``(vp, vs)`` pair of velocities (m/s; straight rays), a 1D model
         with constant velocities (`seis.core.velocity.layered_model()`, or the
@@ -899,8 +898,8 @@ def associate(
     MissingStationWarning
         For picks at stations without coordinates.
     StationPositionWarning
-        For stations with picks of receivers at different positions: that of
-        the first location code is used.
+        For stations with sensors at different positions: that of the first
+        listed channel is used.
     MissingElevationWarning
         For stations without an elevation, taken at sea level.
     EventSkippedWarning

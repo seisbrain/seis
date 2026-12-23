@@ -308,11 +308,10 @@ class MissingElevationWarning(AdjustedWarning):
 
 class StationPositionWarning(SkippedWarning, AdjustedWarning):
     """
-    Channels or epochs of one station at different positions where one
-    position is needed (`seis.core.stations`): a pick whose candidate
-    channels are at several positions (left without coordinates), rows of
-    one channel epoch listed twice (the first kept), or a program with one
-    position per station or label (the first listed used).
+    Sensors or epochs of one station at different positions, the first listed
+    used (`seis.core.stations`): picks that do not say which they are of, rows
+    of one channel epoch listed twice, or a program with one position per
+    station or label.
     """
 
 

@@ -832,10 +832,10 @@ def join_stations(
     optionally ``time``) joined to the coordinates of their receivers
     (latitude, longitude, elevation in m above sea level, depth in m of
     burial below the ground surface), found by
-    `seis.core.stations.StationLookup`: by channel, else by location,
-    else by station, in the channel epoch containing the row's ``time``;
-    candidates at different positions match nothing (with a
-    `seis.warnings.StationPositionWarning`). ``how="inner"`` drops
+    `seis.core.stations.StationLookup`: the first listed channel that fits
+    the row's codes and is open at its ``time``, else the first of its
+    station (with a `seis.warnings.StationPositionWarning` where others are
+    at different positions). ``how="inner"`` drops
     rows without coordinates (see `missing_stations()` to warn about them),
     ``"left"`` keeps them with NaN. ``stations`` may be a channel table
     (`seis.core.stations.channel_table()`), used as is: build it once

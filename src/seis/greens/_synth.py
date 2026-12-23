@@ -526,8 +526,6 @@ def _geometry(sources: list[Source], table: pd.DataFrame):
         table["latitude"].to_numpy(np.float64)[:, None],
         table["longitude"].to_numpy(np.float64)[:, None],
     )
-    if not np.all(np.isfinite(dist)):
-        raise ValueError("stations need finite latitudes and longitudes")
     return dist, az, baz  # (station, source)
 
 

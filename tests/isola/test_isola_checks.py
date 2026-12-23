@@ -97,14 +97,16 @@ def test_the_rate_of_the_most_stations(fast, left_out):
 
 def test_stations_that_cannot_be_used_have_no_vote_on_the_rate():
     """Three at the faster rate, whose components are at two positions each or
-    have none, against two that are fine."""
+    that have none, against two that are fine."""
     stream = faster(dataset().stream, "CDE")
     codes = [(s, tr.stats.channel) for s in NAMES for tr in stream.select(station=s)]
     channels = pd.DataFrame(codes, columns=["station", "channel"]).merge(STATIONS)
     channels = channels.assign(location="", depth=0.0)
     north = channels["station"].isin([*"CDE"]) & channels["channel"].str.endswith("N")
     split = channels.assign(latitude=channels["latitude"] + 0.01 * north)
-    unknown = channels.assign(latitude=channels["latitude"].mask(north))
+    unknown = channels.assign(
+        latitude=channels["latitude"].mask(channels["station"].isin([*"CDE"]))
+    )
     alone, _ = run(obspy.Stream([tr for tr in stream if tr.stats.station in "AB"]))
     for stations, warning in (
         (split, StationPositionWarning),

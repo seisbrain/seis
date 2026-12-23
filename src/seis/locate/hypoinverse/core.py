@@ -577,9 +577,9 @@ def locate(
         or without a time are left out with a warning.
     stations : Inventory or DataFrame
         Coordinates of the picked channels: the receiver of each pick
-        (`seis.core.stations.StationLookup`: by channel, else location,
-        else station, in the epoch of the pick time), at the elevation of
-        its sensor (`seis.core.stations.receiver_elevation()`; at sea level
+        (`seis.core.stations.StationLookup`: the first listed channel that
+        fits it, else the first of its station), at the elevation of its
+        sensor (`seis.core.stations.receiver_elevation()`; at sea level
         without an elevation).
     velocity_model : pandas.DataFrame, CrustModel, str or PathLike
         A 1D model (`seis.core.velocity.layered_model()`), whose top is

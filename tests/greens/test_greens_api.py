@@ -30,6 +30,7 @@ from seis.greens._source import as_sources
 from seis.warnings import (
     CoarseStoreWarning,
     MissingElevationWarning,
+    MissingStationWarning,
     SeisWarning,
     ShortSourceWarning,
     TimeOutOfRangeWarning,
@@ -532,7 +533,10 @@ def test_options_and_errors():
         greens.seismograms(store, src, sta, channel_prefix="X")
     with pytest.raises(ValueError, match="no stations"):
         greens.seismograms(store, src, sta.iloc[:0])
-    with pytest.raises(ValueError, match="finite latitudes"):
+    with (
+        pytest.warns(MissingStationWarning, match="without a latitude"),
+        pytest.raises(ValueError, match="no stations"),
+    ):
         greens.seismograms(store, src, sta.assign(latitude=np.nan))
     (st,) = greens.seismograms(
         store,

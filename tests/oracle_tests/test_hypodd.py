@@ -384,11 +384,10 @@ def test_reference_keeps_the_first_of_repeated_pick_ids(tmp_path):
 
 
 def test_moved_stations_match(noisy, tmp_path):
-    """A station whose first epoch is elsewhere: both programs place it
-    where the epoch of its data puts it, select the same pairs and
-    relocate alike, with picks and with a differential time table. A pick
-    of the old epoch that is no first arrival (PKP) does not place it, and
-    the picks of an event whose picks have no ids all count."""
+    """A station with an epoch elsewhere: both programs place it at its first
+    listed channel, select the same pairs and relocate alike, with picks and
+    with a differential time table. The picks of an event whose picks have no
+    ids all count."""
     table = channel_table(noisy.inventory)
     first = table["station"] == table["station"][0]
     start = min(e.preferred_origin().time for e in noisy.catalog) - 60
@@ -405,7 +404,7 @@ def test_moved_stations_match(noisy, tmp_path):
     old = table[first].assign(end_date=start.datetime)
     old["latitude"] += 0.1
     new = table.assign(start_date=table["start_date"].mask(first, start.datetime))
-    args = (noisy.catalog, pd.concat([old, new]), noisy.model)
+    args = (noisy.catalog, pd.concat([new, old]), noisy.model)
     kw = dict(BOTH, solver="lsqr")
     ours = relocated(*args, **kw)
     theirs = reference.relocate(*args, workdir=tmp_path, **kw)
@@ -437,9 +436,9 @@ def test_data_without_channel_codes_match(noisy, tmp_path):
     dt = dt.assign(location="", channel="")
     args = (noisy.catalog, both, noisy.model)
     kw = dict(SMALL, solver="lsqr")
-    with pytest.warns(StationPositionWarning, match="do not say which"):
+    with pytest.warns(StationPositionWarning, match="the first listed, used"):
         ours = hypodd.relocate(*args, differential_times=dt, **kw)
-    with pytest.warns(StationPositionWarning, match="do not say which"):
+    with pytest.warns(StationPositionWarning, match="the first listed, used"):
         theirs = reference.relocate(*args, catalog_dt=dt, workdir=tmp_path, **kw)
     # The caps of test_moved_stations_match, whose table this is.
     compare(ours, theirs, 2.9, 2.1)

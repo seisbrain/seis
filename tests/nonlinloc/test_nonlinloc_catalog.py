@@ -673,8 +673,7 @@ def test_delays_by_station_code_as_hypoinverse(synthetic, two):
 @pytest.mark.parametrize("column", ["latitude", "longitude"])
 def test_a_station_without_coordinates_is_left_out(synthetic, two, column, value):
     """It takes no part in centring or sizing the grids, with picks or
-    without: the locations are those without the station. A delay may still
-    name it."""
+    without: the locations are those without the station."""
     ds = synthetic
     table = channel_table(ds.inventory)
     code = two[0].picks[0].waveform_id.station_code
@@ -684,16 +683,16 @@ def test_a_station_without_coordinates_is_left_out(synthetic, two, column, value
     for event in unpicked:
         event.picks = [p for p in event.picks if p.waveform_id.station_code != code]
 
-    def locate(cat, stations, missing, **kw):
+    def locate(cat, stations, missing):
         with warnings.catch_warnings(record=True) as record:
             warnings.simplefilter("always")
-            out = nll.locate(cat, stations, ds.model, **KW, **kw)
+            out = nll.locate(cat, stations, ds.model, **KW)
         assert [w.category for w in record] == [MissingStationWarning] * missing
         origins = [e.preferred_origin() for e in out]
         return [(hypocentre(o), errors(o)) for o in origins]
 
     want = locate(two, table[~at], 1)
-    assert locate(two, masked, 1, delays=[(code, "P", 0.3)]) == want
+    assert locate(two, masked, 1) == want
     # The sampled errors follow the event's random stream, which its picks set.
     assert [h for h, _ in locate(unpicked, masked, 0)] == [h for h, _ in want]
 

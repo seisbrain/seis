@@ -491,22 +491,14 @@ def test_picks_left_out_are_named(dataset):
     assert {w.filename for w in record} == {__file__}
 
 
-def _moved(dataset, time):
-    """The channel table of ``dataset`` with its first station elsewhere
-    until ``time``, that epoch listed first, and the table without it."""
+def test_one_position_per_station(dataset):
+    """That of its first listed channel, whichever epoch its data are in."""
     table = channel_table(dataset.inventory)
     first = table["station"] == table["station"][0]
-    old = table[first].assign(end_date=time)
+    time = min(e.preferred_origin().time for e in dataset.catalog) - 1
+    old = table[first].assign(end_date=time.datetime)
     old[["latitude", "elevation"]] += [0.2, 900.0]
-    new = table.assign(start_date=table["start_date"].mask(first, time))
-    return pd.concat([old, new], ignore_index=True), new
-
-
-def test_stations_are_read_at_the_time_of_the_data(dataset):
-    """A station that moved has the position of the epoch its data are in,
-    not of its first; one whose data are in both epochs has that of the
-    first datum's, with a warning."""
-    times = [e.preferred_origin().time for e in dataset.catalog]
+    new = table.assign(start_date=table["start_date"].mask(first, time.datetime))
     kw = dict(
         velocity_model=dataset.model, min_obs_ct=4, max_centroid_distance=200000.0
     )
@@ -517,21 +509,14 @@ def test_stations_are_read_at_the_time_of_the_data(dataset):
             dataset.catalog, stations, differential_times=dt, **kw
         )
 
-    table, new = _moved(dataset, (min(times) - 1).datetime)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        got, want = run(table), run(new)
-    for a, b in zip(got, want, strict=True):
-        pd.testing.assert_frame_equal(a, b)
-    # The first event in the old epoch, the others in the new one.
-    table, _ = _moved(dataset, (sorted(times)[1] - 1).datetime)
-    with pytest.warns(StationPositionWarning, match="1 station.*: XX") as record:
-        both = run(table)
-    assert len(record) == 2  # (the pairs' stations, and the relocation's)
-    old = table[~table.duplicated(["network", "station", "location", "channel"])]
-    old = old.assign(end_date=pd.NaT)
-    for a, b in zip(both, run(old), strict=True):
-        pd.testing.assert_frame_equal(a, b)
+    for listed, place in (([old, new], old), ([new, old], new)):
+        alone = pd.concat([place[place["station"] == table["station"][0]], table])
+        want = run(alone.drop_duplicates(["station", "channel"]))
+        with pytest.warns(StationPositionWarning, match="1 station.*: XX") as record:
+            both = run(pd.concat(listed, ignore_index=True))
+        assert len(record) == 2  # (the pairs' stations, and the relocation's)
+        for a, b in zip(both, want, strict=True):
+            pd.testing.assert_frame_equal(a, b)
 
 
 def two_sensors(table):
@@ -545,16 +530,14 @@ def two_sensors(table):
     return pd.concat([broadband, surface], ignore_index=True), broadband
 
 
-def _first_sensor_used(run, stations, n=16):
-    """The result of ``run(stations)``, whose one warning names ``n``
-    stations with data that do not say which sensor they are of."""
+def _first_sensor_used(run, stations):
+    """The result of ``run(stations)``, whose one warning names 16 stations."""
     with pytest.warns(StationPositionWarning) as record:
         out = run(stations)
     assert len(record) == 1
     assert re.match(
-        rf"{n} station\(s\) have .* data whose codes or time do not say which; "
-        r"these data are used at the station's first listed channel with "
-        r"coordinates: XX\.S0",
+        r"16 station\(s\) with .* one position per station, the first listed, used .*"
+        r": XX\.S0",
         str(record[0].message),
     )
     return out
@@ -625,15 +608,12 @@ def test_pairs_of_picks_on_two_sensors_are_used(dataset):
     with pytest.warns(MissingWaveformWarning, match="are of different instruments"):
         cc = wf.correlation_differential_times(tables, stream)
     assert 0 < (cc["channel"].str[:2] == "HN").sum() < (cc["channel"] != "").sum()
-    for dt, n, warned in (
-        (ct, 1536, "do not say which"),
-        (cc, (ct["channel"] != "").sum(), "the first listed, used"),
-    ):
+    for dt, n in ((ct, 1536), (cc, (ct["channel"] != "").sum())):
         assert len(dt) == n and (dt["channel"] != "").sum() == len(cc)
         kw = dict(differential_times=dt, min_obs_ct=0, min_obs_cc=0) | {
             "max_centroid_distance": SMALL["max_centroid_distance"]
         }
-        with pytest.warns(StationPositionWarning, match=warned):
+        with pytest.warns(StationPositionWarning, match="the first listed, used"):
             out = hypodd.relocate_tables(tables, both, dataset.model, **kw)
         selection = out.attrs["selection"]
         assert selection["ct_kept"] + selection["cc_kept"] == n
@@ -641,45 +621,15 @@ def test_pairs_of_picks_on_two_sensors_are_used(dataset):
 
 
 def test_a_channel_without_coordinates_at_a_station_with_others(dataset):
-    """Picks of a channel listed without coordinates are left out; data
-    without channel codes are used at the station's first channel that has
-    them."""
+    """It counts as not listed: the station is at its first channel with them."""
     table = channel_table(dataset.inventory)
-    here = table["station"] == "S000"
     # (HHZ, the P picks' channel, is listed first)
-    lost = here & (table["channel"] == "HHZ")
+    lost = (table["station"] == "S000") & (table["channel"] == "HHZ")
     stations = table.assign(latitude=table["latitude"].mask(lost))
-    with pytest.warns(MissingStationWarning, match="12 pick.*XX.S000") as record:
-        dt = hypodd.ph2dt_differential_times(dataset.catalog, stations, **PH)
-    assert len(record) == 1
-    assert set(dt.loc[dt["station"] == "S000", "phase"]) == {"S"}
-    dt = core_dt(dataset.catalog).assign(location="", channel="")
-    kw = dict(velocity_model=dataset.model, differential_times=dt, **SMALL)
-    got = _first_sensor_used(
-        lambda s: hypodd.relocate_tables(dataset.catalog, s, **kw), stations, n=1
-    )
     pd.testing.assert_frame_equal(
-        got, hypodd.relocate_tables(dataset.catalog, table, **kw)
+        hypodd.ph2dt_differential_times(dataset.catalog, stations, **PH),
+        hypodd.ph2dt_differential_times(dataset.catalog, table, **PH),
     )
-
-
-def test_data_between_the_epochs_of_a_moved_station_are_used(dataset):
-    """Picks with full codes at a time that no epoch holds, at a station at
-    different places before and after."""
-    table = channel_table(dataset.inventory)
-    here = table["station"] == "S000"
-    times = sorted(e.preferred_origin().time for e in dataset.catalog)
-    before = table.assign(
-        end_date=table["end_date"].mask(here, (times[4] - 60).datetime)
-    )
-    after = table[here].assign(start_date=(times[8] - 60).datetime)
-    after["latitude"] += 0.002
-    stations = pd.concat([before, after], ignore_index=True)
-    want = hypodd.ph2dt_differential_times(dataset.catalog, table, **PH)
-    with pytest.warns(StationPositionWarning, match="1 station.*do not say which"):
-        got = hypodd.ph2dt_differential_times(dataset.catalog, stations, **PH)
-    n = (want["station"] == "S000").sum()
-    assert n and (got["station"] == "S000").sum() == n
 
 
 def test_a_station_without_coordinates_is_missing(dataset):

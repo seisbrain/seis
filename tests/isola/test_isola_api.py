@@ -1063,8 +1063,8 @@ def test_noise_records():
 
 def test_records_take_aligned_traces_at_one_position():
     """Of covering segments, the first three that align (not the first of
-    each component); a receiver whose rows disagree on its position, or
-    whose epoch ends at the origin time, is left out."""
+    each component); a station whose components are at different positions is
+    left out."""
     from seis.warnings import StationPositionWarning
 
     a = dataset().stream.select(station="A")
@@ -1076,23 +1076,18 @@ def test_records_take_aligned_traces_at_one_position():
     rec = _records([z, late, n, e], inventory, missing)
     assert not missing and rec is not None
     np.testing.assert_array_equal(rec.data[0, 1], n.slice(T0).data[:200])
-    # the station's only rows, of other locations, at two positions
+    # the station's only rows, of other locations, at two positions: the first
     here = inventory.assign(location="00", channel="HHZ")
     there = here.assign(location="10", latitude=inventory["latitude"] + 0.1)
     with pytest.warns(StationPositionWarning):
-        assert _records([z, n, e], pd.concat([here, there]), missing) is None
-    assert missing == ["XX.A (x)"]
-    # an epoch that ends at the origin time
-    ended = inventory.assign(end_date=pd.Timestamp(T0.ns, unit="ns"))
-    missing.clear()
-    assert _records([z, n, e], ended, missing) is None
-    assert missing == ["XX.A (x)"]
+        rec = _records([z, n, e], pd.concat([here, there]), missing)
+    assert rec is not None and not missing
+    assert rec.stations["latitude"].tolist() == inventory["latitude"].tolist()
     # each component's channel found, the east one 0.1 degrees away
     rows = pd.concat([inventory] * 3).assign(
         location=z.stats.location, channel=[tr.stats.channel for tr in (z, n, e)]
     )
     rows["latitude"] = rows["latitude"].to_numpy() + np.array([0.0, 0.0, 0.1])
-    missing.clear()
     split: list[str] = []
     assert _records([z, n, e], rows, missing, split) is None
     assert (missing, split) == ([], ["XX.A (x)"])
@@ -1254,8 +1249,9 @@ def test_records_take_the_covering_segment_and_its_instrument():
     )
     inventory = pd.concat(
         [
-            STATIONS.iloc[:1].assign(location="00", channel=["XXZ"], depth=0.0),
-            STATIONS.iloc[:1].assign(location="10", channel=["XXZ"], depth=200.0),
+            STATIONS.iloc[:1].assign(location=code, channel=f"XX{c}", depth=depth)
+            for code, depth in (("00", 0.0), ("10", 200.0))
+            for c in "ZNE"
         ]
     )
     missing: list[str] = []

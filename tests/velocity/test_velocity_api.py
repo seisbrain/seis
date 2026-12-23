@@ -459,6 +459,17 @@ def test_events_left_out(few):
     assert of[ids[1]] == 1 and (of[ids[2:]] == 2).all()
 
 
+def test_one_position_and_one_warning_for_each_station(few):
+    channels = channel_table(few.inventory)
+    deep = channels[:1].assign(location="10", depth=300.0)
+    stations = pd.concat([channels, deep], ignore_index=True)
+    with pytest.warns(sw.StationPositionWarning) as record:
+        got = invert(few, inventory=stations)
+    places = [w for w in record if w.category is sw.StationPositionWarning]
+    assert len(places) == 1
+    assert_same_results(got, quiet(few))
+
+
 def test_a_bad_fit_is_told(few, monkeypatch):
     """A search that did not end, and trials that ended elsewhere."""
     real = _velocity._velocity.invert

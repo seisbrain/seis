@@ -34,7 +34,7 @@ from seis.core._relative import (
 )
 from seis.core.stations import channel_table
 from seis.examples import DEFAULT_MODEL
-from seis.warnings import MissingWaveformWarning, StationPositionWarning
+from seis.warnings import MissingWaveformWarning
 
 KEYS = ["event_id_1", "event_id_2", "network", "station", "phase"]
 #: The columns of a correlation table, in the order of the shared schema.
@@ -412,7 +412,8 @@ class TestInstruments:
         pd.testing.assert_frame_equal(out, alone)
 
     def test_the_relocation_programs_take_it(self, data, tmp_path):
-        """The columns come back from files, and tell HypoDD the sensor."""
+        """The columns come back from files; stations are at the sensor listed
+        first."""
         noisy, *_, dt = data
         for name in ("dt.csv", "dt.parquet"):
             sio.write_differential_times(dt, tmp_path / name)
@@ -425,24 +426,18 @@ class TestInstruments:
         # An accelerometer 100 m away, which the data are not of.
         other = one["channel"].str.replace("HH", "HN")
         other = one.assign(channel=other, latitude=one["latitude"] + 1e-3)
-        two = pd.concat([other, one], ignore_index=True)
+        two = pd.concat([one, other], ignore_index=True)
 
         def relocated(program, stations, table):
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                warnings.simplefilter("error", StationPositionWarning)
                 return program.relocate_tables(
                     events, stations, DEFAULT_MODEL, differential_times=table
                 )
 
-        pd.testing.assert_frame_equal(relocated(hdd, two, dt), relocated(hdd, one, dt))
-        blank = dt.assign(location="", channel="")
-        with pytest.raises(StationPositionWarning, match="do not say which"):
-            relocated(hdd, two, blank)
         for program in (hdd, grow):
-            pd.testing.assert_frame_equal(
-                relocated(program, one, dt), relocated(program, one, blank)
-            )
+            want = relocated(program, one, dt)
+            pd.testing.assert_frame_equal(relocated(program, two, dt), want)
 
 
 def test_the_fastest_sensor_is_that_of_the_records_of_the_pair():

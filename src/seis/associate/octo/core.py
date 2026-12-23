@@ -823,13 +823,11 @@ def associate(
         An Inventory (seis's or ObsPy's) or a station DataFrame
         (`seis.core.stations.channel_table()`). A station of the
         associator is a network and station code, at the receiver of its first
-        location code with picks (elevation less burial depth, at sea level
-        without an elevation, with a `MissingElevationWarning`); with
-        `StationTables`, of its first location code, as they are made for it.
-        Two sensors of a station (location codes) count as one: an event takes
-        the earliest of their picks of a phase that fits it, and picks of a
-        sensor at another position give a `StationPositionWarning`. Picks
-        without coordinates (`seis.core.stations.StationLookup`) are left out
+        listed channel (elevation less burial depth, at sea level without an
+        elevation, with a `MissingElevationWarning`; a `StationPositionWarning`
+        where others of it are elsewhere). Two sensors of a station (location
+        codes) count as one: an event takes the earliest of their picks of a
+        phase that fits it. Picks at stations without coordinates are left out
         with a `MissingStationWarning`.
     velocity_model
         The association model: a 1D model (a table of constant layers,
@@ -920,9 +918,8 @@ def associate(
     MissingStationWarning
         For picks at stations without coordinates.
     StationPositionWarning
-        For stations with picks of receivers at different positions, or
-        elsewhere than their `StationTables`: that of the first location code
-        is used.
+        For stations with sensors at different positions: that of the first
+        listed channel is used.
     MissingElevationWarning
         For stations without an elevation, taken at sea level.
     SuspectPickWarning
@@ -954,13 +951,7 @@ def associate(
     # Bad values fail before the picks are read.
     _po.check_params(**_settings(params, "associate"))
     velocity_model, location_model = map(_model_file, (velocity_model, location_model))
-    # (station tables are made for the places of the stations, not of the picks)
-    tables = any(
-        getattr(model, "kind", None) == "station_tables"
-        or isinstance(model, StationTables)
-        for model in (velocity_model, location_model)
-    )
-    prepared = prepare(picks, stations, MissingStationWarning, tables=tables)
+    prepared = prepare(picks, stations, MissingStationWarning)
     _warn_skipped(prepared.picks["phase_hint"], prepared.usable)
     first = prepared.stations
     ids = first["key"].tolist()

@@ -262,20 +262,24 @@ Amplitudes are simulated at a static magnification of 2080, not the nominal 2800
 
 ## Leave out clipped records {#clipped}
 
-A saturated digitizer holds its full-scale value, so a clipped record is flat-topped, and its spectra and amplitudes come out too small. `source.clipped_traces` marks records with at least `clip_samples` (10) samples on a flat top: at their largest or smallest value, or on a noisy plateau near it (a constant plus noise near the extreme for at least 5 samples, filling much of its half cycle or leaving it steeply; the `clipped_traces` docstring has the rule and its limits). The table has a row for each channel of each patch, in the order of the spool, and its column `patch` says which patch. Each is judged at the extremes of all the records of its channel, so give the records of a channel in one call. A channel stuck at full scale throughout is found for 24-bit digitizers only, from raw counts near ±8,388,608; for others, compare the median of the counts with the digitizer's full scale. Here station S000 saturates:
+A saturated digitizer holds its full-scale value, so a clipped record has a flat top, and its spectra and amplitudes come out too small. `source.clipped_traces` marks a record if at least `clip_samples` (10) samples are at the largest or smallest value of its channel, or at or beyond ±`full_scale` (counts, not checked unless given). Give the records of a channel in one call. Here station S000 saturates:
 
 ```{python}
 import seis
 
 records = data.waveforms.select(station="S000")
-full_scale = 0.05 * max(np.abs(patch.data).max() for patch in records)
+limit = 0.05 * max(np.abs(patch.data).max() for patch in records)
 saturated = [
-    seis.Patch(patch.data.clip(-full_scale, full_scale), patch.coords, patch.dims, patch.attrs)
+    seis.Patch(patch.data.clip(-limit, limit), patch.coords, patch.dims, patch.attrs)
     for patch in records
 ]
 table = source.clipped_traces([*saturated, *data.waveforms.select(station="S00[1-9]")])
 table[table.clipped][["station", "channel", "starttime", "flat_samples"]]
 ```
+
+The column `patch` says which patch of the spool a row is of.
+
+**Clipping with noise on top** (analog telemetry), or a channel stuck near full scale, is not found without `full_scale`: give a value a little below the level where the records flatten, such as `full_scale=8.0e6` for a 24-bit digitizer (8,388,608 counts).
 
 `spectra` and `wood_anderson` don't look for clipping, because removing the response hides it: run `clipped_traces` on the raw counts and leave out what it marks, before you remove the response, as in [Real data](#real-data).
 

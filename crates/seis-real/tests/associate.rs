@@ -821,8 +821,9 @@ fn nodes_without_an_arrival() {
 #[test]
 fn short_tables_keep_their_reach() {
     // REAL's cutoff is 0.05 degrees inside its table (REAL.c:316): a table
-    // of 0.04 degrees leaves none and REAL finds nothing; the default mode
-    // counts the stations the table reaches (the inner 16)
+    // of 0.04 degrees leaves none and REAL finds nothing; in the default mode
+    // the stations the table reaches (the inner 16) give picks, and the cutoff
+    // is the stations' extent
     let (case, table) = compact(0.04);
     let c = |legacy| Config {
         search_radius: Some(0.01),
@@ -838,14 +839,9 @@ fn short_tables_keep_their_reach() {
     };
     let d = case.run(&table, &c(false)).unwrap();
     assert_eq!(d.events.len(), 1);
-    assert!((d.resolved.association_cutoff_distance - 0.04).abs() < 1e-12);
+    assert!(d.resolved.association_cutoff_distance > 0.12);
     let l = case.run(&table, &c(true)).unwrap();
     assert!(l.events.is_empty());
-    // a table that reaches no distance at all
-    let (_, point) = compact(0.0);
-    assert!(
-        matches!(case.run(&point, &c(false)), Err(RealError::Table(m)) if m.contains("reaches"))
-    );
 }
 
 #[test]

@@ -206,6 +206,13 @@ class TestAssociate:
             with pytest.raises(ValueError, match=f"^picks.probability.*{says}"):
                 real.associate(pk.assign(probability=values), ds.inventory, V, **WIDE)
 
+    def test_only_the_probabilities_used_are_read(self, synthetic):
+        ds, pk = synthetic
+        want = real.associate(pk, ds.inventory, V, **WIDE)
+        extra = pk.iloc[[0]].assign(probability="?", evaluation_status="rejected")
+        got = real.associate(pd.concat([pk, extra]), ds.inventory, V, **WIDE)
+        pd.testing.assert_frame_equal(got.origins[ORIGIN], want.origins[ORIGIN])
+
     def test_quiet_for_clean_input(self, synthetic):
         ds, pk = synthetic
         with warnings.catch_warnings():
@@ -377,6 +384,39 @@ class TestVelocityModels:
             settings=centre,
         )
         assert len(out.events) == 4 and len(out.picks) == len(pk)
+
+    @pytest.mark.parametrize("centre", [None, 63.5])
+    @pytest.mark.parametrize("latitude", [0.0, 63.5, 80.0])
+    def test_the_table_reaches_the_edge_of_the_search(self, latitude, centre):
+        """In REAL's metric, between geocentric latitudes, which is longer at high
+        latitudes than the ellipsoid's."""
+        lat = np.array([latitude, latitude + 0.02, latitude + 3.0])
+        st = pd.DataFrame({"latitude": lat, "longitude": [20.0, 20.1, 20.0]})
+        given = {"search_radius": 300.0, "horizontal_spacing": 60.0}
+        if centre is not None:
+            given |= {"latref0": centre, "lonref0": 20.0}
+        south = (centre or latitude) - 300.0 / M_PER_DEGREE
+        geocentric = np.degrees(np.arctan(0.993277 * np.tan(np.radians([*lat, south]))))
+        far = arc(geocentric[:-1], st["longitude"], geocentric[-1], 20.0).max()
+        reach = real_core._reach(st, given)
+        assert far * M_PER_DEGREE < reach < 1.02 * far * M_PER_DEGREE + 1000
+
+    def test_one_station_far_from_the_others(self):
+        """The table reaches as far as two stations are apart, not twice as far as
+        one is from the middle, which is too much for its size."""
+        lon = [*(np.arange(-4, 5) / 100), 0.9]
+        st = pd.DataFrame(
+            {
+                "network": "XX",
+                "station": [f"S{i}" for i in range(10)],
+                "latitude": 0.0,
+                "longitude": lon,
+                "elevation": 0.0,
+            }
+        )
+        pk = st.assign(phase_hint="P", time=pd.Timestamp("2024-01-01T01:00:00"))
+        out = real.associate(pk, st, LAYERS, search_radius=500.0)
+        assert len(out.events) == 1 and len(out.picks) == 9
 
     def test_other_models(self):
         for bad in (6000.0, layers_dataset(MODEL)):

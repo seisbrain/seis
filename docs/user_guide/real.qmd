@@ -34,7 +34,7 @@ cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
 | `max_depth`, `depth_spacing` | 20000, 2000 | Deepest source tried (m below sea level; the first is at 0) and the spacing. Deeper events come out at `max_depth`, or not at all: a `SearchEdgeWarning` counts them. |
 | `min_picks` | 8 | Fewest picks of an event, P and S together. The option that matters most: [choose it](octo.qmd#shifted-picks) for your network. |
 | `min_p_picks`, `min_s_picks` | 3, 0 | Fewest P and S picks of an event (Octo counts stations). |
-| `max_rms` | 0.5 | Largest scatter (s) of the origin times that the picks give, about their median. An `EventSkippedWarning` counts the events lost to it: raise it to 2 where the sources tried are more than some 8 km apart. |
+| `max_rms` | 0.5 | Largest scatter (s) of the origin times that the picks give, about their median. Events above it are left out ([what a larger one brings](#min-picks)). Raise it to 2 where the sources tried are more than some 8 km apart. |
 | `max_station_distance` | the extent of the network | Farthest station (m) whose picks count, more the nearer they are. `inf` is no limit, and gives all stations nearly the same weight. |
 
 The other parameters of REAL go in `settings` by its own names, only those you change: `settings={"tint": 10.0}`. [All settings](#settings).
@@ -45,7 +45,7 @@ The other parameters of REAL go in `settings` by its own names, only those you c
 
 The first P pick of an event is mostly that of its nearest station, so `search_radius` has to be the largest distance of an event from its nearest station. Inside the network that is about the distance between stations, its width over the square root of their number: 25 km for 16 stations over 100 km. For events outside, take as far as you want to search. With a larger one the sources tried are farther apart: give `horizontal_spacing` too, 5 to 8 km for a regional network. Each halving of it makes the run four times as long.
 
-### Check `min_picks`
+### Check `min_picks` and `max_rms` {#min-picks}
 
 [Shift the picks](octo.qmd#shifted-picks) of each station at random, and associate them again: every event found is then false.
 
@@ -53,6 +53,8 @@ The first P pick of an event is mostly that of its nearest station, so `search_r
 chance = real.associate(shifted, ex.inventory, ex.model, search_radius=40_000.0)
 print(len(chance.events), "events from shifted picks")
 ```
+
+`max_rms` has two sides too: with 1 s in place of 0.5 s, REAL found 59 in place of 45 catalogued earthquakes in the picks of a study at La Habra and 30 in place of 26 at Ridgecrest, but from shifted picks 15 events in place of 1 and 165 in place of 20.
 
 ## Read the result {#result}
 
@@ -112,6 +114,7 @@ The parameters of `settings=` with REAL's names, velocities in m/s, times in s a
 |---|---|
 | the options `-R`, `-V`, `-S`, `-D` and `-G` | [options and settings](../about/real.qmd#command-line), in m and m/s |
 | one pick file per station and phase, s after midnight | a pick table with datetimes; `probability` is the weight |
+| a distance `GCarc0` beyond the extent of the network is cut to it | `max_station_distance` is used as given |
 | `nxd` 0.5 unless given | no limit unless given |
 | relocation seeded from the clock | reproducible relocation (`seed`) |
 | table rows one step out, the last P pick never initiates, picks skipped while deleting | fixed; `real.legacy.associate` has them |

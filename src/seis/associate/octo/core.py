@@ -29,7 +29,11 @@ from seis.core import tables as T
 from seis.core._checks import each, not_negative, positive
 from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.geo import wrap_longitude
-from seis.core.stations import StationsLike, receiver_elevation
+from seis.core.stations import (
+    POSITION_TOLERANCE,
+    StationsLike,
+    receiver_elevation,
+)
 from seis.core.velocity import _checked_1d, velocity_at
 
 #: The parameters of the binding that are options of `associate()`.
@@ -296,7 +300,7 @@ def _check_receivers(tables: StationTables, keys, depth: np.ndarray) -> None:
     moved = [
         f"{key} ({tables.depths[key]:g} m, now {z:g} m)"
         for key, z in zip(keys, depth, strict=True)
-        if tables.depths.get(key, z) != z
+        if abs(tables.depths.get(key, z) - z) > POSITION_TOLERANCE
     ]
     if moved:
         raise ValueError(

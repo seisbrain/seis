@@ -323,6 +323,7 @@ impl Model {
                         None => return f64::NAN,
                     }
                 } else {
+                    // the last node is the nearest one for half a step beyond it
                     if distance > t.reach.0 + t.grid.dx / 2.0 {
                         return f64::NAN;
                     }

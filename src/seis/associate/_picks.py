@@ -132,10 +132,10 @@ def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
     codes, so that two sensors at one site do not count as two stations, at its
     first listed channel (`seis.core.stations.first_channels()`). One
     `seis.warnings.PickSkippedWarning` for picks that are no P or S first
-    arrival or have no time, one `seis.warnings.MissingStationWarning` for stations without coordinates,
-    and one `seis.warnings.AdjustedWarning` for those without an elevation,
-    taken at sea level. ``ValueError`` where different picks have one
-    ``resource_id``, by which the arrivals find their picks.
+    arrival or have no time, one `seis.warnings.MissingStationWarning` for
+    stations without coordinates, and one `seis.warnings.AdjustedWarning` for
+    those without an elevation, taken at sea level. ``ValueError`` where different
+    picks have one ``resource_id``, by which the arrivals find their picks.
     """
     require_columns(picks, ("network", "station", "phase_hint", "time"), "picks")
     picks = picks.reset_index(drop=True)

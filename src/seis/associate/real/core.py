@@ -21,7 +21,7 @@ from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import each, floats, positive
 from seis.core._params import Defaults, check_settings, takes_settings
-from seis.core.geo import azimuthal_gaps, gps2dist_azimuth
+from seis.core.geo import azimuthal_gaps
 from seis.core.stations import StationsLike, receiver_elevation
 from seis.core.velocity import _checked_1d, velocity_at
 from seis.taup import travel_time_table
@@ -108,6 +108,14 @@ def _windows(model: pd.DataFrame, max_depth: float) -> dict[str, float]:
     }
 
 
+def _directions(latitude, longitude) -> np.ndarray:
+    """The unit vectors (rows) from the centre of a sphere to places (degrees)."""
+    lat, lon = np.radians(np.atleast_1d(latitude)), np.radians(np.atleast_1d(longitude))
+    return np.column_stack(
+        [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)]
+    )
+
+
 def _reach(places: pd.DataFrame, params: dict) -> float:
     """
     How far (m) a station may be from a place where REAL looks for an event: its
@@ -116,21 +124,22 @@ def _reach(places: pd.DataFrame, params: dict) -> float:
     """
     lat, lon = places["latitude"].to_numpy(), places["longitude"].to_numpy()
     each("stations.latitude", lat, np.abs(lat) <= 90, "must be between -90 and 90")
-    # Two stations are no farther apart than twice the farthest from any point.
-    angle = np.radians(lon)
-    middle = np.degrees(np.arctan2(np.sin(angle).sum(), np.cos(angle).sum()))
-    farthest = 2 * gps2dist_azimuth(lat.mean(), middle, lat, lon)[0].max()
-    centres = lat
+    stations = centres = _directions(lat, lon)
+    latitudes = lat
     if params.get("latref0") is not None:
-        centre = params["latref0"], params["lonref0"]
-        centres = np.array(centre[:1])
-        farthest = gps2dist_azimuth(*centre, lat, lon)[0].max()
+        centres = _directions(params["latref0"], params["lonref0"])
+        latitudes = np.array([params["latref0"]])
+    cosine = min((stations @ centre).min() for centre in centres)
+    farthest = np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0))) * _M_PER_DEGREE
     step = params["horizontal_spacing"] or params["search_radius"] / 5
     half = params["search_radius"] + 3 * step
     # (its width in longitude is that of the stations' mean latitude)
-    nearest = max(np.abs(centres).min() - half / _M_PER_DEGREE, 0.0)
+    nearest = max(np.abs(latitudes).min() - half / _M_PER_DEGREE, 0.0)
     wide = np.cos(np.radians(nearest)) / np.cos(np.radians(lat.mean()))
-    return min(farthest + half * np.hypot(1.0, max(wide, 1.0)), 180 * _M_PER_DEGREE)
+    reach = farthest + half * np.hypot(1.0, max(wide, 1.0))
+    # REAL measures between geocentric latitudes, which are up to 0.7 % farther
+    # apart than the geographic ones here.
+    return min(1.01 * reach, 180 * _M_PER_DEGREE)
 
 
 def _times(model: pd.DataFrame, places: pd.DataFrame, params: dict, legacy: bool):
@@ -173,23 +182,23 @@ def _times(model: pd.DataFrame, places: pd.DataFrame, params: dict, legacy: bool
 _MAXTIME = 2_700_000.0
 
 
-def _weights(picks: pd.DataFrame) -> np.ndarray:
-    """The weight of each pick: its ``probability``, 1 where it has none."""
+def _weights(picks: pd.DataFrame, use: np.ndarray) -> np.ndarray:
+    """The weight of each pick: its ``probability``, 1 where it has none or is not
+    in ``use``."""
     if "probability" not in picks.columns:
         return np.ones(len(picks))
-    w = floats(picks["probability"], "picks.probability")
+    w = floats(picks["probability"].where(use), "picks.probability")
     each("picks.probability", w, ~np.isinf(w), "must be finite, or missing")
     return np.where(np.isnan(w), 1.0, w)
 
 
 def _warn_events(out: dict) -> None:
-    """One `EventSkippedWarning` for the candidate events of a binding's result
-    that were left out by ``nxd`` or ``max_rms``, and one
-    `SearchEdgeWarning` for events at the deepest depth searched."""
-    resolved, n = out["resolved"], len(out["time"])
+    """One `EventSkippedWarning` where ``nxd`` or ``max_rms`` leave no event of a
+    binding's result, and one `SearchEdgeWarning` for events at the deepest depth
+    searched."""
+    resolved = out["resolved"]
     far, spread = resolved["n_too_far"], resolved["n_spread"]
-    lost = far + spread
-    if lost:
+    if far + spread and not len(out["time"]):
         rules = {
             "nearest station beyond nxd times max_station_distance": far,
             "origin times of the picks apart by more than max_rms (raise it, or give "
@@ -198,7 +207,7 @@ def _warn_events(out: dict) -> None:
         reasons = "; ".join(f"{rule}: {k}" for rule, k in rules.items() if k)
         _warn.warn(
             EventSkippedWarning,
-            f"{lost} of {n + lost} candidate events left out: {reasons}",
+            f"no events: all {far + spread} candidates left out: {reasons}",
         )
     # (the relocation stops at the deepest depth itself)
     warn_depth_edges(out["depth"], 0.0, resolved["max_depth"], within=1.0)
@@ -369,7 +378,7 @@ def run(
         seconds[use],
         prepared.station[use],
         phase[use],
-        _weights(picks)[use],
+        _weights(picks, use)[use],
         model=model,
         station_network=places["network"].tolist(),
         station_code=places["station"].tolist(),

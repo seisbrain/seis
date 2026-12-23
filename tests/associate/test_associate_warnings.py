@@ -106,7 +106,7 @@ class TestReal:
         ds, picks = synthetic(n_events=1, seed=8, pick_noise=0.35)
         out, said = run(associate, picks, ds.inventory)
         assert len(out.events) == 0
-        message = "1 of 1 candidate events left out: origin times of the picks apart"
+        message = "no events: all 1 candidates left out: origin times of the picks"
         assert said[EventSkippedWarning].startswith(message)
         assert len(associate(picks, ds.inventory, max_rms=0.55).events) == 1
         ds, picks = synthetic(n_events=1)
@@ -118,9 +118,7 @@ class TestReal:
     def test_one_event_lost_of_many(self):
         ds, picks = synthetic(n_events=12, n_stations=16, seed=0, pick_noise=0.3)
         out, said = run(associate, picks, ds.inventory)
-        assert len(out.events) == 11
-        message = "1 of 12 candidate events left out: origin times of the picks apart"
-        assert said[EventSkippedWarning].startswith(message)
+        assert len(out.events) == 11 and said == {}
 
     def test_depths_in_km(self):
         ds, picks = synthetic()
@@ -142,7 +140,7 @@ class TestReal:
             out, said = run(program, *given, search_radius=1e3, **options)
             assert len(out.events) == 0
             assert said == {
-                EventSkippedWarning: "5 of 5 candidate events left out: nearest "
+                EventSkippedWarning: "no events: all 5 candidates left out: nearest "
                 "station beyond nxd times max_station_distance: 5"
             }
 
@@ -152,12 +150,7 @@ class TestReal:
             n_events=10, n_stations=24, station_radius=300e3, event_radius=150e3
         )
         out, said = run(associate, picks, ds.inventory, search_radius=200e3)
-        n = len(out.events)
-        assert n < 9
-        message = said.pop(EventSkippedWarning)
-        assert f"of {n + int(message.split()[0])} candidate events" in message
-        assert "origin times of the picks apart by more than max_rms" in message
-        assert "nxd" not in message
+        assert len(out.events) < 9 and said == {}
         options = {"search_radius": 200e3, "max_rms": 2.0}
         out, said = run(associate, picks, ds.inventory, **options)
         assert len(out.events) == 10 and EventSkippedWarning not in said

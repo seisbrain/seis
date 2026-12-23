@@ -17,10 +17,9 @@ from seis.citations import cite
 from seis.core import geo
 from seis.core import tables as T
 from seis.core._checks import not_negative
-from seis.core._fixed_depths import repeated_depths
 from seis.core._mechanism import mechanisms
 from seis.core._uncertainty import standard_deviation
-from seis.core._warn import skip_events, warn, warn_events
+from seis.core._warn import skip_events, warn_events
 from seis.core.select import usable_origins
 from seis.core.times import epoch_seconds
 from seis.source.satsi import DEFAULTS as SATSI
@@ -60,20 +59,6 @@ def _location_errors(origins: pd.DataFrame, horizontal, depth) -> pd.DataFrame:
     return pd.DataFrame(dict(zip(names, (*ellipse, vertical), strict=True)))
 
 
-def _warn_of_fixed_depths(depth: np.ndarray) -> None:
-    """Warn if many events have one depth, unless about as many have the next
-    one above or below: then the depths are only rounded."""
-    fixed = depth[repeated_depths(depth)]
-    if len(fixed):
-        at = " or ".join(f"{z:g}" for z in np.unique(fixed))
-        warn(
-            PoorFitWarning,
-            f"{len(fixed)} of {len(depth)} events have a depth of exactly {at} m, "
-            "as if it was fixed: they lie on a level plane that is no fault, so leave "
-            "them out",
-        )
-
-
 def _warn_of_left_out(events: np.ndarray, fraction: np.ndarray, least: float) -> None:
     """Warn of the groups of events that too few trials found again for a plane,
     if at least half of them did: a cloud without any fault has others."""
@@ -95,8 +80,8 @@ def _warn_of_left_out(events: np.ndarray, fraction: np.ndarray, least: float) ->
 def _located(catalog, horizontal_uncertainty, depth_uncertainty):
     """The ids of the events with a hypocentre, an origin time and location
     errors, in the order of the catalog, and the columns that the binding
-    takes. The others are left out, with a warning, and another one tells of
-    depths that were fixed."""
+    takes. The others are left out, with a warning, and another one names those
+    whose depth was fixed."""
     otherwise = {
         "horizontal_uncertainty": horizontal_uncertainty,
         "depth_uncertainty": depth_uncertainty,
@@ -118,7 +103,13 @@ def _located(catalog, horizontal_uncertainty, depth_uncertainty):
     columns = columns.join(origins[["latitude", "longitude", "depth"]])[known]
     columns["time"] = epoch_seconds(origins["time"][known])
     arrays = {k: v.to_numpy(np.float64) for k, v in columns.items()}
-    _warn_of_fixed_depths(arrays["depth"])
+    fixed = known & (origins["depth_type"] == "operator assigned")
+    warn_events(
+        PoorFitWarning,
+        "whose depth was fixed (operator assigned): they lie on a level plane that "
+        "is no fault, so leave them out",
+        origins["event_id"][fixed].tolist(),
+    )
     return origins["event_id"][known].array, arrays
 
 
@@ -209,8 +200,9 @@ def event_planes(
         For events without a hypocentre, an origin time or location errors.
         They are left out, as neighbours too.
     PoorFitWarning
-        If many events have exactly the same depth, as depths that were fixed
-        have. Their planes are level, and no faults.
+        For events whose depth was fixed (of the depth type ``"operator
+        assigned"``). Leave them out: they lie on a level plane that is no
+        fault.
 
     Notes
     -----
@@ -383,9 +375,9 @@ def fault_planes(
         For events without a hypocentre, an origin time or location errors.
         They are left out.
     PoorFitWarning
-        If many events have exactly the same depth, as depths that were fixed
-        have. They lie on a level plane that is no fault. Depths rounded to 1 km
-        do the same where all events are within a few km of depth.
+        For events whose depth was fixed (of the depth type ``"operator
+        assigned"``). Leave them out: they lie on a level plane that is no
+        fault.
     FitFailedWarning
         For groups of events that are left out, as at least half of the trials
         but fewer than ``min_plane_fraction`` found them again.

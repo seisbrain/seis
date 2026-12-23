@@ -500,7 +500,7 @@ A plane within about a degree of the horizontal has no useful strike, and near t
 `catalog.fault_planes` finds the faults themselves: groups of events that are close to each other and have the same plane through the events around them.
 
 ::: {.callout-important}
-Leave out events whose depth was fixed. They lie on a level plane that is no fault, but is found again in nearly every trial (`plane_fraction`). In made-up catalogs, a tenth of the events at one depth was enough in half of the cases or more. A `PoorFitWarning` names such a depth, here and in `event_planes`. Fixed depths among others that are rounded to 1 km can go unnoticed.
+Leave out events whose depth was fixed. They lie on a level plane that is no fault, but is found again in nearly every trial (`plane_fraction`). In made-up catalogs, a tenth of the events at one depth was enough in half of the cases or more. A `PoorFitWarning` names those that the catalog marks as fixed (the depth type `operator assigned`), here and in `event_planes`.
 :::
 
 For the two faults above:

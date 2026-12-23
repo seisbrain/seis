@@ -29,7 +29,6 @@ from seis.warnings import (
     GridFailedWarning,
     LocationFailedWarning,
     PickSkippedWarning,
-    SearchEdgeWarning,
 )
 
 
@@ -167,32 +166,25 @@ def by_halves_of_the_stations(grids):
     return grids.select(station=labels[:half]), grids.select(station=labels[half:])
 
 
-@pytest.mark.parametrize("margin", [None, 200000.0])
-def test_the_search_ends_where_the_grids_of_a_3d_model_end(
-    ex, model_grids, margin, monkeypatch
-):
-    """``grids=`` of a 3D model locates as ``velocity_model=`` does: the
-    automatic search grid ends at the grids, also within a given ``margin``,
-    and no pick is dropped (all were, as ``grid_too_small``)."""
+def test_the_search_covers_the_grids_of_a_3d_model(ex, model_grids, monkeypatch):
+    """``grids=`` of a 3D model are searched as ``velocity_model=`` is: all of
+    their volume, and no pick is dropped. A ``margin`` is refused."""
     seen = searches(monkeypatch)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        out = nll.locate(ex.catalog, ex.inventory, grids=model_grids, margin=margin)
+        out = nll.locate(ex.catalog, ex.inventory, grids=model_grids)
         nll.locate(ex.catalog, ex.inventory, velocity_model=ex.model)
     epi, depth, _, _ = errors(out, ex.truth, projection_of(ex.model[0]))
     assert len(epi) == 12 and epi.max() < 0.04 and depth.max() < 0.1
-    (shape, origin, _), (model_shape, model_origin, _) = seen
-    if margin is not None:
-        assert (shape[:2], origin[:2]) == (model_shape[:2], model_origin[:2])
-    for a, (n, o) in enumerate(zip(shape, origin, strict=True)):
-        first, step, nodes = (v[a] for v in geometry(model_grids[0]))
-        assert o >= first and o + (n - 1) * 1000.0 <= first + (nodes - 1) * step
+    assert seen[0] == seen[1]
+    with pytest.raises(ValueError, match="margin: 3D grids fix the search volume"):
+        nll.locate(ex.catalog, ex.inventory, grids=model_grids, margin=60000.0)
 
 
 def test_the_search_ends_at_the_area_that_all_grids_share(ex, model_grids, monkeypatch):
     """3D grids of different areas: the search covers what they share, so
     every pick is used, the stations outside it included. An event beyond is
-    rejected at a side, and the warning says that the grids end there."""
+    rejected at a side."""
     seen = searches(monkeypatch)
     one, other = by_halves_of_the_stations(model_grids)
     west, south = part(one, x=(None, 3000.0)), part(other, y=(None, -1000.0))
@@ -201,7 +193,7 @@ def test_the_search_ends_at_the_area_that_all_grids_share(ex, model_grids, monke
     )
     [(shape, origin, spacing)] = seen
     ends = [o + (n - 1) * s for n, o, s in zip(shape, origin, spacing, strict=True)]
-    assert 2000.0 < ends[0] <= 3000.0 and -2000.0 < ends[1] <= -1000.0
+    assert ends[:2] == [3000.0, -1000.0]
     x, y = xy(projection_of(ex.model[0]), ex.truth["latitude"], ex.truth["longitude"]).T
     inside = (x < ends[0] - 1000.0) & (y < ends[1] - 1000.0)
     beyond = (x > ends[0] + 1000.0) | (y > ends[1] + 1000.0)
@@ -213,43 +205,14 @@ def test_the_search_ends_at_the_area_that_all_grids_share(ex, model_grids, monke
             projection_of(ex.model[0]), [origins[k].latitude], [origins[k].longitude]
         )
         assert np.hypot(*(got[0] - (x[k], y[k]))) < 100.0
-    _, _, named = said.partition(
-        "larger travel-time grids, which end the search grid ("
-    )
-    sides = named.split(")")[0].split(", ")
-    assert "east" in sides and "north" in sides
-
-
-def test_an_event_at_the_end_of_the_grids_is_named(ex, model_grids):
-    """The `SearchEdgeWarning` of a location at a side where the grids end
-    the search says that larger travel-time grids widen it."""
-    small = part(model_grids, x=(None, 5000.0))
-    _, said = caught(
-        SearchEdgeWarning, ex.catalog, ex.inventory, grids=small, search="grid"
-    )
-    assert "larger travel-time grids, which end the search grid (" in said
+    assert "(east)" in said and "(north)" in said
 
 
 def test_grids_that_share_no_area(ex, model_grids):
     one, other = by_halves_of_the_stations(model_grids)
     apart = [*part(one, x=(None, -10000.0)), *part(other, x=(10000.0, None))]
-    with pytest.raises(ValueError, match=r"^grids: must share an area"):
+    with pytest.raises(ValueError, match="grids: the 3D grids share no volume"):
         nll.locate(ex.catalog, ex.inventory, grids=apart)
-
-
-def test_grids_that_share_less_than_a_step_of_the_search(ex, model_grids, monkeypatch):
-    """An oct-tree search needs two nodes and says so; a grid search does not."""
-    one, other = by_halves_of_the_stations(model_grids)
-    strip = [*part(one, x=(None, 0.0)), *part(other, x=(-1000.0, None))]
-    kw = dict(grids=strip, search_spacing=2000.0)
-    with pytest.raises(ValueError, match=r"^search_spacing: must fit in the area"):
-        nll.locate(ex.catalog, ex.inventory, **kw)
-    seen = searches(monkeypatch)
-    with warnings.catch_warnings(record=True) as record:
-        warnings.simplefilter("always")
-        nll.locate(ex.catalog, ex.inventory, search="grid", **kw)
-    assert seen[0][0][0] == 1
-    assert PickSkippedWarning not in {w.category for w in record}
 
 
 def test_the_last_node_is_inside_in_the_km_of_the_locator(ex, monkeypatch):
@@ -269,46 +232,14 @@ def test_the_last_node_is_inside_in_the_km_of_the_locator(ex, monkeypatch):
             nll.locate(ex.catalog, ex.inventory, **kw)
         dropped = [str(w.message) for w in record if w.category is PickSkippedWarning]
         assert not any("grid_too_small" in said for said in dropped)
-    assert [s[0][1] for s in seen] == [63, 63]
+    assert [s[0][1] for s in seen] == [64, 64]
 
 
-def test_the_bottom_of_the_grids_is_named(ex, model_grids):
-    """Where the grids end the search below, a larger ``max_depth`` does not
-    help (it drops the picks): the warning asks for larger grids. A given
-    ``max_depth`` above their bottom is named."""
-    small = part(model_grids, depth=(None, 6000.0))
-    _, said = caught(LocationFailedWarning, ex.catalog, ex.inventory, grids=small)
-    assert "end the search grid (" in said and "bottom): smi" in said
-    assert "max_depth" not in said
-    _, said = caught(
-        LocationFailedWarning,
-        ex.catalog,
-        ex.inventory,
-        grids=model_grids,
-        max_depth=5000.0,
-    )
-    assert "a larger max_depth (bottom), which they must reach: " in said
-    assert "margin" not in said
-
-
-def test_a_given_search_grid_beyond_the_grids(ex, model_grids, monkeypatch):
-    """A given search grid stays as it is; the warning of its dropped picks
-    gives its extent and names what to change."""
-    seen = searches(monkeypatch)
+def test_a_given_search_grid_beyond_the_grids(ex, model_grids):
     search = ([61, 41, 16], [-60000.0, -20000.0, 0.0], [2000.0, 1000.0, 1000.0])
-    _, said = caught(
-        PickSkippedWarning,
-        ex.catalog,
-        ex.inventory,
-        grids=model_grids,
-        search_grid=search,
-    )
-    assert seen == [search]
-    assert "x -60000 to 60000 m, y -20000 to 20000 m, depth 0 to 15000 m" in said
-    for name in ("search_grid", "margin", "max_depth", "grid_too_small"):
-        assert name in said
-    n_picks = sum(len(e.picks) for e in ex.catalog)
-    assert said.startswith(f"{n_picks} pick(s)")
+    extent = "x -60000 to 60000 m, y -20000 to 20000 m and depth 0 to 15000 m"
+    with pytest.raises(ValueError, match=f"none reaches all .* is {extent}"):
+        nll.locate(ex.catalog, ex.inventory, grids=model_grids, search_grid=search)
 
 
 def test_a_given_search_grid_inside_the_model(ex):
@@ -488,13 +419,14 @@ def test_spacings_rounded_from_the_node_coordinates():
     [g] = grids.select(phase="P", grid_type="TIME")
     assert g.shape == (4, 4, 4) and geometry(g)[1] == (sp[0],) * 3
     _, *bounds, _ = _velocity_model(model, None)
-    assert core._model_search_grid(bounds, None, None, sp[0]) == (
+    volume = core._shared_volume([bounds])
+    assert core._volume_search_grid(volume, None, None, sp[0]) == (
         [4, 4, 4],
         bounds[0],
         [sp[0]] * 3,
     )
     # a search spacing that does not fit keeps the nodes inside
-    shape = core._model_search_grid(bounds, None, None, 0.25)[0]
+    shape = core._volume_search_grid(volume, None, None, 0.25)[0]
     assert shape == [2, 2, 2]
 
 

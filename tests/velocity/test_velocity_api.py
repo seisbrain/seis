@@ -312,17 +312,19 @@ def test_wrong_tops(few):
     moved = quiet(few, n_trials=10, top_uncertainty=[500.0, 1000.0, 1000.0, 1000.0])[0]
     first = quiet(few, n_trials=10, top_uncertainty=[0.0, 1000.0, 1000.0, 1000.0])[0]
     pd.testing.assert_frame_equal(moved, first)
-    for v in ("depth", "vp", "vs", "vp_uncertainty", "vs_uncertainty"):
+    for v in ("depth", "vp", "vs"):
         np.testing.assert_array_equal(moved[v], held[v])
-    with pytest.warns(sw.PoorFitWarning, match="other start models"):
-        invert(few, n_trials=10, top_uncertainty=1000.0)
+    for v in ("vp", "vs"):
+        whole = np.hypot(held[f"{v}_uncertainty"], moved[f"{v}_spread"])
+        np.testing.assert_array_equal(moved[f"{v}_uncertainty"], whole)
+    with pytest.raises(ValueError, match="top_uncertainty: needs n_trials"):
+        invert(few, n_trials=0, top_uncertainty=1000.0)
 
 
-def test_the_spread_of_moved_tops_holds_the_truth():
-    """In earths whose tops are 1 km off (standard deviation), the uncertainty
-    and the spread together do, and the uncertainty alone doesn't. The truth is
-    the mean velocity between the tops of the model, that of a ray straight
-    down."""
+def test_the_uncertainties_hold_wrong_tops():
+    """In earths whose tops are 1 km off (standard deviation) they hold the
+    truth, and without the part of the tops they don't. The truth is the mean
+    velocity between the tops of the model, that of a ray straight down."""
     tops = EARTH["depth"].to_numpy()
     inside = np.linspace(tops, np.append(tops[1:], 18000.0), 1001)[:-1]
     errors = []
@@ -335,8 +337,8 @@ def test_the_spread_of_moved_tops_holds_the_truth():
         model = quiet(data, start=start, n_trials=20, top_uncertainty=1000.0)[0]
         for v in ("vp", "vs"):
             truth = 1.0 / np.mean(1.0 / earth[v].to_numpy()[layer], axis=0)
-            alone, spread = model[f"{v}_uncertainty"], model[f"{v}_spread"]
-            for sure in (alone, np.hypot(alone, spread)):
+            whole, spread = model[f"{v}_uncertainty"], model[f"{v}_spread"]
+            for sure in (np.sqrt(whole**2 - spread**2), whole):
                 errors.append(np.abs(model[v] - truth) / sure)
     within = np.mean(np.reshape(errors, (-1, 2, 4)) < 2.0, axis=(0, 2))
     assert within[0] < 0.75 and within[1] > 0.85

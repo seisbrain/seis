@@ -91,9 +91,9 @@ def invert_velocity_model(
     top_uncertainty : float or array_like, default 0
         How wrong the tops of the layers may be: one standard deviation in m,
         for all layers or one for each. 0 holds a top; the first is always held.
-        Each of the ``n_trials`` start models has tops of its own, drawn at random,
-        so that ``vp_spread`` and ``vs_spread`` hold what wrong tops do to the
-        velocities. The tops of the result stay those given.
+        With it the uncertainties of the velocities hold what wrong tops do to
+        them, found from ``n_trials`` start models with tops drawn at random; the
+        best model is then sought from ``velocity_model`` only.
     delay_uncertainty : float, default 0.3
         How large the station delays may be (s, one standard deviation). 0
         gives a model without delays.
@@ -147,10 +147,9 @@ def invert_velocity_model(
     EventSkippedWarning
         If events are left out: without an origin, or with too few picks.
     PoorFitWarning
-        If the search stopped before its best model, or if other start models
-        ended further from the result than its uncertainty. With a
-        ``top_uncertainty`` that is common: wrong tops do more than the errors
-        of the picks.
+        If the search stopped before its best model, or, without a
+        ``top_uncertainty``, if other start models ended further from the
+        result than its uncertainty.
 
     Notes
     -----
@@ -161,12 +160,10 @@ def invert_velocity_model(
     residual instead, so that a few wrong picks do little harm.
 
     The uncertainties of the results take the doubt about the start model as
-    true. They leave out wrong tops of layers, and that the crust is not
-    layered: with thousands of picks they are too small, by a few times. For the
-    tops, give ``top_uncertainty``, and take the root of the sum of the squares
-    of ``vp_uncertainty`` and ``vp_spread`` for how sure ``vp`` is. Those of
-    delays and hypocentres have no such part. For the crust, compare the models
-    of two halves of the events.
+    true. They leave out that the crust is not layered: with thousands of picks
+    they are too small, by a few times. Compare the models of two halves of the
+    events for that. What wrong tops do is in those of the velocities, with
+    ``top_uncertainty``, but not in those of delays and hypocentres.
 
     Examples
     --------
@@ -186,6 +183,9 @@ def invert_velocity_model(
     layers = _layers(velocity_model, vp_uncertainty, vs_uncertainty)
     top_error = VELOCITY_DEFAULTS.value("top_uncertainty", top_uncertainty)
     top_error = one_or_each("top_uncertainty", top_error, len(layers), "layers")
+    moved_tops = top_error[1:].any()
+    if moved_tops and settings.get("n_trials") == 0:
+        raise ValueError("top_uncertainty: needs n_trials of 1 or more, got 0")
     tables = T.to_tables(catalog)
     picks, places, events = _collect(tables, stations)
 
@@ -210,6 +210,10 @@ def invert_velocity_model(
     model.attrs |= dict(
         p_time_uncertainty=p, s_time_uncertainty=s, converged=out["converged"]
     )
+    if moved_tops:
+        for v in ("vp", "vs"):
+            doubt = np.hypot(model[f"{v}_uncertainty"], model[f"{v}_spread"])
+            model[f"{v}_uncertainty"] = doubt
     _judge(model)
     of = [f"{n}{o}" for n in ("p_delay", "s_delay") for o in ("", "_uncertainty")]
     delays = places[["network", "station"]].assign(**{n: out[n] for n in of})

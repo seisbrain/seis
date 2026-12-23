@@ -197,21 +197,24 @@ def _layered_model(model: pd.DataFrame):
     The binding's model of a layered model: each layer's velocities from its
     top to the next layer's (a discontinuity there), the first up to the
     surface (as `seis.core.velocity.velocity_at()` extends it) and the last
-    down to the centre of a planet of `seis.core.geo.EARTH_RADIUS`, cut at
-    sea level (the profile's surface), without a core (its core boundaries
-    at the centre).
+    down to the centre of a planet of `seis.core.geo.EARTH_RADIUS`, without a
+    core (its core boundaries at the centre).
     """
     model = check_layered_model(model)
     radius = geo.EARTH_RADIUS
-    deepest = float(model["depth"].iloc[-1])
+    first, deepest = model["depth"].iloc[[0, -1]].tolist()
+    if first < 0.0:
+        raise ValueError(
+            f"velocity_model: its first top is {-first:g} m above sea level, but TauP "
+            "counts depths from the model's surface: shift the tops to start at 0 and "
+            f"give datum={-first}"
+        )
     if deepest >= radius:
         raise ValueError(
             f"a layer top at {deepest} m is below the centre of the planet ({radius} m)"
         )
     depth, vp = layer_nodes(model, radius, "P")
     _, vs = layer_nodes(model, radius, "S")
-    keep = np.repeat(depth[1::2] > 0.0, 2)
-    depth, vp, vs = np.maximum(depth[keep], 0.0), vp[keep], vs[keep]
     depth[0] = 0.0
     return _build(model.attrs["name"], depth, vp, vs, [None, radius, radius])
 
@@ -383,7 +386,7 @@ def travel_times_arrays(
         (`seis.core.velocity.layered_model()`, which a crustal ``.nd`` file
         read with `seis.io.read_velocity_model()` is), which becomes a planet
         of `seis.core.geo.EARTH_RADIUS` m, each layer constant and the last
-        down to the centre, cut at sea level. A model is built on
+        down to the centre; no top may be above sea level. A model is built on
         first use: a bundled one once per process, any other once per
         content (the last 16 are kept), and each keeps its corrections for
         the last 128 pairs of source and receiver depths.
@@ -532,6 +535,8 @@ def travel_times(
     and ObsPy's, without ellipticity corrections). The model's surface hangs
     at ``datum`` (as in `seis.greens`): a source's depth in the model is its
     ``depth + datum``, a receiver's ``datum - (elevation - burial depth)``.
+    A station deeper than the source gets no direct wave, as in ObsPy;
+    `travel_time_table()` and `travel_time_grids()` have it.
 
     Parameters
     ----------
@@ -591,7 +596,9 @@ def travel_times(
             PhaseSkippedWarning,
             f"{none} of {n} event-station pair(s) without an arrival of any phase "
             f"asked for ({', '.join(names)}); a wave that leaves the source upward, "
-            "as the first of a local event does, is p or s, not P or S",
+            "as the first of a local event does, is p or s, not P or S; a station "
+            "deeper than the source gets no direct wave (travel_time_table and "
+            "travel_time_grids have it)",
         )
     seconds = out["time"]
     origin = q.ref["time"].to_numpy(dtype="datetime64[ns]")[q.event[k]]

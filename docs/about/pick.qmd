@@ -158,7 +158,15 @@ The equations are in [Polarity probability](#polarity-probability). Choices wher
 - $\sigma$ is the standard deviation (ddof 0) of the `noise_length` of samples before the window over the onset time. A constant noise window gives $\sigma = 0$: certainty wherever the trace changes.
 - The onset time is centred `pick_offset` pick uncertainties after the pick (the paper's eq. 18 shift, default 1). Pickers and analysts pick the onset itself, so a time centred on the pick puts half its weight on the noise before the onset, and a clear onset then reaches only about 0.75. The default offset raises it: the clear onsets of the tests, picked on their first sample, score 0.85 to 1.
 - `min_probability` defaults to 0.7; the paper leaves the threshold open.
-- A pick after the first motion gets the polarity of a later swing: the next turning point is then that one's, and the probability of the wrong polarity is some 0.9. So [refine](../user-guide/pick.qmd#polarities) late picks first. Of the picks of a recursive STA/LTA trigger on causally filtered synthetic records at 100 Hz, 239 were decided and 85 % of them right; refined, all were right.
+- A pick after the first motion gets the polarity of a later swing: the next turning point is then that one's, and the probability of the wrong polarity is some 0.9. So [refine](../user-guide/pick.qmd#polarities) late picks first. How often depends on the strength of the arrival, as a trigger picks a weak one later. The recursive STA/LTA trigger picked 600 synthetic arrivals (a decaying sinusoid of 3, 6 or 10 Hz in white noise at 100 Hz, filtered causally at 1–20 Hz) of each frequency and amplitude (in standard deviations of the noise before the filter):
+
+  | Amplitude | Decided | Right | Decided, refined | Right |
+  |---|---|---|---|---|
+  | 8 | 1,711 | 0 | 1,549 | 1,548 |
+  | 15 | 701 | 226 | 1,744 | 1,744 |
+  | 30 | 1,203 | 1,203 | 1,798 | 1,798 |
+  | 100 | 1,800 | 1,800 | 1,800 | 1,800 |
+
 - `method="sign"` is FilterPicker's rule: the sign of the sum $S$ of the first differences $d_i$ over `window_length` after the pick if $|S| > 0.66 \sum_i |d_i|$, otherwise undecidable.
 
 **Validation.** There is no oracle, so the Rust tests check closed forms: eq. 8 on one step, eqs. 9–14 over two steps, the spreading of the probability with the pick uncertainty, 0.5 without signal and a rise with the signal-to-noise ratio, and that flipping the trace swaps `p_up` and `p_down` exactly. On synthetic traces with the first motions of a known mechanism at the example catalog's 192 P picks, with defaults, the decided polarities agree with the truth:

@@ -244,7 +244,7 @@ picks[["time", "polarity", "p_up", "p_down"]]
 
 Only P picks are measured, on the vertical channel of their station; other picks are left unchanged with a `PickSkippedWarning`, and so are those that do not say which of several vertical channels (`HHZ`, `HNZ`) they are on. The waveforms are used as given, so filter them first if needed, [causally](#filtering-before-picking), and give `polarity` the same filtered records as the picker. The polarities of picks made on zero-phase filtered records were right by chance only (50 of 120 in a test).
 
-**Refine picks before you ask for their polarity.** A pick after the first motion, as a trigger's often is, gets the polarity of a later swing, and nothing warns of it: of the polarities of a trigger's picks 85 % were right as they came, and all after `refine`.
+**Refine picks before you ask for their polarity.** A pick after the first motion, as a trigger's often is, gets the polarity of a later swing, often the wrong one, and nothing warns of it. Weak arrivals suffer most: of 1,800 trigger picks of synthetic arrivals 8 times the noise, 1,711 got a polarity, and all were wrong. After `refine`, 1 of 1,549 was.
 
 A `"positive"` or `"negative"` that a pick already has is kept unless `overwrite=True`; `"undecidable"` counts as no polarity and is measured again.
 

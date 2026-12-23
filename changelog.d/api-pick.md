@@ -23,7 +23,7 @@
 
 ### Removed
 
-- `pick.polarity` no longer looks for picks after the first motion, and `SuspectPickWarning` is gone. Such a pick gets the polarity of a later swing: refine picks before you ask for their polarity.
+- `pick.polarity` no longer looks for picks after the first motion, and `SuspectPickWarning` is gone. Such a pick gets the polarity of a later swing, often the wrong one, without a warning: refine picks before you ask for their polarity.
 - `seis.pick`: `trigger_onset_arrays`, all other functions on arrays, `empty_picks`, the option `delete_long` of `trigger`, and the constants `DEFAULTS`, `EXTRA_COLUMNS`, `METHODS`, `POLARITY_COMMENT`, `POLARITY_METHODS` and `POLARITY_STATUS`.
 - `seis.pick.seisbench` (`pick`, `characteristic`, `picks_table`, `detections_table`, `annotations`). `model_pick`, `model_detection` and `model_characteristic` take a SeisBench model.
 - `seis test` no longer checks the conversion of SeisBench's picks, and none of its checks is skipped any more.

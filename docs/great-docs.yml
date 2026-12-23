@@ -832,7 +832,6 @@ reference:
         - warnings.StationPositionWarning
         - warnings.ModelPreprocessingWarning
         - warnings.QualityWarning
-        - warnings.DifferentialTimeSignWarning
         - warnings.UnlinkedGroupsWarning
         - warnings.SearchEdgeWarning
         - warnings.LocalMinimumWarning

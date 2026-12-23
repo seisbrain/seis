@@ -225,6 +225,28 @@ def test_noise_has_no_local_magnitude():
         ml(records(codes, before_p=3.1))
 
 
+def test_the_noise_ends_at_the_origin_time_without_a_p_pick():
+    """The P wave must not count as noise."""
+    d = dataset()
+    tables = T.to_tables(d.catalog)
+    s_only = tables.replace(picks=tables.picks.query("phase_hint == 'S'"))
+
+    def magnitudes(before_origin):
+        rng = np.random.default_rng(0)
+        out = d.stream.copy()
+        for tr in out:  # which start 20 s before the origin
+            tr.data = rng.normal(0.0, 1e-9, len(tr.data))
+            tr.trim(tr.stats.starttime + 20.0 - before_origin)
+        cat = source.local_magnitudes(s_only, d.inventory, source.wood_anderson(out))
+        return T.to_tables(cat).magnitudes
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert len(magnitudes(1.0)) == 2  # too little noise, so no check
+    with pytest.warns(MagnitudeFailedWarning), pytest.warns(ChannelSkippedWarning):
+        assert magnitudes(10.0).empty
+
+
 def test_local_magnitudes_of_the_synthetic_catalog():
     d = dataset()
     wa = source.wood_anderson(d.stream)

@@ -1,4 +1,4 @@
-"""Velocity changes (dv/v): the four methods of `seis.waveform` against
+"""Velocity changes (dv/v): the four methods of `seis.dvv` against
 SeisDvv.jl (Julia, through ``seis.test.reference.dvv``) on the same synthetic
 codas (200 s at 20 Hz, measured from 20 to 180 s, with the parameters
 `PARAMS`, which ``crates/seis-dvv/benches/bench_vs_seisdvv.py`` uses too).
@@ -15,8 +15,7 @@ from __future__ import annotations
 import numpy as np
 
 import seis.test.reference.dvv as reference
-import seis.waveform as wf
-from seis import examples
+from seis import dvv, examples
 from seis.benchmark._harness import Case
 
 TITLE = "dv/v"
@@ -37,7 +36,7 @@ CASES = {
 }
 
 
-#: The keywords of each method.
+#: The options and settings of each method.
 PARAMS = {
     "stretching": dict(freqmin=0.5, freqmax=2.0, max_dvv=0.02, n_stretch=101),
     "mwcs": dict(
@@ -67,21 +66,24 @@ def setup(case, size):
     ref, cur = examples.make_dvv_pair(
         dvv=np.linspace(-0.01, 0.01, size), noise=0.2, duration=199.95, seed=1
     )
-    return ref.data[0], np.concatenate([p.data for p in cur]), PARAMS[case]
+    after = (0, None)  # the positive lags
+    return ref.select(lag_time=after), cur.select(lag_time=after), PARAMS[case]
 
 
 def run_seis(case, inputs, threads):
-    reference_trace, current, params = inputs
-    func = getattr(wf, f"{case}_arrays")
-    func(reference_trace, current, RATE, lag_window=LAG_WINDOW, **params)
+    ref, cur, params = inputs
+    settings = {name: v for name, v in params.items() if name in dvv.SETTINGS}
+    options = {name: v for name, v in params.items() if name not in settings}
+    function = getattr(dvv, case)
+    function(ref, cur, lag_window=LAG_WINDOW, **options, settings=settings)
 
 
 def run_original_batch(case, inputs, threads, reps):
-    reference_trace, current, params = inputs
+    ref, cur, params = inputs
     job = dict(
         method=case,
-        reference=reference_trace,
-        current=current,
+        reference=ref.data[0],
+        current=np.concatenate([p.data for p in cur]),
         sampling_rate=RATE,
         start_lag=0.0,
         params=dict(lag_window=LAG_WINDOW, **params),

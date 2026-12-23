@@ -1,5 +1,5 @@
 //! Many fuzzed queries at once (`travel_times`, `first_arrivals`), as
-//! the `_arrays` entry point makes them: an error or arrivals in the
+//! the binding makes them: an error or arrivals in the
 //! order of the queries, never a panic.
 #![no_main]
 

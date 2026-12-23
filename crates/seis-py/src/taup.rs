@@ -689,31 +689,12 @@ fn parse_tvel<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> 
     profile_dict(py, p)
 }
 
-/// TauP's phase list with its groups (``ttp``, ``tts``, ``ttp+``,
-/// ``tts+``, ``ttbasic``, ``ttall``) expanded, without repeats, sorted.
-#[pyfunction]
-fn phase_names(names: Vec<String>) -> Vec<String> {
-    seis_taup::phase_names(&names)
-}
-
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyModel>()?;
-    functions!(m; parse_nd, parse_tvel, phase_names);
+    functions!(m; parse_nd, parse_tvel);
     let names: Vec<&str> = seis_taup::BUILTIN.iter().map(|b| b.0).collect();
     m.add("BUILTIN", names)?;
-    let defaults = PyDict::new(m.py());
-    defaults.set_item("phases", vec!["ttall"])?;
-    defaults.set_item("velocity_model", "iasp91")?;
-    let grid_phases = PyDict::new(m.py());
-    grid_phases.set_item("P", vec!["ttp"])?;
-    grid_phases.set_item("S", vec!["tts"])?;
-    defaults.set_item("grid_phases", grid_phases)?;
-    defaults.set_item("grid_spacing", 1000.0)?;
-    defaults.set_item("max_distance", 300_000.0)?;
-    defaults.set_item("max_depth", 100_000.0)?;
-    defaults.set_item("receiver_depth", 0.0)?;
-    m.add("DEFAULTS", defaults)?;
-    // The largest inputs of a call (``seis.taup.LIMITS``).
+    // The largest inputs of a call.
     let limits = PyDict::new(m.py());
     limits.set_item("max_queries", MAX_QUERIES)?;
     limits.set_item("max_points", MAX_POINTS)?;

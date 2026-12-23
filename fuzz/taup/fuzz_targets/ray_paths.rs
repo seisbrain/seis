@@ -1,4 +1,4 @@
-//! Fuzzed queries of `ray_paths_by`, as `ray_paths_arrays` makes them:
+//! Fuzzed queries of `ray_paths_by`, as the binding makes them:
 //! an error or finite points, by query and arrival, each ray from the
 //! source and forward in distance and time, never a panic.
 #![no_main]

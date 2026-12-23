@@ -46,26 +46,6 @@ def test_first_arrivals_zero_copy():
         assert moved(out[k]) and out[k].shape == (3, 2), k
 
 
-def test_python_api_passes_arrays_without_copy(monkeypatch):
-    """travel_times_arrays hands float64 inputs to the binding as they are."""
-    import seis.taup.core as tcore
-    from seis import taup
-
-    seen = {}
-
-    class Spy:
-        def travel_times(self, *args):
-            seen["args"] = args
-            return MODEL.travel_times(*args)
-
-    monkeypatch.setattr(tcore, "_model", lambda velocity_model=None: Spy())
-    sd, d = np.array([10000.0, 20000.0]), np.array([1e6, 2e6])
-    taup.travel_times_arrays(sd, d, phases="P")
-    assert np.shares_memory(seen["args"][0], sd) and np.shares_memory(
-        seen["args"][1], d
-    )
-
-
 def test_shape_errors():
     with pytest.raises(ValueError, match="same length"):
         MODEL.travel_times(np.zeros(2), np.zeros(3), np.zeros(2), ["P"])

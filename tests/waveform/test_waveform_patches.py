@@ -3,36 +3,23 @@ of the same traces in an ObsPy stream."""
 
 from __future__ import annotations
 
-from fractions import Fraction
-
 import numpy as np
 import obspy
 import pandas as pd
 import pytest
-from shared import dvv_traces, source_example
+from shared import source_example
 
 import seis
 import seis.waveform as wf
-from seis import examples, pick
 from seis.core import _lanes
 from seis.warnings import (
-    FitFailedWarning,
     MissingWaveformWarning,
 )
-from seis.waveform import _dvv, _xcorr
+from seis.waveform import _xcorr
 
 SOURCE = source_example(n_events=3, n_stations=4)
 T0 = obspy.UTCDateTime("2024-01-01")
 T0_NS = np.datetime64(T0.ns, "ns")
-LAGS = {"lag_window": (10.0, 60.0), "zero_lag": "center"}
-SIDES = {"lag_window": (10.0, 60.0), "side": "both"}
-BAND = {"freqmin": 0.5, "freqmax": 2.0}
-DVV = [
-    ("stretching", BAND),
-    ("mwcs", {"window_length": 10.0, **BAND}),
-    ("wcc", {"window_length": 10.0, "max_dvv": 0.006}),
-    ("dtw", {"b": 10, "max_dvv": 0.02}),
-]
 
 
 def trace(data, code="XX.A..HHZ", rate=100.0, start=T0) -> obspy.Trace:
@@ -150,40 +137,6 @@ def test_a_patch_of_channels(name):
     want = function(st)
     for given in (patch, patch.transpose("time", "seed_id"), seis.spool(st)):
         same(function(given), want)
-
-
-@pytest.mark.parametrize(("method", "params"), DVV)
-def test_dvv(method, params):
-    reference, current = dvv_traces(
-        dvv=[0.002, -0.001, 0.0], correlation=True, noise=0.1
-    )
-    current = [trace(tr.data, f"XX.S{k}..HHZ", 20.0) for k, tr in enumerate(current)]
-    function = getattr(wf, method)
-    want = function(reference, current, **LAGS, **params)
-    assert want["dvv"].notna().all()
-    patch = seis.Patch.from_obspy(current)
-    assert patch.shape[0] == 3
-    [one] = seis.spool(reference)
-    line = seis.Patch(one.data[0], {"time": one.get_coord("time")}, ("time",))
-    for first in (one, seis.spool(reference), line):
-        for given in (patch, patch.transpose("time", "seed_id"), seis.spool(current)):
-            got = function(first, given, **LAGS, **params)
-            places = [0, 0, 0] if isinstance(given, seis.Patch) else [0, 1, 2]
-            assert got["patch"].tolist() == places
-            same(got.assign(patch=want["patch"]), want)
-
-
-def test_dvv_of_a_trace_with_a_gap():
-    """Each part has a row; neither is as long as the reference."""
-    reference, current = dvv_traces(dvv=[0.002, 0.002], correlation=True)
-    mask = np.arange(len(reference)) == 700
-    split = trace(np.ma.masked_array(current[1].data, mask=mask), rate=20.0)
-    wcc = {"window_length": 10.0, "max_dvv": 0.006, **LAGS}
-    with pytest.warns(seis.warnings.FitFailedWarning, match="2 of 3"):
-        table = wf.wcc(reference, [current[0], split], **wcc)
-    assert table["status"].tolist() == [0, 6, 6]
-    with pytest.raises(ValueError, match="one channel without gaps, got 2 records"):
-        wf.wcc(split, current, **wcc)
 
 
 def test_cluster_parts_of_a_trace_with_a_gap():
@@ -409,287 +362,9 @@ class TestThroughObsPy:
             assert "window" not in patch.to_obspy()[1].stats
 
 
-CHANGES = (0.002, -0.001, 0.003)
-
-
-@pytest.fixture(scope="module")
-def correlated() -> tuple[seis.Patch, seis.Patch]:
-    """Records of an impulse at station A, and at others of what the ground
-    between makes of it, correlated with A: the reference, and stations
-    whose ground has changed."""
-    reference, current = examples.make_dvv_pair(
-        dvv=CHANGES, correlation=True, noise=0.05
-    )
-    npts = reference.shape[1]
-    impulse = np.zeros(npts)
-    impulse[npts // 2] = 1.0
-
-    def correlate(*records):
-        patch = seis.Patch(
-            np.stack([impulse, *records]),
-            {
-                "time": seis.get_coord(start="2024-01-01", step=0.05, shape=npts),
-                "channel": np.arange(len(records) + 1),
-                "station": ("channel", list("ABCD"[: len(records) + 1])),
-            },
-            ("channel", "time"),
-            {"network": "XX"},
-        )
-        return patch.correlate(channel=0).select(channel=(1, None), samples=True)
-
-    return correlate(*reference.data), correlate(*(p.data[0] for p in current))
-
-
-class TestLags:
-    """Patches whose samples are at lags: zero lag is where the label is 0."""
-
-    @staticmethod
-    def at_times(patch) -> seis.Patch:
-        """The correlations with their lags counted from 1970."""
-        coords = {
-            "time": patch.get_coord("lag_time").values + np.datetime64(0, "ns"),
-            "station": ("channel", patch.get_array("station")),
-        }
-        dims, attrs = ("channel", "time"), {"network": "XX"}
-        return seis.Patch(patch.data[..., 0], coords, dims, attrs)
-
-    @staticmethod
-    def labelled(patch, labels, units=None, dims=("channel", "time")) -> seis.Patch:
-        coord = seis.get_coord(labels, units=units)
-        return seis.Patch(patch.data[..., 0], {"time": coord}, dims)
-
-    def measure(self, reference, current, **params):
-        return wf.stretching(reference, current, **SIDES, **BAND, **params)
-
-    @pytest.mark.parametrize(("method", "params"), DVV)
-    def test_correlate(self, correlated, method, params):
-        """Straight from `Patch.correlate()`, and what the same samples give at
-        times, with zero lag given."""
-        function = getattr(wf, method)
-        got = function(*correlated, **SIDES, **params)
-        np.testing.assert_allclose(got["dvv"], CHANGES, atol=6e-4)
-        assert got["seed_id"].tolist() == ["XX.B..", "XX.C..", "XX.D.."]
-        assert got["starttime"].dtype == "datetime64[ns]"
-        assert (got["starttime"] == np.datetime64("2024-01-01")).all()
-
-        labels = correlated[0].get_coord("lag_time").values
-        zero = -labels[0] / np.timedelta64(1, "s")
-        times = map(self.at_times, correlated)
-        want = function(*times, zero_lag=zero, **SIDES, **params)
-        same(got.drop(columns="starttime"), want.drop(columns="starttime"))
-
-    def test_kinds_of_labels(self, correlated):
-        """Time differences or numbers along ``time``, in any order of the
-        dimensions, and patches of one channel."""
-        reference, current = correlated
-        want = self.measure(reference, current)
-        lags = current.get_coord("lag_time").values
-        seconds = lags / np.timedelta64(1, "s")
-        columns = ["dvv", "dvv_error", "cc", "status"]
-        # (a float32 spacing is known to 1e-8 of it: a sample less in the window)
-        for labels, units, atol in (
-            (lags, None, 0.0),
-            (seconds, None, 0.0),
-            (seconds, "s", 0.0),
-            (seconds.astype("f4"), None, 2e-6),
-        ):
-            first = self.labelled(reference, labels, units)
-            given = self.labelled(current, labels, units)
-            for other in (given, given.transpose("time", "channel")):
-                got = self.measure(first, other)
-                np.testing.assert_allclose(got[columns], want[columns], 0.0, atol)
-        flipped = current.transpose("source_channel", "lag_time", "channel")
-        same(self.measure(reference, flipped), want)
-        each = [current.select(channel=(k, k + 1), samples=True) for k in range(3)]
-        same(self.measure(reference, each), want.assign(patch=[0, 1, 2]))
-        line = seis.Patch(reference.data[0, :, 0], {"time": seconds}, ("time",))
-        assert self.measure(line, self.labelled(current, seconds))["dvv"].equals(
-            want["dvv"]
-        )
-
-    def test_whole_seconds(self):
-        """Integers are seconds too."""
-        patch = seis.Patch(np.zeros(101), {"time": np.arange(-50, 51)}, ("time",))
-        lanes = _lanes.lanes(patch, lags=True)
-        assert lanes.rate.tolist() == [1.0] and lanes.lag.tolist() == [True]
-        assert lanes.start.tolist() == [-50 * 10**9]
-
-    def test_lags_after_zero(self, correlated):
-        """A patch need not hold zero lag."""
-        want = wf.stretching(*correlated, lag_window=(10.0, 60.0), **BAND)
-        second = np.timedelta64(1, "s")
-        later = [p.select(lag_time=(5 * second, None)) for p in correlated]
-        assert later[0].get_coord("lag_time").min() == 5 * second
-        got = wf.stretching(*later, lag_window=(10.0, 60.0), **BAND)
-        np.testing.assert_allclose(got["dvv"], want["dvv"], atol=1e-9)
-
-    @pytest.mark.parametrize("half", [0.0, 0.5])
-    def test_lags_between_nanoseconds(self, half):
-        """Zero lag is at the sample, or midway between two, where the labels
-        in whole nanoseconds are up to one off it."""
-        rate = 4096.0
-        for first in (-105 - half, -3 - half, 7 + half):
-            seconds = (first + np.arange(400)) / rate
-            nanoseconds = np.floor(seconds * 1e9).astype("m8[ns]")
-            exact = seis.get_coord(
-                start=nanoseconds[0], step=Fraction(1, 4096), shape=400
-            )
-            for labels in (seconds, exact):
-                patch = seis.Patch(np.zeros(400), {"time": labels}, ("time",))
-                lanes = _lanes.lanes(patch, lags=True)
-                assert _dvv._start_lag(None, lanes) == first / rate
-
-    def test_lags_beside_times(self):
-        """With a ``time`` too, ``lag_time`` is a dimension as any other."""
-        time = seis.get_coord(start="2024-01-01", step=0.01, shape=50)
-        data = np.random.default_rng(0).normal(size=(3, 50))
-        coords = {"lag_time": [0.0, 1.0, 2.0], "time": time}
-        patch = seis.Patch(data, coords, ("lag_time", "time"))
-        lanes = _lanes.lanes(patch, lags=True)
-        assert not lanes.lag.any() and lanes.npts.tolist() == [50] * 3
-        np.testing.assert_array_equal(lanes.data, data)
-
-    def test_other_first_lags(self, correlated):
-        """A row whose lags begin elsewhere is not measured."""
-        reference, _ = correlated
-        seconds = reference.get_coord("lag_time").values / np.timedelta64(1, "s")
-        first = self.labelled(reference, seconds)
-        given = [self.labelled(reference, seconds + by) for by in (0.0, 1e-5, 0.05)]
-        with pytest.warns(FitFailedWarning, match="1 of 3 .* or first lag"):
-            table = self.measure(first, given)
-        assert table["status"].tolist() == [0, 0, 6]
-
-    def test_rates_of_a_day(self):
-        """Over a day, rates that differ in their last digits move the first
-        lag by more than 1 % of a sample, and zero lag by nothing."""
-        n = 20 * 86_400
-        lags = np.arange(-n, n + 1)
-        rng = np.random.default_rng(0)
-        near = np.abs(lags) <= 3000
-        noise = np.interp(
-            np.arange(-3300, 3301), np.arange(-3300, 3301, 5), rng.normal(size=1321)
-        )
-
-        def patch(step, dvv=0.0, shift=0):
-            data = np.zeros(len(lags))
-            data[near] = np.interp(
-                lags[near] * (1 + dvv), np.arange(-3300, 3301), noise
-            )
-            labels = seis.get_coord(
-                start=(shift - n) * float(step), step=float(step), shape=len(lags)
-            )
-            return seis.Patch(data, {"time": labels}, ("time",))
-
-        steps = (0.05, np.float32(0.05), 0.05 * (1 + 2e-7), 0.05 * (1 + 1e-6))
-        current = [patch(step, 0.002) for step in steps]
-        current += [patch(0.05, 0.002, 1), patch(0.05 * (1 + 2e-5), 0.002)]
-        with pytest.warns(FitFailedWarning, match="2 of 6"):
-            table = wf.stretching(
-                patch(0.05), current, lag_window=(10.0, 100.0), side="both", **BAND
-            )
-        assert table["status"].tolist() == [0, 0, 0, 0, 6, 6]
-        np.testing.assert_allclose(table["dvv"][:4], 0.002, atol=2e-4)
-
-    def test_rows_join_to_patches(self, correlated):
-        """``patch`` says which patch a row is of, where channels are missing
-        or a patch has no samples."""
-        reference, current = correlated
-        days = np.array(["2024-01-01", "2024-01-02", "2024-01-03"], "M8[D]")
-        second = current.select(channel=(1, 2), samples=True)
-        empty = current.select(lag_time=(0, 0), samples=True)
-        third = current.update_attrs(day=3)  # (a spool holds one patch once)
-        for given, places in (
-            ([current, second, third], [0, 0, 0, 1, 2, 2, 2]),
-            ([current, empty, second], [0, 0, 0, 2]),
-        ):
-            table = self.measure(reference, given)
-            assert table["patch"].tolist() == places
-            assert (days[table["patch"]] == days[places]).all()
-        # (a trace with a gap is two patches)
-        whole = trace(np.random.default_rng(0).normal(size=500))
-        gap = trace(np.ma.masked_array(whole.data, np.arange(500) == 250))
-        with pytest.warns(FitFailedWarning, match="2 of 3"):
-            table = wf.stretching(whole, [gap, whole], lag_window=(1.0, 4.0), **BAND)
-        assert table["patch"].tolist() == [0, 1, 2]
-
-    @pytest.mark.parametrize("zero_lag", [0, 0.0, 80.0, "center"])
-    def test_zero_lag_is_in_the_labels(self, correlated, zero_lag):
-        with pytest.raises(ValueError, match=r"^zero_lag: the labels .* are lags"):
-            self.measure(*correlated, zero_lag=zero_lag)
-
-    def test_lags_and_times(self, correlated):
-        reference, current = correlated
-        for pair in (
-            (reference, self.at_times(current)),
-            (self.at_times(reference), current),
-        ):
-            with pytest.raises(ValueError, match="at lags in one and at times in"):
-                self.measure(*pair)
-
-    def test_refused(self, correlated):
-        reference, current = correlated
-        lags = reference.get_coord("lag_time").values
-        seconds = lags / np.timedelta64(1, "s")
-        uneven = np.sort(np.random.default_rng(0).uniform(-80, 80, len(lags)))
-        cases = {
-            "its time is in ms, not in s": self.labelled(current, seconds, "ms"),
-            "its lags are not evenly spaced: give them as time differ": self.labelled(
-                current, uneven
-            ),
-            "its time is out of range": self.labelled(current, seconds + 1e10),
-            "its lags do not increase": self.labelled(current, seconds[::-1]),
-            "its time holds neither times nor lags": self.labelled(
-                current, [f"{k}" for k in range(len(lags))]
-            ),
-            "one sample gives no sampling rate": self.labelled(
-                current.select(lag_time=(0, 1), samples=True), seconds[:1]
-            ),
-        }
-        for match, bad in cases.items():
-            with pytest.raises(ValueError, match=f"patch 0: {match}"):
-                self.measure(reference, bad)
-
-    def test_several_sources(self, correlated):
-        patch = seis.Patch(
-            np.random.default_rng(0).normal(size=(3, 500)),
-            {
-                "time": seis.get_coord(start="2024-01-01", step=0.05, shape=500),
-                "channel": np.arange(3),
-            },
-            ("channel", "time"),
-        )
-        lags = patch.correlate(channel=None)
-        with pytest.raises(ValueError, match=r"several sources .*: select one"):
-            self.measure(correlated[0], lags)
-        one = lags.select(source_channel=(0, 1), samples=True)
-        assert len(_lanes.lanes(one, lags=True)) == 3
-
-    def test_other_functions_want_times(self, correlated):
-        reference, _ = correlated
-        seconds = np.arange(reference.shape[1]) / 20.0
-        with pytest.raises(ValueError, match="waveforms have time and at most one"):
-            pick.trigger(reference, on=3.0, off=1.0)
-        with pytest.raises(ValueError, match="its time holds numbers, not times"):
-            pick.trigger(self.labelled(reference, seconds), on=3.0, off=1.0)
-
-
 class TestRates:
     """Rates that differ in their last digits are one rate: nothing is refused
     or resampled."""
-
-    #: 33.3 Hz of SAC's spacing, as two readers give it.
-    RATES = (33.3000333, 33.30000003)
-
-    def test_dvv(self):
-        reference, [tr] = dvv_traces(dvv=[0.002])
-        reference = trace(reference.data, rate=self.RATES[0])
-        current = [trace(tr.data, rate=rate) for rate in (*self.RATES, 33.301)]
-        with pytest.warns(FitFailedWarning, match="1 of 3"):
-            table = wf.stretching(reference, current, lag_window=(5.0, 20.0), **BAND)
-        assert table["status"].tolist() == [0, 0, 6]
-        # the labels state the two steps: the results differ by their ratio alone
-        first, second = 1 + table["dvv"][:2]
-        assert first / second == pytest.approx(self.RATES[0] / self.RATES[1], rel=1e-9)
 
     def test_differential_times(self, monkeypatch):
         """Nothing is resampled."""

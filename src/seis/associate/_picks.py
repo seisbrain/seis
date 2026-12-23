@@ -20,8 +20,6 @@ from seis.core.select import (
     PHASE_CODES,
     phase_kind,
     rejected,
-    seed_ids,
-    warn_rejected,
 )
 from seis.core.stations import (
     StationsLike,
@@ -134,8 +132,7 @@ def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
     codes, so that two sensors at one site do not count as two stations, at its
     first listed channel (`seis.core.stations.first_channels()`). One
     `seis.warnings.PickSkippedWarning` for picks that are no P or S first
-    arrival or have no time, one for rejected picks, one
-    `seis.warnings.MissingStationWarning` for stations without coordinates,
+    arrival or have no time, one `seis.warnings.MissingStationWarning` for stations without coordinates,
     and one `seis.warnings.AdjustedWarning` for those without an elevation,
     taken at sea level. ``ValueError`` where different picks have one
     ``resource_id``, by which the arrivals find their picks.
@@ -155,9 +152,7 @@ def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
         noun="pick(s)",
         count=int((~usable).sum()),
     )
-    bad = rejected(picks)
-    warn_rejected(seed_ids(picks[usable & bad]))
-    candidate = usable & ~bad
+    candidate = usable & ~rejected(picks)
     key = picks["network"] + "." + picks["station"]
     wanted = keys(picks[candidate], "network", "station")
     places = station_places(first_channels(channel_table(stations), wanted))

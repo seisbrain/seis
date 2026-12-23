@@ -866,25 +866,13 @@ impl Solver {
         }
     }
 
-    /// What forces give their points at rest: the largest acceleration of
-    /// solids and pressure of fluids, of the pairs as `step` takes them.
-    pub(crate) fn kick(&self, [solid, fluid]: &[Vec<(usize, f64)>; 2]) -> [f64; 2] {
-        [(&self.solid, solid), (&self.fluid, fluid)].map(|(field, push)| {
-            push.iter()
-                .fold(0.0, |m: f64, &(n, f)| m.max((f * field.inverse[n]).abs()))
-        })
-    }
-
     /// Whether no acceleration of solids and no pressure of fluids is above
-    /// its part of `most`, and all are numbers.
-    pub(crate) fn sound(&self, most: [f64; 2]) -> bool {
+    /// `most`, and all are numbers.
+    pub(crate) fn sound(&self, most: f64) -> bool {
+        let good = |a: &[f64]| a.iter().all(|a| a.abs() <= most);
         [&self.solid, &self.fluid]
-            .into_iter()
-            .zip(most)
-            .all(|(f, most)| {
-                f.a.par_chunks(CHUNK)
-                    .all(|a| a.iter().all(|a| a.abs() <= most))
-            })
+            .iter()
+            .all(|f| f.a.par_chunks(CHUNK).all(good))
     }
 }
 
@@ -1084,26 +1072,6 @@ mod tests {
             }
         }
         const { assert!(crate::MAX_COURANT < 0.57) };
-    }
-
-    #[test]
-    fn growth_is_noticed_long_before_the_numbers_end() {
-        let m = block(4, 4, 50.0);
-        for (part, good) in [(crate::MAX_COURANT, true), (0.99, false)] {
-            let dt = part * m.crossing_time();
-            let mut s = Solver::new(&m, Waves::Psv, &BAND, [false; 4], dt).unwrap();
-            let push = [(400, 1.0)];
-            let most = crate::run::MOST_GROWTH * s.kick(&[push.to_vec(), Vec::new()])[0];
-            let most = [most, 0.0];
-            s.step(&push, &[]);
-            for _ in 0..2000 {
-                if s.sound(most) {
-                    s.step(&[], &[]);
-                }
-            }
-            assert_eq!(s.sound(most), good);
-            assert!(s.sound([1e10 * most[0], 0.0]));
-        }
     }
 
     #[test]

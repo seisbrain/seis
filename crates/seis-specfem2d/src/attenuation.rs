@@ -13,6 +13,8 @@ use std::f64::consts::TAU;
 
 /// Zener bodies of each modulus (the original's default, `N_SLS`).
 pub const BODIES: usize = 3;
+/// The lowest quality factor.
+const LEAST: f64 = 5.0;
 
 /// The Zener bodies of one modulus.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,7 +42,8 @@ impl Relaxation {
     ///
     /// # Errors
     ///
-    /// If `q` is so low that a weight would be negative.
+    /// If `q` is below 5: waves would be so much faster than the model's that
+    /// the time step would not be stable, or a weight negative.
     pub fn fit(q: f64, low: f64, high: f64) -> Result<Self> {
         let ladder = |k: usize, n: usize| TAU * low * (high / low).powf(k as f64 / (n - 1) as f64);
         let theta = std::array::from_fn(|k| ladder(k, BODIES));
@@ -58,11 +61,11 @@ impl Relaxation {
             })
         });
         let weight = least_squares(&mut a, [1.0 / q; M]);
-        if weight.iter().all(|w| w.is_finite() && *w >= 0.0) {
+        if q >= LEAST && weight.iter().all(|w| w.is_finite() && *w >= 0.0) {
             return Ok(Self { theta, weight });
         }
         Err(Error::Attenuation(format!(
-            "a quality factor of {q} is too low for {BODIES} Zener bodies from {low} to {high} Hz"
+            "a quality factor of {q} is too low from {low} to {high} Hz, must be at least {LEAST}"
         )))
     }
 
@@ -159,6 +162,16 @@ pub fn bulk_quality(vp: f64, vs: f64, qp: f64, qs: f64) -> Result<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waves_are_not_much_faster_than_the_model_says() {
+        for q in [LEAST, 10.0, 100.0] {
+            let r = Relaxation::fit(q, 0.2, 20.0).unwrap();
+            // (where the velocities hold at the lowest frequency)
+            assert!(r.unrelaxed(0.2).sqrt() < 1.5);
+        }
+        assert!(Relaxation::fit(0.99 * LEAST, 0.2, 20.0).is_err());
+    }
 
     #[test]
     fn the_quality_factor_is_nearly_constant_in_the_band() {

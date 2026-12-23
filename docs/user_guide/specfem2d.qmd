@@ -70,7 +70,7 @@ The run begins `1.5 / frequency` before the first source's time 0, or at the fir
 
 ## Record strain along a cable
 
-A `cable()` records the strain along itself, averaged over its gauge length, as an interrogator does. It may bend.
+A `cable()` records the strain along itself, averaged over its gauge length, as an interrogator does. It may bend. On uneven ground, let it follow the corners of the mesh, so that it stays in the ground: `sf2.cable(mesh.x[0], mesh.depth[0] + 1.0, ...)`.
 
 ```{python}
 fibre = sf2.cable([100.0, 1000.0], 1.0, spacing=5.0, gauge_length=10.0)  # m

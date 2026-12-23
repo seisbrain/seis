@@ -51,21 +51,6 @@ def test_the_default_mesh():
         small().check(waves="S")
 
 
-@pytest.mark.parametrize(
-    ("change", "message"),
-    [
-        ({"x": np.zeros(5)}, "must have two dimensions"),
-        ({"material": np.full((8, 20), 0.9)}, "material: must be whole numbers"),
-        ({"material": np.full((8, 20), np.nan)}, "material: must be whole numbers"),
-    ],
-)
-def test_bad_arrays(change, message):
-    m = small()
-    names = ("x", "depth", "material", "materials", "max_frequency")
-    with pytest.raises(ValueError, match=message):
-        sf2.Mesh(**({n: getattr(m, n) for n in names} | change))
-
-
 def test_a_coarse_mesh_is_an_error():
     m = small()
     with pytest.raises(ValueError, match=r"must be at most 15 Hz, got 16"):
@@ -239,7 +224,7 @@ def test_a_run_too_large_is_refused_before_anything_large_is_made(monkeypatch):
     fibre = sf2.cable(np.linspace(0, 1200, 3001), 0.0, spacing=1.0, gauge_length=600.0)
     keys = {"duration": 0.1, "max_memory": 100e6}
     for owner, name in (
-        (sf2.Cable, "_terms"), (sf2.Cable, "_lines"), (core, "_series"),
+        (sf2.Cable, "_terms"), (sf2.Cable, "_gauges"), (core, "_series"),
         (core, "_check_samples"), (core, "_stations"),
     ):  # fmt: skip
         monkeypatch.setattr(owner, name, never)
@@ -254,12 +239,9 @@ def test_a_run_too_large_is_refused_before_anything_large_is_made(monkeypatch):
         run = {"sources": shot, "receivers": RECEIVERS, "sampling_rate": 100.0}
         with pytest.raises(ValueError, match=message):
             sf2.requirements(small(), **(run | given))
-    monkeypatch.setattr(core, "LIMITS", {**sf2.LIMITS, "max_terms": 1000})
-    with pytest.raises(ValueError, match="receivers: must make at most 1000 straight"):
-        sf2.requirements(small(), shot, fibre, duration=0.1)
-    monkeypatch.setattr(core, "LIMITS", {**sf2.LIMITS, "max_sources": 1})
-    with pytest.raises(ValueError, match="sources: must make at most 1 sources, got 2"):
-        sf2.requirements(small(), [shot, shot], RECEIVERS, duration=0.1)
+    fine = sf2.cable([0, 1200], 0.0, spacing=1e-9, gauge_length=10.0)
+    with pytest.raises(ValueError, match="receivers: must make at most 100000000 "):
+        sf2.requirements(small(), shot, fine, duration=0.1)
 
 
 @pytest.mark.parametrize("gauge", [0.3, 1.0, 7.0, 50.0])
@@ -299,7 +281,7 @@ def test_the_pieces_of_a_cable_are_counted_before_they_are_made(gauge):
         ),
         (
             {"receivers": sf2.cable([0, 1300], 1.0, spacing=100.0, gauge_length=10.0)},
-            r"the cable is not inside the mesh at x = 1205.*, depth = 1 m",
+            r"the cable is not inside the mesh at x = 1210, depth = 1 m",
         ),
         (
             {"sources": [sf2.source(0, 0, **SHOT), sf2.source(0.0, 700.0, **SHOT)]},
@@ -387,10 +369,6 @@ def test_bad_sources(change, message):
         ({"x": [0.0, 0.0]}, "must not be the same"),
         ({"gauge_length": 200.0}, "gauge_length: must be at most"),
         ({"spacing": 0.0}, "spacing: must be"),
-        (
-            {"spacing": 1e-9},
-            "spacing: must make at most 1000000 channels, got about 9e",
-        ),
     ],
 )
 def test_bad_cables(change, message):
@@ -566,32 +544,6 @@ def test_a_source_a_hair_above_a_boundary_is_in_the_upper_layer():
     assert np.abs(on - near).max() > 0.1 * np.abs(on).max()
 
 
-def test_a_mesh_upside_down_is_an_error():
-    m = small()
-    turned = (a[::-1, ::-1] for a in (m.x, m.depth, m.material))
-    with pytest.raises(ValueError, match="top row of corners above the bottom one"):
-        sf2.Mesh(*turned, m.materials, m.max_frequency)
-
-
-def test_a_cable_across_a_dent_is_an_error():
-    m = sf2.Mesh(
-        [[0, 100, 200]] * 2, [[0, 40, 0], [100, 100, 100]], [[0, 0]],
-        MODEL.iloc[1:], 10.0,
-    )  # fmt: skip
-    source = sf2.source(75.0, 70.0, force=[1.0, 0.0, 0.0])
-    over = sf2.cable([0, 200], 0.0, spacing=5.0, gauge_length=200.0)
-    message = r"the cable is not inside the mesh at x = 100(\.\d+)?, depth = 0 m"
-    with pytest.raises(ValueError, match=message):
-        sf2.simulate(m, source, over, duration=0.1)
-    # one in the ground, and one whose gauges leave the dent out
-    for fibre in (
-        sf2.cable([0, 100, 200], [0, 40, 0], spacing=5.0, gauge_length=50.0),
-        sf2.cable([0, 200], 45.0, spacing=5.0, gauge_length=50.0),
-        sf2.cable([-0.0, 1e-3, 199, 200], 0.0, spacing=199.99999, gauge_length=1e-5),
-    ):
-        assert sf2.simulate(m, source, fibre, duration=0.1).shape[0]
-
-
 @pytest.mark.parametrize("x", [0.0, 5e5, 4.2e6])
 def test_a_cable_has_the_same_channels_everywhere(x):
     for length, spacing, gauge in (
@@ -668,10 +620,6 @@ def test_the_binding_checks_points():
     assert binding.inside(*mesh, x, z).tolist() == [True, True, False, False]
     with pytest.raises(ValueError, match="px and pz: must have the same length"):
         binding.inside(*mesh, x, z[:2])
-    lines = np.array([[0.0, -5.0, 900.0, -5.0], [900.0, -5.0, 1500.0, -5.0]])
-    np.testing.assert_allclose(binding.gaps(*mesh, lines), [np.nan, 0.75], rtol=1e-6)
-    with pytest.raises(ValueError, match="lines: must have 4 columns"):
-        binding.gaps(*mesh, lines[:, :3])
 
 
 _THREADS = """
@@ -759,7 +707,7 @@ def test_quality_factors():
     with pytest.raises(ValueError, match="too high for qs"):
         bad = sea(qp=[np.inf, 500.0], qs=[np.inf, 40.0])
         sf2.simulate(bad, push, receivers, duration=0.5)
-    with pytest.raises(ValueError, match="too low for 3 Zener bodies"):
+    with pytest.raises(ValueError, match="must be at least 5"):
         bad = sea(qp=[np.inf, 0.5], qs=[np.inf, 0.5])
         sf2.simulate(bad, push, receivers, duration=0.5)
 

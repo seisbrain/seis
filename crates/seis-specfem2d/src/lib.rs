@@ -53,14 +53,9 @@ pub enum Error {
     /// Quality factors that no Zener bodies give.
     #[error("{0}")]
     Attenuation(String),
-    /// The motion grew without bound.
-    #[error("the simulation became unstable at {time} s: the time step of {step} s is too long")]
-    Unstable {
-        /// When it was noticed (s after the first step).
-        time: String,
-        /// The time step (s).
-        step: String,
-    },
+    /// The motion is not made of numbers any more.
+    #[error("the motion is too large for numbers {0} s after the start; are the forces?")]
+    TooLarge(String),
 }
 
 /// The result of this crate's functions.

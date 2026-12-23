@@ -42,8 +42,8 @@ the mesh are not in it: `simulate()` describes them.
 LIMITS = Defaults(dict(_specfem2d.LIMITS))
 """
 Largest sizes of a run (read-only): ``max_elements`` of a mesh,
-``max_channels`` of a cable, ``max_terms``, two for each straight piece of
-each gauge, ``max_sources``, ``max_steps`` and ``max_values`` of an output or
+``max_terms``, two for each straight piece of each gauge or one for each
+channel, ``max_steps`` and ``max_values`` of an output or
 of all source time functions. `simulate()` stops earlier, at its
 ``max_memory`` and ``max_element_steps``.
 """
@@ -91,11 +91,10 @@ SAMPLES = 4
 #: a record.)
 REACH, TAPER = 12, 18.0
 
-#: Memory (bytes, measured) that a run takes for each sample of a source time
-#: function of the caller's while its spectrum is checked, for each step while
-#: the time function of a source is made, a named one and one from samples, and
-#: for each source, trace and row of motion.
-_OF_SAMPLE, _OF_STEP, _OF_OWN_STEP = 80, 50, 200
+#: Memory (bytes, measured) that a run takes for each step of a named source
+#: time function, for each step or sample of the caller's own, and for each
+#: source, trace and row of motion.
+_OF_STEP, _OF_SAMPLE = 50, 200
 _OF_SOURCE, _OF_TRACE, _OF_TERM = 3000, 700, 150
 
 #: The quality factors hold from the middle frequency, which is the mesh's
@@ -315,9 +314,11 @@ class Cable:
     def distance(self) -> np.ndarray:
         """Where the channels are along the fibre (m from its first point):
         the middles of all gauges that fit on it."""
+        return 0.5 * self.gauge_length + self.spacing * np.arange(self._channels())
+
+    def _channels(self) -> int:
         room = self._along()[-1] - self.gauge_length + self._slack()
-        n = math.floor(room / self.spacing) + 1
-        return 0.5 * self.gauge_length + self.spacing * np.arange(n)
+        return math.floor(room / self.spacing) + 1
 
     def _slack(self) -> float:
         """How far (m) the fibre may be longer than its length in numbers, as
@@ -356,8 +357,8 @@ class Cable:
         for each, and one more for each bend within."""
         bends = self._along()[1:-1]
         first = np.ceil((bends - self.gauge_length) / self.spacing).clip(0)
-        last = np.floor(bends / self.spacing).clip(None, len(self.distance) - 1)
-        return len(self.distance) + int(np.sum((last - first + 1).clip(0)))
+        last = np.floor(bends / self.spacing).clip(None, self._channels() - 1)
+        return self._channels() + int(np.sum((last - first + 1).clip(0)))
 
     def _pieces(self, low, high):
         """The straight pieces from ``low`` to ``high`` along the fibre: how
@@ -373,15 +374,6 @@ class Cable:
         start = np.where(k == 0, low[of], s[after - 1])
         stop = np.where(k == n[of] - 1, high[of], s[after])
         return ends, start, stop, after
-
-    def _lines(self) -> np.ndarray:
-        """The straight lines that the gauges cover, as x, z, x, z."""
-        low, high = self._gauges()
-        if self.spacing <= self.gauge_length:
-            low, high = low[:1], high[-1:]
-        _, start, stop, _ = self._pieces(low, high)
-        (xa, da), (xb, db) = self.positions(start), self.positions(stop)
-        return np.ascontiguousarray(np.array([xa, -da, xb, -db]).T)
 
     def _terms(self) -> tuple[np.ndarray, np.ndarray]:
         """The rows of motion that add up to each channel's strain: the length
@@ -424,8 +416,7 @@ def cable(x, depth, *, spacing: float, gauge_length: float) -> Cable:
     ------
     ValueError
         For fewer than two points or two points in one place, a gauge
-        length that is longer than the fibre, or more channels than
-        ``LIMITS["max_channels"]``.
+        length that is longer than the fibre.
 
     Examples
     --------
@@ -452,12 +443,6 @@ def cable(x, depth, *, spacing: float, gauge_length: float) -> Cable:
         raise ValueError(
             f"gauge_length: must be at most the length of the fibre "
             f"({along[-1]:g} m), got {out.gauge_length:g}"
-        )
-    channels = (along[-1] - out.gauge_length) / out.spacing
-    if channels >= LIMITS["max_channels"]:
-        raise ValueError(
-            f"spacing: must make at most {LIMITS['max_channels']} channels, "
-            f"got about {channels:.4g}"
         )
     return out
 
@@ -686,7 +671,6 @@ def _plan(
     sources = [sources] if isinstance(sources, Source) else list(sources)
     if not sources or not all(isinstance(s, Source) for s in sources):
         raise ValueError("sources: must be one or more source()s of this package")
-    _at_most("sources", len(sources), "max_sources", "sources")
     rows = np.array([_in_section(s, azimuth) for s in sources])
     # each kind of wave has its own part of a source; what rounding leaves of
     # the other is nothing
@@ -722,7 +706,7 @@ def _plan(
     if isinstance(receivers, Cable):
         if sh:
             raise ValueError("waves: SH waves do not stretch a cable in the section")
-        traces, terms, ways = len(receivers.distance), 2 * receivers._count(), {}
+        traces, terms, ways = receivers._channels(), 2 * receivers._count(), {}
     else:
         if sh and quantity == "pressure":
             raise ValueError("quantity: SH waves have no pressure")
@@ -753,8 +737,7 @@ def _plan(
     _at_most("duration", len(sources) * steps, "max_values", "steps of all sources")
     own = [len(s.source_time_function) for s in sources if s.sampling_rate is not None]
     memory = size["memory"] + 8 * (len(sources) * steps + traces * samples)
-    memory += (_OF_OWN_STEP if own else _OF_STEP) * steps
-    memory += _OF_SAMPLE * max(own, default=0)
+    memory += _OF_SAMPLE * max(steps, *own) if own else _OF_STEP * steps
     memory += _OF_SOURCE * len(sources) + _OF_TRACE * traces + _OF_TERM * terms
     needs = {
         "elements": size["elements"],
@@ -775,13 +758,15 @@ def _plan(
     for k, s in enumerate(sources):
         _check_samples(k, s, fmax)
     if isinstance(receivers, Cable):
-        lines = receivers._lines()
-        gaps = _specfem2d.gaps(*mesh._arrays(), lines)
-        if len(bad := np.flatnonzero(~np.isnan(gaps))):
-            (xa, za, xb, zb), t = lines[bad[0]], gaps[bad[0]]
+        # (a cavity or a valley is about an element wide at least)
+        reach, bends = receivers._gauges()[1][-1], receivers._along()
+        n = math.ceil(4 * reach / np.diff(mesh.x[0]).min()) + 1
+        way = np.union1d(bends[bends < reach], np.linspace(0, reach, n))
+        x, depth = receivers.positions(way)
+        if len(bad := np.flatnonzero(~_inside(mesh, x, depth))):
             raise ValueError(
                 f"receivers: the cable is not inside the mesh at "
-                f"x = {xa + t * (xb - xa):.10g}, depth = {-za - t * (zb - za):.10g} m"
+                f"x = {x[bad[0]]:.10g}, depth = {depth[bad[0]]:.10g} m"
             )
         distance = receivers.distance
         x, depth = receivers.positions(distance)

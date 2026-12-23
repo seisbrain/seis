@@ -18,16 +18,13 @@ pub const MAX_VALUES: usize = 2_000_000_000;
 /// Largest time step over [`Mesh::crossing_time`]. The largest step is 2 over
 /// the highest frequency of the discrete ground, which is at most that of its
 /// worst element alone. Over all shapes of an element and all velocities the
-/// step of one element is at least 0.57 of its crossing time.
+/// step of one element is at least 0.57 of its crossing time. With attenuation
+/// waves are up to 1.5 times as fast as `vp`: take at most 0.38 then.
 pub const MAX_COURANT: f64 = 0.5;
 
 /// How often the motion is searched for values out of bounds (steps).
 const WATCH: usize = 500;
-/// Most acceleration over what the forces of the sources give the points they
-/// act on. Those points are light, a small part of an element, so that waves
-/// are far below it, also after many steps between free edges.
-pub(crate) const MOST_GROWTH: f64 = 1e3;
-/// Largest acceleration at all.
+/// Largest acceleration.
 const MOST: f64 = 1e200;
 /// Largest part of a probe's direction: with motion below `MOST` a trace stays
 /// a number.
@@ -229,18 +226,6 @@ fn reads(
     }))
 }
 
-/// The largest acceleration (solids) and pressure (fluids) that are let
-/// through, from what the forces give the points they act on. Where a wave goes
-/// from one kind of matter into the other, its pressure is acceleration times
-/// density, velocity and a time between a step and the whole run.
-fn largest(mesh: &Mesh, [solid, fluid]: [f64; 2], dt: f64, steps: usize) -> [f64; 2] {
-    let stiff = mesh.materials().iter().map(|m| m.density * m.vp);
-    let (low, high) = stiff.fold((f64::MAX, 0.0f64), |(a, b), z| (a.min(z), b.max(z)));
-    let long = dt * steps as f64;
-    [solid + fluid / (low * dt), fluid + solid * high * long]
-        .map(|most| (MOST_GROWTH * most).min(MOST))
-}
-
 /// The traces of `probes`, one after the other, `(steps - 1) / every + 1`
 /// samples each, from the motion the `sources` make in a mesh at rest.
 ///
@@ -251,7 +236,7 @@ fn largest(mesh: &Mesh, [solid, fluid]: [f64; 2], dt: f64, steps: usize) -> [f64
 /// # Errors
 ///
 /// For settings, sources or places that are not allowed, attenuation that
-/// cannot be, and a simulation that becomes unstable.
+/// cannot be, and a motion too large for numbers.
 pub fn simulate(
     mesh: &Mesh,
     sources: &[Source],
@@ -300,16 +285,6 @@ pub fn simulate(
 
     let mut solver = Solver::new(mesh, waves, &settings.band, settings.absorbing, dt)?;
     let (mut on_solid, mut on_fluid) = (Vec::new(), Vec::new());
-    let mut kick = [0.0f64; 2];
-    for (k, weights) in pushes.iter().enumerate() {
-        let peak = series[k * steps..(k + 1) * steps]
-            .iter()
-            .fold(0.0, |m: f64, v| m.max(v.abs()));
-        for (sum, k) in kick.iter_mut().zip(solver.kick(weights)) {
-            *sum += k * peak;
-        }
-    }
-    let most = largest(mesh, kick, dt, steps);
     for step in 0..steps {
         on_solid.clear();
         on_fluid.clear();
@@ -336,11 +311,8 @@ pub fn simulate(
                         .sum();
                 });
         }
-        if (step % WATCH == WATCH - 1 || step + 1 == steps) && !solver.sound(most) {
-            return Err(Error::Unstable {
-                time: format!("{:.6}", step as f64 * dt),
-                step: format!("{dt:e}"),
-            });
+        if (step % WATCH == WATCH - 1 || step + 1 == steps) && !solver.sound(MOST) {
+            return Err(Error::TooLarge(format!("{:.6}", step as f64 * dt)));
         }
     }
     Ok(data)

@@ -6,8 +6,7 @@
 //! material (int64, ``(nz, nx)``, -1 for a cavity) and the columns of the
 //! materials (a ``vs`` of 0 is a fluid, a quality factor of inf no
 //! attenuation); ``check_mesh`` checks it and measures it, ``inside`` tells
-//! which points are in it and ``gaps`` where straight lines leave it.
-//! ``simulate`` runs.
+//! which points are in it. ``simulate`` runs.
 //! Sources are rows of x, z, the three parts of a force (x, y, z) and the
 //! five of a moment tensor (xx, zz, xz, xy, yz), with a row of ``series``
 //! each. A trace adds the motion at the rows
@@ -22,19 +21,15 @@ use numpy::{Ix1, Ix2, PyArray1, PyReadonlyArray};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use rayon::prelude::*;
-use seis_specfem2d::{Band, Error, Material, Mesh, Probe, Quantity, Settings, Source, Waves};
+use seis_specfem2d::{Band, Material, Mesh, Probe, Quantity, Settings, Source, Waves};
 use seis_specfem2d::{memory, simulate};
 
 use crate::common::{
     Addresses, Columns, array_arg, count, detach, functions, offsets, slice, value_error, view,
 };
 
-/// Most rows of ``terms``.
+/// Most rows of ``terms`` and of ``sources``.
 const MAX_TERMS: usize = 100_000_000;
-/// Most channels of a cable.
-const MAX_CHANNELS: usize = 1_000_000;
-/// Most sources.
-const MAX_SOURCES: usize = 1_000_000;
 
 /// The mesh from its arrays.
 fn mesh(
@@ -182,35 +177,6 @@ fn inside<'py>(
     Ok(PyArray1::from_vec(py, found))
 }
 
-/// Where each straight line, a row x, z, x, z of ``lines``, first leaves the
-/// solid: the middle of that part, 0 at its first point and 1 at its last;
-/// NaN if it never does.
-#[pyfunction]
-#[allow(clippy::too_many_arguments)]
-fn gaps<'py>(
-    py: Python<'py>,
-    x: &Bound<'py, PyAny>,
-    z: &Bound<'py, PyAny>,
-    material: &Bound<'py, PyAny>,
-    vp: &Bound<'py, PyAny>,
-    vs: &Bound<'py, PyAny>,
-    density: &Bound<'py, PyAny>,
-    qp: &Bound<'py, PyAny>,
-    qs: &Bound<'py, PyAny>,
-    lines: &Bound<'py, PyAny>,
-) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let mesh = mesh(x, z, material, [vp, vs, density, qp, qs])?;
-    let lines: PyReadonlyArray<f64, Ix2> = array_arg(lines, "lines")?;
-    let lines = rows::<4>(view(&lines, "lines")?, "lines", MAX_TERMS)?;
-    let found = detach(py, || {
-        lines
-            .par_iter()
-            .map(|&[x0, z0, x1, z1]| mesh.gap([x0, z0], [x1, z1]).unwrap_or(f64::NAN))
-            .collect::<Vec<_>>()
-    })?;
-    Ok(PyArray1::from_vec(py, found))
-}
-
 /// Run a simulation. Returns a dict of ``data``, ``(traces, samples)``.
 #[pyfunction(name = "simulate")]
 #[pyo3(signature = (
@@ -249,7 +215,7 @@ fn simulate_py<'py>(
         other => return Err(value_error(format!("quantity: unknown {other:?}"))),
     };
     let sources: PyReadonlyArray<f64, Ix2> = array_arg(sources, "sources")?;
-    let sources: Vec<Source> = rows::<10>(view(&sources, "sources")?, "sources", MAX_SOURCES)?
+    let sources: Vec<Source> = rows::<10>(view(&sources, "sources")?, "sources", MAX_TERMS)?
         .into_iter()
         .map(|[x, z, fx, fy, fz, xx, zz, xz, xy, yz]| Source {
             x,
@@ -298,14 +264,7 @@ fn simulate_py<'py>(
     let data = detach(py, || {
         simulate(&mesh, &sources, series, &probes, quantity, &settings)
     })?
-    .map_err(|e| match e {
-        // (the time step is no parameter in Python)
-        Error::Unstable { .. } => value_error(format!(
-            "{e}; a sampling_rate above {:.6} Hz makes it shorter",
-            1.0 / dt
-        )),
-        e => value_error(e),
-    })?;
+    .map_err(value_error)?;
     let samples = data.len().checked_div(probes.len()).unwrap_or(0);
     let data = Array::from_shape_vec((probes.len(), samples), data).map_err(value_error)?;
     let cols = Columns::new(py);
@@ -316,11 +275,9 @@ fn simulate_py<'py>(
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    functions!(m; check_mesh, inside, gaps, simulate_py);
+    functions!(m; check_mesh, inside, simulate_py);
     let limits = PyDict::new(m.py());
     limits.set_item("max_elements", seis_specfem2d::mesh::MAX_ELEMENTS)?;
-    limits.set_item("max_sources", MAX_SOURCES)?;
-    limits.set_item("max_channels", MAX_CHANNELS)?;
     limits.set_item("max_terms", MAX_TERMS)?;
     limits.set_item("max_steps", seis_specfem2d::MAX_STEPS)?;
     limits.set_item("max_values", seis_specfem2d::MAX_VALUES)?;

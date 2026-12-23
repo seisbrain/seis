@@ -647,7 +647,7 @@ reference:
         - source.satsi.LIMITS
         - source.satsi.MAX_CONDITION_NUMBER
     - title: Catalog
-      desc: Completeness magnitudes and b-values of catalogs, declustering, and planes of events.
+      desc: Completeness magnitudes and b-values of catalogs, declustering, the ETAS model, and planes of events.
       contents:
         - catalog.completeness_magnitude
         - catalog.completeness_magnitude_arrays

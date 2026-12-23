@@ -460,9 +460,8 @@ class TestVelocity:
             dispersion(table, [1.0, 2.0])
         data = examples.make_synthetic(n_events=1)
         crust = hypo.CrustModel.layered(np.array([vp]), np.zeros(1))
-        with pytest.raises(ValueError, match=got):
-            slow = hypo.CrustModel.layered(np.array([8.0]), np.zeros(1))
-            hypo.locate(data.catalog, data.inventory, crust if refused else slow)
+        with pytest.raises(ValueError, match=got) if refused else nullcontext():
+            hypo.locate(data.catalog, data.inventory, crust)
 
     def test_a_checked_model_is_a_new_table(self):
         depth, vp = np.array([0.0, 4.0]), np.array([5000.0, 6000.0])

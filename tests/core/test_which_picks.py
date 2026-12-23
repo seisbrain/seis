@@ -78,7 +78,7 @@ def _nonlinloc(d, t):
 
 
 def _ph2dt(d, t):
-    kw = dict(min_links=1, min_observations=1, max_separation=50000.0)
+    kw = dict(min_obs=1, max_separation=50000.0)
     return hypodd.ph2dt_differential_times(t, d.inventory, **kw)
 
 

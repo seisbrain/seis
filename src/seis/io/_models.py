@@ -23,7 +23,6 @@ import pandas as pd
 from seis._patch import Patch, Spool
 from seis._seis import common as _common
 from seis._seis import growclust as _growclust
-from seis._seis import hypodd as _hypodd
 from seis._seis import hypoinverse as _hyp
 from seis._seis import nonlinloc as _nll
 from seis._seis import taup as _taup
@@ -360,13 +359,13 @@ def _sniff_model(src: Source, kind: str | None) -> bool:
 
 
 def _read_hypodd_inp(src: Source, kind: str) -> pd.DataFrame:
-    from seis.locate.hypodd.io import _velocity_model_of
+    from seis.locate.hypodd.io import _velocity_model_of, read_hypodd_inp
 
     try:
-        inp = _hypodd.parse_hypodd_inp(src.text())
+        inp = read_hypodd_inp(text=src.text())
     except ValueError as e:
         raise ValueError(f"{src.name}: not a hypoDD.inp file: {e}") from e
-    return _velocity_model_of(inp, src.name)
+    return _velocity_model_of(inp["velocity_model"], src.name)
 
 
 # -------------------------------------------------------------------- TauP

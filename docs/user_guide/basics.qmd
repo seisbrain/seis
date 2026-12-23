@@ -33,10 +33,9 @@ What every program takes and returns, in which units. The location, relocation a
 
   | Function | Takes | Returns |
   |---|---|---|
-  | `hdd.relocate_tables` | a catalog or event tables, stations and differential times | one DataFrame row per event: its new location, errors and status |
   | `octo.associate_tables` | pick and station DataFrames shaped like PyOcto's, in m | PyOcto-shaped events and assignments, in m |
 
-- **Arrays:** most programs also have an `_arrays` form on numpy arrays, for pipelines that skip catalogs (`locate_arrays`, `relocate_arrays`, `focal_mechanisms_arrays`, `associate_arrays`). It also returns what a catalog cannot hold, such as NonLinLoc's pdf samples. Numbers come back as numpy arrays and text columns as pyarrow string arrays (numpy arrays from HASH): `.to_pylist()` (or `.as_py()` of one value) gives Python strings.
+- **Arrays:** most programs also have an `_arrays` form on numpy arrays, for pipelines that skip catalogs (`locate_arrays`, `focal_mechanisms_arrays`, `associate_arrays`). It also returns what a catalog cannot hold, such as NonLinLoc's pdf samples. Numbers come back as numpy arrays and text columns as pyarrow string arrays (numpy arrays from HASH): `.to_pylist()` (or `.as_py()` of one value) gives Python strings.
 - **Read:** picks, each event's preferred origin (else its last) and its arrivals. Of each event, the first P and the first S pick at a station are used, and picks whose evaluation status is rejected are not ([Check your picks](check_picks.qmd)).
 - **Phases:** first arrivals only: `P`, `Pg`, `Pn`, `Pb`, `P*` and the same for S (`seis.core.select.FIRST_ARRIVALS`). Depth and core phases (`pP`, `PKP`) are ignored.
 
@@ -120,11 +119,11 @@ Every program uses the same names:
 
 | | Rule | Example |
 |---|---|---|
-| Functions | `<verb>` for catalogs and event tables, `<verb>_arrays` for numpy arrays, `<verb>_tables` only where noted above; a program with a `SETTINGS` has `<verb>` alone | `hdd.relocate`, `hdd.relocate_tables`, `hdd.relocate_arrays` |
+| Functions | `<verb>` for catalogs and event tables, `<verb>_arrays` for numpy arrays, `<verb>_tables` only where noted above; a program with a `SETTINGS` has `<verb>` alone | `hypo.locate`, `hypo.locate_arrays` |
 | Inputs | events, then `stations`; the rest as in the table at the top | `hypo.locate(cat, inv, model)` |
 | Results | the kind of the input, which is never changed; convert with `core.to_catalog`, `core.to_pydantic`, `core.to_tables` | `core.to_catalog(hypo.locate(tables, ...))` |
 | Status | `STATUS` maps the codes of the `status` column | `seis.source.hash.STATUS` |
-| Limits | `LIMITS` holds the largest inputs a call takes | `seis.locate.hypodd.LIMITS["max_events"]` |
+| Limits | `LIMITS` holds the largest inputs a call takes | `seis.locate.nonlinloc.LIMITS["max_picks"]` |
 | Warnings | one class per kind, the same for every program | `seis.warnings.EventSkippedWarning` |
 
 Every quantity is in SI base units (m, s, m/s, kg/m³, N·m, J, Pa, Hz), and names carry no unit suffixes (`max_station_distance=120000.0`). In short:

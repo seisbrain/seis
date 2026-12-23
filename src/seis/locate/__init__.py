@@ -14,10 +14,8 @@ One subpackage per program, imported by name:
 `invert_velocity_model()` finds the velocities of a layered model and the
 station delays from the arrival times of a catalog, for the programs above.
 
-The relocation programs share their inputs: `events_table()` gives the
-starting locations of a catalog as the events table that HypoDD's
-``relocate_tables`` takes, `catalog_differential_times()` makes the
-differential time table from catalog picks (its columns are in the
+The relocation programs share their input: `catalog_differential_times()` makes
+the differential time table from catalog picks (its columns are in the
 [io guide](../user-guide/io.qmd#differential-times)) and
 `check_differential_times()` validates one, such as cross-correlation
 times of `seis.waveform.correlation_differential_times()`.
@@ -40,7 +38,6 @@ from seis import _lazy
 from seis.core._relative import (
     catalog_differential_times,
     check_differential_times,
-    events_table,
 )
 from seis.locate._velocity import (
     VELOCITY_DEFAULTS,
@@ -58,6 +55,5 @@ __all__ = [
     "VELOCITY_LIMITS",
     "catalog_differential_times",
     "check_differential_times",
-    "events_table",
     "invert_velocity_model",
 ]

@@ -1,25 +1,22 @@
 """
-Catalog reading and result rows of `seis.locate.hypodd`, on the shared
-event tables (`seis.core.tables`): ObsPy and pydantic
-catalogs and event tables are all accepted.
+HypoDD's arrays from event, station and differential-time tables, and the result
+rows from its arrays.
 
-HypoDD reads event depths, layer tops and station elevations in one
-frame whose surface is depth 0: stations below it are put on it, and the
-first layer extends upward (its top is not used); the port treats
-sources above it as air quakes. seis puts that surface at the top of
-the model (``velocity_model.depth.iloc[0]``, m below sea level), the datum.
-Depths and elevations stay relative to sea level here, as in every
-interface of seis; `seis.locate.hypodd.relocate_arrays()` converts them to
-the datum once.
+HypoDD reads event depths, layer tops and station elevations in one frame whose
+surface is depth 0: stations below it are put on it, and sources above it are air
+quakes. `seis.locate.hypodd.relocate()` puts that surface at the top of the
+velocity model; here depths and elevations are from sea level.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
 
+from seis._seis import hypodd as _hypodd
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import require_columns
@@ -28,7 +25,6 @@ from seis.core._relative import (
     check_differential_times,
     dt_events,
     dt_table,
-    station_codes,
     travel_time_differences,
 )
 from seis.core.select import (
@@ -36,9 +32,7 @@ from seis.core.select import (
     phase_codes,
     phase_picks,
     pick_weights,
-    preferred_magnitudes,
     relative_seconds,
-    standard_deviation,
     timed_picks,
     usable_origins,
 )
@@ -50,47 +44,82 @@ from seis.core.stations import (
     receiver_elevation,
 )
 from seis.core.times import epoch_seconds
-from seis.core.velocity import _checked_1d
 from seis.locate._relocated import carried_arrivals
 from seis.warnings import (
     DataSkippedWarning,
     EventSkippedWarning,
+    LocationFailedWarning,
     MissingStationWarning,
 )
 
 PROGRAM = "hypodd"
-
-#: Longest station code of the HypoDD files.
-STATION_CODE_LENGTH = 7
-
-#: Status of events that are not given to HypoDD (incomplete origin).
-SKIPPED = -1
 
 #: Largest difference (s) between ``dt`` and ``travel_time_1 -
 #: travel_time_2`` in a differential time table (the core table rounds
 #: travel times to microseconds).
 DT_TOLERANCE = 2e-6
 
+#: Factor from HypoDD's east and north errors, 1.96 standard deviations each,
+#: to the semi-axes of the horizontal ellipse that holds 95% of a bivariate
+#: normal with uncorrelated east and north errors (HypoDD gives no covariance):
+#: sqrt(-2 ln 0.05) = 2.4477 standard deviations. Per-axis 1.96 sigma would
+#: hold 1 - exp(-1.96**2 / 2) = 85.4%.
+_ELLIPSE_95 = math.sqrt(-2.0 * math.log(0.05)) / 1.96
 
-#: What to do instead of giving HypoDD a 3D velocity model.
-THREE_D_ALTERNATIVE = (
-    "relocate with seis.locate.growclust.relocate and travel-time grids of the 3D "
-    "model (grids=)"
+#: The event status of the events of a cluster that failed numerically
+#: (``EVENT_STATUS``).
+_CLUSTER_FAILED = 9
+
+#: The weight below which the crate does not use a differential time.
+MIN_WEIGHT = 1e-5
+
+#: The columns of a ``schedule``, in the order of a line of hypoDD.inp.
+SCHEDULE_COLUMNS = (
+    "n_iterations",
+    "weight_cc_p",
+    "weight_cc_s",
+    "max_residual_cc",
+    "max_separation_cc",
+    "weight_ct_p",
+    "weight_ct_s",
+    "max_residual_ct",
+    "max_separation_ct",
+    "damping",
 )
 
 
-def checked_model(model) -> pd.DataFrame:
-    """A 1D velocity model, a table or a path, checked; 3D models are
-    refused."""
-    return _checked_1d(model, "HypoDD", THREE_D_ALTERNATIVE)
+def schedule_frame(sets: np.ndarray) -> pd.DataFrame:
+    """The binding's iteration sets as a ``schedule``."""
+    frame = pd.DataFrame(sets, columns=list(SCHEDULE_COLUMNS))
+    return frame.astype({"n_iterations": "int64"})
 
 
-def model_columns(model) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Layer tops (m below the datum), vp and vs (m/s) of a 1D model
-    (`checked_model()`)."""
-    model = checked_model(model)
-    depth = model["depth"].values
-    return depth - depth[0], model["vp"].values, model["vs"].values
+def schedule_array(schedule: pd.DataFrame) -> np.ndarray:
+    """The binding's iteration sets of a ``schedule``. ``ValueError`` for a
+    column that it hasn't."""
+    require_columns(schedule, SCHEDULE_COLUMNS, "schedule")
+    for name in schedule.columns:
+        if name not in SCHEDULE_COLUMNS:
+            there = ", ".join(SCHEDULE_COLUMNS)
+            raise ValueError(f"schedule: no column {name!r}; there are {there}")
+    return schedule[list(SCHEDULE_COLUMNS)].to_numpy(np.float64)
+
+
+def check_weights(schedule: pd.DataFrame, columns: dict[str, dict]) -> None:
+    """``ValueError`` if no iteration of ``schedule`` has a weight for any of the
+    times given (`differential_time_columns()`): the events would be relocated by
+    no time at all."""
+    used = [
+        f"weight_{kind}_{phase}"
+        for kind, of in columns.items()
+        for phase, code in (("p", 0), ("s", 1))
+        if ((of["phase"] == code) & (of["weight"] >= MIN_WEIGHT)).any()
+    ]
+    if used and not schedule.loc[schedule["n_iterations"] > 0, used].any(axis=None):
+        raise ValueError(
+            "schedule: no set of iterations has a weight for the differential times "
+            f"given ({', '.join(used)})"
+        )
 
 
 @dataclass
@@ -99,125 +128,68 @@ class Inputs:
 
     #: The catalog's event tables.
     tables: T.EventTables
-    #: Event ids of the events table (one per event of the tables).
-    all_ids: np.ndarray
-    #: Row in the events table of each event given to HypoDD.
-    rows: np.ndarray
     #: Event id of each event given to HypoDD.
     event_ids: np.ndarray
     #: Event columns (``id``: events-table row + 1; time in s since 1970;
-    #: depth in m below sea level; errors in m; NaN when unknown).
+    #: depth in m below sea level).
     events: dict[str, np.ndarray]
     #: Reference origin of each event given to HypoDD, indexed by event id
     #: (`seis.core.select.usable_origins()`).
     origins: pd.DataFrame
     #: (network, station) of each station row.
     station_keys: list[tuple[str, str]]
-    #: HypoDD station code of each station row.
-    codes: list[str]
     #: The latitude, longitude and receiver elevation (m above sea level) of
     #: each station row (`seis.core.stations.first_channels()`).
     stations: dict[str, np.ndarray]
-    #: Why each events-table row was skipped ('' for the events given to
-    #: HypoDD).
-    reasons: list[str]
-    #: The reference origin of each events-table row: ``time`` (int64 ns,
-    #: the minimum int64 for none), ``latitude``, ``longitude`` and
-    #: ``depth`` (m below sea level; NaN for none).
-    start: dict[str, np.ndarray]
-
-
-#: The columns of an events table (`seis.locate.events_table()`) that
-#: HypoDD reads.
-EVENT_COLUMNS = ("event_id", "time", "latitude", "longitude", "depth")
-
-
-def events_input(catalog):
-    """``catalog`` as `collect()` reads it: an events table
-    (`seis.locate.events_table()`, its columns checked) becomes the event
-    tables it is; anything else is returned as given."""
-    if isinstance(catalog, pd.DataFrame):
-        require_columns(catalog, EVENT_COLUMNS, "events")
-        return {"events": catalog}
-    return catalog
 
 
 def collect(
-    catalog,
-    stations: StationsLike,
-    data: pd.DataFrame | None = None,
-    read_picks: bool = True,
+    tables: T.EventTables, stations: StationsLike, data: pd.DataFrame | None = None
 ) -> Inputs:
     """
-    The events of ``catalog`` (anything `seis.core.tables.to_tables()`
-    reads) whose
-    reference origin (preferred, else last) has a time, latitude,
-    longitude and depth, and the stations of ``data`` (rows with network and
-    station: the picks, by default), in HypoDD's terms (one row per network
-    and station, at its first listed channel); the other events are skipped
-    with an `EventSkippedWarning`. Without
-    ``read_picks`` the picks and arrivals are not read (`catalog_picks()`
-    then finds none).
+    The events whose reference origin (preferred, else last) has a time,
+    latitude, longitude and depth, and the stations of ``data`` (rows with
+    network and station: the picks, by default), one row per network and
+    station, at its first listed channel; the other events are skipped with an
+    `EventSkippedWarning`.
     """
-    tables = T.to_tables(catalog, read_picks=read_picks)
-    ev = tables.events
-    ids = ev["event_id"].to_numpy(dtype=object)
+    ids = tables.events["event_id"].to_numpy(dtype=object)
     ref, usable, missing = usable_origins(tables)
-
-    def value(name):
-        return ref[name].to_numpy(dtype=np.float64)
-
-    ns = ref["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
-    lat, lon, depth = value("latitude"), value("longitude"), value("depth")
-    reasons = []
-    for i in range(len(ids)):
+    skipped = []
+    for i in np.flatnonzero(~usable):
         absent = [k for k, m in missing.items() if m[i]]
-        if len(absent) == len(missing):
-            reasons.append("no origin")
-        else:
-            reasons.append(f"no {', '.join(absent)} in its origin" if absent else "")
-    rows = np.flatnonzero(usable)
+        none = len(absent) == len(missing)
+        why = "no origin" if none else f"no {', '.join(absent)} in its origin"
+        skipped.append(f"{ids[i]} ({why})")
     _warn.warn_events(
         EventSkippedWarning,
         "without a complete origin left out (returned unchanged)",
-        [f"{ids[i]} ({reasons[i]})" for i in range(len(ids)) if reasons[i]],
+        skipped,
     )
     used = keys(tables.picks if data is None else data, "network", "station")
     first = at_sea_level(first_channels(channel_table(stations), used))
-    names = list(zip(first["network"], first["station"], strict=True))
-    codes = station_codes(names, STATION_CODE_LENGTH)
-    cols = {
-        "id": rows.astype(np.int64) + 1,
-        "time": epoch_seconds(ns[rows].astype("datetime64[ns]")),
-        "latitude": lat[rows],
-        "longitude": lon[rows],
-        "depth": depth[rows],
-        "magnitude": preferred_magnitudes(tables).to_numpy(dtype=np.float64)[rows],
-        "horizontal_error": standard_deviation(
-            value("horizontal_uncertainty"), value("confidence_level"), 2
-        )[rows],
-        "depth_error": standard_deviation(
-            value("depth_uncertainty"), value("depth_confidence_level")
-        )[rows],
-        "rms": value("standard_error")[rows],
-    }
+    rows = np.flatnonzero(usable)
+    ref = ref.iloc[rows].set_index("event_id", drop=False)
     return Inputs(
         tables=tables,
-        all_ids=ids,
-        rows=rows,
         event_ids=ids[rows],
-        events={k: np.ascontiguousarray(v) for k, v in cols.items()},
-        origins=ref.iloc[rows].set_index("event_id", drop=False),
-        station_keys=names,
-        codes=[codes[k] for k in names],
+        events={
+            "id": rows.astype(np.int64) + 1,
+            "time": epoch_seconds(ref["time"].to_numpy(dtype="datetime64[ns]")),
+            **{k: _floats(ref[k]) for k in ("latitude", "longitude", "depth")},
+        },
+        origins=ref,
+        station_keys=list(zip(first["network"], first["station"], strict=True)),
         stations={
-            "latitude": np.ascontiguousarray(first["latitude"].to_numpy(np.float64)),
-            "longitude": np.ascontiguousarray(first["longitude"].to_numpy(np.float64)),
+            "latitude": _floats(first["latitude"]),
+            "longitude": _floats(first["longitude"]),
             "elevation": receiver_elevation(first),
         },
-        reasons=reasons,
-        start={"time": ns, "latitude": lat, "longitude": lon, "depth": depth},
     )
+
+
+def _floats(column: pd.Series) -> np.ndarray:
+    return np.ascontiguousarray(column.to_numpy(np.float64))
 
 
 def catalog_picks(inputs: Inputs) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
@@ -317,6 +289,12 @@ def checked_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
             'times of catalogs, .assign(kind="cc") to those of cross-correlation'
         )
     require_columns(table, ("weight",), "differential times")
+    if not len(table):
+        raise ValueError(
+            "differential times: nothing to relocate, as the table has no rows: it is "
+            "of a single event, of a selection that matches none, or of limits "
+            "(min_obs, max_separation) that leave no pair"
+        )
     values = table["dt"].to_numpy(np.float64)
     if {"travel_time_1", "travel_time_2"} <= set(table.columns):
         tt1 = table["travel_time_1"].to_numpy(np.float64)
@@ -342,10 +320,8 @@ def checked_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
 def data_kinds(table: pd.DataFrame) -> list[str]:
     """The kinds of data a checked table (`checked_differential_times()`)
     gives hypoDD: "cc" with a cross-correlation row, "ct" with a catalog
-    row or none (an empty table is catalog data without rows) (IDAT)."""
-    kind = table["kind"].to_numpy(dtype=object)
-    is_cc = kind == "cc"
-    return ["cc"] * bool(is_cc.any()) + ["ct"] * bool((~is_cc).any() or not len(kind))
+    row (IDAT)."""
+    return sorted(set(table["kind"]))
 
 
 def differential_time_columns(
@@ -413,98 +389,102 @@ def dt_frame(dt: dict, picks: pd.DataFrame, travel_times) -> pd.DataFrame:
     )
 
 
+def _at_95(error: pd.Series) -> np.ndarray:
+    """The confidence level of each ``error``: none of one that isn't known."""
+    return np.where(np.isfinite(error), 95.0, np.nan)
+
+
 def _comment(row) -> str:
-    rms = ", ".join(
-        f"rms {k} {v:.4f} s"
+    rms = "".join(
+        f"; rms {k} {v:.4f} s"
         for k, v in (("cc", row.rms_cc), ("ct", row.rms_ct))
         if np.isfinite(v)
     )
     return (
-        f"HypoDD cluster {int(row.cluster)}; {row.n_cc_p} P and "
+        f"HypoDD cluster {row.cluster}; {row.n_cc_p} P and "
         f"{row.n_cc_s} S cross-correlation, {row.n_ct_p} P and "
-        f"{row.n_ct_s} S catalog differential times" + (f"; {rms}" if rms else "")
+        f"{row.n_ct_s} S catalog differential times{rms}; "
+        f"condition number {row.condition:.0f}"
     )
 
 
-def results(
-    frame: pd.DataFrame, tables: T.EventTables, stations: StationsLike
-) -> dict[str, pd.DataFrame]:
+def result_rows(inputs: Inputs, out: dict, stations: StationsLike) -> dict:
     """
-    New rows (`seis.core.tables.new_rows()`) of a
-    `seis.locate.hypodd.relocate_tables()` table: an origin (depth in m below
-    sea level; the errors as uncertainties at the 95% confidence level: 1.96
-    sigma, and the horizontal ellipse 2.4477 sigma, 95% in two dimensions) that
-    becomes the preferred origin of each relocated event, with seis's own
-    ``cluster``, ``cluster_size``, ``n_dt_p`` and ``n_dt_s``, a comment on its
-    cluster and data and the arrivals of the origin it started from
-    (`seis.locate._relocated.carried_arrivals()`: the picks, phases and weights
-    in ``tables``, with distances and azimuths from the new epicentre to
-    ``stations``), and a comment on each event that HypoDD did not relocate.
-    Skipped events get nothing.
+    The new ``origins`` of the relocated events, with the ``arrivals`` of the
+    origins they started from, and the ``events`` rows with a comment that says
+    why another was not relocated, from the binding's results ``out``.
     """
-    moved = frame[frame["relocated"].to_numpy()]
-    h = moved["horizontal_uncertainty"].to_numpy(dtype=np.float64)
-    z = moved["depth_uncertainty"].to_numpy(dtype=np.float64)
-    t = moved["time_uncertainty"].to_numpy(dtype=np.float64)
-
-    def at_95(x):
-        return np.where(np.isfinite(x), 95.0, np.nan)
-
+    ev = pd.DataFrame(out["events"]).assign(event_id=inputs.event_ids)
+    failed = ev[ev["status"] != 0]
+    ev = ev[ev["status"] == 0].reset_index(drop=True)
+    last = out["iterations"]  # (a cluster's iterations in order: the last counts)
+    condition = dict(zip(last["cluster"], last["cnd"], strict=True))
+    ev["condition"] = ev["cluster"].map(condition)
+    ex, ey = ev["x_error"] * _ELLIPSE_95, ev["y_error"] * _ELLIPSE_95
+    # (an iteration without data of one direction has no error of it)
+    ellipse = np.isfinite(ex) & np.isfinite(ey)
+    ex, ey = ex.where(ellipse), ey.where(ellipse)
     origins = T.new_rows(
         "origins",
         PROGRAM,
-        event_id=moved["event_id"].to_numpy(dtype=object),
-        time=moved["time"].to_numpy(dtype="datetime64[ns]"),
-        latitude=moved["latitude"].to_numpy(dtype=np.float64),
-        longitude=moved["longitude"].to_numpy(dtype=np.float64),
-        depth=moved["depth"].to_numpy(dtype=np.float64),
+        event_id=ev["event_id"].to_numpy(dtype=object),
+        time=np.round(ev["time"].to_numpy() * 1e9).astype("datetime64[ns]"),
+        **ev[["latitude", "longitude", "depth"]],
         depth_type="from location",
-        horizontal_uncertainty=h,
-        min_horizontal_uncertainty=moved["min_horizontal_uncertainty"].to_numpy(
-            dtype=np.float64
+        min_horizontal_uncertainty=np.minimum(ex, ey),
+        max_horizontal_uncertainty=np.maximum(ex, ey),
+        azimuth_max_horizontal_uncertainty=np.where(
+            ellipse, np.where(ex >= ey, 90.0, 0.0), np.nan
         ),
-        max_horizontal_uncertainty=moved["max_horizontal_uncertainty"].to_numpy(
-            dtype=np.float64
-        ),
-        azimuth_max_horizontal_uncertainty=moved[
-            "azimuth_max_horizontal_uncertainty"
-        ].to_numpy(dtype=np.float64),
-        preferred_description=np.where(
-            np.isfinite(h), "uncertainty ellipse", np.array(None)
-        ).astype(object),
-        confidence_level=at_95(h),
-        depth_uncertainty=z,
-        depth_confidence_level=at_95(z),
-        time_uncertainty=t,
-        time_confidence_level=at_95(t),
-        **{
-            k: moved[k].to_numpy(dtype=np.float64)
-            for k in ("cluster", "cluster_size", "n_dt_p", "n_dt_s")
-        },
-        comments=[(_comment(r),) for r in moved.itertuples(index=False)],
+        preferred_description=np.where(ellipse, "uncertainty ellipse", ""),
+        confidence_level=_at_95(ex),
+        depth_uncertainty=ev["z_error"],
+        depth_confidence_level=_at_95(ev["z_error"]),
+        time_uncertainty=ev["time_error"],
+        time_confidence_level=_at_95(ev["time_error"]),
+        cluster=ev["cluster"],
+        cluster_size=ev.groupby("cluster")["cluster"].transform("size"),
+        n_dt_p=ev["n_cc_p"] + ev["n_ct_p"],
+        n_dt_s=ev["n_cc_s"] + ev["n_ct_s"],
+        comments=[_comment(row) for row in ev.itertuples()],
     )
-    failed = frame[~frame["relocated"].to_numpy() & (frame["status"] != SKIPPED)]
+    messages = dict(
+        zip(
+            out["clusters"]["number"],
+            out["clusters"]["message"].to_pylist(),
+            strict=True,
+        )
+    )
+    # (the message is of a cluster that failed, not of events that left it)
+    why = [
+        _hypodd.EVENT_STATUS[status]
+        + (f": {messages[cluster]}" if status == _CLUSTER_FAILED else "")
+        for status, cluster in zip(failed["status"], failed["cluster"], strict=True)
+    ]
+    # (the largest component of the mean change of the events that stayed, if any)
+    left = set(ev["cluster"])
+    shift = {
+        c: m for c, m in zip(last["cluster"], last["shift"], strict=True) if c in left
+    }
+    moved = [
+        f"; the rest of its cluster moved {shift[c]:.0f} m along one axis"
+        if c in shift
+        else ""
+        for c in failed["cluster"]
+    ]
+    _warn.warn_events(
+        LocationFailedWarning,
+        "not relocated",
+        [
+            f"{e} ({w}{m})"
+            for e, w, m in zip(failed["event_id"], why, moved, strict=True)
+        ],
+    )
     notes = T.new_rows(
         "events",
         PROGRAM,
         event_id=failed["event_id"].to_numpy(dtype=object),
-        comments=[(f"HypoDD (seis): not relocated ({r})",) for r in failed["reason"]],
+        comments=[(f"HypoDD: not relocated ({w})",) for w in why],
     )
-    arrivals = carried_arrivals(tables, origins, stations, PROGRAM)
+    arrivals = carried_arrivals(inputs.tables, origins, stations, PROGRAM)
     return {"origins": origins, "arrivals": arrivals, "events": notes}
-
-
-__all__ = [
-    "PROGRAM",
-    "SKIPPED",
-    "Dropped",
-    "Inputs",
-    "catalog_picks",
-    "checked_differential_times",
-    "collect",
-    "data_kinds",
-    "differential_time_columns",
-    "dt_frame",
-    "model_columns",
-    "results",
-]

@@ -15,7 +15,7 @@ ORIGINAL = "ph2dt and hypoDD (Fortran), run as black boxes"
 CASES = {
     "relocate": Case("events", (30, 100, 300, 1000), quick=(30, 100), realistic=300),
 }
-ENGINE = ("ph2dt_differential_times_arrays", "relocate_arrays")
+ENGINE = ("ph2dt", "relocate")
 
 
 def missing() -> str | None:
@@ -30,7 +30,7 @@ def setup(case, size):
 
 def run_seis(case, inputs, threads):
     *args, solver = inputs
-    with timed(*[(hdd.core, name) for name in ENGINE]) as engine:
+    with timed(*[(hdd.core._hypodd, name) for name in ENGINE]) as engine:
         dts = hdd.ph2dt_differential_times(*args[:2])
         hdd.relocate(*args, differential_times=dts, solver=solver)
     return {"engine": engine[0]}

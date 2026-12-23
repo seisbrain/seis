@@ -7,18 +7,79 @@ from dataclasses import replace
 from functools import cache
 
 import numpy as np
+import pandas as pd
 from obspy.core.event import Arrival, Origin
+from seis._seis import hypodd as _hypodd
 from shared import make_synthetic
 
-from seis.core import to_catalog
-from seis.core.velocity import layered_model
-from seis.locate.hypodd._catalog import catalog_picks, collect
+from seis.core import to_catalog, to_tables
+from seis.core._relative import station_codes
+from seis.locate.hypodd import io
+from seis.locate.hypodd._catalog import (
+    catalog_picks,
+    collect,
+    schedule_array,
+    schedule_frame,
+)
 
 #: ph2dt parameters for the small synthetic catalogs.
-PH = dict(min_links=2, min_observations=4, max_pair_station_distance=200000.0)
+PH = dict(min_obs=4, settings={"maxdist": 200000.0})
 
 #: hypoDD parameters for the small synthetic catalogs.
-SMALL = dict(min_obs=4, max_centroid_distance=200000.0)
+SMALL = dict(min_obs=4, max_station_distance=200000.0)
+
+
+def sets(*rows) -> pd.DataFrame:
+    """The ``schedule`` of lines of hypoDD.inp (cutoffs of -9 for none, and
+    distances in m)."""
+    a = np.array(rows, dtype=np.float64)
+    cutoffs = a[:, [3, 4, 7, 8]]
+    a[:, [3, 4, 7, 8]] = np.where(cutoffs == -9, np.inf, cutoffs)
+    return schedule_frame(a)
+
+
+def table(out) -> pd.DataFrame:
+    """The preferred origins of a result, one row per event in its order, with
+    whether HypoDD made it (``relocated``), the ``comment`` of the origin or,
+    for others, of the event, and the numbers of times by kind in the comment."""
+    out = to_tables(out)
+    origins = out.origins[out.origins["preferred"].to_numpy(dtype=bool)]
+    events = out.events[["event_id", "comments"]]
+    frame = events.merge(origins, how="left", on="event_id", suffixes=("_event", ""))
+    frame["relocated"] = frame["method_id"].fillna("").str.endswith("/hypodd")
+    source = frame["comments"].where(frame["relocated"], frame["comments_event"])
+    frame["comment"] = source.str[-1].fillna("")
+    counts = frame["comment"].str.extract(
+        r"(\d+) P and (\d+) S cross-correlation, (\d+) P and (\d+) S catalog"
+    )
+    frame[["n_cc_p", "n_cc_s", "n_ct_p", "n_ct_s"]] = counts.astype(float)
+    return frame
+
+
+#: What two runs on the same input have in common (ids are new in each).
+SAME = [
+    *("event_id", "time", "latitude", "longitude", "depth", "relocated", "comment"),
+    *("max_horizontal_uncertainty", "min_horizontal_uncertainty"),
+    *("depth_uncertainty", "time_uncertainty", "cluster", "cluster_size"),
+    *("n_dt_p", "n_dt_s"),
+]
+
+
+def assert_same(a, b) -> None:
+    """Two results (or their `table()`) are the same."""
+    a, b = (x if isinstance(x, pd.DataFrame) else table(x) for x in (a, b))
+    pd.testing.assert_frame_equal(a[SAME], b[SAME])
+
+
+def layers(model) -> tuple[np.ndarray, ...]:
+    """The binding's arrays of a model whose top is at 0."""
+    return tuple(model[k].to_numpy(np.float64) for k in ("depth", "vp", "vs"))
+
+
+def pick_times(events, stations, picks, **kw) -> dict:
+    """The binding's differential times of picks, without their rows."""
+    dt = _hypodd.ph2dt(events, stations, picks, **kw)
+    return {k: v for k, v in dt.items() if k not in ("pick_1", "pick_2")}
 
 
 def relative(catalog, truth):
@@ -59,7 +120,7 @@ def synthetic_arrays():
     """Event, station and pick columns of :func:`exact_dataset`, and the
     picks' rows."""
     dataset = exact_dataset()
-    inputs = collect(dataset.catalog, dataset.inventory)
+    inputs = collect(to_tables(dataset.catalog), dataset.inventory)
     picks, rows = catalog_picks(inputs)
     return inputs, picks, rows
 
@@ -68,6 +129,12 @@ def synthetic_arrays():
 #: pick to use always (negative, one so small that four decimals would
 #: print it as -0.0000) among ordinary weights.
 ARRIVAL_WEIGHTS = (1.0, 0.5, 0.25, 0.8, -0.3, 1.0, 0.6, -0.00001)
+
+
+def codes_of(inputs) -> list[str]:
+    """The station codes of HypoDD's files for the stations of ``inputs``."""
+    codes = station_codes(inputs.station_keys, 7)
+    return [codes[k] for k in inputs.station_keys]
 
 
 def with_arrivals(dataset):
@@ -129,20 +196,13 @@ def write_hypodd_files(
     and weight 0.8) and hypoDD.inp with ``data`` and ``params``, its layer
     tops moved by ``top_shift`` m (the events and stations stay).
     """
-    import pandas as pd
-
-    import seis.locate.hypodd as hypodd
-    from seis.locate.hypodd import io
-
     inputs, picks, _ = synthetic_arrays()
     model = exact_dataset().model
-    ids, codes = inputs.events["id"], np.asarray(inputs.codes, dtype=object)
+    ids, codes = inputs.events["id"], np.asarray(codes_of(inputs), dtype=object)
     stations = pd.DataFrame({"code": codes, **inputs.stations})
     columns = ("id", "time", "latitude", "longitude", "depth")
     events = pd.DataFrame({k: inputs.events[k] for k in columns})
-    dt = hypodd.ph2dt_differential_times_arrays(
-        inputs.events, inputs.stations, picks, **PH
-    )["dt"]
+    dt = pick_times(inputs.events, inputs.stations, picks, min_obs=4, maxdist=2e5)
     ct = pd.DataFrame(
         {
             "id_1": ids[dt["event_1"]],
@@ -175,9 +235,7 @@ def write_hypodd_files(
     }
     io.write_hypodd_inp(
         files,
-        model.depth.values + top_shift,
-        model.vp.values,
-        model.vs.values,
+        model.assign(depth=model["depth"] + top_shift),
         directory / "hypoDD.inp",
         data=data,
         **params,
@@ -185,12 +243,8 @@ def write_hypodd_files(
 
 
 def file_arrays(directory) -> dict:
-    """The input files of :func:`write_hypodd_files` as the arrays and
-    parameters of relocate_arrays, by the readers alone."""
-    import pandas as pd
-
-    from seis.locate.hypodd import io
-
+    """The input files of :func:`write_hypodd_files` as the arguments of the
+    binding, by the readers alone."""
     inp = io.read_hypodd_inp(directory / "hypoDD.inp")
     stations = io.read_stations(directory / "station.dat")
     events = io.read_events(directory / "event.dat")
@@ -214,9 +268,10 @@ def file_arrays(directory) -> dict:
         stations={
             k: stations[k].to_numpy() for k in ("latitude", "longitude", "elevation")
         },
-        velocity_model=layered_model(
-            inp["model_top"], inp["model_vp"], inp["model_vs"]
-        ),
+        **{
+            f"model_{k}": inp["velocity_model"][column].to_numpy(np.float64)
+            for k, column in (("top", "depth"), ("vp", "vp"), ("vs", "vs"))
+        },
         catalog_dt={
             **rows(ct),
             "travel_time_1": ct["travel_time_1"].to_numpy(),
@@ -227,30 +282,18 @@ def file_arrays(directory) -> dict:
             "dt": cc["dt"].to_numpy(),
             "origin_time_correction": cc["origin_time_correction"].to_numpy(),
         },
-        **{k: inp[k] for k in io.INPUT_PARAMETERS},
+        schedule=schedule_array(inp["schedule"]),
+        **{k: v for k, v in (inp | inp["settings"]).items() if k in _hypodd.DEFAULTS},
     )
 
 
 def relocate_in_file_frame(directory, kinds=("cc", "ct")) -> dict:
-    """The crate run (``relocate``'s ``events`` table) on the raw contents of
+    """The crate run (the binding's ``events`` table) on the raw contents of
     the files of :func:`write_hypodd_files` in ``directory``, layer tops as
     in hypoDD.inp, with the data ``kinds`` given: the frame of the Rust
     oracle tests and of the original program."""
-    from seis._seis import hypodd as _hypodd
-
-    from seis.locate.hypodd import io
-
     arrays = file_arrays(directory)
-    model = arrays.pop("velocity_model")
     for kind, key in (("cc", "cross_dt"), ("ct", "catalog_dt")):
         if kind not in kinds:
             del arrays[key]
-    top = io.read_hypodd_inp(directory / "hypoDD.inp")["model_top"]
-    return _hypodd.relocate(
-        arrays.pop("events"),
-        arrays.pop("stations"),
-        top,
-        model.vp.values,
-        model.vs.values,
-        **arrays,
-    )["events"]
+    return _hypodd.relocate(**arrays)["events"]

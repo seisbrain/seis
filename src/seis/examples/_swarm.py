@@ -154,9 +154,9 @@ def make_swarm(
             arg = (np.pi * _FREQUENCY * (at / sampling_rate - late[:, None])) ** 2
             ricker = (1.0 - 2.0 * arg) * np.exp(-arg)
             scale = 7.2e-7 * 10 ** magnitude[e] * 1e4 / distance[e]
-            for row, sizes in zip(data, amplitude, strict=True):
+            for row, sizes in enumerate(amplitude):
                 wave = np.bincount(at.ravel(), (sizes[:, None] * ricker).ravel())
-                part = row[first : first + len(wave)]
+                part = data[row, first : first + len(wave)]
                 part += scale * wave[: len(part)]
             for phase, channel, t in zip(("P", "S"), ("HHZ", "HHN"), tt, strict=True):
                 if known[e]:

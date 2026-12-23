@@ -75,7 +75,7 @@ Stations that have to agree take most false alarms away. If each of $n$ has $\nu
 
 : Magnitude units against one template (for STA/LTA in traffic the median, as in some of the records it finds hardly any) {tbl-colwidths="[12,14,12,20,24,18]"}
 
-- One template finds what is within some ten metres of its event. The subspace of all known events finds events 0.15 to 0.6 smaller; the more varied the source, the more it gains.
+- The subspace of all known events finds events 0.15 to 0.6 smaller than one template does; the more varied the source, the more it gains.
 - To run every known event as a template of its own finds as much, within 0.05, for twice as many waveforms at 60 m, and no more at 300 m, where few events share a detector. The subspace has fewer detections of one event by several detectors.
 - STA/LTA of the energy (1 s against 30 s) needs no known events. In steady white noise it is as good once the known events are too few for the source region, and its threshold is that of an ideal station. Bursts take it away.
 
@@ -129,7 +129,7 @@ One station, 3 channels at 40 Hz, windows of 9 s, on a Core Ultra 9 290HX that w
 
 : Time by the number of threads {tbl-colwidths="[56,22,22]"}
 
-A month of ten stations in 300 miniSEED files (3.2 GB, 28 detectors with 101 dimensions together) takes 74 s on all threads, thresholds 4 s. @@MEMORY@@
+A month of ten stations in 300 miniSEED files (3.2 GB, 28 detectors with 101 dimensions together) takes 75 s on all threads, the thresholds 4 s. The process has 0.67 GB at its peak, as much as for two days of them.
 
 ## Limits
 

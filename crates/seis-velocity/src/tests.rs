@@ -1,5 +1,6 @@
 use approx::assert_relative_eq;
 
+use super::invert::moved_tops;
 use super::*;
 use seis_core::ray::layered::{HeadWaves, Scratch, first_arrival};
 use seis_core::rng::Rng;
@@ -344,6 +345,23 @@ fn moved_tops_change_the_spread_alone() {
     for (still, moved) in pairs.zip(moved.velocity_spread.iter().flatten()) {
         assert!(*moved > 2.0 * still, "{still} {moved}");
     }
+}
+
+/// A top without an error stays, whatever the ones above it do.
+#[test]
+fn moved_tops_keep_their_order() {
+    let given = [0.0, 3.0, 4.0, 4.005, 6.0, 9.0];
+    let error = [1.0, 1.0, 0.0, 1.0, 5.0, 0.0];
+    let mut most = 0.0_f64;
+    for trial in 0..500 {
+        let top = moved_tops(&given, &error, &mut Rng::for_stream(0, trial));
+        for k in [0, 2, 5] {
+            assert_eq!(top[k], given[k], "{top:?}");
+        }
+        assert!(top.is_sorted_by(|a, b| a < b), "{top:?}");
+        most = most.max((top[1] - given[1]).abs());
+    }
+    assert!(most > 2.0, "{most}");
 }
 
 #[test]

@@ -351,13 +351,10 @@ impl Problem {
             let drawn = DVector::from_iterator(n, drawn);
             let unit = factor(DMatrix::identity(n, n));
             let y = step(&unit, &drawn, &self.start, &self.scale, &self.bounds);
-            let mut top = self.top.clone();
-            if moves {
-                for k in 1..top.len() {
-                    let moved = top[k] + random.normal() * self.top_error[k];
-                    top[k] = moved.max(top[k - 1] + THINNEST);
-                }
-            }
+            let top = match moves {
+                true => moved_tops(&self.top, &self.top_error, &mut random),
+                false => self.top.clone(),
+            };
             self.search(setting, self.state(setting, &top, y, &from)).0
         };
         let mut trials: Vec<State> = (0..n_trials).into_par_iter().map(trial).collect();
@@ -372,6 +369,24 @@ impl Problem {
         }
         (best, ends)
     }
+}
+
+/// Tops (km) drawn from what may be wrong with the given ones, but the first.
+/// They keep their order: each stays below the one before, and above the next
+/// one without an error, which does not move.
+pub(crate) fn moved_tops(given: &[f64], error: &[f64], random: &mut Rng) -> Vec<f64> {
+    let mut top = given.to_vec();
+    for k in 1..top.len() {
+        let moved = given[k] + random.normal() * error[k];
+        let held = (k..top.len()).find(|&j| error[j] == 0.0);
+        let most = held.map_or(f64::INFINITY, |j| given[j] - (j - k) as f64 * THINNEST);
+        let least = top[k - 1] + THINNEST;
+        // (Tops closer to each other than the least thickness stay.)
+        if error[k] > 0.0 && least <= most {
+            top[k] = moved.clamp(least, most);
+        }
+    }
+    top
 }
 
 /// The factor of a matrix that is the identity plus a positive one, whose

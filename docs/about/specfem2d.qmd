@@ -86,17 +86,19 @@ A source or a structure away from the section, and waves that arrive from beside
 | the exact motion of a half-space from a line: Garvin's problem (an explosion) [@garvin1956], Lamb's (a force) [@lamb1904], strain, SH waves | at the default element size and up to 1.5 km, 0.2 to 0.4 % for forces and 0.4 to 3 % for explosions, by their place in the element; falling with the size | `tests/specfem2d/test_specfem2d_physics.py` |
 | pairs of forces, for each part of a moment tensor, P-SV and SH (SPECFEM2D has none for SH) | 1e-4 | `tests/specfem2d/test_specfem2d_physics.py` |
 | plane P, SV and SH waves | 0.5 % | `crates/seis-specfem2d/tests/motion.rs` |
+| the exact solutions themselves: Garvin's in closed form against a sum over wavenumbers, for sources 1 to 3000 m deep; Lamb's against Garvin's by reciprocity; SH as a sum over the line | 6e-9; 1e-5; 1e-7 | `tests/specfem2d/test_specfem2d_physics.py` |
+| the longest time step that is allowed, for 6000 steps after an impulse, in elements of many shapes | no growth | `crates/seis-specfem2d/tests/motion.rs` |
 | reciprocity; sums of sources; thread counts | 1e-11; 1e-10; the same bits | `crates/seis-specfem2d/tests/motion.rs` |
 
 The tolerance of the first row is that of rounding: both programs add the same numbers in another order. SPECFEM2D is built in single precision unless told otherwise; the tests build it in double.
 
 ## Differences from SPECFEM2D
 
-- **Pulses are positive.** SPECFEM2D multiplies its Ricker wavelet by −1. There an explosion begins as an implosion, while the sign of a force is turned back.
+- **Pulses are positive.** SPECFEM2D multiplies its Ricker wavelet by −1. So there the peak of an explosion's pulse, at time 0, pulls inwards, while the sign of a force is turned back. The peak of a Ricker wavelet has a smaller lobe of the other sign before and after it: in seis the first motion from an explosion is inwards, and the large one outwards.
 - **Moment tensors in bent elements** act exactly where they are. SPECFEM2D interpolates the element's geometry to the source, which changes the motion by 1e-5 in strongly bent elements.
 - **Moment tensors make SH waves too.** SPECFEM2D stops at one.
 - **The Gaussian and the step** have their peak or their end at 1. SPECFEM2D's Gaussian is divided by $2\pi^2 f^2$, and its step has another width.
-- **A mesh too coarse for its frequency is an error,** as are a pulse with too much above it and a run that becomes unstable. The time step is shorter in slanted elements, where SPECFEM2D only warns by the distance of the points.
+- **A mesh too coarse for its frequency is an error,** as are samples of a pulse with too much above it and a run that becomes unstable. The time step is shorter in slanted elements, where SPECFEM2D only warns by the distance of the points.
 - **Strain along a cable** is not in SPECFEM2D.
 
 Every difference, with its test, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-specfem2d/PORTING.md).
@@ -116,6 +118,7 @@ SPECFEM2D's times are those of the mesher and the solver in double precision, wi
 ## Limits
 
 - Ground is elastic and isotropic, in flat layers. There are no fluids, no attenuation and no topography.
+- On a slanted absorbing edge, which only the top of a mesh from arrays can have, a model that is its own mirror image gives records up to 0.9 % apart, as in SPECFEM2D.
 - Absorbing edges are those of Stacey only. SPECFEM2D also has absorbing layers (PML), which reflect less and are not ported.
 - At the default element size, 3 S wavelengths from the source at the pulse's frequency, an explosion is about 0.8 % off and a force 0.2 %. [Errors grow with distance](../user-guide/specfem2d.qmd#choose-the-mesh). An explosion or moment tensor on a side of an element is up to 3 % off, and on a boundary of layers up to 7 %, as the strain there is not continuous from one element to the next.
 - All columns of elements are as narrow as the slowest layer needs, so a thin slow layer on top makes everything under it costly.

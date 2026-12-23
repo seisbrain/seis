@@ -714,7 +714,7 @@ def test_maximum_likelihood_on_the_search_grid_edge_warns(synthetic, two):
     """A maximum likelihood pinned by the search grid warns, naming the
     edge (Green River case study: without station terms it went to the
     grid top, 0.55 km above the ground, silently)."""
-    with pytest.warns(SearchEdgeWarning, match="edge of the search grid") as got:
+    with pytest.warns(SearchEdgeWarning, match="a side of the search grid") as got:
         out = nll.locate(
             two,
             synthetic.inventory,
@@ -752,7 +752,7 @@ def test_maximum_likelihood_at_the_search_grid_top_warns():
     }
     ids = np.array(["a", "b", "c", "d"], dtype=object)
     with pytest.warns(SearchEdgeWarning) as got:
-        _warn_edges(ids, result, grid, "more")
+        _warn_edges(ids, result, grid)
     messages = [str(w.message) for w in got]
     assert len(messages) == 2
     assert "top of the search grid (-1000 m below sea level)" in messages[0]
@@ -762,8 +762,8 @@ def test_maximum_likelihood_at_the_search_grid_top_warns():
 
 def test_probability_at_a_side_of_the_search_grid_warns():
     """An expectation within a standard deviation of a side or the bottom:
-    the grid cuts the probability off. Near the top there is no more to
-    search, and a location on an edge has a warning of its own."""
+    the grid cuts the probability off, as for a location on an edge. Near the
+    top there is no more to search."""
     from seis.locate.nonlinloc.core import _warn_edges
 
     grid = ([11, 11, 11], [0.0, 0.0, 0.0], [1000.0, 1000.0, 1000.0])
@@ -784,11 +784,10 @@ def test_probability_at_a_side_of_the_search_grid_warns():
     result["hypocenter"][3, 0] = 0.0
     ids = np.array(["a", "b", "c", "d", "e"], dtype=object)
     with pytest.warns(SearchEdgeWarning) as got:
-        _warn_edges(ids, result, grid, "a larger margin")
-    on_edge, cut = (str(w.message) for w in got)
-    assert on_edge.endswith(": d (west)")
-    assert cut.startswith("1 event(s) with much of the probability at a side")
-    assert cut.endswith("give a larger margin: a (west, bottom)")
+        _warn_edges(ids, result, grid)
+    (cut,) = (str(w.message) for w in got)
+    assert cut.startswith("2 event(s) at, or within one standard deviation of, a side")
+    assert cut.endswith(": a (west, bottom), d (west)")
 
 
 def shifted(data, east: float, depth: float = 0.0):
@@ -828,29 +827,15 @@ def tables():
 
 def test_events_beyond_a_side_name_it_and_what_to_give(tables):
     """NLLoc rejects an event whose best point is at a side or the bottom:
-    the warning names the side and the setting, as it applies."""
+    the warning names the side."""
     near = shifted(tables, 75000.0)  # just outside the grid
     said = messages(tables, near)[LocationFailedWarning]
     assert "rejected, as their best point is at a side of the search grid" in said
-    assert "give a larger margin (sides) or max_depth (bottom): " in said
+    assert "give a larger one (margin, max_depth or search_grid)" in said
     assert "(east" in said
     assert messages(tables, near, margin=80000.0) == {}
     deep = shifted(tables, 0.0, 50000.0)
     assert "(bottom)" in messages(tables, deep)[LocationFailedWarning]
-    own = ([21, 21, 11], [-10000.0, -10000.0, 0.0], [1000.0] * 3)
-    said = messages(tables, near, search_grid=own)[LocationFailedWarning]
-    assert "give a larger search_grid: " in said
-
-
-def test_what_widens_the_search():
-    from seis.locate.nonlinloc.core import _widening
-
-    assert _widening(True, True, False, False) == "a larger search_grid"
-    model = "a larger velocity model, which bounds the search"
-    assert _widening(False, False, True, False) == model
-    cut = _widening(False, False, True, True)
-    assert cut == f"a larger max_depth (bottom), or {model}"
-    assert _widening(False, True, False, True).endswith("computed with the same")
 
 
 @pytest.mark.parametrize(

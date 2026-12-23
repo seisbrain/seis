@@ -15,7 +15,7 @@ from collections.abc import Collection, Sequence
 import numpy as np
 import pandas as pd
 
-from seis.core._checks import require_columns
+from seis.core._checks import floats, require_columns
 
 _COLUMNS = {"p_delay": "P", "s_delay": "S"}
 
@@ -29,7 +29,7 @@ def check_delays(
     station code or ``NET.STA``, a phase of ``phases`` (any phase code
     when None), a finite delay at most ``max_delay`` in size, and each
     station and phase once. A table has a row per station: ``network``,
-    ``station``, ``p_delay`` and ``s_delay`` (NaN for none).
+    ``station``, ``p_delay`` and ``s_delay`` (missing for none).
     """
     if isinstance(delays, pd.DataFrame):
         require_columns(delays, ("network", "station", *_COLUMNS), "delays")
@@ -37,7 +37,7 @@ def check_delays(
         delays = [
             (name, phase, delay)
             for column, phase in _COLUMNS.items()
-            for name, delay in zip(names, delays[column], strict=True)
+            for name, delay in zip(names, floats(delays[column]), strict=True)
             if not np.isnan(delay)
         ]
     if isinstance(delays, str) or not isinstance(delays, Sequence):

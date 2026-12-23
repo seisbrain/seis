@@ -20,7 +20,7 @@ from seis.associate._picks import (
 from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._checks import as_1d, positive, require_columns
+from seis.core._checks import as_1d, floats, positive, require_columns
 from seis.core._params import Defaults, reject_unknown
 from seis.core.geo import azimuthal_gaps
 from seis.core.select import rejected, warn_rejected
@@ -633,9 +633,9 @@ def associate_tables(
         else index[used].tolist(),
     }
     out = _arrays(
-        kept["latitude"].to_numpy(dtype=np.float64),
-        kept["longitude"].to_numpy(dtype=np.float64),
-        kept["elevation"].fillna(0.0).to_numpy(dtype=np.float64),
+        floats(kept["latitude"]),
+        floats(kept["longitude"]),
+        pd.Series(floats(kept["elevation"])).fillna(0.0).to_numpy(),
         seconds[use],
         row[station[use]],
         phase[use],

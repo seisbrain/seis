@@ -895,7 +895,7 @@ def _warn_unlinked(result: dict) -> None:
     separate groups."""
     events, last = result["events"], result["residuals"]
     n = len(events["status"])
-    counts = last["weight"] > 0
+    counts = last["weight"] != 0  # (a negative one is used with its size)
     used = {k: last[k][counts] for k in ("event_1", "event_2")}
     moved = np.flatnonzero(events["status"] == 0)
     links = coo_array(

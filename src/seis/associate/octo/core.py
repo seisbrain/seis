@@ -32,7 +32,7 @@ from seis.citations import cite
 from seis.citations._bib import EIKONAL
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._checks import as_1d, require_columns
+from seis.core._checks import as_1d, floats, require_columns
 from seis.core._params import Defaults, reject_unknown
 from seis.core.geo import wrap_longitude
 from seis.core.proj import Projection, as_projection
@@ -690,9 +690,7 @@ def associate_tables(
         )
     seconds, phase, reference = relative_inputs(kind, ns, station >= 0)
     delays = {
-        f"station_{p}_delay": np.nan_to_num(
-            stations[f"{p}_delay"].to_numpy(dtype=np.float64), nan=0.0
-        )
+        f"station_{p}_delay": np.nan_to_num(floats(stations[f"{p}_delay"]), nan=0.0)
         for p in "ps"
         if f"{p}_delay" in stations.columns
     }

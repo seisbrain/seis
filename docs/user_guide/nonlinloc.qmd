@@ -277,7 +277,9 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 | Option | Default | Meaning |
 |---|---|---|
 | `grids` | None | Precomputed grids labeled `NET_STA_LOC`, one projection; not with `velocity_model`. |
-| `search_grid` | covers all stations | `(shape, origin, spacing)` in m. |
+| `margin` | 30000.0 | How far the search reaches beyond the stations on every side. Raise it for events outside the network ([below](#outside-the-grid)). |
+| `max_depth` | 40000.0 | Bottom of the search. |
+| `search_grid` | the stations and `margin`, to `max_depth` | `(shape, origin, spacing)` in m, instead of these. |
 | `method` | `"EDT_OT_WT"` | `"EDT"`, `"EDT_OT_WT"`, `"EDT_OT_WT_ML"` or `"GAU_ANALYTIC"`. |
 | `gau2` | (0.02, 0.05, 2.0) | Model error added to the pick errors: a fraction of the travel time, at least and at most so many s. `(0.05, 0.1, 2.0)` for a poor model. |
 | `sigma_time` | 0.2 | One model error (s) for all travel times, only with `gau2=False` or `"GAU_ANALYTIC"`; elsewhere `gau2` replaces it, and giving it is an error. |
@@ -288,6 +290,14 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 
 All options: [`locate`](../reference/locate.nonlinloc.locate.qmd), [`travel_time_grids`](../reference/locate.nonlinloc.travel_time_grids.qmd) (`travel_time_angle_grids` takes the same). NonLinLoc control statements and their keywords: [About NonLinLoc](../about/nonlinloc.qmd#control-statements-and-keywords).
 
+## Locate events outside the network {#outside-the-grid}
+
+The search covers the stations and `margin` around them. An event outside cannot be found there. Most often its best point is then at a side, and it is rejected: `LocationFailedWarning` names the side and what to raise. But it can also get a place inside the grid with a small ellipse. Of 20 made-up events 100 km east of a network, 10 were rejected and 10 placed, a median of 41 km wrong with a semi-major axis of 7 km. Their RMS of 2 s gives them away, and a `PoorFitWarning` names events whose RMS is over 3 times the pick and model errors. `margin=100000.0` found all 20, to 1.2 km.
+
+Where much of the probability lies at a side or the bottom, a `SearchEdgeWarning` says so: the grid cuts it off, so the uncertainties are too small. With travel-time grids of your own, compute them with the same `margin`.
+
+A `PoorFitWarning` for all events points to the model, its units (m/s), the stations' coordinates or the clock; for a few events also to wrong picks, which the EDT methods may have left out of a good location.
+
 ## Read the results
 
 - **Origin** (new, preferred): maximum-likelihood time and hypocenter; errors from the covariance and 68% ellipsoid in `origin_uncertainty` (m).
@@ -295,7 +305,7 @@ All options: [`locate`](../reference/locate.nonlinloc.locate.qmd), [`travel_time
 - **Arrivals:** linked to picks, with residual, posterior weight, distance, azimuth (to the station), take-off angle, and the ray's take-off azimuth in `arrival.extra.takeoff_azimuth.value` (`takeoff_azimuth` in event tables), which HASH uses.
 - **Comments:** search summary (`prob_max`, Vp/Vs).
 - **Codes** of `locate_arrays`: `status` (`seis.locate.nonlinloc.STATUS`, 0 located), and the reason codes `reason` (`REASONS`), `dropped_reason` (`DROP_REASONS`) and `arrival_ignored` (`IGNORE_REASONS`).
-- **[Warnings](basics.qmd#warnings):** `LocationFailedWarning`, `EventSkippedWarning`, `PickSkippedWarning`, `MissingStationWarning`, `MissingElevationWarning`, `DuplicatePickWarning`, `GridFailedWarning`, `SearchEdgeWarning`.
+- **[Warnings](basics.qmd#warnings):** `LocationFailedWarning`, `EventSkippedWarning`, `PickSkippedWarning`, `MissingStationWarning`, `MissingElevationWarning`, `DuplicatePickWarning`, `GridFailedWarning`, `SearchEdgeWarning`, `PoorFitWarning`.
 - **Search-grid edge:** a maximum likelihood on an edge of the search grid is bounded by the grid, not the data, and gives a `SearchEdgeWarning`. At the top it usually means missing station terms (`delays`) or a near-surface model that does not fit the data: sources pinned above the ground look like shallow events. At a side or the bottom, widen the grid (`margin`, `max_depth`, `search_grid`). The oct-tree search, as NonLinLoc, rejects an event at a side or the bottom (status `rejected`), but not at the top, so there the warning is the only sign.
 
 ## Coming from NonLinLoc

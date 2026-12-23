@@ -346,8 +346,8 @@ class SearchEdgeWarning(QualityWarning):
     """
     Events whose best solution is at an end of the search, which bounds it
     instead of the data: NonLinLoc's maximum-likelihood hypocentre on an
-    edge of the search grid, the top especially, or ISOLA's best trial
-    source or time shift.
+    edge of the search grid, the top especially, or much of its probability
+    at a side; or ISOLA's best trial source or time shift.
     """
 
 
@@ -371,7 +371,8 @@ class IllConditionedWarning(QualityWarning):
 class PoorFitWarning(QualityWarning):
     """
     Moment tensors whose variance reduction is below
-    ``min_variance_reduction``; an inversion of dispersion curves that fits
+    ``min_variance_reduction``; NonLinLoc's locations with an RMS residual far
+    above the pick and model errors; an inversion of dispersion curves that fits
     them badly; such an inversion, a velocity model from arrival times or a fit
     of `seis.catalog.fit_etas()` that stopped before its best model; such a fit
     with a ``branching_ratio`` or a ``tau`` that a wrong region gives; a velocity

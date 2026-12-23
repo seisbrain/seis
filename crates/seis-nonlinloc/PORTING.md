@@ -260,6 +260,8 @@ Each item gives the original location, the reason, and the test that shows it. `
 
 Not a difference: the scatter count. Each oct-tree leaf (`_getScatterSampleResultTreeAtLevels_`, `octtree.c`) or grid node (`GenEventScatterGrid`) gets `num_scatter` times its probability, rounded at random, and the oct-tree stops at `num_scatter`; so the oct-tree returns at most `num_scatter` samples (999 of 1000 is typical) and the grid search about `num_scatter`, as the original. Tests: `locate::tests::recovers_synthetic_hypocenter`, `tests/nonlinloc/test_nonlinloc_api.py::test_scatter_count_and_prob_max`.
 
+Not a difference: events outside the search grid. NLLoc 7.1.07 rejects an event only if its best point is within a cell of a side or the bottom (`LocOctree`, `isOnGridBoundary`); one outside the grid whose best point is farther in is located there, with a small error ellipse. For 20 made-up events some 100 km east of 10 stations, with a grid that reaches 30 km beyond them, NLLoc locates 11 (median epicentre error 39 km, median semi-major axis 7.0 km, RMS 2.1 s) and the port 10 (41 km, 6.7 km, 2.3 s), none within its 95 % ellipse; the rest are rejected. The locations are kept; the Python `locate` adds a `PoorFitWarning` for an RMS over 3 times the pick and model errors, a `SearchEdgeWarning` where the expectation is within one standard deviation of a side or the bottom, and the side to a rejection's message. Tests: `tests/nonlinloc/test_nonlinloc_catalog.py::test_locations_that_fit_badly_warn`, `test_probability_at_a_side_of_the_search_grid_warns`, `test_events_beyond_a_side_name_it_and_what_to_give`.
+
 ### Projections (`GridLib.c`, `map_project.c`)
 
 33. **`TRANS_MERC` is Krüger's series.**

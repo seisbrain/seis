@@ -33,6 +33,7 @@ from seis.warnings import (
     LocationFailedWarning,
     MissingStationWarning,
     PickSkippedWarning,
+    PoorFitWarning,
     SearchEdgeWarning,
     SeisWarning,
     TimeOutOfRangeWarning,
@@ -746,15 +747,48 @@ def test_maximum_likelihood_at_the_search_grid_top_warns():
                 [2000.0, 2000.0, -1000.0],  # not located
             ]
         ),
+        "expectation": np.full((4, 3), 1500.0),
+        "covariance": np.tile(np.eye(3), (4, 1, 1)),
     }
     ids = np.array(["a", "b", "c", "d"], dtype=object)
     with pytest.warns(SearchEdgeWarning) as got:
-        _warn_edges(ids, result, grid)
+        _warn_edges(ids, result, grid, "more")
     messages = [str(w.message) for w in got]
     assert len(messages) == 2
     assert "top of the search grid (-1000 m below sea level)" in messages[0]
     assert messages[0].endswith(": a")
     assert messages[1].endswith(": a (north), b (west, north)")
+
+
+def test_probability_at_a_side_of_the_search_grid_warns():
+    """An expectation within a standard deviation of a side or the bottom:
+    the grid cuts the probability off. Near the top there is no more to
+    search, and a location on an edge has a warning of its own."""
+    from seis.locate.nonlinloc.core import _warn_edges
+
+    grid = ([11, 11, 11], [0.0, 0.0, 0.0], [1000.0, 1000.0, 1000.0])
+    result = {
+        "status": np.array([0, 0, 0, 0, 1]),
+        "hypocenter": np.full((5, 3), 5000.0),
+        "expectation": np.array(
+            [
+                [1900.0, 5000.0, 9000.0],  # west and bottom
+                [5000.0, 5000.0, 1000.0],  # near the top
+                [2100.0, 5000.0, 5000.0],  # over a deviation from the west
+                [1900.0, 5000.0, 5000.0],  # on an edge
+                [1900.0, 5000.0, 5000.0],  # not located
+            ]
+        ),
+        "covariance": np.tile(np.eye(3) * 2000.0**2, (5, 1, 1)),
+    }
+    result["hypocenter"][3, 0] = 0.0
+    ids = np.array(["a", "b", "c", "d", "e"], dtype=object)
+    with pytest.warns(SearchEdgeWarning) as got:
+        _warn_edges(ids, result, grid, "a larger margin")
+    on_edge, cut = (str(w.message) for w in got)
+    assert on_edge.endswith(": d (west)")
+    assert cut.startswith("1 event(s) with much of the probability at a side")
+    assert cut.endswith("give a larger margin: a (west, bottom)")
 
 
 def shifted(data, east: float, depth: float = 0.0):
@@ -814,6 +848,22 @@ def test_what_widens_the_search():
     assert _widening(True, True, False) == "a larger search_grid"
     assert "velocity model, which bounds" in _widening(False, False, True)
     assert _widening(False, True, False).endswith("computed with the same")
+
+
+def test_locations_that_fit_badly_warn():
+    """An event outside the search grid can get a place inside it, and its RMS
+    gives it away. Good data give no warning."""
+    data = make_synthetic(n_events=6, n_stations=8, seed=5)
+    far = shifted(data, 90000.0)
+    said = messages(data, far)[PoorFitWarning]
+    assert "an RMS residual over 3 times the pick and model errors" in said
+    assert messages(data, far, margin=100000.0) == {}
+    assert messages(data, data.catalog) == {}
+
+
+def test_noisy_picks_fit_within_their_errors():
+    data = make_synthetic(n_events=20, pick_noise=0.05, seed=6)
+    assert messages(data, data.catalog) == {}
 
 
 def test_label_delays_cover_the_picked_labels_only():

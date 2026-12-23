@@ -503,7 +503,8 @@ def test_samples_too_fast_for_the_mesh_are_an_error(function):
         # (however long the run is)
         for duration in (0.01, 0.5, 2.0):
             with pytest.raises(
-                ValueError, match=r"sources\[0\].source_time_function: the spec"
+                ValueError,
+                match=r"sources\[0\].source_time_function: .* got [\d.]+ of it; low",
             ):
                 go(small(), source, RECEIVERS, duration=duration)
 
@@ -516,7 +517,9 @@ def test_zeros_after_a_pulse_do_not_change_its_spectrum(more):
         600.0, 100.0, **SHOT,
         source_time_function=np.append(fast, np.zeros(more)), sampling_rate=100.0,
     )  # fmt: skip
-    with pytest.raises(ValueError, match=r"below 0\.1 of its peak, got 0\.25"):
+    with pytest.raises(
+        ValueError, match=r"less than 0\.1 of the peak .* got 0\.25 of it"
+    ):
         sf2.requirements(small(), source, RECEIVERS, duration=0.5)
 
 
@@ -534,7 +537,7 @@ def test_nothing_moves_before_the_first_sample():
 def test_samples_too_far_apart_are_an_error():
     source = samples(pulse(4.0), -0.5, 0.5, 99.0)
     with pytest.raises(
-        ValueError, match=r"sampling_rate: must be at least 10 .* \(100 Hz"
+        ValueError, match=r"a rate of at least 100 Hz, 10 times .* got 99 Hz"
     ):
         sf2.simulate(small(), source, RECEIVERS, duration=0.5)
 
@@ -836,6 +839,10 @@ def area(mesh, material) -> float:
     return float(
         0.5 * np.abs(one[0] * two[1] - one[1] * two[0])[mesh.material == material].sum()
     )
+
+
+def test_a_mesh_is_one_line_of_text():
+    assert repr(small()) == "<Mesh of 20 x 8 elements, up to 10 Hz>"
 
 
 def test_a_box_is_met_exactly():

@@ -168,7 +168,8 @@ def source(
         Force east, north and up, in N for each m of the line.
     moment_tensor : sequence of 6 floats, optional
         ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` with r up, t south, p east,
-        in N·m for each m of the line. An explosion is
+        in N·m for each m of the line. The moment of an earthquake (N·m) may go
+        in as it is, as amplitudes are not its own anyway. An explosion is
         ``(m, m, m, 0, 0, 0)``, the only source there can be in a fluid.
     source_time_function : str or array_like, default "ricker"
         What the force or moment is multiplied with: ``"ricker"`` (a Ricker
@@ -388,6 +389,9 @@ class Cable:
 def cable(x, depth, *, spacing: float, gauge_length: float) -> Cable:
     """
     A fibre-optic cable in a section, which records strain along itself.
+
+    The first channel is half a gauge length from the first point, and
+    ``distance`` counts along the fibre from that point.
 
     Parameters
     ----------
@@ -635,26 +639,25 @@ def _check_samples(k: int, s: Source, fmax: float) -> None:
         return  # (that of a named one follows from its frequency)
     # (a hair less for a rate that is the quotient of two rounded numbers)
     if s.sampling_rate < SAMPLES * fmax * (1 - 1e-9):
-        raise ValueError(
-            f"sources[{k}].sampling_rate: must be at least {SAMPLES} times the "
-            f"mesh's max_frequency ({SAMPLES * fmax:g} Hz), got {s.sampling_rate:g}"
-        )
-    rate = np.diff(s.source_time_function, prepend=0.0)
-    # (so fine that no peak between two of its frequencies is missed)
-    n = next_fast_len(8 * len(rate), real=True)
-    spectrum = np.abs(rfft(rate, n))
-    above = math.floor(fmax * n / s.sampling_rate) + 1
-    turns = np.exp(-2j * np.pi * fmax / s.sampling_rate * np.arange(len(rate)))
-    if (
-        high := max(spectrum[above:].max(), abs(turns @ rate))
-    ) > LEAKAGE * spectrum.max():
-        raise ValueError(
-            f"sources[{k}].source_time_function: the spectrum of its rate of "
-            f"change above the mesh's max_frequency ({fmax:g} Hz) must be below "
-            f"{LEAKAGE:g} of its peak, got "
-            f"{high / spectrum.max():.2g}; use a finer mesh, or smoother samples that "
-            "begin near 0"
-        )
+        got = f"{s.sampling_rate:g} Hz"
+    else:
+        rate = np.diff(s.source_time_function, prepend=0.0)
+        # (so fine that no peak between two of its frequencies is missed)
+        n = next_fast_len(8 * len(rate), real=True)
+        spectrum = np.abs(rfft(rate, n))
+        above = math.floor(fmax * n / s.sampling_rate) + 1
+        turns = np.exp(-2j * np.pi * fmax / s.sampling_rate * np.arange(len(rate)))
+        high = max(spectrum[above:].max(), abs(turns @ rate)) / spectrum.max()
+        if high <= LEAKAGE:
+            return
+        got = f"{high:.2g} of it"
+    raise ValueError(
+        f"sources[{k}].source_time_function: samples need a rate of at least "
+        f"{SAMPLES * fmax:g} Hz, {SAMPLES} times the mesh's max_frequency, and less "
+        f"than {LEAKAGE:g} of the peak of the spectrum of their rate of change above "
+        f"{fmax:g} Hz, got {got}; low-pass them (and resample them after it), as the "
+        "guide shows"
+    )
 
 
 def _series(s: Source, times: np.ndarray, fmax: float) -> np.ndarray:
@@ -914,7 +917,7 @@ def requirements(
     receivers : pandas.DataFrame, Cable or Grid
         The receivers.
     duration : float
-        End of the run (s).
+        End of the run (s after time 0, which is not its beginning).
     quantity, waves : str, optional
         What is recorded, and of which waves.
     sampling_rate : float, optional
@@ -929,8 +932,8 @@ def requirements(
     dict
         ``elements``, ``steps``, ``time_step`` (s), ``traces`` and
         ``samples`` of the output, and ``memory`` (bytes, about; rather too
-        much than too little). A core does roughly four million elements times
-        steps in a second.
+        much, but some 10 % too little with tens of thousands of sources). A
+        core does roughly four million elements times steps in a second.
 
     Raises
     ------
@@ -986,7 +989,8 @@ def simulate(
         or a `cable()`, which records strain; or a `grid()`, for pictures of
         one component.
     duration : float
-        End of the record (s after time 0).
+        End of the record (s after time 0). It begins earlier, with the first
+        source's pulse, so it is longer than this.
     quantity : str, optional
         At receivers ``"velocity"`` (m/s, the default), ``"displacement"``
         (m), ``"acceleration"`` (m/s²) or, in a fluid, ``"pressure"`` (Pa,

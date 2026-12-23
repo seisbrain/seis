@@ -25,10 +25,11 @@ mesh = sf2.mesh(section, max_frequency=20.0)                     # Hz
 shot = sf2.source(0.0, 20.0, moment_tensor=[1e9, 1e9, 1e9, 0.0, 0.0, 0.0])
 receivers = pd.DataFrame({"x": np.arange(100.0, 1001.0, 20.0), "depth": 0.0})
 patch = sf2.simulate(mesh, shot, receivers, duration=1.2)
+time = (patch.get_array("time") - np.datetime64(0, "ns")) / np.timedelta64(1, "s")  # s
 patch
 ```
 
-The result is a [patch](patch.qmd) with a channel for each receiver and component: `Z` up and `X` along the section (`Y` for SH waves). Its times count from the source's time 0, which is 1970 unless you give `time=`. It begins before that, as the source's pulse does.
+The result is a [patch](patch.qmd) with a channel for each receiver and component: `Z` up and `X` along the section (`Y` for SH waves). Its times count from the source's time 0, which is 1970 unless you give `time=`. It begins before that, as the source's pulse does, and ends at `duration`.
 
 ```{python}
 #| echo: false
@@ -36,7 +37,6 @@ The result is a [patch](patch.qmd) with a channel for each receiver and componen
 import matplotlib.pyplot as plt
 
 vertical = patch.data[::2]
-time = (patch.get_array("time") - np.datetime64(0, "ns")) / np.timedelta64(1, "s")
 fig, ax = plt.subplots(figsize=(7, 4), layout="constrained")
 for x, trace in zip(receivers["x"], vertical):
     ax.plot(time, x + 25 * trace / np.abs(trace).max(), color="0.2", lw=0.7)
@@ -53,17 +53,25 @@ ax.set(xlabel="time (s)", ylabel="x (m)", xlim=(-0.1, 1.2));
 | your own pulse | `source_time_function=` samples, with their `sampling_rate=` (Hz) and `start=`, the time of the first (s) |
 | several | a list of sources; `delay=` (s) sets each one's time 0 |
 
-Your own pulse is 0 before its first sample and keeps the last value after the last, as a permanent push or slip does. Give at least 10 samples in a period of `max_frequency`; between them it is a cubic spline, which then changes a record by about 0.1 % at most. The pulse must be smooth: `simulate()` refuses one if the spectrum of its rate of change (the differences of its samples) has more than a tenth of its peak above `max_frequency`. It sees only the samples, so sample finely what changes quickly.
+The moment of an earthquake, in N·m, may go in as it is: it only scales the motion. Compare times of arrivals with a record, not amplitudes. Ratios between components or neighbouring receivers may be compared for one and the same wave, those between distant stations not.
+
+**A measured pulse** mostly has too much above `max_frequency` for the mesh. Low-pass it first, here with a corner of 0.6 times `max_frequency`:
 
 ```{python}
-t = np.arange(-0.1, 0.1, 1e-3)  # s
-bell = np.where(abs(t) < 0.075, np.cos(np.pi * t / 0.15) ** 2, 0.0)
-thump = sf2.source(
-    0.0, 20.0, force=[0.0, 0.0, -1e4],
-    source_time_function=bell, sampling_rate=1000.0, start=-0.1,
+from scipy.signal import butter, sosfiltfilt
+
+rate = 500.0  # Hz
+t = np.arange(-0.25, 0.25, 1 / rate)  # s
+hammer = np.where((t > 0) & (t < 0.012), 1e4 * np.sin(np.pi * t / 0.012), 0.0)  # N per m
+smooth = sosfiltfilt(butter(4, 0.6 * mesh.max_frequency, fs=rate, output="sos"), hammer)
+blow = sf2.source(
+    0.0, 0.0, force=[0.0, 0.0, -1.0],
+    source_time_function=smooth, sampling_rate=rate, start=t[0],
 )
-dropped = sf2.simulate(mesh, thump, receivers, duration=1.2)
+blown = sf2.simulate(mesh, blow, receivers, duration=1.2)
 ```
+
+It needs at least 10 samples in a period of `max_frequency`. If it has fewer, resample it after the low-pass: `scipy.signal.resample_poly(smooth, 4, 1)` has 4 times the rate. The pulse is 0 before its first sample and keeps the last value after the last, as a permanent push or slip does.
 
 The run begins `1.5 / frequency` before the first source's time 0, or at the first sample of your own pulse.
 
@@ -79,7 +87,7 @@ strain_rate = sf2.simulate(mesh, shot, fibre, duration=1.2)
 strain_rate.dims, strain_rate.attrs["data_units"]
 ```
 
-Strain is positive where the cable gets longer. `quantity="strain"` gives strain instead of its rate.
+The first channel is half a gauge length from the cable's first point, and `distance` counts from that point: here `x` is 105 to 995 m and `distance` 5 to 895 m. Strain is positive where the cable gets longer. `quantity="strain"` gives strain instead of its rate.
 
 ## Water and attenuation
 
@@ -139,7 +147,7 @@ Points in the air or in a cavity are NaN. `pictures.data[k]` is one picture. `re
 
 ## Choose the mesh
 
-`max_frequency` sets the size of the elements, and with it the cost: twice the frequency takes four times the elements and twice the steps. The pulses of `source()` peak at `max_frequency / 2.5` unless you give a lower `frequency`.
+`max_frequency` sets the size of the elements, and with it the cost: twice the frequency takes four times the elements and twice the steps. The spectrum of a Ricker wavelet peaks at `max_frequency / 2.5` unless you give a lower `frequency`, falls to half at two thirds of `max_frequency` and to 3 % at `max_frequency` itself. So for useful waves up to 40 Hz, take `max_frequency=60`.
 
 | Elements per wavelength | Error of an explosion | of a force |
 |---|---|---|
@@ -164,7 +172,7 @@ sf2.requirements(mesh, shot, receivers, duration=1.2)
 
 The record is not filtered. At the default `sampling_rate`, 10 times `max_frequency`, nothing is lost. At the lowest that is allowed, twice `max_frequency`, 2 to 8 % of an explosion's record is above half the rate and folds back; from 3 times on it is 0.02 %.
 
-A core does about four million elements times steps in a second. `simulate()` refuses a run that needs more than `max_memory` (about; 4 GiB).
+A core does about four million elements times steps in a second. `simulate()` refuses a run that needs more than `max_memory` (4 GiB; the estimate is mostly too high, but some 10 % too low with tens of thousands of sources).
 
 ## Keep the edges away {#edges}
 
@@ -180,6 +188,6 @@ The sides and the bottom let waves out, but not all of them. They return less th
 
 : Largest change of a record over its peak, in a run of 4 s with an S velocity of 1700 m/s and a pulse of 4 Hz {tbl-colwidths="[40,30,30]"}
 
-The bottom is worst for the buried force along x; for the others it is 33, 11, 4, 0.7 and 0.6 %. So for 1 to 2 %, keep each edge from all sources and receivers by half the way that S waves travel during the run (here 3400 m), and a wavelength or two more. With half the way that P waves travel, nothing comes back in time.
+The bottom is worst for the buried force along x; for the others it is 33, 11, 4, 0.7 and 0.6 %. So for 1 to 2 %, keep each edge from all sources and receivers by half the way that S waves travel during the run (here 3400 m), and a wavelength or two more. With half the way that P waves travel, nothing comes back in time. In layers, take the velocities of the fastest: in the model above, that changed records by 0.4 % at most. The displacement that stays after a step is right only until waves come back from the edges, so keep them away by half the way of P waves for it; with that of S waves it was up to 12 % off.
 
 More: the [API reference](../reference/index.qmd) has every parameter.

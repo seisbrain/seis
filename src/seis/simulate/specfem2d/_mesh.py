@@ -280,6 +280,10 @@ class Mesh:
                 f"{resolved:.6g} Hz, got {self.max_frequency:.6g}"
             )
 
+    def __repr__(self) -> str:
+        nz, nx = self.material.shape
+        return f"<Mesh of {nx} x {nz} elements, up to {self.max_frequency:g} Hz>"
+
     def surface(self, x) -> np.ndarray:
         """
         Where the free surface is.

@@ -83,7 +83,7 @@ params = source.source_parameters(fits)
 params[["event_id", "mw", "mw_lower_uncertainty", "fc", "t_star", "stress_drop", "energy", "me"]]
 ```
 
-`<name>_lower_uncertainty` and `<name>_upper_uncertainty` are distances from the value: the spread between the stations, not the error of the mean. They are NaN for an event with one station, and don't hold errors common to all stations, so they can be far too small: 0.0002 for the Mw of clean records.
+`<name>_lower_uncertainty` and `<name>_upper_uncertainty` are distances from the value: the spread between the stations, not the error of the mean. They are NaN for an event with one station, and don't hold errors common to all stations, so they can be far too small: 0.0002 for the Mw of made-up records with little noise.
 
 **What to publish** is the larger of this spread and the common errors. Velocities 10 % off move Mw by 0.09, and the stress drop hardly. Attenuation 10 % off moves fc and the stress drop, the more the nearer fc is to the top of the band (made-up events with t\* = 0.03 s, spectra up to 30 Hz):
 
@@ -91,7 +91,7 @@ params[["event_id", "mw", "mw_lower_uncertainty", "fc", "t_star", "stress_drop",
 |---|---|---|
 | 3 Hz | 8 to 9 % | −19 to +24 % |
 | 10 Hz | 10 to 12 % | −28 to +43 % |
-| 20 Hz | 15 to 22 % | −41 to +84 % |
+| 20 Hz | 15 to 22 % | −40 to +84 % |
 
 Outliers are left out parameter by parameter, so a fit can count in the Mw average and not in the fc average. `<name>_count` is the number of fits in each average, and `n_stations`, `mw_stations`, `energy_stations` and `me_stations` that of the distinct stations:
 
@@ -351,7 +351,7 @@ print(pgv.head(3))
 source.horizontal_peaks(data.waveforms).head(3)
 ```
 
-For PGA, convert first, without a water level: `acc = good.remove_response(inv, output="ACC", pre_filt=(0.15, 0.3, 40, 45), water_level=None)`. The default of 60 dB [weakens high frequencies](inventory.qmd#remove-the-instrument-response): in eight made-up earthquakes of Mw 1.8 to 4.0, recorded by 120 s sensors, the PGA came out 7 to 27 % low. So does `vel.differentiate("time")`: 13 to 25 % at 100 Hz.
+For PGA, convert first, without a water level: `acc = good.remove_response(inv, output="ACC", pre_filt=(0.15, 0.3, 40, 45), water_level=None)`. The default of 60 dB [weakens high frequencies](inventory.qmd#remove-the-instrument-response): in eight made-up earthquakes of Mw 1.8 to 4.0, recorded by 120 s sensors, the PGA came out 7 to 27 % low. `vel.differentiate("time")` weakens them too, by 13 to 25 % at 100 Hz.
 
 ## Patches, spools and files
 
@@ -380,7 +380,7 @@ The parameters of `settings=` with SourceSpec's names and their defaults, `seis.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `noise_pre_time` | 6 | Start of the noise window (s before the P pick). It is as long as that of the signal and ends no later than the P window starts, so less than `window_length + pre` changes nothing. Without a P pick it ends at the origin time. |
+| `noise_pre_time` | 6 | Start of the noise window (s before the P pick). It is as long as that of the signal and ends no later than the P window starts, so a value below the length of the window plus `pre` changes nothing. Without a P pick it ends at the origin time. |
 | `taper_halfwidth` | 0.05 | Part of each window that is tapered at each end. |
 | `spectral_smooth_width_decades` | 0.2 | Width of the smoothing (decades of frequency); the frequencies are a fifth of it apart. |
 

@@ -102,12 +102,11 @@ fn unknown(error: impl std::fmt::Display) -> PyErr {
 }
 
 /// What dasrust advises and seis does not have, and what it has.
-const ADVICE: [(&str, &str); 5] = [
+const ADVICE: [(&str, &str); 4] = [
     (
         "Use Patch.snap_coords to put the labels on a grid.",
         "Use interpolate with None for the labels to put the samples on a grid.",
     ),
-    ("filter_type to False", "filter_type to None"),
     ("; write_sac takes a path", "; give the path of a file"),
     (
         "the encoding Int32 holds it, as Auto finds",

@@ -242,7 +242,7 @@ def results(
         SuspectPickWarning,
         "come after the record has left the noise: their first motions are "
         "before the pick, so their polarities are undecidable. Refine them first "
-        "(seis.pick.refine()), on the same filtered record",
+        "(seis.pick.refine()), on the same record, filtered with zerophase=False",
         [labels[i] for i in p.rows[status == LATE]],
         noun="pick(s)",
     )

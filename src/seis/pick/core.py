@@ -1351,10 +1351,10 @@ def polarity(
         the onset).
     SuspectPickWarning
         ``"pugh"``: picks after the first motion, whose polarity would be that of a
-        later swing: the record has a peak or trough farther than 6 noise
-        standard deviations from the noise before the onset is expected. They
-        are ``"undecidable"``, with probabilities of 0.5. Move them with
-        `refine()` first.
+        later swing: before the onset is expected, the record has a peak or
+        trough farther than 6 noise standard deviations from the noise, and
+        than 0.3 of the next one. They are ``"undecidable"``, with
+        probabilities of 0.5. Move them with `refine()` first.
 
     Notes
     -----

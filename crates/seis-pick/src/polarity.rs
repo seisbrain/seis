@@ -37,6 +37,10 @@ pub const WINDOW_SIGMAS: f64 = 10.0;
 /// sampling rate, and signal soon does.
 pub const LATE_PEAK: f64 = 6.0;
 
+/// Such a peak is also more than this share of the height of the next one: a
+/// zero-phase filter puts smaller ones before an onset.
+pub const LATE_SHARE: f64 = 0.3;
+
 /// The polarity of first differences with sum `sum` and absolute sum
 /// `abs_sum`: the sign of `sum` (1 up, -1 down) when `|sum|` exceeds
 /// [`CONSISTENCY`] times `abs_sum`, else 0 (undecidable): the motion must
@@ -160,9 +164,9 @@ pub enum Status {
     /// The pick-time uncertainty is negative or infinite.
     BadUncertainty = 4,
     /// [`Method::Pugh`]: the record left the noise and turned before the
-    /// expected onset (a peak beyond [`LATE_PEAK`]), so that the turning
-    /// point after it is not the first motion's. Undecidable, with equal
-    /// probabilities.
+    /// expected onset (a peak beyond [`LATE_PEAK`] and [`LATE_SHARE`]), so
+    /// that the turning point after it is not the first motion's.
+    /// Undecidable, with equal probabilities.
     Late = 5,
 }
 
@@ -342,10 +346,21 @@ fn direction(x: &[f64], i: usize) -> Option<(i8, usize)> {
     Some((0, j.saturating_sub(1)))
 }
 
-/// Whether the scaled `dev`iation of `x` from the noise has a peak or trough
-/// beyond `limit` among the samples from `from` to before `tau`.
-fn peak_before(x: &[f64], dev: impl Fn(&f64) -> f64, limit: f64, from: usize, tau: f64) -> bool {
+/// Whether the scaled `dev`iation of `x` from the noise, of standard deviation
+/// `sigma`, has a peak or trough of the signal ([`LATE_PEAK`], [`LATE_SHARE`])
+/// among the samples from `from` to before `tau` (`from < tau`).
+fn is_late(x: &[f64], dev: impl Fn(&f64) -> f64, sigma: f64, from: usize, tau: f64) -> bool {
     let to = tau.ceil() as usize;
+    // The first turning point from `tau` on.
+    let mut next = to;
+    let dir = direction(x, to - 1).map(|(d, _)| d);
+    while next + 1 < x.len()
+        && let Some((d, j)) = direction(x, next)
+        && Some(d) == dir
+    {
+        next = j + 1;
+    }
+    let limit = (LATE_PEAK * sigma).max(LATE_SHARE * dev(&x[next]).abs());
     (from.max(1)..to).any(|j| {
         let [a, b, c] = [&x[j - 1], &x[j], &x[j + 1]].map(&dev);
         let s = b.signum();
@@ -494,7 +509,7 @@ fn pugh(x: &[f64], tau: f64, s: f64, noise: usize, q: f64) -> FirstMotion {
     } else {
         0
     };
-    if polarity != 0 && peak_before(x, |v| dev(v) - mean, LATE_PEAK * sigma, noise_end, tau) {
+    if polarity != 0 && is_late(x, |v| dev(v) - mean, sigma, noise_end, tau) {
         return FirstMotion {
             polarity: 0,
             p_up: 0.5,
@@ -773,6 +788,14 @@ mod tests {
                 ..p
             };
             assert_eq!(at(204.0, &early).polarity, s as i8);
+            // A smaller swing before the onset, as of a zero-phase filter:
+            // 10 standard deviations of the noise.
+            let mut y = x.clone();
+            for (i, v) in y[192..200].iter_mut().enumerate() {
+                *v -= s * 0.2 * (std::f64::consts::PI * i as f64 / 8.0).sin();
+            }
+            let r = polarity(&y, 100.0, 200.0, 0.01, &p).unwrap();
+            assert_eq!((r.polarity, r.status), (s as i8, Status::Measured));
         }
     }
 

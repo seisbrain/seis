@@ -312,7 +312,7 @@ print(f"{low:.0f} to {high:.0f} events of magnitude 2 and larger (90 %), {middle
 print(f"one of magnitude 5 or larger with a probability of {np.mean(np.array(largest) >= 5):.0%}")
 ```
 
-This takes the parameters as known. For the full range, draw them from their uncertainties too.
+This takes the parameters as known, so the true range is somewhat wider.
 
 ### Choose a region that the seismicity fills {#etas-region}
 

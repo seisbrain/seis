@@ -14,7 +14,7 @@ use std::collections::{BinaryHeap, HashMap};
 
 use rayon::prelude::*;
 use seis_waveform::butterworth::Filter;
-use seis_waveform::merge::{Step, step};
+use seis_waveform::merge::{Step, is_exact, step};
 use seis_waveform::time;
 
 use crate::error::{MlError, Result};
@@ -157,12 +157,15 @@ fn ranks(ids: &[TraceId]) -> Vec<usize> {
 }
 
 /// The positions of the traces of each id, in the order of the ids, as
-/// ``Stream.sort`` orders them: by id, start and end (stable).
+/// ``Stream.sort`` orders them: by id, start and end (stable), of short
+/// samples to the nanosecond.
 pub fn by_id(traces: &[Span], ids: &[TraceId]) -> Result<Vec<Vec<usize>>> {
     let rank = ranks(ids);
     let mut order: Vec<(usize, i128, i128, usize)> = Vec::with_capacity(traces.len());
     for (i, t) in traces.iter().enumerate() {
-        order.push((rank[t.id], time::key(t.start), time::key(t.end()?), i));
+        let exact = is_exact(time::delta(t.sampling_rate), MISALIGNMENT);
+        let key = |ns| if exact { i128::from(ns) } else { time::key(ns) };
+        order.push((rank[t.id], key(t.start), key(t.end()?), i));
     }
     order.sort_unstable();
     let mut groups: Vec<Vec<usize>> = Vec::new();
@@ -611,6 +614,23 @@ mod tests {
     }
 
     #[test]
+    fn a_record_within_another_of_short_samples_is_joined() {
+        // The second starts in the microsecond of the first and ends earlier.
+        let x: Vec<f64> = (0..6001).map(|i| (f64::from(i) * 0.37).sin()).collect();
+        let at = |start, x: &[f64]| Trace {
+            sampling_rate: 4e6,
+            ..tr(0, start, x.to_vec())
+        };
+        let mut traces = vec![at(S, &x), at(S + 250, &x[1..3002])];
+        for _ in 0..2 {
+            let out = cleanup(traces.clone(), &[id("A", "HHZ")]).unwrap();
+            assert_eq!(out.len(), 1);
+            assert_eq!((out[0].start, out[0].data.as_ref()), (S, &x[..]));
+            traces.reverse();
+        }
+    }
+
+    #[test]
     fn the_first_id_that_fails_is_named() {
         let ids: Vec<TraceId> = (0..64).map(|i| id(&format!("S{i:02}"), "HHZ")).collect();
         let traces: Vec<Trace<'_>> = (0..64)
@@ -639,6 +659,30 @@ mod tests {
             let traces: Vec<(i64, &[f64])> =
                 pieces.iter().map(|&(a, b)| (a as i64 * 1000, &x[a..b])).collect();
             proptest::prop_assert_eq!(joined(&traces), [(0, x.clone())]);
+        }
+
+        /// So they are where many samples are in a microsecond, or few.
+        #[test]
+        fn pieces_of_short_samples_join_to_the_series(
+            cuts in proptest::collection::vec((0usize..200, 1usize..60), 1..8),
+            turn in 0usize..10,
+            rate in proptest::sample::select(vec![22e3, 1e5, 1e6, 3e6, 4e6, 4e7]),
+            first in 0i64..2000,
+        ) {
+            let x: Vec<f64> = (0..260).map(|i| (f64::from(i) * 0.37).sin()).collect();
+            let mut pieces = vec![(0, 130), (120, 260)];
+            pieces.extend(cuts.iter().map(|&(a, n)| (a, a + n)));
+            let n = pieces.len();
+            pieces.rotate_left(turn % n);
+            let traces = (pieces.iter())
+                .map(|&(a, b)| Trace {
+                    sampling_rate: rate,
+                    ..tr(0, S + first + (a as f64 / rate * 1e9).round() as i64, x[a..b].to_vec())
+                })
+                .collect();
+            let out = cleanup(traces, &[id("A", "HHZ")]).unwrap();
+            proptest::prop_assert_eq!(out.len(), 1);
+            proptest::prop_assert_eq!((out[0].start, out[0].data.as_ref()), (S + first, &x[..]));
         }
     }
 

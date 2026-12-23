@@ -55,6 +55,8 @@ seis annotates each instrument by itself, never two in one window, as their gain
 - **where a component of the first is missing** and they have it: two horizontals of `HH*` whose vertical failed for an hour leave that hour to a complete `BH*`.
 - **where records of the first disagree.** Overlapping records of one channel with other samples are left out, as in SeisBench. A warning names the channels and says for how long each is missing.
 
+A NaN among the samples of the first is no gap: the windows that hold it have no predictions, and no other instrument is picked in their place.
+
 In six hours of synthetic records of one station (weights `original` and their thresholds), `HH*` at 100 Hz lacks 20 s of every two minutes and `BH*` at 40 Hz is complete. "Again" counts the picks of the whole `HH*` that are found within 0.5 s:
 
 | Picks of | PhaseNet | again | EQTransformer | again |

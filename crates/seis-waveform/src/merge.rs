@@ -26,11 +26,19 @@ pub enum Step {
 /// What files round times to, and ObsPy differences of times (s).
 const MICROSECOND: f64 = 1e-6;
 
+/// Whether nanoseconds decide [`step`] for traces with the interval `delta`
+/// (s): they come in the order of their exact starts then, and else in that of
+/// [`time::key`], as ObsPy sorts them.
+#[must_use]
+pub fn is_exact(delta: f64, threshold: f64) -> bool {
+    threshold * delta < MICROSECOND
+}
+
 /// The [`Step`] from `cur` to `trace`, which starts no earlier, and the start
 /// of `trace`: on the samples of `cur` if it is within `threshold` intervals
 /// `delta` (s) of one and follows without a gap.
 pub fn step(cur: &Segment, trace: &Segment, delta: f64, threshold: f64) -> Result<(i64, Step)> {
-    if threshold * delta < MICROSECOND {
+    if is_exact(delta, threshold) {
         return exact_step(cur, trace);
     }
     let mut trace = *trace;

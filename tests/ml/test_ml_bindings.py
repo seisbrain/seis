@@ -160,6 +160,51 @@ def test_huge_batch_sizes_hold_only_the_windows_there_are():
     )
 
 
+@pytest.mark.parametrize("order", [[0, 1], [1, 0]])
+@pytest.mark.parametrize("longest", [10**9, 4000])
+def test_a_record_within_another_of_short_samples(order, longest):
+    """The second record starts in the microsecond of the first and ends
+    earlier: it adds nothing."""
+    x = np.random.default_rng(0).standard_normal(6001)
+    traces, start = [x, x[1:3002]], [T0, T0 + 250]
+
+    def of(*which):
+        n = len(which)
+        columns = dict(
+            sampling_rate=np.full(n, 4e6),
+            start=np.array([start[k] for k in which], dtype=np.int64),
+            trace_network=["XX"] * n,
+            trace_station=["A"] * n,
+            trace_location=[""] * n,
+            trace_channel=["HHZ"] * n,
+            dtype=np.full(n, 12, dtype=np.int64),
+        )
+        spec = {**SPEC, "model_sampling_rate": 4e6}
+        data = [traces[k] for k in which]
+        out = _ml.annotate(NET, data, calib=np.ones(n), **columns, **spec)
+        found = _ml.pick(
+            NET,
+            lambda k, a, m, _: [
+                data[i][b : b + c] for i, b, c in zip(k, a, m, strict=True)
+            ],
+            npts=np.array([len(d) for d in data], dtype=np.int64),
+            rules=[(0, 0.34, "pick"), (1, 0.34, "pick")],
+            longest=longest,
+            **columns,
+            **spec,
+        )
+        return out, found
+
+    (got, picks), (want, alone) = of(*order), of(0)
+    assert got["mismatching_records"] == []
+    assert got["start"].tolist() == want["start"].tolist()
+    for a, b in zip(got["data"], want["data"], strict=True):
+        np.testing.assert_array_equal(a, b)
+    assert len(alone["peak"]) > 0
+    for name in ("start", "end", "peak", "peak_value"):
+        np.testing.assert_array_equal(picks[name], alone[name])
+
+
 def test_addresses_are_data_addresses():
     x = np.arange(4.0)[1:]
     assert address(x) == _data_address(x)

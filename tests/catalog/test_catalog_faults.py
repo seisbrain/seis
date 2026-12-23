@@ -1,0 +1,237 @@
+"""`seis.catalog.fault_planes()` on faults that are known."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+from catalog_helpers import angle, located, normal, on_fault
+from shared import Unreadable
+
+from seis import catalog
+from seis.warnings import EventSkippedWarning
+
+GIVEN = {"horizontal_uncertainty": 10.0, "depth_uncertainty": 20.0}
+PLANES = ["plane_id", "latitude", "longitude", "depth", "strike", "dip", "length"]
+PLANES += ["width", "n_events", "planarity", "normal_uncertainty", "plane_fraction"]
+MEMBERS = ["event_id", "plane_id", "membership"]
+#: Strike, dip, half the side and the centre (north, east, up; m) of faults
+#: that do not meet, with the number of events on each.
+FAULTS = [
+    (20.0, 85.0, 700.0, (0.0, 0.0, 0.0), 300),
+    (110.0, 50.0, 500.0, (900.0, 1500.0, -200.0), 200),
+    (250.0, 15.0, 400.0, (-1300.0, -700.0, -600.0), 100),
+]
+ANGLES = [fault[:2] for fault in FAULTS]
+
+
+def places(seed=0, scattered=30) -> tuple[np.ndarray, np.ndarray]:
+    """Events on the faults and anywhere among them, as they are located, and
+    the fault of each (-1: none)."""
+    rng = np.random.default_rng(seed)
+    points = [on_fault(rng, n, s, d, half) + at for s, d, half, at, n in FAULTS]
+    points.append(rng.uniform(-2000, 2000, (scattered, 3)))
+    of = np.repeat([0, 1, 2, -1], [len(x) for x in points])
+    points = np.concatenate(points)
+    return points + rng.normal(size=points.shape) * [10.0, 10.0, 20.0], of
+
+
+def off(planes: pd.DataFrame, strike, dip) -> np.ndarray:
+    """The angles (degrees) between planes and known ones."""
+    found = normal(planes["strike"].to_numpy(), planes["dip"].to_numpy())
+    return angle(found, normal(np.asarray(strike, float), np.asarray(dip, float)))
+
+
+def test_known_faults():
+    points, of = places(scattered=0)
+    planes, members = catalog.fault_planes({"events": located(points)}, **GIVEN)
+    assert list(planes) == PLANES and list(members) == MEMBERS
+    assert planes.attrs == {"confidence_level": 95.0}
+    assert members["event_id"].tolist() == [f"event {i}" for i in range(600)]
+    assert planes["plane_id"].tolist() == [0, 1, 2]
+    for table in (planes, members):
+        assert table["plane_id"].dtype == np.int64
+    away = off(planes, *np.transpose(ANGLES))
+    assert (away < 2.0).all() and (away <= planes["normal_uncertainty"]).all()
+    on = members["plane_id"].to_numpy()
+    assert planes["n_events"].tolist() == [np.sum(on == k) for k in range(3)]
+    for k, (_, _, half, at, _) in enumerate(FAULTS):
+        assert np.mean(on[of == k] == k) > 0.95
+        row = planes.iloc[k]
+        assert row[["length", "width"]].between(1.9 * half, 2.2 * half).all()
+        centre = located(np.array([at])).iloc[0]
+        assert abs(row["latitude"] - centre["latitude"]) * 111_000 < 0.1 * half
+        assert abs(row["longitude"] - centre["longitude"]) * 77_000 < 0.1 * half
+        assert abs(row["depth"] - centre["depth"]) < 0.1 * half
+
+
+def test_scattered_events():
+    points, of = places(scattered=30)
+    planes, members = catalog.fault_planes({"events": located(points)}, **GIVEN)
+    assert len(planes) == 3
+    # Those that are near a fault by chance pull its plane.
+    away = off(planes, *np.transpose(ANGLES))
+    assert (away <= planes["normal_uncertainty"]).all()
+    on, sure = members["plane_id"].to_numpy(), members["membership"].to_numpy()
+    assert np.isnan(sure).tolist() == (on < 0).tolist()
+    for k in range(3):
+        assert np.mean(on[of == k] == k) > 0.95 and np.mean(of[on == k] == k) > 0.95
+    assert np.median(sure[(on >= 0) & (on == of)]) > 0.98
+    assert (on[of == -1] == -1).mean() > 0.5
+
+
+def test_the_cone_holds_the_true_plane():
+    held = []
+    for seed in range(8):
+        planes, _ = catalog.fault_planes(
+            {"events": located(places(seed)[0])}, n_trials=100, **GIVEN
+        )
+        angles = np.stack([off(planes, *fault) for fault in ANGLES])
+        held += (angles.min(axis=0) <= planes["normal_uncertainty"]).tolist()
+    assert len(held) >= 20 and np.mean(held) >= 0.95
+
+
+@pytest.mark.parametrize("scattered", [0, 20, 60])
+def test_a_fault_alone(scattered):
+    """An aftershock sequence on one fault, with other events around it."""
+    rng = np.random.default_rng(2)
+    points = on_fault(rng, 200, 30.0, 60.0, 500.0)
+    points = np.concatenate([points, rng.uniform(-2000, 2000, (scattered, 3))])
+    points += rng.normal(size=points.shape) * [10.0, 10.0, 20.0]
+    planes, members = catalog.fault_planes({"events": located(points)}, **GIVEN)
+    assert len(planes) == 1
+    assert off(planes, 30.0, 60.0)[0] < planes["normal_uncertainty"][0]
+    assert off(planes, 30.0, 60.0)[0] < 2.0
+    on = members["plane_id"].to_numpy() == 0
+    assert on[:200].mean() > 0.95 and on[200:].sum() <= 0.15 * scattered
+
+
+@pytest.mark.parametrize("half", [200.0, 8000.0])
+@pytest.mark.parametrize("error", [0.0, 5.0])
+def test_events_exactly_on_a_fault(half, error):
+    """They are off a plane by the curvature of the Earth only."""
+    points = on_fault(np.random.default_rng(4), 100, 30.0, 20.0, half)
+    north, east, up = points.T
+    events = pd.DataFrame(
+        {
+            "event_id": [f"event {i}" for i in range(100)],
+            "time": pd.Timestamp("2024-01-01"),
+            "latitude": north / 110_574,
+            "longitude": east / 111_320,
+            "depth": 10_000 - up,
+        }
+    )
+    planes, _ = catalog.fault_planes(
+        {"events": events}, horizontal_uncertainty=error, depth_uncertainty=error
+    )
+    assert len(planes) == 1 and planes["n_events"][0] >= 95
+    assert off(planes, 30.0, 20.0)[0] < 0.2
+
+
+def test_a_thick_fault_zone():
+    rng = np.random.default_rng(7)
+    points = on_fault(rng, 300, 30.0, 60.0, 1000.0)
+    across = normal(np.array(30.0), np.array(60.0))
+    points += rng.uniform(-150, 150, (300, 1)) * across
+    planes, _ = catalog.fault_planes({"events": located(points)}, **GIVEN)
+    assert len(planes) == 1 and planes["n_events"][0] > 270
+    assert off(planes, 30.0, 60.0)[0] < 3.0
+
+
+def test_two_faults_do_not_become_one():
+    """Two faults that cross, whose events are flat together, are not one."""
+    rng = np.random.default_rng(8)
+    for angle_between in (45.0, 70.0):
+        points = [on_fault(rng, 200, x, 90.0, 500.0) for x in (0.0, angle_between)]
+        points = np.concatenate(points) + rng.normal(size=(400, 3)) * [10.0, 10.0, 20.0]
+        planes, _ = catalog.fault_planes({"events": located(points)}, **GIVEN)
+        away = np.minimum(off(planes, 0.0, 90.0), off(planes, angle_between, 90.0))
+        assert (away < 5.0).all()
+
+
+def test_no_fault_at_all():
+    rng = np.random.default_rng(3)
+    for scale in ([3000.0, 3000.0, 3000.0], [3000.0, 1.0, 1.0]):
+        cloud = located(rng.uniform(-0.5, 0.5, (300, 3)) * scale)
+        planes, members = catalog.fault_planes({"events": cloud}, n_trials=50, **GIVEN)
+        assert len(planes) == 0 and len(members) == 300
+
+
+def test_the_order_of_the_events_does_not_matter():
+    events = located(places()[0])
+    planes, members = catalog.fault_planes({"events": events}, **GIVEN)
+    shuffled = events.sample(frac=1.0, random_state=1)
+    again, other = catalog.fault_planes({"events": shuffled}, **GIVEN)
+    assert other["event_id"].tolist() == shuffled["event_id"].tolist()
+    members = members.set_index("event_id").loc[shuffled["event_id"]]
+    assert other["plane_id"].tolist() == members["plane_id"].tolist()
+    drawn = ["normal_uncertainty", "plane_fraction"]
+    pd.testing.assert_frame_equal(
+        again.drop(columns=drawn), planes.drop(columns=drawn), rtol=1e-6
+    )
+
+
+def test_faults_across_the_antimeridian():
+    here = located(places(scattered=0)[0], latitude=-20.0, longitude=180.0)
+    here["longitude"] = (here["longitude"] + 180.0) % 360.0 - 180.0
+    planes, _ = catalog.fault_planes({"events": here}, **GIVEN)
+    assert (off(planes, *np.transpose(ANGLES)) < 2.0).all()
+    assert (planes["longitude"].abs() > 179.9).all()
+
+
+def test_events_that_cannot_be_used_are_left_out():
+    events = located(places()[0], horizontal_uncertainty=10.0, depth_uncertainty=20.0)
+    whole, _ = catalog.fault_planes({"events": events})
+    assert len(whole) == 3
+    events.loc[3, "depth_uncertainty"] = np.nan
+    events.loc[4, "depth"] = np.nan
+    with pytest.warns(EventSkippedWarning, match="event [34]$"):
+        planes, members = catalog.fault_planes({"events": events})
+    assert members["event_id"].tolist() == events["event_id"].drop([3, 4]).tolist()
+    assert len(planes) == 3
+    with pytest.raises(ValueError, match="give horizontal_uncertainty and"):
+        catalog.fault_planes({"events": located(places()[0])})
+
+
+def test_a_catalog_without_events():
+    empty = {"events": located(places()[0]).iloc[:0]}
+    planes, members = catalog.fault_planes(empty)
+    assert len(planes) == len(members) == 0
+    assert list(planes) == PLANES and list(members) == MEMBERS
+
+
+def test_keywords_are_checked_before_the_catalog_is_read():
+    for name, value in {
+        "max_neighbors": 9,
+        "max_separation": 0.0,
+        "min_events": 3,
+        "min_planarity": np.nan,
+        "n_trials": 0,
+        "confidence_level": 0.0,
+        "horizontal_uncertainty": -1.0,
+        "depth_uncertainty": np.inf,
+    }.items():
+        with pytest.raises(ValueError, match=f"^{name}: "):
+            catalog.fault_planes(Unreadable(), **{name: value})
+
+
+def test_defaults_and_levels():
+    assert catalog.DEFAULTS["fault_planes"] == {
+        "max_neighbors": 50,
+        "max_separation": np.inf,
+        "min_events": 10,
+        "min_planarity": 5.0,
+        "n_trials": 200,
+        "seed": 0,
+        "confidence_level": 95.0,
+    }
+    events = {"events": located(places()[0])}
+    low, exact, high = (
+        catalog.fault_planes(events, confidence_level=level, **GIVEN)[0]
+        for level in (50.0, None, 100.0)
+    )
+    assert (low["normal_uncertainty"] < exact["normal_uncertainty"]).all()
+    assert (exact["normal_uncertainty"] < high["normal_uncertainty"]).all()
+    assert low.attrs["confidence_level"] == 50.0
+    # No event has another in reach.
+    assert len(catalog.fault_planes(events, max_separation=1.0, **GIVEN)[0]) == 0

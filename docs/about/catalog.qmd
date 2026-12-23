@@ -11,6 +11,7 @@ Background on `seis.catalog`: its methods, validation and licence. To use it, se
 - **b-positive:** @vanderelst2021.
 - **Declustering:** the windows of @gardner1974, the links of @reasenberg1985, and the nearest neighbours of @baiesi2004 and @zaliapin2008, divided as by @zaliapin2013.
 - **Planes of events:** @truttmann2023, and version 0.1.1 of their program, [hypo_fault_imaging](https://github.com/sandrotruttmann/hypo_fault_imaging).
+- **Faults that events lie on:** @sawaki2025, and version 0.2.0 of their program, [FaultNVC](https://www.gsj.jp/publications/pub/openfile/openfile0759.html); the clusters of @campello2013, and the trials of @hennig2007.
 
 ## Method
 
@@ -104,11 +105,23 @@ The default is 8, not the paper's 5. That loses planes on sparse faults, as in t
 | 8 | 202 | 62 |
 | 10 | 168 | 43 |
 
+## Faults that events lie on {#faults}
+
+**The normal at an event** is that of the plane through the `max_neighbors` nearest events, up to `max_separation` from it. An event has none if there are fewer than `min_events`, or if the middle eigenvalue of the covariance of their positions is less than 1.25 times the smallest.
+
+**The distance** between two events $k$ and $l$ with positions $\mathbf{x}$ and normals $\mathbf{n}$ is $\sqrt{|\mathbf{x}_k - \mathbf{x}_l|^2 / s^2 + 2\,(1 - |\mathbf{n}_k \cdot \mathbf{n}_l|)}$, where $s^2$ is the sum of the variances of the positions along the three axes. So two planes at a right angle are as far apart as two places at $1.4\,s$.
+
+**The groups** are those of HDBSCAN [@campello2013]. Two events are then as far apart as the largest of their distance and the distances of each to its neighbour number `min_events`. As a limit on this distance falls, the events fall apart into groups, and those of at least `min_events` form a hierarchy. Of a group and those within it, the ones with the greater excess of mass are taken: the sum over the events of how much farther the inverse of the limit can rise until the event leaves the group. A plane is fitted to each group by its covariance, as above, and those with $\lambda_2 / \lambda_3$ above `min_planarity` are kept.
+
+**All events as one group.** The paper leaves this one out, as it holds every scattered event. A catalog of one fault would then give nothing. seis takes the events of at least half the density (the inverse of the limit) that half of all events have, with their excess of mass above that. They are one plane if they are flat, and if the median of their squared distances from it is at most twice the median of $\lambda_3$ of the events around each, or at most $10^{-4} \lambda_2$, which is for events without scatter. The second rule keeps two faults that cross, or one that bends, from becoming one plane.
+
+**The trials.** Which events are taken together matters more than where each of them is exactly. If the events are only moved within their location errors, as `event_planes` does, the cone for 95 % held the true normal of made-up faults in 38 to 62 % of the cases. So each trial takes a random half of the events, moves them, and starts again with half of `max_neighbors` and `min_events`. It finds a plane again if a group has more than half of the events of both in common [@hennig2007]. Planes found again in fewer than 80 % of the trials are not returned. The cone around the normal holds `confidence_level` % of the normals of the trials that found the plane, and `membership` is the part of these, of those that drew the event, that had it in the group.
+
 ## How it was made
 
 The methods were written in Rust from the papers. The papers of Aki and Utsu and that of Zaliapin and Ben-Zion (2013) were read. The formulas of the others were taken from open publications that restate them, which [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-catalog/PORTING.md) lists. What these leave open of Reasenberg's method was found by running his program, CLUSTER2000, on made-up catalogs.
 
-The planes of events follow the paper and the authors' program, which was read.
+The planes of events follow the paper and the authors' program, which was read. The faults that events lie on follow FaultNVC and its manual; the paper on it could not be downloaded and was not read. The clusters are written from the paper of Campello and others, not from the package `hdbscan`.
 
 ## Validation
 
@@ -120,7 +133,9 @@ The planes of events follow the paper and the authors' program, which was read.
 - **bruces 0.5.0** on 12 synthetic catalogs of 333 to 978 events: the nearest-neighbour distances agree within the differences of distance and year (1.3 to 1.7 %), and the main shocks by windows are the same but for 2 events, which bruces has in the window of an aftershock. The fitted threshold agrees within 2 % with that of a Gaussian mixture of scikit-learn.
 - **Planted sequences:** aftershocks 0.1 % inside each limit of the windows and links are found, those 0.1 % outside are not. Windows and nearest neighbours are the same as by comparing all pairs one by one.
 - **hypo_fault_imaging 0.1.1** on its example, the 314 relocated events of the St. Léonard sequence with their location errors, at a distance of 100 m, with `min_events=5` and 1000 samples: 233 events have a plane in both, 231 of them the same ones. The normals of these are 0.17° apart (median) and 0.6° at most, which is the scatter of the samples: with exact locations, they agree to 0.02°. Both find the same two main planes, with strike and dip of 102° and 89°, and of 270° and 85° (to 0.1°). Smaller runs of the same are in `tests/oracle_tests/test_catalog.py`.
-- **Known planes:** see [below](#known-planes).
+- **FaultNVC 0.2.0** (with `hdbscan` 0.8.44 and no `cluster_selection_epsilon`) on its first example, 2,300 made-up events, with three settings, and on 5 catalogs of three made-up faults: 17 of the 21 planes that seis returns have exactly the events of one of the program, with the same strike and dip to 0.2° and length and width to 20 m: `tests/oracle_tests/test_catalog.py`. In the other 4 the program has one event more, whose links to two groups have exactly the same length ([below](#differences-from-faultnvc)). Among all planes of the program, seis returns those that its trials find again. Run here, the program gives the planes that its archive has for the example.
+- **Clusters:** 3,000 random sets of up to 45 points, many with equal distances, give the clusters of the definition, evaluated from the top down with all pairs.
+- **Known planes and faults:** see below.
 
 ### Simulations {#simulations}
 
@@ -151,6 +166,28 @@ Events on made-up faults of any strike and dip were moved at random by their loc
 
 So the angle is about right or on the wide side. On single faults it is less even, down to 80 % in the first cell, as neighbouring events share most of their neighbours. It is only as good as the errors: stated half as large as they are, it held the true normal for 67 % of the events instead of 98 % (5 m, 19 events).
 
+### Known faults {#known-faults}
+
+Events on made-up faults of any strike and a dip of 20 to 90 degrees, 3 to 9 km long and 2 to 5 km wide, were moved by location errors of 50 m (100 m in depth). Their centres are in a volume of 10 by 10 by 3 km, so faults often cross. Scattered events are anywhere in the volume. `fault_planes` was given these positions and errors, and its default settings. A fault is found if more than 80 % of the events of a plane are its own. There are 100 catalogs in each row, and 12 in the last.
+
+| Faults, events on each, scattered events | Faults found | Error of the normal, cone (medians) | Cone holds the true normal |
+|---|---|---|---|
+| 1, 100 to 500, none | 100 % | 0.2°, 0.9° | 100 % |
+| 1, 100 to 500, 10 % | 100 % | 0.3°, 1.5° | 100 % |
+| 1, 100 to 500, 30 % | 94 % | 0.6°, 13° | 100 % |
+| 3, 100 to 500, 10 % | 75 % | 0.7°, 3.1° | 98 % |
+| 3, 100 to 500, 10 %, errors of 200 m | 37 % | 2.4°, 8.0° | 96 % |
+| 3, 100 to 500, 30 % | 73 % | 0.9°, 4.4° | 98 % |
+| 6, 50 to 500, 10 % | 59 % | 0.7°, 2.6° | 99 % |
+| 4, 30 to 80, 10 % | 29 % | 2.3°, 13° | 97 % |
+| 8, 200 to 1,000, 20 %, centres in 40 by 40 by 3 km | 98 % | 0.7°, 5.8° | 98 % |
+
+- **What is returned is mostly a fault.** In the rows of several faults, 96 to 98 % of the planes were of one fault, and 82 % of those with 30 to 80 events. A random cloud of 500 or 3,000 events, a dense ball of 300 and events along a line gave none, but for 2 planes in 100 lines.
+- **What is not found** is mostly missed by the clusters, not dropped by the trials: of 120 faults in catalogs of three, the clusters had 107 and the trials kept 98. Scattered events lie on the plane of a fault by chance, too, and widen the cone.
+- **`membership`** is right where it is high. In the first row of three faults, 97 % of the events with at least 0.95 were on that fault, 76 % of those from 0.8 to 0.95, 69 % from 0.6 to 0.8 and 55 % below.
+- **Thick fault zones.** Zones 2 km long and wide and 300 m thick, with 10 % scattered events, were found in all of 100 catalogs with 200 events, and with 1,000, and in 9 of 12 with 3,000. At 600 m they were found with 200 events, but in only 4 % of the cases with 1,000, as the nearest 50 events are then within the zone and have no plane. With 200 for `max_neighbors` all were found. At 900 m none was found.
+- **Two faults that meet** can be found in pieces, as one of them only, or not at all: of pairs of 6 by 3 km that cross in the middle at 45 or 70 degrees, 50 to 54 % of the faults were found. At 25 degrees they came as one plane between the two in a third of the cases, and in all if they were square, with a cone that mostly held neither. Two parallel faults with 300 or 600 m between them came as one plane, 1,000 m apart not at all, and 2,000 m apart as two.
+
 ## Differences from SeismoStats
 
 - The uncertainty is that of the estimate for grouped magnitudes. SeismoStats uses Shi and Bolt's formula for continuous ones, which is 0.4 % smaller for b = 1 in bins of 0.1 and 10 % smaller in bins of 0.5, where it covers the truth too rarely.
@@ -175,11 +212,22 @@ So the angle is about right or on the wide side. On single faults it is less eve
 - The mean location error, strike and dip are not rounded to whole metres and degrees, and `max_time_difference` counts seconds. The program loses the minutes of origin times and cuts time differences to whole hours.
 - Classification of the faults, focal mechanisms and stress, which the program does too, are not in this function.
 
+## Differences from FaultNVC
+
+- FaultNVC returns every group, flat or not. seis tests them with halves of the events, and returns those that are flat and found again. A random cloud of 500 events has about four groups.
+- A catalog of one fault gives its plane. FaultNVC cuts it into pieces.
+- `min_events` is one number. FaultNVC has three, for the normals, the neighbour in the distance and the smallest group.
+- `cluster_selection_epsilon`, a distance without a unit below which FaultNVC joins groups, is left out. Its first example needs 0.3 to have one fault in one piece; a larger `min_events` does the same.
+- Links of equal length count as one step, so the order of the events doesn't matter. An event with links of the same length to two groups is then in neither. FaultNVC puts it in the first.
+- Positions are latitude, longitude and depth on the ellipsoid, not coordinates of a flat Earth.
+
 ## Licence and attribution
 
 The completeness magnitudes, b-values and declustering are seis's own code, from the papers. SeismoStats (AGPL-3.0), bruces (BSD-3) and CLUSTER2000 (Paul Reasenberg, U.S. Geological Survey; it states no licence) are used by the tests only, as programs of their own: their results were compared. The source files of SeismoStats and CLUSTER2000 were not opened. CLUSTER2000 is downloaded for the tests and not distributed with seis.
 
 `event_planes` is a derivative work of hypo_fault_imaging 0.1.1 (Sandro Truttmann, GPL-3.0), under seis's own GPL-3.0. If you use it, cite @truttmann2023.
+
+`fault_planes` is a derivative work of FaultNVC 0.2.0, © 2024 National Institute of Advanced Industrial Science and Technology (AIST), under the BSD 3-Clause licence, whose notice is in `crates/seis-catalog/LICENSE-FAULTNVC`. If you use it, cite @sawaki2025.
 
 ## Limits
 
@@ -188,6 +236,8 @@ The completeness magnitudes, b-values and declustering are seis's own code, from
 - A gradual fade-out of detection biases b-positive too; the guide shows how `min_difference` helps.
 - Declustering has one set of windows, and no random thinning of the nearest neighbours ([Zaliapin and Ben-Zion, 2020](https://doi.org/10.1029/2018JB017120)). Every pair of events is compared for the nearest neighbours: 100,000 events take 5 to 8 s on 24 threads, or a minute on one.
 - Two events with the same epicentre are nearest neighbours at the distance 0, and so always of one cluster. Coordinates rounded to 0.01 degrees make many of these.
-- `event_planes` has no choice of `max_separation`, takes the errors of location of different events as independent, and does not say which events are on the same fault.
+- `event_planes` has no choice of `max_separation`, and takes the errors of location of different events as independent. So does `fault_planes`.
+- `fault_planes` compares all pairs of events in every trial: with 200 trials on 8 threads, 1,000 events take 0.1 s, 10,000 take 8 s and 30,000 take 33 s, on a machine with other work.
+- The planes are rectangles. A fault that bends is one plane or several, and the rectangle holds all its events, so one far from the others makes it longer.
 
 ## References

@@ -12,7 +12,8 @@ magnitude. Each has an ``*_arrays`` form for numpy arrays of magnitudes.
 belong to them, in a table with one row per event.
 
 `event_planes()` finds the plane through the events around each event, in a
-table with one row per event.
+table with one row per event. `fault_planes()` finds the planes that the events
+lie on, their size, and the events of each.
 """
 
 from seis.catalog._decluster import (
@@ -30,7 +31,7 @@ from seis.catalog._magnitudes import (
     completeness_magnitude,
     completeness_magnitude_arrays,
 )
-from seis.catalog._planes import event_planes
+from seis.catalog._planes import event_planes, fault_planes
 
 __all__ = [
     "COMPLETENESS_METHODS",
@@ -45,4 +46,5 @@ __all__ = [
     "decluster_nearest_neighbors",
     "decluster_windows",
     "event_planes",
+    "fault_planes",
 ]

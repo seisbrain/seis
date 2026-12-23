@@ -1,0 +1,3 @@
+### Added
+
+- `seis.catalog.fault_planes`: the faults that the events of a relocated catalog lie on, by the method of Sawaki and others (2025). It gives strike, dip, place and size of each, and which event is on which, and how sure each of these is.

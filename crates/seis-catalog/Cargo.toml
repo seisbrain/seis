@@ -1,6 +1,6 @@
 [package]
 name = "seis-catalog"
-description = "Statistics of earthquake catalogs: completeness magnitudes and b-values, declustering, and the planes of events"
+description = "Statistics of earthquake catalogs: completeness magnitudes and b-values, declustering, and planes of events"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

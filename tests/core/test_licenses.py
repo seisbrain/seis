@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REQUIRED = [
     "LICENSE",
     "THIRD_PARTY_LICENSES.txt",
+    "crates/seis-catalog/LICENSE-FAULTNVC",
     "crates/seis-hspec96/LICENSE-CPS",
     "crates/seis-surface/LICENSE-CPS",
     "crates/seis-isola/LICENSE-ISOLA",

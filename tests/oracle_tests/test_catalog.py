@@ -30,6 +30,11 @@ sequence at St. Léonard. Without location errors both give the same planes, to
 the 0.02 degrees by which the vertical turns across the sequence, as that
 program takes the Earth to be flat. With errors, the random numbers differ, and
 results agree within their scatter.
+
+**The planes that events lie on** against FaultNVC 0.2.0
+(``SEIS_FAULTNVC_PYTHON``), the program of the paper, on its first example and
+on made-up faults. seis returns only planes that are found again in trials, so
+each of these is compared with the program's plane with most of its events.
 """
 
 from __future__ import annotations
@@ -44,13 +49,23 @@ from catalog_helpers import (
     cluster2000,
     fault_imaging,
     fault_imaging_release,
+    faultnvc,
+    faultnvc_release,
+    located,
     normal,
+    on_fault,
     rounded,
     sample,
     seismostats,
     sequences,
 )
-from shared import BRUCES, FAULT_IMAGING, SEISMOSTATS, requires_reference
+from shared import (
+    BRUCES,
+    FAULT_IMAGING,
+    FAULTNVC,
+    SEISMOSTATS,
+    requires_reference,
+)
 
 from seis import catalog
 
@@ -277,6 +292,20 @@ def test_windows_and_nearest_neighbors():
     assert n_compared >= 6 and n_others <= 3
 
 
+def flat(latitude, longitude, depth) -> np.ndarray:
+    """Metres to the east, to the north and down at the middle of positions on
+    WGS84, of shape ``(3, n)``."""
+    lat, lon = np.radians(latitude), np.radians(longitude)
+    radius = 6378137.0 / np.sqrt(1 - 0.00669437999014 * np.sin(lat) ** 2)
+    r = radius - depth
+    z = (r - 0.00669437999014 * radius) * np.sin(lat)
+    xyz = np.stack([r * np.cos(lat) * np.cos(lon), r * np.cos(lat) * np.sin(lon), z])
+    xyz -= xyz.mean(axis=1, keepdims=True)
+    (s, c), (sl, cl) = ((np.sin(x.mean()), np.cos(x.mean())) for x in (lat, lon))
+    down = [-c * cl, -c * sl, -s]
+    return np.array([[-sl, cl, 0.0], [-s * cl, -s * sl, c], down]) @ xyz
+
+
 def st_leonard(scale: float) -> tuple[pd.DataFrame, dict]:
     """The paper's catalog with ``scale`` times its location errors, with the
     columns of its program, and as seis reads it."""
@@ -288,16 +317,9 @@ def st_leonard(scale: float) -> tuple[pd.DataFrame, dict]:
     events[errors] *= scale * np.round(mean) / mean
     # The same positions for both, not those of X, Y and Z, which differ by
     # some decimetres.
-    lat, lon = np.radians(events["LAT"]), np.radians(events["LON"])
-    radius = 6378137.0 / np.sqrt(1 - 0.00669437999014 * np.sin(lat) ** 2)
-    r = radius - 1000.0 * events["DEPTH"]
-    z = (r - 0.00669437999014 * radius) * np.sin(lat)
-    xyz = np.stack([r * np.cos(lat) * np.cos(lon), r * np.cos(lat) * np.sin(lon), z])
-    xyz -= xyz.mean(axis=1, keepdims=True)
-    (s, c), (sl, cl) = ((np.sin(x.mean()), np.cos(x.mean())) for x in (lat, lon))
-    events["X"] = [-sl, cl, 0.0] @ xyz
-    events["Y"] = [-s * cl, -s * sl, c] @ xyz
-    events["Z"] = [-c * cl, -c * sl, -s] @ xyz
+    events["X"], events["Y"], events["Z"] = flat(
+        events["LAT"], events["LON"], 1000.0 * events["DEPTH"]
+    )
     table = {
         "event_id": events["ID"].astype(str),
         "time": pd.Timestamp("2015-01-01"),
@@ -343,3 +365,69 @@ def test_planes_within_location_errors():
     # The means of two sets of 300 samples: apart by a small part of the cone,
     # which holds 95 % of the samples (0.033 of it is one standard deviation).
     assert np.nanmax(away / planes["normal_uncertainty"]) < 0.2
+
+
+def compare_with_faultnvc(events: pd.DataFrame, **parameters) -> tuple[int, int]:
+    """Compare the planes of seis with those of FaultNVC, and return how many
+    seis has, and how many of these have the same events in both."""
+    errors = {"horizontal_uncertainty": 0.0, "depth_uncertainty": 0.0}
+    distance = parameters["max_separation"]
+    planes, members = catalog.fault_planes({"events": events}, **parameters, **errors)
+    metres = flat(*(events[name] for name in ("latitude", "longitude", "depth")))
+    places = pd.DataFrame(dict(zip("END", metres / 1000.0, strict=True)))
+    parameters |= {"max_separation": distance / 1000.0}
+    reference, cluster = faultnvc(places, **parameters)
+    reference = reference.set_index("index_cluster")
+    same = 0
+    for plane in planes.itertuples():
+        on = members["plane_id"].to_numpy() == plane.plane_id
+        of = np.bincount(cluster[on & (cluster >= 0)]).argmax()
+        # An event with links of the same length to two groups is in one of
+        # them for the program, by the order of the links, and here in neither.
+        more = np.sum(cluster == of) - np.sum(on)
+        assert (cluster[on] == of).all() and more <= 1
+        if more:
+            continue
+        same += 1
+        other = reference.loc[of]
+        away = angle(
+            normal(np.array(plane.strike), np.array(plane.dip)),
+            np.array([other["n_N"], other["n_E"], -other["n_D"]]),
+        )
+        # (The vertical turns across the catalog, and the program rounds.)
+        assert away < 0.2
+        for side in ("length", "width"):
+            assert abs(getattr(plane, side) / 1000 - other[side]) < 0.02
+    assert len(reference) >= len(planes)
+    return len(planes), same
+
+
+@requires_reference(FAULTNVC)
+def test_planes_that_events_lie_on():
+    points = np.loadtxt(faultnvc_release() / "examples" / "sample1" / "points.txt")
+    east, north, down = 1000.0 * points.T
+    example = located(np.stack([north, east, -down], axis=1), depth=0.0)
+    counts = []
+    for parameters, n in (
+        ({"max_neighbors": 150, "min_events": 50, "max_separation": 2000.0}, 2),
+        ({"max_neighbors": 50, "min_events": 10, "max_separation": 1e6}, 2),
+        ({"max_neighbors": 100, "min_events": 10, "max_separation": 2000.0}, 3),
+    ):
+        counts.append(compare_with_faultnvc(example, **parameters))
+        assert counts[-1][0] >= n
+    rng = np.random.default_rng(1)
+    for _ in range(5):
+        faults = [
+            on_fault(rng, 150, rng.uniform(0, 360), rng.uniform(20, 90), 500.0)
+            + rng.uniform(-800, 800, 3)
+            for _ in range(3)
+        ]
+        noise = rng.uniform(-1500, 1500, (40, 3))
+        points = np.concatenate([*faults, noise]) + rng.normal(size=(490, 3)) * 10.0
+        counts.append(
+            compare_with_faultnvc(
+                located(points), max_neighbors=30, min_events=10, max_separation=1e6
+            )
+        )
+    planes, same = np.sum(counts, axis=0)
+    assert planes > 15 and same > 0.7 * planes

@@ -134,32 +134,30 @@ def test_hypoinverse(files, tmp_path):
         hypo.locate(tables, ds.inventory, tmp_path / "p.crh")
     with pytest.raises(TypeError, match="read as csv, which takes no vp_vs_ratio="):
         hypo.locate(tables, ds.inventory, files["csv"], vp_vs_ratio=1.7)
-    with pytest.raises(ValueError, match="s_offset apply to CrustModel"):
+    with pytest.raises(ValueError, match="posb"):
         hypo.locate(
-            tables, ds.inventory, tmp_path / "p.crh", vp_vs_ratio=1.7, s_offset=1.0
+            tables,
+            ds.inventory,
+            tmp_path / "p.crh",
+            vp_vs_ratio=1.7,
+            settings={"posb": 1.0},
         )
-    with pytest.raises(ValueError, match="only with a path velocity_model"):
+    with pytest.raises(TypeError, match="same kind"):
         _, crust = hpf.read_crh(text=CRH)
         hypo.locate(tables, ds.inventory, crust, s_velocity_model=tmp_path / "s.crh")
     with pytest.raises(ValueError, match="Hypoinverse supports 1D velocity models"):
         hypo.locate(tables, ds.inventory, files["3d"])
 
 
-def test_hypoinverse_layered_model(files):
-    want = hypo.layered_model(dataset().model, "S").parameters()
-    for key, value in hypo.layered_model(files["csv"], "S").parameters().items():
-        np.testing.assert_array_equal(value, want[key])
-
-
 def test_hypoinverse_crh_path_is_the_crust_model(tmp_path):
     """The P layers of a CRH path are the CrustModel Hypoinverse reads from
     it, bit for bit."""
-    from seis.locate.hypoinverse._catalog import layered_model
+    from seis.locate.hypoinverse._catalog import crust_model
 
     (tmp_path / "p.crh").write_text(CRH)
     _, crust = hpf.read_crh(text=CRH)
     model = sio.read_velocity_model(tmp_path / "p.crh", vp_vs_ratio=1.75)
-    for key, value in layered_model(model, "P").parameters().items():
+    for key, value in crust_model(model, "P").parameters().items():
         np.testing.assert_array_equal(value, crust.parameters()[key])
 
 

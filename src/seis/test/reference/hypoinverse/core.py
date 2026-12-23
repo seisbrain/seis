@@ -11,12 +11,11 @@ import numpy as np
 import pandas as pd
 from obspy import UTCDateTime
 
-from seis._seis import hypoinverse as _hyp
 from seis.core import tables as T
 from seis.core.stations import StationLookup, StationsLike
 from seis.core.times import to_datetime64, to_utcdatetimes
 from seis.exceptions import ProgramError
-from seis.locate.hypoinverse import DEFAULTS, _catalog
+from seis.locate.hypoinverse import SETTINGS, _catalog
 from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
 from seis.test.reference.hypoinverse.formats import (
@@ -200,13 +199,13 @@ def locate(
     stations: StationsLike,
     velocity_model: pd.DataFrame,
     *,
-    trial_depth: float | None = None,
-    fix_depth: bool | None = None,
-    use_catalog_trial: bool | None = None,
-    min_picks: int | None = None,
-    reading_error: float | None = None,
-    weight_thresholds: Sequence[float] | None = None,
-    delays: Sequence[tuple[str, str, float]] | None = None,
+    delays: Sequence[tuple[str, str, float]] = (),
+    start_from: str = "catalog",
+    trial_depths: float | None = None,
+    fix_depth: bool = False,
+    min_picks: int = 4,
+    reading_error: float = 0.1,
+    weight_thresholds: Sequence[float] = SETTINGS["weight_thresholds"],
     commands: Sequence[str] = (),
     workdir: str | os.PathLike | None = None,
     timeout: float | None = None,
@@ -216,7 +215,7 @@ def locate(
 
     The catalog is read, and the results written, by the same code as
     `seis.locate.hypoinverse.locate()` (``seis.locate.hypoinverse._catalog``), and
-    the defaults are its `seis.locate.hypoinverse.DEFAULTS`.
+    the defaults are its own.
 
     Parameters
     ----------
@@ -232,24 +231,6 @@ def locate(
         taken as the station datum: Hypoinverse homogeneous-layer (CRH)
         models place stations on the model surface, and S travel times use
         the model's S velocities.
-    trial_depth
-        Trial depth in m below the model top (ZTR command, in km) of every
-        event; without one an event starts at its catalog depth, else at 5000 m.
-    fix_depth
-        Hold each event's depth fixed at its trial depth. The trials are then
-        written to the terminators (``H71`` terminator format 1), as Hypoinverse
-        ignores fix codes with trials from the archive headers (format 3).
-    use_catalog_trial
-        Start from each event's reference origin, as
-        `seis.locate.hypoinverse.locate()` describes;
-        otherwise Hypoinverse starts below the earliest station.
-    min_picks
-        Minimum number of readings for a location (MIN command).
-    reading_error
-        Assumed reading and timing error in s (ERR command).
-    weight_thresholds
-        Pick uncertainties (s) at or below which weight codes 0, 1, 2 and 3
-        are assigned, as in `seis.locate.hypoinverse.locate()`.
     delays
         Station delays ``(station, phase, delay s)``, as in
         `seis.locate.hypoinverse.locate()`, written to the station file to
@@ -257,6 +238,24 @@ def locate(
         equal (``ValueError`` otherwise): with a separate S model
         (``SAL``) the original locates S readings with the P model's delay
         set and only lists the S model's (``hyloc.for``, ``hylst.for``).
+    start_from
+        ``"catalog"``: from each event's reference origin, as
+        `seis.locate.hypoinverse.locate()` does. ``"station"``: Hypoinverse
+        starts below the earliest station.
+    trial_depths
+        One trial depth in m below the model top (ZTR command, in km) of every
+        event; without one an event starts at its catalog depth, else at 5000 m.
+    fix_depth
+        Hold each event's depth fixed at its trial depth. The trials are then
+        written to the terminators (``H71`` terminator format 1), as Hypoinverse
+        ignores fix codes with trials from the archive headers (format 3).
+    min_picks
+        Minimum number of readings for a location (MIN command).
+    reading_error
+        Assumed reading and timing error in s (ERR command).
+    weight_thresholds
+        Pick uncertainties (s) at or below which weight codes 0, 1, 2 and 3
+        are assigned, as in the `settings` of `seis.locate.hypoinverse.locate()`.
     commands
         Extra Hypoinverse commands (e.g. ``["DIS 4 50 1 3"]``) appended to the
         command file before locating.
@@ -273,14 +272,7 @@ def locate(
     are unchanged, listed in one ``LocationFailedWarning``.
     """
     T.check_input(catalog)
-    own_depth = trial_depth is None
-    if own_depth:
-        (trial_depth,) = _hyp.DEFAULTS["trial_depths"]
-    fix_depth = bool(DEFAULTS.value("fix_depth", fix_depth))
-    use_catalog_trial = DEFAULTS.value("use_catalog_trial", use_catalog_trial)
-    min_picks = int(DEFAULTS.value("min_picks", min_picks))
-    reading_error = float(DEFAULTS.value("reading_error", reading_error))
-    station_delays = _catalog.check_delays(DEFAULTS.value("delays", delays))
+    station_delays = _catalog.check_delays(delays)
     for station, _ in station_delays:
         p, s = (station_delays.get((station, ph), 0.0) for ph in ("P", "S"))
         if p != s:
@@ -291,15 +283,16 @@ def locate(
     inputs = _catalog.collect(
         catalog,
         stations,
-        weight_thresholds=DEFAULTS.value("weight_thresholds", weight_thresholds),
-        use_catalog_trial=use_catalog_trial,
+        weight_thresholds=_catalog.check_thresholds(weight_thresholds),
+        start_from=start_from,
     )
-    if use_catalog_trial and own_depth:
-        p_model = _catalog.layered_model(velocity_model, "P")
+    from_catalog = start_from == "catalog"
+    if from_catalog and trial_depths is None:
+        p_model = _catalog.crust_model(velocity_model, "P")
         _catalog.trial_model_depths(inputs, p_model)
     # Hypoinverse honours fix codes only with terminator trials, and takes
     # the header time as a trial origin time.
-    trials_on_terminator = fix_depth or not use_catalog_trial
+    trials_on_terminator = fix_depth or not from_catalog
     with working_directory(workdir) as wd:
         pick_rows = write_inputs(
             wd,
@@ -313,7 +306,7 @@ def locate(
         with open(os.path.join(wd, "seis.hyp"), "w") as fh:
             fh.write(
                 command_file(
-                    trial_depth=trial_depth,
+                    trial_depth=5000.0 if trial_depths is None else trial_depths,
                     fix_depth=fix_depth,
                     trials_on_terminator=trials_on_terminator,
                     min_picks=min_picks,

@@ -1,0 +1,46 @@
+"""
+Hypoinverse 1.41 with its errors, to compare results with the original's.
+
+`locate()` is `seis.locate.hypoinverse.locate()` with travel times cut to
+0.01 s, azimuths in whole degrees, rounded station coordinates and four errors
+of the travel times
+([About Hypoinverse](../about/hypoinverse.qmd#differences-from-the-original)).
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping, Sequence
+
+import pandas as pd
+
+from seis.core.stations import StationsLike
+from seis.locate.hypoinverse.core import CrustModel, _locate
+
+
+def locate(
+    catalog,
+    stations: StationsLike,
+    velocity_model: pd.DataFrame | CrustModel | str | os.PathLike,
+    *,
+    vp_vs_ratio: float | None = None,
+    s_velocity_model: CrustModel | str | os.PathLike | None = None,
+    delays: Sequence[tuple[str, str, float]] | pd.DataFrame | None = None,
+    start_from: str = "catalog",
+    trial_depths: float | Sequence[float] | None = None,
+    fix_depth: bool = False,
+    min_picks: int = 4,
+    reading_error: float = 0.1,
+    full_weight_distance: float = 50000.0,
+    settings: Mapping | None = None,
+):
+    """
+    Locate the events of a catalog as Hypoinverse 1.41 does, errors included.
+
+    The parameters and the result are those of
+    `seis.locate.hypoinverse.locate()`.
+    """
+    return _locate(True, **locals())
+
+
+__all__ = ["locate"]

@@ -27,13 +27,19 @@ from seis.examples import DEFAULT_MODEL as MODEL
 #: default.
 PROGRAMS = {
     "seis.locate.growclust.relocate": ("growclust.DEFAULTS", {"velocity_model": MODEL}),
+    "seis.locate.hypoinverse.locate": (
+        "hypoinverse.DEFAULTS",
+        {"velocity_model": MODEL},
+    ),
 }
 
 #: What a function reads.
 INPUTS = {
     "catalog": "the events, of any kind",
+    "delays": "the station delays, as (station, phase, delay) or as a table",
     "differential_times": "the table of seis.locate.check_differential_times()",
     "grids": "travel-time grids of the stations",
+    "s_velocity_model": "the S velocities, where velocity_model has the P alone",
     "stations": "an inventory or a station table",
     "velocity_model": "a table or a file",
 }
@@ -42,12 +48,19 @@ INPUTS = {
 #: with min_ or max_, numbers of something with n_.
 OPTIONS = {
     "fill_cc": "correlation of the differential times that have none",
+    "fix_depth": "hold the depths where they start",
+    "full_weight_distance": "stations count fully up to this distance (m)",
     "max_rms": "largest RMS residual that is accepted (s)",
     "min_good_cc": "correlation from which a time is good; the others are used too",
     "min_obs": "fewest times that must link two events",
+    "min_picks": "fewest picks that locate an event",
     "n_bootstrap": "number of bootstrap resamples",
+    "reading_error": "error of the picks (s), for the uncertainties",
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
+    "start_from": "where an event starts: 'catalog' or 'station'",
+    "trial_depths": "depths at which every event starts (m)",
+    "vp_vs_ratio": "S times from P times, where the model has no S velocities",
 }
 
 PACKAGES = sorted({name.rpartition(".")[0] for name in PROGRAMS})

@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from seis.locate.hypoinverse import CrustModel, distance_azimuth
+from seis.locate.hypoinverse import CrustModel
 
 LAT0, LON0 = 38.5, -122.5
 M_PER_DEG = 111190.0
@@ -29,13 +29,35 @@ def network(n: int = 12, radius: float = 40000.0):
     return lat, lon, np.zeros(n)
 
 
+def distances(elat: float, elon: float, lat, lon) -> np.ndarray:
+    """Distances (m) from an epicentre on Hypoinverse's transverse Mercator grid
+    (Clarke 1866, ``utmcal.for``)."""
+    e2 = 0.00676866
+    ep2 = e2 / (1.0 - e2)
+
+    def arc(deg):
+        r = np.radians(deg)
+        harmonics = -16216.94 * np.sin(2 * r) + 17.21 * np.sin(4 * r)
+        return 111132.0894 * deg + harmonics - 0.02 * np.sin(6 * r)
+
+    phi = np.radians(lat)
+    n = 6378206.4 / np.sqrt(1.0 - e2 * np.sin(phi) ** 2)
+    t, c = np.tan(phi) ** 2, ep2 * np.cos(phi) ** 2
+    a = np.radians(np.asarray(lon) - elon) * np.cos(phi)
+    x5 = 5 - 18 * t + t**2 + 72 * c - 58 * ep2
+    y4 = 5 - t + 9 * c + 4 * c**2
+    y6 = 61 - 58 * t + t**2 + 600 * c - 330 * ep2
+    x = n * (a + (1 - t + c) * a**3 / 6 + x5 * a**5 / 120)
+    y = n * np.tan(phi) * (a**2 / 2 + y4 * a**4 / 24 + y6 * a**6 / 720)
+    return np.hypot(x, y + arc(np.asarray(lat)) - arc(elat))
+
+
 def exact_picks(model: CrustModel, hypocenters, vp_vs_ratio: float = 1.73, n: int = 12):
     """P and S picks of every station for (lat, lon, depth, time) events."""
     lat, lon, elev = network(n)
     station, phase, time, offsets = [], [], [], [0]
     for elat, elon, depth, t0 in hypocenters:
-        dist, _ = distance_azimuth(np.full(n, elat), np.full(n, elon), lat, lon)
-        ray = model.ray(dist, np.full(n, depth), elev)
+        ray = model.ray(distances(elat, elon, lat, lon), np.full(n, depth), elev)
         assert ray["valid"].all()
         for j in range(n):
             for code, scale in ((0, 1.0), (1, vp_vs_ratio)):
@@ -56,7 +78,7 @@ def exact_picks(model: CrustModel, hypocenters, vp_vs_ratio: float = 1.73, n: in
 
 
 #: Convergence limits tight enough to recover exact hypocenters.
-TIGHT = {"min_adjustment": 1.0, "min_rms_change": 1e-6}
+TIGHT = {"dquit": 1.0, "drqt": 1e-6}
 
 T0 = 1.6e9
 EVENTS = [

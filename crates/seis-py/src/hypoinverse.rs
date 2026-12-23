@@ -20,20 +20,19 @@
 
 use std::sync::Arc;
 
-use numpy::ndarray::{Array2, ArrayView1, ArrayView2};
+use numpy::ndarray::{Array1, Array2, ArrayView1, ArrayView2};
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyTuple};
+use pyo3::types::PyDict;
 use rayon::prelude::*;
 use seis_hypoinverse::formats::{
     self, ArchiveEvent, ArchiveHeader, ArchivePhase, ArchiveReading, ArchiveTerminator,
-    DelayRecord, Letters, StationRecord, TrialSource,
+    DelayRecord, StationRecord,
 };
 use seis_hypoinverse::{
-    CARD_CENTISECONDS, Config, CrustModel, DistanceWeighting, GradientOverHalfspace, LayeredModel,
-    LinearGradient, Locations, MAX_EVENTS, MAX_PICKS, MAX_STATIONS, MAX_TABLE_POINTS,
-    MAX_TRIAL_DEPTHS, Picks, ResidualWeighting, SModel, Stations, TableGrid, TravelTimeTable,
-    Trials, VelocityModel,
+    CARD_CENTISECONDS, Config, CrustModel, GradientOverHalfspace, LayeredModel, LinearGradient,
+    Locations, MAX_EVENTS, MAX_PICKS, MAX_STATIONS, MAX_TABLE_POINTS, MAX_TRIAL_DEPTHS, Picks,
+    SModel, Stations, TableGrid, TravelTimeTable, Trials, VelocityModel,
 };
 
 use crate::common::settings::{Setting, apply, dump};
@@ -274,14 +273,14 @@ impl PyCrustModel {
     /// Returns a dict of ``time`` (s), ``dtdr`` (s/m), ``dtdz`` (s/m),
     /// ``takeoff`` (degrees from down) and ``valid``; values are NaN where
     /// no ray is found (``valid`` False).
-    #[pyo3(signature = (distance, depth, elevation, *, legacy_hypoinverse141=false))]
+    #[pyo3(signature = (distance, depth, elevation, *, _legacy=false))]
     fn ray<'py>(
         &self,
         py: Python<'py>,
         distance: PyReadonlyArray1<'py, f64>,
         depth: PyReadonlyArray1<'py, f64>,
         elevation: PyReadonlyArray1<'py, f64>,
-        legacy_hypoinverse141: bool,
+        _legacy: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
         let x = view(&distance, "distance")?;
         let z = view(&depth, "depth")?;
@@ -296,7 +295,7 @@ impl PyCrustModel {
                 .into_par_iter()
                 .map(|i| {
                     let (x, z) = (km(x[i]), km(z[i]));
-                    if legacy_hypoinverse141 {
+                    if _legacy {
                         model.legacy_ray(x, z, e[i])
                     } else {
                         model.ray(x, z, e[i])
@@ -331,20 +330,28 @@ impl PyCrustModel {
     }
 }
 
-// The settings (flat keyword arguments of :func:`locate`), by their
-// Python names: top-level fields, the damping fields and the weightings
-// as ``(start_iteration, cutoff, factor1, factor2)``. Lengths are metres
-// (``as Metres``, ``TrialDepths`` and the distance weightings' cutoff);
-// ``min_datum_elevation`` is metres in the crate too.
+// The options of :func:`locate` and Hypoinverse's other parameters by its own
+// names, as flat keyword arguments. Lengths are metres (``as Metres``,
+// ``TrialDepths``); ``ielmin`` is metres in the crate too.
 settings! { Config {
-    trial_depths as TrialDepths, fix_depth, "min_picks" => min_stations, reading_error, rms_error_factor,
-    max_iterations, min_adjustment as Metres, min_rms_change, keep_weak_events, s_weight,
-    code_weights, min_datum_elevation, legacy_hypoinverse141,
+    trial_depths as TrialDepths, fix_depth, "min_picks" => min_stations, reading_error,
+    "full_weight_distance" => distance_weighting.cutoff as Metres,
+    "itrdis" => distance_weighting.start_iteration,
+    "disw1" => distance_weighting.factor1, "disw2" => distance_weighting.factor2,
+    "itrdi1" => initial_distance_weighting.start_iteration,
+    "discu1" => initial_distance_weighting.cutoff as Metres,
+    "disw11" => initial_distance_weighting.factor1,
+    "disw21" => initial_distance_weighting.factor2,
+    "itrres" => residual_weighting.start_iteration, "rmscut" => residual_weighting.cutoff,
+    "rmsw1" => residual_weighting.factor1, "rmsw2" => residual_weighting.factor2,
+    "ljunk" => keep_weak_events, "wtvals" => code_weights, "swt" => s_weight,
+    "ercof" => rms_error_factor, "itrlim" => max_iterations,
+    "dquit" => min_adjustment as Metres, "drqt" => min_rms_change,
     "dxfix" => damping.dxfix as Metres, "dzmax" => damping.dzmax as Metres,
     "dzair" => damping.dzair, "damp" => damping.damp, "eigtol" => damping.eigtol,
     "rback" => damping.rback, "bacfac" => damping.bacfac,
     "dxmax" => damping.dxmax as Metres, "d2far" => damping.d2far as Metres,
-    distance_weighting, initial_distance_weighting, residual_weighting,
+    "ielmin" => min_datum_elevation, "legacy" => legacy_hypoinverse141,
 } }
 
 /// The trial depths (m in Python, km in the crate), at most
@@ -377,123 +384,61 @@ impl Setting for TrialDepths {
     }
 }
 
-/// A weighting setting as `(start_iteration, cutoff, factor1, factor2)`,
-/// the cutoff read with `$read` and written with `$write`.
-macro_rules! weighting {
-    ($t:ty, $read:expr, $write:expr) => {
-        impl Setting for $t {
-            fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-                let (start_iteration, cutoff, factor1, factor2) =
-                    <(i64, f64, f64, f64)>::get(value, name)?;
-                Ok(Self {
-                    start_iteration,
-                    cutoff: $read(cutoff),
-                    factor1,
-                    factor2,
-                })
-            }
-            fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-                (
-                    self.start_iteration,
-                    $write(self.cutoff),
-                    self.factor1,
-                    self.factor2,
-                )
-                    .put(py)
-            }
-        }
-    };
-}
-// a distance (m) and an RMS (s)
-weighting!(DistanceWeighting, km, m);
-weighting!(ResidualWeighting, f64::from, f64::from);
-
-/// The configuration: the seis defaults (or Hypoinverse's own with
-/// `hypoinverse`) with the given settings (flat keyword arguments of
-/// `function`).
-fn config(
-    settings: Option<&Bound<'_, PyDict>>,
-    hypoinverse: bool,
-    function: &str,
-) -> PyResult<Config> {
-    let mut c = if hypoinverse {
-        Config::hypoinverse()
-    } else {
-        Config::default()
-    };
+/// The default configuration with the given settings (flat keyword
+/// arguments of `function`).
+fn config(settings: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<Config> {
+    let mut c = Config::default();
     apply(&mut c, settings, function)?;
     Ok(c)
 }
 
-/// The settings with their default values, as flat keyword arguments of
-/// :func:`locate`: seis's defaults (the command file of the reference
-/// wrapper), or with ``hypoinverse=True`` the built-in defaults of
-/// Hypoinverse 1.41. Weightings are ``(start_iteration, cutoff, factor1,
-/// factor2)``.
-#[pyfunction]
-#[pyo3(signature = (*, hypoinverse=false))]
-fn defaults(py: Python<'_>, hypoinverse: bool) -> PyResult<Bound<'_, PyDict>> {
-    dump(py, &config(None, hypoinverse, "defaults")?)
-}
-
-/// Check the settings of :func:`locate` (flat keyword arguments, over
-/// Hypoinverse's own defaults with ``hypoinverse_defaults``) without any
+/// Check the settings of :func:`locate` (flat keyword arguments) without any
 /// data: ``TypeError`` for an unknown name, ``ValueError`` for a bad value
 /// or an invalid combination (``Config::validate``, which :func:`locate`
 /// runs first). With ``p_model``, the models and the S model choice
-/// (``s_model``, ``vp_vs_ratio``, ``s_offset``) are checked too, in the order
+/// (``s_model``, ``vp_vs_ratio``, ``posb``) are checked too, in the order
 /// :func:`locate` checks them; those need ``p_model``.
 #[pyfunction]
 #[pyo3(signature = (
-    *, p_model=None, s_model=None, vp_vs_ratio=None, s_offset=None, hypoinverse_defaults=false,
-    **settings
+    *, p_model=None, s_model=None, vp_vs_ratio=None, posb=None, **settings
 ))]
 fn check_params(
     p_model: Option<&Bound<'_, PyCrustModel>>,
     s_model: Option<&Bound<'_, PyCrustModel>>,
     vp_vs_ratio: Option<f64>,
-    s_offset: Option<f64>,
-    hypoinverse_defaults: bool,
+    posb: Option<f64>,
     settings: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<()> {
-    let cfg = config(settings, hypoinverse_defaults, "check_params")?;
+    let cfg = config(settings, "check_params")?;
     match p_model {
-        Some(p) => seis_hypoinverse::check(&cfg, &crust_model(p, s_model, vp_vs_ratio, s_offset)?),
-        None if s_model.is_some() || vp_vs_ratio.is_some() || s_offset.is_some() => {
-            return Err(value_error(
-                "s_model, vp_vs_ratio and s_offset need p_model",
-            ));
+        Some(p) => seis_hypoinverse::check(&cfg, &crust_model(p, s_model, vp_vs_ratio, posb)?),
+        None if s_model.is_some() || vp_vs_ratio.is_some() || posb.is_some() => {
+            return Err(value_error("s_model, vp_vs_ratio and posb need p_model"));
         }
         None => cfg.validate(),
     }
     .map_err(value_error)
 }
 
-/// P/S velocity ratio when neither `s_model` nor `vp_vs_ratio` is given.
-const DEFAULT_VP_VS: f64 = 1.73;
-
 /// Pick uncertainties (s) at or below which the catalog API assigns weight
 /// codes 0, 1, 2 and 3 (larger ones get code 4, unused).
 const WEIGHT_THRESHOLDS: [f64; 4] = [0.05, 0.1, 0.2, 0.4];
 
-/// ``DEFAULTS``: the settings of :func:`defaults`, the S model defaults
-/// ``vp_vs_ratio`` and ``s_offset``, and the catalog API's ``use_catalog_trial``,
-/// ``weight_thresholds`` and ``delays`` (none).
+/// ``DEFAULTS``: the settings of the default configuration, without
+/// ``legacy``, and the catalog API's ``vp_vs_ratio`` (none), ``posb`` and
+/// ``weight_thresholds``. ``trial_depths`` is none: an event has its own.
 fn all_defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
-    let out = defaults(py, false)?;
-    out.set_item("vp_vs_ratio", DEFAULT_VP_VS)?;
-    out.set_item("s_offset", 0.0)?;
-    out.set_item("use_catalog_trial", true)?;
+    let out = dump(py, &Config::default())?;
+    out.del_item("legacy")?;
+    out.set_item("trial_depths", py.None())?;
+    out.set_item("vp_vs_ratio", py.None())?;
+    out.set_item("posb", 0.0)?;
     out.set_item("weight_thresholds", WEIGHT_THRESHOLDS.to_vec())?;
-    out.set_item("delays", PyTuple::empty(py))?;
     Ok(out)
 }
 
-/// The lengths of `r` (km) in metres: depths, errors, distances and the
-/// covariance of (origin time, north, east, depth) in s and m. The depth
-/// datum is metres already. The singular values stay those of the
-/// crate's derivative matrix: its origin-time column has no unit and its
-/// spatial columns are s/km, so no unit conversion applies to them.
+/// The lengths of `r` (km) in metres: depths, errors and distances. The depth
+/// datum is metres already.
 fn to_metres(r: &mut Locations) {
     for v in [
         &mut r.depth,
@@ -507,13 +452,6 @@ fn to_metres(r: &mut Locations) {
         to_m(v);
     }
     r.error_axis_length.mapv_inplace(m);
-    // origin time (s) first, then the three lengths
-    let scale = [1.0, m(1.0), m(1.0), m(1.0)];
-    for mut c in r.covariance.outer_iter_mut() {
-        for ((i, j), v) in c.indexed_iter_mut() {
-            *v *= scale[i] * scale[j];
-        }
-    }
 }
 
 /// One-letter codes (ASCII) as text.
@@ -533,38 +471,34 @@ fn location_columns<'py>(
     out.put_text("remark", remark)?
         .put_text("quality", quality)?;
     columns!(into out, r;
-        status, invalid_pick, origin_time, latitude, longitude, depth, model_depth,
-        depth_datum, datum_stations, rms, erh, erz, n_weighted, n_s_weighted, n_valid, gap,
-        min_distance, iterations, n_free, stopped_far, trial_depth, pick_skipped,
+        status, origin_time, latitude, longitude, depth, model_depth, depth_datum,
+        rms, erh, erz, gap, min_distance, stopped_far, trial_depth, pick_skipped,
         pick_residual, pick_weight, pick_distance, pick_azimuth, pick_takeoff,
-        pick_travel_time, pick_delay, pick_importance, array error_axis_length,
-        array error_axis_azimuth, array error_axis_dip, array covariance,
-        array singular_values,
+        pick_delay, array error_axis_length, array error_axis_azimuth,
+        array error_axis_dip,
     );
     Ok(out.into_dict())
 }
 
-/// The P and S models: S from ``s_model`` or from ``vp_vs_ratio`` and
-/// ``s_offset``. The models are shared, not copied.
+/// The P and S models: S from ``s_model``, or from ``vp_vs_ratio`` and
+/// ``posb``. The models are shared, not copied.
 fn crust_model(
     p_model: &Bound<'_, PyCrustModel>,
     s_model: Option<&Bound<'_, PyCrustModel>>,
     vp_vs_ratio: Option<f64>,
-    s_offset: Option<f64>,
+    posb: Option<f64>,
 ) -> PyResult<CrustModel> {
     let p = Arc::clone(&p_model.get().0);
-    match (s_model, vp_vs_ratio, s_offset) {
+    match (s_model, vp_vs_ratio, posb) {
         (Some(s), None, None) => Ok(CrustModel::with_s_model(p, Arc::clone(&s.get().0))),
-        (None, ratio, offset) => Ok(CrustModel {
+        (None, Some(vp_vs), offset) => Ok(CrustModel {
             p,
             s: SModel::Ratio {
-                vp_vs: ratio.unwrap_or(DEFAULT_VP_VS),
+                vp_vs,
                 offset: offset.unwrap_or(0.0),
             },
         }),
-        _ => Err(value_error(
-            "give either s_model or vp_vs_ratio and s_offset",
-        )),
+        _ => Err(value_error("give either s_model, or vp_vs_ratio and posb")),
     }
 }
 
@@ -575,10 +509,9 @@ fn crust_model(
 /// ``pick_station`` a station row, ``pick_phase`` 0 (P) or 1 (S),
 /// ``pick_time`` absolute times (e.g. epoch seconds) and
 /// ``pick_weight_code`` 0-9. Optional ``trial_*`` arrays have one value
-/// per event (NaN for none; ``trial_model_depth`` in m, model depth;
-/// ``trial_fix`` 0 free, 1 depth, 2 hypocenter, 3 hypocenter and origin
-/// time). S travel times come from ``s_model`` or from ``vp_vs_ratio`` and
-/// ``s_offset``. The keyword ``settings`` override :func:`defaults` (see
+/// per event (NaN for none; ``trial_model_depth`` in m, model depth).
+/// S travel times come from ``s_model`` or from ``vp_vs_ratio`` and
+/// ``posb``. The keyword ``settings`` override the defaults (see
 /// :func:`check_params`).
 /// Each event's picks are read as a phase file: an S directly after the P
 /// of its station is on that P's card (when it fits the card's seconds,
@@ -590,10 +523,10 @@ fn crust_model(
 #[pyo3(signature = (
     station_latitude, station_longitude, station_elevation,
     event_offsets, pick_station, pick_phase, pick_time, pick_weight_code, *,
-    p_model, s_model=None, vp_vs_ratio=None, s_offset=None,
-    station_p_delay=None, station_s_delay=None, station_weight=None, station_site=None,
+    p_model, s_model=None, vp_vs_ratio=None, posb=None,
+    station_p_delay=None, station_s_delay=None, station_site=None,
     trial_latitude=None, trial_longitude=None, trial_model_depth=None, trial_origin_time=None,
-    trial_fix=None, hypoinverse_defaults=false, _debug_input_addresses=false, **settings
+    _debug_input_addresses=false, **settings
 ))]
 #[allow(clippy::too_many_arguments)]
 fn locate<'py>(
@@ -609,22 +542,19 @@ fn locate<'py>(
     p_model: &Bound<'py, PyCrustModel>,
     s_model: Option<&Bound<'py, PyCrustModel>>,
     vp_vs_ratio: Option<f64>,
-    s_offset: Option<f64>,
+    posb: Option<f64>,
     station_p_delay: Option<PyReadonlyArray1<'py, f64>>,
     station_s_delay: Option<PyReadonlyArray1<'py, f64>>,
-    station_weight: Option<PyReadonlyArray1<'py, f64>>,
     station_site: Option<PyReadonlyArray1<'py, i64>>,
     trial_latitude: Option<PyReadonlyArray1<'py, f64>>,
     trial_longitude: Option<PyReadonlyArray1<'py, f64>>,
     trial_model_depth: Option<PyReadonlyArray1<'py, f64>>,
     trial_origin_time: Option<PyReadonlyArray1<'py, f64>>,
-    trial_fix: Option<PyReadonlyArray1<'py, i64>>,
-    hypoinverse_defaults: bool,
     _debug_input_addresses: bool,
     settings: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let cfg = config(settings, hypoinverse_defaults, "locate")?;
-    let model = crust_model(p_model, s_model, vp_vs_ratio, s_offset)?;
+    let cfg = config(settings, "locate")?;
+    let model = crust_model(p_model, s_model, vp_vs_ratio, posb)?;
     let mut a = Addresses::new(_debug_input_addresses);
     let stations = Stations {
         latitude: a.view(&station_latitude, "station_latitude")?,
@@ -632,7 +562,7 @@ fn locate<'py>(
         elevation: a.view(&station_elevation, "station_elevation")?,
         p_delay: a.view_opt(&station_p_delay, "station_p_delay")?,
         s_delay: a.view_opt(&station_s_delay, "station_s_delay")?,
-        weight: a.view_opt(&station_weight, "station_weight")?,
+        weight: None,
         site: a.view_opt(&station_site, "station_site")?,
     };
     let picks = Picks {
@@ -651,27 +581,26 @@ fn locate<'py>(
         .view_opt(&trial_model_depth, "trial_model_depth")?
         .map(|v| km_bounded("the length of trial_model_depth", v, MAX_EVENTS))
         .transpose()?;
+    // (`fix_depth` holds a depth, not a fix code of the event)
+    let fix = Array1::zeros(trial_depth.as_ref().map_or(0, |d| d.len()));
     let trials = match (
         a.view_opt(&trial_latitude, "trial_latitude")?,
         a.view_opt(&trial_longitude, "trial_longitude")?,
         trial_depth.as_ref(),
         a.view_opt(&trial_origin_time, "trial_origin_time")?,
-        a.view_opt(&trial_fix, "trial_fix")?,
     ) {
-        (Some(latitude), Some(longitude), Some(depth), Some(origin_time), Some(fix)) => {
-            Some(Trials {
-                latitude,
-                longitude,
-                depth: depth.view(),
-                origin_time,
-                fix,
-            })
-        }
-        (None, None, None, None, None) => None,
+        (Some(latitude), Some(longitude), Some(depth), Some(origin_time)) => Some(Trials {
+            latitude,
+            longitude,
+            depth: depth.view(),
+            origin_time,
+            fix: fix.view(),
+        }),
+        (None, None, None, None) => None,
         _ => {
             return Err(value_error(
-                "give all of trial_latitude, trial_longitude, trial_model_depth, \
-                 trial_origin_time and trial_fix, or none",
+                "give all of trial_latitude, trial_longitude, trial_model_depth and \
+                 trial_origin_time, or none",
             ));
         }
     };
@@ -699,7 +628,7 @@ fn locate<'py>(
     station_latitude, station_longitude, station_elevation,
     event_offsets, pick_station, pick_phase, pick_time, pick_weight_code, *,
     p_model, trial_latitude, trial_longitude, trial_origin_time,
-    station_weight=None, station_site=None, hypoinverse_defaults=false, **settings
+    station_site=None, **settings
 ))]
 #[allow(clippy::too_many_arguments)]
 fn trial_datums<'py>(
@@ -716,20 +645,18 @@ fn trial_datums<'py>(
     trial_latitude: PyReadonlyArray1<'py, f64>,
     trial_longitude: PyReadonlyArray1<'py, f64>,
     trial_origin_time: PyReadonlyArray1<'py, f64>,
-    station_weight: Option<PyReadonlyArray1<'py, f64>>,
     station_site: Option<PyReadonlyArray1<'py, i64>>,
-    hypoinverse_defaults: bool,
     settings: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let cfg = config(settings, hypoinverse_defaults, "trial_datums")?;
-    let model = crust_model(p_model, None, None, None)?;
+    let cfg = config(settings, "trial_datums")?;
+    let model = crust_model(p_model, Some(p_model), None, None)?; // (no S is read)
     let stations = Stations {
         latitude: view(&station_latitude, "station_latitude")?,
         longitude: view(&station_longitude, "station_longitude")?,
         elevation: view(&station_elevation, "station_elevation")?,
         p_delay: None,
         s_delay: None,
-        weight: view_opt(&station_weight, "station_weight")?,
+        weight: None,
         site: view_opt(&station_site, "station_site")?,
     };
     let picks = Picks {
@@ -1336,102 +1263,12 @@ fn write_archive(py: Python<'_>, columns: &Bound<'_, PyDict>) -> PyResult<String
     .map_err(value_error)
 }
 
-/// Station, pick and trial arrays for :func:`locate` from the texts of a
-/// station file, an archive (phase) file and optionally a delay file, as
-/// Hypoinverse matches them (``letters`` as the ``LET`` command; trials
-/// from ``"none"``, ``"terminator"`` or ``"header"`` lines). Returns a
-/// dict of columns, including ``pick_line`` (station line within the
-/// event) and the skipped lines (``skipped_event``, ``skipped_line``).
-/// ``trial_model_depth`` is metres.
-#[pyfunction]
-#[pyo3(signature = (stations, archive, *, delays="", letters=(5, 2, 3, 2), trials="terminator"))]
-fn read_dataset<'py>(
-    py: Python<'py>,
-    stations: &str,
-    archive: &str,
-    delays: &str,
-    letters: (i64, i64, i64, i64),
-    trials: &str,
-) -> PyResult<Bound<'py, PyDict>> {
-    let source = match trials {
-        "none" => TrialSource::None,
-        "terminator" => TrialSource::Terminator,
-        "header" => TrialSource::Header,
-        other => {
-            return Err(value_error(format!(
-                "trials: must be \"none\", \"terminator\" or \"header\", got {other:?}"
-            )));
-        }
-    };
-    let letters = Letters {
-        station: letters.0,
-        network: letters.1,
-        channel: letters.2,
-        location: letters.3,
-    };
-    // the files are parsed and matched without the GIL
-    let mut d = py
-        .detach(|| {
-            let st = formats::read_stations(stations)?;
-            let ev = formats::read_archive(archive)?;
-            let de = formats::read_delays(delays)?;
-            formats::build_dataset(&st, &de, &ev, letters, source)
-        })
-        .map_err(value_error)?;
-    to_m(&mut d.trial_depth);
-    let out = columns!(py, d;
-        "station_latitude" => latitude, "station_longitude" => longitude,
-        "station_elevation" => elevation, "station_p_delay" => p_delay,
-        "station_weight" => weight, "station_site" => site, event_offsets, pick_station,
-        pick_phase, pick_time, pick_weight_code, pick_line, trial_latitude, trial_longitude,
-        "trial_model_depth" => trial_depth, trial_origin_time, trial_fix, skipped_event,
-        skipped_line,
-    );
-    Ok(out.into_dict())
-}
-
-/// Epicentral distances (m) and azimuths (degrees clockwise from north,
-/// 0 to 360) from epicenters to stations, as Hypoinverse computes
-/// them (all arrays of one length, degrees).
-#[pyfunction]
-#[allow(clippy::type_complexity)]
-fn distance_azimuth<'py>(
-    py: Python<'py>,
-    latitude: PyReadonlyArray1<'py, f64>,
-    longitude: PyReadonlyArray1<'py, f64>,
-    station_latitude: PyReadonlyArray1<'py, f64>,
-    station_longitude: PyReadonlyArray1<'py, f64>,
-) -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>)> {
-    let (a, b) = (view(&latitude, "latitude")?, view(&longitude, "longitude")?);
-    let c = view(&station_latitude, "station_latitude")?;
-    let d = view(&station_longitude, "station_longitude")?;
-    let n = rows_checked(
-        &[
-            ("latitude", &a),
-            ("longitude", &b),
-            ("station_latitude", &c),
-            ("station_longitude", &d),
-        ],
-        MAX_ROWS,
-    )?;
-    let (dist, az): (Vec<f64>, Vec<f64>) = detach(py, || {
-        (0..n)
-            .into_par_iter()
-            .map(|i| {
-                let (dist, az) = seis_hypoinverse::distance_azimuth(a[i], b[i], c[i], d[i]);
-                (m(dist), az.rem_euclid(360.0))
-            })
-            .unzip()
-    })?;
-    Ok((dist.into_pyarray(py), az.into_pyarray(py)))
-}
-
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyCrustModel>()?;
     functions!(m;
-        defaults, check_params, locate, trial_datums, read_stations, write_stations,
+        check_params, locate, trial_datums, read_stations, write_stations,
         read_delays, write_delays, read_crh, write_crh, read_crt, write_crt, read_archive,
-        write_archive, read_dataset, distance_azimuth,
+        write_archive,
     );
     m.add("DEFAULTS", all_defaults(m.py())?)?;
     // Centiseconds after the P's minute that an S on its phase card may have.

@@ -7,8 +7,8 @@ numbers as float64, int64 or bool arrays and text as pandas ``str`` arrays
 (Arrow-backed, moved from Rust without a copy; their values are Python
 ``str``), lengths in m (the files' km converted). Each takes a ``path`` (a
 path, ``bytes`` or a file object, compressed or not) or ``text=``.
-`read_inputs()` reads a station, archive and delay file as the arrays of
-`seis.locate.hypoinverse.locate_arrays()` (analysis-ready).
+`read_inputs()` reads a station, archive and delay file as the inputs of
+`seis.locate.hypoinverse.locate()` (analysis-ready).
 
 Writers take the readers' columns, and text as any sequence of ``str``
 too: lists, numpy ``U`` arrays, pandas ``str`` Series or pyarrow string
@@ -21,7 +21,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import numpy as np
+import pandas as pd
+
 from seis._seis import hypoinverse as _hyp
+from seis.core import tables as T
+from seis.core._objects import unique_keys
+from seis.core.select import NSLC
+from seis.core.times import to_datetime64
 from seis.io._source import source_text, text_arrays, write_text
 
 if TYPE_CHECKING:
@@ -266,29 +273,16 @@ def write_archive(columns: dict, path) -> None:
     write_text(path, _hyp.write_archive(columns))
 
 
-#: The line bookkeeping columns of `read_inputs()`.
-_LINES = ("pick_line", "skipped_event", "skipped_line")
-
-
 def read_inputs(
-    stations,
-    archive,
-    *,
-    delays=None,
-    letters: tuple[int, int, int, int] = (5, 2, 3, 2),
-    trials: str = "terminator",
-) -> tuple[dict, dict]:
+    stations, archive, *, delays=None
+) -> tuple[T.EventTables, pd.DataFrame, pd.DataFrame]:
     """
     Read Hypoinverse station, archive and delay files as the inputs of
-    `seis.locate.hypoinverse.locate_arrays()`.
-
-    The picks are matched to the stations as Hypoinverse does. The first
-    dict passes directly to `seis.locate.hypoinverse.locate_arrays()`, the
-    second joins the picks back to the archive's lines:
+    `seis.locate.hypoinverse.locate()`.
 
     ```python
-    data, lines = hypo.io.read_inputs("stations.sta", "archive.phs")
-    out = hypo.locate_arrays(**data, p_model=crh)
+    catalog, stations, delays = hypo.io.read_inputs("a.sta", "a.phs", delays="a.del")
+    located = hypo.locate(catalog, stations, model, delays=delays)
     ```
 
     Parameters
@@ -299,36 +293,75 @@ def read_inputs(
     archive : str, os.PathLike, bytes or file object
         A Y2000 archive (phase) file, likewise.
     delays : str, os.PathLike, bytes or file object, optional
-        A station delay file, likewise; no delays when not given.
-    letters : tuple of int, default (5, 2, 3, 2)
-        Letters of the station, network, channel and location codes that
-        must match, as Hypoinverse's ``LET`` command.
-    trials : str, default "terminator"
-        Where the trials come from: ``"none"``, ``"terminator"`` or
-        ``"header"`` lines.
+        A station delay file, likewise.
 
     Returns
     -------
-    data : dict
-        The station, pick and trial arrays of ``locate_arrays`` (trial
-        depths in m are model depths). The station arrays follow the
-        station file's rows, as `read_stations()` reads them, so
-        ``pick_station`` indexes those rows (and their codes).
-    lines : dict
-        The archive's lines: ``pick_line``, the station line of each pick
-        within its event (counted from 0, an index into that event's
-        station lines of `read_archive()`), and the lines left out (unknown
-        stations or outside the time window) as ``skipped_event`` (event
-        row) and ``skipped_line`` (station line within it).
+    catalog : seis.core.tables.EventTables
+        The events, by their Hypoinverse numbers (the second of a number is
+        ``<number>#2``), with their P and S picks. A weight code of 1 to 3 is
+        the pick uncertainty (s) to which `locate()` gives that code, and a
+        pick of code 4 or more is rejected. A header with an epicentre is an
+        origin; the trials of the terminator lines are not read.
+    stations : pandas.DataFrame
+        The station table, without the stations of weight 0.
+    delays : pandas.DataFrame
+        ``network``, ``station``, ``p_delay`` and ``s_delay`` (s) of the
+        stations in the table. The file has one delay for both; with a
+        ``vp_vs_ratio`` Hypoinverse multiplies it for S by that ratio.
     """
-    data = _hyp.read_dataset(
-        source_text(stations),
-        source_text(archive),
-        delays="" if delays is None else source_text(delays),
-        letters=letters,
-        trials=trials,
+    st = pd.DataFrame(read_stations(stations))
+    if not st["weight"].isin([0.0, 1.0]).all():
+        raise ValueError("stations: a weight between 0 and 1 is not supported")
+    st = st[st["weight"] == 1.0].drop(columns=["weight", "component"])
+    st["location"] = st["location"].replace("--", "")
+    d = read_archive(archive)
+    ids = pd.Series(unique_keys([str(i) for i in d["header_event_id"]]), dtype="str")
+    blank = d["header_depth"] == 0.0  # as the file says that there is none
+    given = (d["header_latitude"] != 0.0) & (d["header_longitude"] != 0.0)
+    origins = pd.DataFrame(
+        {
+            "event_id": ids,
+            "time": to_datetime64(d["header_minute"] + d["header_seconds"]),
+            "latitude": d["header_latitude"],
+            "longitude": d["header_longitude"],
+            "depth": np.where(blank, np.nan, d["header_depth"] - d["header_datum"]),
+            "preferred": True,
+        }
+    )[given]
+    limits = np.array([np.nan, *_hyp.DEFAULTS["weight_thresholds"][1:]])
+    picks = []
+    for phase in "PS":
+        has = d[f"has_{phase.lower()}"]
+        code = d[f"{phase.lower()}_weight_code"][has]
+        picks.append(
+            pd.DataFrame(
+                {
+                    "line": np.flatnonzero(has),
+                    "event_id": ids.iloc[d["phase_event"][has]].array,
+                    "time": to_datetime64(d[f"{phase.lower()}_time"][has]),
+                    **{c: d[f"phase_{c}"][has] for c in NSLC},
+                    "phase_hint": phase,
+                    "uncertainty": np.where(code < 4, limits[code % 4], np.nan),
+                    "evaluation_status": np.where(code < 4, "", "rejected"),
+                }
+            )
+        )
+    table = pd.concat(picks).sort_values("line", kind="stable", ignore_index=True)
+    table["location"] = table["location"].replace("--", "")
+    catalog = T.to_tables(
+        {
+            "events": pd.DataFrame({"event_id": ids}),
+            "origins": origins,
+            "picks": table.drop(columns="line"),
+        }
     )
-    return data, {key: data.pop(key) for key in _LINES}
+    de = pd.DataFrame(read_delays(text="") if delays is None else read_delays(delays))
+    # The last line of a station counts, as in Hypoinverse.
+    de = de.drop_duplicates(["network", "station"], keep="last")
+    de = de.merge(st[["network", "station"]].drop_duplicates())
+    de = de.rename(columns={"delay": "p_delay"}).assign(s_delay=lambda t: t["p_delay"])
+    return catalog, st.reset_index(drop=True), de
 
 
 __all__ = [

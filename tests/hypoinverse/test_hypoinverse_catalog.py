@@ -8,7 +8,6 @@ shared core").
 from __future__ import annotations
 
 import copy
-import json
 import math
 import pickle
 import warnings
@@ -29,13 +28,8 @@ from shared import Unreadable, make_synthetic
 from seis.core import tables as T
 from seis.core import to_obspy
 from seis.core.select import preferred_origins, standard_deviation
-from seis.locate.hypoinverse import (
-    DEFAULTS,
-    _catalog,
-    layered_model,
-    locate,
-    weight_codes,
-)
+from seis.locate.hypoinverse import SETTINGS, _catalog, locate
+from seis.locate.hypoinverse._catalog import check_thresholds, weight_codes
 from seis.test.reference import hypoinverse as reference
 from seis.test.reference.hypoinverse.formats import PhaseLine
 from seis.warnings import (
@@ -46,6 +40,8 @@ from seis.warnings import (
     PickSkippedWarning,
     SeisWarning,
 )
+
+THRESHOLDS = np.array(SETTINGS["weight_thresholds"])
 
 
 @pytest.fixture(scope="module")
@@ -172,8 +168,8 @@ def test_card_field_endpoints(dataset):
     inputs = _catalog.collect(
         cat,
         dataset.inventory,
-        weight_thresholds=DEFAULTS["weight_thresholds"],
-        use_catalog_trial=False,
+        weight_thresholds=THRESHOLDS,
+        start_from="station",
     )
     t = inputs.picks["seconds"].to_numpy()
     assert t[1] - 60 * math.floor(t[0] / 60) > 999.99
@@ -203,8 +199,8 @@ def test_picks_are_read_as_phase_cards(dataset):
     inputs = _catalog.collect(
         cat,
         dataset.inventory,
-        weight_thresholds=DEFAULTS["weight_thresholds"],
-        use_catalog_trial=False,
+        weight_thresholds=THRESHOLDS,
+        start_from="station",
     )
     listed = [(p.waveform_id.station_code, p.phase_hint) for p in picks]
     first: dict[str, int] = {}
@@ -256,29 +252,15 @@ def test_checks_come_before_the_catalog_is_read(dataset):
     with pytest.raises(TypeError, match="inplace"):
         locate({}, dataset.inventory, dataset.model, inplace=True)
     with pytest.raises(ValueError, match="trial"):
-        call(trial_depth=-1000.0)
+        call(trial_depths=-1000.0)
     with pytest.raises(ValueError, match="weight_thresholds"):
-        call(weight_thresholds=[[0.1]])
+        call(settings={"weight_thresholds": [[0.1]]})
     with pytest.raises(ValueError, match="own S velocities"):
         call(vp_vs_ratio=1.7)
     with pytest.raises(TypeError, match="velocity_model: must be"):
         locate(Unreadable(), dataset.inventory, 1)
     with pytest.raises(TypeError, match="inplace"):
         reference.locate({}, dataset.inventory, dataset.model, inplace=True)
-
-
-def test_defaults_are_read_only():
-    assert isinstance(DEFAULTS, dict)
-    with pytest.raises(TypeError):
-        DEFAULTS["trial_depth"] = 3000.0  # type: ignore[index]
-    copied = DEFAULTS.copy()
-    copied["trial_depth"] = 3000.0
-    assert type(copied) is dict and json.loads(json.dumps(DEFAULTS)) == {
-        k: list(v) if isinstance(v, tuple) else v for k, v in DEFAULTS.items()
-    }
-    assert DEFAULTS["trial_depth"] is None
-    assert DEFAULTS["weight_thresholds"] == (0.05, 0.1, 0.2, 0.4)
-    assert DEFAULTS["vp_vs_ratio"] == 1.73 and DEFAULTS["s_offset"] == 0.0
 
 
 def test_shared_filters_catch_hypoinverse_warnings(dataset):
@@ -386,14 +368,13 @@ def test_nan_and_infinite_uncertainties(dataset):
     was ignored and a lower one alone halved).
     """
     np.testing.assert_array_equal(
-        weight_codes([np.nan, 0.05, 0.06, 0.4, 0.41], DEFAULTS["weight_thresholds"]),
+        weight_codes([np.nan, 0.05, 0.06, 0.4, 0.41], THRESHOLDS),
         [0, 0, 1, 3, 4],
     )
     # Above every threshold is code 4 (unused), with fewer than 4 too.
-    np.testing.assert_array_equal(weight_codes([0.1, 0.3], (0.1, 0.2)), [0, 4])
-    for bad in (-1.0, np.inf, -np.inf):
-        with pytest.raises(ValueError, match="finite and not negative"):
-            weight_codes([0.1, bad], DEFAULTS["weight_thresholds"])
+    np.testing.assert_array_equal(
+        weight_codes([0.1, 0.3], np.array([0.1, 0.2])), [0, 4]
+    )
     cat = to_obspy(dataset.catalog[:1])
     base = run(cat, dataset)[0].preferred_origin()
     picks = cat[0].picks
@@ -448,30 +429,29 @@ def test_bad_weight_thresholds(dataset, thresholds):
     """Thresholds are 1 to 4 finite, non-negative values in increasing
     order, checked before the catalog is read."""
     with pytest.raises(ValueError, match="weight_thresholds"):
-        weight_codes([0.1], thresholds)
+        check_thresholds(thresholds)
     with pytest.raises(ValueError, match="weight_thresholds"):
-        run(Unreadable(), dataset, weight_thresholds=thresholds)
+        run(Unreadable(), dataset, settings={"weight_thresholds": thresholds})
 
 
 def test_reference_takes_the_ports_defaults():
     import inspect
 
-    params = inspect.signature(reference.locate).parameters
+    ours, theirs = (inspect.signature(f).parameters for f in (locate, reference.locate))
     for name in (
-        "trial_depth",
+        "start_from",
+        "trial_depths",
         "fix_depth",
-        "use_catalog_trial",
         "min_picks",
         "reading_error",
-        "weight_thresholds",
     ):
-        assert name in DEFAULTS and params[name].default is None
-    assert "output" not in params and "inplace" not in params
+        assert ours[name].default == theirs[name].default
+    assert theirs["weight_thresholds"].default == SETTINGS["weight_thresholds"]
 
 
 def test_crust_model_catalog(dataset):
     # A CrustModel without S velocities locates P picks with vp_vs_ratio.
-    p = layered_model(dataset.model, "P")
+    p = _catalog.crust_model(dataset.model, "P")
     out = locate(dataset.catalog[:1], dataset.inventory, p, vp_vs_ratio=1.75)
     assert out[0].preferred_origin().method_id is not None
 
@@ -553,8 +533,8 @@ def test_weight_codes_are_of_standard_deviations(dataset):
     inputs = collect(
         tables.replace(picks=picks),
         dataset.inventory,
-        weight_thresholds=DEFAULTS["weight_thresholds"],
-        use_catalog_trial=True,
+        weight_thresholds=THRESHOLDS,
+        start_from="catalog",
     )
     codes = inputs.picks.groupby("phase")["code"].unique()
     assert codes["P"].tolist() == [1] and codes["S"].tolist() == [2]
@@ -563,8 +543,7 @@ def test_weight_codes_are_of_standard_deviations(dataset):
 def test_unsolved_depth_has_no_uncertainty(dataset):
     """A held depth has Hypoinverse's placeholder error (31.6 km, from a
     variance of 999 km²), which is not an uncertainty: the catalog gives
-    none, so HASH takes its default instead (the raw ERZ stays in
-    `locate_arrays`)."""
+    none, so HASH takes its default instead."""
     from seis.locate.hypoinverse._catalog import UNSOLVED_ERROR, solved
 
     origin = run(dataset.catalog[:1], dataset, fix_depth=True)[0].preferred_origin()

@@ -24,7 +24,7 @@ from obspy.geodetics import gps2dist_azimuth
 from shared import make_synthetic, requires_reference
 
 from seis.core import to_obspy, velocity
-from seis.locate.hypoinverse import locate, origin_table
+from seis.locate.hypoinverse import legacy, locate, origin_table
 from seis.test.reference.hypoinverse import locate as reference
 
 pytestmark = requires_reference("hyp2000")
@@ -130,13 +130,13 @@ def elevated(dataset, elevation: float) -> pd.DataFrame:
 #: Catalog settings of the compared runs, with the station elevation (m).
 CASES = {
     "catalog_trial": ({}, 0.0),
-    "no_catalog_trial": ({"use_catalog_trial": False}, 0.0),
+    "no_catalog_trial": ({"start_from": "station"}, 0.0),
     # Catalog depths below sea level become trial model depths with the
     # datum (stations at 400 m); the reference writes the trials to the
     # terminators so that the original holds them fixed.
     "fixed_catalog_depth": ({"fix_depth": True}, 400.0),
     # A given depth counts for every event, at its catalog epicentre.
-    "given_depth": ({"trial_depth": 8000.0}, 0.0),
+    "given_depth": ({"trial_depths": 8000.0}, 0.0),
 }
 
 
@@ -165,38 +165,34 @@ def oracle(dataset):
 
 
 @pytest.mark.parametrize("case", list(CASES))
-@pytest.mark.parametrize("legacy", [False, True], ids=["default", "legacy"])
-def test_matches_reference(dataset, oracle, case, legacy):
+@pytest.mark.parametrize("ours", [locate, legacy.locate], ids=["default", "legacy"])
+def test_matches_reference(dataset, oracle, case, ours):
     options, elevation = CASES[case]
     theirs = oracle(case)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        ours = locate(
-            dataset.catalog,
-            elevated(dataset, elevation),
-            dataset.model,
-            legacy_hypoinverse141=legacy,
-            **options,
+        located = ours(
+            dataset.catalog, elevated(dataset, elevation), dataset.model, **options
         )
     # Legacy mode has the original's integer azimuths (gap as in PORTING.md).
-    tol = dict(TOLERANCE, gap=1.0) if legacy else dict(TOLERANCE)
+    tol = dict(TOLERANCE, gap=1.0) if ours is legacy.locate else dict(TOLERANCE)
     if options.get("fix_depth"):
         # Catalog depths are 2000 m off the truth: residuals are large and
         # weights lie on the residual taper, where 0.01 s of residual moves
         # a weight by up to 0.05 (as tests/differential.rs fixed cases).
         tol["weight"] = 0.12
-    worst, flips, compared = compare(ours, theirs, tol)
+    worst, flips, compared = compare(located, theirs, tol)
     assert compared == 12 * 40
     bad = {k: v for k, v in worst.items() if v > tol[k]}
     assert not bad, (bad, worst)
     assert flips <= 0.02 * compared, flips
     if options.get("fix_depth"):
-        for event, a, b in zip(dataset.catalog, ours, theirs, strict=True):
+        for event, a, b in zip(dataset.catalog, located, theirs, strict=True):
             depth = event.preferred_origin().depth
             for out in (a, b):
                 origin = out.preferred_origin()
                 assert origin.depth == pytest.approx(depth, abs=10.0)
-        for out in (ours, theirs):
+        for out in (located, theirs):
             assert set(origin_table(out)["remark"]) == {"-"}
 
 
@@ -213,15 +209,15 @@ def test_matches_reference(dataset, oracle, case, legacy):
 # sets.
 
 #: Each case: dataset (None: the module's), catalog settings of both
-#: programs, location settings (port keywords, reference commands), and
+#: programs, location settings (the port's, reference commands), and
 #: what the original must print, so that the comparison is not vacuous.
 LETTER_CASES = {
     "free": (None, {}, {}, [], {"A", "B"}, {" "}),
     "fixed_depth": (None, {"fix_depth": True}, {}, [], {"B", "C"}, {"-"}),
     "few_iterations": (
         None,
-        {"use_catalog_trial": False},
-        {"max_iterations": 5},
+        {"start_from": "station"},
+        {"itrlim": 5},
         ["CON 5 0.04 0.001"],
         {"A", "B"},
         {" ", "#"},
@@ -250,9 +246,9 @@ def printed_letters(path) -> dict[int, tuple[str, str]]:
 
 
 @pytest.mark.parametrize("case", list(LETTER_CASES))
-@pytest.mark.parametrize("legacy", [False, True], ids=["default", "legacy"])
-def test_remark_and_quality_match_the_printed_ones(dataset, case, legacy, tmp_path):
-    data, both, port, commands, qualities, remarks = LETTER_CASES[case]
+@pytest.mark.parametrize("ours", [locate, legacy.locate], ids=["default", "legacy"])
+def test_remark_and_quality_match_the_printed_ones(dataset, case, ours, tmp_path):
+    data, both, settings, commands, qualities, remarks = LETTER_CASES[case]
     if data is not None:
         dataset = make_synthetic(n_events=12, seed=1, **data)
     # Both programs get the model's velocities to 10 m/s, as the reference's
@@ -268,9 +264,7 @@ def test_remark_and_quality_match_the_printed_ones(dataset, case, legacy, tmp_pa
         name=m.attrs["name"],
     )
     # The wrapper's H71 terminator format: 1 with trials on the terminators.
-    on_terminator = both.get("fix_depth", False) or not both.get(
-        "use_catalog_trial", True
-    )
+    on_terminator = both.get("fix_depth", False) or "start_from" in both
     terminator = 1 if on_terminator else 3
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -282,13 +276,8 @@ def test_remark_and_quality_match_the_printed_ones(dataset, case, legacy, tmp_pa
             workdir=tmp_path,
             **both,
         )
-        ours = locate(
-            dataset.catalog,
-            dataset.inventory,
-            model,
-            legacy_hypoinverse141=legacy,
-            **both,
-            **port,
+        located = ours(
+            dataset.catalog, dataset.inventory, model, **both, settings=settings
         )
     printed = printed_letters(tmp_path / "seis.sum")
     number = {str(e.resource_id): i + 1 for i, e in enumerate(dataset.catalog)}
@@ -299,7 +288,7 @@ def test_remark_and_quality_match_the_printed_ones(dataset, case, legacy, tmp_pa
             number[e]: x for e, x in zip(rows["event_id"], rows[column], strict=True)
         }
 
-    table = origin_table(ours)
+    table = origin_table(located)
     assert len(printed) == 12
     assert letters(table, "quality") == {k: q for k, (q, _) in printed.items()}
     assert letters(table, "remark") == {k: r for k, (_, r) in printed.items()}
@@ -366,7 +355,7 @@ def test_reference_minute_is_the_first_cards(one_event):
             p.time += 900
         rest = [p for p in picks if p not in late]
         cat[0].picks = late + rest if late_first else rest + late
-        ours, theirs = located_both(cat, one_event, both=dict(use_catalog_trial=False))
+        ours, theirs = located_both(cat, one_event, both=dict(start_from="station"))
         assert_close(ours, theirs)
         results.append(ours)
     assert results[0] is not None and results[1] is None
@@ -386,8 +375,8 @@ def test_trial_station_is_the_last_of_equal_earliest_p(one_event):
         ours, theirs = located_both(
             cat,
             one_event,
-            both=dict(use_catalog_trial=False),
-            port=dict(max_iterations=0),
+            both=dict(start_from="station"),
+            port=dict(settings={"itrlim": 0}),
             ref=dict(commands=["CON 0 0.04 0.001"]),
         )
         assert_close(ours, theirs)
@@ -427,11 +416,9 @@ def test_reference_minute_is_the_p_of_the_first_card(one_event, late, s_first):
     cat[0].picks = [s, *rest] if s_first else [*rest, s]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        ours = locate(
-            cat, one_event.inventory, one_event.model, use_catalog_trial=False
-        )
+        ours = locate(cat, one_event.inventory, one_event.model, start_from="station")
         theirs = reference(
-            cat, one_event.inventory, one_event.model, use_catalog_trial=False
+            cat, one_event.inventory, one_event.model, start_from="station"
         )
     assert_close(solution(ours), solution(theirs))
     arrivals = [
@@ -471,7 +458,7 @@ def test_datum_matches_the_reference(one_event):
         one_event,
         stations,
         both={},
-        port=dict(max_iterations=0),
+        port=dict(settings={"itrlim": 0}),
         ref=dict(commands=["CON 0 0.04 0.001"]),
     )
     assert_close(ours, theirs)
@@ -518,7 +505,7 @@ def test_buried_and_moved_receivers_match_the_reference(one_event):
         one_event,
         stations,
         both={},
-        port=dict(max_iterations=0),
+        port=dict(settings={"itrlim": 0}),
         ref=dict(commands=["CON 0 0.04 0.001"]),
     )
     assert_close(ours, theirs)

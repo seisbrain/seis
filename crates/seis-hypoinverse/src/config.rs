@@ -1,9 +1,8 @@
 //! Control parameters of a location run.
 //!
 //! The names in parentheses are the Hypoinverse commands that set each
-//! parameter. [`Config::default`] gives the values seis uses (the command
-//! file of the seis reference wrapper); [`Config::hypoinverse`] gives the
-//! built-in defaults of Hypoinverse 1.41 (`hybda.for`).
+//! parameter. The messages of [`Config::validate`] name them as Python does:
+//! the options of its `locate`, and the others by Hypoinverse's own names.
 
 use crate::error::HypoError;
 use seis_check::{CheckError, each, finite, nonnegative, positive, require, within};
@@ -135,13 +134,111 @@ pub const MAX_TRIAL_DEPTHS: usize = 100;
 pub const MAX_ITERATIONS: i64 = 10_000;
 
 impl Config {
-    /// The built-in defaults of Hypoinverse 1.41 (`hybda.for`).
-    pub fn hypoinverse() -> Self {
+    /// Check that every parameter is usable.
+    pub fn validate(&self) -> Result<(), HypoError> {
+        let depths = &self.trial_depths;
+        within(
+            "the number of trial depths",
+            depths.len(),
+            1,
+            MAX_TRIAL_DEPTHS,
+        )?;
+        if let Some((i, &z)) = depths
+            .iter()
+            .enumerate()
+            .find(|(_, z)| !(z.is_finite() && **z <= MAX_DEPTH))
+        {
+            let rule = format!("must be finite and at most {} m", in_m(MAX_DEPTH));
+            let e = CheckError::value("trial_depths", rule);
+            return Err(e.at(i).got(in_m(z)).into());
+        }
+        if self.fix_depth && depths.len() > 1 {
+            let e = CheckError::value("trial_depths", "must be a single depth to fix it");
+            return Err(e.got(format!("{} depths", depths.len())).into());
+        }
+        require(
+            "min_picks",
+            self.min_stations,
+            self.min_stations >= 4,
+            "must be 4 or more",
+        )?;
+        within("itrlim", self.max_iterations, 0, MAX_ITERATIONS)?;
+        for (name, start) in [
+            ("itrdis", self.distance_weighting.start_iteration),
+            ("itrdi1", self.initial_distance_weighting.start_iteration),
+            ("itrres", self.residual_weighting.start_iteration),
+        ] {
+            require(name, start, start >= 0, "must not be negative")?;
+        }
+        for (name, v) in [
+            ("reading_error", self.reading_error),
+            ("drqt", self.min_rms_change),
+            ("damp", self.damping.damp),
+            ("rmscut", self.residual_weighting.cutoff),
+        ] {
+            positive(name, v)?;
+        }
+        // (Lengths are km here, and m in the messages.)
+        for (name, km) in [
+            ("dquit", self.min_adjustment),
+            ("dzmax", self.damping.dzmax),
+            ("dxmax", self.damping.dxmax),
+            ("d2far", self.damping.d2far),
+        ] {
+            let ok = km.is_finite() && km > 0.0;
+            require(name, in_m(km), ok, "must be finite and positive")?;
+        }
+        let rule = "must be finite and not negative";
+        for (name, km) in [
+            ("dxfix", self.damping.dxfix),
+            ("full_weight_distance", self.distance_weighting.cutoff),
+            ("discu1", self.initial_distance_weighting.cutoff),
+        ] {
+            require(name, in_m(km), km.is_finite() && km >= 0.0, rule)?;
+        }
+        for (name, v) in [
+            ("ercof", self.rms_error_factor),
+            ("eigtol", self.damping.eigtol),
+            ("rback", self.damping.rback),
+            ("swt", self.s_weight),
+        ] {
+            nonnegative(name, v)?;
+        }
+        for (name, v) in [
+            ("dzair", self.damping.dzair),
+            ("bacfac", self.damping.bacfac),
+        ] {
+            within(name, v, 0.0, 1.0)?;
+        }
+        each("wtvals", &self.code_weights, rule, |w| {
+            w.is_finite() && *w >= 0.0
+        })?;
+        finite("ielmin", self.min_datum_elevation)?;
+        let (d, d1) = (&self.distance_weighting, &self.initial_distance_weighting);
+        let r = &self.residual_weighting;
+        for (name, factor1, factor2) in [
+            ("disw1 and disw2", d.factor1, d.factor2),
+            ("disw11 and disw21", d1.factor1, d1.factor2),
+            ("rmsw1 and rmsw2", r.factor1, r.factor2),
+        ] {
+            if !(factor1.is_finite() && factor2.is_finite() && factor2 > factor1) {
+                let e = CheckError::value(name, "must be finite, the second the larger");
+                return Err(e.got(format!("{factor1} and {factor2}")).into());
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Default for Config {
+    /// The defaults of Hypoinverse 1.41 (`hybda.for`), but for a trial depth
+    /// of 5 km (its own is 7 km) and a reading error of 0.10 s (0.15 s).
+    fn default() -> Self {
         Self {
-            trial_depths: vec![7.0],
+            trial_depths: vec![5.0],
             fix_depth: false,
             min_stations: 4,
-            reading_error: 0.15,
+            reading_error: 0.10,
             rms_error_factor: 1.0,
             max_iterations: 20,
             min_adjustment: 0.04,
@@ -182,129 +279,6 @@ impl Config {
             legacy_hypoinverse141: false,
         }
     }
-
-    /// Check that every parameter is usable.
-    pub fn validate(&self) -> Result<(), HypoError> {
-        let depths = &self.trial_depths;
-        within(
-            "the number of trial depths",
-            depths.len(),
-            1,
-            MAX_TRIAL_DEPTHS,
-        )?;
-        if let Some((i, &z)) = depths
-            .iter()
-            .enumerate()
-            .find(|(_, z)| !(z.is_finite() && **z <= MAX_DEPTH))
-        {
-            let rule = format!("must be finite and at most {} m", in_m(MAX_DEPTH));
-            let e = CheckError::value("trial_depths", rule);
-            return Err(e.at(i).got(in_m(z)).into());
-        }
-        if self.fix_depth && depths.len() > 1 {
-            let e = CheckError::value("trial_depths", "must be a single depth to fix it");
-            return Err(e.got(format!("{} depths", depths.len())).into());
-        }
-        require(
-            "min_picks",
-            self.min_stations,
-            self.min_stations >= 4,
-            "must be 4 or more",
-        )?;
-        within("max_iterations", self.max_iterations, 0, MAX_ITERATIONS)?;
-        for (name, start) in [
-            (
-                "distance_weighting",
-                self.distance_weighting.start_iteration,
-            ),
-            (
-                "initial_distance_weighting",
-                self.initial_distance_weighting.start_iteration,
-            ),
-            (
-                "residual_weighting",
-                self.residual_weighting.start_iteration,
-            ),
-        ] {
-            let name = format!("{name}.start_iteration");
-            require(&name, start, start >= 0, "must not be negative")?;
-        }
-        for (name, v) in [
-            ("reading_error", self.reading_error),
-            ("min_rms_change", self.min_rms_change),
-            ("damping.damp", self.damping.damp),
-        ] {
-            positive(name, v)?;
-        }
-        // (Lengths are km here, and m in the messages.)
-        for (name, km) in [
-            ("min_adjustment", self.min_adjustment),
-            ("damping.dzmax", self.damping.dzmax),
-            ("damping.dxmax", self.damping.dxmax),
-            ("damping.d2far", self.damping.d2far),
-        ] {
-            let ok = km.is_finite() && km > 0.0;
-            require(name, in_m(km), ok, "must be finite and positive")?;
-        }
-        let dxfix = self.damping.dxfix;
-        let ok = dxfix.is_finite() && dxfix >= 0.0;
-        let rule = "must be finite and not negative";
-        require("damping.dxfix", in_m(dxfix), ok, rule)?;
-        for (name, v) in [
-            ("rms_error_factor", self.rms_error_factor),
-            ("damping.eigtol", self.damping.eigtol),
-            ("damping.rback", self.damping.rback),
-            ("s_weight", self.s_weight),
-        ] {
-            nonnegative(name, v)?;
-        }
-        for (name, v) in [
-            ("damping.dzair", self.damping.dzair),
-            ("damping.bacfac", self.damping.bacfac),
-        ] {
-            within(name, v, 0.0, 1.0)?;
-        }
-        each("code_weights", &self.code_weights, rule, |w| {
-            w.is_finite() && *w >= 0.0
-        })?;
-        finite("min_datum_elevation", self.min_datum_elevation)?;
-        for (name, w) in [
-            ("distance_weighting", &self.distance_weighting),
-            (
-                "initial_distance_weighting",
-                &self.initial_distance_weighting,
-            ),
-        ] {
-            let ok = w.cutoff.is_finite() && w.cutoff >= 0.0;
-            require(&format!("{name}.cutoff"), in_m(w.cutoff), ok, rule)?;
-            factors(name, w.factor1, w.factor2)?;
-        }
-        let r = &self.residual_weighting;
-        positive("residual_weighting.cutoff", r.cutoff)?;
-        factors("residual_weighting", r.factor1, r.factor2)
-    }
-}
-
-/// Error unless a weighting's factors are finite and increase.
-fn factors(name: &str, factor1: f64, factor2: f64) -> Result<(), HypoError> {
-    if factor1.is_finite() && factor2.is_finite() && factor2 > factor1 {
-        return Ok(());
-    }
-    let e = CheckError::value(name, "must have finite factors with factor2 > factor1");
-    Err(e.got(format!("{factor1} and {factor2}")).into())
-}
-
-impl Default for Config {
-    /// The parameters of the seis reference wrapper's command file:
-    /// Hypoinverse defaults with a 5 km trial depth (ZTR 5 F), a 0.10 s
-    /// reading error (ERR .10) and at least 4 readings (MIN 4).
-    fn default() -> Self {
-        Self {
-            trial_depths: vec![5.0],
-            reading_error: 0.10,
-            ..Self::hypoinverse()
-        }
-    }
 }
 
 #[cfg(test)]
@@ -314,7 +288,6 @@ mod tests {
     #[test]
     fn defaults_validate() {
         Config::default().validate().unwrap();
-        Config::hypoinverse().validate().unwrap();
         assert_eq!(Config::default().trial_depths, vec![5.0]);
     }
 
@@ -325,9 +298,9 @@ mod tests {
             change(&mut c);
             c.validate().unwrap_err().to_string()
         };
-        let want = "damping.dxfix: must be finite and not negative, got -1000";
+        let want = "dxfix: must be finite and not negative, got -1000";
         assert_eq!(message(|c| c.damping.dxfix = -1.0), want);
-        let want = "min_adjustment: must be finite and positive, got -40";
+        let want = "dquit: must be finite and positive, got -40";
         assert_eq!(message(|c| c.min_adjustment = -0.04), want);
         for change in [
             (|c| c.damping.dzmax = 0.0) as fn(&mut Config),

@@ -411,6 +411,11 @@ fn zero_iteration_limit() {
     assert_eq!(loc.iterations, 5);
     assert_eq!(loc.remark, Remark::Convergence);
     assert!((loc.model_depth - 7.0).abs() < 0.5, "{loc:?}");
+    // (which it does at iteration 4, here from the first)
+    c.distance_weighting.start_iteration = 1;
+    c.residual_weighting.start_iteration = 1;
+    let out = locate(&c, &model, &net.stations(), &p.picks(), None).unwrap();
+    assert_eq!(out.event(0).iterations, 2);
 }
 
 #[test]

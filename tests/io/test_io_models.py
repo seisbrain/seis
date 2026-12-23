@@ -107,9 +107,9 @@ def test_crh_round_trips_the_hypoinverse_model():
     np.testing.assert_array_equal(model["depth"], params["top"])
     np.testing.assert_array_equal(model["vp"], params["velocity"])
     np.testing.assert_array_equal(model["vs"], params["velocity"] / 1.78)
-    from seis.locate.hypoinverse._catalog import layered_model
+    from seis.locate.hypoinverse._catalog import crust_model
 
-    again = layered_model(model, "P").parameters()
+    again = crust_model(model, "P").parameters()
     for key in ("top", "velocity"):
         np.testing.assert_array_equal(again[key], params[key])
 

@@ -22,11 +22,10 @@ from source_helpers import (
 
 import seis
 from seis import source
-from seis.core import _lanes, to_obspy
 from seis.core import tables as T
+from seis.core import to_obspy
 from seis.source import core
 from seis.warnings import (
-    ClippedWarning,
     EventSkippedWarning,
     MissingWaveformWarning,
     ResponseWarning,
@@ -245,9 +244,6 @@ def test_single_trace_input():
         (dict(noise_pre_time=np.nan), "noise_pre_time"),
         (dict(freqmin=10.0, freqmax=5.0), "freq"),
         (dict(motion="jerk"), "motion"),
-        (dict(clip_samples=-1), "clip_samples"),
-        (dict(clip_samples=2.5), "clip_samples"),
-        (dict(clip_samples=True), "clip_samples"),
     ],
 )
 def test_bad_parameters_raise_before_reading(kw, match):
@@ -546,38 +542,6 @@ def test_quiet_window_troughs_are_not_flat_tops():
     # a window of one value is dead, not clipped
     assert core._flat_samples(np.full(50, 1.0), extremes=(1.0, 0.0)) == 0
 
-    # through spectra(): S001's Z record of the first event is quiet with
-    # troughs, and loud after a gap (masked, or a NaN), out of every window
-    d = dataset()
-    first = next(tr for tr in d.stream if tr.id == "XX.S001..HHZ")
-    rate, n = first.stats.sampling_rate, first.stats.npts
-    quiet = _quiet_with_troughs(rng, n, rate)
-    tail = 7700.0 * np.sin(2.0 * np.pi * 2.0 * np.arange(500) / rate)
-    gap = np.r_[quiet, 0.0, tail]
-    masked = np.ma.masked_array(gap, mask=np.arange(len(gap)) == n)
-
-    def spectra_with(data):
-        traces = [
-            Trace(data, header=dict(first.stats, npts=len(data))) if tr is first else tr
-            for tr in d.stream
-        ]
-        return source.spectra(d.catalog, Stream(traces))
-
-    every = len(s_spectra().data)
-    for data in (masked, np.where(np.arange(len(gap)) == n, np.nan, gap)):
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", ClippedWarning)
-            assert len(spectra_with(data).data) == every
-    # without the loud part, the troughs are at the record's extreme: the
-    # instrument's spectra of that event are left out
-    with pytest.warns(ClippedWarning, match="event/0:XX.S001..HHZ"):
-        assert len(spectra_with(quiet).data) < every
-    # a channel without a finite sample has no extremes, and no window
-    dead = np.full(n, np.nan)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", ClippedWarning)
-        spectra_with(dead)
-
 
 def test_gaps_end_plateaus():
     """A run never crosses a gap (NaN): a noisy plateau split by one is
@@ -609,21 +573,12 @@ def _gap(x, start: int, stop: int) -> Trace:
 
 def _clips(stream) -> list[tuple[int, bool]]:
     """The flat samples and the verdict of each record, the same from ObsPy's
-    traces and from patches; `wood_anderson()` leaves out the clipped."""
+    traces and from patches."""
     table = source.clipped_traces(stream)
     spool = seis.spool(Stream(stream).split())
     of_spool = source.clipped_traces(spool)
     assert of_spool.patch.tolist() == list(range(len(spool)))
     pd.testing.assert_frame_equal(of_spool.assign(patch=table.patch), table)
-    kept = table.starttime[~table.clipped].astype("int64").tolist()
-    for given in (stream, spool):
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            wa = source.wood_anderson(given)
-        assert _lanes.lanes(wa).start.tolist() == kept
-        assert [w.category for w in caught] == [ClippedWarning] * int(
-            table.clipped.any()
-        )
     return list(zip(table.flat_samples, table.clipped, strict=True))
 
 
@@ -723,31 +678,6 @@ def test_records_stuck_at_full_scale():
     assert _clips([_counts(np.full(50, rail)), empty])[1] == (0, False)
 
 
-@pytest.mark.parametrize("stuck", [True, False])
-def test_spectra_leave_out_an_instrument_stuck_at_full_scale(stuck):
-    """A signal window counts as its record does: one of a record stuck at
-    full scale is left out, one at the crest of a long wave that comes near
-    full scale is not."""
-    d = dataset()
-    records = d.stream.copy()
-    of = [tr for tr in records if tr.stats.station == "S001"]
-    ends = {}
-    for tr in of:
-        ends.setdefault(tr.stats.channel, []).append(tr)
-    rng = np.random.default_rng(1)
-    for tr in ends[min(ends)]:
-        n = len(tr)
-        after = (np.arange(n) - np.abs(tr.data).argmax()) / tr.stats.sampling_rate
-        crest = np.cos(2 * np.pi * after / 100.0)
-        level = 8.2e6 if stuck else 8.2e6 * crest
-        tr.data = np.round(level + rng.normal(0, 1e3, n))
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        spec = source.spectra(d.catalog, records)
-    assert [w.category for w in caught].count(ClippedWarning) == stuck
-    assert ("S001" in labels(spec, "station")) is not stuck
-
-
 def test_half_cycle_searches_are_bounded(monkeypatch):
     """Each run's half-cycle search stops once the half cycle is too long
     for the run to count, so the work is linear in the record, also for
@@ -774,50 +704,6 @@ def test_half_cycle_searches_are_bounded(monkeypatch):
     assert len(rooms) > 5000 and sum(rooms) <= 12 * x.size
 
 
-def test_spectra_leave_out_clipped_instruments():
-    d = dataset()
-    st = _clipped(d.stream, "S001")
-    with pytest.warns(ClippedWarning, match="S001") as caught:
-        spec = source.spectra(d.catalog, st)
-    assert "S001" not in caught[0].message.args[0].replace("XX.S001", "")
-    assert str(caught[0].message).startswith(
-        "4 record(s) flat-topped (at least 10 samples at or near their largest or "
-        "smallest value: clipped?) left out with their instrument's other channels: "
-    )
-    station = labels(s_spectra(), "station")
-    assert set(labels(spec, "station")) == set(station) - {"S001"}
-    # the spectra of the others are unchanged
-    np.testing.assert_array_equal(spec.data, s_spectra().data[station != "S001"])
-    kept = source.spectra(d.catalog, st, clip_samples=0)
-    assert "S001" in labels(kept, "station")
-    # one clipped component leaves out the whole instrument
-    one = _clipped(d.stream, "S001", channels="N")
-    with pytest.warns(ClippedWarning, match="S001"):
-        spec = source.spectra(d.catalog, one)
-    assert "S001" not in labels(spec, "station")
-
-
-def test_wood_anderson_leaves_out_clipped_traces():
-    d = dataset()
-    st = _clipped(d.stream, "S001")
-    # (of two records of a channel that saturate at different levels, the
-    # louder)
-    table = source.clipped_traces(st)
-    assert table.station[table.clipped].tolist() == ["S001"] * 3
-    with pytest.warns(ClippedWarning, match="3 record") as caught:
-        wa = source.wood_anderson(st)
-    start = table.starttime[table.clipped].iloc[0].to_datetime64()
-    assert str(caught[0].message).startswith(
-        "3 record(s) flat-topped (at least 10 samples at or near their largest or "
-        f"smallest value: clipped?) left out: XX.S001..HHZ at {start}Z, "
-    )
-    kept = [tr for tr, bad in zip(st, table.clipped, strict=True) if not bad]
-    assert [(tr.id, tr.stats.starttime) for tr in wa.to_obspy()] == [
-        (tr.id, tr.stats.starttime) for tr in kept
-    ]
-    assert len(source.wood_anderson(st, clip_samples=0)) == len(d.stream)
-
-
 def test_picks_without_a_phase_hint_take_their_arrival_phase():
     """A pick without a phase hint is windowed as the phase of the arrival
     that uses it (Green River case study: UUSS picks carry none)."""
@@ -834,26 +720,3 @@ def test_picks_without_a_phase_hint_take_their_arrival_phase():
     ours = source.spectra(bare, d.stream)
     assert ours.get_array("combined").any()
     assert_same_spectra(ours, source.spectra(d.catalog, d.stream))
-
-
-def test_clipping_reads_the_window_the_spectrum_uses():
-    """The clipping check rounds the signal window as the Rust spectra do
-    (start and length half away from zero), not Python's ties to even:
-    a window from 2.5 to 12.4 samples is samples 3 to 13."""
-    data = np.linspace(0.0, 0.5, 20)
-    data[4:14] = 1.0  # ten flat samples, the last at 13
-    lanes = _lanes.lanes(Trace(data))
-    row = {
-        "lane": 0,
-        "relative": (2.5, 12.4, np.nan, np.nan),
-        "group": 0,
-        "event_id": "e",
-        "network": "XX",
-        "station": "A",
-        "location": "",
-        "channel": "HHZ",
-    }
-    with pytest.warns(ClippedWarning, match="e:XX.A..HHZ"):
-        assert core._unclipped([row], lanes, 10) == []
-    # no window: left to the spectrum's status
-    assert core._unclipped([dict(row, relative=(np.nan,) * 4)], lanes, 10)

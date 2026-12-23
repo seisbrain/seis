@@ -33,7 +33,6 @@ from seis.core.velocity import _check_density, _checked_1d, velocity_at
 from seis.source import _catalog as C
 from seis.warnings import (
     ChannelSkippedWarning,
-    ClippedWarning,
     EnergyFailedWarning,
     FewStationsWarning,
     FitFailedWarning,
@@ -450,17 +449,6 @@ def _next(stop: np.ndarray, start: int, step: int, room: int) -> int:
     return i
 
 
-def _warn_clipped(names: list[str], clip_samples: int, what: str) -> None:
-    _warn.warn_events(
-        ClippedWarning,
-        f"flat-topped (at least {clip_samples} samples at or near their "
-        f"largest or smallest value: clipped?) left out{what}",
-        names,
-        noun="record(s)",
-        count=len(names),
-    )
-
-
 def clipped_traces(waveforms, *, clip_samples=None) -> pd.DataFrame:
     """
     Find flat-topped (clipped) records.
@@ -549,14 +537,7 @@ def clipped_traces(waveforms, *, clip_samples=None) -> pd.DataFrame:
     The records of a quiet channel (a few counts), or of a slow one
     without noise (whose peak spans samples of one value), can also sit at
     their extreme for many samples, and a record constant but for a few
-    spikes sits at its median extreme. `wood_anderson()` leaves the records
-    this finds clipped out, and `spectra()` applies the test to each signal
-    window, both with a `ClippedWarning`. In a window, the 1 % and 2 %
-    bands are of the window's range, the samples at its extreme count
-    wherever that lies, and a noisy plateau is found only among the samples
-    within 2 % of the channel's whole range (all its records given)
-    of the channel's extreme on that side: a quiet window's broad noisy
-    trough is no clip. SourceSpec detects clipping from the shape of the
+    spikes sits at its median extreme. SourceSpec detects clipping from the shape of the
     amplitude distribution instead (About source parameters).
 
     Examples
@@ -1155,7 +1136,6 @@ def spectra(
     freqmin=None,
     freqmax=None,
     motion=None,
-    clip_samples=None,
     **kwargs,
 ) -> Patch:
     """
@@ -1177,10 +1157,10 @@ def spectra(
     the one `fit_spectra()` fits. Select the components to combine with
     `seis.Spool.select()` first (SourceSpec's default combines all three).
     An event without a pick of ``phase`` is left out with an
-    `EventSkippedWarning`, a channel of which no record holds the pick with a
-    `MissingWaveformWarning`, and an instrument with a flat-topped (clipped)
-    signal window with a `ClippedWarning` (`clipped_traces()`; check the raw records
-    too, as removing the response hides most clipping).
+    `EventSkippedWarning`, and a channel of which no record holds the pick with a
+    `MissingWaveformWarning`. Clipping is not looked for here: run
+    `clipped_traces()` on the raw counts and leave out what it marks, before you
+    remove the response.
 
     Parameters
     ----------
@@ -1210,10 +1190,6 @@ def spectra(
     motion : str, optional
         The waveforms' ground motion: ``"displacement"`` (m),
         ``"velocity"`` (m/s, default) or ``"acceleration"`` (m/s²).
-    clip_samples : int, optional
-        Flat-top samples of a signal window (`clipped_traces()`; a noisy
-        plateau only near the extremes of the channel's whole record) that
-        make it clipped (default 10; 0: no check).
     **kwargs
         Unknown keywords raise ``TypeError``.
 
@@ -1259,7 +1235,6 @@ def spectra(
     noise_pre = not_negative(
         "noise_pre_time", DEFAULTS.value("noise_pre_time", noise_pre_time)
     )
-    clip = _clip_samples(clip_samples)
     T.check_input(catalog)
     tables = T.to_tables(catalog)
     lanes = _lanes.lanes(waveforms)
@@ -1269,8 +1244,6 @@ def spectra(
     _check_motion(lanes, used, motion)
     band = DEFAULTS.value("freqmin", freqmin), DEFAULTS.value("freqmax", freqmax)
     _check_band(lanes, used, *band)
-    if clip:
-        rows = _unclipped(rows, lanes, clip)
     rel = np.array([r["relative"] for r in rows], dtype=np.float64).reshape(-1, 4)
     lanes, lane = lanes.used([r["lane"] for r in rows])
     out = _src.spectra(
@@ -1312,47 +1285,6 @@ def _check_band(lanes: _lanes.Lanes, used, freqmin: float, freqmax: float) -> No
         outside,
         noun="channel(s)",
     )
-
-
-def _unclipped(rows: list[dict], lanes: _lanes.Lanes, clip: int) -> list[dict]:
-    """
-    The rows of `spectra()` without the instruments (groups) of which a
-    channel's signal window is flat-topped, its noisy plateaus found only
-    near the extremes of all the lanes of the channel (`_flat_samples()`),
-    or at full scale in a lane that is stuck there (`_at_full_scale()`), with
-    one `ClippedWarning`; the groups renumbered.
-    """
-    used, extremes, sides = {r["lane"] for r in rows}, {}, {}
-    channels = [c for c in lanes.by_channel if not used.isdisjoint(c)]
-    lanes.check_codes([k for channel in channels for k in channel])
-    for channel in channels:
-        both = _extremes(map(lanes.samples, channel))
-        extremes |= dict.fromkeys(channel, both)
-        for k in used.intersection(channel):
-            x = lanes.samples(k)
-            sides[k] = _full_scale_side(x[np.isfinite(x)], both)
-    clipped, names = set(), []
-    for r in rows:
-        d, rate = lanes.samples(r["lane"]), lanes.rate[r["lane"]]
-        # the window's samples as the Rust spectra plan it (spectrum.rs,
-        # plan: start and length rounded half away from zero)
-        s, e = r["relative"][:2]
-        if not (np.isfinite(s) and np.isfinite(e) and e >= s):
-            continue  # no window (the spectrum's status says why)
-        start = int(np.copysign(np.floor(abs(s * rate) + 0.5), s * rate))
-        n = int(np.floor((e - s) * rate + 0.5)) + 1
-        window = d[max(start, 0) : max(start + n, 0)]
-        stuck = _at_full_scale(window, sides[r["lane"]])
-        if max(stuck, _flat_samples(window, extremes=extremes[r["lane"]])) >= clip:
-            clipped.add(r["group"])
-            names.append(
-                f"{r['event_id']}:{r['network']}.{r['station']}."
-                f"{r['location']}.{r['channel']}"
-            )
-    _warn_clipped(names, clip, " with their instrument's other channels")
-    kept = [r for r in rows if r["group"] not in clipped]
-    groups = {g: k for k, g in enumerate(dict.fromkeys(r["group"] for r in kept))}
-    return [dict(r, group=groups[r["group"]]) for r in kept]
 
 
 def _spectra_patch(rows, out, phase) -> Patch:
@@ -2386,7 +2318,7 @@ def horizontal_peaks(waveforms) -> pd.DataFrame:
 
 
 @cite("uhrhammer1990", *OBSPY)
-def wood_anderson(waveforms, *, motion=None, clip_samples=None):
+def wood_anderson(waveforms, *, motion=None):
     """
     Simulate a Wood-Anderson seismometer: its displacement (m).
 
@@ -2395,6 +2327,8 @@ def wood_anderson(waveforms, *, motion=None, clip_samples=None):
     measured by Uhrhammer & Collins, 1990), applied in the frequency domain as
     ObsPy's ``simulate_seismometer`` does without its taper, mean
     removal and PITSA detrend (remove the mean and taper first if needed).
+    Clipping is not looked for here: run `clipped_traces()` on the raw counts and
+    leave out what it marks, before you remove the response.
 
     Parameters
     ----------
@@ -2405,32 +2339,17 @@ def wood_anderson(waveforms, *, motion=None, clip_samples=None):
     motion : str, optional
         ``"displacement"`` (m), ``"velocity"`` (m/s, default) or
         ``"acceleration"`` (m/s²).
-    clip_samples : int, optional
-        Flat-top samples that make a record clipped, each judged with the
-        other records of its channel (`clipped_traces()`; default 10; 0: no
-        check).
 
     Returns
     -------
     Patch or Spool
         Wood-Anderson displacement (m) with the coordinates of the input: a
-        patch for a patch, else a spool. Flat-topped (clipped) records are
-        left out with a `ClippedWarning` (`clipped_traces()`; check the raw
-        records too, as removing the response hides most clipping), so
-        `local_magnitudes()` uses none; a patch keeps its other channels.
+        patch for a patch, else a spool.
     """
     params = {"motion": DEFAULTS.value("motion", motion)}
     _src.check_spectra_params(**params)
-    clip = _clip_samples(clip_samples)
     lanes = _lanes.lanes(waveforms)
     _check_motion(lanes, range(len(lanes)), motion)
-    if clip:
-        bad = np.array(_channel_flats(lanes), dtype=np.int64) >= clip
-        starts = lanes.start.view("datetime64[ns]")
-        _warn_clipped(
-            [f"{lanes.ids[k]} at {starts[k]}Z" for k in np.flatnonzero(bad)], clip, ""
-        )
-        lanes = lanes.take(~bad)
     out = _src.wood_anderson(lanes.data, lanes.rate, **params)
     return lanes.like(out, data_units="m", data_type="displacement")
 

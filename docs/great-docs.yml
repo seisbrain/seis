@@ -835,7 +835,6 @@ reference:
         - warnings.DifferentialTimeSkippedWarning
         - warnings.RatioSkippedWarning
         - warnings.SpectrumSkippedWarning
-        - warnings.ClippedWarning
         - warnings.DuplicateWarning
         - warnings.FailedWarning
         - warnings.LocationFailedWarning

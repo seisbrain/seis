@@ -192,14 +192,6 @@ class SpectrumSkippedWarning(SkippedWarning):
     """
 
 
-class ClippedWarning(SkippedWarning):
-    """
-    Flat-topped (clipped) records left out: at least ``clip_samples``
-    samples at their largest or smallest value, or on noisy plateaus near
-    it (see `seis.source.clipped_traces()`).
-    """
-
-
 class DuplicateWarning(SkippedWarning):
     """
     Objects (picks, origins, magnitudes, focal mechanisms) that repeat a
@@ -540,7 +532,6 @@ __all__ = [
     "AdjustedWarning",
     "ChannelSkippedWarning",
     "CitationScanWarning",
-    "ClippedWarning",
     "CoarseStoreWarning",
     "CompatWarning",
     "CurveWarning",

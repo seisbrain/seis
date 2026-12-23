@@ -13,6 +13,7 @@ from seis.citations import cite
 from seis.core import _warn, select
 from seis.core import tables as T
 from seis.core._keys import keys
+from seis.core._params import Defaults
 from seis.core.geo import azimuthal_gaps, gps2dist_azimuth, metres_to_degrees
 from seis.core.stations import (
     StationsLike,
@@ -25,6 +26,15 @@ from seis.core.velocity import _checked_1d
 
 PROGRAM = "velocity-model"
 
+VELOCITY_DEFAULTS = Defaults(
+    {"vp_uncertainty": None, "vs_uncertainty": None, **_velocity.DEFAULTS}
+)
+"""
+Defaults of the keywords of `invert_velocity_model()` left ``None``
+(read-only). ``vp_uncertainty`` and ``vs_uncertainty``, None here, come from
+the start model.
+"""
+
 
 @cite("kissling1994", "crosson1976", "pavlis1980", "tarantola1982")
 def invert_velocity_model(
@@ -34,10 +44,10 @@ def invert_velocity_model(
     *,
     vp_uncertainty=None,
     vs_uncertainty=None,
-    delay_uncertainty: float = 0.3,
-    low_velocity_layers: bool = False,
-    n_trials: int = 20,
-    seed: int = 0,
+    delay_uncertainty: float | None = None,
+    low_velocity_layers: bool | None = None,
+    n_trials: int | None = None,
+    seed: int | None = None,
 ):
     """
     The layered velocity model that explains the arrival times of a catalog.
@@ -145,12 +155,7 @@ def invert_velocity_model(
     again = nll.locate(ex.catalog, ex.inventory, model, delays=delays)
     ```
     """
-    settings = dict(
-        delay_uncertainty=delay_uncertainty,
-        low_velocity_layers=low_velocity_layers,
-        n_trials=n_trials,
-        seed=seed,
-    )
+    settings = VELOCITY_DEFAULTS.collect(locals(), _velocity.DEFAULTS)
     _velocity.check_params(**settings)
     layers = _layers(velocity_model, vp_uncertainty, vs_uncertainty)
     tables = T.to_tables(catalog)

@@ -23,9 +23,11 @@ def case():
     return columns(n_events=12)
 
 
-def test_the_defaults_are_those_of_python():
-    signature = inspect.signature(locate.invert_velocity_model).parameters
-    assert {name: signature[name].default for name in V.DEFAULTS} == V.DEFAULTS
+def test_the_docstring_states_the_defaults():
+    lines = inspect.getdoc(locate.invert_velocity_model).splitlines()
+    for name, value in V.DEFAULTS.items():
+        assert f"{name} : {type(value).__name__}, default {value}" in lines
+        assert locate.VELOCITY_DEFAULTS[name] == value
 
 
 @pytest.mark.parametrize(

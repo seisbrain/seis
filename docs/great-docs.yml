@@ -441,6 +441,7 @@ reference:
         - locate.check_differential_times
         - locate.events_table
         - locate.invert_velocity_model
+        - locate.VELOCITY_DEFAULTS
     - subtitle: Hypoinverse
       desc: Absolute earthquake location in layered velocity models.
       contents:

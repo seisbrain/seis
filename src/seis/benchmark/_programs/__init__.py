@@ -36,4 +36,5 @@ PROGRAMS = (
     "source",
     "taup",
     "surface",
+    "specfem2d",
 )

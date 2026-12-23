@@ -129,6 +129,7 @@ user_guide:
       - greens.qmd
       - qseis.qmd
       - hspec96.qmd
+      - specfem2d.qmd
   # programs.py: end
   - section: Reference
     contents:
@@ -202,6 +203,7 @@ sections:
           - greens.qmd
           - qseis.qmd
           - hspec96.qmd
+          - specfem2d.qmd
       # programs.py: end
   # Case Studies: seis on real data, embedded from the case-studies site
   # (https://seisbrain.github.io/seis_studies/). The pages are generated
@@ -353,6 +355,21 @@ reference:
         - surface.invert_dispersion
         - surface.DEFAULTS
         - surface.LIMITS
+    - title: Simulations
+      desc: Waves in a vertical section through layered ground, by spectral elements (SPECFEM2D).
+      contents:
+        - simulate.specfem2d.section
+        - simulate.specfem2d.mesh
+        - simulate.specfem2d.source
+        - simulate.specfem2d.cable
+        - simulate.specfem2d.requirements
+        - simulate.specfem2d.simulate
+        - simulate.specfem2d.Section
+        - simulate.specfem2d.Mesh
+        - simulate.specfem2d.Source
+        - simulate.specfem2d.Cable
+        - simulate.specfem2d.DEFAULTS
+        - simulate.specfem2d.LIMITS
     - title: Picking
       desc: Characteristic functions, triggers and pickers on patches, spools, files and ObsPy streams.
       contents:

@@ -44,6 +44,8 @@ namespaces, by task (with the alias the documentation imports them as):
 - `seis.greens` (``greens``): Green's-function stores and synthetic
   seismograms, with the engines `seis.greens.wholespace`,
   `seis.greens.qseis` and `seis.greens.hspec96`.
+- `seis.simulate` (``simulate``): simulations of waves in the ground, with
+  `seis.simulate.specfem2d`.
 - `seis.examples`: example datasets with known truth.
 - `seis.citations`: what to cite for the parts of seis that a project uses.
 - `seis.warnings` (``sw``) and `seis.exceptions` (``se``): every warning
@@ -86,6 +88,7 @@ __getattr__, __dir__ = _lazy.attributes(
         "io",
         "locate",
         "pick",
+        "simulate",
         "source",
         "surface",
         "taup",

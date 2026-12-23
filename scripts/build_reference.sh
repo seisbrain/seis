@@ -2,10 +2,11 @@
 # Build the original Fortran/C programs (the reference implementations that
 # the Rust rewrites are tested against) into build/reference/seis/bin.
 #
-# Needs cmake, gfortran and a C compiler. HypoDD is downloaded from its
+# Needs cmake, Ninja, make, gfortran and a C compiler. HypoDD is downloaded from its
 # upstream repository at build time and is never redistributed; ISOLA's
 # Fortran release is downloaded from Zenodo (MD5 checked), CLUSTER2000
-# from the USGS and VELEST from ETH Zurich (SHA-256 checked).
+# from the USGS, VELEST from ETH Zurich and SPECFEM2D from GitHub (SHA-256
+# checked).
 #
 #   scripts/build_reference.sh
 #   export SEIS_BIN_DIR="$PWD/build/reference/seis/bin"
@@ -17,6 +18,7 @@ cmake -S "$root" -B "$root/build/reference/cmake" -G Ninja \
   -DSEIS_ISOLA="${SEIS_ISOLA:-ON}" \
   -DSEIS_CLUSTER2000="${SEIS_CLUSTER2000:-ON}" \
   -DSEIS_VELEST="${SEIS_VELEST:-ON}" \
+  -DSEIS_SPECFEM2D="${SEIS_SPECFEM2D:-ON}" \
   -DCMAKE_INSTALL_PREFIX="$root/build/reference"
 cmake --build "$root/build/reference/cmake" --parallel
 cmake --install "$root/build/reference/cmake"

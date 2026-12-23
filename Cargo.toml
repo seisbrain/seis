@@ -25,6 +25,7 @@ members = [
   "crates/seis-satsi",
   "crates/seis-slopes",
   "crates/seis-source",
+  "crates/seis-specfem2d",
   "crates/seis-stationxml",
   "crates/seis-surface",
   "crates/seis-taup",

@@ -15,6 +15,7 @@ REQUIRED = [
     "crates/seis-catalog/LICENSE-ETAS",
     "crates/seis-catalog/LICENSE-FAULTNVC",
     "crates/seis-hspec96/LICENSE-CPS",
+    "crates/seis-specfem2d/LICENSE-SPECFEM2D",
     "crates/seis-surface/LICENSE-CPS",
     "crates/seis-isola/LICENSE-ISOLA",
     "crates/seis-octo/LICENSE-PYOCTO",

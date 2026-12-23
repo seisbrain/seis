@@ -25,6 +25,8 @@ option(SEIS_ISOLA "Fetch and build ISOLA (oracle tests)" OFF)
 option(SEIS_CLUSTER2000 "Fetch and build CLUSTER2000 (oracle tests)" OFF)
 # VELEST (no licence stated) is fetched from ETH for the oracle tests only.
 option(SEIS_VELEST "Fetch and build VELEST (oracle tests)" OFF)
+# SPECFEM2D (GPL-3.0-or-later) is fetched for the oracle tests only.
+option(SEIS_SPECFEM2D "Fetch and build SPECFEM2D (oracle tests)" OFF)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -64,4 +66,7 @@ if(SEIS_CLUSTER2000)
 endif()
 if(SEIS_VELEST)
   add_subdirectory(cmake/velest)
+endif()
+if(SEIS_SPECFEM2D)
+  add_subdirectory(cmake/specfem2d)
 endif()

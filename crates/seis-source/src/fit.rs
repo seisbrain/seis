@@ -49,7 +49,7 @@ pub const DENSITY: f64 = 2500.0;
 /// it the energy, Me and apparent stress are NaN.
 pub const ENERGY_STATUS: [(i64, &str); 6] = [
     (0, "energy computed"),
-    (1, "no fit (status 1, 2 or 6)"),
+    (1, "no fit (status 1, 2 or 5)"),
     (
         2,
         "fewer than 2 fitted frequencies with a finite noise spectrum",
@@ -67,7 +67,7 @@ pub const ENERGY_STATUS: [(i64, &str); 6] = [
 ];
 
 /// Status codes of a fit (0 is success).
-pub const STATUS: [(i64, &str); 7] = [
+pub const STATUS: [(i64, &str); 6] = [
     (0, "fitted"),
     (1, "fewer than 4 usable frequencies"),
     (
@@ -76,8 +76,7 @@ pub const STATUS: [(i64, &str); 7] = [
     ),
     (3, "corner frequency within 10% of its lower bound"),
     (4, "corner frequency at its upper bound"),
-    (5, "t* at a bound"),
-    (6, "invalid distance, velocity or density"),
+    (5, "invalid distance, velocity or density"),
 ];
 
 /// The wave of the spectra.
@@ -164,7 +163,7 @@ impl FitParams {
     /// # Errors
     /// For a value out of range.
     pub fn validate(&self) -> Result<()> {
-        nonnegative("spreading_exponent", self.spreading_exponent)?;
+        nonnegative("geom_spread_n_exponent", self.spreading_exponent)?;
         positive("geom_spread_cutoff_distance", self.spreading_cutoff)?;
         positive("free_surface", self.free_surface)?;
         positive("radiation", self.average_radiation())?;
@@ -680,7 +679,7 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
         x.station_velocity[i],
     ];
     if !(r.is_finite() && r > 0.0 && medium.iter().all(|v| v.is_finite() && *v > 0.0)) {
-        return Fit::failed(6, 0);
+        return Fit::failed(5, 0);
     }
     let coeff = moment_coefficient(
         medium[0],
@@ -725,18 +724,14 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
     let opt = fit_shape(&f, &y, &w, bounds, shape);
     let [mw, fc, ts] = opt.params;
     let [e_mw, e_fc, e_ts] = opt.errors;
-    // A fixed fc or t* (equal bounds) is not at a bound.
+    // A fixed fc (equal bounds) is not at a bound.
     let (fc_lo, fc_hi) = bounds[1];
     let fc_free = fc_lo < fc_hi;
-    let (ts_lo, ts_hi) = bounds[2];
-    let ts_free = ts_lo < ts_hi;
-    let near = |bound: f64| (ts - bound).abs() <= 1e-8 + 1e-4 * bound;
+    let ts_free = bounds[2].0 < bounds[2].1;
     let status = if fc_free && (fc - fc_lo).abs() <= 1e-8 + 0.1 * fc_lo {
         3
     } else if fc_free && (fc - fc_hi).abs() <= 1e-8 + 1e-4 * fc_hi {
         4
-    } else if ts_free && (near(ts_lo) || near(ts_hi)) {
-        5
     } else {
         0
     };
@@ -1333,7 +1328,7 @@ mod tests {
                 ..FitParams::default()
             };
             let one = fit_spectra(&inputs(&c), &p).unwrap()[0];
-            assert!(matches!(one.status, 0 | 5));
+            assert_eq!(one.status, 0);
             one
         };
         // Q, where the interval of t* does.
@@ -1551,7 +1546,7 @@ mod tests {
             }
         }
         let fits = fit_spectra(&inputs(&c), &FitParams::default()).unwrap();
-        assert_eq!(fits[0].status, 6);
+        assert_eq!(fits[0].status, 5);
         assert_eq!(fits[1].status, 1);
         assert_eq!(fits[2].status, 2);
         assert_eq!(fits[3].status, 0);
@@ -1601,22 +1596,18 @@ mod tests {
         assert_eq!(fit.energy_status, 4);
     }
 
-    /// A free t* at a bound is a status of its own; a fixed one is at none.
+    /// A fit with t* at a bound is a fit, with the bound for its t*.
     #[test]
-    fn t_star_at_a_bound_is_a_status() {
+    fn t_star_at_a_bound() {
         let c = case(2.0, 3.0, 0.02, 10_000.0, 1);
-        let status = |t_star| {
+        for (t_star, bound) in [((0.03, 0.25), 0.03), ((0.001, 0.01), 0.01)] {
             let p = FitParams {
                 t_star,
                 ..FitParams::default()
             };
-            fit_spectra(&inputs(&c), &p).unwrap()[0].status
-        };
-        assert_eq!(status((0.001, 0.25)), 0);
-        assert_eq!(status((0.03, 0.25)), 5);
-        assert_eq!(status((0.001, 0.01)), 5);
-        assert_eq!(status((0.02, 0.02)), 0);
-        assert_eq!(status((0.01, 0.01)), 0);
+            let fit = fit_spectra(&inputs(&c), &p).unwrap()[0];
+            assert_eq!((fit.status, fit.t_star.value), (0, bound));
+        }
     }
 
     #[test]

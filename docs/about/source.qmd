@@ -201,7 +201,6 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 - A P window ends at the S pick, also when S follows P closely (SourceSpec's would then end before P).
 - Mw has no bounds; SourceSpec keeps it within 10 % of the values at the low frequencies, which is nothing for an Mw near 0.
 - The limits given for fc hold; SourceSpec widens them to its starting fc.
-- A fit with t* at a bound of its search has a status of its own (5) and does not count in the averages, like one with fc at its bound; in SourceSpec it counts. Near [Trona](../case-studies/trona-california.qmd) those were 29 % of the fits, and the averages scattered less with them than without ([numbers](../user-guide/source.qmd#quality-control)).
 - A parameter that is fixed has no uncertainty (NaN), nor has what follows from it alone.
 - The fit is a grid search followed by bounded Levenberg–Marquardt, not TNC. $f_c$ and $t^*$ trade off, and some spectra have two minima of nearly the same misfit, one of them often at the upper bound of $f_c$. seis takes the lower one, and flags the fit (status 4) if that is at the bound; SourceSpec's TNC can end at the other.
 - Stress drop and apparent stress are in Pa (SourceSpec: MPa); the apparent-stress interval is fixed.

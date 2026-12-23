@@ -429,8 +429,6 @@ def compare_with_faultnvc(events: pd.DataFrame, **parameters) -> tuple[int, int]
         )
         # (The vertical turns across the catalog, and the program rounds.)
         assert away < 0.2
-        for side in ("length", "width"):
-            assert abs(getattr(plane, side) / 1000 - other[side]) < 0.02
     for k in range(len(own["strike"])):
         on = cluster[own["plane_id"] == k]
         assert (on == on[0]).all() and on[0] >= 0

@@ -152,7 +152,6 @@ OPTIONS = {
     "settings": "the original program's other parameters, by its own names",
     "side": "the lags of a correlation that are used: causal, acausal or both",
     "smoothing_length": "depths over which a change of the model is alike (m)",
-    "spreading_exponent": "power of the distance in the geometric spreading",
     "t_star": "lowest and highest attenuation time t* (s)",
     "vp_rule": "how vp follows vs",
     "vs_uncertainty": "of the start model (m/s)",

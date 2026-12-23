@@ -204,7 +204,7 @@ def event_planes(
     return _with_level(table, params)
 
 
-@cite("sawaki2025", "campello2013", "hennig2007")
+@cite("sawaki2025", "campello2013", "hennig2007", "ouillon2008")
 def fault_planes(
     catalog,
     *,
@@ -254,10 +254,11 @@ def fault_planes(
     -------
     planes : pandas.DataFrame
         One row per plane, the one with the most events first: ``plane_id``;
-        ``latitude``, ``longitude`` and ``depth`` (m), the centre of the
-        rectangle that holds its events; ``strike`` and ``dip`` (degrees,
-        right-hand rule); ``length`` and ``width``, its sides (m) along strike
-        and dip; ``n_events``; ``planarity``, as of `event_planes()`;
+        ``latitude``, ``longitude`` and ``depth`` (m), the mean of its events;
+        ``strike`` and ``dip`` (degrees, right-hand rule); ``length`` and
+        ``width``, the sides (m) along strike and dip of the rectangle that
+        events with this scatter fill evenly (√12 standard deviations; Ouillon
+        and others, 2008); ``n_events``; ``planarity``, as of `event_planes()`;
         ``thickness``, the root mean square distance (m) of the events from it;
         ``normal_uncertainty``, the angle (degrees) around its normal that holds
         95 % (``attrs["confidence_level"]``) of those of the trials; and
@@ -327,7 +328,8 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
         ``members.merge(planes, on="plane_id")`` of `fault_planes()`.
     catalog : Catalog, Event or EventTables
         The focal mechanisms: of each event the preferred, else the first. An
-        event without one is named in a warning.
+        event without one is named in a warning. Without ``stress`` one event at
+        least must have both.
     stress : dict or pandas.Series, optional
         The first result of `seis.source.satsi.stress_tensor()`, or a row of that
         of `seis.source.satsi.stress_field()`. Only the tensor is read.
@@ -369,15 +371,15 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
         raise ValueError("dip: must be from 0 to 90 degrees, or NaN for no plane")
     of_event = mechanisms(catalog).set_index("event_id").reindex(planes["event_id"])
     given = [of_event[name].to_numpy(np.float64) for name in ("strike", "dip", "rake")]
-    if np.isnan(given).any(axis=0).all():
-        raise ValueError(
-            "no event of the planes has a focal mechanism in the catalog: the "
-            "event_id of both must be the same"
-        )
     other = common.auxiliary_plane(*given)
     normal = _normals(strike, dip)
     to_given, to_other = (_angles(normal, _normals(*x[:2])) for x in (given, other))
     angle = np.minimum(to_given, to_other)
+    if tensor is None and np.isnan(angle).all():
+        raise ValueError(
+            "no event has both a plane and a focal mechanism in the catalog (the "
+            "event_id of both must be the same)"
+        )
     which = of_event["nodal_plane"].to_numpy(np.float64)
     which = np.where(to_other < to_given, 3 - which, which)
     which[np.isnan(angle)] = np.nan

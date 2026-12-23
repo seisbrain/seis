@@ -71,6 +71,11 @@ def _magnitudes(catalog, *, in_time_order: bool = False) -> np.ndarray:
     tables = T.to_tables(catalog, read_picks=False)
     magnitudes = preferred_magnitudes(tables)
     usable = magnitudes.notna().to_numpy()
+    if not usable.any():
+        raise ValueError(
+            "no event has a magnitude (a table of events has them in the column "
+            "'magnitude')"
+        )
     skip_events("without a magnitude", magnitudes.index[~usable])
     values = magnitudes.to_numpy()
     if not in_time_order:

@@ -71,8 +71,8 @@ def decluster(
         ``"nearest_neighbors"`` (Zaliapin and others, 2008): an event is of the
         cluster of an earlier one that is close in space, time and magnitude
         taken together. ``"links"`` (Reasenberg, 1985): near an event of the
-        cluster and soon after it. ``"windows"`` (Gardner and Knopoff, 1974):
-        after a larger event, within a distance and a time.
+        cluster, in depth too, and soon after it. ``"windows"`` (Gardner and
+        Knopoff, 1974): after a larger event, within a distance and a time.
     completeness_magnitude : float, optional
         The magnitude from which the catalog has every event, such as
         `completeness_magnitude()` gives: ``"links"`` needs it, and the others

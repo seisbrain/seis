@@ -334,7 +334,7 @@ class Processing(ABC):
         24 % at a fifth and 50 % at three tenths. The peak acceleration of a
         local event so made of a velocity record at 100 Hz comes out 13 to
         25 % low (5 to 10 % at 200 Hz); `remove_response()` with
-        ``output="ACC"`` loses nothing.
+        ``output="ACC"`` and ``water_level=None`` loses nothing.
 
         Parameters
         ----------
@@ -874,7 +874,10 @@ class Processing(ABC):
             something else, such as pressure, ``"VEL"`` is ``"DEF"``. A
             polynomial response gives the units it is for.
         water_level : float or None, default 60
-            The water level of the inverse spectrum (dB), None for none.
+            The water level of the inverse spectrum (dB), None for none. 60,
+            ObsPy's default, weakens the high frequencies of accelerations
+            from a broadband sensor (above 12 Hz for one of 120 s), and the
+            lowest of displacements. For these give None and a ``pre_filt``.
         pre_filt : sequence of float, optional
             Four corner frequencies (Hz), ``f1 < f2 <= f3 < f4``, of a cosine
             taper of the spectrum: one between ``f2`` and ``f3``, zero below
@@ -945,7 +948,9 @@ class Processing(ABC):
         Examples
         --------
         ```python
-        velocity = patch.remove_response(inventory, pre_filt=(0.05, 0.1, 30, 35))
+        velocity = patch.remove_response(
+            inventory, pre_filt=(0.05, 0.1, 30, 35), water_level=None
+        )
         ```
         """
         return self._of_channels(

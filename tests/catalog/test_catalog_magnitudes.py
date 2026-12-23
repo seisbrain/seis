@@ -182,6 +182,17 @@ def test_obspy_catalogs():
     assert plus["n_differences"] == 2
 
 
+def test_a_catalog_without_any_magnitude():
+    match = r"^no event has a magnitude \(a table of events .* column 'magnitude'\)$"
+    none = event_table([np.nan, np.nan])
+    for source in (none, event_table([]), ev.Catalog([obspy_event()])):
+        for find in (catalog.completeness_magnitude, catalog.b_positive):
+            with pytest.raises(ValueError, match=match):
+                find(source)
+        with pytest.raises(ValueError, match=match):
+            catalog.b_value(source, 1.0)
+
+
 def test_events_without_an_origin():
     events = [obspy_event([m], hour=h) for h, m in enumerate((1.0, 1.5, 1.2, 2.0))]
     cat = ev.Catalog([*events, obspy_event([3.0], origin=False)])
@@ -209,7 +220,7 @@ def test_events_at_the_same_time_keep_their_order():
 
 def test_catalogs_without_an_answer():
     few = "must have at least 2 different"
-    for magnitudes, got in ([], "0"), ([2.0], "1"), ([2.0] * 9, "9 equal ones"):
+    for magnitudes, got in ([2.0], "1"), ([2.0] * 9, "9 equal ones"):
         table = event_table(magnitudes)
         for run in (
             lambda t=table: catalog.b_value(t, 1.0),
@@ -221,11 +232,6 @@ def test_catalogs_without_an_answer():
             catalog.b_positive(table)
     with pytest.raises(ValueError, match=r"at least 0\.1 .*got 2 equal ones"):
         catalog.b_positive(event_table([1.0, 1.5, 1.0, 1.5]))
-    with (
-        pytest.warns(EventSkippedWarning),
-        pytest.raises(ValueError, match=few),
-    ):
-        catalog.b_value(event_table([np.nan, np.nan]), 1.0)
 
 
 def test_no_cutoff_meets_the_criterion():

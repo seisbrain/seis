@@ -63,7 +63,7 @@ def test_known_faults():
     for k, (_, _, half, at, _) in enumerate(FAULTS):
         assert np.mean(on[of == k] == k) > 0.95
         row = planes.iloc[k]
-        assert row[["length", "width"]].between(1.9 * half, 2.2 * half).all()
+        assert row[["length", "width"]].between(1.85 * half, 2.15 * half).all()
         centre = located(np.array([at])).iloc[0]
         assert abs(row["latitude"] - centre["latitude"]) * 111_000 < 0.1 * half
         assert abs(row["longitude"] - centre["longitude"]) * 77_000 < 0.1 * half
@@ -106,8 +106,8 @@ def test_scattered_events_do_not_make_a_fault_larger(n_faults, scattered):
         assert (away < 3.0).all()
         sides = planes[["length", "width"]].to_numpy()
         sizes.append(sides / [[2 * half] for _, _, half, _, _ in faults])
-    assert np.median(sizes, axis=0) == pytest.approx(1.05, abs=0.1)
-    assert np.max(sizes) < 1.6
+    assert np.median(sizes, axis=0) == pytest.approx(1.0, abs=0.05)
+    assert np.max(sizes) < 1.2
 
 
 def test_faults_with_few_events_at_their_ends():
@@ -122,11 +122,13 @@ def test_faults_with_few_events_at_their_ends():
             points.append(np.stack([400.0 * a, np.full(400, east), 300.0 * b], axis=1))
         points = np.concatenate(points)
         points += rng.normal(size=points.shape) * [10.0, 10.0, 20.0]
-        planes, _ = catalog.fault_planes(
+        planes, members = catalog.fault_planes(
             {"events": located(points)}, n_trials=20, **GIVEN
         )
         assert len(planes) == 2
-        sizes.append(planes[["length", "width"]].to_numpy() / [2000.0, 1500.0])
+        for plane in (0, 1):
+            on = points[members["plane_id"] == plane]
+            sizes.append(np.ptp(on[:, [0, 2]], axis=0) / [2000.0, 1500.0])
     assert np.median(sizes) > 0.9
 
 
@@ -199,6 +201,25 @@ def test_the_thickness_of_a_plane():
         away = (on - on.mean(axis=0)) @ across
         # (The vertical turns across the catalog.)
         assert plane.thickness == pytest.approx(np.sqrt(np.mean(away**2)), rel=1e-3)
+
+
+def test_the_size_of_a_plane():
+    """It is that of a rectangle which its events fill evenly, and one of them
+    far out hardly changes it."""
+    points, _ = places()
+    planes, members = catalog.fault_planes({"events": located(points)}, **GIVEN)
+    for plane in planes.itertuples():
+        on = points[members["plane_id"] == plane.plane_id]
+        s, d = np.radians([plane.strike, plane.dip])
+        along = [np.cos(s), np.sin(s), 0.0]
+        down = [-np.sin(s) * np.cos(d), np.cos(s) * np.cos(d), -np.sin(d)]
+        for side, axis in ((plane.length, along), (plane.width, down)):
+            spread = np.std(on @ np.array(axis), ddof=1)
+            assert side == pytest.approx(np.sqrt(12) * spread, rel=2e-3)
+        centre = located(on.mean(axis=0)[None]).iloc[0]
+        assert plane.latitude == pytest.approx(centre["latitude"], abs=1e-5)
+        assert plane.longitude == pytest.approx(centre["longitude"], abs=1e-5)
+        assert plane.depth == pytest.approx(centre["depth"], abs=1.0)
 
 
 def test_two_faults_do_not_become_one():
@@ -430,14 +451,21 @@ def test_events_without_a_plane_or_a_mechanism():
     )
     planes = table([30.0, 30.0, 30.0, np.nan], [60.0, 60.0, 60.0, np.nan])
     planes["event_id"] = ["a", "b", "elsewhere", "a"]
+    stress = {"tensor": TENSOR}
     with pytest.warns(EventSkippedWarning, match="focal mechanism left out: b"):
-        compared = catalog.compare_planes(planes, source, stress={"tensor": TENSOR})
+        compared = catalog.compare_planes(planes, source, stress=stress)
     assert compared["mechanism_angle"].isna().tolist() == [False, True, True, True]
     assert compared["nodal_plane"].isna().tolist() == [False, True, True, True]
     assert compared["instability"].isna().tolist() == [False, False, False, True]
-    match = r"^no event of the planes has a focal mechanism in the catalog"
-    with pytest.raises(ValueError, match=match):
-        catalog.compare_planes(planes.assign(event_id="elsewhere"), source)
+    # Without any mechanism there is only the stress to compare with.
+    without = planes.assign(event_id="elsewhere")
+    again = catalog.compare_planes(without, source, stress=stress)
+    pd.testing.assert_series_equal(again["instability"], compared["instability"])
+    assert again[["nodal_plane", "mechanism_angle"]].isna().all(axis=None)
+    match = r"^no event has both a plane and a focal mechanism in the catalog \("
+    for given in (without, planes.assign(strike=np.nan)):
+        with pytest.raises(ValueError, match=match):
+            catalog.compare_planes(given, source)
 
 
 #: S1 to the north, S2 up and S3 to the east, with phi = 0.4: tension is

@@ -90,7 +90,8 @@ settings! { SpectraParams {
 settings! { FitParams {
     phase as PhaseName, weighting as WeightingName,
     "geom_spread_model" => geometric_spreading as SpreadingName,
-    "geom_spread_cutoff_distance" => spreading_cutoff, spreading_exponent, free_surface,
+    "geom_spread_n_exponent" => spreading_exponent,
+    "geom_spread_cutoff_distance" => spreading_cutoff, free_surface,
     radiation, radius_constant, t_star, fc, n, gamma,
 } }
 

@@ -109,14 +109,16 @@ impl Params {
 /// events first, and of each event in the order given.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FaultPlanes {
-    /// The centre (degrees, and m) of the rectangle that holds the events.
+    /// The mean of the events (degrees, and m), the centre of a rectangle.
     pub latitude: Vec<f64>,
     pub longitude: Vec<f64>,
     pub depth: Vec<f64>,
     /// Strike and dip (degrees, right-hand rule).
     pub strike: Vec<f64>,
     pub dip: Vec<f64>,
-    /// The sides (m) of the rectangle, along the strike and the dip.
+    /// The sides (m) of the rectangle, along the strike and the dip, if the
+    /// events fill it evenly: the square root of 12 times their standard
+    /// deviation (Ouillon and others, 2008).
     pub length: Vec<f64>,
     pub width: Vec<f64>,
     pub n_events: Vec<i64>,
@@ -391,34 +393,25 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
         let (normal, small, middle) = scatter.plane();
         let mean = scatter.mean();
         let mean = [0, 1, 2].map(|k| at[group[0]][k] + mean[k]);
-        let [latitude, longitude, _] = geographic(mean);
+        let [latitude, longitude, depth] = geographic(mean);
         let local = local_axes(latitude, longitude);
         let [strike, dip] = strike_and_dip(&normal, &local);
         let (sin, cos) = strike.to_radians().sin_cos();
         let along = [0, 1, 2].map(|k| sin * local[0][k] + cos * local[1][k]);
         let down = cross(&along, &normal);
-        // The middle and the length of the events in a direction.
-        let extent = |direction: &Vec3| {
+        let side = |direction: &Vec3| {
             let of = |&i: &usize| dot(&[0, 1, 2].map(|k| at[i][k] - mean[k]), direction);
-            let (low, high) = group
-                .iter()
-                .map(of)
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), x| {
-                    (low.min(x), high.max(x))
-                });
-            (0.5 * (low + high), high - low)
+            let square: f64 = group.iter().map(|i| of(i).powi(2)).sum();
+            (12.0 * square / (group.len() - 1) as f64).sqrt()
         };
-        let ((a, length), (b, width)) = (extent(&along), extent(&down));
-        let centre = [0, 1, 2].map(|k| mean[k] + a * along[k] + b * down[k]);
-        let [latitude, longitude, depth] = geographic(centre);
         let level = params.confidence_level;
         out.latitude.push(latitude);
         out.longitude.push(longitude);
         out.depth.push(1000.0 * depth);
         out.strike.push(strike);
         out.dip.push(dip);
-        out.length.push(1000.0 * length);
-        out.width.push(1000.0 * width);
+        out.length.push(1000.0 * side(&along));
+        out.width.push(1000.0 * side(&down));
         out.n_events.push(group.len() as i64);
         out.planarity.push(middle / small);
         let mean_square = small * (1.0 - 1.0 / group.len() as f64);

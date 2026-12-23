@@ -225,6 +225,18 @@ def test_the_radiation_coefficient_scales_the_moment():
         np.testing.assert_allclose(half, 2.0 / 3.0 * np.log10(2.0), rtol=1e-9)
 
 
+def test_the_exponent_of_the_spreading():
+    """The amplitudes are multiplied by the distance (m) to its power."""
+    d = dataset()
+    settings = {"geom_spread_n_exponent": 1.2}
+    fits = source.fit_spectra(
+        d.catalog, d.inventory, d.model, s_spectra(), settings=settings
+    )
+    np.testing.assert_allclose(
+        fits.mw - s_fits().mw, 2 / 3 * 0.2 * np.log10(fits.distance), atol=1e-6
+    )
+
+
 ENDS = ("lower_uncertainty", "upper_uncertainty")
 
 
@@ -263,11 +275,14 @@ def test_equal_bounds_fix_t_star_and_fc():
     unknown(none, "t_star", "quality_factor")
     assert (fc.fc == 5.0).all()
     unknown(fc, "fc", "radius")
-    # The averages have the fixed value, without a spread.
-    average = source.source_parameters(fixed)
-    np.testing.assert_allclose(average.t_star, T_STAR, rtol=1e-12)
-    assert (average.t_star_count == 8).all()
-    assert average[[f"t_star_{end}" for end in ENDS]].isna().all(axis=None)
+    # The averages have the fixed value, and no spread: not even that of its
+    # rounding, which an average in log10 has.
+    for name, fits, value in (("t_star", fixed, T_STAR), ("fc", fc, 5.0)):
+        average = source.source_parameters(fits)
+        np.testing.assert_allclose(average[name], value, rtol=1e-12)
+        assert (average[f"{name}_count"] == 8).all()
+        assert average[[f"{name}_{end}" for end in ENDS]].isna().all(axis=None)
+    assert average[[f"stress_drop_{end}" for end in ENDS]].notna().all(axis=None)
     # With both bounds of fc no weight has to say where to start.
     f = s_spectra().get_array("frequency")
     weight = np.broadcast_to(1.0 - 0.1 * f / f.max(), s_spectra().shape)
@@ -281,9 +296,8 @@ def test_equal_bounds_fix_t_star_and_fc():
             fit(**{name: (0.03, 0.02)})
 
 
-def test_t_star_at_a_bound_is_no_usable_fit():
-    """fc makes up for a t* beyond its bound, so such a fit counts in no average,
-    like one with fc at its bound."""
+def test_t_star_at_a_bound_counts_in_the_averages():
+    """It is the bound then, and fc makes up for it."""
     d = dataset()
 
     def fit(**kw):
@@ -291,21 +305,19 @@ def test_t_star_at_a_bound_is_no_usable_fit():
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        inside = fit(t_star=(T_STAR / 2, 2 * T_STAR))
-    assert (inside.status == 0).all()
-    match = rf"^16 spectra have no usable fit.*\({re.escape(source.STATUS[5])}\)"
-    with pytest.warns(FitFailedWarning, match=match) as caught:
         less = fit(t_star=(0.001, T_STAR / 2))
-    assert len(caught) == 1
-    assert (less.status == 5).all() and (less.t_star == T_STAR / 2).all()
+    assert (less.status == 0).all() and (less.t_star == T_STAR / 2).all()
     # Less attenuation than the true one: a lower fc makes up for it.
     assert (less.fc < s_fits().fc).all()
-    with pytest.raises(ValueError, match="none has status 0"):
-        source.source_parameters(less)
-    # (With t* too high, some fits reach the upper bound of fc instead.)
-    with pytest.warns(FitFailedWarning, match=re.escape(source.STATUS[4])):
+    average = source.source_parameters(less)
+    np.testing.assert_allclose(average.t_star, T_STAR / 2, rtol=1e-12)
+    assert (average.fc_count >= 6).all()
+    # (With t* too high, some fits reach the upper bound of fc.)
+    match = rf"^\d+ spectra have no usable fit.*\({re.escape(source.STATUS[4])}\)"
+    with pytest.warns(FitFailedWarning, match=match) as caught:
         more = fit(t_star=(2 * T_STAR, 0.25))
-    assert set(more.status) == {4, 5}
+    assert len(caught) == 1 and set(more.status) == {0, 4}
+    assert (more.t_star[more.status == 0] == 2 * T_STAR).all()
     with pytest.warns(FitFailedWarning, match=r"^16 spectra"):
         none = source.fit_spectra(
             d.catalog, d.inventory, d.model, s_spectra().select(frequency=(5.0, 5.4))
@@ -437,7 +449,7 @@ def test_an_attenuation_that_may_be_none_leaves_q_unbounded():
             t_star=(0.0, 0.25),
         )
     )
-    assert out.status.tolist() == [0, 5, 0]  # (the second has a t* of 0)
+    assert (out.status == 0).all()  # (the second has a t* of 0)
     reaches = out.t_star <= out.t_star_lower_uncertainty
     assert reaches.tolist() == [True, True, False]
     lower, upper = (out[f"quality_factor_{end}"] for end in ENDS)
@@ -451,7 +463,7 @@ def test_an_attenuation_that_may_be_none_leaves_q_unbounded():
     codes = dict(event_id="a", network="XX", location="", channel="HHH", snr=9.0)
     table = out.assign(**codes, station=["A", "B", "C"])
     average = source.source_parameters(table, n_iqr=np.inf)
-    assert average.t_star_count[0] == 2 and average.quality_factor_count[0] == 1
+    assert average.t_star_count[0] == 3 and average.quality_factor_count[0] == 1
     assert average.quality_factor[0] == pytest.approx(good.quality_factor)
 
 
@@ -526,6 +538,17 @@ def test_missing_station_coordinates_warn():
             dict(settings={"geom_spread_cutoff_distance": 1e5}),
             "'geom_spread_cutoff_distance' has no effect with geom_spread_model='r_p",
         ),
+        (
+            "ok",
+            dict(
+                settings={
+                    "geom_spread_model": "boatwright",
+                    "geom_spread_n_exponent": 1.2,
+                }
+            ),
+            "'geom_spread_n_exponent' has no effect with geom_spread_model='boatw",
+        ),
+        ("ok", dict(settings={"geom_spread_n_exponent": -1.0}), "geom_spread_n_exp"),
         ("ok", dict(n=0.0), "n: must"),
         ("ok", dict(gamma=-2.0), "gamma"),
     ],
@@ -613,6 +636,31 @@ def test_spectral_magnitudes():
         pd.testing.assert_frame_equal(df, frames[name])
     source.spectral_magnitudes(d.catalog, s_fits())
     assert d.catalog == before
+
+
+def test_fits_of_a_csv(tmp_path):
+    """It has NaN for an empty location code, and numbers for ids of digits."""
+    d = dataset()
+    ids = {event: str(k) for k, event in enumerate(d.truth.event_id)}
+    tables = {
+        name: df.assign(event_id=df["event_id"].map(ids)) if "event_id" in df else df
+        for name, df in T.to_tables(d.catalog).as_dict().items()
+    }
+    fits = s_fits().assign(event_id=s_fits().event_id.map(ids))
+    fits.to_csv(tmp_path / "fits.csv", index=False)
+    read = pd.read_csv(tmp_path / "fits.csv")
+    assert read["location"].isna().all() and read["event_id"].dtype == np.int64
+
+    def found(fits):
+        events = source.spectral_magnitudes(tables, fits).events
+        return [
+            (m.waveform_id.seed_string, m.station_magnitude_type, m.mag)
+            for cell in events["station_magnitudes"]
+            for m in cell
+        ]
+
+    assert len(found(fits)) == 2 * 2 * 8 and found(read) == found(fits)
+    assert found(read)[0][0] == "XX.S000..HH"
 
 
 def test_spectral_magnitudes_warn_for_events_without_one():

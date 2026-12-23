@@ -60,7 +60,12 @@ _CITE_LOCAL = ("hutton1987", "bakun1984", "iaspei2013")
 
 #: The settings of `spectra()`, and of `fit_spectra()`.
 _SPECTRA = ("noise_pre_time", "taper_halfwidth", "spectral_smooth_width_decades")
-_FIT = ("geom_spread_model", "geom_spread_cutoff_distance", "weighting")
+_FIT = (
+    "geom_spread_model",
+    "geom_spread_n_exponent",
+    "geom_spread_cutoff_distance",
+    "weighting",
+)
 
 _DEFAULTS = {**_src.SPECTRA_DEFAULTS, **_src.FIT_SPECTRA_DEFAULTS}
 SETTINGS = Defaults({name: _DEFAULTS[name] for name in (*_SPECTRA, *_FIT)})
@@ -165,7 +170,8 @@ def clipped_traces(
     pandas.DataFrame
         One row per channel of each patch, or stretch between gaps: ``network``,
         ``station``, ``location``, ``channel``, ``starttime``, ``patch`` (its place
-        in ``seis.spool(waveforms)``, from 0), ``flat_samples`` and ``clipped``.
+        in ``seis.spool(waveforms)``, from 0), ``flat_samples``, the samples at the
+        largest value or at the smallest, whichever is more, and ``clipped``.
 
     Examples
     --------
@@ -794,7 +800,6 @@ def fit_spectra(
     free_surface: float = 2.0,
     radiation: float | None = None,
     radius_constant: float | None = None,
-    spreading_exponent: float = 1.0,
     settings: Mapping | None = None,
 ) -> pd.DataFrame:
     """
@@ -831,11 +836,9 @@ def fit_spectra(
     radius_constant : float, optional
         k of the source radius k β / fc: 0.3724 for S (Brune, 1970) and 0.38 for
         P (Kaneko & Shearer, 2014) by default.
-    spreading_exponent : float, default 1.0
-        p of the geometric spreading R^p.
     settings : dict, optional
-        ``geom_spread_model``, ``geom_spread_cutoff_distance`` and ``weighting``: see
-        `SETTINGS`.
+        ``geom_spread_model``, ``geom_spread_n_exponent``,
+        ``geom_spread_cutoff_distance`` and ``weighting``: see `SETTINGS`.
 
     Returns
     -------
@@ -863,7 +866,7 @@ def fit_spectra(
     """
     known = {name: SETTINGS[name] for name in _FIT}
     spreading = (settings or {}).get("geom_spread_model", known["geom_spread_model"])
-    unused = () if spreading == "boatwright" else ("geom_spread_cutoff_distance",)
+    other = "n_exponent" if spreading == "boatwright" else "cutoff_distance"
     given = f"geom_spread_model={spreading!r}"
     params = dict(
         t_star=t_star,
@@ -873,8 +876,7 @@ def fit_spectra(
         free_surface=free_surface,
         radiation=radiation,
         radius_constant=radius_constant,
-        spreading_exponent=spreading_exponent,
-        **check_settings(settings, known, unused, given),
+        **check_settings(settings, known, (f"geom_spread_{other}",), given),
     )
     _src.check_fit_params(**params)
     rows = _fit_rows(spectra)
@@ -1017,21 +1019,22 @@ def _averages(fits: pd.DataFrame, k: float | None):
     good = fits[fits["status"].to_numpy() == 0]
     order = np.argsort(pd.factorize(good["event_id"])[0], kind="stable")
     good = good.iloc[order].reset_index(drop=True)
+    # (A CSV has NaN for an empty code, and numbers for ids that look like them.)
+    for name in ("event_id", "network", "station", "location", "channel"):
+        good[name] = good[name].astype(object).fillna("").astype(str)
     codes, events = pd.factorize(good["event_id"])
     offsets = np.concatenate(
         [[0], np.cumsum(np.bincount(codes, minlength=len(events)))]
     )
     out = pd.DataFrame({"event_id": np.asarray(events, dtype=object).astype(str)})
-    station = (
-        good["network"].astype(str) + "." + good["station"].astype(str)
-    ).to_numpy()
+    station = (good["network"] + "." + good["station"]).to_numpy()
 
-    def stations(used):
-        """Distinct stations of each event among the ``used`` fits."""
-        counts = pd.Series(station[used]).groupby(codes[used]).nunique()
+    def distinct(values, used):
+        """How many ``values`` each event has among the ``used`` fits."""
+        counts = pd.Series(values[used]).groupby(codes[used]).nunique()
         return counts.reindex(range(len(events)), fill_value=0).to_numpy()
 
-    out["n_stations"] = stations(np.ones(len(good), dtype=bool))
+    out["n_stations"] = distinct(station, np.ones(len(good), dtype=bool))
     weights = {}
     for name, log in _AVERAGED:
         value = np.ascontiguousarray(floats(good[name], f"fits.{name}"))
@@ -1047,14 +1050,15 @@ def _averages(fits: pd.DataFrame, k: float | None):
         )
         # (Two instruments of one station say nothing of the spread of stations,
         # nor do values that were fixed.)
-        spread = (stations(s["weight"] > 0) > 1) & (s["lower"] > 0)
+        used = s["weight"] > 0
+        spread = (distinct(station, used) > 1) & (distinct(value, used) > 1)
         out[name] = s["value"]
         for end in _ENDS:
             out[f"{name}_{end}_uncertainty"] = np.where(spread, s[end], np.nan)
         out[f"{name}_count"] = s["n"]
         weights[name] = s["weight"]
         if name in ("mw", "energy"):
-            out[f"{name}_stations"] = stations(s["weight"] > 0)
+            out[f"{name}_stations"] = distinct(station, used)
     er = out["energy"].to_numpy()
     me = energy_magnitude(er)
     out["me"] = me

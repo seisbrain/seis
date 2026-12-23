@@ -65,7 +65,9 @@ impl Relaxation {
             return Ok(Self { theta, weight });
         }
         Err(Error::Attenuation(format!(
-            "a quality factor of {q} is too low from {low} to {high} Hz, must be at least {LEAST}"
+            "a quality factor (of S waves, or of the bulk modulus from qp and qs) of {q:.4} is \
+             too low: must be at least {LEAST}, as high frequencies would be so much faster than \
+             the model that the simulation could be unstable; raise qp or qs"
         )))
     }
 

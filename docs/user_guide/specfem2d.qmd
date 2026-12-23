@@ -99,7 +99,7 @@ pressure = sf2.simulate(sea_mesh, shot, hydrophones, duration=1.2, quantity="pre
 pressure.shape, pressure.attrs["data_units"]
 ```
 
-Pressure (Pa) is positive where the water is squeezed. In water only an explosion can act, and SH waves do not enter it. With attenuation, waves of a high frequency are faster: the velocities of the model hold at `reference_frequency`, by default `max_frequency / 2.5`, and the quality factors from a tenth of that to ten times it.
+Pressure (Pa) is positive where the water is squeezed. In water only an explosion can act, and SH waves do not enter it. With attenuation, waves of a high frequency are faster: the velocities of the model hold at `reference_frequency`, by default `max_frequency / 2.5`, and the quality factors from a tenth of that to ten times it. They act on SH waves too, which SPECFEM2D does not have; that is checked against the exact motion.
 
 ## Topography, uneven layers and bodies
 

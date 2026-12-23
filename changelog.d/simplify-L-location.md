@@ -8,3 +8,4 @@
 - `seis.locate.hypoinverse.locate` counts the picks that it does not use because their uncertainty is over the last of `weight_thresholds` (0.4 s) in a `PickSkippedWarning`. To use them, give larger `weight_thresholds`.
 - `seis.taup` refuses a layered model with a top above sea level, whose layers there it cut off. Shift the tops to start at 0, and give the height of the first as `datum=`.
 - `seis.taup.travel_times` says, in its docs and its warning, that a station deeper than the source gets no direct wave, and that `travel_time_table` and `travel_time_grids` have it.
+- `seis.locate.invert_velocity_model` with `top_uncertainty=`: `vp_uncertainty` and `vs_uncertainty` hold what wrong tops do to the velocities, so there is nothing to add from `vp_spread` and `vs_spread`, and no `PoorFitWarning` about the spread. It needs `n_trials` of 1 or more.

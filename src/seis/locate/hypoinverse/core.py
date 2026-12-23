@@ -231,7 +231,7 @@ def locate_arrays(
     pick_weight_code : array_like of int
         Hypoinverse weight codes 0-9; 4 and above are not used.
     p_model : CrustModel
-        P velocity model.
+        P velocity model (m/s; one in km/s raises ``ValueError``).
     s_model : CrustModel, optional
         S velocity model; otherwise S times are ``vp_vs_ratio`` times the P times
         plus ``s_offset`` [SAL].
@@ -423,6 +423,8 @@ def locate_arrays(
     ``str``.
     """
     settings = _binding(DEFAULTS.collect(locals(), _SETTINGS))
+    _check_units(p_model, "p_model")
+    _check_units(s_model, "s_model")
     f, i = np.float64, np.int64
     options = {
         "vp_vs_ratio": vp_vs_ratio,
@@ -482,6 +484,12 @@ def _model_path(velocity_model, s_velocity_model, vp_vs_ratio):
     return velocity_model, s_velocity_model, vp_vs_ratio
 
 
+def _check_units(model, name: str) -> None:
+    """Refuse a `CrustModel` of any kind whose velocities are in km/s."""
+    if isinstance(model, CrustModel):
+        _check_metres(np.array([model._fastest]), name)
+
+
 def _models(velocity_model, s_velocity_model, vp_vs_ratio, s_offset):
     """The P model and the S model keywords of ``locate_arrays``; none for a
     1D model (a table), whose S model `locate()` builds when needed."""
@@ -506,10 +514,8 @@ def _models(velocity_model, s_velocity_model, vp_vs_ratio, s_offset):
             f"or a read_crh result, got "
             f"{type(velocity_model).__name__}"
         )
-    # Layers and tables have an array of velocities, gradients a number of m/s.
-    given = velocity_model.parameters()
-    speed = given.get("velocity", given.get("velocities"))
-    _check_metres(np.asarray(speed if speed is not None else np.nan))
+    _check_units(velocity_model, "velocity_model")
+    _check_units(s_velocity_model, "s_velocity_model")
     s = {"s_model": s_velocity_model, "vp_vs_ratio": vp_vs_ratio, "s_offset": s_offset}
     return velocity_model, {k: v for k, v in s.items() if v is not None}
 

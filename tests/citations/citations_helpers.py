@@ -28,7 +28,7 @@ seis.source.hash.focal_mechanisms(cat)
 grids = seis.locate.nonlinloc.travel_time_grids
 picks = pick.filterpicker(None)
 located = locate(cat)
-table = takeoff_table(None)
+table = focal_mechanisms(None)
 st = group("x.mseed")
 st2 = seis.spool("x.mseed").pass_filter(time=(1.0, 10.0))
 empty = seis.Spool()
@@ -47,7 +47,7 @@ other.focal_mechanisms(1)
 
 
 def parameter(hash):
-    return hash.takeoff_table(1)
+    return hash.focal_mechanisms(1)
 """,
     "conditional.py": """\
 # One name for two modules is both.

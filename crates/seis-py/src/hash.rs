@@ -58,21 +58,7 @@ struct PyTakeoffTable {
     /// The table's source depths and distances in m, lent to numpy.
     depths: Vec<f64>,
     distances: Vec<f64>,
-    /// The arguments of the constructor (m, m/s), for pickling.
-    args: TableArgs,
 }
-
-/// The arguments a [`PyTakeoffTable`] was made from, as given (m, m/s;
-/// ``None`` for a default): pickling makes the table again from them.
-struct TableArgs {
-    depth: Vec<f64>,
-    velocity: Vec<f64>,
-    grid: [(&'static str, Option<f64>); 6],
-    n_rays: Option<i64>,
-}
-
-/// What `__reduce__` returns: the maker and its arguments (depth, velocity).
-type Reduced<'py> = (Bound<'py, PyAny>, (Bound<'py, PyAny>, Bound<'py, PyAny>));
 
 /// Lend ``array`` (owned by ``owner``'s table) to numpy, read-only.
 fn lend<'py>(array: &[f64], owner: &Bound<'py, PyTakeoffTable>) -> Bound<'py, PyArray1<f64>> {
@@ -104,19 +90,6 @@ impl PyTakeoffTable {
         distance_spacing: Option<f64>,
         n_rays: Option<i64>,
     ) -> PyResult<Self> {
-        let mut args = TableArgs {
-            depth: Vec::new(),
-            velocity: Vec::new(),
-            grid: [
-                ("min_depth", min_depth),
-                ("max_depth", max_depth),
-                ("depth_spacing", depth_spacing),
-                ("min_distance", min_distance),
-                ("max_distance", max_distance),
-                ("distance_spacing", distance_spacing),
-            ],
-            n_rays,
-        };
         let d = TableGrid::default();
         let grid = TableGrid {
             depth_min: min_depth.map_or(d.depth_min, km),
@@ -131,7 +104,6 @@ impl PyTakeoffTable {
         // without memory of their own
         let (depth, velocity) = (view(&depth, "depth")?, view(&velocity, "velocity")?);
         rows_checked(&[("depth", &depth), ("velocity", &velocity)], MAX_ROWS)?;
-        (args.depth, args.velocity) = (depth.to_vec(), velocity.to_vec());
         let (depth, velocity) = (km_array(depth), km_array(velocity));
         let table = detach(py, || {
             TakeoffTable::new(depth.view(), velocity.view(), &grid)
@@ -142,28 +114,7 @@ impl PyTakeoffTable {
             depths: in_m(table.depths()),
             distances: in_m(table.distances()),
             table: Arc::new(table),
-            args,
         })
-    }
-
-    /// Pickling: the table is made again from its constructor's arguments
-    /// (``functools.partial(TakeoffTable, **grid)(depth, velocity)``), which
-    /// give the same table.
-    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<Reduced<'py>> {
-        let py = slf.py();
-        let a = &slf.get().args;
-        let kwargs = PyDict::new(py);
-        for (name, value) in a.grid {
-            kwargs.set_item(name, value)?;
-        }
-        kwargs.set_item("n_rays", a.n_rays)?;
-        let make = py
-            .import("functools")?
-            .getattr("partial")?
-            .call((slf.get_type(),), Some(&kwargs))?;
-        let depth = a.depth.clone().into_pyarray(py).into_any();
-        let velocity = a.velocity.clone().into_pyarray(py).into_any();
-        Ok((make, (depth, velocity)))
     }
 
     /// Source depths (m below sea level) of the table columns. Read-only
@@ -227,24 +178,28 @@ fn columns(py: Python<'_>, r: FocalMechanisms) -> PyResult<Bound<'_, PyDict>> {
         n_acceptable, n_depth_above_table, n_depth_below_table, invalid_observation,
         solution_event, strike, dip, rake, fault_plane_uncertainty, aux_plane_uncertainty,
         probability, misfit_fraction, sp_misfit, station_distribution_ratio,
-        solution_quality, acceptable_event, acceptable_strike, acceptable_dip,
-        acceptable_rake, used_event, used_observation, used_azimuth, used_takeoff,
+        solution_quality, used_event, used_observation, used_azimuth, used_takeoff,
     );
     Ok(out.into_dict())
 }
 
 // The keyword parameters (``**params``), by their Python names.
 settings! { HashParams {
-    min_observations, max_azimuthal_gap, max_takeoff_gap, grid_spacing, n_trials,
-    max_mechanisms, max_output, bad_fraction,
-    "max_station_distance" => max_distance as Metres, cutoff_angle,
-    min_multiple_probability, use_sp_ratios, sp_noise, seed, legacy_hash_v12,
+    "min_picks" => min_observations, max_azimuthal_gap, max_takeoff_gap,
+    "max_station_distance" => max_distance as Metres, bad_fraction, n_trials, seed,
+    "dang" => grid_spacing, "nmax0" => max_mechanisms, "cangle" => cutoff_angle,
+    "prob_max" => min_multiple_probability, "qbadfac" => sp_noise, use_sp_ratios,
+    legacy_hash_v12,
 } }
 
 /// ``HashParams`` from the keyword parameters of `function` (``None``: the
 /// default).
 fn params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<HashParams> {
-    let mut p = HashParams::default();
+    // (the catalog API gives the solutions, not every acceptable mechanism)
+    let mut p = HashParams {
+        max_output: 0,
+        ..HashParams::default()
+    };
     apply(&mut p, params, function)?;
     Ok(p)
 }
@@ -271,9 +226,8 @@ fn check_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
 /// and ``depth_sigma`` (m); ``distance`` is epicentral (m). The keyword
 /// parameters (``**params``, see ``DEFAULTS``) left ``None`` take their
 /// defaults. Returns a dict of column arrays (see ``FocalMechanisms`` in
-/// the Rust crate): per event, per solution (``solution_event``), per
-/// acceptable mechanism (``acceptable_event``) and per used observation
-/// (``used_event``). With ``_debug_input_addresses`` it also holds
+/// the Rust crate): per event, per solution (``solution_event``) and per used
+/// observation (``used_event``). With ``_debug_input_addresses`` it also holds
 /// ``_input_addresses``, the data address of each input array as Rust
 /// read it, for tests that check inputs are not copied.
 #[pyfunction]
@@ -531,24 +485,19 @@ fn kernel() -> PyResult<&'static str> {
     seis_hash::fit_kernel().map_err(value_error)
 }
 
-/// The Rust defaults of the parameters, by their Python names, with the
-/// catalog API's and the takeoff tables' defaults.
+/// The defaults of `seis.source.hash.focal_mechanisms()`: its options and its
+/// ``settings``.
 fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
-    let g = TableGrid::default();
     let d = dump(py, &HashParams::default())?;
     debug_assert_eq!(d.len(), HashParams::NAMES.len());
-    // The catalog API's: the azimuths' uncertainty (degrees) without velocity
-    // models; None takes the catalog's own uncertainties.
-    d.set_item("azimuth_uncertainty", 5.0)?;
-    d.set_item("takeoff_uncertainty", py.None())?;
+    // (set by the function itself)
+    d.del_item("use_sp_ratios")?;
+    d.del_item("legacy_hash_v12")?;
+    // None takes the catalog's own uncertainties
     d.set_item("depth_uncertainty", py.None())?;
-    d.set_item("table_min_depth", m(g.depth_min))?;
-    d.set_item("table_max_depth", m(g.depth_max))?;
-    d.set_item("table_depth_spacing", m(g.depth_step))?;
-    d.set_item("table_min_distance", m(g.distance_min))?;
-    d.set_item("table_max_distance", m(g.distance_max))?;
-    d.set_item("table_distance_spacing", m(g.distance_step))?;
-    d.set_item("table_n_rays", g.n_rays)?;
+    d.set_item("sazi", 5.0)?;
+    d.set_item("sthe", py.None())?;
+    d.set_item("dep2", m(TableGrid::default().depth_max))?;
     Ok(d)
 }
 
@@ -560,10 +509,5 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         parse_reversals, parse_stations, parse_stations_5char, parse_velocity,
     );
     m.add("DEFAULTS", defaults(m.py())?)?;
-    // The largest inputs of a call (``seis.source.hash.LIMITS``).
-    let limits = PyDict::new(m.py());
-    limits.set_item("max_events", seis_hash::MAX_EVENTS)?;
-    limits.set_item("max_output_rows", seis_hash::MAX_OUTPUT_ROWS)?;
-    m.add("LIMITS", limits)?;
     Ok(())
 }

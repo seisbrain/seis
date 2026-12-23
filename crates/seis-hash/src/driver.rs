@@ -473,9 +473,9 @@ impl FocalMechanisms {
 
 fn check_params(p: &HashParams) -> Result<(), HashError> {
     within("bad_fraction", p.bad_fraction, 0.0, 1.0)?;
-    nonnegative("sp_noise", p.sp_noise)?;
-    nonnegative("cutoff_angle", p.cutoff_angle)?;
-    finite("min_multiple_probability", p.min_multiple_probability)?;
+    nonnegative("qbadfac", p.sp_noise)?;
+    nonnegative("cangle", p.cutoff_angle)?;
+    finite("prob_max", p.min_multiple_probability)?;
     for (name, v) in [
         ("max_azimuthal_gap", p.max_azimuthal_gap),
         ("max_takeoff_gap", p.max_takeoff_gap),
@@ -485,12 +485,7 @@ fn check_params(p: &HashParams) -> Result<(), HashError> {
     }
     within("n_trials", p.n_trials, 1, MAX_TRIAL_RAYS)?;
     let some = p.max_mechanisms > 0;
-    require(
-        "max_mechanisms",
-        p.max_mechanisms,
-        some,
-        "must be at least 1",
-    )?;
+    require("nmax0", p.max_mechanisms, some, "must be at least 1")?;
     Ok(())
 }
 

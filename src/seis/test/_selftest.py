@@ -943,8 +943,10 @@ def _check_satsi(data: _Data) -> str:
     rake = np.degrees(
         np.arctan2(-(traction * down).sum(axis=1), (traction * along).sum(axis=1))
     )
-    out = satsi.stress_tensor_arrays(
-        strike, dip, rake, fault_plane_probability=1.0, n_bootstrap=200
+    columns = {"strike_1": strike, "dip_1": dip, "rake_1": rake}
+    rows = pd.DataFrame(columns).assign(event_id=[f"event/{i}" for i in range(40)])
+    out, _ = satsi.stress_tensor(
+        {"focal_mechanisms": rows}, fault_plane_probability=1.0, n_bootstrap=200
     )
     error = min(out["s1_azimuth"] % 180, -out["s1_azimuth"] % 180)
     _expect(max(error, out["s1_plunge"]) < 10.0, f"S1 {error:.0f} deg from north")

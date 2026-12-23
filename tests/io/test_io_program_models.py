@@ -1,5 +1,5 @@
 """
-Every program's ``velocity_model`` (HASH's ``velocity_models``) takes a
+Every program's ``velocity_model`` takes a
 path: the same result as the model read from it, bit for bit.
 """
 
@@ -99,14 +99,8 @@ def test_hash(files):
             else:
                 same_tables(got, want)
     assert len(want.focal_mechanisms)
-    table = hash.takeoff_table(files["csv"], n_rays=500)
-    np.testing.assert_array_equal(
-        table.angles, hash.takeoff_table(ds.model, n_rays=500).angles
-    )
     with pytest.raises(ValueError, match="HASH supports 1D velocity models only"):
         hash.focal_mechanisms(tables, ds.inventory, files["3d"])
-    with pytest.raises(ValueError, match="HASH supports 1D velocity models only"):
-        hash.takeoff_table(files["3d"])
 
 
 # -------------------------------------------------------------- Hypoinverse

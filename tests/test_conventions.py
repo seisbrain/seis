@@ -378,7 +378,7 @@ def array_runs():
         ("hypodd", "seis.locate.hypodd.core.relocate_arrays", hdd.relocate, {}),
         (
             "hash",
-            "seis.source.hash.core.focal_mechanisms_arrays",
+            "seis.source.hash.core.engine",
             hash.focal_mechanisms,
             None,
         ),

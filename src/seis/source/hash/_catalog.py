@@ -41,8 +41,8 @@ PROGRAM = "hash"
 #: What to do instead of giving HASH a 3D velocity model.
 THREE_D_ALTERNATIVE = (
     "locate with seis.locate.nonlinloc.locate, which takes the 3D velocity_model and "
-    "gives take-off angles, then pass the located catalog without "
-    "velocity_models (HASH then uses the take-off angles of its arrivals)"
+    "gives takeoff angles, then pass the located catalog without stations and "
+    "velocity_model (HASH then uses the takeoff angles of its arrivals)"
 )
 
 
@@ -52,27 +52,35 @@ def checked_model(model) -> pd.DataFrame:
     return _checked_1d(model, "HASH", THREE_D_ALTERNATIVE)
 
 
-def models(velocity_models) -> list[pd.DataFrame]:
-    """The checked 1D velocity models as a list (empty for None); a model is
-    a table or a path (`checked_model()`)."""
-    if velocity_models is None:
-        return []
+def models(velocity_model) -> list[pd.DataFrame]:
+    """The checked 1D velocity models of one, a table or a path
+    (`checked_model()`), or of a sequence of them."""
     # (a mapping of columns is no list of models: refused below)
     one = pd.DataFrame | Spool | Mapping | str | os.PathLike
-    if isinstance(velocity_models, one):
-        velocity_models = [velocity_models]
-    out = [checked_model(model) for model in velocity_models]
+    if isinstance(velocity_model, one):
+        velocity_model = [velocity_model]
+    out = [checked_model(model) for model in velocity_model]
     if not out:
-        raise ValueError("give at least one velocity model")
+        raise ValueError("velocity_model: give at least one")
     return out
+
+
+#: The columns of a table of S/P ratios. It may have the other codes of the
+#: channel too; HASH takes a station's ratios as they are, whatever the channel.
+SP_COLUMNS = ("event_id", "network", "station", "sp_ratio")
 
 
 def check_sp_ratios(sp_ratios: pd.DataFrame | None) -> pd.DataFrame | None:
     """The S/P ratio table with its columns checked (before any work)."""
     if sp_ratios is not None:
-        require_columns(
-            sp_ratios, ("event_id", "network", "station", "sp_ratio"), "sp_ratios"
-        )
+        require_columns(sp_ratios, SP_COLUMNS, "sp_ratios")
+        known = (*SP_COLUMNS, "location", "channel")
+        more = [str(c) for c in sp_ratios.columns if c not in known]
+        if more:
+            raise ValueError(
+                f"sp_ratios: HASH reads {', '.join(SP_COLUMNS)} alone, not "
+                f"{', '.join(more)}"
+            )
     return sp_ratios
 
 
@@ -96,8 +104,7 @@ class Inputs:
     ``events`` has one row per event, in the order of the catalog:
     ``event_id``, ``origin_id`` (the reference origin), ``latitude``,
     ``longitude``, ``depth`` (m below sea level), ``depth_type``,
-    ``horizontal_error`` (m, 0 when unknown) and ``depth_error`` (m), standard
-    deviations, and ``random_stream``
+    ``depth_error`` (m, one standard deviation) and ``random_stream``
     (the event's random stream, from its picks: `seis.core.tables.stream_ids()`).
     ``observations`` (`OBSERVATION_COLUMNS`) of event ``i`` are rows
     ``offsets[i]:offsets[i + 1]``: its polarities in pick order, then its
@@ -111,25 +118,25 @@ class Inputs:
     skipped: list[str]
 
 
-def _known(values) -> np.ndarray:
-    """Given: not NaN (missing) and not 0 (unknown, as in HASH).
-
-    Other values, infinite ones included, are passed on, and the engine
-    fails an event with an infinite uncertainty (quality F).
-    """
-    v = np.asarray(values, dtype=np.float64)
-    return ~np.isnan(v) & (v != 0.0)
-
-
-def _uncertainty(given: float | None, own, missing: float) -> np.ndarray:
-    """The uncertainty of each row: ``given`` for all, else its ``own``, and
-    ``missing`` where that is unknown."""
+def _uncertainty(given: float | None, name: str, rows, key: str, missing: float):
+    """The standard deviation of each of ``rows`` (with ``event_id``): ``given``
+    for all, else that of its uncertainty ``key``, and ``missing`` where it has
+    none."""
     if given is not None:
-        return np.full(len(own), float(given))
-    return np.where(_known(own), own, missing)
+        return np.full(len(rows), float(given))
+    own = rows[f"{key}_uncertainty"].to_numpy(dtype=np.float64)
+    bad = own <= 0  # (NaN: not known)
+    if bad.any():
+        k = int(np.argmax(bad))
+        raise ValueError(
+            f"{name}: must be above 0, or missing where it is not known, got "
+            f"{own[k]:g} in event {rows['event_id'].iloc[k]}"
+        )
+    sigma = standard_deviation(own, rows[f"{key}_confidence_level"])
+    return np.where(np.isnan(sigma), missing, sigma)
 
 
-def _events(tables: T.EventTables, bottom: float | None, depth_uncertainty):
+def _events(tables: T.EventTables, use_tables, bottom, depth_uncertainty):
     """The events with a usable reference origin, and those left out."""
     ev = tables.events
     position = ["latitude", "longitude", "depth"]
@@ -150,8 +157,11 @@ def _events(tables: T.EventTables, bottom: float | None, depth_uncertainty):
         complete &= ~deep
     keep = np.flatnonzero(complete)
     o = ref.iloc[keep]
-    h_err = standard_deviation(o["horizontal_uncertainty"], o["confidence_level"], 2)
-    d_err = standard_deviation(o["depth_uncertainty"], o["depth_confidence_level"])
+    o = o.assign(event_id=ids[keep])
+    sigma = np.nan  # (not used with the rays of the arrivals)
+    if use_tables:
+        name = "origins.depth_uncertainty"
+        sigma = _uncertainty(depth_uncertainty, name, o, "depth", 1000.0)
     events = pd.DataFrame(
         {
             "event_id": ids[keep],
@@ -161,8 +171,7 @@ def _events(tables: T.EventTables, bottom: float | None, depth_uncertainty):
             "longitude": coords[keep, 1],
             "depth": coords[keep, 2],
             "depth_type": o["depth_type"].fillna("").to_numpy(dtype=object),
-            "horizontal_error": np.where(_known(h_err), h_err, 0.0),
-            "depth_error": _uncertainty(depth_uncertainty, d_err, 1000.0),
+            "depth_error": sigma,
             "random_stream": T.stream_ids(tables)[keep],
         }
     )
@@ -224,16 +233,15 @@ def _arrival_rays(tables, picks: pd.DataFrame, takeoff_uncertainty: float | None
         left_on=["event_id", "resource_id"],
         right_on=["event_id", "pick_id"],
     )
-    sigma = standard_deviation(
-        merged["takeoff_angle_uncertainty"], merged["takeoff_angle_confidence_level"]
-    )
+    name = "arrivals.takeoff_angle_uncertainty"
+    sigma = _uncertainty(takeoff_uncertainty, name, merged, "takeoff_angle", 10.0)
     dist = merged["distance"].to_numpy(dtype=np.float64)
     ray_azimuth = merged["takeoff_azimuth"].to_numpy(dtype=np.float64)
     station_azimuth = merged["azimuth"].to_numpy(dtype=np.float64)
     rays = picks.assign(
         azimuth=np.where(np.isnan(ray_azimuth), station_azimuth, ray_azimuth),
         takeoff=merged["takeoff_angle"].to_numpy(dtype=np.float64),
-        takeoff_sigma=_uncertainty(takeoff_uncertainty, sigma, 10.0),
+        takeoff_sigma=sigma,
         distance=np.where(np.isnan(dist), 0.0, degrees_to_metres(dist)),
     )
     usable = rays["azimuth"].notna() & rays["takeoff"].notna()
@@ -244,7 +252,7 @@ def _arrival_rays(tables, picks: pd.DataFrame, takeoff_uncertainty: float | None
 #: How to get rays where arrivals lack them (`DataSkippedWarning`).
 MISSING_RAY_HINT = (
     "; arrivals need a takeoff angle (relocated origins have none): give "
-    "stations and velocity_models to trace the rays in 1D models"
+    "stations and a velocity_model to trace the rays in"
 )
 
 #: The ray columns of an observation.
@@ -365,14 +373,15 @@ def collect(
     and S/P ratios). S/P ratios (``sp_ratios``: event_id, network, station,
     sp_ratio) take the station's ray the same way; ratios that are not
     positive numbers, and ratios of no event in the catalog, are left out
-    with one `DataSkippedWarning` for each kind.
+    with one `DataSkippedWarning` for each kind. ``ValueError`` if there are
+    events and no observation can be used.
 
     ``takeoff_uncertainty`` and ``depth_uncertainty`` count for all arrivals
     and origins; None takes their own, as standard deviations, and the
     default where there is none.
     """
     tables = T.to_tables(catalog)
-    events, skipped = _events(tables, bottom, depth_uncertainty)
+    events, skipped = _events(tables, use_tables, bottom, depth_uncertainty)
     picks = phase_picks(tables.select(events["event_id"]), ("P",), arrivals=False)
     picks["event"] = pd.Index(events["event_id"]).get_indexer(picks["event_id"])
     polarity = polarity_codes(picks["polarity"]).astype(np.int64)
@@ -381,11 +390,22 @@ def collect(
         polarity=polarity, impulsive=impulsive.to_numpy(dtype=bool), log_sp=0.0
     )
     sp = None if sp_ratios is None else _sp_rows(events, sp_ratios, tables.events)
+    ratios = sp is not None and len(sp) > 0
+    if len(events) and not polarity.any() and not ratios:
+        raise ValueError("catalog: no P pick has the polarity 'positive' or 'negative'")
     if use_tables:
         pol, lost = _station_rays(events, first_picks(picks[polarity != 0]), stations)
         if sp is not None:
             sp, lost_sp = _station_rays(events, sp, stations)
             lost += lost_sp
+        if lost and not (len(pol) or (ratios and len(sp))):
+            message = _warn.warning_message(
+                "at stations without coordinates, and no others",
+                lost,
+                noun="observation(s)",
+                count=len(lost),
+            )
+            raise ValueError(f"stations: {message}")
         _warn.warn_events(
             MissingStationWarning,
             "at stations without coordinates left out",
@@ -412,6 +432,11 @@ def collect(
             for r in rayless
             for e, n, s in zip(r["event"], r["network"], r["station"], strict=True)
         ]
+        if lost and not (len(pol) or (ratios and len(sp))):
+            raise ValueError(
+                f"catalog: none of the {len(lost)} observations has an arrival with "
+                f"a takeoff angle and an azimuth{MISSING_RAY_HINT}"
+            )
         if lost:
             _warn.warn(
                 DataSkippedWarning,

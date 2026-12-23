@@ -1122,7 +1122,7 @@ def relocate(
         origin it started from: their picks, phases and weights, with the
         distances and azimuths from the new epicentre (no takeoff angles or
         residuals, which belong to the old hypocentre; trace new rays, e.g. with
-        `seis.source.hash.focal_mechanisms()`'s ``velocity_models``). Events
+        `seis.source.hash.focal_mechanisms()`'s ``velocity_model``). Events
         that HypoDD did not relocate keep their origins and get a comment
         saying why; events skipped for an incomplete origin are unchanged.
         `relocate_tables()` gives the results as one table, and

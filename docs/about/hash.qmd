@@ -10,7 +10,7 @@ HASH v1.2 by Jeanne Hardebeck and Peter Shearer (U.S. Geological Survey and Scri
 
 ## Method
 
-The symbols follow [About the shared methods](shared_methods.qmd). A mechanism $m$ is a unit fault normal $\mathbf{n}$ and slip vector $\mathbf{s}$ (with the null axis $\mathbf{b} = \mathbf{n} \times \mathbf{s}$), taken from a grid whose spacing is `grid_spacing`. The ray of observation $k$ leaves the source at azimuth $\phi_k$ and takeoff angle $i_k$, as the unit vector $\mathbf{a}_k = (\sin i_k \cos\phi_k,\ \sin i_k \sin\phi_k,\ \cos i_k)$ in (north, east, down). The predicted first motion is the sign of the P radiation pattern [@hardebeck2002]:
+The symbols follow [About the shared methods](shared_methods.qmd). A mechanism $m$ is a unit fault normal $\mathbf{n}$ and slip vector $\mathbf{s}$ (with the null axis $\mathbf{b} = \mathbf{n} \times \mathbf{s}$), taken from a grid whose spacing is `dang`. The ray of observation $k$ leaves the source at azimuth $\phi_k$ and takeoff angle $i_k$, as the unit vector $\mathbf{a}_k = (\sin i_k \cos\phi_k,\ \sin i_k \sin\phi_k,\ \cos i_k)$ in (north, east, down). The predicted first motion is the sign of the P radiation pattern [@hardebeck2002]:
 
 $$
 \hat{p}_k(m) = \operatorname{sign}\big[(\mathbf{a}_k \cdot \mathbf{n})(\mathbf{a}_k \cdot \mathbf{s})\big],
@@ -18,7 +18,7 @@ $$
 
 where $+1$ is up (compression) and a zero product counts as down in the search.
 
-**Monte-Carlo trials.** Trial $t = 0$ uses the given rays (or source depth) unperturbed; each trial $t = 1, \dots, N_\mathrm{trials} - 1$ ($N_\mathrm{trials}$ = `n_trials`) perturbs them with independent standard normal deviates $\xi$ [@hardebeck2002, p. 2269]. Given rays become $\phi_k^{(t)} = \phi_k + \sigma_{\phi,k}\,\xi$ and $i_k^{(t)} = i_k - \sigma_{i,k}\,\xi'$, where $\sigma_{\phi,k}$ and $\sigma_{i,k}$ (degrees) are the azimuth and takeoff standard deviations. With takeoff tables, the source depth becomes $z^{(t)} = z + \sigma_z\,\xi$, where $\sigma_z$ (m) is the depth standard deviation (1000 m when not positive); trial 0 uses the first of the $M$ tables and trial $t > 0$ table $(t + 1) \bmod M$ (counting from 0), every trial's depth is clamped to its table's depths, and every trial keeps the station azimuth.
+**Monte-Carlo trials.** Trial $t = 0$ uses the given rays (or source depth) unperturbed; each trial $t = 1, \dots, N_\mathrm{trials} - 1$ ($N_\mathrm{trials}$ = `n_trials`) perturbs them with independent standard normal deviates $\xi$ [@hardebeck2002, p. 2269]. Given rays become $\phi_k^{(t)} = \phi_k + \sigma_{\phi,k}\,\xi$ and $i_k^{(t)} = i_k - \sigma_{i,k}\,\xi'$, where $\sigma_{\phi,k}$ and $\sigma_{i,k}$ (degrees) are the azimuth and takeoff standard deviations. With takeoff tables, the source depth becomes $z^{(t)} = z + \sigma_z\,\xi$, where $\sigma_z$ (m) is the depth standard deviation (1000 m where the origin has none); trial 0 uses the first of the $M$ tables and trial $t > 0$ table $(t + 1) \bmod M$ (counting from 0), every trial's depth is clamped to its table's depths, and every trial keeps the station azimuth.
 
 **Acceptable set from polarities** [@hardebeck2002, p. 2269; @hardebeck2008hash]. In each trial the polarity misfits of every grid mechanism are counted twice, impulsive only, $n_0^{(t)}(m)$, and all, $n^{(t)}(m)$. With $N$ polarities and $\epsilon_p$ = `bad_fraction`, the allowed misfits are
 
@@ -42,7 +42,7 @@ $$
 \log_{10}\hat{\gamma}_k(m) = \log_{10}\!\left(4.9\,\frac{\sqrt{(\cos 2\theta_k \cos\psi_k)^2 + (\cos\theta_k \sin\psi_k)^2}}{\lvert \sin 2\theta_k \cos\psi_k \rvert}\right),
 $$
 
-where 4.9 (in HASH's `fmamp_subs.f`; the paper gives no value) is $(v_P/v_S)^3$ for $v_P/v_S \approx 1.70$, since far-field P and S displacements scale as $1/v_P^3$ and $1/v_S^3$ (Aki & Richards, 2002, eq. 4.32), $\theta_k$ is the angle between $\mathbf{a}_k$ and $\mathbf{n}$ and $\psi_k$ the angle of the ray's projection on the fault plane from $\mathbf{s}$ towards $\mathbf{b}$; the value is 4 where the P amplitude (at most 1) is at or below $10^{-12}$ and $-2$ where the S amplitude is. In the search it is read from HASH's 1° table after rounding the direction cosines to steps of 1/180, as in the original, but with exact zeros on the nodal planes where the original's single-precision table has ratios of about 7.7 (PORTING.md deviation 7). With $N_\mathrm{SP}$ ratios $\gamma_k$ (site-corrected, dimensionless) and $\epsilon_r$ = `sp_noise` (log10 units per ratio; 0.3 is a factor of 2), the summed misfit and its limits are
+where 4.9 (in HASH's `fmamp_subs.f`; the paper gives no value) is $(v_P/v_S)^3$ for $v_P/v_S \approx 1.70$, since far-field P and S displacements scale as $1/v_P^3$ and $1/v_S^3$ (Aki & Richards, 2002, eq. 4.32), $\theta_k$ is the angle between $\mathbf{a}_k$ and $\mathbf{n}$ and $\psi_k$ the angle of the ray's projection on the fault plane from $\mathbf{s}$ towards $\mathbf{b}$; the value is 4 where the P amplitude (at most 1) is at or below $10^{-12}$ and $-2$ where the S amplitude is. In the search it is read from HASH's 1° table after rounding the direction cosines to steps of 1/180, as in the original, but with exact zeros on the nodal planes where the original's single-precision table has ratios of about 7.7 (PORTING.md deviation 7). With $N_\mathrm{SP}$ ratios $\gamma_k$ (site-corrected, dimensionless) and $\epsilon_r$ = `qbadfac` (log10 units per ratio; 0.3 is a factor of 2), the summed misfit and its limits are
 
 $$
 q^{(t)}(m) = \sum_{k=1}^{N_\mathrm{SP}} \big\lvert \log_{10} \gamma_k - \log_{10}\hat{\gamma}_k^{(t)}(m) \big\rvert, \qquad Q_\mathrm{tot} = \max(N_\mathrm{SP}\,\epsilon_r,\ 2), \qquad Q_\mathrm{extra} = \max(N_\mathrm{SP}\,\epsilon_r/2,\ 2),
@@ -50,13 +50,13 @@ $$
 
 and a mechanism is acceptable in trial $t$ when $n^{(t)}(m) \le \max\big(N_\mathrm{tot},\ \min_{m'} n^{(t)}(m') + N_\mathrm{extra}\big)$ and $q^{(t)}(m) \le \max\big(Q_\mathrm{tot},\ \min_{m'} q^{(t)}(m') + Q_\mathrm{extra}\big)$. If no mechanism meets both, the minimum of $q$ is taken over the mechanisms that meet the polarity limit.
 
-**Preferred mechanism and probability** [@hardebeck2002, p. 2269]. At most `max_mechanisms` of $\mathcal{A}$ are used, a random subset when there are more; call their number $N_\mathcal{A}$. Their average puts each mechanism in the one of its four equivalent forms, $(\mathbf{n}, \mathbf{s})$, $(-\mathbf{n}, -\mathbf{s})$, $(\mathbf{s}, \mathbf{n})$, $(-\mathbf{s}, -\mathbf{n})$, closest to the first, sums the normals and the slips, normalizes the sums and makes them orthogonal. The angle between two mechanisms is the smallest rotation that takes one to the other, over the four forms:
+**Preferred mechanism and probability** [@hardebeck2002, p. 2269]. At most `nmax0` of $\mathcal{A}$ are used, a random subset when there are more; call their number $N_\mathcal{A}$. Their average puts each mechanism in the one of its four equivalent forms, $(\mathbf{n}, \mathbf{s})$, $(-\mathbf{n}, -\mathbf{s})$, $(\mathbf{s}, \mathbf{n})$, $(-\mathbf{s}, -\mathbf{n})$, closest to the first, sums the normals and the slips, normalizes the sums and makes them orthogonal. The angle between two mechanisms is the smallest rotation that takes one to the other, over the four forms:
 
 $$
 \Omega(m_1, m_2) = \min_{\text{forms}}\ \operatorname{atan2}\Big(\Big\lvert \sum_{l=1}^{3} \mathbf{e}_l \times \mathbf{f}_l \Big\rvert,\ \sum_{l=1}^{3} \mathbf{e}_l \cdot \mathbf{f}_l - 1\Big),
 $$
 
-with frames $(\mathbf{e}_l) = (\mathbf{n}_1, \mathbf{s}_1, \mathbf{n}_1 \times \mathbf{s}_1)$ and $(\mathbf{f}_l)$ likewise for $m_2$. The mechanism farthest from the average of those remaining is removed, and the average recomputed, until all $N_c$ remaining lie within $\Omega_c$ = `cutoff_angle` (degrees) of it; that average is the preferred mechanism $(\bar{\mathbf{n}}, \bar{\mathbf{s}})$ and its probability is $P = N_c / N_\mathcal{A}$. The removed mechanisms are searched the same way for up to four further solutions, kept while their probability is at least `min_multiple_probability`. The uncertainties of the fault plane and the auxiliary plane are RMS angles (degrees) over all $N_\mathcal{A}$ mechanisms, each in its form closest to the solution [@hardebeck2008hash]:
+with frames $(\mathbf{e}_l) = (\mathbf{n}_1, \mathbf{s}_1, \mathbf{n}_1 \times \mathbf{s}_1)$ and $(\mathbf{f}_l)$ likewise for $m_2$. The mechanism farthest from the average of those remaining is removed, and the average recomputed, until all $N_c$ remaining lie within $\Omega_c$ = `cangle` (degrees) of it; that average is the preferred mechanism $(\bar{\mathbf{n}}, \bar{\mathbf{s}})$ and its probability is $P = N_c / N_\mathcal{A}$. The removed mechanisms are searched the same way for up to four further solutions, kept while their probability is at least `prob_max`. The uncertainties of the fault plane and the auxiliary plane are RMS angles (degrees) over all $N_\mathcal{A}$ mechanisms, each in its form closest to the solution [@hardebeck2008hash]:
 
 $$
 \sigma_\mathrm{fault} = \Big(\frac{1}{N_\mathcal{A}} \sum_{j=1}^{N_\mathcal{A}} \angle(\bar{\mathbf{n}}, \mathbf{n}_j)^2\Big)^{1/2}, \qquad \sigma_\mathrm{aux} = \Big(\frac{1}{N_\mathcal{A}} \sum_{j=1}^{N_\mathcal{A}} \angle(\bar{\mathbf{s}}, \mathbf{s}_j)^2\Big)^{1/2}.
@@ -70,7 +70,7 @@ $$
 F = \frac{\sum_{k\ \text{misfit}} w_k}{\sum_k w_k}, \qquad \mathrm{STDR} = \frac{\sum_k w_k}{\sum_k c_k}, \qquad w_k = c_k \sqrt{\lvert \sin 2\theta_k \cos\psi_k \rvert},
 $$
 
-where $c_k$ is 1 for impulsive and 0.5 for emergent polarities. With S/P ratios $c_k = 1$, the STDR sums run over the ratios too, and `sp_misfit` is the mean of the $N_\mathrm{SP}$ absolute log10 differences of the ratios, predicted exactly rather than from the table. The grade uses $\bar\sigma = (\sigma_\mathrm{fault} + \sigma_\mathrm{aux})/2$ as hash_driver2 does (hash_driver3, with S/P ratios, uses only $P$ and $\bar\sigma$); E is a gap above the limits and F too few observations, no acceptable mechanism or invalid data:
+where $c_k$ is 1 for impulsive and 0.5 for emergent polarities. With S/P ratios $c_k = 1$, the STDR sums run over the ratios too, and the misfit of the ratios (in the comment) is the mean of the $N_\mathrm{SP}$ absolute log10 differences of the ratios, predicted exactly rather than from the table. The grade uses $\bar\sigma = (\sigma_\mathrm{fault} + \sigma_\mathrm{aux})/2$ as hash_driver2 does (hash_driver3, with S/P ratios, uses only $P$ and $\bar\sigma$); E is a gap above the limits and F too few observations, no acceptable mechanism or invalid data:
 
 | Grade | $P$ | $\bar\sigma$ | $F$ | STDR |
 |---|---|---|---|---|
@@ -79,7 +79,7 @@ where $c_k$ is 1 for impulsive and 0.5 for emergent polarities. With S/P ratios 
 | C | > 0.5 | ≤ 45° | ≤ 0.30 | ≥ 0.3 |
 | D | otherwise | | | |
 
-The paper's own grades count the mechanisms within 30° (at least 90 %, 60 % and 50 % for A, B and C) and remove outliers to 30°; HASH v1.2 and seis use `cutoff_angle` (45° by default) and the thresholds above, and the HASH manual's table prints 0.7 for C where its drivers use 0.5. HASH v1.2 computes $F$, STDR and `sp_misfit` with the weights and predicted ratios of another mechanism (its angles read as radians), truncates the largest rotation in the outlier removal and the gaps to whole degrees; seis fixes these unless `legacy_hash_v12=True` ([PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hash/PORTING.md), deviations 1 to 3).
+The paper's own grades count the mechanisms within 30° (at least 90 %, 60 % and 50 % for A, B and C) and remove outliers to 30°; HASH v1.2 and seis use `cangle` (45° by default) and the thresholds above, and the HASH manual's table prints 0.7 for C where its drivers use 0.5. HASH v1.2 computes $F$, STDR and the misfit of the ratios with the weights and predicted ratios of another mechanism (its angles read as radians), truncates the largest rotation in the outlier removal and the gaps to whole degrees; seis fixes these, except in `seis.source.hash.legacy` ([PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hash/PORTING.md), deviations 1 to 3).
 
 ## How it was made
 
@@ -90,15 +90,15 @@ The paper's own grades count the mechanisms within 30° (at least 90 %, 60 % and
 The reference is `hash_seis`, a driver built from the unmodified HASH subroutines with two build flags, so that it gives the same results at every optimisation level (two variables that HASH v1.2 reads before it sets them change its results; see the differences below); `seis.test.reference.hash` runs it on the same catalog. The tests compare:
 
 - **Takeoff tables** of HASH's five velocity models at 201 depths and 310 distances: 99 % within 0.002°; the few larger differences are where two ray branches arrive within single-precision rounding of each other.
-- **One-trial searches** (deterministic) on 40 synthetic events and the 24 events of `north1.phase`, with and without S/P ratios: the same observations and rays, and with `legacy_hash_v12` the same gaps and quality codes.
+- **One-trial searches** (deterministic) on 40 synthetic events and the 24 events of `north1.phase`, with and without S/P ratios: the same observations and rays, and with `legacy` the same gaps and quality codes.
 - **Monte-Carlo runs**, whose random numbers differ: the rewrite's difference from the original is held to the original's own run-to-run noise (the original run twice with other random numbers).
-- **The catalog API** against `seis.test.reference.hash` on 24 synthetic events: with one trial and `legacy_hash_v12`, from given rays, from takeoff tables and with S/P ratios, identical grades, polarity counts and gaps and probabilities within 0.01 (0.02 with S/P ratios; 0.03 more for events with over 500 acceptable mechanisms, which the original samples); with 30 trials, a mean rotation from the true mechanism within 3° of the original's.
+- **The catalog API** against `seis.test.reference.hash` on 24 synthetic events: with one trial and `legacy`, from given rays, from takeoff tables and with S/P ratios, identical grades, polarity counts and gaps and probabilities within 0.01 (0.02 with S/P ratios; 0.03 more for events with over 500 acceptable mechanisms, which the original samples); with 30 trials, a mean rotation from the true mechanism within 3° of the original's.
 
 Details and measured values: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hash/PORTING.md).
 
 ### HASH's example 1
 
-HASH's example 1 (hash_driver1 with `example1.inp`) from the files of the [guide](../user-guide/hash.qmd#hashs-example-files), with `legacy_hash_v12=True`, compared with HASH's [example1.out](../user-guide/data/hash/example1.out):
+HASH's example 1 (hash_driver1 with `example1.inp`) from the files of the [guide](../user-guide/hash.qmd#hashs-example-files), with `hash.legacy`, compared with HASH's [example1.out](../user-guide/data/hash/example1.out):
 
 ```{python}
 #| code-fold: true
@@ -106,31 +106,15 @@ HASH's example 1 (hash_driver1 with `example1.inp`) from the files of the [guide
 import os
 from pathlib import Path
 
-import numpy as np
-from obspy.imaging.beachball import aux_plane
-
+import seis.io as sio
 import seis.source.hash as hash
 
 os.chdir("../user-guide/data/hash")
-events, picks = hash.io.read_fpfit_phase("north1.phase")
+events = sio.read_events("north1.phase")
 reversals = hash.io.read_reversals("scsn.reverse")
-fixed = hash.io.apply_reversals(picks, events, reversals)
-polarity = fixed["polarity"].map({"positive": 1, "negative": -1})
-use = fixed.assign(polarity=polarity)[polarity.notna() & (fixed["weight"] <= 1)]
-counts = use.groupby("event_id", sort=False).size().reindex(events["event_id"], fill_value=0)
-out = hash.focal_mechanisms_arrays(
-    use["azimuth"].to_numpy() % 360,
-    use["epicentral_distance"].to_numpy(),
-    use["polarity"].to_numpy(np.int64),
-    (use["onset"] == "impulsive").to_numpy(),
-    np.concatenate([[0], np.cumsum(counts)]),
-    takeoff=use["takeoff"].to_numpy(),
-    azimuth_sigma=use["azimuth_uncertainty"].fillna(0).to_numpy(),
-    takeoff_sigma=use["takeoff_uncertainty"].fillna(0).to_numpy(),
-    event_id=events["event_id"].to_numpy(),
-    max_output=300,
-    min_multiple_probability=0.25,
-    legacy_hash_v12=True,
+fixed = hash.io.apply_reversals(events.picks, events.origins, reversals)
+mechanisms = hash.legacy.focal_mechanisms(
+    events.replace(picks=fixed), settings={"prob_max": 0.25}
 )
 hash_out = Path("example1.out").read_text().splitlines()[0].split()
 os.chdir("../../../about")
@@ -138,30 +122,29 @@ os.chdir("../../../about")
 
 ```{python}
 print("HASH: ", hash_out[0], "/".join(hash_out[21:24]), "quality", hash_out[28])
-sdr = [out[k][0] for k in ("strike", "dip", "rake")]  # the first event's solution
-aux = aux_plane(*sdr)
-print("seis:", out["event_id"][0], "/".join(f"{x:.0f}" for x in sdr), "quality", out["quality"][0])
-print("       auxiliary plane", "/".join(f"{x:.0f}" for x in aux))
+fm = mechanisms.focal_mechanisms.query("preferred").iloc[0]
+print("seis:", fm.event_id, f"{fm.strike_1:.0f}/{fm.dip_1:.0f}/{fm.rake_1:.0f}", "quality", fm.quality)
+print("       auxiliary plane", f"{fm.strike_2:.0f}/{fm.dip_2:.0f}/{fm.rake_2:.0f}")
 ```
 
-Either nodal plane may come first. The mechanisms differ by the Monte-Carlo noise of the two programs' random numbers (a few degrees), which can also move a grade by one; the oracle tests compare all 24 events.
+Either nodal plane may come first. The mechanisms differ by the Monte-Carlo noise of the two programs' random numbers (a few degrees), which can also move a grade by one; the oracle tests compare all 24 events, with the uncertainties of HASH: the last 139 cards of the file state none, for which HASH doesn't vary the ray and `focal_mechanisms` varies it by the defaults.
 
 ## Differences from the original
 
-- **Bug fixes:** misfits computed from the wrong mechanism (radians passed where degrees are expected), gaps truncated to whole degrees, the largest rotation truncated in MECH_PROB. Grades are better on average; `legacy_hash_v12=True` restores the originals.
+- **Bug fixes:** misfits computed from the wrong mechanism (radians passed where degrees are expected), gaps truncated to whole degrees, the largest rotation truncated in MECH_PROB. Grades are better on average; `seis.source.hash.legacy` has the originals.
 - **S/P ratios in every event:** HASH v1.2 sets the step of its S/P ratio tables only on its first call and does not save it. Depending on the compiler, the later events of a run then ignore their S/P ratios: a gfortran `-O0` build does, and HASH's own `example3.out` is consistent with such a build. seis and its oracle use the ratios of every event, as the method describes.
 - **Rotation angles:** exact, in double precision. The original's MECH_ROT gives about 180° between a mechanism and itself for about a third of mechanisms (from single-precision rounding), which can mislead its averaging and probabilities; seis gives 0°.
 - **Random streams:** per event, from `seed` and the event's picks (their times, codes and phase hints, not resource ids, which ObsPy makes at random), so the same data give the same result on every run, independent of other events and threads; equal to the original within Monte-Carlo noise.
-- **Limits:** no fixed array limits; `grid_spacing` down to 1°.
+- **Limits:** no fixed array limits; `dang` down to 1°.
 - **Depths outside the takeoff tables:** trial depths are clamped to the tables, with an `AdjustedWarning`, as seis's reference driver does. HASH's sample drivers do not clamp: they use the takeoff angle of 999° that the table lookup returns there.
-- **Station distances and azimuths:** with takeoff tables, on the WGS84 ellipsoid (Karney's geodesic). HASH's sample drivers 2 to 4 compute them on a flat earth (111.2 km per degree), whose error grows with latitude and distance: at 200 km up to 0.5 % in distance and 0.8° in azimuth at Northridge (34°N), 1.3 % and 1.7° at 60°N. At mid-latitudes that usually moves mechanisms by a fraction of a degree, sometimes more. Takeoff angles are traced the same way in both; `legacy_hash_v12` keeps the geodesic.
-- **Errors:** invalid data fail only their event.
-- **Coverage warnings:** a mechanism from polarities 90% or more of one sign, or from rays in a takeoff ring narrower than 15°, gives a `PoorFitWarning`; the original grades it silently.
-- **Fixed depths:** a mechanism from a depth of the type `operator assigned` gives a `PoorFitWarning`, unless the depth uncertainty is 5000 m or more and the takeoff angles come from velocity models; the original grades it silently. Of 40 made-up events 5 to 14 km deep with 30 stations and all depths fixed at 0, 31 were graded A or B with the default uncertainty of 1000 m (26 of them more than 30° from the truth), 22 with 2000 m (19), 13 with 3000 m (9) and 5 with 5000 m (3).
+- **Station distances and azimuths:** with takeoff tables, on the WGS84 ellipsoid (Karney's geodesic). HASH's sample drivers 2 to 4 compute them on a flat earth (111.2 km per degree), whose error grows with latitude and distance: at 200 km up to 0.5 % in distance and 0.8° in azimuth at Northridge (34°N), 1.3 % and 1.7° at 60°N. At mid-latitudes that usually moves mechanisms by a fraction of a degree, sometimes more. Takeoff angles are traced the same way in both; `legacy` keeps the geodesic.
+- **Errors:** invalid data fail only their event. An uncertainty of 0 is an error: HASH takes a depth uncertainty of 0 for 1 km, and doesn't vary a ray whose uncertainty is 0. In its phase files 0 or a blank means that none is stated, and is read as missing. A run without any usable polarity is an error too.
+- **Coverage warning:** a mechanism from rays in a takeoff ring narrower than 15° gives a `PoorFitWarning`; the original grades it silently.
+- **Fixed depths:** a mechanism from a depth of the type `operator assigned` gives a `PoorFitWarning`, unless the depth uncertainty is 5000 m or more and the rays are traced in a velocity model; the original grades it silently. Of 40 made-up events 5 to 14 km deep with 30 stations and all depths fixed at 0, 31 were graded A or B with the default uncertainty of 1000 m (26 of them more than 30° from the truth), 22 with 2000 m (19), 13 with 3000 m (9) and 5 with 5000 m (3).
 - **Unknown onsets:** a pick counts as impulsive unless its `onset` says otherwise, as most pickers write none. hash_driver2 gives such a pick half the weight, and hash_driver3, with S/P ratios, leaves it out. Without ratios that matters only where some picks of an event state an onset and others don't.
-- **Ratios that don't fit:** S/P ratios whose summed misfit in the preferred mechanism is more than 1.5 times $Q_\mathrm{tot} + Q_\mathrm{extra}$ give a `PoorFitWarning`; the original prints the misfit only. With 297 made-up events for each of 8, 16 and 30 stations and a scatter of 0.3 (the default `sp_noise`), no event is named, or 1 to 4 where the P amplitudes near the nodal planes are kept. Given as P/S, 284, 297 and 297 are; as logarithms, 122, 273 and 284. With `legacy_hash_v12=True` there is no such warning, as v1.2's misfit is that of a wrong mechanism.
+- **Ratios that don't fit:** S/P ratios whose summed misfit in the preferred mechanism is more than 1.5 times $Q_\mathrm{tot} + Q_\mathrm{extra}$ give a `PoorFitWarning`; the original prints the misfit only. With 297 made-up events for each of 8, 16 and 30 stations and a scatter of 0.3 (the default `qbadfac`), no event is named, or 1 to 4 where the P amplitudes near the nodal planes are kept. Given as P/S, 284, 297 and 297 are; as logarithms, 122, 273 and 284. In `legacy` there is no such warning, as v1.2's misfit is that of a wrong mechanism.
 - **Conventions:** takeoff from the downward vertical (QuakeML; HASH measures from the upward vertical); depths in m below sea level.
-- **Catalog inputs:** `depth_uncertainty` and `takeoff_uncertainty` count for all events. Without them, an origin's depth uncertainty and an arrival's takeoff angle uncertainty become standard deviations by their confidence level (95%: divided by 1.96; GrowClust's 50% MAD: times 1.4826; none: as given). Without velocity models, NonLinLoc's ray azimuth (`takeoff_azimuth`) is used where an arrival has one, else the station azimuth.
+- **Catalog inputs:** `depth_uncertainty` and `sthe` count for all events. Without them, an origin's depth uncertainty and an arrival's takeoff angle uncertainty become standard deviations by their confidence level (95%: divided by 1.96; GrowClust's 50% MAD: times 1.4826; none: as given). Without a velocity model, NonLinLoc's ray azimuth (`takeoff_azimuth`) is used where an arrival has one, else the station azimuth.
 - **Outputs:** each mechanism gets its P, T and N axes, and its grade, probability and number of acceptable mechanisms as fields (`quality`, `probability`, `n_acceptable`), which the original prints only. The axes are seis's own fields, not QuakeML's `principalAxes`, which require a length (an eigenvalue) that a double couple without a moment lacks; SCSN's HASH QuakeML leaves them out too.
 - **Files:** blank measurements read as NaN, not 0; station correction files read at their documented columns; no row limits or sort order.
 
@@ -169,44 +152,37 @@ Each difference, with the original routine and the test that shows it: [PORTING.
 
 ## Controls of the original
 
-| Keyword | HASH | Note |
+| Option | HASH | Note |
 |---|---|---|
 | `sp_ratios` | S/P amplitude file (hash_driver3) | |
-| `min_observations` | `npolmin` | |
+| `min_picks` | `npolmin` | |
 | `max_azimuthal_gap`, `max_takeoff_gap` | `max_agap`, `max_pgap` | |
-| `grid_spacing` | `dang` | |
 | `n_trials` | `nmc` | |
-| `max_mechanisms` | `nmax0` (`param.inc`) | |
-| `max_output` | `maxout` | arrays layer only |
 | `bad_fraction` | `badfrac` | |
 | `max_station_distance` | `delmax` | m, not km |
-| `cutoff_angle` | `cangle` | |
-| `min_multiple_probability` | `prob_max` | |
-| `sp_noise` | `qbadfac` | |
-| `azimuth_uncertainty`, `takeoff_uncertainty` | `sazi`, `sthe` | |
 | `depth_uncertainty` | `sez` | m |
-| `max_depth` | `dep2` | m |
-| `seed`, `legacy_hash_v12` | none | |
+| `seed` | none | |
+
+The [settings](../user-guide/hash.qmd#settings) have HASH's names. `maxout`, how many of the acceptable mechanisms the drivers write to their `.out2` file, has no counterpart: seis gives the solutions only.
 
 The controls of the three example drivers:
 
-| HASH control | ex. 1 | ex. 2 | ex. 3 | Keyword |
+| HASH control | ex. 1 | ex. 2 | ex. 3 | In seis |
 |---|---|---|---|---|
-| `npolmin` | 8 | 8 | 8 (unused) | `min_observations` (ex. 3: 0) |
+| `npolmin` | 8 | 8 | 8 (unused) | `min_picks` (ex. 3: 0) |
 | `max_agap`, `max_pgap` | 90, 60 | 90, 60 | none | `max_azimuthal_gap`, `max_takeoff_gap` (ex. 3: 360, 180) |
-| `dang` | 5 | 5 | 5 | `grid_spacing` |
+| `dang` | 5 | 5 | 5 | `dang` in `settings` |
 | `nmc` | 30 | 30 | 30 | `n_trials` |
-| `maxout` | 300 | 500 | 300 | `max_output` |
-| `nmax0` | 500 | 500 | 500 | `max_mechanisms` |
+| `maxout` | 300 | 500 | 300 | none |
+| `nmax0` | 500 | 500 | 500 | `nmax0` in `settings` |
 | `badfrac` | 0.1 | 0.1 | 0.1 | `bad_fraction` |
-| `qbadfac` | | | 0.3 | `sp_noise` |
-| `delmax` | 120 | 120 | 120 (unused) | `max_station_distance` in m, e.g. 120000 (ex. 3: beyond every distance) |
-| `cangle` | 45 | 45 | 45 | `cutoff_angle` |
-| `prob_max` | 0.25 | 0.25 | 0.25 | `min_multiple_probability` |
+| `qbadfac` | | | 0.3 | `qbadfac` in `settings` |
+| `delmax` | 120 | 120 | 120 (unused) | `max_station_distance` in m, e.g. 120000 (ex. 3: `inf`) |
+| `cangle` | 45 | 45 | 45 | `cangle` in `settings` |
+| `prob_max` | 0.25 | 0.25 | 0.25 | `prob_max` in `settings` (0.1 by default) |
 | `ratmin` | | | 3 | none: applied when [preparing S/P ratios](../user-guide/hash.qmd#sp-ratios) |
-| S/P ratios | | | yes | `use_sp_ratios=True` (arrays), `sp_ratios` (catalogs) |
 
-`maxout` is not `max_mechanisms`: the drivers search with `nmax0` (500) mechanisms and write only `maxout` of them to the `.out2` file. Driver 3 reads `npolmin` and `delmax` but never applies them, and has no gap test; to run with driver 3's controls, use `min_observations=0`, a `max_station_distance` beyond every station and gap limits of 360 and 180.
+Driver 3 reads `npolmin` and `delmax` but never applies them, and has no gap test.
 
 ### HASH's files
 

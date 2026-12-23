@@ -180,7 +180,7 @@ def test_small_files_are_read_column_by_column():
         vz = hio.read_velocity(HASH / f"vz.{name}")
         assert list(vz.columns) == ["depth", "vp"]
         assert len(vz) > 10 and (np.diff(vz["depth"]) >= 0).all()
-        table = hash.TakeoffTable(vz["depth"].to_numpy(), vz["vp"].to_numpy())
+        table = _hash.TakeoffTable(vz["depth"].to_numpy(), vz["vp"].to_numpy())
         assert table.depths[0] == 0.0
 
 

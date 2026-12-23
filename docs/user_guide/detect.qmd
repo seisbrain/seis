@@ -1,0 +1,146 @@
+---
+title: "Find small earthquakes"
+---
+
+Earthquakes that are close to each other and slip alike give nearly the same records. `seis.detect` learns these records from the events of a catalog and looks for more of them in continuous records, where it finds earthquakes far too small to be picked [@harris2006; @chambers2015]. This guide goes from records and a catalog of 8 events to a relocated cluster of more than 30.
+
+Background, validation and licence: [About subspace detection](../about/detect.qmd).
+
+## Records and a catalog {#records}
+
+The example is a swarm of 48 earthquakes in four hours of records of 5 stations. Its catalog has the 8 largest, with P and S picks and magnitudes.
+
+```{python}
+from seis import examples
+
+ex = examples.make_swarm(n_events=8, n_hidden=40)
+records = ex.waveforms.chunk(time=None).pass_filter(time=(1.0, 10.0)).load()
+print(ex.catalog)
+print(records)
+```
+
+Filter the records to the band in which the events are above the noise, and use the same filtered records in every step. Files are joined first (`chunk`), so that the filter sees no ends at the hours. Long archives need no `load()`: they are read a part at a time.
+
+## Make the detectors {#detectors}
+
+```{python}
+from seis import detect
+
+detectors = detect.make_detectors(ex.catalog, records, pre=1.0, post=8.0)
+detectors.table[["station", "components", "n_events", "n_dimensions", "energy_captured"]]
+```
+
+At each station the events that look alike are a group, lined up by cross-correlation, and each group is a detector: the few waveforms that make up 90 % of the energy of its events. A detector of one event is a matched filter.
+
+| Choice | Default | Keyword |
+|---|---|---|
+| Window | none: from a second before the pick to the end of what is above the noise, so that it has both P and S | `pre`, `post` |
+| Events of a group | a correlation of at least 0.5 with another one of it | `min_cc` |
+| Waveforms of a detector | as many as capture 90 % of the energy on average | `energy`, or `n_dimensions` |
+| How far a pick may be off | 1 s | `max_lag` |
+
+: Choices of `make_detectors` {tbl-colwidths="[26,54,20]"}
+
+A window that is too long costs more than one that is too short, as its end is noise. A longer window that holds signal gives lower thresholds.
+
+## Set the thresholds {#thresholds}
+
+The threshold of a detector follows from how many false alarms you accept: here one a day at each station, for all of its detectors together.
+
+```{python}
+detectors = detect.set_thresholds(detectors, records, false_alarm_rate=1.0)
+detectors.table[["station", "n_dimensions", "threshold"]]
+```
+
+The noise is that of the records. They may have earthquakes in them, but give it several hours: a day for a rate of one a day, better. Without records (`detect.set_thresholds(detectors)`) the thresholds are those of theory, which are safe for quiet stations and wrong for noisy ones ([how far off](../about/detect.qmd#false-alarms)).
+
+False alarms of several stations seldom agree on an origin time. Where an event needs three stations, ask for more of them, such as `false_alarm_rate=20`, and find smaller events: with 5 stations, chance then makes an event of three detections less than once in a hundred days.
+
+## Scan the records {#scan}
+
+```{python}
+detections = detect.scan(records, detectors)
+print(len(detections), "detections")
+detections[
+    ["station", "time", "statistic", "threshold", "false_alarm_rate", "cc", "magnitude"]
+].head()
+```
+
+`time` is that of the P wave, `statistic` the share of the energy of the window that the waveforms of the detector explain, and `false_alarm_rate` how often noise gives as much. `event_id` names the known event that a detection is most like, and `cc` is the correlation with it.
+
+A station does not have to be complete. No window lies across a gap, and where a channel is missing or dead the detector runs on the others, with a threshold for these; a warning says which channel, and for how long.
+
+## Join the stations into events {#events}
+
+```{python}
+catalog = detect.associate(detections, detectors, min_stations=3)
+print(len(ex.catalog.events), "events before,", len(catalog.events), "after")
+catalog.origins[["event_id", "time", "time_uncertainty", "associated_station_count"]].tail(3)
+```
+
+The catalog has the known events, unchanged, and behind them the new ones. A new event starts at the place of the known one that it is most like, with P and S picks and a magnitude, each with its uncertainty.
+
+```{python}
+#| code-fold: true
+#| code-summary: "Plot code"
+#| fig-alt: "Magnitude against time over four hours. Eight known events are between magnitude 1 and 2. Some thirty new events are between 1 and -0.5, all on true events; those of the true events that were not found are below magnitude 0."
+import matplotlib.pyplot as plt
+import numpy as np
+
+new = catalog.select(catalog.events["event_id"][8:])
+size = new.magnitudes.set_index("event_id").loc[new.origins["event_id"]]
+truth, known = ex.truth, ex.truth["known"]
+fig, ax = plt.subplots(figsize=(7, 3.2), layout="constrained")
+ax.scatter(truth["time"], truth["magnitude"], s=60, facecolor="none", edgecolor="0.6", label="true")
+ax.scatter(truth["time"][known], truth["magnitude"][known], s=18, color="k", label="in the catalog")
+ax.errorbar(
+    new.origins["time"], size["mag"], size["mag_uncertainty"], fmt="o", ms=4,
+    color="#b4441f", label="found",
+)
+ax.set(xlabel="Time", ylabel="Magnitude")
+ax.legend(fontsize=8, frameon=False)
+plt.show()
+```
+
+## Relocate them {#relocate}
+
+The result goes where any catalog goes. Differential times by cross-correlation place the new events among the old ones ([Cross-correlate and cluster](xcorr.qmd), [HypoDD](hypodd.qmd)):
+
+```{python}
+import seis.locate.hypodd as hdd
+import seis.waveform as wf
+
+dt = wf.correlation_differential_times(catalog, records)
+relocated = hdd.relocate(catalog, ex.inventory, ex.model, differential_times=dt)
+
+
+def errors(result):
+    """How far the epicentres are from the true ones (m), but for a shift of
+    all of them, which no relative location can see."""
+    o = result.origins.query("preferred")
+    apart = np.abs(o["time"].to_numpy()[:, None] - truth["time"].to_numpy())
+    true = truth.iloc[apart.argmin(axis=1)]
+    north = (o["latitude"].to_numpy() - true["latitude"].to_numpy()) * 111190
+    east = (o["longitude"].to_numpy() - true["longitude"].to_numpy()) * 85180
+    return np.hypot(east - np.median(east), north - np.median(north))
+
+
+for name, result in {"before": catalog, "after": relocated}.items():
+    print(f"{name}: {len(errors(result))} events, {np.median(errors(result)):.0f} m off")
+```
+
+The larger number of events also gives the [statistics of the catalog](catalog.qmd) more to work with: `catalog.magnitudes` has the magnitudes, with uncertainties.
+
+## Archives {#archives}
+
+`scan` reads the records a part at a time, so a spool of a folder with a year of day files takes no more memory than one of some days. Filter without joining everything, with days that overlap by more than the window and the ends of the filter:
+
+```python
+import seis
+
+year = seis.spool("archive/").chunk(time=86400, overlap=60, keep_partial=True)
+year = year.pass_filter(time=(1.0, 10.0))
+detections = detect.scan(year, detectors)
+```
+
+Records are compared with the windows of the detectors sample by sample, so resample them if their rate has changed. For magnitudes, records and detectors need the same units: after a change of a sensor or a recorder, [remove the responses](inventory.qmd) first. A sensor with other channel codes is another instrument with detectors of its own.

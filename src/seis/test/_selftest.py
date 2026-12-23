@@ -666,6 +666,28 @@ def _check_greens(data: _Data) -> str:
     return f"QSEIS and hspec96 within {100 * off:.1f} % of each other"
 
 
+def _check_detect(data: _Data) -> str:
+    from seis import detect, examples
+
+    ex = examples.make_swarm(4, 12, 3, duration=3600.0)
+    band = ex.waveforms.pass_filter(time=(1.0, 10.0))
+    detectors = detect.make_detectors(ex.catalog, band, pre=1.0, post=8.0)
+    detectors = detect.set_thresholds(detectors, band)
+    found = detect.associate(detect.scan(band, detectors), detectors, min_stations=3)
+    new = found.origins.iloc[len(ex.catalog.events) :]
+    apart = np.abs(new["time"].to_numpy()[:, None] - ex.truth["time"].to_numpy())
+    error = apart.min(axis=1).max() / np.timedelta64(1, "s")
+    event = ex.truth.iloc[apart.argmin(axis=1)]
+    _expect(not event["known"].any(), "a known event was found again")
+    of_all = f"{event['event_id'].nunique()} of 12"
+    _expect(len(new) == len(set(event["event_id"])) > 3, f"{len(new)} events")
+    _expect(error < 0.2, f"an origin time is {error:.2f} s from any true one")
+    size = found.magnitudes["mag"].iloc[len(ex.catalog.events) :].to_numpy()
+    off = float(np.abs(size - event["magnitude"].to_numpy()).max())
+    _expect(off < 0.3, f"a magnitude is {off:.2f} off")
+    return f"{of_all} hidden events found with 4 known ones, magnitudes to {off:.2f}"
+
+
 def _check_octo(data: _Data) -> str:
     import seis.associate.octo as octo
 
@@ -1051,6 +1073,7 @@ CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("TauP travel times", _check_taup),
     ("surface-wave dispersion", _check_surface),
     ("Green's functions", _check_greens),
+    ("subspace detection", _check_detect),
     ("Octo association", _check_octo),
     ("REAL association", _check_real),
     ("Hypoinverse location", _check_hypoinverse),

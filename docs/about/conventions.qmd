@@ -238,6 +238,7 @@ These conventions hold for `seis.greens` and every engine that writes its stores
 | A program's file readers and writers (`<program>.io`) | the file's own text format; the values they hand seis callers and take from them follow this page ([Units](#units)) | `hdd.io.read_dt_cc` |
 | The nearest-neighbour distance of `catalog.decluster_nearest_neighbors` (`threshold`, `nearest_neighbor_distance`, `rescaled_time`, `rescaled_distance`) | years and km to the power of the fractal dimension, as they are published, so that published thresholds can be used | `threshold=1e-5` |
 | The background rate of `catalog.fit_etas` and `catalog.simulate_etas` (`background_rate`) | events per day in the whole region, a number that can be judged; per second it would be of the order of 1e-6 | `0.2`: one in five days |
+| The false alarms of `seis.detect` (`false_alarm_rate`) | detections per day at one station that noise gives, for the same reason | `1.0`: one a day |
 | A `legacy_*` switch | changes behaviour (reproduces the original's bugs), never conventions | `legacy_hash_v12=True` |
 
 Every other public interface follows this page without exception. A change to a convention changes this page first.

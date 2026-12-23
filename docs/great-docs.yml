@@ -101,6 +101,9 @@ user_guide:
       - pick.qmd
       - model_pick.qmd
       - seisbench.qmd
+  - section: Detection
+    contents:
+      - detect.qmd
   - section: Association
     contents:
       - octo.qmd
@@ -171,6 +174,9 @@ sections:
           - pick.qmd
           - model_pick.qmd
           - seisbench.qmd
+      - section: Detection
+        contents:
+          - detect.qmd
       - section: Association
         contents:
           - octo.qmd
@@ -392,6 +398,15 @@ reference:
         - pick.seisbench.detections_table
         - pick.seisbench.annotations
         - pick.seisbench.EXTRA_COLUMNS
+    - title: Detection
+      desc: Subspace detection, finding small earthquakes that look like known ones in continuous records, after Detex.
+      contents:
+        - detect.make_detectors
+        - detect.Detectors
+        - detect.set_thresholds
+        - detect.scan
+        - detect.associate
+        - detect.statistic_arrays
     - title: Association
       desc: Phase association, grouping picks into events.
 
@@ -778,6 +793,8 @@ reference:
         - examples.make_source
         - examples.SourceExample
         - examples.make_dvv_pair
+        - examples.make_swarm
+        - examples.SwarmExample
         - examples.radiation
     - title: Self-test
       desc: A few seconds' check that every program works in this installation.

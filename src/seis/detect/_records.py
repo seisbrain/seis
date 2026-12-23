@@ -50,6 +50,11 @@ class Records:
             places.append(np.cumsum(np.rint(np.diff(start) / step).astype(np.int64)))
         self._first = np.concatenate(places)
         self._last = self._first + lanes.npts[self._lane]
+        # Of two records that overlap the first counts up to the middle of what
+        # they share: at its ends a filter has not seen what is beyond them.
+        more = (np.diff(self._row) == 0) & (np.diff(self._last) > 0)
+        shared = np.where(more, self._last[:-1] - self._first[1:], 0)
+        self._last[:-1] -= np.maximum(shared, 0) // 2
 
     @property
     def rate(self) -> float:
@@ -81,7 +86,6 @@ class Records:
         again = self._last[here] > first + count
         parts = self._lanes.read(lane, at, (end - begin)[here], again)
         for k, samples in zip(here[::-1], parts[::-1], strict=True):
-            # (of two records of a time the first one counts)
             out[self._row[k], begin[k] - first : end[k] - first] = samples
         return out
 

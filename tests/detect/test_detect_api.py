@@ -259,6 +259,18 @@ def test_files_of_any_length_change_little(data, detections, tmp_path):
     np.testing.assert_allclose(found["statistic"], detections["statistic"], atol=1e-5)
 
 
+def test_filtered_files_that_overlap(data, detections):
+    """Files filtered one by one, with a minute of the next at the end of each,
+    are as good as the whole: a filter spoils the ends."""
+    ex, _, detectors = data
+    parts = ex.waveforms.chunk(time=1200, overlap=60, keep_partial=True)
+    parts = parts.pass_filter(time=(1.0, 10.0))
+    found = detect.scan(parts, detectors)
+    near = ["detector", "station", "time", "event_id"]
+    pd.testing.assert_frame_equal(found[near], detections[near])
+    np.testing.assert_allclose(found["statistic"], detections["statistic"], atol=1e-4)
+
+
 def test_parts_of_the_records_change_nothing(data, detections, monkeypatch):
     """Detections are the same wherever the records are cut to be scanned."""
     from seis.detect import _scan

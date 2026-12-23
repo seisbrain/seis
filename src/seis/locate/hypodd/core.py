@@ -38,7 +38,6 @@ from seis.locate.hypodd._catalog import (
 )
 from seis.warnings import (
     LocationFailedWarning,
-    QualityWarning,
     UnlinkedGroupsWarning,
 )
 
@@ -90,13 +89,8 @@ _ELLIPSE_95 = math.sqrt(-2.0 * math.log(0.05)) / 1.96
 #: (`STATUS`); only these take the cluster's message as their reason.
 _CLUSTER_FAILED = 9
 
-#: Columns of the iteration sets holding the type weights of
-#: cross-correlation (WTCCP, WTCCS) and catalog (WTCTP, WTCTS) data.
-_TYPE_WEIGHT_COLUMNS = {"cc": (1, 2), "ct": (5, 6)}
-
 EVENT_RESULT_COLUMNS = (
     "status",
-    "invalid_row",
     "cluster",
     "latitude",
     "longitude",
@@ -355,17 +349,16 @@ def relocate_arrays(
     correlation times in the last two. Weights of data that are not given do nothing.
     A cutoff (WRCC, WDCC, WRCT, WDCT) of ``inf`` is none, and so is
     one that is not positive, as -9 in the user guide. A type
-    weight (WTCCP, WTCCS, WTCTP, WTCTS) of -9, which the user guide calls "data not
-    used", is read as -999, as the original program reads it: a weight of 999
-    (negative weights are used with their magnitude). Use 0 to leave a type of data
-    out of a set. A set with a residual or distance cutoff removes data of either
+    weight (WTCCP, WTCCS, WTCTP, WTCTS) of 0 leaves a type of data out of a set. One
+    of -9 for data that are given is an error: the user guide calls it "data not
+    used", but the original program computes with 999 (negative weights are used with
+    their magnitude). A set with a residual or distance cutoff removes data of either
     weight for the rest of the run, and so does an iteration repeated without its air
     quakes.
     The distance cutoffs of the first set also apply before the clusters are formed,
     to the separations of the locations given: a pair beyond them links nothing.
-    `relocate()` and `relocate_tables()` warn of a -9 type weight for data that
-    are given. Warnings and errors name a set by its row counted from 1 ("iteration set
-    2" is the second row); no result holds a set number.
+    Errors name a set by its row counted from 1 ("iteration set 2" is the second
+    row); no result holds a set number.
 
     In ``residuals``, the ``residual`` of a differential time of events $i$ and $j$
     at the receiver of pick $k$ is its double difference at the final locations (s):
@@ -381,7 +374,7 @@ def relocate_arrays(
     $T_k(\mathbf{x})$ the travel time (s) from the relocated hypocentre $\mathbf{x}$
     and $\delta t_0$ the change of origin time (s). Its ``weight`` is that of the last
     iteration: the input weight times the iteration set's type weight (with its sign;
-    -9 is read as -999, and the solution uses the magnitude) times, once an iteration
+    the solution uses the magnitude) times, once an iteration
     of the cluster has succeeded and with a distance cutoff WD (WDCC or WDCT), the
     distance weight $\max\left(0, 1 - (s / \mathrm{WD})^a\right)^a$ ($a$ 5 for
     cross-correlation data, 3 for catalog data; $s$ the separation where the
@@ -783,38 +776,14 @@ def _check(opt: dict, velocity_model) -> pd.DataFrame:
     table = checked_differential_times(opt["differential_times"])
     if opt["solver"] is not None and opt["solver"] not in ("svd", "lsqr"):
         raise ValueError(f"solver: must be 'svd' or 'lsqr', got {opt['solver']!r}")
+    kinds = data_kinds(table)
     _hypodd.check_params(
-        data="cc",
+        data=kinds[0] if len(kinds) == 1 else "both",
         model=model,
         iterations=_iterations(opt["iterations"]),
         **{k: opt[k] for k in _HYPODD_KEYWORDS if k != "iterations"},
     )
-    _warn_type_weights(opt["iterations"], data_kinds(table))
     return table
-
-
-def _warn_type_weights(iterations, kinds: list[str]) -> None:
-    """A `QualityWarning` for type weights of -9 of the data
-    ``kinds`` given ("cc", "ct") in valid iteration sets (see
-    `relocate_arrays()`); those of data not given do nothing. Sets are
-    numbered from 1, as in the errors of the Rust crate."""
-    if iterations is None:
-        return
-    columns = [c for k in kinds for c in _TYPE_WEIGHT_COLUMNS[k]]
-    table = _iterations(iterations)
-    assert table is not None  # (iterations is not None)
-    weights = table[:, columns]
-    sets = np.flatnonzero((weights == -9).any(axis=1))
-    if len(sets):
-        _warn.warn(
-            QualityWarning,
-            f"iteration set(s) {', '.join(str(i + 1) for i in sets)} give a type "
-            "weight (WTCCP, WTCCS, WTCTP or WTCTS) of -9, which the user guide "
-            "calls 'data not used' but hypoDD reads as -999: those data weigh "
-            "999. Give 0 to leave them out of a set. (A set with any cutoff, WRCC, "
-            "WDCC, WRCT or WDCT, removes data of either weight for the rest of the "
-            "run, and so does an iteration repeated without its air quakes.)",
-        )
 
 
 def _run(
@@ -1187,15 +1156,11 @@ def relocate(
     StationPositionWarning
         Stations whose differential times are of sensors at different positions.
     DifferentialTimeSkippedWarning
-        Differential times of unknown events, left out, and those with a negative
-        weight or one above 0 but below 1e-5 (hypoDD uses no weight below 1e-5).
+        Differential times of unknown events, left out.
     UnlinkedGroupsWarning
         Clusters of groups of events that no differential time links.
     LocationFailedWarning
         Events HypoDD does not relocate (named in one warning).
-    QualityWarning
-        A type weight of -9 in ``iterations`` for data that are given: hypoDD reads it
-        as -999, a weight of 999, not "data not used" (see `relocate_arrays()`).
 
     Notes
     -----
@@ -1233,9 +1198,7 @@ def relocate(
     event 1 minus at event 2, less ``origin_time_correction`` where given (DT - OTC,
     as hypoDD applies dt.cc's OTC), and ``weight`` the data weight (it may be the
     correlation coefficient); ``cc`` is not used. Catalog rows with both optional
-    travel_time_1 and travel_time_2 must agree with dt. Rows with a weight below 1e-5
-    are not used, with a warning unless the weight is 0 (the tables of seis have
-    no negative weights). A
+    travel_time_1 and travel_time_2 must agree with dt. Weights below 1e-5 are not used. A
     station and phase may have a catalog and a cross-correlation row for the same pair:
     hypoDD uses both, each with its own weight.
 

@@ -60,7 +60,9 @@
 //! `SEIS_HYPODD_GOLDEN_DIR` were rewritten. Those of example1 svd and
 //! synthetic 40 svd, the SVD cases, changed again with the weight of the
 //! mean-shift rows (PORTING.md, *Mean-shift constraint*), with the
-//! `synthetic_40_svd` fixture and the example1 svd pins. The other
+//! `synthetic_40_svd` fixture and the example1 svd pins. All five
+//! relocations' changed once more, with their fixtures and pins, when the
+//! event column `invalid_row` went, and nothing else in them. The other
 //! fixtures were written by this file at commit cf4edaf (copied into its
 //! `tests/`) and are the same bytes after the migration onto the shared
 //! core. The committed digests are 64-bit hashes, not data.
@@ -89,18 +91,18 @@ use seis_testsupport::{exact_golden, fnv, note, read_gz, write_gz};
 const GOLDEN: &[(&str, u64)] = &[
     ("example1 dt.ct", 0x6451e76aa4b14b8c),
     ("example2 dt.ct", 0x6c459aede3da6bbd),
-    ("example1 svd", 0x259769d21d434666),
-    ("example1 lsqr", 0x9cfb885a571a2363),
+    ("example1 svd", 0xea2f73c816a151b4),
+    ("example1 lsqr", 0x02599969998c23f1),
     ("synthetic 40 ph2dt", 0x21d5c9a5f307f220),
     ("synthetic 40 dt.ct", 0xfb06ae4bc94185ee),
-    ("synthetic 40 svd", 0x55ce06401beae217),
+    ("synthetic 40 svd", 0xfc11f7a59d447101),
     ("synthetic 150 ph2dt", 0x0dfc93af78b6abbc),
     ("synthetic 150 dt.ct", 0x1bff853568b31198),
-    ("synthetic 150 lsqr", 0xfee3e897315a1bcd),
+    ("synthetic 150 lsqr", 0xb491353b4a5b8cf3),
     ("synthetic 50 ph2dt", 0x343b7eab6f6c4d8b),
     ("synthetic 50 dt.ct", 0x99acab2cca2be4c0),
     ("synthetic 50 dt.cc", 0x36c769a8c13ef0a6),
-    ("synthetic 50 both", 0xca4c09675bdb3e32),
+    ("synthetic 50 both", 0x7720987708ce6710),
 ];
 
 /// The digest `d` of `case` against [`GOLDEN`]: asserted with
@@ -672,7 +674,7 @@ fn pins_read_every_field() {
     assert_eq!(count(ph, "stats."), 16);
     let rel = runs.iter().find(|r| r.name == "synthetic 40 svd").unwrap();
     for (prefix, n) in [
-        ("events.", 23),
+        ("events.", 22),
         ("clusters.", 7),
         ("stations.", 8),
         ("residuals.", 11),

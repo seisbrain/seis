@@ -20,8 +20,8 @@ Required columns (`DT_COLUMNS`):
 - ``phase``: ``"P"`` or ``"S"``.
 - ``dt``: the measured differential travel time (s), travel time at event
   1 minus travel time at event 2, as the measurement gave it.
-- ``weight``: the a-priori weight of the observation (HypoDD's data
-  weight; GrowClust does not read it).
+- ``weight``: the a-priori weight of the observation, not negative (HypoDD's
+  data weight; GrowClust does not read it).
 
 Optional columns (`DT_OPTIONAL`):
 
@@ -58,7 +58,7 @@ import pandas as pd
 from scipy.spatial import KDTree
 
 from seis.core import _objects, _warn, geo, select, tables
-from seis.core._checks import floats, require_columns
+from seis.core._checks import each, floats, require_columns
 from seis.core._keys import id_strings
 from seis.warnings import EventSkippedWarning
 
@@ -214,7 +214,8 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     Raises
     ------
     ValueError
-        If a required column is missing, a phase is not a P or S first
+        If a required column is missing, a ``dt`` is not finite, a ``weight``
+        is not finite or negative, a phase is not a P or S first
         arrival, a ``kind`` is not "ct" or "cc", or an
         ``origin_time_correction`` is infinite.
 
@@ -246,6 +247,10 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     for c in ("dt", "weight", "cc", *_FLOATS):
         if c in out.columns and out[c].dtype != np.float64:
             out[c] = floats(out[c], f"differential times.{c}")
+    values, weight = out["dt"].to_numpy(), out["weight"].to_numpy()
+    each("differential times.dt", values, np.isfinite(values), "must be finite")
+    good = np.isfinite(weight) & (weight >= 0.0)
+    each("differential times.weight", weight, good, "must be finite and not negative")
     if "n_components" in out.columns:
         # A count: int64, or float64 with NaN where some are missing (as a
         # catalog table joined to a correlation one has them).

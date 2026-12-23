@@ -161,10 +161,12 @@ impl Solver {
 /// of data (they come back in later sets unless a set with a cutoff or an
 /// air quake removes them), and a negative weight weights
 /// the data by its magnitude, the sign cancelling in the least-squares
-/// system, with -9 read as -999. In a set with any cutoff (WRCC, WDCC,
-/// WRCT or WDCT), and in an iteration repeated without its air quakes,
-/// data of either type whose weight is below [`MIN_DATA_WEIGHT`], 0 and
-/// negative weights included, are removed for the rest of the run.
+/// system. (-9, which the user guide calls "not used" and the original
+/// reads as -999, is an error for data that are used.) In a set with any
+/// cutoff (WRCC, WDCC, WRCT or WDCT), and in an iteration repeated without
+/// its air quakes, data of either type whose weight is below
+/// [`MIN_DATA_WEIGHT`], 0 and negative weights included, are removed for
+/// the rest of the run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IterationSet {
     /// NITER: number of iterations with these parameters.
@@ -212,10 +214,9 @@ impl Default for IterationSet {
 
 impl IterationSet {
     /// A-priori weight of a data kind (1 = cc P, 2 = cc S, 3 = ct P, 4 =
-    /// ct S), with -9 read as -999.
+    /// ct S).
     fn type_weight(&self, kind: i64) -> f64 {
-        let w = [self.wt_ccp, self.wt_ccs, self.wt_ctp, self.wt_cts][kind as usize - 1];
-        if w == -9.0 { -999.0 } else { w }
+        [self.wt_ccp, self.wt_ccs, self.wt_ctp, self.wt_cts][kind as usize - 1]
     }
 
     /// Whether any residual or distance cutoff is on.
@@ -349,6 +350,18 @@ impl HypoddConfig {
                     k + 1
                 )));
             }
+            let of = |used: bool, w: f64| used && w == -9.0;
+            if of(self.data.uses_cross(), s.wt_ccp)
+                || of(self.data.uses_cross(), s.wt_ccs)
+                || of(self.data.uses_catalog(), s.wt_ctp)
+                || of(self.data.uses_catalog(), s.wt_cts)
+            {
+                return Err(Error::Config(format!(
+                    "iteration set {}: a type weight (WTCCP, WTCCS, WTCTP, WTCTS) of -9 for \
+                     data that are given; 0 leaves them out (hypoDD computes with 999)",
+                    k + 1
+                )));
+            }
             if self.solver == Solver::Lsqr && s.damp < 0.0 {
                 return Err(Error::Config(format!(
                     "iteration set {}: DAMP must not be negative",
@@ -360,41 +373,35 @@ impl HypoddConfig {
     }
 }
 
-/// What became of an event.
+/// What became of an event. (3 and 4 were used before.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EventStatus {
     /// Relocated (0).
-    Relocated,
+    Relocated = 0,
     /// Excluded by the ID list or the CID cluster selection (1).
-    NotSelected,
+    NotSelected = 1,
     /// Non-finite time, depth or coordinates, or coordinates out of range
     /// (2).
-    InvalidEvent,
-    /// A catalog differential time of the event has a non-finite value
-    /// (3; its row is given).
-    InvalidCatalogDt,
-    /// A cross-correlation differential time of the event has a non-finite
-    /// value (4; its row is given).
-    InvalidCrossDt,
+    InvalidEvent = 2,
     /// No differential times left after data selection (5).
-    Unlinked,
+    Unlinked = 5,
     /// Data, but no pair with enough to link it into a cluster (`min_obs`) (6).
-    Isolated,
+    Isolated = 6,
     /// Lost all its data to the residual and distance cutoffs, or because
     /// their weights were below 1e-5 ([`MIN_DATA_WEIGHT`]) (7).
-    RemovedByCutoff,
+    RemovedByCutoff = 7,
     /// Relocated above the surface and removed (IAQ = 1) (8).
-    AirQuake,
+    AirQuake = 8,
     /// Its cluster could not be relocated (9; see the cluster message).
-    ClusterFailed,
+    ClusterFailed = 9,
     /// Lost all its data because every event it was still linked to left
     /// the cluster (as an air quake or by losing its own data), not to the
     /// cutoffs (10).
-    PartnersRemoved,
+    PartnersRemoved = 10,
 }
 
 impl EventStatus {
-    /// Numeric code (0-10, in the order of the variants).
+    /// Numeric code.
     pub fn code(self) -> i64 {
         self as i64
     }
@@ -406,9 +413,6 @@ impl EventStatus {
 pub struct EventResults {
     /// [`EventStatus`] code.
     pub status: Vec<i64>,
-    /// For the invalid-data statuses: the first offending row of the
-    /// differential time table; [`NO_ROW`] otherwise.
-    pub invalid_row: Vec<i64>,
     /// Cluster number (1-based), or [`NO_ROW`].
     pub cluster: Vec<i64>,
     /// Latitude (degrees).
@@ -459,7 +463,6 @@ impl EventResults {
         let nan = vec![f64::NAN; n];
         Self {
             status: vec![EventStatus::Unlinked.code(); n],
-            invalid_row: vec![NO_ROW; n],
             cluster: vec![NO_ROW; n],
             lat: nan.clone(),
             lon: nan.clone(),
@@ -752,14 +755,6 @@ fn azimuthal_gap(mut az: Vec<f64>) -> f64 {
     gap
 }
 
-/// Mark `e` failed with `status` unless it already is.
-fn fail(out: &mut EventResults, e: usize, status: EventStatus, row: usize) {
-    if out.status[e] == EventStatus::Unlinked.code() {
-        out.status[e] = status.code();
-        out.invalid_row[e] = row as i64;
-    }
-}
-
 /// Apply the distance cutoffs of the first iteration set (WDCC, WDCT) to
 /// `obs` at the catalog locations, before the clusters are formed, as hypoDD
 /// does while it reads the data (black-box finding, PORTING.md, *First
@@ -867,32 +862,11 @@ pub fn relocate_counted(
             res.status[i] = EventStatus::NotSelected.code();
         }
     }
-    let pending = |res: &EventResults, e: usize| res.status[e] == EventStatus::Unlinked.code();
-    // Bad data rows fail both of their events, unless they are too light to
-    // be used or one of the events takes no part. Which events do is settled
-    // before the first row, so that the order of the rows doesn't matter.
-    let candidate: Vec<bool> = (0..n).map(|i| pending(res, i)).collect();
-    if let Some(ct) = &ct {
-        for k in 0..ct.len() {
-            let (a, b) = (ct.ev1[k] as usize, ct.ev2[k] as usize);
-            let light = ct.weight[k] < MIN_DATA_WEIGHT;
-            if !light && !ct.is_valid(k) && candidate[a] && candidate[b] {
-                fail(res, a, EventStatus::InvalidCatalogDt, k);
-                fail(res, b, EventStatus::InvalidCatalogDt, k);
-            }
-        }
-    }
-    if let Some(cc) = &cc {
-        for k in 0..cc.len() {
-            let (a, b) = (cc.ev1[k] as usize, cc.ev2[k] as usize);
-            let light = cc.weight[k] < MIN_DATA_WEIGHT;
-            if !light && !cc.is_valid(k) && candidate[a] && candidate[b] {
-                fail(res, a, EventStatus::InvalidCrossDt, k);
-                fail(res, b, EventStatus::InvalidCrossDt, k);
-            }
-        }
-    }
-    let usable: Vec<bool> = (0..n).map(|i| pending(res, i)).collect();
+    let usable: Vec<bool> = res
+        .status
+        .iter()
+        .map(|&s| s == EventStatus::Unlinked.code())
+        .collect();
 
     // Stations within DIST of the centroid of the selected events.
     let frame = LocalFrame::centroid(
@@ -2096,12 +2070,12 @@ mod tests {
         assert_abs_diff_eq!(change(2.0, 1.0), -50.0);
         assert!(pct(1, 0).is_nan());
         let s = IterationSet {
-            wt_ccs: -9.0,
+            wt_ccs: -3.0,
             wt_ctp: -2.0,
             ..Default::default()
         };
         assert_eq!(s.type_weight(1), 1.0);
-        assert_eq!(s.type_weight(2), -999.0);
+        assert_eq!(s.type_weight(2), -3.0);
         assert_eq!(s.type_weight(3), -2.0);
         assert_eq!(s.type_weight(4), 0.5);
     }
@@ -3205,72 +3179,30 @@ mod tests {
         ));
     }
 
+    /// An event or station without coordinates costs its own data; a time or
+    /// weight that is not finite is an error, before anything is computed.
     #[test]
-    fn bad_values_fail_single_events() {
+    fn values_that_are_not_finite() {
         let mut s = scenario(8);
-        let mut ct = s.catalog_dt();
+        let ct = s.catalog_dt();
         let cc = cross_of(&ct);
         s.catalog.lat[0] = f64::NAN;
-        let row = (0..ct.len())
-            .find(|&k| ct.ev1[k] == 2 && ct.ev2[k] == 3)
-            .unwrap();
-        ct.tt1[row] = f64::INFINITY;
-        let mut cc = cc.clone();
-        let crow = (0..cc.len())
-            .find(|&k| cc.ev1[k] == 4 && cc.ev2[k] == 5)
-            .unwrap();
-        cc.dt[crow] = f64::NAN;
         s.stations.lat[3] = f64::NAN;
         let cfg = config(Solver::Svd, DataTypes::Both, vec![set(3, 0.0)]);
         let r = run(&s, Some(&ct), Some(&cc), &cfg);
-        let st = &r.events.status;
-        assert_eq!(st[0], EventStatus::InvalidEvent.code());
-        assert_eq!((st[2], st[3]), (3, 3));
-        assert_eq!(
-            (r.events.invalid_row[2], r.events.invalid_row[3]),
-            (row as i64, row as i64)
-        );
-        assert_eq!((st[4], st[5]), (4, 4));
-        assert_eq!(r.events.invalid_row[4], crow as i64);
-        assert_eq!(relocated(&r), vec![1, 6, 7]);
+        assert_eq!(r.events.status[0], EventStatus::InvalidEvent.code());
+        assert_eq!(relocated(&r), (1..8).collect::<Vec<_>>());
         assert!(r.selection.bad_station > 0);
         assert!(r.residuals.station.iter().all(|&k| k != 3));
-        // A second bad row of event 2 fails its other event too, whichever
-        // of the two rows comes first, in one table or in both; the bad row
-        // with event 0, which takes no part, fails nothing.
-        let mut twice = ct.clone();
-        for (a, b) in [(2, 6), (0, 7)] {
-            let k = (0..ct.len())
-                .find(|&k| ct.ev1[k] == a && ct.ev2[k] == b)
-                .unwrap();
-            twice.tt1[k] = f64::NAN;
-        }
-        let mut backwards = twice.clone();
-        let b = &mut backwards;
-        for column in [&mut b.tt1, &mut b.tt2, &mut b.weight] {
-            column.reverse();
-        }
-        for column in [&mut b.ev1, &mut b.ev2, &mut b.station, &mut b.phase] {
-            column.reverse();
-        }
-        let mut across = cc.clone();
-        across.dt[(0..cc.len())
-            .find(|&k| cc.ev1[k] == 2 && cc.ev2[k] == 6)
-            .unwrap()] = f64::NAN;
-        for (ct, cc, code) in [
-            (twice, &cc, 3),
-            (backwards, &cc, 3),
-            (ct.clone(), &across, 4),
-        ] {
-            let r = run(&s, Some(&ct), Some(cc), &cfg);
-            assert_eq!(relocated(&r), vec![1, 7]);
-            assert_eq!(r.events.status[2..7], [3, 3, 4, 4, code]);
-        }
-        // Rows too light to be used fail nothing.
-        ct.weight[row] = 9e-6;
-        cc.weight[crow] = 0.0;
-        let r = run(&s, Some(&ct), Some(&cc), &cfg);
-        assert_eq!(relocated(&r), (1..8).collect::<Vec<_>>());
+        let (events, stations) = (s.catalog.view(), s.stations.view());
+        let mut bad = ct.clone();
+        bad.tt1[7] = f64::INFINITY;
+        let e = relocate(events, stations, Some(bad.view()), None, &cfg).unwrap_err();
+        assert!(e.to_string().starts_with("catalog_dt.travel_time_1[7]"));
+        let mut bad = cc.clone();
+        bad.weight[5] = f64::NAN;
+        let e = relocate(events, stations, None, Some(bad.view()), &cfg).unwrap_err();
+        assert!(e.to_string().starts_with("cross_dt.weight[5]"));
     }
 
     #[test]
@@ -3303,6 +3235,14 @@ mod tests {
         cfg.iterations.push(set(1, 1.0));
         cfg.iterations[1].wt_ctp = f64::NAN;
         assert!(second(&cfg).contains("iteration set 2: values"));
+        // A type weight of -9 for data that are given, not for others.
+        let mut cfg = base.clone();
+        cfg.iterations.push(set(1, 1.0));
+        (cfg.iterations[1].wt_ccp, cfg.iterations[1].wt_ccs) = (-9.0, -9.0);
+        assert!(go(&cfg).is_ok());
+        cfg.iterations[1].wt_cts = -9.0;
+        assert!(second(&cfg).contains("iteration set 2: a type weight"));
+        assert!(second(&cfg).contains("0 leaves them out"));
         let mut cfg = base.clone();
         cfg.max_dist = f64::NAN;
         assert!(go(&cfg).is_err());

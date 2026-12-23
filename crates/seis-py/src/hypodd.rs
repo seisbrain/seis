@@ -493,7 +493,7 @@ fn relocation<'py>(
     to_m(&mut r.residuals.separation);
     let out = Columns::new(py);
     let events = columns!(py, r.events;
-        status, invalid_row, cluster, "latitude" => lat, "longitude" => lon, depth, time,
+        status, cluster, "latitude" => lat, "longitude" => lon, depth, time,
         x, y, z, initial_x, initial_y, initial_z, "x_error" => ex, "y_error" => ey,
         "z_error" => ez, "time_error" => et, n_cc_p, n_cc_s, n_ct_p, n_ct_s, rms_cc, rms_ct,
     );
@@ -1215,14 +1215,6 @@ fn event_status(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
             "not selected (cluster or event ids)",
         ),
         (EventStatus::InvalidEvent, "invalid event values"),
-        (
-            EventStatus::InvalidCatalogDt,
-            "invalid catalog differential time",
-        ),
-        (
-            EventStatus::InvalidCrossDt,
-            "invalid cross-correlation differential time",
-        ),
         (EventStatus::Unlinked, "no usable differential times"),
         (
             EventStatus::Isolated,

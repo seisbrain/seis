@@ -143,6 +143,15 @@ impl Shape {
         ]
     }
 
+    /// Second derivative of [`Shape::magnitude`] by `ln fc`.
+    #[must_use]
+    pub(crate) fn curvature(&self, f: f64, fc: f64) -> f64 {
+        let (_, share) = self.log_terms(f, fc);
+        // In this order an overflow of γn cannot meet a factor of 0, and the
+        // largest γ gives a finite curvature.
+        -(2.0 / 3.0) / LN_10 * (share * (1.0 - share)) * self.n * self.n * self.gamma
+    }
+
     /// The fraction of the shape's radiated energy (the integral of its
     /// squared velocity spectrum, `∫ (f Ω(f))² df`) below `fmax` (Hz) for
     /// corner frequency `fc` (Hz). With `t = (fmax/fc)^(γn)` it is the
@@ -497,6 +506,9 @@ mod tests {
             assert_relative_eq!(g[1], d_fc, epsilon = 1e-8);
             assert_relative_eq!(g[2], d_ts, epsilon = 1e-8);
             assert_eq!(g[0], 1.0);
+            let by_ln = |v: f64| v * s.gradient(f, v)[1];
+            let second = (by_ln(fc * h.exp()) - by_ln(fc / h.exp())) / (2.0 * h);
+            assert_relative_eq!(s.curvature(f, fc), second, epsilon = 1e-8);
         }
         assert_eq!(Shape::default(), Shape::BRUNE);
         assert!(!Shape::BOATWRIGHT.is_brune());
@@ -512,6 +524,14 @@ mod tests {
             3.0 - 4.0 / 3.0,
             epsilon = 1e-12
         );
+        // Its curvature is finite although 9 γ / 4 is not, and 0 off fc.
+        let step = Shape { n: 3.0, ..step };
+        assert_relative_eq!(
+            step.curvature(1.0, 1.0),
+            -1.5e308 / LN_10,
+            max_relative = 1e-12
+        );
+        assert_eq!(step.curvature(10.0, 1.0), 0.0);
     }
 
     #[test]

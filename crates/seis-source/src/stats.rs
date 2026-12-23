@@ -11,7 +11,8 @@
 //!   smallest positive width), over the values with an interval; the
 //!   plain mean when no value has one. The uncertainty is the weighted
 //!   standard deviation (in log10 units for logarithmic quantities, then
-//!   as an interval around `10^mean`).
+//!   as an interval around `10^mean`), and none (NaN) for one value, whose
+//!   deviation of 0 would say that it is exact.
 
 use ndarray::ArrayView1;
 use seis_check::{check_size, nonnegative, require_len};
@@ -27,7 +28,7 @@ pub const N_IQR: f64 = 1.5;
 pub struct Summary {
     /// The (weighted) average.
     pub value: f64,
-    /// Value minus the lower end of its interval.
+    /// Value minus the lower end of its interval (NaN for one value).
     pub lower: f64,
     /// Upper end of its interval minus the value.
     pub upper: f64,
@@ -170,7 +171,7 @@ pub fn summarize(
     } else {
         v
     };
-    let (mean, std) = average(&x, weights.as_deref());
+    let (mean, mut std) = average(&x, weights.as_deref());
     // Each value's share of the average (as `average` takes them).
     let used: Vec<f64> = (0..x.len())
         .map(|j| {
@@ -195,6 +196,9 @@ pub fn summarize(
     // The values averaged: those with a share (a weight far below the
     // others' can round to none).
     let n = share.iter().filter(|&&w| w > 0.0).count();
+    if n == 1 {
+        std = f64::NAN;
+    }
     let s = if logarithmic {
         let m = 10f64.powf(mean);
         Summary {
@@ -291,8 +295,22 @@ mod tests {
         let nan = f64::NAN;
         let (s, ..) = summarize(&[2.0, 4.0], &[0.1, nan], &[0.1, nan], false, None);
         assert_eq!(s.value, 2.0);
+        assert!(s.lower.is_nan() && s.upper.is_nan());
         let (s, ..) = summarize(&[2.0, 4.0], &[nan, nan], &[nan, nan], false, None);
         assert_eq!(s.value, 3.0);
+    }
+
+    #[test]
+    fn one_value_has_no_spread() {
+        for logarithmic in [false, true] {
+            let (s, _, share) = summarize(&[5.0], &[0.1], &[0.1], logarithmic, Some(1.5));
+            assert_relative_eq!(s.value, 5.0, max_relative = 1e-12);
+            assert!(s.lower.is_nan() && s.upper.is_nan());
+            assert_eq!((s.n, share), (1, vec![1.0]));
+            // Two that agree do have one.
+            let (s, ..) = summarize(&[5.0; 2], &[0.1; 2], &[0.1; 2], logarithmic, Some(1.5));
+            assert_eq!((s.lower, s.upper, s.n), (0.0, 0.0, 2));
+        }
     }
 
     #[test]
@@ -437,7 +455,8 @@ mod tests {
             let (s, ..) = summarize(&v, lo, lo, false, None);
             let (min, max) = v.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| (a.min(x), b.max(x)));
             prop_assert!(s.value >= min - 1e-9 && s.value <= max + 1e-9);
-            prop_assert!(s.lower >= 0.0);
+            let spread = if v.len() == 1 { s.lower.is_nan() } else { s.lower >= 0.0 };
+            prop_assert!(spread);
         }
     }
 }

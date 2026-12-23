@@ -9,6 +9,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
+from shared import source_example
 from source_helpers import (
     FC,
     MW,
@@ -31,6 +32,7 @@ from seis.warnings import (
     FitFailedWarning,
     MagnitudeFailedWarning,
     MissingStationWarning,
+    PoorFitWarning,
     SeisWarning,
 )
 
@@ -108,6 +110,28 @@ def test_former_keywords_name_the_new_one(function, old, new):
     args = (None,) * n_inputs[function]
     with pytest.raises(TypeError, match=f"'{old}': use {new}$"):
         getattr(source, function)(*args, **{old: 1.0})
+
+
+def test_one_station_has_no_uncertainty():
+    """A standard deviation of one value, 0, would say that it is exact."""
+    fits, d = s_fits(), dataset()
+    one = fits[(fits.station == "S001") | (fits.event_id != fits.event_id[0])]
+    twin = one.iloc[[0]].assign(location="10", mw=one.mw.iloc[0] + 0.01)
+    for table in (one, pd.concat([one, twin], ignore_index=True)):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            par = source.source_parameters(table)
+            cat = source.spectral_magnitudes(d.catalog, table, par)
+        ends = [c for c in par if c.endswith(("_lower", "_upper"))]
+        assert len(ends) == 20
+        assert par.loc[0, ends].isna().all()
+        assert (par.loc[1, ends] > 0).all()
+        np.testing.assert_allclose(par.mw, MW, atol=0.01)
+        m = T.to_tables(cat).magnitudes
+        errors = m[[c for c in m if "uncertainty" in c or "confidence" in c]]
+        first = (m.event_id == d.truth.event_id[0]).to_numpy()
+        assert errors[first].isna().all(axis=None) and first.sum() == 2
+        assert errors[~first].notna().all(axis=None)
 
 
 def test_source_parameters_average_the_stations():
@@ -260,6 +284,106 @@ def test_equal_bounds_fix_t_star_and_fc():
         fit(t_star_min=0.03, t_star_max=0.02)
 
 
+def test_t_star_at_a_bound_is_marked_and_counts():
+    """fc makes up for a t* beyond its bound: a column marks such fits, which
+    keep their status and count in the averages, as in SourceSpec. A fixed t*
+    is at no bound, nor is that of a fit without values."""
+    d = dataset()
+
+    def fit(**kw):
+        return source.fit_spectra(d.catalog, d.inventory, d.model, s_spectra(), **kw)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        inside = fit(t_star_min=T_STAR / 2, t_star_max=2 * T_STAR)
+        less = fit(t_star_max=T_STAR / 2)
+        fixed = fit(t_star_min=T_STAR / 2, t_star_max=T_STAR / 2)
+        average = source.source_parameters(less)
+        without = source.source_parameters(less[~less.t_star_at_bound])
+    assert inside.t_star_at_bound.dtype == bool and not inside.t_star_at_bound.any()
+    assert (less.status == 0).all() and less.t_star_at_bound.all()
+    assert (fixed.status == 0).all() and not fixed.t_star_at_bound.any()
+    assert (average.n_stations == 8).all() and without.empty
+    assert source.averaged_fits(less)["mw_used"].any()
+    # Less attenuation than the true one: a lower fc makes up for it.
+    assert (average.fc.to_numpy() < np.array(FC)).all()
+    # (With t* too high, some fits reach the upper bound of fc instead.)
+    with pytest.warns(FitFailedWarning, match=r"\(status 4\)"):
+        more = fit(t_star_min=2 * T_STAR)
+    assert set(more.status) == {0, 4}
+    assert more.t_star_at_bound[more.status == 0].all()
+    with pytest.warns(FitFailedWarning, match=r"^16 .*\(status 1\)"):
+        none = source.fit_spectra(
+            d.catalog, d.inventory, d.model, s_spectra().select(frequency=(5.0, 5.4))
+        )
+    assert none.t_star.isna().all() and not none.t_star_at_bound.any()
+
+
+def test_noisy_events_warn():
+    """Noise lowers fc and the stress drop of all stations alike."""
+    kw = dict(n_events=2, n_stations=8, mw=3.0, fc=8.0, t_star=T_STAR)
+
+    def average(noise):
+        d = source_example(**kw, noise=noise)
+        fits = source.fit_spectra(
+            d.catalog, d.inventory, d.model, source.spectra(d.catalog, d.stream)
+        )
+        return fits, source.source_parameters(fits)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fits, good = average(0.005)
+        source.source_parameters(fits.drop(columns="snr"))
+        source.source_parameters(fits.assign(snr=np.nan))  # no noise
+    np.testing.assert_allclose(good.fc, 8.0, rtol=0.05)
+    match = r"^2 event.*signal-to-noise ratio \(snr\) below 5: .*event/0 \([23]\.\d\)"
+    with pytest.warns(PoorFitWarning, match=match) as got:
+        _, noisy = average(0.03)
+    assert len(got) == 1
+    assert (noisy.fc + 2 * noisy.fc_upper < 8.0).any()
+
+
+@pytest.mark.parametrize("name", ["quality_factor", "radius"])
+def test_values_without_an_upper_bound_judge_no_outlier(name):
+    """They are not averaged, so the one with a bound is, however far from them."""
+    table = pd.DataFrame({"event_id": "a", "network": "XX", "station": [*"ABCDE"]})
+    table = table.assign(status=0, mw=3.0, fc=5.0)
+    table[name] = [6000.0, 6100.0, 5900.0, 6000.0, 300.0]
+    table[f"{name}_lower"] = 100.0
+    table[f"{name}_upper"] = [np.inf] * 4 + [100.0]
+    out = source.source_parameters(table)
+    assert out[name][0] == pytest.approx(300.0, rel=1e-12)
+    assert out[f"{name}_count"][0] == 1
+    assert source.averaged_fits(table)[f"{name}_used"].tolist() == [False] * 4 + [True]
+    # With a bound they do: it is the outlier.
+    out = source.source_parameters(table.assign(**{f"{name}_upper": 100.0}))
+    assert out[f"{name}_count"][0] == 4 and out[name][0] > 5900
+
+
+@pytest.mark.parametrize("backend", ["numpy_nullable", "pyarrow"])
+def test_missing_values_of_nullable_types_are_nan(backend):
+    """An event whose snr is not known has its averages, and no warning."""
+    plain = s_fits().assign(snr=lambda x: x.snr.where(x.event_id != x.event_id[0]))
+    fits = plain.convert_dtypes(dtype_backend=backend)
+    assert fits.snr.isna().sum() == 8 and fits.snr[0] is pd.NA
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        pd.testing.assert_frame_equal(
+            source.source_parameters(fits), source.source_parameters(plain)
+        )
+    # (what pandas makes of a column with pd.NA and numbers, too)
+    objects = plain.astype({"snr": object, "mw_upper": object})
+    objects.loc[plain.snr.isna(), ["snr", "mw_upper"]] = pd.NA
+    unknown = plain.assign(mw_upper=plain.mw_upper.where(plain.snr.notna()))
+    pd.testing.assert_frame_equal(
+        source.source_parameters(objects), source.source_parameters(unknown)
+    )
+    # The other event is named.
+    noisy = fits.assign(snr=fits.snr * 0 + 2)
+    with pytest.warns(PoorFitWarning, match=r"^1 event.*event/1 \(2\.0\)"):
+        source.source_parameters(noisy)
+
+
 def test_spectral_shapes():
     """The synthetic pulses are Brune's: the default shape fits them best,
     and the sharper corner of Boatwright (1980) misfits them more, with a
@@ -302,6 +426,68 @@ def test_spectral_shapes():
     np.testing.assert_allclose(shaped["fc"], 4.0, rtol=1e-5)
     np.testing.assert_allclose(shaped["mw"], 3.0, atol=1e-6)
     assert abs(brune_fit["fc"][0] - 4.0) > 0.1
+
+
+@pytest.mark.parametrize(("place", "name"), [(6, "source"), (9, "station")])
+def test_an_array_of_densities_in_g_cm3_is_refused(place, name):
+    """(The catalog function's is in `tests/core/test_support.py`.)"""
+    f, one = np.geomspace(0.5, 60, 60), np.ones((1, 60))
+    per = [[v] for v in (2e4, 6.0, 2500.0, 3500.0, 3500.0, 2500.0, 3500.0, 0.62)]
+    args = [f, one, one, one, *per]
+    source.fit_spectra_arrays(*args)
+    args[place] = [2.5]
+    with pytest.raises(ValueError, match=rf"{name}_density: must be in kg/m³ .*2\.5"):
+        source.fit_spectra_arrays(*args)
+
+
+@pytest.mark.parametrize("none", [np.nan, 0.0, -1.0, np.inf])
+@pytest.mark.parametrize(("place", "name"), [(6, "source"), (9, "station")])
+def test_a_missing_density_hides_no_other(place, name, none):
+    """A row without one fails alone, and those in g/cm³ are refused."""
+    f, one = np.geomspace(0.5, 60, 60), np.ones((2, 60))
+    per = [[v, v] for v in (2e4, 6.0, 2500.0, 3500.0, 3500.0, 2500.0, 3500.0, 0.62)]
+    args = [f, one, one, one, *per]
+    args[place] = [2500.0, none]
+    status = source.fit_spectra_arrays(*args)["status"]
+    assert source.STATUS[status[1]] != source.STATUS[status[0]]
+    args[place] = [none, 2.5]
+    with pytest.raises(ValueError, match=rf"{name}_density: must be in kg/m³ .*2\.5"):
+        source.fit_spectra_arrays(*args)
+
+
+def test_an_attenuation_that_may_be_none_leaves_q_unbounded():
+    """Where the interval of t* reaches zero, that of Q has no upper end, and the
+    fit is not in the average of Q."""
+    f = np.geomspace(0.5, 40.0, 30)
+    ripple = 0.02 * np.sin(np.arange(30))
+    signal = np.array(
+        [
+            1e-17 * source.seismic_moment(source.source_spectrum(f, 3.0, 6.0, t) + r)
+            for t, r in ((5e-4, ripple), (0.0, ripple), (0.02, ripple / 100))
+        ]
+    )
+    per = [np.full(3, v) for v in (2e4, 6.0, 2.5e3, 3.5e3, 3.5e3, 2.5e3, 3.5e3, 0.62)]
+    out = pd.DataFrame(
+        source.fit_spectra_arrays(
+            *(f, signal, 0 * signal, np.ones_like(signal), *per),
+            weighting="uniform",
+            t_star_min=0.0,
+        )
+    )
+    assert (out.status == 0).all()
+    reaches = out.t_star <= out.t_star_lower
+    assert reaches.tolist() == [True, True, False]
+    assert np.isposinf(out.quality_factor_upper).tolist() == [True, True, False]
+    assert np.isposinf(out.quality_factor).tolist() == [False, True, False]
+    assert (out.quality_factor_lower > 0).all() and (out.quality_factor_upper > 0).all()
+    good = out.iloc[2]
+    assert good.quality_factor_upper == pytest.approx(
+        6.0 / (good.t_star - good.t_star_lower) - good.quality_factor
+    )
+    table = out.assign(event_id="a", network="XX", station=["A", "B", "C"])
+    used = source.averaged_fits(table, n_iqr=np.inf)
+    assert used.quality_factor_used.tolist() == [False, False, True]
+    assert used.t_star_used.all()
 
 
 def test_failed_fits_warn_and_keep_their_rows():

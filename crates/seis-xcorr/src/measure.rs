@@ -185,8 +185,8 @@ pub struct Measurements {
     pub status: Vec<i64>,
     /// Components correlated (whose windows were usable).
     pub n_components: Vec<i64>,
-    /// The component chosen by [`Combine::Best`] (-1 with
-    /// [`Combine::Mean`] or a failed row).
+    /// The component chosen by [`Combine::Best`], or the first one
+    /// correlated with [`Combine::Mean`] (-1 for a failed row).
     pub component: Vec<i64>,
 }
 
@@ -522,7 +522,7 @@ impl<T: AsRef<[f64]> + Sync> Measure<'_, '_, T> {
                         cc,
                         status: Status::Measured,
                         n_components: n as i64,
-                        component: -1,
+                        component: first.component as i64,
                     },
                     Err(s) => RowResult::failed(s, n),
                 };
@@ -797,7 +797,7 @@ mod tests {
         assert!((m.lag[0] - 0.0137).abs() < 0.05 / rate, "{}", m.lag[0]);
         assert!(m.cc[0] > 0.99 && m.cc[0] <= 1.0);
         assert_relative_eq!(m.dt[0], 0.5 - m.lag[0], epsilon = 1e-12);
-        assert_eq!((m.n_components[0], m.component[0]), (1, -1));
+        assert_eq!((m.n_components[0], m.component[0]), (1, 0));
         // Fractional picks count: the same arrival, picked 0.3 sample later
         // at event 2, needs 0.3 sample less correction.
         case.i2[[0, 0]] = 200.3;
@@ -866,7 +866,7 @@ mod tests {
             .unwrap();
         assert_eq!((mean.status[0], best.status[0]), (0, 0));
         assert_eq!((mean.n_components[0], best.n_components[0]), (2, 2));
-        assert_eq!((mean.component[0], best.component[0]), (-1, 0));
+        assert_eq!((mean.component[0], best.component[0]), (0, 0));
         assert!(
             best.cc[0] > 0.99 && mean.cc[0] < 0.75,
             "{} {}",

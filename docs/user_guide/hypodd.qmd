@@ -78,6 +78,8 @@ len(dt)
 | `max_observations` | 50 | Kept per pair, nearest stations first. |
 
 - **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)), weighted by their arrival's `time_weight` (else 1); ph2dt always keeps a pick of negative weight. Picks a locator rejected (`time_weight` 0) are used at half weight beside a good pick: give `min_weight=1e-5` to leave them out, also before GrowClust, which does not read the weights.
+- **Origin times:** make the times from the catalog you relocate. Times made from another catalog, whose origin times differ by 0.5 s, gave origin times 0.5 s wrong with a stated error of 0.008 s.
+- **Sign:** `dt` is the travel time of event 1 less that of event 2, not the lag of the correlation. A reversed sign gives a wrong cluster (by 800 to 1000 m in a made-up case) that is compact and has small residuals, and nothing warns of it.
 - **Cross-correlation times:** `pd.concat` rows of `kind` "cc" ([measured on waveforms](xcorr.qmd#cross-correlation-differential-times)); the kinds present are the data used, each with its own weights. The same table goes to [GrowClust](growclust.qmd).
 
 ## Choose the main options
@@ -89,7 +91,7 @@ len(dt)
 | `differential_times` | required | Catalog and cross-correlation differential times (the table `seis.locate.check_differential_times` checks, dt in s). |
 | `phases` | `"PS"` | `"P"`, `"S"` or `"PS"`. |
 | `max_centroid_distance` | 150000 | Largest station distance (m) from the cluster centroid. |
-| `min_obs_ct`, `min_obs_cc` | 8, 0 | Catalog and cross-correlation observations linking a pair into a cluster. |
+| `min_obs_ct`, `min_obs_cc` | 8, 0 | Catalog and cross-correlation observations linking a pair into a cluster. Give `min_obs_cc` 4 to 8 with cross-correlation times only: 0 then relocates groups that nothing links as one cluster (`UnlinkedGroupsWarning`). |
 | `solver` | SVD up to 50 events, else LSQR | `"svd"` (errors; ≤ 200 events per call) or `"lsqr"`. |
 | `iterations` | for the data given | (n, 10) array ([below](#iteration-sets)). |
 
@@ -97,7 +99,7 @@ All options: [`seis.locate.hypodd.relocate`](../reference/locate.hypodd.relocate
 
 ### Set the iterations {#iteration-sets}
 
-One row per set, as hypoDD.inp's iteration lines with WDCC and WDCT (the largest separation of a cross-correlation or catalog pair) in m. `inf` puts a cutoff off, as any value that is not positive does; with a weight of 0 that data does not move the events in the set, but still counts in `damp` and in the errors; -9 weighs 999, with a warning. A set with any cutoff on drops both for the rest of the run, and so does an iteration repeated without its air quakes.
+One row per set, as hypoDD.inp's iteration lines with WDCC and WDCT (the largest separation of a cross-correlation or catalog pair) in m. `inf` puts a cutoff off, as any value that is not positive does; with a weight of 0 that data does not move the events in the set, but still counts in `damp` and in the errors; -9 weighs 999, with a warning. A set with any cutoff on drops both for the rest of the run, and so does an iteration repeated without its air quakes. WDCC and WDCT of the first set also drop pairs before the clusters are formed, so a small one can split a cluster or leave events out.
 
 | Column | Meaning | Default, catalog data only |
 |---|---|---|
@@ -152,11 +154,12 @@ with_cc = hdd.relocate(
 
 - **Relocated:** a new preferred origin (method `smi:local/seis/method/hypodd`) with seis's own `cluster`, `cluster_size`, `n_dt_p` and `n_dt_s` (columns of `core.to_tables(cat).origins`, `origin.extra` in ObsPy), and a comment with its cluster and data counts by kind.
 - **Not relocated:** origins kept, with a comment giving the reason; events without a complete origin are unchanged.
-- **Errors:** with SVD or `lsqr_errors=True`; 95% (1.96 σ per axis; the horizontal ellipse 2.4477 σ, 95% in two dimensions for uncorrelated east and north errors), relative to the cluster.
+- **Errors:** with `solver="svd"` only; 95% (1.96 σ per axis; the horizontal ellipse 2.4477 σ, 95% in two dimensions for uncorrelated east and north errors), relative to the cluster.
+- **The errors are too small with catalog times:** they take every differential time to have an error of its own, but catalog times share picks. For made-up clusters with the right velocity model, the 95% held the true relative depth in 43% of the events and the epicentre in 22% (with independent errors, 94% of both). A wrong model adds to that: relocate again with velocities 5% higher and lower and another Vp/Vs, and do not read what changes.
 - **Depths just under a layer top:** an event that comes to lie a few tens of metres under a layer top can jump by kilometres, in hypoDD too; do not use its depth ([About HypoDD](../about/hypodd.qmd#validation)).
 - **Arrivals:** the new origin carries the arrivals of the origin it started from (picks, phases, weights; distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and `velocity_models`.
 - **Table:** `relocate_tables` gives cluster and its size, status (`seis.locate.hypodd.STATUS`), P and S counts and RMS residuals; `attrs["selection"]` counts the data kept and dropped.
-- **[Warnings](basics.qmd#warnings):** `EventSkippedWarning`, `PickSkippedWarning`, `DuplicatePickWarning`, `MissingStationWarning`, `MissingElevationWarning`, `DifferentialTimeSkippedWarning`, `LocationFailedWarning` (not relocated), and `StationPositionWarning` (a station whose data are of sensors at different positions, or do not say which of them they are of, as differential-time files have no channel codes: these are used at its first listed channel with coordinates).
+- **[Warnings](basics.qmd#warnings):** `EventSkippedWarning`, `PickSkippedWarning`, `DuplicatePickWarning`, `MissingStationWarning`, `MissingElevationWarning`, `DifferentialTimeSkippedWarning`, `UnlinkedGroupsWarning`, `LocationFailedWarning` (not relocated), and `StationPositionWarning` (a station whose data are of sensors at different positions, or do not say which of them they are of, as differential-time files have no channel codes: these are used at its first listed channel with coordinates).
 
 ## Relocate from HypoDD files {#from-hypodd-files}
 
@@ -193,7 +196,7 @@ os.chdir("../..")
 | HypoDD | seis |
 |---|---|
 | Distances and separations in km (MAXSEP, DIST, WDCT, ...) | m; hypoDD's -9 for no limit is `inf` |
-| LSQR errors | NaN unless `lsqr_errors=True`, and not comparable with the original's |
+| LSQR errors | None (NaN): for errors take `solver="svd"` (up to 200 events), or GrowClust's bootstrap |
 
 All differences: [About HypoDD](../about/hypodd.qmd#differences-from-the-original).
 

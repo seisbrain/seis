@@ -29,6 +29,7 @@ from seis.warnings import (
     ClippedWarning,
     EventSkippedWarning,
     MissingWaveformWarning,
+    ResponseWarning,
     SpectrumSkippedWarning,
 )
 
@@ -171,6 +172,61 @@ def test_gappy_traces_are_split_and_the_covering_segment_used():
         assert len(source.spectra(cat, masked.merge(method=1)).data) == 4
 
 
+def test_a_record_with_missing_samples_hides_no_other():
+    """Of two that hold the windows, whatever their order."""
+    d = dataset()
+    clean = d.stream
+    holes = clean.copy()
+    for tr in holes:
+        tr.data[: len(tr) // 2] = np.nan
+    want = source.spectra(d.catalog, clean)
+    for given in (holes + clean, clean + holes):
+        out = source.spectra(d.catalog, given)
+        np.testing.assert_array_equal(out.data, want.data)
+
+
+def test_samples_missing_between_the_windows():
+    """They matter to nothing; a record of the signal alone has no spectrum."""
+    d = dataset()
+    tr = d.stream.select(station="S003", channel="HHZ")[0].copy()
+    s = s_pick(d.catalog, tr)
+    short = tr.slice(s - 0.2, s + 5).copy()
+    want = s_spectra()
+    want = want.select(spectrum=labels(want, "channel") == "HHZ")
+    want = want.select(spectrum=labels(want, "station") == "S003")
+    start, end = (labels(want, k)[0] for k in ("noise_end", "signal_start"))
+    times = tr.times("timestamp") * 1e9
+    gap = (times > start.astype("int64") + 2e7) & (times < end.astype("int64") - 2e7)
+    assert gap.any()
+    tr.data[gap] = np.nan
+    for given in ([tr, short], [short, tr]):
+        with pytest.warns(MissingWaveformWarning):
+            out = source.spectra(d.catalog, Stream(given))
+        assert labels(out, "channel").tolist() == ["HHZ", "HHH"]
+        np.testing.assert_array_equal(out.data[0], want.data[0])
+
+
+def test_the_rate_of_all_components():
+    """Of a component at two rates, that of the others, as only one is combined;
+    without the others the highest."""
+    d = dataset()
+    slow = d.stream.select(station="S003")
+    fast = slow.select(channel="HHZ").copy()
+    for tr in fast:
+        tr.data, tr.stats.sampling_rate = np.repeat(tr.data, 2), 200.0
+    with pytest.warns(MissingWaveformWarning):
+        want = source.spectra(d.catalog, slow)
+        alone = source.spectra(d.catalog, fast)
+        for given in (slow + fast, fast + slow):
+            out = source.spectra(d.catalog, given)
+            np.testing.assert_array_equal(out.data, want.data)
+        vertical = slow.select(channel="HHZ")
+        for given in (vertical + fast, fast + vertical):
+            out = source.spectra(d.catalog, given)
+            np.testing.assert_array_equal(out.data, alone.data)
+    assert set(labels(want, "channel")) == {"HHZ", "HHN", "HHE", "HHH"}
+
+
 def test_single_trace_input():
     d = dataset()
     tr = d.stream.select(station="S003", channel="HHE")[0]
@@ -217,11 +273,50 @@ def test_stations_without_a_pick_of_the_phase_have_no_spectrum():
     d = dataset()
     tables = T.to_tables(d.catalog)
     picks = tables.picks[tables.picks.phase_hint == "P"]
+    ids = ", ".join(tables.events.event_id)
     tables = tables.replace(picks=picks)
-    spec = source.spectra(tables, d.stream)
+    match = rf"^2 event.* without an S pick \(phase='P' takes P .*: {ids}$"
+    with pytest.warns(EventSkippedWarning, match=match) as got:
+        spec = source.spectra(tables, d.stream)
+    assert len(got) == 1
     assert spec.shape[0] == 0 and spec.shape[1] > 0
     fits = source.fit_spectra(d.catalog, d.inventory, d.model, spec)
     assert fits.empty and {"station", "mw"} <= set(fits)
+
+
+def test_stations_without_an_s_pick_are_routine():
+    """No warning where other stations of the event have one."""
+    d = dataset()
+    tables = T.to_tables(d.catalog)
+    p, s = (tables.picks[tables.picks.phase_hint == hint] for hint in "PS")
+    kept = s[s.station != s.station.iloc[0]]
+    tables = tables.replace(picks=pd.concat([p, kept]))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        spec = source.spectra(tables, d.stream)
+        source.spectra(tables, d.stream, phase="P")
+    assert set(labels(spec, "station")) == set(kept.station)
+
+
+def test_a_band_beyond_the_pre_filt_warns():
+    """A fit takes the taper of the response removal for the source."""
+    d = dataset()
+
+    def spectra(corners, **band):
+        records = [p.update_attrs(pre_filt=corners) for p in d.waveforms]
+        return source.spectra(d.catalog, seis.Spool(records), **band)
+
+    with pytest.warns(ResponseWarning, match=r"0.5 to 30 Hz.*\(0.3 to 16 Hz\)") as got:
+        spectra((0.15, 0.3, 16.0, 19.0))
+    assert len(got) == 1
+    with pytest.warns(ResponseWarning, match=r"\(1 to 40 Hz\)"):
+        spectra((0.5, 1.0, 40.0, 45.0))
+    nyquist = 1 / (2 * d.waveforms[0].get_coord("time").step / np.timedelta64(1, "s"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        spectra((0.15, 0.3, 16.0, 19.0), freqmax=16)
+        spectra((0.15, 0.3, 40.0, 45.0))
+        spectra((0.15, 0.3, nyquist, 2 * nyquist), freqmax=0.9 * nyquist)
 
 
 def _clipped(

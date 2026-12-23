@@ -2,7 +2,7 @@
 title: "Measure velocity changes (dv/v)"
 ---
 
-`wf.stretching` (stretching the time axis), `wf.mwcs` (moving-window cross-spectral analysis), `wf.wcc` (windowed cross-correlation) and `wf.dtw` (dynamic time warping) measure the relative velocity change, dv/v, of current waveforms against a reference: repeating-event codas, or noise correlation functions. dv/v is a fraction, positive when waves travel faster (arrivals come earlier). Filter the waveforms first, and for noise correlate and stack them: the functions only measure.
+`wf.stretching` (stretching the time axis), `wf.mwcs` (moving-window cross-spectral analysis), `wf.wcc` (windowed cross-correlation) and `wf.dtw` (dynamic time warping) measure the relative velocity change, dv/v, of current waveforms against a reference: repeating-event codas, or noise correlation functions. dv/v is a fraction, positive when waves travel faster (arrivals come earlier). Filter the waveforms first, and for noise [correlate and stack them](patch.qmd#correlate-records-of-different-files): the functions only measure. The stack of the correlations of a day is `parts[0].update(data=np.mean([p.data for p in parts], axis=0))`, for a spool `parts` of them.
 
 ```{python}
 #| code-fold: true
@@ -57,10 +57,10 @@ Correlation functions that `patch.correlate` made go straight in, without `zero_
 
 | Method | Use for |
 |---|---|
-| `wf.stretching` | small changes, the same over the lag window, on broadband codas |
-| `wf.mwcs` | delays in a chosen frequency band, as in MSNoise; the per-window delays show whether the change is the same at all lags |
+| `wf.stretching` | small changes, the same over the lag window, on broadband codas whose zero lag is exact: a coda that is δt late counts as a dv/v of -δt / lag (10 ms at 25 s: 4e-4), at a high `cc` and beyond `dvv_error`. For events cut at picks or origin times use `wf.mwcs`, whose `intercept` takes the shift |
+| `wf.mwcs` | delays in a chosen frequency band, as in MSNoise; the per-window delays show whether the change is the same at all lags. For changes small enough that no delay reaches half a period: larger ones come out too small or with the wrong sign, at a coherence of 0.7 to 0.9 |
 | `wf.wcc` | per-window delays in the time domain, without choosing a band, for changes small enough that no delay reaches half a period |
-| `wf.dtw` | large or lag-dependent changes: the warping path follows delays of more than half a period, where window methods skip cycles; `b` smooths it (it follows `|dv/v|` up to `1 / b`) |
+| `wf.dtw` | large or lag-dependent changes: the warping path follows delays of more than half a period, where window methods skip cycles; `b` smooths it (it follows `|dv/v|` up to `1 / b`). With noise raise `b` to 10 to 50. Shifts are whole samples, so changes below about one sample over the length of the lag window (3e-4 for 100 Hz and 30 s), the least `dvv_error`, are lost |
 
 : Which method when {tbl-colwidths="[18,82]"}
 

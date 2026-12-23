@@ -1,0 +1,3 @@
+### Fixed
+
+- `seis.source.fit_spectra` finds the lowest misfit of a spectrum with two minima whose misfits are nearly equal (#85): it refined only the best cell of its grid search, which could be beside the higher one. The status follows the lowest minimum: a fit can now be at the upper bound of the corner frequency (4) or at a bound of t* where it was not before, and the other way round. A fit that resolves the corner frequency and t* poorly no longer stops short of its minimum. Of the 16,985 fits of the Trona case study, 43 have a misfit smaller by more than one part in a million (by at most 1.5 %).

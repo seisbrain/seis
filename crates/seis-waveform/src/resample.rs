@@ -1,5 +1,7 @@
 //! Lanczos interpolation of evenly sampled traces.
 
+use rayon::prelude::*;
+
 use crate::error::{Result, WaveformError};
 
 /// The half width of the Lanczos kernel, in samples.
@@ -29,16 +31,28 @@ pub fn interpolate(x: f64, at: impl Fn(i64) -> f64) -> f64 {
 }
 
 /// `n` samples of `data`, interpolated every `step` (at least 1) of its
-/// samples from the first one (0 outside the trace, as ObsPy's
-/// `lanczos_interpolation`). No low-pass: band-limit the trace below the new
-/// Nyquist frequency first.
+/// samples from the first one ([`lanczos_at`]).
 pub fn lanczos_resample(data: &[f64], step: f64, n: usize) -> Result<Vec<f64>> {
-    let last = data.len().saturating_sub(1) as f64;
-    let end = n.saturating_sub(1) as f64 * step;
-    // (a sample of rounding beyond the last one, as `floor(.. + 1e-9)` gives)
-    if !(step.is_finite() && step >= 1.0) || (n > 0 && (data.is_empty() || end > last + 1e-6)) {
+    if !(step.is_finite() && step >= 1.0) || n > data.len() {
         return Err(WaveformError::invalid(format!(
             "{n} samples every {step} samples (at least 1) do not lie within a trace of {}",
+            data.len()
+        )));
+    }
+    let places: Vec<f64> = (0..n).map(|m| m as f64 * step).collect();
+    lanczos_at(data, &places)
+}
+
+/// `data` at `places`, in its samples from the first one, interpolated (0
+/// outside the trace, as ObsPy's `lanczos_interpolation`). No low-pass: for a
+/// slower rate band-limit the trace below the new Nyquist frequency first.
+pub fn lanczos_at(data: &[f64], places: &[f64]) -> Result<Vec<f64>> {
+    let last = data.len() as f64 - 1.0;
+    // (a sample of rounding beyond the last one, as `floor(.. + 1e-9)` gives)
+    let outside = |x: &f64| !(-1e-6..=last + 1e-6).contains(x);
+    if let Some(x) = places.iter().find(|x| outside(x)) {
+        return Err(WaveformError::invalid(format!(
+            "sample {x} does not lie within a trace of {}",
             data.len()
         )));
     }
@@ -48,7 +62,7 @@ pub fn lanczos_resample(data: &[f64], step: f64, n: usize) -> Result<Vec<f64>> {
             .and_then(|i| data.get(i))
             .map_or(0.0, |v| *v)
     };
-    Ok((0..n).map(|m| interpolate(m as f64 * step, at)).collect())
+    Ok(places.par_iter().map(|&x| interpolate(x, at)).collect())
 }
 
 #[cfg(test)]
@@ -85,5 +99,9 @@ mod tests {
         assert!(lanczos_resample(&[1.0; 3], 0.5, 2).is_err());
         assert!(lanczos_resample(&[1.0; 3], f64::NAN, 2).is_err());
         assert_eq!(lanczos_resample(&[2.0], 5.0, 1).unwrap(), [2.0]);
+        assert_eq!(lanczos_at(&[2.0; 3], &[2.0, 0.0]).unwrap(), [2.0; 2]);
+        for x in [-0.1, 2.1, f64::NAN] {
+            assert!(lanczos_at(&[1.0; 3], &[x]).is_err());
+        }
     }
 }

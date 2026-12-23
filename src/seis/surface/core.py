@@ -69,20 +69,20 @@ def _mode_table(values, periods, depth, *, wave, spherical) -> pd.DataFrame:
     velocity = np.stack([values[f"{k}_velocity"] for k in of])
     shape = (*velocity.shape, len(depth)) if to else velocity.shape
     which, mode, period, *layer = (i.ravel() for i in np.indices(shape))
-    waves, types = (pd.Series(x, dtype="str").array for x in ([wave], of))
-    labels = {
+    waves, types = (pd.array(x, dtype="str") for x in ([wave], of))
+    columns = {
         "wave": waves[np.zeros_like(which)],
         "velocity_type": types[which],
-        "mode": mode,
+        "mode": mode.copy(),  # (a view keeps all the indices)
         "period": periods[period],
     }
     if to:
-        labels["depth"] = depth[layer[0]]
-    out = pd.DataFrame(labels)
-    out["velocity"] = np.repeat(velocity, len(depth) if to else 1)
+        columns["depth"] = depth[layer[0]]
+    columns["velocity"] = np.repeat(velocity, len(depth) if to else 1)
     for name in to:
         parts = [values[f"d{k}_d{name}"].ravel() for k in of]
-        out[f"dvelocity_d{name}"] = np.concatenate(parts)
+        columns[f"dvelocity_d{name}"] = np.concatenate(parts)
+    out = pd.DataFrame(columns, copy=False)
     out.attrs["spherical"] = spherical
     return out
 

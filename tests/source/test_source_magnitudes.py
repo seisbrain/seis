@@ -4,6 +4,7 @@ magnitudes, with ObsPy as the oracle of the last two."""
 from __future__ import annotations
 
 import copy
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -16,7 +17,12 @@ from source_helpers import MW, dataset
 from seis import source
 from seis.core import tables as T
 from seis.core import to_obspy
-from seis.warnings import MagnitudeFailedWarning, MissingWaveformWarning
+from seis.warnings import (
+    ChannelSkippedWarning,
+    FewStationsWarning,
+    MagnitudeFailedWarning,
+    MissingWaveformWarning,
+)
 
 
 def test_moment_magnitude_round_trip():
@@ -162,6 +168,171 @@ def test_wood_anderson_matches_obspy():
     acc = source.wood_anderson(Stream([tr]), motion="acceleration")
     assert not np.allclose(disp[0].data, vel[0].data)
     assert not np.allclose(acc[0].data, vel[0].data)
+
+
+def test_one_station_has_no_ml_uncertainty():
+    d = dataset()
+    wa = source.wood_anderson(d.stream.select(station="S001"))
+    with pytest.warns(MissingWaveformWarning):
+        cat = source.local_magnitudes(d.catalog, d.inventory, wa)
+    m = T.to_tables(cat).magnitudes
+    assert (m.station_count == 1).all() and m.mag.notna().all()
+    errors = m[[c for c in m if "uncertainty" in c or "confidence" in c]]
+    assert errors.isna().all(axis=None)
+
+
+def test_noise_has_no_local_magnitude():
+    """A channel whose peak hardly exceeds that of the noise before P measures
+    the noise: at three of eight stations it moved the ML by one unit or more."""
+    d = dataset()
+    rng = np.random.default_rng(0)
+
+    p = T.to_tables(d.catalog).picks.query("phase_hint == 'P'")
+
+    def records(stations, before_p=None):
+        out = d.stream.copy()
+        for tr in out:
+            if tr.stats.station in stations:
+                tr.data = rng.normal(0.0, 1e-9, len(tr.data))
+            if before_p is not None:
+                start, end = tr.stats.starttime.datetime, tr.stats.endtime.datetime
+                at = p.time[
+                    (p.station == tr.stats.station) & p.time.between(start, end)
+                ]
+                tr.trim(UTCDateTime(at.iloc[0]) - before_p)
+        return source.wood_anderson(out)
+
+    def ml(wa, **kw):
+        cat = source.local_magnitudes(d.catalog, d.inventory, wa, **kw)
+        return T.to_tables(cat).magnitudes
+
+    codes = [f"S00{k}" for k in range(8)]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        good = ml(records([]))
+        blind = ml(records(codes), min_snr=0)
+        # Records that start less than 3 s before P have too little noise.
+        assert len(ml(records(codes, before_p=2.9))) == 2
+    pd.testing.assert_frame_equal(good[["mag"]], ml(records([]), min_snr=0)[["mag"]])
+    assert len(blind) == 2  # the magnitude of the noise
+    with pytest.warns(ChannelSkippedWarning, match=r"^12 .* less than 2 times") as got:
+        some = ml(records(codes[:3]))
+    assert len(got) == 1
+    assert (some.station_count <= 5).all()
+    np.testing.assert_allclose(some.mag, good.mag, atol=0.1)
+    with pytest.warns(MagnitudeFailedWarning), pytest.warns(ChannelSkippedWarning):
+        assert ml(records(codes)).empty
+    with pytest.warns(FewStationsWarning), pytest.warns(ChannelSkippedWarning):
+        ml(records(codes, before_p=3.1))
+
+
+def test_the_record_with_the_noise_is_measured():
+    """Of two that hold the window of the peak, whatever their order."""
+    d = dataset()
+    tables = T.to_tables(d.catalog)
+    p = tables.picks.query("station == 'S000' and phase_hint == 'P'").iloc[[0]]
+    at = UTCDateTime(ns=p.time.iloc[0].value)
+    codes = dict(network=p.network.iloc[0], station="S000", channel="HHN")
+    steady = 1e-6 * np.cos(2 * np.pi * 5.0 * np.arange(2101) / 100.0)
+    whole = Trace(steady, codes | {"sampling_rate": 100.0, "starttime": at - 5})
+    late, later = whole.slice(at - 2).copy(), whole.slice(at - 1.5)
+    some, short = whole.slice(at - 4), whole.slice(at - 4, at + 13.5)
+    gone, hole = whole.copy(), whole.copy()
+    gone.data[:400] = hole.data[900] = np.nan  # (in its noise, and in the window)
+    for records in (
+        *([whole, late], [late, whole], [later, whole, late]),
+        *([gone, some], [some, gone], [hole, some], [some, hole]),
+    ):
+        with (
+            pytest.warns(MagnitudeFailedWarning),
+            pytest.warns(ChannelSkippedWarning, match=r"HHN \(.*: 1\.0\)"),
+        ):
+            source.local_magnitudes(
+                tables.replace(picks=p), d.inventory, Stream(records)
+            )
+    # Without any noise that can be measured there is no check.
+    for records in ([gone], [gone, late], [late, gone]):
+        with pytest.warns(MagnitudeFailedWarning) as caught:
+            out = source.local_magnitudes(
+                tables.replace(picks=p), d.inventory, Stream(records)
+            )
+        assert len(caught) == 1 and len(out.magnitudes) == 1 + len(tables.magnitudes)
+    # Nor by a record that ends before the window does, and before the peak.
+    late.data[-220] = gone.data[-220] = 1e-4
+    for records in ([late, short], [short, late], [gone, short], [short, gone]):
+        with pytest.warns(MagnitudeFailedWarning):
+            out = source.local_magnitudes(
+                tables.replace(picks=p), d.inventory, Stream(records)
+            )
+        np.testing.assert_allclose(out.amplitudes.generic_amplitude.iloc[-1], 1e-4)
+
+
+def test_magnitudes_of_few_stations_after_noise_was_left_out_are_named():
+    """One `FewStationsWarning`, only where whole stations were lost to noise."""
+    d = dataset()
+    rng = np.random.default_rng(0)
+
+    def ml(noise, stations=(0, 1, 2, 3, 4, 5, 6, 7), **kw):
+        """MLs with noise in the channels whose code starts with one of ``noise``."""
+        kept = [f"S00{k}" for k in stations]
+        out = Stream([tr for tr in d.stream.copy() if tr.stats.station in kept])
+        for tr in out:
+            if f"{tr.stats.station}.{tr.stats.channel}".startswith(tuple(noise)):
+                tr.data = rng.normal(0.0, 1e-9, len(tr.data))
+        with warnings.catch_warnings(record=True) as got:
+            warnings.simplefilter("always")
+            cat = source.local_magnitudes(
+                d.catalog, d.inventory, source.wood_anderson(out), **kw
+            )
+        told = [str(w.message) for w in got if w.category is FewStationsWarning]
+        weak = any(w.category is ChannelSkippedWarning for w in got)
+        return T.to_tables(cat).magnitudes, told, weak
+
+    few, told, _ = ml([f"S00{k}" for k in range(6)])
+    assert few.station_count.tolist() == [2, 2]
+    assert len(told) == 1
+    assert all(f"{e} (2)" in told[0] for e in few.event_id)
+
+    channel = sorted(tr.stats.channel for tr in d.stream if tr.stats.station == "S006")[
+        0
+    ]
+    assert channel[-1] in "E1"
+    for noise, stations, kw, weak in (
+        ([], (6, 7), {}, False),  # never more than two stations
+        ([f"S006.{channel}"], (6, 7), {}, True),  # a channel, but no station lost
+        ([], (5, 6, 7), {"n_iqr": 0.0}, False),  # outliers, not noise
+        (["S000", "S001"], range(8), {"min_snr": 0}, False),  # noise not looked at
+    ):
+        mags, told, skipped = ml(noise, stations, **kw)
+        assert told == [], (noise, stations, kw)
+        assert skipped is weak
+        if len(stations) < 4:
+            assert (mags.station_count < 3).all()
+    # Three stations are enough.
+    mags, told, skipped = ml([f"S00{k}" for k in range(5)], n_iqr=np.inf)
+    assert (mags.station_count.tolist(), told, skipped) == ([3, 3], [], True)
+
+
+def test_the_noise_ends_at_the_origin_time_without_a_p_pick():
+    """The P wave must not count as noise."""
+    d = dataset()
+    tables = T.to_tables(d.catalog)
+    s_only = tables.replace(picks=tables.picks.query("phase_hint == 'S'"))
+
+    def magnitudes(before_origin):
+        rng = np.random.default_rng(0)
+        out = d.stream.copy()
+        for tr in out:  # which start 20 s before the origin
+            tr.data = rng.normal(0.0, 1e-9, len(tr.data))
+            tr.trim(tr.stats.starttime + 20.0 - before_origin)
+        cat = source.local_magnitudes(s_only, d.inventory, source.wood_anderson(out))
+        return T.to_tables(cat).magnitudes
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert len(magnitudes(1.0)) == 2  # too little noise, so no check
+    with pytest.warns(MagnitudeFailedWarning), pytest.warns(ChannelSkippedWarning):
+        assert magnitudes(10.0).empty
 
 
 def test_local_magnitudes_of_the_synthetic_catalog():

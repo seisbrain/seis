@@ -95,31 +95,40 @@ fn originals(name: &str, recorded_iterations: i64) -> Vec<(ArchiveEvent, i64)> {
     let stored = common::read(&data_dir().join(format!("{name}.arc")));
     let mut runs = vec![(parse(&stored), recorded_iterations)];
     if let Some(bin) = common::oracle_binary() {
-        let dir = synth::case_dir(&format!("stop_test_{name}"));
-        for suffix in [".sta", "_p.crh", "_s.crh", ".phs"] {
-            let file = format!("{name}{suffix}");
-            std::fs::copy(data_dir().join(&file), dir.join(&file)).unwrap();
-        }
-        // The commands of the seis reference wrapper.
-        let commands = format!(
-            "200 T 1900 0\nLET 5 2 3 2 2\nH71 1 3 3\nSTA '{name}.sta'\n\
-             CRH 1 '{name}_p.crh'\nCRH 2 '{name}_s.crh'\nSAL 1 2\nZTR 5.00 F\n\
-             MIN 4\nERR 0.100\nERF T\nREP F F\nTOP F\nLST 0 0 0\nKPR 2\nCOP 3\n\
-             CAR 1\nPHS '{name}.phs'\nPRT 'out.prt'\nARC 'out.arc'\n"
-        );
-        std::fs::write(dir.join("run.hyp"), commands).unwrap();
-        for out in ["out.arc", "out.prt"] {
-            let _ = std::fs::remove_file(dir.join(out));
-        }
-        synth::run_oracle(&bin, &dir, "run.hyp");
-        let [itr] = printed_iterations(&common::read(&dir.join("out.prt")))[..] else {
-            panic!("one event expected in the print file");
-        };
-        let fresh = common::read(&dir.join("out.arc"));
+        let phases = common::read(&data_dir().join(format!("{name}.phs")));
+        let (fresh, itr) = run_original(&bin, name, "", &phases);
         assert_eq!(fresh.lines().next(), stored.lines().next());
         runs.push((parse(&fresh), itr));
     }
     runs
+}
+
+/// The archive and the iteration count of a run of the original on the
+/// files of `name` with the phase file `phases` (one event), in the folder
+/// of `name` and `label`.
+fn run_original(bin: &Path, name: &str, label: &str, phases: &str) -> (String, i64) {
+    let dir = synth::case_dir(&format!("stop_test_{name}{label}"));
+    for suffix in [".sta", "_p.crh", "_s.crh"] {
+        let file = format!("{name}{suffix}");
+        std::fs::copy(data_dir().join(&file), dir.join(&file)).unwrap();
+    }
+    std::fs::write(dir.join(format!("{name}.phs")), phases).unwrap();
+    // The commands of the seis reference wrapper.
+    let commands = format!(
+        "200 T 1900 0\nLET 5 2 3 2 2\nH71 1 3 3\nSTA '{name}.sta'\n\
+         CRH 1 '{name}_p.crh'\nCRH 2 '{name}_s.crh'\nSAL 1 2\nZTR 5.00 F\n\
+         MIN 4\nERR 0.100\nERF T\nREP F F\nTOP F\nLST 0 0 0\nKPR 2\nCOP 3\n\
+         CAR 1\nPHS '{name}.phs'\nPRT 'out.prt'\nARC 'out.arc'\n"
+    );
+    std::fs::write(dir.join("run.hyp"), commands).unwrap();
+    for out in ["out.arc", "out.prt"] {
+        let _ = std::fs::remove_file(dir.join(out));
+    }
+    synth::run_oracle(bin, &dir, "run.hyp");
+    let [itr] = printed_iterations(&common::read(&dir.join("out.prt")))[..] else {
+        panic!("one event expected in the print file");
+    };
+    (common::read(&dir.join("out.arc")), itr)
 }
 
 /// Case study 10 (Bingham Canyon, 2013-04-04 15:10 UTC), 7 P picks. The
@@ -166,6 +175,42 @@ fn bingham_canyon_trial_precision_decides_the_stop() {
         "{}",
         moved.origin_time - time
     );
+}
+
+/// The same event from a trial one unit of the header earlier (0.01 s),
+/// farther north and farther east (0.01 minute each), on which legacy mode
+/// and the original stop at different iterations (issue #81). At iteration
+/// 4 the travel time to HER is 2.13998 s; the original's single-precision
+/// hypocenter, 0.4 m farther from the station, makes it 2.14004 s. Both
+/// keep whole hundredths, 213 and 214, so that the residual differs by 0.01
+/// s and the RMS by 0.0017 s: from iteration 4 to 5 it changes by 0.0007 s
+/// in legacy mode, less than `DRQT`, and by 0.0013 s in the original, which
+/// goes on to iteration 7. The original compiled in double precision stops
+/// at iteration 5, at RMSs within 1e-6 s of legacy mode's in every
+/// iteration (`PORTING.md`, "Single precision in the original").
+#[test]
+fn a_time_near_a_hundredth_moves_the_stop() {
+    let mut ev = event("bingham_canyon");
+    let d = &mut ev.data;
+    d.trial_origin_time[0] -= 0.01;
+    d.trial_latitude[0] += 0.01 / 60.0;
+    d.trial_longitude[0] += 0.01 / 60.0;
+    let legacy = located(&ev, true);
+    assert_eq!(legacy.event(0).iterations, 5);
+    assert!((legacy.event(0).rms - 0.286_970_6).abs() < 1e-6);
+    // HER at iteration 4: 10.5478 km away, the source at 2.705 km.
+    let time = |distance| ev.model.p.legacy_ray(distance, 2.705, 1.502).unwrap().time;
+    let (exact, single) = (time(10.547_798_67), time(10.548_229_22));
+    assert!((2.1399..2.14).contains(&exact), "{exact}");
+    assert!((2.14..2.1401).contains(&single), "{single}");
+    if let Some(bin) = common::oracle_binary() {
+        let stored = common::read(&data_dir().join("bingham_canyon.phs"));
+        let trial = "201304041510576940 3285112  709 1082";
+        assert!(stored.starts_with(trial));
+        let phases = stored.replacen(trial, "201304041510576840 3286112  708 1082", 1);
+        let (_, itr) = run_original(&bin, "bingham_canyon", "_moved", &phases);
+        assert_eq!(itr, 7);
+    }
 }
 
 /// Case study 08 (Delta, 2023-10-18 16:29 UTC, M4.2): the originals' 11 P

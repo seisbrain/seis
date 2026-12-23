@@ -1840,6 +1840,7 @@ dependencies = [
  "dasrust-core",
  "ndarray",
  "proptest",
+ "rayon",
  "thiserror",
 ]
 

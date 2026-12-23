@@ -212,6 +212,20 @@ def test_masked_arrays():
         wf.wcc_arrays(masked, data, 20.0, **kw)
 
 
+def test_dtw_error_is_at_least_a_sample():
+    """Shifts of whole samples say no more, and none at all is no exact 0."""
+    reference, current = examples.make_dvv_pair(dvv=[0.0, 1e-5, 0.01], correlation=True)
+    rate = reference.tr.sampling_rate
+    given = dict(zero_lag="center", lag_window=(10.0, 60.0), max_dvv=0.02, b=10)
+    for side, span in (("causal", 50.0), ("both", 120.0)):
+        out = wf.dtw(reference, current, side=side, **given)
+        least = 1 / (rate * span)
+        assert (out["dvv"][:2] == 0).all() and (out["status"] == 0).all()
+        np.testing.assert_allclose(out["dvv_error"][:2], least, rtol=1e-9)
+        assert out["dvv_error"][2] >= least
+        assert (abs(out["dvv"] - [0.0, 1e-5, 0.01]) <= 2 * out["dvv_error"]).all()
+
+
 def test_mwcs_selection_and_intercept():
     reference, current = dvv_traces(dvv=[0.003], noise=0.2, seed=9)
     kw = dict(lag_window=(10.0, 60.0), window_length=10.0, freqmin=0.5, freqmax=2.0)

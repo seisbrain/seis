@@ -199,14 +199,13 @@ def test_vzmodel_reads_as_growclust_reads_it(tmp_path):
 def test_profile_layers():
     """The shared layering of piecewise-linear profiles."""
     got = velocity.layered_model_from_profile(
-        [0.0, 2.0, 2.0, 3.0],
-        [5.0, 6.0, 6.5, 6.5],
-        [3.0, 3.0, 3.7, 3.7],
-        gradient_step=1.0,
+        [0.0, 2000.0, 2000.0, 3000.0],
+        [5000.0, 6000.0, 6500.0, 6500.0],
+        [3000.0, 3000.0, 3700.0, 3700.0],
+        gradient_step=1000.0,
     )
-    assert_same_layers(
-        got, velocity.layered_model([0.0, 1.0, 2.0], [5.25, 5.75, 6.5], [3.0, 3.0, 3.7])
-    )
+    want = [5250.0, 5750.0, 6500.0], [3000.0, 3000.0, 3700.0]
+    assert_same_layers(got, velocity.layered_model([0.0, 1000.0, 2000.0], *want))
     with pytest.raises(ValueError, match="positive"):
         velocity.layered_model_from_profile([0.0], [5.0], [3.0], gradient_step=0)
     with pytest.raises(ValueError, match="equally long"):
@@ -440,21 +439,26 @@ def test_a_time_grid_is_not_a_model(tmp_path):
 def test_hypodd_inp(tmp_path):
     path = tmp_path / "hypoDD.inp"
     hio.write_hypodd_inp(
-        {"events": "event.dat"}, [-1.0, 3.0], [5.0, 6.0], [3.0, 3.5], path, data="ct"
+        {"events": "event.dat"},
+        [-1000.0, 3000.0],
+        [5000.0, 6000.0],
+        [3000.0, 3500.0],
+        path,
+        data="ct",
     )
     with pytest.raises(FormatError, match=r"hypodd\.inp"):
         sio.read_velocity_model(path)
     got = sio.read_velocity_model(path, format="hypodd.inp")
     inp = hio.read_hypodd_inp(path)
-    want = velocity.layered_model([0.0, 3.0], inp["model_vp"], inp["model_vs"])
+    want = velocity.layered_model([0.0, 3000.0], inp["model_vp"], inp["model_vs"])
     assert_same_layers(got, want)
     with pytest.raises(ValueError, match=r"not a hypoDD\.inp file"):
         sio.read_velocity_model(text="x\n", format="hypodd.inp")
     hio.write_hypodd_inp(
         {"events": "event.dat"},
-        [-5.0, -1.0, 3.0],
-        [5.0, 5.5, 6.0],
-        [3.0, 3.2, 3.5],
+        [-5000.0, -1000.0, 3000.0],
+        [5000.0, 5500.0, 6000.0],
+        [3000.0, 3200.0, 3500.0],
         path,
         data="ct",
     )

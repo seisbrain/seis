@@ -26,12 +26,13 @@ model = pd.DataFrame({
 stations = pd.DataFrame({
     "network": "XX", "station": ["A", "B", "C", "D"],
     "latitude": [0.3, -0.2, 0.05, -0.35], "longitude": [0.1, 0.3, -0.4, -0.15],
-    "elevation": 0.0,
+    "elevation": [0.0, 640.0, 0.0, 120.0],
 })
 depths = [6000.0, 7000.0, 8000.0, 9000.0, 10000.0]
+# deeper than `depths` by the highest station: the model's top is the ground there
 store = greens.hspec96.compute(
-    model, source_depths=depths, distances=np.arange(30e3, 50e3, 500.0),
-    sampling_rate=2.0, duration=150.0,
+    model, source_depths=np.arange(6000.0, 11001.0, 500.0),
+    distances=np.arange(30e3, 50e3, 500.0), sampling_rate=2.0, duration=150.0,
     lead=15.0,  # the records start before the origin time, as the records must
 )
 t0 = np.datetime64("2024-01-01")
@@ -55,9 +56,10 @@ print(fm["comments"][0])
 out.origins[["origin_type", "time", "latitude", "longitude", "depth"]]
 ```
 
-- **Trial sources:** `depths` under the epicentre (by default the origin's depth and 1 to 5 km above and below it), on a square grid of `horizontal_spacing` out to `search_radius` (0, the epicentre only, by default), or any `trial_sources` table (latitude, longitude, depth). Without `store=`, `greens.compute_for_pairs` computes the Green's functions of each event on a grid fine enough for `freqmax`, and they are interpolated; for many events on one network, compute a store once and pass it.
-- **Window:** `window_length` seconds from the origin time (ISOLA's 1024 samples by default). The records must cover it; a station without three components at one sampling rate covering it is left out with a `MissingWaveformWarning`.
-- **Stations:** every station of the records with coordinates, or those of `station_settings` (columns `network`, `station`, and optionally `use_z`, `use_n`, `use_e`, `weight`, `freqmin`, `freqmax`).
+- **Trial sources:** `depths` under the epicentre (by default the origin's depth and 1 to 5 km above and below it), on a square grid of `horizontal_spacing` out to `search_radius` (0, the epicentre only, by default), or any `trial_sources` table (latitude, longitude, depth). Without `store=`, `greens.compute_for_pairs` computes the Green's functions of each event on a grid fine enough for `freqmax`, and they are interpolated; for many events on one network, compute a store once and pass it. Its source depths are below each station's ground, so it must reach from `depths` plus the lowest elevation to `depths` plus the highest, or give `datum=0, receiver_depth=0`. Set `search_radius` to about twice the error of the epicentre: with one 4 km off, the mechanism was 9° off below the epicentre and 2° on a grid.
+- **Window:** `window_length` seconds from the origin time. By default 1024 samples, which the records must hold: give `window_length` for shorter ones (at 2 Hz they are 512 s). They are lengthened to the distance of the farthest station over 2000 m/s, as far as all records go, but not with the `"toeplitz"`, `"nonstationary"` and `"noise"` covariances, which are slow for a long window: for those, resample records of a high rate first. A window that ends before the S waves at some stations is a `ShortWindowWarning`: such a solution is not to be trusted.
+- **Records:** three components at one sampling rate that cover the window. They should start well before the origin time: the median before it is removed, as an offset would leak into the band. Bring records of different sampling rates to one first (`patch.resample()`): only those of the rate that most stations have are used, counted among the stations with a position. A station left out is in a `MissingWaveformWarning` with the reason. The unit is that of `motion` (`"velocity"`, m/s, by default) unless the records state another, which is an error; records in counts state none, and give a wrong magnitude.
+- **Stations:** every station of the records with coordinates, or those of `station_settings` (columns `network`, `station`, and optionally `use_z`, `use_n`, `use_e`, `weight`, `freqmin`, `freqmax`). Of several sensors at one station (another location code or instrument letter, as `HN` beside `HH`), that whose records come first is used, one with missing samples in the window only if there is no other, and the others are named in a `MissingWaveformWarning`. A station of weight 0, or without a component to use, counts for nothing.
 - **Filter:** both records and Green's functions are band-passed between `freqmin` and `freqmax` (ISOLA's causal 4th-order Butterworth) and integrated to displacement.
 - **Sampling rate:** keep that of the records and of the store at 25 times `freqmax` or more, and do not decimate the records further. The moment then comes out at most about 0.5 % high; at 12 times it is up to 3 % high, which is still less than 0.01 in Mw ([why](../about/isola.qmd#sampling-rate)).
 
@@ -77,15 +79,16 @@ out.origins[["origin_type", "time", "latitude", "longitude", "depth"]]
 
 Every option, with its unit, is in [`seis.source.isola.moment_tensors`](../reference/source.isola.moment_tensors.qmd).
 
-A `"noise"` covariance takes the record before the window: `noise_duration` seconds of it, or by default as much as every station has up to four windows (at least one). Its autocovariance is tapered to a tenth of that length, so it resolves correlations up to a tenth of the record; noise band-passed to a narrow band is correlated for longer (about one over the bandwidth), and the errors come out too small with a short record (in a 160-sample window of displacement at 0.02–0.08 Hz and 1 Hz, up to 1.6 times with one window, 1.26 with four; 1.9 and 1.44 at 2 Hz; 1.33 with four on velocity records). The other covariances are estimated from the residual of a first inversion without one, then the search is repeated (`covariance_iterations`); `"toeplitz"` and `"nonstationary"` taper their autocovariance alike, but their record is the window, so they understate the errors of a narrow band like one window of noise. `"exponential"` weighs the fit but understates the errors several-fold (2 to 3.4 times for white noise, up to 12 in a narrow band and 19 for the centroid on velocity records). For uncertainties, use `"noise"` with four or more windows of pre-event noise, the least biased. A store computed from the model for regional distances at a high sampling rate can exceed hspec96's work limit: it is then computed on coarser distances with a `CoarseStoreWarning`, or, if still too large, an error naming `store=`; lower the rate or compute the store yourself.
+A `"noise"` covariance takes the record before the window: `noise_duration` seconds of it, or by default as much as every station has up to four windows (at least one). Its autocovariance is tapered to a tenth of that length, so it resolves correlations up to a tenth of the record; noise band-passed to a narrow band is correlated for longer (about one over the bandwidth), and the errors come out too small with a short record (in a 160-sample window of displacement at 0.02–0.08 Hz and 1 Hz, up to 1.6 times with one window, 1.26 with four; 1.9 and 1.44 at 2 Hz; 1.33 with four on velocity records). The other covariances are estimated from the residual of a first inversion without one, then the search is repeated (`covariance_iterations`); `"toeplitz"` and `"nonstationary"` taper their autocovariance alike, but their record is the window, so they understate the errors of a narrow band like one window of noise. `"exponential"` weighs the fit but understates the errors several-fold (2 to 3.4 times for white noise, up to 12 in a narrow band and 19 for the centroid on velocity records). Of the noise's part of the errors `"noise"` with four or more windows of pre-event noise gives the best estimate. A store computed from the model for regional distances at a high sampling rate can exceed hspec96's work limit: it is then computed on coarser distances with a `CoarseStoreWarning`, or, if still too large, an error naming `store=`; lower the rate or compute the store yourself.
 
 ## Read the results
 
 - **Moment tensor:** one `FocalMechanism` per event, preferred, with a `MomentTensor` (`m_rr`, `m_tt`, `m_pp`, `m_rt`, `m_rp`, `m_tp` in N·m; [Conventions](../about/conventions.qmd)), its scalar moment, DC, CLVD and ISO fractions and variance reduction (%), the nodal planes and principal axes of its best double couple, and the waveform ids used.
 - **Centroid:** a new origin (`origin_type` `"centroid"`, not preferred) at the best trial source and time, the tensor's `derived_origin_id`; the event's preferred origin is not changed. A triangle or boxcar source time function starts at the time shift, so its centroid time is half the `source_duration` later.
 - **Mw:** a new magnitude (`Mw`, not preferred), the tensor's `moment_magnitude_id`.
-- **Uncertainty:** the standard deviations of the posterior samples, as the tensor's element errors and the centroid's depth and time uncertainties; the median Kagan angle of the bootstrap solutions from the best one is in the comment.
-- **Warnings:** `EventSkippedWarning`, `MissingStationWarning`, `MissingWaveformWarning`, `IllConditionedWarning` (condition number above `max_condition_number`), `PoorFitWarning` (variance reduction below `min_variance_reduction`), `SearchEdgeWarning` (the best trial source or time shift at an end of the search, which bounds it: widen it) ([Warnings](basics.qmd#warnings)).
+- **Uncertainty:** the standard deviations of the posterior, as the tensor's element errors and the uncertainties of Mw and of the centroid's depth and time (these at least the spacing of the trial depths and time shifts over √12). The stated errors hold the noise only, not the errors of the velocity model and the location, which are larger for most events with a good signal. In a test with a model 5 to 10 % off and an epicentre 4 km off, the true errors were 6 times the stated ones with the default covariance and 34 times with `"noise"`. Repeat the inversion with other models and take the spread.
+- **Fit:** the comment holds the variance reduction, the condition number, the three stations that fit worst and the median Kagan angle of the bootstrap solutions from the best one. A station far below the others often has a wrong gain, orientation or clock: look at its records, or leave it out with `station_settings`.
+- **Warnings:** `EventSkippedWarning`, `MissingStationWarning`, `MissingWaveformWarning`, `IllConditionedWarning` (condition number above `max_condition_number`), `PoorFitWarning` (variance reduction below `min_variance_reduction`, or with `"noise"` a misfit far above the noise, so that the stated errors are far too small), `ShortWindowWarning`, `SearchEdgeWarning` (the best trial source or time shift at an end of the search, which bounds it: widen it) ([Warnings](basics.qmd#warnings)).
 
 ## Work with the arrays
 
@@ -96,6 +99,7 @@ from seis.core import geo, times
 
 rate, n = 2.0, 200
 dist, az, _ = geo.gps2dist_azimuth(0.0, 0.0, stations["latitude"], stations["longitude"])
+elevation = stations["elevation"].to_numpy()
 ns = len(stations)
 window = spool.select(time=(t0, None))  # a patch per station, its channels Z, N, E
 data = np.stack([patch.data[:, :n] for patch in window])
@@ -105,7 +109,7 @@ first = times.seconds_since([patch.get_array("time")[0] for patch in window], t0
 def elementary(start, stop):
     k = stop - start
     g = greens.basis_seismograms_arrays(
-        store, source_depth=np.repeat(depths[start:stop], ns), receiver_depth=0.0,
+        store, source_depth=np.add.outer(depths[start:stop], elevation).ravel(), receiver_depth=0.0,
         distance=np.tile(dist, k), azimuth=np.tile(az, k),
         elements=("Mrr", "Mtt", "Mpp", "Mrt", "Mrp", "Mtp"), quantity="velocity",
         components="ZNE", sampling_rate=rate, start=np.tile(first, k), npts=n,

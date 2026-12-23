@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
+from functools import partial
 from itertools import pairwise, product
 from types import MappingProxyType
 from typing import Any, cast
@@ -25,16 +26,20 @@ from seis.citations import cite
 from seis.citations._bib import OBSPY
 from seis.core import _lanes, _warn
 from seis.core import tables as T
-from seis.core._checks import not_negative, positive
+from seis.core._checks import floats, not_negative, positive
 from seis.core._mechanism import tensor_from_planes
 from seis.core._params import Defaults, reject_unknown
-from seis.core.velocity import _checked_1d, velocity_at
+from seis.core.velocity import _check_density, _checked_1d, velocity_at
 from seis.source import _catalog as C
 from seis.warnings import (
+    ChannelSkippedWarning,
     ClippedWarning,
     EnergyFailedWarning,
+    FewStationsWarning,
     FitFailedWarning,
     MagnitudeFailedWarning,
+    PoorFitWarning,
+    ResponseWarning,
     SpectrumSkippedWarning,
 )
 
@@ -105,6 +110,7 @@ DEFAULTS = Defaults(
     {
         **{k: v for k, v in _src.DEFAULTS.items() if k != "phase"},
         "clip_samples": CLIP_SAMPLES,
+        "min_snr": 2.0,
     }
 )
 """
@@ -118,7 +124,8 @@ m, ``weighting``, ``radius_constant``, ``t_star_min``, ``t_star_max`` in
 s, ``fc_min``, ``fc_max`` in Hz, the shape ``n`` and ``gamma``,
 ``mw_variability``, ``max_misfit``, ``energy_freqmin``,
 ``energy_freqmax`` in Hz), the averages (``n_iqr``) and local
-magnitudes (``distance_correction``, ``ml_window_length`` in s), and
+magnitudes (``distance_correction``, ``ml_window_length`` in s,
+``min_snr``, the least amplitude over that of the noise), and
 ``clip_samples``, the samples on a flat top that make a record clipped
 (`clipped_traces()`). ``phase`` is the default phase of
 `spectra()`.
@@ -143,6 +150,17 @@ LIMITS = MappingProxyType(dict(_src.LIMITS))
 
 #: What to do about samples that are no ground motion.
 _REMOVE = "remove the instrument response (remove_response(output=...))"
+
+#: Seconds after which the start of a record no longer rings in its simulated
+#: Wood-Anderson record (its natural period is 0.8 s).
+_WA_EDGE = 1.0
+
+#: Below this number of stations the sites of an ML's stations don't average out.
+_FEW_STATIONS = 3
+
+#: Below this median ``snr`` of its fits, noise lowers the stress drop of an
+#: event by 10 % (fc of 3 Hz) to a half (14 Hz) or more (`source_parameters()`).
+LOW_SNR = 5.0
 
 _SPECTRA = ("taper_halfwidth", "smooth_width", "freqmin", "freqmax", "motion")
 _FIT = (
@@ -968,10 +986,49 @@ def _windows(phase: str, p, s, origin, window_length, pre, noise_pre):
     return start, end, noise_end - (end - start), noise_end
 
 
+def _measured(lanes: _lanes.Lanes, k: int, first: int, n: int) -> bool:
+    """Whether the kernels measure ``n`` samples of a lane from ``first`` on: not
+    with a missing one, or with more than a quarter beyond the ends."""
+    begin, stop = max(first, 0), min(first + n, int(lanes.npts[k]))
+    inside = stop - begin
+    return 0 < inside == lanes.finite(k, begin, stop) and (n - inside) * 4 <= n
+
+
+def _spectra_record(lanes: _lanes.Lanes, pick: int, w: tuple, k: int) -> tuple:
+    """What puts the records of one channel in order for `spectra()`: first those
+    of which both windows ``w`` (`_windows()`) are measured, then those with the
+    most of them, then those at a rate that each component of the instrument has
+    among its first: only at one rate are they combined."""
+
+    def windows(k: int) -> tuple:
+        s, e, a, b = (lanes.since(t, k) for t in w)
+        # (the samples as in spectrum.rs: the noise as many as the signal, to its end)
+        signal, n, noise, m = (
+            math.floor(t * lanes.rate[k] + 0.5) for t in (s, e - s, a, b - a)
+        )
+        both = [_measured(lanes, k, i, n + 1) for i in (signal, noise + m - n)]
+        return not all(both), -lanes.held(k, (min(w), max(w)))
+
+    net, sta, loc, channel = map(str, lanes.codes(k).values())
+    shared = True
+    for component in lanes.by_instrument[net, sta, loc, channel[:-1]].values():
+        keys = {i: windows(i) for i in component if lanes.holds(i, pick)}
+        first = min(keys.values(), default=None)
+        rates = [lanes.rate[i] for i, key in keys.items() if key == first]
+        shared &= not rates or lanes.rate[k] in rates
+    return *windows(k), not shared
+
+
 def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
     """The rows of `spectra()`: one per channel of each picked station."""
     refs = C.origins(tables)
     picks = C.station_picks(tables, refs)
+    picked = picks.loc[picks[f"{phase.lower()}_time"].notna(), "event_id"]
+    a, other = ("an", "P") if phase == "S" else ("a", "S")
+    _warn.skip_events(
+        f"without {a} {phase} pick (phase={other!r} takes {other} picks)",
+        refs.index[~refs.index.isin(picked)],
+    )
     origin_ns = refs["time"].to_numpy().astype("datetime64[ns]").view(np.int64)
     origin_of = dict(zip(refs.index, origin_ns, strict=True))
     rows, missing = [], []
@@ -990,18 +1047,19 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
             missing.append(f"{pk.network}.{pk.station}")
             continue
         pick = s if phase == "S" else p
-        found, without = lanes.covering(positions, pick, (min(w), max(w)))
+        key = partial(_spectra_record, lanes, pick, w)
+        found, without = lanes.covering(positions, pick, (min(w), max(w)), key)
         missing += [f"{code} ({pk.event_id})" for code in without]
         for i in found:
             codes = lanes.codes(i)
             *site, channel = codes.values()
-            key = (pk.event_id, *site, channel[:-1])
+            instrument = (pk.event_id, *site, channel[:-1])
             rows.append(
                 dict(
                     event_id=pk.event_id,
                     **codes,
                     lane=i,
-                    group=groups.setdefault(key, len(groups)),
+                    group=groups.setdefault(instrument, len(groups)),
                     pick_time=pick,
                     times=w,
                     relative=[lanes.since(t, i) for t in w],
@@ -1118,7 +1176,8 @@ def spectra(
     more spectrum (the root of the summed squares, channel ``<band><instrument>H``),
     the one `fit_spectra()` fits. Select the components to combine with
     `seis.Spool.select()` first (SourceSpec's default combines all three).
-    A channel of which no record holds the pick is left out with a
+    An event without a pick of ``phase`` is left out with an
+    `EventSkippedWarning`, a channel of which no record holds the pick with a
     `MissingWaveformWarning`, and an instrument with a flat-topped (clipped)
     signal window with a `ClippedWarning` (`clipped_traces()`; check the raw records
     too, as removing the response hides most clipping).
@@ -1129,7 +1188,9 @@ def spectra(
         Events with picks.
     waveforms : obspy.Stream, Patch or Spool
         Ground motion in SI units (``motion``), the instrument response
-        removed (e.g. ``spool.remove_response(inventory, output="VEL")``): a
+        removed (e.g. ``spool.remove_response(inventory, output="VEL")``; a
+        ``pre_filt`` whose second and third corner lie inside ``freqmin`` to
+        ``freqmax`` gives a `ResponseWarning`): a
         `seis.Patch` or `seis.Spool`, or anything `seis.spool()` reads, such
         as a stream.
     phase : str, optional
@@ -1206,6 +1267,8 @@ def spectra(
     used = [r["lane"] for r in rows]
     lanes.check_codes(used)
     _check_motion(lanes, used, motion)
+    band = DEFAULTS.value("freqmin", freqmin), DEFAULTS.value("freqmax", freqmax)
+    _check_band(lanes, used, *band)
     if clip:
         rows = _unclipped(rows, lanes, clip)
     rel = np.array([r["relative"] for r in rows], dtype=np.float64).reshape(-1, 4)
@@ -1229,6 +1292,26 @@ def _check_motion(lanes: _lanes.Lanes, used, motion: str | None) -> None:
     motion = DEFAULTS.value("motion", motion)
     advice = f'give the motion of the samples (now motion="{motion}"), {_REMOVE}'
     lanes.check_units(used, (_lanes.MOTION[motion],), advice)
+
+
+def _check_band(lanes: _lanes.Lanes, used, freqmin: float, freqmax: float) -> None:
+    """The `ResponseWarning` about the lanes whose ``pre_filt``
+    (`seis.Patch.remove_response()`) passes less than the band."""
+    outside = []
+    for k in used:
+        top = min(freqmax, lanes.rate[k] / 2)
+        corners = lanes.stated(k, "pre_filt")
+        if corners and not (corners[1] <= freqmin and top <= corners[2]):
+            outside.append(f"{lanes.ids[k]} ({corners[1]:g} to {corners[2]:g} Hz)")
+    _warn.warn_events(
+        ResponseWarning,
+        f"with the response removed in less than the band of the spectra "
+        f"({freqmin:g} to {freqmax:g} Hz), so that a fit takes pre_filt for the "
+        "source: give freqmin and freqmax within its second and third corner, or "
+        "wider corners",
+        outside,
+        noun="channel(s)",
+    )
 
 
 def _unclipped(rows: list[dict], lanes: _lanes.Lanes, clip: int) -> list[dict]:
@@ -1468,6 +1551,9 @@ def fit_spectra_arrays(
             radiation,
         )
     ]
+    # (a row without a density, or with one that is none, fails alone)
+    for name, rho in (("source_density", f64[6]), ("station_density", f64[9])):
+        _check_density(rho[(rho > 0) & (rho < np.inf)], name)
     return _src.fit_spectra(*f64, **params)
 
 
@@ -1555,7 +1641,8 @@ def fit_spectra(
         Bounds of t* (s, default 0.001 and 0.25). Equal bounds fix t* (for
         example from a regional Q, or 0 for no attenuation, with an
         infinite Q): the fit then has one parameter fewer, and t* and Q
-        have no uncertainty.
+        have no uncertainty. ``t_star_at_bound`` marks fits with t* at one of
+        two other bounds.
     fc_min, fc_max : float, optional
         Bounds of fc (Hz; default a decade below and above the starting
         value, SourceSpec's frequency of the first maximum of the weight).
@@ -1590,12 +1677,14 @@ def fit_spectra(
         ``station``, ``location``, ``channel``, ``phase``, ``distance``
         (m), ``azimuth`` (degrees clockwise from north, source to station),
         ``travel_time`` (s), ``snr``,
-        ``status`` (`STATUS`), ``n_frequencies``, and each of ``mw``,
+        ``status`` (`STATUS`), ``n_frequencies``, ``t_star_at_bound`` (bool,
+        see the notes), and each of ``mw``,
         ``fc`` (Hz), ``t_star`` (s), ``m0`` (N·m), ``radius`` (m),
         ``stress_drop`` (Pa), ``quality_factor`` and ``apparent_stress``
         (Pa) with ``<name>_lower`` and ``<name>_upper`` (distances to the
-        ends of its one-sigma interval), ``misfit``, ``energy`` (J),
-        ``energy_status`` (`ENERGY_STATUS`) and ``me``. Spectra at
+        ends of its one-sigma interval; ``quality_factor_upper`` is ``inf``
+        where the interval of ``t_star`` reaches 0), ``misfit``,
+        ``energy`` (J), ``energy_status`` (`ENERGY_STATUS`) and ``me``. Spectra at
         stations without coordinates are left out with a warning; failed
         fits keep their row with a `FitFailedWarning`. Fits (status 0)
         without an energy (energy status other than 0, most often 3: the
@@ -1651,6 +1740,13 @@ def fit_spectra(
     (Lancieri et al., 2012, eq. 4); for another shape, a regularized
     incomplete beta function (see the about-note on `seis.source`).
 
+    ``t_star_at_bound`` is True where t* is at ``t_star_min`` (or
+    ``t_star_max``): the spectrum asks for less (or more) attenuation than
+    that, and fc and the stress drop make up for it. Such a fit keeps its
+    status and counts in the averages. On real records it is mostly a property
+    of the station, its site or its response. It is False for a fixed t* and
+    for a fit without values.
+
     Examples
     --------
     >>> from seis import source
@@ -1664,6 +1760,7 @@ def fit_spectra(
     reject_unknown("fit_spectra", kwargs, _REPLACED)
     params = DEFAULTS.collect(locals(), _FIT)
     rho = positive("density", DEFAULTS.value("density", density))
+    _check_density(np.array(rho))
     rows = _fit_rows(spectra)
     phase = spectra.attrs["phase"]
     _src.check_fit_params(phase=phase, **params)
@@ -1746,7 +1843,8 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     Event source parameters: the averages of the station fits, as
     SourceSpec's weighted means.
 
-    Fits with status 0 count. For each parameter, outliers beyond
+    Fits with status 0 count, also those with t* at a bound of its search
+    (``t_star_at_bound``). For each parameter, outliers beyond
     ``n_iqr`` interquartile ranges from the quartiles are left out; the
     rest are averaged with weights $1 / W^2$ ($W$ the width of each fit's
     one-sigma interval, in log10 for parameters averaged in log10), or
@@ -1770,7 +1868,9 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
         ``m0`` (N·m), ``fc`` (Hz), ``t_star`` (s), ``radius`` (m), ``stress_drop`` (Pa),
         ``quality_factor``, ``energy`` (J), ``apparent_stress`` (Pa) and
         ``me`` the value with ``<name>_lower`` and ``<name>_upper``
-        (distances to the ends of its interval) and ``<name>_count``
+        (distances to the ends of its interval, the spread of the fits; NaN
+        from one station, whose fit has intervals of its own) and
+        ``<name>_count``
         (fits averaged: one per instrument, as in SourceSpec; which ones,
         `averaged_fits()`), and
         ``mw_stations``, ``energy_stations`` and ``me_stations`` (distinct
@@ -1793,15 +1893,32 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     $$
 
     with $W_i = \ell_i + u_i$ (a zero width takes the smallest positive one;
-    a fit without an interval is left out when others have one) and
+    a fit without an interval is left out when others have one, and one whose
+    interval is infinite always; one without an upper bound of Q, where t* may
+    be 0, or of the radius before the outliers are looked for) and
     $\bar{x} \pm \sigma$ the result. For a
     parameter averaged in log10, $x_i$ is $\log_{10} x_i$,
     $W_i = \log_{10}(x_i + u_i) - \log_{10}(x_i - \ell_i)$ (a lower end at or
     below 0 taken as $x_i / 10$), and the result $10^{\bar{x}}$ with the
     interval $[10^{\bar{x} - \sigma}, 10^{\bar{x} + \sigma}]$.
+
+    Noise adds to the spectra above the corner, which lowers fc and the
+    stress drop of every station alike, so the intervals do not show it. An
+    event whose averaged fits have a median ``snr`` below 5 is named in a
+    `PoorFitWarning`.
     """
     k = _n_iqr(n_iqr)
-    out = _averages(fits, k)[1]
+    good, out, weights = _averages(fits, k)
+    if "snr" in good:
+        snr = pd.Series(floats(good["snr"], "fits.snr"))[weights["fc"] > 0]
+        snr = snr.groupby(good["event_id"], sort=False)
+        _warn.warn_events(
+            PoorFitWarning,
+            f"with a median signal-to-noise ratio (snr) below {LOW_SNR:g}: noise "
+            "lowers fc and the stress drop, by about half at 3, and the intervals "
+            "do not show it",
+            [f"{e} ({x:.1f})" for e, x in snr.median().items() if x < LOW_SNR],
+        )
     out["n_iqr"] = np.inf if k is None else k
     return out
 
@@ -1856,6 +1973,11 @@ def averaged_fits(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     return out
 
 
+#: The parameters whose upper bound a fit may lack, where an interval of t* or fc
+#: reaches 0. Such a fit is not averaged, so it is no measure of the outliers.
+_UNBOUNDED = ("quality_factor", "radius")
+
+
 def _averages(fits: pd.DataFrame, k: float | None):
     """
     The good fits of ``fits`` (status 0) in event order, with ``_row``,
@@ -1892,20 +2014,25 @@ def _averages(fits: pd.DataFrame, k: float | None):
         def column(suffix, name=name):
             key = f"{name}{suffix}"
             if key in good.columns:
-                return np.ascontiguousarray(good[key].to_numpy(dtype=np.float64))
+                return np.ascontiguousarray(floats(good[key], f"fits.{key}"))
             return np.full(len(good), np.nan)
 
+        value, upper = column(""), column("_upper")
+        if name in _UNBOUNDED:
+            value = np.where(upper == np.inf, np.nan, value)
         s = _src.summarize(
-            column(""),
+            value,
             column("_lower"),
-            column("_upper"),
+            upper,
             offsets.astype(np.int64),
             logarithmic=log,
             n_iqr=k,
         )
+        # (Two instruments of one station say nothing of the spread of stations.)
+        spread = stations(s["weight"] > 0) > 1
         out[name] = s["value"]
-        out[f"{name}_lower"] = s["lower"]
-        out[f"{name}_upper"] = s["upper"]
+        out[f"{name}_lower"] = np.where(spread, s["lower"], np.nan)
+        out[f"{name}_upper"] = np.where(spread, s["upper"], np.nan)
         out[f"{name}_count"] = s["n"]
         weights[name] = s["weight"]
         if name in ("mw", "energy"):
@@ -2117,9 +2244,8 @@ def peak_ground_motion(waveforms) -> pd.DataFrame:
     A trace with gaps (masked samples) is split at them, and each
     contiguous segment gets its own row, with its start time. The units
     are those of the samples: displacement (m) gives PGD, velocity
-    (m/s) PGV and acceleration (m/s²) PGA. Convert first (e.g.
-    ``acc = spool.remove_response(inventory, "ACC")`` or
-    ``acc = velocity.differentiate("time")``);
+    (m/s) PGV and acceleration (m/s²) PGA. Convert first:
+    ``acc = spool.remove_response(inventory, "ACC")``;
     gmprocess and the USGS ShakeMap report PGA in %g and PGV in cm/s.
 
     Parameters
@@ -2350,6 +2476,37 @@ def local_magnitudes_arrays(
     )
 
 
+def _first_noise(quiet, length: float):
+    """The start of the noise window that ends at ``quiet`` (s from the first
+    sample): it is as long as that of the peak, or shorter, after the edge."""
+    return np.maximum(quiet - length, _WA_EDGE)
+
+
+def _ml_record(
+    lanes: _lanes.Lanes, window: tuple[int, int], quiet: int, noise: bool, k: int
+) -> tuple:
+    """What puts the records of one channel in order for `local_magnitudes()`:
+    first those with a peak in ``window`` (ns), then those with the most of it,
+    then, if ``noise`` counts, those with a peak in the noise that ends at
+    ``quiet`` (ns), then with the most noise."""
+
+    def peak(start: float, end: float) -> bool:
+        a, b = (math.floor(t * lanes.rate[k] + 0.5) for t in (start, end))
+        return _measured(lanes, k, a, b + 1 - a)
+
+    length = (window[1] - window[0]) / C.NS
+    start, last = lanes.since(window[0], k), lanes.since(quiet, k)
+    first = float(_first_noise(last, length))
+    quieter = noise and last - first >= _WA_EDGE and peak(first, last)
+    most = window[1] - window[0], quiet - int(lanes.start[k]) - round(_WA_EDGE * C.NS)
+    return (
+        not peak(start, start + length),
+        -lanes.held(k, window),
+        not quieter,
+        -min(most) if quieter else 0,
+    )
+
+
 @cite(*_CITE_LOCAL, "uhrhammer1990", *OBSPY)
 def local_magnitudes(
     catalog,
@@ -2359,6 +2516,7 @@ def local_magnitudes(
     distance_correction=None,
     signal_pre_time=None,
     ml_window_length=None,
+    min_snr=None,
     n_iqr=None,
     **kwargs,
 ):
@@ -2368,12 +2526,16 @@ def local_magnitudes(
     For each event's reference origin and each station with a pick, the
     peak absolute Wood-Anderson displacement of each horizontal channel
     (ending in N, E, 1 or 2) is read from ``signal_pre_time`` before the
-    S pick (else the P pick) for ``ml_window_length``; a channel of which
-    no record holds that pick is left out with a `MissingWaveformWarning`.
-    A channel's ML is `local_magnitude()` at the hypocentral distance; a
-    station's the mean of its channels; the event's the mean of its stations
-    after rejecting outliers beyond ``n_iqr`` interquartile ranges, with the
-    standard deviation as its uncertainty (see Notes).
+    S pick (else the P pick) for ``ml_window_length``, of several records that
+    hold it one whose noise before P can be measured too; a channel of which
+    no record holds that pick is left out with a `MissingWaveformWarning`,
+    and one whose peak is less than ``min_snr`` times that of the noise before
+    P with a `ChannelSkippedWarning`; a `FewStationsWarning` names the events
+    that lost whole stations to this and have an ML of fewer than three. A channel's
+    ML is `local_magnitude()` at the hypocentral distance; a station's the mean of its
+    channels; the event's the mean of its stations after rejecting outliers beyond
+    ``n_iqr`` interquartile ranges, with the standard deviation as its uncertainty, none
+    from one station (see Notes).
 
     Parameters
     ----------
@@ -2389,6 +2551,14 @@ def local_magnitudes(
         Window start before the pick (s, default 1).
     ml_window_length : float, optional
         Window length (s, default 15).
+    min_snr : float, optional
+        The least ratio of a channel's peak to that of the noise (default 2; 0:
+        no check). The noise window, as long, ends ``signal_pre_time`` before
+        the P pick (at the origin time without one) and starts at least 1 s
+        into the record, after the edge effects of the simulation. A record
+        with less than 1 s of noise is not checked: with the defaults, one that
+        starts less than 3 s before the P pick. Nor is one with missing samples
+        in it.
     n_iqr : float, optional
         Outlier limit in interquartile ranges (default 1.5); ``numpy.inf``
         keeps every station.
@@ -2438,6 +2608,7 @@ def local_magnitudes(
     length = positive(
         "ml_window_length", DEFAULTS.value("ml_window_length", ml_window_length)
     )
+    min_snr = not_negative("min_snr", DEFAULTS.value("min_snr", min_snr))
     k = _n_iqr(n_iqr)
     T.check_input(catalog)
     tables = T.to_tables(catalog)
@@ -2457,7 +2628,13 @@ def local_magnitudes(
         horizontal = [k for k in positions if lanes.channel[k][-1:] in ends]
         begin = t_ns - round(pre * C.NS)
         finish = begin + round(length * C.NS)
-        found, without = lanes.covering(horizontal, t_ns, (begin, finish))
+        if pd.isna(pk.p_time):
+            quiet = int(pd.Timestamp(refs.at[pk.event_id, "time"]).value)
+        else:
+            quiet = int(pd.Timestamp(pk.p_time).value) - round(pre * C.NS)
+        window = begin, finish
+        key = partial(_ml_record, lanes, window, quiet, min_snr > 0)
+        found, without = lanes.covering(horizontal, t_ns, window, key)
         missing += [f"{code} ({pk.event_id})" for code in without]
         for i in found:
             codes = lanes.codes(i)
@@ -2470,6 +2647,7 @@ def local_magnitudes(
                     begin=begin,
                     finish=finish,
                     start=lanes.since(begin, i),
+                    quiet=lanes.since(quiet, i),
                 )
             )
     used = [r["lane"] for r in rows]
@@ -2489,22 +2667,39 @@ def local_magnitudes(
             "begin",
             "finish",
             "start",
+            "quiet",
         ],
     )
     geo = C.geometry(table, refs, stations)
     table = table[geo.keep].reset_index(drop=True)
     lanes, lane = lanes.used(table["lane"])
-    out = _src.local_magnitudes(
-        lanes.data,
-        lanes.rate,
-        lane,
-        table["start"].to_numpy(dtype=np.float64),
-        table["start"].to_numpy(dtype=np.float64) + length,
-        geo.distance,
-        **params,
+    start = table["start"].to_numpy(dtype=np.float64)
+    quiet = table["quiet"].to_numpy(dtype=np.float64)
+    first = _first_noise(quiet, length)
+
+    def measure(rows, start, end):
+        return _src.local_magnitudes(
+            lanes.data, lanes.rate, lane[rows], start, end, geo.distance[rows], **params
+        )
+
+    out = measure(slice(None), start, start + length)
+    table = table.assign(distance=geo.distance, **out, snr=np.inf)
+    known = np.flatnonzero((quiet - first >= _WA_EDGE) & (min_snr > 0))
+    noise = measure(known, first[known], quiet[known])["amplitude"]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        table.loc[known, "snr"] = out["amplitude"][known] / noise
+    weak = (table["status"] == 0) & (table["snr"] < min_snr)
+    _warn.warn_events(
+        ChannelSkippedWarning,
+        f"with a peak less than {min_snr:g} times that of the noise before P left out",
+        [
+            f"{r.network}.{r.station}.{r.location}.{r.channel} "
+            f"({r.event_id}: {r.snr:.1f})"
+            for r in cast(Iterable[Any], table[weak].itertuples())
+        ],
+        noun="channel(s)",
     )
-    table = table.assign(distance=geo.distance, **out)
-    good = table[table["status"] == 0]
+    good = table[(table["status"] == 0) & ~weak]
     amplitudes = T.new_rows(
         "amplitudes",
         C.PROGRAM,
@@ -2528,6 +2723,7 @@ def local_magnitudes(
     )
     good = good.assign(amplitude_id=amplitudes["resource_id"].to_numpy(dtype=object))
     magnitudes, station_rows = _event_local_magnitudes(tables, refs, good, k)
+    _warn_few_stations(magnitudes, good, table[weak])
     return T.output_results(
         catalog,
         tables,
@@ -2536,6 +2732,25 @@ def local_magnitudes(
             "magnitudes": magnitudes,
             "events": C.station_magnitude_events(station_rows),
         },
+    )
+
+
+def _warn_few_stations(magnitudes, good: pd.DataFrame, weak: pd.DataFrame) -> None:
+    """One `FewStationsWarning` for the events of ``magnitudes`` with fewer than
+    `_FEW_STATIONS` stations that lost a station to noise: one with channels in
+    ``weak`` and none in ``good``."""
+    station = ["event_id", "network", "station"]
+    lost = pd.MultiIndex.from_frame(weak[station])
+    lost = lost.difference(pd.MultiIndex.from_frame(good[station]))
+    few = magnitudes[
+        (magnitudes["station_count"] < _FEW_STATIONS).to_numpy(dtype=bool)
+        & magnitudes["event_id"].isin(lost.get_level_values("event_id")).to_numpy()
+    ]
+    _warn.warn_events(
+        FewStationsWarning,
+        f"have a local magnitude of fewer than {_FEW_STATIONS} stations, after "
+        "others were left out as noise: it carries the sites of these stations",
+        few["event_id"] + " (" + few["station_count"].astype(int).astype(str) + ")",
     )
 
 

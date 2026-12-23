@@ -17,13 +17,14 @@ from seis.citations import cite
 from seis.core import geo
 from seis.core import tables as T
 from seis.core._checks import not_negative
+from seis.core._fixed_depths import repeated_depths
 from seis.core._mechanism import mechanisms
 from seis.core._uncertainty import standard_deviation
-from seis.core._warn import skip_events, warn
+from seis.core._warn import skip_events, warn, warn_events
 from seis.core.select import usable_origins
 from seis.core.times import epoch_seconds
 from seis.source.satsi import DEFAULTS as SATSI
-from seis.warnings import PoorFitWarning
+from seis.warnings import FitFailedWarning, PoorFitWarning
 
 
 def _location_errors(origins: pd.DataFrame, horizontal, depth) -> pd.DataFrame:
@@ -62,18 +63,33 @@ def _location_errors(origins: pd.DataFrame, horizontal, depth) -> pd.DataFrame:
 def _warn_of_fixed_depths(depth: np.ndarray) -> None:
     """Warn if many events have one depth, unless about as many have the next
     one above or below: then the depths are only rounded."""
-    depths, n = np.unique(depth, return_counts=True)
-    beside = np.pad(n, 1)
-    beside = np.maximum(beside[:-2], beside[2:])
-    fixed = (n >= 10) & (n >= 0.05 * len(depth)) & (n >= 4 * beside)
-    if fixed.any():
-        at = " or ".join(f"{z:g}" for z in depths[fixed])
+    fixed = depth[repeated_depths(depth)]
+    if len(fixed):
+        at = " or ".join(f"{z:g}" for z in np.unique(fixed))
         warn(
             PoorFitWarning,
-            f"{n[fixed].sum()} of {len(depth)} events have a depth of exactly {at} m, "
+            f"{len(fixed)} of {len(depth)} events have a depth of exactly {at} m, "
             "as if it was fixed: they lie on a level plane that is no fault, so leave "
             "them out",
         )
+
+
+def _warn_of_left_out(events: np.ndarray, fraction: np.ndarray, least: float) -> None:
+    """Warn of the groups of events that too few trials found again for a plane,
+    if at least half of them did: a cloud without any fault has others."""
+    groups = [
+        f"{n} events ({part:.3g})"
+        for n, part in zip(events, fraction, strict=True)
+        if part >= 0.5
+    ]
+    warn_events(
+        FitFailedWarning,
+        f"left out, as fewer trials than min_plane_fraction ({least:g}) found them "
+        "again",
+        groups,
+        noun="group(s) of events",
+        count=len(groups),
+    )
 
 
 def _located(catalog, horizontal_uncertainty, depth_uncertainty):
@@ -268,6 +284,7 @@ def fault_planes(
     min_events: int | None = None,
     min_planarity: float | None = None,
     n_trials: int | None = None,
+    min_plane_fraction: float | None = None,
     seed: int | None = None,
     confidence_level: float | None = None,
     horizontal_uncertainty: float | None = None,
@@ -281,8 +298,8 @@ def fault_planes(
     events around each of them have the same orientation. Groups of close
     events (Campello and others 2013) are the planes. ``n_trials`` times this
     is done again with a random half of the events, moved within their
-    location errors, and only planes that come back in at least 80 % of the
-    trials are returned.
+    location errors, and only planes that come back in most of these trials
+    (``min_plane_fraction``) are returned.
 
     `event_planes()` gives the orientation at each event instead, within a
     distance that you choose.
@@ -309,9 +326,13 @@ def fault_planes(
         positions.
     n_trials : int, optional
         The number of trials (default 200).
+    min_plane_fraction : float, optional
+        The part of the trials that must find a plane again (default 0.8,
+        above 0 and at most 1). Lower it to see the planes that a warning says
+        were left out (see the notes).
     seed : int, optional
         Seed of the random numbers (default 0). They decide how sure a plane
-        is, so one that about 80 % of the trials find can come or go with the
+        is, so one with about ``min_plane_fraction`` can come or go with the
         seed. More trials make that rarer. The order of the events changes
         nothing.
     confidence_level : float, optional
@@ -334,6 +355,7 @@ def fault_planes(
           strike and along the dip.
         - ``n_events``: the number of events on it.
         - ``planarity``: the ratio that ``min_planarity`` limits.
+        - ``thickness``: how far its events are from it (m, root mean square).
         - ``normal_uncertainty``: the angle (degrees) around the normal of the
           plane that holds ``confidence_level`` % of its normals in the trials
           that found it.
@@ -364,6 +386,9 @@ def fault_planes(
         If many events have exactly the same depth, as depths that were fixed
         have. They lie on a level plane that is no fault. Depths rounded to 1 km
         do the same where all events are within a few km of depth.
+    FitFailedWarning
+        For groups of events that are left out, as at least half of the trials
+        but fewer than ``min_plane_fraction`` found them again.
 
     Notes
     -----
@@ -384,6 +409,18 @@ def fault_planes(
     about 30 degrees, can come as one plane between them. If a fault zone is
     so thick that the ``max_neighbors`` events around one have no plane, it is
     not found: take more of them.
+
+    **What is left out.** A warning names the groups of events that at least
+    half of the trials found, but fewer than ``min_plane_fraction``. In made-up
+    catalogs of several faults most of them were faults. A lower
+    ``min_plane_fraction`` returns them, but at 0.5 a random cloud of 500
+    events had a plane in 27 % of the cases. Groups that fewer than half of
+    the trials found are not named, and can be faults too.
+
+    **A zone, not a fault.** Compare ``thickness`` with the location errors. If
+    it is several times larger, the plane goes through a zone of several
+    faults or a bent one, however high its ``plane_fraction``. `event_planes()`
+    says more about these.
 
     **Small faults.** Around an event of a fault with fewer events than
     ``max_neighbors``, the nearest ones are also on other faults, and spoil the
@@ -438,6 +475,10 @@ def fault_planes(
     _catalog.check_faults_params(**params)
     events, columns = _located(catalog, horizontal_uncertainty, depth_uncertainty)
     result = _catalog.fault_planes(columns, **params)
+    least = DEFAULTS["fault_planes"].value("min_plane_fraction", min_plane_fraction)
+    _warn_of_left_out(
+        result.pop("left_out_events"), result.pop("left_out_fraction"), least
+    )
     members = pd.DataFrame(
         {"event_id": events, **{k: result.pop(k) for k in ("plane_id", "membership")}}
     )

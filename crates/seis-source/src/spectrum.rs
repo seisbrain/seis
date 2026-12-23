@@ -859,6 +859,28 @@ mod tests {
     }
 
     #[test]
+    fn a_signal_below_the_noise_everywhere_gets_the_smallest_weight() {
+        // log10 of the ratio is negative at every frequency; SourceSpec's
+        // weights are then 1 (PORTING.md, difference 32).
+        let freq: Vec<f64> = (1..=200).map(|k| 0.1 * f64::from(k)).collect();
+        let signal: Vec<f64> = freq.iter().map(|f| 10f64.powf(-0.2 - 0.03 * f)).collect();
+        let grid = [1.0, 3.0, 10.0];
+        let mut spec = Spec {
+            noise: vec![1.0; freq.len()],
+            signal,
+            freq,
+            signal_grid: vec![1.0, f64::NAN, 1.0],
+            noise_grid: vec![1.0; 3],
+        };
+        let (w, snr) = weight(&spec, 0.2, &grid);
+        assert_eq!((w[0], w[2]), (0.001, 0.001));
+        assert!(w[1].is_nan() && snr < 1.0);
+        // Above the noise somewhere, the weights reach 1.
+        spec.signal.iter_mut().for_each(|v| *v *= 10.0);
+        assert_eq!(weight(&spec, 0.2, &grid).0[0], 1.0);
+    }
+
+    #[test]
     fn failures_have_status() {
         let rate = 50.0;
         let x = trace(1000, rate, 10.0);

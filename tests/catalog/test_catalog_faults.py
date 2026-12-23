@@ -13,11 +13,12 @@ from shared import Unreadable
 
 from seis import catalog
 from seis.source import satsi
-from seis.warnings import EventSkippedWarning, PoorFitWarning
+from seis.warnings import EventSkippedWarning, FitFailedWarning, PoorFitWarning
 
 GIVEN = {"horizontal_uncertainty": 10.0, "depth_uncertainty": 20.0}
 PLANES = ["plane_id", "latitude", "longitude", "depth", "strike", "dip", "length"]
-PLANES += ["width", "n_events", "planarity", "normal_uncertainty", "plane_fraction"]
+PLANES += ["width", "n_events", "planarity", "thickness", "normal_uncertainty"]
+PLANES += ["plane_fraction"]
 MEMBERS = ["event_id", "plane_id", "membership"]
 #: Strike, dip, half the side and the centre (north, east, up; m) of faults
 #: that do not meet, with the number of events on each.
@@ -185,6 +186,19 @@ def test_a_thick_fault_zone():
     planes, _ = catalog.fault_planes({"events": located(points)}, **GIVEN)
     assert len(planes) == 1 and planes["n_events"][0] > 270
     assert off(planes, 30.0, 60.0)[0] < 3.0
+    assert planes["thickness"][0] == pytest.approx(300.0 / np.sqrt(12), rel=0.1)
+
+
+def test_the_thickness_of_a_plane():
+    """It is the RMS distance of its events from it."""
+    points, _ = places()
+    planes, members = catalog.fault_planes({"events": located(points)}, **GIVEN)
+    for plane in planes.itertuples():
+        on = points[members["plane_id"] == plane.plane_id]
+        across = normal(np.array(plane.strike), np.array(plane.dip))
+        away = (on - on.mean(axis=0)) @ across
+        # (The vertical turns across the catalog.)
+        assert plane.thickness == pytest.approx(np.sqrt(np.mean(away**2)), rel=1e-3)
 
 
 def test_two_faults_do_not_become_one():
@@ -204,6 +218,42 @@ def test_no_fault_at_all():
         cloud = located(rng.uniform(-0.5, 0.5, (300, 3)) * scale)
         planes, members = catalog.fault_planes({"events": cloud}, n_trials=50, **GIVEN)
         assert len(planes) == 0 and len(members) == 300
+
+
+def test_planes_that_too_few_trials_find():
+    """A warning tells of them, and a lower limit returns them."""
+    rng = np.random.default_rng(1)
+    points = [on_fault(rng, 40, 110.0, 50.0, 300.0), rng.uniform(-1500, 1500, (20, 3))]
+    points = np.concatenate(points)
+    events = {"events": located(points + rng.normal(size=points.shape) * [10, 10, 20])}
+    with pytest.warns(FitFailedWarning, match="1 group.* left out") as told:
+        planes, members = catalog.fault_planes(events, **GIVEN)
+    assert len(planes) == 0 and (members["plane_id"] == -1).all()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        planes, members = catalog.fault_planes(events, min_plane_fraction=0.5, **GIVEN)
+    (plane,) = planes.itertuples()
+    assert off(planes, 110.0, 50.0)[0] < 3.0
+    assert 0.5 < plane.plane_fraction < 0.8
+    assert plane.n_events == np.sum(members["plane_id"] == 0)
+    said = (
+        f"(0.8) found them again: {plane.n_events} events ({plane.plane_fraction:.3g})"
+    )
+    assert str(told[0].message).endswith(said)
+
+
+def test_no_warning_of_groups_that_few_trials_find():
+    """Such groups are in any large cloud."""
+    cloud = np.random.default_rng(0).uniform(-1500, 1500, (500, 3))
+    events = {"events": located(cloud)}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        planes, _ = catalog.fault_planes(events, n_trials=50, **GIVEN)
+        weak, _ = catalog.fault_planes(
+            events, n_trials=50, min_plane_fraction=0.01, **GIVEN
+        )
+    assert len(planes) == 0
+    assert len(weak) > 0 and (weak["plane_fraction"] < 0.5).all()
 
 
 @pytest.mark.parametrize("which", ["event_planes", "fault_planes"])
@@ -335,6 +385,7 @@ def test_keywords_are_checked_before_the_catalog_is_read():
         "min_events": 3,
         "min_planarity": np.nan,
         "n_trials": 0,
+        "min_plane_fraction": 0.0,
         "confidence_level": 0.0,
         "horizontal_uncertainty": -1.0,
         "depth_uncertainty": np.inf,
@@ -350,6 +401,7 @@ def test_defaults_and_levels():
         "min_events": 10,
         "min_planarity": 5.0,
         "n_trials": 200,
+        "min_plane_fraction": 0.8,
         "seed": 0,
         "confidence_level": 95.0,
     }

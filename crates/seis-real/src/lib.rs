@@ -102,14 +102,26 @@ pub struct Resolved {
     pub s_window: f64,
     /// The interevent time used (s; at least `nrt` S windows).
     pub min_interevent_time: f64,
-    /// Events whose nearest station is farther are dropped (km; `dxmin`).
+    /// Events whose nearest station is farther are dropped (km; `dxmin`;
+    /// infinite without `nxd`).
     pub max_nearest_distance: f64,
+    /// The deepest depth searched (km): `max_depth` with the relocation, else
+    /// the deepest node.
+    pub max_depth: f64,
     /// Grid nodes in latitude, longitude and depth.
     pub grid_shape: (usize, usize, usize),
     /// Candidate events of the search (before any selection).
     pub n_candidates: usize,
     /// Events after the time selection (before the pick selection).
     pub n_selected: usize,
+    /// Events left out only because the origin times of their picks spread by
+    /// more than `std0`, in the search (those within the P travel time across
+    /// the grid count as one, and as none beside a selected event) or after
+    /// the pick selection.
+    pub n_spread: usize,
+    /// Selected events dropped because their nearest station is beyond
+    /// `max_nearest_distance`.
+    pub n_too_far: usize,
 }
 
 /// One pick of an event.
@@ -523,9 +535,12 @@ pub fn associate(
                 s_window: f64::NAN,
                 min_interevent_time: f64::NAN,
                 max_nearest_distance: f64::NAN,
+                max_depth: config.max_depth,
                 grid_shape: (0, 0, 0),
                 n_candidates: 0,
                 n_selected: 0,
+                n_spread: 0,
+                n_too_far: 0,
             };
             return empty(r);
         }
@@ -597,7 +612,8 @@ pub fn associate(
     if tint < config.nrt * stw {
         tint = config.nrt * stw;
     }
-    let dxmin = config.nxd * gcarc0 * KM_PER_DEG;
+    let nxd = config.nxd.or(legacy.then_some(0.5));
+    let dxmin = nxd.map_or(f64::INFINITY, |nxd| nxd * gcarc0 * KM_PER_DEG);
     let nlat = (2.0 * rx / dx + 1.0) as i64;
     let nlon = (2.0 * rx2 / dx2 + 1.0) as i64;
     let ndep = (rh / dh + 1.0) as i64;
@@ -644,9 +660,16 @@ pub fn associate(
         s_window: stw,
         min_interevent_time: tint,
         max_nearest_distance: dxmin,
+        max_depth: if config.sanum > 0 {
+            rh
+        } else {
+            (ndep - 1) as f64 * dh
+        },
         grid_shape: (shape[0], shape[1], shape[2]),
         n_candidates: 0,
         n_selected: 0,
+        n_spread: 0,
+        n_too_far: 0,
     };
     let mut ctx = Ctx {
         legacy,
@@ -666,11 +689,17 @@ pub fn associate(
     if gcarc0.is_nan() || gcarc0 <= 0.0 || shape.contains(&0) {
         return empty(ctx.r);
     }
-    let candidates = search::search(&ctx);
+    let (candidates, spread) = search::search(&ctx);
     ctx.r.n_candidates = candidates.len();
     let selected = select::reselect_final(&ctx, candidates);
     ctx.r.n_selected = selected.len();
-    let events = select::collect(&ctx, &selected, stations);
+    // A stray pick beside an event may start the search at a node far from it,
+    // whose origin time is off by up to the travel time across the grid.
+    let across = 2.0 * rx * KM_PER_DEG / vp0;
+    ctx.r.n_spread = select::count_apart(spread, &selected, tint.max(across));
+    let (events, far, spread) = select::collect(&ctx, &selected, stations);
+    ctx.r.n_too_far = far;
+    ctx.r.n_spread += spread;
     let events = anneal::relocate(&ctx, events);
     Ok(Association {
         events,

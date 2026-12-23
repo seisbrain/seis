@@ -231,6 +231,12 @@ fn is_on(c: f64) -> bool {
     c > 0.0 && c < f64::INFINITY
 }
 
+/// Whether a separation (km) is beyond the distance cutoff `wd`, by more
+/// than a micrometre: rounding does not decide on a pair at the cutoff.
+fn is_beyond(separation: f64, wd: f64) -> bool {
+    separation > wd + 1e-9
+}
+
 /// Default iteration sets for the data used: three (catalog or
 /// cross-correlation data) or four (both) sets of four iterations, adapted
 /// from the HypoDD examples. Each set tightens the residual cutoff (none,
@@ -308,11 +314,6 @@ pub struct HypoddConfig {
     pub cluster: usize,
     /// ID: events to relocate (empty = all).
     pub event_ids: Vec<i64>,
-    /// Report LSQR error estimates (Paige-Saunders standard errors times
-    /// [`ERROR_SCALE`]). They are NaN by default: the user guide calls
-    /// LSQR errors not meaningful, and these do not reproduce the
-    /// original's values (PORTING.md).
-    pub lsqr_errors: bool,
 }
 
 impl HypoddConfig {
@@ -336,7 +337,6 @@ impl HypoddConfig {
             model,
             cluster: 0,
             event_ids: Vec::new(),
-            lsqr_errors: false,
         }
     }
 
@@ -443,7 +443,7 @@ pub struct EventResults {
     pub initial_y: Vec<f64>,
     /// Initial depth offset (m).
     pub initial_z: Vec<f64>,
-    /// East error (m; SVD, or LSQR with [`HypoddConfig::lsqr_errors`]).
+    /// East error (m; SVD only, NaN with LSQR).
     pub ex: Vec<f64>,
     /// North error (m).
     pub ey: Vec<f64>,
@@ -664,6 +664,9 @@ pub struct SelectionDetail {
     /// weight and, for cross-correlation data, a known origin time
     /// correction.
     pub station_distance: usize,
+    /// Observations dropped because their events are farther apart than the
+    /// distance cutoff of the first iteration set (WDCC, WDCT).
+    pub distance_cutoff: usize,
 }
 
 /// Result of [`relocate`].
@@ -768,6 +771,61 @@ fn fail(out: &mut EventResults, e: usize, status: EventStatus, row: usize) {
     }
 }
 
+/// Apply the distance cutoffs of the first iteration set (WDCC, WDCT) to
+/// `obs` at the catalog locations, before the clusters are formed, as hypoDD
+/// does while it reads the data (black-box finding, PORTING.md, *First
+/// distance cutoff*): the pairs beyond the cutoff of a data type lose their
+/// observations of that type for good, also when the set has no iterations.
+/// Events left without any get the status [`EventStatus::RemovedByCutoff`].
+/// Returns the number of observations dropped.
+fn first_distance_cutoff(
+    events: &EventsRef<'_>,
+    sets: &[IterationSet],
+    obs: &mut Vec<Obs>,
+    res: &mut EventResults,
+) -> usize {
+    let Some((wd_cc, wd_ct)) = sets
+        .first()
+        .map(|s| (s.wd_cc, s.wd_ct))
+        .filter(|&(cc, ct)| is_on(cc) || is_on(ct))
+    else {
+        return 0;
+    };
+    // In a frame about the pair, so that the distance is true wherever the
+    // pair is in the catalog.
+    let separation = |a: usize, b: usize| {
+        let at = [a, b].map(|e| (events.lat[e], events.lon[e]));
+        let frame = LocalFrame::centroid(at.into_iter());
+        let [p, q] = at.map(|(lat, lon)| frame.to_xy(lat, lon));
+        geom::norm(&[p.0 - q.0, p.1 - q.1, events.depth[a] - events.depth[b]])
+    };
+    let mut had = vec![false; events.len()];
+    let mut has = vec![false; events.len()];
+    let before = obs.len();
+    // The rows of a pair follow each other, so its separation is kept.
+    let mut last = (usize::MAX, usize::MAX, 0.0);
+    obs.retain(|o| {
+        let wd = if o.cc { wd_cc } else { wd_ct };
+        let kept = !is_on(wd) || {
+            if (last.0, last.1) != (o.ev1, o.ev2) {
+                last = (o.ev1, o.ev2, separation(o.ev1, o.ev2));
+            }
+            !is_beyond(last.2, wd)
+        };
+        for e in [o.ev1, o.ev2] {
+            had[e] = true;
+            has[e] |= kept;
+        }
+        kept
+    });
+    for e in 0..events.len() {
+        if had[e] && !has[e] {
+            res.status[e] = EventStatus::RemovedByCutoff.code();
+        }
+    }
+    before - obs.len()
+}
+
 /// Relocate events with double differences.
 ///
 /// `ct` and `cc` are the catalog and cross-correlation differential times
@@ -822,12 +880,14 @@ pub fn relocate_counted(
     }
     let pending = |res: &EventResults, e: usize| res.status[e] == EventStatus::Unlinked.code();
     // Bad data rows fail both of their events, unless they are too light to
-    // be used.
+    // be used or one of the events takes no part. Which events do is settled
+    // before the first row, so that the order of the rows doesn't matter.
+    let candidate: Vec<bool> = (0..n).map(|i| pending(res, i)).collect();
     if let Some(ct) = &ct {
         for k in 0..ct.len() {
             let (a, b) = (ct.ev1[k] as usize, ct.ev2[k] as usize);
             let light = ct.weight[k] < MIN_DATA_WEIGHT;
-            if !light && !ct.is_valid(k) && pending(res, a) && pending(res, b) {
+            if !light && !ct.is_valid(k) && candidate[a] && candidate[b] {
                 fail(res, a, EventStatus::InvalidCatalogDt, k);
                 fail(res, b, EventStatus::InvalidCatalogDt, k);
             }
@@ -837,7 +897,7 @@ pub fn relocate_counted(
         for k in 0..cc.len() {
             let (a, b) = (cc.ev1[k] as usize, cc.ev2[k] as usize);
             let light = cc.weight[k] < MIN_DATA_WEIGHT;
-            if !light && !cc.is_valid(k) && pending(res, a) && pending(res, b) {
+            if !light && !cc.is_valid(k) && candidate[a] && candidate[b] {
                 fail(res, a, EventStatus::InvalidCrossDt, k);
                 fail(res, b, EventStatus::InvalidCrossDt, k);
             }
@@ -960,6 +1020,8 @@ pub fn relocate_counted(
         });
         out.selection.pair_station_distance = before - obs.len();
     }
+    detail.distance_cutoff =
+        first_distance_cutoff(&events, &config.iterations, &mut obs, &mut out.events);
     if config.max_gap > 0.0 && config.max_gap < 360.0 {
         let mut az: std::collections::HashMap<(usize, usize), Vec<f64>> =
             std::collections::HashMap::new();
@@ -1239,6 +1301,9 @@ struct ClusterState {
     pos: Vec<[f64; 3]>,
     tau: Vec<f64>,
     active: Vec<bool>,
+    /// Events that the last attempt at the current iteration removed as air
+    /// quakes: their data still count in the next residual cutoff.
+    just_removed: Vec<bool>,
     /// Why an inactive event left the cluster.
     removed: Vec<Option<EventStatus>>,
     /// Observations not yet removed by a residual or distance cutoff;
@@ -1256,6 +1321,13 @@ impl ClusterState {
     /// Whether observation `o` (index `l`) can still be used.
     fn usable(&self, l: usize, o: &Obs) -> bool {
         self.alive[l] && self.active[o.ev1] && self.active[o.ev2]
+    }
+
+    /// Whether observation `o` (index `l`) was in use before the current
+    /// attempt at an iteration: usable, or of an air quake just removed.
+    fn in_use_before(&self, l: usize, o: &Obs) -> bool {
+        let was = |e: usize| self.active[e] || self.just_removed[e];
+        self.alive[l] && was(o.ev1) && was(o.ev2)
     }
 }
 
@@ -1334,6 +1406,7 @@ fn relocate_cluster(
         },
         tau: vec![0.0; n],
         active: vec![true; n],
+        just_removed: vec![false; n],
         removed: vec![None; n],
         alive: vec![true; obs.len()],
         err: vec![[f64::NAN; 4]; n],
@@ -1359,7 +1432,7 @@ fn relocate_cluster(
                 let rays = {
                     let mut needed = vec![false; keys.len()];
                     for (l, o) in obs.iter().enumerate() {
-                        if state.usable(l, o) {
+                        if state.in_use_before(l, o) {
                             needed[ray_of[l].0] = true;
                             needed[ray_of[l].1] = true;
                         }
@@ -1455,6 +1528,7 @@ fn relocate_cluster(
                     state.tau = before_tau;
                     for &k in &aq {
                         state.deactivate(k, EventStatus::AirQuake);
+                        state.just_removed[k] = true;
                     }
                     log.successful.push(successful as i64);
                     for col in [
@@ -1773,6 +1847,10 @@ fn distance_weight(ratio: f64, cc: bool) -> f64 {
 
 /// Residuals, separations and weights of all observations for one
 /// iteration; applies the distance and residual cutoffs (permanently).
+/// The MAD of a residual cutoff is taken over the data that were in use
+/// before, those of air quakes just removed included, and those that the
+/// distance cutoff removes in this call unless `first` (black-box finding,
+/// PORTING.md, *Cutoff c*).
 /// The distance cutoff WDCC or WDCT removes the pairs beyond it. Until an
 /// iteration of the cluster has succeeded (`first`; an iteration repeated
 /// without its air quakes is still the first) it leaves the weights of the
@@ -1793,8 +1871,10 @@ fn weigh(
     let m = obs.len();
     let mut residual = vec![0.0; m];
     let mut weight = vec![0.0; m];
+    // The rows that the residual cutoffs are taken over.
+    let mut counts = vec![false; m];
     for (l, o) in obs.iter().enumerate() {
-        if !state.usable(l, o) {
+        if !state.in_use_before(l, o) {
             continue;
         }
         let (r1, r2) = ray_of[l];
@@ -1804,27 +1884,34 @@ fn weigh(
             state.tau[o.ev1],
             state.tau[o.ev2],
         );
+        let prior = o.weight * set.type_weight(o.kind());
+        counts[l] = prior > 0.0;
+        if !state.usable(l, o) {
+            continue;
+        }
         let wd = if o.cc { set.wd_cc } else { set.wd_ct };
         let mut taper = 1.0;
         if is_on(wd) {
             let separation = geom::norm(&sub(&state.pos[o.ev1], &state.pos[o.ev2]));
-            if separation > wd {
+            if is_beyond(separation, wd) {
                 state.alive[l] = false;
+                counts[l] &= !first;
                 continue;
             }
             if !first {
                 taper = distance_weight(separation / wd, o.cc);
             }
         }
-        weight[l] = o.weight * set.type_weight(o.kind()) * taper;
+        weight[l] = prior * taper;
     }
+    state.just_removed.fill(false);
     for is_cc in [true, false] {
         let wr = if is_cc { set.wr_cc } else { set.wr_ct };
         if !is_on(wr) {
             continue;
         }
         let class: Vec<usize> = (0..m)
-            .filter(|&l| obs[l].cc == is_cc && state.usable(l, &obs[l]))
+            .filter(|&l| obs[l].cc == is_cc && counts[l])
             .collect();
         reweight(&residual, &mut weight, &class, wr);
     }
@@ -1839,17 +1926,12 @@ fn weigh(
     Weighting { residual, weight }
 }
 
-/// Misfit reweighting of one class of data (`class`: its rows) with the
-/// cutoff parameter `wr` (WRCC or WRCT): the cutoff comes from the
-/// residuals of the rows that still carry weight (black-box finding), and
-/// each weight is multiplied by the tricube of its uncentred residual
+/// Misfit reweighting of one class of data with the cutoff parameter `wr`
+/// (WRCC or WRCT): the cutoff comes from the residuals of the rows `class`,
+/// and each weight is multiplied by the tricube of its uncentred residual
 /// (as the residual enters eq. 15 of Waldhauser & Ellsworth, 2000).
 fn reweight(residual: &[f64], weight: &mut [f64], class: &[usize], wr: f64) {
-    let res: Vec<f64> = class
-        .iter()
-        .filter(|&&l| weight[l] > 0.0)
-        .map(|&l| residual[l])
-        .collect();
+    let res: Vec<f64> = class.iter().map(|&l| residual[l]).collect();
     let cutoff = residual_cutoff(wr, &res);
     for &l in class {
         weight[l] *= misfit_weight(residual[l], cutoff);
@@ -1980,15 +2062,9 @@ fn solve_iteration(
                     ..Default::default()
                 },
             )?;
-            // Paige & Saunders' standard errors, only on request: the user
-            // guide warns that LSQR errors are not meaningful, and they do
-            // not reproduce the oracle's values.
-            let se: Vec<f64> = if cfg.lsqr_errors {
-                l.se.iter().map(|v| ERROR_SCALE * v).collect()
-            } else {
-                vec![f64::NAN; ncols]
-            };
-            (l.x, se, l.acond, norms, scale)
+            // No errors: LSQR's own standard errors are far too small
+            // (PORTING.md, *LSQR errors*).
+            (l.x, vec![f64::NAN; ncols], l.acond, norms, scale)
         }
     };
     for (j, &k) in act.iter().enumerate() {
@@ -2070,16 +2146,14 @@ mod tests {
         assert!(weight.iter().all(|&w| w > 0.7));
     }
 
-    /// The MAD of the cutoff is taken over the rows that still carry
-    /// weight (black-box finding, PORTING.md): a zero-weighted outlier
-    /// does not widen it.
+    /// The cutoff is a multiple of the MAD of the rows it is given, and
+    /// leaves the others alone.
     #[test]
-    fn reweighting_cutoff_ignores_unweighted_rows() {
+    fn reweighting_cutoff() {
         let residual = [0.0, 0.01, -0.01, 0.02, -0.02, 5.0];
-        let mut weight = [1.0, 1.0, 1.0, 1.0, 1.0, 0.0];
-        reweight(&residual, &mut weight, &[0, 1, 2, 3, 4, 5], 3.0);
-        // MAD 0.01 s over the five weighted rows (0.015 s with the
-        // outlier).
+        let mut weight = [1.0; 6];
+        reweight(&residual, &mut weight, &[0, 1, 2, 3, 4], 3.0);
+        // MAD 0.01 s over the five rows (0.015 s with the outlier).
         let cutoff = 3.0 * 0.01 / MAD_GAUSSIAN;
         assert_abs_diff_eq!(weight[3], misfit_weight(0.02, cutoff), epsilon = 1e-12);
         assert_abs_diff_eq!(
@@ -2087,11 +2161,95 @@ mod tests {
             (1.0f64 - (0.02 / cutoff).powi(3)).powi(3),
             epsilon = 1e-12
         );
-        assert_eq!(weight[5], 0.0);
+        assert_eq!(weight[5], 1.0);
         // A cutoff below 1 is in seconds, whatever the residuals.
         let mut weight = [1.0; 6];
         reweight(&residual, &mut weight, &[0, 1, 2, 3, 4, 5], 0.04);
         assert_abs_diff_eq!(weight[3], misfit_weight(0.02, 0.04), epsilon = 1e-12);
+    }
+
+    /// The MAD of a residual cutoff is taken over the data in use before the
+    /// iteration (black-box finding, PORTING.md, *Cutoff c*): those that the
+    /// distance cutoff removes in it, except in the first iteration, and
+    /// those of air quakes just removed count; those without a weight, or
+    /// removed before, do not.
+    #[test]
+    fn residual_cutoff_counts_the_data_dropped_in_the_iteration() {
+        // Events 0 and 1 are 0.1 km apart, 2 is 3 km away, 3 near 0. The S
+        // data have a type weight of 0.
+        let row = |ev1, ev2, dt, phase| Obs {
+            ev1,
+            ev2,
+            station: 0,
+            phase,
+            cc: true,
+            dt,
+            weight: 1.0,
+            input_row: 0,
+        };
+        let obs = [
+            row(0, 1, 0.01, Phase::P),
+            row(0, 1, -0.01, Phase::P),
+            row(0, 1, 0.02, Phase::P),
+            row(0, 2, 0.3, Phase::P),  // beyond the distance cutoff
+            row(1, 2, -0.4, Phase::P), // beyond it
+            row(0, 3, 0.2, Phase::P),  // of the event removed as an air quake
+            row(0, 1, 7.0, Phase::S),  // without a weight
+            row(0, 1, 9.0, Phase::P),  // removed before
+        ];
+        let ray = Ray {
+            time: 1.0,
+            dtdx: 0.0,
+            dtdy: 0.0,
+            dtdz: 0.1,
+            takeoff: 90.0,
+            azimuth: 0.0,
+            refracted: false,
+        };
+        let set = IterationSet {
+            wt_ccs: 0.0,
+            wr_cc: 6.0,
+            wd_cc: 0.5,
+            ..Default::default()
+        };
+        let state = |just_removed| ClusterState {
+            pos: vec![
+                [0.0, 0.0, 5.0],
+                [0.1, 0.0, 5.0],
+                [3.0, 0.0, 5.0],
+                [0.0, 0.1, 5.0],
+            ],
+            tau: vec![0.0; 4],
+            active: vec![true, true, true, false],
+            just_removed: vec![false, false, false, just_removed],
+            removed: vec![None; 4],
+            alive: vec![true, true, true, true, true, true, true, false],
+            err: vec![[f64::NAN; 4]; 4],
+        };
+        let ray_of = vec![(0, 0); obs.len()];
+        for (first, just_removed, counted) in [
+            (false, true, vec![0.01, -0.01, 0.02, 0.3, -0.4, 0.2]),
+            (false, false, vec![0.01, -0.01, 0.02, 0.3, -0.4]),
+            // The first iteration drops the pairs beyond WDCC beforehand.
+            (true, true, vec![0.01, -0.01, 0.02, 0.2]),
+        ] {
+            let mut state = state(just_removed);
+            let w = weigh(&obs, &ray_of, &[ray], &mut state, &set, first, true);
+            let taper = if first {
+                1.0
+            } else {
+                distance_weight(0.2, true)
+            };
+            let cutoff = residual_cutoff(6.0, &counted);
+            let kept = [0.01, -0.01, 0.02].map(|r| taper * misfit_weight(r, cutoff));
+            for (got, want) in w.weight.iter().zip(kept) {
+                assert_abs_diff_eq!(*got, want, epsilon = 1e-12);
+            }
+            assert_eq!(w.weight[3..], [0.0; 5]);
+            // The air quake's data count once.
+            assert_eq!(state.just_removed, [false; 4]);
+            assert_eq!(state.alive[..5], [true, true, true, false, false]);
+        }
     }
 
     #[test]
@@ -2274,20 +2432,9 @@ mod tests {
         );
         assert!(b.events.n_cc_p.iter().all(|&n| n > 0));
         assert!(b.iterations.cnd.iter().all(|&c| c > 0.0));
-        // LSQR errors only on request.
+        // LSQR gives no errors.
         assert!(b.events.ex.iter().all(|v| v.is_nan()));
         assert!(b.iterations.mean_ex.iter().all(|v| v.is_nan()));
-        let c = run(
-            &s,
-            Some(&ct),
-            Some(&cc),
-            &HypoddConfig {
-                lsqr_errors: true,
-                ..lsq
-            },
-        );
-        assert!(c.events.ex.iter().all(|v| v.is_finite() && *v > 0.0));
-        assert_eq!(c.events.lat, b.events.lat);
     }
 
     #[test]
@@ -2470,17 +2617,143 @@ mod tests {
 
     #[test]
     fn distance_cutoff_removal_is_permanent() {
-        // Set 1 cuts cc data beyond 1 m (all of it); set 2 has no cutoff.
-        // Event 7's data must not come back.
+        // Set 2 cuts cc data beyond 1 m (all of it); set 3 has no cutoff.
+        // Event 7's data must not come back. (A cutoff in set 1 acts before
+        // the clusters: `first_distance_cutoff_comes_before_the_clusters`.)
         let (s, ct, cc) = permanence_setup();
         let mut cut = set(1, 0.0);
         cut.wd_cc = 1e-3;
-        let mut cfg = config(Solver::Svd, DataTypes::Both, vec![cut, set(3, 0.0)]);
+        let sets = vec![set(1, 0.0), cut, set(3, 0.0)];
+        let mut cfg = config(Solver::Svd, DataTypes::Both, sets);
         cfg.obs_ct = 0;
         let r = run(&s, Some(&ct), Some(&cc), &cfg);
         assert_eq!(r.events.status[7], EventStatus::RemovedByCutoff.code());
         assert!(r.residuals.kind.iter().all(|&k| k > 2));
         assert_eq!(*r.iterations.cc_pct.last().unwrap(), 0.0);
+    }
+
+    #[test]
+    fn first_distance_cutoff_comes_before_the_clusters() {
+        // Events 0 to 3 moved 5 km north, so that no pair across the gap is
+        // within 3 km and every other one is.
+        let mut s = scenario(8);
+        let (lat, lon) = (s.catalog.lat[0], s.catalog.lon[0]);
+        for e in 0..8 {
+            s.catalog.lat[e] = lat + if e < 4 { 0.045 } else { 0.0 } + 1e-3 * e as f64;
+            s.catalog.lon[e] = lon;
+            s.catalog.depth[e] = 8.0;
+        }
+        let ct = s.catalog_dt();
+        let cc = cross_of(&ct);
+        let across = |a: i64, b: i64| (a < 4) != (b < 4);
+        let n = (0..ct.len())
+            .filter(|&k| across(ct.ev1[k], ct.ev2[k]))
+            .count();
+        let go = |cc_too: bool, cfg: &HypoddConfig| {
+            relocate_counted(
+                s.catalog.view(),
+                s.stations.view(),
+                Some(ct.view()),
+                cc_too.then(|| cc.view()),
+                cfg,
+            )
+            .unwrap()
+        };
+        let cut = |wd_cc: f64, wd_ct: f64| IterationSet {
+            wd_cc,
+            wd_ct,
+            ..set(1, 1.0)
+        };
+        let clusters = |r: &Relocation| r.clusters.n_events.clone();
+        let with = |sets| config(Solver::Lsqr, DataTypes::Catalog, sets);
+
+        // Without a cutoff, and with it in the second set only, one cluster.
+        for sets in [vec![set(1, 1.0)], vec![set(1, 1.0), cut(-9.0, 3.0)]] {
+            let (r, detail) = go(false, &with(sets));
+            assert_eq!((clusters(&r), detail.distance_cutoff), (vec![8], 0));
+        }
+        // In the first set two, also when that set has no iterations, and with
+        // no cutoff after it the dropped pairs stay away.
+        for niter in [1, 0] {
+            let first = IterationSet {
+                niter,
+                ..cut(-9.0, 3.0)
+            };
+            let (r, detail) = go(false, &with(vec![first, set(1, 1.0)]));
+            assert_eq!((clusters(&r), detail.distance_cutoff), (vec![4, 4], n));
+            let used = &r.residuals;
+            assert!((0..used.ev1.len()).all(|k| !across(used.ev1[k], used.ev2[k])));
+        }
+        // Each cutoff acts on its own data: WDCC leaves catalog pairs alone.
+        let mut both = with(vec![cut(3.0, -9.0)]);
+        both.data = DataTypes::Both;
+        let (r, detail) = go(true, &both);
+        assert_eq!((clusters(&r), detail.distance_cutoff), (vec![8], n));
+        both.iterations = vec![cut(3.0, 3.0)];
+        let (r, detail) = go(true, &both);
+        assert_eq!((clusters(&r), detail.distance_cutoff), (vec![4, 4], 2 * n));
+        // A pair at the cutoff stays: events 0 and 7, the nearest across the
+        // gap; just below it goes too.
+        let ends = [0, 7].map(|e| (s.catalog.lat[e], s.catalog.lon[e]));
+        let frame = LocalFrame::centroid(ends.into_iter());
+        let [p, q] = ends.map(|(lat, lon)| frame.to_xy(lat, lon));
+        let apart = geom::norm(&[p.0 - q.0, p.1 - q.1, 0.0]);
+        let pair = (0..ct.len())
+            .filter(|&k| (ct.ev1[k], ct.ev2[k]) == (0, 7))
+            .count();
+        assert!(pair > 0);
+        for (wd, dropped) in [(apart, n - pair), (apart * (1.0 - 1e-9), n)] {
+            let (_, detail) = go(false, &with(vec![cut(-9.0, wd)]));
+            assert_eq!(detail.distance_cutoff, dropped);
+        }
+        // Permanence and the class, where the clusters do not decide: the
+        // pairs across keep the other class, so that all stay one cluster,
+        // and the second set has no cutoff.
+        for (wd_cc, wd_ct, left) in [(3.0, -9.0, [3, 4]), (-9.0, 3.0, [1, 2])] {
+            let first = IterationSet {
+                niter: 0,
+                ..cut(wd_cc, wd_ct)
+            };
+            both.iterations = vec![first, set(1, 1.0)];
+            let (r, _) = go(true, &both);
+            assert_eq!(clusters(&r), vec![8]);
+            let d = &r.residuals;
+            let mut rows: Vec<i64> = (0..d.kind.len())
+                .filter(|&k| across(d.ev1[k], d.ev2[k]))
+                .inspect(|&k| assert!(left.contains(&d.kind[k])))
+                .map(|k| d.input_row[k])
+                .collect();
+            rows.sort_unstable();
+            let want = (0..ct.len()).filter(|&k| across(ct.ev1[k], ct.ev2[k]));
+            assert_eq!(rows, want.map(|k| k as i64).collect::<Vec<_>>());
+        }
+        // Rounding decides nothing: 300 m between depths stay within 0.3 km
+        // in any datum.
+        let mut deep = s.clone();
+        for shift in [0.0, 1.5, -0.7] {
+            for e in 0..8 {
+                (deep.catalog.lat[e], deep.catalog.lon[e]) = (lat, lon);
+                deep.catalog.depth[e] = shift + if e < 4 { 2.6 } else { 2.9 };
+            }
+            let cfg = with(vec![cut(-9.0, 0.3)]);
+            let (_, detail) = relocate_counted(
+                deep.catalog.view(),
+                s.stations.view(),
+                Some(ct.view()),
+                None,
+                &cfg,
+            )
+            .unwrap();
+            assert_eq!(detail.distance_cutoff, 0, "{shift}");
+        }
+        // Events that lose all their data say so, and are in no cluster.
+        let (r, detail) = go(false, &with(vec![cut(-9.0, 1e-3)]));
+        assert_eq!(detail.distance_cutoff, ct.len());
+        assert!(clusters(&r).is_empty());
+        assert_eq!(
+            r.events.status,
+            vec![EventStatus::RemovedByCutoff.code(); 8]
+        );
     }
 
     #[test]
@@ -2985,6 +3258,37 @@ mod tests {
         assert_eq!(relocated(&r), vec![1, 6, 7]);
         assert!(r.selection.bad_station > 0);
         assert!(r.residuals.station.iter().all(|&k| k != 3));
+        // A second bad row of event 2 fails its other event too, whichever
+        // of the two rows comes first, in one table or in both; the bad row
+        // with event 0, which takes no part, fails nothing.
+        let mut twice = ct.clone();
+        for (a, b) in [(2, 6), (0, 7)] {
+            let k = (0..ct.len())
+                .find(|&k| ct.ev1[k] == a && ct.ev2[k] == b)
+                .unwrap();
+            twice.tt1[k] = f64::NAN;
+        }
+        let mut backwards = twice.clone();
+        let b = &mut backwards;
+        for column in [&mut b.tt1, &mut b.tt2, &mut b.weight] {
+            column.reverse();
+        }
+        for column in [&mut b.ev1, &mut b.ev2, &mut b.station, &mut b.phase] {
+            column.reverse();
+        }
+        let mut across = cc.clone();
+        across.dt[(0..cc.len())
+            .find(|&k| cc.ev1[k] == 2 && cc.ev2[k] == 6)
+            .unwrap()] = f64::NAN;
+        for (ct, cc, code) in [
+            (twice, &cc, 3),
+            (backwards, &cc, 3),
+            (ct.clone(), &across, 4),
+        ] {
+            let r = run(&s, Some(&ct), Some(cc), &cfg);
+            assert_eq!(relocated(&r), vec![1, 7]);
+            assert_eq!(r.events.status[2..7], [3, 3, 4, 4, code]);
+        }
         // Rows too light to be used fail nothing.
         ct.weight[row] = 9e-6;
         cc.weight[crow] = 0.0;

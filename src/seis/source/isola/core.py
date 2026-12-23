@@ -516,7 +516,8 @@ def moment_tensors(
         so no default would suit. Without ``store``, ``freqmax`` must lie
         in the store's flat band, a quarter of the sampling rate.
     store : seis.greens.Store, optional
-        A layered store covering the trial sources and stations, used
+        A layered store covering the stations' distances and the trial
+        sources' depths below each station's model top (``datum``), used
         instead of one computed from ``velocity_model``.
     station_settings : DataFrame, optional
         The stations to use: columns network and station, and optionally
@@ -656,7 +657,7 @@ def moment_tensors(
     only, not the errors of the velocity model and the location, which
     are larger for most events with a good signal: in a test with a model
     5 to 10 % off and an epicentre 4 km off, the true errors were 6 times
-    the stated ones with the default covariance and 35 times with
+    the stated ones with the default covariance and 34 times with
     ``"noise"``. The spread of the solutions with other models shows them.
     A comment records the variance reduction, the condition number, the
     trial source and time shift, the three stations with the lowest
@@ -792,7 +793,7 @@ def moment_tensors(
         points = points.reset_index(drop=True)
         if trial is not None:  # (of those that are searched)
             points = C.with_edges(points)
-        if store is not None and (why := _too_shallow(store, points, rec, datum)):
+        if store is not None and (why := _beyond_store(store, points, rec, datum)):
             skipped.append(f"{origin.event_id} ({why})")
             continue
         try:
@@ -900,7 +901,7 @@ def _catalog_options(**values) -> dict[str, Any]:
     return out
 
 
-def _too_shallow(store, points: pd.DataFrame, rec, datum: float | None) -> str | None:
+def _beyond_store(store, points: pd.DataFrame, rec, datum: float | None) -> str | None:
     """Why ``store`` cannot be used: the trial sources, below the model's top at
     each station, are not all among its source depths; None if they are."""
     depth = points["depth"].to_numpy()
@@ -930,7 +931,9 @@ def _before_s(rec, origin, model) -> list[str]:
     late = np.hypot(dist, depth) > fastest * end
     if not late.any():
         return []
-    return [f"{origin.event_id} ({end.max():.3g} s; {late.sum()} of {len(late)})"]
+    return [
+        f"{origin.event_id} ({end.max():.3g} s; {late.sum()} of {len(late)} stations)"
+    ]
 
 
 def _invert(

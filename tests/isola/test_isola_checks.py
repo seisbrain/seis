@@ -166,12 +166,12 @@ def test_the_default_window_holds_the_s_waves(windows):
     # an S wave from 8 km depth takes 10.0 s to the nearest station; the records'
     # first samples are 0.4 s after the origin time
     (message,) = said[ShortWindowWarning]
-    assert "(9.9 s; 5 of 5)" in message and "window_length=" in message
+    assert "(9.9 s; 5 of 5 stations)" in message and "window_length=" in message
 
 
 def test_a_given_window_that_ends_before_the_s_waves(windows):
     (message,) = run(dataset().stream, window_length=11.5)[1][ShortWindowWarning]
-    assert "(11.4 s; 3 of 5)" in message
+    assert "(11.4 s; 3 of 5 stations)" in message
     assert ShortWindowWarning not in run(dataset().stream, window_length=30.0)[1]
     assert windows == [23, 60]
 

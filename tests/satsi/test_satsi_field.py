@@ -9,7 +9,17 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
-from satsi_helpers import SatsiDraws, apart, chain, directions, field, labels, tables
+from satsi_helpers import (
+    SatsiDraws,
+    apart,
+    chain,
+    directions,
+    field,
+    labels,
+    mechanisms,
+    tables,
+    turned,
+)
 from seis._seis import satsi as _satsi
 from shared import run_fuzz, run_with_threads
 
@@ -222,6 +232,40 @@ def test_a_grid_is_groups_with_its_neighbours():
     assert (grid["phi"] - own["phi"]).abs().max() > 1e-4
 
 
+@pytest.mark.parametrize("turn", [0.0, 20.0])
+def test_a_change_with_time(turn):
+    """SHmax turns everywhere at a time between two periods of 100 mechanisms:
+    the change and its uncertainty, with and without ties across the time."""
+    rng = np.random.default_rng(4)
+    axes = turned(directions([0.0, 0.0, 90.0], [0.0, 90.0, 0.0]), 20.0)
+    periods = [mechanisms(rng, turned(axes, a), 0.5, 100)[:3] for a in (0.0, turn)]
+    planes = np.concatenate(periods, axis=1)
+    north, east = rng.uniform(-20e3, 20e3, (2, 200)) / DEGREE
+    time = np.repeat(pd.to_datetime(["2024-01-01", "2024-03-01"]), 100)
+    catalog = located(planes, latitude=north, longitude=east, time=time)
+
+    def changes(**kwargs):
+        stress, _, _ = satsi.stress_field(
+            catalog, time_breaks=["2024-02-01"], n_bootstrap=200, **kwargs
+        )
+        stress["late"] = stress["start_time"].notna()
+        places = [k for k in ("latitude", "longitude") if k in stress]
+        stress["place"] = stress.groupby(places).ngroup() if places else 0
+        shmax = ["shmax_azimuth", "shmax_uncertainty"]
+        both = stress.pivot(index="place", columns="late", values=shmax).dropna()
+        azimuth, uncertainty = (both[name] for name in shmax)
+        change = (azimuth[True] - azimuth[False] + 90) % 180 - 90
+        return change, np.hypot(uncertainty[True], uncertainty[False])
+
+    grid = dict(horizontal_spacing=10e3)
+    for kwargs in (grid, {}):  # cells, and the region as a whole
+        change, uncertainty = changes(**kwargs)
+        assert (np.abs(change - turn) <= uncertainty).mean() >= 0.95
+        assert (np.abs(change) > uncertainty).mean() == (turn > 0)
+    if turn:
+        assert changes(**grid, damp_time=True)[0].median() < 0.7 * turn
+
+
 def test_events_that_are_left_out():
     _, planes, group = field([20, 20], 10)
     given = labels(group)
@@ -305,6 +349,7 @@ def test_mechanisms_that_are_alike():
         (dict(depth_breaks=[np.nan]), "depth_breaks: must be increasing"),
         (dict(depth_breaks=5.0), "depth_breaks: must be increasing"),
         (dict(time_breaks=["2024-01-02", "2024-01-01"]), "time_breaks: must be"),
+        (dict(horizontal_spacing=1e3, damp_time=True), "damp_time: must be False"),
         (dict(groups={"event/9": 1}), "no event with a focal mechanism has a label"),
         (dict(groups=pd.Series([1, 2], index=["a", "a"])), "more than once"),
         (dict(groups=labels([1, 1, 2]), neighbors=[(1, 2, 3)]), "pairs of labels"),

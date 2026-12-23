@@ -13,7 +13,7 @@ use seis_catalog::planes::{Events, Params, event_planes};
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
     let params = Params {
-        max_time_difference: match b.bool() {
+        max_time_separation: match b.bool() {
             true => b.f64(0.0, 1e7),
             false => f64::INFINITY,
         },

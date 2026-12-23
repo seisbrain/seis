@@ -65,7 +65,7 @@ impl Bytes<'_> {
             top_boundary: self.boundary(),
             bottom_boundary: self.boundary(),
             lead: self.option(0.0, 200.0),
-            reduction_velocity: self.option(1000.0, 10000.0),
+            vred: self.option(1000.0, 10000.0),
             legacy_hspec96: self.bool(),
         }
     }

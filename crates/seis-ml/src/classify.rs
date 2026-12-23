@@ -291,7 +291,7 @@ mod tests {
             let on = rule.threshold as f32;
             let off = (rule.threshold / 2.0) as f32;
             let want: Vec<Found> =
-                seis_pick::trigger_onset(&cf, f64::from(on), f64::from(off), None, false)
+                seis_pick::trigger_onset(&cf, f64::from(on), f64::from(off), None)
                     .unwrap()
                     .into_iter()
                     .map(|t| {

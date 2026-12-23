@@ -59,7 +59,7 @@ def test_a_missing_or_unknown_command_is_an_error(capsys, argv):
     assert "seis: error:" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(("status", "code"), [("ok", 0), ("skipped", 0), ("FAILED", 1)])
+@pytest.mark.parametrize(("status", "code"), [("ok", 0), ("FAILED", 1)])
 def test_seis_test_exits_with_the_status(monkeypatch, status, code):
     def fake():
         return pd.DataFrame({"check": ["a", "b"], "status": ["ok", status]})
@@ -81,7 +81,7 @@ def test_the_console_script_runs_the_self_test():
         [str(console_script()), "test"], capture_output=True, text=True, timeout=600
     )
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
-    assert ", 0 FAILED, " in done.stdout
+    assert ", 0 FAILED\n" in done.stdout
 
 
 def test_the_console_script_reports_its_version_and_errors():

@@ -24,8 +24,8 @@ STATIONS = ("S000", "S001")
 def one_event():
     """The records of one event, their detector and the window on the event."""
     ex = examples.make_swarm(1, 0, 1, duration=180.0)
-    detectors = detect.make_detectors(ex.catalog, ex.waveforms, **dh.WINDOW)
-    return ex, detect.set_thresholds(detectors), detectors.waveforms[0][0][::-1]
+    detectors = dh.make(ex.catalog, ex.waveforms)
+    return ex, detectors, detectors.waveforms[0][0][::-1]
 
 
 @pytest.mark.parametrize(
@@ -39,10 +39,10 @@ def one_event():
 )
 def test_false_alarms(kind, fitted, theory):
     ex, records, _ = dh.swarm(n_hidden=0, n_stations=2, duration=3600.0)
-    made = detect.make_detectors(ex.catalog, records, **dh.WINDOW, min_cc=0.3)
+    made = dh.make(ex.catalog, records, min_cc=0.3)
     rng, rate, days = np.random.default_rng(1), 50.0, 3
     ready = [
-        detect.set_thresholds(made, noise, false_alarm_rate=rate)
+        dh.thresholds(made, noise, rate)
         for noise in (dh.noise_records(rng, kind, STATIONS), None)
     ]
     found = [[], []]
@@ -70,14 +70,12 @@ def test_false_alarms_with_a_channel_filled():
     weak, noisy, lost = (np.array([1.0, 1.0, x])[:, None] for x in (0.5, 2.0, np.nan))
     record = ex.waveforms[0]
     record = record.update(data=weak * record.data)
-    made = detect.make_detectors(ex.catalog, record, **dh.WINDOW)
+    made = dh.make(ex.catalog, record)
     rng, rate, days = np.random.default_rng(1), 50.0, 2
     noise = [noisy * dh.noise(rng, "white", dh.DAY) for _ in range(days + 1)]
     counts = []
-    for first in (noise[0], lost * noise[0]):
-        ready = detect.set_thresholds(
-            made, dh.patch(first, "S000"), false_alarm_rate=rate, fill_value=0.0
-        )
+    for first in (noise[0], np.nan_to_num(lost) * noise[0]):
+        ready = dh.thresholds(made, dh.patch(first, "S000"), rate)
         found = [
             detect.scan(dh.patch(lost * x, "S000"), ready, fill_value=0.0)
             for x in noise[1:]
@@ -98,7 +96,7 @@ def test_theory_holds_for_noise_of_the_spectrum_of_the_events():
     windows = windows - windows.mean(axis=-1, keepdims=True)
     basis = np.linalg.qr(windows[:d].reshape(d, -1).T)[0].T.reshape(d, 3, size)
     law = _law.theoretical(basis, windows, dh.RATE)
-    c = detect.statistic_arrays(dh.noise(rng, "white", 4_000_000), basis)
+    c = dh.statistic(dh.noise(rng, "white", 4_000_000), basis)
     for probability in (1e-2, 1e-3):
         level = beta.isf(probability, law.a, law.b)
         assert (c > level).mean() == pytest.approx(probability, rel=0.35)
@@ -139,8 +137,8 @@ def test_smaller_events_than_one_template_and_an_energy_trigger():
 
         first = ex.catalog.select(ex.catalog.events["event_id"][:1])
         for catalog in (ex.catalog, first):
-            made = detect.make_detectors(catalog, records, **dh.WINDOW)
-            made = detect.set_thresholds(made, quiet, false_alarm_rate=rate)
+            made = dh.make(catalog, records)
+            made = dh.thresholds(made, quiet, rate)
             sizes.append(size(detect.scan(records, made)["time"]))
         noise = np.concatenate([stalta(p.data) for p in quiet])
         largest = noise[: len(noise) // 200 * 200].reshape(-1, 200).max(axis=1)
@@ -161,7 +159,7 @@ def test_events_of_a_swarm():
     times, picks and magnitudes are as far off as they say."""
     ex, records, detectors = dh.swarm(n_hidden=40, seed=3)
     before = dh.filtered(examples.make_swarm(1, 0).waveforms)
-    detectors = detect.set_thresholds(detectors, before)
+    detectors = dh.thresholds(detectors, before)
     truth = ex.truth
     detections = detect.scan(records, detectors)
     catalog = detect.associate(detections, detectors, min_stations=3)
@@ -234,7 +232,7 @@ def test_the_uncertainty_of_one_magnitude_in_noise(size):
     _, detectors, event = one_event()
     rng, n, every = np.random.default_rng(42), 300, 1200
     quiet = dh.patch(1e-7 * rng.standard_normal((3, 4 * 144000)), "S000")
-    detectors = detect.set_thresholds(detectors, quiet)
+    detectors = dh.thresholds(detectors, quiet)
     data = 1e-7 * rng.standard_normal((3, n * every))
     for at in range(480, n * every, every):
         data[:, at : at + 360] += size * event
@@ -270,5 +268,5 @@ def test_an_exchanged_sensor():
     assert more[~late].to_numpy() == pytest.approx(0.0, abs=0.02)
 
     other = [dh.patch(records[0].data, "S000", instrument="EH")]
-    with pytest.warns(seis.warnings.MissingWaveformWarning, match="did not run"):
-        assert not len(detect.scan(seis.spool(other), detectors))
+    with pytest.raises(ValueError, match=r"none are of an instrument .*: XX.S000..HH"):
+        detect.scan(seis.spool(other), detectors)

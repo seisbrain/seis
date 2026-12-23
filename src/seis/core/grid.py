@@ -69,11 +69,8 @@ from seis.core.proj import Projection, as_projection
 
 __all__ = [
     "GRID_TYPES",
-    "check_grid",
     "geometry",
-    "grid_header",
     "interpolate",
-    "interpolate_latlon",
     "make_grid",
     "pack_angles",
     "projection_of",
@@ -169,8 +166,6 @@ def make_grid(
 ) -> Patch:
     """
     A grid of values with node ``i`` of each axis at ``origin + i * spacing``.
-
-    The result passes `check_grid()`.
 
     Parameters
     ----------
@@ -393,7 +388,7 @@ def geometry(
     Raises
     ------
     ValueError
-        If the grid fails `check_grid()`.
+        If it is no grid (as `make_grid()` makes them).
     """
     coords = [check_grid(grid).get_coord(dim) for dim in grid.dims]
     origin = tuple(float(c.min()) for c in coords)
@@ -490,7 +485,7 @@ def interpolate(grid: Patch, *coords) -> np.ndarray:
     ValueError
         For an angle grid, a wrong number of coordinates, coordinates that do
         not broadcast, more than ``MAX_POINTS`` points broadcast from smaller
-        inputs, or a grid that fails `check_grid()`.
+        inputs, or a patch that is no grid.
     """
     return _interpolate(grid, coords, False)
 
@@ -519,42 +514,6 @@ def _interpolate(grid: Patch, coords, debug: bool):
     if debug:
         return out[0].reshape(shape), out[1]
     return out.reshape(shape)
-
-
-def interpolate_latlon(grid: Patch, latitude, longitude, depth) -> np.ndarray:
-    """
-    `interpolate()` of a 3D grid at geographic points.
-
-    The points are mapped to x and y through the grid's projection.
-
-    Parameters
-    ----------
-    grid : seis.Patch
-        A 3D grid with a projection.
-    latitude : float or array_like
-        Latitude in degrees.
-    longitude : float or array_like
-        Longitude in degrees.
-    depth : float or array_like
-        Depth in m below sea level.
-
-    Returns
-    -------
-    numpy.ndarray
-        A float64 array of the points' shape, as from `interpolate()`.
-
-    Raises
-    ------
-    ValueError
-        If the grid is not 3D or has no projection, or as `interpolate()`.
-    """
-    if check_grid(grid).ndim != 3:
-        raise ValueError("interpolate_latlon needs a 3D grid")
-    projection = projection_of(grid)
-    if projection is None:
-        raise ValueError("the grid has no projection (the attr projection)")
-    x, y = projection.to_xy(latitude, longitude)
-    return interpolate(grid, x, y, depth)
 
 
 def travel_time(grid, x, y, depth) -> np.ndarray:
@@ -669,39 +628,6 @@ def _header_args(grid: Patch):
     if grid.attrs["grid_type"] in _SOURCE_TYPES:
         source = (grid.attrs["station"], *_floats("source", grid.attrs["source"], 3))
     return values, origin, spacing, source
-
-
-def grid_header(grid: Patch) -> str:
-    """
-    The NonLinLoc ``.hdr`` text of a grid.
-
-    Parameters
-    ----------
-    grid : seis.Patch
-        The grid; float64 values give a ``DOUBLE`` header, float32 a
-        ``FLOAT`` one.
-
-    Returns
-    -------
-    str
-        The header text.
-
-    Raises
-    ------
-    ValueError
-        If the grid fails `check_grid()` or its projection has no NonLinLoc
-        ``TRANSFORM`` form (PROJ or custom ellipsoid, aeqd or merc).
-    """
-    values, origin, spacing, source = _header_args(grid)
-    return _common.format_grid_header(
-        list(values.shape),
-        origin,
-        spacing,
-        grid.attrs["grid_type"],
-        float_type="DOUBLE" if values.dtype == np.float64 else "FLOAT",
-        source=source,
-        projection=_projection_arg(grid),
-    )
 
 
 def _scaled(values: np.ndarray, power: int) -> np.ndarray:

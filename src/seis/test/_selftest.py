@@ -9,8 +9,6 @@ ObsPy is not needed.
 
 from __future__ import annotations
 
-import importlib
-import importlib.util
 import platform
 import sys
 import tempfile
@@ -22,11 +20,12 @@ from functools import cached_property
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import numpy as np
 import pandas as pd
 
-from seis.exceptions import _SelfTestFailed, _SelfTestSkipped
+from seis.exceptions import _SelfTestFailed
 
 #: The developer docs page on running the full test suite.
 TESTS_URL = "https://seisbrain.github.io/seis/developers/tests.html"
@@ -152,8 +151,8 @@ def _pick_errors(found: pd.DataFrame, truth: pd.DataFrame) -> np.ndarray:
     return np.array(errors)
 
 
-# The checks: each returns its one-line detail, raises _SelfTestFailed for a wrong
-# result and _SelfTestSkipped when it cannot run here.
+# The checks: each returns its one-line detail and raises _SelfTestFailed for a
+# wrong result.
 
 
 def _check_examples(data: _Data) -> str:
@@ -418,7 +417,7 @@ def _check_classic(data: _Data) -> str:
     from seis import pick
 
     patch, truth = data.onsets
-    trig = _pick_errors(pick.trigger(patch, "recursive", on=3.5, off=1.5), truth)
+    trig = _pick_errors(pick.trigger(patch, method="recursive", on=3.5, off=1.5), truth)
     baer = _pick_errors(pick.baer(patch), truth)
     worst = max(trig.max(), baer.max())
     _expect(worst <= 0.05, f"a pick {worst:.2f} s from its onset")
@@ -474,7 +473,7 @@ def _spike_network():
 
 def _check_model_pick(data: _Data) -> str:
     import seis
-    from seis.pick import _model
+    from seis.pick import model_pick, weights
 
     waves = np.random.default_rng(0).normal(size=(3, 6000)).astype(np.float32)
     waves[0, 3000] = waves[1, 3450] = 100.0
@@ -482,68 +481,13 @@ def _check_model_pick(data: _Data) -> str:
     start = np.datetime64("2024-01-01", "ns")
     ids = [f"XX.ML..HH{component}" for component in "ZNE"]
     patch = seis.Patch.from_timeseries(waves, start=start, step=0.01, channel=ids)
-    # (model_pick() but for the network, which it would download)
-    given = ("phasenet", None, "model_pick", "pick", {}, patch)
-    net, entry, values, lanes = _model._settings(*given, net=_spike_network())
-    picks = _model._find(net, entry, values, "pick", lanes)
+    with mock.patch.object(weights, "_network", return_value=_spike_network()):
+        picks = model_pick(patch)
     found = picks[["phase_hint", "time"]].to_numpy().tolist()
     seconds = [(p, (t - pd.Timestamp(start)).total_seconds()) for p, t in found]
     truth = [("P", 30.0), ("S", 34.5)]
     _expect(seconds == truth, f"picks {seconds}, not {truth}")
     return "P and S at the samples of the spikes, by a network set by hand"
-
-
-def _check_seisbench(data: _Data) -> str:
-    spec = importlib.util.find_spec("seisbench")
-    if spec is None or spec.origin is None:  # absent, or a bare seisbench/ folder
-        raise _SelfTestSkipped("skipped (optional): seisbench is not installed")
-    sbu = importlib.import_module("seisbench.util")  # a broken install fails
-    import obspy
-
-    from seis.pick import seisbench
-
-    t0 = obspy.UTCDateTime(2024, 1, 1)
-    picks = seisbench.picks_table(
-        [
-            sbu.Pick(
-                "XX.A.",
-                start_time=t0 + 1.9,
-                end_time=t0 + 2.3,
-                peak_time=t0 + 2.0,
-                peak_value=0.9,
-                phase="P",
-            ),
-            sbu.Pick(
-                "XX.B.",
-                start_time=t0 + 2.9,
-                end_time=t0 + 3.3,
-                peak_time=t0 + 3.0,
-                peak_value=0.6,
-                phase="S",
-            ),
-        ]
-    )
-    detections = seisbench.detections_table(
-        [sbu.Detection("XX.C.", t0 + 1.0, t0 + 9.0, peak_value=0.8)]
-    )
-    _expect(
-        picks["station"].tolist() == ["A", "B"]
-        and picks["phase_hint"].tolist() == ["P", "S"]
-        and picks["strength"].tolist() == [0.9, 0.6],
-        "picks converted wrongly",
-    )
-    _expect(
-        picks["time"].tolist()
-        == [pd.Timestamp((t0 + 2.0).datetime), pd.Timestamp((t0 + 3.0).datetime)],
-        "pick times converted wrongly",
-    )
-    _expect(
-        detections["station"].tolist() == ["C"]
-        and detections["time"].iloc[0] == pd.Timestamp((t0 + 1.0).datetime)
-        and detections["end_time"].iloc[0] == pd.Timestamp((t0 + 9.0).datetime),
-        "detection converted wrongly",
-    )
-    return f"{len(picks)} picks and {len(detections)} detection converted"
 
 
 def _check_taup(data: _Data) -> str:
@@ -606,7 +550,7 @@ def _check_specfem2d(data: _Data) -> str:
 
     rock = {"vp": 3464.0, "vs": 2000.0, "density": 2300.0}
     model = velocity.layered_model([0.0], [3464.0], [2000.0], density=[2300.0])
-    section = sf2.section(model, x=(0.0, 4000.0), bottom=2000.0)
+    section = sf2.section(model, x=(0.0, 4000.0), max_depth=2000.0)
     mesh = sf2.mesh(section, max_frequency=10.0)
     source = sf2.source(2000.0, 300.0, moment_tensor=[1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
     receiver = pd.DataFrame({"x": [2500.0], "depth": [0.0]})
@@ -627,7 +571,6 @@ def _check_greens(data: _Data) -> str:
         "source_depths": [8000.0],
         "distances": [5950.0, 6000.0, 6050.0],  # the station is at 6 km
         "sampling_rate": 20.0,
-        "max_frequency": 1.0,
     }
     station = pd.DataFrame(
         {
@@ -644,7 +587,11 @@ def _check_greens(data: _Data) -> str:
             0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=tensor, **source
         )
         [patch] = greens.seismograms(
-            store, source, station, components="ZRT", interpolation="nearest"
+            store,
+            source,
+            station,
+            components="ZRT",
+            settings={"interpolation": "nearest"},
         )
         return patch.data
 
@@ -668,7 +615,7 @@ def _check_greens(data: _Data) -> str:
     tensor = np.array([-0.4, 0.1, 0.3, 0.2, -0.5, 0.6]) * 1e15
     one, other = (
         at_station(
-            engine.compute(model, duration=16.0, **grid),
+            engine.compute(model, duration=12.0, max_frequency=1.0, **grid),
             tensor,
             source_time_function="brune",
             duration=1.0,
@@ -685,8 +632,7 @@ def _check_detect(data: _Data) -> str:
 
     ex = examples.make_swarm(4, 12, 3, duration=3600.0)
     band = ex.waveforms.pass_filter(time=(1.0, 10.0))
-    detectors = detect.make_detectors(ex.catalog, band, pre=1.0, post=8.0)
-    detectors = detect.set_thresholds(detectors, band)
+    detectors = detect.make_detectors(ex.catalog, band, band, pre=1.0, post=8.0)
     found = detect.associate(detect.scan(band, detectors), detectors, min_stations=3)
     new = found.origins.iloc[len(ex.catalog.events) :]
     apart = np.abs(new["time"].to_numpy()[:, None] - ex.truth["time"].to_numpy())
@@ -888,7 +834,7 @@ def _check_isola(data: _Data) -> str:
         source_depths=depths,
         distances=[33000.0, 33250.0, 33500.0],
         sampling_rate=1.0,
-        duration=110.0,
+        duration=94.0,
     )
     event = {"event_id": ["event"], "time": ["2024-01-01"], "depth": [8000.0]}
     event |= {"latitude": [0.0], "longitude": [0.0]}
@@ -1029,9 +975,9 @@ def _check_catalog(data: _Data) -> str:
     )
     source = {"events": events}
     for name, found in {
-        "windows": catalog.decluster_windows(source),
-        "links": catalog.decluster_links(source, 2.0),
-        "neighbours": catalog.decluster_nearest_neighbors(source, threshold=1e-5),
+        "windows": catalog.decluster(source, method="windows"),
+        "links": catalog.decluster(source, method="links", completeness_magnitude=2.0),
+        "neighbours": catalog.decluster(source, settings={"threshold": 1e-5}),
     }.items():
         clusters = found["cluster_id"].tolist()
         _expect(clusters == [0, 0, 0, 1, 2], f"clusters by {name}: {clusters}")
@@ -1048,7 +994,9 @@ def _check_catalog(data: _Data) -> str:
         }
     )
     errors = {"horizontal_uncertainty": 5.0, "depth_uncertainty": 5.0}
-    planes = catalog.event_planes({"events": fault}, 150.0, n_trials=100, **errors)
+    planes = catalog.event_planes(
+        {"events": fault}, max_separation=150.0, n_trials=100, **errors
+    )
     dip = planes["dip"].median()
     _expect(abs(dip - 45.0) < 1.0, f"a fault with a dip of {dip:.1f}, not 45")
     faults, _ = catalog.fault_planes({"events": fault}, n_trials=50, **errors)
@@ -1086,7 +1034,6 @@ CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("FilterPicker", _check_filterpicker),
     ("polarity", _check_polarity),
     ("deep-learning picks", _check_model_pick),
-    ("SeisBench conversions", _check_seisbench),
     ("TauP travel times", _check_taup),
     ("surface-wave dispersion", _check_surface),
     ("Green's functions", _check_greens),
@@ -1178,10 +1125,9 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
     A quick check of an installation, in a few seconds, without the test suite:
     each check runs one program on the example data (`seis.examples`) or on
     synthetic signals, through the public API, and compares the result with the
-    known truth. The result lists the checks. That of SeisBench's conversions
-    is skipped without SeisBench. Nothing is downloaded, so the deep-learning
-    pickers run with a network set by hand in place of trained weights, and no
-    original program runs.
+    known truth. The result lists the checks. Nothing is downloaded, so the
+    deep-learning pickers run with a network set by hand in place of trained
+    weights, and no original program runs.
 
     A failed check does not stop the others and raises nothing: it is
     reported with its error. The full test suite is not installed with
@@ -1197,12 +1143,12 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        One row per check: ``check`` (its name), ``status`` (``"ok"``,
-        ``"FAILED"`` or ``"skipped"``), ``duration`` (s), ``detail`` (a
-        one-line summary, or the short error) and ``error`` (the full
-        traceback of a failed check, else empty). ``attrs`` holds
-        ``"duration"`` (the total, s), ``"versions"`` and ``"threads"`` (seis's
-        thread count, None if its thread pool cannot start).
+        One row per check: ``check`` (its name), ``status`` (``"ok"`` or
+        ``"FAILED"``), ``duration`` (s), ``detail`` (a one-line summary,
+        or the short error) and ``error`` (the full traceback of a failed check,
+        else empty). ``attrs`` holds ``"duration"`` (the total, s),
+        ``"versions"`` and ``"threads"`` (seis's thread count, None if its thread
+        pool cannot start).
 
     Examples
     --------
@@ -1223,7 +1169,7 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
     width = max(len(name) for name, _ in CHECKS)
     if verbose:
         _print(f"seis self-test: {len(CHECKS)} checks, one small case each\n")
-        _print(f"{'check':<{width}}  {'status':<7}  {'time':>6}  detail")
+        _print(f"{'check':<{width}}  {'status':<6}  {'time':>6}  detail")
     start = time.perf_counter()
     for name, check in CHECKS:
         t0 = time.perf_counter()
@@ -1232,15 +1178,13 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 detail, status = check(data), "ok"
-        except _SelfTestSkipped as skip:
-            detail, status = str(skip), "skipped"
         except Exception as exc:
             detail, status = _short(exc), "FAILED"
             error = traceback.format_exc()
         duration = time.perf_counter() - t0
         rows.append((name, status, duration, detail, error))
         if verbose:
-            _print(f"{name:<{width}}  {status:<7}  {duration:5.2f}s  {detail}")
+            _print(f"{name:<{width}}  {status:<6}  {duration:5.2f}s  {detail}")
     total = time.perf_counter() - start
     result = pd.DataFrame(rows, columns=list(COLUMNS))
     result.attrs.update(duration=total, versions=_versions(), threads=_threads())
@@ -1248,7 +1192,7 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
         counts = result["status"].value_counts()
         _print(
             f"\n{len(result)} checks in {total:.1f} s: {counts.get('ok', 0)} ok, "
-            f"{counts.get('FAILED', 0)} FAILED, {counts.get('skipped', 0)} skipped"
+            f"{counts.get('FAILED', 0)} FAILED"
         )
         versions = [f"{k} {v}" for k, v in result.attrs["versions"].items()]
         threads = result.attrs["threads"]

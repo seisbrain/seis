@@ -4,9 +4,27 @@ from __future__ import annotations
 
 import numpy as np
 from obspy import Stream, Trace, UTCDateTime
+from seis._seis import pick as _pick
 
 T0 = UTCDateTime(2024, 1, 1)
 RATE = 100.0
+
+
+def of_one(function: str, x, *args, rate: float = RATE, **options):
+    """What a function of the binding gives of one trace."""
+    out = getattr(_pick, function)([x], np.array([rate]), *args, **options)
+    return out[0] if function == "characteristic" else out
+
+
+def polarity_at(x, index, uncertainty=None, **options) -> dict:
+    """The binding's polarities at samples ``index`` of one trace, or of row k
+    of an array for the k-th."""
+    data, index = np.atleast_2d(x), np.array(index, dtype=np.float64)
+    rows = np.arange(len(index)) if len(data) > 1 else np.zeros(len(index), int)
+    if uncertainty is not None:
+        uncertainty = np.broadcast_to(np.float64(uncertainty), len(index)).copy()
+    rates = np.full(len(data), RATE)
+    return _pick.polarity(data, rates, rows, index, uncertainty, **options)
 
 
 def wavelet(n: int, at: int, amp: float, freq: float, rate: float = RATE):

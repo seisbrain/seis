@@ -54,6 +54,18 @@ $$
 
 where $H(f)$ is the frequency response of the one-way filter: the order is doubled ($2N$, or $4N$ for band filters), and the response at each corner is $-6$ dB instead of $-3$ dB. A corner at or above the Nyquist frequency is refused.
 
+### Rotation
+
+`wf.rotate` turns north and east ($u_N$, $u_E$) into radial and transverse with the back azimuth $\beta$:
+
+$$
+u_R = -u_N \cos\beta - u_E \sin\beta, \qquad u_T = u_N \sin\beta - u_E \cos\beta.
+$$
+
+A channel of azimuth $\alpha$ and dip $\delta$ (down from the horizontal) records $-u_Z \sin\delta + u_N \cos\delta \cos\alpha + u_E \cos\delta \sin\alpha$. For `"->ZNE"` the three equations of an instrument are solved for $u_Z$, $u_N$ and $u_E$, so its components need not be at right angles. An orientation counts where the inventory has one for the whole record, and a vertical that points up keeps also the samples that its horizontals do not have, where ObsPy cuts them.
+
+Each sample is taken with the nearest one of the first component, up to half a sampling interval away, and has its time. Where records of one component overlap, the samples of the one that begins first are taken.
+
 ### Correlation coefficient, lag and differential time
 
 For a pair of picks at times $t_1$ (event 1) and $t_2$ (event 2) on traces $u_1$ and $u_2$ of one sampling rate, let $c_k$ be the sample nearest pick $k$ and $\hat t_k$ its time, and $B$, $A$ and $L$ the whole samples nearest `pre`, `post` and `max_lag` (s) divided by $\Delta t$. The window of event 1, $x_j = u_1[c_1 - B + j]$ for $j = 0, \dots, n - 1$ with $n = A + B + 1$, is compared with each equally long window of event 2, $y_j(\ell) = u_2[c_2 - B + \ell + j]$, by Pearson's coefficient [@schaff2004]:
@@ -68,13 +80,13 @@ $$
 \omega_0 = \arccos\frac{C_- + C_+}{2 C_0}, \qquad \theta = \arctan\frac{C_- - C_+}{2 C_0 \sin\omega_0}, \qquad \delta = -\frac{\theta}{\omega_0}, \qquad c = \frac{C_0}{\cos\theta},
 $$
 
-where $\omega_0$ (rad per sample) and $\theta$ (rad) are the frequency and phase of the cosine, $\delta$ is the offset of the peak from $\hat\ell$ (samples, within $\pm 1/2$) and $c$ the peak coefficient (`cc`, at most 1). Where no cosine fits ($(C_- + C_+)/(2C_0)$ outside $(-1, 1)$) or it peaks above 1.01, the vertex of the parabola, $\delta = (C_- - C_+)/\big(2(C_- - 2C_0 + C_+)\big)$, is used instead, or failing that $\delta = 0$. The lag and the differential travel time are:
+where $\omega_0$ (rad per sample) and $\theta$ (rad) are the frequency and phase of the cosine, $\delta$ is the offset of the peak from $\hat\ell$ (samples, within $\pm 1/2$) and $c$ the peak coefficient (`cc`, at most 1). Where no cosine fits ($(C_- + C_+)/(2C_0)$ outside $(-1, 1)$) or it peaks above 1.01, as can happen between samples of noise, the sample itself is the peak, $\delta = 0$. The lag and the differential travel time are:
 
 $$
 \tau = (\hat\ell + \delta)\,\Delta t + (t_1 - \hat t_1) - (t_2 - \hat t_2), \qquad \mathrm{dt}_{12} = (t_1 - t_{0,1}) - (t_2 - t_{0,2}) - \tau,
 $$
 
-where $\tau$ (s, `lag`) is the time to add to pick 2 to line it up with pick 1, $t_{0,k}$ the origin time of event $k$, and $\mathrm{dt}_{12}$ (s, `dt`) the travel time at event 1 minus the travel time at event 2 of the lined-up arrivals (HypoDD's `dt.cc`, GrowClust's `xcordata`), whatever the picks' errors and rounding. With `max_lag` below half a sample ($L = 0$) there is no search: $\tau$ is the picks' offset difference alone and `cc` is $C(0)$. Several components (`combine="mean"`) average their $C(\ell)$ before the peak is taken; with `allow_negative` the peak of $-C$ is taken when it is larger, and `cc` is negative. There is no threshold on the coefficient: every pair with a positive peak inside the search is returned, with the weight $c^2$; select on `cc` afterwards (GrowClust's `min_cc` does).
+where $\tau$ (s, `lag`) is the time to add to pick 2 to line it up with pick 1, $t_{0,k}$ the origin time of event $k$, and $\mathrm{dt}_{12}$ (s, `dt`) the travel time at event 1 minus the travel time at event 2 of the lined-up arrivals (HypoDD's `dt.cc`, GrowClust's `xcordata`), whatever the picks' errors and rounding. With `max_lag` below half a sample ($L = 0$) there is no search: $\tau$ is the picks' offset difference alone and `cc` is $C(0)$. Several components (`combine="mean"`) average their $C(\ell)$ before the peak is taken; with `allow_negative` the peak of $-C$ is taken when it is larger, and `cc` is negative. There is no threshold on the coefficient: every pair with a positive peak inside the search is returned, with the weight $c^2$; select on `cc` afterwards.
 
 ### Linkage
 
@@ -191,13 +203,13 @@ The classes are in `src/seis/_patch`: they add the dates of ObsPy's catalogs, co
 
 | Step | How |
 |---|---|
-| Records | of one instrument at both events. In made-up networks with two at each station (a seismometer and an accelerometer, or one at the surface and one in a borehole), 46 to 54 % of the pairs were off by 30 to 45 ms where the two were mixed, at coefficients of 0.6 to 0.9 |
+| Records | of one instrument at both events, the one that both picks name, or else the first by code that recorded both. In made-up networks with two at each station (a seismometer and an accelerometer, or one at the surface and one in a borehole), 46 to 54 % of the pairs were off by 30 to 45 ms where the two were mixed, at coefficients of 0.6 to 0.9 |
 | Coefficient | Pearson's for each delay, both windows demeaned (ObsPy's `correlate_template(..., normalize="full")`; equal to 1e-9); FFTs for long windows |
-| Search | in whole samples from the picks' nearest samples, so a refined `lag` can exceed `max_lag` by up to a sample; a peak on the edge is status 6 |
+| Search | in whole samples from the picks' nearest samples, so a refined `lag` can exceed `max_lag` by up to a sample; a peak on the edge is no measurement |
 | Components | correlation functions averaged, after moving them onto one lag grid where the picks fall at different fractions of a sample |
-| Subsample | a cosine through the peak and its two neighbours [@cespedes1995], exact for a peak shaped like a cosine; a parabola is biased by up to 0.05 samples at a quarter of the sampling rate. Where the cosine would peak above 1.01, the parabola, or the sample itself |
+| Subsample | a cosine through the peak and its two neighbours [@cespedes1995], exact for a peak shaped like a cosine; a parabola is biased by up to 0.05 samples at a quarter of the sampling rate. Where the cosine would peak above 1.01, the sample itself. Against known shifts of made-up earthquakes the errors of the cosine were 0.3 to 0.5 times those of a parabola on clean records, and equal from a signal-to-noise ratio of 3 down |
 | Overlapping traces | the first listed that holds the whole window without a missing sample, else the first that holds the pick |
-| Self-match | two events' picks on one continuous trace, so close that the search would reach the first window's own samples, are not measured (status 8) |
+| Self-match | two events' picks on one continuous trace, so close that the search would reach the first window's own samples, are not measured |
 
 On the synthetic example of the guide (picks off by 30 ms), the cross-correlation times recover the differential times of the exact picks far better than the noisy catalog times:
 

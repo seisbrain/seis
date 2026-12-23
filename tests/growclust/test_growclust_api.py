@@ -12,12 +12,12 @@ import pytest
 from growclust_helpers import COMMENT, with_arrays
 from obspy import Catalog
 from obspy.core.event import Comment, Event, FocalMechanism, Origin
-from shared import Unreadable, make_synthetic
+from shared import Unreadable, make_synthetic, station_table
 
 import seis.locate.nonlinloc as nll
 from seis.core import tables as T
-from seis.core import to_obspy
-from seis.core.stations import channel_table, station_table
+from seis.core import to_catalog
+from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
 from seis.locate import catalog_differential_times
 from seis.locate.growclust import SETTINGS, relocate
@@ -152,7 +152,7 @@ def test_bootstrap_uncertainties(dataset, dts):
 
 
 def test_unrelocated_and_unusable_events(dataset, dts):
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     # A far event without differential times and an event without origin.
     far = cat[0].copy()
     far.resource_id = "smi:local/far"
@@ -384,7 +384,7 @@ def test_model_nodes_are_below_the_datum():
 
 
 def test_events_above_the_model_warn(dataset, dts):
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     cat[0].preferred_origin().depth = -300.0
     # in m, one clause naming both the table and the model
     with pytest.warns(
@@ -401,7 +401,7 @@ def test_events_relocated_above_the_model_top_warn(dataset, dts):
     """Relocated events above the model top (here the datum, sea level)
     warn, where HypoDD leaves such airquakes out (Green River case
     study: 8 events up to 690 m above the top, silently)."""
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     for event in cat:
         event.preferred_origin().depth -= 9000.0
     with pytest.warns(SearchEdgeWarning) as caught:
@@ -491,7 +491,7 @@ def test_results_are_the_bindings(dataset, dts):
             np.testing.assert_array_equal(new[name], res["events"][name], name)
         np.testing.assert_array_equal(new["standard_error"], res["events"]["rms"])
     # The counts are on an ObsPy origin too (seis's own fields).
-    cat = to_obspy(cat)
+    cat = to_catalog(cat)
     assert cat[0].preferred_origin().extra.cluster_size.value == 12.0
 
 
@@ -529,7 +529,7 @@ def test_input_kinds_and_unchanged_input(dataset, dts):
 
     # The input is untouched; the result's events are new objects with
     # their own lists (the objects in them are shared).
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     cat.comments.append(Comment(text="input"))
     deep = cat.copy()
 
@@ -549,7 +549,7 @@ def test_input_kinds_and_unchanged_input(dataset, dts):
     assert out[0].origins[0] == cat[0].origins[0]
     # Edits of an ordinary copy of the result (a focal mechanism added) and
     # appends to every list of it leave the input as it was.
-    for e in to_obspy(out):
+    for e in to_catalog(out):
         e.focal_mechanisms.append(FocalMechanism())
         e.preferred_focal_mechanism_id = e.focal_mechanisms[-1].resource_id
         for value in vars(e).values():

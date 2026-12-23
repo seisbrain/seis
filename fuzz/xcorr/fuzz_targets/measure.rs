@@ -19,7 +19,11 @@ fuzz_target!(|data: &[u8]| {
             b.floats(n, -1e3, 1e3)
         })
         .collect();
-    let rates = Array1::from(b.floats(traces.len(), 0.5, 200.0));
+    // One rate for all, or one for each trace: pairs of two rates are an error.
+    let mut rates = Array1::from_elem(traces.len(), b.f64(0.5, 200.0));
+    if b.below(8) == 0 {
+        rates = Array1::from(b.floats(traces.len(), 0.5, 200.0));
+    }
     let (n, c) = (b.below(6), b.below(4));
     let ints =
         |b: &mut Bytes| Array2::from_shape_fn((n, c), |_| b.below(traces.len() + 2) as i64 - 1);

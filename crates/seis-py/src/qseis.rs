@@ -29,13 +29,23 @@ use crate::common::{
 };
 
 settings! { Params {
-    t_start, t_reduce, sw_algorithm, slowness_window, wavenumber_sampling,
-    aliasing_suppression, filter_surface_effects, max_frequency, wavelet_duration_samples,
-    flat_earth, gradient_resolution, legacy_qseis,
+    max_frequency, slw, sample_rate, supp_factor, isurf, sw_flat_earth_transform,
+    vp_res, vs_res, ro_res, sw_algorithm, wavelet_duration,
 } }
 
-fn params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<Params> {
-    let mut p = Params::default();
+/// The parameters that only runs with ``legacy`` take: ``DEFAULTS`` has
+/// the others, ``LEGACY_DEFAULTS`` these.
+const LEGACY: [&str; 2] = ["sw_algorithm", "wavelet_duration"];
+
+fn params(
+    params: Option<&Bound<'_, PyDict>>,
+    legacy_qseis: bool,
+    function: &str,
+) -> PyResult<Params> {
+    let mut p = Params {
+        legacy_qseis,
+        ..Params::default()
+    };
     apply(&mut p, params, function)?;
     p.validate().map_err(value_error)?;
     Ok(p)
@@ -44,9 +54,9 @@ fn params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<Params
 /// Check QSEIS's keyword parameters without data: ``TypeError`` for an
 /// unknown name, ``ValueError`` for a bad value.
 #[pyfunction]
-#[pyo3(signature = (**params))]
-fn check_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
-    self::params(params, "compute").map(drop)
+#[pyo3(signature = (legacy=false, **params))]
+fn check_params(legacy: bool, params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+    self::params(params, legacy, "compute").map(drop)
 }
 
 const MODEL: [&str; 6] = ["depth", "vp", "vs", "density", "qp", "qs"];
@@ -79,13 +89,12 @@ fn model(v: &[ArrayView1<'_, f64>], layers: bool) -> PyResult<Model> {
 /// (kg/m³), qp and qs. Returns a dict of ``data`` (float64, ``(source
 /// depth, receiver depth, distance, component, time)``), ``t0`` and
 /// ``static`` (float64) and the floats ``dt`` and ``max_frequency``.
-/// ``t0`` (float64, ``(source depth, receiver depth, distance)``), if
-/// given, is the start of each trace's window, in place of ``t_start``
-/// and ``t_reduce``.
+/// ``t0`` (float64, ``(source depth, receiver depth, distance)``) is the
+/// start of each trace's window. ``legacy`` reproduces QSEIS.
 #[pyfunction(name = "compute")]
 #[pyo3(signature = (
-    model, source_depths, receiver_depths, distances, components, dt, n, t0=None,
-    layers=true, _debug_input_addresses=false, **params
+    model, source_depths, receiver_depths, distances, components, dt, n, t0,
+    layers=true, legacy=false, _debug_input_addresses=false, **params
 ))]
 #[allow(clippy::too_many_arguments)]
 fn compute_py<'py>(
@@ -97,12 +106,13 @@ fn compute_py<'py>(
     components: Vec<String>,
     dt: f64,
     n: i64,
-    t0: Option<Bound<'py, PyAny>>,
+    t0: &Bound<'py, PyAny>,
     layers: bool,
+    legacy: bool,
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let p = self::params(params, "compute")?;
+    let p = self::params(params, legacy, "compute")?;
     if model.len() != MODEL.len() {
         return Err(value_error(format!(
             "model: must be {} arrays ({}), got {}",
@@ -130,12 +140,8 @@ fn compute_py<'py>(
         .zip(MODEL)
         .map(|(m, name)| a.view(m, name))
         .collect::<PyResult<Vec<_>>>()?;
-    let t0_array: Option<PyReadonlyArray<'py, f64, Ix3>> =
-        t0.as_ref().map(|t| array_arg(t, "t0")).transpose()?;
-    let t0_view = match &t0_array {
-        Some(t) => Some(a.view(t, "t0")?),
-        None => None,
-    };
+    let t0_array: PyReadonlyArray<'py, f64, Ix3> = array_arg(t0, "t0")?;
+    let t0_view = a.view(&t0_array, "t0")?;
     let pts = point_arrays
         .iter()
         .zip(POINTS)
@@ -150,7 +156,7 @@ fn compute_py<'py>(
             &pts[2],
             &comps,
             Sampling { dt, n },
-            t0_view,
+            Some(t0_view),
             &p,
         )
         .map_err(value_error)
@@ -182,7 +188,7 @@ fn first_p_times<'py>(
     layers: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, numpy::PyArray3<f64>>> {
-    let p = self::params(params, "first_p_times")?;
+    let p = self::params(params, false, "first_p_times")?;
     if model.len() != MODEL.len() {
         return Err(value_error(format!(
             "model: must be {} arrays ({}), got {}",
@@ -222,7 +228,13 @@ fn first_p_times<'py>(
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; compute_py, first_p_times, check_params);
     let py = m.py();
-    m.add("DEFAULTS", dump(py, &Params::default())?)?;
+    let (defaults, legacy) = (dump(py, &Params::default())?, PyDict::new(py));
+    for name in LEGACY {
+        legacy.set_item(name, defaults.get_item(name)?)?;
+        defaults.del_item(name)?;
+    }
+    m.add("DEFAULTS", defaults)?;
+    m.add("LEGACY_DEFAULTS", legacy)?;
     m.add("COMPONENTS", COMPONENTS.to_vec())?;
     let limits = PyDict::new(py);
     limits.set_item("max_samples", MAX_SAMPLES)?;

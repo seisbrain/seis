@@ -480,14 +480,14 @@ def test_store_of_a_trial_grid_from_the_velocity_model(monkeypatch):
         n_bootstrap=0,
         mode="full",
     )
-    hspec = hspec96.compute
+    hspec = hspec96.core._compute
     asked = []
 
     def spy(*args, **kwargs):
         asked.append(np.asarray(kwargs["distances"]))
         return hspec(*args, **kwargs)
 
-    monkeypatch.setattr(hspec96, "compute", spy)
+    monkeypatch.setattr(hspec96.core, "_compute", spy)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         out = isola.moment_tensors(catalog(), STATIONS, MODEL, d.stream, **kw)
@@ -525,7 +525,7 @@ def test_store_of_a_station_near_the_epicentre():
         source_depths=[TRUE_DEPTH],
         distances=np.unique(dist),
         sampling_rate=2.0,
-        duration=150.0,
+        duration=142.0,
     )
     src = greens.source(0.0, 0.0, TRUE_DEPTH, T0 + TRUE_SHIFT, moment_tensor=TRUTH)
     spool = greens.seismograms(
@@ -565,7 +565,7 @@ def test_store_beyond_hspec96s_limit(monkeypatch):
         raise ValueError("the request needs about 2e10 wavenumber evaluations")
 
     stream = dataset().stream  # (made with hspec96)
-    monkeypatch.setattr(hspec96, "compute", refuse)
+    monkeypatch.setattr(hspec96.core, "_compute", refuse)
     with pytest.raises(GreensStoreError, match=r"isola-test/0.*XX\.A.*2e10.*store="):
         isola.moment_tensors(catalog(), STATIONS, MODEL, stream, **quick())
 
@@ -619,7 +619,7 @@ def test_tensor_of_stations_at_many_depths():
             receiver_depths=one["depth"],
             distances=dist[[k]],
             sampling_rate=5.0,
-            duration=150.0,
+            duration=135.0,
             lead=15.0,
         )
         patches += greens.seismograms(exact, src, one, quantity="velocity")
@@ -667,7 +667,7 @@ def test_a_short_window():
         receiver_depths=[0.0],
         distances=[dist.min() - 1.0, dist.max() + 1.0],
         sampling_rate=5.0,
-        duration=80.0,
+        duration=65.0,
         lead=15.0,
     )
     patches = greens.seismograms(exact, src, stations, quantity="velocity")

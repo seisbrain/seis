@@ -1,11 +1,12 @@
-"""First-motion polarities: `seis.pick.polarity_arrays` throughput. No
-reference implementation exists, so there is no comparison."""
+"""First-motion polarities: the throughput of `seis.pick.polarity()` without the
+search for each pick's channel. No reference implementation exists, so there is
+no comparison."""
 
 from __future__ import annotations
 
 import numpy as np
 
-from seis import pick
+from seis._seis import pick as _pick
 from seis.benchmark._harness import Case
 
 TITLE = "Polarity"
@@ -31,4 +32,4 @@ def setup(case, size):
 
 def run_seis(case, inputs, threads):
     data, index, trace = inputs
-    pick.polarity_arrays(data, RATE, index, trace=trace)
+    _pick.polarity(data, np.full(len(data), RATE), trace, index, None)

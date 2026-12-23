@@ -338,12 +338,28 @@ def test_coarse_nodes_are_judged_in_the_band(freqmax, coarse):
         density=2700.0,
         source_depths=DEPTHS,
         distances=np.arange(30e3, 62e3, 1e3),
-        sampling_rate=RATE,
-        max_frequency=0.5,
+        sampling_rate=5.0,
         duration=60.0,
     )
     _, said = run(records(), store=store, freqmax=freqmax, window_length=40.0)
     assert (RiskySettingWarning in said) == coarse
+
+
+def test_a_store_that_does_not_reach_the_band():
+    """The event is skipped, and the warning says what to compute."""
+    store = greens.wholespace.compute(
+        vp=6000.0,
+        vs=3500.0,
+        density=2700.0,
+        source_depths=DEPTHS,
+        distances=np.arange(30e3, 62e3, 1e3),
+        sampling_rate=RATE,
+        duration=60.0,
+    )
+    _, said = run(records(), store=store, freqmax=0.45, window_length=40.0)
+    (skipped,) = said[EventSkippedWarning]
+    assert "up to 0.2 Hz, and up to 0.45 Hz are used" in skipped
+    assert "a higher max_frequency or sampling_rate" in skipped
 
 
 def test_a_density_in_g_cm3_is_refused():

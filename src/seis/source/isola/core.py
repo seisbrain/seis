@@ -206,7 +206,7 @@ def moment_tensors(
                              "latitude": 0.0, "longitude": 0.0, "depth": 8000.0}))
     store = greens.hspec96.compute(model, source_depths=[7000.0, 8000.0, 9000.0],
                                    distances=np.arange(30e3, 50e3, 1e3),
-                                   sampling_rate=2.0, duration=120.0, lead=10.0)
+                                   sampling_rate=2.0, duration=110.0, lead=10.0)
     truth = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
     src = greens.source(0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=truth)
     records = greens.seismograms(store, src, stations, quantity="velocity")
@@ -427,7 +427,7 @@ def _invert(
 ) -> dict:
     """The binding's results for one event."""
     from seis import greens
-    from seis.greens import _pairs
+    from seis.greens import _pairs, _synth
 
     dist, az, baz = C.geometry(points, rec.stations)
     depth = points["depth"].to_numpy(dtype=np.float64)
@@ -468,7 +468,7 @@ def _invert(
 
     def elementary(start, stop):
         k = stop - start
-        out = greens.basis_seismograms_arrays(
+        out = _synth.basis_arrays(
             store,
             source_depth=(depth[start:stop, None] + top[None, :]).ravel(),
             receiver_depth=np.tile(rdepth, k),
@@ -481,7 +481,7 @@ def _invert(
             quantity=motion,
             components=C.COMPONENTS,
             sampling_rate=rate,
-            max_frequency=freqmax,
+            highest=freqmax,
             start=np.tile(rec.start, k),
             npts=n,
         )

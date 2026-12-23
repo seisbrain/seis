@@ -1,16 +1,13 @@
 """
-Earthquake source parameters and magnitudes: displacement spectra, Brune
-fits, event averages, peak ground motion and local magnitudes.
-
-Every quantity is in SI base units (m, s, m/s, kg/m³, N·m, J, Pa, Hz;
-angles in degrees). The methods follow SourceSpec (Satriano, 2024);
-`seis.source` documents each formula and difference.
+Earthquake source parameters and magnitudes: displacement spectra, fits of a
+source model, event averages, peak ground motion and local magnitudes, in SI
+units. docs/about/source.qmd has each formula and difference from SourceSpec.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from itertools import product
 from types import MappingProxyType
 from typing import Any, cast
@@ -27,7 +24,7 @@ from seis.core import _lanes, _warn
 from seis.core import tables as T
 from seis.core._checks import floats, not_negative, positive
 from seis.core._mechanism import tensor_from_planes
-from seis.core._params import Defaults, reject_unknown
+from seis.core._params import Defaults, check_settings
 from seis.core.velocity import _check_density, _checked_1d, velocity_at
 from seis.source import _catalog as C
 from seis.warnings import (
@@ -61,57 +58,30 @@ _CITE_FIT = (
 )
 _CITE_LOCAL = ("hutton1987", "bakun1984", "iaspei2013")
 
-#: Former names of keywords of `spectra()` and `fit_spectra()`.
-_REPLACED = {
-    "freq_min": "use freqmin",
-    "freq_max": "use freqmax",
-    "energy_freq_min": "use energy_freqmin",
-    "energy_freq_max": "use energy_freqmax",
-    "radiation_p": "use p_radiation",
-    "radiation_s": "use s_radiation",
-}
-
-DEFAULTS = Defaults(
-    {
-        **{k: v for k, v in _src.DEFAULTS.items() if k != "phase"},
-        "clip_samples": 10,
-        "min_snr": 2.0,
-    }
+#: The settings of `spectra()`, and of `fit_spectra()`.
+_SPECTRA = ("noise_pre_time", "taper_halfwidth", "spectral_smooth_width_decades")
+_FIT = (
+    "geom_spread_model",
+    "geom_spread_n_exponent",
+    "geom_spread_cutoff_distance",
+    "weighting",
 )
+
+_DEFAULTS = {**_src.SPECTRA_DEFAULTS, **_src.FIT_SPECTRA_DEFAULTS}
+SETTINGS = Defaults({name: _DEFAULTS[name] for name in (*_SPECTRA, *_FIT)})
 """
-Defaults of the parameters left ``None``, from the Rust binding: the
-windows (``window_length``, ``signal_pre_time``, ``noise_pre_time``, s),
-the spectra (``taper_halfwidth``, ``smooth_width`` in decades,
-``freqmin``, ``freqmax`` in Hz, ``motion``), the fits (``density`` in
-kg/m³, ``free_surface``, ``p_radiation``, ``s_radiation``,
-``geometric_spreading``, ``spreading_exponent``, ``spreading_cutoff`` in
-m, ``weighting``, ``radius_constant``, ``t_star_min``, ``t_star_max`` in
-s, ``fc_min``, ``fc_max`` in Hz, the shape ``n`` and ``gamma``,
-``max_misfit``, ``energy_freqmin``,
-``energy_freqmax`` in Hz), the averages (``n_iqr``) and local
-magnitudes (``distance_correction``, ``ml_window_length`` in s,
-``min_snr``, the least amplitude over that of the noise), and
-``clip_samples``, the samples at full scale that make a record clipped
-(`clipped_traces()`). ``phase`` is the default phase of
-`spectra()`.
+The ``settings`` of `spectra()` and `fit_spectra()` and their defaults, under
+SourceSpec's own names, lengths in m and times in s. The
+[guide](../user-guide/source.qmd#settings) says what each one does.
 """
 
-PHASE = "S"
-"""The phase of `spectra()` by default."""
-
-SPECTRUM_STATUS = MappingProxyType(dict(_src.SPECTRUM_STATUS))
-"""Status codes of `spectra()` windows (0 is success)."""
 STATUS = MappingProxyType(dict(_src.FIT_STATUS))
-"""Status codes of `fit_spectra()` (0 is success)."""
+"""
+What the ``status`` of a fit of `fit_spectra()` means: 0 is a fit that counts in
+the averages.
+"""
 ENERGY_STATUS = MappingProxyType(dict(_src.ENERGY_STATUS))
-"""
-Status codes of the radiated energy of `fit_spectra()` (its
-``energy_status`` column; 0 is success).
-"""
-LOCAL_STATUS = MappingProxyType(dict(_src.LOCAL_STATUS))
-"""Status codes of `local_magnitudes()` amplitudes (0 is success)."""
-LIMITS = MappingProxyType(dict(_src.LIMITS))
-"""Size limits of the inputs."""
+"""What the ``energy_status`` of a fit of `fit_spectra()` means: 0 has an energy."""
 
 #: What to do about samples that are no ground motion.
 _REMOVE = "remove the instrument response (remove_response(output=...))"
@@ -120,27 +90,7 @@ _REMOVE = "remove the instrument response (remove_response(output=...))"
 #: Wood-Anderson record (its natural period is 0.8 s).
 _WA_EDGE = 1.0
 
-_SPECTRA = ("taper_halfwidth", "smooth_width", "freqmin", "freqmax", "motion")
-_FIT = (
-    "free_surface",
-    "p_radiation",
-    "s_radiation",
-    "geometric_spreading",
-    "spreading_exponent",
-    "spreading_cutoff",
-    "weighting",
-    "radius_constant",
-    "t_star_min",
-    "t_star_max",
-    "fc_min",
-    "fc_max",
-    "n",
-    "gamma",
-    "max_misfit",
-    "energy_freqmin",
-    "energy_freqmax",
-)
-#: Fit results with lower and upper uncertainties.
+#: The fitted parameters that have uncertainties.
 _BOUNDED = (
     "mw",
     "fc",
@@ -151,6 +101,8 @@ _BOUNDED = (
     "quality_factor",
     "apparent_stress",
 )
+#: The two sides of an uncertainty.
+_ENDS = ("lower", "upper")
 #: Event averages: the column and whether it is averaged in log10.
 _AVERAGED = (
     ("mw", False),
@@ -168,24 +120,20 @@ _AVERAGED = (
 # ------------------------------------------------------------------ helpers
 
 
-def _n_iqr(value) -> float | None:
+def _n_iqr(n_iqr: float) -> float | None:
     """The outlier limit of the Rust summaries: None (keep all) for inf."""
-    k = float(DEFAULTS.value("n_iqr", value))
-    if np.isnan(k) or k < 0:
-        raise ValueError(f"n_iqr must be non-negative, not {value!r}")
-    return None if np.isinf(k) else k
+    if not n_iqr >= 0:
+        raise ValueError(f"n_iqr: must not be negative, got {n_iqr!r}")
+    return None if n_iqr == np.inf else float(n_iqr)
 
 
 def _broadcast(values) -> tuple[tuple[int, ...], list[np.ndarray]]:
     """The broadcast shape of ``values`` and each value broadcast to it,
-    flattened; refused beyond ``LIMITS["max_rows"]`` values before any is
-    materialized."""
+    flattened; too many values are refused before any is materialized."""
     shape = np.broadcast_shapes(*(v.shape for v in values))
     size = math.prod(shape)
-    if size > LIMITS["max_rows"]:
-        raise ValueError(
-            f"the inputs broadcast to {size} values, more than {LIMITS['max_rows']}"
-        )
+    if size > (most := _src.LIMITS["max_rows"]):
+        raise ValueError(f"the inputs broadcast to {size} values, more than {most}")
     return shape, [
         np.ascontiguousarray(np.broadcast_to(v, shape).ravel()) for v in values
     ]
@@ -199,54 +147,31 @@ def _elementwise(function, *arrays):
     return float(out) if out.ndim == 0 else out
 
 
-def clipped_traces(waveforms, *, clip_samples=None, full_scale=None) -> pd.DataFrame:
+def clipped_traces(
+    waveforms, *, clip_samples: int = 10, full_scale: float | None = None
+) -> pd.DataFrame:
     """
-    Find clipped records.
-
-    A digitizer that saturates holds its full-scale value, so a clipped record
-    has a flat top, where an unclipped one has a peak. A record is clipped if at
-    least ``clip_samples`` samples are at the largest or at the smallest value of
-    its channel, or at or beyond ``full_scale`` or ``-full_scale``.
-
-    The largest and smallest values are those of all the channel's records in
-    ``waveforms``, so give records of another gain or digitizer in a separate
-    call. A channel of one constant value is dead, not clipped, unless
-    ``full_scale`` says so.
-
-    Clipping with noise on top (analog telemetry), and a channel that is stuck
-    near full scale, are not found without ``full_scale``: give a value a little
-    below the level where the records flatten. Run it on the raw counts:
-    removing the response bends the flat tops.
+    Find clipped records, by their flat tops: samples at the largest or at the
+    smallest value of the channel.
 
     Parameters
     ----------
-    waveforms : obspy.Stream, Patch or Spool
-        Records, best the raw counts: a stream, or a `seis.Patch` or
-        `seis.Spool` (anything `seis.spool()` reads).
+    waveforms : Patch, Spool or obspy.Stream
+        The raw counts: removing the response bends the flat tops. Anything that
+        `seis.spool()` reads; records of another gain in a separate call.
     clip_samples : int, default 10
-        Samples at full scale that make a record clipped (`DEFAULTS`); 0 marks
-        none.
+        How many samples at full scale make a record clipped; 0 marks none.
     full_scale : float, optional
-        The absolute value from which on samples are at full scale (counts, or
-        the unit of ``waveforms``; default None: not checked).
+        The absolute value (counts) from which on samples are at full scale too,
+        for records with noise on top of the flat parts, or stuck near it.
 
     Returns
     -------
     pandas.DataFrame
-        One row per contiguous stretch of a channel, in the order of
-        ``waveforms``: per trace, or per channel of each patch. A trace with
-        gaps (masked samples) is split at them, each stretch a record with
-        a row of its own. ``network``, ``station``, ``location``, ``channel``,
-        ``starttime``, ``patch`` (the place of the row's patch in
-        ``seis.spool(waveforms)``, from 0), ``flat_samples`` (the samples at full
-        scale, on the side with more of them) and ``clipped``.
-
-    Notes
-    -----
-    A quiet channel (a few counts), or one that is constant but for a few spikes,
-    can also be at its largest or smallest value for many samples.
-    SourceSpec detects clipping from the shape of the amplitude distribution
-    instead (About source parameters).
+        One row per channel of each patch, or stretch between gaps: ``network``,
+        ``station``, ``location``, ``channel``, ``starttime``, ``patch`` (its place
+        in ``seis.spool(waveforms)``, from 0), ``flat_samples``, the samples at the
+        largest value or at the smallest, whichever is more, and ``clipped``.
 
     Examples
     --------
@@ -257,8 +182,10 @@ def clipped_traces(waveforms, *, clip_samples=None, full_scale=None) -> pd.DataF
     table = source.clipped_traces(data.waveforms)  # a row for each channel
     print(table["clipped"].sum(), "of", len(table), "clipped")  # 0 of 6 clipped
     ```
+
+    More in the [guide](../user-guide/source.qmd#clipped).
     """
-    n = DEFAULTS.value("clip_samples", clip_samples)
+    n = clip_samples
     if isinstance(n, bool) or not isinstance(n, int | np.integer) or n < 0:
         raise ValueError(f"clip_samples: must be an integer of at least 0, got {n!r}")
     full = np.inf if full_scale is None else positive("full_scale", full_scale)
@@ -289,7 +216,7 @@ def clipped_traces(waveforms, *, clip_samples=None, full_scale=None) -> pd.DataF
 
 @cite(*_CITE_MOMENT)
 def moment_magnitude(m0):
-    r"""
+    """
     Moment magnitude of seismic moments (IASPEI, 2013).
 
     Parameters
@@ -300,19 +227,8 @@ def moment_magnitude(m0):
     Returns
     -------
     float or numpy.ndarray
-        The moment magnitudes; NaN for moments that are not positive.
-
-    Notes
-    -----
-    The IASPEI (2013, eq. 7a) standard form of Hanks & Kanamori (1979):
-
-    $$
-    M_w = \tfrac{2}{3} \left( \log_{10} M_0 - 9.1 \right),
-    $$
-
-    with $M_0$ in N·m. Hanks & Kanamori's eq. 7,
-    $M_w = \tfrac{2}{3} \log_{10} M_0 - 10.7$ with $M_0$ in dyn·cm, has 9.05
-    in place of 9.1 in N·m, so its $M_w$ is 0.033 higher.
+        The moment magnitudes, 2/3 (log10 M0 - 9.1); NaN for moments that are
+        not positive.
 
     Examples
     --------
@@ -326,8 +242,7 @@ def moment_magnitude(m0):
 @cite(*_CITE_MOMENT)
 def seismic_moment(mw):
     """
-    Seismic moment of moment magnitudes, the inverse of
-    `moment_magnitude()`.
+    Seismic moment of moment magnitudes, the inverse of `moment_magnitude()`.
 
     Parameters
     ----------
@@ -339,20 +254,18 @@ def seismic_moment(mw):
     float or numpy.ndarray
         The seismic moments (N·m).
 
-    Notes
-    -----
-    $$
-    M_0 = 10^{1.5 M_w + 9.1}
-    $$
-
-    in N·m (IASPEI, 2013, eq. 7a).
+    Examples
+    --------
+    >>> from seis import source
+    >>> f"{source.seismic_moment(3.0):.3g}"
+    '3.98e+13'
     """
     return _elementwise(_src.seismic_moment, mw)
 
 
 @cite(*_CITE_ENERGY_MAGNITUDE)
 def energy_magnitude(energy):
-    r"""
+    """
     Energy magnitude of radiated energies (Choy & Boatwright, 1995).
 
     Parameters
@@ -363,95 +276,65 @@ def energy_magnitude(energy):
     Returns
     -------
     float or numpy.ndarray
-        The energy magnitudes; NaN for energies that are not positive.
+        The energy magnitudes, 2/3 (log10 E - 4.4); NaN for energies that are
+        not positive.
 
-    Notes
-    -----
-    $$
-    M_e = \tfrac{2}{3} \left( \log_{10} E_R - 4.4 \right),
-    $$
-
-    with $E_R$ in J: Choy & Boatwright's (1995) regression
-    $\log_{10} E_R = 4.4 + 1.5 M_s$ with $M_e$ in place of $M_s$
-    (Choy & Boatwright, 2012, NMSOP-2 IS 3.6, eqs. 9–11), as the GFZ and the
-    NEIC use it (Di Giacomo et al., 2010, eq. 3). The NEIC's earlier
-    $\tfrac{2}{3} \log_{10} E_R - 2.9$ (their eq. 2) rounds the constant 2.933
-    to 2.9 and so gives an Me 0.033 higher.
+    Examples
+    --------
+    >>> from seis import source
+    >>> round(source.energy_magnitude(1.0e9), 3)
+    3.067
     """
     return _elementwise(_src.energy_magnitude, energy)
 
 
 @cite(*_CITE_SPECTRUM)
-def source_spectrum(frequency, mw, fc, t_star, *, n=None, gamma=None):
-    r"""
-    The source spectrum with whole-path attenuation, in moment-magnitude
-    units as the fits use it.
-
-    The default, $n = 2$ and $\gamma = 1$, is Brune's; $n = 2$ and
-    $\gamma = 2$ is Boatwright's, with a sharper corner. Without attenuation
-    (`t_star=0`) the moment falls as $f^{-n}$ above the corner and is
-    $M_0 / 2^{1/\gamma}$ at it.
+def source_spectrum(frequency, mw, fc, t_star, *, n: float = 2.0, gamma: float = 1.0):
+    """
+    The source spectrum with whole-path attenuation, in units of moment
+    magnitude, as `fit_spectra()` fits it.
 
     Parameters
     ----------
     frequency : float or array_like
         Frequencies (Hz).
     mw : float or array_like
-        Moment magnitude of the plateau.
+        Moment magnitude, the level at low frequencies.
     fc : float or array_like
         Corner frequency (Hz).
     t_star : float or array_like
-        Attenuation time t* (s).
-    n : float, optional
-        High-frequency fall-off (default 2).
-    gamma : float, optional
-        Corner sharpness γ (default 1).
+        Attenuation time t* (s), 0 for none.
+    n : float, default 2.0
+        The moment falls as f^-n above the corner.
+    gamma : float, default 1.0
+        Sharpness of the corner: 1 is Brune's (1970), 2 Boatwright's (1980).
 
     Returns
     -------
     float or numpy.ndarray
         The spectrum in magnitude units, of the broadcast shape.
 
-    Notes
-    -----
-    The moment spectrum
-
-    $$
-    M_0(f) = \frac{M_0}{\left[ 1 + (f/f_c)^{\gamma n} \right]^{1/\gamma}}
-    \, e^{-\pi f t^*}
-    $$
-
-    (the source term is eq. 5 of Prieto et al., 2004; $\gamma = 1$ is
-    Brune, 1970, and $\gamma = 2$ Boatwright, 1980), returned as its
-    `moment_magnitude()`:
-
-    $$
-    M_w(f) = M_w - \frac{2}{3\gamma} \log_{10}\!\left[ 1 + (f/f_c)^{\gamma n} \right]
-    - \frac{2}{3} \, \pi f t^* \log_{10} e,
-    $$
-
-    with $f$ and $f_c$ in Hz and $t^*$ in s.
-
     Examples
     --------
     >>> from seis import source
     >>> brune = source.source_spectrum(5.0, 3.0, 5.0, 0.0)
     >>> boatwright = source.source_spectrum(5.0, 3.0, 5.0, 0.0, gamma=2.0)
-    >>> round(3.0 - brune, 4), round(3.0 - boatwright, 4)  # (2/3) log10(2) / γ
+    >>> round(3.0 - brune, 4), round(3.0 - boatwright, 4)  # at the corner
     (0.2007, 0.1003)
+
+    More in the [guide](../user-guide/source.qmd#spectral-shape).
     """
-    params = DEFAULTS.collect(locals(), ["n", "gamma"])
-    _src.check_fit_params(**params)
     return _elementwise(
-        lambda *a: _src.source_magnitude(*a, **params), frequency, mw, fc, t_star
+        lambda *a: _src.source_magnitude(*a, n=n, gamma=gamma),
+        *(frequency, mw, fc, t_star),
     )
 
 
 @cite("aki2002")
 def radiation_pattern(strike, dip, rake, takeoff, azimuth) -> pd.DataFrame:
     """
-    Absolute far-field radiation pattern coefficients of a double couple
-    (Aki & Richards, 2002, eqs. 4.84-4.86, as in Lay & Wallace, 1995).
+    Absolute radiation pattern of a double couple, in the far field (Aki &
+    Richards, 2002).
 
     Parameters
     ----------
@@ -460,13 +343,20 @@ def radiation_pattern(strike, dip, rake, takeoff, azimuth) -> pd.DataFrame:
     takeoff : float or array_like
         Take-off angle from downward vertical (degrees).
     azimuth : float or array_like
-        Source-to-station azimuth (degrees).
+        Azimuth from the source to the station (degrees).
 
     Returns
     -------
     pandas.DataFrame
-        Columns ``p``, ``sv``, ``sh`` and ``s`` (the root of the summed
-        squares of SV and SH), one row per broadcast element.
+        One row per element: ``p``, ``sv``, ``sh`` and ``s``, the root of the
+        summed squares of the last two.
+
+    Examples
+    --------
+    >>> from seis import source
+    >>> strike_slip = source.radiation_pattern(0.0, 90.0, 0.0, 90.0, 45.0)
+    >>> round(strike_slip["p"][0], 3)
+    1.0
     """
     _, flat = _broadcast(
         [
@@ -480,30 +370,21 @@ def radiation_pattern(strike, dip, rake, takeoff, azimuth) -> pd.DataFrame:
 @cite("kagan1991")
 def kagan_angle(strike_1, dip_1, rake_1, strike_2, dip_2, rake_2):
     """
-    Kagan angles between double-couple focal mechanisms: the smallest
-    rotation that takes one to the other (Kagan, 1991).
+    Kagan angles between focal mechanisms: the smallest rotation that takes one
+    double couple to the other (Kagan, 1991).
 
     Parameters
     ----------
     strike_1, dip_1, rake_1 : float or array_like
         Either nodal plane of the first mechanisms (degrees).
     strike_2, dip_2, rake_2 : float or array_like
-        Either nodal plane of the second mechanisms (degrees), broadcast
-        against the first.
+        Either nodal plane of the second mechanisms (degrees).
 
     Returns
     -------
     float or numpy.ndarray
-        The angles (degrees, 0 to 120), of the broadcast shape (a float for
-        scalars); NaN where an input is not finite.
-
-    Notes
-    -----
-    The angle is the smallest of the rotations between the frames (fault
-    normal, slip, null axis) of the two mechanisms over the four equivalent
-    frames of the second (HASH's MECH_ROT, which HASH uses to compare
-    mechanisms; Kagan, 1991, Geophys. J. Int. 106, 709-716). It does not
-    depend on the nodal plane given. Pairs run in parallel in Rust.
+        The angles (degrees, 0 to 120), of the broadcast shape; NaN where an
+        input is not finite.
 
     Examples
     --------
@@ -521,62 +402,26 @@ def kagan_angle(strike_1, dip_1, rake_1, strike_2, dip_2, rake_2):
 
 @cite("silver1982", "vavrycuk2001", "aki2002", *_CITE_MOMENT)
 def decompose_moment_tensor(moment_tensor) -> pd.DataFrame:
-    r"""
+    """
     Decompose moment tensors into their isotropic, CLVD and double-couple
-    parts, scalar moment, moment magnitude, nodal planes and principal axes.
+    parts (Vavryčuk, 2001), with their nodal planes and principal axes.
 
     Parameters
     ----------
     moment_tensor : array_like
-        Shape (6,) or (..., 6): the elements ``(m_rr, m_tt, m_pp, m_rt,
-        m_rp, m_tp)`` in N·m, QuakeML's order with r up, t south, p east
-        ([Conventions](../about/conventions.qmd)).
+        Shape (6,) or (..., 6): ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` in N·m,
+        with r up, t south, p east ([Conventions](../about/conventions.qmd)).
 
     Returns
     -------
     pandas.DataFrame
-        One row per tensor (the leading dimensions flattened in C order):
-        ``scalar_moment`` (N·m), ``moment_magnitude``, the fractions
-        ``iso``, ``clvd`` and ``double_couple``, the nodal planes
-        ``strike_1``, ``dip_1``, ``rake_1``, ``strike_2``, ``dip_2``,
-        ``rake_2`` and the principal axes ``t_azimuth``, ``t_plunge``,
-        ``t_length``, ``p_*``, ``n_*`` (degrees, the plunge below the
-        horizontal; length N·m), the columns of the focal-mechanism table
-        (`seis.core.tables.EventTables`). A row is NaN where the tensor is
-        zero or not finite.
-
-    Raises
-    ------
-    ValueError
-        If the last dimension is not 6.
-
-    Notes
-    -----
-    The scalar moment is Silver & Jordan's (1982),
-    $M_0 = \sqrt{\sum_{ij} M_{ij}^2 / 2}$, and the moment magnitude
-    `moment_magnitude()` of it. With the eigenvalues
-    $m_1 \ge m_2 \ge m_3$, the isotropic part
-    $M_\mathrm{iso} = (m_1 + m_2 + m_3)/3$ and the deviatoric ones
-    $m_i^* = m_i - M_\mathrm{iso}$, the fractions are Vavryčuk's (2001):
-
-    $$
-    c_\mathrm{iso} = \frac{M_\mathrm{iso}}{|M_\mathrm{iso}| + |m^*|_\mathrm{max}},
-    \quad
-    c_\mathrm{clvd} = 2\varepsilon\,(1 - |c_\mathrm{iso}|),
-    \quad
-    c_\mathrm{dc} = 1 - |c_\mathrm{iso}| - |c_\mathrm{clvd}|,
-    $$
-
-    with $\varepsilon = -m^*_\mathrm{min} / |m^*|_\mathrm{max}$, the
-    deviatoric eigenvalue smallest in magnitude over the largest in
-    magnitude. The signed ``iso`` and ``clvd`` say an explosion (positive)
-    from an implosion and which way the CLVD points; their absolute
-    values and ``double_couple`` sum to 1. The nodal planes and axes are
-    those of the best double couple, from the eigenvectors of the T (the
-    largest eigenvalue), P (the smallest) and N axes (Aki & Richards, 2002):
-    plane 1 has the normal $(t + p)/\sqrt{2}$ and the slip
-    $(t - p)/\sqrt{2}$, where both axes point down, so it does not dip more
-    than plane 2. Tensors run in parallel in Rust.
+        One row per tensor, in the columns of the focal-mechanism table:
+        ``scalar_moment`` (N·m) and ``moment_magnitude``; ``iso`` and ``clvd``, with
+        their signs, and ``double_couple``, whose absolute values sum to 1; the
+        nodal planes ``strike_1``, ``dip_1``, ``rake_1``, ``strike_2``, ``dip_2``,
+        ``rake_2`` and the axes ``t_azimuth``, ``t_plunge`` (degrees, down),
+        ``t_length`` (N·m), ``p_*``, ``n_*`` of the best double couple. NaN for a
+        tensor that is zero or not finite.
 
     Examples
     --------
@@ -587,6 +432,8 @@ def decompose_moment_tensor(moment_tensor) -> pd.DataFrame:
     parts = source.decompose_moment_tensor([0.0, 0.0, 0.0, 0.0, 0.0, -1e15])
     print(parts[["scalar_moment", "double_couple", "strike_1", "dip_1", "rake_1"]])
     ```
+
+    More in [About source parameters](../about/source.qmd#moment-tensors).
     """
     m = np.asarray(moment_tensor, dtype=np.float64)
     if m.ndim == 0 or m.shape[-1] != 6:
@@ -599,58 +446,43 @@ def decompose_moment_tensor(moment_tensor) -> pd.DataFrame:
 
 
 @cite(*_CITE_LOCAL)
-def local_magnitude(amplitude, distance, *, distance_correction=None):
-    r"""
+def local_magnitude(
+    amplitude, distance, *, distance_correction: str = "hutton_boore_1987"
+):
+    """
     Local magnitude of peak Wood-Anderson amplitudes.
-
-    The amplitudes are those of `wood_anderson()`, at its static
-    magnification of 2080 (Uhrhammer & Collins, 1990).
 
     Parameters
     ----------
     amplitude : float or array_like
-        Peak (zero-to-peak) Wood-Anderson displacement (m).
+        Peak (zero-to-peak) Wood-Anderson displacement (m), as `wood_anderson()`
+        gives it, at a static magnification of 2080.
     distance : float or array_like
         Hypocentral distance (m).
-    distance_correction : str, optional
-        The $-\log_{10} A_0$ curve: ``"hutton_boore_1987"`` (default;
-        $a = 1.110$, $b = 0.00189$ /km, $c = 3.0$; Hutton & Boore, 1987,
-        southern California), ``"bakun_joyner_1984"`` ($a = 1.0$,
-        $b = 0.00301$ /km, $c = 3.0$; central California, as ObsPy's
-        ``estimate_magnitude``) or ``"iaspei_2013"`` (the IASPEI standard;
-        within 0.001 of ``"hutton_boore_1987"``). See Notes.
+    distance_correction : str, default "hutton_boore_1987"
+        That curve is of southern California; ``"bakun_joyner_1984"`` is of
+        central California, and ``"iaspei_2013"`` the IASPEI standard, within
+        0.001 of the default.
 
     Returns
     -------
     float or numpy.ndarray
-        The local magnitudes; NaN where the amplitude or distance is not
+        The local magnitudes; NaN where the amplitude or the distance is not
         positive.
 
-    Notes
-    -----
-    The formulas keep their published units: $A$ the zero-to-peak
-    Wood-Anderson amplitude in mm and $r$ the hypocentral distance in km
-    (``amplitude`` and ``distance`` are given in m and converted). Hutton &
-    Boore (1987, eqs. 1 and 3, without station corrections) and Bakun &
-    Joyner (1984):
+    Examples
+    --------
+    >>> from seis import source
+    >>> round(source.local_magnitude(1e-3, 100_000.0), 3)  # 1 mm at 100 km
+    3.0
 
-    $$
-    M_L = \log_{10} A + a \log_{10}\!\left( \frac{r}{100} \right) + b \, (r - 100) + c.
-    $$
-
-    IASPEI (2013, eq. 1), with $A_{\mathrm{nm}}$ the amplitude in nm at a
-    static magnification of 1 (the amplitude divided by 2080):
-
-    $$
-    M_L = \log_{10} A_{\mathrm{nm}} + 1.11 \log_{10} r + 0.00189 \, r - 2.09.
-    $$
-
-    Its constant is Hutton & Boore's at a magnification of 2080 (−2.091).
+    More in the [guide](../user-guide/source.qmd#local-magnitude).
     """
-    params = DEFAULTS.collect(locals(), ["distance_correction"])
-    _src.check_local_params(**params)
     return _elementwise(
-        lambda a, d: _src.local_magnitude(a, d, **params), amplitude, distance
+        lambda a, d: _src.local_magnitude(
+            a, d, distance_correction=distance_correction
+        ),
+        *(amplitude, distance),
     )
 
 
@@ -737,222 +569,102 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
 
 
 @cite("satriano2024sourcespec")
-def spectra_arrays(
-    traces,
-    sampling_rate,
-    trace,
-    signal_start,
-    signal_end,
-    noise_start,
-    noise_end,
-    group,
-    *,
-    taper_halfwidth=None,
-    smooth_width=None,
-    freqmin=None,
-    freqmax=None,
-    motion=None,
-) -> dict[str, np.ndarray]:
-    """
-    Displacement spectra of windows of traces, as arrays.
-
-    The method of `spectra()` on raw windows: each row is a window of one
-    trace, its noise window as long as the signal window and ending at
-    ``noise_end``; the rows of one ``group`` (one instrument) are combined
-    into one more spectrum, the root of their summed squares.
-
-    Parameters
-    ----------
-    traces : sequence of numpy.ndarray
-        1-D float64 traces of ground motion (``motion``), in m, m/s or
-        m/s²; read without a copy.
-    sampling_rate : array_like
-        Sampling rate of each trace (Hz).
-    trace : numpy.ndarray
-        int64 index of each row's trace.
-    signal_start, signal_end, noise_start, noise_end : numpy.ndarray
-        float64 window bounds of each row (s from the trace's first
-        sample).
-    group : numpy.ndarray
-        int64 group (instrument) of each row, -1 for none.
-    taper_halfwidth : float, optional
-        Fraction of each window tapered at each end (default 0.05).
-    smooth_width : float, optional
-        Width of the smoothing window (decades of frequency, default 0.2);
-        the grid step is a fifth of it.
-    freqmin, freqmax : float, optional
-        Frequency band of the spectra (Hz, default 0.5 and 30).
-    motion : str, optional
-        ``"displacement"``, ``"velocity"`` (default) or ``"acceleration"``.
-
-    Returns
-    -------
-    dict of numpy.ndarray
-        ``frequency`` (Hz); ``signal``, ``noise`` (m·s) and ``weight``,
-        2-D (spectra by frequencies; the rows, then one per group); and
-        per spectrum ``snr``, ``row`` (-1 for combined spectra),
-        ``group``, ``status`` (`SPECTRUM_STATUS`) and ``n_samples``.
-    """
-    params = DEFAULTS.collect(locals(), _SPECTRA)
-    traces = [np.asarray(t, dtype=np.float64) for t in traces]
-    return _src.spectra(
-        traces,
-        np.asarray(sampling_rate, dtype=np.float64),
-        np.asarray(trace, dtype=np.int64),
-        np.asarray(signal_start, dtype=np.float64),
-        np.asarray(signal_end, dtype=np.float64),
-        np.asarray(noise_start, dtype=np.float64),
-        np.asarray(noise_end, dtype=np.float64),
-        np.asarray(group, dtype=np.int64),
-        **params,
-    )
-
-
-@cite("satriano2024sourcespec")
 def spectra(
     catalog,
     waveforms,
     *,
-    phase=None,
-    window_length=None,
-    signal_pre_time=None,
-    noise_pre_time=None,
-    taper_halfwidth=None,
-    smooth_width=None,
-    freqmin=None,
-    freqmax=None,
-    motion=None,
-    **kwargs,
+    phase: str = "S",
+    window_length: float = 5.0,
+    pre: float = 1.0,
+    freqmin: float = 0.5,
+    freqmax: float = 30.0,
+    quantity: str = "velocity",
+    settings: Mapping | None = None,
 ) -> Patch:
     """
     Signal and noise displacement spectra of the picked phase at every
-    station, as SourceSpec computes them.
-
-    For each event's reference origin and each station with a pick of
-    ``phase`` (its first listed), the window of every channel of the station
-    starts ``signal_pre_time`` before the pick (for S at most half the
-    S-P time) and lasts ``window_length`` (a P window ends at the S
-    pick). The noise window, as long, ends ``noise_pre_time`` before the
-    P pick plus its length, and at most where a P window would start (at
-    the origin time without a P pick). Of several records of a channel, the
-    first listed that holds all from the one window to the other without a
-    missing sample is used. Each window is tapered, its
-    amplitude spectrum ``|DFT| Δt`` integrated to displacement, cut to
-    ``[freqmin, freqmax]``, smoothed in log frequency and sampled on a
-    common log-spaced grid; the channels of an instrument (location and
-    the first two letters of the channel code) are combined into one
-    more spectrum (the root of the summed squares, channel ``<band><instrument>H``),
-    the one `fit_spectra()` fits. Select the components to combine with
-    `seis.Spool.select()` first (SourceSpec's default combines all three).
-    An event without a pick of ``phase`` is left out with an
-    `EventSkippedWarning`, and a channel of which no record holds the pick with a
-    `MissingWaveformWarning`. Clipping is not looked for here: run
-    `clipped_traces()` on the raw counts and leave out what it marks, before you
-    remove the response.
+    station, as SourceSpec computes them, for `fit_spectra()`.
 
     Parameters
     ----------
-    catalog : obspy.core.event.Catalog, pydantic catalog or EventTables
-        Events with picks.
-    waveforms : obspy.Stream, Patch or Spool
-        Ground motion in SI units (``motion``), the instrument response
-        removed (e.g. ``spool.remove_response(inventory, output="VEL")``; a
-        ``pre_filt`` whose second and third corner lie inside ``freqmin`` to
-        ``freqmax`` gives a `ResponseWarning`): a
-        `seis.Patch` or `seis.Spool`, or anything `seis.spool()` reads, such
-        as a stream.
-    phase : str, optional
-        ``"S"`` (default) or ``"P"``.
-    window_length : float, optional
-        Signal window length (s, default 5).
-    signal_pre_time : float, optional
-        Window start before the pick (s, default 1).
-    noise_pre_time : float, optional
-        Noise window start before the P pick (s, default 6).
-    taper_halfwidth : float, optional
-        Fraction of each window tapered at each end (default 0.05).
-    smooth_width : float, optional
-        Smoothing window (decades, default 0.2); the grid step is a fifth.
-    freqmin, freqmax : float, optional
-        Frequency band (Hz, default 0.5 and 30).
-    motion : str, optional
-        The waveforms' ground motion: ``"displacement"`` (m),
-        ``"velocity"`` (m/s, default) or ``"acceleration"`` (m/s²).
-    **kwargs
-        Unknown keywords raise ``TypeError``.
+    catalog : Catalog, Event or EventTables
+        Events with picks. One without a pick of ``phase`` is left out with a
+        warning.
+    waveforms : Patch, Spool or obspy.Stream
+        Ground motion, the response removed with corners outside ``freqmin`` to
+        ``freqmax``: anything that `seis.spool()` reads. Select the components to
+        combine first.
+    phase : str, default "S"
+        ``"S"`` or ``"P"``.
+    window_length : float, default 5.0
+        Length of the window (s), several times 1/fc. A P window ends at the S
+        pick.
+    pre : float, default 1.0
+        Start of the window (s before the pick), for S at most half of S - P.
+    freqmin, freqmax : float, default 0.5 and 30.0
+        Frequency band (Hz).
+    quantity : str, default "velocity"
+        What the samples are: ``"displacement"`` (m), ``"velocity"`` (m/s) or
+        ``"acceleration"`` (m/s²).
+    settings : dict, optional
+        ``noise_pre_time``, ``taper_halfwidth`` and
+        ``spectral_smooth_width_decades``: see `SETTINGS`.
 
     Returns
     -------
     Patch
-        The signal's displacement amplitude (m·s) with the dimensions
-        ``spectrum`` (its number) and ``frequency`` (Hz), NaN outside a
-        spectrum's band. The coordinates ``noise`` (m·s) and ``weight``
-        (SourceSpec's noise weighting, 0 to 1) lie along both dimensions:
-        ``spec.get_array("noise")`` is an array like ``spec.data``. Along
-        ``spectrum`` are ``event_id``, ``network``, ``station``,
-        ``location``, ``channel``, ``combined``, ``snr`` (mean spectral
-        signal-to-noise ratio), ``n_samples``, ``pick_time`` and the window
-        bounds ``signal_start``, ``signal_end``, ``noise_start``,
-        ``noise_end`` (``datetime64[ns]``, UTC). The attr ``phase`` is the
-        phase. ``spec.select(station="S01")`` takes the spectra of a station,
-        ``spec.select(combined=spec.get_array("combined"))`` the combined
-        ones. Windows without a spectrum are left out with a
-        `MissingWaveformWarning`.
+        The amplitude of the signal (m·s) by ``spectrum`` and ``frequency`` (Hz),
+        NaN outside a spectrum's band, with the coordinates ``noise`` (m·s) and
+        ``weight`` along both. Along ``spectrum`` are its ``event_id``,
+        ``network``, ``station``, ``location``, ``channel``, ``snr``, ``n_samples``,
+        ``pick_time``, the bounds of its windows, and ``combined``: true for the
+        root of the summed squares of the channels of an instrument, which is
+        what `fit_spectra()` fits.
 
     Examples
     --------
-    >>> from seis import source
-    >>> from seis import examples
+    >>> from seis import examples, source
     >>> data = examples.make_source(n_events=1, n_stations=4)
     >>> spec = source.spectra(data.catalog, data.waveforms)
     >>> int(spec.get_array("combined").sum())
     4
+
+    More in the [guide](../user-guide/source.qmd#example).
     """
-    reject_unknown("spectra", kwargs, _REPLACED)
-    params = DEFAULTS.collect(locals(), _SPECTRA)
-    _src.check_spectra_params(**params)
-    phase = PHASE if phase is None else phase
+    given = check_settings(settings, {name: SETTINGS[name] for name in _SPECTRA})
     if phase not in ("P", "S"):
-        raise ValueError(f"phase must be 'P' or 'S', not {phase!r}")
-    window_length = positive(
-        "window_length", DEFAULTS.value("window_length", window_length)
-    )
-    pre = not_negative(
-        "signal_pre_time", DEFAULTS.value("signal_pre_time", signal_pre_time)
-    )
-    noise_pre = not_negative(
-        "noise_pre_time", DEFAULTS.value("noise_pre_time", noise_pre_time)
-    )
+        raise ValueError(f"phase: must be 'P' or 'S', got {phase!r}")
+    window_length = positive("window_length", window_length)
+    pre = not_negative("pre", pre)
+    noise_pre = given.pop("noise_pre_time", SETTINGS["noise_pre_time"])
+    noise_pre = not_negative("noise_pre_time", noise_pre)
+    params = dict(freqmin=freqmin, freqmax=freqmax, quantity=quantity, **given)
+    _src.check_spectra_params(**params)
     T.check_input(catalog)
     tables = T.to_tables(catalog)
     lanes = _lanes.lanes(waveforms)
     rows = _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre)
     used = [r["lane"] for r in rows]
     lanes.check_codes(used)
-    _check_motion(lanes, used, motion)
-    band = DEFAULTS.value("freqmin", freqmin), DEFAULTS.value("freqmax", freqmax)
-    _check_band(lanes, used, *band)
+    _check_quantity(lanes, used, quantity)
+    _check_band(lanes, used, freqmin, freqmax)
     rel = np.array([r["relative"] for r in rows], dtype=np.float64).reshape(-1, 4)
     lanes, lane = lanes.used([r["lane"] for r in rows])
     out = _src.spectra(
         lanes.data,
         lanes.rate,
         lane,
-        np.ascontiguousarray(rel[:, 0]),
-        np.ascontiguousarray(rel[:, 1]),
-        np.ascontiguousarray(rel[:, 2]),
-        np.ascontiguousarray(rel[:, 3]),
+        *(np.ascontiguousarray(column) for column in rel.T),
         np.array([r["group"] for r in rows], dtype=np.int64),
         **params,
     )
     return _spectra_patch(rows, out, phase)
 
 
-def _check_motion(lanes: _lanes.Lanes, used, motion: str | None) -> None:
-    """Refuse lanes in other units than those of ``motion``."""
-    motion = DEFAULTS.value("motion", motion)
-    advice = f'give the motion of the samples (now motion="{motion}"), {_REMOVE}'
-    lanes.check_units(used, (_lanes.MOTION[motion],), advice)
+def _check_quantity(lanes: _lanes.Lanes, used, quantity: str) -> None:
+    """Refuse lanes in other units than those of ``quantity``."""
+    advice = f'give the quantity of the samples (now quantity="{quantity}"), {_REMOVE}'
+    lanes.check_units(used, (_lanes.MOTION[quantity],), advice)
 
 
 def _check_band(lanes: _lanes.Lanes, used, freqmin: float, freqmax: float) -> None:
@@ -991,10 +703,10 @@ def _spectra_patch(rows, out, phase) -> Patch:
     ok = status == 0
     _warn.warn_events(
         MissingWaveformWarning,
-        "have no spectrum (see seis.source.SPECTRUM_STATUS)",
+        "have no spectrum",
         [
             f"{m['event_id']}:{m['network']}.{m['station']}.{m['location']}."
-            f"{m['channel']} (status {s})"
+            f"{m['channel']} ({_src.SPECTRUM_STATUS[s]})"
             for m, s in zip(meta, status, strict=True)
             if s != 0
         ],
@@ -1074,329 +786,130 @@ def _fit_rows(spectra: Patch) -> pd.DataFrame:
 
 
 @cite(*_CITE_FIT)
-def fit_spectra_arrays(
-    frequency,
-    signal,
-    noise,
-    weight,
-    distance,
-    travel_time,
-    source_density,
-    source_velocity,
-    source_shear_velocity,
-    station_density,
-    station_velocity,
-    radiation,
-    *,
-    phase=None,
-    free_surface=None,
-    p_radiation=None,
-    s_radiation=None,
-    geometric_spreading=None,
-    spreading_exponent=None,
-    spreading_cutoff=None,
-    weighting=None,
-    radius_constant=None,
-    t_star_min=None,
-    t_star_max=None,
-    fc_min=None,
-    fc_max=None,
-    n=None,
-    gamma=None,
-    max_misfit=None,
-    energy_freqmin=None,
-    energy_freqmax=None,
-    **kwargs,
-) -> dict[str, np.ndarray]:
-    """
-    Source-model fits of displacement spectra and their source
-    parameters, as arrays (the method of `fit_spectra()`).
-
-    Parameters
-    ----------
-    frequency : numpy.ndarray
-        Frequencies (Hz, float64).
-    signal, noise, weight : numpy.ndarray
-        2-D float64 (spectra by frequencies): displacement spectra (m·s)
-        and fit weights (NaN or 0 for frequencies left out).
-    distance : numpy.ndarray
-        Hypocentral distance of each spectrum (m).
-    travel_time : numpy.ndarray
-        Travel time (s), for the quality factor.
-    source_density, station_density : numpy.ndarray
-        Density at the source and the station (kg/m³).
-    source_velocity, station_velocity : numpy.ndarray
-        Velocity of the phase at the source and the station (m/s).
-    source_shear_velocity : numpy.ndarray
-        S velocity at the source (m/s), for the source radius.
-    radiation : numpy.ndarray
-        Radiation pattern coefficient of each spectrum.
-    phase : str, optional
-        ``"S"`` (default) or ``"P"``.
-    free_surface, p_radiation, s_radiation, geometric_spreading : optional
-        As for `fit_spectra()`.
-    spreading_exponent, spreading_cutoff, weighting, radius_constant : optional
-        As for `fit_spectra()`.
-    t_star_min, t_star_max, fc_min, fc_max, n, gamma : optional
-        As for `fit_spectra()`.
-    max_misfit, energy_freqmin, energy_freqmax : optional
-        As for `fit_spectra()`.
-    **kwargs
-        Unknown keywords raise ``TypeError``.
-
-    Returns
-    -------
-    dict of numpy.ndarray
-        The columns of `fit_spectra()` from ``status`` on.
-    """
-    reject_unknown("fit_spectra_arrays", kwargs, _REPLACED)
-    params = DEFAULTS.collect(locals(), _FIT)
-    if phase is not None:
-        params["phase"] = phase
-    f64 = [
-        np.asarray(a, dtype=np.float64)
-        for a in (
-            frequency,
-            signal,
-            noise,
-            weight,
-            distance,
-            travel_time,
-            source_density,
-            source_velocity,
-            source_shear_velocity,
-            station_density,
-            station_velocity,
-            radiation,
-        )
-    ]
-    # (a row without a density, or with one that is none, fails alone)
-    for name, rho in (("source_density", f64[6]), ("station_density", f64[9])):
-        _check_density(rho[(rho > 0) & (rho < np.inf)], name)
-    return _src.fit_spectra(*f64, **params)
-
-
-@cite(*_CITE_FIT)
 def fit_spectra(
     catalog,
     stations,
     velocity_model,
-    spectra,
+    spectra: Patch,
     *,
-    density=None,
-    free_surface=None,
-    p_radiation=None,
-    s_radiation=None,
-    geometric_spreading=None,
-    spreading_exponent=None,
-    spreading_cutoff=None,
-    weighting=None,
-    radius_constant=None,
-    t_star_min=None,
-    t_star_max=None,
-    fc_min=None,
-    fc_max=None,
-    n=None,
-    gamma=None,
-    max_misfit=None,
-    energy_freqmin=None,
-    energy_freqmax=None,
-    **kwargs,
+    t_star: tuple[float, float] = (0.001, 0.25),
+    fc: tuple[float, float] | None = None,
+    n: float = 2.0,
+    gamma: float = 1.0,
+    density: float | None = None,
+    free_surface: float = 2.0,
+    radiation: float | None = None,
+    radius_constant: float | None = None,
+    settings: Mapping | None = None,
 ) -> pd.DataFrame:
-    r"""
-    Fit a source model with whole-path attenuation (Brune's by default) to
-    each combined spectrum, and derive its source parameters, as
-    SourceSpec does.
-
-    Each spectrum is corrected for geometric spreading, converted to
-    moment-magnitude units and fitted by weighted least squares with
-    `source_spectrum()` of the shape ``n``, ``gamma`` for $M_w$, the corner
-    frequency $f_c$ and $t^*$. The derived parameters are $M_0$
-    (`seismic_moment()`), the source radius, the static stress drop, the
-    quality factor, the radiated energy (Boatwright et al., 2002; Lancieri
-    et al., 2012, with the finite-bandwidth correction of Di Bona &
-    Rovelli, 1988, of the fitted shape), its `energy_magnitude()` and the
-    apparent stress; their formulas are in the Notes.
+    """
+    Fit a source spectrum with whole-path attenuation, Brune's by default, to
+    each combined spectrum, and derive its source parameters, as SourceSpec does.
 
     Parameters
     ----------
-    catalog : obspy.core.event.Catalog, pydantic catalog or EventTables
-        The events of ``spectra`` (their reference origins give the
-        distances and travel times).
-    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
-        Station coordinates.
-    velocity_model : pandas.DataFrame or path
-        1D velocity model (m, m/s): the phase velocities at the source
-        and below each station.
+    catalog : Catalog, Event or EventTables
+        The events of ``spectra``, with origins.
+    stations : Inventory or pandas.DataFrame
+        Station coordinates. A station without them is left out with a warning.
+    velocity_model : pandas.DataFrame, str or PathLike
+        A 1D model (`seis.core.velocity.layered_model()`), or the path of a file
+        of one, for the velocities and the density at the source and below each
+        station.
     spectra : Patch
-        Spectra of `spectra()`, or some of them (a `select()` of the patch);
-        its combined spectra are fitted.
+        The result of `spectra()`, or a selection of it.
+    t_star : (float, float), default (0.001, 0.25)
+        Lowest and highest attenuation time t* (s). Two equal values fix it.
+    fc : (float, float), optional
+        Lowest and highest corner frequency (Hz). Two equal values fix it.
+        Without it, a decade below and above SourceSpec's starting value.
+    n, gamma : float, default 2.0 and 1.0
+        Fall-off and sharpness of the corner of the spectrum
+        (`source_spectrum()`): Brune's.
     density : float, optional
-        Density at the source and the stations (kg/m³, default 2500); one in
-        ``velocity_model`` is not used.
-    free_surface : float, optional
-        Free-surface amplification (default 2).
-    p_radiation, s_radiation : float, optional
-        Average radiation pattern coefficients (default 0.52 and 0.62,
-        Boore & Boatwright, 1984).
-    geometric_spreading : str, optional
-        ``"r_power_n"`` (default, $G = R^p$, $R$ the hypocentral distance in m)
-        or ``"boatwright"`` (Boatwright et al., 2002: $R$ within
-        ``spreading_cutoff`` $r_0$, then $r_0 (R / r_0)^{\eta(f)}$, $\eta$
-        from 0.5 below 0.2 Hz to 0.7 above 0.25 Hz).
-    spreading_exponent : float, optional
-        Exponent $p$ of ``"r_power_n"`` (default 1; not the spectral
-        fall-off ``n``).
-    spreading_cutoff : float, optional
-        Hinge distance of ``"boatwright"`` (m, default 50000).
-    weighting : str, optional
-        ``"noise"`` (default, the spectra's weights) or ``"uniform"``.
+        Density (kg/m³) for a velocity model without one: 2500 by default.
+    free_surface : float, default 2.0
+        Amplification by the free surface.
+    radiation : float, optional
+        Average radiation pattern of the phase: 0.62 for S and 0.52 for P by
+        default.
     radius_constant : float, optional
-        $k$ of the source radius (default 0.3724 for S, Brune, 1970, and
-        0.38 for P, Kaneko & Shearer, 2014; Madariaga, 1976, gives 0.21
-        for S and 0.32 for P).
-    t_star_min, t_star_max : float, optional
-        Bounds of t* (s, default 0.001 and 0.25). Equal bounds fix t* (for
-        example from a regional Q, or 0 for no attenuation, with an
-        infinite Q): the fit then has one parameter fewer, and t* and Q
-        have no uncertainty. ``t_star_at_bound`` marks fits with t* at one of
-        two other bounds.
-    fc_min, fc_max : float, optional
-        Bounds of fc (Hz; default a decade below and above the starting
-        value, SourceSpec's frequency of the first maximum of the weight).
-        Given bounds hold even when the starting value is outside them.
-        Equal bounds fix fc, which then never has status 3 or 4.
-    n, gamma : float, optional
-        Shape of the source spectrum, fixed in the fit (`source_spectrum()`):
-        the high-frequency fall-off n (default 2) and the corner sharpness
-        γ (default 1), Brune's; ``gamma=2`` is Boatwright's. The
-        radius constants are those of circular-source models with an ω²
-        fall-off, so fc of another shape gives a radius and stress drop not
-        directly comparable with Brune's; compare shapes by ``misfit``. With
-        ``n <= 1.5`` the shape's energy is infinite and the radiated energy
-        has `ENERGY_STATUS` 5.
-    max_misfit : float, optional
-        Largest root-mean-square misfit (magnitude units) of a fit to keep
-        (default none).
-    energy_freqmin, energy_freqmax : float, optional
-        Band of the energy integral (Hz; default the whole spectrum). As in
-        SourceSpec, the finite-bandwidth correction restores the energy
-        above the band only: raising `energy_freqmin` above the lowest
-        frequencies lowers the energy.
-    **kwargs
-        Unknown keywords raise ``TypeError``.
+        k of the source radius k β / fc: 0.3724 for S (Brune, 1970) and 0.38 for
+        P (Kaneko & Shearer, 2014) by default.
+    settings : dict, optional
+        ``geom_spread_model``, ``geom_spread_n_exponent``,
+        ``geom_spread_cutoff_distance`` and ``weighting``: see `SETTINGS`.
 
     Returns
     -------
     pandas.DataFrame
-        One row per combined spectrum: ``event_id``, ``network``,
-        ``station``, ``location``, ``channel``, ``phase``, ``distance``
-        (m), ``azimuth`` (degrees clockwise from north, source to station),
-        ``travel_time`` (s), ``snr``,
-        ``status`` (`STATUS`), ``n_frequencies``, ``t_star_at_bound`` (bool,
-        see the notes), and each of ``mw``,
-        ``fc`` (Hz), ``t_star`` (s), ``m0`` (N·m), ``radius`` (m),
-        ``stress_drop`` (Pa), ``quality_factor`` and ``apparent_stress``
-        (Pa) with ``<name>_lower`` and ``<name>_upper`` (distances to the
-        ends of its one-sigma interval; ``quality_factor_upper`` is ``inf``
-        where the interval of ``t_star`` reaches 0), ``misfit``,
-        ``energy`` (J), ``energy_status`` (`ENERGY_STATUS`) and ``me``. Spectra at
-        stations without coordinates are left out with a warning; failed
-        fits keep their row with a `FitFailedWarning`. Fits (status 0)
-        without an energy (energy status other than 0, most often 3: the
-        noise integral is at least the signal's) keep their other
-        parameters, with NaN energy, Me and apparent stress, and are
-        named in one `FitFailedWarning`.
-
-    Notes
-    -----
-    A displacement spectrum $U(f)$ (m·s) at hypocentral distance $R$ (m)
-    becomes a moment spectrum $M(f) = C \, G(R, f) \, U(f)$ (N·m), with
-    the moment coefficient
-
-    $$
-    C = \frac{4\pi \sqrt{\rho_s \rho_r} \, v_s^{5/2} \, v_r^{1/2}}{F \, \mathcal{R}},
-    $$
-
-    $\rho_s$, $\rho_r$ the densities (kg/m³) and $v_s$, $v_r$ the velocities
-    of the phase (m/s) at the source and below the receiver, $F$ the
-    free-surface factor and $\mathcal{R}$ the average radiation coefficient
-    of the phase. Its magnitudes $Y_j = \tfrac{2}{3} [\log_{10} M(f_j) - 9.1]$
-    are fitted by `source_spectrum()`, $\hat{Y}_j$, minimizing
-
-    $$
-    S = \sum_j w_j \left( Y_j - \hat{Y}_j \right)^2
-    $$
-
-    with the spectra's weights $w_j$ (or 1); ``misfit`` is
-    $\sqrt{S / \sum_j w_j}$. With $\beta$ the S velocity at the source (m/s)
-    and $T$ the travel time (s), the radius (m), the static stress drop (Pa),
-    the quality factor and the apparent stress (Pa) are
-
-    $$
-    a = \frac{k \beta}{f_c}, \qquad \Delta\sigma = \frac{7 M_0}{16 \, a^3}, \qquad
-    Q = \frac{T}{t^*}, \qquad \sigma_a = \frac{\rho_s \beta^2 E_R}{M_0}
-    $$
-
-    (Kaneko & Shearer, 2014, eqs. 1 and 2; Eshelby, 1957; Wyss & Brune,
-    1968), and the radiated energy (J; adapted from Lancieri et al., 2012,
-    eq. 3)
-
-    $$
-    E_R = \frac{8\pi \rho_r v_r (1 + q_\phi)}{F^2 \, \Phi} \int_{f_1}^{f_2}
-    (2\pi f)^2 \, G(R, f)^2 \left[ U(f)^2 - U_N(f)^2 \right]
-    e^{2\pi f t^*} \, \mathrm{d}f,
-    $$
-
-    with $U_N$ the noise spectrum, $f_1$ and $f_2$ the lowest and highest
-    fitted frequencies in the energy band, $1 + q_\phi$ equal to $1 + 15.6$
-    for P and $1 + 1/15.6$ for S, and $\Phi$ the share of the shape's
-    energy below $f_2$: for Brune's,
-    $\Phi = \tfrac{2}{\pi} [\arctan x - x / (1 + x^2)]$ with $x = f_2 / f_c$
-    (Lancieri et al., 2012, eq. 4); for another shape, a regularized
-    incomplete beta function (see the about-note on `seis.source`).
-
-    ``t_star_at_bound`` is True where t* is at ``t_star_min`` (or
-    ``t_star_max``): the spectrum asks for less (or more) attenuation than
-    that, and fc and the stress drop make up for it. Such a fit keeps its
-    status and counts in the averages. On real records it is mostly a property
-    of the station, its site or its response. It is False for a fixed t* and
-    for a fit without values.
+        One row per combined spectrum: ``event_id``, ``network``, ``station``,
+        ``location``, ``channel``, ``snr``, ``phase``, ``distance`` (m), ``azimuth``
+        (degrees), ``travel_time`` (s), ``status`` (`STATUS`: 0 counts in the
+        averages), ``n_frequencies``, ``misfit`` (magnitude units), ``energy`` (J),
+        ``energy_status`` (`ENERGY_STATUS`) and ``me``; and ``mw``, ``fc`` (Hz),
+        ``t_star`` (s), ``m0`` (N·m), ``radius`` (m), ``stress_drop`` (Pa),
+        ``quality_factor`` and ``apparent_stress`` (Pa), each with its
+        ``<name>_lower_uncertainty`` and ``<name>_upper_uncertainty`` (one sigma;
+        NaN for a fixed one). A `FitFailedWarning` names the fits that failed.
 
     Examples
     --------
-    >>> from seis import source
-    >>> from seis import examples
+    >>> from seis import examples, source
     >>> data = examples.make_source(n_events=1, n_stations=4, mw=3.0)
     >>> spec = source.spectra(data.catalog, data.waveforms)
     >>> fits = source.fit_spectra(data.catalog, data.inventory, data.model, spec)
     >>> bool(abs(fits.mw.median() - 3.0) < 0.05)
     True
+
+    More in the [guide](../user-guide/source.qmd#quality-control).
     """
-    reject_unknown("fit_spectra", kwargs, _REPLACED)
-    params = DEFAULTS.collect(locals(), _FIT)
-    rho = positive("density", DEFAULTS.value("density", density))
-    _check_density(np.array(rho))
+    known = {name: SETTINGS[name] for name in _FIT}
+    spreading = (settings or {}).get("geom_spread_model", known["geom_spread_model"])
+    other = "n_exponent" if spreading == "boatwright" else "cutoff_distance"
+    given = f"geom_spread_model={spreading!r}"
+    params = dict(
+        t_star=t_star,
+        fc=fc,
+        n=n,
+        gamma=gamma,
+        free_surface=free_surface,
+        radiation=radiation,
+        radius_constant=radius_constant,
+        **check_settings(settings, known, (f"geom_spread_{other}",), given),
+    )
+    _src.check_fit_params(**params)
     rows = _fit_rows(spectra)
     phase = spectra.attrs["phase"]
-    _src.check_fit_params(phase=phase, **params)
     model = _checked_1d(
         velocity_model, "seis.source", "use a 1D model of the source region"
     )
+    if "density" not in model:
+        rho = positive("density", _src.DENSITY if density is None else density)
+        _check_density(np.array(rho))
+        model["density"] = rho
+    elif density is not None:
+        raise ValueError("density: the velocity model has a density, which is used")
     T.check_input(catalog)
     tables = T.to_tables(catalog)
     refs = C.origins(tables)
     geo = C.geometry(rows, refs, stations)
     rows = rows[geo.keep].reset_index(drop=True)
-    n = len(rows)
-    key = f"{phase.lower()}_radiation"
-    radiation = params.get(key) or DEFAULTS[key]
+    if rows.empty:
+        raise ValueError(
+            "spectra: no combined spectrum is of an event of the catalog at a "
+            "station with coordinates"
+        )
     pick_ns = rows["pick_time"].to_numpy().astype("datetime64[ns]").view(np.int64)
     pos = rows["position"].to_numpy()
 
     def block(values, dims):
         values = values if dims == _SPECTRA_DIMS else values.T
         return np.ascontiguousarray(values[pos], dtype=np.float64)
+
+    def density_at(depth):
+        layer = np.searchsorted(model["depth"], depth, side="right") - 1
+        return model["density"].to_numpy()[np.maximum(layer, 0)]
 
     out = _src.fit_spectra(
         np.ascontiguousarray(spectra.get_array("frequency"), dtype=np.float64),
@@ -1407,12 +920,11 @@ def fit_spectra(
         ),
         geo.distance,
         (pick_ns - geo.origin_ns) / C.NS,
-        np.full(n, rho),
+        density_at(geo.depth),
         velocity_at(model, geo.depth, phase),
         velocity_at(model, geo.depth, "S"),
-        np.full(n, rho),
+        density_at(-geo.elevation),
         velocity_at(model, -geo.elevation, phase),
-        np.full(n, float(radiation)),
         phase=phase,
         **params,
     )
@@ -1424,28 +936,16 @@ def fit_spectra(
     )
     table = pd.concat([table, pd.DataFrame(out)], axis=1)
 
-    def named(rows, column):
-        """``event:NET.STA.LOC.CHA (<column> <code>)`` of each of ``rows``."""
-        label = column.replace("_", " ")
-        return [
+    failed = table[table["status"] != 0]
+    _warn.warn_events(
+        FitFailedWarning,
+        "have no usable fit",
+        [
             f"{r.event_id}:{r.network}.{r.station}.{r.location}.{r.channel} "
-            f"({label} {code})"
-            for r, code in zip(rows.itertuples(), rows[column], strict=True)
-        ]
-
-    _warn.warn_events(
-        FitFailedWarning,
-        "have no usable fit (see seis.source.STATUS)",
-        named(table[table["status"] != 0], "status"),
+            f"({STATUS[r.status]})"
+            for r in cast(Iterable[Any], failed.itertuples())
+        ],
         noun="spectra",
-    )
-    lost = table[(table["status"] == 0) & (table["energy_status"] != 0)]
-    _warn.warn_events(
-        FitFailedWarning,
-        "have no radiated energy, Me or apparent stress "
-        "(see seis.source.ENERGY_STATUS)",
-        named(lost, "energy_status"),
-        noun="fits",
     )
     return table
 
@@ -1454,128 +954,49 @@ def fit_spectra(
 
 
 @cite("satriano2024sourcespec", *_CITE_ENERGY_MAGNITUDE)
-def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
-    r"""
-    Event source parameters: the averages of the station fits, as
-    SourceSpec's weighted means.
-
-    Fits with status 0 count, also those with t* at a bound of its search
-    (``t_star_at_bound``). For each parameter, outliers beyond
-    ``n_iqr`` interquartile ranges from the quartiles are left out; the
-    rest are averaged with weights $1 / W^2$ ($W$ the width of each fit's
-    one-sigma interval, in log10 for parameters averaged in log10), or
-    equally when no fit has an interval. Mw, t* and Q are averaged
-    linearly, the others in log10 (their uncertainties are then
-    asymmetric). Me is the `energy_magnitude()` of the average energy.
+def source_parameters(fits: pd.DataFrame, *, n_iqr: float = 1.5) -> pd.DataFrame:
+    """
+    The source parameters of each event: the weighted averages of its fits, as
+    SourceSpec's.
 
     Parameters
     ----------
     fits : pandas.DataFrame
-        The table of `fit_spectra()`.
-    n_iqr : float, optional
-        Outlier limit in interquartile ranges (default 1.5); ``numpy.inf``
-        keeps every fit.
+        The table of `fit_spectra()`. Those with a status other than 0 are not
+        averaged; leave out rows of the table for a stricter choice.
+    n_iqr : float, default 1.5
+        Values farther than this many interquartile ranges from the quartiles are
+        left out, for each parameter on its own; ``numpy.inf`` keeps all.
 
     Returns
     -------
     pandas.DataFrame
-        One row per event with a usable fit: ``event_id``, ``n_stations``
-        (distinct stations with a usable fit), ``snr`` (the median
-        signal-to-noise ratio of the fits averaged for fc), and for each of ``mw``,
-        ``m0`` (N·m), ``fc`` (Hz), ``t_star`` (s), ``radius`` (m), ``stress_drop`` (Pa),
-        ``quality_factor``, ``energy`` (J), ``apparent_stress`` (Pa) and
-        ``me`` the value with ``<name>_lower`` and ``<name>_upper``
-        (distances to the ends of its interval, the spread of the fits; NaN
-        from one station, whose fit has intervals of its own) and
-        ``<name>_count``
-        (fits averaged: one per instrument, as in SourceSpec; which ones,
-        `averaged_fits()`), and
-        ``mw_stations``, ``energy_stations`` and ``me_stations`` (distinct
-        stations among the fits averaged, the magnitudes' station count).
-
-    Notes
-    -----
-    For the values $x_i$ of an event with intervals
-    $[x_i - \ell_i, x_i + u_i]$, values outside
-    $[Q_1 - k \, \mathrm{IQR}, \; Q_3 + k \, \mathrm{IQR}]$ are left out
-    ($Q_1$, $Q_3$ the quartiles of the values themselves, by linear
-    interpolation, $\mathrm{IQR} = Q_3 - Q_1$, $k$ = ``n_iqr``; no test when
-    the values agree within 0.01% of their mean), and the rest averaged as
-
-    $$
-    \bar{x} = \frac{\sum_i w_i x_i}{\sum_i w_i}, \qquad w_i = \frac{1}{W_i^2},
-    \qquad \sigma = \sqrt{\frac{\sum_i w_i (x_i - \bar{x})^2}{\sum_i w_i}},
-    $$
-
-    with $W_i = \ell_i + u_i$ (a zero width takes the smallest positive one;
-    a fit without an interval is left out when others have one, and one whose
-    interval is infinite always; one without an upper bound of Q, where t* may
-    be 0, or of the radius before the outliers are looked for) and
-    $\bar{x} \pm \sigma$ the result. For a
-    parameter averaged in log10, $x_i$ is $\log_{10} x_i$,
-    $W_i = \log_{10}(x_i + u_i) - \log_{10}(x_i - \ell_i)$ (a lower end at or
-    below 0 taken as $x_i / 10$), and the result $10^{\bar{x}}$ with the
-    interval $[10^{\bar{x} - \sigma}, 10^{\bar{x} + \sigma}]$.
-
-    Noise adds to the spectra above the corner, which lowers fc and the
-    stress drop of every station alike, so the intervals do not show it: keep
-    ``params[params.snr >= 5]``.
-    """
-    good, out, weights = _averages(fits, _n_iqr(n_iqr))
-    snr = good["snr"] if "snr" in good else np.full(len(good), np.nan)
-    snr = pd.Series(floats(snr, "fits.snr")).where(weights["fc"] > 0)
-    snr = snr.groupby(pd.factorize(good["event_id"])[0]).median()
-    out.insert(2, "snr", snr.to_numpy())
-    return out
-
-
-@cite("satriano2024sourcespec")
-def averaged_fits(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
-    """
-    Which fits `source_parameters()` averages, parameter by parameter.
-
-    A fit can enter the average of one parameter and not another's: the
-    outliers are found per parameter, and a fit without an interval is
-    left out where others have one. Count the instruments, channels or
-    stations behind each average from this table.
-
-    Parameters
-    ----------
-    fits : pandas.DataFrame
-        The table of `fit_spectra()`.
-    n_iqr : float, optional
-        Outlier limit in interquartile ranges, as in `source_parameters()`
-        (default 1.5); ``numpy.inf`` keeps every fit.
-
-    Returns
-    -------
-    pandas.DataFrame
-        ``fits`` (a copy, same rows and index) with a bool column
-        ``<name>_used`` for each parameter averaged, ``mw``, ``m0``,
-        ``fc``, ``t_star``, ``radius``, ``stress_drop``,
-        ``quality_factor``, ``energy`` and ``apparent_stress``: whether the
-        fit has a weight in its event's average (``energy_used`` is also
-        Me's). Fits with a status other than 0 are used by none.
+        One row per event with a fit: ``event_id``; ``n_stations``; ``fc_snr``, the
+        median signal-to-noise ratio of the fits averaged for fc; and ``mw``,
+        ``m0`` (N·m), ``fc`` (Hz), ``t_star`` (s), ``radius`` (m), ``stress_drop``
+        (Pa), ``quality_factor``, ``energy`` (J), ``apparent_stress`` (Pa) and
+        ``me``, each with its ``<name>_lower_uncertainty`` and
+        ``<name>_upper_uncertainty``, the spread between the stations (NaN from
+        one), and ``<name>_count``, the fits averaged. ``mw_stations``,
+        ``energy_stations`` and ``me_stations`` are the stations of these.
 
     Examples
     --------
-    >>> from seis import source
-    >>> from seis import examples
+    >>> from seis import examples, source
     >>> data = examples.make_source(n_events=1, n_stations=6, mw=3.0)
     >>> spec = source.spectra(data.catalog, data.waveforms)
     >>> fits = source.fit_spectra(data.catalog, data.inventory, data.model, spec)
-    >>> used = source.averaged_fits(fits)
-    >>> counts = source.source_parameters(fits)
-    >>> int(used["fc_used"].sum()) == int(counts["fc_count"].iloc[0])
-    True
+    >>> round(source.source_parameters(fits)["mw"][0], 1)
+    3.0
+
+    More in the [guide](../user-guide/source.qmd#quality-control).
     """
-    good, _, weights = _averages(fits, _n_iqr(n_iqr))
-    out = fits.copy()
-    rows = good["_row"].to_numpy(dtype=np.int64)
-    for name, _ in _AVERAGED:
-        used = np.zeros(len(fits), dtype=bool)
-        used[rows] = weights[name] > 0
-        out[f"{name}_used"] = used
+    good, out, weights = _averages(fits, _n_iqr(n_iqr))
+    if out.empty:
+        raise ValueError("fits: none has status 0 (seis.source.STATUS)")
+    snr = pd.Series(floats(good["snr"], "fits.snr")).where(weights["fc"] > 0)
+    snr = snr.groupby(pd.factorize(good["event_id"])[0]).median()
+    out.insert(2, "fc_snr", snr.to_numpy())
     return out
 
 
@@ -1586,110 +1007,104 @@ _UNBOUNDED = ("quality_factor", "radius")
 
 def _averages(fits: pd.DataFrame, k: float | None):
     """
-    The good fits of ``fits`` (status 0) in event order, with ``_row``,
-    their position in ``fits``; the table of `source_parameters()` without
-    its ``snr``; and each good fit's weight in its event's
-    average of each parameter.
+    The good fits of ``fits`` (status 0) in event order; the table of
+    `source_parameters()` without its ``fc_snr``; and each good fit's weight in
+    its event's average of each parameter.
     """
-    required = ("event_id", "network", "station", "status", "mw")
-    missing = [c for c in required if c not in fits.columns]
-    if missing:
-        raise ValueError(f"fits must be a table of fit_spectra(); missing {missing}")
-    keep = np.flatnonzero(fits["status"].to_numpy() == 0)
-    good = fits.iloc[keep].assign(_row=keep)
+    required = ["event_id", "network", "station", "location", "channel", "snr"]
+    required += ["status", "energy", "me", *_BOUNDED]
+    required += [f"{name}_{end}_uncertainty" for name in _BOUNDED for end in _ENDS]
+    if missing := [c for c in required if c not in fits.columns]:
+        raise ValueError(f"fits: must be a table of fit_spectra(); missing {missing}")
+    good = fits[fits["status"].to_numpy() == 0]
     order = np.argsort(pd.factorize(good["event_id"])[0], kind="stable")
     good = good.iloc[order].reset_index(drop=True)
+    # (A CSV has NaN for an empty code, and numbers for ids that look like them.)
+    for name in ("event_id", "network", "station", "location", "channel"):
+        good[name] = good[name].astype(object).fillna("").astype(str)
     codes, events = pd.factorize(good["event_id"])
     offsets = np.concatenate(
         [[0], np.cumsum(np.bincount(codes, minlength=len(events)))]
     )
     out = pd.DataFrame({"event_id": np.asarray(events, dtype=object).astype(str)})
-    station = (
-        good["network"].astype(str) + "." + good["station"].astype(str)
-    ).to_numpy()
+    station = (good["network"] + "." + good["station"]).to_numpy()
 
-    def stations(used):
-        """Distinct stations of each event among the ``used`` fits."""
-        counts = pd.Series(station[used]).groupby(codes[used]).nunique()
+    def distinct(values, used):
+        """How many ``values`` each event has among the ``used`` fits."""
+        counts = pd.Series(values[used]).groupby(codes[used]).nunique()
         return counts.reindex(range(len(events)), fill_value=0).to_numpy()
 
-    out["n_stations"] = stations(np.ones(len(good), dtype=bool))
+    out["n_stations"] = distinct(station, np.ones(len(good), dtype=bool))
     weights = {}
     for name, log in _AVERAGED:
-
-        def column(suffix, name=name):
-            key = f"{name}{suffix}"
-            if key in good.columns:
-                return np.ascontiguousarray(floats(good[key], f"fits.{key}"))
-            return np.full(len(good), np.nan)
-
-        value, upper = column(""), column("_upper")
+        value = np.ascontiguousarray(floats(good[name], f"fits.{name}"))
+        if name in _BOUNDED:
+            keys = [f"{name}_{end}_uncertainty" for end in _ENDS]
+            errors = [np.ascontiguousarray(floats(good[k], f"fits.{k}")) for k in keys]
+        else:
+            errors = [np.full(len(good), np.nan)] * 2
         if name in _UNBOUNDED:
-            value = np.where(upper == np.inf, np.nan, value)
+            value = np.where(errors[1] == np.inf, np.nan, value)
         s = _src.summarize(
-            value,
-            column("_lower"),
-            upper,
-            offsets.astype(np.int64),
-            logarithmic=log,
-            n_iqr=k,
+            value, *errors, offsets.astype(np.int64), logarithmic=log, n_iqr=k
         )
-        # (Two instruments of one station say nothing of the spread of stations.)
-        spread = stations(s["weight"] > 0) > 1
+        # (Two instruments of one station say nothing of the spread of stations,
+        # nor do values that were fixed.)
+        used = s["weight"] > 0
+        spread = (distinct(station, used) > 1) & (distinct(value, used) > 1)
         out[name] = s["value"]
-        out[f"{name}_lower"] = np.where(spread, s["lower"], np.nan)
-        out[f"{name}_upper"] = np.where(spread, s["upper"], np.nan)
+        for end in _ENDS:
+            out[f"{name}_{end}_uncertainty"] = np.where(spread, s[end], np.nan)
         out[f"{name}_count"] = s["n"]
         weights[name] = s["weight"]
         if name in ("mw", "energy"):
-            out[f"{name}_stations"] = stations(s["weight"] > 0)
+            out[f"{name}_stations"] = distinct(station, used)
     er = out["energy"].to_numpy()
     me = energy_magnitude(er)
     out["me"] = me
-    out["me_lower"] = me - energy_magnitude(er - out["energy_lower"].to_numpy())
-    out["me_upper"] = energy_magnitude(er + out["energy_upper"].to_numpy()) - me
+    lower, upper = (out[f"energy_{end}_uncertainty"].to_numpy() for end in _ENDS)
+    out["me_lower_uncertainty"] = me - energy_magnitude(er - lower)
+    out["me_upper_uncertainty"] = energy_magnitude(er + upper) - me
     out["me_count"] = out["energy_count"]
     out["me_stations"] = out["energy_stations"]
     return good, out, weights
 
 
 @cite("satriano2024sourcespec", *_CITE_MOMENT, *_CITE_ENERGY_MAGNITUDE)
-def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr=None):
-    r"""
-    Add the moment and energy magnitudes of `source_parameters()`, with
-    their station magnitudes, to their events.
-
-    Each event gets an ``Mw`` magnitude (with its lower and upper
-    uncertainties, the number of distinct stations as its station count,
-    and a comment with fc, the stress drop, the radiated energy, t* and
-    the source radius), and an ``Me`` magnitude where its energy is known.
-    Each fit used gives an ``Mw`` (and ``Me``) station magnitude on its
-    instrument (channel: band and instrument code), and each magnitude
-    lists them as station magnitude contributions with their weight in
-    the average (0 for an outlier) and residual. The Mw becomes the
-    event's preferred magnitude when it had none.
-
-    The event magnitude is the weighted mean $\bar{M} = \sum_i \hat{w}_i M_i$
-    of its station magnitudes $M_i$, with $\hat{w}_i = w_i / \sum_j w_j$ the
-    normalized weights $w_i$ of `source_parameters()` (for Me those of the
-    energy, averaged in log10, of which Me is a linear function), and each
-    contribution's residual is $M_i - \bar{M}$.
+def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr: float = 1.5):
+    """
+    Add the moment and energy magnitudes of `source_parameters()`, with their
+    station magnitudes, to the events.
 
     Parameters
     ----------
-    catalog : obspy.core.event.Catalog, pydantic catalog or EventTables
+    catalog : Catalog, Event or EventTables
         The events.
     fits : pandas.DataFrame
         The table of `fit_spectra()`. To leave out events, leave out their fits.
-    n_iqr : float, optional
-        Outlier limit in interquartile ranges, as in `source_parameters()`
-        (default 1.5); ``numpy.inf`` keeps every fit.
+    n_iqr : float, default 1.5
+        The limit of the outliers, as in `source_parameters()`.
 
     Returns
     -------
-    obspy.core.event.Catalog, pydantic catalog or EventTables
-        The catalog, of the kind of ``catalog``, with the magnitudes.
-        Events without a magnitude raise a `FitFailedWarning`.
+    Catalog or EventTables
+        The catalog, of the kind given. Each event has an ``Mw``, its preferred
+        magnitude if it had none, with a comment that has fc, the stress drop, the
+        energy, t* and the radius; and an ``Me`` where its energy is known. Each
+        fit is a station magnitude, with its weight (0 for an outlier) and
+        residual. A `FitFailedWarning` names the events without a magnitude.
+
+    Examples
+    --------
+    >>> from seis import examples, source
+    >>> data = examples.make_source(n_events=1, n_stations=6, mw=3.0)
+    >>> spec = source.spectra(data.catalog, data.waveforms)
+    >>> fits = source.fit_spectra(data.catalog, data.inventory, data.model, spec)
+    >>> cat = source.spectral_magnitudes(data.catalog, fits)
+    >>> list(cat.magnitudes["magnitude_type"])
+    ['Mw', 'Me']
+
+    More in the [guide](../user-guide/source.qmd#example).
     """
     good, par, weights = _averages(fits, _n_iqr(n_iqr))
     T.check_input(catalog)
@@ -1726,8 +1141,8 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr=None):
         origin_ids,
         "Mw",
         par["mw"],
-        par["mw_lower"],
-        par["mw_upper"],
+        par["mw_lower_uncertainty"],
+        par["mw_upper_uncertainty"],
         par["mw_stations"],
         comments,
         C.without_preferred_magnitude(tables, ids),
@@ -1738,8 +1153,8 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr=None):
         origin_ids[has_me],
         "Me",
         par["me"][has_me],
-        par["me_lower"][has_me],
-        par["me_upper"][has_me],
+        par["me_lower_uncertainty"][has_me],
+        par["me_upper_uncertainty"][has_me],
         par["me_stations"][has_me],
         [""] * int(has_me.sum()),
         np.zeros(int(has_me.sum()), dtype=bool),
@@ -1759,50 +1174,23 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr=None):
 # ----------------------------------------------------------- ground motion
 
 
-def peak_ground_motion_arrays(traces) -> dict[str, np.ndarray]:
-    """
-    The largest absolute value of each trace, as arrays.
-
-    Parameters
-    ----------
-    traces : sequence of numpy.ndarray
-        1-D float64 traces (read without a copy).
-
-    Returns
-    -------
-    dict of numpy.ndarray
-        ``peak`` (the traces' units; NaN for an empty trace or one with
-        NaN) and ``index`` (its first sample, -1 for none).
-    """
-    return _src.peaks([np.asarray(t, dtype=np.float64) for t in traces])
-
-
 def peak_ground_motion(waveforms) -> pd.DataFrame:
     """
-    Peak ground motion of each trace segment: the largest absolute value.
-
-    A trace with gaps (masked samples) is split at them, and each
-    contiguous segment gets its own row, with its start time. The units
-    are those of the samples: displacement (m) gives PGD, velocity
-    (m/s) PGV and acceleration (m/s²) PGA. Convert first:
-    ``acc = spool.remove_response(inventory, "ACC")``;
-    gmprocess and the USGS ShakeMap report PGA in %g and PGV in cm/s.
+    Peak ground motion: the largest absolute value of each channel, or of each
+    stretch between gaps, in the units of the records.
 
     Parameters
     ----------
-    waveforms : obspy.Stream, Patch or Spool
-        The traces: a stream, or a `seis.Patch` or `seis.Spool` (anything
-        `seis.spool()` reads).
+    waveforms : Patch, Spool or obspy.Stream
+        Ground motion, the response removed: anything that `seis.spool()` reads.
+        Displacement (m) gives PGD, velocity (m/s) PGV, acceleration (m/s²) PGA.
 
     Returns
     -------
     pandas.DataFrame
-        One row per contiguous segment (per trace without gaps, or per
-        channel of each patch):
-        ``network``, ``station``, ``location``, ``channel``, ``starttime``
-        (of the segment, ``datetime64[ns]``), ``patch`` (the place of the
-        row's patch in ``seis.spool(waveforms)``, from 0), ``peak`` and ``time``
-        (of the peak, NaT for none).
+        ``network``, ``station``, ``location``, ``channel``, ``starttime``, ``patch``
+        (the row's place in ``seis.spool(waveforms)``, from 0), ``peak`` and its
+        ``time`` (NaT for none).
 
     Examples
     --------
@@ -1812,6 +1200,8 @@ def peak_ground_motion(waveforms) -> pd.DataFrame:
     >>> patch = seis.Patch.from_timeseries(x, start="2024-01-01", step=0.01)
     >>> float(source.peak_ground_motion(patch).peak[0])
     2.0
+
+    More in the [guide](../user-guide/source.qmd#peak-ground-motion).
     """
     lanes = _lanes.lanes(waveforms)
     lanes.check_units(range(len(lanes)), tuple(_lanes.MOTION.values()), _REMOVE)
@@ -1828,60 +1218,35 @@ def peak_ground_motion(waveforms) -> pd.DataFrame:
 
 
 @cite("boore2006", "boore2010")
-def horizontal_peaks_arrays(first, second) -> dict[str, np.ndarray]:
-    """
-    Horizontal combinations of the peaks of pairs of components, as
-    arrays (the method of `horizontal_peaks()`).
-
-    Parameters
-    ----------
-    first, second : sequence of numpy.ndarray
-        The two horizontal components of each pair (1-D float64, equally
-        long within a pair).
-
-    Returns
-    -------
-    dict of numpy.ndarray
-        ``larger``, ``geometric_mean``, ``vector_sum``, ``rotd50`` and
-        ``rotd100`` of each pair.
-    """
-    return _src.horizontals(
-        [np.asarray(t, dtype=np.float64) for t in first],
-        [np.asarray(t, dtype=np.float64) for t in second],
-    )
-
-
-@cite("boore2006", "boore2010")
 def horizontal_peaks(waveforms) -> pd.DataFrame:
     """
-    Horizontal peak ground motion of each instrument, as gmprocess
-    defines it.
-
-    The two horizontal components of an instrument (channels ending in N
-    and E, else 1 and 2, of one location and band) are cut to their
-    common span; for traces in segments, the common spans of every pair
-    of segments (with one sampling rate) are measured together, paired sample
-    by sample, up to half a sample apart. The combinations (Boore et al., 2006;
-    Boore, 2010):
-    ``larger`` (the larger of the two peaks), ``geometric_mean``
-    (``sqrt(peak1 peak2)``), ``vector_sum`` (the peak of
-    ``sqrt(x1² + x2²)``), ``rotd50`` and ``rotd100`` (the median and the
-    largest peak of the components rotated through 0-179°, in 1° steps).
+    Peak ground motion of the two horizontal components of each instrument
+    together, as gmprocess defines it.
 
     Parameters
     ----------
-    waveforms : obspy.Stream, Patch or Spool
-        The traces, in one ground-motion unit (see `peak_ground_motion()`):
-        a stream, or a `seis.Patch` or `seis.Spool` (anything `seis.spool()`
-        reads).
+    waveforms : Patch, Spool or obspy.Stream
+        Ground motion of one unit, as for `peak_ground_motion()`. The components
+        are the channels ending in N and E, else in 1 and 2, over the time that
+        both cover.
 
     Returns
     -------
     pandas.DataFrame
-        One row per instrument with both components: ``network``,
-        ``station``, ``location``, ``channel`` (the band and instrument
-        codes), ``larger``, ``geometric_mean``, ``vector_sum``,
-        ``rotd50`` and ``rotd100``.
+        One row per instrument with both components: ``network``, ``station``,
+        ``location``, ``channel`` (its first two letters), ``larger``, the larger
+        of the two peaks; ``geometric_mean`` of the two; ``vector_sum``, the peak of
+        the length of the vector; and ``rotd50`` and ``rotd100``, the median and the
+        largest peak over all directions (Boore, 2010).
+
+    Examples
+    --------
+    >>> from seis import examples, source
+    >>> data = examples.make_source(n_events=1, n_stations=2)
+    >>> len(source.horizontal_peaks(data.waveforms))
+    2
+
+    More in the [guide](../user-guide/source.qmd#peak-ground-motion).
     """
     lanes = _lanes.lanes(waveforms)
     pairs = {
@@ -1916,6 +1281,11 @@ def horizontal_peaks(waveforms) -> pd.DataFrame:
             )
             first.append(x)
             second.append(y)
+    if not keys:
+        raise ValueError(
+            "no instrument has two horizontal components (channels ending in N and "
+            "E, or 1 and 2) at the same time"
+        )
     out = _src.horizontals(first, second)
     table = pd.DataFrame(keys, columns=["network", "station", "location", "channel"])
     for name, values in out.items():
@@ -1927,83 +1297,40 @@ def horizontal_peaks(waveforms) -> pd.DataFrame:
 
 
 @cite("uhrhammer1990", *OBSPY)
-def wood_anderson(waveforms, *, motion=None):
+def wood_anderson(waveforms, *, quantity: str = "velocity"):
     """
-    Simulate a Wood-Anderson seismometer: its displacement (m).
-
-    The response is ObsPy's (poles ``-6.283 ± 4.7124j``, a period of
-    0.8 s and damping 0.8, two zeros, static magnification 2080 as
-    measured by Uhrhammer & Collins, 1990), applied in the frequency domain as
-    ObsPy's ``simulate_seismometer`` does without its taper, mean
-    removal and PITSA detrend (remove the mean and taper first if needed).
-    Clipping is not looked for here: run `clipped_traces()` on the raw counts and
-    leave out what it marks, before you remove the response.
+    Simulate a Wood-Anderson seismometer: its displacement (m), at a static
+    magnification of 2080, for `local_magnitudes()`.
 
     Parameters
     ----------
-    waveforms : obspy.Stream, Patch or Spool
-        Ground motion (``motion``) with the instrument response removed: a
-        stream, or a `seis.Patch` or `seis.Spool` (anything `seis.spool()`
-        reads). A trace with gaps (masked samples) is split at them.
-        It takes several times the memory of the records: cut those of days
-        into windows around the events first.
-    motion : str, optional
-        ``"displacement"`` (m), ``"velocity"`` (m/s, default) or
+    waveforms : Patch, Spool or obspy.Stream
+        Ground motion, the response removed and without a mean: anything that
+        `seis.spool()` reads. Records of days take several times their memory:
+        cut them into windows around the events first.
+    quantity : str, default "velocity"
+        What the samples are: ``"displacement"`` (m), ``"velocity"`` (m/s) or
         ``"acceleration"`` (m/s²).
 
     Returns
     -------
     Patch or Spool
-        Wood-Anderson displacement (m) with the coordinates of the input: a
-        patch for a patch, else a spool.
+        A patch for a patch, else a spool, with the coordinates given.
+
+    Examples
+    --------
+    >>> from seis import examples, source
+    >>> data = examples.make_source(n_events=1, n_stations=2)
+    >>> source.wood_anderson(data.waveforms)[0].attrs["data_units"]
+    'm'
+
+    More in the [guide](../user-guide/source.qmd#local-magnitude).
     """
-    params = {"motion": DEFAULTS.value("motion", motion)}
-    _src.check_spectra_params(**params)
+    _src.check_spectra_params(quantity=quantity)
     lanes = _lanes.lanes(waveforms)
-    _check_motion(lanes, range(len(lanes)), motion)
-    out = _src.wood_anderson(lanes.data, lanes.rate, **params)
+    _check_quantity(lanes, range(len(lanes)), quantity)
+    out = _src.wood_anderson(lanes.data, lanes.rate, quantity=quantity)
     return lanes.like(out, data_units="m", data_type="displacement")
-
-
-@cite(*_CITE_LOCAL, "uhrhammer1990", *OBSPY)
-def local_magnitudes_arrays(
-    traces, sampling_rate, trace, start, end, distance, *, distance_correction=None
-) -> dict[str, np.ndarray]:
-    """
-    Peak Wood-Anderson amplitudes in windows and their local magnitudes,
-    as arrays (the method of `local_magnitudes()`).
-
-    Parameters
-    ----------
-    traces : sequence of numpy.ndarray
-        Wood-Anderson displacement (m, 1-D float64).
-    sampling_rate : array_like
-        Sampling rate of each trace (Hz).
-    trace : numpy.ndarray
-        int64 trace of each row.
-    start, end : numpy.ndarray
-        Window of each row (s from its trace's first sample).
-    distance : numpy.ndarray
-        Hypocentral distance of each row (m).
-    distance_correction : str, optional
-        As for `local_magnitude()`.
-
-    Returns
-    -------
-    dict of numpy.ndarray
-        ``amplitude`` (m), ``index`` (sample of the peak), ``ml`` and
-        ``status`` (`LOCAL_STATUS`) of each row.
-    """
-    params = DEFAULTS.collect(locals(), ["distance_correction"])
-    return _src.local_magnitudes(
-        [np.asarray(t, dtype=np.float64) for t in traces],
-        np.asarray(sampling_rate, dtype=np.float64),
-        np.asarray(trace, dtype=np.int64),
-        np.asarray(start, dtype=np.float64),
-        np.asarray(end, dtype=np.float64),
-        np.asarray(distance, dtype=np.float64),
-        **params,
-    )
 
 
 def _first_noise(quiet, length: float):
@@ -2018,108 +1345,65 @@ def local_magnitudes(
     stations,
     waveforms,
     *,
-    distance_correction=None,
-    signal_pre_time=None,
-    ml_window_length=None,
-    min_snr=None,
-    n_iqr=None,
-    **kwargs,
+    distance_correction: str = "hutton_boore_1987",
+    pre: float = 1.0,
+    window_length: float = 15.0,
+    min_snr: float = 2.0,
+    n_iqr: float = 1.5,
 ):
-    r"""
-    Local magnitudes (ML) from Wood-Anderson amplitudes.
-
-    For each event's reference origin and each station with a pick, the
-    peak absolute Wood-Anderson displacement of each horizontal channel
-    (ending in N, E, 1 or 2) is read from ``signal_pre_time`` before the
-    S pick (else the P pick) for ``ml_window_length``, of several records of a
-    channel on the first listed that holds this window without a missing sample;
-    left out, with a `MissingWaveformWarning`, is a channel of which no record holds
-    that pick, one whose record has less than three quarters of the window or a
-    missing sample in it, and one whose peak is less than ``min_snr`` times that of
-    the noise before P. A channel's ML is
-    `local_magnitude()` at the hypocentral distance; a station's the mean of its
-    channels; the event's the mean of its stations after rejecting outliers beyond
-    ``n_iqr`` interquartile ranges, with the standard deviation as its uncertainty, none
-    from one station (see Notes).
+    """
+    Local magnitudes (ML) from the peak Wood-Anderson amplitudes of the
+    horizontal channels after the S pick.
 
     Parameters
     ----------
-    catalog : obspy.core.event.Catalog, pydantic catalog or EventTables
+    catalog : Catalog, Event or EventTables
         Events with picks.
-    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
-        Station coordinates.
-    waveforms : obspy.Stream, Patch or Spool
+    stations : Inventory or pandas.DataFrame
+        Station coordinates. A station without them is left out with a warning.
+    waveforms : Patch, Spool or obspy.Stream
         Wood-Anderson displacement (m), from `wood_anderson()`.
-    distance_correction : str, optional
-        As for `local_magnitude()` (default ``"hutton_boore_1987"``).
-    signal_pre_time : float, optional
-        Window start before the pick (s, default 1).
-    ml_window_length : float, optional
-        Window length (s, default 15). A station without an S pick is measured
-        from its P pick: make the window several seconds longer than S - P
-        (about 1 s for every 8 km) plus ``signal_pre_time``, so that it holds
-        the S wave, or its ML is that of the P wave.
-    min_snr : float, optional
-        The least ratio of a channel's peak to that of the noise (default 2; 0:
-        no check). The noise window, as long, ends ``signal_pre_time`` before
-        the P pick (at the origin time without one) and starts at least 1 s
-        into the record, after the edge effects of the simulation. A record
-        with less than 1 s of noise is not checked: with the defaults, one that
-        starts less than 3 s before the P pick. Nor is one with missing samples
-        in it. Leaving out noise favours stations that read high, so leave out
-        events with few stations too: ``ml[ml.station_count >= 3]``.
-    n_iqr : float, optional
-        Outlier limit in interquartile ranges (default 1.5); ``numpy.inf``
-        keeps every station.
-    **kwargs
-        Unknown keywords raise ``TypeError``.
+    distance_correction : str, default "hutton_boore_1987"
+        The curve, as of `local_magnitude()`.
+    pre : float, default 1.0
+        Start of the window (s before the S pick, or the P pick of a station
+        without one).
+    window_length : float, default 15.0
+        Length of the window (s). From a P pick it must hold the S wave too.
+    min_snr : float, default 2.0
+        The least ratio of a channel's peak to that of the noise before P, 0 for
+        no check. One that starts less than 2 s + ``pre`` before the P pick isn't
+        checked.
+    n_iqr : float, default 1.5
+        Stations farther than this many interquartile ranges from the quartiles
+        are left out; ``numpy.inf`` keeps all.
 
     Returns
     -------
-    obspy.core.event.Catalog, pydantic catalog or EventTables
-        The catalog, of the kind of ``catalog``, with an ``ML`` magnitude
-        per event (preferred when the event had no preferred magnitude), an
-        ``AML`` amplitude per channel (zero-to-peak, m, its pick and
-        window; its ``snr`` is the channel's peak over that of the noise before
-        P, missing where that can't be measured or is zero) and an ``ML`` station
-        magnitude per amplitude. The
-        magnitude's station magnitude contributions weigh each channel by
-        its station's share of the average (equal shares, 0 for an
-        outlier) divided among the station's channels, so the weighted
-        mean of the channel magnitudes is the event's.
-
-    Notes
-    -----
-    With $M_{L,s}$ the mean of the channel magnitudes of station $s$ and
-    $S$ the stations within $[Q_1 - k \, \mathrm{IQR}, \; Q_3 + k \, \mathrm{IQR}]$
-    of their quartiles ($k$ = ``n_iqr``), the event's magnitude and its
-    uncertainty are
-
-    $$
-    M_L = \frac{1}{|S|} \sum_{s \in S} M_{L,s}, \qquad
-    \sigma = \sqrt{\frac{1}{|S|} \sum_{s \in S} \left( M_{L,s} - M_L \right)^2}.
-    $$
+    Catalog or EventTables
+        The catalog, of the kind given. Each event has an ``ML``, its preferred
+        magnitude if it had none: the mean of its stations, with their standard
+        deviation as its uncertainty (none from one station). Each channel has an
+        ``AML`` amplitude (m, zero to peak) with its ``snr``, and a station
+        magnitude with its weight (0 for an outlier) and residual. Warnings name
+        the channels that were left out and the events without a magnitude.
 
     Examples
     --------
-    >>> from seis import source
-    >>> from seis import examples
+    >>> from seis import examples, source
     >>> data = examples.make_source(n_events=1, n_stations=4)
     >>> wa = source.wood_anderson(data.waveforms)
     >>> cat = source.local_magnitudes(data.catalog, data.inventory, wa)
     >>> cat.magnitudes["magnitude_type"].iloc[0]
     'ML'
+
+    More in the [guide](../user-guide/source.qmd#local-magnitude).
     """
-    reject_unknown("local_magnitudes", kwargs)
-    params = DEFAULTS.collect(locals(), ["distance_correction"])
+    params = {"distance_correction": distance_correction}
     _src.check_local_params(**params)
-    pre = not_negative(
-        "signal_pre_time", DEFAULTS.value("signal_pre_time", signal_pre_time)
-    )
-    length = positive(
-        "ml_window_length", DEFAULTS.value("ml_window_length", ml_window_length)
-    )
-    min_snr = not_negative("min_snr", DEFAULTS.value("min_snr", min_snr))
+    pre = not_negative("pre", pre)
+    length = positive("window_length", window_length)
+    min_snr = not_negative("min_snr", min_snr)
     k = _n_iqr(n_iqr)
     T.check_input(catalog)
     tables = T.to_tables(catalog)
@@ -2203,7 +1487,7 @@ def local_magnitudes(
         "without a magnitude",
         [
             f"{r.network}.{r.station}.{r.location}.{r.channel} "
-            f"({r.event_id}: {LOCAL_STATUS[r.status]})"
+            f"({r.event_id}: {_src.LOCAL_STATUS[r.status]})"
             for r in cast(Iterable[Any], failed.itertuples())
         ],
         noun="channel(s)",
@@ -2325,28 +1609,21 @@ def double_couple_tensor(
     strike: float, dip: float, rake: float, m0: float
 ) -> np.ndarray:
     """
-    Moment tensor of a double couple.
-
-    `decompose_moment_tensor()` finds the planes of a tensor again.
+    Moment tensor of a double couple (Aki & Richards, 2002).
 
     Parameters
     ----------
     strike, dip, rake : float
-        The fault plane (degrees, Aki & Richards' convention).
+        The fault plane (degrees).
     m0 : float
         The seismic moment (N·m; `seismic_moment()` has that of a magnitude).
 
     Returns
     -------
     numpy.ndarray
-        The 6 elements ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` in N·m,
-        QuakeML's order with r up, t south, p east
-        ([Conventions](../about/conventions.qmd)), as `seis.greens.source()`
-        takes them.
-
-    Notes
-    -----
-    Aki & Richards (2002, box 4.4).
+        ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` in N·m, with r up, t south, p east
+        ([Conventions](../about/conventions.qmd)), as `seis.greens.source()` and
+        `decompose_moment_tensor()` take them.
 
     Examples
     --------

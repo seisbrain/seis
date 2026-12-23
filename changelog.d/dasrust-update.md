@@ -9,9 +9,7 @@
 - `write()` writes a sample within a hundredth of a sampling interval of its time, or a microsecond where that is more. A recording whose clock drifted by less than 200 parts in a million is written at the rate that its recorder stated, and each record starts at its time: read back, it has its times and stays one channel with the recorder's other files. SAC 6 holds steps such as 1/30 s up to some 80,000 samples, and version 7 any number.
 - `seis.Spool.write()` to one miniSEED file refuses records that touch to less than half a sample but more than a hundredth, as they would be read back as one recording, the later one off its times. It took them before; `round_times=True` still does.
 - `stretching`, `mwcs`, `wcc` and `dtw` correct dv/v for a clock that drifted, where the times of the samples show it: a recorder 100 parts in a million slow gave a dv/v of 1e-4.
-- `pick.seisbench` gives SeisBench the recorded samples at the rate that the file states and puts its picks and probabilities back on the recorded times. Clocks that drift by up to 1e-4 are no longer resampled, as in `pick.model_pick`.
 
 ### Fixed
 
-- `correlation_differential_times`: pairs of records at two sampling rates, of which the faster one states a measured rate (20.00003 Hz among records at 20 Hz), were off by the part of a sample that the rates differ by for each sample since the record began: 0.1 s in a day.
 - `cluster` takes records whose rates differ by a few parts in a million, or refuses them, in any order.

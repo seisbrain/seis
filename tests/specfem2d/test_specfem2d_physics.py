@@ -293,7 +293,7 @@ def test_slanted_elements_get_shorter_steps():
     level = sf2.Mesh(
         *np.meshgrid(x[0], np.linspace(0, 800, 17)), mesh.material, rock, 8
     )
-    assert mesh.check()["crossing_time"] < 0.5 * level.check()["crossing_time"]
+    assert mesh._check()["crossing_time"] < 0.5 * level._check()["crossing_time"]
     source = sf2.source(610.0, 500.0, force=[0.3, 0.0, 1.0])
     receivers = pd.DataFrame({"x": [260.0, 900.0], "depth": [400.0, 700.0]})
     peaks = [

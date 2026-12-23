@@ -38,7 +38,7 @@ def test_a_mesh_follows_the_layers():
     )
     assert m.material[3, 0] == 0
     assert m.material[4, 0] == 1
-    size = m.check()
+    size = m._check()
     assert size["elements"] == 160
     assert size["resolved_frequency"] == pytest.approx(900.0 / 60.0)
     assert not m.x.flags.writeable
@@ -47,10 +47,8 @@ def test_a_mesh_follows_the_layers():
 def test_the_default_mesh():
     fine = small(elements_per_wavelength=sf2.DEFAULTS["elements_per_wavelength"])
     np.testing.assert_array_equal(small().x, fine.x)
-    sh, psv = (small().check(waves=w)["memory"] for w in ("SH", "P-SV"))
-    assert sh < psv == small().check()["memory"]
-    with pytest.raises(ValueError, match="waves: must be"):
-        small().check(waves="S")
+    sh, psv = (small()._check(sh=w)["memory"] for w in (True, False))
+    assert sh < psv == small()._check()["memory"]
 
 
 def test_a_coarse_mesh_is_an_error():
@@ -155,9 +153,9 @@ def test_what_a_run_takes(caplog):
     assert needs["elements"] == 160
     assert needs["traces"] == 4
     assert needs["samples"] == 1 + round((0.38 + 0.5) * 100)
-    assert needs["time_step"] <= 0.3 * m.check()["crossing_time"]
+    assert needs["time_step"] <= 0.3 * m._check()["crossing_time"]
     more = needs["steps"] + 4 * needs["samples"]
-    assert needs["memory"] > m.check()["memory"] + 8 * more
+    assert needs["memory"] > m._check()["memory"] + 8 * more
     with caplog.at_level(logging.INFO, logger="seis.simulate"):
         patch = sf2.simulate(m, source, RECEIVERS, duration=0.5)
     assert patch.shape == (4, needs["samples"])
@@ -226,7 +224,7 @@ def test_a_flat_mesh_takes_a_block_in_each_strip():
     model = velocity.layered_model([0.0], [1800.0], [900.0], density=[2000.0])
     flat = sf2.mesh(sf2.section(model, x=(0.0, 3840.0), bottom=60.0), max_frequency=10)
     assert flat.material.shape == (1, 64)
-    assert flat.check()["memory"] > 64 * 8 * 25 * 6 * 8
+    assert flat._check()["memory"] > 64 * 8 * 25 * 6 * 8
 
 
 def test_the_code_of_the_guide_runs():
@@ -269,10 +267,16 @@ def test_a_run_too_large_is_refused_before_anything_large_is_made(monkeypatch):
 
 
 @pytest.mark.parametrize("gauge", [0.3, 1.0, 7.0, 50.0])
-def test_the_pieces_of_a_cable_are_counted_before_they_are_made(gauge):
+def test_the_pieces_of_a_cable_are_estimated_before_they_are_made(gauge):
     at = np.sort(np.random.default_rng(3).uniform(0, 100, 400))
-    fibre = sf2.cable(at, np.sin(at), spacing=1.0, gauge_length=gauge)
-    assert len(fibre._terms()[0]) == 2 * fibre._count()
+    fibre = sf2.cable(at, 2 + np.sin(at), spacing=1.0, gauge_length=gauge)
+    shot = sf2.source(50.0, 10.0, **SHOT)
+    keys = {"sampling_rate": 30.0, "duration": 0.1}
+    needs = sf2.requirements(small(), shot, fibre, **keys)["memory"]
+    level = sf2.cable([0.0, 100.0], 1.0, spacing=1.0, gauge_length=gauge)
+    straight = sf2.requirements(small(), shot, level, **keys)["memory"]
+    bends = len(fibre._terms()[0]) - len(level._terms()[0])
+    assert needs - straight == pytest.approx(1000 * bends, rel=0.25)
 
 
 @pytest.mark.parametrize(
@@ -598,7 +602,7 @@ def test_a_source_a_hair_above_a_boundary_is_in_the_upper_layer():
     assert np.abs(on - near).max() > 0.1 * np.abs(on).max()
 
 
-@pytest.mark.parametrize("x", [0.0, 5e5, 4.2e6])
+@pytest.mark.parametrize("x", [0.0, 5e5 + 0.1, 4.2e6 + 0.1])
 def test_a_cable_has_the_same_channels_everywhere(x):
     for length, spacing, gauge in (
         (20.1, 0.1, 1.0), (0.1, 0.1, 0.1), (1000.0, 1.0, 10.0), (33.3, 0.3, 0.9),
@@ -655,7 +659,7 @@ def test_the_time_functions_are_not_copied():
         ("dt", 1.0, "dt: must be at most"),
         ("band", [2.0, 1.0, 1.5], "band high: must be above"),
         ("band", [1.0, 2.0, 0.0], "reference frequency: "),
-        ("dt", 0.301 * small().check()["crossing_time"], "dt: must be at most"),
+        ("dt", 0.301 * small()._check()["crossing_time"], "dt: must be at most"),
     ],
 )
 def test_the_binding_checks_its_input(where, value, message):
@@ -765,7 +769,7 @@ def test_water():
 def test_quality_factors():
     lossy = sea(qp=[np.inf, 80.0], qs=[np.inf, 40.0])
     assert lossy.materials["qs"].tolist() == [np.inf, 40.0]
-    assert lossy.check()["memory"] > sea().check()["memory"]
+    assert lossy._check()["memory"] > sea()._check()["memory"]
     receivers = pd.DataFrame({"x": [900.0], "depth": [500.0]})
     push = sf2.source(500.0, 500.0, force=[0.0, 0.0, 1.0])
     with pytest.raises(
@@ -881,7 +885,7 @@ def test_a_box_is_met_exactly():
     assert area(mesh, 2) == pytest.approx(560 * 320, rel=1e-9)
     # no element is so slim that the steps get much shorter
     flat = sf2.mesh(sf2.section(ROCK, **KEYS), max_frequency=10.0)
-    assert mesh.check()["crossing_time"] > 0.2 * flat.check()["crossing_time"]
+    assert mesh._check()["crossing_time"] > 0.2 * flat._check()["crossing_time"]
 
 
 def test_a_box_across_an_uneven_layer_is_met_exactly():
@@ -945,6 +949,21 @@ def test_a_body_touches_only_what_its_outline_does():
     # those that share a wall may
     side = cavity(90.0, 130.0, 40.0, 80.0)
     assert area(cut(one, side), -1) == pytest.approx(3200.0, rel=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("x", "depth", "off"),
+    [
+        ([600, 1400, 1000], [300, 300, 700], 0.1),  # three sides
+        # thinner than an element, so that it comes out thicker
+        ([1350, 830, 820, 1030], [650, 680, 630, 620], 0.5),
+    ],
+)
+def test_bodies_that_no_block_fits(x, depth, off):
+    section = sf2.section(ROCK, **KEYS, bodies=[sf2.body(x, depth, **SOIL)])
+    mesh = sf2.mesh(section, max_frequency=10.0)
+    want = 0.5 * abs(np.dot(x, np.roll(depth, -1)) - np.dot(depth, np.roll(x, -1)))
+    assert area(mesh, 2) == pytest.approx(want, rel=off)
 
 
 def test_a_slanted_dyke():

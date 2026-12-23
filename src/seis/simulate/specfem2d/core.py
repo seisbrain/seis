@@ -17,7 +17,7 @@ from seis._seis import specfem2d as _specfem2d
 from seis.core._checks import positive, require_columns
 from seis.core._params import Defaults
 from seis.core.times import to_datetime64
-from seis.simulate.specfem2d._mesh import Mesh, frozen, is_sh
+from seis.simulate.specfem2d._mesh import Mesh, frozen
 
 _log = logging.getLogger("seis.simulate")
 
@@ -303,14 +303,9 @@ class Cable:
         return 0.5 * self.gauge_length + self.spacing * np.arange(self._channels())
 
     def _channels(self) -> int:
-        room = self._along()[-1] - self.gauge_length + self._slack()
-        return math.floor(room / self.spacing) + 1
-
-    def _slack(self) -> float:
-        """How far (m) the fibre may be longer than its length in numbers, as
-        its points are rounded to what a number of their size can hold."""
-        largest = max(np.abs(self.x).max(), np.abs(self.depth).max())
-        return len(self.x) * float(np.spacing(largest)) + 1e-12 * self._along()[-1]
+        room = self._along()[-1] - self.gauge_length
+        # (a hair more, as points at a large x are rounded)
+        return math.floor(room / self.spacing + 1e-3) + 1
 
     def _along(self) -> np.ndarray:
         steps = np.hypot(np.diff(self.x), np.diff(self.depth))
@@ -346,14 +341,6 @@ class Cable:
         """Where the gauges begin and end along the fibre."""
         middle, half = self.distance, self.gauge_length / 2
         return middle - half, np.minimum(middle + half, self._along()[-1])
-
-    def _count(self) -> int:
-        """How many straight pieces all gauges have at most, before they are
-        made: one for each, and one more for each bend within or at an end."""
-        bends = self._along()[1:-1]
-        first = np.ceil((bends - self.gauge_length) / self.spacing).clip(0)
-        last = np.floor(bends / self.spacing).clip(None, self._channels() - 1)
-        return self._channels() + int(np.sum((last - first + 1).clip(0)))
 
     def _pieces(self, low, high):
         """The straight pieces from ``low`` to ``high`` along the fibre: how
@@ -437,7 +424,7 @@ def cable(x, depth, *, spacing: float, gauge_length: float) -> Cable:
     along = out._along()
     if np.any(np.diff(along) <= 0):
         raise ValueError("x and depth: two neighbouring points must not be the same")
-    if out.gauge_length > along[-1] + out._slack():
+    if out._channels() < 1:
         raise ValueError(
             f"gauge_length: must be at most the length of the fibre "
             f"({along[-1]:g} m), got {out.gauge_length:g}"
@@ -733,7 +720,9 @@ def _plan(
     if not isinstance(mesh, Mesh):
         raise TypeError(f"mesh: must be a Mesh, from mesh(), got {type(mesh).__name__}")
     waves = DEFAULTS.value("waves", waves)
-    sh = is_sh(waves)
+    if waves not in ("P-SV", "SH"):
+        raise ValueError(f"waves: must be 'P-SV' or 'SH', got {waves!r}")
+    sh = waves == "SH"
     edges = DEFAULTS.value("absorbing", absorbing)
     if isinstance(edges, str) or not set(edges) <= set(EDGES):
         raise ValueError(f"absorbing: must be some of {EDGES}, got {edges!r}")
@@ -800,7 +789,10 @@ def _plan(
     if isinstance(receivers, Cable):
         if sh:
             raise ValueError("waves: SH waves do not stretch a cable in the section")
-        traces, terms, ways = receivers._channels(), 2 * receivers._count(), {}
+        traces, ways = receivers._channels(), {}
+        # two ends of each straight piece of a gauge, if bends are spread evenly
+        part = receivers.gauge_length / receivers._along()[-1]
+        terms = 2 * math.ceil(traces * (1 + len(receivers.x) * part))
     else:
         if sh and quantity == "pressure":
             raise ValueError("quantity: SH waves have no pressure")
@@ -821,7 +813,7 @@ def _plan(
             raise ValueError("receivers: must have at least one row")
 
     # whole samples before time 0, for the first source to begin
-    size = mesh.check(waves=waves)
+    size = mesh._check(sh=sh)
     band = [middle / SPREAD, middle * SPREAD, middle]
     _specfem2d.check_quality(*mesh._arrays(), sh=sh, band=band)
     every = max(math.ceil(1 / (rate * COURANT * size["crossing_time"]) - 1e-9), 1)
@@ -962,7 +954,8 @@ def requirements(
     dict
         ``elements``, ``steps``, ``time_step`` (s), ``traces`` and
         ``samples`` of the output, and ``memory`` (bytes, about; rather too
-        much, but some 10 % too little with tens of thousands of sources). A
+        much, but some 10 % too little with tens of thousands of sources; it
+        takes the bends of a cable as spread evenly). A
         core does roughly four million elements times steps in a second.
 
     Raises

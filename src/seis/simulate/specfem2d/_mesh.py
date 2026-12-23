@@ -26,16 +26,6 @@ def frozen(value, dtype) -> np.ndarray:
     return out
 
 
-def is_sh(waves: str | None) -> bool:
-    """Whether ``waves`` (None for the default) are SH waves."""
-    from seis.simulate.specfem2d.core import DEFAULTS  # (core imports this module)
-
-    waves = DEFAULTS.value("waves", waves)
-    if waves not in ("P-SV", "SH"):
-        raise ValueError(f"waves: must be 'P-SV' or 'SH', got {waves!r}")
-    return waves == "SH"
-
-
 #: The least width of an element whose corners were moved towards an outline,
 #: over that before. The time step shrinks with it.
 SLIMMEST = 0.35
@@ -277,7 +267,7 @@ class Mesh:
             columns[c] = np.ascontiguousarray(given, dtype=np.float64)
         put(self, "materials", pd.DataFrame(columns))
         put(self, "max_frequency", positive("max_frequency", self.max_frequency))
-        resolved = self.check()["resolved_frequency"]
+        resolved = self._check()["resolved_frequency"]
         if self.max_frequency > resolved * (1 + 1e-9):
             raise ValueError(
                 "max_frequency: the elements are too large, must be at most "
@@ -311,26 +301,10 @@ class Mesh:
         columns = (self.materials[c].to_numpy() for c in (*COLUMNS[1:], *QUALITY))
         return *(np.ascontiguousarray(a[::-1]) for a in up), *columns
 
-    def check(self, *, waves: str | None = None) -> dict:
-        """
-        Measure the mesh.
-
-        Parameters
-        ----------
-        waves : str, default "P-SV"
-            Count the memory for these waves, ``"P-SV"`` or ``"SH"``.
-
-        Returns
-        -------
-        dict
-            ``elements``; ``points``; ``crossing_time``, the shortest time
-            (s) a P wave takes between two points of an element, across it
-            if it is slanted;
-            ``resolved_frequency`` (Hz), at which the longest side of some
-            element is one S wavelength (P in a fluid); ``memory`` (bytes) of
-            the solver.
-        """
-        return _specfem2d.check_mesh(*self._arrays(), sh=is_sh(waves))
+    def _check(self, *, sh: bool = False) -> dict:
+        """What the binding's ``check_mesh`` measures, with the memory for P-SV
+        or SH waves."""
+        return _specfem2d.check_mesh(*self._arrays(), sh=sh)
 
 
 def section(
@@ -651,8 +625,6 @@ def _block(p, b: Body, rails):
     # top left, top right, bottom right, bottom left
     ways = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
     tips = [int(np.argmax(a * u + c * v)) for a, c in ways]
-    if len(set(tips)) < 4:
-        return None
     # as wide and high as halfway between those corners and the outline
     tx = b.x[tips]
     wide = [
@@ -684,7 +656,7 @@ def _block(p, b: Body, rails):
         order = np.roll(order[::-1], 1)
     x, depth = b.x[order], b.depth[order]
     where = [int(np.flatnonzero(order == t)[0]) for t in tips]
-    if where != sorted(where):
+    if min(np.diff(where)) <= 0:
         return None
     x, depth = np.append(x, x[0]), np.append(depth, depth[0])
     along = np.append(0.0, np.cumsum(np.hypot(np.diff(x), np.diff(depth))))

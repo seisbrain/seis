@@ -897,7 +897,7 @@ def _invert(
                 f"{where}, stations {', '.join(names)}: {e}; take a lower freqmax or "
                 "leave out the farthest stations (station_settings), or compute a "
                 "store covering them, in parts if need be "
-                "(seis.greens.compute_for_pairs, seis.greens.concat), and give it as "
+                "(seis.greens.hspec96.compute, seis.greens.concat), and give it as "
                 "store="
             ) from e
         if coarser:

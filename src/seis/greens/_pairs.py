@@ -108,7 +108,9 @@ def compute_for_pairs(
     GreensStoreError
         If hspec96 refuses the store, mostly for its size: ask for a lower
         ``max_frequency`` or ``sampling_rate`` or a shorter ``duration``, or
-        for stores of fewer pairs, which `concat()` joins.
+        for stores of fewer pairs, and make the seismograms from each.
+        (`concat()` joins only stores of one lead, which
+        `seis.greens.hspec96.compute()` takes.)
 
     Warns
     -----
@@ -121,9 +123,9 @@ def compute_for_pairs(
     Notes
     -----
     The store holds frequencies above ``max_frequency`` too, which are
-    interpolated less accurately: filter the seismograms to it. For sources
-    shorter than 2/``max_frequency``, `seismograms()` says so with a
-    `CoarseStoreWarning`.
+    interpolated less accurately: filter the seismograms to it, above all
+    those of sources that are short beside 1/``max_frequency``, for which
+    `seismograms()` may give a `CoarseStoreWarning`.
 
     The store has the pairs' own distances and depths or, where that is fewer
     nodes, a grid:

@@ -4,6 +4,7 @@ copy, fuzzing and thread-count determinism."""
 from __future__ import annotations
 
 import inspect
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -113,6 +114,7 @@ def test_threads(case):
     assert_same(one, V.invert(**case, n_trials=3))
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
 def test_runs_on_the_pool_of_seis():
     path = str(Path(__file__).parent)
     code = SCRIPT.replace("sys.stdout.buffer.write(pickle.dumps(", "((")

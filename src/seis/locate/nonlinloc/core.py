@@ -1643,6 +1643,10 @@ def locate(
 
     Notes
     -----
+    The uncertainties hold for errors of the picks, not for a wrong velocity
+    model: with a made-up 3D earth located in its mean model by depth, 10 % of the
+    epicentres were inside their 68 % ellipses.
+
     With ``grids``, the automatic search grid starts no higher than the
     grids and ends at their bottom, or at the last node above a ``max_depth``
     that is given, which they must reach. Horizontally it ends where 3D grids

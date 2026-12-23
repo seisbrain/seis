@@ -539,7 +539,7 @@ fn decompose_moment_tensors<'py>(
     moment_tensor: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyDict>> {
     use rayon::prelude::*;
-    use seis_source::tensor::decompose;
+    use seis_core::tensor::decompose;
     let arr = array_arg::<f64, Ix2>(moment_tensor, "moment_tensor")?;
     let v = view(&arr, "moment_tensor")?;
     if v.ncols() != 6 {
@@ -555,20 +555,20 @@ fn decompose_moment_tensors<'py>(
             .map(|i| {
                 let m: [f64; 6] = std::array::from_fn(|k| v[[i, k]]);
                 decompose(&m).map_or([f64::NAN; 20], |d| {
-                    let [p1, p2] = d.planes;
+                    let [(strike_1, dip_1, rake_1), (strike_2, dip_2, rake_2)] = d.planes;
                     let [t, p, b] = d.axes;
                     [
                         d.scalar_moment,
-                        d.moment_magnitude,
+                        model::moment_magnitude(d.scalar_moment),
                         d.iso,
                         d.clvd,
                         d.double_couple,
-                        p1.strike,
-                        p1.dip,
-                        p1.rake,
-                        p2.strike,
-                        p2.dip,
-                        p2.rake,
+                        strike_1,
+                        dip_1,
+                        rake_1,
+                        strike_2,
+                        dip_2,
+                        rake_2,
                         t.azimuth,
                         t.plunge,
                         t.length,

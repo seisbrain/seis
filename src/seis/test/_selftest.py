@@ -345,8 +345,9 @@ def _check_io(data: _Data) -> str:
             "CSV stations changed",
         )
         sio.write_velocity_model(ex.model, d / "model.csv")
+        model = sio.read_velocity_model(d / "model.csv")
         _expect(
-            sio.read_velocity_model(d / "model.csv").equals(ex.model),
+            isinstance(model, pd.DataFrame) and model.equals(ex.model),
             "CSV velocity model changed",
         )
         dt = ex.differential_times

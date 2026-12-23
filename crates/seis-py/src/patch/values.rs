@@ -305,9 +305,7 @@ pub(super) fn data_in(array: &Bound<'_, PyUntypedArray>) -> PyResult<Data> {
 
 /// The labels of an array for `engine::coord`: dtype, shape and bytes in C
 /// order, copied.
-pub(super) fn labels_in(
-    array: &Bound<'_, PyUntypedArray>,
-) -> PyResult<(String, Vec<usize>, Vec<u8>)> {
+pub(super) fn labels_in(array: &Bound<'_, PyUntypedArray>) -> PyResult<engine::Labels> {
     let name: String = array.dtype().getattr("str")?.extract()?;
     let shape = array.shape().to_vec();
     let bytes = array.call_method0("tobytes")?.extract::<Vec<u8>>()?;

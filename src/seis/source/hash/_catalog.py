@@ -9,13 +9,14 @@ event tables are all accepted.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 import seis.io as sio
+from seis._patch import Spool
 from seis._seis import common
 from seis.core import _warn
 from seis.core import tables as T
@@ -59,7 +60,9 @@ def models(velocity_models) -> list[pd.DataFrame]:
     a table or a path (`velocity_model()`)."""
     if velocity_models is None:
         return []
-    if isinstance(velocity_models, pd.DataFrame | xr.Dataset | str | os.PathLike):
+    # (an xarray.Dataset, what models once were, is a Mapping: refused below)
+    one = pd.DataFrame | Spool | Mapping | str | os.PathLike
+    if isinstance(velocity_models, one):
         velocity_models = [velocity_models]
     out = [velocity_model(model) for model in velocity_models]
     if not out:

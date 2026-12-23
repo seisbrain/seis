@@ -9,7 +9,6 @@ from pathlib import Path
 import obspy
 import pandas as pd
 import pytest
-import xarray as xr
 from io_helpers import (
     differential_times,
     model_1d,
@@ -18,13 +17,13 @@ from io_helpers import (
     stations,
     time_grid,
 )
+from shared import assert_same_grids
 
 import seis.io as sio
 from seis.core.stations import channel_table
 from seis.exceptions import FormatError
-from seis.io import _obspy, _registry, table
+from seis.io import _netcdf, _obspy, _registry, table
 from seis.io import grid as agrid
-from seis.io import xarray as axr
 
 VENDOR = Path(__file__).parents[2] / "vendor"
 #: Program files of vendor/: (format, file, kind).
@@ -50,7 +49,7 @@ def _samples(tmp_path, synthetic) -> list:
         out[fmt] = (tmp_path / f"s.{fmt}", "stations")
     sio.write_velocity_model(model_3d(), tmp_path / "m.nc")
     out["netcdf"] = (tmp_path / "m.nc", "velocity_model")
-    if axr._installed("zarr"):
+    if _netcdf._installed("zarr"):
         sio.write_velocity_model(model_3d(), tmp_path / "m.zarr")
         out["zarr"] = (tmp_path / "m.zarr", "velocity_model")
     sio.write_grid(time_grid(), tmp_path / "g", format="nonlinloc.grid")
@@ -94,8 +93,8 @@ def test_explicit_format_wins(tmp_path):
         sio.read_stations(tmp_path / "s.csv")
     # names and aliases are case-insensitive
     sio.write_grid(time_grid(), tmp_path / "g.nc", format="NC")
-    with sio.read_grid(tmp_path / "g.nc", "NetCDF") as g:
-        assert g.attrs["grid_type"] == "TIME"
+    [g] = sio.read_grid(tmp_path / "g.nc", "NetCDF")
+    assert g.attrs["grid_type"] == "TIME"
 
 
 def test_unknown_and_wrong_formats():
@@ -128,7 +127,7 @@ def test_undetected_content(tmp_path):
 
 def test_ambiguous_content(tmp_path):
     """A zarr store next to a grid header of the same name is both."""
-    if not axr._installed("zarr"):
+    if not _netcdf._installed("zarr"):
         pytest.skip("needs seis[io] (zarr)")
     sio.write_grid(time_grid(), tmp_path / "g", format="zarr")
     sio.write_grid(time_grid(), tmp_path / "g", format="nonlinloc.grid")
@@ -136,8 +135,8 @@ def test_ambiguous_content(tmp_path):
         FormatError, match=r"several formats.*\['zarr', 'nonlinloc.grid'\]"
     ):
         sio.read_grid(tmp_path / "g")
-    with sio.read_grid(tmp_path / "g", format="zarr") as g:
-        assert g.attrs["grid_type"] == "TIME"
+    [g] = sio.read_grid(tmp_path / "g", format="zarr")
+    assert g.attrs["grid_type"] == "TIME"
 
 
 def test_extension_shared_by_formats_falls_back_to_content(tmp_path):
@@ -291,18 +290,13 @@ def test_obspy_names_of_other_kinds_are_unknown():
 
 
 @needs_zarr
-def test_kind_types_of_grid_files(tmp_path):
-    """One grid reads as a DataArray, several as a Dataset; a velocity model
-    always as a Dataset (the file decides, not a keyword)."""
+def test_a_model_file_is_a_file_of_grids(tmp_path):
+    """The grids of a 3D model file, read as a model or as grids."""
     sio.write_velocity_model(model_3d(), tmp_path / "m.zarr")
-    with sio.read_grid(tmp_path / "m.zarr") as g:
-        assert isinstance(g, xr.Dataset)
-    only_vp = model_3d()[["vp"]]
-    sio.write_velocity_model(only_vp, tmp_path / "vp.zarr")
-    with sio.read_velocity_model(tmp_path / "vp.zarr") as m:
-        assert isinstance(m, xr.Dataset)
-    with sio.read_grid(tmp_path / "vp.zarr") as g:
-        assert isinstance(g, xr.DataArray) and g.name == "vp"
+    assert_same_grids(sio.read_grid(tmp_path / "m.zarr"), model_3d())
+    sio.write_velocity_model(model_3d()[:1], tmp_path / "vp.zarr")
+    for read in (sio.read_velocity_model, sio.read_grid):
+        assert_same_grids(read(tmp_path / "vp.zarr"), model_3d()[:1])
 
 
 def test_velocity_points_of_two_programs():

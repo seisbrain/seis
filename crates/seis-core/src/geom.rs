@@ -2,6 +2,8 @@
 //!
 //! Coordinates are (x, y, z) = (north, east, down), as in Aki & Richards.
 
+use crate::geo::wrap360;
+
 /// A 3-vector.
 pub type Vec3 = [f64; 3];
 
@@ -186,14 +188,17 @@ pub fn kagan_angle(a: (f64, f64, f64), b: (f64, f64, f64)) -> f64 {
 /// Azimuth (degrees clockwise from north, in [0, 360)) and plunge
 /// (degrees down from horizontal, in [0, 90]) of an axis (north, east,
 /// down), pointing down; a horizontal axis keeps the azimuth its vector
-/// points to.
-fn trend_plunge(v: &Vec3) -> (f64, f64) {
-    let v = unit(v);
-    let v = if v[2] < 0.0 { v.map(|x| -x) } else { v };
-    let plunge = v[2].clamp(-1.0, 1.0).asin().to_degrees();
-    let azimuth = v[1].atan2(v[0]).to_degrees().rem_euclid(360.0);
-    // (rem_euclid of a tiny negative angle rounds up to 360.)
-    (if azimuth >= 360.0 { 0.0 } else { azimuth }, plunge)
+/// points to, and a vertical one, but for rounding errors, has azimuth 0.
+pub fn trend_plunge(v: &Vec3) -> (f64, f64) {
+    let horizontal = (v[0] * v[0] + v[1] * v[1]).sqrt();
+    let plunge = v[2].atan2(horizontal).to_degrees();
+    if horizontal <= 1e-12 * v[2].abs() {
+        return (0.0, plunge.abs());
+    }
+    let turn = if plunge < 0.0 { 180.0 } else { 0.0 };
+    let azimuth = wrap360(v[1].atan2(v[0]).to_degrees() + turn);
+    // (A tiny negative angle rounds up to 360.)
+    (azimuth % 360.0, plunge.abs())
 }
 
 /// The T, P and N (null, B) axes of a double couple given as strike, dip
@@ -258,9 +263,26 @@ pub fn symmetric_eigen3(m: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
     ([a[0][0], a[1][1], a[2][2]], v)
 }
 
+/// The mean of axes given by unit vectors, where a vector and its opposite
+/// are the same axis: the main axis of their orientation tensor.
+pub fn mean_axis(axes: impl Iterator<Item = Vec3>) -> Vec3 {
+    let mut tensor = [[0.0; 3]; 3];
+    for x in axes {
+        for a in 0..3 {
+            for b in 0..3 {
+                tensor[a][b] += x[a] * x[b];
+            }
+        }
+    }
+    let (values, vectors) = symmetric_eigen3(tensor);
+    let main = (1..3).fold(0, |best, k| if values[k] > values[best] { k } else { best });
+    vectors.map(|row| row[main])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tensor::tensor_from_plane;
     use approx::assert_abs_diff_eq;
     use proptest::prelude::*;
 
@@ -319,17 +341,12 @@ mod tests {
         }
     }
 
-    /// The moment tensor ``n s^T + s n^T`` of a mechanism, which both of
-    /// its planes share.
-    fn moment_tensor(strike: f64, dip: f64, rake: f64) -> [[f64; 3]; 3] {
-        let (n, s) = sdr_to_vectors(strike, dip, rake);
-        std::array::from_fn(|i| std::array::from_fn(|j| n[i] * s[j] + n[j] * s[i]))
-    }
-
+    /// The largest difference between the moment tensors of two mechanisms.
     fn tensor_difference(a: (f64, f64, f64), b: (f64, f64, f64)) -> f64 {
-        let (ma, mb) = (moment_tensor(a.0, a.1, a.2), moment_tensor(b.0, b.1, b.2));
-        (0..9)
-            .map(|k| (ma[k / 3][k % 3] - mb[k / 3][k % 3]).abs())
+        let [ma, mb] = [a, b].map(|(s, d, r)| tensor_from_plane(s, d, r, 1.0));
+        ma.iter()
+            .zip(&mb)
+            .map(|(x, y)| (x - y).abs())
             .fold(0.0, f64::max)
     }
 
@@ -358,17 +375,12 @@ mod tests {
         assert_abs_diff_eq!(north_horizontal[0], 1.0, epsilon = 1e-12);
     }
 
-    /// Unit vector (north, east, down) of an axis.
-    fn axis_vector((az, plunge): (f64, f64)) -> Vec3 {
-        let (a, p) = (az.to_radians(), plunge.to_radians());
-        [p.cos() * a.cos(), p.cos() * a.sin(), p.sin()]
-    }
-
     /// The axes are the same lines (a vector and its opposite are one
     /// axis), each pointing down or horizontal with azimuth in [0, 360).
     fn assert_axes(got: [(f64, f64); 3], want: [(f64, f64); 3]) {
         for (g, w) in got.into_iter().zip(want) {
-            let c = dot(&axis_vector(g), &axis_vector(w)).abs();
+            let [a, b] = [g, w].map(|(azimuth, plunge)| ray_vector(90.0 + plunge, azimuth));
+            let c = dot(&a, &b).abs();
             assert_abs_diff_eq!(c, 1.0, epsilon = 1e-12);
             assert!(g.1 >= 0.0 && (0.0..360.0).contains(&g.0), "{got:?}");
         }
@@ -399,8 +411,25 @@ mod tests {
         assert_axes(a, b);
         assert_axes(b, a);
         assert!(principal_axes(f64::NAN, 1.0, 1.0)[0].0.is_nan());
-        // A vector pointing a hair west of north wraps to 0, not 360.
-        assert_eq!(trend_plunge(&[1.0, -1e-300, 0.0]).0, 0.0);
+    }
+
+    #[test]
+    fn trends_and_plunges() {
+        for (v, want) in [
+            ([1.0, 0.0, 0.0], (0.0, 0.0)),
+            ([0.0, 1.0, 1.0], (90.0, 45.0)),
+            ([0.0, -1.0, 0.0], (270.0, 0.0)),
+            // Upward axes turned down.
+            ([0.0, -1.0, -1.0], (90.0, 45.0)),
+            ([-1.0, 0.0, -1.0], (0.0, 45.0)),
+            // A hair west of north wraps to 0, not 360.
+            ([1.0, -1e-300, 0.0], (0.0, 0.0)),
+            // Rounding errors of a vertical axis are no direction.
+            ([0.0, 0.0, 2.0], (0.0, 90.0)),
+            ([-3e-17, 6e-17, -1.0], (0.0, 90.0)),
+        ] {
+            assert_eq!(trend_plunge(&v), want, "{v:?}");
+        }
     }
 
     #[test]

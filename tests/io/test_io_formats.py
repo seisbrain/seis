@@ -9,31 +9,29 @@ import io
 import numpy as np
 import pandas as pd
 import pytest
-import xarray as xr
 from io_helpers import (
     differential_times,
     model_1d,
     model_3d,
-    needs_hdf5,
     needs_zarr,
     same_bits,
     stations,
     time_grid,
 )
 from obspy import read_inventory
-from shared import assert_same_layers, layers_dataset
+from shared import assert_same_grids, assert_same_layers, layers_dataset
 
 import seis
 import seis.io as sio
+from seis import Patch, Spool
 from seis.core import to_obspy
 from seis.core._relative import DT_PROVENANCE, check_differential_times
-from seis.core.grid import check_grid
+from seis.core.grid import geometry, make_grid
 from seis.core.stations import channel_table
 from seis.core.tables import to_tables
 from seis.core.velocity import check_velocity_grid
-from seis.io import _source, stationxml, table
+from seis.io import _netcdf, _source, stationxml, table
 from seis.io import grid as agrid
-from seis.io import xarray as axr
 
 COMPRESSED = ["", ".gz", ".bz2", ".xz", *([".zst"] if _source._zstd() else [])]
 
@@ -109,7 +107,7 @@ def test_1d_velocity_models_are_written_as_float64(tmp_path):
 
 def test_bad_1d_velocity_model_file(tmp_path):
     bad = model_1d().rename(columns={"vp": "vs", "vs": "vp"})
-    axr.write_netcdf(layers_dataset(bad), tmp_path / "bad.nc")
+    layers_dataset(bad).to_netcdf(tmp_path / "bad.nc", engine="scipy")
     with pytest.raises(ValueError, match="not a 1D velocity model: vs must be"):
         sio.read_velocity_model(tmp_path / "bad.nc")
     (tmp_path / "profile.csv").write_text(
@@ -166,12 +164,12 @@ def test_table_kind_errors(tmp_path):
         sio.write_velocity_model(layers_dataset(model_1d()), tmp_path / "m.csv")
 
 
-# ------------------------------------------------------------------- xarray
+# ------------------------------------------------------- NetCDF and zarr
 
 
 def _engines():
     engines = ["scipy"]
-    if axr._installed("h5netcdf", "h5py"):
+    if _netcdf._installed("h5netcdf", "h5py"):
         engines.append("h5netcdf")
     return engines
 
@@ -180,109 +178,108 @@ def _engines():
 def test_3d_velocity_model_netcdf_round_trip(tmp_path, engine):
     path = tmp_path / "model.nc"
     sio.write_velocity_model(model_3d(), path, engine=engine)
-    with sio.read_velocity_model(path) as got:
-        assert isinstance(got, xr.Dataset)
-        # lazy until loaded
-        assert not isinstance(got["vp"].variable._data, np.ndarray)
-        got.load()
-        xr.testing.assert_identical(got, model_3d())
-        check_velocity_grid(got)
+    got = sio.read_velocity_model(path)
+    assert_same_grids(got, model_3d())
+    assert check_velocity_grid(got) is got
+    # from bytes and from compressed files
+    data = path.read_bytes()
+    assert data.startswith(b"CDF" if engine == "scipy" else b"\x89HDF")
+    assert_same_grids(sio.read_velocity_model(data), model_3d())
+    (tmp_path / "m.nc.gz").write_bytes(gzip.compress(data))
+    assert_same_grids(sio.read_velocity_model(tmp_path / "m.nc.gz"), model_3d())
 
 
 @needs_zarr
 def test_3d_velocity_model_zarr_round_trip(tmp_path):
     path = tmp_path / "model.zarr"
     sio.write_velocity_model(model_3d(), path)
-    with sio.read_velocity_model(path) as got:
-        got.load()
-        xr.testing.assert_identical(got, model_3d())
+    assert_same_grids(sio.read_velocity_model(path), model_3d())
     # an existing store is not replaced (that cannot be done in one step)
     with pytest.raises(FileExistsError, match="remove it"):
-        sio.write_velocity_model(model_3d() + 0.5, path)
+        sio.write_velocity_model(model_3d()[:1], path)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["model.zarr"]
 
 
 @pytest.mark.parametrize("fmt", ["nc", "zarr"])
 def test_grid_round_trip_keeps_every_bit(tmp_path, fmt):
-    if fmt == "zarr" and not axr._installed("zarr"):
+    if fmt == "zarr" and not _netcdf._installed("zarr"):
         pytest.skip("needs seis[io] (zarr)")
     path = tmp_path / f"t.{fmt}"
     sio.write_grid(time_grid(), path)
-    with sio.read_grid(path) as got:
-        assert isinstance(got, xr.DataArray)
-        got.load()
-        xr.testing.assert_identical(got, time_grid())
-        assert same_bits(got.values, time_grid().values)
-        assert got.attrs["spacing"] == (1000.0, 1000.0, 500.0)
-        check_grid(got)
-    # an unnamed grid stays unnamed; a Dataset of two grids stays a Dataset
-    unnamed = time_grid().rename(None)
-    sio.write_grid(unnamed, tmp_path / f"u.{fmt}")
-    with sio.read_grid(tmp_path / f"u.{fmt}") as got:
-        assert got.name is None
-    both = xr.Dataset({"a": time_grid(), "b": time_grid()})
-    sio.write_grid(both, tmp_path / f"b.{fmt}")
-    with sio.read_grid(tmp_path / f"b.{fmt}") as got:
-        assert isinstance(got, xr.Dataset) and set(got.data_vars) == {"a", "b"}
+    assert_same_grids(sio.read_grid(path), [time_grid()])
+    # a grid of another type, one node long: its spacing is kept
+    slab = make_grid(
+        np.ones((1, 2, 3)),
+        origin=(7.0, 0.0, -1.0),
+        spacing=(5.0, 1.0, 0.1),
+        grid_type="MISFIT",
+    )
+    sio.write_grid(slab, tmp_path / f"u.{fmt}")
+    assert_same_grids(sio.read_grid(tmp_path / f"u.{fmt}"), [slab])
+    unnamed = model_3d()[0].update_attrs(quantity=None, projection=None)
+    sio.write_grid(unnamed, tmp_path / f"n.{fmt}")
+    [got] = sio.read_grid(tmp_path / f"n.{fmt}")
+    assert got == unnamed and not {"quantity", "projection"} & set(got.attrs)
+    # a travel-time grid and its angles, and no more than one of a kind
+    times = time_grid().update(np.ones(time_grid().shape, np.float32))
+    angles = {k: v for k, v in times.attrs.items() if k != "data_units"}
+    angles |= {"grid_type": "ANGLE"}
+    pair = [times, Patch(times.data, times.coords, times.dims, angles)]
+    sio.write_grid(pair, tmp_path / f"b.{fmt}")
+    assert_same_grids(sio.read_grid(tmp_path / f"b.{fmt}"), pair)
+    with pytest.raises(ValueError, match="a file holds one grid"):
+        sio.write_grid([times, times], tmp_path / f"c.{fmt}")
 
 
-def test_netcdf_module_round_trip(tmp_path):
-    ds = model_3d().assign_attrs(dropped=None, count=np.int64(3))
-    axr.write_netcdf(ds, tmp_path / "m.nc")
-    with axr.read_netcdf(tmp_path / "m.nc") as got:
-        assert "dropped" not in got.attrs and got.attrs["count"] == 3
-        assert type(got.attrs["count"]) is int
-    # from bytes and from compressed files
-    data = (tmp_path / "m.nc").read_bytes()
-    with axr.read_netcdf(data) as got:
-        assert got.attrs["projection"] == model_3d().attrs["projection"]
-    (tmp_path / "m.nc.gz").write_bytes(gzip.compress(data))
-    with sio.read_velocity_model(tmp_path / "m.nc.gz") as got:
-        xr.testing.assert_identical(got.load(), model_3d().assign_attrs(count=3))
+def test_grids_that_xarray_reads(tmp_path):
+    """The files are xarray's, in the layout they always had: the attrs of
+    all grids are the file's too, and each states its spacing."""
+    xr = pytest.importorskip("xarray")
+    sio.write_velocity_model(model_3d(), tmp_path / "m.nc")
+    ds = xr.load_dataset(tmp_path / "m.nc")
+    vp = model_3d()[0]
+    assert list(ds.data_vars) == ["vp", "vs"] and ds["vp"].dims == vp.dims
+    assert ds.attrs["projection"] == ds["vs"].attrs["projection"]
+    assert ds["vp"].attrs["spacing"].tolist() == list(geometry(vp)[1])
+    assert ds["vp"].attrs["units"] == "m/s"
+    np.testing.assert_array_equal(ds["vp"].values, vp.data)
+    # a model without the attrs of a grid but for the projection
+    del ds["vp"].attrs["grid_type"], ds["vs"].attrs["spacing"]
+    ds.to_netcdf(tmp_path / "bare.nc", engine="scipy")
+    assert_same_grids(sio.read_velocity_model(tmp_path / "bare.nc"), model_3d())
 
 
-@needs_hdf5
-def test_netcdf4_from_bytes(tmp_path):
-    axr.write_netcdf(model_3d(), tmp_path / "m.nc", engine="h5netcdf")
-    data = (tmp_path / "m.nc").read_bytes()
-    assert data.startswith(b"\x89HDF")
-    with sio.read_velocity_model(data) as got:
-        xr.testing.assert_identical(got.load(), model_3d())
-
-
-def test_xarray_writer_errors(tmp_path):
+def test_netcdf_and_zarr_errors(tmp_path):
     with pytest.raises(ValueError, match="uncompressed"):
-        axr.write_netcdf(model_3d(), tmp_path / "m.nc.gz")
-    with pytest.raises(TypeError, match="DataArray or Dataset"):
-        axr.write_netcdf([1.0], tmp_path / "m.nc")
+        sio.write_grid(time_grid(), tmp_path / "m.nc.gz", format="netcdf")
+    with pytest.raises(TypeError, match=r"a seis.Patch or a seis.Spool, not int"):
+        sio.write_grid(1, tmp_path / "m.nc")
     with pytest.raises(TypeError, match="written to a path"):
-        axr.write_netcdf(model_3d(), io.BytesIO())
-    with pytest.raises(TypeError, match=r"layered_model\(\)"):
-        sio.write_velocity_model(layers_dataset(model_1d()), tmp_path / "m.nc")
+        sio.write_grid(time_grid(), io.BytesIO(), format="netcdf")
+    for name in ("m.nc", "m.zarr"):
+        with pytest.raises(TypeError, match=r"layered_model\(\)"):
+            sio.write_velocity_model(layers_dataset(model_1d()), tmp_path / name)
+        with pytest.raises(ValueError, match="written as csv or parquet"):
+            sio.write_velocity_model(model_1d(), tmp_path / name)
     with pytest.raises(ValueError, match="not a readable"):
-        axr.read_netcdf(b"CDF\x01garbage")
+        sio.read_grid(b"CDF\x01garbage", "netcdf")
     assert not list(tmp_path.iterdir())
 
 
 @needs_zarr
-def test_zarr_module_errors(tmp_path):
+def test_a_zarr_store_is_a_directory():
     with pytest.raises(ValueError, match="a zarr store is a directory"):
-        axr.read_zarr(b"zarr bytes")
-    with pytest.raises(TypeError, match=r"layered_model\(\)"):
-        sio.write_velocity_model(layers_dataset(model_1d()), tmp_path / "m.zarr")
-    axr.write_zarr(time_grid(), tmp_path / "g.zarr")
-    with axr.read_zarr(tmp_path / "g.zarr") as ds:
-        assert list(ds.data_vars) == ["time"]
+        sio.read_grid(b"zarr bytes", "zarr")
 
 
 def test_missing_extras_name_the_extra(tmp_path, monkeypatch):
-    monkeypatch.setattr(axr, "_installed", lambda *m: False)
+    monkeypatch.setattr(_netcdf, "_installed", lambda *m: False)
     with pytest.raises(ImportError, match=r"seis\[io\]"):
-        axr.read_netcdf(b"\x89HDF\r\n\x1a\n" + bytes(100))
+        sio.read_grid(b"\x89HDF\r\n\x1a\n" + bytes(100))
     with pytest.raises(ImportError, match=r"seis\[io\]"):
-        axr.read_zarr(tmp_path)
+        sio.read_grid(tmp_path, "zarr")
     with pytest.raises(ImportError, match=r"seis\[io\]"):
-        axr.write_zarr(time_grid(), tmp_path / "g.zarr")
+        sio.write_grid(time_grid(), tmp_path / "g.zarr")
 
 
 # -------------------------------------------------------------- NonLinLoc
@@ -290,21 +287,20 @@ def test_missing_extras_name_the_extra(tmp_path, monkeypatch):
 
 def test_nonlinloc_grid_round_trip(tmp_path):
     root = tmp_path / "layer.P.mod"
-    model = model_3d()["vp"].astype(np.float32)
-    sio.write_grid(
-        model.assign_attrs(grid_type="VELOCITY_METERS"), root, format="nonlinloc.grid"
-    )
+    vp = model_3d()[0]
+    model = vp.update(vp.data.astype(np.float32))
+    sio.write_grid(model, root, format="nonlinloc.grid")
     # the root, either file, by name or detected
     for path in (root, root.with_name("layer.P.mod.hdr"), str(root) + ".buf"):
-        got = sio.read_grid(path)
-        assert same_bits(got.values, model.values)
-    got = sio.read_grid(root, format="NLLOC_GRID", mmap=False)
-    assert isinstance(got.variable._data, np.ndarray)
+        [got] = sio.read_grid(path)
+        assert same_bits(got.data, model.data)
+    [got] = sio.read_grid(root, format="NLLOC_GRID", mmap=False)
+    assert same_bits(got.data, model.data)
     assert sio.detect_format(root, "grid") == "nonlinloc.grid"
-    # travel times with angles read as a Dataset; the module functions
+    # the module functions
     time = time_grid()
     agrid.write_grid(time, tmp_path / "m.P.XX.time")
-    assert agrid.read_grid(tmp_path / "m.P.XX.time", phase="S").attrs["phase"] == "S"
+    assert agrid.read_grid(tmp_path / "m.P.XX.time", phase="S")[0].attrs["phase"] == "S"
     assert agrid.grid_header(time).startswith("2 3 4")
 
 
@@ -313,15 +309,16 @@ def test_nonlinloc_buffers_are_never_decompressed(tmp_path):
     float32 is 1f 8b a0 40) reads as samples, and a header with a byte
     order mark is still detected."""
     root = tmp_path / "g.P.mod"
-    model = model_3d()["vp"].astype(np.float32)
-    model = model.assign_attrs(grid_type="VELOCITY_METERS")
-    model[0, 0, 0] = np.float32(5.016982555389404)
+    vp = model_3d()[0]
+    values = vp.data.astype(np.float32)
+    values[0, 0, 0] = np.float32(5.016982555389404)
+    model = vp.update(values)
     sio.write_grid(model, root, format="nonlinloc.grid")
     buf = root.with_name("g.P.mod.buf")
     assert buf.read_bytes()[:2] == b"\x1f\x8b"
     for path in (buf, root.with_name("g.P.mod.hdr"), root):
         for fmt in (None, "nonlinloc.grid"):
-            assert same_bits(sio.read_grid(path, fmt).values, model.values)
+            assert same_bits(sio.read_grid(path, fmt)[0].data, model.data)
     hdr = root.with_name("g.P.mod.hdr")
     hdr.write_bytes(b"\xef\xbb\xbf" + hdr.read_bytes())
     assert sio.detect_format(root) == "nonlinloc.grid"
@@ -492,40 +489,22 @@ def test_parquet_with_bad_pandas_metadata_is_a_value_error():
 
 
 def test_velocity_models_are_checked(tmp_path):
-    other = xr.Dataset({"temperature": ("x", np.arange(3.0))})
-    other.to_netcdf(tmp_path / "t.nc", engine="scipy")
-    with pytest.raises(ValueError, match="not a 3D velocity model: its variables"):
-        sio.read_velocity_model(tmp_path / "t.nc")
-    no_projection = model_3d()
-    no_projection.attrs = {}
-    axr.write_netcdf(no_projection, tmp_path / "p.nc")
-    with pytest.raises(ValueError, match="no projection"):
-        sio.read_velocity_model(tmp_path / "p.nc")
-    flat = model_3d().isel(depth=0)
-    axr.write_netcdf(flat, tmp_path / "f.nc")
-    with pytest.raises(ValueError, match="3D grids"):
-        sio.read_velocity_model(tmp_path / "f.nc")
-    # the files were closed: they can be replaced (also on Windows)
-    for name in ("t.nc", "p.nc", "f.nc"):
-        axr.write_netcdf(model_3d(), tmp_path / name)
-    with pytest.raises(ValueError, match="needs a 'vp' variable"):
-        sio.write_velocity_model(other, tmp_path / "o.nc")
+    vp, vs = model_3d()
+
+    def write(name, *grids, **attrs):
+        """A file of grids that no model has."""
+        named = dict(zip(("vp", "vs", "rho"), grids, strict=False))
+        _netcdf.write_netcdf(named, tmp_path / name, attrs=attrs)
+        return tmp_path / name
+
+    for path, match in (
+        (write("t.nc", *[vp] * 3), "named by their attr quantity"),
+        (write("p.nc", vp.update_attrs(projection=None)), "need one projection"),
+        (write("f.nc", vp.select(depth=(0, 0), samples=True)), "no nodes"),
+    ):
+        match = f"{path.name}: not a 3D velocity model: .*{match}"
+        with pytest.raises(ValueError, match=match):
+            sio.read_velocity_model(path)
+    with pytest.raises(ValueError, match="named by their attr quantity"):
+        sio.write_velocity_model(Spool([vs]), tmp_path / "o.nc")
     assert not (tmp_path / "o.nc").exists()
-
-
-def test_text_tuple_attrs_are_kept_and_failed_reads_close(tmp_path, monkeypatch):
-    ds = xr.Dataset({"a": ("x", np.arange(3.0))}, attrs={"source": "S1"})
-    ds.to_netcdf(tmp_path / "a.nc", engine="scipy")
-    with axr.read_netcdf(tmp_path / "a.nc") as got:
-        assert got.attrs["source"] == "S1"
-    closed = []
-
-    def failing(ds):
-        close = ds._close
-        ds.set_close(lambda: (closed.append(True), close and close()))
-        raise RuntimeError("bad attrs")
-
-    monkeypatch.setattr(axr, "_normalized", failing)
-    with pytest.raises(RuntimeError, match="bad attrs"):
-        axr.read_netcdf(tmp_path / "a.nc")
-    assert closed == [True]

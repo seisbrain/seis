@@ -1,15 +1,16 @@
 //! The stress of a group of mechanisms: bootstrap samples, the iterations
 //! that weigh the nodal planes, averages and uncertainties.
 
-use nalgebra::{Matrix3, Vector3};
 use ndarray::{Array2, ArrayView1};
 use rayon::prelude::*;
 use seis_check::{
     CheckError, all_finite, check_size, each, nonnegative, require, require_len, within,
 };
-use seis_core::geom::{Vec3, acos_clamped, dot, norm, ray_vector, sdr_to_vectors, vectors_to_sdr};
+use seis_core::geom::{
+    self, Vec3, acos_clamped, dot, norm, ray_vector, sdr_to_vectors, trend_plunge, vectors_to_sdr,
+};
 use seis_core::rng::Rng;
-use seis_source::tensor::{Axis, decompose, use_order};
+use seis_core::tensor::Axis;
 
 use crate::planes::{instability, probability};
 use crate::stress::{Products, Stress, half_circle, products, solve};
@@ -349,20 +350,13 @@ fn choose(given: &Mechanisms<'_>, mechs: &[Mechanism], first: &[f64], stress: &S
     out
 }
 
-/// The mean of axes, whose two directions count the same, as the principal
-/// axis of their orientation matrix.
+/// The mean of axes and its uncertainty.
 fn mean_axis<'a>(axes: impl Iterator<Item = &'a Axis>, level: f64) -> MeanAxis {
     let vectors: Vec<Vec3> = axes
         .map(|a| ray_vector(90.0 + a.plunge, a.azimuth))
         .collect();
-    let mut m = Matrix3::zeros();
-    for v in &vectors {
-        let v = Vector3::from(*v);
-        m += v * v.transpose();
-    }
-    let axis = decompose(&use_order(&m)).map(|d| d.axes[0]);
-    let (azimuth, plunge) = axis.map_or((f64::NAN, f64::NAN), |a| (a.azimuth, a.plunge));
-    let mean = ray_vector(90.0 + plunge, azimuth);
+    let mean = geom::mean_axis(vectors.iter().copied());
+    let (azimuth, plunge) = trend_plunge(&mean);
     let angles = vectors
         .iter()
         .map(|v| acos_clamped(dot(v, &mean).abs()).to_degrees())

@@ -99,5 +99,12 @@ include = ["src/seis"]
 
 [tool.ty.analysis]
 # The compiled extension has no stubs; its members are typed as Any.
-# DASCore is optional.
-allowed-unresolved-imports = ["seis._seis", "seis._seis.**", "dascore"]
+# The others are optional.
+allowed-unresolved-imports = [
+  "seis._seis",
+  "seis._seis.**",
+  "dascore",
+  "h5netcdf",
+  "h5py",
+  "zarr",
+]

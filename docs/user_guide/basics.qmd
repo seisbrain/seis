@@ -67,7 +67,7 @@ model = velocity.layered_model([0.0, 4000.0, 15000.0, 30000.0], vp, vp / 1.75)
 model
 ```
 
-It is plain pandas: `model.vp / model.vs` gives the Vp/Vs ratios, `model[model.depth < 20000]` the upper layers, and a table of your own with these columns is a model too. A 3D model is an `xarray.Dataset` with `vp` and `vs` on dims `(x, y, depth)`, a value applying from its depth downward. Hypoinverse also takes its own `CrustModel`.
+It is plain pandas: `model.vp / model.vs` gives the Vp/Vs ratios, `model[model.depth < 20000]` the upper layers, and a table of your own with these columns is a model too. A 3D model is a spool of the grids `vp` and `vs` on dims `(x, y, depth)`, a value applying from its depth downward. Hypoinverse also takes its own `CrustModel`.
 
 Every program also takes a velocity model as a file path, read with `seis.io.read_velocity_model` ([Files and formats](io.qmd)):
 
@@ -81,7 +81,7 @@ sio.write_velocity_model(model, "model.csv")
 located = hypo.locate(ex.catalog, ex.inventory, "model.csv")
 ```
 
-Evenly sampled grids are xarray objects in a map projection (`seis.core.proj.Projection`), x east and y north in m, depth in m below sea level: a 3D model is a Dataset of `vp` and `vs` on cubic cells (`seis.core.velocity.velocity_grid`, or `seis.core.velocity.layered_to_grid` of a 1D model); a travel-time grid is a `TIME` (x, y, depth) or `TIME2D` (distance, depth) DataArray of one station and phase, labelled `NET_STA_LOC` (`seis.core.grid`).
+Evenly sampled grids are [patches](patch.qmd) in a map projection (`seis.core.proj.Projection`), x east and y north in m, depth in m below sea level (`seis.core.grid`). A 3D model is a spool of `vp` and `vs` on cubic cells (`seis.core.velocity.velocity_grid`, or `seis.core.velocity.layered_to_grid` of a 1D model): `model.select(quantity="vp")[0]` is the P velocity. A travel-time grid holds the times of one station and phase, `TIME` (x, y, depth) or `TIME2D` (distance, depth); the grids of a network are a spool, and `grids.select(station="XX_S01_--", phase="P")` picks among them (labels `NET_STA_LOC`).
 
 | Program | 1D model | 3D model | Travel-time grids |
 |---|---|---|---|

@@ -8,9 +8,9 @@ from collections.abc import Mapping, Sequence
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 import seis.io as sio
+from seis._patch import Spool
 from seis._seis import octo as _po
 from seis.associate._picks import (
     new_associations,
@@ -361,7 +361,7 @@ def resolve_model(
         vp, vs = (float(v) for v in model)
         return TravelTimeModel.homogeneous(vp, vs, tol, **cutoffs)
     surface = {}
-    if isinstance(model, xr.Dataset | pd.DataFrame):
+    if isinstance(model, Spool | pd.DataFrame):
         model = _as_model(model)
         if max_distance is None or max_depth is None:
             raise ValueError(

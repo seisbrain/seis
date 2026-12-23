@@ -9,9 +9,9 @@ from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 import seis.io as sio
+from seis._patch import Patch
 from seis._seis import growclust as _growclust
 from seis.core import _warn
 from seis.core import grid as G
@@ -258,22 +258,9 @@ _GRID_KINDS = {"TIME": "volume", "TIME2D": "distance"}
 _SOURCE_TOLERANCE = 1.0
 
 
-def _time_grid(grid) -> xr.DataArray:
-    """
-    The travel-time grid of ``grid`` (a ``TIME`` or ``TIME2D`` DataArray, or
-    the ``time`` variable of a Dataset with angles), checked by
-    `seis.core.grid.check_grid()`.
-    """
-    if isinstance(grid, xr.Dataset) and "time" in grid.data_vars:
-        grid = grid["time"]
-    if not isinstance(grid, xr.DataArray):
-        raise ValueError(
-            "a travel-time grid is a TIME or TIME2D xarray.DataArray (see "
-            f"seis.core.grid), or a Dataset with a time variable, not "
-            f"{type(grid).__name__}"
-        )
-    G.check_grid(grid)
-    grid_type = grid.attrs["grid_type"]
+def _time_grid(grid) -> Patch:
+    """``grid``, checked to be a ``TIME`` or ``TIME2D`` grid."""
+    grid_type = G.check_grid(grid).attrs["grid_type"]
     if grid_type not in _GRID_KINDS:
         raise ValueError(
             f"not a travel-time grid ({grid_type}): GrowClust takes TIME and "
@@ -282,7 +269,7 @@ def _time_grid(grid) -> xr.DataArray:
     return grid
 
 
-def _grid_spec(grid: xr.DataArray) -> tuple:
+def _grid_spec(grid: Patch) -> tuple:
     """``(values, kind, origin, spacing, scale)`` of a checked time grid for
     the binding: the values themselves (a 2D grid as a view with a leading
     axis of one node, GrowClust's distance layout)."""
@@ -540,7 +527,7 @@ def relocate_arrays(
         (GrowClust's rxcor), finite.
     tables : TravelTimeTables, optional
         Travel-time tables of a layered model (`travel_time_tables()`).
-    grids : list of xarray.DataArray or xarray.Dataset, optional
+    grids : seis.Spool or list of seis.Patch, optional
         ``TIME`` or ``TIME2D`` travel-time grids (`seis.core.grid`),
         in the frame of ``projection``; selects GrowClust3D and needs a
         ``projection``. Their values are read in place.
@@ -990,44 +977,24 @@ def _inputs(
     return ids, ns, rows, arrays, stas
 
 
-def _grid_map(grids) -> dict:
-    """
-    ``(station label, phase)`` to grid, from a mapping with those keys or
-    from an iterable of grids by their ``station`` and ``phase`` attrs.
-    """
-    items: list[tuple[object, object]]
-    if isinstance(grids, Mapping):
-        items = list(grids.items())
-    elif isinstance(grids, xr.DataArray | xr.Dataset):
-        raise ValueError(
-            "grids is a mapping of (station label, phase) to grids, or an "
-            "iterable of grids, not one grid"
-        )
-    else:
-        items = []
-        for g in grids:
-            attrs = _time_grid(g).attrs
-            key = (attrs.get("station"), attrs.get("phase"))
-            if any(k == key for k, _ in items):
-                raise ValueError(f"grids has two grids of station and phase {key}")
-            items.append((key, g))
-    for key, _ in items:
-        ok = isinstance(key, tuple) and len(key) == 2
-        if not (ok and isinstance(key[0], str) and key[1] in ("P", "S")):
+def _location_grids(grids) -> dict[str, dict[str, dict[str, Patch]]]:
+    """``"NET_STA"`` to location label (``--`` for none) to phase to the
+    travel-time grid that names them in its attrs."""
+    out: dict[str, dict[str, dict[str, Patch]]] = {}
+    for grid, _ in G.time_grids(grids):
+        label, phase = grid.attrs["station"], grid.attrs.get("phase")
+        if phase not in ("P", "S"):
             raise ValueError(
-                f"grids are keyed by (station label, phase): a label such as "
-                f"'NET_STA_LOC' (seis.core.grid.station_label) and 'P' or "
-                f"'S', not {key!r}"
+                f"grids need the phase 'P' or 'S', not {phase!r} (station {label}): "
+                "leave others out, grids.select(phase=['P', 'S'])"
             )
-    return dict(items)
-
-
-def _location_grids(grids: Mapping) -> dict[str, dict[str, dict[str, object]]]:
-    """``"NET_STA"`` to location label (``--`` for none) to phase to grid."""
-    out: dict[str, dict[str, dict[str, object]]] = {}
-    for (label, phase), g in grids.items():
         prefix, _, location = label.rpartition("_")
-        out.setdefault(prefix, {}).setdefault(location, {})[phase] = g
+        phases = out.setdefault(prefix, {}).setdefault(location, {})
+        if phase in phases:
+            raise ValueError(
+                f"grids has two grids of station and phase {(label, phase)}"
+            )
+        phases[phase] = grid
     return out
 
 
@@ -1081,15 +1048,14 @@ def _station_grids(
 ):
     """
     The time grids and per-station indices for ``relocate_3d``, and the
-    projection, from a mapping of ``(label, phase)`` to grids (or an
-    iterable of grids): each station takes the grids of its network and
+    projection: each station takes the grids of its network and
     station, of the one location there is or else of its first channel's
     location; differential times at stations without any grid are dropped
     with a warning. The grids' projections (GrowClust3D's reading with
     ``legacy``) must be equal, and equal to ``projection`` when given.
     """
-    by_station = _location_grids(_grid_map(grids))
-    unique, slot, used = [], {}, []
+    by_station = _location_grids(grids)
+    used: list[tuple[int, Patch]] = []
     p_idx, s_idx = [], []
     for k, (n, s, loc) in enumerate(
         zip(stas["network"], stas["station"], stas["location"], strict=True)
@@ -1101,15 +1067,9 @@ def _station_grids(
             phases = locations.get(G.station_label(n, s, loc).rpartition("_")[2], {})
         for phase, out in (("P", p_idx), ("S", s_idx)):
             grid = phases.get(phase)
-            if grid is None:
-                out.append(-1)
-                continue
-            if id(grid) not in slot:
-                slot[id(grid)] = len(unique)
-                unique.append(_time_grid(grid))
-            out.append(slot[id(grid)])
-            if phase == "P" or phases.get("P") is not grid:
-                used.append((k, unique[slot[id(grid)]]))
+            out.append(-1 if grid is None else len(used))
+            if grid is not None:
+                used.append((k, grid))
     p_idx = np.asarray(p_idx, dtype=np.int64)
     s_idx = np.asarray(s_idx, dtype=np.int64)
     without = (p_idx < 0) & (s_idx < 0)
@@ -1126,7 +1086,7 @@ def _station_grids(
         )
         for name in ("event_1", "event_2", "station", "phase", "dt", "cc"):
             arrays[name] = arrays[name][~rows]
-    frames = [G.projection_of(g) for g in unique]
+    frames = [G.projection_of(g) for _, g in used]
     frames = [_frame(p) for p in frames if p is not None]
     projection = _frame(projection)
     if legacy:
@@ -1134,9 +1094,9 @@ def _station_grids(
         projection = None if projection is None else _growclust3d(projection)
     if projection is None:
         known = set(frames)
-        if not unique and not known:
+        if not used:
             raise ValueError(
-                "no station has travel-time grids (keys are station labels "
+                "no station has travel-time grids (their attr station is a label "
                 "NET_STA_LOC, see seis.core.grid.station_label)"
             )
         if len(known) != 1:
@@ -1154,7 +1114,7 @@ def _station_grids(
                 "take the grids' own with seis.core.grid.projection_of)"
             )
     _check_sources(used, stas, projection)
-    return unique, p_idx, s_idx, projection
+    return [grid for _, grid in used], p_idx, s_idx, projection
 
 
 #: Largest radius of curvature of the WGS84 ellipsoid (m, at the poles):
@@ -1294,14 +1254,12 @@ def relocate_tables(
         The differential time table of the
         [io guide](../user-guide/io.qmd#differential-times), with its ``cc``
         column (keyword only; see Notes).
-    grids : Mapping or iterable, optional
-        Travel-time grids (``TIME`` or ``TIME2D`` DataArrays of
-        `seis.core.grid`, or Datasets with a ``time`` variable, as
-        `seis.locate.nonlinloc.travel_time_grids()` returns them), keyed by
-        ``(station label, phase)`` with labels ``NET_STA_LOC``
-        (`seis.core.grid.station_label()`) and phase ``"P"`` or
-        ``"S"``, or an iterable of grids with ``station`` and ``phase``
-        attrs; selects GrowClust3D.
+    grids : seis.Spool or sequence of seis.Patch, optional
+        Travel-time grids (``TIME`` or ``TIME2D`` grids of `seis.core.grid`,
+        as `seis.locate.nonlinloc.travel_time_grids()` returns them; their
+        angle grids are not used), which name their station (``NET_STA_LOC``,
+        `seis.core.grid.station_label()`) and phase (``"P"`` or ``"S"``) in
+        their attrs; selects GrowClust3D.
     projection : Projection or str, optional
         The GrowClust3D frame (`seis.core.proj.Projection` or its
         text); selects GrowClust3D. With grids it defaults to theirs, and
@@ -1577,7 +1535,7 @@ def relocate_tables(
         )
         # above every grid's top, an event is outside the model whatever
         # stations it uses
-        top = min((float(g["depth"].min()) for g in unique), default=-math.inf)
+        top = min((g.get_coord("depth").min() for g in unique), default=-math.inf)
     else:
         assert is_layered(velocity_model)  # (checked above)
         deepest = float(arrays["depth"].max()) if len(rows) else 10000.0

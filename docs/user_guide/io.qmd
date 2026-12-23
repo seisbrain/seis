@@ -9,8 +9,8 @@ title: "Files and formats"
 | stations | `read_stations` | channel table (network, station, location, channel, latitude, longitude, elevation and depth in m, epoch start_date and end_date) | `write_stations` |
 | events | `read_events` | `seis.core.EventTables` (picks are its `picks` table) | `write_events` |
 | differential times | `read_differential_times` | the table of `seis.locate.check_differential_times` | `write_differential_times` |
-| velocity models | `read_velocity_model` | a `DataFrame` with a row per layer (1D), or an `xarray.Dataset` (3D) | `write_velocity_model` |
-| grids | `read_grid` | an `xarray.DataArray`, or a `Dataset` for a file of several grids | `write_grid` |
+| velocity models | `read_velocity_model` | a `DataFrame` with a row per layer (1D), or a spool of grids (3D) | `write_velocity_model` |
+| grids | `read_grid` | a spool of grids (`seis.core.grid`), of one or several | `write_grid` |
 
 Waveforms are read by `seis.spool` ([Work with patches](patch.qmd#read-files)), inventories by `seis.read_inventory` ([Instrument responses](inventory.qmd)), everything else by `seis.io`. Program files without a kind here (Hypoinverse archives, HypoDD and GrowClust inputs, NonLinLoc observations) are read by each program's own `io` module ([below](#read-and-write-a-programs-own-files)).
 
@@ -111,12 +111,11 @@ model_3d = velocity.layered_to_grid(
     projection="SIMPLE 35.0 -117.0 0.0",  # NonLinLoc TRANS: origin latitude, longitude, rotation
 )
 sio.write_velocity_model(model_3d, folder / "model.nc")
-with sio.read_velocity_model(folder / "model.nc") as lazy:
-    print(type(lazy).__name__, dict(lazy.sizes))
-    velocity.check_velocity_grid(lazy.load())
+vp, vs = sio.read_velocity_model(folder / "model.nc")
+print(vp.dims, vp.shape, vp.attrs["quantity"], vp.attrs["data_units"])
 ```
 
-NetCDF and zarr files open lazily: `.load()` a grid before passing it to a function that checks it, and close it (or use `with`) to release the file, which Windows will not let you replace or delete while it is open.
+A 3D model is a spool of its grids, which are patches: `vp`, then `vs` if it has one.
 
 Program model files read the same way; a conversion that would lose information needs its option:
 
@@ -129,12 +128,13 @@ Every program's `velocity_model` also takes a path. Reading options go to the pr
 
 ## Read NonLinLoc grids
 
-`read_grid` memory-maps NonLinLoc's grid files. Coordinates are in m and values are SI (`attrs["units"]`): the grid types whose files are in km (`VELOCITY` km/s, `SLOWNESS` s/km, `VEL2`, `SLOW2`, `DEPTH`, `LENGTH`) are converted as they are read, a copy, and back as they are written. `read_velocity_model` returns m/s whatever the type:
+`read_grid` memory-maps NonLinLoc's grid files. Coordinates are in m and values are SI (`attrs["data_units"]`): the grid types whose files are in km (`VELOCITY` km/s, `SLOWNESS` s/km, `VEL2`, `SLOW2`, `DEPTH`, `LENGTH`) are converted as they are read, a copy, and back as they are written. `read_velocity_model` returns m/s whatever the type:
 
 ```{python}
-vp = model_3d["vp"].astype("float32")
+vp = model_3d.select(quantity="vp")[0]
+vp = vp.update(vp.data.astype("float32"))
 sio.write_grid(vp, folder / "layer.P.mod", format="nonlinloc.grid")
-back = sio.read_grid(folder / "layer.P.mod")
+[back] = sio.read_grid(folder / "layer.P.mod")
 print(back.attrs["grid_type"], back.shape, sio.detect_format(folder / "layer.P.mod"))
 ```
 

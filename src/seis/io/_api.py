@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import overload
 
 import pandas as pd
-import xarray as xr
 
+from seis._patch import Spool
 from seis.core._params import reject_unknown
 from seis.core.tables import EventTables
-from seis.core.velocity import _is_3d, check_velocity_model, require_1d
+from seis.core.velocity import check_velocity_model, require_1d
 from seis.exceptions import FormatError
 from seis.io import _obspy, _registry
 from seis.io._format import Format
@@ -221,12 +221,12 @@ def read_differential_times(
 
 def read_velocity_model(
     source=None, format=None, *, text=None, **options
-) -> pd.DataFrame | xr.Dataset:
+) -> pd.DataFrame | Spool:
     """
     Read a 1D or 3D velocity model.
 
     A 1D model is a table of layers (`seis.core.velocity.layered_model()`), a
-    3D model an `xarray.Dataset` of ``vp`` (and ``vs``) grids
+    3D model a `seis.Spool` of ``vp`` (and ``vs``) grids
     (`seis.core.velocity.velocity_grid()`). Whether the model is 1D
     or 3D depends on the file, never on a keyword. A conversion that loses
     information happens only with the option that asks for it.
@@ -237,10 +237,7 @@ def read_velocity_model(
     - ``csv``, ``parquet``: a table of layers (one row per layer, ``depth``
       of its top in m, ``vp`` and ``vs`` in m/s, optionally ``density`` in
       kg/m³, ``qp`` and ``qs``), 1D.
-    - ``netcdf``, ``zarr``: a 3D model, opened lazily (values load when first
-      used; the variables, dimensions and projection are checked on reading, the
-      values by `seis.core.velocity.check_velocity_grid()`), or the 1D model
-      of an older file. Option ``engine`` (NetCDF).
+    - ``netcdf``, ``zarr``: a 3D model, or the 1D model of an older file.
     - ``hypoinverse.crh`` (``.crh``): the layers of one wave, 1D. Needs
       ``vp_vs_ratio=`` (S velocities are P / ``vp_vs_ratio``) or ``s_source=`` (a CRH
       file of the S layers: the model's layers are split at the tops of
@@ -286,7 +283,7 @@ def read_velocity_model(
 
     Returns
     -------
-    pandas.DataFrame or xarray.Dataset
+    pandas.DataFrame or seis.Spool
         The 1D or 3D velocity model.
 
     Raises
@@ -321,7 +318,7 @@ def as_velocity_model(
     only_1d: str | None = None,
     format: str | None = None,
     **options,
-) -> pd.DataFrame | xr.Dataset: ...
+) -> pd.DataFrame | Spool: ...
 
 
 @overload
@@ -340,9 +337,8 @@ def as_velocity_model(value, *, program, only_1d=None, format=None, **options):
     The velocity model a program is given, read from a file if it is a path.
 
     A path is read with `read_velocity_model()` and checked
-    (`seis.core.velocity.check_velocity_model()`), its values loaded and
-    the file closed; anything else is returned as given (the same object, not
-    copied: the program checks it).
+    (`seis.core.velocity.check_velocity_model()`); anything else is returned
+    as given (the same object, not copied: the program checks it).
 
     Parameters
     ----------
@@ -355,9 +351,8 @@ def as_velocity_model(value, *, program, only_1d=None, format=None, **options):
         For a program that supports 1D models only, what to do with a 3D
         model instead: a 3D model raises ``ValueError("<program> supports 1D
         velocity models only; <only_1d>")``
-        (`seis.core.velocity.require_1d()`), before its values are read (a
-        NetCDF or zarr file is opened lazily, NonLinLoc model grids are not
-        read at all).
+        (`seis.core.velocity.require_1d()`). NonLinLoc model grids are then
+        not read at all.
     format : str, optional
         The file's format, as for `read_velocity_model()`; a path only.
     **options
@@ -366,7 +361,7 @@ def as_velocity_model(value, *, program, only_1d=None, format=None, **options):
 
     Returns
     -------
-    pandas.DataFrame, xarray.Dataset or object
+    pandas.DataFrame, seis.Spool or object
         The checked model read from a path, else ``value`` itself.
 
     Raises
@@ -407,23 +402,17 @@ def as_velocity_model(value, *, program, only_1d=None, format=None, **options):
     if only_1d is not None and fmt.name in THREE_D_ONLY:
         raise ValueError(f"{program} supports 1D velocity models only; {only_1d}")
     model = fmt.read(src, "velocity_model", **options)
-    if _is_3d(model):
-        with model:  # (a lazily opened file is closed, read or refused)
-            if only_1d is not None:
-                require_1d(model, program, only_1d)
-            model.load()
+    if only_1d is not None:
+        require_1d(model, program, only_1d)
     return check_velocity_model(model)
 
 
-def read_grid(source, format=None, **options) -> xr.DataArray | xr.Dataset:
+def read_grid(source, format=None, **options) -> Spool:
     """
-    Read a grid (`seis.core.grid`) as a DataArray, or a Dataset of grids.
+    Read a grid (`seis.core.grid`), a travel-time grid with its take-off angles.
 
-    Which of the two depends on the file, never on a keyword.
-
-    Formats: ``nonlinloc.grid`` (``<root>.hdr`` and ``<root>.buf``),
-    ``netcdf`` and ``zarr``, the last two opened lazily (see
-    `seis.io.xarray`).
+    Formats: ``nonlinloc.grid`` (``<root>.hdr`` and ``<root>.buf``, whose
+    values are memory-mapped), ``netcdf`` and ``zarr``.
 
     Parameters
     ----------
@@ -434,16 +423,15 @@ def read_grid(source, format=None, **options) -> xr.DataArray | xr.Dataset:
         and then the content when omitted.
     **options
         The format's own keywords: ``mmap`` and ``phase`` for
-        ``nonlinloc.grid`` (see `seis.io.grid.read_grid()`), ``engine`` for
-        ``netcdf``.
+        ``nonlinloc.grid`` (see `seis.io.grid.read_grid()`).
 
     Returns
     -------
-    xarray.DataArray or xarray.Dataset
-        A DataArray, or a Dataset for a file of several grids (a travel-time
-        grid with its take-off angles, a NetCDF file of several variables).
+    seis.Spool
+        The grids of the file: one, or a travel-time grid and its take-off
+        angles, or the ``vp`` and ``vs`` of a model.
         Coordinates are in m (``depth`` below sea level), and values are SI
-        (``attrs["units"]``: m/s for velocities, s for travel times). The
+        (the attr ``data_units``: m/s for velocities, s for travel times). The
         NonLinLoc grid types whose files are in km are converted (see
         `seis.io.grid.read_grid()`). One type is not SI: NonLinLoc's
         ``PROB_DENSITY`` files hold a density per km³, read as it is.
@@ -615,7 +603,7 @@ def write_velocity_model(model, path, format=None, **options) -> None:
 
     Parameters
     ----------
-    model : pandas.DataFrame or xarray.Dataset
+    model : pandas.DataFrame or seis.Spool
         A velocity model that `seis.core.velocity.check_velocity_model()`
         accepts.
     path : str, os.PathLike or file object
@@ -644,7 +632,7 @@ def write_velocity_model(model, path, format=None, **options) -> None:
 
 def write_grid(grid, path, format=None, **options) -> None:
     """
-    Write a grid or a Dataset of grids as NonLinLoc grid files, NetCDF or zarr.
+    Write a grid as NonLinLoc grid files, NetCDF or zarr.
 
     The formats are ``nonlinloc.grid`` (``<root>.hdr`` and ``<root>.buf``,
     each replaced atomically), ``netcdf`` or ``zarr`` (a new store:
@@ -652,11 +640,12 @@ def write_grid(grid, path, format=None, **options) -> None:
 
     Parameters
     ----------
-    grid : xarray.DataArray or xarray.Dataset
-        A grid (DataArray) or a Dataset of grids: coordinates in m and
-        values in SI (see `read_grid()`). NonLinLoc files get NonLinLoc's
-        units (`seis.io.grid.write_grid()`), NetCDF and zarr the values as
-        they are.
+    grid : seis.Patch or seis.Spool
+        A grid, or a spool of it, of a travel-time grid and its take-off
+        angles, or of a 3D model: coordinates in m and values in SI (see
+        `read_grid()`). NonLinLoc files get NonLinLoc's units
+        (`seis.io.grid.write_grid()`), NetCDF and zarr the values as they
+        are.
     path : str, os.PathLike or file object
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix for text formats), or a binary file object

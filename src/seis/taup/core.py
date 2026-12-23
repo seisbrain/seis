@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
+from seis._patch import Spool
 from seis._seis import taup as _taup
 from seis.citations import cite
 from seis.core import _warn, geo
@@ -1346,19 +1347,18 @@ def travel_time_grids(
     max_distance: float | None = None,
     max_depth: float | None = None,
     datum: float | None = None,
-) -> dict[tuple[str, str], xr.DataArray]:
+) -> Spool:
     """
     Compute travel-time grids of each station and phase from a TauP model.
 
     The grids are `travel_time_table()`'s times as the ``TIME2D`` grids
     (`seis.core.grid`) that `seis.locate.nonlinloc.locate()` and
-    `seis.locate.growclust.relocate()` take as ``grids=``, keyed and
-    labelled as `seis.locate.nonlinloc.travel_time_grids()` keys and
-    labels its own. The model's surface hangs at ``datum`` (as in
-    `seis.greens` and `travel_times()`), so each grid's depth axis (m below
-    sea level) starts at ``-datum``, and stations above sea level keep their
-    elevation. Stations at the same depth below the model's top share one
-    read-only table.
+    `seis.locate.growclust.relocate()` take as ``grids=``, labelled as
+    `seis.locate.nonlinloc.travel_time_grids()` labels its own. The model's
+    surface hangs at ``datum`` (as in `seis.greens` and `travel_times()`), so
+    each grid's depth axis (m below sea level) starts at ``-datum``, and
+    stations above sea level keep their elevation. Stations at the same depth
+    below the model's top share one read-only table.
 
     Parameters
     ----------
@@ -1396,10 +1396,11 @@ def travel_time_grids(
 
     Returns
     -------
-    dict
-        ``{(label, phase): grid}``: a ``TIME2D`` grid (s) per station and
-        phase with ``station``, ``source`` (the station's x, y and receiver
-        depth in m below sea level), ``phase`` and ``projection`` attrs. The
+    seis.Spool
+        A ``TIME2D`` grid (s) per station and phase
+        (``grids.select(station="XX_S01_--", phase="P")[0]``) with
+        ``station``, ``source`` (the station's x, y and receiver depth in m
+        below sea level), ``phase`` and ``projection`` attrs. The
         distance axis is the arc along the model's surface (m), which the
         locators read as horizontal distance in their frame.
 
@@ -1430,12 +1431,12 @@ def travel_time_grids(
         for rd in sorted(set(z))
     }
     _warn_skipped(skipped)
-    out = {}
+    out = []
     z0 = 0.0 - top  # (the grids' top, m below sea level; 0.0 - 0.0 is not -0.0)
     for label, xi, yi, ti, zi, z0i in zip(rows, x, y, top, z, z0, strict=True):
         times = tables[zi]
         for k, phase in enumerate(labels):
-            out[label, phase] = G.make_grid(
+            grid = G.make_grid(
                 times[k],
                 grid_type="TIME2D",
                 origin=(0.0, float(z0i)),
@@ -1447,7 +1448,8 @@ def travel_time_grids(
                 source=(float(xi), float(yi), float(zi - ti)),
                 phase=phase,
             )
-    return out
+            out.append(grid)
+    return Spool(out)
 
 
 __all__ = [

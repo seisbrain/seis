@@ -1,15 +1,14 @@
 """
 NonLinLoc grid files: ``<root>.hdr`` (text header) and ``<root>.buf``
 (values), every grid type (``VELOCITY``, ``SLOW_LEN``, ``TIME``, ``ANGLE``,
-``PROB_DENSITY``, ...), as the xarray grids of `seis.core.grid`.
+``PROB_DENSITY``, ...), as the grids of `seis.core.grid`.
 
-`read_grid()` memory-maps the values, pairs a ``.time`` grid with the
-``.angle`` grid next to it, and returns a DataArray (a Dataset with
-``time`` and ``angles`` for a paired travel-time grid); `write_grid()`
+`read_grid()` memory-maps the values and returns a spool of the grid, and of
+the ``.angle`` grid next to a ``.time`` grid; `write_grid()`
 replaces each file atomically, one after the other (a reader between them
 can see a new header with an old buffer, or new times with old angles).
 Coordinates are metres (the headers' km converted) and values are SI
-(``attrs["units"]``). The grid types whose files are in km (``VELOCITY``,
+(the attr ``data_units``). The grid types whose files are in km (``VELOCITY``,
 ``SLOWNESS``, ``VEL2``, ``SLOW2``, ``DEPTH`` and ``LENGTH``) are converted,
 which takes a copy instead of a map; the values of every other type are
 the file's. ``PROB_DENSITY`` is the one type that is then not SI: NLLoc's
@@ -23,8 +22,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import xarray as xr
-
+from seis._patch import Patch, Spool
 from seis._seis import common as _common
 from seis.core import grid as _grid
 from seis.io._format import Format
@@ -36,14 +34,14 @@ __all__ = ["grid_header", "read_grid", "write_grid"]
 grid_header = _grid.grid_header
 
 
-def read_grid(path, *, mmap: bool = True, phase: str | None = None):
+def read_grid(path, *, mmap: bool = True, phase: str | None = None) -> Spool:
     """
-    Read a NonLinLoc grid as a DataArray, or a Dataset of times and angles.
+    Read a NonLinLoc grid, a travel-time grid with its take-off angles.
 
-    A travel-time grid ``<root>.time`` with an angle grid ``<root>.angle``
-    next to it is returned as a Dataset with ``time`` and (packed)
-    ``angles``. Coordinates, spacings and the source are in metres, and
-    the values are SI (``attrs["units"]``): the grid types whose files are
+    The angles of a travel-time grid ``<root>.time`` are the (packed) grid
+    ``<root>.angle`` next to it, if there is one. Coordinates, spacings and
+    the source are in metres, and the values are SI (the attr
+    ``data_units``): the grid types whose files are
     in km (``VELOCITY`` km/s, ``SLOWNESS`` s/km, ``VEL2``, ``SLOW2``,
     ``DEPTH`` and ``LENGTH``) are converted as they are read, a copy in the
     file's float type; every other type is the file's values, which for
@@ -67,9 +65,8 @@ def read_grid(path, *, mmap: bool = True, phase: str | None = None):
 
     Returns
     -------
-    xarray.DataArray or xarray.Dataset
-        A DataArray, or a Dataset with ``time`` and ``angles`` for a
-        travel-time grid with its angle grid next to it.
+    seis.Spool
+        The grid; for a travel-time grid with an angle grid next to it, both.
 
     Raises
     ------
@@ -85,29 +82,29 @@ def read_grid(path, *, mmap: bool = True, phase: str | None = None):
     )
 
 
-def write_grid(grid: xr.DataArray | xr.Dataset, path) -> None:
+def write_grid(grid: Patch | Spool, path) -> None:
     """
     Write a grid to ``<root>.hdr`` and ``<root>.buf``, each atomically.
 
-    Values are SI (``attrs["units"]``) and written in their float type
+    Values are SI (the attr ``data_units``) and written in their float type
     (float32 as ``FLOAT``, float64 as ``DOUBLE``), streamed without a copy;
     the grid types whose files are in km (``VELOCITY`` km/s, ``SLOWNESS``
     s/km, ``VEL2``, ``SLOW2``, ``DEPTH`` and ``LENGTH``) are converted to
-    the file's units first, a copy, and are refused if ``attrs["units"]``
+    the file's units first, a copy, and are refused if ``data_units``
     names another unit. Coordinates are metres, the header holds the files'
     km.
     Each file is written to a temporary file and renamed over the old one,
     so a grid read from ``path`` (memory-mapped) can be written back to it
     (on Windows this needs POSIX rename semantics: NTFS, Windows 10 1607 or
-    later). A Dataset of ``time`` and ``angles`` is written to a root ending
+    later). A travel-time grid and its angles are written to a root ending
     in ``.time`` and to the ``.angle`` root next to it; a time grid written
     without angles to a ``.time`` root removes the angle files there. The
     projection must have a NonLinLoc ``TRANSFORM`` form.
 
     Parameters
     ----------
-    grid : xarray.DataArray or xarray.Dataset
-        The grid, or a Dataset of ``time`` and ``angles``.
+    grid : seis.Patch or seis.Spool
+        The grid, or a spool of it, or of a travel-time grid and its angles.
     path : str or os.PathLike
         Either file or the root.
 
@@ -116,9 +113,10 @@ def write_grid(grid: xr.DataArray | xr.Dataset, path) -> None:
     TypeError
         If ``path`` is not a path.
     ValueError
-        If the grid fails `seis.core.grid.check_grid()`, a Dataset with
-        angles is written to a root that does not end in ``.time``, or the
-        projection has no NonLinLoc ``TRANSFORM`` form.
+        If the grid fails `seis.core.grid.check_grid()`, a spool holds more
+        than one grid and its angles, angles are written to a root that does
+        not end in ``.time``, or the projection has no NonLinLoc
+        ``TRANSFORM`` form.
     """
     _grid._write_grid(grid, require_path(path, "a NonLinLoc grid"))
 

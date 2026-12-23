@@ -32,8 +32,6 @@
 //! * [`stats`]: event averages with outlier rejection.
 //! * [`peaks`]: peak ground motion and horizontal combinations.
 //! * [`local`]: Wood-Anderson simulation and local magnitude.
-//! * [`tensor`]: moment tensors: scalar moment, ISO, CLVD and DC parts
-//!   (Vavryčuk, 2001), nodal planes and principal axes.
 //!
 //! Every batch function processes its rows in parallel on the current
 //! rayon pool; each row depends only on its own inputs, so results do not
@@ -46,6 +44,5 @@ pub mod model;
 pub mod peaks;
 pub mod spectrum;
 pub mod stats;
-pub mod tensor;
 
 pub use error::{Result, SourceError};

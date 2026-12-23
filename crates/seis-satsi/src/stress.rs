@@ -7,9 +7,9 @@
 //! So the condition number of the equations, and the stress where they do
 //! not determine it, do not depend on the coordinates.
 
-use nalgebra::{Matrix3, SMatrix, SVector, SymmetricEigen};
+use nalgebra::{SMatrix, SVector, SymmetricEigen};
 use seis_core::geom::{Vec3, dot};
-use seis_source::tensor::{Axis, decompose, ned, use_order};
+use seis_core::tensor::{Axis, decompose, ned};
 
 /// What one plane adds to the normal equations: the upper triangle of the
 /// 5 by 5 matrix by rows, then the right-hand side.
@@ -19,35 +19,28 @@ pub type Products = [f64; 20];
 /// leaves about 1e-16 of it.
 const ROUNDING: f64 = 1e-10;
 
-/// The elements nn, ne, nd, ee, ed and dd of the unknown tensors (n north, e
-/// east, d down).
+/// The unknown tensors, in QuakeML's order.
 const UNIT_TENSORS: [[f64; 6]; 5] = {
     let half = std::f64::consts::FRAC_1_SQRT_2;
     let sixth = 0.408_248_290_463_863; // 1 / sqrt(6)
     [
-        [half, 0.0, 0.0, -half, 0.0, 0.0],
-        [sixth, 0.0, 0.0, sixth, 0.0, -2.0 * sixth],
-        [0.0, half, 0.0, 0.0, 0.0, 0.0],
-        [0.0, 0.0, half, 0.0, 0.0, 0.0],
-        [0.0, 0.0, 0.0, 0.0, half, 0.0],
+        [0.0, half, -half, 0.0, 0.0, 0.0],
+        [-2.0 * sixth, sixth, sixth, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, -half],
+        [0.0, 0.0, 0.0, half, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, -half, 0.0],
     ]
 };
 
-/// The tractions of the [`UNIT_TENSORS`] on the plane of `normal`.
-fn tractions([n, e, d]: &Vec3) -> [Vec3; 5] {
-    UNIT_TENSORS.map(|[nn, ne, nd, ee, ed, dd]| {
-        [
-            nn * n + ne * e + nd * d,
-            ne * n + ee * e + ed * d,
-            nd * n + ed * e + dd * d,
-        ]
-    })
+/// The traction of `tensor` on the plane of `normal`.
+fn traction(tensor: &[f64; 6], normal: &Vec3) -> Vec3 {
+    ned(tensor).map(|row| dot(&row, normal))
 }
 
 /// The [`Products`] of the plane with unit `normal` and unit `slip`.
 #[must_use]
 pub fn products(normal: &Vec3, slip: &Vec3) -> Products {
-    let t = tractions(normal);
+    let t = UNIT_TENSORS.map(|tensor| traction(&tensor, normal));
     let across = t.map(|v| dot(&v, normal));
     let mut out = [0.0; 20];
     let mut at = 0;
@@ -105,7 +98,7 @@ impl Stress {
     #[must_use]
     pub fn shmax_azimuth(&self) -> f64 {
         let t = ned(&self.tensor);
-        let (y, x) = (-2.0 * t[(0, 1)], t[(1, 1)] - t[(0, 0)]);
+        let (y, x) = (-2.0 * t[0][1], t[1][1] - t[0][0]);
         if y.hypot(x) <= ROUNDING {
             return 0.0; // (the size of the tensor is 1)
         }
@@ -116,7 +109,7 @@ impl Stress {
     /// normal (tension positive) and the shear traction.
     #[must_use]
     pub fn traction(&self, normal: &Vec3) -> (f64, Vec3) {
-        let t: Vec3 = (ned(&self.tensor) * SVector::from(*normal)).into();
+        let t = traction(&self.tensor, normal);
         let along = dot(&t, normal);
         (along, [0, 1, 2].map(|i| t[i] - along * normal[i]))
     }
@@ -162,15 +155,13 @@ pub fn solve(sum: &Products) -> (Option<Stress>, f64) {
     if b.norm() <= ROUNDING * a.trace() {
         return (None, condition);
     }
-    let mut elements = [0.0; 6];
+    let mut tensor = [0.0; 6];
     for (unit, size) in UNIT_TENSORS.iter().zip(&x) {
-        for (sum, element) in elements.iter_mut().zip(unit) {
+        for (sum, element) in tensor.iter_mut().zip(unit) {
             *sum += size * element;
         }
     }
-    let [nn, ne, nd, ee, ed, dd] = elements;
-    let tensor = Matrix3::new(nn, ne, nd, ne, ee, ed, nd, ed, dd);
-    (Stress::new(&use_order(&tensor)), condition)
+    (Stress::new(&tensor), condition)
 }
 
 #[cfg(test)]
@@ -184,7 +175,8 @@ mod tests {
     #[test]
     fn products_are_those_of_the_shear_traction_kernel() {
         let (n, s) = sdr_to_vectors(33.0, 48.0, -71.0);
-        let kernel = tractions(&n).map(|t| {
+        let kernel = UNIT_TENSORS.map(|tensor| {
+            let t = traction(&tensor, &n);
             let along = dot(&t, &n);
             [0, 1, 2].map(|i| t[i] - along * n[i])
         });
@@ -202,10 +194,10 @@ mod tests {
     #[test]
     fn unit_tensors_are_orthogonal() {
         for (i, a) in UNIT_TENSORS.iter().enumerate() {
-            assert_abs_diff_eq!(a[0] + a[3] + a[5], 0.0, epsilon = 1e-15);
+            assert_abs_diff_eq!(a[0] + a[1] + a[2], 0.0, epsilon = 1e-15);
             for (j, b) in UNIT_TENSORS.iter().enumerate() {
                 // (the elements off the diagonal count twice)
-                let twice = [1.0, 2.0, 2.0, 1.0, 2.0, 1.0];
+                let twice = [1.0, 1.0, 1.0, 2.0, 2.0, 2.0];
                 let product: f64 = (0..6).map(|k| twice[k] * a[k] * b[k]).sum();
                 assert_abs_diff_eq!(product, f64::from(i == j), epsilon = 1e-15);
             }

@@ -112,9 +112,9 @@ def test_the_model_keeps_what_it_holds():
 def test_synthetic3d_has_a_laterally_varying_model():
     ex, flat = examples.load("synthetic3d"), examples.load()
     model = check_velocity_grid(ex.model, cubic=True)
-    vp = model["vp"].values
+    vp = model[0].data
     assert vp[-1, 0, 10] > vp[0, 0, 10] and np.all(vp[:, :, 10] == vp[:, :1, 10])
-    assert G.projection_of(model).trans == "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
+    assert G.projection_of(model[0]).trans == "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
     assert len(ex.catalog) == 12 and ex.truth.equals(flat.truth)
     shifts = [
         abs(a.time - b.time) / (b.time - f.origins[0].time)

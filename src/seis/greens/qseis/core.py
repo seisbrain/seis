@@ -21,8 +21,8 @@ from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
+from seis._patch import Patch
 from seis._seis import qseis as _qseis
 from seis.core._params import Defaults
 from seis.core.velocity import _layers, _with_depth
@@ -374,7 +374,7 @@ def p_times(
     )
 
 
-def _block(arrays: dict, lead: float) -> xr.DataArray:
+def _block(arrays: dict, lead: float) -> Patch:
     return layered_block(
         arrays["data"],
         source_depths=arrays["source_depths"],

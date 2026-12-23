@@ -16,7 +16,6 @@ from seis._seis import common as _common
 
 import seis.io as sio
 from seis.io import _source, table
-from seis.io import xarray as axr
 
 HAS_ZSTD = _source._zstd() is not None
 needs_zstd = pytest.mark.skipif(not HAS_ZSTD, reason="this Python has no zstd")
@@ -171,7 +170,7 @@ def test_library_writers_replace_atomically(tmp_path):
     with pytest.raises(IsADirectoryError), _source.replacing(store):
         pass
     with pytest.raises(IsADirectoryError):
-        axr.write_netcdf(time_grid(), store)
+        sio.write_grid(time_grid(), store, format="netcdf")
     assert [p.name for p in store.iterdir()] == ["keep"]
 
 

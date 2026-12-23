@@ -107,7 +107,7 @@ import numpy as np
 
 from seis.core import proj
 
-frame = proj.Projection.from_string(ex3.model.attrs["projection"])
+frame = proj.Projection.from_string(ex3.model[0].attrs["projection"])
 
 
 def spread(table):

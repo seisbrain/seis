@@ -167,7 +167,7 @@ fn legacy_gram_is_exact_inside_the_window() {
 #[test]
 fn double_couple_and_fixed() {
     let g = elements(3);
-    let dc = seis_source::tensor::tensor_from_plane(120.0, 40.0, -70.0, 1.5);
+    let dc = seis_core::tensor::tensor_from_plane(120.0, 40.0, -70.0, 1.5);
     let setup = Setup::new(records(&g, 1, dc, 4, 0.0));
     for mode in [Mode::DoubleCouple, Mode::Fixed] {
         let p = Params {

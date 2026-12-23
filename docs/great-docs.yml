@@ -296,10 +296,6 @@ reference:
         - io.table.write_csv
         - io.table.read_parquet
         - io.table.write_parquet
-        - io.xarray.read_netcdf
-        - io.xarray.write_netcdf
-        - io.xarray.read_zarr
-        - io.xarray.write_zarr
         - io.stationxml.write_stationxml
         - io.quakeml.read_quakeml
         - io.quakeml.write_quakeml
@@ -740,14 +736,13 @@ reference:
         - core.geo.gps2dist_azimuth
         - core.traveltime.first_arrival
     - title: Grids, projections and 3D models
-      desc: Evenly sampled grids as xarray objects, map projections, and 3D velocity models shared by every program.
+      desc: Evenly sampled grids as patches, map projections, and 3D velocity models shared by every program.
       contents:
         - core.velocity.velocity_grid
         - core.velocity.check_velocity_grid
         - core.proj.as_projection
         - core.grid.make_grid
         - core.grid.check_grid
-        - core.grid.time_dataset
         - core.grid.interpolate
         - core.grid.interpolate_latlon
         - core.grid.travel_time

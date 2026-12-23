@@ -19,7 +19,11 @@ store = greens.wholespace.compute(
 store
 ```
 
-Each block of a store is a read-only `xarray.DataArray` with dims `(source_depth, receiver_depth, distance, component, time)`; `store.index` describes the blocks, `store.manifest` the engine and conventions, and `store.model` the velocity model.
+A store is a sequence of blocks: `store[0]`, `len(store)` and `for block in store`. Each is a [`seis.Patch`](patch.qmd) with the dimensions `(source_depth, receiver_depth, distance, component, time)`, where `time` is the lag from the first sample of each trace and the coordinate `t0` the time of that sample after the origin. `store.index` describes the blocks, `store.manifest` the engine and conventions, and `store.model` the velocity model.
+
+```{python}
+store[0].select(source_depth=(10000.0, 10000.0), distance=(0.0, 5000.0), component="ZSS")
+```
 
 | Keyword | Meaning |
 |---|---|
@@ -93,14 +97,17 @@ for ax in axes[-1]:
 
 ## Invert for a moment tensor
 
-`greens.basis_seismograms` gives the seismograms of each moment-tensor element (and force component) for unit sources: the columns of the design matrix of a linear inversion. A source's seismograms are `(basis * m).sum("element")`.
+`greens.basis_seismograms` gives the seismograms of each moment-tensor element (and force component) for unit sources: the columns of the design matrix of a linear inversion. The result is a patch, and a source's seismograms are the sum over its elements.
 
 ```{python}
 basis = greens.basis_seismograms(
     store, (0.0, 0.0, 10000.0), stations, quantity="velocity",
     source_time_function="triangle", duration=1.0,
+    elements=["Mrr", "Mtt", "Mpp", "Mrt", "Mrp", "Mtp"],
 )
-basis.sizes
+m = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
+seismograms = np.einsum("scet,e->sct", basis.data, m)
+basis
 ```
 
 ## Keep a store
@@ -120,9 +127,9 @@ folder = Path(tempfile.mkdtemp())
 import seis.io as sio
 
 sio.write_greens(store, folder / "wholespace.zarr")
-stored = sio.read_greens(folder / "wholespace.zarr")   # lazy: blocks load when used
+stored = sio.read_greens(folder / "wholespace.zarr")   # samples are read when used
 near = stored.select(distance=(0.0, 5000.0), source_depth=(9000.0, 11000.0))
 near.index[["source_depth_min", "source_depth_max", "distance_min", "distance_max", "shape"]]
 ```
 
-`select` takes ranges, `(n, 2)` arrays of ranges, and patterns for the text columns of `store.index`; `greens.concat` joins stores of one model, `store.to_xarray()` merges blocks of one grid into one `DataArray`, and `greens.check` validates a store.
+`select` takes ranges, `(n, 2)` arrays of ranges, and patterns for the text columns of `store.index`; `greens.concat` joins stores of one model, `store.to_xarray()` merges blocks of one grid into one `xarray.DataArray`, and `greens.check` validates a store.

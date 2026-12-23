@@ -4,6 +4,8 @@
 //!
 //! * [`geom`]: vector geometry, the eigenvectors of a symmetric 3x3 matrix
 //!   and focal mechanism parameterizations.
+//! * [`tensor`]: moment tensors, those of double couples and their parts,
+//!   planes and axes.
 //! * [`geo`]: flat-earth distances, kilometres-per-degree constants and
 //!   angle wrapping, with each port's exact expressions; WGS84 geodesic
 //!   distances and azimuths.
@@ -72,6 +74,7 @@ pub mod proj;
 pub mod ray;
 pub mod rng;
 pub mod stats;
+pub mod tensor;
 pub mod text;
 pub mod time;
 pub mod units;

@@ -683,9 +683,7 @@ mod tests {
         );
         let raw = probe.elementary(g.view(), false);
         let data = synthetic(&raw, &coefficients(&m), tau, n);
-        let fixed = coefficients(&seis_source::tensor::tensor_from_plane(
-            30.0, 60.0, 20.0, 1.0,
-        ));
+        let fixed = coefficients(&seis_core::tensor::tensor_from_plane(30.0, 60.0, 20.0, 1.0));
         let ev = Event::new(
             &data,
             0.1,
@@ -721,7 +719,7 @@ mod tests {
                 0.0
             }
         });
-        let m = seis_source::tensor::tensor_from_plane(30.0, 60.0, 20.0, 2.0);
+        let m = seis_core::tensor::tensor_from_plane(30.0, 60.0, 20.0, 2.0);
         let shifts = [0, 6];
         let filters = vec![None];
         let weights = vec![[1.0, 0.0, 0.0]];
@@ -751,7 +749,7 @@ mod tests {
         // energy, the opposite of the elementary seismograms' total
         let n = 40;
         // the fixed tensor (elements, as `g`) and a direction across it
-        let mt = seis_source::tensor::tensor_from_plane(30.0, 60.0, 20.0, 1.0);
+        let mt = seis_core::tensor::tensor_from_plane(30.0, 60.0, 20.0, 1.0);
         let norm2 = dot(&mt, &mt, 6);
         let b: [f64; 6] = std::array::from_fn(|j| f64::from(j == 0) - mt[0] * mt[j] / norm2);
         let pulse = |t: usize, half: usize| {
@@ -761,7 +759,7 @@ mod tests {
                 0.0
             }
         };
-        let m = seis_source::tensor::tensor_from_plane(30.0, 60.0, 20.0, 2.0);
+        let m = seis_core::tensor::tensor_from_plane(30.0, 60.0, 20.0, 2.0);
         let shifts = [0, 20];
         let filters = vec![None];
         let weights = vec![[1.0, 0.0, 0.0]];
@@ -919,7 +917,7 @@ mod tests {
         let filters = vec![None; ns];
         let weights = vec![[1.0; 3]; ns];
         let ops = vec![[Operator::Identity, Operator::Identity, Operator::Identity]; ns];
-        let dc = seis_source::tensor::tensor_from_plane(30.0, 60.0, 20.0, 2.0);
+        let dc = seis_core::tensor::tensor_from_plane(30.0, 60.0, 20.0, 2.0);
         for mode in [Mode::Deviatoric, Mode::DoubleCouple, Mode::Fixed] {
             let (ev, w) = setup(&g, dc, 2, &shifts, &filters, &weights, &ops, mode, true);
             let blocks = Blocks::new(&ev, &w);
@@ -1061,9 +1059,7 @@ mod tests {
                 }
             }
         }
-        let fixed = coefficients(&seis_source::tensor::tensor_from_plane(
-            30.0, 60.0, 20.0, 1.0,
-        ));
+        let fixed = coefficients(&seis_core::tensor::tensor_from_plane(30.0, 60.0, 20.0, 1.0));
         let event = |mode: Mode, legacy: bool| {
             Event::new(
                 &data,

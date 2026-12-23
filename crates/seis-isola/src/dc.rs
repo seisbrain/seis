@@ -11,10 +11,10 @@
 //! real root of the cubic determinant nearest zero, to machine precision
 //! (`PORTING.md`).
 
-use seis_source::tensor::{decompose, ned};
+use seis_core::tensor::decompose;
 
-use crate::basis::{determinant_gradient, double_couple, tensor};
-use crate::linalg::{M6, cholesky, cubic_roots, form, solve};
+use crate::basis::{determinant, determinant_gradient, double_couple, tensor};
+use crate::linalg::{M6, cholesky, cubic_roots, dot, form, solve};
 
 /// At most this many Lagrange steps.
 pub const MAX_STEPS: usize = 5;
@@ -29,35 +29,14 @@ pub struct Constrained {
     pub accepted: bool,
 }
 
-/// The adjugate of a 3 x 3 matrix.
-fn adjugate(m: &nalgebra::Matrix3<f64>) -> nalgebra::Matrix3<f64> {
-    let c = |r0: usize, r1: usize, c0: usize, c1: usize| {
-        m[(r0, c0)] * m[(r1, c1)] - m[(r0, c1)] * m[(r1, c0)]
-    };
-    // adj = cofactor^T
-    nalgebra::Matrix3::new(
-        c(1, 2, 1, 2),
-        -c(0, 2, 1, 2),
-        c(0, 1, 1, 2),
-        -c(1, 2, 0, 2),
-        c(0, 2, 0, 2),
-        -c(0, 1, 0, 2),
-        c(1, 2, 0, 1),
-        -c(0, 2, 0, 1),
-        c(0, 1, 0, 1),
-    )
-}
-
-/// The multiplier nearest zero with `det(a - lambda b) = 0`.
+/// The multiplier nearest zero with `det(a - lambda b) = 0`, for deviatoric
+/// `a` and `b` (`a6` zero).
 fn multiplier(a: &[f64; 6], b: &[f64; 6]) -> Option<f64> {
-    let ma = ned(&tensor(a));
-    let mb = ned(&tensor(b));
-    // det(A - x B) = det A - x tr(adj(A) B) + x^2 tr(adj(B) A) - x^3 det B
     let coef = [
-        ma.determinant(),
-        -(adjugate(&ma) * mb).trace(),
-        (adjugate(&mb) * ma).trace(),
-        -mb.determinant(),
+        determinant(a),
+        -dot(&determinant_gradient(a), b, 5),
+        dot(&determinant_gradient(b), a, 5),
+        -determinant(b),
     ];
     cubic_roots(coef)
         .into_iter()
@@ -80,8 +59,8 @@ pub fn constrain(a_free: &[f64; 6], p: &M6) -> Constrained {
     };
     let moment = d.scalar_moment;
     // normalized to about one, as ISOLA
-    let plane = d.planes[0];
-    let start = double_couple(plane.strike, plane.dip, plane.rake, 1.0);
+    let (strike, dip, rake) = d.planes[0];
+    let start = double_couple(strike, dip, rake, 1.0);
     let andc = free.map(|v| v / moment);
     let trace = (p[0] + p[7] + p[14]) / 3.0;
     let pn: M6 = p.map(|v| v / trace);
@@ -120,27 +99,11 @@ pub fn constrain(a_free: &[f64; 6], p: &M6) -> Constrained {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::basis::{coefficients, determinant};
+    use crate::basis::coefficients;
     use approx::assert_abs_diff_eq;
 
     fn identity() -> M6 {
         std::array::from_fn(|i| if i % 7 == 0 { 1.0 } else { 0.0 })
-    }
-
-    #[test]
-    fn adjugate_inverts() {
-        let m = nalgebra::Matrix3::new(2.0, 1.0, 0.5, 1.0, 3.0, -1.0, 0.5, -1.0, 4.0);
-        let prod = m * adjugate(&m);
-        let det = m.determinant();
-        for i in 0..3 {
-            for j in 0..3 {
-                assert_abs_diff_eq!(
-                    prod[(i, j)],
-                    if i == j { det } else { 0.0 },
-                    epsilon = 1e-12
-                );
-            }
-        }
     }
 
     #[test]
@@ -155,7 +118,7 @@ mod tests {
 
     #[test]
     fn a_clvd_becomes_a_double_couple() {
-        let mut m = seis_source::tensor::tensor_from_plane(10.0, 50.0, 80.0, 1e16);
+        let mut m = seis_core::tensor::tensor_from_plane(10.0, 50.0, 80.0, 1e16);
         // add 20 % CLVD
         m[0] += 0.4e16;
         m[1] -= 0.2e16;

@@ -11,6 +11,7 @@ import pytest
 from greens_helpers import small_store, stations
 from obspy.core.event import Event, Origin
 
+import seis
 from seis import greens
 from seis.greens import _synth
 from seis.warnings import CoarseStoreWarning, SeisWarning, ShortSourceWarning
@@ -82,8 +83,8 @@ def test_rate_runs_do_not_interleave():
     assert len(store) == 3
     assert list(store.index["distance_min"]) == [1000.0, 2000.0, 3000.0]
     at = store.traces(source_depth=3000.0, distance=2000.0, sampling_rate=25.0)
-    node = store.blocks()[1].sel(source_depth=3000.0, distance=2000.0)
-    np.testing.assert_array_equal(at.data, node.isel(receiver_depth=0))
+    node = store[1].select(source_depth=(3000.0, 3000.0), distance=(2000.0, 2000.0))
+    np.testing.assert_array_equal(at.data, node.data[0, 0, 0])
 
 
 def test_stores_cannot_be_changed_through_their_parts():
@@ -101,23 +102,16 @@ def test_stores_cannot_be_changed_through_their_parts():
         max_frequency=1.0,
         lead=0.0,
     )
-    view = xr_with_writable(block)
-    raw = block.copy(data=np.frombuffer(bytes(48), np.float32).reshape(block.shape))
-    store = greens.Store([block, view, raw], engine="x")
+    store = greens.Store([block], engine="x")
     data[...] = 7.0
     t0[...] = 9.0
-    view.values[...] = 5.0
-    for b in store.blocks():
-        assert not b.values.any() and not b["t0"].values.any()
+    [b] = store
+    assert not b.data.any() and not b.get_array("t0").any()
+    for held in (b.data, b.get_array("t0"), b.get_array("static")):
         with pytest.raises(ValueError):
-            b["t0"].values[0] = 1.0
+            held[...] = 1.0
+    with pytest.raises(TypeError):
         b.attrs["engine"] = "changed"
-    assert "engine" not in store.blocks()[0].attrs
-
-
-def xr_with_writable(block):
-    """``block`` with writable values of its own (a caller's array)."""
-    return block.copy(data=np.array(block.values))
 
 
 def test_store_ids_see_the_whole_grid():
@@ -149,13 +143,17 @@ def test_to_xarray_rejects_overlapping_blocks():
 
 
 def test_blocks_need_explicit_coordinates():
-    block = small_store().blocks()[0]
+    block = small_store()[0]
+    coords = {n: (block.coords.dim_map[n], c) for n, c in block.coords.items()}
+    bare = {n: c for n, c in coords.items() if n != "distance"}
     with pytest.raises(ValueError, match="no coordinate"):
-        greens.Store([block.drop_vars("distance")], engine="x")
-    with pytest.raises(ValueError, match="evenly"):
         greens.Store(
-            [block.isel(time=[0, 0, 1]).assign_coords(time=[0.0, 0.0, 0.1])], engine="x"
+            [seis.Patch(block.data, bare, block.dims, block.attrs)], engine="x"
         )
+    coords["time"] = ("time", [0.0, 0.0, 0.1])
+    uneven = seis.Patch(block.data[..., :3], coords, block.dims, block.attrs)
+    with pytest.raises(ValueError, match="evenly"):
+        greens.Store([uneven], engine="x")
 
 
 def test_empty_selections():
@@ -271,7 +269,7 @@ def test_basis_from_an_event_without_a_mechanism():
     ev = Event(origins=[origin])
     with _quiet():
         g = greens.basis_seismograms(small_store(), ev, stations([0.0], [0.01]))
-    assert g.sizes["element"] == 9
+    assert g.shape[2] == 9
 
 
 def test_origin_clock_does_not_change_the_output():
@@ -428,7 +426,7 @@ def test_depths_are_measured_from_one_datum():
         c = greens.basis_seismograms(
             store, src.replace(depth=4500.0), high, datum=0.0, receiver_depth=500.0
         )
-        np.testing.assert_array_equal(b.values, c.values)
+        np.testing.assert_array_equal(b.data, c.data)
     with pytest.raises(ValueError, match="above the model's top"):
         greens.seismograms(store, src, high, datum=500.0)
     with pytest.raises(ValueError, match="datum must be finite"):

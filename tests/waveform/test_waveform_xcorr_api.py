@@ -444,6 +444,39 @@ class TestInstruments:
             )
 
 
+def test_the_fastest_sensor_is_that_of_the_records_of_the_pair():
+    """Not the one with the fastest record of another day, nor by the last digits
+    of a measured rate."""
+
+    def pulse(rate, late=0.0):
+        t = np.arange(round(20 * rate)) / rate - 10 - late
+        return np.exp(-((t / 0.3) ** 2)) * np.cos(2 * np.pi * 5 * t), rate, 10.0
+
+    noisy, first = single_picks([pulse(200.0), pulse(200.0), pulse(100.0)])
+    for pick in (p for ev in noisy for p in ev.picks):
+        pick.waveform_id.location_code = pick.waveform_id.channel_code = ""
+    pair = to_obspy(noisy)[:2]
+
+    def second(*rates):
+        """The records of a sensor on which event 2 is 40 ms later."""
+        late = (0.0, 0.04, 0.0)
+        _, out = single_picks([pulse(*x) for x in zip(rates, late, strict=True)])
+        for tr in out:
+            tr.stats.location = "10"
+        return out
+
+    for rates, location, dt in (
+        ((100.0, 100.0, 250.0), "", 0.0),
+        ((200.0, 200.0002, 250.0), "", 0.0),
+        ((250.0, 100.0, 100.0), "", 0.0),
+        ((250.0, 250.0, 100.0), "10", -0.04),
+    ):
+        for records in (first + second(*rates), second(*rates) + first):
+            out = wf.correlation_differential_times(pair, records)
+            assert out["location"].tolist() == [location]
+            np.testing.assert_allclose(out["dt"], dt, atol=1e-3)
+
+
 def test_a_fragment_at_a_faster_rate_is_counted():
     """A record too short to be resampled holds no window; the other
     stations are measured."""

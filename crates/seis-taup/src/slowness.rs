@@ -389,7 +389,7 @@ impl SlownessModel {
         if n > max as f64 {
             return slowness_err(format!(
                 "sampling the model needs more than {max} slowness layers: check its \
-                 depths (km) and velocities (km/s)"
+                 units, m and m/s (km and km/s in a .nd or .tvel file)"
             ));
         }
         Ok(())

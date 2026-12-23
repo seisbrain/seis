@@ -28,7 +28,7 @@ from seis.core import tables as T
 from seis.core._checks import not_negative, positive
 from seis.core._mechanism import tensor_from_planes
 from seis.core._params import Defaults, reject_unknown
-from seis.core.velocity import _checked_1d, velocity_at
+from seis.core.velocity import _check_density, _checked_1d, velocity_at
 from seis.source import _catalog as C
 from seis.warnings import (
     ChannelSkippedWarning,
@@ -1512,6 +1512,8 @@ def fit_spectra_arrays(
             radiation,
         )
     ]
+    _check_density(f64[6], "source_density")
+    _check_density(f64[9], "station_density")
     return _src.fit_spectra(*f64, **params)
 
 
@@ -1717,6 +1719,7 @@ def fit_spectra(
     reject_unknown("fit_spectra", kwargs, _REPLACED)
     params = DEFAULTS.collect(locals(), _FIT)
     rho = positive("density", DEFAULTS.value("density", density))
+    _check_density(np.array(rho))
     rows = _fit_rows(spectra)
     phase = spectra.attrs["phase"]
     _src.check_fit_params(phase=phase, **params)

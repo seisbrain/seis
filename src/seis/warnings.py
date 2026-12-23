@@ -160,6 +160,8 @@ class PhaseSkippedWarning(SkippedWarning):
     depth with no discontinuity, such as ``Pv410p`` in a crustal model or
     ``Pb`` without a Conrad, or a surface wave of no speed, ``0kmps``), or
     whose arrivals, ray paths or pierce points cannot be computed, left out.
+    Or pairs of an event and a station without an arrival of any phase asked
+    for (`seis.taup.travel_times()`).
     """
 
 
@@ -373,7 +375,8 @@ class IllConditionedWarning(QualityWarning):
 class PoorFitWarning(QualityWarning):
     """
     Moment tensors whose variance reduction is below
-    ``min_variance_reduction``; NonLinLoc's locations with an RMS residual far
+    ``min_variance_reduction``, or whose misfit is far above the noise that their
+    stated errors hold; NonLinLoc's locations with an RMS residual far
     above the pick and model errors; an inversion of dispersion curves that fits
     them badly; such an inversion, a velocity model from arrival times or a fit
     of `seis.catalog.fit_etas()` that stopped before its best model; such a fit
@@ -430,6 +433,14 @@ class CoarseStoreWarning(QualityWarning):
 
     Also a store of `seis.greens.compute_for_pairs()` whose distances had to
     be further apart than the depth of its sources asks.
+    """
+
+
+class ShortWindowWarning(QualityWarning):
+    """
+    A window of records that ends before the S waves reach some of the stations
+    (`seis.source.isola.moment_tensors()`), whose amplitudes and radiation then
+    do not constrain the solution.
     """
 
 
@@ -544,6 +555,7 @@ __all__ = [
     "SearchEdgeWarning",
     "SeisWarning",
     "ShortSourceWarning",
+    "ShortWindowWarning",
     "SkippedWarning",
     "SpectrumSkippedWarning",
     "StationPositionWarning",

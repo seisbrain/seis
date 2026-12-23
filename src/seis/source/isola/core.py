@@ -36,6 +36,7 @@ from seis.warnings import (
     PoorFitWarning,
     SearchEdgeWarning,
     ShortSourceWarning,
+    ShortWindowWarning,
     StationPositionWarning,
 )
 
@@ -60,6 +61,11 @@ inversion (Zahradník & Sokos, 2018)."""
 MIN_VARIANCE_REDUCTION = 0.5
 """Fits below this variance reduction are poor (Vackář et al., 2017;
 Zahradník & Sokos, 2018)."""
+
+MAX_NOISE_MISFIT = 1.5
+"""With ``covariance="noise"``, a misfit this many times the noise (rms) is
+mostly of the velocity model and the location, which the errors leave out. It
+was 0.9 to 1.1 for 80 synthetic events with both right."""
 
 #: Trial-source data per call of the elementary seismograms (bytes).
 CHUNK_BYTES = 256 * 2**20
@@ -92,7 +98,7 @@ or None for ISOLA's 100 and 301 samples, ``regularization``,
 ``covariance_iterations``) and the uncertainty (``n_samples``,
 ``n_bootstrap``, ``n_best``, ``jackknife``, ``seed``), and
 ``legacy_isola``. Of `moment_tensors()`: ``window_length`` (s; None for
-ISOLA's `WINDOW_SAMPLES` samples), ``noise_duration`` (s; None for one
+ISOLA's `WINDOW_SAMPLES` samples or more), ``noise_duration`` (s; None for one
 to `seis.source.isola._catalog.NOISE_WINDOWS` windows), the trial
 sources (``depths`` None for the origin's depth plus
 `seis.source.isola._catalog.DEPTH_OFFSETS`, ``horizontal_spacing`` and
@@ -249,8 +255,10 @@ def moment_tensors_arrays(
         2 Hz. ``"exponential"`` weighs the fit but understates the errors
         several-fold at its default correlation: about 2 to 3.4 times for
         white noise, 5.5 to 12 times in that band, and the centroid's 19
-        times on velocity records. For uncertainties, use ``"noise"``
-        with a record of four or more windows, the least biased.
+        times on velocity records. Of these ``"noise"`` with a record of
+        four or more windows comes closest to the noise's part of the
+        errors, the only part any of them holds: those of the Green's
+        functions (the velocity model and the location) are not in them.
     data_variance : float, optional
         $\sigma^2$ (m², the variance of one sample of the filtered
         displacement) of ``"none"``: scales the posterior and the model
@@ -471,7 +479,8 @@ def moment_tensors(
 
     For each event's reference origin (preferred, else last), the window
     of every station with three components (Z, N, E) starts at the
-    origin time and lasts ``window_length``. The elementary seismograms
+    origin time and lasts ``window_length``; the median of up to as much
+    before it is removed from the record. The elementary seismograms
     of each trial source (a vertical line of ``depths`` below the
     epicentre by default, or a grid, or ``trial_sources``) come from a
     Green's-function store: ``store``, or one computed for the event
@@ -494,8 +503,10 @@ def moment_tensors(
         None with ``store``.
     waveforms : obspy.Stream, Patch, Spool or mapping
         The records, corrected for the instrument response to ground
-        ``motion`` (m/s or m) and sampled at one rate, a few times
-        ``freqmax``: a stream, or a `seis.Patch` or `seis.Spool` (anything
+        ``motion`` (m/s or m; records that state no unit are taken to be
+        in it) and sampled at one rate, a few times ``freqmax``: of an
+        event's stations of several rates, those of the rate that most
+        have are used. A stream, or a `seis.Patch` or `seis.Spool` (anything
         `seis.spool()` reads), for all events, or a mapping of event ids
         to them. A gap (masked samples) ends a record.
     freqmin, freqmax : float
@@ -505,7 +516,8 @@ def moment_tensors(
         so no default would suit. Without ``store``, ``freqmax`` must lie
         in the store's flat band, a quarter of the sampling rate.
     store : seis.greens.Store, optional
-        A layered store covering the trial sources and stations, used
+        A layered store covering the stations' distances and the trial
+        sources' depths below each station's model top (``datum``), used
         instead of one computed from ``velocity_model``.
     station_settings : DataFrame, optional
         The stations to use: columns network and station, and optionally
@@ -525,7 +537,12 @@ def moment_tensors(
     search_radius : float, default 0
         Half-width (m) of that grid; 0 for the epicentre alone.
     window_length : float, optional
-        Length of the records' window (s); ISOLA's 1024 samples if None.
+        Length of the records' window (s). If None, ISOLA's 1024 samples,
+        which the records must hold (512 s at 2 Hz: give a length for shorter
+        ones), lengthened to the farthest station's distance over 2000 m/s,
+        which holds its S waves, as far as every station's records go. With the
+        ``"toeplitz"``, ``"nonstationary"`` and ``"noise"`` covariances,
+        which are slow for a long window, always 1024 samples.
     noise_duration : float, optional
         The noise record of ``covariance="noise"``: the ``noise_duration``
         (s, rounded to whole samples) before the window, stations without
@@ -598,17 +615,25 @@ def moment_tensors(
     MissingElevationWarning
         For stations without an elevation, taken at sea level.
     MissingWaveformWarning
-        For stations without three components at the event's sampling
-        rate covering the window, or (``covariance="noise"``) without the
-        noise before it, which are not used; and for the station whose
-        shorter noise cuts the others' when ``noise_duration`` is None.
+        For stations not used, a warning for each reason: without three
+        components, with records that do not cover the window or have a
+        gap in it, at another sampling rate than most of the event's
+        stations, or (``covariance="noise"``) without the noise before
+        the window; for the instruments of a used station that are not
+        used; and for the station whose shorter noise cuts the others'
+        when ``noise_duration`` is None.
+    ShortWindowWarning
+        For events whose window ends before the S waves at some stations.
     CoarseStoreWarning
         For events whose store computed from ``velocity_model`` had to be
         coarser than the depth of their trial sources asks
         (`seis.greens.compute_for_pairs()`).
     IllConditionedWarning, PoorFitWarning
         For solutions above ``max_condition_number`` or below
-        ``min_variance_reduction``; the solutions are kept.
+        ``min_variance_reduction`` (with the three stations that fit
+        worst), and with ``covariance="noise"`` for those whose misfit is
+        more than `MAX_NOISE_MISFIT` times the noise, whose errors are far
+        too small; the solutions are kept.
     SearchEdgeWarning
         For solutions whose best trial source or time shift is at an end
         of the search: the shallowest or deepest trial depth, the edge of
@@ -627,11 +652,18 @@ def moment_tensors(
     The moment tensor's errors and the uncertainty of Mw are the
     standard deviations of the posterior samples (``n_samples``), those
     of the centroid's depth and time the standard deviations of the
-    posterior's probability over the trial sources and time shifts (none
-    for the double-couple and fixed modes).
+    posterior's probability over the trial sources and time shifts, at
+    least the spacing of these over √12 (none for the double-couple and
+    fixed modes, or where one value was searched). They hold the noise
+    only, not the errors of the velocity model and the location, which
+    are larger for most events with a good signal: in a test with a model
+    5 to 10 % off and an epicentre 4 km off, the true errors were 6 times
+    the stated ones with the default covariance and 34 times with
+    ``"noise"``. The spread of the solutions with other models shows them.
     A comment records the variance reduction, the condition number, the
-    trial source and time shift and, with ``n_bootstrap``, the median
-    Kagan angle of the bootstrap solutions from the best one.
+    trial source and time shift, the three stations with the lowest
+    variance reduction and, with ``n_bootstrap``, the median Kagan angle
+    of the bootstrap solutions from the best one.
     `moment_tensors_arrays()` gives every array of the search.
 
     Examples
@@ -699,9 +731,13 @@ def moment_tensors(
     lookup = StationLookup(stations)
     tables = T.to_tables(catalog, read_picks=False)
     refs = _located_origins(tables)
-    noise = DEFAULTS.value("covariance", covariance) == "noise"
+    covariance = DEFAULTS.value("covariance", covariance)
+    noise = covariance == "noise"
+    # (the matrices of the other covariances take too long, or too much memory,
+    # for a long window at a high sampling rate)
+    reach = window_length is None and covariance in ("none", "exponential")
     motion_name = DEFAULTS.value("motion", motion)
-    missing_waveforms: list[str] = []
+    missing_waveforms: dict[str, list[str]] = {}
     missing_stations: list[str] = []
     split_stations: list[str] = []
     missing_noise: list[str] = []
@@ -709,6 +745,7 @@ def moment_tensors(
     no_elevation: list[str] = []
     coarse: list[str] = []
     skipped: list[str] = []
+    short: list[str] = []
     logs: list[str] = []
     mode = DEFAULTS.value("mode", engine.get("mode"))
     events = []
@@ -725,6 +762,7 @@ def moment_tensors(
             int(origin.time.value),
             window_length=opts["window_length"],
             window_samples=WINDOW_SAMPLES,
+            epicentre=(origin.latitude, origin.longitude) if reach else None,
             freqmin=opts["freqmin"],
             freqmax=opts["freqmax"],
             noise=noise,
@@ -756,6 +794,9 @@ def moment_tensors(
         points = points.reset_index(drop=True)
         if trial is not None:  # (of those that are searched)
             points = C.with_edges(points)
+        if store is not None and (why := _beyond_store(store, points, rec, datum)):
+            skipped.append(f"{origin.event_id} ({why})")
+            continue
         try:
             out = _invert(
                 rec, points, origin, model, store, opts, motion_name, engine, coarse
@@ -772,6 +813,7 @@ def moment_tensors(
                 "negative moment: try its rake + 180)"
             )
             continue
+        short.extend(_before_s(rec, origin, model if store is None else store.model))
         # rows now: the records and grids of each event are not kept
         events.append(_event_rows(origin, rec, points, out, opts, mode))
     warn_skipped(list(dict.fromkeys(logs)))
@@ -788,12 +830,8 @@ def moment_tensors(
         split_stations,
         noun="station(s)",
     )
-    _warn.warn_events(
-        MissingWaveformWarning,
-        "without three components at one sampling rate covering the window",
-        missing_waveforms,
-        noun="station(s)",
-    )
+    for why, names in missing_waveforms.items():
+        _warn.warn_events(MissingWaveformWarning, why, names, noun="station(s)")
     _warn.warn_events(
         MissingWaveformWarning,
         "without the noise before the window (noise_duration, else one window)",
@@ -812,6 +850,12 @@ def moment_tensors(
         "whose store hspec96 refuses on distances as close as their shallow trial "
         "sources ask for: it is interpolated less accurately; give them a store=",
         coarse,
+    )
+    _warn.warn_events(
+        ShortWindowWarning,
+        "whose window ends before the S waves at some stations: give a longer "
+        "window_length=, or resample the records to a lower rate (patch.resample())",
+        short,
     )
     _warn.warn_events(EventSkippedWarning, "without a moment tensor", skipped)
     results = _rows(events, opts) if events else {}
@@ -856,6 +900,41 @@ def _catalog_options(**values) -> dict[str, Any]:
         if math.isnan(out[name]):
             raise ValueError(f"{name} must be a number")
     return out
+
+
+def _beyond_store(store, points: pd.DataFrame, rec, datum: float | None) -> str | None:
+    """Why ``store`` cannot be used: the trial sources, below the model's top at
+    each station, are not all among its source depths; None if they are."""
+    depth = points["depth"].to_numpy()
+    top = rec.stations["top"].to_numpy()
+    need = depth.min() + top.min(), depth.max() + top.max()
+    have = store.index["source_depth_min"].min(), store.index["source_depth_max"].max()
+    if have[0] <= need[0] + 1e-6 and need[1] <= have[1] + 1e-6:
+        return None
+    above, advice = "the datum", ""
+    if datum is None:
+        above = "the stations' elevations"
+        advice = ", or give datum= and receiver_depth=0"
+    return (
+        f"the store's source depths ({have[0]:.10g} to {have[1]:.10g} m) do not cover "
+        f"the trial depths plus {above} ({need[0]:.10g} to {need[1]:.10g} m): compute "
+        f"the store for these, give other depths={advice}"
+    )
+
+
+def _before_s(rec, origin, model) -> list[str]:
+    """The event, if the window ends before the direct S wave can be at one of
+    the stations: a straight ray at the fastest S velocity above the source."""
+    dist = C.geometry(pd.DataFrame([origin]), rec.stations)[0][0]
+    depth = np.maximum(origin.depth + rec.stations["top"].to_numpy(), 0.0)
+    fastest = np.array([model["vs"][model["top"] <= z].max() for z in depth])
+    end = rec.start + (rec.data.shape[-1] - 1) / rec.sampling_rate
+    late = np.hypot(dist, depth) > fastest * end
+    if not late.any():
+        return []
+    return [
+        f"{origin.event_id} ({end.max():.3g} s; {late.sum()} of {len(late)} stations)"
+    ]
 
 
 def _invert(
@@ -931,6 +1010,7 @@ def _invert(
                 sampling_rate=rate,
                 start=np.tile(rec.start, k),
                 npts=n,
+                _band=float(rec.freqmax.max()),
             )
         return out["data"].reshape(k, ns, 3, 6, n)
 
@@ -938,15 +1018,19 @@ def _invert(
         pd.DataFrame({"latitude": [origin.latitude], "longitude": [origin.longitude]}),
         rec.stations,
     )[0][0]
+    # (filtered from rest, an offset would be a step at the window's start)
+    noise = rec.noise
+    if noise is not None:
+        noise = noise - np.median(noise, axis=-1, keepdims=True)
     return moment_tensors_arrays(
-        rec.data,
+        rec.data - rec.offset[..., None],
         elementary,
         sampling_rate=rate,
         freqmin=rec.freqmin,
         freqmax=rec.freqmax,
         weights=rec.weights,
         distance=epicentral,
-        noise=rec.noise,
+        noise=noise,
         n_points=len(points),
         chunk_points=chunk,
         **engine,
@@ -955,8 +1039,9 @@ def _invert(
 
 def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
     """The new origin, magnitude and focal mechanism rows of one event's
-    solution, and its notes for an `IllConditionedWarning`, a
-    `PoorFitWarning` and a `SearchEdgeWarning` (None if not)."""
+    solution, and its notes for an `IllConditionedWarning`, two
+    `PoorFitWarning`s (the fit, the noise) and a `SearchEdgeWarning` (None if
+    not)."""
     from seis import source
 
     p, s = out["best_point"], out["best_shift"]
@@ -969,12 +1054,19 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
         if cn > opts["max_condition_number"]
         else None
     )
+    worst = _worst_stations(rec, out)
     poor = (
-        f"{origin.event_id} (VR {vr:.2f})"
+        f"{origin.event_id} (VR {vr:.2f}; worst: {worst})"
         if vr < opts["min_variance_reduction"]
         else None
     )
+    ratio = _misfit_over_noise(rec, out)
+    noisy = (
+        f"{origin.event_id} ({ratio:.1f} times)" if ratio > MAX_NOISE_MISFIT else None
+    )
     stats = _posterior(out["samples"], out["probability"], points, out["shifts"])
+    stats["depth"] = _at_least_a_cell(stats["depth"], points["depth"], p)
+    stats["time"] = _at_least_a_cell(stats["time"], out["shifts"], s)
     oid = T.new_ids(C.PROGRAM, "origin", 1)[0]
     mid = T.new_ids(C.PROGRAM, "magnitude", 1)[0]
     stf = opts["source_time_function"]
@@ -1031,7 +1123,7 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
     text = (
         f"ISOLA variance reduction {vr:.4f}; condition number {cn:.2f}; "
         f"trial source {p + 1} of {len(points)}; time shift "
-        f"{shift:g} s; stations {data_used['station_count']}"
+        f"{shift:g} s; stations {data_used['station_count']}; worst fits {worst}"
     )
     kagan = _bootstrap_kagan(out["bootstrap"], row)
     if kagan is not None:
@@ -1049,7 +1141,28 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
     }
     ends = _search_ends(points, p, out["shifts"], s)
     bound = f"{origin.event_id} ({', '.join(ends)})" if ends else None
-    return origin_row, magnitude_row, mechanism_row, ill, poor, bound
+    return origin_row, magnitude_row, mechanism_row, ill, poor, noisy, bound
+
+
+def _worst_stations(rec, out) -> str:
+    """The three used stations of the lowest variance reduction, with it."""
+    used = (rec.weights > 0)[..., None]
+    data = (used * out["data"] ** 2).sum((1, 2))
+    misfit = (used * (out["data"] - out["synthetic"]) ** 2).sum((1, 2))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        fit = 1.0 - misfit / data  # (-inf of a dead station)
+    names = (rec.stations["network"] + "." + rec.stations["station"]).tolist()
+    order = [i for i in np.argsort(fit, kind="stable")[:3] if not np.isnan(fit[i])]
+    return ", ".join(f"{names[i]} {fit[i]:.2f}" for i in order)
+
+
+def _misfit_over_noise(rec, out) -> float:
+    """The root-mean-square misfit of the used components over that of the
+    noise before the event, both filtered; NaN without ``covariance="noise"``."""
+    used = rec.weights > 0
+    misfit = ((out["data"] - out["synthetic"]) ** 2).mean(-1)[used].sum()
+    noise = out["noise_variance"][used].sum()
+    return float(np.sqrt(misfit / noise)) if noise > 0 else np.nan
 
 
 def _search_ends(points: pd.DataFrame, p: int, shifts, s: int) -> list[str]:
@@ -1069,7 +1182,7 @@ def _search_ends(points: pd.DataFrame, p: int, shifts, s: int) -> list[str]:
 def _rows(events: list[tuple], opts) -> dict[str, pd.DataFrame]:
     """The new origins, magnitudes and focal mechanisms of the events'
     `_event_rows()`."""
-    origin_rows, magnitude_rows, mechanism_rows, ill, poor, bound = zip(
+    origin_rows, magnitude_rows, mechanism_rows, ill, poor, noisy, bound = zip(
         *events, strict=True
     )
     _warn.warn_events(
@@ -1081,6 +1194,13 @@ def _rows(events: list[tuple], opts) -> dict[str, pd.DataFrame]:
         PoorFitWarning,
         f"with a variance reduction below {opts['min_variance_reduction']:g}",
         [x for x in poor if x is not None],
+    )
+    _warn.warn_events(
+        PoorFitWarning,
+        f"whose misfit is more than {MAX_NOISE_MISFIT:g} times the noise: the errors "
+        "stated hold the noise only and are far too small; compare solutions with "
+        "other velocity models",
+        [x for x in noisy if x is not None],
     )
     _warn.warn_events(
         SearchEdgeWarning,
@@ -1145,6 +1265,17 @@ def _spread(values: np.ndarray, weights: np.ndarray) -> float:
     """The standard deviation of ``values`` of probabilities ``weights``."""
     mean = (weights * values).sum()
     return float(np.sqrt((weights * (values - mean) ** 2).sum()))
+
+
+def _at_least_a_cell(spread: float, values, best: int) -> float:
+    """``spread``, or if larger the standard deviation of a value anywhere in
+    the cell of ``values[best]``: the spacing of the searched ``values`` there
+    over √12. NaN where one value was searched."""
+    nodes = np.unique(values)
+    if len(nodes) < 2:
+        return np.nan
+    spacing = np.gradient(nodes)[np.searchsorted(nodes, values[best])]
+    return float(np.maximum(spread, spacing / math.sqrt(12.0)))
 
 
 def _bootstrap_kagan(bootstrap: dict, best) -> float | None:

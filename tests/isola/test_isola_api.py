@@ -883,11 +883,13 @@ def test_catalog_helpers():
 
 def _records(traces, inventory, missing, split=None, **kw):
     """`_catalog.records()` of station A's ``traces`` with the receivers of
-    ``inventory``; ``kw``: ``noise`` and ``noise_duration``."""
+    ``inventory``, those not used for whatever reason in ``missing``; ``kw``:
+    ``noise`` and ``noise_duration``."""
     from seis.core.stations import StationLookup
     from seis.source.isola import _catalog as C
 
-    return C.records(
+    reasons: dict[str, list[str]] = {}
+    rec = C.records(
         "x",
         lanes(traces),
         StationLookup(inventory),
@@ -899,7 +901,7 @@ def _records(traces, inventory, missing, split=None, **kw):
         freqmax=0.1,
         datum=0.0,
         receiver_depth=None,
-        missing_waveforms=missing,
+        missing_waveforms=reasons,
         missing_stations=missing,
         split_stations=[] if split is None else split,
         missing_noise=missing,
@@ -907,6 +909,8 @@ def _records(traces, inventory, missing, split=None, **kw):
         short_noise=[],
         **({"noise": False, "noise_duration": None, "motion": "velocity"} | kw),
     )
+    missing.extend(name for names in reasons.values() for name in names)
+    return rec
 
 
 def test_noise_records():
@@ -961,7 +965,7 @@ def test_noise_records():
             datum=0.0,
             receiver_depth=None,
             motion="velocity",
-            missing_waveforms=[],
+            missing_waveforms={},
             missing_stations=[],
             split_stations=[],
             missing_noise=lacking,

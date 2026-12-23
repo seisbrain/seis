@@ -116,7 +116,11 @@ A filter needs samples before and after a piece. seis reads as many as its respo
 | PhaseNet, 40.96 Hz (Fourier), 24 h | 4,726 | probabilities within 8.3e-7 | 218 MB | 1,199 MB |
 | EQTransformer, 125 Hz (Fourier), 6 h | 896 | probabilities within 2.4e-4 | 375 MB | 628 MB |
 
-Every pick of one is in the other. That does not hold where zeros fill the gaps of a recording that is resampled by Fourier transform (40, 50 or 125 Hz): what the transform leaves of its surroundings in the zeros is normalised to the size of a signal, and gives picks that differ between the pieces and the whole. SeisBench gives picks of the same kind there. Leave gaps as gaps instead of filling them: then nothing is picked in them.
+Every pick of one is in the other, with two exceptions, both for recordings that are resampled by Fourier transform (40, 50 or 125 Hz).
+
+The first is a gap in one component while others go on. The transform takes a record as periodic, so its samples next to the gap depend on those at its other end, and in a piece that is another end than in the whole. The probabilities within a window of the gap (30 s for PhaseNet) then differ, by up to 0.03 in 12 hours at 40 Hz with a gap of 20 s in `HHN` every hour. Of 750 picks of PhaseNet two are at other times and none is missing in pieces of 1 million samples, and one is missing in pieces of 100,000, all within a second of a gap. EQTransformer moves one of 548. A gap in all components changes nothing.
+
+The second is where zeros fill the gaps: what the transform leaves of its surroundings in the zeros is normalised to the size of a signal, and gives picks that differ between the pieces and the whole. SeisBench gives picks of the same kind there. Leave gaps as gaps instead of filling them: then nothing is picked in them.
 
 EQTransformer's filter leaves rounding in the data (up to 1e-5 of the largest sample, in 0.02 % of the samples), which changes none of these picks or their probabilities. The memory of the pieces does not grow with the recording.
 

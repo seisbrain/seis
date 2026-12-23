@@ -423,6 +423,34 @@ def test_the_last_samples_change_nothing(switching, monkeypatch, piece, rate, wh
         )
 
 
+@pytest.mark.parametrize("piece", [60_000, 200_000])
+def test_a_gap_in_one_component_changes_picks_beside_it_only(
+    switching, monkeypatch, piece
+):
+    """The Fourier resampling of a piece takes other samples across a gap than
+    that of the whole: the picks more than a window from it are the same (seis
+    issue #155)."""
+    z, n, e = recording(900, 40.0)
+    gap = T0 + 400, T0 + 420
+    st = obspy.Stream([z, n.slice(None, gap[0]), n.slice(gap[1]), e])
+
+    def find():
+        found = model_pick(st, weights="synthetic", p_threshold=0.5, s_threshold=0.5)
+        start, end = (
+            (found[name] - pd.Timestamp(T0.datetime)).dt.total_seconds()
+            for name in ("start_time", "end_time")
+        )
+        away = found[(end < 400 - 30) | (start > 420 + 30)]
+        names = ["phase_hint", "start_time", "time", "end_time", "strength"]
+        return away[names].reset_index(drop=True)
+
+    want = find()
+    monkeypatch.setattr(_model, "PIECE", piece)
+    got = find()
+    assert len(got) == len(want) > 100
+    pd.testing.assert_frame_equal(got, want, check_exact=False, rtol=0, atol=2e-3)
+
+
 @pytest.mark.parametrize(
     ("rate", "first", "second"),
     [

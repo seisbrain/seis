@@ -986,6 +986,39 @@ def _windows(phase: str, p, s, origin, window_length, pre, noise_pre):
     return start, end, noise_end - (end - start), noise_end
 
 
+def _measured(lanes: _lanes.Lanes, k: int, first: int, n: int) -> bool:
+    """Whether the kernels measure ``n`` samples of a lane from ``first`` on: not
+    with a missing one, or with more than a quarter beyond the ends."""
+    begin, stop = max(first, 0), min(first + n, int(lanes.npts[k]))
+    inside = stop - begin
+    return 0 < inside == lanes.finite(k, begin, stop) and (n - inside) * 4 <= n
+
+
+def _spectra_record(lanes: _lanes.Lanes, pick: int, w: tuple, k: int) -> tuple:
+    """What puts the records of one channel in order for `spectra()`: first those
+    of which both windows ``w`` (`_windows()`) are measured, then those with the
+    most of them, then those at a rate that each component of the instrument has
+    among its first: only at one rate are they combined."""
+
+    def windows(k: int) -> tuple:
+        s, e, a, b = (lanes.since(t, k) for t in w)
+        # (the samples as in spectrum.rs: the noise as many as the signal, to its end)
+        signal, n, noise, m = (
+            math.floor(t * lanes.rate[k] + 0.5) for t in (s, e - s, a, b - a)
+        )
+        both = [_measured(lanes, k, i, n + 1) for i in (signal, noise + m - n)]
+        return not all(both), -lanes.held(k, (min(w), max(w)))
+
+    net, sta, loc, channel = map(str, lanes.codes(k).values())
+    shared = True
+    for component in lanes.by_instrument[net, sta, loc, channel[:-1]].values():
+        keys = {i: windows(i) for i in component if lanes.holds(i, pick)}
+        first = min(keys.values(), default=None)
+        rates = [lanes.rate[i] for i, key in keys.items() if key == first]
+        shared &= not rates or lanes.rate[k] in rates
+    return *windows(k), not shared
+
+
 def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
     """The rows of `spectra()`: one per channel of each picked station."""
     refs = C.origins(tables)
@@ -1014,18 +1047,19 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
             missing.append(f"{pk.network}.{pk.station}")
             continue
         pick = s if phase == "S" else p
-        found, without = lanes.covering(positions, pick, (min(w), max(w)))
+        key = partial(_spectra_record, lanes, pick, w)
+        found, without = lanes.covering(positions, pick, (min(w), max(w)), key)
         missing += [f"{code} ({pk.event_id})" for code in without]
         for i in found:
             codes = lanes.codes(i)
             *site, channel = codes.values()
-            key = (pk.event_id, *site, channel[:-1])
+            instrument = (pk.event_id, *site, channel[:-1])
             rows.append(
                 dict(
                     event_id=pk.event_id,
                     **codes,
                     lane=i,
-                    group=groups.setdefault(key, len(groups)),
+                    group=groups.setdefault(instrument, len(groups)),
                     pick_time=pick,
                     times=w,
                     relative=[lanes.since(t, i) for t in w],
@@ -2452,17 +2486,13 @@ def _ml_record(
     lanes: _lanes.Lanes, window: tuple[int, int], quiet: int, noise: bool, k: int
 ) -> tuple:
     """What puts the records of one channel in order for `local_magnitudes()`:
-    first those with a peak in ``window`` (ns), then, if ``noise`` counts, those
-    with one in the noise that ends at ``quiet`` (ns), then those with the most
-    of the window, then with the most noise."""
+    first those with a peak in ``window`` (ns), then those with the most of it,
+    then, if ``noise`` counts, those with a peak in the noise that ends at
+    ``quiet`` (ns), then with the most noise."""
 
     def peak(start: float, end: float) -> bool:
-        """Whether the kernel measures one (`seis_source::peaks::peak_in`): not
-        with a missing sample, or with more than a quarter beyond the ends."""
         a, b = (math.floor(t * lanes.rate[k] + 0.5) for t in (start, end))
-        begin, stop = max(a, 0), min(b + 1, int(lanes.npts[k]))
-        inside, n = stop - begin, b + 1 - a
-        return 0 < inside == lanes.finite(k, begin, stop) and (n - inside) * 4 <= n
+        return _measured(lanes, k, a, b + 1 - a)
 
     length = (window[1] - window[0]) / C.NS
     start, last = lanes.since(window[0], k), lanes.since(quiet, k)
@@ -2471,8 +2501,8 @@ def _ml_record(
     most = window[1] - window[0], quiet - int(lanes.start[k]) - round(_WA_EDGE * C.NS)
     return (
         not peak(start, start + length),
-        not quieter,
         -lanes.held(k, window),
+        not quieter,
         -min(most) if quieter else 0,
     )
 
@@ -2496,8 +2526,8 @@ def local_magnitudes(
     For each event's reference origin and each station with a pick, the
     peak absolute Wood-Anderson displacement of each horizontal channel
     (ending in N, E, 1 or 2) is read from ``signal_pre_time`` before the
-    S pick (else the P pick) for ``ml_window_length``, of several records one
-    whose noise before P can be measured too; a channel of which
+    S pick (else the P pick) for ``ml_window_length``, of several records that
+    hold it one whose noise before P can be measured too; a channel of which
     no record holds that pick is left out with a `MissingWaveformWarning`,
     and one whose peak is less than ``min_snr`` times that of the noise before
     P with a `ChannelSkippedWarning`; a `FewStationsWarning` names the events

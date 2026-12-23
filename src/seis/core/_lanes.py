@@ -625,6 +625,10 @@ class Lanes:
             return lanes[0]
         return min(lanes, key=lambda k: (key(k), self.order[k]))
 
+    def holds(self, lane: int, time: int) -> bool:
+        """Whether ``time`` (ns) is within a lane."""
+        return bool(self.npts[lane] and self.start[lane] <= time <= self.end[lane])
+
     def held(self, lane: int, window: tuple[int, int]) -> int:
         """How much of ``window`` (its start and end, ns) is within a lane (ns);
         negative for one apart from it."""
@@ -671,8 +675,7 @@ class Lanes:
 
         of: dict[str, list[int]] = {}
         for k in lanes:
-            holds = self.npts[k] and self.start[k] <= time <= self.end[k]
-            of.setdefault(self.ids[k], []).extend([k] if holds else [])
+            of.setdefault(self.ids[k], []).extend([k] if self.holds(k, time) else [])
         without = [code for code, ks in of.items() if not ks]
         return [self.best(ks, key or most) for ks in of.values() if ks], without
 

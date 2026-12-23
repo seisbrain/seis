@@ -515,6 +515,21 @@ class TestChangesDuringTheRecord:
             np.testing.assert_array_equal(out[0].data, want)
         assert not np.array_equal(getattr(late, method)(epochs[0])[0].data, want)
 
+    @pytest.mark.parametrize("of", [0, 1])
+    @pytest.mark.parametrize("method", METHODS)
+    def test_at_the_end_of_a_station(self, method, of):
+        """Or of a network: it still counts, beside one that ended before."""
+        st = stream_of([seismometer(1500.0)])
+        gone, ends = (inventory_of(st, [seismometer(s)]) for s in (6000.0, 1500.0))
+        for inv, end in ((gone, T0 - 86400), (ends, T0)):
+            (inv[0], inv[0][0])[of].end_date = end
+        spool = seis.Spool.from_obspy(st)
+        want = getattr(spool, method)(ends)[0].data
+        for given in ([gone, ends], [ends, gone]):
+            out = getattr(spool, method)(given)[0].data
+            np.testing.assert_array_equal(out, want)
+        assert not np.array_equal(getattr(spool, method)(gone)[0].data, want)
+
     @pytest.mark.parametrize("method", METHODS)
     def test_an_epoch_with_the_same_response(self, method):
         """Many begin for another reason, as a new datalogger's clock."""

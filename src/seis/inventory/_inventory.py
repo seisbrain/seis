@@ -741,14 +741,16 @@ class Inventory(_Immutable):
         self, seed_ids: list[str], times: list[int]
     ) -> tuple[np.ndarray, ...]:
         """`_find()` of the channels with a response, at times in ns, and
-        whether the epoch of each, its station or its network ends then."""
+        whether the epoch of each ends then, and that of its station or its
+        network."""
         us = np.array([_microseconds(t) for t in times], dtype=np.int64)
         found = self._find(seed_ids, us)
         has = self._contents.frames["channels"]["has_response"].to_numpy()[found[0]]
         rows, which, whole = (of[has] for of in found)
         above = zip(_KINDS, self._above(rows), strict=True)
         until = [self._contents.epochs[kind][1][of] for kind, of in above]
-        return rows, which, whole, (np.array(until) == us[which]).any(axis=0)
+        *above, own = np.array(until) == us[which]
+        return rows, which, whole, own, np.logical_or(*above)
 
     def _begun(
         self, seed_ids: list[str], times: list[int], ends: list[int]

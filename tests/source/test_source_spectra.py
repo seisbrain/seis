@@ -185,6 +185,48 @@ def test_a_record_with_missing_samples_hides_no_other():
         np.testing.assert_array_equal(out.data, want.data)
 
 
+def test_samples_missing_between_the_windows():
+    """They matter to nothing; a record of the signal alone has no spectrum."""
+    d = dataset()
+    tr = d.stream.select(station="S003", channel="HHZ")[0].copy()
+    s = s_pick(d.catalog, tr)
+    short = tr.slice(s - 0.2, s + 5).copy()
+    want = s_spectra()
+    want = want.select(spectrum=labels(want, "channel") == "HHZ")
+    want = want.select(spectrum=labels(want, "station") == "S003")
+    start, end = (labels(want, k)[0] for k in ("noise_end", "signal_start"))
+    times = tr.times("timestamp") * 1e9
+    gap = (times > start.astype("int64") + 2e7) & (times < end.astype("int64") - 2e7)
+    assert gap.any()
+    tr.data[gap] = np.nan
+    for given in ([tr, short], [short, tr]):
+        with pytest.warns(MissingWaveformWarning):
+            out = source.spectra(d.catalog, Stream(given))
+        assert labels(out, "channel").tolist() == ["HHZ", "HHH"]
+        np.testing.assert_array_equal(out.data[0], want.data[0])
+
+
+def test_the_rate_of_all_components():
+    """Of a component at two rates, that of the others, as only one is combined;
+    without the others the highest."""
+    d = dataset()
+    slow = d.stream.select(station="S003")
+    fast = slow.select(channel="HHZ").copy()
+    for tr in fast:
+        tr.data, tr.stats.sampling_rate = np.repeat(tr.data, 2), 200.0
+    with pytest.warns(MissingWaveformWarning):
+        want = source.spectra(d.catalog, slow)
+        alone = source.spectra(d.catalog, fast)
+        for given in (slow + fast, fast + slow):
+            out = source.spectra(d.catalog, given)
+            np.testing.assert_array_equal(out.data, want.data)
+        vertical = slow.select(channel="HHZ")
+        for given in (vertical + fast, fast + vertical):
+            out = source.spectra(d.catalog, given)
+            np.testing.assert_array_equal(out.data, alone.data)
+    assert set(labels(want, "channel")) == {"HHZ", "HHN", "HHE", "HHH"}
+
+
 def test_single_trace_input():
     d = dataset()
     tr = d.stream.select(station="S003", channel="HHE")[0]

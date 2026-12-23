@@ -68,7 +68,7 @@ detections[
 ].head()
 ```
 
-`time` is that of the P wave, `statistic` the share of the energy of the window that the waveforms of the detector explain, and `false_alarm_rate` how often noise gives as much. `event_id` names the known event that a detection is most like, and `cc` is the correlation with it.
+`time` is that of the P wave, `statistic` the share of the energy of the window that the waveforms of the detector explain, and `false_alarm_rate` how often noise gives as much. `event_id` names the known event that a detection is most like, and `cc` is the correlation with it. An event within the window of a larger one is found only if it has a peak of its own: here one of magnitude 0.7, two seconds before one of 1.1, is missed at four of the five stations.
 
 A detector needs all its channels: where one is missing it does not run, and a warning says for how long. To go on with the others, make detectors from records of these alone. Or take the missing samples as a number, with `fill_value=0.0`: the statistic is then that of the other channels, and noise passes the threshold more or less often than you asked for ([how much](../about/detect.qmd#missing-channels)). Give `set_thresholds()` records without the same channel and the same `fill_value`, and the thresholds are right again.
 
@@ -85,7 +85,7 @@ The catalog has the known events, unchanged, and behind them the new ones. A new
 ```{python}
 #| code-fold: true
 #| code-summary: "Plot code"
-#| fig-alt: "Magnitude against time over four hours. Eight known events are between magnitude 1 and 2. Some thirty new events are between 1 and -0.5, all on true events; those of the true events that were not found are below magnitude 0."
+#| fig-alt: "Magnitude against time over four hours. Eight known events are between magnitude 1 and 2. Some thirty new events are between 1 and -0.5, all on true events. Of the six true events that were not found, five are below magnitude -0.2 and one, of 0.7, is just before a larger one."
 import matplotlib.pyplot as plt
 import numpy as np
 

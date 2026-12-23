@@ -375,7 +375,7 @@ def travel_times(
     stations: StationsLike,
     velocity_model: str | os.PathLike | pd.DataFrame = "iasp91",
     *,
-    phases: str | Sequence[str] = "ttall",
+    phases: str | Sequence[str] = ("ttp", "tts"),
     datum: float | None = None,
 ) -> pd.DataFrame:
     """
@@ -398,11 +398,12 @@ def travel_times(
         ``"iasp91"``, ``"ak135"`` or ``"prem"``, the path of a model file, or
         a 1D model (`seis.core.velocity.layered_model()`): see
         [Choose a model](../user-guide/taup.qmd#choose-a-model).
-    phases : str or sequence of str, default "ttall"
-        TauP's names of the phases (``"PcP"``) or of groups of them
-        (``"ttall"``, ``"ttbasic"``, ``"ttp"``, ``"tts"``): see
-        [Phases](../user-guide/taup.qmd#phases). The direct wave of a local
-        event is ``p`` or ``s``, not ``P`` or ``S``.
+    phases : str or sequence of str, default ("ttp", "tts")
+        TauP's names of [phases](../user-guide/taup.qmd#phases) (``"PcP"``)
+        or of groups of them: ``"ttp"`` and ``"tts"`` are the waves that can
+        be the first P and S, ``"ttall"`` is every phase, as ObsPy gives by
+        default. The direct wave of a near event is ``p`` or ``s``, not ``P``
+        or ``S``.
     datum : float, optional
         Elevation of the model's surface (m above sea level), at or above
         every station. Without it the surface is the ground of each station.
@@ -424,7 +425,7 @@ def travel_times(
     from seis import examples, taup
 
     ex = examples.load()
-    arrivals = taup.travel_times(ex.catalog, ex.inventory, phases=["p", "P"])
+    arrivals = taup.travel_times(ex.catalog, ex.inventory, ex.model)
     ```
 
     More in the [TauP guide](../user-guide/taup.qmd).
@@ -612,7 +613,7 @@ def ray_paths(
     stations: StationsLike,
     velocity_model: str | os.PathLike | pd.DataFrame = "iasp91",
     *,
-    phases: str | Sequence[str] = "ttall",
+    phases: str | Sequence[str] = ("ttp", "tts"),
     datum: float | None = None,
 ) -> pd.DataFrame:
     """
@@ -626,7 +627,7 @@ def ray_paths(
         The stations, as for `travel_times()`.
     velocity_model : str, PathLike or pandas.DataFrame, default "iasp91"
         The model, as for `travel_times()`.
-    phases : str or sequence of str, default "ttall"
+    phases : str or sequence of str, default ("ttp", "tts")
         The phases, as for `travel_times()`.
     datum : float, optional
         Elevation of the model's surface (m), as for `travel_times()`.
@@ -648,7 +649,7 @@ def ray_paths(
     from seis import examples, taup
 
     ex = examples.load()
-    paths = taup.ray_paths(ex.catalog, ex.inventory, phases=["p", "P"])
+    paths = taup.ray_paths(ex.catalog, ex.inventory, ex.model)
     ```
 
     More in the [TauP guide](../user-guide/taup.qmd#rays).
@@ -667,7 +668,7 @@ def pierce_points(
     stations: StationsLike,
     velocity_model: str | os.PathLike | pd.DataFrame = "iasp91",
     *,
-    phases: str | Sequence[str] = "ttall",
+    phases: str | Sequence[str] = ("ttp", "tts"),
     extra_depths=None,
     datum: float | None = None,
 ) -> pd.DataFrame:
@@ -683,7 +684,7 @@ def pierce_points(
         The stations, as for `travel_times()`.
     velocity_model : str, PathLike or pandas.DataFrame, default "iasp91"
         The model, as for `travel_times()`.
-    phases : str or sequence of str, default "ttall"
+    phases : str or sequence of str, default ("ttp", "tts")
         The phases, as for `travel_times()`.
     extra_depths : float or array_like of float, optional
         More depths (m below sea level) to give the points at, at most 64.
@@ -703,7 +704,7 @@ def pierce_points(
     from seis import examples, taup
 
     ex = examples.load()
-    points = taup.pierce_points(ex.catalog, ex.inventory, extra_depths=5000.0)
+    points = taup.pierce_points(ex.catalog, ex.inventory, ex.model, extra_depths=5000.0)
     points[points["point_depth"] == 5000.0]  # where the rays cross 5 km
     ```
 

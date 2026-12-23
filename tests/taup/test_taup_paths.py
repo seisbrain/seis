@@ -47,7 +47,7 @@ from seis._seis import common as _common
 from seis._seis import taup as _taup
 from shared import run_with_threads
 
-from seis import core, taup
+from seis import core, examples, taup
 from seis.core import geo, velocity
 from seis.taup.compat import TauPyModel
 from seis.warnings import AdjustedWarning, DataSkippedWarning
@@ -590,6 +590,16 @@ def test_arrays_in_si_units(models):
         300000.0 not in q["point_depth"]
         and len(q["point_depth"]) == len(p["point_depth"]) - 3
     )
+
+
+def test_the_defaults_work_for_the_example():
+    """With every phase (``ttall``) its paths were more points than a call may
+    make."""
+    ex = examples.load()
+    paths = taup.ray_paths(ex.catalog, ex.inventory)
+    given = taup.ray_paths(ex.catalog, ex.inventory, phases=["ttp", "tts"])
+    pd.testing.assert_frame_equal(paths, given)
+    assert set(paths["phase"].str[0].str.upper()) == {"P", "S"}
 
 
 def test_errors_and_warnings(synthetic):

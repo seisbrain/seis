@@ -12,9 +12,7 @@ Background, validation and licence: [About TauP](../about/taup.qmd).
 from seis import examples, taup
 
 ex = examples.load()
-arrivals = taup.travel_times(
-    ex.catalog, ex.inventory, ex.model, phases=["ttp", "tts"]
-)
+arrivals = taup.travel_times(ex.catalog, ex.inventory, ex.model)
 arrivals[["station", "distance", "phase", "time", "travel_time"]].head(4)
 ```
 
@@ -24,7 +22,7 @@ arrivals[["station", "distance", "phase", "time", "travel_time"]].head(4)
 |---|---|---|
 | `event_id`, `network`, `station` | | Whose arrival it is. |
 | `distance` | m | From the event to the station, along the model's surface. |
-| `phase` | | The name you asked for. |
+| `phase` | | Its name. |
 | `time`, `travel_time` | UTC, s | When it arrives, and how long it takes. |
 | `ray_parameter` | s/m | At the surface. |
 | `takeoff_angle` | degrees | From the downward vertical at the source: above 90 the ray leaves upward. |
@@ -35,7 +33,7 @@ arrivals[["station", "distance", "phase", "time", "travel_time"]].head(4)
 
 ### Get the first P and S {#first}
 
-`"ttp"` and `"tts"` are all the waves that can be the first P and the first S. As the earliest come first, this leaves one P and one S for each event and station:
+By default you get all the waves that can be the first P or the first S. As the earliest come first, this leaves one P and one S for each event and station:
 
 ```{python}
 wave = arrivals["phase"].str[0].str.upper()  # p, P, Pn, ... are P
@@ -54,7 +52,6 @@ arrivals = taup.travel_times(
     sio.read_events("events.xml"),  # QuakeML, NORDIC, ...
     sio.read_stations("stations.xml"),  # StationXML, or CSV
     "model.csv",
-    phases=["ttp", "tts"],
 )
 arrivals.to_csv("arrivals.csv", index=False)
 ```
@@ -86,7 +83,7 @@ It is ObsPy's class, with its arguments and units: an ObsPy script needs only an
 
 ## Choose the phases {#phases}
 
-`phases` takes one name or a list:
+`phases` takes one name or a list. The default is `["ttp", "tts"]`; `"ttall"` gives every phase, as ObsPy does by default:
 
 | Name | Arrivals |
 |---|---|
@@ -94,11 +91,11 @@ It is ObsPy's class, with its arguments and units: an ObsPy script needs only an
 | `"P"`, `"S"` | The wave that leaves downward and turns: the first of a far event. |
 | `"pP"`, `"PcP"`, `"PKiKP"`, `"Pdiff"`, `"P'P'"`, `"Pv410p"`, `"4kmps"`, ... | Any other phase by TauP's name. |
 | `"ttp"`, `"tts"` | All that can be the first P, or the first S. |
-| `"ttbasic"`, `"ttall"` | The common phases, or all; `"ttall"` is the default. |
+| `"ttbasic"`, `"ttall"` | The common phases, or all. Take them for few events: the paths of all phases soon have too many points for one call. |
 
 : Names of phases {tbl-colwidths="[45,55]"}
 
-- **First arrivals** at any distance are among `["ttp", "tts"]` ([one for each station](#first)). With `["P", "S"]` alone the stations near an event have no arrival; a warning counts them.
+- **First arrivals** at any distance are among the default phases ([one for each station](#first)). With `["P", "S"]` alone the stations near an event have no arrival; a warning counts them.
 - **A name ends** with the leg that reaches the station, P or S (`Pv410p`, not `Pv410`), or is the speed of a surface wave (`4kmps`). Any other is an error. A phase that the model cannot have is left out, with a warning.
 - **A station deeper than the event** gets no direct wave, as in ObsPy. `travel_time_table` and `travel_time_grids` have it.
 
@@ -135,7 +132,7 @@ Depths in a model count from its surface. By default that is the ground of each 
 ## Ray paths and pierce points {#rays}
 
 ```{python}
-paths = taup.ray_paths(ex.catalog, ex.inventory, ex.model, phases=["ttp", "tts"])
+paths = taup.ray_paths(ex.catalog, ex.inventory, ex.model)
 paths[["station", "arrival", "phase", "point_distance", "point_depth"]].head(4)
 ```
 
@@ -262,6 +259,7 @@ print(p.shape)  # distances, depths
 
 | ObsPy | `seis.taup` |
 |---|---|
+| Every phase by default (`ttall`) | Those that can be the first P or S (`["ttp", "tts"]`), so fewer rows; `phases="ttall"` gives every phase. `seis.taup.compat` keeps ObsPy's default |
 | `TauPyModel` | The same in `seis.taup.compat`, without the plots and planet flattening |
 | km, degrees, s/rad | m, m along the surface, s/m, but for `seis.taup.compat` |
 | `get_travel_times_geo`, `get_ray_paths_geo`, `get_pierce_points_geo` in a loop | `travel_times`, `ray_paths`, `pierce_points` of a whole catalog, in parallel |

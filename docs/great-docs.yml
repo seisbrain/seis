@@ -835,6 +835,7 @@ reference:
         - warnings.DifferentialTimeSignWarning
         - warnings.UnlinkedGroupsWarning
         - warnings.SearchEdgeWarning
+        - warnings.LocalMinimumWarning
         - warnings.PolarityCoverageWarning
         - warnings.IllConditionedWarning
         - warnings.PoorFitWarning

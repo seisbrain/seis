@@ -35,6 +35,7 @@ from seis.locate.hypoinverse import (
 )
 from seis.warnings import (
     DuplicatePickWarning,
+    LocalMinimumWarning,
     LocationFailedWarning,
     MissingStationWarning,
     PickSkippedWarning,
@@ -974,3 +975,68 @@ def test_station_delays_of_unpicked_stations_are_fine(dataset):
     cat = to_obspy(dataset.catalog)
     cat[0].picks = [p for p in cat[0].picks if p.waveform_id.station_code != "S000"]
     locate(cat[:1], dataset.inventory, dataset.model, delays=[("S000", "P", 0.1)])
+
+
+def other_minimum(catalog, data, **kw) -> list[str]:
+    """The messages of the `LocalMinimumWarning` of a location."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        hp.locate(catalog, data.inventory, data.model, **kw)
+    return [str(w.message) for w in caught if w.category is LocalMinimumWarning]
+
+
+def test_shallow_events_at_a_wrong_depth_warn():
+    """From the default start, Hypoinverse leaves shallow earthquakes
+    kilometres too deep, with small uncertainties, at an RMS that another start
+    improves clearly: one warning names them. Starts that find them give none."""
+    vp = np.array([4500.0, 5600.0, 6100.0, 6700.0, 7900.0])
+    tops = [0.0, 3000.0, 10000.0, 20000.0, 32000.0]
+    data = make_synthetic(
+        n_events=8,
+        n_stations=14,
+        model=velocity.layered_model(tops, vp, vp / 1.75),
+        station_radius=60000.0,
+        depth_range=(20.0, 300.0),
+        pick_noise=0.03,
+        seed=5,
+    )
+    truth = data.truth.set_index("event_id")["depth"]
+    with pytest.warns(LocalMinimumWarning) as caught:
+        table = hp.origin_table(
+            hp.locate(data.catalog, data.inventory, data.model, use_catalog_trial=False)
+        ).set_index("event_id")
+    wrong = table.index[(table["depth"] - truth).abs() > 2000.0]
+    assert len(wrong) >= 5
+    assert (table.loc[wrong, "depth_uncertainty"] < 1500.0).all()
+    (message,) = [str(w.message) for w in caught if w.category is LocalMinimumWarning]
+    assert message.startswith(f"{len(wrong)} event(s) at a depth that another start")
+    assert all(f"{i} (" in message for i in wrong)
+
+    starts = dict(use_catalog_trial=False, trial_depth=[500.0, 5000.0, 12000.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        good = hp.origin_table(
+            hp.locate(data.catalog, data.inventory, data.model, **starts)
+        ).set_index("event_id")
+    assert (good["depth"] - truth).abs().max() < 300.0
+    # a depth that is held, or a location without iterations, has no start
+    held = dict(use_catalog_trial=False, trial_depth=8000.0, fix_depth=True)
+    assert other_minimum(data.catalog, data, **held) == []
+    assert other_minimum(data.catalog, data, max_iterations=0) == []
+
+
+@pytest.mark.parametrize("noise", [0.0, 0.05])
+def test_well_located_events_have_no_other_minimum(noise):
+    data = make_synthetic(n_events=40, pick_noise=noise, seed=8)
+    assert other_minimum(data.catalog, data) == []
+    assert other_minimum(data.catalog, data, use_catalog_trial=False) == []
+
+
+def test_a_gradient_model_has_second_starts_too():
+    """The second starts lie below the model's top, wherever it is."""
+    data = make_synthetic(n_events=3, seed=8)
+    model = CrustModel.linear_gradient(5500.0, 0.05, reference_elevation=-2000.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = hp.locate(data.catalog, data.inventory, model, trial_depth=9000.0)
+    assert len(hp.origin_table(out)) == 3

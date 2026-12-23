@@ -351,6 +351,14 @@ class SearchEdgeWarning(QualityWarning):
     """
 
 
+class LocalMinimumWarning(QualityWarning):
+    """
+    Events that Hypoinverse located at a depth where its iterations stopped,
+    though they reach another one with a clearly lower RMS from another start,
+    as they often do for shallow earthquakes.
+    """
+
+
 class PolarityCoverageWarning(QualityWarning):
     """
     Mechanisms whose polarities constrain little: almost all of one sign
@@ -514,6 +522,7 @@ __all__ = [
     "GridFailedWarning",
     "GridSourceWarning",
     "IllConditionedWarning",
+    "LocalMinimumWarning",
     "LocationFailedWarning",
     "MagnitudeFailedWarning",
     "MechanismFailedWarning",

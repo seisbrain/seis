@@ -205,6 +205,11 @@ fn ph2dt_both(dir: &Path, inp: &str) -> (DtComparison, Vec<DtKey>, seis_hypodd::
     (cmp, unexplained, r.stats)
 }
 
+/// The codes of a station file, in its order.
+fn codes(stations: &str) -> Vec<String> {
+    parse_stations(stations).unwrap().code
+}
+
 /// Rows (oracle, port) of the same events; both must relocate the same
 /// set.
 fn matched(oracle: &RelocTable, ours: &RelocTable) -> Vec<(usize, usize)> {
@@ -616,6 +621,84 @@ fn ph2dt_min_obs_above_max_obs_matches_oracle() {
         );
         assert_eq!(stats.linked_pairs, pairs);
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// P and S of one station are at one distance, so one of them is left out
+/// when MAXOBS falls between them. Which one ph2dt keeps changes with the
+/// order of the picks in the phase file alone; the port keeps S in every
+/// order (PORTING.md, *Ties at the MAXOBS cap*; issue #83).
+#[test]
+fn ph2dt_phase_kept_at_the_cap_follows_the_file_order() {
+    require!(binary("ph2dt"), "ph2dt binary");
+    let dir = scratch("ph2dt-cap-order");
+    let n = 30;
+    // Stations 3 km apart on a line, each with a P and an S pick of both
+    // events; 25 observations are 12 stations and one phase of the next.
+    let stations: String = (0..n)
+        .map(|k| format!("S{k:02} {:.4} -120.0000\n", 36.0 + 0.03 * (k + 1) as f64))
+        .collect();
+    write_file(dir.join("station.dat"), &stations).unwrap();
+    let ctl = Ph2dtControl {
+        station_file: "station.dat".into(),
+        phase_file: "order.pha".into(),
+        config: Ph2dtConfig {
+            min_weight: 0.0,
+            max_dist: 500.0,
+            max_sep: 10.0,
+            max_ngh: 10,
+            min_lnk: 1,
+            min_obs: 1,
+            max_obs: 25,
+        },
+    };
+    write_file(dir.join("p.inp"), &format_ph2dt_inp(&ctl)).unwrap();
+    let mut kept = [Vec::new(), Vec::new()];
+    // Strides without a common factor with the 60 picks: 16 orders.
+    for stride in (1..60).filter(|s| s % 2 != 0 && s % 3 != 0 && s % 5 != 0) {
+        let mut text = String::new();
+        for event in 1..=2 {
+            text += &format!(
+                "# 2020 1 1 0 {event} 0.00 36.0000 -120.0000 8.0{event} 1.0 0 0 0 {event}\n"
+            );
+            for i in 0..2 * n {
+                let pick = i * stride % (2 * n);
+                let (k, phase) = (pick / 2, ["P", "S"][pick % 2]);
+                let time = (k + 1) as f64 * [0.5, 0.9][pick % 2] + 1.5;
+                text += &format!("S{k:02} {time:.3} 1.000 {phase}\n");
+            }
+        }
+        write_file(dir.join("order.pha"), &text).unwrap();
+        ph2dt_both(&dir, "p.inp");
+        let oracle = dt_ct_map(&read_file(dir.join("dt.ct")).unwrap());
+        let phases = parse_phase(&text, &codes(&stations)).unwrap();
+        let r = ph2dt(
+            phases.events.view(),
+            parse_stations(&stations).unwrap().view(),
+            phases.picks.view(),
+            &ctl.config,
+        )
+        .unwrap();
+        let ours = dt_ct_map(
+            &format_dt_ct(
+                r.dt.view(),
+                Col::from(&phases.events.id[..]),
+                &codes(&stations),
+            )
+            .unwrap(),
+        );
+        for (map, kept) in [oracle, ours].iter().zip(&mut kept) {
+            assert_eq!(map.len(), 25);
+            let full = map.keys().filter(|k| k.2.as_str() < "S12").count();
+            assert_eq!(full, 24, "the twelve nearest stations");
+            let last: Vec<_> = map.keys().filter(|k| k.2 == "S12").collect();
+            assert_eq!(last.len(), 1);
+            kept.push(last[0].3.clone());
+        }
+    }
+    eprintln!("phase at the cap: ph2dt {:?}, port {:?}", kept[0], kept[1]);
+    assert!(kept[0].iter().any(|p| p == "P") && kept[0].iter().any(|p| p == "S"));
+    assert!(kept[1].iter().all(|p| p == "S"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

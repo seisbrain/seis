@@ -167,13 +167,19 @@ events = pd.DataFrame(
 region = core.EventTables(events=events, focal_mechanisms=mechanisms)
 ```
 
+For your own catalog, read it with [`sio.read_events`](io.qmd#read-and-write-events), or give tables like those of the setup above: `events` with `event_id`, `time`, `latitude`, `longitude` and `depth` (m), and `focal_mechanisms` with `event_id`, `strike_1`, `dip_1` and `rake_1` (degrees, Aki & Richards).
+
+::: {.callout-important}
+Look at the nodal planes of the whole region first. If all faults have about one direction, the stresses can be tens of degrees wrong with small uncertainties, and a warning comes only if the directions are within 5° to 10° ([numbers](../about/satsi.qmd#fields)).
+:::
+
 ```{python}
 stress, planes, trade_off = satsi.stress_field(region, horizontal_spacing=8_000)
 columns = ["latitude", "longitude", "n_mechanisms", "shmax_azimuth", "shmax_uncertainty"]
 stress[columns].head().round(2)
 ```
 
-One inversion finds the stress of all cells. Beside the misfit of the slips, it keeps the differences between neighbours small, so a cell with few mechanisms is held by the cells around it. The direction of the largest horizontal compression (SHmax) on a map, with its 95 % uncertainty:
+Each row is a cell with mechanisms, at the latitude and longitude of its centre. One inversion finds the stress of all cells. Beside the misfit of the slips, it keeps the differences between neighbours small, so a cell with few mechanisms is held by the cells around it. The direction of the largest horizontal compression (SHmax) on a map, with its 95 % uncertainty:
 
 ```{python}
 #| fig-alt: "Map of cells of 8 km along two faults that cross. In each, a bar shows the direction of the largest horizontal compression, which turns from north in the west to north-east in the east, within a pair of wedges for its uncertainty."
@@ -201,15 +207,29 @@ For a map of S1 itself, take `s1_azimuth`, `s1_plunge` and `s1_uncertainty`.
 - **Cells.** `horizontal_spacing` (m) divides the map into squares, `depth_breaks` (m) the depth into layers and `time_breaks` the time, all or some of them. Take cells as small as the changes you look for: few mechanisms in a cell are no loss, as its neighbours help, but a change of the stress within a cell stays hidden. Cells without mechanisms have no row; the stress of their neighbours still passes through them.
 - **Groups of your own.** Give a label for each event with `groups` (a Series or dict by `event_id`) and the pairs of labels that are neighbours with `neighbors`. Leave a pair out where you expect a sharp change, such as across a fault or a mainshock.
 - **How strongly neighbours are drawn together.** By default `stress_field` tries many values of the `damping` and takes the one that predicts best the slips of mechanisms left out. `trade_off` lists them all, and `stress.attrs["damping"]` is the one taken. `damping=0` inverts each cell alone, which tells what the neighbours did.
-- **Uncertainties** include how far a stress may lie from what its neighbours suggest. They held a known stress in the cells of made-up regions also where it turned from cell to cell ([numbers](../about/satsi.qmd#fields)). A cell whose events are all on one fault, or in one tight cluster, has wide ones, however many they are, if its neighbours have other faults. If all faults of the region have about one direction, the stresses can be tens of degrees wrong with small uncertainties. A warning says so if the directions are within 5° to 10°, but not if they scatter more ([numbers](../about/satsi.qmd#fields)): look at the nodal planes first. At the edges of a region in which the stress turns steadily, cells with few mechanisms are drawn toward the middle, and can be more wrong than their uncertainty says.
+- **Uncertainties** include how far a stress may lie from what its neighbours suggest. They held a known stress in the cells of made-up regions also where it turned from cell to cell ([numbers](../about/satsi.qmd#fields)). A cell whose events are all on one fault, or in one tight cluster, has wide ones, however many they are, if its neighbours have other faults. At the edges of a region in which the stress turns steadily, cells with few mechanisms are drawn toward the middle, and can be more wrong than their uncertainty says.
 
-To compare the same cells before and after a mainshock:
+### Before and after a mainshock {#before-after}
+
+To find out whether the stress changed, give the two periods as groups. Without `neighbors` each stands alone:
+
+```{python}
+after = events.set_index("event_id")["time"] >= "2024-02-15"
+stress, planes, trade_off = satsi.stress_field(
+    region, groups=after.map({False: "before", True: "after"})
+)
+stress[["group", "n_mechanisms", "shmax_azimuth", "shmax_uncertainty"]]
+```
+
+Take the events of a part of the region where the stress is alike, with the same faults active in both periods.
+
+`time_breaks` divides the cells of a map in time instead. The two periods of a cell are then neighbours, drawn together like those on the map, so **a change comes out too small**. In made-up regions with a turn of 20° everywhere, the map showed 11° with 100 mechanisms in each period and 15° with 300, and the 95 % uncertainties held the truth in 83 to 89 % of the cells. Use it to see where the stress differs, not by how much:
 
 ```{python}
 stress, planes, trade_off = satsi.stress_field(
     region, horizontal_spacing=20_000, time_breaks=["2024-02-15"]
 )
-stress[["latitude", "longitude", "end_time", "shmax_azimuth", "shmax_uncertainty"]].head()
+stress[["latitude", "longitude", "start_time", "shmax_azimuth", "shmax_uncertainty"]].head()
 ```
 
 ## Let the stress choose the fault planes {#fault-planes}

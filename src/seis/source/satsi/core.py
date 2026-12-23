@@ -252,7 +252,8 @@ def stress_field(
         The percentage of the samples that the uncertainties hold.
     seed : int, default 0
         Seed of the bootstrap samples, and of the mechanisms left out in turn
-        to choose the ``damping``.
+        to choose the ``damping``. The order of the events can change which
+        samples are drawn, as another seed does, but not the ``damping``.
     max_iterations : int, default 0
         As in `stress_tensor()`. An event's planes are judged by the stress of
         its group. The ``damping`` is chosen before the first iteration.

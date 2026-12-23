@@ -92,6 +92,41 @@ def test_groups_of_ones_own():
     pd.testing.assert_frame_equal(again[VALUES], stress[VALUES])
 
 
+def test_labels_keep_their_kind():
+    """Large integers beside a float stay apart, which as floats they would
+    not; integers alone are a column of integers."""
+    _, planes, group = field([10, 10, 10], 0)
+    options = dict(n_bootstrap=0)
+    names = np.array([2**60 + 1, 2**60 + 2, 0.5], dtype=object)
+    stress, chosen, _ = satsi.stress_field(
+        tables(*planes), groups=labels(names[group]), **options
+    )
+    assert stress["group"].tolist() == names.tolist()
+    assert chosen["group"].tolist() == names[group].tolist()
+    stress, _, _ = satsi.stress_field(tables(*planes), groups=labels(group), **options)
+    assert stress["group"].dtype == np.int64
+
+
+def test_the_order_of_the_events_changes_nothing():
+    """The damping and the stresses of a catalog and of the same one
+    backwards; in a grid that goes around the globe the cells too."""
+
+    def both(catalog, **options):
+        back = catalog.replace(events=catalog.events[::-1])
+        for given in (catalog, back):
+            stress, _, trade_off = satsi.stress_field(given, n_bootstrap=0, **options)
+            yield stress.set_index("group").sort_index(), trade_off
+
+    _, planes, group = field([15] * 8, 10)
+    options = dict(groups=labels(group), neighbors=chain(8))
+    for one, other in zip(*both(tables(*planes), **options), strict=True):
+        pd.testing.assert_frame_equal(one, other, rtol=1e-6)
+    _, planes, group = field([10] * 3, 30)
+    catalog = located(planes, longitude=np.array([0.0, 120.0, -120.0])[group])
+    one, other = both(catalog, horizontal_spacing=1e7, damping=1.0)
+    pd.testing.assert_frame_equal(one[0], other[0], rtol=1e-6)
+
+
 def test_neighbours_and_the_damping():
     truth, planes, group = field([15] * 8, 10)
     catalog, given = tables(*planes), labels(group)

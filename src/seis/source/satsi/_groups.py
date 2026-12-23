@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+from pandas.api.types import infer_dtype
 
 from seis._seis import satsi as _satsi
 from seis.core import _warn, geo
@@ -66,7 +67,11 @@ def labels(
         raise ValueError("neighbors: must be pairs of labels")
     if pairs and min(map(min, pairs)) >= n_used:
         raise ValueError("neighbors: no label is one of those in groups")
-    return Groups(row, pd.DataFrame({"group": list(rows)}), _pairs(pairs))
+    names = list(rows)
+    # pandas would make floats of integers beside floats
+    dtype = object if infer_dtype(names) == "mixed-integer-float" else None
+    table = pd.DataFrame({"group": pd.Series(names, dtype=dtype)})
+    return Groups(row, table, _pairs(pairs))
 
 
 @dataclass(frozen=True)
@@ -84,6 +89,16 @@ def _limited(n_cells: float) -> int:
     if n_cells > limit:
         raise ValueError(f"the grid has {n_cells:.0f} cells, at most {limit} can be")
     return int(n_cells)
+
+
+def _eastward(longitude: np.ndarray) -> tuple[float, np.ndarray]:
+    """The longitude after the largest gap between the ``longitude`` (degrees),
+    and how far east of it each one is: events across 180 degrees are not torn
+    apart."""
+    around = longitude % 360
+    known = np.unique(around)
+    west = np.roll(known, -1)[np.argmax(np.diff(known, append=known[0] + 360))]
+    return west, (around - west) % 360
 
 
 def _squares(degrees: np.ndarray, spacing: float) -> tuple[np.ndarray, np.ndarray]:
@@ -136,14 +151,13 @@ def cells(
     directions = []
     if spacing is not None:
         latitude, longitude = origins[["latitude", "longitude"]].to_numpy(np.float64).T
-        # from the first event, as the longitudes may go across 180 degrees
-        east = geo.wrap_longitude(longitude - longitude[0])
+        west, east = _eastward(longitude)
         middle = (latitude.min() + latitude.max()) / 2
         size = geo.metres_to_degrees(spacing)
         cell, centers = _squares(latitude, size)
         directions.append(_Direction(cell, {"latitude": centers}))
         cell, centers = _squares(east, size / np.cos(np.radians(middle)))
-        centers = geo.wrap_longitude(longitude[0] + centers)
+        centers = geo.wrap_longitude(west + centers)
         directions.append(_Direction(cell, {"longitude": centers}))
     if depth_breaks is not None:
         breaks = np.asarray(depth_breaks, dtype=np.float64)

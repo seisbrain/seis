@@ -433,6 +433,34 @@ fn neighbours_help_each_other() {
     assert!(held > 0.9, "{sums:?}");
 }
 
+/// Neither the order of the mechanisms nor the numbers of the groups change
+/// the damping chosen or a stress.
+#[test]
+fn the_order_changes_nothing() {
+    let row = || {
+        let faults = |g: u64| faults_of(g, &turned(0.5, 10.0 * g as f64), 15, 10.0, 0.0, true);
+        Row::new((0..8).map(faults).collect())
+    };
+    let mut back = row();
+    let all = &mut back.all;
+    for column in [
+        &mut all.strike,
+        &mut all.dip,
+        &mut all.rake,
+        &mut all.probability,
+    ] {
+        column.invert_axis(ndarray::Axis(0));
+    }
+    let [one, other] = [row(), back].map(|row| row.run(None, &params(0)));
+    assert_eq!(one.damping, other.damping);
+    for (a, b) in one.trials.iter().zip(&other.trials) {
+        assert!((a.prediction_misfit - b.prediction_misfit).abs() < 1e-9);
+    }
+    for (a, b) in one.stresses.iter().zip(other.stresses.iter().rev()) {
+        assert!(apart(a, b) < 1e-7);
+    }
+}
+
 #[test]
 fn the_damping_is_that_which_predicts_best() {
     let truth = oblique(0.5);

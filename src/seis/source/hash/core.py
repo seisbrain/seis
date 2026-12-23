@@ -791,9 +791,9 @@ def focal_mechanisms(
         Another for events with a mechanism whose depth no location found: of the depth
         type ``"operator assigned"``, or exactly the depth of many others; and,
         with velocity models, for those less than 100 m below the top of a model
-        or above it, as depths in km are that were read as metres. A depth
-        uncertainty of 5000 m or more lets the grade show it, and gives no
-        warning.
+        or above it, as depths in km are that were read as metres. With
+        them, a depth uncertainty of 5000 m or more lets the grade show it, and
+        gives no warning.
     MissingStationWarning
         For polarities and S/P ratios at stations without coordinates, which
         are not used.

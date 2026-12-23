@@ -111,7 +111,7 @@ The grade says how well the acceptable mechanisms agree (A: at least 80 % within
 
 - Give depths in m.
 - Locate the events again where the picks allow it.
-- Else state how wrong the depths may be, 5000 m or more: the grade then shows it, and the warning goes. `depth_uncertainty` counts only for origins without an uncertainty of their own; catalogs often give a fixed depth one of 2 km, which is too small. Replace it in the origins' `depth_uncertainty`.
+- Else state how wrong the depths may be, 5000 m or more, and give `stations` and `velocity_models`: the takeoff angles are then computed for depths that vary by that much, so the grade shows it, and the warning goes. Takeoff angles of the catalog's own arrivals do not vary with the depth. `depth_uncertainty` counts only for origins without an uncertainty of their own; catalogs often give a fixed depth one of 2 km, which is too small. Replace it in the origins' `depth_uncertainty`.
 
 A single fixed depth without a depth type looks like any other, and gives no warning.
 

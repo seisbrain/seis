@@ -35,7 +35,7 @@ $$
 \delta\mathbf{m} = \gamma \sum_{j:\, s_j > \epsilon} \mathbf{v}_j \, \frac{\mathbf{u}_j^T \mathbf{b}}{s_j + 0.006} ,
 $$
 
-where $\epsilon$ is `eigtol` and $\gamma$ is `damp`, halved once the iteration count exceeds 3/5 of `itrlim` [@klein2002, p. 110]. The guide gives the undamped $\mathbf{V}\mathbf{S}^{-1}\mathbf{U}^T\mathbf{b}$; the 0.006 added to each singular value and the halving after 3/5 (the guide says the last third) are the program's (`hysol.for`), and $s_j$, $\epsilon$ and 0.006 are those of the matrix as Hypoinverse scales it, with the origin-time column as above (no unit) and the spatial columns in s/km, not the s/m that distances in m give above. The step is then limited, in this order: a step above the model top is scaled as a whole to move up by the fraction `dzair` of the depth, a depth step larger than `dzmax` is scaled by `dzmax` / ($|\delta z|$ + `dzmax`), and a step longer than `dxmax` is scaled to that length. When the RMS exceeds its smallest value so far by more than `rback`, the last step is reversed by the fraction `bacfac` (further back-steps scale it by 1 − `bacfac`) [@klein2002, p. 108]. Iteration stops when the step is shorter than `min_adjustment` or the RMS changes by less than `min_rms_change`, once both weightings have started and the depth is free (or fixed for the event), or after `max_iterations`, provided the RMS is less than `rback` above its smallest value.
+where $\epsilon$ is `eigtol` and $\gamma$ is `damp`, halved once the iteration count exceeds 3/5 of `itrlim` [@klein2002, p. 110]. The guide gives the undamped $\mathbf{V}\mathbf{S}^{-1}\mathbf{U}^T\mathbf{b}$; the 0.006 added to each singular value and the halving after 3/5 (the guide says the last third) are the program's (`hysol.for`), and $s_j$, $\epsilon$ and 0.006 are those of the matrix as Hypoinverse scales it, with the origin-time column as above (no unit) and the spatial columns in s/km, not the s/m that distances in m give above. The step is then limited, in this order: a step above the model top is scaled as a whole to move up by the fraction `dzair` of the depth, a depth step larger than `dzmax` is scaled by `dzmax` / ($|\delta z|$ + `dzmax`), and a step longer than `dxmax` is scaled to that length. When the RMS exceeds its smallest value so far by more than `rback`, the last step is reversed by the fraction `bacfac` (further back-steps scale it by 1 − `bacfac`) [@klein2002, p. 108]. Iteration stops when the step is shorter than `dquit` or the RMS changes by less than `drqt`, once both weightings have started and the depth is free (or fixed for the event), or after `itrlim`, provided the RMS is less than `rback` above its smallest value.
 
 The weight of a reading is the product
 
@@ -108,7 +108,6 @@ os.chdir("../user-guide/data/hypoinverse")
 catalog, stations, delays = hypo.io.read_inputs(
     "testone.sta", "testone.phs", delays="testone.del"
 )
-delays["s_delay"] *= 1.78
 one = hypo.locate(
     catalog,
     stations,
@@ -186,7 +185,8 @@ Hypoinverse's commands and what replaces them (lengths in m, not km). The settin
 |---|---|---|
 | `ZTR` | `trial_depths`, `fix_depth` | |
 | `MIN` | `min_picks` | |
-| `POS` | `vp_vs_ratio` | `posb` |
+| `POS` | `vp_vs_ratio` | |
+| `PSM` (ratio and constant of one model) | `vp_vs_ratio` | `posb` |
 | `SAL` | `s_velocity_model` | |
 | `DEL` | `delays` | |
 | `H71`, trials in the phase file | `start_from` | |

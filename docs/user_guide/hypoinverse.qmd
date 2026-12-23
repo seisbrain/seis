@@ -39,10 +39,10 @@ located = hypo.locate(sio.read_events("picks.xml"), sio.read_stations("stations.
 | `delays` | none | [Station delays](#station-residuals). |
 | `start_from` | `"catalog"` | An event starts at its epicentre and time; without an epicentre, or with `"station"`, below the station with the earliest P. |
 | `trial_depths` | none | Depth at which every event starts (m below the model top); of several, the result with the smallest residuals stays. Without it, an event starts at its own depth, or at 5000 m if it has none or one above the model. The result can depend on it, above all for [shallow events](#shallow-events). |
-| `fix_depth` | False | Hold the depth at the start. An origin above the model, such as that of an event under a mountain, is held at the model top. |
-| `min_picks` | 4 | Fewest picks with some weight that locate an event. |
+| `fix_depth` | False | Hold the depth at the start. An origin above the model, such as that of an event under a mountain, is held at the model top. An event without a depth is not located: give `trial_depths`. |
+| `min_picks` | 4 | Fewest picks that locate an event. Those count that keep a weight above 0.1, where the mean weight is 1. |
 | `reading_error` | 0.1 | Error of a pick (s) from which ERH and ERZ are computed, whatever the picks' own uncertainties. |
-| `full_weight_distance` | 50000 | Stations count fully up to this distance (m), less beyond it and not at all from three times it. |
+| `full_weight_distance` | 50000 | Least scale distance of the distance weights (m): this one, or that of the second closest station where it is farther. With the default `disw1` and `disw2` of the [settings](#settings), stations count fully up to it, less beyond it and not at all from three times it. |
 
 Hypoinverse's other parameters go in `settings` by its own names, only those you change: `settings={"dxfix": 10000.0}`. [All settings](#settings).
 
@@ -50,7 +50,15 @@ The default `full_weight_distance` is for a dense local network. In a sparse reg
 
 ## Read the results
 
-Each located event gets a new preferred origin (RMS in `quality.standard_error`, ERH, the horizontal error, in `origin_uncertainty.horizontal_uncertainty`, ERZ, the depth error, in `depth_errors.uncertainty`) whose arrivals carry residual, weight, distance, azimuth and takeoff angle.
+Each located event gets a new preferred origin whose arrivals carry residual, weight, distance, azimuth and takeoff angle. The errors are in m and s, one standard deviation:
+
+| Hypoinverse | Column of `origins` | In ObsPy |
+|---|---|---|
+| RMS residual | `standard_error` | `quality.standard_error` |
+| ERH, horizontal | `horizontal_uncertainty` | `origin_uncertainty.horizontal_uncertainty` |
+| ERZ, depth | `depth_uncertainty` | `depth_errors.uncertainty` |
+
+A held depth has no uncertainty (NaN, in ObsPy None).
 
 ::: {.callout-important}
 ## What ERH and ERZ leave out
@@ -94,7 +102,7 @@ Warnings: `MissingStationWarning`, `AdjustedWarning`, `PickSkippedWarning` (reje
 
 ## Find the events that were not located {#relocated-or-unchanged}
 
-An event that fails, has fewer than `min_picks` readings or moves so far that its second closest station is 250 km away (`d2far`) keeps its input preferred origin. `LocationFailedWarning` lists them; afterwards, compare the preferred origin ids:
+An event that fails, has fewer than `min_picks` readings or moves so far that its second closest station is 250 km away (`d2far`) keeps its input preferred origin. `LocationFailedWarning` lists them, and a comment of the event, not of an origin, says why:
 
 ```{python}
 import warnings
@@ -109,8 +117,8 @@ with warnings.catch_warnings():
     out = hypo.locate(cat, ex.inventory, ex.model)
 
 
-kept = out.events["preferred_origin_id"] == cat.events["preferred_origin_id"]
-print(out.events.loc[kept, "event_id"].tolist())
+left = out.events.explode("comments").dropna(subset="comments")
+print(left["comments"].value_counts().to_string())
 ```
 
 A located event's preferred origin has a new id and method `smi:local/seis/method/hypoinverse`.
@@ -282,7 +290,6 @@ os.chdir("data/hypoinverse")
 catalog, stations, delays = hypo.io.read_inputs(
     "testone.sta", "testone.phs", delays="testone.del"
 )
-delays["s_delay"] *= 1.78  # what the command POS does with the delays
 one = hypo.locate(
     catalog, stations, "gey.crh", delays=delays, start_from="station",
     vp_vs_ratio=1.78,  # the commands POS, DIS, DI1, RMS and WET
@@ -301,8 +308,49 @@ os.chdir("../..")
 ```
 
 - An event starts from the location in its header, where there is one. Hypoinverse starts below a station unless told otherwise (`H71`): `start_from="station"`.
+- Read all the same: the trial of a terminator line, which goes before that of the header, and delays, which count for S times the `vp_vs_ratio`. Errors that name the event or station: a fix code (`-`, `X`, `O`), a trial depth without an epicentre, a pick of a station with a weight between 0 and 1, and network codes in one of the files only.
+- Picks of a station with the weight 0 are rejected.
 - A file may have several cards of a station, one for each channel: `locate` uses the first P and the first S of a station, Hypoinverse all.
-- The other readers and writers give and take one file as it is: [reference](../reference/index.qmd#hypoinverse-files).
+- The other readers give one file as it is: [reference](../reference/index.qmd#hypoinverse-files).
+
+To run Hypoinverse itself on your data, write its files from what `locate` takes:
+
+```{python}
+import tempfile
+from pathlib import Path
+
+folder = Path(tempfile.mkdtemp())
+hypo.io.write_stations(ex.inventory, folder / "my.sta")
+hypo.io.write_archive(ex.catalog, ex.inventory, folder / "my.phs")
+hypo.io.write_crh(ex.model, folder / "my_P.crh")
+hypo.io.write_crh(ex.model, folder / "my_S.crh", wave="S")
+```
+
+Its commands for them, which start each event at its origin in the catalog, as `locate` does:
+
+```text
+200 T 1900 0
+LET 5 2 3 2 2
+H71 1 3 3
+STA 'my.sta'
+CRH 1 'my_P.crh'
+CRH 2 'my_S.crh'
+SAL 1 2
+ZTR 5
+MIN 4
+ERR 0.1
+REP F F
+COP 3
+CAR 1
+PHS 'my.phs'
+PRT 'my.prt'
+SUM 'my.sum'
+ARC 'my.arc'
+LOC
+STO
+```
+
+The events are numbered by their place in the catalog, from 1. `write_delays` writes the station delays, one for P and S as in Hypoinverse's file (command `DEL`).
 
 ## Coming from Hypoinverse
 
@@ -315,16 +363,16 @@ os.chdir("../..")
 
 ## Settings
 
-The names are Hypoinverse's, the defaults too; lengths are in m, times in s. A setting that the call does not use is an error.
+The names are Hypoinverse's, the defaults too; lengths are in m, times in s. The settings of depth steps (`dxfix`, `dzmax`, `dzair`) have no effect with `fix_depth`.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `itrdis` | 4 | Iteration from which far stations count less. |
 | `disw1` | 1 | They count less from this times the scale distance, which is `full_weight_distance` or the distance of the second closest station, whichever is larger; |
 | `disw2` | 3 | and not at all from this times it. |
-| `itrdi1` | 100 | Iteration from which another such rule holds until `itrdis`: 1 for the first iterations, 100 for never. |
-| `discu1` | 50000 | Smallest scale distance (m) of that rule, |
-| `disw11` | 3 | its first |
+| `itrdi1` | 100 | Iteration from which another such rule holds, for the stations that the first one leaves at full weight, so for all before `itrdis`. With 100 it holds only in locations that take more iterations. |
+| `discu1` | 50000 | Least scale distance (m) of that rule. This and the next two have no effect before iteration `itrdi1`. |
+| `disw11` | 3 | Its first |
 | `disw21` | 6 | and its second factor. |
 | `itrres` | 4 | Iteration from which large residuals count less. |
 | `rmscut` | 0.16 | They are compared with the RMS residual, or with this (s) if it is larger: |
@@ -332,11 +380,11 @@ The names are Hypoinverse's, the defaults too; lengths are in m, times in s. A s
 | `rmsw2` | 3 | none from this times it. |
 | `ljunk` | False | Locate an event without these two rules where they would leave fewer than 4 picks, instead of giving it up. |
 | `weight_thresholds` | (0.05, 0.1, 0.2, 0.4) | Largest uncertainties (s) of the weight codes 0 to 3; a pick above the last is not used. The name is seis's, as Hypoinverse reads codes. |
-| `wtvals` | (1.0, 0.75, 0.5, 0.25) | Weights of the codes 0 to 3. |
+| `wtvals` | (1.0, 0.75, 0.5, 0.25) | Weights of the codes 0 to 3. Without pick uncertainties every pick has code 0. |
 | `swt` | 1 | Weight of S beside P. |
 | `posb` | 0 | Constant (s) added to the S times that `vp_vs_ratio` gives, for a `CrustModel` only. |
-| `ielmin` | -120 | Lowest station (m above sea level) that counts for the [depth datum](#depth-datum). |
-| `itrlim` | 20 | Iterations after which the location ends as soon as the RMS is near its smallest value, with the remark `#`. It is no hard limit. |
+| `ielmin` | -120 | Lowest station (m above sea level) that counts for the [depth datum](#depth-datum). No effect in a gradient model, which has none. |
+| `itrlim` | 20 | Iterations, 1 or more with `fix_depth`, after which the location ends as soon as the RMS is near its smallest value, with the remark `#`. It is no hard limit. |
 | `dquit` | 40 | A step shorter than this (m) ends the location, |
 | `drqt` | 0.001 | and so does a change of the RMS by less than this (s). |
 | `dxfix` | 7000 | The depth stays at the start until a step of the epicentre is shorter than this (m). |

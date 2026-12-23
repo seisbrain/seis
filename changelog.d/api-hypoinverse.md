@@ -16,8 +16,15 @@
   | `**hypo.HYPOINVERSE_DEFAULTS` | `trial_depths=7000.0, reading_error=0.15` |
   | `DEFAULTS` | the signature and `SETTINGS` |
 - Hypoinverse: a `CrustModel` of the P velocities needs `vp_vs_ratio` or `s_velocity_model`, as a CRH file does. Without them the S times were 1.73 times those of P, whatever the rocks.
-- Hypoinverse: `fix_depth=True` with `start_from="station"` needs `trial_depths`: it held every event at 5000 m. A latitude or longitude of exactly 0 is a position, and no longer counts as missing.
-- `hypo.io.read_inputs` gives a catalog, a station table and a table of delays, which `hypo.locate` takes. Several cards of a station count as one there, the first P and the first S.
+- Hypoinverse: `fix_depth=True` with `start_from="station"` needs `trial_depths`: it held every event at 5000 m. An event of a catalog without a depth is not located with `fix_depth=True`, for the same reason. An `itrlim` of 0 with it is an error: the depth moved. A latitude or longitude of exactly 0 is a position, and no longer counts as missing.
+- `hypo.io.read_inputs` gives a catalog, a station table and a table of delays, which `hypo.locate` takes. Several cards of a station count as one there, the first P and the first S. Picks of a channel of weight 0 are rejected. What a catalog cannot hold is an error that names the event or station: fix codes, a trial depth without an epicentre, picks of a station with a weight between 0 and 1, and files of which one lacks network codes (the option `letters`).
+- Hypoinverse: a comment of an event that was not located says why, in words that tell too few picks, too few channels and picks without weight apart. They were all "not enough usable readings".
+- `hypo.io.write_stations`, `write_archive`, `write_crh` and `write_delays` take what `hypo.locate` takes, in place of columns of the files: `hypo.io.write_archive(catalog, stations, "my.phs")`. The guide runs Hypoinverse on them.
+- `delays=` as a table: an unknown column is an error, also in `seis.locate.nonlinloc.locate`.
+- Hypoinverse: of several `trial_depths`, a location that ends far from the stations (`d2far`) no longer hides a usable one with larger residuals. The event counted as not located.
+- Hypoinverse: an `eigtol` of 0 and `wtvals` of zeros alone are errors. With the first an unresolved depth had an uncertainty of exactly 0 m.
+- `hypo.io.read_crh` gives the `CrustModel` alone, for `hypo.locate(catalog, stations, model, vp_vs_ratio=1.75)`, without its name.
+- `hypo.io.read_archive` has the column `header_depth_type`: `G` for depths below sea level (`GEO T`), `M` for those below the top of the model.
 
 ### Removed
 

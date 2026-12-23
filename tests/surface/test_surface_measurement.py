@@ -577,32 +577,48 @@ def test_noise_has_no_curve():
 
 
 @pytest.mark.parametrize("lags", [False, True])
-def test_the_time_that_a_record_must_reach(truth, lags):
-    """The warning names it, and a record of that length has all periods."""
+def test_a_record_too_short_to_tell_the_noise(truth, lags):
+    """Whatever the longest period asked for, no period is left out for it. The
+    ``snr`` is NaN, ``min_snr`` is not applied, and the uncertainty leaves the
+    noise out."""
     x = noisy(pulse(truth, 500e3, first=0), 0.01, np.random.default_rng(6))
     periods = np.geomspace(10.0, 40.0, 5)
 
-    def measured(until):
+    def measured(until, periods=periods, **kw):
         if lags:
             waves, when = correlations(x[: until + 1], first=0), {}
         else:
             waves, when = record(x[: until + 1], start=0), {"origin_time": ORIGIN}
-        return surface.measure_dispersion(waves, periods, distance=500e3, **when)
+        got = surface.measure_dispersion(waves, periods, distance=500e3, **when, **kw)
+        return got.set_index("period")
 
-    named = "to 800 s " + ("of lag" if lags else "after the origin")
-    with pytest.warns(sw.PeriodSkippedWarning, match=named):
-        assert len(measured(650)) < 5
-    assert len(measured(800)) == 5
-    assert 800 < 500e3 / 2000 + 14 * 40  # (as the docstring has it)
+    whole, short = measured(810), measured(400, min_snr=20.0)
+    assert 810 == 500e3 / 2000 + 14 * 40  # (as the docstring has it)
+    assert len(whole) == len(short) == 5
+    assert whole.snr.notna().all() and short.snr.isna().all()
+    assert np.abs(short.velocity / whole.velocity - 1.0).max() < 0.02
+    assert (short.uncertainty > 0).all()
+    for few in (periods[:1], periods[:3]):
+        assert measured(400, few).index.tolist() == few.tolist()
+
+
+def test_a_curve_starts_where_the_noise_is_known():
+    """A pulse of 2 to 5 s in a record too short to tell the noise at 7 s and
+    more, where the strongest maximum is noise."""
+    t = np.arange(0, 180.25, 0.25) - 62.5
+    x = np.cos(2 * np.pi * 0.35 * t) * np.exp(-0.5 * (t / 1.8) ** 2)
+    x += 0.08 * np.random.default_rng(142).normal(size=len(t))
+    waves = correlations(x, first=0, step=0.25)
+    periods = [2.5, 3, 3.5, 7, 10, 12, 16]
+    got = surface.measure_dispersion(waves, periods, distance=200e3)
+    known = got[got.snr.notna()]
+    assert known.period.tolist() == [2.5, 3.0, 3.5]
+    np.testing.assert_allclose(known.velocity, 3200.0, rtol=0.03)
 
 
 def test_why_periods_and_records_are_left_out(truth):
     x = pulse(truth, 400e3, first=-600)
     call = {"distance": 400e3, "origin_time": ORIGIN}
-    # nothing but the wave: no noise to compare it with
-    with pytest.warns(sw.PeriodSkippedWarning, match="10 period.*give longer records"):
-        got = surface.measure_dispersion(record(x[660:820], start=60), PERIODS, **call)
-    assert got.empty and got.period.dtype == np.float64
     # records that miss a part of it, or are broken, or silent
     late, early = record(x[700:], start=100), record(x[:700], start=-600)
     broken = record(np.where(np.arange(2048) == 900, np.nan, x), start=-600)
@@ -613,7 +629,8 @@ def test_why_periods_and_records_are_left_out(truth):
         (record(np.zeros(2048), start=-600), sw.PeriodSkippedWarning, "min_snr"),
     ):
         with pytest.warns(category, match=text):
-            assert surface.measure_dispersion(bad, PERIODS, **call).empty
+            got = surface.measure_dispersion(bad, PERIODS, **call)
+        assert got.empty and got.period.dtype == np.float64
     # too near
     with pytest.warns(sw.PeriodSkippedWarning, match="wavelengths from the source"):
         got = surface.measure_dispersion(

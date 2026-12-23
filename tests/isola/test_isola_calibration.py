@@ -211,8 +211,8 @@ def test_nonstationary_noise():
 )
 def test_band_passed_errors(rate, covariance, noise_windows, motion, low, high):
     """Noise band-passed to 0.02-0.08 Hz in a 160-sample window: a noise
-    record of four windows (`moment_tensors`' default where the data have
-    it) is the least biased; one window, and the residual covariances,
+    record of four windows is the least biased; one window, and the
+    residual covariances,
     understate the errors up to 1.6 times at 1 Hz and 2 at 2 Hz, where
     the band spans fewer samples' worth of correlation in a tenth of the
     record, or on velocity records (integrated inside: white noise in

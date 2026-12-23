@@ -360,9 +360,8 @@ class TestComponents:
         lanes = _lanes.lanes(seis.spool(components["jump"]))
         (comps,) = lanes.by_instrument.values()
         origin = (T0 + 45.0).ns
-        found = _catalog._select(lanes, comps, 100.0, origin, 800, False, None)
-        assert found is not None
-        _, trio = found
+        trio = _catalog._select(lanes, comps, origin, 800, 0)
+        assert trio is not None
         assert len({first for _, first, _ in trio}) == 1
 
     def test_cluster(self, tmp_path):

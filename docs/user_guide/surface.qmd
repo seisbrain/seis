@@ -210,7 +210,7 @@ curves = surface.measure_dispersion(
 )
 ```
 
-- **Cut the records long enough:** from the origin time to the distance over `min_velocity` plus 14 times the longest period. At 500 km, with the default of 2000 m/s and periods to 40 s, that is 810 s. The noise after the wave tells how strong it is; if there is too little, a warning says how long the record has to be.
+- **Cut the records long enough:** from the origin time to the distance over `min_velocity` plus 14 times the longest period. At 500 km, with the default of 2000 m/s and periods to 40 s, that is 810 s. The noise after the wave tells how strong it is. Where the record is too short to tell the noise, `snr` is NaN, `min_snr` isn't applied, and `uncertainty` leaves the noise out; `curves.dropna(subset="snr")` takes such rows away.
 - **Love waves take one earthquake at a time**, as T is another direction for each: rotate its records to its back azimuth, then measure them with `distance` and `origin_time`, as above.
 :::
 
@@ -546,7 +546,7 @@ for ink, muted, paper, colors in themes.values():
 |---|---|
 | how far off the start model may be | `vs_uncertainty` in m/s, for all layers or each (default: 0.4 of its Vs) |
 | that a layer is known | a `vs_uncertainty` of 0 for it |
-| over what depth its errors are alike | `smoothing_length` in m; longer is smoother (default: 1/40 of the longest wave) |
+| over what depth its errors are alike | `smoothing_length` in m; longer is smoother (default: 1/40 of the longest wave; it follows the longest period, so give a length when you compare inversions of different curves) |
 | that there is a sharp boundary | a jump in the start model there; it stays, as only the change is smooth |
 | that P velocity and density are known, or the ground is under water | `vp_rule="fixed"` |
 

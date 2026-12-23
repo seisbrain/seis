@@ -27,7 +27,15 @@ from seis._seis import qseis as _qseis
 from seis.core._checks import positive
 from seis.core._params import Defaults
 from seis.core.velocity import _check_density, _check_metres, _layer_table
-from seis.greens._engine import axis, rate_groups
+from seis.greens._engine import (
+    LEAD_PERIODS,
+    MAX_FREQUENCY_FRACTION,
+    MIN_LEAD_PERIODS,
+    axis,
+    check_duration,
+    default_duration,
+    rate_groups,
+)
 from seis.greens._store import MODEL_COLUMNS, Store, layered_block
 
 __all__ = [
@@ -65,25 +73,6 @@ LIMITS = MappingProxyType(dict(_qseis.LIMITS))
 #: ``legacy_qseis``, a block's ``max_frequency`` is this over τ.
 MAX_FREQUENCY_TAU = float(_qseis.MAX_FREQUENCY_TAU)
 
-#: The highest ``max_frequency``, and its default, as a fraction of a
-#: block's sampling rate: half the Nyquist frequency, where the taper above
-#: it reaches the Nyquist frequency.
-MAX_FREQUENCY_FRACTION = float(_qseis.MAX_FREQUENCY_FRACTION)
-
-#: The shortest time from a trace's first sample to its first P arrival, in
-#: periods of ``max_frequency``: the band-limited response rings before
-#: the arrival, and the traces lose what rings more than a sample before
-#: their first sample. A step loses at most 1 % of itself from one period
-#: on (0.1 % from one and a half); whole-space traces lost up to 1.8 % of
-#: their peak at one period.
-MIN_LEAD_PERIODS = float(_qseis.MIN_LEAD_PERIODS)
-
-#: `compute()`'s default lead, in periods of the lowest ``max_frequency``
-#: of a store: a step then loses 0.01 % of itself, whole-space traces
-#: lost under 0.1 % of their peak, and an explosion's static displacement
-#: kilometres away, far below the peak, under 1 % of itself (7 % at two
-#: periods).
-LEAD_PERIODS = 4.0
 
 #: The basis components, in the order `compute()` gives them by default.
 COMPONENTS = tuple(_qseis.COMPONENTS)
@@ -173,9 +162,8 @@ def compute_arrays(
     sampling_rate : float
         Hz.
     duration : float, optional
-        Length of every trace (s); if None, long enough for the slowest
-        wave of the model to cross the largest source-receiver distance,
-        plus a quarter.
+        Length of every trace (s); if None, to 1.25 times the time of the
+        slowest wave after the origin time.
     components : sequence of str, optional
         Basis components (`COMPONENTS`); all fifteen if None.
     max_frequency : float, optional
@@ -246,10 +234,9 @@ def compute_arrays(
             )
     rate = positive("sampling_rate", sampling_rate)
     dt = 1.0 / rate
-    starts = _starts(t0, sd, rd, d, params)
-    default = duration is None
-    if default:
-        duration = _default_duration(model, sd, rd, d, starts)
+    if duration is None:
+        starts = _starts(t0, sd, rd, d, params)
+        duration = default_duration(model[1], model[2], sd, rd, d, -starts, rate)
     dur = positive("duration", duration)
     samples = dur * rate
     if not samples < LIMITS["max_samples"]:
@@ -257,9 +244,7 @@ def compute_arrays(
             f"duration × sampling_rate ({samples:g} samples) is more than the limit "
             f"{LIMITS['max_samples']}"
         )
-    # A default duration rounds up, so that the window reaches the
-    # slowest wave.
-    n = max(2, (math.ceil(samples) if default else round(samples)) + 1)
+    n = max(2, round(samples) + 1)
     out = _qseis.compute(
         model, sd, rd, d, names, dt, n, t0=t0, layers=not gradients, **params
     )
@@ -280,19 +265,6 @@ def _starts(t0, sd, rd, d, params) -> np.ndarray:
     t_reduce = float(params.get("t_reduce", DEFAULTS["t_reduce"]))
     start = t_start + (d / t_reduce if t_reduce > 0 else 0.0 * d)
     return np.broadcast_to(start, (len(sd), len(rd), len(d)))
-
-
-def _default_duration(model, sd, rd, d, starts) -> float:
-    """Time for the slowest wave of the model to cross each trace's
-    source-receiver distance, plus a quarter, less its start: the longest
-    over the traces."""
-    vp, vs = model[1], model[2]
-    slowest = float(np.min(np.where(vs > 0.05 * vp, vs, vp)))
-    if not (math.isfinite(slowest) and slowest > 0):
-        raise ValueError("vp and vs must be positive")
-    dz = np.abs(sd[:, None] - rd[None, :])[:, :, None]
-    arrival = 1.25 * np.hypot(d[None, None, :], dz) / slowest
-    return float(np.max(arrival - starts))
 
 
 def p_times(
@@ -418,11 +390,11 @@ def compute(
         ``(from_distance, rate)`` rows; each run of distances of one rate
         (and duration) forms one block.
     duration : float, callable or array_like, optional
-        Trace length (s), given the same ways; if None, long enough for
-        the slowest wave of the model to cross the largest
-        source-receiver distance, plus a quarter. A block's ``static`` is
-        its last sample, the final displacement only once every wave has
-        passed.
+        Trace length (s) from ``lead`` before the first P arrival on, given
+        the same ways; if None, to 1.25 times the time that the slowest
+        wave of the model takes over the largest source-receiver distance
+        after that arrival. A block's ``static`` is its last sample, the
+        final displacement only once every wave has passed.
     components : sequence of str, optional
         Basis components (`COMPONENTS`: ``ZSS`` ... ``REX`` for moment
         tensors, ``ZVF`` ... ``THF`` for forces); all fifteen if None.
@@ -518,8 +490,8 @@ def compute(
     Raises
     ------
     ValueError
-        For bad values, a model without density or Q, a window in which no
-        wave arrives, or a size above `LIMITS`.
+        For bad values, a model without density or Q, a ``duration`` that
+        ends before the first P arrival, or a size above `LIMITS`.
 
     Notes
     -----
@@ -576,6 +548,10 @@ def compute(
     model = {c if c != "top" else "depth": table[c].to_numpy() for c in MODEL_COLUMNS}
     blocks, sampling = [], []
     for idx, rate, dur in groups:
+        check_duration(dur, lead)
+        length = dur or default_duration(
+            model["vp"], model["vs"], sd, rd, d[idx], lead, rate
+        )
         # The first P through the sublayers of the block's runs.
         tp = p_times(
             table,
@@ -592,7 +568,7 @@ def compute(
             distances=d[idx],
             receiver_depths=rd,
             sampling_rate=rate,
-            duration=dur,
+            duration=length,
             components=components,
             max_frequency=max_frequency,
             t0=tp - lead,

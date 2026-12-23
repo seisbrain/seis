@@ -31,6 +31,7 @@ import seis.source.isola as isola
 from seis.core import tables as T
 from seis.core._lanes import lanes
 from seis.core.stations import channel_table
+from seis.exceptions import GreensStoreError
 from seis.warnings import (
     ChannelSkippedWarning,
     CoarseStoreWarning,
@@ -477,7 +478,7 @@ def test_store_from_the_velocity_model():
 
 def test_store_of_a_trial_grid_from_the_velocity_model(monkeypatch):
     """A 5 x 5 grid of trial sources, 125 source-station distances: the
-    store is computed on a grid of distances at most an eighth of the
+    store is computed on a grid of distances at most a tenth of the
     shortest S wavelength (less for sources shallower than 8 km) and a
     tenth of the distance from the shallowest source apart, and
     interpolated. The true source is recovered; a store that cannot be
@@ -505,10 +506,10 @@ def test_store_of_a_trial_grid_from_the_velocity_model(monkeypatch):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         out = isola.moment_tensors(catalog(), STATIONS, MODEL, d.stream, **kw)
-    # 125 source-station distances over 32 km: a grid of 10, 3.6 km
-    # apart (an eighth of 2.9 km/s at 0.1 Hz; the source at 8 km)
+    # 125 source-station distances over 32 km: a grid of 13, 2.9 km
+    # apart (a tenth of 2.9 km/s at 0.1 Hz; the source at 8 km)
     (grid,) = asked
-    assert len(grid) == 10 and np.diff(grid).max() <= 2900.0 / 0.1 / 8 + 1e-6
+    assert len(grid) == 13 and np.diff(grid).max() <= 2900.0 / 0.1 / 10 + 1e-6
     fm = out[0].preferred_focal_mechanism()
     error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
     assert error < 0.02, error
@@ -572,37 +573,15 @@ def test_store_of_a_station_near_the_epicentre():
 
 
 def test_store_beyond_hspec96s_limit(monkeypatch):
-    """A store hspec96 refuses (its work limit) is computed again with
-    distances an eighth of the wavelength apart whatever the depth, with
-    a `CoarseStoreWarning` naming the event; if that fails too, the
-    error names the event, its stations and both refusals."""
+    """The error names the event, its stations and what to give."""
     from seis.greens import hspec96
 
-    d = dataset()
-    kw = QUICK | dict(depths=[4000.0, TRUE_DEPTH], n_samples=0, n_bootstrap=0)
-    kw |= dict(horizontal_spacing=1500.0, search_radius=1500.0, mode="full")
-    hspec = hspec96.compute
-    asked = []
+    def refuse(*args, **kwargs):
+        raise ValueError("the request needs about 2e10 wavenumber evaluations")
 
-    def limited(*args, **kwargs):
-        asked.append(len(kwargs["distances"]))
-        if len(asked) == 1 or fail:
-            raise ValueError("the request needs about 8e9 wavenumber evaluations")
-        return hspec(*args, **kwargs)
-
-    monkeypatch.setattr(hspec96, "compute", limited)
-    fail = False
-    with pytest.warns(CoarseStoreWarning, match="isola-test/0"):
-        out = isola.moment_tensors(catalog(), STATIONS, MODEL, d.stream, **kw)
-    assert asked[1] < asked[0]  # an eighth, not a sixteenth, of the wavelength
-    fm = out[0].preferred_focal_mechanism()
-    error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
-    assert error < 0.02, error
-    fail = True
-    with pytest.raises(ValueError, match=r"isola-test/0.*XX\.A.*store=") as e:
-        isola.moment_tensors(catalog(), STATIONS, MODEL, d.stream, **kw)
-    message = str(e.value)  # each refusal: of either band, on either distances
-    assert message.count("8e9") == 4 and f"at {asked[-1]} distances" in message
+    monkeypatch.setattr(hspec96, "compute", refuse)
+    with pytest.raises(GreensStoreError, match=r"isola-test/0.*XX\.A.*2e10.*store="):
+        isola.moment_tensors(catalog(), STATIONS, MODEL, dataset().stream, **QUICK)
 
 
 @pytest.mark.parametrize(
@@ -622,12 +601,11 @@ def test_model_without_layers(model):
         isola.moment_tensors(catalog(), STATIONS, model, d.stream, **QUICK)
 
 
-@slow  # 90 s; test_what_hspec96_refuses looks at the requests alone
-@pytest.mark.parametrize("narrow", [False, True])
-def test_tensor_of_stations_at_many_depths(monkeypatch, narrow):
+@slow  # 90 s
+def test_tensor_of_stations_at_many_depths():
     """The case of #138: noise-free records of six stations, each from exact
     Green's functions at its own depths, give the tensor to 2 % (measured 1
-    %), with the band that hspec96 is asked for first or the lower one."""
+    %)."""
     import seis
     from seis import greens
     from seis.core.geo import gps2dist_azimuth
@@ -659,15 +637,6 @@ def test_tensor_of_stations_at_many_depths(monkeypatch, narrow):
             lead=15.0,
         )
         patches += greens.seismograms(exact, src, one, quantity="velocity")
-    compute, bands = greens.hspec96.compute, []
-
-    def limited(*args, **kwargs):
-        if narrow and kwargs["max_frequency"] == 1.25:
-            raise ValueError("the request needs about 8e9 wavenumber evaluations")
-        bands.append(kwargs["max_frequency"])
-        return compute(*args, **kwargs)
-
-    monkeypatch.setattr(greens.hspec96, "compute", limited)
     out = isola.moment_tensors(
         catalog(),
         stations,
@@ -681,16 +650,12 @@ def test_tensor_of_stations_at_many_depths(monkeypatch, narrow):
     fm = out[0].preferred_focal_mechanism()
     error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
     assert error < 0.02, error
-    (band,) = bands
-    assert 0.4 < band < 0.8 if narrow else band == 1.25
 
 
-def test_narrower_band_in_a_short_window(monkeypatch):
-    """The store of the narrower band starts two periods before the first
-    arrival, also where the window is short: the tensor is within 0.1 %
-    (measured 0.02 %; 0.18 % with hspec96's lead, a twentieth of the
-    window). A source shorter than the band gives no warning: what the band
-    lacks is filtered out."""
+def test_a_short_window():
+    """The tensor from a window of 30 s and the store that is computed for it
+    is within 0.1 %. A source shorter than its band gives no warning: what the
+    band lacks is filtered out."""
     import seis
     from seis import greens
     from seis.core.geo import gps2dist_azimuth
@@ -710,8 +675,7 @@ def test_narrower_band_in_a_short_window(monkeypatch):
     dist = gps2dist_azimuth(0.0, 0.0, stations["latitude"], stations["longitude"])[0]
     stf = dict(source_time_function="triangle", duration=1.0)
     src = greens.source(0.0, 0.0, TRUE_DEPTH, T0, moment_tensor=TRUTH, **stf)
-    compute, asked = greens.hspec96.compute, []
-    exact = compute(
+    exact = greens.hspec96.compute(
         MODEL,
         source_depths=[TRUE_DEPTH],
         receiver_depths=[0.0],
@@ -721,14 +685,6 @@ def test_narrower_band_in_a_short_window(monkeypatch):
         lead=15.0,
     )
     patches = greens.seismograms(exact, src, stations, quantity="velocity")
-
-    def limited(*args, **kwargs):
-        if kwargs["max_frequency"] == 1.25:
-            raise ValueError("the request needs about 8e9 wavenumber evaluations")
-        asked.append(kwargs)
-        return compute(*args, **kwargs)
-
-    monkeypatch.setattr(greens.hspec96, "compute", limited)
     with warnings.catch_warnings():
         warnings.simplefilter("error", ShortSourceWarning)
         out = isola.moment_tensors(
@@ -749,8 +705,6 @@ def test_narrower_band_in_a_short_window(monkeypatch):
     fm = out[0].preferred_focal_mechanism()
     error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
     assert error < 0.001, error
-    (kw,) = asked
-    assert np.isclose(kw["max_frequency"], 0.4) and np.isclose(kw["lead"], 5.0)
 
 
 @pytest.mark.parametrize(
@@ -827,27 +781,14 @@ def test_noise_covariance_and_receiver_depth():
             for tr in padded
         ]
     )
-    out = run(catalog(), STATIONS, noisy, covariance="noise", n_bootstrap=0)
+    noise = dict(covariance="noise", noise_duration=110.0)
+    out = run(catalog(), STATIONS, noisy, **noise, n_bootstrap=0)
     fm = out[0].preferred_focal_mechanism()
     np.testing.assert_allclose(tensor_of(fm), TRUTH, atol=0.02 * np.linalg.norm(TRUTH))
-    # a station with less noise cuts the others': the warning says how much
-    first = noisy[0].stats.station
-    shorter = obspy.Stream(
-        [tr.slice(T0 - 110) if tr.stats.station == first else tr for tr in noisy]
-    )
-    with pytest.warns(
-        MissingWaveformWarning,
-        match=rf"XX\.{first} \(.*: 220 samples, others up to 241; a window is 200\)",
+    with pytest.raises(
+        ValueError, match=r"^noise_duration: needed .* window_length, 400"
     ):
-        isola.moment_tensors(
-            catalog(),
-            STATIONS,
-            None,
-            shorter,
-            store=d.store,
-            covariance="noise",
-            **QUICK | dict(n_samples=0, n_bootstrap=0),
-        )
+        run(catalog(), STATIONS, noisy, covariance="noise")
     with pytest.warns(MissingWaveformWarning, match=r"5 station.*noise before"):
         isola.moment_tensors(
             catalog(),
@@ -855,7 +796,7 @@ def test_noise_covariance_and_receiver_depth():
             None,
             d.stream,
             store=d.store,
-            covariance="noise",
+            **noise,
             **QUICK,
         )
     a = run(receiver_depth=0.0, n_samples=0, n_bootstrap=0)
@@ -897,16 +838,19 @@ def test_stations_without_an_elevation_are_at_sea_level(result):
 
 
 def test_records_need_one_rate_and_aligned_components():
-    """A station whose components differ in rate or start is left out."""
+    """Components of several rates are an error, and a station whose components
+    differ in start is left out."""
     d = dataset()
     a = d.stream.select(station="A")
     other = d.stream.select(station="[BCDE]")
     slow = obspy.Stream([restated(a[0], sampling_rate=1.0), *a[1:]])
     late = obspy.Stream([restated(a[0], starttime=a[0].stats.starttime + 0.3), *a[1:]])
-    for bad in (slow, late):
+    with pytest.raises(ValueError, match="sampling rates of 1 and 2 Hz"):
+        run(catalog(), STATIONS, slow + other)
+    for bad, kw in ((slow, {"sampling_rate": 2.0}), (late, {})):
         with pytest.warns(MissingWaveformWarning, match="XX.A"):
             out = isola.moment_tensors(
-                catalog(), STATIONS, None, bad + other, store=d.store, **QUICK
+                catalog(), STATIONS, None, bad + other, store=d.store, **QUICK, **kw
             )
         mt = out[0].preferred_focal_mechanism().moment_tensor
         assert mt.data_used[0].station_count == 4
@@ -915,13 +859,17 @@ def test_records_need_one_rate_and_aligned_components():
 def test_catalog_helpers():
     """The default depths are the origin's and 1 to 5 km above and
     below."""
-    from types import SimpleNamespace
-
     from seis.source.isola import _catalog as C
 
     origin = SimpleNamespace(latitude=0.0, longitude=0.0, depth=8000.0)
     points = C.trial_sources(origin, None, None, 1000.0, 0.0)
     np.testing.assert_array_equal(points["depth"], 8000.0 + 1000.0 * np.arange(-5, 6))
+
+
+#: The origin of `catalog()` for `_catalog.records()`.
+ORIGIN = SimpleNamespace(
+    event_id="x", time=pd.Timestamp(T0.ns), latitude=0.0, longitude=0.0
+)
 
 
 def _records(traces, inventory, missing, split=None, **kw):
@@ -933,13 +881,12 @@ def _records(traces, inventory, missing, split=None, **kw):
 
     reasons: dict[str, list[str]] = {}
     rec = C.records(
-        "x",
+        ORIGIN,
         lanes(traces),
         StationLookup(inventory),
         None,
-        T0.ns,
         window_length=100.0,
-        window_samples=1024,
+        sampling_rate=None,
         freqmin=0.02,
         freqmax=0.1,
         datum=0.0,
@@ -947,9 +894,7 @@ def _records(traces, inventory, missing, split=None, **kw):
         missing_waveforms=reasons,
         missing_stations=missing,
         split_stations=[] if split is None else split,
-        missing_noise=missing,
         no_elevation=[],
-        short_noise=[],
         **({"noise": False, "noise_duration": None, "motion": "velocity"} | kw),
     )
     missing.extend(name for names in reasons.values() for name in names)
@@ -957,12 +902,8 @@ def _records(traces, inventory, missing, split=None, **kw):
 
 
 def test_noise_records():
-    """The noise before the window: ``noise_duration``, else as much as
-    the components and stations all have, from one to four windows; the
-    last samples before each window, aligned."""
-    from seis.core.stations import StationLookup
-    from seis.source.isola import _catalog as C
-
+    """``noise_duration`` of noise before the window, aligned; stations without
+    it are left out."""
     rate, window = 2.0, 200  # 100 s
 
     def ramp(station, c, before, offset):
@@ -978,48 +919,23 @@ def test_noise_records():
         )
         return obspy.Trace(np.arange(n) - before * rate + offset, header=stats)
 
-    short: list[str] = []
-    lacking: list[str] = []
-
-    def noise(histories, noise_duration=None, extra=()):
-        """The stations used and the length of the noise of stations A,
-        B (and C) whose Z N E traces start ``histories`` s before T0
-        (after the traces ``extra``), checked sample by sample; the
-        stations without the noise are added to ``lacking``, those
-        cutting the others' to ``short``."""
-        names = "ABC"[: len(histories)]
-        traces = [*extra] + [
+    def noise(histories, noise_duration):
+        """The stations used, the length of their noise and those left out, of
+        stations A and B whose Z N E traces start ``histories`` s before T0,
+        checked sample by sample."""
+        traces = [
             ramp(station, c, before, 1000.0 * k + 100.0 * j)
-            for k, (station, starts) in enumerate(zip(names, histories, strict=True))
+            for k, (station, starts) in enumerate(zip("AB", histories, strict=True))
             for j, (c, before) in enumerate(zip("ZNE", starts, strict=True))
         ]
-        rec = C.records(
-            "x",
-            lanes(traces),
-            StationLookup(STATIONS.iloc[:3]),
-            None,
-            T0.ns,
-            window_length=100.0,
-            window_samples=1024,
-            freqmin=0.02,
-            freqmax=0.1,
-            noise=True,
-            noise_duration=noise_duration,
-            datum=0.0,
-            receiver_depth=None,
-            motion="velocity",
-            missing_waveforms={},
-            missing_stations=[],
-            split_stations=[],
-            missing_noise=lacking,
-            no_elevation=[],
-            short_noise=short,
-        )
+        lacking: list[str] = []
+        kw = dict(noise=True, noise_duration=noise_duration)
+        rec = _records(traces, STATIONS.iloc[:2], lacking, **kw)
         if rec is None:
-            return None
+            return None, 0, lacking
         # every station's window starts at T0, sample 0 of the ramps
         used = "".join(rec.stations["station"])
-        k = np.array(["ABC".index(x) for x in used])
+        k = np.array(["AB".index(x) for x in used])
         offsets = (1000.0 * k)[:, None] + (100.0 * np.arange(3))[None, :]
         np.testing.assert_array_equal(
             rec.data, offsets[..., None] + np.arange(window)[None, None, :]
@@ -1028,54 +944,26 @@ def test_noise_records():
         np.testing.assert_array_equal(
             rec.noise, offsets[..., None] + np.arange(-m, 0)[None, None, :]
         )
-        return used, m
+        return used, m, lacking
 
-    # the shortest history, B's N: 130 s, 260 samples, where A had 300 s
-    assert noise([(400.0, 300.0, 350.0), (200.0, 130.0, 900.0)]) == ("AB", 260)
-    assert short == ["XX.B (x: 260 samples, others up to 600; a window is 200)"]
-    assert noise([(900.0,) * 3, (1000.0,) * 3]) == ("AB", 4 * window)
-    # B has less than a window of noise: left out
-    assert noise([(120.0,) * 3, (80.0,) * 3]) == ("A", 240)
-    assert lacking == ["XX.B (x)"]
-    assert noise([(120.0,) * 3, (80.0,) * 3], noise_duration=30.0) == ("AB", 60)
-    assert noise([(900.0,) * 3] * 2, noise_duration=600.0) == ("AB", 1200)
-    assert noise([(120.0,) * 3] * 2, noise_duration=200.0) is None
-    assert lacking == ["XX.B (x)", "XX.A (x)", "XX.B (x)"]
-    # equal histories cut nothing; two stations tied for the least, both
-    assert noise([(150.0,) * 3] * 2) == ("AB", 300)
-    assert len(short) == 1
-    assert noise([(130.0,) * 3, (130.0,) * 3, (131.0,) * 3]) == ("ABC", 260)
-    assert short[1:] == [
-        f"XX.{s} (x: 260 samples, others up to 262; a window is 200)" for s in "AB"
-    ]
+    histories = [(400.0, 300.0, 350.0), (200.0, 130.0, 900.0)]
+    assert noise(histories, 130.0) == ("AB", 260, [])
+    assert noise(histories, 131.0) == ("A", 262, ["XX.B (x)"])
+    assert noise(histories, 600.0) == (None, 0, ["XX.A (x)", "XX.B (x)"])
     with pytest.raises(ValueError, match=r"0 sample.*2 or more"):
-        noise([(120.0,) * 3] * 2, noise_duration=0.2)
-    # 1 s is 2 samples at the event's 2 Hz, though 1 at another
-    # instrument's 1 Hz
-    other = obspy.Trace(
-        np.zeros(400),
-        header=dict(
-            network="XX", station="A", channel="BHZ", sampling_rate=1.0, starttime=T0
-        ),
-    )
-    assert noise([(120.0,) * 3] * 2, noise_duration=1.0, extra=[other]) == ("AB", 2)
+        noise(histories, 0.2)
+    assert noise(histories, 1.0) == ("AB", 2, [])
 
 
-def test_records_take_aligned_traces_at_one_position():
-    """Of covering segments, the first three that align (not the first of
-    each component); a receiver whose rows disagree on its position, or
-    whose epoch ends at the origin time, is left out."""
+def test_records_take_traces_at_one_position():
+    """A receiver whose rows disagree on its position, or whose epoch ends at the
+    origin time, is left out."""
     from seis.warnings import StationPositionWarning
 
     a = dataset().stream.select(station="A")
     z, n, e = (a.select(component=c)[0] for c in "ZNE")
-    # an N segment a quarter sample late, first in the list
-    late = restated(n, starttime=n.stats.starttime + 0.25 / n.stats.sampling_rate)
     inventory = STATIONS.iloc[:1]
     missing: list[str] = []
-    rec = _records([z, late, n, e], inventory, missing)
-    assert not missing and rec is not None
-    np.testing.assert_array_equal(rec.data[0, 1], n.slice(T0).data[:200])
     # the station's only rows, of other locations, at two positions
     here = inventory.assign(location="00", channel="HHZ")
     there = here.assign(location="10", latitude=inventory["latitude"] + 0.1)
@@ -1199,8 +1087,8 @@ def test_records_of_a_patch():
 
 def test_gaps_and_the_first_instrument():
     """A gap (masked samples) ends a record: one in the window leaves the
-    station out, one before it does not; of two instruments, the one whose
-    Z, N or E comes first."""
+    station out, one before it does not; of two instruments, the first by its
+    code."""
     inventory = STATIONS.iloc[:1]
     z, n, e = dataset().stream.select(station="A")
     origin = round((T0 - z.stats.starttime) * RATE)
@@ -1217,9 +1105,9 @@ def test_gaps_and_the_first_instrument():
     rec = _records([holed(z, origin - 20), n, e], inventory, missing)
     assert not missing
     np.testing.assert_array_equal(rec.data, _records([z, n, e], inventory, []).data)
-    codes = ["BH1", "HHZ", "HHN", "HHE", "BHZ", "BHN", "BHE"]
+    codes = ["HHZ", "HHN", "HHE", "BH1", "BHZ", "BHN", "BHE"]
     two = [restated(z, channel=code) for code in codes]
-    assert [c for *_, c in _records(two, inventory, []).channels] == codes[1:4]
+    assert [c for *_, c in _records(two, inventory, []).channels] == codes[4:]
 
 
 def test_components_at_different_positions():

@@ -62,51 +62,6 @@ impl PyTable {
         py.detach(|| self.0.write(path)).map_err(value_error)
     }
 
-    /// A table of the given P and S times, arrays of shape ``(nx, nz)``
-    /// (at least 2 x 2), finite, on nodes spaced ``grid_spacing`` m.
-    #[staticmethod]
-    fn from_times(
-        py: Python<'_>,
-        p_times: PyReadonlyArray2<'_, f64>,
-        s_times: PyReadonlyArray2<'_, f64>,
-        grid_spacing: f64,
-    ) -> PyResult<Self> {
-        let delta = km(grid_spacing);
-        let p = view(&p_times, "p_times")?;
-        let s = view(&s_times, "s_times")?;
-        if p.dim() != s.dim() {
-            return Err(value_error(format!(
-                "p_times has shape {:?} but s_times {:?}",
-                p.dim(),
-                s.dim()
-            )));
-        }
-        let (nx, nz) = p.dim();
-        // (before gathering the times: broadcast arrays can be huge)
-        TravelTimeTable::check_dims(nx, nz, delta).map_err(value_error)?;
-        let t = py
-            .detach(|| {
-                TravelTimeTable::from_times(
-                    nx,
-                    nz,
-                    delta,
-                    p.iter().copied().collect(),
-                    s.iter().copied().collect(),
-                )
-            })
-            .map_err(value_error)?;
-        Ok(Self(Arc::new(t)))
-    }
-
-    /// The straight-ray table of a homogeneous half-space (``vp``, ``vs``
-    /// m/s, ``grid_spacing`` m).
-    #[staticmethod]
-    fn homogeneous(vp: f64, vs: f64, grid_spacing: f64, nx: usize, nz: usize) -> PyResult<Self> {
-        let t = TravelTimeTable::homogeneous(km(vp), km(vs), km(grid_spacing), nx, nz)
-            .map_err(value_error)?;
-        Ok(Self(Arc::new(t)))
-    }
-
     /// First-arrival times through a laterally homogeneous model: ``vp``
     /// and ``vs`` (m/s) are the velocities of the ``nz - 1`` cells
     /// between consecutive depth nodes ``grid_spacing`` m apart; the station is at distance 0 and
@@ -418,7 +373,7 @@ impl PyModel {
 // The settings of :func:`associate` (keyword arguments).
 settings! { Config {
     time_slicing, min_node_size, min_node_size_location,
-    "max_time_spread" => pick_match_tolerance,
+    "max_residual" => pick_match_tolerance,
     min_interevent_time, exponential_edt, edt_pick_std, max_pick_overlap, "min_picks" => n_picks,
     "min_p_picks" => n_p_picks, "min_s_picks" => n_s_picks,
     "min_p_and_s_picks" => n_p_and_s_picks, refinement_iterations, queue_memory_protection_dfs_size,
@@ -440,7 +395,7 @@ const LENGTHS: [&str; 2] = ["min_node_size", "min_node_size_location"];
 /// arguments of `function`), validated (``Config::checked``): lengths in
 /// m, or in km with `in_km` (the compatibility layer). ``depth_range`` is
 /// PyOcto's ``zlim``, and an error names it as the caller's API does (so too
-/// ``max_time_spread``, PyOcto's ``pick_match_tolerance``).
+/// ``max_residual``, PyOcto's ``pick_match_tolerance``).
 #[allow(clippy::too_many_arguments)]
 fn config(
     xlim: (f64, f64),
@@ -476,7 +431,7 @@ fn config(
         let msg = e.to_string();
         let names = [
             ("zlim: ", "min_depth, max_depth"),
-            ("pick_match_tolerance: ", "max_time_spread"),
+            ("pick_match_tolerance: ", "max_residual"),
         ];
         let renamed = names
             .iter()

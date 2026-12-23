@@ -46,7 +46,7 @@ $$
 \lvert r_k \rvert = \big\lvert t_k - t_0 - T_k(\mathbf{x}) \big\rvert < \epsilon_m
 $$
 
-is matched if no event has it yet, where $\epsilon_m$ is `max_time_spread` (s; PyOcto's `pick_match_tolerance`). The matched picks must pass the distance criterion and the thresholds again; they are relocated and matched again, `refinement_iterations` times in all or until the picks no longer change. The event keeps its picks and their residuals $r_k$, and they are not used again in the slice.
+is matched if no event has it yet, where $\epsilon_m$ is `max_residual` (s; PyOcto's `pick_match_tolerance`). The matched picks must pass the distance criterion and the thresholds again; they are relocated and matched again, `refinement_iterations` times in all or until the picks no longer change. The event keeps its picks and their residuals $r_k$, and they are not used again in the slice.
 
 **Merging.** Of two events that share more than `max_pick_overlap` picks, the one with fewer picks is removed (the later one on a tie); then, in time order, an event within `min_interevent_time` (s) of the previous kept one replaces it only if it has more picks.
 
@@ -58,8 +58,10 @@ The Rust crate `seis-octo` translates PyOcto's C++ core; `seis.associate.octo.as
 
 The PyPI package is the differential oracle (`pytest --oracle`, with `pyocto==0.2.2` installed):
 
+These comparisons run `compat.OctoAssociator`, which takes all of PyOcto's parameters; `octo.associate` and `octo.legacy.associate` run the same core on seis's tables.
+
 - PyOcto's own test data (49 events) with its 0D and 1D models: identical events and assignments, times and coordinates bit-identical.
-- Synthetic networks with noise and false picks: `octo.legacy.associate` is bit-identical. The default mode finds the number of events within 1%, at least 95% of the events with the same picks, and those events' times and coordinates within 1e-6.
+- Synthetic networks with noise and false picks: PyOcto's own mode (`legacy_pyocto`) is bit-identical. The default mode finds the number of events within 1%, at least 95% of the events with the same picks, and those events' times and coordinates within 1e-6.
 - Tables against pyrocko: within 0.25 s plus 0.5% of the travel time.
 
 ## Differences from the original
@@ -70,15 +72,14 @@ The PyPI package is the differential oracle (`pytest --oracle`, with `pyocto==0.
 - A row of a 1D model is a layer of constant velocities, as everywhere in seis. PyOcto takes the velocities as linear between the rows, which `compat` keeps: the same table gives other travel times there.
 - Tables built from 1D models start at the model's top (or at sea level if the model starts below it), so they cover sources above sea level. PyOcto's `VelocityModel1D` tables start at sea level and have no travel times above it, which seis keeps for them. Above sea level, PyOcto needs `StationSpecificVelocityModel1D` (seis: `octo.station_tables`).
 - Tables have a node past each requested extent, so they serve every distance and depth of the search; PyOcto's sizes serve a little less than what is asked for, which `compat` keeps for its table files.
-- `associate` refuses a search that reaches beyond the station tables. PyOcto, and `OctoAssociator` with it, search there with no travel times to that station.
+- `associate` refuses a search that reaches beyond the station tables, or stations at other depths than theirs. PyOcto, and `OctoAssociator` with it, search there with no travel times to that station.
 - `associate` takes and returns m, m/s and s, and first arrivals such as `Pg` or `p`; `seis.associate.octo.compat` keeps PyOcto's km and km/s, its first-letter phases and float seconds, and takes PyOcto's model classes only.
 - A station is a network and station code, so that two sensors of a station (location codes) count as one in the minima. PyOcto counts the station ids it is given, and its `inventory_to_df` gives one for each location code, which `compat` keeps.
 - Projections do not apply datum transformations: pyproj shifts WGS84 coordinates to a CRS on another datum, seis projects them as given.
+- `min_s_picks` is 0 and not 3, and there is no minimum of stations with both phases (`n_p_and_s_picks`, 3): PyOcto's defaults find nothing in P picks alone. With picks of PhaseNet the change found the same catalogued earthquakes as before: 29 of 34 in 70 minutes at Ridgecrest, with 169 events in all instead of 166, and 58 of 61 in 4 hours at La Habra, with 135 before and after.
+- The volume searched is `margin` around the stations' box and `min_depth` to `max_depth`, not limits in projected coordinates.
 
 The full list, with the original locations and tests, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-octo/PORTING.md).
-
-- `min_s_picks` is 0 and not 3, and there is no minimum of stations with both phases (`n_p_and_s_picks`, 3): PyOcto's defaults find nothing in P picks alone. With picks of PhaseNet the change found the same catalogued earthquakes as before: 29 of 34 in 70 minutes at Ridgecrest, with 169 events in all instead of 166, and 58 of 61 in 4 hours at La Habra, with 135 before and after.
-- The volume searched is `search_radius` around the stations' box and `min_depth` to `max_depth`, not limits in projected coordinates.
 
 ## Performance
 

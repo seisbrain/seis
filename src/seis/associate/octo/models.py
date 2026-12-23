@@ -47,15 +47,15 @@ THREE_D_ALTERNATIVE = "give a 1D model or a (vp, vs) pair"
 
 
 #: The projected area of a search: how much farther than its corners the tables
-#: reach, in search radii.
+#: reach, in margins.
 _BEYOND = 2.0
 
 
-def search_area(places: pd.DataFrame, search_radius: float):
+def search_area(places: pd.DataFrame, margin: float):
     """
     Where events are searched around the stations ``places``: a map projection
     centred on them, their ``x`` and ``y`` (m), the limits of ``x`` and of ``y``,
-    ``search_radius`` m beyond the outermost stations, and the epicentral
+    ``margin`` m beyond the outermost stations, and the epicentral
     distance (m) up to which travel times are needed, from any station past
     the farthest corner.
 
@@ -72,13 +72,11 @@ def search_area(places: pd.DataFrame, search_radius: float):
         "tmerc", "WGS84", (lat.min() + lat.max()) / 2, centre
     )
     x, y = projection.to_xy(lat, lon)
-    xlim, ylim = (
-        (float(v.min()) - search_radius, float(v.max()) + search_radius) for v in (x, y)
-    )
+    xlim, ylim = ((float(v.min()) - margin, float(v.max()) + margin) for v in (x, y))
     dx, dy = (
         np.maximum(v - low, high - v) for v, (low, high) in ((x, xlim), (y, ylim))
     )
-    reach = float(np.hypot(dx, dy).max()) + _BEYOND * search_radius
+    reach = float(np.hypot(dx, dy).max()) + _BEYOND * margin
     return projection, x, y, xlim, ylim, reach
 
 
@@ -183,6 +181,8 @@ class StationTables:
     covers : tuple of float, optional
         The search they serve: its top and bottom (m below sea level) and the
         largest epicentral distance (m).
+    depths : mapping of str to float, optional
+        The depth of each station (m below sea level).
 
     Raises
     ------
@@ -195,12 +195,14 @@ class StationTables:
         tables: Mapping[str, TravelTimeTable],
         n_padding: int,
         covers: tuple[float, float, float] | None = None,
+        depths: Mapping[str, float] | None = None,
     ):
         if int(n_padding) < 0:
             raise ValueError(f"n_padding: must not be negative, got {n_padding}")
         self.tables = dict(tables)
         self.n_padding = int(n_padding)
         self.covers = covers
+        self.depths = dict(depths or {})
 
     def __repr__(self) -> str:
         return f"StationTables({len(self.tables)} stations, n_padding={self.n_padding})"
@@ -279,7 +281,7 @@ def station_tables(
     *,
     min_depth: float,
     max_depth: float = 50_000.0,
-    search_radius: float = 20_000.0,
+    margin: float = 20_000.0,
     grid_spacing: float = 1000.0,
 ) -> StationTables:
     """
@@ -300,8 +302,8 @@ def station_tables(
         Top of the search (m below sea level, negative above it).
     max_depth : float, default 50000.0
         Bottom of the search (m below sea level).
-    search_radius : float, default 20000.0
-        How far (m) around the network events are searched. Give `associate()`
+    margin : float, default 20000.0
+        How far (m) outside the network events are searched. Give `associate()`
         the same three.
     grid_spacing : float, default 1000.0
         Spacing of the nodes of the tables (m).
@@ -327,8 +329,10 @@ def station_tables(
     """
     model = _checked_1d(velocity_model, "Octo", THREE_D_ALTERNATIVE)
     positive("grid_spacing", grid_spacing)
-    not_negative("search_radius", search_radius)
+    not_negative("margin", margin)
     places = station_places(first_channels(channel_table(stations)))
+    if not len(places):
+        raise ValueError("stations: none has coordinates")
     depth = -receiver_elevation(places)
     if not (math.isfinite(min_depth) and min_depth < max_depth < math.inf):
         raise ValueError(
@@ -340,7 +344,7 @@ def station_tables(
             f"max_depth = {max_depth:g} m is above the deepest station "
             f"({float(depth.max()):g} m below sea level)"
         )
-    *_, reach = search_area(places, search_radius)
+    *_, reach = search_area(places, margin)
     # Padding nodes above the deepest station: one more than its height
     # over min_depth needs, so the top source stays inside the table whatever
     # the rounding of the binding's conversion to km.
@@ -355,4 +359,9 @@ def station_tables(
         tables[key] = _table(
             velocities, grid_spacing, nx, nz, solver="plfd", source=n_padding
         )
-    return StationTables(tables, n_padding, (min_depth, max_depth, reach))
+    return StationTables(
+        tables,
+        n_padding,
+        covers=(min_depth, max_depth, reach),
+        depths=dict(zip(places["key"], depth, strict=True)),
+    )

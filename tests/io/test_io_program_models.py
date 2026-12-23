@@ -264,6 +264,8 @@ def test_associators(files, tmp_path, name):
     with pytest.raises(ValueError, match="supports 1D velocity models only"):
         program.associate(picks, ds.inventory, files["3d"], **needs)
     # a PyOcto table is no velocity model file
-    TravelTimeTable.homogeneous(6000.0, 3500.0, 1000.0, 10, 10).write(tmp_path / "t")
+    ones = np.ones(9)
+    table = TravelTimeTable.from_velocities(6000 * ones, 3500 * ones, 1000.0, 10, 10)
+    table.write(tmp_path / "t")
     with pytest.raises(FormatError):
         program.associate(picks, ds.inventory, tmp_path / "t", **needs)

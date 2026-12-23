@@ -597,7 +597,7 @@ _CORE_NAMES = {
     "n_p_picks": "min_p_picks",
     "n_s_picks": "min_s_picks",
     "n_p_and_s_picks": "min_p_and_s_picks",
-    "pick_match_tolerance": "max_time_spread",
+    "pick_match_tolerance": "max_residual",
 }
 
 

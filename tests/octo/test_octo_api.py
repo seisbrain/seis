@@ -159,7 +159,7 @@ class TestStationTables:
             channels,
             min_depth=-2500.0,
             max_depth=8000.0,
-            search_radius=5000.0,
+            margin=5000.0,
             grid_spacing=500.0,
         )
         assert sorted(tables.tables) == ["XX.A", "XX.B"]
@@ -196,10 +196,12 @@ class TestStationTables:
             make(HALF_SPACE, one, min_depth=3000.0, max_depth=0.0)
         with pytest.raises(ValueError, match="deepest station"):
             make(HALF_SPACE, _places(-4000.0), min_depth=0.0, max_depth=3000.0)
-        with pytest.raises(ValueError, match="search_radius"):
-            make(HALF_SPACE, one, min_depth=0.0, search_radius=-1.0)
+        with pytest.raises(ValueError, match="margin"):
+            make(HALF_SPACE, one, min_depth=0.0, margin=-1.0)
         with pytest.raises(ValueError, match="grid_spacing"):
             make(HALF_SPACE, one, min_depth=0.0, grid_spacing=0.0)
+        with pytest.raises(ValueError, match="stations: none has coordinates"):
+            make(HALF_SPACE, one.iloc[:0], min_depth=0.0)
         with pytest.raises(TypeError, match=r"layered_model\(\) makes it, not float"):
             make(3.0, one, min_depth=0.0)
         with pytest.raises(ValueError, match="negative"):
@@ -244,7 +246,7 @@ class TestSearchArea:
     @pytest.mark.parametrize("shape", ["hole", "line"])
     def test_networks_of_any_shape(self, shape):
         """Events in the middle of a ring of stations 100 km wide, and beside a
-        line of them 200 km long: `search_radius` is the distance from the
+        line of them 200 km long: `margin` is the distance from the
         network, so its default finds them."""
         n = 24
         if shape == "hole":
@@ -278,13 +280,13 @@ class TestSearchArea:
         assert np.hypot(fx - ex * 1e3, fy - ey * 1e3).max() < 2500.0
 
     def test_events_outside_the_network(self):
-        """A larger `search_radius` finds those that the default can't place."""
+        """A larger `margin` finds those that the default can't place."""
         ds = make_synthetic(n_events=1, n_stations=16, model=HALF_SPACE)
         picks = _unassociated(ds, 0)
         far = channel_table(ds.inventory)
         west = far["longitude"] < far["longitude"].median()
         near = picks[picks["station"].isin(far["station"][west])]
-        found = octo.associate(near, ds.inventory, V, search_radius=60_000.0)
+        found = octo.associate(near, ds.inventory, V, margin=60_000.0)
         assert len(found.events) == 1
         truth, o = ds.truth.iloc[0], found.origins.iloc[0]
         away = gps2dist_azimuth(
@@ -376,7 +378,7 @@ class TestAssociate:
         ):
             assert len(octo.associate(picks, inv, V, **options).events) == found
         # (0.02 s of noise, and origins on nodes of 1500 m: 0.1 s)
-        strict = octo.associate(picks, inv, V, max_time_spread=0.1)
+        strict = octo.associate(picks, inv, V, max_residual=0.1)
         assert 0 < len(strict.picks) < 32 * n
 
     def test_a_pick_table_of_four_columns(self, dataset):
@@ -422,9 +424,13 @@ class TestAssociate:
         ("options", "match"),
         [
             ({"min_depth": 5e3, "max_depth": 1e3}, "^min_depth, max_depth: must be"),
-            ({"max_time_spread": -1.0}, "^max_time_spread: must be"),
+            ({"max_residual": -1.0}, "^max_residual: must be"),
             ({"min_picks": -1}, "^min_picks: must not be negative"),
-            ({"search_radius": -1.0}, "^search_radius"),
+            ({"margin": -1.0}, "^margin"),
+            ({"max_residual": 0.0}, "^max_residual: must be finite and positive"),
+            ({"max_residual": np.inf}, "^max_residual: must be finite"),
+            ({"settings": {"min_pick_fraction": 1.1}}, "min_pick_fraction.* at most 1"),
+            ({"settings": {"edt_pick_std": 2.0}}, "edt_pick_std.*exponential_edt"),
             ({"settings": {"min_node_size": -1.0}}, "^min_node_size: must be"),
             ({"settings": {"time_before": -1.0}}, "^time_before: must be"),
             ({"settings": {"delta": 500.0}}, "delta.*constant velocities"),
@@ -438,8 +444,8 @@ class TestAssociate:
         for associate in (octo.associate, octo.legacy.associate):
             with pytest.raises(TypeError, match=r"tolerance is no option.*settings"):
                 associate(None, None, V, tolerance=1.0)
-            with pytest.raises(TypeError, match=r"unexpected keyword.*'margin'"):
-                associate(None, None, V, margin=1.0)
+            with pytest.raises(TypeError, match=r"unexpected keyword.*'search_radius'"):
+                associate(None, None, V, search_radius=1.0)
 
     def test_no_travel_time_to_any_station(self, dataset):
         settings = {"location_cutoff_distance": 1.0}
@@ -565,7 +571,7 @@ class TestAboveSeaLevel:
         pd.testing.assert_frame_equal(coded.origins[ORIGIN], out.origins[ORIGIN])
 
     @pytest.mark.parametrize(
-        "other", [{"min_depth": -3600.0}, {"max_depth": 11e3}, {"search_radius": 3e4}]
+        "other", [{"min_depth": -3600.0}, {"max_depth": 11e3}, {"margin": 3e4}]
     )
     def test_station_tables_of_another_search(self, mountain, other):
         """They have no travel times there: events would be lost in silence."""
@@ -574,12 +580,22 @@ class TestAboveSeaLevel:
         tables = octo.station_tables(HALF_SPACE, channels, **search)
         with pytest.raises(ValueError, match="station tables are for another search"):
             octo.associate(picks, channels, tables, **SMALL, **search | other)
-        smaller = search | {"min_depth": -3000.0, "search_radius": 10e3}
+        smaller = search | {"min_depth": -3000.0, "margin": 10e3}
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", SearchEdgeWarning)
             assert len(
                 octo.associate(picks, channels, tables, **SMALL, **smaller).events
             )
+
+    def test_station_tables_of_other_depths(self, mountain):
+        """Their layers are at depths from their stations."""
+        picks, channels, _ = mountain
+        search = {"min_depth": -3500.0, "max_depth": 10e3}
+        tables = octo.station_tables(HALF_SPACE, channels, **search)
+        first = channels["station"] == channels["station"].iloc[0]
+        moved = channels.assign(elevation=channels["elevation"] - 1000.0 * first)
+        with pytest.raises(ValueError, match=r"\(-2000 m, now -1000 m\)"):
+            octo.associate(picks, moved, tables, **SMALL, **search)
 
     def test_settings_that_station_tables_do_not_use(self, mountain):
         picks, channels, _ = mountain

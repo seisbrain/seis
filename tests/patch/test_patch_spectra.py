@@ -140,6 +140,23 @@ class TestSampling:
         whole = patch.update(data=data.astype("i4"))
         assert whole.interpolate(time=times, method="lanczos").data.dtype == np.float64
 
+    def test_interpolate_around_a_missing_sample(self):
+        """Only what lies within the kernel's 20 samples of it is missing."""
+        noise = np.random.default_rng(2).normal(size=(3, 1000)) + 50
+        whole = seis.Patch(noise, waves(1000).coords, ("distance", "time"))
+        data = noise.copy()
+        data[0, 900], data[1] = np.nan, np.nan
+        patch = whole.update(data=data)
+        time = whole.get_array("time")[:-1] + np.timedelta64(2500, "us")
+        want = whole.interpolate(time=time, method="lanczos").data
+        got = patch.interpolate(time=time, method="lanczos").data
+        gone = np.abs(np.arange(999) + 0.25 - 900) < 20
+        assert gone.sum() == 40
+        np.testing.assert_array_equal(np.isnan(got[0]), gone)
+        np.testing.assert_allclose(got[0, ~gone], want[0, ~gone], atol=0.05)
+        assert np.isnan(got[1]).all()
+        np.testing.assert_array_equal(got[2], want[2])
+
     def test_interpolate_waits(self, tmp_path):
         """On a lazy spool, whose refusal names the patch."""
         make_patch().to_obspy().write(tmp_path / "a.mseed", "MSEED")

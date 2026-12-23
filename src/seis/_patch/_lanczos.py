@@ -45,7 +45,8 @@ def _along(patch, dim: str, places: tuple | None):
         out = np.empty((*rows.shape[:-1], len(x)), dtype)
         for k in np.ndindex(rows.shape[:-1]):
             # (zeros are taken past the ends: without the mean they are no step)
-            mean = rows[k].mean(dtype=np.float64)
+            finite = rows[k][np.isfinite(rows[k])]
+            mean = finite.mean(dtype=np.float64) if len(finite) else 0.0
             out[k] = _waveform.lanczos_at(rows[k] - mean, x) + mean
         return np.moveaxis(out, -1, axis)
 

@@ -401,8 +401,9 @@ class Processing(ABC):
             sum over the 20 samples to either side (ObsPy's ``"lanczos"`` with
             ``a=20``). That needs evenly spaced labels, and new ones within
             them. Near the ends, where samples are missing, it is less exact:
-            go 20 samples beyond the part you need. Neither filters: for a
-            lower rate, filter first with `pass_filter()`.
+            go 20 samples beyond the part you need. A NaN makes the labels
+            within 20 samples of it NaN. Neither filters: for a lower rate,
+            filter first with `pass_filter()`.
         **dim
             The dimension and its new labels: a list, an array or a
             coordinate from `seis.get_coord()`, whose units are converted to

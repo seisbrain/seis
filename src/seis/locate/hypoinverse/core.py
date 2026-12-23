@@ -823,7 +823,8 @@ def locate(
     if not fixed and DEFAULTS.value("max_iterations", max_iterations) > 0:
         trials["trial_model_depth"] = np.full(len(inputs.events), np.nan)
         starts = [p_model.min_depth + z for z in _SECOND_STARTS]
-        second = locate_arrays(**data, **trials, **settings | {"trial_depth": starts})
+        again = _binding(settings | {"trial_depth": starts})
+        second = _hyp.locate(**data, **trials, **again)
         _warn_other_minimum(inputs, out, second)
     return T.output_results(catalog, inputs.tables, _results(inputs, out, fixed))
 

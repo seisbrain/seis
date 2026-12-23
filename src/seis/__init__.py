@@ -25,7 +25,8 @@ namespaces, by task (with the alias the documentation imports them as):
 - `seis.locate`: location and relocation with
   `seis.locate.hypoinverse` (``hypo``), `seis.locate.nonlinloc`
   (``nll``), `seis.locate.growclust` (``grow``) and `seis.locate.hypodd`
-  (``hdd``), and the differential times they share.
+  (``hdd``), the differential times they share, and layered velocity
+  models from arrival times.
 - `seis.source` (``source``): source parameters and magnitudes;
   `seis.source.hash` (``hash``) for focal mechanisms,
   `seis.source.isola` (``isola``) for moment tensors and

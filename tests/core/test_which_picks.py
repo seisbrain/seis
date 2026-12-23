@@ -90,6 +90,11 @@ def _correlation_times(d, t):
     return wf.correlation_differential_times(t, d.waveforms, max_separation=50000.0)
 
 
+def _velocity_model(d, t):
+    *_, fit = locate.invert_velocity_model(t, d.inventory, d.model, n_trials=0)
+    return fit
+
+
 def _spectra(d, t):
     kw = dict(signal_pre_time=0.2, window_length=2.0)
     out = source.spectra(t, d.waveforms, **kw)
@@ -125,6 +130,7 @@ PROGRAMS = {
     _ph2dt: 3,
     _catalog_times: 3,
     _correlation_times: 3,
+    _velocity_model: 3,
     _spectra: 3,
     _local_magnitudes: 3,
     _hash: 2,  # it reads no S

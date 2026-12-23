@@ -37,6 +37,7 @@ seis-source = { path = "../seis-source" }
 seis-stationxml = { path = "../seis-stationxml" }
 seis-surface = { path = "../seis-surface" }
 seis-taup = { path = "../seis-taup" }
+seis-velocity = { path = "../seis-velocity" }
 seis-waveform = { path = "../seis-waveform" }
 seis-xcorr = { path = "../seis-xcorr" }
 seis-xml = { path = "../seis-xml" }

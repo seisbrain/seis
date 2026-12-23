@@ -111,6 +111,7 @@ user_guide:
       - nonlinloc.qmd
       - growclust.qmd
       - hypodd.qmd
+      - velocity_model.qmd
   - section: Source
     contents:
       - hash.qmd
@@ -180,6 +181,7 @@ sections:
           - nonlinloc.qmd
           - growclust.qmd
           - hypodd.qmd
+          - velocity_model.qmd
       - section: Source
         contents:
           - hash.qmd
@@ -433,11 +435,12 @@ reference:
         - associate.real.io.read_hypophase
         - associate.real.compat.run
     - title: Location
-      desc: Absolute location and relative relocation, and the differential times the relocation programs share.
+      desc: Absolute location and relative relocation, the differential times the relocation programs share, and velocity models from arrival times.
       contents:
         - locate.catalog_differential_times
         - locate.check_differential_times
         - locate.events_table
+        - locate.invert_velocity_model
     - subtitle: Hypoinverse
       desc: Absolute earthquake location in layered velocity models.
       contents:

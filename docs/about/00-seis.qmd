@@ -47,6 +47,7 @@ seis is licensed under the [GNU General Public License v3.0](https://github.com/
 | [NonLinLoc](nonlinloc.qmd) | NonLinLoc 7.1.07 | GPL-3 |
 | [GrowClust](growclust.qmd) | GrowClust 1.x and GrowClust3D.jl | GPL-3 |
 | [HypoDD](hypodd.qmd) | HypoDD and ph2dt | none (clean-room rewrite) |
+| [Velocity models from arrival times](velocity_model.qmd) | none (from the papers; VELEST, no licence stated, is the tests' reference) | — |
 | [HASH](hash.qmd) | HASH v1.2 (USGS) | public domain |
 | [ISOLA](isola.qmd) | ISOLA-BaBoo 2024 (Zahradník & Sokos) | CC BY 4.0 |
 | [SATSI](satsi.qmd) | pySATSI 0.2.6 (USGS) | public domain; CC0 1.0 outside the US |

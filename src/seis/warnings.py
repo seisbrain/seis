@@ -356,9 +356,10 @@ class PoorFitWarning(QualityWarning):
     """
     Moment tensors whose variance reduction is below
     ``min_variance_reduction``, an inversion of dispersion curves that fits
-    them badly or that stopped before its best model, or a fitted threshold
-    of `seis.catalog.decluster_nearest_neighbors()` that may mean nothing, as
-    the distances do not form two groups.
+    them badly or that stopped before its best model, a velocity model from
+    arrival times that stopped so or depends on the start model, or a fitted
+    threshold of `seis.catalog.decluster_nearest_neighbors()` that may mean
+    nothing, as the distances do not form two groups.
     """
 
 

@@ -330,6 +330,23 @@ selftest = ["HypoDD relocation"]
 oracle_tests = ["hypodd"]
 benchmarks = ["hypodd"]
 
+[velocity_model]
+name = "Velocity models from arrival times"
+does = "layered velocity models and station delays from arrival times"
+task = "Location"
+package = "seis.locate"
+import = "from seis import locate"
+functions = ["invert_velocity_model"]
+crates = ["seis-velocity"]
+about = "velocity_model"
+original = "none (from the papers; VELEST, no licence stated, is the tests' reference)"
+licence = "—"
+oracle = "SciPy's `least_squares`; VELEST (no licence: run it, never read it), which `scripts/build_reference.sh` downloads"
+papers = ["kissling1994", "crosson1976", "pavlis1980", "tarantola1982"]
+selftest = ["velocity model"]
+oracle_tests = ["velocity"]
+benchmarks = []
+
 [hash]
 name = "HASH"
 does = "HASH focal mechanisms"

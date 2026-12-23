@@ -11,6 +11,9 @@ One subpackage per program, imported by name:
   clustering of differential times.
 - `seis.locate.hypodd` (``hdd``): double-difference relative relocation.
 
+`invert_velocity_model()` finds the velocities of a layered model and the
+station delays from the arrival times of a catalog, for the programs above.
+
 The relocation programs share their inputs: `events_table()` gives the
 starting locations of a catalog as the events table that their
 ``relocate_tables`` take, `catalog_differential_times()` makes the
@@ -37,10 +40,16 @@ from seis.core._relative import (
     check_differential_times,
     events_table,
 )
+from seis.locate._velocity import invert_velocity_model
 
 # The program subpackages, imported on first access (``seis.locate.growclust``).
 __getattr__, __dir__ = _lazy.attributes(
     __name__, globals(), modules=("growclust", "hypodd", "hypoinverse", "nonlinloc")
 )
 
-__all__ = ["catalog_differential_times", "check_differential_times", "events_table"]
+__all__ = [
+    "catalog_differential_times",
+    "check_differential_times",
+    "events_table",
+    "invert_velocity_model",
+]

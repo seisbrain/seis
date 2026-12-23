@@ -27,6 +27,11 @@ from seis.examples import DEFAULT_MODEL as MODEL
 #: default.
 PROGRAMS = {
     "seis.locate.growclust.relocate": ("growclust.DEFAULTS", {"velocity_model": MODEL}),
+    "seis.taup.pierce_points": (None, {}),
+    "seis.taup.ray_paths": (None, {}),
+    "seis.taup.travel_time_grids": (None, {}),
+    "seis.taup.travel_time_table": (None, {}),
+    "seis.taup.travel_times": (None, {}),
 }
 
 #: What a function reads.
@@ -41,11 +46,19 @@ INPUTS = {
 #: The options, each with its meaning, the same in every program. Limits begin
 #: with min_ or max_, numbers of something with n_.
 OPTIONS = {
+    "datum": "elevation of the model's surface (m above sea level)",
+    "extra_depths": "more depths to give pierce points at (m below sea level)",
     "fill_cc": "correlation of the differential times that have none",
+    "grid_spacing": "spacing of the nodes of a travel-time table or grid (m)",
+    "max_depth": "largest depth (m)",
+    "max_distance": "largest distance (m)",
     "max_rms": "largest RMS residual that is accepted (s)",
     "min_good_cc": "correlation from which a time is good; the others are used too",
     "min_obs": "fewest times that must link two events",
     "n_bootstrap": "number of bootstrap resamples",
+    "phases": "the phases that are computed",
+    "projection": "map projection of the frame",
+    "receiver_depth": "depth of the receiver (m)",
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
 }

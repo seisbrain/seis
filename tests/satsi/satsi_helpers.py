@@ -122,6 +122,41 @@ def tables(strike, dip, rake, **columns) -> EventTables:
     )
 
 
+def turned(axes, degrees):
+    """Axes turned about the vertical, clockwise seen from above."""
+    c, s = np.cos(np.radians(degrees)), np.sin(np.radians(degrees))
+    return axes @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]])
+
+
+def field(sizes, turn, *, seed=0, phi=0.5, normals=None, **kwargs):
+    """
+    ``sizes`` mechanisms in groups whose stress is turned by ``turn`` degrees
+    from each to the next: the axes of each group, the planes, and the group
+    of each mechanism. The faults of the groups in ``normals`` have that
+    normal.
+    """
+    rng = np.random.default_rng(seed)
+    first = random_axes(rng)
+    truth = [turned(first, turn * g) for g in range(len(sizes))]
+    options, parts = {"noise": 10.0, "swap": 0.5} | kwargs, []
+    for g, (axes, n) in enumerate(zip(truth, sizes, strict=True)):
+        known = np.tile(normals[g], (n, 1)) if g in (normals or {}) else None
+        if n:
+            parts.append(mechanisms(rng, axes, phi, n, normals=known, **options)[:3])
+    planes = [np.concatenate(p) for p in zip(*parts, strict=True)]
+    return np.array(truth), planes, np.repeat(np.arange(len(sizes)), sizes)
+
+
+def labels(group) -> dict:
+    """The groups of the events of `tables()`, by event id."""
+    return {f"event/{i}": g for i, g in enumerate(group)}
+
+
+def chain(n) -> list:
+    """Groups one after the other as neighbours."""
+    return [(g, g + 1) for g in range(n - 1)]
+
+
 def have_pysatsi() -> bool:
     """Whether ``SEIS_PYSATSI_PYTHON`` runs pySATSI of the version compared."""
     python = os.environ.get(PYSATSI_VARIABLE)
@@ -136,9 +171,15 @@ def have_pysatsi() -> bool:
 #: environment. It takes the steps of pySATSI's main program after the
 #: mechanisms are read: the bootstrap (and the iterations over the nodal
 #: planes), the averages with their uncertainties, SHmax, and the misfit of
-#: the mechanisms.
+#: the mechanisms. A job with a ``cell`` for each mechanism is one inversion
+#: of a damped field: pySATSI's (``own``), and with two changes
+#: (``frobenius``): seis's squared differences between the ``pairs`` of cells,
+#: which pySATSI takes as the matrix ``D`` (the six elements of the tensor, the
+#: three beside the diagonal twice), and its solver LSMR run to the end, which
+#: it stops at a relative error of 1e-6.
 _PYSATSI = """
 import contextlib
+import functools
 import io
 import json
 import sys
@@ -148,6 +189,7 @@ import pandas as pd
 import pySATSI  # puts its folder on the path
 from functions import bootmech, fun, stress
 from functions.default_params import p_dict as defaults
+from scipy import sparse
 
 #: Decimals of pySATSI's results, which it rounds to 1 (angles) and 6.
 PRECISION = 13
@@ -187,13 +229,40 @@ def job(given):
     }
 
 
+def field(given):
+    parameters = {**defaults, "vector_precision": PRECISION}
+    parameters["report_empty_clusters"] = True
+    damping = float(json.loads(str(given["parameters"]))["damp_param"])
+    planes = {name: given[name] for name in ("dip", "rake")}
+    planes |= {"ddir": (given["strike"] + 90) % 360, "cluster_id": given["cell"]}
+    pairs = given["pairs"]
+    damp = pd.DataFrame(pairs, columns=["cluster_id1", "cluster_id2"])
+    job = pd.DataFrame(planes), damp, damping, parameters
+    own = stress.slickenside(*job)
+    G, D, slick = stress.slickenside(*job, case="slick")
+    rows = np.arange(len(pairs))
+    apart = np.zeros((len(pairs), pairs.max() + 1))
+    apart[rows, pairs[:, 0]], apart[rows, pairs[:, 1]] = 1, -1
+    r = np.sqrt(2)  # the unknowns are xx, xy, xz, yy, yz; zz is -(xx + yy)
+    size = np.diag([1, r, r, 1, r])
+    size = np.vstack([size, [1, 0, 0, 1, 0]])
+    D = sparse.csr_array(np.kron(apart, size))
+    lsmr = sparse.linalg.lsmr
+    options = {"atol": 1e-14, "btol": 1e-14, "conlim": 0, "maxiter": 100_000}
+    sparse.linalg.lsmr = functools.partial(lsmr, **options)
+    frobenius = stress.slickenside(*job, G=G, D=D, slick=slick)
+    sparse.linalg.lsmr = lsmr
+    names = ["st00", "st01", "st02", "st11", "st12", "st22"]
+    return {"own": own[names], "frobenius": frobenius[names]}
+
+
 folder, count = sys.argv[1], int(sys.argv[2])
 for k in range(count):
     with (
         np.load(f"{folder}/in{k}.npz") as given,
         contextlib.redirect_stdout(io.StringIO()),
     ):
-        result = job(given)
+        result = field(given) if "cell" in given else job(given)
     arrays = {name: np.asarray(v, dtype=float) for name, v in result.items()}
     np.savez(f"{folder}/out{k}.npz", **arrays)
 """
@@ -202,13 +271,15 @@ for k in range(count):
 def pysatsi(jobs) -> list[dict]:
     """
     Run pySATSI on ``jobs``, each a dict of ``strike``, ``dip``, ``rake`` and
-    pySATSI's parameters by its own names, without its rounding. Returns, per
-    job, the arrays that `_PYSATSI` lists.
+    pySATSI's parameters by its own names, without its rounding, and for a
+    damped field ``cell`` and ``pairs``. Returns, per job, the arrays that
+    `_PYSATSI` lists.
     """
     with tempfile.TemporaryDirectory(prefix="seis-pysatsi-") as tmp:
         root = Path(tmp)
         for k, job in enumerate(jobs):
-            planes = {key: job[key] for key in ("strike", "dip", "rake")}
+            names = ("strike", "dip", "rake", "cell", "pairs")
+            planes = {key: job[key] for key in names if key in job}
             parameters = {k: v for k, v in job.items() if k not in planes}
             np.savez(root / f"in{k}.npz", **planes, parameters=json.dumps(parameters))
         python = os.environ[PYSATSI_VARIABLE]

@@ -20,7 +20,16 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from satsi_helpers import apart, directions, mechanisms, pysatsi, random_axes
+from satsi_helpers import (
+    apart,
+    directions,
+    field,
+    labels,
+    mechanisms,
+    pysatsi,
+    random_axes,
+    tables,
+)
 from shared import PYSATSI, requires_reference
 
 import seis.source.satsi as satsi
@@ -170,3 +179,33 @@ def test_shmax():
     # four standard errors of the difference of two means of 500 samples
     assert away[0] < 0.13 * out["shmax_uncertainty"]
     assert away[1] > 20
+
+
+@pytest.mark.parametrize("e", [0.4, 1.0, 2.5])
+def test_a_damped_field(e):
+    """Five cells one beside the other, the one in the middle empty, on the
+    planes given (pySATSI numbers empty cells last). Its ``damp_param`` enters
+    by its fourth power. With seis's differences between neighbours, its
+    equations have the same solution. With its own, which leave out an element
+    of the diagonal, S1 is within 5 degrees here."""
+    _, planes, cell = field([12, 20, 5, 30, 0], 20)
+    pairs = [(0, 1), (1, 4), (4, 2), (2, 3)]
+    job = dict(zip(KEYS, planes, strict=True)) | dict(cell=cell, pairs=pairs)
+    (other,) = pysatsi([job | dict(damp_param=e)])
+    ours, _, _ = satsi.stress_field(
+        tables(*planes),
+        groups=labels(cell),
+        neighbors=pairs,
+        damping=e**4,
+        n_bootstrap=0,
+    )
+    tensors = ours.filter(like="tensor_").to_numpy()
+    axes = {}
+    for name, elements in other.items():
+        xx, xy, xz, yy, yz, zz = elements[:4].T
+        theirs = np.stack([zz, yy, xx, -yz, xz, -xy], axis=1)
+        if name == "frobenius":
+            np.testing.assert_allclose(tensors, theirs, atol=1e-9)
+        full = np.array([[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]])
+        axes[name] = np.linalg.eigh(np.moveaxis(full, -1, 0))[1][..., 0]
+    assert 0.01 < apart(axes["own"], axes["frobenius"]).max() < 5

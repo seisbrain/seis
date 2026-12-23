@@ -7,7 +7,7 @@
 //! Each case is checked three ways (PORTING.md, "Golden results"):
 //!
 //! - one thread gives the same as four, bit for bit (always). The LSQR
-//!   case has more than two chunks of `solver::NORM_CHUNK` rows, so this
+//!   case has more than two chunks of `lsqr::NORM_CHUNK` rows, so this
 //!   also checks that the chunked products and norms do not depend on the
 //!   thread count;
 //! - tolerance pins, from gzip-compressed fixtures (always): every value
@@ -70,12 +70,12 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::examples;
+use seis_core::lsqr::NORM_CHUNK;
 use seis_hypodd::control::{parse_hypodd_inp, parse_ph2dt_inp};
 use seis_hypodd::io::{
     format_dt_cc, format_dt_ct, parse_dt_cc, parse_dt_ct, parse_events, parse_phase,
     parse_stations, read_file,
 };
-use seis_hypodd::solver::NORM_CHUNK;
 use seis_hypodd::synthetic::{Synthetic, SyntheticConfig, generate};
 use seis_hypodd::{
     Col, CrossDt, DataTypes, HypoddConfig, IterationSet, Ph2dtConfig, Ph2dtResult, Phase,

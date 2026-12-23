@@ -7,7 +7,17 @@ import warnings
 
 import numpy as np
 import pytest
-from satsi_helpers import apart, directions, mechanisms, random_axes
+from satsi_helpers import (
+    apart,
+    chain,
+    directions,
+    field,
+    labels,
+    mechanisms,
+    random_axes,
+    tables,
+    turned,
+)
 
 import seis.source.satsi as satsi
 from seis.warnings import IllConditionedWarning
@@ -104,6 +114,52 @@ def test_the_warning_marks_uncertainties_that_are_too_small():
     assert held[condition < 1.4].mean() > 0.6
 
 
+def warned(planes, group=None) -> bool:
+    """Whether a warning says that all faults have about one direction: of one
+    group, or of a row of groups."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        if group is None:
+            satsi.stress_tensor_arrays(*planes, n_bootstrap=0)
+        else:
+            row = dict(groups=labels(group), neighbors=chain(8), n_bootstrap=0)
+            satsi.stress_field(tables(*planes), **row)
+    return any("faults have about one direction" in str(w.message) for w in caught)
+
+
+@pytest.mark.parametrize("n_groups", [1, 8])
+def test_faults_of_one_direction_warn(n_groups):
+    """Faults within 5 degrees of one direction nearly always do, also where
+    the stress turns from group to group and their slips with it. Random ones
+    and those close to failure hardly ever do."""
+    rng = np.random.default_rng(4)
+
+    def share(scatter, min_instability=0.0):
+        count = 0
+        for _ in range(60):
+            normals = None
+            if scatter is not None:
+                normal = rng.normal(size=3)
+                normals = normal / np.linalg.norm(normal)
+                normals = normals + np.radians(scatter) * rng.normal(size=(20, 3))
+                normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+            axes, parts = random_axes(rng), []
+            for g in range(n_groups):
+                options = dict(normals=normals, min_instability=min_instability)
+                stress = turned(axes, 10 * g)
+                *planes, _ = mechanisms(
+                    rng, stress, 0.5, 20, noise=10.0, swap=0.5, **options
+                )
+                parts.append(planes)
+            planes = [np.concatenate(p) for p in zip(*parts, strict=True)]
+            group = None if n_groups == 1 else np.repeat(np.arange(n_groups), 20)
+            count += warned(planes, group)
+        return count / 60
+
+    assert share(0.0) >= 0.95 and share(5.0) >= 0.95
+    assert share(None) <= 0.05 and share(None, 0.8) <= 0.05
+
+
 @pytest.mark.parametrize("known", [True, False])
 def test_faults_that_suit_the_stress_do_not_warn(known):
     """Faults close to failure form two families in most stresses. They are
@@ -113,3 +169,26 @@ def test_faults_that_suit_the_stress_do_not_warn(known):
     )
     assert ((errors <= stated)[:, :3].mean(axis=0) >= 0.86).all()
     assert (condition > satsi.MAX_CONDITION_NUMBER).mean() < 0.1
+
+
+@pytest.mark.parametrize(("size", "turn"), [(4, 0), (5, 10), (20, 10), (20, 30)])
+def test_the_cones_of_a_field(size, turn):
+    """Eight cells in a row, whose stress turns from one to the next: the 95 %
+    cones hold S1, S2 and S3 in at least 90 % of the cells of 25 rows, also
+    where the damping draws the stress away from the truth."""
+    held = []
+    for seed in range(25):
+        truth, planes, group = field([size] * 8, turn, seed=seed)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IllConditionedWarning)
+            stress, _, _ = satsi.stress_field(
+                tables(*planes),
+                groups=labels(group),
+                neighbors=chain(8),
+                n_bootstrap=300,
+            )
+        for k in range(3):
+            name = f"s{k + 1}"
+            found = directions(stress[f"{name}_azimuth"], stress[f"{name}_plunge"])
+            held.append(apart(found, truth[:, k]) <= stress[f"{name}_uncertainty"])
+    assert np.mean(held) >= 0.9

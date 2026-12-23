@@ -592,19 +592,37 @@ class Lanes:
             lane[best], index[best], margin[best] = k, here[better], room[better]
         return lane, index
 
+    def held(self, lane: int, window: tuple[int, int]) -> int:
+        """How much of ``window`` (its start and end, ns) a lane holds (ns);
+        negative for one apart from it."""
+        return int(min(self.end[lane], window[1]) - max(self.start[lane], window[0]))
+
+    def rank(self, lane: int, before: tuple[int, int]) -> tuple:
+        """What sorts lanes that hold the same window: first the one that holds
+        the most of the time ``before`` it (its start and end, ns), in which
+        the noise or an offset is measured; of equals the one that begins first,
+        ends last and has the highest rate, whatever their order in the input."""
+        extent = int(self.start[lane]), -int(self.end[lane]), -float(self.rate[lane])
+        return -max(self.held(lane, before), 0), *extent
+
     def covering(
-        self, lanes, time: int, window: tuple[int, int]
+        self,
+        lanes,
+        time: int,
+        window: tuple[int, int],
+        before: tuple[int, int] | None = None,
     ) -> tuple[list[int], list[str]]:
         """The lane of each channel among ``lanes`` that contains ``time``
-        and the most of ``window`` (its start and end; all in ns), the first
-        of equals; and the ids of the channels without one."""
-        chosen: dict[str, tuple[float, int]] = {}
+        and the most of ``window`` (its start and end; all in ns), of equals the
+        first by `rank()` with ``before``, or without it the first; and the ids
+        of the channels without one."""
+        chosen: dict[str, tuple[tuple, int]] = {}
         for k in lanes:
-            most, _ = chosen.setdefault(self.ids[k], (-np.inf, -1))
+            least, _ = chosen.setdefault(self.ids[k], ((np.inf,), -1))
             if self.npts[k] and self.start[k] <= time <= self.end[k]:
-                held = min(self.end[k], window[1]) - max(self.start[k], window[0])
-                if held > most:
-                    chosen[self.ids[k]] = (held, k)
+                key = -self.held(k, window), *(self.rank(k, before) if before else ())
+                if key < least:
+                    chosen[self.ids[k]] = (key, k)
         without = [code for code, (_, k) in chosen.items() if k < 0]
         return [k for _, k in chosen.values() if k >= 0], without
 

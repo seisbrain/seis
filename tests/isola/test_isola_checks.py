@@ -31,9 +31,11 @@ from seis.source.isola import core
 from seis.warnings import (
     CoarseStoreWarning,
     EventSkippedWarning,
+    MissingStationWarning,
     MissingWaveformWarning,
     PoorFitWarning,
     ShortWindowWarning,
+    StationPositionWarning,
 )
 
 NAMES = "ABCDE"
@@ -91,6 +93,29 @@ def test_the_rate_of_the_most_stations(fast, left_out):
         rates = "4 Hz, not 2 Hz" if fast == left_out else "2 Hz, not 4 Hz"
         for name in left_out:
             assert f"XX.{name} (smi:local/isola-test/0: {rates})" in message
+
+
+def test_stations_that_cannot_be_used_have_no_vote_on_the_rate():
+    """Three at the faster rate, whose components are at two positions each or
+    have none, against two that are fine."""
+    stream = faster(dataset().stream, "CDE")
+    codes = [(s, tr.stats.channel) for s in NAMES for tr in stream.select(station=s)]
+    channels = pd.DataFrame(codes, columns=["station", "channel"]).merge(STATIONS)
+    channels = channels.assign(location="", depth=0.0)
+    north = channels["station"].isin([*"CDE"]) & channels["channel"].str.endswith("N")
+    split = channels.assign(latitude=channels["latitude"] + 0.01 * north)
+    unknown = channels.assign(latitude=channels["latitude"].mask(north))
+    alone, _ = run(obspy.Stream([tr for tr in stream if tr.stats.station in "AB"]))
+    for stations, warning in (
+        (split, StationPositionWarning),
+        (unknown, MissingStationWarning),
+    ):
+        out, said = run(stream, stations)
+        assert used(out) == "AB"
+        assert set(said) == {warning}
+        assert all(f"XX.{name} (" in said[warning][0] for name in "CDE")
+        a, b = (x.focal_mechanisms["moment_tensor"].iloc[0][0] for x in (alone, out))
+        assert a.tensor == b.tensor
 
 
 def test_every_reason_of_a_station_left_out():
@@ -259,6 +284,37 @@ def test_an_offset_of_the_records_is_no_signal():
             assert b[name] == pytest.approx(a[name], abs=1e-9 * np.linalg.norm(TRUTH))
     # nothing before the origin time, nothing to remove
     run(dataset().stream.slice(T0))
+
+
+def test_the_offset_is_of_the_record_that_begins_earlier():
+    """Of two that hold the window, whatever their order."""
+    stream = dataset().stream.copy()
+    want, _ = run(stream)
+    for tr in stream:
+        tr.data = tr.data + 1e-5
+    short = stream.slice(T0, T0 + 150, nearest_sample=False)
+    middle = stream.slice(T0 - 5, T0 + 160, nearest_sample=False)
+    a = want.focal_mechanisms["moment_tensor"].iloc[0][0]
+    for given in (stream + short, short + stream, short + middle + stream):
+        out, said = run(given)
+        assert not said
+        b = out.focal_mechanisms["moment_tensor"].iloc[0][0]
+        assert b.variance_reduction == pytest.approx(a.variance_reduction, abs=1e-3)
+        assert b.scalar_moment == pytest.approx(a.scalar_moment, rel=1e-6)
+
+
+@pytest.mark.parametrize("missing", [slice(5, 6), slice(0, 40)])
+def test_missing_samples_before_the_origin_time(missing):
+    """They are not in the median. Without any other the offset stays, here
+    none, as in a record that begins at the origin time."""
+    stream = dataset().stream.copy()
+    want, _ = run(stream)
+    assert np.ceil((T0 - stream[0].stats.starttime) * RATE) == 40
+    stream[0].data[missing] = np.nan
+    out, said = run(stream)
+    assert not said
+    a, b = (x.focal_mechanisms["moment_tensor"].iloc[0][0].tensor for x in (want, out))
+    assert a == b
 
 
 def test_a_transient_before_the_origin_time_is_no_offset():

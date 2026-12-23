@@ -263,7 +263,8 @@ def _sp_rows(
     table, skipped events included), are left out with a
     `RatioSkippedWarning` each.
     """
-    ratio = pd.to_numeric(sp_ratios["sp_ratio"], errors="coerce")
+    # (the missing values of pandas's nullable types as NaN)
+    ratio = pd.to_numeric(sp_ratios["sp_ratio"], errors="coerce").astype(np.float64)
     ok = (ratio > 0).to_numpy()
     bad = sp_ratios[~ok]
     _warn.warn_events(

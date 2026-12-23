@@ -98,7 +98,9 @@ Each function has an `*_arrays` form on numpy arrays that returns a dict of arra
 ::: {.callout-warning}
 ## Picks for association
 
-The triggers, FilterPicker and Baer pick only vertical components and label their picks P ([Phases](#phases)); `ar_aic` gives P and S. Octo's defaults need S picks, so for P picks alone set its pick minima ([P picks only](octo.qmd#p-picks-only)).
+The triggers, FilterPicker and Baer pick only vertical components and label their picks P ([Phases](#phases)); `ar_aic` gives P and S. Octo's defaults need S picks, so for P picks alone set its pick minima ([P picks only](octo.qmd#p-picks-only)), or [pick S too](#continuous-p-and-s).
+
+An S wave often triggers the vertical again, as a P pick, and six of them make a second event some seconds after the first. Use FilterPicker, which picked 2 % of the S waves in a test and not 38 to 70 %, or give the associator `min_interevent_time=10.0`.
 :::
 
 ## Choose a method
@@ -109,10 +111,44 @@ The triggers, FilterPicker and Baer pick only vertical components and label thei
 | `trigger(waveforms, "classic" \| "recursive" \| "delayed" \| "carl" \| "z" \| "filterpicker")` | first sample above `on`; `end_time` is the last before it falls below `off` | maximum of the function during the trigger |
 | `filterpicker(waveforms)` | onset before each confirmed trigger, with `uncertainty` and `polarity`; `period` is the trigger band's | function at the trigger |
 | `baer(waveforms)` | first P of each channel, with `polarity`; `onset` impulsive or emergent | amplitude ratio after/before the pick |
-| `ar_aic(waveforms)` | P and S per station | — |
+| `ar_aic(waveforms)` | one P and one S for each record: [cut windows around the events first](#continuous-p-and-s) | — |
 | `refine(waveforms, picks)` | moves each `time` to the AIC minimum in a window around it | unchanged |
 
-Triggers start late, so `refine` is useful after them. A pick without a channel code (SeisBench's) is refined on its phase's component: P on Z, S on the first of N, E, 1, 2 holding it. The carl function is in data units; its default thresholds (20 and −20) suit raw counts.
+Triggers start late, so `refine` is useful after them, and needed before `polarity`: 85 % of the polarities were right without it, and all with it. A pick without a channel code (SeisBench's) is refined on its phase's component: P on Z, S on the first of N, E, 1, 2 holding it. The carl function is in data units; its default thresholds (20 and −20) suit raw counts.
+
+## Pick P and S of continuous records {#continuous-p-and-s}
+
+`ar_aic` tells P from S, but gives one of each for a record of any length. So find the P arrivals with FilterPicker, cut a window around each, and pick the windows:
+
+```python
+import pandas as pd
+
+import seis.associate.octo as octo
+
+# a folder of files: join them first, as FilterPicker skips the first 5 s of each record
+band = (
+    seis.spool("records")
+    .chunk(time=None)
+    .detrend("time")
+    .taper(time=(1.0, "s"))
+    .pass_filter(time=(2.0, 20.0), zerophase=False)
+    .load()
+)
+found = pick.filterpicker(band)
+before, after = pd.Timedelta("10s"), pd.Timedelta("30s")
+windows = seis.Spool([
+    window
+    for p in found.itertuples()
+    for window in band.select(
+        network=p.network, station=p.station, time=(p.time - before, p.time + after)
+    )
+])
+picks = pick.ar_aic(windows).drop_duplicates(["network", "station", "phase_hint", "time"])
+picks = pick.refine(band, picks)  # the S picks are some 0.2 s late
+events = octo.associate(picks, stations, model)
+```
+
+The windows must be longer than the S−P time of the farthest station. In a test, 1 of 96 depths was more than 3 km off after [Hypoinverse](hypoinverse.qmd), and 35 without `refine`.
 
 ## Set the main options
 
@@ -182,7 +218,20 @@ kept = found[found["time"].between(start + edge, end - edge)]
 
 ## Pick S or other phases {#phases}
 
-The deep-learning pickers label P and S themselves. The triggers, FilterPicker and Baer by default pick only vertical components (the last letter of the channel code), as P. `phases` maps components to phase hints: `phases={"Z": "P", "N": "S", "E": "S"}` also picks the horizontals as S. A trigger or FilterPicker cannot tell P from S, so a P arrival on a horizontal becomes an S pick too. `ar_aic` labels its picks itself (P on the vertical, S on the larger horizontal); stations without `Z` and two horizontals are left out with a `StationSkippedWarning`. Map a component to `None` for picks without a phase hint, such as detections:
+The deep-learning pickers label P and S themselves. The triggers, FilterPicker and Baer by default pick only vertical components (the last letter of the channel code), as P. `phases` maps components to phase hints: `phases={"Z": "P", "N": "S", "E": "S"}` also picks the horizontals as S. A trigger or FilterPicker cannot tell P from S, so a P arrival on a horizontal becomes an S pick too. Leave these out before [Octo](octo.qmd), or depths come out kilometres too shallow (REAL looks for the S picks where the P picks predict them):
+
+```python
+p = picks[picks["phase_hint"] == "P"].sort_values("time")
+s = picks[picks["phase_hint"] == "S"].sort_values("time")
+codes = ["network", "station"]
+near = pd.merge_asof(
+    s, p.assign(p_time=p["time"])[[*codes, "time", "p_time"]],
+    on="time", by=codes, direction="nearest", tolerance=pd.Timedelta("0.3s"),
+)
+picks = pd.concat([p, s[near["p_time"].isna().to_numpy()]])  # no S within 0.3 s of a P
+```
+
+`ar_aic` labels its picks itself (P on the vertical, S on the larger horizontal); stations without `Z` and two horizontals are left out with a `StationSkippedWarning`. Map a component to `None` for picks without a phase hint, such as detections:
 
 ```{python}
 generic = pick.trigger(patch, "recursive", on=3.5, off=1.5, phases={"Z": None})
@@ -200,14 +249,14 @@ picks = pick.polarity(patch, picks, overwrite=True)
 picks[["time", "polarity", "p_up", "p_down"]]
 ```
 
-Only P picks are measured, on the vertical channel of their station; other picks are left unchanged with a `PickSkippedWarning`. The waveforms are used as given, so filter them first if needed. A `"positive"` or `"negative"` that a pick already has is kept unless `overwrite=True`; `"undecidable"` counts as no polarity and is measured again.
+Only P picks are measured, on the vertical channel of their station; other picks are left unchanged with a `PickSkippedWarning`. The waveforms are used as given, so filter them first if needed, [causally](#filtering-before-picking), and give `polarity` the same filtered records as the picker. The polarities of picks made on zero-phase filtered records were right by chance only (50 of 120 in a test). Picks after the first motion, as a trigger's often are, are `"undecidable"` with a `SuspectPickWarning`: [refine](#choose-a-method) them first. A `"positive"` or `"negative"` that a pick already has is kept unless `overwrite=True`; `"undecidable"` counts as no polarity and is measured again.
 
 | Option | Default | Use |
 |---|---|---|
 | `method` | `"pugh"` | `"sign"`: FilterPicker's sign rule over `window` after the pick, no probabilities |
 | `min_probability` | 0.7 | raise it for fewer, surer polarities; below it a pick is `"undecidable"` |
-| `pick_uncertainty` | each pick's own (as a standard deviation: one at a confidence level is converted), else 0.01 s | set it (e.g. 0.02) for a network catalog's picks, whose uncertainties are weight classes (0.03 to 0.5 s), not onset errors: with them most polarities are undecidable (`PickUncertaintyWarning`) |
-| `pick_offset` | 1 | where the first motion is expected after the pick, in pick uncertainties; 0 for picks on the first peak |
+| `pick_uncertainty` | each pick's own (as a standard deviation: one at a confidence level is converted), else 0.01 s | set it (e.g. 0.02) for a network catalog's picks, whose uncertainties are weight classes (0.03 to 0.5 s), not onset errors: with them most polarities are undecidable (`PickUncertaintyWarning`). If they are errors of the onset, leave them: the polarities cannot be told |
+| `pick_offset` | 1 | where the first motion is expected after the pick, in pick uncertainties; −1 for picks on the first peak |
 
 The rest is in the [API reference](../reference/index.qmd#picking).
 

@@ -317,6 +317,7 @@ def test_defaults():
     given = {name: dict(section) for name, section in catalog.DEFAULTS.items()}
     methods = catalog.COMPLETENESS_METHODS
     others = {"decluster_links", "decluster_nearest_neighbors", "event_planes"}
+    others |= {"fit_etas", "simulate_etas"}
     assert set(given) == {"b_value", "b_positive", *methods, *others}
     assert given["maximum_curvature"]["correction"] == 0.2
     assert given["goodness_of_fit"]["min_goodness"] == 95.0

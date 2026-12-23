@@ -34,16 +34,24 @@ def test_magnitudes_are_read_without_a_copy(name):
     np.testing.assert_equal(getattr(_catalog, name)(strided, *CALLS[name]), out)
 
 
-#: The functions of declustering, with their arguments after the magnitudes.
+#: A region around the sequences, and a model of them.
+REGION = [[-3.0, 177.0], [-3.0, 183.0], [3.0, 183.0], [3.0, 177.0]]
+MODEL = {"background_rate": 0.1, "k": 0.2, "alpha": 1.0, "c": 100.0, "p": 1.1}
+MODEL |= {"tau": 1e7, "d": 1e6, "gamma": 1.0, "q": 1.7, "b_value": 1.0}
+MODEL |= {"reference_magnitude": 1.95}
+#: The functions of catalogs of events, with their arguments after the
+#: magnitudes.
 DECLUSTER = {
     "decluster_windows": {},
     "decluster_links": {"completeness_magnitude": 2.0},
     "decluster_nearest_neighbors": {"threshold": 1e-5},
+    "fit_etas": {"completeness_magnitude": 2.0, "region": REGION},
+    "simulate_etas": {"model": MODEL, "region": REGION, "start": 1.5e9, "end": 1.6e9},
 }
 
 
 def event_arrays(name: str) -> dict[str, np.ndarray]:
-    """The columns that a function of declustering takes."""
+    """The columns that a function of `DECLUSTER` takes."""
     table, _ = sequences(1, 50)
     names = ["latitude", "longitude", "magnitude"]
     names += ["depth"] if name == "decluster_links" else []
@@ -59,8 +67,9 @@ def test_events_are_read_without_a_copy(name):
         k: v.__array_interface__["data"][0] for k, v in given.items()
     }
     for key, column in out.items():
-        if not key.startswith("threshold"):  # (these are no columns)
-            assert len(column) == len(given["time"]), key
+        if isinstance(column, np.ndarray):
+            if name != "simulate_etas":  # (which has other events)
+                assert len(column) == len(given["time"]), key
             assert column.flags.owndata is False and column.base is not None, key
     strided = {k: np.repeat(v, 2)[::2] for k, v in given.items()}
     np.testing.assert_equal(function(**strided, **DECLUSTER[name]), out)
@@ -83,6 +92,8 @@ def test_keywords():
         _catalog.check_decluster_params(xmeff=1.5)
     with pytest.raises(ValueError, match=r"^radius_factor: expected a number"):
         _catalog.check_decluster_params(radius_factor="10")
+    with pytest.raises(TypeError, match="unexpected keyword argument 'mu'"):
+        _catalog.simulate_etas(*[np.zeros(0)] * 4, MODEL | {"mu": 1.0}, REGION, 0, 1)
 
 
 def fault_columns() -> dict[str, np.ndarray]:
@@ -159,6 +170,25 @@ def test_fuzz_never_crashes(magnitudes, name, magnitude_bin):
         assert 0 < out["b_value_uncertainty"] < np.inf
 
 
+@settings(deadline=None, max_examples=200)
+@given(data=st.data(), magnitude_bin=st.sampled_from([0.0, 0.1]))
+def test_fuzz_of_fit_etas(data, magnitude_bin):
+    n = data.draw(st.integers(0, 30))
+    value = st.floats(-90, 90) | st.sampled_from([0.0, 1e300, np.nan, 45.0])
+    columns = [data.draw(hnp.arrays(np.float64, n, elements=value)) for _ in range(3)]
+    columns.append(data.draw(hnp.arrays(np.float64, n, elements=st.floats(2, 9))))
+    corners = data.draw(st.lists(st.tuples(value, value), min_size=3, max_size=5))
+    region = [list(c) for c in corners]
+    try:
+        out = _catalog.fit_etas(*columns, 2.0, region, magnitude_bin=magnitude_bin)
+    except ValueError:
+        return
+    p = out["background_probability"]
+    assert ((p[~np.isnan(p)] >= 0) & (p[~np.isnan(p)] <= 1)).all()
+    assert np.isfinite(out["expected_aftershocks"]).all()
+    assert np.isfinite([value for _, value, *_ in out["parameters"][:-1]]).all()
+
+
 SCRIPT = """
 import pickle, sys
 from catalog_helpers import located, on_fault, sample, sequences
@@ -182,6 +212,11 @@ events = {"events": located(on_fault(np.random.default_rng(1), 200, 30, 60, 300)
 errors = {"horizontal_uncertainty": 5, "depth_uncertainty": 9}
 planes = catalog.event_planes(events, 150, n_trials=50, **errors)
 out.append({k: planes[k].to_numpy() for k in planes})
+events = {"events": sequences(1)[0]}
+region = [(-3, 177), (-3, 183), (3, 183), (3, 177)]
+for table in catalog.fit_etas(events, 2.0, region):
+    table = table.fillna({"parent_event_id": ""})
+    out.append({k: table[k].to_numpy() for k in table} | table.attrs)
 sys.stdout.buffer.write(pickle.dumps(out))
 """
 

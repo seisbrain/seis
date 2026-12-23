@@ -836,8 +836,19 @@ def _check_catalog(data: _Data) -> str:
     planes = catalog.event_planes({"events": fault}, 150.0, n_trials=100, **errors)
     dip = planes["dip"].median()
     _expect(abs(dip - 45.0) < 1.0, f"a fault with a dip of {dip:.1f}, not 45")
-    b_values = f"b {b:.3f} and {plus:.3f} (truth 1)"
-    return f"complete from {mc}, {b_values}, 3 clusters, a dip of {dip:.1f} (45)"
+
+    # A catalog of the ETAS model, and the model that fits it.
+    region = [(35, -120), (35, -116), (38, -116), (38, -120)]
+    model = {"background_rate": 0.2, "k": 0.2, "alpha": 1.3, "c": 600, "p": 1.1}
+    model |= {"tau": 1e8, "d": 1e6, "gamma": 1.0, "q": 1.7, "b_value": 1.0}
+    model |= {"reference_magnitude": 2.95}
+    simulated, _ = catalog.simulate_etas(model, region, "2010-01-01", "2015-01-01")
+    parameters, _ = catalog.fit_etas(simulated, 3.0, region)
+    k = parameters.set_index("parameter").loc["k"]
+    held = k["lower"] < 0.2 < k["upper"]
+    _expect(held, f"k from {k['lower']:.2f} to {k['upper']:.2f}, not 0.2")
+    found = f"3 clusters, a dip of {dip:.1f} (45), k {k['value']:.2f} (0.2)"
+    return f"complete from {mc}, b {b:.3f} and {plus:.3f} (truth 1), {found}"
 
 
 #: The checks in the order of the documentation's tasks.

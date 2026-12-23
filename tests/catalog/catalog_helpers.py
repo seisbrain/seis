@@ -1,6 +1,6 @@
 """Helpers of the ``seis.catalog`` tests: catalogs of known b-value, known
 sequences and known faults, and the reference implementations SeismoStats,
-CLUSTER2000, bruces and hypo_fault_imaging."""
+CLUSTER2000, bruces, hypo_fault_imaging and etas."""
 
 from __future__ import annotations
 
@@ -23,6 +23,9 @@ BRUCES_VARIABLE = "SEIS_BRUCES_PYTHON"
 #: The variable that names the Python of an environment for hypo_fault_imaging
 #: 0.1.1, whose release is unpacked in the environment's folder.
 FAULT_IMAGING_VARIABLE = "SEIS_FAULT_IMAGING_PYTHON"
+#: The variable that names the Python of an environment with etas 4.1.0, with
+#: the example data of its release in the environment's folder.
+ETAS_VARIABLE = "SEIS_ETAS_PYTHON"
 
 LN10 = np.log(10.0)
 
@@ -311,3 +314,91 @@ def fault_imaging(events: pd.DataFrame, **parameters) -> tuple[np.ndarray, np.nd
     given = {"events": events.to_dict("list"), "source": source, **parameters}
     result = np.array(_run_elsewhere(FAULT_IMAGING_VARIABLE, _FAULT_IMAGING, given))
     return result[:, [1, 0, 2]], np.nan_to_num(result[:, 3])
+
+
+def etas_example() -> tuple[pd.DataFrame, np.ndarray]:
+    """The catalog of California and the corners of the region (latitude,
+    longitude) of the example of etas."""
+    python = Path(os.environ[ETAS_VARIABLE])
+    folder = python.parents[1] / "etas-4.1.0" / "input_data"
+    events = pd.read_csv(folder / "example_catalog.csv").rename(
+        columns={"id": "event_id"}
+    )
+    events["time"] = pd.to_datetime(events["time"], format="ISO8601")
+    return events, np.load(folder / "california_shape.npy")
+
+
+_ETAS = """
+import json, sys, warnings
+sys.tracebacklimit = 0
+import numpy as np, pandas as pd
+from shapely.geometry import Polygon
+from etas import inversion
+from etas.simulation import generate_catalog
+
+warnings.simplefilter("ignore")
+given = json.load(sys.stdin)
+NAMES = "log10_k0", "a", "log10_c", "omega", "log10_tau", "log10_d", "gamma", "rho"
+
+class WithWindow(inversion._MStepObjective):
+    # The original takes the density of the times of the aftershocks over all
+    # time, and their numbers over that of the catalog. This is the likelihood.
+    def __call__(self, theta):
+        value, slope = super().__call__(theta)
+        c, omega, tau = 10 ** theta[2], theta[3], 10 ** theta[4]
+        whole, start, end = (
+            inversion._time_integral_derivatives(c, omega, tau, x, np.inf)
+            for x in (0.0, self.start_u, self.end_u))
+        seen = [x[self.start_inv] - y[self.end_inv] for x, y in zip(start, end)]
+        some = seen[0] > 0
+        n, seen = self.l_hat[some], [x[some] for x in seen]
+        value += n @ np.log(seen[0] / whole[0])
+        by = [n @ (x / seen[0]) - n.sum() * y / whole[0]
+            for x, y in zip(seen[1:], whole[1:])]
+        slope[2:5] += np.array(by) * [c * np.log(10), 1, tau * np.log(10)]
+        return value, slope
+
+def fit(events, corrected, **settings):
+    inversion.CONVERGENCE_TOLERANCE = 1e-6
+    if corrected:
+        inversion._MStepObjective = WithWindow
+    events = pd.DataFrame(events).set_index("event_id")
+    events["time"] = pd.to_datetime(events["time"])
+    c = inversion.ETASParameterCalculation(
+        dict(catalog=events, coppersmith_multiplier=100, **settings))
+    c.prepare()
+    theta = c.invert()
+    smallest = settings["mc"] - settings["delta_m"] / 2
+    k = inversion.expected_aftershocks(
+        smallest, [[theta[n] for n in NAMES], smallest], no_start=True, no_end=True)
+    return {"theta": theta, "beta": c.beta, "k": float(k), "n_background": c.n_hat,
+        "background_probability": c.target_events["P_background"].to_dict(),
+        "n_aftershocks": c.source_events["l_hat"].to_dict(),
+        "expected_aftershocks": c.source_events["G"].to_dict()}
+
+def simulate(region, start, end, n, rate, beta, parameters, **settings):
+    region = Polygon(region)
+    parameters["log10_mu"] = np.log10(rate / inversion.polygon_surface(region))
+    np.random.seed(1)
+    out = []
+    for _ in range(n):
+        c = generate_catalog(region, pd.Timestamp(start), pd.Timestamp(end),
+            parameters, beta_main=beta, **settings)
+        own = c[~c["is_background"].astype(bool) & c["parent"].isin(c.index)]
+        parents = c.loc[own["parent"]]
+        days = own["time"].to_numpy() - parents["time"].to_numpy()
+        place = [x[k].to_numpy(float).tolist() for x in (own, parents)
+            for k in ("latitude", "longitude", "magnitude")]
+        out.append({"n": len(c), "n_background": int(c["is_background"].sum()),
+            "days": (days / np.timedelta64(1, "D")).tolist(), "places": place,
+            "magnitude": c["magnitude"].tolist()})
+    return out
+
+call = {"fit": fit, "simulate": simulate}[given.pop("call")]
+print(json.dumps(call(**given), default=float))
+"""
+
+
+def etas(call: str, **given):
+    """What etas gives for a ``fit`` or a ``simulate``, see the script."""
+    return _run_elsewhere(ETAS_VARIABLE, _ETAS, {"call": call, **given})

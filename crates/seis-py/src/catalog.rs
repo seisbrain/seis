@@ -19,10 +19,11 @@ use numpy::Ix1;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use seis_catalog::decluster::{self, Clusters, Events, Params as DeclusterParams};
+use seis_catalog::etas::{self, Estimate, Model, Params as EtasParams, Region, SimulationParams};
 use seis_catalog::planes::{self, Params as PlanesParams};
 use seis_catalog::{Method, Params, Result};
 
-use crate::common::settings::{apply, choice, dump};
+use crate::common::settings::{Settings, apply, choice, dump};
 use crate::common::{
     self, Addresses, Columns, Table, array_arg, columns, functions, settings, slice, value_error,
 };
@@ -34,6 +35,16 @@ settings! { Params {
 settings! { DeclusterParams {
     tau_min, tau_max, p, xk, radius_factor, fractal_dimension, b_value, threshold,
 } }
+
+settings! { EtasParams {
+    start, end, magnitude_bin, as_original,
+} }
+
+settings! { Model {
+    background_rate, k, alpha, c, p, tau, d, gamma, q, b_value, reference_magnitude,
+} }
+
+settings! { SimulationParams { max_magnitude, seed } }
 
 settings! { PlanesParams {
     max_time_difference, min_events, min_planarity, "n_trials" => n_samples, seed,
@@ -55,6 +66,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
         "decluster_nearest_neighbors",
         &["fractal_dimension", "b_value", "threshold"],
     ),
+    ("fit_etas", &["magnitude_bin"]),
 ];
 
 const COMPLETENESS_METHODS: &[(&str, Method)] = &[
@@ -203,7 +215,7 @@ fn check_decluster_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
 /// The result of `run`, on seis's threads, on the columns of the events
 /// (time, latitude, longitude and magnitude, then the others named), as a
 /// dict of the columns `fill` puts.
-fn declustered<'py, T: Send>(
+fn on_events<'py, T: Send>(
     columns: &[(&str, &Bound<'py, PyAny>)],
     addresses: bool,
     run: impl FnOnce(&Events, &[f64]) -> Result<T> + Send,
@@ -252,7 +264,7 @@ fn decluster_windows<'py>(
     magnitude: &Bound<'py, PyAny>,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
-    declustered(
+    on_events(
         &[
             ("time", time),
             ("latitude", latitude),
@@ -284,7 +296,7 @@ fn decluster_links<'py>(
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let p = decluster_params(params, "decluster_links")?;
-    declustered(
+    on_events(
         &[
             ("time", time),
             ("latitude", latitude),
@@ -316,7 +328,7 @@ fn decluster_nearest_neighbors<'py>(
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let p = decluster_params(params, "decluster_nearest_neighbors")?;
-    declustered(
+    on_events(
         &[
             ("time", time),
             ("latitude", latitude),
@@ -329,6 +341,115 @@ fn decluster_nearest_neighbors<'py>(
             put_clusters(out, r.clusters)?;
             columns!(into *out, r; parent, nearest_neighbor_distance, rescaled_time,
                 rescaled_distance, scalar threshold, scalar threshold_doubt);
+            Ok(())
+        },
+    )
+}
+
+/// The ETAS model that explains the events of a region best, from times (s),
+/// epicentres (degrees) and magnitudes.
+///
+/// ``region`` is a list of corners, each a latitude and a longitude
+/// (degrees). The parameters ``start`` and ``end`` (s) are those of the first
+/// and the last event by default; ``as_original`` fits as the original does,
+/// for the tests. Returns a dict of ``parameters``, a list of tuples of the
+/// name, the value, its uncertainty, the ends of its 95 % interval and its
+/// resolution; the float ``area`` (m^2) and the bool ``converged``; and, for
+/// each event used, its position ``event``
+/// (int64), ``background_probability``, ``parent`` (int64, the position of
+/// the event that most probably triggered it, -1 for none),
+/// ``parent_probability``, ``n_aftershocks`` and ``expected_aftershocks``.
+#[pyfunction]
+#[pyo3(signature = (
+    time, latitude, longitude, magnitude, completeness_magnitude, region,
+    _debug_input_addresses=false, **params
+))]
+#[allow(clippy::too_many_arguments)]
+fn fit_etas<'py>(
+    time: &Bound<'py, PyAny>,
+    latitude: &Bound<'py, PyAny>,
+    longitude: &Bound<'py, PyAny>,
+    magnitude: &Bound<'py, PyAny>,
+    completeness_magnitude: f64,
+    region: Vec<[f64; 2]>,
+    _debug_input_addresses: bool,
+    params: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let mut p = EtasParams::default();
+    apply(&mut p, params, "fit_etas")?;
+    let region = Region::new(&region).map_err(value_error)?;
+    on_events(
+        &[
+            ("time", time),
+            ("latitude", latitude),
+            ("longitude", longitude),
+            ("magnitude", magnitude),
+        ],
+        _debug_input_addresses,
+        |events, _| etas::fit(events, completeness_magnitude, &region, &p),
+        |out, r| {
+            let row = |x: &Estimate| {
+                (
+                    x.name,
+                    x.value,
+                    x.uncertainty,
+                    x.lower,
+                    x.upper,
+                    x.resolution,
+                )
+            };
+            let parameters: Vec<_> = r.parameters.iter().map(row).collect();
+            out.put_value("parameters", parameters)?;
+            columns!(into *out, r; scalar converged, scalar area,
+                event, background_probability, parent, parent_probability, n_aftershocks,
+                expected_aftershocks);
+            Ok(())
+        },
+    )
+}
+
+/// A random catalog of the ETAS model of a dict of parameters, from
+/// ``start`` to ``end`` (s) in ``region``, with the aftershocks of the events
+/// given that are before the start.
+///
+/// Returns a dict of ``time`` (s), ``latitude``, ``longitude``, ``magnitude``,
+/// ``parent`` (int64: the position of the event that triggered it among the
+/// events given, followed by these; -1 for a background event) and
+/// ``in_region`` (bool), one value per event in the order of time.
+#[pyfunction]
+#[pyo3(signature = (
+    time, latitude, longitude, magnitude, model, region, start, end,
+    _debug_input_addresses=false, **params
+))]
+#[allow(clippy::too_many_arguments)]
+fn simulate_etas<'py>(
+    time: &Bound<'py, PyAny>,
+    latitude: &Bound<'py, PyAny>,
+    longitude: &Bound<'py, PyAny>,
+    magnitude: &Bound<'py, PyAny>,
+    model: &Bound<'py, PyDict>,
+    region: Vec<[f64; 2]>,
+    start: f64,
+    end: f64,
+    _debug_input_addresses: bool,
+    params: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let mut m = Model::default();
+    apply(&mut m, Some(model), "simulate_etas")?;
+    let mut p = SimulationParams::default();
+    apply(&mut p, params, "simulate_etas")?;
+    let region = Region::new(&region).map_err(value_error)?;
+    on_events(
+        &[
+            ("time", time),
+            ("latitude", latitude),
+            ("longitude", longitude),
+            ("magnitude", magnitude),
+        ],
+        _debug_input_addresses,
+        |events, _| etas::simulate(&m, &region, start, end, events, &p),
+        |out, r| {
+            columns!(into *out, r; time, latitude, longitude, magnitude, parent, in_region);
             Ok(())
         },
     )
@@ -396,7 +517,8 @@ fn event_planes<'py>(
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; completeness_magnitude, b_value, b_positive, check_params, decluster_windows,
-        decluster_links, decluster_nearest_neighbors, check_decluster_params);
+        decluster_links, decluster_nearest_neighbors, check_decluster_params, fit_etas,
+        simulate_etas);
     functions!(m; event_planes, check_planes_params);
     let all = dump(m.py(), &Params::default())?;
     all.update(dump(m.py(), &DeclusterParams::default())?.as_mapping())?;
@@ -410,6 +532,9 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     }
     let planes = dump(m.py(), &PlanesParams::default())?;
     defaults.set_item("event_planes", planes)?;
+    let simulation = dump(m.py(), &SimulationParams::default())?;
+    defaults.set_item("simulate_etas", simulation)?;
+    m.add("ETAS_PARAMETERS", <Model as Settings>::NAMES.to_vec())?;
     m.add("DEFAULTS", defaults)?;
     let methods: Vec<&str> = COMPLETENESS_METHODS.iter().map(|(name, _)| *name).collect();
     m.add("COMPLETENESS_METHODS", methods)?;

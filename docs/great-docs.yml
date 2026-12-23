@@ -662,6 +662,8 @@ reference:
         - catalog.decluster_links
         - catalog.decluster_nearest_neighbors
         - catalog.event_planes
+        - catalog.fit_etas
+        - catalog.simulate_etas
         - catalog.COMPLETENESS_METHODS
         - catalog.DEFAULTS
     - title: Green's functions

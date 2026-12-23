@@ -73,9 +73,7 @@ pub(super) fn raised(error: Error) -> PyErr {
             PyFileNotFoundError::new_err(e.to_string())
         }
         Error::Io(e) => PyOSError::new_err(e.to_string()),
-        Error::Unsupported { .. } | Error::Declined { .. } | Error::Undecided { .. } => {
-            unknown(error)
-        }
+        Error::Unsupported { .. } | Error::Declined { .. } => unknown(error),
         Error::NeedsDascore { .. } | Error::Unmerged { .. } => {
             PyNotImplementedError::new_err(error.to_string())
         }
@@ -104,12 +102,11 @@ fn unknown(error: impl std::fmt::Display) -> PyErr {
 }
 
 /// What dasrust advises and seis does not have, and what it has.
-const ADVICE: [(&str, &str); 5] = [
+const ADVICE: [(&str, &str); 4] = [
     (
         "Use Patch.snap_coords to put the labels on a grid.",
         "Use interpolate with None for the labels to put the samples on a grid.",
     ),
-    ("filter_type to False", "filter_type to None"),
     ("; write_sac takes a path", "; give the path of a file"),
     (
         "the encoding Int32 holds it, as Auto finds",

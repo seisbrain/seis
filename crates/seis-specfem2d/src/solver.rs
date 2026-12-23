@@ -348,6 +348,12 @@ impl Solver {
             let list: Vec<(usize, &Material)> = (first * mesh.nz()..last * mesh.nz())
                 .filter_map(|e| Some((e, mesh.material(e)?)))
                 .collect();
+            let blocks = list.len().div_ceil(L);
+            if across {
+                strip.across.reserve_exact(blocks);
+            } else {
+                strip.solid.reserve_exact(blocks);
+            }
             for part in list.chunks(L) {
                 if across {
                     strip
@@ -616,6 +622,75 @@ mod tests {
                 let want = -ROCK.density * speed * way * 50.0 / cos;
                 assert!((got / want - 1.0).abs() < 1e-4, "{got} {want}");
             }
+        }
+    }
+
+    #[test]
+    fn no_shape_of_an_element_needs_a_shorter_step() {
+        // The largest frequency of a mesh is at most that of its worst element
+        // alone, here by repeated multiplication with its matrices. The first
+        // shapes are the worst of 40 000 random ones.
+        let slant = |up: f64, high: f64| [[0.0, 0.0], [1.0, up], [0.0, high], [1.0, up + high]];
+        let shapes = [
+            slant(0.0, 1.0),
+            slant(-0.1, 0.981),
+            slant(0.0, 0.05),
+            slant(3.0, 1.0),
+            slant(0.0, 20.0),
+            [[0.0, 0.0], [1.0, -2.0], [0.0, 1.0], [1.0, 0.3]],
+            [[0.0, 0.0], [1.0, 0.2], [0.0, 0.1], [1.0, 3.0]],
+        ];
+        for c in shapes {
+            for part in [0.02, 0.577, 0.8, 0.866] {
+                let vs = part * ROCK.vp;
+                // (the sides of a mesh are vertical and its bottom flat, so the
+                // shape stands on a flat element, which is left empty)
+                let mut corners = vec![[0.0, -10.0], [1.0, -10.0]];
+                corners.extend(c);
+                let m = Mesh::new(1, 2, corners, vec![-1, 0], vec![Material { vs, ..ROCK }]);
+                let m = m.unwrap();
+                for waves in [Waves::Psv, Waves::Sh] {
+                    let mut s = Solver::new(&m, waves, [false; 4], 1e-9);
+                    for (k, u) in s.solid.u.iter_mut().enumerate() {
+                        *u = (k as f64 * 1.7).sin();
+                    }
+                    let mut most = 0.0;
+                    for _ in 0..3000 {
+                        s.solid.a.fill(0.0);
+                        s.forces();
+                        let field = &mut s.solid;
+                        for (a, m) in field.a.iter_mut().zip(&field.inverse) {
+                            *a *= m;
+                        }
+                        most = field.a.iter().map(|a| a * a).sum::<f64>().sqrt();
+                        for (u, a) in field.u.iter_mut().zip(&field.a) {
+                            *u = a / most;
+                        }
+                    }
+                    let longest = 2.0 / most.sqrt() / m.crossing_time();
+                    assert!(longest > 0.57, "{c:?} {part} {waves:?} {longest}");
+                }
+            }
+        }
+        const { assert!(crate::MAX_COURANT < 0.57) };
+    }
+
+    #[test]
+    fn growth_is_noticed_long_before_the_numbers_end() {
+        let m = block(4, 4, 50.0);
+        for (part, good) in [(crate::MAX_COURANT, true), (0.99, false)] {
+            let dt = part * m.crossing_time();
+            let mut s = Solver::new(&m, Waves::Psv, [false; 4], dt);
+            let push = [(400, 1.0)];
+            let most = crate::run::MOST_GROWTH * s.kick(&push);
+            s.step(&push);
+            for _ in 0..2000 {
+                if s.sound(most) {
+                    s.step(&[]);
+                }
+            }
+            assert_eq!(s.sound(most), good);
+            assert!(s.sound(1e10 * most));
         }
     }
 

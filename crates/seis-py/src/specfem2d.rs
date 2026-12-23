@@ -4,8 +4,9 @@
 //! A mesh is given as the ``x`` and ``z`` (up) of its corners (float64,
 //! ``(nz + 1, nx + 1)``, from the bottom up), the index of each element's
 //! material (int64, ``(nz, nx)``, -1 for a cavity) and the columns of the
-//! materials; ``check_mesh`` checks it and measures it, and ``inside`` tells
-//! which points are in it. ``simulate`` runs.
+//! materials; ``check_mesh`` checks it and measures it, ``inside`` tells which
+//! points are in it and ``gaps`` where straight lines leave it. ``simulate``
+//! runs.
 //! Sources are rows of x, z, the three parts of a force (x, y, z) and the
 //! five of a moment tensor (xx, zz, xz, xy, yz), with a row of ``series``
 //! each. A trace adds the motion at the rows
@@ -166,6 +167,33 @@ fn inside<'py>(
     Ok(PyArray1::from_vec(py, found))
 }
 
+/// Where each straight line, a row x, z, x, z of ``lines``, first leaves the
+/// solid: the middle of that part, 0 at its first point and 1 at its last;
+/// NaN if it never does.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn gaps<'py>(
+    py: Python<'py>,
+    x: &Bound<'py, PyAny>,
+    z: &Bound<'py, PyAny>,
+    material: &Bound<'py, PyAny>,
+    vp: &Bound<'py, PyAny>,
+    vs: &Bound<'py, PyAny>,
+    density: &Bound<'py, PyAny>,
+    lines: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let mesh = mesh(x, z, material, [vp, vs, density])?;
+    let lines: PyReadonlyArray<f64, Ix2> = array_arg(lines, "lines")?;
+    let lines = rows::<4>(view(&lines, "lines")?, "lines", MAX_TERMS)?;
+    let found = detach(py, || {
+        lines
+            .par_iter()
+            .map(|&[x0, z0, x1, z1]| mesh.gap([x0, z0], [x1, z1]).unwrap_or(f64::NAN))
+            .collect::<Vec<_>>()
+    })?;
+    Ok(PyArray1::from_vec(py, found))
+}
+
 /// Run a simulation. Returns a dict of ``data``, ``(traces, samples)``.
 #[pyfunction(name = "simulate")]
 #[pyo3(signature = (
@@ -262,11 +290,12 @@ fn simulate_py<'py>(
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    functions!(m; check_mesh, inside, simulate_py);
+    functions!(m; check_mesh, inside, gaps, simulate_py);
     let limits = PyDict::new(m.py());
     limits.set_item("max_elements", seis_specfem2d::mesh::MAX_ELEMENTS)?;
     limits.set_item("max_sources", MAX_SOURCES)?;
     limits.set_item("max_channels", MAX_CHANNELS)?;
+    limits.set_item("max_terms", MAX_TERMS)?;
     limits.set_item("max_steps", seis_specfem2d::MAX_STEPS)?;
     limits.set_item("max_values", seis_specfem2d::MAX_VALUES)?;
     m.add("LIMITS", limits)?;

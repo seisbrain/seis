@@ -31,7 +31,9 @@ mod run;
 mod solver;
 
 pub use mesh::{Material, Mesh, Place, Side};
-pub use run::{MAX_STEPS, MAX_VALUES, Probe, Quantity, Settings, Source, memory, simulate};
+pub use run::{
+    MAX_COURANT, MAX_STEPS, MAX_VALUES, Probe, Quantity, Settings, Source, memory, simulate,
+};
 
 /// Errors of this crate.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

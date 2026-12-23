@@ -3,7 +3,7 @@
 use proptest::prelude::*;
 use seis_specfem2d::mesh::VOID;
 use seis_specfem2d::{
-    Error, Material, Mesh, Probe, Quantity, Settings, Source, Waves, memory, simulate,
+    Error, MAX_COURANT, Material, Mesh, Probe, Quantity, Settings, Source, Waves, memory, simulate,
 };
 use seis_testsupport::on_threads;
 
@@ -267,41 +267,96 @@ fn the_first_bad_probe_is_named() {
     }
 }
 
-#[test]
-fn a_run_that_grows_without_bound_stops() {
-    let m = mesh(4, 4, 0.0, false);
-    let go = |part: f64, steps: usize| {
-        // just within the check of the step, beyond what is stable
-        let s = Settings {
-            dt: part * m.crossing_time(),
-            steps,
-            ..settings(Waves::Psv, 1)
-        };
-        let mut series = vec![0.0; steps];
-        series[0] = 1.0;
-        simulate(
-            &m,
-            &[push(120.0, 130.0, [1.0, 0.0, 0.0])],
-            &series,
-            &[read(120.0, 130.0, [1.0, 0.0, 0.0])],
-            Quantity::Acceleration,
-            &s,
-        )
+/// Elements of about 50 m whose corners are moved by up to `by`, always the
+/// same way; the sides stay vertical and the bottom flat.
+fn rough(nx: usize, nz: usize, by: f64, rock: Material) -> Mesh {
+    let mut state = 7u64;
+    let mut shift = || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        by * ((state >> 33) as f64 / (1u64 << 30) as f64 - 1.0)
     };
-    let peak = |v: Vec<f64>| v.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-    let right = peak(go(0.3, 300).unwrap());
-    let mut stopped = 0;
-    // growth is noticed long before the numbers end
-    for steps in (20..600).step_by(20) {
-        match go(0.99, steps) {
-            Ok(v) => assert!(peak(v) < 1e4 * right),
-            Err(e) => {
-                assert!(matches!(e, Error::Unstable { .. }), "{e}");
-                stopped += 1;
+    let mut corners = Vec::new();
+    for iz in 0..=nz {
+        for ix in 0..=nx {
+            let (a, b) = (shift(), shift());
+            corners.push([
+                50.0 * ix as f64 + if ix == 0 || ix == nx { 0.0 } else { a },
+                50.0 * iz as f64 + if iz == 0 { 0.0 } else { b },
+            ]);
+        }
+    }
+    Mesh::new(nx, nz, corners, vec![0; nx * nz], vec![rock]).unwrap()
+}
+
+#[test]
+fn the_longest_step_is_stable() {
+    // an impulse, which has every frequency, between free edges for thousands
+    // of steps, and with edges that absorb, also a rough top
+    let steps = 6000;
+    for (by, part) in [
+        (0.0, 0.05),
+        (0.0, 0.86),
+        (12.0, 0.05),
+        (12.0, 0.577),
+        (12.0, 0.86),
+    ] {
+        let m = rough(
+            4,
+            4,
+            by,
+            Material {
+                vs: part * ROCK.vp,
+                ..ROCK
+            },
+        );
+        for (waves, way) in [(Waves::Psv, [1.0, 0.0, 0.5]), (Waves::Sh, [0.0, 1.0, 0.0])] {
+            for absorbing in [[false; 4], [true; 4]] {
+                let s = Settings {
+                    dt: MAX_COURANT * m.crossing_time(),
+                    steps,
+                    absorbing,
+                    ..settings(waves, 1)
+                };
+                let mut series = vec![0.0; steps];
+                series[0] = 1.0;
+                let force = [push(120.0, 130.0, way)];
+                let probe = [read(80.0, 60.0, way), read(130.0, 175.0, way)];
+                let v = simulate(&m, &force, &series, &probe, Quantity::Velocity, &s).unwrap();
+                let peak = |v: &[f64]| v.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+                for trace in v.chunks(steps) {
+                    let (early, late) = (peak(&trace[..1000]), peak(&trace[5000..]));
+                    let most = if absorbing[0] { 0.5 } else { 1.5 };
+                    assert!(
+                        late < most * early,
+                        "{by} {part} {waves:?} {early:e} {late:e}"
+                    );
+                }
+                // and no longer one is let through
+                let s = Settings {
+                    dt: 1.001 * s.dt,
+                    ..s
+                };
+                let e = simulate(&m, &force, &series, &probe, Quantity::Velocity, &s).unwrap_err();
+                assert!(e.to_string().contains("dt: must be at most"), "{e}");
             }
         }
     }
-    assert!(stopped > 0);
+}
+
+#[test]
+fn a_motion_without_bound_is_an_error() {
+    let m = mesh(4, 4, 0.0, false);
+    let got = simulate(
+        &m,
+        &[push(120.0, 130.0, [1e250, 0.0, 0.0])],
+        &[1.0; 10],
+        &[read(120.0, 130.0, [1.0, 0.0, 0.0])],
+        Quantity::Velocity,
+        &settings(Waves::Psv, 10),
+    );
+    assert!(matches!(got, Err(Error::Unstable { .. })), "{got:?}");
 }
 
 #[test]

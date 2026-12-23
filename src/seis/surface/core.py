@@ -517,8 +517,9 @@ def measure_dispersion(
         code are all measured.
     velocity_model : pandas.DataFrame or path, optional
         For correlations: layers as for `dispersion()`, to measure phase
-        velocities with. A record tells them up to a whole number of cycles;
-        those nearest to the model's are taken, at the longest period measured.
+        velocities with. A record tells them up to a whole number of cycles. The
+        number taken is the one whose curve differs from the model's as S
+        velocities some 5 % off would make it.
     start : tuple of float, optional
         A period (s) and a velocity (m/s) near the curve to follow. The
         default is the strongest wave at the longest period that has one.
@@ -545,9 +546,10 @@ def measure_dispersion(
         (``"group"`` or ``"phase"``), ``mode`` (0), ``period`` (s),
         ``velocity`` (m/s), ``uncertainty`` (m/s, one standard deviation),
         ``distance`` (m), ``snr``, ``n_wavelengths`` (the distance in
-        wavelengths, by the group velocity) and ``cycles_from_reference`` (how
+        wavelengths, by the group velocity), ``cycles_from_reference`` (how
         many cycles a phase velocity is from that of ``velocity_model``; NaN
-        for group velocities).
+        for group velocities) and ``cycles_settled`` (False for the phase
+        velocities of a curve that may be off by whole cycles).
 
     Raises
     ------
@@ -559,8 +561,11 @@ def measure_dispersion(
     -----
     PeriodSkippedWarning
         For each reason why periods are left out: too near, too weak, no noise
-        to compare with, beyond a jump of the curve, or phase velocities whose
-        number of cycles ``velocity_model`` cannot tell.
+        to compare with, or beyond a jump of the curve.
+    CycleSkippingWarning
+        If the phase velocities of a curve may be off by whole cycles: another
+        number of them fits ``velocity_model`` nearly as well, or none fits it.
+        ``cycles_settled`` is False for them.
     MissingWaveformWarning
         If records do not hold the velocities searched, or have samples that
         are not finite.
@@ -577,7 +582,8 @@ def measure_dispersion(
     time and position, which are often larger: at 500 km and 3 km/s, 1 s or
     3 km are 0.6 %. A long source is late by half its duration: add that to
     the origin time. Correlations are as good as the noise comes from
-    everywhere: compare those of different months.
+    everywhere: compare those of different months. A wrong number of cycles is
+    left out too; ``cycles_settled`` tells where it may be.
 
     The filters of neighbouring periods overlap: with the default ``alpha``,
     periods less than about 20 % apart measure the same waves, and an inversion
@@ -629,13 +635,16 @@ def measure_dispersion(
                 "velocity_model: phase velocities are measured from correlations "
                 "only, as an earthquake's own phase is not known"
             )
-        modes = dispersion(velocity_model, found.periods, wave=found.wave)
-        reference = modes.velocity[modes.velocity_type == "phase"].to_numpy()
-        if np.isnan(reference).any():
+        layers = _layer_table(velocity_model, _COLUMNS, program="seis.surface")
+        rows = sensitivity(layers, found.periods, wave=found.wave)
+        if rows["velocity"].isna().any():
             raise ValueError(f"velocity_model: has no {found.wave} wave")
+        rows = rows[rows["velocity_type"] == "phase"]
+        reference = _measurement.reference(layers, rows)
 
     filters = _measurement.centres(found.periods, found.alpha)
     curves, left = [], {reason: [] for reason in _measurement.REASONS}
+    unsettled = []
     for record, waves in _filtered(found, filters, velocities):
         curve = _measurement.measure(
             waves, filters, found.periods, record.distance, options, reference
@@ -646,7 +655,7 @@ def measure_dispersion(
         curve.record = record.Index
         curves.append(curve)
         if not curve.settled:
-            left["cycle"] += [name] * int((curve.why == "").sum())
+            unsettled.append(f"{record.source_seed_id} {name}".strip())
     for reason, items in left.items():
         _warn.warn_events(
             sw.PeriodSkippedWarning,
@@ -655,6 +664,15 @@ def measure_dispersion(
             noun="period(s)",
             count=len(items),
         )
+    _warn.warn_events(
+        sw.CycleSkippingWarning,
+        "whose phase velocities may be off by whole cycles, as velocity_model does not "
+        "settle their number (cycles_settled is False; longer periods, a nearer pair "
+        "of stations or a better model would settle it)",
+        unsettled,
+        noun="curve(s)",
+        count=len(unsettled),
+    )
     return _measurement.result(found.table, found.wave, found.periods, curves)
 
 

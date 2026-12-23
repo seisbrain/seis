@@ -425,20 +425,81 @@ def test_each_wave_on_its_own_channels(truth, ids_alone):
         assert set(got.seed_id) == {ids[k]} and set(got.record) == {k}
 
 
-@pytest.mark.parametrize("factor, kept", [(1.05, True), (1.12, False)])
-def test_a_reference_far_off_gives_no_phase_velocities(model, truth, factor, kept):
-    """The number of cycles is settled at the longest period, so 5 % is near
-    enough; without it nothing says which number is right."""
-    x = correlations(pulse(truth, 500e3))
-    reference = model.assign(vs=factor * model.vs, vp=factor * model.vp)
-    call = {"distance": 500e3, "velocity_model": reference}
-    if kept:
-        got = surface.measure_dispersion(x, PERIODS, **call)
-        assert np.abs(errors(got, truth, "phase")[0]).max() < 1e-3
-    else:
-        with pytest.warns(sw.PeriodSkippedWarning, match="10 period.*quarter of a"):
-            got = surface.measure_dispersion(x, PERIODS, **call)
-        assert set(got.velocity_type) == {"group"}
+def cycles_warned(waves, periods, reference, distance) -> tuple[pd.DataFrame, bool]:
+    """The phase velocities, and whether their number of cycles is in doubt."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        got = surface.measure_dispersion(
+            waves, periods, distance=distance, velocity_model=reference
+        )
+    assert {w.category for w in caught} <= {sw.CycleSkippingWarning}
+    phase = got[got.velocity_type == "phase"]
+    assert len(phase) == len(periods)
+    assert got.cycles_settled[got.velocity_type == "group"].all()
+    assert (phase.cycles_settled == (not caught)).all()
+    assert all("cycles_settled is False" in str(w.message) for w in caught)
+    return phase, bool(caught)
+
+
+@pytest.mark.parametrize(
+    "factor, doubt",
+    [(0.90, True), (0.92, True), (0.95, True), (0.98, False), (1.0, False),
+     (1.02, False), (1.08, True), (1.12, True)],
+)  # fmt: skip
+def test_the_whole_curve_tells_the_cycle(model, truth, factor, doubt):
+    """At 12 s the stations are 10 wavelengths apart. With a model 8 to 10 % too
+    slow the next cycle is nearer there, but at 5 s it is not."""
+    x = noisy(pulse(truth, 400e3), 0.01, np.random.default_rng(2))
+    reference = model.assign(vs=factor * model.vs)
+    got, warned = cycles_warned(
+        correlations(x), np.geomspace(5.0, 12.0, 8), reference, 400e3
+    )
+    assert np.abs(errors(got, truth, "phase")[0]).max() < 5e-3
+    assert warned == doubt
+
+
+@pytest.mark.parametrize("factor", [0.97, 1.0, 1.08])
+def test_one_period_tells_the_cycle_of_near_stations_only(model, truth, factor):
+    """At 10 wavelengths no model is good enough to be sure, at 5 each of these."""
+    reference = model.assign(vs=factor * model.vs)
+    for distance, doubt in ((400e3, True), (200e3, False)):
+        waves = correlations(pulse(truth, distance))
+        got, warned = cycles_warned(waves, [12.0], reference, distance)
+        assert warned == doubt
+        assert warned or np.abs(errors(got, truth, "phase")[0]).max() < 5e-3
+
+
+def test_a_wrong_cycle_is_said(model, truth):
+    """Models whose layers are 5 % off at random: nearly all curves have the right
+    number of cycles, and the others a warning."""
+    rng, right, silent = np.random.default_rng(4), [], []
+    for _ in range(100):
+        distance = rng.uniform(250e3, 700e3)
+        off = np.exp(0.05 * rng.normal(size=len(model)))
+        periods = np.geomspace(5.0, 15.0, 6)
+        waves = correlations(noisy(pulse(truth, distance), 0.03, rng))
+        got, warned = cycles_warned(
+            waves, periods, model.assign(vs=off * model.vs), distance
+        )
+        right.append(np.abs(errors(got, truth, "phase")[0]).max() < 0.01)
+        silent.append(not warned)
+    right, silent = np.array(right), np.array(silent)
+    assert right.mean() >= 0.85 and silent.mean() >= 0.5
+    assert (silent & ~right).sum() <= 2
+
+
+def test_doubtful_curves_are_left_out_by_their_column(model, truth):
+    """Of two pairs of stations in one call, the model settles that of the
+    nearer one: the column holds for each curve by itself."""
+    x = np.stack([pulse(truth, r) for r in (200e3, 400e3)])
+    with pytest.warns(sw.CycleSkippingWarning, match="1 curve.*: XX.S1..HHZ"):
+        got = surface.measure_dispersion(
+            correlations(x), [12.0], distance=[200e3, 400e3], velocity_model=model
+        )
+    assert got.cycles_settled.dtype == bool
+    kept = got.query("cycles_settled")
+    assert kept.velocity_type.tolist() == ["group", "phase", "group"]
+    assert kept.record.tolist() == [0, 0, 1]
 
 
 # ------------------------------------------------------- what is not the wave
@@ -582,12 +643,16 @@ def test_any_record_has_a_sound_curve_or_none(
 ):
     if lags:
         waves, source = correlations(x, first=first), {"distance": distance}
+        source["velocity_model"] = velocity.layered_model(
+            [0.0, 3000.0], [4500.0, 6500.0], [2500.0, 3700.0], density=[2400.0, 2800.0]
+        )
     else:
         waves = record(x, start=first)
         source = {"distance": distance, "origin_time": ORIGIN}
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         warnings.simplefilter("ignore", sw.SkippedWarning)
+        warnings.simplefilter("ignore", sw.CycleSkippingWarning)
         try:
             got = surface.measure_dispersion(
                 waves, periods, **source, alpha=alpha, min_snr=least, min_wavelengths=0
@@ -596,6 +661,8 @@ def test_any_record_has_a_sound_curve_or_none(
             assert "periods: " in str(e)
             return
     assert (np.isfinite(got.uncertainty) & (got.uncertainty >= 0.0)).all()
+    assert (np.isfinite(got.velocity) & (got.velocity > 0.0)).all()
+    got = got[got.velocity_type == "group"]
     # only the correction for the filter's width leads out of the range searched
     beyond = got.velocity - got.velocity.clip(2000.0, 5000.0)
     assert (beyond.abs() <= 2.0 * got.uncertainty).all()

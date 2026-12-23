@@ -1,6 +1,6 @@
 ### Added
 
-- `seis.surface.measure_dispersion` measures the group velocity of Rayleigh and Love waves on the records of earthquakes, and group and phase velocities on correlations of noise, with an uncertainty for each. The table goes straight into `seis.surface.invert_dispersion`.
+- `seis.surface.measure_dispersion` measures the group velocity of Rayleigh and Love waves on the records of earthquakes, and group and phase velocities on correlations of noise, with an uncertainty for each. The whole curve tells how many cycles a phase velocity has, and a `CycleSkippingWarning` and the column `cycles_settled` say where the velocity model does not settle it. The table goes straight into `seis.surface.invert_dispersion`.
 - `seis.surface.dispersion_energy` gives the energy of each record over period and group velocity as a patch, to see which wave was followed.
 
 ### Changed

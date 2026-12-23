@@ -30,7 +30,7 @@ COMPONENTS = {"rayleigh": "Z", "love": "T"}
 SPACING = 0.4
 
 #: How much of a record, in periods, has to lie before or after the velocities
-#: searched, to tell the noise.
+#: searched to tell the noise. With less, a velocity has no signal-to-noise ratio.
 NOISE_PERIODS = 10.0
 
 #: The curve ends where the squared width of the envelope is this share off that
@@ -46,8 +46,6 @@ SOURCE_ERROR = 0.1
 REASONS = {
     "near": "fewer than min_wavelengths wavelengths from the source",
     "weak": "the wave is below min_snr times the noise",
-    "short": f"fewer than {NOISE_PERIODS:g} periods of record before or after "
-    "the velocities searched, to tell the noise; give longer records, to {needed}",
     "jump": "beyond a jump of the curve",
 }
 
@@ -262,12 +260,6 @@ def centres(periods, alpha: float) -> np.ndarray:
     return np.exp(np.linspace(*ends, n))
 
 
-def needed(distance: float, periods, velocities) -> float:
-    """The time (s) after the source up to which a record tells the noise of all
-    filters: their `NOISE_PERIODS` after the wave, and the taper of its end."""
-    return distance / velocities[0] + (NOISE_PERIODS + 1.0) * periods.max()
-
-
 def filtered(lanes, record, periods, velocities, alpha) -> SimpleNamespace | None:
     """
     A record through a Gaussian filter around each of ``periods``: the analytic
@@ -345,9 +337,9 @@ def _folded(x, first: float, last: float) -> tuple[np.ndarray, float]:
 def _arrivals(waves, periods, alpha) -> SimpleNamespace:
     """
     The maxima of the envelopes between the velocities searched, by filter:
-    their time, angular frequency, phase and width (s), the filter's ``band``
-    (rad/s) and the signal-to-noise ratio. ``rows`` are the ends of each
-    filter's, and ``short`` the filters without a measure of the noise.
+    their time, angular frequency, phase, height and width (s), the filter's
+    ``band`` (rad/s) and the signal-to-noise ratio, NaN where the record is too
+    short to tell the noise. ``rows`` are the ends of each filter's.
     """
     time, step, z = waves.time, waves.step, waves.samples
     e = np.abs(z)
@@ -371,25 +363,24 @@ def _arrivals(waves, periods, alpha) -> SimpleNamespace:
 
     # the louder of what is before and after the wave, by the median of the envelope,
     # which short arrivals hardly change
-    noise, told = np.zeros(len(periods)), np.zeros(len(periods), dtype=bool)
+    noise = np.full(len(periods), np.nan)
     for part in waves.quiet:
         enough = part.sum() * step >= NOISE_PERIODS * periods
         if enough.any():
             middle = np.median(e[np.ix_(enough, part)], axis=1)
-            noise[enough] = np.maximum(noise[enough], middle / np.sqrt(np.log(4.0)))
-            told |= enough
+            noise[enough] = np.fmax(noise[enough], middle / np.sqrt(np.log(4.0)))
     with np.errstate(divide="ignore"):
-        snr = np.where(told[row], height / noise[row], 0.0)
+        snr = height / noise[row]
     return SimpleNamespace(
         rows=np.searchsorted(row, np.arange(len(periods) + 1)),
         row=row,
         time=time[k] + step * offset,
         omega=(speed + change * offset) / step,
         phase=np.angle(z[row, k]) + speed * offset + 0.5 * change * offset**2,
+        height=height,
         width=step / np.sqrt(bend),
         band=2.0 * np.pi / periods[row] * filter_width(alpha),
         snr=snr,
-        short=~told,
     )
 
 
@@ -399,8 +390,6 @@ def _follow(found, at: int, direction: int, min_snr: float) -> tuple[list[int], 
     chain, row = [at], int(found.row[at]) + direction
     while 0 <= row < len(found.rows) - 1:
         here = np.arange(found.rows[row], found.rows[row + 1])
-        if found.short[row]:
-            return chain, "short"
         if not len(here):
             return chain, "jump"
         last = chain[-1]
@@ -419,24 +408,25 @@ def _follow(found, at: int, direction: int, min_snr: float) -> tuple[list[int], 
 def _starts(found, periods, wanted, distance, options) -> tuple[list[int], str]:
     """Arrivals to follow the curve from, best first, and why there are none:
     the one nearest to ``options.start``, else the strongest at each period from
-    the longest, where the higher modes are weakest."""
-    usable = ~found.short
+    the longest, where the higher modes are weakest. Those of an unknown
+    signal-to-noise ratio come last: they can be noise."""
     if options.start is None:
-        usable &= periods <= 1.01 * wanted.max()
+        usable = periods <= 1.01 * wanted.max()
     else:
         off = np.abs(np.log(periods / options.start[0]))
-        usable &= off == off.min()
-    starts, why = [], "short"
+        usable = off == off.min()
+    starts, why = [], "weak"
     for row in np.flatnonzero(usable)[::-1]:
         here = np.arange(found.rows[row], found.rows[row + 1])
         far = here[found.time[here] >= options.min_wavelengths * periods[row]]
         why = "near" if len(here) > len(far) == 0 else "weak"
         if len(far):
-            best = found.snr[far]
+            best = found.height[far]
             if options.start is not None:
                 best = -np.abs(found.time[far] - distance / options.start[1])
             starts.append(far[np.argmax(best)])
-    return [at for at in starts if found.snr[at] >= options.min_snr], why
+    starts = [at for at in starts if not found.snr[at] < options.min_snr]
+    return sorted(starts, key=lambda at: np.isnan(found.snr[at])), why
 
 
 def _slope(x, y, reach) -> np.ndarray:
@@ -537,7 +527,7 @@ def measure(waves, periods, wanted, distance, options, reference) -> SimpleNames
     # noise, or other waves, as a share of the wave
     near = np.abs(omega[:, None] - omega) <= band[:, None]
     other = np.sqrt(4.0 / 3.0 * (near @ curve.odd**2) / near.sum(axis=1))
-    other = np.maximum(other, 1.0 / found.snr[chain])
+    other = np.fmax(other, 1.0 / found.snr[chain])
     error = other * band * found.width[chain] ** 2 / np.sqrt(2.0)
     source = options.source_error * 2.0 * np.pi / omega
     error = np.sqrt(error**2 + added**2 + source**2)

@@ -527,16 +527,17 @@ def measure_dispersion(
         default is the strongest wave at the longest period that has one.
         Give it where a higher mode was followed.
     min_velocity, max_velocity : float, default 2000 and 5000
-        The group velocities (m/s) to search. A record must hold them all, and
-        10 periods of noise before or after them. With the default ``alpha``,
-        a record that reaches ``distance / min_velocity`` plus 14 times the
-        longest period after the origin is long enough.
+        The group velocities (m/s) to search. A record must hold them all. To
+        tell the noise it must hold 10 periods more before or after them: with
+        the default ``alpha``, ``distance / min_velocity`` plus 14 times the
+        longest period after the origin are enough.
     alpha : float, default 50
         The filters are exp(-alpha (f/f0 - 1)²). A larger one separates periods
         better and waves in time worse.
     min_snr : float, default 5
         The least signal-to-noise ratio: the wave's largest envelope over the
-        standard deviation of the noise, after the filter. 0 is no limit.
+        standard deviation of the noise, after the filter. 0 is no limit. It is
+        not applied where the record is too short to tell the noise.
     min_wavelengths : float, default 3
         The least distance, in wavelengths. 0 is no limit.
     source_phase : float, default pi/4
@@ -555,7 +556,8 @@ def measure_dispersion(
         ``source_seed_id``, ``seed_id``, ``wave``, ``velocity_type``
         (``"group"`` or ``"phase"``), ``mode`` (0), ``period`` (s),
         ``velocity`` (m/s), ``uncertainty`` (m/s, one standard deviation),
-        ``distance`` (m), ``snr``, ``n_wavelengths`` (the distance in
+        ``distance`` (m), ``snr`` (NaN where the record is too short to tell
+        the noise), ``n_wavelengths`` (the distance in
         wavelengths, by the group velocity), ``cycles_from_reference`` (how
         many cycles a phase velocity is from that of ``velocity_model``; NaN
         for group velocities) and ``cycles_settled`` (False for the phase
@@ -570,8 +572,8 @@ def measure_dispersion(
     Warns
     -----
     PeriodSkippedWarning
-        For each reason why periods are left out: too near, too weak, no noise
-        to compare with, or beyond a jump of the curve.
+        For each reason why periods are left out: too near, too weak, or beyond
+        a jump of the curve.
     CycleSkippingWarning
         If the phase velocities of a curve may be off by whole cycles: another
         number of them fits ``velocity_model`` nearly as well, or none fits it.
@@ -588,10 +590,12 @@ def measure_dispersion(
     -----
     ``uncertainty`` covers the noise of the record, other waves that arrive
     with the measured one, the width of the filters and, for earthquakes, 10 %
-    of a period for the phase of the source. It leaves out errors of the origin
-    time and position, which are often larger: at 500 km and 3 km/s, 1 s or
-    3 km are 0.6 %. A long source is late by half its duration: add that to
-    the origin time. Correlations are as good as the noise comes from
+    of a period for the phase of the source. Where the record is too short to
+    tell the noise (``snr`` is NaN), it leaves that out:
+    ``curves.dropna(subset="snr")`` takes such rows away. Errors of the origin
+    time and position are left out too, and often larger: at 500 km and 3 km/s,
+    1 s or 3 km are 0.6 %. A long source is late by half its duration: add that
+    to the origin time. Correlations are as good as the noise comes from
     everywhere: compare those of different months. A wrong number of cycles is
     left out too; ``cycles_settled`` tells where it may be.
 
@@ -658,7 +662,7 @@ def measure_dispersion(
 
     filters = _measurement.centres(found.periods, found.alpha)
     curves, left = [], {reason: [] for reason in _measurement.REASONS}
-    unsettled, needed = [], 0.0
+    unsettled = []
     for record, waves in _filtered(found, filters, velocities):
         curve = _measurement.measure(
             waves, filters, found.periods, record.distance, options, reference
@@ -666,18 +670,14 @@ def measure_dispersion(
         name = record.seed_id or f"record {record.Index}"
         for why in curve.why[curve.why != ""]:
             left[why].append(name)
-        if (curve.why == "short").any():
-            until = _measurement.needed(record.distance, filters, velocities)
-            needed = max(needed, until)
         curve.record = record.Index
         curves.append(curve)
         if not curve.settled:
             unsettled.append(f"{record.source_seed_id} {name}".strip())
-    until = f"{np.ceil(needed):g} s {'of lag' if lags else 'after the origin'}"
     for reason, items in left.items():
         _warn.warn_events(
             sw.PeriodSkippedWarning,
-            f"left out ({_measurement.REASONS[reason].format(needed=until)})",
+            f"left out ({_measurement.REASONS[reason]})",
             items,
             noun="period(s)",
             count=len(items),

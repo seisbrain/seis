@@ -5,6 +5,7 @@
   - `covariance="noise"` needs a `noise_duration`. It took one to four windows of noise, as much as the station with the least had. Write four times the `window_length` (`noise_duration=240.0` for a window of 60 s) where the records begin that early before the origin time, else less, and the errors come out smaller. Stations without that much noise are left out.
   - Records of several sampling rates in one event are an error. Those of the rate that most stations have were used, so one station could exchange the others. Write `sampling_rate=100.0` to use the records at 100 Hz, or resample them to one rate (`patch.resample()`).
   - Of several sensors at a station, the first by location and channel code is used, `HH` before `HN`, whatever the order of the files. The first in the input was used, so the result changed with it, and the others were named in a `MissingWaveformWarning`. To use another sensor, give only its records.
+- `seis.surface.measure_dispersion` leaves no period out for a record too short to tell the noise: `snr` is NaN there, `min_snr` isn't applied, and `uncertainty` leaves the noise out. To ask for a long period took the short ones away. Write `curves.dropna(subset="snr")` for what it gave.
 
 ### Removed
 

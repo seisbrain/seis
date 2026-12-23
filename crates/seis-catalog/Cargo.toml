@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+nalgebra = { version = "0.33", default-features = false, features = ["std"] }
 rayon.workspace = true
 seis-check = { path = "../seis-check" }
 seis-core = { path = "../seis-core" }

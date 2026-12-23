@@ -128,17 +128,17 @@ pub struct Neighbors {
 }
 
 /// The events in the order of time, the larger first of those at one time.
-struct Timeline {
+pub(crate) struct Timeline {
     /// The position of each in the events given.
-    order: Vec<usize>,
-    time: Vec<f64>,
+    pub order: Vec<usize>,
+    pub time: Vec<f64>,
     /// Epicentres, as unit vectors.
-    epicentre: Vec<[f64; 3]>,
-    magnitude: Vec<f64>,
+    pub epicentre: Vec<[f64; 3]>,
+    pub magnitude: Vec<f64>,
 }
 
 impl Timeline {
-    fn new(events: &Events) -> Result<Self> {
+    pub fn new(events: &Events) -> Result<Self> {
         let Events {
             time,
             latitude,
@@ -171,7 +171,7 @@ impl Timeline {
         })
     }
 
-    fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.order.len()
     }
 

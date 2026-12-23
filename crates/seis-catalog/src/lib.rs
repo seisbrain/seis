@@ -15,6 +15,7 @@
 //! crate's `PORTING.md`. Bad input is a [`CheckError`].
 
 pub mod decluster;
+pub mod etas;
 pub mod magnitude;
 pub mod planes;
 

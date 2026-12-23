@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -812,18 +813,18 @@ def locate(
         s_kw = {"s_model": layered_model(velocity_model, "S")}
     if use_catalog_trial:
         _catalog.trial_model_depths(inputs, p_model, **_binding(settings))
-    data = dict(
+    data: dict[str, Any] = dict(
         **inputs.arrays(),
         **inputs.delays(station_delays),
         p_model=p_model,
         station_site=inputs.station_site,
+        **inputs.trials(),
         **s_kw,
     )
-    trials = inputs.trials()
-    out = locate_arrays(**data, **trials, **settings)
+    out = locate_arrays(**(data | settings))
     fixed = bool(DEFAULTS.value("fix_depth", fix_depth))
     if not fixed and DEFAULTS.value("max_iterations", max_iterations) > 0:
-        _warn_other_minimum(inputs, out, data | trials, settings)
+        _warn_other_minimum(inputs, out, data, settings)
     return T.output_results(catalog, inputs.tables, _results(inputs, out, fixed))
 
 

@@ -645,22 +645,6 @@ pub struct SelectionStats {
     pub gap: usize,
 }
 
-/// Selection counts beyond [`SelectionStats`], from [`relocate_counted`].
-/// They are kept out of [`Relocation`], whose `Debug` text the golden
-/// results pin.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct SelectionDetail {
-    /// Observations dropped only because their station is farther than
-    /// DIST from the centroid: of usable event pairs (two different
-    /// events), a valid station, a phase that `phases` takes, a usable
-    /// weight and, for cross-correlation data, a known origin time
-    /// correction.
-    station_distance: usize,
-    /// Observations dropped because their events are farther apart than the
-    /// distance cutoff of the first iteration set (WDCC, WDCT).
-    distance_cutoff: usize,
-}
-
 /// Result of [`relocate`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Relocation {
@@ -761,19 +745,18 @@ fn azimuthal_gap(mut az: Vec<f64>) -> f64 {
 /// distance cutoff*): the pairs beyond the cutoff of a data type lose their
 /// observations of that type for good, also when the set has no iterations.
 /// Events left without any get the status [`EventStatus::RemovedByCutoff`].
-/// Returns the number of observations dropped.
 fn first_distance_cutoff(
     events: &EventsRef<'_>,
     sets: &[IterationSet],
     obs: &mut Vec<Obs>,
     res: &mut EventResults,
-) -> usize {
+) {
     let Some((wd_cc, wd_ct)) = sets
         .first()
         .map(|s| (s.wd_cc, s.wd_ct))
         .filter(|&(cc, ct)| is_on(cc) || is_on(ct))
     else {
-        return 0;
+        return;
     };
     // In a frame about the pair, so that the distance is true wherever the
     // pair is in the catalog.
@@ -785,7 +768,6 @@ fn first_distance_cutoff(
     };
     let mut had = vec![false; events.len()];
     let mut has = vec![false; events.len()];
-    let before = obs.len();
     // The rows of a pair follow each other, so its separation is kept.
     let mut last = (usize::MAX, usize::MAX, 0.0);
     obs.retain(|o| {
@@ -807,7 +789,6 @@ fn first_distance_cutoff(
             res.status[e] = EventStatus::RemovedByCutoff.code();
         }
     }
-    before - obs.len()
 }
 
 /// Relocate events with double differences.
@@ -824,17 +805,6 @@ pub fn relocate(
     cc: Option<CrossDtRef<'_>>,
     config: &HypoddConfig,
 ) -> Result<Relocation> {
-    relocate_counted(events, stations, ct, cc, config).map(|(r, _)| r)
-}
-
-/// [`relocate`], and the [`SelectionDetail`] counts of its data selection.
-fn relocate_counted(
-    events: EventsRef<'_>,
-    stations: StationsRef<'_>,
-    ct: Option<CatalogDtRef<'_>>,
-    cc: Option<CrossDtRef<'_>>,
-    config: &HypoddConfig,
-) -> Result<(Relocation, SelectionDetail)> {
     events.validate()?;
     stations.validate()?;
     config.validate()?;
@@ -885,22 +855,16 @@ fn relocate_counted(
     // Gather observations.
     let mut obs: Vec<Obs> = Vec::new();
     let sel = &mut out.selection;
-    let mut detail = SelectionDetail::default();
-    // (`known`: the row could be used but for its station: false for an
-    // unknown origin time correction, which `relocate` drops after this)
-    let mut keep = |e1: usize, e2: usize, s: usize, ph: Phase, w: f64, known: bool| {
+    let mut keep = |e1: usize, e2: usize, s: usize, ph: Phase, w: f64| {
         if !stations.is_valid(s) && usable[e1] && usable[e2] {
             sel.bad_station += 1;
         }
-        let other = usable[e1]
+        usable[e1]
             && usable[e2]
             && e1 != e2
             && config.phases.accepts(ph)
-            && w >= MIN_DATA_WEIGHT;
-        if other && known && stations.is_valid(s) && !sta_ok[s] {
-            detail.station_distance += 1;
-        }
-        other && sta_ok[s]
+            && w >= MIN_DATA_WEIGHT
+            && sta_ok[s]
     };
     if let Some(cc) = &cc {
         sel.cc_read = cc.len();
@@ -912,7 +876,7 @@ fn relocate_counted(
                 cc.station[k] as usize,
             );
             let otc = cc.otc_at(k);
-            if !keep(e1, e2, s, ph, cc.weight[k], !otc.is_nan()) {
+            if !keep(e1, e2, s, ph, cc.weight[k]) {
                 continue;
             }
             // hypoDD drops an unknown OTC with any data selection (probed
@@ -942,7 +906,7 @@ fn relocate_counted(
                 ct.ev2[k] as usize,
                 ct.station[k] as usize,
             );
-            if !keep(e1, e2, s, ph, ct.weight[k], true) {
+            if !keep(e1, e2, s, ph, ct.weight[k]) {
                 continue;
             }
             obs.push(Obs {
@@ -983,8 +947,7 @@ fn relocate_counted(
         });
         out.selection.pair_station_distance = before - obs.len();
     }
-    detail.distance_cutoff =
-        first_distance_cutoff(&events, &config.iterations, &mut obs, &mut out.events);
+    first_distance_cutoff(&events, &config.iterations, &mut obs, &mut out.events);
     if config.max_gap > 0.0 && config.max_gap < 360.0 {
         let mut az: std::collections::HashMap<(usize, usize), Vec<f64>> =
             std::collections::HashMap::new();
@@ -1111,7 +1074,7 @@ fn relocate_counted(
             }
         }
     }
-    Ok((out, detail))
+    Ok(out)
 }
 
 struct Context<'a, 'e, 's> {
@@ -1977,9 +1940,10 @@ fn solve_iteration(
             };
             // Data no more than the unknowns less the four mean shifts are
             // fitted whatever their errors: their misfit (0 but for
-            // rounding) says nothing of the errors.
+            // rounding) says nothing of the errors. Nor does a misfit of
+            // exactly 0, as of two events of the same place and times.
             let weighted = used.iter().filter(|&&l| w.weight[l] != 0.0).count();
-            let var = if weighted + 4 > ncols {
+            let var = if weighted + 4 > ncols && ss > 0.0 {
                 ss / dof
             } else {
                 f64::NAN
@@ -2634,15 +2598,11 @@ mod tests {
         let n = (0..ct.len())
             .filter(|&k| across(ct.ev1[k], ct.ev2[k]))
             .count();
-        let go = |cc_too: bool, cfg: &HypoddConfig| {
-            relocate_counted(
-                s.catalog.view(),
-                s.stations.view(),
-                Some(ct.view()),
-                cc_too.then(|| cc.view()),
-                cfg,
-            )
-            .unwrap()
+        let go = |cc_too: bool, cfg: &HypoddConfig| run(&s, Some(&ct), cc_too.then_some(&cc), cfg);
+        // (the cutoff is all that drops any here)
+        let dropped = |r: &Relocation| {
+            let x = &r.selection;
+            x.ct_read + x.cc_read - x.ct_kept - x.cc_kept
         };
         let cut = |wd_cc: f64, wd_ct: f64| IterationSet {
             wd_cc,
@@ -2654,8 +2614,8 @@ mod tests {
 
         // Without a cutoff, and with it in the second set only, one cluster.
         for sets in [vec![set(1, 1.0)], vec![set(1, 1.0), cut(-9.0, 3.0)]] {
-            let (r, detail) = go(false, &with(sets));
-            assert_eq!((clusters(&r), detail.distance_cutoff), (vec![8], 0));
+            let r = go(false, &with(sets));
+            assert_eq!((clusters(&r), dropped(&r)), (vec![8], 0));
         }
         // In the first set two, also when that set has no iterations, and with
         // no cutoff after it the dropped pairs stay away.
@@ -2664,19 +2624,19 @@ mod tests {
                 niter,
                 ..cut(-9.0, 3.0)
             };
-            let (r, detail) = go(false, &with(vec![first, set(1, 1.0)]));
-            assert_eq!((clusters(&r), detail.distance_cutoff), (vec![4, 4], n));
+            let r = go(false, &with(vec![first, set(1, 1.0)]));
+            assert_eq!((clusters(&r), dropped(&r)), (vec![4, 4], n));
             let used = &r.residuals;
             assert!((0..used.ev1.len()).all(|k| !across(used.ev1[k], used.ev2[k])));
         }
         // Each cutoff acts on its own data: WDCC leaves catalog pairs alone.
         let mut both = with(vec![cut(3.0, -9.0)]);
         both.data = DataTypes::Both;
-        let (r, detail) = go(true, &both);
-        assert_eq!((clusters(&r), detail.distance_cutoff), (vec![8], n));
+        let r = go(true, &both);
+        assert_eq!((clusters(&r), dropped(&r)), (vec![8], n));
         both.iterations = vec![cut(3.0, 3.0)];
-        let (r, detail) = go(true, &both);
-        assert_eq!((clusters(&r), detail.distance_cutoff), (vec![4, 4], 2 * n));
+        let r = go(true, &both);
+        assert_eq!((clusters(&r), dropped(&r)), (vec![4, 4], 2 * n));
         // A pair at the cutoff stays: events 0 and 7, the nearest across the
         // gap; just below it goes too.
         let ends = [0, 7].map(|e| (s.catalog.lat[e], s.catalog.lon[e]));
@@ -2687,9 +2647,8 @@ mod tests {
             .filter(|&k| (ct.ev1[k], ct.ev2[k]) == (0, 7))
             .count();
         assert!(pair > 0);
-        for (wd, dropped) in [(apart, n - pair), (apart * (1.0 - 1e-9), n)] {
-            let (_, detail) = go(false, &with(vec![cut(-9.0, wd)]));
-            assert_eq!(detail.distance_cutoff, dropped);
+        for (wd, want) in [(apart, n - pair), (apart * (1.0 - 1e-9), n)] {
+            assert_eq!(dropped(&go(false, &with(vec![cut(-9.0, wd)]))), want);
         }
         // Permanence and the class, where the clusters do not decide: the
         // pairs across keep the other class, so that all stay one cluster,
@@ -2700,7 +2659,7 @@ mod tests {
                 ..cut(wd_cc, wd_ct)
             };
             both.iterations = vec![first, set(1, 1.0)];
-            let (r, _) = go(true, &both);
+            let r = go(true, &both);
             assert_eq!(clusters(&r), vec![8]);
             let d = &r.residuals;
             let mut rows: Vec<i64> = (0..d.kind.len())
@@ -2721,19 +2680,11 @@ mod tests {
                 deep.catalog.depth[e] = shift + if e < 4 { 2.6 } else { 2.9 };
             }
             let cfg = with(vec![cut(-9.0, 0.3)]);
-            let (_, detail) = relocate_counted(
-                deep.catalog.view(),
-                s.stations.view(),
-                Some(ct.view()),
-                None,
-                &cfg,
-            )
-            .unwrap();
-            assert_eq!(detail.distance_cutoff, 0, "{shift}");
+            assert_eq!(dropped(&run(&deep, Some(&ct), None, &cfg)), 0, "{shift}");
         }
         // Events that lose all their data say so, and are in no cluster.
-        let (r, detail) = go(false, &with(vec![cut(-9.0, 1e-3)]));
-        assert_eq!(detail.distance_cutoff, ct.len());
+        let r = go(false, &with(vec![cut(-9.0, 1e-3)]));
+        assert_eq!(dropped(&r), ct.len());
         assert!(clusters(&r).is_empty());
         assert_eq!(
             r.events.status,
@@ -3102,39 +3053,6 @@ mod tests {
         assert_eq!(go(&cfg).selection.stations_used, all);
         cfg.max_dist = 1e9;
         assert_eq!(go(&cfg).selection.stations_used, all);
-        // The observations that DIST alone drops: all of them with DIST 0,
-        // none without a limit; the relocation is that of `relocate`.
-        let counted = |cfg: &HypoddConfig| {
-            relocate_counted(
-                s.catalog.view(),
-                s.stations.view(),
-                Some(ct.view()),
-                Some(cc.view()),
-                cfg,
-            )
-            .unwrap()
-        };
-        cfg.max_dist = 0.0;
-        let (r, detail) = counted(&cfg);
-        assert_eq!(format!("{r:?}"), format!("{:?}", go(&cfg)));
-        assert_eq!(detail.station_distance, ct.len() + cc.len());
-        assert_eq!(r.selection.ct_kept + r.selection.cc_kept, 0);
-        cfg.max_dist = -1.0;
-        assert_eq!(counted(&cfg).1, SelectionDetail::default());
-        // A row of unknown origin time correction is not counted: it is
-        // unusable at any distance.
-        let mut unknown = cc.clone();
-        unknown.otc[0] = f64::NAN;
-        cfg.max_dist = 0.0;
-        let (_, detail) = relocate_counted(
-            s.catalog.view(),
-            s.stations.view(),
-            Some(ct.view()),
-            Some(unknown.view()),
-            &cfg,
-        )
-        .unwrap();
-        assert_eq!(detail.station_distance, ct.len() + cc.len() - 1);
         // Phases.
         let mut cfg = base.clone();
         cfg.phases = PhaseSelection::S;

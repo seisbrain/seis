@@ -635,7 +635,7 @@ fn ph2dt_limited(
     if total > max_rows {
         let rule = format!(
             "ph2dt must keep at most {max_rows}, outliers included; lower max_neighbors, \
-             max_observations or max_separation"
+             max_obs or max_separation"
         );
         return Err(CheckError::new(Kind::TooLarge, "differential times", rule).into());
     }

@@ -388,8 +388,8 @@ fn iteration_array(sets: &[IterationSet]) -> Array2<f64> {
 
 // The hypoDD parameters (keyword arguments of :func:`relocate`).
 settings! { HypoddConfig {
-    "max_station_distance" => max_ds as Metres, min_obs, solver, "start_from" => start,
-    "dist" => max_dist as Metres, "minds" => min_ds as Metres, "maxgap" => max_gap,
+    "max_station_distance" => max_dist as Metres, min_obs, solver, "start_from" => start,
+    "minds" => min_ds as Metres, "maxds" => max_ds as Metres, "maxgap" => max_gap,
     "iaq" => remove_airquakes,
 } }
 
@@ -417,8 +417,8 @@ fn hypodd_config(
 /// positive for none.
 fn check_limits(c: &HypoddConfig) -> PyResult<()> {
     for (name, value) in [
-        ("max_station_distance", m(c.max_ds)),
-        ("dist", m(c.max_dist)),
+        ("max_station_distance", m(c.max_dist)),
+        ("maxds", m(c.max_ds)),
         ("maxgap", c.max_gap),
     ] {
         above_zero(name, value)?;
@@ -492,7 +492,7 @@ fn relocation<'py>(
         station, "event_1" => ev1, "event_2" => ev2, kind, residual, weight,
     );
     out.put_value("residuals", residuals.into_dict())?;
-    let iterations = columns!(py, r.iterations; cluster, cnd);
+    let iterations = columns!(py, r.iterations; cluster, cnd, "shift" => os);
     out.put_value("iterations", iterations.into_dict())?;
     Ok(out.into_dict())
 }
@@ -778,6 +778,9 @@ fn format_ph2dt_inp(
     let mut config = Ph2dtConfig::default();
     apply(&mut config, params, "format_ph2dt_inp")?;
     config.validate().map_err(value_error)?;
+    // As `ph2dt` counts them; the original takes a smaller MINLNK otherwise
+    // (PORTING.md, *Strong neighbours*).
+    config.min_lnk = config.min_lnk.max(config.min_obs);
     Ok(control::format_ph2dt_inp(&Ph2dtControl {
         station_file: file_name("station_file", station_file)?,
         phase_file: file_name("phase_file", phase_file)?,
@@ -958,7 +961,8 @@ fn event_status(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
         (EventStatus::InvalidEvent, "invalid event values"),
         (
             EventStatus::Unlinked,
-            "no differential times at stations within dist and max_station_distance",
+            "none of its differential times has a weight of 1e-5 or more and a station within \
+             max_station_distance, minds and maxds",
         ),
         (
             EventStatus::Isolated,

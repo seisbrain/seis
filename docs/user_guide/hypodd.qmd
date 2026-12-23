@@ -72,13 +72,13 @@ len(dt)
 | Option | Default | Meaning |
 |---|---|---|
 | `max_separation` | 10000 | Largest distance (m) between the hypocenters of a pair. |
-| `max_neighbors` | 10 | Neighbors to which an event is linked, nearest first. |
-| `min_obs` | 8 | Fewest times of a pair. |
+| `max_neighbors` | 10 | Neighbors that the search of each event takes, nearest first. An event can have more pairs, from the searches of the others. |
+| `min_obs` | 8 | Fewest times of a pair, before `max_obs` cuts any. |
 | `max_obs` | 50 | Most times of a pair, from the nearest stations. |
 
-- **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)), weighted by their arrival's `time_weight` (else 1). Picks of weight 0, such as those a locator rejected, are not used; one of negative weight always is.
+- **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)), weighted by their arrival's `time_weight` (else 1). Picks of weight 0, such as those a locator rejected, are not used unless `minwght` of the [settings](#settings) is 0; one of negative weight always is.
 - **Origin times:** make the times from the catalog you relocate. Times made from another catalog, whose origin times differ by 0.5 s, gave origin times 0.5 s wrong with a stated error of 0.008 s.
-- **Sign:** `dt` is the travel time of event 1 less that of event 2, not the lag of the correlation. A reversed sign gives a wrong cluster (by 800 to 1000 m in a made-up case) that is compact and has small residuals, and nothing warns of it.
+- **Sign:** `dt` is the travel time of event 1 less that of event 2, not the lag of the correlation. A reversed sign gives a wrong cluster that is compact and has small residuals, and nothing warns of it.
 - **Cross-correlation times:** `pd.concat` rows of `kind` "cc" ([measured on waveforms](xcorr.qmd#cross-correlation-differential-times)); the kinds present are the data used, each with its own weights. The same table goes to [GrowClust](growclust.qmd).
 - **P or S only:** select the rows, `dt[dt["phase"] == "P"]`.
 
@@ -86,11 +86,11 @@ len(dt)
 
 | Option | Default | Meaning |
 |---|---|---|
-| `min_obs` | 8 | Fewest differential times, of either kind, that link two events. Give a lower number where few stations record each pair. |
+| `min_obs` | 8 | Fewest differential times, of either kind, that link two events. The function that made the table has a `min_obs` of its own: where few stations record each pair, lower both. |
 | `solver` | `"svd"` | `"svd"` (uncertainties; up to 200 events in a cluster) or `"lsqr"` (any number; no uncertainties, and [a damping to choose](#large-clusters)). |
 | `schedule` | `hdd.SCHEDULE` | The iterations ([below](#the-schedule)). |
 | `start_from` | `"catalog"` | Start from the locations of the `"catalog"`, or from the `"centroid"` of each cluster. |
-| `max_station_distance` | `inf` | Largest distance (m) of a station from a pair of events. `dist` of the [settings](#settings) limits the distance from the center of all events, 150 km by default: raise it for stations farther away. |
+| `max_station_distance` | 150000 | Farthest station (m) that is used, from the mean epicenter of all events of the catalog, whatever their cluster. |
 
 HypoDD's surface is the top of the model, and stations below it are moved onto it.
 
@@ -109,14 +109,14 @@ hdd.SCHEDULE
 | `max_residual_cc` | Largest residual of a cross-correlation time: below 1 in s, from 1 on a multiple of the residuals' spread. |
 | `max_separation_cc` | Largest distance (m) between the events of a cross-correlation time. The farther apart, the less it weighs. |
 | `weight_ct_p`, `weight_ct_s`, `max_residual_ct`, `max_separation_ct` | The same for the times of the catalog's picks. |
-| `damping` | Damping of `solver="lsqr"`: more of it makes the changes smaller. |
+| `damping` | Damping of `solver="lsqr"`: more of it makes the changes smaller. `"svd"` has none and does not read it. |
 
 : The columns of `schedule` {tbl-colwidths="[36,64]"}
 
-`inf` is no limit. Catalog times lead in the first two sets and correlation times in the last two; weights of data that you do not give do nothing. A time that a limit removes is gone for the later sets too, and pairs beyond a `max_separation` of the first set do not link events. To change the schedule, change the table:
+`inf` is no limit. Catalog times lead in the first two sets and correlation times in the last two; weights of data that you do not give do nothing. A time that a limit removes is gone for the later sets too, also in a set that gives it a weight of 0, and pairs beyond a `max_separation` of the first set do not link events. To change the schedule, change the table:
 
 ```{python}
-hdd.SCHEDULE.assign(damping=10.0)  # the same column in every set
+hdd.SCHEDULE.assign(weight_ct_s=0.5)  # the same value in every set
 ```
 
 [Cross-correlate and cluster](xcorr.qmd#cross-correlation-differential-times) has the times measured on waveforms:
@@ -167,13 +167,21 @@ print(out.origins.query("preferred").iloc[0].comments[0])
 ## Read the results
 
 - **Relocated:** a new preferred origin (method `smi:local/seis/method/hypodd`) with seis's own `cluster`, `cluster_size`, `n_dt_p` and `n_dt_s` (columns of `core.to_tables(cat).origins`, `origin.extra` in ObsPy), and a comment with its cluster, the counts by kind of data, the RMS residuals and the condition number.
-- **Not relocated:** origins kept, with a comment giving the reason; events without a complete origin are unchanged. If many are "relocated above the surface", check the starting depths and the velocity model, and try `solver="lsqr"`: its damping makes the changes smaller, and SVD has none.
-- **Places** are good within a cluster, not as a whole: SVD holds the mean of all its events in place, so one event that goes off by kilometres, before a `max_residual` of the schedule removes its times, pushes the others the other way, and they stay there. A cluster that moved by more than its size is such a case.
-- **Uncertainties:** with `solver="svd"` only, and none where the times are no more than the unknowns; 95% (1.96 σ per axis; the horizontal ellipse 2.4477 σ, 95% in two dimensions for uncorrelated east and north errors), relative to the cluster.
-- **The stated uncertainties (95%) are usually much too small:** they count every pair as independent and leave out the error of the velocity model. Catalog times share picks: for made-up clusters with the right velocity model, the 95% held the true relative depth in 43% of the events and the epicentre in 22% (with independent errors, 94% of both). For the model, relocate again with velocities 5% higher and lower and another Vp/Vs, and do not read what changes.
+- **Not relocated:** the event keeps its origins and has a comment of its own that gives the reason (code below); events without a complete origin are unchanged. If many are "relocated above the surface", check the starting depths and the velocity model, and try `solver="lsqr"`: its damping makes the changes smaller, and SVD has none.
+- **Places are good within a cluster, not as a whole.** Absolute positions, depths above all, stay about as wrong as those you start from. SVD holds the mean of all its events in place, so one event that goes off by kilometres, before a `max_residual` of the schedule removes its times, pushes the others the other way, and they stay there. The warning about the event that went off says how far the others moved.
+- **Uncertainties:** 95%, relative to the cluster, with `solver="svd"` only: the ellipse in `max_horizontal_uncertainty`, `min_horizontal_uncertainty` and `azimuth_max_horizontal_uncertainty`, then `depth_uncertainty` and `time_uncertainty`. `latitude_uncertainty` and `longitude_uncertainty` are empty. There is none where the times are no more than the unknowns or fit exactly.
+- **The uncertainties are usually much too small:** they count every pair as independent, though pairs share picks, and leave out the error of the velocity model. In made-up clusters with the right model, the 95% held the true relative depth of only 43% of the events. For the model, relocate again with velocities 5% higher and lower and another Vp/Vs, and do not read what changes.
 - **Depths just under a layer top:** an event that comes to lie a few tens of metres under a layer top can jump by kilometres, in hypoDD too; do not use its depth ([About HypoDD](../about/hypodd.qmd#validation)).
 - **Arrivals:** the new origin carries the arrivals of the origin it started from (picks, phases, weights; distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and `velocity_models`.
-- **[Warnings](basics.qmd#warnings):** `EventSkippedWarning`, `PickSkippedWarning`, `DuplicatePickWarning`, `MissingStationWarning`, `DataSkippedWarning`, `PoorFitWarning`, `LocationFailedWarning` (not relocated), and `AdjustedWarning` (among others for a station with sensors at different positions: HypoDD has one position per station, that of its first listed channel, so give an inventory of the time of your data for a station that was moved).
+- **[Warnings](basics.qmd#warnings):** `EventSkippedWarning`, `PickSkippedWarning`, `DuplicatePickWarning`, `MissingStationWarning`, `DataSkippedWarning`, `PoorFitWarning`, `LocationFailedWarning` (not relocated), and `AdjustedWarning`.
+
+The events that were not relocated, with the reasons:
+
+```{python}
+why = relocated.events.set_index("event_id").comments.str.join(" ")
+missed = why[why.str.contains("HypoDD: not relocated")]  # the reason of each
+print(len(missed), "not relocated")
+```
 
 ## Relocate from HypoDD files {#from-hypodd-files}
 
@@ -198,16 +206,45 @@ print(f"{o.latitude:.4f} {o.longitude:.4f} {o.depth:.0f} m")
 os.chdir("../..")
 ```
 
-- **Selections** (hypoDD.inp's CID k, a single cluster, and ID lines, a list of events) raise `ValueError`. For CID k, set CID to 0 and keep the origins with `cluster == k` (clusters are relocated independently); for ID lines, remove them and keep those events, `inputs["catalog"].select(event_ids)`, and their pairs in `inputs["differential_times"]`.
+- **Selections:** all clusters are read, whatever the file's CID says; the results have the `cluster`. ID lines, a list of events, raise `ValueError`: remove them and keep those events, `inputs["catalog"].select(event_ids)`, and their pairs in `inputs["differential_times"]`.
 - **dt.cc:** `dt` keeps DT as written and `origin_time_correction` the pair's OTC (origin-time correction), which both relocators subtract ([differential times](io.qmd#differential-times)); unknown corrections (OTC -999) are dropped. `cc` is NaN (the file holds weights): GrowClust needs your correlations there, or a `fill_cc`.
 - **Unknown stations** in `phase.dat` are dropped with a `MissingStationWarning`.
 - Readers and writers of every HypoDD file: [reference](../reference/index.qmd#hypodd-files).
+
+## Write the files of the original program {#write-hypodd-files}
+
+The writers take what `relocate` takes. The files hold integer event ids, so number the events first and make the differential times from the numbered catalog:
+
+```{python}
+#| echo: false
+import tempfile
+
+os.chdir(tempfile.mkdtemp())
+```
+
+```{python}
+import seis.io as sio
+
+numbered, ids = sio.number_events(ex.catalog)  # ids: the number of each event id
+dt = hdd.ph2dt_differential_times(numbered, ex.inventory)
+
+hdd.io.write_events(numbered, "event.dat")
+hdd.io.write_stations(ex.inventory, "station.dat")
+hdd.io.write_dt_ct(dt, "dt.ct")
+hdd.io.write_hypodd_inp(
+    {"events": "event.dat", "stations": "station.dat", "dt_ct": "dt.ct"},
+    ex.model, "hypoDD.inp", data="ct", min_obs=6,
+)
+```
+
+`write_hypodd_inp` has the options, `schedule` and `settings` of `relocate`; `hdd.io.write_dt_cc` writes the cross-correlation times of a table (`data="both"` for both kinds). The files have no networks, so station codes must differ, and hypoDD's surface is depth 0, not the top of the model.
 
 ## Coming from HypoDD
 
 | HypoDD | seis |
 |---|---|
 | Distances and separations in km (MAXSEP, DIST, WDCT, ...) | m; hypoDD's -9 for no limit is `inf` |
+| DIST | `max_station_distance` |
 | MINLNK and MINOBS, OBSCC and OBSCT | `min_obs` |
 | NSET and the iteration lines | `schedule`; `hdd.io.read_hypodd_inp("hypoDD.inp")["schedule"]` reads it |
 | OBSCC or OBSCT of 0 (no clusters) | not in seis: the positions of groups that no time links mean nothing |
@@ -217,12 +254,12 @@ All differences: [About HypoDD](../about/hypodd.qmd#differences-from-the-origina
 
 ## Settings {#settings}
 
-The parameters of `settings=` with the names of HypoDD's files, lengths in m. `seis.locate.hypodd.SETTINGS` has the defaults. Give only those you change: a wrong name is an error, and so is one of the other function.
+The parameters of `settings=` with the names of HypoDD's files, lengths in m. `seis.locate.hypodd.SETTINGS` has the defaults. Give only those you change: a wrong name is an error, and so is one of the other function. They are not keywords of their own: `settings={"maxgap": 200.0}`.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `dist` | 150000 | Farthest station (m) from the center of all events. |
-| `minds` | 0 | Smallest distance (m) of a station from a pair of events. |
+| `minds` | 0 | Smallest distance (m) of a station from a pair of events, measured from the middle of the two. |
+| `maxds` | inf | Largest distance (m) of a station from a pair of events, measured alike. |
 | `maxgap` | inf | Largest azimuthal gap (degrees) of the stations of a pair of events. |
 | `iaq` | True | Leave out events that move above the surface ("air quakes"). False keeps them and resets their depth. |
 

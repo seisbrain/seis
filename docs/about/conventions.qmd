@@ -171,6 +171,7 @@ What two programs both take has one name, whatever the originals call it:
 | Vp/Vs | `vp_vs_ratio` | Hypoinverse, NonLinLoc, the readers of models |
 | Largest azimuthal gap (degrees) | `max_azimuthal_gap` | HASH, REAL |
 | Farthest station that is used (m), from an event at its trial or catalog location | `max_station_distance`; `max_location_station_distance` where another limit holds for the location | HASH, Octo, REAL |
+| Farthest station that is used (m), from the mean epicentre of all events | `max_station_distance` | HypoDD |
 | Farthest station from the centre of the search grid (m) | `max_station_grid_distance`; `min_station_grid_distance` for the nearest | NonLinLoc |
 | Largest separation of two events (m) | `max_separation` | HypoDD, `locate.catalog_differential_times`, `waveform.correlation_differential_times`, `catalog.event_planes`, `catalog.fault_planes` |
 | Nodes of a travel-time table (m) | `distance_spacing` and `depth_spacing`, or `grid_spacing` where they are one | HASH, REAL; NonLinLoc, Octo, `seis.taup` |

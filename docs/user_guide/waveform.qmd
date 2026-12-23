@@ -95,7 +95,7 @@ print([window.shape[1] for window in windows])
 | `taper(0.05)` | `taper(time=0.05)`: the same shape, at most one sample longer at each end |
 | `filter("bandpass", freqmin=1, freqmax=10)` | `pass_filter(time=(1.0, 10.0), zerophase=False)`. A band that reaches the Nyquist frequency is refused, where ObsPy makes a high-pass: write `time=(1.0, None)` |
 | `filter("bandpass", freqmin=2, freqmax=12, zerophase=True)` | `pass_filter(time=(2.0, 12.0))`: pads the ends first, and has no form without. In this band the samples within 3 s of an end can differ by more than the record's peak, the others by less than 1e-5 of it; a lower band reaches further in |
-| `differentiate()`, `integrate()` | `differentiate("time")`, `integrate("time")`; the first and last samples of the derivative differ |
+| `differentiate()`, `integrate()` | `differentiate("time")`, `integrate("time")`; the first and last samples of the derivative differ. As ObsPy's, it weakens high frequencies, by 24 % at a fifth of the sampling rate |
 | `resample(50.0)` | `resample(time=1 / 50)`, the sampling interval: without the window that ObsPy applies to the spectrum by default (`window="hann"`), so higher frequencies keep their amplitude |
 | `decimate(4)` | `decimate(time=4)`: filters without a delay, where ObsPy's low-pass delays the signal |
 | `interpolate(50.0, method="lanczos", a=20)` | `interpolate(time=times, method="lanczos")`, at the times you give; the default is `"linear"`, which weakens high frequencies, and ObsPy's other methods are not there |

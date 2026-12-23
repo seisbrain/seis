@@ -1,0 +1,14 @@
+### Added
+
+- `Patch.interpolate` and `Spool.interpolate` take `method="lanczos"`, which keeps the amplitudes (to 1 % up to 0.45 of the sampling rate). The default, `"linear"`, takes up to 19 % off at a fifth of the sampling rate and 41 % at three tenths: a corner frequency of 15 Hz, fitted after it at 100 Hz, came out as 11 to 12 Hz.
+- `remove_response` and `remove_sensitivity` give a `ResponseWarning` where another response begins before a record ends, with the channel and the time. The one at the start of the record is used to its end, as before: across a change of the sensor, amplitudes came out 4 times too large without a word.
+
+### Changed
+
+- `seis.waveform.correlation_differential_times` compares records of one instrument only (location, band and instrument code; two bands of one sensor, as BH and HH, still pair). At a station with a seismometer and an accelerometer, or with two sensors, picks without a channel code could take one at the first event and the other at the second: about half of the pairs were off by 30 to 45 ms. Pairs without a common instrument are counted in the `MissingWaveformWarning`. Picks that name their channel are measured on it, as before. `location` and `channel` of the table, empty for picks that name none, say which records were used, and HypoDD takes the position of that sensor. Matching the picks with many event records is also faster (2,000 events at 6 stations: 1 s, not 82 s).
+- `dvv_error` of `seis.waveform.dtw` is at least one sample over the lags of the window, as its shifts are whole samples. It was 0 where no shift left zero, and mostly far below the real error.
+- A band that reaches the Nyquist frequency is refused with that frequency, the channel and the ways out, and a filter of an empty patch says that it is empty.
+
+### Fixed
+
+- The documentation sent for a PGA to `differentiate`, whose central differences make it 13 to 25 % low for a local event at 100 Hz. It names `remove_response(inventory, "ACC")` only, and `differentiate` states its loss.

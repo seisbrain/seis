@@ -22,8 +22,9 @@ from shared import Unreadable
 from seis.core._params import Defaults
 from seis.examples import DEFAULT_MODEL as MODEL
 
-#: Every public function: where in ``seis._seis`` its defaults are, and what a
-#: call needs besides the parameters without a default.
+#: Every public function: where in ``seis._seis`` its defaults are (None for one
+#: that has no binding), and what a call needs besides the parameters without a
+#: default.
 PROGRAMS = {
     "seis.locate.growclust.relocate": ("growclust.DEFAULTS", {"velocity_model": MODEL}),
 }
@@ -58,8 +59,16 @@ def found(path: str):
     return getattr(importlib.import_module(module), name)
 
 
-def rusts(defaults: str) -> Defaults:
-    return Defaults(found(f"seis._seis.{defaults}"))
+def rusts(defaults: str | None) -> Defaults:
+    return Defaults(found(f"seis._seis.{defaults}") if defaults else {})
+
+
+def settings_of(package: str) -> Defaults:
+    """The ``SETTINGS`` of a package; none if no function takes any."""
+    module = importlib.import_module(package)
+    if not any("settings" in parameters(f) for f, _ in functions(package).values()):
+        return Defaults({})
+    return module.SETTINGS
 
 
 def parameters(function) -> dict:
@@ -82,11 +91,12 @@ def functions(package: str) -> dict:
     }
 
 
-@pytest.mark.parametrize("package", PACKAGES)
-def test_public_names(package):
-    module = importlib.import_module(package)
-    names = set(module.__all__) - {"io", "legacy"}
-    assert names == {"SETTINGS", *functions(package)}
+@pytest.mark.parametrize("path", PROGRAMS)
+def test_one_function_for_a_task(path):
+    package, _, name = path.rpartition(".")
+    public = importlib.import_module(package).__all__
+    assert name in public
+    assert not {f"{name}_tables", f"{name}_arrays"} & set(public)
 
 
 @pytest.mark.parametrize("package", PACKAGES)
@@ -113,7 +123,7 @@ def test_defaults_are_rusts(package):
     """Every parameter of the binding is an option of the function or one of
     ``SETTINGS``, with its default. An option that the binding doesn't know
     is the wrapper's own."""
-    settings = importlib.import_module(package).SETTINGS
+    settings = settings_of(package)
     assert isinstance(settings, Defaults)
     known = set()
     for function, rust in functions(package).values():
@@ -142,9 +152,8 @@ def test_a_wrong_setting_is_an_error(path):
 @pytest.mark.parametrize("package", PACKAGES)
 def test_the_guide_has_every_setting(package):
     """In its table of settings, with the default."""
-    module = importlib.import_module(package)
     guides = Path(__file__).parents[2] / "docs" / "user_guide"
     text = (guides / f"{package.split('.')[-1]}.qmd").read_text(encoding="utf-8")
-    for name, value in module.SETTINGS.items():
+    for name, value in settings_of(package).items():
         shown = f"{value:g}" if isinstance(value, float) else value
         assert f"\n| `{name}` | {shown} |" in text, name

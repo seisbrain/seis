@@ -343,6 +343,23 @@ def test_noisy_events_warn():
     assert (noisy.fc + 2 * noisy.fc_upper < 8.0).any()
 
 
+@pytest.mark.parametrize("backend", ["numpy_nullable", "pyarrow"])
+def test_missing_values_of_nullable_types_are_nan(backend):
+    """An event whose snr is not known has its averages, and no warning."""
+    plain = s_fits().assign(snr=lambda x: x.snr.where(x.event_id != x.event_id[0]))
+    fits = plain.convert_dtypes(dtype_backend=backend)
+    assert fits.snr.isna().sum() == 8 and fits.snr[0] is pd.NA
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        pd.testing.assert_frame_equal(
+            source.source_parameters(fits), source.source_parameters(plain)
+        )
+    # The other event is named.
+    noisy = fits.assign(snr=fits.snr * 0 + 2)
+    with pytest.warns(PoorFitWarning, match=r"^1 event.*event/1 \(2\.0\)"):
+        source.source_parameters(noisy)
+
+
 def test_spectral_shapes():
     """The synthetic pulses are Brune's: the default shape fits them best,
     and the sharper corner of Boatwright (1980) misfits them more, with a
@@ -397,6 +414,55 @@ def test_an_array_of_densities_in_g_cm3_is_refused(place, name):
     args[place] = [2.5]
     with pytest.raises(ValueError, match=rf"{name}_density: must be in kg/m³ .*2\.5"):
         source.fit_spectra_arrays(*args)
+
+
+@pytest.mark.parametrize(("place", "name"), [(6, "source"), (9, "station")])
+def test_a_missing_density_hides_no_other(place, name):
+    """A row without one fails alone, and those in g/cm³ are refused."""
+    f, one = np.geomspace(0.5, 60, 60), np.ones((2, 60))
+    per = [[v, v] for v in (2e4, 6.0, 2500.0, 3500.0, 3500.0, 2500.0, 3500.0, 0.62)]
+    args = [f, one, one, one, *per]
+    args[place] = [2500.0, np.nan]
+    status = source.fit_spectra_arrays(*args)["status"]
+    assert source.STATUS[status[1]] != source.STATUS[status[0]]
+    args[place] = [np.nan, 2.5]
+    with pytest.raises(ValueError, match=rf"{name}_density: must be in kg/m³ .*2\.5"):
+        source.fit_spectra_arrays(*args)
+
+
+def test_an_attenuation_that_may_be_none_leaves_q_unbounded():
+    """Where the interval of t* reaches zero, that of Q has no upper end, and the
+    fit is not in the average of Q."""
+    f = np.geomspace(0.5, 40.0, 30)
+    ripple = 0.02 * np.sin(np.arange(30))
+    signal = np.array(
+        [
+            1e-17 * source.seismic_moment(source.source_spectrum(f, 3.0, 6.0, t) + r)
+            for t, r in ((5e-4, ripple), (0.0, ripple), (0.02, ripple / 100))
+        ]
+    )
+    per = [np.full(3, v) for v in (2e4, 6.0, 2.5e3, 3.5e3, 3.5e3, 2.5e3, 3.5e3, 0.62)]
+    out = pd.DataFrame(
+        source.fit_spectra_arrays(
+            *(f, signal, 0 * signal, np.ones_like(signal), *per),
+            weighting="uniform",
+            t_star_min=0.0,
+        )
+    )
+    assert (out.status == 0).all()
+    reaches = out.t_star <= out.t_star_lower
+    assert reaches.tolist() == [True, True, False]
+    assert np.isposinf(out.quality_factor_upper).tolist() == [True, True, False]
+    assert np.isposinf(out.quality_factor).tolist() == [False, True, False]
+    assert (out.quality_factor_lower > 0).all() and (out.quality_factor_upper > 0).all()
+    good = out.iloc[2]
+    assert good.quality_factor_upper == pytest.approx(
+        6.0 / (good.t_star - good.t_star_lower) - good.quality_factor
+    )
+    table = out.assign(event_id="a", network="XX", station=["A", "B", "C"])
+    used = source.averaged_fits(table, n_iqr=np.inf)
+    assert used.quality_factor_used.tolist() == [False, False, True]
+    assert used.t_star_used.all()
 
 
 def test_failed_fits_warn_and_keep_their_rows():

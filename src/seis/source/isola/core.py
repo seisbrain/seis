@@ -505,7 +505,9 @@ def moment_tensors(
         ``sampling_rate``). A stream, or a `seis.Patch` or `seis.Spool` (anything
         `seis.spool()` reads), for all events, or a mapping of event ids
         to them. A gap (masked samples) ends a record, and so do missing samples
-        (NaN): a record with some in the window does not hold it.
+        (NaN): a record with some in the window does not hold it. Of several
+        sensors of a station, the first by location and channel code whose
+        records hold the window is used (``HH`` before ``HN``).
     freqmin, freqmax : float
         The band (Hz) of every station, unless ``station_settings`` gives
         its own. Required: the band a 1D model can fit depends on the
@@ -618,8 +620,7 @@ def moment_tensors(
         For stations not used, a warning for each reason: without three
         components, with records that do not cover the window or have a
         gap or missing samples in it, or (``covariance="noise"``) without the
-        noise before the window; and for the instruments of a used station that are not
-        used.
+        noise before the window.
     ShortWindowWarning
         For events whose window ends before the S waves at some stations.
     CoarseStoreWarning

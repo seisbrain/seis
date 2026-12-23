@@ -5,7 +5,6 @@ and waveforms, and its result rows, all in SI base units.
 
 from __future__ import annotations
 
-import itertools
 import math
 from collections import defaultdict
 from collections.abc import Iterable
@@ -193,71 +192,37 @@ TOO_SHORT = (
 #: Why a station whose window is there, but not the noise, is not used.
 NO_NOISE = "without the noise before the window (noise_duration=)"
 
-#: Why a sensor of a station that is used is not.
-OTHER_SENSOR = (
-    "with several sensors, of which the first with a whole window is used, and left out"
-)
-
 
 def _instruments(lanes: Lanes) -> dict[tuple[str, str], list[dict[str, list[int]]]]:
     """The instruments of each (network, station) with lanes of all three
-    components (Z, N and E), in the order of the first such lane of each:
-    the lanes of each component."""
+    components (Z, N and E), by location and channel code: the lanes of each
+    component."""
     out: dict[tuple[str, str], list[dict[str, list[int]]]] = defaultdict(list)
-    for (network, station, *_), comps in lanes.by_instrument.items():
+    for sensor in sorted(lanes.by_instrument):
+        comps = lanes.by_instrument[sensor]
         if comps.keys() >= set(COMPONENTS):
-            out[network, station].append(comps)
-    for instruments in out.values():
-        instruments.sort(key=lambda comps: min(comps[c][0] for c in COMPONENTS))
+            out[sensor[:2]].append(comps)
     return out
 
 
 def _select(
-    lanes: Lanes,
-    comps: dict[str, list[int]],
-    origin_ns: int,
-    n: int,
-    before: int,
-):
+    lanes: Lanes, comps: dict[str, list[int]], origin_ns: int, n: int, before: int
+) -> list[tuple[int, int, float]] | None:
     """
-    One instrument's window of ``n`` samples: the first three lanes, one per
-    component, that cover it and ``before`` samples before it, and align within
-    `ALIGNMENT` samples. Of a component, the one with the most samples before the
-    window comes first. The lanes with the sample and time each starts at
-    (`_window()`), or None. Lanes are not joined.
+    One instrument's window of ``n`` samples: of each component the first lane
+    that holds it and ``before`` samples before it (`_window()`). None if a
+    component has none, or if they do not align within `ALIGNMENT` samples. Lanes
+    are not joined.
     """
-
-    def key(window: tuple[int, int, float]) -> tuple:
-        k, first, _ = window
-        quiet = min(max(before, n), first - _unbroken(lanes, k, first)[0])
-        return -quiet, lanes.order[k]
-
-    covering = [
-        [
-            (k, *w)
-            for k in comps[c]
-            if (w := _window(lanes, k, origin_ns, n, before)) is not None
-        ]
-        for c in COMPONENTS
-    ]
-    for of in covering:
-        if len(of) > 1:
-            of.sort(key=key)
-    for trio in itertools.product(*covering):
-        ks, _, starts = zip(*trio, strict=True)
-        apart = (max(starts) - min(starts)) * lanes.rate[ks[0]]
-        if apart <= lanes.apart(list(ks), ALIGNMENT):
-            return trio
-    return None
-
-
-def _unbroken(lanes: Lanes, k: int, first: int) -> tuple[int, int]:
-    """Where the samples of lane ``k`` around ``first`` begin and end: at its ends
-    or at missing samples, which end a record as a gap does."""
-    lanes.samples(k)  # (held for the window, so that a patch is made once)
-    gone = lanes.missing(k)
-    at = np.searchsorted(gone, first)
-    return int(np.append(-1, gone)[at]) + 1, int(np.append(gone, lanes.npts[k])[at])
+    trio = []
+    for c in COMPONENTS:
+        windows = (_window(lanes, k, origin_ns, n, before) for k in comps[c])
+        if (window := next(filter(None, windows), None)) is None:
+            return None
+        trio.append(window)
+    ks, _, starts = zip(*trio, strict=True)
+    apart = (max(starts) - min(starts)) * lanes.rate[ks[0]]
+    return trio if apart <= lanes.apart(list(ks), ALIGNMENT) else None
 
 
 def _why_not(
@@ -289,10 +254,10 @@ def _why_not(
 
 def _window(
     lanes: Lanes, k: int, origin_ns: int, n: int, before: int
-) -> tuple[int, float] | None:
+) -> tuple[int, int, float] | None:
     """
-    The first sample of lane ``k`` at or after the origin time, and its
-    time after the origin (s); None if the lane does not have ``n`` samples
+    Lane ``k``, its first sample at or after the origin time, and the time of
+    that after the origin (s); None if the lane does not have ``n`` samples
     from it and ``before`` more before it, none of them missing.
     """
     rate = float(lanes.rate[k])
@@ -300,10 +265,9 @@ def _window(
     first = int(np.ceil(offset - 1e-6))
     if first - before < 0 or first + n > lanes.npts[k]:
         return None  # (a record of another time is not read)
-    begin, end = _unbroken(lanes, k, first)
-    if first - before < begin or first + n > end:
+    if not np.isfinite(lanes.samples(k)[first - before : first + n]).all():
         return None
-    return first, (first - offset) / rate
+    return k, first, (first - offset) / rate
 
 
 def records(
@@ -331,17 +295,14 @@ def records(
     ``lanes`` (or of ``settings``) with coordinates and three components covering
     the window of ``window_length`` (s) from the origin time on, of the records at
     ``sampling_rate`` (None: that of all, else a ``ValueError``), and with
-    ``noise`` the ``noise_duration`` (s)
-    before it; each at the receiver ``lookup`` resolves for
-    its chosen channels at the origin time (a
-    `seis.warnings.StationPositionWarning` and none where their
-    rows disagree on the position). Stations left out are added to
-    ``missing_waveforms`` under the reason, ``missing_stations`` and, where
-    the three components are at different positions, ``split_stations``; those
-    without an elevation, taken at sea level, to
-    ``no_elevation``. Patches that state other units than those of
-    ``motion`` are refused, as are used channels of one patch with the same
-    codes.
+    ``noise`` the ``noise_duration`` (s) before it; of several instruments, the
+    first by location and channel code that has them. Each is at the receiver
+    ``lookup`` resolves for its channels at the origin time. Stations left out
+    are added to ``missing_waveforms`` under the reason, ``missing_stations``
+    and, where the three components are at different positions,
+    ``split_stations``; those without an elevation, taken at sea level, to
+    ``no_elevation``. Patches that state other units than those of ``motion``
+    are refused, as are used channels of one patch with the same codes.
     """
     if settings is not None:
         wanted = list(zip(settings["network"], settings["station"], strict=True))
@@ -389,32 +350,19 @@ def records(
             )
         rate = float(rates.max(initial=0.0))
     n = max(round(window_length * rate), 1)  # (no record, no rate)
-    before = round(noise_duration * rate) if noise else 0
-
-    def sensor(comps: dict[str, list[int]]) -> tuple[str, str]:
-        """The location and the instrument letter, whatever the band."""
-        k = comps["Z"][0]
-        return lanes.location[k], lanes.channel[k][1:2]
-
-    def leave_out(why: str, key, more: str = "") -> None:
-        name = f"{'.'.join(key)} ({event_id}{more})"
-        missing_waveforms.setdefault(why, []).append(name)
+    before = round(noise_duration * rate) if noise and noise_duration else 0
 
     chosen = {}
     for key in known:
         own = instruments[key]
-        windows = ((c, _select(lanes, c, origin_ns, n, before)) for c in own)
-        comps, trio = next((x for x in windows if x[1]), (None, None))
-        if trio:
+        trios = (_select(lanes, comps, origin_ns, n, before) for comps in own)
+        if trio := next(filter(None, trios), None):
             chosen[key] = trio
-            rest = {sensor(c): lanes.ids[c["Z"][0]] for c in own}
-            del rest[sensor(comps)]
-            if rest:
-                leave_out(OTHER_SENSOR, key, f": {', '.join(rest.values())}")
-        elif noise and any(_select(lanes, c, origin_ns, n, 0) for c in own):
-            leave_out(NO_NOISE, key)
-        else:
-            leave_out(_why_not(lanes, own, origin_ns, window_length), key)
+            continue
+        why = _why_not(lanes, own, origin_ns, window_length)
+        if noise and any(_select(lanes, comps, origin_ns, n, 0) for comps in own):
+            why = NO_NOISE
+        missing_waveforms.setdefault(why, []).append(f"{'.'.join(key)} ({event_id})")
     if not chosen:
         return None
     if noise and before < 2:

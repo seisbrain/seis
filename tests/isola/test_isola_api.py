@@ -1001,21 +1001,15 @@ def test_noise_records():
     assert noise(histories, 1.0) == ("AB", 2, [])
 
 
-def test_records_take_aligned_traces_at_one_position():
-    """Of covering segments, the first three that align (not the first of
-    each component); a receiver whose rows disagree on its position, or
-    whose epoch ends at the origin time, is left out."""
+def test_records_take_traces_at_one_position():
+    """A receiver whose rows disagree on its position, or whose epoch ends at the
+    origin time, is left out."""
     from seis.warnings import StationPositionWarning
 
     a = dataset().stream.select(station="A")
     z, n, e = (a.select(component=c)[0] for c in "ZNE")
-    # an N segment a quarter sample late, first in the list
-    late = restated(n, starttime=n.stats.starttime + 0.25 / n.stats.sampling_rate)
     inventory = STATIONS.iloc[:1]
     missing: list[str] = []
-    rec = _records([z, late, n, e], inventory, missing)
-    assert not missing and rec is not None
-    np.testing.assert_array_equal(rec.data[0, 1], n.slice(T0).data[:200])
     # the station's only rows, of other locations, at two positions
     here = inventory.assign(location="00", channel="HHZ")
     there = here.assign(location="10", latitude=inventory["latitude"] + 0.1)
@@ -1139,8 +1133,8 @@ def test_records_of_a_patch():
 
 def test_gaps_and_the_first_instrument():
     """A gap (masked samples) ends a record: one in the window leaves the
-    station out, one before it does not; of two instruments, the one whose
-    Z, N or E comes first."""
+    station out, one before it does not; of two instruments, the first by its
+    code."""
     inventory = STATIONS.iloc[:1]
     z, n, e = dataset().stream.select(station="A")
     origin = round((T0 - z.stats.starttime) * RATE)
@@ -1157,9 +1151,9 @@ def test_gaps_and_the_first_instrument():
     rec = _records([holed(z, origin - 20), n, e], inventory, missing)
     assert not missing
     np.testing.assert_array_equal(rec.data, _records([z, n, e], inventory, []).data)
-    codes = ["BH1", "HHZ", "HHN", "HHE", "BHZ", "BHN", "BHE"]
+    codes = ["HHZ", "HHN", "HHE", "BH1", "BHZ", "BHN", "BHE"]
     two = [restated(z, channel=code) for code in codes]
-    assert [c for *_, c in _records(two, inventory, []).channels] == codes[1:4]
+    assert [c for *_, c in _records(two, inventory, []).channels] == codes[4:]
 
 
 def test_components_at_different_positions():

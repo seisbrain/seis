@@ -20,7 +20,7 @@ Background, method and validation: [About catalog statistics](../about/catalog.q
 | the faults, their size and the events of each | `catalog.fault_planes` | a table with a row per fault, and one with a row per event |
 | these planes against focal mechanisms and a stress | `catalog.compare_planes` | their table with more columns |
 
-Each takes any catalog seis reads: an ObsPy catalog, seis's event tables, or `{"events": df}`, a table with a row per event (`event_id`, `time`, `latitude`, `longitude`, `magnitude`). For the completeness magnitude and the b-value of magnitudes alone, `event_id` and `magnitude` are enough. An event counts with its preferred magnitude, else its last. Events without a magnitude are left out, with an `EventSkippedWarning`.
+Each takes any catalog seis reads: an ObsPy catalog, seis's event tables, or `{"events": df}`, a table with a row per event (`event_id`, `time`, `latitude`, `longitude`, `depth`, `magnitude`), with depths **in m**. For the completeness magnitude and the b-value of magnitudes alone, `event_id` and `magnitude` are enough. An event counts with its preferred magnitude, else its last. Events without a magnitude are left out, with an `EventSkippedWarning`.
 
 ::: {.callout-important}
 All magnitudes should be of one type. A catalog that mixes ML and Mw, or whose magnitude scale changed, can have a b-value that means nothing.
@@ -165,10 +165,10 @@ Studies of the background seismicity, such as hazard, need a catalog without aft
 | `method` | An event is of a cluster if it is | Foreshocks | You choose |
 |---|---|---|---|
 | `"nearest_neighbors"` (default) | close to an earlier event in distance, time and magnitude taken together | are of the cluster | nothing at first: it finds its threshold itself, with a b-value of 1 and a fractal dimension of 1.6 ([settings](#settings)) |
-| `"links"` | near an event of the cluster and soon after it | are of the cluster | the completeness magnitude; the five [settings](#settings) have defaults for California |
+| `"links"` | near an event of the cluster, in depth too, and soon after it | are of the cluster | the completeness magnitude; the five [settings](#settings) have defaults for California |
 | `"windows"` | after a larger event, within a distance and a time that grow with the larger one's magnitude | stay main shocks | nothing |
 
-It takes the same catalogs as the functions above, and returns a table with a row for each event that has a magnitude, a time and an epicentre: its cluster (`cluster_id`), and whether it is the main shock, the largest event of the cluster (`is_mainshock`). The events with `is_mainshock` are the declustered catalog; an event on its own is a cluster of one. A warning names the other events, and `tables.select()` below leaves them out too.
+Cut the catalog at its completeness magnitude first: smaller events are parents too, and are missing at some times and not at others. `decluster` takes the same catalogs as the functions above, and returns a table with a row for each event that has a magnitude, a time and an epicentre: its cluster (`cluster_id`), and whether it is the main shock, the largest event of the cluster (`is_mainshock`). The events with `is_mainshock` are the declustered catalog; an event on its own is a cluster of one. A warning names the other events, and `tables.select()` below leaves them out too.
 
 A synthetic catalog of 400 main shocks and the aftershocks of the larger ones:
 
@@ -241,7 +241,7 @@ right.set(xlabel=r"$\log_{10}$ nearest-neighbour distance", ylabel="Number of ev
 plt.show()
 ```
 
-If there is one peak only, the function gives a `PoorFitWarning`, or raises `ValueError` if it finds no threshold at all: give a published one for the region, `settings={"threshold": 1e-5}`, or use another method. Do not rely on this in a catalog of fewer than about 300 events, where two peaks can come by chance.
+If there is one peak only, the function gives a `PoorFitWarning`, or raises `ValueError` if it finds no threshold at all: give a published one for the region, `settings={"threshold": 1e-5}`, or use another method. Do not rely on this in a catalog of fewer than about 300 events, where two peaks can come by chance. And there is no warning where the distances have one broad peak without a gap: so draw them, and compare the main shocks with a threshold ten times lower and ten times higher.
 
 No method knows which events are aftershocks, and they do not agree. Compare the results of more than one:
 
@@ -255,6 +255,8 @@ for name, found in {
 ```
 
 Here the truth is 400. Links find the fewest aftershocks: they look at most 10 days ahead (`taumax`), and these sequences last 30. Windows are large, 40 km and 144 days for a magnitude 5, and where independent events are dense, many of them are inside one and count as aftershocks too.
+
+**The b-value of the main shocks is lower** than that of all events, as the largest event of each cluster is kept. In a made-up catalog of b = 1 the events above the completeness magnitude gave 0.97 ± 0.03, and the main shocks among them 0.90 ± 0.03. So give the b-value of the whole catalog, or say that it is that of the main shocks.
 
 ## A model of background and aftershocks {#etas}
 
@@ -276,7 +278,7 @@ parameters, events = catalog.fit_etas(tables, 2.0, region, magnitude_bin=0.01)
 parameters.set_index("parameter").map("{:.4g}".format)
 ```
 
-- There are 0.11 background events a day in the region. A `resolution` near 1 says that the catalog decided a value, one near 0 that it was assumed.
+- There are 0.11 background events a day in the region. A `resolution` near 1 says that the catalog decided a value, one near 0 that it was assumed. `k` has none (NaN), nor have the last three rows: `k` is computed from other parameters that were fitted, and nothing is assumed about it alone.
 - The intervals (`lower` to `upper`) hold the truth in about 95 % of catalogs that are like the model. They don't show the two errors that are often the largest: [a region that the seismicity doesn't fill](#etas-region), and [aftershocks that were missed](#etas-missing).
 - An event of magnitude $M$ has $k \, e^{\alpha (M - M_0)}$ direct aftershocks on average, with $M_0$ the `reference_magnitude`, half a bin below the completeness magnitude. The factor of 10 per magnitude that this catalog was made with is an `alpha` of 2.30.
 - Their rate falls with the time $t$ as $(t + c)^{-p} \, e^{-t / \tau}$. The sequences were cut after 30 days, which a `tau` of about 40 days follows. `c` and `tau` are in s.
@@ -390,8 +392,10 @@ for seed in range(300):
     largest.append(magnitudes.max())
 low, middle, high = np.quantile(numbers, [0.05, 0.5, 0.95])
 print(f"{low:.0f} to {high:.0f} events of magnitude 2 and larger (90 %), {middle:.0f} in the middle")
-print(f"one of magnitude 5 or larger with a probability of {np.mean(np.array(largest) >= 5):.0%}")
+print(f"one of magnitude 5 or larger with a probability of {np.mean(np.array(largest) >= 4.995):.0%}")
 ```
+
+The magnitudes of `simulate_etas` are not rounded, so count from half a bin lower: from 4.995 for a 5.00 of this catalog, and from 2.95 for a 3.0 of one that is rounded to 0.1.
 
 The simulation starts with the earthquake, as the catalog has no aftershocks of the first hour, and these have aftershocks too. If you have them, start after the hour.
 
@@ -513,7 +517,7 @@ faults, members = catalog.fault_planes({"events": relocated})
 faults.round(2)
 ```
 
-Each fault is a rectangle: its centre (`latitude`, `longitude`, `depth` in m), its `length` along the strike and `width` along the dip (m). It holds all events of the fault, so errors of location make it larger. In made-up catalogs of three faults with 10 % scattered events, length and width were typically 1 % and 8 % too large, with errors of 200 m instead of 50 m 12 % and 40 %. `members` has the fault of each event, −1 for none:
+Each fault is a rectangle: its centre (`latitude`, `longitude`, `depth` in m), its `length` along the strike and `width` along the dip (m). It is the one that events with this scatter fill evenly, so a few stray events hardly change it, and some events lie outside. In made-up catalogs of three faults with 10 % scattered events and location errors of 50 or 200 m, length and width were typically 2 to 7 % off. Where the events crowd in the middle of a fault, it is smaller than the fault. If every fault has a dip near 0, look at the depths: they are in km instead of m, or most were fixed. `members` has the fault of each event, −1 for none:
 
 ```{python}
 members.head().round(2)

@@ -176,7 +176,7 @@ import obspy
 
 recorded = seis.Patch.from_obspy(obspy.read())
 velocity = recorded.remove_response(
-    obspy.read_inventory(), output="VEL", pre_filt=(0.05, 0.1, 30, 35)
+    obspy.read_inventory(), output="VEL", pre_filt=(0.05, 0.1, 30, 35), water_level=None
 )
 velocity
 ```

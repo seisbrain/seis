@@ -497,14 +497,21 @@ impl Source<'_> {
             .chain(bootstrap)
             .collect();
         let mut mean = vec![None; field.n];
-        for (at, g) in used.iter().enumerate().filter(|(_, g)| determined(**g)) {
+        let average = |(at, g): (usize, &usize)| -> Option<Stress> {
+            if !determined(*g) {
+                return None;
+            }
             let mut total = [0.0; 6];
             for s in stresses(&samples, at) {
                 for (a, b) in total.iter_mut().zip(&s.tensor) {
                     *a += b;
                 }
             }
-            mean[*g] = Stress::new(&total);
+            Stress::new(&total)
+        };
+        let means: Vec<Option<Stress>> = used.par_iter().enumerate().map(average).collect();
+        for (g, one) in used.iter().zip(means) {
+            mean[*g] = one;
         }
         (samples, mean)
     }

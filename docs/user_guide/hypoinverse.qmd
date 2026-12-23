@@ -165,7 +165,7 @@ pd.concat(
 ).round(2)
 ```
 
-`hypo.locate` tries a start 500 m and one 12 km below the model top for every event with a free depth. Where one of them ends more than 1 km away with an RMS at least a fifth lower, a `LocalMinimumWarning` names the event and both depths; the result stays that of `trial_depth`. No warning is no proof: a wrong model or few stations can leave depths that fit equally well.
+`hypo.locate` tries a start 500 m and one 12 km below the model top for every event with a free depth. Where one of them ends more than 1 km away with an RMS lower by a fifth or more, and by more than 0.01 s, a `LocalMinimumWarning` names the event and both depths; the result stays that of `trial_depth`. No warning is no proof: a wrong model or few stations can leave depths that fit equally well.
 
 The best of several starts is not always better. With a right model and noisy picks it moved 6 of 60 ordinary events by more than 2 km, most of them away from the truth, as an RMS less than a tenth lower decides. So use it for the events that the warning names, and compare the depths with what you know of the area.
 

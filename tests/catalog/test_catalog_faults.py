@@ -82,6 +82,51 @@ def test_scattered_events():
     assert (on[of == -1] == -1).mean() > 0.5
 
 
+@pytest.mark.parametrize("scattered", [20, 60, 150])
+@pytest.mark.parametrize("n_faults", [1, 3])
+def test_scattered_events_do_not_make_a_fault_larger(n_faults, scattered):
+    """Those between faults that are far apart are of none, and no fault is
+    lost to them."""
+    sizes = []
+    for seed in range(5):
+        rng = np.random.default_rng(seed)
+        faults = FAULTS[:n_faults]
+        points = [on_fault(rng, n, s, d, half) + at for s, d, half, at, n in faults]
+        points.append(rng.uniform(-4000, 4000, (scattered, 3)))
+        points = np.concatenate(points)
+        points += rng.normal(size=points.shape) * [10.0, 10.0, 20.0]
+        planes, _ = catalog.fault_planes(
+            {"events": located(points)}, n_trials=50, **GIVEN
+        )
+        assert len(planes) == n_faults
+        away = off(planes, *np.transpose(ANGLES[:n_faults]))
+        assert (away < 3.0).all()
+        sides = planes[["length", "width"]].to_numpy()
+        sizes.append(sides / [[2 * half] for _, _, half, _, _ in faults])
+    assert np.median(sizes, axis=0) == pytest.approx(1.05, abs=0.1)
+    assert np.max(sizes) < 1.6
+
+
+def test_faults_with_few_events_at_their_ends():
+    """They are of it, though 23 times fewer are there than in the middle."""
+    sizes = []
+    for seed in range(8):
+        rng = np.random.default_rng(seed)
+        points = []
+        for east in (0.0, 4000.0):
+            spread = rng.normal(size=(2, 600))
+            a, b = (x[np.abs(x) < 2.5][:400] for x in spread)
+            points.append(np.stack([400.0 * a, np.full(400, east), 300.0 * b], axis=1))
+        points = np.concatenate(points)
+        points += rng.normal(size=points.shape) * [10.0, 10.0, 20.0]
+        planes, _ = catalog.fault_planes(
+            {"events": located(points)}, n_trials=20, **GIVEN
+        )
+        assert len(planes) == 2
+        sizes.append(planes[["length", "width"]].to_numpy() / [2000.0, 1500.0])
+    assert np.median(sizes) > 0.9
+
+
 def test_the_cone_holds_the_true_plane():
     held = []
     for seed in range(8):

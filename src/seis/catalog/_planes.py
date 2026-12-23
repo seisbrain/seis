@@ -338,13 +338,19 @@ def fault_planes(
 
     Notes
     -----
+    **Scattered events** near a fault are not counted to it: those at less than
+    a third of the density that half of its events have. A few that are close to
+    the fault by chance stay. In made-up catalogs of 510 events on three faults
+    with 60 scattered ones, the ``length`` was typically 2 % too large and the
+    ``width`` 10 %.
+
     **One fault alone.** All events are one plane if they are flat together,
     and no farther from it than the events around each one are from theirs.
-    Those that are much farther apart than most are left out as scattered.
+    Those at less than half the density of most are left out as scattered.
 
     **What it misses.** A fault that is not returned can still be there. In
-    made-up catalogs of three faults that often cross, 75 % of the faults were
-    found with location errors of 50 m, and 37 % with 200 m. Two faults that
+    made-up catalogs of three faults that often cross, 76 % of the faults were
+    found with location errors of 50 m, and 39 % with 200 m. Two faults that
     are closer to each other than their events are, or that cross at less than
     about 30 degrees, can come as one plane between them. If a fault zone is
     so thick that the ``max_neighbors`` events around one have no plane, it is
@@ -353,7 +359,7 @@ def fault_planes(
     **Small faults.** Around an event of a fault with fewer events than
     ``max_neighbors``, the nearest ones are also on other faults, and spoil the
     orientation. In made-up catalogs, a fault beside three larger ones needed
-    50 events to be found in at least 80 % of the cases, and 25 with a
+    60 events to be found in at least 80 % of the cases, and 25 with a
     ``max_neighbors`` of 20. With a ``max_separation`` shorter than the way to
     the other faults, 15 were enough, and 10 for a fault alone in its catalog.
 
@@ -363,10 +369,11 @@ def fault_planes(
     both are in both (Hennig 2007). In made-up catalogs
     ``normal_uncertainty`` held the true normal for 96 to 100 % of the planes,
     and 97 % of the events with a ``membership`` of at least 0.95 were on that
-    fault, but only about half of those below 0.6.
+    fault, but only half to two thirds of those below 0.6.
 
-    **The rectangle** holds all events of the plane, so a single one far from
-    the others makes it longer.
+    **The rectangle** holds all events of the plane. Where these thin out
+    towards the ends, it stops where they are about nine times sparser than on
+    most of the fault.
 
     **Many events.** The time of a trial grows with the square of their
     number: 10,000 events take about 10 s on 8 threads, and 30,000 half a

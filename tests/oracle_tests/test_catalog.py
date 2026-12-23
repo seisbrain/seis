@@ -35,6 +35,9 @@ results agree within their scatter.
 (``SEIS_FAULTNVC_PYTHON``), the program of the paper, on its first example and
 on made-up faults. seis returns only planes that are found again in trials, so
 each of these is compared with the program's plane with most of its events.
+``as_original`` leaves out what seis does otherwise by design with the events
+that are far from the others of a group. The program has these on its planes,
+which makes them too large; without it, seis's are a part of the program's.
 
 **The ETAS model** against etas 4.1.0 (``SEIS_ETAS_PYTHON``) on its catalog of
 California. ``as_original`` leaves out what seis does otherwise by design: the
@@ -385,9 +388,16 @@ def test_planes_within_location_errors():
 def compare_with_faultnvc(events: pd.DataFrame, **parameters) -> tuple[int, int]:
     """Compare the planes of seis with those of FaultNVC, and return how many
     seis has, and how many of these have the same events in both."""
-    errors = {"horizontal_uncertainty": 0.0, "depth_uncertainty": 0.0}
+    columns = {name: events[name].to_numpy() for name in ("latitude", "longitude")}
+    columns["depth"] = events["depth"].to_numpy(dtype=float)
+    columns["time"] = epoch_seconds(events["time"])
+    errors = "major_error", "minor_error", "error_azimuth", "depth_error"
+    columns |= dict.fromkeys(errors, np.zeros(len(events)))
+    planes = binding.fault_planes(columns, as_original=True, **parameters)
+    own = binding.fault_planes(columns, **parameters)
+    plane_of = planes.pop("plane_id")
+    planes = pd.DataFrame({k: v for k, v in planes.items() if k != "membership"})
     distance = parameters["max_separation"]
-    planes, members = catalog.fault_planes({"events": events}, **parameters, **errors)
     metres = flat(*(events[name] for name in ("latitude", "longitude", "depth")))
     places = pd.DataFrame(dict(zip("END", metres / 1000.0, strict=True)))
     parameters |= {"max_separation": distance / 1000.0}
@@ -395,7 +405,7 @@ def compare_with_faultnvc(events: pd.DataFrame, **parameters) -> tuple[int, int]
     reference = reference.set_index("index_cluster")
     same = 0
     for plane in planes.itertuples():
-        on = members["plane_id"].to_numpy() == plane.plane_id
+        on = plane_of == plane.Index
         of = np.bincount(cluster[on & (cluster >= 0)]).argmax()
         # An event with links of the same length to two groups is in one of
         # them for the program, by the order of the links, and here in neither.
@@ -413,6 +423,9 @@ def compare_with_faultnvc(events: pd.DataFrame, **parameters) -> tuple[int, int]
         assert away < 0.2
         for side in ("length", "width"):
             assert abs(getattr(plane, side) / 1000 - other[side]) < 0.02
+    for k in range(len(own["strike"])):
+        on = cluster[own["plane_id"] == k]
+        assert (on == on[0]).all() and on[0] >= 0
     assert len(reference) >= len(planes)
     return len(planes), same
 

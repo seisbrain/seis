@@ -7,7 +7,12 @@
 //! `min_points` are the clusters of a hierarchy. Of these, the ones with the
 //! greatest excess of mass are taken.
 //!
-//! The group of all points is not one of them in the paper, as it is there at
+//! In the paper a cluster has every point that is in its group when it splits
+//! from others. Where groups are far apart that is at a low density, and noise
+//! from between them is in it. Here its points are those of at least a part,
+//! `least_density`, of the density that half of them have.
+//!
+//! The group of all points is not a cluster in the paper, as it is there at
 //! any density, so it holds all noise, and nothing tells its excess of mass.
 //! Here its points are those of at least half the density that half of the
 //! points have, and its excess of mass is what they have above that.
@@ -19,13 +24,18 @@ use seis_core::groups::root;
 const MIN_DISTANCE: f64 = 1e-9;
 /// The most distances that are held for each point at a time.
 const MAX_HELD: usize = 32;
+/// The least density of a point of the group of all points.
+const LEAST_OF_ALL: f64 = 0.5;
 
 /// The clusters of `n` points, each a list of points, for a `min_points` of
-/// at least 2. `square` is the square of the distance of two of them. The group
-/// of all points is one only if `is_one` holds for it.
+/// at least 2. `least_density` is that of the clusters within the group of all
+/// points; with 0 each has all points of its group, as in the paper. `square` is
+/// the square of the distance of two points. The group of all points is a
+/// cluster only if `is_one` holds for it.
 pub(crate) fn clusters(
     n: usize,
     min_points: usize,
+    least_density: f64,
     square: impl Fn(usize, usize) -> f64,
     is_one: impl Fn(&[usize]) -> bool,
 ) -> Vec<Vec<usize>> {
@@ -41,7 +51,7 @@ pub(crate) fn clusters(
     for (square, i, j) in links {
         hierarchy.join(i, j, square.sqrt());
     }
-    hierarchy.chosen(is_one)
+    hierarchy.chosen(least_density, is_one)
 }
 
 /// The distance of each point to the `k`-th nearest of the others, squared as
@@ -119,6 +129,17 @@ struct Cluster {
     /// The clusters chosen among those within it, and their excess of mass.
     within: Vec<usize>,
     excess_within: f64,
+}
+
+impl Cluster {
+    /// The least density of its points, `part` of that which half of them
+    /// have, and its size at each density from the highest down to that.
+    fn dense(&self, part: f64) -> (f64, &[(f64, usize)]) {
+        let half = self.sizes.partition_point(|x| 2 * x.1 < self.size);
+        let least = part * self.sizes[half].0;
+        let n = self.sizes.partition_point(|x| x.0 >= least);
+        (least, &self.sizes[..n])
+    }
 }
 
 /// Points that are joined so far, at the end of a list of their own.
@@ -226,30 +247,32 @@ impl Hierarchy {
     }
 
     /// The points of the clusters chosen, once all points are one group.
-    fn chosen(mut self, is_one: impl Fn(&[usize]) -> bool) -> Vec<Vec<usize>> {
+    fn chosen(mut self, least_density: f64, is_one: impl Fn(&[usize]) -> bool) -> Vec<Vec<usize>> {
         let root = root(&mut self.parent, 0);
         self.settle(root);
         let all = &self.clusters[self.groups[root].clusters[0]];
-        let points = |first: usize, size: usize| -> Vec<usize> {
-            std::iter::successors(Some(first), |&i| Some(self.next[i]))
-                .take(size)
+        let points = |cluster: &Cluster, least: f64| -> Vec<usize> {
+            let (_, dense) = cluster.dense(least);
+            std::iter::successors(Some(cluster.first), |&i| Some(self.next[i]))
+                .take(dense[dense.len() - 1].1)
                 .collect()
         };
-        let half = all.sizes.partition_point(|x| 2 * x.1 < all.size);
-        let least = 0.5 * all.sizes[half].0;
+        let (least, dense) = all.dense(LEAST_OF_ALL);
         let (mut size, mut excess) = (0, 0.0);
-        for &(density, with) in all.sizes.iter().take_while(|x| x.0 >= least) {
+        for &(density, with) in dense {
             excess += (density - least) * (with - size) as f64;
             size = with;
         }
         if excess >= all.excess_within {
-            let one = points(all.first, size);
+            let one = points(all, LEAST_OF_ALL);
             if is_one(&one) {
                 return vec![one];
             }
         }
-        let of_cluster = |&k: &usize| points(self.clusters[k].first, self.clusters[k].size);
-        all.within.iter().map(of_cluster).collect()
+        let within = all.within.iter();
+        within
+            .map(|&k| points(&self.clusters[k], least_density))
+            .collect()
     }
 }
 
@@ -257,9 +280,11 @@ impl Hierarchy {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     type Clusters = BTreeSet<BTreeSet<usize>>;
+    /// The least density of the points of a cluster.
+    const LEAST: f64 = 1.0 / 3.0;
 
     fn sets(clusters: Vec<Vec<usize>>) -> Clusters {
         let set = |points: Vec<usize>| {
@@ -300,6 +325,16 @@ mod tests {
         out
     }
 
+    /// The points that a cluster keeps, by the definition at the head of this
+    /// file, from the density at which each leaves it, and the least density.
+    fn kept(density: &BTreeMap<usize, f64>, part: f64) -> (BTreeSet<usize>, f64) {
+        let mut order: Vec<f64> = density.values().copied().collect();
+        order.sort_by(|a, b| b.total_cmp(a));
+        let least = part * order[order.len().div_ceil(2) - 1];
+        let dense = density.iter().filter(|x| *x.1 >= least);
+        (dense.map(|x| *x.0).collect(), least)
+    }
+
     /// The paper's definition from the top down, with every pair and every
     /// length: the best clusters within `points`, which are a cluster below
     /// the density `born`, and their excess of mass.
@@ -310,6 +345,7 @@ mod tests {
         min_points: usize,
     ) -> (f64, Clusters) {
         let (mut cluster, mut mass) = (points.clone(), 0.0);
+        let mut leaves = BTreeMap::new();
         let mut lengths: Vec<f64> = points
             .iter()
             .flat_map(|&i| {
@@ -331,9 +367,11 @@ mod tests {
             if parts.len() == 1 {
                 let lost = (cluster.len() - parts[0].len()) as f64;
                 mass += lost * (density - born.unwrap_or(0.0));
+                leaves.extend(cluster.difference(&parts[0]).map(|&i| (i, density)));
                 cluster = parts.into_iter().next().unwrap();
                 continue;
             }
+            leaves.extend(cluster.iter().map(|&i| (i, density)));
             let own = excess(mass, born.unwrap_or(0.0), density, &cluster);
             let (mut within, mut chosen) = (0.0, Clusters::new());
             for part in &parts {
@@ -342,7 +380,7 @@ mod tests {
                 chosen.extend(best);
             }
             return if born.is_some() && own >= within {
-                (own, Clusters::from([points.clone()]))
+                (own, Clusters::from([kept(&leaves, LEAST).0]))
             } else {
                 (within, chosen)
             };
@@ -350,30 +388,24 @@ mod tests {
         unreachable!("a cluster ends at its shortest link")
     }
 
-    /// All points as one cluster, by the definition at the head of this file:
-    /// its excess of mass and its points.
+    /// All points as one cluster: its excess of mass and its points.
     fn all_as_one(n: usize, reach: &[Vec<f64>], min_points: usize) -> (f64, BTreeSet<usize>) {
         let mut lengths: Vec<f64> = reach.iter().flatten().copied().collect();
         lengths.sort_by(|a, b| b.total_cmp(a));
         lengths.dedup();
         let mut left: BTreeSet<usize> = (0..n).collect();
-        let mut density = vec![0.0; n];
+        let mut density = BTreeMap::new();
         for length in lengths {
             let parts = groups(&left, reach, length, false, min_points);
             let stay = match &parts[..] {
                 [one] => one.clone(),
                 _ => BTreeSet::new(),
             };
-            for &i in left.difference(&stay) {
-                density[i] = 1.0 / length;
-            }
+            density.extend(left.difference(&stay).map(|&i| (i, 1.0 / length)));
             left = stay;
         }
-        let mut order = density.clone();
-        order.sort_by(|a, b| b.total_cmp(a));
-        let least = 0.5 * order[n.div_ceil(2) - 1];
-        let points: BTreeSet<usize> = (0..n).filter(|&i| density[i] >= least).collect();
-        (points.iter().map(|&i| density[i] - least).sum(), points)
+        let (points, least) = kept(&density, 0.5);
+        (points.iter().map(|i| density[i] - least).sum(), points)
     }
 
     fn by_definition(points: &[[f64; 2]], min_points: usize, one: bool) -> Clusters {
@@ -403,7 +435,7 @@ mod tests {
         let square = |i: usize, j: usize| {
             (points[i][0] - points[j][0]).powi(2) + (points[i][1] - points[j][1]).powi(2)
         };
-        sets(clusters(points.len(), min_points, square, |_| one))
+        sets(clusters(points.len(), min_points, LEAST, square, |_| one))
     }
 
     proptest! {
@@ -482,6 +514,28 @@ mod tests {
         let expected = Clusters::from([(0..20).collect()]);
         assert_eq!(found(&points, 3, true), expected);
         assert_eq!(found(&points[..20], 3, true), expected);
+    }
+
+    /// Two groups far apart: the points around each are in its group when the
+    /// two split, but only the one that is as close as the others is of it.
+    #[test]
+    fn scattered_points_near_a_group() {
+        let line = |y: f64| (0..20).map(move |i| [i as f64 * 0.1, y]);
+        let mut points: Vec<[f64; 2]> = line(0.0).chain(line(50.0)).collect();
+        points.extend([[2.1, 0.0], [5.0, 5.0], [-4.0, 1.0], [2.0, 57.0]]);
+        let expected = Clusters::from([(0..20).chain([40]).collect(), (20..40).collect()]);
+        assert_eq!(found(&points, 3, false), expected);
+        // Without a least density each has all that are nearer to it.
+        let square = |i: usize, j: usize| {
+            let (a, b) = (points[i], points[j]);
+            (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)
+        };
+        let whole = [
+            (0..20).chain(40..43).collect(),
+            (20..40).chain([43]).collect(),
+        ];
+        let all = clusters(points.len(), 3, 0.0, square, |_| false);
+        assert_eq!(sets(all), Clusters::from(whole));
     }
 
     #[test]

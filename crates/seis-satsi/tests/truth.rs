@@ -696,6 +696,38 @@ fn threads_and_the_order_of_neighbours_change_nothing() {
     assert_ne!(first.planes.fault_plane, one.planes.fault_plane);
 }
 
+/// More than 1000 groups are solved by another method. A field gets the same
+/// stresses by it: beside groups that have neither mechanisms nor neighbours
+/// it draws the same samples. The threads change nothing there either.
+#[test]
+fn many_groups_get_the_stresses_of_few() {
+    let one = |g: u64| faults_of(g, &turned(0.4, 5.0 * g as f64), 8, 10.0, 0.0, true);
+    let row = Row::new((0..5).map(one).collect());
+    let (damping, params) = (Some(4.0), params(12));
+    let few = row.run(damping, &params);
+    let on = |threads: usize| {
+        let groups = Groups {
+            group: row.group.view(),
+            n_groups: 1001,
+            neighbors: row.neighbors.view(),
+        };
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+        let run = || run_field(&row.all.view(), &groups, damping, &params).unwrap();
+        pool.build().unwrap().install(run)
+    };
+    let many = on(1);
+    assert_eq!(many, on(5));
+    assert_eq!(few.group, many.group);
+    let (a, b) = (&few.trials[0], &many.trials[0]);
+    assert!((a.prediction_misfit - b.prediction_misfit).abs() < 1e-8);
+    assert!((a.roughness - b.roughness).abs() < 1e-8);
+    for (a, b) in few.stresses.iter().zip(&many.stresses) {
+        assert!(apart(a, b) < 1e-8, "{}", apart(a, b));
+        assert!((a.axes[0].uncertainty - b.axes[0].uncertainty).abs() < 1e-5);
+    }
+    assert_ne!(few.stresses, many.stresses); // (another method, not the same bits)
+}
+
 #[test]
 fn invalid_groups_are_an_error() {
     let all = faults(&oblique(0.5), 3, 0.0, 0.0, false);

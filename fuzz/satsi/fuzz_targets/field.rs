@@ -36,6 +36,8 @@ fuzz_target!(|data: &[u8]| {
         1 => Some(b.f64(0.0, 10.0)),
         _ => Some(10f64.powf(b.f64(-12.0, 12.0))),
     };
+    // (above 1000 groups another method solves the equations)
+    let n_groups = n_groups + if b.below(4) == 0 { 1000 } else { 0 };
     let params = Params {
         fault_plane_probability: b.f64(0.0, 1.0),
         n_bootstrap: b.below(5),

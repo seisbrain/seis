@@ -45,6 +45,17 @@ const COHERENCE: f64 = 0.75;
 /// than rounding leaves there, and too little to change the stress.
 const ROUNDING: f64 = 1e-13;
 
+/// Fields of more groups than this are solved by [`Field::descend`], which
+/// takes about a third to a fifth of the time of LSQR and comes at least as close to
+/// the solution. Smaller ones, which take seconds at most, stay with LSQR and so
+/// keep their results to the last bit.
+const MANY_GROUPS: usize = 1000;
+
+/// Conjugate gradients stop when the size of the residual, as the
+/// preconditioner measures it, has fallen to this part of that of the right
+/// side.
+const RESIDUAL: f64 = 1e-11;
+
 /// LSQR to rounding, for systems whose solution is a correction of a stress
 /// known already.
 const LSQR: LsqrOptions = LsqrOptions {
@@ -247,6 +258,17 @@ impl Field {
         out
     }
 
+    /// Where [`Field::solve`] starts: from one stress for each region, the
+    /// answer for the largest damping, which would be found last. It is already
+    /// the answer for a group without neighbours.
+    fn start(&self, sums: &[Products]) -> Vec<Elements> {
+        let none = |degree: f64| if degree > 0.0 { 0.0 } else { f64::NAN };
+        let regions = self.together(sums).into_iter().zip(&self.degree);
+        regions
+            .map(|((x, _), degree)| x.unwrap_or([none(*degree); 5]))
+            .collect()
+    }
+
     /// The stress of each group from the `sums` of the products of its
     /// mechanisms; NaN for a group without neighbours whose mechanisms give
     /// none. `ties`, one for each pair, are the differences that the damping
@@ -257,15 +279,13 @@ impl Field {
         damping: f64,
         ties: &[Elements],
     ) -> Vec<Elements> {
-        // Start from one stress for each region, the answer for the largest
-        // damping, which LSQR would find last. It is already the answer for
-        // a group without neighbours.
-        let start = self.together(sums).into_iter().zip(&self.degree);
-        let none = |degree: f64| if degree > 0.0 { 0.0 } else { f64::NAN };
-        let mut out: Vec<Elements> = start
-            .map(|((x, _), degree)| x.unwrap_or([none(*degree); 5]))
-            .collect();
+        let mut out = self.start(sums);
         if self.pairs.is_empty() {
+            return out;
+        }
+        if self.n > MANY_GROUPS
+            && let Some(out) = self.descend(sums, damping, ties, &out)
+        {
             return out;
         }
         let root = damping.sqrt();
@@ -306,6 +326,77 @@ impl Field {
             *x = (SVector::from(*x) + step).into();
         }
         out
+    }
+
+    /// The stresses of [`Field::solve`] from their `start` by conjugate
+    /// gradients on the normal equations, with the inverse of the diagonal
+    /// block of each group as the preconditioner. The steps are those of LSQR
+    /// on [`System`], but each one works on a vector of the groups instead of
+    /// one of the groups and pairs. `None` if they do not converge.
+    fn descend(
+        &self,
+        sums: &[Products],
+        damping: f64,
+        ties: &[Elements],
+        start: &[Elements],
+    ) -> Option<Vec<Elements>> {
+        // (a group without neighbours has its answer: its parts stay zero)
+        let mut own = vec![Matrix5::zeros(); self.n];
+        let mut inverse = own.clone();
+        let mut residual = vec![Vector5::zeros(); self.n];
+        for g in (0..self.n).filter(|g| self.degree[*g] > 0.0) {
+            let (matrix, right) = equations(&sums[g]);
+            own[g] = matrix + Matrix5::from_diagonal_element(ROUNDING * matrix.trace());
+            let block = own[g] + Matrix5::from_diagonal_element(damping * self.degree[g]);
+            inverse[g] = Cholesky::new(block)?.inverse();
+            residual[g] = right;
+        }
+        let root = damping.sqrt();
+        for ([a, b], tie) in self.pairs.iter().zip(ties) {
+            let pull = root * SVector::from(*tie);
+            residual[*a] += pull;
+            residual[*b] -= pull;
+        }
+        let turned = |residual: &[Vector5]| -> Vec<Vector5> {
+            inverse.iter().zip(residual).map(|(m, r)| m * r).collect()
+        };
+        let enough = RESIDUAL * RESIDUAL * inner(&residual, &turned(&residual));
+        for g in (0..self.n).filter(|g| self.degree[*g] > 0.0) {
+            // (the start is the same for neighbours)
+            residual[g] -= own[g] * SVector::from(start[g]);
+        }
+        let mut step = vec![Vector5::zeros(); self.n];
+        let mut along = turned(&residual);
+        let mut image = step.clone();
+        let mut size = inner(&residual, &along);
+        for _ in 0..20 * self.n {
+            if size <= enough {
+                let sum = |(x, step): (&Elements, &Vector5)| (SVector::from(*x) + step).into();
+                return Some(start.iter().zip(&step).map(sum).collect());
+            }
+            for ((image, own), along) in image.iter_mut().zip(&own).zip(&along) {
+                *image = own * along;
+            }
+            for &[a, b] in &self.pairs {
+                let pull = damping * (along[a] - along[b]);
+                image[a] += pull;
+                image[b] -= pull;
+            }
+            let length = size / inner(&along, &image);
+            if !(length > 0.0 && length.is_finite()) {
+                return None;
+            }
+            for g in 0..self.n {
+                step[g] += length * along[g];
+                residual[g] -= length * image[g];
+                image[g] = inverse[g] * residual[g];
+            }
+            let before = std::mem::replace(&mut size, inner(&residual, &image));
+            for (along, new) in along.iter_mut().zip(&image) {
+                *along = new + size / before * *along;
+            }
+        }
+        None
     }
 
     /// Whether the mechanisms of each group, with the products `each` in the
@@ -445,6 +536,12 @@ fn by_content(each: &[Products], group: &[usize], n_groups: usize) -> Vec<usize>
     members.concat()
 }
 
+/// The inner product, summed over the groups for each element first.
+fn inner(a: &[Vector5], b: &[Vector5]) -> f64 {
+    let products = a.iter().zip(b).map(|(a, b)| a.component_mul(b));
+    products.fold(Vector5::zeros(), |sum, v| sum + v).sum()
+}
+
 fn squared_distance(a: &Elements, b: &Elements) -> f64 {
     a.iter().zip(b).map(|(a, b)| (a - b) * (a - b)).sum()
 }
@@ -518,8 +615,8 @@ mod tests {
     }
 
     proptest! {
-        /// Any graph, groups without mechanisms included, against the dense
-        /// solution.
+        /// Any graph, groups without mechanisms included, by both methods
+        /// against the dense solution.
         #[test]
         fn solves_the_normal_equations(
             counts in prop::collection::vec(0usize..30, 2..9),
@@ -546,8 +643,32 @@ mod tests {
             let expected = dense(n, &field.pairs, &sums, damping, &ties);
             let given = if tied { &ties[..] } else { &[] };
             let found = field.solve(&sums, damping, given);
-            for (a, b) in found.iter().flatten().zip(&expected) {
-                prop_assert!((a - b).abs() < 1e-6 * (1.0 + expected.amax()), "{a} {b}");
+            let start = field.start(&sums);
+            let descended = field.descend(&sums, damping, given, &start).expect("a solution");
+            for found in [found, descended] {
+                for (a, b) in found.iter().flatten().zip(&expected) {
+                    prop_assert!((a - b).abs() < 1e-6 * (1.0 + expected.amax()), "{a} {b}");
+                }
+            }
+        }
+
+        /// Where one mechanism leaves the stress of all groups open, it is
+        /// the smallest one that fits, not one that rounding chose.
+        #[test]
+        fn a_stress_left_open_is_the_smallest(
+            n in 2usize..9,
+            at in 0usize..9,
+            log_damping in -6.0..6.0f64,
+            seed in 0u64..1000,
+        ) {
+            let field = Field::new(n, (1..n).map(|g| [g, g - 1]).collect());
+            let mut sums = vec![[0.0; 20]; n];
+            sums[at % n] = some(&mut Rng::new(seed), 1);
+            let smallest = elements(&sums[at % n]).0.expect("a stress");
+            let start = field.start(&sums);
+            let found = field.descend(&sums, 10f64.powf(log_damping), &[], &start);
+            for x in found.expect("a solution") {
+                prop_assert!(squared_distance(&x, &smallest) < 1e-24);
             }
         }
     }

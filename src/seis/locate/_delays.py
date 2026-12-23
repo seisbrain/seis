@@ -1,7 +1,8 @@
 """
 The station delays of the locators, in one form: ``(station, phase, delay
 s)``, the station a code (every channel of the station) or ``NET.STA``
-(the station of one network, where several networks use its code).
+(the station of one network, where several networks use its code); or the
+table of `seis.locate.invert_velocity_model()`.
 `seis.locate.hypoinverse.locate()` and `seis.locate.nonlinloc.locate()`
 read them here, so the same list works in both.
 """
@@ -12,6 +13,11 @@ import math
 from collections.abc import Collection, Sequence
 
 import numpy as np
+import pandas as pd
+
+from seis.core._checks import require_columns
+
+_COLUMNS = {"p_delay": "P", "s_delay": "S"}
 
 
 def check_delays(
@@ -22,8 +28,18 @@ def check_delays(
     from ``(station, phase)`` to the delay, checked (``ValueError``): a
     station code or ``NET.STA``, a phase of ``phases`` (any phase code
     when None), a finite delay at most ``max_delay`` in size, and each
-    station and phase once.
+    station and phase once. A table has a row per station: ``network``,
+    ``station``, ``p_delay`` and ``s_delay`` (NaN for none).
     """
+    if isinstance(delays, pd.DataFrame):
+        require_columns(delays, ("network", "station", *_COLUMNS), "delays")
+        names = delays["network"] + "." + delays["station"]
+        delays = [
+            (name, phase, delay)
+            for column, phase in _COLUMNS.items()
+            for name, delay in zip(names, delays[column], strict=True)
+            if not np.isnan(delay)
+        ]
     if isinstance(delays, str) or not isinstance(delays, Sequence):
         raise ValueError(
             f"delays must be a sequence of (station, phase, delay s), not {delays!r}"

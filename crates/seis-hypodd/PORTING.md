@@ -434,6 +434,7 @@ Each of these source mutations was applied in turn and made at least the listed 
 | `seis.core.select.phase_picks` taking the first arrival of a pick | `test_arrival_weights_match_the_reference` |
 | Reference wrapper writing dt and 0 instead of the travel time columns | `test_reference_reads_travel_time_columns` |
 | An unusable time spares its event when the other one has failed already | `relocate::tests::bad_values_fail_single_events`, `test_an_unusable_time_fails_both_events_in_any_order` |
+| `UnlinkedGroupsWarning` counts positive weights only | `tests/core/test_relocation_warnings.py::TestUnlinkedGroups::test_a_negative_type_weight_links` |
 | No warning for negative table weights | `test_negative_weights_of_the_core_table_are_named`, `test_unknown_differential_time_rows_are_dropped` |
 | `n_dt_p` from the catalog counts alone | `test_result_columns_shared_with_growclust` |
 | No `PickWeightChangeWarning` | `test_pick_weight_change_is_announced_once` |

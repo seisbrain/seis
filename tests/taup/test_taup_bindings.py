@@ -84,9 +84,9 @@ def test_shape_errors():
         MODEL.first_arrivals(np.zeros(2), two, 0.0, ["P"])
     with pytest.raises(ValueError, match="dtype"):
         _taup.Model.from_profile("x", np.zeros(2, "i8"), np.zeros(2), np.zeros(2))
-    with pytest.raises(ValueError, match=r"receiver_depth must be .* not -1"):
+    with pytest.raises(ValueError, match=r"receiver_depth: must be .* got -1"):
         MODEL.first_arrivals(np.zeros(2), np.zeros(2), -1.0, ["P"])
-    with pytest.raises(ValueError, match=r"distance\[1\] must be finite"):
+    with pytest.raises(ValueError, match=r"distance\[1\]: must be finite"):
         MODEL.first_arrivals(np.array([0.0, np.inf]), np.zeros(2), 0.0, ["P"])
 
 

@@ -3301,7 +3301,7 @@ class TestImmutableAndReplace:
         with pytest.raises(TypeError, match=r"not tables: \['pick'\]"):
             t.replace(pick=t.picks)
         for name, value in (("picks", [1, 2]), ("origins", None), ("events", [])):
-            with pytest.raises(TypeError, match=f"{name} must be a DataFrame"):
+            with pytest.raises(TypeError, match=f"{name}: must be a DataFrame"):
                 t.replace(**{name: value})
         with pytest.raises(ValueError, match="polarity"):
             t.replace(picks=t.picks.assign(polarity="sideways"))

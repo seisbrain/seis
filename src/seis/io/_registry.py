@@ -48,7 +48,7 @@ def check_kind(kind: str | None, allow_none: bool = True) -> None:
     """``ValueError`` unless ``kind`` is one of `KINDS` (or None)."""
     if (kind is None and allow_none) or kind in KINDS:
         return
-    raise ValueError(f"kind must be one of {list(KINDS)}, not {kind!r}")
+    raise ValueError(f"kind: must be one of {list(KINDS)}, got {kind!r}")
 
 
 def _names(kind: str | None, mode: str) -> list[str]:
@@ -67,7 +67,7 @@ def resolve(name, kind: str, mode: str) -> Format:
     `FormatError` otherwise.
     """
     if not isinstance(name, str):
-        raise TypeError(f"format must be a str, not {type(name).__name__}")
+        raise TypeError(f"format: must be a str, got {type(name).__name__}")
     fmt = _by_name().get(name.lower())
     if fmt is not None and kind in _kinds(fmt, mode):
         return fmt

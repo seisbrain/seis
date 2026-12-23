@@ -216,7 +216,7 @@ class StationTables:
 
     def __init__(self, tables: Mapping[str, TravelTimeTable], n_padding: int):
         if int(n_padding) < 0:
-            raise ValueError(f"n_padding must not be negative, not {n_padding}")
+            raise ValueError(f"n_padding: must not be negative, got {n_padding}")
         self.tables = dict(tables)
         self.n_padding = int(n_padding)
 
@@ -251,7 +251,7 @@ class StationTables:
         """
         path = Path(path)
         if not path.is_dir():
-            raise ValueError(f"{path} must be a directory of travel-time tables")
+            raise ValueError(f"{path}: must be a directory of travel-time tables")
         padding = path / "n_padding"
         if not padding.is_file():
             raise ValueError(
@@ -451,7 +451,7 @@ def station_tables(
     top, bottom = (float(z) for z in depth_range)
     if not (np.isfinite(top) and np.isfinite(bottom) and top < bottom):
         raise ValueError(
-            f"depth_range must be an increasing pair of finite depths: {depth_range}"
+            f"depth_range: must be an increasing pair of finite depths: {depth_range}"
         )
     ids, depth = _station_depths(stations)
     if (depth >= bottom).any():

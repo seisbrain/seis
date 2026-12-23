@@ -96,7 +96,7 @@ def test_layered_block_layout():
     "change, message",
     [
         ({"data": np.zeros((2, 3, 2, 4))}, "5 dims"),
-        ({"dt": 0.0}, "dt must be positive"),
+        ({"dt": 0.0}, "dt: must be finite and positive"),
         ({"distances": [0.0, 200.0, 100.0]}, "increase strictly"),
         ({"distances": [-1.0, 100.0, 200.0]}, "negative"),
         ({"components": ["ZEX", "ZEX"]}, "repeat"),
@@ -114,7 +114,7 @@ def test_bad_blocks(change, message):
 
 def test_block_structure_problems():
     b = _block()
-    with pytest.raises(ValueError, match=r"must be a seis\.Patch, not ndarray"):
+    with pytest.raises(ValueError, match=r"must be a seis\.Patch, got ndarray"):
         _store(b.data)
     with pytest.raises(ValueError, match="geometry"):
         _store(b.update_attrs(geometry="flat"))

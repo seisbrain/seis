@@ -58,7 +58,7 @@ def test_the_start_of_the_events():
         assert (b["time"] - a["time"] == np.timedelta64(1, "D")).all()
     with pytest.raises(ValueError, match="start: must be a time"):
         examples.make_synthetic(start=None)
-    with pytest.raises(ValueError, match="times must lie between 1677"):
+    with pytest.raises(ValueError, match="times: must lie between 1677"):
         examples.make_synthetic(start="2500-01-01")
     with pytest.raises(ValueError, match="n_events: must be at least 1, got 0"):
         examples.make_synthetic(n_events=0)

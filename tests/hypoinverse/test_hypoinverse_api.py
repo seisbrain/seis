@@ -664,7 +664,7 @@ def test_crust_models(dataset):
         assert origin.depth == pytest.approx(base.depth, abs=100.0)
     with pytest.raises(ValueError, match="own S velocities"):
         locate(cat, dataset.inventory, dataset.model, vp_vs_ratio=1.7)
-    with pytest.raises(TypeError, match="velocity_model must be"):
+    with pytest.raises(TypeError, match="velocity_model: must be"):
         locate(cat, dataset.inventory, 1)
     # S velocities are only needed for S picks.
     m = dataset.model

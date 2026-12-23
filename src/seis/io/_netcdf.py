@@ -346,7 +346,7 @@ def write_netcdf(
     if engine is None:
         engine = "h5netcdf" if _installed("h5netcdf", "h5py") else "scipy"
     if engine not in ("h5netcdf", "scipy"):
-        raise ValueError(f"engine must be 'h5netcdf' or 'scipy', not {engine!r}")
+        raise ValueError(f"engine: must be 'h5netcdf' or 'scipy', got {engine!r}")
     if engine == "h5netcdf":
         _require_netcdf4("NetCDF 4")
     write = _write_netcdf4 if engine == "h5netcdf" else _write_netcdf3

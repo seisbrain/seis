@@ -330,7 +330,7 @@ def test_bad_files_and_places(tmp_path):
         _netcdf.write_netcdf({"a": patch()}, tmp_path / "a.nc.gz")
     with pytest.raises(TypeError, match="written to a path"):
         _netcdf.write_netcdf({"a": patch()}, io.BytesIO())
-    with pytest.raises(ValueError, match="engine must be"):
+    with pytest.raises(ValueError, match="engine: must be"):
         _netcdf.write_netcdf({"a": patch()}, tmp_path / "a.nc", engine="netcdf4")
     assert not list(tmp_path.iterdir())
 

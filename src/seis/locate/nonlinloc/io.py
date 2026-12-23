@@ -50,7 +50,7 @@ def _root(path, root) -> str | None:
     """
     if root is not None:
         if not isinstance(root, str | Path):
-            raise TypeError(f"root must be a str or Path, got {type(root).__name__}")
+            raise TypeError(f"root: must be a str or Path, got {type(root).__name__}")
         return str(root)
     return str(Path.cwd()) if is_path(path) else None
 

@@ -8,12 +8,7 @@
 //! stations east and west of a cluster are displaced northward as in a
 //! polyconic projection.
 
-use crate::geo::{mean_longitude, wrap_dlon};
-
-/// WGS-84 semi-major axis (km).
-const A: f64 = 6378.137;
-/// WGS-84 first eccentricity squared.
-const E2: f64 = 6.694_379_990_14e-3;
+use crate::geo::{WGS84_A as A, WGS84_E2 as E2, mean_longitude, wrap_dlon};
 
 /// Meridian arc length from the equator (km) at latitude `phi` (rad).
 fn meridian_arc(phi: f64) -> f64 {

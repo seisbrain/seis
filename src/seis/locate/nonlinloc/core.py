@@ -58,7 +58,6 @@ from seis.locate import _delays
 from seis.locate.nonlinloc._catalog import collect, label_delays, result_rows
 from seis.warnings import (
     DuplicatePickWarning,
-    EventSkippedWarning,
     GridFailedWarning,
     LocationFailedWarning,
     PickSkippedWarning,
@@ -167,7 +166,7 @@ def _solver(solver: str | None) -> str:
     """The travel-time solver, checked before any work."""
     solver = DEFAULTS.value("solver", solver)
     if solver not in ("fmm", "plfd"):
-        raise ValueError(f"solver must be 'fmm' or 'plfd', got {solver!r}")
+        raise ValueError(f"solver: must be 'fmm' or 'plfd', got {solver!r}")
     return solver
 
 
@@ -288,7 +287,7 @@ def _model_inputs(model: Spool, phases: list[str], projection, mode):
     for phase in phases:
         name = _MODEL_VARIABLE.get(phase)
         if name is None:
-            raise ValueError(f"phase must be 'P' or 'S', got {phase!r}")
+            raise ValueError(f"phase: must be 'P' or 'S', got {phase!r}")
         if name not in grids:
             raise ValueError(f"phase {phase} needs {name} in the 3D velocity model")
         # SLOW_LEN = spacing / velocity of each cell, as Vel2Grid makes it
@@ -614,9 +613,9 @@ def _travel_time_grids(
     max_memory = int(DEFAULTS.value("max_memory", max_memory))
     solver = _solver(solver)
     if max_memory < 0:
-        raise ValueError(f"max_memory must be >= 0, got {max_memory}")
+        raise ValueError(f"max_memory: must be >= 0, got {max_memory}")
     if mode not in ("2D", "3D"):
-        raise ValueError(f"mode must be '2D' or '3D', got {mode!r}")
+        raise ValueError(f"mode: must be '2D' or '3D', got {mode!r}")
     phases = list(phases)
     if not phases:
         raise ValueError("no phases")
@@ -1019,8 +1018,8 @@ def locate_arrays(
     Warns
     -----
     PickSkippedWarning
-        One warning per call counting the picks the location dropped, by
-        reason (`DROP_REASONS`) and phase, e.g. `"60 pick(s) dropped by the
+        One warning per call counting the picks the location left out, by
+        reason (`DROP_REASONS`) and phase, e.g. `"60 pick(s) left out of the
         location: no_grid (S 55, P 5)"`; the rows are in `dropped_pick`.
     DuplicatePickWarning
         The same for picks dropped as duplicates.
@@ -1110,7 +1109,7 @@ def locate_arrays(
 
 def _warn_dropped(out: dict, phase) -> None:
     """
-    The warnings of `locate_arrays` about the picks the location dropped:
+    The warnings of `locate_arrays` about the picks the location left out:
     one `DuplicatePickWarning` and one `PickSkippedWarning` (the other
     reasons), each counting the picks by reason and phase.
     """
@@ -1134,7 +1133,7 @@ def _warn_dropped(out: dict, phase) -> None:
         ]
         _warn.warn_events(
             category,
-            "dropped by the location",
+            "left out of the location",
             items,
             noun="pick(s)",
             count=int(keep.sum()),
@@ -1610,7 +1609,7 @@ def locate(
     margin = not_negative("margin", DEFAULTS.value("margin", margin))
     solver = _solver(solver)
     if max_depth is not None and not math.isfinite(float(max_depth)):
-        raise ValueError(f"max_depth must be finite, got {max_depth!r}")
+        raise ValueError(f"max_depth: must be finite, got {max_depth!r}")
     projection = _projection(grids, as_projection(projection))
     if model is not None:
         search_grid = _model_search_grid(bounds, search_grid, max_depth, spacing)
@@ -1634,12 +1633,7 @@ def locate(
         .to_numpy(dtype=object)[np.setdiff1d(np.arange(len(ev)), order)]
         .tolist()
     )
-    _warn.warn_events(
-        EventSkippedWarning,
-        "without usable picks skipped",
-        skipped,
-        count=len(skipped),
-    )
+    _warn.skip_events("without usable picks", skipped)
     if not len(order):
         return T.output_results(catalog, tables, {})
 

@@ -140,7 +140,7 @@ def rotate(
     """
     if method not in _METHODS:
         raise ValueError(
-            f"method: must be one of {', '.join(_METHODS)}, not {method!r}"
+            f"method: must be one of {', '.join(_METHODS)}, got {method!r}"
         )
     by_angle = method != "->ZNE"
     needed, other = ("back_azimuth", "inventory")[:: 1 if by_angle else -1]

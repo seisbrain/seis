@@ -14,6 +14,8 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
+use seis_core::groups::root;
+
 use crate::data::Col;
 
 /// Which differential time data a run uses (IDAT).
@@ -78,14 +80,6 @@ pub(crate) struct Clustering {
     pub(crate) isolated: Vec<usize>,
 }
 
-fn find(parent: &mut [usize], mut i: usize) -> usize {
-    while parent[i] != i {
-        parent[i] = parent[parent[i]];
-        i = parent[i];
-    }
-    i
-}
-
 /// Cluster the events with the (unique) identifiers `ids` from the event
 /// pairs (rows) of the cross-correlation observations (`cc`) and of the
 /// catalog observations (`ct`), one entry per observation.
@@ -136,7 +130,7 @@ pub(crate) fn cluster_events(
             for e in [a, b] {
                 first[e] = Some(first[e].map_or(larger, |v| v.min(larger)));
             }
-            let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+            let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
             parent[ra.max(rb)] = ra.min(rb);
         }
     }
@@ -144,7 +138,7 @@ pub(crate) fn cluster_events(
     let mut isolated = Vec::new();
     for &i in &members {
         if first[i].is_some() {
-            let r = find(&mut parent, i);
+            let r = root(&mut parent, i);
             groups.entry(r).or_default().push(i);
         } else {
             isolated.push(i);

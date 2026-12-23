@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
@@ -12,7 +13,9 @@ from seis._seis import velocity as _velocity
 from seis.citations import cite
 from seis.core import _warn, select
 from seis.core import tables as T
+from seis.core._checks import one_or_each
 from seis.core._keys import keys
+from seis.core._params import Defaults
 from seis.core.geo import azimuthal_gaps, gps2dist_azimuth, metres_to_degrees
 from seis.core.stations import (
     StationsLike,
@@ -25,6 +28,22 @@ from seis.core.velocity import _checked_1d
 
 PROGRAM = "velocity-model"
 
+VELOCITY_DEFAULTS = Defaults(
+    {"vp_uncertainty": None, "vs_uncertainty": None, **_velocity.DEFAULTS}
+)
+"""
+Defaults of the keywords of `invert_velocity_model()` left ``None``
+(read-only). ``vp_uncertainty`` and ``vs_uncertainty``, None here, come from
+the start model.
+"""
+
+VELOCITY_LIMITS = MappingProxyType(dict(_velocity.LIMITS))
+"""
+Largest inputs of `invert_velocity_model()` (read-only; more are a
+ValueError): ``max_layers``, ``max_stations``, ``max_picks`` and
+``max_trials`` (start models).
+"""
+
 
 @cite("kissling1994", "crosson1976", "pavlis1980", "tarantola1982")
 def invert_velocity_model(
@@ -34,10 +53,10 @@ def invert_velocity_model(
     *,
     vp_uncertainty=None,
     vs_uncertainty=None,
-    delay_uncertainty: float = 0.3,
-    low_velocity_layers: bool = False,
-    n_trials: int = 20,
-    seed: int = 0,
+    delay_uncertainty: float | None = None,
+    low_velocity_layers: bool | None = None,
+    n_trials: int | None = None,
+    seed: int | None = None,
 ):
     """
     The layered velocity model that explains the arrival times of a catalog.
@@ -84,12 +103,12 @@ def invert_velocity_model(
         deviation; ``vp_spread``, the root mean square distance from ``vp`` at
         which the other start models ended (both m/s; NaN if none was tried);
         ``vp_resolution``, the part of the start model's variance that the picks
-        remove (0: none, near 1: almost all); and ``start_vp_uncertainty``
-        (m/s), as used. The uncertainties and resolutions mean the same as those
-        of `seis.surface.invert_dispersion()`. The attrs are
-        ``p_time_uncertainty`` and ``s_time_uncertainty``, the uncertainty (s)
-        of arrival times beyond the picks' own, and whether the search
-        ``converged``.
+        remove (0: none, near 1: almost all); and ``start_vp`` and
+        ``start_vp_uncertainty`` (m/s), those of the start model, as used. The
+        columns mean the same as those of `seis.surface.invert_dispersion()`.
+        The attrs are ``p_time_uncertainty`` and ``s_time_uncertainty``, the
+        uncertainty (s) of arrival times beyond the picks' own, and whether the
+        search ``converged``.
     delays : pandas.DataFrame
         A row per station: ``network``, ``station``, ``p_delay``,
         ``p_delay_uncertainty``, ``s_delay`` and ``s_delay_uncertainty`` (s),
@@ -113,9 +132,9 @@ def invert_velocity_model(
 
     Warns
     -----
-    seis.warnings.EventSkippedWarning
+    EventSkippedWarning
         If events are left out: without an origin, or with too few picks.
-    seis.warnings.PoorFitWarning
+    PoorFitWarning
         If the search stopped before its best model, or if other start models
         ended further from the result than its uncertainty.
 
@@ -145,12 +164,7 @@ def invert_velocity_model(
     again = nll.locate(ex.catalog, ex.inventory, model, delays=delays)
     ```
     """
-    settings = dict(
-        delay_uncertainty=delay_uncertainty,
-        low_velocity_layers=low_velocity_layers,
-        n_trials=n_trials,
-        seed=seed,
-    )
+    settings = VELOCITY_DEFAULTS.collect(locals(), _velocity.DEFAULTS)
     _velocity.check_params(**settings)
     layers = _layers(velocity_model, vp_uncertainty, vs_uncertainty)
     tables = T.to_tables(catalog)
@@ -169,7 +183,7 @@ def invert_velocity_model(
         | {n: picks[n].to_numpy(dtype=np.int64) for n in ("station", "phase")},
         **settings,
     )
-    start = {f"start_{n}": layers.pop(n) for n in _LAYERS[-2:]}
+    start = {f"start_{n}": layers[n] for n in _LAYERS[1:]}
     of = ("", "_uncertainty", "_spread", "_resolution")
     model = layers.assign(**{n: out[n] for o in of for n in (f"vp{o}", f"vs{o}")})
     model = model.assign(**start)
@@ -192,10 +206,9 @@ def _layers(velocity_model, vp_uncertainty, vs_uncertainty) -> pd.DataFrame:
     of = "seis.locate.invert_velocity_model"
     layers = _checked_1d(velocity_model, of, "give a layered model")
     for v, given in (("vp", vp_uncertainty), ("vs", vs_uncertainty)):
-        doubt = 0.1 * layers[v] if given is None else np.asarray(given, np.float64)
-        if doubt.shape not in ((), (len(layers),)):
-            raise ValueError(f"{v}_uncertainty: must be one or one per layer")
-        layers[f"{v}_uncertainty"] = doubt
+        name = f"{v}_uncertainty"
+        doubt = 0.1 * layers[v] if given is None else given
+        layers[name] = one_or_each(name, doubt, len(layers), "layers")
     return layers
 
 
@@ -215,14 +228,10 @@ def _collect(tables: T.EventTables, stations: StationsLike):
     origins, usable, _ = select.usable_origins(tables)
     counts = np.bincount(picks["event"].to_numpy(np.int64), minlength=len(origins))
     enough = counts >= _velocity.MIN_PICKS
-    for rows, what in (
-        (~usable, "without a time, latitude, longitude and depth left out"),
-        (
-            usable & ~enough,
-            f"with fewer than {_velocity.MIN_PICKS} usable P and S picks left out",
-        ),
-    ):
-        _warn.warn_events(sw.EventSkippedWarning, what, origins["event_id"][rows])
+    ids = origins["event_id"]
+    _warn.skip_events("without a time, latitude, longitude and depth", ids[~usable])
+    few = f"with fewer than {_velocity.MIN_PICKS} usable P and S picks"
+    _warn.skip_events(few, ids[usable & ~enough])
     picks = picks[(usable & enough)[picks["event"]]]
     if picks.empty:
         raise ValueError("catalog: no event has an origin and enough picks")
@@ -248,8 +257,7 @@ def _collect(tables: T.EventTables, stations: StationsLike):
 def _judge(model: pd.DataFrame) -> None:
     """Warn of a result that is not to be relied on."""
     if not model.attrs["converged"]:
-        what = "the search stopped before its best model: try fewer or thicker layers"
-        _warn.warn(sw.PoorFitWarning, what)
+        _warn.search_stopped("model", "fewer or thicker layers")
     far = [
         f"{v} at {depth:g} m"
         for v in ("vp", "vs")

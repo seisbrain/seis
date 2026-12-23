@@ -178,7 +178,7 @@ impl TravelTimeGrid<'_> {
             ));
         }
         if !(self.scale > 0.0 && self.scale <= MAX_GRID_SCALE) {
-            return bad(format!("scale must be in (0, {MAX_GRID_SCALE}]"));
+            return bad(format!("scale: must be in (0, {MAX_GRID_SCALE}]"));
         }
         let ok = |v: f64| v.is_finite() && v.abs() <= MAX_GRID_TIME;
         let finite = match self.values {

@@ -123,7 +123,7 @@ impl<'py> Table<'py> {
         let label = self.label(column);
         let array: PyReadonlyArray<'py, T, D> = item.extract().map_err(|_| {
             value_error(format!(
-                "{label} must be a {} array",
+                "{label}: must be a {} array",
                 <PyReadonlyArray<'py, T, D>>::KIND
             ))
         })?;

@@ -724,8 +724,8 @@ def as_crs(crs) -> LocalCRS | None:
     if hasattr(crs, "to_dict"):
         return _from_dict(crs.to_dict())
     raise TypeError(
-        "crs must be a seis Projection, a PROJ string or dict, or a pyproj CRS, "
-        f"not {type(crs).__name__}"
+        "crs: must be a seis Projection, a PROJ string or dict, or a pyproj CRS, "
+        f"got {type(crs).__name__}"
     )
 
 

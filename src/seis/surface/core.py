@@ -12,6 +12,7 @@ from seis._patch import Patch
 from seis._seis import surface as _surface
 from seis.citations import cite
 from seis.core import _warn
+from seis.core._checks import not_negative, numbers, one_or_each, positive
 from seis.core._params import Defaults
 from seis.core.velocity import _layer_table, layered_model
 from seis.surface import _inversion, _measurement
@@ -257,7 +258,7 @@ def invert_dispersion(
     vp_rule: str | None = None,
     spherical: bool | None = None,
     max_iterations: int | None = None,
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     The S velocities of the layers that explain measured dispersion curves.
 
@@ -301,20 +302,20 @@ def invert_dispersion(
     Returns
     -------
     model : pandas.DataFrame
-        The new layers, as of `seis.core.velocity.layered_model()`.
-    errors : pandas.DataFrame
-        A row for each layer: ``depth`` (m), ``vs_uncertainty`` (m/s, one
-        standard deviation), ``start_vs_uncertainty`` (that of the start
-        model, as used), ``vs_resolution``, the part of the start model's
-        variance of the layer that the curves remove (0: none, near 1: almost
-        all; with the ``smoothing_length`` a layer that the curves do not see
-        shares what they say of its neighbours), and ``resolution``, an array
-        for each layer: by how many percent its velocity changes for 1 % in
-        each layer of the earth. ``np.stack(errors.resolution)`` is the
-        resolution matrix. The attrs are the ``smoothing_length``, ``vp_rule``
-        and ``spherical`` used, the ``iterations``, whether they
-        ``converged``, and ``rms_misfit``, the root mean square of the
-        residuals over their uncertainties.
+        The layers with the new ``vp``, ``vs`` and ``density``, ready for every
+        program that takes a velocity model, and more columns:
+        ``vs_uncertainty`` (m/s, one standard deviation); ``vs_resolution``,
+        the part of the start model's variance of the layer that the curves
+        remove (0: none, near 1: almost all; with the ``smoothing_length`` a
+        layer that the curves do not see shares what they say of its
+        neighbours); ``start_vs`` and ``start_vs_uncertainty`` (m/s), those of
+        the start model, as used; and ``resolution``, an array for each layer:
+        by how many percent its velocity changes for 1 % in each layer of the
+        earth. ``np.stack(model.resolution)`` is the resolution matrix. The
+        attrs are the ``smoothing_length``, ``vp_rule`` and ``spherical``
+        used, the ``iterations``, whether they ``converged``, and
+        ``rms_misfit``, the root mean square of the residuals over their
+        uncertainties.
     fit : pandas.DataFrame
         ``curves`` with ``predicted``, the velocity of the model, and
         ``residual``, observed minus predicted (m/s); NaN where the model has
@@ -328,11 +329,12 @@ def invert_dispersion(
 
     Warns
     -----
-    seis.warnings.MissingModeWarning
+    MissingModeWarning
         If data are left out, as the model has no such mode at their period.
-    seis.warnings.PoorFitWarning
-        If ``rms_misfit`` is above 1.2, or the iterations stop too early.
-    seis.warnings.ExtrapolationWarning
+    PoorFitWarning
+        If ``rms_misfit`` is above 1.2, or the search stopped before its best
+        model.
+    ExtrapolationWarning
         If ``vp_rule="brocher"`` changed a layer to more than 5000 m/s.
 
     Notes
@@ -356,7 +358,7 @@ def invert_dispersion(
     vp = velocity.vp_from_vs(vs)
     density = velocity.density_from_vp(vp)
     start = velocity.layered_model(np.arange(16) * 3e3, vp, vs, density=density)
-    model, errors, fit = surface.invert_dispersion(curves, start)
+    model, fit = surface.invert_dispersion(curves, start)
     ```
     """
     data = _inversion.check_curves(curves)
@@ -365,21 +367,19 @@ def invert_dispersion(
     top, _, vs, _ = layers = [table[c].to_numpy() for c in _COLUMNS]
     if not (vs > 0).all():
         raise ValueError("velocity_model: vs must be positive, so no water on top")
-    doubt = 0.4 * vs if vs_uncertainty is None else np.asarray(vs_uncertainty, float)
-    if doubt.shape not in ((), vs.shape) or not ((doubt >= 0) & (doubt < np.inf)).all():
-        raise ValueError("vs_uncertainty: must be one or one per layer, 0 or more")
-    doubt = np.array(np.broadcast_to(doubt, vs.shape))
+    if vs_uncertainty is None:
+        vs_uncertainty = 0.4 * vs
+    doubt = one_or_each("vs_uncertainty", vs_uncertainty, len(vs), "layers")
     if smoothing_length is None:
         smoothing_length = (data["velocity"] * data["period"]).max() / 40.0
-    if not 0 < smoothing_length < np.inf:
-        raise ValueError("smoothing_length: must be finite and positive")
+    smoothing_length = positive("smoothing_length", smoothing_length)
     max_iterations = DEFAULTS.value("max_iterations", max_iterations)
     whole = isinstance(max_iterations, int | np.integer) and max_iterations is not True
     if not whole or max_iterations < 1:
         raise ValueError("max_iterations: must be a whole number of at least 1")
     vp_rule = DEFAULTS.value("vp_rule", vp_rule)
     if vp_rule not in ("brocher", "fixed"):
-        raise ValueError(f"vp_rule: must be 'brocher' or 'fixed', not {vp_rule!r}")
+        raise ValueError(f"vp_rule: must be 'brocher' or 'fixed', got {vp_rule!r}")
     spherical = DEFAULTS.value("spherical", spherical)
 
     factor = _inversion.prior_factor(top, doubt / vs, smoothing_length)
@@ -389,10 +389,11 @@ def invert_dispersion(
         what = f"{missing} of {len(curves)} velocities left out: no such mode there"
         _warn.warn(sw.MissingModeWarning, what)
     misfit = float(np.sqrt(np.nanmean(out.residual**2)))
-    if misfit > 1.2 or not out.converged:
-        end = "" if out.converged else " and it stopped before its best model"
-        what = f"the misfit is {misfit:.2f} times the uncertainties of the data{end}"
+    if misfit > 1.2:
+        what = f"the misfit is {misfit:.2f} times the uncertainties of the data"
         _warn.warn(sw.PoorFitWarning, f"{what}: do not rely on vs_uncertainty")
+    if not out.converged:
+        _warn.search_stopped("model", "another start model, or more max_iterations")
     if vp_rule == "brocher" and out.vs[doubt > 0].max(initial=0.0) > 5000.0:
         what = "vs above 5000 m/s, where vp_rule='brocher' is far out of its range"
         _warn.warn(sw.ExtrapolationWarning, what)
@@ -400,42 +401,32 @@ def invert_dispersion(
     before = np.where(doubt > 0, doubt / vs, 1.0)
     left = np.where(doubt > 0, (out.uncertainty / out.vs / before) ** 2, 1.0)
     out.resolution.flags.writeable = False
-    errors = pd.DataFrame(
-        {
-            "depth": top,
-            "vs_uncertainty": out.uncertainty,
-            "start_vs_uncertainty": doubt,
-            "vs_resolution": 1.0 - left,
-            "resolution": list(out.resolution),
-        }
+    model = layered_model(top, out.vp, out.vs, density=out.density).assign(
+        vs_uncertainty=out.uncertainty,
+        vs_resolution=1.0 - left,
+        start_vs=vs,
+        start_vs_uncertainty=doubt,
+        resolution=list(out.resolution),
     )
-    errors.attrs = dict(vp_rule=vp_rule, spherical=spherical, rms_misfit=misfit)
-    errors.attrs["smoothing_length"] = float(smoothing_length)
-    errors.attrs |= dict(iterations=out.iterations, converged=bool(out.converged))
+    model.attrs |= dict(
+        smoothing_length=smoothing_length,
+        vp_rule=vp_rule,
+        spherical=spherical,
+        rms_misfit=misfit,
+        iterations=out.iterations,
+        converged=bool(out.converged),
+    )
     residual = data["velocity"] - out.predicted
-    fit = curves.assign(predicted=out.predicted, residual=residual)
-    model = layered_model(top, out.vp, out.vs, density=out.density)
-    return model, errors, fit
-
-
-def _positive(name: str, values, *, zero: bool = False) -> np.ndarray:
-    """``values`` as a 1-D array; ``ValueError`` unless all are positive, or
-    ``zero`` where that is allowed."""
-    x = np.atleast_1d(np.asarray(values, dtype=np.float64))
-    good = (x > 0) | (zero & (x == 0))
-    if x.ndim != 1 or not len(x) or not (good & (x < np.inf)).all():
-        what = "not negative" if zero else "positive"
-        raise ValueError(f"{name}: must be finite and {what}")
-    return x
+    return model, curves.assign(predicted=out.predicted, residual=residual)
 
 
 def _find(waveforms, periods, velocities, wave, alpha, sources) -> SimpleNamespace:
     """The records of the ``sources``, with the checked ``periods``, ``wave``
     and ``alpha`` to filter them with."""
-    periods = _positive("periods", periods)
+    periods = numbers("periods", periods)
     wave = DEFAULTS.value("wave", wave)
     if wave not in _measurement.COMPONENTS:
-        raise ValueError(f"wave: must be 'rayleigh' or 'love', not {wave!r}")
+        raise ValueError(f"wave: must be 'rayleigh' or 'love', got {wave!r}")
     alpha = float(DEFAULTS.value("alpha", alpha))
     if not 10.0 <= alpha < np.inf:
         raise ValueError("alpha: must be finite and at least 10")
@@ -467,7 +458,7 @@ def _filtered(found, periods, velocities):
             yield record, waves
     _warn.warn_events(
         sw.MissingWaveformWarning,
-        "left out (samples that are NaN or infinite)",
+        "with samples that are NaN or infinite left out",
         broken,
         noun="record(s)",
         count=len(broken),
@@ -566,16 +557,16 @@ def measure_dispersion(
 
     Warns
     -----
-    seis.warnings.PeriodSkippedWarning
+    PeriodSkippedWarning
         For each reason why periods are left out: too near, too weak, no noise
         to compare with, beyond a jump of the curve, or phase velocities whose
         number of cycles ``velocity_model`` cannot tell.
-    seis.warnings.MissingWaveformWarning
+    MissingWaveformWarning
         If records do not hold the velocities searched, or have samples that
         are not finite.
-    seis.warnings.EventSkippedWarning
+    EventSkippedWarning
         If events have no time and position, or no record.
-    seis.warnings.MissingStationWarning
+    MissingStationWarning
         If stations have no coordinates.
 
     Notes
@@ -605,21 +596,18 @@ def measure_dispersion(
     curves[["period", "velocity", "uncertainty", "snr"]]
     ```
     """
-    given = dict(
-        min_velocity=min_velocity,
-        max_velocity=max_velocity,
-        min_snr=min_snr,
-        min_wavelengths=min_wavelengths,
-    )
+    given = {
+        "min_velocity": (positive, min_velocity),
+        "max_velocity": (positive, max_velocity),
+        "min_snr": (not_negative, min_snr),
+        "min_wavelengths": (not_negative, min_wavelengths),
+    }
     options = SimpleNamespace(
-        **{
-            k: _positive(k, DEFAULTS.value(k, v), zero="velocity" not in k).item()
-            for k, v in given.items()
-        }
+        **{k: check(k, DEFAULTS.value(k, v)) for k, (check, v) in given.items()}
     )
     if options.min_velocity >= options.max_velocity:
         raise ValueError("min_velocity: must be below max_velocity")
-    begin = None if start is None else _positive("start", start)
+    begin = None if start is None else numbers("start", start)
     if begin is not None and len(begin) != 2:
         raise ValueError("start: must be a period and a velocity")
     options.start = begin
@@ -720,10 +708,10 @@ def dispersion_energy(
 
     Warns
     -----
-    seis.warnings.MissingWaveformWarning
+    MissingWaveformWarning
         If records do not hold the velocities, or have samples that are not
         finite.
-    seis.warnings.EventSkippedWarning, seis.warnings.MissingStationWarning
+    EventSkippedWarning, MissingStationWarning
         As `measure_dispersion()`.
 
     Examples
@@ -742,7 +730,7 @@ def dispersion_energy(
     ridge = energy.data[0] / energy.data[0].max(axis=1, keepdims=True)
     ```
     """
-    velocities = _positive("velocities", velocities)
+    velocities = numbers("velocities", velocities)
     if len(velocities) < 2 or (np.diff(velocities) <= 0).any():
         raise ValueError("velocities: must be two or more, increasing")
     sources = dict(

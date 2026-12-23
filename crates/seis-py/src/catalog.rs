@@ -53,7 +53,7 @@ settings! { Model {
 settings! { SimulationParams { max_magnitude, seed } }
 
 settings! { PlanesParams {
-    max_time_difference, min_events, min_planarity, "n_trials" => n_samples, seed,
+    max_time_difference, min_events, min_planarity, n_trials, seed,
     confidence_level,
 } }
 
@@ -223,24 +223,26 @@ fn check_decluster_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
 }
 
 /// The result of `run`, on seis's threads, on the columns of the events
-/// (time, latitude, longitude and magnitude, then the others named), as a
+/// (time, latitude, longitude, magnitude and, if it reads it, depth), as a
 /// dict of the columns `fill` puts.
 fn on_catalog<'py, T: Send>(
-    columns: &[(&str, &Bound<'py, PyAny>)],
+    columns: &[&Bound<'py, PyAny>],
     addresses: bool,
     run: impl FnOnce(&Events, &[f64]) -> Result<T> + Send,
     fill: impl FnOnce(&Columns<'py>, T) -> PyResult<()>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let py = columns[0].1.py();
+    const NAMES: [&str; 5] = ["time", "latitude", "longitude", "magnitude", "depth"];
+    let py = columns[0].py();
     let mut a = Addresses::new(addresses);
     let arrays = columns
         .iter()
-        .map(|&(name, x)| array_arg::<f64, Ix1>(x, name))
+        .zip(NAMES)
+        .map(|(x, name)| array_arg::<f64, Ix1>(x, name))
         .collect::<PyResult<Vec<_>>>()?;
     let values = arrays
         .iter()
-        .zip(columns)
-        .map(|(x, &(name, _))| slice(a.view(x, name)?, name))
+        .zip(NAMES)
+        .map(|(x, name)| slice(a.view(x, name)?, name))
         .collect::<PyResult<Vec<_>>>()?;
     let events = Events {
         time: &values[0],
@@ -275,12 +277,7 @@ fn decluster_windows<'py>(
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     on_catalog(
-        &[
-            ("time", time),
-            ("latitude", latitude),
-            ("longitude", longitude),
-            ("magnitude", magnitude),
-        ],
+        &[time, latitude, longitude, magnitude],
         _debug_input_addresses,
         |events, _| decluster::windows(events),
         put_clusters,
@@ -307,13 +304,7 @@ fn decluster_links<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let p = decluster_params(params, "decluster_links")?;
     on_catalog(
-        &[
-            ("time", time),
-            ("latitude", latitude),
-            ("longitude", longitude),
-            ("magnitude", magnitude),
-            ("depth", depth),
-        ],
+        &[time, latitude, longitude, magnitude, depth],
         _debug_input_addresses,
         |events, depth| decluster::links(events, depth, completeness_magnitude, &p),
         put_clusters,
@@ -339,12 +330,7 @@ fn decluster_nearest_neighbors<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let p = decluster_params(params, "decluster_nearest_neighbors")?;
     on_catalog(
-        &[
-            ("time", time),
-            ("latitude", latitude),
-            ("longitude", longitude),
-            ("magnitude", magnitude),
-        ],
+        &[time, latitude, longitude, magnitude],
         _debug_input_addresses,
         |events, _| decluster::nearest_neighbors(events, &p),
         |out, r| {
@@ -389,12 +375,7 @@ fn fit_etas<'py>(
     apply(&mut p, params, "fit_etas")?;
     let region = Region::new(&region).map_err(value_error)?;
     on_catalog(
-        &[
-            ("time", time),
-            ("latitude", latitude),
-            ("longitude", longitude),
-            ("magnitude", magnitude),
-        ],
+        &[time, latitude, longitude, magnitude],
         _debug_input_addresses,
         |events, _| etas::fit(events, completeness_magnitude, &region, &p),
         |out, r| {
@@ -450,12 +431,7 @@ fn simulate_etas<'py>(
     apply(&mut p, params, "simulate_etas")?;
     let region = Region::new(&region).map_err(value_error)?;
     on_catalog(
-        &[
-            ("time", time),
-            ("latitude", latitude),
-            ("longitude", longitude),
-            ("magnitude", magnitude),
-        ],
+        &[time, latitude, longitude, magnitude],
         _debug_input_addresses,
         |events, _| etas::simulate(&m, &region, start, end, events, &p),
         |out, r| {
@@ -608,6 +584,11 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     defaults.set_item("simulate_etas", simulation)?;
     m.add("ETAS_PARAMETERS", <Model as Settings>::NAMES.to_vec())?;
     m.add("DEFAULTS", defaults)?;
+    // The largest inputs of a call (``seis.catalog.LIMITS``).
+    let limits = PyDict::new(m.py());
+    limits.set_item("max_trials", planes::MAX_TRIALS)?;
+    limits.set_item("max_simulated_events", etas::MAX_EVENTS)?;
+    m.add("LIMITS", limits)?;
     let methods: Vec<&str> = COMPLETENESS_METHODS.iter().map(|(name, _)| *name).collect();
     m.add("COMPLETENESS_METHODS", methods)?;
     Ok(())

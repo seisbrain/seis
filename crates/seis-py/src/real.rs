@@ -252,7 +252,7 @@ fn model(obj: &Bound<'_, PyAny>, native: bool) -> PyResult<Model> {
         });
     }
     Err(value_error(
-        "model must be a (vp, vs) tuple of velocities or a TravelTimeTable",
+        "model: must be a (vp, vs) tuple of velocities or a TravelTimeTable",
     ))
 }
 

@@ -47,7 +47,7 @@ _EPOCH = _dt.datetime(1970, 1, 1)
 #: 2262-04-11). Numbers of seconds at or beyond it are out of range.
 MAX_SECONDS = 9_223_372_036.0
 
-_RANGE = "times must lie between 1677-09-21 and 2262-04-11 (datetime64[ns])"
+_RANGE = "times: must lie between 1677-09-21 and 2262-04-11 (datetime64[ns])"
 
 # Nanoseconds per unit of the accepted datetime64 units.
 _NS_PER = {

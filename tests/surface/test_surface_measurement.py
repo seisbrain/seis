@@ -188,7 +188,7 @@ def test_from_seismograms_to_the_model(measured, model):
     """Both waves at one distance, inverted from layers 6 % too fast."""
     curves = measured[measured.distance > 500e3]
     start = model.assign(vs=1.06 * model.vs)
-    found, _, _ = surface.invert_dispersion(curves, start, vs_uncertainty=300.0)
+    found, _ = surface.invert_dispersion(curves, start, vs_uncertainty=300.0)
     # the crust, which these periods see
     np.testing.assert_allclose(found.vs.values[:4], model.vs.values[:4], rtol=0.025)
 
@@ -236,8 +236,8 @@ def test_one_record_of_many_events(earthquakes, measured):
         )
     texts = [str(w.message) for w in caught if w.category is sw.EventSkippedWarning]
     assert len(texts) == 2
-    assert "no reference origin" in texts[0] and "nowhere" in texts[0]
-    assert "no record holds the surface waves" in texts[1] and "late" in texts[1]
+    assert "without a reference origin" in texts[0] and "nowhere" in texts[0]
+    assert "surface waves no record holds" in texts[1] and "late" in texts[1]
     want = measured[(measured.seed_id == "XX.D..XXZ") & (measured.wave == "rayleigh")]
     want = want[want.event_id.isin(events.event_id[:3])]
     np.testing.assert_allclose(got.velocity, want.velocity, rtol=1e-6)
@@ -334,7 +334,7 @@ def test_curves_of_noise_are_those_of_the_model(noise, model, truth, wave):
         assert np.sqrt(np.mean(ratio**2)) < 2.5
     # what goes in goes to the inversion
     start = model.assign(vs=model.vs * 1.03)
-    found, *_ = surface.invert_dispersion(got, start, vs_uncertainty=200.0)
+    found, _ = surface.invert_dispersion(got, start, vs_uncertainty=200.0)
     assert np.abs(found.vs / model.vs - 1.0).values[1:4].max() < 0.03
 
 
@@ -674,13 +674,13 @@ def test_bad_input_is_a_value_error(noise, model, truth):
             surface.measure_dispersion(waveforms, periods, **keywords)
 
     for periods in ([], [0.0], [np.nan], [[5.0]], [-1.0, 5.0]):
-        refuses("^periods: must be finite and positive", periods=periods, **here)
+        refuses("^periods.*: must be", periods=periods, **here)
     refuses("^periods: records with a sample every 1 s", periods=[2.0], **here)
     refuses("^wave: must be", wave="P", **here)
     refuses("^alpha: ", alpha=5.0, **here)
     refuses("^min_snr: must be finite and not", min_snr=-1.0, **here)
     refuses("^min_velocity: must be below", min_velocity=6000.0, **here)
-    refuses("^start: must be finite", start=(10.0, -1.0), **here)
+    refuses(r"^start\[1\]: must be finite", start=(10.0, -1.0), **here)
     refuses("^start: must be a period and", start=(10.0,), **here)
     refuses("^start: its period must be within", start=(100.0, 3e3), **here)
     refuses("^say where the sources are")
@@ -700,5 +700,5 @@ def test_bad_input_is_a_value_error(noise, model, truth):
     unnamed = seis.Patch(bare.data, {"lag_time": bare.get_array("lag_time")}, bare.dims)
     refuses("^velocity_model: has no love wave", unnamed, **nothing)
     for velocities in ([3000.0], [3000.0, 2000.0], [0.0, 2000.0]):
-        with pytest.raises(ValueError, match=r"^velocities: "):
+        with pytest.raises(ValueError, match=r"^velocities"):
             surface.dispersion_energy(dated, PERIODS, velocities, **here)

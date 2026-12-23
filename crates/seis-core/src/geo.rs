@@ -23,6 +23,11 @@ pub const AVG_ERAD_NONLINLOC: f64 = 6371.0087714;
 /// Kilometres per degree of NonLinLoc (`DEG2KM`, `c111`).
 pub const KM_PER_DEG_NONLINLOC: f64 = std::f64::consts::PI * AVG_ERAD_NONLINLOC / 180.0;
 
+/// The semi-major axis (km) and the squared eccentricity of the WGS84
+/// ellipsoid.
+pub const WGS84_A: f64 = 6378.137;
+pub const WGS84_E2: f64 = 6.694_379_990_14e-3;
+
 /// Flat-earth epicentral distance (km) of a latitude and a longitude
 /// difference (degrees), the longitude scaled by `coslat`:
 /// `sqrt((dlon * coslat)^2 + dlat^2) * km_per_deg`. With [`DEGKM`] this is
@@ -130,6 +135,18 @@ pub fn unit_vector(lat: f64, lon: f64) -> [f64; 3] {
     let ((sin_lat, cos_lat), (sin_lon, cos_lon)) =
         (lat.to_radians().sin_cos(), lon.to_radians().sin_cos());
     [cos_lat * cos_lon, cos_lat * sin_lon, sin_lat]
+}
+
+/// Unit vectors to the east, to the north and up at a point (as in
+/// [`unit_vector`]), in the coordinates of that function.
+pub fn local_axes(lat: f64, lon: f64) -> [[f64; 3]; 3] {
+    let (sin_lat, cos_lat) = lat.to_radians().sin_cos();
+    let (sin_lon, cos_lon) = lon.to_radians().sin_cos();
+    [
+        [-sin_lon, cos_lon, 0.0],
+        [-sin_lat * cos_lon, -sin_lat * sin_lon, cos_lat],
+        unit_vector(lat, lon),
+    ]
 }
 
 /// The angle (radians) between two unit vectors, from the chord between

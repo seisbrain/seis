@@ -359,8 +359,8 @@ impl PyModel {
         }
         if !(receiver_depth.is_finite() && (0.0..radius).contains(&receiver_depth)) {
             return Err(value_error(format!(
-                "receiver_depth must be at least 0 and less than the model's radius \
-                 ({radius} m), not {receiver_depth}"
+                "receiver_depth: must be at least 0 and less than the model's radius \
+                 ({radius} m), got {receiver_depth}"
             )));
         }
         let (nx, nz) = (d.len(), sd.len());
@@ -573,7 +573,7 @@ fn check_queries(
 /// ``ValueError`` for a distance (m) that is not finite.
 fn check_distance(x: f64, name: &str, k: usize) -> PyResult<()> {
     if !x.is_finite() {
-        return Err(value_error(format!("{name}[{k}] must be finite, not {x}")));
+        return Err(value_error(format!("{name}[{k}]: must be finite, got {x}")));
     }
     Ok(())
 }
@@ -583,8 +583,8 @@ fn check_distance(x: f64, name: &str, k: usize) -> PyResult<()> {
 fn check_depth(z: f64, radius: f64, name: &str, k: usize) -> PyResult<()> {
     if !(z.is_finite() && (0.0..radius).contains(&z)) {
         return Err(value_error(format!(
-            "{name}[{k}] must be at least 0 and less than the model's radius ({radius} m), \
-             not {z}"
+            "{name}[{k}]: must be at least 0 and less than the model's radius ({radius} m), \
+             got {z}"
         )));
     }
     Ok(())

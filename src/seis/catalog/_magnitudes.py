@@ -6,18 +6,18 @@ catalogs and of arrays of magnitudes.
 from __future__ import annotations
 
 import math
+from types import MappingProxyType
 
 import numpy as np
 
 from seis._seis import catalog as _catalog
 from seis.citations import cite
-from seis.core import _warn
 from seis.core import tables as T
 from seis.core._arrays import unmasked
 from seis.core._checks import as_1d
 from seis.core._params import Defaults, method_params
+from seis.core._warn import skip_events
 from seis.core.select import preferred_magnitudes, usable_origins
-from seis.warnings import EventSkippedWarning
 
 DEFAULTS = Defaults(_catalog.DEFAULTS)
 """
@@ -29,6 +29,14 @@ Defaults of the keywords left ``None``, by function: ``"b_value"``,
 ``"goodness_of_fit"`` and ``"b_value_stability"``. ``None`` for
 ``min_difference`` is one ``magnitude_bin`` and for ``threshold`` one found from
 the catalog.
+"""
+
+LIMITS = MappingProxyType(dict(_catalog.LIMITS))
+"""
+Largest calls of the functions with random numbers (read-only; more are a
+ValueError): ``max_trials``, the ``n_trials`` of `event_planes()` and
+`fault_planes()`, and ``max_simulated_events``, those of one catalog of
+`simulate_etas()`.
 """
 
 COMPLETENESS_METHODS = tuple(_catalog.COMPLETENESS_METHODS)
@@ -44,18 +52,14 @@ def _magnitudes(catalog, *, in_time_order: bool = False) -> np.ndarray:
     tables = T.to_tables(catalog, need_origin=in_time_order, read_picks=False)
     magnitudes = preferred_magnitudes(tables)
     usable = magnitudes.notna().to_numpy()
-    _skip("without a magnitude", magnitudes.index[~usable])
+    skip_events("without a magnitude", magnitudes.index[~usable])
     values = magnitudes.to_numpy()
     if not in_time_order:
         return values[usable]
     origins, timed, _ = usable_origins(tables, require=("time",))
-    _skip("without an origin time", magnitudes.index[usable & ~timed])
+    skip_events("without an origin time", magnitudes.index[usable & ~timed])
     order = np.argsort(origins["time"].to_numpy(), kind="stable")
     return values[order[(usable & timed)[order]]]
-
-
-def _skip(what: str, events) -> None:
-    _warn.warn_events(EventSkippedWarning, f"{what} left out", events)
 
 
 def _array(magnitudes):

@@ -315,7 +315,7 @@ def test_text_inputs_of_every_kind(grids, picks):
         np.testing.assert_array_equal(out["hypocenter"], expected["hypocenter"])
         np.testing.assert_array_equal(out["arrival_pick"], expected["arrival_pick"])
     for name, values in text.items():
-        with pytest.raises(ValueError, match=f"^{name} must not hold missing"):
+        with pytest.raises(ValueError, match=f"^{name}: must not hold missing"):
             nll.locate_arrays(**{**picks, **text, name: [None, *values[1:]]}, **kw)
 
 
@@ -546,8 +546,8 @@ def test_check_params():
         _nll.check_params(nonsense=1)
     for kw, match in [
         ({"method": "L1"}, "method: .*location method L1 not supported"),
-        ({"duplicates": "some"}, "duplicates must be 'reject'"),
-        ({"search": "random"}, "search must be 'octree' or 'grid'"),
+        ({"duplicates": "some"}, "duplicates: must be 'reject'"),
+        ({"search": "random"}, "search: must be 'octree' or 'grid'"),
         ({"octree": [10, 10, 5, 0.01, 20000, True]}, "octree: expected a tuple"),
         ({"octree": (10, 10, 5, 0.01, -1, True)}, "octree"),
         ({"gau2": True}, "gau2: expected"),

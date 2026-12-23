@@ -208,7 +208,7 @@ class TestRelative:
         )
         assert some["n_components"].dtype == np.float64
         assert np.isnan(some["n_components"].iloc[0])
-        with pytest.raises(ValueError, match="origin_time_correction must be finite"):
+        with pytest.raises(ValueError, match="origin_time_correction: must be finite"):
             relative.check_differential_times(dt.assign(origin_time_correction=np.inf))
         for column in ("location", "channel", "weight"):
             with pytest.raises(ValueError, match=rf"missing columns \['{column}'\]"):
@@ -297,8 +297,8 @@ class TestRelative:
         bad = [
             ({"max_separation": -1.0}, ValueError, "max_separation: must be"),
             ({"max_separation": np.nan}, ValueError, "max_separation: must be"),
-            ({"max_separation": "far"}, TypeError, "max_separation must be"),
-            ({"max_separation": True}, TypeError, "max_separation must be"),
+            ({"max_separation": "far"}, TypeError, "max_separation: must be"),
+            ({"max_separation": True}, TypeError, "max_separation: must be"),
             (
                 {"min_observations": 0},
                 ValueError,
@@ -307,7 +307,7 @@ class TestRelative:
             (
                 {"min_observations": 1.5},
                 TypeError,
-                "min_observations must be an integer",
+                "min_observations: must be an integer",
             ),
         ]
         for kw, error, match in bad:
@@ -427,7 +427,7 @@ class TestVelocity:
             lambda: layer_nodes(m, 9000.0, wave),
             lambda: traveltime.first_arrival(m, 1000.0, 100.0, wave),
         ):
-            with pytest.raises(ValueError, match="wave must be 'P' or 'S'"):
+            with pytest.raises(ValueError, match="wave: must be 'P' or 'S'"):
                 call()
         assert velocity_at(m, 100.0, "p") == 5000.0
         assert velocity_at(m, 100.0, "s") == 2900.0
@@ -489,10 +489,10 @@ class TestVelocity:
         "columns, match",
         [
             (dict(density=[2600.0]), "density must be non-empty and equally long"),
-            (dict(density=[2600.0, 0.0]), "density must be positive"),
+            (dict(density=[2600.0, 0.0]), "density: must be positive"),
             (dict(density=[2600.0, np.inf]), "finite"),
             (dict(qp=[np.nan, 100.0]), "finite"),
-            (dict(qs=[-np.inf, 100.0]), "qs must be positive"),
+            (dict(qs=[-np.inf, 100.0]), "qs: must be positive"),
             (dict(density=np.ma.array([2600.0, 2700.0], mask=[0, 1])), "finite"),
         ],
     )
@@ -605,11 +605,11 @@ class TestTravelTime:
         with pytest.raises(ValueError, match="above the receiver"):
             traveltime.first_arrival(self.model, 1.0, 1.0, receiver_depth=2.0)
         for bad in (-math.inf, math.nan):
-            with pytest.raises(ValueError, match="receiver_depth must be finite"):
+            with pytest.raises(ValueError, match="receiver_depth: must be finite"):
                 traveltime.first_arrival(self.model, 1.0, 1.0, receiver_depth=bad)
-        with pytest.raises(ValueError, match="distance must be finite"):
+        with pytest.raises(ValueError, match="distance: must be finite"):
             traveltime.first_arrival(self.model, 1.0, math.nan)
-        with pytest.raises(ValueError, match="source_depth must be finite"):
+        with pytest.raises(ValueError, match="source_depth: must be finite"):
             traveltime.first_arrival(self.model, math.inf, 1.0)
 
     def test_receiver_above_the_model(self):
@@ -987,7 +987,7 @@ class TestGrowClustInputs:
         )
         assert relative.growclust_rxcor(dt).tolist() == [0.9, 1.0, 0.4, -1.0]
         for bad in (np.inf, -np.inf, 1.5):
-            with pytest.raises(ValueError, match=r"cc must lie in \[-1, 1\]"):
+            with pytest.raises(ValueError, match=r"cc: must lie in \[-1, 1\]"):
                 relative.growclust_rxcor(dt.assign(cc=[0.9, np.nan, bad, 0.0]))
 
     @staticmethod

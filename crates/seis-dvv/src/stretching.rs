@@ -58,7 +58,7 @@ impl Params {
         band(self.freqmin, self.freqmax)?;
         if !(self.max_dvv.is_finite() && self.max_dvv > 0.0 && self.max_dvv < 1.0) {
             return Err(DvvError::invalid(format!(
-                "max_dvv must be in (0, 1), not {}",
+                "max_dvv: must be in (0, 1), got {}",
                 self.max_dvv
             )));
         }
@@ -66,7 +66,7 @@ impl Params {
             && !(3..=MAX_STRETCH).contains(&n)
         {
             return Err(DvvError::invalid(format!(
-                "n_stretch must be in 3..={MAX_STRETCH}, not {n}"
+                "n_stretch: must be in 3..={MAX_STRETCH}, got {n}"
             )));
         }
         Ok(())

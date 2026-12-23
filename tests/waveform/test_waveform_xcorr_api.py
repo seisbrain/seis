@@ -408,9 +408,9 @@ def test_negative_peaks_and_failures_left_out_quietly():
 
 
 def test_parameters_are_checked_before_the_catalog():
-    with pytest.raises(ValueError, match="max_lag must be"):
+    with pytest.raises(ValueError, match="max_lag: must be"):
         wf.correlation_differential_times(None, [], max_lag=-1.0)
-    with pytest.raises(ValueError, match="combine must be one of"):
+    with pytest.raises(ValueError, match="combine: must be one of"):
         wf.correlation_differential_times(None, [], combine="max")
     with pytest.raises(ValueError, match="not both be 0"):
         wf.correlation_differential_times_arrays(

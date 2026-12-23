@@ -429,5 +429,8 @@ SeisDvv.jl and SeisNoise.jl are © 2020 Tim Clements, MIT. They are used as the 
 
 - Some methods of ObsPy's streams have no counterpart on patches, among them `simulate`, `trim` with padding, `merge` with filled gaps, band-stop, Chebyshev and FIR filters, and `plot`. Go through ObsPy for these: `seis.spool(spool.to_obspy().trim(t1, t2, pad=True, fill_value=0))`.
 - dv/v is measured only: noise preprocessing, correlation and stacking are not part of seis. SeisDvv.jl's wavelet methods (wavelet cross-spectrum, wavelet stretching and DTW) are not ported.
+- `local_slopes` gives one slope for each sample: where two arrivals cross, that of the one along which the channels agree best.
+- It needs channels at even distances along a line, and has no result at the start and the end of the record. An arrival that moves by more than half a period from one channel to the next fits more than one slope.
+- Smoothing along the slopes is not included. It was tried, and took signal away from the record of an earthquake.
 
 ## References

@@ -31,7 +31,7 @@ impl Combine {
             "mean" => Ok(Self::Mean),
             "best" => Ok(Self::Best),
             _ => Err(XcorrError::invalid(format!(
-                "combine must be one of {:?}, not {name:?}",
+                "combine: must be one of {:?}, got {name:?}",
                 Self::NAMES
             ))),
         }
@@ -84,7 +84,7 @@ impl Params {
                 Ok(())
             } else {
                 Err(XcorrError::invalid(format!(
-                    "{name} must be finite and not negative, not {v}"
+                    "{name}: must be finite and not negative, got {v}"
                 )))
             }
         };
@@ -642,7 +642,7 @@ pub fn measure<T: AsRef<[f64]> + Sync>(
         .find(|(_, r)| !(r.is_finite() && **r > 0.0))
     {
         return Err(XcorrError::invalid(format!(
-            "sampling_rate[{i}] must be positive and finite, not {r}"
+            "sampling_rate[{i}]: must be finite and positive, got {r}"
         )));
     }
     let n = check_rows(rows, traces.len())?;
@@ -1127,21 +1127,21 @@ mod tests {
                     pre: -1.0,
                     ..params()
                 },
-                "pre must be",
+                "pre: must be",
             ),
             (
                 Params {
                     post: f64::NAN,
                     ..params()
                 },
-                "post must be",
+                "post: must be",
             ),
             (
                 Params {
                     max_lag: f64::INFINITY,
                     ..params()
                 },
-                "max_lag must be",
+                "max_lag: must be",
             ),
             (
                 Params {
@@ -1159,7 +1159,7 @@ mod tests {
         c.rates.pop();
         assert!(err(&c, &p).contains("sampling_rate has 1 values"));
         c.rates = vec![10.0, 0.0];
-        assert!(err(&c, &p).contains("sampling_rate[1] must be positive"));
+        assert!(err(&c, &p).contains("sampling_rate[1]: must be finite and positive"));
         let mut c = Case::pair(a.clone(), a.clone(), 10.0, 50.0, 50.0);
         c.i2 = array![[1.0, 2.0]];
         assert!(err(&c, &p).contains("index_2 has shape (1, 2)"));

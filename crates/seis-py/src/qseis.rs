@@ -105,7 +105,7 @@ fn compute_py<'py>(
     let p = self::params(params, "compute")?;
     if model.len() != MODEL.len() {
         return Err(value_error(format!(
-            "model must be {} arrays ({}), got {}",
+            "model: must be {} arrays ({}), got {}",
             MODEL.len(),
             MODEL.join(", "),
             model.len()
@@ -185,7 +185,7 @@ fn first_p_times<'py>(
     let p = self::params(params, "first_p_times")?;
     if model.len() != MODEL.len() {
         return Err(value_error(format!(
-            "model must be {} arrays ({}), got {}",
+            "model: must be {} arrays ({}), got {}",
             MODEL.len(),
             MODEL.join(", "),
             model.len()

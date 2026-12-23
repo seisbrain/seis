@@ -527,7 +527,7 @@ def test_dates_outside_int64():
 @pytest.mark.parametrize(
     ("kwargs", "error", "message"),
     [
-        ({"network": 1}, TypeError, "network: must be a str, not int"),
+        ({"network": 1}, TypeError, "network: must be a str, got int"),
         ({"time": pd.NaT}, ValueError, "time: must be a time, got NaT"),
         ({"starttime": "soon"}, ValueError, "cannot read 'soon' as a time"),
         ({"starttime": -math.inf}, ValueError, r"starttime: must be within .*-inf"),
@@ -590,7 +590,7 @@ def test_made_by_functions_only():
     for make in (Inventory, Response):
         with pytest.raises(TypeError, match="made by"):
             make(read_inventory(TWO)._contents)
-    with pytest.raises(TypeError, match="stations: must be a DataFrame, not Inventory"):
+    with pytest.raises(TypeError, match="stations: must be a DataFrame, got Inventory"):
         Inventory.from_table(read_inventory(TWO))
 
 

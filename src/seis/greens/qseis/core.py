@@ -106,9 +106,9 @@ def _axis(values, name: str) -> np.ndarray:
     """`seis.greens._engine.axis()`, whose nodes must increase strictly."""
     arr = axis(values, name)
     if not np.all(np.isfinite(arr)):
-        raise ValueError(f"{name} must be finite")
+        raise ValueError(f"{name}: must be finite")
     if np.any(np.diff(arr) <= 0):
-        raise ValueError(f"{name} must increase strictly")
+        raise ValueError(f"{name}: must increase strictly")
     return arr
 
 
@@ -240,7 +240,7 @@ def compute_arrays(
         t0 = np.ascontiguousarray(np.asarray(t0, dtype=np.float64))
         if t0.shape != (len(sd), len(rd), len(d)):
             raise ValueError(
-                f"t0 must have shape {(len(sd), len(rd), len(d))}, not {t0.shape}"
+                f"t0: must have shape {(len(sd), len(rd), len(d))}, got {t0.shape}"
             )
     rate = positive("sampling_rate", sampling_rate)
     dt = 1.0 / rate
@@ -568,8 +568,8 @@ def compute(
     lead = default if lead is None else float(lead)
     if not (math.isfinite(lead) and lead >= shortest):
         raise ValueError(
-            f"lead must be at least {what}, {shortest:g} s (the band-limited "
-            f"response rings before the first arrival), not {lead}"
+            f"lead: must be at least {what}, {shortest:g} s (the band-limited "
+            f"response rings before the first arrival), got {lead}"
         )
     model = {c if c != "top" else "depth": table[c].to_numpy() for c in MODEL_COLUMNS}
     blocks, sampling = [], []

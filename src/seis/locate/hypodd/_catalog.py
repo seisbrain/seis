@@ -240,7 +240,7 @@ def collect(catalog, stations: StationsLike, read_picks: bool = True) -> Inputs:
     rows = np.flatnonzero(usable)
     _warn.warn_events(
         EventSkippedWarning,
-        "without a complete origin skipped (returned unchanged)",
+        "without a complete origin left out (returned unchanged)",
         [f"{ids[i]} ({reasons[i]})" for i in range(len(ids)) if reasons[i]],
     )
     lookup = StationLookup(stations)
@@ -303,7 +303,7 @@ def catalog_picks(inputs: Inputs) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
     lost = picks[~known]
     _warn.warn_events(
         MissingStationWarning,
-        "at stations without coordinates dropped",
+        "at stations without coordinates left out",
         lost["network"] + "." + lost["station"],
         noun="pick(s)",
         count=len(lost),
@@ -340,14 +340,14 @@ class Dropped:
         """At most one warning per cause."""
         _warn.warn_events(
             DifferentialTimeSkippedWarning,
-            "of unknown (or skipped) events dropped",
+            "of unknown or left-out events left out",
             self.events,
             noun="differential time(s)",
             count=self.event_rows,
         )
         _warn.warn_events(
             MissingStationWarning,
-            "at stations without coordinates dropped",
+            "at stations without coordinates left out",
             self.stations,
             noun="differential time(s)",
             count=self.station_rows,

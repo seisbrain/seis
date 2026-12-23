@@ -210,14 +210,14 @@ def read_phase(
     Warns
     -----
     MissingStationWarning
-        Picks at stations not in ``stations``, dropped: one warning with
+        Picks at stations not in ``stations``, left out: one warning with
         their number and the stations' codes.
     """
     codes = [str(c) for c in stations["code"]]
     d = _parsed(_hypodd.parse_phase, path, text, codes)
     _warn.warn_events(
         MissingStationWarning,
-        "without coordinates, dropped",
+        "without coordinates left out",
         d["unknown_stations"],
         noun=f"pick(s) at {len(d['unknown_stations'])} station(s)",
         count=d["unknown_station_picks"],
@@ -703,7 +703,7 @@ def read_inputs(path) -> dict:
                 DifferentialTimeSkippedWarning,
                 f"{int(unknown.sum())} cross-correlation time(s) of "
                 f"{len(pairs)} event pair(s) with an unknown origin time "
-                "correction (OTC -999) dropped, as hypoDD drops them",
+                "correction (OTC -999) left out, as hypoDD does",
             )
             cc, otc = cc[~unknown], otc[~unknown]
         tables.append(

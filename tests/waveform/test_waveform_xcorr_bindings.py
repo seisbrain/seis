@@ -88,10 +88,10 @@ def test_binding_errors():
         _xcorr.check_params(pre="x")
     with pytest.raises(ValueError, match="combine: expected a str"):
         _xcorr.check_params(combine=1)
-    with pytest.raises(ValueError, match="combine: combine must be one of"):
+    with pytest.raises(ValueError, match="combine: must be one of"):
         _xcorr.check_params(combine="max")
     _xcorr.check_params(pre=None, combine="best")
-    with pytest.raises(ValueError, match="trace_1 must be 1-D or 2-D"):
+    with pytest.raises(ValueError, match="trace_1: must be 1-D or 2-D"):
         _xcorr.measure([A, B], r, np.zeros((1, 1, 1), np.int64), I1, T2, I2)
     with pytest.raises(ValueError, match="trace_1"):
         _xcorr.measure([A, B], r, T1.astype(np.float64), I1, T2, I2)

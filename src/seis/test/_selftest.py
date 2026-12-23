@@ -545,7 +545,7 @@ def _check_surface(data: _Data) -> str:
     curves = curves[curves.velocity_type == "phase"]
     curves = curves.assign(uncertainty=curves.velocity * 1e-4)
     start = crust.assign(vs=crust.vs * 1.1)
-    found, *_ = surface.invert_dispersion(curves, start, vp_rule="fixed")
+    found, _ = surface.invert_dispersion(curves, start, vp_rule="fixed")
     off = float(np.abs(found.vs / crust.vs - 1.0).max())
     _expect(off < 1e-4, f"S velocities from dispersion curves {off:.1e} off")
     # an impulse that comes over 900 km in 300 s does so at every period

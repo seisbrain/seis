@@ -98,10 +98,10 @@ def test_the_rows_of_an_array_are_traces():
     _src.wood_anderson(rows, np.full(3, 100.0))
     with pytest.raises(ValueError, match="sampling_rate has 1 values but there are 3"):
         _src.wood_anderson(rows, R)
-    with pytest.raises(ValueError, match="traces must have dtype float64"):
+    with pytest.raises(ValueError, match="traces: must have dtype float64"):
         _src.peaks(rows.astype(np.float32))
     for bad in (np.zeros((2, 2, 2)), [rows]):  # (only one array holds rows)
-        with pytest.raises(ValueError, match=r"traces\[0\] must have 1 dimension"):
+        with pytest.raises(ValueError, match=r"traces\[0\]: must have 1 dimension"):
             _src.peaks(bad)
 
 

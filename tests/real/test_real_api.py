@@ -755,7 +755,7 @@ class TestSecondReview:
             for x in (wide, memoryview(wide), xr.DataArray(wide)):
                 with pytest.raises(ValueError, match=f"{name} repeats one value"):
                     real.associate_arrays(**{**a, name: x}, velocity_model=(VP, VS))
-            with pytest.raises(ValueError, match=f"{name} must be one-dim"):
+            with pytest.raises(ValueError, match=f"{name}: must be one-dim"):
                 real.associate_arrays(
                     **{**a, name: np.broadcast_to(0.0, (2, n))}, velocity_model=(VP, VS)
                 )

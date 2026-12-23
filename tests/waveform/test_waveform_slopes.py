@@ -371,7 +371,7 @@ def test_nothing_is_copied_and_the_limits_are_read_only():
         _slopes.local_slopes(huge, *RANGE, **SAMPLED, **WINDOWS)
     with pytest.raises(ValueError, match="window_channels"):
         _slopes.local_slopes(data, *RANGE, **SAMPLED, **bad)
-    with pytest.raises(ValueError, match="data must have dtype float64"):
+    with pytest.raises(ValueError, match="data: must have dtype float64"):
         _slopes.local_slopes(data.astype("f4"), *RANGE, **SAMPLED, **WINDOWS)
 
 

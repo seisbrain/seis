@@ -684,7 +684,7 @@ def test_table_inputs_are_checked(dataset, dts):
         )
     with pytest.raises(ValueError, match="either a velocity_model or grids"):
         relocate_tables(events, stations, differential_times=dts)
-    with pytest.raises(TypeError, match="events must be a pandas DataFrame"):
+    with pytest.raises(TypeError, match="events: must be a pandas DataFrame"):
         relocate_tables(
             dataset.catalog, stations, dataset.model, differential_times=dts
         )

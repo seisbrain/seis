@@ -202,7 +202,7 @@ class TestAssociate:
                 **arrays(st_, pk), model=(VP, VS), station_code=codes, **FAST
             )
             np.testing.assert_array_equal(same["time"], out["time"])
-        with pytest.raises(ValueError, match="station_code must not hold missing"):
+        with pytest.raises(ValueError, match="station_code: must not hold missing"):
             R.associate(
                 **arrays(st_, pk),
                 model=(VP, VS),

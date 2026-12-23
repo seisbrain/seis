@@ -158,7 +158,7 @@ def layered_block(
     values = np.array(data, dtype=np.float32)  # (a copy: the caller may write to data)
     if values.ndim != 5:
         raise ValueError(
-            f"data must have 5 dims {LAYERED_DIMS}, not shape {values.shape}"
+            f"data: must have 5 dims {LAYERED_DIMS}, got shape {values.shape}"
         )
     dt = positive("dt", dt)
     spatial = LAYERED_DIMS[:3]
@@ -235,7 +235,7 @@ def _block_problems(block, where: str = "the block") -> list[str]:
     """What makes ``block`` no block of a store (structure, coordinates,
     attributes; values are not read)."""
     if not isinstance(block, Patch):
-        return [f"{where} must be a seis.Patch, not {type(block).__name__}"]
+        return [f"{where}: must be a seis.Patch, got {type(block).__name__}"]
     geometry = _geometry(block)
     if geometry not in _SPATIAL:
         return [f"{where}: geometry must be 'layered' or '3d', not {geometry!r}"]
@@ -404,8 +404,8 @@ def _model_table(model) -> pd.DataFrame:
         return pd.DataFrame({c: np.empty(0) for c in MODEL_COLUMNS})
     if not isinstance(model, pd.DataFrame):
         raise TypeError(
-            "model must be a DataFrame of layers (seis.core.velocity.layered_model()), "
-            f"not {type(model).__name__}"
+            "model: must be a DataFrame of layers "
+            f"(seis.core.velocity.layered_model()), got {type(model).__name__}"
         )
     missing = [c for c in MODEL_COLUMNS if c not in model.columns]
     if missing:
@@ -448,11 +448,11 @@ def _parameters_json(parameters) -> str:
     if isinstance(parameters, str):
         parameters = json.loads(parameters)
     if not isinstance(parameters, Mapping):
-        raise TypeError("parameters must be a mapping (JSON-serializable)")
+        raise TypeError("parameters: must be a mapping (JSON-serializable)")
     try:
         return json.dumps(dict(parameters), sort_keys=True, allow_nan=False)
     except (TypeError, ValueError) as e:
-        raise ValueError(f"parameters must be JSON-serializable: {e}") from e
+        raise ValueError(f"parameters: must be JSON-serializable: {e}") from e
 
 
 # ------------------------------------------------------------------- store
@@ -534,7 +534,7 @@ class Store:
             problems += _block_problems(b, f"blocks[{i}]")
         _raise(problems)
         if not isinstance(engine, str) or not engine:
-            raise ValueError("engine must be a non-empty str")
+            raise ValueError("engine: must be a non-empty str")
         table = _model_table(model)
         index = _index([_index_row(b, "") for b in blocks])
         params = _parameters_json(parameters)
@@ -1001,7 +1001,7 @@ def check(store: Store) -> None:
             problems.append("the index does not describe the blocks")
     manifest = store.manifest
     if manifest.get("conventions") != CONVENTIONS:
-        problems.append(f"conventions must be {CONVENTIONS!r}")
+        problems.append(f"conventions: must be {CONVENTIONS!r}")
     for key in ("engine", "store_id", "seis_version"):
         if not isinstance(manifest.get(key), str) or not manifest[key]:
             problems.append(f"the manifest has no {key}")

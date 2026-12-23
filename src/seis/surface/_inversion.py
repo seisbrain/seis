@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from seis._seis import surface as _surface
-from seis.core._checks import require_columns
+from seis.core._checks import each, require_columns
 from seis.core.velocity import _DENSITY_FROM_VP, _VP_FROM_VS
 
 #: The end: a full step would lower the objective by less than the first, or ten
@@ -37,10 +37,7 @@ def check_curves(curves) -> dict[str, np.ndarray]:
         else:
             x = curves[name].to_numpy(dtype=np.float64, na_value=np.nan)
             good = (x >= 0) & (x % 1 == 0) if name == "mode" else (x > 0) & (x < np.inf)
-        if not good.all():
-            i = int(np.argmin(good))
-            row = f"curves, row {curves.index[i]}"
-            raise ValueError(f"{row}: {name} must be {what}, not {x[i]}")
+        each(f"curves.{name}", x, good, f"must be {what}")
         data[name] = x
     data["mode"] = data["mode"].astype(np.int64)
     return data

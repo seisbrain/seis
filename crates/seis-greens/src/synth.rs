@@ -131,7 +131,7 @@ impl Quantity {
             "velocity" => Ok(Self::Velocity),
             "acceleration" => Ok(Self::Acceleration),
             _ => Err(invalid(format!(
-                "quantity must be 'displacement', 'velocity' or 'acceleration', not {name:?}"
+                "quantity: must be 'displacement', 'velocity' or 'acceleration', got {name:?}"
             ))),
         }
     }
@@ -210,7 +210,7 @@ fn check_set(set: &NodeSet<'_>, i: usize) -> Result<()> {
     }
     if !(set.dt.is_finite() && set.dt > 0.0) {
         return Err(invalid(format!(
-            "node set {i}: dt must be positive and finite"
+            "node set {i}: dt must be finite and positive"
         )));
     }
     if set.slots.iter().any(|&s| s >= N_SLOTS) {

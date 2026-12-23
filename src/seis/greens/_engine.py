@@ -16,7 +16,7 @@ def axis(values, name: str) -> np.ndarray:
     """The nodes ``name`` of a store as a contiguous float64 array."""
     arr = np.atleast_1d(np.asarray(values, dtype=np.float64))
     if arr.ndim != 1 or not len(arr):
-        raise ValueError(f"{name} must be a non-empty 1-D sequence")
+        raise ValueError(f"{name}: must be a non-empty 1-D sequence")
     return np.ascontiguousarray(arr)
 
 
@@ -49,7 +49,7 @@ def _per_distance(value, distances: np.ndarray, name: str) -> np.ndarray:
             )
         out = table[np.searchsorted(table[:, 0], distances, side="right") - 1, 1]
     if not np.all(np.isfinite(out) & (out > 0)):
-        raise ValueError(f"{name} must be positive and finite")
+        raise ValueError(f"{name}: must be finite and positive")
     return out
 
 
@@ -83,7 +83,7 @@ def rate_groups(
     """
     d = np.asarray(distances, dtype=np.float64)
     if d.ndim != 1 or not len(d):
-        raise ValueError("distances must be a non-empty 1-D sequence")
+        raise ValueError("distances: must be a non-empty 1-D sequence")
     rates = _per_distance(sampling_rate, d, "sampling_rate")
     if np.isnan(rates).any():
         raise ValueError("sampling_rate is required")

@@ -19,7 +19,7 @@ impl Method {
             "linear" => Ok(Self::Linear),
             "nearest" => Ok(Self::Nearest),
             _ => Err(invalid(format!(
-                "interpolation must be 'linear' or 'nearest', not {name:?}"
+                "interpolation: must be 'linear' or 'nearest', got {name:?}"
             ))),
         }
     }

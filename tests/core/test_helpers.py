@@ -136,7 +136,7 @@ class TestSelect:
         assert len(left) == len(t.picks) and left["latitude"].isna().any()
         missing = select.missing_stations(t.picks, inv)
         assert "XX.S001" in missing and "XX.S000" not in missing
-        with pytest.raises(ValueError, match="how must be"):
+        with pytest.raises(ValueError, match="how: must be"):
             select.join_stations(t.picks, inv, how="outer")
 
     def test_join_prebuilt_channel_table(self, small_synthetic, monkeypatch):
@@ -610,7 +610,7 @@ class TestChecks:
         with pytest.raises(ValueError, match=r"picks table is missing columns \['c'\]"):
             checks.require_columns(frame, ["a", "c"], "picks")
         with pytest.raises(
-            TypeError, match="picks must be a pandas DataFrame, not dict"
+            TypeError, match="picks: must be a pandas DataFrame, got dict"
         ):
             checks.require_columns({"a": [1]}, ["a"], "picks")
 
@@ -618,18 +618,40 @@ class TestChecks:
         assert checks.positive("a", np.int64(2)) == 2.0
         assert checks.not_negative("a", 0) == 0.0
         for bad in (0.0, -1.0, np.nan, np.inf):
-            with pytest.raises(ValueError, match="a must be positive and finite, got"):
+            with pytest.raises(ValueError, match="a: must be finite and positive, got"):
                 checks.positive("a", bad)
         for bad in (-1.0, np.nan, np.inf):
-            with pytest.raises(ValueError, match="a must be finite and not negative"):
+            with pytest.raises(ValueError, match="a: must be finite and not negative"):
                 checks.not_negative("a", bad)
+
+    def test_numbers(self):
+        assert checks.numbers("a", 2).tolist() == [2.0]
+        assert checks.numbers("a", [0, 1], zero=True).tolist() == [0.0, 1.0]
+        for zero, value in ((False, 0.0), (True, -1.0), (True, np.nan), (True, np.inf)):
+            rule = "must be finite and " + ("not negative" if zero else "positive")
+            for given, name in ((value, "a"), ([1.0, value, value], r"a\[1\]")):
+                with pytest.raises(ValueError, match=f"^{name}: {rule}, got {value}$"):
+                    checks.numbers("a", given, zero=zero)
+        for bad in ([], [[1.0]]):
+            with pytest.raises(ValueError, match="a: must be a number or a sequence"):
+                checks.numbers("a", bad)
+
+    def test_one_or_each(self):
+        assert checks.one_or_each("a", 0, 2, "layers").tolist() == [0.0, 0.0]
+        given = np.array([1.0, 2.0])
+        out = checks.one_or_each("a", given, 2, "layers")
+        assert out.tolist() == [1.0, 2.0] and not np.shares_memory(out, given)
+        with pytest.raises(ValueError, match="or one for each of 3 layers"):
+            checks.one_or_each("a", given, 3, "layers")
+        with pytest.raises(ValueError, match=r"^a\[1\]: .* not negative, got -1\.0$"):
+            checks.one_or_each("a", [0.0, -1.0], 2, "layers")
 
     def test_as_1d(self):
         x = np.arange(3.0)
         assert checks.as_1d(x, np.float64, "x") is x
         assert checks.as_1d([1, 2], np.float64, "x").dtype == np.float64
         assert checks.as_1d(None, np.float64, "x") is None
-        with pytest.raises(ValueError, match="x must be one-dimensional, not 2"):
+        with pytest.raises(ValueError, match="x: must be one-dimensional, got 2"):
             checks.as_1d(np.zeros((2, 2)), np.float64, "x")
 
 
@@ -1573,5 +1595,5 @@ def test_standard_deviation_of_horizontal_ellipses():
     np.testing.assert_allclose(standard_deviation(axes, 95.0, dimensions=2), sigma)
     xy = np.random.default_rng(0).normal(size=(200_000, 2)) * sigma
     assert abs((((xy / axes) ** 2).sum(axis=1) <= 1.0).mean() - 0.95) < 0.003
-    with pytest.raises(ValueError, match="dimensions must be 1 or 2"):
+    with pytest.raises(ValueError, match="dimensions: must be 1 or 2"):
         standard_deviation(1.0, 95.0, dimensions=3)

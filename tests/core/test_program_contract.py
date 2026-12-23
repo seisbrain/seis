@@ -64,6 +64,8 @@ class Program(NamedTuple):
     summary: Callable[[Any], tuple[np.ndarray, np.ndarray]]
     #: Contract items that do not apply, with the reason.
     skip: Mapping[str, str] = MappingProxyType({})
+    #: The name of the verb's defaults in the package.
+    defaults: str = "DEFAULTS"
 
     def function(self):
         return getattr(importlib.import_module(self.package), self.verb)
@@ -281,10 +283,8 @@ PROGRAMS = {
         call=lambda f, x, d, **kw: f(x, d.inventory, d.model, n_trials=2, **kw)[2],
         bad=(dict(delay_uncertainty=-1.0), "delay_uncertainty"),
         summary=origins,
-        skip={
-            "defaults": "its defaults are those of the signature",
-            "no stations": "an error, as there is no model without picks",
-        },
+        skip={"no stations": "an error, as there is no model without picks"},
+        defaults="VELOCITY_DEFAULTS",
     ),
 }
 
@@ -634,8 +634,7 @@ def test_unknown_keyword_raises_type_error(prog):
 def test_defaults_are_read_only(prog):
     """``DEFAULTS`` refuses every change (lists within are tuples), and the
     keywords it names default to None in the signature."""
-    skip_unless_applies(prog, "defaults")
-    defaults = importlib.import_module(prog.package).DEFAULTS
+    defaults = getattr(importlib.import_module(prog.package), prog.defaults)
     assert isinstance(defaults, Defaults)
     before = dict(defaults)
     key = next(iter(defaults))

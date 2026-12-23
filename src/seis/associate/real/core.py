@@ -117,9 +117,9 @@ def _constant(model) -> tuple[float, float]:
     require_1d(model, "REAL", _ONLY_1D)
     if not is_layered(model):
         raise TypeError(
-            "velocity_model must be a (vp, vs) pair (m/s), a constant 1D model "
+            "velocity_model: must be a (vp, vs) pair (m/s), a constant 1D model "
             "(seis.core.velocity.layered_model()) or, to associate, a travel-time "
-            f"table (travel_time_table()), not {type(model).__name__}"
+            f"table (travel_time_table()), got {type(model).__name__}"
         )
     model = check_layered_model(model)
     vp, vs = model["vp"].to_numpy(), model["vs"].to_numpy()
@@ -461,7 +461,7 @@ def _view(x, name: str) -> np.ndarray | None:
         return None
     a = np.asarray(x)
     if a.ndim != 1:
-        raise ValueError(f"{name} must be one-dimensional, not {a.ndim}-dimensional")
+        raise ValueError(f"{name}: must be one-dimensional, got {a.ndim}-dimensional")
     limit = LIMITS["max_broadcast_rows"]
     if a.strides[0] == 0 and a.size > limit:
         raise ValueError(
@@ -507,7 +507,7 @@ def _as_index(x, name: str) -> np.ndarray:
             kind == "u" and not (a.size and a.max() > np.iinfo(np.int64).max)
         )
     if not ok:
-        raise ValueError(f"{name} must hold integers (of int64's range)")
+        raise ValueError(f"{name}: must hold integers (of int64's range)")
     out = as_1d(a, np.int64, name)
     assert out is not None
     return out
@@ -1001,7 +1001,7 @@ def travel_time_table(
     if isinstance(velocity_model, (tuple, list)) and len(velocity_model) == 2:
         vp, vs = (float(v) for v in velocity_model)
         if not (vp > 0 and vs > 0 and np.isfinite(vp + vs)):
-            raise ValueError(f"velocities must be positive and finite, got {vp}, {vs}")
+            raise ValueError(f"velocities: must be finite and positive, got {vp}, {vs}")
     else:
         model = sio.as_velocity_model(velocity_model, program="REAL", only_1d=_ONLY_1D)
         vp, vs = _constant(model)

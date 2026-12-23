@@ -385,9 +385,9 @@ def resolve_model(
     if isinstance(model, TravelTimeTable):
         return TravelTimeModel.table(model, tol, **cutoffs, **surface)
     raise TypeError(
-        "model must be a TravelTimeModel, a (vp, vs) pair, a TravelTimeTable, "
+        "model: must be a TravelTimeModel, a (vp, vs) pair, a TravelTimeTable, "
         "StationTables or a 1D velocity model (seis.core.velocity.layered_model() or "
-        f"a file), not {type(model).__name__} (PyOcto's model classes "
+        f"a file), got {type(model).__name__} (PyOcto's model classes "
         "belong to seis.associate.octo.compat.OctoAssociator)"
     )
 

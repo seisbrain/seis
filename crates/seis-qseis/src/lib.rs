@@ -221,14 +221,14 @@ impl Params {
     /// Check the values, with a message naming the parameter.
     pub fn validate(&self) -> Result<()> {
         if !self.t_start.is_finite() {
-            return Err(invalid("t_start must be finite"));
+            return Err(invalid("t_start: must be finite"));
         }
         if !(self.t_reduce.is_finite() && self.t_reduce >= 0.0) {
-            return Err(invalid("t_reduce must be a velocity >= 0 (0 for none)"));
+            return Err(invalid("t_reduce: must be a velocity >= 0 (0 for none)"));
         }
         if self.sw_algorithm > 4 {
             return Err(invalid(format!(
-                "sw_algorithm must be 0 to 4, got {}",
+                "sw_algorithm: must be 0 to 4, got {}",
                 self.sw_algorithm
             )));
         }
@@ -248,30 +248,30 @@ impl Params {
             || (s[0] >= 0.0 && s[0] <= s[1] && s[1] <= s[2] && s[2] <= s[3] && s[2] > 0.0))
         {
             return Err(invalid(
-                "slowness_window must be four slownesses 0 <= s1 <= s2 <= s3 <= s4 with \
+                "slowness_window: must be four slownesses 0 <= s1 <= s2 <= s3 <= s4 with \
                  s3 > 0 (s/m), or all zero for the full wave field",
             ));
         }
         if let Some(w) = self.wavenumber_sampling
             && !(w.is_finite() && w >= 1.0)
         {
-            return Err(invalid("wavenumber_sampling must be at least 1"));
+            return Err(invalid("wavenumber_sampling: must be at least 1"));
         }
         if !(self.aliasing_suppression > 0.0 && self.aliasing_suppression < 1.0) {
             return Err(invalid(
-                "aliasing_suppression must be between 0 and 1 (exclusive)",
+                "aliasing_suppression: must be between 0 and 1 (exclusive)",
             ));
         }
         if self.filter_surface_effects > 2 {
             return Err(invalid(format!(
-                "filter_surface_effects must be 0, 1 or 2, got {}",
+                "filter_surface_effects: must be 0, 1 or 2, got {}",
                 self.filter_surface_effects
             )));
         }
         if let Some(f) = self.max_frequency {
             if !(f.is_finite() && f > 0.0) {
                 return Err(invalid(format!(
-                    "max_frequency must be positive and finite, got {f}"
+                    "max_frequency: must be finite and positive, got {f}"
                 )));
             }
             if self.legacy_qseis {
@@ -284,7 +284,7 @@ impl Params {
         if let Some(w) = self.wavelet_duration_samples {
             if !(w.is_finite() && w >= 1.0) {
                 return Err(invalid(format!(
-                    "wavelet_duration_samples must be at least 1, got {w}"
+                    "wavelet_duration_samples: must be at least 1, got {w}"
                 )));
             }
             if !self.legacy_qseis {
@@ -411,12 +411,12 @@ pub fn compute_with_starts(
         let want = (source_depths.len(), receiver_depths.len(), distances.len());
         if s.dim() != want {
             return Err(invalid(format!(
-                "starts must have shape {want:?}, not {:?}",
+                "starts: must have shape {want:?}, got {:?}",
                 s.dim()
             )));
         }
         if s.iter().any(|t| !t.is_finite()) {
-            return Err(invalid("starts must be finite"));
+            return Err(invalid("starts: must be finite"));
         }
         if params.t_start != 0.0 || params.t_reduce != 0.0 {
             return Err(invalid("give starts or t_start and t_reduce, not both"));
@@ -568,11 +568,11 @@ pub fn first_p_times(
         ("distances", distances),
     ] {
         if v.iter().any(|z| !(z.is_finite() && *z >= 0.0)) {
-            return Err(invalid(format!("{name} must be finite and >= 0 (m)")));
+            return Err(invalid(format!("{name}: must be finite and >= 0 (m)")));
         }
     }
     if dt.is_some_and(|dt| !(dt.is_finite() && dt > 0.0)) {
-        return Err(invalid("dt must be finite and > 0"));
+        return Err(invalid("dt: must be finite and > 0"));
     }
     let shape = (source_depths.len(), receiver_depths.len(), distances.len());
     let name = "the first P times (depths x depths x distances)";
@@ -627,7 +627,7 @@ fn check_request(
         ));
     }
     if components.is_empty() || components.iter().any(|&c| c >= COMPONENTS.len()) {
-        return Err(invalid("components must be indices of COMPONENTS"));
+        return Err(invalid("components: must be indices of COMPONENTS"));
     }
     for (name, v) in [
         ("source_depths", source_depths),
@@ -635,12 +635,12 @@ fn check_request(
     ] {
         if v.iter().any(|z| !(z.is_finite() && *z >= 0.0)) {
             return Err(invalid(format!(
-                "{name} must be finite and >= 0 (m below the model top)"
+                "{name}: must be finite and >= 0 (m below the model top)"
             )));
         }
     }
     if distances.iter().any(|r| !(r.is_finite() && *r > 0.0)) {
-        return Err(invalid("distances must be finite and > 0 (m)"));
+        return Err(invalid("distances: must be finite and > 0 (m)"));
     }
     if params.flat_earth
         && distances
@@ -658,7 +658,7 @@ fn check_request(
         ));
     }
     if !(sampling.dt.is_finite() && sampling.dt > 0.0) {
-        return Err(invalid("dt must be finite and > 0"));
+        return Err(invalid("dt: must be finite and > 0"));
     }
     if sampling.n < 2 {
         return Err(invalid("a trace needs at least 2 samples"));
@@ -680,7 +680,7 @@ fn check_request(
         }
         if fmax > highest * (1.0 + 1e-9) {
             return Err(invalid(format!(
-                "max_frequency must be at most half the Nyquist frequency ({highest} Hz): \
+                "max_frequency: must be at most half the Nyquist frequency ({highest} Hz): \
                  the taper above it reaches twice it"
             )));
         }
@@ -748,7 +748,7 @@ fn check_request(
     let grid = grid(params, sampling, end, settle)?;
     if !params.legacy_qseis && fmax < grid.df {
         return Err(invalid(format!(
-            "max_frequency must be at least one frequency step ({:.3e} Hz, the inverse \
+            "max_frequency: must be at least one frequency step ({:.3e} Hz, the inverse \
              of the padded window): raise it or lower the sampling rate",
             grid.df
         )));

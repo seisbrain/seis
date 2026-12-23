@@ -1303,10 +1303,10 @@ def test_dropped_pick_warnings_of_locate_arrays():
     messages = {type(w.message): str(w.message) for w in caught}
     assert len(caught) == 2
     assert messages[DuplicatePickWarning] == (
-        "1 pick(s) dropped by the location: duplicate (P 1)"
+        "1 pick(s) left out of the location: duplicate (P 1)"
     )
     assert messages[PickSkippedWarning] == (
-        "3 pick(s) dropped by the location: no_grid (P 1, '' 1), dollar_phase ($ 1)"
+        "3 pick(s) left out of the location: no_grid (P 1, '' 1), dollar_phase ($ 1)"
     )
 
 

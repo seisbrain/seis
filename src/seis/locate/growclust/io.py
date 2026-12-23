@@ -179,7 +179,7 @@ def read_xcordat_inputs(
         than 12 or 21, or a line that cannot be read.
     """
     if tdif_fmt not in (12, 21):
-        raise ValueError(f"tdif_fmt must be 12 or 21, got {tdif_fmt!r}")
+        raise ValueError(f"tdif_fmt: must be 12 or 21, got {tdif_fmt!r}")
     src = open_source(path, text=text)
     d = _growclust.parse_xcor(src.text(), src.name)
     unknown = d["otc"] == -999.0
@@ -380,7 +380,7 @@ def _velocity_model_of(
     d = _growclust.parse_velocity_model(text, name)
     depth, vp, vs = d["depth"], d["vp"], d["vs"]
     if not gradient_step > 0:
-        raise ValueError(f"gradient_step must be positive, got {gradient_step}")
+        raise ValueError(f"gradient_step: must be positive, got {gradient_step}")
     if not len(depth):
         raise ValueError(f"{name}: the velocity model has no points")
     if vp_vs_ratio < 0.01:  # GrowClust's default (Config::effective_vpvs)

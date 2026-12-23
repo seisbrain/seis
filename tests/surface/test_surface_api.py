@@ -79,7 +79,7 @@ def test_dispersion_has_a_row_for_each_velocity(model):
 def test_the_inversion_takes_the_table_as_it_is(model):
     d = surface.dispersion(model, PERIODS, n_modes=2).dropna()
     start = model.assign(vs=model["vs"] * 1.02)
-    _, _, fit = surface.invert_dispersion(d.assign(uncertainty=10.0), start)
+    _, fit = surface.invert_dispersion(d.assign(uncertainty=10.0), start)
     # (three periods of the fundamental mode and one of the next, of each type)
     assert len(d) == 8
     pd.testing.assert_frame_equal(fit[d.columns], d)

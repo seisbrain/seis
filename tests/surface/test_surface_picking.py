@@ -167,6 +167,21 @@ def test_the_strongest_curve(two, truth):
     assert np.median(np.abs(errors(other, truth, 1)[0])) < 0.02
 
 
+def test_another_curve_beside_the_strongest(two, truth):
+    """At frequencies that the strongest curve doesn't have, and shorter: here
+    the fundamental mode below 14 Hz, and above it the higher one alone."""
+    f, speed = two.get_array("frequency"), two.get_array("velocity")
+    of = np.where(f < 14, truth(1 / f, 0), truth(1 / f, 1))
+    held = two.data * (np.abs(speed[:, None] / of - 1) < 0.2)
+    images = seis.Patch(held, two.coords, two.dims, dict(two.attrs))
+    with pytest.warns(sw.PoorFitWarning, match="another curve") as caught:
+        got = quietly(images, wavelengths=(4.0, 60.0))
+    assert (1 / got.period).min() > 13
+    found = re.search(r"at (.*) m/s and (.*) s, is", str(caught[0].message))
+    velocity, period = map(float, found.groups())
+    assert 1 / period < 14 and velocity == pytest.approx(truth(period), rel=0.1)
+
+
 @pytest.mark.parametrize("how", ["guide", "range"])
 def test_a_higher_mode_on_purpose(two, truth, how):
     """By a point on it, or in the part of the image that holds it."""
@@ -194,7 +209,8 @@ def test_points_on_the_pieces_of_a_curve(shots, truth):
     assert (1 / one.period).min() > 24 and (1 / both.period).min() < 17
     assert len(quietly(images)) < len(both)
     assert np.abs(errors(both, truth)[0]).max() < 0.01
-    with pytest.warns(sw.PoorFitWarning, match=r"1 point\(s\) of guide.*600 m/s"):
+    no = r"1 point\(s\) of guide that no ridge above min_height, 0.5, passes: .*600 m/s"
+    with pytest.warns(sw.PoorFitWarning, match=no):
         lost = quietly(images, guide=[*points, (0.05, 600.0)])
     pd.testing.assert_frame_equal(lost, both)
 

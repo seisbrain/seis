@@ -60,6 +60,11 @@ def _points(guide) -> np.ndarray:
     return points
 
 
+def _check_wave(wave) -> None:
+    if wave not in _measurement.COMPONENTS:
+        raise ValueError(f"wave: must be 'rayleigh' or 'love', got {wave!r}")
+
+
 def _left_out(total: int, reasons: Mapping[str, int]) -> None:
     """One warning of how many of ``total`` periods have no velocity, and why."""
     if sum(reasons.values()):
@@ -74,6 +79,7 @@ def _compute(function, velocity_model, periods, wave, n_modes, settings):
     """The table of what the binding's ``function`` returns, whose arrays are
     by mode and period, and the derivatives by layer too."""
     chosen = _settings(settings, function.__name__, "spherical")
+    _check_wave(wave)
     given = dict(wave=wave, n_modes=n_modes, spherical=chosen.spherical)
     _surface.check_params(**given)
     table = _layer_table(velocity_model, _COLUMNS, program="seis.surface")
@@ -374,8 +380,7 @@ def _find(waveforms, periods, velocities, wave, alpha, sources) -> SimpleNamespa
     """The records of the ``sources``, with the checked ``periods`` and ``wave``
     to filter them with."""
     periods = numbers("periods", periods)
-    if wave not in _measurement.COMPONENTS:
-        raise ValueError(f"wave: must be 'rayleigh' or 'love', got {wave!r}")
+    _check_wave(wave)
     if not 10.0 <= alpha < np.inf:
         raise ValueError(f"alpha: must be finite and at least 10, got {alpha}")
     table, lanes = _measurement.find_records(waveforms, wave, velocities, **sources)
@@ -461,12 +466,12 @@ def measure_dispersion(
         strongest wave at the longest period is another one.
     min_snr : float, default 5.0
         The least signal-to-noise ratio: the wave's largest envelope over the
-        standard deviation of the noise after it. It is not applied where the
-        record is too short to tell the noise.
+        standard deviation of the noise after it. With 0 every wave is measured,
+        also in records too short to tell the noise.
     velocities : tuple of float, default (2000.0, 5000.0)
         The least and the largest group velocity (m/s) to search. A record must
-        hold the arrivals of both; to tell the noise too it needs 14 times the
-        longest period more after them.
+        hold the arrivals of both, and after them 14 times the longest period
+        more, to tell the noise.
     settings : dict, optional
         The rarely used parameters, only those you change, such as
         ``{"min_wavelengths": 2.0}``: see `SETTINGS`.
@@ -478,12 +483,13 @@ def measure_dispersion(
         standard deviation): ``record`` (the number of the channel and event, the
         same in `dispersion_energy()`), ``event_id``, ``source_seed_id``,
         ``seed_id``, ``wave``, ``velocity_type`` (``"group"`` or ``"phase"``),
-        ``mode`` (0), ``period`` (s), ``distance`` (m), ``snr`` (NaN where the
-        record is too short to tell the noise), ``n_wavelengths`` (the distance in
-        wavelengths), ``cycles_from_reference`` (how many cycles a phase velocity
-        is from that of ``velocity_model``) and ``cycles_settled`` (False for
-        phase velocities that may be off by whole cycles). A period that can't be
-        measured has no row, and a warning says how many and why.
+        ``mode`` (0), ``period`` (s), ``distance`` (m), ``snr`` (NaN with a
+        ``min_snr`` of 0 where the record is too short to tell the noise),
+        ``n_wavelengths`` (the distance in wavelengths), ``cycles_from_reference``
+        (how many cycles a phase velocity is from that of ``velocity_model``) and
+        ``cycles_settled`` (False for phase velocities that may be off by whole
+        cycles). A period that can't be measured has no row, and a warning says how
+        many and why.
 
     Examples
     --------
@@ -503,6 +509,10 @@ def measure_dispersion(
     options = _settings(
         settings, "measure_dispersion", "alpha", "min_wavelengths", "source_phase"
     )
+    if velocity_model is None and (settings or {}).get("source_phase") is not None:
+        raise ValueError(
+            "settings: 'source_phase' has no effect without velocity_model"
+        )
     not_negative("min_wavelengths", options.min_wavelengths)
     if not np.isfinite(options.source_phase):
         raise ValueError(f"source_phase: must be finite, got {options.source_phase}")
@@ -693,7 +703,7 @@ def pick_dispersion(
         the peak: how well the channels agree, 1 at best) and ``n_wavelengths``
         (the length of the line in wavelengths). A warning says how many periods
         have no velocity and why, and another one if a second curve is at least
-        half as strong.
+        half as high.
 
     Examples
     --------
@@ -737,7 +747,7 @@ def pick_dispersion(
     )
     _warn.warn_events(
         sw.PoorFitWarning,
-        "of guide that no ridge passes",
+        f"of guide that no ridge above min_height, {min_height:g}, passes",
         [f"({period:.3g} s, {velocity:.4g} m/s)" for period, velocity in found.lost],
         noun="point(s)",
     )
@@ -752,6 +762,6 @@ def pick_dispersion(
         _warn.warn(
             sw.PoorFitWarning,
             f"another curve, at {velocity:.4g} m/s and {period:.3g} s, is at least "
-            "half as strong: draw the image, and say with guide which of them to take",
+            "half as high: draw the image, and say with guide which of them to take",
         )
     return table

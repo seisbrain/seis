@@ -146,6 +146,7 @@ def test_bad_input_is_a_value_error(model, table):
         ("a negative count", (table, PERIODS), {"n_modes": -1}, "n_modes"),
         ("no modes", (table, PERIODS), {"n_modes": 0}, "n_modes: must be at least 1"),
         ("another wave", (table, PERIODS), {"wave": "P"}, "'rayleigh' or 'love'"),
+        ("no wave", (table, PERIODS), {"wave": None}, "'rayleigh' or 'love', got None"),
         ("periods in rows", (table, [[1.0], [2.0]]), {}, "periods"),
         ("a buried ocean", (buried, PERIODS), {}, r"vs\[1\]: must be positive"),
     ]  # fmt: skip

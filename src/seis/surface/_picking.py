@@ -21,7 +21,7 @@ MISSED, FEWEST, OCTAVES = 2, 4, 0.4
 #: The wavelengths a line can tell: from so many times its spacing to this part
 #: of its length.
 SHORTEST, LONGEST = 2.0, 1.0 / 3.0
-#: From this part of its strength on, another ridge may as well be the curve.
+#: From this part of its mean height on, another ridge may as well be the curve.
 RIVAL = 0.5
 #: The error that the height doesn't tell, as a part of the width of a peak.
 UNTOLD = 0.03
@@ -206,17 +206,12 @@ def _ahead(found, ridge, frequency, j) -> float:
 
 def strongest(found, ridges, frequency) -> tuple[np.ndarray, np.ndarray | None]:
     """The ridge with the largest heights over the logarithm of the frequency,
-    and the next one with half its frequencies or more in common with it, if that
-    is at least half as strong."""
+    and the first of the others, in that order, that is at least half as high."""
     span = np.gradient(np.log(frequency))
     strength = np.array([np.sum(found.height[r] * span[found.row[r]]) for r in ridges])
-    first, *others = np.argsort(-strength, kind="stable")
-    for n in others:
-        if strength[n] < RIVAL * strength[first]:
-            break
-        if np.isin(found.row[ridges[n]], found.row[ridges[first]]).mean() >= 0.5:
-            return ridges[first], ridges[n]
-    return ridges[first], None
+    first, *others = (ridges[n] for n in np.argsort(-strength, kind="stable"))
+    least = RIVAL * found.height[first].mean()
+    return first, next((r for r in others if found.height[r].mean() >= least), None)
 
 
 def through(found, ridges, frequency, points) -> tuple[np.ndarray, list]:
@@ -251,7 +246,7 @@ def pick(images, options) -> SimpleNamespace:
     The curve of the ``images`` of `read()`: its ``table``; ``why`` each period of
     the images has no velocity ("" for one); the points of the guide that are
     ``lost``; the middle (period, velocity) of a ``rival`` at least half as
-    strong, or None; and whether the image is too ``coarse`` for its peak at each
+    high, or None; and whether the image is too ``coarse`` for its peak at each
     row.
     """
     frequency, slowness = images.frequency, images.slowness

@@ -510,9 +510,15 @@ def test_an_earthquake_in_line_with_two_stations(model, truth):
     np.testing.assert_allclose(low, -wave / 200e3 / 8, atol=3e-3)
     group = [table.query("velocity_type == 'group'") for table in (right, noise)]
     pd.testing.assert_frame_equal(*group)
-    with pytest.raises(ValueError, match="source_phase: must be finite"):
-        settings = {"source_phase": np.nan}
-        surface.measure_dispersion(waves, periods, settings=settings, **given)
+    for phase, match in (
+        (np.nan, "source_phase: must be finite"),
+        (0.0, "'source_phase' has no effect without velocity_model"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            surface.measure_dispersion(
+                waves, periods, settings={"source_phase": phase}, **given
+            )
+        given["velocity_model"] = None
 
 
 def test_doubtful_curves_are_left_out_by_their_column(model, truth):
@@ -594,9 +600,9 @@ def test_noise_has_no_curve():
 
 @pytest.mark.parametrize("lags", [False, True])
 def test_a_record_too_short_to_tell_the_noise(truth, lags):
-    """Whatever the longest period asked for, no period is left out for it. The
-    ``snr`` is NaN, ``min_snr`` is not applied, and the uncertainty leaves the
-    noise out."""
+    """It has no velocity, and the warning says what to do. With a ``min_snr`` of
+    0 it has, whatever the longest period asked for: the ``snr`` is NaN, and the
+    uncertainty leaves the noise out."""
     x = noisy(pulse(truth, 500e3, first=0), 0.01, np.random.default_rng(6))
     periods = np.geomspace(10.0, 40.0, 5)
 
@@ -608,14 +614,31 @@ def test_a_record_too_short_to_tell_the_noise(truth, lags):
         got = surface.measure_dispersion(waves, periods, **where, **kw)
         return got.set_index("period")
 
-    whole, short = measured(810), measured(400, min_snr=20.0)
+    whole, short = measured(810), measured(400, min_snr=0)
     assert 810 == 500e3 / 2000 + 14 * 40  # (as the docstring has it)
     assert len(whole) == len(short) == 5
     assert whole.snr.notna().all() and short.snr.isna().all()
     assert np.abs(short.velocity / whole.velocity - 1.0).max() < 0.02
     assert (short.uncertainty > 0).all()
     for few in (periods[:1], periods[:3]):
-        assert measured(400, few).index.tolist() == few.tolist()
+        assert measured(400, few, min_snr=0).index.tolist() == few.tolist()
+    with pytest.warns(sw.DataSkippedWarning) as said:
+        assert measured(400).empty
+    assert str(said[0].message).startswith("5 of 5 periods")
+    assert "4 with a record too short after the wave to" in str(said[0].message)
+    # each period by itself: 550 s tell the noise at 20 s and less
+    with pytest.warns(sw.DataSkippedWarning, match="2 of 5 .*: 2 with a record too"):
+        assert measured(550).index.tolist() == periods[:3].tolist()
+
+
+def test_noise_alone_has_no_velocity():
+    """Whether the record is long enough to tell it or not."""
+    x = np.random.default_rng(0).normal(size=(20, 2001))
+    for until in (350, 1000):
+        waves = correlations(x[:, 1000 - until : 1001 + until])
+        with pytest.warns(sw.DataSkippedWarning, match="60 of 60 periods"):
+            got = surface.measure_dispersion(waves, [6.0, 8.0, 10.0], distance=600e3)
+        assert got.empty
 
 
 def test_a_curve_starts_where_the_noise_is_known():
@@ -626,10 +649,11 @@ def test_a_curve_starts_where_the_noise_is_known():
     x += 0.08 * np.random.default_rng(142).normal(size=len(t))
     waves = correlations(x, first=0, step=0.25)
     periods = [2.5, 3, 3.5, 7, 10, 12, 16]
-    got = surface.measure_dispersion(waves, periods, distance=200e3)
-    known = got[got.snr.notna()]
-    assert known.period.tolist() == [2.5, 3.0, 3.5]
-    np.testing.assert_allclose(known.velocity, 3200.0, rtol=0.03)
+    for least in (5.0, 0.0):
+        got = surface.measure_dispersion(waves, periods, distance=200e3, min_snr=least)
+        known = got[got.snr.notna()]
+        assert known.period.tolist() == [2.5, 3.0, 3.5]
+        np.testing.assert_allclose(known.velocity, 3200.0, rtol=0.03)
 
 
 def test_why_periods_and_records_are_left_out(truth):
@@ -656,6 +680,28 @@ def test_why_periods_and_records_are_left_out(truth):
     assert got.n_wavelengths.min() >= 6.0 and got.period.max() < 24.0
     with pytest.raises(ValueError, match="waveforms: there are none"):
         surface.measure_dispersion(seis.Spool([]), PERIODS, **call)
+
+
+@pytest.mark.parametrize("n_events", [1, 2])
+def test_a_record_of_no_event_is_named(truth, n_events):
+    """Though another one holds the waves of the event; and none of the
+    correlations that don't reach far enough."""
+    x = pulse(truth, 400e3, first=-600)
+    records = [record(x, start=-600, channel=f"XX.{s}..HHZ") for s in "AC"]
+    records.append(record(x[:750], start=-600, channel="XX.B..HHZ"))
+    call = event_at(A=400e3, B=400e3)
+    events = pd.DataFrame({"event_id": ["a", "b"][:n_events], "time": ORIGIN})
+    call["catalog"] = {"events": events.assign(latitude=0.0, longitude=0.0)}
+    with pytest.warns() as said:
+        got = surface.measure_dispersion(records, [10.0, 15.0, 20.0], **call)
+    assert set(got.seed_id) == {"XX.A..HHZ"} and len(got) == 3 * n_events
+    # (the station without coordinates is in a warning of its own)
+    station, short = (str(w.message) for w in said)
+    assert "XX.C" in station and short.endswith(": XX.B..HHZ")
+    assert short.startswith("1 of 2 record(s) hold the surface waves of no event; they")
+    lags = correlations(np.stack([x, x])[:, 500:750], first=-100)
+    with pytest.warns(sw.MissingWaveformWarning, match=r"^2 of 2 .* hold no surface"):
+        assert surface.measure_dispersion(lags, PERIODS, distance=400e3).empty
 
 
 def test_stations_without_coordinates(noise):

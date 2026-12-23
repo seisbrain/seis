@@ -231,6 +231,8 @@ near = pd.merge_asof(
 picks = pd.concat([p, s[near["p_time"].isna().to_numpy()]])  # no S within 0.3 s of a P
 ```
 
+This is for networks whose S waves always come later than the limit: 0.3 s after the P is some 2.5 km from the source. A local network closer to its events needs a shorter limit, or it loses its true S picks.
+
 `ar_aic` labels its picks itself (P on the vertical, S on the larger horizontal); stations without `Z` and two horizontals are left out with a `StationSkippedWarning`. Map a component to `None` for picks without a phase hint, such as detections:
 
 ```{python}

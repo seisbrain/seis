@@ -377,11 +377,19 @@ fn noise_level(nw: &[f64]) -> (f64, f64, f64) {
 
 /// Whether `x` has a peak or trough of the signal ([`LATE_PEAK`],
 /// [`LATE_SHARE`]) in the `reach` samples up to `tau`, against the `noise`
-/// samples before those (the first of the trace if it starts later).
-fn is_late(x: &[f64], noise: usize, reach: f64, tau: f64) -> bool {
+/// samples before those. A trace that starts later leaves at least half of them,
+/// or it cannot be told, as with a non-finite sample.
+fn is_late(x: &[f64], noise: usize, reach: f64, tau: f64) -> Result<bool, Status> {
     let at = tau as usize;
-    let from = noise.max((tau - reach).ceil() as usize);
-    let (k, mean, sigma) = noise_level(&x[from - noise..from]);
+    let from = (tau - reach).ceil() as usize;
+    let nw = &x[from.saturating_sub(noise)..from];
+    if nw.len() < noise.div_ceil(2).max(2) {
+        return Err(Status::NoNoise);
+    }
+    if nw.iter().any(|v| !v.is_finite()) {
+        return Err(Status::NotFinite);
+    }
+    let (k, mean, sigma) = noise_level(nw);
     let dev = |j: usize| x[j] * k - mean;
     // The first turning point after `tau`.
     let mut next = at + 1;
@@ -393,13 +401,13 @@ fn is_late(x: &[f64], noise: usize, reach: f64, tau: f64) -> bool {
         next = j + 1;
     }
     let limit = (LATE_PEAK * sigma).max(LATE_SHARE * dev(next).abs());
-    (from..=at).any(|j| {
+    Ok((from..=at).any(|j| {
         // (A clipped peak is flat from here to its turn.)
         let s = step_sign(0.0, dev(j));
         dev(j).abs() > limit
             && step_sign(x[j - 1], x[j]) == s
             && direction(x, j).is_some_and(|(d, _)| d == -s)
-    })
+    }))
 }
 
 /// [`Method::Pugh`]: the onset time at sample position `tau` (the pick
@@ -536,13 +544,19 @@ fn pugh(x: &[f64], tau: f64, s: f64, noise: usize, reach: f64, q: f64) -> FirstM
     } else {
         0
     };
-    if polarity != 0 && is_late(x, noise, reach.max(half), tau) {
-        return FirstMotion {
-            polarity: 0,
-            p_up: 0.5,
-            p_down: 0.5,
-            status: Status::Late,
-        };
+    if polarity != 0 {
+        match is_late(x, noise, reach.max(half), tau) {
+            Err(status) => return FirstMotion::failed(status),
+            Ok(true) => {
+                return FirstMotion {
+                    polarity: 0,
+                    p_up: 0.5,
+                    p_down: 0.5,
+                    status: Status::Late,
+                };
+            }
+            Ok(false) => (),
+        }
     }
     FirstMotion {
         polarity,
@@ -820,6 +834,21 @@ mod tests {
                     assert_eq!(at(pick).polarity, 0, "{pick} {uncertainty}");
                 }
             }
+            // With less record than the noise window and the look-back, a gap in
+            // that noise, or hardly any noise.
+            let told = |x: &[f64], pick, p: &PolarityParams| {
+                polarity(x, 100.0, pick, 0.001, p).unwrap().status
+            };
+            assert_eq!(told(&x[105..], 100.0, &p), Status::Late);
+            let mut gap = x.clone();
+            gap[100] = f64::NAN;
+            assert_eq!(told(&gap, 205.0, &p), Status::NotFinite);
+            let short = PolarityParams {
+                noise_window: 0.1,
+                ..p.clone()
+            };
+            assert_eq!(told(&x[190..], 15.0, &short), Status::Late);
+            assert_eq!(told(&x[192..], 13.0, &short), Status::NoNoise);
             // An offset that says the pick is late.
             let early = PolarityParams {
                 pick_offset: -3.0,

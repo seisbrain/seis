@@ -114,16 +114,72 @@ def test_a_station_that_moved_between_its_picks():
 
 
 def test_sensors_at_different_positions():
-    """A station whose sensors are apart is one station, at the receiver of its
-    first pick, with a warning."""
+    """A station whose sensors are apart is one station, at the place of its
+    first location code, with a warning that says so."""
     table = channels()
     deep = table[table["station"] == "B"].assign(location="20", depth=100.0)
-    table = pd.concat([table, deep], ignore_index=True)
+    table = pd.concat([deep, table], ignore_index=True)
     picks = pick_table(("B", "20", "P", "2021-01-01"), ("B", "00", "S", "2021-01-01"))
-    with pytest.warns(StationPositionWarning, match=r"^1 station.*XX\.B"):
+    match = r"^1 station.*XX\.B \(location '00'\)"
+    with pytest.warns(StationPositionWarning, match=match):
         got = _picks.prepare(picks, table, MissingStationWarning)
-    assert got.stations[["key", "depth"]].to_numpy().tolist() == [["XX.B", 100.0]]
+    assert got.stations[["key", "depth"]].to_numpy().tolist() == [["XX.B", 0.0]]
     assert got.station.tolist() == [0, 0]
+
+
+@pytest.fixture(scope="module")
+def borehole():
+    """Picks of an event at stations with a borehole sensor (location 10), and
+    the stations."""
+    model = layered_model([0.0], [6000.0], [3500.0])
+    ds = make_synthetic(
+        n_events=1,
+        n_stations=12,
+        model=model,
+        station_radius=1000.0,
+        event_radius=200.0,
+        depth_range=(2500.0, 3500.0),
+    )
+    table = channel_table(ds.inventory)
+    table = pd.concat([table, table.assign(location="10", depth=1500.0)])
+    picks = ds.catalog.picks.drop(columns="event_id")
+    late = picks["time"] + pd.Timedelta("20ms")
+    deep = picks.assign(
+        location="10", time=late, resource_id=picks["resource_id"] + "/10"
+    )
+    return picks, deep, table.reset_index(drop=True), model
+
+
+@pytest.mark.parametrize("program", [octo, real], ids=["octo", "real"])
+def test_the_order_of_sensors_apart_does_not_move_events(program, borehole):
+    """Nor that of the picks, nor that of the stations."""
+    picks, deep, table, _ = borehole
+    v = (6000.0, 3500.0)
+    both = pd.concat([picks, deep], ignore_index=True)
+    alone = program.associate(picks, table, v).origins[["latitude", "depth"]]
+    assert len(alone) == 1
+    for p in (both, both.iloc[::-1]):
+        for stations in (table, table.iloc[::-1]):
+            with pytest.warns(StationPositionWarning, match="location ''"):
+                got = program.associate(p, stations, v)
+            np.testing.assert_allclose(
+                got.origins[["latitude", "depth"]], alone, rtol=1e-12
+            )
+
+
+def test_station_tables_are_at_the_places_of_the_association(borehole):
+    """Whatever the order of the stations, also for picks of one sensor only."""
+    _, deep, table, model = borehole
+    options = {"depth_range": (0.0, 30e3)}
+    depths = []
+    for stations in (table, table.iloc[::-1]):
+        with pytest.warns(StationPositionWarning, match="12 station.*location ''"):
+            tables = octo.station_tables(model, stations, max_distance=65e3, **options)
+        with pytest.warns(StationPositionWarning):
+            got = octo.associate(deep, stations, tables, **options)
+        assert tables.n_padding == 1
+        depths.append(got.origins["depth"].tolist())
+    assert len(depths[0]) == 1 and depths[0] == depths[1]
 
 
 PROGRAMS = {

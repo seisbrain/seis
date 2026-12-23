@@ -463,7 +463,7 @@ fn associate<'py>(
         ("s_window", r.s_window),
         ("min_interevent_time", r.min_interevent_time),
         ("max_nearest_distance", to_m(r.max_nearest_distance)),
-        ("max_depth", to_m(c.max_depth)),
+        ("max_depth", to_m(r.max_depth)),
     ] {
         resolved.set_item(name, v)?;
     }

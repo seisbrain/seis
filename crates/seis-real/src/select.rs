@@ -375,11 +375,10 @@ impl Ctx<'_> {
         e.gap = gap(&backazimuth);
     }
 
-    /// Whether an event passes REAL's final thresholds (line 860).
-    fn passes(&self, e: &Clear) -> bool {
+    /// Whether an event passes REAL's final thresholds (line 860) but `std0`.
+    fn passes_but_spread(&self, e: &Clear) -> bool {
         e.count > 0
             && self.counts_pass(e.n_p, e.n_s, e.count as usize, e.n_both, e.weight)
-            && e.std <= self.config.std0
             && e.gap <= self.config.max_gap
     }
 }
@@ -522,13 +521,13 @@ pub(crate) fn count_apart(mut times: Vec<f64>, selected: &[Candidate], apart: f6
 
 /// The events of the selected candidates: their picks, after REAL's
 /// outlier, distance and duplicate selections, that pass its thresholds;
-/// longitudes in [−180, 180]. And the number of those dropped because their
-/// nearest station is too far.
+/// longitudes in [−180, 180]. And the numbers of those dropped because their
+/// nearest station is too far, and because of `std0` alone.
 pub(crate) fn collect(
     ctx: &Ctx,
     selected: &[Candidate],
     stations: &[Station],
-) -> (Vec<Clear>, usize) {
+) -> (Vec<Clear>, usize, usize) {
     let codes: Vec<Codes> = if ctx.legacy {
         let wn = stations
             .iter()
@@ -558,9 +557,12 @@ pub(crate) fn collect(
         resolve(&mut events);
     }
     events.par_iter_mut().for_each(|e| ctx.recount(e));
+    events.retain(|e| ctx.passes_but_spread(e));
+    let candidates = events.len();
+    events.retain(|e| e.std <= ctx.config.std0);
+    let spread = candidates - events.len();
     let events = events
         .into_iter()
-        .filter(|e| ctx.passes(e))
         .map(|mut e| {
             // (REAL relocates from the wrapped node; the default mode from
             // the node the picks were selected at, wrapping its output)
@@ -570,7 +572,7 @@ pub(crate) fn collect(
             e
         })
         .collect();
-    (events, far.into_iter().filter(|&f| f).count())
+    (events, far.into_iter().filter(|&f| f).count(), spread)
 }
 
 /// `lon` in [-180, 180), seis's convention; with `legacy`, REAL's one

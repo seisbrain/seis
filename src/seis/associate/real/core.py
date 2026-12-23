@@ -775,12 +775,12 @@ def associate(
         An Inventory (seis's or ObsPy's) or a station DataFrame
         (`seis.core.stations.channel_table()`). A station of the
         associator is a network and station code, at the receiver of its first
-        pick (`seis.core.stations.StationLookup`): two sensors of a station
+        location code in the epoch of its picks: two sensors of a station
         (location codes) count as one, and of their picks of one phase in one
         window that of the larger ``probability`` is used, else the earlier.
-        Picks without coordinates are left out with a `MissingStationWarning`,
-        and a station whose sensors are at different positions gives a
-        `StationPositionWarning`.
+        Picks without coordinates (`seis.core.stations.StationLookup`) are left
+        out with a `MissingStationWarning`, and picks of a sensor at another
+        position give a `StationPositionWarning`.
     velocity_model
         A ``(vp, vs)`` pair of velocities (m/s; straight rays), a 1D model
         with constant velocities (`seis.core.velocity.layered_model()`, or the
@@ -895,15 +895,16 @@ def associate(
     MissingStationWarning
         For picks at stations without coordinates.
     StationPositionWarning
-        For stations whose picks have receivers at different positions: that
-        of the first pick is used.
+        For stations with picks of receivers at different positions: that of
+        the first location code is used.
     MissingElevationWarning
         For stations without an elevation, taken at sea level.
     EventSkippedWarning
         When more than one in ten candidate events are left out by ``std0`` or
         ``nxd``, with the number by each.
     SearchEdgeWarning
-        For events at ``max_depth``, and for a ``max_depth`` of less than 500 m.
+        For events at the deepest depth searched (``max_depth``, or the last node
+        with ``sanum=0``), and for a ``max_depth`` of less than 500 m.
 
     Examples
     --------

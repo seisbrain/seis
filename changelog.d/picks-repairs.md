@@ -8,8 +8,8 @@
 
 ### Changed
 
-- For Octo and REAL a station is a network and station code. Two sensors of a station (location codes) no longer count as two stations in the minima and in `associated_station_count`, which made false events of P picks. The tables of `octo.station_tables` are named `NET.STA`, not `NET.STA.LOC`: compute those written before again.
+- For Octo and REAL a station is a network and station code. Two sensors of a station (location codes) no longer count as two stations in the minima and in `associated_station_count`, which made false events of P picks. The tables of `octo.station_tables` are named `NET.STA`, not `NET.STA.LOC`: compute those written before again. Where the sensors are at different positions, all three take the place of the first location code, whatever the order of picks and stations, and the `StationPositionWarning` names it.
 - `real.associate` has no limit `nxd` on the distance of the nearest station unless it is given, as the limit of 0.5 dropped most events under networks of a few km. `legacy_real=True` and `real.compat` keep REAL's 0.5.
-- `pick.polarity` leaves picks after the first motion `"undecidable"`, with a `SuspectPickWarning`: their polarities were those of a later swing. Refine such picks first (`pick.refine`).
+- `pick.polarity` leaves picks after the first motion `"undecidable"`, with a `SuspectPickWarning`: their polarities were those of a later swing. Refine such picks first (`pick.refine`). A pick without enough good record before it to tell gets no polarity, with a `PickSkippedWarning`.
 - `real.associate` refuses a `search_radius` below 100 m, which is one in REAL's degrees.
 - Of a station's picks of a phase within a window, `real.associate` takes the one of largest `probability`, whatever their order. REAL compares each only with the one before it, so that it could take a less probable one: `legacy_real=True` keeps that.

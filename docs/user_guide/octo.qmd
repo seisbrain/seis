@@ -22,7 +22,7 @@ cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
 ```
 
 - **Picks:** a pick table (network, station, location, channel, phase_hint and time columns, as `EventTables.picks` or `obsplus.picks_to_df`). P and S first arrivals count (`Pg`, `Sn`, ...); other picks are left out with a warning.
-- **Stations:** a network and station code. Two sensors of a station (location codes) count as one, and an event takes the earlier of their picks of a phase. Sensors at different positions give a `StationPositionWarning`.
+- **Stations:** a network and station code. Two sensors of a station (location codes) count as one, and an event takes the earlier of their picks of a phase. If they are at different positions, all are taken at the place of the first location code, with a `StationPositionWarning`: leave the sensor you did not pick out of the stations.
 - **Result:** always event tables (`seis.core.EventTables`), one event per association, with a preferred origin (method `octo`), its picks and arrivals, ready for any locator or relocator. `core.to_catalog` and `core.to_pydantic` convert them. Each pick keeps its `resource_id`, to join back to the input rows.
 - **Search volume:** the stations' extent plus `margin` m, `depth_range` m below sea level, in a transverse Mercator projection centred on the stations (`projection` to change it).
 - **Other layers:** `associate_tables` takes stations already in projected coordinates (id, x, y and depth in m, the depth below sea level of the receiver, not a channel table's burial depth) and `associate_arrays` arrays.
@@ -89,7 +89,7 @@ Options left `None` take `seis.associate.octo.DEFAULTS`; lengths in m, times in 
 | `min_interevent_time`, `max_pick_overlap` | 3, 4 | Events closer in time (s), or sharing more picks, are merged. |
 | `grid_spacing`, `solver` | 1000, `"plfd"` | Node spacing (m) and eikonal solver of tables from velocity models: `"plfd"` (Podvin–Lecomte finite differences) or `"fmm"` (fast marching). |
 
-Set `tolerance` and `pick_match_tolerance` from how well the model and the location predict arrival times (larger for a crude model or a sparse network); they are not windows for scoring automatic picks against reviewed ones. `depth_range` bounds the association only: a locator run afterwards can move depths outside it. S picks at the time of a P pick, as a [picker of horizontals](pick.qmd#phases) gives them, make the depths kilometres too shallow: a `SuspectPickWarning` tells when many of an association's S picks are such. The other settings are documented with [`associate_arrays`](../reference/associate.octo.associate_arrays.qmd).
+Set `tolerance` and `pick_match_tolerance` from how well the model and the location predict arrival times (larger for a crude model or a sparse network); they are not windows for scoring automatic picks against reviewed ones. `depth_range` bounds the association only: a locator run afterwards can move depths outside it. S picks at the time of a P pick, as a [picker of horizontals](pick.qmd#phases) gives them, make the depths kilometres too shallow: a `SuspectPickWarning` tells when many of an association's S picks are such. It compares them with the event found, so it can miss picks that have moved the event itself, as under a network of a few km. The other settings are documented with [`associate_arrays`](../reference/associate.octo.associate_arrays.qmd).
 
 ## Run PyOcto scripts
 

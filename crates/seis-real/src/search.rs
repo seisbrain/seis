@@ -360,7 +360,7 @@ pub(crate) fn search(ctx: &Ctx) -> (Vec<Candidate>, Vec<f64>) {
                     }
                 }
             }
-        } else if b.std > ctx.config.std0 && b.std < INVALID {
+        } else if b.std > ctx.config.std0 && b.std < INVALID && b.gap <= ctx.config.max_gap {
             spread.push(b.time);
         }
         // the initiating pick: REAL keeps it when the window removal took

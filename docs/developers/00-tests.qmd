@@ -38,7 +38,7 @@ The install compiles the Rust extension (a few minutes the first time). Run it a
 ## Run the tests
 
 ```bash
-pytest tests                          # every Python test
+pytest tests -n 4                     # every Python test, on four cores
 pytest tests/hash                     # one program
 cargo test --workspace --release      # the Rust tests
 ```
@@ -57,7 +57,7 @@ A switch is on for `1`, `true`, `yes` or `on`, off when unset, empty, `0`, `fals
 Pull requests must keep 100% Python line coverage (the wrappers of the original programs in `seis.test.reference` excluded) and 98% Rust line coverage, and pass the linters, as CI checks them:
 
 ```bash
-pytest tests --cov=src/seis --cov-report=
+pytest tests -n 4 --cov=src/seis --cov-report=
 coverage report --omit='src/seis/test/reference/*' --fail-under=100 --show-missing --skip-covered
 cargo llvm-cov --workspace --exclude seis-py --release --summary-only --fail-under-lines 98
 

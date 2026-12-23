@@ -133,7 +133,7 @@ jobs:
           uv venv --python 3.14 .venv
           uv pip install --python .venv -e ".[test,io]" --group dascore
       - name: test
-        run: .venv/bin/python -m pytest tests -q -ra -p no:cacheprovider --cov=src/seis --cov-report=
+        run: .venv/bin/python -m pytest tests -n 4 -q -ra -p no:cacheprovider --cov=src/seis --cov-report=
       - name: report
         run: |
           .venv/bin/python -m coverage report --omit='src/seis/test/reference/*' --show-missing --skip-covered \

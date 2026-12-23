@@ -528,10 +528,10 @@ def catalog_differential_times(
     station and phase in an event counts, `seis.core.select.first_picks()`),
     and at least ``min_observations`` of
     them. Picks of weight 0, such as those a locator rejected, are not used.
-    This is the rule of every pair selection in seis except
-    `seis.locate.hypodd.ph2dt_differential_times()`, which selects as
-    HypoDD's ph2dt does; `seis.waveform.correlation_differential_times()`
-    measures the same pairs by waveform cross-correlation.
+    `seis.waveform.correlation_differential_times()` measures the same pairs by
+    waveform cross-correlation. Take these pairs for GrowClust and for
+    correlations; for HypoDD take a few neighbors of each event, with
+    `seis.locate.hypodd.ph2dt_differential_times()`.
 
     A travel time is the pick time minus the origin time, exact to the
     nanosecond before the conversion to float.
@@ -642,7 +642,7 @@ def catalog_differential_times(
 
 def events_table(catalog) -> pd.DataFrame:
     """
-    Build the events table that `seis.locate.hypodd.relocate_tables()` takes.
+    The starting locations of the relocation programs.
 
     Parameters
     ----------

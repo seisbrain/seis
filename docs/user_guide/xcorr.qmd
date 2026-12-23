@@ -161,7 +161,7 @@ import seis.locate.hypodd as hdd
 import seis.io as sio
 
 _, ids = sio.number_events(cat)
-numbered = cc.assign(id_1=cc.event_id_1.map(ids), id_2=cc.event_id_2.map(ids))
+numbered = cc.assign(event_id_1=cc.event_id_1.map(ids), event_id_2=cc.event_id_2.map(ids))
 hdd.io.write_dt_cc(numbered, "dt.cc")                                    # HypoDD
 hdd.io.write_dt_cc(numbered.assign(weight=numbered.cc), "xcordata.txt")  # GrowClust, tdif_fmt 12
 ```

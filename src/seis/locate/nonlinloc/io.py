@@ -37,6 +37,7 @@ from seis.io._source import (
     write_bytes,
     write_text,
 )
+from seis.locate.nonlinloc.core import _model_error_replaced
 
 CONTROL_FIELDS = {k: tuple(v) for k, v in _nll.CONTROL_FIELDS.items()}
 """Field names of the parsed control statements, by keyword."""
@@ -150,9 +151,10 @@ def read_control_inputs(path=None, *, text: str | None = None, root=None) -> dic
         (``LOCPHASEID``) and ``locate``: keyword arguments of
         `locate_arrays()` from the ``LOC*`` statements and ``TRANS``,
         ``search_grid`` (``LOCGRID``, m), ``vp_vs_ratio`` (a positive
-        ``LOCMETH`` Vp/Vs ratio, else None) and ``phase_ids`` (empty without
-        ``LOCPHASEID``, as in NLLoc) included, or None if ``LOCGRID`` or
-        ``LOCSEARCH`` is missing.
+        ``LOCMETH`` Vp/Vs ratio, else None), ``sigma_time`` (None where a
+        ``LOCGAU2`` takes the place of ``LOCGAU``'s, as in NLLoc) and
+        ``phase_ids`` (empty without ``LOCPHASEID``, as in NLLoc) included, or
+        None if ``LOCGRID`` or ``LOCSEARCH`` is missing.
 
     Raises
     ------
@@ -189,6 +191,8 @@ def read_control_inputs(path=None, *, text: str | None = None, root=None) -> dic
             loc.pop("search_origin"),
             loc.pop("search_spacing"),
         )
+        if _model_error_replaced(loc["method"], loc["gau2"]):
+            loc["sigma_time"] = None  # as NLLoc: LOCGAU2 takes its place
     return out
 
 

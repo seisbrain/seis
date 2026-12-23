@@ -20,6 +20,14 @@ print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
 print(f"RMS residual {o.standard_error:.4f} s")
 ```
 
+Your own files go in the same way ([Your data](workflow.qmd#your-data)):
+
+```python
+import seis.io as sio
+
+located = hypo.locate(sio.read_events("picks.xml"), sio.read_stations("stations.xml"), "model.csv")
+```
+
 - **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); of each event, the first P and the first S at a station ([Check your picks](check_picks.qmd)); pick uncertainties, as standard deviations, become weight codes 0-4 through `weight_thresholds`; picks with an infinite or negative uncertainty are left out.
 - **Model:** a 1D model (`seis.core.velocity.layered_model`) or a file of one. For Hypoinverse's own model types, pass a P `CrustModel`: CRH (constant-velocity layers), CRT (travel-time table), CRL or CRV (velocity gradients); give S by `s_velocity_model`, or by `vp_vs_ratio` and `s_offset`.
 
@@ -29,12 +37,13 @@ print(f"RMS residual {o.standard_error:.4f} s")
 
 | Option | Default | Meaning |
 |---|---|---|
-| `trial_depth` | 5000.0 | Trial depth (m below the model top; below sea level for gradient models); a list tries each and keeps the best. An event with a catalog depth starts there instead, unless `use_catalog_trial=False`. A start within 200 m of a layer top is moved to 500 m below it, or below the next top if the layer is thinner than 1 km, because depths can get stuck there. Where depth is poorly resolved, the result can depend on the start: give several trial depths with `use_catalog_trial=False`. |
+| `trial_depth` | 5000.0 | Trial depth (m below the model top; below sea level for gradient models); a list tries each and keeps the best. An event with a catalog depth starts there instead, unless `use_catalog_trial=False`. A start within 200 m of a layer top is moved to 500 m below it, or below the next top if the layer is thinner than 1 km, because depths can get stuck there. The result can depend on the start, above all of [shallow events](#shallow-events): give several trial depths with `use_catalog_trial=False`, as an event's own depth replaces them. |
 | `fix_depth` | False | Hold the depth at the trial depth. |
 | `use_catalog_trial` | True | Start at each event's origin, else below the station with the earliest weighted P. |
 | `min_picks` | 4 | Fewest weighted readings to locate. |
 | `vp_vs_ratio` | 1.73 | S time = `vp_vs_ratio` × P time + `s_offset`, for a `CrustModel` without `s_velocity_model`. |
 | `weight_thresholds` | (0.05, 0.1, 0.2, 0.4) | Uncertainty limits (s, one standard deviation) of weight codes 0-3; larger is code 4 (unused). |
+| `reading_error` | 0.1 | Error of a pick (s) from which ERH and ERZ are computed, whatever the picks' own uncertainties. |
 | `distance_weighting`, `residual_weighting` | see `DEFAULTS` | Down-weighting of far stations and large residuals. |
 
 Every option, with its unit, is in [`seis.locate.hypoinverse.locate`](../reference/locate.hypoinverse.locate.qmd).
@@ -43,7 +52,26 @@ The default `distance_weighting`, `(4, 50000.0, 1.0, 3.0)`, is for a dense local
 
 ## Read the results
 
-Each located event gets a new preferred origin (RMS in `quality.standard_error`, ERH, the horizontal error, in `origin_uncertainty.horizontal_uncertainty`, ERZ, the depth error, in `depth_errors.uncertainty`) whose arrivals carry residual, weight, distance, azimuth and takeoff angle. `hypo.origin_table` adds Hypoinverse's own values as columns:
+Each located event gets a new preferred origin (RMS in `quality.standard_error`, ERH, the horizontal error, in `origin_uncertainty.horizontal_uncertainty`, ERZ, the depth error, in `depth_errors.uncertainty`) whose arrivals carry residual, weight, distance, azimuth and takeoff angle.
+
+::: {.callout-important}
+## What ERH and ERZ leave out
+
+They are one standard deviation, from the geometry, `reading_error` and the RMS residual. The uncertainties of your picks change only their weights. Errors of the velocity model, of Vp/Vs, of station delays and of a depth found from a bad start are not in them, and the quality grade does not show them either. On made-up events at 14 stations with P and S picks (60 for each row):
+
+| Data | Median depth error | Median ERZ | Depths within one ERZ |
+|---|---|---|---|
+| Right model, picks good to 0.05 s (P) and 0.1 s (S) | 0.4 km | 0.7 km | 80 % |
+| Right model, picks good to 0.2 s | 1.1 km | 0.9 km | 48 % |
+| Vp/Vs of 1.68 for a true 1.75 | 2.6 km | 0.8 km | 8 % |
+| Velocities 5 % too high | 1.1 km | 0.8 km | 37 % |
+| Station delays of 0.2 s (one standard deviation) left out | 2.7 km | 0.8 km | 20 % |
+| No station within some 40 km | 2.1 km | 0.9 km | 55 % |
+
+For picks worse than 0.1 s, raise `reading_error` to their error. For the rest, locate with other plausible models, [check the station residuals](#station-residuals) and [the depths](#unresolved-depths).
+:::
+
+`hypo.origin_table` adds Hypoinverse's own values as columns:
 
 ```{python}
 table = hypo.origin_table(located)
@@ -64,7 +92,7 @@ table[["event_id", "depth", "model_depth", "depth_datum", "remark", "quality"]].
 | C | < 0.50 s, ≤ 5000 m | ≥ 6, ≤ 180°, ≤ 50 000 m |
 | D | otherwise | otherwise |
 
-Warnings: `MissingStationWarning`, `MissingElevationWarning`, `PickSkippedWarning` (rejected, no time, an unknown phase, or over 6 minutes from the reference minute), `DuplicatePickWarning`, `LocationFailedWarning` ([Warnings](basics.qmd#warnings)).
+Warnings: `MissingStationWarning`, `MissingElevationWarning`, `PickSkippedWarning` (rejected, no time, an unknown phase, or over 6 minutes from the reference minute), `DuplicatePickWarning`, `LocationFailedWarning`, `LocalMinimumWarning` ([below](#shallow-events)) ([Warnings](basics.qmd#warnings)).
 
 ## Find the events that were not located {#relocated-or-unchanged}
 
@@ -89,6 +117,58 @@ print(out.events.loc[kept, "event_id"].tolist())
 
 A located event's preferred origin has a new id and method `smi:local/seis/method/hypoinverse`.
 
+## Find outliers
+
+The residual weighting gives readings that do not fit no weight, and no warning says so. List them, as a wrong pick or phase is best corrected:
+
+```{python}
+new = located.events["preferred_origin_id"]
+picks = located.picks[["event_id", "resource_id", "network", "station"]]
+arrivals = located.arrivals[located.arrivals["origin_id"].isin(new)].merge(
+    picks.rename(columns={"resource_id": "pick_id"}), on=["event_id", "pick_id"]
+)
+arrivals.loc[
+    (arrivals["time_weight"] == 0) | (arrivals["time_residual"].abs() > 0.5),
+    ["event_id", "network", "station", "phase", "time_residual", "time_weight"],
+]
+```
+
+The example has none. With P and S exchanged at 2 of 14 stations, only 32 % of the depths were within one ERZ.
+
+## Shallow events, and depths from a wrong start {#shallow-events}
+
+The iterations can stop kilometres from the right depth, as the original's do. This is usual for shallow events, and only sometimes a large ERZ or a grade C shows it. The events here are at depths of 20 to 300 m:
+
+```{python}
+import numpy as np
+import pandas as pd
+
+from seis.core import velocity
+
+vp = np.array([4500.0, 5600.0, 6100.0, 6700.0, 7900.0])
+model = velocity.layered_model([0.0, 3000.0, 10_000.0, 20_000.0, 32_000.0], vp, vp / 1.75)
+shallow = examples.make_synthetic(
+    n_events=8, n_stations=14, model=model, station_radius=60_000.0,
+    depth_range=(20.0, 300.0), pick_noise=0.03, seed=5,
+)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", sw.LocalMinimumWarning)
+    one = hypo.locate(shallow.catalog, shallow.inventory, model, use_catalog_trial=False)
+several = hypo.locate(
+    shallow.catalog, shallow.inventory, model,
+    use_catalog_trial=False, trial_depth=[500.0, 5000.0, 12000.0],
+)
+columns = ["depth", "depth_uncertainty", "standard_error", "quality"]
+pd.concat(
+    {"one start": hypo.origin_table(one)[columns], "several": hypo.origin_table(several)[columns]},
+    axis=1,
+).round(2)
+```
+
+`hypo.locate` tries a start 500 m and one 12 km below the model top for every event with a free depth. Where one of them ends more than 1 km away with an RMS at least a fifth lower, a `LocalMinimumWarning` names the event and both depths; the result stays that of `trial_depth`. No warning is no proof: a wrong model or few stations can leave depths that fit equally well.
+
+The best of several starts is not always better. With a right model and noisy picks it moved 6 of 60 ordinary events by more than 2 km, most of them away from the truth, as an RMS less than a tenth lower decides. So use it for the events that the warning names, and compare the depths with what you know of the area.
+
 ## Check unresolved depths {#unresolved-depths}
 
 Remark `-` means the depth was held or some direction (often the depth) was not resolved; check `depth_uncertainty` and the geometry of those events:
@@ -99,11 +179,9 @@ inspect = table[table["remark"] == "-"]
 print(len(inspect), "events to inspect")
 ```
 
-A poorly constrained depth can also come out without a remark: locate from several trial depths, and distrust a wide spread:
+A depth can also be wrong without a remark, with a small ERZ and grade A or B. Locate from several trial depths, a shallow one among them, and distrust a wide spread:
 
 ```{python}
-import pandas as pd
-
 depths = pd.concat(
     {
         z: hypo.origin_table(
@@ -112,7 +190,7 @@ depths = pd.concat(
                 use_catalog_trial=False, trial_depth=z,
             )
         ).set_index("event_id")["depth"]
-        for z in (2000.0, 5000.0, 10000.0)
+        for z in (500.0, 2000.0, 5000.0, 10000.0)
     },
     axis=1,
 )
@@ -196,6 +274,8 @@ b = hypo.origin_table(hypo.locate(ex.catalog, stations, moved))
 print(a["depth"].equals(b["depth"]))  # the shift changes nothing
 print(a["depth_datum"].max())  # no source above 2000 m elevation
 ```
+
+Relief between the stations shifts the locations: with elevations between 0 and 2500 m, 60 made-up events had a median depth error of 1.5 km and a median ERZ of 0.8 km. Give elevation corrections as `delays`, or use [NonLinLoc](nonlinloc.qmd).
 
 For sources above the stations (a mine level, a volcano), use [NonLinLoc](nonlinloc.qmd), which places the stations at their elevations.
 

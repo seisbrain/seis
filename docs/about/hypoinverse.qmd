@@ -148,12 +148,35 @@ print(f"{out['rms'][0]:.6f} {np.sqrt(np.sum((w * r) ** 2) / np.sum(w**2)):.6f}")
 - **Robustness:** no array limits (the original reads only the first 20 layers of a CRH model and ignores the rest); bad data or an uncomputable travel time fails one event, not the run; iterations always end (a guard 100 iterations after `max_iterations`).
 - **Added:** several trial depths per call; independent P and S station `delays` (with a separate S model the original locates S readings with the P delays), named by station code or `NET.STA` as NonLinLoc's, a station not among the stations raising `ValueError`; networks across the antimeridian; both the depth below sea level and the model depth are reported (no `GEO` switch).
 - **Trial depths near a layer top:** a free trial depth within 200 m of a layer top, also one from an event's own origin, starts 500 m below it; of two such tops the deeper one counts. If the layer there is thinner than 1 km, the start is below the next top instead (once), or in the middle of the next layer if that is thin too. Hypoinverse starts at the trial depth itself, where rays to distant stations may have no depth derivative, so that the depth never moves. `legacy_hypoinverse141` and fixed depths start as given.
+- **A second look at free depths:** the iterations can stop at a depth kilometres wrong, as the original's do: of 20 events at depths up to 300 m with noisy picks, both programs placed the median event more than 8 km too deep. `locate` starts each event again 500 m and 12 km below the model top and gives a `LocalMinimumWarning` where that lowers the RMS by a fifth or more at a depth more than 1 km away, with as many weighted readings (one less at most); the result stays Hypoinverse's ([why](#one-start-or-three)). On 1,320 made-up events in 22 situations it named some 150, nine in ten of them more than 1 km wrong; on the 180 ordinary ones among them it named none. The two starts take about twice the time of the location itself, a tenth or less of a call.
 - **Station elevation:** each channel is given the elevation of its sensor, the inventory's elevation less its burial depth, in the channel's epoch at the pick time (see [Stations](../user-guide/basics.qmd#stations)); the depth datum is computed from these elevations.
 - **Defaults:** `seis.locate.hypoinverse.DEFAULTS` differs from Hypoinverse's (`hypo.HYPOINVERSE_DEFAULTS`) in `trial_depth` (5000 m, not 7000 m) and `reading_error` (0.10 s, not 0.15 s).
 - **Pick weights:** uncertainties follow seis's shared rule (the uncertainty, else the mean of both bounds, else the one given, converted from its confidence level to one standard deviation); picks with an infinite or negative uncertainty are left out with a warning; `weight_thresholds` must be 1 to 4 finite, non-negative, increasing values. ERZ is recorded at the one-sigma confidence level (68.27), ERH without a level; a held or unsolved depth or epicentre, which Hypoinverse gives its placeholder error of 31.61 km (a variance of 999 km²), gets no uncertainty in the catalog (the raw value stays in the result table).
 - `legacy_hypoinverse141=True` restores the truncation, rounding and four travel-time bugs.
 
 Each difference, with the original routine and the test that shows it: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hypoinverse/PORTING.md).
+
+### One start or three {#one-start-or-three}
+
+One start stays the default, as in the original, because the lowest RMS of three moves well located events too and is not always the better depth: with velocities 5 % too high it spoils 13 depths and repairs 1. The table compares the default start (5000 m) with the lowest RMS of starts at 500, 5000 and 12 000 m. *Moved* counts the events whose depth changes by more than 2 km, *bad* those more than 2 km wrong from one start, *repaired* the bad ones that three starts bring within 1 km of the truth, and *spoiled* those within 1 km from one start that three take more than 2 km away.
+
+The data are made up, 60 events for each row: three networks of 14 stations within 40 km and 20 events each, at depths of 3.5 to 18 km, P and S times in a model of five layers, with noise of 0.05 s (P) and 0.1 s (S) unless stated.
+
+| Made-up events | Moved | Bad | Repaired | Spoiled |
+|---|---|---|---|---|
+| Right model | 6 | 3 | 0 | 3 |
+| Right model, noise 0.2 s | 5 | 12 | 0 | 1 |
+| Right model, noise 0.01 s | 0 | 0 | 0 | 0 |
+| Depths of 0 to 300 m | 48 | 49 | 48 | 0 |
+| P and S exchanged at 2 stations | 33 | 32 | 24 | 0 |
+| Stations on one side | 29 | 32 | 11 | 3 |
+| Stations 48 to 80 km from the centre | 15 | 30 | 4 | 3 |
+| One pick wrong by 10 s | 17 | 13 | 9 | 3 |
+| Velocities 5 % too high | 28 | 20 | 1 | 13 |
+| Vp/Vs of 1.68 for a true 1.75 | 12 | 41 | 1 | 2 |
+| 12 more cases together (720 events): few stations, P only, other wrong models, station delays, outliers | 115 | 282 | 28 | 21 |
+
+In a real catalog, some 120 events of the [Green River study](../case-studies/green-river-wyoming.qmd), Wyoming, with the picks of the University of Utah Seismograph Stations, whose true depths are not known, 33 to 47 events move by more than 2 km, depending on `distance_weighting` and `use_catalog_trial`. Three starts take the location itself from 3.5 to 4.9 ms there to 9.5 to 11.2 ms, in a call of 127 to 160 ms.
 
 ## Controls of the original
 

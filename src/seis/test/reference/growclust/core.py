@@ -20,7 +20,7 @@ from seis.core._relative import (
     event_numbers,
     station_codes,
 )
-from seis.core.velocity import check_layered_model, layer_nodes, layered_model
+from seis.core.velocity import _nodes, check_layered_model
 from seis.exceptions import ProgramError
 from seis.test.reference import km_model
 from seis.test.reference._events import attach_origin, make_origin, reference_origin
@@ -196,12 +196,9 @@ def datum_model(velocity_model: pd.DataFrame, datum_km: float) -> pd.DataFrame:
     tops = [float(d) for d in model["depth"].values]
     # The last layer starting at or above the datum (the first if none).
     first = max([k for k, d in enumerate(tops) if d <= top], default=0)
-    return layered_model(
-        np.array([top, *tops[first + 1 :]]),
-        model["vp"].values[first:],
-        model["vs"].values[first:],
-        name=model.attrs.get("name", "seis"),
-    )
+    below = model[first:].reset_index(drop=True)
+    below.loc[0, "depth"] = top
+    return below
 
 
 def write_inputs(
@@ -336,8 +333,8 @@ def write_inputs(
         float(velocity_model["depth"].values[-1]) / 1000.0 + 10.0,
     )
     model = datum_model(velocity_model, datum_km)
-    depth, vp = layer_nodes(model, bottom, "P")
-    _, vs = layer_nodes(model, bottom, "S")
+    depth, vp = _nodes(model, bottom, "P")
+    _, vs = _nodes(model, bottom, "S")
     with open(os.path.join(workdir, "vzmodel.txt"), "w") as fh:
         for d, p, s in zip(depth + datum_km, vp, vs, strict=True):
             fh.write(f"{d:.17g} {p:.17g} {s:.17g}\n")

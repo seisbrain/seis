@@ -70,7 +70,6 @@ fuzz_target!(|data: &[u8]| {
         model,
         cluster: b.below(3),
         event_ids: if b.u8() < 32 { vec![1, 2] } else { Vec::new() },
-        lsqr_errors: b.bool(),
     };
     let ct = use_ct.then(|| ct.view());
     let cc = use_cc.then(|| cc.view());

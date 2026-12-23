@@ -156,6 +156,9 @@ class TestSampling:
         np.testing.assert_allclose(got[0, ~gone], want[0, ~gone], atol=0.05)
         assert np.isnan(got[1]).all()
         np.testing.assert_array_equal(got[2], want[2])
+        single = patch.update(data=data.astype("f4"))
+        single = single.interpolate(time=time, method="lanczos").data
+        assert np.isnan(single[1]).all() and not np.isnan(single[2]).any()
 
     def test_interpolate_waits(self, tmp_path):
         """On a lazy spool, whose refusal names the patch."""

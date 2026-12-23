@@ -237,6 +237,14 @@ def data():
     return noisy, st, starts, wf.correlation_differential_times(noisy, st)
 
 
+def test_no_records_at_all(data):
+    """All pairs are counted, none measured."""
+    noisy, *_, alone = data
+    with pytest.warns(MissingWaveformWarning, match="without any record"):
+        out = wf.correlation_differential_times(noisy, obspy.Stream())
+    assert out.empty and list(out) == list(alone)
+
+
 class TestInstruments:
     """The two records of a pair come from one instrument of the station."""
 
@@ -350,6 +358,12 @@ class TestInstruments:
         want = wf.correlation_differential_times(noisy, second, **kw)
         out = wf.correlation_differential_times(noisy, fits + second, **kw)
         pd.testing.assert_frame_equal(out, want)
+        # Nor does a piece of the same channel in which the pick is farther
+        # from the ends.
+        good, piece = self.around(noisy, st, 0.6, 1.5), self.around(noisy, st, 0.8, 0.8)
+        for records in (good + piece, piece + good):
+            out = wf.correlation_differential_times(noisy, records)
+            pd.testing.assert_frame_equal(out, data[-1])
         # Without another the reason is the window.
         with pytest.warns(MissingWaveformWarning, match="outside its record"):
             assert wf.correlation_differential_times(noisy, short).empty

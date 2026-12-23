@@ -565,13 +565,16 @@ class Lanes:
         lane, index = self.holding(lanes, [pick[-1]])
         return int(lane[0]), float(index[0])
 
-    def holding(self, lanes: Collection[int], times) -> tuple[np.ndarray, np.ndarray]:
-        """The one of ``lanes`` that holds each of ``times`` (ns) farthest from
-        its ends, the first of equals, and the sample position in it: -1 and
-        NaN if none does."""
+    def holding(
+        self, lanes: Collection[int], times, window: tuple[float, float] = (0.0, 0.0)
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """The one of ``lanes`` that holds each of ``times`` (ns), and the
+        ``window`` around it (s before and after), farthest from its ends, the
+        first of equals, and the sample position in it: -1 and NaN if none holds
+        the time."""
         times, of = (np.asarray(x, dtype=np.int64) for x in (times, lanes))
         lane, index = np.full(len(times), -1), np.full(len(times), np.nan)
-        margin = np.full(len(times), -1.0)
+        margin = np.full(len(times), -np.inf)
         order = np.argsort(times)
         # (an end can be rounded down)
         a = np.searchsorted(times[order], self.start[of])
@@ -582,8 +585,9 @@ class Lanes:
             here = (times[at] - self.start[k]) * rate / 1e9 * self.speed[k]
             # (or up, beyond the last sample)
             here = np.where(times[at] <= self.end[k], np.minimum(here, last), here)
-            room = np.minimum(here, last - here) / rate
-            better = (room >= 0.0) & (room > margin[at])
+            before, after = here / rate, (last - here) / rate
+            room = np.minimum(before - window[0], after - window[1])
+            better = (before >= 0.0) & (after >= 0.0) & (room > margin[at])
             best = at[better]
             lane[best], index[best], margin[best] = k, here[better], room[better]
         return lane, index

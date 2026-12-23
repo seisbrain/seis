@@ -456,7 +456,7 @@ def correlation_differential_times(
     kept[trace_1[both]] = kept[trace_2[both]] = True
     asked = np.union1d(held.trace[held.own], np.flatnonzero(kept))
     lanes.check_codes(asked[asked >= 0])
-    place = np.cumsum(kept) - 1
+    place = np.append(np.cumsum(kept) - 1, -1)  # (-1 of no record stays)
     trace_1, trace_2 = (np.where(both, place[t], -1) for t in (trace_1, trace_2))
     lanes = lanes.take(kept)
     index_1, index_2 = held.index[at_1, one_1], held.index[at_2, one_2]
@@ -558,6 +558,7 @@ def _held(
     for row, key in enumerate(zip(*codes, letters, strict=True)):
         alike.setdefault(key, []).append(row)
     names: dict[tuple, int] = {}
+    around = window[0] + window[2], window[1] + window[2]
     for (*site, location, code, components), alike_rows in alike.items():
         rows = np.array(alike_rows)
         held.sensor[rows] = sensors.get(tuple(site), -1)
@@ -568,7 +569,7 @@ def _held(
             of = np.array(lanes.on_channel((*site, "", "", 0), letter), dtype=np.int64)
             for i in np.unique(instrument[of]):
                 held.trace[rows, i, j], held.index[rows, i, j] = lanes.holding(
-                    of[instrument[of] == i], times[rows]
+                    of[instrument[of] == i], times[rows], around
                 )
     # (whole samples as the kernel counts them, halves up)
     there = np.nonzero(held.trace >= 0)

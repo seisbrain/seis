@@ -7,7 +7,7 @@
 //! hypo_fault_imaging 0.1.1 (Sandro Truttmann, GPL-3.0).
 
 use rayon::prelude::*;
-use seis_check::{Result, all_finite, each, positive, require, require_len, within};
+use seis_check::{Result, all_finite, between, each, positive, require, require_len, within};
 use seis_core::geo::{WGS84_A, WGS84_E2, local_axes, wrap360};
 use seis_core::geom::{Vec3, cross, dot, mean_axis, norm, symmetric_eigen3};
 use seis_core::neighbors::PointGrid;
@@ -88,7 +88,7 @@ impl Params {
         require("min_events", n, n >= 4, "must be at least 4")?;
         positive("min_planarity", self.min_planarity)?;
         within("n_trials", self.n_trials, 1, 1_000_000)?;
-        within("confidence_level", self.confidence_level, 1.0, 100.0).map(drop)
+        between("confidence_level", self.confidence_level, 0.0, 100.0).map(drop)
     }
 }
 
@@ -702,7 +702,7 @@ pub(crate) mod tests {
                 "confidence_level",
                 9.0,
                 Params {
-                    confidence_level: 101.0,
+                    confidence_level: 100.0,
                     ..EXACT
                 },
             ),

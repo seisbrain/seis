@@ -6,8 +6,8 @@
 //! holds it as `#[error(transparent)] Check(#[from] CheckError)`, and the
 //! bindings raise it as ``ValueError``.
 //!
-//! * Scalars: [`finite`], [`positive`], [`nonnegative`], [`within`], or
-//!   [`require`] with any other rule.
+//! * Scalars: [`finite`], [`positive`], [`nonnegative`], [`within`],
+//!   [`between`], or [`require`] with any other rule.
 //! * Columns: [`require_len`], [`all_finite`], [`check_indices`], or
 //!   [`each`] with any other rule. [`Rows`] checks the columns of a table
 //!   against its number of rows, and that number against a limit.
@@ -142,6 +142,13 @@ pub fn within<T: PartialOrd + Display>(name: &str, value: T, low: T, high: T) ->
     } else {
         Err(CheckError::value(name, format!("must be from {low} to {high}")).got(value))
     }
+}
+
+/// `value`, if it is above `low` and below `high` (NaN is not).
+pub fn between<T: PartialOrd + Display>(name: &str, value: T, low: T, high: T) -> Result<T> {
+    let rule = format!("must be above {low} and below {high}");
+    let ok = low < value && value < high;
+    require(name, value, ok, &rule)
 }
 
 /// Error unless the `len` values of `name` are `expected`.
@@ -288,6 +295,14 @@ mod tests {
         assert_eq!(nonnegative("x", 0.0), Ok(0.0));
         assert_eq!(within("x", 1, 1, 3), Ok(1));
         assert_eq!(within("x", 0.5, 0.0, 0.5), Ok(0.5));
+        assert_eq!(between("x", 1, 0, 2), Ok(1));
+        for level in [0.0, 100.0, f64::NAN] {
+            let rule = "confidence_level: must be above 0 and below 100, got";
+            assert_eq!(
+                message(between("confidence_level", level, 0.0, 100.0)),
+                format!("{rule} {level}")
+            );
+        }
         assert_eq!(message(finite("x", f64::NAN)), "x: must be finite, got NaN");
         assert_eq!(
             message(positive("dt", 0.0)),

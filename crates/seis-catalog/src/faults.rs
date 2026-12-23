@@ -15,7 +15,7 @@ use std::cmp::Ordering;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use rayon::prelude::*;
-use seis_check::{Result, positive, require, within};
+use seis_check::{Result, between, positive, require, within};
 use seis_core::geo::{WGS84_A as A, WGS84_E2 as E2, local_axes};
 use seis_core::geom::{Vec3, cross, dot, norm};
 use seis_core::neighbors::PointGrid;
@@ -82,7 +82,7 @@ impl Params {
         require("max_separation", far, far > 0.0, "must be positive")?;
         positive("min_planarity", self.min_planarity)?;
         within("n_trials", self.n_trials, 1, 1_000_000)?;
-        within("confidence_level", self.confidence_level, 1.0, 100.0).map(drop)
+        between("confidence_level", self.confidence_level, 0.0, 100.0).map(drop)
     }
 }
 

@@ -119,7 +119,8 @@ def stress_tensor(
         Bootstrap samples: as many mechanisms as given, drawn with
         replacement. 0 gives no uncertainties.
     confidence_level : float, default 95
-        The percentage of the samples that the uncertainties hold.
+        The percentage of the samples that the uncertainties hold, above 0 and
+        below 100.
     seed : int, default 0
         Seed of the bootstrap samples.
     max_iterations : int, default 0
@@ -264,7 +265,8 @@ def stress_field(
         as large as the ``damping`` takes them to be. 0 gives no
         uncertainties.
     confidence_level : float, default 95
-        The percentage of the samples that the uncertainties hold.
+        The percentage of the samples that the uncertainties hold, above 0 and
+        below 100.
     seed : int, default 0
         Seed of the bootstrap samples, and of the mechanisms left out in turn
         to choose the ``damping``. The order of the events can change which

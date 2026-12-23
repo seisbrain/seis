@@ -134,7 +134,7 @@ def event_planes(
         events after it.
     confidence_level : float, optional
         The percentage of the normals of the samples that
-        ``normal_uncertainty`` holds (default 95).
+        ``normal_uncertainty`` holds, above 0 and below 100 (default 95).
     horizontal_uncertainty, depth_uncertainty : float, optional
         One standard deviation (m) of the epicentre in any direction, and of
         the depth, for events without their own. 0 is an exact location.
@@ -291,7 +291,7 @@ def fault_planes(
         nothing.
     confidence_level : float, optional
         The percentage of the normals of the trials that
-        ``normal_uncertainty`` holds (default 95).
+        ``normal_uncertainty`` holds, above 0 and below 100 (default 95).
     horizontal_uncertainty, depth_uncertainty : float, optional
         One standard deviation (m) of the epicentre in any direction, and of
         the depth, for events without their own. 0 is an exact location.

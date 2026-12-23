@@ -324,15 +324,17 @@ def test_groups_without_a_stress():
     """Two mechanisms determine none alone, but do beside a neighbour."""
     _, planes, group = field([40, 2, 2], 0)
     given = np.array(["many", "beside", "alone"], dtype=object)[group]
-    with pytest.warns(PoorFitWarning, match="1 group.*no stress: alone$"):
-        stress, chosen, _ = satsi.stress_field(
-            tables(*planes), groups=labels(given), neighbors=[("many", "beside")]
-        )
+    stress, chosen, _ = satsi.stress_field(
+        tables(*planes), groups=labels(given), neighbors=[("many", "beside")]
+    )
     values = stress[VALUES[1:-2]].isna()
     assert values.all(axis=1).tolist() == [False, False, True]
     assert values.any(axis=1).tolist() == [False, False, True]
     assert chosen["misfit_angle"].isna().tolist() == [False] * 42 + [True] * 2
     assert cones(stress)[1, 0] > cones(stress)[0, 0]
+    _, planes, group = field([2, 2], 0)
+    with pytest.warns(PoorFitWarning, match="2 group.*no stress, and none with one: "):
+        satsi.stress_field(tables(*planes), groups=labels(group))
 
 
 def test_too_many_mechanisms_on_one_plane():

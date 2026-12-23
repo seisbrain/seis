@@ -18,6 +18,7 @@ from seis.core._params import Defaults, check_settings
 from seis.core.stations import StationsLike
 from seis.core.velocity import layer_nodes
 from seis.source.hash._catalog import (
+    PROGRAM,
     check_sp_ratios,
     collect,
     mechanism_rows,
@@ -227,14 +228,14 @@ def run(
         **params,
     )
     ids = ev["event_id"].to_numpy(dtype=object)
-    _warn.warn_events(
-        FitFailedWarning,
-        "without a mechanism",
-        [
-            f"{ids[i]} ({_failure(out, i, options)})"
-            for i in np.flatnonzero(out["status"])
-        ],
-    )
+    failed = np.flatnonzero(out["status"])
+    why = [_failure(out, i, options) for i in failed]
+    if len(failed) == len(ids):
+        _warn.warn_events(
+            FitFailedWarning,
+            "without a mechanism, and none with one",
+            [f"{e} ({w})" for e, w in zip(ids, why, strict=True)],
+        )
     _warn_narrow_rays(out, ids)
     _warn_fixed_depths(ev, out["status"] == 0, traced)
     # (HASH v1.2's misfit is that of another mechanism)
@@ -250,7 +251,14 @@ def run(
         ],
     )
     rows = mechanism_rows(inputs, _solutions(out))
-    return T.output_results(catalog, inputs.tables, {"focal_mechanisms": rows})
+    notes = T.new_rows(
+        "events",
+        PROGRAM,
+        event_id=ids[failed],
+        comments=[(f"HASH: no mechanism ({w})",) for w in why],
+    )
+    results = {"focal_mechanisms": rows, "events": notes}
+    return T.output_results(catalog, inputs.tables, results)
 
 
 def _failure(out: dict, i, options: dict) -> str:
@@ -338,8 +346,8 @@ def focal_mechanisms(
     Catalog or EventTables
         The catalog, of the kind given, with the mechanisms: the planes, the P, T
         and N axes, the ``quality`` (A to D), ``probability`` and ``misfit``.
-        The likeliest of an event is its preferred one. Events without one are
-        named in a warning.
+        The likeliest of an event is its preferred one. An event without one has a
+        comment that says why.
 
     Examples
     --------

@@ -561,7 +561,7 @@ def test_missing_onset_and_distance(with_arrivals):
             assert not any(counts), (onset, counts)
     assert both[None] == both["impulsive"] != both["emergent"]
     # Distances: none within 1000 m, unless missing.
-    with pytest.warns(FitFailedWarning):
+    with pytest.warns(FitFailedWarning, match="and none with one"):
         far = focal_mechanisms(base, max_station_distance=1000.0, **kw)
     assert not any(ev.focal_mechanisms for ev in far)
     cat = base.copy()
@@ -640,19 +640,18 @@ def test_nan_uncertainties_are_missing(dataset, with_arrivals):
 
 
 def test_infinite_uncertainties_fail_the_event(dataset, with_arrivals):
-    """An infinite uncertainty is invalid: quality F and a warning."""
+    """An infinite uncertainty is invalid: quality F and a comment."""
     value = float("inf")
     cat = to_catalog(with_arrivals.catalog)[:2]
     cat[0].preferred_origin().arrivals[0].takeoff_angle_errors.uncertainty = value
-    invalid = rf"{cat[0].resource_id} \(F: {STATUS[4]}\)"
-    with pytest.warns(FitFailedWarning, match=invalid):
-        out = focal_mechanisms(cat, n_trials=8)
+    invalid = f"HASH: no mechanism (F: {STATUS[4]})"
+    out = focal_mechanisms(cat, n_trials=8)
+    assert out[0].comments[-1].text == invalid
     assert not out[0].focal_mechanisms and out[1].focal_mechanisms
     cat = to_catalog(dataset.catalog)[:2]
     cat[0].preferred_origin().depth_errors.uncertainty = value
-    invalid = rf"{cat[0].resource_id} \(F: {STATUS[4]}\)"
-    with pytest.warns(FitFailedWarning, match=invalid):
-        out = focal_mechanisms(cat, dataset.inventory, dataset.model, n_trials=8)
+    out = focal_mechanisms(cat, dataset.inventory, dataset.model, n_trials=8)
+    assert out[0].comments[-1].text == invalid
     assert not out[0].focal_mechanisms and out[1].focal_mechanisms
 
 
@@ -850,16 +849,15 @@ def test_warnings(dataset):
             n_trials=10,
             settings={"dep2": 20000.0},
         )
-    assert len(record) == 3
+    assert len(record) == 2
     skipped = one_warning(record, EventSkippedWarning)
     assert skipped.startswith("4 event(s) left out")
     assert f"{ids[2]} (below the takeoff tables)" in skipped
     assert f"{ids[3]} (origin without latitude, longitude or depth)" in skipped
     assert f"{cat[5].resource_id} (no origin)" in skipped
-    failed = one_warning(record, FitFailedWarning)
-    assert failed == (
-        f"1 event(s) without a mechanism: {ids[0]} (F: {STATUS[1]}, 3 of min_picks 8)"
-    )
+    [comment] = out[0].comments[len(cat[0].comments) :]
+    assert comment.text == f"HASH: no mechanism (F: {STATUS[1]}, 3 of min_picks 8)"
+    assert len(out[1].comments) == len(cat[1].comments)
     clamped = one_warning(record, AdjustedWarning)
     assert clamped.startswith(
         f"1 event(s) with trial depths below the takeoff tables: {ids[1]} ("

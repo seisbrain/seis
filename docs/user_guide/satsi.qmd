@@ -209,7 +209,7 @@ For a map of S1 itself, take `s1_azimuth`, `s1_plunge` and `s1_uncertainty`.
 - **How strongly neighbours are drawn together.** By default `stress_field` tries many values of the `damping` and takes the one that predicts best the slips of mechanisms left out. `trade_off` lists them all, and `stress.attrs["damping"]` is the one taken. `damping=0` inverts each cell alone, which tells what the neighbours did.
 - **Uncertainties** include how far a stress may lie from what its neighbours suggest. They held a known stress in the cells of made-up regions also where it turned from cell to cell ([numbers](../about/satsi.qmd#fields)). A cell whose events are all on one fault has wide ones if its neighbours have other faults and the errors of its mechanisms are about 5°. With errors of 10° this holds only for a plain single fault, not for a cluster with some scatter; otherwise they are much too small ([why](../about/satsi.qmd#many-groups)). At the edges of a region in which the stress turns steadily, cells with few mechanisms are drawn toward the middle, and can be more wrong than their uncertainty says.
 - **One fault does not determine a stress:** do not read cells with a small `plane_spread`.
-- **Warnings.** A `PoorFitWarning` names the groups whose mechanisms, with those of their neighbours, determine no stress; their values are NaN.
+- **NaN:** the mechanisms of the group, with those of its neighbours, determine no stress. A `PoorFitWarning` comes only if that is so for all groups.
 
 ### Before and after a mainshock {#before-after}
 

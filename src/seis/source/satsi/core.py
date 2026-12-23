@@ -235,7 +235,7 @@ def stress_field(
         neighbours), ``attrs["confidence_level"]`` the level.
 
         A group whose mechanisms, with those of all groups it is connected
-        with, do not determine a stress has NaN; a ``PoorFitWarning`` names it.
+        with, do not determine a stress has NaN.
     planes : pandas.DataFrame
         One row per mechanism: that of `stress_tensor()`, with the ``group``.
     trade_off : pandas.DataFrame
@@ -309,12 +309,14 @@ def stress_field(
 
     stress = pd.DataFrame(out["stress"])
     names = found.table.iloc[stress.pop("group")].reset_index(drop=True)
-    _warn.warn_events(
-        PoorFitWarning,
-        "whose mechanisms, with those of their neighbours, determine no stress",
-        names["group"][stress["phi"].isna().to_numpy()],
-        noun="group(s)",
-    )
+    if stress["phi"].isna().all():
+        _warn.warn_events(
+            PoorFitWarning,
+            "whose mechanisms, with those of their neighbours, determine no stress, "
+            "and none with one",
+            names["group"],
+            noun="group(s)",
+        )
     stress = pd.concat([names, stress], axis=1)
     stress.attrs["damping"] = out["damping"]
     stress.attrs["confidence_level"] = confidence_level

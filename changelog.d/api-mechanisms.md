@@ -13,6 +13,8 @@
 - SATSI: `stress_tensor` and `stress_field` have their defaults in the signature. `choose_planes=True` lets the stress choose between the nodal planes, as `max_iterations=10` did. `instability_weight` and `friction` go in `settings={...}` of `stress_tensor`, and `satsi.SETTINGS` has their defaults.
 - `stress_field` refuses a `damping` where no two groups can be neighbours, as it has no effect there.
 
+- HASH: a comment of an event without a mechanism says why, and a warning comes only if no event has one. SATSI's warning of groups that determine no stress comes only if none does.
+
 ### Removed
 
 - HASH: `focal_mechanism_inputs`, `focal_mechanisms_arrays`, `takeoff_table`, `TakeoffTable`, `kernel`, `DEFAULTS`, `LIMITS` and `STATUS`, and the warning of polarities of one sign: they only bound one axis, as the guide says.

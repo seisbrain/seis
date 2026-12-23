@@ -85,16 +85,27 @@ fn response_size(y: &Solution, k: f64, r1: f64) -> f64 {
     yabs
 }
 
-/// The wavenumber at which the damped response of `kernel` falls below
-/// 1e-3 of its maximum.
-fn scan(kernel: &Kernel, dk: f64, r1: f64, damping: impl Fn(f64) -> f64) -> Result<f64> {
+/// The largest `r0` of the Gaussian taper, as a part of the smallest
+/// source-receiver distance: the taper smooths the near field over `r0 / 2`
+/// (PORTING.md, deviation 15).
+const SMOOTHING: f64 = 1.0 / 8.0;
+
+/// The wavenumber, from `least` on, at which the damped response of `kernel`
+/// falls below 1e-3 of its maximum.
+fn scan(
+    kernel: &Kernel,
+    dk: f64,
+    r1: f64,
+    least: f64,
+    damping: impl Fn(f64) -> f64,
+) -> Result<f64> {
     let eps = 1.0e-3;
     let mut ymax: f64 = 0.0;
     for ik in 1..=MAX_WAVENUMBER_SCAN {
         let k = ik as f64 * dk;
         let yabs = response_size(&kernel.solve(k), k, r1) * damping(k);
         ymax = ymax.max(yabs);
-        if !(yabs > eps * ymax && yabs > 0.0) {
+        if k >= least && !(yabs > eps * ymax && yabs > 0.0) {
             return Ok(k);
         }
     }
@@ -130,6 +141,14 @@ pub(crate) fn integrate(
     for l in lmin + 1..lmax {
         cmax = cmax.max(speed(l));
     }
+    // The slowest wave of the model sets how far the wavenumbers of the
+    // propagating waves reach. QSEIS takes the fastest between source and
+    // receiver, which cuts the slower ones (PORTING.md, deviation 17).
+    let slowest = if params.legacy_qseis {
+        cmax
+    } else {
+        (0..s.lp).map(speed).fold(cmax, f64::min)
+    };
     let fcut = nf as f64 * df;
     let zdis = (s.zr - s.zs).abs();
     let thickness: f64 = s.hp[..s.lp - 1].iter().sum();
@@ -163,24 +182,26 @@ pub(crate) fn integrate(
     // smooths the near and static field over r0 / 2. QSEIS takes ten
     // wavelengths at the Nyquist frequency, made for a wavelet far below
     // it; one keeps the near field of a band that reaches half of it, and
-    // a narrower band does not widen it (PORTING.md).
+    // a narrower band does not widen it, nor a low sampling rate beyond a
+    // part of the distance (PORTING.md).
     let nyquist = freq.nt as f64 * df;
     // (QSEIS keeps it at least 1 / (200 dk), which with the automatic,
     // finer step would smooth the near field over kilometres.)
     let r0 = if params.legacy_qseis {
         (10.0 * cmax / nyquist).max(1.0 / (200.0 * dk))
     } else {
-        cmax / nyquist
+        (cmax / nyquist).min(SMOOTHING * r[0].hypot(zdis))
     };
 
     let (kcut1, kcut2, lf1) = if freq.full_wave {
         let m = Medium::new(s, 0.0, fi);
-        let k1 = scan(&Kernel { s, m: &m }, dk, r[0], |k| {
+        let k1 = scan(&Kernel { s, m: &m }, dk, r[0], 0.0, |k| {
             (-0.25 * (k * r0).powi(2)).exp()
         })?;
         let m = Medium::new(s, fcut, fi);
-        let kc = 1.15 * pi2 * fcut / cmax;
-        let k2 = scan(&Kernel { s, m: &m }, dk, r[0], |k| {
+        let kc = 1.15 * pi2 * fcut / slowest;
+        let least = if params.legacy_qseis { 0.0 } else { kc };
+        let k2 = scan(&Kernel { s, m: &m }, dk, r[0], least, |k| {
             if k > kc {
                 (-0.25 * ((k - kc) * r0).powi(2)).exp()
             } else {

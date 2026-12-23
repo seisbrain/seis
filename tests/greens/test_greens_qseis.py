@@ -15,6 +15,7 @@ import pytest
 from greens_helpers import hspec96_arrays, qseis_arrays
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from scipy.signal import butter, sosfiltfilt
 from seis._seis import qseis as _qseis
 from seis._seis.common import _data_address
 from shared import layers_dataset, run_with_threads
@@ -532,6 +533,50 @@ def test_a_homogeneous_model_without_surface_is_the_whole_space():
             assert err < TOLERANCE_WHOLE_SPACE, (c, j, k, err)
 
 
+def _band(data, rate, band):
+    kind = "bandpass" if np.ndim(band) else "lowpass"
+    sos = butter(4, band, kind, fs=rate, output="sos")
+    return sosfiltfilt(sos, data.astype(float), padtype="constant")
+
+
+@pytest.mark.parametrize(
+    ("depths", "distances", "rate", "band", "before", "after"),
+    [
+        ([500.0], [500.0, 1000.0, 2000.0], 10.0, 1.0, 3.0, 6.0),
+        ([2e3, 4e3, 6e3, 1e4], [1e4, 3e4], 0.5, (0.02, 0.1), 60.0, 120.0),
+    ],
+    ids=["near", "narrow"],
+)
+def test_near_sources_and_narrow_bands_are_the_whole_space(
+    depths, distances, rate, band, before, after
+):
+    # Without the free surface, in a band well inside the store's.
+    # greens.wholespace samples 20 times as fast, as its samples are means.
+    # Within 4 % of the largest trace of each source kind at each distance
+    # (observed 3.2 % near, 3.1 % narrow; 62 % and 55 % with a taper a
+    # wavelength at the Nyquist frequency wide).
+    medium = {k: [v] for k, v in WHOLE_SPACE.items()}
+    model = pd.DataFrame({"top": [0.0]} | medium | {"qp": [np.inf], "qs": [np.inf]})
+    grid = dict(
+        source_depths=depths,
+        distances=distances,
+        components=COMPONENTS,
+        lead=before,
+        duration=after,
+    )
+    [q] = greens.qseis.compute(model, **grid, sampling_rate=rate, settings={"isurf": 1})
+    [w] = greens.wholespace.compute(**WHOLE_SPACE, **grid, sampling_rate=20 * rate)
+    np.testing.assert_allclose(q.get_array("t0"), w.get_array("t0"), atol=1e-9)
+    a = _band(q.data, rate, band)
+    b = _band(w.data, 20 * rate, band)[..., ::20]
+    n = min(a.shape[-1], b.shape[-1])
+    err = np.abs(a[..., :n] - b[..., :n]).max(axis=-1)
+    peak = np.abs(b[..., :n]).max(axis=-1)
+    force = np.array([c.endswith("F") for c in COMPONENTS])
+    for kind in (force, ~force):
+        assert np.all(err[..., kind] < 0.04 * peak[..., kind].max(-1, keepdims=True))
+
+
 def test_a_band_to_half_the_nyquist_frequency_does_not_ring():
     # The default band at 20 Hz: flat to 5 Hz, zero at 10 Hz. Once the
     # waves have passed, the traces stay at the static displacement of
@@ -558,7 +603,7 @@ def test_long_windows_match_hspec96_in_a_crust(duration):
     # The two engines at the same starts (hspec96's, 4 periods before P),
     # band and sampling, in a crust over a mantle without attenuation (their
     # attenuation laws differ). Within 2 % of the largest trace of each
-    # source kind (observed 0.42 % at 30 s and 0.75 % at 140 s). With a
+    # source kind (observed 0.37 % at 30 s and 0.72 % at 140 s). With a
     # fixed sample_rate of 10, the former default, QSEIS's periodic
     # images of the source arrived in the 140 s window: 31 % off.
     crust = pd.DataFrame(
@@ -588,6 +633,38 @@ def test_long_windows_match_hspec96_in_a_crust(duration):
     for kind in (force, ~force):
         err = np.abs(a[:, kind] - b[:, kind]).max() / np.abs(b[:, kind]).max()
         assert err < 0.02, err
+
+
+def test_a_narrow_band_matches_hspec96_in_a_crust():
+    # Velocity from 0.02 to 0.1 Hz of a source under slower layers, without
+    # the dispersion of attenuation (which QSEIS leaves out). The relative
+    # L2 difference of every trace, weak ones too, is within 4 % (observed
+    # 2.3 % at 10 km, 0.5 % at 30 km; 148 % and 20 % with the wavenumbers of
+    # the fastest layer and a taper a wavelength wide).
+    model = pd.DataFrame(
+        {
+            "top": [0.0, 2000.0, 4000.0, 6000.0, 20000.0, 33000.0],
+            "vp": [4500.0, 5400.0, 5800.0, 6200.0, 6800.0, 8000.0],
+            "vs": [2600.0, 3100.0, 3350.0, 3600.0, 3900.0, 4500.0],
+            "density": [2400.0, 2600.0, 2700.0, 2800.0, 2900.0, 3300.0],
+            "qp": [200.0, 300.0, 400.0, 600.0, 800.0, 1000.0],
+            "qs": [100.0, 150.0, 200.0, 300.0, 400.0, 500.0],
+        }
+    )
+    kw = dict(
+        source_depths=[10000.0],
+        distances=[10000.0, 30000.0],
+        sampling_rate=0.5,
+        components=COMPONENTS,
+        lead=60.0,
+        duration=120.0,
+    )
+    [q] = greens.qseis.compute(model, **kw)
+    [h] = greens.hspec96.compute(model, **kw, settings={"causal_q": False})
+    np.testing.assert_allclose(q.get_array("t0"), h.get_array("t0"), atol=1e-9)
+    a, b = (_band(np.gradient(x.data, axis=-1), 0.5, (0.02, 0.1)) for x in (q, h))
+    err = np.linalg.norm(a - b, axis=-1) / np.linalg.norm(b, axis=-1)
+    assert err.max() < 0.04, err
 
 
 def test_gradient_nodes_equal_layers_without_gradients():

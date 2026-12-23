@@ -107,6 +107,8 @@ store = greens.hspec96.compute(
 
 ## Accuracy limits
 
+Take `settings={"xfac": 32}` for sources less than 10 km deep in a band far below 1 Hz: at 0.02 to 0.1 Hz, weak traces of sources at 2 to 6 km are 3 to 18 % off with the default and at most 1.5 % with 32, which takes about four times as long.
+
 Two geometries settle less accurately than the rest ([About hspec96](../about/hspec96.qmd#known-limits) gives the measurements):
 
 - **Near a free surface**: a force on the surface or within a few hundred metres of it, recorded at the surface, or a borehole receiver level with the source. The static and late displacement can be tens of percent off, near the source several times. `compute` then warns, naming the depth pairs. A larger `alp`, a shorter duration or a higher `max_frequency` reduce it.

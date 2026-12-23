@@ -26,7 +26,7 @@ pytestmark = requires_reference(EQCORRSCAN)
 
 def test_statistic_and_detections_match_eqcorrscan():
     ex, records, _ = dh.swarm(n_hidden=60, n_stations=1, duration=6 * 3600.0)
-    detectors = detect.make_detectors(ex.catalog, records, **dh.WINDOW, min_cc=0.3)
+    detectors = dh.make(ex.catalog, records, min_cc=0.3)
     basis, windows = detectors.bases[0], detectors.waveforms[0]
     assert basis.shape == (6, 3, 360) and windows.shape == (8, 3, 360)
     record = np.array(records[0].data)[::-1]  # (E, N, Z)
@@ -40,17 +40,12 @@ def test_statistic_and_detections_match_eqcorrscan():
         apart=2.0,
         every=every,
     )
-    c = detect.statistic_arrays(record, basis)
+    c = dh.statistic(record, basis)
     np.testing.assert_allclose(theirs["statistic"], c[theirs["index"]], atol=5e-5)
     # seis's own detections, but for those next to a better one.
     law = Law(10.0, len(basis) / 2, 150.0 - len(basis) / 2)
-    table = detectors.table.assign(
-        threshold=threshold,
-        false_alarm_rate=np.exp(law.log_rate(threshold)),
-        noise_dimension=2 * (law.a + law.b),
-        noise_log_scale=law.log_scale,
-    )
-    ready = dataclasses.replace(detectors, table=table)
+    table = detectors.table.assign(threshold=threshold)
+    ready = dataclasses.replace(detectors, table=table, _laws=(law,))
     ours = detect.scan(records, ready)
     index = (ours["time"] - records[0].get_array("time")[0]).dt.total_seconds()
     index = np.rint(index * dh.RATE).astype(int) - 40
@@ -59,6 +54,6 @@ def test_statistic_and_detections_match_eqcorrscan():
     for channel in range(3):
         for event in range(8):
             one = windows[event : event + 1, channel : channel + 1]
-            c = detect.statistic_arrays(record[channel], one / np.linalg.norm(one))
+            c = dh.statistic(record[channel], one / np.linalg.norm(one))
             cc = theirs["cc"][channel, event]
             np.testing.assert_allclose(cc**2, c[::every], atol=1e-6)

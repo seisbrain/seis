@@ -7,9 +7,8 @@ from collections.abc import Iterator
 import numpy as np
 import pandas as pd
 
-from seis._seis import xcorr as _xcorr
 from seis.citations import cite
-from seis.core import _arrays, _checks, _warn
+from seis.core import _checks, _warn
 from seis.warnings import MissingWaveformWarning
 
 from ._bank import Bank
@@ -41,59 +40,6 @@ _COLUMNS = {
 }
 
 
-def statistic_arrays(data, basis) -> np.ndarray:
-    r"""
-    The statistic of a subspace detector over a record, on arrays.
-
-    Parameters
-    ----------
-    data : array_like
-        The record: a row of samples for each channel (or the samples of one),
-        all of them finite.
-    basis : array_like
-        The orthonormal waveforms of the detector (dimension, channel, sample),
-        each channel of them without a mean, as those of
-        `Detectors.bases`.
-
-    Returns
-    -------
-    numpy.ndarray
-        The statistic (0 to 1) with the window at each sample of the record, as
-        many as there are places for it.
-
-    Notes
-    -----
-    With $\mathbf x$ the window, all channels one after the other and each
-    without its mean, and $\mathbf u_i$ the $d$ waveforms, the statistic is
-
-    $$
-    c = \frac{\sum_{i=1}^{d} (\mathbf u_i^T \mathbf x)^2}{\mathbf x^T \mathbf x},
-    $$
-
-    the share of the energy in the space of the waveforms (Harris, 2006). For
-    one waveform of one channel it is the square of the correlation
-    coefficient. A window without signal has 0.
-
-    Examples
-    --------
-    ```python
-    import numpy as np
-    from seis import detect
-
-    t = np.arange(100) / 100.0
-    waveform = np.sin(2 * np.pi * 5 * t)
-    record = np.concatenate([np.zeros(300), 3.0 * waveform, np.zeros(200)])
-    basis = (waveform / np.linalg.norm(waveform)).reshape(1, 1, -1)
-    c = detect.statistic_arrays(record, basis)
-    print(c.argmax(), c.max().round(6))  # 300 1.0
-    ```
-    """
-    data = np.atleast_2d(_arrays.unmasked(data))
-    basis = np.asarray(basis, dtype=np.float64)
-    ends = np.array([0, len(basis)], dtype=np.int64)
-    return _xcorr.subspace_statistic(data, basis, ends)[0]
-
-
 @cite("harris2006", "chambers2015")
 def scan(
     waveforms,
@@ -102,25 +48,22 @@ def scan(
     min_separation: float = 2.0,
     fill_value: float | None = None,
 ) -> pd.DataFrame:
-    r"""
+    """
     Scan records for earthquakes that look like those of the detectors.
 
     Parameters
     ----------
     waveforms : obspy.Stream, Patch or Spool
-        The records, filtered as those that the detectors were made of: a
-        stream or anything `seis.spool()` reads. Files are read a part at a
-        time, so their number does not matter.
+        The records, filtered as those that the detectors were made of: anything that
+        `seis.spool()` reads. Files are read a part at a time.
     detectors : Detectors
-        The detectors, with thresholds (`set_thresholds()`).
+        The detectors of `make_detectors()`.
     min_separation : float, default 2.0
-        Two detections at a station are at least so far apart (s): of those
-        closer to each other the one counts that noise gives least often. Two at
-        the same sample are always too close.
+        Shortest time (s) between two detections at a station. Of closer ones the one
+        counts that noise gives least often.
     fill_value : float, optional
-        What the missing samples of a channel are taken as, such as 0.0, where
-        another one of the detector has records. By default a detector does not
-        run where one of its channels is missing. See Notes.
+        What a missing channel is taken as while another one has records, such as
+        0.0. Without it, detectors run only where all of their channels have records.
 
     Returns
     -------
@@ -131,70 +74,14 @@ def scan(
         - ``network``, ``station``, ``location``.
         - ``time`` (``datetime64[ns]``): of the phase that the windows were cut
           around, to the nearest sample.
-        - ``statistic`` and ``threshold`` (0 to 1).
-        - ``false_alarm_rate``: how often noise gives a detection as good at
-          the station (a day); 0 below the smallest number.
-        - ``event_id``: the event of the detector that it is most like, and
-          ``cc``, its correlation with that. A negative one is of the opposite
-          polarity.
+        - ``statistic``: the share (0 to 1) of the energy of the window that the
+          detector explains, and its ``threshold``.
+        - ``false_alarm_rate``: how often noise gives a detection as good at the
+          station (a day).
+        - ``event_id``: the event of the detector that it is most like, and ``cc``,
+          its correlation with that, negative for the opposite polarity.
         - ``magnitude`` and ``magnitude_uncertainty`` (one standard deviation),
-          NaN if no event of the detector has a magnitude. See Notes.
-
-    Raises
-    ------
-    ValueError
-        For detectors without thresholds, and for records of another sampling
-        rate than theirs.
-
-    Warns
-    -----
-    MissingWaveformWarning
-        Instruments whose detectors did not run for more than a minute between
-        the first and the last sample of all ``waveforms``, and detectors whose
-        instrument has no records.
-
-    See Also
-    --------
-    associate : Detections of several stations as events.
-
-    Notes
-    -----
-    `statistic_arrays()` has the statistic. A detector runs where all of its
-    channels have records for the whole window; to run on fewer channels, make
-    detectors from records of fewer. Or give a ``fill_value``: then the statistic
-    of a window with a filled channel is that of the other channels, and noise
-    passes the threshold more or less often than you asked for. Give
-    `set_thresholds()` records without the same channel and the same
-    ``fill_value``, and the thresholds are right again. A gap of all channels
-    stays a gap.
-
-    Detections are peaks of the statistic. The one that noise gives least often
-    comes first; what its detector explains is taken out of the records, and the
-    others are judged by what is left. So an event stays that overlaps with a
-    larger one, if it had a peak of its own.
-
-    The magnitude is that of the events of the detector, each corrected by the
-    ratio of the amplitudes and weighted by the squared correlation with it, as
-    in Detex:
-
-    $$
-    M = \frac{\sum_e r_e^2 M_e}{\sum_e r_e^2}, \qquad
-    M_e = m_e + \frac{1}{2} \log_{10}
-      \frac{\mathbf x^T \mathbf x - E_n}{\mathbf w_e^T \mathbf w_e}.
-    $$
-
-    $E_n$, the energy of the noise in the window $\mathbf x$, is that of the
-    window before it, but at most what is outside the subspace. Detex has two
-    ways to size events: by the energy in the subspace, which makes them too
-    small where they are little like the known ones, and by all energy, which
-    makes small ones too large. This is between the two.
-
-    One unit of magnitude is a factor of ten in amplitude, as for local
-    magnitudes of small events. The uncertainty is that of the energy of the
-    noise, and how far the magnitudes of the events of one detector are from
-    what their amplitudes say, both for the mean of the $M_e$ and for the new
-    event (nothing, if no detector has two events with magnitudes). It knows
-    nothing of an error that all of these have in common.
+          NaN if no event of the detector has a magnitude.
 
     Examples
     --------
@@ -202,15 +89,16 @@ def scan(
     from seis import detect, examples
 
     ex, before = examples.make_swarm(), examples.make_swarm(1, 0)
-    detectors = detect.make_detectors(ex.catalog, ex.waveforms, pre=1.0, post=8.0)
-    detectors = detect.set_thresholds(detectors, before.waveforms)
+    detectors = detect.make_detectors(
+        ex.catalog, ex.waveforms, before.waveforms, pre=1.0, post=8.0
+    )
     detections = detect.scan(ex.waveforms, detectors)
     print(detections[["time", "station", "statistic", "magnitude"]])
     ```
+
+    More in the [guide](../user-guide/detect.qmd#scan).
     """
     _checks.not_negative("min_separation", min_separation)
-    if detectors.table["threshold"].isna().any():
-        raise ValueError("detectors: have no thresholds; call set_thresholds() first")
     rows: list[tuple] = []
     idle: dict[str, float] = {}
     spans: list[tuple] = []
@@ -223,12 +111,17 @@ def scan(
             rows += found
             idle[".".join(records.site)] = seconds
             spans.append((records.time(0), records.time(records.length - 1)))
-    if spans:  # (a station that stops, or begins, before the others)
-        first, last = np.array(spans).T
-        lacks = (first - first.min()) + (last.max() - last)
-        for name, more in zip(idle, lacks / np.timedelta64(1, "s"), strict=True):
-            idle[name] += float(more)
     table = detectors.table
+    if not spans:
+        names = ", ".join(sorted(set(instrument_names(table)))[: _warn.MAX_LISTED])
+        raise ValueError(
+            f"waveforms: none are of an instrument of the detectors: {names}"
+        )
+    # (a station that stops, or begins, before the others)
+    first, last = np.array(spans).T
+    lacks = (first - first.min()) + (last.max() - last)
+    for name, more in zip(idle, lacks / np.timedelta64(1, "s"), strict=True):
+        idle[name] += float(more)
     without = table.loc[~np.isin(np.arange(len(table)), sorted(seen))]
     _warn.warn_events(
         MissingWaveformWarning,
@@ -377,7 +270,7 @@ def _likeness(
     # Energies of noise of n dimensions have a variance of 2 / n of their square,
     # and here two of them differ; and twice the product of signal and noise one
     # of 4 / n of the energies of both.
-    n, ratio = detectors.table["noise_dimension"][number], noise / signal
+    n, ratio = detectors._laws[number].dimension, noise / signal
     error = np.sqrt((ratio + ratio**2) / n) / np.log(10.0)
     return (
         events["event_id"].iloc[best],

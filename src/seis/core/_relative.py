@@ -212,6 +212,11 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     when it relocates; this function leaves ``dt`` as given. See
     [About the shared methods](../about/shared_methods.qmd).
     """
+    if isinstance(dt, pd.DataFrame) and {*DT_COLUMNS} - {*dt.columns} == {"kind"}:
+        raise ValueError(
+            'differential times: the column kind is missing: add .assign(kind="ct") to '
+            'times of catalogs, .assign(kind="cc") to those of cross-correlation'
+        )
     require_columns(dt, DT_COLUMNS, "differential times")
     # (No copy: pandas copies a column on write, and only a few change.)
     out = dt[[c for c in DT_ALL_COLUMNS if c in dt.columns]]

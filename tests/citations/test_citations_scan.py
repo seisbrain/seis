@@ -169,6 +169,7 @@ def test_main_is_never_imported():
 
 def test_star_names():
     assert "locate" in _scan.star_names("seis.locate.hypoinverse")
+    assert "first_arrival" in _scan.star_names("seis.core.traveltime")  # no __all__
     assert _scan.star_names("obspy") == []
     assert _scan.star_names("seis.nope") == []
 

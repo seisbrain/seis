@@ -2031,9 +2031,10 @@ def local_magnitudes(
     (ending in N, E, 1 or 2) is read from ``signal_pre_time`` before the
     S pick (else the P pick) for ``ml_window_length``, of several records of a
     channel on the first listed that holds this window without a missing sample;
-    a channel of which no record holds that pick is left out with a
-    `MissingWaveformWarning`, and one whose peak is less than ``min_snr`` times
-    that of the noise before P with a `MissingWaveformWarning`. A channel's ML is
+    left out, with a `MissingWaveformWarning`, is a channel of which no record holds
+    that pick, one whose record has less than three quarters of the window or a
+    missing sample in it, and one whose peak is less than ``min_snr`` times that of
+    the noise before P. A channel's ML is
     `local_magnitude()` at the hypocentral distance; a station's the mean of its
     channels; the event's the mean of its stations after rejecting outliers beyond
     ``n_iqr`` interquartile ranges, with the standard deviation as its uncertainty, none
@@ -2194,6 +2195,17 @@ def local_magnitudes(
     noise = measure(known, first[known], quiet[known])["amplitude"]
     noise = np.where(noise > 0, noise, np.nan)  # QuakeML has no infinite ratio
     table.loc[known, "snr"] = out["amplitude"][known] / noise
+    failed = table[table["status"] != 0]
+    _warn.warn_events(
+        MissingWaveformWarning,
+        "without a magnitude",
+        [
+            f"{r.network}.{r.station}.{r.location}.{r.channel} "
+            f"({r.event_id}: {LOCAL_STATUS[r.status]})"
+            for r in cast(Iterable[Any], failed.itertuples())
+        ],
+        noun="channel(s)",
+    )
     weak = (table["status"] == 0) & (table["snr"] < min_snr)
     _warn.warn_events(
         MissingWaveformWarning,

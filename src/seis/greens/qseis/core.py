@@ -235,7 +235,7 @@ def compute_arrays(
     rate = positive("sampling_rate", sampling_rate)
     dt = 1.0 / rate
     if duration is None:
-        starts = _starts(t0, sd, rd, d, params)
+        starts = _starts(sd, rd, d, params) if t0 is None else t0
         duration = default_duration(model[1], model[2], sd, rd, d, -starts, rate)
     dur = positive("duration", duration)
     samples = dur * rate
@@ -257,10 +257,8 @@ def compute_arrays(
     }
 
 
-def _starts(t0, sd, rd, d, params) -> np.ndarray:
+def _starts(sd, rd, d, params) -> np.ndarray:
     """The start of each trace (source depth, receiver depth, distance)."""
-    if t0 is not None:
-        return t0
     t_start = float(params.get("t_start", DEFAULTS["t_start"]))
     t_reduce = float(params.get("t_reduce", DEFAULTS["t_reduce"]))
     start = t_start + (d / t_reduce if t_reduce > 0 else 0.0 * d)

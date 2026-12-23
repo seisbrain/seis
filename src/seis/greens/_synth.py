@@ -471,6 +471,11 @@ def _run(
     highest = math.inf
     if max_frequency is not None:
         highest = positive("max_frequency", max_frequency)
+        if highest > (held := _max_frequency(plan, used)) * (1 + 1e-9):
+            raise ValueError(
+                f"store: holds frequencies up to {held:g} Hz, and up to {highest:g} Hz "
+                "are used; compute it with a higher max_frequency, or use lower ones"
+            )
     _warn_short(sources, _max_frequency(plan, used), dt, highest)
     _warn_coarse(plan, used, sources, interpolation, highest)
     terms = _terms(sources, dt, quantity)
@@ -603,9 +608,9 @@ def seismograms(
         ``"linear"`` (the default) in source depth, receiver depth and
         distance, or ``"nearest"``.
     max_frequency : float, optional
-        The highest frequency (Hz) that you use the seismograms to; the
-        warnings are about the band below it. Nothing is filtered. If None,
-        the warnings are about the whole band of the store.
+        The highest frequency (Hz) that you use the seismograms to, at most
+        the store's; the warnings are about the band below it. Nothing is
+        filtered. If None, they are about the whole band of the store.
     receiver_depth : float, optional
         Depth of every receiver below the model's top (m); if None, from
         the station's elevation and burial depth (0 where missing, with an

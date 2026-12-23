@@ -65,9 +65,7 @@ def _uses(path: str, trees: list[tuple[int | None, ast.Module]]) -> list[Use]:
                 names[a.asname or root].add(a.name if a.asname else root)
         elif isinstance(node, ast.ImportFrom) and not node.level:
             module = node.module or ""
-            if module.split(".")[0] not in ROOTS:
-                continue
-            for a in node.names:
+            for a in node.names if module.split(".")[0] in ROOTS else ():
                 star = a.name == "*"
                 name = module if star else f"{module}.{a.name}"
                 uses.append(Use(path, node.lineno, name, cell))

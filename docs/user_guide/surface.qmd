@@ -329,6 +329,18 @@ fundamental = surface.pick_dispersion(images)
 fundamental.iloc[::8].round(3)
 ```
 
+Files of geophones know the station codes, not the distances. Put the channels of a shot into one patch, and make one with the distances of it:
+
+```{python}
+#| eval: false
+shot = seis.spool("shot.mseed").concatenate(seed_id=None)[0]  # its channels by their ids
+shot = seis.Patch(
+    shot.data,
+    coords={"distance": geophones, "time": shot.get_coord("time")},
+    dims=("distance", "time"),
+)
+```
+
 The shots are repeats: their mean image is picked. `height` is the value of the image, from which the `uncertainty` comes, and `n_wavelengths` the length of the line in wavelengths.
 
 A higher mode isn't looked for. Where you see one in the image, pick it on purpose: give a point on it, or the part of the image that holds it, `images.select(velocity=(250.0, 500.0), frequency=(15.0, 45.0))`, and name it with `mode`:

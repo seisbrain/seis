@@ -586,8 +586,10 @@ class Lanes:
                 at[(here >= 0) & (here <= last)],
                 here[(here >= 0) & (here <= last)],
             )
-            begin = np.floor(here - window[0] * rate + 0.5)
-            end = np.floor(here + window[1] * rate + 0.5) + 1.0
+            # (whole samples around the nearest one, as the programs take them)
+            before, after = (math.floor(s * rate + 0.5) for s in window)
+            nearest = np.floor(here + 0.5)
+            begin, end = nearest - before, nearest + after + 1.0
             holds = (begin >= 0) & (end <= last + 1.0)
             # (missing samples are looked for only where there is a choice)
             look = holds & (several[at] > 1)

@@ -39,6 +39,7 @@ One row per pair, station and phase, in the [differential-time table](io.qmd#dif
 | `network`, `station` | | Station recording both. |
 | `phase` | | P or S first arrival (`P`, `Pg`, `Sn`, ...). |
 | `dt` | s | Travel time of event 1 minus event 2, not the lag of the correlation. |
+| `kind` | | `"ct"` for times of catalogs, `"cc"` for those of cross-correlation. Functions of seis write it; add it to a table of your own: `dt.assign(kind="ct")`. |
 | `cc` | | Correlation coefficient; missing (NaN) if not measured: `fill_cc` stands for it. |
 | `origin_time_correction` | s | Optional: subtracted from `dt`, as in HypoDD's dt.cc. |
 

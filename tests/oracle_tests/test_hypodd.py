@@ -767,6 +767,7 @@ def _oracle_dt_frame(path, catalog, inventory, model):
             "phase": d["phase"],
             "dt": d["travel_time_1"] - d["travel_time_2"],
             "weight": d["weight"],
+            "kind": "ct",
         }
     )
 
@@ -791,7 +792,7 @@ def _canonical(dt):
 
 @slow
 def test_500_events_match_the_reference(tmp_path):
-    """500 events, all defaults (LSQR), the port's own pipeline against
+    """500 events with LSQR, the port's own pipeline against
     the reference's. Caps by the rule of PORTING.md (1.3 x measured, and
     at least measured + one print unit + 5% for printed quantities).
 
@@ -820,7 +821,8 @@ def test_500_events_match_the_reference(tmp_path):
         seed=3,
     )
     args = (ds.catalog, ds.inventory, ds.model)
-    reference.relocate(*args, workdir=tmp_path)
+    kw = dict(solver="lsqr", iterations=THREE_SETS)
+    reference.relocate(*args, workdir=tmp_path, **kw)
     oracle_dt = _oracle_dt_frame(tmp_path / "dt.ct", *args)
     mine, theirs = (
         _canonical(hypodd.ph2dt_differential_times(*args[:2])),
@@ -839,8 +841,8 @@ def test_500_events_match_the_reference(tmp_path):
     oracle = io.read_reloc(tmp_path / "hypoDD.reloc").set_index("id")
     oracle = oracle.loc[events["id"]]
     assert len(oracle) == n
-    own = relocated(*args, function=hypodd.relocate_tables)
-    same = hypodd.relocate_tables(*args, differential_times=oracle_dt)
+    own = relocated(*args, function=hypodd.relocate_tables, **kw)
+    same = hypodd.relocate_tables(*args, differential_times=oracle_dt, **kw)
     cos = np.cos(np.radians(oracle["latitude"].mean()))
 
     def apart(a, b):

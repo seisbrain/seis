@@ -677,9 +677,13 @@ pub fn fit_shape(
 }
 
 /// The bounds of a fit with weights `w` on frequencies `f`: none of Mw, and
-/// of fc those around SourceSpec's initial value. `None` when the weights
-/// give no range.
+/// of fc those given, else around SourceSpec's initial value. `None` when the
+/// weights give no range.
 fn start(f: &[f64], w: &[f64], p: &FitParams) -> Option<[(f64, f64); 3]> {
+    let mw = (f64::NEG_INFINITY, f64::INFINITY);
+    if let (Some(low), Some(high)) = (p.fc_min, p.fc_max) {
+        return Some([mw, (low, high), (p.t_star_min, p.t_star_max)]);
+    }
     let n = f.len();
     // Equal weights (SourceSpec's fallback for a noise window of zeros)
     // have no maximum to start from: start as for uniform weighting.
@@ -707,7 +711,6 @@ fn start(f: &[f64], w: &[f64], p: &FitParams) -> Option<[(f64, f64); 3]> {
         p.fc_max
             .unwrap_or_else(|| (fc0 * 10.0).max(p.fc_min.map_or(0.0, |a| a * 10.0))),
     );
-    let mw = (f64::NEG_INFINITY, f64::INFINITY);
     Some([mw, fc, (p.t_star_min, p.t_star_max)])
 }
 

@@ -150,8 +150,8 @@ def scan(
     -----
     MissingWaveformWarning
         Instruments whose detectors did not run for more than a minute between
-        the first and the last sample, and detectors whose instrument has no
-        records.
+        the first and the last sample of all ``waveforms``, and detectors whose
+        instrument has no records.
 
     See Also
     --------
@@ -213,6 +213,7 @@ def scan(
         raise ValueError("detectors: have no thresholds; call set_thresholds() first")
     rows: list[tuple] = []
     idle: dict[str, float] = {}
+    spans: list[tuple] = []
     seen: set[int] = set()
     for records in instruments(waveforms):
         bank = Bank(detectors, records, fill_value)
@@ -221,6 +222,12 @@ def scan(
             found, seconds = _scan(detectors, bank, records, min_separation)
             rows += found
             idle[".".join(records.site)] = seconds
+            spans.append((records.time(0), records.time(records.length - 1)))
+    if spans:  # (a station that stops, or begins, before the others)
+        first, last = np.array(spans).T
+        lacks = (first - first.min()) + (last.max() - last)
+        for name, more in zip(idle, lacks / np.timedelta64(1, "s"), strict=True):
+            idle[name] += float(more)
     table = detectors.table
     without = table.loc[~np.isin(np.arange(len(table)), sorted(seen))]
     _warn.warn_events(

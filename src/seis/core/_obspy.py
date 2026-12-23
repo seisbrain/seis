@@ -323,8 +323,6 @@ def copied(obj):
 
 
 def _copied(v):
-    if type(v) in _SHARED:
-        return v
     if type(v) is list:
         return [x if type(x) in _SHARED else _copied(x) for x in v]
     if type(v) is UTCDateTime:

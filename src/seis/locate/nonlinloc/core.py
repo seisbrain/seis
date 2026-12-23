@@ -40,9 +40,9 @@ from seis.core.grid import (
 )
 from seis.core.proj import Projection, _centre_projection, as_projection
 from seis.core.stations import (
+    StationLookup,
     StationsLike,
     at_sea_level,
-    channel_table,
     receiver_elevation,
     warn_split_positions,
 )
@@ -203,7 +203,7 @@ def _station_rows(stations: StationsLike, *, warn: bool = True):
     (sorted), which size and centre the grids and the search: a station counts
     once, however many channels it lists, in any order.
     """
-    table = at_sea_level(channel_table(stations))
+    table = at_sea_level(StationLookup(stations).channels)
     labels = [
         station_label(n, s, loc)
         for n, s, loc in zip(

@@ -348,6 +348,17 @@ def test_detectors_need_all_their_channels(data, detections):
     pd.testing.assert_frame_equal(found[exact], rest[exact])
 
 
+@pytest.mark.parametrize("ends", [True, False])
+def test_a_station_that_stops_or_begins_before_the_others(data, ends):
+    """It is named like one with a gap, though it lacks nothing by itself."""
+    _, records, detectors = data
+    time = records[0].get_array("time")
+    half = (None, time[len(time) // 2]) if ends else (time[len(time) // 2], None)
+    given = seis.spool([records[0].select(time=half), *records[1:]])
+    with pytest.warns(MissingWaveformWarning, match=r": XX.S000..HH \(2.00 h\)$"):
+        detect.scan(given, detectors)
+
+
 @pytest.mark.parametrize("missing", ["file", "nan"])
 def test_a_channel_that_is_missing_throughout(data, missing):
     _, records, detectors = data

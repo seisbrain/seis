@@ -273,6 +273,14 @@ def test_equal_bounds_fix_t_star_and_fc():
     assert np.isposinf(none.quality_factor).all()
     assert (none.quality_factor_lower == 0).all()
     assert (none.quality_factor_upper == 0).all()
+    # With both bounds of fc no weight has to say where to start.
+    f = s_spectra().get_array("frequency")
+    weight = np.broadcast_to(1.0 - 0.1 * f / f.max(), s_spectra().shape)
+    falling = with_coords(s_spectra(), weight=(("spectrum", "frequency"), weight))
+    bounded = source.fit_spectra(
+        d.catalog, d.inventory, d.model, falling, fc_min=0.5, fc_max=40.0
+    )
+    assert (bounded.status == 0).all()
     fc = fit(fc_min=5.0, fc_max=5.0)
     assert (fc.status == 0).all() and (fc.fc == 5.0).all()
     assert (fc.fc_lower == 0).all()

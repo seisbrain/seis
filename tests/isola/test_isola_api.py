@@ -577,9 +577,10 @@ def test_store_beyond_hspec96s_limit(monkeypatch):
     def refuse(*args, **kwargs):
         raise ValueError("the request needs about 2e10 wavenumber evaluations")
 
+    stream = dataset().stream  # (made with hspec96)
     monkeypatch.setattr(hspec96, "compute", refuse)
     with pytest.raises(GreensStoreError, match=r"isola-test/0.*XX\.A.*2e10.*store="):
-        isola.moment_tensors(catalog(), STATIONS, MODEL, dataset().stream, **QUICK)
+        isola.moment_tensors(catalog(), STATIONS, MODEL, stream, **QUICK)
 
 
 @pytest.mark.parametrize(

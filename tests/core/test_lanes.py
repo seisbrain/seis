@@ -207,6 +207,18 @@ def test_random_rates_come_back():
     assert lanes.rate.tolist() == [tr.stats.sampling_rate for tr in traces]
 
 
+def test_a_window_of_half_a_sample_more_is_rounded_as_the_programs_do():
+    """12.5 samples before and after are 13: a record of 12 is not chosen."""
+    rows = [trace(np.zeros(100), 50.0) for _ in range(2)]
+    rows[0].stats.starttime = rows[1].stats.starttime + 38 / 50
+    lanes = _lanes.lanes(rows)
+    pick = [rows[1].stats.starttime.ns + 10**9]
+    lane, index = lanes.holding([0, 1], pick, (0.25, 0.25))
+    assert (lane[0], round(index[0], 6)) == (1, 50.0)
+    lane, index = lanes.holding([0, 1], pick, (0.24, 0.25))
+    assert (lane[0], round(index[0], 6)) == (0, 12.0)
+
+
 def test_times():
     """Times are the labels of the patch, also far into a record."""
     coord = seis.get_coord(start="2024-01-01", step=Fraction(50, 4999), shape=10**7)

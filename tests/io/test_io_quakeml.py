@@ -435,7 +435,8 @@ def test_tables_of_unusual_catalogs():
         "<timeWindow><begin>0</begin><end>1</end><reference>bad</reference>"
         "</timeWindow></amplitude>"
         '<focalMechanism><momentTensor publicID="m"><scalarMoment><value>1</value>'
-        '</scalarMoment></momentTensor><waveformID networkCode="N"/>'
+        "</scalarMoment><creationInfo><creationTime>1500-01-01T00:00:00.1234567Z"
+        '</creationTime></creationInfo></momentTensor><waveformID networkCode="N"/>'
         "<principalAxes><tAxis><azimuth><value>1</value></azimuth></tAxis>"
         "</principalAxes><s:quality>A</s:quality></focalMechanism>"
         "<magnitude><mag><value>1</value></mag><stationMagnitudeContribution>"

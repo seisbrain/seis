@@ -22,7 +22,7 @@ The section is cut into quadrilaterals. Within each, the displacement is a polyn
 | 20° | 1 % | 1 % | 2 % | 9 % | 3 % |
 | 40° | 0 % | 5 % | 41 % | 13 % | 13 % |
 | 60° | 13 % | 13 % | 41 % | 34 % | 33 % |
-| 80° | 56 % | 11 % | 21 % | 71 % | 70 % |
+| 80° | 56 % | 10 % | 20 % | 71 % | 70 % |
 
 : Displacement of the reflected wave over that of the incident one, for plane waves and $V_P/V_S = \sqrt 3$, from the edge's equation {tbl-colwidths="[25,15,15,15,15,15]"}
 
@@ -32,7 +32,7 @@ SH waves in simulations agree with this to about 1 % of the incident wave betwee
 
 **Attenuation.** Three Zener bodies for each modulus imitate a constant quality factor over two decades of frequency, to within 9 % of the factor.
 
-**Element size and time step.** An element is no longer than the shortest S wavelength at the mesh's highest frequency, over `elements_per_wavelength`. The time step is at most 0.3 of the shortest time a P wave takes between two points.
+**Element size and time step.** An element is no longer than the shortest S wavelength at the mesh's highest frequency, over `elements_per_wavelength`. The time step is at most 0.3 of the shortest time a P wave takes between two points, measured across the element where it is slanted.
 
 ## A line is not a point {#line-and-point}
 
@@ -86,8 +86,10 @@ A source or a structure away from the section, and waves that arrive from beside
 
 | Reference | Agreement | Where |
 |---|---|---|
-| SPECFEM2D 8.1.0, in double precision, on the same mesh with the same steps: three layers, bent elements, forces and moment tensors, P-SV and SH, free and absorbing edges | 1e-14 to 1.2e-13 of the largest value; the tests allow 1e-12 | `tests/oracle_tests/test_specfem2d.py` |
-| the exact motion of a half-space from a line: Garvin's problem (an explosion) [@garvin1956], Lamb's (a force) [@lamb1904], strain, SH waves | at the default element size, 0.3 % for forces and 0.6 to 3 % for explosions, by their place in the element; falling with the size | `tests/specfem2d/test_specfem2d_physics.py` |
+| SPECFEM2D 8.1.0, in double precision, on the same mesh with the same steps: three layers, bent elements, forces and moment tensors, P-SV and SH, free and absorbing edges, also an uneven top that absorbs | 1e-14 to 1.2e-13 of the largest value; the tests allow 1e-12 | `tests/oracle_tests/test_specfem2d.py` |
+| the exact motion of a half-space from a line: Garvin's problem (an explosion) [@garvin1956], Lamb's (a force) [@lamb1904], strain, SH waves | at the default element size and up to 1.5 km, 0.2 to 0.4 % for forces and 0.4 to 3 % for explosions, by their place in the element; falling with the size | `tests/specfem2d/test_specfem2d_physics.py` |
+| pairs of forces, for each part of a moment tensor, P-SV and SH (SPECFEM2D has none for SH) | 1e-4 | `tests/specfem2d/test_specfem2d_physics.py` |
+| plane P, SV and SH waves | 0.5 % | `crates/seis-specfem2d/tests/motion.rs` |
 | the same, with water over rock (level or not) and attenuation in rock | 1e-14 to 1e-13 | `tests/oracle_tests/test_specfem2d.py` |
 | the exact motion and pressure with a constant quality factor of 30 (S waves; P waves in water) and 60 (P waves in rock) | within 3 %, most of it from the Zener bodies | `tests/specfem2d/test_specfem2d_physics.py` |
 | reciprocity; sums of sources; thread counts | 1e-11; 1e-10; the same bits | `crates/seis-specfem2d/tests/motion.rs` |
@@ -100,7 +102,9 @@ The tolerance of the first row is that of rounding: both programs add the same n
 - **Moment tensors in bent elements** act exactly where they are. SPECFEM2D interpolates the element's geometry to the source, which changes the motion by 1e-5 in strongly bent elements.
 - **Attenuation in water** has an error that falls with the square of the time step, and in SPECFEM2D with the step itself. At seis's default step the two differ by up to 5 % after 1200 m with a quality factor of 30.
 - **SH waves with attenuation** are not in SPECFEM2D.
-- **A mesh too coarse for its frequency is an error,** as are a pulse with too much above it and a time step that is too long.
+- **Moment tensors make SH waves too.** SPECFEM2D stops at one.
+- **The Gaussian and the step** have their peak or their end at 1. SPECFEM2D's Gaussian is divided by $2\pi^2 f^2$, and its step has another width.
+- **A mesh too coarse for its frequency is an error,** as are a pulse with too much above it and a run that becomes unstable. The time step is shorter in slanted elements, where SPECFEM2D only warns by the distance of the points.
 - **Strain along a cable** is not in SPECFEM2D.
 
 Every difference, with its test, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-specfem2d/PORTING.md).
@@ -121,7 +125,7 @@ SPECFEM2D's times are those of the mesher and the solver in double precision, wi
 
 - Ground is elastic and isotropic, in flat layers. There is no topography.
 - Absorbing edges are those of Stacey only. SPECFEM2D also has absorbing layers (PML), which reflect less and are not ported.
-- At the default element size, an explosion is about 0.9 % off and a force 0.3 %. An explosion on the upright side of an element is up to 3 % off, as the strain there is not continuous from one element to the next.
+- At the default element size, 3 S wavelengths from the source at the pulse's frequency, an explosion is about 0.8 % off and a force 0.2 %. [Errors grow with distance](../user-guide/specfem2d.qmd#choose-the-mesh). An explosion or moment tensor on a side of an element is up to 3 % off, and on a boundary of layers up to 7 %, as the strain there is not continuous from one element to the next.
 - All columns of elements are as narrow as the slowest layer needs, so a thin slow layer on top makes everything under it costly.
 
 ## Licence and attribution

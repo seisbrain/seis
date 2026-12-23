@@ -112,6 +112,8 @@ pub struct Mesh {
     corners: Vec<[f64; 2]>,
     cell: Vec<i64>,
     materials: Vec<Material>,
+    /// The least and largest x at which `locate` looks into each column.
+    columns: Vec<[f64; 2]>,
 }
 
 /// The position of a local point of the quadrilateral `c`, and the
@@ -170,12 +172,13 @@ impl Mesh {
                 "the sides of the mesh must be vertical and its bottom flat".into(),
             ));
         }
-        let mesh = Self {
+        let mut mesh = Self {
             nx,
             nz,
             corners,
             cell,
             materials,
+            columns: Vec::with_capacity(nx),
         };
         for e in mesh.elements() {
             let c = mesh.quad(e);
@@ -190,6 +193,13 @@ impl Mesh {
                     )));
                 }
             }
+        }
+        for column in 0..nx {
+            let spans = (column * nz..(column + 1) * nz).map(|e| mesh.span(e)[0]);
+            let widest = spans.fold([f64::MAX, f64::MIN], |[a, b], [x0, x1]| {
+                [a.min(x0), b.max(x1)]
+            });
+            mesh.columns.push(widest);
         }
         Ok(mesh)
     }
@@ -265,6 +275,18 @@ impl Mesh {
         (ix * (N - 1) + i) * (self.nz * (N - 1) + 1) + iz * (N - 1) + j
     }
 
+    /// The least and largest x, and z, of a point that may be in cell `e`: a
+    /// millionth of its size beyond its corners.
+    fn span(&self, e: usize) -> [[f64; 2]; 2] {
+        let c = self.quad(e);
+        let ends = [0, 1].map(|d| {
+            c.iter()
+                .fold([f64::MAX, f64::MIN], |[a, b], p| [a.min(p[d]), b.max(p[d])])
+        });
+        let slack = 1e-6 * ends.iter().fold(0.0, |m: f64, [a, b]| m.max(b - a));
+        ends.map(|[a, b]| [a - slack, b + slack])
+    }
+
     /// The largest side of element `e` (m).
     pub fn size(&self, e: usize) -> f64 {
         let c = self.quad(e);
@@ -316,17 +338,15 @@ impl Mesh {
     /// first. `None` outside the mesh or in a cavity.
     pub fn locate(&self, x: f64, z: f64, prefer: impl Fn(&Material) -> bool) -> Option<Place> {
         let mut best: Option<(bool, Place)> = None;
-        for e in self.elements() {
-            let c = self.quad(e);
-            let span = |d: usize| {
-                c.iter()
-                    .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p[d]), b.max(p[d])))
-            };
-            let ((x0, x1), (z0, z1)) = (span(0), span(1));
-            let slack = 1e-6 * (x1 - x0).max(z1 - z0);
-            if x < x0 - slack || x > x1 + slack || z < z0 - slack || z > z1 + slack {
+        let within = |[low, high]: [f64; 2], v: f64| v >= low && v <= high;
+        let columns = (0..self.nx).filter(|&ix| within(self.columns[ix], x));
+        let cells = columns.flat_map(|ix| ix * self.nz..(ix + 1) * self.nz);
+        for e in cells.filter(|&e| self.material(e).is_some()) {
+            let [across, up] = self.span(e);
+            if !within(across, x) || !within(up, z) {
                 continue;
             }
+            let c = self.quad(e);
             let (mut xi, mut gamma) = (0.0f64, 0.0f64);
             for _ in 0..30 {
                 let (p, j) = map(&c, xi, gamma);
@@ -432,6 +452,22 @@ mod tests {
     }
 
     #[test]
+    fn a_slanted_element_is_as_thin_as_it_is_high() {
+        // 1 m wide with a flat bottom and 1 m high on the left: with a steep
+        // top it is thin there, though no side is short
+        let at = |by: f64| {
+            let c = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0 + by]];
+            Mesh::new(1, 1, c, vec![0], vec![ROCK])
+                .unwrap()
+                .crossing_time()
+        };
+        let g = Gll::default();
+        let square = 0.5 * (g.x[1] - g.x[0]) / ROCK.vp;
+        assert!((at(0.0) / square - 1.0).abs() < 1e-14);
+        assert!(at(8.0) < 0.2 * square, "{} {square}", at(8.0));
+    }
+
+    #[test]
     fn neighbours_share_points() {
         let m = skewed();
         for e in 0..4 {
@@ -453,6 +489,13 @@ mod tests {
         let square = |z: f64| vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, z]];
         let new = |c, cell, m| Mesh::new(1, 1, c, cell, vec![m]);
         assert!(new(square(1.0), vec![0], ROCK).is_ok());
+        // a slanted side on the left and on the right, and an uneven bottom
+        for (corner, by) in [(2, [0.1, 0.0]), (3, [0.1, 0.0]), (1, [0.0, 0.1])] {
+            let mut c = square(1.0);
+            c[corner] = [c[corner][0] + by[0], c[corner][1] + by[1]];
+            let got = new(c, vec![0], ROCK);
+            assert!(matches!(got, Err(Error::Mesh(m)) if m.contains("must be vertical")));
+        }
         assert!(new(square(-0.1), vec![0], ROCK).is_err());
         assert!(new(square(f64::NAN), vec![0], ROCK).is_err());
         assert!(new(square(1.0), vec![1], ROCK).is_err());

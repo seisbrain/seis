@@ -5,7 +5,8 @@
 //! ``(nz + 1, nx + 1)``, from the bottom up), the index of each element's
 //! material (int64, ``(nz, nx)``, -1 for a cavity) and the columns of the
 //! materials (a ``vs`` of 0 is a fluid, a quality factor of inf no
-//! attenuation); ``check_mesh`` checks it and measures it. ``simulate`` runs.
+//! attenuation); ``check_mesh`` checks it and measures it, and ``inside``
+//! tells which points are in it. ``simulate`` runs.
 //! Sources are rows of x, z, the three parts of a force (x, y, z) and the
 //! five of a moment tensor (xx, zz, xz, xy, yz), with a row of ``series``
 //! each. A trace adds the motion at the rows
@@ -16,10 +17,11 @@
 //! read in place, and the output is a Rust array moved into numpy.
 
 use numpy::ndarray::{Array, ArrayView2};
-use numpy::{Ix1, Ix2, PyReadonlyArray};
+use numpy::{Ix1, Ix2, PyArray1, PyReadonlyArray};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use seis_specfem2d::{Band, Material, Mesh, Probe, Quantity, Settings, Source, Waves};
+use rayon::prelude::*;
+use seis_specfem2d::{Band, Error, Material, Mesh, Probe, Quantity, Settings, Source, Waves};
 use seis_specfem2d::{memory, simulate};
 
 use crate::common::{
@@ -28,6 +30,8 @@ use crate::common::{
 
 /// Most rows of ``terms``.
 const MAX_TERMS: usize = 100_000_000;
+/// Most channels of a cable.
+const MAX_CHANNELS: usize = 1_000_000;
 /// Most sources.
 const MAX_SOURCES: usize = 1_000_000;
 
@@ -142,6 +146,41 @@ fn check_mesh<'py>(
     Ok(cols.into_dict())
 }
 
+/// Whether each point (``px``, ``pz``) is in an element of a mesh.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn inside<'py>(
+    py: Python<'py>,
+    x: &Bound<'py, PyAny>,
+    z: &Bound<'py, PyAny>,
+    material: &Bound<'py, PyAny>,
+    vp: &Bound<'py, PyAny>,
+    vs: &Bound<'py, PyAny>,
+    density: &Bound<'py, PyAny>,
+    qp: &Bound<'py, PyAny>,
+    qs: &Bound<'py, PyAny>,
+    px: &Bound<'py, PyAny>,
+    pz: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyArray1<bool>>> {
+    let mesh = mesh(x, z, material, [vp, vs, density, qp, qs])?;
+    let (px, pz): (PyReadonlyArray<f64, Ix1>, PyReadonlyArray<f64, Ix1>) =
+        (array_arg(px, "px")?, array_arg(pz, "pz")?);
+    let (px, pz) = (
+        slice(view(&px, "px")?, "px")?,
+        slice(view(&pz, "pz")?, "pz")?,
+    );
+    if px.len() != pz.len() {
+        return Err(value_error("px and pz: must have the same length"));
+    }
+    let found = detach(py, || {
+        px.par_iter()
+            .zip(&pz[..])
+            .map(|(&x, &z)| mesh.locate(x, z, |_| true).is_some())
+            .collect::<Vec<_>>()
+    })?;
+    Ok(PyArray1::from_vec(py, found))
+}
+
 /// Run a simulation. Returns a dict of ``data``, ``(traces, samples)``.
 #[pyfunction(name = "simulate")]
 #[pyo3(signature = (
@@ -229,7 +268,14 @@ fn simulate_py<'py>(
     let data = detach(py, || {
         simulate(&mesh, &sources, series, &probes, quantity, &settings)
     })?
-    .map_err(value_error)?;
+    .map_err(|e| match e {
+        // (the time step is no parameter in Python)
+        Error::Unstable { .. } => value_error(format!(
+            "{e}; a sampling_rate above {:.6} Hz makes it shorter",
+            1.0 / dt
+        )),
+        e => value_error(e),
+    })?;
     let samples = data.len().checked_div(probes.len()).unwrap_or(0);
     let data = Array::from_shape_vec((probes.len(), samples), data).map_err(value_error)?;
     let cols = Columns::new(py);
@@ -240,10 +286,11 @@ fn simulate_py<'py>(
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    functions!(m; check_mesh, simulate_py);
+    functions!(m; check_mesh, inside, simulate_py);
     let limits = PyDict::new(m.py());
     limits.set_item("max_elements", seis_specfem2d::mesh::MAX_ELEMENTS)?;
     limits.set_item("max_sources", MAX_SOURCES)?;
+    limits.set_item("max_channels", MAX_CHANNELS)?;
     limits.set_item("max_steps", seis_specfem2d::MAX_STEPS)?;
     limits.set_item("max_values", seis_specfem2d::MAX_VALUES)?;
     m.add("LIMITS", limits)?;

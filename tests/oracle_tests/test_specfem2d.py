@@ -141,6 +141,14 @@ def test_edges(absorbing):
     assert compare(layered(), [FORCE], absorbing=absorbing) < TOLERANCE
 
 
+@pytest.mark.parametrize("absorbing", [("top",), sf2.core.EDGES])
+@pytest.mark.parametrize("waves", ["P-SV", "SH"])
+def test_a_top_that_absorbs_and_is_not_flat(absorbing, waves):
+    source = {"x": 1111.0, "depth": 333.0, "force": 2.0} if waves == "SH" else FORCE
+    mesh = bent(layered(), 12.0)
+    assert compare(mesh, [source], waves=waves, absorbing=absorbing) < TOLERANCE
+
+
 def test_sh_waves():
     source = {"x": 1111.0, "depth": 333.0, "force": 2.0}
     assert compare(layered(), [source], waves="SH") < TOLERANCE
@@ -224,3 +232,30 @@ def test_attenuation_in_water(monkeypatch):
         monkeypatch.setattr(sf2.core, "COURANT", courant)
         off.append(compare(mesh, [SHOT], quantity="pressure", receivers=IN_WATER))
     assert 0.4 < off[1] / off[0] < 0.6 and 0.4 < off[2] / off[1] < 0.6
+
+
+def test_topography_basin_and_tunnel():
+    """The mesh of a hill, a slanted interface, a basin and a tunnel."""
+    x = np.linspace(-500.0, 3500.0, 100)
+    hill = pd.DataFrame(
+        {"x": x, "depth": -90.0 * np.exp(-(((x - 900.0) / 300.0) ** 2))}
+    )
+    dip = pd.DataFrame({"x": [-500.0, 3500.0], "depth": [300.0, 600.0]})
+    turn = np.linspace(0.0, 2 * np.pi, 60, endpoint=False)
+    section = sf2.section(
+        LAYERED, x=(-500.0, 3500.0), bottom=2000.0, surface=hill, interfaces={1: dip},
+        bodies=[
+            sf2.body([1500, 2000, 2400, 2900], [-10, 180, 150, -10], vp=1500, vs=800,
+                     density=1800),
+            sf2.body(1300 + 150 * np.cos(turn), 800 + 150 * np.sin(turn)),
+        ],
+    )  # fmt: skip
+    mesh = sf2.mesh(section, max_frequency=10.0)
+    assert set(np.unique(mesh.material)) == {-1, 0, 1, 2, 3}
+    receivers = pd.DataFrame({"x": [-450.0, 900.0, 2200.0, 3333.0]})
+    receivers["depth"] = mesh.surface(receivers["x"])
+    receivers.loc[3, "depth"] += 700.0
+    assert compare(mesh, [FORCE], receivers=receivers) < TOLERANCE
+    source = {"x": 1111.0, "depth": 333.0, "force": 2.0}
+    off = compare(mesh, [source], waves="SH", receivers=receivers)
+    assert off < TOLERANCE

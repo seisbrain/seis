@@ -1,6 +1,8 @@
 //! Fuzzer bytes as small meshes and runs: mostly ordinary values, now and
 //! then NaN, infinities, zeros and extremes.
 
+#![allow(dead_code)]
+
 include!("../../support/bytes.rs");
 include!("../../support/small.rs");
 

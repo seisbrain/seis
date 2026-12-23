@@ -22,5 +22,6 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 The full text of the license is available in file "LICENSE".
 This is a modified version, rewritten in Rust for seis in 2026. Version 3 of the
 GNU General Public License, under which seis is distributed, is in the file
-LICENSE of seis. The authors of SPECFEM2D are listed in the file AUTHORS of its
-distribution, https://github.com/SPECFEM/specfem2d.
+LICENSE of seis. The authors of SPECFEM2D are listed in its manual (section
+"Authors", doc/USER_MANUAL/authors.tex in its distribution,
+https://github.com/SPECFEM/specfem2d), to which the file AUTHORS there points.

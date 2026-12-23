@@ -17,9 +17,14 @@ pub const MAX_VALUES: usize = 2_000_000_000;
 
 /// How often the motion is searched for values out of bounds (steps).
 const WATCH: usize = 500;
-
-/// Largest part of a probe's direction: with motion below 1e200, the most
-/// that is let through, a trace stays a number.
+/// Most acceleration over what the forces of the sources give the points they
+/// act on. Those points are light, a small part of an element, so that waves
+/// are far below it, also after many steps between free edges.
+const MOST_GROWTH: f64 = 1e3;
+/// Largest acceleration at all.
+const MOST: f64 = 1e200;
+/// Largest part of a probe's direction: with motion below `MOST` a trace stays
+/// a number.
 const MAX_WEIGHT: f64 = 1e100;
 
 /// A line source.
@@ -213,6 +218,18 @@ fn reads(
     Ok(out.map(|w| w.into_iter().filter(|(_, w)| *w != 0.0).collect()))
 }
 
+/// The largest acceleration (solids) and pressure (fluids) that are let
+/// through, from what the forces give the points they act on. Where a wave goes
+/// from one kind of matter into the other, its pressure is acceleration times
+/// density, velocity and a time between a step and the whole run.
+fn largest(mesh: &Mesh, [solid, fluid]: [f64; 2], dt: f64, steps: usize) -> [f64; 2] {
+    let stiff = mesh.materials().iter().map(|m| m.density * m.vp);
+    let (low, high) = stiff.fold((f64::MAX, 0.0f64), |(a, b), z| (a.min(z), b.max(z)));
+    let long = dt * steps as f64;
+    [solid + fluid / (low * dt), fluid + solid * high * long]
+        .map(|most| (MOST_GROWTH * most).min(MOST))
+}
+
 /// The traces of `probes`, one after the other, `(steps - 1) / every + 1`
 /// samples each, from the motion the `sources` make in a mesh at rest.
 ///
@@ -260,6 +277,9 @@ pub fn simulate(
         .par_iter()
         .enumerate()
         .map(|(k, p)| self::reads(mesh, &g, waves, quantity, k, p))
+        .collect::<Vec<_>>()
+        .into_iter()
+        // (one by one, so that the error is that of the first bad probe)
         .collect::<Result<_>>()?;
     let mut data = Vec::new();
     data.try_reserve_exact(total).map_err(|_| {
@@ -269,6 +289,16 @@ pub fn simulate(
 
     let mut solver = Solver::new(mesh, waves, &settings.band, settings.absorbing, dt)?;
     let (mut on_solid, mut on_fluid) = (Vec::new(), Vec::new());
+    let mut kick = [0.0f64; 2];
+    for (k, weights) in pushes.iter().enumerate() {
+        let peak = series[k * steps..(k + 1) * steps]
+            .iter()
+            .fold(0.0, |m: f64, v| m.max(v.abs()));
+        for (sum, k) in kick.iter_mut().zip(solver.kick(weights)) {
+            *sum += k * peak;
+        }
+    }
+    let most = largest(mesh, kick, dt, steps);
     for step in 0..steps {
         on_solid.clear();
         on_fluid.clear();
@@ -295,7 +325,7 @@ pub fn simulate(
                         .sum();
                 });
         }
-        if (step % WATCH == WATCH - 1 || step + 1 == steps) && !solver.sound() {
+        if (step % WATCH == WATCH - 1 || step + 1 == steps) && !solver.sound(most) {
             return Err(Error::Unstable {
                 time: format!("{:.6}", step as f64 * dt),
                 step: format!("{dt:e}"),

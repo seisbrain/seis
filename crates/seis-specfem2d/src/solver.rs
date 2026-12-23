@@ -424,6 +424,9 @@ pub(crate) struct Solver {
     outlets: Vec<(Flow, [f64; N])>,
     /// Points of fluids without pressure.
     free: Vec<u32>,
+    /// Where an absorbing edge is slanted: a point's value along x (that
+    /// along z is the next), and how much each brakes the other.
+    turns: Vec<(u32, f64)>,
     dt: f64,
 }
 
@@ -543,6 +546,7 @@ impl Solver {
 
     /// `absorbing` tells for each of [`Side::ALL`] whether that edge of the
     /// mesh absorbs; every other edge, and the wall of a cavity, is free.
+    /// Only the top may be slanted.
     pub(crate) fn new(
         mesh: &Mesh,
         waves: Waves,
@@ -648,6 +652,7 @@ impl Solver {
         let mut brakes = std::collections::BTreeMap::<u32, f64>::new();
         let mut free = std::collections::BTreeSet::<u32>::new();
         let (mut contacts, mut outlets) = (Vec::new(), Vec::new());
+        let mut turns = std::collections::BTreeMap::<u32, f64>::new();
         for e in mesh.elements() {
             let k = mesh.material_index(e) as usize;
             let (m, q, c) = (&mesh.materials()[k], &moduli[k], mesh.quad(e));
@@ -726,12 +731,15 @@ impl Solver {
                         *brakes.entry(n).or_default() += m.density * vs * length;
                         continue;
                     }
-                    // Stacey's edge, where the normal is along an axis; the
-                    // products of its two parts are 0 on the sides and the bottom
+                    // Stacey's traction: vp along the normal, vs across it
                     for (c, part) in [nx, nz].into_iter().enumerate() {
                         let s = (part / length).powi(2);
                         *brakes.entry(n + c as u32).or_default() +=
                             m.density * length * (vp * s + vs * (1.0 - s));
+                    }
+                    let both = m.density * (vp - vs) * nx * nz / length;
+                    if both != 0.0 {
+                        *turns.entry(n).or_default() += both;
                     }
                 }
                 if m.fluid() {
@@ -741,6 +749,11 @@ impl Solver {
         }
         for (&n, &s) in &brakes {
             solid.inverse[n as usize] += 0.5 * dt * s;
+        }
+        // (as the original, which puts equal motion along both axes)
+        for (&n, &s) in &turns {
+            solid.inverse[n as usize] += 0.5 * dt * s;
+            solid.inverse[n as usize + 1] += 0.5 * dt * s;
         }
         for (flow, out) in &outlets {
             for (&n, s) in flow.points.iter().zip(out) {
@@ -761,6 +774,7 @@ impl Solver {
             contacts,
             outlets,
             free: free.into_iter().collect(),
+            turns: turns.into_iter().collect(),
             dt,
         })
     }
@@ -803,6 +817,11 @@ impl Solver {
             for &(n, s) in &self.brakes {
                 self.solid.a[n as usize] -= s * self.solid.v[n as usize];
             }
+            for &(n, s) in &self.turns {
+                let n = n as usize;
+                self.solid.a[n] -= s * self.solid.v[n + 1];
+                self.solid.a[n + 1] -= s * self.solid.v[n];
+            }
             for c in &self.contacts {
                 for k in 0..N {
                     let (n, [nx, nz]) = (c.flow.points[k] as usize, c.normal[k]);
@@ -840,12 +859,25 @@ impl Solver {
         }
     }
 
-    /// Whether the motion is still made of numbers.
-    pub(crate) fn sound(&self) -> bool {
-        [&self.solid, &self.fluid].into_iter().all(|f| {
-            f.a.par_chunks(CHUNK)
-                .all(|a| a.iter().all(|a| a.abs() < 1e200))
+    /// What forces give their points at rest: the largest acceleration of
+    /// solids and pressure of fluids, of the pairs as `step` takes them.
+    pub(crate) fn kick(&self, [solid, fluid]: &[Vec<(usize, f64)>; 2]) -> [f64; 2] {
+        [(&self.solid, solid), (&self.fluid, fluid)].map(|(field, push)| {
+            push.iter()
+                .fold(0.0, |m: f64, &(n, f)| m.max((f * field.inverse[n]).abs()))
         })
+    }
+
+    /// Whether no acceleration of solids and no pressure of fluids is above
+    /// its part of `most`, and all are numbers.
+    pub(crate) fn sound(&self, most: [f64; 2]) -> bool {
+        [&self.solid, &self.fluid]
+            .into_iter()
+            .zip(most)
+            .all(|(f, most)| {
+                f.a.par_chunks(CHUNK)
+                    .all(|a| a.iter().all(|a| a.abs() <= most))
+            })
     }
 }
 
@@ -887,4 +919,129 @@ fn block<const K: usize, const C: usize>(
         }
     }
     b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROCK: Material = Material {
+        vp: 3000.0,
+        vs: 1700.0,
+        density: 2300.0,
+        qp: f64::INFINITY,
+        qs: f64::INFINITY,
+    };
+    const BAND: Band = Band {
+        low: 0.5,
+        high: 50.0,
+        reference: 5.0,
+    };
+
+    /// `nx` by `nz` elements of `h` m.
+    fn block(nx: usize, nz: usize, h: f64) -> Mesh {
+        let at = |k: usize| [h * (k % (nx + 1)) as f64, h * (k / (nx + 1)) as f64];
+        let corners = (0..(nx + 1) * (nz + 1)).map(at).collect();
+        Mesh::new(nx, nz, corners, vec![0; nx * nz], vec![ROCK]).unwrap()
+    }
+
+    #[test]
+    fn the_corners_of_absorbing_edges_belong_to_the_sides() {
+        let (nx, nz, h) = (3, 2, 40.0);
+        let m = block(nx, nz, h);
+        let total = |waves, absorbing| -> [f64; 2] {
+            let s = Solver::new(&m, waves, &BAND, absorbing, 1e-3).unwrap();
+            assert!(s.turns.is_empty());
+            s.brakes.iter().fold([0.0; 2], |mut sum, &(n, b)| {
+                sum[if waves == Waves::Psv {
+                    n as usize % 2
+                } else {
+                    0
+                }] += b;
+                sum
+            })
+        };
+        let (p, s) = (ROCK.density * ROCK.vp, ROCK.density * ROCK.vs);
+        let (high, wide) = (nz as f64 * h, nx as f64 * h);
+        // what an end point of an element's side stands for
+        let end = 0.5 * h * Gll::default().w[0];
+        for (sides, level, want) in [
+            // sides alone, the bottom alone, both, and all four
+            (true, [false; 2], [2.0 * high * p, 2.0 * high * s]),
+            (false, [true, false], [wide * s, wide * p]),
+            (
+                true,
+                [true, false],
+                [
+                    2.0 * high * p + (wide - 2.0 * end) * s,
+                    2.0 * high * s + (wide - 2.0 * end) * p,
+                ],
+            ),
+            (
+                true,
+                [true; 2],
+                [
+                    2.0 * high * p + 2.0 * (wide - 2.0 * end) * s,
+                    2.0 * high * s + 2.0 * (wide - 2.0 * end) * p,
+                ],
+            ),
+        ] {
+            let edges = [sides, sides, level[0], level[1]];
+            for (got, want) in total(Waves::Psv, edges).iter().zip(want) {
+                assert!((got / want - 1.0).abs() < 1e-12, "{edges:?} {got} {want}");
+            }
+            let across = (want[0] + want[1]) * ROCK.vs / (ROCK.vp + ROCK.vs);
+            let got = total(Waves::Sh, edges)[0];
+            assert!(
+                (got / across - 1.0).abs() < 1e-12,
+                "{edges:?} {got} {across}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_slanted_edge_brakes_along_its_normal_and_across_it() {
+        // one element 50 m wide under a slope of 30 degrees, moving as one
+        let slope = 30f64.to_radians();
+        let corners = vec![
+            [0.0, 0.0],
+            [50.0, 0.0],
+            [0.0, 60.0],
+            [50.0, 60.0 + 50.0 * slope.tan()],
+        ];
+        let m = Mesh::new(1, 1, corners, vec![0], vec![ROCK]).unwrap();
+        let (sin, cos) = slope.sin_cos();
+        for (way, speed) in [([-sin, cos], ROCK.vp), ([cos, sin], ROCK.vs)] {
+            let mut s =
+                Solver::new(&m, Waves::Psv, &BAND, [false, false, false, true], 1e-6).unwrap();
+            for v in s.solid.v.chunks_mut(2) {
+                v.copy_from_slice(&way);
+            }
+            s.step(&[], &[]);
+            let mut force = [0.0; 2];
+            for (n, a) in s.solid.a.iter().enumerate() {
+                force[n % 2] += a / s.solid.inverse[n];
+            }
+            for (got, way) in force.iter().zip(way) {
+                let want = -ROCK.density * speed * way * 50.0 / cos;
+                assert!((got / want - 1.0).abs() < 1e-4, "{got} {want}");
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_is_too_small_for_normal_arithmetic() {
+        let m = block(60, 1, 40.0);
+        for waves in [Waves::Psv, Waves::Sh] {
+            let mut s = Solver::new(&m, waves, &BAND, [false; 4], 1e-4).unwrap();
+            let mut least = f64::INFINITY;
+            for _ in 0..40 {
+                s.step(&[(0, 1.0)], &[]);
+                let small = s.solid.a.iter().map(|a| a.abs()).filter(|&a| a > 0.0);
+                least = small.fold(least, f64::min);
+            }
+            // the motion ahead of the wave does fall that far
+            assert!((NOTHING..1e10 * NOTHING).contains(&least), "{least:e}");
+        }
+    }
 }

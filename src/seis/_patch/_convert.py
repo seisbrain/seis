@@ -362,6 +362,8 @@ def recorded(ids: list) -> dict:
 
 
 def from_timeseries(cls, data, start, step, units, channel, distance, coords):
+    from seis.core.times import to_datetime64  # (it imports pandas)
+
     several = isinstance(data, list | tuple) and len(data) and np.ndim(data[0])
     data = _stacked(data) if several else np.asanyarray(data)
     if data.ndim not in (1, 2):
@@ -371,9 +373,7 @@ def from_timeseries(cls, data, start, step, units, channel, distance, coords):
         )
     data = data[np.newaxis] if data.ndim == 1 else data
     rows, count = data.shape
-    time = get_coord(start=start, step=step, shape=count)
-    if time.dtype.kind != "M":
-        raise ValueError(f"start: {start!r} is not a time")
+    time = get_coord(start=to_datetime64(start)[()], step=step, shape=count)
     if not (time.step_exact or 0) > 0:
         raise ValueError(f"step: {step!r} is not above 0")
     along = dict(coords or {})

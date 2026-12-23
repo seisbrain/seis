@@ -23,6 +23,15 @@ class TestTimeseries:
         kwargs = {"start": "2024-01-01", "step": 0.01} | kwargs
         return seis.Patch.from_timeseries(data, **kwargs)
 
+    @pytest.mark.parametrize(
+        "start", ["1970-01-01T00:00:05", 5, 5.0, np.int64(5), obspy.UTCDateTime(5)]
+    )
+    def test_start_is_any_time(self, start):
+        """Seconds since 1970 too, as `select` takes them."""
+        patch = self.make(start=start)
+        assert patch.get_coord("time").min() == np.datetime64("1970-01-01T00:00:05")
+        assert patch.select(time=(5, 5.05)).shape == (2, 6)
+
     def test_ids_of_codes_with_a_dot(self):
         """The label of a channel gives back its codes."""
         stats = {"network": "XX", "station": "A.B%2E", "channel": "HHZ"}
@@ -131,7 +140,7 @@ class TestTimeseries:
             ({"data": [np.zeros(3), np.ma.masked_all(3)]}, ValueError, "masked"),
             ({"channel": [["A"], ["B"]]}, ValueError, "text labels lie along one"),
             ({"channel": [b"IU.A..BHZ", b"IU.B..BHZ"]}, ValueError, "channel|dtype"),
-            ({"start": 0.0}, ValueError, "start: 0.0 is not a time"),
+            ({"start": None}, ValueError, "a time is missing"),
             ({"step": 0}, ValueError, "step: 0 is not above 0"),
             ({"step": -1.0}, ValueError, "step: -1.0 is not above 0"),
             ({"channel": [1, 2, 3]}, ValueError, r"channel: labels .* 2 rows"),

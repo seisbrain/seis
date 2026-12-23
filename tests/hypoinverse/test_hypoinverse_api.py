@@ -546,7 +546,16 @@ def test_picks_of_a_large_uncertainty_are_counted(dataset):
     picks = cat.picks.assign(uncertainty=np.where(is_s, 0.5, 0.05))
     rule = r"not used, as their uncertainty is over .* weight_thresholds \(0.4 s\)"
     with pytest.warns(PickSkippedWarning, match=f"^{is_s.sum()} pick.*{rule}"):
-        locate(cat.replace(picks=picks), dataset.inventory, dataset.model)
+        one = locate(cat.replace(picks=picks), dataset.inventory, dataset.model)
+    limits = pd.Series(DEFAULTS["weight_thresholds"])
+    with pytest.warns(PickSkippedWarning, match=rule):
+        two = locate(
+            cat.replace(picks=picks),
+            dataset.inventory,
+            dataset.model,
+            weight_thresholds=limits,
+        )
+    assert one.origins["depth"].tolist() == two.origins["depth"].tolist()
 
 
 def test_depth_datum_counts_each_site_once(dataset):

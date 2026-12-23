@@ -190,6 +190,37 @@ def test_layered_model(monkeypatch):
     )
     with pytest.raises(ValueError, match=r"5000 m above sea level.*datum=5000.0"):
         tcore._model(above)
+    # what the error says to do: 1 km below sea level is 6 km below the top
+    shifted = above.assign(depth=above["depth"] + 5000.0)
+    at = {"velocity_model": shifted, "receiver_depth": 5000.0}
+    arrays = taup.travel_times_arrays(6000.0, 20000.0, phases="p", **at)
+    table = taup.travel_time_table(
+        grid_phases={"P": ["p"]}, max_distance=20000.0, max_depth=6000.0, **at
+    )
+    node = table[(table["depth"] == 6000.0) & (table["distance"] == 20000.0)]
+    assert node["time"].tolist() == pytest.approx(arrays["time"][:1])
+    station = pd.DataFrame(
+        {
+            "network": ["XX"],
+            "station": ["A"],
+            "latitude": [0.0],
+            "longitude": [0.0],
+            "elevation": [0.0],
+        }
+    )
+    source = pd.DataFrame(
+        {
+            "event_id": ["e"],
+            "time": [pd.Timestamp("2024-01-01")],
+            "latitude": [0.0],
+            "longitude": [np.degrees(20000.0 / R)],
+            "depth": [1000.0],
+        }
+    )
+    rows = taup.travel_times(
+        {"origins": source}, station, shifted, phases="p", datum=5000.0
+    )
+    assert rows["travel_time"].tolist() == pytest.approx(arrays["time"], abs=1e-6)
     deep = velocity.layered_model([0.0, 7e6], [5000.0, 6000.0], [3000.0, 3500.0])
     with pytest.raises(ValueError, match="centre"):
         tcore._model(deep)

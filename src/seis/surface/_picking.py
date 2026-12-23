@@ -154,8 +154,8 @@ def peaks(image, slowness) -> SimpleNamespace:
     at = at + 1
     before, after = np.diff(slowness)[[at - 1, at]]
     # (to a thousandth, as float32 labels are rounded)
-    even = np.isclose(before, after, 1e-3, 0.0)
-    even |= np.isclose(*np.diff(1.0 / slowness)[[at - 1, at]], 1e-3, 0.0)
+    even = np.isclose(before, after, rtol=1e-3, atol=0.0)
+    even |= np.isclose(*np.diff(1.0 / slowness)[[at - 1, at]], rtol=1e-3, atol=0.0)
     top = image[row, at]
     rise = (top - image[row, at - 1]) / before
     fall = (image[row, at + 1] - top) / after

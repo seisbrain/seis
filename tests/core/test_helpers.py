@@ -88,6 +88,29 @@ class TestSelect:
         assert np.isnan(picks["time_weight"]).all()
         assert len(select.phase_picks(t, ("P",))) == len(t.picks) // 2
 
+    def test_phase_picks_of_a_pick_table(self):
+        """A table without events, as a picker gives or a file holds."""
+        table = pd.DataFrame(
+            {
+                "station": ["A", "B", None, "C"],
+                "phase_hint": ["P", "Sg", "P", "pP"],
+                "time": pd.to_datetime(["2024-01-01"] * 4),
+                "strength": [1.0, 2.0, 3.0, 4.0],
+            },
+            index=[7, 7, 8, 9],
+        )
+        given = table.copy()
+        with pytest.warns(PickSkippedWarning, match="without a station code") as got:
+            picks = select.phase_picks(table)
+        assert len(got) == 1
+        assert picks["station"].tolist() == ["A", "B"]
+        assert picks["phase"].tolist() == ["P", "S"]
+        assert picks["strength"].tolist() == [1.0, 2.0]
+        assert picks["derived_uncertainty"].isna().all()
+        pd.testing.assert_frame_equal(table, given)
+        with pytest.raises(ValueError, match="phase_hint"):
+            select.phase_picks(table.drop(columns="phase_hint"))
+
     def test_phase_from_arrival(self):
         pick = ev.Pick(
             waveform_id=ev.WaveformStreamID("XX", "A", "", "HHZ"),

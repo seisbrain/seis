@@ -22,13 +22,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 
 from seis.core import _warn
+from seis.core._checks import require_columns
 from seis.core._keys import isin, keys
 from seis.core._uncertainty import standard_deviation
 from seis.core.stations import StationLookup, StationsLike
@@ -491,6 +492,19 @@ def _keep(picks: pd.DataFrame, hint: np.ndarray, kind: np.ndarray, phases):
     return asked & ~bad & named
 
 
+def _pick_table(picks: pd.DataFrame) -> pd.DataFrame:
+    """A pick table without events (a picker's, or one read from a file) with
+    every column that `phase_picks()` reads."""
+    require_columns(picks, ("station", "phase_hint"), "picks")
+    text = (*NSLC, "event_id", "phase_hint")
+    errors = ("uncertainty", "lower_uncertainty", "upper_uncertainty")
+    new = {
+        c: picks[c].astype(object).fillna("").astype(str) for c in text if c in picks
+    }
+    empty = {c: "" for c in text} | {c: np.nan for c in errors}
+    return picks.assign(**{c: v for c, v in empty.items() if c not in picks}, **new)
+
+
 def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataFrame:
     """
     The picks of the given phases, with a ``phase`` column (P or S, by
@@ -516,8 +530,9 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
 
     Parameters
     ----------
-    tables : seis.core.tables.EventTables
-        The event tables (`seis.core.tables.to_tables()` of a catalog).
+    tables : seis.core.tables.EventTables or pandas.DataFrame
+        The event tables (`seis.core.tables.to_tables()` of a catalog), or a
+        pick table without events: at least ``station`` and ``phase_hint``.
     phases : tuple of str, default ("P", "S")
         The phase kinds of the picks to keep.
     arrivals : bool, default True
@@ -546,6 +561,8 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
     >>> sorted(set(select.phase_picks(tables)["phase"]))
     ['P', 'S']
     """
+    if isinstance(tables, pd.DataFrame):
+        tables = SimpleNamespace(picks=_pick_table(tables), arrivals=())
     hint, weight, arrival_id = _hints(tables)
     kind = phase_kind(hint)
     picks = tables.picks

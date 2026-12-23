@@ -6,6 +6,7 @@ The ETAS model of background events and their aftershocks (the Rust crate
 from __future__ import annotations
 
 from collections.abc import Mapping
+from hashlib import blake2b
 
 import numpy as np
 import pandas as pd
@@ -91,7 +92,8 @@ def fit_etas(
         - ``reference_magnitude``: $M_0$, half a ``magnitude_bin`` below
           the completeness magnitude. It is not fitted.
         - ``branching_ratio``: the mean number of direct aftershocks of an
-          event of any magnitude. At 1 and above, sequences need not end.
+          event of any magnitude, infinite if ``alpha`` is not below
+          $b \ln 10$. At 1 and above, sequences need not end.
 
         ``attrs`` has the ``area`` (m²) of the region, whether the fit
         ``converged``, and the ``confidence_level`` (95) of the intervals.
@@ -133,12 +135,21 @@ def fit_etas(
     choice of the region, the times and the completeness magnitude: compare
     a few.
 
-    Pairs of events farther apart than 100 rupture lengths of the earlier
-    one, and 50 km, are taken as unrelated.
+    The background is the same everywhere in the region. Where background
+    events are on a few faults instead, the model takes their closeness for
+    triggering, and the uncertainties do not show it: with all of them in
+    half of the region, a branching ratio of 0.57 came out as 0.86, and with
+    them in a fifth as 2.3. A region drawn around the seismicity gave 0.59.
+    Signs of this are a ``tau`` longer than the catalog and a
+    ``branching_ratio`` near 1 or above.
 
     A catalog that lacks small events in the hours after large ones, as
-    most do, gives a ``k`` too small, a ``c`` too large and an ``alpha`` too
-    small. Raise the completeness magnitude until they no longer change.
+    most do, gives an ``alpha`` too small and a ``k`` too large. A higher
+    completeness magnitude lessens this, but the aftershocks of the events
+    below it then count as background events, and ``p`` is a bit too small.
+
+    Pairs of events farther apart than 100 rupture lengths of the earlier
+    one, and 50 km, are taken as unrelated.
 
     Examples
     --------
@@ -226,7 +237,6 @@ def simulate_etas(
     -------
     events : EventTables
         The events in the region, in the order of time, without depths.
-        Their ids have the seed in them.
     parents : pandas.DataFrame
         One row per event: its ``event_id``, whether it is a background
         event (``is_background``), and the event that triggered it
@@ -298,9 +308,10 @@ def simulate_etas(
     first, last = (float(epoch_seconds(time)) for time in (start, end))
     found = _catalog.simulate_etas(*columns, model, corners, first, last, **params)
 
-    seed = DEFAULTS["simulate_etas"].value("seed", seed)
-    n = len(found["time"])
-    new = [f"smi:local/seis/etas/event/{seed}-{i}" for i in range(1, n + 1)]
+    names = ("time", "latitude", "longitude", "magnitude")
+    content = np.column_stack([found[name] for name in names])
+    digests = (blake2b(row.tobytes(), digest_size=8).hexdigest() for row in content)
+    new = [f"smi:local/seis/etas/event/{digest}" for digest in digests]
     inside = found["in_region"]
     events = pd.DataFrame(
         {

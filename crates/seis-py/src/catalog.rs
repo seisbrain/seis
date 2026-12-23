@@ -14,6 +14,10 @@
 //!
 //! ``event_planes`` takes a dict of the columns of the events, has a check of
 //! its own, ``check_planes_params``, and runs on seis's threads.
+//!
+//! ``fit_etas`` runs on seis's threads, ``simulate_etas`` is serial. Both take
+//! the region as a list of corners, and ``ETAS_PARAMETERS`` names the
+//! parameters that a simulation needs.
 
 use numpy::Ix1;
 use pyo3::prelude::*;

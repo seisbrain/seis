@@ -432,7 +432,7 @@ def test_etas_simulations():
     aftershocks from their parents, by the size of the parent's zone (those of
     one large event are all long, and so not independent). The region is at
     the equator, as the original's background is uniform in degrees, and the
-    magnitudes have no bins, as it takes the zones half a bin too small."""
+    magnitudes have no bins, with which it takes the zones too small."""
     model = {
         "background_rate": 0.3,
         "k": 0.2,

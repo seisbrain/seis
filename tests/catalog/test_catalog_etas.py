@@ -122,6 +122,10 @@ def test_the_seed_decides(simulated):
     core.concat_tables([again, other])  # (no id is in both)
     first, _ = catalog.simulate_etas(MODEL, REGION, *TIMES, seed=0)
     pd.testing.assert_frame_equal(first.origins, other.origins)
+    # The continuation of a catalog has other ids, also with the same seed.
+    later = "2020-01-01", "2021-01-01"
+    more, _ = catalog.simulate_etas(MODEL, REGION, *later, catalog=first)
+    core.concat_tables([first, more])
 
 
 def test_a_forecast_of_aftershocks():

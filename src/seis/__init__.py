@@ -32,7 +32,7 @@ namespaces, by task (with the alias the documentation imports them as):
   `seis.source.satsi` (``satsi``) for the stress behind a group of
   mechanisms.
 - `seis.catalog` (``catalog``): completeness magnitudes and b-values,
-  declustering, and planes of events.
+  declustering, the ETAS model, and planes of events.
 - `seis.surface` (``surface``): dispersion of surface waves in layered
   models, its partial derivatives, and S velocities from measured curves.
 - `seis.core`: event and station tables, velocity models, grids and

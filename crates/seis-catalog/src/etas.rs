@@ -235,7 +235,8 @@ const GAUSS: [(f64, f64); 5] = [
 /// Points from `from` to `to` and their weights, for integrals of functions
 /// that are smooth over `step`.
 fn quadrature(from: f64, to: f64, step: f64) -> impl Iterator<Item = (f64, f64)> {
-    let n = ((to - from) / step).ceil().max(1.0);
+    // (limited, so that an infinite range ends, in a sum that is no number)
+    let n = ((to - from) / step).ceil().clamp(1.0, 1e4);
     let half = 0.5 * (to - from) / n;
     (0..n as usize).flat_map(move |i| {
         let middle = from + (2 * i + 1) as f64 * half;
@@ -763,7 +764,8 @@ impl<'a> Problem<'a> {
             }
             let mut n = Jet::zero();
             // (an event far outside has none, but for rounding errors)
-            if time.value > 0.0 && part.value > 1e-12 {
+            let none = time.value <= 0.0 || part.value <= 1e-12;
+            if !none {
                 n.add_exp(1.0, &law.aftershocks(self.above[i], &time.ln(), &part.ln()));
             }
             n
@@ -967,6 +969,8 @@ impl Prior {
 }
 
 const MAX_STEPS: usize = 200;
+/// The longest step, in standard deviations of what is assumed.
+const MAX_STEP: f64 = 2.0;
 /// The search ends where a step would raise the logarithm of the likelihood
 /// by less than this: then it is within 1/700 of a standard deviation.
 const LEAST_GAIN: f64 = 1e-6;
@@ -1003,7 +1007,10 @@ fn maximise(
         let scale = curvature.diagonal().map(|x| x.abs().max(1e-3));
         let damped = curvature + Matrix::from_diagonal(&(damping * scale));
         let better = Cholesky::new(damped).and_then(|damped| {
-            let next = theta + damped.solve(&now.first);
+            let step = damped.solve(&now.first);
+            // Far from what is usual the likelihood is beyond any number.
+            let long = step.component_div(&prior.deviation).amax() / MAX_STEP;
+            let next = theta + step / long.max(1.0);
             let sum = posterior(&next);
             (sum.value > now.value).then_some((next, sum))
         });
@@ -1704,6 +1711,21 @@ mod tests {
         let probability = fit.background_probability.iter();
         let background: f64 = probability.filter(|p| !p.is_nan()).sum();
         assert!(background < 0.02 * own(&s.parent));
+    }
+
+    /// Four events, three of them at the same time and two at the same place,
+    /// say little: the search tries parameters far off, and comes back.
+    #[test]
+    fn a_handful_of_events_has_a_fit() {
+        let events = Events {
+            time: &[0.0, 0.0, 0.0, 109.0 * DAY],
+            latitude: &[42.0; 4],
+            longitude: &[180.0, 180.0, 179.9, 180.0],
+            magnitude: &[5.9, 6.9, 6.2, 6.2],
+        };
+        let fit = fit(&events, 3.0, &region(), &Params::default()).unwrap();
+        assert!(fit.converged);
+        assert!(fit.get("c").resolution < 0.1);
     }
 
     /// Neither the order of the events, nor the number of threads, nor the

@@ -86,7 +86,7 @@ A source or a structure away from the section, and waves that arrive from beside
 | the exact motion of a half-space from a line: Garvin's problem (an explosion) [@garvin1956], Lamb's (a force) [@lamb1904], strain, SH waves | at the default element size and up to 1.5 km, 0.2 to 0.4 % for forces and 0.4 to 3 % for explosions, by their place in the element; falling with the size | `tests/specfem2d/test_specfem2d_physics.py` |
 | pairs of forces, for each part of a moment tensor, P-SV and SH (SPECFEM2D has none for SH) | 1e-4 | `tests/specfem2d/test_specfem2d_physics.py` |
 | plane P, SV and SH waves | 0.5 % | `crates/seis-specfem2d/tests/motion.rs` |
-| the exact solutions themselves: Garvin's in closed form against a sum over wavenumbers, for sources 1 to 3000 m deep; Lamb's against Garvin's by reciprocity; SH as a sum over the line | 6e-9; 1e-5; 1e-7 | `tests/specfem2d/test_specfem2d_physics.py` |
+| the exact solutions themselves: Garvin's in closed form against a sum over wavenumbers, for sources 1 to 3000 m deep; Lamb's against Garvin's by reciprocity; SH as a sum over the line | 7e-9; 1e-6; 1e-10 | `tests/specfem2d/test_specfem2d_physics.py` |
 | the longest time step that is allowed, for 6000 steps after an impulse, in elements of many shapes | no growth | `crates/seis-specfem2d/tests/motion.rs` |
 | reciprocity; sums of sources; thread counts | 1e-11; 1e-10; the same bits | `crates/seis-specfem2d/tests/motion.rs` |
 

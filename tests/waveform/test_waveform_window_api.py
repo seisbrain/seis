@@ -677,6 +677,13 @@ def test_cluster_errors_name_the_traces():
     )
     with pytest.raises(ValueError, match=r"Q19\.\.HHZ and 3 more;"):
         wf.cluster(many)
+    # Of 1000 samples 999 stay inside at most, of which a pair needs two.
+    assert np.isfinite(wf.cluster(st, max_lag=4.99).pairs.data).all()
+    with pytest.raises(
+        ValueError, match=r"max_lag: must be less than half .* 10 s, not 5 s"
+    ):
+        wf.cluster(st, max_lag=5.0)
+    assert len(wf.cluster(st[:1], max_lag=5.0).traces) == 1  # (no pair)
     with pytest.raises(ValueError, match="linkage: must be one of"):
         wf.cluster(st, linkage="ward")
     with pytest.raises(ValueError, match="min_cc"):

@@ -119,8 +119,8 @@ def cluster(
         them first. The windows of `trim_to()` are compared pick to pick, other
         traces from their first samples.
     max_lag : float, default 1.0
-        Longest delay (s) that is looked for between two traces, either way. They
-        must overlap by more than twice as much.
+        Longest delay (s) that is looked for between two traces, either way. So much
+        at each end of a trace is not compared: take it short for short windows.
     linkage : str, default "single"
         How clusters are joined: by their most similar pair (``"single"``), the least
         similar one (``"complete"``), or the mean of the pairs (``"average"``) or of
@@ -169,6 +169,11 @@ def cluster(
     if bad:
         raise ValueError(
             f"non-finite samples in {_listed(bad)}; fill or remove them first"
+        )
+    if n > 1 and lanes.npts.max() <= 2 * round(max_lag * rates[0]) + 1:
+        raise ValueError(
+            "max_lag: must be less than half the length of the longest trace, "
+            f"{lanes.npts.max() / rates[0]:g} s, not {max_lag:g} s"
         )
     starts, origins = lanes.start, _origins(lanes)
     out = _xcorr.cluster(data, rates, (starts - origins) / _NS, **params)

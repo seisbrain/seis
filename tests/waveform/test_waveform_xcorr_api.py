@@ -165,9 +165,20 @@ def test_synthetic_catalog_with_noise_and_filters():
 
 def test_pair_selection_and_components():
     noisy, st, *_ = dataset_with_waveforms(n_events=4, noise=0.0)
-    links = pick_pairs(noisy, max_separation=6000.0, min_observations=3)
-    out = wf.correlation_differential_times(noisy, st, max_separation=6000.0, min_obs=3)
-    assert len(out) == len(links.pick_1)
+    # Each pair of events has P and S of 8 stations.
+    links = pick_pairs(noisy, max_separation=10000.0)
+    out = wf.correlation_differential_times(noisy, st, min_obs=16)
+    assert len(out) == len(links.pick_1) == 64
+    wide = wf.correlation_differential_times(noisy, st, max_separation=12000.0)
+    assert len(wide) == 96
+    # Those of the phases that are measured count.
+    only = {"components": {"P": "Z"}}
+    assert len(wf.correlation_differential_times(noisy, st, min_obs=8, **only)) == 32
+    none = r"no two events within 10000 m \(max_separation\) have 9 pairs of P picks"
+    with pytest.raises(ValueError, match=none):
+        wf.correlation_differential_times(noisy, st, min_obs=9, **only)
+    with pytest.raises(ValueError, match="min_obs: must be at least 1, not 0"):
+        wf.correlation_differential_times(noisy, st, min_obs=0)
     # Only the phases that are named, and nothing is said of the other.
     every = wf.correlation_differential_times(noisy, st)
     with warnings.catch_warnings():
@@ -485,10 +496,10 @@ def test_missing_and_partial_waveforms():
     with pytest.warns(MissingWaveformWarning, match="with missing samples$"):
         part = wf.correlation_differential_times(noisy, odd)
     assert 0 < len(part) < len(full)
-    # No pairs at all, a lone Trace.
-    empty = wf.correlation_differential_times(noisy[:1], st[0])
-    assert list(empty.columns) == XCORR_COLUMNS
-    assert len(empty) == 0
+    # No pairs at all.
+    none = r"catalog: no two events .* have 1 pairs of P or S picks"
+    with pytest.raises(ValueError, match=none):
+        wf.correlation_differential_times(noisy[:1], st)
 
 
 def test_records_of_two_rates():
@@ -514,10 +525,9 @@ def test_records_of_two_rates():
     # within a twentieth of a 40 Hz sample
     assert np.abs(m["dt"] - m["dt_true"]).max() < 0.00125
     assert (m["cc"] > 0.9).all()
-    # Pairs that nothing is measured of may have two.
-    alone = mixed.select(station=noisy[0].picks[0].waveform_id.station_code)
-    far = wf.correlation_differential_times(noisy, alone, max_separation=0.1)
-    assert far.empty
+    # Those of an event that is in no pair may have another.
+    later = [ev.resource_id.id for ev in noisy][1:]
+    wf.correlation_differential_times(to_tables(noisy).select(later), mixed)
 
 
 @pytest.mark.parametrize("measured", [20.0001, 19.9999])

@@ -78,7 +78,7 @@ print(len(ex.catalog.events), "known events and", len(new.events), "new ones")
 new.origins[["event_id", "time", "time_uncertainty", "associated_station_count"]].tail(3)
 ```
 
-The catalog has the known events, unchanged, and behind them the new ones. A new event starts at the place of the known one that it is most like, with P and S picks and a magnitude, each with its uncertainty (a pick's comes from the picks of the known events, so it is missing where they state none). The magnitude comes from the size of the waves, one unit for a factor of ten: that suits local magnitudes, not Mw. The result is event tables; `seis.core.to_catalog(catalog)` makes an ObsPy catalog of them.
+Two stations are the default. With one station every detection is an event of its own: `min_stations=1`. The catalog has the known events, unchanged, and behind them the new ones. A new event starts at the place of the known one that it is most like, with P and S picks and a magnitude, each with its uncertainty (a pick's comes from the picks of the known events, so it is missing where they state none). The magnitude comes from the size of the waves, one unit for a factor of ten: that suits local magnitudes, not Mw. The result is event tables; `seis.core.to_catalog(catalog)` makes an ObsPy catalog of them.
 
 ```{python}
 #| code-fold: true

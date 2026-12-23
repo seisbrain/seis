@@ -51,7 +51,7 @@ def associate(
     detectors : Detectors
         The detectors that they are of.
     min_stations : int, default 2
-        Fewest stations of an event.
+        Fewest stations of an event, at most those that have detectors.
     max_time_difference : float, default 1.0
         How far apart (s) the origin times that the stations of an event give may be.
         Detections within it of an event of the catalog are that event.
@@ -80,8 +80,12 @@ def associate(
 
     More in the [guide](../user-guide/detect.qmd#events).
     """
-    if min_stations < 1:
-        raise ValueError(f"min_stations: must be at least 1, got {min_stations}")
+    stations = len(detectors.table[["network", "station"]].drop_duplicates())
+    if not 1 <= min_stations <= stations:
+        raise ValueError(
+            f"min_stations: must be 1 to {stations}, the number of stations with "
+            f"detectors, not {min_stations}"
+        )
     width = _checks.positive("max_time_difference", max_time_difference)
     _checks.require_columns(detections, _NEEDED, "detections")
     catalog = detectors.catalog

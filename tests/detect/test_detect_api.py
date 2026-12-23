@@ -157,8 +157,9 @@ def test_other_parameters_out_of_range(data, detections):
     _, records, detectors = data
     with pytest.raises(ValueError, match="min_separation"):
         detect.scan(records, detectors, min_separation=-1.0)
-    with pytest.raises(ValueError, match="min_stations"):
-        detect.associate(detections, detectors, min_stations=0)
+    for stations in (0, 4):
+        with pytest.raises(ValueError, match="min_stations: must be 1 to 3, the num"):
+            detect.associate(detections, detectors, min_stations=stations)
     with pytest.raises(ValueError, match="max_time_difference"):
         detect.associate(detections, detectors, max_time_difference=0.0)
     for column in ("cc", "statistic"):
@@ -600,7 +601,6 @@ def test_events_of_stations(data, detections):
     pairs = detect.associate(detections, detectors, min_stations=2)
     threes = detect.associate(detections, detectors, min_stations=3)
     assert 8 < len(threes.events) <= len(pairs.events)
-    assert detect.associate(detections, detectors, min_stations=4) is ex.catalog
     assert detect.associate(detections.iloc[:0], detectors) is ex.catalog
     ones = detect.associate(detections, detectors, min_stations=1)
     new = ones.origins.iloc[8:]

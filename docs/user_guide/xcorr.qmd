@@ -68,7 +68,7 @@ cc[["event_id_2", "station", "channel", "phase", "dt", "cc", "weight", "lag"]].h
 
 | Choice | Default | Option |
 |---|---|---|
-| Pairs of events | hypocentres at most 10 km apart, and at least one pair of picks | `max_separation`, `min_obs` |
+| Pairs of events | hypocentres at most 10 km apart, and at least one pair of picks of the phases measured | `max_separation`, `min_obs` |
 | Phases and components | P on `Z`, S on the horizontals (`N`, `E`, `1`, `2`) that both events have. Only the phases that you name are measured: `{"P": "Z"}` leaves S out | `components={"P": "Z", "S": "NE12"}` |
 | Window | 0.25 s before to 1 s after each pick | `pre`, `post` |
 | Search | delays up to ±0.3 s; a peak on the edge is a failure | `max_lag` |
@@ -81,7 +81,7 @@ Both records must also have one sampling rate. Where a station changed its rate,
 
 ### Find the pairs left out
 
-The table holds only the pairs that were measured. One `MissingWaveformWarning` counts those without usable waveforms: with a pick at a station that has no record of the components (named, such as stations you did not fetch), without records of one instrument at both events, or with a window that leaves its record, as at a gap. Pairs whose correlation failed, most often with the peak at `max_lag`, are left out without a warning. Where no pair at all was measured, an error counts all the reasons. Here one station's S has no horizontals, and a search of ±0.05 s is too narrow for picks off by 30 ms:
+The table holds only the pairs that were measured. One `MissingWaveformWarning` counts those without usable waveforms: with a pick at a station that has no record of the components (named, such as stations you did not fetch), without records of one instrument at both events, or with a window that leaves its record, as at a gap. Pairs whose correlation failed, most often with the peak at `max_lag`, are left out without a warning. The table is never empty: where no two events are within `max_separation`, or no pair was measured, there is an error that says why. Here one station's S has no horizontals, and a search of ±0.05 s is too narrow for picks off by 30 ms:
 
 ```{python}
 import warnings
@@ -266,7 +266,7 @@ Windows hold whole samples: each starts at the sample nearest the reference time
 |---|---|---|
 | `pre`, `post` | required | Seconds before and after the reference time, to the nanosecond (`trim_to`) |
 | `phase` | `"P"` | The picks to cut at, `"P"` or `"S"` (`trim_to` with picks only) |
-| `max_lag` | 1.0 s | Largest lag searched between two waveforms (`cluster`). They must overlap by more than twice it |
+| `max_lag` | 1.0 s | Largest lag searched between two waveforms (`cluster`). So much at each end of a window is not compared: with windows of a few seconds take it short, here 0.2 s |
 | `min_cc` | 0.5 | Groups join, and are lined up, only at a correlation of at least this (`cluster`) |
 | `linkage` | `"single"` | How groups join: by their most similar pair; `"average"`, `"complete"` or `"weighted"` as in SciPy (`cluster`) |
 

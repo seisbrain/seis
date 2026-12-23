@@ -74,7 +74,7 @@ def correlation_differential_times(
     max_separation : float, default 10000.0
         Largest distance (m) between the hypocentres of two events.
     min_obs : int, default 1
-        Fewest pairs of picks that two events must have.
+        Fewest pairs of picks of these ``components`` that two events must have.
     components : dict of str to str
         The phases to measure, ``"P"``, ``"S"`` or both, and the components of each,
         by the last letter of their channel codes. By default P on ``"Z"`` and S on
@@ -128,10 +128,21 @@ def correlation_differential_times(
     params = dict(pre=pre, post=post, max_lag=max_lag, **settings)
     _xcorr.check_params(**params)
     rule = _letters(components)
-    links = pick_pairs(catalog, max_separation=max_separation, min_observations=min_obs)
+    if min_obs < 1:
+        raise ValueError(f"min_obs: must be at least 1, not {min_obs}")
+    links = pick_pairs(catalog, max_separation=max_separation)
     picks, travel = links.picks, links.travel_times
-    keep = picks["phase"].isin(list(rule)).to_numpy(dtype=bool)[links.pick_1]
-    pick_1, pick_2 = links.pick_1[keep], links.pick_2[keep]
+    event = pd.factorize(picks["event_id"])[0]
+    pairs = pd.DataFrame({"pick_1": links.pick_1, "pick_2": links.pick_2})
+    pairs = pairs[picks["phase"].isin(list(rule)).to_numpy(dtype=bool)[links.pick_1]]
+    of_events = pairs.groupby([event[pairs["pick_1"]], event[pairs["pick_2"]]])
+    pairs = pairs[of_events["pick_1"].transform("size") >= min_obs]
+    if not len(pairs):
+        raise ValueError(
+            f"catalog: no two events within {max_separation:g} m (max_separation) have "
+            f"{min_obs} pairs of {' or '.join(rule)} picks (min_obs)"
+        )
+    pick_1, pick_2 = pairs["pick_1"].to_numpy(), pairs["pick_2"].to_numpy()
     used = np.unique(np.concatenate([pick_1, pick_2]))
     lanes = _lanes.lanes(waveforms)
     letters = [rule[phase] for phase in picks["phase"].iloc[used]]
@@ -268,7 +279,7 @@ def _report(status: np.ndarray, absent: np.ndarray, stations: list[str]) -> None
     cover, by reason: those with a pick at a station without any record of the
     components (``absent``, at ``stations``, NET.STA) apart from the others of status
     1. An error with all reasons if no pair was measured."""
-    failed = len(status) > 0 and (status > 0).all()
+    failed = (status > 0).all()
     counts = np.bincount(status[~absent], minlength=len(_REASONS) + 1)
     shown = [c for c in _REASONS if counts[c] and (failed or c <= _NOT_COVERED)]
     reasons = [f"{counts[c]} {_REASONS[c]}" for c in shown]

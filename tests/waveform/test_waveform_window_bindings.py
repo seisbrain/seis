@@ -147,7 +147,7 @@ def test_fuzz_streams(offsets, rate):
     try:
         clusters = wf.cluster(obspy.Stream(traces), max_lag=0.05)
     except ValueError as e:
-        assert "sampling rate" in str(e)
+        assert "sampling rate" in str(e) or "max_lag" in str(e)
         return
     assert len(clusters.traces) == len(traces) == len(clusters.pairs.data)
     assert clusters.linkage.shape == (max(len(traces) - 1, 0), 4)

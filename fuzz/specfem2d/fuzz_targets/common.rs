@@ -6,7 +6,7 @@
 include!("../../support/bytes.rs");
 include!("../../support/small.rs");
 
-use seis_specfem2d::{Material, Mesh, Probe, Quantity, Settings, Source, Waves};
+use seis_specfem2d::{Band, Material, Mesh, Probe, Quantity, Settings, Source, Waves};
 
 impl Bytes<'_> {
     /// Up to 5 by 5 elements of about 100 m, often bent, some of them empty.
@@ -30,10 +30,25 @@ impl Bytes<'_> {
         let materials = (0..n)
             .map(|_| {
                 let vs = self.f64(100.0, 4000.0);
+                let vp = vs * self.f64(1.2, 6.0);
+                let density = self.f64(900.0, 5000.0);
+                let q = |b: &mut Self| {
+                    if b.bool() {
+                        f64::INFINITY
+                    } else {
+                        b.f64(5.0, 500.0)
+                    }
+                };
+                let (qp, qs) = (q(self), q(self));
+                // mostly without attenuation in a fluid, which is an error
+                let fluid = self.bool();
+                let keep = !fluid || self.u8() < 8;
                 Material {
-                    vp: vs * self.f64(1.2, 6.0),
-                    vs,
-                    density: self.f64(900.0, 5000.0),
+                    vp,
+                    vs: if fluid { 0.0 } else { vs },
+                    density,
+                    qp: if keep { qp } else { f64::INFINITY },
+                    qs: if keep { qs } else { f64::INFINITY },
                 }
             })
             .collect();
@@ -50,6 +65,11 @@ impl Bytes<'_> {
             steps: self.below(60),
             every: self.below(9),
             absorbing: std::array::from_fn(|_| self.bool()),
+            band: Band {
+                low: self.f64(0.1, 2.0),
+                high: self.f64(2.0, 100.0),
+                reference: self.f64(0.1, 100.0),
+            },
         }
     }
 
@@ -70,6 +90,11 @@ impl Bytes<'_> {
                 Waves::Psv => {
                     s.force[1] = 0.0;
                     s.moment[3..].fill(0.0);
+                    if self.bool() {
+                        // an explosion, as fluids take
+                        s.force = [0.0; 3];
+                        (s.moment[1], s.moment[2]) = (s.moment[0], 0.0);
+                    }
                 }
             }
         }
@@ -87,9 +112,10 @@ impl Bytes<'_> {
     }
 
     pub fn quantity(&mut self) -> Quantity {
-        match self.below(3) {
+        match self.below(4) {
             0 => Quantity::Displacement,
             1 => Quantity::Velocity,
+            2 => Quantity::Pressure,
             _ => Quantity::Acceleration,
         }
     }

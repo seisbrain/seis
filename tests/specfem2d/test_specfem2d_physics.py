@@ -27,8 +27,10 @@ CLEAN = 1.6
 MOMENT = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0]
 
 
-def simulated(source, receivers, *, per=1.5, **more):
-    model = velocity.layered_model([0.0], [VP], [VS], density=[RHO])
+def simulated(source, receivers, *, per=1.5, q=(np.inf, np.inf), **more):
+    model = velocity.layered_model(
+        [0.0], [VP], [VS], density=[RHO], qp=[q[0]], qs=[q[1]]
+    )
     section = sf2.section(model, x=(0.0, 8000.0), bottom=4000.0)
     mesh = sf2.mesh(section, max_frequency=FMAX, elements_per_wavelength=per)
     return sf2.simulate(mesh, source, receivers, duration=CLEAN, **more)
@@ -291,7 +293,7 @@ def test_slanted_elements_get_shorter_steps():
     level = sf2.Mesh(
         *np.meshgrid(x[0], np.linspace(0, 800, 17)), mesh.material, rock, 8
     )
-    assert mesh.check()["crossing_time"] < 0.5 * level.check()["crossing_time"]
+    assert mesh._check()["crossing_time"] < 0.5 * level._check()["crossing_time"]
     source = sf2.source(610.0, 500.0, force=[0.3, 0.0, 1.0])
     receivers = pd.DataFrame({"x": [260.0, 900.0], "depth": [400.0, 700.0]})
     peaks = [
@@ -319,3 +321,124 @@ def test_a_line_is_a_sum_of_points():
         along = 25.0 * (points["x"] * (500.0 / away)[:, None]).sum(axis=0)
         assert misfit(up[None], line["up"]) < 1e-3
         assert misfit(along[None], line["x"]) < 1e-3
+
+
+# Attenuation: Zener bodies imitate a constant quality factor over two decades
+# of frequency, to 9 % of 1/Q at worst. What is left of a wave after n
+# wavelengths, exp(-pi n / Q), is then off by up to 0.09 pi n / Q: for S waves
+# of the furthest receiver (n = 3 at 4 Hz, Q = 30) 3 %.
+QP, QS = 60.0, 30.0
+
+
+def test_attenuation_of_p_sv_waves():
+    source = sf2.source(SOURCE, 300.0, frequency=F0, force=[0.0, 0.0, 1.0])
+    patch = simulated(source, table(), quantity="displacement", q=(QP, QS))
+    t = relative_times(patch)
+    speeds = {
+        "vp": line_source.constant_q(VP, QP, F0),
+        "vs": line_source.constant_q(VS, QS, F0),
+    }
+    want = line_source.half_space(
+        OFFSETS, 300.0, 0.0, **speeds, density=RHO, series=line_source.ricker(t, F0),
+        step=t[1] - t[0], explosion=False, max_frequency=2.5 * FMAX,
+    )  # fmt: skip
+    both = np.concatenate(split(patch), axis=1)
+    want = np.concatenate([want["up"], want["x"]], axis=1)
+    assert misfit(both, want) < 0.03
+    # without attenuation it would be far off
+    elastic = simulated(source, table(), quantity="displacement")
+    assert misfit(np.concatenate(split(elastic), axis=1), want) > 0.2
+
+
+def test_attenuation_of_sh_waves():
+    source = sf2.source(SOURCE, 300.0, frequency=F0, force=[0.0, 1.0, 0.0])
+    patch = simulated(source, table(), quantity="displacement", waves="SH", q=(QP, QS))
+    t = relative_times(patch)
+    want = line_source.sh_half_space(
+        OFFSETS, 300.0, 0.0, vs=line_source.constant_q(VS, QS, F0), density=RHO,
+        series=line_source.ricker(t, F0), step=t[1] - t[0],
+    )  # fmt: skip
+    assert misfit(patch.data, want) < 0.03
+
+
+def test_pressure_in_water():
+    water = pd.DataFrame({"depth": [0.0], "vp": 1500.0, "vs": 0.0, "density": 1000.0})
+    section = sf2.section(water, x=(0.0, 6000.0), bottom=3000.0)
+    # (at the default size the time steps alone make 3 %)
+    mesh = sf2.mesh(section, max_frequency=FMAX, elements_per_wavelength=3.0)
+    source = sf2.source(3000.0, 310.0, frequency=F0, moment_tensor=MOMENT)
+    receivers = pd.DataFrame({"x": 3000.0 + OFFSETS, "depth": 640.0})
+    patch = sf2.simulate(mesh, source, receivers, duration=1.6, quantity="pressure")
+    assert [str(c)[-1] for c in patch.get_array("channel")] == ["H"] * 3
+    t = relative_times(patch)
+    want = line_source.fluid_half_space(
+        OFFSETS, 310.0, 640.0, vp=1500.0, series=line_source.ricker(t, F0),
+        step=t[1] - t[0],
+    )  # fmt: skip
+    assert misfit(patch.data, want) < 0.01
+
+
+@pytest.mark.parametrize("explosion", [True, False], ids=["garvin", "lamb"])
+def test_a_slope_is_a_tilted_half_space(explosion):
+    tilt = np.radians(12.0)
+    rock = velocity.layered_model([0.0], [VP], [VS], density=[RHO])
+    ends = np.array([0.0, 8000.0])
+    slope = pd.DataFrame({"x": ends, "depth": (ends - 4000.0) * np.tan(tilt)})
+    section = sf2.section(rock, x=tuple(ends), bottom=5000.0, surface=slope)
+    mesh = sf2.mesh(section, max_frequency=FMAX)
+
+    def place(along, down):
+        x = 4000.0 + along * np.cos(tilt) - down * np.sin(tilt)
+        return x, along * np.sin(tilt) + down * np.cos(tilt)
+
+    push = {"moment_tensor": MOMENT}
+    if not explosion:
+        push = {"force": [np.sin(tilt), 0.0, np.cos(tilt)]}
+    source = sf2.source(*place(-500.0, 300.0), frequency=F0, **push)
+    receivers = pd.DataFrame({"x": place(OFFSETS - 500.0, 0.0)[0]})
+    receivers["depth"] = mesh.surface(receivers["x"])
+    patch = sf2.simulate(mesh, source, receivers, duration=1.5, quantity="displacement")
+    z, x = split(patch)
+    along = x * np.cos(tilt) - z * np.sin(tilt)
+    up = x * np.sin(tilt) + z * np.cos(tilt)
+    want = exact(patch, explosion)
+    want = np.concatenate([want["up"], want["x"]], axis=1)
+    assert misfit(np.concatenate([up, along], axis=1), want) < 0.02
+
+
+ROUND = np.linspace(0.0, 2 * np.pi, 240, endpoint=False)
+SOFT = {"vp": 2100.0, "vs": 1200.0, "density": 2000.0}
+
+
+def beside_a_cylinder(middle, material, per):
+    """The error beside a cylinder of 300 m radius, 3 S wavelengths around at
+    the source's frequency."""
+    cx, cd = middle
+    rock = velocity.layered_model([0.0], [VP], [VS], density=[RHO])
+    body = sf2.body(cx + 300.0 * np.cos(ROUND), cd + 300.0 * np.sin(ROUND), **material)
+    section = sf2.section(rock, x=(1500.0, 6500.0), bottom=5000.0, bodies=[body])
+    mesh = sf2.mesh(section, max_frequency=FMAX, elements_per_wavelength=per)
+    source = np.array([-900.0, 150.0])
+    at = np.array([[900.0, 0.0], [0.0, 700.0], [-300.0, -600.0], [600.0, -500.0]])
+    patch = sf2.simulate(
+        mesh,
+        sf2.source(cx + source[0], cd - source[1], frequency=F0, force=[0, 1.0, 0]),
+        pd.DataFrame({"x": cx + at[:, 0], "depth": cd - at[:, 1]}),
+        duration=1.1, waves="SH", quantity="displacement",
+    )  # fmt: skip
+    t = relative_times(patch)
+    inside = (material["vs"], material["density"]) if material else None
+    want = line_source.sh_cylinder(
+        source, at, 300.0, vs=VS, density=RHO, series=line_source.ricker(t, F0),
+        step=t[1] - t[0], inside=inside, max_frequency=2.5 * FMAX,
+    )  # fmt: skip
+    return misfit(patch.data, want)
+
+
+@pytest.mark.parametrize(
+    "middle", [(4000.0, 2500.0), (4041.0, 2525.0), (4063.0, 2538.0)]
+)
+@pytest.mark.parametrize("material", [{}, SOFT], ids=["cavity", "soft"])
+def test_waves_around_a_cylinder(material, middle):
+    """Wherever the cylinder lies between the elements."""
+    assert beside_a_cylinder(middle, material, 3.0) < (0.01 if not material else 0.02)

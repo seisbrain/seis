@@ -1,16 +1,22 @@
-//! The motion of a mesh, step by step: forces of the elements, absorbing
-//! edges and Newmark's explicit scheme (`compute_forces_viscoelastic.F90`,
-//! `compute_stacey_*`, `invert_mass_matrix.F90`,
+//! The motion of a mesh, step by step: forces of the elements, coupling of
+//! fluids and solids, absorbing edges and Newmark's explicit scheme
+//! (`compute_forces_viscoelastic.F90`, `compute_forces_viscoacoustic.F90`,
+//! `compute_coupling_*`, `compute_stacey_*`, `invert_mass_matrix.F90`,
 //! `update_displacement_Newmark.F90`).
+//!
+//! Solids move by their displacement; fluids by a potential whose gradient
+//! over the density is the displacement and whose second derivative in time
+//! is minus the pressure.
 //!
 //! The columns of the mesh are cut into strips, whose number does not depend
 //! on the threads. Strips two apart share no point, so that the even ones and
 //! then the odd ones run side by side, and every sum has one order: results
 //! are the same bits for any number of threads.
 
-use crate::Waves;
+use crate::attenuation::{BODIES, Decay, Relaxation, bulk_quality};
 use crate::gll::{Gll, N, NN};
 use crate::mesh::{Material, Mesh, Side, map};
+use crate::{Error, Result, Waves};
 use rayon::prelude::*;
 use std::ops::Range;
 
@@ -42,14 +48,60 @@ struct Block<const C: usize> {
     c: [Nodes; C],
 }
 
+/// The memory of `L` elements for `F` strains, one after the other for each
+/// body, held as it decays to the next step.
+struct Memory<const F: usize> {
+    e: [[Nodes; BODIES]; F],
+    half: [[Lane; BODIES]; F],
+    gain: [[Lane; BODIES]; F],
+}
+
+impl<const F: usize> Memory<F> {
+    fn new() -> Self {
+        Self {
+            e: [[[[0.0; L]; NN]; BODIES]; F],
+            half: [[[0.0; L]; BODIES]; F],
+            gain: [[[0.0; L]; BODIES]; F],
+        }
+    }
+
+    fn set(&mut self, f: usize, lane: usize, d: &Decay) {
+        for k in 0..BODIES {
+            self.half[f][k][lane] = d.half[k];
+            self.gain[f][k][lane] = d.gain[k];
+        }
+    }
+
+    /// Adds to strain `f` at point `p` what the past leaves of it.
+    #[inline(always)]
+    fn add(&mut self, f: usize, p: usize, strain: &mut Lane) {
+        let now = *strain;
+        for k in 0..BODIES {
+            let (half, gain) = (&self.half[f][k], &self.gain[f][k]);
+            let e = &mut self.e[f][k][p];
+            for l in 0..L {
+                let g = gain[l] * now[l];
+                let total = e[l] + g;
+                strain[l] += total;
+                // the next step's e, but for its own strain
+                e[l] = half[l] * (half[l] * total + g);
+            }
+        }
+    }
+}
+
+type SolidPair = (Block<6>, Option<Box<Memory<3>>>);
+type ScalarPair = (Block<5>, Option<Box<Memory<2>>>);
+
 /// Neighbouring columns.
 struct Strip {
     /// Its points.
     points: Range<usize>,
     /// Solids moving in the section.
-    solid: Vec<Block<6>>,
+    solid: Vec<SolidPair>,
     /// Solids moving across it.
-    across: Vec<Block<5>>,
+    across: Vec<ScalarPair>,
+    fluid: Vec<Block<5>>,
 }
 
 type Slopes = [[f64; N]; N];
@@ -97,8 +149,8 @@ fn read<const C: usize>(index: &Index, u: &[f64], c: usize) -> Nodes {
 const ZERO: Nodes = [[0.0; L]; NN];
 
 #[inline(always)]
-fn solid_body(blocks: &[Block<6>], d: &Slopes, u: &[f64], out: &mut [f64]) {
-    for b in blocks {
+fn solid_body(blocks: &mut [SolidPair], d: &Slopes, u: &[f64], out: &mut [f64]) {
+    for (b, memory) in blocks {
         let (ux, uz) = (read::<2>(&b.index, u, 0), read::<2>(&b.index, u, 1));
         let (mut x1, mut z1, mut x2, mut z2) = (ZERO, ZERO, ZERO, ZERO);
         let [xix, xiz, gax, gaz, bulk, shear] = &b.c;
@@ -118,6 +170,11 @@ fn solid_body(blocks: &[Block<6>], d: &Slopes, u: &[f64], out: &mut [f64]) {
                         + xb[l] * gaz[p][l]
                         + za[l] * xix[p][l]
                         + zb[l] * gax[p][l];
+                }
+                if let Some(m) = memory {
+                    m.add(0, p, &mut tr);
+                    m.add(1, p, &mut dif);
+                    m.add(2, p, &mut exz);
                 }
                 for l in 0..L {
                     let mean = bulk[p][l] * tr[l];
@@ -145,9 +202,14 @@ fn solid_body(blocks: &[Block<6>], d: &Slopes, u: &[f64], out: &mut [f64]) {
     }
 }
 
-/// The fluxes of a scalar field.
+/// The fluxes of a scalar field, whose gradient `bend` may change.
 #[inline(always)]
-fn fluxes(b: &Block<5>, d: &Slopes, u: &Nodes) -> [Nodes; 2] {
+fn fluxes(
+    b: &Block<5>,
+    d: &Slopes,
+    u: &Nodes,
+    mut bend: impl FnMut(usize, &mut Lane, &mut Lane),
+) -> [Nodes; 2] {
     let (mut one, mut two) = (ZERO, ZERO);
     let [xix, xiz, gax, gaz, modulus] = &b.c;
     for j in 0..N {
@@ -159,6 +221,7 @@ fn fluxes(b: &Block<5>, d: &Slopes, u: &Nodes) -> [Nodes; 2] {
                 gx[l] = a[l] * xix[p][l] + c[l] * gax[p][l];
                 gz[l] = a[l] * xiz[p][l] + c[l] * gaz[p][l];
             }
+            bend(p, &mut gx, &mut gz);
             for l in 0..L {
                 let (fx, fz) = (modulus[p][l] * gx[l], modulus[p][l] * gz[l]);
                 one[p][l] = fx * xix[p][l] + fz * xiz[p][l];
@@ -169,32 +232,51 @@ fn fluxes(b: &Block<5>, d: &Slopes, u: &Nodes) -> [Nodes; 2] {
     [one, two]
 }
 
+/// Adds what the fluxes of a scalar field give to its forces.
 #[inline(always)]
-fn across_body(blocks: &[Block<5>], d: &Slopes, u: &[f64], out: &mut [f64]) {
-    for b in blocks {
-        let u = read::<1>(&b.index, u, 0);
-        let [one, two] = fluxes(b, d, &u);
-        for j in 0..N {
-            for i in 0..N {
-                let f = gather(&one, &two, d, i, j);
-                let at = &b.index[j * N + i];
-                for l in 0..L {
-                    out[at[l] as usize] -= f[l];
-                }
+fn spread(b: &Block<5>, d: &Slopes, [one, two]: &[Nodes; 2], out: &mut [f64]) {
+    for j in 0..N {
+        for i in 0..N {
+            let f = gather(one, two, d, i, j);
+            let at = &b.index[j * N + i];
+            for l in 0..L {
+                out[at[l] as usize] -= f[l];
             }
         }
+    }
+}
+
+#[inline(always)]
+fn across_body(blocks: &mut [ScalarPair], d: &Slopes, u: &[f64], out: &mut [f64]) {
+    for (b, memory) in blocks {
+        let u = read::<1>(&b.index, u, 0);
+        let flux = fluxes(b, d, &u, |p, gx, gz| {
+            if let Some(m) = memory {
+                m.add(0, p, gx);
+                m.add(1, p, gz);
+            }
+        });
+        spread(b, d, &flux, out);
+    }
+}
+
+#[inline(always)]
+fn fluid_body(blocks: &mut [Block<5>], d: &Slopes, u: &[f64], out: &mut [f64]) {
+    for b in blocks {
+        let u = read::<1>(&b.index, u, 0);
+        spread(b, d, &fluxes(b, d, &u, |_, _, _| {}), out);
     }
 }
 
 /// Defines `$name`, which runs `$body` compiled for AVX2 where the computer
 /// has it. No operation is contracted, so that both give the same bits.
 macro_rules! kernel {
-    ($name:ident, $body:ident, $block:ty) => {
-        fn $name(blocks: &[$block], d: &Slopes, u: &[f64], out: &mut [f64]) {
+    ($name:ident, $body:ident, $pair:ty) => {
+        fn $name(blocks: &mut [$pair], d: &Slopes, u: &[f64], out: &mut [f64]) {
             #[cfg(target_arch = "x86_64")]
             if std::arch::is_x86_feature_detected!("avx2") {
                 #[target_feature(enable = "avx2")]
-                fn wide(blocks: &[$block], d: &Slopes, u: &[f64], out: &mut [f64]) {
+                fn wide(blocks: &mut [$pair], d: &Slopes, u: &[f64], out: &mut [f64]) {
                     $body(blocks, d, u, out);
                 }
                 // SAFETY: the processor has AVX2, as just asked.
@@ -205,12 +287,14 @@ macro_rules! kernel {
     };
 }
 
-kernel!(solid_forces, solid_body, Block<6>);
-kernel!(across_forces, across_body, Block<5>);
+kernel!(solid_forces, solid_body, SolidPair);
+kernel!(across_forces, across_body, ScalarPair);
+kernel!(fluid_forces, fluid_body, Block<5>);
 
 /// A field at every point, `width` values each.
+#[derive(Default)]
 pub(crate) struct Field {
-    /// Displacement.
+    /// Displacement or potential.
     pub u: Vec<f64>,
     /// Its rate.
     pub v: Vec<f64>,
@@ -272,6 +356,9 @@ impl Field {
     /// The parts of `u` and `a` of every second strip from `first` on.
     fn parts<'a>(&'a mut self, strips: &[Strip], first: usize) -> Vec<(&'a [f64], &'a mut [f64])> {
         let mut out = Vec::with_capacity(strips.len() / 2 + 1);
+        if self.width == 0 {
+            return out;
+        }
         let (mut rest, mut at) = (self.a.as_mut_slice(), 0);
         for s in strips.iter().skip(first).step_by(2) {
             let r = self.width * s.points.start..self.width * s.points.end;
@@ -289,12 +376,94 @@ pub(crate) struct Solver {
     slopes: Slopes,
     /// The motion of solids: `[x, z]` or `[y]` at each point.
     pub solid: Field,
+    /// The potential of fluids.
+    pub fluid: Field,
     /// Values of the solid field an absorbing edge brakes, and how much.
     brakes: Vec<(u32, f64)>,
+    /// Points of a side between a fluid and a solid, and the normal out of the
+    /// fluid there times the length it stands for.
+    contacts: Vec<(u32, [f64; 2])>,
+    /// Points of a fluid at an absorbing edge, and how much of the rate flows
+    /// out there.
+    outlets: Vec<(u32, f64)>,
+    /// Points of fluids without pressure.
+    free: Vec<u32>,
     /// Where an absorbing edge is slanted: a point's value along x (that
     /// along z is the next), and how much each brakes the other.
     turns: Vec<(u32, f64)>,
     dt: f64,
+}
+
+/// The moduli of a material in the time steps, and how they relax.
+#[derive(Clone, Copy, Debug)]
+struct Moduli {
+    /// `lambda + mu` (Pa); of a fluid, `lambda`.
+    bulk: f64,
+    /// `mu` (Pa).
+    shear: f64,
+    bulk_decay: Option<Decay>,
+    shear_decay: Option<Decay>,
+}
+
+/// The band of a constant quality factor and the frequency (Hz) at which the
+/// waves have the given velocities.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Band {
+    /// From (Hz).
+    pub low: f64,
+    /// To (Hz).
+    pub high: f64,
+    /// Where the velocities hold (Hz).
+    pub reference: f64,
+}
+
+/// Those of all materials of a mesh.
+fn moduli(mesh: &Mesh, waves: Waves, band: &Band, dt: f64) -> Result<Vec<Moduli>> {
+    let of = |(k, m): (usize, &Material)| {
+        Moduli::new(m, waves, band, dt)
+            .map_err(|e| Error::Attenuation(format!("materials[{k}] ({m}): {e}")))
+    };
+    mesh.materials().iter().enumerate().map(of).collect()
+}
+
+/// Check the quality factors of the materials, as [`crate::simulate`] does.
+///
+/// # Errors
+///
+/// If one is too low, or `qp` and `qs` do not go together.
+pub fn check_quality(mesh: &Mesh, waves: Waves, band: &Band) -> Result<()> {
+    moduli(mesh, waves, band, 1.0).map(|_| ())
+}
+
+impl Moduli {
+    /// SH waves need no `bulk`.
+    fn new(m: &Material, waves: Waves, band: &Band, dt: f64) -> Result<Self> {
+        let (p, shear) = (m.density * m.vp * m.vp, m.density * m.vs * m.vs);
+        let relax = |q: f64| -> Result<(f64, Option<Decay>)> {
+            let r = Relaxation::fit(q, band.low, band.high)?;
+            Ok((r.unrelaxed(band.reference), r.active().then(|| r.decay(dt))))
+        };
+        let (shear_up, shear_decay) = relax(m.qs)?;
+        let bulk = match waves {
+            Waves::Psv if !m.fluid() => bulk_quality(m.vp, m.vs, m.qp, m.qs)?,
+            _ => f64::INFINITY,
+        };
+        let (up, bulk_decay) = relax(bulk)?;
+        Ok(Self {
+            bulk: (p - shear) * up,
+            shear: shear * shear_up,
+            bulk_decay,
+            shear_decay,
+        })
+    }
+
+    /// The velocities of P and S waves (m/s) in the time steps.
+    fn velocities(&self, density: f64) -> [f64; 2] {
+        [
+            ((self.bulk + self.shear) / density).sqrt(),
+            (self.shear / density).sqrt(),
+        ]
+    }
 }
 
 /// The tangent of a side at its point `k`, times the length it stands for.
@@ -318,23 +487,63 @@ fn normal(side: Side, t: [f64; 2]) -> [f64; 2] {
 impl Solver {
     /// The memory (bytes) it takes, about.
     pub(crate) fn bytes(mesh: &Mesh, waves: Waves) -> usize {
-        let (width, block) = match waves {
-            Waves::Psv => (2, size_of::<Block<6>>()),
-            Waves::Sh => (1, size_of::<Block<5>>()),
+        let across = waves == Waves::Sh;
+        // elements of solids without and with memory, and of fluids
+        let mut count = [0usize; 3];
+        for m in mesh.elements().filter_map(|e| mesh.material(e)) {
+            let relaxes = m.qs.is_finite() || (!across && m.qp.is_finite());
+            count[if m.fluid() { 2 } else { usize::from(relaxes) }] += 1;
+        }
+        let field = 4 * mesh.n_points() * size_of::<f64>();
+        let scalar = size_of::<Block<5>>();
+        let (width, block, memory) = if across {
+            (1, scalar, size_of::<Memory<2>>())
+        } else {
+            (2, size_of::<Block<6>>(), size_of::<Memory<3>>())
         };
         // (the last block of each strip may be nearly empty)
-        let blocks = mesh.elements().count() / L + mesh.nx().min(STRIPS);
-        blocks * block + 4 * width * mesh.n_points() * size_of::<f64>()
+        let strips = mesh.nx().min(STRIPS);
+        let [solid, with, fluid] = count.map(|n| if n > 0 { n / L + strips } else { 0 });
+        let mut bytes = (solid + with) * block + with * memory;
+        if solid + with > 0 {
+            bytes += width * field;
+        }
+        if fluid > 0 && !across {
+            bytes += fluid * scalar + field;
+        }
+        bytes
     }
 
     /// `absorbing` tells for each of [`Side::ALL`] whether that edge of the
     /// mesh absorbs; every other edge, and the wall of a cavity, is free.
     /// Only the top may be slanted.
-    pub(crate) fn new(mesh: &Mesh, waves: Waves, absorbing: [bool; 4], dt: f64) -> Self {
+    pub(crate) fn new(
+        mesh: &Mesh,
+        waves: Waves,
+        band: &Band,
+        absorbing: [bool; 4],
+        dt: f64,
+    ) -> Result<Self> {
         let g = Gll::default();
+        let moduli = moduli(mesh, waves, band, dt)?;
         let across = waves == Waves::Sh;
         let width = if across { 1 } else { 2 };
-        let mut solid = Field::new(mesh.n_points(), width);
+        let kinds = |fluid: bool| {
+            mesh.elements()
+                .any(|e| mesh.material(e).is_some_and(|m| m.fluid() == fluid))
+        };
+        let points = mesh.n_points();
+        let mut solid = if kinds(false) {
+            Field::new(points, width)
+        } else {
+            Field::default()
+        };
+        // SH waves do not enter a fluid
+        let mut fluid = if kinds(true) && !across {
+            Field::new(points, 1)
+        } else {
+            Field::default()
+        };
 
         let columns = mesh.nx().div_ceil(STRIPS).max(1);
         let height = mesh.nz() * (N - 1) + 1;
@@ -346,75 +555,144 @@ impl Solver {
                 points: from..(last * (N - 1) + 1) * height,
                 solid: Vec::new(),
                 across: Vec::new(),
+                fluid: Vec::new(),
             };
-            let list: Vec<(usize, &Material)> = (first * mesh.nz()..last * mesh.nz())
-                .filter_map(|e| Some((e, mesh.material(e)?)))
-                .collect();
-            let blocks = list.len().div_ceil(L);
+            // solids without and with memory, and fluids
+            let mut lists: [Vec<(usize, &Material, &Moduli)>; 3] = Default::default();
+            for e in first * mesh.nz()..last * mesh.nz() {
+                let Ok(k) = usize::try_from(mesh.material_index(e)) else {
+                    continue;
+                };
+                let (m, q) = (&mesh.materials()[k], &moduli[k]);
+                let relaxes = q.shear_decay.is_some() || (!across && q.bulk_decay.is_some());
+                lists[if m.fluid() { 2 } else { usize::from(relaxes) }].push((e, m, q));
+            }
+            let [s, sm, f] = &lists;
+            let blocks = s.len().div_ceil(L) + sm.len().div_ceil(L);
             if across {
                 strip.across.reserve_exact(blocks);
             } else {
                 strip.solid.reserve_exact(blocks);
+                strip.fluid.reserve_exact(f.len().div_ceil(L));
             }
-            for part in list.chunks(L) {
-                if across {
-                    strip
-                        .across
-                        .push(block(mesh, &g, part, from, |m| [m.shear()]));
-                } else {
-                    let moduli = |m: &Material| [m.density * m.vp * m.vp - m.shear(), m.shear()];
-                    strip.solid.push(block(mesh, &g, part, from, moduli));
+            for (list, relaxes) in [(s, false), (sm, true)] {
+                for part in list.chunks(L) {
+                    if across {
+                        let b = block(mesh, &g, part, from, |_, q| [q.shear]);
+                        let memory = relaxes.then(|| {
+                            let mut m = Box::new(Memory::new());
+                            for (l, (_, _, q)) in part.iter().enumerate() {
+                                let d = q.shear_decay.unwrap_or_default();
+                                m.set(0, l, &d);
+                                m.set(1, l, &d);
+                            }
+                            m
+                        });
+                        strip.across.push((b, memory));
+                    } else {
+                        let b = block(mesh, &g, part, from, |_, q| [q.bulk, q.shear]);
+                        let memory = relaxes.then(|| {
+                            let mut m = Box::new(Memory::new());
+                            for (l, (_, _, q)) in part.iter().enumerate() {
+                                m.set(0, l, &q.bulk_decay.unwrap_or_default());
+                                let d = q.shear_decay.unwrap_or_default();
+                                m.set(1, l, &d);
+                                m.set(2, l, &d);
+                            }
+                            m
+                        });
+                        strip.solid.push((b, memory));
+                    }
                 }
+            }
+            for part in f.chunks(L).filter(|_| !across) {
+                let b = block(mesh, &g, part, from, |m, _| [1.0 / m.density]);
+                strip.fluid.push(b);
             }
             strips.push(strip);
         }
 
-        // masses and edges
+        // masses, edges and contacts
         let mut brakes = std::collections::BTreeMap::<u32, f64>::new();
+        let mut free = std::collections::BTreeSet::<u32>::new();
+        let (mut contacts, mut outlets) = (Vec::new(), Vec::new());
         let mut turns = std::collections::BTreeMap::<u32, f64>::new();
         for e in mesh.elements() {
-            let Some(m) = mesh.material(e) else { continue };
-            let c = mesh.quad(e);
+            let k = mesh.material_index(e) as usize;
+            let (m, q, c) = (&mesh.materials()[k], &moduli[k], mesh.quad(e));
+            if across && m.fluid() {
+                continue;
+            }
             for j in 0..N {
                 for i in 0..N {
                     let n = mesh.point(e, i, j);
                     let (_, t) = map(&c, g.x[i], g.x[j]);
                     let area = g.w[i] * g.w[j] * (t[0] * t[3] - t[1] * t[2]);
-                    for c in 0..width {
-                        solid.inverse[width * n + c] += area * m.density;
+                    if m.fluid() {
+                        fluid.inverse[n] += area / q.bulk;
+                    } else {
+                        for c in 0..width {
+                            solid.inverse[width * n + c] += area * m.density;
+                        }
                     }
                 }
             }
             for (s, side) in Side::ALL.into_iter().enumerate() {
-                if !absorbing[s] || mesh.neighbour(e, side).is_some() {
+                let beyond = mesh.neighbour(e, side);
+                let point = |k: usize| {
+                    let (i, j) = side.point(k);
+                    mesh.point(e, i, j) as u32
+                };
+                let normals: [[f64; 2]; N] =
+                    std::array::from_fn(|k| normal(side, along(&g, &c, side, k)));
+                if let Some(other) = beyond.and_then(|b| mesh.material(b)) {
+                    if m.fluid() && !other.fluid() {
+                        contacts.extend((0..N).map(|k| (point(k), normals[k])));
+                    }
                     continue;
                 }
-                // the end of a level edge belongs to the absorbing side there
+                if beyond.is_some() || !absorbing[s] {
+                    if m.fluid() {
+                        free.extend((0..N).map(point));
+                    }
+                    continue;
+                }
+                // the end of a level edge belongs to the absorbing side there,
+                // and the end of a fluid's edge to the solid it touches there
                 let corner = |k: usize| {
                     let level = matches!(side, Side::Bottom | Side::Top);
-                    let ends = |end: Side, at: usize| {
-                        k == at
-                            && absorbing[usize::from(end == Side::Right)]
-                            && mesh.neighbour(e, end).is_none()
+                    let end = match (k, level) {
+                        (0, true) => Side::Left,
+                        (0, false) => Side::Bottom,
+                        (k, true) if k == N - 1 => Side::Right,
+                        (k, false) if k == N - 1 => Side::Top,
+                        _ => return false,
                     };
-                    level && (ends(Side::Left, 0) || ends(Side::Right, N - 1))
+                    match mesh.neighbour(e, end) {
+                        None => level && absorbing[usize::from(end == Side::Right)],
+                        Some(b) => m.fluid() && mesh.material(b).is_some_and(|b| !b.fluid()),
+                    }
                 };
+                let [vp, vs] = q.velocities(m.density);
                 for k in (0..N).filter(|&k| !corner(k)) {
-                    let [nx, nz] = normal(side, along(&g, &c, side, k));
+                    let [nx, nz] = normals[k];
                     let length = nx.hypot(nz);
-                    let (i, j) = side.point(k);
-                    let n = (width * mesh.point(e, i, j)) as u32;
+                    if m.fluid() {
+                        outlets.push((point(k), length / (m.density * vp)));
+                        continue;
+                    }
+                    let n = width as u32 * point(k);
                     if across {
-                        *brakes.entry(n).or_default() += m.density * m.vs * length;
+                        *brakes.entry(n).or_default() += m.density * vs * length;
                         continue;
                     }
                     // Stacey's traction: vp along the normal, vs across it
                     for (c, part) in [nx, nz].into_iter().enumerate() {
                         let s = (part / length).powi(2);
                         *brakes.entry(n + c as u32).or_default() +=
-                            m.density * length * (m.vp * s + m.vs * (1.0 - s));
+                            m.density * length * (vp * s + vs * (1.0 - s));
                     }
-                    let both = m.density * (m.vp - m.vs) * nx * nz / length;
+                    let both = m.density * (vp - vs) * nx * nz / length;
                     if both != 0.0 {
                         *turns.entry(n).or_default() += both;
                     }
@@ -429,54 +707,106 @@ impl Solver {
             solid.inverse[n as usize] += 0.5 * dt * s;
             solid.inverse[n as usize + 1] += 0.5 * dt * s;
         }
-        for m in solid.inverse.iter_mut().filter(|m| **m > 0.0) {
-            *m = 1.0 / *m;
+        for &(n, s) in &outlets {
+            fluid.inverse[n as usize] += 0.5 * dt * s;
         }
-        Self {
+        for field in [&mut solid, &mut fluid] {
+            for m in field.inverse.iter_mut().filter(|m| **m > 0.0) {
+                *m = 1.0 / *m;
+            }
+        }
+        Ok(Self {
             strips,
             slopes: g.d,
             solid,
+            fluid,
             brakes: brakes.into_iter().collect(),
+            contacts,
+            outlets,
+            free: free.into_iter().collect(),
             turns: turns.into_iter().collect(),
             dt,
-        }
+        })
     }
 
     /// One step. The pairs are forces of the sources at the new time: which
-    /// value of the field, and how much.
-    pub(crate) fn step(&mut self, push: &[(usize, f64)]) {
+    /// value of the solid or the fluid field, and how much.
+    pub(crate) fn step(&mut self, on_solid: &[(usize, f64)], on_fluid: &[(usize, f64)]) {
         self.solid.predict(self.dt);
-        self.forces();
-        for &(n, s) in &self.brakes {
-            self.solid.a[n as usize] -= s * self.solid.v[n as usize];
+        self.fluid.predict(self.dt);
+        if self.fluid.width > 0 {
+            for &n in &self.free {
+                let n = n as usize;
+                (self.fluid.u[n], self.fluid.v[n]) = (0.0, 0.0);
+            }
+            self.forces(true);
+            for &(n, s) in &self.outlets {
+                self.fluid.a[n as usize] -= s * self.fluid.v[n as usize];
+            }
+            for &(n, [nx, nz]) in &self.contacts {
+                let n = n as usize;
+                self.fluid.a[n] += nx * self.solid.u[2 * n] + nz * self.solid.u[2 * n + 1];
+            }
+            for &(n, f) in on_fluid {
+                self.fluid.a[n] += f;
+            }
+            for &n in &self.free {
+                self.fluid.a[n as usize] = 0.0;
+            }
+            self.fluid.correct(self.dt);
         }
-        for &(n, s) in &self.turns {
-            let n = n as usize;
-            self.solid.a[n] -= s * self.solid.v[n + 1];
-            self.solid.a[n + 1] -= s * self.solid.v[n];
+        if self.solid.width > 0 {
+            self.forces(false);
+            for &(n, s) in &self.brakes {
+                self.solid.a[n as usize] -= s * self.solid.v[n as usize];
+            }
+            for &(n, s) in &self.turns {
+                let n = n as usize;
+                self.solid.a[n] -= s * self.solid.v[n + 1];
+                self.solid.a[n + 1] -= s * self.solid.v[n];
+            }
+            for &(n, [nx, nz]) in &self.contacts {
+                // the pressure pushes out of the fluid
+                let n = n as usize;
+                let pressure = -self.fluid.a[n];
+                self.solid.a[2 * n] += nx * pressure;
+                self.solid.a[2 * n + 1] += nz * pressure;
+            }
+            for &(n, f) in on_solid {
+                self.solid.a[n] += f;
+            }
+            self.solid.correct(self.dt);
         }
-        for &(n, f) in push {
-            self.solid.a[n] += f;
-        }
-        self.solid.correct(self.dt);
     }
 
-    fn forces(&mut self) {
+    fn forces(&mut self, fluid: bool) {
         let d = &self.slopes;
         for first in 0..2 {
-            let parts = self.solid.parts(&self.strips, first);
-            let strips: Vec<&Strip> = self.strips.iter().skip(first).step_by(2).collect();
+            let field = if fluid {
+                &mut self.fluid
+            } else {
+                &mut self.solid
+            };
+            let parts = field.parts(&self.strips, first);
+            let strips: Vec<&mut Strip> = self.strips.iter_mut().skip(first).step_by(2).collect();
             strips.into_par_iter().zip(parts).for_each(|(s, (u, a))| {
-                solid_forces(&s.solid, d, u, a);
-                across_forces(&s.across, d, u, a);
+                if fluid {
+                    fluid_forces(&mut s.fluid, d, u, a);
+                } else {
+                    solid_forces(&mut s.solid, d, u, a);
+                    across_forces(&mut s.across, d, u, a);
+                }
             });
         }
     }
 
-    /// Whether no acceleration is above `most`, and all are numbers.
+    /// Whether no acceleration of solids and no pressure of fluids is above
+    /// `most`, and all are numbers.
     pub(crate) fn sound(&self, most: f64) -> bool {
         let good = |a: &[f64]| a.iter().all(|a| a.abs() <= most);
-        self.solid.a.par_chunks(CHUNK).all(good)
+        [&self.solid, &self.fluid]
+            .iter()
+            .all(|f| f.a.par_chunks(CHUNK).all(good))
     }
 }
 
@@ -484,9 +814,9 @@ impl Solver {
 fn block<const K: usize, const C: usize>(
     mesh: &Mesh,
     g: &Gll,
-    part: &[(usize, &Material)],
+    part: &[(usize, &Material, &Moduli)],
     from: usize,
-    modulus: impl Fn(&Material) -> [f64; K],
+    modulus: impl Fn(&Material, &Moduli) -> [f64; K],
 ) -> Block<C> {
     const { assert!(C == K + 4) };
     let mut b = Block {
@@ -494,8 +824,8 @@ fn block<const K: usize, const C: usize>(
         c: [ZERO; C],
     };
     for l in 0..L {
-        let (e, m) = part[l.min(part.len() - 1)];
-        let (c, moduli) = (mesh.quad(e), modulus(m));
+        let (e, m, q) = part[l.min(part.len() - 1)];
+        let (c, moduli) = (mesh.quad(e), modulus(m, q));
         for j in 0..N {
             for i in 0..N {
                 let p = j * N + i;
@@ -528,6 +858,13 @@ mod tests {
         vp: 3000.0,
         vs: 1700.0,
         density: 2300.0,
+        qp: f64::INFINITY,
+        qs: f64::INFINITY,
+    };
+    const BAND: Band = Band {
+        low: 0.5,
+        high: 50.0,
+        reference: 5.0,
     };
 
     /// `nx` by `nz` elements of `h` m.
@@ -542,7 +879,7 @@ mod tests {
         let (nx, nz, h) = (3, 2, 40.0);
         let m = block(nx, nz, h);
         let total = |waves, absorbing| -> [f64; 2] {
-            let s = Solver::new(&m, waves, absorbing, 1e-3);
+            let s = Solver::new(&m, waves, &BAND, absorbing, 1e-3).unwrap();
             assert!(s.turns.is_empty());
             s.brakes.iter().fold([0.0; 2], |mut sum, &(n, b)| {
                 sum[if waves == Waves::Psv {
@@ -604,11 +941,12 @@ mod tests {
         let m = Mesh::new(1, 1, corners, vec![0], vec![ROCK]).unwrap();
         let (sin, cos) = slope.sin_cos();
         for (way, speed) in [([-sin, cos], ROCK.vp), ([cos, sin], ROCK.vs)] {
-            let mut s = Solver::new(&m, Waves::Psv, [false, false, false, true], 1e-6);
+            let mut s =
+                Solver::new(&m, Waves::Psv, &BAND, [false, false, false, true], 1e-6).unwrap();
             for v in s.solid.v.chunks_mut(2) {
                 v.copy_from_slice(&way);
             }
-            s.step(&[]);
+            s.step(&[], &[]);
             let mut force = [0.0; 2];
             for (n, a) in s.solid.a.iter().enumerate() {
                 force[n % 2] += a / s.solid.inverse[n];
@@ -645,14 +983,14 @@ mod tests {
                 let m = Mesh::new(1, 2, corners, vec![-1, 0], vec![Material { vs, ..ROCK }]);
                 let m = m.unwrap();
                 for waves in [Waves::Psv, Waves::Sh] {
-                    let mut s = Solver::new(&m, waves, [false; 4], 1e-9);
+                    let mut s = Solver::new(&m, waves, &BAND, [false; 4], 1e-9).unwrap();
                     for (k, u) in s.solid.u.iter_mut().enumerate() {
                         *u = (k as f64 * 1.7).sin();
                     }
                     let mut most = 0.0;
                     for _ in 0..3000 {
                         s.solid.a.fill(0.0);
-                        s.forces();
+                        s.forces(false);
                         let field = &mut s.solid;
                         for (a, m) in field.a.iter_mut().zip(&field.inverse) {
                             *a *= m;
@@ -674,10 +1012,10 @@ mod tests {
     fn nothing_is_too_small_for_normal_arithmetic() {
         let m = block(60, 1, 40.0);
         for waves in [Waves::Psv, Waves::Sh] {
-            let mut s = Solver::new(&m, waves, [false; 4], 1e-4);
+            let mut s = Solver::new(&m, waves, &BAND, [false; 4], 1e-4).unwrap();
             let mut least = f64::INFINITY;
             for _ in 0..40 {
-                s.step(&[(0, 1.0)]);
+                s.step(&[(0, 1.0)], &[]);
                 let small = s.solid.a.iter().map(|a| a.abs()).filter(|&a| a > 0.0);
                 least = small.fold(least, f64::min);
             }

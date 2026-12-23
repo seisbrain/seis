@@ -148,7 +148,7 @@ def prepare(
     channel (`seis.core.stations.first_channels()`). Usable picks at
     stations without coordinates give one ``missing`` warning, stations
     without an elevation, taken at sea level, one
-    `seis.warnings.MissingElevationWarning`. Rejected picks are not
+    `seis.warnings.AdjustedWarning`. Rejected picks are not
     associated, with one `seis.warnings.PickSkippedWarning`.
     """
     require_columns(picks, (*NSLC, "phase_hint", "time"), "picks")

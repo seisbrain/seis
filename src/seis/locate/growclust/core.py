@@ -46,10 +46,10 @@ from seis.core.velocity import (
 from seis.locate._relocated import carried_arrivals, read_arrivals
 from seis.locate.growclust._catalog import PROGRAM, n_events, notes, origin_rows
 from seis.warnings import (
-    DifferentialTimeSkippedWarning,
+    DataSkippedWarning,
     LocationFailedWarning,
     MissingStationWarning,
-    OutsideModelWarning,
+    SearchEdgeWarning,
 )
 
 #: Keyword names that differ from the binding's (Rust) parameter names.
@@ -848,7 +848,7 @@ def _inputs(
     found = dt_events(dts, index)
     event_1, event_2, known = found.event_1, found.event_2, found.known
     _warn.warn_events(
-        DifferentialTimeSkippedWarning,
+        DataSkippedWarning,
         "not in the catalog or without a usable origin, their differential "
         "times left out",
         found.unknown,
@@ -863,7 +863,7 @@ def _inputs(
         e2 = dts["event_id_2"].to_numpy(dtype=object)[shown]
         more = len(large) - len(shown)
         _warn.warn(
-            DifferentialTimeSkippedWarning,
+            DataSkippedWarning,
             _warn.warning_message(
                 f"larger than tdifmax = {tdifmax} s in magnitude left out",
                 (
@@ -1189,7 +1189,7 @@ def relocate_tables(
     EventSkippedWarning
         Events without a time, latitude, longitude or depth (or a time outside
         ``datetime64[ns]``) are left out.
-    DifferentialTimeSkippedWarning
+    DataSkippedWarning
         Differential times naming events that are not relocated, and those
         larger than ``tdifmax`` in magnitude, are left out (one warning for
         each reason).
@@ -1198,9 +1198,9 @@ def relocate_tables(
     MissingStationWarning
         Differential times at stations without coordinates (or grids) are
         left out.
-    MissingElevationWarning
+    AdjustedWarning
         Stations without an elevation, taken at sea level.
-    OutsideModelWarning
+    SearchEdgeWarning
         Events outside the velocity model or grids.
 
     Notes
@@ -1218,7 +1218,7 @@ def relocate_tables(
     different travel times and can change merges. As in the original, the
     tables must reach the deepest event and the farthest station of a used
     differential time (``ValueError`` otherwise), while an event above
-    ``min_depth`` only warns (`OutsideModelWarning`), and a relocation
+    ``min_depth`` only warns (`SearchEdgeWarning`), and a relocation
     that moves an event outside the tables stops with ``ValueError``.
     ``vp_vs_ratio`` with a velocity model scales the S ray-parameter cut
     (``min_ray_parameter`` x factor; None: the model's mean Vp/Vs), and
@@ -1269,7 +1269,7 @@ def relocate_tables(
     them as ``grids``. Its ``labels`` keyword limits the work to the
     stations that the differential times use, which matters on a large
     network; a station outside the model is left out there with a
-    ``GridFailedWarning`` and here with a `MissingStationWarning`. The
+    ``FitFailedWarning`` and here with a `MissingStationWarning`. The
     grids can be saved (``directory=``) and reused across relocations.
 
     ``standard_error``, ``rms_p`` and ``rms_s`` are root mean squares (s) of an
@@ -1359,12 +1359,12 @@ def relocate_tables(
         )
         top = 0.0 - datum  # the tables' top, m below sea level (no -0)
     if results["warnings"]:
-        _warn.warn(OutsideModelWarning, "GrowClust: " + "; ".join(results["warnings"]))
+        _warn.warn(SearchEdgeWarning, "GrowClust: " + "; ".join(results["warnings"]))
     used = np.union1d(arrays["event_1"], arrays["event_2"])
     table = _result_table(ids, ns, events, rows, used, results)
     above = table["relocated"].to_numpy() & (table["depth"].to_numpy() < top)
     _warn.warn_events(
-        OutsideModelWarning,
+        SearchEdgeWarning,
         f"relocated above the top of the model ({top:g} m below sea level; "
         f"HypoDD leaves such airquakes out): check the model and the depths",
         [
@@ -1626,7 +1626,7 @@ def relocate(
     -----
     SkippedWarning, FailedWarning, AdjustedWarning, QualityWarning
         The kinds that `relocate_tables()` lists.
-    DuplicateWarning
+    DataSkippedWarning
         Objects that repeat a resource id within an event are used once.
     EventSkippedWarning
         Events that the tables leave out are unchanged.

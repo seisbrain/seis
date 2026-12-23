@@ -32,10 +32,9 @@ from seis.pick import (
 )
 from seis.pick import weights as W
 from seis.warnings import (
-    ChannelSkippedWarning,
-    ModelComponentsWarning,
-    ModelDataSkippedWarning,
-    ModelPreprocessingWarning,
+    AdjustedWarning,
+    MissingWaveformWarning,
+    RiskySettingWarning,
     SeisWarning,
 )
 
@@ -561,7 +560,7 @@ def test_clocks_that_drift(switching, monkeypatch, piece, clock, parts):
     def find(clock):
         given = [*clock.spool(st, *PARTS[parts]), *EXACT.spool(beside, ALL)]
         with warnings.catch_warnings():
-            warnings.simplefilter("error", ModelDataSkippedWarning)
+            warnings.simplefilter("error", MissingWaveformWarning)
             found = model_pick(seis.Spool(given), "phasenet", **kw)
         return (found[found["station"] == s].reset_index(drop=True) for s in "AB")
 
@@ -595,7 +594,7 @@ def test_the_clock_is_not_the_first_channels(switching, monkeypatch, piece, fron
             other = obspy.Trace(np.arange(n, dtype=np.int32), header)
             given = [seis.Patch.from_obspy(other), *clock.spool(st, files)]
         with warnings.catch_warnings():
-            warnings.simplefilter("error", ModelDataSkippedWarning)
+            warnings.simplefilter("error", MissingWaveformWarning)
             return model_pick(seis.Spool(given), "phasenet", **kw)
 
     clock = Clock(10_000_015, 10_000_012, 10_000_016)
@@ -764,7 +763,7 @@ def test_nothing_found_on_a_clock_that_drifts(synthetic):
         given = SLOW.spool(recording(seconds), [(0, 100 * seconds)])
         kw = dict(weights="synthetic")
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", ModelDataSkippedWarning)
+            warnings.simplefilter("ignore", MissingWaveformWarning)
             picks = model_pick(given, "phasenet", **kw, p_threshold=1, s_threshold=1)
             both = [picks, model_detection(given, **kw, detection_threshold=1)]
             cf = model_characteristic(given, "phasenet", **kw)
@@ -805,9 +804,9 @@ def test_channels_without_a_component(synthetic, fake_seisbench, data):
     time = seis.get_coord(start="2024-01-01", step=0.01, shape=4000)
     coords = {"time": time, "distance": np.arange(3.0)}
     cable = seis.Patch(np.ones((3, 4000)), coords, ("distance", "time"))
-    with pytest.warns(ChannelSkippedWarning, match=r"3 channel\(s\) left out"):
+    with pytest.warns(MissingWaveformWarning, match=r"3 channel\(s\) left out"):
         assert not len(model_pick(cable, "phasenet", weights="synthetic"))
-    with pytest.warns(ChannelSkippedWarning):
+    with pytest.warns(MissingWaveformWarning):
         assert not model_seen(cable, model_pick)
     coded = cable.update_attrs(channel="HHZ", station="A")
     with pytest.raises(ValueError, match="several channels of a patch"):
@@ -824,10 +823,10 @@ def test_what_is_left_out_touches_nothing(synthetic, fake_seisbench, data):
         st += obspy.Trace(tr.data.astype(dtype), header)
     want = model_characteristic(data[0], "phasenet", weights="synthetic")
     for given in (st, seis.spool(st)):
-        with pytest.warns(ChannelSkippedWarning, match="2 channel"):
+        with pytest.warns(MissingWaveformWarning, match="2 channel"):
             cf = model_characteristic(given, "phasenet", weights="synthetic")
         assert cf == want
-        with pytest.warns(ChannelSkippedWarning):
+        with pytest.warns(MissingWaveformWarning):
             assert [tr.id for tr in model_seen(given, model_pick)] == [data[0].id]
 
 
@@ -982,18 +981,18 @@ def stream(*specs):
 def test_warnings_name_what_seisbench_warns_about(synthetic):
     short = stream(("A", "HHZ", 0, 500, 100.0), ("B", "HHZ", 0, 4000, 100.0))
     notes = warned(model_characteristic, short, "phasenet", weights="synthetic")
-    assert "shorter than the model's window" in notes[ModelDataSkippedWarning]
+    assert "shorter than the model's window" in notes[MissingWaveformWarning]
     both = stream(*[("A", c, 0, 4000, 100.0) for c in ("HHZ", "HHN", "HHE", "HH1")])
     notes = warned(model_characteristic, both, "phasenet", weights="synthetic")
-    assert set(notes) == {ModelComponentsWarning}
-    assert notes[ModelComponentsWarning].startswith("1 station(s) have both")
-    assert "XX.A." in notes[ModelComponentsWarning]
+    assert set(notes) == {RiskySettingWarning}
+    assert notes[RiskySettingWarning].startswith("1 station(s) have both")
+    assert "XX.A." in notes[RiskySettingWarning]
     clash = stream(("A", "HHZ", 0, 4000, 100.0), ("A", "HHZ", 10, 4000, 100.0))
     notes = warned(model_characteristic, clash, "phasenet", weights="synthetic")
-    assert "disagreed" in notes[ModelDataSkippedWarning]
+    assert "disagreed" in notes[MissingWaveformWarning]
     one = stream(("A", "HHZ", 0, 4000, 100.0), ("B", "HHZ", 0, 2, 250.0))
     notes = warned(model_characteristic, one, "phasenet", weights="synthetic")
-    assert "single sample" in notes[ModelPreprocessingWarning]
+    assert "single sample" in notes[AdjustedWarning]
 
 
 def test_the_stations_a_warning_lists_are_capped(synthetic):
@@ -1005,11 +1004,11 @@ def test_the_stations_a_warning_lists_are_capped(synthetic):
     notes = warned(
         model_characteristic, stream(*specs), "phasenet", weights="synthetic"
     )
-    text = notes[ModelComponentsWarning]
+    text = notes[RiskySettingWarning]
     assert text.startswith("25 station(s)") and text.endswith("and 5 more")
     with warnings.catch_warnings():  # each kind filtered on its own
         warnings.simplefilter("error")
-        warnings.simplefilter("ignore", ModelComponentsWarning)
+        warnings.simplefilter("ignore", RiskySettingWarning)
         model_characteristic(stream(*specs), "phasenet", weights="synthetic")
 
 
@@ -1019,7 +1018,7 @@ def test_a_band_pass_above_nyquist_becomes_a_high_pass(synthetic, monkeypatch):
     monkeypatch.setitem(_registry.WEIGHTS, ("phasenet", "synthetic"), entry)
     slow = stream(("A", "HHZ", 0, 2000, 50.0))
     notes = warned(model_characteristic, slow, "phasenet", weights="synthetic")
-    assert "high-pass" in notes[ModelPreprocessingWarning]
+    assert "high-pass" in notes[AdjustedWarning]
 
 
 # ---------------------------------------------------------------- arrays

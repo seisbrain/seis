@@ -58,7 +58,7 @@ class TestRejectWindows:
             data[1, 200:260] += 100 * np.hanning(60)
 
         windows[2] = changed(windows[2], shake)
-        with pytest.warns(sw.ChannelSkippedWarning) as said:
+        with pytest.warns(sw.MissingWaveformWarning) as said:
             out = wf.reject_windows(windows)
         (text,) = texts(said)
         assert text == (
@@ -84,7 +84,7 @@ class TestRejectWindows:
         out = wf.reject_windows(windows, max_over_std=6.0)
         assert all(a == b for a, b in zip(out, windows, strict=True))
         # (the peaks of 500 samples are above 2.5 standard deviations)
-        with pytest.warns(sw.ChannelSkippedWarning, match="18 .* above 2 times"):
+        with pytest.warns(sw.MissingWaveformWarning, match="18 .* above 2 times"):
             wf.reject_windows(windows, max_over_std=2.0)
 
     def test_dead_and_broken(self):
@@ -94,7 +94,7 @@ class TestRejectWindows:
             data[0], data[2, 7] = 5.0, np.nan
 
         windows[1] = changed(windows[1], dead)
-        with pytest.warns(sw.ChannelSkippedWarning) as said:
+        with pytest.warns(sw.MissingWaveformWarning) as said:
             out = wf.reject_windows(windows)
         (text,) = texts(said)
         assert text.startswith("2 channel(s)") and "all the same or not all" in text
@@ -114,7 +114,7 @@ class TestRejectWindows:
     def test_constant_samples(self, value):
         """Are a dead channel, also where their mean is off by rounding."""
         dead = record(np.full(3000, value))
-        with pytest.warns(sw.ChannelSkippedWarning, match="^1 .* all the same"):
+        with pytest.warns(sw.MissingWaveformWarning, match="^1 .* all the same"):
             assert np.isnan(wf.reject_windows(dead).data).all()
 
     def test_a_channel_that_is_left_alone(self):
@@ -125,7 +125,7 @@ class TestRejectWindows:
         windows = seis.Spool([record(data), record(other, "B")])
         windows = windows.chunk(time=100, align=True).concatenate(seed_id=None)
         assert [patch.shape[0] for patch in windows] == [2, 2, 2, 2, 2, 1]
-        with pytest.warns(sw.ChannelSkippedWarning, match=r"^1 .* XX\.A\.\.HHZ at"):
+        with pytest.warns(sw.MissingWaveformWarning, match=r"^1 .* XX\.A\.\.HHZ at"):
             out = wf.reject_windows(windows)
         assert np.isnan(out[5].data).all()
 
@@ -139,13 +139,15 @@ class TestRejectWindows:
         )
         fibre = fibre.transpose("time", "distance") if turned else fibre
         windows = seis.spool(fibre).chunk(time=10)
-        with pytest.warns(sw.ChannelSkippedWarning, match=r": 30\.0 at 2024-01-01T00:"):
+        with pytest.warns(
+            sw.MissingWaveformWarning, match=r": 30\.0 at 2024-01-01T00:"
+        ):
             out = wf.reject_windows(windows)
         assert [patch.dtype for patch in out] == ["i2", "f8", "i2"]
         want = windows[1].data.astype("f8")
         want[(slice(None), 3) if turned else 3] = np.nan
         np.testing.assert_array_equal(out[1].data, want)
-        with pytest.warns(sw.ChannelSkippedWarning):
+        with pytest.warns(sw.MissingWaveformWarning):
             whole = wf.reject_windows(fibre)
         assert isinstance(whole, seis.Patch) and whole.shape == fibre.shape
 
@@ -157,7 +159,9 @@ class TestRejectWindows:
         times = seis.get_coord(start=START, step=0.1, shape=1000)
         trace = seis.Patch(data, {"time": times}, ("time",))
         windows = seis.spool(trace).chunk(time=20)
-        with pytest.warns(sw.ChannelSkippedWarning, match=r"^1 .* 0 at 2024-01-01T00:"):
+        with pytest.warns(
+            sw.MissingWaveformWarning, match=r"^1 .* 0 at 2024-01-01T00:"
+        ):
             out = wf.reject_windows(windows)
         assert [np.isnan(p.data).all() for p in out] == [k == 3 for k in range(5)]
         nothing = noise(1)[0].select(time=(0, 0), samples=True)
@@ -167,7 +171,7 @@ class TestRejectWindows:
         """Changes nothing."""
         windows = noise()
         windows[4] = changed(windows[4], lambda data: data.__setitem__((0, 9), 1e3))
-        with pytest.warns(sw.ChannelSkippedWarning):
+        with pytest.warns(sw.MissingWaveformWarning):
             out, back = (wf.reject_windows(w) for w in (windows, windows[::-1]))
         assert [a.data.tobytes() for a in out] == [b.data.tobytes() for b in back][::-1]
 
@@ -450,7 +454,9 @@ class TestFromRecords:
             windows = seis.Spool(parts).chunk(time=600, align=True)
             windows = windows.concatenate(seed_id=None)
             assert len(windows) == 12
-            with pytest.warns(sw.ChannelSkippedWarning, match=r"^1 .* XX\.E\.\.HHZ at"):
+            with pytest.warns(
+                sw.MissingWaveformWarning, match=r"^1 .* XX\.E\.\.HHZ at"
+            ):
                 windows = wf.reject_windows(windows)
             lags = (
                 windows.detrend("time")
@@ -523,7 +529,7 @@ class TestFromRecords:
         data = np.fft.irfft(spectrum * np.exp(2j * np.pi * f * 0.013), 72_000)
         parts = [records[0], record(data[0], "B", START + late), *records[2:]]
         windows = seis.Spool(parts).chunk(time=600, align=True)
-        with pytest.warns(sw.ChannelSkippedWarning) as said:
+        with pytest.warns(sw.MissingWaveformWarning) as said:
             joined = windows.concatenate(seed_id=None)
         (text,) = texts(said)
         assert text.startswith("1 channel(s) in patches of their own")

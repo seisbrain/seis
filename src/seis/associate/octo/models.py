@@ -425,10 +425,9 @@ def station_tables(
 
     Warns
     -----
-    StationPositionWarning
+    AdjustedWarning
         For stations whose channels are at different positions: that of the
         first listed channel is used.
-    MissingElevationWarning
         For stations without an elevation, taken at sea level.
 
     Examples

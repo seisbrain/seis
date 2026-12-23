@@ -18,10 +18,9 @@ from seis import core, taup
 from seis.core import velocity
 from seis.taup import core as tcore
 from seis.warnings import (
-    DepthClampedWarning,
+    AdjustedWarning,
+    DataSkippedWarning,
     EventSkippedWarning,
-    PhaseSkippedWarning,
-    StationPositionWarning,
 )
 
 R = 6371000.0
@@ -91,7 +90,7 @@ def test_arrays_errors():
 
 
 def test_arrays_skipped_phases_warn_once():
-    with pytest.warns(PhaseSkippedWarning, match=r"1 phase\(s\).*Pb") as w:
+    with pytest.warns(DataSkippedWarning, match=r"1 phase\(s\).*Pb") as w:
         r = taup.travel_times_arrays([0.0, 5000.0], 1000.0, phases=["P", "Pb"])
     assert len(w) == 1
     assert "Pb" not in r["phase"].to_pylist()
@@ -386,7 +385,7 @@ def test_pairs_without_an_arrival(synthetic):
     P and S finds an arrival of few pairs, which one warning counts."""
     ds = synthetic
     n = len(ds.catalog) * len(core.station_table(ds.inventory))
-    with pytest.warns(PhaseSkippedWarning) as caught:
+    with pytest.warns(DataSkippedWarning) as caught:
         df = taup.travel_times(ds.catalog, ds.inventory, CRUST, phases=["P", "S"])
     without = n - len(df.groupby(["event_id", "station"]))
     assert 0 < without <= n
@@ -407,7 +406,7 @@ def test_travel_times_skips_and_clamps(synthetic):
     none.origins, none.preferred_origin_id = [], None
     with (
         pytest.warns(EventSkippedWarning, match="1 event"),
-        pytest.warns(DepthClampedWarning, match="1 event"),
+        pytest.warns(AdjustedWarning, match="1 event"),
     ):
         df = taup.travel_times(small, synthetic.inventory, CRUST, phases="ttp")
     assert set(df["event_id"]) == {str(up.resource_id), str(last.resource_id)}
@@ -446,7 +445,7 @@ def test_travel_times_receivers_below_and_above(synthetic):
     with pytest.raises(ValueError, match="datum: must be finite"):
         taup.travel_times(synthetic.catalog[:1], chans, CRUST, datum=np.nan)
     # a source above an ocean-bottom station's ground is moved down to it
-    with pytest.warns(DepthClampedWarning, match="above the model's top") as record:
+    with pytest.warns(AdjustedWarning, match="above the model's top") as record:
         taup.travel_times(synthetic.catalog[:1], chans.assign(elevation=-1e5), CRUST)
     assert record[0].filename == __file__  # it points at this call
 
@@ -612,7 +611,7 @@ def test_grids_keep_station_elevations(synthetic):
             (chans["station"] == high) & (chans.index > chans.index[0]), 2000.0, 0.0
         )
     )
-    with pytest.warns(StationPositionWarning):
+    with pytest.warns(AdjustedWarning):
         grids = taup.travel_time_grids(split, CRUST, datum=1000.0, **kw)
     assert pick(grids, high).attrs["source"][2] == 0.0
     # ocean-bottom stations: the grids start at the sea floor, which must be
@@ -781,22 +780,22 @@ def test_tables_of_a_deeper_receiver():
 
 
 def test_tables_warn_skipped_phases_once(synthetic):
-    with pytest.warns(PhaseSkippedWarning, match="0kmps") as record:
+    with pytest.warns(DataSkippedWarning, match="0kmps") as record:
         table = taup.travel_time_table(
             grid_phases={"P": ["0kmps", "p", "P"], "S": ["0kmps", "s", "S"]},
             max_distance=2000.0,
             max_depth=2000.0,
         )
-    assert len([w for w in record if w.category is PhaseSkippedWarning]) == 1
+    assert len([w for w in record if w.category is DataSkippedWarning]) == 1
     assert np.isfinite(table["time"]).all()
-    with pytest.warns(PhaseSkippedWarning) as record:
+    with pytest.warns(DataSkippedWarning) as record:
         taup.travel_time_grids(
             synthetic.inventory,
             grid_phases={"P": ["0kmps", "p", "P"]},
             max_distance=2000.0,
             max_depth=2000.0,
         )
-    assert len([w for w in record if w.category is PhaseSkippedWarning]) == 1
+    assert len([w for w in record if w.category is DataSkippedWarning]) == 1
 
 
 def test_sizes_are_checked_before_arrays_are_made(synthetic, monkeypatch):
@@ -844,7 +843,7 @@ def test_errors_name_the_first_bad_query_in_metres():
 
 def test_slow_surface_waves_are_skipped():
     slow = "0." + "0" * 305 + "1kmps"
-    with pytest.warns(PhaseSkippedWarning, match="too small"):
+    with pytest.warns(DataSkippedWarning, match="too small"):
         r = taup.travel_times_arrays(0.0, 1000.0, phases=[slow, "4kmps"])
     assert np.isfinite(r["time"]).all() and set(r["phase"].to_pylist()) == {"4kmps"}
 

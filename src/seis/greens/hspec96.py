@@ -38,7 +38,7 @@ from seis.greens._engine import (
     rate_groups,
 )
 from seis.greens._store import MODEL_COLUMNS, Store, layered_block
-from seis.warnings import WavenumberCapWarning
+from seis.warnings import RiskySettingWarning
 
 __all__ = [
     "DEFAULTS",
@@ -138,7 +138,7 @@ def compute_arrays(
         source depth, receiver depth and distance), ``static`` (the
         displacement after the window, as ``data`` without time),
         ``cap_limited`` (bool per source and receiver depth: a
-        `WavenumberCapWarning` names those that are true), ``dt``
+        `RiskySettingWarning` names those that are true), ``dt``
         (s), ``lead`` (s), ``max_frequency`` (Hz, the top of the flat
         band),
         ``xleng`` (m, the one used), ``nfft`` and ``alpha`` (the damping,
@@ -154,7 +154,7 @@ def compute_arrays(
 
     Warns
     -----
-    WavenumberCapWarning
+    RiskySettingWarning
         For source and receiver depths whose static displacement the
         low-frequency wavenumber cap leaves inaccurate (one depth under a
         free surface, or near it with one of them on it).
@@ -237,7 +237,7 @@ def _capped_pairs(out: dict) -> list[str]:
 
 def _warn_capped(pairs: list[str]) -> None:
     _warn.warn_events(
-        WavenumberCapWarning,
+        RiskySettingWarning,
         "end hspec96's wavenumber sum, capped at low frequency, short of what "
         "their static displacement needs: their static and late displacement "
         "may be far off (a larger alp, a higher max_frequency or a shorter "
@@ -363,7 +363,7 @@ def compute(
 
     Warns
     -----
-    WavenumberCapWarning
+    RiskySettingWarning
         For source and receiver depths whose static displacement the
         low-frequency wavenumber cap leaves inaccurate (one depth under a
         free surface, or near it with one of them on it).

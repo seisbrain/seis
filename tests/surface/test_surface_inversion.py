@@ -18,7 +18,7 @@ from seis.core import velocity
 from seis.surface import _inversion
 
 # (some of these crusts have a half-space a little above Brocher's range)
-pytestmark = pytest.mark.filterwarnings("ignore::seis.warnings.ExtrapolationWarning")
+pytestmark = pytest.mark.filterwarnings("ignore::seis.warnings.RiskySettingWarning")
 
 KINDS = [(w, v) for w in ("rayleigh", "love") for v in ("phase", "group")]
 PERIODS = np.geomspace(4.0, 50.0, 12)
@@ -285,9 +285,9 @@ def test_higher_modes_that_the_start_model_lacks(truth):
     assert np.abs(fit.residual / fit.uncertainty).max() < 1.0
     # one datum of a mode no such model has: left out, NaN in the fit
     extra = table.iloc[[0]].assign(mode=5, period=50.0)
-    with pytest.warns(sw.MissingModeWarning, match=f"^1 of {len(table) + 1} ") as w:
+    with pytest.warns(sw.DataSkippedWarning, match=f"^1 of {len(table) + 1} ") as w:
         model, fit = surface.invert_dispersion(pd.concat([table, extra]), slow)
-    assert [x.category for x in w] == [sw.MissingModeWarning]
+    assert [x.category for x in w] == [sw.DataSkippedWarning]
     assert np.isnan(fit.predicted.iloc[-1])
     assert np.isfinite(model.attrs["rms_misfit"])
     with pytest.raises(ValueError, match="start model has none of the modes"):
@@ -364,7 +364,7 @@ def test_a_stall_away_from_the_minimum_warns(monkeypatch):
 def test_vs_far_above_the_range_of_brocher_warns_once():
     fast = np.where(TOPS > 50e3, 5200.0, START)
     table, start = curves(layers(fast)), layers(fast)
-    with pytest.warns(sw.ExtrapolationWarning, match="above 5000 m/s") as w:
+    with pytest.warns(sw.RiskySettingWarning, match="above 5000 m/s") as w:
         surface.invert_dispersion(table, start)
     assert len(w) == 1
     with warnings.catch_warnings():
@@ -431,7 +431,7 @@ def test_relations_of_brocher():
             warnings.simplefilter("error")
             function(inside)
         for v in outside:
-            with pytest.warns(sw.ExtrapolationWarning, match="range of Brocher"):
+            with pytest.warns(sw.RiskySettingWarning, match="range of Brocher"):
                 assert np.isfinite(function(v))
         for v in (0.0, -1.0, np.nan, [1.0, np.inf]):
             with pytest.raises(ValueError, match="must be finite and positive"):

@@ -22,12 +22,11 @@ from seis.core import tables as T
 from seis.core._params import Defaults, reject_unknown
 from seis.test.reference._events import reference_origin
 from seis.warnings import (
+    AdjustedWarning,
     EventSkippedWarning,
-    MissingElevationWarning,
     MissingStationWarning,
     PickSkippedWarning,
     SeisWarning,
-    StationPositionWarning,
 )
 
 
@@ -1028,7 +1027,7 @@ class TestReceivers:
             joined = select.join_stations(rows, self.inventory, how="left")
             got = StationLookup(self.inventory).get("XX", "A", location, channel)
         assert joined["depth"].tolist() == [depth] == [got.depth]
-        assert [w.category for w in caught] == [StationPositionWarning] * 2 * vague
+        assert [w.category for w in caught] == [AdjustedWarning] * 2 * vague
 
     def test_the_picks_own_codes_come_first(self):
         """An empty location is a location too: a pick without one is at the
@@ -1053,7 +1052,7 @@ class TestReceivers:
 
     def test_picks_that_do_not_say_which_sensor_warn_once(self):
         rows = _rows(("", "HHZ"), ("", "HHZ"), ("30", "X"))
-        with pytest.warns(StationPositionWarning, match="^1 station") as caught:
+        with pytest.warns(AdjustedWarning, match="^1 station") as caught:
             joined = select.join_stations(rows, self.inventory, how="left")
         assert len(caught) == 1
         assert str(caught[0].message).endswith("first listed channel: XX.A")
@@ -1076,7 +1075,7 @@ class TestReceivers:
             assert at_sea_level(table)["elevation"].tolist() == [250.0, 250.0]
         # not one of a channel elsewhere
         moved = table.assign(latitude=[40.0, 41.0])
-        with pytest.warns(MissingElevationWarning, match="^1 station"):
+        with pytest.warns(AdjustedWarning, match="^1 station"):
             level = at_sea_level(moved)["elevation"]
         assert sorted(level) == [0.0, 250.0]
 
@@ -1171,7 +1170,7 @@ class TestEpochs:
 
         times = pd.to_datetime(["2005-01-01", "2015-01-01", "2010-01-01", None])
         rows = _rows(*[("", "HHZ")] * 4, time=times)
-        with pytest.warns(StationPositionWarning, match="first listed channel: XX.A"):
+        with pytest.warns(AdjustedWarning, match="first listed channel: XX.A"):
             joined = select.join_stations(rows, self.inventory(), how="left")
         assert joined["latitude"].tolist() == [40.0, 41.0, 41.0, 40.0]
         lookup = StationLookup(self.inventory())
@@ -1181,7 +1180,7 @@ class TestEpochs:
             rows = lookup.open_at(pd.Timestamp(time).value)
             assert rows["latitude"].tolist() == latitude
         # a time outside every epoch: the first of the station
-        with pytest.warns(StationPositionWarning):
+        with pytest.warns(AdjustedWarning):
             got = lookup.get("XX", "A", "", "HHZ", UTCDateTime(1990, 1, 1))
         assert got.latitude == 40.0
 
@@ -1242,7 +1241,7 @@ class TestEpochs:
             end_date=["2010-01-01", None, None],
         )
         # the third row repeats the second's epoch at another position
-        with pytest.warns(StationPositionWarning, match="listed twice") as caught:
+        with pytest.warns(AdjustedWarning, match="listed twice") as caught:
             table = channel_table(df)
         assert "XX.A..HHZ" in str(caught[0].message)
         assert table["latitude"].tolist() == [40.0, 41.0]
@@ -1309,10 +1308,10 @@ class TestEpochs:
         assert first["station"].tolist() == ["B"]
         nowhere = table[:1].assign(channel="HHN", latitude=np.nan)
         table = pd.concat([nowhere, table], ignore_index=True)
-        with pytest.warns(StationPositionWarning, match="one position per station"):
+        with pytest.warns(AdjustedWarning, match="one position per station"):
             first = first_channels(table)
         assert first["latitude"].tolist() == [40.0]
-        with pytest.warns(StationPositionWarning, match="XX.A"):
+        with pytest.warns(AdjustedWarning, match="XX.A"):
             station_table(table)
 
 

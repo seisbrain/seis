@@ -26,7 +26,7 @@ import seis.source.hash as hash
 from seis import pick
 from seis.core import tables as T
 from seis.warnings import (
-    DuplicateWarning,
+    DataSkippedWarning,
     PickSkippedWarning,
     SeisWarning,
     SuspectPickWarning,
@@ -428,7 +428,7 @@ def test_catalog_unchanged_and_references():
     twin = dup[0].picks[0].copy()
     twin.phase_hint, twin.polarity = "S", "negative"
     dup[0].picks.append(twin)
-    with pytest.warns(DuplicateWarning):
+    with pytest.warns(DataSkippedWarning):
         got = pick.polarity(st_, dup)
     assert [p.polarity for p in got[0].picks] == ["positive", "negative", "negative"]
     assert len(got[0].picks[2].comments) == 0

@@ -54,7 +54,7 @@ from seis.core.velocity import layered_model
 from seis.locate.hypodd import io
 from seis.test.reference import hypodd as reference
 from seis.test.reference._programs import run_program
-from seis.warnings import DifferentialTimeSkippedWarning, StationPositionWarning
+from seis.warnings import AdjustedWarning, DataSkippedWarning
 
 pytestmark = requires_reference("ph2dt", "hypoDD")
 
@@ -439,9 +439,9 @@ def test_data_without_channel_codes_match(noisy, tmp_path):
     dt = dt.assign(location="", channel="")
     args = (noisy.catalog, both, noisy.model)
     kw = dict(SMALL, solver="lsqr")
-    with pytest.warns(StationPositionWarning, match="the first listed, used"):
+    with pytest.warns(AdjustedWarning, match="the first listed, used"):
         ours = hypodd.relocate(*args, differential_times=dt, **kw)
-    with pytest.warns(StationPositionWarning, match="the first listed, used"):
+    with pytest.warns(AdjustedWarning, match="the first listed, used"):
         theirs = reference.relocate(*args, catalog_dt=dt, workdir=tmp_path, **kw)
     # The caps of test_moved_stations_match, whose table this is.
     compare(ours, theirs, 2.9, 2.1)
@@ -948,7 +948,7 @@ def test_read_inputs_matches_the_compiled_hypodd(tmp_path, data, top_shift):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         inputs = io.read_inputs(tmp_path / "hypoDD.inp")
-    dropped = [] if data == "ct" else [DifferentialTimeSkippedWarning]
+    dropped = [] if data == "ct" else [DataSkippedWarning]
     assert [w.category for w in caught] == dropped
     out = hypodd.relocate_tables(**inputs)
     # The table keeps dt as read and the OTC beside it, so it relocates the

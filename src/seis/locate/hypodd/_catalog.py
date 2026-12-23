@@ -53,7 +53,7 @@ from seis.core.times import epoch_seconds
 from seis.core.velocity import _checked_1d
 from seis.locate._relocated import carried_arrivals
 from seis.warnings import (
-    DifferentialTimeSkippedWarning,
+    DataSkippedWarning,
     EventSkippedWarning,
     MissingStationWarning,
 )
@@ -269,7 +269,7 @@ class Dropped:
     def warn(self) -> None:
         """At most one warning per cause."""
         _warn.warn_events(
-            DifferentialTimeSkippedWarning,
+            DataSkippedWarning,
             "of unknown or left-out events left out",
             self.events,
             noun="differential time(s)",

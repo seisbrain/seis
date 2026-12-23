@@ -19,8 +19,7 @@ from seis.core import tables as T
 from seis.core import to_obspy
 from seis.io import read_events
 from seis.warnings import (
-    ChannelSkippedWarning,
-    MagnitudeFailedWarning,
+    FitFailedWarning,
     MissingWaveformWarning,
 )
 
@@ -215,14 +214,14 @@ def test_noise_has_no_local_magnitude():
         assert len(ml(records(codes, before_p=2.9))) == 2
     pd.testing.assert_frame_equal(good[["mag"]], ml(records([]), min_snr=0)[["mag"]])
     assert len(blind) == 2  # the magnitude of the noise
-    with pytest.warns(ChannelSkippedWarning, match=r"^12 .* less than 2 times") as got:
+    with pytest.warns(MissingWaveformWarning, match=r"^12 .* less than 2 times") as got:
         some = ml(records(codes[:3]))
     assert len(got) == 1
     assert (some.station_count <= 5).all()
     np.testing.assert_allclose(some.mag, good.mag, atol=0.1)
-    with pytest.warns(MagnitudeFailedWarning), pytest.warns(ChannelSkippedWarning):
+    with pytest.warns(FitFailedWarning), pytest.warns(MissingWaveformWarning):
         assert ml(records(codes)).empty
-    with pytest.warns(ChannelSkippedWarning):
+    with pytest.warns(MissingWaveformWarning):
         ml(records(codes, before_p=3.1))
 
 
@@ -244,7 +243,7 @@ def test_the_first_record_that_holds_the_window_is_measured():
         ([double, whole], 2e-6),
         ([hole, short, double, whole], 2e-6),
     ):
-        with pytest.warns(MagnitudeFailedWarning):
+        with pytest.warns(FitFailedWarning):
             out = source.local_magnitudes(
                 tables.replace(picks=p), d.inventory, Stream(records), min_snr=0.0
             )
@@ -277,14 +276,14 @@ def test_the_snr_of_each_channel_is_in_its_amplitude(tmp_path):
     back = T.to_tables(read_events(tmp_path / "ml.xml")).amplitudes
     np.testing.assert_allclose(back.snr, table.snr)
     # a record that starts 1 s before the noise ends has none after its edge
-    with pytest.warns(MissingWaveformWarning), pytest.warns(MagnitudeFailedWarning):
+    with pytest.warns(MissingWaveformWarning), pytest.warns(FitFailedWarning):
         late = amplitudes(None, Stream([tr.slice(at - 1.0) for tr in records[:1]]))[1]
     assert len(late) == 1 and late.snr.isna().all()
     # nor is there a ratio to a noise of zero
     silent = records[0].copy()
     quiet = silent.times() < at + 0.5 - silent.stats.starttime
     silent.data = np.where(quiet, 0, silent.data)
-    with pytest.warns(MissingWaveformWarning), pytest.warns(MagnitudeFailedWarning):
+    with pytest.warns(MissingWaveformWarning), pytest.warns(FitFailedWarning):
         silent = amplitudes(None, Stream([silent]))[1]
     assert len(silent) == 1 and silent.snr.isna().all()
 
@@ -307,7 +306,7 @@ def test_the_noise_ends_at_the_origin_time_without_a_p_pick():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         assert len(magnitudes(1.0)) == 2  # too little noise, so no check
-    with pytest.warns(MagnitudeFailedWarning), pytest.warns(ChannelSkippedWarning):
+    with pytest.warns(FitFailedWarning), pytest.warns(MissingWaveformWarning):
         assert magnitudes(10.0).empty
 
 
@@ -373,7 +372,7 @@ def test_local_magnitudes_options_and_failures():
         )
     assert all(m.station_count == 7 for ev in cat for m in ev.magnitudes)
     # Without horizontal channels no event gets an ML.
-    with pytest.warns(MagnitudeFailedWarning):
+    with pytest.warns(FitFailedWarning):
         vertical = wa.select(channel="HHZ")
         out = source.local_magnitudes(d.catalog, d.inventory, vertical)
     assert not sum(len(ev.magnitudes) for ev in out)

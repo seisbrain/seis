@@ -24,7 +24,7 @@ from shared import run_with_threads
 
 from seis import greens
 from seis.test import assert_runs_on_seis_pool
-from seis.warnings import CoarseStoreWarning
+from seis.warnings import RiskySettingWarning
 
 RNG = np.random.default_rng(20261217)
 
@@ -200,7 +200,7 @@ def test_velocity_and_acceleration_of_a_step():
         "moment_tensor": [1e15, 2e15, -3e15, 0.5e15, 0.0, 1e15],
     }
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", CoarseStoreWarning)
+        warnings.simplefilter("ignore", RiskySettingWarning)
         d = greens.seismograms_arrays(store, **args)
         v = greens.seismograms_arrays(store, **args, quantity="velocity")
         a = greens.seismograms_arrays(store, **args, quantity="acceleration")
@@ -336,7 +336,7 @@ def test_sources_sum():
     s2 = greens.source(0.0, 0.0, 3000.0, t + 0.06, force=[1e9, 0.0, -2e9])
     sta = stations([0.0], [0.03])
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", CoarseStoreWarning)
+        warnings.simplefilter("ignore", RiskySettingWarning)
         both, one, two = (
             greens.seismograms(store, s, sta)[0] for s in ([s1, s2], s1, s2)
         )
@@ -362,7 +362,7 @@ def test_basis_seismograms_combine_to_seismograms():
     src = greens.source(0.0, 0.0, 3500.0, t, moment_tensor=mt, force=[1e9, 2e9, 3e9])
     sta = stations([0.01, -0.01], [0.0, 0.02])
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", CoarseStoreWarning)
+        warnings.simplefilter("ignore", RiskySettingWarning)
         g = greens.basis_seismograms(store, src, sta, components="ZRT")
         st = greens.seismograms(store, src, sta, components="ZRT")
     assert g.dims == ("station", "component", "element", "time")

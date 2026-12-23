@@ -834,7 +834,7 @@ def join_stations(
     burial below the ground surface), found by
     `seis.core.stations.StationLookup`: the first listed channel that fits
     the row's codes and is open at its ``time``, else the first of its
-    station (with a `seis.warnings.StationPositionWarning` where others are
+    station (with an `seis.warnings.AdjustedWarning` where others are
     at different positions). ``how="inner"`` drops
     rows without coordinates (see `missing_stations()` to warn about them),
     ``"left"`` keeps them with NaN. ``stations`` may be a channel table

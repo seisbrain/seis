@@ -35,7 +35,7 @@ from seis.core.velocity import (
 from seis.surface import dispersion
 from seis.test.reference import _events as events
 from seis.warnings import (
-    DuplicateWarning,
+    DataSkippedWarning,
     EventSkippedWarning,
 )
 
@@ -891,7 +891,7 @@ class TestPickTableGuarantees:
         cat = to_obspy(small_synthetic.catalog)
         bad = cat.events[1]
         bad.picks.append(copy.deepcopy(bad.picks[0]))  # the same id again
-        with pytest.warns(DuplicateWarning, match=re.escape(bad.resource_id.id)):
+        with pytest.warns(DataSkippedWarning, match=re.escape(bad.resource_id.id)):
             table = events.pick_table(cat)
         assert set(table["event_index"]) == set(range(len(cat)))
         rows = table[table["event_index"] == 1]

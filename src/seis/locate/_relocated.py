@@ -15,7 +15,7 @@ from seis.core._keys import keys
 from seis.core.geo import gps2dist_azimuth, metres_to_degrees
 from seis.core.select import _reference_arrivals, join_stations
 from seis.core.stations import StationsLike
-from seis.warnings import StationPositionWarning
+from seis.warnings import AdjustedWarning
 
 NSLC = ["network", "station", "location", "channel"]
 
@@ -59,7 +59,7 @@ def carried_arrivals(
         )[pick]
     )
     with warnings.catch_warnings():  # (the relocation has named the stations)
-        warnings.simplefilter("ignore", StationPositionWarning)
+        warnings.simplefilter("ignore", AdjustedWarning)
         station = join_stations(codes, stations, how="left")
     distance, azimuth, _ = gps2dist_azimuth(
         origins["latitude"].to_numpy(dtype=np.float64)[new],

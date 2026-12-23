@@ -30,7 +30,7 @@ from seis.core import _warn
 from seis.core.select import PHASE_CODES
 from seis.core.velocity import layered_model, layered_model_from_profile
 from seis.io._source import open_source
-from seis.warnings import DifferentialTimeSkippedWarning
+from seis.warnings import DataSkippedWarning
 
 
 def _times(seconds: np.ndarray) -> np.ndarray:
@@ -168,7 +168,7 @@ def read_xcordat_inputs(
 
     Warns
     -----
-    DifferentialTimeSkippedWarning
+    DataSkippedWarning
         For observations of an unknown origin time correction (OTC -999,
         as in HypoDD's dt.cc), left out as HypoDD leaves them out.
 
@@ -185,7 +185,7 @@ def read_xcordat_inputs(
     unknown = d["otc"] == -999.0
     if unknown.any():
         _warn.warn(
-            DifferentialTimeSkippedWarning,
+            DataSkippedWarning,
             f"{int(unknown.sum())} differential time(s) of an unknown origin time "
             "correction (-999) left out",
         )

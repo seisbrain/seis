@@ -21,7 +21,7 @@ from seis.core._relative import (
 from seis.core.select import PHASE_CODES
 from seis.core.velocity import layer_nodes
 from seis.locate.growclust import io
-from seis.warnings import DifferentialTimeSkippedWarning
+from seis.warnings import DataSkippedWarning
 
 EVLIST = """\
 2012 10 13 5 53 3.920 39.66333 -119.68800 7.500 0.01 0.000 0.000 0.000 956586
@@ -122,14 +122,12 @@ def test_read_xcordat_inputs_keeps_the_otc(tmp_path):
     text = "# 956586 17 0.02\n PAH 0.3 0.9 P\n# 17 956586\n PAH 0.1 0.8 S\n"
     text += "# 17 956586 -999\n SRV2 0.5 0.7 P\n"
     path = write(tmp_path, "xcordata.txt", text)
-    with pytest.warns(
-        DifferentialTimeSkippedWarning, match="1 differential time.*-999"
-    ):
+    with pytest.warns(DataSkippedWarning, match="1 differential time.*-999"):
         dts = io.read_xcordat_inputs(path, tdif_fmt=12)
     np.testing.assert_array_equal(dts["dt"], [0.3, 0.1])
     np.testing.assert_array_equal(dts["origin_time_correction"], [0.02, 0.0])
     np.testing.assert_allclose(travel_time_differences(dts), [0.28, 0.1])
-    with pytest.warns(DifferentialTimeSkippedWarning):
+    with pytest.warns(DataSkippedWarning):
         reverse = io.read_xcordat_inputs(path, tdif_fmt=21)
     np.testing.assert_allclose(travel_time_differences(reverse), [-0.28, -0.1])
 

@@ -33,14 +33,12 @@ from seis.core._lanes import lanes
 from seis.core.stations import channel_table
 from seis.exceptions import GreensStoreError
 from seis.warnings import (
-    ChannelSkippedWarning,
-    CoarseStoreWarning,
+    AdjustedWarning,
     EventSkippedWarning,
-    IllConditionedWarning,
-    MissingElevationWarning,
     MissingStationWarning,
     MissingWaveformWarning,
     PoorFitWarning,
+    RiskySettingWarning,
     SearchEdgeWarning,
 )
 
@@ -53,7 +51,7 @@ def tensor_of(fm) -> np.ndarray:
 def run(*args, **kw):
     d = dataset()
     with warnings.catch_warnings():
-        for kind in (IllConditionedWarning, MissingWaveformWarning, PoorFitWarning):
+        for kind in (PoorFitWarning, MissingWaveformWarning):
             warnings.simplefilter("ignore", kind)
         catalog_, stations, stream = args or (d.input, d.inventory, d.stream)
         return isola.moment_tensors(
@@ -375,7 +373,7 @@ def test_skipped_events_and_poor_fits():
     )
     with pytest.warns(PoorFitWarning, match="variance reduction"):
         isola.moment_tensors(catalog(), STATIONS, None, noisy, store=d.store, **QUICK)
-    with pytest.warns(IllConditionedWarning, match="condition number"):
+    with pytest.warns(PoorFitWarning, match="condition number"):
         isola.moment_tensors(
             catalog(),
             STATIONS,
@@ -391,7 +389,7 @@ def test_trial_grids_and_mapping_streams():
     """A 3 x 3 grid of nodes 1 km apart (between the store's distances,
     hence the warning) finds the epicentre; streams by event id."""
     d = dataset()
-    with pytest.warns(CoarseStoreWarning):
+    with pytest.warns(RiskySettingWarning):
         out = run(
             catalog(),
             STATIONS,
@@ -555,10 +553,10 @@ def test_store_of_a_station_near_the_epicentre():
         mode="full",
     )
     with warnings.catch_warnings():
-        warnings.simplefilter("error", CoarseStoreWarning)
+        warnings.simplefilter("error", RiskySettingWarning)
         warnings.simplefilter("error", PoorFitWarning)
         # CN 16: the near station's large amplitudes dominate
-        warnings.simplefilter("ignore", IllConditionedWarning)
+        warnings.simplefilter("ignore", PoorFitWarning)
         out = isola.moment_tensors(catalog(), stations, MODEL, stream, **kw)
     fm = out[0].preferred_focal_mechanism()
     error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
@@ -659,7 +657,7 @@ def test_a_short_window():
     import seis
     from seis import greens
     from seis.core.geo import gps2dist_azimuth
-    from seis.warnings import ShortSourceWarning
+    from seis.warnings import RiskySettingWarning
 
     angle = np.arange(6) * np.pi / 3
     stations = pd.DataFrame(
@@ -686,7 +684,7 @@ def test_a_short_window():
     )
     patches = greens.seismograms(exact, src, stations, quantity="velocity")
     with warnings.catch_warnings():
-        warnings.simplefilter("error", ShortSourceWarning)
+        warnings.simplefilter("error", RiskySettingWarning)
         out = isola.moment_tensors(
             catalog(),
             stations,
@@ -828,11 +826,11 @@ def test_stations_without_an_elevation_are_at_sea_level(result):
     stations = channel_table(STATIONS)
     stations["elevation"] = stations["elevation"].mask(stations["station"] == "B")
     d = dataset()
-    with pytest.warns(MissingElevationWarning, match=r"^1 station.*: XX\.B$") as w:
+    with pytest.warns(AdjustedWarning, match=r"^1 station.*: XX\.B$") as w:
         out = isola.moment_tensors(
             catalog(), stations, None, d.stream, store=d.store, mode="full", **QUICK
         )
-    assert [r.category for r in w].count(MissingElevationWarning) == 1
+    assert [r.category for r in w].count(AdjustedWarning) == 1
     fm, want = (x[0].preferred_focal_mechanism() for x in (out, result))
     np.testing.assert_array_equal(tensor_of(fm), tensor_of(want))
 
@@ -957,7 +955,7 @@ def test_noise_records():
 
 def test_records_take_traces_at_one_position():
     """A station whose components are at different positions is left out."""
-    from seis.warnings import StationPositionWarning
+    from seis.warnings import AdjustedWarning
 
     a = dataset().stream.select(station="A")
     z, n, e = (a.select(component=c)[0] for c in "ZNE")
@@ -966,7 +964,7 @@ def test_records_take_traces_at_one_position():
     # the station's only rows, of other locations, at two positions: the first
     here = inventory.assign(location="00", channel="HHZ")
     there = here.assign(location="10", latitude=inventory["latitude"] + 0.1)
-    with pytest.warns(StationPositionWarning):
+    with pytest.warns(AdjustedWarning):
         rec = _records([z, n, e], pd.concat([here, there]), missing)
     assert rec is not None and not missing
     assert rec.stations["latitude"].tolist() == inventory["latitude"].tolist()
@@ -1019,9 +1017,16 @@ def test_a_log_channel_of_every_event():
     given = {event.resource_id.id: [*stream, log] for event in cat}
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        out = run(cat, STATIONS, given, mode="deviatoric", n_samples=0)
-    said = [w for w in caught if w.category is ChannelSkippedWarning]
-    (message,) = (str(w.message) for w in said)
+        out = isola.moment_tensors(
+            cat,
+            STATIONS,
+            None,
+            given,
+            store=dataset().store,
+            **(QUICK | {"mode": "deviatoric", "n_samples": 0}),
+        )
+    said = [str(w.message) for w in caught if w.category is MissingWaveformWarning]
+    (message,) = (m for m in said if "LOG" in m)
     assert message.count(".A..LOG") == 1
     want = run(catalog(), STATIONS, stream, mode="deviatoric", n_samples=0)[0]
     for event in out:
@@ -1107,7 +1112,7 @@ def test_gaps_and_the_first_instrument():
 def test_components_at_different_positions():
     """A station whose three channels are at different positions is not
     used, with one warning."""
-    from seis.warnings import StationPositionWarning
+    from seis.warnings import AdjustedWarning
 
     d = dataset()
     a = d.stream.select(station="A")
@@ -1116,7 +1121,7 @@ def test_components_at_different_positions():
     )
     rows["latitude"] = rows["latitude"].to_numpy() + np.array([0.0, 0.0, 0.1])
     stations = pd.concat([rows, STATIONS.iloc[1:]])
-    with pytest.warns(StationPositionWarning, match="components at different"):
+    with pytest.warns(AdjustedWarning, match="components at different"):
         out = isola.moment_tensors(
             catalog(), stations, None, d.stream, store=d.store, **QUICK
         )

@@ -23,7 +23,7 @@ from seis.core.stations import _channel_rows, channel_table
 from seis.core.times import ExactTime, text_ns
 from seis.io._format import Format
 from seis.io._source import Source, text_arrays, write_bytes
-from seis.warnings import ChannelSkippedWarning
+from seis.warnings import MissingStationWarning
 
 __all__ = ["write_stationxml"]
 
@@ -189,7 +189,7 @@ def read_document(src: Source):
         require(f"{src.name}: {e}")
         return None
     _warn.warn_events(
-        ChannelSkippedWarning,
+        MissingStationWarning,
         "without a latitude, longitude, elevation or depth in the file left out",
         [f"{sta}.{loc or ''}.{code}" for loc, code, sta in doc.dropped()],
         noun="channel(s)",

@@ -62,7 +62,7 @@ def grid_stations(channels: pd.DataFrame, picks: pd.DataFrame) -> pd.DataFrame:
     and the search, whichever stations are picked. Sets each pick's
     ``label`` from its ``receiver`` (row of ``channels``); a label whose
     picks have receivers at different positions gives one
-    `seis.warnings.StationPositionWarning`.
+    `seis.warnings.AdjustedWarning`.
     """
     used = channels.iloc[picks["receiver"].to_numpy(dtype=np.int64)]
     picks["label"] = [

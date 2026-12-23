@@ -58,7 +58,7 @@ from seis.locate import _delays
 from seis.locate.nonlinloc._catalog import collect, label_delays, result_rows
 from seis.warnings import (
     DuplicatePickWarning,
-    GridFailedWarning,
+    FitFailedWarning,
     LocationFailedWarning,
     PickSkippedWarning,
     PoorFitWarning,
@@ -332,8 +332,8 @@ def travel_time_grids(
         (`seis.core.grid.station_label()`), at the first channel's
         receiver (`seis.core.stations.receiver_elevation()`: the
         elevation less the burial depth); a label whose channels or epochs
-        are at different positions gives a
-        `seis.warnings.StationPositionWarning`.
+        are at different positions gives an
+        `seis.warnings.AdjustedWarning`.
     velocity_model : pandas.DataFrame, seis.Spool, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), depths in m
         below sea level, velocities in m/s; the top layer is extended up to the highest
@@ -391,7 +391,7 @@ def travel_time_grids(
         phase with ``station``, ``source``, ``phase`` and ``projection``
         attrs: ``grids.select(station="XX_S01_--", phase="P")[0]``. Stations
         whose grid fails (e.g. below the grid, or outside a 3D model) are
-        left out with a `GridFailedWarning`. `travel_time_angle_grids()`
+        left out with a `FitFailedWarning`. `travel_time_angle_grids()`
         also computes take-off angles.
 
     Notes
@@ -426,7 +426,7 @@ def travel_time_grids(
     call's 3D grids gives those grids exactly. ``grid_spacing``,
     ``margin``, ``max_distance``, ``max_depth`` and ``top`` are refused
     with a 3D model, and so is ``mode="2D"``. A station outside the model
-    fails with a `GridFailedWarning`.
+    fails with a `FitFailedWarning`.
 
     ``max_memory`` counts each station running as 20 bytes per travel-time
     grid node plus 3.6 MB for the refined grid around the station in 3D
@@ -491,8 +491,8 @@ def travel_time_angle_grids(
         (`seis.core.grid.station_label()`), at the first channel's
         receiver (`seis.core.stations.receiver_elevation()`: the
         elevation less the burial depth); a label whose channels or epochs
-        are at different positions gives a
-        `seis.warnings.StationPositionWarning`.
+        are at different positions gives an
+        `seis.warnings.AdjustedWarning`.
     velocity_model : pandas.DataFrame, seis.Spool, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), depths in m
         below sea level, velocities in m/s; the top layer is extended up to the highest
@@ -546,7 +546,7 @@ def travel_time_angle_grids(
         The grids of `travel_time_grids()`, each followed by its angle grid,
         which has the same attrs but for ``grid_type``:
         ``grids.select(station="XX_S01_--", phase="P", grid_type="ANGLE*")``.
-        Stations whose grid fails are left out with a `GridFailedWarning`.
+        Stations whose grid fails are left out with a `FitFailedWarning`.
     """
     return _travel_time_grids(
         stations,
@@ -701,7 +701,7 @@ def _travel_time_grids(
         attrs = dict(station=label, source=tuple(map(float, sxyz)), phase=phase)
         out += _grids(r, mode, origin, spacings, projection, attrs)
     _warn.warn_events(
-        GridFailedWarning,
+        FitFailedWarning,
         "failed",
         failed,
         noun="travel-time grid(s)",
@@ -1558,7 +1558,7 @@ def locate(
         uncertainty, and picks dropped by the location.
     MissingStationWarning
         Picks on channels without coordinates.
-    MissingElevationWarning
+    AdjustedWarning
         Stations without an elevation, taken at sea level.
     DuplicatePickWarning
         Second P or S picks of an event at a station.
@@ -1595,7 +1595,7 @@ def locate(
     ``projection`` other than the model's, a ``max_depth`` or a
     ``search_grid`` outside the model raise ``ValueError``, and picks of
     stations outside the model are dropped (with a
-    `GridFailedWarning` and a `PickSkippedWarning`), as are
+    `FitFailedWarning` and a `PickSkippedWarning`), as are
     S picks when the model has no ``vs``.
 
     The random stream of each event is `seis.core.tables.stream_ids()`:

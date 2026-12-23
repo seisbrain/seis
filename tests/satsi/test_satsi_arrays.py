@@ -19,7 +19,7 @@ from shared import run_fuzz, run_with_threads
 
 import seis.source.satsi as satsi
 from seis.test import assert_runs_on_seis_pool
-from seis.warnings import IllConditionedWarning
+from seis.warnings import PoorFitWarning
 
 NAMES = ("s1", "s2", "s3")
 
@@ -159,7 +159,7 @@ def test_mechanisms_that_are_alike_warn():
     normal = np.tile(rng.normal(size=3), (50, 1))
     normal /= np.linalg.norm(normal, axis=1, keepdims=True)
     *planes, _ = mechanisms(rng, axes, 0.5, 50, normals=normal, noise=4.0)
-    with pytest.warns(IllConditionedWarning, match="alike"):
+    with pytest.warns(PoorFitWarning, match="alike"):
         out = satsi.stress_tensor_arrays(*planes, fault_plane_probability=1.0)
     assert out["condition_number"] > 4.5
     with warnings.catch_warnings():
@@ -244,7 +244,7 @@ def build(d: SatsiDraws):
 def check(case):
     planes, kwargs = case
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", IllConditionedWarning)
+        warnings.simplefilter("ignore", PoorFitWarning)
         out = satsi.stress_tensor_arrays(*planes, **kwargs)
     assert np.isfinite(out["tensor"]).all()
     assert 0 <= out["phi"] <= 1 and 0 <= out["shmax_azimuth"] < 180

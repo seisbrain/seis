@@ -24,16 +24,13 @@ from seis.core.tables import to_tables
 from seis.locate import catalog_differential_times
 from seis.locate.growclust import relocate, relocate_tables
 from seis.warnings import (
-    DuplicateWarning,
+    DataSkippedWarning,
     EventSkippedWarning,
-    MissingRayWarning,
 )
 
 SHIFTS = {"hshiftmax": 10000.0, "vshiftmax": 10000.0}
 #: The warning of differential times of events left out, not of large ones.
-UNKNOWN_EVENTS = (
-    "ignore:.*not in the catalog:seis.warnings.DifferentialTimeSkippedWarning"
-)
+UNKNOWN_EVENTS = "ignore:.*not in the catalog:seis.warnings.DataSkippedWarning"
 
 
 @pytest.fixture(scope="module")
@@ -243,12 +240,12 @@ def test_a_mapping_of_tables_keeps_its_picks(dataset, dts):
 
 
 def test_repeated_ids_warn_and_change_nothing(dataset, dts, clean):
-    """A repeated origin id warns (``DuplicateWarning``); a repeated pick
+    """A repeated origin id warns (``DataSkippedWarning``); a repeated pick
     id is not seen, since picks are not read without arrivals to carry,
     and both change nothing."""
     cat = to_obspy(dataset.catalog)
     cat[2].origins.insert(0, cat[2].origins[0].copy())
-    with pytest.warns(DuplicateWarning, match="repeat a resource id"):
+    with pytest.warns(DataSkippedWarning, match="repeat a resource id"):
         rows, _ = run(cat, dataset, dts)
     assert rows == clean[0]
     cat = to_obspy(dataset.catalog)
@@ -813,10 +810,10 @@ def test_relocated_origins_carry_the_arrivals(dataset, dts):
     assert origin.time_errors.confidence_level == 50.0
     assert origin.origin_uncertainty.horizontal_uncertainty > 0
     assert origin.origin_uncertainty.confidence_level is None
-    with pytest.warns(MissingRayWarning, match="give stations and velocity"):
+    with pytest.warns(DataSkippedWarning, match="give stations and velocity"):
         hash.focal_mechanisms(out, n_trials=1)
     with warnings.catch_warnings():
-        warnings.simplefilter("error", MissingRayWarning)
+        warnings.simplefilter("error", DataSkippedWarning)
         hash.focal_mechanisms(out, dataset.inventory, dataset.model, n_trials=1)
 
 

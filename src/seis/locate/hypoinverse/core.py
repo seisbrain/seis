@@ -24,7 +24,7 @@ from seis.locate.hypoinverse._catalog import (
     check_thresholds,
     layered_model,
 )
-from seis.warnings import LocalMinimumWarning, PickSkippedWarning
+from seis.warnings import PickSkippedWarning, PoorFitWarning
 
 CrustModel = _hyp.CrustModel
 """
@@ -736,7 +736,7 @@ def locate(
         Hypoinverse does).
     MissingStationWarning
         Picks on channels without coordinates.
-    MissingElevationWarning
+    AdjustedWarning
         Stations without an elevation, taken at sea level.
     DuplicatePickWarning
         Second P or S picks of an event at a station.
@@ -744,7 +744,7 @@ def locate(
         Events that cannot be located, located with fewer than
         ``min_picks`` weighted readings, or whose iterations stopped far
         from the stations (``d2far``); they are unchanged.
-    LocalMinimumWarning
+    PoorFitWarning
         Each event is also started at 500 m and at 12000 m below the model top.
         If one of these ends more than 1000 m away with an RMS lower by a fifth,
         the warning names the event: its depth may be wrong by more than its
@@ -782,7 +782,7 @@ def locate(
     ``"#"``. The damping is halved after 3/5 of ``max_iterations``.
 
     Objects that repeat a resource id within an event (e.g. a pick appended
-    twice) are used once, with a `DuplicateWarning`; events that the event
+    twice) are used once, with a `DataSkippedWarning`; events that the event
     tables leave out are unchanged, with an `EventSkippedWarning`
     (`seis.core.tables`).
 
@@ -844,7 +844,7 @@ def _warn_other_minimum(
     inputs: _catalog.Inputs, out: dict, data: dict, settings: dict
 ) -> None:
     """
-    One `LocalMinimumWarning` for the located events of ``out`` (located from
+    One `PoorFitWarning` for the located events of ``out`` (located from
     ``data`` with ``settings``) which one of the starts at `_SECOND_STARTS`
     takes to a depth more than 1000 m away with an RMS lower by a fifth. Of two
     such starts the one with the lower RMS is named. ``out`` stays as it is.
@@ -868,7 +868,7 @@ def _warn_other_minimum(
         other_depth[better] = second["depth"][better]
     ids = inputs.events["event_id"].to_numpy(dtype=object)
     _warn.warn_events(
-        LocalMinimumWarning,
+        PoorFitWarning,
         "for which another start finds another depth with a clearly lower RMS, so "
         "that the depth given may be wrong by more than its uncertainty; the lower "
         "RMS need not be the right one: compare the depths from several starts "

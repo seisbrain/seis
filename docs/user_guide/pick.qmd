@@ -233,14 +233,14 @@ picks = pd.concat([p, s[near["p_time"].isna().to_numpy()]])  # no S within 0.3 s
 
 This is for networks whose S waves always come later than the limit: 0.3 s after the P is some 2.5 km from the source. A local network closer to its events needs a shorter limit, or it loses its true S picks.
 
-`ar_aic` labels its picks itself (P on the vertical, S on the larger horizontal); stations without `Z` and two horizontals are left out with a `StationSkippedWarning`. Map a component to `None` for picks without a phase hint, such as detections:
+`ar_aic` labels its picks itself (P on the vertical, S on the larger horizontal); stations without `Z` and two horizontals are left out with a `MissingWaveformWarning`. Map a component to `None` for picks without a phase hint, such as detections:
 
 ```{python}
 generic = pick.trigger(patch, "recursive", on=3.5, off=1.5, phases={"Z": None})
 generic[["time", "end_time", "channel", "phase_hint", "strength"]]
 ```
 
-The channels of a patch need codes: the component comes from the text coordinate (or attr) `channel`, and `station` tells them apart in the table. Channels without a channel code, such as those of a DAS cable, are left out with a `ChannelSkippedWarning`; `phases={"": "P"}` picks them, but the table does not say which channel a pick is on unless each has a `station`.
+The channels of a patch need codes: the component comes from the text coordinate (or attr) `channel`, and `station` tells them apart in the table. Channels without a channel code, such as those of a DAS cable, are left out with a `MissingWaveformWarning`; `phases={"": "P"}` picks them, but the table does not say which channel a pick is on unless each has a `station`.
 
 ## Find first-motion polarities {#polarities}
 

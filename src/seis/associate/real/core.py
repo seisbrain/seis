@@ -594,7 +594,7 @@ def associate_tables(
         2,700,000 s.
     MissingStationWarning
         For picks at stations not in ``stations``.
-    MissingElevationWarning
+    AdjustedWarning
         For stations without an elevation, taken at sea level.
     EventSkippedWarning, SearchEdgeWarning
         As `associate()`.
@@ -746,7 +746,7 @@ def associate(
         An Inventory (seis's or ObsPy's) or a station DataFrame
         (`seis.core.stations.channel_table()`). A station of the
         associator is a network and station code, at the receiver of its first
-        listed channel (a `StationPositionWarning` where others of it are
+        listed channel (an `AdjustedWarning` where others of it are
         elsewhere): two sensors of a station (location codes) count as one, and
         of their picks of one phase in one window that of the larger
         ``probability`` is used, else the earlier. Picks at stations without
@@ -865,10 +865,9 @@ def associate(
         2,700,000 s.
     MissingStationWarning
         For picks at stations without coordinates.
-    StationPositionWarning
+    AdjustedWarning
         For stations with sensors at different positions: that of the first
         listed channel is used.
-    MissingElevationWarning
         For stations without an elevation, taken at sea level.
     EventSkippedWarning
         For candidate events left out by ``std0`` or ``nxd``, with the number

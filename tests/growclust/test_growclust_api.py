@@ -28,11 +28,11 @@ from seis.locate.growclust import (
     travel_time_tables,
 )
 from seis.warnings import (
-    DifferentialTimeSkippedWarning,
+    DataSkippedWarning,
     EventSkippedWarning,
     LocationFailedWarning,
     MissingStationWarning,
-    OutsideModelWarning,
+    SearchEdgeWarning,
     SeisWarning,
 )
 
@@ -196,10 +196,8 @@ def test_unrelocated_and_unusable_events(dataset, dts):
     assert len(record) == len(kinds) == 4, [str(w.message) for w in record]
     assert kinds[MissingStationWarning].startswith("1 station(s) without coordinates")
     assert kinds[MissingStationWarning].endswith(": ZZ.NONE")
-    assert kinds[DifferentialTimeSkippedWarning].startswith(
-        "1 event(s) not in the catalog"
-    )
-    assert kinds[DifferentialTimeSkippedWarning].endswith(": smi:local/nowhere")
+    assert kinds[DataSkippedWarning].startswith("1 event(s) not in the catalog")
+    assert kinds[DataSkippedWarning].endswith(": smi:local/nowhere")
     assert kinds[EventSkippedWarning].startswith("1 event(s) without a usable")
     assert kinds[EventSkippedWarning].endswith(": smi:local/empty")
     assert "1 with no usable differential times" in kinds[LocationFailedWarning]
@@ -502,7 +500,7 @@ def test_events_above_the_model_warn(dataset, dts):
     cat[0].preferred_origin().depth = -300.0
     # in m, one clause naming both the table and the model
     with pytest.warns(
-        OutsideModelWarning,
+        SearchEdgeWarning,
         match=r"^GrowClust: minimum event depth -300 m \(below the datum\) is above "
         r"the travel-time table's minimum depth 0 m and the velocity model's top 0 m$",
     ):
@@ -518,7 +516,7 @@ def test_events_relocated_above_the_model_top_warn(dataset, dts):
     cat = to_obspy(dataset.catalog)
     for event in cat:
         event.preferred_origin().depth -= 9000.0
-    with pytest.warns(OutsideModelWarning) as caught:
+    with pytest.warns(SearchEdgeWarning) as caught:
         out = relocate(
             cat, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
         )
@@ -553,7 +551,7 @@ def test_events_below_some_grid_tops_are_not_above_the_model(dataset, dts):
         ),
     ]
     with warnings.catch_warnings():
-        warnings.simplefilter("error", OutsideModelWarning)
+        warnings.simplefilter("error", SearchEdgeWarning)
         table = relocate_tables(
             locate.events_table(dataset.catalog),
             dataset.inventory,
@@ -576,7 +574,7 @@ def test_empty_catalog(dataset, dts):
         )
         == 0
     )
-    with pytest.warns(DifferentialTimeSkippedWarning, match="not in the catalog"):
+    with pytest.warns(DataSkippedWarning, match="not in the catalog"):
         assert (
             len(
                 relocate(
@@ -702,7 +700,7 @@ def test_table_inputs_are_checked(dataset, dts):
     gap.loc[0, "time"] = pd.NaT
     with (
         pytest.warns(EventSkippedWarning, match=events["event_id"][0]) as record,
-        pytest.warns(DifferentialTimeSkippedWarning),
+        pytest.warns(DataSkippedWarning),
     ):
         table = relocate_tables(
             gap, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
@@ -716,7 +714,7 @@ def test_table_inputs_are_checked(dataset, dts):
     nodepth = events.assign(depth=[np.nan, *events["depth"][1:]])
     with (
         pytest.warns(EventSkippedWarning, match="and depth.*" + events["event_id"][0]),
-        pytest.warns(DifferentialTimeSkippedWarning),
+        pytest.warns(DataSkippedWarning),
     ):
         table = relocate_tables(
             nodepth, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
@@ -1160,7 +1158,7 @@ def test_stations_without_coordinates_are_dropped(dataset, dts):
 def test_stations_without_an_elevation_are_at_sea_level(dataset, dts):
     from seis.core.stations import station_table
     from seis.locate.growclust import relocate_tables
-    from seis.warnings import MissingElevationWarning
+    from seis.warnings import AdjustedWarning
 
     stations = station_table(dataset.inventory)
     first = stations["station"] == stations["station"].iloc[0]
@@ -1174,13 +1172,13 @@ def test_stations_without_an_elevation_are_at_sea_level(dataset, dts):
             **SHIFTS,
         )
 
-    with pytest.warns(MissingElevationWarning, match=r"^1 station.*: XX\.S000$"):
+    with pytest.warns(AdjustedWarning, match=r"^1 station.*: XX\.S000$"):
         out = relocate(np.nan)
     pd.testing.assert_frame_equal(out, relocate(0.0))
 
 
 def test_large_differential_times_are_skipped(dataset, dts, monkeypatch):
-    from seis.warnings import DifferentialTimeSkippedWarning
+    from seis.warnings import DataSkippedWarning
 
     big = dts.copy()
     big.loc[big.index[:3], "dt"] = [40.0, -45.0, 60.0]
@@ -1188,9 +1186,7 @@ def test_large_differential_times_are_skipped(dataset, dts, monkeypatch):
     # names it once).
     other = next(s for s in dts["station"] if s != big["station"].iloc[0])
     big = pd.concat([big, big.iloc[[0]].assign(station=other)], ignore_index=True)
-    with pytest.warns(
-        DifferentialTimeSkippedWarning, match=r"^4 differential time\(s\)"
-    ):
+    with pytest.warns(DataSkippedWarning, match=r"^4 differential time\(s\)"):
         out = relocate(
             dataset.catalog,
             dataset.inventory,
@@ -1211,7 +1207,7 @@ def test_large_differential_times_are_skipped(dataset, dts, monkeypatch):
     real = _warn.warning_message
     with monkeypatch.context() as m:
         m.setattr(_warn, "warning_message", spy)
-        with pytest.warns(DifferentialTimeSkippedWarning) as record:
+        with pytest.warns(DataSkippedWarning) as record:
             relocate(
                 dataset.catalog,
                 dataset.inventory,
@@ -1230,7 +1226,7 @@ def test_large_differential_times_are_skipped(dataset, dts, monkeypatch):
             dataset.catalog, dataset.inventory, dataset.model, differential_times=odd
         )
     # The limit is the keyword's.
-    with pytest.warns(DifferentialTimeSkippedWarning):
+    with pytest.warns(DataSkippedWarning):
         relocate(
             dataset.catalog,
             dataset.inventory,

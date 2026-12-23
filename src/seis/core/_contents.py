@@ -9,7 +9,7 @@ from seis._seis import patch as _bindings
 from seis.core import _lanes, _warn
 from seis.core.select import NSLC
 from seis.core.times import seconds_since
-from seis.warnings import ChannelSkippedWarning
+from seis.warnings import MissingWaveformWarning
 
 #: How far from where a record ends the next one may start and still go on, in
 #: sampling intervals, and the precision of times that is added to it (s): as
@@ -139,7 +139,7 @@ def warn_between(joined, dim: str) -> None:
                 for label in np.asarray(patch.get_array(dim)).tolist():
                     off[label] = max(off.get(label, told), told)
     _warn.warn_events(
-        ChannelSkippedWarning,
+        MissingWaveformWarning,
         "in patches of their own, as their samples lie between those of the "
         "others: bring them to the same times before with "
         "interpolate(time=..., method='lanczos')",

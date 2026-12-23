@@ -21,7 +21,7 @@ from seis.pick import (
     seisbench,
     weights,
 )
-from seis.warnings import ChannelSkippedWarning
+from seis.warnings import MissingWaveformWarning
 
 S = 1_000_000_000
 T0 = np.datetime64("2024-01-01", "ns")
@@ -114,7 +114,7 @@ def read_of(*patches, model="phasenet", **keywords):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             *_, lanes = _model._settings(*given)
-    assert {w.category for w in caught} <= {ChannelSkippedWarning}
+    assert {w.category for w in caught} <= {MissingWaveformWarning}
     t0 = T0.astype("int64")
     spans = zip(lanes.channel, lanes.start, lanes.end, strict=True)
     read = sorted((c, (a - t0) / S, (b - t0) / S) for c, a, b in spans)
@@ -127,7 +127,7 @@ def test_channels_at_low_rates_are_left_out(synthetic, model):
     slow.append(record("HHZ", rate=2.0, station="C"))
     call = dict(weights="synthetic", p_threshold=0.05)
     want = silent(model_pick, seis.Spool(records(HH)), model, **call)
-    with pytest.warns(ChannelSkippedWarning) as caught:
+    with pytest.warns(MissingWaveformWarning) as caught:
         got = model_pick(seis.Spool(records(HH) + slow), model, **call)
     assert same(got, want)
     [warning] = caught

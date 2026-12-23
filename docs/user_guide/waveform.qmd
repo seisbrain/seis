@@ -194,7 +194,7 @@ peak = np.abs(later.data[[10, 20, 30], :, 0]).argmax(axis=1) * 0.01
 print("arrivals (s):", peak, "true:", along[[10, 20, 30]] / 400.0)
 ```
 
-- **A clock that is off:** records whose samples lie within a hundredth of the sampling interval of each other count as taken together. Channels farther off can't be in one patch with the others: `concatenate` leaves them in patches of their own and names them in a `ChannelSkippedWarning`. `chunk` joins the files of one channel up to a fifth of an interval off, and these count as evenly sampled. Bring the records to whole steps first:
+- **A clock that is off:** records whose samples lie within a hundredth of the sampling interval of each other count as taken together. Channels farther off can't be in one patch with the others: `concatenate` leaves them in patches of their own and names them in a `MissingWaveformWarning`. `chunk` joins the files of one channel up to a fifth of an interval off, and these count as evenly sampled. Bring the records to whole steps first:
 
   ```{python}
   def whole_steps(time, step="200ms"):

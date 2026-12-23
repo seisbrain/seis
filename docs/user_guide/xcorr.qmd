@@ -205,7 +205,7 @@ windows = wf.trim_to(waveforms, picks, pre=2.0, post=6.0)
 windows[0]
 ```
 
-Each window says where it was cut in its coordinates: `reference_time` (the pick), `event_id` and `pick_id`, so `windows.select(event_id="ev3")` takes those of one event. `windows.to_obspy()` puts them in the traces' `stats.window`. A window starts at the sample nearest `pick - pre`, at most half a sample from it; `offset` is the difference (s). Records without a pick in their time span, with picks of more than one event, or whose window reaches beyond their data are left out with one `MissingWindowWarning`.
+Each window says where it was cut in its coordinates: `reference_time` (the pick), `event_id` and `pick_id`, so `windows.select(event_id="ev3")` takes those of one event. `windows.to_obspy()` puts them in the traces' `stats.window`. A window starts at the sample nearest `pick - pre`, at most half a sample from it; `offset` is the difference (s). Records without a pick in their time span, with picks of more than one event, or whose window reaches beyond their data are left out with one `MissingWaveformWarning`.
 
 ### Cluster similar waveforms
 

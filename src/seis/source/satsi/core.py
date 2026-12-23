@@ -15,7 +15,7 @@ from seis.core._mechanism import ANGLES, PLANES, mechanisms
 from seis.core._params import Defaults
 from seis.core.tables import to_tables
 from seis.source.satsi._groups import cells, labels
-from seis.warnings import IllConditionedWarning
+from seis.warnings import PoorFitWarning
 
 DEFAULTS = Defaults(_satsi.DEFAULTS)
 """
@@ -33,7 +33,7 @@ cells.
 
 MAX_CONDITION_NUMBER = 2.8
 """
-The ``condition_number`` above which an ``IllConditionedWarning`` says that
+The ``condition_number`` above which a ``PoorFitWarning`` says that
 the mechanisms are too alike: the stated uncertainties are then too small.
 """
 
@@ -52,7 +52,7 @@ _TOO_ALIKE = (
 
 
 def _too_alike(plane_spread, condition_number):
-    """Whether an ``IllConditionedWarning`` is due."""
+    """Whether a ``PoorFitWarning`` is due."""
     return (plane_spread < _MIN_PLANE_SPREAD) | (
         condition_number > MAX_CONDITION_NUMBER
     )
@@ -64,7 +64,7 @@ def _invert(columns, params: dict[str, Any], **options) -> dict[str, Any]:
     columns = [np.asarray(x, dtype=np.float64) for x in columns]
     out = _satsi.stress_tensor(*columns, **options, **params)
     if _too_alike(out["plane_spread"], out["condition_number"]):
-        _warn.warn(IllConditionedWarning, f"the mechanisms {_TOO_ALIKE}")
+        _warn.warn(PoorFitWarning, f"the mechanisms {_TOO_ALIKE}")
     return out
 
 
@@ -182,7 +182,7 @@ def stress_tensor(
 
     Warns
     -----
-    IllConditionedWarning
+    PoorFitWarning
         The mechanisms are too alike for the uncertainties to be right:
         their faults have about one direction, or ``condition_number`` is
         above `MAX_CONDITION_NUMBER`.
@@ -346,7 +346,7 @@ def stress_field(
     -----
     EventSkippedWarning
         For events that are left out.
-    IllConditionedWarning
+    PoorFitWarning
         For groups without a stress, and for those whose mechanisms, with
         those of all groups they are connected with, are too alike: their
         faults have about one direction, or their condition number is above
@@ -449,7 +449,7 @@ def stress_field(
         (~none & alike, _TOO_ALIKE),
     ):
         _warn.warn_events(
-            IllConditionedWarning,
+            PoorFitWarning,
             f"whose mechanisms, with those of their neighbours, {why}",
             names["group"][these],
             noun="group(s)",

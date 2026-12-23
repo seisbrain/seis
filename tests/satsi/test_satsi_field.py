@@ -25,7 +25,7 @@ from shared import run_fuzz, run_with_threads
 
 import seis.source.satsi as satsi
 from seis import core
-from seis.warnings import EventSkippedWarning, IllConditionedWarning
+from seis.warnings import EventSkippedWarning, PoorFitWarning
 
 NAMES = ("s1", "s2", "s3")
 VALUES = [
@@ -326,7 +326,7 @@ def test_groups_without_a_stress():
     """Two mechanisms determine none alone, but do beside a neighbour."""
     _, planes, group = field([40, 2, 2], 0)
     given = np.array(["many", "beside", "alone"], dtype=object)[group]
-    with pytest.warns(IllConditionedWarning, match="1 group.*no stress: alone$"):
+    with pytest.warns(PoorFitWarning, match="1 group.*no stress: alone$"):
         stress, chosen, _ = satsi.stress_field(
             tables(*planes), groups=labels(given), neighbors=[("many", "beside")]
         )
@@ -373,7 +373,7 @@ def test_mechanisms_that_are_alike():
             [40] * 3, 15, seed=seed, normals={1: normal / np.linalg.norm(normal)}
         )
         given = dict(groups=labels(group), **options)
-        with pytest.warns(IllConditionedWarning, match="too alike.*uncertainties: 1$"):
+        with pytest.warns(PoorFitWarning, match="too alike.*uncertainties: 1$"):
             satsi.stress_field(tables(*planes), **given)
         with warnings.catch_warnings():
             warnings.simplefilter("error")

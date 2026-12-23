@@ -30,7 +30,7 @@ from seis.core.select import PHASE_CODES, phase_codes
 from seis.core.velocity import layered_model
 from seis.io._ids import integer_ids
 from seis.io._source import open_source, write_text
-from seis.warnings import DifferentialTimeSkippedWarning, MissingStationWarning
+from seis.warnings import DataSkippedWarning, MissingStationWarning
 
 
 def _parsed(parse, path, text, *args):
@@ -589,7 +589,7 @@ def read_inputs(path) -> dict:
 
     Warns
     -----
-    DifferentialTimeSkippedWarning
+    DataSkippedWarning
         Cross-correlation times of unknown origin time correction (OTC
         -999), dropped as hypoDD drops them.
 
@@ -696,7 +696,7 @@ def read_inputs(path) -> dict:
             unknown = otc.isna().to_numpy()
             pairs = cc.loc[unknown, ["id_1", "id_2"]].drop_duplicates()
             _warn.warn(
-                DifferentialTimeSkippedWarning,
+                DataSkippedWarning,
                 f"{int(unknown.sum())} cross-correlation time(s) of "
                 f"{len(pairs)} event pair(s) with an unknown origin time "
                 "correction (OTC -999) left out, as hypoDD does",

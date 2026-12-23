@@ -797,7 +797,7 @@ class TestConcatenate:
             patch.update_attrs(sample_rate=rate)
             for patch, rate in zip(parts, rates.values(), strict=True)
         ]
-        with pytest.warns(sw.ChannelSkippedWarning) as said:
+        with pytest.warns(sw.MissingWaveformWarning) as said:
             out = seis.Spool(parts).concatenate(seed_id=None)
         assert [patch.shape for patch in out] == [(2, 2000), (1, 2000), (1, 2000)]
         assert out[0].get_coord("time") == parts[0].get_coord("time")
@@ -815,7 +815,7 @@ class TestConcatenate:
             for s in (0, 1)
             for name, off in (("A", 0), ("B", 0), ("C", late), ("D", -late))
         ]
-        with pytest.warns(sw.ChannelSkippedWarning) as said:
+        with pytest.warns(sw.MissingWaveformWarning) as said:
             out = seis.Spool(parts).concatenate(seed_id=None)
         assert sorted(len(patch.data) for patch in out) == [1, 1, 1, 1, 2, 2]
         (text,) = (str(warning.message) for warning in said)
@@ -826,7 +826,7 @@ class TestConcatenate:
         for late, how in ((150, r"\+150 us"), (2_500, r"\+2.5 ms")):
             start = START + np.timedelta64(late, "us")
             other = make_patch(stations=("E",), start=start)
-            with pytest.warns(sw.ChannelSkippedWarning, match=rf"BHZ \({how}\)$"):
+            with pytest.warns(sw.MissingWaveformWarning, match=rf"BHZ \({how}\)$"):
                 seis.Spool([*parts[:2], other]).concatenate(seed_id=None)
 
     def test_a_small_drift_and_a_small_offset_together(self):
@@ -834,7 +834,7 @@ class TestConcatenate:
         a = make_patch(n=1000, stations=("A",))
         late = START + np.timedelta64(60, "us")
         b = make_patch(n=1000, stations=("B",), start=late, step=0.01 + 6e-8)
-        with pytest.warns(sw.ChannelSkippedWarning, match=r"BHZ \(\+120 us\)$"):
+        with pytest.warns(sw.MissingWaveformWarning, match=r"BHZ \(\+120 us\)$"):
             out = seis.Spool([a, b]).concatenate(seed_id=None)
         assert len(out) == 2
 

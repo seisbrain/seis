@@ -19,7 +19,7 @@ from seis import examples
 from seis.core import tables as T
 from seis.core._schema import PICK_SCHEMA
 from seis.pick import model_detection, seisbench
-from seis.warnings import ChannelSkippedWarning
+from seis.warnings import MissingWaveformWarning
 
 COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"] + list(seisbench.EXTRA_COLUMNS)
 T0 = UTCDateTime(2024, 1, 1)
@@ -275,7 +275,7 @@ def test_channels_of_a_patch(fake_seisbench, stream):
         with pytest.raises(ValueError, match="several channels of a patch"):
             function(Model(picks=[]), two)
         model = Model(picks=[])
-        with pytest.warns(ChannelSkippedWarning, match="1 channel"):
+        with pytest.warns(MissingWaveformWarning, match="1 channel"):
             function(model, bare)
         assert not model.calls
 

@@ -27,10 +27,9 @@ from seis.source.hash._catalog import (
     models,
 )
 from seis.warnings import (
-    DepthClampedWarning,
+    AdjustedWarning,
     EventSkippedWarning,
-    MechanismFailedWarning,
-    PolarityCoverageWarning,
+    FitFailedWarning,
     PoorFitWarning,
 )
 
@@ -769,11 +768,11 @@ def focal_mechanisms(
     EventSkippedWarning
         For events whose origin lacks a latitude, longitude or depth, or
         (with velocity models) whose source is below the takeoff tables.
-    MechanismFailedWarning
+    FitFailedWarning
         For events without a mechanism (too few observations, large gaps or
         no acceptable mechanism); for a gap, with the event's azimuthal and
         takeoff angle gaps and their limits.
-    DepthClampedWarning
+    AdjustedWarning
         For events whose perturbed depths went below the tables, which
         clamps them as the reference driver does (HASH's sample drivers
         would use an angle of 999 degrees).
@@ -794,10 +793,9 @@ def focal_mechanisms(
     MissingStationWarning
         For polarities and S/P ratios at stations without coordinates, which
         are not used.
-    MissingRayWarning
+    DataSkippedWarning
         For picks without a ray at their station, which are not used (nor
         is an S/P ratio at such a station).
-    RatioSkippedWarning
         For S/P ratios that are not positive numbers, or of no event in the
         catalog, which are not used.
 
@@ -841,10 +839,10 @@ def focal_mechanisms(
 
     Each kind of warning is one warning per call listing the event ids
     (station codes for `MissingStationWarning`), except that
-    `RatioSkippedWarning` is one for each reason. Rows that
+    `DataSkippedWarning` is one for each reason. Rows that
     `seis.core.tables.to_tables()` leaves out (all but the first of
     objects repeating a resource id within an event) are reported with a
-    `DuplicateWarning`.
+    `DataSkippedWarning`.
 
     A pydantic result shares its unchanged objects (picks, origins, ...) with
     ``catalog``: deepcopy it to edit them.
@@ -873,7 +871,7 @@ def focal_mechanisms(
 
     A mechanism whose polarities are almost all of one sign (at least 90%),
     or whose rays span less than 15 degrees of takeoff, is kept with a
-    `PolarityCoverageWarning`: one-sided polarities (a mine collapse is
+    `PoorFitWarning`: one-sided polarities (a mine collapse is
     all down) bound the P or T axis, not the planes, and a narrow ring
     samples one cone of the focal sphere.
 
@@ -914,7 +912,7 @@ def focal_mechanisms(
         out = focal_mechanisms_arrays(**arrays, **params)
         results["focal_mechanisms"] = mechanism_rows(inputs, _solutions(out))
         _warn.warn_events(
-            MechanismFailedWarning,
+            FitFailedWarning,
             "without a mechanism",
             [_failure(out, i, params) for i in np.flatnonzero(out["status"])],
         )
@@ -924,7 +922,7 @@ def focal_mechanisms(
         if not DEFAULTS.value("legacy_hash_v12", legacy_hash_v12):
             _warn_ratio_misfit(out, DEFAULTS.value("sp_noise", sp_noise))
         _warn.warn_events(
-            DepthClampedWarning,
+            AdjustedWarning,
             "with trial depths below the takeoff tables",
             [
                 f"{out['event_id'][i]} ({n} trials)"
@@ -936,16 +934,16 @@ def focal_mechanisms(
 
 
 #: Polarities of one sign at or above this share of an event's make it
-#: one-sided (`PolarityCoverageWarning`).
+#: one-sided (`PoorFitWarning`).
 ONE_SIGN_SHARE = 0.9
 #: Takeoff angles spanning less than this (degrees) are a narrow ring
-#: (`PolarityCoverageWarning`).
+#: (`PoorFitWarning`).
 NARROW_RING = 15.0
 
 
 def _warn_coverage(out: dict, polarity: np.ndarray) -> None:
     """
-    `PolarityCoverageWarning`s for the events with a mechanism whose used
+    `PoorFitWarning`s for the events with a mechanism whose used
     polarities are almost all of one sign (`ONE_SIGN_SHARE`), or whose
     rays (unperturbed) span less than `NARROW_RING` degrees of takeoff.
     """
@@ -969,14 +967,14 @@ def _warn_coverage(out: dict, polarity: np.ndarray) -> None:
                 f"{out['event_id'][i]} ({angles.min():.0f}-{angles.max():.0f} deg)"
             )
     _warn.warn_events(
-        PolarityCoverageWarning,
+        PoorFitWarning,
         "with polarities almost all of one sign: they bound the region of "
         "the P axis (all down) or the T axis (all up), not the nodal planes, "
         "and a collapse or explosion is not a double couple",
         one_sign,
     )
     _warn.warn_events(
-        PolarityCoverageWarning,
+        PoorFitWarning,
         f"with takeoff angles in a ring narrower than {NARROW_RING:g} deg: the "
         "rays sample one cone of the focal sphere, which constrains the "
         "planes only where they cross it",

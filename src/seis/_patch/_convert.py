@@ -11,7 +11,7 @@ import numpy as np
 from seis._optional import import_obspy
 from seis._patch._coords import Coord, _of_grid, get_coord
 from seis._seis import patch as _bindings
-from seis.warnings import ChannelSkippedWarning
+from seis.warnings import MissingWaveformWarning
 
 #: The codes of a channel: the names of the coordinates that hold them, as the
 #: readers of miniSEED and SAC give them, and ObsPy's in ``stats``.
@@ -283,7 +283,7 @@ def warn_skipped(skipped: list[str]) -> None:
         from seis.core import _warn  # (it imports pandas)
 
         _warn.warn_events(
-            ChannelSkippedWarning,
+            MissingWaveformWarning,
             "left out: text, or a sampling rate of 0 Hz, as log channels have",
             skipped,
             noun="channel(s)",

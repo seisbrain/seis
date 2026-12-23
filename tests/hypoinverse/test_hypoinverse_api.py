@@ -42,10 +42,10 @@ from seis.locate.hypoinverse import (
 )
 from seis.warnings import (
     DuplicatePickWarning,
-    LocalMinimumWarning,
     LocationFailedWarning,
     MissingStationWarning,
     PickSkippedWarning,
+    PoorFitWarning,
     SeisWarning,
 )
 
@@ -1031,11 +1031,11 @@ def test_station_delays_of_unpicked_stations_are_fine(dataset):
 
 
 def other_minimum(catalog, data, **kw) -> list[str]:
-    """The messages of the `LocalMinimumWarning` of a location."""
+    """The messages of the `PoorFitWarning` of a location."""
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         hp.locate(catalog, data.inventory, data.model, **kw)
-    return [str(w.message) for w in caught if w.category is LocalMinimumWarning]
+    return [str(w.message) for w in caught if w.category is PoorFitWarning]
 
 
 def shallow_events(n_events: int):
@@ -1059,14 +1059,14 @@ def test_shallow_events_at_a_wrong_depth_warn():
     improves clearly: one warning names them. Starts that find them give none."""
     data = shallow_events(8)
     truth = data.truth.set_index("event_id")["depth"]
-    with pytest.warns(LocalMinimumWarning) as caught:
+    with pytest.warns(PoorFitWarning) as caught:
         table = hp.origin_table(
             hp.locate(data.catalog, data.inventory, data.model, use_catalog_trial=False)
         ).set_index("event_id")
     wrong = table.index[(table["depth"] - truth).abs() > 2000.0]
     assert len(wrong) >= 5
     assert (table.loc[wrong, "depth_uncertainty"] < 1500.0).all()
-    (message,) = [str(w.message) for w in caught if w.category is LocalMinimumWarning]
+    (message,) = [str(w.message) for w in caught if w.category is PoorFitWarning]
     assert message.startswith(f"{len(wrong)} event(s) for which another start")
     assert "the lower RMS need not be the right one" in message
 
@@ -1093,7 +1093,7 @@ def test_shallow_events_at_a_wrong_depth_warn():
 MINIMUM_SCRIPT = """
 import pickle, sys, warnings
 import seis.locate.hypoinverse as hp
-from seis.warnings import LocalMinimumWarning
+from seis.warnings import PoorFitWarning
 from seis.core import to_tables
 from shared import make_synthetic
 from test_hypoinverse_api import shallow_events
@@ -1109,7 +1109,7 @@ def run(data, **kw):
                  "origins.creation_time", "arrivals.origin_id",
                  "arrivals.resource_id", "arrivals.creation_time"):
         del columns[name]
-    return columns, [w.category is LocalMinimumWarning for w in caught]
+    return columns, [w.category is PoorFitWarning for w in caught]
 
 check, results = hp.core._warn_other_minimum, []
 for data in (shallow_events(8), make_synthetic(n_events=12, pick_noise=0.05, seed=8)):

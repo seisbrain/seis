@@ -17,7 +17,7 @@ from seis.core import tables as T
 from seis.core.select import _hints, phase_kind, pick_errors
 from seis.core.times import to_datetime64
 from seis.warnings import (
-    ChannelSkippedWarning,
+    MissingWaveformWarning,
     PickSkippedWarning,
     SuspectPickWarning,
 )
@@ -93,11 +93,11 @@ class Plan:
 
 
 def warn_unnamed(lanes: _lanes.Lanes, otherwise: str = "") -> None:
-    """One `ChannelSkippedWarning` counting the lanes without a channel code,
+    """One `MissingWaveformWarning` counting the lanes without a channel code,
     for what picks by component; ``otherwise`` says how else."""
     if unnamed := int(np.sum(lanes.channel == "")):
         _warn.warn(
-            ChannelSkippedWarning,
+            MissingWaveformWarning,
             f"{unnamed} channel(s) left out: they have no channel code, which "
             "gives the component to pick; give the patch the codes, as the text "
             f"coordinate channel{otherwise}",

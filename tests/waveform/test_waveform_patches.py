@@ -16,9 +16,8 @@ import seis.waveform as wf
 from seis import examples, pick
 from seis.core import _lanes
 from seis.warnings import (
-    ChannelSkippedWarning,
-    DvvFailedWarning,
-    MissingWindowWarning,
+    FitFailedWarning,
+    MissingWaveformWarning,
 )
 from seis.waveform import _dvv, _xcorr
 
@@ -180,7 +179,7 @@ def test_dvv_of_a_trace_with_a_gap():
     mask = np.arange(len(reference)) == 700
     split = trace(np.ma.masked_array(current[1].data, mask=mask), rate=20.0)
     wcc = {"window_length": 10.0, "max_dvv": 0.006, **LAGS}
-    with pytest.warns(seis.warnings.DvvFailedWarning, match="2 of 3"):
+    with pytest.warns(seis.warnings.FitFailedWarning, match="2 of 3"):
         table = wf.wcc(reference, [current[0], split], **wcc)
     assert table["status"].tolist() == [0, 6, 6]
     with pytest.raises(ValueError, match="one channel without gaps, got 2 records"):
@@ -204,7 +203,7 @@ def test_a_trace_that_cannot_be_used():
     st = event_stream()
     call = ON_EVENTS["dt"]
     log = obspy.Trace(np.frombuffer(b"lost lock", "S1"), {"sampling_rate": 0.0})
-    with pytest.warns(ChannelSkippedWarning, match=r"1 channel\(s\) left out: text"):
+    with pytest.warns(MissingWaveformWarning, match=r"1 channel\(s\) left out: text"):
         found = call([log, *st])
     same(found, call(st))
     with pytest.raises(ValueError, match=r"XX\.A\.\.HHZ: a sampling rate of -1\.0 Hz"):
@@ -556,7 +555,7 @@ class TestLags:
         seconds = reference.get_coord("lag_time").values / np.timedelta64(1, "s")
         first = self.labelled(reference, seconds)
         given = [self.labelled(reference, seconds + by) for by in (0.0, 1e-5, 0.05)]
-        with pytest.warns(DvvFailedWarning, match="1 of 3 .* or first lag"):
+        with pytest.warns(FitFailedWarning, match="1 of 3 .* or first lag"):
             table = self.measure(first, given)
         assert table["status"].tolist() == [0, 0, 6]
 
@@ -584,7 +583,7 @@ class TestLags:
         steps = (0.05, np.float32(0.05), 0.05 * (1 + 2e-7), 0.05 * (1 + 1e-6))
         current = [patch(step, 0.002) for step in steps]
         current += [patch(0.05, 0.002, 1), patch(0.05 * (1 + 2e-5), 0.002)]
-        with pytest.warns(DvvFailedWarning, match="2 of 6"):
+        with pytest.warns(FitFailedWarning, match="2 of 6"):
             table = wf.stretching(
                 patch(0.05), current, lag_window=(10.0, 100.0), side="both", **BAND
             )
@@ -609,7 +608,7 @@ class TestLags:
         # (a trace with a gap is two patches)
         whole = trace(np.random.default_rng(0).normal(size=500))
         gap = trace(np.ma.masked_array(whole.data, np.arange(500) == 250))
-        with pytest.warns(DvvFailedWarning, match="2 of 3"):
+        with pytest.warns(FitFailedWarning, match="2 of 3"):
             table = wf.stretching(whole, [gap, whole], lag_window=(1.0, 4.0), **BAND)
         assert table["patch"].tolist() == [0, 1, 2]
 
@@ -685,7 +684,7 @@ class TestRates:
         reference, [tr] = dvv_traces(dvv=[0.002])
         reference = trace(reference.data, rate=self.RATES[0])
         current = [trace(tr.data, rate=rate) for rate in (*self.RATES, 33.301)]
-        with pytest.warns(DvvFailedWarning, match="1 of 3"):
+        with pytest.warns(FitFailedWarning, match="1 of 3"):
             table = wf.stretching(reference, current, lag_window=(5.0, 20.0), **BAND)
         assert table["status"].tolist() == [0, 0, 6]
         # the labels state the two steps: the results differ by their ratio alone
@@ -718,7 +717,7 @@ class TestRates:
 
 
 def test_nothing_is_left():
-    with pytest.warns(MissingWindowWarning, match="2 trace"):
+    with pytest.warns(MissingWaveformWarning, match="2 trace"):
         out = wf.trim_to(cable(2), TestPatches.PICKS, pre=1.0, post=2.0)
     assert isinstance(out, seis.Spool) and len(out) == 0
     assert wf.cluster(out).traces.empty

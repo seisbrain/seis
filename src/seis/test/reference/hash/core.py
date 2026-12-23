@@ -28,7 +28,7 @@ from seis.source.hash._catalog import (
 from seis.test.reference import km_model
 from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
-from seis.warnings import EventSkippedWarning, MechanismFailedWarning
+from seis.warnings import EventSkippedWarning, FitFailedWarning
 
 #: Limits compiled into hash_seis (see vendor/hash/*.inc).
 MAX_VELOCITY_MODELS = 10
@@ -272,7 +272,7 @@ def focal_mechanisms(
         results["focal_mechanisms"] = mechanism_rows(inputs, good)
         ids = inputs.events["event_id"].to_numpy(dtype=object)
         _warn.warn_events(
-            MechanismFailedWarning,
+            FitFailedWarning,
             "without a mechanism",
             [
                 f"{ids[m.index]} ({m.quality}: {reasons.get(m.quality, '')})"

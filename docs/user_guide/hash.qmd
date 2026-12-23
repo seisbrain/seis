@@ -115,12 +115,12 @@ The grade says how well the acceptable mechanisms agree (A: at least 80 % within
 - **Mechanisms:** one `FocalMechanism` per solution, the likeliest preferred. Nodal plane 1 is the solution, plane 2 its auxiliary plane (polarities cannot tell which is the fault).
 - **Fields:** `azimuthal_gap`, `station_polarity_count`, `misfit` (weighted fraction) and `station_distribution_ratio`, and seis's own fields: the P, T and N axes of the solution (`t_azimuth`, `t_plunge`, `p_*`, `n_*`, degrees, plunge below the horizontal), `quality` (grade A–D), `probability` and `n_acceptable` (the number of acceptable mechanisms). They are columns of `core.to_tables(cat).focal_mechanisms` and `fm.extra` in ObsPy. The axes are not `principal_axes`, which QuakeML allows only with each axis's length (an eigenvalue, which needs a moment HASH does not give), so the catalog writes valid QuakeML.
 - **Comment:** the same grade, probability and count, the plane uncertainties (°), takeoff gap, and with S/P ratios their count and misfit, as text.
-- **No mechanism:** grade E (gap) or F (too few or invalid data, none acceptable), listed by a `MechanismFailedWarning`.
-- **Warnings:** `EventSkippedWarning`, `MechanismFailedWarning`, `DepthClampedWarning`, `MissingStationWarning`, `MissingRayWarning`, `RatioSkippedWarning`, `PolarityCoverageWarning`, `PoorFitWarning` ([Warnings](basics.qmd#warnings)).
+- **No mechanism:** grade E (gap) or F (too few or invalid data, none acceptable), listed by a `FitFailedWarning`.
+- **Warnings:** `EventSkippedWarning`, `FitFailedWarning`, `AdjustedWarning`, `MissingStationWarning`, `DataSkippedWarning`, `PoorFitWarning` ([Warnings](basics.qmd#warnings)).
 
 ## Check what the polarities constrain {#coverage}
 
-A grade measures how well the acceptable mechanisms agree, not whether a double couple explains the data. Two cases give graded mechanisms that constrain little, each named by a `PolarityCoverageWarning` (the mechanisms are kept):
+A grade measures how well the acceptable mechanisms agree, not whether a double couple explains the data. Two cases give graded mechanisms that constrain little, each named by a `PoorFitWarning` (the mechanisms are kept):
 
 | Case | What the polarities constrain |
 |---|---|
@@ -136,11 +136,10 @@ picks = located.picks
 picks.loc[picks["phase_hint"] == "P", "polarity"] = "negative"
 implosion = located.replace(picks=picks)
 with warnings.catch_warnings(record=True) as caught:
-    warnings.simplefilter("always", sw.PolarityCoverageWarning)
+    warnings.simplefilter("always", sw.PoorFitWarning)
     graded = hash.focal_mechanisms(implosion, ex.inventory, ex.model)
 print(graded.focal_mechanisms.query("preferred")["quality"].value_counts().to_dict())
-coverage = [w for w in caught if w.category is sw.PolarityCoverageWarning]
-print(str(coverage[0].message)[:120], "...")
+print(str(caught[0].message)[:120], "...")
 ```
 
 For a mining district, check the polarities' signs before trusting a mechanism, and compare with a moment tensor where one exists.

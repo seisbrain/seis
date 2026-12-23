@@ -25,7 +25,7 @@ from seis.core._checks import require_columns
 from seis.core._params import Defaults
 from seis.core.select import _keep, phase_kind, phase_picks, timed_picks
 from seis.core.tables import conform, to_tables
-from seis.warnings import MissingWindowWarning
+from seis.warnings import MissingWaveformWarning
 
 CLUSTER_DEFAULTS = Defaults(_xcorr.CLUSTER_DEFAULTS)
 """Defaults of the keywords of `cluster()` and `cluster_arrays()`."""
@@ -603,7 +603,7 @@ def trim_to(
 
     Warns
     -----
-    MissingWindowWarning
+    MissingWaveformWarning
         One, counting the traces left out: without a pick of ``phase`` in
         their time span, with picks of more than one event in it, or with
         a window that is not all inside the trace.
@@ -701,7 +701,7 @@ def trim_to(
     reasons.append(f"{len(outside)} with a window beyond their data")
     dropped = [k for k, w in enumerate(windows) if w is None]
     _warn.warn_events(
-        MissingWindowWarning,
+        MissingWaveformWarning,
         f"left out ({'; '.join(r for r in reasons if not r.startswith('0 '))})",
         [lanes.ids[k] for k in dropped],
         noun="trace(s)",

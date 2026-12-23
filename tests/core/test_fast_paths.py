@@ -25,7 +25,7 @@ from seis.core import _obspy as B
 from seis.core import _relative as relative
 from seis.core import select, times
 from seis.core import tables as T
-from seis.warnings import AdjustedWarning, DuplicateWarning
+from seis.warnings import AdjustedWarning, DataSkippedWarning
 
 
 def _phase_rule(hints) -> np.ndarray:
@@ -262,7 +262,7 @@ class TestReadPicks:
         cat.events[0].magnitudes.append(cat.events[0].magnitudes[0].copy())
         with (
             pytest.warns(AdjustedWarning, match="smi:fp/1"),
-            pytest.warns(DuplicateWarning, match="magnitudes"),
+            pytest.warns(DataSkippedWarning, match="magnitudes"),
         ):
             t = T.to_tables(cat, read_picks=False)
         assert len(t.events) == 2 and t.origins["time"].isna().sum() == 1

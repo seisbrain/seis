@@ -15,8 +15,8 @@ import seis.pick as ap
 from seis.core import tables as T
 from seis.core._schema import PICK_SCHEMA
 from seis.warnings import (
+    MissingWaveformWarning,
     PickSkippedWarning,
-    StationSkippedWarning,
 )
 
 PICK_COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"] + list(ap.EXTRA_COLUMNS)
@@ -180,12 +180,12 @@ def test_ar_aic_groups_and_skips():
         tr.stats.channel = tr.stats.channel.replace("N", "1").replace("E", "2")
     st[1].stats.starttime += 0.5  # trimmed to the common span
     st += Stream([trace("HHZ", onset_signal(3), station="C")])  # no horizontals
-    with pytest.warns(StationSkippedWarning, match=r"1 station\(s\).*XX\.C\.\.HH\?"):
+    with pytest.warns(MissingWaveformWarning, match=r"1 station\(s\).*XX\.C\.\.HH\?"):
         df = ap.ar_aic(st, s_pick=False)
     assert df["phase_hint"].tolist() == ["P"] and df["station"].tolist() == ["A"]
     rates = st[:3].copy()
     rates[1].stats.sampling_rate = 50.0
-    with pytest.warns(StationSkippedWarning, match="different sampling rates"):
+    with pytest.warns(MissingWaveformWarning, match="different sampling rates"):
         assert ap.ar_aic(rates).empty
 
 
@@ -210,7 +210,7 @@ def test_ar_aic_keeps_every_recording():
     for tr in second:
         tr.stats.starttime += 3600
     lonely = Stream([trace("HHZ", onset_signal(6), station="A", start=T0 + 7200)])
-    with pytest.warns(StationSkippedWarning, match="at the same time"):
+    with pytest.warns(MissingWaveformWarning, match="at the same time"):
         df = ap.ar_aic(first + second + lonely)
     p = np.sort(seconds(df[df["phase_hint"] == "P"]))
     np.testing.assert_allclose(p, [25.0, 3625.0], atol=0.1)

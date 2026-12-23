@@ -61,7 +61,7 @@ from seis.core.geo import wrap_longitude
 from seis.core.proj import Projection, as_projection
 from seis.core.select import PHASE_CODES
 from seis.inventory import Inventory
-from seis.warnings import CompatWarning, MissingStationWarning, PickSkippedWarning
+from seis.warnings import MissingStationWarning, PickSkippedWarning, QualityWarning
 
 #: Metres per km: PyOcto's arguments are in km and km/s.
 _M_PER_KM = 1000.0
@@ -781,7 +781,7 @@ def get_crs(stations: pd.DataFrame, warning_limit_deg: float = 15.0) -> LocalCRS
 
     Warns
     -----
-    CompatWarning
+    QualityWarning
         If the stations span more than ``warning_limit_deg``, or span the
         longitude discontinuity (the antimeridian).
     """
@@ -789,7 +789,7 @@ def get_crs(stations: pd.DataFrame, warning_limit_deg: float = 15.0) -> LocalCRS
     lon = stations["longitude"].to_numpy(dtype=float)
     min_lon, max_lon = lon.min(), lon.max()
     if max_lon - min_lon > 180:
-        _warn.warn(CompatWarning, "Projection spanning longitude discontinuity")
+        _warn.warn(QualityWarning, "Projection spanning longitude discontinuity")
         min_lon = lon[lon > 0].min()
         max_lon = lon[lon < 0].max() + 360
     lat0 = (lat.min() + lat.max()) / 2
@@ -798,7 +798,7 @@ def get_crs(stations: pd.DataFrame, warning_limit_deg: float = 15.0) -> LocalCRS
         lon0 -= 360
     if max(max_lon - min_lon, lat.max() - lat.min()) > warning_limit_deg:
         _warn.warn(
-            CompatWarning,
+            QualityWarning,
             f"Stations span more than {warning_limit_deg} degrees, "
             "the coordinate projection might be inaccurate.",
         )
@@ -891,7 +891,7 @@ class OctoAssociator:
 
     Warns
     -----
-    CompatWarning
+    QualityWarning
         If a required pick count is lower than other counts imply, with the
         effective count (as PyOcto logs it).
     """
@@ -979,7 +979,7 @@ class OctoAssociator:
         for have, need, what, reason in checks:
             if have < need:
                 _warn.warn(
-                    CompatWarning,
+                    QualityWarning,
                     f"The required number of {what} per event ({have}) is lower than "
                     f"{reason}. The effective number of {what} required "
                     f"will be {need}.",
@@ -1058,7 +1058,7 @@ class OctoAssociator:
 
         Warns
         -----
-        CompatWarning
+        QualityWarning
             If a second pass associates no more events.
         """
         if any(c not in stations.columns for c in "xyz"):
@@ -1085,7 +1085,7 @@ class OctoAssociator:
                 events2, assignments2 = _run(rest, stations, assoc, loc, settings)
                 if len(events2) == 0:
                     _warn.warn(
-                        CompatWarning,
+                        QualityWarning,
                         f"Did not associate more events after {i + 1} second pass "
                         "iterations.",
                     )

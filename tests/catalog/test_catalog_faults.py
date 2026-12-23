@@ -494,7 +494,7 @@ def test_angles_that_are_no_plane(column, value):
         catalog.compare_planes(planes, source)
 
 
-@pytest.mark.filterwarnings("ignore::seis.warnings.IllConditionedWarning")
+@pytest.mark.filterwarnings("ignore::seis.warnings.PoorFitWarning")
 def test_a_stress_of_satsi():
     """Mechanisms of faults close to failure in a stress, found again."""
     rng = np.random.default_rng(6)

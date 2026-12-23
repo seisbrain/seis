@@ -147,10 +147,9 @@ p = cf.select(channel="PhaseNet_P", station="S000")
 
 Each patch of a spool is one contiguous record. Overlapping records of one channel merge where their samples agree. Two location codes at one station are picked each on its own. What SeisBench warns about comes as one [warning](basics.qmd#warnings) per kind, and so does what is left out:
 
-- `ModelDataSkippedWarning`: parts shorter than the model's window (not annotated), and overlapping records that disagree (left out; the channels are named).
-- `ModelPreprocessingWarning`: a band-pass that reaches a record's Nyquist frequency (applied as a high-pass).
-- `ModelComponentsWarning`: stations with both 1 and N components (taken as one; select one, or pass `flexible_horizontal_components=False`).
-- `ChannelSkippedWarning`: channels sampled at 2 Hz or less, and channels without a channel code, whose component is not known. Give a patch the codes, as the text coordinate `channel`.
+- `MissingWaveformWarning`: parts shorter than the model's window (not annotated); overlapping records that disagree (left out; the channels are named); channels sampled at 2 Hz or less; and channels without a channel code, whose component is not known. Give a patch the codes, as the text coordinate `channel`.
+- `AdjustedWarning`: a band-pass that reaches a record's Nyquist frequency (applied as a high-pass).
+- `RiskySettingWarning`: stations with both 1 and N components (taken as one; select one, or pass `flexible_horizontal_components=False`).
 
 By default a missing component is filled with zeros, so a vertical-only station still gets S picks, from its vertical record alone. Pass `strict=True` to annotate only where every component is recorded.
 

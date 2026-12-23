@@ -822,9 +822,9 @@ def associate(
         An Inventory (seis's or ObsPy's) or a station DataFrame
         (`seis.core.stations.channel_table()`). A station of the
         associator is a network and station code, at the receiver of its first
-        listed channel (elevation less burial depth, at sea level without an
-        elevation, with a `MissingElevationWarning`; a `StationPositionWarning`
-        where others of it are elsewhere). Two sensors of a station (location
+        listed channel (elevation less burial depth), with an `AdjustedWarning`
+        where it has no elevation (sea level is used) or others of it are
+        elsewhere. Two sensors of a station (location
         codes) count as one: an event takes the earliest of their picks of a
         phase that fits it. Picks at stations without coordinates are left out
         with a `MissingStationWarning`.
@@ -916,10 +916,9 @@ def associate(
         rejected picks.
     MissingStationWarning
         For picks at stations without coordinates.
-    StationPositionWarning
+    AdjustedWarning
         For stations with sensors at different positions: that of the first
         listed channel is used.
-    MissingElevationWarning
         For stations without an elevation, taken at sea level.
     SearchEdgeWarning
         For events at the bottom of ``depth_range``, or at its top where stations

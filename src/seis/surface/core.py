@@ -332,12 +332,12 @@ def invert_dispersion(
 
     Warns
     -----
-    MissingModeWarning
+    DataSkippedWarning
         If data are left out, as the model has no such mode at their period.
     PoorFitWarning
         If ``rms_misfit`` is above 1.2, or the search stopped before its best
         model.
-    ExtrapolationWarning
+    RiskySettingWarning
         If ``vp_rule="brocher"`` changed a layer to more than 5000 m/s.
 
     Notes
@@ -390,7 +390,7 @@ def invert_dispersion(
     missing = np.isnan(out.predicted).sum()
     if missing:
         what = f"{missing} of {len(curves)} velocities left out: no such mode there"
-        _warn.warn(sw.MissingModeWarning, what)
+        _warn.warn(sw.DataSkippedWarning, what)
     misfit = float(np.sqrt(np.nanmean(out.residual**2)))
     if misfit > 1.2:
         what = f"the misfit is {misfit:.2f} times the uncertainties of the data"
@@ -399,7 +399,7 @@ def invert_dispersion(
         _warn.search_stopped("model", "another start model, or more max_iterations")
     if vp_rule == "brocher" and out.vs[doubt > 0].max(initial=0.0) > 5000.0:
         what = "vs above 5000 m/s, where vp_rule='brocher' is far out of its range"
-        _warn.warn(sw.ExtrapolationWarning, what)
+        _warn.warn(sw.RiskySettingWarning, what)
     # (of ln Vs, as the inversion has them; a layer held fixed has 0 of both)
     before = np.where(doubt > 0, doubt / vs, 1.0)
     left = np.where(doubt > 0, (out.uncertainty / out.vs / before) ** 2, 1.0)
@@ -573,10 +573,10 @@ def measure_dispersion(
 
     Warns
     -----
-    PeriodSkippedWarning
+    DataSkippedWarning
         For each reason why periods are left out: too near, too weak, or beyond
         a jump of the curve.
-    CycleSkippingWarning
+    RiskySettingWarning
         If the phase velocities of a curve may be off by whole cycles: another
         number of them fits ``velocity_model`` nearly as well, or none fits it.
         ``cycles_settled`` is False for them.
@@ -678,14 +678,14 @@ def measure_dispersion(
             unsettled.append(f"{record.source_seed_id} {name}".strip())
     for reason, items in left.items():
         _warn.warn_events(
-            sw.PeriodSkippedWarning,
+            sw.DataSkippedWarning,
             f"left out ({_measurement.REASONS[reason]})",
             items,
             noun="period(s)",
             count=len(items),
         )
     _warn.warn_events(
-        sw.CycleSkippingWarning,
+        sw.RiskySettingWarning,
         "whose phase velocities may be off by whole cycles, as velocity_model does not "
         "settle their number (cycles_settled is False; longer periods, a nearer pair "
         "of stations or a better model would settle it)",
@@ -868,10 +868,10 @@ def pick_dispersion(
 
     Warns
     -----
-    PeriodSkippedWarning
+    DataSkippedWarning
         For each reason why periods have no velocity: waves too short or too long
         for the line, peaks that are too low, or no curve there.
-    CurveWarning
+    PoorFitWarning
         If another ridge at the same periods is at least half as strong, no ridge
         passes a point of ``guide``, or the velocities of the image are too far
         apart for the width of its peaks.
@@ -938,19 +938,19 @@ def pick_dispersion(
 
     for reason, text in _picking.REASONS.items():
         _warn.warn_events(
-            sw.PeriodSkippedWarning,
+            sw.DataSkippedWarning,
             f"left out ({text.format(**vars(options))})",
             [f"{1.0 / f:.3g} s" for f in images.frequency[found.why == reason][::-1]],
             noun="period(s)",
         )
     _warn.warn_events(
-        sw.CurveWarning,
+        sw.PoorFitWarning,
         "of guide that no ridge passes",
         [f"({period:.3g} s, {velocity:.4g} m/s)" for period, velocity in found.lost],
         noun="point(s)",
     )
     _warn.warn_events(
-        sw.CurveWarning,
+        sw.PoorFitWarning,
         "at which the image has too few velocities for the width of its peaks",
         [f"{period:.3g} s" for period in table["period"][found.coarse]],
         noun="period(s)",
@@ -958,7 +958,7 @@ def pick_dispersion(
     if found.rival:
         period, velocity = found.rival
         _warn.warn(
-            sw.CurveWarning,
+            sw.PoorFitWarning,
             f"another curve, at {velocity:.4g} m/s and {period:.3g} s, is at least "
             "half as strong: draw the image, and say with guide which of them to take",
         )

@@ -27,14 +27,13 @@ from seis.core.stations import StationLookup, warn_sea_level
 from seis.exceptions import GreensStoreError
 from seis.source.isola import _catalog as C
 from seis.warnings import (
+    AdjustedWarning,
     EventSkippedWarning,
-    IllConditionedWarning,
     MissingStationWarning,
     MissingWaveformWarning,
     PoorFitWarning,
+    RiskySettingWarning,
     SearchEdgeWarning,
-    ShortWindowWarning,
-    StationPositionWarning,
 )
 
 _CITE = (
@@ -555,7 +554,7 @@ def moment_tensors(
         One ``datum`` and ``receiver_depth=0`` (ISOLA's flat model)
         make a computed store cheaper.
     max_condition_number : float, default 10
-        Above it a solution gets an `IllConditionedWarning`.
+        Above it a solution gets a `PoorFitWarning`.
     min_variance_reduction : float, default 0.5
         Below it a solution gets a `PoorFitWarning`.
     mode, mechanism, motion, time_shift_min, time_shift_max, time_shift_step : optional
@@ -607,18 +606,17 @@ def moment_tensors(
         a negative moment (the reversed mechanism, rake + 180°).
     MissingStationWarning
         For stations without coordinates, which are not used.
-    MissingElevationWarning
+    AdjustedWarning
         For stations without an elevation, taken at sea level.
     MissingWaveformWarning
         For stations not used, a warning for each reason: without three
         components, with records that do not cover the window or have a
         gap or missing samples in it, or (``covariance="noise"``) without the
         noise before the window.
-    ShortWindowWarning
+    RiskySettingWarning
         For events whose window ends before the S waves at some stations.
-    CoarseStoreWarning
         For a ``store`` whose nodes are too far apart for ``freqmax``.
-    IllConditionedWarning, PoorFitWarning
+    PoorFitWarning
         For solutions above ``max_condition_number`` or below
         ``min_variance_reduction`` (with the three stations that fit
         worst); the solutions are kept.
@@ -801,7 +799,7 @@ def moment_tensors(
     )
     warn_sea_level(no_elevation)
     _warn.warn_events(
-        StationPositionWarning,
+        AdjustedWarning,
         "with components at different positions, not used",
         split_stations,
         noun="station(s)",
@@ -810,7 +808,7 @@ def moment_tensors(
         _warn.warn_events(MissingWaveformWarning, why, names, noun="station(s)")
 
     _warn.warn_events(
-        ShortWindowWarning,
+        RiskySettingWarning,
         "whose window ends before the S waves at some stations: give a longer "
         "window_length=",
         short,
@@ -983,7 +981,7 @@ def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dic
 
 def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
     """The new origin, magnitude and focal mechanism rows of one event's
-    solution, and its notes for an `IllConditionedWarning`, a
+    solution, and its notes for a `PoorFitWarning`, a
     `PoorFitWarning` and a `SearchEdgeWarning` (None if not)."""
     from seis import source
 
@@ -1117,7 +1115,7 @@ def _rows(events: list[tuple], opts) -> dict[str, pd.DataFrame]:
         *events, strict=True
     )
     _warn.warn_events(
-        IllConditionedWarning,
+        PoorFitWarning,
         f"with a condition number above {opts['max_condition_number']:g}",
         [x for x in ill if x is not None],
     )

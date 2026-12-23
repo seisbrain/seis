@@ -200,7 +200,7 @@ Then read the files as in [Your data](#your-data), "Instead: your own files", an
 - **Associate, locate:** Octo finds the four events again, and Hypoinverse puts them about 1 km from the network's own epicentres, and 0.3 to 1.7 km deeper.
 - **Relocate:** all four keep their Hypoinverse origins, since no merge of these times fits within GrowClust's `max_rms` of 0.2 s. With `max_rms=0.5` it relocates two of them, and HypoDD relocates all four.
 - **Mechanisms:** HASH finds one for the two largest. The two small events have too few polarities, as a warning says. Some of the picks are automatic (`evaluation_mode`); for mechanisms of your own, check the polarities first.
-- **Stations:** `StationPositionWarning` names the stations whose sensors are not all at one position, where the choice matters: the first listed is used.
+- **Stations:** `AdjustedWarning` names the stations whose sensors are not all at one position, where the choice matters: the first listed is used.
 
 `event.mseed` has the records of the first event at four stations, for the [pickers](model_pick.qmd) and the guides on [waveforms](waveform.qmd):
 

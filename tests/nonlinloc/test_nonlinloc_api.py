@@ -43,14 +43,14 @@ from seis.locate import nonlinloc as nll
 from seis.locate.nonlinloc._catalog import grid_stations
 from seis.locate.nonlinloc.core import _search_grid
 from seis.warnings import (
+    AdjustedWarning,
     DuplicatePickWarning,
     EventSkippedWarning,
-    GridFailedWarning,
+    FitFailedWarning,
     LocationFailedWarning,
     MissingStationWarning,
     PickSkippedWarning,
     SeisWarning,
-    StationPositionWarning,
 )
 
 
@@ -326,7 +326,7 @@ def test_label_with_receivers_at_two_positions_warns(synthetic):
         origin.time += 7200
     cat.append(later)
     kw = dict(grid_spacing=1000.0, search_spacing=2000.0)
-    with pytest.warns(StationPositionWarning, match="one position per grid label"):
+    with pytest.warns(AdjustedWarning, match="one position per grid label"):
         nll.locate(cat, stations, synthetic.model, **kw)
 
 
@@ -854,7 +854,7 @@ def test_travel_time_grids_options():
         nll.travel_time_angle_grids(sta, MODEL, phases=[])
     # a station below the grid fails alone
     deep = sta.assign(depth=[0.0] * 7 + [50000.0])
-    with pytest.warns(GridFailedWarning, match="XX_S07_--"):
+    with pytest.warns(FitFailedWarning, match="XX_S07_--"):
         grids = nll.travel_time_angle_grids(
             deep, MODEL, max_depth=10000.0, phases=["P"]
         )
@@ -937,7 +937,7 @@ def test_travel_time_grids_to_a_directory(tmp_path):
     sta = stations()
     kw = dict(projection=PROJECTION, grid_spacing=1000.0, max_depth=10000.0)
     mem = nll.travel_time_angle_grids(sta, MODEL, **kw)
-    with pytest.warns(GridFailedWarning, match="XX_S07_--"):
+    with pytest.warns(FitFailedWarning, match="XX_S07_--"):
         files = nll.travel_time_angle_grids(
             sta.assign(depth=[0.0] * 7 + [50000.0]),
             MODEL,

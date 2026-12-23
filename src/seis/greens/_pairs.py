@@ -108,7 +108,7 @@ def compute_for_pairs(
 
     Warns
     -----
-    WavenumberCapWarning
+    RiskySettingWarning
         As `seis.greens.hspec96.compute()`.
 
     Notes

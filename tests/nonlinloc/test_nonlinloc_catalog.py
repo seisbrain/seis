@@ -28,8 +28,8 @@ from seis.examples import make_synthetic
 from seis.locate import nonlinloc as nll
 from seis.warnings import (
     AdjustedWarning,
+    DataSkippedWarning,
     DuplicatePickWarning,
-    DuplicateWarning,
     EventSkippedWarning,
     LocationFailedWarning,
     MissingStationWarning,
@@ -441,7 +441,7 @@ def test_repeated_pick_ids_keep_the_event(synthetic, two):
         warnings.simplefilter("always")
         out, res = with_arrays(nll.locate, cat, ds.inventory, ds.model, **KW)
     new_origin_times(out, res, [0, 1])
-    assert any(isinstance(w.message, DuplicateWarning) for w in record)
+    assert any(isinstance(w.message, DataSkippedWarning) for w in record)
     clean = two.copy()
     assert hypocentre(out[0].preferred_origin()) == hypocentre(
         quiet_locate(clean, ds)[0].preferred_origin()

@@ -9,7 +9,7 @@ import numpy as np
 
 from seis.core import _lanes, _warn
 from seis.pick import _catalog as C
-from seis.warnings import ChannelSkippedWarning
+from seis.warnings import MissingWaveformWarning
 
 #: Channels sampled at this rate (Hz) or less are left out. The band-passes of
 #: the models start at their Nyquist frequency, and nothing is found in them:
@@ -49,7 +49,7 @@ def lanes_for(entry: dict, values: dict, waveforms) -> _lanes.Lanes:
     lanes = _read(waveforms, _rows(entry["component_order"], flexible))
     slow = lanes.rate <= SLOWEST
     _warn.warn_events(
-        ChannelSkippedWarning,
+        MissingWaveformWarning,
         f"left out, as the model finds nothing at {SLOWEST:g} Hz or less",
         [lanes.ids[k] for k in np.flatnonzero(slow)],
         noun="channel(s)",

@@ -33,7 +33,7 @@ from seis.core.select import (
 )
 from seis.core.stations import StationsLike
 from seis.core.velocity import _checked_1d
-from seis.warnings import MissingRayWarning, MissingStationWarning, RatioSkippedWarning
+from seis.warnings import DataSkippedWarning, MissingStationWarning
 
 PROGRAM = "hash"
 
@@ -241,7 +241,7 @@ def _arrival_rays(tables, picks: pd.DataFrame, takeoff_uncertainty: float | None
     return rays, usable.to_numpy(), by_station
 
 
-#: How to get rays where arrivals lack them (`MissingRayWarning`).
+#: How to get rays where arrivals lack them (`DataSkippedWarning`).
 MISSING_RAY_HINT = (
     "; arrivals need a takeoff angle (relocated origins have none): give "
     "stations and velocity_models to trace the rays in 1D models"
@@ -268,13 +268,13 @@ def _sp_rows(
     one catalog share it) is its ``event_id``. Ratios that are not positive
     numbers, and ratios of no event of ``catalog_events`` (the events
     table, skipped events included), are left out with a
-    `RatioSkippedWarning` each.
+    `DataSkippedWarning` each.
     """
     ratio = floats(sp_ratios["sp_ratio"], "sp_ratios.sp_ratio")
     ok = ratio > 0
     bad = sp_ratios[~ok]
     _warn.warn_events(
-        RatioSkippedWarning,
+        DataSkippedWarning,
         "not positive numbers left out",
         [
             f"{e} {n}.{s} ({r})"
@@ -298,7 +298,7 @@ def _sp_rows(
     unknown = ok & ~pd.Index(key).isin(known[known != ""])
     stray = sp_ratios[unknown]
     _warn.warn_events(
-        RatioSkippedWarning,
+        DataSkippedWarning,
         "of no event in the catalog left out",
         [
             f"{e} {n}.{s}"
@@ -361,11 +361,11 @@ def collect(
     pick without
     a usable arrival takes the ray of another P arrival at the same station
     (the first in pick order, whatever its polarity), and is left out if
-    there is none (one `MissingRayWarning` for all such polarities
+    there is none (one `DataSkippedWarning` for all such polarities
     and S/P ratios). S/P ratios (``sp_ratios``: event_id, network, station,
     sp_ratio) take the station's ray the same way; ratios that are not
     positive numbers, and ratios of no event in the catalog, are left out
-    with one `RatioSkippedWarning` for each kind.
+    with one `DataSkippedWarning` for each kind.
 
     ``takeoff_uncertainty`` and ``depth_uncertainty`` count for all arrivals
     and origins; None takes their own, as standard deviations, and the
@@ -414,7 +414,7 @@ def collect(
         ]
         if lost:
             _warn.warn(
-                MissingRayWarning,
+                DataSkippedWarning,
                 _warn.warning_message(
                     "without an arrival ray at their station left out",
                     lost,

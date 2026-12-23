@@ -15,7 +15,7 @@ from shared import slow
 from seis import greens
 from seis.exceptions import GreensStoreError
 from seis.greens import hspec96
-from seis.warnings import CoarseStoreWarning, ShortSourceWarning
+from seis.warnings import RiskySettingWarning
 
 #: A three-layer crust over a half-space, with density and Q.
 MODEL = pd.DataFrame(
@@ -39,7 +39,7 @@ def seismograms(store, distance, source_depth, receiver_depth, freqmax, rate):
     n = len(distance)
     with warnings.catch_warnings():
         # (it warns of what the band-pass takes away)
-        warnings.simplefilter("ignore", CoarseStoreWarning)
+        warnings.simplefilter("ignore", RiskySettingWarning)
         out = greens.basis_seismograms_arrays(
             store,
             source_depth=np.broadcast_to(source_depth, n),
@@ -146,9 +146,9 @@ def test_seismograms_used_to_the_highest_frequency():
     tensor = [1e15, -1e15, 0.0, 0.0, 0.0, 0.0]
     kw = pairs | dict(azimuth=30.0, moment_tensor=tensor)
     short = dict(source_time_function="triangle", duration=1.0)
-    with pytest.warns(CoarseStoreWarning, match="max_frequency="):
+    with pytest.warns(RiskySettingWarning, match="max_frequency="):
         out = greens.seismograms_arrays(store, **kw)
-    with pytest.warns(ShortSourceWarning, match="max_frequency="):
+    with pytest.warns(RiskySettingWarning, match="max_frequency="):
         greens.seismograms_arrays(store, **kw | dict(distance=30e3), **short)
     with warnings.catch_warnings():
         warnings.simplefilter("error")

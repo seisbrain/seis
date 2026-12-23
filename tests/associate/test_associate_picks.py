@@ -17,7 +17,7 @@ from seis.core import tables as T
 from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
 from seis.examples import make_synthetic
-from seis.warnings import MissingStationWarning, StationPositionWarning
+from seis.warnings import AdjustedWarning, MissingStationWarning
 
 
 def pick_table(*rows) -> pd.DataFrame:
@@ -109,7 +109,7 @@ def test_a_station_with_several_positions():
     picks = pick_table(("B", "20", "P", "2021-01-01"), ("B", "00", "S", "2021-01-01"))
     for order, depth in (([deep, table], 100.0), ([table, deep], 0.0)):
         stations = pd.concat(order, ignore_index=True)
-        with pytest.warns(StationPositionWarning, match=r"^1 station.*: XX\.B$"):
+        with pytest.warns(AdjustedWarning, match=r"^1 station.*: XX\.B$"):
             got = _picks.prepare(picks, stations, MissingStationWarning)
         assert got.stations[["key", "depth"]].to_numpy().tolist() == [["XX.B", depth]]
         assert got.station.tolist() == [0, 0]
@@ -156,7 +156,7 @@ def test_events_do_not_depend_on_which_sensor_has_picks(program, options, boreho
     alone = program.associate(picks, first, v, **options).origins
     assert len(alone) == 1
     for p in (picks, both, both.iloc[::-1]):
-        with pytest.warns(StationPositionWarning, match="12 station.*first listed"):
+        with pytest.warns(AdjustedWarning, match="12 station.*first listed"):
             got = program.associate(p, table, v, **options).origins
         want = alone[["latitude", "depth"]]
         np.testing.assert_allclose(got[["latitude", "depth"]], want, rtol=1e-12)
@@ -166,9 +166,9 @@ def test_station_tables_are_at_the_places_of_the_association(borehole):
     """Also for picks of one sensor only."""
     _, deep, table, model = borehole
     options = {"depth_range": (0.0, 30e3)}
-    with pytest.warns(StationPositionWarning, match="12 station"):
+    with pytest.warns(AdjustedWarning, match="12 station"):
         tables = octo.station_tables(model, table, max_distance=65e3, **options)
-    with pytest.warns(StationPositionWarning):
+    with pytest.warns(AdjustedWarning):
         got = octo.associate(deep, table, tables, **options)
     assert tables.n_padding == 1
     assert len(got.origins) == 1

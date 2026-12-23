@@ -36,7 +36,7 @@ from seis.greens._store import (
     names,
     traces,
 )
-from seis.warnings import CoarseStoreWarning, ShortSourceWarning
+from seis.warnings import RiskySettingWarning
 
 DEFAULTS = Defaults(
     {
@@ -287,7 +287,7 @@ def _max_frequency(plan: _Plan, used) -> float:
 
 
 def _warn_short(sources: list[Source], fmax: float, dt: float, highest: float) -> None:
-    """`ShortSourceWarning`s for a store to ``fmax`` and seismograms used to
+    """`RiskySettingWarning`s for a store to ``fmax`` and seismograms used to
     ``highest`` (Hz)."""
     fine = [
         s
@@ -300,7 +300,7 @@ def _warn_short(sources: list[Source], fmax: float, dt: float, highest: float) -
     ]
     if fine:
         _warn.warn(
-            ShortSourceWarning,
+            RiskySettingWarning,
             f"{len(fine)} sources have time functions or force histories sampled "
             f"more finely than the output ({1.0 / dt:.6g} Hz): what happens within "
             "an output sample is averaged (a force pulse that returns to zero "
@@ -311,7 +311,7 @@ def _warn_short(sources: list[Source], fmax: float, dt: float, highest: float) -
     if short and highest > fmax:
         shortest = min(s.stf_duration() for s in short)
         _warn.warn(
-            ShortSourceWarning,
+            RiskySettingWarning,
             f"{len(short)} source time functions (shortest {shortest:.6g} s) are too "
             f"short for the store's max_frequency ({fmax:.6g} Hz): below "
             f"{2.0 / fmax:.6g} s for a triangle or a boxcar, {1.0 / fmax:.6g} s for "
@@ -332,7 +332,7 @@ def _shortest(source: Source) -> float:
 def _warn_coarse(
     plan: _Plan, used, sources: list[Source], method: str, highest: float
 ) -> None:
-    """A `CoarseStoreWarning` if the nodes are far apart for seismograms used
+    """A `RiskySettingWarning` if the nodes are far apart for seismograms used
     to ``highest`` (Hz)."""
     if method != "linear":
         return
@@ -359,7 +359,7 @@ def _warn_coarse(
                 worst = max(worst, float(np.nanmax(np.abs(a - b)[ok], initial=0.0)))
     if worst > tenth * (1 + 1e-9):
         _warn.warn(
-            CoarseStoreWarning,
+            RiskySettingWarning,
             f"linear interpolation between grid nodes {worst:.6g} m apart, more than "
             f"a tenth of the shortest S wavelength ({tenth:.6g} m at "
             f"{fmax:.6g} Hz): the seismograms are approximate; use a finer store "
@@ -608,8 +608,8 @@ def seismograms(
         the warnings are about the whole band of the store.
     receiver_depth : float, optional
         Depth of every receiver below the model's top (m); if None, from
-        the station's elevation and burial depth (0 where missing, with a
-        `MissingElevationWarning` for elevations):
+        the station's elevation and burial depth (0 where missing, with an
+        `AdjustedWarning` for elevations):
         ``top - (elevation - depth)``.
     datum : float, optional
         Elevation of the model's top, the free surface (m above sea
@@ -641,9 +641,8 @@ def seismograms(
 
     Warns
     -----
-    CoarseStoreWarning
+    RiskySettingWarning
         Linear interpolation between nodes far apart for the frequencies.
-    ShortSourceWarning
         A triangle or boxcar shorter than 2 periods of the store's highest
         frequency, or another source time function shorter than 1, unless
         ``max_frequency`` says that you use lower frequencies only.

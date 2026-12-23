@@ -29,7 +29,6 @@ from seis.warnings import (
     EventSkippedWarning,
     MissingWaveformWarning,
     ResponseWarning,
-    SpectrumSkippedWarning,
 )
 
 
@@ -143,7 +142,7 @@ def test_missing_and_short_traces_warn():
     )
     with (
         pytest.warns(MissingWaveformWarning, match=r"S000, XX\.S001\.\.HHZ") as missing,
-        pytest.warns(SpectrumSkippedWarning, match="S002") as skipped,
+        pytest.warns(MissingWaveformWarning, match="S002") as skipped,
     ):
         spec = source.spectra(d.catalog, st)
     assert not {"S000", "S001", "S002"} & set(labels(spec, "station"))

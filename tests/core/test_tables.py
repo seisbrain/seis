@@ -30,7 +30,7 @@ from seis.core import _pydantic as sc
 from seis.core import _schema as schema
 from seis.core import tables as T
 from seis.core._keys import PYDANTIC_SCHEMAS
-from seis.warnings import AdjustedWarning, DuplicateWarning, EventSkippedWarning
+from seis.warnings import AdjustedWarning, DataSkippedWarning, EventSkippedWarning
 
 T0 = UTCDateTime("2024-05-01T12:00:00.123456789")
 
@@ -936,7 +936,9 @@ class TestMappingInput:
                 "station": ["A", "B", "C"],
             }
         )
-        with pytest.warns(DuplicateWarning, match=r"^1 object.*: picks p \(event e\)$"):
+        with pytest.warns(
+            DataSkippedWarning, match=r"^1 object.*: picks p \(event e\)$"
+        ):
             t = T.to_tables({"picks": picks})
         assert t.picks["event_id"].tolist() == ["e", "f"]
         assert t.picks["station"].tolist() == ["A", "C"]  # the first is kept
@@ -966,7 +968,7 @@ class TestMappingInput:
         )
         with warnings.catch_warnings():
             warnings.simplefilter("error", EventSkippedWarning)
-            with pytest.warns(DuplicateWarning, match=r"origins o \(event e\)"):
+            with pytest.warns(DataSkippedWarning, match=r"origins o \(event e\)"):
                 t = T.to_tables({"origins": origins, "arrivals": arrivals})
         assert t.origins["time"].tolist() == [pd.Timestamp(0)]
         assert len(t.arrivals) == 1
@@ -1147,7 +1149,7 @@ class TestResults:
         # A repeated pick id in an event: EventTables keeps the first (and
         # warns), and the id is the digest of the picks kept.
         twice = picks.assign(resource_id=["a", "b", "b", "d"])
-        with pytest.warns(DuplicateWarning):
+        with pytest.warns(DataSkippedWarning):
             out = T.new_events(
                 "assoc",
                 origins,
@@ -1556,7 +1558,7 @@ class TestAttachEdgeCases:
         """The repeat leaves with its warning, as one without a flag does."""
         rows = {"event_id": ["a"] * 3, "resource_id": ["x", "x", "y"]}
         rows = pd.DataFrame(rows).assign(preferred=[True, True, False])
-        with pytest.warns(DuplicateWarning, match=r"x \(event a\)"):
+        with pytest.warns(DataSkippedWarning, match=r"x \(event a\)"):
             tables = T.to_tables({name: rows})
         table = getattr(tables, name)
         assert table["resource_id"].tolist() == ["x", "y"]
@@ -1974,7 +1976,7 @@ class TestRepeatedIds:
         cat = copy.deepcopy(full)
         bad = cat.events[0]
         bad.picks.append(bad.picks[0])
-        with pytest.warns(DuplicateWarning, match=re.escape(bad.resource_id.id)):
+        with pytest.warns(DataSkippedWarning, match=re.escape(bad.resource_id.id)):
             t = T.to_tables(cat)
         assert t.events["event_id"].tolist() == [e.resource_id.id for e in cat]
         mine = t.picks[t.picks["event_id"] == bad.resource_id.id]
@@ -2712,7 +2714,7 @@ class TestRepeatedObjects:
         rid = re.escape(objs[0].resource_id.id)
         with warnings.catch_warnings():
             warnings.simplefilter("error", EventSkippedWarning)
-            with pytest.warns(DuplicateWarning, match=rf"{table} {rid} \(event"):
+            with pytest.warns(DataSkippedWarning, match=rf"{table} {rid} \(event"):
                 t = T.to_tables(cat)
         assert t.events["event_id"].tolist() == [e.resource_id.id for e in cat]
         assert len(getattr(t, table)) == before
@@ -2797,7 +2799,7 @@ class TestRepeatedIdBinding:
         twin = copy.copy(pick)  # the same id, another time
         twin.time = T0 + 5
         event = ev.Event(picks=[pick, twin], origins=[ev.Origin(time=T0)])
-        with pytest.warns(DuplicateWarning):
+        with pytest.warns(DataSkippedWarning):
             t = T.to_tables(event)
         assert t.picks["time"].tolist() == [pd.Timestamp(T0.ns, unit="ns")]
         out = T.output_results(event, t, _one_origin(t))
@@ -2819,7 +2821,7 @@ class TestRepeatedIdBinding:
             origins=[origin, twin],
             magnitudes=[ev.Magnitude(mag=1.0, origin_id=rid("smi:x/o"))],
         )
-        with pytest.warns(DuplicateWarning):
+        with pytest.warns(DataSkippedWarning):
             t = T.to_tables(event)
         out = T.output_results(event, t, _one_origin(t))
         target = out.magnitudes[0].origin_id.get_referred_object()
@@ -2896,7 +2898,7 @@ class TestReferencesToCopies:
             magnitudes=[magnitude],
         )
         assert magnitude.origin_id.get_referred_object() is second
-        with pytest.warns(DuplicateWarning):
+        with pytest.warns(DataSkippedWarning):
             t = T.to_tables(event)
         out = T.output_results(event, t, _notes("smi:r1/e"))
         assert out.magnitudes[0].origin_id.get_referred_object() is out.origins[0]

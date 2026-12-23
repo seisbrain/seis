@@ -38,7 +38,7 @@ from seis.locate.hypodd._catalog import (
 )
 from seis.warnings import (
     LocationFailedWarning,
-    UnlinkedGroupsWarning,
+    PoorFitWarning,
 )
 
 DEFAULTS = Defaults(_hypodd.DEFAULTS)
@@ -626,7 +626,7 @@ def ph2dt_differential_times(
         second P or S picks of an event at a station.
     MissingStationWarning
         Picks at stations without coordinates, left out.
-    StationPositionWarning
+    AdjustedWarning
         Stations with picks and sensors at different positions.
 
     Notes
@@ -820,7 +820,7 @@ def _run(
 
 
 def _warn_unlinked(result: dict) -> None:
-    """An `UnlinkedGroupsWarning` for the clusters whose events the
+    """A `PoorFitWarning` for the clusters whose events the
     differential times of the last iteration that had a weight leave in
     separate groups."""
     events, last = result["events"], result["residuals"]
@@ -837,7 +837,7 @@ def _warn_unlinked(result: dict) -> None:
     sizes = sizes.value_counts().reset_index(name="events")
     sizes = sizes[sizes["cluster"].duplicated(keep=False)]
     _warn.warn_events(
-        UnlinkedGroupsWarning,
+        PoorFitWarning,
         "with groups of events that no differential time links, relocated as one: "
         "the positions of the groups relative to each other mean nothing. A larger "
         "min_obs can keep them apart",
@@ -1147,13 +1147,12 @@ def relocate(
         Events without a complete origin, left out (named in one warning).
     MissingStationWarning
         Differential times at stations without coordinates, left out.
-    MissingElevationWarning
+    AdjustedWarning
         Stations without an elevation, taken at sea level.
-    StationPositionWarning
         Stations with differential times and sensors at different positions.
-    DifferentialTimeSkippedWarning
+    DataSkippedWarning
         Differential times of unknown events, left out.
-    UnlinkedGroupsWarning
+    PoorFitWarning
         Clusters of groups of events that no differential time links.
     LocationFailedWarning
         Events HypoDD does not relocate (named in one warning).

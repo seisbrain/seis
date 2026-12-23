@@ -37,7 +37,7 @@ from seis.core import velocity
 from seis.core.proj import Projection
 from seis.core.velocity import layered_model
 from seis.exceptions import FormatError
-from seis.warnings import CompatWarning, MissingStationWarning, PickSkippedWarning
+from seis.warnings import MissingStationWarning, PickSkippedWarning, QualityWarning
 
 
 @pytest.fixture(scope="module")
@@ -1384,7 +1384,7 @@ class TestOctoAssociator:
                 "n_threads": 1,
             },
         )
-        with pytest.warns(CompatWarning, match="after 2 second pass"):
+        with pytest.warns(QualityWarning, match="after 2 second pass"):
             events, assignments = two_pass.associate(picks, stations)
         assert len(events) == len(truth)
         assert events["time"].is_monotonic_increasing
@@ -1402,7 +1402,7 @@ class TestOctoAssociator:
             _assoc(second_pass_overwrites={"bogus": 1}).associate(picks, stations)
 
     def test_pick_count_warnings(self):
-        with pytest.warns(CompatWarning) as w:
+        with pytest.warns(QualityWarning) as w:
             _assoc(n_picks=2, n_p_picks=2, n_s_picks=2, n_p_and_s_picks=3)
         assert len(w) == 4
 
@@ -1444,7 +1444,7 @@ class TestOctoAssociator:
             bare.transform_stations(stations)
         with pytest.raises(ValueError, match="CRS is not set"):
             bare.transform_events(ev)
-        with pytest.warns(CompatWarning):
+        with pytest.warns(QualityWarning):
             compat.OctoAssociator.get_crs(
                 pd.DataFrame({"latitude": [0.0, 30.0], "longitude": [170.0, -150.0]})
             )

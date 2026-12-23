@@ -371,7 +371,7 @@ def characteristic(model, waveforms, **params) -> Spool:
 
     Warns
     -----
-    ChannelSkippedWarning
+    MissingWaveformWarning
         For channels without a channel code, whose component is not known
         (left out).
 
@@ -447,7 +447,7 @@ def pick(model, waveforms, **params) -> pd.DataFrame:
 
     Warns
     -----
-    ChannelSkippedWarning
+    MissingWaveformWarning
         As `characteristic()`.
 
     Notes

@@ -92,7 +92,7 @@ table[["event_id", "depth", "model_depth", "depth_datum", "remark", "quality"]].
 | C | < 0.50 s, ≤ 5000 m | ≥ 6, ≤ 180°, ≤ 50 000 m |
 | D | otherwise | otherwise |
 
-Warnings: `MissingStationWarning`, `MissingElevationWarning`, `PickSkippedWarning` (rejected, no time, an unknown phase, an uncertainty over the last of `weight_thresholds`, or over 6 minutes from the reference minute), `DuplicatePickWarning`, `LocationFailedWarning`, `LocalMinimumWarning` ([below](#shallow-events)) ([Warnings](basics.qmd#warnings)).
+Warnings: `MissingStationWarning`, `AdjustedWarning`, `PickSkippedWarning` (rejected, no time, an unknown phase, an uncertainty over the last of `weight_thresholds`, or over 6 minutes from the reference minute), `DuplicatePickWarning`, `LocationFailedWarning`, `PoorFitWarning` ([below](#shallow-events)) ([Warnings](basics.qmd#warnings)).
 
 ## Find the events that were not located {#relocated-or-unchanged}
 
@@ -152,7 +152,7 @@ shallow = examples.make_synthetic(
     depth_range=(20.0, 300.0), pick_noise=0.03, seed=5,
 )
 with warnings.catch_warnings():
-    warnings.simplefilter("ignore", sw.LocalMinimumWarning)
+    warnings.simplefilter("ignore", sw.PoorFitWarning)
     one = hypo.locate(shallow.catalog, shallow.inventory, model, trial_depth=5000.0)
 several = hypo.locate(
     shallow.catalog, shallow.inventory, model,
@@ -165,7 +165,7 @@ pd.concat(
 ).round(2)
 ```
 
-Each event with a free depth is also started at 500 m and at 12 km below the model top. If one of these ends more than 1 km away with an RMS lower by a fifth, a `LocalMinimumWarning` names the event and both depths; the result stays the same. No warning is no proof: a wrong model or few stations can leave depths that fit equally well.
+Each event with a free depth is also started at 500 m and at 12 km below the model top. If one of these ends more than 1 km away with an RMS lower by a fifth, a `PoorFitWarning` names the event and both depths; the result stays the same. No warning is no proof: a wrong model or few stations can leave depths that fit equally well.
 
 The best of several starts is not always better. With a right model and noisy picks it moved 6 of 60 ordinary events by more than 2 km, most of them away from the truth, as an RMS less than a tenth lower decides. So use it for the events that the warning names, and compare the depths with what you know of the area.
 

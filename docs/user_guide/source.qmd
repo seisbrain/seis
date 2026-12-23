@@ -165,7 +165,7 @@ The event table counts the contributors to each average: `<name>_count` (fits) a
 params.filter(regex=r"^event_id$|^n_stations$|_count$|_stations$")
 ```
 
-**Missing energy.** A fit with status 0 can have no radiated energy: `energy`, `me` and `apparent_stress` are NaN, `fit_spectra` names it in one `EnergyFailedWarning`, and `energy_status` says why:
+**Missing energy.** A fit with status 0 can have no radiated energy: `energy`, `me` and `apparent_stress` are NaN, `fit_spectra` names it in one `FitFailedWarning`, and `energy_status` says why:
 
 | `energy_status` | Cause |
 |---|---|
@@ -242,7 +242,7 @@ ml[["event_id", "mag", "mag_uncertainty", "station_count"]].round(2)
 
 ML comes out 0.3 to 0.4 above Mw (2.5 and 3.5) here: ML and Mw are different scales ([why](../about/source.qmd#ml-between-agencies)). Each average gives the outlying station (S007, lowest) weight 0, so 7 of the 8 stations count.
 
-**Noise has a magnitude too**, so a channel whose peak is less than `min_snr` (2) times that of the noise before P is left out with a `ChannelSkippedWarning`. An event with three of eight stations of noise only got an ML of 1.55 ± 2.36 without this check, and 3.40 ± 0.03 with it (3.41 without noise). A record needs at least 3 s before the P pick for it; one that starts later is not checked, and has no `snr`.
+**Noise has a magnitude too**, so a channel whose peak is less than `min_snr` (2) times that of the noise before P is left out with a `MissingWaveformWarning`. An event with three of eight stations of noise only got an ML of 1.55 ± 2.36 without this check, and 3.40 ± 0.03 with it (3.41 without noise). A record needs at least 3 s before the P pick for it; one that starts later is not checked, and has no `snr`.
 
 **An ML of one or two stations carries their sites.** Weak events are left with the stations that read high, and come out too large ([an example](../about/source.qmd#ml-of-few-stations)). Where magnitudes are compared or counted, leave out all with so few: `ml[ml.station_count >= 3]`.
 

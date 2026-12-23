@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from seis.citations._bib import STYLES, Reference, lookup, render
 from seis.citations._marks import cite, keys_of, marks, name_of
-from seis.warnings import CitationScanWarning
+from seis.warnings import FileSkippedWarning
 
 
 def of(obj) -> tuple[Reference, ...]:
@@ -111,7 +111,7 @@ def scan(paths=".", *, root: str | None = None):
 
     Warns
     -----
-    CitationScanWarning
+    FileSkippedWarning
         Files or notebook cells that could not be read (a syntax error, a
         file that is not a notebook), listed and left out; the rest are
         scanned.
@@ -139,7 +139,7 @@ def scan(paths=".", *, root: str | None = None):
         warnings.warn(
             f"{len(errors)} files or cells could not be read and were left "
             f"out: {listed}",
-            CitationScanWarning,
+            FileSkippedWarning,
             stacklevel=2,
         )
     rows = []

@@ -20,7 +20,7 @@ from satsi_helpers import (
 )
 
 import seis.source.satsi as satsi
-from seis.warnings import IllConditionedWarning
+from seis.warnings import PoorFitWarning
 
 
 def azimuth_apart(a, b):
@@ -58,7 +58,7 @@ def study(n_groups, n, *, known, scatter=None, seed=0, phi=(0.1, 0.9), **kwargs)
             rng, axes, shape, n, swap=0.0 if known else 0.5, **options
         )
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", IllConditionedWarning)
+            warnings.simplefilter("ignore", PoorFitWarning)
             out = satsi.stress_tensor_arrays(
                 *planes,
                 fault_plane_probability=1.0 if known else 0.5,
@@ -178,7 +178,7 @@ def test_the_spread_of_the_planes():
             )
             catalog, group = tables(*planes), np.repeat(np.arange(6), 30)
             with warnings.catch_warnings():
-                warnings.simplefilter("error", IllConditionedWarning)
+                warnings.simplefilter("error", PoorFitWarning)
                 field, _, _ = satsi.stress_field(
                     catalog, groups=labels(group), neighbors=chain(6), n_bootstrap=0
                 )
@@ -213,7 +213,7 @@ def test_the_cones_of_a_field(size, turn):
     for seed in range(25):
         truth, planes, group = field([size] * 8, turn, seed=seed)
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", IllConditionedWarning)
+            warnings.simplefilter("ignore", PoorFitWarning)
             stress, _, _ = satsi.stress_field(
                 tables(*planes),
                 groups=labels(group),

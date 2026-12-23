@@ -15,7 +15,7 @@ from seis._seis import dvv as _dvv
 from seis.citations import cite
 from seis.core import _arrays, _lanes, _warn
 from seis.core._params import Defaults
-from seis.warnings import CycleSkippingWarning, DvvFailedWarning
+from seis.warnings import FitFailedWarning, RiskySettingWarning
 
 DVV_DEFAULTS = Defaults(_dvv.DEFAULTS)
 """
@@ -82,13 +82,13 @@ def _measured(method, reference, current, sampling_rate, start_lag, params, debu
 
 
 def _warn_cycle_skipping(out: dict, max_dvv: float) -> None:
-    """One `CycleSkippingWarning` for a WCC ``max_dvv`` above the safe one,
+    """One `RiskySettingWarning` for a WCC ``max_dvv`` above the safe one,
     naming the window whose search reaches farthest past half a period."""
     lag, freq = np.abs(out["window_lag"]), out["window_frequency"]
     k = int(np.nanargmax(np.where(lag * freq > 0, lag * freq, np.nan)))
     safe = 0.995 * out["safe_max_dvv"]  # (no larger when rounded to 3 digits)
     _warn.warn(
-        CycleSkippingWarning,
+        RiskySettingWarning,
         f"max_dvv={max_dvv:g} allows cycle skipping: the window at lag "
         f"{lag[k]:g} s, of dominant frequency {freq[k]:.3g} Hz, is searched up to "
         f"{max_dvv * lag[k]:.3g} s, beyond half its period "
@@ -179,7 +179,7 @@ def _measure(method, reference, current, zero_lag, params) -> pd.DataFrame:
 
 
 def _warn_failed(status: np.ndarray, method: str) -> None:
-    """One `DvvFailedWarning` counting the traces not measured, by reason."""
+    """One `FitFailedWarning` counting the traces not measured, by reason."""
     failed = status != 0
     if failed.any():
         codes, counts = np.unique(status[failed], return_counts=True)
@@ -187,7 +187,7 @@ def _warn_failed(status: np.ndarray, method: str) -> None:
             f"{n} {DVV_STATUS[int(c)]}" for c, n in zip(codes, counts, strict=True)
         )
         _warn.warn(
-            DvvFailedWarning,
+            FitFailedWarning,
             f"{int(failed.sum())} of {len(status)} current trace(s) without a {method} "
             f"dv/v: {reasons}",
         )
@@ -347,7 +347,7 @@ def stretching(
 
     Warns
     -----
-    DvvFailedWarning
+    FitFailedWarning
         Current traces not measured, counted by status.
 
     Notes
@@ -554,7 +554,7 @@ def mwcs(
 
     Warns
     -----
-    DvvFailedWarning
+    FitFailedWarning
         Current traces not measured, counted by status.
 
     Notes
@@ -674,7 +674,7 @@ def wcc_arrays(
 
     Warns
     -----
-    CycleSkippingWarning
+    RiskySettingWarning
         ``max_dvv`` is above ``safe_max_dvv``.
 
     Notes
@@ -756,9 +756,9 @@ def wcc(
 
     Warns
     -----
-    DvvFailedWarning
+    FitFailedWarning
         Current traces not measured, counted by status.
-    CycleSkippingWarning
+    RiskySettingWarning
         ``max_dvv`` lets a window's search reach a peak a period away. The
         message says which value does not.
 
@@ -955,7 +955,7 @@ def dtw(
 
     Warns
     -----
-    DvvFailedWarning
+    FitFailedWarning
         Current traces not measured, counted by status.
 
     Notes

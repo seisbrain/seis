@@ -23,7 +23,7 @@ import seis.locate.hypodd as hypodd
 from seis.core._relative import travel_time_differences
 from seis.core.velocity import layered_model
 from seis.locate.hypodd import io
-from seis.warnings import DifferentialTimeSkippedWarning, MissingStationWarning
+from seis.warnings import DataSkippedWarning, MissingStationWarning
 
 
 @pytest.fixture
@@ -358,7 +358,7 @@ def test_read_inputs_relocates_as_relocate_arrays(tmp_path):
     parameters all carry over. File names are read from the directory of
     hypoDD.inp, not the working directory."""
     write_hypodd_files(tmp_path, **INP)
-    with pytest.warns(DifferentialTimeSkippedWarning, match=r"OTC -999\) left out"):
+    with pytest.warns(DataSkippedWarning, match=r"OTC -999\) left out"):
         inputs = io.read_inputs(tmp_path / "hypoDD.inp")
     out = hypodd.relocate_tables(**inputs)
     expected = hypodd.relocate_arrays(**file_arrays(tmp_path))["events"]
@@ -428,7 +428,7 @@ def test_read_inputs_by_data_selection(tmp_path):
         catalog_dt["travel_time_1"] - catalog_dt["travel_time_2"],
     )
     write_hypodd_files(tmp_path, data="cc", **INP)
-    with pytest.warns(DifferentialTimeSkippedWarning, match="time\\(s\\) of"):
+    with pytest.warns(DataSkippedWarning, match="time\\(s\\) of"):
         cc = io.read_inputs(tmp_path / "hypoDD.inp")
     assert set(cc["differential_times"]["kind"]) == {"cc"}
     assert "travel_time_1" not in cc["differential_times"]
@@ -500,7 +500,7 @@ def test_both_kinds_selected_one_without_rows(tmp_path):
     path.write_text(path.read_text().replace("\n0 7 -9", "\n3 4 -9"))
     cc = tmp_path / "dt.cc"
     cc.write_text(re.sub(r"(?m)^(#\s+\S+\s+\S+)\s+\S+", r"\1 -999", cc.read_text()))
-    with pytest.warns(DifferentialTimeSkippedWarning, match="OTC -999"):
+    with pytest.warns(DataSkippedWarning, match="OTC -999"):
         inputs = io.read_inputs(tmp_path / "hypoDD.inp")
     assert set(inputs["differential_times"]["kind"]) == {"ct"}
     assert inputs["min_obs"] == 7

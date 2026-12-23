@@ -58,7 +58,7 @@ One bad object never aborts a catalog, and costs as little as it can:
 - objects that repeat a resource id within an event's origins, picks,
   focal mechanisms or magnitudes (so references to it are ambiguous):
   the first is kept, the others are left out of the tables, with one
-  ``DuplicateWarning`` naming event, kind and id;
+  ``DataSkippedWarning`` naming event, kind and id;
 - a time outside 1677 to 2262 counts as missing, with one
   ``AdjustedWarning`` naming the objects;
 - the whole event is left out (``EventSkippedWarning``) only when, in tables
@@ -99,7 +99,7 @@ from seis.core._schema import (
     empty_table,
 )
 from seis.core.times import _checked_ns, to_datetime64
-from seis.warnings import AdjustedWarning, DuplicateWarning, EventSkippedWarning
+from seis.warnings import AdjustedWarning, DataSkippedWarning, EventSkippedWarning
 
 #: Preferred-object columns of the events table, by table name.
 PREFERRED = {
@@ -816,7 +816,7 @@ def _finish(frames: dict, bad: dict, arrival_origins: np.ndarray | None = None) 
     - a resource id repeated within an event's origins, picks, focal
       mechanisms or magnitudes (references to it would be ambiguous): the
       first row is kept, the others are left out
-      (`DuplicateWarning`, naming event, table and id);
+      (`DataSkippedWarning`, naming event, table and id);
     - arrivals of an origin that is not the event's (tables input only):
       the event is left out (`EventSkippedWarning`);
     - a time outside the ``datetime64[ns]`` range, which is missing
@@ -855,7 +855,7 @@ def _finish(frames: dict, bad: dict, arrival_origins: np.ndarray | None = None) 
     alien = ~isin(keys(arrivals, "event_id", "origin_id"), known)
     gone = arrivals["event_id"][alien].tolist()
     _warn.warn_events(
-        DuplicateWarning,
+        DataSkippedWarning,
         "repeat a resource id within their event; the first of each is kept, "
         "the others are left out of the tables",
         repeats,
@@ -1051,7 +1051,7 @@ def to_tables(obj, *, read_picks: bool = True) -> EventTables:
     events. Objects without an id get one. A time outside 1677 to 2262 counts
     as missing, with an `seis.warnings.AdjustedWarning` that names the
     objects. Objects that repeat an id within an event are left out, with a
-    `seis.warnings.DuplicateWarning`.
+    `seis.warnings.DataSkippedWarning`.
 
     Parameters
     ----------

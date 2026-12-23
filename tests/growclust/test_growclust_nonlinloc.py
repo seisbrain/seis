@@ -20,7 +20,7 @@ from seis.locate import events_table
 from seis.locate.growclust import relocate, relocate_tables
 from seis.locate.nonlinloc import travel_time_angle_grids, travel_time_grids
 from seis.warnings import (
-    GridFailedWarning,
+    FitFailedWarning,
     LocationFailedWarning,
     MissingStationWarning,
 )
@@ -242,7 +242,7 @@ def test_a_three_d_velocity_model():
     moved = ex.inventory.copy()
     north(moved[0][0], 1.0)
     name = f"{moved[0].code}.{moved[0][0].code}"
-    with pytest.warns(GridFailedWarning, match=station_label(*name.split("."))):
+    with pytest.warns(FitFailedWarning, match=station_label(*name.split("."))):
         partial = model_grids(moved, ex.model)
     with pytest.warns(MissingStationWarning, match=f": {name}$"):
         relocate(ex.catalog, moved, differential_times=dts, grids=partial)
@@ -257,7 +257,7 @@ def test_no_station_inside_a_three_d_model():
     dts = ex.differential_times.assign(cc=1.0)
     for s in far[0]:
         north(s, 2.0)
-    with pytest.warns(GridFailedWarning):
+    with pytest.warns(FitFailedWarning):
         assert model_grids(far, ex.model) == Spool()
     with pytest.raises(ValueError, match="no station has travel-time grids"):
         relocate(ex.catalog, far, differential_times=dts, grids=[])

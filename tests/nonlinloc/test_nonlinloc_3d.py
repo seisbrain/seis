@@ -26,7 +26,7 @@ from seis.locate import nonlinloc as nll
 from seis.locate.nonlinloc import core
 from seis.locate.nonlinloc.core import _velocity_model
 from seis.warnings import (
-    GridFailedWarning,
+    FitFailedWarning,
     LocationFailedWarning,
     PickSkippedWarning,
 )
@@ -299,17 +299,17 @@ def test_invalid_3d_arguments(ex):
 
 
 def test_stations_outside_the_model(ex):
-    """A station outside the model has no grid (``GridFailedWarning``); its
+    """A station outside the model has no grid (``FitFailedWarning``); its
     picks are dropped and the events are located from the others."""
     small = ex.model.select(x=(-15000.0, 15000.0), y=(-15000.0, 15000.0))
     with pytest.warns(
-        GridFailedWarning,
+        FitFailedWarning,
         match=r"at \[-?\d+\.\d+, -?\d+\.\d+, -?\d+\.\d+\] m is not inside the model",
     ):
         grids = nll.travel_time_angle_grids(ex.inventory, small, phases=["P"])
     assert 0 < len(by_station(grids)) < 16
     with (
-        pytest.warns(GridFailedWarning),
+        pytest.warns(FitFailedWarning),
         pytest.warns(PickSkippedWarning, match="no_grid"),
     ):
         out = nll.locate(fresh().catalog, ex.inventory, velocity_model=small)

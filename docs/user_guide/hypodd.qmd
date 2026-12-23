@@ -170,7 +170,7 @@ out.attrs["condition_number"]  # by cluster, in the last iteration
 - **Depths just under a layer top:** an event that comes to lie a few tens of metres under a layer top can jump by kilometres, in hypoDD too; do not use its depth ([About HypoDD](../about/hypodd.qmd#validation)).
 - **Arrivals:** the new origin carries the arrivals of the origin it started from (picks, phases, weights; distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and `velocity_models`.
 - **Table:** `relocate_tables` gives cluster and its size, status (`seis.locate.hypodd.STATUS`), P and S counts and RMS residuals; `attrs["selection"]` counts the data kept and dropped, and `attrs["condition_number"]` holds that of each cluster.
-- **[Warnings](basics.qmd#warnings):** `EventSkippedWarning`, `PickSkippedWarning`, `DuplicatePickWarning`, `MissingStationWarning`, `MissingElevationWarning`, `DifferentialTimeSkippedWarning`, `UnlinkedGroupsWarning`, `LocationFailedWarning` (not relocated), and `StationPositionWarning` (a station with sensors at different positions: HypoDD has one position per station, that of its first listed channel, so give an inventory of the time of your data for a station that was moved).
+- **[Warnings](basics.qmd#warnings):** `EventSkippedWarning`, `PickSkippedWarning`, `DuplicatePickWarning`, `MissingStationWarning`, `DataSkippedWarning`, `PoorFitWarning`, `LocationFailedWarning` (not relocated), and `AdjustedWarning` (among others for a station with sensors at different positions: HypoDD has one position per station, that of its first listed channel, so give an inventory of the time of your data for a station that was moved).
 
 ## Relocate from HypoDD files {#from-hypodd-files}
 

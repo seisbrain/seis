@@ -24,8 +24,8 @@ from seis.examples import make_source
 from seis.locate import hypodd, hypoinverse, nonlinloc
 from seis.source.hash import _catalog as hash_inputs
 from seis.warnings import (
+    AdjustedWarning,
     DuplicatePickWarning,
-    MissingElevationWarning,
     PickSkippedWarning,
 )
 
@@ -291,7 +291,7 @@ def test_stations_without_an_elevation_are_at_sea_level(data, run):
     expected = run(data, tables, sea)
     # (all of a table without resource ids)
     columns = [c for c in expected if c != "resource_id" and c != "creation_time"]
-    with pytest.warns(MissingElevationWarning, match=r"^2 station.*: XX\.S000, ") as w:
+    with pytest.warns(AdjustedWarning, match=r"^2 station.*: XX\.S000, ") as w:
         out = run(data, tables, sea.assign(elevation=sea["elevation"].mask(first)))
     assert len(w) == 1
     pd.testing.assert_frame_equal(out[columns], expected[columns])

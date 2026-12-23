@@ -55,7 +55,7 @@ class TestUnlinkedGroups:
     def test_groups_relocated_as_one_are_told(self, dataset, apart):
         out, told = run(hdd, dataset, apart, min_obs=0)
         assert out.origins.query("preferred")["cluster"].nunique() == 1
-        message = told[sw.UnlinkedGroupsWarning]
+        message = told[sw.PoorFitWarning]
         assert message.startswith("1 cluster(s) with groups of events")
         assert message.endswith("1 (groups of 7, 5 events)")
 
@@ -65,10 +65,10 @@ class TestUnlinkedGroups:
         dt = pd.concat([apart, between], ignore_index=True)
         rows = [[5, 1, 1, -9, -9, ct, ct, -9, -9, 1] for ct in (0, 1)]
         _, told = run(hdd, dataset, dt, min_obs=0, iterations=rows[:1])
-        message = told[sw.UnlinkedGroupsWarning]
+        message = told[sw.PoorFitWarning]
         assert message.endswith("1 (groups of 7, 5 events)")
         _, told = run(hdd, dataset, dt, min_obs=0, iterations=rows[1:])
-        assert sw.UnlinkedGroupsWarning not in told
+        assert sw.PoorFitWarning not in told
 
     def test_a_negative_type_weight_links(self, dataset, cc_times):
         """Sets without a cutoff use it with its size, as with 1."""
@@ -77,7 +77,7 @@ class TestUnlinkedGroups:
             *(run(hdd, dataset, cc_times, iterations=[row]) for row in rows),
             strict=True,
         )
-        assert sw.UnlinkedGroupsWarning not in told[0] | told[1]
+        assert sw.PoorFitWarning not in told[0] | told[1]
         depth = [o.origins.query("preferred")["depth"].to_numpy() for o in out]
         np.testing.assert_allclose(*depth, rtol=1e-12)  # (rounding)
 
@@ -86,12 +86,12 @@ class TestUnlinkedGroups:
         rank = pd.Series(range(12), index=dataset.truth["event_id"])
         a, b = (cc_times[f"event_id_{k}"].map(rank) // 2 for k in (1, 2))
         _, told = run(hdd, dataset, cc_times[a == b], min_obs=0)
-        assert "(groups of 2, 2, 2, 2, 2, ... events)" in told[sw.UnlinkedGroupsWarning]
+        assert "(groups of 2, 2, 2, 2, 2, ... events)" in told[sw.PoorFitWarning]
 
     def test_groups_kept_apart_are_quiet(self, dataset, apart, cc_times):
         for dt, clusters in ((cc_times, 1), (apart, 2)):
             out, told = run(hdd, dataset, dt)
-            assert sw.UnlinkedGroupsWarning not in told
+            assert sw.PoorFitWarning not in told
             assert out.origins.query("preferred")["cluster"].nunique() == clusters
         out, told = run(grow, dataset, apart, **WIDE)
         assert out.origins.query("preferred")["cluster"].nunique() == 2

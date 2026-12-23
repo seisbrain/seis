@@ -134,7 +134,7 @@ def write_folder(spool, folder, writer: _bindings.Writer, name) -> None:
     """Each patch to a file of its own (`seis.Spool.write()`)."""
     from seis.core import _warn  # (it imports pandas)
     from seis.core._progress import Progress
-    from seis.warnings import PatchSkippedWarning
+    from seis.warnings import FileSkippedWarning
 
     outside(spool._raw.root, [folder])
     extension = writer.extension
@@ -182,7 +182,7 @@ def write_folder(spool, folder, writer: _bindings.Writer, name) -> None:
         (k, error), *_ = failed
         raise _bindings.of_patch(k, error) from None
     _warn.warn_events(
-        PatchSkippedWarning,
+        FileSkippedWarning,
         "not written, as they could not be read or processed, or the format does "
         "not hold them",
         [str(_bindings.of_patch(k, error)) for k, error in failed],

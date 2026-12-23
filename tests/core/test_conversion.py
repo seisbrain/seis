@@ -29,7 +29,7 @@ from seis.core import _keys, to_obspy
 from seis.core import _pydantic as sc
 from seis.core import tables as T
 from seis.test.reference import _events as E
-from seis.warnings import AdjustedWarning, DuplicateWarning, EventSkippedWarning
+from seis.warnings import AdjustedWarning, DataSkippedWarning, EventSkippedWarning
 
 T0 = UTCDateTime("2024-05-01T12:00:00.123456")
 CORE = pathlib.Path(T.__file__).parent
@@ -236,7 +236,7 @@ class TestNeverAbort:
         plain.picks.append(copy.deepcopy(plain.picks[0]))  # the same id again
         rid = plain.picks[0].resource_id.id
         with pytest.warns(
-            DuplicateWarning,
+            DataSkippedWarning,
             match=rf"picks {re.escape(rid)} \(event smi:local/awkward/2\)",
         ):
             t = T.to_tables(cat)
@@ -257,12 +257,12 @@ class TestNeverAbort:
         with warnings.catch_warnings():
             warnings.simplefilter("error", EventSkippedWarning)
             with pytest.warns(
-                DuplicateWarning, match=rf"magnitudes {rid} \(event {eid}\)"
+                DataSkippedWarning, match=rf"magnitudes {rid} \(event {eid}\)"
             ):
                 t = T.to_tables(cat)
             assert len(t.events) == len(cat)
             assert t.magnitudes["resource_id"].tolist() == [mag.resource_id.id]
-            with pytest.warns(DuplicateWarning):
+            with pytest.warns(DataSkippedWarning):
                 picks = E.pick_table(cat)
         assert set(picks["event_index"]) == set(range(len(cat)))
 

@@ -21,8 +21,8 @@ from seis.core._params import Defaults, method_params, reject_unknown
 from seis.core.times import to_datetime64
 from seis.pick import _catalog as C
 from seis.warnings import (
+    MissingWaveformWarning,
     PickSkippedWarning,
-    StationSkippedWarning,
 )
 
 DEFAULTS = Defaults(_pick.DEFAULTS)
@@ -418,7 +418,7 @@ def trigger(
 
     Warns
     -----
-    ChannelSkippedWarning
+    MissingWaveformWarning
         For channels without a channel code, which are left out unless
         ``phases`` has the component ``""``.
     """
@@ -840,7 +840,7 @@ def ar_aic(waveforms, **params) -> pd.DataFrame:
     overlap it most, and the three are trimmed to their common span.
     Components are paired sample by sample, up to half a sample apart; they
     must have one sampling rate. Groups without that are left out with a
-    `StationSkippedWarning`.
+    `MissingWaveformWarning`.
 
     Parameters
     ----------
@@ -867,7 +867,7 @@ def ar_aic(waveforms, **params) -> pd.DataFrame:
 
     Warns
     -----
-    StationSkippedWarning
+    MissingWaveformWarning
         For groups left out (no vertical and two horizontals at the same
         time, or components of different sampling rates).
 
@@ -894,14 +894,14 @@ def ar_aic(waveforms, **params) -> pd.DataFrame:
     lanes = _lanes.lanes(waveforms)
     found, skipped = _stations(lanes)
     _warn.warn_events(
-        StationSkippedWarning,
+        MissingWaveformWarning,
         "left out: no vertical and two horizontals at the same time",
         skipped,
         noun="station(s)",
     )
     spans = [(group, lanes.common(group)) for group in found]
     _warn.warn_events(
-        StationSkippedWarning,
+        MissingWaveformWarning,
         "left out: components of different sampling rates (resample them first), or "
         "no time they all share",
         [lanes.ids[group[0]] for group, span in spans if span is None],

@@ -31,12 +31,9 @@ from seis.core._params import Defaults, reject_unknown
 from seis.core.velocity import _check_density, _checked_1d, velocity_at
 from seis.source import _catalog as C
 from seis.warnings import (
-    ChannelSkippedWarning,
-    EnergyFailedWarning,
     FitFailedWarning,
-    MagnitudeFailedWarning,
+    MissingWaveformWarning,
     ResponseWarning,
-    SpectrumSkippedWarning,
 )
 
 # Citations shared by the functions that use the same equations
@@ -900,7 +897,7 @@ def spectra(
         phase. ``spec.select(station="S01")`` takes the spectra of a station,
         ``spec.select(combined=spec.get_array("combined"))`` the combined
         ones. Windows without a spectrum are left out with a
-        `SpectrumSkippedWarning`.
+        `MissingWaveformWarning`.
 
     Examples
     --------
@@ -993,7 +990,7 @@ def _spectra_patch(rows, out, phase) -> Patch:
     status = out["status"]
     ok = status == 0
     _warn.warn_events(
-        SpectrumSkippedWarning,
+        MissingWaveformWarning,
         "have no spectrum (see seis.source.SPECTRUM_STATUS)",
         [
             f"{m['event_id']}:{m['network']}.{m['station']}.{m['location']}."
@@ -1309,7 +1306,7 @@ def fit_spectra(
         without an energy (energy status other than 0, most often 3: the
         noise integral is at least the signal's) keep their other
         parameters, with NaN energy, Me and apparent stress, and are
-        named in one `EnergyFailedWarning`.
+        named in one `FitFailedWarning`.
 
     Notes
     -----
@@ -1444,7 +1441,7 @@ def fit_spectra(
     )
     lost = table[(table["status"] == 0) & (table["energy_status"] != 0)]
     _warn.warn_events(
-        EnergyFailedWarning,
+        FitFailedWarning,
         "have no radiated energy, Me or apparent stress "
         "(see seis.source.ENERGY_STATUS)",
         named(lost, "energy_status"),
@@ -1692,7 +1689,7 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr=None):
     -------
     obspy.core.event.Catalog, pydantic catalog or EventTables
         The catalog, of the kind of ``catalog``, with the magnitudes.
-        Events without a magnitude raise a `MagnitudeFailedWarning`.
+        Events without a magnitude raise a `FitFailedWarning`.
     """
     good, par, weights = _averages(fits, _n_iqr(n_iqr))
     T.check_input(catalog)
@@ -1701,7 +1698,7 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr=None):
     par = par[par["event_id"].isin(refs.index)]
     has = np.isfinite(par["mw"].to_numpy(dtype=np.float64))
     lost = set(refs.index) - set(par.loc[has, "event_id"])
-    _warn.warn_events(MagnitudeFailedWarning, "have no moment magnitude", sorted(lost))
+    _warn.warn_events(FitFailedWarning, "have no moment magnitude", sorted(lost))
     par = par[has]
     ids = par["event_id"].to_numpy(dtype=object)
     origin_ids = refs.loc[ids, "resource_id"].to_numpy(dtype=object)
@@ -2036,7 +2033,7 @@ def local_magnitudes(
     channel on the first listed that holds this window without a missing sample;
     a channel of which no record holds that pick is left out with a
     `MissingWaveformWarning`, and one whose peak is less than ``min_snr`` times
-    that of the noise before P with a `ChannelSkippedWarning`. A channel's ML is
+    that of the noise before P with a `MissingWaveformWarning`. A channel's ML is
     `local_magnitude()` at the hypocentral distance; a station's the mean of its
     channels; the event's the mean of its stations after rejecting outliers beyond
     ``n_iqr`` interquartile ranges, with the standard deviation as its uncertainty, none
@@ -2199,7 +2196,7 @@ def local_magnitudes(
     table.loc[known, "snr"] = out["amplitude"][known] / noise
     weak = (table["status"] == 0) & (table["snr"] < min_snr)
     _warn.warn_events(
-        ChannelSkippedWarning,
+        MissingWaveformWarning,
         f"with a peak less than {min_snr:g} times that of the noise before P left out",
         [
             f"{r.network}.{r.station}.{r.location}.{r.channel} "
@@ -2263,7 +2260,7 @@ def _event_local_magnitudes(tables, refs, good: pd.DataFrame, k: float | None):
     keep = np.isfinite(s["value"])
     ids = np.asarray(events, dtype=object)
     lost = sorted(set(refs.index) - set(ids[keep]))
-    _warn.warn_events(MagnitudeFailedWarning, "have no local magnitude", lost)
+    _warn.warn_events(FitFailedWarning, "have no local magnitude", lost)
     # Each channel's weight: its station's share over the station's channels.
     stations["weight"] = s["weight"] / stations["size"].to_numpy()
     stations["event_ml"] = s["value"][codes]

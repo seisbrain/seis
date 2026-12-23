@@ -18,7 +18,7 @@ from seis.associate.real import io as rio
 from seis.core.geo import gps2dist_azimuth
 from seis.core.velocity import layered_model
 from seis.warnings import (
-    MissingElevationWarning,
+    AdjustedWarning,
     MissingStationWarning,
     PickSkippedWarning,
 )
@@ -252,7 +252,7 @@ class TestTables:
             )
         assert len(assignments) and not {0, 1, 2} & set(assignments["pick_idx"])
         nan = st.assign(elevation=st["elevation"].mask(first))
-        with pytest.warns(MissingElevationWarning, match=r"^1 station"):
+        with pytest.warns(AdjustedWarning, match=r"^1 station"):
             same, _ = real.associate_tables(pk.iloc[3:], nan, (VP, VS), **FAST)
         pd.testing.assert_frame_equal(same, events)
 

@@ -39,9 +39,9 @@ from seis.locate.hypoinverse import (
 from seis.test.reference import hypoinverse as reference
 from seis.test.reference.hypoinverse.formats import PhaseLine
 from seis.warnings import (
-    DuplicateWarning,
+    AdjustedWarning,
+    DataSkippedWarning,
     LocationFailedWarning,
-    MissingElevationWarning,
     MissingStationWarning,
     PickSkippedWarning,
     SeisWarning,
@@ -339,15 +339,15 @@ def test_events_without_ids_get_one(dataset):
 
 def test_repeated_pick_id_uses_the_first(dataset):
     # A pick appended twice is used once (the core keeps the first of a
-    # repeated resource id, with a DuplicateWarning); the event is located
+    # repeated resource id, with a DataSkippedWarning); the event is located
     # as without the copy. Before the migration the copy was left out as a
     # duplicate pick of its channel, with a DuplicatePickWarning.
     cat = to_obspy(dataset.catalog)
     base = run(cat, dataset)
     cat[1].picks.append(copy.deepcopy(cat[1].picks[0]))
-    with pytest.warns(DuplicateWarning, match="smi:local/pick/1/0") as rec:
+    with pytest.warns(DataSkippedWarning, match="smi:local/pick/1/0") as rec:
         out = run(cat, dataset)
-    assert [r.category for r in rec] == [DuplicateWarning]
+    assert [r.category for r in rec] == [DataSkippedWarning]
     assert [len(e.origins) for e in out] == [2] * len(cat)
     got, want = out[1].preferred_origin(), base[1].preferred_origin()
     assert (got.time, got.latitude, got.longitude, got.depth) == (
@@ -506,10 +506,10 @@ def test_a_channel_without_coordinates_is_missing(dataset):
     bad = stations.copy()
     bad.loc[row, "elevation"] = np.nan
     with warnings.catch_warnings():
-        warnings.simplefilter("error", MissingElevationWarning)
+        warnings.simplefilter("error", AdjustedWarning)
         locate(cat, bad, dataset.model)
     bad.loc[stations["station"] == first.station_code, "elevation"] = np.nan
-    with pytest.warns(MissingElevationWarning, match=r"^1 station.*XX\.S000$"):
+    with pytest.warns(AdjustedWarning, match=r"^1 station.*XX\.S000$"):
         out = locate(cat, bad, dataset.model)
     same = locate(cat, stations, dataset.model)[0].preferred_origin()
     assert out[0].preferred_origin().latitude == same.latitude

@@ -22,7 +22,7 @@ from shared import env_flag, restated
 
 import seis
 import seis.waveform as wf
-from seis.warnings import MissingWindowWarning
+from seis.warnings import MissingWaveformWarning
 
 RATE = 100.0
 T0 = UTCDateTime(2024, 3, 1, 12, 0, 0, 123456)
@@ -233,7 +233,7 @@ def test_matching_by_seed_id_band_location_and_time():
         ]
     )
     with warnings.catch_warnings(record=True) as rec:
-        warnings.simplefilter("always", MissingWindowWarning)
+        warnings.simplefilter("always", MissingWaveformWarning)
         out = cut(obspy.Stream(traces), picks, pre=0.1, post=0.1)
     [w] = rec
     assert str(w.message) == (
@@ -256,7 +256,7 @@ def test_matching_by_seed_id_band_location_and_time():
     # Traces of a pick table with a location: matched to it only.
     loc = pd.DataFrame([pick_row(t0 + 2.0, location="10")])
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", MissingWindowWarning)
+        warnings.simplefilter("ignore", MissingWaveformWarning)
         only = cut(obspy.Stream(traces), loc, pre=0.1, post=0.1)
     assert [w.labels["location"] for w in only] == ["10"]
 
@@ -277,7 +277,7 @@ def test_ambiguous_missing_and_outside_traces_warn_once_and_are_dropped():
         ]
     )
     with warnings.catch_warnings(record=True) as rec:
-        warnings.simplefilter("always", MissingWindowWarning)
+        warnings.simplefilter("always", MissingWaveformWarning)
         out = cut(obspy.Stream([long, short, edge]), picks, pre=0.3, post=1)
     [w] = rec
     assert str(w.message) == (
@@ -291,7 +291,7 @@ def test_ambiguous_missing_and_outside_traces_warn_once_and_are_dropped():
     # Picks without an event id are each an event of their own.
     anonymous = picks.drop(columns=["event_id"]).iloc[2:4]
     with warnings.catch_warnings(record=True) as rec:
-        warnings.simplefilter("always", MissingWindowWarning)
+        warnings.simplefilter("always", MissingWaveformWarning)
         none = wf.trim_to(short, anonymous, pre=0.1, post=0.1)
     assert len(none) == 0 and len(rec) == 1
 
@@ -304,7 +304,7 @@ def test_one_warning_for_all_reasons_and_any_channel_counts():
         [pick_row(T0 + 1, event="e1"), pick_row(T0 + 2, channel="HHN", event="e2")]
     )
     with warnings.catch_warnings(record=True) as rec:
-        warnings.simplefilter("always", MissingWindowWarning)
+        warnings.simplefilter("always", MissingWaveformWarning)
         out = wf.trim_to(obspy.Stream(traces), picks, pre=0.1, post=0.1)
     assert len(out) == 0
     [w] = rec
@@ -327,7 +327,7 @@ def test_trim_to_errors():
         wf.trim_to(st, picks)  # pre and post are required
     assert len(wf.trim_to(st, picks, pre=np.int64(1), post=np.float32(1))) == 3
     # No picks at all: every trace warned about and dropped.
-    with pytest.warns(MissingWindowWarning, match="3 trace"):
+    with pytest.warns(MissingWaveformWarning, match="3 trace"):
         assert len(wf.trim_to(st, picks.iloc[:0], pre=1, post=1)) == 0
     assert len(wf.trim_to(obspy.Stream(), picks, pre=1, post=1)) == 0
     # A clustering: of this stream only, and without phase.

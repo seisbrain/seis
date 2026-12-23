@@ -78,7 +78,7 @@ FUNCTIONS = {
 
 
 @pytest.mark.parametrize("name", FUNCTIONS)
-@pytest.mark.filterwarnings("ignore::seis.warnings.SpectrumSkippedWarning")
+@pytest.mark.filterwarnings("ignore::seis.warnings.MissingWaveformWarning")
 class TestSameValues:
     def check(self, name, waveforms, stream):
         got, want = FUNCTIONS[name](waveforms), FUNCTIONS[name](stream)

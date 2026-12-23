@@ -28,11 +28,10 @@ from seis.core import tables as T
 from seis.source import isola
 from seis.source.isola import core
 from seis.warnings import (
-    CoarseStoreWarning,
     EventSkippedWarning,
     MissingWaveformWarning,
     PoorFitWarning,
-    ShortWindowWarning,
+    RiskySettingWarning,
 )
 
 NAMES = "ABCDE"
@@ -151,11 +150,11 @@ def test_the_window_must_be_given():
 
 
 def test_a_given_window_that_ends_before_the_s_waves():
-    (message,) = run(dataset().stream, window_length=11.5)[1][ShortWindowWarning]
+    (message,) = run(dataset().stream, window_length=11.5)[1][RiskySettingWarning]
     # an S wave from 8 km depth takes 10.0 s to the nearest station; the records'
     # first samples are 0.4 s after the origin time
     assert "(11.4 s; 3 of 5 stations)" in message and "window_length=" in message
-    assert ShortWindowWarning not in run(dataset().stream, window_length=30.0)[1]
+    assert RiskySettingWarning not in run(dataset().stream, window_length=30.0)[1]
 
 
 def test_errors_of_the_centroid_are_not_below_its_grid():
@@ -355,7 +354,7 @@ def test_coarse_nodes_are_judged_in_the_band(freqmax, coarse):
         duration=60.0,
     )
     _, said = run(records(), store=store, freqmax=freqmax, window_length=40.0)
-    assert (CoarseStoreWarning in said) == coarse
+    assert (RiskySettingWarning in said) == coarse
 
 
 def test_a_density_in_g_cm3_is_refused():

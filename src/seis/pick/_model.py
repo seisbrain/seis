@@ -21,9 +21,9 @@ from seis.core.select import NSLC
 from seis.pick import weights as W
 from seis.pick._channels import lanes_for
 from seis.warnings import (
-    ModelComponentsWarning,
-    ModelDataSkippedWarning,
-    ModelPreprocessingWarning,
+    AdjustedWarning,
+    MissingWaveformWarning,
+    RiskySettingWarning,
 )
 
 #: The names SeisBench gives the models' outputs (``PhaseNet_P``).
@@ -352,7 +352,7 @@ def _warn_input(out: dict) -> None:
         items = [f"{c} ({n:.0f} s)" for c, n in out["mismatching_records"]]
         skipped.append(_warn.warning_message(what, items, noun="channel(s)"))
     if skipped:
-        _warn.warn(ModelDataSkippedWarning, "; ".join(skipped))
+        _warn.warn(MissingWaveformWarning, "; ".join(skipped))
     adjusted = [
         text
         for flag, text in (
@@ -366,9 +366,9 @@ def _warn_input(out: dict) -> None:
         if out[flag]
     ]
     if adjusted:
-        _warn.warn(ModelPreprocessingWarning, "; ".join(adjusted))
+        _warn.warn(AdjustedWarning, "; ".join(adjusted))
     _warn.warn_events(
-        ModelComponentsWarning,
+        RiskySettingWarning,
         "have both 1 and N (or 2 and E) components, taken as one instrument "
         "(select one, or pass flexible_horizontal_components=False)",
         out["both_horizontals"],
@@ -566,20 +566,19 @@ def model_pick(waveforms, model="phasenet", *, weights=None, **params) -> pd.Dat
 
     Warns
     -----
-    ModelDataSkippedWarning
+    MissingWaveformWarning
         For fragments shorter than the model's window or misaligned (not
         annotated) and overlapping traces of one channel that disagree
         (left out).
-    ModelPreprocessingWarning
-        For a band-pass that reaches a trace's Nyquist frequency (applied
-        as a high-pass) and a resampling that leaves a single sample.
-    ModelComponentsWarning
-        For stations with both 1 and N (or 2 and E) components, taken as
-        one instrument.
-    ChannelSkippedWarning
         For channels left out: those without a channel code, whose component
         is not known, and those sampled at 2 Hz or less, in which the models
         find nothing.
+    AdjustedWarning
+        For a band-pass that reaches a trace's Nyquist frequency (applied
+        as a high-pass) and a resampling that leaves a single sample.
+    RiskySettingWarning
+        For stations with both 1 and N (or 2 and E) components, taken as
+        one instrument.
 
     The first three are what SeisBench warns about. There is one warning per
     kind and call.
@@ -666,9 +665,9 @@ def model_detection(
 
     Warns
     -----
-    ModelDataSkippedWarning, ModelPreprocessingWarning
+    MissingWaveformWarning, AdjustedWarning
         As `model_pick()`.
-    ModelComponentsWarning, ChannelSkippedWarning
+    RiskySettingWarning, MissingWaveformWarning
         As `model_pick()`.
 
     Notes
@@ -738,9 +737,9 @@ def model_characteristic(
 
     Warns
     -----
-    ModelDataSkippedWarning, ModelPreprocessingWarning
+    MissingWaveformWarning, AdjustedWarning
         As `model_pick()`.
-    ModelComponentsWarning, ChannelSkippedWarning
+    RiskySettingWarning, MissingWaveformWarning
         As `model_pick()`.
 
     Notes

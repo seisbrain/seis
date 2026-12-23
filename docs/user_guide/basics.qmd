@@ -46,13 +46,13 @@ A `seis.Patch` is the channels of one record over time, as an array with labelle
 
 ## Stations
 
-An inventory (`seis.Inventory` or `obspy.Inventory`), or a DataFrame with `network`, `station`, `latitude`, `longitude` and `elevation` (m), optionally `location`, `channel`, `depth` (burial depth, m) and the epoch's `start_date` and `end_date`. Picks at unknown stations are left out with a `MissingStationWarning`; a station without an elevation is taken at sea level, with a `MissingElevationWarning`.
+An inventory (`seis.Inventory` or `obspy.Inventory`), or a DataFrame with `network`, `station`, `latitude`, `longitude` and `elevation` (m), optionally `location`, `channel`, `depth` (burial depth, m) and the epoch's `start_date` and `end_date`. Picks at unknown stations are left out with a `MissingStationWarning`; a station without an elevation is taken at sea level, with an `AdjustedWarning`.
 
 Every program finds a pick's receiver with the same rule (`seis.core.stations.StationLookup`): a pick is at the first listed channel that fits its codes and is open at its time; if none fits, at the first listed channel of its station that is open then, else at the first listed.
 
 - **Codes:** a pick's empty location or channel code fits every one, and `HH`, as a pick of a deep-learning model names its instrument, fits `HHZ`; a channel with exactly the pick's codes comes first. The pick keeps its own codes.
-- **Several positions:** a `StationPositionWarning` names the stations whose sensors are more than 1 m apart and whose picks do not say which one they are of. Give codes and times to the picks, or leave the other sensors out of the stations.
-- **One position per station:** GrowClust, HypoDD, Octo, REAL and `seis.locate.invert_velocity_model` take that of the station's first listed channel, with a `StationPositionWarning` where others are elsewhere. For a station that was moved, give an inventory of the time of your data. NonLinLoc has one position per location code, that of the receiver of its first pick.
+- **Several positions:** an `AdjustedWarning` names the stations whose sensors are more than 1 m apart and whose picks do not say which one they are of. Give codes and times to the picks, or leave the other sensors out of the stations.
+- **One position per station:** GrowClust, HypoDD, Octo, REAL and `seis.locate.invert_velocity_model` take that of the station's first listed channel, with an `AdjustedWarning` where others are elsewhere. For a station that was moved, give an inventory of the time of your data. NonLinLoc has one position per location code, that of the receiver of its first pick.
 - **Elevation:** the receiver is at the station elevation less the channel's burial depth (`seis.core.stations.receiver_elevation`), in every program that uses elevations (HASH's takeoff tables are for receivers at the surface, as in HASH; Octo's PyOcto-compatible classes take your station table as PyOcto does).
 
 ## Velocity models and grids

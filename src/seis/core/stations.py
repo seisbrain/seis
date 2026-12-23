@@ -9,7 +9,7 @@ the first listed channel of its station that is open then, else at the first
 listed. An empty location or channel code of a pick fits every one, and the
 beginning of a code fits it (``HH`` fits ``HHZ``); a channel with just the
 pick's codes comes before these. One
-`seis.warnings.StationPositionWarning` names the stations where the choice
+`seis.warnings.AdjustedWarning` names the stations where the choice
 matters: the channels it was made from are more than `POSITION_TOLERANCE`
 apart. Programs with one position per station take that of its first listed
 channel (`first_channels()`), with such a warning too. A channel without a
@@ -36,9 +36,8 @@ from seis.core._checks import floats, require_columns
 from seis.core._keys import is_inventory, isin, keys
 from seis.core.times import _checked_ns, _scalar_ns
 from seis.warnings import (
-    MissingElevationWarning,
+    AdjustedWarning,
     MissingStationWarning,
-    StationPositionWarning,
 )
 
 if TYPE_CHECKING:
@@ -100,7 +99,7 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
         of the sensor, 0 where missing), start_date and end_date
         (``datetime64[ns]``, NaT where open or outside its range), one row
         per channel epoch. Rows repeating a channel and start date are
-        left out, with a `seis.warnings.StationPositionWarning` if
+        left out, with an `seis.warnings.AdjustedWarning` if
         they are at another position.
 
     Raises
@@ -129,7 +128,7 @@ def _channel_rows(stations: StationsLike) -> pd.DataFrame:
         )
         moved = _off_first(df, pd.factorize(epoch)[0])
         _warn.warn_events(
-            StationPositionWarning,
+            AdjustedWarning,
             "listed twice for one epoch at different positions; the first listed kept",
             _seed_ids(df[moved & repeated]),
             noun="channel(s)",
@@ -366,9 +365,9 @@ def at_sea_level(rows: pd.DataFrame, names: list[str] | None = None) -> pd.DataF
 
 
 def warn_sea_level(stations: Iterable[str]) -> None:
-    """One `seis.warnings.MissingElevationWarning` counting ``stations``."""
+    """One `seis.warnings.AdjustedWarning` counting ``stations``."""
     _warn.warn_events(
-        MissingElevationWarning,
+        AdjustedWarning,
         "without an elevation taken at sea level",
         stations,
         noun="station(s)",
@@ -436,13 +435,13 @@ def split_positions(key, rows: pd.DataFrame) -> list:
 
 def warn_split_positions(key, rows: pd.DataFrame, what: str) -> None:
     """
-    One `seis.warnings.StationPositionWarning` naming the ``key``
+    One `seis.warnings.AdjustedWarning` naming the ``key``
     values (one per row of ``rows``, which have latitude, longitude,
     elevation and depth) whose rows are at more than one position, for a
     program with one position per ``what`` that uses the first.
     """
     _warn.warn_events(
-        StationPositionWarning,
+        AdjustedWarning,
         f"with sensors or epochs at different positions; one position per {what}, "
         "the first listed, used (to change it, leave the others out of stations)",
         [str(k).replace("\x00", ".") for k in split_positions(key, rows)],
@@ -481,8 +480,8 @@ def station_table(stations: StationsLike) -> pd.DataFrame:
     Return one row per network and station.
 
     The coordinates are those of the first channel listed for the station;
-    a station with channels or epochs at different positions gives a
-    `seis.warnings.StationPositionWarning`.
+    a station with channels or epochs at different positions gives an
+    `seis.warnings.AdjustedWarning`.
 
     Parameters
     ----------
@@ -582,7 +581,7 @@ class StationLookup:
         numpy.ndarray
             Each row's row of ``self.channels`` (int64), -1 where its station
             has no channel with a latitude and longitude. One
-            `seis.warnings.StationPositionWarning` names the stations with
+            `seis.warnings.AdjustedWarning` names the stations with
             sensors at several positions and rows that do not say which.
         """
         n = len(rows)
@@ -610,7 +609,7 @@ class StationLookup:
                 if unsaid.any():
                     vague.append(station.replace("\x00", "."))
         _warn.warn_events(
-            StationPositionWarning,
+            AdjustedWarning,
             "with sensors or epochs at different positions, and data that do not "
             "say which: these are placed at the first listed channel",
             vague,

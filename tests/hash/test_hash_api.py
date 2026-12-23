@@ -42,14 +42,12 @@ from seis.source.hash import (
 )
 from seis.source.hash._catalog import MISSING_RAY_HINT, collect
 from seis.warnings import (
-    DepthClampedWarning,
-    DuplicateWarning,
+    AdjustedWarning,
+    DataSkippedWarning,
     EventSkippedWarning,
-    MechanismFailedWarning,
-    MissingRayWarning,
+    FitFailedWarning,
     MissingStationWarning,
     PoorFitWarning,
-    RatioSkippedWarning,
     SeisWarning,
 )
 
@@ -348,7 +346,7 @@ def test_picks_use_the_coordinates_of_their_channel(dataset):
     assert mechanisms(got) == want
     # The decoy coordinates change the results, so the check above has teeth.
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", MechanismFailedWarning)
+        warnings.simplefilter("ignore", FitFailedWarning)
         moved = focal_mechanisms(dataset.catalog, decoy, dataset.model, **kw)
     assert mechanisms(moved) != want
 
@@ -381,7 +379,7 @@ def test_sp_ratios(dataset):
             n_trials=2,
         )
     assert len(record) == 2
-    assert one_warning(record, RatioSkippedWarning) == (
+    assert one_warning(record, DataSkippedWarning) == (
         f"3 S/P ratio(s) not positive numbers left out: {eid} XX.S000 (-1.0), "
         f"{eid} XX.S001 (0.0), {eid} XX.S002 (nan)"
     )
@@ -435,7 +433,7 @@ def test_missing_ratios_of_nullable_types_are_skipped(dtype):
     plain.loc[3, "sp_ratio"], nullable.loc[3, "sp_ratio"] = np.nan, pd.NA
     found = []
     for table in (plain, nullable):
-        with pytest.warns(RatioSkippedWarning, match=r"^1 S/P ratio.*XX\.S005"):
+        with pytest.warns(DataSkippedWarning, match=r"^1 S/P ratio.*XX\.S005"):
             cat = focal_mechanisms(
                 ds.catalog, ds.inventory, ds.model, sp_ratios=table, n_trials=2
             )
@@ -575,7 +573,7 @@ def test_missing_onset_and_distance(with_arrivals):
             assert not any(counts), (onset, counts)
     assert both[None] == both["impulsive"] != both["emergent"]
     # Distances: none within 1000 m, unless missing.
-    with pytest.warns(MechanismFailedWarning):
+    with pytest.warns(FitFailedWarning):
         far = focal_mechanisms(base, max_station_distance=1000.0, **kw)
     assert not any(ev.focal_mechanisms for ev in far)
     cat = base.copy()
@@ -659,13 +657,13 @@ def test_infinite_uncertainties_fail_the_event(dataset, with_arrivals, value):
     cat = to_obspy(with_arrivals.catalog)[:2]
     cat[0].preferred_origin().arrivals[0].takeoff_angle_errors.uncertainty = value
     invalid = rf"{cat[0].resource_id} \(F: {STATUS[4]}\)"
-    with pytest.warns(MechanismFailedWarning, match=invalid):
+    with pytest.warns(FitFailedWarning, match=invalid):
         out = focal_mechanisms(cat, n_trials=8)
     assert not out[0].focal_mechanisms and out[1].focal_mechanisms
     cat = to_obspy(dataset.catalog)[:2]
     cat[0].preferred_origin().depth_errors.uncertainty = value
     invalid = rf"{cat[0].resource_id} \(F: {STATUS[4]}\)"
-    with pytest.warns(MechanismFailedWarning, match=invalid):
+    with pytest.warns(FitFailedWarning, match=invalid):
         out = focal_mechanisms(cat, dataset.inventory, dataset.model, n_trials=8)
     assert not out[0].focal_mechanisms and out[1].focal_mechanisms
 
@@ -714,9 +712,9 @@ def test_repeated_pick_ids_keep_the_first(dataset):
     want = mechanisms(focal_mechanisms(dataset.catalog[:2], *args, n_trials=6))
     cat = to_obspy(dataset.catalog)[:2]
     cat[0].picks.append(cat[0].picks[0].copy())
-    with pytest.warns(DuplicateWarning, match="repeat a resource id") as rec:
+    with pytest.warns(DataSkippedWarning, match="repeat a resource id") as rec:
         out = focal_mechanisms(cat, *args, n_trials=6)
-    assert {w.category for w in rec} == {DuplicateWarning}  # nothing else
+    assert {w.category for w in rec} == {DataSkippedWarning}  # nothing else
     assert all(want) and mechanisms(out) == want
 
 
@@ -821,9 +819,9 @@ def test_warnings(dataset):
     assert f"{ids[2]} (below the takeoff tables)" in skipped
     assert f"{ids[3]} (origin without latitude, longitude or depth)" in skipped
     assert f"{cat[5].resource_id} (no origin)" in skipped
-    failed = one_warning(record, MechanismFailedWarning)
+    failed = one_warning(record, FitFailedWarning)
     assert failed == f"1 event(s) without a mechanism: {ids[0]} (F: {STATUS[1]})"
-    clamped = one_warning(record, DepthClampedWarning)
+    clamped = one_warning(record, AdjustedWarning)
     assert clamped.startswith(
         f"1 event(s) with trial depths below the takeoff tables: {ids[1]} ("
     )
@@ -831,7 +829,7 @@ def test_warnings(dataset):
     assert out[1].focal_mechanisms
     assert not out[2].focal_mechanisms and not out[3].focal_mechanisms
     # Gaps: E, with the measured gaps and their limits.
-    with pytest.warns(MechanismFailedWarning, match=r"\(E: azimuthal or takeoff") as w:
+    with pytest.warns(FitFailedWarning, match=r"\(E: azimuthal or takeoff") as w:
         focal_mechanisms(
             dataset.catalog[:1],
             dataset.inventory,
@@ -1059,7 +1057,7 @@ def test_arrival_details(with_arrivals):
     origin.arrivals[0].takeoff_angle = None
     p_picks[2].polarity = "undecidable"
     origin.arrivals[1].takeoff_angle_errors.uncertainty = 1.0
-    with pytest.warns(MissingRayWarning) as record:
+    with pytest.warns(DataSkippedWarning) as record:
         out = focal_mechanisms(cat, n_trials=1)
     assert out[0].focal_mechanisms[0].station_polarity_count == count - 2
     pick = next(p for p in p_picks if p.resource_id == origin.arrivals[0].pick_id)
@@ -1073,8 +1071,8 @@ def test_arrival_details(with_arrivals):
 def test_sp_ratios_without_a_ray_or_an_event_warn(with_arrivals):
     """
     With given rays, S/P ratios at stations without an arrival ray are left
-    out with a MissingRayWarning; ratios of no event in the catalog with a
-    RatioSkippedWarning. Ratios of an event the run skips are not reported
+    out with one DataSkippedWarning, ratios of no event in the catalog with
+    another. Ratios of an event the run skips are not reported
     again.
     """
     cat = to_obspy(with_arrivals.catalog)[:2]
@@ -1090,20 +1088,17 @@ def test_sp_ratios_without_a_ray_or_an_event_warn(with_arrivals):
     )
     with pytest.warns(SeisWarning) as record:
         out = focal_mechanisms(cat, sp_ratios=ratios, n_trials=2)
-    assert {w.category for w in record} == {
-        EventSkippedWarning,
-        MissingRayWarning,
-        RatioSkippedWarning,
-    }
-    assert len(record) == 3
-    assert one_warning(record, MissingRayWarning) == (
+    assert sorted(w.category.__name__ for w in record) == [
+        "DataSkippedWarning",
+        "DataSkippedWarning",
+        "EventSkippedWarning",
+    ]
+    assert {str(w.message) for w in record if w.category is DataSkippedWarning} == {
         "1 observation(s) without an arrival ray at their station left out: "
-        f"{eid} XX.NOPE" + MISSING_RAY_HINT
-    )
-    assert one_warning(record, RatioSkippedWarning) == (
+        f"{eid} XX.NOPE" + MISSING_RAY_HINT,
         "2 S/P ratio(s) of no event in the catalog left out: "
-        "smi:local/elsewhere XX.S000, other XX.S001"
-    )
+        "smi:local/elsewhere XX.S000, other XX.S001",
+    }
     assert "S/P ratios 1," in out[0].preferred_focal_mechanism().comments[0].text
 
 
@@ -1246,18 +1241,18 @@ def test_one_sided_polarities_warn():
     """All-dilatational polarities (a mine collapse) still give graded
     mechanisms; one warning says what they constrain (Green River case
     study). A double couple gives none."""
-    from seis.warnings import PolarityCoverageWarning
+    from seis.warnings import PoorFitWarning
 
     ds = make_synthetic(n_events=3, seed=1)
     with warnings.catch_warnings():
-        warnings.simplefilter("error", PolarityCoverageWarning)
+        warnings.simplefilter("error", PoorFitWarning)
         focal_mechanisms(ds.catalog, ds.inventory, ds.model)
     implosion = to_obspy(ds.catalog)
     for event in implosion:
         for p in event.picks:
             if p.phase_hint == "P":
                 p.polarity = "negative"
-    with pytest.warns(PolarityCoverageWarning, match="almost all of one sign") as got:
+    with pytest.warns(PoorFitWarning, match="almost all of one sign") as got:
         focal_mechanisms(implosion, ds.inventory, ds.model)
     assert len(got) == 1
     assert re.search(r"\((\d+) of \1 down\)", str(got[0].message))
@@ -1265,7 +1260,7 @@ def test_one_sided_polarities_warn():
 
 def test_narrow_takeoff_rings_warn():
     from seis.source.hash.core import _warn_coverage
-    from seis.warnings import PolarityCoverageWarning
+    from seis.warnings import PoorFitWarning
 
     out = {
         "status": np.array([0, 0, 1]),
@@ -1275,7 +1270,7 @@ def test_narrow_takeoff_rings_warn():
         "used_takeoff": np.array([27.0, 35.0, 30.0, 20.0, 90.0, 140.0, 30, 31]),
     }
     polarity = np.array([1, -1, 1, -1, 1, -1, 1, 1])
-    with pytest.warns(PolarityCoverageWarning, match="ring") as got:
+    with pytest.warns(PoorFitWarning, match="ring") as got:
         _warn_coverage(out, polarity)
     assert len(got) == 1  # the failed event c is not checked
     assert str(got[0].message).endswith(": a (27-35 deg)")

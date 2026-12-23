@@ -19,7 +19,7 @@ from seis import io as sio
 from seis.core.velocity import layered_model, layered_to_grid
 from seis.greens import hspec96
 from seis.test import assert_runs_on_seis_pool
-from seis.warnings import WavenumberCapWarning
+from seis.warnings import RiskySettingWarning
 
 MEDIUM = {"vp": 6000.0, "vs": 3464.0, "density": 2700.0}
 COMPONENTS = greens.MOMENT_COMPONENTS + greens.FORCE_COMPONENTS
@@ -561,14 +561,14 @@ def test_warns_where_the_wavenumber_cap_limits_the_statics():
     kw = dict(source_depths=[0.0, 8000.0], receiver_depths=[0.0])
     kw |= dict(components=["ZVF", "RVF"], duration=10.0)
     message = r"^1 depth pair\(s\) \(source/receiver, m\) end .* the cap\): 0/0$"
-    with pytest.warns(WavenumberCapWarning, match=message) as record:
+    with pytest.warns(RiskySettingWarning, match=message) as record:
         out = hspec96.compute_arrays(
             model, distances=[500.0, 2000.0], sampling_rate=10.0, **kw
         )
     assert [w.filename for w in record] == [__file__]
     assert out["cap_limited"].tolist() == [[True], [False]]
     # two blocks, both limited: one warning
-    with pytest.warns(WavenumberCapWarning, match=message) as record:
+    with pytest.warns(RiskySettingWarning, match=message) as record:
         store = hspec96.compute(
             model,
             distances=[500.0, 1000.0, 2000.0],
@@ -578,7 +578,7 @@ def test_warns_where_the_wavenumber_cap_limits_the_statics():
     assert len(store) == 2
     assert [w.filename for w in record] == [__file__]
     with warnings.catch_warnings():
-        warnings.simplefilter("error", WavenumberCapWarning)
+        warnings.simplefilter("error", RiskySettingWarning)
         out = hspec96.compute_arrays(
             model, distances=[2000.0], sampling_rate=10.0, **kw
         )

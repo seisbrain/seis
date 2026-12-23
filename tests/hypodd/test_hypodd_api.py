@@ -26,17 +26,14 @@ from seis.core.tables import to_tables
 from seis.core.velocity import layered_model, layered_to_grid
 from seis.warnings import (
     AdjustedWarning,
-    DifferentialTimeSkippedWarning,
+    DataSkippedWarning,
     DuplicatePickWarning,
-    DuplicateWarning,
     EventSkippedWarning,
     LocationFailedWarning,
-    MissingElevationWarning,
     MissingStationWarning,
     MissingWaveformWarning,
     PickSkippedWarning,
     SeisWarning,
-    StationPositionWarning,
 )
 
 
@@ -499,7 +496,7 @@ def test_one_position_per_station(dataset):
     for listed, place in (([old, new], old), ([new, old], new)):
         alone = pd.concat([place[place["station"] == table["station"][0]], table])
         want = run(alone.drop_duplicates(["station", "channel"]))
-        with pytest.warns(StationPositionWarning, match="1 station.*: XX") as record:
+        with pytest.warns(AdjustedWarning, match="1 station.*: XX") as record:
             both = run(pd.concat(listed, ignore_index=True))
         assert len(record) == 2  # (the pairs' stations, and the relocation's)
         for a, b in zip(both, want, strict=True):
@@ -519,7 +516,7 @@ def two_sensors(table):
 
 def _first_sensor_used(run, stations):
     """The result of ``run(stations)``, whose one warning names 16 stations."""
-    with pytest.warns(StationPositionWarning) as record:
+    with pytest.warns(AdjustedWarning) as record:
         out = run(stations)
     assert len(record) == 1
     assert re.match(
@@ -602,7 +599,7 @@ def test_pairs_of_picks_on_two_sensors_are_used(dataset):
         kw = dict(differential_times=dt, min_obs=0) | {
             "max_centroid_distance": SMALL["max_centroid_distance"]
         }
-        with pytest.warns(StationPositionWarning, match="the first listed, used"):
+        with pytest.warns(AdjustedWarning, match="the first listed, used"):
             out = hypodd.relocate_tables(tables, both, dataset.model, **kw)
         selection = out.attrs["selection"]
         assert selection["ct_kept"] + selection["cc_kept"] == n
@@ -681,7 +678,7 @@ def test_stations_without_an_elevation_are_at_sea_level(dataset):
             dataset.catalog, stations, dataset.model, differential_times=rows, **SMALL
         )
 
-    with pytest.warns(MissingElevationWarning, match=rf"^1 station.*: {name}$"):
+    with pytest.warns(AdjustedWarning, match=rf"^1 station.*: {name}$"):
         out = relocate(lost, dt)
     sea = table.assign(elevation=table["elevation"].mask(first, 0.0))
     pd.testing.assert_frame_equal(out, relocate(sea, dt))
@@ -918,7 +915,7 @@ def test_unknown_differential_time_rows_are_dropped(dataset):
         )
     by_kind = {str(w.message).split()[3]: str(w.message) for w in record}
     events, stations = by_kind["of"], by_kind["at"]
-    assert [w.category for w in record].count(DifferentialTimeSkippedWarning) == 1
+    assert [w.category for w in record].count(DataSkippedWarning) == 1
     # A row of an unknown event at an unknown station counts once, as of an
     # unknown event.
     assert events.startswith("4 differential time(s) of unknown or left-out")
@@ -1273,13 +1270,13 @@ def test_times_out_of_range(dataset):
 
 def test_repeated_pick_ids_keep_the_first(dataset):
     """A pick repeating a pick id of its event is left out with the shared
-    DuplicateWarning (the same selection as before, which kept the first
+    DataSkippedWarning (the same selection as before, which kept the first
     per station and phase)."""
 
     catalog = to_obspy(dataset.catalog)
     catalog[0].picks.append(catalog[0].picks[0].copy())
     catalog[0].picks[-1].time += 0.5
-    with pytest.warns(DuplicateWarning):
+    with pytest.warns(DataSkippedWarning):
         dt = hypodd.ph2dt_differential_times(catalog, dataset.inventory, **PH)
     base = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **PH)
     pd.testing.assert_frame_equal(dt, base)

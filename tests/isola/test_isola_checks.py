@@ -322,7 +322,7 @@ def test_records_shorter_than_the_default_window():
     out, said = run(dataset().stream, window_length=None)
     assert not len(out.focal_mechanisms)
     (message,) = said[MissingWaveformWarning]
-    assert "window_length= sets its length" in message and "0: 512 s)" in message
+    assert "(window_length= sets it)" in message and "0: 512 s)" in message
 
 
 @pytest.mark.parametrize(("freqmax", "coarse"), [(0.1, False), (0.45, True)])

@@ -205,8 +205,8 @@ OTHER_RATE = (
 
 #: Why a station whose records end too early, or begin too late, is not used.
 TOO_SHORT = (
-    "whose records do not cover the window, which starts at the origin time: "
-    "window_length= sets its length"
+    "whose records do not cover the window from the origin time on, of the length "
+    "given here (window_length= sets it)"
 )
 
 #: Why a sensor of a station that is used is not.

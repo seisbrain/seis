@@ -2,7 +2,7 @@
 title: "REAL"
 ---
 
-`seis.associate.real.associate` puts the picks of many stations together into events: around the station of each P pick it tries a grid of sources, keeps the one that explains the most picks, and refines its location (Rapid Earthquake Association and Location) [@zhang2019real]. Its defaults are those of LOC-FLOW for machine-learning picks [@zhang2022locflow]. Background, validation and licence: [About REAL](../about/real.qmd).
+`seis.associate.real.associate` puts the picks of many stations together into events: around the station of each P pick it tries a grid of sources, keeps the one that explains the most picks, and refines its location (Rapid Earthquake Association and Location) [@zhang2019real]. Its defaults are for the picks of machine-learning pickers. Background, validation and licence: [About REAL](../about/real.qmd).
 
 ## Associate a pick table {#example}
 
@@ -11,7 +11,7 @@ import seis.associate.real as real
 import seis.locate.hypoinverse as hypo
 from seis import core, examples
 
-ex = examples.load()
+ex = examples.load()  # (ex.truth has the true events)
 picks = ex.catalog.picks.drop(columns="event_id")  # picks without events
 events = real.associate(picks, ex.inventory, ex.model, search_radius=40_000.0)
 print(len(events.events), "events,", len(events.picks), "of", len(picks), "picks")
@@ -19,29 +19,40 @@ located = hypo.locate(events, ex.inventory, ex.model)
 cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
 ```
 
-- **Picks:** a table with `network`, `station`, `phase_hint` and `time`, as the pickers of [`seis.pick`](pick.qmd) give it. P and S first arrivals count (`Pg`, `Sn` ...); a warning counts the others. P picks alone will do, S picks alone will not.
+- **Picks:** a table with `network`, `station`, `phase_hint` (P or S; rename a column `phase`) and `time`, as the pickers of [`seis.pick`](pick.qmd) give it. P and S first arrivals count (`Pg`, `Sn` ...); a warning counts the others. P picks alone will do, S picks alone will not.
 - **`probability`**, a column of the picks, decides which of two close picks of a station and phase counts, and nothing else. The `strength` of `pick.model_pick` and of SeisBench's pickers is one: `picks.rename(columns={"strength": "probability"})`. That of the classic pickers is not.
 - **Stations:** an inventory, or a table with `network`, `station`, `latitude`, `longitude` and `elevation`. Two sensors of a station count as one. Where they are at different positions, the station is at its first listed channel, with an `AdjustedWarning`: leave the others out of the stations to change it.
 - **Velocity model:** a [1D model](io.qmd#read-and-write-velocity-models), its file, or constant velocities, `(6000.0, 3500.0)` (m/s).
-- **[Result](#result):** event tables, each event with an origin and its picks.
+- **[Result](#result):** event tables, each event with an origin and its picks. The origins are rough: locate the events, as here. `located.origins` then has two origins of each event, and `located.origins.query("preferred")` the located ones.
 
 ## Choose the main options {#options}
 
 | Option | Default | Meaning |
 |---|---|---|
-| `search_radius` | none | How far (m) from the station of the first P pick the event may be: about the distance between stations, such as 40000 for a regional network. |
+| `search_radius` | none | How far (m) from the station of the first P pick the event may be: [choose it](#search-radius) for your network. |
 | `horizontal_spacing` | a fifth of `search_radius` | Horizontal spacing (m) of the sources tried. |
 | `max_depth`, `depth_spacing` | 20000, 2000 | Deepest source tried (m below sea level; the first is at 0) and the spacing. Deeper events come out at `max_depth`, or not at all: a `SearchEdgeWarning` counts them. |
 | `min_picks` | 8 | Fewest picks of an event, P and S together. The option that matters most: [choose it](octo.qmd#shifted-picks) for your network. |
-| `min_p_picks`, `min_s_picks` | 3, 0 | Fewest P and S picks of an event. |
-| `max_time_spread` | 0.5 | Largest standard deviation (s) of the origin times that the picks give. An `EventSkippedWarning` counts the events lost to it: raise it to 2 where the sources tried are more than some 8 km apart. |
-| `max_station_distance` | the extent of the network | Farthest station (m) whose picks count. |
+| `min_p_picks`, `min_s_picks` | 3, 0 | Fewest P and S picks of an event (Octo counts stations). |
+| `max_rms` | 0.5 | Largest scatter (s) of the origin times that the picks give, about their median. An `EventSkippedWarning` counts the events lost to it: raise it to 2 where the sources tried are more than some 8 km apart. |
+| `max_station_distance` | the extent of the network | Farthest station (m) whose picks count, more the nearer they are. `inf` is no limit, and gives all stations nearly the same weight. |
 
 The other parameters of REAL go in `settings` by its own names, only those you change: `settings={"tint": 10.0}`. [All settings](#settings).
 
-- **Run time** grows with the number of sources tried for every P pick, about `(2 * search_radius / horizontal_spacing + 1)**2 * (max_depth / depth_spacing + 1)`. Keep the spacing coarse: the refined location is not bound to it.
 - **STA/LTA picks:** REAL's demo is stricter, with `min_picks=12` and `settings={"dtps": 0.2, "nrt": 1.0, "drt": 0.25, "nxd": 0.2}`.
-- **Is `min_picks` high enough?** Shift the picks of each station at random and associate again, [as with Octo](octo.qmd#shifted-picks). Every event found is then false, and many of them mean that `min_picks` is too low; few do not prove that the catalog is clean.
+
+### Choose `search_radius` {#search-radius}
+
+The first P pick of an event is mostly that of its nearest station, so `search_radius` has to be the largest distance of an event from its nearest station. Inside the network that is about the distance between stations, its width over the square root of their number: 25 km for 16 stations over 100 km. For events outside, take as far as you want to search. With a larger one the sources tried are farther apart: give `horizontal_spacing` too, 5 to 8 km for a regional network. Each halving of it makes the run four times as long.
+
+### Check `min_picks`
+
+[Shift the picks](octo.qmd#shifted-picks) of each station at random, and associate them again: every event found is then false.
+
+```python
+chance = real.associate(shifted, ex.inventory, ex.model, search_radius=40_000.0)
+print(len(chance.events), "events from shifted picks")
+```
 
 ## Read the result {#result}
 
@@ -58,7 +69,7 @@ The other parameters of REAL go in `settings` by its own names, only those you c
 | `resource_id` of `picks`, `pick_id` of `arrivals` | The pick, by the id that it has in your table. |
 | `time_residual`, `distance`, `azimuth` | Of an arrival: observed less predicted time (s), degrees of arc and degrees from north. |
 
-The id joins the result to your pick table, for the columns that events do not have, such as a picker's `strength`, as [with Octo](octo.qmd#result).
+The id joins the result to your pick table, for the columns that events do not have, such as a picker's `strength`, as [with Octo](octo.qmd#result). A table without ids needs them before it goes to `associate`: `picks["resource_id"] = [f"pick/{i}" for i in range(len(picks))]`.
 
 Picks of no event leave without a warning. Look at them: many good picks among them are the first sign of a wrong velocity model.
 
@@ -66,6 +77,52 @@ Picks of no event leave without a warning. Look at them: many good picks among t
 left = picks[~picks["resource_id"].isin(events.picks["resource_id"])]
 print(len(left), "picks of no event")
 ```
+
+## Settings {#settings}
+
+The parameters of `settings=` with REAL's names, velocities in m/s, times in s and angles in degrees. `seis.associate.real.SETTINGS` has the defaults. Give only those you change; a wrong name is an error, and so is one that has no effect in the run.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `tint` | 0 | Of two events closer in time (s), one is left out: the one with fewer picks near it. Never less than `nrt` times the time of S across a cell of the grid, so that 0 leaves out close events too. |
+| `gap` | 360 | Largest azimuthal gap (degrees) of an event; 360 is no limit. |
+| `nxd` | None | Largest distance of the nearest station from an event, its depth included, as a share of `max_station_distance`; None: no limit. |
+| `nrt` | 1.2 | Width of the time windows in which a source finds its picks, in units of the time across a cell of the grid. |
+| `drt` | 0 | The P picks within so many windows of an event start no search of their own; with 0 only its first. |
+| `dtps` | 0.1 | An S pick is at least so much (s) after the station's P pick. |
+| `rsel` | 4 | The final picks of an event are within so many standard deviations of their times. |
+| `rweig` | 0.85 | Smallest mean weight of an event's picks, which falls with the distance of the station. |
+| `rnps` | 2 | `rweig` counts for events of at most so many times `min_picks` picks. |
+| `vp0` | None | Average P velocity (m/s), from which the time windows follow; None: that of a vertical ray from `max_depth` to sea level. |
+| `vs0` | None | The same for S. |
+| `s_vp0` | None | P velocity (m/s) between sea level and the stations; None: `vp0`, whether given or not. |
+| `s_vs0` | None | The same for S; None: `vs0`. |
+| `ielev` | True | Use the elevations of the stations. |
+| `latref0` | None | Search around this latitude (degrees) and `lonref0`, not the station of the first P pick. |
+| `lonref0` | None | The longitude (degrees), with `latref0`. |
+| `SAnum` | 1000 | Trials of the refined location; 0 leaves the event at the source tried. |
+| `SAcoef` | 0.99 | How slowly the trials close in. |
+| `seed` | 0 | Seed of the trials. |
+
+: Settings of REAL {tbl-colwidths="[20,12,68]"}
+
+## Coming from REAL
+
+| REAL | `real.associate` |
+|---|---|
+| the options `-R`, `-V`, `-S`, `-D` and `-G` | [options and settings](../about/real.qmd#command-line), in m and m/s |
+| one pick file per station and phase, s after midnight | a pick table with datetimes; `probability` is the weight |
+| `nxd` 0.5 unless given | no limit unless given |
+| relocation seeded from the clock | reproducible relocation (`seed`) |
+| table rows one step out, the last P pick never initiates, picks skipped while deleting | fixed; `real.legacy.associate` has them |
+| magnitude from pick amplitudes | `seis.source` |
+| at most 500 stations and 20000 picks a station; one month of picks | no limits |
+
+Details: [About REAL](../about/real.qmd).
+
+## Read and write REAL's files
+
+`seis.associate.real.io` reads REAL's inputs as seis tables (`read_stations`, `read_picks` with the day of the picks, `read_travel_time_table`) and its outputs (`read_catalog_sel`, `read_phase_sel`, `read_hypoloc_sa`, `read_hypophase`), and writes the inputs (`write_stations`, `write_picks`, `write_travel_time_table`), all in SI units with times as `datetime64`.
 
 ## Run REAL command lines {#run-real-command-lines}
 
@@ -80,59 +137,5 @@ compat.run("station.dat", "pickdir", "ttdb.txt",
 ```
 
 The options are REAL's strings in REAL's units, read as REAL reads them; the association is REAL's exactly. `catalog_sel.txt` and `phase_sel.txt` hold the grid locations, `hypolocSA.dat` and `hypophase.dat` the refined ones (the input of HypoDD's ph2dt). seis does not compute REAL's magnitudes: use `seis.source`.
-
-## Read and write REAL's files
-
-`seis.associate.real.io` reads REAL's inputs as seis tables (`read_stations`, `read_picks` with the day of the picks, `read_travel_time_table`) and its outputs (`read_catalog_sel`, `read_phase_sel`, `read_hypoloc_sa`, `read_hypophase`), and writes the inputs (`write_stations`, `write_picks`, `write_travel_time_table`), all in SI units with times as `datetime64`.
-
-## Coming from REAL
-
-| REAL | `real.associate` |
-|---|---|
-| `-R` rx/rh/dx/dh (degrees, km; 0.1 degrees are 11119 m) | `search_radius`, `max_depth`, `horizontal_spacing`, `depth_spacing` (m) |
-| `-R` tint/gap, latref0/lonref0 | [`settings`](#settings) |
-| `-R` GCarc0 | `max_station_distance` |
-| `-V` vp0/vs0/s_vp0/s_vs0/ielev (km/s) | `velocity_model`, and `settings` (m/s) |
-| `-S` np0/ns0/nps0/std0 | `min_p_picks`, `min_s_picks`, `min_picks`, `max_time_spread` |
-| `-S` npsboth0 | none: `min_picks` does its work |
-| `-S` dtps/nrt/drt/nxd/rsel | `settings` |
-| `-D` year/month/day/latitude | the times of the picks; the stations' mean latitude |
-| `-G` and `ttdb.txt` | made from the velocity model |
-| one pick file per station and phase, s after midnight | a pick table with datetimes; `probability` is the weight |
-| `nxd` 0.5 unless given | no limit unless given |
-| relocation seeded from the clock | reproducible relocation (`seed`) |
-| table rows one step out, the last P pick never initiates, picks skipped while deleting | fixed; `real.legacy.associate` has them |
-| magnitude from pick amplitudes | `seis.source` |
-| at most 500 stations and 20000 picks a station; one month of picks | no limits |
-
-Details: [About REAL](../about/real.qmd).
-
-## Settings {#settings}
-
-The parameters of `settings=` with REAL's names, velocities in m/s, times in s and angles in degrees. `seis.associate.real.SETTINGS` has the defaults. Give only those you change; a wrong name is an error.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `tint` | 0 | Of two events closer in time (s), one is left out: the one with fewer picks near it. No effect below `nrt` times the window of S. |
-| `gap` | 360 | Largest azimuthal gap (degrees) of an event; 360 is no limit. |
-| `nxd` | None | Largest distance of the nearest station from an event, its depth included, as a share of `max_station_distance`. |
-| `nrt` | 1.2 | Width of the time windows in which a source finds its picks, in units of the time across a cell of the grid. |
-| `drt` | 0 | The P picks within so many windows of an event start no search of their own; with 0 only its first. |
-| `dtps` | 0.1 | An S pick is at least so much (s) after the station's P pick. |
-| `rsel` | 4 | The final picks of an event are within so many standard deviations of their times. |
-| `rweig` | 0.85 | Smallest mean weight of an event's picks, which falls with the distance of the station. |
-| `rnps` | 2 | `rweig` counts for events of at most so many times `min_picks` picks. |
-| `vp0` | None | Average P velocity (m/s), from which the time windows follow; None: that of a vertical ray from `max_depth` to sea level. |
-| `vs0` | None | The same for S. |
-| `s_vp0` | None | P velocity (m/s) between sea level and the stations; None: `vp0`. |
-| `s_vs0` | None | The same for S; None: `vs0`. |
-| `ielev` | True | Use the elevations of the stations. |
-| `latref0` | None | Search around this latitude (degrees) and `lonref0`, not the station of the first P pick. |
-| `lonref0` | None | The longitude (degrees), with `latref0`. |
-| `SAnum` | 1000 | Trials of the refined location; 0 leaves the event at the source tried. |
-| `SAcoef` | 0.99 | How slowly the trials close in. |
-| `seed` | 0 | Seed of the trials. |
-
-: Settings of REAL {tbl-colwidths="[20,12,68]"}
 
 ## References

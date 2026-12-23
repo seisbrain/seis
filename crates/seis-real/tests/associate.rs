@@ -273,20 +273,21 @@ fn tables_are_read_by_coordinates() {
     let l = case.run(&one_out, &legacy).unwrap();
     assert_eq!(l.events.len(), 8);
     // a cutoff beyond the table: REAL cuts it to the table (REAL.c:316);
-    // the default mode refuses it rather than change a value given
+    // the default mode takes it as given
     let far = Config {
         association_cutoff_distance: Some(50.0),
         ..c.clone()
     };
-    assert!(matches!(case.run(&at_zero, &far), Err(RealError::Config(m)) if m.contains("beyond")));
-    // the table's own reach, rounded apart: taken
-    let reach = table(0.0).extent().0;
-    let edge = Config {
-        association_cutoff_distance: Some(reach * (1.0 + 1e-12)),
-        ..c.clone()
-    };
-    let at_edge = case.run(&at_zero, &edge).unwrap();
-    assert_eq!(at_edge.resolved.association_cutoff_distance, reach);
+    let beyond = case.run(&at_zero, &far).unwrap();
+    assert_eq!(beyond.events.len(), 8);
+    assert_eq!(beyond.resolved.association_cutoff_distance, 50.0);
+    // a station beyond the table has no predicted time, and no pick
+    let mut rows = table(0.0).rows().to_vec();
+    rows.retain(|r| r.distance < 0.35);
+    let short = Model::Table(Arc::new(Table::new(rows, None, false).unwrap()));
+    let near = case.run(&short, &far).unwrap();
+    let count = |d: &Association| d.events.iter().map(|e| e.picks.len()).sum::<usize>();
+    assert!(count(&near) < count(&beyond));
     // last nodes a little off the spacing's (float32 coordinates, within
     // the grid check's tolerance): their own values are the reach and the
     // deepest node, which a cutoff and a max_depth may name

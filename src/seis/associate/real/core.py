@@ -19,12 +19,12 @@ from seis.associate._picks import (
 from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._checks import each
+from seis.core._checks import each, floats, positive
 from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.geo import azimuthal_gaps, gps2dist_azimuth
 from seis.core.stations import StationsLike, receiver_elevation
 from seis.core.velocity import _checked_1d, velocity_at
-from seis.taup import LIMITS, travel_time_table
+from seis.taup import travel_time_table
 from seis.warnings import EventSkippedWarning, PickSkippedWarning
 
 #: The parameters of the binding that are options of `associate()`.
@@ -36,7 +36,7 @@ _OPTIONS = (
     "min_picks",
     "min_p_picks",
     "min_s_picks",
-    "max_time_spread",
+    "max_rms",
 )
 
 SETTINGS = Defaults({k: v for k, v in _real.DEFAULTS.items() if k not in _OPTIONS})
@@ -108,30 +108,49 @@ def _windows(model: pd.DataFrame, max_depth: float) -> dict[str, float]:
     }
 
 
+def _reach(places: pd.DataFrame, params: dict) -> float:
+    """
+    How far (m) a station may be from a place where REAL looks for an event: its
+    grid is ``search_radius`` wide on each side of a station, or of ``latref0``
+    and ``lonref0``, and the refined location goes two of its steps further.
+    """
+    lat, lon = places["latitude"].to_numpy(), places["longitude"].to_numpy()
+    each("stations.latitude", lat, np.abs(lat) <= 90, "must be between -90 and 90")
+    # Two stations are no farther apart than twice the farthest from any point.
+    angle = np.radians(lon)
+    middle = np.degrees(np.arctan2(np.sin(angle).sum(), np.cos(angle).sum()))
+    farthest = 2 * gps2dist_azimuth(lat.mean(), middle, lat, lon)[0].max()
+    centres = lat
+    if params.get("latref0") is not None:
+        centre = params["latref0"], params["lonref0"]
+        centres = np.array(centre[:1])
+        farthest = gps2dist_azimuth(*centre, lat, lon)[0].max()
+    step = params["horizontal_spacing"] or params["search_radius"] / 5
+    half = params["search_radius"] + 3 * step
+    # (its width in longitude is that of the stations' mean latitude)
+    nearest = max(np.abs(centres).min() - half / _M_PER_DEGREE, 0.0)
+    wide = np.cos(np.radians(nearest)) / np.cos(np.radians(lat.mean()))
+    return min(farthest + half * np.hypot(1.0, max(wide, 1.0)), 180 * _M_PER_DEGREE)
+
+
 def _times(model: pd.DataFrame, places: pd.DataFrame, params: dict, legacy: bool):
     """
     The binding's table of the travel times of a layered ``model``
     (`seis.taup.travel_time_table()`), as fine and as far as the search needs:
     nodes at half the spacing of the sources tried, whichever is smaller, down
-    to ``max_depth``, and out to where no station is farther from a source.
-    Between the nodes REAL corrects the times by their slownesses. Depths are
-    from sea level, so what the model has above it is left out: REAL moves the
-    stations there itself.
+    to ``max_depth`` and out to `_reach()`. Between the nodes REAL corrects the
+    times by their slownesses.
     """
-    model = model[model["depth"].shift(-1, fill_value=np.inf) > 0]
-    model = model.assign(depth=model["depth"].clip(lower=0.0))
     horizontal = params["horizontal_spacing"] or params["search_radius"] / 5
     spacing = min(horizontal, params["depth_spacing"]) / 2
-    # (no two stations are farther apart than twice the farthest from the first,
-    # and the corner of the grid of sources is within two radii of its middle)
-    lat, lon = places["latitude"].to_numpy(), places["longitude"].to_numpy()
-    each("stations.latitude", lat, np.abs(lat) <= 90, "must be between -90 and 90")
-    farthest = gps2dist_azimuth(lat[0], lon[0], lat, lon)[0].max()
-    reach, bottom = 2 * (farthest + params["search_radius"]), params["max_depth"]
-    if (reach / spacing + 2) * (bottom / spacing + 2) > LIMITS["max_queries"]:
+    reach, bottom = _reach(places, params), params["max_depth"]
+    if legacy:
+        # (REAL doesn't use the last 0.05 degrees of a table)
+        reach += 0.06 * _M_PER_DEGREE
+    if (reach / spacing + 2) * (bottom / spacing + 2) > _real.LIMITS["max_table_nodes"]:
         raise ValueError(
             "horizontal_spacing, depth_spacing: too small for travel times out to "
-            f"{reach:g} m and down to {bottom:g} m, got {2 * spacing:g} m"
+            f"{reach:.0f} m and down to {bottom:g} m, got {2 * spacing:g} m"
         )
     table = travel_time_table(
         model,
@@ -147,7 +166,7 @@ def _times(model: pd.DataFrame, places: pd.DataFrame, params: dict, legacy: bool
     for name in ("time", "ray_parameter"):
         columns += [_floats(p, name), _floats(s, name)]
     columns += [_vertical_slowness(p), _vertical_slowness(s)]
-    return _real.TravelTimeTable(*columns), float(table["distance"].max())
+    return _real.TravelTimeTable(*columns)
 
 
 #: REAL's last pick time (s after the midnight of its day, ``MAXTIME``).
@@ -155,25 +174,26 @@ _MAXTIME = 2_700_000.0
 
 
 def _weights(picks: pd.DataFrame) -> np.ndarray:
-    """The weight of each pick: its ``probability``, else 1."""
+    """The weight of each pick: its ``probability``, 1 where it has none."""
     if "probability" not in picks.columns:
         return np.ones(len(picks))
-    w = pd.to_numeric(picks["probability"], errors="coerce").to_numpy(dtype=float)
-    return np.where(np.isfinite(w), w, 1.0)
+    w = floats(picks["probability"], "picks.probability")
+    each("picks.probability", w, ~np.isinf(w), "must be finite, or missing")
+    return np.where(np.isnan(w), 1.0, w)
 
 
 def _warn_events(out: dict) -> None:
     """One `EventSkippedWarning` for the candidate events of a binding's result
-    that were left out by ``nxd`` or ``max_time_spread``, and one
+    that were left out by ``nxd`` or ``max_rms``, and one
     `SearchEdgeWarning` for events at the deepest depth searched."""
     resolved, n = out["resolved"], len(out["time"])
     far, spread = resolved["n_too_far"], resolved["n_spread"]
     lost = far + spread
     if lost:
         rules = {
-            "nearest station beyond nxd times the stations' extent": far,
-            "spread of the origin times above max_time_spread (raise it, or give a "
-            "finer horizontal_spacing)": spread,
+            "nearest station beyond nxd times max_station_distance": far,
+            "origin times of the picks apart by more than max_rms (raise it, or give "
+            "a finer horizontal_spacing)": spread,
         }
         reasons = "; ".join(f"{rule}: {k}" for rule, k in rules.items() if k)
         _warn.warn(
@@ -199,7 +219,7 @@ def associate(
     min_picks: int = 8,
     min_p_picks: int = 3,
     min_s_picks: int = 0,
-    max_time_spread: float = 0.5,
+    max_rms: float = 0.5,
     settings: Mapping | None = None,
 ) -> T.EventTables:
     """
@@ -235,15 +255,17 @@ def associate(
     depth_spacing : float, default 2000.0
         Vertical spacing (m) of the sources tried.
     max_station_distance : float, optional
-        Farthest station (m) from a source whose picks count; the extent of the
-        network if not given.
+        Farthest station (m) from a source whose picks count, more the nearer
+        they are; the extent of the network if not given. ``inf`` is no limit, and
+        gives all stations nearly the same weight.
     min_picks : int, default 8
         Fewest picks of an event, P and S together.
     min_p_picks, min_s_picks : int, default 3 and 0
         Fewest P picks and S picks of an event.
-    max_time_spread : float, default 0.5
-        Largest standard deviation (s) of the origin times that the picks of
-        an event give.
+    max_rms : float, default 0.5
+        Largest scatter (s) of the origin times that the picks of an event give:
+        the root of their mean squared difference from the median, over one less
+        than their number.
     settings : dict, optional
         REAL's other parameters by its own names, only those you change, such
         as ``{"tint": 10.0}``: see `SETTINGS`.
@@ -282,7 +304,7 @@ def associate(
         min_picks=min_picks,
         min_p_picks=min_p_picks,
         min_s_picks=min_s_picks,
-        max_time_spread=max_time_spread,
+        max_rms=max_rms,
     )
 
 
@@ -291,8 +313,14 @@ def run(
 ) -> T.EventTables:
     """`associate()`, or `legacy.associate()`; ``options`` go to the binding as
     they are."""
-    params = options | check_settings(settings, SETTINGS)
+    settings = check_settings(settings, SETTINGS)
+    if settings.get("SAnum") == 0:
+        check_settings(settings, SETTINGS, ("SAcoef", "seed"), "SAnum 0")
+    if settings.get("ielev") is False:
+        check_settings(settings, SETTINGS, ("s_vp0", "s_vs0"), "ielev False")
+    params = options | settings
     # Bad values fail before the picks are read.
+    positive("max_rms", params["max_rms"])
     _real.check_params(**params)
     if params["search_radius"] < _SHORTEST_RADIUS:
         raise ValueError(
@@ -301,6 +329,14 @@ def run(
         )
     if not isinstance(velocity_model, tuple | list):
         velocity_model = _checked_1d(velocity_model, "REAL", "give a 1D model")
+        # Depths are from sea level, so what the model has above it is left out:
+        # REAL moves the stations there itself.
+        velocity_model = velocity_model[
+            velocity_model["depth"].shift(-1, fill_value=np.inf) > 0
+        ]
+        velocity_model = velocity_model.assign(
+            depth=velocity_model["depth"].clip(lower=0.0)
+        )
         speeds = velocity_model[["vp", "vs"]].drop_duplicates()
         if len(speeds) == 1:
             velocity_model = tuple(speeds.iloc[0])
@@ -312,10 +348,7 @@ def run(
         return T.EventTables()
     if isinstance(velocity_model, pd.DataFrame):
         params = _windows(velocity_model, params["max_depth"]) | params
-        model, reach = _times(velocity_model, places, params, legacy_real)
-        if params["max_station_distance"] is not None:
-            # (no station is farther than the table reaches)
-            params["max_station_distance"] = min(params["max_station_distance"], reach)
+        model = _times(velocity_model, places, params, legacy_real)
     else:
         model = velocity_model
     seconds, phase, reference = relative_inputs(

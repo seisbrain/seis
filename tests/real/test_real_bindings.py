@@ -51,7 +51,7 @@ class TestSettings:
     def test_defaults(self):
         d = R.DEFAULTS
         assert (d["min_p_picks"], d["min_s_picks"], d["min_picks"]) == (3, 0, 8)
-        assert d["max_time_spread"] == 0.5 and d["drt"] == 0.0
+        assert d["max_rms"] == 0.5 and d["drt"] == 0.0
         assert d["max_depth"] == 20_000.0 and d["depth_spacing"] == 2_000.0
         # what no option with a default or setting is
         assert not {"search_radius", "legacy_real"} & d.keys()
@@ -72,7 +72,7 @@ class TestSettings:
             {"horizontal_spacing": 0.0},
             {"depth_spacing": np.nan},
             {"max_depth": -5.0},
-            {"max_time_spread": -1.0},
+            {"max_rms": -1.0},
             {"rsel": np.inf},
             {"SAcoef": 1.5},
             {"SAnum": 10**9},
@@ -90,19 +90,6 @@ class TestSettings:
 
 
 class TestTable:
-    def test_properties(self):
-        t = _table()
-        assert len(t) == 133 * 31 and t.regular
-        assert "TravelTimeTable(" in repr(t)
-        g = t.g()
-        assert g[0] == pytest.approx(132_000.0) and g[1] == pytest.approx(30_000.0)
-        gn = t.g(_native=True)
-        assert gn[1] == pytest.approx(30.0) and gn[0] == pytest.approx(132 / 111.19)
-
-    def test_given_g(self):
-        t = _table(g=(100_000.0, 20_000.0, 1_000.0, 1_000.0))
-        assert t.g()[0] == pytest.approx(100_000.0)
-
     def test_rejects(self):
         n = 133 * 31
         cols = [np.zeros(n)] * 8
@@ -117,10 +104,9 @@ class TestTable:
         v = np.ones(6)
         with pytest.raises(ValueError):
             R.TravelTimeTable(x, z, v, v, v, v, v, v, _native=True)
-        t = R.TravelTimeTable(
+        R.TravelTimeTable(
             x, z, v, v, v, v, v, v, g=(0.05, 1, 0.01, 1), _native=True, _irregular=True
         )
-        assert not t.regular
 
     def test_table_model_matches_homogeneous(self, case):
         a = _run(case, SAnum=0)

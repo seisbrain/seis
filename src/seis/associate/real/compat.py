@@ -115,7 +115,7 @@ def _settings(d, r, s, v) -> dict:
         "min_s_picks": s[1],
         "min_picks": s[2],
         "min_p_and_s_picks": s[3],
-        "max_time_spread": s[4],
+        "max_rms": s[4],
         "dtps": s[5],
         "nrt": s[6],
         "drt": s[7] if len(s) > 7 else 0.5,

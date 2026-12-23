@@ -61,7 +61,7 @@ def _settings(date: pd.Timestamp, latitude: float) -> tuple[str, str, str, str]:
     picks timed from the midnight of ``date`` and stations about ``latitude``."""
     options = inspect.signature(real.associate).parameters
     s = [options[k].default for k in ("min_p_picks", "min_s_picks", "min_picks")]
-    s += [0, options["max_time_spread"].default]
+    s += [0, options["max_rms"].default]
     s += [real.SETTINGS[k] for k in ("dtps", "nrt", "drt")]
     s += [NXD, real.SETTINGS["rsel"]]
     return (

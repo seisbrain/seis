@@ -140,7 +140,11 @@ class TestAssociate:
     @pytest.mark.parametrize(
         ("options", "match"),
         [
-            ({"max_time_spread": -1.0}, "max_time_spread"),
+            ({"max_rms": -1.0}, "max_rms"),
+            ({"max_rms": 0.0}, "^max_rms: must be finite and positive"),
+            ({"max_rms": np.inf}, "^max_rms: must be finite"),
+            ({"settings": {"SAnum": 0, "seed": 1}}, "seed.*SAnum 0"),
+            ({"settings": {"ielev": False, "s_vp0": 5e3}}, "s_vp0.*ielev False"),
             ({"horizontal_spacing": 0.0}, "horizontal_spacing"),
             ({"settings": {"gap": -1.0}}, "^gap: "),
             ({"settings": {"latref0": 42.0}}, "latref0.*lonref0"),
@@ -197,6 +201,10 @@ class TestAssociate:
         w = pk.assign(probability=np.where(np.arange(len(pk)) % 2, 0.5, np.nan))
         ev = real.associate(w, ds.inventory, V, **WIDE)
         assert len(ev.events) == 6
+        for bad, says in (("high", "must be numbers"), (np.inf, r"\[1\]: must be fin")):
+            values = [None, bad, *[0.5] * (len(pk) - 2)]
+            with pytest.raises(ValueError, match=f"^picks.probability.*{says}"):
+                real.associate(pk.assign(probability=values), ds.inventory, V, **WIDE)
 
     def test_quiet_for_clean_input(self, synthetic):
         ds, pk = synthetic
@@ -320,6 +328,55 @@ class TestVelocityModels:
                 pk, ds.inventory, LAYERS, max_station_distance=far, **WIDE
             )
             assert len(got.picks) == len(want.picks)
+
+    def test_the_cutoff_is_as_given(self, layered, monkeypatch):
+        """However far the table reaches: the weights follow from it."""
+        ds, pk = layered
+        cutoffs = []
+        binding = _real.associate
+
+        def spy(*args, **kwargs):
+            out = binding(*args, **kwargs)
+            cutoffs.append(kwargs["max_station_distance"])
+            return out
+
+        monkeypatch.setattr(_real, "associate", spy)
+        for far in (None, 1e6, np.inf):
+            real.associate(pk, ds.inventory, LAYERS, max_station_distance=far, **WIDE)
+        assert cutoffs == [None, 1e6, np.inf]
+
+    @pytest.mark.parametrize("far", [None, 300e3, np.inf])
+    def test_the_order_of_the_stations_changes_nothing(self, layered, far):
+        ds, pk = layered
+        st = core.station_table(ds.inventory)
+        options = WIDE | {"max_station_distance": far, "settings": {"rweig": 0.95}}
+        want = real.associate(pk, st, LAYERS, **options)
+        for order in (st.iloc[::-1], st.sort_values("longitude")):
+            got = real.associate(pk, order.reset_index(drop=True), LAYERS, **options)
+            pd.testing.assert_frame_equal(got.origins[ORIGIN], want.origins[ORIGIN])
+
+    def test_a_fixed_centre_far_from_the_stations(self):
+        """90 km from a network of 5 km: the table reaches both."""
+        size = {"station_radius": 5e3, "event_radius": 2e3}
+        ds = make_synthetic(n_events=4, n_stations=12, model=LAYERS, **size)
+        st = core.station_table(ds.inventory).assign(elevation=0.0)
+        centre = {"latref0": st["latitude"].mean(), "lonref0": st["longitude"].mean()}
+        away = st.assign(longitude=st["longitude"] + 1.0)
+        times = taup.travel_times(ds.catalog, away, LAYERS)
+        times["phase_hint"] = times["phase"].str[0].str.upper()
+        pk = times.groupby(
+            ["event_id", "station", "phase_hint"], as_index=False
+        ).first()
+        pk = pk.sample(frac=1.0, random_state=0).drop(columns=["event_id", "phase"])
+        out = real.associate(
+            pk,
+            away,
+            LAYERS,
+            search_radius=10e3,
+            max_station_distance=150e3,
+            settings=centre,
+        )
+        assert len(out.events) == 4 and len(out.picks) == len(pk)
 
     def test_other_models(self):
         for bad in (6000.0, layers_dataset(MODEL)):
@@ -463,14 +520,14 @@ class TestTables:
             assert np.isfinite(out["pick_residual"]).all()
             assert np.isfinite(out["rms"]).all()
 
-    def test_reach(self, table_case):
-        """The cutoff at the table's own reach, rounded apart in degrees."""
+    def test_beyond_the_table(self, table_case):
+        """The cutoff stays as given: a table that ends before it has no times
+        for the stations beyond, which take no part."""
         t = constant_table()
-        out = associate(*table_case, t, max_station_distance=150_000.0)
-        got = out["resolved"]["max_station_distance"]
-        assert got == pytest.approx(150_000.0)
-        with pytest.raises(ValueError, match="beyond the travel-time table"):
-            associate(*table_case, t, max_station_distance=151_000.0)
+        same = associate(*table_case, t, max_station_distance=150_000.0)
+        out = associate(*table_case, t, max_station_distance=151_000.0)
+        assert out["resolved"]["max_station_distance"] == pytest.approx(151_000.0)
+        assert len(out["time"]) == len(same["time"])
 
     def test_times_on_any_scale(self):
         """S picks at stations without a P pick count on any time scale

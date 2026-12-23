@@ -32,8 +32,8 @@ pub struct Config {
     /// Largest azimuthal gap (degrees; `GAPTH`).
     pub max_gap: f64,
     /// Only stations within this distance (degrees; `GCarc0`) take part.
-    /// Default the diagonal of the stations' extent, and at most the
-    /// table's largest distance less 0.05 degrees.
+    /// Default the diagonal of the stations' extent; with `legacy_real` at
+    /// most that and the table's largest distance less 0.05 degrees.
     pub association_cutoff_distance: Option<f64>,
     /// Latitude of a fixed grid centre (degrees), with `lonref0`; default the
     /// initiating station.
@@ -49,7 +49,7 @@ pub struct Config {
     /// Average S velocity (km/s; `vs0`), as `vp0`.
     pub vs0: Option<f64>,
     /// P velocity (km/s; `s_vp0`) of the station elevation correction.
-    /// Default the homogeneous model's P velocity, or `vp0` with a table.
+    /// Default `vp0`.
     pub surface_p_velocity: Option<f64>,
     /// S velocity (km/s; `s_vs0`), as `surface_p_velocity`.
     pub surface_s_velocity: Option<f64>,
@@ -206,7 +206,7 @@ impl Config {
             return err("min_picks: must be at least 1");
         }
         if !(non_negative(self.std0) && self.std0 < 1e7) {
-            return err("max_time_spread: must be finite, not negative and below 1e7 s");
+            return err("max_rms: must be finite, not negative and below 1e7 s");
         }
         if !self.dtps.is_finite() {
             return err("dtps: must be finite");

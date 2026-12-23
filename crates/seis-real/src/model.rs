@@ -300,7 +300,8 @@ pub enum Model {
 
 impl Model {
     /// The travel time (s) of `phase` to epicentral distance `distance`
-    /// (degrees) from depth `depth` (km), without the station term. `legacy`
+    /// (degrees) from depth `depth` (km), without the station term: NaN beyond
+    /// a table, whose last node serves half a step more. `legacy`
     /// reads the table row as REAL does (`round` for its initiating
     /// station): a row of zeros past the table's end, and NaN for a
     /// negative row or a NaN position.
@@ -322,6 +323,9 @@ impl Model {
                         None => return f64::NAN,
                     }
                 } else {
+                    if distance > t.reach.0 + t.grid.dx / 2.0 {
+                        return f64::NAN;
+                    }
                     t.nearest_row(distance, depth)
                 };
                 match phase {

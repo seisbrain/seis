@@ -33,7 +33,7 @@ def associate(
     min_picks: int = 8,
     min_p_picks: int = 3,
     min_s_picks: int = 0,
-    max_time_spread: float = 0.5,
+    max_rms: float = 0.5,
     settings: Mapping | None = None,
 ) -> T.EventTables:
     """
@@ -57,8 +57,8 @@ def associate(
         Farthest station (m) whose picks count.
     min_picks, min_p_picks, min_s_picks : int, default 8, 3 and 0
         The fewest picks of an event.
-    max_time_spread : float, default 0.5
-        Largest standard deviation (s) of the origin times.
+    max_rms : float, default 0.5
+        Largest scatter (s) of the origin times.
     settings : dict, optional
         REAL's other parameters.
 
@@ -80,7 +80,7 @@ def associate(
         min_picks=min_picks,
         min_p_picks=min_p_picks,
         min_s_picks=min_s_picks,
-        max_time_spread=max_time_spread,
+        max_rms=max_rms,
         legacy_real=True,
     )
 

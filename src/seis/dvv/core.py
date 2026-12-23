@@ -1,0 +1,378 @@
+"""Relative velocity changes (dv/v) by coda wave interferometry, in Rust (the
+crate ``seis-dvv``)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from types import MappingProxyType
+
+import numpy as np
+import pandas as pd
+
+from seis._seis import dvv as _dvv
+from seis.citations import cite
+from seis.core import _lanes, _warn
+from seis.core._params import Defaults, check_settings
+from seis.warnings import FitFailedWarning, RiskySettingWarning
+
+#: The parameters of the bindings that are options of the functions.
+_OPTIONS = ("lag_window", "side", "max_dvv", "window_length", "freqmin", "freqmax")
+
+SETTINGS = Defaults(
+    {
+        name: value
+        for of_method in _dvv.DEFAULTS.values()
+        for name, value in of_method.items()
+        if name not in _OPTIONS
+    }
+)
+"""
+The ``settings`` of the four functions and their defaults. Give only those that
+you change; the [guide](../user-guide/dvv.qmd#settings) says what each one does
+and which functions have it.
+"""
+
+STATUS = MappingProxyType(dict(_dvv.STATUS))
+"""What the ``status`` of a row means (0: measured)."""
+
+#: The status of a waveform whose samples aren't at the lags of the reference's.
+_MISMATCH = 6
+
+#: The columns of each method after ``seed_id``, ``starttime`` and ``patch``.
+_COLUMNS = {
+    "stretching": ("dvv", "dvv_error", "cc", "status"),
+    "mwcs": ("dvv", "dvv_error", "intercept", "coherence", "n_windows", "status"),
+    "wcc": ("dvv", "dvv_error", "intercept", "cc", "n_windows", "status"),
+    "dtw": ("dvv", "dvv_error", "intercept", "distance", "status"),
+}
+
+
+def _measure(
+    method, reference, current, zero_lag, settings, lag_window, **options
+) -> pd.DataFrame:
+    """The table of ``method``, a function of the binding."""
+    unused = SETTINGS.keys() - _dvv.DEFAULTS[method].keys()
+    params = options | check_settings(settings, SETTINGS, unused, method)
+    params["lag_window"] = tuple(float(lag) for lag in lag_window)
+    _dvv.check_params(method, **params)
+    one, lanes = (_lanes.lanes(given, lags=True) for given in (reference, current))
+    if len(one) != 1:
+        raise ValueError(
+            f"reference: must be one channel without gaps, got {len(one)} records"
+        )
+    lags, rate, npts = bool(one.lag[0]), float(one.rate[0]), int(one.npts[0])
+    if (lanes.lag != lags).any():
+        raise ValueError(
+            "current: must have lags or dates for its samples as reference has"
+        )
+    if lags != (zero_lag is None):
+        raise ValueError(
+            "zero_lag: must not be given, as the waveforms are at lags"
+            if lags
+            else "zero_lag: must be given for waveforms with dates, the time of zero "
+            "lag after the first sample (s)"
+        )
+    start_lag = one.start[0] * one.speed[0] / 1e9 if lags else -float(zero_lag)
+    # (zero lag must be at the same sample, to a hundredth of one)
+    zero, first = (x.start * x.rate * x.speed for x in (lanes, one))
+    match = _lanes.same_rate(lanes.rate, rate) & (lanes.npts == npts)
+    match &= ~lanes.lag | (np.abs(zero - first) <= 1e7)
+    if not match.any():
+        raise ValueError(
+            f"current: none of its {len(lanes)} waveforms has the {npts} samples of "
+            f"reference, at {rate:g} Hz and the same lags"
+        )
+    data = np.reshape(lanes.take(match).data, (-1, npts))
+    out = getattr(_dvv, method)(one.data[0], data, rate, start_lag, **params)
+    if method == "wcc" and options["max_dvv"] > out["safe_max_dvv"]:
+        safe = 0.995 * out["safe_max_dvv"]  # (no larger when rounded to 3 digits)
+        _warn.warn(
+            RiskySettingWarning,
+            f"max_dvv={options['max_dvv']:g} lets a window take the correlation peak "
+            f"of another period (cycle skipping); max_dvv={safe:.3g} keeps the search "
+            "of each within half a period",
+        )
+    # (a waveform is no measurement of itself, however well it fits)
+    out["dvv_error"] = np.where((data == one.data[0]).all(1), np.nan, out["dvv_error"])
+    start = lanes.start.view("datetime64[ns]")
+    if lags:  # (the dates that were correlated)
+        dates = pd.to_datetime(pd.Series(lanes.coordinate("starttime")))
+        start = dates.to_numpy("M8[ns]")
+    table = pd.DataFrame(
+        {
+            "seed_id": pd.array(lanes.ids, dtype="str"),
+            "starttime": start,
+            "patch": lanes.patch,
+        }
+    )
+    for name in _COLUMNS[method]:
+        fill = {"status": _MISMATCH, "n_windows": 0}.get(name, np.nan)
+        table[name] = np.full(len(lanes), fill, dtype=out[name].dtype)
+        table.loc[match, name] = out[name]
+    failed = table["status"][table["status"] != 0]
+    if len(failed):
+        reasons = "; ".join(
+            f"{n} {STATUS[code]}" for code, n in failed.value_counts(sort=False).items()
+        )
+        _warn.warn(
+            FitFailedWarning,
+            f"{len(failed)} of {len(table)} current trace(s) without a {method} dv/v: "
+            f"{reasons}",
+        )
+    return table
+
+
+@cite("snieder2002", "lobkis2003", "sensschonfelder2006", "weaver2011")
+def stretching(
+    reference,
+    current,
+    *,
+    lag_window: tuple[float, float],
+    freqmin: float,
+    freqmax: float,
+    zero_lag: float | None = None,
+    side: str = "causal",
+    max_dvv: float = 0.1,
+    settings: Mapping | None = None,
+) -> pd.DataFrame:
+    """
+    dv/v by stretching the lag axis of each current waveform until it fits the
+    reference best.
+
+    Parameters
+    ----------
+    reference : Patch, Spool or anything `seis.spool()` reads
+        The reference, one channel without gaps, such as the stack of all
+        correlations or the coda of the first of several repeating earthquakes,
+        filtered to ``freqmin`` to ``freqmax``.
+    current : Patch, Spool or anything `seis.spool()` reads
+        The waveforms to compare with it, filtered likewise, as many samples at
+        the same rate and lags.
+    lag_window : tuple of float
+        The smallest and the largest lag to use (s), such as ``(10.0, 60.0)``:
+        the coda after the direct waves and before the noise.
+    freqmin, freqmax : float
+        The band that the waveforms were filtered to (Hz), for the error.
+    zero_lag : float, optional
+        For waveforms with dates, such as records of earthquakes: the time of
+        zero lag, the origin, after the first sample of each (s). Correlations
+        say it themselves.
+    side : str, default "causal"
+        ``"causal"`` for the positive lags of a correlation, ``"acausal"`` for the
+        negative ones, or ``"both"``.
+    max_dvv : float, default 0.1
+        The largest change to look for, as a fraction.
+    settings : dict, optional
+        The rarely used parameters, only those you change: see `SETTINGS`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        A row for each current waveform, in order: ``seed_id``, ``starttime``
+        (that of the records for correlations), ``patch`` (its place in
+        ``current``), ``dvv`` (a fraction, positive for faster waves),
+        ``dvv_error`` (one standard deviation, missing for the reference itself),
+        ``cc`` (the correlation with the reference at that change) and ``status``.
+        Where the status isn't 0 nothing was measured, for the reason in
+        `STATUS`, and a warning counts such rows.
+
+    Examples
+    --------
+    ```python
+    from seis import dvv, examples
+
+    reference, current = examples.make_dvv_pair(dvv=0.004)
+    change = dvv.stretching(
+        reference, current, lag_window=(10.0, 60.0), freqmin=0.5, freqmax=2.0
+    )
+    ```
+
+    More in the [guide](../user-guide/dvv.qmd).
+    """
+    options = dict(side=side, max_dvv=max_dvv, freqmin=freqmin, freqmax=freqmax)
+    return _measure(
+        "stretching", reference, current, zero_lag, settings, lag_window, **options
+    )
+
+
+@cite("snieder2002", "poupinet1984", "clarke2011", "lecocq2014")
+def mwcs(
+    reference,
+    current,
+    *,
+    lag_window: tuple[float, float],
+    window_length: float,
+    freqmin: float,
+    freqmax: float,
+    zero_lag: float | None = None,
+    side: str = "causal",
+    max_dvv: float = 0.1,
+    settings: Mapping | None = None,
+) -> pd.DataFrame:
+    """
+    dv/v by the moving-window cross-spectrum: the slope of the delays of many
+    windows along the coda, each from the phases of its cross-spectrum.
+
+    Parameters
+    ----------
+    reference, current : Patch, Spool or anything `seis.spool()` reads
+        The waveforms, as for `stretching()`.
+    lag_window : tuple of float
+        The smallest and the largest lag to use (s).
+    window_length : float
+        Length of a window (s): several periods of ``freqmin``.
+    freqmin, freqmax : float
+        The band whose phases are used (Hz).
+    zero_lag : float, optional
+        For waveforms with dates (s), as for `stretching()`.
+    side : str, default "causal"
+        ``"causal"``, ``"acausal"`` or ``"both"``, as for `stretching()`.
+    max_dvv : float, default 0.1
+        Windows whose delay is a larger fraction of their lag are not used.
+    settings : dict, optional
+        The rarely used parameters, only those you change: see `SETTINGS`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The table of `stretching()`, with ``intercept`` (s), a delay that all lags
+        have in common, ``coherence``, the mean of the windows used, and
+        ``n_windows``, their number, in place of ``cc``.
+
+    Examples
+    --------
+    ```python
+    from seis import dvv, examples
+
+    reference, current = examples.make_dvv_pair(dvv=0.004)
+    change = dvv.mwcs(
+        reference, current, lag_window=(10.0, 60.0), window_length=10.0,
+        freqmin=0.5, freqmax=2.0,
+    )
+    ```
+
+    More in the [guide](../user-guide/dvv.qmd).
+    """
+    options = dict(side=side, max_dvv=max_dvv, freqmin=freqmin, freqmax=freqmax)
+    options["window_length"] = window_length
+    return _measure(
+        "mwcs", reference, current, zero_lag, settings, lag_window, **options
+    )
+
+
+@cite("snieder2002", "mikesell2015", "cespedes1995")
+def wcc(
+    reference,
+    current,
+    *,
+    lag_window: tuple[float, float],
+    window_length: float,
+    max_dvv: float,
+    zero_lag: float | None = None,
+    side: str = "causal",
+    settings: Mapping | None = None,
+) -> pd.DataFrame:
+    """
+    dv/v by windowed cross-correlation: the slope of the delays of many windows
+    along the coda, each from the highest peak of its correlation.
+
+    Parameters
+    ----------
+    reference, current : Patch, Spool or anything `seis.spool()` reads
+        The waveforms, as for `stretching()`.
+    lag_window : tuple of float
+        The smallest and the largest lag to use (s).
+    window_length : float
+        Length of a window (s).
+    max_dvv : float
+        The largest change to look for, such as 0.01: the delay of a window is
+        searched up to this fraction of its lag. Where that is more than half a
+        period, a window can take the peak of another one; a warning then names
+        the largest value that is safe.
+    zero_lag : float, optional
+        For waveforms with dates (s), as for `stretching()`.
+    side : str, default "causal"
+        ``"causal"``, ``"acausal"`` or ``"both"``, as for `stretching()`.
+    settings : dict, optional
+        The rarely used parameters, only those you change: see `SETTINGS`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The table of `stretching()`, with ``intercept`` (s), a delay that all lags
+        have in common, ``cc``, the mean of the windows used, and ``n_windows``,
+        their number.
+
+    Examples
+    --------
+    ```python
+    from seis import dvv, examples
+
+    reference, current = examples.make_dvv_pair(dvv=0.004)
+    change = dvv.wcc(
+        reference, current, lag_window=(10.0, 60.0), window_length=10.0, max_dvv=0.006
+    )
+    ```
+
+    More in the [guide](../user-guide/dvv.qmd).
+    """
+    options = dict(side=side, max_dvv=max_dvv, window_length=window_length)
+    return _measure(
+        "wcc", reference, current, zero_lag, settings, lag_window, **options
+    )
+
+
+@cite("snieder2002", "hale2013", "mikesell2015")
+def dtw(
+    reference,
+    current,
+    *,
+    lag_window: tuple[float, float],
+    zero_lag: float | None = None,
+    side: str = "causal",
+    max_dvv: float = 0.1,
+    settings: Mapping | None = None,
+) -> pd.DataFrame:
+    """
+    dv/v by dynamic time warping: the slope of the shifts, one for each sample,
+    that make the current waveform most like the reference.
+
+    Parameters
+    ----------
+    reference, current : Patch, Spool or anything `seis.spool()` reads
+        The waveforms, as for `stretching()`.
+    lag_window : tuple of float
+        The smallest and the largest lag to use (s).
+    zero_lag : float, optional
+        For waveforms with dates (s), as for `stretching()`.
+    side : str, default "causal"
+        ``"causal"``, ``"acausal"`` or ``"both"``, as for `stretching()`.
+    max_dvv : float, default 0.1
+        The largest change to look for: shifts go up to this fraction of the
+        largest lag.
+    settings : dict, optional
+        The rarely used parameters, only those you change, such as ``{"b": 10}``
+        for noisy waveforms: see `SETTINGS`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The table of `stretching()`, with ``intercept`` (s), a shift that all lags
+        have in common, and ``distance``, the sum of the squared differences that
+        are left, in place of ``cc``.
+
+    Examples
+    --------
+    ```python
+    from seis import dvv, examples
+
+    reference, current = examples.make_dvv_pair(dvv=0.004)
+    change = dvv.dtw(reference, current, lag_window=(10.0, 60.0), max_dvv=0.02)
+    ```
+
+    More in the [guide](../user-guide/dvv.qmd).
+    """
+    options = dict(side=side, max_dvv=max_dvv)
+    return _measure(
+        "dtw", reference, current, zero_lag, settings, lag_window, **options
+    )

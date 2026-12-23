@@ -1,0 +1,431 @@
+"""The functions of `seis.dvv`: known changes, lags and dates, statuses,
+errors and warnings."""
+
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+import obspy
+import pandas as pd
+import pytest
+from seis._seis import dvv as _dvv
+
+import seis
+from seis import dvv, examples, pick
+from seis.core import _lanes
+from seis.warnings import FitFailedWarning, RiskySettingWarning
+
+CHANGES = [0.004, -0.002, 0.0]
+WINDOW = {"lag_window": (10.0, 60.0)}
+BAND = {"freqmin": 0.5, "freqmax": 2.0}
+
+#: The options of a call of each method on the default pair, and the tolerance
+#: on dv/v against the truth (noise 0.1).
+CALLS = {
+    "stretching": (BAND, 2e-4),
+    "mwcs": ({"window_length": 10.0, **BAND}, 5e-4),
+    "wcc": ({"window_length": 10.0, "max_dvv": 0.006}, 5e-4),
+    "dtw": ({"max_dvv": 0.02, "settings": {"b": 2}}, 1e-3),
+}
+
+COLUMNS = {
+    "stretching": ["dvv", "dvv_error", "cc", "status"],
+    "mwcs": ["dvv", "dvv_error", "intercept", "coherence", "n_windows", "status"],
+    "wcc": ["dvv", "dvv_error", "intercept", "cc", "n_windows", "status"],
+    "dtw": ["dvv", "dvv_error", "intercept", "distance", "status"],
+}
+
+every_method = pytest.mark.parametrize("method", CALLS)
+
+
+def run(method, reference, current, **options):
+    given = WINDOW | CALLS[method][0] | options
+    return getattr(dvv, method)(reference, current, **given)
+
+
+def dated(patch, before=0.0) -> seis.Patch:
+    """The positive lags as a record that starts ``before`` zero lag (s)."""
+    seconds = np.timedelta64(round(before * 1e9), "ns")
+    part = patch.select(lag_time=(-seconds, None))
+    start = patch.get_coord("starttime").values - seconds
+    return seis.Patch.from_timeseries(
+        part.data, start=start, step=0.05, channel="XX.DVV..HHZ"
+    )
+
+
+def labelled(patch, labels, units=None, dims=("channel", "time")) -> seis.Patch:
+    """The samples of ``patch`` at these labels along ``time``."""
+    data = patch.data.reshape(-1, len(labels))
+    return seis.Patch(data, {"time": seis.get_coord(labels, units=units)}, dims)
+
+
+@pytest.fixture(scope="module")
+def pair() -> tuple[seis.Patch, seis.Spool]:
+    return examples.make_dvv_pair(CHANGES, noise=0.1, seed=4)
+
+
+@every_method
+@pytest.mark.parametrize("side", ["causal", "acausal", "both"])
+def test_known_changes(pair, method, side):
+    table = run(method, *pair, side=side)
+    assert list(table) == ["seed_id", "starttime", "patch", *COLUMNS[method]]
+    assert table.seed_id.tolist() == ["XX.DVV..HHZ"] * 3
+    assert table.patch.tolist() == [0, 1, 2]
+    days = pd.date_range("2020-01-02", periods=3).to_numpy("M8[ns]")
+    np.testing.assert_array_equal(table.starttime, days)
+    assert table.starttime.dtype == "datetime64[ns]" and (table.status == 0).all()
+    np.testing.assert_allclose(table.dvv, CHANGES, atol=CALLS[method][1])
+    assert (table.dvv_error > 0).all()
+
+
+@every_method
+def test_the_table_is_the_bindings(pair, method):
+    """With each option and setting."""
+    reference, current = pair
+    options = {"side": "both", "max_dvv": 0.02}
+    settings = {
+        "stretching": {"n_stretch": 301},
+        "mwcs": {"window_step": 4.0, "smoothing_half_window": 4, "min_coherence": 0.5}
+        | {"max_delay_error": 0.05, "fit_intercept": False},
+        "wcc": {"window_step": 4.0, "fit_intercept": False},
+        "dtw": {"b": 3, "fit_intercept": False},
+    }[method]
+    options = WINDOW | CALLS[method][0] | options
+    options.pop("settings", None)
+    data = np.concatenate([patch.data for patch in current])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RiskySettingWarning)
+        table = getattr(dvv, method)(reference, current, **options, settings=settings)
+    function = getattr(_dvv, method)
+    want = function(reference.data[0], data, 20.0, -80.0, **options, **settings)
+    for name in COLUMNS[method]:
+        np.testing.assert_array_equal(table[name], want[name])
+
+
+def test_the_settings_are_those_of_the_methods():
+    for method in CALLS:
+        for name in dvv.SETTINGS.keys() - _dvv.DEFAULTS[method].keys():
+            with pytest.raises(ValueError, match=f"'{name}' has no effect with"):
+                run(method, None, None, settings={name: 1})
+
+
+@every_method
+def test_the_reference_has_no_error(pair, method):
+    """Compared with itself it fits exactly, which says nothing of its error."""
+    reference, current = pair
+    table = run(method, reference, [reference, *current])
+    assert table.dvv[0] == pytest.approx(0.0, abs=1e-8) and table.status[0] == 0
+    assert table.dvv_error.isna().tolist() == [True, False, False, False]
+
+
+class TestDates:
+    """Waveforms with dates, such as records of earthquakes."""
+
+    @every_method
+    @pytest.mark.parametrize("before", [0.0, 5.0])
+    def test_zero_lag(self, method, before):
+        """Is so many seconds after the first sample."""
+        reference, current = examples.make_dvv_pair(CHANGES, seed=4)
+        want = run(method, reference, current)
+        records = [dated(patch, before) for patch in current]
+        got = run(method, dated(reference, before), records, zero_lag=before)
+        np.testing.assert_allclose(got.dvv, want.dvv, atol=1e-8)
+        early = want.starttime - pd.Timedelta(before, "s")
+        assert got.starttime.tolist() == early.tolist()
+
+    def test_it_must_be_given(self, pair):
+        reference, current = pair
+        with pytest.raises(ValueError, match="zero_lag: must be given for waveforms"):
+            run("dtw", dated(reference), [dated(patch) for patch in current])
+        with pytest.raises(ValueError, match="zero_lag: must not be given"):
+            run("dtw", *pair, zero_lag=0.0)
+        with pytest.raises(ValueError, match="must be finite"):
+            run("dtw", *map(dated, (reference, current[0])), zero_lag=np.nan)
+
+    def test_kinds_of_waveforms(self, pair):
+        """Streams, patches of several channels in either order, spools."""
+        reference, current = dated(pair[0]), [dated(patch) for patch in pair[1]]
+        want = run("mwcs", reference, current, zero_lag=0.0)
+        traces = [patch.to_obspy()[0] for patch in current]
+        together = seis.Patch(
+            np.concatenate([patch.data for patch in current]),
+            {"time": reference.get_coord("time")},
+            ("channel", "time"),
+        )
+        for given in (
+            obspy.Stream(traces),
+            seis.spool(current),
+            together,
+            together.transpose("time", "channel"),
+        ):
+            got = run("mwcs", reference.to_obspy(), given, zero_lag=0.0)
+            pd.testing.assert_frame_equal(got[COLUMNS["mwcs"]], want[COLUMNS["mwcs"]])
+            whole = isinstance(given, seis.Patch)
+            assert got.patch.tolist() == ([0, 0, 0] if whole else [0, 1, 2])
+
+    def test_a_trace_with_a_gap(self, pair):
+        """Each part has a row; neither is as long as the reference."""
+        reference, current = (dated(p).to_obspy()[0] for p in (pair[0], pair[1][0]))
+        split = current.copy()
+        split.data = np.ma.masked_array(split.data, np.arange(len(split)) == 700)
+        with pytest.warns(FitFailedWarning, match=r"2 of 3 .* a wcc dv/v: 2 sampling"):
+            table = run("wcc", reference, [current, split], zero_lag=0.0)
+        assert table.status.tolist() == [0, 6, 6] and table.patch.tolist() == [0, 1, 2]
+        with pytest.raises(ValueError, match="one channel without gaps, got 2 records"):
+            run("wcc", split, current, zero_lag=0.0)
+
+
+class TestRows:
+    def test_what_cannot_be_measured(self, pair):
+        """Keeps its row, with the reason."""
+        reference, current = pair
+        bad = current[2].data.copy()
+        bad[0, 2000] = np.nan
+        given = [current[0], current[1].select(lag_time=(None, -1), samples=True)]
+        given.append(current[2].update(data=bad))
+        with pytest.warns(FitFailedWarning, match=r"2 of 3 current trace\(s\)") as said:
+            table = run("wcc", reference, given)
+        assert "1 sampling rate" in str(said[0].message)
+        assert table.status.tolist() == [0, 6, 1]
+        assert table.dvv.isna().tolist() == [False, True, True]
+        assert table.n_windows.tolist()[1:] == [0, 0]
+        assert set(table.status) <= set(dvv.STATUS)
+
+    def test_nothing_to_measure(self, pair):
+        """None at the lags of the reference, or none at all, is an error."""
+        reference, current = pair
+        half = reference.select(lag_time=(0, None))
+        for given, n in ((current, 3), ([], 0)):
+            with pytest.raises(ValueError, match=f"none of its {n} waveforms has the"):
+                run("dtw", half, given)
+
+    def test_channels_of_the_correlations_of_records(self):
+        """Straight from `Patch.correlate()`: impulses at a station, and at
+        others what the ground between makes of them."""
+        reference, current = examples.make_dvv_pair(CHANGES, noise=0.05)
+        npts = reference.shape[1]
+        impulse = np.eye(1, npts, npts // 2)
+
+        def correlate(*records):
+            patch = seis.Patch(
+                np.concatenate([impulse, *records]),
+                {
+                    "time": seis.get_coord(start="2024-01-01", step=0.05, shape=npts),
+                    "channel": np.arange(len(records) + 1),
+                    "station": ("channel", list("ABCD"[: len(records) + 1])),
+                },
+                ("channel", "time"),
+                {"network": "XX"},
+            )
+            return patch.correlate(channel=0).select(channel=(1, None), samples=True)
+
+        first, others = correlate(reference.data), correlate(*(p.data for p in current))
+        table = run("stretching", first, others, side="both")
+        np.testing.assert_allclose(table.dvv, CHANGES, atol=2e-4)
+        assert table.seed_id.tolist() == ["XX.B..", "XX.C..", "XX.D.."]
+        assert (table.starttime == np.datetime64("2024-01-01")).all()
+        turned = others.transpose(*reversed(others.dims))
+        pd.testing.assert_frame_equal(
+            run("stretching", first, turned, side="both"), table
+        )
+
+    def test_places_of_patches(self, pair):
+        """A patch without samples counts."""
+        reference, current = pair
+        empty = current[1].select(lag_time=(0, 0), samples=True)
+        table = run("stretching", reference, [current[0], empty, current[2]])
+        assert table.patch.tolist() == [0, 2]
+
+
+class TestLags:
+    """Zero lag is where the label is 0."""
+
+    def test_kinds_of_labels(self, pair):
+        """Time differences or numbers along ``time``."""
+        reference, current = pair[0], pair[1][0]
+        want = run("stretching", reference, current, side="both").dvv
+        lags = reference.get_coord("lag_time").values
+        seconds = lags / np.timedelta64(1, "s")
+        # (a float32 spacing is known to 1e-8 of it: a sample less in the window)
+        for labels, units, atol in (
+            (lags, None, 0.0),
+            (seconds, "s", 0.0),
+            (seconds.astype("f4"), None, 2e-6),
+        ):
+            of = [labelled(patch, labels, units) for patch in (reference, current)]
+            got = run("stretching", *of, side="both").dvv
+            np.testing.assert_allclose(got, want, rtol=0.0, atol=atol)
+        with pytest.raises(ValueError, match="must have lags or dates"):
+            run("stretching", reference, dated(current))
+
+    def test_whole_seconds(self):
+        """Integers are seconds too."""
+        patch = seis.Patch(np.zeros(101), {"time": np.arange(-50, 51)}, ("time",))
+        lanes = _lanes.lanes(patch, lags=True)
+        assert lanes.rate.tolist() == [1.0] and lanes.lag.tolist() == [True]
+        assert lanes.start.tolist() == [-50 * 10**9]
+
+    def test_lags_after_zero(self, pair):
+        """A patch need not hold zero lag."""
+        want = run("stretching", *pair)
+        second = np.timedelta64(1, "s")
+        later = [p.select(lag_time=(5 * second, None)) for p in (pair[0], *pair[1])]
+        got = run("stretching", later[0], later[1:])
+        np.testing.assert_allclose(got.dvv, want.dvv, atol=1e-9)
+
+    def test_other_first_lags(self, pair):
+        """A row whose lags begin elsewhere is not measured."""
+        reference = pair[0]
+        seconds = reference.get_coord("lag_time").values / np.timedelta64(1, "s")
+        given = [labelled(reference, seconds + by) for by in (0.0, 1e-5, 0.05)]
+        with pytest.warns(FitFailedWarning, match="1 of 3 .* or first lag"):
+            table = run("stretching", labelled(reference, seconds), given)
+        assert table.status.tolist() == [0, 0, 6]
+
+    def test_rates_of_a_day(self):
+        """Over a day, rates that differ in their last digits move the first
+        lag by more than 1 % of a sample, and zero lag by nothing."""
+        n = 20 * 86_400
+        lags = np.arange(-n, n + 1)
+        rng = np.random.default_rng(0)
+        near = np.abs(lags) <= 3000
+        fine = np.arange(-3300, 3301)
+        noise = np.interp(fine, fine[::5], rng.normal(size=1321))
+
+        def patch(step, change=0.0, shift=0):
+            data = np.zeros(len(lags))
+            data[near] = np.interp(lags[near] * (1 + change), fine, noise)
+            start, step = (shift - n) * float(step), float(step)
+            labels = seis.get_coord(start=start, step=step, shape=len(lags))
+            return seis.Patch(data, {"time": labels}, ("time",))
+
+        steps = (0.05, np.float32(0.05), 0.05 * (1 + 2e-7), 0.05 * (1 + 1e-6))
+        current = [patch(step, 0.002) for step in steps]
+        current += [patch(0.05, 0.002, 1), patch(0.05 * (1 + 2e-5), 0.002)]
+        with pytest.warns(FitFailedWarning, match="2 of 6"):
+            table = run(
+                "stretching", patch(0.05), current, lag_window=(10, 100), side="both"
+            )
+        assert table.status.tolist() == [0, 0, 0, 0, 6, 6]
+        np.testing.assert_allclose(table.dvv[:4], 0.002, atol=2e-4)
+
+    def test_lags_beside_times(self):
+        """With a ``time`` too, ``lag_time`` is a dimension as any other."""
+        time = seis.get_coord(start="2024-01-01", step=0.01, shape=50)
+        data = np.random.default_rng(0).normal(size=(3, 50))
+        coords = {"lag_time": [0.0, 1.0, 2.0], "time": time}
+        patch = seis.Patch(data, coords, ("lag_time", "time"))
+        lanes = _lanes.lanes(patch, lags=True)
+        assert not lanes.lag.any() and lanes.npts.tolist() == [50] * 3
+        np.testing.assert_array_equal(lanes.data, data)
+
+    def test_refused(self, pair):
+        reference = pair[0]
+        seconds = reference.get_coord("lag_time").values / np.timedelta64(1, "s")
+        uneven = np.sort(np.random.default_rng(0).uniform(-80, 80, len(seconds)))
+        one = reference.select(lag_time=(0, 1), samples=True)
+        cases = {
+            "its time is in ms, not in s": labelled(reference, seconds, "ms"),
+            "its lags are not evenly spaced": labelled(reference, uneven),
+            "its time is out of range": labelled(reference, seconds + 1e10),
+            "its lags do not increase": labelled(reference, seconds[::-1]),
+            "its time holds neither times nor lags": labelled(
+                reference, [f"{k}" for k in range(len(seconds))]
+            ),
+            "one sample gives no sampling rate": labelled(one, seconds[:1]),
+        }
+        for match, bad in cases.items():
+            with pytest.raises(ValueError, match=f"patch 0: {match}"):
+                run("stretching", reference, bad)
+
+    def test_several_sources(self, pair):
+        times = seis.get_coord(start="2024-01-01", step=0.05, shape=500)
+        data = np.random.default_rng(0).normal(size=(3, 500))
+        coords = {"time": times, "channel": np.arange(3)}
+        lags = seis.Patch(data, coords, ("channel", "time")).correlate(channel=None)
+        with pytest.raises(ValueError, match=r"several sources .*: select one"):
+            run("stretching", pair[0], lags)
+        one = lags.select(source_channel=(0, 1), samples=True)
+        assert len(_lanes.lanes(one, lags=True)) == 3
+
+    def test_other_functions_want_times(self, pair):
+        reference = pair[0]
+        seconds = np.arange(reference.shape[1]) / 20.0
+        with pytest.raises(ValueError, match="waveforms have time and at most one"):
+            pick.trigger(reference, on=3.0, off=1.0)
+        with pytest.raises(ValueError, match="its time holds numbers, not times"):
+            pick.trigger(labelled(reference, seconds), on=3.0, off=1.0)
+
+
+def test_dtw_error_is_at_least_a_sample():
+    """Shifts of whole samples say no more, and none at all is no exact 0."""
+    changes = [0.0, 1e-5, 0.01]
+    reference, current = examples.make_dvv_pair(changes, noise=1e-6)
+    for side, span in (("causal", 50.0), ("both", 120.0)):
+        out = run("dtw", reference, current, side=side, settings={"b": 10})
+        least = 1 / (20.0 * span)
+        assert (out.dvv[:2] == 0).all() and (out.status == 0).all()
+        np.testing.assert_allclose(out.dvv_error[:2], least, rtol=1e-9)
+        assert out.dvv_error[2] >= least
+        assert (abs(out.dvv - changes) <= 2 * out.dvv_error).all()
+
+
+def test_mwcs_settings(pair):
+    strict = {"min_coherence": 1.0}  # above every window's: none fitted
+    with pytest.warns(FitFailedWarning, match="too few usable windows"):
+        table = run("mwcs", *pair, settings=strict)
+    assert (table.status == 3).all() and (table.n_windows == 0).all()
+    origin = run("mwcs", *pair, settings={"fit_intercept": False})
+    assert (origin.intercept == 0.0).all()
+    np.testing.assert_allclose(origin.dvv, CHANGES, atol=5e-4)
+
+
+def test_wcc_says_which_max_dvv_is_safe():
+    """Noisy 1 to 7 Hz correlations in windows of 4 s: without a bound the window
+    at -8 s takes a peak 0.6 s away, and the sign of dv/v is wrong."""
+    band = dict(freqmin=1.0, freqmax=7.0, duration=20.0)
+    pair = examples.make_dvv_pair(-0.005, **band, noise=0.6, seed=7)
+    options = dict(lag_window=(2.0, 10.0), side="both", window_length=4.0)
+    with pytest.warns(RiskySettingWarning, match="max_dvv=inf lets") as said:
+        free = dvv.wcc(*pair, max_dvv=np.inf, **options)
+    assert free.dvv[0] > 0.01
+    named = float(str(said[0].message).split("; max_dvv=")[1].split()[0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        safe = dvv.wcc(*pair, max_dvv=named, **options)
+    assert safe.dvv[0] == pytest.approx(-0.005, abs=5e-4)
+    # below the change no window is left
+    with pytest.warns(FitFailedWarning, match="too few usable windows"):
+        low = dvv.wcc(*pair, max_dvv=0.001, **options)
+    assert low.status.tolist() == [3] and low.n_windows.tolist() == [0]
+
+
+def test_errors(pair):
+    with pytest.raises(TypeError, match="cannot make a spool of float64"):
+        run("wcc", pair[0].data, pair[1])
+    with pytest.raises(ValueError, match="gaps, got 0 records"):
+        run("wcc", [], pair[1])
+    with pytest.raises(TypeError, match="required keyword-only argument: 'max_dvv'"):
+        dvv.wcc(*pair, **WINDOW, window_length=10.0)
+    # Checked before any waveform is read.
+    for method, options, match in (
+        ("stretching", {"settings": {"n_stretch": 2**61}}, "^n_stretch: must be in"),
+        ("dtw", {"lag_window": (60.0, 10.0)}, "^lag_window: must be"),
+        ("dtw", {"side": "left"}, "^side: must be one of"),
+        ("wcc", {"max_dvv": 0.0}, "^max_dvv: must be positive"),
+        ("mwcs", {"freqmin": 3.0}, "freqmax .* must be above"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            run(method, None, None, **options)
+
+
+def test_example_pair():
+    reference, current = examples.make_dvv_pair([0.01], noise=0.5)
+    assert reference.shape == (1, 3201) and len(current) == 1
+    rms = np.sqrt(np.mean(reference.data**2))
+    _, clean = examples.make_dvv_pair([0.01])
+    added = current[0].data - clean[0].data
+    assert np.sqrt(np.mean(added**2)) == pytest.approx(0.5 * rms, rel=1e-9)
+    # Negative lags have their own phases: the two sides differ.
+    assert not np.allclose(reference.data[0, :1600][::-1], reference.data[0, 1601:])

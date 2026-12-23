@@ -11,15 +11,16 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import dvv as _dvv
 from seis._seis.common import _data_address
-from shared import dvv_traces, run_with_threads
+from shared import run_with_threads
 
-import seis.waveform as wf
+from seis import dvv, examples
 from seis.test import assert_runs_on_seis_pool
 
 FS = 20.0
-REF, CUR = dvv_traces(dvv=[0.004, -0.002], noise=0.1)
-R = np.ascontiguousarray(REF.data)
-C = np.array([tr.data for tr in CUR])
+START = -80.0
+REF, CUR = examples.make_dvv_pair([0.004, -0.002], noise=0.1)
+R = REF.data[0]
+C = np.concatenate([patch.data for patch in CUR])
 
 #: Keywords of a valid call of each method.
 PARAMS = {
@@ -46,7 +47,6 @@ KEYS = {
         "window_lag",
     ],
     "wcc": [
-        "at_bound",
         "cc",
         "delay",
         "dvv",
@@ -56,8 +56,6 @@ KEYS = {
         "safe_max_dvv",
         "status",
         "used",
-        "window_cc",
-        "window_frequency",
         "window_lag",
     ],
     "dtw": ["distance", "dvv", "dvv_error", "intercept", "lag", "shift", "status"],
@@ -70,8 +68,8 @@ SCALARS = {"safe_max_dvv"}
 
 
 def _call(method, reference=R, current=C, **extra):
-    function = getattr(wf, f"{method}_arrays")
-    return function(reference, current, FS, **{**PARAMS[method], **extra})
+    function = getattr(_dvv, method)
+    return function(reference, current, FS, START, **{**PARAMS[method], **extra})
 
 
 @pytest.mark.parametrize("method", METHODS)
@@ -97,19 +95,9 @@ def test_outputs_are_moved(method):
     assert out["dvv"].dtype == np.float64 and out["status"].dtype == np.int64
 
 
-def test_defaults_status_and_limits():
+def test_defaults_and_status():
     assert set(_dvv.DEFAULTS) == set(METHODS)
-    assert wf.DVV_DEFAULTS == _dvv.DEFAULTS
-    assert wf.DVV_DEFAULTS["stretching"]["n_stretch"] is None
-    assert wf.DVV_DEFAULTS["mwcs"]["window_step"] is None
-    assert wf.DVV_STATUS[0] == "measured" and len(wf.DVV_STATUS) == 7
-    assert dict(wf.DVV_LIMITS) == {
-        "max_dtw_cells": 1 << 24,
-        "max_spectrum_values": 1 << 26,
-        "max_stretch": 1 << 20,
-    }
-    with pytest.raises(TypeError, match="read-only"):
-        wf.DVV_DEFAULTS["dtw"]["b"] = 2
+    assert dvv.STATUS[0] == "measured" and len(dvv.STATUS) == 7
 
 
 def test_binding_errors():
@@ -135,17 +123,17 @@ def test_binding_errors():
     for method, params in PARAMS.items():
         _dvv.check_params(method, **params)
     with pytest.raises(ValueError, match="current: must have 2 dimension"):
-        _dvv.stretching(R, R, FS, 0.0, **PARAMS["stretching"])
+        _dvv.stretching(R, R, FS, START, **PARAMS["stretching"])
     with pytest.raises(ValueError, match="reference: must have dtype float64"):
-        _dvv.dtw(R.astype(np.float32), C, FS, 0.0, **PARAMS["dtw"])
+        _dvv.dtw(R.astype(np.float32), C, FS, START, **PARAMS["dtw"])
     with pytest.raises(ValueError, match="must match"):
         _call("wcc", current=C[:, :-1])
     with pytest.raises(ValueError, match="reach outside"):
         _call("dtw", lag_window=(10.0, 90.0))
     with pytest.raises(ValueError, match="reach outside"):
-        _call("dtw", side="both")
+        _dvv.dtw(R, C, FS, 0.0, **PARAMS["dtw"], side="both")
     with pytest.raises(ValueError, match="sampling_rate: must be finite and positive"):
-        wf.wcc_arrays(R, C, 0.0, **PARAMS["wcc"])
+        _dvv.wcc(R, C, 0.0, START, **PARAMS["wcc"])
     with pytest.raises(ValueError, match="constant"):
         _call("stretching", reference=np.ones_like(R))
     with pytest.raises(ValueError, match="non-finite"):
@@ -156,20 +144,7 @@ def test_binding_errors():
         _call("dtw", lag_window=(59.0, 60.0), max_dvv=0.5)
 
 
-def test_one_row_and_converted_inputs():
-    """A 1-D current array is one row; float32 and strided inputs are
-    converted (copied); results agree."""
-    base = _call("stretching")
-    one = _call("stretching", current=C[0])
-    assert one["dvv"].shape == (1,) and one["dvv"][0] == base["dvv"][0]
-    as32 = _call(
-        "stretching", reference=R.astype(np.float32), current=C.astype(np.float32)
-    )
-    np.testing.assert_allclose(as32["dvv"], base["dvv"], atol=1e-5)
-    wide = np.zeros((2, 2 * C.shape[1]))
-    wide[:, ::2] = C
-    strided = _call("stretching", current=wide[:, ::2])
-    np.testing.assert_array_equal(strided["dvv"], base["dvv"])
+def test_no_rows():
     empty = _call("dtw", current=np.zeros((0, len(R))))
     assert empty["dvv"].shape == (0,) and empty["shift"].shape[0] == 0
 
@@ -216,7 +191,7 @@ def calls(draw):
         cur[draw(st.integers(0, 1)), draw(st.integers(0, cur.shape[1] - 1))] = draw(
             values
         )
-    return method, R, cur, FS, 0.0, dict(PARAMS[method])
+    return method, R, cur, FS, START, dict(PARAMS[method])
 
 
 @settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
@@ -232,7 +207,7 @@ def test_fuzz_never_crashes(call):
     ok = out["status"] == 0
     assert np.isfinite(out["dvv"][ok]).all()
     assert np.isnan(out["dvv"][~ok]).all()
-    assert set(out["status"].tolist()) <= set(wf.DVV_STATUS)
+    assert set(out["status"].tolist()) <= set(dvv.STATUS)
     if method == "wcc":
         assert out["safe_max_dvv"] > 0
 
@@ -240,18 +215,15 @@ def test_fuzz_never_crashes(call):
 SCRIPT = """
 import pickle, sys
 import numpy as np
-import seis.waveform as wf
-from seis import examples
-ref, cur = examples.make_dvv_pair(dvv=np.linspace(-0.006, 0.006, 24), noise=0.3,
-                                 correlation=True, seed=5)
-r = ref.data[0]
-c = np.concatenate([patch.data for patch in cur])
-kw = dict(start_lag=-80.0, lag_window=(10.0, 60.0), side="both")
+from seis import dvv, examples
+pair = examples.make_dvv_pair(np.linspace(-0.006, 0.006, 24), noise=0.3, seed=5)
+kw = dict(lag_window=(10.0, 60.0), side="both")
+band = dict(freqmin=0.5, freqmax=2.0)
 out = [
-    wf.stretching_arrays(r, c, 20.0, freqmin=0.5, freqmax=2.0, **kw),
-    wf.mwcs_arrays(r, c, 20.0, window_length=8.0, freqmin=0.5, freqmax=2.0, **kw),
-    wf.wcc_arrays(r, c, 20.0, window_length=8.0, max_dvv=0.006, **kw),
-    wf.dtw_arrays(r, c, 20.0, max_dvv=0.02, b=2, **kw),
+    dvv.stretching(*pair, **band, **kw),
+    dvv.mwcs(*pair, window_length=8.0, **band, **kw),
+    dvv.wcc(*pair, window_length=8.0, max_dvv=0.006, **kw),
+    dvv.dtw(*pair, max_dvv=0.02, settings={"b": 2}, **kw),
 ]
 sys.stdout.buffer.write(pickle.dumps(out))
 """
@@ -266,11 +238,8 @@ def test_thread_count_does_not_change_results():
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
 def test_runs_on_the_seis_pool():
     assert_runs_on_seis_pool(
-        "import numpy as np\n"
-        "import seis.waveform as wf\n"
-        "from seis import examples\n"
+        "from seis import dvv, examples\n"
         "ref, cur = examples.make_dvv_pair(dvv=[0.001] * 8)\n"
-        "c = np.concatenate([patch.data for patch in cur])\n"
-        "wf.dtw_arrays(ref.data[0], c, 20.0, lag_window=(10.0, 60.0))\n",
+        "dvv.dtw(ref, cur, lag_window=(10.0, 60.0))\n",
         threads=3,
     )

@@ -241,7 +241,7 @@ pub enum Status {
     /// No stretch gives a positive correlation.
     NoCorrelation = 5,
     /// The trace does not match the reference (sampling rate or number of
-    /// samples); set by ``seis.waveform``, which measures only matching
+    /// samples); set by ``seis.dvv``, which measures only matching
     /// traces.
     Mismatch = 6,
 }

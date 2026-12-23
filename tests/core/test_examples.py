@@ -181,18 +181,19 @@ def test_source_waveforms_are_a_patch_per_record():
             assert before.max() < 0.1 * horizontal.max()
 
 
-def test_dvv_waveforms_are_patches_a_day_apart():
+def test_dvv_correlations_are_a_day_apart():
     reference, current = examples.make_dvv_pair([0.0, 0.01], duration=10.0)
     assert type(reference) is seis.Patch and type(current) is seis.Spool
     same, faster = current
     np.testing.assert_array_equal(same.data, reference.data)
     assert not np.allclose(faster.data, reference.data)
     for day, patch in enumerate((reference, same, faster)):
-        assert patch.shape == (1, 201)
-        time = patch.get_array("time")
-        assert time[0] == np.datetime64("2020-01-01") + np.timedelta64(day, "D")
-        assert time[-1] - time[0] == np.timedelta64(10, "s")
-        assert patch.to_obspy()[0].id == "XX.DVV..HHZ"
+        assert patch.shape == (1, 401) and patch.dims == ("seed_id", "lag_time")
+        lag = patch.get_array("lag_time") / np.timedelta64(1, "s")
+        np.testing.assert_allclose(lag, np.arange(-200, 201) * 0.05, atol=1e-9)
+        start = np.datetime64("2020-01-01") + np.timedelta64(day, "D")
+        assert patch.get_array("starttime").item() == start.astype("M8[ns]").item()
+        assert patch.get_array("seed_id").tolist() == ["XX.DVV..HHZ"]
 
 
 def test_a_swarm_is_in_its_records():

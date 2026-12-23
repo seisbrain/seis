@@ -1,7 +1,8 @@
 """
-Differential tests of the dv/v measurements of `seis.waveform` against
-SeisDvv.jl (`seis.test.reference.dvv`, run through Julia), on synthetic codas
-and correlation functions of known dv/v (`seis.examples.make_dvv_pair`).
+Differential tests of the dv/v measurements of `seis.dvv` against
+SeisDvv.jl (`seis.test.reference.dvv`, run through Julia), on synthetic
+correlations of known dv/v (`seis.examples.make_dvv_pair`), at all their lags or
+at the positive ones alone, as codas have them.
 
 The oracle needs Julia 1.10 and a Julia project with SeisDvv.jl and
 SeisNoise.jl at the pinned commits: make it once with
@@ -60,17 +61,13 @@ import math
 
 import numpy as np
 import pytest
+from seis._seis import dvv as _dvv
 from shared import SEISDVV, requires_reference
 
 import seis.test.reference.dvv as ref
-import seis.waveform as wf
 from seis import examples
 
-# The comparisons search every WCC lag (max_dvv=inf), as SeisDvv does.
-pytestmark = [
-    requires_reference(SEISDVV),
-    pytest.mark.filterwarnings("ignore::seis.warnings.RiskySettingWarning"),
-]
+pytestmark = requires_reference(SEISDVV)
 
 FS = 20.0
 
@@ -78,9 +75,7 @@ FS = 20.0
 DATA = {
     "coda": dict(dvv=[0.004, -0.002, 0.0, 0.008], noise=0.1, seed=1),
     "noisy-coda": dict(dvv=[0.003, -0.005], noise=0.4, seed=2),
-    "correlation": dict(
-        dvv=[0.004, -0.002, 0.0, 0.01], noise=0.2, correlation=True, seed=3
-    ),
+    "correlation": dict(dvv=[0.004, -0.002, 0.0, 0.01], noise=0.2, seed=3),
     # Noisy 1-7 Hz correlation functions on which WCC over every lag skips
     # a cycle (one current trace).
     "skipping": dict(
@@ -89,7 +84,6 @@ DATA = {
         freqmax=7.0,
         duration=20.0,
         noise=0.6,
-        correlation=True,
         seed=7,
     ),
     # Noisy 1-7 Hz correlation functions for MWCS's 2 s (40-sample)
@@ -102,7 +96,6 @@ DATA = {
             freqmax=7.0,
             duration=20.0,
             noise=1.0,
-            correlation=True,
             seed=seed,
         )
         for seed in range(1, 7)
@@ -172,9 +165,13 @@ COMMON = {
 
 def _arrays(label):
     reference, current = examples.make_dvv_pair(sampling_rate=FS, **DATA[label])
-    start = (
-        -DATA[label].get("duration", 80.0) if DATA[label].get("correlation") else 0.0
-    )
+    if label.endswith("coda"):
+        after = (0, None)
+        reference, current = (
+            reference.select(lag_time=after),
+            current.select(lag_time=after),
+        )
+    start = reference.get_coord("lag_time").min() / np.timedelta64(1, "s")
     return reference.data[0], np.concatenate([p.data for p in current]), start
 
 
@@ -205,8 +202,7 @@ def oracle():
 
 def _ours(k):
     method, reference, current, start, params = _case(k)
-    function = getattr(wf, f"{method}_arrays")
-    return function(reference, current, FS, start_lag=start, **params)
+    return getattr(_dvv, method)(reference, current, FS, start, **params)
 
 
 def _cases(method):
@@ -345,13 +341,11 @@ def test_wcc_bound_differs_from_seisdvv_where_it_skips(oracle):
     expected = -truth * theirs["window_lag"][0]  # later arrivals: positive
     assert np.abs(theirs["delay"][0] - expected).max() > 0.5
     _, reference, current, start, params = _case(k)
-    bounded = wf.wcc_arrays(
-        reference, current, FS, start_lag=start, **{**params, "max_dvv": 0.015}
-    )
+    bounded = _dvv.wcc(reference, current, FS, start, **params | {"max_dvv": 0.015})
     assert bounded["dvv"][0] == pytest.approx(truth, abs=5e-4)
     params["max_dvv"] = bounded["safe_max_dvv"]
     assert params["max_dvv"] < 0.02
-    safe = wf.wcc_arrays(reference, current, FS, start_lag=start, **params)
+    safe = _dvv.wcc(reference, current, FS, start, **params)
     assert safe["dvv"][0] == pytest.approx(truth, abs=5e-4)
 
 

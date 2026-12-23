@@ -345,12 +345,11 @@ def _check_cluster(data: _Data) -> str:
 
 
 def _check_dvv(data: _Data) -> str:
-    import seis.waveform as wf
-    from seis import examples
+    from seis import dvv, examples
 
     truth = [0.004, -0.002]
     reference, current = examples.make_dvv_pair(dvv=truth)
-    out = wf.stretching(
+    out = dvv.stretching(
         reference, current, freqmin=0.5, freqmax=2.0, lag_window=(5.0, 60.0)
     )
     error = float(np.abs(out["dvv"].to_numpy() - truth).max())
@@ -595,11 +594,9 @@ def _check_surface(data: _Data) -> str:
     off = float(np.abs(found.vs / crust.vs - 1.0).max())
     _expect(off < 1e-4, f"S velocities from dispersion curves {off:.1e} off")
     # an impulse that comes over 900 km in 300 s does so at every period
-    start = "2024-01-01"
-    record = Patch.from_timeseries(np.eye(1, 1200, 300), start=start, step=1.0)
-    curve = surface.measure_dispersion(
-        record, [10.0, 20.0, 40.0], distance=9e5, origin_time=start
-    )
+    lags = {"time": np.arange(1200.0)}
+    record = Patch(np.eye(1, 1200, 300), lags, ("channel", "time"))
+    curve = surface.measure_dispersion(record, [10.0, 20.0, 40.0], distance=9e5)
     off = float(np.abs(curve.velocity / 3000.0 - 1.0).max())
     _expect(len(curve) == 3 and off < 1e-6, f"measured velocities {off:.1e} off")
     return f"Rayleigh and {len(c)} Love modes as their equations have them"

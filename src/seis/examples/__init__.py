@@ -6,8 +6,8 @@ Example datasets with known truth, for trying out and testing the programs.
 - `make_synthetic()` and `make_source()` make new datasets with your own
   sizes, geometry, noise and seed (`SyntheticExample`, `SourceExample`),
   `make_swarm()` the continuous records of small earthquakes that are alike
-  (`SwarmExample`), and `make_dvv_pair()` waveforms of known velocity
-  changes.
+  (`SwarmExample`), and `make_dvv_pair()` noise correlations of known
+  velocity changes.
 - `radiation()` gives the polarities and amplitudes of a mechanism
   (`seis.source.double_couple_tensor()`), as the datasets use them.
 

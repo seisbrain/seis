@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from seis.waveform import DVV_DEFAULTS
+from seis._seis.dvv import DEFAULTS
 
 #: The SeisDvv.jl and SeisNoise.jl commits the oracle pins (``setup.jl``).
 SEISDVV_COMMIT = "0f8fa8fb79e4c82f81de94305fa327bc79470a97"
@@ -58,7 +58,7 @@ def setup_project(path, *, executable: str | None = None) -> None:
 
 def segments(n, sampling_rate, start_lag, lag_window, side) -> np.ndarray:
     """The lag window's runs of samples, rows of (first sample, length), as
-    `seis.waveform` takes them (acausal first)."""
+    `seis.dvv` takes them (acausal first)."""
     lo, hi = lag_window
     bounds = {
         "causal": [(lo, hi)],
@@ -78,7 +78,7 @@ def segments(n, sampling_rate, start_lag, lag_window, side) -> np.ndarray:
 def _params(
     method: str, n, sampling_rate, start_lag, params
 ) -> tuple[dict, np.ndarray]:
-    p: dict = {**DVV_DEFAULTS[method], **params}
+    p: dict = {**DEFAULTS[method], **params}
     lo, hi = (float(v) for v in p.pop("lag_window"))
     seg = segments(n, sampling_rate, start_lag, (lo, hi), p["side"])
     lag = start_lag + np.arange(n) / sampling_rate

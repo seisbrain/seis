@@ -119,6 +119,29 @@ class TestReal:
         assert message.startswith("5 of 5 events are at the bottom")
         assert message.endswith("Give a larger max_depth")
 
+    def test_events_below_the_deepest_node(self):
+        """Without the relocation the search ends there, not at ``max_depth``."""
+        ds, picks = synthetic(depth_range=(14000.0, 18000.0))
+        options = {"max_depth": 11e3, "sanum": 0}
+        out, said = run(real.associate, picks, ds.inventory, V, **options)
+        assert (out.origins["depth"] == 10e3).all()
+        message = "5 of 5 events are at the bottom of the depths searched (10000 m"
+        assert said[SearchEdgeWarning].startswith(message)
+
+    def test_events_lost_to_the_spread_after_the_pick_selection(self):
+        """And one that another rule leaves out too isn't said to be lost to it."""
+        ds, picks = synthetic(n_events=1, seed=8, pick_noise=0.35)
+        out, said = run(real.associate, picks, ds.inventory, V)
+        assert len(out.events) == 0
+        message = "1 of 1 candidate events left out: spread of the origin times"
+        assert said[EventSkippedWarning].startswith(message)
+        assert len(real.associate(picks, ds.inventory, V, std0=0.55).events) == 1
+        ds, picks = synthetic(n_events=1)
+        for std0 in (0.4, 2.0):
+            options = {"std0": std0, "max_azimuthal_gap": 10}
+            out, said = run(real.associate, picks, ds.inventory, V, **options)
+            assert len(out.events) == 0 and said == {}
+
     def test_depths_in_km(self):
         ds, picks = synthetic()
         with pytest.warns(SearchEdgeWarning, match="max_depth spans only 20 m"):

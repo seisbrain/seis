@@ -26,10 +26,10 @@ from seis.core.stations import (
     StationLookup,
     StationsLike,
     at_sea_level,
-    warn_split_positions,
+    split_positions,
 )
 from seis.core.times import from_seconds, seconds_since, to_datetime64
-from seis.warnings import SearchEdgeWarning, SeisWarning
+from seis.warnings import SearchEdgeWarning, SeisWarning, StationPositionWarning
 
 #: Depth ranges below this (m) were probably meant in km.
 _SHORT_RANGE = 500.0
@@ -108,6 +108,42 @@ def relative_inputs(
     return seconds, phase, reference
 
 
+def station_places(channels: pd.DataFrame) -> pd.DataFrame:
+    """
+    The one place of each network and station code in rows of the ``channels``
+    of a `seis.core.stations.StationLookup`, whatever their order: the row of
+    its first location code (then epoch and channel code) with coordinates.
+    With a ``key`` column, ``NET.STA``, and a new index.
+    """
+    rows = channels.reset_index(drop=True)
+    rows["key"] = rows["network"] + "." + rows["station"]
+    lost = ~np.isfinite(rows[["latitude", "longitude"]]).all(axis=1)
+    ranked = rows.assign(lost=lost).sort_values(
+        ["lost", "location", "start_date", "channel"], na_position="first"
+    )
+    first = ranked.drop_duplicates("key").index.sort_values()
+    return rows.loc[first].reset_index(drop=True)
+
+
+def warn_places(places: pd.DataFrame, receivers: pd.DataFrame) -> None:
+    """
+    One `seis.warnings.StationPositionWarning` naming the stations with
+    ``receivers`` (rows with network, station and position) elsewhere than their
+    `station_places()`, and the location code of the place used.
+    """
+    names = places["key"] + " (location '" + places["location"] + "')"
+    names.index = places["key"]
+    rows = pd.concat([places, receivers], ignore_index=True)
+    _warn.warn_events(
+        StationPositionWarning,
+        "with sensors or epochs at different positions; one position per station "
+        "used, that of the location code given (leave the others out of the "
+        "picks or stations to change it)",
+        split_positions(names[rows["network"] + "." + rows["station"]], rows),
+        noun="station(s)",
+    )
+
+
 @dataclass(frozen=True)
 class Prepared:
     """The picks of a pick table and their stations (`prepare()`)."""
@@ -125,15 +161,19 @@ class Prepared:
     #: The latitude and longitude of each pick's receiver (NaN for none).
     latitude: np.ndarray
     longitude: np.ndarray
-    #: The stations: the receiver (latitude, longitude, elevation, depth) of
-    #: the first pick of each ``key`` (``NET.STA``).
+    #: The stations with picks: the place (latitude, longitude, elevation,
+    #: depth) of each ``key`` (``NET.STA``, `station_places()`).
     stations: pd.DataFrame
     #: The row in ``stations`` of each pick (-1 for picks not in ``use``).
     station: np.ndarray
 
 
 def prepare(
-    picks: pd.DataFrame, stations: StationsLike, missing: type[SeisWarning]
+    picks: pd.DataFrame,
+    stations: StationsLike,
+    missing: type[SeisWarning],
+    *,
+    tables: bool = False,
 ) -> Prepared:
     """
     Read a pick table (network, station, location, channel, phase_hint and
@@ -141,11 +181,14 @@ def prepare(
     network and station code, whatever its location codes, so that two
     sensors at one site do not count as two stations. Usable picks at
     stations without coordinates (`seis.core.stations.StationLookup`) give
-    one ``missing`` warning, stations whose picks have receivers at
-    different positions one `seis.warnings.StationPositionWarning`, and
+    one ``missing`` warning, stations whose picks have receivers elsewhere
+    than their place one `seis.warnings.StationPositionWarning`, and
     those without an elevation, taken at sea level, one
     `seis.warnings.MissingElevationWarning`. Rejected picks are not
     associated, with one `seis.warnings.PickSkippedWarning`.
+
+    The place is that of `station_places()` among the receivers of its picks or,
+    with ``tables`` made for the places of all ``stations``, among these.
     """
     require_columns(picks, (*NSLC, "phase_hint", "time"), "picks")
     picks = picks.reset_index(drop=True)
@@ -166,9 +209,14 @@ def prepare(
         noun="station(s) with picks",
     )
     use = candidate & located
-    warn_split_positions(key[use], joined[use], "station")
-    first = at_sea_level(joined[use].assign(key=key[use]).drop_duplicates("key"))
-    station = pd.Index(first["key"]).get_indexer(key).astype(np.int64)
+    channels = lookup.channels
+    if not tables:
+        channels = channels.iloc[np.unique(receiver[use])]
+    places = station_places(channels).set_index("key", drop=False)
+    places = places.loc[key[use].unique()].reset_index(drop=True)
+    warn_places(places, joined[use])
+    places = at_sea_level(places)
+    station = pd.Index(places["key"]).get_indexer(key).astype(np.int64)
     return Prepared(
         picks=picks.assign(time=ns),
         kind=kind,
@@ -176,7 +224,7 @@ def prepare(
         use=use,
         latitude=joined["latitude"].to_numpy(dtype=np.float64),
         longitude=joined["longitude"].to_numpy(dtype=np.float64),
-        stations=first.reset_index(drop=True),
+        stations=places,
         station=np.where(use, station, -1),
     )
 

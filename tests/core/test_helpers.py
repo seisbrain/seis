@@ -108,6 +108,9 @@ class TestSelect:
         assert picks["strength"].tolist() == [1.0, 2.0]
         assert picks["derived_uncertainty"].isna().all()
         pd.testing.assert_frame_equal(table, given)
+        errors = {"uncertainty": [pd.NA, 0.1], "lower_uncertainty": [0.02, None]}
+        picks = select.phase_picks(given[:2].assign(**errors))
+        assert picks["derived_uncertainty"].tolist() == [0.02, 0.1]
         with pytest.raises(ValueError, match="phase_hint"):
             select.phase_picks(table.drop(columns="phase_hint"))
 

@@ -105,15 +105,19 @@ pub struct Resolved {
     /// Events whose nearest station is farther are dropped (km; `dxmin`;
     /// infinite without `nxd`).
     pub max_nearest_distance: f64,
+    /// The deepest depth searched (km): `max_depth` with the relocation, else
+    /// the deepest node.
+    pub max_depth: f64,
     /// Grid nodes in latitude, longitude and depth.
     pub grid_shape: (usize, usize, usize),
     /// Candidate events of the search (before any selection).
     pub n_candidates: usize,
     /// Events after the time selection (before the pick selection).
     pub n_selected: usize,
-    /// Events left out in the search because the origin times of their picks
-    /// spread by more than `std0` (those within the P travel time across the
-    /// grid count as one, and as none beside a selected event).
+    /// Events left out only because the origin times of their picks spread by
+    /// more than `std0`, in the search (those within the P travel time across
+    /// the grid count as one, and as none beside a selected event) or after
+    /// the pick selection.
     pub n_spread: usize,
     /// Selected events dropped because their nearest station is beyond
     /// `max_nearest_distance`.
@@ -531,6 +535,7 @@ pub fn associate(
                 s_window: f64::NAN,
                 min_interevent_time: f64::NAN,
                 max_nearest_distance: f64::NAN,
+                max_depth: config.max_depth,
                 grid_shape: (0, 0, 0),
                 n_candidates: 0,
                 n_selected: 0,
@@ -655,6 +660,11 @@ pub fn associate(
         s_window: stw,
         min_interevent_time: tint,
         max_nearest_distance: dxmin,
+        max_depth: if config.sanum > 0 {
+            rh
+        } else {
+            (ndep - 1) as f64 * dh
+        },
         grid_shape: (shape[0], shape[1], shape[2]),
         n_candidates: 0,
         n_selected: 0,
@@ -687,8 +697,9 @@ pub fn associate(
     // whose origin time is off by up to the travel time across the grid.
     let across = 2.0 * rx * KM_PER_DEG / vp0;
     ctx.r.n_spread = select::count_apart(spread, &selected, tint.max(across));
-    let events;
-    (events, ctx.r.n_too_far) = select::collect(&ctx, &selected, stations);
+    let (events, far, spread) = select::collect(&ctx, &selected, stations);
+    ctx.r.n_too_far = far;
+    ctx.r.n_spread += spread;
     let events = anneal::relocate(&ctx, events);
     Ok(Association {
         events,

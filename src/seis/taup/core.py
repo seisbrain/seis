@@ -535,6 +535,8 @@ def travel_times(
     and ObsPy's, without ellipticity corrections). The model's surface hangs
     at ``datum`` (as in `seis.greens`): a source's depth in the model is its
     ``depth + datum``, a receiver's ``datum - (elevation - burial depth)``.
+    A station deeper than the source gets no direct wave, as in ObsPy;
+    `travel_time_table()` and `travel_time_grids()` have it.
 
     Parameters
     ----------
@@ -594,7 +596,9 @@ def travel_times(
             PhaseSkippedWarning,
             f"{none} of {n} event-station pair(s) without an arrival of any phase "
             f"asked for ({', '.join(names)}); a wave that leaves the source upward, "
-            "as the first of a local event does, is p or s, not P or S",
+            "as the first of a local event does, is p or s, not P or S; a station "
+            "deeper than the source gets no direct wave (travel_time_table and "
+            "travel_time_grids have it)",
         )
     seconds = out["time"]
     origin = q.ref["time"].to_numpy(dtype="datetime64[ns]")[q.event[k]]

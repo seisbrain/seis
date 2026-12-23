@@ -607,19 +607,19 @@ def _block(p, b: Body, rails):
     if len(set(tips)) < 4:
         return inside, held, goal
     # as wide and high as halfway between those corners and the outline
-    tx, td = b.x[tips], b.depth[tips]
+    tx = b.x[tips]
     wide = [
         0.5 * (tx[[0, 3]].mean() + b.x.min()),
         0.5 * (tx[[1, 2]].mean() + b.x.max()),
     ]
-    high = [
-        0.5 * (td[[0, 1]].mean() + b.depth.min()),
-        0.5 * (td[[2, 3]].mean() + b.depth.max()),
-    ]
-    col = np.searchsorted(p[0, 0], middle[0]).clip(1, nx) - 1
-    ends = [np.abs(p[0, 0] - w).argmin() for w in wide]
-    rows = [np.abs(p[1, :, col] - h).argmin() for h in high]
-    (left, right), (top, bottom) = ends, rows
+    left, right = (np.abs(p[0, 0] - w).argmin() for w in wide)
+    # (heights in rows of the mesh, which may be uneven itself)
+    near = np.abs(p[0, 0] - b.x[:, None]).argmin(axis=1)
+    row = np.array(
+        [np.interp(d, p[1, :, c], np.arange(nz + 1)) for d, c in zip(b.depth, near)]
+    )
+    top = round(0.5 * (row[tips[:2]].mean() + row.min()))
+    bottom = round(0.5 * (row[tips[2:]].mean() + row.max()))
     if right <= left or bottom <= top:
         return inside, held, goal
     inside[top:bottom, left:right] = True

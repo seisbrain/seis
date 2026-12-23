@@ -843,3 +843,91 @@ def test_a_slanted_dyke_and_specks():
     mesh = sf2.mesh(section, max_frequency=10.0)
     assert area(mesh, 2) == pytest.approx(120 * 550, rel=0.1)
     assert len(mesh.materials) == 5 and not np.isin(mesh.material, [3, 4]).any()
+
+
+def test_pictures():
+    mesh = sea()
+    x, depth = np.array([500.0, 700.0, 900.0]), np.array([-10.0, 100.0, 250.0, 400.0])
+    push = sf2.source(600.0, 100.0, **SHOT)
+    keys = {"duration": 0.4, "sampling_rate": 5.0}
+    needs = sf2.requirements(mesh, push, sf2.grid(x, depth), **keys)
+    assert needs["traces"] == 12
+    at = [(a, b) for b in depth[1:] for a in x]
+    receivers = pd.DataFrame(at, columns=["x", "depth"])
+    records = sf2.simulate(mesh, push, receivers, duration=0.4, sampling_rate=100.0)
+    for k, component in enumerate("ZX"):
+        points = sf2.grid(x, depth, component=component)
+        pictures = sf2.simulate(mesh, push, points, **keys)
+        assert pictures.dims == ("time", "depth", "distance")
+        assert pictures.shape == (needs["samples"], 4, 3)
+        np.testing.assert_array_equal(pictures.get_array("distance"), x)
+        np.testing.assert_array_equal(pictures.get_array("depth"), depth)
+        assert np.isnan(pictures.data[:, 0]).all()  # above the sea
+        # from time 0 on every 20th sample of the records
+        want = records.data[k::2, records.shape[1] - 41 :: 20]
+        got = pictures.data[-3:, 1:].reshape(3, 9).T
+        np.testing.assert_allclose(got, want, rtol=0, atol=2e-3 * np.abs(want).max())
+    # of pressure those in the water
+    pressure = sf2.simulate(mesh, push, sf2.grid(x, depth), quantity="pressure", **keys)
+    dry = np.isnan(pressure.data).all(axis=(0, 2))
+    np.testing.assert_array_equal(dry, depth != 100.0)
+    rock = sf2.simulate(small(), push, sf2.grid(x, depth), quantity="pressure", **keys)
+    assert np.isnan(rock.data).all()
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"x": []}, "x: must be finite numbers that increase"),
+        ({"depth": [1.0, 1.0]}, "depth: must be finite numbers that increase"),
+        ({"depth": [1.0, np.nan]}, "depth: must be finite"),
+        ({"component": "N"}, "component: must be 'Z', 'X' or 'Y'"),
+    ],
+)
+def test_bad_grids(change, message):
+    with pytest.raises(ValueError, match=message):
+        sf2.grid(**({"x": [1.0, 2.0], "depth": [1.0, 2.0]} | change))
+
+
+def test_the_component_must_fit():
+    across = sf2.grid([700.0], [100.0], component="Y")
+    push = sf2.source(600.0, 100.0, **SHOT)
+    with pytest.raises(ValueError, match="component: must be 'Z' or 'X' for P-SV"):
+        sf2.requirements(small(), push, across, duration=0.1)
+    with pytest.raises(ValueError, match="and None for pressure"):
+        sf2.requirements(small(), push, across, duration=0.1, quantity="pressure")
+
+
+def test_a_cable_must_not_cross_a_valley():
+    valley = line(0.0, 200.0, 0.0)
+    mesh = sf2.mesh(sf2.section(ROCK, **KEYS, surface=valley), max_frequency=10.0)
+    push = sf2.source(700.0, 400.0, **SHOT)
+    keys = {"spacing": 100.0, "gauge_length": 100.0}
+    with pytest.raises(ValueError, match="the cable is not inside the mesh at x = "):
+        over = sf2.cable([0.0, 2000.0], 1.0, **keys)
+        sf2.requirements(mesh, push, over, duration=0.1)
+    along = sf2.cable(mesh.x[0], mesh.depth[0], **keys)
+    patch = sf2.simulate(mesh, push, along, duration=0.1)
+    assert np.isfinite(patch.data).all()
+
+
+@pytest.mark.parametrize("per", [1.0, 1.2, 1.5, 2.0, 2.5])
+def test_a_wall_between_uneven_layers_keeps_its_corners(per):
+    top, base = line(400, 300, 350), line(700, 750, 600)
+    ends = np.array([900.0, 1300.0])
+    upper, lower = (np.interp(ends, t["x"], t["depth"]) for t in (top, base))
+    x = [900.0, 1000.0, 1300.0, 1300.0, 1000.0, 900.0]
+    depth = [upper[0], 300.0, upper[1], lower[1], 750.0, lower[0]]
+    wall = sf2.body(x, depth, vp=2200.0, vs=1200.0, density=2100.0)
+    layers = pd.DataFrame(
+        {"depth": [0, 350, 700], "vp": [2500, 1500, 3000], "vs": [1400, 0, 1700]}
+    ).assign(density=[2200, 1000, 2700])
+    section = sf2.section(layers, **KEYS, interfaces={1: top, 2: base}, bodies=[wall])
+    mesh = sf2.mesh(section, max_frequency=20.0, elements_per_wavelength=per)
+    rows, columns = np.nonzero(mesh.material == 3)
+    left, right = columns.min(), columns.max() + 1
+    above, below = rows.min(), rows.max() + 1
+    assert (mesh.material[above:below, left:right] == 3).all()
+    for got, want in ((above, upper), (below, lower)):
+        np.testing.assert_allclose(mesh.x[got, [left, right]], ends, atol=0.1)
+        np.testing.assert_allclose(mesh.depth[got, [left, right]], want, atol=0.1)

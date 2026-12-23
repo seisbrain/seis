@@ -6,7 +6,8 @@ Waves in a vertical section through the ground, by spectral elements
   with topography, uneven interfaces and bodies (`body()`: basins, cavities).
 - `mesh()` cuts it into elements fine enough for a highest frequency.
 - `simulate()` runs sources (`source()`) in a mesh and returns the motion at
-  receivers, or the strain along a `cable()`, as a `seis.Patch`.
+  receivers, the strain along a `cable()` or pictures on a `grid()`, as a
+  `seis.Patch`.
 - `requirements()` tells beforehand what a run takes.
 
 Nothing changes across the section: a source is an endless line, not a
@@ -19,8 +20,10 @@ from seis.simulate.specfem2d.core import (
     DEFAULTS,
     LIMITS,
     Cable,
+    Grid,
     Source,
     cable,
+    grid,
     requirements,
     simulate,
     source,
@@ -34,11 +37,13 @@ __all__ = [
     "LIMITS",
     "Body",
     "Cable",
+    "Grid",
     "Mesh",
     "Section",
     "Source",
     "body",
     "cable",
+    "grid",
     "mesh",
     "requirements",
     "section",

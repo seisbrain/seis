@@ -121,7 +121,19 @@ over_the_hill = sf2.simulate(uneven_mesh, shot, on_the_ground, duration=1.2)
 
 Receivers without a `depth` stand on the surface; `mesh.surface(x)` tells how deep it is. A layer goes from side to side and has some thickness everywhere; make one that ends with `body()`.
 
-The mesh bends to an outline as far as its elements keep a good shape, so a corner is rounded and a body much smaller than an element is lost. Look at `mesh.material` (-1 is a cavity) with `mesh.x` and `mesh.depth`. Around a round cavity of one S wavelength across, the default mesh is 0.4 to 1.7 % off, and around a soft inclusion 2.5 to 8 %; with 3 elements per wavelength 0.1 % and 0.9 %. Bent elements also shorten the time step.
+The mesh bends to an outline as far as its elements keep a good shape, so a body keeps at most four sharp corners, and one much smaller than an element is lost. Look at `mesh.material` (-1 is a cavity) with `mesh.x` and `mesh.depth`. Around a round cavity of one S wavelength across, the default mesh is 0.4 to 1.7 % off, and around a soft inclusion 2.5 to 8 %; with 3 elements per wavelength 0.1 % and 0.9 %. Bent elements also shorten the time step.
+
+## Look at the waves
+
+A `grid()` in place of the receivers gives pictures of one component, `sampling_rate` of them per second.
+
+```{python}
+points = sf2.grid(x=np.arange(0.0, 1401.0, 20.0), depth=np.arange(-100.0, 501.0, 20.0))
+pictures = sf2.simulate(uneven_mesh, shot, points, duration=0.6, sampling_rate=10.0)
+pictures.dims, pictures.shape
+```
+
+Points in the air or in a cavity are NaN. `pictures.select(time=0.4, samples=False)` and the like take parts, and `requirements()` counts all pictures.
 
 ## Choose the mesh
 

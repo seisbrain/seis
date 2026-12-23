@@ -26,7 +26,7 @@ from seis._patch import Patch
 from seis._seis import qseis as _qseis
 from seis.core._checks import positive
 from seis.core._params import Defaults
-from seis.core.velocity import _layer_table
+from seis.core.velocity import _check_density, _check_metres, _layer_table
 from seis.greens._engine import axis, rate_groups
 from seis.greens._store import MODEL_COLUMNS, Store, layered_block
 
@@ -232,6 +232,8 @@ def compute_arrays(
         np.ascontiguousarray(np.atleast_1d(np.asarray(v, dtype=np.float64)))
         for v in (depth, vp, vs, density, qp, qs)
     ]
+    _check_metres(model[1])
+    _check_density(model[3])
     sd = _axis(source_depths, "source_depths")
     rd = _axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")
     d = _axis(distances, "distances")

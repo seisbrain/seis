@@ -744,11 +744,11 @@ def locate(
         from the stations (``d2far``); they are unchanged.
     LocalMinimumWarning
         Events that a start 500 m or 12000 m below the model top takes to a
-        depth more than 1000 m away with an RMS at least a fifth lower: their
-        depth may be wrong by more than its uncertainty. The warning names both
-        depths and their RMS; the lower RMS need not be the right one, as with a
-        wrong velocity model. The result is that of ``trial_depth`` all the
-        same. Not given with ``fix_depth``.
+        depth more than 1000 m away with an RMS lower by a fifth or more, and
+        by more than 0.01 s: their depth may be wrong by more than its
+        uncertainty. The warning names both depths and their RMS; the lower RMS
+        need not be the right one, as with a wrong velocity model. The result is
+        that of ``trial_depth`` all the same. Not given with ``fix_depth``.
 
     Notes
     -----

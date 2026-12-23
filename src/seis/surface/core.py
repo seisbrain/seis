@@ -526,7 +526,9 @@ def measure_dispersion(
         Give it where a higher mode was followed.
     min_velocity, max_velocity : float, default 2000 and 5000
         The group velocities (m/s) to search. A record must hold them all, and
-        10 periods of noise before or after them.
+        10 periods of noise before or after them. With the default ``alpha``,
+        a record that reaches ``distance / min_velocity`` plus 14 times the
+        longest period after the origin is long enough.
     alpha : float, default 50
         The filters are exp(-alpha (f/f0 - 1)²). A larger one separates periods
         better and waves in time worse.
@@ -644,7 +646,7 @@ def measure_dispersion(
 
     filters = _measurement.centres(found.periods, found.alpha)
     curves, left = [], {reason: [] for reason in _measurement.REASONS}
-    unsettled = []
+    unsettled, needed = [], 0.0
     for record, waves in _filtered(found, filters, velocities):
         curve = _measurement.measure(
             waves, filters, found.periods, record.distance, options, reference
@@ -652,14 +654,18 @@ def measure_dispersion(
         name = record.seed_id or f"record {record.Index}"
         for why in curve.why[curve.why != ""]:
             left[why].append(name)
+        if (curve.why == "short").any():
+            until = _measurement.needed(record.distance, filters, velocities)
+            needed = max(needed, until)
         curve.record = record.Index
         curves.append(curve)
         if not curve.settled:
             unsettled.append(f"{record.source_seed_id} {name}".strip())
+    until = f"{np.ceil(needed):g} s {'of lag' if lags else 'after the origin'}"
     for reason, items in left.items():
         _warn.warn_events(
             sw.PeriodSkippedWarning,
-            f"left out ({_measurement.REASONS[reason]})",
+            f"left out ({_measurement.REASONS[reason].format(needed=until)})",
             items,
             noun="period(s)",
             count=len(items),

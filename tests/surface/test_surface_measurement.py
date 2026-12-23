@@ -571,6 +571,26 @@ def test_noise_has_no_curve():
     assert (got.snr < 7.0).all()
 
 
+@pytest.mark.parametrize("lags", [False, True])
+def test_the_time_that_a_record_must_reach(truth, lags):
+    """The warning names it, and a record of that length has all periods."""
+    x = noisy(pulse(truth, 500e3, first=0), 0.01, np.random.default_rng(6))
+    periods = np.geomspace(10.0, 40.0, 5)
+
+    def measured(until):
+        if lags:
+            waves, when = correlations(x[: until + 1], first=0), {}
+        else:
+            waves, when = record(x[: until + 1], start=0), {"origin_time": ORIGIN}
+        return surface.measure_dispersion(waves, periods, distance=500e3, **when)
+
+    named = "to 800 s " + ("of lag" if lags else "after the origin")
+    with pytest.warns(sw.PeriodSkippedWarning, match=named):
+        assert len(measured(650)) < 5
+    assert len(measured(800)) == 5
+    assert 800 < 500e3 / 2000 + 14 * 40  # (as the docstring has it)
+
+
 def test_why_periods_and_records_are_left_out(truth):
     x = pulse(truth, 400e3, first=-600)
     call = {"distance": 400e3, "origin_time": ORIGIN}

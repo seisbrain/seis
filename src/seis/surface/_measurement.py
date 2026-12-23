@@ -47,7 +47,7 @@ REASONS = {
     "near": "fewer than min_wavelengths wavelengths from the source",
     "weak": "the wave is below min_snr times the noise",
     "short": f"fewer than {NOISE_PERIODS:g} periods of record before or after "
-    "the velocities searched, to tell the noise; give longer records",
+    "the velocities searched, to tell the noise; give longer records, to {needed}",
     "jump": "beyond a jump of the curve",
 }
 
@@ -260,6 +260,12 @@ def centres(periods, alpha: float) -> np.ndarray:
     )
     n = int(np.ceil((ends[1] - ends[0]) / (SPACING * w))) + 1
     return np.exp(np.linspace(*ends, n))
+
+
+def needed(distance: float, periods, velocities) -> float:
+    """The time (s) after the source up to which a record tells the noise of all
+    filters: their `NOISE_PERIODS` after the wave, and the taper of its end."""
+    return distance / velocities[0] + (NOISE_PERIODS + 1.0) * periods.max()
 
 
 def filtered(lanes, record, periods, velocities, alpha) -> SimpleNamespace | None:

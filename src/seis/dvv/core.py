@@ -72,18 +72,32 @@ def _measure(
             else "zero_lag: must be given for waveforms with dates, the time of zero "
             "lag after the first sample (s)"
         )
-    start_lag = one.start[0] * one.speed[0] / 1e9 if lags else -float(zero_lag)
+    trace, zero = one.data[0], zero_lag
+    if np.isnan(trace).all():
+        raise ValueError(
+            "reference: all its samples are NaN, as in the stack of a pair that no "
+            "window holds; put the channels into one patch before correlate(), as "
+            "windows.concatenate(seed_id=None) does"
+        )
+    if lags:
+        # (labels are whole nanoseconds: zero lag that is so near a sample, or
+        # halfway between two, is there)
+        zero = -one.start[0] * rate / 1e9 * one.speed[0]
+        on = round(2 * zero) / 2
+        zero = (on if abs(zero - on) <= rate / 1e9 else zero) / rate
+    elif not np.isfinite(zero):
+        raise ValueError(f"zero_lag: must be finite, got {zero}")
     # (zero lag must be at the same sample, to a hundredth of one)
-    zero, first = (x.start * x.rate * x.speed for x in (lanes, one))
+    first, start = (x.start * x.rate * x.speed for x in (one, lanes))
     match = _lanes.same_rate(lanes.rate, rate) & (lanes.npts == npts)
-    match &= ~lanes.lag | (np.abs(zero - first) <= 1e7)
+    match &= ~lanes.lag | (np.abs(start - first) <= 1e7)
     if not match.any():
         raise ValueError(
             f"current: none of its {len(lanes)} waveforms has the {npts} samples of "
             f"reference, at {rate:g} Hz and the same lags"
         )
     data = np.reshape(lanes.take(match).data, (-1, npts))
-    out = getattr(_dvv, method)(one.data[0], data, rate, start_lag, **params)
+    out = getattr(_dvv, method)(trace, data, rate, -float(zero), **params)
     if method == "wcc" and options["max_dvv"] > out["safe_max_dvv"]:
         safe = 0.995 * out["safe_max_dvv"]  # (no larger when rounded to 3 digits)
         _warn.warn(
@@ -93,7 +107,7 @@ def _measure(
             "of each within half a period",
         )
     # (a waveform is no measurement of itself, however well it fits)
-    out["dvv_error"] = np.where((data == one.data[0]).all(1), np.nan, out["dvv_error"])
+    out["dvv_error"] = np.where((data == trace).all(1), np.nan, out["dvv_error"])
     start = lanes.start.view("datetime64[ns]")
     if lags:  # (the dates that were correlated)
         dates = pd.to_datetime(pd.Series(lanes.coordinate("starttime")))
@@ -131,7 +145,7 @@ def stretching(
     freqmin: float,
     freqmax: float,
     zero_lag: float | None = None,
-    side: str = "causal",
+    side: str = "both",
     max_dvv: float = 0.1,
     settings: Mapping | None = None,
 ) -> pd.DataFrame:
@@ -157,9 +171,10 @@ def stretching(
         For waveforms with dates, such as records of earthquakes: the time of
         zero lag, the origin, after the first sample of each (s). Correlations
         say it themselves.
-    side : str, default "causal"
-        ``"causal"`` for the positive lags of a correlation, ``"acausal"`` for the
-        negative ones, or ``"both"``.
+    side : str, default "both"
+        ``"both"`` for every side of zero lag that the waveforms have: the two of a
+        correlation, the one of a coda. ``"causal"`` for the positive lags alone,
+        ``"acausal"`` for the negative ones.
     max_dvv : float, default 0.1
         The largest change to look for, as a fraction.
     settings : dict, optional
@@ -205,7 +220,7 @@ def mwcs(
     freqmin: float,
     freqmax: float,
     zero_lag: float | None = None,
-    side: str = "causal",
+    side: str = "both",
     max_dvv: float = 0.1,
     settings: Mapping | None = None,
 ) -> pd.DataFrame:
@@ -225,8 +240,8 @@ def mwcs(
         The band whose phases are used (Hz).
     zero_lag : float, optional
         For waveforms with dates (s), as for `stretching()`.
-    side : str, default "causal"
-        ``"causal"``, ``"acausal"`` or ``"both"``, as for `stretching()`.
+    side : str, default "both"
+        ``"both"``, ``"causal"`` or ``"acausal"``, as for `stretching()`.
     max_dvv : float, default 0.1
         Windows whose delay is a larger fraction of their lag are not used.
     settings : dict, optional
@@ -269,7 +284,7 @@ def wcc(
     window_length: float,
     max_dvv: float,
     zero_lag: float | None = None,
-    side: str = "causal",
+    side: str = "both",
     settings: Mapping | None = None,
 ) -> pd.DataFrame:
     """
@@ -291,8 +306,8 @@ def wcc(
         the largest value that is safe.
     zero_lag : float, optional
         For waveforms with dates (s), as for `stretching()`.
-    side : str, default "causal"
-        ``"causal"``, ``"acausal"`` or ``"both"``, as for `stretching()`.
+    side : str, default "both"
+        ``"both"``, ``"causal"`` or ``"acausal"``, as for `stretching()`.
     settings : dict, optional
         The rarely used parameters, only those you change: see `SETTINGS`.
 
@@ -329,7 +344,7 @@ def dtw(
     *,
     lag_window: tuple[float, float],
     zero_lag: float | None = None,
-    side: str = "causal",
+    side: str = "both",
     max_dvv: float = 0.1,
     settings: Mapping | None = None,
 ) -> pd.DataFrame:
@@ -345,8 +360,8 @@ def dtw(
         The smallest and the largest lag to use (s).
     zero_lag : float, optional
         For waveforms with dates (s), as for `stretching()`.
-    side : str, default "causal"
-        ``"causal"``, ``"acausal"`` or ``"both"``, as for `stretching()`.
+    side : str, default "both"
+        ``"both"``, ``"causal"`` or ``"acausal"``, as for `stretching()`.
     max_dvv : float, default 0.1
         The largest change to look for: shifts go up to this fraction of the
         largest lag.
@@ -359,7 +374,8 @@ def dtw(
     pandas.DataFrame
         The table of `stretching()`, with ``intercept`` (s), a shift that all lags
         have in common, and ``distance``, the sum of the squared differences that
-        are left, in place of ``cc``.
+        are left, in place of ``cc``. Shifts are whole samples, so ``dvv_error`` is
+        at least one sample over the lags compared, and often that in every row.
 
     Examples
     --------

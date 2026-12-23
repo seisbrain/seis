@@ -128,10 +128,10 @@ def test_binding_errors():
         _dvv.dtw(R.astype(np.float32), C, FS, START, **PARAMS["dtw"])
     with pytest.raises(ValueError, match="must match"):
         _call("wcc", current=C[:, :-1])
-    with pytest.raises(ValueError, match="reach outside"):
+    with pytest.raises(ValueError, match="have lags from -80 to 80 s, not -90 to -10"):
         _call("dtw", lag_window=(10.0, 90.0))
-    with pytest.raises(ValueError, match="reach outside"):
-        _dvv.dtw(R, C, FS, 0.0, **PARAMS["dtw"], side="both")
+    with pytest.raises(ValueError, match="have lags from -5 to 155 s, not"):
+        _dvv.dtw(R, C, FS, -5.0, **PARAMS["dtw"])
     with pytest.raises(ValueError, match="sampling_rate: must be finite and positive"):
         _dvv.wcc(R, C, 0.0, START, **PARAMS["wcc"])
     with pytest.raises(ValueError, match="constant"):

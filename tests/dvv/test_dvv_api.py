@@ -125,11 +125,13 @@ class TestDates:
     @every_method
     @pytest.mark.parametrize("before", [0.0, 5.0])
     def test_zero_lag(self, method, before):
-        """Is so many seconds after the first sample."""
+        """Is so many seconds after the first sample. A record that begins there
+        has one side, which nobody has to name."""
         reference, current = examples.make_dvv_pair(CHANGES, seed=4)
-        want = run(method, reference, current)
+        want = run(method, reference, current, side="causal")
         records = [dated(patch, before) for patch in current]
-        got = run(method, dated(reference, before), records, zero_lag=before)
+        side = {"side": "causal"} if before else {}
+        got = run(method, dated(reference, before), records, zero_lag=before, **side)
         np.testing.assert_allclose(got.dvv, want.dvv, atol=1e-8)
         early = want.starttime - pd.Timedelta(before, "s")
         assert got.starttime.tolist() == early.tolist()
@@ -140,8 +142,14 @@ class TestDates:
             run("dtw", dated(reference), [dated(patch) for patch in current])
         with pytest.raises(ValueError, match="zero_lag: must not be given"):
             run("dtw", *pair, zero_lag=0.0)
-        with pytest.raises(ValueError, match="must be finite"):
+        with pytest.raises(ValueError, match=r"^zero_lag: must be finite"):
             run("dtw", *map(dated, (reference, current[0])), zero_lag=np.nan)
+        # some lags before zero, but not those of the window
+        records = [dated(patch, 5.0) for patch in (reference, current[0])]
+        with pytest.raises(
+            ValueError, match=r"from -5 to 80 s, not .* side or zero_lag"
+        ):
+            run("dtw", *records, zero_lag=5.0)
 
     def test_kinds_of_waveforms(self, pair):
         """Streams, patches of several channels in either order, spools."""
@@ -238,8 +246,58 @@ class TestRows:
         assert table.patch.tolist() == [0, 2]
 
 
+def test_a_reference_without_data():
+    """The stack of a pair that no window held, and one with a sample missing."""
+    reference, current = examples.make_dvv_pair()
+    none = reference.update(data=np.full(reference.shape, np.nan))
+    with pytest.raises(ValueError, match=r"^reference: all its .* one patch before"):
+        run("dtw", none, current)
+    data = reference.data.copy()
+    data[0, 7] = np.nan
+    with pytest.raises(ValueError, match="reference has non-finite samples"):
+        run("dtw", reference.update(data=data), current)
+
+
 class TestLags:
     """Zero lag is where the label is 0."""
+
+    @every_method
+    def test_both_sides(self, pair, method):
+        """Unless one is named, or there is one alone."""
+        whole = run(method, *pair)
+        pd.testing.assert_frame_equal(run(method, *pair, side="both"), whole)
+        for lags, side in (((0, None), "causal"), ((None, 0), "acausal")):
+            half = [patch.select(lag_time=lags) for patch in (pair[0], *pair[1])]
+            one = run(method, half[0], half[1:])
+            pd.testing.assert_frame_equal(one, run(method, *pair, side=side))
+            assert (one.dvv != whole.dvv)[:2].all()
+
+    @every_method
+    @pytest.mark.parametrize("cut", [0, 1])
+    def test_a_step_of_no_whole_nanoseconds(self, method, cut):
+        """The labels are rounded, zero lag is at its sample all the same."""
+        pair = examples.make_dvv_pair(
+            0.008, sampling_rate=30.0, duration=30.0, noise=0.2
+        )
+        part = slice(cut, 1801 - cut)
+        given = [
+            patch.select(lag_time=(part.start, part.stop), samples=True)
+            for patch in (pair[0], *pair[1])
+        ]
+        options = CALLS[method][0] | {"lag_window": (2.0, 10.0), "max_dvv": 0.01}
+        options.pop("settings", None)
+        if "window_length" in options:
+            options["window_length"] = 4.0
+        for side in ("acausal", "both"):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RiskySettingWarning)
+                table = run(method, *given, side=side, **options, settings=None)
+            traces = [patch.data[:, part] for patch in (pair[0], *pair[1])]
+            start = (cut - 900) / 30.0
+            want = getattr(_dvv, method)(
+                traces[0][0], traces[1], 30.0, start, side=side, **options
+            )
+            np.testing.assert_allclose(table.dvv, want["dvv"], rtol=1e-6)
 
     def test_kinds_of_labels(self, pair):
         """Time differences or numbers along ``time``."""
@@ -268,7 +326,7 @@ class TestLags:
 
     def test_lags_after_zero(self, pair):
         """A patch need not hold zero lag."""
-        want = run("stretching", *pair)
+        want = run("stretching", *pair, side="causal")
         second = np.timedelta64(1, "s")
         later = [p.select(lag_time=(5 * second, None)) for p in (pair[0], *pair[1])]
         got = run("stretching", later[0], later[1:])

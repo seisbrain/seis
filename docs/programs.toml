@@ -92,6 +92,23 @@ selftest = ["dv/v"]
 oracle_tests = ["waveform"]
 benchmarks = ["dvv"]
 
+[slopes]
+name = "Local slopes (DAS)"
+does = "local slopes of the arrivals on dense arrays"
+task = "Waveforms"
+package = "seis.waveform"
+import = "import seis.waveform as wf"
+functions = ["local_slopes"]
+crates = ["seis-slopes"]
+about = "waveform"
+original = "none (a scan of the semblance, from its definition)"
+licence = "—"
+oracle = "none: made-up records of known slopes, and a scan written out in numpy"
+papers = ["neidell1971"]
+selftest = ["local slopes"]
+oracle_tests = []
+benchmarks = []
+
 [inventory]
 name = "Instrument responses"
 does = "StationXML and instrument responses"
@@ -313,6 +330,23 @@ selftest = ["HypoDD relocation"]
 oracle_tests = ["hypodd"]
 benchmarks = ["hypodd"]
 
+[velocity_model]
+name = "Velocity models from arrival times"
+does = "layered velocity models and station delays from arrival times"
+task = "Location"
+package = "seis.locate"
+import = "from seis import locate"
+functions = ["invert_velocity_model"]
+crates = ["seis-velocity"]
+about = "velocity_model"
+original = "none (from the papers; VELEST, no licence stated, is the tests' reference)"
+licence = "—"
+oracle = "SciPy's `least_squares`; VELEST (no licence: run it, never read it), which `scripts/build_reference.sh` downloads"
+papers = ["kissling1994", "crosson1976", "pavlis1980", "tarantola1982"]
+selftest = ["velocity model"]
+oracle_tests = ["velocity"]
+benchmarks = []
+
 [hash]
 name = "HASH"
 does = "HASH focal mechanisms"
@@ -353,13 +387,13 @@ does = "SATSI stress tensors"
 task = "Source"
 package = "seis.source.satsi"
 import = "import seis.source.satsi as satsi"
-functions = ["stress_tensor"]
+functions = ["stress_tensor", "stress_field"]
 crates = ["seis-satsi"]
 about = "satsi"
 original = "pySATSI 0.2.6 (USGS)"
 licence = "public domain; CC0 1.0 outside the US"
-oracle = "PyPI `pysatsi==0.2.6`, undamped, in an environment of its own (`SEIS_PYSATSI_PYTHON`)"
-papers = ["michael1984", "michael1987", "hardebeck2006", "skoumal2026pysatsi", "vavrycuk2014", "lund2007"]
+oracle = "PyPI `pysatsi==0.2.6`, in an environment of its own (`SEIS_PYSATSI_PYTHON`)"
+papers = ["michael1984", "michael1987", "hardebeck2006", "skoumal2026pysatsi", "vavrycuk2014", "lund2007", "wahba1983"]
 selftest = ["SATSI stress tensor"]
 oracle_tests = ["satsi"]
 benchmarks = []
@@ -382,18 +416,18 @@ oracle_tests = ["source"]
 benchmarks = ["source"]
 
 [catalog]
-name = "Catalog statistics, declustering, planes of events"
-does = "completeness magnitudes and b-values, declustering, and planes of events"
+name = "Catalog statistics, declustering, ETAS, planes of events"
+does = "completeness magnitudes and b-values, declustering, the ETAS model, and planes of events"
 task = "Catalog"
 package = "seis.catalog"
 import = "from seis import catalog"
-functions = ["completeness_magnitude", "b_value", "b_positive", "decluster_windows", "decluster_links", "decluster_nearest_neighbors", "event_planes"]
+functions = ["completeness_magnitude", "b_value", "b_positive", "decluster_windows", "decluster_links", "decluster_nearest_neighbors", "event_planes", "fault_planes", "compare_planes", "fit_etas", "simulate_etas"]
 crates = ["seis-catalog"]
 about = "catalog"
-original = "hypo_fault_imaging 0.1.1 (Truttmann) for the planes of events; the others from the papers (SeismoStats, AGPL-3.0, CLUSTER2000, no licence stated, and bruces, BSD-3, are the tests' references)"
-licence = "GPL-3"
-oracle = "in environments of their own, SeismoStats 1.0.1 (AGPL-3.0: run it, never read it; `SEIS_SEISMOSTATS_PYTHON`), bruces 0.5.0 (`SEIS_BRUCES_PYTHON`) and hypo_fault_imaging 0.1.1 (`SEIS_FAULT_IMAGING_PYTHON`); CLUSTER2000 (no licence: run it, never read it), which `scripts/build_reference.sh` downloads"
-papers = ["wiemer2000", "woessner2005", "aki1965", "vanderelst2021", "gardner1974", "reasenberg1985", "zaliapin2013", "truttmann2023"]
+original = "hypo_fault_imaging 0.1.1 (Truttmann) and FaultNVC 0.2.0 (AIST) for the planes of events, etas 4.1.0 (Mizrahi) for the ETAS model; the others from the papers (SeismoStats, AGPL-3.0, CLUSTER2000, no licence stated, and bruces, BSD-3, are the tests' references)"
+licence = "GPL-3; BSD-3; MIT"
+oracle = "in environments of their own, SeismoStats 1.0.1 (AGPL-3.0: run it, never read it; `SEIS_SEISMOSTATS_PYTHON`), bruces 0.5.0 (`SEIS_BRUCES_PYTHON`), hypo_fault_imaging 0.1.1 (`SEIS_FAULT_IMAGING_PYTHON`), FaultNVC 0.2.0 (`SEIS_FAULTNVC_PYTHON`) and etas 4.1.0 (`SEIS_ETAS_PYTHON`); CLUSTER2000 (no licence: run it, never read it), which `scripts/build_reference.sh` downloads"
+papers = ["wiemer2000", "woessner2005", "aki1965", "vanderelst2021", "gardner1974", "reasenberg1985", "zaliapin2013", "truttmann2023", "sawaki2025", "campello2013", "hennig2007", "vavrycuk2014", "ogata1998", "zhuang2002", "mizrahi2021"]
 selftest = ["catalog statistics"]
 oracle_tests = ["catalog"]
 benchmarks = []

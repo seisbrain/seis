@@ -18,7 +18,7 @@ magnitudes from Wood-Anderson amplitudes (`wood_anderson()`,
 
 `seis.source.hash` (``hash``) gives focal mechanisms, `seis.source.isola`
 (``isola``) moment tensors, and `seis.source.satsi` (``satsi``) the stress
-behind a group of mechanisms.
+behind groups of mechanisms.
 
 ```python
 from seis import source

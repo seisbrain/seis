@@ -353,10 +353,12 @@ class IllConditionedWarning(QualityWarning):
 class PoorFitWarning(QualityWarning):
     """
     Moment tensors whose variance reduction is below
-    ``min_variance_reduction``, an inversion of dispersion curves that fits
-    them badly or that stopped before its best model, or a fitted threshold
-    of `seis.catalog.decluster_nearest_neighbors()` that may mean nothing, as
-    the distances do not form two groups.
+    ``min_variance_reduction``; an inversion of dispersion curves that fits
+    them badly; such an inversion, a velocity model from arrival times or a fit
+    of `seis.catalog.fit_etas()` that stopped before its best model; a velocity
+    model that depends on the start model; or a fitted threshold of
+    `seis.catalog.decluster_nearest_neighbors()` that may mean nothing, as the
+    distances do not form two groups.
     """
 
 
@@ -395,6 +397,9 @@ class CoarseStoreWarning(QualityWarning):
     lower): the seismograms are approximate. Midway between nodes a tenth of
     a wavelength apart, a pulse of that frequency loses up to 5% of its
     amplitude. Use a finer store, or ``interpolation="nearest"``.
+
+    Also a store of `seis.greens.compute_for_pairs()` whose distances had to
+    be further apart than the depth of its sources asks.
     """
 
 

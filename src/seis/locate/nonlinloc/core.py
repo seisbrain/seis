@@ -1475,8 +1475,9 @@ def locate(
         Report take-off angles from the grids' angle grids.
     phase_ids : sequence of (str, list of str), optional
         ``LOCPHASEID`` pairs, as in `locate_arrays()`.
-    delays : sequence of (str, str, float), default ()
-        Station delays ``(station, phase, delay s)`` (``LOCDELAY``),
+    delays : sequence of (str, str, float) or pandas.DataFrame, default ()
+        Station delays ``(station, phase, delay s)`` (``LOCDELAY``), or the
+        table that `seis.locate.invert_velocity_model()` returns,
         subtracted from the pick times of every channel of the station: the
         same form as `seis.locate.hypoinverse.locate()`'s ``delays``. The
         station is a station code, or ``NET.STA`` where several networks
@@ -1580,7 +1581,8 @@ def locate(
     reject_unknown("locate", extra, _REPLACED)
     # parameters first, so errors come before any work on the catalog
     params = DEFAULTS.collect(locals(), _CATALOG_KEYWORDS)
-    station_delays = _delays.check_delays(DEFAULTS.value("delays", delays))
+    delays = DEFAULTS.value("delays", params.pop("delays", None))
+    station_delays = _delays.check_delays(delays)
     _check_octree(octree)
     T.check_input(catalog)
     _check_sources(velocity_model, grids, solver=solver, grid_spacing=grid_spacing)

@@ -14,6 +14,7 @@ import obspy
 import pytest
 import seis._seis.stationxml as sx
 from hypothesis import HealthCheck, given, settings
+from hypothesis import example as with_example
 from hypothesis import strategies as st
 from obspy import UTCDateTime
 from shared import run_with_threads
@@ -209,6 +210,7 @@ def test_fuzz_parse(data):
 
 
 @given(broken_documents())
+@with_example(example().replace(b"<Response>", b"<Response><Stage/>", 1))
 @settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 def test_fuzz_read_inventory(data):
     """What ObsPy reads seis reads as ObsPy does; what it refuses seis may

@@ -716,6 +716,12 @@ class TestDefaults:
 
 
 class TestGeo:
+    def test_azimuthal_gaps(self):
+        event = np.array([2, 0, 0, 2, 2])
+        azimuth = np.array([350.0, 90.0, 10.0, 10.0, 120.0])
+        gaps = geo.azimuthal_gaps(event, azimuth, 3)
+        np.testing.assert_allclose(gaps, [280.0, 360.0, 230.0])
+
     def test_wrap_longitude(self):
         assert geo.wrap_longitude(180.0) == -180.0
         assert geo.wrap_longitude(-180.0) == -180.0

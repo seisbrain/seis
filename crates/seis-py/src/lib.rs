@@ -96,10 +96,12 @@ mod quakeml;
 mod real;
 mod response;
 mod satsi;
+mod slopes;
 mod source;
 mod stationxml;
 mod surface;
 mod taup;
+mod velocity;
 mod waveform;
 mod xcorr;
 
@@ -144,10 +146,12 @@ fn _seis(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_submodule(m, "quakeml", quakeml::register)?;
     add_submodule(m, "response", response::register)?;
     add_submodule(m, "satsi", satsi::register)?;
+    add_submodule(m, "slopes", slopes::register)?;
     add_submodule(m, "source", source::register)?;
     add_submodule(m, "stationxml", stationxml::register)?;
     add_submodule(m, "surface", surface::register)?;
     add_submodule(m, "taup", taup::register)?;
+    add_submodule(m, "velocity", velocity::register)?;
     add_submodule(m, "waveform", waveform::register)?;
     add_submodule(m, "xcorr", xcorr::register)?;
     Ok(())

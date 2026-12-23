@@ -1421,6 +1421,7 @@ name = "seis-catalog"
 version = "0.0.1"
 dependencies = [
  "approx",
+ "nalgebra",
  "proptest",
  "rayon",
  "seis-check",
@@ -1444,6 +1445,7 @@ dependencies = [
  "memmap2",
  "ndarray",
  "proptest",
+ "rayon",
  "thiserror",
 ]
 
@@ -1667,10 +1669,12 @@ dependencies = [
  "seis-real",
  "seis-response",
  "seis-satsi",
+ "seis-slopes",
  "seis-source",
  "seis-stationxml",
  "seis-surface",
  "seis-taup",
+ "seis-velocity",
  "seis-waveform",
  "seis-xcorr",
  "seis-xml",
@@ -1745,6 +1749,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "seis-slopes"
+version = "0.0.1"
+dependencies = [
+ "approx",
+ "ndarray",
+ "proptest",
+ "rayon",
+ "seis-check",
+]
+
+[[package]]
 name = "seis-source"
 version = "0.0.1"
 dependencies = [
@@ -1801,6 +1816,18 @@ version = "0.0.1"
 dependencies = [
  "flate2",
  "rayon",
+]
+
+[[package]]
+name = "seis-velocity"
+version = "0.0.1"
+dependencies = [
+ "approx",
+ "nalgebra",
+ "proptest",
+ "rayon",
+ "seis-check",
+ "seis-core",
 ]
 
 [[package]]

@@ -23,6 +23,8 @@ option(SEIS_ISOLA "Fetch and build ISOLA (oracle tests)" OFF)
 # CLUSTER2000 (no terms stated) is fetched from the USGS for the oracle tests
 # only.
 option(SEIS_CLUSTER2000 "Fetch and build CLUSTER2000 (oracle tests)" OFF)
+# VELEST (no licence stated) is fetched from ETH for the oracle tests only.
+option(SEIS_VELEST "Fetch and build VELEST (oracle tests)" OFF)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -59,4 +61,7 @@ if(SEIS_ISOLA)
 endif()
 if(SEIS_CLUSTER2000)
   add_subdirectory(cmake/cluster2000)
+endif()
+if(SEIS_VELEST)
+  add_subdirectory(cmake/velest)
 endif()

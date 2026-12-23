@@ -450,9 +450,9 @@ const FILTERS: [&str; 5] = [
 
 fn stage(x: &mut Xml<'_>, e: &Elem<'_>) -> Result<Option<Stage>> {
     let number = match e.attr("number")?.as_deref().map(py_int) {
-        Some(Num::Ok(v)) => v,
+        Some(Num::Ok(v)) => Some(v),
         Some(Num::Unsure) => return Err(unsupported(e.start, "unusual stage number")),
-        _ => return Err(invalid(e.start, "Stage without an integer number")),
+        _ => None,
     };
     let mut first = First::new();
     let (mut gain, mut gain_frequency) = (None, None);
@@ -502,9 +502,10 @@ fn stage(x: &mut Xml<'_>, e: &Elem<'_>) -> Result<Option<Stage>> {
         x.skip(&c)
     })?;
     if nodes == 0 {
-        // ``if not len(stage): continue``
+        // ``if not len(stage): continue``, whatever its number
         return Ok(None);
     }
+    let number = number.ok_or_else(|| invalid(e.start, "Stage without an integer number"))?;
     let (filter, input_units, output_units) = match filters.into_iter().flatten().next() {
         Some(p) => (p.filter, p.input_units, p.output_units),
         None if gain.is_some() && gain_frequency.is_some() => (Filter::Gain, None, None),

@@ -514,7 +514,7 @@ def locate(
     s_offset: float | None = None,
     use_catalog_trial: bool | None = None,
     weight_thresholds: Sequence[float] | None = None,
-    delays: Sequence[tuple[str, str, float]] | None = None,
+    delays: Sequence[tuple[str, str, float]] | pd.DataFrame | None = None,
     trial_depth: float | Sequence[float] | None = None,
     fix_depth: bool | None = None,
     min_picks: int | None = None,
@@ -607,9 +607,10 @@ def locate(
         at a confidence level is converted. Picks without uncertainty get
         full weight; picks with an infinite or negative one are left out
         with a `PickSkippedWarning`.
-    delays : sequence of (str, str, float), default ()
+    delays : sequence of (str, str, float) or pandas.DataFrame, default ()
         Station delays ``(station, phase, delay s)``, phase ``"P"`` or
-        ``"S"``, added to the calculated travel times of every channel of
+        ``"S"``, or the table that `seis.locate.invert_velocity_model()`
+        returns, added to the calculated travel times of every channel of
         the station (Hypoinverse's station delays; the same form as
         `seis.locate.nonlinloc.locate()`'s ``delays``). The station is a
         station code, or ``NET.STA`` where several networks of

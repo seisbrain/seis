@@ -22,6 +22,7 @@ from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import as_1d, positive, require_columns
 from seis.core._params import Defaults, reject_unknown
+from seis.core.geo import azimuthal_gaps
 from seis.core.select import rejected, warn_rejected
 from seis.core.stations import (
     StationsLike,
@@ -927,24 +928,11 @@ def associate(
         used_station_count=origins["associated_station_count"],
         standard_error=out["rms"],
         # the gap of the origin's own arrivals (REAL's is of the grid node's)
-        azimuthal_gap=_gaps(event, arrivals["azimuth"], len(origins)),
+        azimuthal_gap=azimuthal_gaps(event, arrivals["azimuth"], len(origins)),
     )
     # QuakeML's degrees, REAL's arc
     arrivals["distance"] = out["pick_distance"] / _M_PER_DEGREE
     return T.new_events("real", origins, picks, **arrivals)
-
-
-def _gaps(event: np.ndarray, azimuth: np.ndarray, n: int) -> np.ndarray:
-    """The largest azimuthal gap (degrees) between the ``azimuth`` of each
-    of the ``n`` events (``event``: the event of each azimuth)."""
-    gaps = np.full(n, 360.0)
-    order = np.lexsort((azimuth, event))
-    event, azimuth = event[order], azimuth[order]
-    bounds = np.flatnonzero(np.diff(event)) + 1
-    for e, a in zip(np.split(event, bounds), np.split(azimuth, bounds), strict=True):
-        if len(a):
-            gaps[e[0]] = np.diff(np.append(a, a[0] + 360.0)).max()
-    return gaps
 
 
 @cite("zhang2019real")

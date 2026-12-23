@@ -10,6 +10,7 @@ everything the text has. ObsPy is imported for `Inventory.to_obspy()` and
 
 from __future__ import annotations
 
+import cmath
 import copy
 import fnmatch
 import io
@@ -829,14 +830,26 @@ def _obspy_responses(inventory) -> list:
 def _writable(inventory):
     """An ObsPy inventory as its writer needs it, a copy where that differs: the
     writer numbers the coefficients of polynomials, writes "None" for units of
-    the overall response that are not given, and has no place for the units of a
-    first stage that is a gain alone, which without an overall sensitivity
-    nothing else tells: that becomes poles and zeros without any."""
+    the overall response that are not given, fails for a pole or zero with a part
+    that is not a number, and has no place for the units of a first stage that is
+    a gain alone, which without an overall sensitivity nothing else tells: that
+    becomes poles and zeros without any."""
     from obspy.core.inventory import (
         PolesZerosResponseStage,
         PolynomialResponseStage,
         ResponseStage,
     )
+    from obspy.core.util.obspy_types import ComplexWithUncertainties
+
+    class AnyParts(ComplexWithUncertainties):
+        """(The properties of its base class refuse NaN.)"""
+
+        real, imag = complex.real, complex.imag
+
+    def undefined(response) -> list:
+        stages = response.response_stages
+        stages = [s for s in stages if isinstance(s, PolesZerosResponseStage)]
+        return [z for s in stages for z in (*s.zeros, *s.poles) if cmath.isnan(z)]
 
     def unit_gain(response) -> bool:
         stages, overall = response.response_stages, response.instrument_sensitivity
@@ -861,13 +874,15 @@ def _writable(inventory):
             if part and getattr(part, name) is None
         ]
 
-    differs = (unit_gain, numbered, unnamed)
+    differs = (unit_gain, numbered, unnamed, undefined)
     if not any(f(r) for r in _obspy_responses(inventory) for f in differs):
         return inventory
     inventory = copy.deepcopy(inventory)
     for response in _obspy_responses(inventory):
         for part, name in unnamed(response):
             setattr(part, name, "")
+        for z in undefined(response):
+            z.__class__ = AnyParts
     for response in filter(unit_gain, _obspy_responses(inventory)):
         response.response_stages[0] = PolesZerosResponseStage(
             **vars(response.response_stages[0]),

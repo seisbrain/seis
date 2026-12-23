@@ -10,6 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 ndarray = "0.17"
+seis-core = { path = "../../crates/seis-core" }
 seis-hypodd = { path = "../../crates/seis-hypodd" }
 
 # Not part of the main workspace.

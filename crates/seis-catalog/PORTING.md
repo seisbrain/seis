@@ -1,6 +1,6 @@
 # Porting notes: seis-catalog
 
-Completeness magnitudes and b-values come first, then [declustering](#declustering), all written from papers. The [planes of events](#planes-of-events) are ported from a program and come last.
+Completeness magnitudes and b-values come first, then [declustering](#declustering), all written from papers. The [planes of events](#planes-of-events) and the [faults that events lie on](#faults) are ported from two programs and come last.
 
 The methods are written from the papers: the b-value of Aki (1965) and Utsu (1966), its form for grouped magnitudes by Tinti and Mulargia (1987), the standard deviation of Shi and Bolt (1982), the completeness magnitudes of Wiemer and Wyss (2000), Cao and Gao (2002) and Woessner and Wiemer (2005), and b-positive by van der Elst (2021). There is no original program. SeismoStats 1.0.1 (AGPL-3.0) is the oracle of `tests/oracle_tests/test_catalog.py`: its results were compared, and its source files were not opened.
 
@@ -101,3 +101,65 @@ Measured through Python with 1000 samples, on a machine that had other work:
 | 10,000 | 9 | 1 | 10 s | 494 MB |
 | 10,000 | 9 | 8 | 1.8 s | 661 MB |
 | 100,000 | 82 | 8 | 53 s | 846 MB |
+
+## Faults that events lie on {#faults}
+
+`faults.rs` ports `clustering.py` and `utils.py` of FaultNVC 0.2.0 (Geological Survey of Japan, AIST, Open-File Report 759, https://www.gsj.jp/publications/pub/openfile/openfile0759.html; BSD-3-Clause, `LICENSE-FAULTNVC`), the program of Sawaki and others (2025, doi:10.1029/2024JB030233): the normal at each event, the ratio of 1.25 that the events around it need, the distance, the plane through each group and its sides. The paper was not read, as it could not be downloaded; the program and its manual were.
+
+`hdbscan.rs` is written from Campello, Moulavi and Sander (2013, doi:10.1007/978-3-642-37456-2_14), not from the package `hdbscan` that FaultNVC calls, whose source was not opened. The trials follow Hennig (2007, doi:10.1016/j.csda.2006.11.025). R's `fpc` has them under the GPL and was not opened.
+
+### Deliberate differences
+
+1. **Trials.** FaultNVC returns every group. seis repeats the search with halves of the events, moved within their location errors, returns only the planes that 80 % of the trials find again, and says how sure the orientation and the events of each are. Without the trials, a random cloud of 500 events has about four planes.
+2. **Flat planes only.** `min_planarity` holds for the events of a plane too, as in `event_planes`. FaultNVC leaves that to the user.
+3. **Links of equal length** are joined at the same time, as Campello and others have it, so the order of the events doesn't matter. The package joins them one after the other. So an event with links of the same length to two groups is in one of them there, and here in neither: that is one event in 4 of the 21 planes that were compared. Tests: `as_defined`, `test_the_order_of_the_events_does_not_matter`.
+4. **No `cluster_selection_epsilon`**, which joins groups below a distance that has no unit. The example of FaultNVC uses 0.3 to put one fault together that is otherwise in four pieces.
+5. **One number, `min_events`,** for the fewest events of a group, the neighbour that makes a place dense, and the fewest events for a normal. FaultNVC has three. As the event itself is not counted as a neighbour, a catalog (or a trial) of just `min_events` events has one neighbour too few, and the farthest is taken. Tests: `the_smallest_group`, `the_smallest_fault`.
+6. **One fault alone.** All events can be one group, which Campello and others and FaultNVC leave out. Its events are those of at least half the density that half of all events have, and its excess of mass is what they have above that. It is taken if that is at least the excess of the groups within it, its events are flat (`min_planarity`), and the median of their squared distances from the plane is at most twice (`MAX_THICKNESS`) the median variance of the events around one across theirs, or a ten-thousandth (`FLAT`) of the middle eigenvalue. The last is for made-up events without scatter, which the curvature of the Earth keeps off their plane. The rule on distances is for two faults that meet: without it, 85 % of square faults that cross at 45 degrees and 80 to 100 % of bent ones became one plane, and none with it. Tests: `one_group`, `as_defined`, `test_a_fault_alone`, `test_events_exactly_on_a_fault`, `test_two_faults_do_not_become_one`.
+7. **Coordinates** are Earth-centred, on WGS84, where FaultNVC takes a flat Earth.
+
+### Random numbers
+
+Trial `t` of the seed has a stream of its own (`Rng::for_stream(seed, t)`): which half of the events, then the errors of these. What the trials count are whole numbers, and the normals are put in order, so results don't depend on the number of threads. The events are first put in the order of their latitude, longitude, depth, time and errors, so results don't depend on the rows of the catalog either, to the last bit. They do depend on the seed: a plane that about 80 % of the trials find is returned with one and not with another. Tests: `order_threads_and_seeds`, `test_the_order_does_not_decide_on_an_unsure_plane`.
+
+### Performance
+
+A search compares all pairs of events twice, once for the neighbour that makes a place dense and once for the spanning tree (Prim's method, which keeps one distance per event). So its time grows with the square of the number of events, and its memory with the number. For the neighbour, up to 32 distances (`MAX_HELD`) are held for every event, which needs each pair only once. For a larger `min_events` the distances of one event at a time are held; that takes as long at about 50, is faster above, and gives the same bits. The trials share the threads, and the first search has one. Test: `memory_does_not_grow_with_min_events`.
+
+Made-up catalogs of nine faults with 10 % scattered events, 200 trials, through Python on a machine with other work:
+
+| Events | 1 thread | 8 threads | Peak memory, 8 threads (Python with the catalog: 125 to 140 MB) |
+|---|---|---|---|
+| 1,000 | 0.7 s | 0.1 s | 176 MB |
+| 10,000 | 26 s | 7.9 s | 266 MB |
+| 30,000 | 176 s | 33 s | 296 MB |
+
+The example of FaultNVC (2,300 events, 150 neighbours) takes 0.3 s on 8 threads. FaultNVC needs 0.6 s for one search, besides its start of 1.8 s.
+
+## ETAS
+
+`etas.rs` ports the model of etas 4.1.0 (Leila Mizrahi and others, ETH Zurich, MIT licence in `LICENSE-ETAS`, https://github.com/lmizrahi/etas): the rate of the aftershocks in time, space and magnitude, the reference magnitude half a bin below the completeness magnitude, the distance of unrelated events (100 lengths of the rupture by Wells and Coppersmith, 1994), the events that only trigger others, and the simulation by background and generations of aftershocks. `inversion.py` and `simulation.py` were read. Not opened were the parts for the forecasts of `hermes`, which call SeismoStats (AGPL-3.0), and `etas.oef` with its maps. Not ported are a completeness that varies, a background and productivities without a formula (flETAS), other background terms, 3D, the likelihood of a test window and the plots.
+
+The model and its parameters are in [the about page](../../docs/about/catalog.qmd#etas). In the units of the original, `k` is the integral of its `k0` term over time and the plane, `alpha = a - rho gamma`, `p = 1 + omega` and `q = 1 + rho`.
+
+### Deliberate differences
+
+1. **The search.** The original alternates between the probabilities of the parents and the parameters (expectation maximization), and stops when the parameters change little. seis maximizes the same likelihood directly by Newton's method with its exact first and second derivatives, which takes 10 to 20 steps from any catalog and gives the uncertainties.
+2. **The time of the catalog.** The step of the original that finds the parameters takes the *number* of aftershocks of an event in the time of the catalog, and the *density* of their times over all time: `_MStepObjective` has `log G`, with the integral of the decay over the window, and `-log T0`, with that from 0 to infinity, where the two should be the same integral. Aftershocks that are still to come thus count as missing, and `tau` is too short. On its own example it gives a `tau` of 5115 days instead of 11,546, a `p` lower by 0.01 and 340 background events instead of 332. With this mended it finds seis's parameters to 0.02 of their uncertainties (`test_etas_fit`).
+3. **The region.** The original expects all aftershocks of an event in the region, also those of events at its edge and outside. seis integrates their density over the region, along its outline (`Region::holds`, tested against random aftershocks in `the_part_of_the_aftershocks_in_the_region_is_right`). The sides are straight in latitude and longitude there too, as for the choice of the events (`corners_on_the_sides_of_a_region_do_not_matter`).
+4. **Unrelated events** are at least 50 km apart. Below magnitude 3.6, 100 ruptures are less, and errors of location and small `q` spread aftershocks beyond that. Their part of the integral is left out too. Twice the distance changes no parameter by more than 5 % of its uncertainty (`pairs_farther_apart_do_not_matter`).
+5. **Wide distributions of the parameters** before the fit (the about page lists them) keep a catalog without aftershocks from having no best model. The original has limits of the parameters instead.
+6. **The background** of a simulation is uniform on the sphere. The original's is uniform in degrees, and so denser towards the poles.
+7. **The zones of aftershocks** in a simulation are those of the fit. Where `generate_catalog` of the original is given a `delta_m`, `_generate_aftershocks` passes `simulate_aftershock_radius` the completeness magnitude in place of the reference magnitude half a bin below, so that zones are `exp(-gamma * delta_m / 2)` of those of the fit in area, 6 % less for a `gamma` of 1.2 and bins of 0.1. Its forecasts (`ETASSimulation`) give no `delta_m` and are right. `test_etas_simulations` compares without bins.
+8. **Distances and areas** are on a sphere of 6371 km; the original's distances on one of 6378.1 km, and its area on the ellipsoid (0.2 and 0.4 %).
+9. **Times of aftershocks** are drawn from the decay without its taper and thinned by it, for the window of the simulation only and with the taper counted from its start (`a_forecast_long_after_an_earthquake_has_few_aftershocks`). The original inverts the decay with the taper numerically, or by an approximation (`approx_times`).
+
+`Params::as_original` turns 3 to 5 off, for the comparison.
+
+### Exactness
+
+The integral of the decay over time is a quadrature by Gauss's rule in the logarithm of `t + c`, summed once over all times that a fit needs, in place of incomplete gamma functions, whose derivatives have no short form. It is exact to 1e-6 (`laws_have_the_right_integrals`), as is that along the outline. Near an event the sides are taken in pieces that differ from the true side by at most 1 % of the distance to the event.
+
+### Random numbers and threads
+
+A simulation is one stream of random numbers and serial. The likelihood is a sum over the events, in blocks of 32 that are added in one order, so that a fit is the same to the last bit for any number of threads (`a_fit_depends_on_the_events_alone`).

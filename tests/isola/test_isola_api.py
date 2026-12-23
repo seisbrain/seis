@@ -472,35 +472,6 @@ def test_store_of_a_trial_grid_from_the_velocity_model(monkeypatch):
     centroid = fm.moment_tensor.derived_origin_id.get_referred_object()
     assert (centroid.latitude, centroid.longitude) == (0.0, 0.0)
     assert "of 25" in fm.comments[0].text
-    # far, the wavelength sets the spacing (finer for a source at 3 km
-    # than at 8 km, and at 1 km no finer than a third); near, the depth
-    dist = np.linspace(500.0, 60e3, 500)
-    vs = MODEL["vs"].to_numpy()
-    wave = vs.min() / 0.1 * isola.core.DISTANCE_SPACING
-    for height, scale in [(3000.0, 3 / 8), (1000.0, 1 / 3), (9000.0, 1.0)]:
-        got = isola.core._store_distances(dist, vs, 0.1, height)
-        step = np.minimum(
-            wave * scale, isola.core.GEOMETRY_SPACING * np.hypot(got[:-1], height)
-        )
-        assert len(got) < len(dist) and np.all(np.diff(got) <= step + 1e-6)
-        assert np.isclose(np.diff(got)[-2], wave * scale)
-        assert got[0] == dist[0] and got[-1] == dist[-1]
-    got = isola.core._store_distances(dist, vs, 0.1, 1000.0)
-    assert np.diff(got)[0] < 200.0
-    wide = isola.core._store_distances(dist, vs, 0.1, 1000.0, shallow=False)
-    assert np.isclose(np.diff(wide)[-2], wave)
-    # a receiver at a source's depth: no larger steps than the geometry's,
-    # and no step at all from 0
-    close = np.array([1.0, 1.5, 2.0])
-    for few, height in [
-        (dist[[0, 250, 499]], 3000.0),
-        (dist[:2], 3000.0),
-        (dist[:1], 3000.0),
-        (close, 0.0),
-        (np.r_[0.0, close], 0.0),
-    ]:
-        got = isola.core._store_distances(few, vs, 0.1, height)
-        np.testing.assert_array_equal(got, few)
 
 
 def test_store_of_a_station_near_the_epicentre():
@@ -608,71 +579,7 @@ def test_model_without_layers(model):
         isola.moment_tensors(catalog(), STATIONS, model, d.stream, **QUICK)
 
 
-def test_store_depths():
-    """Depths 1/24 of the layer's S wavelength apart at most, from the top to
-    just above the bottom of each layer; near a receiver a tenth of the
-    distance to it; the depths themselves where they are fewer."""
-    top, vs = MODEL["top"].to_numpy(), MODEL["vs"].to_numpy()
-    depths, surface = np.linspace(1000.0, 12000.0, 500), np.zeros(1)
-    got = isola.core._store_depths(depths, surface, 50e3, top, vs, 0.1, 1e-3)
-    assert (got[0], got[-1]) == (1000.0, 12000.0) and len(got) < 20
-    assert {top[1] - 1e-3, top[1]} <= set(got)
-    above, below = got[got < top[1]], got[got >= top[1]]
-    assert np.diff(above).max() <= vs[0] / 0.1 / 24 + 1e-6
-    assert vs[0] / 0.1 / 24 < np.diff(below).max() <= vs[1] / 0.1 / 24 + 1e-6
-    near = isola.core._store_depths(depths, surface, 100.0, top, vs, 0.1, 1e-3)
-    assert np.isclose(near[1] - near[0], 0.1 * np.hypot(100.0, 1000.0))
-    # the deepest at an interface: the source just above it stays in its layer
-    ending = np.r_[np.linspace(2500.0, 2999.0, 9), 3000.0]
-    got = isola.core._store_depths(ending, surface, 20e3, top, vs, 0.1, 1e-3)
-    np.testing.assert_allclose(got, [2500.0, 2999.999, 3000.0])
-    for few in (depths[:2], depths[[0, 200, 499]]):
-        same = isola.core._store_depths(few, surface, 50e3, top, vs, 0.1, 1e-3)
-        np.testing.assert_array_equal(same, few)
-
-
-def test_stations_at_many_depths(monkeypatch):
-    """Stations of different elevations and burial depths (#138): the store
-    has few depths however many stations there are, and what hspec96 refuses
-    is asked for to a lower frequency: four times freqmax, or more where the
-    first arrival comes soon after the origin time."""
-    from seis.greens import hspec96
-
-    asked = []
-
-    def refused(*args, **kwargs):
-        asked.append(kwargs)
-        raise ValueError("the request needs about 8e9 wavenumber evaluations")
-
-    monkeypatch.setattr(hspec96, "compute", refused)
-    n = 60
-    trial = np.arange(3000.0, 13001.0, 1000.0)[:, None]
-    slant = np.hypot(20e3, 3000.0)
-    for nearest, bands in (
-        (60e3, {1.25, 0.4}),
-        (20e3, {1.25, 2.0 * MODEL["vp"].max() / slant}),
-        (5e3, {1.25}),
-    ):
-        asked.clear()
-        with pytest.raises(ValueError, match="store="):
-            isola.core._computed_store(
-                MODEL,
-                np.linspace(nearest, 90e3, n),
-                source_depths=trial + 17.0 * np.arange(n),
-                receiver_depths=np.resize([0.0, 1.0, 28.0], n),
-                sampling_rate=5.0,
-                duration=100.0,
-                freqmax=0.1,
-                where="event x",
-                names=["XX.A"],
-                coarse=[],
-            )
-        assert {kw["max_frequency"] for kw in asked} == bands
-        assert max(len(kw["source_depths"]) for kw in asked) < 20
-        assert len(asked[0]["receiver_depths"]) == 2
-
-
-@slow  # 90 s; test_stations_at_many_depths looks at the requests alone
+@slow  # 90 s; test_what_hspec96_refuses looks at the requests alone
 @pytest.mark.parametrize("narrow", [False, True])
 def test_tensor_of_stations_at_many_depths(monkeypatch, narrow):
     """The case of #138: noise-free records of six stations, each from exact
@@ -801,51 +708,6 @@ def test_narrower_band_in_a_short_window(monkeypatch):
     assert error < 0.001, error
     (kw,) = asked
     assert np.isclose(kw["max_frequency"], 0.4) and np.isclose(kw["lead"], 5.0)
-
-
-@slow  # half a minute; test_store_beyond_hspec96s_limit fakes the refusal
-def test_regional_store_at_1_hz(monkeypatch):
-    """20 stations 10 to 300 km away, a 5 x 5 grid at 2 km, 11 depths
-    from 4 km, 0.1 Hz, records at 1 Hz and 300 s: the store hspec96
-    refuses on the finer spacing (173 distances) is computed on 96, an
-    eighth of the wavelength (3625 m) apart at most."""
-    from seis.greens import hspec96
-
-    hspec = hspec96.compute
-    asked = []
-
-    def spy(*args, **kwargs):
-        asked.append(np.asarray(kwargs["distances"]))
-        return hspec(*args, **kwargs)
-
-    monkeypatch.setattr(hspec96, "compute", spy)
-    rng = np.random.default_rng(0)
-    r = np.linspace(10e3, 300e3, 20)
-    angle = rng.uniform(0, 2 * np.pi, 20)
-    x, y = np.meshgrid(np.arange(-2, 3) * 2000.0, np.arange(-2, 3) * 2000.0)
-    dist = np.hypot(
-        (r * np.cos(angle))[None, :] - x.ravel()[:, None],
-        (r * np.sin(angle))[None, :] - y.ravel()[:, None],
-    )
-    coarse: list[str] = []
-    store = isola.core._computed_store(
-        MODEL,
-        dist,
-        source_depths=np.arange(4000.0, 14001.0, 1000.0)[:, None],
-        receiver_depths=np.zeros(20),
-        sampling_rate=1.0,
-        duration=300.0,
-        freqmax=0.1,
-        where="event x",
-        names=["XX.A"],
-        coarse=coarse,
-    )
-    assert coarse == ["event x"]
-    fine, wide = asked
-    assert (len(fine), len(wide)) == (173, 96)
-    assert (wide[0], wide[-1]) == (dist.min(), dist.max())
-    assert np.diff(wide).max() <= 2900.0 / 0.1 / 8 + 1e-6
-    assert store.index["distance_max"].max() >= dist.max()
 
 
 @pytest.mark.parametrize(

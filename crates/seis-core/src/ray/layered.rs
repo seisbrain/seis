@@ -40,6 +40,31 @@ pub struct Arrival {
     pub up: bool,
     /// Whether the arrival is a head wave.
     pub refracted: bool,
+    /// The layer in which a head wave runs, or in which a direct ray
+    /// leaves the source.
+    pub layer: usize,
+}
+
+impl Arrival {
+    /// The derivatives of the travel time to the source's position (east,
+    /// north and down), for a receiver `east` and `north` of the source, at
+    /// `distance`.
+    pub fn gradient(&self, east: f64, north: f64, distance: f64) -> [f64; 3] {
+        let (dtdx, dtdy) = if distance > 0.0 {
+            (-self.p * east / distance, -self.p * north / distance)
+        } else {
+            (0.0, 0.0)
+        };
+        let eta = self.cos / self.velocity;
+        [dtdx, dtdy, if self.up { eta } else { -eta }]
+    }
+
+    /// The takeoff angle at the source, in degrees from the downward
+    /// vertical.
+    pub fn takeoff(&self) -> f64 {
+        let ang = (self.p * self.velocity).atan2(self.cos).to_degrees();
+        if self.up { 180.0 - ang } else { ang }
+    }
 }
 
 /// Reusable buffers of [`first_arrival`].
@@ -55,9 +80,9 @@ fn layer_of(top: &[f64], z: f64) -> usize {
     top.partition_point(|&t| t < z).saturating_sub(1)
 }
 
-/// (thickness, velocity) of the layer pieces between depths `a` < `b`.
-fn segments(top: &[f64], v: &[f64], a: f64, b: f64, out: &mut Vec<(f64, f64)>) {
-    out.clear();
+/// Calls `piece` with the layer and the thickness of each layer piece
+/// between depths `a` < `b`.
+fn for_each_piece(top: &[f64], a: f64, b: f64, mut piece: impl FnMut(usize, f64)) {
     if b <= a {
         return;
     }
@@ -65,9 +90,15 @@ fn segments(top: &[f64], v: &[f64], a: f64, b: f64, out: &mut Vec<(f64, f64)>) {
         let lo = if k == 0 { a } else { top[k].max(a) };
         let hi = top.get(k + 1).copied().unwrap_or(f64::INFINITY).min(b);
         if hi > lo {
-            out.push((hi - lo, v[k]));
+            piece(k, hi - lo);
         }
     }
+}
+
+/// (thickness, velocity) of the layer pieces between depths `a` < `b`.
+fn segments(top: &[f64], v: &[f64], a: f64, b: f64, out: &mut Vec<(f64, f64)>) {
+    out.clear();
+    for_each_piece(top, a, b, |k, h| out.push((h, v[k])));
 }
 
 /// The first arrival between the depths `source` and `receiver` at
@@ -100,7 +131,8 @@ pub fn first_arrival(
     };
     let Scratch { segs, leg } = scratch;
     segments(top, v, upper, lower, segs);
-    let v_source = v[layer_of(top, source)];
+    let layer_source = layer_of(top, source);
+    let v_source = v[layer_source];
     let mut best = if segs.is_empty() {
         // Both ends at the same depth: a horizontal ray.
         Arrival {
@@ -110,6 +142,7 @@ pub fn first_arrival(
             cos: 0.0,
             up: false,
             refracted: false,
+            layer: layer_source,
         }
     } else {
         let d = direct(segs, distance);
@@ -125,12 +158,14 @@ pub fn first_arrival(
             cos,
             up: source_below,
             refracted: false,
+            layer: layer_source,
         }
     };
 
     // The head wave at velocity `vm` along the boundary at depth `z`, if it
     // is the first arrival so far.
-    let mut head = |vm: f64, z: f64, up: bool| {
+    let mut head = |m: usize, z: f64, up: bool| {
+        let vm = v[m];
         // t = distance pm + vert >= distance pm: no faster than `time` then.
         if distance * (1.0 / vm) >= best.time {
             return;
@@ -164,6 +199,7 @@ pub fn first_arrival(
                 cos: (1.0 - s * s).max(0.0).sqrt(),
                 up,
                 refracted: true,
+                layer: m,
             };
         }
     };
@@ -177,7 +213,7 @@ pub fn first_arrival(
     let mut vmax = between;
     for m in deep + 1..top.len() {
         if v[m] > vmax {
-            head(v[m], top[m], false);
+            head(m, top[m], false);
         }
         vmax = vmax.max(v[m]);
     }
@@ -187,12 +223,58 @@ pub fn first_arrival(
         let mut vmax = between;
         for m in (0..shallow).rev() {
             if v[m] > vmax {
-                head(v[m], top[m + 1], true);
+                head(m, top[m + 1], true);
             }
             vmax = vmax.max(v[m]);
         }
     }
     best
+}
+
+/// The lengths of the ray of `arrival`, which [`first_arrival`] gave for the
+/// same model, ends and `distance`, in the layers it crosses: calls `add`
+/// with a layer and the length of a piece in it, for each piece.
+///
+/// By Fermat's principle a layer's sum is the derivative of the travel time
+/// to its slowness.
+pub fn ray_lengths(
+    top: &[f64],
+    v: &[f64],
+    source: f64,
+    receiver: f64,
+    distance: f64,
+    arrival: &Arrival,
+    mut add: impl FnMut(usize, f64),
+) {
+    let (upper, lower) = (source.min(receiver), source.max(receiver));
+    // The rest of the distance, which is along the layer of the ray where it
+    // is horizontal.
+    let mut along = distance;
+    let mut leg = |a: f64, b: f64| {
+        for_each_piece(top, a, b, |k, h| {
+            let s = v[k] * arrival.p;
+            // (No longer than the distance and the thickness allow, where a
+            // nearly horizontal ray leaves no digits of the cosine.)
+            let length = (h / ((1.0 - s) * (1.0 + s)).max(0.0).sqrt()).min(h.hypot(distance));
+            along -= length * s;
+            add(k, length);
+        });
+    };
+    if !arrival.refracted {
+        leg(upper, lower);
+        if upper == lower {
+            add(arrival.layer, distance);
+        }
+        return;
+    }
+    for end in [upper, lower] {
+        if arrival.up {
+            leg(top[arrival.layer + 1], end);
+        } else {
+            leg(end, top[arrival.layer]);
+        }
+    }
+    add(arrival.layer, along.max(0.0));
 }
 
 /// Direct ray: travel time, ray parameter and the cosines of the ray
@@ -344,6 +426,53 @@ mod tests {
             let a = arrival(&top, &v, (1.0, 0.5), 0.0, head);
             assert!((a.time - 0.1).abs() < 1e-12, "{a:?}");
         }
+    }
+
+    /// The lengths in the layers add up to the travel time, and are its
+    /// derivatives to the slownesses; the gradient is that to the source.
+    #[test]
+    fn lengths_and_gradient_are_derivatives() {
+        let top = [0.0, 2.0, 5.0, 9.0];
+        let v = [5.0, 5.8, 6.4, 8.0];
+        let mut heads = 0;
+        for x in [0.0, 1.0, 10.0, 30.0, 80.0] {
+            for (a, b) in [(0.5, -0.3), (3.0, 0.0), (12.0, 1.0), (1.0, 6.0), (3.0, 3.0)] {
+                for head in [HeadWaves::Below, HeadWaves::Both] {
+                    let ray = arrival(&top, &v, (a, b), x, head);
+                    heads += usize::from(ray.refracted);
+                    let mut length = [0.0; 4];
+                    ray_lengths(&top, &v, a, b, x, &ray, |k, l| length[k] += l);
+                    let time: f64 = length.iter().zip(v).map(|(l, v)| l / v).sum();
+                    assert!((time - ray.time).abs() < 1e-9, "{time} {ray:?}");
+                    let h = 1e-5;
+                    for k in 0..4 {
+                        let at = |ds: f64| {
+                            let mut w = v;
+                            w[k] = 1.0 / (1.0 / w[k] + ds);
+                            arrival(&top, &w, (a, b), x, head).time
+                        };
+                        let slope = (at(h) - at(-h)) / (2.0 * h);
+                        assert!((length[k] - slope).abs() < 1e-3, "{k} {ray:?}");
+                    }
+                    if x > 0.0 && a != b {
+                        let at = |e: f64, d: f64| {
+                            arrival(&top, &v, (a + d, b), (x - e).hypot(0.0), head).time
+                        };
+                        let g = ray.gradient(x, 0.0, x);
+                        assert!((g[0] - (at(h, 0.0) - at(-h, 0.0)) / (2.0 * h)).abs() < 1e-6);
+                        assert!((g[2] - (at(0.0, h) - at(0.0, -h)) / (2.0 * h)).abs() < 1e-6);
+                    }
+                }
+            }
+        }
+        assert!(heads > 5);
+        // A fast lid, along whose bottom the ray runs.
+        let (top, v) = ([0.0, 1.0], [6.0, 3.0]);
+        let ray = arrival(&top, &v, (2.0, 2.0), 30.0, HeadWaves::Both);
+        let mut length = [0.0; 2];
+        ray_lengths(&top, &v, 2.0, 2.0, 30.0, &ray, |k, l| length[k] += l);
+        assert!((length[0] / 6.0 + length[1] / 3.0 - ray.time).abs() < 1e-12);
+        assert!(length[0] > 28.0);
     }
 
     /// Swapping the ends keeps the time, and it is continuous across a

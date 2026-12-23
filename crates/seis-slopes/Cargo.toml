@@ -1,0 +1,17 @@
+[package]
+name = "seis-slopes"
+description = "Local slopes of the arrivals of a dense array, by a semblance scan"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+ndarray.workspace = true
+rayon.workspace = true
+seis-check = { path = "../seis-check" }
+
+[dev-dependencies]
+approx.workspace = true
+proptest.workspace = true

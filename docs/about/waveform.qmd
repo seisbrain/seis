@@ -12,6 +12,8 @@ The velocity-change (dv/v) measurements are coda wave interferometry [@snieder20
 
 Local slopes on dense arrays are a scan of the semblance of @neidell1971.
 
+The correlation of ambient noise follows the steps of @bensen2007, with the names of DASCore where it has the step.
+
 ## Method
 
 The equations below are those the Rust code computes. $\Delta t$ is the sample interval (s) and $f_s = 1/\Delta t$ the sampling rate (Hz). The removal of instrument responses is described in [About instrument responses](inventory.qmd#method).
@@ -333,6 +335,18 @@ The dv/v methods were written in Rust from the papers. SeisDvv.jl fixed what the
 
 : dv/v methods {tbl-colwidths="[16,84]"}
 
+### Ambient noise
+
+| Step | How |
+|---|---|
+| Windows | `chunk(align=True)` starts them at whole multiples of the distance between two, counted from 1970-01-01 (UTC); samples are not moved |
+| Rejection | the largest sample of a channel in a window, without the mean, against the median over its windows of their standard deviation. NoisePy [@jiang2020] takes the standard deviation of the whole file, which a large earthquake raises so much that a smaller one of the same day stays |
+| Whitening | DASCore's `whiten`; each channel whose samples are not all finite, or all zero, is NaN by itself |
+| Largest lag | the lags beyond it are not computed: the transforms are shorter |
+| Stacks | sums in float64 of the pairs with the same two labels, over the windows in which both channels are finite |
+
+: Ambient noise {tbl-colwidths="[16,84]"}
+
 ### Local slopes of arrivals
 
 The scan is written from the definition of the semblance; there is no original program. The choices (the step of the scan, the parabola, sums that keep no rounding error of loud arrivals) and what they are worth are in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-slopes/PORTING.md) of the crate `seis-slopes`. The tests compare it with a scan written out in numpy and with records of known slopes, which it finds to a fifth of the step of the scan without noise (5e-6 s/m for channels 10 m and samples 1 ms apart).
@@ -359,6 +373,8 @@ On 9,779 records (74 million samples) of six [case studies](../case-studies/tron
 Cross-correlation lags agree with an ObsPy loop over the same windows (`correlate_template` and the same cosine refinement) to 1e-15 s.
 
 Clustering by similarity: the dendrogram equals SciPy's `linkage` on the same distances for all four methods (merges and counts exactly, heights to 1e-12), and `fcluster` at `1 - min_cc` gives the same clusters; pair lags and coefficients equal ObsPy's `correlate_template` with the same cosine refinement to 1e-9, and `xcorr_max` of `correlate(a, b)` gives the same whole-sample lag with the opposite sign (ObsPy's shift is that of `a` behind `b`). Shifted noisy copies are lined up within 2 ms at 100 Hz, picks off by up to 50 ms are refined to under 2 ms, `stack_cc` equals a stack computed independently with numpy to 1e-9, and the clustering and shifts equal, bit for bit, those of the single function they replaced. Windows cut by `trim_to` hold exactly the input's samples, at their true times.
+
+Ambient noise: `whiten` is compared with DASCore's; the lags of `correlate(max_lag=...)` with ObsPy's `correlate`, to 1e-9; and the stack with means taken by hand. Made-up noise of known speed, at stations with a gap, an earthquake and their records in any order, gives the travel times between them. On a day of made-up noise of 20 stations with four earthquakes, `reject_windows` left out the windows that NoisePy 0.9.93 does, and one more with an earthquake.
 
 The dv/v methods are compared with SeisDvv.jl, run through Julia, on synthetic codas and correlation functions of known dv/v (`examples.make_dvv_pair`, with noise):
 
@@ -406,6 +422,8 @@ The full list, with the original routines and tests, is in [PORTING.md](https://
 The [benchmarks](../benchmarks/01-waveform.qmd) time the processing against ObsPy.
 
 Cross-correlation: 20,000 pairs on 64 traces take 0.46 s on one thread and 0.05 s on 16 (16 CPUs), 46 and 448 times faster than an ObsPy loop over the same windows.
+
+Ambient noise, all the steps of the guide on 24 CPUs: 0.6 s for a day of 20 stations at 20 Hz (190 pairs, lags up to 60 s), and 0.3 s for an hour of 100 stations, with 0.8 GB at most for the whole process.
 
 Clustering by similarity: 500 traces of 2000 samples (124,750 pairs, `max_lag` 1 s at 100 Hz) take 0.63 s on 16 threads and 4.9 s on one, against 24 s for a Python loop of ObsPy's `correlate` and `xcorr_max` over the pairs and SciPy's `linkage`, which finds whole-sample lags only.
 

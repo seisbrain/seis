@@ -753,15 +753,20 @@ class Inventory(_Immutable):
         self, seed_ids: list[str], times: list[int], ends: list[int]
     ) -> tuple[np.ndarray, ...]:
         """The epochs with a response that begin after the time and before the
-        end (ns) of their id: rows, the places of their ids, and when (us)."""
+        end (ns) of their id: rows, the places of their ids, and when (us): at
+        the last start of the channel's, its station's and its network's epoch,
+        if the channel's has not ended by then."""
         after, before = (
             np.array([_microseconds(t) for t in of], dtype=np.int64)
             for of in (times, ends)
         )
         rows, which, _ = self._find(seed_ids)
-        begin = self._contents.epochs["channels"][0][rows]
+        above = zip(_KINDS, self._above(rows), strict=True)
+        starts = [self._contents.epochs[kind][0][of] for kind, of in above]
+        begin = np.maximum.reduce(starts)
         use = self._contents.frames["channels"]["has_response"].to_numpy()[rows]
         use = use & (begin > after[which]) & (begin < before[which])
+        use &= self._is_open("channels", rows, begin)
         return rows[use], which[use], begin[use]
 
     def _locations(self) -> list[list[str]]:

@@ -1516,8 +1516,9 @@ def fit_spectra_arrays(
             radiation,
         )
     ]
-    _check_density(f64[6], "source_density")
-    _check_density(f64[9], "station_density")
+    # (a row without a density fails alone)
+    for name, rho in (("source_density", f64[6]), ("station_density", f64[9])):
+        _check_density(rho[np.isfinite(rho)], name)
     return _src.fit_spectra(*f64, **params)
 
 
@@ -1646,8 +1647,9 @@ def fit_spectra(
         ``fc`` (Hz), ``t_star`` (s), ``m0`` (N·m), ``radius`` (m),
         ``stress_drop`` (Pa), ``quality_factor`` and ``apparent_stress``
         (Pa) with ``<name>_lower`` and ``<name>_upper`` (distances to the
-        ends of its one-sigma interval), ``misfit``, ``energy`` (J),
-        ``energy_status`` (`ENERGY_STATUS`) and ``me``. Spectra at
+        ends of its one-sigma interval; ``quality_factor_upper`` is ``inf``
+        where the interval of ``t_star`` reaches 0), ``misfit``,
+        ``energy`` (J), ``energy_status`` (`ENERGY_STATUS`) and ``me``. Spectra at
         stations without coordinates are left out with a warning; failed
         fits keep their row with a `FitFailedWarning`. Fits (status 0)
         without an energy (energy status other than 0, most often 3: the
@@ -1856,7 +1858,8 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     $$
 
     with $W_i = \ell_i + u_i$ (a zero width takes the smallest positive one;
-    a fit without an interval is left out when others have one) and
+    a fit without an interval is left out when others have one, and one whose
+    interval is infinite, as that of Q where t* may be 0, always) and
     $\bar{x} \pm \sigma$ the result. For a
     parameter averaged in log10, $x_i$ is $\log_{10} x_i$,
     $W_i = \log_{10}(x_i + u_i) - \log_{10}(x_i - \ell_i)$ (a lower end at or
@@ -1871,7 +1874,9 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     k = _n_iqr(n_iqr)
     good, out, weights = _averages(fits, k)
     if "snr" in good:
-        snr = good.loc[weights["fc"] > 0].groupby("event_id", sort=False)["snr"]
+        # (the missing values of pandas's nullable types as NaN)
+        snr = good["snr"].astype(np.float64)[weights["fc"] > 0]
+        snr = snr.groupby(good["event_id"], sort=False)
         _warn.warn_events(
             PoorFitWarning,
             f"with a median signal-to-noise ratio (snr) below {LOW_SNR:g}: noise "
@@ -2447,7 +2452,8 @@ def local_magnitudes(
     For each event's reference origin and each station with a pick, the
     peak absolute Wood-Anderson displacement of each horizontal channel
     (ending in N, E, 1 or 2) is read from ``signal_pre_time`` before the
-    S pick (else the P pick) for ``ml_window_length``; a channel of which
+    S pick (else the P pick) for ``ml_window_length``, of several records that
+    hold it the one with the most of the noise before P; a channel of which
     no record holds that pick is left out with a `MissingWaveformWarning`,
     and one whose peak is less than ``min_snr`` times that of the noise before
     P with a `ChannelSkippedWarning`; a `FewStationsWarning` names the events
@@ -2551,7 +2557,8 @@ def local_magnitudes(
             quiet = int(pd.Timestamp(refs.at[pk.event_id, "time"]).value)
         else:
             quiet = int(pd.Timestamp(pk.p_time).value) - round(pre * C.NS)
-        found, without = lanes.covering(horizontal, t_ns, (begin, finish))
+        before = quiet - round((length + _WA_EDGE) * C.NS), quiet
+        found, without = lanes.covering(horizontal, t_ns, (begin, finish), before)
         missing += [f"{code} ({pk.event_id})" for code in without]
         for i in found:
             codes = lanes.codes(i)

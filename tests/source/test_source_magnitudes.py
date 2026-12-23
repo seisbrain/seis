@@ -226,6 +226,26 @@ def test_noise_has_no_local_magnitude():
         ml(records(codes, before_p=3.1))
 
 
+def test_the_record_with_the_noise_is_measured():
+    """Of two that hold the window of the peak, whatever their order."""
+    d = dataset()
+    tables = T.to_tables(d.catalog)
+    p = tables.picks.query("station == 'S000' and phase_hint == 'P'").iloc[[0]]
+    at = UTCDateTime(ns=p.time.iloc[0].value)
+    codes = dict(network=p.network.iloc[0], station="S000", channel="HHN")
+    steady = 1e-6 * np.cos(2 * np.pi * 5.0 * np.arange(2101) / 100.0)
+    whole = Trace(steady, codes | {"sampling_rate": 100.0, "starttime": at - 5})
+    late, later = whole.slice(at - 2), whole.slice(at - 1.5)
+    for records in ([whole, late], [late, whole], [later, whole, late]):
+        with (
+            pytest.warns(MagnitudeFailedWarning),
+            pytest.warns(ChannelSkippedWarning, match=r"HHN \(.*: 1\.0\)"),
+        ):
+            source.local_magnitudes(
+                tables.replace(picks=p), d.inventory, Stream(records)
+            )
+
+
 def test_magnitudes_of_few_stations_after_noise_was_left_out_are_named():
     """One `FewStationsWarning`, only where whole stations were lost to noise."""
     d = dataset()

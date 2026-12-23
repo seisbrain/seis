@@ -41,7 +41,7 @@ At each station the events that look alike are a group, lined up by cross-correl
 
 : Choices of `make_detectors` {tbl-colwidths="[26,54,20]"}
 
-A window that is too long costs more than one that is too short, as its end is noise. A longer window that holds signal gives lower thresholds.
+A longer window gives lower thresholds as long as it holds signal; after that it adds noise.
 
 ## Set the thresholds {#thresholds}
 
@@ -52,9 +52,9 @@ detectors = detect.set_thresholds(detectors, records, false_alarm_rate=1.0)
 detectors.table[["station", "n_dimensions", "threshold"]]
 ```
 
-The noise is that of the records. They may have earthquakes in them, but give it several hours: a day for a rate of one a day, better. Without records (`detect.set_thresholds(detectors)`) the thresholds are those of theory, which are safe for quiet stations and wrong for noisy ones ([how far off](../about/detect.qmd#false-alarms)).
+The noise is that of the records. They may have earthquakes in them. Give it a day or more if you have it, as here four hours say less of what happens once a day. Without records (`detect.set_thresholds(detectors)`) the thresholds are those of theory, which are safe for quiet stations and wrong for noisy ones ([how far off](../about/detect.qmd#false-alarms)).
 
-False alarms of several stations seldom agree on an origin time. Where an event needs three stations, ask for more of them, such as `false_alarm_rate=20`, and find smaller events: with 5 stations, chance then makes an event of three detections less than once in a hundred days.
+False alarms of several stations seldom agree on an origin time. Where an event needs three stations, ask for more of them and find smaller events: with 100 a day at each of 5 stations, chance makes an event of three detections about once in 250 days, if their noise is independent.
 
 ## Scan the records {#scan}
 

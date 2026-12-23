@@ -69,8 +69,6 @@ class Detectors:
         waveforms, each component without its mean.
     pre, post : float
         How much of the waveform is before and after the reference time (s).
-    phase : str
-        The phase whose picks the windows are cut around.
     catalog : seis.core.tables.EventTables
         The catalog of the events.
     """
@@ -81,7 +79,6 @@ class Detectors:
     waveforms: tuple[np.ndarray, ...]
     pre: float
     post: float
-    phase: str
     catalog: EventTables
 
     def __repr__(self) -> str:
@@ -131,7 +128,6 @@ def make_detectors(
     min_cc: float = 0.5,
     energy: float = 0.9,
     n_dimensions: int | None = None,
-    min_events: int = 1,
 ) -> Detectors:
     r"""
     Make subspace detectors of the events of a catalog that look alike.
@@ -167,8 +163,6 @@ def make_detectors(
     n_dimensions : int, optional
         The number of dimensions instead, or that of the events where there are
         fewer.
-    min_events : int, default 1
-        Smaller groups are left out.
 
     Returns
     -------
@@ -242,8 +236,6 @@ def make_detectors(
         raise ValueError(f"energy: must be above 0 and at most 1, got {energy}")
     if n_dimensions is not None and n_dimensions < 1:
         raise ValueError(f"n_dimensions: must be at least 1, got {n_dimensions}")
-    if min_events < 1:
-        raise ValueError(f"min_events: must be at least 1, got {min_events}")
     alike = {"max_lag": max_lag, "min_cc": min_cc}
     _xcorr.check_cluster_params(**alike)
     tables = to_tables(catalog, need_origin=False)
@@ -261,8 +253,6 @@ def make_detectors(
         cut = _windows(records, here, pre, post, max_lag)
         used.update(here["resource_id"].iloc[cut.kept])
         for group, reference, lined in _groups(records, cut, alike):
-            if len(group) < min_events:
-                continue
             of = here.iloc[cut.kept[group]]
             basis, amplitudes, energies = _subspace(lined, energy, n_dimensions)
             captured = (amplitudes[:, : len(basis)] ** 2).sum(axis=1)
@@ -310,7 +300,6 @@ def make_detectors(
         waveforms=tuple(windows),
         pre=pre,
         post=post,
-        phase=phase,
         catalog=tables,
     )
 

@@ -103,8 +103,6 @@ def test_the_number_of_dimensions(data):
     whole = detect.make_detectors(ex.catalog, records, **make, energy=1.0)
     assert (whole.table["n_dimensions"] == whole.table["n_events"]).all()
     assert whole.table["energy_captured"].to_numpy() == pytest.approx(1.0)
-    pairs = detect.make_detectors(ex.catalog, records, **make, min_events=2)
-    assert (pairs.table["n_events"] >= 2).all()
     single = detect.make_detectors(ex.catalog, records, **dh.WINDOW, min_cc=0.9999)
     assert (single.table["n_dimensions"] == 1).all() and len(single.table) == 24
 
@@ -135,7 +133,6 @@ def test_picks_of_s(data):
         ({"energy": 0.0}, "energy: must be above 0 and at most 1"),
         ({"energy": 1.1}, "energy: must be above 0 and at most 1"),
         ({"n_dimensions": 0}, "n_dimensions: must be at least 1"),
-        ({"min_events": 0}, "min_events: must be at least 1"),
         ({"min_cc": 2.0}, "min_cc"),
         ({"max_lag": -1.0}, "max_lag"),
     ],

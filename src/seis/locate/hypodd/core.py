@@ -352,7 +352,8 @@ def relocate_arrays(
         (observations used), and the observations dropped: ``station_distance``
         (only for a station beyond ``max_centroid_distance``), ``bad_station`` (a
         station without valid coordinates), ``cc_unknown_otc`` (an unknown origin time
-        correction), ``pair_station_distance`` (MINDS, MAXDS) and ``gap`` (MAXGAP).
+        correction), ``pair_station_distance`` (MINDS, MAXDS), ``distance_cutoff``
+        (WDCC and WDCT of the first iteration set) and ``gap`` (MAXGAP).
 
     Notes
     -----
@@ -376,6 +377,8 @@ def relocate_arrays(
     out of a set. A set with a residual or distance cutoff removes data of either
     weight for the rest of the run, and so does an iteration repeated without its air
     quakes.
+    The distance cutoffs of the first set also apply before the clusters are formed,
+    to the separations of the locations given: a pair beyond them links nothing.
     `relocate()` and `relocate_tables()` warn of a -9 type weight for data that
     are given. Warnings and errors name a set by its row counted from 1 ("iteration set
     2" is the second row); no result holds a set number.

@@ -97,7 +97,7 @@ All options: [`seis.locate.hypodd.relocate`](../reference/locate.hypodd.relocate
 
 ### Set the iterations {#iteration-sets}
 
-One row per set, as hypoDD.inp's iteration lines with WDCC and WDCT (the largest separation of a cross-correlation or catalog pair) in m. `inf` puts a cutoff off, as any value that is not positive does; with a weight of 0 that data does not move the events in the set, but still counts in `damp` and in the errors; -9 weighs 999, with a warning. A set with any cutoff on drops both for the rest of the run, and so does an iteration repeated without its air quakes.
+One row per set, as hypoDD.inp's iteration lines with WDCC and WDCT (the largest separation of a cross-correlation or catalog pair) in m. `inf` puts a cutoff off, as any value that is not positive does; with a weight of 0 that data does not move the events in the set, but still counts in `damp` and in the errors; -9 weighs 999, with a warning. A set with any cutoff on drops both for the rest of the run, and so does an iteration repeated without its air quakes. WDCC and WDCT of the first set also drop pairs before the clusters are formed, so a small one can split a cluster or leave events out.
 
 | Column | Meaning | Default, catalog data only |
 |---|---|---|

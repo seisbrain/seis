@@ -1303,6 +1303,60 @@ fn distance_set(niter: usize, wd: (f64, f64), damp: f64) -> IterationSet {
     }
 }
 
+/// The distance cutoffs of the first iteration set act before the clusters
+/// are formed (PORTING.md, *First distance cutoff*): with WDCC 0.3 and WDCT
+/// 0.6 km, example 2 falls into two clusters in both programs, with the same
+/// events in each.
+#[test]
+#[ignore = "slow in debug builds; run with --release --include-ignored"]
+fn example2_first_distance_cutoff_matches_oracle() {
+    require!(binary("hypoDD"), "hypoDD binary");
+    let ex = require!(examples(), "HypoDD example data");
+    let dir = scratch("ex2-first-cutoff");
+    copy(
+        &ex.join("example2"),
+        &dir,
+        &["dt.cc", "dt.ct", "event.sel", "station.sel", "hypoDD.inp"],
+    );
+    let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
+    ctl.config.iterations[0].wd_cc = 0.3;
+    ctl.config.iterations[0].wd_ct = 0.6;
+    write_file(dir.join("first.inp"), &format_hypodd_inp(&ctl)).unwrap();
+    let (oracle, port) = run_both(&dir, "first.inp");
+    let members = |t: &RelocTable| {
+        let mut m: Vec<(i64, i64)> = t
+            .cluster
+            .iter()
+            .copied()
+            .zip(t.id.iter().copied())
+            .collect();
+        m.sort_unstable();
+        m
+    };
+    assert_eq!(members(&oracle), members(&port.reloc));
+    // The second cluster of both loses its events later; hypoDD's log and the
+    // port's table still have it.
+    let log = oracle_log(&dir);
+    let mut sizes = [0; 2];
+    for &c in port.events.cluster.iter().filter(|&&c| c > 0) {
+        sizes[c as usize - 1] += 1;
+    }
+    assert_eq!(sizes, [302, 4]);
+    for (k, n) in sizes.iter().enumerate() {
+        let want = ["Cluster", &format!("{}:", k + 1), &n.to_string(), "events"].map(str::to_owned);
+        let found = log
+            .lines()
+            .any(|l| l.split_whitespace().take(4).eq(want.iter()));
+        assert!(found, "{want:?} not in hypoDD's log");
+    }
+    let s = stats(&location_differences(&oracle, &port.reloc));
+    eprintln!(
+        "example 2, first-set cutoffs: {} events, {s:?}",
+        oracle.id.len()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The distance cutoffs WDCC and WDCT against hypoDD's final weights on
 /// example 2 (issue #37). In the first iteration of a run they only remove
 /// the pairs beyond them; from the second successful one on they also

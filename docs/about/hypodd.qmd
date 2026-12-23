@@ -71,6 +71,8 @@ $$
 
 where $s_{ij}$ is the separation (m) of the pair's events at the locations the iteration starts from. The exponents are the compiled program's, found from its weights. In a cluster's first iteration, and in a first iteration repeated after air quakes are removed, the cutoff acts alone. In a set with any cutoff (WRCC, WDCC, WRCT or WDCT), and in an iteration repeated after air quakes are removed, a differential time of either type whose weight falls below $10^{-5}$ is dropped for the rest of the run.
 
+The WDCC and WDCT of the first set also act before the clusters are formed, on the separation at the catalog locations: pairs beyond them neither link events nor come back in a later set, as in the original.
+
 `ph2dt_differential_times` forms catalog differential times from picks as ph2dt does [@waldhauser2001]: the observed differential time is $(t_k^i - t_0^i) - (t_k^j - t_0^j)$, with the catalog origin times $t_0$, and its weight is the mean $(\lvert w^i \rvert + \lvert w^j \rvert)/2$ of the two pick weights. A differential time is an outlier, and dropped, when
 
 $$

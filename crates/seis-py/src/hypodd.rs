@@ -531,6 +531,7 @@ fn relocation<'py>(
     )
     .into_dict();
     selection.set_item("station_distance", detail.station_distance)?;
+    selection.set_item("distance_cutoff", detail.distance_cutoff)?;
     out.put_value("selection", selection)?;
     Ok(out.into_dict())
 }

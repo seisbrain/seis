@@ -188,7 +188,7 @@ def test_from_seismograms_to_the_model(measured, model):
     """Both waves at one distance, inverted from layers 6 % too fast."""
     curves = measured[measured.distance > 500e3]
     start = model.assign(vs=1.06 * model.vs)
-    found, _, _ = surface.invert_dispersion(curves, start, vs_uncertainty=300.0)
+    found, _ = surface.invert_dispersion(curves, start, vs_uncertainty=300.0)
     # the crust, which these periods see
     np.testing.assert_allclose(found.vs.values[:4], model.vs.values[:4], rtol=0.025)
 
@@ -334,7 +334,7 @@ def test_curves_of_noise_are_those_of_the_model(noise, model, truth, wave):
         assert np.sqrt(np.mean(ratio**2)) < 2.5
     # what goes in goes to the inversion
     start = model.assign(vs=model.vs * 1.03)
-    found, *_ = surface.invert_dispersion(got, start, vs_uncertainty=200.0)
+    found, _ = surface.invert_dispersion(got, start, vs_uncertainty=200.0)
     assert np.abs(found.vs / model.vs - 1.0).values[1:4].max() < 0.03
 
 

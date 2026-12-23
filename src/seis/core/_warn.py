@@ -6,7 +6,7 @@ import warnings
 from collections.abc import Iterable
 from pathlib import Path
 
-from seis.warnings import EventSkippedWarning
+from seis.warnings import EventSkippedWarning, PoorFitWarning
 
 #: The seis package directory, whose frames warnings skip.
 _PACKAGE = str(Path(__file__).resolve().parents[1])
@@ -72,6 +72,12 @@ def skip_events(what: str, events: Iterable) -> None:
     """One `EventSkippedWarning` about the ``events`` (ids) that are left out,
     ``what`` they are (e.g. ``"without a magnitude"``), unless there are none."""
     warn_events(EventSkippedWarning, f"{what} left out", events)
+
+
+def search_stopped(best: str, instead: str) -> None:
+    """The `PoorFitWarning` of a search that ended before its best ``best``
+    (e.g. ``"model"``), with what to try ``instead``."""
+    warn(PoorFitWarning, f"the search stopped before its best {best}: try {instead}")
 
 
 def warn(category: type[Warning], message: str, *, stacklevel: int = 2) -> None:

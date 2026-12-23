@@ -345,6 +345,7 @@ def test_p_picks_alone(data):
     np.testing.assert_allclose(
         model["vs_uncertainty"], model["start_vs_uncertainty"], rtol=1e-6
     )
+    np.testing.assert_array_equal(model["start_vs"], data.start["vs"])
     np.testing.assert_allclose(model["vs_resolution"], 0.0, atol=1e-6)
     assert (np.abs(model["vp"] / EARTH["vp"] - 1.0) < 0.04).all()
     assert delays[["s_delay", "s_delay_uncertainty"]].isna().all(axis=None)

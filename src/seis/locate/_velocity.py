@@ -84,12 +84,12 @@ def invert_velocity_model(
         deviation; ``vp_spread``, the root mean square distance from ``vp`` at
         which the other start models ended (both m/s; NaN if none was tried);
         ``vp_resolution``, the part of the start model's variance that the picks
-        remove (0: none, near 1: almost all); and ``start_vp_uncertainty``
-        (m/s), as used. The uncertainties and resolutions mean the same as those
-        of `seis.surface.invert_dispersion()`. The attrs are
-        ``p_time_uncertainty`` and ``s_time_uncertainty``, the uncertainty (s)
-        of arrival times beyond the picks' own, and whether the search
-        ``converged``.
+        remove (0: none, near 1: almost all); and ``start_vp`` and
+        ``start_vp_uncertainty`` (m/s), those of the start model, as used. The
+        columns mean the same as those of `seis.surface.invert_dispersion()`.
+        The attrs are ``p_time_uncertainty`` and ``s_time_uncertainty``, the
+        uncertainty (s) of arrival times beyond the picks' own, and whether the
+        search ``converged``.
     delays : pandas.DataFrame
         A row per station: ``network``, ``station``, ``p_delay``,
         ``p_delay_uncertainty``, ``s_delay`` and ``s_delay_uncertainty`` (s),
@@ -169,7 +169,7 @@ def invert_velocity_model(
         | {n: picks[n].to_numpy(dtype=np.int64) for n in ("station", "phase")},
         **settings,
     )
-    start = {f"start_{n}": layers.pop(n) for n in _LAYERS[-2:]}
+    start = {f"start_{n}": layers[n] for n in _LAYERS[1:]}
     of = ("", "_uncertainty", "_spread", "_resolution")
     model = layers.assign(**{n: out[n] for o in of for n in (f"vp{o}", f"vs{o}")})
     model = model.assign(**start)
@@ -244,8 +244,7 @@ def _collect(tables: T.EventTables, stations: StationsLike):
 def _judge(model: pd.DataFrame) -> None:
     """Warn of a result that is not to be relied on."""
     if not model.attrs["converged"]:
-        what = "the search stopped before its best model: try fewer or thicker layers"
-        _warn.warn(sw.PoorFitWarning, what)
+        _warn.search_stopped("model", "fewer or thicker layers")
     far = [
         f"{v} at {depth:g} m"
         for v in ("vp", "vs")

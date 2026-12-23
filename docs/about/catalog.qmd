@@ -12,7 +12,7 @@ Background on `seis.catalog`: its methods, validation and licence. To use it, se
 - **Declustering:** the windows of @gardner1974, the links of @reasenberg1985, and the nearest neighbours of @baiesi2004 and @zaliapin2008, divided as by @zaliapin2013.
 - **ETAS:** the model of @ogata1998 and @zhuang2002, as in version 4.1.0 of the program [etas](https://github.com/lmizrahi/etas) of @mizrahi2021.
 - **Planes of events:** @truttmann2023, and version 0.1.1 of their program, [hypo_fault_imaging](https://github.com/sandrotruttmann/hypo_fault_imaging).
-- **Faults that events lie on:** @sawaki2025, and version 0.2.0 of their program, [FaultNVC](https://www.gsj.jp/publications/pub/openfile/openfile0759.html); the clusters of @campello2013, and the trials of @hennig2007, and the sizes of @ouillon2008.
+- **Faults that events lie on:** @sawaki2025, and version 0.2.0 of their program, [FaultNVC](https://www.gsj.jp/publications/pub/openfile/openfile0759.html); the clusters of @campello2013, the trials of @hennig2007 and the sizes of @ouillon2008.
 - **Instability of a plane:** @vavrycuk2014.
 
 ## Method

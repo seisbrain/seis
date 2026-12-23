@@ -1,7 +1,7 @@
 """
 Stores for given sources and receivers: `compute_for_pairs()` chooses the
-grid, the band and the start of the traces that `seis.greens.hspec96` is
-asked for. Its docstring says how well each choice below does.
+grid and the band that `seis.greens.hspec96` is asked for. Its docstring says
+how well each choice below does.
 """
 
 from __future__ import annotations
@@ -16,13 +16,10 @@ from seis.core._checks import each, positive
 from seis.core.velocity import _layer_table
 from seis.exceptions import GreensStoreError
 from seis.greens._store import MODEL_COLUMNS, Store
+from seis.greens._synth import NODE_SPACING
 
-#: The largest spacing of the distances, as a fraction of the shortest S
-#: wavelength at ``max_frequency``.
-DISTANCE_SPACING = 1 / 8
-
-#: Sources less deep than this below the receivers (m) take a fraction smaller
-#: in proportion, down to a third: their surface waves are rich in content
+#: Sources less deep than this below the receivers (m) take a `NODE_SPACING`
+#: smaller in proportion, down to a third: their surface waves are rich in content
 #: above ``max_frequency``, some of which a filter keeps.
 SHALLOW_DEPTH = 8000.0
 
@@ -32,7 +29,7 @@ SHALLOW_DEPTH = 8000.0
 GEOMETRY_SPACING = 0.1
 
 #: The largest spacing of the depths, as a fraction of the S wavelength at
-#: ``max_frequency`` in their layer.
+#: ``max_frequency`` in their layer (and at most a `NODE_SPACING`).
 DEPTH_SPACING = 1 / 24
 
 #: How far (m) above an interface the last source depth of the layer over it
@@ -117,26 +114,26 @@ def compute_for_pairs(
     Notes
     -----
     The store holds frequencies above ``max_frequency`` too, which are
-    interpolated less accurately: filter the seismograms to it, above all
-    those of sources that are short beside 1/``max_frequency``, for which
-    `seismograms()` may give a `CoarseStoreWarning`.
+    interpolated less accurately: filter the seismograms to it, and give
+    `seismograms()` the same ``max_frequency``.
 
     The store has the pairs' own distances and depths or, where that is fewer
     nodes, a grid:
 
-    - Distances at most an eighth of the shortest S wavelength at
+    - Distances at most a tenth of the shortest S wavelength at
       ``max_frequency`` apart (for sources less than 8 km below the receivers
-      less in proportion to their depth, down to a 24th), and a tenth of the
+      less in proportion to their depth, down to a 30th), and a tenth of the
       distance to the shallowest source.
-    - Depths at most a 24th of the S wavelength in their layer apart, and a
-      tenth of the distance to the nearest receiver (or source), with a source
-      depth on either side of each interface.
+    - Depths at most a 24th of the S wavelength in their layer apart, a tenth
+      of the shortest S wavelength, and a tenth of the distance to the nearest
+      receiver (or source), with a source depth on either side of each
+      interface.
 
     Against exact distances from 1 to 60 km (relative L2 of seismograms
     band-passed to 0.02-0.08 Hz), the interpolation is within 1 % out to two
-    source depths and, beyond, within 1.1 % for a source at 15 km, 1.4 % at 9
-    km, 2.6 % at 6 and 4 km and 3.7 % at 2.5 km. Higher bands do better,
-    within 1 % at 0.075-0.3 and 0.25-1 Hz for sources at 2.5 to 15 km. The grid
+    source depths and, beyond, within 1 % for sources at 15 and 9 km, 1.8 % at
+    6 and 4 km and 2.6 % at 2.5 km. Higher bands do better, within 1 % at
+    0.075-0.3 and 0.25-1 Hz for sources at 2.5 to 15 km. The grid
     of depths adds little: moment tensors inverted from 8 and 30 stations at 22
     to 100 km, with elevations of 0 to 1.2 km, are within 1 % of the truth
     (0.02-0.1 Hz).
@@ -231,15 +228,16 @@ def for_pairs(
     near = float(distances.min())
 
     shallow = min(max(height / SHALLOW_DEPTH, 1 / 3), 1.0)
-    wave = shallow * DISTANCE_SPACING * vs.min() / max_frequency
+    wave = shallow * NODE_SPACING * vs.min() / max_frequency
     grid = _nodes(
         distances, lambda r: min(wave, GEOMETRY_SPACING * math.hypot(r, height))
     )
 
     def depths(own: np.ndarray, others: np.ndarray, jump: float) -> np.ndarray:
         def step(z):
-            wave = DEPTH_SPACING * vs[top <= z][-1] / max_frequency
-            return min(wave, GEOMETRY_SPACING * math.hypot(near, abs(others - z).min()))
+            wave = min(DEPTH_SPACING * vs[top <= z][-1], NODE_SPACING * vs.min())
+            across = GEOMETRY_SPACING * math.hypot(near, abs(others - z).min())
+            return min(wave / max_frequency, across)
 
         return _nodes(own, step, top, jump)
 

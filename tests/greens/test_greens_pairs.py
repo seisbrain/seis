@@ -15,7 +15,7 @@ from shared import slow
 from seis import greens
 from seis.exceptions import GreensStoreError
 from seis.greens import hspec96
-from seis.warnings import CoarseStoreWarning
+from seis.warnings import CoarseStoreWarning, ShortSourceWarning
 
 #: A three-layer crust over a half-space, with density and Q.
 MODEL = pd.DataFrame(
@@ -62,8 +62,7 @@ def misfit(a, b) -> np.ndarray:
 
 @pytest.mark.parametrize(
     ("depth", "freqmax", "far_error"),
-    # measured 0.7, 1.6, 3.1 and 0.4 % (up to 3.7 % with other windows)
-    [(15e3, 0.08, 0.011), (6e3, 0.08, 0.026), (2.5e3, 0.08, 0.037), (4e3, 0.3, 0.01)],
+    [(15e3, 0.08, 0.01), (6e3, 0.08, 0.018), (2.5e3, 0.08, 0.026), (4e3, 0.3, 0.01)],
 )
 def test_interpolated_distances(depth, freqmax, far_error):
     """Midway between the distances of the store, the seismograms are as
@@ -81,14 +80,14 @@ def test_interpolated_distances(depth, freqmax, far_error):
         components=MOMENT,
     )
     nodes = store[0].get_array("distance")
-    assert len(nodes) < 110
+    assert len(nodes) < 130
     middle = ((nodes[1:] + nodes[:-1]) / 2)[::2]
     exact = hspec96.compute(
         MODEL,
         distances=middle,
         source_depths=[depth],
         sampling_rate=rate,
-        duration=60.0,
+        duration=60.0 + 16.0 / rate,  # (its lead, four periods of rate / 4)
         components=MOMENT,
     )
     error = misfit(
@@ -129,9 +128,9 @@ def test_sources_and_stations_at_depth():
         assert misfit(a, b)[0] < 0.026
 
 
-def test_warning_of_frequencies_above_the_highest():
-    """`seismograms()` warns of a source that needs frequencies above the
-    ``max_frequency`` of a grid, and of none as long as the docstring says."""
+def test_seismograms_used_to_the_highest_frequency():
+    """`seismograms()` warns of a grid for the whole band of the store, and of a
+    source too short for it, but not with the ``max_frequency`` of the grid."""
     distances = np.linspace(30e3, 50e3, 40)
     store = greens.compute_for_pairs(
         MODEL,
@@ -146,24 +145,37 @@ def test_warning_of_frequencies_above_the_highest():
     pairs = dict(source_depth=9e3, receiver_depth=0.0, distance=distances)
     tensor = [1e15, -1e15, 0.0, 0.0, 0.0, 0.0]
     kw = pairs | dict(azimuth=30.0, moment_tensor=tensor)
-    with pytest.warns(CoarseStoreWarning):
-        greens.seismograms_arrays(store, **kw)
+    short = dict(source_time_function="triangle", duration=1.0)
+    with pytest.warns(CoarseStoreWarning, match="max_frequency="):
+        out = greens.seismograms_arrays(store, **kw)
+    with pytest.warns(ShortSourceWarning, match="max_frequency="):
+        greens.seismograms_arrays(store, **kw | dict(distance=30e3), **short)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        triangle = dict(source_time_function="triangle", duration=20.0)
-        greens.seismograms_arrays(store, **kw, **triangle)
+        same = greens.seismograms_arrays(store, **kw, max_frequency=0.1)
+        greens.seismograms_arrays(store, **kw, **short, max_frequency=0.1)
+    np.testing.assert_array_equal(out["data"], same["data"])
+    with pytest.raises(ValueError, match="max_frequency: must be finite and positive"):
+        greens.seismograms_arrays(store, **kw, max_frequency=0.0)
 
 
 def test_single_pair():
     """One pair, given as numbers: the store hspec96 computes for it, to the
     bit, with every component and the receiver on the surface."""
-    kw = dict(sampling_rate=4.0, duration=20.0)
+    kw = dict(sampling_rate=4.0)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         store = greens.compute_for_pairs(
-            MODEL, distances=12e3, source_depths=8e3, max_frequency=0.5, **kw
+            MODEL,
+            distances=12e3,
+            source_depths=8e3,
+            max_frequency=0.5,
+            duration=20.0,
+            **kw,
         )
-    exact = hspec96.compute(MODEL, distances=[12e3], source_depths=[8e3], **kw)
+    # (a lead of four periods of 1 Hz, before the duration)
+    kw |= dict(distances=[12e3], source_depths=[8e3], duration=24.0)
+    exact = hspec96.compute(MODEL, **kw)
     np.testing.assert_array_equal(store[0].data, exact[0].data)
     assert store[0].shape[:4] == (1, 1, 1, 15)
     assert store.index["max_frequency"].tolist() == [1.0]
@@ -200,7 +212,7 @@ def test_grid_of_distances(hspec):
     at 9 km, and at 1 km no finer than a third); near, the distance to the
     source; the distances themselves where they are fewer."""
     dist = np.linspace(500.0, 60e3, 500)
-    wave = 2900.0 / 0.1 / 8
+    wave = 2900.0 / 0.1 / 10
     for depth, scale in [(3000.0, 3 / 8), (1000.0, 1 / 3), (9000.0, 1.0)]:
         (kw,) = hspec(distances=dist, source_depths=depth)
         got = kw["distances"]
@@ -299,7 +311,7 @@ def test_regional_store_at_1_hz():
     )
     (block,) = store
     got = block.get_array("distance")
-    assert len(got) < dist.size and np.diff(got).max() <= 2900.0 / 0.1 / 16 + 1e-6
+    assert len(got) < dist.size and np.diff(got).max() <= 2900.0 / 0.1 / 20 + 1e-6
     assert store.index["distance_max"].max() >= dist.max()
 
 

@@ -11,7 +11,12 @@
 - `seis.greens.compute_for_pairs`, and `seis.source.isola.moment_tensors` without a `store`:
   - The store holds frequencies to four times `max_frequency` (`freqmax`), or to two periods before the first arrival if that is more, and at most a quarter of the sampling rate. It went to a quarter of the sampling rate unless hspec96 refused that. For higher frequencies, give a higher `max_frequency`.
   - hspec96 is asked once, on the distances that the depth of the sources asks for, and what it refuses is an error. It was asked again for distances further apart, with a `CoarseStoreWarning`, and for a lower band. Its work limit is 1e10 evaluations instead of 4e9.
+  - The distances are at most a tenth of the shortest S wavelength at `max_frequency` apart, not an eighth: that is the spacing above which `seismograms` warns.
   - The `duration` of `compute_for_pairs` counts from the first P arrival. It counted from the start of the traces, which depended on the band.
+
+### Added
+
+- `max_frequency` of `seis.greens.seismograms`, its `_arrays` and `basis_` forms: the highest frequency that you use the seismograms to. The `CoarseStoreWarning` and the `ShortSourceWarning` are then about the band below it: give it with a store of `seis.greens.compute_for_pairs`, which chooses its grid for that band.
 
 ### Removed
 

@@ -7,7 +7,6 @@ Every quantity is in SI base units (m, s, N·m, Hz; angles in degrees).
 from __future__ import annotations
 
 import math
-import warnings
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any
@@ -28,14 +27,12 @@ from seis.core.stations import StationLookup, warn_sea_level
 from seis.exceptions import GreensStoreError
 from seis.source.isola import _catalog as C
 from seis.warnings import (
-    CoarseStoreWarning,
     EventSkippedWarning,
     IllConditionedWarning,
     MissingStationWarning,
     MissingWaveformWarning,
     PoorFitWarning,
     SearchEdgeWarning,
-    ShortSourceWarning,
     ShortWindowWarning,
     StationPositionWarning,
 )
@@ -619,6 +616,8 @@ def moment_tensors(
         noise before the window.
     ShortWindowWarning
         For events whose window ends before the S waves at some stations.
+    CoarseStoreWarning
+        For a ``store`` whose nodes are too far apart for ``freqmax``.
     IllConditionedWarning, PoorFitWarning
         For solutions above ``max_condition_number`` or below
         ``min_variance_reduction`` (with the three stations that fit
@@ -907,9 +906,9 @@ def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dic
     rdepth = rec.stations["receiver_depth"].to_numpy()
     rate, ns = rec.sampling_rate, len(rec.stations)
     n = rec.data.shape[-1]
-    computed = store is None
-    if computed:
-        if opts["freqmax"] > rate / 4 or np.any(rec.freqmax > rate / 4):
+    freqmax = float(rec.freqmax.max())
+    if store is None:
+        if max(opts["freqmax"], freqmax) > rate / 4:
             raise ValueError(
                 f"freqmax must be at most a quarter of the sampling rate ({rate} Hz), "
                 "the flat band of the computed store"
@@ -920,7 +919,7 @@ def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dic
                 distances=dist,
                 source_depths=depth[:, None] + top[None, :],
                 receiver_depths=rdepth,
-                max_frequency=float(rec.freqmax.max()),
+                max_frequency=freqmax,
                 sampling_rate=rate,
                 duration=(n - 1) / rate + float(np.max(rec.start)),
                 components=greens.MOMENT_COMPONENTS,
@@ -940,29 +939,23 @@ def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dic
 
     def elementary(start, stop):
         k = stop - start
-        with warnings.catch_warnings():
-            if computed:
-                # its nodes are spaced for the band, to which the elementary
-                # seismograms are filtered, and what it lacks is filtered out
-                warnings.simplefilter("ignore", CoarseStoreWarning)
-                warnings.simplefilter("ignore", ShortSourceWarning)
-            out = greens.basis_seismograms_arrays(
-                store,
-                source_depth=(depth[start:stop, None] + top[None, :]).ravel(),
-                receiver_depth=np.tile(rdepth, k),
-                distance=dist[start:stop].ravel(),
-                azimuth=az[start:stop].ravel(),
-                back_azimuth=baz[start:stop].ravel(),
-                elements=C.ELEMENTS,
-                source_time_function=stf,
-                duration=opts["source_duration"],
-                quantity=motion,
-                components=C.COMPONENTS,
-                sampling_rate=rate,
-                start=np.tile(rec.start, k),
-                npts=n,
-                _band=float(rec.freqmax.max()),
-            )
+        out = greens.basis_seismograms_arrays(
+            store,
+            source_depth=(depth[start:stop, None] + top[None, :]).ravel(),
+            receiver_depth=np.tile(rdepth, k),
+            distance=dist[start:stop].ravel(),
+            azimuth=az[start:stop].ravel(),
+            back_azimuth=baz[start:stop].ravel(),
+            elements=C.ELEMENTS,
+            source_time_function=stf,
+            duration=opts["source_duration"],
+            quantity=motion,
+            components=C.COMPONENTS,
+            sampling_rate=rate,
+            max_frequency=freqmax,
+            start=np.tile(rec.start, k),
+            npts=n,
+        )
         return out["data"].reshape(k, ns, 3, 6, n)
 
     epicentral = C.geometry(

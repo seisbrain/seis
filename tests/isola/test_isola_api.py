@@ -478,7 +478,7 @@ def test_store_from_the_velocity_model():
 
 def test_store_of_a_trial_grid_from_the_velocity_model(monkeypatch):
     """A 5 x 5 grid of trial sources, 125 source-station distances: the
-    store is computed on a grid of distances at most an eighth of the
+    store is computed on a grid of distances at most a tenth of the
     shortest S wavelength (less for sources shallower than 8 km) and a
     tenth of the distance from the shallowest source apart, and
     interpolated. The true source is recovered; a store that cannot be
@@ -506,10 +506,10 @@ def test_store_of_a_trial_grid_from_the_velocity_model(monkeypatch):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         out = isola.moment_tensors(catalog(), STATIONS, MODEL, d.stream, **kw)
-    # 125 source-station distances over 32 km: a grid of 10, 3.6 km
-    # apart (an eighth of 2.9 km/s at 0.1 Hz; the source at 8 km)
+    # 125 source-station distances over 32 km: a grid of 13, 2.9 km
+    # apart (a tenth of 2.9 km/s at 0.1 Hz; the source at 8 km)
     (grid,) = asked
-    assert len(grid) == 10 and np.diff(grid).max() <= 2900.0 / 0.1 / 8 + 1e-6
+    assert len(grid) == 13 and np.diff(grid).max() <= 2900.0 / 0.1 / 10 + 1e-6
     fm = out[0].preferred_focal_mechanism()
     error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
     assert error < 0.02, error

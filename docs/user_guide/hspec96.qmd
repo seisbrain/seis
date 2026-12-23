@@ -74,7 +74,10 @@ store = greens.compute_for_pairs(
     model, distances=distances, source_depths=event.depth,
     max_frequency=2.0, sampling_rate=10.0, duration=20.0,
 )
-spool = greens.seismograms(store, event, stations, quantity="velocity")
+spool = greens.seismograms(
+    store, event, stations, quantity="velocity",
+    max_frequency=2.0,   # as above: what is above it is less exact, filter it out
+)
 spool[0]
 ```
 

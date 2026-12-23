@@ -46,7 +46,7 @@ SOURCE_ERROR = 0.1
 REASONS = {
     "near": "fewer than min_wavelengths wavelengths from the source",
     "weak": "the wave is below min_snr times the noise",
-    "jump": "beyond a jump of the curve",
+    "jump": "beyond a period whose envelope is not that of one wave",
 }
 
 #: What tells the number of cycles of a phase velocity: how far the S velocity of a

@@ -396,7 +396,9 @@ def invert_dispersion(
         what = f"the misfit is {misfit:.2f} times the uncertainties of the data"
         _warn.warn(sw.PoorFitWarning, f"{what}: do not rely on vs_uncertainty")
     if not out.converged:
-        _warn.search_stopped("model", "another start model, or more max_iterations")
+        _warn.search_stopped(
+            "model", "a start model with a faster half-space, or more max_iterations"
+        )
     if vp_rule == "brocher" and out.vs[doubt > 0].max(initial=0.0) > 5000.0:
         what = "vs above 5000 m/s, where vp_rule='brocher' is far out of its range"
         _warn.warn(sw.RiskySettingWarning, what)
@@ -575,7 +577,7 @@ def measure_dispersion(
     -----
     DataSkippedWarning
         For each reason why periods are left out: too near, too weak, or beyond
-        a jump of the curve.
+        a period where the envelope is not that of one wave.
     RiskySettingWarning
         If the phase velocities of a curve may be off by whole cycles: another
         number of them fits ``velocity_model`` nearly as well, or none fits it.

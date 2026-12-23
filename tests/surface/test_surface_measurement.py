@@ -553,7 +553,7 @@ def test_a_curve_ends_at_a_hole_of_the_spectrum(truth):
     f = np.fft.rfftfreq(2048, 1.0)
     x = pulse(truth, 800e3, first=-600)
     x = np.fft.irfft(np.fft.rfft(x) * np.tanh((f - 1 / 14) / 0.004), 2048)
-    with pytest.warns(sw.DataSkippedWarning, match="beyond a jump") as caught:
+    with pytest.warns(sw.DataSkippedWarning, match="not that of one wave") as caught:
         got = surface.measure_dispersion(
             record(x, start=-600), PERIODS, distance=800e3, origin_time=ORIGIN
         )

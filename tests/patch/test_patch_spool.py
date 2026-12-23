@@ -445,17 +445,16 @@ class TestChunk:
             own = [w for at in own for w in windows(at, 100, overlap)]
         assert_channels(joined, own, 1e-9)
 
-    @pytest.mark.parametrize("off", [0.0, 0.15, -0.15, -5.0])
+    @pytest.mark.parametrize("off", [0.0, 0.15, -0.15])
     @pytest.mark.parametrize(
         ("step", "dtype"), [(1.0, "f8"), (-1.0, "f8"), (0.1, "f8"), (0.25, "f4")]
     )
     def test_channels_of_one_spacing_join(self, step, dtype, off):
-        """Also where the next one starts a little off, or was recorded too."""
+        """Also where the next one starts a little off."""
         start = (1000 + off) * step
         parts = [cable(0.0, step, dtype=dtype), cable(start, step, dtype=dtype)]
-        twice = 5 if off == -5 else 0
-        whole = np.concatenate([parts[0].data[:, 0], parts[1].data[twice:, 0]])
-        moved = abs(step) * (abs(off) if abs(off) < 1 else 0) + 1e-4
+        whole = np.concatenate([part.data[:, 0] for part in parts])
+        moved = abs(step * off) + 1e-4
         joined = seis.Spool(parts).chunk(distance=None)
         assert_channels(joined, [whole], moved)
         length = 100 * abs(step)

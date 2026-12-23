@@ -111,6 +111,8 @@ A thick layer has a larger derivative than a thin one at the same depth. For a k
 
 `measure_dispersion` gives the group velocity of the fundamental mode at each period. The example is the 2011 earthquake at Mineral, Virginia (Mw 5.8), at station COWI in Wisconsin, 1300 km away. Download [US.COWI.mseed](data/surface/US.COWI.mseed) and [US.COWI.xml](data/surface/US.COWI.xml), which are from the United States National Seismic Network at [EarthScope](https://service.earthscope.org).
 
+This is for the crust. On soil the modes overlap within a few kilometres, and little of a curve is left: record shots or noise with a [line of sensors](#measure-curves-along-a-line) instead.
+
 First take out the instrument's response, which delays the waves, and turn the horizontal channels. Rayleigh waves are measured on the vertical channel (Z), Love waves on the transverse one (T), which depends on where the earthquake is:
 
 ```{python}
@@ -476,7 +478,7 @@ curves["velocity"] += curves.uncertainty * rng.normal(size=len(curves))
 curves.head(3)
 ```
 
-The inversion changes the S velocities of a start model and leaves its layers where they are. Make the layers at the top about a quarter of the shortest wavelength (velocity times period) thick, and let the start model be what is known without the curves:
+The inversion changes the S velocities of a start model and leaves its layers where they are. Make the layers at the top about a quarter of the shortest wavelength (velocity times period) thick, and let the start model be what is known without the curves. Make its half-space rather too fast than too slow: with a slow one the search can stop far from the best model, and a `PoorFitWarning` says so.
 
 ```{python}
 tops = np.arange(0.0, 60000.0, 2000.0)

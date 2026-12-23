@@ -250,8 +250,7 @@ def test_lazy_stores_do_not_depend_on_the_working_directory(tmp_path, monkeypatc
 
 def test_a_store_that_xarray_wrote(tmp_path):
     """tests/greens/data/store_zarr.zip, by scripts/xarray_test_files.py with
-    seis as it was when xarray wrote the blocks, and a whole space's band ended at
-    a tenth of the sampling rate."""
+    seis as it was when xarray wrote the blocks."""
     data = Path(__file__).parent / "data/store_zarr.zip"
     shutil.unpack_archive(data, tmp_path / "old.zarr")
     old = sio.read_greens(tmp_path / "old.zarr")
@@ -262,12 +261,9 @@ def test_a_store_that_xarray_wrote(tmp_path):
         components=["ZEX", "REX"],
         duration=0.92,
     )
-    apart = ["location", "max_frequency"]
-    assert old.index.drop(columns=apart).equals(new.index.drop(columns=apart))
+    assert old.index.drop(columns="location").equals(new.index.drop(columns="location"))
     for a, b in zip(old, new, strict=True):
-        assert a.dims == b.dims and dict(a.attrs) | {
-            "max_frequency": b.attrs["max_frequency"]
-        } == dict(b.attrs)
+        assert a.dims == b.dims and dict(a.attrs) == dict(b.attrs)
         assert all(coord == b.coords[name] for name, coord in a.coords.items())
         # (computed on another machine, perhaps)
         np.testing.assert_allclose(a.data, b.data, rtol=1e-6, atol=1e-26)

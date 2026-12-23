@@ -450,7 +450,8 @@ def _run(
     elif highest > held * (1 + 1e-9):
         raise ValueError(
             f"store: holds frequencies up to {held:g} Hz, and up to {highest:g} Hz "
-            "are used; compute it with a higher max_frequency, or use lower ones"
+            "are used; compute it with a higher max_frequency or sampling_rate, or "
+            "use lower ones"
         )
     _warn_fine(sources, dt)
     _warn_coarse(plan, used, sources, interpolation, highest)

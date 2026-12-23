@@ -162,7 +162,7 @@ Points in the air or in a cavity are NaN. `pictures.data[k]` is one picture. `re
 
 : Error against the exact motion of a half-space, for elements per shortest S wavelength at `max_frequency`: median and largest of 25 places of the source, spread over the element that holds 300 m depth. The error is the root-mean-square difference of a record over that of the record, at the worst of three receivers on the surface 500, 1000 and 1500 m away. {tbl-colwidths="[34,33,33]"}
 
-Pressure in water needs smaller elements: with the default its error is 1.6 to 3 % at 500 to 1500 m, with 3 elements per wavelength 0.4 to 0.8 %.
+Pressure in water needs smaller elements: with the default its error is 1.6 to 3 % at 500 to 1500 m, with 3 elements per wavelength 0.4 to 0.8 %. Closer to a force than one element, records can be 30 % off; take smaller elements there.
 
 **Keep explosions and moment tensors off the sides of elements,** where the strain is not continuous (`mesh.x` and `mesh.depth` have the corners). The largest errors above are those on an upright side. On a boundary of layers it is worse: with S velocities of 400 and 1500 m/s, up to 7 % for parts of a moment tensor, and 2 % with 3 elements per wavelength. Move the source by a tenth of an element, or take smaller elements. A source exactly on a boundary acts in the lower layer.
 

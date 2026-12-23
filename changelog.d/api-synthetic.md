@@ -21,10 +21,9 @@
 - A store of `greens.compute_for_pairs` records the `max_frequency` it was asked for, up to which it is good, in place of the higher one its traces go on to.
 - `greens.hspec96.compute` refuses `reference_frequency` with `causal_q=False`, and `greens.qseis.compute` `vp_res`, `vs_res` and `ro_res` without `sw_flat_earth_transform`: they had no effect. So does `simulate.specfem2d.simulate` `channel_prefix` with a cable or a grid.
 - `greens.seismograms` no longer warns that a source time function is too short for the store. It is as good as with a step: up to the store's `max_frequency`.
-- `greens.wholespace.compute` records a quarter of the sampling rate as the store's `max_frequency`, as the other engines do, not a tenth, so ISOLA takes the store up to there. The samples are the same, a few percent weak above a tenth of the rate and 19 % at a quarter.
 - The default `duration` of `greens.hspec96.compute` with `vred` goes on as long after the P wave as without it.
 
 ### Removed
 
 - `greens`: `seismograms_arrays`, `basis_seismograms_arrays`, `compute_arrays` and `check`, `layered_block`, `rate_groups`, `qseis.p_times`, and the constants of the store format. Gradients within the layers of a model for QSEIS, which only `compute_arrays` took, went with it: cut them into layers.
-- `max_frequency` of `greens.wholespace.compute`: it only labelled the store, whose exact traces have no band.
+- `max_frequency` of `greens.wholespace.compute`: it only labelled the store, whose exact traces have no band. The label is a tenth of the sampling rate, as it was by default.

@@ -572,13 +572,13 @@ def test_warnings():
             source_time_function="triangle",
             duration=1.0,
         )
-    # The shortest S wavelength at 12.5 Hz is 277.1 m.
+    # The shortest S wavelength at 5 Hz is 692.8 m.
     args = {"distance": 10.0, "interpolation": "linear"}
     with pytest.warns(RiskySettingWarning):
-        _rows(small_store(distances=[0.0, 28.0]), **args)
+        _rows(small_store(distances=[0.0, 70.0]), **args)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        _rows(small_store(distances=[0.0, 27.0]), **args)
+        _rows(small_store(distances=[0.0, 69.0]), **args)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         # (a source may be shorter than the band of the store, as a step is)
@@ -730,7 +730,7 @@ def test_wholespace_options():
         distances=[1.0],
         sampling_rate=10.0,
     )
-    assert s.index["max_frequency"].iloc[0] == 2.5
+    assert s.index["max_frequency"].iloc[0] == 1.0
     assert np.isneginf(s.model["top"].iloc[0])
 
 

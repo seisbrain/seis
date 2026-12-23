@@ -21,7 +21,7 @@ import pandas as pd
 
 from seis.citations import cite
 from seis.core.velocity import _check_density, _check_metres
-from seis.greens._engine import MAX_FREQUENCY_FRACTION, axis, rate_groups
+from seis.greens._engine import axis, rate_groups
 from seis.greens._store import FORCE_COMPONENTS, MOMENT_COMPONENTS, Store, layered_block
 
 __all__ = ["compute"]
@@ -29,6 +29,10 @@ __all__ = ["compute"]
 #: Part of a store's id: raised when the same inputs give other samples. 2:
 #: triangle-weighted means (stores without a version hold interval means).
 ENGINE_VERSION = "2"
+
+#: The ``max_frequency`` of a block as a fraction of its sampling rate: the
+#: triangle-weighted mean of a sample attenuates it by 3.2% on average.
+MAX_FREQUENCY_FRACTION = 0.1
 
 #: Samples (of the store's coarsest rate) from each trace's first sample to
 #: its P arrival.
@@ -65,9 +69,8 @@ def compute(
     sampling_rate : float, callable or table
         Hz: a number, a function of a distance array, or ``(from_distance,
         rate)`` rows; each run of distances of one rate (and duration)
-        forms one block. Each sample is a mean of the time
-        between those beside it, which weakens frequencies of a tenth of the
-        rate by 3 % and of a quarter, the store's ``max_frequency``, by 19 %.
+        forms one block. Samples are means over the sampling interval, so good
+        to a tenth of the rate: give a higher one for more.
     duration : float, callable or table, optional
         How long the traces go on after the P wave (s), given the same ways;
         the shortest that reaches every static displacement if None.

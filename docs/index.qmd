@@ -48,6 +48,8 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 
 [[Relocate · HypoDD]{.gd-cta-title} [Double difference]{.gd-cta-desc}](user-guide/hypodd.qmd){.gd-cta-card}
 
+[[Locate · Velocity model]{.gd-cta-title} [Layers and station delays from picks]{.gd-cta-desc}](user-guide/velocity_model.qmd){.gd-cta-card}
+
 [[Mechanisms · HASH]{.gd-cta-title} [P polarities, S/P ratios]{.gd-cta-desc}](user-guide/hash.qmd){.gd-cta-card}
 
 [[Moment tensors · ISOLA]{.gd-cta-title} [Waveform inversion, uncertainty]{.gd-cta-desc}](user-guide/isola.qmd){.gd-cta-card}
@@ -74,6 +76,7 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 - **I have continuous waveforms:** pick them with [PhaseNet or EQTransformer](user-guide/model_pick.qmd), which take raw records, or [process them](user-guide/waveform.qmd) and use a [classic picker](user-guide/pick.qmd).
 - **I have picks without event ids:** [associate them](user-guide/workflow.qmd#associate) with Octo or [REAL](user-guide/real.qmd), then locate.
 - **I have a catalog to locate or relocate:** the [Tutorial](user-guide/workflow.qmd), and [Which program?](user-guide/workflow.qmd#which-program) to choose.
+- **I want a velocity model for my network:** [Velocity model from arrival times](user-guide/velocity_model.qmd).
 - **I want magnitudes or stress drops:** [Source parameters](user-guide/source.qmd).
 - **I want a b-value:** [Catalog statistics](user-guide/catalog.qmd).
 - **I want synthetic seismograms:** [Green's functions](user-guide/greens.qmd), in a whole space or a layered model ([QSEIS](user-guide/qseis.qmd) or [hspec96](user-guide/hspec96.qmd)).

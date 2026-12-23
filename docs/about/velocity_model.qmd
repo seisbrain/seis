@@ -1,0 +1,140 @@
+---
+title: "About velocity models from arrival times"
+---
+
+Background on `seis.locate.invert_velocity_model`; to use it, see [Velocity model from arrival times](../user-guide/velocity_model.qmd).
+
+## Based on
+
+The problem is that of @crosson1976: velocities, station delays and hypocentres explain the same arrival times, so they are found together. @kissling1994 call the result the minimum 1D model, and their program VELEST has found it for many networks. seis's function is not a port. It is written from the papers in Rust (crate `seis-velocity`):
+
+| Part | Source |
+|---|---|
+| the start model as a datum with an uncertainty | @tarantola1982 |
+| the hypocentres taken out of the equations | @pavlis1980 |
+| layers in order of velocity | the quadratic programming of Hildreth ([1957](https://doi.org/10.1002/nav.3800040113)) |
+| first arrivals in layers | the ray tracer that seis's HypoDD uses |
+
+: What comes from where {tbl-colwidths="[50,50]"}
+
+## Method
+
+The unknowns are $\ln V_P$ and $\ln V_S$ of each layer, a P and an S delay of each station, and the place and time of each earthquake. The answer has the smallest
+
+$$\sum_i \left(\frac{r_i}{\sigma_i}\right)^2 + \sum_k \left(\frac{\ln V_k - \ln V_k^0}{s_k}\right)^2 + \sum_j \left(\frac{d_j}{s_d}\right)^2 .$$
+
+The first term is the misfit of the arrival times, with residuals $r$ and uncertainties $\sigma$. The others are the changes of the start model $V^0$ over its uncertainty $s$ (`vp_uncertainty` and `vs_uncertainty` divided by the velocity), and the delays over theirs (`delay_uncertainty`). All are weighed as probabilities, so there is no damping to choose. The hypocentres of the catalog are only where the search begins.
+
+**The earthquakes first.** For each trial model every earthquake is located to the end. Its four unknowns are then projected out of its equations. What is left has the size of the layers and stations only, so thousands of earthquakes are no problem. The time of a ray changes with $\ln V$ of a layer by minus the time that it spends in it, so the derivatives are exact.
+
+**The delays of each phase average 0** over the stations. Origin times take up a delay that all stations share, so something has to fix it. A reference station would do, but its own ground and picks then enter the delay of every other station, and all uncertainties depend on which one was chosen. With the average no station is special. What all stations share goes into the first layer.
+
+**Layers in order.** Without `low_velocity_layers=True` each layer is at least as fast as the one above. Every step of the search keeps to that, and to $V_S < V_P$.
+
+**What the model can't explain.** The earth isn't layered, so residuals are larger than the errors of the picks, which many catalogs don't have. One more uncertainty for P and one for S are found from the residuals, so that their squares are as large as they should be, given the number of unknowns, and added to the variance of each pick. Without them the uncertainties of the results would mean nothing. They are 1 ms at least.
+
+**Wrong picks.** A pick further than 3 of its uncertainties from its prediction gets a third of its residual as its uncertainty. It then pulls no more than one at 3 does. Without this, one pick in a hundred off by 2 s made the median error of the velocities three times as large, and the stated uncertainties held the truth in 55 % of cases.
+
+**The search** takes Gauss-Newton steps, damped as Levenberg and Marquardt do where one doesn't lower the sum. Damping changes the path, not what is sought. The sum has edges where the first arrival changes from one ray to another, and an earthquake can have a least misfit in more than one layer. So before the search may end, every earthquake is located again from the middle of each layer. The search ends when a full step would lower the sum by less than 1e-6, or when five steps lowered it by less than 1e-3. In the second case it counts as converged if a full step would move no unknown by more than its uncertainty.
+
+**Other start models.** `n_trials` start models are drawn from the uncertainties, and the search is run from each. If one ends lower, it becomes the result. `vp_spread` and `vs_spread` say how far the others ended from it. The edges make several shallow minima, so another `seed` can move a velocity a little: by up to 0.2 of its uncertainty in the data set where this was tried.
+
+**The uncertainties** are those of all unknowns together, at the answer: those of a depth include the doubt about the velocities.
+
+**Geometry.** Distances are on a plane, those of the earth's surface near the middle of the stations and earthquakes, and layers are flat. Receivers are at their elevation. The first layer reaches up to the highest one, and no earthquake is above it.
+
+## How far to trust the uncertainties
+
+They hold if the picks and the tops of the layers are right. `scripts/velocity_model_errors.py` draws 100 earths for each row below, whose velocities are as far from the start model as its default uncertainties say, with 60 earthquakes at 16 stations, picks with errors of 0.05 s and station delays of 0.15 s. Good uncertainties hold 68 % of the errors within one of them and 95 % within two.
+
+| What is wrong | Median error of velocities | within 1, 2 uncertainties | Median error of depths | within 1, 2 | Runs that warned |
+|---|---|---|---|---|---|
+| nothing | 0.23 % | 62, 93 % | 104 m | 67, 93 % | 11 % |
+| 1 % of the picks, by 2 s | 0.23 % | 64, 95 % | 103 m | 69, 94 % | 11 % |
+| 5 % of the picks, by 2 s | 0.25 % | 79, 99 % | 109 m | 82, 98 % | 10 % |
+| the tops, by 500 m | 0.74 % | 27, 46 % | 236 m | 38, 64 % | 30 % |
+| the tops, by 1000 m | 1.1 % | 18, 34 % | 408 m | 26, 46 % | 52 % |
+
+: What the errors come to {tbl-colwidths="[24,15,17,14,15,15]"}
+
+- **Wrong tops are the danger**, and most often nothing warns of them. The first layer takes the blame: with its lower end 700 m too deep, its velocity came out 32 % too low in one case. Compare models with other tops.
+- **Real earths have structure in all directions**, and thousands of picks don't average it out: see [On real data](#on-real-data).
+
+## Compared with VELEST
+
+Both programs got the same 32 made-up data sets: 80 earthquakes at 16 stations, picks with errors of 0.05 s, station delays of 0.15 s, and start models that are 6 % off (standard deviations). VELEST ran with 20 iterations and dampings of 1 for the velocities and 0.1 for the delays. Its delays are compared less their mean, as it holds only one P delay at 0.
+
+| Median error | Start | VELEST | seis |
+|---|---|---|---|
+| velocities | 3.7 % | 0.18 % | 0.15 % |
+| delays | | 0.007 s | 0.005 s |
+| depths | | 126 m | 117 m |
+
+VELEST rounds its input and output to 0.01 s, 0.01 km/s and about 10 m. In units of the uncertainties, the errors of seis's velocities are 0.8 times VELEST's. The test runs four of the data sets. It asks that the two agree within 3 uncertainties, and that seis's errors over all four are smaller.
+
+## On real data
+
+The picks are those of @braszus2024 for the Alps: 384 earthquakes and 27 389 picks at 578 stations within 130 km. Their minimum 1D model for these distances was found with VELEST, from uncertainties and start models of their own. seis started from one of 5.6, 6.0 and 6.3 km/s with a Vp/Vs of 1.73, in their layers.
+
+| Top (km) | Vp, published | Vp, seis | Vs, published | Vs, seis | Stated uncertainty (Vp, Vs) |
+|---|---|---|---|---|---|
+| −5 | 5880 | 5919 | 3220 | 3322 | 3, 3 |
+| 7.5 | 5880 | 5994 | 3480 | 3538 | 5, 2 |
+| 22.5 | 6550 | 6645 | 3750 | no rays | 29 |
+
+: Velocities (m/s) {tbl-colwidths="[10,18,18,18,18,18]"}
+
+- The station delays are alike: a correlation of 0.84 for P (413 stations) and 0.86 for S (352), once the published ones, which are subtracted from travel times, have their sign changed.
+- What the layers can't explain is 0.20 s for P and 0.40 s for S. With the published velocities held, it is 0.20 and 0.41 s.
+- Deeper layers keep their start velocities, with a resolution of 0: within 130 km no first arrival comes from there.
+- **The stated uncertainties are too small here.** Two halves of the earthquakes, drawn at random, give velocities of the upper two layers that are 3 to 33 m/s apart, up to 5 times what the uncertainties say. In the third layer they are 200 to 350 m/s apart, up to 4 times. The west and the east are 13 to 59 m/s apart there, up to 8 times.
+
+## Validation
+
+- **SciPy's `least_squares`** gets all unknowns at once, travel times from the formulas of direct and head waves, and derivatives from differences. Started from seis's answer, it moves velocities, delays and hypocentres by less than 0.1 of their uncertainties, and the uncertainties agree to 2 %. Because of the edges the sum has several minima: started elsewhere, on 14 data sets of 12 earthquakes, SciPy ended between 0.04 lower and 0.54 higher than seis, in sums of about 300, with velocities up to 0.28 of an uncertainty away.
+- **Known models** come back: from exact times to a few m/s, and from times with errors within the stated uncertainties as often as they should.
+- **VELEST**, as above, in `tests/oracle_tests/test_velocity.py`.
+- **Nothing depends** on the number of threads or on the order of events, picks and stations.
+
+## Speed
+
+| Earthquakes | Stations | Picks | Start model alone | With 20 random ones |
+|---|---|---|---|---|
+| 100 | 16 | 3200 | 0.3 s | 2.2 s |
+| 1000 | 40 | 56 072 | 4.4 s | 31 s |
+| 400 | 600 | 28 713 | 30 s | 66 s |
+
+: Made-up catalogs, picks with errors of 0.1 s {tbl-colwidths="[18,16,16,25,25]"}
+
+These are upper limits: the processor (Intel Core Ultra 9 290HX Plus, 24 threads) was busy with other work. The number of stations matters most, as the equations have two unknowns for each. While you try things out, `n_trials=0` is quicker.
+
+## Differences from VELEST
+
+These follow from VELEST's user's guide and from its results on made-up picks. Its source was not read.
+
+| VELEST | seis |
+|---|---|
+| dampings for velocities, delays and hypocentres | uncertainties of the start model and of the delays |
+| velocities, delays and hypocentres change together at each step | each earthquake is located to the end for each trial model |
+| one station's P delay is 0, and S delays are free | the delays of each phase average 0 |
+| a pick has a class from 0 to 4 | a pick has an uncertainty in s, or none |
+| no uncertainty of what the model can't explain | found from the residuals |
+| at most 658 earthquakes, 650 stations and 180 picks each | at most 3000 stations and 200 layers |
+| shots and quarry blasts with known places, reflections, single-event mode | not included; `hypo.locate` and `nll.locate` locate single events |
+
+: {tbl-colwidths="[50,50]"}
+
+## Limits
+
+- The tops of the layers stay. Try others by hand, and compare `p_time_uncertainty`.
+- First arrivals only, of P and S.
+- Regions wider than a few hundred km need a spherical earth, which this has not.
+- An earthquake can't be above the highest station.
+- The covariance of the velocities among themselves isn't returned.
+- Memory grows as the square of the number of stations: 0.4 GB for the 578 above, so about 11 GB for 3000. Fewer `n_trials` need less.
+
+## Licence and attribution
+
+The function is seis's own code, GPL-3.0-only. VELEST, by W. L. Ellsworth, E. Kissling, U. Kradolfer, H. Maurer and others, states no licence. It is downloaded from ETH Zurich for the tests, run as a program of its own, and not distributed with seis. Its source was not opened, nor the translations of it that others published; its user's guide was read. If you use the function, cite @kissling1994, @crosson1976, @pavlis1980 and @tarantola1982.
+
+## References

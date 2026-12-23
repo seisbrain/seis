@@ -718,6 +718,24 @@ def _check_hypodd(data: _Data) -> str:
     return f"relocated {n} events moved 300 m, max error {errors.max():.0f} m"
 
 
+def _check_velocity(data: _Data) -> str:
+    from seis import locate
+
+    ex = data.example
+    start = ex.model.assign(vp=1.04 * ex.model["vp"], vs=0.96 * ex.model["vs"])
+    model, *_ = locate.invert_velocity_model(
+        ex.catalog, ex.inventory, start, n_trials=0
+    )
+    _expect(
+        (model["vp_resolution"] > 0.1).tolist() == [True, True, False, False],
+        "the picks say something of other layers than the upper two",
+    )
+    off = np.abs(model[["vp", "vs"]] / ex.model[["vp", "vs"]] - 1.0)
+    wrong = float(off[:2].max(None))
+    _expect(wrong < 0.02, f"a velocity {100 * wrong:.1f} % from the truth")
+    return f"two layers within {100 * wrong:.1f} % from a model 4 % off"
+
+
 def _check_hash(data: _Data) -> str:
     import seis.source.hash as hash
     from seis import core, source
@@ -959,6 +977,7 @@ CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("NonLinLoc location", _check_nonlinloc),
     ("GrowClust relocation", _check_growclust),
     ("HypoDD relocation", _check_hypodd),
+    ("velocity model", _check_velocity),
     ("HASH mechanisms", _check_hash),
     ("ISOLA moment tensor", _check_isola),
     ("SATSI stress tensor", _check_satsi),

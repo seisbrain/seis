@@ -176,6 +176,8 @@ for step in range(4):
     print(f"round {step}: largest change {change.abs().max():.3f} s")
 ```
 
+With a few dozen events or more, [`seis.locate.invert_velocity_model`](velocity_model.qmd) finds the delays, the velocities and the locations together, and its table of delays goes in as `delays`.
+
 Each arrival's `time_correction` is its delay (none where 0). A station is named by its code, or as `NET.STA` where two networks share the code (the code alone then raises `ValueError`); `nll.locate` takes the same `delays`. Calibrate on events spread over the area you locate (analyst-reviewed locations, or locations from a 3D model such as [NonLinLoc](nonlinloc.qmd)'s): a station's delay depends on the paths to it.
 
 ## Locate sources near or above the stations {#depth-datum}

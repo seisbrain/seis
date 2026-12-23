@@ -243,15 +243,6 @@ def test_growclust(files, tmp_path):
             grow.relocate(tables, ds.inventory, files["csv"], differential_times=dts),
             want,
         )
-        # GrowClust's own model file, read as its reader reads it
-        (tmp_path / "vz.txt").write_text("0.0 5.0 2.9\n10.0 6.0 3.5\n10.0 6.6 3.8\n")
-        model = sio.read_velocity_model(tmp_path / "vz.txt", format="growclust.vzmodel")
-        same_tables(
-            grow.relocate(
-                tables, ds.inventory, tmp_path / "vz.txt", differential_times=dts
-            ),
-            grow.relocate(tables, ds.inventory, model, differential_times=dts),
-        )
     a = grow.travel_time_tables(files["csv"], 20.0, 100.0)
     b = grow.travel_time_tables(ds.model, 20.0, 100.0)
     for name in ("p", "s", "depth", "distance"):

@@ -249,7 +249,8 @@ def read_velocity_model(
       file measures depths, default 0; GrowClust's is the mean elevation
       of the listed stations with station list format 2), ``vp_vs_ratio``
       (a Vs of 0 is Vp / factor, default 1.732) and ``gradient_step``
-      (gradients are cut into layers of at most this many m, default 250).
+      (gradients are cut into layers of at most this many m, default 250);
+      only with ``format="growclust.vzmodel"``.
     - ``nonlinloc.layer``: the ``LAYER`` statements of a NonLinLoc control
       file (or a file of them), 1D. Velocity gradients are refused unless
       ``gradient_step=`` (m) is given, which cuts them into layers that

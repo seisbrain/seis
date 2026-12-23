@@ -182,9 +182,8 @@ def test_vzmodel_reads_as_growclust_reads_it(tmp_path):
     text = "0.0 5.0 2.9\n4.0 6.0 0.0\n4.0 6.5 3.7\n20.0 7.0 4.0\n"
     path = tmp_path / "vzmodel.txt"
     path.write_text(text)
-    assert sio.detect_format(path, "velocity_model") == "growclust.vzmodel"
     assert_same_layers(
-        sio.read_velocity_model(path),
+        sio.read_velocity_model(path, "growclust.vzmodel"),
         gio._velocity_model_of(text, "vzmodel.txt", 0.0, 1.732, 250.0),
     )
     options = dict(datum=0.5, vp_vs_ratio=1.8, gradient_step=1.0)
@@ -472,9 +471,9 @@ def test_hypodd_inp(tmp_path):
 def test_detection_lists_the_candidates():
     """Content more than one parser takes is ambiguous: FormatError names
     them, and format= decides."""
-    # a CRH file whose layer lines are also GrowClust points
-    text = "1 2 3\n 5.00 0.00 3.0\n 6.00 4.00 3.5\n"
-    with pytest.raises(FormatError, match=r"hypoinverse\.crh.*growclust\.vzmodel"):
+    # a CRH file whose lines are also HASH's points
+    text = "1 2\n 5.00 0.00\n 6.00 4.00\n"
+    with pytest.raises(FormatError, match=r"hypoinverse\.crh.*hash\.velocity"):
         sio.read_velocity_model(text=text)
     got = sio.read_velocity_model(text=text, format="hypoinverse.crh", vp_vs_ratio=2.0)
     assert list(got["depth"].values) == [0.0, 4000.0]

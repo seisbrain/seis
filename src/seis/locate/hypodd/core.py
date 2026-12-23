@@ -42,25 +42,13 @@ from seis.warnings import (
     UnlinkedGroupsWarning,
 )
 
-DEFAULTS = Defaults(
-    {
-        **_hypodd.DEFAULTS,
-        # Catalog API: solver=None takes SVD up to this many events, else
-        # LSQR. SVD time grows with the cube of the number of events: on one
-        # core, with the default 12 iterations, a synthetic catalog took 2.4
-        # s at 50 events, 10 s at 100 and 88 s at 200, against 0.2 to 0.7 s
-        # for LSQR (see the crate's PORTING.md).
-        "auto_svd_events": 50,
-    }
-)
+DEFAULTS = Defaults(_hypodd.DEFAULTS)
 """
 Defaults of the parameters left ``None``, from the Rust crate: ph2dt's
 under ``"ph2dt"``, hypoDD's at the top level, with the default iteration
 sets for cross-correlation, catalog and both kinds of data as
 ``iterations_cc``, ``iterations_ct`` and ``iterations_both`` ((n, 10)
-arrays). ``solver`` ("lsqr") is the default of `relocate_arrays()` only:
-`relocate()` and `relocate_tables()` choose by the number of events (SVD
-up to ``auto_svd_events``, else LSQR) when ``solver`` is None.
+arrays).
 """
 
 LIMITS = MappingProxyType(dict(_hypodd.LIMITS))
@@ -312,9 +300,8 @@ def relocate_arrays(
         As in `relocate()`.
     min_obs_cc, min_obs_ct : int
         As in `relocate()`.
-    solver : str, default "lsqr"
-        "svd" (location errors) or "lsqr" (ISOLV); clusters of more than
-        ``LIMITS["max_svd_events"]`` events are a ValueError with SVD.
+    solver : str, default "svd"
+        As in `relocate()`.
     remove_airquakes : bool
         As in `relocate()`.
     iterations : array_like, optional
@@ -851,31 +838,23 @@ def _run(
     table = _check(opt, velocity_model)
     read = keep_picks and read_arrivals(catalog)
     inputs = collect(catalog, stations, read_picks=read)
-    n = len(inputs.event_ids)
-    solver = opt["solver"]
-    if solver is None:
-        solver = "svd" if n <= DEFAULTS["auto_svd_events"] else "lsqr"
-    elif solver == "svd" and n > LIMITS["max_svd_events"]:
-        raise ValueError(
-            f"solver='svd' takes at most {LIMITS['max_svd_events']} events "
-            f"(its time grows with the cube of the number of events); there "
-            f"are {n}: use solver='lsqr'"
-        )
     data, dropped = differential_time_columns(table, inputs)
     dropped.warn()
-    hypodd_options: dict[str, Any] = {k: opt[k] for k in _HYPODD_KEYWORDS}
-    hypodd_options["solver"] = solver
     result = relocate_arrays(
         inputs.events,
         inputs.stations,
         velocity_model,
         catalog_dt=data.get("ct"),
         cross_dt=data.get("cc"),
-        **hypodd_options,
+        **{k: opt[k] for k in _HYPODD_KEYWORDS},
     )
     _warn_unlinked(result)
     frame = _origin_frame(inputs, result)
     frame.attrs["selection"] = {k: int(v) for k, v in result["selection"].items()}
+    log = result["iterations"]  # (a cluster's iterations in order)
+    frame.attrs["condition_number"] = dict(
+        zip(log["cluster"].tolist(), log["cnd"].tolist(), strict=True)
+    )
     return inputs, frame
 
 
@@ -1081,7 +1060,9 @@ def relocate_tables(
         kind (s; ``rms_cc``, ``rms_ct``). ``attrs["selection"]`` holds the counts
         of the data selection (the ``selection`` of `relocate_arrays()`, as ints:
         rows read, observations kept, and those dropped by ``max_centroid_distance`` and
-        the other limits). `relocate_arrays()` gives the raw arrays.
+        the other limits), and ``attrs["condition_number"]`` the condition number of the
+        last iteration of each ``cluster`` (HypoDD's CND). `relocate_arrays()` gives the
+        raw arrays.
 
     Raises
     ------
@@ -1161,9 +1142,9 @@ def relocate(
         ``inf`` is no limit, and so is one that is not positive.
     start : str, default "catalog"
         Start from the "catalog" locations or the cluster "centroid" (ISTART).
-    solver : str, optional
-        "svd" (location errors; at most 200 events) or "lsqr" (ISOLV); by default SVD up
-        to 50 events, else LSQR.
+    solver : str, default "svd"
+        "svd" (location errors; at most ``LIMITS["max_svd_events"]``, 200, events in a
+        cluster) or "lsqr" (any number, no errors, and a damping to choose) (ISOLV).
     remove_airquakes : bool, default True
         Remove events relocated above the model top; False resets their depth (IAQ).
     iterations : array_like, optional
@@ -1199,10 +1180,10 @@ def relocate(
         `ph2dt_differential_times()` among them), ``differential_times`` that is not
         a DataFrame, or a ``velocity_model`` that is neither a table nor a path.
     ValueError
-        Invalid parameters or tables (checked before the catalog is read), such as
-        ``solver="svd"`` with more than ``LIMITS["max_svd_events"]`` events; a 3D
+        Invalid parameters or tables (checked before the catalog is read); a 3D
         ``velocity_model`` (HypoDD supports 1D models only;
-        `seis.locate.growclust.relocate()` takes travel-time grids of 3D ones).
+        `seis.locate.growclust.relocate()` takes travel-time grids of 3D ones); a
+        cluster too large for ``solver="svd"``.
 
     Warns
     -----
@@ -1272,15 +1253,18 @@ def relocate(
     150000 m and 500000 m, are the user
     guide's.
 
-    ``solver=None`` takes SVD when there are at most ``DEFAULTS["auto_svd_events"]``
-    (50) events, where it takes a few seconds and gives location errors, else LSQR. SVD
-    time grows with the cube of the number of events; more than
-    ``LIMITS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
+    The time of SVD grows with the cube of the number of events of a cluster. With LSQR
+    choose DAMP, the last column of ``iterations``, so that the condition number
+    (``attrs["condition_number"]`` of `relocate_tables()`) is between about 40 and 80, as
+    the user guide advises: the default, 70, is too much for a small cluster and holds its
+    events near where they started.
 
     Objects that `seis.core.tables.to_tables()` leaves out (repeated resource ids
     within an event, times out of range) are named by its own warnings. The
     location errors are 1.96 sigma (95%
-    confidence) relative errors within the cluster. With SVD the error of
+    confidence) relative errors within the cluster. The stated errors (95%) are
+    usually much too small: they count every pair as independent and leave out the
+    error of the velocity model. With SVD the error of
     parameter $n$ (m, or s for the origin time) is
 
     $$

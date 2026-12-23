@@ -275,7 +275,7 @@ The port has no fixed array sizes, but bounds every table before allocating for 
 | 200 | 60,934 | 88 s | 0.70 s |
 | 250 | 75,142 | 208 s | 0.95 s |
 
-The SVD solver therefore takes at most 200 events per cluster (`MAX_SVD_EVENTS`; the original's own limit, MAXEVE0 in its log, is 215 in this build) and returns an error above that (`relocate::tests::oversized_svd_clusters_are_errors`). The Python layer picks SVD automatically up to 50 events (`DEFAULTS["auto_svd_events"]`, a few seconds) and LSQR above.
+The SVD solver therefore takes at most 200 events per cluster (`MAX_SVD_EVENTS`; the original's own limit, MAXEVE0 in its log, is 215 in this build) and returns an error above that (`relocate::tests::oversized_svd_clusters_are_errors`). SVD is the default for any number of events.
 
 ## Performance
 

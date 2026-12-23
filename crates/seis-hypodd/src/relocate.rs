@@ -319,7 +319,7 @@ pub struct HypoddConfig {
 impl HypoddConfig {
     /// Defaults with the model `model`: both data types and phases, DIST
     /// 150 km (the user guide's example), OBSCC 0, OBSCT 8, no pair-station or gap limits, catalog
-    /// start, LSQR, air quakes removed and one default iteration set.
+    /// start, SVD, air quakes removed and one default iteration set.
     pub fn new(model: LayeredModel) -> Self {
         Self {
             data: DataTypes::Both,
@@ -331,7 +331,7 @@ impl HypoddConfig {
             max_ds: f64::INFINITY,
             max_gap: f64::INFINITY,
             start: StartLocations::Catalog,
-            solver: Solver::Lsqr,
+            solver: Solver::Svd,
             remove_airquakes: true,
             iterations: vec![IterationSet::default()],
             model,
@@ -1112,8 +1112,8 @@ pub fn relocate_counted(
             .find(|(c, _)| clustering.clusters[*c].len() > MAX_SVD_EVENTS)
     {
         let rule = format!(
-            "must have at most {MAX_SVD_EVENTS} events for the SVD solver (its time grows \
-             with the cube of the cluster size; use LSQR)"
+            "must have at most {MAX_SVD_EVENTS} events with solver=\"svd\" (give \
+             solver=\"lsqr\", which states no location errors, and choose its damping)"
         );
         let e = CheckError::new(Kind::TooLarge, format!("cluster {}", c + 1), rule);
         return Err(e.got(clustering.clusters[*c].len()).into());
@@ -3381,7 +3381,7 @@ mod tests {
             None,
             &cfg,
         );
-        assert!(matches!(e, Err(Error::Check(e)) if e.rule.contains("SVD")));
+        assert!(matches!(e, Err(Error::Check(e)) if e.rule.contains("give solver=\"lsqr\"")));
         // LSQR takes it.
         cfg.solver = Solver::Lsqr;
         let r = run(&s, Some(&ct), None, &cfg);

@@ -484,7 +484,7 @@ The keywords to know:
 | `min_events` | 8 | Fewer events than that can be close to a plane by chance. The paper has 5, which finds planes on sparse faults, and also more where there is no fault. |
 | `horizontal_uncertainty`, `depth_uncertainty` | none | One standard deviation (m) for events without location errors. Without these, such events are left out with an `EventSkippedWarning`. |
 
-Relocations often have no errors: `hdd.relocate` gives none for more than 50 events. State them then, from the scatter you expect:
+Relocations often have no errors: `hdd.relocate` gives none with `solver="lsqr"`. State them then, from the scatter you expect:
 
 ```{python}
 exact = relocated.drop(columns=["horizontal_uncertainty", "depth_uncertainty"])

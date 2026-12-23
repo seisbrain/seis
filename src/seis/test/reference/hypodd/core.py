@@ -539,8 +539,7 @@ def relocate(
     max_centroid_distance, min_obs_cc, min_obs_ct, iterations, remove_airquakes
         As in `seis.locate.hypodd.relocate()` (lengths in m).
     solver
-        "svd" or "lsqr"; by default as `seis.locate.hypodd.relocate()`
-        chooses. SVD takes at most `MAX_SVD_EVENTS` events.
+        "svd" (default) or "lsqr". SVD takes at most `MAX_SVD_EVENTS` events.
     workdir
         Directory in which to keep the run files; a temporary one is used
         and deleted when None.
@@ -589,8 +588,7 @@ def relocate(
     numbers = {name: k for k, name in enumerate(tables.events["event_id"], start=1)}
     events, objects = _events(catalog, numbers, datum)
     n = len(events)
-    if solver is None:
-        solver = "svd" if n <= DEFAULTS["auto_svd_events"] else "lsqr"
+    solver = DEFAULTS.value("solver", solver)
     if solver not in ("svd", "lsqr"):
         raise ValueError("solver must be 'svd' or 'lsqr'")
     if solver == "svd" and n > MAX_SVD_EVENTS:

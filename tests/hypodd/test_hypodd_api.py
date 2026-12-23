@@ -866,34 +866,46 @@ def test_errors_of_the_catalog_become_standard_deviations(dataset):
         np.testing.assert_allclose(events[name][1:], 1000.0, rtol=1e-6)
 
 
-def test_svd_limits(dataset, monkeypatch):
-    from seis.core._params import Defaults
-    from seis.locate.hypodd import core
-
-    def defaults(**kw):
-        monkeypatch.setattr(core, "DEFAULTS", Defaults({**core.DEFAULTS, **kw}))
-
-    # solver=None takes SVD (with errors) up to auto_svd_events, else LSQR.
-    defaults(auto_svd_events=11)
-    frame = dd(
-        hypodd.relocate_tables, dataset.catalog, dataset.inventory, dataset.model
-    )
-    assert frame["horizontal_uncertainty"].isna().all()
-    defaults(auto_svd_events=12)
-    frame = dd(
-        hypodd.relocate_tables, dataset.catalog, dataset.inventory, dataset.model
-    )
+def test_solver(dataset):
+    """SVD unless LSQR is asked for, and the condition number of each cluster."""
+    args = (dataset.catalog, dataset.inventory, dataset.model)
+    frame = dd(hypodd.relocate_tables, *args)
     assert frame["horizontal_uncertainty"].notna().all()
-    # An explicit SVD above max_svd_events is an error.
-    monkeypatch.setattr(core, "LIMITS", {**core.LIMITS, "max_svd_events": 11})
-    with pytest.raises(ValueError, match="takes at most 11 events"):
-        dd(
-            hypodd.relocate,
-            dataset.catalog,
-            dataset.inventory,
-            dataset.model,
-            solver="svd",
-        )
+    same = dd(hypodd.relocate_tables, *args, solver="svd")
+    pd.testing.assert_frame_equal(frame, same)
+    frame = dd(hypodd.relocate_tables, *args, solver="lsqr")
+    assert frame["horizontal_uncertainty"].isna().all()
+    # (more damping, a smaller condition number)
+    schedule = hypodd.DEFAULTS["iterations_ct"].copy()
+    schedule[:, 9] = 10.0
+    less = dd(hypodd.relocate_tables, *args, solver="lsqr", iterations=schedule)
+    (few,), (many,) = (f.attrs["condition_number"].values() for f in (frame, less))
+    assert list(less.attrs["condition_number"]) == [1]
+    assert 1.0 < few < many
+
+
+def test_a_large_cluster_needs_lsqr():
+    """More than 200 events in one cluster: the error says what to give."""
+    ex = examples.make_synthetic(n_events=201, n_stations=4, seed=1)
+    names = [str(e) for e in to_tables(ex.catalog).events["event_id"]]
+    dt = pd.DataFrame(
+        {
+            "event_id_1": names[:-1],
+            "event_id_2": names[1:],
+            "network": "XX",
+            "station": "S000",
+            "location": "",
+            "channel": "",
+            "phase": "P",
+            "dt": 0.0,
+            "weight": 1.0,
+            "kind": "ct",
+        }
+    )
+    args = (ex.catalog, ex.inventory, ex.model)
+    kw = dict(differential_times=dt, min_obs_ct=1)
+    with pytest.raises(ValueError, match=r'at most 200 events .*solver="lsqr"'):
+        hypodd.relocate_tables(*args, **kw)
 
 
 def test_dt_is_the_data(dataset):
@@ -1115,7 +1127,7 @@ def test_travel_times():
 
 def test_defaults_and_status_tables():
     assert hypodd.DEFAULTS["ph2dt"]["max_separation"] == 10000.0
-    assert hypodd.DEFAULTS["solver"] == "lsqr"
+    assert hypodd.DEFAULTS["solver"] == "svd"
     assert hypodd.DEFAULTS["iterations_ct"].shape == (3, 10)
     assert hypodd.DEFAULTS["iterations_both"].shape == (4, 10)
     assert hypodd.STATUS[0] == "relocated" and len(hypodd.STATUS) == 12

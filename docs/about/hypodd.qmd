@@ -103,7 +103,8 @@ The first iterations agree to under a metre RMS. After the long LSQR runs of exa
 ## Differences from the original
 
 - **Precision:** double precision throughout.
-- **Limits:** no compiled limits; table caps in `seis.locate.hypodd.LIMITS` (`max_events`, `max_stations`, `max_picks`, `max_diff_times`: 10 million, 1 million, 100 million, 50 million); SVD ≤ 200 events (`LIMITS["max_svd_events"]`): `relocate` and `relocate_tables` check the events of the whole call, `relocate_arrays` each cluster.
+- **Limits:** no compiled limits; table caps in `seis.locate.hypodd.LIMITS` (`max_events`, `max_stations`, `max_picks`, `max_diff_times`: 10 million, 1 million, 100 million, 50 million); SVD ≤ 200 events in a cluster (`LIMITS["max_svd_events"]`).
+- **Solver:** SVD unless `solver="lsqr"` is given; hypoDD.inp always names one (ISOLV).
 - **ph2dt** keeps the first of repeated picks of a phase at a station.
 - **Depths:** every depth and elevation, the arrays of `relocate_arrays` included, is in m below (above) sea level; hypoDD's surface, the model's top, is converted to inside. `ph2dt_differential_times` takes no velocity model: ph2dt's pairs do not depend on the datum.
 - **Differential times:** one table with GrowClust ([differential times](../user-guide/io.qmd#differential-times)); dt.cc's DT and OTC are read into `dt` and `origin_time_correction`, and DT - OTC is relocated, as hypoDD does.

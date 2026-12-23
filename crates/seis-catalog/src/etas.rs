@@ -1274,6 +1274,12 @@ mod tests {
     };
     const END: f64 = 4000.0 * DAY;
 
+    /// About 500 events, for tests of many catalogs.
+    const SMALL: Model = Model {
+        background_rate: 0.05,
+        ..MODEL
+    };
+
     /// A catalog, and what a simulation knows about it.
     #[derive(Clone)]
     struct Catalog {
@@ -1602,12 +1608,13 @@ mod tests {
     #[test]
     fn intervals_hold_the_truth_as_often_as_they_say() {
         let near_critical = Model {
-            background_rate: 0.03,
-            k: 0.37,
+            background_rate: 0.02,
+            k: 0.57,
+            alpha: 0.9,
             ..MODEL
         };
         let mut held = [0; 12];
-        for model in [MODEL, near_critical] {
+        for model in [SMALL, near_critical] {
             for seed in 0..40 {
                 let fit = Catalog::new(&model, seed).fit();
                 assert!(fit.converged);
@@ -1621,7 +1628,7 @@ mod tests {
         held[10] = 80;
         // Of 80 intervals that hold the truth with a probability of 95 %, 70 or
         // more do, but for one set of 80 in 300. (The about page has the
-        // results for 1000 catalogs of each.)
+        // results for thousands.)
         assert!(held.iter().all(|&n| n >= 70), "{held:?}");
     }
 
@@ -1630,8 +1637,8 @@ mod tests {
     #[test]
     fn background_probabilities_are_right() {
         let (mut expected, mut true_ones, mut n) = ([0.0; 5], [0.0; 5], [0.0; 5]);
-        for seed in 0..20 {
-            let catalog = Catalog::new(&MODEL, seed);
+        for seed in 0..100 {
+            let catalog = Catalog::new(&SMALL, seed);
             let fit = catalog.fit();
             for (&p, &is_background) in fit
                 .background_probability
@@ -1646,7 +1653,7 @@ mod tests {
         }
         for k in 0..5 {
             assert!(n[k] > 300.0);
-            assert!((expected[k] - true_ones[k]).abs() < 0.06 * n[k]);
+            assert!((expected[k] - true_ones[k]).abs() < 0.04 * n[k]);
         }
     }
 

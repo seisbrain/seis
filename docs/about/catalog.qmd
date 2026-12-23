@@ -195,7 +195,7 @@ Random catalogs of 11 years (`simulate_etas`), in a region of 4 by 5 degrees, we
 | 0.94 | 1083 (277 to 26,058) | 95 % | 93 % | 94 % | 96 % | 95 % | 95 % | 95 % | 95 % | 94 % | 94 % |
 | 0.61 | 281 | 95 % | 95 % | 95 % | 95 % | 96 % | 91 % | 94 % | 95 % | 95 % | 96 % |
 
-The medians of the estimates are within a fifth of a standard deviation of the truth. In 20 catalogs, of the events with a background probability of 0.2 to 0.4 (0.29 on average) 33 % were background events, of those with 0.50 56 %, and of those with 0.71 75 %, with standard errors of 2 %. A catalog of background events alone gave a branching ratio of 0.01 (up to 0.09), and a main shock with 167 aftershocks a background of less than one event.
+The medians of the estimates are within a fifth of a standard deviation of the truth. In 100 catalogs, of the events with a background probability of 0.2 to 0.4 (0.29 on average) 29 % were background events, of those with 0.50 53 %, and of those with 0.71 70 %, with standard errors of 2 to 3 %. A catalog of background events alone gave a branching ratio of 0.01 (up to 0.09), and a main shock with 167 aftershocks a background of less than one event.
 
 What the intervals do not know of:
 

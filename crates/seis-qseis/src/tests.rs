@@ -948,6 +948,30 @@ fn too_many_sublayers() {
     };
     let err = compute(&model, &[1e3], &[0.0], &[1e4], &[0], SAMPLING, &params).unwrap_err();
     assert!(matches!(err, QseisError::Limit(e) if e.name.contains("sublayers")));
+    // The error says how many the whole model would have: here a gradient of
+    // 33,334, a constant layer and the half-space.
+    let model = Model::new(
+        &[0.0, 2e4, 3e4],
+        &[4000.0, 8000.0, 8000.0],
+        &[2000.0, 4000.0, 4000.0],
+        &[2000.0, 2000.0, 2000.0],
+        &[100.0; 3],
+        &[50.0; 3],
+    )
+    .unwrap();
+    let params = Params {
+        gradient_resolution: [1e-4, 1.0, 1.0],
+        ..Params::default()
+    };
+    let times =
+        |params: &Params| first_p_times(&model, &[10.0], &[0.0], &[1e3], params, Some(1e-5));
+    assert!(times(&params).is_ok());
+    let params = Params {
+        gradient_resolution: [2e-5, 1.0, 1.0],
+        ..params
+    };
+    let err = times(&params).unwrap_err().to_string();
+    assert!(err.contains("8192") && err.contains("33336"), "{err}");
 }
 
 mod properties {

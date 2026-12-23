@@ -474,13 +474,13 @@ fn sublayers(
         qs: vec![],
     };
     let rel = |a: f64, b: f64| 2.0 * (b - a).abs() / (b + a);
-    // Each gradient layer runs from node i - 1 to node i, where i is
-    // deeper; a repeated depth is an interface.
-    for i in 1..n {
-        if h[i] <= h[i - 1] {
-            continue;
+    // How many sublayers each layer from node b - 1 to node b has: none
+    // where b is not deeper, at an interface.
+    let divide = |b: usize| -> usize {
+        let a = b - 1;
+        if h[b] <= h[a] {
+            return 0;
         }
-        let (a, b) = (i - 1, i);
         let dz = h[b] - h[a];
         let dvp = rel(vp[a], vp[b]);
         let dvs = if vs[a] > VS_VP_MIN * vp[a] {
@@ -506,13 +506,20 @@ fn sublayers(
         } else {
             1
         };
-        let i0 = ivp.max(ivs).max(iro);
-        // (And the half-space below.)
-        check_size(
-            "the number of sublayers",
-            out.h.len() + i0 + 1,
-            MAX_SUBLAYERS,
-        )?;
+        ivp.max(ivs).max(iro)
+    };
+    let counts: Vec<usize> = (1..n).map(divide).collect();
+    // (and the half-space below)
+    let total = counts.iter().fold(1usize, |sum, &k| sum.saturating_add(k));
+    check_size(
+        "the number of sublayers (lower it with fewer layers, a larger gradient_resolution or a \
+         lower sampling rate)",
+        total,
+        MAX_SUBLAYERS,
+    )?;
+    for (a, &i0) in counts.iter().enumerate().filter(|(_, k)| **k > 0) {
+        let b = a + 1;
+        let dz = h[b] - h[a];
         let dh = dz / i0 as f64;
         let grad = |v: &[f64]| (v[b] - v[a]) / dz;
         for j in 1..=i0 {

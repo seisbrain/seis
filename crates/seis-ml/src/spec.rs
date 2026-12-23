@@ -143,13 +143,13 @@ impl ModelSpec {
                 && f.freqmax.is_finite()
                 && f.freqmin > 0.0
                 && f.freqmax > f.freqmin
-                && (1..=seis_waveform::filter::MAX_CORNERS).contains(&f.corners);
+                && (1..=seis_waveform::butterworth::MAX_CORNERS).contains(&f.corners);
             if !ok {
                 return Err(MlError::param(
                     "filter",
                     format!(
                         "needs 0 < freqmin < freqmax and 1 to {} corners, got {f:?}",
-                        seis_waveform::filter::MAX_CORNERS
+                        seis_waveform::butterworth::MAX_CORNERS
                     ),
                 ));
             }

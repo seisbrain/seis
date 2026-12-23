@@ -1,4 +1,4 @@
-SciPy (scipy.signal filter design and windows, scipy.interpolate's FITPACK spline, scipy.optimize's brentq), ported in crates/seis-waveform, crates/seis-response and crates/seis-core:
+SciPy (scipy.signal's Hann window, scipy.interpolate's FITPACK spline, scipy.optimize's brentq), ported in crates/seis-waveform, crates/seis-response and crates/seis-core:
 
 Copyright (c) 2001-2002 Enthought, Inc. 2003, SciPy Developers.
 All rights reserved.

@@ -106,8 +106,10 @@ pub const MAX_WAVENUMBERS: usize = 1 << 20;
 /// on the kernel solutions and Bessel sums. The crate's tests do 2 to 4
 /// million a second on one core, so this is some hours.
 pub const MAX_WORK: usize = 100_000_000_000;
-/// The most sublayers a model is divided into.
-pub const MAX_SUBLAYERS: usize = 1 << 16;
+/// The most sublayers a model is divided into. The time of a first arrival
+/// grows with their square, 0.3 s a trace at the limit; ak135, iasp91 and
+/// PREM have up to 1,100 with the default [`Params::gradient_resolution`].
+pub const MAX_SUBLAYERS: usize = 1 << 13;
 /// The most values of an output (source depths times receiver depths
 /// times distances times components times samples), 2 GiB.
 pub const MAX_OUTPUT_VALUES: usize = 1 << 28;
@@ -433,12 +435,10 @@ pub fn compute_with_starts(
         starts.as_ref(),
     )?;
     // The first P arrivals the windows must start before (the original
-    // does not check).
-    let first = if params.legacy_qseis {
-        None
-    } else {
-        Some(model::PLayers::new(model, params, Some(0.5 / sampling.dt))?)
-    };
+    // does not check); a model of too many sublayers is refused here, before
+    // the output is allocated.
+    let layers = model::PLayers::new(model, params, Some(0.5 / sampling.dt))?;
+    let first = (!params.legacy_qseis).then_some(layers);
     let (ns, nr, nd, nc, n) = (
         source_depths.len(),
         receiver_depths.len(),

@@ -6,10 +6,6 @@ use std::ops::Range;
 use crate::error::{Result, WaveformError};
 use crate::{pyslice, time};
 
-/// Largest trace length a merge may produce (samples); bounds the allocation
-/// that a gap between far-away times would make.
-pub const MAX_SAMPLES: usize = 1 << 31;
-
 /// A trace's time axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Segment {

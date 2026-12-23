@@ -100,7 +100,7 @@ The compiled Vel2Grid, Grid2Time and NLLoc are the reference: the same models, s
 ## Differences from the original
 
 - **Travel times** match Grid2Time to 1.0% with `"plfd"`, or 1.4% with `"fmm"` (see above).
-- **Picks at the same time** (times rounded to 0.1 s, for example) are taken by station and phase. NLLoc keeps the order of the observation file, and exchanging two lines can then move an event located with `EDT_OT_WT`, by 130 m in depth in one made-up case.
+- **Picks at the same time** (times rounded to 0.1 s, for example), of those used, are taken by station and phase; of repeated picks of a station and phase the first listed counts. NLLoc keeps the order of the observation file, and exchanging two lines can then move an event located with `EDT_OT_WT`, by 130 m in depth in one made-up case.
 - **Random draws:** one stream per event (from `seed` and the event's picks, not its resource id), so the same on every run and independent of threads and other events.
 - **NaN** for missing values; failures reported per event and station, not fatal.
 - **Search-grid edge:** a located event whose maximum likelihood is on the search grid's edge gives a `SearchEdgeWarning`. NLLoc's oct-tree rejects a maximum likelihood on a side or the bottom but not the top, and the grid search rejects none.

@@ -6,7 +6,7 @@ Background on `seis.source.satsi`; to use it, see [SATSI](../user-guide/satsi.qm
 
 ## Based on
 
-pySATSI 0.2.6 by Robert Skoumal, Jeanne Hardebeck and Andrew Michael (U.S. Geological Survey) [@skoumal2026pysatsi], the Python successor of SATSI [@hardebeck2006]. Its inversion is Michael's [-@michael1984], and its bootstrap, which takes either nodal plane as the fault, is that of Michael [-@michael1987]. seis has the inversion of one group of mechanisms. The damped inversion over a grid in space and time, for which SATSI is named, is planned.
+pySATSI 0.2.6 by Robert Skoumal, Jeanne Hardebeck and Andrew Michael (U.S. Geological Survey) [@skoumal2026pysatsi], the Python successor of SATSI [@hardebeck2006]. Its inversion is Michael's [-@michael1984], and its bootstrap, which takes either nodal plane as the fault, is that of Michael [-@michael1987]. The damped inversion of many groups at once is that of Hardebeck and Michael [-@hardebeck2006], as pySATSI has it; how strongly it is damped, and its uncertainties, are seis's own.
 
 ## Method
 
@@ -46,11 +46,29 @@ with $w_i = 0.5$ and $w_s$ = `instability_weight`. After each update the samples
 
 **Condition number.** The ratio of the largest to the smallest singular value of the equations of all mechanisms, on both nodal planes with the weights $P$ and $1 - P$: the square root of the ratio of the eigenvalues of the normal equations, as [ISOLA's](isola.qmd) is. The unknowns are the parts of the stress along five orthogonal tensors of equal size, so the number does not depend on the coordinates. It is 1 where the planes constrain every part of the stress equally, and grows where their directions are alike.
 
+**Faults of one direction.** A second measure asks whether one plane would do for all faults: the angle between the direction that suits the mechanisms best and the nearer normal of the two nodal planes of each, as the root mean square of its sine. Below 18° a warning says so. The slip has no part in it, so it also works for a whole region in which the stress, and with it the slip, changes from place to place.
+
 **No stress.** Fewer than three different mechanisms do not determine a stress, nor do mechanisms whose slips cancel out, such as each beside its opposite: what remains is rounding error. Both are an error, and a bootstrap sample whose slips cancel out is left out.
+
+### Many groups at once {#many-groups}
+
+**Damping.** `stress_field` finds the stresses $\boldsymbol\sigma_g$ of all groups together. They make
+
+$$
+\sum_k \big|\mathbf{s}_k - \mathbf{t}(\boldsymbol\sigma_{g(k)}, \mathbf{n}_k)\big|^2 + \lambda \sum_{(a, b)} \big\|\boldsymbol\sigma_a - \boldsymbol\sigma_b\big\|_F^2
+$$
+
+smallest, with $\mathbf{t}$ the right side of the first equation, over all pairs $(a, b)$ of neighbours. $\lambda$ is the `damping`. A group without mechanisms has only the second part, by which its neighbours still act on each other.
+
+**Choice of the damping.** The mechanisms are divided into ten parts at random, evenly over the groups. Each part is left out in turn, and the stress of the others predicts its slips. The `damping` with the smallest misfit of these predictions is taken, among values from 1/64, each twice the one before, up to the one that makes the stresses of all connected groups alike within 1 %. pySATSI takes the knee of the curve of misfit against roughness instead. The order of the events has no part in it. The choice of the random parts hardly matters, as the misfit is flat about its lowest value: in made-up rows of eight groups, it typically rose by 0.2 to 0.8 % one step away, and other random parts turned S1 by less than 2° in most groups, far less than its uncertainty.
+
+**Uncertainties.** Each sample draws from the mechanisms of all groups together, and repeats the inversion with the same `damping`. This alone would show the scatter of the mechanisms, but not that the damping draws each stress toward those of its neighbours, away from the truth. To damp by $\lambda$ is to expect that the stresses of neighbours differ by a random amount, whose variance in each of the five elements is that of the slips over $\lambda$ [@wahba1983]. So each sample also draws such differences between neighbours, with the variance of the slips from the misfit of the predictions. With a strong damping they are small, and with a weak one the mechanisms of the group decide.
+
+**Groups of one kind of mechanism.** The mechanisms of one fault, or of a tight cluster, all miss the stress in the same way ([above](#alike-mechanisms)). Drawn one by one, they would give a small uncertainty around a wrong stress, and as each one left out is predicted well by its likes, the damping would come out too weak for the neighbours to help. So where the mean of the moment tensors of a group, each of size 1, has a size of 0.75 or more, its mechanisms are drawn, and left out, all together. In the samples without them only the neighbours decide, and the uncertainty then spans both answers. If all its neighbours are empty, the uncertainty is near 80°: one fault does not determine a stress. A group without neighbours, or the only one with mechanisms, has nothing else, so its mechanisms are drawn one by one, and it gets the warning of `stress_tensor`.
 
 ## How it was made
 
-The Rust crate `seis-satsi` ports the undamped inversion, the bootstrap and the averages of pySATSI. The instability was written from Vavryčuk's paper and SHmax from that of Lund and Townend, not from pySATSI's code. Samples run in parallel, each with a random stream of its own, so results are identical for any number of threads. The crate's `PORTING.md` lists every difference with its reason and its test.
+The Rust crate `seis-satsi` ports the inversion, the bootstrap and the averages of pySATSI. The part of pySATSI that finds the knee was not read. The instability was written from Vavryčuk's paper and SHmax from that of Lund and Townend, not from pySATSI's code. Samples run in parallel, each with a random stream of its own, so results are identical for any number of threads. The crate's `PORTING.md` lists every difference with its reason and its test.
 
 ## Validation
 
@@ -59,6 +77,8 @@ The Rust crate `seis-satsi` ports the undamped inversion, the bootstrap and the 
 - Its published example `0D` (100 synthetic mechanisms): the tensor and `phi` agree in all 6 decimals, the axes in the one decimal given.
 - Six groups of 12 to 100 synthetic mechanisms, on the planes given: tensor and `phi` within 1e-5, axes, SHmax and misfit angles within 0.001°, and the probabilities after one update within 1e-4. pySATSI solves the equations iteratively to a relative tolerance of 1e-6, which sets these limits.
 - The bootstrap draws from another random generator, so distributions are compared: the averages, the uncertainties and the spread of `phi` differ by no more than two sets of samples with different seeds do, with and without iterations.
+
+- Damped fields of five cells in a row, one of them empty, with three values of the damping: with the differences between neighbours of the equation above, given to pySATSI as its matrix `D`, and its iterative solver run to the end, the tensors agree within 1e-9. pySATSI stops that solver at a relative error of 1e-6, which left errors of up to 0.14 in these tensors. With its own differences, which leave out one element of the diagonal, S1 is 0° to 7° away in the cells of three such fields, and once 24°, in a cell of 5 mechanisms with a weak damping.
 
 **Against a known stress**, next. `tests/satsi/test_satsi_calibration.py` repeats these studies on fewer groups.
 
@@ -112,6 +132,63 @@ So a warning means that the uncertainties are most likely wrong, but no warning 
 
 The usual measure of variety, the RMS rotation of the mechanisms from their average (`mech_rms` in pySATSI), was tried first and separates these cases less well: faults close to failure in the stress differ from their average by only 25° to 30° and give the right answer, while faults about two directions can differ by 50° and do not.
 
+#### Faults of one direction {#one-direction}
+
+The condition number misses many groups whose faults have nearly one direction, so the spread of the nodal planes about their best common direction is judged too. The share of 200 groups that warn by either, for 10, 20 and 50 mechanisms with errors of 5° or 10° and either plane given, and in how many of those of 20 the uncertainties hold S1 and S3:
+
+| Faults | Warned: 10 | 20 | 50 | Held (20) |
+|---|---|---|---|---|
+| All in one direction | 100 % | 100 % | 100 % | 2 % |
+| Within about 5° of it | 98 % | 98 % | 100 % | 4 % |
+| Within about 10° | 74 % | 70 % | 63 % | 16 % |
+| Within about 15° | 22 % | 10 % | 4 % | 35 % |
+| Within about 30° | 1 % | 0 % | 0 % | 84 % |
+| Random, or instability above 0.7 or 0.8 | 0 % | 0 % | 0 % | 89 to 92 % |
+| Instability above 0.9 | 10 % | 2 % | 0 % | 92 % |
+| Instability above 0.95 | 41 % | 23 % | 16 % | 96 % |
+
+Faults that scatter by 15° cannot be told from faults that are all close to failure, for which the stress is right. Those are of two families, 60° apart, and halfway between them lies a direction from which each mechanism has a nodal plane only about 15° away. Of the measures tried, among them the length of the mean moment tensor, none caught more than a fifth of the groups of 20 with a scatter of 15° without a false warning for more than 5 % of some kind of varied faults. With three to five mechanisms, 12 to 42 % of the groups of random faults warn as well: so few can have one direction by chance.
+
+### Fields of stress {#fields}
+
+Fields of 6 by 6 cells of a known stress, with 4 or 20 mechanisms in a cell on average, on faults of random directions, with errors of 10° and either plane given. 40 fields for each row; the error of S1 is the median over the cells, and "held" is the share of the cells whose 95 % uncertainties hold S1, S2 and S3:
+
+| Known stress | Mechanisms in a cell | Error of S1: each cell alone | Knee | seis | Best damping | Held by seis | By the bootstrap of the mechanisms alone |
+|---|---|---|---|---|---|---|---|
+| The same everywhere | 4 | 20° | 9° | 3° | 4° | 99 to 100 % | 98 to 100 % |
+| | 20 | 9° | 5° | 2° | 2° | 99 to 100 % | 93 to 97 % |
+| Turns by 5° from cell to cell | 4 | 22° | 9° | 6° | 5° | 94 to 95 % | 88 to 90 % |
+| | 20 | 9° | 4° | 4° | 3° | 98 % | 85 to 87 % |
+| Turns by 15° from cell to cell | 4 | 21° | 9° | 8° | 8° | 99 to 100 % | 93 to 95 % |
+| | 20 | 9° | 6° | 5° | 5° | 98 to 99 % | 91 to 92 % |
+| A step of 45° in the middle | 4 | 21° | 10° | 9° | 8° | 97 to 98 % | 84 to 88 % |
+| | 20 | 9° | 6° | 5° | 5° | 97 to 98 % | 86 to 87 % |
+
+"Knee" is the damping at the corner of the curve of misfit against roughness, and "best damping" the one of those tried with the smallest error, which only the known stress can tell. The errors of seis are of its averages over the bootstrap samples, those of the other columns without a bootstrap, so seis can come out below the best. "Each cell alone" counts only the cells that have a stress alone.
+
+- The damping chosen is close to the best one. With 4 mechanisms in a cell, it makes the error two to six times smaller than in each cell alone.
+- The uncertainties hold the truth in 94 % of the cells or more, where the bootstrap of the mechanisms alone falls to 84 % where the stress varies. They are rather too wide than too narrow.
+- One damping smears a sharp change. In the cells beside the step of 45° the error of S1 is 12° (4 mechanisms) or 7° (20), against 7° and 4° in the others, and the uncertainties hold the truth in 93 to 97 %.
+- **SHmax at the edges.** `shmax_uncertainty` holds the truth in 90 to 100 % of the cells (25 fields for each row above), but for one case: where the stress turns steadily by 5° from cell to cell, with 4 mechanisms in a cell, it is 79 to 84 %. The damping draws the outermost cells toward the middle of the region: in its corners SHmax was up to 16° wrong on average, and held in only 55 to 75 % of the fields, against 90 to 100 % in the middle. With 20 mechanisms in a cell the corners reach 75 to 85 %. The bootstrap of the mechanisms alone holds SHmax in 64 % of all cells there, seis in 85 %.
+
+**Cells of one fault.** In fields that turn by 5° from cell to cell, 6 of the 36 cells had 40 mechanisms of one fault, with errors of 5° to 15°, and the others 20 of varied faults. In the cells of one fault, the uncertainties held S1, S2 and S3 in 94 to 98 % of the cases, with an error of S1 of 5° to 14° and an uncertainty of 13° to 28°. Each such cell alone, as in `stress_tensor`, is 35° wrong, and its uncertainty of 3° to 12° holds the truth in 2 to 13 %. This help comes from neighbours with other faults.
+
+**A region of one fault direction.** If the faults of every cell have about the same direction, all are wrong alike, and the uncertainties do not show it. In 40 fields for each row, with 20 mechanisms in a cell, a stress that turns by 5° from cell to cell, and errors of 5° or 10°:
+
+| Faults | Held | Error of S1 | Fields with a warning |
+|---|---|---|---|
+| All in one direction | 18 % | 30° to 37° | 100 % |
+| Within about 5° of it | 18 to 27 % | 30° to 35° | 100 % |
+| Within about 10° | 21 to 34 % | 28° to 30° | 100 % (errors of 5°), none (10°) |
+| Within about 15° | 37 to 42 % | 20° | none |
+| Within about 30° | 69 to 81 % | 5° to 6° | none |
+| Random | 97 to 99 % | 3° | none |
+| Close to failure (instability above 0.7 to 0.95) | 98 to 100 % | 3° to 10° | none |
+
+Where the stress is the same in all cells, the damping is stronger and the uncertainties are smaller: with faults within 10° of one direction they held the truth in 0 to 8 % of the cells. So no warning does not mean that the faults vary enough ([why](#one-direction)). Look at the nodal planes of the whole region first.
+
+**Time and memory.** With 24 threads on a machine that was busy with other work, 1200 cells with 10,000 mechanisms took 0.2 s to choose the damping and 2 s with 1000 bootstrap samples, with 0.4 GB of memory at most. 10,000 cells with 20,000 mechanisms took 6 s and 127 s, with 1 GB. Most of the time goes into the samples, and more of it the stronger the damping: for a large grid, try `n_bootstrap=0` or 100 first.
+
 ## Differences from the original
 
 The crate's `PORTING.md` lists all of them, each with its reason and test. Those that a user of pySATSI may notice:
@@ -121,6 +198,9 @@ The crate's `PORTING.md` lists all of them, each with its reason and test. Those
 - **Misfit angles:** with more than 16 mechanisms, pySATSI writes the misfit angles in another order than the mechanisms, so most stand beside the wrong mechanism. Its published example has the same angles as seis, in another order. seis also gives the misfit in the average stress, not in that of the first sample.
 - **SHmax near 135°:** pySATSI averages the samples as if 134° and 316° were far apart, though they are nearly the same direction, and its average can then be wrong by tens of degrees.
 - **Iterations:** in pySATSI, the last update of the probabilities no longer changes the stress. In seis it does, so `max_iterations=k` gives the stress of pySATSI's `niterations=k + 1`.
+- **Damping:** the differences between neighbours are those of the whole tensor, which do not depend on the directions of north and east. pySATSI's leave out one element of the diagonal, and its `damp_param` enters by its fourth power, so `damping` is about `damp_param**4`.
+- **Cells with few mechanisms:** pySATSI leaves out cells with fewer than 15 (`minev`). seis takes all, as the damping holds them and the uncertainty tells how well they are known.
+- **Depth layers:** with three layers or more, pySATSI 0.2.6 writes the numbers of the middle ones into its column of the time.
 
 ## Licence and attribution
 
@@ -128,6 +208,6 @@ pySATSI is a work of the U.S. Government and in the public domain in the United 
 
 ## Limits
 
-One group of mechanisms and one stress: no grid in space or time and no damping. pySATSI's noise on the mechanisms, `Aphi`, plots, checkerboard tests and files are not included. Only the directions and the relative size of the principal stresses can be found from focal mechanisms, not the pressure or the size of the stress.
+One damping holds for the whole field, in space, depth and time alike: where the stress is smooth in most places and changes sharply in one, the change is smeared over the cells beside it. If you know where it is, leave out the pairs of `neighbors` across it. pySATSI's noise on the mechanisms, `Aphi`, plots, checkerboard tests and files are not included. Only the directions and the relative size of the principal stresses can be found from focal mechanisms, not the pressure or the size of the stress.
 
 ## References

@@ -1,0 +1,18 @@
+[package]
+name = "seis-velocity"
+description = "A layered velocity model, station delays and hypocentres from the arrival times of local earthquakes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+seis-check = { path = "../seis-check" }
+seis-core = { path = "../seis-core" }
+nalgebra = { version = "0.33", default-features = false, features = ["std"] }
+rayon.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+proptest.workspace = true

@@ -1,8 +1,8 @@
-"""The stress tensor of a group of focal mechanisms with the SATSI rewrite."""
+"""The stress tensors of groups of focal mechanisms with the SATSI rewrite."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Hashable, Iterable, Mapping, Sequence
 from types import MappingProxyType
 from typing import Any
 
@@ -12,7 +12,9 @@ import pandas as pd
 from seis._seis import satsi as _satsi
 from seis.core import _warn
 from seis.core._params import Defaults
+from seis.core.tables import to_tables
 from seis.source.satsi._catalog import ANGLES, mechanisms
+from seis.source.satsi._groups import cells, labels
 from seis.warnings import IllConditionedWarning
 
 DEFAULTS = Defaults(_satsi.DEFAULTS)
@@ -25,7 +27,8 @@ pySATSI's, but for ``n_bootstrap``, which is what its manual recommends.
 LIMITS = MappingProxyType(dict(_satsi.LIMITS))
 """
 Largest inputs of a call (more are a ValueError): ``max_mechanisms``
-mechanisms and ``max_bootstrap`` bootstrap samples.
+mechanisms, ``max_bootstrap`` bootstrap samples, and ``max_groups`` groups or
+cells.
 """
 
 MAX_CONDITION_NUMBER = 2.8
@@ -34,13 +37,29 @@ The ``condition_number`` above which an ``IllConditionedWarning`` says that
 the mechanisms are too alike: the stated uncertainties are then too small.
 """
 
+_MIN_PLANE_SPREAD = 18.0
+"""
+The spread (degrees) of the faults about one direction below which the same
+warning says so. Faults of one direction with errors of 10 degrees have 14;
+random ones, or those close to failure in one stress, seldom less than 18.
+"""
+
 
 def _invert(columns, params: dict[str, Any], **options) -> dict[str, Any]:
     """The binding's result for the ``columns`` of mechanisms, with a warning
     where they are too alike."""
     columns = [np.asarray(x, dtype=np.float64) for x in columns]
     out = _satsi.stress_tensor(*columns, **options, **params)
-    if out["condition_number"] > MAX_CONDITION_NUMBER:
+    spread = out.pop("plane_spread")
+    if spread < _MIN_PLANE_SPREAD:
+        _warn.warn(
+            IllConditionedWarning,
+            "the mechanisms are too alike: their faults have about one direction "
+            f"(within {spread:.0f} degrees), so only events on other faults can "
+            "tell the stress, which may be tens of degrees outside the "
+            "uncertainties",
+        )
+    elif out["condition_number"] > MAX_CONDITION_NUMBER:
         _warn.warn(
             IllConditionedWarning,
             "the mechanisms are too alike, or too few, to determine the stress well "
@@ -48,6 +67,15 @@ def _invert(columns, params: dict[str, Any], **options) -> dict[str, Any]:
             f"{MAX_CONDITION_NUMBER}): it may lie outside the uncertainties",
         )
     return out
+
+
+def _planes(rows: pd.DataFrame, chosen: dict[str, np.ndarray]) -> pd.DataFrame:
+    """The table of the ``chosen`` planes of the mechanisms ``rows``."""
+    first = chosen["fault_plane"] == 1
+    given = rows["nodal_plane"].to_numpy()
+    chosen["fault_plane"] = np.where(first, given, 3 - given)
+    ids = rows[["event_id", "focal_mechanism_id"]].reset_index(drop=True)
+    return pd.concat([ids, pd.DataFrame(chosen)], axis=1)
 
 
 def stress_tensor(
@@ -146,8 +174,9 @@ def stress_tensor(
     Warns
     -----
     IllConditionedWarning
-        The mechanisms are too alike for the uncertainties to be right
-        (``condition_number`` above `MAX_CONDITION_NUMBER`).
+        The mechanisms are too alike for the uncertainties to be right:
+        their faults have about one direction, or ``condition_number`` is
+        above `MAX_CONDITION_NUMBER`.
 
     Examples
     --------
@@ -163,14 +192,240 @@ def stress_tensor(
     _satsi.check_params(**params)
     rows = mechanisms(catalog)
     stress = _invert([rows[name] for name in ANGLES], params)
-    chosen = stress.pop("planes")
-    first = chosen["fault_plane"] == 1
-    given = rows["nodal_plane"].to_numpy()
-    chosen["fault_plane"] = np.where(first, given, 3 - given)
-    planes = pd.concat(
-        [rows[["event_id", "focal_mechanism_id"]], pd.DataFrame(chosen)], axis=1
-    )
+    planes = _planes(rows, stress.pop("planes"))
     return stress, planes
+
+
+def stress_field(
+    catalog,
+    *,
+    horizontal_spacing: float | None = None,
+    depth_breaks: Sequence[float] | None = None,
+    time_breaks: Sequence | None = None,
+    groups: pd.Series | Mapping[str, Hashable] | None = None,
+    neighbors: Iterable[tuple[Hashable, Hashable]] | None = None,
+    damping: float | None = None,
+    fault_plane_probability: float | None = None,
+    n_bootstrap: int | None = None,
+    confidence_level: float | None = None,
+    seed: int | None = None,
+    max_iterations: int | None = None,
+    instability_weight: float | None = None,
+    friction: Sequence[float] | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """
+    The stress tensors of many groups of focal mechanisms at once, such as the
+    cells of a grid in space and time, those of neighbours drawn together.
+
+    One inversion finds the stresses of all groups (Hardebeck & Michael,
+    2006). It makes the misfit of the slips small, as `stress_tensor()` does,
+    and with it the differences between the stresses of neighbours, which
+    count by ``damping``. The stress of a group with few mechanisms is then
+    held by its neighbours, and what changes from group to group is what the
+    mechanisms ask for. By default the ``damping`` is the one with which the
+    inversion predicts best the slips of mechanisms left out of it.
+
+    Give a grid (``horizontal_spacing``, ``depth_breaks``, ``time_breaks``,
+    or some of them) or groups of your own (``groups``, ``neighbors``).
+
+    Parameters
+    ----------
+    catalog : EventTables, Mapping, or an ObsPy or pydantic Catalog
+        Events with focal mechanisms, as for `stress_tensor()`. In a grid, an
+        event counts with its preferred origin, else its last. Events without
+        nodal planes, a label or an origin are left out, with an
+        ``EventSkippedWarning``.
+    horizontal_spacing : float, optional
+        The side (m) of the cells on the map: squares, along north and east,
+        with the events in the middle of the grid. By default the map is not
+        divided.
+    depth_breaks : sequence of float, optional
+        The depths (m, increasing) that divide the events into layers. The
+        first and the last layer are open: no event is left out. By default
+        the depth is not divided.
+    time_breaks : sequence of time, optional
+        The times (increasing) that divide the events, as ``depth_breaks``.
+    groups : Series or dict, optional
+        In place of a grid, a label for each event, by its ``event_id``.
+        Labels can be anything a dict takes as a key.
+    neighbors : iterable of pairs of labels, optional
+        Which of the ``groups`` are neighbours. By default none are, and each
+        group stands alone. In a grid, cells that share a side are, in depth
+        and time as on the map. Cells and labels without mechanisms have no
+        stress, but pass on that of their neighbours.
+    damping : float, optional
+        How much the squared differences between neighbours count, beside the
+        squared misfits (slips have length 1, and the difference is the
+        Frobenius norm of that of the two tensors). 0 gives each group its own
+        stress. By default the best of the ``trade_off``.
+    fault_plane_probability : float, default 0.5
+        As in `stress_tensor()`.
+    n_bootstrap : int, default 1000
+        Bootstrap samples: as many mechanisms as in all groups together, drawn
+        with replacement, with differences between neighbours drawn at random
+        as large as the ``damping`` takes them to be. 0 gives no
+        uncertainties.
+    confidence_level : float, default 95
+        The percentage of the samples that the uncertainties hold.
+    seed : int, default 0
+        Seed of the bootstrap samples, and of the mechanisms left out in turn
+        to choose the ``damping``. The order of the events can change which
+        samples are drawn, as another seed does, but not the ``damping``.
+    max_iterations : int, default 0
+        As in `stress_tensor()`. An event's planes are judged by the stress of
+        its group. The ``damping`` is chosen before the first iteration.
+    instability_weight : float, default 0.5
+        As in `stress_tensor()`.
+    friction : sequence of float
+        As in `stress_tensor()`.
+
+    Returns
+    -------
+    stress : pandas.DataFrame
+        One row per group with mechanisms. ``group`` is the label, or the
+        number of the cell. For a grid, the directions that are divided
+        follow: ``latitude`` and ``longitude`` of the centre of the cell,
+        ``min_depth`` and ``max_depth`` (infinite for the open layers),
+        ``start_time`` and ``end_time`` (NaT for the open ones). Then the
+        values of `stress_tensor()` for each group, with the tensor in the
+        columns ``tensor_rr``, ``tensor_tt``, ``tensor_pp``, ``tensor_rt``,
+        ``tensor_rp`` and ``tensor_tp``. ``misfit_angle`` and
+        ``condition_number`` are those of the group's own mechanisms.
+        ``attrs["damping"]`` is the damping taken (NaN if there are no
+        neighbours and none is given), ``attrs["confidence_level"]`` the
+        level.
+
+        A group whose mechanisms, with those of all groups it is connected
+        with, do not determine a stress has NaN.
+    planes : pandas.DataFrame
+        One row per mechanism: that of `stress_tensor()`, with the ``group``.
+    trade_off : pandas.DataFrame
+        One row per ``damping`` tried, for the groups that have neighbours:
+        the ``misfit`` (the root mean square of the slip, of length 1, that is
+        not explained), the ``roughness`` (that of the differences between
+        neighbours), and the ``prediction_misfit``, which is the ``misfit`` of
+        mechanisms left out, a tenth at a time. It is smallest where
+        ``is_chosen`` is true. A damping that is given is the only row.
+
+    Raises
+    ------
+    ValueError
+        If neither a grid nor ``groups`` are given, or both; if no event can
+        be used; if the grid has more than ``LIMITS["max_groups"]`` cells; if
+        there are more than 50 million samples, one for each group with
+        mechanisms and each of ``n_bootstrap``; or for a parameter out of
+        range.
+
+    Warns
+    -----
+    EventSkippedWarning
+        For events that are left out.
+    IllConditionedWarning
+        For groups without a stress, and for those whose mechanisms, with
+        those of all groups they are connected with, are too alike: their
+        faults have about one direction, or their condition number is above
+        `MAX_CONDITION_NUMBER`.
+
+    Notes
+    -----
+    **The uncertainties** of a damped stress hold two things: the scatter of
+    the mechanisms, and how far the stress of a group may lie from what its
+    neighbours make of it. The bootstrap of the mechanisms knows only the
+    first. The second comes from differences between neighbours that are drawn
+    for each sample with the size that ``damping`` stands for (Wahba, 1983).
+
+    **Mechanisms that are all alike**, as those of one fault, repeat one error
+    of the method, so many of them know the stress no better than few. Where a
+    group with neighbours has only such, they are drawn, and left out to
+    choose the ``damping``, all together. Its uncertainties are then large.
+    Where the faults of all groups have about one direction, the
+    uncertainties are too small. A warning says so if the directions are within
+    about 10 degrees. Those that scatter more look like faults close to
+    failure, which give the right stress: look at the nodal planes first.
+
+    **Small cells** cost less than one would think, as the damping makes up for
+    few mechanisms. Cells that are too large hide changes of the stress within
+    them, which no uncertainty shows.
+
+    Examples
+    --------
+    ```python
+    import seis.source.satsi as satsi
+
+    # Cells of 5 km, above and below 8 km depth, before and after a mainshock.
+    stress, planes, trade_off = satsi.stress_field(
+        mechanisms,
+        horizontal_spacing=5_000,
+        depth_breaks=[8_000],
+        time_breaks=["2024-01-01T07:10:09"],
+    )
+
+    # Groups of your own: a label for each event, and which are neighbours.
+    stress, planes, trade_off = satsi.stress_field(
+        mechanisms,
+        groups={"event 1": "north", "event 2": "middle", "event 3": "south"},
+        neighbors=[("north", "middle"), ("middle", "south")],
+    )
+    ```
+    """
+    params = DEFAULTS.collect(locals())
+    _satsi.check_params(**params)
+    grid = (horizontal_spacing, depth_breaks, time_breaks)
+    has_grid = any(x is not None for x in grid)
+    if has_grid == (groups is not None) or (has_grid and neighbors is not None):
+        raise ValueError(
+            "give either a grid (horizontal_spacing, depth_breaks, time_breaks) or "
+            "groups, with or without their neighbors"
+        )
+    tables = to_tables(catalog, need_origin=has_grid, read_picks=False)
+    rows = mechanisms(tables)
+    events = rows["event_id"].to_numpy()
+    if has_grid:
+        found = cells(events, tables, *grid)
+    else:
+        found = labels(events, groups, neighbors)
+    kept = found.row >= 0
+    rows = rows[kept]
+    out = _satsi.stress_field(
+        *(rows[name].to_numpy(np.float64) for name in ANGLES),
+        found.row[kept],
+        len(found.table),
+        found.neighbors,
+        damping,
+        **params,
+    )
+
+    stress = pd.DataFrame(out["stress"])
+    names = found.table.iloc[stress.pop("group")].reset_index(drop=True)
+    none = stress["phi"].isna().to_numpy()
+    one = ~none & (out["shared_plane_spread"] < _MIN_PLANE_SPREAD)
+    alike = ~none & ~one & (out["shared_condition_number"] > MAX_CONDITION_NUMBER)
+    for these, why in (
+        (none, "whose mechanisms, with those of their neighbours, determine no stress"),
+        (
+            one,
+            "whose mechanisms, with those of their neighbours, are too alike: their "
+            "faults have about one direction, so only events on other faults can "
+            "tell the stress, which may be tens of degrees outside the uncertainties",
+        ),
+        (
+            alike,
+            "whose mechanisms, with those of their neighbours, are too alike, or too "
+            "few, to determine the stress well: it may lie outside the uncertainties",
+        ),
+    ):
+        _warn.warn_events(
+            IllConditionedWarning, why, names["group"][these], noun="group(s)"
+        )
+    stress = pd.concat([names, stress], axis=1)
+    stress.attrs["damping"] = out["damping"]
+    level = DEFAULTS.value("confidence_level", confidence_level)
+    stress.attrs["confidence_level"] = level
+    planes = _planes(rows, out["planes"])
+    planes.insert(2, "group", found.table["group"].to_numpy()[found.row[kept]])
+    trade_off = pd.DataFrame(out["trade_off"])
+    trade_off["is_chosen"] = trade_off["damping"] == out["damping"]
+    return stress, planes, trade_off
 
 
 def stress_tensor_arrays(

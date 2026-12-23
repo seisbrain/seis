@@ -129,6 +129,12 @@ BRUCES = "bruces"
 #: The oracle name of hypo_fault_imaging, the reference of the planes of
 #: events: ``SEIS_FAULT_IMAGING_PYTHON`` names the Python of its environment.
 FAULT_IMAGING = "hypo_fault_imaging"
+#: The oracle name of FaultNVC, the reference of the planes that events lie on:
+#: ``SEIS_FAULTNVC_PYTHON`` names the Python of its environment.
+FAULTNVC = "faultnvc"
+#: The oracle name of etas, the reference of the ETAS model:
+#: ``SEIS_ETAS_PYTHON`` names the Python of its environment.
+ETAS = "etas"
 
 
 def requires_reference(*names: str):
@@ -137,7 +143,7 @@ def requires_reference(*names: str):
     ``scripts/build_reference.sh`` and found through ``SEIS_BIN_DIR``),
     :data:`ORACLE_PACKAGES`, :data:`HYPODD_EXAMPLES`, :data:`ISOLA_EXAMPLE`,
     :data:`SEISDVV`, :data:`TAUP_JAVA`, :data:`PYSATSI`, :data:`SEISMOSTATS`,
-    :data:`BRUCES` or :data:`FAULT_IMAGING`.
+    :data:`BRUCES`, :data:`FAULT_IMAGING`, :data:`FAULTNVC` or :data:`ETAS`.
 
     Such tests live in ``tests/oracle_tests``: ``tests/conftest.py`` skips
     them unless pytest runs with ``--oracle``, and then refuses to run when
@@ -147,7 +153,7 @@ def requires_reference(*names: str):
         set(PROGRAMS)
         | set(ORACLE_PACKAGES)
         | {HYPODD_EXAMPLES, ISOLA_EXAMPLE, SEISDVV, TAUP_JAVA, PYSATSI}
-        | {SEISMOSTATS, BRUCES, FAULT_IMAGING}
+        | {SEISMOSTATS, BRUCES, FAULT_IMAGING, FAULTNVC, ETAS}
     )
     unknown = sorted(set(names) - known)
     assert names and not unknown, f"unknown oracles: {unknown}"
@@ -252,7 +258,7 @@ def missing_oracles(names) -> list[str]:
                 f"pySATSI is missing: set {sh.PYSATSI_VARIABLE} to the Python of an "
                 f"environment with pysatsi=={sh.PYSATSI_VERSION}"
             )
-    if not {SEISMOSTATS, BRUCES, FAULT_IMAGING}.isdisjoint(names):
+    if not {SEISMOSTATS, BRUCES, FAULT_IMAGING, FAULTNVC, ETAS}.isdisjoint(names):
         import catalog_helpers
 
         for name, variable, content in (
@@ -262,6 +268,16 @@ def missing_oracles(names) -> list[str]:
                 FAULT_IMAGING,
                 catalog_helpers.FAULT_IMAGING_VARIABLE,
                 "the packages and the release that docs/developers/00-tests.qmd names",
+            ),
+            (
+                FAULTNVC,
+                catalog_helpers.FAULTNVC_VARIABLE,
+                "the packages and the release that docs/developers/00-tests.qmd names",
+            ),
+            (
+                ETAS,
+                catalog_helpers.ETAS_VARIABLE,
+                "the package and the data that docs/developers/00-tests.qmd names",
             ),
         ):
             if name in names and not catalog_helpers.have_python(variable):

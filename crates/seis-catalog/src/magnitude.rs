@@ -175,6 +175,21 @@ fn bin_from(x: f64, width: f64) -> i64 {
     (x / width - EDGE).ceil() as i64
 }
 
+/// The magnitude from which events are at or above a completeness magnitude:
+/// the lower edge of the bin that it counts as.
+pub(crate) fn lowest(completeness_magnitude: f64, params: &Params) -> Result<f64> {
+    params.validate()?;
+    let limit = MAX_MAGNITUDE;
+    let name = "completeness_magnitude";
+    let given = within(name, completeness_magnitude, -limit, limit)?;
+    let bin = params.magnitude_bin;
+    Ok(if bin > 0.0 {
+        tidy((bin_from(given, bin) as f64 - 0.5) * bin)
+    } else {
+        given
+    })
+}
+
 fn check(magnitudes: &[f64], params: &Params) -> Result<()> {
     params.validate()?;
     check_magnitudes("magnitudes", magnitudes)

@@ -15,6 +15,9 @@ use seis_core::tensor::{Axis, decompose, ned};
 /// 5 by 5 matrix by rows, then the right-hand side.
 pub type Products = [f64; 20];
 
+/// A stress as the parts along the [`UNIT_TENSORS`], tension positive.
+pub type Elements = [f64; 5];
+
 /// What is below this fraction of the size it can have is zero: rounding
 /// leaves about 1e-16 of it.
 const ROUNDING: f64 = 1e-10;
@@ -54,6 +57,13 @@ pub fn products(normal: &Vec3, slip: &Vec3) -> Products {
     out
 }
 
+/// Add `other` to `sum`.
+pub(crate) fn add(sum: &mut Products, other: &Products) {
+    for (a, b) in sum.iter_mut().zip(other) {
+        *a += b;
+    }
+}
+
 /// A stress tensor, scaled to `S1 - S3 = 1` and without its trace.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stress {
@@ -90,6 +100,19 @@ impl Stress {
         })
     }
 
+    /// The stress of the [`Elements`] `x`; `None` if it is isotropic or not
+    /// finite.
+    #[must_use]
+    pub fn of(x: &Elements) -> Option<Self> {
+        let mut tensor = [0.0; 6];
+        for (unit, size) in UNIT_TENSORS.iter().zip(x) {
+            for (sum, element) in tensor.iter_mut().zip(unit) {
+                *sum += size * element;
+            }
+        }
+        Self::new(&tensor)
+    }
+
     /// The azimuth (degrees, in [0, 180)) of the largest horizontal
     /// compression, SHmax: the horizontal direction with the most pressure
     /// on the vertical plane across it (Lund & Townend, 2007, equation 11,
@@ -121,15 +144,9 @@ pub(crate) fn half_circle(azimuth: f64) -> f64 {
     if a >= 180.0 { 0.0 } else { a }
 }
 
-/// The least-squares stress of the planes whose [`Products`] add up to
-/// `sum`, and the condition number of the equations (one for each part of
-/// each slip vector), the square root of that of the normal equations. It is
-/// infinite where the planes do not determine the stress, which is then the
-/// smallest tensor that fits as well as any. The stress is `None` where the
-/// slips cancel out, so that the solution is only rounding error.
-#[must_use]
-pub fn solve(sum: &Products) -> (Option<Stress>, f64) {
-    let mut a = SMatrix::<f64, 5, 5>::zeros();
+/// The normal equations of the planes whose [`Products`] add up to `sum`.
+pub(crate) fn equations(sum: &Products) -> (SMatrix<f64, 5, 5>, SVector<f64, 5>) {
+    let mut a = SMatrix::zeros();
     let mut at = 0;
     for i in 0..5 {
         for j in i..5 {
@@ -138,7 +155,18 @@ pub fn solve(sum: &Products) -> (Option<Stress>, f64) {
             at += 1;
         }
     }
-    let b = SVector::<f64, 5>::from_column_slice(&sum[15..]);
+    (a, SVector::from_column_slice(&sum[15..]))
+}
+
+/// The least-squares stress of the planes whose [`Products`] add up to
+/// `sum`, and the condition number of the equations (one for each part of
+/// each slip vector), the square root of that of the normal equations. It is
+/// infinite where the planes do not determine the stress, which is then the
+/// smallest tensor that fits as well as any. The stress is `None` where the
+/// slips cancel out, so that the solution is only rounding error.
+#[must_use]
+pub fn elements(sum: &Products) -> (Option<Elements>, f64) {
+    let (a, b) = equations(sum);
     let eig = SymmetricEigen::new(a);
     let largest = eig.eigenvalues.max();
     let mut x = SVector::<f64, 5>::zeros();
@@ -155,13 +183,7 @@ pub fn solve(sum: &Products) -> (Option<Stress>, f64) {
     if b.norm() <= ROUNDING * a.trace() {
         return (None, condition);
     }
-    let mut tensor = [0.0; 6];
-    for (unit, size) in UNIT_TENSORS.iter().zip(&x) {
-        for (sum, element) in tensor.iter_mut().zip(unit) {
-            *sum += size * element;
-        }
-    }
-    (Stress::new(&tensor), condition)
+    (Some(x.into()), condition)
 }
 
 #[cfg(test)]
@@ -170,6 +192,11 @@ mod tests {
     use approx::assert_abs_diff_eq;
     use proptest::prelude::*;
     use seis_core::geom::{norm, ray_vector, sdr_to_vectors, unit};
+
+    fn solve(sum: &Products) -> (Option<Stress>, f64) {
+        let (x, condition) = elements(sum);
+        (x.and_then(|x| Stress::of(&x)), condition)
+    }
 
     /// The least squares written out: rows `t - n (n . t)` for each plane.
     #[test]

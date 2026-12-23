@@ -734,6 +734,24 @@ def _check_hypodd(data: _Data) -> str:
     return f"relocated {n} events moved 300 m, max error {errors.max():.0f} m"
 
 
+def _check_velocity(data: _Data) -> str:
+    from seis import locate
+
+    ex = data.example
+    start = ex.model.assign(vp=1.04 * ex.model["vp"], vs=0.96 * ex.model["vs"])
+    model, *_ = locate.invert_velocity_model(
+        ex.catalog, ex.inventory, start, n_trials=0
+    )
+    _expect(
+        (model["vp_resolution"] > 0.1).tolist() == [True, True, False, False],
+        "the picks say something of other layers than the upper two",
+    )
+    off = np.abs(model[["vp", "vs"]] / ex.model[["vp", "vs"]] - 1.0)
+    wrong = float(off[:2].max(None))
+    _expect(wrong < 0.02, f"a velocity {100 * wrong:.1f} % from the truth")
+    return f"two layers within {100 * wrong:.1f} % from a model 4 % off"
+
+
 def _check_hash(data: _Data) -> str:
     import seis.source.hash as hash
     from seis import core, source
@@ -948,8 +966,24 @@ def _check_catalog(data: _Data) -> str:
     planes = catalog.event_planes({"events": fault}, 150.0, n_trials=100, **errors)
     dip = planes["dip"].median()
     _expect(abs(dip - 45.0) < 1.0, f"a fault with a dip of {dip:.1f}, not 45")
+    faults, _ = catalog.fault_planes({"events": fault}, n_trials=50, **errors)
+    of_each = faults["n_events"].tolist()
+    one = len(of_each) == 1 and of_each[0] >= 95
+    _expect(one, f"faults with {of_each} events, not one with 95 to 100")
+
+    # A catalog of the ETAS model, and the model that fits it.
+    region = [(35, -120), (35, -116), (38, -116), (38, -120)]
+    model = {"background_rate": 0.2, "k": 0.2, "alpha": 1.3, "c": 600, "p": 1.1}
+    model |= {"tau": 1e8, "d": 1e6, "gamma": 1.0, "q": 1.7, "b_value": 1.0}
+    model |= {"reference_magnitude": 2.95}
+    simulated, _ = catalog.simulate_etas(model, region, "2010-01-01", "2015-01-01")
+    parameters, _ = catalog.fit_etas(simulated, 3.0, region)
+    k = parameters.set_index("parameter").loc["k"]
+    held = k["lower"] < 0.2 < k["upper"]
+    _expect(held, f"k from {k['lower']:.2f} to {k['upper']:.2f}, not 0.2")
     b_values = f"b {b:.3f} and {plus:.3f} (truth 1)"
-    return f"complete from {mc}, {b_values}, 3 clusters, a dip of {dip:.1f} (45)"
+    found = f"3 clusters, a dip of {dip:.1f} (45), k {k['value']:.2f} (0.2)"
+    return f"complete from {mc}, {b_values}, {found}"
 
 
 #: The checks in the order of the documentation's tasks.
@@ -976,6 +1010,7 @@ CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("NonLinLoc location", _check_nonlinloc),
     ("GrowClust relocation", _check_growclust),
     ("HypoDD relocation", _check_hypodd),
+    ("velocity model", _check_velocity),
     ("HASH mechanisms", _check_hash),
     ("ISOLA moment tensor", _check_isola),
     ("SATSI stress tensor", _check_satsi),

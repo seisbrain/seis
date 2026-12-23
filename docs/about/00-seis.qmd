@@ -47,11 +47,12 @@ seis is licensed under the [GNU General Public License v3.0](https://github.com/
 | [NonLinLoc](nonlinloc.qmd) | NonLinLoc 7.1.07 | GPL-3 |
 | [GrowClust](growclust.qmd) | GrowClust 1.x and GrowClust3D.jl | GPL-3 |
 | [HypoDD](hypodd.qmd) | HypoDD and ph2dt | none (clean-room rewrite) |
+| [Velocity models from arrival times](velocity_model.qmd) | none (from the papers; VELEST, no licence stated, is the tests' reference) | — |
 | [HASH](hash.qmd) | HASH v1.2 (USGS) | public domain |
 | [ISOLA](isola.qmd) | ISOLA-BaBoo 2024 (Zahradník & Sokos) | CC BY 4.0 |
 | [SATSI](satsi.qmd) | pySATSI 0.2.6 (USGS) | public domain; CC0 1.0 outside the US |
 | [Source parameters](source.qmd) | SourceSpec 1.8 (method), ObsPy 1.5.2 | CeCILL-2.1; LGPL-3.0 |
-| [Catalog statistics, declustering, planes of events](catalog.qmd) | hypo_fault_imaging 0.1.1 (Truttmann) for the planes of events; the others from the papers (SeismoStats, AGPL-3.0, CLUSTER2000, no licence stated, and bruces, BSD-3, are the tests' references) | GPL-3 |
+| [Catalog statistics, declustering, ETAS, planes of events](catalog.qmd) | hypo_fault_imaging 0.1.1 (Truttmann) and FaultNVC 0.2.0 (AIST) for the planes of events, etas 4.1.0 (Mizrahi) for the ETAS model; the others from the papers (SeismoStats, AGPL-3.0, CLUSTER2000, no licence stated, and bruces, BSD-3, are the tests' references) | GPL-3; BSD-3; MIT |
 | [Green's functions, whole space](greens.qmd) | none (from Aki and Richards, 2002) | — |
 | [QSEIS](qseis.qmd) | QSEIS 2006a (Wang), from Pyrocko's `fomosto-qseis`, commit 48f2b6b | GPL-3 |
 | [hspec96](hspec96.qmd) | Computer Programs in Seismology 3.30 (Herrmann) | MIT |

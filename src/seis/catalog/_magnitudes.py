@@ -23,7 +23,8 @@ DEFAULTS = Defaults(_catalog.DEFAULTS)
 """
 Defaults of the keywords left ``None``, by function: ``"b_value"``,
 ``"b_positive"``, ``"decluster_links"``,
-``"decluster_nearest_neighbors"`` and ``"event_planes"``, and for
+``"decluster_nearest_neighbors"``, ``"event_planes"``, ``"fault_planes"``,
+``"fit_etas"`` and ``"simulate_etas"``, and for
 `completeness_magnitude()` by method: ``"maximum_curvature"``,
 ``"goodness_of_fit"`` and ``"b_value_stability"``. ``None`` for
 ``min_difference`` is one ``magnitude_bin`` and for ``threshold`` one found from

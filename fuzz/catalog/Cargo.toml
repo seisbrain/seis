@@ -38,3 +38,17 @@ path = "fuzz_targets/planes.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "faults"
+path = "fuzz_targets/faults.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "etas"
+path = "fuzz_targets/etas.rs"
+test = false
+doc = false
+bench = false

@@ -30,6 +30,20 @@ sequence at St. Léonard. Without location errors both give the same planes, to
 the 0.02 degrees by which the vertical turns across the sequence, as that
 program takes the Earth to be flat. With errors, the random numbers differ, and
 results agree within their scatter.
+
+**The planes that events lie on** against FaultNVC 0.2.0
+(``SEIS_FAULTNVC_PYTHON``), the program of the paper, on its first example and
+on made-up faults. seis returns only planes that are found again in trials, so
+each of these is compared with the program's plane with most of its events.
+
+**The ETAS model** against etas 4.1.0 (``SEIS_ETAS_PYTHON``) on its catalog of
+California. ``as_original`` leaves out what seis does otherwise by design: the
+aftershocks that fall outside the region, a least distance of unrelated events
+and wide priors. The original's times of aftershocks are too short, as it takes
+their density over all time and not over that of the catalog
+(``crates/seis-catalog/PORTING.md``); with that corrected both find the same
+parameters, to a small part of their uncertainties. Simulated catalogs have the
+same numbers of events, times and distances.
 """
 
 from __future__ import annotations
@@ -42,17 +56,33 @@ from catalog_helpers import (
     angle,
     bruces,
     cluster2000,
+    etas,
+    etas_example,
     fault_imaging,
     fault_imaging_release,
+    faultnvc,
+    faultnvc_release,
+    located,
     normal,
+    on_fault,
     rounded,
     sample,
     seismostats,
     sequences,
 )
-from shared import BRUCES, FAULT_IMAGING, SEISMOSTATS, requires_reference
+from scipy.stats import ks_2samp
+from seis._seis import catalog as binding
+from shared import (
+    BRUCES,
+    ETAS,
+    FAULT_IMAGING,
+    FAULTNVC,
+    SEISMOSTATS,
+    requires_reference,
+)
 
 from seis import catalog
+from seis.core.times import epoch_seconds
 
 DAY = 86400.0
 #: What is built into CLUSTER2000, but for its radius factor.
@@ -277,6 +307,20 @@ def test_windows_and_nearest_neighbors():
     assert n_compared >= 6 and n_others <= 3
 
 
+def flat(latitude, longitude, depth) -> np.ndarray:
+    """Metres to the east, to the north and down at the middle of positions on
+    WGS84, of shape ``(3, n)``."""
+    lat, lon = np.radians(latitude), np.radians(longitude)
+    radius = 6378137.0 / np.sqrt(1 - 0.00669437999014 * np.sin(lat) ** 2)
+    r = radius - depth
+    z = (r - 0.00669437999014 * radius) * np.sin(lat)
+    xyz = np.stack([r * np.cos(lat) * np.cos(lon), r * np.cos(lat) * np.sin(lon), z])
+    xyz -= xyz.mean(axis=1, keepdims=True)
+    (s, c), (sl, cl) = ((np.sin(x.mean()), np.cos(x.mean())) for x in (lat, lon))
+    down = [-c * cl, -c * sl, -s]
+    return np.array([[-sl, cl, 0.0], [-s * cl, -s * sl, c], down]) @ xyz
+
+
 def st_leonard(scale: float) -> tuple[pd.DataFrame, dict]:
     """The paper's catalog with ``scale`` times its location errors, with the
     columns of its program, and as seis reads it."""
@@ -288,16 +332,9 @@ def st_leonard(scale: float) -> tuple[pd.DataFrame, dict]:
     events[errors] *= scale * np.round(mean) / mean
     # The same positions for both, not those of X, Y and Z, which differ by
     # some decimetres.
-    lat, lon = np.radians(events["LAT"]), np.radians(events["LON"])
-    radius = 6378137.0 / np.sqrt(1 - 0.00669437999014 * np.sin(lat) ** 2)
-    r = radius - 1000.0 * events["DEPTH"]
-    z = (r - 0.00669437999014 * radius) * np.sin(lat)
-    xyz = np.stack([r * np.cos(lat) * np.cos(lon), r * np.cos(lat) * np.sin(lon), z])
-    xyz -= xyz.mean(axis=1, keepdims=True)
-    (s, c), (sl, cl) = ((np.sin(x.mean()), np.cos(x.mean())) for x in (lat, lon))
-    events["X"] = [-sl, cl, 0.0] @ xyz
-    events["Y"] = [-s * cl, -s * sl, c] @ xyz
-    events["Z"] = [-c * cl, -c * sl, -s] @ xyz
+    events["X"], events["Y"], events["Z"] = flat(
+        events["LAT"], events["LON"], 1000.0 * events["DEPTH"]
+    )
     table = {
         "event_id": events["ID"].astype(str),
         "time": pd.Timestamp("2015-01-01"),
@@ -343,3 +380,218 @@ def test_planes_within_location_errors():
     # The means of two sets of 300 samples: apart by a small part of the cone,
     # which holds 95 % of the samples (0.033 of it is one standard deviation).
     assert np.nanmax(away / planes["normal_uncertainty"]) < 0.2
+
+
+def compare_with_faultnvc(events: pd.DataFrame, **parameters) -> tuple[int, int]:
+    """Compare the planes of seis with those of FaultNVC, and return how many
+    seis has, and how many of these have the same events in both."""
+    errors = {"horizontal_uncertainty": 0.0, "depth_uncertainty": 0.0}
+    distance = parameters["max_separation"]
+    planes, members = catalog.fault_planes({"events": events}, **parameters, **errors)
+    metres = flat(*(events[name] for name in ("latitude", "longitude", "depth")))
+    places = pd.DataFrame(dict(zip("END", metres / 1000.0, strict=True)))
+    parameters |= {"max_separation": distance / 1000.0}
+    reference, cluster = faultnvc(places, **parameters)
+    reference = reference.set_index("index_cluster")
+    same = 0
+    for plane in planes.itertuples():
+        on = members["plane_id"].to_numpy() == plane.plane_id
+        of = np.bincount(cluster[on & (cluster >= 0)]).argmax()
+        # An event with links of the same length to two groups is in one of
+        # them for the program, by the order of the links, and here in neither.
+        more = np.sum(cluster == of) - np.sum(on)
+        assert (cluster[on] == of).all() and more <= 1
+        if more:
+            continue
+        same += 1
+        other = reference.loc[of]
+        away = angle(
+            normal(np.array(plane.strike), np.array(plane.dip)),
+            np.array([other["n_N"], other["n_E"], -other["n_D"]]),
+        )
+        # (The vertical turns across the catalog, and the program rounds.)
+        assert away < 0.2
+        for side in ("length", "width"):
+            assert abs(getattr(plane, side) / 1000 - other[side]) < 0.02
+    assert len(reference) >= len(planes)
+    return len(planes), same
+
+
+@requires_reference(FAULTNVC)
+def test_planes_that_events_lie_on():
+    points = np.loadtxt(faultnvc_release() / "examples" / "sample1" / "points.txt")
+    east, north, down = 1000.0 * points.T
+    example = located(np.stack([north, east, -down], axis=1), depth=0.0)
+    counts = []
+    for parameters, n in (
+        ({"max_neighbors": 150, "min_events": 50, "max_separation": 2000.0}, 2),
+        ({"max_neighbors": 50, "min_events": 10, "max_separation": 1e6}, 2),
+        ({"max_neighbors": 100, "min_events": 10, "max_separation": 2000.0}, 3),
+    ):
+        counts.append(compare_with_faultnvc(example, **parameters))
+        assert counts[-1][0] >= n
+    rng = np.random.default_rng(1)
+    for _ in range(5):
+        faults = [
+            on_fault(rng, 150, rng.uniform(0, 360), rng.uniform(20, 90), 500.0)
+            + rng.uniform(-800, 800, 3)
+            for _ in range(3)
+        ]
+        noise = rng.uniform(-1500, 1500, (40, 3))
+        points = np.concatenate([*faults, noise]) + rng.normal(size=(490, 3)) * 10.0
+        counts.append(
+            compare_with_faultnvc(
+                located(points), max_neighbors=30, min_events=10, max_separation=1e6
+            )
+        )
+    planes, same = np.sum(counts, axis=0)
+    assert planes > 15 and same > 0.7 * planes
+
+
+#: The times that the example of etas explains, and a first guess close to
+#: its result: from the example's own, the corrected one ends at the limits of
+#: its parameters.
+ETAS_WINDOW = "1981-01-01", "2007-01-01"
+ETAS_START = {
+    "log10_mu": -7.4,
+    "log10_k0": -2.5,
+    "a": 1.7,
+    "log10_c": -3.1,
+    "omega": -0.04,
+    "log10_tau": 3.7,
+    "log10_d": -0.3,
+    "gamma": 1.2,
+    "rho": 0.55,
+}
+
+
+def in_units_of_seis(fit: dict, days: float) -> dict:
+    """The parameters of a fit of etas, which are in days and km."""
+    theta = fit["theta"]
+    return {
+        "background_rate": fit["n_background"] / days,
+        "k": fit["k"],
+        "alpha": theta["a"] - theta["rho"] * theta["gamma"],
+        "c": 10 ** theta["log10_c"] * DAY,
+        "p": 1 + theta["omega"],
+        "tau": 10 ** theta["log10_tau"] * DAY,
+        "d": 10 ** theta["log10_d"] * 1e6,
+        "gamma": theta["gamma"],
+        "q": 1 + theta["rho"],
+        "b_value": fit["beta"] / LN10,
+    }
+
+
+@requires_reference(ETAS)
+def test_etas_fit():
+    events, region = etas_example()
+    start, end = pd.to_datetime(ETAS_WINDOW)
+    reference = etas(
+        "fit",
+        events=events.astype({"time": str}).to_dict("list"),
+        corrected=True,
+        auxiliary_start="1971-01-01",
+        timewindow_start=str(start),
+        timewindow_end=str(end),
+        mc=3.6,
+        delta_m=0.1,
+        shape_coords=region.tolist(),
+        theta_0=ETAS_START,
+    )
+    events = events[events["time"].between("1971-01-01", end)]
+    columns = [epoch_seconds(events["time"])]
+    columns += [events[x].to_numpy() for x in ("latitude", "longitude", "magnitude")]
+    window = {"start": float(epoch_seconds(start)), "end": float(epoch_seconds(end))}
+    found = binding.fit_etas(*columns, 3.6, region.tolist(), as_original=True, **window)
+    parameters = {name: (value, sd) for name, value, sd, *_ in found["parameters"]}
+    for name, value in in_units_of_seis(reference, (end - start).days).items():
+        assert abs(parameters[name][0] - value) < 0.03 * parameters[name][1], name
+    ids = events["event_id"].to_numpy()[found["event"]]
+    for name in ("background_probability", "n_aftershocks", "expected_aftershocks"):
+        ours = pd.Series(found[name], ids).dropna()
+        theirs = pd.Series(reference[name])
+        theirs.index = theirs.index.astype(ours.index.dtype)
+        assert len(ours) == len(theirs) and len(ours) > 2000
+        np.testing.assert_allclose(ours, theirs[ours.index], rtol=1e-3, atol=1e-3)
+
+
+@requires_reference(ETAS)
+def test_etas_simulations():
+    """The numbers of events of catalogs, and the times and distances of the
+    aftershocks from their parents, by the size of the parent's zone (those of
+    one large event are all long, and so not independent). The region is at
+    the equator, as the original's background is uniform in degrees, and the
+    magnitudes have no bins, with which it takes the zones too small."""
+    model = {
+        "background_rate": 0.3,
+        "k": 0.2,
+        "alpha": 1.4,
+        "c": 600.0,
+        "p": 1.1,
+        "tau": 1e8,
+        "d": 1e6,
+        "gamma": 1.1,
+        "q": 1.7,
+        "b_value": 1.0,
+        "reference_magnitude": 2.95,
+    }
+    region = [(-1, 10), (-1, 14), (3, 14), (3, 10)]
+    start, end, n = "2000-01-01", "2004-01-01", 100
+    c, tau, rho = model["c"] / DAY, model["tau"] / DAY, model["q"] - 1
+    days = np.logspace(-9, 5, 1_000_001)
+    decay = (days + c) ** -model["p"] * np.exp(-days / tau)
+    k0 = model["k"] * rho / np.pi / np.trapezoid(decay, days)
+    theirs = etas(
+        "simulate",
+        region=region,
+        start=start,
+        end=end,
+        n=n,
+        rate=model["background_rate"],
+        beta=LN10,
+        mc=2.95,
+        delta_m=0,
+        parameters={
+            "log10_k0": np.log10(k0),
+            "a": model["alpha"] + rho * model["gamma"],
+            "log10_c": np.log10(c),
+            "omega": model["p"] - 1,
+            "log10_tau": np.log10(tau),
+            "log10_d": 0.0,
+            "gamma": model["gamma"],
+            "rho": rho,
+        },
+    )
+    ours = []
+    for seed in range(n):
+        tables, parents = catalog.simulate_etas(model, region, start, end, seed=seed)
+        rows = tables.origins.set_index("event_id")
+        rows["magnitude"] = tables.magnitudes["mag"].to_numpy()
+        own = parents.dropna(subset="parent_event_id")
+        after, before = rows.loc[own["event_id"]], rows.loc[own["parent_event_id"]]
+        delays = after["time"].to_numpy() - before["time"].to_numpy()
+        names = "latitude", "longitude", "magnitude"
+        ours.append(
+            {
+                "n": len(rows),
+                "n_background": parents["is_background"].sum(),
+                "days": delays / np.timedelta64(1, "D"),
+                "places": [x[k].to_numpy() for x in (after, before) for k in names],
+                "magnitude": rows["magnitude"].to_numpy(),
+            }
+        )
+    for name in ("n", "n_background"):
+        a, b = (np.array([x[name] for x in every], float) for every in (ours, theirs))
+        error = np.sqrt((a.var(ddof=1) + b.var(ddof=1)) / n)
+        assert abs(a.mean() - b.mean()) < 3 * error, name
+
+    def distance(every):
+        lat, lon, _, lat0, lon0, m = np.concatenate([x["places"] for x in every], 1)
+        return np.hypot(lat - lat0, lon - lon0) * np.exp(-model["gamma"] / 2 * m)
+
+    pairs = [(distance(ours), distance(theirs))]
+    for name in ("days", "magnitude"):
+        pairs.append([np.concatenate([x[name] for x in y]) for y in (ours, theirs)])
+    for one, other in pairs:
+        assert min(len(one), len(other)) > 10_000
+        assert ks_2samp(one, other).pvalue > 0.001

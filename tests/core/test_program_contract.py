@@ -274,6 +274,18 @@ PROGRAMS = {
         bad=(dict(n_iqr=-1.0), "n_iqr"),
         summary=magnitudes,
     ),
+    "velocity": Program(
+        package="seis.locate",
+        verb="invert_velocity_model",
+        data=lambda: _catalog_data(n_events=3, seed=5, pick_noise=0.03),
+        call=lambda f, x, d, **kw: f(x, d.inventory, d.model, n_trials=2, **kw)[2],
+        bad=(dict(delay_uncertainty=-1.0), "delay_uncertainty"),
+        summary=origins,
+        skip={
+            "defaults": "its defaults are those of the signature",
+            "no stations": "an error, as there is no model without picks",
+        },
+    ),
 }
 
 #: The packages whose docstrings are checked: every program's.
@@ -522,6 +534,10 @@ def test_a_station_without_coordinates_is_left_out(prog, column, value):
         (table["station"].notna(), table[:0]),
     ):
         stations = table.assign(**{column: table[column].mask(broken, value)})
+        if without.empty and "no stations" in prog.skip:
+            with pytest.raises(ValueError, match="no event"):
+                _run_with_stations(prog, stations)
+            continue
         result, messages = _run_and_warnings(prog, stations)
         want, expected = _run_and_warnings(prog, without)
         assert_same_summary(prog.summary(result), prog.summary(want))
@@ -618,6 +634,7 @@ def test_unknown_keyword_raises_type_error(prog):
 def test_defaults_are_read_only(prog):
     """``DEFAULTS`` refuses every change (lists within are tuples), and the
     keywords it names default to None in the signature."""
+    skip_unless_applies(prog, "defaults")
     defaults = importlib.import_module(prog.package).DEFAULTS
     assert isinstance(defaults, Defaults)
     before = dict(defaults)

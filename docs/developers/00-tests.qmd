@@ -74,7 +74,7 @@ The oracle tests (`tests/oracle_tests`) compare each program with its original. 
 
 | Original | How to get it |
 |---|---|
-| HASH, Hypoinverse, NonLinLoc, GrowClust, HypoDD and ph2dt, REAL, ISOLA, QSEIS, hspec96, srfdis96, srfdrr96 and srfdrl96, CLUSTER2000 | `scripts/build_reference.sh` (needs cmake, Ninja, gfortran and a C compiler; downloads HypoDD, ISOLA, four of QSEIS's routines, CLUSTER2000 and REAL's demo picks), then `export SEIS_BIN_DIR=$PWD/build/reference/seis/bin` |
+| HASH, Hypoinverse, NonLinLoc, GrowClust, HypoDD and ph2dt, REAL, ISOLA, QSEIS, hspec96, srfdis96, srfdrr96 and srfdrl96, CLUSTER2000, VELEST | `scripts/build_reference.sh` (needs cmake, Ninja, gfortran and a C compiler; downloads HypoDD, ISOLA, four of QSEIS's routines, CLUSTER2000, VELEST and REAL's demo picks), then `export SEIS_BIN_DIR=$PWD/build/reference/seis/bin` |
 | HypoDD's example data | comes with the HypoDD build; or set `SEIS_HYPODD_EXAMPLES` to its `examples` directory |
 | PyOcto, FilterPicker, SourceSpec, disba | `uv pip install pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six disba==0.7.0` |
 | SeisBench | `uv pip install torch --index-url https://download.pytorch.org/whl/cpu`, then `uv pip install seisbench==0.13.0`; its PhaseNet and EQTransformer weights download on first use |
@@ -86,6 +86,8 @@ The oracle tests (`tests/oracle_tests`) compare each program with its original. 
 | SeismoStats | an environment of its own, as it is AGPL-3.0 and seis's tests only run it: `uv venv --python 3.12 ~/seismostats && uv pip install --python ~/seismostats seismostats==1.0.1`, then `export SEIS_SEISMOSTATS_PYTHON=~/seismostats/bin/python` |
 | bruces | an environment of its own: `uv venv --python 3.12 ~/bruces && uv pip install --python ~/bruces bruces==0.5.0 scikit-learn`, then `export SEIS_BRUCES_PYTHON=~/bruces/bin/python` |
 | hypo_fault_imaging | an environment of its own with the release in its folder: `uv venv --python 3.13 ~/faults && uv pip install --python ~/faults numba==0.68.1 pandas scipy scikit-learn==1.10.0 fb8==1.2.9 && curl -L https://github.com/sandrotruttmann/hypo_fault_imaging/archive/refs/tags/v0.1.1.tar.gz \| tar xz -C ~/faults`, then `export SEIS_FAULT_IMAGING_PYTHON=~/faults/bin/python` |
+| FaultNVC | the same way: `uv venv --python 3.13 ~/faultnvc && uv pip install --python ~/faultnvc hdbscan==0.8.44 numba pandas pyproj scikit-learn matplotlib && curl -LO --output-dir ~/faultnvc https://www.gsj.jp/data/openfile/no0759/FaultNVC_v0.2.0.zip && unzip -d ~/faultnvc ~/faultnvc/FaultNVC_v0.2.0.zip`, then `export SEIS_FAULTNVC_PYTHON=~/faultnvc/bin/python` |
+| etas | an environment of its own with the example data of the release in its folder: `uv venv --python 3.13 ~/etas && uv pip install --python ~/etas etas==4.1.0 && curl -L https://github.com/lmizrahi/etas/archive/refs/tags/4.1.0.tar.gz \| tar xz -C ~/etas etas-4.1.0/input_data`, then `export SEIS_ETAS_PYTHON=~/etas/bin/python` |
 
 : The originals {tbl-colwidths="[30,70]"}
 

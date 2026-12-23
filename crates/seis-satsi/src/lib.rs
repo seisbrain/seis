@@ -1,4 +1,5 @@
-//! SATSI: the stress tensor of a group of focal mechanisms.
+//! SATSI: the stress tensor of a group of focal mechanisms, or of many groups
+//! with the stresses of neighbours drawn together.
 //!
 //! A Rust rewrite of the inversion of pySATSI 0.2.6 by Robert Skoumal,
 //! Jeanne Hardebeck and Andrew Michael (U.S. Geological Survey), which is in
@@ -25,7 +26,10 @@
 //!
 //! # Layout
 //!
-//! * [`run`]: checks, bootstrap samples, iterations and averages.
+//! * [`run`] and [`run_field`]: checks, bootstrap samples, iterations and
+//!   averages, for one group and for many.
+//! * `field`: the least squares of many groups at once, and the choice of the
+//!   damping between neighbours.
 //! * [`stress`]: the least squares of a set of fault planes, and the axes and
 //!   shape of a stress tensor.
 //! * [`planes`]: the instability of a plane and the probability that it is
@@ -38,9 +42,12 @@
 //! the number of threads.
 
 mod driver;
+mod field;
 pub mod planes;
 pub mod stress;
 
 pub use driver::{
-    MAX_BOOTSTRAP, MAX_MECHANISMS, MeanAxis, Mechanisms, Output, Params, Planes, SatsiError, run,
+    FieldOutput, GroupStress, MAX_BOOTSTRAP, MAX_MECHANISMS, MeanAxis, Mechanisms, Output, Params,
+    Planes, SatsiError, run, run_field,
 };
+pub use field::{Groups, MAX_GROUPS, Trial};

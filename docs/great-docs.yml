@@ -111,6 +111,7 @@ user_guide:
       - nonlinloc.qmd
       - growclust.qmd
       - hypodd.qmd
+      - velocity_model.qmd
   - section: Source
     contents:
       - hash.qmd
@@ -180,6 +181,7 @@ sections:
           - nonlinloc.qmd
           - growclust.qmd
           - hypodd.qmd
+          - velocity_model.qmd
       - section: Source
         contents:
           - hash.qmd
@@ -433,11 +435,12 @@ reference:
         - associate.real.io.read_hypophase
         - associate.real.compat.run
     - title: Location
-      desc: Absolute location and relative relocation, and the differential times the relocation programs share.
+      desc: Absolute location and relative relocation, the differential times the relocation programs share, and velocity models from arrival times.
       contents:
         - locate.catalog_differential_times
         - locate.check_differential_times
         - locate.events_table
+        - locate.invert_velocity_model
     - subtitle: Hypoinverse
       desc: Absolute earthquake location in layered velocity models.
       contents:
@@ -644,15 +647,16 @@ reference:
         - source.isola.io.INV1_COLUMNS
         - source.isola.io.MODES
     - subtitle: SATSI
-      desc: The stress tensor of a group of focal mechanisms, with bootstrap uncertainties.
+      desc: The stress tensors of one or many groups of focal mechanisms, with bootstrap uncertainties.
       contents:
         - source.satsi.stress_tensor
+        - source.satsi.stress_field
         - source.satsi.stress_tensor_arrays
         - source.satsi.DEFAULTS
         - source.satsi.LIMITS
         - source.satsi.MAX_CONDITION_NUMBER
     - title: Catalog
-      desc: Completeness magnitudes and b-values of catalogs, declustering, and planes of events.
+      desc: Completeness magnitudes and b-values of catalogs, declustering, the ETAS model, and fault planes from events.
       contents:
         - catalog.completeness_magnitude
         - catalog.completeness_magnitude_arrays
@@ -664,12 +668,17 @@ reference:
         - catalog.decluster_links
         - catalog.decluster_nearest_neighbors
         - catalog.event_planes
+        - catalog.fault_planes
+        - catalog.compare_planes
+        - catalog.fit_etas
+        - catalog.simulate_etas
         - catalog.COMPLETENESS_METHODS
         - catalog.DEFAULTS
     - title: Green's functions
       desc: Stores of Green's functions, synthetic seismograms from them, and the whole-space engine.
       contents:
         - greens.Store
+        - greens.compute_for_pairs
         - greens.seismograms
         - greens.seismograms_arrays
         - greens.basis_seismograms

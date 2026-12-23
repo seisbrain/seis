@@ -48,9 +48,9 @@ JUMP = 1e-3
 #: compute to a quarter of the sampling rate: a filter rolls off above it.
 BAND_FACTOR = 4.0
 
-#: The least periods of that band before the first arrival, from the origin
-#: time and from the start of the traces: a band-limited onset is smooth over
-#: about one, and what falls before either is lost.
+#: The least periods of that band from the origin time to the first arrival:
+#: a band-limited onset is smooth over about one, and what falls before the
+#: origin time is lost.
 BAND_PERIODS = 2.0
 
 
@@ -89,7 +89,8 @@ def compute_for_pairs(
     sampling_rate : float
         Hz.
     duration : float
-        Length of the traces (s), which start before the first P arrival.
+        How long the traces go on after the first P arrival (s). They start
+        four periods of the store's band before it.
     components : sequence of str, optional
         Basis components, as for `seis.greens.hspec96.compute()`; all fifteen
         if None. `MOMENT_COMPONENTS` are enough for moment tensors.
@@ -264,17 +265,15 @@ def for_pairs(
     if len(wide) < len(grids[0]):
         grids.append(wide)
     full = sampling_rate / 4
-    # (by default hspec96 starts a twentieth of the duration before P)
-    bands: list[tuple[float, float | None]] = [(full, None)]
+    bands = [full]
     # no later than the first arrival, which no ray is ahead of
     first = math.hypot(near, height) / model["vp"].max()
     if first * full > BAND_PERIODS and BAND_FACTOR * max_frequency < full:
-        band = max(BAND_FACTOR * max_frequency, BAND_PERIODS / first)
-        bands.append((band, max(BAND_PERIODS / band, duration / 20)))
+        bands.append(max(BAND_FACTOR * max_frequency, BAND_PERIODS / first))
     sources = depths(source_depths, receiver_depths, JUMP)
     receivers = depths(receiver_depths, source_depths, 0.0)
     refusals: list[tuple[str, ValueError]] = []
-    for (band, lead), grid in itertools.product(bands, grids):
+    for band, grid in itertools.product(bands, grids):
         try:
             store = hspec96.compute(
                 model,
@@ -282,10 +281,9 @@ def for_pairs(
                 distances=grid,
                 receiver_depths=receivers,
                 sampling_rate=sampling_rate,
-                duration=duration,
+                duration=duration + hspec96.LEAD_PERIODS / band,
                 components=components,
                 max_frequency=band,
-                lead=lead,
             )
         except ValueError as e:
             # without hspec96's advice, on parameters that are chosen here

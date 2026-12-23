@@ -203,7 +203,8 @@ pub struct Params {
     pub bottom_boundary: Boundary,
     /// The time (s, at least 0) from the start of each trace to its first
     /// P arrival, or to distance / `reduction_velocity` when that is set
-    /// (hprep96's `TSHIFT` is `-lead`); `None` for 5 % of the trace.
+    /// (hprep96's `TSHIFT` is `-lead`); `None` for
+    /// `seis_greens::band::LEAD_PERIODS` periods of `max_frequency`.
     pub lead: Option<f64>,
     /// The reduction velocity in m/s (hprep96's `VRED`; infinity for traces
     /// that all start at `-lead`), `None` to start at the first P arrival.
@@ -304,8 +305,8 @@ pub const TAPER: f64 = 0.5;
 /// The periods of `max_frequency` the FFT keeps between the window's end
 /// and the static displacement's sample, and between that sample and the
 /// first arrival wrapped around from the next period, whose band-limited
-/// onset reaches back that far (the windows may start at their first
-/// arrival). At most `seis_greens::band::MAX_PADDED_SAMPLES` samples, as
+/// onset reaches back that far (the windows may start one period before
+/// their first arrival). At most `seis_greens::band::MAX_PADDED_SAMPLES` samples, as
 /// the band's own padding: a band below 1/16384 of the sampling rate keeps
 /// fewer periods.
 const STATIC_GUARD_PERIODS: f64 = 4.0;
@@ -485,25 +486,26 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         )));
     }
     // trace start times
-    let shift = -params.lead.unwrap_or(0.05 * (n as f64 - 1.0) * dt);
+    let lead = params
+        .lead
+        .unwrap_or(seis_greens::band::LEAD_PERIODS / fmax);
+    let least = seis_greens::band::MIN_LEAD_PERIODS / fmax;
     let mut t0 = Vec::with_capacity(ns * nr * nd);
     for &hs in &sd {
         for &hr in &rd {
             for &r in &dist {
                 let tp = first_p(model, hs, hr, r);
-                let start = match params.reduction_velocity {
-                    Some(v) => r / (v / 1000.0) + shift,
-                    None => tp + shift,
-                };
-                // a trace that starts after an arrival gets the earlier
-                // signal wrapped into it by the inverse FFT, amplified by
-                // the damping (the original allows it)
+                let start = params.reduction_velocity.map_or(tp, |v| r / (v / 1000.0)) - lead;
+                // the band-limited response rings before the arrival, and
+                // the inverse FFT wraps what comes before a trace into it,
+                // amplified by the damping (the original allows it)
                 // (beyond rounding)
-                if !params.legacy_hspec96 && start > tp + 1e-9 * tp.max(1.0) {
+                if !legacy && start + least > tp + 1e-9 * tp.max(1.0) {
                     return Err(Error::Input(format!(
-                        "a trace would start {:.3} s after its first P arrival (source depth \
-                         {} m, receiver depth {} m, distance {} m): raise lead or reduction_velocity",
-                        start - tp,
+                        "a trace would start at {start:.3} s, less than 1 / max_frequency \
+                         ({least:.3} s) before its first P arrival at {tp:.3} s (source depth {} \
+                         m, receiver depth {} m, distance {} m): raise lead or \
+                         reduction_velocity, as the band-limited response rings before the arrival",
                         hs * 1000.0,
                         hr * 1000.0,
                         r * 1000.0
@@ -586,15 +588,11 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         None => nyq,
     };
     if n2 < 3 {
-        // (the band reaches twice max_frequency unless legacy)
-        let (steps, least) = if legacy {
-            ("two frequency steps", 2.0 * df)
-        } else {
-            ("one frequency step", df)
-        };
+        // (only legacy: the period holds the lead, 1 / max_frequency or more)
         return Err(Error::Input(format!(
-            "max_frequency: must be at least {steps} ({least:.3e} Hz; a step is 1 / ({nfft} \
-             dt)): raise it or lengthen the traces",
+            "max_frequency: must be at least two frequency steps ({:.3e} Hz; a step is 1 / \
+             ({nfft} dt)): raise it or lengthen the traces",
+            2.0 * df
         )));
     }
     // the spectra kept until the inverse transforms: a complex value per

@@ -20,6 +20,7 @@ import pandas as pd
 import pytest
 
 import seis.io as sio
+from seis.core.tables import EventTables
 from seis.locate.growclust import io as gio
 from seis.locate.hypodd import io as dio
 from seis.locate.hypoinverse import CrustModel
@@ -345,6 +346,8 @@ def same(a, b) -> None:
     """``a`` and ``b`` hold the same values (NaN equal to NaN)."""
     if isinstance(a, pd.DataFrame):
         pd.testing.assert_frame_equal(a, b)
+    elif isinstance(a, EventTables):
+        same(a.as_dict(), b.as_dict())
     elif isinstance(a, CrustModel):
         same(a.parameters(), b.parameters())
     elif isinstance(a, dict):

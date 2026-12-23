@@ -185,6 +185,8 @@ pub(crate) struct PairData {
     pub start: Vec<usize>,
     pub end: Vec<usize>,
     pub obs: ObsData,
+    /// Number of good observations, of the pairs left out too.
+    pub n_good: usize,
     /// Station latitudes and longitudes (degrees), indexed by
     /// [`ObsData::station`].
     pub slat: Vec<f64>,
@@ -325,6 +327,7 @@ pub(crate) fn select_pairs_by(
             dist.push(d);
             keep.push(kept);
         }
+        out.n_good += ngood;
         rps /= obs.len() as f64;
         if nkeep > 0 && ngood >= cfg.ngoodmin && rps >= cfg.rpsavgmin {
             out.ev1.push(q1);

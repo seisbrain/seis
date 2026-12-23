@@ -102,14 +102,12 @@ fuzz_target!(|data: &[u8]| {
                 kind: GridKind::Volume,
                 origin: [-10.0, -10.0, b.f64(-1.0, 1.0)],
                 spacing,
-                scale: 1.0,
             },
             TravelTimeGrid {
                 values: GridValues::F32(dist.view()),
                 kind: GridKind::Distance,
                 origin: [0.0, 0.0, 0.0],
                 spacing,
-                scale: b.f64(1.0, 2.0),
             },
         ],
         p: (0..ns + usize::from(b.u8() == 255))

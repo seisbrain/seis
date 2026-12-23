@@ -28,9 +28,6 @@ use seis_core::geo::wrap_dlon;
 use seis_core::proj::{Projection, ProjectionKind};
 use seis_core::units::in_m;
 
-/// Fewest bootstrap resamples for which uncertainties are computed
-/// (`compute_bootstats` requires `nboot > 1`; the Fortran program 3).
-const MIN_BOOT_3D: usize = 2;
 /// A resampled pair needs `ngoodmin - BOOT_NGOOD_SLACK` good observations.
 const BOOT_NGOOD_SLACK: usize = 2;
 
@@ -732,7 +729,7 @@ pub(crate) fn relocate_3d_cancellable(
         let (x0, y0) = ((qx[q1] + qx[q2]) / 2.0, (qy[q1] + qy[q2]) / 2.0);
         (sx[s] - x0).hypot(sy[s] - y0)
     });
-    check_pairs(&pairs, cfg)?;
+    check_pairs(&pairs, dts, cfg)?;
     let mut warnings = Vec::new();
     let times = Times {
         source: match model {
@@ -870,7 +867,7 @@ pub(crate) fn relocate_3d_cancellable(
     };
     ev.clear_uncertainties(nq);
     let bootstrap = match resamples {
-        Some(b) => Some(bootstrap_stats(b?, projection, cfg, events, &mut ev)),
+        Some(b) => Some(bootstrap_stats(b?, projection, events, &mut ev)),
         None => None,
     };
     let records: Vec<Merge> = main
@@ -960,7 +957,6 @@ fn resample_all(
 fn bootstrap_stats(
     mut b: Bootstrap,
     projection: &Projection,
-    cfg: &Config,
     events: &Events,
     ev: &mut RelocatedEvents,
 ) -> Bootstrap {
@@ -988,7 +984,7 @@ fn bootstrap_stats(
         b.size_mean.push(st.size_mean);
         b.size_min.push(st.size_min);
         b.size_max.push(st.size_max);
-        if cfg.nboot >= MIN_BOOT_3D && ev.cluster_size[e] > 1 {
+        if ev.cluster_size[e] > 1 {
             let ([se_n, se_e, se_z, se_t], [mad_n, mad_e, mad_z, mad_t]) = (st.se, st.mad);
             ev.se_h[e] = se_e.hypot(se_n);
             ev.se_z[e] = se_z;

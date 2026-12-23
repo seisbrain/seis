@@ -195,9 +195,9 @@ class TestRelative:
         assert np.isnan(some["n_components"].iloc[0])
         with pytest.raises(ValueError, match="origin_time_correction: must be finite"):
             relative.check_differential_times(dt.assign(origin_time_correction=np.inf))
-        for column in ("location", "channel", "weight"):
-            with pytest.raises(ValueError, match=rf"missing columns \['{column}'\]"):
-                relative.check_differential_times(dt.drop(columns=column))
+        # What a program needs besides, it asks for itself.
+        few = relative.check_differential_times(dt[relative.DT_REQUIRED])
+        assert list(few.columns) == relative.DT_REQUIRED
         spaced = relative.check_differential_times(dt.assign(phase=" s"))
         assert spaced["phase"].tolist() == ["S"]  # the one P/S rule
         kept = relative.check_differential_times(dt.assign(cc=0.8))

@@ -107,7 +107,6 @@ impl PairLists {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::ObsData;
     use proptest::prelude::*;
 
     fn pair_data(ev1: Vec<usize>, ev2: Vec<usize>) -> PairData {
@@ -117,9 +116,7 @@ mod tests {
             ev2,
             start: vec![0; n],
             end: vec![0; n],
-            obs: ObsData::default(),
-            slat: Vec::new(),
-            slon: Vec::new(),
+            ..PairData::default()
         }
     }
 

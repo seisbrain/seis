@@ -24,13 +24,14 @@ The columns of each kind:
   (m, burial depth): a channel table
   (`seis.core.stations.channel_table()`).
 - differential times: ``event_id_1``, ``event_id_2``, ``network``,
-  ``station``, ``location``, ``channel``, ``phase``, ``dt`` (s),
-  ``weight``, ``kind``, optionally ``cc`` and ``origin_time_correction``
-  (s), and the provenance columns ``pick_id_1``, ``pick_id_2``,
-  ``travel_time_1``, ``travel_time_2`` (s), ``lag`` (s) and
-  ``n_components`` where present (`seis.locate.check_differential_times()`;
-  the [io guide](../user-guide/io.qmd#differential-times)). Other columns
-  are not kept.
+  ``station``, ``phase``, ``dt`` (s), for HypoDD ``weight`` and ``kind``,
+  optionally ``location``, ``channel``, ``cc`` and
+  ``origin_time_correction`` (s), and the provenance columns
+  ``pick_id_1``, ``pick_id_2``, ``travel_time_1``, ``travel_time_2`` (s),
+  ``lag`` (s) and ``n_components`` where present
+  (`seis.locate.check_differential_times()`; the
+  [io guide](../user-guide/io.qmd#differential-times)). Other columns are
+  not kept.
 - 1D velocity models (`seis.core.velocity.layered_model()`): ``depth`` (m,
   top of each layer; a file may call it ``top``), ``vp``, ``vs`` (m/s),
   optionally ``density`` (kg/m³), ``qp`` and ``qs``, one row per layer. Other
@@ -48,7 +49,7 @@ import pandas as pd
 import pyarrow as pa
 
 from seis._seis import common as _common
-from seis.core._relative import DT_COLUMNS, check_differential_times
+from seis.core._relative import DT_REQUIRED, check_differential_times
 from seis.core.stations import channel_table
 from seis.core.velocity import (
     _LAYER_COLUMNS,
@@ -65,7 +66,7 @@ __all__ = ["read_csv", "read_parquet", "write_csv", "write_parquet"]
 #: Columns a table of each kind must have, and its numeric columns.
 _REQUIRED = {
     "stations": ("network", "station", "latitude", "longitude", "elevation"),
-    "differential_times": tuple(DT_COLUMNS),
+    "differential_times": tuple(DT_REQUIRED),
     "velocity_model": _LAYER_COLUMNS,
 }
 _NUMERIC = {

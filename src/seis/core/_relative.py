@@ -8,7 +8,8 @@ GrowClust and HypoDD take one table, made by
 and `seis.waveform.correlation_differential_times()`, read from the
 programs' files and written by `seis.io`. One row per observation:
 
-Required columns (`DT_COLUMNS`):
+Columns (`DT_COLUMNS`; every program needs `DT_REQUIRED` of them, and HypoDD
+``weight`` and ``kind``):
 
 - ``event_id_1``, ``event_id_2``: the two events (text ids, as
   `seis.core.tables.to_tables()` gives them).
@@ -61,7 +62,7 @@ from seis.core._checks import each, floats, require_columns
 from seis.core._keys import id_strings
 from seis.warnings import EventSkippedWarning
 
-#: Required columns of a differential time table (see the module
+#: Columns of the differential time tables that seis makes (see the module
 #: docstring): dt is the travel time at event 1 minus the travel time at
 #: event 2 (the HypoDD dt.cc convention); weight is the observation's
 #: a-priori weight and kind one of `DT_KINDS`.
@@ -77,6 +78,9 @@ DT_COLUMNS = [
     "weight",
     "kind",
 ]
+
+#: Those of them that every table has. A program asks for others that it reads.
+DT_REQUIRED = ["event_id_1", "event_id_2", "network", "station", "phase", "dt"]
 
 #: Optional columns read by the programs: the correlation coefficient
 #: ``cc`` (NaN: none measured) and the ``origin_time_correction`` (s;
@@ -177,11 +181,11 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     ----------
     dt : pandas.DataFrame
         Differential times with the columns ``event_id_1``,
-        ``event_id_2``, ``network``, ``station``, ``location``,
-        ``channel``, ``phase``, ``dt`` (s, travel time at event 1 minus
-        travel time at event 2), ``weight`` and ``kind`` ("ct" catalog, "cc"
-        cross-correlation); optionally ``cc`` (correlation coefficient, NaN
-        where none was measured) and
+        ``event_id_2``, ``network``, ``station``, ``phase`` and ``dt`` (s,
+        travel time at event 1 minus travel time at event 2); for HypoDD
+        ``weight`` and ``kind`` ("ct" catalog, "cc" cross-correlation);
+        optionally ``location``, ``channel``, ``cc`` (correlation
+        coefficient, NaN where none was measured) and
         ``origin_time_correction`` (s), and the provenance columns
         ``pick_id_1``, ``pick_id_2``, ``travel_time_1``,
         ``travel_time_2``, ``lag`` and ``n_components``. Other columns are
@@ -190,8 +194,8 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        The table with the required columns and the optional and
-        provenance columns that ``dt`` has, in that order.
+        The table with those of these columns that ``dt`` has, in a fixed
+        order.
 
     Raises
     ------
@@ -212,12 +216,7 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     when it relocates; this function leaves ``dt`` as given. See
     [About the shared methods](../about/shared_methods.qmd).
     """
-    if isinstance(dt, pd.DataFrame) and {*DT_COLUMNS} - {*dt.columns} == {"kind"}:
-        raise ValueError(
-            'differential times: the column kind is missing: add .assign(kind="ct") to '
-            'times of catalogs, .assign(kind="cc") to those of cross-correlation'
-        )
-    require_columns(dt, DT_COLUMNS, "differential times")
+    require_columns(dt, DT_REQUIRED, "differential times")
     # (No copy: pandas copies a column on write, and only a few change.)
     out = dt[[c for c in DT_ALL_COLUMNS if c in dt.columns]]
     out["event_id_1"] = id_strings(out["event_id_1"])
@@ -232,10 +231,12 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     for c in ("dt", "weight", "cc", *_FLOATS):
         if c in out.columns and out[c].dtype != np.float64:
             out[c] = floats(out[c], f"differential times.{c}")
-    values, weight = out["dt"].to_numpy(), out["weight"].to_numpy()
+    values = out["dt"].to_numpy()
     each("differential times.dt", values, np.isfinite(values), "must be finite")
-    good = np.isfinite(weight) & (weight >= 0.0)
-    each("differential times.weight", weight, good, "must be finite and not negative")
+    if "weight" in out.columns:
+        w = out["weight"].to_numpy()
+        good = np.isfinite(w) & (w >= 0.0)
+        each("differential times.weight", w, good, "must be finite and not negative")
     if "n_components" in out.columns:
         # A count: int64, or float64 with NaN where some are missing (as a
         # catalog table joined to a correlation one has them).
@@ -255,16 +256,17 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
             f"not {bad}"
         )
     out["phase"] = pd.array(kinds, dtype="str").take(codes)
-    # (Each distinct value looked up once.)
-    codes, given = pd.factorize(out["kind"], use_na_sentinel=False)
-    found = pd.Index(DT_KINDS).get_indexer(given)[codes]
-    each(
-        "differential times.kind",
-        out["kind"],
-        found >= 0,
-        'must be "ct" (catalog) or "cc" (cross-correlation)',
-    )
-    out["kind"] = pd.array(list(DT_KINDS), dtype="str").take(found)
+    if "kind" in out.columns:
+        # (Each distinct value looked up once.)
+        codes, given = pd.factorize(out["kind"], use_na_sentinel=False)
+        found = pd.Index(DT_KINDS).get_indexer(given)[codes]
+        each(
+            "differential times.kind",
+            out["kind"],
+            found >= 0,
+            'must be "ct" (catalog) or "cc" (cross-correlation)',
+        )
+        out["kind"] = pd.array(list(DT_KINDS), dtype="str").take(found)
     return out
 
 
@@ -651,7 +653,7 @@ def catalog_differential_times(
 
 def events_table(catalog) -> pd.DataFrame:
     """
-    Build the events table that the relocation programs' ``relocate_tables`` take.
+    Build the events table that `seis.locate.hypodd.relocate_tables()` takes.
 
     Parameters
     ----------
@@ -666,8 +668,7 @@ def events_table(catalog) -> pd.DataFrame:
         with id ``x``), ``time`` (``datetime64[ns]``), ``latitude``,
         ``longitude`` and ``depth`` (m below sea level) of each event's
         reference origin (the preferred one, else the last; NaN or NaT
-        without one). `seis.locate.growclust.relocate_tables()` and
-        `seis.locate.hypodd.relocate_tables()` take it as their events.
+        without one).
     """
     ref = select.reference_origins(tables.to_tables(catalog, read_picks=False))
     return pd.DataFrame(
@@ -722,6 +723,7 @@ __all__ = [
     "DT_KINDS",
     "DT_OPTIONAL",
     "DT_PROVENANCE",
+    "DT_REQUIRED",
     "DtEvents",
     "PickPairs",
     "catalog_differential_times",

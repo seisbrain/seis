@@ -1034,8 +1034,8 @@ class TestOutput:
         assert T.check_input(full) == "obspy"
         assert T.check_input({}) == "tables"
         assert T.check_input(full_tables) == "tables"
-        with pytest.raises(TypeError, match="expected an ObsPy"):
-            T.check_input(42)
+        with pytest.raises(TypeError, match=r"not str .*seis\.io\.read_events"):
+            T.check_input("catalog.xml")
 
     def test_object_kind(self, full, full_tables):
         assert T.object_kind(full) == "obspy"

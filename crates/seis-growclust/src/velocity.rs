@@ -341,7 +341,7 @@ impl TravelTimeTable {
         del: (f64, f64, f64),
     ) -> Result<(usize, usize)> {
         fine.validate()?;
-        finite("min_ray_parameter", plongcut)?;
+        finite("rayparam_min", plongcut)?;
         let axis = |name: &'static str, (lo, hi, step): (f64, f64, f64)| {
             if !(lo.is_finite() && step > 0.0 && lo >= 0.0) {
                 return Err(GrowClustError::param(
@@ -353,8 +353,8 @@ impl TravelTimeTable {
                 GrowClustError::param(name, "table needs 2 or more nodes and not too many")
             })
         };
-        let ndep = axis("min_depth, max_depth, depth_spacing", dep)?;
-        let ndel = axis("min_distance, max_distance, distance_spacing", del)?;
+        let ndep = axis("tt_dep0, tt_dep1, tt_ddep", dep)?;
+        let ndel = axis("tt_del0, tt_del1, tt_ddel", del)?;
         if ndep.saturating_mul(N_RAYS + 1) > MAX_RAY_DEPTH_NODES
             || ndel.saturating_mul(ndep) > MAX_TABLE_NODES
         {

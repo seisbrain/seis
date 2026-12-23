@@ -24,7 +24,7 @@ impl Bytes<'_> {
                 4 => c.rmincut = self.f64(-0.5, 1.5),
                 5 => c.ngoodmin = self.below(20),
                 6 => c.p_only = self.bool(),
-                7 => c.nboot = self.below(4),
+                7 => c.nboot = [0, 2, 3, 4][self.below(4)],
                 8 => c.nbranch_min = self.below(5),
                 9 => c.distmax = self.f64(0.0, 20.0),
                 10 => c.distmax2 = self.f64(0.0, 20.0),

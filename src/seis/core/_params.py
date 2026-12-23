@@ -1,24 +1,30 @@
 """
-One source of parameter defaults.
+One source of parameter defaults: the Rust crate, whose binding exports them
+as ``DEFAULTS``.
 
-Public functions take flat keyword arguments that default to ``None``; the
-binding fills the Rust default for ``None``, so each default lives in the
-Rust crate only. The binding exports them as ``DEFAULTS`` and the Python
-module re-exports them read-only::
+A public function names its options with their defaults in its signature, and
+takes the original program's other parameters in ``settings``, a dict of
+names of the package's ``SETTINGS``::
 
-    from seis._seis import hash as _hash
-    from seis.core._params import Defaults
+    from seis._seis import growclust as _growclust
+    from seis.core._params import Defaults, check_settings
 
-    DEFAULTS = Defaults(_hash.DEFAULTS)
+    SETTINGS = Defaults(
+        {k: v for k, v in _growclust.DEFAULTS.items() if k not in _OPTIONS}
+    )
 
-    def focal_mechanisms(catalog, *, n_trials=None, seed=None, max_depth=None):
-        params = DEFAULTS.collect(locals(), ("n_trials", "seed"))
-        _hash.focal_mechanisms(..., **params)
-        depth = DEFAULTS.value("max_depth", max_depth)  # where Python needs it
+    def relocate(catalog, *, min_good_cc=0.6, settings=None):
+        settings = check_settings(settings, SETTINGS)
+        _growclust.relocate(..., min_good_cc=min_good_cc, **settings)
 
-`Defaults` is a ``dict`` that refuses changes: ``DEFAULTS.copy()``,
-``dict(DEFAULTS)``, ``{**DEFAULTS}`` and ``DEFAULTS | {...}`` give plain
-dicts to edit, and ``json.dumps(DEFAULTS)`` works.
+``tests/core/test_api.py`` compares both with the Rust defaults. Programs that
+are not in its list yet have ``DEFAULTS`` instead: flat keywords that default
+to None, for which the binding fills the Rust default
+(`Defaults.collect()`, `Defaults.value()`).
+
+`Defaults` is a ``dict`` that refuses changes: ``SETTINGS.copy()``,
+``dict(SETTINGS)``, ``{**SETTINGS}`` and ``SETTINGS | {...}`` give plain
+dicts to edit, and ``json.dumps(SETTINGS)`` works.
 """
 
 from __future__ import annotations
@@ -100,6 +106,27 @@ class Defaults(dict):
         return {k: scope[k] for k in names if scope[k] is not None}
 
 
+def check_settings(
+    settings: Mapping[str, Any] | None,
+    known: Mapping[str, Any],
+    unused: Iterable[str] = (),
+    given: str = "",
+) -> dict[str, Any]:
+    """
+    The ``settings`` that were given to a program (None: none), without those
+    that are None, as in ``known`` (its ``SETTINGS``). A name that isn't one
+    of them is a ``ValueError`` that lists them, and so is one of ``unused``,
+    those that have no effect in a run with ``given`` (e.g. ``"grids"``).
+    """
+    settings = dict(settings or {})
+    for name in settings:
+        if name not in known:
+            raise ValueError(f"settings: no {name!r}; there are {', '.join(known)}")
+        if name in unused:
+            raise ValueError(f"settings: {name!r} has no effect with {given}")
+    return {k: v for k, v in settings.items() if v is not None}
+
+
 def reject_unknown(
     function: str, extra: Mapping[str, Any], replaced: Mapping[str, str] | None = None
 ) -> None:
@@ -135,4 +162,4 @@ def method_params(
     return {k: v for k, v in params.items() if v is not None}
 
 
-__all__ = ["Defaults", "method_params", "reject_unknown"]
+__all__ = ["Defaults", "check_settings", "method_params", "reject_unknown"]

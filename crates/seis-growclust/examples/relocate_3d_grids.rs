@@ -102,7 +102,6 @@ fn main() -> Result<(), Fail> {
                 kind: GridKind::Volume,
                 origin: h.geometry.origin,
                 spacing: h.geometry.spacing,
-                scale: 1.0,
             })
             .collect(),
         p: (0..arrays.len()).map(Some).collect(),

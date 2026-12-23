@@ -578,7 +578,7 @@ pub fn boot_stats(
 ///    reproduces the original's printed statistics (validating the
 ///    definitions, including datum handling and the size statistics);
 /// 2. the port's statistics equal [`boot_stats`] of the port's own
-///    resamples (to rounding);
+///    resamples (to rounding), the errors of those that relocated the event;
 /// 3. in both programs the bootstrap mean location is close to the
 ///    unresampled solution (catches a datum left in the resampled depths).
 pub fn check_bootstrap(
@@ -634,17 +634,15 @@ pub fn check_bootstrap(
             );
         }
         // 2. the port
-        let col = |v: &[f64]| (0..nb).map(|k| v[k * nq + q]).collect::<Vec<f64>>();
         let sizes: Vec<i64> = (0..nb).map(|k| b.cluster_size[k * nq + q]).collect();
-        let tim = col(&b.time_offset);
-        let s = boot_stats(
-            &col(&b.lat),
-            &col(&b.lon),
-            &col(&b.depth),
-            Some(&tim),
-            &sizes,
-            e.lat[q],
-        );
+        let stats_of = |least: i64| {
+            let rows: Vec<usize> = (0..nb).filter(|&k| sizes[k] >= least).collect();
+            let col = |v: &[f64]| rows.iter().map(|k| v[k * nq + q]).collect::<Vec<f64>>();
+            let (lat, lon, tim) = (col(&b.lat), col(&b.lon), col(&b.time_offset));
+            let sizes: Vec<i64> = rows.iter().map(|&k| sizes[k]).collect();
+            boot_stats(&lat, &lon, &col(&b.depth), Some(&tim), &sizes, e.lat[q])
+        };
+        let s = stats_of(1);
         assert_eq!(s.size.0, b.size_mean[q], "{label}");
         assert_eq!(
             (s.size.1, s.size.2),
@@ -657,8 +655,9 @@ pub fn check_bootstrap(
         let ours = [
             e.mad_h[q], e.mad_z[q], e.mad_t[q], e.se_h[q], e.se_z[q], e.se_t[q],
         ];
-        let has = e.n_dt_p[q] + e.n_dt_s[q] >= 1 && s.size.2 >= 2;
-        if has {
+        let moved = sizes.iter().filter(|&&n| n >= 2).count();
+        if e.cluster_size[q] > 1 && moved >= 3 {
+            let s = stats_of(2);
             checked[1] += 1;
             for k in 0..6 {
                 assert!(

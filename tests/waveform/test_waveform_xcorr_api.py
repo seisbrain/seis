@@ -23,7 +23,6 @@ import seis.io as sio
 import seis.locate.growclust as grow
 import seis.locate.hypodd as hdd
 import seis.waveform as wf
-from seis import locate
 from seis.core import to_obspy
 from seis.core._relative import (
     DT_COLUMNS,
@@ -33,6 +32,7 @@ from seis.core._relative import (
     travel_time_differences,
 )
 from seis.core.stations import channel_table
+from seis.core.tables import to_tables
 from seis.examples import DEFAULT_MODEL
 from seis.warnings import MissingWaveformWarning
 
@@ -359,7 +359,6 @@ class TestInstruments:
                 assert back[column].tolist() == dt[column].tolist()
         inventory = make_synthetic(n_events=4, n_stations=4, seed=3).inventory
         one = channel_table(inventory)
-        events = locate.events_table(noisy)
         # An accelerometer 100 m away, which the data are not of.
         other = one["channel"].str.replace("HH", "HN")
         other = one.assign(channel=other, latitude=one["latitude"] + 1e-3)
@@ -368,9 +367,10 @@ class TestInstruments:
         def relocated(program, stations, table):
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                return program.relocate_tables(
-                    events, stations, DEFAULT_MODEL, differential_times=table
+                out = program.relocate(
+                    to_tables(noisy), stations, DEFAULT_MODEL, differential_times=table
                 )
+            return out.origins[["event_id", "latitude", "longitude", "depth"]]
 
         for program in (hdd, grow):
             want = relocated(program, one, dt)
@@ -756,27 +756,28 @@ def measured():
 
 def test_growclust_and_hypodd_take_the_table(measured):
     catalog, inv, dt = measured
-    events = locate.events_table(catalog)
     both = pd.concat([catalog_differential_times(catalog), dt], ignore_index=True)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        out = grow.relocate(
-            catalog, inv, DEFAULT_MODEL, differential_times=dt, n_bootstrap=0
-        )
         alone, mixed = (
-            grow.relocate_tables(
-                events, inv, DEFAULT_MODEL, differential_times=d, fill_cc=1.0
-            )
+            grow.relocate(
+                to_tables(catalog),
+                inv,
+                DEFAULT_MODEL,
+                differential_times=d,
+                fill_cc=1.0,
+            ).origins.query("preferred")
             for d in (dt, both)
         )
         relocated = hdd.relocate(catalog, inv, DEFAULT_MODEL, differential_times=dt)
         table = hdd.relocate_tables(
             catalog, inv, DEFAULT_MODEL, differential_times=both
         )
-    assert len(out) == len(catalog) and len(relocated) == len(catalog)
+    assert len(alone) == len(catalog) and len(relocated) == len(catalog)
     # The measured times are used, alone and next to the catalog's.
-    assert alone["relocated"].any() and alone["n_dt_p"].sum() > 0
-    assert (mixed["n_dt_p"] > alone["n_dt_p"]).any()
+    assert alone["n_dt_p"].sum() > 0
+    counts = (t.set_index("event_id")["n_dt_p"].sort_index() for t in (mixed, alone))
+    assert np.greater(*counts).any()
     assert table["relocated"].any()
     assert table["n_cc_p"].sum() > 0 and table["n_ct_p"].sum() > 0
 

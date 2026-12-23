@@ -3,8 +3,8 @@ The API contract every catalog-taking program keeps (AGENTS.md, "Program
 API conventions"), checked once over a registry with a row per program:
 the result is of the input's kind, the input never changed (no ``inplace``),
 parameters checked before the catalog is read, unknown keywords, read-only
-``DEFAULTS``, and docstrings that document exactly the parameters of their
-signatures.
+``DEFAULTS`` or ``SETTINGS``, and docstrings that document exactly the
+parameters of their signatures.
 
 A new program that takes a catalog adds a row to :data:`PROGRAMS`; the
 docstrings of every program in ``docs/programs.toml`` are checked.
@@ -173,7 +173,7 @@ _PH2DT = dict(min_links=2, min_observations=4, max_pair_station_distance=200000.
 _HYPODD = dict(min_obs=4, max_centroid_distance=200000.0)
 #: The synthetic catalog is about 2 km off, beyond GrowClust's default
 #: limits on cluster shifts.
-_GROWCLUST = dict(hshiftmax=10000.0, vshiftmax=10000.0)
+_GROWCLUST = dict(settings=dict(hshiftmax=10000.0, vshiftmax=10000.0))
 #: Coarse travel-time and search grids, for speed.
 _NONLINLOC = dict(grid_spacing=1000.0, search_spacing=2000.0)
 
@@ -224,10 +224,11 @@ PROGRAMS = {
         verb="relocate",
         data=_growclust_data,
         call=lambda f, x, d, **kw: f(
-            x, d.inventory, d.model, differential_times=d.dts, **_GROWCLUST, **kw
+            x, d.inventory, d.model, differential_times=d.dts, **(_GROWCLUST | kw)
         ),
-        bad=(dict(norm=7), "norm"),
+        bad=(dict(settings=dict(irelonorm=7)), "irelonorm"),
         summary=origins,
+        defaults="SETTINGS",
     ),
     "octo": Program(
         package="seis.associate.octo",
@@ -350,12 +351,11 @@ def test_result_kind_is_fixed(prog):
         ("hypodd", "max_pair_station_distance", 5e6),
         ("hypodd", "max_azimuthal_gap", 360.0),
         ("nonlinloc", "max_station_grid_distance", 5e6),
-        ("growclust", "max_pair_station_distance", 5e6),
+        ("growclust", "delmax", 5e6),
         ("growclust", "max_rms", 1e3),
         ("growclust", "rmedmax", 1e3),
         ("growclust", "distmax", 5e6),
         ("growclust", "distmax2", 5e6),
-        ("growclust", "tdifmax", 1e6),
         ("octo", "max_station_distance", 5e6),
         ("octo", "max_location_station_distance", 5e6),
         ("real", "max_station_distance", 180 * 111190.0),
@@ -366,10 +366,15 @@ def test_inf_is_no_limit(name, key, beyond):
     """``inf`` gives what a limit beyond everything gives (for REAL, whose time
     windows grow with the limit, 180 degrees)."""
     prog = PROGRAMS[name]
-    data_input = prog.data().input
-    result = prog.summary(prog.run(data_input, **{key: np.inf}))
+    option = key in inspect.signature(prog.function()).parameters
+
+    def run(value):
+        kw = {key: value} if option else {"settings": {key: value}}
+        return prog.summary(prog.run(prog.data().input, **kw))
+
+    result = run(np.inf)
     assert len(result[0]) > 0
-    assert_same_summary(result, prog.summary(prog.run(data_input, **{key: beyond})))
+    assert_same_summary(result, run(beyond))
 
 
 def test_inf_is_no_limit_for_pairs():
@@ -640,8 +645,8 @@ def test_unknown_keyword_raises_type_error(prog):
 
 
 def test_defaults_are_read_only(prog):
-    """``DEFAULTS`` refuses every change (lists within are tuples), and the
-    keywords it names default to None in the signature."""
+    """``DEFAULTS`` or ``SETTINGS`` refuses every change (lists within are
+    tuples), and the keywords it names default to None in the signature."""
     defaults = getattr(importlib.import_module(prog.package), prog.defaults)
     assert isinstance(defaults, Defaults)
     before = dict(defaults)
@@ -675,7 +680,6 @@ def test_defaults_are_read_only(prog):
     assert all(map(frozen, defaults.values()))
     signature = inspect.signature(prog.function()).parameters
     named = [n for n in defaults if n in signature]
-    assert named
     assert all(signature[n].default is None for n in named), named
 
 

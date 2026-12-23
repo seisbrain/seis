@@ -17,7 +17,7 @@ import seis.warnings as sw
 from seis import examples, locate
 
 #: GrowClust's limits for starting locations some 2 km off.
-WIDE = {"hshiftmax": 10e3, "vshiftmax": 10e3, "distmax": 20e3, "distmax2": 20e3}
+WIDE = dict(settings=dict(hshiftmax=10e3, vshiftmax=10e3, distmax=20e3, distmax2=20e3))
 
 
 @pytest.fixture(scope="module")
@@ -113,7 +113,8 @@ class TestNotRelocated:
         out, told = run(grow, dataset, dt, catalog, **WIDE)
         reasons = {
             unlinked: "no usable differential times",
-            wrong: "no link to another event within the limits",
+            wrong: "no link to another event within the limits: see distmax, max_rms, "
+            "hshiftmax and vshiftmax",
         }
         message = told[sw.LocationFailedWarning]
         assert message.startswith("2 event(s) of 12 not relocated (")
@@ -122,15 +123,6 @@ class TestNotRelocated:
         for event, reason in reasons.items():
             assert comments[event][-1] == f"GrowClust: not relocated ({reason})"
         assert not any("GrowClust" in str(c) for c in comments.drop(list(reasons)))
-        table = grow.relocate_tables(
-            locate.events_table(catalog),
-            dataset.inventory,
-            dataset.model,
-            differential_times=dt,
-            **WIDE,
-        ).set_index("event_id")
-        assert table["reason"][ids[2]] == "no usable origin"
-        assert ((table["reason"] == "") == table["relocated"]).all()
 
     def test_all_relocated_is_quiet(self, dataset, cc_times):
         out, told = run(grow, dataset, cc_times, **WIDE)

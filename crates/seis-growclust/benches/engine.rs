@@ -162,7 +162,6 @@ fn main() {
                 kind: GridKind::Volume,
                 origin: [x0, y0, 0.0],
                 spacing: [h, h, h],
-                scale: 1.0,
             })
             .collect(),
         p: (0..stations.len()).map(Some).collect(),

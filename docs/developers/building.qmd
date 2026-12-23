@@ -65,4 +65,4 @@ The Python packages are grouped by task; a task namespace holds its programs and
 
 ## From Python to Rust
 
-A call such as `hypo.locate(catalog, stations, model)` reads the catalog into tables in Python, passes numpy arrays to the binding without copying them, releases the GIL and runs the Rust crate on seis's own thread pool, then moves the result arrays back into numpy without copying and builds the catalog of the input's kind. Every program follows the same shape: `<verb>` for catalogs, `<verb>_tables` for DataFrames where the natural input is a table, `<verb>_arrays` for numpy arrays. [Contributing](contributing.qmd) lists the conventions.
+A call such as `hypo.locate(catalog, stations, model)` reads the catalog into tables in Python, passes numpy arrays to the binding without copying them, releases the GIL and runs the Rust crate on seis's own thread pool, then moves the result arrays back into numpy without copying and builds the catalog of the input's kind. [Contributing](contributing.qmd) lists the conventions.

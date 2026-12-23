@@ -20,7 +20,7 @@ CASES = {
         "events", (30, 100), quick=(30,), realistic=100, label="10 bootstrap resamples"
     ),
 }
-BOOTSTRAP = {"relocate": None, "bootstrap": 10}
+BOOTSTRAP = {"relocate": 0, "bootstrap": 10}
 
 
 def missing() -> str | None:
@@ -46,8 +46,7 @@ def setup(case, size):
 
 def run_seis(case, inputs, threads):
     ds, dts = inputs
-    targets = [(grow.core, "travel_time_tables"), (grow.core, "relocate_arrays")]
-    with timed(*targets) as engine:
+    with timed((grow.core._growclust, "relocate")) as engine:
         grow.relocate(
             ds.catalog,
             ds.inventory,

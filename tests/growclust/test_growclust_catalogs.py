@@ -20,16 +20,16 @@ from shared import make_synthetic
 
 from seis import Inventory, locate
 from seis.core import to_obspy
-from seis.core.tables import to_tables
+from seis.core.tables import to_pydantic, to_tables
 from seis.locate import catalog_differential_times
-from seis.locate.growclust import relocate, relocate_tables
+from seis.locate.growclust import relocate
 from seis.warnings import (
     DataSkippedWarning,
     EventSkippedWarning,
+    LocationFailedWarning,
 )
 
-SHIFTS = {"hshiftmax": 10000.0, "vshiftmax": 10000.0}
-#: The warning of differential times of events left out, not of large ones.
+SHIFTS = {"settings": {"hshiftmax": 10000.0, "vshiftmax": 10000.0}}
 UNKNOWN_EVENTS = "ignore:.*not in the catalog:seis.warnings.DataSkippedWarning"
 
 
@@ -289,41 +289,6 @@ def test_correlations(dataset, dts, clean):
     assert rows(none.iloc[:0]) == [None] * len(dataset.catalog)
 
 
-def test_weight_column_is_required(dataset, dts, clean):
-    """GrowClust does not read ``weight``, but the differential-time schema
-    shared by every reader, writer and program requires it (a table made
-    for one program runs in the other): a table without it is refused, in
-    the catalog and the table API (before: GrowClust alone accepted it)."""
-    bare = dts.drop(columns="weight")
-    with pytest.raises(ValueError, match=r"missing columns \['weight'\]"):
-        run(dataset.catalog, dataset, bare)
-    events = locate.events_table(dataset.catalog)
-    with pytest.raises(ValueError, match=r"missing columns \['weight'\]"):
-        relocate_tables(
-            events, dataset.inventory, dataset.model, differential_times=bare
-        )
-
-
-@pytest.mark.parametrize("min_cc_keep", [None, 0.7])
-def test_min_cc_keep_cuts_correlations_as_given(dataset, dts, min_cc_keep):
-    """``min_cc_keep`` (rmincut) cuts a differential time whose ``cc`` is
-    below it, negative ones included (default 0): the result is the one
-    without those rows, and not the one with their correlation taken as
-    its magnitude. ``min_pair_cc`` -1 keeps every pair, since its average
-    counts the cut rows too."""
-    cc = np.where(np.arange(len(dts)) % 3 == 0, -dts["cc"], dts["cc"])
-    low = dts.assign(cc=cc)
-    cut = 0.0 if min_cc_keep is None else min_cc_keep
-    kw = {"min_cc_keep": min_cc_keep, "min_pair_cc": -1.0}
-    got, res = run(dataset.catalog, dataset, low, **kw)
-    want, ref = run(dataset.catalog, dataset, low[low["cc"] >= cut], **kw)
-    assert got == want
-    for key in ("cluster", "n_pairs", "n_dt_p", "n_dt_s", "rms", "time_offset"):
-        np.testing.assert_array_equal(res["events"][key], ref["events"][key])
-    absolute, _ = run(dataset.catalog, dataset, low.assign(cc=np.abs(cc)), **kw)
-    assert absolute != got
-
-
 def test_events_table_keeps_nanoseconds(dataset):
     """Times are exact to the ns also when an event has none (before: a
     float column, rounded to about 0.1 us)."""
@@ -366,124 +331,22 @@ def test_new_origins(dataset, dts):
     assert o.depth_errors.uncertainty > 0 and o.time_errors.uncertainty > 0
 
 
-def test_events_table_ids_are_read_as_the_differential_times(dataset, dts):
-    """Pydantic resource ids in the events table give their id, as in the
-    differential times (before: their repr, so that no differential time
-    matched an event and nothing was relocated)."""
-    from seis.core.tables import to_pydantic
-
-    pydantic = to_pydantic(dataset.catalog)
-    ev = locate.events_table(dataset.catalog)
-    plain = relocate_tables(
-        ev, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
-    )
-    rids = ev.assign(event_id=[e.resource_id for e in pydantic.events])
-    assert not isinstance(rids["event_id"][0], str)
+def test_ids_in_any_form(dataset, dts, clean):
+    """The ids of the differential times as pydantic resource ids, and text as
+    pyarrow large_string (the binding text convention)."""
+    objects = [e.resource_id for e in to_pydantic(dataset.catalog).events]
+    names = to_tables(dataset.catalog).events["event_id"]
+    to_rid = dict(zip(names, objects, strict=True))
+    assert not any(isinstance(rid, str) for rid in to_rid.values())
+    ids = ["event_id_1", "event_id_2"]
+    text = [*ids, "network", "station", "phase", "kind"]
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        # Differential times keyed by the id strings or by the same objects.
-        to_rid = dict(zip(ev["event_id"], rids["event_id"], strict=True))
-        objects = dts.assign(
-            event_id_1=dts["event_id_1"].map(to_rid),
-            event_id_2=dts["event_id_2"].map(to_rid),
-        )
-        for d in (dts, objects):
-            got = relocate_tables(
-                rids, dataset.inventory, dataset.model, differential_times=d, **SHIFTS
-            )
-            pd.testing.assert_frame_equal(got, plain)
-        # Text as results give it (pandas str) and as pyarrow large_string
-        # (the binding text convention) reads back the same.
-        assert plain["event_id"].dtype == "str"
-        large = pd.ArrowDtype(pa.large_string())
-        arrow = dts.assign(
-            event_id_1=dts["event_id_1"].astype(large),
-            event_id_2=dts["event_id_2"].astype(large),
-            network=dts["network"].astype(large),
-            station=dts["station"].astype(large),
-            phase=dts["phase"].astype(large),
-            kind=dts["kind"].astype(large),
-        )
-        back = ev.assign(event_id=plain["event_id"].array)
-        got = relocate_tables(
-            back, dataset.inventory, dataset.model, differential_times=arrow, **SHIFTS
-        )
-        pd.testing.assert_frame_equal(got, plain)
-    assert got["relocated"].all()
-
-
-#: Unusable times of each kind of time column (rows 0, 4, 7 and 9), as
-#: functions of the column's ns.
-LEFT = [0, 4, 7, 9]
-TIME_FORMS = {
-    "seconds": (
-        lambda ns: ns / 1e9,
-        [np.inf, -np.inf, 1e12, np.nan],
-    ),
-    "datetime64[us]": (
-        lambda ns: ns.astype("datetime64[ns]").astype("datetime64[us]"),
-        ["2300-01-01", "1500-06-01", "9999-12-31", "NaT"],
-    ),
-    "datetime64[s]": (
-        lambda ns: ns.astype("datetime64[ns]").astype("datetime64[s]"),
-        ["2300-01-01", "1500-06-01", "9999-12-31", "NaT"],
-    ),
-    "Timestamps": (
-        lambda ns: np.array(
-            [pd.Timestamp(t) for t in ns.astype("datetime64[ns]")], dtype=object
-        ),
-        [pd.Timestamp("2300-01-01"), pd.Timestamp("1500-06-01"), None, pd.NaT],
-    ),
-}
-
-
-@pytest.mark.filterwarnings(UNKNOWN_EVENTS)
-@pytest.mark.parametrize("form", TIME_FORMS)
-def test_result_table_of_unusable_events(dataset, dts, form):
-    """An event left out for an unusable time (missing, infinite, outside
-    ``datetime64[ns]``, whatever the column's type) gets NaT and the others
-    are relocated (before: the conversion of the times failed the whole
-    run, for numbers and then for datetime64 and Timestamps); left-out
-    events have cluster -1 and the ids are an Arrow ``str`` column, as in
-    HypoDD's results."""
-    ev = locate.events_table(dataset.catalog)
-    make, bad_values = TIME_FORMS[form]
-    times = make(ev["time"].to_numpy("datetime64[ns]").astype(np.int64))
-    clean = relocate_tables(
-        ev.assign(time=times),
-        dataset.inventory,
-        dataset.model,
-        differential_times=dts,
-        **SHIFTS,
-    )
-    assert str(clean["event_id"].dtype) == "str"
-    assert clean["event_id"].array.dtype.storage == "pyarrow"
-    bad = times.copy()
-    bad[LEFT] = np.array(bad_values, dtype=bad.dtype)
-    assert ev.assign(time=bad)["time"].dtype == (
-        object if form == "Timestamps" else form.replace("seconds", "float64")
-    )
-    with pytest.warns(EventSkippedWarning, match="^4 event"):
-        got = relocate_tables(
-            ev.assign(time=bad),
-            dataset.inventory,
-            dataset.model,
-            differential_times=dts,
-            **SHIFTS,
-        )
-    left = np.zeros(len(ev), dtype=bool)
-    left[LEFT] = True
-    assert got["time"][left].isna().all() and got["time"][~left].notna().all()
-    assert (got["cluster"][left] == -1).all() and (got["cluster"][~left] >= 1).all()
-    assert (got["cluster_size"][left] == 0).all()
-    assert got["relocated"][~left].all() and not got["relocated"][left].any()
-    assert str(got["event_id"].dtype) == "str"
-    pd.testing.assert_series_equal(got["event_id"], clean["event_id"])
-    # Also without events (pandas infers str only from values).
-    none = relocate_tables(
-        ev.iloc[:0], dataset.inventory, dataset.model, differential_times=dts.iloc[:0]
-    )
-    assert str(none["event_id"].dtype) == "str"
+        for given in (
+            dts.assign(**{c: dts[c].map(to_rid) for c in ids}),
+            dts.astype(dict.fromkeys(text, pd.ArrowDtype(pa.large_string()))),
+        ):
+            assert run(dataset.catalog, dataset, given)[0] == clean[0]
 
 
 def test_result_times_are_exact_to_the_ns(dataset, dts):
@@ -491,32 +354,28 @@ def test_result_times_are_exact_to_the_ns(dataset, dts):
     relocated one is its input time shifted by the time offset rounded to
     the ns (before: both went through float seconds since 1970, about
     0.24 us)."""
-    ev = locate.events_table(dataset.catalog)
-    ev["time"] = ev["time"] + pd.to_timedelta(np.arange(len(ev)) * 37 + 1, "ns")
-    alone = ev["event_id"][11]
+    tables = to_tables(dataset.catalog)
+    start = tables.origins["time"] + pd.to_timedelta(np.arange(12) * 37 + 1, "ns")
+    tables = tables.replace(origins=tables.origins.assign(time=start))
+    alone = tables.events["event_id"][11]
     d = dts[(dts["event_id_1"] != alone) & (dts["event_id_2"] != alone)]
-    table, res = with_arrays(
-        relocate_tables,
-        ev,
-        dataset.inventory,
-        dataset.model,
-        differential_times=d,
-        **SHIFTS,
-    )
-    assert not table["relocated"][11] and table["relocated"][:11].all()
-    assert table["time"][11] == ev["time"][11]
-    shift = np.round(res["events"]["time_offset"][:11] * 1e9).astype(np.int64)
-    want = ev["time"][:11].to_numpy("datetime64[ns]").astype(np.int64) + shift
-    np.testing.assert_array_equal(
-        table["time"][:11].to_numpy("datetime64[ns]").astype(np.int64), want
-    )
-
-
-def test_tables_need_a_dataframe(dataset, dts):
-    with pytest.raises(TypeError, match="events: must be a pandas DataFrame"):
-        relocate_tables(
-            dataset.catalog, dataset.inventory, dataset.model, differential_times=dts
+    with pytest.warns(LocationFailedWarning, match="1 with no usable differential"):
+        out, res = with_arrays(
+            relocate,
+            tables,
+            dataset.inventory,
+            dataset.model,
+            differential_times=d,
+            **SHIFTS,
         )
+    preferred = out.origins[out.origins["preferred"]].set_index("event_id")
+    preferred = preferred.loc[tables.events["event_id"]]
+    shift = np.round(res["events"]["time_offset"] * 1e9).astype(np.int64)
+    assert shift[11] == 0 and (shift[:11] != 0).all()
+    np.testing.assert_array_equal(
+        preferred["time"].to_numpy("datetime64[ns]").astype(np.int64),
+        start.to_numpy("datetime64[ns]").astype(np.int64) + shift,
+    )
 
 
 # --- The reference wrapper's own inputs --------------------------------------
@@ -712,53 +571,27 @@ def test_reference_inputs_keep_exact_values(dataset, tmp_path):
     assert any(abs(float(r[0]) - (0.66154 + datum)) < 1e-12 for r in rows)
 
 
-def test_table_inputs_are_counted_before_reading(dataset, dts, monkeypatch):
-    """The size limit applies to event tables given as a mapping as well,
-    on the count of their events table, before anything is read."""
-    from seis.core.tables import to_tables
-    from seis.locate.growclust import core as gc_core
-    from seis.locate.growclust._catalog import n_events
-
+def test_every_differential_time_of_a_cluster_counts(dataset, dts):
+    """One cluster, every correlation above ``min_good_cc`` and every station
+    within ``delmax``: ``n_dt_p`` and ``n_dt_s`` count every differential
+    time of an event."""
     tables = to_tables(dataset.catalog)
-    mapping = {"events": tables.events, "origins": tables.origins}
-    assert n_events(mapping) == n_events(tables) == len(dataset.catalog)
-    assert n_events({}) == 0
-    monkeypatch.setattr(gc_core, "LIMITS", {**gc_core.LIMITS, "max_events": 5})
-    for given in (tables, mapping):
-        with pytest.raises(ValueError, match="events: 12 rows"):
-            relocate(given, dataset.inventory, dataset.model, differential_times=dts)
-
-
-def test_shared_result_columns(dataset, dts):
-    """The result table uses the column names shared with HypoDD:
-    ``depth_uncertainty`` (before: ``vertical_uncertainty``), and
-    ``n_dt_p``/``n_dt_s`` count all of an event's differential times in
-    its cluster's residuals."""
-    from seis.locate.growclust import RESULT_COLUMNS
-
-    assert "depth_uncertainty" in RESULT_COLUMNS
-    assert "vertical_uncertainty" not in RESULT_COLUMNS
-    ev = locate.events_table(dataset.catalog)
-    table, res = with_arrays(
-        relocate_tables,
-        ev,
+    out = relocate(
+        tables,
         dataset.inventory,
         dataset.model,
         differential_times=dts.assign(cc=0.9),
-        n_bootstrap=4,
         **SHIFTS,
     )
-    assert table["cluster_size"].eq(12).all()
-    np.testing.assert_array_equal(table["depth_uncertainty"], res["events"]["mad_z"])
-    # One cluster, every correlation above min_cc and every station within
-    # max_pair_station_distance: every differential time of an event counts.
+    new = out.origins[out.origins["preferred"]]
+    assert new["cluster_size"].eq(12).all()
     for phase, column in (("P", "n_dt_p"), ("S", "n_dt_s")):
         d = dts[dts["phase"] == phase]
         expected = [
             int(((d["event_id_1"] == e) | (d["event_id_2"] == e)).sum())
-            for e in ev["event_id"]
+            for e in new["event_id"]
         ]
-        assert table[column].tolist() == expected
+        assert new[column].tolist() == expected
 
 
 def test_relocated_origins_carry_the_arrivals(dataset, dts):
@@ -830,11 +663,11 @@ def test_picks_a_locator_rejected_do_not_hold_events_back():
     tables = tables.replace(picks=tables.picks.assign(time=time))
     located = hypo.locate(tables, data.inventory, data.model)
     assert (located.arrivals["time_weight"] == 0.0).sum() == 30
-    out = relocate_tables(
-        locate.events_table(located),
+    out = relocate(
+        located,
         data.inventory,
         data.model,
         differential_times=catalog_differential_times(located),
         fill_cc=1.0,
     )
-    assert out["relocated"].sum() >= 29
+    assert out.origins["method_id"].str.endswith("growclust").sum() >= 29

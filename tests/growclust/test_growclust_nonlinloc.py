@@ -16,8 +16,7 @@ from seis import Spool, examples
 from seis.core.grid import projection_of, station_label, travel_time
 from seis.core.proj import Projection
 from seis.core.velocity import layered_model, layered_to_grid, velocity_grid
-from seis.locate import events_table
-from seis.locate.growclust import relocate, relocate_tables
+from seis.locate.growclust import relocate
 from seis.locate.nonlinloc import travel_time_angle_grids, travel_time_grids
 from seis.warnings import (
     FitFailedWarning,
@@ -49,7 +48,7 @@ def medium(projection: Projection) -> tuple[np.ndarray, np.ndarray]:
 def grids_in(projection: Projection, stations) -> Spool:
     vp, vs = medium(projection)
     model = velocity_grid(vp, vs, x=AXIS, y=AXIS, depth=DEPTH, projection=projection)
-    return travel_time_grids(stations, model, phases=("P",))
+    return travel_time_grids(stations, model, phases=("P", "S"))
 
 
 @pytest.fixture(scope="module")
@@ -62,19 +61,17 @@ def case():
     x, y, z = data["true_xyz"].T
     rng = np.random.default_rng(5)
     times = {
-        g.attrs["station"].split("_")[1]: travel_time(g, x, y, z) for g in truth_grids
+        (g.attrs["station"].split("_")[1], g.attrs["phase"]): travel_time(g, x, y, z)
+        for g in truth_grids
     }
     dts = data["dts"].copy()
     e1 = dts["event_id_1"].str.removeprefix("smi:local/e").astype(int).to_numpy()
     e2 = dts["event_id_2"].str.removeprefix("smi:local/e").astype(int).to_numpy()
-    p = np.array(
-        [
-            times[s][a] - times[s][b]
-            for s, a, b in zip(dts["station"], e1, e2, strict=True)
-        ]
-    )
-    factor = np.where(dts["phase"] == "S", VPVS, 1.0)
-    dts["dt"] = p * factor + rng.normal(0, 0.002, len(dts))
+    dt = [
+        times[s, p][a] - times[s, p][b]
+        for s, p, a, b in zip(dts["station"], dts["phase"], e1, e2, strict=True)
+    ]
+    dts["dt"] = dt + rng.normal(0, 0.002, len(dts))
     return data, dts
 
 
@@ -105,19 +102,8 @@ def test_nonlinloc_grids_in_its_frames(case, frame):
             data["stations"],
             differential_times=dts,
             grids=grids,
-            vp_vs_ratio=VPVS,
         )
     assert (res["events"]["cluster_size"] == 12).all()
-    # the grids, not a table grid, gave the travel times
-    grid = (
-        "min_depth",
-        "max_depth",
-        "depth_spacing",
-        "min_distance",
-        "max_distance",
-        "distance_spacing",
-    )
-    assert {res["settings"][k] for k in grid} == {None}
     x, y = projection.to_xy(
         np.array([e.preferred_origin().latitude for e in cat]),
         np.array([e.preferred_origin().longitude for e in cat]),
@@ -202,7 +188,6 @@ def test_a_three_d_velocity_model():
         differential_times=dts,
         grids=model_grids(ex.inventory, sampled),
     )
-    assert res3["settings"]["datum"] == "zero"
     np.testing.assert_array_equal(
         res3["events"]["cluster_size"], res1["events"]["cluster_size"]
     )
@@ -231,13 +216,6 @@ def test_a_three_d_velocity_model():
     _, got = with_arrays(relocate, *args, differential_times=fewer, grids=subset)
     for name in ("latitude", "longitude", "depth"):
         np.testing.assert_array_equal(got["events"][name], want["events"][name])
-    # The grids fix the frame; another projection is refused, as are the
-    # options of 1D tables.
-    other = Projection.from_trans("AZIMUTHAL_EQUIDIST WGS-84 40 -120 10")
-    with pytest.raises(ValueError, match="differs from the relocation projection"):
-        relocate(*args, differential_times=dts, grids=grids, projection=other)
-    with pytest.raises(ValueError, match="min_ray_parameter"):
-        relocate(*args, differential_times=dts, grids=grids, min_ray_parameter=0.1e-3)
     # A station outside the model: NonLinLoc's warning, then this module's.
     moved = ex.inventory.copy()
     north(moved[0][0], 1.0)
@@ -249,39 +227,23 @@ def test_a_three_d_velocity_model():
 
 
 def test_no_station_inside_a_three_d_model():
-    """No station inside the model, or no differential times: nothing
-    relocated, in the model's frame (given: no grid in use gives it)."""
+    """No station inside the model gives no grids, which is an error, and so
+    are grids of other stations; no differential times relocate nothing."""
     ex = load("synthetic3d")
-    frame = ex.model[0].attrs["projection"]
     far = ex.inventory.copy()
     dts = ex.differential_times.assign(cc=1.0)
     for s in far[0]:
         north(s, 2.0)
     with pytest.warns(FitFailedWarning):
         assert model_grids(far, ex.model) == Spool()
-    with pytest.raises(ValueError, match="no station has travel-time grids"):
+    with pytest.raises(ValueError, match="grids: give at least one"):
         relocate(ex.catalog, far, differential_times=dts, grids=[])
-    with pytest.warns(MissingStationWarning, match="16 station"):
-        _, res = with_arrays(
-            relocate,
-            ex.catalog,
-            far,
-            differential_times=dts,
-            grids=[],
-            projection=frame,
-        )
-    assert (res["events"]["cluster_size"] == 1).all()
-    empty = dts.iloc[:0]
     grids = model_grids(ex.inventory, ex.model, phases=("P",))
-    _, res = with_arrays(
-        relocate,
-        ex.catalog,
-        ex.inventory,
-        differential_times=empty,
-        grids=grids,
-        projection=frame,
-    )
-    assert (res["events"]["cluster_size"] == 1).all()
+    with pytest.warns(LocationFailedWarning, match="with no usable differential"):
+        relocate(ex.catalog, ex.inventory, differential_times=dts[:0], grids=grids)
+    elsewhere = [g.update_attrs(station="XX_ELSE_--") for g in grids[:1]]
+    with pytest.raises(ValueError, match="the first is for XX_ELSE_--"):
+        relocate(ex.catalog, ex.inventory, differential_times=dts, grids=elsewhere)
 
 
 def test_a_three_d_velocity_model_is_refused(tmp_path):
@@ -295,6 +257,3 @@ def test_a_three_d_velocity_model_is_refused(tmp_path):
     for model in (ex.model, path, str(path)):
         with pytest.raises(ValueError, match=match):
             relocate(*args, model, differential_times=dts.iloc[:0])
-        with pytest.raises(ValueError, match=match):
-            relocate_tables(events_table(ex.catalog), ex.inventory, model,
-                            differential_times=dts)  # fmt: skip

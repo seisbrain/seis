@@ -57,21 +57,13 @@ def write(tmp_path, name, text):
 
 def test_read_events(tmp_path):
     events = io.read_evlist_inputs(write(tmp_path, "evlist.txt", EVLIST), fmt=1)
-    assert list(events.columns) == [
-        "event_id",
-        "time",
-        "latitude",
-        "longitude",
-        "depth",
-        "magnitude",
-    ]
-    assert list(events["event_id"]) == ["956586", "17"]
-    assert events["event_id"].dtype == "str"
-    assert events["time"].iloc[0] == pd.Timestamp("2012-10-13T05:53:03.920")
-    assert events["time"].iloc[1] == pd.Timestamp("2013-01-02T23:00:59.125")
-    np.testing.assert_array_equal(events["depth"], [7500.0, 0.0])  # m
-    np.testing.assert_array_equal(events["latitude"], [39.66333, -12.5])
-    np.testing.assert_array_equal(events["magnitude"], [0.01, -0.5])
+    origins = events.origins
+    assert list(origins["event_id"]) == ["956586", "17"]
+    assert origins["time"].iloc[0] == pd.Timestamp("2012-10-13T05:53:03.920")
+    assert origins["time"].iloc[1] == pd.Timestamp("2013-01-02T23:00:59.125")
+    np.testing.assert_array_equal(origins["depth"], [7500.0, 0.0])  # m
+    np.testing.assert_array_equal(origins["latitude"], [39.66333, -12.5])
+    np.testing.assert_array_equal(events.magnitudes["mag"], [0.01, -0.5])
 
 
 def test_read_stations(tmp_path):
@@ -299,8 +291,9 @@ def test_read_catalog(tmp_path):
     # The same file read as an event list (evlist_fmt 2) has the same events.
     events = io.read_evlist_inputs(tmp_path / "out.growclust_cat", fmt=2)
     pd.testing.assert_frame_equal(
-        events[["event_id", "time", "latitude", "longitude", "depth"]],
+        events.origins[["event_id", "time", "latitude", "longitude", "depth"]],
         cat[["event_id", "time", "latitude", "longitude", "depth"]],
+        check_dtype=False,  # (us and ns)
     )
 
 

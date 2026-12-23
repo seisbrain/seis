@@ -461,7 +461,6 @@ fn distance_grids_match_growclust3d_jl() {
             kind: GridKind::Distance,
             origin: [0.0; 3],
             spacing: [1.0, 0.25, 0.5],
-            scale: 1.0,
         }
     }
     for k in 0..data.sc.st_xy.len() {
@@ -508,7 +507,6 @@ fn shallow_modes_match_interpolations_jl() {
         kind: GridKind::Distance,
         origin: [0.0, 0.0, 0.0],
         spacing: [1.0, 1.0, 0.5],
-        scale: 1.0,
     };
     let points = [
         (2.3, 0.7),

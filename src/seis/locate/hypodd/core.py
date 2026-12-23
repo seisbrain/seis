@@ -969,8 +969,7 @@ def relocate_tables(
     catalog : DataFrame, Catalog, Event or EventTables
         The events and their starting locations: an events table with
         ``event_id``, ``time``, ``latitude``, ``longitude`` and ``depth`` (m below
-        sea level), as `seis.locate.events_table()` gives it and
-        `seis.locate.growclust.relocate_tables()` takes it, or a catalog, as for
+        sea level), as `seis.locate.events_table()` gives it, or a catalog, as for
         `relocate()`.
     stations : Inventory or DataFrame
         As in `relocate()`.

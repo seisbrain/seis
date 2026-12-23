@@ -53,13 +53,13 @@ mod velocity;
 
 pub use cartesian::{GrowClust3DOptions, StationGrids, TravelTimeModel, relocate_3d};
 pub use config::{
-    Config, Datum, MAX_BOOT, MAX_BOOT_VALUES, Norm, SampleType, TdifFormat, VzModelType,
+    Config, Datum, MAX_BOOT, MAX_BOOT_VALUES, MIN_BOOT, Norm, SampleType, TdifFormat, VzModelType,
 };
 pub use data::{DiffTimes, Events, MAX_DIFF_TIMES, MAX_EVENTS, MAX_STATIONS, Stations};
 pub use error::{GrowClustError, Result};
 pub use geo::DEGKM;
 pub use grid::{
-    GridKind, GridValues, MAX_GRID_EXTENT_KM, MAX_GRID_SCALE, MAX_GRID_TIME, MAX_TIME_GRID_NODES,
+    GridKind, GridValues, MAX_GRID_EXTENT_KM, MAX_GRID_TIME, MAX_TIME_GRID_NODES,
     MIN_GRID_SPACING_KM, ShallowMode, TravelTimeGrid,
 };
 pub use run::{

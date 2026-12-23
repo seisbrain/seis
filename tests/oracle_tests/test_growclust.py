@@ -39,42 +39,35 @@ from shared import make_synthetic, requires_reference
 from seis.core import to_obspy
 from seis.core.velocity import layered_model
 from seis.locate import catalog_differential_times
-from seis.locate.growclust import io, relocate, relocate_tables
-from seis.test.reference._programs import run_program
+from seis.locate.growclust import io, relocate
 from seis.test.reference.growclust import read_catalog
 from seis.test.reference.growclust import relocate as reference
-from seis.test.reference.growclust.core import DEFAULTS as CONTROL
-from seis.test.reference.growclust.core import control_file, write_inputs
 
 pytestmark = requires_reference("growclust")
 
 TIGHT = (1.5e-5, 2.0)
 LOOSE = (15.0 / 111195.0, 15.0)
+SHIFTS = {"hshiftmax": 10000.0, "vshiftmax": 10000.0}
 CASES = {
     "defaults": ({}, 0.0, LOOSE),
     "relaxed-shifts-p-only": (
-        dict(
-            p_only=True,
-            min_cc=0.5,
-            max_rms=0.3,
-            hshiftmax=10000.0,
-            vshiftmax=10000.0,
-            norm=2,
-        ),
+        dict(min_good_cc=0.5, max_rms=0.3, settings=SHIFTS | {"irelonorm": 2}),
         0.003,
         LOOSE,
     ),
     "robust-cuts": (
         dict(
-            min_pair_cc=0.2,
-            min_good=6,
-            max_pair_station_distance=40000.0,
-            hshiftmax=4000.0,
-            vshiftmax=3000.0,
-            norm=3,
-            distmax=5000.0,
-            distmax2=4000.0,
-            rmedmax=0.02,
+            min_obs=6,
+            settings=dict(
+                delmax=40000.0,
+                rpsavgmin=0.2,
+                hshiftmax=4000.0,
+                vshiftmax=3000.0,
+                irelonorm=3,
+                distmax=5000.0,
+                distmax2=4000.0,
+                rmedmax=0.02,
+            ),
         ),
         0.005,
         TIGHT,
@@ -115,7 +108,7 @@ def noisy_dts(dataset, noise, seed=0):
     dts = catalog_differential_times(dataset.catalog)
     rng = np.random.default_rng(seed)
     dts["dt"] = (dts["dt"] + rng.normal(0, noise, len(dts))).round(5)
-    # The correlation both programs read as rxcor (min_cc and the other
+    # The correlation both programs read as rxcor (min_good_cc and the other
     # cuts select on it); the weight is not read.
     dts["cc"] = rng.uniform(0.5, 1.0, len(dts)).round(4)
     return dts
@@ -128,8 +121,7 @@ def varied_cc_dts(dataset, seed=6):
     with every seventh a catalog time (kind "ct", cc NaN) and every
     eleventh a cross-correlation time without a coefficient (kind "cc", cc
     NaN, as read from a dt.cc file), read as ``fill_cc``, so that
-    ``min_cc_keep`` (rmincut) and ``min_pair_cc`` (rpsavgmin) cut some rows
-    and pairs.
+    ``rmincut`` and ``rpsavgmin`` cut some rows and pairs.
     """
     dts = noisy_dts(dataset, 0.003, seed=seed)
     rng = np.random.default_rng(seed + 100)
@@ -144,23 +136,16 @@ def varied_cc_dts(dataset, seed=6):
     return dts.assign(cc=cc, kind=kind)
 
 
-def run_both(dataset, dts, kw):
+def run_both(dataset, dts, kw, keep=None, **cut):
+    """Both programs' catalogs. Where the original leaves rows out by itself, by
+    its settings ``cut``, the rewrite takes the rows ``keep``."""
+    args = (dataset.catalog, dataset.inventory, dataset.model)
+    theirs = kw | {"settings": kw.get("settings", {}) | cut}
+    mine = dts if keep is None else dts[keep]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        ref = reference(
-            dataset.catalog,
-            dataset.inventory,
-            dataset.model,
-            differential_times=dts,
-            **kw,
-        )
-        new = relocate(
-            dataset.catalog,
-            dataset.inventory,
-            dataset.model,
-            differential_times=dts,
-            **kw,
-        )
+        ref = reference(*args, differential_times=dts, **theirs)
+        new = relocate(*args, differential_times=mine, **kw)
     return ref, new
 
 
@@ -199,14 +184,16 @@ def assert_same(ref, new, tol=TIGHT):
 @pytest.mark.parametrize("case", CASES)
 def test_matches_reference(dataset, case):
     kw, noise, tol = CASES[case]
-    ref, new = run_both(dataset, noisy_dts(dataset, noise), kw)
+    dts = noisy_dts(dataset, noise)
+    p_only = (dts["phase"] == "P", 1) if case.endswith("p-only") else (None, 0)
+    ref, new = run_both(dataset, dts, kw, p_only[0], iponly=p_only[1])
     n = assert_same(ref, new, tol)
     assert n >= 8, n
 
 
 def test_cuts_leave_events_out(dataset):
     """A tight RMS cut splits the catalog in both programs the same way."""
-    kw = dict(max_rms=0.02, hshiftmax=10000.0, vshiftmax=10000.0)
+    kw = dict(max_rms=0.02, settings=SHIFTS)
     ref, new = run_both(dataset, noisy_dts(dataset, 0.01, seed=4), kw)
     n = assert_same(ref, new)
     assert 2 <= n < len(dataset.catalog), n
@@ -228,7 +215,7 @@ def test_events_without_a_depth_are_left_out_by_both(dataset):
 def test_bootstrap_matches_reference_statistically(dataset):
     # The original reseeds on every draw with a nonzero iseed (PORTING.md,
     # deviation 7), which leaves every resample unclustered.
-    kw = dict(n_bootstrap=30, hshiftmax=10000.0, vshiftmax=10000.0, seed=0)
+    kw = dict(n_bootstrap=30, seed=0, settings=SHIFTS)
     ref, new = run_both(dataset, noisy_dts(dataset, 0.01, seed=2), kw)
     # The resamples differ (different random numbers), so the solutions are
     # the same but the uncertainties agree only statistically: the medians
@@ -274,38 +261,31 @@ def test_origin_time_corrections_match_reference(dataset):
 
 
 def test_correlation_cuts_match_reference(dataset):
-    """``min_cc_keep`` (rmincut) and ``min_pair_cc`` (rpsavgmin) cut rows
-    and pairs in both programs alike, on correlations from -1 to 1 with
-    some not measured (catalog times and cross-correlation times without a
-    coefficient, NaN; both take ``fill_cc``), mapped independently. Each cut
-    removes data here and changes the result, so the comparison checks that
-    both reach the original."""
+    """The rows and pairs that the original's ``rmincut`` and ``rpsavgmin``
+    cut, left out of the rewrite's table, and the rewrite's own ``rpsavgmin``,
+    on correlations from -1 to 1 with some not measured (catalog times and
+    cross-correlation times without a coefficient, NaN; both take
+    ``fill_cc``), mapped independently. Each cut removes data here and
+    changes the result, so the comparison checks that both reach the
+    original."""
     dts = varied_cc_dts(dataset)
-    kw = dict(fill_cc=1.0, min_cc_keep=0.1, min_pair_cc=0.45)
-    kw |= dict(hshiftmax=10000.0, vshiftmax=10000.0)
     unmeasured = (dts["kind"] == "cc") & dts["cc"].isna()
     rxcor = dts["cc"].fillna(1.0)
     assert 0.05 < unmeasured.mean() < 0.1 and 0.15 < dts["cc"].isna().mean() < 0.3
-    assert (rxcor < 0).any() and 0.05 < (rxcor < kw["min_cc_keep"]).mean() < 0.3
-    means = rxcor.groupby([dts["event_id_1"], dts["event_id_2"]]).mean()
-    assert 0.05 < (means < kw["min_pair_cc"]).mean() < 0.3
-    ref, new = run_both(dataset, dts, kw)
+    assert (rxcor < 0).any() and 0.05 < (rxcor < 0.1).mean() < 0.3
+    mean = rxcor.groupby([dts["event_id_1"], dts["event_id_2"]]).transform("mean")
+    assert 0.05 < (mean < 0.45).mean() < 0.3
+    kw = dict(fill_cc=1.0, settings=SHIFTS | {"rpsavgmin": 0.45})
+    keep = (rxcor >= 0.1) & (mean >= 0.45)
+    ref, new = run_both(dataset, dts, kw, keep, rmincut=0.1)
     assert assert_same(ref, new, TIGHT) >= 8
     mine = [summary(e) for e in new]
-    for relaxed in (dict(min_cc_keep=-1.0), dict(min_pair_cc=-1.0)):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            other = relocate(
-                dataset.catalog,
-                dataset.inventory,
-                dataset.model,
-                differential_times=dts,
-                **{**kw, **relaxed},
-            )
-        assert [summary(e) for e in other] != mine, relaxed
+    for one in (rxcor >= 0.1, mean >= 0.45):
+        _, other = run_both(dataset, dts, kw | {"settings": SHIFTS}, one)
+        assert [summary(e) for e in other] != mine
     # The unmeasured ones ranked below the others: not good, but used. (Observed
     # 2.2 m, a choice of the grid search in single precision: see above.)
-    ref, new = run_both(dataset, dts, kw | dict(fill_cc=0.0, min_cc_keep=0.0))
+    ref, new = run_both(dataset, dts, kw | {"fill_cc": 0.0})
     assert assert_same(ref, new, LOOSE) >= 8
     assert [summary(e) for e in new] != mine
 
@@ -353,6 +333,12 @@ def test_model_depths_are_below_sea_level(dataset, elevation, top):
         assert_same(old, new, LOOSE)
 
 
+def locations(tables):
+    """The preferred origin of each event, in the order of the events."""
+    origins = tables.origins[tables.origins["preferred"]].set_index("event_id")
+    return origins.loc[tables.events["event_id"]].reset_index()
+
+
 def test_reference_files_relocate_as_the_original(tmp_path):
     """
     The files the reference wrapper writes for the original, read back with
@@ -389,8 +375,8 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     stations = io.read_stlist_inputs(tmp_path / "stlist.txt", fmt=2)
     datum = stations["elevation"].mean()
     assert datum == 1000.0
-    table, results = with_arrays(
-        relocate_tables,
+    out, results = with_arrays(
+        relocate,
         io.read_evlist_inputs(tmp_path / "evlist.txt", fmt=1),
         stations,
         read_vzmodel(
@@ -403,9 +389,8 @@ def test_reference_files_relocate_as_the_original(tmp_path):
         ),
     )
     assert results["datum"] == pytest.approx(datum)
-    assert list(table["event_id"]) == [str(n) for n in original["evid"]]
-    relocated = original["n_branch"].to_numpy() > 1
-    np.testing.assert_array_equal(table["relocated"], relocated)
+    assert list(out.events["event_id"]) == [str(n) for n in original["evid"]]
+    counts, relocated = results["events"], original["n_branch"].to_numpy() > 1
     assert relocated.sum() >= 8
     for mine, theirs in (
         ("cluster_size", "n_branch"),
@@ -414,9 +399,9 @@ def test_reference_files_relocate_as_the_original(tmp_path):
         ("n_dt_s", "n_diff_s"),
     ):
         np.testing.assert_array_equal(
-            table[mine].to_numpy()[relocated], original[theirs].to_numpy()[relocated]
+            counts[mine][relocated], original[theirs].to_numpy()[relocated]
         )
-    rows, ref = table[relocated], original[relocated]
+    rows, ref = locations(out)[relocated], original[relocated]
     close = dict(rtol=0.0)
     np.testing.assert_allclose(rows["latitude"], ref["latitude"], atol=1.5e-5, **close)
     np.testing.assert_allclose(
@@ -430,12 +415,12 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     assert np.abs(lag).max() <= 0.002
 
 
-def test_grid_keywords_give_the_original_grid(tmp_path):
+def test_table_settings_give_the_original_grid(tmp_path):
     """
     The original run on a travel-time grid that is not the automatic one
     (depths every 2 km, distances every 3 km, the steps also of its model
     interpolation), and the rewrite on its files read back with the same
-    grid keywords, agree as on the automatic grid (one printed digit:
+    settings, agree as on the automatic grid (one printed digit:
     1.5e-5 degrees, 2 m, 2 ms), while the automatic grid gives other
     locations. The original's catalog is read with ``io.read_catalog``.
     """
@@ -453,22 +438,18 @@ def test_grid_keywords_give_the_original_grid(tmp_path):
     # test's digit (a double-precision build stays within 0.7 m and 0.5 m).
     dts["dt"] = dts["dt"].round(5)
     dts["cc"] = np.random.default_rng(0).uniform(0.5, 1.0, len(dts)).round(4)
+    grid = dict(tt_dep0=0.0, tt_dep1=24000.0, tt_ddep=2000.0)
+    grid |= dict(tt_del0=0.0, tt_del1=150000.0, tt_ddel=3000.0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        _, max_depth, max_distance = write_inputs(
-            tmp_path, ds.catalog, ds.inventory, dts, ds.model
+        reference(
+            ds.catalog,
+            ds.inventory,
+            ds.model,
+            differential_times=dts,
+            settings=grid,
+            workdir=tmp_path,
         )
-    vpvs = float((ds.model.vp / ds.model.vs).mean())
-    # (the control file's km; write_inputs gives max_distance in km)
-    km = dict(min_depth=0.0, max_depth=24.0, depth_spacing=2.0, min_distance=0.0)
-    km |= dict(max_distance=float(np.ceil(max_distance) + 15.0), distance_spacing=3.0)
-    grid = {k: v * 1000.0 for k, v in km.items()}
-    lines = control_file(max_depth, max_distance, vp_vs=vpvs, **CONTROL).splitlines()
-    # (the control file's two grid lines, after the Vp/Vs line)
-    lines[12] = f"{km['min_depth']} {km['max_depth']} {km['depth_spacing']}"
-    lines[13] = f"{km['min_distance']} {km['max_distance']} {km['distance_spacing']}"
-    (tmp_path / "growclust.inp").write_text("\n".join(lines) + "\n")
-    run_program("growclust", ["growclust.inp"], cwd=tmp_path)
     original = io.read_catalog(tmp_path / "out.growclust_cat")
     # The original's tables are on that grid.
     depths = np.loadtxt(tmp_path / "tt.pg", skiprows=2, max_rows=1)
@@ -477,53 +458,52 @@ def test_grid_keywords_give_the_original_grid(tmp_path):
     args = (
         io.read_evlist_inputs(tmp_path / "evlist.txt", fmt=1),
         io.read_stlist_inputs(tmp_path / "stlist.txt", fmt=2),
-        read_vzmodel(tmp_path / "vzmodel.txt", vp_vs_ratio=vpvs),
+        read_vzmodel(tmp_path / "vzmodel.txt"),
     )
     dts = io.read_xcordat_inputs(tmp_path / "xcordata.txt", tdif_fmt=12)
-    table = relocate_tables(*args, differential_times=dts, **grid)
-    assert table.attrs["travel_time_grid"] == grid
+    out, results = with_arrays(relocate, *args, differential_times=dts, settings=grid)
+    assert {k: results["settings"][k] for k in grid} == grid
     relocated = original["relocated"].to_numpy()
     assert relocated.sum() >= 8
-    np.testing.assert_array_equal(table["relocated"], relocated)
     for name in ("cluster_size", "n_pairs", "n_dt_p", "n_dt_s"):
-        np.testing.assert_array_equal(table[name], original[name])
+        np.testing.assert_array_equal(results["events"][name], original[name])
+    table = locations(out)
     rows, ref = table[relocated], original[relocated]
     for name, atol in (("latitude", 1.5e-5), ("longitude", 1.5e-5), ("depth", 2.0)):
         np.testing.assert_allclose(rows[name], ref[name], atol=atol, rtol=0.0)
     lag = (rows["time"] - ref["time"]).dt.total_seconds()
     assert lag.abs().max() <= 0.002
-    automatic = relocate_tables(*args, differential_times=dts)
-    assert automatic.attrs["travel_time_grid"]["depth_spacing"] == 500.0
+    automatic = locations(relocate(*args, differential_times=dts))
     assert np.abs(automatic["depth"] - table["depth"]).max() > 2.0
 
 
 #: GrowClust's EXAMPLE (the Spanish Springs sequence, Trugman & Shearer,
-#: 2017) and its control file's settings as keywords.
+#: 2017) and what its control file sets.
 EXAMPLE = Path(__file__).resolve().parents[2] / "vendor/growclust/EXAMPLE"
 SSPRINGS = dict(
-    vp_vs_ratio=1.732,
-    min_ray_parameter=0.0,
-    min_depth=0.0,
-    max_depth=26000.0,
-    depth_spacing=1000.0,
-    min_distance=0.0,
-    max_distance=200000.0,
-    distance_spacing=2000.0,
-    min_cc=0.6,
-    max_pair_station_distance=80000.0,
+    min_good_cc=0.6,
     max_rms=0.2,
-    min_pair_cc=0.0,
-    min_cc_keep=0.0,
-    min_good=0,
-    p_only=False,
+    min_obs=0,
     n_bootstrap=0,
+    settings=dict(
+        vpvs_factor=1.732,
+        rayparam_min=0.0,
+        tt_dep0=0.0,
+        tt_dep1=26000.0,
+        tt_ddep=1000.0,
+        tt_del0=0.0,
+        tt_del1=200000.0,
+        tt_ddel=2000.0,
+        delmax=80000.0,
+        rpsavgmin=0.0,
+    ),
 )
 
 
 def test_example_from_files(tmp_path):
     """
     GrowClust's EXAMPLE read with ``seis.locate.growclust.io`` and relocated with
-    the keywords of its control file (``ssprings.inp``) matches its
+    the parameters of its control file (``ssprings.inp``) matches its
     published output, which the reference build reproduces byte for byte:
     the same cluster of every event and the same counts, and the agreement
     the guide states: 90th percentiles of 16 m horizontally and 33 m
@@ -533,7 +513,8 @@ def test_example_from_files(tmp_path):
     xcor = tmp_path / "xcordata.txt"
     with gzip.open(EXAMPLE / "IN/xcordata.txt.gz") as src, xcor.open("wb") as dst:
         shutil.copyfileobj(src, dst)
-    table = relocate_tables(
+    out, results = with_arrays(
+        relocate,
         io.read_evlist_inputs(EXAMPLE / "IN/evlist.txt", fmt=1),
         io.read_stlist_inputs(EXAMPLE / "IN/stlist.txt", fmt=1),
         read_vzmodel(EXAMPLE / "IN/vzmodel.txt", vp_vs_ratio=1.732),
@@ -542,14 +523,15 @@ def test_example_from_files(tmp_path):
     )
     original = io.read_catalog(EXAMPLE / "OUT/out.growclust_cat")
     clusters = io.read_clusters(EXAMPLE / "OUT/out.growclust_clust")
-    assert len(clusters) == len(original) == len(table) == 1616
+    assert len(clusters) == len(original) == len(out.events) == 1616
     assert (original["relocated"].sum(), original["cluster_size"].max()) == (734, 717)
     by_id = original.set_index("event_id").loc[clusters["event_id"]]
     np.testing.assert_array_equal(by_id["cluster"], clusters["cluster"])
     np.testing.assert_array_equal(by_id["cluster_size"], clusters["cluster_size"])
     np.testing.assert_array_equal(by_id["depth"], clusters["depth"])
     for name in ("cluster", "cluster_size", "n_pairs", "n_dt_p", "n_dt_s"):
-        np.testing.assert_array_equal(table[name], original[name])
+        np.testing.assert_array_equal(results["events"][name], original[name])
+    table = locations(out)
     dh = 111195.0 * np.hypot(
         table["latitude"] - original["latitude"],
         (table["longitude"] - original["longitude"]) * np.cos(np.radians(39.67)),

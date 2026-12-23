@@ -1029,7 +1029,8 @@ def object_kind(obj) -> str:
         return "tables"
     raise TypeError(
         "expected an ObsPy or pydantic Catalog or Event, EventTables, or a "
-        f"mapping of DataFrames, not {type(obj).__name__}"
+        f"mapping of DataFrames, not {type(obj).__name__} (read a file with "
+        "seis.io.read_events())"
     )
 
 

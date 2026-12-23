@@ -1,6 +1,6 @@
 """
-The size of a catalog and the result rows of `seis.locate.growclust`, on the
-shared event tables (`seis.core.tables`).
+GrowClust's arrays from event, station and differential-time tables, and the
+result rows from its arrays.
 """
 
 from __future__ import annotations
@@ -8,99 +8,183 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from seis.core import _warn
 from seis.core import tables as T
+from seis.core._checks import each, require_columns
+from seis.core._keys import keys
+from seis.core._relative import (
+    DT_OPTIONAL,
+    DT_REQUIRED,
+    check_differential_times,
+    dt_events,
+    events_table,
+    travel_time_differences,
+)
 from seis.core._uncertainty import MAD_LEVEL
+from seis.core.select import PHASE_CODES
+from seis.core.stations import at_sea_level, first_channels
+from seis.core.times import epoch_seconds
+from seis.warnings import (
+    DataSkippedWarning,
+    LocationFailedWarning,
+    MissingStationWarning,
+)
 
 PROGRAM = "growclust"
+#: Longest differential time (s), GrowClust's ``tdifmax``.
+MAX_DT = 30.0
 
 
-def n_events(catalog) -> int:
-    """The number of events of a catalog input, without reading them."""
-    if T.object_kind(catalog) != "tables":
-        return len(T.events_of(catalog))
-    if isinstance(catalog, T.EventTables):
-        return len(catalog.events)
-    events = catalog.get("events")
-    return 0 if events is None else len(events)
+def _correlations(dts: pd.DataFrame, fill_cc: float | None) -> np.ndarray:
+    """The correlation of each differential time, ``fill_cc`` where it has
+    none (a ``ValueError`` for None)."""
+    if "cc" in dts.columns:
+        cc = dts["cc"].to_numpy(np.float64)
+    else:
+        cc = np.full(len(dts), np.nan)
+    missing = np.isnan(cc)
+    if missing.any():
+        if fill_cc is None:
+            raise ValueError(
+                f"differential times.cc: missing in {missing.sum()} of {len(cc)} "
+                "rows: give fill_cc=1.0 to count them as fully correlated (as for "
+                "catalog times alone), or fill_cc=0.0 to rank them below measured "
+                "ones"
+            )
+        cc = np.where(missing, fill_cc, cc)
+    each("differential times.cc", cc, np.abs(cc) <= 1.0, "must lie in [-1, 1]")
+    return cc
 
 
-def _comment(row) -> str:
-    return (
-        f"GrowClust cluster {row.cluster} with {row.cluster_size} events; "
-        f"{row.n_pairs} pairs, {row.n_dt_p} P and {row.n_dt_s} S differential "
-        f"times; rms P {row.rms_p:.3f} s, rms S {row.rms_s:.3f} s"
-    )
-
-
-def notes(table: pd.DataFrame) -> pd.DataFrame:
-    """New ``events`` rows with a comment on each usable event that was not
-    relocated, from a result table of `relocate_tables()`."""
-    usable = table[["time", "latitude", "longitude", "depth"]].notna().all(axis=1)
-    left = table[usable & ~table["relocated"]]
-    return T.new_rows(
-        "events",
-        PROGRAM,
-        event_id=left["event_id"].to_numpy(dtype=object),
-        comments=[(f"GrowClust: not relocated ({r})",) for r in left["reason"]],
-    )
-
-
-def origin_rows(table: pd.DataFrame) -> pd.DataFrame:
+def inputs(tables: T.EventTables, channels: pd.DataFrame, differential_times, fill_cc):
     """
-    Build new ``origins`` rows from a result table of `relocate_tables()`.
-
-    Parameters
-    ----------
-    table : pandas.DataFrame
-        A result table of `seis.locate.growclust.relocate_tables()`.
-
-    Returns
-    -------
-    pandas.DataFrame
-        One ``origins`` row (`seis.core.tables.new_rows()`) per
-        relocated row: the location (depth in m below sea level),
-        ``depth_type`` "from location", the RMS residual as
-        ``standard_error``, the bootstrap MAD uncertainties (horizontal and
-        depth in m, time in s; NaN without them), depth and time at the
-        confidence level 50 (a MAD is the half-width of the central half of
-        the bootstrap locations; a Gaussian's is 0.6745 sigma), horizontal
-        without one (the quadrature sum of the east and north MADs, which
-        is no percentile of the horizontal offsets), seis's own ``cluster``,
-        ``cluster_size``, ``n_dt_p`` and ``n_dt_s``, and a comment with the
-        cluster number and size and the pair and differential-time counts
-        and residuals. Each becomes its event's preferred origin.
+    The events with an origin (``event_id``, ``time``, ``latitude``,
+    ``longitude``, ``depth``), the channel-table row of each station used,
+    and the binding's arrays, whose event and station numbers are rows of
+    those two. Work on whole columns: memory in proportion to the number
+    of differential times.
     """
-    rows = table[table["relocated"].to_numpy()]
-    h = rows["horizontal_uncertainty"].to_numpy(np.float64)
-    z = rows["depth_uncertainty"].to_numpy(np.float64)
-    t = rows["time_uncertainty"].to_numpy(np.float64)
+    events = events_table(tables)
+    located = events["time"].notna() & np.isfinite(
+        events[["latitude", "longitude", "depth"]]
+    ).all(axis=1)
+    _warn.skip_events(
+        "without a usable origin (time, latitude, longitude and depth)",
+        events["event_id"][~located],
+    )
+    events = events[located].reset_index(drop=True)
+    require_columns(differential_times, DT_REQUIRED, "differential times")
+    dts = check_differential_times(
+        differential_times.filter([*DT_REQUIRED, *DT_OPTIONAL])
+    )
+    dt = travel_time_differences(dts)
+    each(
+        "differential times.dt",
+        dt,
+        np.abs(dt) <= MAX_DT,
+        f"must be within {MAX_DT:g} s, less its origin_time_correction: take it out",
+    )
+    cc = _correlations(dts, fill_cc)
+    station_keys = keys(dts, "network", "station")
+    sites = at_sea_level(first_channels(channels, station_keys)).reset_index(drop=True)
+    station = pd.Index(keys(sites, "network", "station")).get_indexer(station_keys)
+    lost = dts[station < 0]
+    _warn.warn_events(
+        MissingStationWarning,
+        "without coordinates, their differential times left out",
+        lost["network"] + "." + lost["station"],
+        noun="station(s)",
+    )
+    event_1, event_2, known, unknown = dt_events(dts, events["event_id"])
+    _warn.warn_events(
+        DataSkippedWarning,
+        "not in the catalog or without a usable origin, their differential "
+        "times left out",
+        unknown,
+    )
+    keep = known & (station >= 0)
+    event_1, event_2 = event_1[keep], event_2[keep]
+    first, second = np.minimum(event_1, event_2), np.maximum(event_1, event_2)
+    pair, forward = first * len(events) + second, event_1 <= event_2
+    both = np.intersect1d(pair[forward], pair[~forward])
+    if len(both):
+        a, b = events["event_id"].iloc[list(divmod(int(both[0]), len(events)))]
+        raise ValueError(
+            f"differential times: the pair {a}, {b} is given in both orders: swap the "
+            "events of one and change the sign of its dt and origin_time_correction"
+        )
+    arrays = dict(
+        time=np.asarray(epoch_seconds(events["time"].to_numpy()), np.float64),
+        latitude=events["latitude"].to_numpy(),
+        longitude=events["longitude"].to_numpy(),
+        depth=events["depth"].to_numpy(),
+        station_latitude=sites["latitude"].to_numpy(np.float64),
+        station_longitude=sites["longitude"].to_numpy(np.float64),
+        event_1=event_1,
+        event_2=event_2,
+        station=station[keep].astype(np.int64),
+        phase=dts["phase"].map(PHASE_CODES).to_numpy(np.int64)[keep],
+        dt=dt[keep],
+        cc=cc[keep],
+    )
+    return events, sites, arrays
 
-    def at_mad(x):
-        # A median absolute deviation is the half-width of the central 50%.
-        return np.where(np.isfinite(x), MAD_LEVEL, np.nan)
 
-    return T.new_rows(
+def result_rows(events: pd.DataFrame, arrays: dict, out: dict, n_events: int) -> dict:
+    """
+    The new ``origins`` of the relocated ones of ``events``, those in a
+    cluster of two or more, and the ``events`` rows with a comment that says
+    why another was not, from the binding's event columns ``out``.
+
+    ``n_events`` is the size of the catalog, for the warning. An
+    uncertainty is a median absolute deviation, the half-width of the
+    central half of the bootstrap locations: confidence level 50. The
+    horizontal one has no level, as the hypotenuse of two of them.
+    """
+    ids = events["event_id"].to_numpy(dtype=object)
+    moved = out["cluster_size"] > 1
+    ev = pd.DataFrame(out)[moved].reset_index(drop=True)
+    shift = np.round(ev["time_offset"].to_numpy() * 1e9).astype("timedelta64[ns]")
+    horizontal = np.isfinite(ev["mad_h"])
+    origins = T.new_rows(
         "origins",
         PROGRAM,
-        event_id=rows["event_id"].to_numpy(dtype=object),
-        time=rows["time"].to_numpy("datetime64[ns]"),
-        latitude=rows["latitude"].to_numpy(np.float64),
-        longitude=rows["longitude"].to_numpy(np.float64),
-        depth=rows["depth"].to_numpy(np.float64),
+        event_id=ids[moved],
+        time=events["time"].to_numpy()[moved] + shift,
+        **ev[["latitude", "longitude", "depth"]],
         depth_type="from location",
-        standard_error=rows["standard_error"].to_numpy(np.float64),
-        horizontal_uncertainty=h,
-        preferred_description=np.where(
-            np.isfinite(h), "horizontal uncertainty", ""
-        ).astype(object),
-        # (hypot of two MADs: no confidence level)
-        depth_uncertainty=z,
-        depth_confidence_level=at_mad(z),
-        time_uncertainty=t,
-        time_confidence_level=at_mad(t),
-        **{
-            k: rows[k].to_numpy(dtype=np.float64)
-            for k in ("cluster", "cluster_size", "n_dt_p", "n_dt_s")
-        },
-        comments=[_comment(r) for r in rows.itertuples(index=False)],
+        standard_error=ev["rms"],
+        horizontal_uncertainty=ev["mad_h"],
+        preferred_description=np.where(horizontal, "horizontal uncertainty", ""),
+        depth_uncertainty=ev["mad_z"],
+        depth_confidence_level=ev["mad_z"].where(ev["mad_z"].isna(), MAD_LEVEL),
+        time_uncertainty=ev["mad_t"],
+        time_confidence_level=ev["mad_t"].where(ev["mad_t"].isna(), MAD_LEVEL),
+        **ev[["cluster", "cluster_size", "n_dt_p", "n_dt_s"]],
+        comments=[
+            f"GrowClust cluster {r.cluster} with {r.cluster_size} events; "
+            f"{r.n_pairs} pairs, {r.n_dt_p} P and {r.n_dt_s} S differential times; "
+            f"rms P {r.rms_p:.3f} s, rms S {r.rms_s:.3f} s"
+            for r in ev.itertuples()
+        ],
     )
+    used = np.isin(np.arange(len(ids)), [arrays["event_1"], arrays["event_2"]])
+    why = np.where(
+        used[~moved],
+        "no link to another event within the limits: see distmax, max_rms, "
+        "hshiftmax and vshiftmax",
+        "no usable differential times",
+    )
+    _warn.warn_events(
+        LocationFailedWarning,
+        f"of {n_events} not relocated (the events' comments say which)",
+        [f"{n} with {reason}" for reason, n in pd.Series(why).value_counts().items()],
+        count=len(why),
+    )
+    left = T.new_rows(
+        "events",
+        PROGRAM,
+        event_id=ids[~moved],
+        comments=[(f"GrowClust: not relocated ({reason})",) for reason in why],
+    )
+    return {"origins": origins, "events": left}

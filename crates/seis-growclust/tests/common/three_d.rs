@@ -262,7 +262,6 @@ pub fn volume(a: &Array3<f32>) -> TravelTimeGrid<'_> {
         kind: GridKind::Volume,
         origin: [-6.0, -6.0, 0.0],
         spacing: [0.25, 0.25, 0.5],
-        scale: 1.0,
     }
 }
 
@@ -279,7 +278,6 @@ pub fn distance(a: &Array3<f64>) -> TravelTimeGrid<'_> {
         kind: GridKind::Distance,
         origin: [0.0, 0.0, 0.0],
         spacing: [1.0, 0.25, 0.5],
-        scale: 1.0,
     }
 }
 

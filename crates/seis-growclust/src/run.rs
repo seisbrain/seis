@@ -2,23 +2,19 @@
 
 use ndarray::ArrayView1;
 use rayon::prelude::*;
-use seis_check::checked_product;
+use seis_check::{checked_product, each};
 use seis_core::rng::Rng;
 use seis_core::units::in_m;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::cluster::{Catalog, ClusterResult, Merge, grow_clusters, similarity};
-use crate::config::{Config, Datum, MAX_BOOT_VALUES, SampleType};
+use crate::config::{Config, Datum, MAX_BOOT_VALUES, MIN_BOOT, SampleType};
 use crate::data::{DiffTimes, Events, PairData, Stations, select_pairs};
 use crate::error::{GrowClustError, Result};
 use crate::geo::{DEGKM, flat_km, flat_xy_km};
 use crate::stats::{mad, mean, mean_std};
 use crate::velocity::{Phase, TravelTimeTables, VelocityModel};
 
-/// Fewest bootstrap resamples for which the original computes
-/// uncertainties (GrowClust3D's `compute_bootstats` needs 2; see
-/// `cartesian::MIN_BOOT_3D`).
-const MIN_BOOT_FORTRAN: usize = 3;
 /// Fewest observations of an event pair in a bootstrap resample for the
 /// pair to be used (the original requires three).
 const MIN_BOOT_PAIR_OBS: usize = 3;
@@ -376,8 +372,9 @@ pub(crate) fn n_clusters_min(csize: &[usize]) -> [usize; 6] {
     n
 }
 
-/// Validate the parameters and inputs of a run and bound the bootstrap
-/// size (`nboot` times the number of events).
+/// Validate the parameters and inputs of a run, with no differential time
+/// larger than `tdifmax` in magnitude, and bound the bootstrap size (`nboot`
+/// times the number of events).
 pub(crate) fn check_run_inputs(
     events: &Events,
     stations: &Stations,
@@ -388,28 +385,34 @@ pub(crate) fn check_run_inputs(
     events.validate()?;
     stations.validate()?;
     dts.validate(events.len(), stations.len())?;
+    let rule = format!("must be within tdifmax, {} s: take it out", cfg.tdifmax);
+    each("differential_times.dt", dts.dt, &rule, |t| {
+        t.abs() <= cfg.tdifmax
+    })?;
     checked_product(
-        "nboot x number of events",
+        "n_bootstrap x number of events",
         &[cfg.nboot, events.len()],
         MAX_BOOT_VALUES,
     )?;
     Ok(())
 }
 
-/// Check the selected differential times: at most 2^32 - 1 for the
-/// bootstrap counts, and none larger than `tdifmax` in magnitude.
-pub(crate) fn check_pairs(pairs: &PairData, cfg: &Config) -> Result<()> {
+/// Error if no differential time of `dts` is good, or `pairs`, those selected
+/// of them, has more than 2^32 - 1 for the bootstrap counts.
+pub(crate) fn check_pairs(pairs: &PairData, dts: &DiffTimes, cfg: &Config) -> Result<()> {
+    if pairs.n_good == 0 && !dts.is_empty() {
+        return Err(GrowClustError::Inconsistent(format!(
+            "no differential time is good: none has a cc of at least min_good_cc, {} (fill_cc \
+             where it has none), and a station within delmax, {} m, of its pair of events",
+            cfg.rmin,
+            in_m(cfg.delmax)
+        )));
+    }
     if cfg.nboot > 0 && pairs.obs.len() > u32::MAX as usize {
         return Err(GrowClustError::param(
-            "nboot",
+            "n_bootstrap",
             "the bootstrap supports at most 2^32 - 1 differential times",
         ));
-    }
-    if let Some(t) = pairs.obs.tdif.iter().find(|t| t.abs() > cfg.tdifmax) {
-        return Err(GrowClustError::Inconsistent(format!(
-            "differential time {t} s exceeds tdifmax {} s",
-            cfg.tdifmax
-        )));
     }
     Ok(())
 }
@@ -426,7 +429,7 @@ pub(crate) fn check_table_extent(
     if max_dist > del_max {
         return Err(GrowClustError::Inconsistent(format!(
             "station distance {} m exceeds the travel-time table's last distance {} m: \
-             extend max_distance",
+             extend tt_del1",
             in_m(max_dist),
             in_m(del_max)
         )));
@@ -435,7 +438,7 @@ pub(crate) fn check_table_extent(
     if max_dep > dep_max {
         return Err(GrowClustError::Inconsistent(format!(
             "event depth {} m (below the datum) exceeds the travel-time table's last depth \
-             {} m: extend max_depth",
+             {} m: extend tt_dep1",
             in_m(max_dep),
             in_m(dep_max)
         )));
@@ -523,7 +526,7 @@ fn relocate_cancellable(
     let max_dep = dep.iter().copied().fold(f64::NEG_INFINITY, f64::max);
 
     let pairs = select_pairs(events, stations, dts, cfg);
-    check_pairs(&pairs, cfg)?;
+    check_pairs(&pairs, dts, cfg)?;
     let max_dist = pairs.obs.dist.iter().copied().fold(0.0, f64::max);
     check_table_extent(tables, max_dist, max_dep)?;
     let dep_min = tables.p.depth[0];
@@ -606,7 +609,7 @@ fn relocate_cancellable(
         ev.z_km.push(main.dep[q] - main.cdep[c]);
     }
     let bootstrap = match resamples {
-        Some(b) => Some(bootstrap_stats(b?, cfg, &mut ev)),
+        Some(b) => Some(bootstrap_stats(b?, &mut ev)),
         None => None,
     };
 
@@ -727,9 +730,11 @@ pub(crate) fn run_resamples(
     Ok(b)
 }
 
-/// Bootstrap statistics of one event over the resamples: means, standard
-/// deviations and MADs of (h1, h2, depth, time), and the mean, smallest
-/// and largest cluster size.
+/// Bootstrap statistics of one event: means of (h1, h2, depth), and the
+/// mean, smallest and largest cluster size, over all resamples; standard
+/// deviations and MADs of (h1, h2, depth, time) over those that relocated
+/// it, NaN for fewer than [`MIN_BOOT`]. In the others the event is alone, at
+/// its catalog location: that says nothing of the error of a relocation.
 pub(crate) struct EventStats {
     pub mean: [f64; 3],
     pub se: [f64; 4],
@@ -753,14 +758,20 @@ pub(crate) fn event_stats(b: &Bootstrap, nq: usize) -> Vec<EventStats> {
                 column(&b.time_offset),
             );
             let sizes = (0..nb).map(|k| b.cluster_size[k * nq + q]);
-            let (m1, s1) = mean_std(&h1);
-            let (m2, s2) = mean_std(&h2);
-            let (md, sd) = mean_std(&dep);
-            let (_, st) = mean_std(&tim);
+            let moved = [&h1, &h2, &dep, &tim].map(|v| -> Vec<f64> {
+                let all = v.iter().zip(sizes.clone());
+                all.filter(|(_, n)| *n > 1).map(|(v, _)| *v).collect()
+            });
+            let of_moved = |stat: fn(&[f64]) -> f64| {
+                moved.each_ref().map(|v| match v.len() {
+                    MIN_BOOT.. => stat(v),
+                    _ => f64::NAN,
+                })
+            };
             EventStats {
-                mean: [m1, m2, md],
-                se: [s1, s2, sd, st],
-                mad: [mad(&h1), mad(&h2), mad(&dep), mad(&tim)],
+                mean: [mean(&h1), mean(&h2), mean(&dep)],
+                se: of_moved(|v| mean_std(v).1),
+                mad: of_moved(mad),
                 size_mean: sizes.clone().sum::<i64>() as f64 / nb as f64,
                 size_min: sizes.clone().min().unwrap_or(0),
                 size_max: sizes.max().unwrap_or(0),
@@ -796,7 +807,7 @@ fn resample_all(
 }
 
 /// The per-event statistics of the resamples `b`, written into `ev`.
-fn bootstrap_stats(mut b: Bootstrap, cfg: &Config, ev: &mut RelocatedEvents) -> Bootstrap {
+fn bootstrap_stats(mut b: Bootstrap, ev: &mut RelocatedEvents) -> Bootstrap {
     let nq = ev.lat.len();
     for (q, st) in event_stats(&b, nq).into_iter().enumerate() {
         b.lat_mean.push(st.mean[0]);
@@ -805,8 +816,7 @@ fn bootstrap_stats(mut b: Bootstrap, cfg: &Config, ev: &mut RelocatedEvents) -> 
         b.size_mean.push(st.size_mean);
         b.size_min.push(st.size_min);
         b.size_max.push(st.size_max);
-        let relocated = ev.n_dt_p[q] + ev.n_dt_s[q] >= 1 && st.size_max >= 2;
-        if cfg.nboot >= MIN_BOOT_FORTRAN && relocated {
+        if ev.cluster_size[q] > 1 {
             let ([se_y, se_x, se_z, se_t], [mad_y, mad_x, mad_z, mad_t]) = (st.se, st.mad);
             let cosq = ev.lat[q].to_radians().cos();
             ev.se_h[q] = ((se_x * cosq).powi(2) + se_y * se_y).sqrt() * DEGKM;
@@ -988,7 +998,7 @@ pub(crate) mod tests {
                     assert_eq!(
                         e.to_string(),
                         "position outside the travel-time table (distance 8499.144 m, depth \
-                         21150 m below the datum); extend max_distance or max_depth"
+                         21150 m below the datum); extend tt_del1 or tt_dep1"
                     );
                 }
             }
@@ -1134,7 +1144,7 @@ pub(crate) mod tests {
         let tables = setup(&cfg());
         let d = Data::new(&tables, 6.0);
         for (nboot, samp) in [
-            (2, SampleType::Global),
+            (3, SampleType::Global),
             (5, SampleType::PerPair),
             (5, SampleType::Global),
         ] {
@@ -1149,13 +1159,33 @@ pub(crate) mod tests {
             assert_eq!(b.size_max[4], 1);
             // the isolated event never gets uncertainties
             assert!(out.events.mad_h[4].is_nan());
-            if nboot < MIN_BOOT_FORTRAN {
-                assert!(out.events.se_h[0].is_nan());
-            } else {
-                assert!(out.events.se_h[0] >= 0.0 && out.events.mad_z[0] >= 0.0);
-                assert!(b.size_mean[0] >= 1.0 && b.size_min[0] <= b.size_max[0]);
-            }
+            assert!(out.events.se_h[0] >= 0.0 && out.events.mad_z[0] >= 0.0);
+            assert!(b.size_mean[0] >= 1.0 && b.size_min[0] <= b.size_max[0]);
         }
+    }
+
+    /// Two events in five resamples: the first is relocated in three of
+    /// them, the second in two.
+    #[test]
+    fn uncertainties_count_the_resamples_that_relocated_the_event() {
+        let depth = vec![9.0, 9.0, 7.0, 7.0, 9.0, 9.0, 6.0, 8.0, 5.0, 9.0];
+        let b = Bootstrap {
+            nboot: 5,
+            lat: depth.clone(),
+            lon: depth.clone(),
+            time_offset: depth.clone(),
+            depth,
+            cluster_size: vec![1, 1, 2, 2, 1, 1, 2, 2, 3, 1],
+            ..Bootstrap::default()
+        };
+        let [three, two] = &event_stats(&b, 2)[..] else {
+            panic!()
+        };
+        // depths 7, 6 and 5, where all five have median 7 and MAD 2
+        assert_eq!((three.mad, three.se), ([1.0; 4], [1.0; 4]));
+        assert_eq!((three.mean[2], three.size_mean), (7.2, 1.8));
+        assert!(two.mad.iter().chain(&two.se).all(|v| v.is_nan()));
+        assert_eq!(two.mean[2], 8.4);
     }
 
     #[test]
@@ -1217,7 +1247,25 @@ pub(crate) mod tests {
         // differential time beyond tdifmax (either sign)
         let mut x = Data::new(&tables, 6.0);
         x.dt[3] = -31.0;
-        assert!(inconsistent(x.run(&tables, &cfg)));
+        // in a pair that is not selected too
+        for ngoodmin in [0, 1000] {
+            let c = Config {
+                ngoodmin,
+                ..cfg.clone()
+            };
+            let e = x.run(&tables, &c).unwrap_err().to_string();
+            assert!(e.contains("dt[3]: must be within tdifmax, 30 s"), "{e}");
+        }
+        // no good time: correlations too small, or stations too far
+        for (rmin, delmax) in [(1.1, 80.0), (0.6, 0.08)] {
+            let c = Config {
+                rmin,
+                delmax,
+                ..cfg.clone()
+            };
+            let e = d.run(&tables, &c).unwrap_err().to_string();
+            assert!(e.contains(&format!("min_good_cc, {rmin} (fill_cc")), "{e}");
+        }
         // origin-time correction beyond 50 s (the original stops)
         let mut x = Data::new(&tables, 6.0);
         x.dt.iter_mut().take(16).for_each(|t| *t += 120.0);
@@ -1240,7 +1288,7 @@ pub(crate) mod tests {
         assert_eq!(
             message(d.run(&setup(&datum), &datum)),
             "inconsistent input: event depth 7150 m (below the datum) exceeds the travel-time \
-             table's last depth 7000 m: extend max_depth"
+             table's last depth 7000 m: extend tt_dep1"
         );
         // station beyond the table
         let small = Config {
@@ -1250,7 +1298,7 @@ pub(crate) mod tests {
         assert_eq!(
             message(d.run(&setup(&small), &small)),
             "inconsistent input: station distance 37796.859 m exceeds the travel-time table's \
-             last distance 20000 m: extend max_distance"
+             last distance 20000 m: extend tt_del1"
         );
         // event below the table
         let shallow = Config {

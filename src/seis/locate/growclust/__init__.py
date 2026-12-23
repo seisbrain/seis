@@ -1,44 +1,16 @@
 """
-GrowClust (Trugman & Shearer, 2017) and GrowClust3D (Trugman et al., 2023)
-relative relocation from differential times.
+GrowClust (Trugman & Shearer, 2017) and GrowClust3D (Trugman et al., 2023):
+relocation of events relative to each other from differential times.
 
-`relocate_tables()` works on plain tables (events, stations,
-differential times) and returns a result table; `relocate()` wraps it
-for catalogs (ObsPy, pydantic, or the shared event tables of
-`seis.core.tables`); `relocate_arrays()` takes numpy arrays.
-GrowClust3D takes travel-time grids of `seis.core.grid` (e.g. from
-`seis.locate.nonlinloc.travel_time_grids()` of a 3D velocity model, in the
-frame of their `seis.core.proj.Projection`).
-`seis.locate.growclust.io` reads GrowClust's own input files into those
-tables. Lengths are in m and velocities in m/s throughout (tables,
-catalogs, arrays and keywords).
+`relocate()` takes a catalog and gives one back; `SETTINGS` has the names and
+defaults of its rarely used ``settings``. `seis.locate.growclust.io` reads
+GrowClust's own files.
 """
 
 from seis.locate.growclust import io
-from seis.locate.growclust.core import (
-    DEFAULTS,
-    LIMITS,
-    RESULT_COLUMNS,
-    TravelTimeTables,
-    relocate,
-    relocate_arrays,
-    relocate_tables,
-    table_grid,
-    travel_time_tables,
-)
+from seis.locate.growclust.core import SETTINGS, relocate
 
 #: What to cite for anything used from this package (`seis.citations`).
 __cite__ = ("trugman2017", "trugman2023")
 
-__all__ = [
-    "DEFAULTS",
-    "LIMITS",
-    "RESULT_COLUMNS",
-    "TravelTimeTables",
-    "io",
-    "relocate",
-    "relocate_arrays",
-    "relocate_tables",
-    "table_grid",
-    "travel_time_tables",
-]
+__all__ = ["SETTINGS", "io", "relocate"]

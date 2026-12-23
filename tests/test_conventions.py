@@ -353,7 +353,7 @@ def table_columns() -> dict[str, list[str]]:
 
 def array_runs():
     """``(name, spied, function, options)``: a catalog function on the example
-    data, the ``_arrays`` call whose result it reads, and its options where it
+    data, the call whose arrays it reads, and its options where it
     takes the example's differential times, else None."""
     import seis.locate.growclust as grow
     import seis.locate.hypodd as hdd
@@ -371,7 +371,7 @@ def array_runs():
         ("nonlinloc", "seis.locate.nonlinloc.core._locate", nll.locate, None),
         (
             "growclust",
-            "seis.locate.growclust.core.relocate_arrays",
+            "seis._seis.growclust.relocate",
             grow.relocate,
             {"fill_cc": 1.0},
         ),
@@ -532,7 +532,7 @@ def test_datum_keywords_have_a_datum_row():
             continue
         if "datum" in params:
             programs.add(name.split(".")[-2])
-    assert {"greens", "growclust", "taup"} <= programs
+    assert {"greens", "isola", "taup"} <= programs
     missing = [p for p in sorted(programs) if not any(p in row for row in rows)]
     assert not missing, f"no row in the Datum table of conventions.qmd: {missing}"
 

@@ -458,6 +458,7 @@ mod tests {
             },
             slat: vec![0.0],
             slon: vec![0.0],
+            ..PairData::default()
         };
         let cfg = Config::default();
         let r = similarity(&pairs, None, &cfg, 1);

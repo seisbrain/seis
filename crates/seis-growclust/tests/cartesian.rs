@@ -111,15 +111,6 @@ fn bootstrap_is_thread_independent_and_bounded() {
         assert!(a.events.se_z[q].is_finite() && a.events.se_z[q] < 0.3);
         assert!(boot.size_min[q] >= 1 && boot.size_max[q] <= 8);
     }
-    // One resample: no statistics (GrowClust3D needs nboot > 1).
-    let one = sc
-        .run(
-            TravelTimeModel::Grids(&grids),
-            &Config { nboot: 1, ..cfg },
-            &opts,
-        )
-        .unwrap();
-    assert!(one.events.mad_h.iter().all(|v| v.is_nan()));
     // Per-pair resampling also runs.
     let per_pair = Config {
         samp_type: seis_growclust::SampleType::PerPair,
@@ -252,7 +243,6 @@ fn shallow_events_and_grid_edges() {
                 kind: GridKind::Volume,
                 origin: [-6.0, -6.0, 2.0],
                 spacing: [0.25, 0.25, 0.5],
-                scale: 1.0,
             })
             .collect(),
         p: vec![None; n_sta],
@@ -317,8 +307,8 @@ fn input_checks() {
     missing.p[3] = None;
     assert!(fails(&missing, &cfg, &opts).contains("no travel-time grid"));
     let mut bad_grid = ok.clone();
-    bad_grid.grids[0].scale = f64::NAN;
-    assert!(fails(&bad_grid, &cfg, &opts).contains("scale"));
+    bad_grid.grids[0].spacing[1] = f64::NAN;
+    assert!(fails(&bad_grid, &cfg, &opts).contains("spacing"));
     let narrow = Array3::from_shape_fn((1, 5, 41), |(_, j, k)| j as f64 + k as f64);
     let too_short = StationGrids {
         grids: vec![distance(&narrow)],
@@ -338,7 +328,7 @@ fn input_checks() {
         nboot: seis_growclust::MAX_BOOT_VALUES,
         ..cfg.clone()
     };
-    assert!(fails(&ok, &boot, &opts).contains("nboot"));
+    assert!(fails(&ok, &boot, &opts).contains("n_bootstrap"));
 
     // Tables: distance and depth limits.
     let depth = [0.0, 40.0];
@@ -351,7 +341,7 @@ fn input_checks() {
     let e = sc
         .run(TravelTimeModel::Tables(&t), &cfg, &opts)
         .unwrap_err();
-    assert!(e.to_string().contains("extend max_distance"), "{e}");
+    assert!(e.to_string().contains("extend tt_del1"), "{e}");
     let shallow = Config {
         tt_dep1: 5.0,
         ..cfg.clone()
@@ -361,7 +351,7 @@ fn input_checks() {
     let e = sc
         .run(TravelTimeModel::Tables(&t), &cfg, &opts)
         .unwrap_err();
-    assert!(e.to_string().contains("extend max_depth"), "{e}");
+    assert!(e.to_string().contains("extend tt_dep1"), "{e}");
 
     // No events at all.
     let empty: [f64; 0] = [];
@@ -388,7 +378,7 @@ fn input_checks() {
         },
         TravelTimeModel::Grids(&StationGrids::default()),
         &projection(),
-        &Config { nboot: 2, ..cfg },
+        &Config { nboot: 3, ..cfg },
         &opts,
     )
     .unwrap();

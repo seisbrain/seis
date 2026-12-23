@@ -85,13 +85,14 @@ OPTIONS = {
     "guide": "points (period, velocity) that the curve passes",
     "horizontal_spacing": "horizontal spacing of what is searched (m)",
     "lag_window": "the lags that are compared, from and to (s)",
+    "margin": "how far outside the outermost stations is searched (m)",
     "max_depth": "largest depth that is searched or computed (m)",
     "max_distance": "largest distance (m)",
     "max_dvv": "largest relative change of velocity that is searched",
     "max_over_std": "largest sample of a window in standard deviations of its channel",
+    "max_residual": "how far a pick may be from its predicted time (s)",
     "max_rms": "largest RMS residual that is accepted (s)",
     "max_station_distance": "farthest station that is used (m)",
-    "max_time_spread": "how far the picks of an event may be from agreeing (s)",
     "min_depth": "top of what is searched (m below sea level)",
     "min_good_cc": "correlation from which a time is good; the others are used too",
     "min_height": "least height of a peak",
@@ -105,7 +106,7 @@ OPTIONS = {
     "phases": "the phases that are computed",
     "projection": "map projection of the frame",
     "receiver_depth": "depth of the receiver (m)",
-    "search_radius": "how far around the stations is searched (m)",
+    "search_radius": "half the width of the grid of trial sources (m)",
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
     "side": "the lags of a correlation that are used: causal, acausal or both",
@@ -222,6 +223,33 @@ def test_a_wrong_setting_is_an_error(path):
     with pytest.raises(ValueError, match="no 'bogus'; there are") as error:
         function(**call, settings={"bogus": 1})
     assert all(name in str(error.value) for name in settings)
+
+
+#: The functions with settings that don't say where one given as a keyword goes.
+PLAIN = {
+    "seis.dvv.dtw",
+    "seis.dvv.mwcs",
+    "seis.dvv.stretching",
+    "seis.dvv.wcc",
+    "seis.locate.growclust.relocate",
+    "seis.surface.dispersion",
+    "seis.surface.dispersion_energy",
+    "seis.surface.invert_dispersion",
+    "seis.surface.measure_dispersion",
+    "seis.surface.sensitivity",
+}
+
+
+@pytest.mark.parametrize("path", PROGRAMS)
+def test_a_setting_as_a_keyword(path):
+    """The error says that it goes in ``settings``."""
+    function, settings = found(path), settings_of(path.rpartition(".")[0])
+    if "settings" not in parameters(function):
+        return
+    name = next(iter(settings))
+    says = f"{name} is no option of {function.__name__}.*it goes in settings"
+    with pytest.raises(TypeError, match="unexpected" if path in PLAIN else says):
+        function(**{name: settings[name]})
 
 
 @pytest.mark.parametrize("package", PACKAGES)

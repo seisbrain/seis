@@ -23,7 +23,7 @@ Relocation and focal mechanisms are optional and independent: HASH takes located
 | Pick without a trained model | [Classic pickers](pick.qmd) | STA/LTA, FilterPicker and Baer pick P on vertical components; AR-AIC picks P and S on three. You choose the filter and the thresholds |
 | Find small earthquakes near known ones | [Subspace detection](detect.qmd) | Records of the known events, whose waveforms it looks for; finds events too small to be picked, and only such as look like known ones |
 | Associate picks in a layered model | [Octo](octo.qmd) | An octree search of the whole volume |
-| Associate picks in a layered model, with a grid search | [REAL](real.qmd) | A grid search around the station of each P pick, with LOC-FLOW's defaults for machine-learning picks |
+| Associate picks in a layered model, with a grid search | [REAL](real.qmd) | A grid search around the station of each P pick, with defaults for machine-learning picks |
 | Locate events in a layered model | [Hypoinverse](hypoinverse.qmd) | Damped least squares: fast, with residuals and quality grades |
 | Map location uncertainty, or locate in a 3D model | [NonLinLoc](nonlinloc.qmd) | A probability density over the search volume, which can be asymmetric or have several peaks; travel-time grids cost time |
 | Relocate clusters with cross-correlation times, or in a 3D model | [GrowClust](growclust.qmd) | Hierarchical clustering of differential times you supply (catalog times are one call) |

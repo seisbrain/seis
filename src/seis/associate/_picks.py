@@ -137,7 +137,8 @@ def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
     arrival or have no time, one for rejected picks, one
     `seis.warnings.MissingStationWarning` for stations without coordinates,
     and one `seis.warnings.AdjustedWarning` for those without an elevation,
-    taken at sea level.
+    taken at sea level. ``ValueError`` where different picks have one
+    ``resource_id``, by which the arrivals find their picks.
     """
     require_columns(picks, ("network", "station", "phase_hint", "time"), "picks")
     picks = picks.reset_index(drop=True)
@@ -169,6 +170,15 @@ def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
         noun="station(s) with picks",
     )
     use = candidate & located
+    if "resource_id" in picks:
+        used = picks[["resource_id"]].assign(key=key, kind=kind, time=ns)[use]
+        used = used.dropna().drop_duplicates()
+        ids = used["resource_id"][used["resource_id"] != ""]
+        if ids.duplicated().any():
+            raise ValueError(
+                "picks: different picks have one resource_id, "
+                f"{ids[ids.duplicated()].iloc[0]!r}"
+            )
     return Prepared(
         picks=picks.assign(time=ns),
         kind=kind,

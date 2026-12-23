@@ -228,7 +228,7 @@ PROGRAMS = {
         verb="associate",
         data=_association_data,
         call=lambda f, x, d, **kw: f(x, d.inventory, d.model, **kw),
-        bad=(dict(max_time_spread=-1.0), "max_time_spread"),
+        bad=(dict(max_residual=-1.0), "max_residual"),
         summary=origins,
         defaults="SETTINGS",
         skip={
@@ -258,7 +258,7 @@ PROGRAMS = {
         call=lambda f, x, d, **kw: f(
             x, d.inventory, d.model, **{"search_radius": 40e3} | kw
         ),
-        bad=(dict(max_time_spread=-1.0), "max_time_spread"),
+        bad=(dict(max_rms=-1.0), "max_rms"),
         summary=origins,
         defaults="SETTINGS",
         skip={

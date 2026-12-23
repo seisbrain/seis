@@ -106,12 +106,12 @@ class TestReal:
         ds, picks = synthetic(n_events=1, seed=8, pick_noise=0.35)
         out, said = run(associate, picks, ds.inventory)
         assert len(out.events) == 0
-        message = "1 of 1 candidate events left out: spread of the origin times"
+        message = "1 of 1 candidate events left out: origin times of the picks apart"
         assert said[EventSkippedWarning].startswith(message)
-        assert len(associate(picks, ds.inventory, max_time_spread=0.55).events) == 1
+        assert len(associate(picks, ds.inventory, max_rms=0.55).events) == 1
         ds, picks = synthetic(n_events=1)
         for spread in (0.4, 2.0):
-            options = {"max_time_spread": spread, "settings": {"gap": 10}}
+            options = {"max_rms": spread, "settings": {"gap": 10}}
             out, said = run(associate, picks, ds.inventory, **options)
             assert len(out.events) == 0 and said == {}
 
@@ -119,7 +119,7 @@ class TestReal:
         ds, picks = synthetic(n_events=12, n_stations=16, seed=0, pick_noise=0.3)
         out, said = run(associate, picks, ds.inventory)
         assert len(out.events) == 11
-        message = "1 of 12 candidate events left out: spread of the origin times"
+        message = "1 of 12 candidate events left out: origin times of the picks apart"
         assert said[EventSkippedWarning].startswith(message)
 
     def test_depths_in_km(self):
@@ -143,11 +143,11 @@ class TestReal:
             assert len(out.events) == 0
             assert said == {
                 EventSkippedWarning: "5 of 5 candidate events left out: nearest "
-                "station beyond nxd times the stations' extent: 5"
+                "station beyond nxd times max_station_distance: 5"
             }
 
     def test_events_of_a_wide_network(self):
-        """A grid too coarse for the default `max_time_spread`."""
+        """A grid too coarse for the default `max_rms`."""
         ds, picks = synthetic(
             n_events=10, n_stations=24, station_radius=300e3, event_radius=150e3
         )
@@ -156,9 +156,9 @@ class TestReal:
         assert n < 9
         message = said.pop(EventSkippedWarning)
         assert f"of {n + int(message.split()[0])} candidate events" in message
-        assert "spread of the origin times above max_time_spread" in message
+        assert "origin times of the picks apart by more than max_rms" in message
         assert "nxd" not in message
-        options = {"search_radius": 200e3, "max_time_spread": 2.0}
+        options = {"search_radius": 200e3, "max_rms": 2.0}
         out, said = run(associate, picks, ds.inventory, **options)
         assert len(out.events) == 10 and EventSkippedWarning not in said
 

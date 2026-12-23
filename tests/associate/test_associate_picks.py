@@ -190,7 +190,25 @@ def two_sensors():
     ds = make_synthetic(n_events=4, n_stations=16, model=model)
     picks = ds.catalog.picks.drop(columns="event_id")
     late = picks["time"] + pd.Timedelta("20ms")
-    return ds, picks, picks.assign(location="20", time=late)
+    ids = picks["resource_id"] + "/20"
+    return ds, picks, picks.assign(location="20", time=late, resource_id=ids)
+
+
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_different_picks_with_one_id(program, two_sensors):
+    """Its arrivals could be of either; a repeated row and missing ids are
+    fine."""
+    ds, one, _ = two_sensors
+    name = one["resource_id"].iloc[0]
+    twice = one.assign(resource_id=[name, name, *one["resource_id"][2:]])
+    with pytest.raises(ValueError, match=f"different picks have one.*{name}"):
+        PROGRAMS[program](twice, ds)
+    for picks in (
+        one.iloc[[0, *range(len(one))]],
+        one.assign(resource_id=None),
+        one.assign(resource_id=""),
+    ):
+        assert len(PROGRAMS[program](picks, ds).events) == 4
 
 
 @pytest.mark.parametrize("program", PROGRAMS)

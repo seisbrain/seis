@@ -618,7 +618,7 @@ def moment_tensors(
         For stations not used, a warning for each reason: without three
         components, with records that do not cover the window or have a
         gap in it, at another sampling rate than most of the event's
-        stations, or (``covariance="noise"``) without the noise before
+        usable stations, or (``covariance="noise"``) without the noise before
         the window; for the instruments of a used station that are not
         used; and for the station whose shorter noise cuts the others'
         when ``noise_duration`` is None.

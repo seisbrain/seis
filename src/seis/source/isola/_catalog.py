@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -240,7 +241,7 @@ def _select(
 ):
     """
     One instrument's window of ``n`` samples: the first three lanes, one per
-    component in their order, at the sampling rate ``rate`` that cover it
+    component by `Lanes.rank()`, at the sampling rate ``rate`` that cover it
     (with ``noise``, and the noise of `records()` before it) and align within
     `ALIGNMENT` samples. The most samples to take before it, and the lanes
     with the sample and time each starts at (`_window()`), or None. Lanes are
@@ -251,6 +252,8 @@ def _select(
         before = round(noise_duration * rate)
     elif noise:
         before, more = n, (NOISE_WINDOWS - 1) * n
+    # (what is taken before the window: the noise, and a window for the median)
+    reach = origin_ns - round(max(before + more, n) / rate * 1e9), origin_ns
     covering = [
         [
             (k, *w)
@@ -260,6 +263,8 @@ def _select(
         ]
         for c in COMPONENTS
     ]
+    for of in covering:
+        of.sort(key=lambda window: lanes.rank(window[0], reach))
     for trio in itertools.product(*covering):
         starts = [start for *_, start in trio]
         if (
@@ -344,7 +349,7 @@ def records(
     """
     The usable records of an event: every station of ``lanes`` (or of
     ``settings``) with coordinates and three components covering the window
-    at the sampling rate that the most stations have (the lower of two that
+    at the sampling rate that the most of them have (the lower of two that
     as many have), the window's length ``window_length`` (s)
     or ``window_samples``, or with ``epicentre`` (latitude, longitude) more, as
     far as every record goes, for the S waves (`SLOWEST_S`) of the farthest
@@ -407,8 +412,24 @@ def records(
         if not rates or not same_rate(rate, rates[-1]):
             rates.append(rate)
     at_rate = {rate: windows(rate, noise, noise_duration) for rate in rates}
-    # the rate of the most stations, the lower of two, whatever their order
-    rate = max(rates, key=lambda r: (len(at_rate[r]), -r), default=np.nan)
+    # the three components of a station need a position, and the same one
+    every = [(r, key) for r in rates for key in at_rate[r]]
+    trios = [[k for k, *_ in at_rate[r][key][1][1]] for r, key in every]
+    ids = pd.DataFrame(lanes.codes(np.array(trios, dtype=np.int64).ravel()))
+    at = np.full(len(ids), origin_ns, dtype="datetime64[ns]")
+    receivers = lookup.resolve(ids, at).reshape(-1, 3)
+    whole = (receivers >= 0).all(axis=1)
+    split = split_positions(
+        np.repeat(np.flatnonzero(whole), 3),
+        lookup.channels.iloc[receivers[whole].ravel()],
+    )
+    fault = {every[i]: missing_stations for i in np.flatnonzero(~whole)}
+    fault |= {every[i]: split_stations for i in split}
+    receiver = dict(zip(every, receivers[:, 0].tolist(), strict=True))
+    # the rate of the most stations that can be used, the lower of two, whatever
+    # their order
+    usable = Counter(r for r, key in every if (r, key) not in fault)
+    rate = max(rates, key=lambda r: (usable[r], -r), default=np.nan)
     chosen = at_rate.get(rate, {})
     quiet = {key for r in rates for key in windows(r, False, None)} if noise else set()
     for key in known:
@@ -419,7 +440,10 @@ def records(
             if rest:
                 leave_out(OTHER_SENSOR, key, f": {', '.join(rest.values())}")
         elif other := [r for r in rates if key in at_rate[r]]:
-            leave_out(OTHER_RATE, key, f": {other[0]:g} Hz, not {rate:g} Hz")
+            if well := [r for r in other if (r, key) not in fault]:
+                leave_out(OTHER_RATE, key, f": {well[0]:g} Hz, not {rate:g} Hz")
+            else:
+                fault[other[0], key].append(f"{'.'.join(key)} ({event_id})")
         elif key in quiet:
             missing_noise.append(f"{'.'.join(key)} ({event_id})")
         else:
@@ -437,24 +461,12 @@ def records(
     lanes.check_codes(taken)
     advice = f'give the motion of the records (now motion="{motion}")'
     lanes.check_units(taken, (MOTION[motion],), advice)
-    ids = pd.DataFrame(lanes.codes(taken))
-    at = np.full(len(ids), origin_ns, dtype="datetime64[ns]")
-    receivers = lookup.resolve(ids, at).reshape(-1, 3)
-    # the three components must be at one position too
-    whole = (receivers >= 0).all(axis=1)
-    names = np.array([".".join(key) for key in chosen], dtype=object)
-    split = split_positions(
-        np.repeat(names[whole], 3), lookup.channels.iloc[receivers[whole].ravel()]
-    )
-    split_stations.extend(f"{name} ({event_id})" for name in split)
     rows, kept = [], []
-    for name, (_, window), rx in zip(names, chosen.values(), receivers, strict=True):
-        if name in split:
+    for key, (_, window) in chosen.items():
+        if (rate, key) in fault:
+            fault[rate, key].append(f"{'.'.join(key)} ({event_id})")
             continue
-        if (rx < 0).any():
-            missing_stations.append(f"{name} ({event_id})")
-            continue
-        rows.append(rx[0])
+        rows.append(receiver[rate, key])
         kept.append(window)
     if not rows:
         return None
@@ -476,7 +488,9 @@ def records(
         if noise:
             noise_rows.append([p[:-n] for p in parts])
         quiet = [lanes.samples(k)[max(first - n, 0) : first] for k, first, _ in trio]
-        # (the median, as a mean would take in a transient)
+        # (the median, as a mean would take in a transient; of the samples that
+        # are there)
+        quiet = [x[np.isfinite(x)] for x in quiet]
         offset.append([np.median(x) if len(x) else 0.0 for x in quiet])
         start.append(trio[0][2])
         used.extend(k for k, *_ in trio)

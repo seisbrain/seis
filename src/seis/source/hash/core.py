@@ -30,7 +30,6 @@ from seis.source.hash._catalog import (
 from seis.warnings import (
     DepthClampedWarning,
     EventSkippedWarning,
-    FixedDepthWarning,
     MechanismFailedWarning,
     PolarityCoverageWarning,
     PoorFitWarning,
@@ -789,8 +788,7 @@ def focal_mechanisms(
         For events whose S/P ratios misfit their mechanism by far more than
         ``sp_noise``, as P/S ratios or logarithms do. They can have a good
         grade.
-    FixedDepthWarning
-        For events with a mechanism whose depth no location found: of the depth
+        Another for events with a mechanism whose depth no location found: of the depth
         type ``"operator assigned"``, or exactly the depth of many others; and,
         with velocity models, for those less than 100 m below the top of a model
         or above it, as depths in km are that were read as metres. A depth
@@ -992,16 +990,16 @@ def _warn_coverage(out: dict, polarity: np.ndarray) -> None:
 
 
 #: Trial depths that vary by at least this much (m, one standard deviation)
-#: show in the grade that a fixed depth can be wrong (`FixedDepthWarning`).
+#: show in the grade that a fixed depth can be wrong (`_warn_fixed_depths()`).
 FIXED_DEPTH_ERROR = 5000.0
 #: A source less than this (m) below the top of a model is at the top
-#: (`FixedDepthWarning`): depths in km that were read as metres are.
+#: (`_warn_fixed_depths()`): depths in km that were read as metres are.
 AT_THE_TOP = 100.0
 
 
 def _warn_fixed_depths(events: pd.DataFrame, solved: np.ndarray, arrays: dict) -> None:
     """
-    The `FixedDepthWarning` about the events with a mechanism (``solved``)
+    The `PoorFitWarning` about the events with a mechanism (``solved``)
     whose depth was fixed (`fixed_depths()`), or with takeoff tables
     (``arrays``) is at their top or above, unless the trial depths vary by at
     least `FIXED_DEPTH_ERROR`.
@@ -1025,7 +1023,7 @@ def _warn_fixed_depths(events: pd.DataFrame, solved: np.ndarray, arrays: dict) -
         )
     ]
     _warn.warn(
-        FixedDepthWarning,
+        PoorFitWarning,
         _warn.warning_message("whose depth is in doubt", named)
         + ". A wrong depth gives wrong mechanisms of good grades. Give depths in m, "
         f"and where they were fixed {instead}their error, {FIXED_DEPTH_ERROR:g} m "

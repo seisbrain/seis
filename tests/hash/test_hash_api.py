@@ -45,7 +45,6 @@ from seis.warnings import (
     DepthClampedWarning,
     DuplicateWarning,
     EventSkippedWarning,
-    FixedDepthWarning,
     MechanismFailedWarning,
     MissingRayWarning,
     MissingStationWarning,
@@ -1210,7 +1209,7 @@ def test_depths_that_no_location_found_warn(depth):
         far = focal_mechanisms(
             tables.replace(origins=moved), *args, depth_uncertainty=5000.0
         )
-    with pytest.warns(FixedDepthWarning, match="12 event.* in doubt.*depth_unc") as got:
+    with pytest.warns(PoorFitWarning, match="12 event.* in doubt.*depth_unc") as got:
         out = focal_mechanisms(tables.replace(origins=moved), *args)
     assert len(got) == 1
     if depth != 10_000.0:  # (which is about the true depth)
@@ -1230,10 +1229,10 @@ def test_assigned_depths_warn(with_arrivals):
     )
     event = re.escape(o.event_id[1])
     match = f"^1 event.* in doubt: {event} \\(.* m, operator assigned\\)"
-    with pytest.warns(FixedDepthWarning, match=match):
+    with pytest.warns(PoorFitWarning, match=match):
         focal_mechanisms(assigned, ds.inventory, ds.model, n_trials=4)
     # The rays of its arrivals were traced from that depth too.
-    with pytest.warns(FixedDepthWarning, match="Give .* stations, velocity_models"):
+    with pytest.warns(PoorFitWarning, match="Give .* stations, velocity_models"):
         focal_mechanisms(assigned, n_trials=4)
     with warnings.catch_warnings():
         warnings.simplefilter("error")

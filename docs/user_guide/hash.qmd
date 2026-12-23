@@ -104,7 +104,7 @@ The takeoff angles come from the depths, so wrong depths give wrong mechanisms, 
 | all fixed at 0 | 31 | 26 |
 | all fixed at 0, `depth_uncertainty=5000.0` | 5 | 3 |
 
-A `FixedDepthWarning` names events whose depth is of the type `operator assigned` or exactly that of many others, and those at the top of the model or above it, as depths in km are that were read as metres. Then:
+A `PoorFitWarning` names events whose depth is of the type `operator assigned` or exactly that of many others, and those at the top of the model or above it, as depths in km are that were read as metres. Then:
 
 - Give depths in m.
 - Locate the events again where the picks allow it.
@@ -118,7 +118,7 @@ A single fixed depth without a depth type looks like any other, and gives no war
 - **Fields:** `azimuthal_gap`, `station_polarity_count`, `misfit` (weighted fraction) and `station_distribution_ratio`, and seis's own fields: the P, T and N axes of the solution (`t_azimuth`, `t_plunge`, `p_*`, `n_*`, degrees, plunge below the horizontal), `quality` (grade A–D), `probability` and `n_acceptable` (the number of acceptable mechanisms). They are columns of `core.to_tables(cat).focal_mechanisms` and `fm.extra` in ObsPy. The axes are not `principal_axes`, which QuakeML allows only with each axis's length (an eigenvalue, which needs a moment HASH does not give), so the catalog writes valid QuakeML.
 - **Comment:** the same grade, probability and count, the plane uncertainties (°), takeoff gap, and with S/P ratios their count and misfit, as text.
 - **No mechanism:** grade E (gap) or F (too few or invalid data, none acceptable), listed by a `MechanismFailedWarning`.
-- **Warnings:** `EventSkippedWarning`, `MechanismFailedWarning`, `DepthClampedWarning`, `MissingStationWarning`, `MissingRayWarning`, `RatioSkippedWarning`, `PolarityCoverageWarning`, `FixedDepthWarning`, `PoorFitWarning` ([Warnings](basics.qmd#warnings)).
+- **Warnings:** `EventSkippedWarning`, `MechanismFailedWarning`, `DepthClampedWarning`, `MissingStationWarning`, `MissingRayWarning`, `RatioSkippedWarning`, `PolarityCoverageWarning`, `PoorFitWarning` ([Warnings](basics.qmd#warnings)).
 
 ## Check what the polarities constrain {#coverage}
 

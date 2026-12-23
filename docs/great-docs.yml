@@ -834,7 +834,6 @@ reference:
         - warnings.QualityWarning
         - warnings.SearchEdgeWarning
         - warnings.PolarityCoverageWarning
-        - warnings.FixedDepthWarning
         - warnings.IllConditionedWarning
         - warnings.PoorFitWarning
         - warnings.PickUncertaintyWarning

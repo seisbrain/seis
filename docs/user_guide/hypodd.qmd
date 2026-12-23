@@ -164,7 +164,7 @@ out.attrs["condition_number"]  # by cluster, in the last iteration
 ## Read the results
 
 - **Relocated:** a new preferred origin (method `smi:local/seis/method/hypodd`) with seis's own `cluster`, `cluster_size`, `n_dt_p` and `n_dt_s` (columns of `core.to_tables(cat).origins`, `origin.extra` in ObsPy), and a comment with its cluster and data counts by kind.
-- **Not relocated:** origins kept, with a comment giving the reason; events without a complete origin are unchanged.
+- **Not relocated:** origins kept, with a comment giving the reason; events without a complete origin are unchanged. If many are "relocated above the surface", check the starting depths and the velocity model, and try `solver="lsqr"`: its damping makes the changes smaller, and SVD has none.
 - **Errors:** with `solver="svd"` only; 95% (1.96 σ per axis; the horizontal ellipse 2.4477 σ, 95% in two dimensions for uncorrelated east and north errors), relative to the cluster.
 - **The stated errors (95%) are usually much too small:** they count every pair as independent and leave out the error of the velocity model. Catalog times share picks: for made-up clusters with the right velocity model, the 95% held the true relative depth in 43% of the events and the epicentre in 22% (with independent errors, 94% of both). For the model, relocate again with velocities 5% higher and lower and another Vp/Vs, and do not read what changes.
 - **Depths just under a layer top:** an event that comes to lie a few tens of metres under a layer top can jump by kilometres, in hypoDD too; do not use its depth ([About HypoDD](../about/hypodd.qmd#validation)).

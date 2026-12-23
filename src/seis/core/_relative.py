@@ -480,9 +480,7 @@ def pick_pairs(
     origins = origins[usable].set_index("event_id", drop=False)
     if len(origins) < 2:  # no pair, so no picks to read (and to warn of)
         origins = origins.iloc[:0]
-    picks = select.timed_picks(select.phase_picks(t.select(origins.index)))
-    picks = select.first_picks(picks)
-    picks = picks[picks["time_weight"] != 0.0].reset_index(drop=True)
+    picks = select.used_picks(t.select(origins.index)).reset_index(drop=True)
     none = np.zeros(0, np.int64)
     empty = PickPairs(picks.iloc[:0], np.zeros(0), none, none)
     if not len(origins):

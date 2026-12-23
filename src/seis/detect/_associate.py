@@ -9,11 +9,9 @@ from seis.citations import cite
 from seis.core import _checks, _warn
 from seis.core import tables as T
 from seis.core.select import (
-    first_picks,
-    phase_picks,
     pick_errors,
     reference_origins,
-    timed_picks,
+    used_picks,
 )
 from seis.core.tables import EventTables
 from seis.warnings import EventSkippedWarning
@@ -57,8 +55,9 @@ def associate(
           as the uncertainty (one standard deviation);
         - the place of the event that it is most like, without an uncertainty:
           relocate it;
-        - the picks of P and S that the events of its detectors have, moved to
-          it and to the instrument that detected it, with uncertainties;
+        - the picks of P and S that the events of its detectors have, but for
+          those with a time weight of 0 in their location, moved to it and to
+          the instrument that detected it, with uncertainties;
         - a magnitude, the mean of its stations weighted by their
           uncertainties, if the events of the detectors have some.
 
@@ -215,9 +214,8 @@ def _moved_picks(
     """The picks of the events that were found, and the arrivals, which event
     each is of."""
     table, codes = detectors.table, ["network", "station"]
-    picks = phase_picks(detectors.catalog, ("P", "S"), arrivals=False)
-    picks = first_picks(timed_picks(picks))
-    picks["stated"] = pick_errors(picks)[1] ** 2
+    picks = used_picks(detectors.catalog)
+    picks = picks.assign(stated=pick_errors(picks)[1] ** 2)
     events = detectors.events[["detector", "event_id", "time"]]
     of = [*codes, "location", "instrument", "components", "sampling_rate"]
     events = events.join(table[of], on="detector")

@@ -653,6 +653,32 @@ fn mechanisms_of_one_kind_count_as_one() {
     }
 }
 
+/// Two conjugate sets of faults are not of one kind: with neighbours, an
+/// ordinary strike-slip volume knows its stress as well as alone.
+#[test]
+fn conjugate_faults_count_one_by_one() {
+    let mut rng = Rng::new(1);
+    let mut volume = |shmax: f64| {
+        let one = |i: usize| {
+            let mut near = |angle: f64| angle + 5.0 * rng.normal();
+            let (side, rake) = [(-30.0, 180.0), (30.0, 0.0)][i % 2];
+            (near(shmax + side), 90.0 - near(0.0).abs(), near(rake))
+        };
+        Group::new(&(0..75).map(one).collect::<Vec<_>>(), 0.5)
+    };
+    let row = Row::new(vec![volume(10.0), volume(40.0)]);
+    let [tied, alone] = [None, Some(0.0)].map(|d| row.run(d, &params(200)).stresses);
+    for ((tied, alone), shmax) in tied.iter().zip(&alone).zip([10.0, 40.0]) {
+        let both = format!("{tied:?} {alone:?}");
+        assert!((tied.shmax_azimuth - shmax).abs() < 3.0, "{both}");
+        assert!(
+            tied.shmax_uncertainty < 2.0 * alone.shmax_uncertainty,
+            "{both}"
+        );
+        assert!(alone.shmax_uncertainty < 5.0, "{both}");
+    }
+}
+
 /// Directions turn with the mechanisms, and nothing else changes: the size
 /// of a difference does not depend on the coordinates.
 #[test]
@@ -818,14 +844,14 @@ fn golden_fields() {
         (
             6,
             None,
-            0xf214_2b18_0da2_0109,
-            [0.551669550591, 61.632570553737, 15.481051732461],
+            0x26eb_e8eb_e477_2cfe,
+            [0.570661103523, 57.549916780386, 9.817657582461],
         ),
         (
             1100,
             Some(2.0),
-            0x621c_3f75_d71d_9d5a,
-            [0.638604325675, 66.761155437115, 14.436621692395],
+            0x49e8_4f09_3085_f5c9,
+            [0.650498775985, 62.432289641350, 17.954457660153],
         ),
     ];
     for (n, damping, expected, [phi, shmax, uncertainty]) in cases {

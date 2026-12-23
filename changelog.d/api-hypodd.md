@@ -7,7 +7,7 @@
   | `ph2dt_differential_times(min_links=, min_observations=)` | `min_obs`; `minlnk` in `settings` where it is more. `min_obs=4` alone now also makes pairs of 4 times count as neighbors, which changes the pairs: `settings={"minlnk": 8}` with it gives the former ones |
   | `max_observations` | `max_obs` |
   | `min_weight`, `max_pair_station_distance` of `ph2dt_differential_times` | `minwght`, `maxdist` in `settings` |
-  | `iterations=[[4, 0.01, ...], ...]` | `schedule`, a DataFrame with named columns: change `hdd.SCHEDULE`, as in `hdd.SCHEDULE.assign(damping=10.0)` |
+  | `iterations=[[4, 0.01, ...], ...]` | `schedule`, a DataFrame with named columns: change `hdd.SCHEDULE`, as in `hdd.SCHEDULE.assign(weight_ct_s=0.5)` |
   | `max_centroid_distance`, `start` of `relocate` | `max_station_distance`, `start_from` |
   | `min_pair_station_distance`, `max_pair_station_distance`, `max_azimuthal_gap`, `remove_airquakes` of `relocate` | `minds`, `maxds`, `maxgap`, `iaq` in `settings` |
   | `phases="P"` | select the rows, `dt[dt["phase"] == "P"]` |

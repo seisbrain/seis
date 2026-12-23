@@ -239,7 +239,7 @@ stress[["start_time", "end_time", "n_mechanisms", "shmax_azimuth", "shmax_uncert
 
 The stress changed if the two differ by more than their uncertainties together, the root of the sum of their squares. Take the events of a part of the region where the stress is alike, with the same faults active in both periods. For a map of the change, give `horizontal_spacing` too: the cells of one period are then neighbours, those before and after are not.
 
-`damp_time=True` makes them neighbours too. Give it only for a stress known to be steady: the uncertainties are then about a quarter narrower, but **a change comes out too small**. In made-up regions with a turn of 20° everywhere, SHmax turned by 11° on the map with 100 mechanisms in each period and 15° with 300, and the 95 % uncertainties held the truth in 84 to 91 % of the cells. Smaller cells lose more, and a change of 10° can vanish ([numbers](../about/satsi.qmd#fields)).
+`damp_time=True` makes them neighbours too. Give it only for a stress known to be steady: the uncertainties are then about a quarter narrower, but **a change comes out too small**. In made-up regions with a turn of 20° everywhere, SHmax turned by 7° on the map with 100 mechanisms in each period and 13° with 300, and the 95 % uncertainties held the truth in 73 and 89 % of the cells. Smaller cells lose more, and a change of 10° can vanish ([numbers](../about/satsi.qmd#fields)).
 
 ## Let the stress choose the fault planes {#fault-planes}
 

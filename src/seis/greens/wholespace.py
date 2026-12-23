@@ -16,10 +16,12 @@ from __future__ import annotations
 import json
 import math
 
+import numpy as np
 import pandas as pd
 
 from seis.citations import cite
 from seis.core._checks import positive
+from seis.core.velocity import _check_density, _check_metres
 from seis.greens._engine import axis, rate_groups
 from seis.greens._store import FORCE_COMPONENTS, MOMENT_COMPONENTS, Store, layered_block
 
@@ -89,6 +91,8 @@ def compute_arrays(
     """
     from seis._seis import greens as _greens
 
+    _check_metres(np.array(vp), "vp")
+    _check_density(np.array(density))
     sd = axis(source_depths, "source_depths")
     rd = axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")
     d = axis(distances, "distances")

@@ -28,12 +28,13 @@ from seis.core import tables as T
 from seis.core._checks import not_negative, positive
 from seis.core._mechanism import tensor_from_planes
 from seis.core._params import Defaults, reject_unknown
-from seis.core.velocity import _checked_1d, velocity_at
+from seis.core.velocity import _check_density, _checked_1d, velocity_at
 from seis.source import _catalog as C
 from seis.warnings import (
     ChannelSkippedWarning,
     ClippedWarning,
     EnergyFailedWarning,
+    FewStationsWarning,
     FitFailedWarning,
     MagnitudeFailedWarning,
     PoorFitWarning,
@@ -152,6 +153,9 @@ _REMOVE = "remove the instrument response (remove_response(output=...))"
 #: Seconds after which the start of a record no longer rings in its simulated
 #: Wood-Anderson record (its natural period is 0.8 s).
 _WA_EDGE = 1.0
+
+#: Below this number of stations the sites of an ML's stations don't average out.
+_FEW_STATIONS = 3
 
 #: Below this median ``snr`` of its fits, noise lowers the stress drop of an
 #: event by 10 % (fc of 3 Hz) to a half (14 Hz) or more (`source_parameters()`).
@@ -1512,6 +1516,8 @@ def fit_spectra_arrays(
             radiation,
         )
     ]
+    _check_density(f64[6], "source_density")
+    _check_density(f64[9], "station_density")
     return _src.fit_spectra(*f64, **params)
 
 
@@ -1717,6 +1723,7 @@ def fit_spectra(
     reject_unknown("fit_spectra", kwargs, _REPLACED)
     params = DEFAULTS.collect(locals(), _FIT)
     rho = positive("density", DEFAULTS.value("density", density))
+    _check_density(np.array(rho))
     rows = _fit_rows(spectra)
     phase = spectra.attrs["phase"]
     _src.check_fit_params(phase=phase, **params)
@@ -2189,9 +2196,8 @@ def peak_ground_motion(waveforms) -> pd.DataFrame:
     A trace with gaps (masked samples) is split at them, and each
     contiguous segment gets its own row, with its start time. The units
     are those of the samples: displacement (m) gives PGD, velocity
-    (m/s) PGV and acceleration (m/s²) PGA. Convert first (e.g.
-    ``acc = spool.remove_response(inventory, "ACC")`` or
-    ``acc = velocity.differentiate("time")``);
+    (m/s) PGV and acceleration (m/s²) PGA. Convert first:
+    ``acc = spool.remove_response(inventory, "ACC")``;
     gmprocess and the USGS ShakeMap report PGA in %g and PGV in cm/s.
 
     Parameters
@@ -2444,10 +2450,11 @@ def local_magnitudes(
     S pick (else the P pick) for ``ml_window_length``; a channel of which
     no record holds that pick is left out with a `MissingWaveformWarning`,
     and one whose peak is less than ``min_snr`` times that of the noise before
-    P with a `ChannelSkippedWarning`. A channel's ML is `local_magnitude()` at
-    the hypocentral distance; a station's the mean of its channels; the event's
-    the mean of its stations after rejecting outliers beyond ``n_iqr``
-    interquartile ranges, with the standard deviation as its uncertainty, none
+    P with a `ChannelSkippedWarning`; a `FewStationsWarning` names the events
+    that lost whole stations to this and have an ML of fewer than three. A channel's
+    ML is `local_magnitude()` at the hypocentral distance; a station's the mean of its
+    channels; the event's the mean of its stations after rejecting outliers beyond
+    ``n_iqr`` interquartile ranges, with the standard deviation as its uncertainty, none
     from one station (see Notes).
 
     Parameters
@@ -2633,6 +2640,7 @@ def local_magnitudes(
     )
     good = good.assign(amplitude_id=amplitudes["resource_id"].to_numpy(dtype=object))
     magnitudes, station_rows = _event_local_magnitudes(tables, refs, good, k)
+    _warn_few_stations(magnitudes, good, table[weak])
     return T.output_results(
         catalog,
         tables,
@@ -2641,6 +2649,25 @@ def local_magnitudes(
             "magnitudes": magnitudes,
             "events": C.station_magnitude_events(station_rows),
         },
+    )
+
+
+def _warn_few_stations(magnitudes, good: pd.DataFrame, weak: pd.DataFrame) -> None:
+    """One `FewStationsWarning` for the events of ``magnitudes`` with fewer than
+    `_FEW_STATIONS` stations that lost a station to noise: one with channels in
+    ``weak`` and none in ``good``."""
+    station = ["event_id", "network", "station"]
+    lost = pd.MultiIndex.from_frame(weak[station])
+    lost = lost.difference(pd.MultiIndex.from_frame(good[station]))
+    few = magnitudes[
+        (magnitudes["station_count"] < _FEW_STATIONS).to_numpy(dtype=bool)
+        & magnitudes["event_id"].isin(lost.get_level_values("event_id")).to_numpy()
+    ]
+    _warn.warn_events(
+        FewStationsWarning,
+        f"have a local magnitude of fewer than {_FEW_STATIONS} stations, after "
+        "others were left out as noise: it carries the sites of these stations",
+        few["event_id"] + " (" + few["station_count"].astype(int).astype(str) + ")",
     )
 
 

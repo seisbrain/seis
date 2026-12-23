@@ -314,14 +314,18 @@ def _shortest(source: Source) -> float:
     return 2.0 if isinstance(stf, str) and stf in ("triangle", "boxcar") else 1.0
 
 
-def _warn_coarse(plan: _Plan, used, sources: list[Source], method: str) -> None:
+def _warn_coarse(
+    plan: _Plan, used, sources: list[Source], method: str, band: float
+) -> None:
+    """A `CoarseStoreWarning` if the nodes are far apart for seismograms used up
+    to ``band`` (Hz)."""
     if method != "linear":
         return
     vs = plan.store._model["vs"].to_numpy()
     vs = vs[vs > 0]
     if not len(vs):
         return
-    fmax = _max_frequency(plan, used)
+    fmax = min(_max_frequency(plan, used), band)
     # The source of the shortest time function sets the band (a step
     # source the store's own).
     shortest = min(s.stf_duration() for s in sources)
@@ -435,6 +439,7 @@ def _run(
     start: np.ndarray | None = None,
     n: int | None = None,
     check_components: bool = True,
+    band: float = math.inf,
 ):
     """Seismograms of pair rows (``source``, ``origin`` s, ``source_depth``,
     ``receiver_depth``, ``distance``, ``azimuth``, ``back_azimuth``) summed
@@ -450,7 +455,7 @@ def _run(
     if check_components:
         _check_components(plan, used, sources)
     _warn_short(sources, _max_frequency(plan, used), dt)
-    _warn_coarse(plan, used, sources, interpolation)
+    _warn_coarse(plan, used, sources, interpolation, band)
     terms = _terms(sources, dt, quantity)
     n_groups = len(groups) - 1
     # Times relative to the earliest origin: an epoch clock would cost
@@ -919,6 +924,7 @@ def basis_seismograms_arrays(
     interpolation: str | None = None,
     start=None,
     npts: int | None = None,
+    _band: float = math.inf,
 ) -> dict:
     """
     Compute the seismograms of unit moment-tensor and force elements at
@@ -1006,6 +1012,7 @@ def basis_seismograms_arrays(
         interpolation=interpolation,
         start=None if start is None else np.repeat(_array(start, "start", n), ne),
         n=None if npts is None else int(npts),
+        band=_band,
     )
     start = out["start"].reshape(n, ne)[:, 0]
     data = out["data"].reshape(n, ne, 3, -1).transpose(0, 2, 1, 3)

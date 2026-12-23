@@ -402,12 +402,11 @@ settings! { HypoddConfig {
     phases, "max_centroid_distance" => max_dist as Metres, "min_obs_cc" => obs_cc,
     "min_obs_ct" => obs_ct, "min_pair_station_distance" => min_ds as Metres,
     "max_pair_station_distance" => max_ds as Metres, "max_azimuthal_gap" => max_gap,
-    start, solver, remove_airquakes, cluster, lsqr_errors,
+    start, solver, remove_airquakes, cluster,
 } }
 
 /// The hypoDD configuration for `data` and `model` from the keyword
-/// parameters `params` (applied with `set`, which returns false for a name
-/// it does not take; unknown names are ``TypeError`` of `function`), the
+/// parameters `params` (unknown names are ``TypeError`` of `function`), the
 /// ``iterations`` sets (default: those of `data`) and ``event_ids``,
 /// validated.
 fn hypodd_config(
@@ -417,16 +416,12 @@ fn hypodd_config(
     event_ids: Option<ArrayView1<'_, i64>>,
     params: Option<&Bound<'_, PyDict>>,
     function: &str,
-    takes: impl Fn(&str) -> bool,
 ) -> PyResult<HypoddConfig> {
     let mut c = HypoddConfig::new(model);
     c.data = data;
     apply_with(
         params,
-        skip_none(
-            |n| takes(n) && HypoddConfig::NAMES.contains(&n),
-            |n, v| if takes(n) { c.set(n, v) } else { Ok(false) },
-        ),
+        skip_none(|n| HypoddConfig::NAMES.contains(&n), |n, v| c.set(n, v)),
         |n| unexpected_keyword(function, n),
     )?;
     c.iterations = match iterations {
@@ -482,7 +477,6 @@ fn check_params(
         view_opt(&event_ids, "event_ids")?,
         params,
         "check_params",
-        |_| true,
     )
     .map(drop)
 }
@@ -531,6 +525,7 @@ fn relocation<'py>(
     )
     .into_dict();
     selection.set_item("station_distance", detail.station_distance)?;
+    selection.set_item("distance_cutoff", detail.distance_cutoff)?;
     out.put_value("selection", selection)?;
     Ok(out.into_dict())
 }
@@ -588,7 +583,6 @@ fn relocate<'py>(
         view_opt(&event_ids, "event_ids")?,
         params,
         "relocate",
-        |_| true,
     )?;
     let e = Table::new("events", events);
     let s = Table::new("stations", stations);
@@ -974,8 +968,7 @@ fn parse_hypodd_inp<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyD
 /// Write hypoDD.inp (version 2, the model as IMOD 1). ``files`` maps the
 /// keys of :func:`parse_hypodd_inp` to file names (missing or None: not
 /// given); ``data`` is 'cc', 'ct' or 'both' (IDAT); the other arguments
-/// are those of :func:`relocate` (except ``lsqr_errors``, which the file
-/// has no place for).
+/// are those of :func:`relocate`.
 #[pyfunction]
 #[pyo3(signature = (
     files, model_top, model_vp, model_vs, *, data, iterations=None, event_ids=None, **params
@@ -998,7 +991,6 @@ fn format_hypodd_inp(
         view_opt(&event_ids, "event_ids")?,
         params,
         "format_hypodd_inp",
-        |n| n != "lsqr_errors",
     )?;
     for (k, _) in files.iter() {
         let k: String = k

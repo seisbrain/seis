@@ -84,7 +84,7 @@ def test_to_grid_infers_the_spacing():
 
 def test_velocity_grid():
     x, y, z = np.arange(4.0), np.arange(3.0), np.arange(5.0)
-    vp = np.full((4, 3, 5), 6.0)
+    vp = np.full((4, 3, 5), 6000.0)
     model = velocity_grid(vp, 1.75, x=x, y=y, depth=z, projection=FRAME)
     assert [grid.attrs["quantity"] for grid in model] == ["vp", "vs"]
     p, s = model

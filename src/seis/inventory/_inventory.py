@@ -749,6 +749,21 @@ class Inventory(_Immutable):
         ends = self._contents.epochs["channels"][1][rows] == us[which]
         return rows, which, whole, ends
 
+    def _begun(
+        self, seed_ids: list[str], times: list[int], ends: list[int]
+    ) -> tuple[np.ndarray, ...]:
+        """The epochs with a response that begin after the time and before the
+        end (ns) of their id: rows, the places of their ids, and when (us)."""
+        after, before = (
+            np.array([_microseconds(t) for t in of], dtype=np.int64)
+            for of in (times, ends)
+        )
+        rows, which, _ = self._find(seed_ids)
+        begin = self._contents.epochs["channels"][0][rows]
+        use = self._contents.frames["channels"]["has_response"].to_numpy()[rows]
+        use = use & (begin > after[which]) & (begin < before[which])
+        return rows[use], which[use], begin[use]
+
     def _locations(self) -> list[list[str]]:
         """The location codes of the channels of each station of `stations`."""
         channels = self._contents.frames["channels"].iloc[self._kept[2]]

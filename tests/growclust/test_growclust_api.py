@@ -30,6 +30,7 @@ from seis.locate.growclust import (
 from seis.warnings import (
     DifferentialTimeSkippedWarning,
     EventSkippedWarning,
+    LocationFailedWarning,
     MissingStationWarning,
     OutsideModelWarning,
     SeisWarning,
@@ -190,10 +191,9 @@ def test_unrelocated_and_unusable_events(dataset, dts):
             differential_times=pd.concat([dts, extra]),
             **SHIFTS,
         )
-    # One aggregated warning per kind, naming the stations or events; an
-    # event that is not clustered is routine and not warned about.
+    # One aggregated warning per kind, naming the stations or events.
     kinds = {type(w.message): str(w.message) for w in record}
-    assert len(record) == len(kinds) == 3, [str(w.message) for w in record]
+    assert len(record) == len(kinds) == 4, [str(w.message) for w in record]
     assert kinds[MissingStationWarning].startswith("1 station(s) without coordinates")
     assert kinds[MissingStationWarning].endswith(": ZZ.NONE")
     assert kinds[DifferentialTimeSkippedWarning].startswith(
@@ -202,6 +202,7 @@ def test_unrelocated_and_unusable_events(dataset, dts):
     assert kinds[DifferentialTimeSkippedWarning].endswith(": smi:local/nowhere")
     assert kinds[EventSkippedWarning].startswith("1 event(s) without a usable")
     assert kinds[EventSkippedWarning].endswith(": smi:local/empty")
+    assert "1 with no usable differential times" in kinds[LocationFailedWarning]
     assert len(out[12].origins) == 1
     assert out[12].preferred_origin().latitude == 41.0
     assert len(out[13].origins) == 0
@@ -309,11 +310,10 @@ def test_parameters(dataset, dts):
         )
 
 
-def test_too_strict_cut_leaves_events_quietly(dataset, dts):
+def test_too_strict_cut_leaves_events_and_says_so(dataset, dts):
     noisy = dts.copy()
     noisy["dt"] += np.random.default_rng(2).normal(0, 0.05, len(noisy))
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
+    with pytest.warns(LocationFailedWarning, match="12 with no link") as record:
         cat = relocate(
             dataset.catalog,
             dataset.inventory,
@@ -321,6 +321,7 @@ def test_too_strict_cut_leaves_events_quietly(dataset, dts):
             differential_times=noisy,
             max_rms=0.001,
         )
+    assert len(record) == 1
     assert all(len(e.origins) == 1 for e in cat)
 
 

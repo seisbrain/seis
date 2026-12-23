@@ -387,6 +387,18 @@ def test_spectral_shapes():
     assert abs(brune_fit["fc"][0] - 4.0) > 0.1
 
 
+@pytest.mark.parametrize(("place", "name"), [(6, "source"), (9, "station")])
+def test_an_array_of_densities_in_g_cm3_is_refused(place, name):
+    """(The catalog function's is in `tests/core/test_support.py`.)"""
+    f, one = np.geomspace(0.5, 60, 60), np.ones((1, 60))
+    per = [[v] for v in (2e4, 6.0, 2500.0, 3500.0, 3500.0, 2500.0, 3500.0, 0.62)]
+    args = [f, one, one, one, *per]
+    source.fit_spectra_arrays(*args)
+    args[place] = [2.5]
+    with pytest.raises(ValueError, match=rf"{name}_density: must be in kg/m³ .*2\.5"):
+        source.fit_spectra_arrays(*args)
+
+
 def test_failed_fits_warn_and_keep_their_rows():
     d = dataset()
     with pytest.warns(FitFailedWarning, match="status 5"):

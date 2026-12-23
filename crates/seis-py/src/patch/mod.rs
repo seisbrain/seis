@@ -252,8 +252,21 @@ pub(super) struct PyPatch {
     attrs: PyOnceLock<Py<PyAny>>,
 }
 
+/// The id of the first channel of a patch and how many more it has; None
+/// where it has no codes.
+fn channels(patch: &Patch) -> Option<String> {
+    let codes = lanes::codes(patch).ok()?;
+    let first = codes.iter().filter_map(|code| code.first());
+    let id = first.map(String::as_str).collect::<Vec<_>>().join(".");
+    let others = codes[0].len().saturating_sub(1);
+    let more = (others > 0).then(|| format!(" and {others} more"));
+    let coded = id.chars().any(|c| c != '.');
+    coded.then(|| id + more.as_deref().unwrap_or_default())
+}
+
 /// What Python raises where a step refuses a patch. Units that the engine
-/// does not read, which dasrust leaves to dascore, are named.
+/// does not read, which dasrust leaves to dascore, are named, and a patch
+/// without samples is called empty: its labels have no step.
 fn refusal(patch: &Patch, error: Error) -> PyErr {
     let unknown = || {
         let data = match patch.attrs().get("data_units") {
@@ -274,6 +287,12 @@ fn refusal(patch: &Patch, error: Error) -> PyErr {
     };
     match &error {
         Error::NeedsDascore { .. } => unknown().unwrap_or_else(|| raised(error)),
+        _ if patch.shape().contains(&0) => values::retold(raised(error), |why| {
+            match why.split_once(" is not evenly sampled") {
+                Some((coord, _)) => format!("{coord} has no samples: the patch is empty"),
+                None => why,
+            }
+        }),
         _ => raised(error),
     }
 }
@@ -323,14 +342,7 @@ impl PyPatch {
     /// An error of a step that waited, with the patch it is about: the call
     /// that asks for the samples is far from the one that made the step.
     fn named(&self, py: Python<'_>, why: PyErr) -> PyErr {
-        let id = lanes::codes(&self.patch).ok().and_then(|codes| {
-            let first = codes.iter().filter_map(|code| code.first());
-            let id = first.map(String::as_str).collect::<Vec<_>>().join(".");
-            let others = codes[0].len().saturating_sub(1);
-            let more = (others > 0).then(|| format!(" and {others} more"));
-            let coded = id.chars().any(|c| c != '.');
-            coded.then(|| id + more.as_deref().unwrap_or_default())
-        });
+        let id = channels(&self.patch);
         let time = self.patch.coordinate("time").ok();
         let start = time.and_then(|time| {
             let (start, _) = engine::extremes(time.coord()).ok()??;
@@ -509,9 +521,11 @@ impl PyPatch {
         Ok(self.patch.update_attrs(changes).map_err(raised)?.into())
     }
 
-    /// What `run` makes of the samples, as an array of the same shape and of
-    /// `dtype`, with these attrs. On the lazy backend it is called when they
-    /// are first used, on any thread; `step` is what an error calls it then.
+    /// What `run` makes of the samples, as an array of `dtype` with these
+    /// attrs, and the coordinates of `like`, whose shape it has (without, of
+    /// this patch). On the lazy backend it is called when they are first used,
+    /// on any thread; `step` is what an error calls it then.
+    #[pyo3(signature = (step, attrs, dtype, run, like=None))]
     fn computed(
         &self,
         py: Python<'_>,
@@ -519,6 +533,7 @@ impl PyPatch {
         attrs: &Bound<'_, PyDict>,
         dtype: &str,
         run: Py<PyAny>,
+        like: Option<PyRef<'_, PyPatch>>,
     ) -> PyResult<PyPatch> {
         let attrs = values::attrs_in(attrs)?;
         let dtype = engine::native(dtype)
@@ -530,7 +545,8 @@ impl PyPatch {
             };
             Python::attach(made).map_err(engine::carrying)
         };
-        let coords = self.patch.coords().clone();
+        let coords = like.as_ref().map_or(&self.patch, |like| &like.patch);
+        let coords = coords.coords().clone();
         let make = || (self.patch).computed(step, coords, attrs, dtype, run);
         Ok(detach_serial(py, |_| make()).map_err(raised)?.into())
     }

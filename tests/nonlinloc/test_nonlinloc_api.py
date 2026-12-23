@@ -246,16 +246,16 @@ def test_default_grids_ignore_which_stations_are_picked():
     """The default grids' top and reach come from all stations: an event
     picked only at sea-level stations gets the same origin whether or not
     another event of the call has picks at an elevated station."""
-    ds = make_synthetic(n_events=2, n_stations=8, station_radius=5.0, seed=5)
+    ds = make_synthetic(n_events=2, n_stations=8, station_radius=5000.0, seed=5)
     high = ds.inventory[0][0]
     high.elevation = 300.0
     for cha in high.channels:
         cha.elevation = 300.0
     # a fast layer above sea level that only grids reaching -2 km contain
     model = layered_model(
-        depth=np.array([-2.0, -1.0, 4.0]),
-        vp=np.array([10.0, 2.0, 6.0]),
-        vs=np.array([6.0, 1.0, 3.4]),
+        depth=np.array([-2000.0, -1000.0, 4000.0]),
+        vp=np.array([10000.0, 2000.0, 6000.0]),
+        vs=np.array([6000.0, 1000.0, 3400.0]),
     )
     low = to_obspy(ds.catalog[0])
     low.picks = [p for p in low.picks if p.waveform_id.station_code != high.code]
@@ -1120,6 +1120,26 @@ def test_pick_uncertainty_default(synthetic):
         .origin_uncertainty.confidence_ellipsoid.semi_major_axis_length
     )
     assert b > 5 * a
+
+
+def test_sigma_time_is_refused_where_gau2_replaces_it(synthetic):
+    """``sigma_time`` changed nothing by default, as ``gau2`` replaces it in the
+    EDT methods. Giving it there is an error, before the catalog is read;
+    it counts with ``gau2=False`` and in ``GAU_ANALYTIC``."""
+    ds = synthetic
+    match = "sigma_time: must be left out while gau2 is on.*got 0.5"
+    for kw in ({}, {"gau2": (0.05, 0.1, 2.0)}, {"method": "EDT"}):
+        with pytest.raises(ValueError, match=match):
+            nll.locate(Unreadable(), ds.inventory, ds.model, sigma_time=0.5, **kw)
+    with pytest.raises(ValueError, match=match):
+        nll.locate_arrays([], [], [], [], [0], [], None, sigma_time=0.5)
+
+    def error(**kw):
+        out = nll.locate(ds.catalog[:1], ds.inventory, ds.model, **kw)
+        return out[0].preferred_origin().depth_errors.uncertainty
+
+    for kw in ({"gau2": False}, {"method": "GAU_ANALYTIC"}):
+        assert error(sigma_time=0.5, **kw) > 2 * error(sigma_time=0.05, **kw)
 
 
 def test_station_frame_dataframe():

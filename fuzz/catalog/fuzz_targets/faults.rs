@@ -23,6 +23,7 @@ fuzz_target!(|data: &[u8]| {
         min_events: b.below(12),
         min_planarity: b.f64(0.0, 10.0),
         n_trials: b.below(12),
+        min_plane_fraction: b.f64(0.0, 1.0),
         seed: b.i64() as u64,
         confidence_level: b.f64(0.0, 100.0),
         as_original: b.bool(),
@@ -65,8 +66,14 @@ fuzz_target!(|data: &[u8]| {
         assert!((0.0..360.0).contains(&planes.strike[p]));
         assert!((0.0..=90.0).contains(&planes.dip[p]));
         assert!((0.0..=90.0).contains(&planes.normal_uncertainty[p]));
-        assert!((0.8..=1.0).contains(&planes.plane_fraction[p]));
+        assert!((params.min_plane_fraction..=1.0).contains(&planes.plane_fraction[p]));
+        assert!(planes.thickness[p] >= 0.0);
         assert!(planes.planarity[p] >= params.min_planarity * (1.0 - 1e-6));
+    }
+    let left_out = planes.left_out_events.iter().zip(&planes.left_out_fraction);
+    for (events, fraction) in left_out {
+        assert!(*events as usize >= params.min_events);
+        assert!((0.0..params.min_plane_fraction).contains(fraction));
     }
     for (plane, membership) in planes.plane_id.iter().zip(&planes.membership) {
         assert!(membership.is_nan() || (*plane >= 0 && (0.0..=1.0).contains(membership)));

@@ -44,10 +44,11 @@ from seis.core.velocity import (
     layered_model,
 )
 from seis.locate._relocated import carried_arrivals, read_arrivals
-from seis.locate.growclust._catalog import PROGRAM, n_events, origin_rows
+from seis.locate.growclust._catalog import PROGRAM, n_events, notes, origin_rows
 from seis.warnings import (
     DifferentialTimeSkippedWarning,
     GridSourceWarning,
+    LocationFailedWarning,
     MissingCorrelationWarning,
     MissingStationWarning,
     OutsideModelWarning,
@@ -225,6 +226,7 @@ RESULT_COLUMNS = (
     "n_dt_s",
     "rms_p",
     "rms_s",
+    "reason",
 )
 """Columns of the result table of `relocate_tables()`, in order.
 
@@ -1281,7 +1283,8 @@ def relocate_tables(
         ``cluster_size``, ``n_pairs``, ``n_dt_p`` and ``n_dt_s`` (the
         event's P and S differential times in its cluster's residuals: its
         data with a correlation of at least ``min_cc`` at stations within
-        ``max_pair_station_distance``), ``rms_p`` and ``rms_s``.
+        ``max_pair_station_distance``), ``rms_p`` and ``rms_s``,
+        and ``reason``, why the event is not relocated (empty where it is).
         `relocate_arrays()` gives the raw arrays (cluster merges and
         bootstrap samples included). ``attrs["travel_time_grid"]`` is the
         grid of the 1D travel-time tables used, a dict of the keywords
@@ -1314,6 +1317,8 @@ def relocate_tables(
         Differential times naming events that are not relocated, and those
         larger than ``tdifmax`` in magnitude, are left out (one warning for
         each reason).
+    LocationFailedWarning
+        Events that no cluster took in, which keep their locations.
     MissingStationWarning
         Differential times at stations without coordinates (or grids) are
         left out.
@@ -1497,7 +1502,8 @@ def relocate_tables(
         top = 0.0 - datum  # the tables' top, m below sea level (no -0)
     if results["warnings"]:
         _warn.warn(OutsideModelWarning, "GrowClust: " + "; ".join(results["warnings"]))
-    table = _result_table(ids, ns, events, rows, results)
+    used = np.union1d(arrays["event_1"], arrays["event_2"])
+    table = _result_table(ids, ns, events, rows, used, results)
     above = table["relocated"].to_numpy() & (table["depth"].to_numpy() < top)
     _warn.warn_events(
         OutsideModelWarning,
@@ -1537,11 +1543,14 @@ def _shifted(ns: np.ndarray, seconds: np.ndarray) -> np.ndarray:
     return out
 
 
-def _result_table(ids, ns, events: pd.DataFrame, rows, results: dict) -> pd.DataFrame:
+def _result_table(
+    ids, ns, events: pd.DataFrame, rows, used: np.ndarray, results: dict
+) -> pd.DataFrame:
     """
     The result table of `relocate_tables()`. Times are exact to the
     ns: an event's input time (``ns``), shifted by its relocation's time
-    offset where relocated.
+    offset where relocated. ``used`` are the
+    events (rows of ``rows``) that the differential times name.
     """
     n = len(ids)
     ev = results["events"]
@@ -1589,6 +1598,19 @@ def _result_table(ids, ns, events: pd.DataFrame, rows, results: dict) -> pd.Data
     for name in ("rms_p", "rms_s"):
         out[name][rows] = ev[name]
     out["time"] = out["time"].view("datetime64[ns]")
+    reason = np.full(n, "no usable origin", dtype=object)
+    reason[rows] = "no link to another event within the limits"
+    reason[rows[~np.isin(np.arange(len(rows)), used)]] = "no usable differential times"
+    reason[rows[lost]] = "relocated time out of range"
+    reason[out["relocated"]] = ""
+    out["reason"] = pd.array(reason, dtype="str")
+    left = pd.Series(reason[rows[~moved & ~lost]]).value_counts()
+    _warn.warn_events(
+        LocationFailedWarning,
+        f"of {n} not relocated (the column reason and the events' comments say which)",
+        [f"{count} with {why}" for why, count in left.items()],
+        count=int(left.sum()),
+    )
     return pd.DataFrame(out, columns=list(RESULT_COLUMNS))
 
 
@@ -1760,7 +1782,8 @@ def relocate(
         angles or residuals, which belong to the old hypocentre; trace new
         rays, e.g. with `seis.source.hash.focal_mechanisms()`'s
         ``velocity_models``).
-        Other events keep their origins.
+        Other events keep their origins, and those that could be used get a
+        comment saying why they were not relocated.
 
     Raises
     ------
@@ -1772,7 +1795,7 @@ def relocate(
 
     Warns
     -----
-    SkippedWarning, AdjustedWarning, QualityWarning
+    SkippedWarning, FailedWarning, AdjustedWarning, QualityWarning
         The kinds that `relocate_tables()` lists.
     DuplicateWarning
         Objects that repeat a resource id within an event are used once.
@@ -1878,4 +1901,5 @@ def relocate(
     )
     origins = origin_rows(table)
     arrivals = carried_arrivals(tables, origins, channels, PROGRAM)
-    return T.output_results(catalog, tables, {"origins": origins, "arrivals": arrivals})
+    results = {"origins": origins, "arrivals": arrivals, "events": notes(table)}
+    return T.output_results(catalog, tables, results)

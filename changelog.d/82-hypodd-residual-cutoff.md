@@ -1,0 +1,3 @@
+### Fixed
+
+- `seis.locate.hypodd`: a residual cutoff that is a multiple of the MAD (`iterations`, WRCC and WRCT of 1 or more) now counts, as hypoDD does, the differential times that the distance cutoff (WDCC, WDCT) removes in the same iteration, except in a cluster's first, and those of air quakes just removed (#82). Results change for runs that combine such a residual cutoff with a distance cutoff that drops pairs after the first iteration, or that remove air quakes. In HypoDD's example 3 the median horizontal difference from hypoDD falls from 0.85 to 0.56 m; in example 2 the median difference in depth rises from 2 to 3 m, within the 4 m between hypoDD's own single and double precision.

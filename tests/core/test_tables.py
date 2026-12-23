@@ -25,7 +25,7 @@ from obspy.core.util import AttribDict
 from shared import as_kind, assert_frozen
 
 import seis
-from seis.core import _objects, _obspy
+from seis.core import _objects, _obspy, select
 from seis.core import _pydantic as sc
 from seis.core import _schema as schema
 from seis.core import tables as T
@@ -986,8 +986,7 @@ class TestMappingInput:
         assert t.events["comments"].tolist() == [("x",), (), ("y", "z")]
         assert t.origins["time_fixed"].tolist()[0] is True
         assert pd.isna(t.origins["time_fixed"].iloc[1])
-        # The events table decides what is preferred.
-        assert not t.origins["preferred"].any()
+        assert t.origins["preferred"].tolist() == [False, True]
 
     def test_repr_and_copy(self, full_tables):
         assert "picks=9" in repr(full_tables)
@@ -1483,6 +1482,95 @@ class TestAttachEdgeCases:
         dup = full_tables.picks.iloc[:1]
         with pytest.raises(ValueError, match="new picks repeat resource ids"):
             T.output_results(full, full_tables, {"picks": dup})
+
+    def _two_origins(self, preferred=None, **events) -> dict:
+        """Tables of the events "a" and "b" with two origins each."""
+        origins = pd.DataFrame(
+            {
+                "event_id": ["a", "a", "b", "b"],
+                "resource_id": ["a1", "a2", "b1", "b2"],
+                "time": np.datetime64("2024-01-01", "ns"),
+                "latitude": [35.0, 36.0, 37.0, 38.0],
+                "longitude": -118.0,
+                "depth": 5000.0,
+            }
+        )
+        if preferred is not None:
+            origins["preferred"] = preferred
+        return {
+            "events": pd.DataFrame({"event_id": ["a", "b"], **events}),
+            "origins": origins,
+        }
+
+    @staticmethod
+    def _used(tables) -> list[str]:
+        used = select.reference_origins(tables)
+        assert tables.origins["preferred"].sum() <= 2
+        return used["resource_id"].tolist()
+
+    @pytest.mark.parametrize(
+        "preferred, used",
+        [
+            (None, ["a2", "b2"]),
+            ([False] * 4, ["a2", "b2"]),
+            ([True, False, False, False], ["a1", "b2"]),
+            ([True, False, None, True], ["a1", "b2"]),
+        ],
+    )
+    def test_a_preferred_column_counts(self, preferred, used):
+        given = self._two_origins(preferred)
+        tables = T.to_tables(given)
+        assert self._used(tables) == used
+        ids = tables.events["preferred_origin_id"].tolist()
+        flagged = [bool(v) for v in preferred or [False] * 4]
+        assert ids == ["a1" if flagged[0] else "", "b2" if flagged[3] else ""]
+        # and without an events table
+        assert self._used(T.to_tables({"origins": given["origins"]})) == used
+
+    def test_the_events_table_decides_where_both_name_an_origin(self):
+        flags = [True, False, True, False]
+        given = self._two_origins(flags, preferred_origin_id=["a2", "other"])
+        tables = T.to_tables(given)
+        assert self._used(tables) == ["a2", "b1"]
+        assert tables.origins["preferred"].tolist() == [False, True, True, False]
+        # an origins table given alone replaces what was preferred
+        new = tables.origins.assign(preferred=[True, False, False, False])
+        assert self._used(tables.replace(origins=new)) == ["a1", "b1"]
+        # an events table given alone, too
+        ev = tables.events.assign(preferred_origin_id=["a1", "b2"])
+        assert self._used(tables.replace(events=ev)) == ["a1", "b2"]
+
+    @pytest.mark.parametrize("name", ["origins", "magnitudes", "focal_mechanisms"])
+    def test_one_preferred_row_an_event(self, name):
+        rows = pd.DataFrame({"event_id": ["a", "b", "b"], "preferred": True})
+        message = f"{name}.preferred: must be True in at most one row an event, got 2"
+        with pytest.raises(ValueError, match=f"{message} for 'b'"):
+            T.to_tables({name: rows})
+        for flags, got in ((["True", "False", "False"], "text"), ([-1, 0, 1], "-1")):
+            bad = rows.assign(preferred=flags)
+            with pytest.raises(ValueError, match=f"must be True or False, got {got}"):
+                T.to_tables({name: bad})
+        T.to_tables({name: rows.assign(preferred=[1.0, 0.0, np.nan])})
+
+    @pytest.mark.parametrize("name", ["origins", "magnitudes", "focal_mechanisms"])
+    def test_a_preferred_row_given_twice_is_one(self, name):
+        """The repeat leaves with its warning, as one without a flag does."""
+        rows = {"event_id": ["a"] * 3, "resource_id": ["x", "x", "y"]}
+        rows = pd.DataFrame(rows).assign(preferred=[True, True, False])
+        with pytest.warns(DuplicateWarning, match=r"x \(event a\)"):
+            tables = T.to_tables({name: rows})
+        table = getattr(tables, name)
+        assert table["resource_id"].tolist() == ["x", "y"]
+        assert table["preferred"].tolist() == [True, False]
+        # two ids are two rows, whatever else repeats
+        rows["preferred"] = True
+        with pytest.raises(ValueError, match="at most one row an event, got 2 for 'a'"):
+            T.to_tables({name: rows})
+
+    def test_a_preferred_magnitude_counts(self):
+        rows = {"event_id": ["a"] * 2, "mag": [1.0, 2.0], "preferred": [True, False]}
+        tables = T.to_tables({"magnitudes": pd.DataFrame(rows)})
+        assert select.preferred_magnitudes(tables).tolist() == [1.0]
 
     def test_preferred_is_per_event(self):
         origins = pd.DataFrame({"event_id": ["a", "b"], "resource_id": ["oa", "ob"]})

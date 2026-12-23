@@ -549,21 +549,25 @@ plt.show()
 
 ### Check the result {#check-faults}
 
-**How sure a fault is.** The search is repeated 200 times, each time with a random half of the events, moved within their location errors, and only planes that come back in at least 80 % of these trials are returned:
+**How sure a fault is.** The search is repeated 200 times, each time with a random half of the events, moved within their location errors, and only planes that come back in at least 80 % of these trials (`min_plane_fraction`) are returned. A warning names other groups of events that came back in at least half:
 
 - `plane_fraction` is the part of the trials that found the plane.
 - `normal_uncertainty` is the angle around its normal that holds 95 % of its normals in the trials.
+- `thickness` is how far the events are from the plane (m, root mean square). If it is several times the location errors, this is a zone of several faults or a bent one, for which `event_planes` says more, however high the `plane_fraction`.
 - `membership` of an event is the part of these trials in which it was on the plane. In made-up catalogs 97 % of the events with 0.95 or more were on that fault, but only half to two thirds of those below 0.6.
 
-**What is missed.** A fault that is not in the table can still be there. In made-up catalogs of three faults that often cross, 76 % of the faults were found with location errors of 50 m, and 39 % with 200 m ([more cases](../about/catalog.qmd#known-faults)). Three keywords change that:
+**What is missed.** A fault that is not in the table can still be there. In made-up catalogs of three faults that often cross, 76 % of the faults were found with location errors of 50 m, and 39 % with 200 m ([more cases](../about/catalog.qmd#known-faults)). Four keywords change that:
 
 | Keyword | Default | |
 |---|---|---|
 | `max_neighbors` | 50 | The events that give the orientation at one. Fewer than are on the smallest fault you look for; more where errors of location are large or a fault zone is thick. |
 | `min_events` | 10 | The fewest events of a fault. Take more, such as 20 or 50, if one fault comes in pieces. |
 | `max_separation` | none | The longest distance (m) to the events around one, to keep far ones out where events are sparse. |
+| `min_plane_fraction` | 0.8 | The part of the trials that must find a fault. Lower it to see those that the warning names; more of them are then no faults. |
 
 Ten events are enough for a fault that is alone in its catalog. Beside larger faults, a small one needs somewhat more than `max_neighbors`: 60 with the defaults, and 25 with a `max_neighbors` of 20. With a `max_separation` shorter than the way to the other faults, 15 were enough ([numbers](../about/catalog.qmd#small-faults)).
+
+[Two sequences in Switzerland](../about/catalog.qmd#swiss-sequences) show both sides: a real fault that the trials don't find, and a zone that looks like one sure fault.
 
 Two parallel faults that are closer to each other than their events are, or two that cross at less than about 30 degrees, can come as one plane between them.
 

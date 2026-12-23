@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 import seis
@@ -673,6 +673,15 @@ def test_a_higher_min_snr_keeps_less(truth):
     periods=st.lists(st.floats(2.5, 200.0), min_size=1, max_size=5),
     alpha=st.floats(10.0, 400.0),
     least=st.sampled_from([0.0, 1.0, 5.0]),
+)
+@example(  # (the products of these samples are 0)
+    x=np.resize([0.0, 1e-300, 1e-300], 148),
+    lags=False,
+    first=-3,
+    distance=67477.0,
+    periods=[6.0, 11.0],
+    alpha=10.0,
+    least=0.0,
 )
 def test_any_record_has_a_sound_curve_or_none(
     x, lags, first, distance, periods, alpha, least

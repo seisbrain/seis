@@ -28,3 +28,17 @@ def test_lanczos_resample_is_obspys(step):
     for bad in ((x, 0.5, 2), (x, np.nan, 2), (x, step, len(x) + 1), (x, step, -1)):
         with pytest.raises(ValueError):
             rs.lanczos_resample(*bad)
+    with pytest.raises(ValueError):
+        rs.lanczos_resample(x, 1.0, 2**40)
+
+
+def test_lanczos_at_any_places():
+    """As ObsPy's function gives each of them alone."""
+    x = np.random.default_rng(4).standard_normal(300)
+    places = np.array([0.0, 299.0, 7.3, 7.3, 150.5, 291.99, 0.01])
+    want = [lanczos_interpolation(x, 0.0, 1.0, p, 1.0, 1, a=20)[0] for p in places]
+    for data in (x, np.repeat(x, 2)[::2]):
+        np.testing.assert_allclose(rs.lanczos_at(data, places), want, atol=1e-12)
+    for bad in (-0.1, 299.1, np.nan):
+        with pytest.raises(ValueError, match="does not lie within a trace of 300"):
+            rs.lanczos_at(x, np.array([bad]))

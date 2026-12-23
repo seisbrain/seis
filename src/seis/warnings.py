@@ -160,6 +160,8 @@ class PhaseSkippedWarning(SkippedWarning):
     depth with no discontinuity, such as ``Pv410p`` in a crustal model or
     ``Pb`` without a Conrad, or a surface wave of no speed, ``0kmps``), or
     whose arrivals, ray paths or pierce points cannot be computed, left out.
+    Or pairs of an event and a station without an arrival of any phase asked
+    for (`seis.taup.travel_times()`).
     """
 
 
@@ -226,7 +228,9 @@ class MechanismFailedWarning(FailedWarning):
 class FitFailedWarning(FailedWarning):
     """
     Spectra without a usable fit (see `seis.source.STATUS`); their rows
-    are kept with the status and left out of the event averages.
+    are kept with the status and left out of the event averages. Or groups of
+    events that look like a fault to `seis.catalog.fault_planes()`, but not in
+    enough of its trials.
     """
 
 
@@ -326,13 +330,30 @@ class QualityWarning(SeisWarning):
     warnings of quality."""
 
 
+class UnlinkedGroupsWarning(QualityWarning):
+    """
+    Groups of events that no differential time links, which HypoDD relocated as
+    one cluster: their positions relative to each other mean nothing. Its
+    clustering is off where ``min_obs_ct`` and ``min_obs_cc`` ask for no links.
+    """
+
+
 class SearchEdgeWarning(QualityWarning):
     """
     Events whose best solution is at an end of the search, which bounds it
     instead of the data: NonLinLoc's maximum-likelihood hypocentre on an
-    edge of the search grid, the top especially, ISOLA's best trial
-    source or time shift, or the bottom or top of the depths that Octo or REAL
-    searches. Also a range of depths so small that it was probably meant in km.
+    edge of the search grid, the top especially, or much of its probability
+    at a side; ISOLA's best trial source or time shift; or the bottom or top
+    of the depths that Octo or REAL searches. Also a range of depths so small
+    that it was probably meant in km.
+    """
+
+
+class LocalMinimumWarning(QualityWarning):
+    """
+    Events that Hypoinverse located at a depth where its iterations stopped,
+    though they reach another one with a clearly lower RMS from another start,
+    as they often do for shallow earthquakes.
     """
 
 
@@ -356,7 +377,9 @@ class IllConditionedWarning(QualityWarning):
 class PoorFitWarning(QualityWarning):
     """
     Moment tensors whose variance reduction is below
-    ``min_variance_reduction``; an inversion of dispersion curves that fits
+    ``min_variance_reduction``, or whose misfit is far above the noise that their
+    stated errors hold; NonLinLoc's locations with an RMS residual far
+    above the pick and model errors; an inversion of dispersion curves that fits
     them badly; such an inversion, a velocity model from arrival times or a fit
     of `seis.catalog.fit_etas()` that stopped before its best model; such a fit
     with a ``branching_ratio`` or a ``tau`` that a wrong region gives; a velocity
@@ -377,6 +400,14 @@ class SuspectPickWarning(QualityWarning):
     at the time of a P (`seis.associate.octo.associate()`), P picks after
     the first motion (`seis.pick.polarity()`), or the one P and one S that
     `seis.pick.ar_aic()` gives for a long record.
+    """
+
+
+class FewStationsWarning(QualityWarning):
+    """
+    Local magnitudes of fewer than three stations, after others were left out
+    as noise. Such a magnitude carries the sites of its stations: weak events
+    keep those that read high, and come out too large.
     """
 
 
@@ -421,6 +452,14 @@ class CoarseStoreWarning(QualityWarning):
 
     Also a store of `seis.greens.compute_for_pairs()` whose distances had to
     be further apart than the depth of its sources asks.
+    """
+
+
+class ShortWindowWarning(QualityWarning):
+    """
+    A window of records that ends before the S waves reach some of the stations
+    (`seis.source.isola.moment_tensors()`), whose amplitudes and radiation then
+    do not constrain the solution.
     """
 
 
@@ -469,7 +508,8 @@ class GridSourceWarning(QualityWarning):
 class ResponseWarning(QualityWarning):
     """
     A condition of instrument responses worth knowing about: several
-    matching responses, extrapolated response lists, polynomial offsets,
+    matching responses, a record that goes on after its channel's response
+    changed, extrapolated response lists, polynomial offsets,
     sensitivities that differ from the stages, or a removal whose ``pre_filt``
     left less than the band of the spectra (the message names the channels).
     """
@@ -501,11 +541,13 @@ __all__ = [
     "EventSkippedWarning",
     "ExtrapolationWarning",
     "FailedWarning",
+    "FewStationsWarning",
     "FileSkippedWarning",
     "FitFailedWarning",
     "GridFailedWarning",
     "GridSourceWarning",
     "IllConditionedWarning",
+    "LocalMinimumWarning",
     "LocationFailedWarning",
     "MagnitudeFailedWarning",
     "MechanismFailedWarning",
@@ -533,11 +575,13 @@ __all__ = [
     "SearchEdgeWarning",
     "SeisWarning",
     "ShortSourceWarning",
+    "ShortWindowWarning",
     "SkippedWarning",
     "SpectrumSkippedWarning",
     "StationPositionWarning",
     "StationSkippedWarning",
     "SuspectPickWarning",
     "TimeOutOfRangeWarning",
+    "UnlinkedGroupsWarning",
     "WavenumberCapWarning",
 ]

@@ -179,7 +179,9 @@ class EventTables:
     - ``events``, one row per event: ``event_id`` (unique),
       ``preferred_origin_id``, ``preferred_focal_mechanism_id``.
     - ``origins``, one per origin: ``event_id``, ``resource_id``,
-      ``preferred``, ``time`` (UTC), ``latitude`` and ``longitude``
+      ``preferred`` (True for at most one an event: its reference origin,
+      where the events table names none; without one it is the event's last),
+      ``time`` (UTC), ``latitude`` and ``longitude``
       (degrees), ``depth`` (m below sea level), ``standard_error`` (s),
       ``method_id``, and seis's own ``cluster``, ``cluster_size``,
       ``n_dt_p`` and ``n_dt_s``: a relocation's cluster, its number of
@@ -375,8 +377,9 @@ class EventTables:
         all the tables are checked again, as by the constructor: an event
         that only the new rows name is added, rows and events that cannot
         be used are left out of every table with a warning (an event whose
-        arrivals lost their origin, say), and the ``preferred`` flags
-        follow the events table. Otherwise the other tables are kept as
+        arrivals lost their origin, say). A row flagged ``preferred`` in a
+        table given becomes its event's preferred one, unless an events table
+        given with it names another. Otherwise the other tables are kept as
         they are (copies, as on every access), and so is `unread`: a
         source's objects of an unread table are still not in these
         tables.
@@ -401,7 +404,7 @@ class EventTables:
         ValueError
             As the constructor raises it: a column that cannot take its
             schema dtype, an enumerated value that is not allowed, rows
-            without an ``event_id``.
+            without an ``event_id``, more than one ``preferred`` row an event.
 
         Examples
         --------
@@ -603,7 +606,14 @@ def _column(kind: str, values, n: int, bad: dict | None = None, name: str = ""):
     if kind == "bool":
         if values is None:
             return np.zeros(n, dtype=bool)
-        return pd.Series(values, copy=False).fillna(False).to_numpy(dtype=bool)
+        s = pd.Series(values, copy=False)
+        # (bool("False") is True)
+        if s.dtype.kind == "O" and any(isinstance(v, str) for v in s):
+            raise ValueError("must be True or False, got text")
+        s = s.fillna(False)
+        if (other := ~s.isin([False, True])).any():  # (0 and 1 are these)
+            raise ValueError(f"must be True or False, got {s[other].iloc[0]}")
+        return s.to_numpy(dtype=bool)
     if kind == "optional_bool":
         if values is None:
             return pd.array([pd.NA] * n, dtype="boolean")
@@ -768,6 +778,9 @@ def _normalize(
         out["arrivals"] = _fill_arrival_events(arrivals, [out["origins"]])
     # (First, so an event whose rows are all left out stays an event.)
     out["events"] = _add_missing_events(out)
+    out["events"] = _prefer_flagged(
+        out, [name for name in PREFERRED if name not in kept], "events" in kept
+    )
     out = _finish(out, bad, need_origin=need_origin)
     for name, column in PREFERRED.items():
         out[name] = _set_preferred(out[name], out["events"], column)
@@ -1094,6 +1107,41 @@ def _add_missing_events(out: dict) -> pd.DataFrame:
         [events, conform(pd.DataFrame({"event_id": extra}), "events")],
         ignore_index=True,
     )
+
+
+def _prefer_flagged(frames: dict, given: list[str], override: bool) -> pd.DataFrame:
+    """
+    The events table with the preferred ids that the ``preferred`` flags of the
+    ``given`` tables name: of events whose id names no row of their own, or with
+    ``override`` (the user gave no events table) of all. ``ValueError`` for more
+    than one flagged object an event.
+    """
+    events = frames["events"]
+    for name in given:
+        column, df = PREFERRED[name], frames[name]
+        flagged = df[df["preferred"].to_numpy() & (df["event_id"] != "").to_numpy()]
+        if flagged.empty:
+            continue
+        # (A row given twice is one object: _finish() leaves the repeat out.)
+        flagged = flagged.drop_duplicates(["event_id", "resource_id"])
+        twice = flagged["event_id"].duplicated(keep=False)
+        if twice.any():
+            event = flagged["event_id"][twice].iloc[0]
+            n = int((flagged["event_id"] == event).sum())
+            raise ValueError(
+                f"{name}.preferred: must be True in at most one row an event, got {n} "
+                f"for {event!r}"
+            )
+        chosen = flagged.set_index("event_id")["resource_id"]
+        new = events["event_id"].map(chosen)
+        change = new.notna().to_numpy()
+        if not override:
+            own = set(keys(df, "event_id", "resource_id"))
+            change = change & ~isin(keys(events, "event_id", column), own)
+        if change.any():
+            events = events.copy()
+            events[column] = events[column].mask(change, new).astype("str")
+    return events
 
 
 def _set_preferred(df: pd.DataFrame, events: pd.DataFrame, column: str) -> pd.DataFrame:

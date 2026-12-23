@@ -205,6 +205,11 @@ fn ph2dt_both(dir: &Path, inp: &str) -> (DtComparison, Vec<DtKey>, seis_hypodd::
     (cmp, unexplained, r.stats)
 }
 
+/// The codes of a station file, in its order.
+fn codes(stations: &str) -> Vec<String> {
+    parse_stations(stations).unwrap().code
+}
+
 /// Rows (oracle, port) of the same events; both must relocate the same
 /// set.
 fn matched(oracle: &RelocTable, ours: &RelocTable) -> Vec<(usize, usize)> {
@@ -619,6 +624,84 @@ fn ph2dt_min_obs_above_max_obs_matches_oracle() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// P and S of one station are at one distance, so one of them is left out
+/// when MAXOBS falls between them. Which one ph2dt keeps changes with the
+/// order of the picks in the phase file alone; the port keeps S in every
+/// order (PORTING.md, *Ties at the MAXOBS cap*; issue #83).
+#[test]
+fn ph2dt_phase_kept_at_the_cap_follows_the_file_order() {
+    require!(binary("ph2dt"), "ph2dt binary");
+    let dir = scratch("ph2dt-cap-order");
+    let n = 30;
+    // Stations 3 km apart on a line, each with a P and an S pick of both
+    // events; 25 observations are 12 stations and one phase of the next.
+    let stations: String = (0..n)
+        .map(|k| format!("S{k:02} {:.4} -120.0000\n", 36.0 + 0.03 * (k + 1) as f64))
+        .collect();
+    write_file(dir.join("station.dat"), &stations).unwrap();
+    let ctl = Ph2dtControl {
+        station_file: "station.dat".into(),
+        phase_file: "order.pha".into(),
+        config: Ph2dtConfig {
+            min_weight: 0.0,
+            max_dist: 500.0,
+            max_sep: 10.0,
+            max_ngh: 10,
+            min_lnk: 1,
+            min_obs: 1,
+            max_obs: 25,
+        },
+    };
+    write_file(dir.join("p.inp"), &format_ph2dt_inp(&ctl)).unwrap();
+    let mut kept = [Vec::new(), Vec::new()];
+    // Strides without a common factor with the 60 picks: 16 orders.
+    for stride in (1..60).filter(|s| s % 2 != 0 && s % 3 != 0 && s % 5 != 0) {
+        let mut text = String::new();
+        for event in 1..=2 {
+            text += &format!(
+                "# 2020 1 1 0 {event} 0.00 36.0000 -120.0000 8.0{event} 1.0 0 0 0 {event}\n"
+            );
+            for i in 0..2 * n {
+                let pick = i * stride % (2 * n);
+                let (k, phase) = (pick / 2, ["P", "S"][pick % 2]);
+                let time = (k + 1) as f64 * [0.5, 0.9][pick % 2] + 1.5;
+                text += &format!("S{k:02} {time:.3} 1.000 {phase}\n");
+            }
+        }
+        write_file(dir.join("order.pha"), &text).unwrap();
+        ph2dt_both(&dir, "p.inp");
+        let oracle = dt_ct_map(&read_file(dir.join("dt.ct")).unwrap());
+        let phases = parse_phase(&text, &codes(&stations)).unwrap();
+        let r = ph2dt(
+            phases.events.view(),
+            parse_stations(&stations).unwrap().view(),
+            phases.picks.view(),
+            &ctl.config,
+        )
+        .unwrap();
+        let ours = dt_ct_map(
+            &format_dt_ct(
+                r.dt.view(),
+                Col::from(&phases.events.id[..]),
+                &codes(&stations),
+            )
+            .unwrap(),
+        );
+        for (map, kept) in [oracle, ours].iter().zip(&mut kept) {
+            assert_eq!(map.len(), 25);
+            let full = map.keys().filter(|k| k.2.as_str() < "S12").count();
+            assert_eq!(full, 24, "the twelve nearest stations");
+            let last: Vec<_> = map.keys().filter(|k| k.2 == "S12").collect();
+            assert_eq!(last.len(), 1);
+            kept.push(last[0].3.clone());
+        }
+    }
+    eprintln!("phase at the cap: ph2dt {:?}, port {:?}", kept[0], kept[1]);
+    assert!(kept[0].iter().any(|p| p == "P") && kept[0].iter().any(|p| p == "S"));
+    assert!(kept[1].iter().all(|p| p == "S"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Picks of weight 0: ph2dt uses them from MINWGHT 0 on (rows of weight 0
 /// when both picks weigh 0) and drops them for any positive MINWGHT
 /// (PORTING.md). Example 1 with every pick at NCCBR of weight 0, so its
@@ -962,12 +1045,12 @@ fn example3_hypodd_removal_rules() {
     let (mh, mz) = (h[h.len() / 2], z[z.len() / 2]);
     let s = stats(&d);
     eprintln!("example3 after 25 iterations: median h {mh:.3} m, z {mz:.3} m, {s:?}");
-    // Measured: median 0.8 / 1.0 m (36 / 57 m before the distance taper),
-    // RMS 35.6 / 8.3 m, max 683 / 114 m (one event each: path dependence,
-    // PORTING.md); caps 1.3 x (for the median, of 0.85, the end of its
-    // printed 0.8), and for the median depth, printed to 1 m, the
-    // measurement plus 1.05 print units.
-    assert!(mh < 1.11 && mz < 2.05, "{mh} {mz}");
+    // Measured: median 0.56 / 1.0 m (0.8 / 1.0 m before the residual cutoff
+    // counted the pairs WDCC removes, issue #82; 36 / 57 m before the
+    // distance taper), RMS 35.9 / 7.0 m, max 700 / 112 m (one event each:
+    // the ray tolerance, PORTING.md); caps 1.3 x or less, and for the median
+    // depth, printed to 1 m, the measurement plus 1.05 print units.
+    assert!(mh < 0.73 && mz < 2.05, "{mh} {mz}");
     assert!(
         s.rms_h < 46.4 && s.rms_z < 10.8 && s.max_h < 888.0 && s.max_z < 148.0,
         "{s:?}"
@@ -998,9 +1081,9 @@ fn example3_hypodd_removal_rules() {
     eprintln!("res counts: oracle {a:?}, port {b:?}");
     for k in 0..4 {
         let rel = (a[k] as f64 - b[k] as f64).abs() / a[k] as f64;
-        // Measured at most 0.455% (cc S; 0.89%, cc P, before the distance
-        // taper); cap 0.6%.
-        assert!(rel < 0.006, "type {}: {} vs {}", k + 1, a[k], b[k]);
+        // Measured at most 0.041% (ct S, 2 rows; 0.455%, cc S, before the
+        // residual cutoff counted the pairs WDCC removes); cap 0.1%.
+        assert!(rel < 0.001, "type {}: {} vs {}", k + 1, a[k], b[k]);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1218,6 +1301,60 @@ fn distance_set(niter: usize, wd: (f64, f64), damp: f64) -> IterationSet {
         damp,
         ..Default::default()
     }
+}
+
+/// The distance cutoffs of the first iteration set act before the clusters
+/// are formed (PORTING.md, *First distance cutoff*): with WDCC 0.3 and WDCT
+/// 0.6 km, example 2 falls into two clusters in both programs, with the same
+/// events in each.
+#[test]
+#[ignore = "slow in debug builds; run with --release --include-ignored"]
+fn example2_first_distance_cutoff_matches_oracle() {
+    require!(binary("hypoDD"), "hypoDD binary");
+    let ex = require!(examples(), "HypoDD example data");
+    let dir = scratch("ex2-first-cutoff");
+    copy(
+        &ex.join("example2"),
+        &dir,
+        &["dt.cc", "dt.ct", "event.sel", "station.sel", "hypoDD.inp"],
+    );
+    let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
+    ctl.config.iterations[0].wd_cc = 0.3;
+    ctl.config.iterations[0].wd_ct = 0.6;
+    write_file(dir.join("first.inp"), &format_hypodd_inp(&ctl)).unwrap();
+    let (oracle, port) = run_both(&dir, "first.inp");
+    let members = |t: &RelocTable| {
+        let mut m: Vec<(i64, i64)> = t
+            .cluster
+            .iter()
+            .copied()
+            .zip(t.id.iter().copied())
+            .collect();
+        m.sort_unstable();
+        m
+    };
+    assert_eq!(members(&oracle), members(&port.reloc));
+    // The second cluster of both loses its events later; hypoDD's log and the
+    // port's table still have it.
+    let log = oracle_log(&dir);
+    let mut sizes = [0; 2];
+    for &c in port.events.cluster.iter().filter(|&&c| c > 0) {
+        sizes[c as usize - 1] += 1;
+    }
+    assert_eq!(sizes, [302, 4]);
+    for (k, n) in sizes.iter().enumerate() {
+        let want = ["Cluster", &format!("{}:", k + 1), &n.to_string(), "events"].map(str::to_owned);
+        let found = log
+            .lines()
+            .any(|l| l.split_whitespace().take(4).eq(want.iter()));
+        assert!(found, "{want:?} not in hypoDD's log");
+    }
+    let s = stats(&location_differences(&oracle, &port.reloc));
+    eprintln!(
+        "example 2, first-set cutoffs: {} events, {s:?}",
+        oracle.id.len()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The distance cutoffs WDCC and WDCT against hypoDD's final weights on
@@ -1490,6 +1627,81 @@ fn example1_airquake_repeat_is_not_tapered() {
         assert!(tapers > 100, "{name}: {tapers}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The MAD of a residual cutoff is taken over the data in use before the
+/// iteration (PORTING.md, *Cutoff c*; issue #82). The pairs that WDCC and
+/// WDCT remove in an iteration do not count in the first (example 2) but do
+/// after a successful one (example 2 behind an iteration in which nothing
+/// moves), and so do those of the air quakes just removed (example 1 with
+/// shallow events). Every case reweights at the catalog locations, so the
+/// final weights show the cutoff.
+#[test]
+#[ignore = "slow in debug builds; run with --release --include-ignored"]
+fn residual_cutoff_counts_the_data_dropped_in_the_iteration() {
+    require!(binary("hypoDD"), "hypoDD binary");
+    let ex = require!(examples(), "HypoDD example data");
+    // The caps are 1.3 times the largest difference measured, 3.95e-4,
+    // 2.42e-3 and 1.31e-4. With the other rule each case is out: 0.35, 0.33
+    // and 0.10.
+    let none = f64::INFINITY;
+    for (name, wd, rise, frozen, cap, oracle_rows) in [
+        ("example2", (1.0, 2.0), 0.0, false, 5.1e-4, 1),
+        ("example2", (0.3, 0.6), 0.0, true, 3.1e-3, 4),
+        ("example1", (none, none), 9.5, false, 1.7e-4, 0),
+    ] {
+        let dir = scratch(&format!("cutoff-{name}"));
+        if name == "example1" {
+            example1(&dir, &ex);
+        } else {
+            copy(
+                &ex.join(name),
+                &dir,
+                &["dt.cc", "dt.ct", "event.sel", "station.sel", "hypoDD.inp"],
+            );
+        }
+        let mut events = parse_events(&read_file(dir.join("event.sel")).unwrap()).unwrap();
+        events.depth.iter_mut().for_each(|z| *z -= rise);
+        write_file(
+            dir.join("event.sel"),
+            &format_events(events.view()).unwrap(),
+        )
+        .unwrap();
+        let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
+        let set = IterationSet {
+            wr_cc: 3.0,
+            wr_ct: 3.0,
+            ..distance_set(1, wd, 80.0)
+        };
+        // A first iteration in which nothing moves and nothing is removed.
+        let still = distance_set(1, (none, none), 1e9);
+        ctl.config.iterations = if frozen { vec![still, set] } else { vec![set] };
+        write_file(dir.join("cutoff.inp"), &format_hypodd_inp(&ctl)).unwrap();
+        let (_, port) = run_both_with(&dir, "cutoff.inp", true);
+        let res = ctl.files.res.as_ref().unwrap();
+        let oracle = parse_res(&read_file(dir.join(res)).unwrap()).unwrap();
+        let (pairs, only_oracle, only_port) = matched_weights(&oracle, &port.res);
+        let worst = pairs.iter().map(|p| (p.1 - p.2).abs()).fold(0.0, f64::max);
+        eprintln!(
+            "{name}, residual cutoff: {} rows matched, {only_oracle} only the oracle's, \
+             {only_port} only the port's, air quakes {:?}, weights within {worst:.2e}",
+            pairs.len(),
+            port.log.airquakes,
+        );
+        assert_eq!(port.log.airquakes[0] > 0, rise > 0.0);
+        assert!(worst < cap, "{name}: {worst}");
+        // The oracle's few rows more have a weight at the 1e-5 below which
+        // data are removed (measured at most 1.1e-5).
+        assert!(only_oracle <= oracle_rows && only_port == 0);
+        let key = |t: &ResTable, i: usize| (t.id1[i], t.id2[i], t.station[i].clone(), t.kind[i]);
+        let ours: std::collections::HashSet<_> = (0..port.res.kind.len())
+            .map(|i| key(&port.res, i))
+            .collect();
+        for i in (0..oracle.kind.len()).filter(|&i| !ours.contains(&key(&oracle, i))) {
+            assert!(oracle.weight[i] < 2e-5, "{name}: {}", oracle.weight[i]);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// hypoDD's numbers for clusters of one size, and its count of successful

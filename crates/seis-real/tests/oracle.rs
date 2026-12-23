@@ -158,7 +158,7 @@ fn run_port(case: &Case, legacy: bool) -> (Association, Vec<Station>, Vec<f64>) 
         dtps: s[5],
         nrt: s[6],
         drt: s.get(7).copied().unwrap_or(0.5),
-        nxd: s.get(8).copied().unwrap_or(0.5),
+        nxd: Some(s.get(8).copied().unwrap_or(0.5)),
         rsel: s.get(9).copied().unwrap_or(4.0),
         legacy_real: legacy,
         ..Config::default()

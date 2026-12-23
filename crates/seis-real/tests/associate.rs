@@ -562,10 +562,20 @@ fn far_events_and_few_picks_are_dropped() {
     for legacy in [false, true] {
         // the nearest station must lie within nxd of the cutoff distance
         let near = Config {
-            nxd: 1e-6,
+            nxd: Some(1e-6),
             ..config(legacy)
         };
-        assert!(case.run(&HOMOGENEOUS, &near).unwrap().events.is_empty());
+        let a = case.run(&HOMOGENEOUS, &near).unwrap();
+        assert!(a.events.is_empty());
+        assert_eq!((a.resolved.n_too_far, a.resolved.n_spread), (4, 0));
+        // a spread of the origin times above std0: the search finds none
+        let tight = Config {
+            std0: 0.02,
+            ..config(legacy)
+        };
+        let a = case.run(&HOMOGENEOUS, &tight).unwrap();
+        assert!(a.events.is_empty());
+        assert_eq!((a.resolved.n_too_far, a.resolved.n_spread), (0, 4));
         // picks taken within rsel spreads of their predictions: too few
         let tight = Config {
             rsel: 1e-3,
@@ -576,6 +586,39 @@ fn far_events_and_few_picks_are_dropped() {
             ..config(legacy)
         };
         assert!(case.run(&HOMOGENEOUS, &tight).unwrap().events.len() < 4);
+    }
+}
+
+/// A network of 2 km with an event as deep as it is wide: farther from every
+/// station than REAL's half of the stations' extent, which only `nxd` given
+/// or `legacy_real` applies.
+#[test]
+fn small_networks_keep_their_events() {
+    let mut case = synthetic(5, 1, 16, 0.0, false, 0, 20.0);
+    let model = &HOMOGENEOUS;
+    for s in &mut case.stations {
+        s.latitude = 42.75 + (s.latitude - 42.75) * 0.04;
+        s.longitude = 13.25 + (s.longitude - 13.25) * 0.04;
+    }
+    for p in &mut case.picks {
+        let s = &case.stations[p.1 as usize];
+        let (d, _) = distaz(s.latitude, s.longitude, 42.75, 13.25, true);
+        let phase = if p.2 == 0 { Phase::P } else { Phase::S };
+        p.0 = 30.0 + model.time(phase, d, 4.0, false, false);
+    }
+    let config = |nxd, legacy_real| Config {
+        latitude_center: Some(42.75),
+        nxd,
+        legacy_real,
+        ..Config::default()
+    };
+    let run = |c| case.run(model, &c).unwrap();
+    let a = run(config(None, false));
+    assert_eq!((a.events.len(), a.resolved.n_too_far), (1, 0));
+    assert_eq!(a.resolved.max_nearest_distance, f64::INFINITY);
+    for c in [config(Some(0.5), false), config(None, true)] {
+        let a = run(c);
+        assert_eq!((a.events.len(), a.resolved.n_too_far), (0, 1));
     }
 }
 

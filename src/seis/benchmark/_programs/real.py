@@ -37,6 +37,8 @@ M_PER_DEGREE = 111_190.0
 LATITUDE = 40.0  # the generator's centre
 #: The grid (degrees and km, as REAL's -R) and the cutoff (degrees).
 RADIUS, DEPTH, SPACING, DEPTH_SPACING, CUTOFF = 0.1, 20.0, 0.02, 2.0, 1.0
+#: REAL has no way to leave ``nxd`` out.
+NXD = 0.5
 
 
 def missing() -> str | None:
@@ -59,7 +61,7 @@ def _settings(date: pd.Timestamp) -> tuple[str, str, str, str]:
     picks timed from the midnight of ``date``."""
     d = real.DEFAULTS
     s = [d[k] for k in ("min_p_picks", "min_s_picks", "min_picks", "min_p_and_s_picks")]
-    s += [d[k] for k in ("std0", "dtps", "nrt", "drt", "nxd", "rsel")]
+    s += [d["std0"], d["dtps"], d["nrt"], d["drt"], NXD, d["rsel"]]
     return (
         f"{date.year}/{date.month}/{date.day}/{LATITUDE}",
         f"{RADIUS}/{DEPTH}/{SPACING}/{DEPTH_SPACING}/0/360/{CUTOFF}",
@@ -95,6 +97,7 @@ def run_seis(case, inputs, threads):
         depth_spacing=DEPTH_SPACING * 1000.0,
         max_station_distance=CUTOFF * M_PER_DEGREE,
         latitude_center=LATITUDE,
+        nxd=NXD,
     )
 
 

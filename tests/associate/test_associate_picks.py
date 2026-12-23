@@ -9,9 +9,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import seis.associate.octo as octo
+import seis.associate.real as real
 from seis.associate import _picks
 from seis.core import tables as T
 from seis.core.stations import channel_table
+from seis.core.velocity import layered_model
+from seis.examples import make_synthetic
 from seis.warnings import MissingStationWarning, StationPositionWarning
 
 
@@ -55,8 +59,9 @@ def channels() -> pd.DataFrame:
 
 def test_prepare():
     """Picks that cannot be used, interleaved with those that can, keep
-    their rows; a station is the receiver of its first usable pick, at its
-    time, under that receiver's location code; the table given is kept."""
+    their rows; a station is a network and station code, whatever its location
+    codes, at the receiver of its first usable pick, at its time; the table
+    given is kept."""
     picks = pick_table(
         ("B", "", "P", None),  # no time
         ("A", "", "PKP", "2021-01-01"),  # no first arrival
@@ -65,21 +70,22 @@ def test_prepare():
         ("C", "", "S", "2021-01-01 12:00:00"),  # no coordinates
         ("A", None, "Sn", "2021-01-02 00:00:01"),  # the second epoch
         ("B", "00", "S", "2021-01-02 00:00:02"),
+        ("B", "20", "S", "2021-01-02 00:00:02"),  # a second sensor
     )
     given = picks.copy()
     with pytest.warns(MissingStationWarning, match="2 station.*XX.NOPE, XX.C") as w:
         got = _picks.prepare(picks, channels(), MissingStationWarning)
     assert len(w) == 1
     pd.testing.assert_frame_equal(picks, given)
-    assert got.picks.index.tolist() == list(range(7))
-    assert got.picks["location"].tolist() == ["", "", "10", "", "", "", "00"]
-    assert got.kind.tolist() == ["P", "", "P", "P", "S", "S", "S"]
-    assert got.usable.tolist() == [False, False, True, True, True, True, True]
-    assert got.use.tolist() == [False, False, True, False, False, True, True]
-    assert got.stations["key"].tolist() == ["XX.B.00", "XX.A."]
+    assert got.picks.index.tolist() == list(range(8))
+    assert got.picks["location"].tolist() == ["", "", "10", "", "", "", "00", "20"]
+    assert got.kind.tolist() == ["P", "", "P", "P", "S", "S", "S", "S"]
+    assert got.usable.tolist() == [False, False] + 6 * [True]
+    assert got.use.tolist() == [False, False, True, False, False, True, True, True]
+    assert got.stations["key"].tolist() == ["XX.B", "XX.A"]
     assert got.stations["latitude"].tolist() == [12.0, 11.0]
-    assert got.station.tolist() == [-1, -1, 0, -1, -1, 1, 0]
-    np.testing.assert_array_equal(got.latitude[got.use], [12.0, 11.0, 12.0])
+    assert got.station.tolist() == [-1, -1, 0, -1, -1, 1, 0, 0]
+    np.testing.assert_array_equal(got.latitude[got.use], [12.0, 11.0, 12.0, 12.0])
     times = got.picks["time"].to_numpy()
     for midnight, reference in (
         (False, "2021-01-01T23:59:59"),
@@ -90,19 +96,84 @@ def test_prepare():
         )
         assert start == np.datetime64(reference, "ns")
         first = 86399.0 if midnight else 0.0
-        assert seconds.tolist() == [0, 0, first, 0, 0, first + 2, first + 3]
-        assert phase[got.use].tolist() == [0, 1, 1]
+        last = [first + 2, first + 3, first + 3]
+        assert seconds.tolist() == [0, 0, first, 0, 0, *last]
+        assert phase[got.use].tolist() == [0, 1, 1, 1]
 
 
 def test_a_station_that_moved_between_its_picks():
     """One position per station: the first pick's, with a warning."""
     picks = pick_table(("A", "", "P", "2019-01-01"), ("A", "", "S", "2021-01-01"))
-    with pytest.warns(StationPositionWarning, match="network, station and loc"):
+    with pytest.warns(StationPositionWarning, match="position per station"):
         got = _picks.prepare(picks, channels(), MissingStationWarning)
     assert got.stations["latitude"].tolist() == [10.0]
     assert got.station.tolist() == [0, 0]
     # the distances and azimuths of its arrivals are those of each epoch
     assert got.latitude.tolist() == [10.0, 11.0]
+
+
+def test_sensors_at_different_positions():
+    """A station whose sensors are apart is one station, at the receiver of its
+    first pick, with a warning."""
+    table = channels()
+    deep = table[table["station"] == "B"].assign(location="20", depth=100.0)
+    table = pd.concat([table, deep], ignore_index=True)
+    picks = pick_table(("B", "20", "P", "2021-01-01"), ("B", "00", "S", "2021-01-01"))
+    with pytest.warns(StationPositionWarning, match=r"^1 station.*XX\.B"):
+        got = _picks.prepare(picks, table, MissingStationWarning)
+    assert got.stations[["key", "depth"]].to_numpy().tolist() == [["XX.B", 100.0]]
+    assert got.station.tolist() == [0, 0]
+
+
+PROGRAMS = {
+    "octo": lambda picks, ds, **kw: octo.associate(picks, ds.inventory, ds.model, **kw),
+    "real": lambda picks, ds, **kw: real.associate(
+        picks, ds.inventory, (6000.0, 3500.0), **kw
+    ),
+}
+
+
+@pytest.fixture(scope="module")
+def two_sensors():
+    """A dataset whose stations have a second sensor (location 20), picked 20 ms
+    after the first."""
+    model = layered_model([0.0], [6000.0], [3500.0])
+    ds = make_synthetic(n_events=4, n_stations=16, model=model)
+    picks = ds.catalog.picks.drop(columns="event_id")
+    late = picks["time"] + pd.Timedelta("20ms")
+    return ds, picks, picks.assign(location="20", time=late)
+
+
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_two_sensors_count_as_one_station(program, two_sensors):
+    """An event takes the earlier pick of two sensors and counts one station;
+    the two do not make an event of too few sites."""
+    ds, one, other = two_sensors
+    associate = PROGRAMS[program]
+    both = pd.concat([other, one], ignore_index=True)
+    want, got = associate(one, ds), associate(both, ds)
+    assert len(got.events) == 4
+    assert (got.origins["associated_station_count"] == 16).all()
+    assert not (got.picks["location"] == "20").any()
+    columns = ["time", "latitude", "longitude", "depth"]
+    pd.testing.assert_frame_equal(got.origins[columns], want.origins[columns])
+    # P picks of five sites, ten sensors
+    few = both[
+        both["station"].isin(sorted(both["station"].unique())[:5])
+        & (both["phase_hint"] == "P")
+    ]
+    minima = dict(min_s_picks=0, min_p_and_s_picks=0)
+    assert not len(associate(few, ds, min_picks=6, min_p_picks=6, **minima).events)
+    assert len(associate(few, ds, min_picks=5, min_p_picks=5, **minima).events)
+
+
+def test_real_takes_the_likelier_of_two_sensors(two_sensors):
+    ds, one, other = two_sensors
+    both = pd.concat(
+        [one.assign(probability=0.5), other.assign(probability=0.9)], ignore_index=True
+    )
+    got = PROGRAMS["real"](both, ds)
+    assert len(got.events) == 4 and (got.picks["location"] == "20").all()
 
 
 def test_no_usable_picks():

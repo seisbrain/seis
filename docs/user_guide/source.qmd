@@ -243,6 +243,8 @@ ml[["event_id", "mag", "mag_uncertainty", "station_count"]].round(2)
 
 ML comes out 0.3 to 0.4 above Mw (2.5 and 3.5) here: ML and Mw are different scales ([why](../about/source.qmd#ml-between-agencies)). Each average gives the outlying station (S007, lowest) weight 0, so 7 of the 8 stations count.
 
+**Noise has a magnitude too**, so a channel whose peak is less than `min_snr` (2) times that of the noise before P is left out with a `ChannelSkippedWarning`. An event with three of eight stations of noise only got an ML of 1.55 ± 2.36 without this check, and 3.40 ± 0.03 with it (3.41 without noise). A record needs at least 2 s before the P pick for it; one that starts later is not checked.
+
 | `distance_correction=` | Curve |
 |---|---|
 | `"hutton_boore_1987"` (default) | Hutton & Boore (1987), southern California |

@@ -147,7 +147,8 @@ class ChannelSkippedWarning(SkippedWarning):
     last letter of the code; by `model_pick()` also those sampled at 2 Hz or
     less, and at each time all but one instrument where a station has several;
     by `seis.waveform.rotate()` those without the other components at the same
-    times, or without an orientation; and by `seis.spool()` those of a miniSEED
+    times, or without an orientation; by `seis.source.local_magnitudes()` those
+    that hardly stand above the noise; and by `seis.spool()` those of a miniSEED
     file in an encoding that is not read, and, so by every function, the log
     channels (text, or a sampling rate of 0 Hz) of an ObsPy stream.
     """

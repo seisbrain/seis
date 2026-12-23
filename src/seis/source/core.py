@@ -31,6 +31,7 @@ from seis.core._params import Defaults, reject_unknown
 from seis.core.velocity import _checked_1d, velocity_at
 from seis.source import _catalog as C
 from seis.warnings import (
+    ChannelSkippedWarning,
     ClippedWarning,
     EnergyFailedWarning,
     FitFailedWarning,
@@ -107,6 +108,7 @@ DEFAULTS = Defaults(
     {
         **{k: v for k, v in _src.DEFAULTS.items() if k != "phase"},
         "clip_samples": CLIP_SAMPLES,
+        "min_snr": 2.0,
     }
 )
 """
@@ -120,7 +122,8 @@ m, ``weighting``, ``radius_constant``, ``t_star_min``, ``t_star_max`` in
 s, ``fc_min``, ``fc_max`` in Hz, the shape ``n`` and ``gamma``,
 ``mw_variability``, ``max_misfit``, ``energy_freqmin``,
 ``energy_freqmax`` in Hz), the averages (``n_iqr``) and local
-magnitudes (``distance_correction``, ``ml_window_length`` in s), and
+magnitudes (``distance_correction``, ``ml_window_length`` in s,
+``min_snr``, the least amplitude over that of the noise), and
 ``clip_samples``, the samples on a flat top that make a record clipped
 (`clipped_traces()`). ``phase`` is the default phase of
 `spectra()`.
@@ -145,6 +148,10 @@ LIMITS = MappingProxyType(dict(_src.LIMITS))
 
 #: What to do about samples that are no ground motion.
 _REMOVE = "remove the instrument response (remove_response(output=...))"
+
+#: Seconds after which the start of a record no longer rings in its simulated
+#: Wood-Anderson record (its natural period is 0.8 s).
+_WA_EDGE = 1.0
 
 #: Below this median ``snr`` of its fits, noise lowers the stress drop of an
 #: event by 10 % (fc of 3 Hz) to a half (14 Hz) or more (`source_parameters()`).
@@ -2416,6 +2423,7 @@ def local_magnitudes(
     distance_correction=None,
     signal_pre_time=None,
     ml_window_length=None,
+    min_snr=None,
     n_iqr=None,
     **kwargs,
 ):
@@ -2426,11 +2434,13 @@ def local_magnitudes(
     peak absolute Wood-Anderson displacement of each horizontal channel
     (ending in N, E, 1 or 2) is read from ``signal_pre_time`` before the
     S pick (else the P pick) for ``ml_window_length``; a channel of which
-    no record holds that pick is left out with a `MissingWaveformWarning`.
-    A channel's ML is `local_magnitude()` at the hypocentral distance; a
-    station's the mean of its channels; the event's the mean of its stations
-    after rejecting outliers beyond ``n_iqr`` interquartile ranges, with the
-    standard deviation as its uncertainty, none from one station (see Notes).
+    no record holds that pick is left out with a `MissingWaveformWarning`,
+    and one whose peak is less than ``min_snr`` times that of the noise before
+    P with a `ChannelSkippedWarning`. A channel's ML is `local_magnitude()` at
+    the hypocentral distance; a station's the mean of its channels; the event's
+    the mean of its stations after rejecting outliers beyond ``n_iqr``
+    interquartile ranges, with the standard deviation as its uncertainty, none
+    from one station (see Notes).
 
     Parameters
     ----------
@@ -2446,6 +2456,12 @@ def local_magnitudes(
         Window start before the pick (s, default 1).
     ml_window_length : float, optional
         Window length (s, default 15).
+    min_snr : float, optional
+        The least ratio of a channel's peak to that of the noise (default 2; 0:
+        no check). The noise window, as long, ends ``signal_pre_time`` before
+        the P pick (at the origin time without one) and starts at least 1 s
+        into the record, after the edge effects of the simulation. A record
+        with less than 1 s of noise is not checked.
     n_iqr : float, optional
         Outlier limit in interquartile ranges (default 1.5); ``numpy.inf``
         keeps every station.
@@ -2495,6 +2511,7 @@ def local_magnitudes(
     length = positive(
         "ml_window_length", DEFAULTS.value("ml_window_length", ml_window_length)
     )
+    min_snr = not_negative("min_snr", DEFAULTS.value("min_snr", min_snr))
     k = _n_iqr(n_iqr)
     T.check_input(catalog)
     tables = T.to_tables(catalog)
@@ -2514,6 +2531,10 @@ def local_magnitudes(
         horizontal = [k for k in positions if lanes.channel[k][-1:] in ends]
         begin = t_ns - round(pre * C.NS)
         finish = begin + round(length * C.NS)
+        if pd.isna(pk.p_time):
+            quiet = int(pd.Timestamp(refs.at[pk.event_id, "time"]).value)
+        else:
+            quiet = int(pd.Timestamp(pk.p_time).value) - round(pre * C.NS)
         found, without = lanes.covering(horizontal, t_ns, (begin, finish))
         missing += [f"{code} ({pk.event_id})" for code in without]
         for i in found:
@@ -2527,6 +2548,7 @@ def local_magnitudes(
                     begin=begin,
                     finish=finish,
                     start=lanes.since(begin, i),
+                    quiet=lanes.since(quiet, i),
                 )
             )
     used = [r["lane"] for r in rows]
@@ -2546,22 +2568,39 @@ def local_magnitudes(
             "begin",
             "finish",
             "start",
+            "quiet",
         ],
     )
     geo = C.geometry(table, refs, stations)
     table = table[geo.keep].reset_index(drop=True)
     lanes, lane = lanes.used(table["lane"])
-    out = _src.local_magnitudes(
-        lanes.data,
-        lanes.rate,
-        lane,
-        table["start"].to_numpy(dtype=np.float64),
-        table["start"].to_numpy(dtype=np.float64) + length,
-        geo.distance,
-        **params,
+    start = table["start"].to_numpy(dtype=np.float64)
+    quiet = table["quiet"].to_numpy(dtype=np.float64)
+    first = np.maximum(quiet - length, _WA_EDGE)  # of the noise window
+
+    def measure(rows, start, end):
+        return _src.local_magnitudes(
+            lanes.data, lanes.rate, lane[rows], start, end, geo.distance[rows], **params
+        )
+
+    out = measure(slice(None), start, start + length)
+    table = table.assign(distance=geo.distance, **out, snr=np.inf)
+    known = np.flatnonzero((quiet - first >= _WA_EDGE) & (min_snr > 0))
+    noise = measure(known, first[known], quiet[known])["amplitude"]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        table.loc[known, "snr"] = out["amplitude"][known] / noise
+    weak = (table["status"] == 0) & (table["snr"] < min_snr)
+    _warn.warn_events(
+        ChannelSkippedWarning,
+        f"with a peak less than {min_snr:g} times that of the noise before P left out",
+        [
+            f"{r.network}.{r.station}.{r.location}.{r.channel} "
+            f"({r.event_id}: {r.snr:.1f})"
+            for r in cast(Iterable[Any], table[weak].itertuples())
+        ],
+        noun="channel(s)",
     )
-    table = table.assign(distance=geo.distance, **out)
-    good = table[table["status"] == 0]
+    good = table[(table["status"] == 0) & ~weak]
     amplitudes = T.new_rows(
         "amplitudes",
         C.PROGRAM,

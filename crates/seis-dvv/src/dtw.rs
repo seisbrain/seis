@@ -12,7 +12,8 @@
 //! accumulated distance at the window's end (Hale, 2013, eq. 8). Shifts the trace's samples
 //! cannot reach are the error of the nearest sample that can (constant
 //! extrapolation, as SeisDvv.jl). dv/v is minus the slope of the shifts
-//! (s) against lag (least squares).
+//! (s) against lag (least squares), known to one sample over the lags of the
+//! window at best, as the shifts are whole samples.
 //!
 //! The accumulation keeps one `n x (2 L + 1)` matrix per thread, reused
 //! from trace to trace; the errors are recomputed where needed rather than
@@ -80,7 +81,8 @@ impl Params {
 pub struct Output {
     /// dv/v (a fraction), minus the slope of shift against lag.
     pub dvv: Vec<f64>,
-    /// Its standard error.
+    /// The standard error of the slope, or one sample over the lags of the
+    /// window (from the first to the last) where that is more.
     pub dvv_error: Vec<f64>,
     /// The intercept of the fit (s): the shift at zero lag.
     pub intercept: Vec<f64>,
@@ -244,6 +246,12 @@ pub fn dtw(input: &Input<'_>, params: &Params) -> Result<Output> {
             })
         },
     );
+    let (from, to) = lag
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &t| {
+            (a.min(t), b.max(t))
+        });
+    let least = 1.0 / (fs * (to - from));
     let n = rows.len();
     let mut out = Output {
         dvv: Vec::with_capacity(n),
@@ -267,7 +275,7 @@ pub fn dtw(input: &Input<'_>, params: &Params) -> Result<Output> {
         match fitted {
             Ok((Some(f), distance)) => {
                 out.dvv.push(-f.slope);
-                out.dvv_error.push(f.slope_error);
+                out.dvv_error.push(f.slope_error.max(least));
                 out.intercept.push(f.intercept);
                 out.distance.push(distance);
                 out.status.push(Status::Measured as i64);
@@ -325,6 +333,8 @@ mod tests {
         }
         assert!(out.shift.row(1).iter().all(|s| *s == 0.0));
         assert_eq!(out.distance[1], 0.0);
+        // No shift at all: known to a sample in the 70 s.
+        assert_relative_eq!(out.dvv_error[1], 0.05 / 70.0, max_relative = 1e-12);
     }
 
     /// The forward pass's best final distance.

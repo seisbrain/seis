@@ -396,7 +396,8 @@ def compare_with_faultnvc(events: pd.DataFrame, **parameters) -> tuple[int, int]
     planes = binding.fault_planes(columns, as_original=True, **parameters)
     own = binding.fault_planes(columns, **parameters)
     plane_of = planes.pop("plane_id")
-    planes = pd.DataFrame({k: v for k, v in planes.items() if k != "membership"})
+    others = "membership", "left_out_events", "left_out_fraction"
+    planes = pd.DataFrame({k: v for k, v in planes.items() if k not in others})
     distance = parameters["max_separation"]
     metres = flat(*(events[name] for name in ("latitude", "longitude", "depth")))
     places = pd.DataFrame(dict(zip("END", metres / 1000.0, strict=True)))
@@ -428,6 +429,18 @@ def compare_with_faultnvc(events: pd.DataFrame, **parameters) -> tuple[int, int]
         assert (on == on[0]).all() and on[0] >= 0
     assert len(reference) >= len(planes)
     return len(planes), same
+
+
+@requires_reference(FAULTNVC, FAULT_IMAGING)
+def test_faults_of_st_leonard():
+    """Its two faults, which fewer than 80 % of the trials find."""
+    events = st_leonard(1.0)[1]["events"]
+    parameters = {"min_events": 10, "max_separation": 1e6, "min_plane_fraction": 0.2}
+    # (With 15 the program has the second in two parts, one of just 10 events:
+    # two of these have links of the same length as the one between the parts.)
+    for n in (20, 30, 50):
+        counts = compare_with_faultnvc(events, max_neighbors=n, **parameters)
+        assert counts == (2, 1)
 
 
 @requires_reference(FAULTNVC)

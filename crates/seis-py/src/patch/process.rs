@@ -15,8 +15,8 @@ use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyEllipsis, PyString};
 
-use super::engine;
 use super::values::{Scalar, scalar_in};
+use super::{channels, engine};
 use crate::common::value_error;
 
 type Run = dyn Fn(&Patch) -> Result<Patch> + Send + Sync;
@@ -34,6 +34,26 @@ impl PyStep {
     pub(super) fn run(&self, patch: &Patch) -> Result<Patch> {
         engine::restated((self.0)(patch)?, patch)
     }
+}
+
+/// The filter of dasrust. A band along dates that ends at the Nyquist
+/// frequency, of which scipy speaks in its own terms, is refused with that.
+fn filtered(patch: &Patch, dim: &str, band: &Band, options: &PassFilter) -> Result<Patch> {
+    let made = patch.pass_filter(dim, band.clone(), options);
+    made.map_err(|error| {
+        let ends = error.to_string().contains("0 < Wn < 1");
+        let along = patch.coordinate(dim).ok();
+        let dates = along.filter(|c| ends && c.kind() == LabelKind::Time);
+        let Some(grid) = dates.and_then(|c| engine::exact_grid(c.coord())) else {
+            return error;
+        };
+        let of = channels(patch).map_or(String::new(), |id| format!(" of {id}"));
+        engine::carrying(value_error(format!(
+            "the band reaches the Nyquist frequency{of}, {} Hz: use a lower corner, or a \
+             high-pass, as {dim}=(1.0, None)",
+            engine::rate(&grid) / 2.0
+        )))
+    })
 }
 
 /// The two items of a tuple or a list of two.
@@ -322,9 +342,7 @@ impl PyStep {
         let options = PassFilter::default()
             .corners(count("corners", corners)?)
             .zerophase(zerophase);
-        Ok(PyStep::new(move |p| {
-            p.pass_filter(&dim, band.clone(), &options)
-        }))
+        Ok(PyStep::new(move |p| filtered(p, &dim, &band, &options)))
     }
 
     /// A Butterworth filter along time that runs forward only, with limits
@@ -354,7 +372,7 @@ impl PyStep {
         Ok(PyStep::new(move |p| {
             let units = p.coordinate("time")?.units().unwrap_or_default();
             let band = if units.is_empty() { &plain } else { &hertz };
-            p.pass_filter("time", band.clone(), &options)
+            filtered(p, "time", band, &options)
         }))
     }
 

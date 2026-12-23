@@ -14,8 +14,11 @@ Julia process (about a minute, most of it compilation).
 
 Tolerances, by method (the deviations are in ``crates/seis-dvv/PORTING.md``):
 
-* DTW: the same integer warping path, so the shifts are equal and dv/v,
-  its error and the intercept agree to rounding (1e-12).
+* DTW: the same integer warping path, so the shifts are equal and dv/v
+  and the intercept agree to rounding (1e-12), as do SeisDvv's error and
+  the standard error of the line through seis's shifts. seis gives at least
+  one sample over the lags of the window (PORTING.md, difference 15), so its
+  own error is the larger of that and SeisDvv's.
 * MWCS, in windows of 160 samples and more: per-window delays to 1e-5 s
   (SeisNoise's taper multiplies one more sample at the right end than the
   left; seis's is symmetric), delay errors to 1e-3 relative, dv/v to
@@ -218,8 +221,15 @@ def test_dtw_matches_seisdvv(oracle, k):
     np.testing.assert_array_equal(
         np.broadcast_to(ours["lag"], theirs["lag"].shape), theirs["lag"]
     )
-    for key in ("dvv", "dvv_error", "intercept"):
+    for key in ("dvv", "intercept"):
         np.testing.assert_allclose(ours[key], theirs[key][:, 0], rtol=0, atol=1e-12)
+    lag, error = ours["lag"], theirs["dvv_error"][:, 0]
+    x = lag - lag.mean()
+    misfit = ours["shift"] - ours["intercept"][:, None] + ours["dvv"][:, None] * lag
+    spread = (misfit**2).sum(axis=1) / (len(lag) - 2)
+    np.testing.assert_allclose(np.sqrt(spread / (x**2).sum()), error, atol=1e-12)
+    least = 1 / (FS * np.ptp(lag))
+    np.testing.assert_allclose(ours["dvv_error"], np.maximum(error, least), atol=1e-12)
 
 
 def _short(k):

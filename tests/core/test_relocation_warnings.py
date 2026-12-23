@@ -1,7 +1,6 @@
 """
 What the relocation programs say of data that give a wrong result which looks
-good: differential times of the wrong sign, groups that nothing links, events
-that are left where they were.
+good: groups that nothing links, events that are left where they were.
 """
 
 from __future__ import annotations
@@ -17,7 +16,6 @@ import seis.locate.hypodd as hdd
 import seis.warnings as sw
 from seis import examples, locate
 
-PROGRAMS = [hdd, grow]
 #: GrowClust's limits for starting locations some 2 km off.
 WIDE = {"hshiftmax": 10e3, "vshiftmax": 10e3, "distmax": 20e3, "distmax2": 20e3}
 
@@ -44,56 +42,6 @@ def run(program, dataset, dt, catalog=None, **kw):
             catalog, dataset.inventory, dataset.model, differential_times=dt, **kw
         )
     return out, {w.category: str(w.message) for w in caught}
-
-
-@pytest.mark.parametrize("program", PROGRAMS)
-class TestSign:
-    def test_reversed_times_are_told(self, program, dataset, cc_times):
-        reverse = cc_times.assign(dt=-cc_times["dt"])
-        catalog = locate.catalog_differential_times(dataset.catalog)
-        for dt in (reverse, pd.concat([catalog, reverse], ignore_index=True)):
-            _, told = run(program, dataset, dt)
-            message = told[sw.DifferentialTimeSignWarning]
-            assert message.startswith(f"the {len(reverse)} cross-correlation")
-
-    def test_times_that_are_not_used_say_nothing(self, program, dataset, cc_times):
-        """Neither the S times of a run with P only, nor, in HypoDD, times
-        without a weight, which may be NaN."""
-        is_p = cc_times["phase"] == "P"
-        sign = np.where(is_p, -1.0, 1.0)
-        dt = cc_times.assign(dt=cc_times["dt"] * sign)
-        only_p = {"phases": "P"} if program is hdd else {"p_only": True}
-        _, told = run(program, dataset, dt, **only_p)
-        count = f"the {is_p.sum()} cross-correlation"
-        assert told[sw.DifferentialTimeSignWarning].startswith(count)
-        if program is hdd:
-            dt = cc_times.assign(dt=-cc_times["dt"])
-            none = dt.iloc[:1].assign(dt=np.nan, weight=0.0)
-            _, told = run(program, dataset, pd.concat([dt, none], ignore_index=True))
-            count = f"the {len(dt)} cross-correlation"
-            assert told[sw.DifferentialTimeSignWarning].startswith(count)
-
-    def test_good_times_are_quiet(self, program, dataset, cc_times):
-        """Origin times that are off by seconds change no sign, nor does a
-        program say so of the catalog's own times."""
-        ids = dataset.truth["event_id"]
-        late = pd.Series(np.linspace(-3.0, 3.0, len(ids)), index=ids)
-        shift = cc_times["event_id_1"].map(late) - cc_times["event_id_2"].map(late)
-        shifted = cc_times.assign(dt=cc_times["dt"] + shift.to_numpy())
-        reversed_ct = cc_times.assign(dt=-cc_times["dt"], kind="ct")
-        for dt in (cc_times, shifted, reversed_ct):
-            _, told = run(program, dataset, dt)
-            assert sw.DifferentialTimeSignWarning not in told
-
-    def test_locations_that_predict_nothing_are_quiet(self, program, dataset, cc_times):
-        """Starting locations as wrong as the cluster is large."""
-        rng = np.random.default_rng(1)
-        origins = dataset.catalog.origins
-        for column in ("latitude", "longitude", "depth"):
-            origins[column] = rng.permutation(origins[column].to_numpy())
-        catalog = dataset.catalog.replace(origins=origins)
-        _, told = run(program, dataset, cc_times, catalog)
-        assert sw.DifferentialTimeSignWarning not in told
 
 
 class TestUnlinkedGroups:

@@ -228,7 +228,9 @@ class MechanismFailedWarning(FailedWarning):
 class FitFailedWarning(FailedWarning):
     """
     Spectra without a usable fit (see `seis.source.STATUS`); their rows
-    are kept with the status and left out of the event averages.
+    are kept with the status and left out of the event averages. Or groups of
+    events that look like a fault to `seis.catalog.fault_planes()`, but not in
+    enough of its trials.
     """
 
 
@@ -326,14 +328,6 @@ class ModelPreprocessingWarning(AdjustedWarning):
 class QualityWarning(SeisWarning):
     """Results kept, but suspect, and risky settings: base class of the
     warnings of quality."""
-
-
-class DifferentialTimeSignWarning(QualityWarning):
-    """
-    Cross-correlation differential times that run against those the starting
-    locations predict: ``dt`` must be the travel time of event 1 less that of
-    event 2. A reversed sign gives a wrong cluster that looks good.
-    """
 
 
 class UnlinkedGroupsWarning(QualityWarning):
@@ -495,7 +489,8 @@ class GridSourceWarning(QualityWarning):
 class ResponseWarning(QualityWarning):
     """
     A condition of instrument responses worth knowing about: several
-    matching responses, extrapolated response lists, polynomial offsets,
+    matching responses, a record that goes on after its channel's response
+    changed, extrapolated response lists, polynomial offsets,
     sensitivities that differ from the stages, or a removal whose ``pre_filt``
     left less than the band of the spectra (the message names the channels).
     """
@@ -519,7 +514,6 @@ __all__ = [
     "CompatWarning",
     "CycleSkippingWarning",
     "DepthClampedWarning",
-    "DifferentialTimeSignWarning",
     "DifferentialTimeSkippedWarning",
     "DuplicatePickWarning",
     "DuplicateWarning",

@@ -14,7 +14,9 @@ Required columns (`DT_COLUMNS`):
   `seis.core.tables.to_tables()` gives them).
 - ``network``, ``station``, ``location``, ``channel``: the station
   (text); ``location`` and ``channel`` may be ``""``, and are ``""`` where
-  the two picks of a pair differ.
+  the two picks of a pair differ. Those of a cross-correlation measurement
+  are the records', of several components the first that counted. HypoDD
+  takes the position of that sensor.
 - ``phase``: ``"P"`` or ``"S"``.
 - ``dt``: the measured differential travel time (s), travel time at event
   1 minus travel time at event 2, as the measurement gave it.
@@ -58,7 +60,7 @@ from scipy.spatial import KDTree
 from seis.core import _objects, _warn, geo, select, tables
 from seis.core._checks import require_columns
 from seis.core._keys import id_strings
-from seis.warnings import DifferentialTimeSignWarning, EventSkippedWarning
+from seis.warnings import EventSkippedWarning
 
 #: Required columns of a differential time table (see the module
 #: docstring): dt is the travel time at event 1 minus the travel time at
@@ -90,10 +92,6 @@ DT_PROVENANCE = [
     "lag",
     "n_components",
 ]
-
-#: The velocities (m/s) and the length of a degree (m) of `check_sign()`.
-_VP, _VS = 6000.0, 3460.0
-_METRES_PER_DEGREE = 111195.0
 
 #: Every column of a differential time table, in order.
 DT_ALL_COLUMNS = [*DT_COLUMNS, *DT_OPTIONAL, *DT_PROVENANCE]
@@ -138,57 +136,6 @@ def travel_time_differences(dt: pd.DataFrame) -> np.ndarray:
         return values
     otc = dt["origin_time_correction"].to_numpy(dtype=np.float64)
     return values - np.where(np.isnan(otc), 0.0, otc)
-
-
-def check_sign(
-    events, stations, event_1, event_2, station, is_s, dt: np.ndarray
-) -> None:
-    """
-    One `DifferentialTimeSignWarning` where differential times ``dt`` (s) run
-    against those that the starting locations predict.
-
-    ``events`` and ``stations`` are (latitude, longitude, depth) arrays
-    (degrees, m below sea level), and the other arrays, one value a time, are
-    rows of them. The times are predicted along straight rays at one velocity:
-    only their pattern over the stations of a pair counts. Its mean is taken
-    out, as an error of the origin times shifts all times of a pair alike.
-    Starting locations with errors as large as the cluster predict nothing, and
-    the correlation of N events scatters around 0 by about 1 / sqrt(3 N), three
-    unknowns an event: only three times that is a sign.
-    """
-    if not len(dt):
-        return
-    (elat, elon, edep), (slat, slon, sdep) = events, stations
-
-    def time(event):
-        north = slat[station] - elat[event]
-        east = (slon[station] - elon[event] + 180.0) % 360.0 - 180.0
-        east = east * np.cos(np.radians(elat[event]))
-        up = (sdep[station] - edep[event]) / _METRES_PER_DEGREE
-        distance = np.sqrt(north**2 + east**2 + up**2) * _METRES_PER_DEGREE
-        return distance / np.where(is_s, _VS, _VP)
-
-    pair, _ = pd.factorize(event_1 * len(elat) + event_2)
-    count = np.bincount(pair)
-
-    def pattern(values):
-        return values - (np.bincount(pair, values) / count)[pair]
-
-    observed, predicted = pattern(dt), pattern(time(event_1) - time(event_2))
-    norm = np.sqrt((observed @ observed) * (predicted @ predicted))
-    linked = np.zeros(len(elat), bool)
-    linked[event_1] = linked[event_2] = True
-    n = np.count_nonzero(linked)
-    if norm > 0 and (r := (observed @ predicted) / norm) < -max(
-        3.0 / np.sqrt(3.0 * n), 0.2
-    ):
-        _warn.warn(
-            DifferentialTimeSignWarning,
-            f"the {len(dt)} cross-correlation differential times run against those "
-            f"that the starting locations predict (correlation {r:.2f}): dt must be "
-            "the travel time of event 1 less that of event 2. With the sign reversed "
-            "the relocated cluster is wrong, yet compact and with small residuals",
-        )
 
 
 def station_codes(keys, max_length: int) -> dict[tuple[str, str], str]:

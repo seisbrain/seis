@@ -19,7 +19,6 @@ from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._params import Defaults, reject_unknown
-from seis.core._relative import check_sign
 from seis.core.select import phase_codes
 from seis.core.stations import StationsLike
 from seis.locate._relocated import read_arrivals
@@ -871,21 +870,6 @@ def _run(
         )
     data, dropped = differential_time_columns(table, inputs)
     dropped.warn()
-    if "cc" in data:
-        cc, at, to = data["cc"], inputs.events, inputs.stations
-        phases = DEFAULTS.value("phases", opt["phases"])
-        counts = np.isin(cc["phase"], ["PS".index(p) for p in phases])
-        counts &= (cc["weight"] > 0) & np.isfinite(cc["dt"])
-        cc = {k: v[counts] for k, v in cc.items()}
-        check_sign(
-            (at["latitude"], at["longitude"], at["depth"]),
-            (to["latitude"], to["longitude"], -to["elevation"]),
-            cc["event_1"],
-            cc["event_2"],
-            cc["station"],
-            cc["phase"] == 1,
-            cc["dt"],
-        )
     hypodd_options: dict[str, Any] = {k: opt[k] for k in _HYPODD_KEYWORDS}
     hypodd_options["solver"] = solver
     result = relocate_arrays(
@@ -1240,9 +1224,6 @@ def relocate(
     DifferentialTimeSkippedWarning
         Differential times of unknown events, left out, and those with a negative
         weight or one above 0 but below 1e-5 (hypoDD uses no weight below 1e-5).
-    DifferentialTimeSignWarning
-        Cross-correlation times that run against those the starting locations
-        predict, as with a reversed sign.
     UnlinkedGroupsWarning
         Clusters of groups of events that no differential time links.
     LocationFailedWarning

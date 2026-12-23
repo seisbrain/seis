@@ -110,6 +110,81 @@ class TestSampling:
             with pytest.raises(ValueError, match=r"time: .* past what nano"):
                 patch.interpolate(time=wrong)
 
+    def test_interpolate_keeps_amplitudes(self):
+        """With a Lanczos kernel, to 1 % up to 0.45 of the sampling rate."""
+        t = np.arange(2000) / RATE
+        frequency = np.array([[5.0], [20.0], [45.0]])
+        data = 100 + np.sin(2 * np.pi * frequency * t)
+        patch = seis.Patch(data, waves().coords, ("distance", "time"))
+        # (20 samples from the ends; the places are neither even nor in order)
+        rng = np.random.default_rng(1)
+        times = START + rng.integers(200, 19_800, 500).astype("m8[ms]")
+        want = 100 + np.sin(2 * np.pi * frequency * ((times - START) / SECOND))
+        out = patch.interpolate(time=times, method="lanczos")
+        np.testing.assert_array_equal(out.get_array("time"), times)
+        assert (np.abs(out.data - want).max(axis=1) < [1e-4, 1e-3, 1e-2]).all()
+        linear = patch.interpolate(time=times)
+        assert np.abs(linear.data - want).max(axis=1)[1] > 0.1
+        assert dict(out.coords) == dict(linear.coords) and out.dims == linear.dims
+        (said,) = out.attrs["history"]
+        assert said.replace("lanczos", "linear") == linear.attrs["history"][0] != said
+        turned = patch.transpose().interpolate(time=times, method="lanczos")
+        np.testing.assert_array_equal(turned.data, out.data.T)
+        # At its own times, up to the ends, a patch stays what it is.
+        noise = waves(dtype="f4")
+        same = noise.interpolate(time=noise.get_array("time"), method="lanczos")
+        assert same.data.dtype == np.float32
+        np.testing.assert_allclose(same.data, noise.data, rtol=1e-6)
+        none = patch.select(distance=(60, 70))
+        assert none.interpolate(time=times, method="lanczos").shape == (0, 500)
+        whole = patch.update(data=data.astype("i4"))
+        assert whole.interpolate(time=times, method="lanczos").data.dtype == np.float64
+
+    def test_interpolate_around_a_missing_sample(self):
+        """Only what lies within the kernel's 20 samples of it is missing."""
+        noise = np.random.default_rng(2).normal(size=(3, 1000)) + 50
+        whole = seis.Patch(noise, waves(1000).coords, ("distance", "time"))
+        data = noise.copy()
+        data[0, 900], data[1] = np.nan, np.nan
+        patch = whole.update(data=data)
+        time = whole.get_array("time")[:-1] + np.timedelta64(2500, "us")
+        want = whole.interpolate(time=time, method="lanczos").data
+        got = patch.interpolate(time=time, method="lanczos").data
+        gone = np.abs(np.arange(999) + 0.25 - 900) < 20
+        assert gone.sum() == 40
+        np.testing.assert_array_equal(np.isnan(got[0]), gone)
+        np.testing.assert_allclose(got[0, ~gone], want[0, ~gone], atol=0.05)
+        assert np.isnan(got[1]).all()
+        np.testing.assert_array_equal(got[2], want[2])
+        single = patch.update(data=data.astype("f4"))
+        single = single.interpolate(time=time, method="lanczos").data
+        assert np.isnan(single[1]).all() and not np.isnan(single[2]).any()
+
+    def test_interpolate_waits(self, tmp_path):
+        """On a lazy spool, whose refusal names the patch."""
+        make_patch().to_obspy().write(tmp_path / "a.mseed", "MSEED")
+        spool = seis.spool(tmp_path / "a.mseed")
+        times = spool[0].get_array("time")[2:5]
+        out = spool.interpolate(time=times, method="lanczos")
+        assert out[0]._raw.is_pending and not spool[0]._raw.is_loaded
+        want = spool[0].load().interpolate(time=times, method="lanczos")
+        np.testing.assert_array_equal(out[0].data, want.data)
+        with pytest.raises(ValueError, match=r"patch 0: interpolate: time goes .*past"):
+            spool.interpolate(time=times + 1000 * SECOND, method="lanczos")
+
+    def test_interpolate_refuses(self):
+        patch = waves()
+        with pytest.raises(ValueError, match="'linear' or 'lanczos', got 'cubic'"):
+            patch.interpolate(time=None, method="cubic")
+        for wrong in ([-1.0], [51.0]):
+            with pytest.raises(ValueError, match=r"0\.0 to 50\.0"):
+                patch.interpolate(distance=wrong, method="lanczos")
+        uneven = seis.Patch(np.ones(3), {"time": START + np.array([0, 1, 3])}, "time")
+        one = seis.Patch(np.ones(1), {"time": np.array([START])}, "time")
+        for few in (uneven, one, patch.select(time=(0, 0), samples=True)):
+            with pytest.raises(ValueError, match="time has no evenly spaced labels"):
+                few.interpolate(time=[START], method="lanczos")
+
     def test_places_are_of_the_dimension(self):
         """In its units, and times only where its labels are."""
         patch = waves()

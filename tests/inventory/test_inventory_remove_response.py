@@ -442,6 +442,60 @@ def test_several_matches_use_the_first():
         given.remove_response(inv, hide_sensitivity_mismatch_warning=True)
 
 
+class TestChangesDuringTheRecord:
+    """The response at the start of a record is used to its end."""
+
+    CHANGE = "begins before the record ends"
+
+    def given(self, *later):
+        """Two channels, and an inventory with other epochs of the first
+        after 2 s and so on."""
+        rs = [seismometer(1500.0), seismometer(1600.0)]
+        st = stream_of(rs)
+        times = [T0 + 2 * (k + 1) for k in range(len(later))]
+        extra = [("S0", r, t, None) for r, t in zip(later, times, strict=True)]
+        return st, inventory_of(st, rs, extra=extra)
+
+    @pytest.mark.parametrize("method", METHODS)
+    def test_another_response(self, method):
+        st, inv = self.given(seismometer(3000.0), seismometer(4000.0))
+        spool = seis.Spool.from_obspy(st)
+        another = inventory_of(st[1:], [seismometer(3000.0)], start=T0 + 3)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            getattr(spool, method)([inv, another])
+        (one,) = (w for w in caught if self.CHANGE in str(w.message))
+        named = (f"XX.S{k}..HHZ at {str(T0 + 2 + k)[:19]}" for k in range(2))
+        assert str(one.message).endswith(f"time=...)): {', '.join(named)}.")
+        assert one.filename == __file__ and one.category is ResponseWarning
+        # Before the change there is nothing to say.
+        early = spool.select(time=(None, str(T0 + 2)))
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", self.CHANGE)
+            getattr(early, method)(inv)
+
+    @pytest.mark.parametrize("method", METHODS)
+    def test_an_epoch_with_the_same_response(self, method):
+        """Many begin for another reason, as a new datalogger's clock."""
+        st, inv = self.given(seismometer(1500.0))
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", self.CHANGE)
+            getattr(seis.Spool.from_obspy(st), method)(inv)
+
+    def test_a_response_of_the_same_sensitivity(self):
+        """It matters to the response only."""
+        other = seismometer(1500.0)
+        sensor = other.response_stages[0]
+        sensor.poles = [2 * p for p in sensor.poles]
+        st, inv = self.given(other)
+        spool = seis.Spool.from_obspy(st)
+        with pytest.warns(ResponseWarning, match=self.CHANGE):
+            spool.remove_response(inv)
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", self.CHANGE)
+            spool.remove_sensitivity(inv)
+
+
 def polynomial_stream():
     tr = obspy.Trace(
         np.linspace(100.0, 2000.0, 500),

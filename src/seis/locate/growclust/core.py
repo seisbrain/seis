@@ -21,7 +21,6 @@ from seis.core._keys import id_strings
 from seis.core._params import Defaults, reject_unknown
 from seis.core._relative import (
     check_differential_times,
-    check_sign,
     dt_events,
     events_table,
     growclust_rxcor,
@@ -863,7 +862,6 @@ def _inputs(
     stations: StationsLike,
     dts: pd.DataFrame,
     tdifmax: float,
-    p_only: bool,
 ):
     """
     Arrays for `relocate_arrays()` from the three tables. Column-wise
@@ -959,18 +957,6 @@ def _inputs(
         )
     keep = known & (station >= 0)
     keep[large] = False
-    cc = keep & (dts["kind"] == "cc").to_numpy()
-    if p_only:
-        cc &= ~is_s
-    check_sign(
-        (lat[rows], lon[rows], depth[rows]),
-        (coords[st_rows, 0], coords[st_rows, 1], -coords[st_rows, 2]),
-        event_1[cc],
-        event_2[cc],
-        station[cc],
-        is_s[cc],
-        dt[cc],
-    )
     stas = first.iloc[st_rows][list(_STATION_COLUMNS)].reset_index(drop=True)
     arrays = dict(
         time=t[rows],
@@ -1331,9 +1317,6 @@ def relocate_tables(
         Differential times naming events that are not relocated, and those
         larger than ``tdifmax`` in magnitude, are left out (one warning for
         each reason).
-    DifferentialTimeSignWarning
-        Cross-correlation times that run against those the starting locations
-        predict, as with a reversed sign.
     LocationFailedWarning
         Events that no cluster took in, which keep their locations.
     MissingStationWarning
@@ -1477,7 +1460,6 @@ def relocate_tables(
         stations,
         differential_times,
         DEFAULTS["tdifmax"] if tdifmax is None else tdifmax,
-        DEFAULTS.value("p_only", options.get("p_only")),
     )
     if grids is not None:
         unique, p_idx, s_idx, projection = _station_grids(

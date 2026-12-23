@@ -1552,6 +1552,21 @@ class TestAttachEdgeCases:
                 T.to_tables({name: bad})
         T.to_tables({name: rows.assign(preferred=[1.0, 0.0, np.nan])})
 
+    @pytest.mark.parametrize("name", ["origins", "magnitudes", "focal_mechanisms"])
+    def test_a_preferred_row_given_twice_is_one(self, name):
+        """The repeat leaves with its warning, as one without a flag does."""
+        rows = {"event_id": ["a"] * 3, "resource_id": ["x", "x", "y"]}
+        rows = pd.DataFrame(rows).assign(preferred=[True, True, False])
+        with pytest.warns(DuplicateWarning, match=r"x \(event a\)"):
+            tables = T.to_tables({name: rows})
+        table = getattr(tables, name)
+        assert table["resource_id"].tolist() == ["x", "y"]
+        assert table["preferred"].tolist() == [True, False]
+        # two ids are two rows, whatever else repeats
+        rows["preferred"] = True
+        with pytest.raises(ValueError, match="at most one row an event, got 2 for 'a'"):
+            T.to_tables({name: rows})
+
     def test_a_preferred_magnitude_counts(self):
         rows = {"event_id": ["a"] * 2, "mag": [1.0, 2.0], "preferred": [True, False]}
         tables = T.to_tables({"magnitudes": pd.DataFrame(rows)})

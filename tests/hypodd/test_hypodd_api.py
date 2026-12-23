@@ -32,6 +32,7 @@ from seis.warnings import (
     LocationFailedWarning,
     MissingElevationWarning,
     MissingStationWarning,
+    MissingWaveformWarning,
     PickSkippedWarning,
     QualityWarning,
     SeisWarning,
@@ -566,10 +567,10 @@ def test_data_without_channel_codes_are_used(dataset, function):
 
 
 def test_pairs_of_picks_on_two_sensors_are_used(dataset):
-    """seis's own differential times have no location and channel where the
-    two picks of a pair are on different sensors: those of
-    catalog_differential_times and correlation_differential_times are all
-    used."""
+    """catalog_differential_times gives no location and channel where the two
+    picks of a pair are on different sensors, and such data are used.
+    correlation_differential_times compares records of one sensor only, and
+    says which."""
     import seis.waveform as wf
 
     both, _ = two_sensors(channel_table(dataset.inventory))
@@ -594,15 +595,19 @@ def test_pairs_of_picks_on_two_sensors_are_used(dataset):
         for p in tables.picks.itertuples()
         for c in ("Z" if p.phase_hint == "P" else "NE")
     )
-    for dt, n in (
-        (core_dt(tables), 1536),
-        (wf.correlation_differential_times(tables, stream), 1536),
+    ct = core_dt(tables)
+    with pytest.warns(MissingWaveformWarning, match="are of different instruments"):
+        cc = wf.correlation_differential_times(tables, stream)
+    assert 0 < (cc["channel"].str[:2] == "HN").sum() < (cc["channel"] != "").sum()
+    for dt, n, warned in (
+        (ct, 1536, "do not say which"),
+        (cc, (ct["channel"] != "").sum(), "the first listed, used"),
     ):
-        assert len(dt) == n and 0 < (dt["channel"] == "").sum() < n
+        assert len(dt) == n and (dt["channel"] != "").sum() == len(cc)
         kw = dict(differential_times=dt, min_obs_ct=0, min_obs_cc=0) | {
             "max_centroid_distance": SMALL["max_centroid_distance"]
         }
-        with pytest.warns(StationPositionWarning, match="do not say which"):
+        with pytest.warns(StationPositionWarning, match=warned):
             out = hypodd.relocate_tables(tables, both, dataset.model, **kw)
         selection = out.attrs["selection"]
         assert selection["ct_kept"] + selection["cc_kept"] == n

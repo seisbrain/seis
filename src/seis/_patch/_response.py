@@ -176,7 +176,7 @@ def remove_sensitivity(patches, inventory) -> list:
         dtype = "float32" if patch.dtype == np.float32 else "float64"
         made.append(_made(patch, run, kind, "remove_sensitivity", "()", dtype))
         first += len(own)
-    found.warn(4)
+    found.warn(4, lambda a, i, b, j: a.sensitivity(i) != b.sensitivity(j))
     return made
 
 
@@ -213,9 +213,10 @@ def _made(patch, change, kind: str, step: str, call: str, dtype: str = "float64"
 class _Responses:
     """The responses of channels: for each the place of its inventory in
     `inventories` (``which``) and its row there (``rows``). The first match is
-    used, of the first inventory with one; `warn()` names those with more. An
-    epoch that ends as the channel starts counts where no other contains it,
-    and one whose station or network is closed where no other is open in full."""
+    used, of the first inventory with one; `warn()` names those with more, and
+    those with another before their last sample. An epoch that ends as the
+    channel starts counts where no other contains it, and one whose station or
+    network is closed where no other is open in full."""
 
     def __init__(self, channels: list[Channel], inventory):
         from seis.inventory._diagnostics import every
@@ -249,10 +250,29 @@ class _Responses:
         first = np.unique(of, return_index=True)[1]
         self.which, self.rows = which[first], rows[first]
 
-    def warn(self, stacklevel: int) -> None:
+    def warn(self, stacklevel: int, differ: Callable) -> None:
+        """``differ(document, row, document, row)`` says whether two responses
+        do."""
         from seis.inventory._diagnostics import warn
 
         warn("several", self._several, stacklevel + 1)
+        warn("changed", self._changes(differ), stacklevel + 1)
+
+    def _changes(self, differ: Callable) -> list[str]:
+        """The channels with a response that differs from the one used and begins
+        before their last sample, and when the first does."""
+        ids, starts = [c.id for c in self.channels], [c.start for c in self.channels]
+        ends = [c.start + round((c.count - 1) * c.delta * 1e9) for c in self.channels]
+        docs = [inv._contents.doc for inv in self.inventories]
+        first: dict[int, int] = {}
+        for doc, inv in zip(docs, self.inventories, strict=True):
+            for row, k, at in zip(*inv._begun(ids, starts, ends), strict=True):
+                used = docs[self.which[k]], self.rows[k]
+                if at < first.get(k, at + 1) and differ(*used, doc, row):
+                    first[k] = at
+        when = np.array([first[k] for k in sorted(first)], dtype="datetime64[us]")
+        texts = np.datetime_as_string(when, unit="auto")
+        return [f"{ids[k]} at {at}" for k, at in zip(sorted(first), texts, strict=True)]
 
 
 def _removal(found: _Responses, options: dict, hide_mismatch: bool) -> _rs.Removal:
@@ -281,5 +301,5 @@ def _removal(found: _Responses, options: dict, hide_mismatch: bool) -> _rs.Remov
         **options,
     )
     warn_diagnostics(removal.report, names, hide_mismatch, 5)
-    found.warn(5)
+    found.warn(5, lambda a, i, b, j: not a.same_response(i, b, j))
     return removal

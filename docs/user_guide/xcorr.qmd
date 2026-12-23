@@ -59,7 +59,7 @@ ct = locate.catalog_differential_times(cat)
 relocated = grow.relocate(
     cat, ex.inventory, ex.model, differential_times=pd.concat([ct, cc])
 )
-cc[["event_id_2", "station", "phase", "dt", "cc", "weight", "lag"]].head(3)
+cc[["event_id_2", "station", "channel", "phase", "dt", "cc", "weight", "lag"]].head(3)
 ```
 
 `lag` is the delay found, added to the second event's pick; `dt` is the catalog differential time corrected by it; `weight` is `cc²` (HypoDD's data weight), while GrowClust selects on `cc` (`min_cc`).
@@ -74,11 +74,11 @@ cc[["event_id_2", "station", "phase", "dt", "cc", "weight", "lag"]].head(3)
 
 : Measurement choices {tbl-colwidths="[16,60,24]"}
 
-A channel belongs to a pick if it matches its network, station and component letter and its patch holds the pick time (and its location and band, when the pick has them). How the delay is refined to a fraction of a sample: [About waveform processing](../about/waveform.qmd#cross-correlation).
+A channel belongs to a pick if it matches its network, station and component letter and its patch holds the pick time (and its location and band, when the pick has them). Both records of a pair come from one instrument (location, band and instrument code), or from two bands of one sensor, such as `BH` and `HH`: between a seismometer (`HH`) and an accelerometer (`HN`), the difference of their responses would count as a delay of the earthquakes. Of several instruments, the one with the most components whose records hold both windows is taken, then `HH` before `HN`, then the fastest; `location` and `channel` say which it was (of several components the first that counted). To use another, select it first: `filtered.select(channel="HN*")`. Two picks that name one instrument are measured on it. Where they name different ones, as `HNZ` for a large event and `HHZ` for a small one, any that recorded both events is taken. How the delay is refined to a fraction of a sample: [About waveform processing](../about/waveform.qmd#cross-correlation).
 
 ### Find the pairs left out
 
-The table holds only the pairs measured. One `MissingWaveformWarning` counts the pairs without usable waveforms (picks on channels with no record at all, counted apart with their stations, as for stations you did not fetch; no record of the channels at one or both events; a window that leaves its patch, as at a gap); pairs whose correlation failed (most often a peak at `max_lag`) are left out without a warning. `wf.CORRELATION_STATUS` lists the reasons, and `wf.correlation_differential_times_arrays` returns each row's status. Two records of a pair at different sampling rates are compared at the slower rate (the faster one resampled to it). Here one station's S has no horizontals, and a search of ±0.05 s is too narrow for picks off by 30 ms:
+The table holds only the pairs measured. One `MissingWaveformWarning` counts the pairs without usable waveforms (picks on channels with no record at all, counted apart with their stations, as for stations you did not fetch; records of the two events of different instruments, with their stations; no record of the channels at one or both events; a window that leaves its patch, as at a gap); pairs whose correlation failed (most often a peak at `max_lag`) are left out without a warning. `wf.CORRELATION_STATUS` lists the reasons, and `wf.correlation_differential_times_arrays` returns each row's status. Two records of a pair at different sampling rates are compared at the slower rate (the faster one resampled to it). Here one station's S has no horizontals, and a search of ±0.05 s is too narrow for picks off by 30 ms:
 
 ```{python}
 import warnings

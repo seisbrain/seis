@@ -21,8 +21,8 @@ const CONFLICTS: [(&str, Conflict); 3] = [
     ("keep_first", Conflict::KeepFirst),
 ];
 
-/// The most steps a label is moved by where patches join, whatever the
-/// dimension. (dasrust alone joins steps up to 5 % apart.)
+/// The most intervals a sample is moved by where patches join in time, whose
+/// clocks drift. (Along other dimensions dasrust's bound is a fifth of a step.)
 const MOVED: f64 = 1.0;
 
 /// What a spool is of, which `update()` goes by.
@@ -333,8 +333,10 @@ impl PySpool {
         let conflict = choice("conflict", conflict, &CONFLICTS)?;
         let mut how = Merge::default()
             .conflict(conflict)
-            .keep_partial(keep_partial)
-            .max_drift(MOVED);
+            .keep_partial(keep_partial);
+        if dim == "time" {
+            how = how.max_drift(MOVED); // (dasrust alone joins steps up to 5 % apart)
+        }
         how.length = length.map(|x| amount(dim, x)).transpose()?;
         how.overlap = overlap.map(|x| amount("overlap", x)).transpose()?;
         let merge = || {

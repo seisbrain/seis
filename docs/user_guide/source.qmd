@@ -246,7 +246,7 @@ ML comes out 0.3 to 0.4 above Mw (2.5 and 3.5) here: ML and Mw are different sca
 
 **An ML of one or two stations carries their sites.** Weak events are left with the stations that read high, and come out too large ([an example](../about/source.qmd#ml-of-few-stations)). Where magnitudes are compared or counted, leave out all with so few: `ml[ml.station_count >= 3]`.
 
-**A station without an S pick is measured from its P pick.** Make `ml_window_length` (15 s) longer than S − P, about 1 s for every 8 km, or its ML is that of the P wave.
+**A station without an S pick is measured from its P pick.** Make `ml_window_length` (15 s) several seconds longer than S − P (about 1 s for every 8 km) plus `signal_pre_time` (1 s), so that it holds the S wave, or its ML is that of the P wave.
 
 | `distance_correction=` | Curve |
 |---|---|

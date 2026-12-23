@@ -14,6 +14,7 @@ from seis._patch import Spool
 from seis._seis import octo as _po
 from seis.associate._picks import (
     new_associations,
+    not_rejected,
     prepare,
     relative_inputs,
     unique_ids,
@@ -37,7 +38,6 @@ from seis.core._checks import as_1d, floats, require_columns
 from seis.core._params import Defaults, reject_unknown
 from seis.core.geo import wrap_longitude
 from seis.core.proj import Projection, as_projection
-from seis.core.select import rejected
 from seis.core.stations import (
     StationsLike,
     receiver_elevation,
@@ -634,8 +634,8 @@ def associate_tables(
     Warns
     -----
     PickSkippedWarning
-        For picks that are not P or S first arrivals or have no time, and for
-        rejected picks.
+        For picks that are not P or S first arrivals or have no time, and where
+        every pick is rejected.
     MissingStationWarning
         For picks at stations not in ``stations``.
 
@@ -655,7 +655,7 @@ def associate_tables(
     x, y, depth = (floats(stations[c], f"stations.{c}") for c in ("x", "y", "depth"))
     kind, ns, ok = usable_picks(picks["phase"], picks["time"])
     _warn_skipped(picks["phase"], ok)
-    ok &= ~rejected(picks)
+    ok = not_rejected(picks, ok)
     pick_ids = picks["station"].astype(str).reset_index(drop=True)
     station = index.get_indexer(pick_ids)
     _warn.warn_events(
@@ -910,8 +910,8 @@ def associate(
     Warns
     -----
     PickSkippedWarning
-        For picks that are not P or S first arrivals or have no time, and for
-        rejected picks.
+        For picks that are not P or S first arrivals or have no time, and where
+        every pick is rejected.
     MissingStationWarning
         For picks at stations without coordinates.
     AdjustedWarning

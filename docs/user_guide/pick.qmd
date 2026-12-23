@@ -246,7 +246,7 @@ picks = pick.polarity(patch, picks, overwrite=True)
 picks[["time", "polarity", "p_up", "p_down"]]
 ```
 
-Only P picks are measured, on the vertical channel of their station; other picks are left unchanged with a `PickSkippedWarning`, and so are those that do not say which of several vertical channels (`HHZ`, `HNZ`) they are on.
+Only P picks are measured, on the vertical channel of their station; picks of other phases stay as they are. P picks that do not say which of several vertical channels (`HHZ`, `HNZ`) they are on stay unchanged with a `PickSkippedWarning`.
 
 **Refine the picks of a trigger first.** They come after the first motion, where a later swing gives the wrong polarity with a high probability, so `polarity` leaves them unchanged too until [`refine`](#refine) has moved them. Of 1,800 trigger picks of weak synthetic arrivals, 1 of the 1,549 polarities found after `refine` was wrong. Refine other picks that may come late as well.
 

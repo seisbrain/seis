@@ -213,6 +213,11 @@ def test_association_takes_every_reading_but_the_rejected(data, program, options
         picks.assign(evaluation_status=status), data.inventory, model, **options
     )
     everything = program.associate(picks, data.inventory, model, **options)
+    with pytest.warns(PickSkippedWarning, match="every P and S pick is rejected"):
+        nothing = program.associate(
+            picks.assign(evaluation_status="rejected"), data.inventory, model, **options
+        )
+    assert nothing.arrivals.empty
     first = picks["resource_id"].iloc[0]
     assert first in set(everything.arrivals["pick_id"])
     assert set(out.arrivals["pick_id"]) == set(everything.arrivals["pick_id"]) - {first}

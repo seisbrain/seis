@@ -92,7 +92,7 @@ def test_an_event_off_the_map_is_an_error(longitude):
     case = columns(n_events=12)
     case["stations"]["longitude"] = case["stations"]["longitude"].copy()
     case["stations"]["longitude"][0] = longitude
-    what = r"^events\[2\]: .*coordinates of every station"
+    what = r"^events: .*coordinates of every station"
     with pytest.raises(ValueError, match=what):
         V.invert(**case, n_trials=0)
 

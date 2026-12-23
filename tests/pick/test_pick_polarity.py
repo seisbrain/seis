@@ -569,9 +569,7 @@ def test_true_first_motions_of_a_known_mechanism(snr, min_rate, min_decided):
     """192 P picks of the example catalog on synthetic waveforms with the
     true mechanism's first motions (agreement among those decided)."""
     ex, st_, truth = mechanism_waveforms(snr)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", PickSkippedWarning)  # S picks
-        out = pick.polarity(st_, ex.catalog)
+    out = pick.polarity(st_, ex.catalog)
     tables = T.to_tables(out)
     position = {e: k for k, e in enumerate(tables.events["event_id"])}
     picks = tables.picks[tables.picks["phase_hint"] == "P"]
@@ -590,9 +588,7 @@ def test_hash_takes_the_polarities():
     """locate, then polarity, then HASH on the catalog polarity returns."""
     ex, st_, _ = mechanism_waveforms(100.0)
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", PickSkippedWarning)
-        with_polarities = pick.polarity(st_, located)
+    with_polarities = pick.polarity(st_, located)
     picks = T.to_tables(with_polarities).picks
     decided = picks[picks["polarity"].isin(["positive", "negative"])]
     with warnings.catch_warnings():

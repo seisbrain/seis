@@ -12,6 +12,7 @@ import seis.io as sio
 from seis._seis import real as _real
 from seis.associate._picks import (
     new_associations,
+    not_rejected,
     prepare,
     relative_inputs,
     unique_ids,
@@ -24,7 +25,6 @@ from seis.core import tables as T
 from seis.core._checks import as_1d, floats, positive, require_columns
 from seis.core._params import Defaults, reject_unknown
 from seis.core.geo import azimuthal_gaps
-from seis.core.select import rejected
 from seis.core.stations import (
     StationsLike,
     receiver_elevation,
@@ -589,8 +589,8 @@ def associate_tables(
     Warns
     -----
     PickSkippedWarning
-        For picks that are not P or S first arrivals or have no time, for
-        rejected picks, and with ``legacy_real`` for picks after REAL's
+        For picks that are not P or S first arrivals or have no time, where
+        every pick is rejected, and with ``legacy_real`` for picks after REAL's
         2,700,000 s.
     MissingStationWarning
         For picks at stations not in ``stations``.
@@ -617,7 +617,7 @@ def associate_tables(
         pick_ids[ok & (station < 0)],
         noun="station(s) with picks",
     )
-    use = ok & ~rejected(picks) & (station >= 0)
+    use = not_rejected(picks, ok) & (station >= 0)
     seconds, phase, reference = relative_inputs(kind, ns, use, midnight=True)
     _warn_skipped(picks["phase"], ~ok, use & _legacy(settings) & (seconds > _MAXTIME))
     # the stations with picks, as `associate()` takes them (the defaults
@@ -858,8 +858,8 @@ def associate(
     Warns
     -----
     PickSkippedWarning
-        For picks that are not P or S first arrivals or have no time, for
-        rejected picks, and with ``legacy_real`` for picks after REAL's
+        For picks that are not P or S first arrivals or have no time, where
+        every pick is rejected, and with ``legacy_real`` for picks after REAL's
         2,700,000 s.
     MissingStationWarning
         For picks at stations without coordinates.

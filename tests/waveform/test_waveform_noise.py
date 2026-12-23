@@ -78,7 +78,8 @@ class TestRejectWindows:
         out = wf.reject_windows(windows, max_over_std=6.0)
         assert all(a == b for a, b in zip(out, windows, strict=True))
         # (the peaks of 500 samples are above 2.5 standard deviations)
-        out = wf.reject_windows(windows, max_over_std=2.0)
+        with pytest.warns(sw.MissingWaveformWarning, match=r"^no channel is left"):
+            out = wf.reject_windows(windows, max_over_std=2.0)
         assert sum(np.isnan(patch.data).all(axis=1).sum() for patch in out) == 18
 
     def test_dead_and_broken(self):

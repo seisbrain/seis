@@ -47,7 +47,8 @@ def reject_windows(windows, *, max_over_std: float = 10.0) -> Patch | Spool:
         The windows, with NaN in place of the channels left out, of which
         `correlate()` and `stack()` make nothing: a patch for a patch, else a
         spool. Those whose samples are all the same or not all finite are left
-        out too, and a warning names them.
+        out too, and a warning names them. Another says so where nothing is
+        left.
 
     Examples
     --------
@@ -92,6 +93,9 @@ def reject_windows(windows, *, max_over_std: float = 10.0) -> Patch | Spool:
         noun="channel(s)",
     )
     out = broken | loud
+    if loud.any() and out.all():
+        what = f"no channel is left in any window, with max_over_std={max_over_std}"
+        _warn.warn(MissingWaveformWarning, what)
     made = [
         _without(patch, out[first:last]) if out[first:last].any() else patch
         for patch, first, last in zip(of, ends[:-1], ends[1:], strict=True)

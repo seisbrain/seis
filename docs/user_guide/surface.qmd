@@ -398,8 +398,8 @@ below[["depth", "vs", "vs_uncertainty"]].round(1)  # 180, 280 and 500 m/s are tr
 |---|---|
 | pick lower peaks, of traffic or a higher mode | `min_height`, less than the default of 0.5 |
 | pick longer waves than a third of the line, which are often wrong, or shorter ones than twice the distance of the channels | `wavelengths=(4.0, 50.0)`, the least and the largest (m) |
-| pick the shortest waves of shots, which only the channels near the source record | `normalize=None` to `dispersion_phase_shift`: strong channels then count more. By default all count alike, also those far away where these waves have faded. With None the best peak at each frequency is 1, so `min_height` can't keep out noise: draw the picks on the image |
-| pick short waves on a fibre | `wavelengths` from one and a half gauge lengths on, `(3.0, 50.0)` for a gauge of 2 m. A fibre doesn't record waves as long as its gauge length |
+| pick the shortest waves of shots, which only the channels near the source record | `normalize=None` to `dispersion_phase_shift`: strong channels then count more. By default all count alike, also those far away where these waves have faded. With None the best peak of each shot is 1 at every frequency, so `min_height` keeps out only noise that differs from shot to shot, and none of a single shot: draw the picks on the image |
+| pick short waves on a fibre | `wavelengths` from one and a half gauge lengths on, but not below twice the distance of the channels: `(3.0, 50.0)` for a gauge of 2 m and a channel each metre. A fibre doesn't record waves as long as its gauge length |
 | pick one curve of several, or one with gaps | `guide`, a point on it or one on each piece; or the part of the image that holds it, `images.select(velocity=(250.0, 500.0), frequency=(15.0, 45.0))` |
 | pick waves that travel towards the start of the line, or both ways | `direction="decreasing"` or `"both"` to `dispersion_phase_shift` |
 | image shots amid the line | `source_distance` to `dispersion_phase_shift` |

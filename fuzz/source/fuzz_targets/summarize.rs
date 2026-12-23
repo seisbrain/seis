@@ -3,10 +3,10 @@
 
 mod common;
 
-use seis_source::stats::summarize_groups;
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array1;
+use seis_source::stats::summarize_groups;
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
@@ -29,7 +29,10 @@ fuzz_target!(|data: &[u8]| {
         // Each count is of the values with a weight.
         for (g, s) in sums.iter().enumerate() {
             let (a, z) = (offsets[g] as usize, offsets[g + 1] as usize);
-            assert_eq!(s.n as usize, weights[a..z].iter().filter(|&&w| w > 0.0).count());
+            assert_eq!(
+                s.n as usize,
+                weights[a..z].iter().filter(|&&w| w > 0.0).count()
+            );
         }
     }
 });

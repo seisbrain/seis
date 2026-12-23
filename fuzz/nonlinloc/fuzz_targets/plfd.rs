@@ -9,10 +9,10 @@
 #[path = "common.rs"]
 mod common;
 
-use seis_nonlinloc::plfd::{podvin_lecomte, podvin_lecomte_2d, podvin_lecomte_from_node};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;
+use seis_nonlinloc::plfd::{podvin_lecomte, podvin_lecomte_2d, podvin_lecomte_from_node};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
@@ -55,7 +55,11 @@ fuzz_target!(|data: &[u8]| {
             }
         }
     }
-    let node = [b.below(shape.0 + 1), b.below(shape.1 + 1), b.below(shape.2 + 1)];
+    let node = [
+        b.below(shape.0 + 1),
+        b.below(shape.1 + 1),
+        b.below(shape.2 + 1),
+    ];
     if let Ok(t) = podvin_lecomte_from_node(hs.view(), node) {
         assert!(ok(t.as_slice().unwrap()));
         assert_eq!(t[node], 0.0);

@@ -1,5 +1,6 @@
 use approx::assert_relative_eq;
 
+use super::invert::moved_tops;
 use super::*;
 use seis_core::ray::layered::{HeadWaves, Scratch, first_arrival};
 use seis_core::rng::Rng;
@@ -11,6 +12,8 @@ struct Made {
     truth: [Vec<f64>; 2],
     start: [Vec<f64>; 2],
     doubt: [Vec<f64>; 2],
+    /// How far off the tops may be (m).
+    top_doubt: f64,
     delay: [Vec<f64>; 2],
     stations: [Vec<f64>; 3],
     /// Latitude, longitude, depth and origin time: the true ones, and those
@@ -112,6 +115,7 @@ fn make(truth: Truth) -> Made {
         truth,
         start,
         doubt,
+        top_doubt: 0.0,
         delay,
         stations,
         hypocentres: [vec![], vec![], vec![], vec![]],
@@ -187,6 +191,7 @@ impl Made {
                 vs: &self.start[1],
                 vp_uncertainty: &self.doubt[0],
                 vs_uncertainty: &self.doubt[1],
+                top_uncertainty: &vec![self.top_doubt; self.depth.len()],
             },
             &Stations {
                 latitude: &self.stations[0],
@@ -324,6 +329,41 @@ fn results_do_not_depend_on_threads() {
     assert_eq!(run(1), run(5));
 }
 
+/// The tops of the trials alone move, not those of the result.
+#[test]
+fn moved_tops_change_the_spread_alone() {
+    let mut made = make(Truth {
+        n_events: 40,
+        ..Truth::default()
+    });
+    let still = made.invert(&few_trials());
+    made.top_doubt = 1000.0;
+    let moved = made.invert(&few_trials());
+    assert_eq!(still.velocity, moved.velocity);
+    assert_eq!(still.velocity_uncertainty, moved.velocity_uncertainty);
+    let pairs = still.velocity_spread.iter().flatten();
+    for (still, moved) in pairs.zip(moved.velocity_spread.iter().flatten()) {
+        assert!(*moved > 2.0 * still, "{still} {moved}");
+    }
+}
+
+/// A top without an error stays, whatever the ones above it do.
+#[test]
+fn moved_tops_keep_their_order() {
+    let given = [0.0, 3.0, 4.0, 4.005, 6.0, 9.0];
+    let error = [1.0, 1.0, 0.0, 1.0, 5.0, 0.0];
+    let mut most = 0.0_f64;
+    for trial in 0..500 {
+        let top = moved_tops(&given, &error, &mut Rng::for_stream(0, trial));
+        for k in [0, 2, 5] {
+            assert_eq!(top[k], given[k], "{top:?}");
+        }
+        assert!(top.is_sorted_by(|a, b| a < b), "{top:?}");
+        most = most.max((top[1] - given[1]).abs());
+    }
+    assert!(most > 2.0, "{most}");
+}
+
 #[test]
 fn held_unknowns_stay() {
     let mut made = make(Truth {
@@ -416,6 +456,7 @@ fn exact(
         depth: depth.to_vec(),
         start: truth.clone(),
         doubt: truth.each_ref().map(|v| vec![0.0; v.len()]),
+        top_doubt: 0.0,
         truth,
         delay: [vec![], vec![]],
         stations: [station_lat, station_lon, elevation],
@@ -536,6 +577,7 @@ fn contradicting_picks_do_not_panic() {
             vs: &[587.0588235294117],
             vp_uncertainty: &[323.4287022201877],
             vs_uncertainty: &[298.99290455481804],
+            top_uncertainty: &[0.0],
         },
         &Stations {
             latitude: &[40.33725490196078, 40.33725490196078, 40.39975585564965],

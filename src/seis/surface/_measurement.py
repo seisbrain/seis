@@ -47,11 +47,19 @@ REASONS = {
     "near": "fewer than min_wavelengths wavelengths from the source",
     "weak": "the wave is below min_snr times the noise",
     "short": f"fewer than {NOISE_PERIODS:g} periods of record before or after "
-    "the velocities searched, to tell the noise; give longer records",
+    "the velocities searched, to tell the noise; give longer records, to {needed}",
     "jump": "beyond a jump of the curve",
-    "cycle": "phase velocities only: the reference model is more than a quarter of a "
-    "cycle from the nearest one",
 }
+
+#: What tells the number of cycles of a phase velocity: how far the S velocity of a
+#: layer of the reference model may be off, by a share of it (one standard
+#: deviation), with errors that are alike in layers whose depths have a ratio below
+#: e to this power; and what that leaves out of the phase velocities.
+MODEL_ERROR, ALIKE, REST = 0.05, 2.0, 0.003
+
+#: The number of cycles is in doubt where the squared misfit to the reference model
+#: is above the first, or that of another number less than the second larger.
+FITS, CLEAR = 25.0, 9.0
 
 
 # -------------------------------------------------------------------- records
@@ -252,6 +260,12 @@ def centres(periods, alpha: float) -> np.ndarray:
     )
     n = int(np.ceil((ends[1] - ends[0]) / (SPACING * w))) + 1
     return np.exp(np.linspace(*ends, n))
+
+
+def needed(distance: float, periods, velocities) -> float:
+    """The time (s) after the source up to which a record tells the noise of all
+    filters: their `NOISE_PERIODS` after the wave, and the taper of its end."""
+    return distance / velocities[0] + (NOISE_PERIODS + 1.0) * periods.max()
 
 
 def filtered(lanes, record, periods, velocities, alpha) -> SimpleNamespace | None:
@@ -465,13 +479,30 @@ def _curve(found, at: int, min_snr: float) -> SimpleNamespace:
     )
 
 
+def reference(layers, derivatives) -> SimpleNamespace:
+    """
+    What a model of ``layers`` says of the phase velocities: the ``velocity`` at
+    each period and the ``covariance`` of their relative errors, if its S
+    velocities are wrong as `MODEL_ERROR` has it. ``derivatives`` are the rows of
+    `seis.surface.sensitivity()` for them.
+    """
+    top, vs = layers["depth"].to_numpy(), layers["vs"].to_numpy()
+    top = top - top[0]
+    by_layer = derivatives["dvelocity_dvs"].to_numpy().reshape(-1, len(top))
+    velocity = derivatives["velocity"].to_numpy()[:: len(top)]
+    middle = np.append(0.5 * (top[1:] + top[:-1]), 1.2 * top[-1])
+    depth = np.log(np.maximum(middle, 1.0))
+    alike = np.exp(-np.abs(np.subtract.outer(depth, depth)) / ALIKE)
+    share = MODEL_ERROR * by_layer * vs / velocity[:, None]
+    return SimpleNamespace(velocity=velocity, covariance=share @ alike @ share.T)
+
+
 def measure(waves, periods, wanted, distance, options, reference) -> SimpleNamespace:
     """
     The curve of one record at the periods ``wanted``: ``why`` each has none
     (""), the ``velocity`` and its ``uncertainty``, a row for the group and one
     for the phase velocities, NaN where there is none, the ``snr`` and the
-    ``n_wavelengths``. Phase velocities need those of a ``reference``; see
-    `_phases()`.
+    ``n_wavelengths``. Phase velocities need a `reference()`; see `_phases()`.
     """
     found = _arrivals(waves, periods, options.alpha)
     out = SimpleNamespace(why=np.full(len(wanted), "", dtype=object), settled=True)
@@ -523,7 +554,7 @@ def measure(waves, periods, wanted, distance, options, reference) -> SimpleNames
 
 def _phases(out, found, chain, other, ask, distance, reference) -> None:
     """Add to the curve ``out`` its phase velocities and how many cycles they are
-    from the ``reference``, if that settles their number (``settled``)."""
+    from the ``reference``, and whether that settles their number (``settled``)."""
     omega, time, band = found.omega[chain], found.time[chain], found.band[chain]
     # the phase k r, less the turn that the filter's band gives it, unwrapped
     turned = 0.5 * np.arctan(band**2 * _slope(omega, time, band))
@@ -531,19 +562,31 @@ def _phases(out, found, chain, other, ask, distance, reference) -> None:
     step = np.diff(kr) - 0.5 * (time[1:] + time[:-1]) * np.diff(omega)
     kr[1:] -= 2.0 * np.pi * np.cumsum(np.round(step / (2.0 * np.pi)))
     kr = np.interp(ask, omega, kr)
-    # one count of cycles for the curve, from the longest period, where a wrong
-    # reference matters least
-    cycles = (ask * distance / reference - kr) / (2.0 * np.pi)
-    longest = np.argmin(np.where(out.why == "", ask, np.inf))
-    whole = np.round(cycles[longest])
-    out.settled = bool(abs(cycles[longest] - whole) <= 0.25)
-    if out.settled:
-        kr += 2.0 * np.pi * whole
-        turned = 0.1 * np.interp(ask, omega, turned)
-        error = np.hypot(np.interp(ask, omega, other), turned)
-        out.velocity[1] = ask * distance / kr
-        out.uncertainty[1] = out.velocity[1] / kr * error
-        out.cycles_from_reference[1] = cycles - whole
+    error = np.hypot(np.interp(ask, omega, other), 0.1 * np.interp(ask, omega, turned))
+    # One count of cycles for the curve: a wrong one adds the same phase at all
+    # periods, and a wrong reference about the same share of the phase.
+    expected = ask * distance / reference.velocity
+    cycles = (expected - kr) / (2.0 * np.pi)
+    use = np.flatnonzero(out.why == "")
+    covariance = reference.covariance[np.ix_(use, use)]
+    covariance = covariance + np.diag(REST**2 + (error[use] / expected[use]) ** 2)
+    # With n more cycles the phases are off by a + b n, as a share of the expected
+    # ones, so the misfit is a parabola in n. Its least value can lie outside the
+    # numbers that suit single periods. The three whole numbers around it, or from the
+    # lowest with a positive phase at all periods, hold the best and the second.
+    a, b = kr[use] / expected[use] - 1.0, 2.0 * np.pi / expected[use]
+    weighed = np.linalg.solve(covariance, b)
+    least = np.round(-(weighed @ a) / (weighed @ b))
+    lowest = np.floor(-kr[use].min() / (2.0 * np.pi)) + 1.0
+    count = max(least - 1.0, lowest) + np.arange(3.0)
+    off = a + b * count[:, None]
+    misfit = (off * np.linalg.solve(covariance, off.T).T).sum(axis=1)
+    best, second = np.argsort(misfit)[:2]
+    out.settled = bool(misfit[best] < FITS and misfit[second] - misfit[best] > CLEAR)
+    kr += 2.0 * np.pi * count[best]
+    out.velocity[1] = ask * distance / kr
+    out.uncertainty[1] = out.velocity[1] / kr * error
+    out.cycles_from_reference[1] = cycles - count[best]
 
 
 def result(records, wave: str, periods, curves) -> pd.DataFrame:
@@ -558,6 +601,7 @@ def result(records, wave: str, periods, curves) -> pd.DataFrame:
         for k in ("snr", "n_wavelengths")
     }
     number = np.array([c.record for c in curves], dtype=np.int64)[curve]
+    settled = np.array([c.settled for c in curves], dtype=bool)[curve]
     of = records.loc[number].reset_index(drop=True)
     return pd.DataFrame(
         {
@@ -572,5 +616,6 @@ def result(records, wave: str, periods, curves) -> pd.DataFrame:
             "distance": of["distance"],
             **of_wave,
             "cycles_from_reference": v["cycles_from_reference"][at],
+            "cycles_settled": settled | (kind == 0),
         }
     )

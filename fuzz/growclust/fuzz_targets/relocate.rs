@@ -6,9 +6,9 @@
 
 mod common;
 
-use seis_growclust::{DiffTimes, Events, Stations, relocate_with_tables};
 use common::{Bytes, small_config, tables};
 use libfuzzer_sys::fuzz_target;
+use seis_growclust::{DiffTimes, Events, Stations, relocate_with_tables};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

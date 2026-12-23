@@ -29,7 +29,12 @@ from seis.core.velocity import _checked_1d
 PROGRAM = "velocity-model"
 
 VELOCITY_DEFAULTS = Defaults(
-    {"vp_uncertainty": None, "vs_uncertainty": None, **_velocity.DEFAULTS}
+    {
+        "vp_uncertainty": None,
+        "vs_uncertainty": None,
+        "top_uncertainty": 0.0,
+        **_velocity.DEFAULTS,
+    }
 )
 """
 Defaults of the keywords of `invert_velocity_model()` left ``None``
@@ -53,6 +58,7 @@ def invert_velocity_model(
     *,
     vp_uncertainty=None,
     vs_uncertainty=None,
+    top_uncertainty=None,
     delay_uncertainty: float | None = None,
     low_velocity_layers: bool | None = None,
     n_trials: int | None = None,
@@ -82,6 +88,12 @@ def invert_velocity_model(
         How wrong the velocities of the start model may be: one standard
         deviation in m/s, for all layers or one for each. 0 holds a layer
         fixed. The default is a tenth of the velocity.
+    top_uncertainty : float or array_like, default 0
+        How wrong the tops of the layers may be: one standard deviation in m,
+        for all layers or one for each. 0 holds a top; the first is always held.
+        Each of the ``n_trials`` start models has tops of its own, drawn at random,
+        so that ``vp_spread`` and ``vs_spread`` hold what wrong tops do to the
+        velocities. The tops of the result stay those given.
     delay_uncertainty : float, default 0.3
         How large the station delays may be (s, one standard deviation). 0
         gives a model without delays.
@@ -136,7 +148,9 @@ def invert_velocity_model(
         If events are left out: without an origin, or with too few picks.
     PoorFitWarning
         If the search stopped before its best model, or if other start models
-        ended further from the result than its uncertainty.
+        ended further from the result than its uncertainty. With a
+        ``top_uncertainty`` that is common: wrong tops do more than the errors
+        of the picks.
 
     Notes
     -----
@@ -147,9 +161,12 @@ def invert_velocity_model(
     residual instead, so that a few wrong picks do little harm.
 
     The uncertainties of the results take the doubt about the start model as
-    true. They leave out a wrong depth of a layer, and that the crust is not
-    layered: with thousands of picks they are too small, by a few times. Compare
-    the models of two halves of the events.
+    true. They leave out wrong tops of layers, and that the crust is not
+    layered: with thousands of picks they are too small, by a few times. For the
+    tops, give ``top_uncertainty``, and take the root of the sum of the squares
+    of ``vp_uncertainty`` and ``vp_spread`` for how sure ``vp`` is. Those of
+    delays and hypocentres have no such part. For the crust, compare the models
+    of two halves of the events.
 
     Examples
     --------
@@ -167,6 +184,8 @@ def invert_velocity_model(
     settings = VELOCITY_DEFAULTS.collect(locals(), _velocity.DEFAULTS)
     _velocity.check_params(**settings)
     layers = _layers(velocity_model, vp_uncertainty, vs_uncertainty)
+    top_error = VELOCITY_DEFAULTS.value("top_uncertainty", top_uncertainty)
+    top_error = one_or_each("top_uncertainty", top_error, len(layers), "layers")
     tables = T.to_tables(catalog)
     picks, places, events = _collect(tables, stations)
 
@@ -174,7 +193,7 @@ def invert_velocity_model(
         return {n: frame[n].to_numpy(dtype=np.float64) for n in names}
 
     out = _velocity.invert(
-        columns(layers, *_LAYERS),
+        columns(layers, *_LAYERS) | {"top_uncertainty": top_error},
         columns(places, "latitude", "longitude")
         | {"elevation": receiver_elevation(places)},
         columns(events, "latitude", "longitude", "depth")

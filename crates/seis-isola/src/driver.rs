@@ -6,6 +6,7 @@ use ndarray::{
     Array2, Array3, ArrayView1, ArrayView2, ArrayView3, ArrayView4, ArrayView5, Axis, s,
 };
 use rayon::prelude::*;
+use seis_check::{nonnegative, positive};
 use seis_waveform::butterworth::Filter;
 
 use crate::basis::{double_couple, tensor, tensor_covariance};
@@ -117,21 +118,17 @@ impl Params {
                 "the fixed mode needs a mechanism of strike, dip and rake (degrees)",
             ));
         }
-        let positive = |name: &str, v: Option<f64>| match v {
-            Some(x) if !(x.is_finite() && x > 0.0) => Err(IsolaError::invalid(format!(
-                "{name} must be positive, not {x}"
-            ))),
-            _ => Ok(()),
-        };
-        positive("data_variance", self.data_variance)?;
-        positive("correlation_time", self.correlation_time)?;
-        positive("moving_window", self.moving_window)?;
-        if !(self.regularization.is_finite() && self.regularization >= 0.0) {
-            return Err(IsolaError::invalid(format!(
-                "regularization must be non-negative, not {}",
-                self.regularization
-            )));
+        for (name, value) in [
+            ("data_variance", self.data_variance),
+            ("correlation_time", self.correlation_time),
+            ("moving_window", self.moving_window),
+            ("time_shift_step", self.time_shift_step),
+        ] {
+            if let Some(value) = value {
+                positive(name, value)?;
+            }
         }
+        nonnegative("regularization", self.regularization)?;
         if self.covariance.from_residual() && self.covariance_iterations == 0 {
             return Err(IsolaError::invalid(
                 "a covariance from residuals needs covariance_iterations of at least 1",
@@ -149,13 +146,6 @@ impl Params {
             return Err(IsolaError::invalid(format!(
                 "time_shift_min ({}) and time_shift_max ({}) must be finite and ordered",
                 self.time_shift_min, self.time_shift_max
-            )));
-        }
-        if let Some(step) = self.time_shift_step
-            && !(step.is_finite() && step > 0.0)
-        {
-            return Err(IsolaError::invalid(format!(
-                "time_shift_step must be positive, not {step}"
             )));
         }
         Ok(())
@@ -518,12 +508,7 @@ fn check_inputs(inp: &Inputs<'_>, p: &Params) -> Result<(usize, usize)> {
             "distance must be {ns} finite non-negative values"
         )));
     }
-    if !(inp.sampling_rate.is_finite() && inp.sampling_rate > 0.0) {
-        return Err(IsolaError::invalid(format!(
-            "sampling_rate must be positive, not {}",
-            inp.sampling_rate
-        )));
-    }
+    positive("sampling_rate", inp.sampling_rate)?;
     p.validate()?;
     match (p.covariance, &inp.noise) {
         (Kind::Noise, None) => {

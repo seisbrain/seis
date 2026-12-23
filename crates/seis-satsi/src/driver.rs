@@ -166,16 +166,16 @@ pub struct GroupStress {
     /// ([`elements`]), on both planes by their probabilities: large where the
     /// mechanisms are alike.
     pub condition_number: f64,
+    /// How far (degrees) the faults of the group are from having one direction
+    /// ([`plane_spread`]): if they have, the stress can be tens of degrees
+    /// wrong, and the uncertainties do not show it.
+    pub plane_spread: f64,
 }
 
 /// The stress of a group of mechanisms.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Output {
     pub stress: GroupStress,
-    /// How far (degrees) the faults are from having one direction
-    /// ([`plane_spread`]): if they have, the stress can be tens of degrees wrong, and
-    /// the uncertainties do not show it.
-    pub plane_spread: f64,
     pub planes: Planes,
     /// The stress of each sample: first the mechanisms themselves, on their
     /// more probable planes, then the bootstrap samples.
@@ -197,7 +197,7 @@ pub struct FieldOutput {
     /// For each of `group`, the condition number of all mechanisms that share
     /// in its stress: its own, those of its neighbours, of theirs and so on.
     pub shared_condition_number: Vec<f64>,
-    /// [`Output::plane_spread`] of the same mechanisms.
+    /// [`GroupStress::plane_spread`] of the same mechanisms.
     pub shared_plane_spread: Vec<f64>,
 }
 
@@ -218,7 +218,6 @@ pub fn run(mechanisms: &Mechanisms<'_>, params: &Params) -> Result<Output> {
     let stress = out.stresses.pop().filter(determined);
     Ok(Output {
         stress: stress.ok_or(SatsiError::Undetermined(n))?,
-        plane_spread: out.shared_plane_spread[0],
         planes: out.planes,
         samples: stresses(&samples, 0),
     })
@@ -355,27 +354,30 @@ fn invert(
             }
         }
     }
+    let mut faults = vec![Vec::new(); field.n];
+    let mut shared = vec![Vec::new(); field.n];
+    for ((m, p), g) in mechs.iter().zip(&first).zip(group) {
+        // (a plane that cannot be the fault does not count)
+        let normal = if *p > 0.0 { m.normal } else { m.slip };
+        let other = if *p < 1.0 { m.slip } else { m.normal };
+        faults[*g].push([normal, other]);
+        shared[field.region[*g]].push([normal, other]);
+    }
+    let spreads = |planes: &[Vec<_>]| -> Vec<f64> {
+        planes.par_iter().map(|each| plane_spread(each)).collect()
+    };
+    let (own, shared) = (spreads(&faults), spreads(&shared));
     let average = |(at, &g): (usize, &usize)| {
         let (count, total) = misfits[g];
         GroupStress {
             n_mechanisms: n_mechanisms[g],
             misfit_angle: total / f64::from(count),
             condition_number: elements(&sums[g]).1,
+            plane_spread: own[g],
             ..averages(&samples, at, mean[g].as_ref(), params.confidence_level)
         }
     };
     let together = field.together(&sums);
-    let mut faults = vec![Vec::new(); field.n];
-    for ((m, p), g) in mechs.iter().zip(&first).zip(group) {
-        // (a plane that cannot be the fault does not count)
-        let normal = if *p > 0.0 { m.normal } else { m.slip };
-        let other = if *p < 1.0 { m.slip } else { m.normal };
-        faults[field.region[*g]].push([normal, other]);
-    }
-    let spreads: Vec<f64> = faults
-        .par_iter()
-        .map(|planes| plane_spread(planes))
-        .collect();
     Ok((
         FieldOutput {
             stresses: used.par_iter().enumerate().map(average).collect(),
@@ -384,7 +386,7 @@ fn invert(
             trials,
             damping,
             shared_condition_number: used.iter().map(|g| together[*g].1).collect(),
-            shared_plane_spread: used.iter().map(|g| spreads[field.region[*g]]).collect(),
+            shared_plane_spread: used.iter().map(|g| shared[field.region[*g]]).collect(),
         },
         samples,
     ))
@@ -535,6 +537,7 @@ fn averages(
         phi_uncertainty: f64::NAN,
         misfit_angle: f64::NAN,
         condition_number: f64::NAN,
+        plane_spread: f64::NAN,
     };
     let Some(mean) = mean else { return none };
     let samples = stresses(samples, at);

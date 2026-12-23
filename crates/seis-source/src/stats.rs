@@ -14,8 +14,9 @@
 //!   as an interval around `10^mean`).
 
 use ndarray::ArrayView1;
+use seis_check::{check_size, nonnegative, require_len};
 
-use crate::error::{Result, SourceError, at_most, non_negative, same_len};
+use crate::error::{Result, SourceError};
 use crate::spectrum::MAX_ROWS;
 
 /// Default `k` of the outlier test, SourceSpec's ``nIQR``.
@@ -228,11 +229,13 @@ pub fn summarize_groups(
     k: Option<f64>,
 ) -> Result<(Vec<Summary>, Vec<bool>, Vec<f64>)> {
     let n = values.len();
-    at_most("the number of values", n, MAX_ROWS)?;
-    at_most("the number of offsets", offsets.len(), MAX_ROWS + 1)?;
-    same_len(n, &[("lower", lower.len()), ("upper", upper.len())])?;
+    check_size("the number of values", n, MAX_ROWS)?;
+    check_size("the number of offsets", offsets.len(), MAX_ROWS + 1)?;
+    for (name, len) in [("lower", lower.len()), ("upper", upper.len())] {
+        require_len(name, len, n)?;
+    }
     if let Some(k) = k {
-        non_negative("n_iqr", k)?;
+        nonnegative("n_iqr", k)?;
     }
     let ok = offsets.first() == Some(&0)
         && offsets.last().is_some_and(|&l| l as usize == n && l >= 0)

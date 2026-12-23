@@ -1,9 +1,9 @@
 #![no_main]
 //! Grid header text and grid buffers: parse, format, projection, decode.
 
+use libfuzzer_sys::fuzz_target;
 use seis_core::grid::buf::{decode, encode};
 use seis_core::grid::{FloatType, GridHeader};
-use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     let split = data.iter().position(|&b| b == 0xff).unwrap_or(data.len());

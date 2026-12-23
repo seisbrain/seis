@@ -4,11 +4,11 @@
 
 #![no_main]
 
+use libfuzzer_sys::fuzz_target;
 use seis_growclust::io::{
     format_fine_model, format_table, parse_bootstrap, parse_catalog, parse_clusters,
     parse_fine_model, parse_table,
 };
-use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     let Some((&kind, rest)) = data.split_first() else {

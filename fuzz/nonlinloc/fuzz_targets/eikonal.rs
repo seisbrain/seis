@@ -6,13 +6,11 @@
 #[path = "common.rs"]
 mod common;
 
-use seis_nonlinloc::fmm::{fast_marching, fast_marching_2d};
-use seis_nonlinloc::{
-    GridGeometry, Solver, Station, TimeGridMode, TimeGridOptions, grid2time,
-};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;
+use seis_nonlinloc::fmm::{fast_marching, fast_marching_2d};
+use seis_nonlinloc::{GridGeometry, Solver, Station, TimeGridMode, TimeGridOptions, grid2time};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

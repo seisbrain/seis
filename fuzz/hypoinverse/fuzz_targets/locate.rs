@@ -8,11 +8,9 @@ mod common;
 
 use std::sync::Arc;
 
-use seis_hypoinverse::{
-    Config, CrustModel, Picks, SModel, Stations, Trials, locate, trial_datums,
-};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
+use seis_hypoinverse::{Config, CrustModel, Picks, SModel, Stations, Trials, locate, trial_datums};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

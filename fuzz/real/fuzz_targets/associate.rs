@@ -24,17 +24,45 @@ fuzz_target!(|data: &[u8]| {
         })
         .collect();
     let c = Config {
-        search_radius: if b.bool() { Some(b.f64(0.0, 0.3)) } else { None },
-        grid_spacing: if b.bool() { Some(b.f64(0.005, 0.1)) } else { None },
+        search_radius: if b.bool() {
+            Some(b.f64(0.0, 0.3))
+        } else {
+            None
+        },
+        grid_spacing: if b.bool() {
+            Some(b.f64(0.005, 0.1))
+        } else {
+            None
+        },
         max_depth: b.f64(0.0, 25.0),
         depth_spacing: b.f64(0.5, 10.0),
         min_interevent_time: b.f64(0.0, 10.0),
         max_gap: b.f64(0.0, 360.0),
-        association_cutoff_distance: if b.bool() { Some(b.f64(0.0, 2.0)) } else { None },
-        search_center: if b.bool() { Some((b.f64(42.0, 42.6), b.f64(13.0, 13.6))) } else { None },
-        latitude_center: if b.bool() { Some(b.f64(-80.0, 80.0)) } else { None },
-        vp0: if b.bool() { Some(b.f64(1.0, 8.0)) } else { None },
-        vs0: if b.bool() { Some(b.f64(0.5, 5.0)) } else { None },
+        association_cutoff_distance: if b.bool() {
+            Some(b.f64(0.0, 2.0))
+        } else {
+            None
+        },
+        search_center: if b.bool() {
+            Some((b.f64(42.0, 42.6), b.f64(13.0, 13.6)))
+        } else {
+            None
+        },
+        latitude_center: if b.bool() {
+            Some(b.f64(-80.0, 80.0))
+        } else {
+            None
+        },
+        vp0: if b.bool() {
+            Some(b.f64(1.0, 8.0))
+        } else {
+            None
+        },
+        vs0: if b.bool() {
+            Some(b.f64(0.5, 5.0))
+        } else {
+            None
+        },
         use_elevation: b.bool(),
         n_p_picks: b.below(4),
         n_s_picks: b.below(4),
@@ -57,13 +85,20 @@ fuzz_target!(|data: &[u8]| {
     let mut phase = Vec::with_capacity(n_pk);
     let mut weight = Vec::with_capacity(n_pk);
     for _ in 0..n_pk {
-        time.push(if b.u8() == 0 { 2_800_000.0 } else { b.f64(0.0, 200.0) });
+        time.push(if b.u8() == 0 {
+            2_800_000.0
+        } else {
+            b.f64(0.0, 200.0)
+        });
         station.push(b.below(n_st + 2) as i64 - 1);
         phase.push(if b.u8() == 7 { 2 } else { (b.u8() & 1) as i64 });
         weight.push(b.f64(0.0, 1.0));
     }
     let model = if b.bool() {
-        Model::Homogeneous { vp: b.f64(1.0, 8.0), vs: b.f64(0.5, 5.0) }
+        Model::Homogeneous {
+            vp: b.f64(1.0, 8.0),
+            vs: b.f64(0.5, 5.0),
+        }
     } else {
         let mut rows = Vec::new();
         let x0 = if b.bool() { 0.0 } else { 0.01 };
@@ -88,14 +123,27 @@ fuzz_target!(|data: &[u8]| {
             Err(_) => return,
         }
     };
-    let (time, station, phase, weight) =
-        (Array1::from(time), Array1::from(station), Array1::from(phase), Array1::from(weight));
-    let picks = Picks { time: time.view(), station: station.view(), phase: phase.view(), weight: weight.view() };
+    let (time, station, phase, weight) = (
+        Array1::from(time),
+        Array1::from(station),
+        Array1::from(phase),
+        Array1::from(weight),
+    );
+    let picks = Picks {
+        time: time.view(),
+        station: station.view(),
+        phase: phase.view(),
+        weight: weight.view(),
+    };
     if let Ok(out) = associate(&stations, picks, &model, &c) {
         for e in &out.events {
             assert!(e.picks.len() >= 2);
             assert!(e.picks.iter().all(|p| p.row < n_pk && p.station < n_st));
         }
-        assert!(out.events.windows(2).all(|w| w[0].grid_time <= w[1].grid_time));
+        assert!(
+            out.events
+                .windows(2)
+                .all(|w| w[0].grid_time <= w[1].grid_time)
+        );
     }
 });

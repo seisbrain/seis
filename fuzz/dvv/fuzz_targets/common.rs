@@ -9,8 +9,8 @@ include!("../../support/bytes.rs");
 include!("../../support/special.rs");
 include!("../../support/vec.rs");
 
-use seis_dvv::Side;
 use ndarray::{Array1, Array2};
+use seis_dvv::Side;
 
 /// The waveforms and lag window of one call.
 pub struct Case {
@@ -42,11 +42,17 @@ impl Bytes<'_> {
         } else {
             n = 100 + self.below(300);
             sampling_rate = 10.0;
-            start_lag = if self.bool() { 0.0 } else { -((n / 2) as f64) / 10.0 };
+            start_lag = if self.bool() {
+                0.0
+            } else {
+                -((n / 2) as f64) / 10.0
+            };
             let f = 0.5 + self.below(20) as f64 / 10.0;
             let lag = |i: usize| start_lag + i as f64 / sampling_rate;
             reference = Array1::from_shape_fn(n, |i| coda(lag(i), f));
-            let dvv: Vec<f64> = (0..rows).map(|_| (self.below(41) as f64 - 20.0) / 500.0).collect();
+            let dvv: Vec<f64> = (0..rows)
+                .map(|_| (self.below(41) as f64 - 20.0) / 500.0)
+                .collect();
             current = Array2::from_shape_fn((rows, n), |(k, i)| coda(lag(i) * (1.0 + dvv[k]), f));
             for _ in 0..self.below(3) {
                 if rows > 0 {

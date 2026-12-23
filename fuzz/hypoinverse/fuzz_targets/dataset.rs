@@ -4,12 +4,12 @@
 #[path = "common.rs"]
 mod common;
 
+use common::Bytes;
+use libfuzzer_sys::fuzz_target;
 use seis_hypoinverse::formats::{
     Letters, TrialSource, build_dataset, read_archive, read_delays, read_stations,
 };
 use seis_hypoinverse::{Config, CrustModel, LayeredModel, VelocityModel, locate};
-use common::Bytes;
-use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

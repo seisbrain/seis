@@ -31,12 +31,13 @@
 //!    correction of the energy is that of the fitted shape
 //!    ([`Shape::energy_fraction`]).
 
+use seis_check::{check_size, nonnegative, positive, require_len};
 use std::f64::consts::PI;
 
 use ndarray::{ArrayView1, ArrayView2};
 use rayon::prelude::*;
 
-use crate::error::{Result, SourceError, at_most, non_negative, positive, same_len};
+use crate::error::{Result, SourceError};
 use crate::model::{
     S_TO_P_ENERGY, Shape, Spreading, apparent_stress, energy_magnitude, moment_coefficient,
     quality_factor, seismic_moment, source_radius, static_stress_drop,
@@ -189,7 +190,7 @@ impl FitParams {
     /// # Errors
     /// For a value out of range.
     pub fn validate(&self) -> Result<()> {
-        non_negative("spreading_exponent", self.spreading_exponent)?;
+        nonnegative("spreading_exponent", self.spreading_exponent)?;
         positive("spreading_cutoff", self.spreading_cutoff)?;
         positive("free_surface", self.free_surface)?;
         positive("p_radiation", self.radiation_p)?;
@@ -197,8 +198,8 @@ impl FitParams {
         if let Some(k) = self.radius_constant {
             positive("radius_constant", k)?;
         }
-        non_negative("t_star_min", self.t_star_min)?;
-        non_negative("t_star_max", self.t_star_max)?;
+        nonnegative("t_star_min", self.t_star_min)?;
+        nonnegative("t_star_max", self.t_star_max)?;
         if self.t_star_max < self.t_star_min {
             return Err(SourceError::invalid(
                 "t_star_max must be at least t_star_min",
@@ -215,7 +216,7 @@ impl FitParams {
             return Err(SourceError::invalid("fc_max must be at least fc_min"));
         }
         self.shape().validate()?;
-        non_negative("mw_variability", self.mw_variability)?;
+        nonnegative("mw_variability", self.mw_variability)?;
         if let Some(m) = self.max_misfit {
             positive("max_misfit", m)?;
         }
@@ -224,7 +225,7 @@ impl FitParams {
             ("energy_freqmax", self.energy_freq_max),
         ] {
             if let Some(v) = v {
-                non_negative(name, v)?;
+                nonnegative(name, v)?;
             }
         }
         if let (Some(a), Some(b)) = (self.energy_freq_min, self.energy_freq_max)
@@ -838,10 +839,10 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
 pub fn fit_spectra(x: &FitInputs<'_>, p: &FitParams) -> Result<Vec<Fit>> {
     p.validate()?;
     let (n, nf) = x.signal.dim();
-    at_most("the number of spectra", n, MAX_ROWS)?;
-    at_most("the number of frequencies", nf, MAX_FREQUENCIES)?;
-    at_most("spectra times frequencies", n.saturating_mul(nf), MAX_CELLS)?;
-    same_len(nf, &[("frequency", x.frequency.len())])?;
+    check_size("the number of spectra", n, MAX_ROWS)?;
+    check_size("the number of frequencies", nf, MAX_FREQUENCIES)?;
+    check_size("spectra times frequencies", n.saturating_mul(nf), MAX_CELLS)?;
+    require_len("frequency", x.frequency.len(), nf)?;
     for (name, a) in [("noise", &x.noise), ("weight", &x.weight)] {
         if a.dim() != (n, nf) {
             return Err(SourceError::invalid(format!(
@@ -851,19 +852,18 @@ pub fn fit_spectra(x: &FitInputs<'_>, p: &FitParams) -> Result<Vec<Fit>> {
             )));
         }
     }
-    same_len(
-        n,
-        &[
-            ("distance", x.distance.len()),
-            ("travel_time", x.travel_time.len()),
-            ("source_density", x.source_density.len()),
-            ("source_velocity", x.source_velocity.len()),
-            ("source_shear_velocity", x.source_shear_velocity.len()),
-            ("station_density", x.station_density.len()),
-            ("station_velocity", x.station_velocity.len()),
-            ("radiation", x.radiation.len()),
-        ],
-    )?;
+    for (name, len) in [
+        ("distance", x.distance.len()),
+        ("travel_time", x.travel_time.len()),
+        ("source_density", x.source_density.len()),
+        ("source_velocity", x.source_velocity.len()),
+        ("source_shear_velocity", x.source_shear_velocity.len()),
+        ("station_density", x.station_density.len()),
+        ("station_velocity", x.station_velocity.len()),
+        ("radiation", x.radiation.len()),
+    ] {
+        require_len(name, len, n)?;
+    }
     if x.frequency.iter().any(|f| !(f.is_finite() && *f > 0.0))
         || x.frequency.windows(2).into_iter().any(|w| w[1] <= w[0])
     {

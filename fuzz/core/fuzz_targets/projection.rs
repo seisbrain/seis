@@ -6,9 +6,9 @@
 #[path = "common.rs"]
 mod common;
 
-use seis_core::proj::Projection;
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
+use seis_core::proj::Projection;
 
 fuzz_target!(|data: &[u8]| {
     let split = data.iter().position(|&b| b == b'\n').unwrap_or(data.len());

@@ -30,7 +30,11 @@ fuzz_target!(|data: &[u8]| {
         .map(|_| Rule {
             label: b.below(4),
             threshold: b.f64(0.0, 1.0),
-            kind: if b.bool() { Kind::Pick } else { Kind::Detection },
+            kind: if b.bool() {
+                Kind::Pick
+            } else {
+                Kind::Detection
+            },
         })
         .collect();
     if let Ok(found) = classify(&traces, &rules) {

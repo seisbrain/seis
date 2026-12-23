@@ -25,7 +25,9 @@ fuzz_target!(|data: &[u8]| {
     // Sometimes a start per trace, of any shape.
     let starts = if b.bool() {
         let dims = (b.below(3), b.below(3), b.below(4));
-        let values = (0..dims.0 * dims.1 * dims.2).map(|_| b.f64(-5.0, 30.0)).collect();
+        let values = (0..dims.0 * dims.1 * dims.2)
+            .map(|_| b.f64(-5.0, 30.0))
+            .collect();
         Some(ndarray::Array3::from_shape_vec(dims, values).unwrap())
     } else {
         None

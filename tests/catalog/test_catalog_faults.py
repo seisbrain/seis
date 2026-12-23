@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -11,7 +13,7 @@ from shared import Unreadable
 
 from seis import catalog
 from seis.source import satsi
-from seis.warnings import EventSkippedWarning
+from seis.warnings import EventSkippedWarning, PoorFitWarning
 
 GIVEN = {"horizontal_uncertainty": 10.0, "depth_uncertainty": 20.0}
 PLANES = ["plane_id", "latitude", "longitude", "depth", "strike", "dip", "length"]
@@ -80,6 +82,51 @@ def test_scattered_events():
         assert np.mean(on[of == k] == k) > 0.95 and np.mean(of[on == k] == k) > 0.95
     assert np.median(sure[(on >= 0) & (on == of)]) > 0.98
     assert (on[of == -1] == -1).mean() > 0.5
+
+
+@pytest.mark.parametrize("scattered", [20, 60, 150])
+@pytest.mark.parametrize("n_faults", [1, 3])
+def test_scattered_events_do_not_make_a_fault_larger(n_faults, scattered):
+    """Those between faults that are far apart are of none, and no fault is
+    lost to them."""
+    sizes = []
+    for seed in range(5):
+        rng = np.random.default_rng(seed)
+        faults = FAULTS[:n_faults]
+        points = [on_fault(rng, n, s, d, half) + at for s, d, half, at, n in faults]
+        points.append(rng.uniform(-4000, 4000, (scattered, 3)))
+        points = np.concatenate(points)
+        points += rng.normal(size=points.shape) * [10.0, 10.0, 20.0]
+        planes, _ = catalog.fault_planes(
+            {"events": located(points)}, n_trials=50, **GIVEN
+        )
+        assert len(planes) == n_faults
+        away = off(planes, *np.transpose(ANGLES[:n_faults]))
+        assert (away < 3.0).all()
+        sides = planes[["length", "width"]].to_numpy()
+        sizes.append(sides / [[2 * half] for _, _, half, _, _ in faults])
+    assert np.median(sizes, axis=0) == pytest.approx(1.05, abs=0.1)
+    assert np.max(sizes) < 1.6
+
+
+def test_faults_with_few_events_at_their_ends():
+    """They are of it, though 23 times fewer are there than in the middle."""
+    sizes = []
+    for seed in range(8):
+        rng = np.random.default_rng(seed)
+        points = []
+        for east in (0.0, 4000.0):
+            spread = rng.normal(size=(2, 600))
+            a, b = (x[np.abs(x) < 2.5][:400] for x in spread)
+            points.append(np.stack([400.0 * a, np.full(400, east), 300.0 * b], axis=1))
+        points = np.concatenate(points)
+        points += rng.normal(size=points.shape) * [10.0, 10.0, 20.0]
+        planes, _ = catalog.fault_planes(
+            {"events": located(points)}, n_trials=20, **GIVEN
+        )
+        assert len(planes) == 2
+        sizes.append(planes[["length", "width"]].to_numpy() / [2000.0, 1500.0])
+    assert np.median(sizes) > 0.9
 
 
 def test_the_cone_holds_the_true_plane():
@@ -159,6 +206,58 @@ def test_no_fault_at_all():
         assert len(planes) == 0 and len(members) == 300
 
 
+@pytest.mark.parametrize("which", ["event_planes", "fault_planes"])
+@pytest.mark.parametrize("n", [15, 60])
+def test_fixed_depths(which, n):
+    """They are on a level plane, which looks like a fault."""
+    points, _ = places()
+    events = located(points)
+    events.loc[: n - 1, "depth"] = 5000.0
+    find = {
+        "event_planes": lambda: catalog.event_planes(
+            {"events": events}, 300.0, n_trials=20, **GIVEN
+        ),
+        "fault_planes": lambda: catalog.fault_planes(
+            {"events": events}, n_trials=20, **GIVEN
+        ),
+    }[which]
+    if n < 0.05 * len(events):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            find()
+        return
+    with pytest.warns(PoorFitWarning) as caught:
+        find()
+    (one,) = caught
+    assert one.filename == __file__
+    start = f"{n} of {len(events)} events have a depth of exactly 5000 m, as if"
+    assert str(one.message).startswith(start)
+
+
+def test_fixed_depths_among_rounded_ones():
+    points, _ = places()
+    events = located(points * [1.0, 1.0, 3.0])  # (over 6 km of depth)
+    events["depth"] = events["depth"].round(-2)
+    events.loc[:199, "depth"] = 5000.0
+    events.loc[200:299, "depth"] = 10_000.0
+    many = r" of \d+ events have a depth of exactly 5000 or 10000 m"
+    with pytest.warns(PoorFitWarning, match=many):
+        catalog.fault_planes({"events": events}, n_trials=20, **GIVEN)
+
+
+@pytest.mark.parametrize("step", [10, 100, 1000])
+def test_rounded_depths_are_not_fixed(step):
+    for seed in range(20):
+        rng = np.random.default_rng(seed)
+        points = on_fault(rng, 300, 30.0, 70.0, 5000.0)
+        points += rng.normal(size=points.shape) * [100.0, 100.0, 200.0]
+        events = located(points, depth=8000.0)
+        events["depth"] = (events["depth"] / step).round() * step
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            catalog.fault_planes({"events": events}, n_trials=1, **GIVEN)
+
+
 def same_in_any_order(events: pd.DataFrame, **parameters) -> pd.DataFrame:
     """The planes of ``events``, which are the same for other orders of them."""
     planes, members = catalog.fault_planes({"events": events}, **parameters)
@@ -188,6 +287,8 @@ def test_the_order_does_not_decide_on_an_unsure_plane():
     assert set(found) == {0, 1}
 
 
+# (All of these events have one depth.)
+@pytest.mark.filterwarnings("ignore:.*have a depth:seis.warnings.PoorFitWarning")
 @pytest.mark.parametrize(("n", "planes"), [(9, 0), (10, 1), (11, 1), (12, 1)])
 def test_the_smallest_fault(n, planes):
     """Ten events (``min_events``) are enough if they lie on one alone."""
@@ -415,6 +516,22 @@ def test_a_stress_of_satsi():
     assert (compared["nodal_plane"] == 1).all()
     assert compared["mechanism_angle"].max() < 1e-5
     assert compared["instability"].median() > 0.9
+    # A row of the stress of a field: the same mechanisms, and too few.
+    groups = {event: "all" for event in planes["event_id"][1:]}
+    groups[planes["event_id"][0]] = "one"
+    field, _, _ = satsi.stress_field(source, groups=groups, n_bootstrap=0)
+    rows = {row["group"]: row for _, row in field.iterrows()}
+    of_field = catalog.compare_planes(planes, source, stress=rows["all"])
+    np.testing.assert_allclose(
+        of_field["instability"], compared["instability"], atol=0.05
+    )
+    by_name = catalog.compare_planes(planes, source, stress=dict(rows["all"]))
+    pd.testing.assert_frame_equal(by_name, of_field)
+    unknown = catalog.compare_planes(planes, source, stress=rows["one"])
+    assert unknown["instability"].isna().all()
+    for wrong in (field, {"phi": 0.5}, stress["tensor"]):
+        with pytest.raises(ValueError, match=r"^stress: must be the first result"):
+            catalog.compare_planes(planes, source, stress=wrong)
 
 
 def test_both_kinds_of_planes():

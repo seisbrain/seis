@@ -5,12 +5,12 @@
 #[path = "common.rs"]
 mod common;
 
-use seis_core::grid::angles::{AngleValues, interp_angles, pack, resolve_2d_azimuth, unpack};
-use seis_core::grid::interp::{interp_value, interp3, locate_cell};
-use seis_core::grid::{GridGeometry, GridValues};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;
+use seis_core::grid::angles::{AngleValues, interp_angles, pack, resolve_2d_azimuth, unpack};
+use seis_core::grid::interp::{interp_value, interp3, locate_cell};
+use seis_core::grid::{GridGeometry, GridValues};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
@@ -26,7 +26,11 @@ fuzz_target!(|data: &[u8]| {
     let words = Array3::from_shape_vec(
         shape,
         (0..n)
-            .map(|_| pack(unpack(f32::from_bits(u32::from(b.u8()) << 8 | u32::from(b.u8())))))
+            .map(|_| {
+                pack(unpack(f32::from_bits(
+                    u32::from(b.u8()) << 8 | u32::from(b.u8()),
+                )))
+            })
             .collect(),
     )
     .unwrap();

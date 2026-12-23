@@ -16,7 +16,11 @@ fn check(found: &Clusters, n: usize) {
     for (&id, &mainshock) in found.cluster_id.iter().zip(&found.is_mainshock) {
         mainshocks[id as usize] += usize::from(mainshock);
     }
-    let clusters = found.cluster_id.iter().max().map_or(0, |&id| id as usize + 1);
+    let clusters = found
+        .cluster_id
+        .iter()
+        .max()
+        .map_or(0, |&id| id as usize + 1);
     assert!(mainshocks[..clusters].iter().all(|&n| n == 1));
 }
 
@@ -42,7 +46,11 @@ fuzz_target!(|data: &[u8]| {
         (0..n).map(|_| one(&mut b)).collect()
     };
     let n = column(0.0, 60.0, 1)[0];
-    let n = if n.is_finite() { n.clamp(0.0, 60.0) as usize } else { 0 };
+    let n = if n.is_finite() {
+        n.clamp(0.0, 60.0) as usize
+    } else {
+        0
+    };
     let time = column(0.0, 1e8, n);
     let latitude = column(-90.0, 90.0, n);
     let longitude = column(-180.0, 180.0, n);

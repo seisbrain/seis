@@ -160,6 +160,39 @@ def test_faults_of_one_direction_warn(n_groups):
     assert share(None) <= 0.05 and share(None, 0.8) <= 0.05
 
 
+def test_the_spread_of_the_planes():
+    """Rows of six groups with the same stress. Faults that scatter by 15 degrees
+    about one direction give no warning, but a small ``plane_spread``, and a wrong
+    S1; those of any direction a large one, and the right S1."""
+    rng = np.random.default_rng(8)
+
+    def rows(scatter):
+        for _ in range(20):
+            axes, normals = random_axes(rng), None
+            if scatter is not None:
+                normals = np.radians(scatter) * rng.normal(size=(180, 3))
+                normals += directions(*rng.uniform(0, 90, 2))
+                normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+            *planes, _ = mechanisms(
+                rng, axes, 0.5, 180, noise=8.0, swap=0.5, normals=normals
+            )
+            catalog, group = tables(*planes), np.repeat(np.arange(6), 30)
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", IllConditionedWarning)
+                field, _, _ = satsi.stress_field(
+                    catalog, groups=labels(group), neighbors=chain(6), n_bootstrap=0
+                )
+                whole, _ = satsi.stress_tensor(catalog, n_bootstrap=0)
+            s1 = directions(field["s1_azimuth"], field["s1_plunge"])
+            errors = apart(s1, axes[0])
+            yield whole["plane_spread"], field["plane_spread"].median(), errors.mean()
+
+    whole, cells, error = np.array(list(rows(15.0))).T
+    assert (whole < 26).all() and (cells < 26).all() and np.median(error) > 12
+    whole, cells, error = np.array(list(rows(None))).T
+    assert (whole > 30).all() and (cells > 27).all() and np.median(error) < 6
+
+
 @pytest.mark.parametrize("known", [True, False])
 def test_faults_that_suit_the_stress_do_not_warn(known):
     """Faults close to failure form two families in most stresses. They are

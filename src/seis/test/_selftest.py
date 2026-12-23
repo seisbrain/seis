@@ -448,6 +448,52 @@ def _check_polarity(data: _Data) -> str:
     return f"{len(truth)} first motions, up and down, all right"
 
 
+def _spike_network():
+    """A PhaseNet whose weights are not trained but set by hand: P where the
+    vertical component has a spike and S where the north component has one.
+    The first layer's features go to the last over the uppermost skip
+    connection. The layers below give zeros."""
+    from seis._seis import ml
+
+    slots = ml.template_slots("phasenet")
+    state = {
+        name: np.full(shape, name.endswith("running_var"), dtype=np.float32)
+        for name, shape in zip(slots["name"], slots["shape"], strict=True)
+    }
+    two = np.arange(2)
+    for layer in ("in_bn", "down_branch.0.1", "up_branch.3.3"):
+        state[f"{layer}.weight"][two] = 1.0
+    # the middle of a kernel's 7 samples; Z and N of the inputs E, N and Z
+    state["inc.weight"][two, [2, 1], 3] = 1.0
+    for layer in ("down_branch.0.0", "up_branch.3.2"):
+        state[f"{layer}.weight"][two, two, 3] = 1.0
+    # the outputs are noise, P and S
+    state["out.weight"][two + 1, two] = 1.0
+    state["out.bias"][0] = 10.0
+    return ml.Network("phasenet", list(state), list(state.values()))
+
+
+def _check_model_pick(data: _Data) -> str:
+    import seis
+    from seis.pick import _model
+
+    waves = np.random.default_rng(0).normal(size=(3, 6000)).astype(np.float32)
+    waves[0, 3000] = waves[1, 3450] = 100.0
+    waves[2] *= 100.0  # (each component is normalised by itself)
+    start = np.datetime64("2024-01-01", "ns")
+    ids = [f"XX.ML..HH{component}" for component in "ZNE"]
+    patch = seis.Patch.from_timeseries(waves, start=start, step=0.01, channel=ids)
+    # (model_pick() but for the network, which it would download)
+    given = ("phasenet", None, "model_pick", "pick", {}, patch)
+    net, entry, values, lanes = _model._settings(*given, net=_spike_network())
+    picks = _model._find(net, entry, values, "pick", lanes)
+    found = picks[["phase_hint", "time"]].to_numpy().tolist()
+    seconds = [(p, (t - pd.Timestamp(start)).total_seconds()) for p, t in found]
+    truth = [("P", 30.0), ("S", 34.5)]
+    _expect(seconds == truth, f"picks {seconds}, not {truth}")
+    return "P and S at the samples of the spikes, by a network set by hand"
+
+
 def _check_seisbench(data: _Data) -> str:
     spec = importlib.util.find_spec("seisbench")
     if spec is None or spec.origin is None:  # absent, or a bare seisbench/ folder
@@ -1000,6 +1046,7 @@ CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("STA/LTA and Baer picks", _check_classic),
     ("FilterPicker", _check_filterpicker),
     ("polarity", _check_polarity),
+    ("deep-learning picks", _check_model_pick),
     ("SeisBench conversions", _check_seisbench),
     ("TauP travel times", _check_taup),
     ("surface-wave dispersion", _check_surface),
@@ -1091,9 +1138,9 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
     each check runs one program on the example data (`seis.examples`) or on
     synthetic signals, through the public API, and compares the result with the
     known truth. The result lists the checks. That of SeisBench's conversions
-    is skipped without SeisBench, and the deep-learning pickers are not run, as
-    their weights are downloaded: nothing is downloaded here, and no original
-    program runs.
+    is skipped without SeisBench. Nothing is downloaded, so the deep-learning
+    pickers run with a network set by hand in place of trained weights, and no
+    original program runs.
 
     A failed check does not stop the others and raises nothing: it is
     reported with its error. The full test suite is not installed with

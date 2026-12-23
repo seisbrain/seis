@@ -88,7 +88,11 @@ jobs:
           uvx "ruff@${RUFF_VERSION}" check src tests docs/benchmarks docs/case_studies
           uvx "ruff@${RUFF_VERSION}" format --check src tests docs/benchmarks docs/case_studies
       - name: rustfmt
-        run: cargo fmt --all --check
+        run: |
+          cargo fmt --all --check
+          for crate in fuzz/*/Cargo.toml; do
+            cargo fmt --manifest-path "$crate" --check
+          done
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # The fuzz crates are not in the workspace: nothing else compiles them.

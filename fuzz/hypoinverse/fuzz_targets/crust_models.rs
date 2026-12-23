@@ -4,9 +4,9 @@
 #[path = "common.rs"]
 mod common;
 
-use seis_hypoinverse::formats::{read_crh, read_crt, write_crh, write_crt};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
+use seis_hypoinverse::formats::{read_crh, read_crt, write_crh, write_crt};
 
 fuzz_target!(|data: &[u8]| {
     let text = Bytes(data).text();
@@ -18,7 +18,11 @@ fuzz_target!(|data: &[u8]| {
         // merge, so compare the velocity at each original layer top.
         for (v, z) in m.velocity().iter().zip(m.top()) {
             let written: f64 = format!("{z:.2}").parse().unwrap();
-            let k = again.top().iter().rposition(|t| *t <= written + 1e-6).unwrap();
+            let k = again
+                .top()
+                .iter()
+                .rposition(|t| *t <= written + 1e-6)
+                .unwrap();
             assert!((again.velocity()[k] - v).abs() <= 0.0051, "{m:?} {again:?}");
         }
     }

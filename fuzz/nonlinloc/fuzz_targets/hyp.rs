@@ -1,8 +1,8 @@
 #![no_main]
 //! Hypocenter-phase (.hyp) text, single or multi-event.
 
-use seis_nonlinloc::hyp::parse_hyp;
 use libfuzzer_sys::fuzz_target;
+use seis_nonlinloc::hyp::parse_hyp;
 
 fuzz_target!(|data: &[u8]| {
     let Ok(text) = std::str::from_utf8(data) else {

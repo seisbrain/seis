@@ -5,18 +5,22 @@
 
 mod common;
 
-use seis_pick::polarity::{Method, Status};
-use seis_pick::{PolarityParams, polarities};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
+use seis_pick::polarity::{Method, Status};
+use seis_pick::{PolarityParams, polarities};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
     let specials = b.bool();
-    let traces: Vec<Vec<f64>> = (0..1 + b.below(3)).map(|_| b.trace(3000, specials)).collect();
+    let traces: Vec<Vec<f64>> = (0..1 + b.below(3))
+        .map(|_| b.trace(3000, specials))
+        .collect();
     let rates: Vec<f64> = traces.iter().map(|_| b.rate()).collect();
     let n = b.below(8);
-    let trace: Vec<i64> = (0..n).map(|_| b.below(traces.len() + 1) as i64 - 1).collect();
+    let trace: Vec<i64> = (0..n)
+        .map(|_| b.below(traces.len() + 1) as i64 - 1)
+        .collect();
     let index: Vec<f64> = (0..n)
         .map(|_| match b.u8() % 6 {
             0 => f64::NAN,
@@ -44,7 +48,10 @@ fuzz_target!(|data: &[u8]| {
     let Ok(out) = polarities(&traces, &rates, &trace, &index, unc, &p) else {
         return;
     };
-    let flipped: Vec<Vec<f64>> = traces.iter().map(|x| x.iter().map(|v| -v).collect()).collect();
+    let flipped: Vec<Vec<f64>> = traces
+        .iter()
+        .map(|x| x.iter().map(|v| -v).collect())
+        .collect();
     let back = polarities(&flipped, &rates, &trace, &index, unc, &p).unwrap();
     for (r, f) in out.iter().zip(&back) {
         assert_eq!(r.status, f.status);

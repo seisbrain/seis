@@ -391,7 +391,7 @@ def test_missing_station_coordinates_warn():
         ("ok", dict(density=0.0), "density"),
         ("ok", dict(free_surface=-1.0), "free_surface"),
         ("ok", dict(weighting="snr"), "weighting"),
-        ("ok", dict(n=0.0), "n must"),
+        ("ok", dict(n=0.0), "n: must"),
         ("ok", dict(gamma=-2.0), "gamma"),
     ],
 )

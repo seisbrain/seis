@@ -16,8 +16,8 @@ fuzz_target!(|data: &[u8]| {
     let n = b.below(48);
     let np = b.below(4);
     let records = Array3::from_shape_vec((ns, 3, n), b.floats(ns * 3 * n, -1.0, 1.0)).unwrap();
-    let g = Array5::from_shape_vec((np, ns, 3, 6, n), b.floats(np * ns * 18 * n, -1.0, 1.0))
-        .unwrap();
+    let g =
+        Array5::from_shape_vec((np, ns, 3, 6, n), b.floats(np * ns * 18 * n, -1.0, 1.0)).unwrap();
     let weights = Array2::from_shape_vec((ns, 3), b.floats(ns * 3, 0.0, 2.0)).unwrap();
     let fmin = Array1::from(b.floats(ns, 0.0, 0.5));
     let fmax = Array1::from(b.floats(ns, 0.0, 2.0));
@@ -43,6 +43,10 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(out.point_shift.len(), np);
         assert!(out.best_point < np && out.best_shift < k);
         assert_eq!(out.data.shape(), &[ns, 3, n]);
-        assert!(out.probability.iter().all(|p| p.is_nan() || (0.0..=1.0 + 1e-9).contains(p)));
+        assert!(
+            out.probability
+                .iter()
+                .all(|p| p.is_nan() || (0.0..=1.0 + 1e-9).contains(p))
+        );
     }
 });

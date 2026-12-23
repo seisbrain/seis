@@ -481,7 +481,7 @@ impl Region {
         each(
             "region",
             latitudes,
-            "must have latitudes from -90 to 90",
+            "must have latitudes from -90 to 90, each before its longitude",
             |x| x.abs() <= 90.0,
         )?;
         let longitudes = corners.iter().map(|c| &c[1]);
@@ -711,6 +711,11 @@ impl<'a> Problem<'a> {
         let time: Vec<f64> = used.iter().map(|&i| (e.time[i] - start) / DAY).collect();
         let explained = |k: &usize| time[*k] >= 0.0 && region.contains(place[*k].0, place[*k].1);
         let targets: Vec<usize> = (0..used.len()).filter(explained).collect();
+        if !place.iter().any(|p| region.contains(p.0, p.1)) {
+            let rule = "must have events of the completeness magnitude or larger in it \
+                (a corner is a latitude, then a longitude)";
+            return Err(CheckError::value("region", rule).got("none"));
+        }
         let explained: Vec<f64> = targets.iter().map(|&k| magnitude[k]).collect();
         let b_value = b_value(&explained, completeness_magnitude, &bins)?;
 
@@ -1129,8 +1134,8 @@ fn growth_inverse(a: f64, g: f64) -> f64 {
 }
 
 /// A random catalog of the events from `start` to `end` (s): those of the
-/// background in the region, the aftershocks of the `earlier` events before
-/// the start, and the aftershocks of all of these.
+/// background in the region, the aftershocks of the `earlier` events up to the
+/// start, itself included, and the aftershocks of all of these.
 pub fn simulate(
     model: &Model,
     region: &Region,
@@ -1171,7 +1176,7 @@ pub fn simulate(
     let mut quakes = Vec::new();
     for (&k, &time) in given.order.iter().zip(&given.time) {
         let above = earlier.magnitude[k] - model.reference_magnitude;
-        if time < start && above > -1e-6 {
+        if time <= start && above > -1e-6 {
             quakes.push(Quake {
                 time: (time - start) / DAY,
                 place: (earlier.latitude[k], earlier.longitude[k]),
@@ -1678,6 +1683,34 @@ mod tests {
         assert_eq!(fit(Params::default()), fit(given));
     }
 
+    /// A forecast can begin at the time of the main shock.
+    #[test]
+    fn an_event_at_the_start_has_aftershocks() {
+        let count = |time: f64| -> usize {
+            let model = Model {
+                background_rate: 0.0,
+                ..MODEL
+            };
+            let main = Events {
+                time: &[time],
+                latitude: &[42.0],
+                longitude: &[180.0],
+                magnitude: &[6.0],
+            };
+            let of = |seed| {
+                let params = SimulationParams {
+                    seed,
+                    max_magnitude: 5.0,
+                };
+                simulate(&model, &region(), DAY, 8.0 * DAY, &main, &params).unwrap()
+            };
+            (0..20).map(|seed| of(seed).time.len()).sum()
+        };
+        let at = count(DAY);
+        assert!(at > 100 && at == count(DAY - 1e-3), "{at}");
+        assert_eq!(count(DAY + 1e-3), 0);
+    }
+
     /// A short `tau` in a long time leaves few aftershocks, and those before
     /// the start are none of the simulation.
     #[test]
@@ -2004,7 +2037,8 @@ mod tests {
             latitude: vec![0.0; catalog.time.len()],
             ..catalog
         };
-        assert!(error(&elsewhere, 3.0, all()).contains("magnitudes"));
+        let message = error(&elsewhere, 3.0, all());
+        assert!(message.starts_with("region: must have events"), "{message}");
 
         let error = |model: Model, start, end, max_magnitude| {
             let params = SimulationParams {

@@ -46,7 +46,7 @@ with $w_i = 0.5$ and $w_s$ = `instability_weight`. After each update the samples
 
 **Condition number.** The ratio of the largest to the smallest singular value of the equations of all mechanisms, on both nodal planes with the weights $P$ and $1 - P$: the square root of the ratio of the eigenvalues of the normal equations, as [ISOLA's](isola.qmd) is. The unknowns are the parts of the stress along five orthogonal tensors of equal size, so the number does not depend on the coordinates. It is 1 where the planes constrain every part of the stress equally, and grows where their directions are alike.
 
-**Faults of one direction.** A second measure asks whether one plane would do for all faults: the angle between the direction that suits the mechanisms best and the nearer normal of the two nodal planes of each, as the root mean square of its sine. Below 18° a warning says so. The slip has no part in it, so it also works for a whole region in which the stress, and with it the slip, changes from place to place.
+**Faults of one direction.** A second measure asks whether one plane would do for all faults: the angle between the direction that suits the mechanisms best and the nearer normal of the two nodal planes of each, as the root mean square of its sine. The result has it as `plane_spread`, and below 18° a warning says so. The slip has no part in it, so it also works for a whole region in which the stress, and with it the slip, changes from place to place.
 
 **No stress.** Fewer than three different mechanisms do not determine a stress, nor do mechanisms whose slips cancel out, such as each beside its opposite: what remains is rounding error. Both are an error, and a bootstrap sample whose slips cancel out is left out.
 
@@ -155,6 +155,22 @@ Fields of 6 by 6 cells of a known stress, with 4 or 20 mechanisms in a cell on a
 - One damping smears a sharp change. In the cells beside the step of 45° the error of S1 is 12° (4 mechanisms) or 7° (20), against 7° and 4° in the others, and the uncertainties hold the truth in 93 to 97 %.
 - **SHmax at the edges.** `shmax_uncertainty` holds the truth in 90 to 100 % of the cells (25 fields for each row above), but for one case: where the stress turns steadily by 5° from cell to cell, with 4 mechanisms in a cell, it is 79 to 84 %. The damping draws the outermost cells toward the middle of the region: in its corners SHmax was up to 16° wrong on average, and held in only 55 to 75 % of the fields, against 90 to 100 % in the middle. With 20 mechanisms in a cell the corners reach 75 to 85 %. The bootstrap of the mechanisms alone holds SHmax in 64 % of all cells there, seis in 85 %.
 
+**A change with time.** SHmax turned everywhere at a time break, in regions of 4 by 4 cells with errors of 10° and either plane given, 40 regions for each row. "Held" is the share of the cells whose 95 % uncertainty holds SHmax, and "cells that show a change" are those whose change is larger than its uncertainty:
+
+| Mechanisms in each period | SHmax turned by | Change found | Held | Cells that show a change | `damp_time=True`: change found | Held |
+|---|---|---|---|---|---|---|
+| 50 | 0° | 0° | 99 % | 0 % | 0° | 98 % |
+| | 10° | 10° | 99 % | 53 % | 0° | 54 % |
+| | 20° | 20° | 99 % | 99 % | 1° | 34 % |
+| 100 | 0° | 0° | 99 % | 3 % | 0° | 98 % |
+| | 10° | 9° | 100 % | 84 % | 0° | 51 % |
+| | 20° | 20° | 100 % | 100 % | 6° | 60 % |
+| 300 | 0° | 0° | 98 % | 2 % | 0° | 100 % |
+| | 10° | 10° | 96 % | 99 % | 3° | 56 % |
+| | 20° | 20° | 98 % | 100 % | 12° | 84 % |
+
+With `damp_time=True`, a cell has up to four neighbours in space, with the same stress, and one in time, with another. The one damping that predicts best is then strong, and hides the change, so the periods stand apart by default. Larger cells hide less of it: with 2 by 2 cells and errors of 8°, a turn of 20° came out as 14° with 100 mechanisms in each period and 16° with 300, held in 85 %. What `damp_time=True` gives in return are uncertainties that are about a quarter narrower where the stress is steady. A weaker tie across time is not offered: with a tenth of the damping, 20° came out as 15°.
+
 **Cells of one fault.** In fields that turn by 5° from cell to cell, 6 of the 36 cells had 40 mechanisms of one fault, with errors of 5° to 15°, and the others 20 of varied faults. In the cells of one fault, the uncertainties held S1, S2 and S3 in 94 to 98 % of the cases, with an error of S1 of 5° to 14° and an uncertainty of 13° to 28°. Each such cell alone, as in `stress_tensor`, is 35° wrong, and its uncertainty of 3° to 12° holds the truth in 2 to 13 %. This help comes from neighbours with other faults.
 
 **A region of one fault direction.** If the faults of every cell have about the same direction, all are wrong alike, and the uncertainties do not show it. In 40 fields for each row, with 20 mechanisms in a cell, a stress that turns by 5° from cell to cell, and errors of 5° or 10°:
@@ -169,7 +185,19 @@ Fields of 6 by 6 cells of a known stress, with 4 or 20 mechanisms in a cell on a
 | Random | 97 to 99 % | 3° | none |
 | Close to failure (instability above 0.7 to 0.95) | 98 to 100 % | 3° to 10° | none |
 
-Where the stress is the same in all cells, the damping is stronger and the uncertainties are smaller: with faults within 10° of one direction they held the truth in 0 to 8 % of the cells. So no warning does not mean that the faults vary enough ([why](#one-direction)). Look at the nodal planes of the whole region first.
+Where the stress is the same in all cells, the damping is stronger and the uncertainties are smaller: with faults within 10° of one direction they held the truth in 0 to 8 % of the cells. So no warning does not mean that the faults vary enough ([why](#one-direction)).
+
+The `plane_spread` of the whole region tells more. In 1320 regions of 12 cells with 60, 200 or 600 mechanisms and errors of 8°, half with one stress and half with one that turns by 5° from cell to cell, the median error of S1 and SHmax, and the share of the cells that held them:
+
+| `plane_spread` of the region | S1 wrong by | Held | SHmax wrong by | Held | Close to failure: S1 wrong by | Held |
+|---|---|---|---|---|---|---|
+| below 18° (warned) | 23° | 21 % | 10° | 39 % | | |
+| 18° to 24° | 20° | 30 % | 5° | 48 % | 2° | 100 % |
+| 24° to 30° | 9° | 55 % | 4° | 64 % | 4° | 99 % |
+| 30° to 33° | 7° | 67 % | 3° | 75 % | 7° | 99 % |
+| above 33° | 4° | 81 % | 2° | 82 % | 2° | 100 % |
+
+The faults scattered by 5° to 40° about one direction, or had any; those of the last two columns were chosen by their instability in the stress (above 0.7 to 0.9). Regions with faults of any direction have 32° to 36°, and hold S1 in 90 to 100 % of the cells. A cell alone has less by chance if it has few mechanisms: 24° with five.
 
 ## How it was made
 
@@ -197,6 +225,7 @@ The crate's `PORTING.md` lists all of them, each with its reason and test. Those
 - **SHmax near 135°:** pySATSI averages the samples as if 134° and 316° were far apart, though they are nearly the same direction, and its average can then be wrong by tens of degrees.
 - **Iterations:** in pySATSI, the last update of the probabilities no longer changes the stress. In seis it does, so `max_iterations=k` gives the stress of pySATSI's `niterations=k + 1`.
 - **Damping:** the differences between neighbours are those of the whole tensor, which do not depend on the directions of north and east. pySATSI's leave out one element of the diagonal, and its `damp_param` enters by its fourth power, so `damping` is about `damp_param**4`.
+- **Time breaks:** pySATSI draws the stresses before and after one together, as those of neighbouring cells. seis keeps the periods apart, as a change with time comes out too small otherwise ([numbers](#fields)); `damp_time=True` draws them together.
 - **Cells with few mechanisms:** pySATSI leaves out cells with fewer than 15 (`minev`). seis takes all, as the damping holds them and the uncertainty tells how well they are known.
 - **Depth layers:** with three layers or more, pySATSI 0.2.6 writes the numbers of the middle ones into its column of the time.
 
@@ -210,7 +239,7 @@ pySATSI is a work of the U.S. Government and in the public domain in the United 
 
 ## Limits
 
-- One damping holds for the whole field, in space, depth and time alike: where the stress is smooth in most places and changes sharply in one, the change is smeared over the cells beside it. If you know where it is, leave out the pairs of `neighbors` across it.
+- One damping holds for the whole field, in space and depth alike: where the stress is smooth in most places and changes sharply in one, the change is smeared over the cells beside it. If you know where it is, leave out the pairs of `neighbors` across it.
 - pySATSI's noise on the mechanisms, `Aphi`, plots, checkerboard tests and files are not included.
 - Only the directions and the relative size of the principal stresses can be found from focal mechanisms, not the pressure or the size of the stress.
 

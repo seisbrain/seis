@@ -111,7 +111,15 @@ fuzz_target!(|data: &[u8]| {
     let find = |longest: usize| -> seis_ml::Result<Vec<(usize, i64, i64, i64, u32)>> {
         let spans = spans.clone();
         let mut picker = Picker::new(
-            spans, &dtypes, &ids, &[], &spec, &params, &rules, &net, longest,
+            spans,
+            &dtypes,
+            &ids,
+            &[],
+            &spec,
+            &params,
+            &rules,
+            &net,
+            longest,
         )?;
         while let Some(reads) = picker.next()? {
             let samples = (reads.iter())

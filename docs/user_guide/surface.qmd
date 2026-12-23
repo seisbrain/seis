@@ -138,6 +138,8 @@ of_love = surface.measure_dispersion(records, asked, wave="love", **source)
 of_rayleigh[["seed_id", "period", "velocity", "uncertainty", "snr"]].round(1)
 ```
 
+`velocity` and its `uncertainty`, one standard deviation, are in m/s. The uncertainty leaves out errors of the origin time and position, which are often larger: at 500 km and 3 km/s, 1 s or 3 km changes a velocity by 0.6 %.
+
 Both tables together, `pd.concat([of_rayleigh, of_love])`, can go straight into [the inversion](#find-s-velocities-from-measured-curves). To see whether the right wave was followed, draw the curve over the energy, which `dispersion_energy` gives as a patch on period and velocity:
 
 ```{python}
@@ -195,15 +197,37 @@ for ink, muted, paper, colors in themes.values():
 
 : The options that change what is measured {tbl-colwidths="[50,50]"}
 
+::: {.callout-note title="Instead: your own files"}
+```python
+import seis.io as sio
+
+inventory = seis.read_inventory("stations.xml")  # StationXML
+curves = surface.measure_dispersion(
+    seis.spool("records.mseed").remove_response(inventory, output="VEL"),
+    asked,
+    catalog=sio.read_events("catalog.xml"),      # QuakeML
+    stations=inventory,
+)
+```
+
+- **Cut the records long enough:** from the origin time to the distance over `min_velocity` plus 14 times the longest period. At 500 km, with the default of 2000 m/s and periods to 40 s, that is 810 s. The noise after the wave tells how strong it is; if there is too little, a warning says how long the record has to be.
+- **Love waves take one earthquake at a time**, as T is another direction for each: rotate its records to its back azimuth, then measure them with `distance` and `origin_time`, as above.
+:::
+
 A period that can't be trusted has no row, and a `PeriodSkippedWarning` for each reason counts them. Before you use a curve:
 
-- **Check the origin time and position.** `uncertainty` doesn't include their errors, which are often the largest: at 500 km and 3 km/s, 1 s or 3 km changes a velocity by 0.6 %. The waves of a long source are late by half its duration; add that to the origin time.
+- **Check the origin time and position**, as their errors aren't in `uncertainty`. The waves of a long source are late by half its duration; add that to the origin time.
 - **Ask for periods 20 % apart or more** if the curve goes into an inversion. The filters of closer ones overlap, so their errors are alike, and the inversion then states uncertainties that are too small.
 - **Compare several earthquakes.** Where a source sends out few waves of a period, its curve can be off by up to half a period of time.
 
 ## Measure curves from noise
 
-Correlate the records of two stations with `patch.correlate()`. The ids of both stay in the patch, so `measure_dispersion` needs only `stations`. With a `velocity_model` it measures phase velocities too: the correlation tells them up to a whole number of cycles, and those nearest to the model's are taken.
+Correlate the records of two stations with `patch.correlate()`; `seed_id` is the channel to correlate the others with. The ids of both stay in the patch, so `measure_dispersion` needs only `stations`, an inventory or a table like the one below. With a `velocity_model` it measures phase velocities too.
+
+::: {.callout-important title="Two errors that the uncertainty doesn't show"}
+- **A wrong number of cycles.** A correlation tells the phase velocities up to a whole number of cycles, and the `velocity_model` decides which. A wrong number changes them by 10 % where the stations are 10 wavelengths apart, by 20 % where they are 5. A `CycleSkippingWarning` names the pairs whose number the model doesn't settle, and `cycles_settled` is False for their phase velocities: leave these out, as below. Ask for longer periods too, measure a nearer pair first, or give a better model. In tests, a model good to 2 % always settled it for stations up to 9 wavelengths apart at the longest period, in half of the cases from 12 to 15, and in a fifth beyond that. A model that is far off can also be wrong without a warning, in up to 2 % of the curves ([numbers](../about/surface.qmd#number-of-cycles)).
+- **Noise from one side.** The method takes the noise to come from everywhere. If it all came from one direction, 20° off the line of the stations, the velocities would be 2 to 8 % too high, and from exactly along the line, the phase velocities 0.6 to 3.5 % too low. Compare correlations of different months: if they differ by more than their uncertainties, the noise is to blame.
+:::
 
 ```{python}
 #| code-fold: true
@@ -242,10 +266,22 @@ curves = surface.measure_dispersion(
 curves.pivot(index="period", columns="velocity_type", values=["velocity", "uncertainty"]).round(1)
 ```
 
-- **The number of cycles** is taken once for the whole curve, at its longest period, where a wrong model matters least. `cycles_from_reference` tells how far each velocity is from the model's. If the longest is more than a quarter of a cycle away, no phase velocities are given: measure a nearer pair first, or give a better model.
+- **Months of records:** correlate each day, then average the correlations. The average is yours to make, as is anything done to the noise before, such as leaving out days with large earthquakes:
+
+  ```python
+  # `days`: a spool or list with a patch for each day, of the same length, with both channels
+  parts = [day.correlate(seed_id="XX.A..HHZ") for day in days]
+  correlations = parts[0].update(data=np.mean([part.data for part in parts], axis=0))
+  ```
+
+- **The number of cycles** is taken once for the whole curve. `cycles_from_reference` tells how far each velocity is from the model's. Leave out the curves whose number is in doubt before [the inversion](#find-s-velocities-from-measured-curves); their group velocities stay:
+
+  ```python
+  curves = curves[curves.cycles_settled]
+  ```
+
 - **Both sides** of a correlation are averaged as far as it has both. One side alone, at positive or negative lags, will do.
 - **Love waves** need the correlation of T with T: turn the channels of both stations to the azimuth of the pair before you correlate.
-- **Compare correlations of different months.** The method takes the noise to come from everywhere. `uncertainty` can't tell if it doesn't, and is then too small.
 
 ## Find S velocities from measured curves
 

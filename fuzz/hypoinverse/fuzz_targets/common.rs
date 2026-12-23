@@ -3,10 +3,10 @@
 
 #![allow(dead_code)]
 
+use ndarray::Array2;
 use seis_hypoinverse::{
     GradientOverHalfspace, LayeredModel, LinearGradient, TableGrid, TravelTimeTable, VelocityModel,
 };
-use ndarray::Array2;
 
 include!("../../support/bytes.rs");
 include!("../../support/special.rs");

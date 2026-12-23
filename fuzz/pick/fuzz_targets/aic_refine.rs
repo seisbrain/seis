@@ -4,9 +4,9 @@
 
 mod common;
 
-use seis_pick::{aic, refine};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
+use seis_pick::{aic, refine};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

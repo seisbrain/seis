@@ -193,10 +193,13 @@ def _samples(seconds: float, rate: float, name: str) -> int:
     return round(n)
 
 
-def _settings(model: str, weights, function: str, kind: str, params, waveforms):
+def _settings(
+    model: str, weights, function: str, kind: str, params, waveforms, net=None
+):
     """The network, the registry entry, every keyword (with the weights'
     defaults, durations in samples) and the lanes of `waveforms`, all checked
-    before anything is downloaded."""
+    before anything is downloaded. ``net`` takes the place of the weights'
+    network."""
     _, name, entry = W._entry(model, weights)
     if kind == "detection":
         _check_detection(model, entry["labels"])
@@ -219,7 +222,7 @@ def _settings(model: str, weights, function: str, kind: str, params, waveforms):
     lanes = lanes_for(entry, values, waveforms)
     given = _given(lanes, Clocks(lanes, rate))
     lanes = one_at_a_time(lanes, given, _pipeline(entry, values))
-    return W._network(model, name), entry, values, lanes
+    return net or W._network(model, name), entry, values, lanes
 
 
 def _pipeline(entry: dict, values: dict) -> dict:

@@ -5,9 +5,9 @@
 #[path = "common.rs"]
 mod common;
 
-use seis_hash::{Events, HashParams, Observations, RaySource, focal_mechanisms};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
+use seis_hash::{Events, HashParams, Observations, RaySource, focal_mechanisms};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

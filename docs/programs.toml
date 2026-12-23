@@ -207,7 +207,7 @@ original = "SeisBench 0.13.0; the weights are downloaded from SeisBench, not shi
 licence = "GPL-3.0; [weights](model_pick.qmd#weights-and-licences): MIT (the authors' originals), CC BY 4.0 (`phasenet_sn`), none stated for the others"
 oracle = "PyPI `seisbench==0.13.0` with CPU torch; the weights are downloaded, never vendored"
 papers = ["zhu2019phasenet", "mousavi2020eqtransformer", "woollam2022seisbench"]
-selftest = []
+selftest = ["deep-learning picks"]
 oracle_tests = ["ml"]
 benchmarks = []
 

@@ -752,6 +752,10 @@ def locate(
 
     Notes
     -----
+    The uncertainties hold for errors of the picks, not for a wrong velocity
+    model: with a made-up 3D earth located in its mean model by depth, 4 % of the
+    epicentres were inside their stated errors.
+
     Parameters and models are checked before the catalog is read. The
     settings are those of `seis.test.reference.hypoinverse.locate()`, which runs
     the original program on the same inputs.

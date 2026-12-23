@@ -46,7 +46,7 @@ use crate::error::{Result, SourceError};
 /// the catalog layer's, which sets the windows.
 pub const WINDOW_LENGTH: f64 = 5.0;
 /// Default time of the signal window before the pick (s), SourceSpec's
-/// ``signal_pre_time``.
+/// ``pre``.
 pub const PRE: f64 = 1.0;
 /// Default start of the noise window before the P pick (s), SourceSpec's
 /// ``noise_pre_time``.

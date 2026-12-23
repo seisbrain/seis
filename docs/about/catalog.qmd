@@ -43,7 +43,7 @@ which for $\Delta \to 0$ is their $\ln 10 \; b^2 \sigma_{\bar{M}}$. It covers th
 - It is common practice, and the default of SeismoStats.
 - @woessner2005 found former techniques 0.2 too low on average in the aftershocks of the 1992 Landers earthquake. That is one sequence, not a rule for every catalog: in their synthetic catalogs the fullest bin was about 0.1 too low, as [Mignan and Woessner (2012)](https://doi.org/10.5078/corssa-00180805) report. Only the abstract of the paper of 2005 was read.
 
-`correction=0` gives the fullest bin itself, which is right for a catalog that has every event from some magnitude on and few or none below it, such as one that was cut there.
+A `correction` of 0 gives the fullest bin itself, which is right for a catalog that has every event from some magnitude on and few or none below it, such as one that was cut there.
 
 **Goodness of fit.** For each cutoff, with $B_j$ the number of events in bin $j$ or above and $S_j = n \, 10^{-b (M_j - M_c)}$ the same number by the law fitted there,
 
@@ -71,13 +71,13 @@ $$
 t_j - t_i \le \tau, \qquad d_{ij} \le \min\left(f \, r(M_i) + r(M_1), \; 30\ \text{km}\right), \qquad r(M) = 0.011 \cdot 10^{0.4 M}\ \text{km},
 $$
 
-where $d_{ij}$ is the distance between hypocentres, $f$ is `radius_factor` and $M_1$ is the largest magnitude of the cluster of $i$ so far. The time $\tau$ is `tau_min` for an event that is in no cluster or is the largest of its own; at a time $t$ after the largest event it is
+where $d_{ij}$ is the distance between hypocentres, $f$ is `rfact` and $M_1$ is the largest magnitude of the cluster of $i$ so far. The time $\tau$ is `taumin` for an event that is in no cluster or is the largest of its own; at a time $t$ after the largest event it is
 
 $$
 \tau = \frac{-\ln(1 - p) \, t}{10^{2 (\Delta M - 1) / 3}}, \qquad \Delta M = (1 - x_k) M_1 - M_c,
 $$
 
-between `tau_min` and `tau_max`: the time within which the next aftershock is expected with probability $p$, if their rate falls as $1/t$. A link between two clusters makes them one.
+between `taumin` and `taumax`: the time within which the next aftershock is expected with probability $p$ (`p1`), if their rate falls as $1/t$. A link between two clusters makes them one.
 
 **Nearest neighbours.** The parent of an event is the earlier event with the least $\eta = t \, r^{d} \, 10^{-b M}$, with $t$ in years, $r$ in km and $M$ the magnitude of the earlier event. Its factors, the rescaled time $t \, 10^{-b M / 2}$ and the rescaled distance $r^d \, 10^{-b M / 2}$, are given too, as the two groups of events are clearest in a plot of one against the other. The links with $\eta$ below the threshold make the clusters. Without a `threshold`, two normal distributions are fitted to $\log_{10} \eta$ by expectation maximization, starting from the split of the values with the least variance on both sides, and the threshold is where an event is as likely to be of the one as of the other. It comes with a `PoorFitWarning` if the sum of the two distributions has one peak instead of two, or if the fit has not converged in 2000 steps. If the two do not cross between their means, there is no threshold, and `ValueError` is raised.
 
@@ -173,7 +173,7 @@ The default is 8, not the paper's 5. That loses planes on sparse faults, as in t
 
 What each method makes of the b-value, over 1000 catalogs of about 2000 events with b = 1, rounded to 0.1. Each cell has the mean error of b, and how often b ± 1.96 standard deviations holds the truth, which should be 95 %.
 
-| Events are missing | default (+ 0.2) | `correction=0` | `"goodness_of_fit"` | with 90 % | `"b_value_stability"` | `b_positive` |
+| Events are missing | default (+ 0.2) | `correction` of 0 | `"goodness_of_fit"` | with 90 % | `"b_value_stability"` | `b_positive` |
 |---|---|---|---|---|---|---|
 | none above 0.95, all below | 0 %, 94 % | 0 %, 96 % | 0 %, 96 % | 0 %, 96 % | 0 %, 94 % | 0 %, 94 % |
 | gradually, half of them at 0.9 | −1 %, 93 % | −5 %, 40 % | −6 %, 28 % | −14 %, 0 % | −2 %, 81 % | −10 %, 4 % |
@@ -303,7 +303,7 @@ The planes of events follow the paper and the authors' program, which was read. 
 - **Known b and a:** for 100,000 events of b = 0.7, 1.0 and 1.5, continuous and in bins of 0.1 and 0.5, `b_value` and `b_positive` are within three standard deviations of the truth, and `a_value` is within 0.01 b.
 - **Uncertainty:** over 3000 catalogs of 300 events, the true b is within one standard deviation in about 68 % and within 1.96 in about 95 %, for `b_value` and `b_positive`, in bins of 0, 0.1 and 0.5.
 - **Known completeness:** all three methods find the magnitude below which four of five events were removed (maximum curvature without its correction, goodness of fit with 97 %).
-- **CLUSTER2000** on 200 synthetic catalogs of 60 events, with radius factors of 3, 10 and 20: `decluster_links` gives the same clusters in all of the 390 cases that do not depend on the known differences in distance (below), with 13,276 events in clusters.
+- **CLUSTER2000** on 200 synthetic catalogs of 60 events, with radius factors of 3, 10 and 20: `method="links"` gives the same clusters in all of the 390 cases that do not depend on the known differences in distance (below), with 13,276 events in clusters.
 - **bruces 0.5.0** on 12 synthetic catalogs of 333 to 978 events: the nearest-neighbour distances agree within the differences of distance and year (1.3 to 1.7 %), and the main shocks by windows are the same but for 2 events, which bruces has in the window of an aftershock. The fitted threshold agrees within 2 % with that of a Gaussian mixture of scikit-learn.
 - **Planted sequences:** aftershocks 0.1 % inside each limit of the windows and links are found, those 0.1 % outside are not. Windows and nearest neighbours are the same as by comparing all pairs one by one.
 - **etas 4.1.0** on its example, the 4454 earthquakes of magnitude 3.6 and larger in California from 1971 to 2021, with the 2350 in its polygon from 1981 to 2006 to explain. With one term of its likelihood mended ([below](#differences-from-etas)) and with its three simplifications, seis finds the same parameters within 2 % of their uncertainties, and the probability of each event to be a background event within 0.001. The numbers of events, their magnitudes, distances and delays in 100 simulated catalogs of each program have the same distributions: `tests/oracle_tests/test_catalog.py`.
@@ -321,7 +321,7 @@ The planes of events follow the paper and the authors' program, which was read. 
 
 ## Differences from CLUSTER2000
 
-- The defaults of `tau_min` (1 day) and `p` (0.95) are those that @vanstiphout2012 give as standard. CLUSTER2000 has 2 days and 0.99 built in. For its results: `decluster_links(catalog, 1.5, tau_min=2 * 86400, p=0.99)`.
+- The defaults of `taumin` (1 day) and `p1` (0.95) are those that @vanstiphout2012 give as standard. CLUSTER2000 has 2 days and 0.99 built in. For its results: `decluster(catalog, method="links", completeness_magnitude=1.5, settings={"taumin": 2 * 86400, "p1": 0.99})`.
 - The completeness magnitude is an argument. CLUSTER2000 always has 1.5, whatever smallest magnitude it is given.
 - An event in no cluster reaches $f \, r(M)$. CLUSTER2000 adds 11 m, the radius of an event of magnitude 0.
 - Distances are not reduced by the errors of the locations, which CLUSTER2000 can do.
@@ -344,7 +344,7 @@ etas also has a completeness that changes in time and space, a background and pr
 - The uncertainty is a cone in degrees, not the parameters of a Kent distribution.
 - Location errors can be an ellipse in any direction. The program takes errors along east, north and depth.
 - Positions are latitude, longitude and depth on the ellipsoid, not coordinates of a flat Earth. At 5° of longitude from the centre of such coordinates, at 37° N, north is off by 3°, and every strike with it.
-- The mean location error, strike and dip are not rounded to whole metres and degrees, and `max_time_difference` counts seconds. The program loses the minutes of origin times and cuts time differences to whole hours.
+- The mean location error, strike and dip are not rounded to whole metres and degrees, and `max_time_separation` counts seconds. The program loses the minutes of origin times and cuts time differences to whole hours.
 - Classification of the faults, focal mechanisms and stress, which the program does too, are not in this function; for the last two there is `compare_planes`.
 
 ## Differences from FaultNVC
@@ -361,7 +361,7 @@ etas also has a completeness that changes in time and space, a background and pr
 
 These functions look at every pair of events:
 
-- `decluster_nearest_neighbors`: 100,000 events take 5 to 8 s on 24 threads, or a minute on one.
+- `decluster` with nearest neighbours: 100,000 events take 5 to 8 s on 24 threads, or a minute on one.
 - `fit_etas`: 10,500 events took 0.6 s and 15 MB, and 94,000 events 19 s and 100 MB, on 8 threads (etas took 37 s and 590 MB for the smaller catalog, on one).
 - `fault_planes`, in every trial: with 200 trials on 8 threads, 1,000 events take 0.1 s, 10,000 take 8 s and 30,000 take 33 s, on a machine with other work.
 

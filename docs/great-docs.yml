@@ -595,20 +595,14 @@ reference:
       desc: Displacement spectra, Brune fits and source parameters as SourceSpec computes them, peak ground motion and local magnitudes.
       contents:
         - source.spectra
-        - source.spectra_arrays
         - source.fit_spectra
-        - source.fit_spectra_arrays
         - source.source_parameters
-        - source.averaged_fits
         - source.spectral_magnitudes
         - source.wood_anderson
         - source.local_magnitudes
-        - source.local_magnitudes_arrays
         - source.local_magnitude
         - source.peak_ground_motion
-        - source.peak_ground_motion_arrays
         - source.horizontal_peaks
-        - source.horizontal_peaks_arrays
         - source.clipped_traces
         - source.moment_magnitude
         - source.seismic_moment
@@ -618,13 +612,9 @@ reference:
         - source.kagan_angle
         - source.decompose_moment_tensor
         - source.double_couple_tensor
-        - source.DEFAULTS
-        - source.LIMITS
-        - source.PHASE
+        - source.SETTINGS
         - source.STATUS
         - source.ENERGY_STATUS
-        - source.LOCAL_STATUS
-        - source.SPECTRUM_STATUS
     - subtitle: HASH
       desc: First-motion and S/P amplitude ratio focal mechanisms.
       contents:
@@ -691,22 +681,15 @@ reference:
       desc: Completeness magnitudes and b-values of catalogs, declustering, the ETAS model, and fault planes from events.
       contents:
         - catalog.completeness_magnitude
-        - catalog.completeness_magnitude_arrays
         - catalog.b_value
-        - catalog.b_value_arrays
         - catalog.b_positive
-        - catalog.b_positive_arrays
-        - catalog.decluster_windows
-        - catalog.decluster_links
-        - catalog.decluster_nearest_neighbors
+        - catalog.decluster
         - catalog.event_planes
         - catalog.fault_planes
         - catalog.compare_planes
         - catalog.fit_etas
         - catalog.simulate_etas
-        - catalog.COMPLETENESS_METHODS
-        - catalog.DEFAULTS
-        - catalog.LIMITS
+        - catalog.SETTINGS
     - title: Green's functions
       desc: Stores of Green's functions, synthetic seismograms from them, and the whole-space engine.
       contents:

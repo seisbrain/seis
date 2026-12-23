@@ -11,6 +11,7 @@ import math
 import re
 import warnings
 from contextlib import nullcontext
+from functools import partial
 
 import numpy as np
 import pandas as pd
@@ -461,8 +462,9 @@ class TestVelocity:
         grid = dict(source_depths=[2e3], distances=[1e4], sampling_rate=2.0)
         medium = dict(vp=5e3, vs=2.9e3, density=density)
         data = examples.make_source(n_events=1, n_stations=2)
-        spectra = (data.catalog, data.inventory, data.model)
-        spectra += (source.spectra(data.catalog, data.waveforms),)
+        spectra = source.spectra(data.catalog, data.waveforms)
+        fit = partial(source.fit_spectra, data.catalog, data.inventory)
+        model = data.model
         for make in (
             lambda: layered_model(
                 table["depth"], table["vp"], table["vs"], density=rho
@@ -474,7 +476,8 @@ class TestVelocity:
             lambda: greens.qseis.compute_arrays(**columns, duration=20.0, **grid),
             lambda: greens.wholespace.compute(**medium, **grid),
             lambda: greens.wholespace.compute_arrays(**medium, **grid),
-            lambda: source.fit_spectra(*spectra, density=density),
+            lambda: fit(model, spectra, density=density),
+            lambda: fit(model.assign(density=density), spectra),
         ):
             with pytest.raises(ValueError, match=got) if refused else nullcontext():
                 make()

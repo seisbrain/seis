@@ -1036,9 +1036,9 @@ def _check_catalog(data: _Data) -> str:
     )
     source = {"events": events}
     for name, found in {
-        "windows": catalog.decluster_windows(source),
-        "links": catalog.decluster_links(source, 2.0),
-        "neighbours": catalog.decluster_nearest_neighbors(source, threshold=1e-5),
+        "windows": catalog.decluster(source, method="windows"),
+        "links": catalog.decluster(source, method="links", completeness_magnitude=2.0),
+        "neighbours": catalog.decluster(source, settings={"threshold": 1e-5}),
     }.items():
         clusters = found["cluster_id"].tolist()
         _expect(clusters == [0, 0, 0, 1, 2], f"clusters by {name}: {clusters}")
@@ -1055,7 +1055,9 @@ def _check_catalog(data: _Data) -> str:
         }
     )
     errors = {"horizontal_uncertainty": 5.0, "depth_uncertainty": 5.0}
-    planes = catalog.event_planes({"events": fault}, 150.0, n_trials=100, **errors)
+    planes = catalog.event_planes(
+        {"events": fault}, max_separation=150.0, n_trials=100, **errors
+    )
     dip = planes["dip"].median()
     _expect(abs(dip - 45.0) < 1.0, f"a fault with a dip of {dip:.1f}, not 45")
     faults, _ = catalog.fault_planes({"events": fault}, n_trials=50, **errors)

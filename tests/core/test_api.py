@@ -26,28 +26,93 @@ from seis.examples import DEFAULT_MODEL as MODEL
 #: that has no binding), and what a call needs besides the parameters without a
 #: default.
 PROGRAMS = {
+    "seis.catalog.b_positive": ("catalog.B_POSITIVE_DEFAULTS", {}),
+    "seis.catalog.b_value": ("catalog.B_VALUE_DEFAULTS", {}),
+    "seis.catalog.compare_planes": (None, {}),
+    "seis.catalog.completeness_magnitude": (
+        "catalog.COMPLETENESS_MAGNITUDE_DEFAULTS",
+        {},
+    ),
+    "seis.catalog.decluster": ("catalog.DECLUSTER_DEFAULTS", {}),
+    "seis.catalog.event_planes": (
+        "catalog.EVENT_PLANES_DEFAULTS",
+        {"max_separation": 1.0},
+    ),
+    "seis.catalog.fault_planes": ("catalog.FAULT_PLANES_DEFAULTS", {}),
+    "seis.catalog.fit_etas": ("catalog.FIT_ETAS_DEFAULTS", {}),
+    "seis.catalog.simulate_etas": ("catalog.SIMULATE_ETAS_DEFAULTS", {}),
     "seis.locate.growclust.relocate": ("growclust.DEFAULTS", {"velocity_model": MODEL}),
+    "seis.source.clipped_traces": (None, {}),
+    "seis.source.fit_spectra": ("source.FIT_SPECTRA_DEFAULTS", {}),
+    "seis.source.horizontal_peaks": (None, {}),
+    "seis.source.local_magnitudes": ("source.LOCAL_MAGNITUDES_DEFAULTS", {}),
+    "seis.source.peak_ground_motion": (None, {}),
+    "seis.source.source_parameters": ("source.SOURCE_PARAMETERS_DEFAULTS", {}),
+    "seis.source.spectra": ("source.SPECTRA_DEFAULTS", {}),
+    "seis.source.spectral_magnitudes": ("source.SOURCE_PARAMETERS_DEFAULTS", {}),
+    "seis.source.wood_anderson": ("source.WOOD_ANDERSON_DEFAULTS", {}),
 }
 
 #: What a function reads.
 INPUTS = {
     "catalog": "the events, of any kind",
+    "completeness_magnitude": "magnitude from which a catalog has every event",
     "differential_times": "the table of seis.locate.check_differential_times()",
+    "end": "the last time",
+    "fits": "the table of seis.source.fit_spectra()",
     "grids": "travel-time grids of the stations",
+    "parameters": "those of the ETAS model",
+    "planes": "the table of seis.catalog.event_planes()",
+    "region": "the corners of a polygon (latitude, longitude; degrees)",
+    "spectra": "the patch of seis.source.spectra()",
+    "start": "the first time",
     "stations": "an inventory or a station table",
+    "stress": "the first result of seis.source.satsi.stress_field()",
     "velocity_model": "a table or a file",
+    "waveforms": "patches, a spool, ObsPy's streams or files",
 }
 
 #: The options, each with its meaning, the same in every program. Limits begin
 #: with min_ or max_, numbers of something with n_.
 OPTIONS = {
+    "clip_samples": "samples at full scale that make a record clipped",
+    "density": "density of the rock (kg/m³)",
+    "depth_uncertainty": "standard deviation of the depths (m)",
+    "distance_correction": "the attenuation of the local magnitude",
+    "fc": "lowest and highest corner frequency (Hz)",
     "fill_cc": "correlation of the differential times that have none",
+    "free_surface": "amplification by the free surface",
+    "freqmax": "upper end of the frequency band (Hz)",
+    "freqmin": "lower end of the frequency band (Hz)",
+    "full_scale": "level from which a record is at full scale (counts)",
+    "gamma": "sharpness of the corner of a spectrum",
+    "horizontal_uncertainty": "standard deviation of the epicentres (m)",
+    "magnitude_bin": "width of the bins of the magnitudes",
+    "max_magnitude": "largest magnitude that is possible",
+    "max_neighbors": "most neighbours of an event that are looked at",
     "max_rms": "largest RMS residual that is accepted (s)",
+    "max_separation": "largest distance between the hypocentres of two events (m)",
+    "max_time_separation": "largest time between two events (s)",
+    "method": "the algorithm",
+    "min_difference": "least difference of two magnitudes that is used",
+    "min_events": "fewest events of a plane",
     "min_good_cc": "correlation from which a time is good; the others are used too",
     "min_obs": "fewest times that must link two events",
+    "min_snr": "least signal-to-noise ratio",
+    "n": "fall-off of a spectrum above its corner",
     "n_bootstrap": "number of bootstrap resamples",
+    "n_iqr": "interquartile ranges from the quartiles to the outliers",
+    "n_trials": "number of random trials",
+    "phase": "P or S",
+    "pre": "length before a pick (s)",
+    "quantity": "displacement, velocity or acceleration",
+    "radiation": "average radiation pattern of a phase",
+    "radius_constant": "k of the source radius k β / fc",
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
+    "spreading_exponent": "power of the distance in the geometric spreading",
+    "t_star": "lowest and highest attenuation time t* (s)",
+    "window_length": "length of a window (s)",
 }
 
 PACKAGES = sorted({name.rpartition(".")[0] for name in PROGRAMS})

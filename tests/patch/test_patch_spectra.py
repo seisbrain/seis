@@ -282,6 +282,37 @@ class TestSpectra:
         np.testing.assert_allclose(signal.data, sig.hilbert(patch.data))
         np.testing.assert_allclose(patch.envelope("time").data, abs(signal.data))
 
+    def test_whiten(self):
+        """Even amplitudes and the phases there were; a channel that cannot
+        be so is NaN alone."""
+        patch = waves(dtype="f4")
+        out = patch.whiten(time=None)
+        assert out.dtype == "f4" and out.attrs["history"]
+        spectrum, white = (np.fft.rfft(p.data[:, :]) for p in (patch, out))
+        np.testing.assert_allclose(np.abs(white * 0.01), 1, atol=1e-3)
+        np.testing.assert_allclose(np.angle(white / spectrum), 0, atol=1e-3)
+        band = patch.whiten(smooth_size=2.0, time=(5.0, 10.0, 20.0, 30.0))
+        f, spectrum = np.fft.rfftfreq(2000, 0.01), np.abs(np.fft.rfft(band.data))
+        inside = (f > 10) & (f < 20)
+        assert spectrum[:, (f < 4.9) | (f > 30.1)].max() < 0.01 * spectrum.max()
+        assert spectrum[:, inside].mean() == pytest.approx(100.0, rel=0.1)
+        assert patch.whiten(smooth_size=2.0, time=[5, 10, 20, 30]) == band
+        data = patch.data.copy()
+        data[0], data[2, 5] = 0, np.nan
+        out = patch.update(data=data).whiten(smooth_size=2.0, time=None).data
+        assert np.isnan(out[[0, 2]]).all()
+        want = patch.whiten(smooth_size=2.0, time=None).data
+        np.testing.assert_array_equal(out[1], want[1])
+        for wrong in (5.0, (1.0,), (1.0, 2.0, 3.0), "all"):
+            with pytest.raises(ValueError, match=r"^time: .* two or four frequencies"):
+                patch.whiten(time=wrong)
+        with pytest.raises(ValueError, match="too narrow"):
+            patch.whiten(time=(5.0, 5.01))
+        with pytest.raises(ValueError, match="water_level"):
+            patch.whiten(smooth_size=2.0, water_level=2.0, time=None)
+        with pytest.raises(ValueError, match="name one dimension"):
+            patch.whiten()
+
 
 class TestDetection:
     def test_stalta(self):
@@ -325,8 +356,25 @@ class TestDetection:
         assert (some.get_array("source_distance") == [0, 50]).all()
         same = patch.correlate(True, lag_dim="time", distance=[0, 2])
         np.testing.assert_array_equal(same.data, some.data)
+        # the dates that were correlated stay
+        times = patch.get_array("time")
+        for lags in (out, some, unit):
+            assert lags.coords["starttime"].values == times[0]
+            assert lags.coords["endtime"].values == times[-1]
+            assert lags.coords.dim_map["starttime"] == ()
+        along = patch.correlate(time=START, lag_dim="distance")
+        assert "starttime" not in along.coords
         with pytest.raises(ValueError, match="lag_dim"):
             patch.correlate(distance=0.0, lag_dim="depth")
+        # up to a lag, those are the lags there are
+        for most in (0.25, (250, "ms"), np.timedelta64(250, "ms")):
+            near = patch.correlate(distance=None, normalize=True, max_lag=most)
+            want = unit.select(lag_time=(-0.25, 0.25))
+            assert near.shape == (3, 51, 3) and near.coords == want.coords
+            np.testing.assert_allclose(near.data, want.data, atol=1e-12)
+        for wrong in (-1.0, float("nan")):
+            with pytest.raises(ValueError, match="max_lag"):
+                patch.correlate(distance=None, max_lag=wrong)
         with pytest.raises(ValueError, match=r"^distance: .*99.* for its labels"):
             patch.correlate(distance=99.0)
         blank = {"distance": seis.get_coord(shape=3), "time": patch.coords["time"]}
@@ -514,8 +562,10 @@ class TestDascore:
             out.data, there.data, rtol=0, atol=1e-9 * np.nanmax(abs(there.data))
         )
         back = seis.Patch.from_dascore(there)
-        assert out.dims == back.dims and out.coords.keys() == back.coords.keys()
-        assert all(out.coords[c] == back.coords[c] for c in out.coords)
+        # (seis alone keeps the dates that were correlated)
+        dates = {"starttime", "endtime"} if name == "correlate" else set()
+        assert out.dims == back.dims and {*out.coords} == {*back.coords} | dates
+        assert all(out.coords[c] == back.coords[c] for c in back.coords)
         assert out.attrs["history"] == back.attrs["history"]
         units = [p.attrs.get("data_units") for p in (out, back)]
         assert _bindings.same_units(*units)

@@ -148,7 +148,10 @@ class ChannelSkippedWarning(SkippedWarning):
     less, and at each time all but one instrument where a station has several;
     by `seis.waveform.rotate()` those without the other components at the same
     times, or without an orientation; by `seis.source.local_magnitudes()` those
-    that hardly stand above the noise; and by `seis.spool()` those of a miniSEED
+    that hardly stand above the noise; by `seis.waveform.reject_windows()` those
+    out of the ordinary, in a window; by `seis.Spool.concatenate()` those whose
+    samples lie between those of the others, which get patches of their own;
+    and by `seis.spool()` those of a miniSEED
     file in an encoding that is not read, and, so by every function, the log
     channels (text, or a sampling rate of 0 Hz) of an ObsPy stream.
     """

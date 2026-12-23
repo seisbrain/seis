@@ -231,7 +231,7 @@ reference:
   package: seis
   sections:
     - title: Waveforms
-      desc: Cross-correlation differential times, windows cut at picks or lined up by clustering similar waveforms, rotation of components, velocity changes (dv/v), and local slopes on dense arrays (DAS). The processing of each record is on Patch and Spool.
+      desc: Cross-correlation differential times, windows cut at picks or lined up by clustering similar waveforms, rotation of components, windows and stacks of ambient noise correlations, velocity changes (dv/v), and local slopes on dense arrays (DAS). The processing of each record is on Patch and Spool.
       contents:
         - waveform.correlation_differential_times
         - waveform.correlation_differential_times_arrays
@@ -240,6 +240,8 @@ reference:
         - waveform.cluster
         - waveform.Clusters
         - waveform.cluster_arrays
+        - waveform.reject_windows
+        - waveform.stack
         - waveform.stretching
         - waveform.stretching_arrays
         - waveform.mwcs

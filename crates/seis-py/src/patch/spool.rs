@@ -2,13 +2,13 @@
 
 use std::path::PathBuf;
 
-use dasrust::{Backend, Conflict, Error, Kind, LabelKind, Merge, Patch, Spool};
+use dasrust::{Backend, Concatenate, Conflict, Error, Kind, LabelKind, Merge, Patch, Spool};
 use pyo3::exceptions::PyBaseException;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use super::join::{by_channel, by_dtype};
-use super::process::{PyStep, amount, choice};
+use super::process::{PyStep, amount, choice, count};
 use super::values::{self, raised, retold};
 use super::write::{PyWriter, unwritten};
 use super::{PyPatch, backend_in, backend_name, blank, engine, named, refusal, size_engine};
@@ -320,6 +320,7 @@ impl PySpool {
     /// dasrust would take the records of several stations for overlapping
     /// pieces of one recording (dasrust #41). What cannot be joined is
     /// refused here, not when it is taken.
+    #[allow(clippy::too_many_arguments)]
     fn merge(
         &self,
         py: Python<'_>,
@@ -327,12 +328,14 @@ impl PySpool {
         length: Option<&Bound<'_, PyAny>>,
         overlap: Option<&Bound<'_, PyAny>>,
         keep_partial: bool,
+        align: bool,
         conflict: &str,
     ) -> PyResult<PySpool> {
         let conflict = choice("conflict", conflict, &CONFLICTS)?;
         let mut how = Merge::default()
             .conflict(conflict)
-            .keep_partial(keep_partial);
+            .keep_partial(keep_partial)
+            .align(align);
         if dim == "time" {
             how = how.max_drift(MOVED); // (dasrust alone joins steps up to 5 % apart)
         }
@@ -358,8 +361,19 @@ impl PySpool {
             };
             let (mut joined, mut short) = (vec![], None);
             for patches in groups {
-                let merged = Spool::new(patches).and_then(|spool| spool.merge_with(dim, &how));
-                let members = merged.and_then(|spool| spool.iter().collect::<Result<Vec<_>, _>>());
+                // (a sample that comes this little before a window is its first, so
+                // that a clock some microseconds ahead cuts no other windows)
+                let early = match align && dim == "time" {
+                    true => engine::early(&patches),
+                    false => 0,
+                };
+                let patches = patches.into_iter().map(|patch| engine::later(patch, early));
+                let merged = (patches.collect::<Result<Vec<_>, _>>().and_then(Spool::new))
+                    .and_then(|spool| spool.merge_with(dim, &how));
+                let members = merged.and_then(|spool| {
+                    let back = |patch: Result<Patch, _>| engine::later(patch?, -early);
+                    spool.iter().map(back).collect::<Result<Vec<_>, _>>()
+                });
                 match members {
                     // (refused where no group has a stretch as long)
                     Err(e) if e.kind() == Some(Kind::NoOutput) => short = short.or(Some(e)),
@@ -372,5 +386,29 @@ impl PySpool {
             }
         };
         detach_serial(py, |_| merge())
+    }
+
+    /// Patches with the same other coordinates joined along `dim`, at most
+    /// `members` to one; steps that wait go on waiting.
+    fn concatenate(
+        &self,
+        py: Python<'_>,
+        dim: &str,
+        members: Option<i64>,
+        conflict: &str,
+    ) -> PyResult<PySpool> {
+        let mut how = Concatenate::default().conflict(choice("conflict", conflict, &CONFLICTS)?);
+        if let Some(members) = members {
+            how = how.count(count(dim, members)?);
+        }
+        let join = || {
+            let mut patches = engine::of_one_rate(self.patches()?).map_err(raised)?;
+            if dim != "time" {
+                patches = engine::at_shared_times(patches).map_err(raised)?;
+            }
+            let spool = Spool::new(patches).and_then(|spool| spool.concatenate(dim, &how));
+            Ok(self.made(&spool.map_err(raised)?))
+        };
+        detach_serial(py, |_| join())
     }
 }

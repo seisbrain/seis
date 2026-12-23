@@ -159,11 +159,13 @@ def _measure(method, reference, current, zero_lag, params) -> pd.DataFrame:
     # (exactly 0 for clocks that ran alike).
     clock = (one.step / lanes.step)[match] - 1.0
     out["dvv"] = out["dvv"] + (1.0 + out["dvv"]) * clock
+    start = lanes.start.view("datetime64[ns]")
+    if lanes.lag.any():  # (the dates that were correlated)
+        dates = pd.to_datetime(pd.Series(lanes.coordinate("starttime")))
+        start = np.where(lanes.lag, dates.to_numpy("M8[ns]"), start)
     table = {
         "seed_id": pd.array(lanes.ids, dtype="str"),
-        "starttime": np.where(
-            lanes.lag, np.datetime64("NaT", "ns"), lanes.start.view("datetime64[ns]")
-        ),
+        "starttime": start,
         "patch": lanes.patch,
     }
     for name in _COLUMNS[method]:
@@ -336,7 +338,8 @@ def stretching(
     -------
     pandas.DataFrame
         One row per current trace (or part between gaps): ``seed_id``,
-        ``starttime`` (``datetime64[ns]``, NaT at lags), ``patch`` (the place
+        ``starttime`` (``datetime64[ns]``; that of what was correlated for
+        correlations, NaT where they do not tell), ``patch`` (the place
         of the row's patch in ``seis.spool(current)``, from 0), ``dvv`` (a
         fraction, positive for faster waves), ``dvv_error`` (the rms error of
         Weaver et al., 2011, eq. 20, from ``cc``, the band and the lag

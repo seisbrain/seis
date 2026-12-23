@@ -51,7 +51,7 @@ The reference (one channel) and the current waveforms are a `seis.Patch`, a `sei
 
 All must have the same sampling rate and number of samples (and patches of lags the same first lag). A waveform that does not keeps its row with NaN and a `status` (`wf.DVV_STATUS`), and one `DvvFailedWarning` counts them. An ObsPy trace with gaps makes a patch of each part between them, with a row of its own.
 
-Correlation functions that `patch.correlate` made go straight in, without `zero_lag`: zero lag is where the label of `lag_time` is 0. Correlate with one source, or select one: `lags.select(source_channel=(0, 1), samples=True)` takes the first. A patch with a `time` of seconds or time differences instead of dates is read the same way. The `starttime` of these rows is NaT; the column `patch` joins them to dates of your own: `table["date"] = days[table["patch"]]` for an array `days` with one date for each patch. A correlation of the source with itself has a row too; leave it out with `select` first.
+Correlation functions that `patch.correlate` made go straight in, without `zero_lag`: zero lag is where the label of `lag_time` is 0. Correlate with one source, or select one: `lags.select(source_channel=(0, 1), samples=True)` takes the first. A patch with a `time` of seconds or time differences instead of dates is read the same way. The `starttime` of these rows is that of the records correlated, or of the first window in a stack of [`wf.stack`](waveform.qmd#correlate-ambient-noise). A correlation of the source with itself has a row too; leave it out with `select` first.
 
 ## Choose a method
 

@@ -219,7 +219,7 @@ class Spool(Processing):
         return Spool._of(self._raw.select(queries, samples))
 
     def chunk(
-        self, *, overlap=None, keep_partial=False, conflict="raise", **dims
+        self, *, overlap=None, keep_partial=False, align=False, conflict="raise", **dims
     ) -> Spool:
         """
         Join the patches that follow one another, or cut them to a length.
@@ -250,13 +250,22 @@ class Spool(Processing):
             time and in the units of the coordinate along others, or with its
             units, as ``time=(1, "h")``. ``time=None`` gives one patch for
             each stretch without gaps. Lengths count from the first sample of
-            each stretch, not from midnight.
+            each stretch, unless `align` is set.
         overlap : float or tuple, optional
             How far each patch reaches into the one before it, as the length
             is given. A negative one leaves samples out between them.
         keep_partial : bool
             Whether to keep the end of a stretch that does not fill a patch,
-            as a shorter one. The default leaves it out.
+            as a shorter one, and with `align` its start too. The default
+            leaves them out.
+        align : bool
+            Whether patches start at whole multiples of the time from one to
+            the next (the length less the `overlap`), counted from 1970-01-01
+            (UTC): hours on the hour, 10 s at 0, 10, 20 s. So those of
+            different channels cover the same times, whatever gaps they have.
+            A sample up to a hundredth of the sampling interval before such a
+            time counts as on it.
+            Along another dimension the multiples count from 0.
         conflict : {"raise", "drop", "keep_first"}
             What to do with an attr in which the parts differ: refuse, leave
             it out, or keep that of the first part.
@@ -282,13 +291,69 @@ class Spool(Processing):
         ```python
         joined = spool.chunk(time=None)
         hours = spool.chunk(time=3600, overlap=60, keep_partial=True)
+        same_hours = spool.chunk(time=3600, align=True)
         ```
         """
         if len(dims) != 1:
             raise TypeError("chunk takes one dimension, as chunk(time=None)")
         ((dim, length),) = dims.items()
         length = None if length is ... else length
-        return Spool._of(self._raw.merge(dim, length, overlap, keep_partial, conflict))
+        how = overlap, keep_partial, align, conflict
+        return Spool._of(self._raw.merge(dim, length, *how))
+
+    def concatenate(self, *, conflict="raise", **dims) -> Spool:
+        """
+        Join patches side by side, as those of several stations into one.
+
+        Patches join where all their other coordinates are the same, such as
+        the times of `chunk()` with ``align=True``. Times are the same where
+        the samples of two patches lie within a hundredth of the sampling
+        interval of each other, from the first to the last: the patches get
+        the times of the first of them in the spool, and their samples stay
+        as they are. No samples are read, and processing steps that wait go
+        on waiting.
+
+        Parameters
+        ----------
+        conflict : {"raise", "drop", "keep_first"}
+            What to do with an attr in which the parts differ: refuse, leave
+            it out, or keep that of the first part.
+        **dims
+            The dimension to join along, which the patches have, and the most
+            patches to put in one, None for all.
+
+        Returns
+        -------
+        Spool
+            The new patches. Along text, such as SEED ids, the parts are in
+            the order of the spool, along others in that of their labels.
+            Patches whose attrs say that they are of another kind (such as
+            ``tag`` and ``data_category``) stay apart, as in `chunk()`.
+
+        Warns
+        -----
+        ChannelSkippedWarning
+            For channels whose samples lie between those of the others, as
+            their clock is off or runs at another rate. They get patches of
+            their own.
+
+        Examples
+        --------
+        ```python
+        hours = spool.chunk(time=3600, align=True).concatenate(seed_id=None)
+        ```
+        """
+        if len(dims) != 1:
+            raise TypeError(
+                "concatenate takes one dimension, as concatenate(seed_id=None)"
+            )
+        self._along("concatenate", dims)
+        ((dim, count),) = dims.items()
+        out = Spool._of(self._raw.concatenate(dim, count, conflict))
+        from seis.core import _contents
+
+        _contents.warn_between(out, dim)
+        return out
 
     def update(self) -> Spool:
         """

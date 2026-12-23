@@ -83,6 +83,140 @@ windows = seis.Spool(
 print([window.shape[1] for window in windows])
 ```
 
+## Correlate ambient noise
+
+The correlation of the noise at two places, averaged over many windows, tells how waves travel between them [@bensen2007]. Every step is a function of its own. Leave out what you don't need, and put other steps, such as `remove_response`, between them.
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: example data"
+rng = np.random.default_rng(1)
+
+
+def noise(x, y, *, n, step, low, high, speed):
+    """Noise at these places (m) of waves that come from all sides."""
+    f = np.fft.rfftfreq(n, step)
+    band = (f > low) & (f < high)
+    spectra = np.zeros((len(x), len(f)), complex)
+    for azimuth in np.linspace(0, 2 * np.pi, 90, endpoint=False):
+        late = (x * np.cos(azimuth) + y * np.sin(azimuth)) / speed
+        wave = rng.normal(size=(band.sum(), 2)) @ [1, 1j]
+        spectra[:, band] += wave * np.exp(-2j * np.pi * f[band] * late[:, None])
+    data = np.fft.irfft(spectra, n)
+    return (data / data.std()).astype("float32")
+
+
+# A day at 5 Hz of four stations: A has an earthquake, and B a gap.
+x, y = np.array([[0, 25, 8, -30], [0, 5, 30, -10]]) * 1e3
+network = noise(x, y, n=432_000, step=0.2, low=0.1, high=1.0, speed=3000.0)
+network[0, 40_000:41_000] += 60 * np.hanning(1000) * np.sin(np.arange(1000) / 3)
+records = [
+    seis.Patch.from_timeseries(row, start="2024-01-01", step=0.2, channel=[f"XX.{name}..HHZ"])
+    for row, name in zip(network, "ABCD")
+]
+before = records[1].select(time=(None, "2024-01-01T08:10:00"))
+after = records[1].select(time=("2024-01-01T08:35:00", None))
+records = seis.Spool([records[0], before, after, *records[2:]])
+
+# Five minutes at 100 Hz of a fibre of 40 channels, 4 m apart.
+along = np.arange(40) * 4.0
+fibre = seis.Patch.from_timeseries(
+    noise(along, 0 * along, n=30_000, step=0.01, low=1.0, high=30.0, speed=400.0),
+    start="2024-01-01", step=0.01, distance=along,
+)
+```
+
+```{python}
+import seis.waveform as wf
+
+windows = records.chunk(time=1800, align=True).concatenate(seed_id=None)
+correlations = (
+    wf.reject_windows(windows, max_over_std=10)
+    .detrend("time")
+    .taper(time=0.05)
+    .whiten(smooth_size=0.05, time=(0.08, 0.1, 1.0, 1.2))
+    .normalize("time", norm="bit")
+    .correlate(seed_id=None, max_lag=30)
+)
+stack = wf.stack(correlations)[0]
+stack
+```
+
+| Step | What it is for |
+|---|---|
+| `chunk(time=1800, align=True)` | cuts windows of half an hour that start on the hour and half hour, also after a gap, so that all stations have the same ones |
+| `concatenate(seed_id=None)` | puts the stations of a window into one patch, whose channels `correlate` pairs |
+| `wf.reject_windows` | takes a channel out of a window with an earthquake or a glitch, and a dead one |
+| `detrend`, `taper` | leave no step at the ends of a window |
+| `whiten` | lets all frequencies of the band count alike, not the microseisms alone |
+| `normalize(norm="bit")` | keeps the sign of each sample alone, so that nothing loud counts more; `norm="l1", window=60.0` divides by the mean amplitude of the minute about it instead |
+| `correlate(max_lag=30)` | correlates every channel with every other, up to 30 s on both sides |
+| `wf.stack` | averages each pair over the windows that have it |
+
+The lag is positive where the channel is later than the source, and the largest value is where the wave arrives:
+
+```{python}
+import pandas as pd
+
+one = stack.select(source_seed_id="XX.A..HHZ")
+lag = one.get_array("lag_time") / np.timedelta64(1, "s")
+later = lag > 0
+pd.DataFrame({
+    "seed_id": one.get_array("seed_id"),
+    "arrival": lag[later][np.abs(one.data[:, later, 0]).argmax(axis=1)],
+    "true": np.hypot(x, y) / 3000.0,
+    "n_windows": one.get_array("n_windows")[:, 0],
+})[1:].round(2)
+```
+
+The stack goes straight into [`surface.measure_dispersion`](surface.qmd#measure-curves-from-noise). For [dv/v](dvv.qmd), make a stack for each period; `starttime` in the table is that of the first window in it:
+
+```{python}
+pair = {"source_seed_id": "XX.A..HHZ", "seed_id": "XX.D..HHZ"}
+periods = wf.stack(correlations, length=6 * 3600)  # `step=3600`: one that starts every hour
+wf.stretching(
+    stack.select(**pair), periods.select(**pair),
+    lag_window=(8.0, 28.0), side="both", freqmin=0.1, freqmax=1.0,
+)[["starttime", "dvv", "dvv_error", "cc"]]
+```
+
+Along a fibre the channels have distances instead of ids. `distance=0.0` correlates all with the first, as if a shot were fired there; `distance=None` correlates all pairs:
+
+```{python}
+shot = wf.stack(
+    seis.spool(fibre).chunk(time=10)
+    .whiten(smooth_size=1.0, time=(1.0, 2.0, 25.0, 30.0))
+    .normalize("time", norm="bit")
+    .correlate(distance=0.0, max_lag=1)
+)[0]
+later = shot.select(lag_time=(0, None))
+peak = np.abs(later.data[[10, 20, 30], :, 0]).argmax(axis=1) * 0.01
+print("arrivals (s):", peak, "true:", along[[10, 20, 30]] / 400.0)
+```
+
+- **A clock that is off:** records whose samples lie within a hundredth of the sampling interval of each other count as taken together. Channels farther off can't be in one patch with the others: `concatenate` leaves them in patches of their own and names them in a `ChannelSkippedWarning`. `chunk` joins the files of one channel up to a fifth of an interval off, and these count as evenly sampled. Bring the records to whole steps first:
+
+  ```{python}
+  def whole_steps(time, step="200ms"):
+      return pd.date_range(pd.Timestamp(time.min()).ceil(step), time.max(), freq=step)
+
+  records = seis.Spool(
+      r.interpolate(time=whole_steps(r.get_coord("time")), method="lanczos").load() for r in records
+  )
+  ```
+
+- **Gaps:** leave them open rather than filling them with zeros. `chunk` leaves out the windows that they fall in.
+- **`water_level` of `whiten`** is relative to the loudest channel of the patch. Use it before `concatenate`, or not at all.
+- **Memory:** a window holds the square of the number of channels times the number of lags. An hour of 100 stations at 20 Hz, up to 60 s, takes about 0.8 GB in float32 and 1.1 GB in float64: give the records as float32. With all lags the result alone would take 6 GB.
+- **Phase correlation** compares the phases alone, without `whiten` and `normalize` [@schimmel1999; @ventosa2019]: correlate the two parts of the phase and add them.
+
+  ```{python}
+  signal = windows[0].hilbert("time")
+  phase = signal.data / np.abs(signal.data)
+  parts = [signal.update(data=x).correlate(seed_id=None, max_lag=30) for x in (phase.real, phase.imag)]
+  phase_correlation = parts[0].update(data=(parts[0].data + parts[1].data) / phase.shape[1])
+  ```
+
 ## Coming from ObsPy
 
 | A stream of ObsPy | A spool of seis |

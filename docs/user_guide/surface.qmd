@@ -266,13 +266,7 @@ curves = surface.measure_dispersion(
 curves.pivot(index="period", columns="velocity_type", values=["velocity", "uncertainty"]).round(1)
 ```
 
-- **Months of records:** correlate each day, then average the correlations. The average is yours to make, as is anything done to the noise before, such as leaving out days with large earthquakes:
-
-  ```python
-  # `days`: a spool or list with a patch for each day, of the same length, with both channels
-  parts = [day.correlate(seed_id="XX.A..HHZ") for day in days]
-  correlations = parts[0].update(data=np.mean([part.data for part in parts], axis=0))
-  ```
+- **Months of records:** correlate windows of an hour or a day and average them with `wf.stack`, whose stack goes in as it is. [Correlate ambient noise](waveform.qmd#correlate-ambient-noise) has the steps before that, such as leaving earthquakes out.
 
 - **The number of cycles** is taken once for the whole curve. `cycles_from_reference` tells how far each velocity is from the model's. Leave out the curves whose number is in doubt before [the inversion](#find-s-velocities-from-measured-curves); their group velocities stay:
 

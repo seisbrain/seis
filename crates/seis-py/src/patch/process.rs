@@ -7,7 +7,7 @@ use std::sync::Arc;
 use dasrust::{
     Amount, Antialias, Band, Coordinate, Correlate, Decimate, Detrend, Dft, Differentiate, Dims,
     Edges, Error, Integrate, LabelKind, Labels, Norm, Normalize, PassFilter, Patch, Resample,
-    Result, Sources, Stalta, Stft, Taper, Trend, Window, labels, range,
+    Result, Sources, Stalta, Stft, Taper, Trend, Whiten, Window, labels, range,
 };
 use numpy::PyReadonlyArray1;
 use numpy::datetime::{Datetime, Timedelta, units::Nanoseconds};
@@ -328,6 +328,23 @@ fn correlate_text(
     })
 }
 
+/// Correlations of `from` along its dates, with those of its first and last
+/// sample, which lags do not tell, as `starttime` and `endtime`.
+fn dated(made: Patch, from: &Patch) -> Result<Patch> {
+    let mut lags = made
+        .dims()
+        .iter()
+        .filter_map(|dim| dim.strip_prefix("lag_"));
+    let along = lags.find_map(|dim| from.coordinate(dim).ok());
+    let Some(dates) = along.filter(|c| c.kind() == LabelKind::Time) else {
+        return Ok(made);
+    };
+    match engine::extremes(dates.coord())? {
+        Some((first, last)) => engine::dated(&made, [("starttime", first), ("endtime", last)]),
+        None => Ok(made),
+    }
+}
+
 #[pymethods]
 impl PyStep {
     #[staticmethod]
@@ -437,6 +454,35 @@ impl PyStep {
             options = options.window(amount("window", window)?);
         }
         Ok(PyStep::new(move |p| p.normalize(&dim, &options)))
+    }
+
+    /// The corners of the band are frequencies in Hz along time, in one over
+    /// the units of the coordinate along others.
+    #[staticmethod]
+    fn whiten(
+        dims: &Bound<'_, PyDict>,
+        smooth_size: Option<f64>,
+        water_level: Option<f64>,
+    ) -> PyResult<PyStep> {
+        let example = "time=(0.08, 0.1, 1.5, 1.7)";
+        let (dim, band) = only("whiten", example, dims)?;
+        let mut options = Whiten::default();
+        if let Some(size) = smooth_size {
+            options = options.smooth_size(size);
+        }
+        if let Some(level) = water_level {
+            options = options.water_level(level);
+        }
+        if let Ok(corners) = band.extract::<[f64; 4]>() {
+            options = options.band(corners);
+        } else if let Ok(corners) = band.extract::<[f64; 2]>() {
+            options = options.band(corners);
+        } else if !(band.is_none() || band.is_instance_of::<PyEllipsis>()) {
+            return Err(value_error(format!(
+                "{dim}: {band} is not two or four frequencies, as {example}"
+            )));
+        }
+        Ok(PyStep::new(move |p| p.whiten(&dim, &options)))
     }
 
     #[staticmethod]
@@ -609,6 +655,7 @@ impl PyStep {
         samples: bool,
         lag_dim: Option<&str>,
         normalize: bool,
+        max_lag: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<PyStep> {
         let (dim, sources) = only("correlate", "distance=0.0", dims)?;
         let given = Places::of(&sources)?;
@@ -622,13 +669,17 @@ impl PyStep {
         if let Some(lag_dim) = lag_dim {
             options = options.lag_dim(lag_dim);
         }
+        if let Some(max_lag) = max_lag {
+            options = options.max_lag(amount("max_lag", max_lag)?);
+        }
         Ok(PyStep::new(move |p| {
             let text = p.dims().contains(&dim) && p.coordinate(&dim)?.kind() == LabelKind::Text;
             if text && let Some(Labels::Text(text)) = p.coordinate(&dim)?.labels()? {
-                return correlate_text(p, &dim, &text, given.as_ref(), &options, samples);
+                let made = correlate_text(p, &dim, &text, given.as_ref(), &options, samples)?;
+                return dated(made, p);
             }
             let Some(given) = &given else {
-                return p.correlate(&dim, Sources::All, &options);
+                return dated(p.correlate(&dim, Sources::All, &options)?, p);
             };
             // (a position is looked up among the labels too)
             if p.coordinate(&dim).is_ok_and(|coord| coord.is_blank()) {
@@ -645,8 +696,8 @@ impl PyStep {
                 Labels::Float(held) if given.alone => Sources::One(held[0].into()),
                 _ => Sources::Each(labels),
             };
-            p.correlate(&dim, sources, &options)
-                .map_err(|error| on_its_labels(&dim, error))
+            let made = p.correlate(&dim, sources, &options);
+            dated(made.map_err(|error| on_its_labels(&dim, error))?, p)
         }))
     }
 }

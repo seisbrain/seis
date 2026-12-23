@@ -22,6 +22,10 @@ velocity change (dv/v) of current waveforms against a reference (coda
 wave interferometry on repeating-event codas or noise correlation
 functions), in Rust; each has an ``*_arrays`` form for numpy arrays.
 
+`reject_windows()` leaves earthquakes and glitches out of the windows of
+ambient noise, and `stack()` averages the correlations of the windows, all or
+by period. The steps between them are methods of `seis.Patch` and `seis.Spool`.
+
 `local_slopes()` finds the slope of the arrivals at each sample of a dense
 array, such as a DAS recording, and how sure it is.
 """
@@ -39,6 +43,7 @@ from seis.waveform._dvv import (
     wcc,
     wcc_arrays,
 )
+from seis.waveform._noise import reject_windows, stack
 from seis.waveform._rotate import rotate
 from seis.waveform._slopes import SLOPE_LIMITS, local_slopes
 from seis.waveform._window import (
@@ -81,7 +86,9 @@ __all__ = [
     "local_slopes",
     "mwcs",
     "mwcs_arrays",
+    "reject_windows",
     "rotate",
+    "stack",
     "stretching",
     "stretching_arrays",
     "trim_to",

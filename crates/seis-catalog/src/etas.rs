@@ -366,24 +366,21 @@ impl Law {
         }
     }
 
-    /// The integral of the decay over all times, by ln c, p and ln tau.
+    /// The integral of the decay over all times, by ln c, p and ln tau, for a
+    /// finite tau.
     fn all_time(&self) -> Jet<3> {
-        if self.tau == f64::INFINITY {
-            let (ln, over) = (self.c.ln(), self.p - 1.0);
-            return Jet {
-                value: -over * ln - over.ln(),
-                first: [-over, -ln - 1.0 / over, 0.0].into(),
-                second: [
-                    [0.0, -1.0, 0.0],
-                    [-1.0, 1.0 / (over * over), 0.0],
-                    [0.0, 0.0, 0.0],
-                ]
-                .into(),
-            };
-        }
         let mut sum = Jet::zero();
         self.add_time(&mut sum, 0.0, 50.0 * self.tau);
         sum.ln()
+    }
+
+    /// Its logarithm for any tau.
+    fn ln_all_time(&self) -> f64 {
+        if self.tau < f64::INFINITY {
+            self.all_time().value
+        } else {
+            (1.0 - self.p) * self.c.ln() - (self.p - 1.0).ln()
+        }
     }
 }
 
@@ -1132,7 +1129,7 @@ pub fn simulate(
         gamma: model.gamma,
         rho: model.q - 1.0,
     };
-    law.ln_rate = model.k.ln() - law.all_time().value;
+    law.ln_rate = model.k.ln() - law.ln_all_time();
 
     let mut rng = Rng::new(params.seed);
     let exponential = |rng: &mut Rng| -(1.0 - rng.uniform()).ln();
@@ -1442,9 +1439,9 @@ mod tests {
         assert_relative_eq!(near, 1.0 - beyond, max_relative = 1e-6);
         // The limit of no taper, which has a formula.
         law.tau = 1e9;
-        let long = law.all_time().value;
+        let long = law.ln_all_time();
         law.tau = f64::INFINITY;
-        assert_relative_eq!(long, law.all_time().value, max_relative = 1e-2);
+        assert_relative_eq!(long, law.ln_all_time(), max_relative = 1e-2);
     }
 
     #[test]

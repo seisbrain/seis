@@ -17,6 +17,7 @@ use rayon::prelude::*;
 use seis_check::{CheckError, Kind, finite, not_nan};
 use seis_core::frame::LocalFrame;
 use seis_core::geom;
+use seis_core::lsqr::{LsqrOptions, SparseMatrix, lsqr_op};
 use seis_core::units::in_m;
 
 use crate::cluster::{DataTypes, cluster_events};
@@ -24,7 +25,7 @@ use crate::data::{
     CatalogDtRef, CrossDtRef, EventsRef, NO_ROW, Phase, StationsRef, index32, phase_at,
 };
 use crate::error::{Error, Result};
-use crate::solver::{DdSystem, LsqrOptions, SparseMatrix, lsqr_op, svd_solve};
+use crate::solver::{DdSystem, svd_solve};
 use crate::velocity::{LayeredModel, Ray};
 
 /// Input data weights below this value are not used, and in an iteration

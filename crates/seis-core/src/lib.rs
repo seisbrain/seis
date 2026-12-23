@@ -11,6 +11,7 @@
 //!   distances and azimuths.
 //! * [`frame`]: a local frame in kilometres.
 //! * [`neighbors`]: the neighbors of points in space, nearest first.
+//! * [`lsqr`]: a sparse matrix and LSQR.
 //! * [`time`]: civil dates and times (proleptic Gregorian, UTC).
 //! * [`stats`]: median and MAD.
 //! * [`brent`]: Brent's root finder, as SciPy's `brentq`.
@@ -54,9 +55,10 @@
 //! [`geo`], [`stats`] and [`time`] keep the expressions and rules of each
 //! port (GrowClust, NonLinLoc, Hypoinverse, a US Government public domain
 //! work, and seis's clean-room HypoDD), with Howard Hinnant's public domain
-//! calendar algorithms. [`frame`] and [`neighbors`] are seis's own, from
-//! its clean-room HypoDD. The projection formulas of [`proj`] follow Karney
-//! (2011) and Snyder (1987), with PROJ's ellipsoid constants, and
+//! calendar algorithms. [`frame`], [`neighbors`] and [`lsqr`] are seis's
+//! own, from its clean-room HypoDD. The projection formulas of [`proj`]
+//! follow Karney (2011) and Snyder (1987), with PROJ's ellipsoid
+//! constants, and
 //! [`rng`] follows D. Blackman and S. Vigna's public domain xoshiro256**
 //! and SplitMix64 reference code. The parts from GPL-3 programs are
 //! derivative works, and this crate is distributed under the GNU General
@@ -67,6 +69,7 @@ pub mod frame;
 pub mod geo;
 pub mod geom;
 pub mod grid;
+pub mod lsqr;
 pub mod neighbors;
 pub mod proj;
 pub mod ray;

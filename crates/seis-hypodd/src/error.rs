@@ -1,6 +1,7 @@
 //! Error type of the crate.
 
 use seis_check::CheckError;
+use seis_core::lsqr::LsqrError;
 use thiserror::Error;
 
 /// Errors returned by the public API. Every invalid user input yields an
@@ -44,6 +45,12 @@ pub enum Error {
 
 /// Result alias of the crate.
 pub type Result<T> = std::result::Result<T, Error>;
+
+impl From<LsqrError> for Error {
+    fn from(error: LsqrError) -> Self {
+        Error::Numerical(error.to_string())
+    }
+}
 
 impl Error {
     pub(crate) fn parse(file: &str, line: usize, message: impl Into<String>) -> Self {

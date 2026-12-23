@@ -141,6 +141,6 @@ A month of ten stations in 300 miniSEED files (3.2 GB, 28 detectors with 101 dim
 
 ## Licence and attribution
 
-Detex is under the BSD 3-Clause licence; its notice is in `crates/seis-xcorr/LICENSE-DETEX`. Its files `streamPick.py` (from another project) and `pandas_dbms.py` were not opened. EQcorrscan and ObsPy were run as oracles; nothing of EQcorrscan was read or copied.
+Detex is under the BSD 3-Clause licence; its notice is in `crates/seis-xcorr/LICENSE-DETEX`. Its files `streamPick.py` (from another project) and `pandas_dbms.py` were not opened. EQcorrscan and ObsPy were run as oracles; of EQcorrscan only the documentation was read, and nothing was copied.
 
 ## References

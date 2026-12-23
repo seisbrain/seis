@@ -387,7 +387,8 @@ def test_a_channel_that_is_dead_in_a_part_of_the_window(value):
     ex, record, detectors, at = one_event()
     x = np.array(record.data)
     x[2, : at + 75] = value
-    (found,) = detect.scan(record.update(data=x), detectors).itertuples()
+    with pytest.warns(MissingWaveformWarning, match="HHE"):
+        (found,) = detect.scan(record.update(data=x), detectors).itertuples()
     assert found.time == ex.catalog.picks["time"].iloc[0].round("25ms")
     assert found.n_channels == 2 and found.statistic == pytest.approx(1.0)
 
@@ -464,7 +465,8 @@ def test_picks_are_of_the_instrument_that_detected():
     both = seis.spool([record, first])
     made = detect.make_detectors(ex.catalog, both, **dh.WINDOW)
     made = detect.set_thresholds(made)
-    found = detect.scan(later, made)
+    with pytest.warns(MissingWaveformWarning, match="did not run, of: XX.S000..HH"):
+        found = detect.scan(later, made)
     assert found["location"].tolist() == ["10"]
     events = detect.associate(found, made, min_stations=1)
     new = events.picks.iloc[len(ex.catalog.picks) :]
@@ -473,6 +475,14 @@ def test_picks_are_of_the_instrument_that_detected():
     assert codes.loc["S"].tolist() == ["10", "EHN"]
     pairs = correlation_differential_times(events, seis.spool([record, first, later]))
     assert len(pairs) == 2
+    # A pick that names no channel is on the vertical one for P, and for S on a
+    # horizontal one.
+    bare = ex.catalog.replace(picks=ex.catalog.picks.assign(channel=""))
+    events = detect.associate(
+        found, dataclasses.replace(made, catalog=bare), min_stations=1
+    )
+    new = events.picks.iloc[len(bare.picks) :].set_index("phase_hint")
+    assert new["channel"].to_dict() == {"P": "EHZ", "S": "EHE"}
 
 
 def test_thresholds(data):

@@ -48,18 +48,18 @@ How many false alarms there are on noise that the thresholds were not fitted to,
 
 | Noise | Thresholds | 100 a day asked for | 10 | 1 |
 |---|---|---|---|---|
-| White | from the records | 98 | 9.6 | 1.1 |
-| Coloured: falls with frequency from a peak at 2 Hz | from the records | 99 | 9.7 | 1.0 |
-| Traffic: a burst of 3 to 20 s at 4 to 8 Hz every 90 s, 3 to 10 times as large as the noise | from the records | 96 | 12 | 1.9 |
+| White | from the records | 100 | 9.7 | 1.1 |
+| Coloured: falls with frequency from a peak at 2 Hz | from the records | 104 | 11 | 1.2 |
+| Traffic: a burst of 3 to 20 s at 4 to 8 Hz every 90 s, 3 to 10 times as large as the noise | from the records | 94 | 12 | 1.9 |
 | White | theory | 0.1 | 0 | 0 |
 | Coloured | theory | 0 | 0 | 0 |
-| Traffic | theory | 176 | 71 | 29 |
+| Traffic | theory | 163 | 65 | 26 |
 
 : False alarms a day at a station {tbl-colwidths="[44,20,16,10,10]"}
 
 - **With records** the number is right on noise that stays the same, to about 20 % at one station, which is how well a day of noise tells it. Bursts, which are not Gaussian, give up to twice as many as asked for at the smallest rates. The noise of a day says little of what happens once in a month: ask for one a day or more, and let several stations decide.
-- **Many detectors** at a station give fewer than asked for, as they find the same noise: with 8 detectors of one event each, 6 (coloured) to 9 (white) a day instead of 10. On traffic they give more, 16 instead of 10 and 3 instead of 1.
-- **Theory** assumes Gaussian noise with the spectrum of the events. Noise with energy at more frequencies has more independent samples, and there it is very safe: its thresholds are 1.6 times as high as those from records, which costs about 0.1 magnitude units. For the traffic, which has energy at fewer frequencies than the events, it is wrong by far.
+- **Many detectors** at a station give as many as asked for or fewer, as they find the same noise: with 8 detectors of one event each, 6 (coloured) to 11 (white) a day instead of 10. On traffic they give more, 16 instead of 10 and 3 instead of 1.
+- **Theory** assumes Gaussian noise with the spectrum of the events. Noise with energy at more frequencies has more independent samples, and there it is very safe: its thresholds are 1.5 (white) and 6 times (coloured) as high as those from records, which costs about 0.1 and 0.4 magnitude units. For the traffic, which has energy at fewer frequencies than the events, it is wrong by far.
 
 Stations that have to agree take most false alarms away. If each of $n$ has $\nu$ a day, independent of the others, chance makes $\binom n2\, 2 \nu^2 w$ events of two stations a day and $\binom n3\, 3 \nu^3 w^2$ of three, with $w$ the `max_time_difference` in days. For 5 stations, 1 s and 100 false alarms a day at each, that is 2.3 and 0.004.
 

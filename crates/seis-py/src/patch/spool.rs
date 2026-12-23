@@ -21,7 +21,8 @@ const CONFLICTS: [(&str, Conflict); 3] = [
     ("keep_first", Conflict::KeepFirst),
 ];
 
-/// The most intervals a sample is moved by where patches join in time.
+/// The most intervals a sample is moved by where patches join in time, whose
+/// clocks drift. (Along other dimensions dasrust's bound is a fifth of a step.)
 const MOVED: f64 = 1.0;
 
 /// What a spool is of, which `update()` goes by.

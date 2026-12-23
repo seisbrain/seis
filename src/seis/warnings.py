@@ -478,7 +478,8 @@ class GridSourceWarning(QualityWarning):
 class ResponseWarning(QualityWarning):
     """
     A condition of instrument responses worth knowing about: several
-    matching responses, extrapolated response lists, polynomial offsets,
+    matching responses, a record that goes on after its channel's response
+    changed, extrapolated response lists, polynomial offsets,
     sensitivities that differ from the stages, or a removal whose ``pre_filt``
     left less than the band of the spectra (the message names the channels).
     """

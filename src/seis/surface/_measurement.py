@@ -352,8 +352,10 @@ def _arrivals(waves, periods, alpha) -> SimpleNamespace:
     time, step, z = waves.time, waves.step, waves.samples
     e = np.abs(z)
     inside = (time[1:-1] >= waves.window[0]) & (time[1:-1] <= waves.window[1])
-    top = (e[:, 1:-1] > e[:, :-2]) & (e[:, 1:-1] >= e[:, 2:]) & (e[:, :-2] > 0)
-    row, k = np.nonzero(top & (e[:, 2:] > 0) & inside)
+    top = (e[:, 1:-1] > e[:, :-2]) & (e[:, 1:-1] >= e[:, 2:])
+    # (products of two smaller samples, whose angle is the frequency, can be 0)
+    heard = (e[:, :-2] > 1e-150) & (e[:, 2:] > 1e-150)
+    row, k = np.nonzero(top & heard & inside)
     k += 1
     # a parabola through the logarithm of the envelope, exact for a Gaussian
     before, at, after = (np.log(e[row, k + i]) for i in (-1, 0, 1))

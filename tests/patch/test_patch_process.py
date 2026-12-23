@@ -235,6 +235,35 @@ class TestOthers:
         with pytest.raises(ValueError, match='distance: the units "paces"'):
             getattr(patch, name)("distance")
 
+    @pytest.mark.parametrize("ends", [(1.0, 50.0), (50.0, None), (None, 50.0)])
+    def test_a_band_up_to_nyquist(self, ends):
+        """Is refused with that frequency and the channels that have it."""
+        patch = make_patch()  # 100 Hz
+        said = (
+            r"the band reaches the Nyquist frequency of IU\.ANMO\.00\.BHZ and \d "
+            r"more, 50 Hz: use a lower corner, or a high-pass"
+        )
+        with pytest.raises(ValueError, match="^" + said):
+            patch.pass_filter(time=ends)
+        with pytest.raises(ValueError, match="^patch 1: " + said):
+            seis.Spool([patch.resample(time=0.005), patch]).pass_filter(time=ends)
+        with pytest.raises(ValueError, match="^" + said):
+            patch.tr.filter("bandpass", freqmin=1.0, freqmax=50.0)
+        bare = seis.Patch(patch.data, {"time": patch.coords["time"]}, ("x", "time"))
+        with pytest.raises(ValueError, match="Nyquist frequency, 50 Hz"):
+            bare.pass_filter(time=ends)
+        # (one along anything but dates has no frequency in Hz)
+        for dim, labels in (("distance", np.arange(100.0)), ("time", np.arange(100))):
+            other = seis.Patch(patch.data, {dim: labels}, ("x", dim))
+            with pytest.raises(ValueError, match="0 < Wn < 1"):
+                other.pass_filter(**{dim: (0.1, 0.5)})
+
+    def test_an_empty_patch(self):
+        """As of a time given in seconds of the record."""
+        empty = make_patch().select(time=(10, 20))
+        with pytest.raises(ValueError, match="time has no samples: the patch is empty"):
+            empty.pass_filter(time=(1.0, 10.0))
+
     def test_a_lazy_patch_stays_lazy(self, tmp_path):
         make_patch().to_obspy().write(tmp_path / "a.mseed", "MSEED")
         (patch,) = seis.spool(tmp_path / "a.mseed")

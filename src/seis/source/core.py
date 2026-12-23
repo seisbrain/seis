@@ -2189,9 +2189,8 @@ def peak_ground_motion(waveforms) -> pd.DataFrame:
     A trace with gaps (masked samples) is split at them, and each
     contiguous segment gets its own row, with its start time. The units
     are those of the samples: displacement (m) gives PGD, velocity
-    (m/s) PGV and acceleration (m/s²) PGA. Convert first (e.g.
-    ``acc = spool.remove_response(inventory, "ACC")`` or
-    ``acc = velocity.differentiate("time")``);
+    (m/s) PGV and acceleration (m/s²) PGA. Convert first:
+    ``acc = spool.remove_response(inventory, "ACC")``;
     gmprocess and the USGS ShakeMap report PGA in %g and PGV in cm/s.
 
     Parameters

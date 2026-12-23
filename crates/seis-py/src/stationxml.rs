@@ -346,6 +346,16 @@ impl Document {
         Ok(Some(out))
     }
 
+    /// Whether the response of ``channel`` is that of ``of``, a channel of
+    /// ``other``.
+    fn same_response(&self, channel: i64, other: PyRef<'_, Self>, of: i64) -> PyResult<bool> {
+        let [a, b] = [(&self.model, channel), (&other.model, of)].map(|(m, k)| {
+            let c = &m.channels[index_of(k, m.channels.len(), "channel")?];
+            PyResult::Ok(c.response.map(|r| &m.responses[r]))
+        });
+        Ok(a? == b?)
+    }
+
     /// The responses of ``channels`` with the stages from ``start_stage`` to
     /// ``end_stage`` as the columns of ``seis._seis.response``;
     /// ``ValueError`` names a channel whose response lacks what they need.

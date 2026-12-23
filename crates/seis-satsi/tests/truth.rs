@@ -10,6 +10,7 @@ use seis_satsi::{
     FieldOutput, GroupStress, Groups, MAX_BOOTSTRAP, MAX_GROUPS, Mechanisms, Output, Params,
     SatsiError, run, run_field,
 };
+use seis_testsupport::{Fnv, exact_golden, on_threads};
 
 /// Mechanisms with the probabilities of their planes, and which are given
 /// by the auxiliary plane.
@@ -391,12 +392,21 @@ impl Row {
         damping: Option<f64>,
         params: &Params,
     ) -> FieldOutput {
+        self.result(neighbors, damping, params).unwrap()
+    }
+
+    fn result(
+        &self,
+        neighbors: ArrayView2<'_, i64>,
+        damping: Option<f64>,
+        params: &Params,
+    ) -> Result<FieldOutput, SatsiError> {
         let groups = Groups {
             group: self.group.view(),
             n_groups: self.neighbors.nrows() + 1,
             neighbors,
         };
-        run_field(&self.all.view(), &groups, damping, params).unwrap()
+        run_field(&self.all.view(), &groups, damping, params)
     }
 }
 
@@ -694,6 +704,177 @@ fn threads_and_the_order_of_neighbours_change_nothing() {
     );
     assert_eq!(first.trials, one.trials);
     assert_ne!(first.planes.fault_plane, one.planes.fault_plane);
+}
+
+/// The sum over many mechanisms on one plane can carry more rounding than the
+/// solver allows for. That is an error with the number of the group, not a
+/// stress: more of a correction would decide what the neighbours know, and
+/// turn SHmax of the first of these fields by 89 degrees.
+#[test]
+fn too_many_mechanisms_on_one_plane_are_an_error() {
+    let a = [(80.0, 70.0, -60.0)];
+    let x = [
+        (90.0, 22.5, 30.0),
+        (120.0, 67.5, 150.0),
+        (330.0, 45.0, 150.0),
+    ];
+    let opposite = |planes: &[(f64, f64, f64)]| -> Vec<_> {
+        let turned =
+            |&(s, d, r): &(f64, f64, f64)| (s, d, if r > 0.0 { r - 180.0 } else { r + 180.0 });
+        planes.iter().map(turned).collect()
+    };
+    let copies = || Group::new(&a.repeat(30_000), 1.0);
+    let varied = || Group::new(&x.repeat(10_000), 1.0);
+    let empty = || Group::new(&[], 1.0);
+    // (their slips cancel, but for those that the neighbour adds)
+    let cancelling = [opposite(&a), x.to_vec(), opposite(&x)].concat();
+    let cancelling = Group::new(&cancelling.repeat(15_000), 1.0);
+    for (groups, damping, bad) in [
+        (vec![copies(), varied()], Some(1e-10), 0),
+        (vec![copies(), varied()], None, 0),
+        (vec![cancelling, copies()], Some(15_000.0), 1),
+        (vec![copies(), empty()], Some(1.0 / 64.0), 0),
+        (vec![varied(), copies(), copies()], Some(1e6), 1),
+    ] {
+        let row = Row::new(groups);
+        let error = row.result(row.neighbors.view(), damping, &params(2));
+        let error = error.unwrap_err();
+        let expected = SatsiError::Rounding {
+            group: bad,
+            sample: None,
+        };
+        assert_eq!(error, expected);
+        let message = format!("group {bad}: too many of its mechanisms are on the same plane: ");
+        assert!(error.to_string().starts_with(&message));
+    }
+}
+
+/// Mechanisms that all differ, but on one plane, fail once a bootstrap sample
+/// draws them several times over. Where several samples fail, each in another
+/// group, the first is named, for any number of threads.
+#[test]
+fn the_first_sample_that_fails_is_named() {
+    let x = [
+        (90.0, 22.5, 30.0),
+        (120.0, 67.5, 150.0),
+        (330.0, 45.0, 150.0),
+    ];
+    let fault = |strike: f64, dip: f64, n: usize| {
+        let rake = |k: usize| -90.0 + 60.0 * k as f64 / (n - 1) as f64;
+        Group::new(
+            &(0..n).map(|k| (strike, dip, rake(k))).collect::<Vec<_>>(),
+            1.0,
+        )
+    };
+    // (the second field has the failure of its group 1 alone)
+    for (last, group, sample) in [((80.0, 70.0), 2, 1), ((0.0, 90.0), 1, 4)] {
+        let row = Row::new(vec![
+            Group::new(&x.repeat(5), 1.0),
+            fault(80.0, 70.0, 7_500),
+            fault(last.0, last.1, 10_000),
+        ]);
+        let run = |n_bootstrap: usize, threads: usize| {
+            let params = params(n_bootstrap);
+            let run = || row.result(row.neighbors.view(), Some(1.0), &params).err();
+            on_threads(threads, run)
+        };
+        assert_eq!(run(0, 1), None);
+        let error = run(20, 1);
+        assert_eq!(error, run(20, 3));
+        // (which sample is the first depends on the last bits)
+        if exact_golden() {
+            let error = error.unwrap();
+            let expected = SatsiError::Rounding {
+                group,
+                sample: Some(sample),
+            };
+            assert_eq!(error, expected);
+            let drawn = format!("mechanisms, as drawn in bootstrap sample {sample}, are on");
+            assert!(error.to_string().contains(&drawn), "{error}");
+        }
+    }
+}
+
+/// The digest of every value of the result.
+fn digest(out: &FieldOutput) -> u64 {
+    let mut h = Fnv::new();
+    for s in &out.stresses {
+        h.u64(s.n_mechanisms as u64);
+        h.f64s(&s.tensor);
+        for a in &s.axes {
+            h.f64s(&[a.azimuth, a.plunge, a.uncertainty]);
+        }
+        h.f64s(&[s.shmax_azimuth, s.shmax_uncertainty, s.phi]);
+        h.f64s(&[s.phi_uncertainty, s.misfit_angle]);
+        h.f64s(&[s.condition_number, s.plane_spread]);
+    }
+    for t in &out.trials {
+        h.f64s(&[t.damping, t.misfit, t.roughness, t.prediction_misfit]);
+    }
+    let p = &out.planes;
+    h.i64s(&out.group);
+    h.i64s(&p.fault_plane);
+    for column in [&p.strike, &p.dip, &p.rake, &p.probability, &p.misfit_angle] {
+        h.f64s(column);
+    }
+    h.f64s(&out.shared_condition_number);
+    h.f64s(&out.shared_plane_spread);
+    h.f64s(&[out.damping]);
+    h.finish()
+}
+
+/// Few and many groups give the results that they gave when the means over the
+/// samples were taken one group after the other: one stress on every platform,
+/// and by the rule of `SEIS_GOLDEN_EXACT` the digests, recorded with
+/// `--release` (a debug build rounds the second otherwise).
+#[test]
+fn golden_fields() {
+    let cases = [
+        (
+            6,
+            None,
+            0x2fc7_34c3_e4a4_9c7b,
+            [0.551586235647, 61.633293239247, 15.483981196830],
+        ),
+        (
+            1100,
+            Some(2.0),
+            0xa4ae_40a6_ab61_9434,
+            [0.638011837059, 66.803439134083, 14.499556784348],
+        ),
+    ];
+    for (n, damping, expected, [phi, shmax, uncertainty]) in cases {
+        let one = |g: u64| {
+            let truth = turned(0.4, 7.0 * (g % 9) as f64);
+            let mut group = faults_of(g, &truth, 1 + (g % 5) as usize, 10.0, 0.0, true);
+            // (their last bits depend on how the test is compiled)
+            for angles in [&mut group.strike, &mut group.dip, &mut group.rake] {
+                angles.mapv_inplace(|v| (1000.0 * v).round() / 1000.0);
+            }
+            group
+        };
+        let row = Row::new((0..n).map(one).collect());
+        let params = Params {
+            n_iterations: 1,
+            ..params(8)
+        };
+        let out = on_threads(3, || row.run(damping, &params));
+        let s = &out.stresses[4];
+        assert!((s.phi - phi).abs() < 1e-6, "{n}: {}", s.phi);
+        assert!(
+            (s.shmax_azimuth - shmax).abs() < 1e-4,
+            "{n}: {}",
+            s.shmax_azimuth
+        );
+        assert!(
+            (s.shmax_uncertainty - uncertainty).abs() < 1e-4,
+            "{n}: {}",
+            s.shmax_uncertainty
+        );
+        if exact_golden() {
+            assert_eq!(digest(&out), expected, "{n}: {:#x}", digest(&out));
+        }
+    }
 }
 
 #[test]

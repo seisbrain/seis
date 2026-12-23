@@ -337,6 +337,30 @@ def test_groups_without_a_stress():
     assert cones(stress)[1, 0] > cones(stress)[0, 0]
 
 
+def test_too_many_mechanisms_on_one_plane():
+    """Mechanisms whose rounding would decide the stress are an error with the
+    label of their group."""
+    planes = [(90.0, 22.5, 30.0), (120.0, 67.5, 150.0), (330.0, 45.0, 150.0)] * 5
+    planes += [(80.0, 70.0, -60.0)] * 30_000
+    strike, dip, rake = np.array(planes).T
+    ids = [f"event {i}" for i in range(len(planes))]
+    catalog = {
+        "events": pd.DataFrame({"event_id": ids}),
+        "focal_mechanisms": pd.DataFrame(
+            {"event_id": ids, "strike_1": strike, "dip_1": dip, "rake_1": rake}
+        ),
+    }
+    groups = dict(zip(ids, ["varied"] * 15 + ["fault"] * 30_000, strict=True))
+    with pytest.raises(ValueError, match=r"^group fault: too many of its mechanisms"):
+        satsi.stress_field(
+            catalog,
+            groups=groups,
+            neighbors=[("varied", "fault")],
+            fault_plane_probability=1.0,
+            n_bootstrap=0,
+        )
+
+
 def test_mechanisms_that_are_alike():
     """One orientation of the faults in one of three groups. Alone, its small
     cones miss the truth, and a warning says so. Beside groups with varied

@@ -600,13 +600,15 @@ def test_depth_uncertainty_defaults_to_1000_m(dataset):
     assert mechanisms(focal_mechanisms(*args, depth_uncertainty=3000.0, **kw)) != want
 
 
-def test_arrival_takeoff_uncertainty_is_used(with_arrivals):
-    """An arrival's own takeoff angle uncertainty replaces the default."""
+def test_a_given_uncertainty_counts_for_all(dataset, with_arrivals):
+    """Also where the arrivals and origins have their own, which count
+    without it."""
     cat = to_obspy(with_arrivals.catalog)[:2]
     for event in cat:
         for arrival in event.preferred_origin().arrivals:
             arrival.takeoff_angle_errors.uncertainty = 1.0
-    own = focal_mechanisms(cat, takeoff_uncertainty=40.0, n_trials=8)
+    own = focal_mechanisms(cat, n_trials=8)
+    given = focal_mechanisms(cat, takeoff_uncertainty=40.0, n_trials=8)
     plain = to_obspy(with_arrivals.catalog)[:2]
     for event in plain:
         for arrival in event.preferred_origin().arrivals:
@@ -614,7 +616,14 @@ def test_arrival_takeoff_uncertainty_is_used(with_arrivals):
     one = focal_mechanisms(plain, takeoff_uncertainty=1.0, n_trials=8)
     forty = focal_mechanisms(plain, takeoff_uncertainty=40.0, n_trials=8)
     assert mechanisms(own) == mechanisms(one)
-    assert mechanisms(own) != mechanisms(forty)
+    assert mechanisms(given) == mechanisms(forty) != mechanisms(own)
+    cat = to_obspy(dataset.catalog)[:2]
+    for event, error in zip(cat, (300.0, None), strict=True):
+        event.preferred_origin().depth_errors.uncertainty = error
+    args = (cat, dataset.inventory, dataset.model)
+    for error, sigma in ((None, [300.0, 1000.0]), (5000.0, [5000.0] * 2)):
+        inputs = focal_mechanism_inputs(*args, depth_uncertainty=error)
+        assert inputs["depth_sigma"].tolist() == sigma
 
 
 def test_nan_uncertainties_are_missing(dataset, with_arrivals):
@@ -627,7 +636,7 @@ def test_nan_uncertainties_are_missing(dataset, with_arrivals):
         for event in cat:
             for arrival in event.preferred_origin().arrivals:
                 arrival.takeoff_angle_errors.uncertainty = value
-    kw = dict(takeoff_uncertainty=4.0, n_trials=8)
+    kw = dict(n_trials=8)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         want = mechanisms(focal_mechanisms(unset, **kw))
@@ -638,7 +647,6 @@ def test_nan_uncertainties_are_missing(dataset, with_arrivals):
         for event in cat:
             event.preferred_origin().depth_errors.uncertainty = value
     args = (dataset.inventory, dataset.model)
-    kw = dict(depth_uncertainty=1500.0, n_trials=8)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         want = mechanisms(focal_mechanisms(unset, *args, **kw))
@@ -670,9 +678,7 @@ def test_events_without_a_resource_id_get_their_own_streams(dataset):
     cat = to_obspy(dataset.catalog)[:3]
     for event in cat:
         event.resource_id = None
-    inputs = collect(
-        cat, dataset.inventory, True, sp_ratios=None, takeoff_uncertainty=10.0
-    )
+    inputs = collect(cat, dataset.inventory, True, sp_ratios=None)
     streams = inputs.events["random_stream"].tolist()
     assert len(set(streams)) == 3
     args = (dataset.inventory, dataset.model)
@@ -1158,9 +1164,7 @@ def test_uncertainties_become_standard_deviations(with_arrivals):
         for arrival in origin.arrivals:
             arrival.takeoff_angle_errors.uncertainty = 19.59964
             arrival.takeoff_angle_errors.confidence_level = level
-    tables = collect(
-        cat, with_arrivals.inventory, True, sp_ratios=None, takeoff_uncertainty=10.0
-    )
+    tables = collect(cat, with_arrivals.inventory, True, sp_ratios=None)
     np.testing.assert_allclose(
         tables.events["depth_error"], [1000.0, 1959.964 * 1.482602, 1959.964], rtol=1e-6
     )
@@ -1169,7 +1173,7 @@ def test_uncertainties_become_standard_deviations(with_arrivals):
         [1000.0, 2447.747 / np.sqrt(2.0 * np.log(2.0)), 2447.747],
         rtol=1e-6,
     )
-    given = collect(cat, None, False, sp_ratios=None, takeoff_uncertainty=10.0)
+    given = collect(cat, None, False, sp_ratios=None)
     sigma = given.observations.groupby(np.repeat(np.arange(3), np.diff(given.offsets)))
     np.testing.assert_allclose(
         sigma["takeoff_sigma"].first(), [10.0, 19.59964 * 1.482602, 19.59964], rtol=1e-6
@@ -1191,11 +1195,9 @@ def test_uncertainties_at_the_edge_levels(with_arrivals):
         origin = event.preferred_origin() or event.origins[-1]
         origin.depth_errors.uncertainty = value
         origin.depth_errors.confidence_level = level
-    tables = collect(
-        cat, with_arrivals.inventory, True, sp_ratios=None, takeoff_uncertainty=10.0
-    )
+    tables = collect(cat, with_arrivals.inventory, True, sp_ratios=None)
     np.testing.assert_allclose(
-        tables.events["depth_error"], [np.nan, np.nan, 1959.964 / 8.262956071936543]
+        tables.events["depth_error"], [1000.0, 1000.0, 1959.964 / 8.262956071936543]
     )
 
 
@@ -1204,11 +1206,11 @@ def test_ray_azimuth_is_preferred(with_arrivals):
     in place of the station azimuth (which is used without one)."""
     t = T.to_tables(to_obspy(with_arrivals.catalog)[:1])
     station = t.arrivals["azimuth"].to_numpy()
-    before = collect(t, None, False, sp_ratios=None, takeoff_uncertainty=10.0)
+    before = collect(t, None, False, sp_ratios=None)
     assert np.isin(before.observations["azimuth"], station).all()
     ray = (station + 40.0) % 360.0
     t = t.replace(arrivals=t.arrivals.assign(takeoff_azimuth=ray))
-    after = collect(t, None, False, sp_ratios=None, takeoff_uncertainty=10.0)
+    after = collect(t, None, False, sp_ratios=None)
     used = after.observations["azimuth"].to_numpy()
     assert len(used) == len(before.observations) > 0
     assert np.isin(used, ray).all() and not np.isin(used, station).any()

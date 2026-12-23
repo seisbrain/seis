@@ -108,8 +108,6 @@ def test_defaults_come_from_the_port(dataset, monkeypatch):
         min_multiple_probability=0.2,
         sp_noise=0.4,
         azimuth_uncertainty=3.0,
-        takeoff_uncertainty=6.0,
-        depth_uncertainty=2500.0,
     )
     monkeypatch.setattr(mod, "DEFAULTS", Defaults({**DEFAULTS, **changed}))
     seen = {}
@@ -126,8 +124,8 @@ def test_defaults_come_from_the_port(dataset, monkeypatch):
     # max_station_distance in HASH's km
     assert seen["control"] == "7 80 50 4.0 9 500 0.2 110.0 40.0 0.2"
     assert (seen["sp_noise"], seen["azimuth_uncertainty"]) == (0.4, 3.0)
-    assert seen["depth_uncertainty"] == 2500.0
-    assert seen["takeoff_sigma"] == {6.0}
+    # Uncertainties that the catalog lacks are the port's too.
+    assert seen["takeoff_sigma"] == {DEFAULTS["takeoff_uncertainty"]}
     with pytest.raises(ValueError, match="whole degrees"):
         reference(cat, max_azimuthal_gap=80.5)
 

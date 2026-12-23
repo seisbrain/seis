@@ -17,6 +17,7 @@ import pandas as pd
 
 from seis._patch import Spool
 from seis._seis import common
+from seis._seis import hash as _hash
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import floats, require_columns
@@ -96,9 +97,8 @@ class Inputs:
     ``events`` has one row per event, in the order of the catalog:
     ``event_id``, ``origin_id`` (the reference origin), ``latitude``,
     ``longitude``, ``depth`` (m below sea level), ``depth_type``,
-    ``horizontal_error`` (m, 0 when unknown) and ``depth_error`` (m, NaN when
-    unknown), standard deviations from the uncertainties and their confidence
-    levels, and ``random_stream``
+    ``horizontal_error`` (m, 0 when unknown) and ``depth_error`` (m), standard
+    deviations, and ``random_stream``
     (the event's random stream, from its picks: `seis.core.tables.stream_ids()`).
     ``observations`` (`OBSERVATION_COLUMNS`) of event ``i`` are rows
     ``offsets[i]:offsets[i + 1]``: its polarities in pick order, then its
@@ -122,7 +122,15 @@ def _known(values) -> np.ndarray:
     return ~np.isnan(v) & (v != 0.0)
 
 
-def _events(tables: T.EventTables, bottom: float | None):
+def _uncertainty(name: str, given: float | None, own) -> np.ndarray:
+    """The uncertainty of each row: ``given`` for all, else its ``own``, and
+    the default of ``name`` where that is unknown."""
+    if given is not None:
+        return np.full(len(own), float(given))
+    return np.where(_known(own), own, _hash.DEFAULTS[name])
+
+
+def _events(tables: T.EventTables, bottom: float | None, depth_uncertainty):
     """The events with a usable reference origin, and those left out."""
     ev = tables.events
     position = ["latitude", "longitude", "depth"]
@@ -155,7 +163,7 @@ def _events(tables: T.EventTables, bottom: float | None):
             "depth": coords[keep, 2],
             "depth_type": o["depth_type"].fillna("").to_numpy(dtype=object),
             "horizontal_error": np.where(_known(h_err), h_err, 0.0),
-            "depth_error": np.where(_known(d_err), d_err, np.nan),
+            "depth_error": _uncertainty("depth_uncertainty", depth_uncertainty, d_err),
             "random_stream": T.stream_ids(tables)[keep],
         }
     )
@@ -193,7 +201,7 @@ def _station_rays(
     return rays, lost
 
 
-def _arrival_rays(tables, picks: pd.DataFrame, takeoff_uncertainty: float):
+def _arrival_rays(tables, picks: pd.DataFrame, takeoff_uncertainty: float | None):
     """
     The ray (azimuth, takeoff, takeoff_sigma, distance in m) of each P
     pick from the reference origin's arrival that uses it (the last one if
@@ -226,7 +234,7 @@ def _arrival_rays(tables, picks: pd.DataFrame, takeoff_uncertainty: float):
     rays = picks.assign(
         azimuth=np.where(np.isnan(ray_azimuth), station_azimuth, ray_azimuth),
         takeoff=merged["takeoff_angle"].to_numpy(dtype=np.float64),
-        takeoff_sigma=np.where(_known(sigma), sigma, float(takeoff_uncertainty)),
+        takeoff_sigma=_uncertainty("takeoff_uncertainty", takeoff_uncertainty, sigma),
         distance=np.where(np.isnan(dist), 0.0, degrees_to_metres(dist)),
     )
     usable = rays["azimuth"].notna() & rays["takeoff"].notna()
@@ -331,7 +339,8 @@ def collect(
     use_tables: bool,
     *,
     sp_ratios: pd.DataFrame | None,
-    takeoff_uncertainty: float,
+    takeoff_uncertainty: float | None = None,
+    depth_uncertainty: float | None = None,
     bottom: float | None = None,
 ) -> Inputs:
     """
@@ -349,8 +358,7 @@ def collect(
     without coordinates are left out with one `MissingStationWarning`.
     Otherwise they come from the reference origin's
     arrival for the pick (the ray's ``takeoff_azimuth`` where given, else
-    the station ``azimuth``; takeoff angle, its uncertainty as a standard
-    deviation or ``takeoff_uncertainty``, and distance, 0 when missing); a
+    the station ``azimuth``; takeoff angle, and distance, 0 when missing); a
     pick without
     a usable arrival takes the ray of another P arrival at the same station
     (the first in pick order, whatever its polarity), and is left out if
@@ -360,9 +368,13 @@ def collect(
     counts as impulsive, else as emergent; ratios that are not
     positive numbers, and ratios of no event in the catalog, are left out
     with one `RatioSkippedWarning` for each kind.
+
+    ``takeoff_uncertainty`` and ``depth_uncertainty`` count for all arrivals
+    and origins; None takes their own, as standard deviations, and the
+    default where there is none.
     """
     tables = T.to_tables(catalog)
-    events, skipped = _events(tables, bottom)
+    events, skipped = _events(tables, bottom, depth_uncertainty)
     picks = phase_picks(tables.select(events["event_id"]), ("P",), arrivals=False)
     picks["event"] = pd.Index(events["event_id"]).get_indexer(picks["event_id"])
     polarity = polarity_codes(picks["polarity"]).astype(np.int64)

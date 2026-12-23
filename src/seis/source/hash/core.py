@@ -471,11 +471,12 @@ def focal_mechanism_inputs(
     azimuth_uncertainty : float, default 5
         Azimuth standard deviation without velocity models (degrees).
     takeoff_uncertainty : float, default 10
-        Takeoff angle standard deviation without velocity models, unless the
-        arrival has one (degrees).
+        Takeoff angle standard deviation (degrees) of all arrivals without
+        velocity models. If not given, each arrival's own, and the default
+        where it has none.
     depth_uncertainty : float, default 1000
-        Source depth standard deviation with velocity models, unless the
-        origin has one (m).
+        Depth standard deviation (m) of all sources with velocity models.
+        If not given, each origin's own, and the default where it has none.
     max_depth : float, default 100000
         Deepest source of the takeoff tables (m below sea level); deeper
         events are skipped.
@@ -557,9 +558,6 @@ def _gather(
     azimuth_uncertainty = float(
         DEFAULTS.value("azimuth_uncertainty", azimuth_uncertainty)
     )
-    takeoff_uncertainty = float(
-        DEFAULTS.value("takeoff_uncertainty", takeoff_uncertainty)
-    )
     tables = []
     if model_list:
         reach = DEFAULTS["table_max_distance"]
@@ -575,6 +573,7 @@ def _gather(
         bool(model_list),
         sp_ratios=sp_ratios,
         takeoff_uncertainty=takeoff_uncertainty,
+        depth_uncertainty=depth_uncertainty,
         bottom=min(float(t.depths[-1]) for t in tables) if tables else None,
     )
     _warn.warn_events(EventSkippedWarning, "left out", inputs.skipped)
@@ -598,10 +597,9 @@ def _gather(
         "use_sp_ratios": sp_ratios is not None,
     }
     if tables:
-        sigma = float(DEFAULTS.value("depth_uncertainty", depth_uncertainty))
         arrays["tables"] = tables
         arrays["depth"] = ev["depth"].to_numpy(dtype=np.float64)
-        arrays["depth_sigma"] = ev["depth_error"].fillna(sigma).to_numpy(np.float64)
+        arrays["depth_sigma"] = ev["depth_error"].to_numpy(np.float64)
     else:
         arrays["takeoff"] = obs["takeoff"].to_numpy(dtype=np.float64)
         arrays["azimuth_sigma"] = np.full(len(obs), azimuth_uncertainty)
@@ -671,10 +669,9 @@ def focal_mechanisms(
       distances come from ``stations`` (the receiver of each pick,
       `seis.core.stations.StationLookup`). This is HASH's own approach
       (hash_driver2). Origin depths and the models' depths are in m below sea level.
-    * otherwise: the azimuth, takeoff angle (and its uncertainty, else
-      ``takeoff_uncertainty``) and distance of the origin's arrival for each
-      pick are used (as written by Hypoinverse or NonLinLoc), perturbed by
-      ``azimuth_uncertainty`` and the takeoff angle uncertainty
+    * otherwise: the azimuth, takeoff angle and distance of the origin's
+      arrival for each pick are used (as written by Hypoinverse or
+      NonLinLoc), perturbed by ``azimuth_uncertainty`` and ``takeoff_uncertainty``
       (hash_driver1). The azimuth is the ray's take-off azimuth where the
       arrival has one (NonLinLoc's, which differs from the station azimuth
       in 3D models; ``takeoff_azimuth`` in the event tables, ``extra`` in
@@ -734,15 +731,17 @@ def focal_mechanisms(
     azimuth_uncertainty : float, default 5
         Azimuth standard deviation without velocity models (degrees).
     takeoff_uncertainty : float, default 10
-        Takeoff angle standard deviation without velocity models, unless the
-        arrival has one (degrees).
+        Takeoff angle standard deviation (degrees) of all arrivals without
+        velocity models. If not given, each arrival's own, and the default
+        where it has none.
     depth_uncertainty : float, default 1000
-        Source depth standard deviation with velocity models, unless the
-        origin has one (m). An origin's depth uncertainty becomes a standard
-        deviation by its confidence level (`depth_errors.confidence_level`):
-        a 95% uncertainty is divided by 1.96, a 50% one (GrowClust's
-        bootstrap median absolute deviation) multiplied by 1.4826, and one
-        without a level is used as it is. Arrivals' takeoff angle
+        Depth standard deviation (m) of all sources with velocity models.
+        If not given, each origin's own, and the default where it has none. An
+        origin's depth uncertainty becomes a standard deviation by its
+        confidence level (`depth_errors.confidence_level`): a 95% uncertainty
+        is divided by 1.96, a 50% one (GrowClust's bootstrap median absolute
+        deviation) multiplied by 1.4826, and one without a level is used as
+        it is. Arrivals' takeoff angle
         uncertainties are converted the same way.
     max_depth : float, default 100000
         Deepest source of the takeoff tables (m below sea level); deeper
@@ -821,12 +820,10 @@ def focal_mechanisms(
     station and sp_ratio (linear, corrected for site effects). With it,
     mechanisms are found from polarities and ratios together (hash_driver3).
 
-    ``depth_uncertainty`` applies to origins without a depth uncertainty or
-    with 0; their own, as a standard deviation, takes precedence. 0 or less
-    means 1000 m, as in HASH. Trial depths above the model's surface are
-    clamped to it without a warning. Give depths that were fixed, not found,
-    the error they may have, 5000 m or more: with 1000 m a mechanism from a
-    wrong depth can be graded A.
+    A depth uncertainty of 0 or less means 1000 m, as in HASH. Trial depths
+    above the model's surface are clamped to it without a warning. Give
+    depths that were fixed, not found, the error they may have, 5000 m or
+    more: with 1000 m a mechanism from a wrong depth can be graded A.
 
     An uncertainty $u$ given at confidence level $p$ (%) becomes the
     standard deviation

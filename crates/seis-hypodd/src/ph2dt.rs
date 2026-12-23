@@ -68,10 +68,11 @@ pub struct Ph2dtConfig {
 }
 
 impl Default for Ph2dtConfig {
-    /// The values suggested in the user guide.
+    /// The values suggested in the user guide, and a MINWGHT that leaves out
+    /// the picks of weight 0.
     fn default() -> Self {
         Self {
-            min_weight: 0.0,
+            min_weight: 1e-5,
             max_dist: 500.0,
             max_sep: 10.0,
             max_ngh: 10,
@@ -873,7 +874,6 @@ mod tests {
             min_obs: 1,
             ..Default::default()
         };
-        assert_eq!(cfg.min_weight, 0.0);
         for (weight, min_weight, used) in [
             (0.0, 0.0, true),
             (-0.0, 0.0, true),
@@ -881,6 +881,7 @@ mod tests {
             (9e-6, 9e-6, true),
             (1e-5, 0.0, true),
             (0.0, 1e-9, false),
+            (0.0, cfg.min_weight, false),
             (9e-6, 1e-5, false),
         ] {
             pk.weight.fill(weight);

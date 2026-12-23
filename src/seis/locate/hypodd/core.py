@@ -163,10 +163,9 @@ def ph2dt_differential_times_arrays(
     picks : dict
         ``event`` and ``station`` (rows of those tables, int64), ``time`` (travel time,
         s), ``weight`` and ``phase`` (0 for P, 1 for S).
-    min_weight : float, default 0
-        Picks with a smaller (non-negative) weight are not used (MINWGHT). At 0,
-        picks of weight 0 are used, such as those a locator rejected; 1e-5 leaves
-        them out (see Notes).
+    min_weight : float, default 1e-5
+        Picks with a smaller (non-negative) weight are not used (MINWGHT): picks of
+        weight 0, such as those a locator rejected.
     max_pair_station_distance : float, default 500000
         Largest station distance (m) from an event pair; must not be negative
         (MAXDIST).
@@ -213,12 +212,7 @@ def ph2dt_differential_times_arrays(
     ``min_observations`` are dropped. As in the original, both counts are of the
     observations a pair could take before the ``max_observations`` cap, so with
     ``min_observations`` above ``max_observations`` pairs keep fewer than
-    ``min_observations``. Picks with weights below ``min_weight`` (but not negative) are
-    not used; at the default 0, picks of weight 0 are used, as by the original. A pair
-    of them weighs 0, which `relocate()` does not use, but one beside a pick of weight 1
-    gives a differential time of weight 0.5, which it uses. Hypoinverse and NonLinLoc
-    give weight 0 to the picks they reject: a positive ``min_weight``, such as 1e-5,
-    leaves those out.
+    ``min_observations``.
 
     Following the user guide, delay times larger than the inter-event travel time at
     4000 m/s (P) or 2300 m/s (S) plus 0.5 s are removed as outliers:
@@ -611,10 +605,9 @@ def ph2dt_differential_times(
         The events, with their reference origins and picks (see Notes).
     stations : Inventory or DataFrame
         Station coordinates (see Notes).
-    min_weight : float, default 0
-        Picks with a smaller (non-negative) weight are not used (MINWGHT). At 0,
-        picks of weight 0 are used, such as those a locator rejected; 1e-5 leaves
-        them out (see Notes).
+    min_weight : float, default 1e-5
+        Picks with a smaller (non-negative) weight are not used (MINWGHT): picks of
+        weight 0, such as those a locator rejected.
     max_pair_station_distance : float, default 500000
         Largest station distance (m) from an event pair; must not be negative
         (MAXDIST).
@@ -686,10 +679,7 @@ def ph2dt_differential_times(
     A pick's a-priori weight w is the ``time_weight`` of its arrival at the reference
     origin where that is finite, else 1 (the rule of `seis.core._relative`). As in
     ph2dt (OFR 01-113), a negative weight flags a pick to use always, with the weight
-    |w|. Hypoinverse and NonLinLoc give weight 0 to the picks they reject. At the
-    default ``min_weight`` such a pick beside one of weight 1 gives a differential time
-    of weight 0.5, which `relocate()` uses, and GrowClust, which reads no ``weight``,
-    uses it in full: give ``min_weight=1e-5`` to leave those picks out.
+    |w|.
 
     Order and orientation (the rule of seis's own implementation): each event, in
     catalog order, scans its neighbours nearest first, equal separations in

@@ -209,7 +209,7 @@ All 36 options, with GrowClust3D's (`maxlink`, `shallow`, ...), are in [`seis.lo
 - **The errors are too small with catalog times:** the bootstrap draws differential times, but catalog times share picks. For made-up clusters with the right velocity model, the MADs held the true relative depth in 40% of the events, not 50%. A wrong model adds to that (21% with velocities 8% too low): relocate again with velocities 5% higher and lower and another Vp/Vs, and do not read what changes.
 - The new origin carries the arrivals of the origin it started from (picks, phases, weights; distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and `velocity_models`. Events without a depth are left out.
 - `relocate_tables(locate.events_table(catalog), ...)`: one row per event.
-- **[Warnings](basics.qmd#warnings):** `EventSkippedWarning`, `DifferentialTimeSkippedWarning` (of unknown events, or larger than `tdifmax`), `LocationFailedWarning`, `MissingStationWarning`, `MissingCorrelationWarning`, `OutsideModelWarning`, `TimeOutOfRangeWarning`, `GridSourceWarning`.
+- **[Warnings](basics.qmd#warnings):** `EventSkippedWarning`, `DifferentialTimeSkippedWarning` (of unknown events, or larger than `tdifmax`), `LocationFailedWarning`, `MissingStationWarning`, `MissingCorrelationWarning`, `OutsideModelWarning`, `GridSourceWarning`.
 - Events relocated above the top of the model (the datum of a 1D model) are kept and listed by an `OutsideModelWarning`; HypoDD leaves such airquakes out. Check the model's top and the depths before trusting them.
 
 ### Inspect the merge history {#merge-history}

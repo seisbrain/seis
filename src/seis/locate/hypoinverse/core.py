@@ -1004,7 +1004,7 @@ def origin_table(catalog) -> pd.DataFrame:
     An event that was not located keeps its input origins: compare the
     preferred origin ids before and after `locate()` to find it.
     """
-    tables = T.to_tables(catalog, need_origin=False, read_picks=False)
+    tables = T.to_tables(catalog, read_picks=False)
     origins = tables.origins
     mine = origins["method_id"] == f"smi:local/seis/method/{_catalog.PROGRAM}"
     out = origins[mine.to_numpy()].reset_index(drop=True)

@@ -64,7 +64,7 @@ def _none(values) -> list:
     return [v if v else None for v in values]
 
 
-def pick_table(catalog, phases=("P", "S"), *, need_origin: bool = True) -> pd.DataFrame:
+def pick_table(catalog, phases=("P", "S")) -> pd.DataFrame:
     """
     One row per pick of the given phases.
 
@@ -77,10 +77,6 @@ def pick_table(catalog, phases=("P", "S"), *, need_origin: bool = True) -> pd.Da
         The catalog.
     phases : tuple of str, default ("P", "S")
         The phases of the picks to return.
-    need_origin : bool, default True
-        Passed to `seis.core.tables.to_tables()`: False keeps an event whose
-        reference origin time cannot be held, for programs that do not read
-        that origin.
 
     Returns
     -------
@@ -99,9 +95,7 @@ def pick_table(catalog, phases=("P", "S"), *, need_origin: bool = True) -> pd.Da
         warning) have no rows.
     """
     events = tables.events_of(catalog)
-    picks = select.phase_picks(
-        tables._read(catalog, brief=True, need_origin=need_origin), phases
-    )
+    picks = select.phase_picks(tables._read(catalog, brief=True), phases)
     index = pd.Index(_objects.event_keys(events)).get_indexer(picks["event_id"])
     ids = np.array([id_string(e.resource_id) for e in events], dtype=object)
     return pd.DataFrame(

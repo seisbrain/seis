@@ -53,7 +53,7 @@ def measure(case: str, files: list[str], repeat: int) -> dict:
         from seis.core import to_tables
 
         run = lambda: [  # noqa: E731
-            to_tables(obspy.read_events(f, "QUAKEML"), need_origin=False) for f in files
+            to_tables(obspy.read_events(f, "QUAKEML")) for f in files
         ]
     elif case == "seis catalog":
         run = lambda: [quakeml.read_quakeml(f) for f in files]  # noqa: E731

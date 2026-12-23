@@ -512,23 +512,22 @@ def _store(src: Source):
 def read_tables(src: Source):
     """
     The event tables of a QuakeML source: those of
-    ``to_tables(read_quakeml(src), need_origin=False)``, read from the
-    store's arrays without ObsPy and without building objects (except those
-    of the ``objects`` columns, and every event when one has no resource
-    id).
+    ``to_tables(read_quakeml(src))``, read from the store's arrays without
+    ObsPy and without building objects (except those of the ``objects``
+    columns, and every event when one has no resource id).
     """
     from seis.core.tables import tables_of_columns, to_tables
     from seis.io._quakeml_tables import tables_columns
 
     store = _store(src)
     if store is None:
-        return to_tables(_obspy_read(src), need_origin=False)
+        return to_tables(_obspy_read(src))
     with paused_gc():
         builder = _Builder(store, "plain")
         columns = tables_columns(store, _SCHEMA, builder)
         if columns is None:
             columns = _objects.read_events(builder.events())
-        return tables_of_columns(columns, need_origin=False)
+        return tables_of_columns(columns)
 
 
 def _read(src: Source, kind: str):

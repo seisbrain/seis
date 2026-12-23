@@ -57,7 +57,7 @@ def read_picks(picks) -> Rows:
             raise ValueError(f"picks: a pick table needs the columns {missing}")
         return Rows("frame", picks)
     kind = T.check_input(picks)
-    tables = T.to_tables(picks, need_origin=False)
+    tables = T.to_tables(picks)
     return Rows(kind, tables.picks, tables)
 
 

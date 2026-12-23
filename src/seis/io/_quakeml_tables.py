@@ -1,9 +1,8 @@
 """
 Event tables straight from a QuakeML store (`seis._seis.quakeml`), without
-ObsPy objects: the tables ``seis.core.to_tables(read_quakeml(...),
-need_origin=False)`` gives, column by column from the store's arrays
-(only the ``objects`` columns, which hold pydantic objects, are
-built through plain objects of those classes alone).
+ObsPy objects: the tables ``seis.core.to_tables(read_quakeml(...))`` gives,
+column by column from the store's arrays (only the ``objects`` columns, which
+hold pydantic objects, are built through plain objects of those classes alone).
 """
 
 from __future__ import annotations

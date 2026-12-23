@@ -1734,10 +1734,7 @@ def locate(
     _nll.check_params(
         **({} if search_grid is None else _search_inputs(search_grid)), **params
     )
-
-    # NonLinLoc reads picks (and the phases of the reference origin's
-    # arrivals), so an unreadable origin leaves out only that origin
-    tables = T.to_tables(catalog, need_origin=False)
+    tables = T.to_tables(catalog)
     ev = tables.events
     picks, receivers = collect(tables, stations, uncertainty)
     if station_delays:

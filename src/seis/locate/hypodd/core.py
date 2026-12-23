@@ -1272,7 +1272,7 @@ def relocate(
     ``LIMITS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
 
     Objects that `seis.core.tables.to_tables()` leaves out (repeated resource ids
-    within an event, times out of range) are named by its own warnings. The
+    within an event) are named by its own warnings. The
     location errors are 1.96 sigma (95%
     confidence) relative errors within the cluster. With SVD the error of
     parameter $n$ (m, or s for the origin time) is

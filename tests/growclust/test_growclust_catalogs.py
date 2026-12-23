@@ -28,7 +28,6 @@ from seis.warnings import (
     EventSkippedWarning,
     MissingCorrelationWarning,
     MissingRayWarning,
-    TimeOutOfRangeWarning,
 )
 
 SHIFTS = {"hshiftmax": 10000.0, "vshiftmax": 10000.0}
@@ -122,14 +121,8 @@ def test_events_without_ids_and_repeated_events(dataset):
     assert cat[0].resource_id is None
 
 
-def test_unreadable_reference_origin_leaves_the_event(dataset, dts):
-    """A reference origin time outside datetime64[ns] leaves its event out
-    with the shared ``EventSkippedWarning`` and unchanged (before: pandas'
-    ``OutOfBoundsDatetime``); an unused origin or pick out of range is
-    dropped with ``TimeOutOfRangeWarning`` and changes nothing. Without
-    arrivals to carry, picks are not read (``to_tables(...,
-    read_picks=False)``): one out of range is not even seen, and the
-    output keeps it."""
+def test_an_event_without_an_origin_time_is_left_out(dataset, dts):
+    """Its reference origin is of 1500, which counts as missing."""
     cat = to_obspy(dataset.catalog)
     cat[1].origins[-1].time = UTCDateTime(1500, 1, 1)
     with pytest.warns(EventSkippedWarning, match="1 event"):
@@ -138,17 +131,6 @@ def test_unreadable_reference_origin_leaves_the_event(dataset, dts):
         )
     assert len(out[1].origins) == 1 and out[1].origins[0].time.year == 1500
     assert all(len(e.origins) == 2 for k, e in enumerate(out) if k != 1)
-    cat = to_obspy(dataset.catalog)
-    cat[0].picks[0].time = UTCDateTime(1500, 1, 1)
-    cat[1].origins.insert(0, Origin(time=UTCDateTime(1500, 1, 1)))
-    with pytest.warns(TimeOutOfRangeWarning, match="^1 pick.*: origins "):
-        rows, _ = run(cat, dataset, dts)
-    assert rows == run(dataset.catalog, dataset, dts)[0]
-    with pytest.warns(TimeOutOfRangeWarning):
-        out = relocate(
-            cat, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
-        )
-    assert out[0].picks[0].time.year == 1500
 
 
 @pytest.mark.filterwarnings(UNKNOWN_EVENTS)
@@ -569,49 +551,6 @@ def test_result_times_are_exact_to_the_ns(dataset, dts):
     np.testing.assert_array_equal(
         table["time"][:11].to_numpy("datetime64[ns]").astype(np.int64), want
     )
-
-
-def test_relocated_times_near_the_end_of_datetime64(dataset, dts):
-    """A relocated time is converted over the whole ``datetime64[ns]``
-    range (before: input times above 9.2e9 s plus a positive offset gave
-    NaT on rows reported as relocated); one beyond it is reported as not
-    relocated, with time NaT, the input location and a
-    :class:`seis.warnings.TimeOutOfRangeWarning`."""
-    from seis.warnings import TimeOutOfRangeWarning
-
-    ev = locate.events_table(dataset.catalog)
-    at = ev.assign(time=np.full(len(ev), np.datetime64(int(9.2e18), "ns")))
-    table, res = with_arrays(
-        relocate_tables,
-        at,
-        dataset.inventory,
-        dataset.model,
-        differential_times=dts,
-        **SHIFTS,
-    )
-    offsets = res["events"]["time_offset"]
-    assert (offsets > 0).any() and (offsets < 0).any()
-    assert table["relocated"].all() and table["time"].notna().all()
-    # 50 us before the last time datetime64[ns] holds: the later ones are lost.
-    end = np.iinfo(np.int64).max - 50_000
-    late = ev.assign(time=np.full(len(ev), np.datetime64(end, "ns")))
-    with pytest.warns(TimeOutOfRangeWarning) as record:
-        table, res = with_arrays(
-            relocate_tables,
-            late,
-            dataset.inventory,
-            dataset.model,
-            differential_times=dts,
-            **SHIFTS,
-        )
-    lost = res["events"]["time_offset"] * 1e9 > 50_000
-    assert 0 < lost.sum() < len(ev)
-    assert str(record[0].message).startswith(f"{lost.sum()} event(s) with a")
-    assert table["time"][lost].isna().all() and table["time"][~lost].notna().all()
-    assert not table["relocated"][lost].any() and table["relocated"][~lost].all()
-    np.testing.assert_array_equal(table["latitude"][lost], ev["latitude"][lost])
-    assert table["horizontal_uncertainty"][lost].isna().all()
-    assert (table["cluster"] >= 1).all()
 
 
 def test_tables_need_a_dataframe(dataset, dts):

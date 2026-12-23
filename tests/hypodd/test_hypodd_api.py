@@ -25,6 +25,7 @@ from seis.core.stations import channel_table, station_table
 from seis.core.tables import to_tables
 from seis.core.velocity import layered_model, layered_to_grid
 from seis.warnings import (
+    AdjustedWarning,
     DifferentialTimeSkippedWarning,
     DuplicatePickWarning,
     DuplicateWarning,
@@ -37,7 +38,6 @@ from seis.warnings import (
     QualityWarning,
     SeisWarning,
     StationPositionWarning,
-    TimeOutOfRangeWarning,
 )
 
 
@@ -1318,11 +1318,8 @@ def test_preferred_origin_of_another_event(dataset):
 
 
 def test_times_out_of_range(dataset):
-    """A pick or origin time beyond datetime64[ns] is left out of the
-    tables with a TimeOutOfRangeWarning, and an event whose reference
-    origin it was is left out with the shared EventSkippedWarning (before
-    the migration obsplus clipped such times to 2262 and the event was
-    'not relocated')."""
+    """A time of 2300 counts as missing: the pick is not used, and the event
+    whose reference origin has it is not relocated."""
 
     catalog = to_obspy(dataset.catalog)
     catalog[1].picks[0].time = UTCDateTime(2300, 1, 1)
@@ -1330,9 +1327,8 @@ def test_times_out_of_range(dataset):
     with pytest.warns(SeisWarning) as record:
         frame = dd(hypodd.relocate_tables, catalog, dataset.inventory, dataset.model)
     kinds = {type(w.message) for w in record}
-    assert TimeOutOfRangeWarning in kinds and EventSkippedWarning in kinds
-    assert str(catalog[2].resource_id) not in set(frame["event_id"])
-    assert len(frame) == 11 and frame["relocated"].all()
+    assert AdjustedWarning in kinds and EventSkippedWarning in kinds
+    assert frame.index[~frame["relocated"]].tolist() == [2] and len(frame) == 12
     with pytest.warns(SeisWarning):
         out = dd(hypodd.relocate, catalog, dataset.inventory, dataset.model)
     assert len(out[2].origins) == 1 and out[2].comments == []

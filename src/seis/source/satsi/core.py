@@ -416,7 +416,7 @@ def stress_field(
         )
     if damp_time and time_breaks is None:
         raise ValueError("damp_time: must be False without time_breaks, got True")
-    tables = to_tables(catalog, need_origin=has_grid, read_picks=False)
+    tables = to_tables(catalog, read_picks=False)
     rows = _mechanisms(tables)
     events = rows["event_id"].to_numpy()
     if has_grid:

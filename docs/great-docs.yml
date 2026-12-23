@@ -767,7 +767,6 @@ reference:
         - core.select.PHASE_CODES
         - core.select.POLARITY_CODES
         - core.tables.stream_ids
-        - core.tables.ESSENTIAL_TIMES
         - core.tables.PICK_TABLES
         - core.times.epoch_seconds
         - core.geo.gps2dist_azimuth
@@ -847,7 +846,6 @@ reference:
         - warnings.DvvFailedWarning
         - warnings.AdjustedWarning
         - warnings.DepthClampedWarning
-        - warnings.TimeOutOfRangeWarning
         - warnings.MissingCorrelationWarning
         - warnings.MissingElevationWarning
         - warnings.StationPositionWarning

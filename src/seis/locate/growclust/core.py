@@ -53,7 +53,6 @@ from seis.warnings import (
     MissingCorrelationWarning,
     MissingStationWarning,
     OutsideModelWarning,
-    TimeOutOfRangeWarning,
 )
 
 #: The compiled original's table sizes; the default grids use the same
@@ -1327,9 +1326,6 @@ def relocate_tables(
         rxcor 1.0.
     OutsideModelWarning
         Events outside the velocity model or grids.
-    TimeOutOfRangeWarning
-        A relocated time outside ``datetime64[ns]``: the event is reported
-        as not relocated.
 
     Notes
     -----
@@ -1521,24 +1517,6 @@ def relocate_tables(
     return table
 
 
-def _shifted(ns: np.ndarray, seconds: np.ndarray) -> np.ndarray:
-    """
-    ``ns`` (int64 nanoseconds, not NaT) shifted by ``seconds`` (rounded to
-    the nanosecond), ``_NAT`` where the result is not a ``datetime64[ns]``
-    time (or the shift not finite).
-    """
-    out = np.full(len(ns), _NAT, dtype=np.int64)
-    ok = np.abs(seconds) < 1e9  # (NaN not)
-    shift = np.zeros(len(ns), dtype=np.int64)
-    shift[ok] = np.round(seconds[ok] * 1e9).astype(np.int64)
-    up = ok & (shift >= 0)
-    down = ok & (shift < 0)
-    ok[up] = ns[up] <= np.iinfo(np.int64).max - shift[up]
-    ok[down] = ns[down] > _NAT - shift[down]
-    out[ok] = ns[ok] + shift[ok]
-    return out
-
-
 def _result_table(
     ids, ns, events: pd.DataFrame, rows, used: np.ndarray, results: dict
 ) -> pd.DataFrame:
@@ -1568,20 +1546,9 @@ def _result_table(
     out["rms_p"] = nan.copy()
     out["rms_s"] = nan.copy()
     moved = ev["cluster_size"] > 1
-    times = _shifted(ns[rows], ev["time_offset"])
-    lost = moved & (times == _NAT)
-    _warn.warn_events(
-        TimeOutOfRangeWarning,
-        "with a relocated time outside datetime64[ns] (1677-09-21 to "
-        "2262-04-11) reported as not relocated, with time NaT",
-        ids[rows[lost]],
-        noun="event(s)",
-    )
-    out["time"][rows[lost]] = _NAT
-    moved &= ~lost
     r = rows[moved]
     out["relocated"][r] = True
-    out["time"][r] = times[moved]
+    out["time"][r] = ns[r] + np.round(ev["time_offset"][moved] * 1e9).astype(np.int64)
     out["latitude"][r] = ev["latitude"][moved]
     out["longitude"][r] = ev["longitude"][moved]
     out["depth"][r] = ev["depth"][moved]
@@ -1597,10 +1564,9 @@ def _result_table(
     reason = np.full(n, "no usable origin", dtype=object)
     reason[rows] = "no link to another event within the limits"
     reason[rows[~np.isin(np.arange(len(rows)), used)]] = "no usable differential times"
-    reason[rows[lost]] = "relocated time out of range"
     reason[out["relocated"]] = ""
     out["reason"] = pd.array(reason, dtype="str")
-    left = pd.Series(reason[rows[~moved & ~lost]]).value_counts()
+    left = pd.Series(reason[rows[~moved]]).value_counts()
     _warn.warn_events(
         LocationFailedWarning,
         f"of {n} not relocated (the column reason and the events' comments say which)",
@@ -1795,11 +1761,6 @@ def relocate(
         The kinds that `relocate_tables()` lists.
     DuplicateWarning
         Objects that repeat a resource id within an event are used once.
-    TimeOutOfRangeWarning
-        Times outside ``datetime64[ns]`` of objects GrowClust does not use
-        are dropped (the shared warning, not
-        `seis.warnings.TimeOutOfRangeWarning`, which is for
-        relocated times).
     EventSkippedWarning
         Events that the tables leave out are unchanged.
 

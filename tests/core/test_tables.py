@@ -30,7 +30,7 @@ from seis.core import _pydantic as sc
 from seis.core import _schema as schema
 from seis.core import tables as T
 from seis.core._keys import PYDANTIC_SCHEMAS
-from seis.warnings import DuplicateWarning, EventSkippedWarning, TimeOutOfRangeWarning
+from seis.warnings import AdjustedWarning, DuplicateWarning, EventSkippedWarning
 
 T0 = UTCDateTime("2024-05-01T12:00:00.123456789")
 
@@ -2091,92 +2091,48 @@ class TestResultFields:
 
 
 class TestTimeRange:
-    """Times outside datetime64[ns]: NaT, or the event left out."""
+    """Times outside 1677 to 2262 count as missing."""
 
-    def test_far_creation_time_is_nat(self):
+    def test_objects(self):
+        far = UTCDateTime(2925, 12, 23)
         event = ev.Event(
             resource_id=ev.ResourceIdentifier("smi:e"),
-            creation_info=ev.CreationInfo(creation_time=UTCDateTime(2500, 1, 1)),
-            origins=[ev.Origin(time=T0)],
+            creation_info=ev.CreationInfo(creation_time=far),
+            picks=[ev.Pick(resource_id=ev.ResourceIdentifier("smi:p"), time=far)],
+            origins=[
+                ev.Origin(
+                    resource_id=ev.ResourceIdentifier("smi:o"),
+                    time=far,
+                    arrivals=[ev.Arrival(pick_id=ev.ResourceIdentifier("smi:p"))],
+                )
+            ],
         )
-        with pytest.warns(TimeOutOfRangeWarning, match="events.creation_time") as w:
+        with pytest.warns(AdjustedWarning) as w:
             t = T.to_tables(event)
-        assert len(w) == 1
-        assert pd.isna(t.events["creation_time"].iloc[0])
-        assert len(t.origins) == 1
-
-    def test_far_reference_origin_time_skips_event(self):
-        far = UTCDateTime(2500, 1, 1)
-        events = [
-            ev.Event(
-                resource_id=ev.ResourceIdentifier(f"smi:e/{i}"),
-                origins=[ev.Origin(time=far if i else T0)],
-                picks=[ev.Pick(time=T0)],
-            )
-            for i in range(3)
+        assert [str(x.message) for x in w] == [
+            "3 object(s) have times outside 1677 to 2262, which count as missing: "
+            "events smi:e, origins smi:o (event smi:e), picks smi:p (event smi:e)"
         ]
-        with pytest.warns(EventSkippedWarning, match=r"smi:e/1.*smi:e/2") as w:
-            t = T.to_tables(ev.Catalog(events=events))
         assert w[0].filename == __file__
-        assert t.events["event_id"].tolist() == ["smi:e/0"]
-        assert len(t.origins) == len(t.picks) == 1
+        assert t.events["creation_time"].isna().all()
+        assert t.origins["time"].isna().all() and t.picks["time"].isna().all()
+        assert len(t.arrivals) == 1
+        assert T.to_obspy(t)[0].origins[0].time is None
+        with pytest.warns(EventSkippedWarning, match="origins without a time"):
+            assert not T.to_pydantic(t).events
 
-    @pytest.mark.parametrize("preferred", [False, True])
-    def test_far_other_origin_time_drops_the_origin(self, preferred):
-        """Only the origin that is not the reference one (with its arrivals)."""
-        far = UTCDateTime(2500, 1, 1)
-        pick = ev.Pick(time=T0)
-        old = ev.Origin(time=far, arrivals=[ev.Arrival(pick_id=pick.resource_id)])
-        good = ev.Origin(time=T0, arrivals=[ev.Arrival(pick_id=pick.resource_id)])
-        # The reference origin: the preferred one, else the last.
-        order = [good, old] if preferred else [old, good]
-        event = ev.Event(picks=[pick], origins=order)
-        if preferred:
-            event.preferred_origin_id = good.resource_id
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", EventSkippedWarning)
-            with pytest.warns(
-                TimeOutOfRangeWarning, match=re.escape(old.resource_id.id)
-            ):
-                t = T.to_tables(event)
-        assert t.origins["resource_id"].tolist() == [good.resource_id.id]
-        assert t.arrivals["origin_id"].tolist() == [good.resource_id.id]
-        assert len(t.picks) == 1
-
-    def test_far_pick_time_drops_the_pick(self):
-        far = UTCDateTime(2500, 1, 1)
-        picks = [ev.Pick(time=far if i == 1 else T0) for i in range(3)]
-        event = ev.Event(origins=[ev.Origin(time=T0)], picks=picks)
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", EventSkippedWarning)
-            with pytest.warns(
-                TimeOutOfRangeWarning, match=re.escape(picks[1].resource_id.id)
-            ) as w:
-                t = T.to_tables(event)
-        assert len(w) == 1 and w[0].filename == __file__
-        assert t.picks["resource_id"].tolist() == [
-            picks[0].resource_id.id,
-            picks[2].resource_id.id,
-        ]
-        assert len(t.events) == len(t.origins) == 1
-
-    def test_far_time_in_frames(self):
+    def test_frames(self):
         picks = pd.DataFrame(
             {
                 "event_id": ["a", "b"],
                 "time": np.array(["2024-01-01", "2500-01-01"], dtype="datetime64[us]"),
             }
         )
-        with pytest.warns(TimeOutOfRangeWarning, match=r"picks .* \(event b\)") as w:
+        with pytest.warns(AdjustedWarning, match=r"picks .* \(event b\)") as w:
             t = T.to_tables({"picks": picks})
         assert w[0].filename == __file__
         assert t.events["event_id"].tolist() == ["a", "b"]
-        assert t.picks["event_id"].tolist() == ["a"]
-        for value in ["2500-01-01T00:00:00", pd.Timestamp("2500-01-01").as_unit("us")]:
-            frame = pd.DataFrame({"event_id": ["a"], "creation_time": [value]})
-            with pytest.warns(TimeOutOfRangeWarning):
-                t = T.to_tables({"origins": frame.assign(time=0.0)})
-            assert pd.isna(t.origins["creation_time"].iloc[0])
+        assert t.picks["time"].isna().tolist() == [False, True]
 
     def test_missing_values(self):
         import pyarrow as pa
@@ -2849,43 +2805,6 @@ def _idless(obj):
     return obj
 
 
-class TestDroppedPickArrivals:
-    """Arrivals of a pick left out for its time leave with it."""
-
-    def test_objects(self):
-        far = UTCDateTime(2500, 1, 1)
-        picks = [ev.Pick(time=T0), ev.Pick(time=far)]
-        origin = ev.Origin(
-            time=T0, arrivals=[ev.Arrival(pick_id=p.resource_id) for p in picks]
-        )
-        event = ev.Event(picks=picks, origins=[origin])
-        with pytest.warns(TimeOutOfRangeWarning):
-            t = T.to_tables(event)
-        assert t.arrivals["pick_id"].tolist() == [picks[0].resource_id.id]
-        for output in ("obspy", "pydantic"):
-            back = as_kind(t, output).events[0]
-            pick_ids = {p.resource_id.id for p in back.picks}
-            named = {a.pick_id.id for o in back.origins for a in o.arrivals}
-            assert named == pick_ids == {picks[0].resource_id.id}
-
-    def test_frames(self):
-        picks = pd.DataFrame(
-            {
-                "event_id": "a",
-                "resource_id": ["p1", "p2"],
-                "time": np.array(["2024-01-01", "2500-01-01"], dtype="datetime64[us]"),
-            }
-        )
-        origins = pd.DataFrame({"event_id": ["a"], "resource_id": ["o"], "time": 0.0})
-        arrivals = pd.DataFrame(
-            {"event_id": "a", "origin_id": "o", "pick_id": ["p1", "p2"]}
-        )
-        frames = {"picks": picks, "origins": origins, "arrivals": arrivals}
-        with pytest.warns(TimeOutOfRangeWarning):
-            t = T.to_tables(frames)
-        assert t.arrivals["pick_id"].tolist() == ["p1"]
-
-
 class TestRepeatedIdBinding:
     """References to a repeated id bind to the first object, the one the
     tables keep."""
@@ -2967,63 +2886,6 @@ class TestSharedObjects:
         assert len({id(e.picks[0]) for e in out.events}) == 2
 
 
-class TestNeedOrigin:
-    """``need_origin=False``: an unreadable reference origin leaves only
-    itself (and its arrivals) out, not the event."""
-
-    @staticmethod
-    def _event():
-        far = UTCDateTime(1500, 1, 1)
-        pick = ev.Pick(time=T0)
-        origin = ev.Origin(time=far, arrivals=[ev.Arrival(pick_id=pick.resource_id)])
-        return ev.Event(
-            picks=[pick], origins=[origin], preferred_origin_id=origin.resource_id
-        )
-
-    def test_default_skips_the_event(self):
-        with pytest.warns(EventSkippedWarning):
-            t = T.to_tables(self._event())
-        assert len(t.events) == 0
-
-    def test_objects(self):
-        event = self._event()
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", EventSkippedWarning)
-            with pytest.warns(
-                TimeOutOfRangeWarning,
-                match=re.escape(event.origins[0].resource_id.id),
-            ):
-                t = T.to_tables(event, need_origin=False)
-        assert len(t.events) == len(t.picks) == 1
-        assert len(t.origins) == len(t.arrivals) == 0
-        assert t.events["preferred_origin_id"].tolist() == [""]
-        back = T.to_obspy(t).events[0]
-        assert back.preferred_origin_id is None and len(back.picks) == 1
-
-    def test_frames(self):
-        origins = pd.DataFrame(
-            {
-                "event_id": ["a", "b"],
-                "resource_id": ["oa", "ob"],
-                "time": np.array(["2024-01-01", "1500-01-01"], dtype="datetime64[us]"),
-            }
-        )
-        arrivals = pd.DataFrame(
-            {"event_id": ["b"], "origin_id": ["ob"], "pick_id": "p"}
-        )
-        picks = pd.DataFrame({"event_id": ["b"], "resource_id": ["p"], "time": 0.0})
-        frames = {"origins": origins, "arrivals": arrivals, "picks": picks}
-        with pytest.warns(EventSkippedWarning):
-            assert T.to_tables(frames).events["event_id"].tolist() == ["a"]
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", EventSkippedWarning)
-            with pytest.warns(TimeOutOfRangeWarning, match=r"origins ob"):
-                t = T.to_tables(frames, need_origin=False)
-        assert t.events["event_id"].tolist() == ["a", "b"]
-        assert t.origins["resource_id"].tolist() == ["oa"]
-        assert len(t.arrivals) == 0 and len(t.picks) == 1
-
-
 def _notes(*event_ids) -> dict:
     """Results that add a comment to each of the events."""
     return {
@@ -3096,27 +2958,6 @@ class TestReferencesToCopies:
         ]
         back = T.to_tables(out).picks["resource_id"].tolist()
         assert back == t.picks["resource_id"].tolist()
-
-
-def test_alien_arrival_of_a_dropped_pick_skips_the_event():
-    # The arrival names a pick left out for its time and an origin the
-    # event does not have: the bad origin reference still skips the event.
-    frames = {
-        "origins": pd.DataFrame({"event_id": ["e"], "resource_id": ["o"], "time": 0.0}),
-        "picks": pd.DataFrame(
-            {
-                "event_id": ["e"],
-                "resource_id": ["p"],
-                "time": np.array(["2500-01-01"], dtype="datetime64[us]"),
-            }
-        ),
-        "arrivals": pd.DataFrame(
-            {"event_id": ["e"], "origin_id": ["alien"], "pick_id": ["p"]}
-        ),
-    }
-    with pytest.warns(EventSkippedWarning, match="not the event's"):
-        t = T.to_tables(frames)
-    assert len(t.events) == 0
 
 
 def test_rebinding_leaves_the_callers_objects():
@@ -3438,17 +3279,6 @@ class TestConcatAndSelect:
         assert_tables_equal(empty, T.EventTables())
         unread = T.to_tables(ev.Catalog(full.events[:1]), read_picks=False)
         assert T.concat_tables([unread, parts[1]]).unread == unread.unread
-
-    def test_concat_keeps_events_without_a_usable_origin(self):
-        """An event whose only origin is out of range keeps its pick."""
-        event = ev.Event(
-            origins=[ev.Origin(time=UTCDateTime(2500, 1, 1))],
-            picks=[ev.Pick(time=T0)],
-        )
-        with pytest.warns(TimeOutOfRangeWarning):
-            both = T.concat_tables([ev.Catalog([event])])
-        assert len(both.events) == 1 and len(both.picks) == 1
-        assert both.origins.empty
 
     def test_concat_refuses_repeated_events(self, full):
         with pytest.raises(ValueError, match=r"1 event id.* more than one input: smi"):

@@ -196,7 +196,7 @@ def test_files_as_with_obspy(tmp_path):
         tables = sio.read_events(path, format="quakeml")
         blocked = pickle.loads(path.with_suffix(".pickle").read_bytes())
         # (Through ObsPy's objects: another way to the tables.)
-        via = core.to_tables(quakeml.read_quakeml(path), need_origin=False)
+        via = core.to_tables(quakeml.read_quakeml(path))
         for name, table in tables.as_dict().items():
             pd.testing.assert_frame_equal(blocked.as_dict()[name], table)
             pd.testing.assert_frame_equal(via.as_dict()[name], table)

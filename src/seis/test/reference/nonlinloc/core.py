@@ -355,7 +355,7 @@ def locate(
     """
     catalog = to_obspy(catalog)  # (an ordinary copy, to add origins to)
     lookup = StationLookup(stations)
-    picks = first_picks(_usable(pick_table(catalog, need_origin=False)))
+    picks = first_picks(_usable(pick_table(catalog)))
     if picks.empty:
         return to_catalog(catalog)
     # the control file's km, from the keywords' m

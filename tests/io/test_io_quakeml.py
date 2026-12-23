@@ -144,7 +144,7 @@ class TestObsPyFiles:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             direct = sio.read_events(path, format="quakeml")
-            via = to_tables(quakeml.read_quakeml(path), need_origin=False)
+            via = to_tables(quakeml.read_quakeml(path))
         tables_equal(direct, via)
 
 
@@ -241,7 +241,7 @@ class TestTablesAndPydantic:
         tables = sio.read_events(data, format="quakeml")
         assert tables.focal_mechanisms["moment_tensor"].tolist() == [()]
         assert b"momentTensor" not in quakeml.quakeml_bytes(tables)
-        via = to_tables(quakeml.read_quakeml(data), need_origin=False)
+        via = to_tables(quakeml.read_quakeml(data))
         for name, table in tables.as_dict().items():
             pd.testing.assert_frame_equal(via.as_dict()[name], table)
 
@@ -411,7 +411,7 @@ def test_reads_as_obspy_in_odd_cases(events):
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            via = to_tables(quakeml.read_quakeml(data), need_origin=False)
+            via = to_tables(quakeml.read_quakeml(data))
     except ValueError:
         with pytest.raises(ValueError), warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -454,7 +454,7 @@ def test_tables_of_unusual_catalogs():
     data = doc(events).encode()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        via = to_tables(quakeml.read_quakeml(data), need_origin=False)
+        via = to_tables(quakeml.read_quakeml(data))
         direct = sio.read_events(data, format="quakeml")
     tables_equal(direct, via)
     assert direct.events["event_id"].tolist() == ["e", "e#2"]
@@ -832,7 +832,7 @@ def test_tables_keep_nested_own_fields():
         f'<event publicID="e" xmlns:s="{ns}"><focalMechanism publicID="f">'
         "<s:quality><s:a>1</s:a></s:quality></focalMechanism></event>"
     ).encode()
-    via = to_tables(quakeml.read_quakeml(data), need_origin=False).focal_mechanisms
+    via = to_tables(quakeml.read_quakeml(data)).focal_mechanisms
     direct = sio.read_events(data, format="quakeml").focal_mechanisms
     # (A text column: the text of a dict, or of ObsPy's AttribDict.)
     item = {"a": {"value": "1", "namespace": ns}}

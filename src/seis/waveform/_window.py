@@ -394,9 +394,7 @@ def _pick_table(picks, phase: str) -> pd.DataFrame:
         hint = table["phase_hint"].to_numpy(dtype=object)
         table = table[_keep(table, hint, phase_kind(hint), (phase,))]
     else:
-        table = phase_picks(
-            to_tables(picks, need_origin=False), (phase,), arrivals=False
-        )
+        table = phase_picks(to_tables(picks), (phase,), arrivals=False)
     table = timed_picks(table)
     cols = ["network", "station", "location", "channel", "event_id", "resource_id"]
     out = pd.DataFrame(

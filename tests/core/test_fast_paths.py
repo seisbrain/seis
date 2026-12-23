@@ -7,7 +7,6 @@ checks the fast path against the general rule it replaces.
 from __future__ import annotations
 
 import datetime as dt
-import warnings
 from fractions import Fraction
 
 import numpy as np
@@ -26,7 +25,7 @@ from seis.core import _objects as O
 from seis.core import _obspy as B
 from seis.core import _relative as relative
 from seis.core import tables as T
-from seis.warnings import DuplicateWarning, EventSkippedWarning, TimeOutOfRangeWarning
+from seis.warnings import AdjustedWarning, DuplicateWarning
 
 
 def _phase_rule(hints) -> np.ndarray:
@@ -261,16 +260,11 @@ class TestReadPicks:
         cat = _catalog(read_far=True)
         cat.events[0].magnitudes.append(cat.events[0].magnitudes[0].copy())
         with (
-            pytest.warns(EventSkippedWarning, match="smi:fp/1"),
+            pytest.warns(AdjustedWarning, match="smi:fp/1"),
             pytest.warns(DuplicateWarning, match="magnitudes"),
         ):
             t = T.to_tables(cat, read_picks=False)
-        assert t.events["event_id"].tolist() == ["smi:fp/0"]
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", EventSkippedWarning)
-            with pytest.warns(TimeOutOfRangeWarning):
-                t = T.to_tables(cat, read_picks=False, need_origin=False)
-        assert len(t.events) == 2
+        assert len(t.events) == 2 and t.origins["time"].isna().sum() == 1
 
     def test_frames_skip_the_pick_tables(self):
         # The pick tables of frames are not read (nor checked) either.

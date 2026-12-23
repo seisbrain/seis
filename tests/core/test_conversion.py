@@ -28,7 +28,7 @@ from seis.core import _keys, to_obspy
 from seis.core import _pydantic as sc
 from seis.core import tables as T
 from seis.test.reference import _events as E
-from seis.warnings import DuplicateWarning, EventSkippedWarning, TimeOutOfRangeWarning
+from seis.warnings import AdjustedWarning, DuplicateWarning, EventSkippedWarning
 
 T0 = UTCDateTime("2024-05-01T12:00:00.123456")
 CORE = pathlib.Path(T.__file__).parent
@@ -217,60 +217,11 @@ class TestNeverAbort:
                 picks = E.pick_table(cat)
         assert set(picks["event_index"]) == set(range(len(cat)))
 
-    def test_far_time_on_an_unused_pick(self, small_synthetic):
-        cat = to_obspy(small_synthetic.catalog)
-        event = cat.events[1]
-        far = ev.Pick(
-            time=UTCDateTime(1600, 1, 1),
-            phase_hint="L",
-            waveform_id=ev.WaveformStreamID("XX", "S0"),
-        )
-        event.picks.append(far)
-        rid = re.escape(far.resource_id.id)
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", EventSkippedWarning)
-            with pytest.warns(
-                TimeOutOfRangeWarning,
-                match=rf"1 pick\(s\) or origin\(s\).*picks {rid}",
-            ):
-                t = T.to_tables(cat)
-        assert len(t.events) == len(cat)
-        mine = t.picks[t.picks["event_id"] == event.resource_id.id]
-        assert len(mine) == len(event.picks) - 1
-        assert far.resource_id.id not in set(t.picks["resource_id"])
-
-    def test_skipped_events_are_not_also_out_of_range(self):
-        far = UTCDateTime(2500, 1, 1)
-        events = [
-            ev.Event(
-                resource_id=ev.ResourceIdentifier(f"smi:e/{i}"),
-                origins=[
-                    ev.Origin(
-                        time=far if i == 1 else T0,
-                        creation_info=ev.CreationInfo(creation_time=far),
-                    )
-                ],
-                # Also a far pick and a repeated one: named with the event only.
-                picks=[ev.Pick(resource_id=ev.ResourceIdentifier("smi:p"), time=far)]
-                * 2,
-            )
-            for i in range(2)
-        ]
-        with warnings.catch_warnings(record=True) as record:
-            warnings.simplefilter("always")
-            T.to_tables(ev.Catalog(events=events))
-        by_kind = {type(w.message): str(w.message) for w in record}
-        assert "smi:e/1" in by_kind[EventSkippedWarning]
-        out_of_range = by_kind[TimeOutOfRangeWarning]
-        assert "smi:e/0" in out_of_range and "smi:e/1" not in out_of_range
-        assert "smi:e/1" not in by_kind[DuplicateWarning]
-        assert all(w.filename == __file__ for w in record)
-
     def test_constructor_warnings_point_at_the_caller(self):
         origins = pd.DataFrame(
             {"event_id": ["a"], "time": [0.0], "creation_time": ["2500-01-01"]}
         )
-        with pytest.warns(TimeOutOfRangeWarning) as record:
+        with pytest.warns(AdjustedWarning) as record:
             T.EventTables(origins=origins)
         assert record[0].filename == __file__
 

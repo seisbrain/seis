@@ -38,7 +38,6 @@ from seis.warnings import (
     DuplicateWarning,
     EventSkippedWarning,
     MissingCorrelationWarning,
-    TimeOutOfRangeWarning,
 )
 
 
@@ -72,24 +71,6 @@ class TestEvents:
         assert len(table) == 1 and row["phase"] == "P" and row["phase_hint"] == "Pn"
         assert row["uncertainty"] == pytest.approx(0.2) and row["time_weight"] == 0.5
         assert row["location"] == "" and row["channel"] == ""
-
-    def test_pick_table_need_origin(self):
-        pick = ev.Pick(
-            waveform_id=ev.WaveformStreamID("XX", "A"),
-            time=UTCDateTime(0),
-            phase_hint="P",
-        )
-        event = ev.Event(
-            picks=[pick], origins=[ev.Origin(time=UTCDateTime(1500, 1, 1))]
-        )
-        # The default: an unreadable reference origin leaves the event out.
-        with pytest.warns(EventSkippedWarning):
-            assert len(events.pick_table(event)) == 0
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", EventSkippedWarning)
-            with pytest.warns(TimeOutOfRangeWarning):
-                table = events.pick_table(event, need_origin=False)
-        assert table["pick_id"].tolist() == [pick.resource_id.id]
 
     def test_reference_origin(self):
         assert events.reference_origin(ev.Event()) is None
@@ -895,17 +876,13 @@ def _travel(event, origin):
 class TestPickTableGuarantees:
     def test_rows_in_catalog_order(self, small_synthetic):
         # Hypoinverse relies on it: event_index never decreases and is never
-        # -1, also with repeated event ids and an event left out.
+        # -1, also with repeated event ids.
         cat = to_obspy(small_synthetic.catalog)
-        bad = cat.events[1]
-        # A reference origin time out of range: the event is left out.
-        bad.origins[0].time = UTCDateTime(2500, 1, 1)
         doubled = cat + cat.copy()
-        with pytest.warns(EventSkippedWarning):
-            table = events.pick_table(doubled)
+        table = events.pick_table(doubled)
         index = table["event_index"].to_numpy()
         assert (index >= 0).all() and (np.diff(index) >= 0).all()
-        assert set(index) == set(range(len(doubled))) - {1, 5}
+        assert set(index) == set(range(len(doubled)))
         for i, rows in table.groupby("event_index"):
             ids = [p.resource_id.id for p in doubled[i].picks]
             assert rows["pick_id"].tolist() == [

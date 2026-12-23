@@ -849,8 +849,8 @@ def focal_mechanisms(
     (station codes for `MissingStationWarning`), except that
     `RatioSkippedWarning` is one for each reason. Rows that
     `seis.core.tables.to_tables()` leaves out (all but the first of
-    objects repeating a resource id within an event, times out of range)
-    are reported with a `DuplicateWarning` and a `TimeOutOfRangeWarning`.
+    objects repeating a resource id within an event) are reported with a
+    `DuplicateWarning`.
 
     An ObsPy result is immutable (`seis.core.to_catalog()`) and shares
     unchanged objects (picks, origins, ...) with ``catalog``, so a full copy

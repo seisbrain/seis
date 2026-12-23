@@ -27,6 +27,7 @@ from seis.core.traveltime import first_arrival
 from seis.examples import make_synthetic
 from seis.locate import nonlinloc as nll
 from seis.warnings import (
+    AdjustedWarning,
     DuplicatePickWarning,
     DuplicateWarning,
     EventSkippedWarning,
@@ -36,7 +37,6 @@ from seis.warnings import (
     PoorFitWarning,
     SearchEdgeWarning,
     SeisWarning,
-    TimeOutOfRangeWarning,
 )
 
 #: Fast location parameters; every test compares runs with equal ones.
@@ -502,9 +502,9 @@ def new_origin_times(out, res, positions) -> None:
 
 
 def test_results_reach_their_events(synthetic):
-    """Each result reaches its event: with a pick the tables leave out
-    (dated 2300), an event without usable picks, and an event the tables
-    leave out (its preferred origin dated 1500)."""
+    """Each result reaches its event: with a pick and a preferred origin
+    whose times count as missing (dated 2300 and 1500), and an event without
+    usable picks."""
     from obspy import UTCDateTime
     from obspy.core.event import Origin
 
@@ -514,15 +514,13 @@ def test_results_reach_their_events(synthetic):
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
         out, res = with_arrays(nll.locate, cat, ds.inventory, ds.model, **KW)
-    assert any(isinstance(w.message, TimeOutOfRangeWarning) for w in record)
+    assert any(isinstance(w.message, AdjustedWarning) for w in record)
     new_origin_times(out, res, [0, 1, 2])
     # an event without picks in the middle
     gap = Catalog([cat[1], Event(resource_id="smi:x/none"), cat[2]])
     out, res = with_arrays(quiet_locate, gap, ds)
     new_origin_times(out, res, [0, 2])
     assert out[1].preferred_origin() is None
-    # an event whose reference origin is out of range: only that origin is
-    # left out of the tables, and the event is located
     bad = cat[1].copy()
     old = Origin(time=UTCDateTime(1500, 1, 1), latitude=0.0, longitude=0.0)
     bad.origins.append(old)

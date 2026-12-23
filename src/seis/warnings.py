@@ -17,9 +17,6 @@ The classes form four groups, each with a base class to filter it by:
 - `AdjustedWarning`: a value seis replaced or chose.
 - `QualityWarning`: a result kept, but suspect, or a risky setting.
 
-Two kinds, `TimeOutOfRangeWarning` and `StationPositionWarning`, are of two
-groups, as their data may be adjusted or left out.
-
 A function gives one warning per call for each reason, which counts the items
 it is about and names the first 20. To filter the warnings of one program only,
 call it inside ``warnings.catch_warnings()``.
@@ -282,17 +279,6 @@ class DepthClampedWarning(AdjustedWarning):
     """Source depths outside a model or table, moved to its edge."""
 
 
-class TimeOutOfRangeWarning(SkippedWarning, AdjustedWarning):
-    """
-    Times outside the ``datetime64[ns]`` range (1677-09-21 to 2262-04-11).
-    Those of fields a program does not need (creation times and the like)
-    are stored as missing. A pick or origin time out of range leaves that
-    pick or origin out of the tables (and an event whose reference origin it
-    is, with an `EventSkippedWarning`), and an event GrowClust relocates to
-    one is reported as not relocated.
-    """
-
-
 class MissingCorrelationWarning(AdjustedWarning):
     """
     Cross-correlation differential times without a coefficient (no ``cc``
@@ -306,7 +292,7 @@ class MissingElevationWarning(AdjustedWarning):
     """Stations without an elevation, taken at sea level."""
 
 
-class StationPositionWarning(SkippedWarning, AdjustedWarning):
+class StationPositionWarning(AdjustedWarning):
     """
     Sensors or epochs of one station at different positions, the first listed
     used (`seis.core.stations`): picks that do not say which they are of, rows
@@ -593,7 +579,6 @@ __all__ = [
     "StationPositionWarning",
     "StationSkippedWarning",
     "SuspectPickWarning",
-    "TimeOutOfRangeWarning",
     "UnlinkedGroupsWarning",
     "WavenumberCapWarning",
 ]

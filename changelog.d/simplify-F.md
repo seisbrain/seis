@@ -10,7 +10,9 @@
 - **Values a QuakeML file should not hold** (a latitude of `35,1`, a depth of `nan`, an evaluation mode that is none of the standard's) are read as missing, and one `AdjustedWarning` names them with the origin, pick or event they belong to. Before, each gave a warning of ObsPy that did not say where it was, and some were errors. An event with a type that is none of QuakeML's, as the `quarry` of some USGS files, is kept, with its type missing; ObsPy leaves such events out.
 - The channels without coordinates that a StationXML file holds are named in one `ChannelSkippedWarning`, not in one ObsPy warning each.
 - `seis citations` and `seis.citations.scan` count every use of an imported name, also where a variable has the name of the module, and don't follow an assignment to another name (`x = nll`).
+- A time outside 1677 to 2262, which the event tables cannot hold, counts as missing, and one `AdjustedWarning` names the objects. Before, such a pick or origin was left out of the tables with its arrivals, and an event with it. Programs leave out picks and origins without a time, and say so.
 
 ### Removed
 
 - The option `legacy_obspy` of the QuakeML reader and writer. ObsPy's own are `obspy.read_events(path)` and `catalog.write(path, "QUAKEML")`.
+- The option `need_origin` of `seis.core.to_tables`, `seis.core.tables.ESSENTIAL_TIMES` and the warning `TimeOutOfRangeWarning`, now an `AdjustedWarning`.

@@ -233,7 +233,7 @@ def make_detectors(
         raise ValueError(f"n_dimensions: must be at least 1, got {n_dimensions}")
     alike = {"max_lag": max_lag, "min_cc": min_cc}
     _xcorr.check_cluster_params(**alike)
-    tables = to_tables(catalog, need_origin=False)
+    tables = to_tables(catalog)
     picks = first_picks(timed_picks(phase_picks(tables, (phase,), arrivals=False)))
     # (in order of time, so that of the catalog does not matter)
     picks = picks.sort_values(["time", "event_id"], kind="stable")

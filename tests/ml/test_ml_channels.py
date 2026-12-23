@@ -4,20 +4,15 @@ time."""
 
 from __future__ import annotations
 
-import itertools
 import sys
 import types
 import warnings
 
 import numpy as np
 import pytest
-from hypothesis import assume, example, given
-from hypothesis import strategies as hs
 
 import seis
-from seis.core import _lanes
 from seis.pick import (
-    _channels,
     _model,
     model_characteristic,
     model_detection,
@@ -133,6 +128,42 @@ def read_of(*patches, model="phasenet", **keywords):
     return read, [str(w.message) for w in caught]
 
 
+def turns(patches, **keywords):
+    """Which instrument is annotated from when to when (s), each as if it were
+    alone: the same values at the same times (to a microsecond)."""
+    call = {"model": "phasenet", "weights": "synthetic", **keywords}
+
+    def annotated(patches):
+        found = model_characteristic(seis.Spool(patches), **call)
+        return [(p.get_array("time").astype("int64"), p.data) for p in found]
+
+    out = []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        alone = {
+            code: annotated([p for p in patches if channels_of(p)[0][:-1] == code])
+            for code in {channels_of(p)[0][:-1] for p in patches}
+        }
+        both = annotated(patches)
+    for time, data in both:
+        found = []
+        for code, own in alone.items():
+            for at, values in own:
+                k = np.searchsorted(at, time[0] - 1000)
+                same = values[:, k : k + len(time)]
+                if same.shape == data.shape and np.array_equal(same, data):
+                    assert abs(at[k : k + len(time)] - time).max() <= 1000
+                    found.append(code)
+        [code] = found
+        first, last = (time[[0, -1]] - T0.astype("int64")) / S
+        out.append((code, round(first, 3), round(last, 3)))
+    return sorted(out, key=lambda turn: turn[1])
+
+
+def channels_of(patch):
+    return patch.get_array("channel").tolist()
+
+
 @pytest.mark.parametrize("model", ["phasenet", "eqtransformer"])
 def test_channels_at_low_rates_are_left_out(synthetic, model):
     slow = records(HH, rate=1.0, station="B")
@@ -172,116 +203,115 @@ def test_which_instrument_comes_first(best, rate, other, slower):
     assert f": XX.A. ({best[0][:2]}, {other[0][:2]})" in said
 
 
-def test_the_other_instrument_is_read_where_the_first_has_no_record():
-    """And for the seconds at the ends of a stretch that the model does not
-    predict: 2.5 s at either end of a window of PhaseNet, 5 s of
-    EQTransformer."""
-    hh = records(HH, 100, 200) + records(HH, 200, 250) + records(HH, 400, 900)
-    bh = records(BH, 0, 600, 40.0) + records(BH, 600, 800, 40.0)
-    for model, blind in (("phasenet", 5), ("eqtransformer", 10)):
-        read, [said] = read_of(*bh, *hh, model=model)
-        assert "XX.A. (HH, BH)" in said
-        of_hh = [r[1:] for r in read if r[0] == "HHZ"]
-        assert of_hh == [(100, 199.99), (200, 249.99), (400, 899.99)]
-        want = [(0, 100 + blind), (249.99 - blind, 400 + blind)]
-        for channel in BH:
-            parts = [r[1:] for r in read if r[0] == channel]
-            # (to the sample, which is 25 ms)
-            assert np.allclose(parts, want, atol=0.0251, rtol=0)
-    read, _ = read_of(*bh, *hh, blinding=(0, 0))
-    assert ("BHZ", 0.0, 99.975) in read
+def test_the_other_instrument_is_picked_where_the_first_is_not(synthetic):
+    """In a gap, and for the seconds at the ends of a record that the model does
+    not predict: 2.5 s of PhaseNet, 5 s of EQTransformer. However short the gap
+    is, the other is read for whole windows around it (seis issue #146)."""
+    hh = [(100, 200), (200, 250), (270, 400), (401, 600), (700, 900)]
+    hh = [r for a, b in hh for r in records(HH, a, b)]
+    bh = records(BH, 0, 600, 40.0) + records(BH, 600, 1000, 40.0)
+    for model, blind in (("phasenet", 2.5), ("eqtransformer", 5.0)):
+        want = [
+            ("BH", blind, 99.99 + blind),
+            ("HH", 100 + blind, 249.99 - blind),
+            ("BH", 250 - blind, 269.99 + blind),
+            ("HH", 270 + blind, 399.99 - blind),
+            ("BH", 400 - blind, 400.99 + blind),
+            ("HH", 401 + blind, 599.99 - blind),
+            ("BH", 600 - blind, 699.99 + blind),
+            ("HH", 700 + blind, 899.99 - blind),
+            ("BH", 900 - blind, 999.99 - blind),
+        ]
+        assert turns(bh + hh, model=model) == want
+    # (no more than a part of a window is picked of BH)
+    [*_, (_, first, last)] = turns(bh + hh[:3], blinding=(0, 0))
+    assert (first, last) == (200, 999.99)
+
+
+def test_a_component_that_is_missing_for_a_while(synthetic):
+    """The other instrument has more of them there."""
+    bh = records(BH, rate=40.0)
+    hh = [record("HHZ", 0, 100), record("HHZ", 180, 300), *records(HH[1:])]
+    want = [("HH", 2.5, 99.99), ("BH", 100, 179.99), ("HH", 180, 297.49)]
+    assert turns(bh + hh) == want
+    # (one that has as few, and is slower, is not read there)
+    assert turns(bh[1:] + hh) == [("HH", 2.5, 297.49)]
 
 
 def test_the_choice_by_the_rates_that_files_state(synthetic):
-    """All instruments of a station on a clock that is 5 s a day late."""
+    """Instruments of a station on a clock that is 5 s a day late: a time is
+    what it was, not what the clock says."""
     hh = records(HH, 100, 400, 99.994, stated=100.0)
     bh = records(BH, 0, 600, 39.9976, stated=40.0)
     other = records(("HNZ", "HNN", "HNE"), 0, 600, 199.988, stated=200.0)
     read, [said] = read_of(*other[:1], *bh, *hh)
-    assert "XX.A. (HH, BH, HN)" in said
-    spans = {c: [r[1:] for r in read if r[0] == c] for c in ("HHZ", "BHZ", "HNZ")}
-    want = {"HHZ": [(100, 400)], "BHZ": [(0, 105), (395, 600)], "HNZ": []}
-    for channel, parts in spans.items():
-        assert np.allclose(parts, want[channel], atol=0.05, rtol=0)
-    [alone] = silent(model_characteristic, seis.Spool(hh), weights="synthetic")
-    with pytest.warns(ChannelSkippedWarning):
-        both = model_characteristic(seis.Spool(bh + hh), weights="synthetic")
-    _, among, _ = sorted(both, key=lambda p: p.get_array("time")[0])
-    assert np.array_equal(among.data, alone.data)
-    apart = among.get_array("time") - alone.get_array("time")
-    # (seis-ml takes the differences of times in whole microseconds, as ObsPy)
-    assert np.abs(apart.astype("int64")).max() <= 1000
+    assert "XX.A. (BH, HH, HN)" in said
+    # (HN has one component, so nothing of it is read)
+    assert {c for c, *_ in read} == {*BH, *HH}
+    late = 1 / (1 - 6e-5)
+    [before, among, after] = turns(bh + hh)
+    want = [("BH", 2.5 * late, 102.5), ("HH", 100 + 2.5 * late, 397.5)]
+    want.append(("BH", 397.5, 600 - 2.5 * late))
+    for got, (code, first, last) in zip([before, among, after], want, strict=True):
+        assert got[0] == code
+        assert np.allclose(got[1:], (first, last), atol=0.03, rtol=0)
 
 
 @pytest.mark.parametrize(
-    ("model", "window"), [("phasenet", 30.01), ("eqtransformer", 60)]
+    ("model", "window", "blind"), [("phasenet", 30.01, 2.5), ("eqtransformer", 60, 5)]
 )
-def test_records_shorter_than_a_window_take_over_nothing(model, window):
-    """Triggered records that the model cannot pick: the other is read there."""
+def test_records_shorter_than_a_window_take_over_nothing(
+    synthetic, model, window, blind
+):
+    """Triggered records that the model cannot pick: the other is picked there."""
     bh = records(BH, rate=40.0)
-    alone = [r for r in read_of(*bh)[0] if r[0] == "BHZ"]
     for length, taken in ((window - 0.01, False), (window, True)):
         hh = records(HH, 120, 120 + length)
+        got = [code for code, *_ in turns(bh + hh, model=model)]
+        assert got == (["BH", "HH", "BH"] if taken else ["BH"])
         read, said = read_of(*bh, *hh, model=model)
-        assert ([r for r in read if r[0] == "BHZ"] == alone) is not taken
         # (it is given too, so that the warning on it comes)
         assert {c for c, *_ in read} == {*BH, *HH} and len(said) == taken
 
 
-def test_files_that_follow_each_other_are_one_record():
-    """Ten files of 12 s, one of which lacks in one channel."""
+def test_files_that_follow_each_other_are_one_record(synthetic):
+    """Ten files of 12 s, the last of which lacks in one channel."""
     hh = [record(c, 100 + 12 * k, 112 + 12 * k) for c in HH for k in range(10)]
-    read, _ = read_of(*records(BH, rate=40.0), *hh[:-1])
-    assert len([c for c, *_ in read if c in HH]) == 29
-    assert [r[1:] for r in read if r[0] == "BHZ"] == [(0, 104.975), (215, 299.975)]
+    want = [("BH", 2.5, 102.49), ("HH", 102.5, 207.99), ("BH", 208, 297.49)]
+    assert turns(records(BH, rate=40.0) + hh[:-1]) == want
 
 
-def test_a_rest_shorter_than_a_window_is_not_read(synthetic):
-    """19 s before, between and after two records: the warning says for how long
-    nothing is picked that the other alone would give."""
-    hh = records(HH, 19, 130) + records(HH, 149, 281)
-    read, [said] = read_of(*records(BH, rate=40.0), *hh)
+def test_an_instrument_that_is_not_needed_is_not_read():
+    """Another comes first all the time."""
+    read, [said] = read_of(*records(HH), *records(BH, 10, 200, 40.0))
+    assert {c for c, *_ in read} == set(HH) and "XX.A. (HH, BH)" in said
+    # Its records cannot be one: no matter.
+    unlike = [record("BHZ", 10, 100, 40.0), record("BHZ", 100, 200, 50.0)]
+    read, _ = read_of(*records(HH), *unlike)
     assert {c for c, *_ in read} == set(HH)
-    # (19 s, and the 2.5 s of a record that the model does not predict)
-    assert "XX.A. (HH, BH; 62 s not picked)" in said
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", ModelDataSkippedWarning)
-        warnings.simplefilter("ignore", ChannelSkippedWarning)
-        both = seis.Spool(records(BH, rate=40.0) + hh)
-        got = model_pick(both, weights="synthetic", p_threshold=0.05)
-    assert same(got, model_pick(seis.Spool(hh), weights="synthetic", p_threshold=0.05))
-
-
-def test_the_seconds_not_picked_are_counted_once():
-    """Beside two instruments at rest, and of one that has a window elsewhere."""
-    hh = records(HH, 0, 100) + records(HH, 110, 200) + records(HH, 260, 400)
-    others = records(BH, 0, 400, 40.0) + records(("HNZ", "HNN", "HNE"), 0, 150)
-    _, [said] = read_of(*hh, *others)
-    assert "XX.A. (HH, HN, BH; 15 s not picked)" in said
-    _, [said] = read_of(*hh[:3], *hh[6:], *others)
-    assert said.endswith("XX.A. (HH, HN, BH)")
+    with pytest.raises(ValueError, match=r"XX\.A\.\.BHZ.*sampling rate"):
+        read_of(*records(HH, 50, 300), *unlike)
 
 
 def test_channels_of_one_letter():
     patches = records("ZNE", 0, 100) + records(BH, 0, 300, 40.0)
     read, [said] = read_of(*patches)
-    assert {c for c, *_ in read} == {*"ZNE", *BH} and "XX.A. (E/N/Z, BH)" in said
+    assert {c for c, *_ in read} == {*"ZNE", *BH} and "XX.A. (BH, E/N/Z)" in said
 
 
 def test_records_at_odds_are_named(synthetic):
-    """Nobody is read for them: the choice sees the times, not the samples."""
+    """The other instrument is picked for them."""
     hh = records(HH, 0, 100) + records(HH, 90, 200, seed=1) + records(HH, 210, 300)
-    both = seis.Spool(records(BH, rate=40.0) + hh)
+    both = records(BH, rate=40.0) + hh
     for find in (model_pick, model_characteristic):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            found = find(both, weights="synthetic")
+            find(seis.Spool(both), weights="synthetic")
         of = [w for w in caught if w.category is ModelDataSkippedWarning]
         [said] = [str(w.message) for w in of]
         assert said.startswith("3 channel(s) had overlapping records that disagreed")
         assert all(f"XX.A..{c} (200 s)" in said for c in HH)
-    starts = [p.get_array("time")[0] for p in found]
-    assert starts == [T0 + np.timedelta64(212_500, "ms")]
+    assert turns(both) == [("BH", 2.5, 212.49), ("HH", 212.5, 297.49)]
 
 
 def test_stations_apart_are_left_alone():
@@ -301,12 +331,13 @@ def test_instruments_are_never_in_one_window(synthetic, tmp_path, kind):
     """Each is annotated as if it were alone, whatever the waveforms are in."""
     hh, bh = records(HH, 100, 220), records(BH, 0, 300, 40.0)
     call = dict(weights="synthetic", stacking="max")
-    first, last = (T0 + np.timedelta64(ms, "ms") for ms in (104_990, 214_990))
-    cut = [p.select(time=(None, first)) for p in bh]
-    cut += [p.select(time=(last, None)) for p in bh]
-    want = {}
-    for alone in (cut, hh):
-        want |= rows_of(model_characteristic(seis.Spool(alone), **call))
+    first, last = (T0 + np.timedelta64(ms, "ms") for ms in (102_500, 217_500))
+    [of_hh] = model_characteristic(seis.Spool(hh), **call)
+    [of_bh] = model_characteristic(seis.Spool(bh), **call)
+    grid = of_bh.get_array("time")
+    before = of_bh.select(time=(0, int((grid < first).sum())), samples=True)
+    after = of_bh.select(time=(int((grid < last).sum()), None), samples=True)
+    want = rows_of([before, of_hh, after])
     spool = seis.Spool(bh + hh)
     if kind == "patch":
         data = np.concatenate([p.data for p in bh])
@@ -319,7 +350,7 @@ def test_instruments_are_never_in_one_window(synthetic, tmp_path, kind):
             part.write(tmp_path / f"{k}.mseed", "mseed")
         spool = seis.spool(sorted(tmp_path.glob("*.mseed")))
     waveforms = spool.to_obspy() if kind == "traces" else spool
-    with pytest.warns(ChannelSkippedWarning, match=r"XX\.A\. \(HH, BH\)"):
+    with pytest.warns(ChannelSkippedWarning, match=r"XX\.A\. \(BH, HH\)"):
         got = rows_of(model_characteristic(waveforms, **call))
     assert got.keys() == want.keys() and len(want) == 9
     assert all(np.array_equal(got[k], want[k]) for k in want)
@@ -369,7 +400,7 @@ ANNOTATED = {
     "wide blinding in a long record": (
         [record("HNZ"), record("HHZ", 100, 131)],
         dict(blinding=(8, 8)),
-        [(8, 107.49), (108, 122.99), (123.52, 291.99)],
+        [(8, 107.99), (108, 122.99), (123, 291.99)],
     ),
     **{
         f"from {rate:g} Hz on to 100 Hz": (
@@ -401,115 +432,6 @@ def test_each_time_is_annotated_once(synthetic, case):
             first = (start - int(T0.astype("int64"))) / S
             spans.append((first, first + (len(rows[start, name]) - 1) / 100))
     assert np.array(spans).round(3).tolist() == [list(x) for x in want]
-
-
-def at_odds(drawn):
-    """The instruments with records of one channel that overlap and are not, or
-    not always, taken to be the same samples: those beside each other's samples,
-    and in a channel of several rates, where the first record of all says what
-    is (PORTING.md, 10)."""
-    rates = {c: {r for d, _, _, r in drawn if d == c} for c, *_ in drawn}
-    spans = [(c, a, a + round(max(n, 2 / r) * r) / r, r) for c, a, n, r in drawn]
-    return {
-        c[:2]
-        for (c, a, end, r), (d, b, *_) in itertools.permutations(spans, 2)
-        if c == d and a <= b < end and (len(rates[c]) > 1 or (b - a) * r % 1)
-    }
-
-
-@example([("HHZ", 0, 1, 0.5), ("HHZ", 0, 69, 1.0), ("BHZ", 0, 45, 1.0)], 11, False)
-@example(
-    [
-        ("HHZ", 98, 134, 0.5),
-        ("HHZ", 229, 1, 0.5),
-        ("BHZ", 232, 45, 1.0),
-        ("ELZ", 47, 51, 0.5),
-    ],
-    0,
-    False,
-)
-@example([("HHZ", 0, 45, 1.0), ("ELZ", 0, 101, 1.25)], 0, False)
-@example(
-    [
-        ("HHZ", 0, 1, 0.5),
-        ("HHZ", 91, 68, 2.0),
-        ("BHZ", 0, 46, 0.5),
-        ("ELZ", 0, 112, 0.5),
-    ],
-    0,
-    False,
-)
-@given(
-    hs.lists(
-        hs.tuples(
-            hs.sampled_from(["HHZ", "HHN", "BHZ", "ELZ"]),
-            hs.integers(0, 600),
-            hs.integers(1, 300),
-            hs.sampled_from([0.5, 1.0, 1.0, 1.25, 2.0]),
-        ),
-        min_size=1,
-        max_size=12,
-    ),
-    hs.integers(0, 20),
-    hs.booleans(),
-)
-def test_one_instrument_at_each_time(drawn, blind, strict):
-    """Any records (start and length in s), for a model at 1 Hz."""
-    window = 45
-    _, _, entry = weights._entry("phasenet", "original")
-    entry = entry | dict(in_samples=window, sampling_rate=1.0, component_order="ZN")
-    values = entry["defaults"] | dict(overlap=0, blinding=(blind, blind), strict=strict)
-    pipeline = _model._pipeline(entry, values)
-    lanes = _lanes.lanes(
-        seis.Spool([record(c, a, a + max(n, 2 / r), r) for c, a, n, r in drawn])
-    )
-
-    def annotated(lanes):
-        """When each instrument is, from the first sample to the last."""
-        out = {c: np.zeros(1000 * 4) for c in ("HH", "BH", "EL")}
-        for code, at in out.items():
-            of = lanes.take(np.array([c[:2] == code for c in lanes.channel], bool))
-            given = of, of.rate, of.start, of.npts
-            found = np.stack(_channels._stretches(*given, pipeline), axis=1)
-            for a, b in (found - T0.astype("int64")) / S:
-                at[round(4 * (a + blind)) : round(4 * (b - 1 - blind)) + 1] += 1
-        return out
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        try:
-            alone = annotated(lanes)
-        except ValueError:  # (records of one channel that follow at another rate)
-            assume(False)
-        try:
-            read = _channels.one_at_a_time(lanes, lanes.rate, lanes.start, pipeline)
-            together = annotated(read)
-        except ValueError:  # (what is left of two records at odds may follow so)
-            assert at_odds(drawn)
-            return
-    assert np.sum([*together.values()], axis=0).max() <= 1
-    # Records of one channel at odds are left out whole. What the cut leaves of
-    # one no longer overlaps the other, and is read: more than alone.
-    sound = {c[:2] for c, *_ in drawn} - at_odds(drawn)
-    for code in sound:
-        at = alone[code]
-        if max(r for c, _, _, r in drawn if c[:2] == code) > 1:
-            # A record is resampled from where it is cut, so its last sample at
-            # the model's rate may lie up to a sample later, within the record.
-            at = np.maximum(at, np.roll(at, 3))
-        assert (together[code] <= at).all()
-    # What nobody is read for is the rest of a record shorter than a window. One
-    # whose samples are not the model's loses up to one of them at either end.
-    sure = np.any([alone[code] for code in sound], axis=0)
-    lost = sure & ~np.any([*together.values()], axis=0)
-    off = [1 / r for c, _, _, r in drawn if c[:2] in sound and r not in (1, 2)]
-    longest = window + 2 * blind + 2 * max(off, default=0)
-    assert max((b - a for a, b in runs(lost)), default=0) <= 4 * longest
-
-
-def runs(mask):
-    edges = np.flatnonzero(np.diff(np.concatenate([[0], mask, [0]])))
-    return list(zip(edges[::2], edges[1::2], strict=True))
 
 
 # ------------------------------------------------------------ SeisBench models

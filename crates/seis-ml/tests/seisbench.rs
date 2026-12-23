@@ -313,7 +313,7 @@ fn check(c: &Case, parallel: bool) {
         classes: c.classes,
         parallel,
     };
-    let out = annotate(traces(c), &c.ids, spec, params, &net)
+    let out = annotate(traces(c), &c.ids, &[], spec, params, &net)
         .unwrap_or_else(|e| panic!("{}: {e}", c.name));
     assert_eq!(
         out.annotations.len(),
@@ -407,6 +407,7 @@ fn pieces_match_too() {
                 spans.clone(),
                 &dtypes,
                 &c.ids,
+                &[],
                 spec,
                 params,
                 &c.rules,
@@ -456,7 +457,14 @@ fn any_number_of_threads_gives_the_same() {
                         classes: c.classes,
                         parallel: true,
                     };
-                    let out = annotate(traces(c), &c.ids, spec, c.params.as_ref().unwrap(), &net);
+                    let out = annotate(
+                        traces(c),
+                        &c.ids,
+                        &[],
+                        spec,
+                        c.params.as_ref().unwrap(),
+                        &net,
+                    );
                     format!("{out:?}")
                 })
                 .collect()

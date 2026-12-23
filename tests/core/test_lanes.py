@@ -433,17 +433,6 @@ class TestParts:
         lanes.samples(3)
         assert set(lanes._computed) == {1}
 
-    def test_stretches_of_stretches(self):
-        patch = seis.Patch.from_timeseries(
-            np.arange(20.0), start="2024-01-01", step=1.0, channel="XX.A..HHZ"
-        )
-        lanes = _lanes.lanes(patch)
-        for first, count in [(5, 10), (2, 3)]:
-            lanes = lanes.stretches(*np.array([[0], [first], [count]]))
-        assert lanes.samples(0).tolist() == [7, 8, 9]
-        assert (lanes.times([0]).astype(np.int64) == lanes.start).all()
-        assert lanes.take(np.array([0])).samples(0).tolist() == [7, 8, 9]
-
 
 class TestCodes:
     def test_other_patches(self):

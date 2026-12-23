@@ -102,8 +102,6 @@ class Lanes:
     #: The patch of the spool, and the row of it.
     patch: np.ndarray
     row: np.ndarray
-    #: Of `stretches()` the sample of the row that is the lane's first.
-    first: np.ndarray | None = None
 
     def __init__(self, columns: dict, grids: Any, of: Spool | list[Patch], lone: bool):
         vars(self).update(columns)
@@ -141,8 +139,6 @@ class Lanes:
 
     def samples(self, lane: int) -> np.ndarray:
         """The samples of a lane as they are stored, a read-only view."""
-        if self.first is not None:
-            return self.read([lane], [0], [self.npts[lane]])[0]
         p, row = int(self.patch[lane]), int(self.row[lane])
         if not self._holds(p, row, row + 1):
             self._block(p)
@@ -190,19 +186,15 @@ class Lanes:
         self._loose.discard(p)
         return self._blocks[p]
 
-    def read(self, lane, first, count) -> list[np.ndarray]:
+    def read(self, lane, first, count, again=True) -> list[np.ndarray]:
         """``count[i]`` samples from sample ``first[i]`` on of lane
         ``lane[i]``, as they are stored. Of a file only those are read, and
-        nothing is kept but what a step made (`_patch()`)."""
+        nothing is kept but what a step made (`_patch()`): of a patch of which
+        no lane is read ``again`` soon only until its samples are copied, as they
+        may be a small part of it."""
         lane = np.asarray(lane, dtype=np.int64)
-        done: set[int] = set()
-        if self.first is not None:
-            # A stretch may be a small part of what a step makes: patches whose
-            # stretches all end here are let go one by one, not after the read.
-            ends = lane[np.add(first, count) == self.npts[lane]]
-            others = np.delete(self.patch, ends).tolist()
-            done = {*self.patch[ends].tolist()}.difference(others)
-            first = self.first[lane] + first
+        again = self.patch[lane[np.broadcast_to(again, len(lane))]]
+        done = {*self.patch[lane].tolist()}.difference(again.tolist())
         of_patch: dict[tuple[int, int, int], list[int]] = {}
         wanted = zip(self.patch[lane].tolist(), first, count, strict=True)
         for i, (p, begin, n) in enumerate(wanted):
@@ -242,10 +234,8 @@ class Lanes:
         else an array per lane. Views where the patch holds them so, else
         one copy.
         """
-        rows: Iterable[np.ndarray] = map(self.samples, range(len(self)))
-        if self.first is not None:
-            rows = self.read(np.arange(len(self)), 0 * self.npts, self.npts)
-        elif len(self) and (self.patch == self.patch[0]).all():
+        rows = map(self.samples, range(len(self)))
+        if len(self) and (self.patch == self.patch[0]).all():
             first, block = self._block(int(self.patch[0]))
             if np.array_equal(self.row - first, np.arange(len(block))):
                 return np.ascontiguousarray(block, dtype=np.float64)
@@ -356,20 +346,6 @@ class Lanes:
         # (the lanes of one patch have its times, so there is one)
         return out[0] if out else _like(self._spool[0], np.arange(0), [], {})
 
-    def stretches(self, lane, first, count) -> Lanes:
-        """``count[i]`` samples from sample ``first[i]`` on of lane
-        ``lane[i]`` as lanes, in the order of `pieces()`, to read: they stay in
-        their patches, so not to make patches of (`like()`, `cut()`)."""
-        begin = first if self.first is None else self.first[lane] + first
-        order = np.lexsort((self.row[lane], count, begin, self.patch[lane]))
-        lane, first, begin, count = (x[order] for x in (lane, first, begin, count))
-        out = self.take(lane)
-        ends = {"start": first, "end": first + count - 1}
-        times = {k: self.times(at, lane).astype(np.int64) for k, at in ends.items()}
-        vars(out).update(times, npts=count, first=begin)
-        out._columns = tuple(dict.fromkeys((*self._columns, "first")))
-        return out
-
     def _piece(self, whole: Patch, pieces: list[Piece]) -> Patch:
         """These stretches of one patch, of the same times."""
         of, rows = [x.lane for x in pieces], self.row[[x.lane for x in pieces]]
@@ -454,8 +430,6 @@ class Lanes:
         ``lanes[i]`` (of each lane, without), as the patch labels them; NaT
         for an index below 0."""
         index = np.asarray(index, dtype=np.int64)
-        if self.first is not None:
-            index = np.where(index < 0, index, index + self.first[lanes])
         return self._grids.times(self.patch[lanes], index).view("datetime64[ns]")
 
     # -------------------------------------------------------------- codes

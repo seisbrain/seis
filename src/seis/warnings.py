@@ -145,12 +145,10 @@ class ChannelSkippedWarning(SkippedWarning):
     Channels left out: those without a channel code by `seis.pick.trigger()`,
     `filterpicker()`, `baer()` and `model_pick()`, which pick by component, the
     last letter of the code; by `model_pick()` also those sampled at 2 Hz or
-    less, and all but one instrument where a station has several at the same
-    time (the first named where it can, with the seconds in which none is
-    picked); by `seis.waveform.rotate()` those without the other components at
-    the same times, or without an orientation; and by `seis.spool()`, so by
-    every function of an ObsPy stream, log channels (text, or a sampling rate
-    of 0 Hz).
+    less, and at each time all but one instrument where a station has several;
+    by `seis.waveform.rotate()` those without the other components at the same
+    times, or without an orientation; and by `seis.spool()`, so by every
+    function of an ObsPy stream, log channels (text, or a sampling rate of 0 Hz).
     """
 
 

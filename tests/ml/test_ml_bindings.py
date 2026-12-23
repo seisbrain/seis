@@ -347,7 +347,8 @@ def pick(read=None, **changes):
     del args["calib"]
     asked = []
 
-    def plain(trace, first, count):
+    def plain(trace, first, count, again):
+        assert again.dtype == bool and len(again) == len(trace)
         asked.append((trace, first, count))
         parts = zip(trace, first, count, strict=True)
         return [data[k][a : a + n] for k, a, n in parts]
@@ -373,47 +374,59 @@ def test_pick_asks_for_its_samples():
     assert out["short_fragments"] is False and out["both_horizontals"] == []
 
 
-def test_stretches_are_where_it_annotates():
-    """Two records of a station 30 samples apart, and one too short."""
-    start = T0 + np.array([0, 40_300, 0]) * 10**7
+def test_shares_say_what_is_annotated():
+    """Of two instruments, one of which has a gap, and one alone."""
     args = dict(
-        sampling_rate=np.full(3, 100.0),
-        start=np.array(start, dtype=np.int64),
-        trace_network=["XX"] * 3,
-        trace_station=["A", "A", "B"],
-        trace_location=[""] * 3,
-        trace_channel=["HHZ", "HHN", "HHZ"],
-        dtype=np.full(3, 12, dtype=np.int64),
+        sampling_rate=np.full(5, 100.0),
+        start=T0 + np.array([0, 20_000, 0, 0, 0], dtype=np.int64) * 10**7,
+        trace_network=["XX"] * 5,
+        trace_station=["A"] * 4 + ["B"],
+        trace_location=[""] * 5,
+        trace_channel=["HHZ", "HHZ", "ENZ", "ELZ", "HHZ"],
+        dtype=np.full(5, 12, dtype=np.int64),
     )
-    npts = np.array([40_270, 3001, 3000])
-    found = _ml.stretches(npts=npts, **args, **SPEC)
-    assert found["npts"].tolist() == [40_270, 3001]
-    assert found["start"].tolist() == start[:2].tolist()
+    npts = np.array([18_000, 20_000, 40_000, 30_000, 9])
+    spec = SPEC | {"blinding": (250, 250)}
+    found = _ml.shares(npts=npts, **args, **spec)
+    assert found["read"].tolist() == [True, True, False, True, True]
+    alone, chosen = [370, 370, 395, 295, np.nan], [370, 370, 0, 25, np.nan]
+    np.testing.assert_allclose(found["alone"], alone)
+    np.testing.assert_allclose(found["chosen"], chosen)
     traces = [np.random.default_rng(k).standard_normal(n) for k, n in enumerate(npts)]
-    spec = SPEC | {"blinding": (0, 0)}
-    out = _ml.annotate(NET, traces, calib=np.ones(3), **args, **spec)
-    assert {len(x) for x in out["data"]} == {40_270, 3001}
+    out = _ml.annotate(NET, traces, calib=np.ones(5), **args, **spec)
+    seconds = dict.fromkeys(["HH", "EL"], 0.0)
+    of = zip(out["instrument"].to_pylist(), out["label"], out["data"], strict=True)
+    for code, label, data in of:
+        seconds[code] += len(data) / 100 * (label == 0)
+    assert seconds == pytest.approx({"HH": 370, "EL": 25})
+    # The clock of HH was slow: the gap was a hundredth longer than it says.
+    counted = args["start"] - T0
+    ends = counted + npts * 10**7
+    when = [np.where(np.arange(5) < 2, t + t // 100, t) + T0 for t in (counted, ends)]
+    found = _ml.shares(npts=npts, recorded=tuple(when), **args, **spec)
+    np.testing.assert_allclose(found["chosen"][3], 25.25)
     for changes, match in [
         (dict(npts=npts[:2]), "npts"),
         (dict(npts=-npts), r"npts\[0\]"),
         (dict(in_samples=0), "in_samples"),
-        (dict(sampling_rate=np.full(3, np.nan)), "sampling rate"),
+        (dict(sampling_rate=np.full(5, np.nan)), "sampling rate"),
+        (dict(recorded=(when[0], when[1][:2])), "recorded"),
     ]:
         with pytest.raises(ValueError, match=match):
-            _ml.stretches(**{"npts": npts, **args, **SPEC, **changes})
+            _ml.shares(**{"npts": npts, **args, **spec, **changes})
 
 
 def test_pick_checks_what_is_read():
     x = np.zeros(20_000)
     for read, match in [
-        (lambda k, a, n: [x], "3 pieces of traces were asked for, not 1"),
-        (lambda k, a, n: [x[: n[0] - 1]] * 3, r"samples of trace \d were asked for"),
-        (lambda k, a, n: [x[: n[0]].astype("f4")] * 3, "float64"),
+        (lambda k, a, n, _: [x], "3 pieces of traces were asked for, not 1"),
+        (lambda k, a, n, _: [x[: n[0] - 1]] * 3, r"samples of trace \d were asked for"),
+        (lambda k, a, n, _: [x[: n[0]].astype("f4")] * 3, "float64"),
     ]:
         with pytest.raises(ValueError, match=match):
             pick(read)
     with pytest.raises(ZeroDivisionError):  # (as any error of the reader)
-        pick(lambda k, a, n: 1 / 0)
+        pick(lambda k, a, n, _: 1 / 0)
     for changes, match in [
         (dict(longest=-1), "longest"),
         (dict(rules=[(0, -0.2, "pick")]), "threshold"),

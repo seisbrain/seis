@@ -287,7 +287,7 @@ def _plain(lanes: _lanes.Lanes, model) -> tuple[obspy.Stream, Clocks]:
     """
     import obspy
 
-    clocks = Clocks(lanes, getattr(model, "sampling_rate", None))
+    clocks = Clocks(lanes, getattr(model, "sampling_rate", None), by_station=True)
     codes = {name: column.tolist() for name, column in lanes.codes().items()}
     traces = []
     for k in range(len(lanes)):

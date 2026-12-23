@@ -36,28 +36,32 @@ pub struct TraceId {
 }
 
 impl TraceId {
-    /// What is picked on its own: ``NET.STA.LOC`` and the channel code
-    /// without the component. (SeisBench's key is ``NET.STA.LOC``, so that
-    /// channels of two instruments there overwrite each other.)
+    /// ``NET.STA.LOC``: where one instrument is picked at each time.
+    #[must_use]
+    pub fn site(&self) -> String {
+        format!("{}.{}.{}", self.network, self.station, self.location)
+    }
+
+    /// The channel code without the component.
+    #[must_use]
+    pub fn instrument_code(&self) -> &str {
+        let mut code = self.channel.chars();
+        code.next_back();
+        code.as_str()
+    }
+
+    /// What is annotated on its own: the instrument at its site. (SeisBench's
+    /// key is ``NET.STA.LOC``, so that channels of two instruments there
+    /// overwrite each other.)
     #[must_use]
     pub fn instrument(&self) -> String {
-        let mut id = self.dotted();
-        if !self.channel.is_empty() {
-            id.pop();
-        }
-        id
+        format!("{}.{}", self.site(), self.instrument_code())
     }
 
     /// ``NET.STA.LOC.CHA``, ObsPy's ``trace.id``.
     #[must_use]
     pub fn dotted(&self) -> String {
-        let Self {
-            network,
-            station,
-            location,
-            channel,
-        } = self;
-        format!("{network}.{station}.{location}.{channel}")
+        format!("{}.{}", self.site(), self.channel)
     }
 
     /// The last character of ``NET.STA.LOC.CHA`` (``trace.id[-1]``), the

@@ -87,6 +87,7 @@ plt.show()
 | `max_station_distance` | 120000 | Largest source-station distance (m). |
 | `bad_fraction` | 0.1 | Assumed fraction of wrong polarities. |
 | `depth_uncertainty` | the origin's, else 1000 | Depth error (m, one standard deviation); the trials' depths vary by it. A value counts for all events. |
+| `takeoff_uncertainty` | the arrival's, else 10 | Error of the takeoff angles (degrees, one standard deviation), without velocity models. A value counts for all arrivals. |
 | `n_trials` | 30 | Monte-Carlo ray trials; the first is unperturbed. |
 | `seed` | 0 | Random seed. |
 

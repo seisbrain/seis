@@ -601,7 +601,7 @@ def test_depth_uncertainty_defaults_to_1000_m(dataset):
 
 def test_a_given_uncertainty_counts_for_all(dataset, with_arrivals):
     """Also where the arrivals and origins have their own, which count
-    without it."""
+    without it, and with `DEFAULTS`."""
     cat = to_obspy(with_arrivals.catalog)[:2]
     for event in cat:
         for arrival in event.preferred_origin().arrivals:
@@ -620,7 +620,8 @@ def test_a_given_uncertainty_counts_for_all(dataset, with_arrivals):
     for event, error in zip(cat, (300.0, None), strict=True):
         event.preferred_origin().depth_errors.uncertainty = error
     args = (cat, dataset.inventory, dataset.model)
-    for error, sigma in ((None, [300.0, 1000.0]), (5000.0, [5000.0] * 2)):
+    default = DEFAULTS["depth_uncertainty"]
+    for error, sigma in ((default, [300.0, 1000.0]), (5000.0, [5000.0] * 2)):
         inputs = focal_mechanism_inputs(*args, depth_uncertainty=error)
         assert inputs["depth_sigma"].tolist() == sigma
 
@@ -886,7 +887,7 @@ def test_defaults_come_from_rust():
     hash_names = {k for k in DEFAULTS if not k.startswith(("table_", "max_"))}
     # The catalog's ray uncertainties fill the arrays' per-observation ones.
     catalog_only = {"azimuth_uncertainty", "takeoff_uncertainty", "depth_uncertainty"}
-    assert DEFAULTS["depth_uncertainty"] == 1000.0
+    assert DEFAULTS["takeoff_uncertainty"] is DEFAULTS["depth_uncertainty"] is None
     assert catalog_only <= catalog_names - array_names
     assert hash_names - {"use_sp_ratios"} - catalog_only <= catalog_names & array_names
     assert {"max_mechanisms", "max_station_distance"} <= catalog_names & array_names
@@ -910,7 +911,9 @@ def test_docstring_parameters_match_signature(func, prefix):
     assert [name for name, _ in entries] == public
     for name, default in entries:
         if prefix + name in DEFAULTS:
-            assert default == str(DEFAULTS[prefix + name]).removesuffix(".0"), name
+            value = DEFAULTS[prefix + name]
+            want = "" if value is None else str(value).removesuffix(".0")
+            assert default == want, name
 
 
 def test_invalid_arguments(dataset):

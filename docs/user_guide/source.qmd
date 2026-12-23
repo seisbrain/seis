@@ -244,6 +244,8 @@ ML comes out 0.3 to 0.4 above Mw (2.5 and 3.5) here: ML and Mw are different sca
 
 **Noise has a magnitude too**, so a channel whose peak is less than `min_snr` (2) times that of the noise before P is left out with a `ChannelSkippedWarning`. An event with three of eight stations of noise only got an ML of 1.55 ± 2.36 without this check, and 3.40 ± 0.03 with it (3.41 without noise). A record needs at least 3 s before the P pick for it; one that starts later is not checked.
 
+**An ML of one or two stations carries their sites.** Weak events are left with the stations that read high, and come out too large; a `FewStationsWarning` names the events that lost whole stations as noise and have an ML of fewer than three ([an example](../about/source.qmd#ml-of-few-stations)). Where magnitudes are compared or counted, leave out all with so few, also those that never had more and are not named: `ml[ml.station_count >= 3]`.
+
 | `distance_correction=` | Curve |
 |---|---|
 | `"hutton_boore_1987"` (default) | Hutton & Boore (1987), southern California |

@@ -192,7 +192,7 @@ Each program's `io` module (`hypo.io`, `nll.io`, `grow.io`, `hdd.io`, `hash.io`)
 | Reader | Returns |
 |---|---|
 | `read_<file>(path=None, *, text=None)` | one file as written (raw): its own columns and codes (`hdd.io.read_events`: HypoDD's integer `id` and float `time`), in SI units, except `nll.io.read_control`, which keeps the control file's km so that `write_control` can write it back |
-| `read_inputs`, `read_<file>_inputs` | the inputs of the program's functions (analysis-ready): seis's tables and arrays, passed straight on (`hdd.relocate_tables(**hdd.io.read_inputs("hypoDD.inp"))`) |
+| `read_inputs`, `read_<file>_inputs` | the inputs of the program's functions (analysis-ready): seis's tables and arrays, passed straight on (`hdd.relocate(**hdd.io.read_inputs("hypoDD.inp"))`) |
 | `write_<file>(<data>..., path)` | writes the data to a path (atomically) or a binary file object; returns None |
 
 ```{python}

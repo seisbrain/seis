@@ -587,8 +587,10 @@ def dispersion_energy(
         The periods (s) of the filters.
     velocities : array_like of float
         The group velocities (m/s), increasing.
-    catalog, stations, distance
-        Where the sources are, as for `measure_dispersion()`.
+    catalog, stations
+        The earthquakes and the channels, as for `measure_dispersion()`.
+    distance : float or array_like, optional
+        For correlations, in place of ``stations``: how far the two are apart (m).
     wave : str, default "rayleigh"
         ``"rayleigh"`` or ``"love"``.
     settings : dict, optional

@@ -322,7 +322,9 @@ impl Solver {
             Waves::Psv => (2, size_of::<Block<6>>()),
             Waves::Sh => (1, size_of::<Block<5>>()),
         };
-        mesh.elements().count().div_ceil(L) * block + 4 * width * mesh.n_points() * size_of::<f64>()
+        // (the last block of each strip may be nearly empty)
+        let blocks = mesh.elements().count() / L + mesh.nx().min(STRIPS);
+        blocks * block + 4 * width * mesh.n_points() * size_of::<f64>()
     }
 
     /// `absorbing` tells for each of [`Side::ALL`] whether that edge of the

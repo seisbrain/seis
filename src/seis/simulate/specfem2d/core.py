@@ -74,23 +74,17 @@ BAND = 2.5
 LEAKAGE = 0.1
 
 #: The least sampling rate of a source time function over the mesh's highest
-#: frequency.
-SAMPLES = 4
+#: frequency. With so many samples the cubic spline through them changes a
+#: record by about 0.1 % at most (accelerations beside the source, less elsewhere);
+#: with 8 the images of the spectrum around the sampling rate shake the elements.
+SAMPLES = 10
 
-#: The time function between samples is a sum of sinc functions, as of a signal
-#: without anything above half the sampling rate, over so many samples on both
-#: sides, under a Kaiser window of this parameter. Up to a quarter of the
-#: sampling rate it is exact to 1e-7, and of the images of that part of the
-#: spectrum above three quarters less is left. (Those of a cubic spline are
-#: small too, but the ground answers them so well that they are up to 8 % of
-#: a record.)
-REACH, TAPER = 12, 18.0
-
-#: Memory (bytes, measured) that a run takes for each step of a named source
-#: time function, for each step or sample of the caller's own, and for each
-#: source, trace and row of motion.
-_OF_STEP, _OF_SAMPLE = 50, 200
-_OF_SOURCE, _OF_TRACE, _OF_TERM = 3000, 700, 150
+#: Memory (bytes, measured) that a run takes for each step of a source time
+#: function, for each sample of the caller's own, and for each source, trace and
+#: row of motion. A row takes less where it reads a point on the side of an
+#: element, or near another row.
+_OF_STEP, _OF_SAMPLE = 50, 220
+_OF_SOURCE, _OF_TRACE, _OF_TERM = 3000, 700, 1000
 
 
 def _ricker(t, f):
@@ -182,9 +176,10 @@ def source(
         0, ``"step"`` (a smooth rise from 0 to 1, as the moment of an
         earthquake), or your own as samples at ``sampling_rate``, the first
         at ``start``. Before them it is 0 and after them it keeps the last
-        value. `simulate()` wants at least 4 samples in a period of the mesh's
+        value. `simulate()` wants at least 10 samples in a period of the mesh's
         highest frequency, and little above that frequency in the spectrum of
-        all samples; a jump at the start counts.
+        its rate of change; a jump at the start counts. Between samples it is
+        a cubic spline.
     frequency : float, optional
         The frequency (Hz) of a named source time function: the peak of the
         Ricker wavelet's spectrum. The spectra of all three fall as
@@ -343,8 +338,8 @@ class Cable:
         return middle - half, np.minimum(middle + half, self._along()[-1])
 
     def _count(self) -> int:
-        """How many straight pieces all gauges have, before they are made: one
-        for each, and one more for each bend within."""
+        """How many straight pieces all gauges have at most, before they are
+        made: one for each, and one more for each bend within or at an end."""
         bends = self._along()[1:-1]
         first = np.ceil((bends - self.gauge_length) / self.spacing).clip(0)
         last = np.floor(bends / self.spacing).clip(None, self._channels() - 1)
@@ -565,13 +560,18 @@ def _check_samples(k: int, s: Source, fmax: float) -> None:
             f"mesh's max_frequency ({SAMPLES * fmax:g} Hz), got {s.sampling_rate:g}"
         )
     rate = np.diff(s.source_time_function, prepend=0.0)
-    n = next_fast_len(2 * len(rate), real=True)
+    # (so fine that no peak between two of its frequencies is missed)
+    n = next_fast_len(8 * len(rate), real=True)
     spectrum = np.abs(rfft(rate, n))
     above = math.floor(fmax * n / s.sampling_rate) + 1
-    if (high := spectrum[above:].max()) > LEAKAGE * spectrum.max():
+    turns = np.exp(-2j * np.pi * fmax / s.sampling_rate * np.arange(len(rate)))
+    if (
+        high := max(spectrum[above:].max(), abs(turns @ rate))
+    ) > LEAKAGE * spectrum.max():
         raise ValueError(
-            f"sources[{k}].source_time_function: its spectrum above the mesh's "
-            f"max_frequency ({fmax:g} Hz) must be below {LEAKAGE:g} of its peak, got "
+            f"sources[{k}].source_time_function: the spectrum of its rate of "
+            f"change above the mesh's max_frequency ({fmax:g} Hz) must be below "
+            f"{LEAKAGE:g} of its peak, got "
             f"{high / spectrum.max():.2g}; use a finer mesh, or smoother samples that "
             "begin near 0"
         )
@@ -583,18 +583,11 @@ def _series(s: Source, times: np.ndarray, fmax: float) -> np.ndarray:
     if isinstance(stf, str) or s.sampling_rate is None:
         f = fmax / BAND if s.frequency is None else s.frequency
         return _PULSES[str(stf)](times - s.delay, f)
-    at = (times - s.delay - s.start) * s.sampling_rate
-    before = np.floor(at).astype(np.int64)
-    part = at - before
-    out, total = np.zeros(len(at)), np.zeros(len(at))
-    for k in range(1 - REACH, REACH + 1):
-        off = k - part
-        taper = np.sqrt(np.clip(1 - (off / REACH) ** 2, 0.0, None))
-        weight = np.sinc(off) * np.i0(TAPER * taper)
-        n = before + k
-        out += weight * np.where(n < 0, 0.0, stf[n.clip(0, len(stf) - 1)])
-        total += weight
-    return out / total
+    from scipy.interpolate import CubicSpline
+
+    at, last = (times - s.delay - s.start) * s.sampling_rate, len(stf) - 1
+    between = CubicSpline(np.arange(last + 1), stf)(at.clip(0, last))
+    return np.where(at < 0, 0.0, between)
 
 
 def _inside(mesh: Mesh, x: np.ndarray, depth: np.ndarray) -> np.ndarray:
@@ -708,7 +701,7 @@ def _plan(
     _at_most("duration", len(sources) * steps, "max_values", "steps of all sources")
     own = [len(s.source_time_function) for s in sources if s.sampling_rate is not None]
     memory = size["memory"] + 8 * (len(sources) * steps + traces * samples)
-    memory += _OF_SAMPLE * max(steps, *own) if own else _OF_STEP * steps
+    memory += _OF_STEP * steps + _OF_SAMPLE * max(own, default=0)
     memory += _OF_SOURCE * len(sources) + _OF_TRACE * traces + _OF_TERM * terms
     needs = {
         "elements": size["elements"],

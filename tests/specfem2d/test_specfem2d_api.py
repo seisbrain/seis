@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -167,9 +169,12 @@ def test_what_a_run_takes(caplog):
             sf2.simulate(m, source, RECEIVERS, duration=0.5, **limit)
 
 
+#: Where another process finds this file, and seis where this one does.
+_PATH = os.pathsep.join([os.path.dirname(__file__), *sys.path])
+
 _MEMORY = """
 import numpy as np, pandas as pd
-from test_specfem2d_api import sf2, small
+from test_specfem2d_api import MODEL, sf2, small
 
 def field(name):
     with open("/proc/self/status") as f:
@@ -184,11 +189,14 @@ def smooth(n):
 own, long = smooth(1000), smooth(2_000_000)
 one = pd.DataFrame({"x": [110.0], "depth": [0.0]})
 bent = sf2.cable(np.linspace(0, 200, 5001), 0.0, spacing=1.0, gauge_length=100.0)
-for shot, receivers, duration in (
-    (sf2.source(50.0, 0.0, **push), one, 1e-3),  # (loads what is needed)
-    (sf2.source(50.0, 0.0, **push, **own), bent, 1e-3),
-    (sf2.source(50.0, 0.0, **push, **own), one, 5.0),
-    (sf2.source(50.0, 0.0, **push, **long), one, 1e-3),
+thin = sf2.mesh(sf2.section(MODEL, x=(0, 2000), bottom=250.0), max_frequency=30.0)
+slope = sf2.cable([1.0, 1999.0], [10.0, 90.0], spacing=0.1, gauge_length=30.0)
+for m, shot, receivers, duration in (
+    (m, sf2.source(50.0, 0.0, **push), one, 1e-3),  # (loads what is needed)
+    (m, sf2.source(50.0, 0.0, **push, **own), bent, 1e-3),
+    (thin, sf2.source(50.0, 0.0, **push, **own), slope, 1e-3),
+    (m, sf2.source(50.0, 0.0, **push, **own), one, 5.0),
+    (m, sf2.source(50.0, 0.0, **push, **long), one, 1e-3),
 ):
     keys = {"duration": duration, "sampling_rate": 1e3}
     needs = sf2.requirements(m, shot, receivers, **keys)["memory"]
@@ -202,16 +210,35 @@ for shot, receivers, duration in (
 
 @pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
 def test_the_memory_of_a_run_is_what_was_said():
-    """Most of it is not the mesh: many bends in every gauge, many steps, and
-    many samples of a source time function."""
+    """Most of it is not the mesh: many bends in every gauge, a cable that
+    slopes, many steps, and many samples of a source time function."""
     out = subprocess.run(
         [sys.executable, "-c", _MEMORY],
-        env={**os.environ, "PYTHONPATH": os.path.dirname(__file__)},
+        env={**os.environ, "PYTHONPATH": _PATH},
         capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
     for line in out.splitlines()[1:]:
         said, was = map(int, line.split())
-        assert 30e6 < said < 5 * was + 20e6 and was < 1.1 * said + 10e6, out
+        # (it may be more than is taken, not much less)
+        assert 30e6 < said < 10 * was and was < 1.05 * said + 5e6, out
+
+
+def test_a_flat_mesh_takes_a_block_in_each_strip():
+    """Of 8 elements, however few are used."""
+    model = velocity.layered_model([0.0], [1800.0], [900.0], density=[2000.0])
+    flat = sf2.mesh(sf2.section(model, x=(0.0, 3840.0), bottom=60.0), max_frequency=10)
+    assert flat.material.shape == (1, 64)
+    assert flat.check()["memory"] > 64 * 8 * 25 * 6 * 8
+
+
+def test_the_code_of_the_guide_runs():
+    guide = Path(__file__).parents[2] / "docs" / "user_guide" / "specfem2d.qmd"
+    blocks = re.findall(r"```\{python\}\n(.*?)```", guide.read_text("utf-8"), re.DOTALL)
+    assert len(blocks) > 4
+    names: dict = {}
+    for block in blocks:
+        if "matplotlib" not in block:
+            exec(block, names)
 
 
 def test_a_run_too_large_is_refused_before_anything_large_is_made(monkeypatch):
@@ -407,7 +434,9 @@ def largest_difference(a, b) -> float:
     return np.abs(a - b).max() / np.abs(b).max()
 
 
-@pytest.mark.parametrize(("rate", "most"), [(1000.0, 1e-6), (80.0, 2e-5), (40.0, 2e-5)])
+@pytest.mark.parametrize(
+    ("rate", "most"), [(1000.0, 1e-6), (200.0, 1e-5), (100.0, 1e-3)]
+)
 @pytest.mark.parametrize("name", ["ricker", "gaussian", "step"])
 def test_samples_are_as_good_as_a_name(name, rate, most):
     named = sf2.source(600.0, 100.0, **SHOT, source_time_function=name, delay=0.11)
@@ -475,15 +504,38 @@ def test_samples_too_fast_for_the_mesh_are_an_error(function):
         # (however long the run is)
         for duration in (0.01, 0.5, 2.0):
             with pytest.raises(
-                ValueError, match=r"sources\[0\].source_time_function: its"
+                ValueError, match=r"sources\[0\].source_time_function: the spec"
             ):
                 go(small(), source, RECEIVERS, duration=duration)
 
 
+@pytest.mark.parametrize("more", [0, 1, 2, 500])
+def test_zeros_after_a_pulse_do_not_change_its_spectrum(more):
+    t = np.arange(200) / 100
+    fast = np.hanning(200) * np.cos(2 * np.pi * 9.3 * (t - t.mean()))
+    source = sf2.source(
+        600.0, 100.0, **SHOT,
+        source_time_function=np.append(fast, np.zeros(more)), sampling_rate=100.0,
+    )  # fmt: skip
+    with pytest.raises(ValueError, match=r"below 0\.1 of its peak, got 0\.25"):
+        sf2.requirements(small(), source, RECEIVERS, duration=0.5)
+
+
+def test_nothing_moves_before_the_first_sample():
+    bell = {"source_time_function": np.hanning(31), "sampling_rate": 100.0}
+    push = sf2.source(600.0, 100.0, force=[0.0, 0.0, 1.0], delay=0.3, **bell)
+    beside = pd.DataFrame({"x": [620.0], "depth": [100.0]})
+    keys = {"duration": 0.8, "quantity": "acceleration", "sampling_rate": 200.0}
+    patch = sf2.simulate(small(), push, beside, **keys)
+    early = patch.get_array("time") <= np.datetime64(300, "ms")
+    assert early.sum() == 61
+    assert not patch.data[:, early].any()
+
+
 def test_samples_too_far_apart_are_an_error():
-    source = samples(pulse(4.0), -0.5, 0.5, 39.0)
+    source = samples(pulse(4.0), -0.5, 0.5, 99.0)
     with pytest.raises(
-        ValueError, match=r"sampling_rate: must be at least 4 .* \(40 Hz"
+        ValueError, match=r"sampling_rate: must be at least 10 .* \(100 Hz"
     ):
         sf2.simulate(small(), source, RECEIVERS, duration=0.5)
 
@@ -641,7 +693,7 @@ def test_results_do_not_depend_on_the_threads():
             env={
                 **os.environ,
                 "RAYON_NUM_THREADS": n,
-                "PYTHONPATH": os.path.dirname(__file__),
+                "PYTHONPATH": _PATH,
             },
             capture_output=True, text=True, check=True,
         ).stdout

@@ -115,7 +115,7 @@ def test_lambs_solution_is_reciprocal_to_garvins(depth):
         "vp": VP, "vs": VS, "density": RHO, "series": line_source.ricker(t, F0),
         "step": 4e-3, "explosion": False, "max_frequency": 30.0,
     }  # fmt: skip
-    x, h = [200.0, 1000.0], 0.5
+    x, h = [200.0, 1000.0], 0.1
     here, above, below = (
         line_source.half_space(x, 0.0, depth + by, **keys) for by in (0.0, -h, h)
     )
@@ -124,7 +124,7 @@ def test_lambs_solution_is_reciprocal_to_garvins(depth):
         up = line_source.garvin(
             t, x[k], depth, vp=VP, vs=VS, density=RHO, frequency=F0
         )["up"]
-        assert misfit(volume[k][None], up[None]) < 1e-4
+        assert misfit(volume[k][None], up[None]) < 1e-5
 
 
 @pytest.mark.parametrize("depth", [1.0, 300.0])

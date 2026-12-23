@@ -436,10 +436,9 @@ def mesh(
     Cut a section into elements.
 
     The rows of elements follow the layers and their lines, and the columns
-    are upright. In each layer they are at most
-    the shortest S wavelength (in a fluid, P) at ``max_frequency`` over
-    ``elements_per_wavelength`` high; all columns are as wide as the slowest
-    layer and the steepest line need. Elements with their middle in a body
+    are upright. In each layer they are at most the shortest S wavelength (in
+    a fluid, P) at ``max_frequency`` over ``elements_per_wavelength`` high; all
+    columns are as narrow as the slowest layer and the steepest line need. Elements with their middle in a body
     are of its material, and their corners are moved towards its outline, as
     far as they keep a good shape: the outline is followed to a fraction of an
     element.

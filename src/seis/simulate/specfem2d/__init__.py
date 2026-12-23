@@ -2,7 +2,8 @@
 Waves in a vertical section through the ground, by spectral elements
 (SPECFEM2D): model, mesh and solver.
 
-- `section()` is the model: the layers of a velocity model between two ends.
+- `section()` is the model: the layers of a velocity model between two ends,
+  with topography, uneven interfaces and bodies (`body()`: basins, cavities).
 - `mesh()` cuts it into elements fine enough for a highest frequency.
 - `simulate()` runs sources (`source()`) in a mesh and returns the motion at
   receivers, or the strain along a `cable()`, as a `seis.Patch`.

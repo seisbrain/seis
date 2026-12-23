@@ -350,12 +350,14 @@ reference:
       desc: Waves in a vertical section through layered ground, by spectral elements (SPECFEM2D).
       contents:
         - simulate.specfem2d.section
+        - simulate.specfem2d.body
         - simulate.specfem2d.mesh
         - simulate.specfem2d.source
         - simulate.specfem2d.cable
         - simulate.specfem2d.requirements
         - simulate.specfem2d.simulate
         - simulate.specfem2d.Section
+        - simulate.specfem2d.Body
         - simulate.specfem2d.Mesh
         - simulate.specfem2d.Source
         - simulate.specfem2d.Cable

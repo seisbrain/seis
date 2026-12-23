@@ -90,6 +90,28 @@ pressure.shape, pressure.attrs["data_units"]
 
 Pressure (Pa) is positive where the water is squeezed. In water only an explosion can act, and SH waves do not enter it. With attenuation, waves of a high frequency are faster: the velocities of the model hold at `reference_frequency`, by default `max_frequency / 2.5`, and the quality factors from a tenth of that to ten times it.
 
+## Topography, uneven layers and bodies
+
+`section()` takes the free surface and the tops of layers as tables of `x` and `depth`. Depths are below sea level, so a hill has negative ones. `body()` is a region of its own material, given by its outline: a basin, a dyke, or without velocities a cavity.
+
+```{python}
+hill = pd.DataFrame({"x": [-1200.0, 300.0, 700.0, 1100.0, 2300.0], "depth": [0.0, 0.0, -90.0, 0.0, 0.0]})
+dipping = pd.DataFrame({"x": [-1200.0, 2300.0], "depth": [150.0, 320.0]})
+around = np.linspace(0.0, 2 * np.pi, 60, endpoint=False)
+tunnel = sf2.body(700.0 + 40.0 * np.cos(around), 100.0 + 40.0 * np.sin(around))
+uneven = sf2.section(
+    model, x=(-1200.0, 2300.0), bottom=1500.0,
+    surface=hill, interfaces={1: dipping}, bodies=[tunnel],
+)
+uneven_mesh = sf2.mesh(uneven, max_frequency=20.0)
+on_the_ground = pd.DataFrame({"x": np.arange(100.0, 1301.0, 20.0)})  # no depth
+over_the_hill = sf2.simulate(uneven_mesh, shot, on_the_ground, duration=1.2)
+```
+
+Receivers without a `depth` stand on the surface; `mesh.surface(x)` tells how deep it is. A layer goes from side to side and has some thickness everywhere; make one that ends with `body()`.
+
+The mesh bends to an outline as far as its elements keep a good shape, so a corner is rounded and a body much smaller than an element is lost. Look at `mesh.material` (-1 is a cavity) with `mesh.x` and `mesh.depth`. Around a round cavity of one S wavelength across, the default mesh is 0.4 to 1.7 % off, and around a soft inclusion 2.5 to 8 %; with 3 elements per wavelength 0.1 % and 0.9 %. Bent elements also shorten the time step.
+
 ## Choose the mesh
 
 `max_frequency` sets the size of the elements, and with it the cost: twice the frequency takes four times the elements and twice the steps. The pulses of `source()` peak at `max_frequency / 2.5` unless you give a lower `frequency`.

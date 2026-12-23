@@ -165,13 +165,14 @@ GrowClust and HypoDD take one differential-time table, whoever made it: `locate.
 | Column | | Meaning |
 |---|---|---|
 | `event_id_1`, `event_id_2` | required | the two events (text ids) |
-| `network`, `station`, `location`, `channel` | required | the station; `location` and `channel` may be `""`, and are `""` where the two picks differ (for a cross-correlation measurement those of the records, of several components the first that counted) |
+| `network`, `station` | required | the station |
 | `phase` | required | `"P"` or `"S"` |
 | `dt` | required | travel time at event 1 minus travel time at event 2 (s), as measured |
-| `weight` | required | a-priori weight, not negative (HypoDD's; GrowClust does not read it) |
-| `kind` | required | `"ct"` (catalog) or `"cc"` (cross-correlation) |
+| `weight` | for HypoDD | a-priori weight, not negative; GrowClust does not read it |
+| `kind` | for HypoDD | `"ct"` (catalog) or `"cc"` (cross-correlation) |
 | `cc` | optional | correlation coefficient in [-1, 1]; NaN: none measured (catalog times, dt.cc files). A failed correlation is not a row |
 | `origin_time_correction` | optional | correction (s) to the catalog's origin times, as in HypoDD's dt.cc (OTC); NaN: none |
+| `location`, `channel` | optional | those of the picks, `""` where the two differ (for a cross-correlation measurement those of the records, of several components the first that counted) |
 | `pick_id_1`, `pick_id_2`, `travel_time_1`, `travel_time_2`, `lag`, `n_components` | provenance | the picks paired, their travel times (s), and a correlation's lag (s) and component count; kept, and used by no program (HypoDD writes given travel times to dt.ct; they must agree with `dt`) |
 
 Both relocators use `dt - origin_time_correction`, once, and both programs' dt.cc readers fill the column; `dt` itself always stays as measured. GrowClust ranks pairs by `cc`; its `fill_cc` says what a missing one counts as. CSV and Parquet keep every column of the table:

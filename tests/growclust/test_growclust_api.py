@@ -232,6 +232,17 @@ def test_wrong_calls(dataset, dts):
             )
 
 
+def test_the_table_needs_only_what_growclust_reads(dataset, dts):
+    """One written by hand, and also joined to seis's own, where pandas fills
+    the columns that it has not."""
+    args = (dataset.catalog, dataset.inventory, dataset.model)
+    base = relocate(*args, differential_times=dts, **SHIFTS)
+    few = dts[["event_id_1", "event_id_2", "network", "station", "phase", "dt", "cc"]]
+    for given in (few, pd.concat([dts[:9], few[9:]])):
+        out = relocate(*args, differential_times=given, **SHIFTS)
+        np.testing.assert_array_equal(origins(out), origins(base))
+
+
 def test_a_pair_in_both_orders_is_an_error(dataset, dts):
     """GrowClust reads each pair once. Turned as a whole a pair is the same
     data, but turned in part its times would count as two pairs."""

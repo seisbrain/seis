@@ -10,9 +10,11 @@ import pandas as pd
 
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._checks import each
+from seis.core._checks import each, require_columns
 from seis.core._keys import keys
 from seis.core._relative import (
+    DT_OPTIONAL,
+    DT_REQUIRED,
     check_differential_times,
     dt_events,
     events_table,
@@ -69,7 +71,10 @@ def inputs(tables: T.EventTables, channels: pd.DataFrame, differential_times, fi
         events["event_id"][~located],
     )
     events = events[located].reset_index(drop=True)
-    dts = check_differential_times(differential_times)
+    require_columns(differential_times, DT_REQUIRED, "differential times")
+    dts = check_differential_times(
+        differential_times.filter([*DT_REQUIRED, *DT_OPTIONAL])
+    )
     cc = _correlations(dts, fill_cc)
     station_keys = keys(dts, "network", "station")
     sites = at_sea_level(first_channels(channels, station_keys)).reset_index(drop=True)

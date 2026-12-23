@@ -39,13 +39,12 @@ One row per pair, station and phase, in the [differential-time table](io.qmd#dif
 | `network`, `station` | | Station recording both. |
 | `phase` | | P or S first arrival (`P`, `Pg`, `Sn`, ...). |
 | `dt` | s | Travel time of event 1 minus event 2, not the lag of the correlation. |
-| `kind` | | `"ct"` for times of catalogs, `"cc"` for those of cross-correlation. Functions of seis write it; add it to a table of your own: `dt.assign(kind="ct")`. |
 | `cc` | | Correlation coefficient; missing (NaN) if not measured: `fill_cc` stands for it. |
 | `origin_time_correction` | s | Optional: subtracted from `dt`, as in HypoDD's dt.cc. |
 
 : Differential-time columns GrowClust reads {tbl-colwidths="[32,8,60]"}
 
-The table's other required columns (`location`, `channel`, `weight`) are carried but not read.
+Other columns, such as HypoDD's `weight`, are not read.
 
 - **Large catalogs:** the rows grow with the square of the event density (pairs within `max_separation` times the picks they share), and GrowClust's run time with them. Lower `max_separation`, raise `min_observations` (`locate.catalog_differential_times(located, max_separation=3000.0, min_observations=8)`) and check `len(dt)` on a subset first; `hdd.ph2dt_differential_times` instead stops each event's own search for neighbours at `max_neighbors` (an event can still have more partners, which chose it in their searches).
 - **Cross-correlation times:** [measure them on waveforms](xcorr.qmd#cross-correlation-differential-times) and `pd.concat` them with the catalog times.

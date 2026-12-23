@@ -1115,10 +1115,13 @@ def test_table_and_type_errors(dataset):
         hypodd.travel_times(1, "P", 0.0, 0.0, 1.0, 1.0, 0.0, 0.0)
     with pytest.raises(TypeError, match="inplace"):
         hypodd.relocate(tables, stations, m, inplace=True, **kw)
-    with pytest.raises(ValueError, match="missing columns"):
-        hypodd.relocate(
-            tables, stations, m, differential_times=pd.DataFrame({"event_id_1": []})
-        )
+    for match, dt in (
+        ("missing columns", NO_DT[["event_id_1"]]),
+        (r"missing columns \['weight'\]", NO_DT.drop(columns="weight")),
+        (r'add \.assign\(kind="ct"\)', NO_DT.drop(columns="kind")),
+    ):
+        with pytest.raises(ValueError, match=match):
+            hypodd.relocate(tables, stations, m, differential_times=dt)
 
 
 @pytest.mark.parametrize(

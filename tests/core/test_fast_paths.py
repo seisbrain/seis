@@ -453,8 +453,6 @@ class TestDtKinds:
 
     @pytest.mark.parametrize("bad", ["CC", "catalog", 1, "", None])
     def test_unknown_kind(self, bad):
-        with pytest.raises(ValueError, match=r'add \.assign\(kind="ct"\)'):
-            relative.check_differential_times(self._table())
         with pytest.raises(ValueError, match=r"kind\[1\]: must be"):
             relative.check_differential_times(self._table(kind=["ct", bad, "cc"]))
 

@@ -13,6 +13,7 @@
   | `DEFAULTS` | the signature and `SETTINGS` |
 - GrowClust: errors in place of silent choices. A pair of events given both as A, B and as B, A; a station with times of a phase and no grid of it (its other grid was scaled by Vp/Vs); a differential time above 30 s, which was left out with a warning (`tdifmax` is fixed); grids with no projection or with different ones; a setting that the run does not use.
 - GrowClust: `vpvs_factor`, by which `rayparam_min` is multiplied for S, is GrowClust's 1.732 and no longer the mean Vp/Vs of the model. It counts only where `rayparam_min` is above 0.
+- The table of differential times needs `event_id_1`, `event_id_2`, `network`, `station`, `phase` and `dt`, and for HypoDD `weight` and `kind`. GrowClust reads `cc` and `origin_time_correction` besides, and no other column.
 - `grow.io.read_evlist_inputs` gives `EventTables`, which `grow.relocate` takes.
 
 ### Removed

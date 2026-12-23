@@ -289,15 +289,6 @@ def test_correlations(dataset, dts, clean):
     assert rows(none.iloc[:0]) == [None] * len(dataset.catalog)
 
 
-def test_weight_column_is_required(dataset, dts, clean):
-    """GrowClust does not read ``weight``, but the differential-time schema
-    shared by every reader, writer and program requires it (a table made
-    for one program runs in the other): a table without it is refused."""
-    bare = dts.drop(columns="weight")
-    with pytest.raises(ValueError, match=r"missing columns \['weight'\]"):
-        run(dataset.catalog, dataset, bare)
-
-
 def test_events_table_keeps_nanoseconds(dataset):
     """Times are exact to the ns also when an event has none (before: a
     float column, rounded to about 0.1 us)."""

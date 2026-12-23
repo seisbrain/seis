@@ -52,7 +52,7 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 
 [[Moment tensors · ISOLA]{.gd-cta-title} [Waveform inversion, uncertainty]{.gd-cta-desc}](user-guide/isola.qmd){.gd-cta-card}
 
-[[Stress · SATSI]{.gd-cta-title} [Stress tensor from mechanisms]{.gd-cta-desc}](user-guide/satsi.qmd){.gd-cta-card}
+[[Stress · SATSI]{.gd-cta-title} [Stress tensors and maps from mechanisms]{.gd-cta-desc}](user-guide/satsi.qmd){.gd-cta-card}
 
 [[Measure · Source]{.gd-cta-title} [Mw, stress drop, ML, peak motion]{.gd-cta-desc}](user-guide/source.qmd){.gd-cta-card}
 
@@ -62,7 +62,7 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 
 [[Measure · Aftershocks]{.gd-cta-title} [Background rates and forecasts, ETAS]{.gd-cta-desc}](user-guide/catalog.qmd#etas){.gd-cta-card}
 
-[[Measure · Fault planes]{.gd-cta-title} [Strike and dip from hypocentres]{.gd-cta-desc}](user-guide/catalog.qmd#planes){.gd-cta-card}
+[[Measure · Fault planes]{.gd-cta-title} [Faults and their size from hypocentres]{.gd-cta-desc}](user-guide/catalog.qmd#planes){.gd-cta-card}
 
 [[Synthetics · Green's functions]{.gd-cta-title} [Seismograms for moment tensors, forces]{.gd-cta-desc}](user-guide/greens.qmd){.gd-cta-card}
 

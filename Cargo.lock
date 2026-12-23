@@ -1445,6 +1445,7 @@ dependencies = [
  "memmap2",
  "ndarray",
  "proptest",
+ "rayon",
  "thiserror",
 ]
 

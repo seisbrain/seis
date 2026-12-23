@@ -12,8 +12,9 @@
 //! ``decluster_nearest_neighbors``. Outputs are floats, ints and Rust
 //! vectors moved into numpy.
 //!
-//! ``event_planes`` takes a dict of the columns of the events, has a check of
-//! its own, ``check_planes_params``, and runs on seis's threads.
+//! ``event_planes`` and ``fault_planes`` take a dict of the columns of the
+//! events, have checks of their own, ``check_planes_params`` and
+//! ``check_faults_params``, and run on seis's threads.
 //!
 //! ``fit_etas`` runs on seis's threads, ``simulate_etas`` is serial. Both take
 //! the region as a list of corners, and ``ETAS_PARAMETERS`` names the
@@ -24,6 +25,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use seis_catalog::decluster::{self, Clusters, Events, Params as DeclusterParams};
 use seis_catalog::etas::{self, Estimate, Model, Params as EtasParams, Region, SimulationParams};
+use seis_catalog::faults::{self, Params as FaultsParams};
 use seis_catalog::planes::{self, Params as PlanesParams};
 use seis_catalog::{Method, Params, Result};
 
@@ -53,6 +55,10 @@ settings! { SimulationParams { max_magnitude, seed } }
 settings! { PlanesParams {
     max_time_difference, min_events, min_planarity, "n_trials" => n_samples, seed,
     confidence_level,
+} }
+
+settings! { FaultsParams {
+    max_neighbors, max_separation, min_events, min_planarity, n_trials, seed, confidence_level,
 } }
 
 /// The parameters of each section of ``DEFAULTS``.
@@ -219,7 +225,7 @@ fn check_decluster_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
 /// The result of `run`, on seis's threads, on the columns of the events
 /// (time, latitude, longitude and magnitude, then the others named), as a
 /// dict of the columns `fill` puts.
-fn on_events<'py, T: Send>(
+fn on_catalog<'py, T: Send>(
     columns: &[(&str, &Bound<'py, PyAny>)],
     addresses: bool,
     run: impl FnOnce(&Events, &[f64]) -> Result<T> + Send,
@@ -268,7 +274,7 @@ fn decluster_windows<'py>(
     magnitude: &Bound<'py, PyAny>,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
-    on_events(
+    on_catalog(
         &[
             ("time", time),
             ("latitude", latitude),
@@ -300,7 +306,7 @@ fn decluster_links<'py>(
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let p = decluster_params(params, "decluster_links")?;
-    on_events(
+    on_catalog(
         &[
             ("time", time),
             ("latitude", latitude),
@@ -332,7 +338,7 @@ fn decluster_nearest_neighbors<'py>(
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let p = decluster_params(params, "decluster_nearest_neighbors")?;
-    on_events(
+    on_catalog(
         &[
             ("time", time),
             ("latitude", latitude),
@@ -382,7 +388,7 @@ fn fit_etas<'py>(
     let mut p = EtasParams::default();
     apply(&mut p, params, "fit_etas")?;
     let region = Region::new(&region).map_err(value_error)?;
-    on_events(
+    on_catalog(
         &[
             ("time", time),
             ("latitude", latitude),
@@ -443,7 +449,7 @@ fn simulate_etas<'py>(
     let mut p = SimulationParams::default();
     apply(&mut p, params, "simulate_etas")?;
     let region = Region::new(&region).map_err(value_error)?;
-    on_events(
+    on_catalog(
         &[
             ("time", time),
             ("latitude", latitude),
@@ -478,6 +484,37 @@ fn check_planes_params(max_separation: f64, params: Option<&Bound<'_, PyDict>>) 
     planes_params(max_separation, params, "check_planes_params").map(drop)
 }
 
+/// The result of `run`, on seis's threads, on the columns of `events`, as a
+/// dict of the columns `fill` puts.
+fn on_events<'py, T: Send>(
+    events: &Bound<'py, PyDict>,
+    addresses: bool,
+    run: impl FnOnce(&planes::Events) -> Result<T> + Send,
+    fill: impl FnOnce(&Columns<'py>, T) -> PyResult<()>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let py = events.py();
+    let table = Table::new("events", events);
+    let column = |name| slice(table.f64(name)?, name);
+    let events = planes::Events {
+        time: &column("time")?,
+        latitude: &column("latitude")?,
+        longitude: &column("longitude")?,
+        depth: &column("depth")?,
+        major_error: &column("major_error")?,
+        minor_error: &column("minor_error")?,
+        error_azimuth: &column("error_azimuth")?,
+        depth_error: &column("depth_error")?,
+    };
+    let result = common::detach(py, || run(&events))?.map_err(value_error)?;
+    let columns = Columns::new(py);
+    fill(&columns, result)?;
+    let out = columns.into_dict();
+    let mut a = Addresses::new(addresses);
+    table.record(&mut a);
+    a.attach(&out)?;
+    Ok(out)
+}
+
 /// The plane at each event through those up to ``max_separation`` (m) from it.
 ///
 /// ``events`` is a dict of columns (float64): ``time`` (s, read with a
@@ -495,35 +532,64 @@ fn event_planes<'py>(
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let py = events.py();
     let p = planes_params(max_separation, params, "event_planes")?;
-    let table = Table::new("events", events);
-    let column = |name| slice(table.f64(name)?, name);
-    let events = planes::Events {
-        time: &column("time")?,
-        latitude: &column("latitude")?,
-        longitude: &column("longitude")?,
-        depth: &column("depth")?,
-        major_error: &column("major_error")?,
-        minor_error: &column("minor_error")?,
-        error_azimuth: &column("error_azimuth")?,
-        depth_error: &column("depth_error")?,
-    };
-    let run = || planes::event_planes(&events, max_separation, &p);
-    let r = common::detach(py, run)?.map_err(value_error)?;
-    let out = columns!(py, r; strike, dip, normal_uncertainty, planarity, n_events, plane_fraction)
-        .into_dict();
-    let mut a = Addresses::new(_debug_input_addresses);
-    table.record(&mut a);
-    a.attach(&out)?;
-    Ok(out)
+    on_events(
+        events,
+        _debug_input_addresses,
+        |events| planes::event_planes(events, max_separation, &p),
+        |out, r| {
+            columns!(into *out, r; strike, dip, normal_uncertainty, planarity, n_events,
+                plane_fraction);
+            Ok(())
+        },
+    )
+}
+
+fn faults_params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<FaultsParams> {
+    let mut p = FaultsParams::default();
+    apply(&mut p, params, function)?;
+    p.validate().map_err(value_error)?;
+    Ok(p)
+}
+
+/// Check the parameters of ``fault_planes`` without data: ``TypeError`` for
+/// an unknown name, ``ValueError`` for a bad value.
+#[pyfunction]
+#[pyo3(signature = (**params))]
+fn check_faults_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+    faults_params(params, "check_faults_params").map(drop)
+}
+
+/// The planes that the events lie on, from the columns that ``event_planes``
+/// takes. Returns a dict of, one value per plane, ``latitude``, ``longitude``,
+/// ``depth`` (m), ``strike``, ``dip``, ``length``, ``width`` (m), ``n_events``
+/// (int64), ``planarity``, ``normal_uncertainty`` and ``plane_fraction``, and,
+/// one value per event, ``plane_id`` (int64, -1 for none) and ``membership``.
+#[pyfunction]
+#[pyo3(signature = (events, _debug_input_addresses=false, **params))]
+fn fault_planes<'py>(
+    events: &Bound<'py, PyDict>,
+    _debug_input_addresses: bool,
+    params: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let p = faults_params(params, "fault_planes")?;
+    on_events(
+        events,
+        _debug_input_addresses,
+        |events| faults::fault_planes(events, &p),
+        |out, r| {
+            columns!(into *out, r; latitude, longitude, depth, strike, dip, length, width,
+                n_events, planarity, normal_uncertainty, plane_fraction, plane_id, membership);
+            Ok(())
+        },
+    )
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; completeness_magnitude, b_value, b_positive, check_params, decluster_windows,
-        decluster_links, decluster_nearest_neighbors, check_decluster_params, fit_etas,
-        simulate_etas);
-    functions!(m; event_planes, check_planes_params);
+        decluster_links, decluster_nearest_neighbors, check_decluster_params);
+    functions!(m; event_planes, check_planes_params, fault_planes, check_faults_params);
+    functions!(m; fit_etas, simulate_etas);
     let all = dump(m.py(), &Params::default())?;
     all.update(dump(m.py(), &DeclusterParams::default())?.as_mapping())?;
     let defaults = PyDict::new(m.py());
@@ -536,6 +602,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     }
     let planes = dump(m.py(), &PlanesParams::default())?;
     defaults.set_item("event_planes", planes)?;
+    let faults = dump(m.py(), &FaultsParams::default())?;
+    defaults.set_item("fault_planes", faults)?;
     let simulation = dump(m.py(), &SimulationParams::default())?;
     defaults.set_item("simulate_etas", simulation)?;
     m.add("ETAS_PARAMETERS", <Model as Settings>::NAMES.to_vec())?;

@@ -29,7 +29,7 @@ namespaces, by task (with the alias the documentation imports them as):
 - `seis.source` (``source``): source parameters and magnitudes;
   `seis.source.hash` (``hash``) for focal mechanisms,
   `seis.source.isola` (``isola``) for moment tensors and
-  `seis.source.satsi` (``satsi``) for the stress behind a group of
+  `seis.source.satsi` (``satsi``) for the stress behind groups of
   mechanisms.
 - `seis.catalog` (``catalog``): completeness magnitudes and b-values,
   declustering, the ETAS model, and planes of events.

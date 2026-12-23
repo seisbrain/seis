@@ -2,7 +2,7 @@
 title: "Catalog statistics"
 ---
 
-`seis.catalog` computes statistics of a whole catalog: the magnitude from which it is complete, and the slope (b-value) and level (a-value) of its Gutenberg-Richter law, $\log_{10} N(M) = a - b M$ for the number $N(M)$ of events of magnitude $M$ or larger. It also finds main shocks and their aftershocks ([declustering](#declustering)), fits a model of background events and aftershocks that can go on into the future ([ETAS](#etas)), and finds the orientation of faults from the locations of events ([planes](#planes)).
+`seis.catalog` computes statistics of a whole catalog: the magnitude from which it is complete, and the slope (b-value) and level (a-value) of its Gutenberg-Richter law, $\log_{10} N(M) = a - b M$ for the number $N(M)$ of events of magnitude $M$ or larger. It also finds main shocks and their aftershocks ([declustering](#declustering)), fits a model of background events and aftershocks that can go on into the future ([ETAS](#etas)), and finds faults from the locations of events: their [orientation](#planes) at each event, and [which events are on the same one](#faults).
 
 Background, method and validation: [About catalog statistics](../about/catalog.qmd).
 
@@ -18,6 +18,8 @@ Background, method and validation: [About catalog statistics](../about/catalog.q
 | the rate of background events, how many aftershocks to expect, and the probability of each event to be one | `catalog.fit_etas` | a table of parameters, and one with a row per event |
 | a forecast, or a random catalog with known aftershocks | `catalog.simulate_etas` | event tables, and a table of the parents |
 | the orientation of the faults at each event | `catalog.event_planes` | a table with a row per event |
+| the faults, their size and the events of each | `catalog.fault_planes` | a table with a row per fault, and one with a row per event |
+| these planes against focal mechanisms and a stress | `catalog.compare_planes` | their table with more columns |
 
 Each takes any catalog seis reads: an ObsPy catalog, seis's event tables, or `{"events": df}`, a table with a row per event (`event_id`, `time`, `latitude`, `longitude`, `magnitude`). For a column of magnitudes alone, use the `_arrays` forms: `catalog.b_value_arrays(df["magnitude"], mc)`. An event counts with its preferred magnitude, else its last. Events without a magnitude are left out, with an `EventSkippedWarning`.
 
@@ -479,3 +481,88 @@ planes = catalog.event_planes(
 ```
 
 A plane within about a degree of the horizontal has no useful strike, and near the vertical the strike turns by 180 degrees as the dip changes sides. `normal_uncertainty` is right for both.
+
+## Which events are on the same fault {#faults}
+
+`catalog.fault_planes` finds the faults themselves: groups of events that are close to each other and have the same plane through the events around them. For the two faults above:
+
+```{python}
+faults, members = catalog.fault_planes({"events": relocated})
+faults.round(2)
+```
+
+```{python}
+members.head().round(2)
+```
+
+Use `event_planes` for the orientation at each event, such as where a fault bends or many small ones meet, and choose the distance over which it is averaged. Use `fault_planes` for how many faults there are, how large each is and which events are on it; it takes the nearest 50 events around each one (`max_neighbors`), however far they are, so there is no distance to choose.
+
+```{python}
+#| code-fold: true
+#| code-summary: "Plot code"
+#| fig-alt: "Map of the events of two faults that meet. The events of each are in a colour of their own, with a line for the strike and the length of the fault. A few events near the place where the faults meet are grey, as they are on neither."
+fig, ax = plt.subplots(figsize=(6, 4), layout="constrained")
+for name, color in ((-1, "0.6"), (0, "#2a78b5"), (1, "#c8691c")):
+    on = (members["plane_id"] == name).to_numpy()
+    label = "on neither" if name < 0 else f"plane {name}"
+    ax.plot(places["east"][on], places["north"][on], ".", ms=3, color=color, label=label)
+for fault_plane in faults.itertuples():
+    strike, half = np.radians(fault_plane.strike), fault_plane.length / 2
+    east = (fault_plane.longitude - 7.4) * 77_460 + half * np.sin(strike) * np.array([-1, 1])
+    north = (fault_plane.latitude - 46.0) * 111_150 + half * np.cos(strike) * np.array([-1, 1])
+    ax.plot(east, north, "k-", lw=1.5)
+ax.set(aspect="equal", xlabel="East (m)", ylabel="North (m)")
+ax.legend(frameon=False)
+plt.show()
+```
+
+**How sure it is.** The search is repeated 200 times, each time with a random half of the events, moved within their location errors, and only planes that come back in at least 80 % of these trials are returned:
+
+- `plane_fraction` is the part of the trials that found the plane.
+- `normal_uncertainty` is the angle around its normal that holds 95 % of its normals in the trials.
+- `membership` of an event is the part of these trials in which it was on the plane. In made-up catalogs 97 % of the events with 0.95 or more were on that fault, but only about half of those below 0.6.
+
+**What it misses.** A fault that is not in the table can still be there. In made-up catalogs of three faults that often cross, 75 % of the faults were found with location errors of 50 m, and 37 % with 200 m ([more cases](../about/catalog.qmd#known-faults)). Three keywords change that:
+
+| Keyword | Default | |
+|---|---|---|
+| `max_neighbors` | 50 | The events that give the orientation at one. Fewer than are on the smallest fault you look for; more where errors of location are large or a fault zone is thick. |
+| `min_events` | 10 | The fewest events of a fault. Take more, such as 20 or 50, if one fault comes in pieces. |
+| `max_separation` | none | The longest distance (m) to the events around one, to keep far ones out where events are sparse. |
+
+Ten events are enough for a fault that is alone in its catalog. Beside larger faults, a small one needs about as many as `max_neighbors`: 50 with the defaults, and 25 with a `max_neighbors` of 20. With a `max_separation` shorter than the way to the other faults, 15 were enough ([numbers](../about/catalog.qmd#small-faults)).
+
+Two parallel faults that are closer to each other than their events are, or two that cross at less than about 30 degrees, can come as one plane between them.
+
+## Faults against mechanisms and stress {#mechanisms}
+
+A focal mechanism has two nodal planes, and the locations can say which one is the fault. `catalog.compare_planes` takes a table with `event_id`, `strike` and `dip`, from either function, and a catalog with focal mechanisms:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: a mechanism for every tenth event"
+with_mechanism = np.arange(0, 800, 10)
+mechanisms = {
+    "events": relocated.iloc[with_mechanism],
+    "focal_mechanisms": pd.DataFrame(
+        {
+            "event_id": relocated["event_id"].iloc[with_mechanism],
+            "strike_1": known["strike"].iloc[with_mechanism] + rng.normal(size=80) * 8,
+            "dip_1": (known["dip"].iloc[with_mechanism] + rng.normal(size=80) * 8).clip(0, 90),
+            "rake_1": np.repeat([180.0, 0.0], 40),
+        }
+    ),
+}
+# S1 is horizontal toward the north-east, S3 toward the south-east.
+stress = {"tensor": [0.0, 0.0, 0.0, 0.0, 0.0, 0.5]}
+```
+
+```{python}
+on_faults = members.merge(faults, on="plane_id")
+compared = catalog.compare_planes(on_faults, mechanisms, stress=stress)
+compared.groupby("plane_id")[["mechanism_angle", "instability"]].median().round(2)
+```
+
+- **`nodal_plane`** (1 or 2) is the one nearer to the plane, and `mechanism_angle` the angle (degrees) between the two. The nearer of two planes is close by chance, too: up to 10 degrees in 3 % of the cases, 20 degrees in 12 % and 30 degrees in 27 %. Compare the angle with these, and with `normal_uncertainty` and the uncertainty of the mechanism.
+- **`instability`** says how close the plane is to failure in a stress, here given by hand; `seis.source.satsi.stress_tensor` [finds one](satsi.qmd) from mechanisms, and you pass its first result on. It is 1 for the plane that fails first and 0 for the one that fails last [@vavrycuk2014], the median over friction coefficients of 0.4 to 1. A fault with a low value slips in a stress that favours others, or the stress there is another one.
+- Events without a mechanism have NaN.

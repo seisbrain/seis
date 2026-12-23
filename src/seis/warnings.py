@@ -398,6 +398,9 @@ class CoarseStoreWarning(QualityWarning):
     lower): the seismograms are approximate. Midway between nodes a tenth of
     a wavelength apart, a pulse of that frequency loses up to 5% of its
     amplitude. Use a finer store, or ``interpolation="nearest"``.
+
+    Also a store of `seis.greens.compute_for_pairs()` whose distances had to
+    be further apart than the depth of its sources asks.
     """
 
 

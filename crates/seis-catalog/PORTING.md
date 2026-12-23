@@ -1,6 +1,6 @@
 # Porting notes: seis-catalog
 
-Completeness magnitudes and b-values come first, then [declustering](#declustering), all written from papers. The [planes of events](#planes-of-events) are ported from a program and come last.
+Completeness magnitudes and b-values come first, then [declustering](#declustering), all written from papers. The [planes of events](#planes-of-events) and the [faults that events lie on](#faults) are ported from two programs and come last.
 
 The methods are written from the papers: the b-value of Aki (1965) and Utsu (1966), its form for grouped magnitudes by Tinti and Mulargia (1987), the standard deviation of Shi and Bolt (1982), the completeness magnitudes of Wiemer and Wyss (2000), Cao and Gao (2002) and Woessner and Wiemer (2005), and b-positive by van der Elst (2021). There is no original program. SeismoStats 1.0.1 (AGPL-3.0) is the oracle of `tests/oracle_tests/test_catalog.py`: its results were compared, and its source files were not opened.
 
@@ -101,6 +101,40 @@ Measured through Python with 1000 samples, on a machine that had other work:
 | 10,000 | 9 | 1 | 10 s | 494 MB |
 | 10,000 | 9 | 8 | 1.8 s | 661 MB |
 | 100,000 | 82 | 8 | 53 s | 846 MB |
+
+## Faults that events lie on {#faults}
+
+`faults.rs` ports `clustering.py` and `utils.py` of FaultNVC 0.2.0 (Geological Survey of Japan, AIST, Open-File Report 759, https://www.gsj.jp/publications/pub/openfile/openfile0759.html; BSD-3-Clause, `LICENSE-FAULTNVC`), the program of Sawaki and others (2025, doi:10.1029/2024JB030233): the normal at each event, the ratio of 1.25 that the events around it need, the distance, the plane through each group and its sides. The paper was not read, as it could not be downloaded; the program and its manual were.
+
+`hdbscan.rs` is written from Campello, Moulavi and Sander (2013, doi:10.1007/978-3-642-37456-2_14), not from the package `hdbscan` that FaultNVC calls, whose source was not opened. The trials follow Hennig (2007, doi:10.1016/j.csda.2006.11.025). R's `fpc` has them under the GPL and was not opened.
+
+### Deliberate differences
+
+1. **Trials.** FaultNVC returns every group. seis repeats the search with halves of the events, moved within their location errors, returns only the planes that 80 % of the trials find again, and says how sure the orientation and the events of each are. Without the trials, a random cloud of 500 events has about four planes.
+2. **Flat planes only.** `min_planarity` holds for the events of a plane too, as in `event_planes`. FaultNVC leaves that to the user.
+3. **Links of equal length** are joined at the same time, as Campello and others have it, so the order of the events doesn't matter. The package joins them one after the other. So an event with links of the same length to two groups is in one of them there, and here in neither: that is one event in 4 of the 21 planes that were compared. Tests: `as_defined`, `test_the_order_of_the_events_does_not_matter`.
+4. **No `cluster_selection_epsilon`**, which joins groups below a distance that has no unit. The example of FaultNVC uses 0.3 to put one fault together that is otherwise in four pieces.
+5. **One number, `min_events`,** for the fewest events of a group, the neighbour that makes a place dense, and the fewest events for a normal. FaultNVC has three. As the event itself is not counted as a neighbour, a catalog (or a trial) of just `min_events` events has one neighbour too few, and the farthest is taken. Tests: `the_smallest_group`, `the_smallest_fault`.
+6. **One fault alone.** All events can be one group, which Campello and others and FaultNVC leave out. Its events are those of at least half the density that half of all events have, and its excess of mass is what they have above that. It is taken if that is at least the excess of the groups within it, its events are flat (`min_planarity`), and the median of their squared distances from the plane is at most twice (`MAX_THICKNESS`) the median variance of the events around one across theirs, or a ten-thousandth (`FLAT`) of the middle eigenvalue. The last is for made-up events without scatter, which the curvature of the Earth keeps off their plane. The rule on distances is for two faults that meet: without it, 85 % of square faults that cross at 45 degrees and 80 to 100 % of bent ones became one plane, and none with it. Tests: `one_group`, `as_defined`, `test_a_fault_alone`, `test_events_exactly_on_a_fault`, `test_two_faults_do_not_become_one`.
+7. **Coordinates** are Earth-centred, on WGS84, where FaultNVC takes a flat Earth.
+
+### Random numbers
+
+Trial `t` of the seed has a stream of its own (`Rng::for_stream(seed, t)`): which half of the events, then the errors of these. What the trials count are whole numbers, and the normals are put in order, so results don't depend on the number of threads. The events are first put in the order of their latitude, longitude, depth, time and errors, so results don't depend on the rows of the catalog either, to the last bit. They do depend on the seed: a plane that about 80 % of the trials find is returned with one and not with another. Tests: `order_threads_and_seeds`, `test_the_order_does_not_decide_on_an_unsure_plane`.
+
+### Performance
+
+A search compares all pairs of events twice, once for the neighbour that makes a place dense and once for the spanning tree (Prim's method, which keeps one distance per event). So its time grows with the square of the number of events, and its memory with the number. For the neighbour, up to 32 distances (`MAX_HELD`) are held for every event, which needs each pair only once. For a larger `min_events` the distances of one event at a time are held; that takes as long at about 50, is faster above, and gives the same bits. The trials share the threads, and the first search has one. Test: `memory_does_not_grow_with_min_events`.
+
+Made-up catalogs of nine faults with 10 % scattered events, 200 trials, through Python on a machine with other work:
+
+| Events | 1 thread | 8 threads | Peak memory, 8 threads (Python with the catalog: 125 to 140 MB) |
+|---|---|---|---|
+| 1,000 | 0.7 s | 0.1 s | 176 MB |
+| 10,000 | 26 s | 7.9 s | 266 MB |
+| 30,000 | 176 s | 33 s | 296 MB |
+
+The example of FaultNVC (2,300 events, 150 neighbours) takes 0.3 s on 8 threads. FaultNVC needs 0.6 s for one search, besides its start of 1.8 s.
 
 ## ETAS
 

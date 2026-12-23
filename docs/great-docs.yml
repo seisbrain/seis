@@ -641,15 +641,16 @@ reference:
         - source.isola.io.INV1_COLUMNS
         - source.isola.io.MODES
     - subtitle: SATSI
-      desc: The stress tensor of a group of focal mechanisms, with bootstrap uncertainties.
+      desc: The stress tensors of one or many groups of focal mechanisms, with bootstrap uncertainties.
       contents:
         - source.satsi.stress_tensor
+        - source.satsi.stress_field
         - source.satsi.stress_tensor_arrays
         - source.satsi.DEFAULTS
         - source.satsi.LIMITS
         - source.satsi.MAX_CONDITION_NUMBER
     - title: Catalog
-      desc: Completeness magnitudes and b-values of catalogs, declustering, the ETAS model, and planes of events.
+      desc: Completeness magnitudes and b-values of catalogs, declustering, the ETAS model, and fault planes from events.
       contents:
         - catalog.completeness_magnitude
         - catalog.completeness_magnitude_arrays
@@ -661,6 +662,8 @@ reference:
         - catalog.decluster_links
         - catalog.decluster_nearest_neighbors
         - catalog.event_planes
+        - catalog.fault_planes
+        - catalog.compare_planes
         - catalog.fit_etas
         - catalog.simulate_etas
         - catalog.COMPLETENESS_METHODS
@@ -669,6 +672,7 @@ reference:
       desc: Stores of Green's functions, synthetic seismograms from them, and the whole-space engine.
       contents:
         - greens.Store
+        - greens.compute_for_pairs
         - greens.seismograms
         - greens.seismograms_arrays
         - greens.basis_seismograms

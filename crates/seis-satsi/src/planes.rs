@@ -1,8 +1,10 @@
 //! Which nodal plane is the fault: the instability of a plane in a stress
 //! (Vavryčuk, 2014), and how pySATSI turns the instabilities of the two
-//! planes into the probability of the first.
+//! planes into the probability of the first. And whether all faults may have
+//! one direction.
 
-use seis_core::geom::{Vec3, norm};
+use rayon::prelude::*;
+use seis_core::geom::{Vec3, dot, mean_axis, norm, unit};
 use seis_core::stats::median_in_place;
 
 use crate::stress::Stress;
@@ -47,12 +49,53 @@ pub fn probability(
     (old + iteration_weight * (new - old)).clamp(0.0, 1.0)
 }
 
+/// How far (degrees) mechanisms are from having all their faults in one
+/// direction: the angle between the direction that suits them best and the
+/// nearer of the two normals `planes` of each, by the root mean square of its
+/// sine; 90 without mechanisms. The slip has no part in it, so it can be used
+/// where the stress changes.
+#[must_use]
+pub fn plane_spread(planes: &[[Vec3; 2]]) -> f64 {
+    if planes.is_empty() {
+        return 90.0;
+    }
+    let nearer = |u: &Vec3, [a, b]: &[Vec3; 2]| {
+        if dot(u, a).abs() >= dot(u, b).abs() {
+            *a
+        } else {
+            *b
+        }
+    };
+    let fit = |u: &Vec3| -> f64 {
+        let squared = planes.iter().map(|p| dot(u, &nearer(u, p)).powi(2));
+        squared.sum::<f64>() / planes.len() as f64
+    };
+    // From 13 directions, those to the sides, edges and corners of a cube: to
+    // the mean of the nearer normals, until it stays.
+    let best = (14..27usize).into_par_iter().map(|k| {
+        let mut u = unit(&[k / 9, k / 3 % 3, k % 3].map(|c| c as f64 - 1.0));
+        let mut best = fit(&u);
+        loop {
+            u = mean_axis(planes.iter().map(|p| nearer(&u, p)));
+            let new = fit(&u);
+            if new > best + 1e-9 {
+                best = new;
+            } else {
+                return best;
+            }
+        }
+    });
+    let best = best.reduce(|| 0.0, f64::max);
+    (1.0 - best).max(0.0).sqrt().asin().to_degrees()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use approx::assert_abs_diff_eq;
     use proptest::prelude::*;
-    use seis_core::geom::ray_vector;
+    use seis_core::geom::{cross, ray_vector};
+    use seis_core::rng::Rng;
 
     /// S1 down, S3 north.
     fn normal_faulting(phi: f64) -> Stress {
@@ -119,6 +162,47 @@ mod tests {
             let Some(s) = Stress::new(&t) else { return Ok(()) };
             let i = instability(&s, &ray_vector(takeoff, azimuth), &[mu]);
             prop_assert!((-1e-9..=1.0 + 1e-9).contains(&i), "{i}");
+        }
+    }
+
+    /// Normals about `u`, turned by up to `degrees`, each with one at a right
+    /// angle to it, in either order.
+    fn about(rng: &mut Rng, u: &Vec3, degrees: f64) -> Vec<[Vec3; 2]> {
+        let random = |rng: &mut Rng| [0; 3].map(|_| rng.normal());
+        let one = |k| {
+            let across = unit(&cross(u, &random(rng)));
+            let (sin, cos) = (degrees * rng.uniform()).to_radians().sin_cos();
+            let normal = [0, 1, 2].map(|i| cos * u[i] + sin * across[i]);
+            let other = unit(&cross(&normal, &random(rng)));
+            if k % 2 == 0 {
+                [normal, other]
+            } else {
+                [other, normal.map(|x| -x)]
+            }
+        };
+        (0..60).map(one).collect()
+    }
+
+    #[test]
+    fn the_spread_is_that_about_the_best_direction() {
+        assert_eq!(plane_spread(&[]), 90.0);
+        let mut rng = Rng::new(3);
+        for _ in 0..20 {
+            let u = unit(&[0; 3].map(|_| rng.normal()));
+            assert!(plane_spread(&about(&mut rng, &u, 0.0)) < 1e-5);
+            for degrees in [20.0, 50.0, 90.0] {
+                let planes = about(&mut rng, &u, degrees);
+                let around = |u: &Vec3| -> f64 {
+                    let near = |[a, b]: &[Vec3; 2]| dot(u, a).powi(2).max(dot(u, b).powi(2));
+                    let mean = planes.iter().map(near).sum::<f64>() / 60.0;
+                    (1.0 - mean).sqrt().asin().to_degrees()
+                };
+                let found = plane_spread(&planes);
+                // no direction of 2000 at random is better by more than a hair
+                let tried = (0..2000).map(|_| around(&unit(&[0; 3].map(|_| rng.normal()))));
+                let tried = tried.fold(around(&u), f64::min);
+                assert!(found < tried + 0.1, "{found} {tried} {degrees}");
+            }
         }
     }
 }

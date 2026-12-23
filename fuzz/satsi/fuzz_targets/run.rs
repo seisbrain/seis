@@ -49,9 +49,14 @@ fuzz_target!(|data: &[u8]| {
     let Ok(out) = run(&mechanisms, &params) else {
         return;
     };
-    assert!((0.0..=1.0).contains(&out.phi));
-    assert!((0.0..180.0).contains(&out.shmax_azimuth));
-    assert!(out.tensor.iter().all(|v| v.is_finite() && v.abs() <= 1.0));
+    assert!((0.0..=1.0).contains(&out.stress.phi));
+    assert!((0.0..180.0).contains(&out.stress.shmax_azimuth));
+    assert!(
+        out.stress
+            .tensor
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= 1.0)
+    );
     assert!(
         out.planes
             .probability
@@ -60,7 +65,7 @@ fuzz_target!(|data: &[u8]| {
     );
     assert!(!out.samples.is_empty() && out.samples.len() <= params.n_bootstrap + 1);
     let one = out.samples.len() == 1;
-    for axis in out.axes {
+    for axis in out.stress.axes {
         assert!((0.0..360.0).contains(&axis.azimuth) && (0.0..=90.0).contains(&axis.plunge));
         assert!(axis.uncertainty.is_nan() == one);
     }

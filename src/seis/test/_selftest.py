@@ -932,6 +932,10 @@ def _check_catalog(data: _Data) -> str:
     planes = catalog.event_planes({"events": fault}, 150.0, n_trials=100, **errors)
     dip = planes["dip"].median()
     _expect(abs(dip - 45.0) < 1.0, f"a fault with a dip of {dip:.1f}, not 45")
+    faults, _ = catalog.fault_planes({"events": fault}, n_trials=50, **errors)
+    of_each = faults["n_events"].tolist()
+    one = len(of_each) == 1 and of_each[0] >= 95
+    _expect(one, f"faults with {of_each} events, not one with 95 to 100")
 
     # A catalog of the ETAS model, and the model that fits it.
     region = [(35, -120), (35, -116), (38, -116), (38, -120)]
@@ -943,8 +947,9 @@ def _check_catalog(data: _Data) -> str:
     k = parameters.set_index("parameter").loc["k"]
     held = k["lower"] < 0.2 < k["upper"]
     _expect(held, f"k from {k['lower']:.2f} to {k['upper']:.2f}, not 0.2")
+    b_values = f"b {b:.3f} and {plus:.3f} (truth 1)"
     found = f"3 clusters, a dip of {dip:.1f} (45), k {k['value']:.2f} (0.2)"
-    return f"complete from {mc}, b {b:.3f} and {plus:.3f} (truth 1), {found}"
+    return f"complete from {mc}, {b_values}, {found}"
 
 
 #: The checks in the order of the documentation's tasks.

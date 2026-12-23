@@ -2,7 +2,7 @@
 title: "Layered models (hspec96)"
 ---
 
-`seis.greens.hspec96` computes a [Green's-function store](greens.qmd) for a stack of flat, homogeneous, attenuating layers over a half-space, by Herrmann's wavenumber integration [@herrmann2013cps]. The store then gives synthetic seismograms for any moment tensor or force, as for the whole space.
+`seis.greens.hspec96` computes a [Green's-function store](greens.qmd) for a stack of flat, homogeneous, attenuating layers over a half-space, by Herrmann's wavenumber integration [@herrmann2013cps]. The store then gives synthetic seismograms for any moment tensor or force, as for the whole space ([`greens.seismograms`](greens.qmd#compute-seismograms)).
 
 Background, validation and licence: [About hspec96](../about/hspec96.qmd).
 
@@ -51,6 +51,37 @@ ax.set_ylabel("m per N·m")
 ax.legend();
 ```
 
+## Compute a store for your stations
+
+`greens.compute_for_pairs` chooses the grid for you. Give it the distance and depths of each source-receiver pair and the highest frequency you need:
+
+```{python}
+from seis.core import geo
+
+event = greens.source(
+    latitude=0.0, longitude=0.0, depth=8000.0, time="2024-01-01T00:00:00",
+    moment_tensor=[0.0, 1e15, -1e15, 0.0, 0.0, 0.0],   # Mrr Mtt Mpp Mrt Mrp Mtp, N·m
+    source_time_function="triangle", duration=1.0,
+)
+stations = pd.DataFrame({
+    "network": "XX", "station": ["A", "B", "C"], "latitude": [0.05, -0.1, 0.02],
+    "longitude": [0.03, 0.12, -0.2], "elevation": 0.0,
+})
+distances = geo.gps2dist_azimuth(
+    event.latitude, event.longitude, stations["latitude"], stations["longitude"]
+)[0]
+store = greens.compute_for_pairs(
+    model, distances=distances, source_depths=event.depth,
+    max_frequency=2.0, sampling_rate=10.0, duration=20.0,
+)
+spool = greens.seismograms(store, event, stations, quantity="velocity")
+spool[0]
+```
+
+- **Depths** are below the model's top, which is each station's ground by default: a source's is its depth plus the station's elevation, a buried receiver's its burial depth (`receiver_depths`).
+- **Many pairs:** for a catalog, give `distances` of the shape (events, stations) and `source_depths` of the shape (events, 1). The store then has a grid with fewer nodes, and the seismograms are interpolated: within 1 to 4 % of those at the exact distances, once they are filtered to `max_frequency` ([more](../about/greens.qmd#stores-for-given-pairs)).
+- **Too large a store** raises `seis.exceptions.GreensStoreError`: take a lower `max_frequency` or `sampling_rate`, or compute stores of fewer pairs and make the seismograms from each.
+
 ## Choose the controls
 
 | Keyword | Meaning |
@@ -89,24 +120,3 @@ Two geometries settle less accurately than the rest ([About hspec96](../about/hs
 - **A buried source and receiver a few metres to a few hundred metres apart in depth**: far from the source the final displacement can be off by some percent of the static (12 % at 20 km for 100 m apart in a whole space), a few percent of the peak.
 
 Sources a kilometre or more under a surface receiver, the usual geometry, are not affected.
-
-## Synthetic seismograms
-
-Use the store as any other, with [`greens.seismograms`](greens.qmd#compute-seismograms):
-
-```{python}
-event = greens.source(
-    latitude=0.0, longitude=0.0, depth=8000.0, time="2024-01-01T00:00:00",
-    moment_tensor=[0.0, 1e15, -1e15, 0.0, 0.0, 0.0],   # Mrr Mtt Mpp Mrt Mrp Mtp, N·m
-    source_time_function="triangle", duration=1.0,
-)
-stations = pd.DataFrame({
-    "network": "XX", "station": ["A"], "latitude": [0.05], "longitude": [0.03],
-    "elevation": 0.0,
-})
-full = greens.hspec96.compute(
-    model, source_depths=[8000.0], distances=np.arange(0.0, 10001.0, 250.0),
-    sampling_rate=10.0, duration=20.0,
-)
-greens.seismograms(full, event, stations, quantity="velocity")[0]
-```

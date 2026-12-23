@@ -458,6 +458,22 @@ def test_the_whole_curve_tells_the_cycle(model, truth, factor, doubt):
     assert warned == doubt
 
 
+@pytest.mark.parametrize("factor", [0.90, 0.92, 1.08])
+def test_the_best_cycle_can_suit_no_single_period(factor):
+    """In a half-space all velocities are off alike, so over 34 to 51 wavelengths
+    the right number is up to 6 cycles from the reference at each period, and
+    another one fits nearly as well."""
+    whole, off = (
+        velocity.layered_model([0.0], [5500.0 * f], [3200.0 * f], density=[2700.0])
+        for f in (1.0, factor)
+    )
+    true = curve(whole, [7.5], "phase", wave="rayleigh")[0]
+    waves = correlations(pulse(lambda periods, *_: true, 900e3))
+    got, warned = cycles_warned(waves, [6.0, 7.5, 9.0], off, 900e3)
+    np.testing.assert_allclose(got.velocity, true, rtol=1e-3)
+    assert warned and got.cycles_from_reference.abs().min() > 2
+
+
 @pytest.mark.parametrize("factor", [0.97, 1.0, 1.08])
 def test_one_period_tells_the_cycle_of_near_stations_only(model, truth, factor):
     """At 10 wavelengths no model is good enough to be sure, at 5 each of these."""

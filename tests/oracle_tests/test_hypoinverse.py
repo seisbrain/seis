@@ -23,9 +23,10 @@ import numpy as np
 import pandas as pd
 import pytest
 from obspy.geodetics import gps2dist_azimuth
+from seis._seis import hypoinverse as _hyp
 from shared import make_synthetic, requires_reference
 
-from seis.core import channel_table, to_obspy, velocity
+from seis.core import channel_table, to_obspy, to_tables, velocity
 from seis.locate.hypoinverse import io, legacy, locate, origin_table
 from seis.test.reference._programs import run_program
 from seis.test.reference.hypoinverse import locate as reference
@@ -620,32 +621,146 @@ def test_reference_refuses_what_the_original_cannot_run(dataset):
         reference(dataset.catalog, dataset.inventory, model)
 
 
-def test_the_original_locates_from_the_exported_files(dataset, tmp_path):
-    """Hypoinverse, run on the files of the writers with the commands of the
-    guide, gives the locations of `legacy.locate`."""
-    io.write_stations(dataset.inventory, tmp_path / "my.sta")
-    io.write_archive(dataset.catalog, dataset.inventory, tmp_path / "my.phs")
-    for wave in "PS":
-        io.write_crh(dataset.model, tmp_path / f"my_{wave}.crh", wave=wave)
+def run_on_files(folder, changes: dict[str, str]) -> dict:
+    """The archive that Hypoinverse writes from the exported files with the
+    commands of the guide, some lines of them (``changes``) others."""
     guide = Path(__file__).parents[2] / "docs" / "user_guide" / "hypoinverse.qmd"
     commands = re.search(r"```text\n(200 T.*?)```", guide.read_text("utf-8"), re.S)[1]
-    (tmp_path / "my.hyp").write_text(commands)
-    run_program("hyp2000", cwd=tmp_path, stdin="@my.hyp\n", timeout=120)
-    theirs = io.read_archive(tmp_path / "my.arc")
-    ours = origin_table(
-        legacy.locate(dataset.catalog, dataset.inventory, dataset.model)
-    )
+    for line, other in changes.items():
+        assert line + "\n" in commands
+        commands = commands.replace(line + "\n", other + "\n")
+    (folder / "my.hyp").write_text(commands)
+    (folder / "my.arc").unlink(missing_ok=True)
+    run_program("hyp2000", cwd=folder, stdin="@my.hyp\n", timeout=120)
+    return io.read_archive(folder / "my.arc")
+
+
+def relief(dataset) -> pd.DataFrame:
+    """The dataset's channels, higher in the north: up to 2000 m."""
+    table = channel_table(dataset.inventory)
+    lat = table["latitude"]
+    up = (lat - lat.min()) / (lat.max() - lat.min())
+    return table.assign(elevation=np.round(2000.0 * up))
+
+
+def write_files(folder, catalog, stations, model) -> None:
+    io.write_stations(stations, folder / "my.sta")
+    io.write_archive(catalog, stations, folder / "my.phs")
+    for wave in "PS":
+        io.write_crh(model, folder / f"my_{wave}.crh", wave=wave)
+
+
+@pytest.mark.parametrize("without", ["none", "stations", "picks", "delays"])
+def test_the_original_locates_from_the_exported_files(dataset, tmp_path, without):
+    """Hypoinverse, run on the files of the writers with the commands of the
+    guide, uses every pick and gives the locations of `legacy.locate`, also
+    where the stations or the picks have no channel codes."""
+    catalog, stations = to_tables(dataset.catalog), relief(dataset)
+    delays, changes = None, {}
+    assert (catalog.picks["channel"] != "").all() and (stations["channel"] != "").all()
+    if without == "stations":
+        stations = stations.drop(columns=["channel", "location"])
+    elif without == "picks":
+        blank = catalog.picks.assign(channel="", location="")
+        catalog = catalog.replace(picks=blank)
+    elif without == "delays":
+        codes = stations["station"].unique()[:6]
+        delays = [(c, p, 0.02 * k) for k, c in enumerate(codes) for p in "PS"]
+        io.write_delays(delays, stations, tmp_path / "my.del")
+        changes = {"STA 'my.sta'": "STA 'my.sta'\nDEL 1 'my.del'"}
+    write_files(tmp_path, catalog, stations, dataset.model)
+    theirs = run_on_files(tmp_path, changes)
+    ours = legacy.locate(catalog, stations, dataset.model, delays=delays)
+    table = origin_table(ours).query("preferred")
+    assert len(table) == 12
     assert theirs["header_event_id"].tolist() == list(range(1, 13))
+    n_read = theirs["has_p"].sum() + theirs["has_s"].sum()
+    arrivals = ours.arrivals[ours.arrivals["origin_id"].isin(table["resource_id"])]
+    assert n_read == len(catalog.picks) == len(arrivals)
+    assert theirs["header_n_weighted"].tolist() == table["used_phase_count"].tolist()
+    np.testing.assert_allclose(theirs["header_datum"], table["depth_datum"], atol=0.5)
+    # The files round times to 0.01 s and velocities to 1 m/s: a poor depth
+    # moves by more than 100 m, a third of its uncertainty.
+    near = np.abs(theirs["header_depth"] - table["model_depth"].to_numpy())
+    assert (near < 0.5 * table["depth_uncertainty"]).all()
     for name, atol in (("latitude", 5e-4), ("longitude", 6e-4)):
-        np.testing.assert_allclose(theirs[f"header_{name}"], ours[name], atol=atol)
-    np.testing.assert_allclose(theirs["header_depth"], ours["model_depth"], atol=100.0)
-    # With GEO T the file's depths are below sea level, not below the model.
-    for geo, kind in (("F", "M"), ("T", "G")):
-        high = channel_table(dataset.inventory).assign(elevation=700.0)
-        io.write_stations(high, tmp_path / "my.sta")
-        (tmp_path / "my.hyp").write_text(f"GEO {geo} -120\n{commands}")
-        run_program("hyp2000", cwd=tmp_path, stdin="@my.hyp\n", timeout=120)
-        theirs = io.read_archive(tmp_path / "my.arc")
-        assert set(theirs["header_depth_type"]) == {kind}
-        read = io.read_inputs(tmp_path / "my.sta", tmp_path / "my.arc")[0].origins
-        np.testing.assert_allclose(read["depth"], theirs["header_geoid_depth"], atol=11)
+        np.testing.assert_allclose(theirs[f"header_{name}"], table[name], atol=atol)
+    # From the same files both programs give the same.
+    file = tmp_path / "my.del" if without == "delays" else None
+    *inputs, late = io.read_inputs(
+        tmp_path / "my.sta", tmp_path / "my.phs", delays=file
+    )
+    crh = [tmp_path / f"my_{wave}.crh" for wave in "PS"]
+    same = legacy.locate(*inputs, crh[0], s_velocity_model=crh[1], delays=late)
+    same = origin_table(same).query("preferred")
+    assert len(same) == 12
+    for name in ("latitude", "longitude"):
+        got = theirs[f"header_{name}"]
+        np.testing.assert_allclose(got, same[name], atol=TOLERANCE["horizontal"] / 9e4)
+    got = theirs["header_depth"]
+    np.testing.assert_allclose(got, same["model_depth"], atol=TOLERANCE["depth"])
+
+
+@pytest.mark.parametrize("elevation", [0.0, 700.0])
+@pytest.mark.parametrize(("geo", "kind"), [("F", "M"), ("T", "G")])
+def test_archives_of_the_original_hold_their_depths(
+    dataset, tmp_path, elevation, geo, kind
+):
+    """`read_inputs` gives the depths below sea level of an archive that
+    Hypoinverse wrote, below the top of the model or below sea level, and
+    `locate` holds them there; also with stations of other elevations."""
+    stations = channel_table(dataset.inventory).assign(elevation=elevation)
+    write_files(tmp_path, dataset.catalog, stations, dataset.model)
+    theirs = run_on_files(tmp_path, {"MIN 4": f"MIN 4\nGEO {geo} -120"})
+    assert theirs["header_depth_type"].tolist() == [kind] * 12
+    assert theirs["header_datum"].tolist() == [elevation] * 12
+    want = theirs["header_depth"] - (elevation if kind == "M" else 0.0)
+    np.testing.assert_allclose(want, theirs["header_geoid_depth"], atol=1e-6)
+    io.write_stations(stations.assign(elevation=300.0), tmp_path / "other.sta")
+    for file in ("my.sta", "other.sta"):
+        read, table, _ = io.read_inputs(tmp_path / file, tmp_path / "my.arc")
+        np.testing.assert_allclose(read.origins["depth"], want, atol=1e-6)
+        held = legacy.locate(read, table, dataset.model, fix_depth=True)
+        held = origin_table(held).query("preferred")
+        assert len(held) == 12
+        np.testing.assert_allclose(held["depth"], want, atol=0.6)  # (the datum's 1 m)
+
+
+def test_trials_of_terminators_hold_at_their_model_depth(dataset, tmp_path):
+    """A terminator's trial, at another epicentre than the location, is
+    converted there: `locate` holds it at the depth below the top of the
+    model at which Hypoinverse holds it."""
+    stations = relief(dataset)
+    write_files(tmp_path, dataset.catalog, stations, dataset.model)
+    phases = io.read_archive(tmp_path / "my.phs")
+    time = pd.to_datetime(phases["header_minute"], unit="s")
+    south = stations["latitude"].min()
+    trials = phases | {
+        "has_terminator": np.ones(12, dtype=bool),
+        "terminator_hour": time.hour.to_numpy(dtype=np.int64),
+        "terminator_minute": time.minute.to_numpy(dtype=np.int64),
+        "terminator_seconds": phases["header_seconds"],
+        "terminator_latitude": np.full(12, np.round(south, 2)),
+        "terminator_longitude": phases["header_longitude"],
+        "terminator_depth": np.full(12, 6000.0),
+        "terminator_event_id": phases["header_event_id"],
+    }
+    (tmp_path / "my.phs").write_text(_hyp.write_archive(trials))
+    changes = {"H71 1 3 3": "H71 1 1 3", "ZTR 5": "ZTR 5 T"}
+    theirs = run_on_files(tmp_path, changes)
+    assert theirs["terminator_depth"].tolist() == [6000.0] * 12
+    assert theirs["header_depth"].tolist() == [6000.0] * 12
+    read, table, _ = io.read_inputs(tmp_path / "my.sta", tmp_path / "my.arc")
+    held = legacy.locate(read, table, dataset.model, fix_depth=True)
+    held = origin_table(held).query("preferred")
+    assert len(held) == 12
+    # (as in the original, the elevation of the top is rounded to 1 m)
+    np.testing.assert_allclose(held["model_depth"], 6000.0, atol=0.5)
+    exact = origin_table(locate(read, table, dataset.model, fix_depth=True))
+    exact = exact.query("preferred")
+    assert len(exact) == 12
+    np.testing.assert_allclose(exact["model_depth"], 6000.0, atol=1e-6)
+    # the top of the model is elsewhere at the epicentres
+    assert (np.abs(held["depth"] - read.origins["depth"].to_numpy()) > 100.0).any()
+    for name, atol in (("latitude", 5e-4), ("longitude", 6e-4)):
+        np.testing.assert_allclose(theirs[f"header_{name}"], held[name], atol=atol)

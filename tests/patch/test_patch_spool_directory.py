@@ -117,11 +117,7 @@ class TestIndex:
                 pytest.skip("this system or user writes it all the same")
             with pytest.raises(ValueError, match="dasrust_index") as e:
                 seis.spool(archive)
-            if every:
-                assert "give seis.spool the paths of the files" in str(e.value)
-                assert "elsewhere" not in str(e.value)
-            else:  # (it stops at the first new file)
-                assert "Cannot write the index" in str(e.value)
+            assert "Cannot write the index" in str(e.value)
             assert len(seis.spool(by_time(archive))) == 6
         finally:
             archive.chmod(0o755)

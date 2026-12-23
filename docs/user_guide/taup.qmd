@@ -13,12 +13,12 @@ from seis import examples, taup
 
 ex = examples.load()
 arrivals = taup.travel_times(
-    ex.catalog, ex.inventory, "iasp91", phases=["p", "P", "s", "S"]
+    ex.catalog, ex.inventory, ex.model, phases=["ttp", "tts"]
 )
 arrivals[["station", "distance", "phase", "time", "travel_time"]].head(4)
 ```
 
-A row for each event, station and arrival, the earliest first:
+`ex.model` is the model of layers that the example data were made with; for your own data [choose one](#choose-a-model). There is a row for each event, station and arrival, the earliest first:
 
 | Column | Unit | |
 |---|---|---|
@@ -33,6 +33,18 @@ A row for each event, station and arrival, the earliest first:
 
 : The columns of `travel_times` {tbl-colwidths="[34,12,54]"}
 
+### Get the first P and S {#first}
+
+`"ttp"` and `"tts"` are all the waves that can be the first P and the first S. As the earliest come first, this leaves one P and one S for each event and station:
+
+```{python}
+wave = arrivals["phase"].str[0].str.upper()  # p, P, Pn, ... are P
+first = arrivals.assign(wave=wave).drop_duplicates(
+    ["event_id", "network", "station", "wave"]
+)
+first[["station", "wave", "phase", "travel_time"]].head(4)
+```
+
 ### From your own files
 
 ```python
@@ -41,10 +53,19 @@ import seis.io as sio
 arrivals = taup.travel_times(
     sio.read_events("events.xml"),  # QuakeML, NORDIC, ...
     sio.read_stations("stations.xml"),  # StationXML, or CSV
-    "model.csv",  # depth, vp, vs of each layer
-    phases=["p", "P"],
+    "model.csv",
+    phases=["ttp", "tts"],
 )
 arrivals.to_csv("arrivals.csv", index=False)
+```
+
+`model.csv` has a row for each layer, with the depth of its top (m below the model's surface, the first 0) and its velocities (m/s):
+
+```
+depth,vp,vs
+0,5000,2900
+4000,6000,3500
+30000,8000,4600
 ```
 
 [All formats](io.qmd).
@@ -56,8 +77,8 @@ Without a catalog, `TauPyModel` takes a depth in km and a distance in degrees, a
 ```{python}
 from seis.taup.compat import TauPyModel
 
-model = TauPyModel("iasp91")
-for a in model.get_travel_times(10.0, 30.0, ["P", "PcP", "S"]):
+iasp91 = TauPyModel("iasp91")
+for a in iasp91.get_travel_times(10.0, 30.0, ["P", "PcP", "S"]):
     print(a.name, round(a.time, 2), "s")
 ```
 
@@ -77,7 +98,7 @@ It is ObsPy's class, with its arguments and units: an ObsPy script needs only an
 
 : Names of phases {tbl-colwidths="[45,55]"}
 
-- **First arrivals** at any distance need both, `["p", "P", "s", "S"]`. With `["P", "S"]` alone the stations near an event have no arrival; a warning counts them.
+- **First arrivals** at any distance are among `["ttp", "tts"]` ([one for each station](#first)). With `["P", "S"]` alone the stations near an event have no arrival; a warning counts them.
 - **A name ends** with the leg that reaches the station, P or S (`Pv410p`, not `Pv410`), or is the speed of a surface wave (`4kmps`). Any other is an error. A phase that the model cannot have is left out, with a warning.
 - **A station deeper than the event** gets no direct wave, as in ObsPy. `travel_time_table` and `travel_time_grids` have it.
 
@@ -87,9 +108,19 @@ It is ObsPy's class, with its arguments and units: an ObsPy script needs only an
 |---|---|
 | `"iasp91"`, `"ak135"`, `"prem"` | Of the whole Earth; iasp91 is the default. |
 | `"model.nd"`, `"model.tvel"` | A TauP file of a whole planet, down to its centre. |
-| `"model.csv"`, ... or `velocity.layered_model(...)` | Layers of constant velocity, the last down to the centre of the Earth. It has no core, so no core phases. |
+| `"model.csv"`, ... or `velocity.layered_model(...)` as below | Layers of constant velocity, the last down to the centre of the Earth. It has no core, so no core phases. |
 
 : Velocity models {tbl-colwidths="[45,55]"}
+
+```{python}
+from seis.core import velocity
+
+model = velocity.layered_model(
+    [0.0, 4000.0, 30000.0],  # depths of the tops (m)
+    [5000.0, 6000.0, 8000.0],  # vp (m/s)
+    [2900.0, 3500.0, 4600.0],  # vs (m/s)
+)
+```
 
 - A `.nd` or `.tvel` file of the crust alone is an error, as TauP takes its last depth for the centre of the planet. Read it as layers, `sio.read_velocity_model(path, gradient_step=500.0)`, and give the result.
 - ObsPy's other models (jb, sp6, ...) are files in its folder `obspy/taup/data`: give the path of the `.nd` or `.tvel` file.
@@ -104,7 +135,7 @@ Depths in a model count from its surface. By default that is the ground of each 
 ## Ray paths and pierce points {#rays}
 
 ```{python}
-paths = taup.ray_paths(ex.catalog, ex.inventory, "iasp91", phases=["p", "s"])
+paths = taup.ray_paths(ex.catalog, ex.inventory, ex.model, phases=["ttp", "tts"])
 paths[["station", "arrival", "phase", "point_distance", "point_depth"]].head(4)
 ```
 
@@ -123,7 +154,7 @@ A row for each point of a ray, from the event to the station. The points of one 
 
 ```{python}
 points = taup.pierce_points(
-    ex.catalog, ex.inventory, "iasp91", phases="p", extra_depths=5000.0
+    ex.catalog, ex.inventory, ex.model, phases="ttp", extra_depths=5000.0
 )
 at_5_km = points[points["point_depth"] == 5000.0]
 at_5_km[["station", "point_latitude", "point_longitude"]].head(3)
@@ -135,7 +166,7 @@ The rays of the figure are from `TauPyModel`, with distances in radians and dept
 
 ```{python}
 rays = [("P", 30.0), ("P", 60.0), ("P", 90.0), ("PcP", 45.0), ("PKIKP", 150.0)]
-r = {(ph, d): model.get_ray_paths(100.0, d, [ph])[0].path for ph, d in rays}
+r = {(ph, d): iasp91.get_ray_paths(100.0, d, [ph])[0].path for ph, d in rays}
 ```
 
 ```{python}
@@ -187,8 +218,12 @@ p_10_km[["distance", "time", "ray_parameter", "takeoff_angle"]].head(3)
 
 ```{python}
 grids = taup.travel_time_grids(ex.inventory, ex.model, max_depth=40000.0)
-grids[0]
+grid = grids.select(station="XX_S000_--", phase="P")[0]
+at = grid.select(distance=(50000.0, 50000.0), depth=(10000.0, 10000.0))
+print(at.data.item(), "s at 50 km from a source at 10 km")
 ```
+
+`"XX_S000_--"` is the network, station and location (`--` for none). The attribute `source` of a grid is the place of the station, as in NonLinLoc's files, not of an event.
 
 | Program | Use |
 |---|---|
@@ -213,8 +248,8 @@ print(p.shape)  # distances, depths
 |---|---|---|
 | `phases` | `("P", "S")` | `"P"`, `"S"` or both: the first arrival of each. |
 | `grid_spacing` | 1000 | Spacing (m) of the distances and depths. |
-| `max_distance` | 300000 | Largest distance (m). For NonLinLoc it must reach from each station to the farthest corner of the search. |
-| `max_depth` | 100000 | Largest depth (m): of the table below the model's surface, of the grids below sea level. |
+| `max_distance` | 300000 | Largest distance (m), rounded up to the next node. For NonLinLoc it must reach from each station to the farthest corner of the search. |
+| `max_depth` | 100000 | Largest depth (m), rounded up to the next node: of the table below the model's surface, of the grids below sea level. |
 | `receiver_depth` | 0 | Of the table: depth of the station (m below the model's surface). |
 | `datum` | none | Of the grids: [the model's surface](#datum). An event must be below the top of every grid, so for events above sea level give a `datum` above them all. |
 | `projection` | none | Of the grids: the map projection of the stations; without it, one around their middle. |

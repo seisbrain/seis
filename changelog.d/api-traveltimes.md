@@ -9,6 +9,7 @@
   | `DEFAULTS` | the signatures |
 - `taup.travel_time_grids` gives the grids by phase and then by station, as NonLinLoc's does.
 - `taup.travel_times`, `ray_paths` and `pierce_points` without any station are an error; they gave an empty table.
+- `taup.ray_paths` and `taup.pierce_points` warn of the pairs of an event and a station without an arrival, as `travel_times` does.
 
 ### Removed
 

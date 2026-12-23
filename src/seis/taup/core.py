@@ -251,10 +251,10 @@ def _phase_list(phases) -> list[str]:
 
 def _first_phases(phases) -> dict[str, list[str]]:
     """TauP's phases of each of the ``phases`` of a table or grid."""
-    phases = list(phases)
-    if not phases or not all(p in ("P", "S") for p in phases):
+    names = [phases] if isinstance(phases, str) else list(phases)
+    if not names or isinstance(phases, dict) or not set(names) <= set(_FIRST):
         raise ValueError(f"phases: must be 'P', 'S' or both, got {phases!r}")
-    return {p: _FIRST[p] for p in phases}
+    return {p: _FIRST[p] for p in names}
 
 
 def _warn_skipped(skipped) -> None:
@@ -325,6 +325,20 @@ class _Pairs:
         self.source_sea = np.where(above, 0.0 - self.top, depth)
         self.receiver_sea = receiver_sea[s]
         self.ref, self.chans, self.event, self.station = ref, chans, e, s
+
+    def warn_without(self, k: np.ndarray, names: list[str]) -> None:
+        """Warn of the queries that are not in ``k``, those with an arrival of
+        the phases ``names``."""
+        n = len(self.event)
+        if none := np.count_nonzero(np.bincount(k, minlength=n) == 0):
+            _warn.warn(
+                DataSkippedWarning,
+                f"{none} of {n} event-station pair(s) without an arrival of any phase "
+                f"asked for ({', '.join(names)}); a wave that leaves the source "
+                "upward, as the first of a local event does, is p or s, not P or S; a "
+                "station deeper than the source gets no direct wave "
+                "(travel_time_table and travel_time_grids have it)",
+            )
 
     def keys(self, k: np.ndarray) -> dict:
         """The ``event_id``, ``network`` and ``station`` columns of queries
@@ -421,16 +435,7 @@ def travel_times(
     out = tm.travel_times(q.source_depth, q.distance, q.receiver_depth, names)
     _warn_skipped(out.pop("skipped"))
     k = out.pop("index")
-    n = len(q.event)
-    if none := np.count_nonzero(np.bincount(k, minlength=n) == 0):
-        _warn.warn(
-            DataSkippedWarning,
-            f"{none} of {n} event-station pair(s) without an arrival of any phase "
-            f"asked for ({', '.join(names)}); a wave that leaves the source upward, "
-            "as the first of a local event does, is p or s, not P or S; a station "
-            "deeper than the source gets no direct wave (travel_time_table and "
-            "travel_time_grids have it)",
-        )
+    q.warn_without(k, names)
     seconds = out["time"]
     origin = q.ref["time"].to_numpy(dtype="datetime64[ns]")[q.event[k]]
     return pd.DataFrame(
@@ -532,7 +537,7 @@ def _signed_angle(distance, purist, radius):
 _CHUNK = 1 << 20
 
 
-def _path_table(q: _Pairs, out: dict, radius: float) -> pd.DataFrame:
+def _path_table(q: _Pairs, out: dict, radius: float, names: list[str]) -> pd.DataFrame:
     """The DataFrame of `ray_paths()` or `pierce_points()` from the
     binding's points of the queries ``q`` (with their depths below sea
     level in ``sea_depth``, if given, else the model's depths less its
@@ -540,6 +545,7 @@ def _path_table(q: _Pairs, out: dict, radius: float) -> pd.DataFrame:
     times are computed in chunks of `_CHUNK` points, each query's great
     circle once per chunk."""
     k = out["index"]
+    q.warn_without(k, names)
     model_depth = out["point_depth"]
     n = len(k)
     depth = out.pop("sea_depth") if "sea_depth" in out else model_depth - q.top[k]
@@ -652,7 +658,7 @@ def ray_paths(
     q = _Pairs(catalog, stations, tm, datum)
     out = tm.ray_paths(q.source_depth, q.distance, q.receiver_depth, names)
     _warn_skipped(out["skipped"])
-    return _path_table(q, _per_point(out), tm.radius)
+    return _path_table(q, _per_point(out), tm.radius, names)
 
 
 @cite("buland1983", "crotwell1999")
@@ -738,7 +744,7 @@ def pierce_points(
         out["sea_depth"] = sea
         parts.append(out)
     _warn_skipped(list(dict(skipped).items()))
-    return _path_table(q, _merge(parts), tm.radius)
+    return _path_table(q, _merge(parts), tm.radius, names)
 
 
 def _merge(parts: list[dict]) -> dict:

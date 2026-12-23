@@ -388,6 +388,11 @@ def test_pairs_without_an_arrival(synthetic):
         f"{without} of {n} event-station pair(s) without an arrival of any phase "
         "asked for (P, S)"
     )
+    # the paths and pierce points say the same
+    for function in (taup.ray_paths, taup.pierce_points):
+        with pytest.warns(DataSkippedWarning) as caught:
+            function(ds.catalog, ds.inventory, CRUST, phases=["P", "S"])
+        assert [str(w.message) for w in caught] == [message]
     both = ["p", "P", "s", "S"]
     df = no_warnings(taup.travel_times, ds.catalog, ds.inventory, CRUST, phases=both)
     assert len(df.groupby(["event_id", "station"])) == n
@@ -487,7 +492,7 @@ def test_travel_time_table():
     assert node_grid(t, "P").loc[0.0, 0.0] == 0.0
 
 
-def test_travel_time_table_options():
+def test_travel_time_table_options(synthetic):
     both = taup.travel_time_table(CRUST, max_distance=5000.0, max_depth=5000.0)
     for phase in ("P", "S"):
         one = taup.travel_time_table(
@@ -495,9 +500,16 @@ def test_travel_time_table_options():
         )
         want = both[both["phase"] == phase].reset_index(drop=True)
         pd.testing.assert_frame_equal(one, want)
-    for bad in ([], ["Pn"], ["P", "PcP"]):
+    # a string is one name
+    one = taup.travel_time_table(
+        CRUST, phases="S", max_distance=5000.0, max_depth=5000.0
+    )
+    assert set(one["phase"]) == {"S"}
+    for bad in ([], ["Pn"], ["P", "PcP"], "PP", "PS", "", {"P": ["Pg"]}):
         with pytest.raises(ValueError, match="phases: must be 'P', 'S' or both"):
             taup.travel_time_table(phases=bad)
+        with pytest.raises(ValueError, match="phases: must be 'P', 'S' or both"):
+            taup.travel_time_grids(synthetic.inventory, phases=bad)
     with pytest.raises(ValueError, match="grid_spacing"):
         taup.travel_time_table(grid_spacing=0.0)
     with pytest.raises(ValueError, match="max_depth"):

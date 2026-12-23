@@ -14,6 +14,7 @@ import warnings
 import obspy
 import pytest
 from hypothesis import HealthCheck, given, settings
+from hypothesis import example as with_example
 from hypothesis import strategies as st
 from inventory_helpers import (
     coefficients,
@@ -435,7 +436,14 @@ def documents(draw) -> bytes:
     return document("".join(nets))
 
 
+def left_to_obspy(inner: str) -> bytes:
+    """A document with a number that ObsPy only warns of, so that it reads it."""
+    cha = channel(inner=inner).replace("<Azimuth>0<", "<Azimuth>0x1<")
+    return document(network("XX", station("AAA", cha)))
+
+
 @given(documents())
+@with_example(left_to_obspy(RESPONSE.replace("<Imaginary>1<", "<Imaginary>nan<")))
 @settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 def test_generated_documents(data):
     """What ObsPy reads seis reads as ObsPy does, and every response has a

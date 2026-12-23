@@ -668,7 +668,7 @@ fn gains_decimations_and_skipped_stages() {
     let d = ok(&resp(
         r#"<InstrumentSensitivity><Value>x</Value><Frequency>nan</Frequency><InputUnits><Name>M/S</Name></InputUnits></InstrumentSensitivity>
         <InstrumentPolynomial><ApproximationType>MACLAURIN</ApproximationType><Coefficient>1</Coefficient><x/></InstrumentPolynomial>
-        <Stage number="1"/><Stage number="3">text</Stage>
+        <Stage number="1"/><Stage number="3">text</Stage><Stage/><Stage number="x"/>
         <Stage number=" 4 "><StageGain><Value>2</Value><Frequency>1</Frequency><x/></StageGain>
         <Decimation><InputSampleRate>100</InputSampleRate><Factor>2.0</Factor><Offset>0</Offset><Delay>0</Delay><Correction>0</Correction><x/></Decimation></Stage>
         <Stage number="5"><StageGain><Value>3</Value><Frequency>1</Frequency></StageGain><Decimation><InputSampleRate>50</InputSampleRate><Factor>1</Factor><Offset>0</Offset><Delay>0</Delay><Correction>0</Correction></Decimation></Stage>"#,

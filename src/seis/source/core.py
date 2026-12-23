@@ -26,7 +26,7 @@ from seis.citations import cite
 from seis.citations._bib import OBSPY
 from seis.core import _lanes, _warn
 from seis.core import tables as T
-from seis.core._checks import not_negative, positive
+from seis.core._checks import floats, not_negative, positive
 from seis.core._mechanism import tensor_from_planes
 from seis.core._params import Defaults, reject_unknown
 from seis.core.velocity import _check_density, _checked_1d, velocity_at
@@ -1876,8 +1876,7 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     k = _n_iqr(n_iqr)
     good, out, weights = _averages(fits, k)
     if "snr" in good:
-        # (the missing values of pandas's nullable types as NaN)
-        snr = good["snr"].astype(np.float64)[weights["fc"] > 0]
+        snr = pd.Series(floats(good["snr"], "fits.snr"))[weights["fc"] > 0]
         snr = snr.groupby(good["event_id"], sort=False)
         _warn.warn_events(
             PoorFitWarning,
@@ -1981,7 +1980,7 @@ def _averages(fits: pd.DataFrame, k: float | None):
         def column(suffix, name=name):
             key = f"{name}{suffix}"
             if key in good.columns:
-                return np.ascontiguousarray(good[key].to_numpy(dtype=np.float64))
+                return np.ascontiguousarray(floats(good[key], f"fits.{key}"))
             return np.full(len(good), np.nan)
 
         value, upper = column(""), column("_upper")

@@ -371,6 +371,13 @@ def test_missing_values_of_nullable_types_are_nan(backend):
         pd.testing.assert_frame_equal(
             source.source_parameters(fits), source.source_parameters(plain)
         )
+    # (what pandas makes of a column with pd.NA and numbers, too)
+    objects = plain.astype({"snr": object, "mw_upper": object})
+    objects.loc[plain.snr.isna(), ["snr", "mw_upper"]] = pd.NA
+    unknown = plain.assign(mw_upper=plain.mw_upper.where(plain.snr.notna()))
+    pd.testing.assert_frame_equal(
+        source.source_parameters(objects), source.source_parameters(unknown)
+    )
     # The other event is named.
     noisy = fits.assign(snr=fits.snr * 0 + 2)
     with pytest.warns(PoorFitWarning, match=r"^1 event.*event/1 \(2\.0\)"):

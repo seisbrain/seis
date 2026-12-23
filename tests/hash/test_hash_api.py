@@ -441,6 +441,9 @@ def test_missing_ratios_of_nullable_types_are_skipped(dtype):
             )
         found.append(mechanisms(cat))
     assert found[0] == found[1] and found[0][0]
+    table["sp_ratio"] = pd.to_timedelta(1.0, unit="s")
+    with pytest.raises(ValueError, match=r"sp_ratios\.sp_ratio: must be numbers"):
+        focal_mechanisms(ds.catalog, ds.inventory, ds.model, sp_ratios=table)
 
 
 def test_polarities_at_unknown_stations_warn(dataset):

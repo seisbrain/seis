@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from seis.core._checks import floats
 from seis.core._keys import pydantic_schema
 from seis.core._lanes import MOTION, Lanes, same_rate
 from seis.core._uncertainty import ONE_SIGMA
@@ -96,7 +97,7 @@ def check_station_settings(settings: pd.DataFrame | None) -> pd.DataFrame | None
         flags = [bool(pd.isna(use) or use) for use in out[name]]
         out[name] = np.array(flags, dtype=bool)
     for name in ("weight", "freqmin", "freqmax"):
-        out[name] = pd.to_numeric(out[name]).astype(np.float64)
+        out[name] = floats(out[name], f"station_settings.{name}")
     w = out["weight"].to_numpy()
     if not np.all(np.isfinite(w) & (w >= 0)):
         raise ValueError("station_settings weights must be finite and non-negative")
@@ -157,7 +158,7 @@ def check_trial_sources(trial) -> pd.DataFrame | None:
         raise ValueError(f"trial_sources lacks the columns {sorted(missing)}")
     out = pd.DataFrame(
         {
-            c: trial[c].to_numpy(dtype=np.float64)
+            c: floats(trial[c], f"trial_sources.{c}")
             for c in ("latitude", "longitude", "depth")
         }
     )

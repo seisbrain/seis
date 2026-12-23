@@ -261,10 +261,11 @@ def simulate_etas(
         catalog, as in `fit_etas()`. The background rate is that of the
         whole region, wherever its corners are.
     start, end : datetime-like
-        The first and the last time of the catalog.
+        The first and the last time of the catalog. A forecast can start at
+        the very time of an earthquake of ``catalog``.
     catalog : EventTables, Mapping, or an ObsPy or pydantic Catalog or Event, optional
-        The events before ``start``, whose aftershocks go on in the new
-        catalog. Those from ``start`` on and those below the reference
+        The events up to ``start``, itself included, whose aftershocks go on
+        in the new catalog. Those after ``start`` and those below the reference
         magnitude are not read. Without it nothing happened before.
     max_magnitude : float, optional
         The largest magnitude that the region can have (default: any).
@@ -323,7 +324,7 @@ def simulate_etas(
             "latitude": 35.5, "longitude": -117.0, "magnitude": 6.0,
         }
     )  # fmt: skip
-    week = ("2020-01-01T00:01", "2020-01-08")
+    week = ("2020-01-01", "2020-01-08")
     numbers = []
     for seed in range(100):
         future, _ = catalog.simulate_etas(

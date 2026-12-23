@@ -402,7 +402,7 @@ fn fit_etas<'py>(
 
 /// A random catalog of the ETAS model of a dict of parameters, from
 /// ``start`` to ``end`` (s) in ``region``, with the aftershocks of the events
-/// given that are before the start.
+/// given up to the start.
 ///
 /// Returns a dict of ``time`` (s), ``latitude``, ``longitude``, ``magnitude``,
 /// ``parent`` (int64: the position of the event that triggered it among the

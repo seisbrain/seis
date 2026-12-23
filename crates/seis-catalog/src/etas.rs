@@ -1129,8 +1129,8 @@ fn growth_inverse(a: f64, g: f64) -> f64 {
 }
 
 /// A random catalog of the events from `start` to `end` (s): those of the
-/// background in the region, the aftershocks of the `earlier` events before
-/// the start, and the aftershocks of all of these.
+/// background in the region, the aftershocks of the `earlier` events up to the
+/// start, itself included, and the aftershocks of all of these.
 pub fn simulate(
     model: &Model,
     region: &Region,
@@ -1171,7 +1171,7 @@ pub fn simulate(
     let mut quakes = Vec::new();
     for (&k, &time) in given.order.iter().zip(&given.time) {
         let above = earlier.magnitude[k] - model.reference_magnitude;
-        if time < start && above > -1e-6 {
+        if time <= start && above > -1e-6 {
             quakes.push(Quake {
                 time: (time - start) / DAY,
                 place: (earlier.latitude[k], earlier.longitude[k]),
@@ -1676,6 +1676,34 @@ mod tests {
         // (as text, in which NaN is the same as NaN)
         let fit = |params| format!("{:?}", fit(&events, 3.0, &region(), &params).unwrap());
         assert_eq!(fit(Params::default()), fit(given));
+    }
+
+    /// A forecast can begin at the time of the main shock.
+    #[test]
+    fn an_event_at_the_start_has_aftershocks() {
+        let count = |time: f64| -> usize {
+            let model = Model {
+                background_rate: 0.0,
+                ..MODEL
+            };
+            let main = Events {
+                time: &[time],
+                latitude: &[42.0],
+                longitude: &[180.0],
+                magnitude: &[6.0],
+            };
+            let of = |seed| {
+                let params = SimulationParams {
+                    seed,
+                    max_magnitude: 5.0,
+                };
+                simulate(&model, &region(), DAY, 8.0 * DAY, &main, &params).unwrap()
+            };
+            (0..20).map(|seed| of(seed).time.len()).sum()
+        };
+        let at = count(DAY);
+        assert!(at > 100 && at == count(DAY - 1e-3), "{at}");
+        assert_eq!(count(DAY + 1e-3), 0);
     }
 
     /// A short `tau` in a long time leaves few aftershocks, and those before

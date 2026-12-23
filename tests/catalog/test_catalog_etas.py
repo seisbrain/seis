@@ -162,6 +162,18 @@ def test_a_forecast_of_aftershocks():
         (forecast(seed)[1]["parent_event_id"] == "main").sum() for seed in range(100)
     ]
     assert np.mean(counts) == pytest.approx(wanted, abs=4 * np.sqrt(wanted / 100))
+    # A forecast can start at the time of the main shock.
+    model = {**MODEL, "background_rate": 0}
+    start = pd.Timestamp("2020-01-01")
+    of_main = [
+        len(
+            catalog.simulate_etas(
+                model, REGION, at, "2020-01-08", catalog={"events": main}, seed=1
+            )[1]
+        )
+        for at in (start, start + pd.Timedelta("1ms"), start - pd.Timedelta("1ms"))
+    ]
+    assert of_main[0] == of_main[1] > 20 and of_main[2] == 0
     # A sequence without a background, no larger than an M4.
     model = {**MODEL, "background_rate": 0}
     tables, parents = forecast(1, model, max_magnitude=4.0)

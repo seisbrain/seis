@@ -56,6 +56,16 @@ def not_negative(name: str, value) -> float:
     return v
 
 
+def floats(values) -> np.ndarray:
+    """
+    ``values``, a column of a table, as a float64 array (no copy when it
+    already is one), NaN where one is missing, in whichever way pandas writes
+    that: NaN, None or the ``pd.NA`` of its nullable and Arrow types.
+    """
+    column = pd.to_numeric(pd.Series(values, copy=False), errors="raise")
+    return column.to_numpy(dtype=np.float64, na_value=np.nan)
+
+
 def each(name: str, values, good, rule: str) -> None:
     """``ValueError`` naming the first of ``values`` that isn't ``good``."""
     bad = np.flatnonzero(~np.asarray(good))
@@ -95,6 +105,7 @@ def one_or_each(name: str, values, n: int, of: str) -> np.ndarray:
 __all__ = [
     "as_1d",
     "each",
+    "floats",
     "not_negative",
     "numbers",
     "one_or_each",

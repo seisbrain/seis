@@ -91,6 +91,7 @@ import pandas as pd
 
 import seis
 from seis.core import _objects, _warn
+from seis.core._checks import floats
 from seis.core._keys import (
     id_string,
     id_strings,
@@ -591,9 +592,7 @@ def _column(kind: str, values, n: int, bad: dict | None = None, name: str = ""):
     if kind == "float":
         if values is None:
             return np.full(n, np.nan)
-        return pd.to_numeric(pd.Series(values, copy=False), errors="raise").to_numpy(
-            dtype=np.float64, na_value=np.nan
-        )
+        return floats(values)
     if kind == "time":
         if values is None:
             return np.full(n, np.datetime64("NaT", "ns"))
@@ -610,7 +609,8 @@ def _column(kind: str, values, n: int, bad: dict | None = None, name: str = ""):
         # (bool("False") is True)
         if s.dtype.kind == "O" and any(isinstance(v, str) for v in s):
             raise ValueError("must be True or False, got text")
-        s = s.fillna(False)
+        if s.hasnans:  # (as objects: a column of numbers takes no False)
+            s = s.astype(object).where(s.notna(), False)
         if (other := ~s.isin([False, True])).any():  # (0 and 1 are these)
             raise ValueError(f"must be True or False, got {s[other].iloc[0]}")
         return s.to_numpy(dtype=bool)

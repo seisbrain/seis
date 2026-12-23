@@ -31,6 +31,12 @@ pub const CONSISTENCY: f64 = 0.66;
 /// window ends where this window starts, so that it holds no signal.
 pub const WINDOW_SIGMAS: f64 = 10.0;
 
+/// A peak or trough before the expected onset that is farther from the mean of
+/// the noise than this many of its standard deviations is signal: the first
+/// motion is over ([`Status::Late`]). Noise does not reach it, whatever the
+/// sampling rate, and signal soon does.
+pub const LATE_PEAK: f64 = 6.0;
+
 /// The polarity of first differences with sum `sum` and absolute sum
 /// `abs_sum`: the sign of `sum` (1 up, -1 down) when `|sum|` exceeds
 /// [`CONSISTENCY`] times `abs_sum`, else 0 (undecidable): the motion must
@@ -153,10 +159,15 @@ pub enum Status {
     NotFinite = 3,
     /// The pick-time uncertainty is negative or infinite.
     BadUncertainty = 4,
+    /// [`Method::Pugh`]: the record left the noise and turned before the
+    /// expected onset (a peak beyond [`LATE_PEAK`]), so that the turning
+    /// point after it is not the first motion's. Undecidable, with equal
+    /// probabilities.
+    Late = 5,
 }
 
 /// Each [`Status`] with its meaning.
-pub const STATUS: [(Status, &str); 5] = [
+pub const STATUS: [(Status, &str); 6] = [
     (Status::Measured, "measured"),
     (Status::OutsideTrace, "pick or its window outside the trace"),
     (Status::NoNoise, "noise window starts before the trace"),
@@ -165,6 +176,7 @@ pub const STATUS: [(Status, &str); 5] = [
         Status::BadUncertainty,
         "pick uncertainty negative or infinite",
     ),
+    (Status::Late, "first motion before the pick"),
 ];
 
 /// The polarity of one pick.
@@ -330,6 +342,17 @@ fn direction(x: &[f64], i: usize) -> Option<(i8, usize)> {
     Some((0, j.saturating_sub(1)))
 }
 
+/// Whether the scaled `dev`iation of `x` from the noise has a peak or trough
+/// beyond `limit` among the samples from `from` to before `tau`.
+fn peak_before(x: &[f64], dev: impl Fn(&f64) -> f64, limit: f64, from: usize, tau: f64) -> bool {
+    let to = tau.ceil() as usize;
+    (from.max(1)..to).any(|j| {
+        let [a, b, c] = [&x[j - 1], &x[j], &x[j + 1]].map(&dev);
+        let s = b.signum();
+        b.abs() > limit && s * b >= s * a && s * b > s * c
+    })
+}
+
 /// [`Method::Pugh`]: the onset time at sample position `tau` (the pick
 /// moved by the eq. 18 offset) with standard deviation `s` samples, the
 /// noise from `noise` samples before the onset-time window, and the
@@ -352,6 +375,10 @@ fn direction(x: &[f64], i: usize) -> Option<(i8, usize)> {
 /// direction. The masses are normalized by their sum (the mass between
 /// the limits), so that the probabilities of up and down add up to 1
 /// (eq. 16).
+///
+/// Not in the paper: a polarity decided although the record has turned at a
+/// peak of the signal before `tau` is that of a later swing, and is left
+/// undecidable ([`Status::Late`]).
 fn pugh(x: &[f64], tau: f64, s: f64, noise: usize, q: f64) -> FirstMotion {
     let half = WINDOW_SIGMAS * s;
     // A window too narrow to resolve around tau is the pick time itself.
@@ -368,11 +395,11 @@ fn pugh(x: &[f64], tau: f64, s: f64, noise: usize, q: f64) -> FirstMotion {
         return FirstMotion::failed(Status::OutsideTrace);
     }
     // The noise: the `noise` samples before the start of the window.
-    let end = lo.ceil() as usize;
-    if end < noise {
+    let noise_end = lo.ceil() as usize;
+    if noise_end < noise {
         return FirstMotion::failed(Status::NoNoise);
     }
-    let nw = &x[end - noise..end];
+    let nw = &x[noise_end - noise..noise_end];
     if nw.iter().any(|v| !v.is_finite()) {
         return FirstMotion::failed(Status::NotFinite);
     }
@@ -467,6 +494,14 @@ fn pugh(x: &[f64], tau: f64, s: f64, noise: usize, q: f64) -> FirstMotion {
     } else {
         0
     };
+    if polarity != 0 && peak_before(x, |v| dev(v) - mean, LATE_PEAK * sigma, noise_end, tau) {
+        return FirstMotion {
+            polarity: 0,
+            p_up: 0.5,
+            p_down: 0.5,
+            status: Status::Late,
+        };
+    }
     FirstMotion {
         polarity,
         p_up,
@@ -698,6 +733,46 @@ mod tests {
             assert!((r.p_up - want).abs() < 1e-15, "{sigma} {r:?} {want}");
             assert!(r.p_up < previous || sigma == 0.0, "{sigma}");
             previous = r.p_up;
+        }
+    }
+
+    #[test]
+    fn late_picks_are_undecidable() {
+        // Noise, then from sample 200 a sine of 8 Hz, whose first swing ends
+        // at sample 203.
+        for s in [1.0, -1.0] {
+            let x: Vec<f64> = (0..400)
+                .map(|i| {
+                    let noise = if i % 2 == 0 { 0.02 } else { -0.02 };
+                    let t = (i as f64 - 200.0).max(0.0) / 100.0;
+                    noise + s * (2.0 * std::f64::consts::PI * 8.0 * t).sin()
+                })
+                .collect();
+            let p = PolarityParams::default();
+            let at = |pick, p: &PolarityParams| polarity(&x, 100.0, pick, 0.01, p).unwrap();
+            for pick in [200.0, 201.0] {
+                let r = at(pick, &p);
+                assert_eq!(
+                    (r.polarity, r.status),
+                    (s as i8, Status::Measured),
+                    "{pick}"
+                );
+            }
+            for pick in [203.0, 204.0, 205.0] {
+                let late = FirstMotion {
+                    polarity: 0,
+                    p_up: 0.5,
+                    p_down: 0.5,
+                    status: Status::Late,
+                };
+                assert_eq!(at(pick, &p), late, "{pick}");
+            }
+            // An offset that says the pick is late.
+            let early = PolarityParams {
+                pick_offset: -3.0,
+                ..p
+            };
+            assert_eq!(at(204.0, &early).polarity, s as i8);
         }
     }
 

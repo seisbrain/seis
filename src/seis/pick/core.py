@@ -24,6 +24,7 @@ from seis.warnings import (
     PickSkippedWarning,
     PickUncertaintyWarning,
     StationSkippedWarning,
+    SuspectPickWarning,
 )
 
 DEFAULTS = Defaults(_pick.DEFAULTS)
@@ -796,6 +797,10 @@ def ar_aic_arrays(z, n, e, sampling_rate, **params) -> dict[str, np.ndarray]:
 
 _HORIZONTALS = (("N", "E"), ("1", "2"))
 
+#: Records longer than this (s) may hold more events than the one that
+#: `ar_aic()` picks.
+_LONG_RECORD = 300.0
+
 
 def _stations(lanes: _lanes.Lanes) -> tuple[list[list[int]], list[str]]:
     """
@@ -831,7 +836,8 @@ def ar_aic(waveforms, **params) -> pd.DataFrame:
     P and S onsets of three-component stations by the AR-AIC picker.
 
     The picker is that of Akazawa (2004) and Leonard & Kennett (1999), ObsPy's
-    ``ar_pick``.
+    ``ar_pick``. It gives one P and one S for each record, however long: cut
+    windows around the events first.
 
     Traces are grouped by network, station, location and channel band (the
     channel code without its last letter); a group needs a vertical (``Z``)
@@ -869,6 +875,8 @@ def ar_aic(waveforms, **params) -> pd.DataFrame:
     StationSkippedWarning
         For groups left out (no vertical and two horizontals at the same
         time, or components of different sampling rates or sample times).
+    SuspectPickWarning
+        For records longer than 300 s.
 
     Notes
     -----
@@ -901,12 +909,21 @@ def ar_aic(waveforms, **params) -> pd.DataFrame:
     spans = [(group, lanes.common(group)) for group in found]
     _warn.warn_events(
         StationSkippedWarning,
-        "left out: components of different sampling rates or sample times, or "
-        "no time they all share",
+        "left out: components of different sampling rates or sample times (bring "
+        "them to common times first, patch.interpolate(time=...)), or no time they "
+        "all share",
         [lanes.ids[group[0]] for group, span in spans if span is None],
         noun="station(s)",
     )
     used = [(group, *span) for group, span in spans if span is not None]
+    long = [lanes.ids[g[0]] for g, _, n in used if n > _LONG_RECORD * lanes.rate[g[0]]]
+    _warn.warn_events(
+        SuspectPickWarning,
+        f"longer than {_LONG_RECORD:g} s, each with one P and one S pick: cut windows "
+        "around the events first",
+        long,
+        noun="record(s)",
+    )
 
     def component(c: int) -> list[np.ndarray]:
         cut = [lanes.samples(g[c])[at[c] : at[c] + n] for g, at, n in used]
@@ -1131,8 +1148,9 @@ def polarity_arrays(
         One entry per pick: ``polarity`` (1 up, -1 down, 0 undecidable or
         not measured), ``p_up`` and ``p_down`` (the probabilities of an up
         and a down first motion; NaN for ``"sign"`` and for picks not
-        measured) and ``status`` (`POLARITY_STATUS`, 0: measured), int64
-        and float64.
+        measured) and ``status`` (`POLARITY_STATUS`, 0: measured, 5: undecidable
+        with probabilities of 0.5, as the first motion is before the pick),
+        int64 and float64.
 
     Examples
     --------
@@ -1190,13 +1208,14 @@ def _measured(p: C.Plan, chosen: np.ndarray, uncertainty, params: dict) -> dict:
 
 def _check_own_uncertainties(p: C.Plan, r: dict, params: dict) -> None:
     """
-    One `PickUncertaintyWarning` when most measured picks are undecidable
-    and measuring those with their own time uncertainties again with the
-    default uncertainty decides most of them.
+    One `PickUncertaintyWarning` when most measured picks (late ones
+    included) are undecidable in spite of their time, and measuring those
+    with their own time uncertainties again with the default uncertainty
+    decides most of them.
     """
     status = np.asarray(r["status"])
-    measured = status == 0
-    undecidable = measured & (np.asarray(r["polarity"]) == 0)
+    measured = (status == 0) | (status == C.LATE)
+    undecidable = (status == 0) & (np.asarray(r["polarity"]) == 0)
     n_undecidable = int(undecidable.sum())
     if 2 * n_undecidable <= int(measured.sum()):
         return
@@ -1216,7 +1235,8 @@ def _check_own_uncertainties(p: C.Plan, r: dict, params: dict) -> None:
             f"with {default:g} s: "
             "uncertainties that are not onset-time errors (such as a catalog's "
             "weight classes) spread the onset too wide; pass pick_uncertainty= "
-            "to set every pick's",
+            "to set every pick's. If the uncertainties are errors of the onset, "
+            "leave them: the polarities cannot be told",
         )
 
 
@@ -1327,7 +1347,14 @@ def polarity(
         ``"pugh"`` with the picks' own uncertainties: most picks are
         undecidable, and most of these would be decided with
         ``DEFAULTS["polarity"]["pick_uncertainty"]`` (pass
-        ``pick_uncertainty=`` to set every pick's).
+        ``pick_uncertainty=`` to set every pick's, unless they are errors of
+        the onset).
+    SuspectPickWarning
+        ``"pugh"``: picks after the first motion, whose polarity would be that of a
+        later swing: the record has a peak or trough farther than 6 noise
+        standard deviations from the noise before the onset is expected. They
+        are ``"undecidable"``, with probabilities of 0.5. Move them with
+        `refine()` first.
 
     Notes
     -----

@@ -836,6 +836,7 @@ reference:
         - warnings.PolarityCoverageWarning
         - warnings.IllConditionedWarning
         - warnings.PoorFitWarning
+        - warnings.SuspectPickWarning
         - warnings.PickUncertaintyWarning
         - warnings.ModelComponentsWarning
         - warnings.CycleSkippingWarning

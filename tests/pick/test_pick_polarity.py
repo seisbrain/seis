@@ -30,6 +30,7 @@ from seis.warnings import (
     PickSkippedWarning,
     PickUncertaintyWarning,
     SeisWarning,
+    SuspectPickWarning,
 )
 
 N = 3000
@@ -196,6 +197,36 @@ def test_undecidable_is_no_polarity(kind):
         assert labels() == ["undecidable", "negative"]
     assert labels(pick_uncertainty=0.01) == ["positive", "negative"]
     assert labels(pick_uncertainty=0.01, overwrite=True) == ["positive"] * 2
+
+
+@pytest.mark.parametrize("kind", ["frame", "tables"])
+def test_picks_after_the_first_motion_are_undecidable(kind):
+    """The first swing of 6 Hz ends 4 samples after the onset. A pick 6 samples
+    after it had the polarity of the second one; refined, it has the first's."""
+    [tr] = stream = stream_of(1.0)
+    late = picks_table([T0 + 20.06])
+    if kind == "tables":
+        late = T.to_tables(catalog_of(stream, at=2006))
+    with pytest.warns(SuspectPickWarning, match=r"^1 pick\(s\) come after .*Refine"):
+        got = pick.polarity(stream, late)
+    if kind == "tables":
+        assert got.picks["polarity"].tolist() == ["undecidable"]
+        assert got.picks["comments"][0][0].endswith("p_up=0.500000 p_down=0.500000")
+        return
+    assert got["polarity"].tolist() == ["undecidable"]
+    assert got[["p_up", "p_down"]].to_numpy().tolist() == [[0.5, 0.5]]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        good = pick.polarity(stream, pick.refine(stream, got))
+        # what the caller says of the pick counts
+        assert (
+            pick.polarity(stream, late, pick_offset=-5.0)["polarity"][0] == "positive"
+        )
+    assert good["polarity"].tolist() == ["positive"]
+    raw = pick.polarity_arrays(tr.data, RATE, [2006.0, 2000.0])
+    assert raw["status"].tolist() == [5, 0]
+    assert raw["polarity"].tolist() == [0, 1]
+    assert "before the pick" in pick.POLARITY_STATUS[5]
 
 
 def test_uncertainties_at_a_confidence_level_are_standard_deviations():

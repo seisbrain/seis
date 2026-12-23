@@ -97,6 +97,7 @@ AIC refinement (`onset::refine`, Maeda 1985) has no ObsPy counterpart. It cuts a
 | 4 | eq. 17 | `min_probability` defaults to 0.7; a pick is decided when its probability is at least that and greater than the other. | The paper leaves the threshold open; 0.7 decides most clear picks with no wrong ones above SNR 20 on the synthetic tests. | `tests/pick/test_pick_polarity.py::test_true_first_motions_of_a_known_mechanism` |
 | 5 | (none) | Data are scaled by a power of two before measuring. | `Δ / σ` is scale-invariant; scaling keeps huge and tiny data finite. | `polarity::tests::huge_and_tiny_data_are_scaled` |
 | 6 | (none) | `method="sign"`: FilterPicker's rule (difference 6 above) on the raw trace over `window` after the pick. | A cheap alternative without probabilities; `first_motion` is shared with FilterPicker. | `polarity::tests::sign_of_clear_onsets`, `first_motion_rule` |
+| 7 | (none) | A decided polarity is given up (`Status::Late`, probabilities of 0.5) when the record has turned at a peak or trough farther than `LATE_PEAK` = 6 σ_mes from the mean of the noise between the noise window and the expected onset. | The method assumes that the first motion follows the pick. After it, the next turning point is that of a later swing, with a probability of some 0.9. With the default uncertainty, none of 1,826 polarities decided at true onsets is given up. | `polarity::tests::late_picks_are_undecidable`, `tests/pick/test_pick_polarity.py::test_picks_after_the_first_motion_are_undecidable` |
 
 ## Not ported
 

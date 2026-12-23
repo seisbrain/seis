@@ -27,7 +27,7 @@ FEWEST = 200
 NEVER = 1e-3
 
 
-@cite("harris2006", "chambers2015", "rice1945", "wiechecki2001")
+@cite("harris2006", "chambers2015", "rice1945")
 def set_thresholds(
     detectors: Detectors, waveforms=None, *, false_alarm_rate: float = 1.0
 ) -> Detectors:

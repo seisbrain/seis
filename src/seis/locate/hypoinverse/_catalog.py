@@ -491,13 +491,14 @@ def collect(
     return Inputs(tables, events, out, event_offsets, channels, known)
 
 
-def trial_model_depths(inputs: Inputs, p_model, **settings) -> None:
+def trial_model_depths(inputs: Inputs, p_model, *, fix_depth=None, **settings) -> None:
     """
     Set each event's trial model depth (m) from its catalog depth (m below
     sea level) plus the depth datum (m) the event would have at its trial epicenter
     (``seis._seis.hypoinverse.trial_datums``), so that a depth that came
     from a location converts back to the model depth it was found at. A
-    depth at or above the model top counts as not given.
+    depth at or above the model top counts as not given, and with ``fix_depth``
+    is the top.
     """
     arrays = inputs.arrays()
     trials = inputs.trials()
@@ -511,8 +512,10 @@ def trial_model_depths(inputs: Inputs, p_model, **settings) -> None:
         **settings,
     )
     z = inputs.events["depth"].to_numpy(dtype=np.float64) + datum
+    top = p_model.min_depth
+    above = top if fix_depth else np.nan
     with np.errstate(invalid="ignore"):
-        inputs.events["model_depth"] = np.where(z > p_model.min_depth, z, np.nan)
+        inputs.events["model_depth"] = np.where(z <= top, above, z)
 
 
 #: Columns of the solutions given to `results()`, one row per located

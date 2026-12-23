@@ -5,3 +5,4 @@
 ### Fixed
 
 - `seis.source.isola.moment_tensors` skipped an event when one station had missing samples (NaN) in the window ("data must be finite"). They end a record, as a gap does: the station is left out and named in the `MissingWaveformWarning`.
+- `seis.locate.hypoinverse.locate` with `fix_depth=True` held an event with a catalog depth at or above the top of the model, such as a blast at depth 0, at `trial_depth` (5 km). It is held at the top. A free depth starts at `trial_depth` as before.

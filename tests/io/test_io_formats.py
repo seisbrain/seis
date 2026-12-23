@@ -94,7 +94,7 @@ def test_a_table_of_layers_may_call_the_depth_top():
     got = sio.read_velocity_model(text=text, format="csv")
     assert got["depth"].values.tolist() == [0.0, 4000.0]
     assert got["density"].values.tolist() == [2600.0, 2700.0]
-    with pytest.raises(ValueError, match="density must be positive"):
+    with pytest.raises(ValueError, match="density: must be positive"):
         sio.read_velocity_model(text=text.replace("2700", "0"), format="csv")
     with pytest.raises(ValueError, match="depth or top, not both"):
         sio.read_velocity_model(text=text.replace("density", "depth"), format="csv")
@@ -109,7 +109,7 @@ def test_1d_velocity_models_are_written_as_float64(tmp_path):
 def test_bad_1d_velocity_model_file(tmp_path):
     bad = model_1d().rename(columns={"vp": "vs", "vs": "vp"})
     layers_dataset(bad).to_netcdf(tmp_path / "bad.nc", engine="scipy")
-    with pytest.raises(ValueError, match="not a 1D velocity model: vs must be"):
+    with pytest.raises(ValueError, match="not a 1D velocity model: vs: must be"):
         sio.read_velocity_model(tmp_path / "bad.nc")
     (tmp_path / "profile.csv").write_text(
         "depth,vp,vs,discontinuity\n0,5000,2900,\n30000,6000,3500,moho\n"

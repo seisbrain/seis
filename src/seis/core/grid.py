@@ -151,9 +151,9 @@ def _floats(name: str, values, n: int) -> tuple[float, ...]:
     try:
         out = tuple(float(v) for v in values)
     except (TypeError, ValueError):
-        raise ValueError(f"{name} must be {n} numbers, got {values!r}") from None
+        raise ValueError(f"{name}: must be {n} numbers, got {values!r}") from None
     if len(out) != n or not all(math.isfinite(v) for v in out):
-        raise ValueError(f"{name} must be {n} finite numbers, got {values!r}")
+        raise ValueError(f"{name}: must be {n} finite numbers, got {values!r}")
     return out
 
 

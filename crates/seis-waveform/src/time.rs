@@ -65,7 +65,13 @@ pub fn add(ns: i64, seconds: f64) -> Result<i64> {
 /// ``UTCDateTime - UTCDateTime`` in seconds, rounded to microseconds.
 #[must_use]
 pub fn sub(a: i64, b: i64) -> f64 {
-    py_round((i128::from(a) - i128::from(b)) as f64 / 1e9, 6)
+    py_round(seconds(a, b), 6)
+}
+
+/// `a` - `b` in seconds, not rounded as [`sub`] is.
+#[must_use]
+pub fn seconds(a: i64, b: i64) -> f64 {
+    (i128::from(a) - i128::from(b)) as f64 / 1e9
 }
 
 /// The value ``UTCDateTime`` comparisons use: nanoseconds rounded to whole

@@ -182,7 +182,7 @@ def test_missing_grids_and_projection_checks(data):
     for frame in (nll.attrs["projection"], _legacy(nll.attrs["projection"])):
         relocate_arrays(*arrays, grids=[nll], p_grid=[0], projection=frame)
     # legacy_growclust is a bool.
-    with pytest.raises(ValueError, match="legacy_growclust must be True or False"):
+    with pytest.raises(ValueError, match="legacy_growclust: must be True or False"):
         relocate(*args, differential_times=dts, grids=grids, legacy_growclust="False")
     # Grids that are not travel-time grids, or not grids, and bad labels.
     velocity = make_grid(

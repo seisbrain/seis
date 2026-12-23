@@ -66,23 +66,6 @@ The $\pi/4$ is that of a wave from sources all around the two stations [@bensen2
 
 The noise is the louder of what is before and after the velocities searched, from the median of the envelope there.
 
-### How true the stated uncertainties are {#measured-uncertainties}
-
-**Earthquakes:** 10,957 velocities at periods from 6 to 50 s were measured on synthetic seismograms (`seis.greens.hspec96`) for random mechanisms at depths of 4 to 24 km, with noise of 0, 1 and 3 % of the largest amplitude. 84 % are within the stated uncertainty of the model's curve, 96 % within twice and 98 % within three times; the median stated is 1.0 %. The 0.1 period for the source was chosen on seismograms of this kind.
-
-| Distance | 200 km | 350 km | 500 km | 800 km | 1200 km |
-|---|---|---|---|---|---|
-| within 1 | 74 % | 82 % | 85 % | 87 % | 86 % |
-| within 2 | 93 % | 96 % | 96 % | 96 % | 96 % |
-
-: Share of velocities within the stated uncertainty and twice that {tbl-colwidths="[25,15,15,15,15,15]"}
-
-The rest are mostly near the zeros of the source's radiation, where the phase of the source changes quickly with the period. No single record shows this; other earthquakes do.
-
-**Correlations** of noise from 2000 sources all around, with noise of 2, 5 and 10 % added, at 200 to 800 km: the root mean square of true over stated error is 0.9 to 1.0 for group and 0.9 to 1.1 for phase velocities. The ratios stay below 1 when the sources are 70 % stronger than average on one side and as much weaker on the other.
-
-They are too small when the noise comes from few places. With 3000 sources at random azimuths the ratio is 1.2 for group and 1.8 for phase velocities, with 300 it is 1.3 and 2.2. The errors are still small then (the median is 0.4 % and 0.07 % with 3000), but the correlation can't tell how large they are.
-
 ## The inversion
 
 `invert_dispersion()` looks for the $m = \ln V_S$ of the layers with the smallest
@@ -99,9 +82,28 @@ The first term is the misfit of the data $d$ with uncertainties $\sigma$. The se
 
 **The uncertainties** are $V_S$ times the square root of the diagonal of $(G^T G + C^{-1})^{-1}$, with $G$ the derivatives of the weighted predictions to $\ln V_S$ at the answer. The resolution matrix is that matrix times $G^T G$: its row for a layer (`resolution`) holds the percent by which the layer's velocity changes for 1 % in each layer of the earth. `vs_resolution` is $1 - (\sigma/\sigma_0)^2$, with the standard deviations of $\ln V_S$ after and before. For layers whose errors are independent it is the diagonal of the matrix. Here neighbours share what the data say, so the diagonal is small where layers are thin: in the guide's example, between 12 and 52 km, it is 0.12 to 0.29 and `vs_resolution` 0.68 to 0.87.
 
-### How far to trust the uncertainties
+## How far to trust it
 
-They hold near the model found, and take the start model's uncertainty as true. To see what that is worth, 160 earths were drawn at random for each of three settings:
+### Measured curves {#measured-uncertainties}
+
+**Earthquakes:** 10,957 velocities at periods from 6 to 50 s were measured on synthetic seismograms (`seis.greens.hspec96`) for random mechanisms at depths of 4 to 24 km, with noise of 0, 1 and 3 % of the largest amplitude. 84 % are within the stated uncertainty of the model's curve, 96 % within twice and 98 % within three times; the median stated is 1.0 %. The 0.1 period for the source was chosen on seismograms of this kind.
+
+| Distance | 200 km | 350 km | 500 km | 800 km | 1200 km |
+|---|---|---|---|---|---|
+| within 1 | 74 % | 82 % | 85 % | 87 % | 86 % |
+| within 2 | 93 % | 96 % | 96 % | 96 % | 96 % |
+
+: Share of velocities within the stated uncertainty and twice that {tbl-colwidths="[25,15,15,15,15,15]"}
+
+The rest are mostly near the zeros of the source's radiation, where the phase of the source changes quickly with the period. No single record shows this; other earthquakes do.
+
+**Correlations** of noise from 2000 sources all around, with noise of 2, 5 and 10 % added, at 200 to 800 km: the root mean square of true over stated error is 0.9 to 1.0 for group and 0.9 to 1.1 for phase velocities. The ratios stay below 1 when the sources are 70 % stronger than average on one side and as much weaker on the other.
+
+They are too small when the noise comes from few places. With 3000 sources at random azimuths the ratio is 1.2 for group and 1.8 for phase velocities, with 300 it is 1.3 and 2.2. The errors are still small then (the median is 0.4 % and 0.07 % with 3000), but the correlation can't tell how large they are.
+
+### Models found {#how-far-to-trust-the-uncertainties}
+
+Their uncertainties hold near the model found, and take the start model's uncertainty as true. To see what that is worth, 160 earths were drawn at random for each of three settings:
 
 - **The earths** have 4 to 7 layers with interfaces at any depth. One layer in five is slower than the one above. Vs runs from 120–300 to 500–1200 m/s at the sites, from 400–900 to 2600–3500 m/s in the basins and from 2300–3400 to 4250–4650 m/s in the crusts.
 - **The data** are 16 periods with errors of 1 %: Rayleigh phase velocities from 0.05 to 0.8 s at the sites, Rayleigh phase and group velocities from 0.5 to 8 s in the basins, and all four curves from 4 to 50 s in the crusts.
@@ -127,6 +129,37 @@ This is the true error divided by the stated one. It would be 1 if the uncertain
 - **Another model that fits about as well (4 runs).**
 
 So start from more than one model, and take a sharp boundary that you know of as a top of a layer. The numbers are from `scripts/surface_inversion_errors.py`. In them P velocity and density follow Brocher's relations in the earth too; where they don't, the errors are larger: a wrong rule moved Vs by one to three standard deviations in the cases tried.
+
+## How it was made
+
+The Rust crate `seis-surface` holds the curves of a model and their derivatives. The equations of the waves in a layer are translated from `srfdis96`, and the flattening of a sphere from the three programs. The search for the modes and the derivatives are written from published methods, because the originals' ways miss modes and lose digits. Of the archive's other files, `srfinv96.f`, which `surf96` runs, was not opened: it holds code of Lawson and Hanson. The crate's [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-surface/PORTING.md) lists every difference with its test.
+
+The inversion and the measurement of curves are written in Python with numpy, from the papers. What `surf96` does was taken from the manual of Computer Programs in Seismology.
+
+## Validation
+
+**Against theory.** The Rayleigh wave of a half-space, Love waves of a layer over a half-space and Rayleigh waves of an ocean over a half-space match their closed equations to 1e-10 or better. Every derivative matches differences of the velocities to 1e-6, for both waves, flat and spherical.
+
+**The number of modes**, on which everything else rests, is checked with random models: up to 8 layers of 1 m to 200 km in any order, S velocities from 5 m/s to 5 km/s, some under water, at periods from 0.01 to 100 s. It agrees with the sign changes of the period equation in a fine scan, and with a finite-element model of the same layers, for all of 20,000 random models each. (The finite elements cover S velocities from 50 m/s and periods from 0.03 s.)
+
+**Against the originals and disba.** Four models (a crust, one with a slow layer, an ocean, soft sediments), three modes, flat and spherical: the phase velocities agree as closely as the originals refine them, about 1e-6. The crate's [`PORTING.md`](https://github.com/seisbrain/seis/blob/main/crates/seis-surface/PORTING.md#agreement-with-the-originals) has the agreement of each result and the reason for it.
+
+**The inversion** is compared with SciPy's `least_squares`, given the same sum. For 354 random problems (24 layers, 64 data, the earth drawn as the start model's uncertainty says), both end at the same minimum in 353 and seis lower in one. Vs then agrees to 0.04 of its uncertainty, and the uncertainties to 0.4 %. For the 960 harder runs above, both end at the same minimum in 860, seis lower in 71 and SciPy in 29. Started from seis's answers, SciPy moves no Vs by more than 0.05 of its uncertainty, but for the 24 runs that warned of an early end.
+
+**Measured curves** are compared with those of the model of synthetic seismograms and of correlations of simulated noise, and with `sacmft96` on the same records. After seis's filters are ended where `sacmft96` ends its own, and for samples every 0.05 s, their arrival times agree to 0.02 s and their periods to 0.1 %.
+
+**On real records** there is no truth, but a published model of the central United States [@herrmann2011] to compare with. It is for the region and not for a path, so differences of a few percent are to be expected. The table has two earthquakes at 9 periods from 8 to 40 s, with stations of the US network 510 to 1380 km away:
+
+| | stations | Rayleigh waves | Love waves | difference, median | largest |
+|---|---|---|---|---|---|
+| Mineral, Virginia, 2011 (Mw 5.8, a thrust) | 9 | 69 of 81 periods | 75 of 81 | 1.3 % | 6.7 % |
+| Mount Carmel, Illinois, 2008 (Mw 5.2, strike-slip) | 5 | 13 of 45 | 42 of 45 | 1.3 % | 12.5 % |
+
+: Measured group velocities against the model of the region {tbl-colwidths="[34,10,18,14,14,10]"}
+
+Most Rayleigh curves of the strike-slip earthquake end early because the envelope isn't that of a single wave. In synthetic seismograms that happens near a zero of the source's radiation; whether it is the reason here was not checked. The 12.5 % is a velocity at 40 s with an uncertainty of 7 %. The example of the guide (COWI, 1300 km) is one of the stations that fit best: all its velocities are within 3 %, and half within 1 %.
+
+The tests also check that known models come back, that errors are as large as stated when the earth is drawn as the start model's uncertainty says, and that layers out of reach stay as they were.
 
 ## Differences from the originals
 
@@ -158,32 +191,7 @@ A finite-element model of the same layers, which shares no code with seis, has o
 - **Precision.** The originals write single precision. They average the group velocity over two periods 1 % apart, and take its derivatives from the difference between those periods. seis works in double precision and computes both at the period itself.
 - **Limits.** Not 200 layers and 512 periods; a period is refused when the model is thicker than 10,000 half vertical wavelengths of its S waves (or 16,000 wavelengths of its slowest wave, where waves only decay).
 
-## Validation
-
-**Against theory.** The Rayleigh wave of a half-space, Love waves of a layer over a half-space and Rayleigh waves of an ocean over a half-space match their closed equations to 1e-10 or better. Every derivative matches differences of the velocities to 1e-6, for both waves, flat and spherical.
-
-**The number of modes**, on which everything else rests, is checked with random models: up to 8 layers of 1 m to 200 km in any order, S velocities from 5 m/s to 5 km/s, some under water, at periods from 0.01 to 100 s. It agrees with the sign changes of the period equation in a fine scan, and with a finite-element model of the same layers, for all of 20,000 random models each. (The finite elements cover S velocities from 50 m/s and periods from 0.03 s.)
-
-**Against the originals and disba.** Four models (a crust, one with a slow layer, an ocean, soft sediments), three modes, flat and spherical: the phase velocities agree as closely as the originals refine them, about 1e-6. The crate's [`PORTING.md`](https://github.com/seisbrain/seis/blob/main/crates/seis-surface/PORTING.md#agreement-with-the-originals) has the agreement of each result and the reason for it.
-
-**The inversion** is compared with SciPy's `least_squares`, given the same sum. For 354 random problems (24 layers, 64 data, the earth drawn as the start model's uncertainty says), both end at the same minimum in 353 and seis lower in one. Vs then agrees to 0.04 of its uncertainty, and the uncertainties to 0.4 %. For the 960 harder runs above, both end at the same minimum in 860, seis lower in 71 and SciPy in 29. Started from seis's answers, SciPy moves no Vs by more than 0.05 of its uncertainty, but for the 24 runs that warned of an early end.
-
-**Measured curves** are compared with those of the model of synthetic seismograms and of correlations of simulated noise, and with `sacmft96` on the same records. After seis's filters are ended where `sacmft96` ends its own, and for samples every 0.05 s, their arrival times agree to 0.02 s and their periods to 0.1 %.
-
-**On real records** there is no truth, but a published model of the central United States [@herrmann2011] to compare with. It is for the region and not for a path, so differences of a few percent are to be expected. The table has two earthquakes at 9 periods from 8 to 40 s, with stations of the US network 510 to 1380 km away:
-
-| | stations | Rayleigh waves | Love waves | difference, median | largest |
-|---|---|---|---|---|---|
-| Mineral, Virginia, 2011 (Mw 5.8, a thrust) | 9 | 69 of 81 periods | 75 of 81 | 1.3 % | 6.7 % |
-| Mount Carmel, Illinois, 2008 (Mw 5.2, strike-slip) | 5 | 13 of 45 | 42 of 45 | 1.3 % | 12.5 % |
-
-: Measured group velocities against the model of the region {tbl-colwidths="[34,10,18,14,14,10]"}
-
-Most Rayleigh curves of the strike-slip earthquake end early because the envelope isn't that of a single wave. In synthetic seismograms that happens near a zero of the source's radiation; whether it is the reason here was not checked. The 12.5 % is a velocity at 40 s with an uncertainty of 7 %. The example of the guide (COWI, 1300 km) is one of the stations that fit best: all its velocities are within 3 %, and half within 1 %.
-
-The tests also check that known models come back, that errors are as large as stated when the earth is drawn as the start model's uncertainty says, and that layers out of reach stay as they were.
-
-## Speed
+## Performance
 
 Rayleigh waves, 5 modes at 50 periods, on one thread and with every core of a 24-thread machine:
 
@@ -198,6 +206,10 @@ The original's times include starting its processes and reading and writing its 
 
 `measure_dispersion()` takes 3 ms for a record of 34 minutes at 1 Hz (12 periods from 6 to 40 s), and 6 ms for one of an hour at 20 Hz. `sacmft96` takes 5 ms for the first, with its files. Records are measured one after the other, so memory doesn't grow with their number.
 
+## Licence and attribution
+
+Computer Programs in Seismology is under the MIT licence; the notice is in `crates/seis-surface/LICENSE-CPS`. The crate, as the rest of seis, is GPL-3.0-only. `sacmft96` serves as an oracle for the tests only: `vendor/cps` has its source, with routines written for seis in place of those that read SAC files and draw.
+
 ## Limits
 
 - The model is elastic. Attenuation changes velocities a little with the period (the originals ignore it too).
@@ -211,6 +223,4 @@ The original's times include starting its processes and reading and writing its 
 - The derivatives of the group velocity lose digits in a model that is very thick for the period: they are good to about 1e-7 of the largest at 1000 wavelengths and to 1e-5 at 16,000, the thickest model taken. Where P velocities are below 1.4 times the S velocities, which is rare in rock, they can be off by a few percent there. The other results keep eight digits.
 - Where the group velocity of a mode is negative, which is rare, the mode has more than one phase velocity at that period. seis returns one of them.
 
-## Licence
-
-Computer Programs in Seismology is under the MIT licence; the notice is in `crates/seis-surface/LICENSE-CPS`. The crate, as the rest of seis, is GPL-3.0-only. `sacmft96` serves as an oracle for the tests only: `vendor/cps` has its source, with routines written for seis in place of those that read SAC files and draw.
+## References

@@ -115,7 +115,7 @@ def growclust_rxcor(dt: pd.DataFrame) -> np.ndarray:
     bad = np.flatnonzero(np.abs(cc) > 1.0)  # (infinite included, NaN not)
     if len(bad):
         raise ValueError(
-            "cc must lie in [-1, 1], or be NaN where no correlation was "
+            "cc: must lie in [-1, 1], or be NaN where no correlation was "
             f"measured; {len(bad)} differential time(s) are not, e.g. "
             f"{float(cc[bad[0]])} in row {bad[0]}"
         )
@@ -253,7 +253,7 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     if "origin_time_correction" in out.columns:
         otc = out["origin_time_correction"].to_numpy()
         if np.isinf(otc).any():
-            raise ValueError("origin_time_correction must be finite, or NaN for none")
+            raise ValueError("origin_time_correction: must be finite, or NaN for none")
     codes, kinds = select._phase_kind_codes(out["phase"])
     if (kinds == "")[codes].any():
         bad = pd.unique(out["phase"][(kinds == "")[codes]])[:5].tolist()
@@ -378,7 +378,7 @@ def dt_table(picks: pd.DataFrame, travel_times, pick_1, pick_2, weight=None):
     if p1.ndim != 1 or p1.shape != p2.shape:
         raise ValueError("pick_1 and pick_2 must be 1-D and of the same length")
     if len(travel) != len(picks):
-        raise ValueError("travel_times must have one value per pick")
+        raise ValueError("travel_times: must have one value per pick")
     if len(p1) and (
         p1.dtype.kind not in "iu"
         or p2.dtype.kind not in "iu"
@@ -397,7 +397,7 @@ def dt_table(picks: pd.DataFrame, travel_times, pick_1, pick_2, weight=None):
         weight = 0.5 * (np.abs(w[p1]) + np.abs(w[p2]))
     weight = np.asarray(weight, dtype=np.float64)
     if weight.shape != p1.shape:
-        raise ValueError("weight must have one value per pair")
+        raise ValueError("weight: must have one value per pair")
     ids = picks["event_id"].to_numpy(dtype=object)
     pick_ids = picks["resource_id"].to_numpy(dtype=object)
 
@@ -452,20 +452,20 @@ def check_pair_options(max_separation, min_observations) -> tuple[float, int]:
         max_separation, int | float | np.integer | np.floating
     ):
         raise TypeError(
-            f"max_separation must be a number (m), not {type(max_separation).__name__}"
+            f"max_separation: must be a number (m), got {type(max_separation).__name__}"
         )
     if not max_separation >= 0:
-        raise ValueError(f"max_separation: must be 0 m or more, not {max_separation}")
+        raise ValueError(f"max_separation: must be 0 m or more, got {max_separation}")
     if isinstance(min_observations, bool) or not isinstance(
         min_observations, int | np.integer
     ):
         raise TypeError(
-            "min_observations must be an integer, not "
+            "min_observations: must be an integer, got "
             f"{type(min_observations).__name__}"
         )
     if min_observations < 1:
         raise ValueError(
-            f"min_observations: must be at least 1, not {min_observations}"
+            f"min_observations: must be at least 1, got {min_observations}"
         )
     return float(max_separation), int(min_observations)
 

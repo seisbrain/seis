@@ -146,7 +146,7 @@ def write_csv(table: pd.DataFrame, path) -> None:
         cannot keep (write Parquet instead).
     """
     if not isinstance(table, pd.DataFrame):
-        raise TypeError(f"table must be a DataFrame, not {type(table).__name__}")
+        raise TypeError(f"table: must be a DataFrame, got {type(table).__name__}")
     text = table.to_csv(index=False, lineterminator="\n")
     if "\r" in text:
         raise ValueError(
@@ -210,7 +210,7 @@ def write_parquet(table: pd.DataFrame, path) -> None:
         If ``table`` is not a DataFrame.
     """
     if not isinstance(table, pd.DataFrame):
-        raise TypeError(f"table must be a DataFrame, not {type(table).__name__}")
+        raise TypeError(f"table: must be a DataFrame, got {type(table).__name__}")
     buf = io.BytesIO()
     table.to_parquet(buf, index=False)
     write_bytes(path, buf.getvalue())

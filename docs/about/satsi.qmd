@@ -64,25 +64,9 @@ smallest, with $\mathbf{t}$ the right side of the first equation, over all pairs
 
 **Uncertainties.** Each sample draws from the mechanisms of all groups together, and repeats the inversion with the same `damping`. This alone would show the scatter of the mechanisms, but not that the damping draws each stress toward those of its neighbours, away from the truth. To damp by $\lambda$ is to expect that the stresses of neighbours differ by a random amount, whose variance in each of the five elements is that of the slips over $\lambda$ [@wahba1983]. So each sample also draws such differences between neighbours, with the variance of the slips from the misfit of the predictions. With a strong damping they are small, and with a weak one the mechanisms of the group decide.
 
-**Groups of one kind of mechanism.** The mechanisms of one fault, or of a tight cluster, all miss the stress in the same way ([above](#alike-mechanisms)). Drawn one by one, they would give a small uncertainty around a wrong stress, and as each one left out is predicted well by its likes, the damping would come out too weak for the neighbours to help. So where the mean of the moment tensors of a group, each of size 1, has a size of 0.75 or more, its mechanisms are drawn, and left out, all together. In the samples without them only the neighbours decide, and the uncertainty then spans both answers. If all its neighbours are empty, the uncertainty is near 80°: one fault does not determine a stress. A group without neighbours, or the only one with mechanisms, has nothing else, so its mechanisms are drawn one by one, and it gets the warning of `stress_tensor`.
+**Groups of one kind of mechanism.** The mechanisms of one fault, or of a tight cluster, all miss the stress in the same way ([below](#alike-mechanisms)). Drawn one by one, they would give a small uncertainty around a wrong stress, and as each one left out is predicted well by its likes, the damping would come out too weak for the neighbours to help. So where the mean of the moment tensors of a group, each of size 1, has a size of 0.75 or more, its mechanisms are drawn, and left out, all together. In the samples without them only the neighbours decide, and the uncertainty then spans both answers. If all its neighbours are empty, the uncertainty is near 80°: one fault does not determine a stress. A group without neighbours, or the only one with mechanisms, has nothing else, so its mechanisms are drawn one by one, and it gets the warning of `stress_tensor`.
 
-## How it was made
-
-The Rust crate `seis-satsi` ports the inversion, the bootstrap and the averages of pySATSI. The part of pySATSI that finds the knee was not read. The instability was written from Vavryčuk's paper and SHmax from that of Lund and Townend, not from pySATSI's code. Samples run in parallel, each with a random stream of its own, so results are identical for any number of threads. The crate's `PORTING.md` lists every difference with its reason and its test.
-
-## Validation
-
-**Against pySATSI 0.2.6**, which runs in an environment of its own (`SEIS_PYSATSI_PYTHON`, as it needs numpy below 2):
-
-- Its published example `0D` (100 synthetic mechanisms): the tensor and `phi` agree in all 6 decimals, the axes in the one decimal given.
-- Six groups of 12 to 100 synthetic mechanisms, on the planes given: tensor and `phi` within 1e-5, axes, SHmax and misfit angles within 0.001°, and the probabilities after one update within 1e-4. pySATSI solves the equations iteratively to a relative tolerance of 1e-6, which sets these limits.
-- The bootstrap draws from another random generator, so distributions are compared: the averages, the uncertainties and the spread of `phi` differ by no more than two sets of samples with different seeds do, with and without iterations.
-
-- Damped fields of five cells in a row, one of them empty, with three values of the damping: with the differences between neighbours of the equation above, given to pySATSI as its matrix `D`, and its iterative solver run to the end, the tensors agree within 1e-9. pySATSI stops that solver at a relative error of 1e-6, which left errors of up to 0.14 in these tensors. With its own differences, which leave out one element of the diagonal, S1 is 0° to 7° away in the cells of three such fields, and once 24°, in a cell of 5 mechanisms with a weak damping.
-
-**Against a known stress**, next. `tests/satsi/test_satsi_calibration.py` repeats these studies on fewer groups.
-
-## How well it recovers a known stress {#how-well-it-recovers-a-known-stress}
+## How far to trust it {#how-well-it-recovers-a-known-stress}
 
 Mechanisms were made from random stress tensors: faults slip along the shear traction, and each mechanism is then turned at random by 5° or 10° (standard deviation about each axis). The planes given are the faults (`fault_plane_probability=1`), or either plane at random (0.5, the default).
 
@@ -187,7 +171,21 @@ Fields of 6 by 6 cells of a known stress, with 4 or 20 mechanisms in a cell on a
 
 Where the stress is the same in all cells, the damping is stronger and the uncertainties are smaller: with faults within 10° of one direction they held the truth in 0 to 8 % of the cells. So no warning does not mean that the faults vary enough ([why](#one-direction)). Look at the nodal planes of the whole region first.
 
-**Time and memory.** With 24 threads on a machine that was busy with other work, 1200 cells with 10,000 mechanisms took 0.2 s to choose the damping and 2 s with 1000 bootstrap samples, with 0.4 GB of memory at most. 10,000 cells with 20,000 mechanisms took 6 s and 127 s, with 1 GB. Most of the time goes into the samples, and more of it the stronger the damping: for a large grid, try `n_bootstrap=0` or 100 first.
+## How it was made
+
+The Rust crate `seis-satsi` ports the inversion, the bootstrap and the averages of pySATSI. The part of pySATSI that finds the knee was not read. The instability was written from Vavryčuk's paper and SHmax from that of Lund and Townend, not from pySATSI's code. Samples run in parallel, each with a random stream of its own, so results are identical for any number of threads. The crate's `PORTING.md` lists every difference with its reason and its test.
+
+## Validation
+
+**Against pySATSI 0.2.6**, which runs in an environment of its own (`SEIS_PYSATSI_PYTHON`, as it needs numpy below 2):
+
+- Its published example `0D` (100 synthetic mechanisms): the tensor and `phi` agree in all 6 decimals, the axes in the one decimal given.
+- Six groups of 12 to 100 synthetic mechanisms, on the planes given: tensor and `phi` within 1e-5, axes, SHmax and misfit angles within 0.001°, and the probabilities after one update within 1e-4. pySATSI solves the equations iteratively to a relative tolerance of 1e-6, which sets these limits.
+- The bootstrap draws from another random generator, so distributions are compared: the averages, the uncertainties and the spread of `phi` differ by no more than two sets of samples with different seeds do, with and without iterations.
+
+- Damped fields of five cells in a row, one of them empty, with three values of the damping: with the differences between neighbours of the equation above, given to pySATSI as its matrix `D`, and its iterative solver run to the end, the tensors agree within 1e-9. pySATSI stops that solver at a relative error of 1e-6, which left errors of up to 0.14 in these tensors. With its own differences, which leave out one element of the diagonal, S1 is 0° to 7° away in the cells of three such fields, and once 24°, in a cell of 5 mechanisms with a weak damping.
+
+**Against a known stress**, [above](#how-well-it-recovers-a-known-stress). `tests/satsi/test_satsi_calibration.py` repeats these studies on fewer groups.
 
 ## Differences from the original
 
@@ -202,12 +200,18 @@ The crate's `PORTING.md` lists all of them, each with its reason and test. Those
 - **Cells with few mechanisms:** pySATSI leaves out cells with fewer than 15 (`minev`). seis takes all, as the damping holds them and the uncertainty tells how well they are known.
 - **Depth layers:** with three layers or more, pySATSI 0.2.6 writes the numbers of the middle ones into its column of the time.
 
+## Performance
+
+A field of stress: with 24 threads on a machine that was busy with other work, 1200 cells with 10,000 mechanisms took 0.2 s to choose the damping and 2 s with 1000 bootstrap samples, with 0.4 GB of memory at most. 10,000 cells with 20,000 mechanisms took 6 s and 127 s, with 1 GB. Most of the time goes into the samples, and more of it the stronger the damping: for a large grid, try `n_bootstrap=0` or 100 first.
+
 ## Licence and attribution
 
 pySATSI is a work of the U.S. Government and in the public domain in the United States; elsewhere its authors waive their rights by CC0 1.0. seis is GPL-3.0-only.
 
 ## Limits
 
-One damping holds for the whole field, in space, depth and time alike: where the stress is smooth in most places and changes sharply in one, the change is smeared over the cells beside it. If you know where it is, leave out the pairs of `neighbors` across it. pySATSI's noise on the mechanisms, `Aphi`, plots, checkerboard tests and files are not included. Only the directions and the relative size of the principal stresses can be found from focal mechanisms, not the pressure or the size of the stress.
+- One damping holds for the whole field, in space, depth and time alike: where the stress is smooth in most places and changes sharply in one, the change is smeared over the cells beside it. If you know where it is, leave out the pairs of `neighbors` across it.
+- pySATSI's noise on the mechanisms, `Aphi`, plots, checkerboard tests and files are not included.
+- Only the directions and the relative size of the principal stresses can be found from focal mechanisms, not the pressure or the size of the stress.
 
 ## References

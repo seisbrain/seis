@@ -9,6 +9,7 @@ use ndarray::{Array2, Array3, ArrayView2, ArrayViewMut2, Axis, s};
 use rayon::prelude::*;
 use seis_waveform::time;
 
+use crate::choice::{Instruments, one_at_a_time};
 use crate::error::{MlError, Result};
 use crate::group::{self, Span, Stretch};
 use crate::network::{Network, run_windows};
@@ -423,12 +424,17 @@ pub(crate) fn check_model(
 }
 
 /// SeisBench's ``annotate`` of `traces` (ids indexing `ids`) with the
-/// network `net`: the class probabilities of each instrument and interval.
+/// network `net`: the class probabilities of each instrument and interval, of
+/// one instrument of a station at each time (`PORTING.md`, 16). `recorded` is
+/// when each trace began, and when the sample after its last one would be
+/// (ns), where its recorder's clock counted other times, else empty: the
+/// instruments of a station are compared by it.
 /// The result does not depend on the number of threads or on
 /// ``params.batch_size``.
 pub fn annotate(
     traces: Vec<Trace<'_>>,
     ids: &[TraceId],
+    recorded: &[(i64, i64)],
     spec: &ModelSpec,
     params: &AnnotateParams,
     net: &dyn Network,
@@ -437,6 +443,7 @@ pub fn annotate(
     let spans: Vec<Span> = traces.iter().map(Trace::span).collect();
     check_traces(&spans, ids)?;
     stream::check_bandpass(&spans, spec)?;
+    let instruments = Instruments::new(&spans, ids, recorded, spec.sampling_rate);
     let mut notes = Notes::default();
     let mut traces = stream::cleanup(traces, ids)?;
     stream::preprocess(&mut traces, spec, params.zerophase_resample, &mut notes)?;
@@ -450,6 +457,7 @@ pub fn annotate(
         params.flexible_horizontal_components,
         &mut notes,
     )?;
+    let stretches = one_at_a_time(stretches, ids, &instruments, spec, params)?;
     let arrays = stretches.iter().map(|s| {
         let offsets = window_offsets(s.samples, spec.in_samples, params.overlap);
         (fill(s, &traces, spec.channels()), offsets)
@@ -459,14 +467,14 @@ pub fn annotate(
     run(arrays, spec, params, net, |stack| {
         let of = done.next().expect("a stack for each stretch");
         for label in 0..net.classes() {
-            let values = stack.class(label);
-            let (b, e) = edges(&values);
+            let values = &stack.class(label)[of.keep.clone()];
+            let (b, e) = edges(values);
             // SeisBench's rate is the model's times the prediction samples
             // per input sample, 1 for these models.
             annotations.push(Annotation {
                 id: of.id,
                 label,
-                start: time::add(of.start, b as f64 / spec.sampling_rate)?,
+                start: time::add(of.start, (of.keep.start + b) as f64 / spec.sampling_rate)?,
                 sampling_rate: spec.sampling_rate,
                 data: values[b..e].to_vec(),
             });

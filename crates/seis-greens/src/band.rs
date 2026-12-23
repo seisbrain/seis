@@ -121,7 +121,7 @@ pub const MAX_FFT_SAMPLES: usize = 1 << 20;
 /// needs more than [`MAX_FFT_SAMPLES`] samples (or `n` has no power of
 /// two).
 ///
-/// The inputs must be positive and finite (`end` and `settle` finite).
+/// The inputs must be finite and positive (`end` and `settle` finite).
 pub fn fft_length(
     n: usize,
     dt: f64,

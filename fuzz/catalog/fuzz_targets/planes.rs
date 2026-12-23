@@ -19,11 +19,11 @@ fuzz_target!(|data: &[u8]| {
         },
         min_events: b.below(12),
         min_planarity: b.f64(0.0, 10.0),
-        n_samples: b.below(12),
+        n_trials: b.below(12),
         seed: b.i64() as u64,
         confidence_level: b.f64(0.0, 100.0),
     };
-    let max_distance = b.f64(0.0, 2000.0);
+    let max_separation = b.f64(0.0, 2000.0);
     let odd = b.bool();
     let n = b.below(60);
     let mut column = |low: f64, high: f64| -> Vec<f64> {
@@ -45,7 +45,7 @@ fuzz_target!(|data: &[u8]| {
         error_azimuth: &column(-360.0, 360.0),
         depth_error: &column(0.0, 200.0),
     };
-    let Ok(planes) = event_planes(&events, max_distance, &params) else {
+    let Ok(planes) = event_planes(&events, max_separation, &params) else {
         return;
     };
     assert_eq!(planes.strike.len(), n);

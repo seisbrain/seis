@@ -179,9 +179,7 @@ fn bin_from(x: f64, width: f64) -> i64 {
 /// the lower edge of the bin that it counts as.
 pub(crate) fn lowest(completeness_magnitude: f64, params: &Params) -> Result<f64> {
     params.validate()?;
-    let limit = MAX_MAGNITUDE;
-    let name = "completeness_magnitude";
-    let given = within(name, completeness_magnitude, -limit, limit)?;
+    let given = check_completeness(completeness_magnitude)?;
     let bin = params.magnitude_bin;
     Ok(if bin > 0.0 {
         tidy((bin_from(given, bin) as f64 - 0.5) * bin)
@@ -193,6 +191,12 @@ pub(crate) fn lowest(completeness_magnitude: f64, params: &Params) -> Result<f64
 fn check(magnitudes: &[f64], params: &Params) -> Result<()> {
     params.validate()?;
     check_magnitudes("magnitudes", magnitudes)
+}
+
+/// Check a completeness magnitude.
+pub(crate) fn check_completeness(magnitude: f64) -> Result<f64> {
+    let name = "completeness_magnitude";
+    within(name, magnitude, -MAX_MAGNITUDE, MAX_MAGNITUDE)
 }
 
 /// Check magnitudes called `name`.
@@ -286,13 +290,8 @@ fn undetermined(n: usize, what: &str) -> CheckError {
 /// `magnitude_bin`.
 pub fn b_value(magnitudes: &[f64], completeness_magnitude: f64, params: &Params) -> Result<BValue> {
     check(magnitudes, params)?;
-    let given = finite("completeness_magnitude", completeness_magnitude)?;
-    within(
-        "completeness_magnitude",
-        given,
-        -MAX_MAGNITUDE,
-        MAX_MAGNITUDE,
-    )?;
+    finite("completeness_magnitude", completeness_magnitude)?;
+    let given = check_completeness(completeness_magnitude)?;
     let bin = params.magnitude_bin;
     let (cutoff, n, fit) = if bin > 0.0 {
         let lowest = bin_from(given, bin);

@@ -504,7 +504,7 @@ def test_phase_codes():
         assert select.phase_codes(phases).tolist() == [0, 1, 1]
     assert select.phase_codes(pd.Series(["S"], dtype="str")).dtype == np.int64
     for bad in (["P", "Pg"], [1, 0], ["P", None]):
-        with pytest.raises(ValueError, match="phases must be 'P' or 'S'"):
+        with pytest.raises(ValueError, match="phases: must be 'P' or 'S'"):
             select.phase_codes(bad)
 
 

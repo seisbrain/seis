@@ -204,7 +204,7 @@ def open_source(source=None, *, text: str | None = None) -> Source:
         if source is not None:
             raise ValueError("give a file or text=, not both")
         if not isinstance(text, str):
-            raise TypeError(f"text= must be a str, not {type(text).__name__}")
+            raise TypeError(f"text: must be a str, got {type(text).__name__}")
         return Source("<text>", data=text.encode("utf-8", "surrogatepass"))
     if source is None:
         raise ValueError("give a file (a path, bytes or a file object) or text=")

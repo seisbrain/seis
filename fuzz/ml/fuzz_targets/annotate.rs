@@ -12,7 +12,7 @@ use libfuzzer_sys::fuzz_target;
 use seis_ml::annotate;
 use seis_ml::classify::{Kind, Rule};
 use seis_ml::group::Span;
-use seis_ml::pieces::{Picker, stretches};
+use seis_ml::pieces::{Picker, shares};
 use seis_ml::stream::Trace;
 
 fuzz_target!(|data: &[u8]| {
@@ -51,7 +51,7 @@ fuzz_target!(|data: &[u8]| {
             classes,
             parallel,
         };
-        annotate(input, &ids, &spec, &params, &net)
+        annotate(input, &ids, &[], &spec, &params, &net)
     };
     let a = run(true);
     if let Ok(out) = &a {
@@ -60,6 +60,20 @@ fuzz_target!(|data: &[u8]| {
             assert!(x.id < ids.len() && x.label < classes);
             assert_eq!(x.sampling_rate, spec.sampling_rate);
             assert!(x.data.iter().all(|v| v.is_nan() || (0.0..=1.0).contains(v)));
+        }
+        // One instrument of a station at a time.
+        for x in &out.annotations {
+            for y in &out.annotations {
+                let (a, b) = (&ids[x.id], &ids[y.id]);
+                if x.label != y.label || a.site() != b.site() || a.instrument() == b.instrument() {
+                    continue;
+                }
+                let before = (x.start, x.data.len()) <= (y.start, y.data.len());
+                let since = (i128::from(y.start) - i128::from(x.start)) as f64 / 1e9;
+                let last = (x.data.len() as f64 - 1.0) / spec.sampling_rate;
+                let near = 2e-6 + 2e-3 / spec.sampling_rate;
+                assert!(!before || y.data.is_empty() || since > last - near);
+            }
         }
     }
     let b = run(false);
@@ -90,12 +104,15 @@ fuzz_target!(|data: &[u8]| {
         })
         .collect();
     let dtypes: Vec<i32> = traces.iter().map(|t| t.3).collect();
-    for (_, samples) in stretches(&spans, &dtypes, &ids, &spec, &params).unwrap_or_default() {
-        assert!(samples >= spec.in_samples);
+    for s in shares(&spans, &dtypes, &ids, &[], &spec, &params).unwrap_or_default() {
+        assert!(s.alone.is_nan() || s.chosen <= s.alone + 1e-6);
+        assert!(s.read || s.chosen == 0.0);
     }
     let find = |longest: usize| -> seis_ml::Result<Vec<(usize, i64, i64, i64, u32)>> {
         let spans = spans.clone();
-        let mut picker = Picker::new(spans, &dtypes, &ids, &spec, &params, &rules, &net, longest)?;
+        let mut picker = Picker::new(
+            spans, &dtypes, &ids, &[], &spec, &params, &rules, &net, longest,
+        )?;
         while let Some(reads) = picker.next()? {
             let samples = (reads.iter())
                 .map(|r| Cow::Borrowed(&traces[r.trace].5[r.first..r.first + r.count]))

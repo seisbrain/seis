@@ -303,55 +303,38 @@ class TestWaiting:
         for read in (pieces, parts, cut, apart, beside, after):
             once(read)
 
-    def test_stretches_hold_one_patch_at_a_time(self, runs, monkeypatch):
+    def test_a_read_holds_one_patch_at_a_time(self, runs, monkeypatch):
         """However many a picker reads at once: a short stretch of each day of
         an archive is little, the days are not."""
         spool = seis.Spool(seis.Patch.from_obspy(obspy.read()) for _ in range(4))
         spool = spool.remove_response(obspy.read_inventory())
         data = np.concatenate([patch.data for patch in spool.load()])
         lane, first = np.repeat(np.arange(12), 2), np.tile([100, 2000], 12)
-        count = np.tile([500, 1000], 12)
-        lanes = _lanes.lanes(spool).stretches(lane, first, count)
+        lanes = _lanes.lanes(spool)
         held, load = [], seis.Patch.load
         monkeypatch.setattr(
             seis.Patch, "load", lambda p: held.append(len(lanes._computed)) or load(p)
         )
 
-        def check(read, skipped):
-            for i, samples in enumerate(read):
-                begin = lanes.first[i] + skipped[i]
-                want = data[3 * lanes.patch[i] + lanes.row[i]][begin:]
-                np.testing.assert_array_equal(samples, want[: len(samples)])
+        def check(again):
+            """Reads them, and says how often each patch was made for it."""
+            runs.clear()
+            for k, begin, got in zip(
+                lane, first, lanes.read(lane, first, 0 * lane + 500, again), strict=True
+            ):
+                np.testing.assert_array_equal(got, data[k][begin : begin + 500])
+                # (a view would hold the patch)
+                assert again is not False or got.base is None
+            return len(runs)
 
-        everything, half = np.arange(len(lanes)), lanes.npts // 2
-        runs.clear()
-        read = lanes.data
-        check(read, 0 * half)
-        assert len(runs) == 4 and max(held) == 0 and len(lanes._computed) == 1
-        assert all(samples.base is None for samples in read)  # (or it holds the patch)
-        # Those that go on are held, as the components of one long record.
+        assert check(False) == 4 and max(held) == 0 and len(lanes._computed) == 1
+        # Those of which more is read are held, as the components of a long record.
         lanes._computed.clear()
-        runs.clear()
-        check(lanes.read(everything, 0 * half, half), 0 * half)
-        assert len(lanes._computed) == 4
-        check(lanes.read(everything, half, half), half)
-        assert len(runs) == 4
-
-    def test_stretches_are_lanes(self):
-        """As those of the patches that `pieces()` makes of them."""
-        lanes = _lanes.lanes(seis.Patch.from_obspy(obspy.read()))
-        wanted = [(2, 10, 50), (0, 10, 50), (1, 0, 3000), (0, 500, 7)]
-        got = lanes.stretches(*np.array(wanted).T)
-        made = [lanes.pieces([_lanes.Piece(*wanted[k])]) for k in (2, 1, 0, 3)]
-        want = _lanes.lanes(seis.Spool(made))
-        for name in ("network", "channel", "start", "end", "npts", "rate", "speed"):
-            np.testing.assert_array_equal(getattr(got, name), getattr(want, name))
-        assert got.dtype.tolist() == want.dtype.tolist() and got.ids == want.ids
-        last = got.times(got.npts - 1).astype(np.int64)
-        np.testing.assert_array_equal(last, got.end)
-        assert np.isnat(got.times([-1], [0])).all()
-        for k, samples in enumerate(want.data):
-            np.testing.assert_array_equal(got.samples(k), samples)
+        assert check(True) == 4 and len(lanes._computed) == 4
+        assert check(lane == 7) == 0 and len(lanes._computed) == 4
+        lanes._computed.clear()
+        held.clear()
+        assert check(lane == 7) == 4 and max(held) == 1
 
 
 class TestResponse:

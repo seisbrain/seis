@@ -4,6 +4,7 @@ copy, fuzzing and thread-count determinism."""
 from __future__ import annotations
 
 import inspect
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -23,9 +24,18 @@ def case():
     return columns(n_events=12)
 
 
-def test_the_defaults_are_those_of_python():
-    signature = inspect.signature(locate.invert_velocity_model).parameters
-    assert {name: signature[name].default for name in V.DEFAULTS} == V.DEFAULTS
+def test_the_docstring_states_the_defaults():
+    lines = inspect.getdoc(locate.invert_velocity_model).splitlines()
+    for name, value in V.DEFAULTS.items():
+        assert f"{name} : {type(value).__name__}, default {value}" in lines
+        assert locate.VELOCITY_DEFAULTS[name] == value
+
+
+def test_the_limit_of_the_trials_is_the_one_stated():
+    most = locate.VELOCITY_LIMITS["max_trials"]
+    V.check_params(n_trials=most)
+    with pytest.raises(ValueError, match=f"^n_trials: must be from 0 to {most}, got"):
+        V.check_params(n_trials=most + 1)
 
 
 @pytest.mark.parametrize(
@@ -113,6 +123,7 @@ def test_threads(case):
     assert_same(one, V.invert(**case, n_trials=3))
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
 def test_runs_on_the_pool_of_seis():
     path = str(Path(__file__).parent)
     code = SCRIPT.replace("sys.stdout.buffer.write(pickle.dumps(", "((")

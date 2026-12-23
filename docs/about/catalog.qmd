@@ -165,28 +165,7 @@ The default is 8, not the paper's 5. That loses planes on sparse faults, as in t
 
 `mechanism_angle` is the smaller of the angles between the normal of the plane and those of the two nodal planes; the second nodal plane is computed from the strike, dip and rake of the first. `instability` is that of @vavrycuk2014 as [SATSI](satsi.qmd) has it, with its friction coefficients. It is computed from the stress tensor itself, not from the relative size of the principal stresses, which programs define in two ways ($\phi$ and $R = 1 - \phi$).
 
-## How it was made
-
-The methods were written in Rust from the papers. The papers of Aki and Utsu and that of Zaliapin and Ben-Zion (2013) were read. The formulas of the others were taken from open publications that restate them, which [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-catalog/PORTING.md) lists. What these leave open of Reasenberg's method was found by running his program, CLUSTER2000, on made-up catalogs.
-
-The ETAS model is a port of the equations and the choices of etas, whose `inversion.py` and `simulation.py` were read. The way to the best parameters is seis's own.
-
-The planes of events follow the paper and the authors' program, which was read. The faults that events lie on follow FaultNVC and its manual; the paper on it could not be downloaded and was not read. The clusters are written from the paper of Campello and others, not from the package `hdbscan`.
-
-## Validation
-
-- **SeismoStats 1.0.1** on 45 synthetic catalogs of 100 to 5000 events (b of 0.7 to 1.4; continuous, and in bins of 0.01 to 0.5; complete and thinned): `tests/oracle_tests/test_catalog.py`. b-values, b-positive values and numbers of events agree to rounding, as do the completeness magnitudes of maximum curvature. The uncertainties, the a-values and the stability of b (at 2294 cutoffs, in bins of 0.01, 0.1 and 0.2) agree once the differences below are taken off. SeismoStats has no goodness of fit; it is tested against the formula above, evaluated one cutoff at a time.
-- **Known b and a:** for 100,000 events of b = 0.7, 1.0 and 1.5, continuous and in bins of 0.1 and 0.5, `b_value` and `b_positive` are within three standard deviations of the truth, and `a_value` is within 0.01 b.
-- **Uncertainty:** over 3000 catalogs of 300 events, the true b is within one standard deviation in about 68 % and within 1.96 in about 95 %, for `b_value` and `b_positive`, in bins of 0, 0.1 and 0.5.
-- **Known completeness:** all three methods find the magnitude below which four of five events were removed (maximum curvature without its correction, goodness of fit with 97 %).
-- **CLUSTER2000** on 200 synthetic catalogs of 60 events, with radius factors of 3, 10 and 20: `decluster_links` gives the same clusters in all of the 390 cases that do not depend on the known differences in distance (below), with 13,276 events in clusters.
-- **bruces 0.5.0** on 12 synthetic catalogs of 333 to 978 events: the nearest-neighbour distances agree within the differences of distance and year (1.3 to 1.7 %), and the main shocks by windows are the same but for 2 events, which bruces has in the window of an aftershock. The fitted threshold agrees within 2 % with that of a Gaussian mixture of scikit-learn.
-- **Planted sequences:** aftershocks 0.1 % inside each limit of the windows and links are found, those 0.1 % outside are not. Windows and nearest neighbours are the same as by comparing all pairs one by one.
-- **etas 4.1.0** on its example, the 4454 earthquakes of magnitude 3.6 and larger in California from 1971 to 2021, with the 2350 in its polygon from 1981 to 2006 to explain. With one term of its likelihood mended ([below](#differences-from-etas)) and with its three simplifications, seis finds the same parameters within 2 % of their uncertainties, and the probability of each event to be a background event within 0.001. The numbers of events, their magnitudes, distances and delays in 100 simulated catalogs of each program have the same distributions: `tests/oracle_tests/test_catalog.py`.
-- **hypo_fault_imaging 0.1.1** on its example, the 314 relocated events of the St. Léonard sequence with their location errors, at a distance of 100 m, with `min_events=5` and 1000 samples: 233 events have a plane in both, 231 of them the same ones. The normals of these are 0.17° apart (median) and 0.6° at most, which is the scatter of the samples: with exact locations, they agree to 0.02°. Both find the same two main planes, with strike and dip of 102° and 89°, and of 270° and 85° (to 0.1°). Smaller runs of the same are in `tests/oracle_tests/test_catalog.py`.
-- **FaultNVC 0.2.0** (with `hdbscan` 0.8.44 and no `cluster_selection_epsilon`) on its first example, 2,300 made-up events, with three settings, and on 5 catalogs of three made-up faults: 17 of the 21 planes that seis returns have exactly the events of one of the program, with the same strike and dip to 0.2° and length and width to 20 m: `tests/oracle_tests/test_catalog.py`. In the other 4 the program has one event more, whose links to two groups have exactly the same length ([below](#differences-from-faultnvc)). Among all planes of the program, seis returns those that its trials find again. Run here, the program gives the planes that its archive has for the example.
-- **Clusters:** 3,000 random sets of up to 45 points, many with equal distances, give the clusters of the definition, evaluated from the top down with all pairs.
-- **Known planes and faults:** see below.
+## How far to trust it
 
 ### Simulations {#simulations}
 
@@ -228,7 +207,7 @@ What the intervals do not know of:
 | a fifth | 2.3 | 2 % | 0.59 |
 | a tenth | 1.9 | 1 % | 0.59 |
 
-The aftershocks then last too long as well: $\tau$ is 100 to 300 years in these catalogs of 10 years. So a $\tau$ as long as the catalog is a warning. The example from California above has it: 31 years in a catalog of 36, with a branching ratio of 0.91.
+The aftershocks then last too long as well: $\tau$ is 100 to 300 years in these catalogs of 10 years. So a $\tau$ as long as the catalog is a warning. The example from California [below](#validation) has it: 31 years in a catalog of 36, with a branching ratio of 0.91.
 
 **Small events missed after large ones.** From 100 catalogs of about 5800 events with an $\alpha$ of 1.4, the events below $M - 4.5 - 0.75 \log_{10} t$, $t$ days after each earthquake of magnitude $M$ of 5 and above, were removed [@helmstetter2006]: 1 % of all. That makes $\alpha$ 1.35, and $k$ 4 % too large. The interval of $\alpha$ then holds the truth in 50 % of the catalogs. A completeness magnitude 0.5 higher makes that 72 %, and 1.0 higher 87 %.
 
@@ -283,6 +262,29 @@ How many events a fault needs was measured on made-up square faults of 600 by 60
 - **Beside others** `max_neighbors` counts. With fewer events on the fault than that, the nearest ones to each are also on other faults, and spoil the orientation. With 25 events and `max_neighbors=20` the fault was found in every catalog.
 - **`max_separation`** keeps the other faults out. Then the fault was found in 97 % of the catalogs with 15 events, 44 % with 14 and 1 % with 13. A trial draws half of all events, and at least six of the fault must be among them: one and its five neighbours (half of `min_events`).
 
+## How it was made
+
+The methods were written in Rust from the papers. The papers of Aki and Utsu and that of Zaliapin and Ben-Zion (2013) were read. The formulas of the others were taken from open publications that restate them, which [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-catalog/PORTING.md) lists. What these leave open of Reasenberg's method was found by running his program, CLUSTER2000, on made-up catalogs.
+
+The ETAS model is a port of the equations and the choices of etas, whose `inversion.py` and `simulation.py` were read. The way to the best parameters is seis's own.
+
+The planes of events follow the paper and the authors' program, which was read. The faults that events lie on follow FaultNVC and its manual; the paper on it could not be downloaded and was not read. The clusters are written from the paper of Campello and others, not from the package `hdbscan`.
+
+## Validation
+
+- **SeismoStats 1.0.1** on 45 synthetic catalogs of 100 to 5000 events (b of 0.7 to 1.4; continuous, and in bins of 0.01 to 0.5; complete and thinned): `tests/oracle_tests/test_catalog.py`. b-values, b-positive values and numbers of events agree to rounding, as do the completeness magnitudes of maximum curvature. The uncertainties, the a-values and the stability of b (at 2294 cutoffs, in bins of 0.01, 0.1 and 0.2) agree once the differences below are taken off. SeismoStats has no goodness of fit; it is tested against the formula above, evaluated one cutoff at a time.
+- **Known b and a:** for 100,000 events of b = 0.7, 1.0 and 1.5, continuous and in bins of 0.1 and 0.5, `b_value` and `b_positive` are within three standard deviations of the truth, and `a_value` is within 0.01 b.
+- **Uncertainty:** over 3000 catalogs of 300 events, the true b is within one standard deviation in about 68 % and within 1.96 in about 95 %, for `b_value` and `b_positive`, in bins of 0, 0.1 and 0.5.
+- **Known completeness:** all three methods find the magnitude below which four of five events were removed (maximum curvature without its correction, goodness of fit with 97 %).
+- **CLUSTER2000** on 200 synthetic catalogs of 60 events, with radius factors of 3, 10 and 20: `decluster_links` gives the same clusters in all of the 390 cases that do not depend on the known differences in distance (below), with 13,276 events in clusters.
+- **bruces 0.5.0** on 12 synthetic catalogs of 333 to 978 events: the nearest-neighbour distances agree within the differences of distance and year (1.3 to 1.7 %), and the main shocks by windows are the same but for 2 events, which bruces has in the window of an aftershock. The fitted threshold agrees within 2 % with that of a Gaussian mixture of scikit-learn.
+- **Planted sequences:** aftershocks 0.1 % inside each limit of the windows and links are found, those 0.1 % outside are not. Windows and nearest neighbours are the same as by comparing all pairs one by one.
+- **etas 4.1.0** on its example, the 4454 earthquakes of magnitude 3.6 and larger in California from 1971 to 2021, with the 2350 in its polygon from 1981 to 2006 to explain. With one term of its likelihood mended ([below](#differences-from-etas)) and with its three simplifications, seis finds the same parameters within 2 % of their uncertainties, and the probability of each event to be a background event within 0.001. The numbers of events, their magnitudes, distances and delays in 100 simulated catalogs of each program have the same distributions: `tests/oracle_tests/test_catalog.py`.
+- **hypo_fault_imaging 0.1.1** on its example, the 314 relocated events of the St. Léonard sequence with their location errors, at a distance of 100 m, with `min_events=5` and 1000 samples: 233 events have a plane in both, 231 of them the same ones. The normals of these are 0.17° apart (median) and 0.6° at most, which is the scatter of the samples: with exact locations, they agree to 0.02°. Both find the same two main planes, with strike and dip of 102° and 89°, and of 270° and 85° (to 0.1°). Smaller runs of the same are in `tests/oracle_tests/test_catalog.py`.
+- **FaultNVC 0.2.0** (with `hdbscan` 0.8.44 and no `cluster_selection_epsilon`) on its first example, 2,300 made-up events, with three settings, and on 5 catalogs of three made-up faults: 17 of the 21 planes that seis returns have exactly the events of one of the program, with the same strike and dip to 0.2° and length and width to 20 m: `tests/oracle_tests/test_catalog.py`. In the other 4 the program has one event more, whose links to two groups have exactly the same length ([below](#differences-from-faultnvc)). Among all planes of the program, seis returns those that its trials find again. Run here, the program gives the planes that its archive has for the example.
+- **Clusters:** 3,000 random sets of up to 45 points, many with equal distances, give the clusters of the definition, evaluated from the top down with all pairs.
+- **Known planes and faults:** [above](#known-planes).
+
 ## Differences from SeismoStats
 
 - The uncertainty is that of the estimate for grouped magnitudes. SeismoStats uses Shi and Bolt's formula for continuous ones, which is 0.4 % smaller for b = 1 in bins of 0.1 and 10 % smaller in bins of 0.5, where it covers the truth too rarely.
@@ -327,6 +329,14 @@ etas also has a completeness that changes in time and space, a background and pr
 - Links of equal length count as one step, so the order of the events doesn't matter. An event with links of the same length to two groups is then in neither. FaultNVC puts it in the first.
 - Positions are latitude, longitude and depth on the ellipsoid, not coordinates of a flat Earth.
 
+## Performance
+
+These functions look at every pair of events:
+
+- `decluster_nearest_neighbors`: 100,000 events take 5 to 8 s on 24 threads, or a minute on one.
+- `fit_etas`: 10,500 events took 0.6 s and 15 MB, and 94,000 events 19 s and 100 MB, on 8 threads (etas took 37 s and 590 MB for the smaller catalog, on one).
+- `fault_planes`, in every trial: with 200 trials on 8 threads, 1,000 events take 0.1 s, 10,000 take 8 s and 30,000 take 33 s, on a machine with other work.
+
 ## Licence and attribution
 
 The completeness magnitudes, b-values and declustering are seis's own code, from the papers. SeismoStats (AGPL-3.0), bruces (BSD-3) and CLUSTER2000 (Paul Reasenberg, U.S. Geological Survey; it states no licence) are used by the tests only, as programs of their own: their results were compared. The source files of SeismoStats and CLUSTER2000 were not opened. CLUSTER2000 is downloaded for the tests and not distributed with seis.
@@ -342,13 +352,12 @@ The functions `fit_etas` and `simulate_etas` are a derivative work of etas 4.1.0
 - No uncertainty of the completeness magnitude, and none of the a-value.
 - One completeness magnitude for the whole catalog. For maps or time series of b, call the functions on parts of the catalog.
 - A gradual fade-out of detection biases b-positive too; the guide shows how `min_difference` helps.
-- Declustering has one set of windows, and no random thinning of the nearest neighbours ([Zaliapin and Ben-Zion, 2020](https://doi.org/10.1029/2018JB017120)). Every pair of events is compared for the nearest neighbours: 100,000 events take 5 to 8 s on 24 threads, or a minute on one.
+- Declustering has one set of windows, and no random thinning of the nearest neighbours ([Zaliapin and Ben-Zion, 2020](https://doi.org/10.1029/2018JB017120)).
 - Two events with the same epicentre are nearest neighbours at the distance 0, and so always of one cluster. Coordinates rounded to 0.01 degrees make many of these.
 - The background of the ETAS model is the same everywhere. Where it is on a few faults, part of it counts as aftershocks ([how much](#etas-truth)).
-- The ETAS model has one completeness magnitude for all times, no depths, and round zones of aftershocks, which those of large ruptures are not. A fit looks at every pair of events: 10,500 events took 0.6 s and 15 MB, and 94,000 events 19 s and 100 MB, on 8 threads (etas took 37 s and 590 MB for the smaller catalog, on one).
+- The ETAS model has one completeness magnitude for all times, no depths, and round zones of aftershocks, which those of large ruptures are not.
 - No keyword holds a parameter fixed, or gives other distributions than those above.
 - `event_planes` has no choice of `max_separation`, and takes the errors of location of different events as independent. So does `fault_planes`.
-- `fault_planes` compares all pairs of events in every trial: with 200 trials on 8 threads, 1,000 events take 0.1 s, 10,000 take 8 s and 30,000 take 33 s, on a machine with other work.
 - The planes are rectangles. A fault that bends is one plane or several, and the rectangle holds all its events, so one far from the others makes it longer.
 - `compare_planes` gives no uncertainty of its own: it depends on those of the planes, the mechanisms and the stress.
 

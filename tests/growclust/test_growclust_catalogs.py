@@ -324,7 +324,7 @@ def test_correlations(dataset, dts, clean):
     for bad in (np.inf, -np.inf, 1.0001, -1.5):
         wrong = dts.copy()
         wrong.loc[wrong.index[5], "cc"] = bad
-        with pytest.raises(ValueError, match=r"cc must lie in \[-1, 1\].* 1 diff"):
+        with pytest.raises(ValueError, match=r"cc: must lie in \[-1, 1\].* 1 diff"):
             run(dataset.catalog, dataset, wrong)
     with pytest.raises(ValueError, match=r"no cc column.*weight is not read"):
         run(dataset.catalog, dataset, dts.drop(columns="cc"))
@@ -615,7 +615,7 @@ def test_relocated_times_near_the_end_of_datetime64(dataset, dts):
 
 
 def test_tables_need_a_dataframe(dataset, dts):
-    with pytest.raises(TypeError, match="events must be a pandas DataFrame"):
+    with pytest.raises(TypeError, match="events: must be a pandas DataFrame"):
         relocate_tables(
             dataset.catalog, dataset.inventory, dataset.model, differential_times=dts
         )

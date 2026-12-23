@@ -122,7 +122,7 @@ impl Setting for u32 {
     fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
         let n = usize::get(value, name)?;
         u32::try_from(n)
-            .map_err(|_| value_error(format!("{name} must be at most {}, got {n}", u32::MAX)))
+            .map_err(|_| value_error(format!("{name}: must be at most {}, got {n}", u32::MAX)))
     }
     fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         object(*self, py)
@@ -234,7 +234,7 @@ pub(crate) fn choice<T: Copy>(
         Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
         None => String::new(),
     };
-    Err(value_error(format!("{name} must be {listed}, got {s:?}")))
+    Err(value_error(format!("{name}: must be {listed}, got {s:?}")))
 }
 
 /// The name of `value` among `options` (see [`choice`]).
@@ -278,7 +278,7 @@ pub(crate) fn apply_with(
     for (key, value) in params.iter() {
         let key = key
             .cast::<PyString>()
-            .map_err(|_| PyTypeError::new_err("keywords must be strings"))?;
+            .map_err(|_| PyTypeError::new_err("keywords: must be strings"))?;
         let name = key.to_str()?;
         if !set(name, &value)? {
             return Err(unknown(name));

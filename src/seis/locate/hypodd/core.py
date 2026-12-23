@@ -251,7 +251,7 @@ def _iterations(iterations) -> np.ndarray | None:
         return None
     a = np.asarray(iterations, dtype=np.float64)
     if a.ndim != 2:
-        raise ValueError("iterations must be a two-dimensional (n, 10) array")
+        raise ValueError("iterations: must be a two-dimensional (n, 10) array")
     return a
 
 
@@ -645,13 +645,13 @@ def ph2dt_differential_times(
     Warns
     -----
     EventSkippedWarning
-        Events without a complete origin, skipped.
+        Events without a complete origin, left out.
     PickSkippedWarning
         Rejected picks, picks without a station code or a time, or of a phase
-        seis does not know, dropped; its subclass `DuplicatePickWarning` for
+        seis does not know, left out; its subclass `DuplicatePickWarning` for
         second P or S picks of an event at a station.
     MissingStationWarning
-        Picks at stations without coordinates, dropped.
+        Picks at stations without coordinates, left out.
     StationPositionWarning
         Stations whose picks are on sensors at different positions.
 
@@ -799,14 +799,14 @@ def _check(opt: dict, velocity_model) -> pd.DataFrame:
     """
     if not isinstance(opt["differential_times"], pd.DataFrame):
         raise TypeError(
-            "differential_times must be a DataFrame: catalog differential times "
+            "differential_times: must be a DataFrame: catalog differential times "
             "(seis.locate.hypodd.ph2dt_differential_times), cross-correlation ones "
             "(seis.waveform.correlation_differential_times) or both in one table"
         )
     model = model_columns(velocity_model)
     table = checked_differential_times(opt["differential_times"])
     if opt["solver"] is not None and opt["solver"] not in ("svd", "lsqr"):
-        raise ValueError(f"solver must be 'svd' or 'lsqr', not {opt['solver']!r}")
+        raise ValueError(f"solver: must be 'svd' or 'lsqr', got {opt['solver']!r}")
     _hypodd.check_params(
         data="cc",
         model=model,
@@ -1186,15 +1186,15 @@ def relocate(
     Warns
     -----
     EventSkippedWarning
-        Events without a complete origin, skipped (named in one warning).
+        Events without a complete origin, left out (named in one warning).
     MissingStationWarning
-        Differential times at stations without coordinates, dropped.
+        Differential times at stations without coordinates, left out.
     MissingElevationWarning
         Stations without an elevation, taken at sea level.
     StationPositionWarning
         Stations whose differential times are of sensors at different positions.
     DifferentialTimeSkippedWarning
-        Differential times of unknown events, dropped, and those with a negative
+        Differential times of unknown events, left out, and those with a negative
         weight or one above 0 but below 1e-5 (hypoDD uses no weight below 1e-5).
     LocationFailedWarning
         Events HypoDD does not relocate (named in one warning).

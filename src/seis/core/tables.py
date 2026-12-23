@@ -427,7 +427,7 @@ class EventTables:
         for name, df in tables.items():
             if not isinstance(df, pd.DataFrame):  # (None would empty it)
                 raise TypeError(
-                    f"{name} must be a DataFrame, not {type(df).__name__} "
+                    f"{name}: must be a DataFrame, got {type(df).__name__} "
                     "(an empty DataFrame empties a table)"
                 )
         frames = {**self._stored(), **tables}
@@ -651,7 +651,7 @@ def conform(df: pd.DataFrame | None, name: str, *, _bad: dict | None = None):
     if df is None:
         return empty_table(name)
     if not isinstance(df, pd.DataFrame):
-        raise TypeError(f"{name} must be a DataFrame, not {type(df).__name__}")
+        raise TypeError(f"{name}: must be a DataFrame, got {type(df).__name__}")
     n = len(df)
     cols = {}
     for col, kind in schema.items():

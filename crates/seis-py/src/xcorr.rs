@@ -52,9 +52,7 @@ impl Setting for CombineName {
         let text: String = value
             .extract()
             .map_err(|_| expected(name, "a str", value))?;
-        Combine::from_name(&text)
-            .map(Self)
-            .map_err(|e| value_error(format!("{name}: {e}")))
+        Combine::from_name(&text).map(Self).map_err(value_error)
     }
     fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         self.0.name().to_string().put(py)
@@ -96,7 +94,9 @@ fn rows_view<'a, T: Element>(
             .map_err(value_error)?
             .insert_axis(Axis(1))),
         2 => v.into_dimensionality::<Ix2>().map_err(value_error),
-        d => Err(value_error(format!("{name} must be 1-D or 2-D, not {d}-D"))),
+        d => Err(value_error(format!(
+            "{name}: must be 1-D or 2-D, got {d}-D"
+        ))),
     }
 }
 
@@ -181,9 +181,7 @@ impl Setting for LinkageName {
         let text: String = value
             .extract()
             .map_err(|_| expected(name, "a str", value))?;
-        Linkage::from_name(&text)
-            .map(Self)
-            .map_err(|e| value_error(format!("{name}: {e}")))
+        Linkage::from_name(&text).map(Self).map_err(value_error)
     }
     fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         self.0.name().to_string().put(py)

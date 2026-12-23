@@ -182,7 +182,7 @@ def test_dvv_of_a_trace_with_a_gap():
     with pytest.warns(seis.warnings.DvvFailedWarning, match="2 of 3"):
         table = wf.wcc(reference, [current[0], split], window_length=10.0, **LAGS)
     assert table["status"].tolist() == [0, 6, 6]
-    with pytest.raises(ValueError, match="one channel without gaps, not 2 records"):
+    with pytest.raises(ValueError, match="one channel without gaps, got 2 records"):
         wf.wcc(split, current, window_length=10.0, **LAGS)
 
 

@@ -246,7 +246,7 @@ fn bad_requests_are_refused() {
         },
         &params,
         &model,
-        "distances must be finite",
+        "distances: must be finite",
     );
     refuse(
         &Request {
@@ -255,7 +255,7 @@ fn bad_requests_are_refused() {
         },
         &params,
         &model,
-        "dt must be finite",
+        "dt: must be finite",
     );
     refuse(
         &Request {
@@ -306,7 +306,7 @@ fn bad_requests_are_refused() {
             ..Params::default()
         },
         &model,
-        "alp must be at most",
+        "alp: must be at most",
     );
     let legacy = |p: Params| Params {
         legacy_hspec96: true,

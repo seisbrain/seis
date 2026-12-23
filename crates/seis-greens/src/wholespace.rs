@@ -62,7 +62,7 @@ impl Medium {
         positive("density", self.density)?;
         if 3.0 * self.vp * self.vp <= 4.0 * self.vs * self.vs {
             return Err(invalid(
-                "vp must exceed vs * sqrt(4/3) (a positive bulk modulus)",
+                "vp: must exceed vs * sqrt(4/3) (a positive bulk modulus)",
             ));
         }
         Ok(())
@@ -304,11 +304,11 @@ fn zrt(c: usize, ned: &[f64; 3]) -> f64 {
 
 fn check_axis(values: &[f64], name: &str) -> Result<()> {
     if values.is_empty() {
-        return Err(invalid(format!("{name} must not be empty")));
+        return Err(invalid(format!("{name}: must not be empty")));
     }
     all_finite(name, values)?;
     if values.windows(2).any(|w| w[1] <= w[0]) {
-        return Err(invalid(format!("{name} must increase strictly")));
+        return Err(invalid(format!("{name}: must increase strictly")));
     }
     Ok(())
 }
@@ -320,15 +320,15 @@ pub fn compute(medium: &Medium, grid: &Grid<'_>) -> Result<Output> {
     check_axis(grid.receiver_depths, "receiver_depths")?;
     check_axis(grid.distances, "distances")?;
     if grid.distances[0] < 0.0 {
-        return Err(invalid("distances must not be negative"));
+        return Err(invalid("distances: must not be negative"));
     }
     if grid.slots.is_empty() || grid.slots.iter().any(|&s| s >= N_SLOTS) {
-        return Err(invalid("components must name basis components"));
+        return Err(invalid("components: must name basis components"));
     }
     let mut seen = [false; N_SLOTS];
     for &s in grid.slots {
         if std::mem::replace(&mut seen[s], true) {
-            return Err(invalid("components must not repeat"));
+            return Err(invalid("components: must not repeat"));
         }
     }
     positive("dt", grid.dt)?;

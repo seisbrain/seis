@@ -396,7 +396,7 @@ def test_travel_times_receivers_below_and_above(synthetic):
             assert row["travel_time"] == r["time"][0]
     with pytest.raises(ValueError, match=r"above the model's top .* higher datum"):
         taup.travel_times(synthetic.catalog[:1], chans, CRUST, phases="P", datum=0.0)
-    with pytest.raises(ValueError, match="datum must be finite"):
+    with pytest.raises(ValueError, match="datum: must be finite"):
         taup.travel_times(synthetic.catalog[:1], chans, CRUST, datum=np.nan)
     # a source above an ocean-bottom station's ground is moved down to it
     with pytest.warns(DepthClampedWarning, match="above the model's top") as record:
@@ -791,7 +791,7 @@ def test_errors_name_the_first_bad_query_in_metres():
     z = np.full(64, 10000.0)
     z[3], z[40] = -1.0, 7e6
     for _ in range(10):
-        with pytest.raises(ValueError, match=r"source_depth\[3\] .* m\), not -1$"):
+        with pytest.raises(ValueError, match=r"source_depth\[3\]: .* m\), got -1$"):
             taup.travel_times_arrays(z, 1000.0, phases="P")
 
 

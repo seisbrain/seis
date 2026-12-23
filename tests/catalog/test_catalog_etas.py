@@ -250,7 +250,7 @@ def test_a_fit_that_stops_early_warns(simulated, monkeypatch):
 
 def test_input_that_makes_no_sense(simulated):
     tables, _ = simulated
-    with pytest.raises(ValueError, match="region must be a sequence of corners"):
+    with pytest.raises(ValueError, match="region: must be a sequence of corners"):
         catalog.fit_etas(tables, 3.0, [40, 41, 42])
     with pytest.raises(ValueError, match="region: must not have sides that cross"):
         catalog.fit_etas(tables, 3.0, [(40, 0), (44, 5), (44, 0), (41, 5)])
@@ -263,7 +263,7 @@ def test_input_that_makes_no_sense(simulated):
     with pytest.raises(ValueError, match="start: must be finite"):
         catalog.simulate_etas(MODEL, REGION, pd.NaT, TIMES[1])
     some = {name: MODEL[name] for name in MODEL if name not in ("k", "q")}
-    with pytest.raises(ValueError, match="parameters must have k, q"):
+    with pytest.raises(ValueError, match="parameters: must have k, q"):
         catalog.simulate_etas(some, REGION, *TIMES)
     with pytest.raises(ValueError, match="c: must be finite and positive"):
         catalog.simulate_etas({**MODEL, "c": 0}, REGION, *TIMES)

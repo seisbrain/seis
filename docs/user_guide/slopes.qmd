@@ -41,9 +41,9 @@ print(f"{sure.mean():.1%} of the samples, median {np.median(slopes.data[sure]):.
 
 Both results are patches like the record (spools for a spool or files), NaN where there is nothing to measure: near its start and end, where most channels of a window are missing (NaN), and in silence. Set dead channels to NaN first: zeros count as records.
 
-## Keep only the slopes that are sure
+## Check the result
 
-There is a slope wherever there are samples, in noise too. The semblance says how well the channels agree along it (along the slope of the scan nearest to it), from 0 to 1. On a DAS recording of an earthquake off Chile (1 to 4 Hz, channels 20 m apart), the slopes were measured twice, from the even and from the odd channels, and each odd channel was predicted from even ones along the slopes:
+Keep only the slopes that are sure: there is one wherever there are samples, in noise too. The semblance says how well the channels agree along it (along the slope of the scan nearest to it), from 0 to 1. On a DAS recording of an earthquake off Chile (1 to 4 Hz, channels 20 m apart), the slopes were measured twice, from the even and from the odd channels, and each odd channel was predicted from even ones along the slopes:
 
 | Semblance | Share of the samples | Median difference of the two slopes (s/km) | Median correlation of prediction and record, 102 m between the channels used |
 |---|---:|---:|---:|

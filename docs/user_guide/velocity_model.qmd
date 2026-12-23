@@ -101,6 +101,8 @@ print(f"median depth error {depth_error(before):.0f} m, then {depth_error(after)
 
 : What you know, and how to say it {tbl-colwidths="[40,60]"}
 
+A tenth is narrow, as the start model has already located the earthquakes. [`invert_dispersion()`](surface.qmd) has 0.4 of Vs, for curves alone.
+
 You don't need uncertainties for the picks. What the model can't explain is found from the residuals and added to each pick's own uncertainty. Here the picks claim 0.02 s but were made with 0.05 s, so for P and S this much is added (s):
 
 ```{python}
@@ -125,7 +127,7 @@ len(wrong)
 ```
 
 - **Look at the delays on a map.** Neighbours should be alike, late on sediments and early on hard rock. One that stands out may have a wrong clock or wrong coordinates.
-- **Run it on two halves of the earthquakes.** The uncertainties leave out tops at the wrong depth and an earth that isn't layered. With thousands of picks these matter more than the errors of the picks, and the halves show by how much. [How far to trust the uncertainties](../about/velocity_model.qmd#how-far-to-trust-the-uncertainties) has the numbers.
+- **Run it on two halves of the earthquakes.** The uncertainties leave out tops at the wrong depth and an earth that isn't layered. With thousands of picks these matter more than the errors of the picks, and the halves show by how much. [How far to trust it](../about/velocity_model.qmd#how-far-to-trust-the-uncertainties) has the numbers.
 
 ## Coming from VELEST
 
@@ -140,3 +142,5 @@ len(wrong)
 | the number of iterations is yours to choose | it ends when nothing changes any more, and warns if it can't |
 
 : Differences that change a script {tbl-colwidths="[50,50]"}
+
+## References

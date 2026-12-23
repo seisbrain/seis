@@ -16,6 +16,7 @@ import pytest
 from patch_helpers import START, make_patch
 
 import seis
+import seis.exceptions as se
 import seis.warnings as sw
 from seis import pick
 
@@ -266,6 +267,34 @@ class TestIndex:
             warnings.simplefilter("error")
             spool = seis.spool(archive)
         assert len(spool) == 6 and "LOG" not in spool.get_channels()["channel"].values
+
+    def test_a_channel_that_is_not_decoded(self, archive):
+        """Told of the file alone and of its directory, which has the rest."""
+        path = archive / "ANMO" / "0.mseed"
+        seis.spool(path)[0].write(path, "MSEED", record_length=512)
+        waves = path.read_bytes()
+        other = bytearray(waves[:512])
+        other[15:18], other[int.from_bytes(other[46:48], "big") + 4] = b"LHZ", 19
+        path.write_bytes(waves + other)
+        what = r"1 file.*cannot decode: .*0\.mseed \(.*LHZ \(encoding 19, STEIM-3"
+        for of, n in ((path, 1), ([path], 1), (archive, 6)):
+            with pytest.warns(sw.ChannelSkippedWarning, match=what) as caught:
+                spool = seis.spool(of)
+            assert len(caught) == 1 and caught[0].filename == __file__
+            assert len(spool) == n
+            assert "LHZ" not in spool.get_channels()["channel"].values
+        path.write_bytes(other)
+        with pytest.raises(se.FormatError, match=r"0\.mseed.*encoding 19"):
+            seis.spool(path)
+
+    def test_a_file_of_a_log(self, archive):
+        path = archive / "ANMO" / "0.mseed"
+        seis.spool(path)[0].write(path, "MSEED", record_length=512)
+        log = bytearray(path.read_bytes()[:512])
+        log[15:18], log[32:36] = b"LOG", bytes(4)  # (the channel and the rate)
+        path.write_bytes(log)
+        with pytest.warns(sw.FileSkippedWarning, match=r"1 file.*0\.mseed \(.*LOG"):
+            assert len(seis.spool(path)) == 0
 
     def test_an_empty_directory(self, tmp_path):
         spool = seis.spool(tmp_path)

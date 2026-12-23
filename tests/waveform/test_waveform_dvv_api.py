@@ -154,16 +154,16 @@ def test_errors():
         with pytest.raises(TypeError, match=r"arrays: wcc_arrays\(\) takes them"):
             wf.wcc(*given, lag_window=(10.0, 60.0), window_length=10.0)
     for given in ([reference, reference], []):
-        with pytest.raises(ValueError, match=f"gaps, not {len(given)} records"):
+        with pytest.raises(ValueError, match=f"gaps, got {len(given)} records"):
             wf.wcc(given, current, lag_window=(10.0, 60.0), window_length=10.0)
-    with pytest.raises(ValueError, match="zero_lag must be"):
+    with pytest.raises(ValueError, match="zero_lag: must be"):
         _run("wcc", reference, current, zero_lag="middle")
-    with pytest.raises(ValueError, match="zero_lag must be finite"):
+    with pytest.raises(ValueError, match="zero_lag: must be finite"):
         _run("wcc", reference, current, zero_lag=np.nan)
     still = restated(reference, sampling_rate=-1.0)
     with pytest.raises(ValueError, match=r"a sampling rate of -1\.0 Hz"):
         _run("wcc", still, current, zero_lag="center")
-    with pytest.raises(ValueError, match="n_stretch must be in"):
+    with pytest.raises(ValueError, match="n_stretch: must be in"):
         _run("stretching", reference, current, n_stretch=2**61)
     with pytest.raises(TypeError, match="unexpected keyword"):
         wf.dtw(reference, current, lag_window=(10.0, 60.0), maxLag=80)

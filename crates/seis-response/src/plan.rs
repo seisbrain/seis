@@ -33,7 +33,7 @@ impl Output {
             "ACC" => Ok(Self::Acceleration),
             "DEF" => Ok(Self::Default),
             _ => Err(ResponseError::invalid(format!(
-                "output must be one of 'DISP', 'VEL', 'ACC' or 'DEF', not {name:?}"
+                "output: must be one of 'DISP', 'VEL', 'ACC' or 'DEF', got {name:?}"
             ))),
         }
     }

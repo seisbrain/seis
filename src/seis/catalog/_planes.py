@@ -10,15 +10,17 @@ import pandas as pd
 
 from seis._seis import catalog as _catalog
 from seis._seis import common
-from seis.catalog._magnitudes import DEFAULTS, _skip
+from seis.catalog._magnitudes import DEFAULTS
 from seis.citations import cite
 from seis.core import geo
 from seis.core import tables as T
+from seis.core._checks import not_negative
+from seis.core._mechanism import mechanisms
 from seis.core._uncertainty import standard_deviation
+from seis.core._warn import skip_events
 from seis.core.select import usable_origins
 from seis.core.times import epoch_seconds
 from seis.source.satsi import DEFAULTS as SATSI
-from seis.source.satsi._catalog import mechanisms
 
 
 def _location_errors(origins: pd.DataFrame, horizontal, depth) -> pd.DataFrame:
@@ -63,10 +65,10 @@ def _located(catalog, horizontal_uncertainty, depth_uncertainty):
         "depth_uncertainty": depth_uncertainty,
     }
     for name, value in otherwise.items():
-        if value is not None and not 0 <= value < np.inf:
-            raise ValueError(f"{name}: must be finite and not negative (got {value})")
+        if value is not None:
+            not_negative(name, value)
     origins, usable, _ = usable_origins(T.to_tables(catalog, read_picks=False))
-    _skip("without a hypocentre or an origin time", origins["event_id"][~usable])
+    skip_events("without a hypocentre or an origin time", origins["event_id"][~usable])
     origins = origins[usable].reset_index(drop=True)
     columns = _location_errors(
         origins, *(np.nan if v is None else v for v in otherwise.values())
@@ -75,7 +77,7 @@ def _located(catalog, horizontal_uncertainty, depth_uncertainty):
     how = "give horizontal_uncertainty and depth_uncertainty (m, one sigma)"
     if len(origins) and not known.any():
         raise ValueError(f"no event has location errors: {how}")
-    _skip(f"without location errors ({how})", origins["event_id"][~known])
+    skip_events(f"without location errors ({how})", origins["event_id"][~known])
     columns = columns.join(origins[["latitude", "longitude", "depth"]])[known]
     columns["time"] = epoch_seconds(origins["time"][known])
     arrays = {k: v.to_numpy(np.float64) for k, v in columns.items()}
@@ -132,7 +134,7 @@ def event_planes(
         events after it.
     confidence_level : float, optional
         The percentage of the normals of the samples that
-        ``normal_uncertainty`` holds (default 95).
+        ``normal_uncertainty`` holds, above 0 and below 100 (default 95).
     horizontal_uncertainty, depth_uncertainty : float, optional
         One standard deviation (m) of the epicentre in any direction, and of
         the depth, for events without their own. 0 is an exact location.
@@ -289,7 +291,7 @@ def fault_planes(
         nothing.
     confidence_level : float, optional
         The percentage of the normals of the trials that
-        ``normal_uncertainty`` holds (default 95).
+        ``normal_uncertainty`` holds, above 0 and below 100 (default 95).
     horizontal_uncertainty, depth_uncertainty : float, optional
         One standard deviation (m) of the epicentre in any direction, and of
         the depth, for events without their own. 0 is an exact location.

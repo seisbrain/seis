@@ -276,7 +276,7 @@ class TestReplace:
         pick = ex.catalog[0].picks[0]
         with pytest.raises(TypeError, match="unexpected attribute 'phse_hint'"):
             pick.replace(phse_hint="P")
-        with pytest.raises(TypeError, match="comments must be a list"):
+        with pytest.raises(TypeError, match="comments: must be a list"):
             pick.replace(comments="note")
         with pytest.raises(TypeError, match="unexpected attribute"):
             ex.catalog.replace(name="x")

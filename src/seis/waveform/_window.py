@@ -660,7 +660,7 @@ def trim_to(
     for name, value in (("pre", pre), ("post", post)):
         real = isinstance(value, numbers.Real) and not isinstance(value, bool)
         if not (real and math.isfinite(value)):
-            raise ValueError(f"{name} must be a finite number (s), not {value!r}")
+            raise ValueError(f"{name}: must be a finite number (s), got {value!r}")
     if pre + post < 0:
         raise ValueError(f"pre + post must not be negative, not {pre + post}")
     pre_ns, post_ns = round(float(pre) * _NS), round(float(post) * _NS)
@@ -681,7 +681,7 @@ def trim_to(
     else:
         phase = "P" if phase is None else phase
         if phase not in ("P", "S"):
-            raise ValueError(f"phase must be 'P' or 'S', not {phase!r}")
+            raise ValueError(f"phase: must be 'P' or 'S', got {phase!r}")
         table = _pick_table(references, phase)
         chosen, ambiguous = _match(lanes, table)
         lanes.check_codes(np.flatnonzero(chosen >= 0))

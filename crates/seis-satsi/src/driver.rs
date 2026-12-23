@@ -4,7 +4,7 @@
 use ndarray::{Array2, ArrayView1};
 use rayon::prelude::*;
 use seis_check::{
-    CheckError, all_finite, check_size, checked_product, each, nonnegative, require, require_len,
+    CheckError, all_finite, between, check_size, checked_product, each, nonnegative, require_len,
     within,
 };
 use seis_core::geom::{
@@ -99,14 +99,7 @@ impl Params {
         let prior = self.fault_plane_probability;
         within("fault_plane_probability", prior, 0.0, 1.0)?;
         check_size("n_bootstrap", self.n_bootstrap, MAX_BOOTSTRAP)?;
-        let level = self.confidence_level;
-        let rule = "must be above 0 and below 100";
-        require(
-            "confidence_level",
-            level,
-            level > 0.0 && level < 100.0,
-            rule,
-        )?;
+        between("confidence_level", self.confidence_level, 0.0, 100.0)?;
         within("iteration_weight", self.iteration_weight, 0.0, 1.0)?;
         within("instability_weight", self.instability_weight, 0.0, 1.0)?;
         nonnegative("convergence_threshold", self.convergence_threshold)?;

@@ -37,7 +37,7 @@ impl Filter {
     ) -> Result<Self> {
         if !(sampling_rate.is_finite() && sampling_rate > 0.0) {
             return Err(WaveformError::invalid(format!(
-                "sampling rate must be positive and finite, not {sampling_rate}"
+                "sampling rate must be finite and positive, not {sampling_rate}"
             )));
         }
         let nyquist = 0.5 * sampling_rate;

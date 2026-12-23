@@ -14,6 +14,7 @@ import pandas as pd
 import seis.warnings as sw
 from seis._patch import Spool, spool
 from seis.core import _lanes, _warn
+from seis.core._checks import one_or_each
 from seis.core.geo import gps2dist_azimuth
 from seis.core.select import NSLC, join_stations, usable_origins
 from seis.core.tables import to_tables
@@ -81,7 +82,7 @@ def _positions(rows: pd.DataFrame, stations) -> np.ndarray:
     lost = joined["latitude"].isna().to_numpy()
     _warn.warn_events(
         sw.MissingStationWarning,
-        "left out (no coordinates)",
+        "without coordinates left out",
         (rows["network"] + "." + rows["station"])[lost],
         noun="station(s)",
     )
@@ -103,9 +104,8 @@ def _catalog_sources(catalog, stations, lanes, chosen, velocities):
     origins, usable, _ = usable_origins(
         to_tables(catalog, read_picks=False), ("time", "latitude", "longitude")
     )
-    _warn.warn_events(
-        sw.EventSkippedWarning,
-        "left out (no reference origin with a time, latitude and longitude)",
+    _warn.skip_events(
+        "without a reference origin with a time, latitude and longitude",
         origins["event_id"][~usable],
     )
     origins = origins[usable].reset_index(drop=True)
@@ -116,10 +116,8 @@ def _catalog_sources(catalog, stations, lanes, chosen, velocities):
     event = origins[["latitude", "longitude"]].to_numpy(dtype=np.float64).T
     far = gps2dist_azimuth(*event[:, :, None], *at[:, None, :])[0]
     e, k = np.nonzero(_covered(begin, end, time[:, None], far, velocities))
-    _warn.warn_events(
-        sw.EventSkippedWarning,
-        "left out (no record holds the surface waves)",
-        origins["event_id"].drop(np.unique(e)),
+    _warn.skip_events(
+        "whose surface waves no record holds", origins["event_id"].drop(np.unique(e))
     )
     return chosen[k], e, origins["event_id"].to_numpy()[e], far[e, k], time[e]
 
@@ -177,14 +175,7 @@ def find_records(
             catalog, stations, lanes, chosen, velocities
         )
     elif distance is not None:
-        far = np.asarray(distance, dtype=np.float64)
-        if far.shape not in ((), (len(lanes),)):
-            raise ValueError(
-                f"distance: must be one number, or one for each of {len(lanes)} records"
-            )
-        if not ((far >= 0) & (far < np.inf)).all():
-            raise ValueError("distance: must be finite and not negative")
-        far = np.broadcast_to(far, len(lanes))[chosen]
+        far = one_or_each("distance", distance, len(lanes), "records")[chosen]
     else:
         if not all(source):
             raise ValueError(
@@ -225,7 +216,7 @@ def find_records(
     names = [i or f"record {n}" for n, i in table["seed_id"].items()]
     _warn.warn_events(
         sw.MissingWaveformWarning,
-        "left out (they begin after the fastest wave or end before the slowest)",
+        "that begin after the fastest wave or end before the slowest left out",
         np.array(names, dtype=object)[~held],
         noun="record(s)",
         count=int((~held).sum()),

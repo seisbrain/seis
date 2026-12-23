@@ -274,26 +274,26 @@ vs = np.interp(tops, [0.0, 40000.0], [3000.0, 4400.0])
 vp = velocity.vp_from_vs(vs)
 start = velocity.layered_model(tops, vp, vs, density=velocity.density_from_vp(vp))
 
-found, errors, fit = surface.invert_dispersion(
+found, fit = surface.invert_dispersion(
     curves,
     start,
     vs_uncertainty=400.0,       # how wrong vs may be, m/s
     smoothing_length=10000.0,   # and over what depth alike, m
 )
-errors.attrs["rms_misfit"], errors.attrs["converged"]
+found.attrs["rms_misfit"], found.attrs["converged"]
 ```
 
-`found` is a model for the other programs of seis, and `fit` the curves with what the model predicts and the residuals. `errors` has a row for each layer:
+`found` is a model for the other programs of seis, with how sure each layer is, and `fit` the curves with what the model predicts and the residuals:
 
 ```{python}
-errors.drop(columns="resolution").iloc[::6].round(2)
+found.drop(columns="resolution").iloc[::6].round(2)
 ```
 
-`vs_uncertainty` is one standard deviation. `vs_resolution` is the part of the start model's variance that the curves remove: 0 where they say nothing, near 1 where they settle the value. The smoothing ties layers together, so a layer that the curves do not see can be near 1 too, through its neighbours. `resolution` shows what the curves themselves see. It holds an array for each layer: the weight of each layer of the earth in its value. The value at 20 km is a mean over some 15 km:
+`vs_uncertainty` is one standard deviation, and `start_vs` and `start_vs_uncertainty` are those of the start model. `vs_resolution` is the part of the start model's variance that the curves remove: 0 where they say nothing, near 1 where they settle the value. The smoothing ties layers together, so a layer that the curves do not see can be near 1 too, through its neighbours. `resolution` shows what the curves themselves see. It holds an array for each layer: the weight of each layer of the earth in its value. The value at 20 km is a mean over some 15 km:
 
 ```{python}
-resolution = np.stack(errors.resolution)       # a row and a column for each layer
-pd.Series(resolution[10], index=errors.depth).round(2)[:20]
+resolution = np.stack(found.resolution)        # a row and a column for each layer
+pd.Series(resolution[10], index=found.depth).round(2)[:20]
 ```
 
 ```{python}
@@ -303,7 +303,7 @@ pd.Series(resolution[10], index=errors.depth).round(2)[:20]
 for ink, muted, paper, colors in themes.values():
     fig, axes = plt.subplots(1, 2, figsize=(8, 3.8), facecolor=paper)
     edges = np.append(tops, 70000.0) / 1000
-    v, sd = found.vs.to_numpy() / 1000, errors.vs_uncertainty.to_numpy() / 1000
+    v, sd = found.vs.to_numpy() / 1000, found.vs_uncertainty.to_numpy() / 1000
     ax = axes[0]
     ax.fill_betweenx(edges, np.append(v - sd, v[-1] - sd[-1]), np.append(v + sd, v[-1] + sd[-1]), step="post", color=colors[0], alpha=0.25, lw=0)
     ax.step(np.append(v, v[-1]), edges, where="pre", color=colors[0], lw=2, label="found")
@@ -342,13 +342,17 @@ for ink, muted, paper, colors in themes.values():
 
 : What you know, and how to say it {tbl-colwidths="[45,55]"}
 
-Before you trust a result:
+The default of 0.4 is wide, as the curves may be all that you have. [`invert_velocity_model()`](velocity_model.qmd) has 0.1: its start model has already located the earthquakes.
+
+## Check the result
+
+Before you trust a model of `invert_dispersion()`:
 
 - **Look for a `PoorFitWarning`.** A misfit above 1.2 usually means layers too thick at the top, a curve given the wrong mode, or uncertainties that are too small.
 - **Start from a second model.** Quite different models can fit equally well, and `vs_uncertainty` says nothing about the others. If the results differ by more than their uncertainties, the curves alone don't decide.
 - **Compare `vs_uncertainty` with `start_vs_uncertainty`.** Where they are the same share of Vs, the curves say nothing about the layer.
 
-[How far to trust the uncertainties](../about/surface.qmd#how-far-to-trust-the-uncertainties) has the numbers.
+[How far to trust it](../about/surface.qmd#how-far-to-trust-the-uncertainties) has the numbers.
 
 ## Coming from Computer Programs in Seismology
 
@@ -363,3 +367,5 @@ Before you trust a result:
 | `-a0`, the filter's width | `alpha`, the same number |
 
 : Differences that change a script {tbl-colwidths="[45,55]"}
+
+## References

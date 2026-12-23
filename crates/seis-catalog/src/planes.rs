@@ -7,20 +7,21 @@
 //! hypo_fault_imaging 0.1.1 (Sandro Truttmann, GPL-3.0).
 
 use rayon::prelude::*;
-use seis_check::{Result, all_finite, each, positive, require, require_len, within};
-use seis_core::geo::{unit_vector, wrap360};
+use seis_check::{Result, all_finite, between, each, positive, require, require_len, within};
+use seis_core::geo::{WGS84_A, WGS84_E2, local_axes, wrap360};
 use seis_core::geom::{Vec3, cross, dot, mean_axis, norm, symmetric_eigen3};
 use seis_core::neighbors::PointGrid;
 use seis_core::rng::Rng;
+use seis_core::stats::median_in_place;
 
+/// The most samples of [`event_planes`] and trials of
+/// [`fault_planes`](crate::faults::fault_planes).
+pub const MAX_TRIALS: usize = 1_000_000;
 /// The part of the samples that must give an event a plane.
 pub(crate) const MIN_FRACTION: f64 = 0.8;
 /// Most planes of samples held at a time (32 bytes each). A large catalog
 /// takes its turn in blocks of events.
 const MAX_HELD: usize = 10 << 20;
-/// The equatorial radius (km) and squared eccentricity of WGS84.
-pub(crate) const A: f64 = 6378.137;
-pub(crate) const E2: f64 = 6.694_379_990_14e-3;
 /// Where a sample gave no plane.
 const NO_PLANE: [f64; 4] = [f64::NAN; 4];
 
@@ -55,7 +56,7 @@ pub struct Params {
     /// The least ratio of the middle to the smallest eigenvalue of the
     /// covariance of the events of a plane.
     pub min_planarity: f64,
-    pub n_samples: usize,
+    pub n_trials: usize,
     pub seed: u64,
     /// The percentage of the normals that the cone about their mean holds.
     pub confidence_level: f64,
@@ -67,7 +68,7 @@ impl Default for Params {
             max_time_difference: f64::INFINITY,
             min_events: 8,
             min_planarity: 5.0,
-            n_samples: 1000,
+            n_trials: 1000,
             seed: 0,
             confidence_level: 95.0,
         }
@@ -75,10 +76,10 @@ impl Default for Params {
 }
 
 impl Params {
-    /// Check the values, and the `max_distance` (m) that goes with them.
-    pub fn validate(&self, max_distance: f64) -> Result<()> {
-        let ok = max_distance > 0.0;
-        require("max_separation", max_distance, ok, "must be positive")?;
+    /// Check the values, and the `max_separation` (m) that goes with them.
+    pub fn validate(&self, max_separation: f64) -> Result<()> {
+        let ok = max_separation > 0.0;
+        require("max_separation", max_separation, ok, "must be positive")?;
         let time = self.max_time_difference;
         require(
             "max_time_difference",
@@ -89,8 +90,8 @@ impl Params {
         let n = self.min_events;
         require("min_events", n, n >= 4, "must be at least 4")?;
         positive("min_planarity", self.min_planarity)?;
-        within("n_trials", self.n_samples, 1, 1_000_000)?;
-        within("confidence_level", self.confidence_level, 1.0, 100.0).map(drop)
+        within("n_trials", self.n_trials, 1, MAX_TRIALS)?;
+        between("confidence_level", self.confidence_level, 0.0, 100.0).map(drop)
     }
 }
 
@@ -135,18 +136,6 @@ impl Hypocentre {
     }
 }
 
-/// Unit vectors to the east, to the north and up at a latitude and a
-/// longitude (degrees).
-pub(crate) fn local_axes(latitude: f64, longitude: f64) -> [Vec3; 3] {
-    let (sin_lat, cos_lat) = latitude.to_radians().sin_cos();
-    let (sin_lon, cos_lon) = longitude.to_radians().sin_cos();
-    [
-        [-sin_lon, cos_lon, 0.0],
-        [-sin_lat * cos_lon, -sin_lat * sin_lon, cos_lat],
-        unit_vector(latitude, longitude),
-    ]
-}
-
 pub(crate) fn hypocentres(events: &Events) -> Result<Vec<Hypocentre>> {
     let columns = [
         ("latitude", events.latitude),
@@ -169,9 +158,9 @@ pub(crate) fn hypocentres(events: &Events) -> Result<Vec<Hypocentre>> {
     let hypocentre = |i: usize| {
         let [east, north, up] = local_axes(events.latitude[i], events.longitude[i]);
         let sin_lat = up[2];
-        let radius = A / (1.0 - E2 * sin_lat * sin_lat).sqrt();
+        let radius = WGS84_A / (1.0 - WGS84_E2 * sin_lat * sin_lat).sqrt();
         let mut position = up.map(|x| (radius - events.depth[i] / 1000.0) * x);
-        position[2] -= E2 * radius * sin_lat;
+        position[2] -= WGS84_E2 * radius * sin_lat;
         let azimuth = events.error_azimuth[i].to_radians();
         let (sin, cos) = azimuth.sin_cos();
         let horizontal = |length: f64, e: f64, n: f64| {
@@ -248,7 +237,7 @@ impl Scatter {
 struct Search<'a> {
     time: &'a [f64],
     params: &'a Params,
-    max_distance: f64,
+    max_separation: f64,
     max_time_difference: f64,
     /// The square of the mean location error (km^2). Events whose middle
     /// eigenvalue is no larger may as well be on a line.
@@ -294,14 +283,12 @@ fn mean_plane(found: &[[f64; 4]], local: &[Vec3; 3], level: f64) -> [f64; 4] {
     let normals = || found.iter().map(|&[x, y, z, _]| [x, y, z]);
     let axis = mean_axis(normals());
     let mut planarity: Vec<f64> = found.iter().map(|x| x[3]).collect();
-    planarity.sort_unstable_by(f64::total_cmp);
-    let n = found.len();
     let [strike, dip] = strike_and_dip(&axis, local);
     [
         strike,
         dip,
         cone(normals(), &axis, level),
-        0.5 * (planarity[(n - 1) / 2] + planarity[n / 2]),
+        median_in_place(&mut planarity),
     ]
 }
 
@@ -330,27 +317,27 @@ pub(crate) fn strike_and_dip(normal: &Vec3, local: &[Vec3; 3]) -> [f64; 2] {
     ]
 }
 
-/// The plane at each event through the events up to `max_distance` (m) from
+/// The plane at each event through the events up to `max_separation` (m) from
 /// it.
 ///
 /// The events around one make a plane if there are `min_events`, if the
 /// middle eigenvalue of the covariance of their positions is more than
 /// `min_planarity` times the smallest, and if it is larger than the square of
 /// the mean location error of the catalog. An event has a plane if 80 % of
-/// the `n_samples` gave one.
-pub fn event_planes(events: &Events, max_distance: f64, params: &Params) -> Result<EventPlanes> {
-    in_blocks(events, max_distance, params, MAX_HELD)
+/// the `n_trials` gave one.
+pub fn event_planes(events: &Events, max_separation: f64, params: &Params) -> Result<EventPlanes> {
+    in_blocks(events, max_separation, params, MAX_HELD)
 }
 
 /// [`event_planes`] with at most `max_held` planes of samples in memory, or
 /// those of one event: any number gives the same result.
 fn in_blocks(
     events: &Events,
-    max_distance: f64,
+    max_separation: f64,
     params: &Params,
     max_held: usize,
 ) -> Result<EventPlanes> {
-    params.validate(max_distance)?;
+    params.validate(max_separation)?;
     if params.max_time_difference < f64::INFINITY {
         all_finite("time", events.time)?;
     }
@@ -362,27 +349,27 @@ fn in_blocks(
     let search = Search {
         time: events.time,
         params,
-        max_distance: max_distance / 1000.0,
+        max_separation: max_separation / 1000.0,
         max_time_difference: params.max_time_difference,
         min_eigenvalue: mean_error * mean_error,
     };
     let given: Vec<Vec3> = catalog.iter().map(|e| e.position).collect();
-    let grid = PointGrid::new(&given, search.max_distance, None);
+    let grid = PointGrid::new(&given, search.max_separation, None);
     let count = |i: usize| search.neighborhood(&given, &grid, i).count() as i64;
     let n_events = (0..n).into_par_iter().map(count).collect();
     let mut rows: Vec<[f64; 5]> = Vec::with_capacity(n);
-    let block = (max_held / params.n_samples).clamp(1, n.max(1));
-    let mut held = vec![NO_PLANE; block.min(n) * params.n_samples];
+    let block = (max_held / params.n_trials).clamp(1, n.max(1));
+    let mut held = vec![NO_PLANE; block.min(n) * params.n_trials];
     for first in (0..n).step_by(block) {
         let size = block.min(n - first);
-        let held = &mut held[..size * params.n_samples];
+        let held = &mut held[..size * params.n_trials];
         // Each block of events draws the same samples again.
         held.par_chunks_mut(size)
             .enumerate()
             .for_each(|(s, planes)| {
                 let mut rng = Rng::for_stream(params.seed, s as u64);
                 let at: Vec<Vec3> = catalog.iter().map(|e| e.moved(&mut rng)).collect();
-                let grid = PointGrid::new(&at, search.max_distance, None);
+                let grid = PointGrid::new(&at, search.max_separation, None);
                 for (k, plane) in planes.iter_mut().enumerate() {
                     *plane = search.plane(&at, &grid, first + k);
                 }
@@ -390,7 +377,7 @@ fn in_blocks(
         let mean = |k: usize| {
             let samples = held.iter().skip(k).step_by(size);
             let found: Vec<[f64; 4]> = samples.filter(|x| !x[0].is_nan()).copied().collect();
-            let fraction = found.len() as f64 / params.n_samples as f64;
+            let fraction = found.len() as f64 / params.n_trials as f64;
             let local = &catalog[first + k].local;
             let [strike, dip, uncertainty, planarity] = if fraction < MIN_FRACTION {
                 [f64::NAN; 4]
@@ -428,9 +415,10 @@ pub(crate) mod tests {
         pub(crate) fn new(offsets: &[Vec3], [latitude, longitude]: [f64; 2], sigma: f64) -> Self {
             // The radii of the meridian and of the circle of latitude (m).
             let (sin, cos) = latitude.to_radians().sin_cos();
-            let w = 1.0 - 6.694_379_990_14e-3 * sin * sin;
-            let meridian = 6_378_137.0 * (1.0 - 6.694_379_990_14e-3) / w.powf(1.5) - 5000.0;
-            let parallel = (6_378_137.0 / w.sqrt() - 5000.0) * cos;
+            let w = 1.0 - WGS84_E2 * sin * sin;
+            let radius = 1000.0 * WGS84_A;
+            let meridian = radius * (1.0 - WGS84_E2) / w.powf(1.5) - 5000.0;
+            let parallel = (radius / w.sqrt() - 5000.0) * cos;
             let of = |f: &dyn Fn(&Vec3) -> f64| offsets.iter().map(f).collect::<Vec<_>>();
             let n = offsets.len();
             Self([
@@ -468,8 +456,8 @@ pub(crate) mod tests {
             }
         }
 
-        fn planes(&self, max_distance: f64, params: &Params) -> EventPlanes {
-            event_planes(&self.events(), max_distance, params).unwrap()
+        fn planes(&self, max_separation: f64, params: &Params) -> EventPlanes {
+            event_planes(&self.events(), max_separation, params).unwrap()
         }
     }
 
@@ -487,18 +475,22 @@ pub(crate) mod tests {
             .collect()
     }
 
+    /// The angle (degrees) between two planes of the given strikes and dips.
+    pub(crate) fn angle(a: [f64; 2], b: [f64; 2]) -> f64 {
+        let [a, b] = [a, b].map(|[strike, dip]| sdr_to_vectors(strike, dip, 0.0).0);
+        norm(&cross(&a, &b)).atan2(dot(&a, &b).abs()).to_degrees()
+    }
+
     /// The angle (degrees) between a plane and the one of `strike` and `dip`.
     fn off(planes: &EventPlanes, i: usize, strike: f64, dip: f64) -> f64 {
-        let normal = |s, d| sdr_to_vectors(s, d, 0.0).0;
-        let (a, b) = (normal(strike, dip), normal(planes.strike[i], planes.dip[i]));
-        norm(&cross(&a, &b)).atan2(dot(&a, &b).abs()).to_degrees()
+        angle([strike, dip], [planes.strike[i], planes.dip[i]])
     }
 
     const EXACT: Params = Params {
         max_time_difference: f64::INFINITY,
         min_events: 8,
         min_planarity: 5.0,
-        n_samples: 1,
+        n_trials: 1,
         seed: 0,
         confidence_level: 95.0,
     };
@@ -527,7 +519,7 @@ pub(crate) mod tests {
     fn the_cone_holds_the_true_plane() {
         for (level, least, most) in [(50.0, 0.5, 0.7), (95.0, 0.95, 1.0)] {
             let params = Params {
-                n_samples: 100,
+                n_trials: 100,
                 confidence_level: level,
                 ..Params::default()
             };
@@ -600,7 +592,7 @@ pub(crate) mod tests {
             let planes = Catalog::new(offsets, [46.0, 7.4], sigma).planes(
                 200.0,
                 &Params {
-                    n_samples: 50,
+                    n_trials: 50,
                     ..Params::default()
                 },
             );
@@ -654,7 +646,7 @@ pub(crate) mod tests {
     fn blocks_do_not_change_results() {
         let catalog = Catalog::new(&on_plane(60, 10.0, 80.0, 200.0), [46.0, 7.4], 4.0);
         let params = Params {
-            n_samples: 40,
+            n_trials: 40,
             ..Params::default()
         };
         let whole = catalog.planes(150.0, &params);
@@ -705,7 +697,7 @@ pub(crate) mod tests {
                 "n_trials",
                 9.0,
                 Params {
-                    n_samples: 0,
+                    n_trials: 0,
                     ..EXACT
                 },
             ),
@@ -713,7 +705,7 @@ pub(crate) mod tests {
                 "confidence_level",
                 9.0,
                 Params {
-                    confidence_level: 101.0,
+                    confidence_level: 100.0,
                     ..EXACT
                 },
             ),

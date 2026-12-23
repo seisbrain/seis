@@ -140,7 +140,7 @@ def test_p_times():
         gradient_resolution=[0.05, 0.05, 0.05],
     )
     np.testing.assert_allclose(sampled, flat, rtol=0.01)
-    with pytest.raises(ValueError, match="sampling_rate must be positive"):
+    with pytest.raises(ValueError, match="sampling_rate: must be finite and positive"):
         greens.qseis.p_times(
             MODEL, source_depths=[0.0], distances=[1.0], sampling_rate=0
         )
@@ -391,19 +391,19 @@ def test_a_fluid_layer_on_top():
             "depth or top, not both",
         ),
         (dict(sampling_rate=None), "sampling_rate is required"),
-        (dict(sampling_rate=-1.0), "sampling_rate must be positive"),
+        (dict(sampling_rate=-1.0), "sampling_rate: must be finite and positive"),
         (dict(sampling_rate=[1.0]), "from_distance, value"),
         (dict(receiver_depths=[500.0], filter_surface_effects=2), "every receiver"),
         (dict(distances=[2.1e7], flat_earth=True), "half the Earth's circumference"),
         (dict(duration=1e308), "more than the limit"),
-        (dict(duration=0.0), "duration must be positive"),
-        (dict(distances=[20000.0, 10000.0]), "distances must increase"),
+        (dict(duration=0.0), "duration: must be finite and positive"),
+        (dict(distances=[20000.0, 10000.0]), "distances: must increase"),
         # (its lead of a period starts the windows long before the origin,
         # and they settle too late; `arrays` reaches the frequency step)
         (dict(max_frequency=1e-5), "needs an FFT of more than"),
         (dict(distances=[]), "non-empty"),
-        (dict(source_depths=[np.nan]), "source_depths must be finite"),
-        (dict(distances=[0.0, 1000.0]), "distances must be finite and > 0"),
+        (dict(source_depths=[np.nan]), "source_depths: must be finite"),
+        (dict(distances=[0.0, 1000.0]), "distances: must be finite and > 0"),
         (dict(components=["ZZZ"]), "unknown component"),
         (dict(components=["ZSS", "ZSS"]), "given twice"),
         (dict(slowness_window=(1.0, 0.0, 0.0, 0.0)), "slowness_window"),
@@ -419,7 +419,7 @@ def test_bad_inputs_raise_value_error(change, message):
 
 
 def test_compute_arrays_checks_its_sampling_and_model():
-    with pytest.raises(ValueError, match="t0 must have shape"):
+    with pytest.raises(ValueError, match="t0: must have shape"):
         arrays(t0=[0.0])
     with pytest.raises(ValueError, match="before its first P arrival"):
         arrays(t0=np.full((1, 1, 2), 5.0))
@@ -428,9 +428,9 @@ def test_compute_arrays_checks_its_sampling_and_model():
     arrays(t0=tp - 0.4)
     with pytest.raises(ValueError, match=r"less than 1 / max_frequency \(0\.400 s\)"):
         arrays(t0=tp - 0.35)
-    with pytest.raises(ValueError, match="sampling_rate must be positive"):
+    with pytest.raises(ValueError, match="sampling_rate: must be finite and positive"):
         arrays(sampling_rate=0.0)
-    with pytest.raises(ValueError, match="duration must be positive"):
+    with pytest.raises(ValueError, match="duration: must be finite and positive"):
         arrays(duration=np.inf)
     with pytest.raises(ValueError, match="vp and vs must be positive"):
         arrays(vp=[-1.0, 6000.0, 7000.0], vs=[-1.0, 3500.0, 4000.0], duration=None)
@@ -695,13 +695,13 @@ def test_inputs_are_not_copied_and_outputs_are_moved():
 
 
 def test_binding_checks_its_arguments():
-    with pytest.raises(ValueError, match="model must be 6 arrays"):
+    with pytest.raises(ValueError, match="model: must be 6 arrays"):
         _binding(model=LAYERS[:5])
     with pytest.raises(ValueError, match="dtype float64"):
         _qseis.compute(
             [m.astype(np.float32) for m in LAYERS], *[np.ones(1)] * 3, ["ZSS"], 0.1, 4
         )
-    with pytest.raises(ValueError, match="n must not be negative"):
+    with pytest.raises(ValueError, match="n: must not be negative"):
         _binding(n=-1)
     with pytest.raises(ValueError, match="at least 2 samples"):
         _binding(n=1)
@@ -723,7 +723,7 @@ def test_binding_checks_its_arguments():
     np.testing.assert_array_equal(
         tp, _qseis.first_p_times(LAYERS, strided.copy(), np.zeros(1), np.ones(1))
     )
-    with pytest.raises(ValueError, match="model must be 6 arrays"):
+    with pytest.raises(ValueError, match="model: must be 6 arrays"):
         _qseis.first_p_times(LAYERS[:5], strided, np.zeros(1), np.ones(1))
 
 

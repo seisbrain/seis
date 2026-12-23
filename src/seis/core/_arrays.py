@@ -17,7 +17,7 @@ def traces(data) -> list[np.ndarray]:
     """The traces of ``data`` (a 1-D array, the rows of a 2-D array or the
     items of a sequence of 1-D arrays), each `unmasked()`."""
     if isinstance(data, np.ndarray) and data.ndim not in (1, 2):
-        raise ValueError(f"data must be 1-D or 2-D, not {data.ndim}-D")
+        raise ValueError(f"data: must be 1-D or 2-D, got {data.ndim}-D")
     rows = [data] if isinstance(data, np.ndarray) and data.ndim == 1 else data
     return [unmasked(row) for row in rows]
 

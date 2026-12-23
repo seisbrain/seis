@@ -316,7 +316,7 @@ def test_one_warning_for_all_reasons_and_any_channel_counts():
 
 def test_trim_to_errors():
     st, picks, _ = events_stream(n=1)
-    with pytest.raises(ValueError, match="phase must be 'P' or 'S'"):
+    with pytest.raises(ValueError, match="phase: must be 'P' or 'S'"):
         wf.trim_to(st, picks, phase="Pn", pre=1, post=1)
     with pytest.raises(ValueError, match=r"missing columns \['phase_hint'\]"):
         wf.trim_to(st, picks.drop(columns="phase_hint"), pre=1, post=1)
@@ -682,7 +682,7 @@ def test_cluster_errors_name_the_traces():
     )
     with pytest.raises(ValueError, match=r"Q19\.\.HHZ and 3 more;"):
         wf.cluster(many)
-    with pytest.raises(ValueError, match="linkage must be one of"):
+    with pytest.raises(ValueError, match="linkage: must be one of"):
         wf.cluster(st, linkage="ward")
     with pytest.raises(ValueError, match="min_cc"):
         wf.cluster(st, min_cc=-1.0)

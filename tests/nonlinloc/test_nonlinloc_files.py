@@ -449,7 +449,7 @@ def test_text_inputs_of_every_kind(tmp_path):
     n = len(obs["station"])
     for name in names:
         for bad in ([None] * n, pa.array([None] * n, pa.string()), [1] * n, "P"):
-            with pytest.raises(ValueError, match=f"^{name} must"):
+            with pytest.raises(ValueError, match=f"^{name}: must"):
                 nll.io.write_obs(**{**obs, name: bad}, path=tmp_path / "c.obs")
 
 
@@ -607,7 +607,7 @@ def test_paths_and_text_are_explicit(tmp_path):
             f()
         with pytest.raises(ValueError, match="not both"):
             f(tmp_path / "x.hyp", text="")
-        with pytest.raises(TypeError, match="text= must be a str"):
+        with pytest.raises(TypeError, match="text: must be a str"):
             f(text=b"")
         with pytest.raises(TypeError, match="a source is a path"):
             f(3)

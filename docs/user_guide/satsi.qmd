@@ -121,7 +121,7 @@ plt.show()
 | `confidence_level` | 95 | Percentage of the samples that the uncertainties hold. |
 | `seed` | 0 | Random seed. |
 
-Every option is in [`seis.source.satsi.stress_tensor`](../reference/source.satsi.stress_tensor.qmd). `stress_field` has the same, and those of its groups ([below](#map)).
+Every option is in [`seis.source.satsi.stress_tensor`](../reference/source.satsi.stress_tensor.qmd). `stress_field` has the same, but for `instability_weight` and `friction`, and those of its groups ([below](#map)).
 
 ## Read the results
 
@@ -135,7 +135,7 @@ out = satsi.stress_tensor_arrays(planes["strike"], planes["dip"], planes["rake"]
 out["samples"]["phi"].std().round(2)
 ```
 
-## Check what the mechanisms constrain {#check}
+## Check the result {#check}
 
 - **Alike mechanisms.** Earthquakes on one fault slip alike, and many stresses explain them. The bootstrap cannot show this: it gives a small uncertainty around a wrong answer. `condition_number` does: near 1, the mechanisms constrain every part of the stress; above 2.8, they are too alike or too few, and an `IllConditionedWarning` says so. So does one where the faults have about one direction. Faults that scatter by more than 10° about one or two directions are risky too, and mostly come without a warning ([numbers](../about/satsi.qmd#alike-mechanisms)). More events of the same kind do not help; events on other faults do.
 - **`phi`.** The method takes the shear stress to be equal on all faults. This draws `phi` toward 0.5, by up to 0.1, which `phi_uncertainty` does not include. Where all faults are close to failure and their planes are not known, `phi` can come out 0.3 too large; `max_iterations` helps ([numbers](../about/satsi.qmd#how-well-it-recovers-a-known-stress)).

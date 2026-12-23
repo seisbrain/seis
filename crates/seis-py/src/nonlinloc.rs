@@ -72,7 +72,7 @@ fn vel2grid<'py>(
 ) -> PyResult<Bound<'py, numpy::PyArray3<f64>>> {
     let l = view(&layers, "layers")?;
     if l.ncols() != 7 {
-        return Err(value_error("layers must have 7 columns"));
+        return Err(value_error("layers: must have 7 columns"));
     }
     let layers: Vec<Layer> = l
         .rows()
@@ -223,7 +223,7 @@ fn grid2time<'py>(
         .collect();
     let xyz = addresses.view(&station_xyz, "station_xyz")?;
     if xyz.dim() != (station.len(), 3) {
-        return Err(value_error("station_xyz must be (len(station), 3)"));
+        return Err(value_error("station_xyz: must be (len(station), 3)"));
     }
     let stations: Vec<Station> = station
         .iter()

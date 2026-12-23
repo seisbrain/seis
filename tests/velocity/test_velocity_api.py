@@ -345,6 +345,7 @@ def test_p_picks_alone(data):
     np.testing.assert_allclose(
         model["vs_uncertainty"], model["start_vs_uncertainty"], rtol=1e-6
     )
+    np.testing.assert_array_equal(model["start_vs"], data.start["vs"])
     np.testing.assert_allclose(model["vs_resolution"], 0.0, atol=1e-6)
     assert (np.abs(model["vp"] / EARTH["vp"] - 1.0) < 0.04).all()
     assert delays[["s_delay", "s_delay_uncertainty"]].isna().all(axis=None)
@@ -442,10 +443,10 @@ def test_a_bad_fit_is_told(few, monkeypatch):
 @pytest.mark.parametrize(
     "changes, message",
     [
-        (dict(vp_uncertainty=[1.0, 2.0]), "vp_uncertainty: must be one or one per"),
+        (dict(vp_uncertainty=[1.0, 2.0]), "vp_uncertainty: must be one number, or one"),
         (dict(vs_uncertainty=-1.0), "uncertaint"),
         (dict(vs_uncertainty=np.nan), "uncertaint"),
-        (dict(start=EARTH.assign(vs=EARTH["vp"])), "vs must be smaller than vp"),
+        (dict(start=EARTH.assign(vs=EARTH["vp"])), "vs: must be smaller than vp"),
     ],
 )
 def test_bad_values(few, changes, message):

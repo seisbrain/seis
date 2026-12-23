@@ -159,7 +159,7 @@ def test_invalid_3d_arguments(ex):
     for kw, match in [
         (dict(mode="2D"), "needs mode='3D'"),
         (dict(projection=other), "not the frame"),
-        (dict(phases=["P", "Pn"]), "phase must be 'P' or 'S'"),
+        (dict(phases=["P", "Pn"]), "phase: must be 'P' or 'S'"),
         (dict(grid_spacing=1000.0, top=0.0), "grid_spacing, top: a 3D"),
         (dict(max_distance=10000.0), "max_distance: a 3D"),
     ]:

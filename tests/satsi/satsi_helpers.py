@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from seis._seis import common
+from shared import Draws
 
 from seis.core import EventTables
 
@@ -18,6 +19,14 @@ from seis.core import EventTables
 #: numpy below 2.
 PYSATSI_VARIABLE = "SEIS_PYSATSI_PYTHON"
 PYSATSI_VERSION = "0.2.6"
+
+
+class SatsiDraws(Draws):
+    def column(self, n, low, high):
+        values = [self.real(low, high) for _ in range(n)]
+        if n and self.integer(0, 9) == 0:
+            values[0] = self.choice([np.nan, np.inf, -1e300])
+        return np.array(values)
 
 
 def directions(azimuth, plunge) -> np.ndarray:

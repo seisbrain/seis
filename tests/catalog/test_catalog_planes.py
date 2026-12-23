@@ -263,7 +263,7 @@ def test_keywords_are_checked_before_the_catalog_is_read():
         "min_events": 3,
         "min_planarity": np.nan,
         "n_trials": 0,
-        "confidence_level": 0.0,
+        "confidence_level": 100.0,
         "horizontal_uncertainty": -1.0,
         "depth_uncertainty": np.inf,
     }.items():
@@ -283,7 +283,7 @@ def test_defaults():
     exact = catalog.event_planes({"events": fault()}, 150.0, **GIVEN)
     levels = [
         catalog.event_planes({"events": fault()}, 150.0, confidence_level=p, **GIVEN)
-        for p in (50.0, 100.0)
+        for p in (50.0, 99.99)
     ]
     low, high = (planes["normal_uncertainty"] for planes in levels)
     assert (low.dropna() < exact["normal_uncertainty"].dropna()).all()

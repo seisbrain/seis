@@ -64,9 +64,9 @@ def runs(rng, between, top, bottom, periods, data, deepest, line):
     for start in (np.interp(middle, *line), third):
         with warnings.catch_warnings(record=True) as given:
             warnings.simplefilter("always")
-            model, errors, _ = surface.invert_dispersion(d, layers(z, start))
+            model, _ = surface.invert_dispersion(d, layers(z, start))
         warned = any(w.category is sw.PoorFitWarning for w in given)
-        yield warned, ((model.vs.to_numpy() - true) / errors.vs_uncertainty).to_numpy()
+        yield warned, ((model.vs.to_numpy() - true) / model.vs_uncertainty).to_numpy()
 
 
 if __name__ == "__main__":

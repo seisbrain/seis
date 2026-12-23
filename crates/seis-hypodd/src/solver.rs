@@ -308,7 +308,7 @@ pub fn svd_solve(a: &SparseMatrix, b: &[f64], rcond: f64) -> Result<SvdResult> {
     }
     if !(0.0..1.0).contains(&rcond) {
         return Err(Error::Numerical(format!(
-            "rcond must be in [0, 1), not {rcond}"
+            "rcond: must be in [0, 1), got {rcond}"
         )));
     }
     if n == 0 {

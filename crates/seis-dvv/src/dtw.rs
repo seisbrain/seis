@@ -63,12 +63,12 @@ impl Params {
         lag_window(self.lag_window)?;
         if !(self.max_dvv.is_finite() && self.max_dvv > 0.0 && self.max_dvv < 1.0) {
             return Err(DvvError::invalid(format!(
-                "max_dvv must be in (0, 1), not {}",
+                "max_dvv: must be in (0, 1), got {}",
                 self.max_dvv
             )));
         }
         if self.b < 1 {
-            return Err(DvvError::invalid("b must be at least 1"));
+            return Err(DvvError::invalid("b: must be at least 1"));
         }
         Ok(())
     }

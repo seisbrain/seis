@@ -171,9 +171,9 @@ def test_row_inputs_are_checked():
         "distance": 2000.0,
         "azimuth": 0.0,
     }
-    with pytest.raises(ValueError, match="moment_tensor must have 6"):
+    with pytest.raises(ValueError, match="moment_tensor: must have 6"):
         greens.seismograms_arrays(store, **args, moment_tensor=1.0)
-    with pytest.raises(ValueError, match="force must have 3"):
+    with pytest.raises(ValueError, match="force: must have 3"):
         greens.seismograms_arrays(store, **args, force=1.0)
     with pytest.raises(ValueError, match="one row per row"):
         greens.seismograms_arrays(
@@ -429,7 +429,7 @@ def test_depths_are_measured_from_one_datum():
         np.testing.assert_array_equal(b.data, c.data)
     with pytest.raises(ValueError, match="above the model's top"):
         greens.seismograms(store, src, high, datum=500.0)
-    with pytest.raises(ValueError, match="datum must be finite"):
+    with pytest.raises(ValueError, match="datum: must be finite"):
         greens.seismograms(store, src, high, datum=float("nan"))
 
 

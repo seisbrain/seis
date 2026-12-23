@@ -59,7 +59,7 @@ def standard_deviation(uncertainty, confidence_level, dimensions=1) -> np.ndarra
     ``ValueError`` for other dimensions.
     """
     if dimensions not in (1, 2):
-        raise ValueError(f"dimensions must be 1 or 2, got {dimensions!r}")
+        raise ValueError(f"dimensions: must be 1 or 2, got {dimensions!r}")
     value = np.asarray(uncertainty, dtype=np.float64)
     level = np.asarray(confidence_level, dtype=np.float64)
     value, level = np.broadcast_arrays(value, level)

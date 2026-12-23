@@ -516,13 +516,15 @@ ax.legend(frameon=False)
 plt.show()
 ```
 
-**How sure it is.** The search is repeated 200 times, each time with a random half of the events, moved within their location errors, and only planes that come back in at least 80 % of these trials are returned:
+### Check the result {#check-faults}
+
+**How sure a fault is.** The search is repeated 200 times, each time with a random half of the events, moved within their location errors, and only planes that come back in at least 80 % of these trials are returned:
 
 - `plane_fraction` is the part of the trials that found the plane.
 - `normal_uncertainty` is the angle around its normal that holds 95 % of its normals in the trials.
 - `membership` of an event is the part of these trials in which it was on the plane. In made-up catalogs 97 % of the events with 0.95 or more were on that fault, but only about half of those below 0.6.
 
-**What it misses.** A fault that is not in the table can still be there. In made-up catalogs of three faults that often cross, 75 % of the faults were found with location errors of 50 m, and 37 % with 200 m ([more cases](../about/catalog.qmd#known-faults)). Three keywords change that:
+**What is missed.** A fault that is not in the table can still be there. In made-up catalogs of three faults that often cross, 75 % of the faults were found with location errors of 50 m, and 37 % with 200 m ([more cases](../about/catalog.qmd#known-faults)). Three keywords change that:
 
 | Keyword | Default | |
 |---|---|---|
@@ -566,3 +568,22 @@ compared.groupby("plane_id")[["mechanism_angle", "instability"]].median().round(
 - **`nodal_plane`** (1 or 2) is the one nearer to the plane, and `mechanism_angle` the angle (degrees) between the two. The nearer of two planes is close by chance, too: up to 10 degrees in 3 % of the cases, 20 degrees in 12 % and 30 degrees in 27 %. Compare the angle with these, and with `normal_uncertainty` and the uncertainty of the mechanism.
 - **`instability`** says how close the plane is to failure in a stress, here given by hand; `seis.source.satsi.stress_tensor` [finds one](satsi.qmd) from mechanisms, and you pass its first result on. It is 1 for the plane that fails first and 0 for the one that fails last [@vavrycuk2014], the median over friction coefficients of 0.4 to 1. A fault with a low value slips in a stress that favours others, or the stress there is another one.
 - Events without a mechanism have NaN.
+
+## Coming from other programs {#coming-from}
+
+| Program | seis |
+|---|---|
+| SeismoStats: magnitudes rounded to bins before | any magnitudes; `magnitude_bin` groups them |
+| SeismoStats: the a-value from the centre of the lowest bin | from its lower edge, so it is smaller by half a bin times b |
+| CLUSTER2000: 2 days for `tau_min`, 0.99 for `p`, completeness 1.5 | `decluster_links(catalog, 1.5, tau_min=2 * 86400, p=0.99)`; the defaults are 1 day and 0.95 |
+| etas: days, kilometres and logarithms | seconds, metres and no logarithms; `p = 1 + omega`, `q = 1 + rho`, `alpha = a - rho * gamma` |
+| etas: limits for the parameters | none; a parameter that the catalog doesn't tell has a low `resolution` |
+| hypo_fault_imaging: 5 events for a plane, coordinates of a flat earth | `event_planes` with `min_events` 8; latitude, longitude and depth |
+| FaultNVC: every group of events, flat or not | `fault_planes`, which returns those that are flat and found again in most trials |
+| FaultNVC: three smallest numbers of events, `cluster_selection_epsilon` | one `min_events`; a larger one joins pieces |
+
+: Differences that change a script {tbl-colwidths="[45,55]"}
+
+Every difference is in [About catalog statistics](../about/catalog.qmd#differences-from-seismostats).
+
+## References

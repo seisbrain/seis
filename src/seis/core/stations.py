@@ -164,7 +164,7 @@ def _all_rows(stations: StationsLike) -> pd.DataFrame:
                 df[col] = None
         df = df[CHANNEL_COLUMNS]
     else:
-        raise TypeError("stations must be an Inventory or a pandas DataFrame")
+        raise TypeError("stations: must be an Inventory or a pandas DataFrame")
     for col in _CODES:
         df[col] = df[col].astype(object).where(df[col].notna(), "").astype(str)
     for col in ("latitude", "longitude", "elevation"):
@@ -216,7 +216,7 @@ def orientation_table(inventory) -> pd.DataFrame:
     table = getattr(inventory, "channels", inventory)  # (a `seis.Inventory`)
     if not isinstance(table, pd.DataFrame):
         raise TypeError(
-            "inventory must be an Inventory or a DataFrame of channels, not "
+            "inventory: must be an Inventory or a DataFrame of channels, got "
             f"{inventory!r:.60}; read a file first, with seis.read_inventory(path)"
         )
     require_columns(table, angles, "inventory")
@@ -318,7 +318,7 @@ def _model_top(rows: pd.DataFrame, datum) -> np.ndarray:
         return rows["elevation"].to_numpy(dtype=np.float64)
     datum = float(datum)
     if not math.isfinite(datum):
-        raise ValueError(f"datum must be finite, not {datum}")
+        raise ValueError(f"datum: must be finite, got {datum}")
     return np.full(len(rows), datum)
 
 

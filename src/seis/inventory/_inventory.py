@@ -376,7 +376,7 @@ class Inventory(_Immutable):
         """
         if not isinstance(stations, pd.DataFrame):
             raise TypeError(
-                f"stations: must be a DataFrame, not {type(stations).__name__}"
+                f"stations: must be a DataFrame, got {type(stations).__name__}"
             )
         return _parsed(stationxml._document(stations))
 
@@ -962,7 +962,7 @@ def _microseconds(ns: int) -> int:
 def _matching(codes: pd.Series, pattern: str, name: str) -> np.ndarray:
     """Whether each code matches ``pattern``, in any case."""
     if not isinstance(pattern, str):
-        raise TypeError(f"{name}: must be a str, not {type(pattern).__name__}")
+        raise TypeError(f"{name}: must be a str, got {type(pattern).__name__}")
     upper = pattern.upper()
     found = [c for c in codes.unique() if fnmatch.fnmatchcase(c.upper(), upper)]
     return codes.isin(found).to_numpy()

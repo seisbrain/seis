@@ -66,7 +66,7 @@ def _greens():
 def _option(name: str, value, allowed) -> str:
     value = DEFAULTS[name] if value is None else value
     if value not in allowed:
-        raise ValueError(f"{name} must be one of {tuple(allowed)}, not {value!r}")
+        raise ValueError(f"{name}: must be one of {tuple(allowed)}, got {value!r}")
     return value
 
 
@@ -418,7 +418,7 @@ def _check_components(plan: _Plan, used, sources: list[Source]) -> None:
 def _rate(value) -> float:
     rate = float(value)
     if not (math.isfinite(rate) and rate > 0):
-        raise ValueError(f"sampling_rate must be positive, not {rate}")
+        raise ValueError(f"sampling_rate: must be finite and positive, got {rate}")
     return rate
 
 
@@ -647,7 +647,7 @@ def seismograms(
     interpolation = _option("interpolation", interpolation, ("linear", "nearest"))
     prefix = DEFAULTS["channel_prefix"] if channel_prefix is None else channel_prefix
     if not isinstance(prefix, str) or len(prefix) != 2:
-        raise ValueError(f"channel_prefix must be 2 characters, not {prefix!r}")
+        raise ValueError(f"channel_prefix: must be 2 characters, got {prefix!r}")
     srcs = as_sources(sources)
     table, top, depth = _stations(stations, receiver_depth, datum)
     dist, az, baz = _geometry(srcs, table)
@@ -697,9 +697,9 @@ def seismograms(
 def _array(value, name: str, n: int | None = None) -> np.ndarray:
     arr = np.atleast_1d(np.asarray(value, dtype=np.float64))
     if arr.ndim != 1 or (n is not None and len(arr) not in (1, n)):
-        raise ValueError(f"{name} must be a scalar or one value per row")
+        raise ValueError(f"{name}: must be a scalar or one value per row")
     if not np.all(np.isfinite(arr)):
-        raise ValueError(f"{name} must be finite")
+        raise ValueError(f"{name}: must be finite")
     return arr if n is None else np.broadcast_to(arr, (n,))
 
 
@@ -710,7 +710,7 @@ def _vectors(value, name: str, width: int) -> np.ndarray | None:
     arr = np.asarray(value, dtype=np.float64)
     if arr.ndim not in (1, 2) or arr.shape[-1] != width:
         raise ValueError(
-            f"{name} must have {width} values, or one row of {width} per row, "
+            f"{name}: must have {width} values, or one row of {width} per row, "
             f"not shape {arr.shape}"
         )
     return arr
@@ -814,7 +814,7 @@ def seismograms_arrays(
         ) from None
     labels = np.arange(n) if group is None else np.asarray(group)
     if labels.shape != (n,):
-        raise ValueError("group must have one value per row")
+        raise ValueError("group: must have one value per row")
     unique, inverse = np.unique(labels, return_inverse=True)
     order = np.argsort(inverse, kind="stable")
     sources = [
@@ -883,7 +883,7 @@ def _elements(plan_components: set[str], elements) -> list[str]:
     out = list(elements)
     unknown = [e for e in out if e not in _ELEMENTS]
     if unknown or not out or len(set(out)) != len(out):
-        raise ValueError(f"elements must be distinct names of {_ELEMENTS}, not {out}")
+        raise ValueError(f"elements: must be distinct names of {_ELEMENTS}, got {out}")
     return out
 
 
@@ -994,7 +994,7 @@ def basis_seismograms_arrays(
     }
     rotate = np.repeat(baz, ne) if components == "ZRT" else np.full(n * ne, np.nan)
     if npts is not None and (isinstance(npts, bool) or int(npts) != npts or npts < 1):
-        raise ValueError(f"npts must be a positive integer, not {npts!r}")
+        raise ValueError(f"npts: must be a positive integer, got {npts!r}")
     out = _run(
         store,
         sources,
@@ -1085,12 +1085,12 @@ def basis_seismograms(
         src = location
     elif isinstance(location, tuple):
         if len(location) != 3:
-            raise ValueError("location must be (latitude, longitude, depth)")
+            raise ValueError("location: must be (latitude, longitude, depth)")
         src = source(*location, _EPOCH, moment_tensor=np.zeros(6))
     else:
         found = events(location)
         if len(found) != 1:
-            raise ValueError(f"location must be one event, not {len(found)}")
+            raise ValueError(f"location: must be one event, got {len(found)}")
         # Its origin only (a design matrix is for the mechanism unknown),
         # the one its seismograms() would use, with the keyword function.
         src = at_origin(

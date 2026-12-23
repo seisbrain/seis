@@ -9,9 +9,9 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
-from satsi_helpers import apart, chain, directions, field, labels, tables
+from satsi_helpers import SatsiDraws, apart, chain, directions, field, labels, tables
 from seis._seis import satsi as _satsi
-from shared import Draws, run_fuzz, run_with_threads
+from shared import run_fuzz, run_with_threads
 
 import seis.source.satsi as satsi
 from seis import core
@@ -298,7 +298,7 @@ def test_mechanisms_that_are_alike():
         ({}, "give either a grid"),
         (dict(depth_breaks=[1.0], groups={}), "give either a grid"),
         (dict(depth_breaks=[1.0], neighbors=[]), "give either a grid"),
-        (dict(horizontal_spacing=0.0), "horizontal_spacing: must be above 0"),
+        (dict(horizontal_spacing=0.0), "horizontal_spacing: must be finite"),
         (dict(horizontal_spacing=1e-3), "at most 100000 can be"),
         (dict(horizontal_spacing=150.0, depth_breaks=range(99)), "at most 100000"),
         (dict(depth_breaks=[2.0, 1.0]), "depth_breaks: must be increasing"),
@@ -347,13 +347,7 @@ def test_inputs_reach_rust_without_copies():
     assert all(a.flags.owndata is False and a.base is not None for a in columns)
 
 
-class FieldDraws(Draws):
-    def column(self, n, low, high):
-        values = [self.real(low, high) for _ in range(n)]
-        if n and self.integer(0, 9) == 0:
-            values[0] = self.choice([np.nan, np.inf, -1e300])
-        return np.array(values)
-
+class FieldDraws(SatsiDraws):
     def groups(self, shape, n_groups):
         n = int(np.prod(shape))
         values = [self.integer(0, max(n_groups - 1, 0)) for _ in range(n)]

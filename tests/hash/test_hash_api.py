@@ -755,7 +755,7 @@ def test_warnings(dataset):
         )
     assert len(record) == 3
     skipped = one_warning(record, EventSkippedWarning)
-    assert skipped.startswith("4 event(s) skipped")
+    assert skipped.startswith("4 event(s) left out")
     assert f"{ids[2]} (below the takeoff tables)" in skipped
     assert f"{ids[3]} (origin without latitude, longitude or depth)" in skipped
     assert f"{cat[5].resource_id} (no origin)" in skipped
@@ -803,7 +803,7 @@ def test_routine_conditions_do_not_warn(dataset):
 def test_long_warning_lists_are_cut():
     cat = Catalog(events=[Event() for _ in range(25)])
     with pytest.warns(
-        EventSkippedWarning, match=r"^25 event\(s\) skipped.* and 5 more$"
+        EventSkippedWarning, match=r"^25 event\(s\) left out.* and 5 more$"
     ):
         out = focal_mechanisms(cat)
     assert out is not cat

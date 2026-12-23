@@ -30,6 +30,7 @@ from seis.catalog._etas import fit_etas, simulate_etas
 from seis.catalog._magnitudes import (
     COMPLETENESS_METHODS,
     DEFAULTS,
+    LIMITS,
     b_positive,
     b_positive_arrays,
     b_value,
@@ -42,6 +43,7 @@ from seis.catalog._planes import compare_planes, event_planes, fault_planes
 __all__ = [
     "COMPLETENESS_METHODS",
     "DEFAULTS",
+    "LIMITS",
     "b_positive",
     "b_positive_arrays",
     "b_value",

@@ -11,6 +11,7 @@
 //!   distances and azimuths.
 //! * [`frame`]: a local frame in kilometres.
 //! * [`neighbors`]: the neighbors of points in space, nearest first.
+//! * [`groups`]: points joined into groups, pair by pair.
 //! * [`lsqr`]: a sparse matrix and LSQR.
 //! * [`time`]: civil dates and times (proleptic Gregorian, UTC).
 //! * [`stats`]: median and MAD.
@@ -55,8 +56,8 @@
 //! [`geo`], [`stats`] and [`time`] keep the expressions and rules of each
 //! port (GrowClust, NonLinLoc, Hypoinverse, a US Government public domain
 //! work, and seis's clean-room HypoDD), with Howard Hinnant's public domain
-//! calendar algorithms. [`frame`], [`neighbors`] and [`lsqr`] are seis's
-//! own, from its clean-room HypoDD. The projection formulas of [`proj`]
+//! calendar algorithms. [`frame`], [`neighbors`], [`groups`] and [`lsqr`] are
+//! seis's own, from its clean-room HypoDD. The projection formulas of [`proj`]
 //! follow Karney (2011) and Snyder (1987), with PROJ's ellipsoid
 //! constants, and
 //! [`rng`] follows D. Blackman and S. Vigna's public domain xoshiro256**
@@ -69,6 +70,7 @@ pub mod frame;
 pub mod geo;
 pub mod geom;
 pub mod grid;
+pub mod groups;
 pub mod lsqr;
 pub mod neighbors;
 pub mod proj;

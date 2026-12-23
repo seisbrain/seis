@@ -607,7 +607,7 @@ def test_arrays_errors_and_warnings():
         taup.ray_paths_arrays(0.0, 1e6, phases="Xyz")
     with pytest.raises(ValueError, match="broadcast"):
         taup.ray_paths_arrays([0.0, 1.0], [1e6, 2e6, 3e6])
-    with pytest.raises(ValueError, match="extra_depths must be finite"):
+    with pytest.raises(ValueError, match="extra_depths: must be finite"):
         taup.pierce_points_arrays(0.0, 1e6, extra_depths=[np.nan])
     with pytest.raises(ValueError, match=r"extra_depths\[1\]"):
         taup.pierce_points_arrays(0.0, 1e6, extra_depths=[1.0, -1.0])
@@ -752,7 +752,7 @@ def test_catalog_depths_below_sea_level(synthetic):
             assert 4000.0 in rows["point_depth"].to_numpy()
     with pytest.raises(ValueError, match="below the model's centre"):
         taup.pierce_points(cat, chans, CRUST, phases="p", extra_depths=[6.4e6])
-    with pytest.raises(ValueError, match="extra_depths must be finite"):
+    with pytest.raises(ValueError, match="extra_depths: must be finite"):
         taup.pierce_points(cat, chans, CRUST, phases="p", extra_depths=[np.inf])
 
 
@@ -1016,7 +1016,7 @@ def test_binding_shape_errors():
         MODEL.pierce_points(
             np.zeros(2), np.zeros(2), np.zeros(2), ["P"], np.zeros((1, 1))
         )
-    with pytest.raises(ValueError, match=r"extra_depths\[0\] must be"):
+    with pytest.raises(ValueError, match=r"extra_depths\[0\]: must be"):
         MODEL.pierce_points(
             np.zeros(1), np.zeros(1), np.zeros(1), ["P"], np.array([-1.0])
         )

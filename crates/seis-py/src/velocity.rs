@@ -161,5 +161,12 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; check_params, invert);
     m.add("DEFAULTS", dump(m.py(), &Params::default())?)?;
     m.add("MIN_PICKS", seis_velocity::MIN_PICKS)?;
+    // The largest inputs of a call (``seis.locate.VELOCITY_LIMITS``).
+    let limits = PyDict::new(m.py());
+    limits.set_item("max_layers", seis_velocity::MAX_LAYERS)?;
+    limits.set_item("max_stations", seis_velocity::MAX_STATIONS)?;
+    limits.set_item("max_picks", seis_velocity::MAX_PICKS)?;
+    limits.set_item("max_trials", seis_velocity::MAX_TRIALS)?;
+    m.add("LIMITS", limits)?;
     Ok(())
 }

@@ -494,10 +494,10 @@ def _models(velocity_model, s_velocity_model, vp_vs_ratio, s_offset):
         return layered_model(velocity_model, "P"), {}
     if not isinstance(velocity_model, CrustModel):
         raise TypeError(
-            "velocity_model must be a 1D velocity model (a table, "
+            "velocity_model: must be a 1D velocity model (a table, "
             "seis.core.velocity.layered_model), an "
             "seis.locate.hypoinverse.CrustModel "
-            f"or a read_crh result, not "
+            f"or a read_crh result, got "
             f"{type(velocity_model).__name__}"
         )
     s = {"s_model": s_velocity_model, "vp_vs_ratio": vp_vs_ratio, "s_offset": s_offset}

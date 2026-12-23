@@ -758,7 +758,7 @@ class TestArrowStrings:
     def test_nulls_kept_or_refused(self, values):
         out = testing._factorize_strings(values)
         assert out["codes"].tolist() == [0, -1] and out["null_count"] == 1
-        with pytest.raises(ValueError, match="values must not hold missing values"):
+        with pytest.raises(ValueError, match="values: must not hold missing values"):
             testing._factorize_strings(values, valid=True)
 
     def test_copied_sequences_record_no_addresses(self):

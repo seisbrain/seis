@@ -15,7 +15,8 @@ use std::cmp::Ordering;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use rayon::prelude::*;
-use seis_check::{Result, positive, require, within};
+use seis_check::{Result, between, positive, require, within};
+use seis_core::geo::{WGS84_A as A, WGS84_E2 as E2, local_axes};
 use seis_core::geom::{Vec3, cross, dot, norm};
 use seis_core::neighbors::PointGrid;
 use seis_core::rng::Rng;
@@ -23,7 +24,7 @@ use seis_core::stats::median_in_place;
 
 use crate::hdbscan;
 use crate::planes::{
-    A, E2, Events, Hypocentre, MIN_FRACTION, Scatter, cone, hypocentres, local_axes, strike_and_dip,
+    Events, Hypocentre, MAX_TRIALS, MIN_FRACTION, Scatter, cone, hypocentres, strike_and_dip,
 };
 
 /// The least ratio of the middle to the smallest eigenvalue of the events
@@ -82,8 +83,8 @@ impl Params {
         let far = self.max_separation;
         require("max_separation", far, far > 0.0, "must be positive")?;
         positive("min_planarity", self.min_planarity)?;
-        within("n_trials", self.n_trials, 1, 1_000_000)?;
-        within("confidence_level", self.confidence_level, 1.0, 100.0).map(drop)
+        within("n_trials", self.n_trials, 1, MAX_TRIALS)?;
+        between("confidence_level", self.confidence_level, 0.0, 100.0).map(drop)
     }
 }
 
@@ -405,7 +406,7 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::planes::tests::Catalog;
+    use crate::planes::tests::{Catalog, angle};
     use seis_core::geom::sdr_to_vectors;
 
     /// Strike, dip and centre (m to the north, to the east and down) of
@@ -454,10 +455,8 @@ mod tests {
     }
 
     /// The angle (degrees) between a plane found and a fault.
-    fn off(planes: &FaultPlanes, p: usize, [strike, dip]: [f64; 2]) -> f64 {
-        let normal = |s, d| sdr_to_vectors(s, d, 0.0).0;
-        let (a, b) = (normal(strike, dip), normal(planes.strike[p], planes.dip[p]));
-        norm(&cross(&a, &b)).atan2(dot(&a, &b).abs()).to_degrees()
+    fn off(planes: &FaultPlanes, p: usize, fault: [f64; 2]) -> f64 {
+        angle(fault, [planes.strike[p], planes.dip[p]])
     }
 
     /// The fault that most events of a plane are on, and how many are.

@@ -325,7 +325,7 @@ fn data_of(s: &str) -> PyResult<DataTypes> {
     DATA.iter()
         .find(|(n, _)| *n == s)
         .map(|(_, d)| *d)
-        .ok_or_else(|| value_error(format!("data must be 'cc', 'ct' or 'both', got {s:?}")))
+        .ok_or_else(|| value_error(format!("data: must be 'cc', 'ct' or 'both', got {s:?}")))
 }
 
 /// Most iterations accepted over all sets: the iteration log grows with
@@ -337,7 +337,7 @@ const MAX_ITERATIONS: f64 = 1e5;
 fn iteration_sets(a: ArrayView2<'_, f64>) -> PyResult<Vec<IterationSet>> {
     if a.ncols() != 10 || a.nrows() == 0 {
         return Err(value_error(format!(
-            "iterations must be an (n, 10) array with n > 0, got shape ({}, {})",
+            "iterations: must be an (n, 10) array with n > 0, got shape ({}, {})",
             a.nrows(),
             a.ncols()
         )));
@@ -682,7 +682,7 @@ fn travel_times<'py>(
         .collect::<PyResult<Vec<Phase>>>()?;
     if let Some(k) = (0..n).find(|&k| c.iter().any(|a| !a[k].is_finite())) {
         return Err(value_error(format!(
-            "coordinates must be finite; row {k} is not"
+            "coordinates: must be finite; row {k} is not"
         )));
     }
     let (columns, refracted) = detach(py, || {
@@ -902,7 +902,7 @@ fn parse_ph2dt_inp<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDi
 fn file_name(name: &str, s: String) -> PyResult<String> {
     if s.chars().count() < 2 || s.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(value_error(format!(
-            "{name} must have at least two characters and no white space, got {s:?}"
+            "{name}: must have at least two characters and no white space, got {s:?}"
         )));
     }
     Ok(s)

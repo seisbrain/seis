@@ -255,7 +255,7 @@ def test_defaults_and_levels():
     events = {"events": located(places()[0])}
     low, exact, high = (
         catalog.fault_planes(events, confidence_level=level, **GIVEN)[0]
-        for level in (50.0, None, 100.0)
+        for level in (50.0, None, 99.99)
     )
     assert (low["normal_uncertainty"] < exact["normal_uncertainty"]).all()
     assert (exact["normal_uncertainty"] < high["normal_uncertainty"]).all()

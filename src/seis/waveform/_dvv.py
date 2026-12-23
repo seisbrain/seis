@@ -116,13 +116,13 @@ def _start_lag(zero_lag, one: _lanes.Lanes) -> float:
     if isinstance(zero_lag, str):
         if zero_lag != "center":
             raise ValueError(
-                f"zero_lag must be a time in s after the trace start or 'center', "
-                f"not {zero_lag!r}"
+                f"zero_lag: must be a time in s after the trace start or 'center', "
+                f"got {zero_lag!r}"
             )
         return -(npts - 1) / (2.0 * sampling_rate)
     value = 0.0 if zero_lag is None else float(zero_lag)
     if not np.isfinite(value):
-        raise ValueError(f"zero_lag must be finite, not {zero_lag!r}")
+        raise ValueError(f"zero_lag: must be finite, got {zero_lag!r}")
     return -value
 
 
@@ -138,7 +138,7 @@ def _measure(method, reference, current, zero_lag, params) -> pd.DataFrame:
     one, lanes = (_lanes.lanes(given, lags=True) for given in (reference, current))
     if len(one) != 1:
         raise ValueError(
-            f"reference must be one channel without gaps, not {len(one)} records"
+            f"reference: must be one channel without gaps, got {len(one)} records"
         )
     fs, npts = float(one.rate[0]), int(one.npts[0])
     if (lanes.lag != one.lag[0]).any():

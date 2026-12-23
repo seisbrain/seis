@@ -150,19 +150,19 @@ Each patch of a spool is one contiguous record. Overlapping records of one chann
 - `ModelDataSkippedWarning`: parts shorter than the model's window (not annotated), and overlapping records that disagree (left out; the channels are named).
 - `ModelPreprocessingWarning`: a band-pass that reaches a record's Nyquist frequency (applied as a high-pass).
 - `ModelComponentsWarning`: stations with both 1 and N components (taken as one; select one, or pass `flexible_horizontal_components=False`).
-- `ChannelSkippedWarning`: stations with [several instruments](#several-instruments), of which one is read, channels sampled at 2 Hz or less, and channels without a channel code, whose component is not known. Give a patch the codes, as the text coordinate `channel`.
+- `ChannelSkippedWarning`: stations with [several instruments](#several-instruments), of which one is picked at each time, channels sampled at 2 Hz or less, and channels without a channel code, whose component is not known. Give a patch the codes, as the text coordinate `channel`.
 
 By default a missing component is filled with zeros, so a vertical-only station still gets S picks, from its vertical record alone. Pass `strict=True` to annotate only where every component is recorded.
 
 ### Several instruments at one station {#several-instruments}
 
-Where one location has several instruments at the same time (`HH*` and `BH*`), one is read: that of the most components, then the fastest, then `HH` before `HN`. The others are read where it has no record, or one shorter than the model's window. Gaps too short for a window of another are not picked. The warning names the instruments of each station in this order, and the seconds that are not picked:
+Where one location has several instruments at the same time (`HH*` and `BH*`), one is picked: that of the most components, then the fastest, then `HH` before `HN`. The others are picked in its gaps, where one of its components is missing, and where its records disagree. The warning names the instruments of each station:
 
 ```
-1 station(s) have several instruments at the same time, of which one is read, ...: XX.ABC. (HH, BH; 35 s not picked)
+1 station(s) have several instruments at the same time, of which one is picked: ...: XX.ABC. (HH, BH)
 ```
 
-To read `BH*` at one station, pick it apart from the others. `select(channel="BH*")` on the whole network would drop the stations without `BH*`:
+To pick `BH*` at one station, pick it apart from the others. `select(channel="BH*")` on the whole network would drop the stations without `BH*`:
 
 ```python
 import pandas as pd

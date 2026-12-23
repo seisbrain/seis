@@ -575,7 +575,7 @@ def _gather(
         takeoff_uncertainty=takeoff_uncertainty,
         bottom=min(float(t.depths[-1]) for t in tables) if tables else None,
     )
-    _warn.warn_events(EventSkippedWarning, "skipped", inputs.skipped)
+    _warn.warn_events(EventSkippedWarning, "left out", inputs.skipped)
     ev, obs = inputs.events, inputs.observations
     if tables and max_station_distance == math.inf:
         farthest = float(obs["distance"].max())

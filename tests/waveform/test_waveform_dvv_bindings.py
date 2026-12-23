@@ -116,9 +116,9 @@ def test_defaults_status_and_limits():
 def test_binding_errors():
     with pytest.raises(TypeError, match="unexpected keyword"):
         _dvv.check_params("stretching", window=1)
-    with pytest.raises(ValueError, match="method must be"):
+    with pytest.raises(ValueError, match="method: must be"):
         _dvv.check_params("cwt")
-    with pytest.raises(ValueError, match="side: side must be one of"):
+    with pytest.raises(ValueError, match="side: must be one of"):
         _dvv.check_params("dtw", lag_window=(1.0, 2.0), side="left")
     with pytest.raises(ValueError, match="side: expected a str"):
         _dvv.check_params("dtw", lag_window=(1.0, 2.0), side=1)
@@ -129,13 +129,13 @@ def test_binding_errors():
     with pytest.raises(ValueError, match="window_length is required"):
         _dvv.check_params("mwcs", lag_window=(1.0, 2.0), freqmin=1.0, freqmax=2.0)
     for bad in (0.0, -0.1, np.nan):
-        with pytest.raises(ValueError, match="max_dvv must be positive"):
+        with pytest.raises(ValueError, match="max_dvv: must be positive"):
             _dvv.check_params("wcc", **{**PARAMS["wcc"], "max_dvv": bad})
     for method, params in PARAMS.items():
         _dvv.check_params(method, **params)
-    with pytest.raises(ValueError, match="current must have 2 dimension"):
+    with pytest.raises(ValueError, match="current: must have 2 dimension"):
         _dvv.stretching(R, R, FS, 0.0, **PARAMS["stretching"])
-    with pytest.raises(ValueError, match="reference must have dtype float64"):
+    with pytest.raises(ValueError, match="reference: must have dtype float64"):
         _dvv.dtw(R.astype(np.float32), C, FS, 0.0, **PARAMS["dtw"])
     with pytest.raises(ValueError, match="must match"):
         _call("wcc", current=C[:, :-1])

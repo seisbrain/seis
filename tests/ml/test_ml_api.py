@@ -245,9 +245,9 @@ def reads(monkeypatch):
     `model_pick()` reads, by what it reads at once."""
     read, out = _lanes.Lanes.read, []
 
-    def spied(self, lane, first, count):
+    def spied(self, lane, first, count, *again):
         out.append((np.array(first), np.array(count)))
-        return read(self, lane, first, count)
+        return read(self, lane, first, count, *again)
 
     monkeypatch.setattr(_lanes.Lanes, "read", spied)
     return out
@@ -423,6 +423,67 @@ def test_the_last_samples_change_nothing(switching, monkeypatch, piece, rate, wh
         )
 
 
+@pytest.mark.parametrize("piece", [60_000, 200_000])
+def test_a_gap_in_one_component_changes_picks_beside_it_only(
+    switching, monkeypatch, piece
+):
+    """The Fourier resampling of a piece takes other samples across a gap than
+    that of the whole: the picks more than a window from it are the same (seis
+    issue #155)."""
+    z, n, e = recording(900, 40.0)
+    gap = T0 + 400, T0 + 420
+    st = obspy.Stream([z, n.slice(None, gap[0]), n.slice(gap[1]), e])
+
+    def find():
+        found = model_pick(st, weights="synthetic", p_threshold=0.5, s_threshold=0.5)
+        start, end = (
+            (found[name] - pd.Timestamp(T0.datetime)).dt.total_seconds()
+            for name in ("start_time", "end_time")
+        )
+        away = found[(end < 400 - 30) | (start > 420 + 30)]
+        names = ["phase_hint", "start_time", "time", "end_time", "strength"]
+        return away[names].reset_index(drop=True)
+
+    want = find()
+    monkeypatch.setattr(_model, "PIECE", piece)
+    got = find()
+    assert len(got) == len(want) > 100
+    pd.testing.assert_frame_equal(got, want, check_exact=False, rtol=0, atol=2e-3)
+
+
+@pytest.mark.parametrize(
+    ("rate", "first", "second"),
+    [
+        (500_000.0, 1_700_000_000 * 10**9, 1_700_000_030 * 10**9 + 2000),
+        (22_000.0, 1700001548267771000, 1700001570239043727),
+    ],
+)
+def test_records_of_short_samples_are_joined(synthetic, rate, first, second):
+    """Records of a laboratory that share samples (seis issue #191)."""
+    n, shift = int(35 * rate), round((second - first) * rate / 1e9)
+    x = np.random.default_rng(0).integers(-1000, 1000, n + shift).astype(np.int32)
+
+    def find(*parts):
+        return model_characteristic(
+            seis.Spool(
+                seis.Patch.from_timeseries(
+                    x[a:b],
+                    channel="XX.LAB..HHZ",
+                    start=np.datetime64(first + round(a * 1e9 / rate), "ns"),
+                    step=1 / rate,
+                )
+                for a, b in parts
+            ),
+            "phasenet",
+            weights="synthetic",
+        )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        [got], [want] = find((0, n), (shift, n + shift)), find((0, n + shift))
+    assert np.array_equal(got.data, want.data)
+
+
 class Clock:
     """A clock at ``T0`` that takes ``steps`` (ns) for 10 ms, each of them for
     five minutes."""
@@ -541,6 +602,130 @@ def test_the_clock_is_not_the_first_channels(switching, monkeypatch, piece, fron
     got, want = find(clock), find(EXACT)
     assert len(want) > 50
     same_but_for_the_clock(got, want, clock)
+
+
+def silent(function, *args):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        return function(*args)
+
+
+@pytest.mark.parametrize("piece", [60_000, 10**9])
+class TestInstrumentsTakeTurns:
+    """Two instruments of a station, HH at 100 Hz and BH at 40 Hz."""
+
+    @staticmethod
+    def picks(patches):
+        call = dict(weights="synthetic", p_threshold=0.5, s_threshold=0.5)
+        return model_pick(seis.Spool(patches), **call)
+
+    @staticmethod
+    def bh(seconds, step=1 / 40):
+        return [
+            seis.Patch.from_timeseries(
+                tr.data,
+                channel=f"XX.A..B{tr.stats.channel[1:]}",
+                start=T0.datetime,
+                step=step,
+            )
+            for tr in recording(seconds, 40.0)
+        ]
+
+    def test_the_gaps_of_the_first_cost_nothing(self, switching, monkeypatch, piece):
+        """20 s are missing every two minutes (seis issue #146): beside the picks
+        of HH are those of BH in its gaps."""
+        monkeypatch.setattr(_model, "PIECE", piece)
+        hh = EXACT.spool(
+            recording(900), [(k, k + 10_000) for k in range(0, 90_000, 12_000)]
+        )
+        bh = self.bh(900)
+
+        def seconds(found, first, last):
+            """Of what is picked from `first` to `last` of each two minutes,
+            but for 2 s at either end, the times when it starts and ends."""
+            start, end = (
+                (found[name] - pd.Timestamp(T0.datetime)).dt.total_seconds()
+                for name in ("start_time", "end_time")
+            )
+            since = (start - first) % 120
+            inside = (since > 2) & (since + end - start < last - first - 2)
+            return found[inside & (start > 5) & (end < 850)].reset_index(drop=True)
+
+        with pytest.warns(ChannelSkippedWarning, match=r"XX\.A\. \(HH, BH\)"):
+            both = self.picks([*hh, *bh])
+        for alone, first, last in ((hh, 2.5, 97.5), (bh, 97.5, 122.5)):
+            want = seconds(self.picks(alone), first, last)
+            got = seconds(both, first, last)
+            assert len(got) == len(want) > 20
+            # (resampled in pieces, BH is the same but for rounding)
+            close = dict(atol=2e-3, rtol=0)
+            names = ["phase_hint", "start_time", "time", "end_time", "strength"]
+            got, want = got[names], want[names]
+            pd.testing.assert_frame_equal(got, want, check_exact=False, **close)
+
+    @pytest.mark.parametrize("ppm", [0.0, 0.02, 0.5])
+    def test_each_has_its_clock(self, switching, monkeypatch, piece, ppm):
+        """HH is in files that share a second, at the rate that they state, and
+        the rate of BH is fitted: that puts no file of HH at odds with the next (a
+        comment on seis issue #146)."""
+        monkeypatch.setattr(_model, "PIECE", piece)
+        files = [(k, min(k + 30_100, 90_000)) for k in range(0, 90_000, 30_000)]
+        hh = EXACT.spool(recording(900), files)
+        bh = self.bh(900, (1 + ppm * 1e-6) / 40)
+        want = silent(self.picks, hh)
+        with pytest.warns(ChannelSkippedWarning) as caught:
+            got = self.picks([*bh, *hh])
+        assert len(caught) == 1 and len(want) > 100
+        same_rows(got, want)
+        assert len(silent(self.picks, bh)) > 100
+
+    def test_a_step_that_waits(self, switching, monkeypatch, piece):
+        """BH is in files, of which a part is read beside each gap of HH: what a
+        step makes of a file is let go before the next one is made."""
+        monkeypatch.setattr(_model, "PIECE", piece)
+        hh = EXACT.spool(
+            recording(900), [(k, k + 9000) for k in range(0, 90_000, 10_000)]
+        )
+        bh = [
+            p.select(time=(4000 * k, 4000 * (k + 1)), samples=True)
+            for k in range(9)
+            for p in self.bh(900)
+        ]
+        waiting, held = seis.Spool([*hh, *bh]).demean(), []
+        one_of = _lanes.Lanes._patch
+
+        def patch(lanes, *args):
+            out = one_of(lanes, *args)
+            held.append(len(lanes._computed))
+            return out
+
+        monkeypatch.setattr(_lanes.Lanes, "_patch", patch)
+        with pytest.warns(ChannelSkippedWarning):
+            got = self.picks(waiting)
+        assert 0 < max(held) <= (6 if piece == 60_000 else 1)
+        with pytest.warns(ChannelSkippedWarning):
+            same_rows(got, self.picks(waiting.load()))
+
+    def test_what_goes_on_is_found_once(self, switching, monkeypatch, piece):
+        """Where another instrument takes over."""
+        monkeypatch.setattr(_model, "PIECE", piece)
+        hh = [(k, k + 12_000) for k in range(0, 90_000, 15_000)]
+        with pytest.warns(ChannelSkippedWarning):
+            found = model_detection(
+                [*EXACT.spool(recording(900), hh), *self.bh(900)],
+                "eqtransformer",
+                weights="synthetic",
+                detection_threshold=0.5,
+            )
+        start, end = (
+            (found[name] - pd.Timestamp(T0.datetime)).dt.total_seconds().to_numpy()
+            for name in ("start_time", "end_time")
+        )
+        joints = np.array([150 * k + at for k in range(6) for at in (5, 115)])[1:]
+        near = [(start <= at + 0.02) & (end >= at - 0.02) for at in joints]
+        assert [k.sum() for k in near] == [k.any() for k in near]
+        across = [(start < at - 0.1) & (end > at + 0.1) for at in joints]
+        assert np.sum(across) > 1
 
 
 def test_rates_without_the_drift():

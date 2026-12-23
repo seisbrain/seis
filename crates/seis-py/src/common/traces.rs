@@ -70,7 +70,7 @@ impl<'py> Traces<'py> {
 /// The traces of a 2-D float64 array (its rows) or of a sequence of 1-D
 /// ones.
 pub(crate) fn arrays<'py>(obj: &Bound<'py, PyAny>, name: &str) -> PyResult<Arrays<'py>> {
-    let refuse = || value_error(format!("{name} must be a sequence of 1-D float64 arrays"));
+    let refuse = || value_error(format!("{name}: must be a sequence of 1-D float64 arrays"));
     let count = format!("the number of {name}");
     if obj.is_instance_of::<pyo3::types::PyString>() {
         return Err(refuse());

@@ -75,12 +75,15 @@ def _models(velocity_model, s_velocity_model, vp_vs_ratio):
         if not isinstance(s_velocity_model, str | os.PathLike | None):
             raise _wrong_pair("s_velocity_model", s_velocity_model)
         options = {"vp_vs_ratio": vp_vs_ratio, "s_source": s_velocity_model}
-        velocity_model = sio.as_velocity_model(
-            velocity_model,
-            program="Hypoinverse",
-            only_1d=_catalog.THREE_D_ALTERNATIVE,
-            **{k: v for k, v in options.items() if v is not None},
-        )
+        try:
+            velocity_model = sio.as_velocity_model(
+                velocity_model,
+                program="Hypoinverse",
+                only_1d=_catalog.THREE_D_ALTERNATIVE,
+                **{k: v for k, v in options.items() if v is not None},
+            )
+        except TypeError as error:  # (a file of a table takes no second one)
+            raise _wrong_pair("s_velocity_model", s_velocity_model) from error
         vp_vs_ratio = s_velocity_model = None
     if is_layered(velocity_model):
         if s_velocity_model is not None:

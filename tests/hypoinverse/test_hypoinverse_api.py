@@ -503,22 +503,22 @@ def test_a_given_trial_depth_counts_for_every_event(dataset):
     assert (np.abs(given - own) > 1000.0).all()
 
 
-def test_picks_of_a_large_uncertainty_are_counted(dataset):
+def test_picks_of_a_large_uncertainty_have_the_weight_0(dataset):
     """They get code 4, which Hypoinverse does not use."""
     cat = T.to_tables(dataset.catalog[:1])
     is_s = (cat.picks["phase_hint"].astype(str) == "S").to_numpy()
     picks = cat.picks.assign(uncertainty=np.where(is_s, 0.5, 0.05))
-    rule = r"not used, as their uncertainty is over .* weight_thresholds \(0.4 s\)"
-    with pytest.warns(PickSkippedWarning, match=f"^{is_s.sum()} pick.*{rule}"):
-        one = locate(cat.replace(picks=picks), dataset.inventory, dataset.model)
+    one = locate(cat.replace(picks=picks), dataset.inventory, dataset.model)
+    arrivals = one.arrivals.set_index("pick_id").loc[picks["resource_id"]]
+    np.testing.assert_array_equal(arrivals["time_weight"] == 0.0, is_s)
+    assert np.isfinite(arrivals["time_residual"]).all()
     limits = pd.Series(SETTINGS["weight_thresholds"])
-    with pytest.warns(PickSkippedWarning, match=rule):
-        two = locate(
-            cat.replace(picks=picks),
-            dataset.inventory,
-            dataset.model,
-            settings={"weight_thresholds": limits},
-        )
+    two = locate(
+        cat.replace(picks=picks),
+        dataset.inventory,
+        dataset.model,
+        settings={"weight_thresholds": limits},
+    )
     assert one.origins["depth"].tolist() == two.origins["depth"].tolist()
 
 
@@ -725,8 +725,13 @@ def test_a_table_without_vs(dataset, tmp_path, kind):
         model = path
         with pytest.raises(ValueError, match="own S velocities"):
             locate(*inputs, whole, vp_vs_ratio=1.75)
+        with pytest.raises(TypeError, match=r"^s_velocity_model: got str\. There"):
+            locate(*inputs, str(model), s_velocity_model=str(model))
     with pytest.raises(ValueError, match="has no vs: give vp_vs_ratio"):
         locate(*inputs, model)
+    for ratio in (0.0, -1.7, np.nan, np.inf):
+        with pytest.raises(ValueError, match="vp_vs_ratio: must be finite and pos"):
+            locate(*inputs, model, vp_vs_ratio=ratio)
     got, own = (
         hp.origin_table(locate(*inputs, m, **kw)).query("preferred")
         for m, kw in ((model, {"vp_vs_ratio": 1.75}), (want, {}))

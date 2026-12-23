@@ -28,7 +28,7 @@ import seis.io as sio
 located = hypo.locate(sio.read_events("picks.xml"), sio.read_stations("stations.xml"), "model.csv")
 ```
 
-- **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); of each event, the first P and the first S at a station ([Check your picks](check_picks.qmd)); pick uncertainties, as standard deviations, only weight the picks, and one above 0.4 s takes a pick out (`weight_thresholds` of the [settings](#settings)); picks with an infinite or negative uncertainty are left out.
+- **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); of each event, the first P and the first S at a station ([Check your picks](check_picks.qmd)); pick uncertainties, as standard deviations, only weight the picks, and one above 0.4 s takes a pick out, which leaves its arrival with a `time_weight` of 0 (`weight_thresholds` of the [settings](#settings)); picks with an infinite or negative uncertainty are left out.
 - **Model:** a 1D model (`seis.core.velocity.layered_model`) or a file of one; without a column `vs` give `vp_vs_ratio`. For Hypoinverse's own model types, pass a P `CrustModel`: CRH (constant-velocity layers), CRT (travel-time table), CRL or CRV (velocity gradients); give S by `vp_vs_ratio` or a second model, `s_velocity_model`.
 
 ## Choose the main options {#options}
@@ -98,7 +98,7 @@ table[["event_id", "depth", "model_depth", "depth_datum", "remark", "quality"]].
 | C | < 0.50 s, ≤ 5000 m | ≥ 6, ≤ 180°, ≤ 50 000 m |
 | D | otherwise | otherwise |
 
-Warnings: `MissingStationWarning`, `AdjustedWarning`, `PickSkippedWarning` (rejected, no time, an unknown phase, an uncertainty above 0.4 s, or over 6 minutes from the reference minute), `DuplicatePickWarning`, `LocationFailedWarning` ([Warnings](basics.qmd#warnings)).
+Warnings: `MissingStationWarning`, `AdjustedWarning`, `PickSkippedWarning` (no time, an unknown phase, or over 6 minutes from the reference minute), `DuplicatePickWarning`, `LocationFailedWarning` ([Warnings](basics.qmd#warnings)).
 
 ## Find the events that were not located {#relocated-or-unchanged}
 

@@ -31,3 +31,4 @@
 
 - Hypoinverse: the `PoorFitWarning` for events that a start at another depth fits better, and the two more locations of each event that it took. On real data the other depth was mostly the worse one. Shallow events can stay kilometres too deep: try `trial_depths=500.0` ([how](../docs/user_guide/hypoinverse.qmd#shallow-events)).
 - Hypoinverse: `locate_arrays`, `layered_model`, `weight_code`, `weight_codes`, `distance_azimuth`, `STATUS`, `REMARKS`. `locate` takes event tables, and its warnings and `origin_table` say in words what the codes mean.
+- Hypoinverse: the `PickSkippedWarning` for picks with an uncertainty above the last of `weight_thresholds` (0.4 s). Nearly every real catalog has some; their arrivals have a `time_weight` of 0.

@@ -300,7 +300,7 @@ OPTIONS = {
     "source_time_function": "shape of a source in time",
     "spacing": "distance between channels (m)",
     "sta": "length of the short-term average (s)",
-    "start_from": "where an event or a relocation starts",
+    "start_from": "the places that a location or relocation starts from",
     "surface": "the free surface where it is not flat",
     "t_star": "lowest and highest attenuation time t* (s)",
     "trial_depths": "depths at which every event starts (m)",

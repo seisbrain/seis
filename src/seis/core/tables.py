@@ -1114,7 +1114,7 @@ def _prefer_flagged(frames: dict, given: list[str], override: bool) -> pd.DataFr
     The events table with the preferred ids that the ``preferred`` flags of the
     ``given`` tables name: of events whose id names no row of their own, or with
     ``override`` (the user gave no events table) of all. ``ValueError`` for more
-    than one flagged row an event.
+    than one flagged object an event.
     """
     events = frames["events"]
     for name in given:
@@ -1122,6 +1122,8 @@ def _prefer_flagged(frames: dict, given: list[str], override: bool) -> pd.DataFr
         flagged = df[df["preferred"].to_numpy() & (df["event_id"] != "").to_numpy()]
         if flagged.empty:
             continue
+        # (A row given twice is one object: _finish() leaves the repeat out.)
+        flagged = flagged.drop_duplicates(["event_id", "resource_id"])
         twice = flagged["event_id"].duplicated(keep=False)
         if twice.any():
             event = flagged["event_id"][twice].iloc[0]

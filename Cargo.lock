@@ -1854,6 +1854,7 @@ dependencies = [
  "proptest",
  "rayon",
  "realfft",
+ "seis-slopes",
  "thiserror",
 ]
 

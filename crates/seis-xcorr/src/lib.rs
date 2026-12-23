@@ -43,12 +43,19 @@
 //! correlation and peak refinement above. See the module
 //! [`align`] for the method and `PORTING.md` for the differences from
 //! Detex.
+//!
+//! # Subspace detection
+//!
+//! [`subspace`] runs detectors of many waveforms over continuous records:
+//! the share of the energy of each window that is in the space of the few
+//! waveforms of a detector (Harris, 2006).
 
 pub mod align;
 pub mod correlate;
 pub mod error;
 pub mod linkage;
 pub mod measure;
+pub mod subspace;
 
 pub use error::{Result, XcorrError};
 pub use measure::{Combine, MAX_ROWS, Measurements, Params, Rows, STATUS, Status, measure};

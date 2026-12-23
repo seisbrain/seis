@@ -17,19 +17,27 @@
 //! (``seis_xcorr::align``): the same traces and rates (one rate shared by
 //! all) and their start times (float64 s on any common origin), with its
 //! own parameters (``CLUSTER_DEFAULTS``, ``check_cluster_params``).
+//!
+//! ``subspace_statistic``, ``subspace_peaks`` and ``subspace_maxima`` are the
+//! statistic of subspace detectors (``seis_xcorr::subspace``) over a record,
+//! ``data`` (float64, a row per channel), and what is kept of a long one:
+//! ``basis`` (float64) holds the orthonormal waveforms of all detectors
+//! (waveform, channel, sample), those of detector ``i`` from ``offsets[i]``
+//! (int64) to before ``offsets[i + 1]``.
 
-use numpy::ndarray::{Array2, ArrayView2, Axis, Ix1, Ix2, IxDyn};
-use numpy::{Element, PyReadonlyArrayDyn};
+use numpy::ndarray::{Array2, ArrayView2, Axis, Ix1, Ix2, Ix3, IxDyn};
+use numpy::{Element, IntoPyArray, PyArray2, PyReadonlyArrayDyn};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use seis_xcorr::align::{self as alignment, MAX_TRACES, PAIR_STATUS};
 use seis_xcorr::linkage::Method as Linkage;
+use seis_xcorr::subspace::Detectors;
 use seis_xcorr::{Combine, MAX_ROWS, Params, Rows, STATUS};
 
 use crate::common::settings::{Setting, apply, dump, expected};
 use crate::common::traces::Traces;
 use crate::common::{
-    Addresses, array_arg, columns, detach, functions, settings, slice, value_error,
+    Addresses, array_arg, columns, count, detach, functions, settings, slice, value_error, view,
 };
 
 /// [`Combine`] by name.
@@ -269,8 +277,74 @@ fn cluster<'py>(
     Ok(dict)
 }
 
+/// `work` on the detectors of `basis` and `offsets` and the record `data`,
+/// without the GIL.
+fn subspace<T: Send>(
+    data: &Bound<'_, PyAny>,
+    basis: &Bound<'_, PyAny>,
+    offsets: &Bound<'_, PyAny>,
+    work: impl FnOnce(&Detectors<'_>, ArrayView2<'_, f64>) -> seis_xcorr::Result<T> + Send,
+) -> PyResult<T> {
+    let py = data.py();
+    let (data, basis, offsets) = (
+        array_arg::<f64, Ix2>(data, "data")?,
+        array_arg::<f64, Ix3>(basis, "basis")?,
+        array_arg::<i64, Ix1>(offsets, "offsets")?,
+    );
+    let (data, basis, offsets) = (
+        view(&data, "data")?,
+        view(&basis, "basis")?,
+        view(&offsets, "offsets")?,
+    );
+    crate::common::offsets("offsets", offsets, basis.shape()[0], MAX_ROWS)?;
+    let offsets: Vec<usize> = offsets.iter().map(|&o| o as usize).collect();
+    detach(py, || work(&Detectors::new(basis, &offsets)?, data))?.map_err(value_error)
+}
+
+/// The statistic of each detector (a row) with the window at each sample of
+/// ``data``.
+#[pyfunction]
+fn subspace_statistic<'py>(
+    data: &Bound<'py, PyAny>,
+    basis: &Bound<'py, PyAny>,
+    offsets: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let out = subspace(data, basis, offsets, |d, x| d.statistic(x))?;
+    Ok(out.into_pyarray(data.py()))
+}
+
+/// The largest statistic of each detector (a row) in each ``bin`` samples.
+#[pyfunction]
+fn subspace_maxima<'py>(
+    data: &Bound<'py, PyAny>,
+    basis: &Bound<'py, PyAny>,
+    offsets: &Bound<'py, PyAny>,
+    bin: i64,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let bin = count("bin", bin)?;
+    let out = subspace(data, basis, offsets, |d, x| d.maxima(x, bin))?;
+    Ok(out.into_pyarray(data.py()))
+}
+
+/// The peaks of the statistic of each detector from its value of
+/// ``thresholds`` on: a dict of ``detector``, ``index`` (the first sample of
+/// the window) and ``statistic``.
+#[pyfunction]
+fn subspace_peaks<'py>(
+    data: &Bound<'py, PyAny>,
+    basis: &Bound<'py, PyAny>,
+    offsets: &Bound<'py, PyAny>,
+    thresholds: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let thresholds = array_arg::<f64, Ix1>(thresholds, "thresholds")?;
+    let thresholds = slice(view(&thresholds, "thresholds")?, "thresholds")?;
+    let out = subspace(data, basis, offsets, |d, x| d.peaks(x, &thresholds))?;
+    Ok(columns!(data.py(), out; detector, index, statistic).into_dict())
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; measure, check_params, cluster, check_cluster_params);
+    functions!(m; subspace_statistic, subspace_maxima, subspace_peaks);
     let py = m.py();
     m.add("DEFAULTS", dump(py, &Params::default())?)?;
     let status = PyDict::new(py);

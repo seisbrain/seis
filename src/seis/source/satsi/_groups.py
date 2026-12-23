@@ -10,10 +10,10 @@ import pandas as pd
 from pandas.api.types import infer_dtype
 
 from seis._seis import satsi as _satsi
-from seis.core import _warn, geo
+from seis.core import geo
+from seis.core._warn import skip_events
 from seis.core.select import usable_origins
 from seis.core.times import to_datetime64
-from seis.warnings import EventSkippedWarning
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,7 @@ def _leave_out(events: np.ndarray, known: np.ndarray, what: str) -> None:
     """Warn of the events without ``what``; error if no event has it."""
     if not known.any():
         raise ValueError(f"no event with a focal mechanism has {what}")
-    _warn.warn_events(EventSkippedWarning, f"without {what} left out", events[~known])
+    skip_events(f"without {what}", events[~known])
 
 
 def labels(

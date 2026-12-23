@@ -9,10 +9,10 @@ import numpy as np
 import pandas as pd
 
 from seis._seis import catalog as _catalog
-from seis.catalog._magnitudes import DEFAULTS, _skip
+from seis.catalog._magnitudes import DEFAULTS
 from seis.citations import cite
 from seis.core import tables as T
-from seis.core._warn import warn
+from seis.core._warn import skip_events, warn
 from seis.core.select import preferred_magnitudes, usable_origins
 from seis.core.times import epoch_seconds
 from seis.warnings import PoorFitWarning
@@ -26,8 +26,9 @@ def _events(catalog, *also: str) -> tuple[pd.Index, list[np.ndarray]]:
     magnitudes = preferred_magnitudes(tables)
     origins, used, _ = usable_origins(tables, ("time", "latitude", "longitude"))
     known = magnitudes.notna().to_numpy()
-    _skip("without a magnitude", magnitudes.index[~known])
-    _skip("without an origin time or an epicentre", magnitudes.index[known & ~used])
+    ids = magnitudes.index
+    skip_events("without a magnitude", ids[~known])
+    skip_events("without an origin time or an epicentre", ids[known & ~used])
     used &= known
     columns = [epoch_seconds(origins["time"][used])]
     columns += [
@@ -35,7 +36,7 @@ def _events(catalog, *also: str) -> tuple[pd.Index, list[np.ndarray]]:
     ]
     columns.append(magnitudes.to_numpy()[used])
     columns += [origins[c].to_numpy(np.float64)[used] for c in also]
-    return magnitudes.index[used], columns
+    return ids[used], columns
 
 
 def _table(events: pd.Index, result: dict) -> pd.DataFrame:

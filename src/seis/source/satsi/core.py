@@ -11,9 +11,9 @@ import pandas as pd
 
 from seis._seis import satsi as _satsi
 from seis.core import _warn
+from seis.core._mechanism import ANGLES, mechanisms
 from seis.core._params import Defaults
 from seis.core.tables import to_tables
-from seis.source.satsi._catalog import ANGLES, mechanisms
 from seis.source.satsi._groups import cells, labels
 from seis.warnings import IllConditionedWarning
 

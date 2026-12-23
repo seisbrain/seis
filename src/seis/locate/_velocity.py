@@ -215,14 +215,10 @@ def _collect(tables: T.EventTables, stations: StationsLike):
     origins, usable, _ = select.usable_origins(tables)
     counts = np.bincount(picks["event"].to_numpy(np.int64), minlength=len(origins))
     enough = counts >= _velocity.MIN_PICKS
-    for rows, what in (
-        (~usable, "without a time, latitude, longitude and depth left out"),
-        (
-            usable & ~enough,
-            f"with fewer than {_velocity.MIN_PICKS} usable P and S picks left out",
-        ),
-    ):
-        _warn.warn_events(sw.EventSkippedWarning, what, origins["event_id"][rows])
+    ids = origins["event_id"]
+    _warn.skip_events("without a time, latitude, longitude and depth", ids[~usable])
+    few = f"with fewer than {_velocity.MIN_PICKS} usable P and S picks"
+    _warn.skip_events(few, ids[usable & ~enough])
     picks = picks[(usable & enough)[picks["event"]]]
     if picks.empty:
         raise ValueError("catalog: no event has an origin and enough picks")

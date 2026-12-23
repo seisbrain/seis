@@ -28,10 +28,10 @@ UNTOLD = 0.03
 
 #: Why a period has no velocity, as the warnings say it.
 REASONS = {
-    "short": "waves shorter than min_wavelength, {shortest:.3g} m",
-    "long": "waves longer than max_wavelength, {longest:.3g} m",
-    "low": "the highest peak is below min_height, {min_height:.3g}",
-    "none": "no curve was followed there",
+    "short": "of waves shorter than {shortest:.3g} m (wavelengths)",
+    "long": "of waves longer than {longest:.3g} m (wavelengths)",
+    "low": "with no peak above {min_height:.3g} (min_height)",
+    "none": "off the curve",
 }
 
 

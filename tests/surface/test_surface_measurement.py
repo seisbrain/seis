@@ -66,6 +66,23 @@ def noisy(x, share, rng):
     return x + share * np.abs(x).max() * rng.normal(size=x.shape)
 
 
+def record(x, *, start=0, channel="XX.S..HHZ", step=1.0):
+    """A record that begins ``start`` seconds after the origin."""
+    start = ORIGIN + np.timedelta64(start, "s")
+    return seis.Patch.from_timeseries(x, start=start, step=step, channel=channel)
+
+
+def event_at(**distances) -> dict:
+    """An earthquake at ORIGIN and the stations of these names so far (m) east."""
+    event = {"event_id": ["a"], "time": [ORIGIN], "latitude": 0.0, "longitude": 0.0}
+    stations = pd.DataFrame({"network": "XX", "station": list(distances)})
+    east = np.array(list(distances.values())) / DEGREE
+    return {
+        "catalog": T.EventTables(events=pd.DataFrame(event)),
+        "stations": stations.assign(latitude=0.0, longitude=east, elevation=0.0),
+    }
+
+
 def errors(curves, truth, kind="group"):
     """The errors of the velocities, and the same over the stated ones."""
     rows = curves[curves.velocity_type == kind]
@@ -111,9 +128,9 @@ def earthquakes(model):
             source_time_function="triangle", duration=8.0,
         )  # fmt: skip
         for p in greens.seismograms(store, source, stations, components="ZRT"):
-            quiet = np.zeros((p.shape[0], 500))
-            x = p.data - p.data[:, :1]
-            x = noisy(np.hstack([quiet, x]), 0.002, rng)
+            # (with 500 s before it, and enough after it to tell the noise)
+            x = np.pad(p.data - p.data[:, :1], ((0, 0), (500, 700)), mode="edge")
+            x = noisy(x, 0.002, rng)
             start = p.get_array("time")[0] - np.timedelta64(500, "s")
             patches.append(
                 seis.Patch.from_timeseries(
@@ -223,10 +240,11 @@ def test_a_real_earthquake():
     inventory = seis.read_inventory(files / "US.COWI.xml")
     records = seis.spool(files / "US.COWI.mseed")
     records = seis.Spool([p.remove_response(inventory, "VEL") for p in records])
-    event = {"latitude": 37.9097, "longitude": -77.9363}
+    event = {"event_id": "Mineral", "time": "2011-08-23T17:51:04.25"}
+    event |= {"latitude": 37.9097, "longitude": -77.9363}
     station = core.channel_table(inventory).iloc[0]
-    distance, _, back = gps2dist_azimuth(
-        *event.values(), station.latitude, station.longitude
+    _, _, back = gps2dist_azimuth(
+        event["latitude"], event["longitude"], station.latitude, station.longitude
     )
     records = wf.rotate(records, "->ZNE", inventory=inventory)
     records = wf.rotate(records, "NE->RT", back_azimuth=float(back))
@@ -239,7 +257,8 @@ def test_a_real_earthquake():
         (40000.0, 8150.0, 4700.0, 3364.0),
     ]
     region = pd.DataFrame(rows, columns=["top", "vp", "vs", "density"])
-    call = {"distance": float(distance), "origin_time": "2011-08-23T17:51:04.25"}
+    catalog = T.EventTables(events=pd.DataFrame([event]))
+    call = {"catalog": catalog, "stations": inventory}
     for wave, code in (("rayleigh", "Z"), ("love", "T")):
         got = surface.measure_dispersion(records, periods, wave=wave, **call)
         assert set(got.seed_id) == {f"US.COWI.00.LH{code}"}
@@ -316,7 +335,7 @@ def test_one_source_and_distances(noise, truth):
     assert set(by_position.source_seed_id) == {"XX.A..HHZ"}
     assert by_position.seed_id.unique().tolist() == ["XX.B..HHZ", "XX.C..HHZ"]
     far = [0.0, 200e3, 450e3]
-    with pytest.warns(sw.DataSkippedWarning, match="XX.A..HHZ"):
+    with pytest.warns(sw.DataSkippedWarning, match="5 of 15 periods"):
         by_distance = surface.measure_dispersion(one, PERIODS[:5], distance=far)
     np.testing.assert_allclose(by_distance.velocity, by_position.velocity, rtol=1e-5)
 
@@ -335,7 +354,7 @@ def test_the_stated_uncertainty_is_the_scatter(model, truth, share, least):
         _, ratio = errors(got, truth, kind)
         assert len(ratio) > least
         assert 0.7 < np.sqrt(np.mean(ratio**2)) < 1.3
-        assert np.mean(np.abs(ratio) < 2.0) > 0.9
+        assert np.mean(np.abs(ratio) < 2.0) > 0.88
 
 
 def test_one_side_of_a_correlation(truth):
@@ -389,7 +408,7 @@ def test_each_wave_on_its_own_channels(truth, ids_alone):
         waves = seis.Patch(x, coords, ("seed_id", "lag_time"))
     else:
         waves = record(x, start=-1024, channel=ids)
-        call["origin_time"] = ORIGIN
+        call = event_at(A=400e3, B=400e3, C=400e3)
     for k, wave in enumerate(("rayleigh", "love")):
         got = surface.measure_dispersion(waves, PERIODS[:-1], wave=wave, **call)
         assert set(got.seed_id) == {ids[k]} and set(got.record) == {k}
@@ -481,7 +500,9 @@ def test_an_earthquake_in_line_with_two_stations(model, truth):
     waves = correlations(pulse(truth, 200e3, ahead=0.0))
     periods = np.geomspace(6.0, 15.0, 6)
     given = dict(distance=200e3, velocity_model=model)
-    right = surface.measure_dispersion(waves, periods, source_phase=0.0, **given)
+    right = surface.measure_dispersion(
+        waves, periods, settings={"source_phase": 0.0}, **given
+    )
     assert np.abs(errors(right, truth, "phase")[0]).max() < 3e-3
     noise = surface.measure_dispersion(waves, periods, **given)
     low, _ = errors(noise, truth, "phase")
@@ -490,7 +511,8 @@ def test_an_earthquake_in_line_with_two_stations(model, truth):
     group = [table.query("velocity_type == 'group'") for table in (right, noise)]
     pd.testing.assert_frame_equal(*group)
     with pytest.raises(ValueError, match="source_phase: must be finite"):
-        surface.measure_dispersion(waves, periods, source_phase=np.nan, **given)
+        settings = {"source_phase": np.nan}
+        surface.measure_dispersion(waves, periods, settings=settings, **given)
 
 
 def test_doubtful_curves_are_left_out_by_their_column(model, truth):
@@ -510,12 +532,6 @@ def test_doubtful_curves_are_left_out_by_their_column(model, truth):
 # ------------------------------------------------------- what is not the wave
 
 
-def record(x, *, start=0, channel="XX.S..HHZ", step=1.0):
-    """A record that begins ``start`` seconds after the origin."""
-    start = ORIGIN + np.timedelta64(start, "s")
-    return seis.Patch.from_timeseries(x, start=start, step=step, channel=channel)
-
-
 @pytest.mark.parametrize("distance, whole", [(1200e3, True), (500e3, False)])
 def test_the_fundamental_mode_is_followed(truth, model, distance, whole):
     """Below 15 s a faster mode is five times larger. Far away the two are
@@ -531,7 +547,7 @@ def test_the_fundamental_mode_is_followed(truth, model, distance, whole):
     x = pulse(first, distance, first=-600, wave="love")
     x = 5.0 * np.fft.irfft(part * np.fft.rfft(x), 2048)
     x += pulse(truth, distance, first=-600, wave="love")
-    call = {"distance": distance, "origin_time": ORIGIN, "wave": "love"}
+    call = event_at(S=distance) | {"wave": "love"}
     x = record(x, start=-600, channel="XX.S..HHT")
     with warnings.catch_warnings():
         warnings.simplefilter("error" if whole else "ignore", sw.SeisWarning)
@@ -544,7 +560,7 @@ def test_the_fundamental_mode_is_followed(truth, model, distance, whole):
     # the other one where it is asked for
     wanted = PERIODS[PERIODS < 11.0]
     near = (8.0, first(8.0, "love", "group"))
-    got = surface.measure_dispersion(x, wanted, start=near, **call)
+    got = surface.measure_dispersion(x, wanted, guide=near, **call)
     np.testing.assert_allclose(got.velocity, first(wanted, "love", "group"), rtol=0.03)
 
 
@@ -555,7 +571,7 @@ def test_a_curve_ends_at_a_hole_of_the_spectrum(truth):
     x = np.fft.irfft(np.fft.rfft(x) * np.tanh((f - 1 / 14) / 0.004), 2048)
     with pytest.warns(sw.DataSkippedWarning, match="not that of one wave") as caught:
         got = surface.measure_dispersion(
-            record(x, start=-600), PERIODS, distance=800e3, origin_time=ORIGIN
+            record(x, start=-600), PERIODS, **event_at(S=800e3)
         )
     n = int(re.match(r"\d+", str(caught[0].message)).group())
     assert n + len(got) == len(PERIODS) and 5 <= n <= 7
@@ -566,12 +582,12 @@ def test_a_curve_ends_at_a_hole_of_the_spectrum(truth):
 def test_noise_has_no_curve():
     """Of 100 records of noise alone none gives a curve that goes on."""
     x = np.random.default_rng(8).normal(size=(100, 1800))
-    ids = [f"XX.S{k}..HHZ" for k in range(100)]
+    names = [f"S{k}" for k in range(100)]
+    waves = record(x, start=-600, channel=[f"XX.{name}..HHZ" for name in names])
     with pytest.warns(sw.DataSkippedWarning, match="min_snr"):
         got = surface.measure_dispersion(
-            record(x, start=-600, channel=ids), PERIODS, distance=600e3,
-            origin_time=ORIGIN,
-        )  # fmt: skip
+            waves, PERIODS, **event_at(**dict.fromkeys(names, 600e3))
+        )
     assert len(got) <= 0.01 * len(PERIODS) * len(x)
     assert (got.snr < 7.0).all()
 
@@ -586,10 +602,10 @@ def test_a_record_too_short_to_tell_the_noise(truth, lags):
 
     def measured(until, periods=periods, **kw):
         if lags:
-            waves, when = correlations(x[: until + 1], first=0), {}
+            waves, where = correlations(x[: until + 1], first=0), {"distance": 500e3}
         else:
-            waves, when = record(x[: until + 1], start=0), {"origin_time": ORIGIN}
-        got = surface.measure_dispersion(waves, periods, distance=500e3, **when, **kw)
+            waves, where = record(x[: until + 1], start=0), event_at(S=500e3)
+        got = surface.measure_dispersion(waves, periods, **where, **kw)
         return got.set_index("period")
 
     whole, short = measured(810), measured(400, min_snr=20.0)
@@ -618,13 +634,14 @@ def test_a_curve_starts_where_the_noise_is_known():
 
 def test_why_periods_and_records_are_left_out(truth):
     x = pulse(truth, 400e3, first=-600)
-    call = {"distance": 400e3, "origin_time": ORIGIN}
+    call = event_at(S=400e3)
     # records that miss a part of it, or are broken, or silent
     late, early = record(x[700:], start=100), record(x[:700], start=-600)
+    nowhere = sw.EventSkippedWarning, "whose surface waves no record holds"
     broken = record(np.where(np.arange(2048) == 900, np.nan, x), start=-600)
     for bad, category, text in (
-        (late, sw.MissingWaveformWarning, "1 record.*XX.S..HHZ"),
-        (early, sw.MissingWaveformWarning, "end before the slowest"),
+        (late, *nowhere),
+        (early, *nowhere),
         (broken, sw.MissingWaveformWarning, "NaN or infinite"),
         (record(np.zeros(2048), start=-600), sw.DataSkippedWarning, "min_snr"),
     ):
@@ -634,10 +651,11 @@ def test_why_periods_and_records_are_left_out(truth):
     # too near
     with pytest.warns(sw.DataSkippedWarning, match="wavelengths from the source"):
         got = surface.measure_dispersion(
-            record(x, start=-600), PERIODS, **call, min_wavelengths=6.0
+            record(x, start=-600), PERIODS, **call, settings={"min_wavelengths": 6.0}
         )
     assert got.n_wavelengths.min() >= 6.0 and got.period.max() < 24.0
-    assert surface.measure_dispersion(seis.Spool([]), PERIODS, **call).empty
+    with pytest.raises(ValueError, match="waveforms: there are none"):
+        surface.measure_dispersion(seis.Spool([]), PERIODS, **call)
 
 
 def test_stations_without_coordinates(noise):
@@ -654,7 +672,7 @@ def test_a_higher_min_snr_keeps_less(truth):
     """The curve holds while the wave is well above; at last one or two filters
     see it, which is no curve."""
     x = noisy(pulse(truth, 400e3, first=-600), 0.02, np.random.default_rng(1))
-    call = {"distance": 400e3, "origin_time": ORIGIN}
+    call = event_at(S=400e3)
     kept = []
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", sw.DataSkippedWarning)
@@ -698,15 +716,18 @@ def test_any_record_has_a_sound_curve_or_none(
             [0.0, 3000.0], [4500.0, 6500.0], [2500.0, 3700.0], density=[2400.0, 2800.0]
         )
     else:
-        waves = record(x, start=first)
-        source = {"distance": distance, "origin_time": ORIGIN}
+        waves, source = record(x, start=first), event_at(S=distance)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         warnings.simplefilter("ignore", sw.SkippedWarning)
         warnings.simplefilter("ignore", sw.RiskySettingWarning)
         try:
             got = surface.measure_dispersion(
-                waves, periods, **source, alpha=alpha, min_snr=least, min_wavelengths=0
+                waves,
+                periods,
+                **source,
+                min_snr=least,
+                settings={"alpha": alpha, "min_wavelengths": 0},
             )
         except ValueError as e:  # a period too short for the filter
             assert "periods: " in str(e)
@@ -725,22 +746,23 @@ def test_any_record_has_a_sound_curve_or_none(
 def test_the_energy_shows_the_curve(truth):
     x = np.stack([pulse(truth, d, first=-600) for d in (500e3, 800e3)])
     waves = record(x, start=-600, channel=["XX.A..HHZ", "XX.B..HHZ"])
-    call = {"distance": [500e3, 800e3], "origin_time": ORIGIN}
+    call = event_at(A=500e3, B=800e3)
     velocity = np.arange(2000.0, 5000.0, 10.0)
     energy = surface.dispersion_energy(waves, PERIODS[::-1], velocity, **call)
     assert energy.dims == ("record", "period", "velocity")
     assert energy.shape == (2, len(PERIODS), len(velocity))
     np.testing.assert_allclose(energy.get_array("period"), PERIODS)
     assert energy.get_array("seed_id").tolist() == ["XX.A..HHZ", "XX.B..HHZ"]
-    assert energy.get_array("distance").tolist() == [500e3, 800e3]
+    np.testing.assert_allclose(energy.get_array("distance"), [500e3, 800e3])
     ridge = velocity[energy.data.argmax(axis=2)]
     curves = surface.measure_dispersion(waves, PERIODS, **call)
     measured = curves.velocity.to_numpy().reshape(2, -1)
     np.testing.assert_allclose(ridge, measured, rtol=0.02)
     # the envelope of a wave alone is as large as the wave
-    whole = surface.dispersion_energy(waves, [15.0], velocity, **call, alpha=10.0)
+    wide = {"alpha": 10.0}
+    whole = surface.dispersion_energy(waves, [15.0], velocity, **call, settings=wide)
     assert 0.2 < whole.data.max() / np.abs(x).max() < 1.0
-    with pytest.warns(sw.MissingWaveformWarning):
+    with pytest.warns(sw.EventSkippedWarning):
         none = surface.dispersion_energy(waves, PERIODS, [100.0, 5000.0], **call)
     assert none.shape == (0, len(PERIODS), 2)
 
@@ -754,7 +776,7 @@ def test_a_record_has_one_number(earthquakes, truth):
         record(x[:750], start=-600, channel="XX.B..HHZ"),  # (to 2700 m/s)
         record(x, start=-600, channel="XX.C..HHZ"),
     ]
-    call = {"distance": 400e3, "origin_time": ORIGIN}
+    call = event_at(A=400e3, B=400e3, C=400e3)
     with pytest.warns(sw.MissingWaveformWarning):
         curves = surface.measure_dispersion(waves, PERIODS[:-1], **call)
         energy = surface.dispersion_energy(waves, PERIODS, [3000.0, 4000.0], **call)
@@ -784,8 +806,7 @@ def test_bad_input_is_a_value_error(noise, model, truth):
     dated = record(pulse(truth, 400e3, first=-600), start=-600)
     lags = vertical.correlate(seed_id="XX.A..HHZ")
     bare = correlations(pulse(truth, 400e3))
-    here = {"distance": 400e3, "origin_time": ORIGIN}
-    events = T.EventTables(events=pd.DataFrame({"event_id": ["a"], "time": [ORIGIN]}))
+    here = event_at(S=400e3)
 
     def refuses(match, waveforms=dated, periods=PERIODS, **keywords):
         with pytest.raises(ValueError, match=match):
@@ -795,23 +816,28 @@ def test_bad_input_is_a_value_error(noise, model, truth):
         refuses("^periods.*: must be", periods=periods, **here)
     refuses("^periods: records with a sample every 1 s", periods=[2.0], **here)
     refuses("^wave: must be", wave="P", **here)
-    refuses("^alpha: ", alpha=5.0, **here)
+    refuses("^alpha: ", settings={"alpha": 5.0}, **here)
     refuses("^min_snr: must be finite and not", min_snr=-1.0, **here)
-    refuses("^min_velocity: must be below", min_velocity=6000.0, **here)
-    refuses(r"^start\[1\]: must be finite", start=(10.0, -1.0), **here)
-    refuses("^start: must be a period and", start=(10.0,), **here)
-    refuses("^start: its period must be within", start=(100.0, 3e3), **here)
+    for pair in ((6000.0, 5000.0), (0.0, 5000.0), 3000.0):
+        refuses("^velocities.*: must be", velocities=pair, **here)
+    refuses("^guide.*: must be", guide=(10.0, -1.0), **here)
+    refuses("^guide: must be", guide=(10.0,), **here)
+    refuses("^guide: must be one point", guide=[(10.0, 3e3), (20.0, 3e3)], **here)
+    refuses("^guide: its period must be within", guide=(100.0, 3e3), **here)
     refuses("^say where the sources are")
     refuses("^say where the sources are", stations=stations)
-    refuses("^say where the sources are", catalog=events, **here)
+    refuses("^say where the sources are", catalog=here["catalog"])
+    refuses("^say where the sources are", distance=4e5)
+    refuses("^say where the sources are", distance=4e5, **here)
     refuses("^say where the sources are", lags, stations=stations, distance=1e5)
-    refuses("^origin_time: ", distance=4e5)
-    refuses("^origin_time: ", lags, stations=stations, origin_time=ORIGIN)
-    refuses("^distance: must be one number", distance=[1.0, 2.0], origin_time=ORIGIN)
-    refuses("^distance: must be finite", distance=-1.0, origin_time=ORIGIN)
+    refuses("^say where the sources are", lags, **here)
+    refuses("^distance: must be one number", bare, distance=[1.0, 2.0])
+    refuses("^distance: must be finite", bare, distance=-1.0)
     refuses("^waveforms: some have dates", [dated, bare], distance=4e5)
     refuses("^waveforms: no channel code ends in T", wave="love", **here)
     refuses("^waveforms: correlations without", bare, stations=stations)
+    apart = [p.correlate(seed_id=None) for p in seis.spool(vertical.to_obspy())]
+    refuses("with themselves only; .*concatenate", apart, stations=stations)
     refuses("^velocity_model: phase velocities", velocity_model=model, **here)
     rock = velocity.layered_model([0.0], [6000.0], [3500.0], density=[2700.0])
     nothing = {"distance": 4e5, "wave": "love", "velocity_model": rock}

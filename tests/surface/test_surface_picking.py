@@ -163,7 +163,7 @@ def test_the_strongest_curve(two, truth):
     (told,) = caught
     found = re.search(r"another curve, at (.*) m/s and (.*) s, is", str(told.message))
     velocity, period = map(float, found.groups())
-    other = quietly(two, guide=[(period, velocity)], mode=1, min_height=0.0)
+    other = quietly(two, guide=(period, velocity), min_height=0.0)
     assert np.median(np.abs(errors(other, truth, 1)[0])) < 0.02
 
 
@@ -171,14 +171,14 @@ def test_the_strongest_curve(two, truth):
 def test_a_higher_mode_on_purpose(two, truth, how):
     """By a point on it, or in the part of the image that holds it."""
     if how == "guide":
-        given = dict(image=two, guide=[(1 / 40, truth(1 / 40, 1))])
+        given = dict(image=two, guide=(1 / 40, truth(1 / 40, 1)))
     else:
         given = dict(image=two.select(velocity=(260.0, 500.0), frequency=(25.0, 51.0)))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", sw.DataSkippedWarning)
         warnings.simplefilter("error", sw.PoorFitWarning)
-        got = surface.pick_dispersion(**given, mode=1, min_height=0.3)
-    assert len(got) >= 10 and set(got["mode"]) == {1}
+        got = surface.pick_dispersion(**given, min_height=0.3)
+    assert len(got) >= 10 and set(got["mode"]) == {0}  # (as nothing tells it)
     assert np.median(np.abs(errors(got, truth, 1)[0])) < 0.02
 
 
@@ -206,16 +206,16 @@ def test_limits(shots):
     """What a limit leaves out is counted with it."""
     images = image(shots(3))
     whole = quietly(images)
-    with pytest.warns(sw.DataSkippedWarning, match="max_wavelength, 31.3 m"):
+    with pytest.warns(sw.DataSkippedWarning, match="longer than 31.3 m"):
         surface.pick_dispersion(images)
-    longer = quietly(images, max_wavelength=60.0)
+    longer = quietly(images, wavelengths=(4.0, 60.0))
     assert (longer.velocity * longer.period).max() > LENGTH / 3
     assert len(longer) > len(whole)
-    with pytest.warns(sw.DataSkippedWarning, match="min_wavelength, 10 m"):
-        shorter = surface.pick_dispersion(images, min_wavelength=10.0)
+    with pytest.warns(sw.DataSkippedWarning, match="shorter than 10 m"):
+        shorter = surface.pick_dispersion(images, wavelengths=(10.0, 30.0))
     assert (shorter.velocity * shorter.period).min() >= 10.0
     noisy = image(shots(1, noise=2.0))
-    with pytest.warns(sw.DataSkippedWarning, match="below min_height, 0.5"):
+    with pytest.warns(sw.DataSkippedWarning, match=r"above 0.5 \(min_height"):
         high = surface.pick_dispersion(noisy)
     assert (high.height >= 0.5).all()
 
@@ -384,22 +384,17 @@ def test_an_image_of_group_velocities():
     np.testing.assert_allclose(got.height, 1.0, atol=3e-3)
     assert got.n_wavelengths.isna().all()
     assert (got.uncertainty / got.velocity).between(0.01, 0.05).all()
-    named = quietly(images, wave="rayleigh", velocity_type="phase")
-    assert set(named.wave) == {"rayleigh"} and set(named.velocity_type) == {"phase"}
 
 
 @pytest.mark.parametrize(
     "change, words",
     [
-        ({"mode": -1}, "mode: must be a whole number"),
-        ({"mode": 0.5}, "mode: must be a whole number"),
-        ({"guide": [1.0, 200.0]}, "guide: must be a list of points"),
-        ({"guide": [(0.0, 200.0)]}, "guide: periods and velocities"),
-        ({"wave": "stoneley"}, "wave: must be"),
-        ({"velocity_type": "s"}, "velocity_type: must be"),
+        ({"guide": 1.0}, r"guide: must be a point \(period, velocity\)"),
+        ({"guide": [1.0, 200.0, 2.0]}, r"guide: must be a point \(period"),
+        ({"guide": [(0.0, 200.0)]}, "guide.*: must be positive"),
         ({"min_height": -1.0}, "min_height"),
-        ({"max_wavelength": 0.0}, "max_wavelength"),
-        ({"min_wavelength": -1.0}, "min_wavelength"),
+        ({"wavelengths": (20.0, 10.0)}, "wavelengths: must be the least and"),
+        ({"wavelengths": (0.0, 10.0)}, r"wavelengths\[0\]: must be finite and positi"),
     ],
 )
 def test_refused_arguments(change, words):

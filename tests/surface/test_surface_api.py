@@ -7,7 +7,6 @@ and disba in ``tests/oracle_tests/test_surface.py``.
 
 from __future__ import annotations
 
-import inspect
 import sys
 
 import numpy as np
@@ -16,9 +15,7 @@ import pytest
 from seis._seis import surface as _surface
 from shared import (
     Draws,
-    doc_sections,
     layers_dataset,
-    parameter_entries,
     run_fuzz,
     run_with_threads,
 )
@@ -62,7 +59,6 @@ def test_dispersion_has_a_row_for_each_velocity(model):
     )
     assert pd.MultiIndex.from_frame(d.iloc[:, :4]).equals(labels)
     assert d["wave"].dtype == d["velocity_type"].dtype == "str"
-    assert d.attrs == {"spherical": False}
     # a Rayleigh wave is a little slower than S waves, faster at long periods
     c = by_mode(d, "phase")
     assert 3000.0 < c.loc[0, 5.0] < c.loc[0, 20.0] < c.loc[0, 40.0] < 4500.0
@@ -133,12 +129,11 @@ def test_water_is_a_first_layer_without_s_waves(table):
 
 def test_a_spherical_earth_is_faster_at_long_periods(model):
     flat, sphere = (
-        surface.dispersion(model, [5.0, 200.0], spherical=spherical)
+        surface.dispersion(model, [5.0, 200.0], settings={"spherical": spherical})
         for spherical in (False, True)
     )
     ratio = sphere["velocity"] / flat["velocity"]
     assert abs(ratio[0] - 1.0) < 2e-3 < ratio[1] - 1.0
-    assert sphere.attrs["spherical"] is True
 
 
 def test_bad_input_is_a_value_error(model, table):
@@ -171,34 +166,8 @@ def test_bad_input_is_a_value_error(model, table):
         _surface.check_params(wave=3)
 
 
-def test_defaults_are_those_of_the_docstrings():
-    assert surface.DEFAULTS == {
-        "wave": "rayleigh",
-        "n_modes": 1,
-        "spherical": False,
-        "min_velocity": 2000.0,
-        "max_velocity": 5000.0,
-        "alpha": 50.0,
-        "min_snr": 5.0,
-        "min_wavelengths": 3.0,
-        "source_phase": 0.7853981633974483,
-        "vs_uncertainty": None,
-        "smoothing_length": None,
-        "vp_rule": "brocher",
-        "max_iterations": 100,
-    }
-    for function in (surface.dispersion, surface.sensitivity):
-        sections = doc_sections(inspect.getdoc(function))
-        names = [e.split(" : ")[0] for e in parameter_entries(sections)]
-        assert names == list(inspect.signature(function).parameters)
-
-
-def test_limits():
-    limits = surface.LIMITS
-    assert limits["max_radians"] == 1e5 and limits["max_layers"] == 10_000
-    with pytest.raises(TypeError):
-        limits["max_layers"] = 1
-    n = limits["max_layers"] + 1
+def test_too_many_layers():
+    n = 10_001
     layers = {"depth": np.arange(n), "vp": 6000.0, "vs": 3500.0, "density": 2700.0}
     with pytest.raises(ValueError, match="must be at most 10000, got 10001"):
         surface.dispersion(pd.DataFrame(layers), [1.0])

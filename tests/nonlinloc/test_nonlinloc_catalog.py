@@ -23,11 +23,14 @@ from seis.core import _pydantic as schema
 from seis.core import tables as T
 from seis.core import to_obspy
 from seis.core.stations import channel_table
+from seis.core.traveltime import first_arrival
+from seis.examples import make_synthetic
 from seis.locate import nonlinloc as nll
 from seis.warnings import (
     DuplicatePickWarning,
     DuplicateWarning,
     EventSkippedWarning,
+    LocationFailedWarning,
     MissingStationWarning,
     PickSkippedWarning,
     SearchEdgeWarning,
@@ -752,6 +755,65 @@ def test_maximum_likelihood_at_the_search_grid_top_warns():
     assert "top of the search grid (-1000 m below sea level)" in messages[0]
     assert messages[0].endswith(": a")
     assert messages[1].endswith(": a (north), b (west, north)")
+
+
+def shifted(data, east: float, depth: float = 0.0):
+    """``data``'s catalog with its picks as of events ``east`` m to the east
+    and ``depth`` m deeper."""
+    model, inv = data.model, channel_table(data.inventory).drop_duplicates("station")
+    per_degree = 111190.0 * math.cos(math.radians(40.0))
+    picks = data.catalog.picks
+    at = data.truth.set_index("event_id").loc[picks["event_id"]]
+    sta = inv.set_index("station").loc[picks["station"]]
+    distance = np.hypot(
+        (at["longitude"].to_numpy() - sta["longitude"].to_numpy()) * per_degree + east,
+        (at["latitude"].to_numpy() - sta["latitude"].to_numpy()) * 111190.0,
+    )
+    seconds = [
+        first_arrival(model, z, d, phase)[0]
+        for z, d, phase in zip(
+            at["depth"] + depth, distance, picks["phase_hint"], strict=True
+        )
+    ]
+    time = at["time"].to_numpy() + pd.to_timedelta(seconds, unit="s").to_numpy()
+    return data.catalog.replace(picks=picks.assign(time=time))
+
+
+def messages(data, catalog, **kw) -> dict:
+    """The warnings of a location, by class."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        nll.locate(catalog, data.inventory, data.model, **KW, **kw)
+    return {w.category: str(w.message) for w in caught}
+
+
+@pytest.fixture(scope="module")
+def tables():
+    return make_synthetic(n_events=6, seed=5)
+
+
+def test_events_beyond_a_side_name_it_and_what_to_give(tables):
+    """NLLoc rejects an event whose best point is at a side or the bottom:
+    the warning names the side and the setting, as it applies."""
+    near = shifted(tables, 75000.0)  # just outside the grid
+    said = messages(tables, near)[LocationFailedWarning]
+    assert "rejected, as their best point is at a side of the search grid" in said
+    assert "give a larger margin (sides) or max_depth (bottom): " in said
+    assert "(east" in said
+    assert messages(tables, near, margin=80000.0) == {}
+    deep = shifted(tables, 0.0, 50000.0)
+    assert "(bottom)" in messages(tables, deep)[LocationFailedWarning]
+    own = ([21, 21, 11], [-10000.0, -10000.0, 0.0], [1000.0] * 3)
+    said = messages(tables, near, search_grid=own)[LocationFailedWarning]
+    assert "give a larger search_grid: " in said
+
+
+def test_what_widens_the_search():
+    from seis.locate.nonlinloc.core import _widening
+
+    assert _widening(True, True, False) == "a larger search_grid"
+    assert "velocity model, which bounds" in _widening(False, False, True)
+    assert _widening(False, True, False).endswith("computed with the same")
 
 
 def test_label_delays_cover_the_picked_labels_only():

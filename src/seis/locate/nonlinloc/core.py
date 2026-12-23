@@ -1543,7 +1543,9 @@ def locate(
     Warns
     -----
     LocationFailedWarning
-        One warning listing the events not located.
+        One warning listing the events rejected because their best point is at a
+        side or the bottom of the search grid, naming the side and what to
+        raise, and one the others that were not located, with the reason.
     PickSkippedWarning
         Rejected picks, picks without a station code or of a phase seis does
         not know, without a time or with an infinite or negative time
@@ -1637,6 +1639,7 @@ def locate(
     if max_depth is not None and not math.isfinite(float(max_depth)):
         raise ValueError(f"max_depth: must be finite, got {max_depth!r}")
     projection = _projection(grids, as_projection(projection))
+    widen = _widening(search_grid is not None, grids is not None, model is not None)
     if model is not None:
         search_grid = _model_search_grid(bounds, search_grid, max_depth, spacing)
     _nll.check_params(
@@ -1785,24 +1788,72 @@ def locate(
     _warn.warn_events(
         PickSkippedWarning, "not used", unused, noun="pick(s)", count=len(unused)
     )
-    located = _warn_failed(ev["event_id"].to_numpy(dtype=object)[order], result)
-    _warn_edges(ev["event_id"].to_numpy(dtype=object)[order], result, search_grid)
+    event_ids = ev["event_id"].to_numpy(dtype=object)[order]
+    located = _warn_failed(event_ids, result, search_grid, widen)
+    _warn_edges(event_ids, result, search_grid)
     results = result_rows(tables, picks, order, result, projection, located)
     return T.output_results(catalog, tables, results)
 
 
-def _warn_failed(ids: np.ndarray, result: dict) -> np.ndarray:
+def _widening(own_grid: bool, own_times: bool, model_3d: bool) -> str:
+    """What to change where the search grid is too small."""
+    if own_grid:
+        return "a larger search_grid"
+    if model_3d:
+        return "a larger velocity model, which bounds the search"
+    too = ", with travel-time grids computed with the same" if own_times else ""
+    return f"a larger margin (sides) or max_depth (bottom){too}"
+
+
+#: The sides of the search grid: names of the low and the high end of an axis.
+_SIDES = (("west", "east"), ("south", "north"), ("top", "bottom"))
+
+
+def _to_sides(points, search_grid) -> tuple[np.ndarray, np.ndarray]:
     """
-    Whether each event of ``result`` (event ids ``ids``) was located; one
-    `LocationFailedWarning` lists the others, with the reason.
+    Distances (m) of ``points`` (n, 3) from the sides of ``search_grid``, (n,
+    axes, low and high end), negative outside, and its spacing (axes, 1).
+    """
+    shape, origin, spacing = (np.asarray(v, dtype=np.float64) for v in search_grid)
+    points = np.asarray(points, dtype=np.float64)
+    high = origin + (shape - 1) * spacing
+    return np.stack([points - origin, high - points], axis=-1), spacing[:, None]
+
+
+def _side_names(near: np.ndarray) -> str:
+    """The names of the sides where ``near`` (axes, low and high end)."""
+    return ", ".join(_SIDES[axis][end] for axis, end in np.argwhere(near))
+
+
+def _warn_failed(ids: np.ndarray, result: dict, search_grid, widen: str) -> np.ndarray:
+    """
+    Whether each event of ``result`` (event ids ``ids``) was located. One
+    `LocationFailedWarning` lists the events rejected because their best point
+    is at a side of ``search_grid``, naming the side and what to give
+    (``widen``), and one the others, with the reason.
     """
     status = np.array([STATUS[int(v)] for v in result["status"]], dtype=object)
     located = status == "located"
-    failed = []
+    distance, spacing = _to_sides(result["hypocenter"], search_grid)
+    nodes = distance / spacing
+    nodes[:, 2, 0] = np.inf  # the top rejects no event
+    failed, outside = [], []
     for k in np.flatnonzero(~located):
+        if status[k] == "rejected":
+            # the sides within a node, else the nearest (a large last cell)
+            near = nodes[k] <= max(1.0, nodes[k].min())
+            outside.append(f"{ids[k]} ({_side_names(near)})")
+            continue
         reason = REASONS[int(result["reason"][k])]
         why = status[k] if reason == "none" else f"{status[k]}, {reason}"
         failed.append(f"{ids[k]} ({why})")
+    _warn.warn_events(
+        LocationFailedWarning,
+        "rejected, as their best point is at a side of the search grid, so they may "
+        f"lie outside it: give {widen}",
+        outside,
+        count=len(outside),
+    )
     _warn.warn_events(LocationFailedWarning, "not located", failed, count=len(failed))
     return located
 
@@ -1814,38 +1865,25 @@ def _warn_edges(ids: np.ndarray, result: dict, search_grid) -> None:
     ``search_grid``, naming the edges; one for the top, where the grid
     bounds the depth from above.
     """
-    shape, origin, spacing = (np.asarray(v, dtype=np.float64) for v in search_grid)
-    lo = origin
-    hi = origin + (shape - 1) * spacing
-    hypo = np.asarray(result["hypocenter"], dtype=np.float64)
-    near_lo = hypo <= lo + spacing / 2
-    near_hi = hypo >= hi - spacing / 2
+    distance, spacing = _to_sides(result["hypocenter"], search_grid)
     located = np.asarray(result["status"]) == 0
-    top = located & near_lo[:, 2]
-    near_lo[:, 2] = False  # the top has a warning of its own
-    names = (("west", "east"), ("south", "north"), ("top", "bottom"))
-    sides = []
-    for k in np.flatnonzero(located & (near_lo | near_hi).any(axis=1)):
-        edges = [
-            names[a][int(hi_side)]
-            for a in range(3)
-            for hi_side, near in ((False, near_lo), (True, near_hi))
-            if near[k, a]
-        ]
-        sides.append(f"{ids[k]} ({', '.join(edges)})")
+    edge = (distance <= spacing / 2) & located[:, None, None]
+    top = edge[:, 2, 0].copy()
+    edge[:, 2, 0] = False  # the top has a warning of its own
     _warn.warn_events(
         SearchEdgeWarning,
         f"with the maximum likelihood at the top of the search grid "
-        f"({lo[2]:g} m below sea level), where the grid bounds the depth: "
+        f"({search_grid[1][2]:g} m below sea level), where the grid bounds the depth: "
         "often a sign of missing station terms (delays) or a near-surface "
         "model that does not fit the data, not of a shallow source",
         ids[top].tolist(),
     )
+    at_edge = edge.any(axis=(1, 2))
     _warn.warn_events(
         SearchEdgeWarning,
         "with the maximum likelihood on an edge of the search grid, which "
         "bounds it: widen the grid (margin, max_depth or search_grid)",
-        sides,
+        [f"{ids[k]} ({_side_names(edge[k])})" for k in np.flatnonzero(at_edge)],
     )
 
 

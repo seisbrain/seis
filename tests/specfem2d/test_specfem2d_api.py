@@ -80,6 +80,10 @@ def test_bad_meshes(change, message):
         ({"bottom": 200.0}, "bottom: must be below"),
         ({"velocity_model": MODEL.drop(columns="density")}, "it has no density"),
         ({"velocity_model": MODEL.assign(vs=[-1.0, 900.0])}, "must be positive"),
+        (
+            {"velocity_model": MODEL.assign(qp=[np.inf, 80.0], qs=np.inf)},
+            "qp is not used",
+        ),
     ],
 )
 def test_bad_sections(change, message):

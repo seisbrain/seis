@@ -2,7 +2,7 @@
 title: "Waves in a section (SPECFEM2D)"
 ---
 
-`seis.simulate.specfem2d` computes how waves travel through a vertical section of the ground [@komatitsch1998]: P and SV waves that move in the section, or SH waves that move across it, with a free surface on top. You describe the layers, seis cuts them into elements and steps the motion forward in time.
+`seis.simulate.specfem2d` computes how waves travel through a vertical section of the ground [@komatitsch1998]: P and SV waves that move in the section, or SH waves that move across it, with a free surface on top. You describe the layers, seis cuts them into elements and steps the motion forward in time. Waves are not attenuated: leave `qp` and `qs` out of the model.
 
 Nothing changes across the section, so **a source is an endless line**, not a point. Arrival times and kinds of waves are right. Amplitudes and the shape of pulses are not those of an earthquake or a shot; [what you may compare with a record](../about/specfem2d.qmd#line-and-point) is on the about page, with background, validation and licence. For a layered model and a real point source, use [Green's functions](greens.qmd).
 

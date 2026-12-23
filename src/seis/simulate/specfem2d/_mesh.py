@@ -10,7 +10,7 @@ import pandas as pd
 
 from seis._seis import specfem2d as _specfem2d
 from seis.core._checks import positive
-from seis.core.velocity import _layer_table, check_layered_model
+from seis.core.velocity import _layer_table, _read_1d, check_layered_model
 
 #: The columns of a velocity model a section needs.
 COLUMNS = ("depth", "vp", "vs", "density")
@@ -150,8 +150,8 @@ def section(velocity_model, *, x, bottom: float) -> Section:
     Raises
     ------
     ValueError
-        If the model is not a layered one with densities, or the ends or the
-        bottom enclose nothing.
+        If the model is not a layered one with densities or has quality
+        factors, or the ends or the bottom enclose nothing.
 
     Examples
     --------
@@ -165,8 +165,17 @@ def section(velocity_model, *, x, bottom: float) -> Section:
     section = sf2.section(model, x=(0.0, 2000.0), bottom=1000.0)
     ```
     """
-    layers = _layer_table(velocity_model, COLUMNS, program="SPECFEM2D")
+    model = _read_1d(velocity_model, "SPECFEM2D", "give a layered model")
+    given = [c for c in ("qp", "qs") if c in getattr(model, "columns", ())]
+    layers = _layer_table(model, (*COLUMNS, *given), program="SPECFEM2D")
     layers = check_layered_model(layers)
+    for name in given:
+        if np.isfinite(layers[name]).any():
+            raise ValueError(
+                f"velocity_model: {name} is not used, as waves are not attenuated "
+                "here; leave qp and qs out"
+            )
+    layers = layers[list(COLUMNS)]
     try:
         ends = [float(v) for v in x]
     except (TypeError, ValueError):

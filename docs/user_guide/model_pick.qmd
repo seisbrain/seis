@@ -45,7 +45,9 @@ The table has the columns of every pick table, plus `probability` (the model's, 
 
 A path or a spool may hold more than fits in memory, such as a year of one station in day files: the pickers read about 4 million samples at a time. Files that follow each other or share samples are picked as one recording.
 
-**Bring drifting clocks to one rate first.** A recorder whose clock drifts gives records of 99.991 Hz, or of 100 Hz that do not start where the last one ended. The first are an error, which says what to do: `waveforms.resample(time=0.01)`. The second are picked file by file, and what overlaps is left out with a warning; `seis.spool(path).chunk(time=None)` joins them first.
+**Bring drifting clocks to one rate first.** The records of a recorder whose clock drifts do not start where the last one ended. Where the clock leaves the sampling rate of the file by a sample or more, the pickers stop with an error that says what to do: `waveforms.resample(time=0.01)`. Records that overlap for this reason are left out with a warning; `seis.spool(path).chunk(time=None)` joins them first.
+
+**Below the model's rate** (100 Hz, or 50 Hz for some weights) records are resampled up to it. What the recorder did not hold is still missing: the model finds far fewer picks at [low sampling rates](../about/model_pick.qmd#low-rates).
 
 ## Weights {#weights}
 
@@ -83,6 +85,8 @@ info["training_data"], info["citations"], info["defaults"]["p_threshold"]
 
 The `iquique` weights of PhaseNet have a default threshold for P of 1.12, which no probability reaches: give a `p_threshold` with them.
 
+Which weights suit your network, the names do not tell: try two or three on an hour with events that you know. In one such test `instance`, `stead` and `original` found all 12 events, and `scedc` none.
+
 Cite the model, SeisBench and the weight's training data: `seis citations` finds the functions you used, and the keys of `info["citations"]` are in `seis.citations`. `info["licence"]` gives the weight's licence; [About the deep-learning pickers](../about/model_pick.qmd#weights-and-licences) has them all.
 
 A weight is one file, which goes to `~/.cache/seis/models` (or `$XDG_CACHE_HOME/seis/models`; `$SEIS_CACHE/models` when `SEIS_CACHE` is set), checked against the SHA-256 seis pins. Cached files are readable as your umask allows, so one `SEIS_CACHE` on shared storage can serve a group. For a machine without internet access, fetch the weights beforehand, or copy the file the error names into the directory it names:
@@ -104,6 +108,16 @@ detections[["time", "end_time", "station", "probability"]].head(3)
                            time                      end_time station  probability
 0 2024-05-01 12:00:39.739474049 2024-05-01 12:00:46.349474049    S005      0.77603
 ```
+
+## Doubtful picks {#doubtful-picks}
+
+A higher threshold gives fewer and surer picks. So does [association](workflow.qmd#associate): picks that fit no event drop out. To take out single ones, set their `evaluation_status` to `"rejected"`, and every program [leaves them out](check_picks.qmd):
+
+```python
+picks.loc[picks["probability"] < 0.2, "evaluation_status"] = "rejected"
+```
+
+The probabilities of two models, or of two weights, cannot be compared. The models give no `uncertainty`, so that column is empty.
 
 ## Probabilities
 
@@ -133,9 +147,9 @@ Each patch of a spool is one contiguous record. Overlapping records of one chann
 
 - `MissingWaveformWarning`: parts shorter than the model's window (not annotated); overlapping records that disagree (left out; the channels are named); channels sampled at 2 Hz or less; and channels without a channel code, whose component is not known. Give a patch the codes, as the text coordinate `channel`.
 - `AdjustedWarning`: a band-pass that reaches a record's Nyquist frequency (applied as a high-pass).
-- `RiskySettingWarning`: stations with both 1 and N components (taken as one; select one, or pass `flexible_horizontal_components=False`).
+- `RiskySettingWarning`: stations with both 1 and N components (taken as one; select one, or pass `settings={"flexible_horizontal_components": False}`).
 
-By default a missing component is filled with zeros, so a vertical-only station still gets S picks, from its vertical record alone. Pass `strict=True` to annotate only where every component is recorded.
+By default a missing component is filled with zeros, so a vertical-only station still gets S picks, from its vertical record alone. To keep only the P picks of these stations, select the rows of the table. `settings={"strict": True}` picks only where every component is recorded, and is an error where no instrument has them all.
 
 ### Several instruments at one station {#several-instruments}
 
@@ -151,7 +165,7 @@ A hydrophone beside a seismometer (`HDH`) is another instrument: a model that re
 
 ## SeisBench models {#seisbench-models}
 
-`model_pick`, `model_detection` and `model_characteristic` also take a SeisBench model object, for the models that seis does not run and for weights of your own. SeisBench and PyTorch then run it (`pip install 'seis[seisbench]'`; for a PyTorch without GPU support, first `pip install torch --index-url https://download.pytorch.org/whl/cpu`). The options and the results are the same:
+`model_pick`, `model_detection` and `model_characteristic` also take a SeisBench model object, for the models that seis does not run and for weights of your own. SeisBench and PyTorch then run it (`pip install 'seis[seisbench]'`; for a PyTorch without GPU support, first `pip install torch --index-url https://download.pytorch.org/whl/cpu`). The options, the settings and the results are the same:
 
 ```python
 import seisbench.models as sbm
@@ -160,22 +174,26 @@ model = sbm.PhaseNet.from_pretrained("original")
 same = pick.model_pick(data.waveforms, model, p_threshold=0.1, s_threshold=0.1)
 ```
 
-SeisBench reads all waveforms at once, resamples them to the model's `sampling_rate` and filters them only where its weights define a filter (`model.filter_args`). A model that gives polarities, such as EQTransformer-Polarity, fills the column `polarity`.
+SeisBench reads all waveforms at once, resamples them to the model's `sampling_rate` and filters them only where its weights define a filter (`model.filter_args`). Without a threshold of its own a model has SeisBench's: 0.3 for `PhaseNet`, 0.1 for `EQTransformer`. A model that gives polarities, such as EQTransformer-Polarity, fills the column `polarity`.
 
-## All options {#options}
+## Settings {#settings}
 
-Without a value, an option has the default of the weights, as SeisBench sets it: `pick.weights.info(model, weights)["defaults"]`. A SeisBench object has its own.
+`p_threshold` and `s_threshold` of `model_pick` and `detection_threshold` of `model_detection` are the probabilities from which there is a pick or an earthquake. The rarely used options go in `settings`, a dict, under SeisBench's own names; lengths are in seconds:
 
-| Option | Meaning |
+```python
+picks = pick.model_pick(waveforms, "phasenet", settings={"overlap": 20.0, "stacking": "max"})
+```
+
+| Setting | Meaning |
 |---|---|
-| `p_threshold`, `s_threshold` | The probability from which there is a P or an S pick (`model_pick`). |
-| `detection_threshold` | The probability from which there is an earthquake (`model_detection`). |
 | `overlap` | How much the windows overlap that the model sees one after the other (s). |
 | `blinding` | What is not used at the start and the end of a window (s, s). With an `overlap` below the sum of both, parts of the waveforms are not picked. |
 | `stacking` | `"avg"` or `"max"`: how overlapping windows are combined. |
 | `strict` | Pick only where every component has data; else a missing component is zeros. |
 | `flexible_horizontal_components` | Take components 1 and 2 for N and E. |
-| `zerophase_resample` | A zero-phase filter before the sampling rate is lowered. |
+| `zerophase_resample` | A zero-phase filter where the sampling rate falls by a whole factor, such as from 200 to 100 Hz; no effect at other rates. |
 | `batch_size` | Windows in memory at once; no effect on the result. |
+
+Without a value, thresholds and settings have the defaults of the weights, as SeisBench sets them: `pick.weights.info(model, weights)["defaults"]`. A SeisBench object has its own.
 
 ## References

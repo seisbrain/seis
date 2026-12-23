@@ -41,7 +41,7 @@ def lanes_for(
     )
     lanes = C.not_none(lanes.take(~slow), read)
     if strict and not any(
-        all(c in found or flexible and _SAME.get(c) in found for c in order)
+        all(c in found or (flexible and _SAME.get(c) in found) for c in order)
         for found in lanes.by_instrument.values()
     ):
         raise ValueError(

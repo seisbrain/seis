@@ -442,9 +442,11 @@ def ar_aic(
     """
     Pick one P and one S on the three components of each station (AR-AIC).
 
-    The picker is that of Akazawa (2004) and Leonard & Kennett (1999), ObsPy's
-    ``ar_pick``. However long a record is, it gives one P and one S: cut
-    windows around the events first.
+    The picker is that of Akazawa (2004) and Leonard & Kennett (1999). However
+    long a record is, it gives one P and one S: cut windows around the events
+    first. ObsPy's ``ar_pick``, which `seis.pick.legacy.ar_aic()` gives, uses
+    each sample in its own prediction and drops picks whose criterion is not
+    negative, so some of its picks differ.
 
     Parameters
     ----------
@@ -625,7 +627,8 @@ def polarity(
     method : str, default "pugh"
         ``"pugh"`` gives the probability of each polarity from the noise and
         the first swing after the pick (Pugh et al., 2016). ``"sign"`` takes
-        the direction of the waveform after the pick, as FilterPicker does.
+        the direction of the waveform after the pick, as FilterPicker does. An
+        option of the other method is an error.
     min_probability : float, optional
         ``"pugh"``: the probability that a polarity needs, 0.7 by default.
         With less a pick is ``"undecidable"``.

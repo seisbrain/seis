@@ -299,13 +299,14 @@ def invert_dispersion(
     errors : pandas.DataFrame
         A row for each layer: ``depth`` (m), ``vs_uncertainty`` (m/s, one
         standard deviation), ``start_vs_uncertainty`` (that of the start
-        model, as used), ``vs_resolution``, how much of the velocity comes from
-        the curves (near 1) rather than from the start model (near 0), and
-        ``resolution``, an array for each layer: by how many percent its
-        velocity changes for 1 % in each layer of the earth.
-        ``np.stack(errors.resolution)`` is the resolution matrix. The attrs
-        are the ``smoothing_length``, ``vp_rule`` and ``spherical`` used, the
-        ``iterations``, whether they
+        model, as used), ``vs_resolution``, the part of the start model's
+        variance of the layer that the curves remove (0: none, near 1: almost
+        all; with the ``smoothing_length`` a layer that the curves do not see
+        shares what they say of its neighbours), and ``resolution``, an array
+        for each layer: by how many percent its velocity changes for 1 % in
+        each layer of the earth. ``np.stack(errors.resolution)`` is the
+        resolution matrix. The attrs are the ``smoothing_length``, ``vp_rule``
+        and ``spherical`` used, the ``iterations``, whether they
         ``converged``, and ``rms_misfit``, the root mean square of the
         residuals over their uncertainties.
     fit : pandas.DataFrame

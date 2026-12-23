@@ -149,7 +149,7 @@ errors.attrs["rms_misfit"], errors.attrs["converged"]
 errors.drop(columns="resolution").iloc[::6].round(2)
 ```
 
-`vs_uncertainty` is one standard deviation. `vs_resolution` says how much of the velocity comes from the curves (near 1) rather than from the start model (near 0). `resolution` holds an array for each layer: the weight of each layer of the earth in its value. The value at 20 km is a mean over some 15 km:
+`vs_uncertainty` is one standard deviation. `vs_resolution` is the part of the start model's variance that the curves remove: 0 where they say nothing, near 1 where they settle the value. The smoothing ties layers together, so a layer that the curves do not see can be near 1 too, through its neighbours. `resolution` shows what the curves themselves see. It holds an array for each layer: the weight of each layer of the earth in its value. The value at 20 km is a mean over some 15 km:
 
 ```{python}
 resolution = np.stack(errors.resolution)       # a row and a column for each layer

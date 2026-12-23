@@ -168,7 +168,7 @@ def _table_rows(table: pd.DataFrame) -> dict[str, pd.DataFrame]:
         found = node[order]
         off = np.flatnonzero(found != np.arange(len(found)))
         first = int(off[0]) if len(off) else len(found)
-        if first < nodes:
+        if first < max(nodes, len(found)):
             twice = first < len(found) and found[first] < first
             z, x = divmod(first - twice, len(distance))
             raise ValueError(

@@ -529,6 +529,8 @@ class TestTravelTimeTable:
         for bad, match in (
             (t[~_at(t, node)], f"not a full grid: it has no row of {at}"),
             (pd.concat([t, t[_at(t, node)]]), f"more than one row of {at}"),
+            (pd.concat([t, t[t["phase"] == "P"].tail(1)]), "more than one row of P"),
+            (pd.concat([t, t[t["phase"] == "S"].tail(1)]), "more than one row of S"),
             (t[(t["phase"] == "P") | (t["depth"] < 30_000.0)], "no row of S at dist"),
         ):
             with pytest.raises(ValueError, match=match):

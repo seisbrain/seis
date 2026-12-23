@@ -25,10 +25,20 @@ pub struct Material {
     pub vs: f64,
     /// Density (kg/m³).
     pub density: f64,
-    /// Quality factor of P waves; infinite for none.
+    /// Quality factor of P waves; infinite for none, and in a fluid.
     pub qp: f64,
     /// Quality factor of S waves; infinite for none.
     pub qs: f64,
+}
+
+impl std::fmt::Display for Material {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "vp {}, vs {}, density {}",
+            self.vp, self.vs, self.density
+        )
+    }
 }
 
 impl Material {
@@ -60,6 +70,10 @@ impl Material {
                     .got(q)
                     .into());
             }
+        }
+        if self.fluid() && (self.qp.is_finite() || self.qs.is_finite()) {
+            let rule = "must have no qp and qs (inf), as fluids are not attenuated";
+            return Err(CheckError::value(name, rule).into());
         }
         Ok(())
     }

@@ -305,7 +305,7 @@ def test_the_pieces_of_a_cable_are_counted_before_they_are_made(gauge):
         ),
         (
             {"receivers": sf2.cable([0, 1300], 1.0, spacing=100.0, gauge_length=10.0)},
-            r"the cable is not inside the mesh at x = 1210, depth = 1 m",
+            r"the cable: x = 1205, depth = 1 m is not inside the mesh",
         ),
         (
             {"sources": [sf2.source(0, 0, **SHOT), sf2.source(0.0, 700.0, **SHOT)]},
@@ -655,7 +655,7 @@ def test_the_time_functions_are_not_copied():
         ("dt", 1.0, "dt: must be at most"),
         ("band", [2.0, 1.0, 1.5], "band high: must be above"),
         ("band", [1.0, 2.0, 0.0], "reference frequency: "),
-        ("dt", 0.51 * small().check()["crossing_time"], "dt: must be at most"),
+        ("dt", 0.301 * small().check()["crossing_time"], "dt: must be at most"),
     ],
 )
 def test_the_binding_checks_its_input(where, value, message):
@@ -671,9 +671,9 @@ def test_the_binding_checks_its_input(where, value, message):
 def test_the_binding_checks_points():
     mesh = small()._arrays()
     x, z = np.array([0.0, 600.0, 1300.0, np.nan]), np.array([0.0, -600.0, 0.0, 0.0])
-    assert binding.inside(*mesh, x, z).tolist() == [True, True, False, False]
+    assert binding.inside(*mesh, x, z, None).tolist() == [True, True, False, False]
     with pytest.raises(ValueError, match="px and pz: must have the same length"):
-        binding.inside(*mesh, x, z[:2])
+        binding.inside(*mesh, x, z[:2], None)
 
 
 _THREADS = """
@@ -730,14 +730,32 @@ def test_water():
     assert one.shape[0] == 1 and one.attrs["data_units"] == "Pa"
     assert one.attrs["data_type"] == "pressure"
     push = sf2.source(500.0, 60.0, force=[0.0, 0.0, 1.0])
-    with pytest.raises(ValueError, match="only an explosion"):
-        sf2.simulate(mesh, push, receivers, **keys)
-    with pytest.raises(ValueError, match="pressure is recorded in fluids"):
-        sf2.simulate(mesh, shot, receivers.assign(depth=500.0), **keys)
+    for go in (sf2.simulate, sf2.requirements):
+        with pytest.raises(ValueError, match="only an explosion can act: moment_ten"):
+            go(mesh, push, receivers, **keys)
+        with pytest.raises(ValueError, match="depth = 500 m is in rock, and pressure"):
+            go(mesh, shot, receivers.assign(depth=500.0), **keys)
+    # on the sea floor the pressure is that of the water, the motion of the rock
+    floor = receivers.assign(depth=200.0)
+    assert sf2.simulate(mesh, shot, floor, **keys).data.any()
+    across = sf2.source(500.0, 500.0, force=[0.0, 1.0, 0.0])
+    assert sf2.simulate(mesh, across, floor, duration=0.5, waves="SH").data.any()
+    # a row of a picture there, a hair below in float32
+    deep = sf2.mesh(
+        sf2.section(
+            pd.DataFrame({"depth": [0.0, 200.1], "vp": [1500.0, 1800.0],
+                          "vs": [0.0, 900.0], "density": [1000.0, 2050.0]}),
+            x=(0.0, 1200.0), bottom=600.0),
+        max_frequency=10.0,
+    )  # fmt: skip
+    rows = np.array([20.0, 200.1, 210.0], dtype=np.float32)
+    points = sf2.grid([500.0, 600.0], rows)
+    picture = sf2.simulate(deep, shot, points, sampling_rate=50.0, **keys)
+    assert np.isnan(picture.data).any(axis=(0, 2)).tolist() == [False, True, True]
     with pytest.raises(ValueError, match="SH waves have no pressure"):
         sf2.simulate(
             mesh,
-            shot.__class__(**{**shot.__dict__, "force": np.ones(3)}),
+            sf2.source(500.0, 500.0, force=[0.0, 1.0, 0.0]),
             receivers,
             waves="SH",
             **keys,
@@ -750,9 +768,21 @@ def test_quality_factors():
     assert lossy.check()["memory"] > sea().check()["memory"]
     receivers = pd.DataFrame({"x": [900.0], "depth": [500.0]})
     push = sf2.source(500.0, 500.0, force=[0.0, 0.0, 1.0])
-    with pytest.raises(ValueError, match="too high for qs"):
+    with pytest.raises(
+        ValueError, match=r"materials\[1\] \(vp 3000, .* to 124.5675 at"
+    ):
         bad = sea(qp=[np.inf, 500.0], qs=[np.inf, 40.0])
         sf2.simulate(bad, push, receivers, duration=0.5)
+    # SH waves know nothing of qp
+    across = sf2.source(500.0, 500.0, force=[0.0, 1.0, 0.0])
+    keys = {"duration": 0.5, "waves": "SH"}
+    alone = sf2.simulate(sea(qs=[np.inf, 40.0]), across, receivers, **keys)
+    both = sf2.simulate(lossy, across, receivers, **keys)
+    np.testing.assert_array_equal(alone.data, both.data)
+    with pytest.raises(ValueError, match=r"water \(vs = 0\) is not attenuated"):
+        sea(qp=[90.0, 80.0], qs=[np.inf, 40.0])
+    with pytest.raises(ValueError, match=r"water \(vs = 0\) is not attenuated"):
+        sf2.body([0, 1, 1], [0, 1, 2], vp=1500, vs=0, density=1000, qp=50.0)
     with pytest.raises(ValueError, match="must be at least 5"):
         bad = sea(qp=[np.inf, 0.5], qs=[np.inf, 0.5])
         sf2.simulate(bad, push, receivers, duration=0.5)
@@ -864,14 +894,14 @@ def test_a_box_across_an_uneven_layer_is_met_exactly():
 
 def test_bodies():
     around = np.linspace(0, 2 * np.pi, 50, endpoint=False)
-    basin = sf2.body([300, 700, 1200, 1700], [-40, 240, 200, -40], **SOIL)
+    basin = sf2.body([300, 700, 1200, 1700], [-40, 240, 200, -40], **SOIL, qp=50.0)
     tunnel = sf2.body(900 + 60 * np.cos(around), 110 + 60 * np.sin(around))
     water = sf2.body([1400, 1900, 1900, 1400], [500, 500, 800, 800], vp=1500, vs=0,
-                     density=1000, qp=50.0)  # fmt: skip
+                     density=1000)  # fmt: skip
     section = sf2.section(ROCK, **KEYS, bodies=[basin, tunnel, water])
     mesh = sf2.mesh(section, max_frequency=10.0)
     assert mesh.materials["vs"].tolist() == [900.0, 1700.0, 800.0, 0.0]
-    assert mesh.materials["qp"].tolist() == [np.inf, np.inf, np.inf, 50.0]
+    assert mesh.materials["qp"].tolist() == [np.inf, np.inf, 50.0, np.inf]
     assert area(mesh, -1) == pytest.approx(np.pi * 60**2, rel=0.05)
     assert area(mesh, 3) == pytest.approx(500 * 300, rel=0.01)
     # the section's own sides and lines stay
@@ -883,6 +913,38 @@ def test_bodies():
     assert np.abs(sf2.simulate(mesh, shot, receivers, duration=0.4).data).max() > 0
     with pytest.raises(ValueError, match="not inside the mesh"):
         sf2.simulate(mesh, shot, receivers.assign(depth=110.0), duration=0.1)
+
+
+def test_interfaces_are_numbered():
+    with pytest.raises(TypeError, match=r"such as \{1: table\}, got list"):
+        sf2.section(ROCK, **KEYS, interfaces=[line(200, 300, 350)])
+
+
+def test_a_body_touches_only_what_its_outline_does():
+    """A tunnel does not come out as a trench, nor two tunnels as one."""
+
+    def cavity(left, right, top, bottom):
+        return sf2.body([left, right, right, left], [top, top, bottom, bottom])
+
+    def cut(*bodies, per=1.5):
+        section = sf2.section(ROCK, x=(0.0, 200.0), bottom=350.0, bodies=bodies)
+        return sf2.mesh(section, max_frequency=60.0, elements_per_wavelength=per)
+
+    shallow = cavity(90.0, 110.0, 4.0, 14.0)
+    with pytest.raises(ValueError, match=r"bodies\[0\]: would touch the surface"):
+        cut(shallow)
+    assert area(cut(shallow, per=3.0), -1) == pytest.approx(200.0, rel=1e-6)
+    one, two = cavity(50.0, 90.0, 40.0, 80.0), cavity(93.0, 130.0, 40.0, 80.0)
+    with pytest.raises(ValueError, match=r"bodies\[1\]: would touch bodies\[0\]"):
+        cut(one, two)
+    # a dipping bed of 0.8 m, which a block would make 8 m thick
+    hard = {"vp": 3000.0, "vs": 1600.0, "density": 2400.0}
+    bed = sf2.body([50, 150, 150, 50], [20, 40, 40.8, 20.8], **hard)
+    with pytest.raises(ValueError, match="holds the middle of no element"):
+        cut(bed)
+    # those that share a wall may
+    side = cavity(90.0, 130.0, 40.0, 80.0)
+    assert area(cut(one, side), -1) == pytest.approx(3200.0, rel=1e-6)
 
 
 def test_a_slanted_dyke():
@@ -962,9 +1024,25 @@ def test_a_cable_must_not_cross_a_valley():
     mesh = sf2.mesh(sf2.section(ROCK, **KEYS, surface=valley), max_frequency=10.0)
     push = sf2.source(700.0, 400.0, **SHOT)
     keys = {"spacing": 100.0, "gauge_length": 100.0}
-    with pytest.raises(ValueError, match="the cable is not inside the mesh at x = "):
+    with pytest.raises(
+        ValueError, match="the cable: x = 1000, depth = 1 m is not inside"
+    ):
         over = sf2.cable([0.0, 2000.0], 1.0, **keys)
         sf2.requirements(mesh, push, over, duration=0.1)
+    # also where only 4 m of it are in the air, between two channels
+    dent = pd.DataFrame({"x": [0, 80, 100, 120, 200], "depth": [0, 0, 5, 0, 0]})
+    rock = velocity.layered_model([0.0], [1800.0], [900.0], density=[2050.0])
+    dented = sf2.mesh(
+        sf2.section(rock, x=(0.0, 200.0), bottom=100.0, surface=dent),
+        max_frequency=28.0,
+    )
+    shot = sf2.source(40.0, 1.0, force=[0.0, 0.0, -1e4])
+    level = [
+        sf2.cable([2.5, 197.5], d, spacing=10.0, gauge_length=15.0) for d in (4.5, 5.0)
+    ]
+    with pytest.raises(ValueError, match=r"the cable: x = 100, depth = 4\.5 m is not"):
+        sf2.requirements(dented, shot, level[0], duration=0.1)
+    sf2.requirements(dented, shot, level[1], duration=0.1)
     along = sf2.cable(mesh.x[0], mesh.depth[0], **keys)
     patch = sf2.simulate(mesh, push, along, duration=0.1)
     assert np.isfinite(patch.data).all()

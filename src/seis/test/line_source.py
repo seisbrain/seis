@@ -319,8 +319,8 @@ def fluid_half_space(
         Distances of the receivers along the section (m).
     source_depth, receiver_depth : float
         Depths (m).
-    vp : float or callable
-        P velocity (m/s), or a function of the complex frequency s (1/s).
+    vp : float
+        P velocity (m/s).
     series : array_like
         The source time function from the first sample on.
     step : float
@@ -329,11 +329,10 @@ def fluid_half_space(
     from scipy.special import kv
 
     s, spectrum, back = _transform(np.asarray(series, dtype=np.float64), step)
-    v = vp(s) if callable(vp) else vp
     out = 0.0
     for h, sign in ((source_depth, 1), (-source_depth, -1)):
         r = np.hypot(np.atleast_1d(x), receiver_depth - h)[:, None]
-        out = out + sign * kv(0, s * r / v) * (s / v) ** 2 / (2 * np.pi)
+        out = out + sign * kv(0, s * r / vp) * (s / vp) ** 2 / (2 * np.pi)
     return back(out * spectrum)
 
 

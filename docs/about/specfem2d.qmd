@@ -30,7 +30,7 @@ SH waves in simulations agree with this to about 1 % of the incident wave betwee
 
 **Fluids** are described by one number at each point, a potential whose gradient over the density is the displacement and whose second derivative in time is minus the pressure. Where a fluid touches a solid, the solid's motion along the normal goes into the fluid, and the fluid's pressure onto the solid [@komatitsch2000].
 
-**Attenuation.** Three Zener bodies for each modulus imitate a constant quality factor over two decades of frequency, to within 9 % of the factor.
+**Attenuation,** in solids only. Three Zener bodies for each modulus imitate a constant quality factor over two decades of frequency, to within 9 % of the factor.
 
 **Mesh.** Columns of elements are upright, and rows follow the surface and the tops of the layers. A body takes a block of rows and columns, whose ring of corners is laid onto its outline with the same area within, or the elements with their middle in it, whichever covers it better. All other corners follow smoothly, those on a layer's top along it. No element gets slimmer than 0.35 of what it was, or longer than a wavelength.
 
@@ -95,11 +95,11 @@ A source or a structure away from the section, and waves that arrive from beside
 | the exact motion of a half-space from a line: Garvin's problem (an explosion) [@garvin1956], Lamb's (a force) [@lamb1904], strain, SH waves | at the default element size and up to 1.5 km, 0.2 to 0.4 % for forces and 0.4 to 3 % for explosions, by their place in the element; falling with the size | `tests/specfem2d/test_specfem2d_physics.py` |
 | pairs of forces, for each part of a moment tensor, P-SV and SH (SPECFEM2D has none for SH) | 1e-4 | `tests/specfem2d/test_specfem2d_physics.py` |
 | plane P, SV and SH waves | 0.5 % | `crates/seis-specfem2d/tests/motion.rs` |
-| the exact motion and pressure with a constant quality factor of 30 (S waves; P waves in water) and 60 (P waves in rock) | within 3 %, most of it from the Zener bodies | `tests/specfem2d/test_specfem2d_physics.py` |
+| the exact motion and pressure in rock with a constant quality factor of 30 (S waves) and 60 (P waves) | within 3 %, most of it from the Zener bodies | `tests/specfem2d/test_specfem2d_physics.py` |
 | a slope of 12°, as a half-space that is turned | 0.6 % for an explosion, 0.1 % for a force | `tests/specfem2d/test_specfem2d_physics.py` |
 | SH waves around a round cavity and a soft inclusion, by their series of Bessel functions | at 3 elements per wavelength 0.1 % and 0.9 %, wherever the body is in the mesh | `tests/specfem2d/test_specfem2d_physics.py` |
 | the exact solutions themselves: Garvin's in closed form against a sum over wavenumbers, for sources 1 to 3000 m deep; Lamb's against Garvin's by reciprocity; SH as a sum over the line | 7e-9; 1e-6; 1e-10 | `tests/specfem2d/test_specfem2d_physics.py` |
-| the longest time step that is allowed, for 6000 steps after an impulse, in elements of many shapes | no growth | `crates/seis-specfem2d/tests/motion.rs` |
+| the longest time step that is allowed, 0.3 of the time a P wave takes between two points: 10,000 steps after an impulse in elements of many shapes, 4,000 with water over soil | no growth | `crates/seis-specfem2d/tests/motion.rs` |
 | reciprocity; sums of sources; thread counts | 1e-11; 1e-10; the same bits | `crates/seis-specfem2d/tests/motion.rs` |
 
 The tolerance of the first row is that of rounding: both programs add the same numbers in another order. SPECFEM2D is built in single precision unless told otherwise; the tests build it in double.
@@ -108,7 +108,7 @@ The tolerance of the first row is that of rounding: both programs add the same n
 
 - **Pulses are positive.** SPECFEM2D multiplies its Ricker wavelet by −1. So there the peak of an explosion's pulse, at time 0, pulls inwards, while the sign of a force is turned back. The peak of a Ricker wavelet has a smaller lobe of the other sign before and after it: in seis the first motion from an explosion is inwards, and the large one outwards.
 - **Moment tensors in bent elements** act exactly where they are. SPECFEM2D interpolates the element's geometry to the source, which changes the motion by 1e-5 in strongly bent elements.
-- **Attenuation in water** has an error that falls with the square of the time step, and in SPECFEM2D with the step itself. At seis's default step the two differ by up to 5 % after 1200 m with a quality factor of 30.
+- **Water is not attenuated.** SPECFEM2D can damp waves in fluids; in seis `qp` with a `vs` of 0 is an error. The quality factor of water is in the thousands.
 - **SH waves with attenuation** are not in SPECFEM2D. They use the same Zener bodies as P-SV waves, and are checked against the exact motion instead (1.4 % off).
 - **Moment tensors make SH waves too.** SPECFEM2D stops at one.
 - **The Gaussian and the step** have their peak or their end at 1. SPECFEM2D's Gaussian is divided by $2\pi^2 f^2$, and its step has another width.
@@ -133,9 +133,9 @@ SPECFEM2D's times are those of the mesher and the solver in double precision, wi
 
 - Ground is isotropic. The sides of a section are upright and its bottom is flat.
 - Layers reach from side to side. Overhangs, and layers that end, are bodies.
-- Bodies with four sides near upright and level are met exactly, other shapes to a few percent of their area; one that holds the middle of no element is refused.
+- Bodies with four sides near upright and level are met exactly if an element fits between them and the next line, other shapes to a few percent of their area. One that holds the middle of no element is refused, and one that would touch the surface or another body though its outline does not.
 - Where uneven ground absorbs (`surface`, with `"top"` in `absorbing`), a model that is its own mirror image gives records up to 0.9 % apart, as in SPECFEM2D.
-- Quality factors below 5 are refused: high frequencies would be so much faster than the model that the simulation could be unstable.
+- Quality factors below 5 are refused: high frequencies would be so much faster than the model that the simulation could be unstable. That holds for the bulk modulus too, which gives `qp` a lowest value.
 - Absorbing edges are those of Stacey only. SPECFEM2D also has absorbing layers (PML), which reflect less and are not ported.
 - At the default element size, 3 S wavelengths from the source at the pulse's frequency, an explosion is about 0.8 % off and a force 0.2 %. [Errors grow with distance](../user-guide/specfem2d.qmd#choose-the-mesh). An explosion or moment tensor on a side of an element is up to 3 % off, and on a boundary of layers up to 7 %, as the strain there is not continuous from one element to the next.
 - All columns of elements are as narrow as the slowest layer needs, so a thin slow layer on top makes everything under it costly.

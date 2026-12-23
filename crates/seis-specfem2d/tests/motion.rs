@@ -135,23 +135,21 @@ fn source_and_receiver_can_be_swapped() {
     }
 }
 
-/// Water over rock, both with attenuation.
+/// Water over rock with attenuation.
 fn sea() -> Mesh {
     let rock = Material {
         qp: 60.0,
         qs: 30.0,
         ..ROCK
     };
-    let water = Material { qp: 90.0, ..WATER };
-    mesh_of(12, 8, 12.0, true, rock, water)
+    mesh_of(12, 8, 12.0, true, rock, WATER)
 }
 
 #[test]
 fn a_shot_in_water_and_a_push_on_rock_can_be_swapped() {
     // the pressure of a force and the motion of an explosion: with
     // p = -kappa div u, an explosion of rate g gives the velocity that a
-    // force g gives as minus the pressure over the modulus, and the
-    // attenuating modulus is part of both
+    // force g gives as minus the pressure over the modulus
     let explosion = |at: [f64; 2]| Source {
         moment: [1.0, 1.0, 0.0, 0.0, 0.0],
         ..push(at[0], at[1], [0.0; 3])
@@ -178,7 +176,7 @@ fn a_shot_in_water_and_a_push_on_rock_can_be_swapped() {
     // div u = -p / kappa
     let back: Vec<f64> = back.iter().map(|p| -p / kappa).collect();
     assert!(off(&there, &back) < 1e-11, "{}", off(&there, &back));
-    // from rock to rock through water that relaxes, to rounding
+    // from rock that relaxes to such rock through water, to rounding
     let m = sea();
     let (a, b) = ([330.0, 410.0], [940.0, 520.0]);
     let x = [1.0, 0.0, 0.0];
@@ -283,7 +281,6 @@ fn nothing_is_gained_or_lost_between_free_edges() {
 
 #[test]
 fn the_same_bits_for_any_number_of_threads() {
-    let wet = Material { qp: 90.0, ..WATER };
     let rock = Material {
         qp: 60.0,
         qs: 30.0,
@@ -291,7 +288,7 @@ fn the_same_bits_for_any_number_of_threads() {
     };
     for m in [
         mesh(70, 6, 10.0, true),
-        mesh_of(70, 6, 10.0, true, rock, wet),
+        mesh_of(70, 6, 10.0, true, rock, WATER),
     ] {
         for waves in [Waves::Psv, Waves::Sh] {
             let force = match waves {
@@ -422,7 +419,7 @@ fn rough(nx: usize, nz: usize, by: f64, rock: Material) -> Mesh {
 fn the_longest_step_is_stable() {
     // an impulse, which has every frequency, between free edges for thousands
     // of steps, and with edges that absorb, also a rough top
-    let steps = 6000;
+    let steps = 10_000;
     for (by, part) in [
         (0.0, 0.05),
         (0.0, 0.86),
@@ -454,7 +451,7 @@ fn the_longest_step_is_stable() {
                 let v = simulate(&m, &force, &series, &probe, Quantity::Velocity, &s).unwrap();
                 let peak = |v: &[f64]| v.iter().fold(0.0f64, |m, v| m.max(v.abs()));
                 for trace in v.chunks(steps) {
-                    let (early, late) = (peak(&trace[..1000]), peak(&trace[5000..]));
+                    let (early, late) = (peak(&trace[..1700]), peak(&trace[8300..]));
                     let most = if absorbing[0] { 0.5 } else { 1.5 };
                     assert!(
                         late < most * early,
@@ -470,6 +467,50 @@ fn the_longest_step_is_stable() {
                 assert!(e.to_string().contains("dt: must be at most"), "{e}");
             }
         }
+    }
+}
+
+#[test]
+fn the_longest_step_is_stable_where_water_touches_soil() {
+    // (with half the crossing time as a step this grew to 1e87)
+    let soil = Material {
+        vp: 1650.0,
+        vs: 450.0,
+        density: 1650.0,
+        qp: 30.0,
+        qs: 30.0,
+    };
+    let corners = (0..=8)
+        .flat_map(|iz| (0..=8).map(move |ix| [5.0 * f64::from(ix), 5.0 * f64::from(iz)]))
+        .collect();
+    let cell = (0..64).map(|k| i64::from(k >= 32)).collect();
+    let m = Mesh::new(8, 8, corners, cell, vec![soil, WATER]).unwrap();
+    let steps = 4000;
+    let mut series = vec![0.0; steps];
+    series[0] = 1.0;
+    for absorbing in [[false; 4], [true, true, true, false]] {
+        let s = Settings {
+            dt: MAX_COURANT * m.crossing_time(),
+            absorbing,
+            ..settings(Waves::Psv, steps)
+        };
+        let force = [push(21.0, 18.0, [0.3, 0.0, 1.0])];
+        let probe = [read(17.0, 16.0, [1.0, 0.0, 1.0])];
+        let v = simulate(&m, &force, &series, &probe, Quantity::Velocity, &s).unwrap();
+        let peak = |v: &[f64]| v.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        assert!(peak(&v[3500..]) < 1.5 * peak(&v[..1000]));
+    }
+}
+
+#[test]
+fn a_fluid_is_not_attenuated() {
+    let corners = vec![[0.0, 0.0], [5.0, 0.0], [0.0, 5.0], [5.0, 5.0]];
+    for wet in [
+        Material { qp: 90.0, ..WATER },
+        Material { qs: 90.0, ..WATER },
+    ] {
+        let e = Mesh::new(1, 1, corners.clone(), vec![0], vec![wet]).unwrap_err();
+        assert!(e.to_string().contains("fluids are not attenuated"), "{e}");
     }
 }
 
@@ -588,12 +629,13 @@ fn head_on_waves_leave_through_an_absorbing_edge() {
             simulate(
                 &row(nx, 16),
                 &[push(510.0, 410.0, way)],
-                &pulse(620),
+                &pulse_of(1240, 5e-4),
                 &[read(980.0, 410.0, way)],
                 Quantity::Velocity,
                 &Settings {
                     absorbing: far,
-                    ..settings(Waves::Psv, 620)
+                    dt: 5e-4,
+                    ..settings(Waves::Psv, 1240)
                 },
             )
             .unwrap()

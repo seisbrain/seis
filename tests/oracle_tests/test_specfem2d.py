@@ -225,18 +225,6 @@ def test_the_original_has_no_attenuation_of_sh_waves():
         compare(mesh, [source], waves="SH")
 
 
-def test_attenuation_in_water(monkeypatch):
-    """In water SPECFEM2D's attenuation has an error that falls with the time
-    step, that of seis with its square (`test_pressure_in_water` compares
-    with the exact solution). So the difference halves with the step."""
-    mesh = sea(qp=[40.0, 60.0, 90.0], qs=[np.inf, 30.0, 50.0])
-    off = []
-    for courant in (0.2, 0.1, 0.05):
-        monkeypatch.setattr(sf2.core, "COURANT", courant)
-        off.append(compare(mesh, [SHOT], quantity="pressure", receivers=IN_WATER))
-    assert 0.4 < off[1] / off[0] < 0.6 and 0.4 < off[2] / off[1] < 0.6
-
-
 def test_topography_basin_and_tunnel():
     """The mesh of a hill, a slanted interface, a basin and a tunnel."""
     x = np.linspace(-500.0, 3500.0, 100)

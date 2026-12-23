@@ -4,7 +4,7 @@
 
 use crate::gll::{Gll, N, NN};
 use crate::mesh::{Mesh, Place};
-use crate::solver::{Band, Moduli, Solver};
+use crate::solver::{Band, Solver};
 use crate::{Error, Result, Waves};
 use rayon::prelude::*;
 use seis_check::{CheckError, Kind, all_finite, check_size, positive, require, require_len};
@@ -15,12 +15,11 @@ pub const MAX_STEPS: usize = 50_000_000;
 /// Most values in the output, and in the time functions of the sources.
 pub const MAX_VALUES: usize = 2_000_000_000;
 
-/// Largest time step over [`Mesh::crossing_time`]. The largest step is 2 over
-/// the highest frequency of the discrete ground, which is at most that of its
-/// worst element alone. Over all shapes of an element and all velocities the
-/// step of one element is at least 0.57 of its crossing time. With attenuation
-/// waves are up to 1.5 times as fast as `vp`: take at most 0.38 then.
-pub const MAX_COURANT: f64 = 0.5;
+/// Largest time step over [`Mesh::crossing_time`]. In one solid any shape of an
+/// element is stable up to 0.57 of it. Attenuation makes waves up to 1.5 times
+/// as fast as `vp`, and where a fluid touches a solid some models grow at 0.4:
+/// none of 720 did at 0.3, with 20 m of water over 20 m of rock of many kinds.
+pub const MAX_COURANT: f64 = 0.3;
 
 /// How often the motion is searched for values out of bounds (steps).
 const WATCH: usize = 500;
@@ -87,9 +86,10 @@ impl Settings {
         positive("dt", self.dt)?;
         let most = MAX_COURANT * mesh.crossing_time();
         let rule = format!(
-            "must be at most {most:e} s, half the time in which a P wave crosses the points of an element"
+            "must be at most {most:e} s, {MAX_COURANT} of the time in which a P wave crosses the points of an element"
         );
-        require("dt", self.dt, self.dt <= most, &rule)?;
+        // (a hair more, as steps are whole parts of a sample)
+        require("dt", self.dt, self.dt <= most * (1.0 + 1e-6), &rule)?;
         check_size("steps", self.steps, MAX_STEPS)?;
         require("steps", self.steps, self.steps > 0, "must be positive")?;
         require("every", self.every, self.every > 0, "must be positive")?;
@@ -124,8 +124,7 @@ fn place(mesh: &Mesh, x: f64, z: f64, fluid: bool, what: &str) -> Result<Place> 
 
 /// What each source pushes, for 1 of its time function: on the solid field
 /// and on the fluid field.
-fn pushes(mesh: &Mesh, g: &Gll, settings: &Settings, k: usize, s: &Source) -> Result<[Weights; 2]> {
-    let waves = settings.waves;
+fn pushes(mesh: &Mesh, g: &Gll, waves: Waves, k: usize, s: &Source) -> Result<[Weights; 2]> {
     let name = format!("sources[{k}]");
     all_finite(&name, s.force.iter().chain(&s.moment))?;
     let p = place(mesh, s.x, s.z, false, &name)?;
@@ -153,10 +152,9 @@ fn pushes(mesh: &Mesh, g: &Gll, settings: &Settings, k: usize, s: &Source) -> Re
         if waves == Waves::Sh || fx != 0.0 || fz != 0.0 || xz != 0.0 || xx != zz {
             return bad("in a fluid only an explosion (xx = zz) can act");
         }
-        // a moment is a stress, which the modulus of an instant change turns
-        // into a change of volume
+        // a moment is a stress, which the modulus turns into a change of volume
         let at = points(0, 1);
-        let modulus = Moduli::new(&m, &settings.band, settings.dt)?.bulk;
+        let modulus = m.density * m.vp * m.vp;
         return Ok([
             Vec::new(),
             (0..NN).map(|q| (at(q), -xx / modulus * value[q])).collect(),
@@ -267,7 +265,7 @@ pub fn simulate(
     let pushes: Vec<[Weights; 2]> = sources
         .iter()
         .enumerate()
-        .map(|(k, s)| self::pushes(mesh, &g, settings, k, s))
+        .map(|(k, s)| self::pushes(mesh, &g, waves, k, s))
         .collect::<Result<_>>()?;
     let reads: Vec<[Weights; 2]> = probes
         .par_iter()

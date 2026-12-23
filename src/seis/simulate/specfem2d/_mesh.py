@@ -172,6 +172,10 @@ def body(
 def _checked(layers: pd.DataFrame) -> pd.DataFrame:
     """Layers, checked; those with a ``vs`` of 0 are fluids."""
     fluid = layers["vs"] == 0
+    if np.isfinite(layers.reindex(columns=QUALITY)[fluid]).any(axis=None):
+        raise ValueError(
+            "qp and qs: water (vs = 0) is not attenuated; leave them out or inf there"
+        )
     # (an S velocity that is allowed stands in for that of water in the check)
     held = layers["vs"].mask(fluid, layers["vp"] / 2)
     layers = check_layered_model(layers.assign(vs=held))
@@ -343,8 +347,8 @@ def section(
         ``density``; or a file of them. With the quality factors ``qp`` and
         ``qs`` waves are damped (``inf`` for no attenuation), and the velocities
         hold at the mesh's ``max_frequency`` over 2.5. A layer of water
-        has a ``vs`` of 0, in a table of your own (`layered_model()` takes
-        none). The first layer's ``depth`` is the
+        has a ``vs`` of 0 and no attenuation, in a table of your own
+        (`layered_model()` takes none). The first layer's ``depth`` is the
         free surface, and the last layer goes down to ``bottom``.
     x : (float, float)
         The two ends of the section (m).
@@ -397,6 +401,11 @@ def section(
         raise ValueError(f"x: must be two increasing numbers, got {x!r}")
     bottom = float(bottom)
     ends = ends[0], ends[1]
+    if not isinstance(interfaces, dict | None):
+        raise TypeError(
+            "interfaces: must be a dict of tables by the number of their layer, such "
+            f"as {{1: table}}, got {type(interfaces).__name__}"
+        )
     given = {} if surface is None else {0: ("surface", surface)}
     for k, line in (interfaces or {}).items():
         if k not in range(1, len(layers)):
@@ -447,16 +456,21 @@ def mesh(
     their middle in it, whichever leaves less area wrong; corners move only as far
     as the elements keep a good shape.
 
+    Each layer has elements of one height from top to bottom. So below a soft
+    body start a new layer of the same rock, and avoid layers with a thin end,
+    which shortens all time steps.
+
     Parameters
     ----------
     section : Section
         The model.
     max_frequency : float
-        The highest frequency (Hz) that must be right. A source may have no
+        The highest frequency (Hz) that must be right, about 1.5 times the
+        highest useful one of a Ricker wavelet. A source may have no
         more than a few percent of its spectrum above it.
     elements_per_wavelength : float, default 1.5
         At least 1. An element has 5 points along each side, the outer ones
-        shared.
+        shared. Around bodies elements may be longer, up to one wavelength.
 
     Returns
     -------
@@ -469,7 +483,8 @@ def mesh(
         If ``section`` is not a `Section`.
     ValueError
         If ``elements_per_wavelength`` is below 1, the mesh would have more
-        than 4,000,000 elements, or a body is too small for them.
+        than 4,000,000 elements, or a body is too small for them, or would touch
+        the surface or another body that its outline does not reach.
     """
     from seis.simulate.specfem2d.core import DEFAULTS  # (core imports this module)
 
@@ -543,19 +558,30 @@ def _fit(section, x, depth, material, rails, waves):
     most = waves[material]
     bodies = [_clipped(b, section, rails) for b in section.bodies]
     ways = []
-    for b in bodies:
+    for n, b in enumerate(bodies):
         # a block of elements bent onto the outline, or the elements inside
-        tries = [_block(p, b, rails), _steps(p, b)]
-        tries = [t for t in tries if t[0].any()]
-        if len(tries) == 2:
-            wrong = [_mismatch(_moved(p, [t], rails, most), b, t[0]) for t in tries]
-            tries = [tries[int(np.argmin(wrong))]]
-        if not tries:
+        tries = [_steps(p, b)]
+        if not tries[0][0].any():
             raise ValueError(
-                f"bodies[{len(ways)}]: holds the middle of no element; leave it out, "
+                f"bodies[{n}]: holds the middle of no element; leave it out, "
                 "or take smaller elements"
             )
-        ways += tries
+        if (block := _block(p, b, rails)) is not None:
+            tries.insert(0, block)
+        wrong = [_mismatch(_moved(p, [t], rails, most), b, t[0]) for t in tries]
+        ways.append(tries[int(np.argmin(wrong))])
+        met = None
+        if ways[n][0][0].any() and not np.any(b.depth <= np.interp(b.x, *rails[0])):
+            met = "the surface"
+        for k in range(n):
+            near = np.any(_around(ways[k][0]) & _around(ways[n][0]))
+            if near and not _meet(bodies[k], b):
+                met = f"bodies[{k}]"
+        if met:
+            raise ValueError(
+                f"bodies[{n}]: would touch {met} in the mesh, though its outline does "
+                "not; take smaller elements (a higher elements_per_wavelength)"
+            )
     number = len(section.layers)
     for b, way in zip(bodies, ways, strict=True):
         material[way[0]] = -1 if b.material is None else number
@@ -585,6 +611,22 @@ def _clipped(b: Body, section, rails) -> Body:
     return Body(x[apart], depth[apart], b.material)
 
 
+def _around(inside):
+    """The corners of the elements that are inside."""
+    a = np.pad(inside, 1)
+    return a[:-1, :-1] | a[:-1, 1:] | a[1:, :-1] | a[1:, 1:]
+
+
+def _meet(a: Body, b: Body) -> bool:
+    """Whether two bodies touch or lie over each other."""
+    for one, other in ((a, b), (b, a)):
+        x, depth = other._nearest(one.x, one.depth)
+        off = np.hypot(x - one.x, depth - one.depth).min()
+        if off <= 1e-6 * np.ptp(one.x) or other._holds(one.x, one.depth).any():
+            return True
+    return False
+
+
 def _steps(p, b: Body):
     """The elements with their middle in a body, and the corners around them
     with the places nearest to them on its outline."""
@@ -602,22 +644,15 @@ def _steps(p, b: Body):
 def _block(p, b: Body, rails):
     """A block of whole rows and columns for a body, and the corners around it
     with places on its outline: those of the block's own corners are where the
-    outline is furthest out along the two diagonals."""
+    outline is furthest out along the two diagonals. None if there is none."""
     nz, nx = p.shape[1] - 1, p.shape[2] - 1
-    inside, held = (
-        np.zeros((nz, nx), dtype=bool),
-        np.zeros((nz + 1, nx + 1), dtype=bool),
-    )
-    goal = p.copy()
-    if len(b.x) < 4 or np.ptp(b.x) == 0 or np.ptp(b.depth) == 0:
-        return inside, held, goal
     middle = [0.5 * (a.min() + a.max()) for a in (b.x, b.depth)]
     u, v = ((a - m) / np.ptp(a) for a, m in zip((b.x, b.depth), middle, strict=True))
     # top left, top right, bottom right, bottom left
     ways = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
     tips = [int(np.argmax(a * u + c * v)) for a, c in ways]
     if len(set(tips)) < 4:
-        return inside, held, goal
+        return None
     # as wide and high as halfway between those corners and the outline
     tx = b.x[tips]
     wide = [
@@ -636,7 +671,8 @@ def _block(p, b: Body, rails):
     top = round(0.5 * (row[tips[:2]].mean() + row.min()))
     bottom = round(0.5 * (row[tips[2:]].mean() + row.max()))
     if right <= left or bottom <= top:
-        return inside, held, goal
+        return None
+    inside = np.zeros((nz, nx), dtype=bool)
     inside[top:bottom, left:right] = True
     # around the block, and the outline from its first corner the same way
     ring = [(top, i) for i in range(left, right)]
@@ -649,7 +685,7 @@ def _block(p, b: Body, rails):
     x, depth = b.x[order], b.depth[order]
     where = [int(np.flatnonzero(order == t)[0]) for t in tips]
     if where != sorted(where):
-        return inside & False, held, goal
+        return None
     x, depth = np.append(x, x[0]), np.append(depth, depth[0])
     along = np.append(0.0, np.cumsum(np.hypot(np.diff(x), np.diff(depth))))
     n = [right - left, bottom - top]
@@ -668,7 +704,9 @@ def _block(p, b: Body, rails):
                     pins[int(knot)] = along[here[0]]
     at = np.interp(np.arange(len(ring)), sorted(pins), [pins[k] for k in sorted(pins)])
     k, i = np.array(ring).T
+    held = np.zeros((nz + 1, nx + 1), dtype=bool)
     held[k, i] = True
+    goal = p.copy()
     gx, gd = np.interp(at, along, x), np.interp(at, along, depth)
     # straight sides cut corners off a round outline: the ring is widened to
     # hold the same area

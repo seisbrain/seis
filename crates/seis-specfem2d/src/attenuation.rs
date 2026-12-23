@@ -13,8 +13,9 @@ use std::f64::consts::TAU;
 
 /// Zener bodies of each modulus (the original's default, `N_SLS`).
 pub const BODIES: usize = 3;
-/// The lowest quality factor.
-const LEAST: f64 = 5.0;
+/// The lowest quality factor of a modulus. Below it high frequencies would be
+/// so much faster than the model that the time step could be unstable.
+pub const LEAST: f64 = 5.0;
 
 /// The Zener bodies of one modulus.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,8 +43,7 @@ impl Relaxation {
     ///
     /// # Errors
     ///
-    /// If `q` is below 5: waves would be so much faster than the model's that
-    /// the time step would not be stable, or a weight negative.
+    /// If `q` is below [`LEAST`], or a weight negative.
     pub fn fit(q: f64, low: f64, high: f64) -> Result<Self> {
         let ladder = |k: usize, n: usize| TAU * low * (high / low).powf(k as f64 / (n - 1) as f64);
         let theta = std::array::from_fn(|k| ladder(k, BODIES));
@@ -65,9 +65,7 @@ impl Relaxation {
             return Ok(Self { theta, weight });
         }
         Err(Error::Attenuation(format!(
-            "a quality factor (of S waves, or of the bulk modulus from qp and qs) of {q:.4} is \
-             too low: must be at least {LEAST}, as high frequencies would be so much faster than \
-             the model that the simulation could be unstable; raise qp or qs"
+            "a quality factor must be at least {LEAST}, got {q:.4}"
         )))
     }
 
@@ -144,14 +142,16 @@ fn least_squares<const K: usize, const M: usize>(
 ///
 /// # Errors
 ///
-/// If P waves would be damped less than their shear alone damps them.
+/// If P waves would be damped less than their shear alone damps them, or so
+/// much that the modulus has a quality factor below [`LEAST`].
 pub fn bulk_quality(vp: f64, vs: f64, qp: f64, qs: f64) -> Result<f64> {
     let loss = (vp * vp / qp - vs * vs / qs) / (vp * vp - vs * vs);
     // a rounding error below 0 is 0
-    if loss < -1e-12 {
+    if loss < -1e-12 || loss > (1.0 + 1e-12) / LEAST {
+        let most = qs * (vp / vs).powi(2);
+        let least = 1.0 / ((1.0 - (vs / vp).powi(2)) / LEAST + 1.0 / most);
         return Err(Error::Attenuation(format!(
-            "qp = {qp} is too high for qs = {qs}: it must be at most {:.4}",
-            qs * (vp / vs).powi(2)
+            "qp must be from {least:.4} to {most:.4} at qs = {qs}, got {qp}"
         )));
     }
     Ok(if loss < 1e-12 {
@@ -205,10 +205,14 @@ mod tests {
                 .is_infinite()
         );
         assert!(bulk_quality(3000.0, 1500.0, 201.0, 50.0).is_err());
-        assert_eq!(
-            bulk_quality(1500.0, 0.0, 80.0, f64::INFINITY).unwrap(),
-            80.0
+        // the bounds in the message are those that pass
+        let e = bulk_quality(1500.0, 800.0, 6.0, 15.0).unwrap_err();
+        assert!(
+            e.to_string().contains("from 6.1700 to 52.7344 at qs = 15"),
+            "{e}"
         );
+        assert!(bulk_quality(1500.0, 800.0, 6.1701, 15.0).is_ok());
+        assert!(bulk_quality(1500.0, 800.0, 6.1700, 15.0).is_err());
     }
 
     #[test]

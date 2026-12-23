@@ -39,12 +39,16 @@ impl Bytes<'_> {
                         b.f64(5.0, 500.0)
                     }
                 };
+                let (qp, qs) = (q(self), q(self));
+                // mostly without attenuation in a fluid, which is an error
+                let fluid = self.bool();
+                let keep = !fluid || self.u8() < 8;
                 Material {
                     vp,
-                    vs: if self.bool() { vs } else { 0.0 },
+                    vs: if fluid { 0.0 } else { vs },
                     density,
-                    qp: q(self),
-                    qs: q(self),
+                    qp: if keep { qp } else { f64::INFINITY },
+                    qs: if keep { qs } else { f64::INFINITY },
                 }
             })
             .collect();

@@ -361,11 +361,8 @@ def test_attenuation_of_sh_waves():
     assert misfit(patch.data, want) < 0.03
 
 
-@pytest.mark.parametrize("q", [np.inf, QS], ids=["ideal", "attenuating"])
-def test_pressure_in_water(q):
-    water = pd.DataFrame(
-        {"depth": [0.0], "vp": 1500.0, "vs": 0.0, "density": 1000.0, "qp": q}
-    )
+def test_pressure_in_water():
+    water = pd.DataFrame({"depth": [0.0], "vp": 1500.0, "vs": 0.0, "density": 1000.0})
     section = sf2.section(water, x=(0.0, 6000.0), bottom=3000.0)
     # (at the default size the time steps alone make 3 %)
     mesh = sf2.mesh(section, max_frequency=FMAX, elements_per_wavelength=3.0)
@@ -374,12 +371,11 @@ def test_pressure_in_water(q):
     patch = sf2.simulate(mesh, source, receivers, duration=1.6, quantity="pressure")
     assert [str(c)[-1] for c in patch.get_array("channel")] == ["H"] * 3
     t = relative_times(patch)
-    speed = 1500.0 if q == np.inf else line_source.constant_q(1500.0, q, F0)
     want = line_source.fluid_half_space(
-        OFFSETS, 310.0, 640.0, vp=speed, series=line_source.ricker(t, F0),
+        OFFSETS, 310.0, 640.0, vp=1500.0, series=line_source.ricker(t, F0),
         step=t[1] - t[0],
     )  # fmt: skip
-    assert misfit(patch.data, want) < (0.01 if q == np.inf else 0.03)
+    assert misfit(patch.data, want) < 0.01
 
 
 @pytest.mark.parametrize("explosion", [True, False], ids=["garvin", "lamb"])

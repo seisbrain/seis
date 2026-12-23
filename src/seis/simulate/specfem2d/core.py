@@ -42,8 +42,8 @@ the mesh are not in it: `simulate()` describes them.
 EDGES = ("left", "right", "bottom", "top")
 
 #: The largest time step over the shortest time a P wave takes between two
-#: points of an element.
-COURANT = 0.3
+#: points of an element, which the solver allows.
+COURANT = _specfem2d.MAX_COURANT
 
 #: Units of the quantities at receivers and of those along a cable.
 MOTION = {
@@ -673,17 +673,45 @@ def _series(s: Source, times: np.ndarray, fmax: float) -> np.ndarray:
     return np.where(at < 0, 0.0, between)
 
 
-def _inside(mesh: Mesh, x, depth, *, fluid: bool = False) -> np.ndarray:
-    """Whether each point is in an element, or in one of a fluid."""
+def _inside(mesh: Mesh, x, depth, *, fluid: bool | None = None) -> np.ndarray:
+    """Whether each point is in an element, or in one of a fluid or a solid. A
+    point between them is in both."""
     points = (np.ascontiguousarray(a, dtype=np.float64) for a in (x, -depth))
-    corners_x, corners_z, material, *columns = mesh._arrays()
-    if fluid:
-        material = np.where(
-            mesh.materials["vs"].to_numpy()[material] == 0, material, -1
-        )
-        if np.all(material < 0):
-            return np.zeros(len(x), dtype=bool)
-    return _specfem2d.inside(corners_x, corners_z, material, *columns, *points)
+    return _specfem2d.inside(*mesh._arrays(), *points, fluid)
+
+
+def _not_inside(what: str, mesh: Mesh, x: float, depth: float) -> ValueError:
+    return ValueError(
+        f"{what}: x = {x:.10g}, depth = {depth:.10g} m is not inside the mesh, which "
+        f"goes from x = {mesh.x[0, 0]:.10g} to {mesh.x[0, -1]:.10g} m; its surface "
+        f"there is at depth {float(mesh.surface(x)):.10g} m (mesh.surface())"
+    )
+
+
+def _outside(mesh: Mesh, x, depth) -> np.ndarray:
+    """Points of the lines from point to point that are outside the ground, one
+    of each part that is: the lines are cut where they cross the edges between
+    elements and air, and the middles of the parts are looked at."""
+    ground = np.pad(mesh.material >= 0, 1)
+    corners = np.array([mesh.x, mesh.depth])
+    level = ground[1:, 1:-1] != ground[:-1, 1:-1]
+    upright = ground[1:-1, 1:] != ground[1:-1, :-1]
+    a = np.hstack([corners[:, :, :-1][:, level], corners[:, :-1][:, upright]])
+    b = np.hstack([corners[:, :, 1:][:, level], corners[:, 1:][:, upright]])
+    line, edge = np.diff([x, depth]), b - a
+    middles = []
+    for start, way in zip(np.array([x, depth]).T[:-1], line.T, strict=True):
+        off = a - start[:, None]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            cross = way[0] * edge[1] - way[1] * edge[0]
+            t = (off[0] * edge[1] - off[1] * edge[0]) / cross
+            s = (off[0] * way[1] - off[1] * way[0]) / cross
+        # (a hair more than the edge, so that none slips between two)
+        met = (np.abs(s - 0.5) <= 0.5 + 1e-9) & (t > 0) & (t < 1)
+        cuts = np.unique([0.0, *t[met], 1.0])
+        middles.append(start[:, None] + way[:, None] * (cuts[1:] + cuts[:-1]) / 2)
+    middles = np.hstack(middles)
+    return middles[:, ~_inside(mesh, *middles)]
 
 
 def _plan(
@@ -748,10 +776,14 @@ def _plan(
     here = _inside(mesh, rows[:, 0], -rows[:, 1])
     if len(bad := np.flatnonzero(~here)):
         s = sources[bad[0]]
-        raise ValueError(
-            f"sources[{bad[0]}]: x = {s.x:.10g}, depth = {s.depth:.10g} m is not "
-            "inside the mesh"
-        )
+        raise _not_inside(f"sources[{bad[0]}]", mesh, s.x, s.depth)
+    for k in np.flatnonzero(~_inside(mesh, rows[:, 0], -rows[:, 1], fluid=False)):
+        fx, _, fz, xx, zz, xz = rows[k, 2:8]
+        if sh or fx or fz or xz or xx != zz:
+            raise ValueError(
+                f"sources[{k}]: is in water, which SH waves do not enter and where "
+                "only an explosion can act: moment_tensor=[m, m, m, 0, 0, 0]"
+            )
 
     if isinstance(receivers, Cable):
         units, quantity = STRAIN, "strain_rate" if quantity is None else quantity
@@ -819,18 +851,12 @@ def _plan(
     for k, s in enumerate(sources):
         _check_samples(k, s, fmax)
     if isinstance(receivers, Cable):
-        # (a cavity or a valley is about an element wide at least)
         bends = receivers._along()
         reach = receivers.spacing * (traces - 1) + receivers.gauge_length
         reach = min(reach, bends[-1])
-        n = math.ceil(4 * reach / np.diff(mesh.x[0]).min()) + 1
-        way = np.union1d(bends[bends < reach], np.linspace(0, reach, n))
-        x, depth = receivers.positions(way)
-        if len(bad := np.flatnonzero(~_inside(mesh, x, depth))):
-            raise ValueError(
-                f"receivers: the cable is not inside the mesh at "
-                f"x = {x[bad[0]]:.10g}, depth = {depth[bad[0]]:.10g} m"
-            )
+        way = np.append(bends[bends < reach], reach)
+        if (bad := _outside(mesh, *receivers.positions(way))).size:
+            raise _not_inside("receivers: the cable", mesh, *bad[:, 0])
         dims = ("distance", "time")
         coords = receivers._coords
         attrs: dict[str, object] = {"gauge_length": receivers.gauge_length}
@@ -841,7 +867,9 @@ def _plan(
 
         def motion() -> tuple[np.ndarray, np.ndarray]:
             x, depth = receivers._points()
-            here = _inside(mesh, x, depth, fluid=quantity == "pressure")
+            here = _inside(
+                mesh, x, depth, fluid=True if quantity == "pressure" else None
+            )
             rows = _station_terms(x[here], depth[here], ways)[0]
             return rows, np.append(0, np.cumsum(here, dtype=np.int64))
 
@@ -850,9 +878,12 @@ def _plan(
         coords = lambda: labels  # noqa: E731
         x, depth = (receivers[c].to_numpy(dtype=np.float64) for c in ("x", "depth"))
         if len(bad := np.flatnonzero(~_inside(mesh, x, depth))):
+            raise _not_inside(f"receivers[{bad[0]}]", mesh, x[bad[0]], depth[bad[0]])
+        dry = ~_inside(mesh, x, depth, fluid=True)
+        if quantity == "pressure" and len(bad := np.flatnonzero(dry)):
             raise ValueError(
-                f"receivers[{bad[0]}]: x = {x[bad[0]]:.10g}, "
-                f"depth = {depth[bad[0]]:.10g} m is not inside the mesh"
+                f"receivers[{bad[0]}]: x = {x[bad[0]]:.10g}, depth = "
+                f"{depth[bad[0]]:.10g} m is in rock, and pressure is recorded in water"
             )
         dims, attrs = ("seed_id", "time"), {}
         motion = lambda: _station_terms(x, depth, ways)  # noqa: E731
@@ -992,10 +1023,11 @@ def simulate(
         End of the record (s after time 0). It begins earlier, with the first
         source's pulse, so it is longer than this.
     quantity : str, optional
-        At receivers ``"velocity"`` (m/s, the default), ``"displacement"``
-        (m), ``"acceleration"`` (m/s²) or, in a fluid, ``"pressure"`` (Pa,
-        positive where it is squeezed; channel ``H``); along a cable ``"strain_rate"``
-        (1/s, the default) or ``"strain"``, positive where it gets longer.
+        One for all receivers: ``"velocity"`` (m/s, the default),
+        ``"displacement"`` (m), ``"acceleration"`` (m/s²) or, in a fluid,
+        ``"pressure"`` (Pa, positive where it is squeezed; channel ``H``);
+        along a cable ``"strain_rate"`` (1/s, the default) or ``"strain"``,
+        positive where it gets longer.
     waves : str, default "P-SV"
         ``"P-SV"``: P and S waves that move in the section, channels ending
         in ``Z`` (up) and ``X`` (along the section). ``"SH"``: S waves that
@@ -1042,6 +1074,9 @@ def simulate(
 
     Notes
     -----
+    Call `requirements()` before a large run: this one says nothing until it is
+    done.
+
     The time step is at most 0.3 of the shortest time a P wave takes between
     two points of an element. The run begins ``1.5 / frequency`` before the
     time 0 of the first source, or at the first sample of a time function of

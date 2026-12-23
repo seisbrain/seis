@@ -142,7 +142,8 @@ fn check_mesh<'py>(
     Ok(cols.into_dict())
 }
 
-/// Whether each point (``px``, ``pz``) is in an element of a mesh.
+/// Whether each point (``px``, ``pz``) is in an element of a mesh, or in a fluid or
+/// a solid one (``fluid`` true or false), which of two that share it is taken.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 fn inside<'py>(
@@ -157,6 +158,7 @@ fn inside<'py>(
     qs: &Bound<'py, PyAny>,
     px: &Bound<'py, PyAny>,
     pz: &Bound<'py, PyAny>,
+    fluid: Option<bool>,
 ) -> PyResult<Bound<'py, PyArray1<bool>>> {
     let mesh = mesh(x, z, material, [vp, vs, density, qp, qs])?;
     let (px, pz): (PyReadonlyArray<f64, Ix1>, PyReadonlyArray<f64, Ix1>) =
@@ -171,7 +173,12 @@ fn inside<'py>(
     let found = detach(py, || {
         px.par_iter()
             .zip(&pz[..])
-            .map(|(&x, &z)| mesh.locate(x, z, |_| true).is_some())
+            .map(|(&x, &z)| {
+                let ground = |m: &Material| fluid.is_none_or(|f| f == m.fluid());
+                mesh.locate(x, z, ground)
+                    .and_then(|p| mesh.material(p.element))
+                    .is_some_and(ground)
+            })
             .collect::<Vec<_>>()
     })?;
     Ok(PyArray1::from_vec(py, found))
@@ -277,5 +284,6 @@ fn simulate_py<'py>(
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; check_mesh, inside, simulate_py);
     m.add("MAX_ELEMENTS", seis_specfem2d::mesh::MAX_ELEMENTS)?;
+    m.add("MAX_COURANT", seis_specfem2d::MAX_COURANT)?;
     Ok(())
 }

@@ -29,6 +29,8 @@ time = (patch.get_array("time") - np.datetime64(0, "ns")) / np.timedelta64(1, "s
 patch
 ```
 
+Take `max_frequency` about 1.5 times the highest frequency you want to use: the source is weak near it ([more](#choose-the-mesh)). Call `requirements()` before a large run, as `simulate()` says nothing until it is done.
+
 The result is a [patch](patch.qmd) with a channel for each receiver and component: `Z` up and `X` along the section (`Y` for SH waves). Its times count from the source's time 0, which is 1970 unless you give `time=`. It begins before that, as the source's pulse does, and ends at `duration`.
 
 ```{python}
@@ -91,7 +93,7 @@ The first channel is half a gauge length from the cable's first point, and `dist
 
 ## Water and attenuation
 
-A layer of water has a `vs` of 0, in a table of your own. The columns `qp` and `qs` damp the waves; `inf` is no attenuation.
+A layer of water has a `vs` of 0, in a table of your own. The columns `qp` and `qs` damp the waves in solids; `inf` is no attenuation, and water has none.
 
 ```{python}
 sea = pd.DataFrame({
@@ -108,7 +110,7 @@ pressure = sf2.simulate(sea_mesh, shot, hydrophones, duration=1.2, quantity="pre
 pressure.shape, pressure.attrs["data_units"]
 ```
 
-Pressure (Pa) is positive where the water is squeezed. In water only an explosion can act, and SH waves do not enter it. With attenuation, waves of a high frequency are faster: the velocities of the model hold at `max_frequency / 2.5`, and the quality factors from a tenth of that to ten times it. They act on SH waves too, which SPECFEM2D does not have; that is checked against the exact motion.
+Pressure (Pa) is positive where the water is squeezed. In water only an explosion can act, and SH waves do not enter it. `quantity` holds for all receivers, so hydrophones and geophones take two runs. Exactly on the sea floor, pressure is that of the water and motion that of the rock. With attenuation, waves of a high frequency are faster: the velocities of the model hold at `max_frequency / 2.5`, and the quality factors from a tenth of that to ten times it. They act on SH waves too, which SPECFEM2D does not have; that is checked against the exact motion.
 
 ## Topography, uneven layers and bodies
 
@@ -129,9 +131,11 @@ on_the_ground = pd.DataFrame({"x": x, "depth": uneven_mesh.surface(x)})
 over_the_hill = sf2.simulate(uneven_mesh, shot, on_the_ground, duration=1.2)
 ```
 
-`mesh.surface(x)` tells how deep the ground is. A layer goes from side to side and has some thickness everywhere; make one that ends with `body()`.
+`mesh.surface(x)` tells how deep the ground is. A layer goes from side to side and has some thickness everywhere; make one that ends with `body()`. A thin end of a layer shortens every time step. A soft body makes its whole layer fine down to the layer's bottom: below it, start a new layer of the same rock.
 
-The mesh bends to an outline as far as its elements keep a good shape. Bodies with four sides near upright and level are met exactly; a basin like a lens is wrong in 3 % of its area at the default, a dyke at 45° and two elements thick in 16 %. Look at `mesh.material` (-1 is a cavity) with `mesh.x` and `mesh.depth`. Around a round cavity of one S wavelength across, the default mesh is 0.4 to 1.7 % off, and around a soft inclusion 2.5 to 8 %; with 3 elements per wavelength 0.1 % and 0.9 %. Bent elements also shorten the time step.
+Surfaces and layers follow their lines only at the corners of elements, so what is narrower than about two elements is flattened, and a hydrophone just above the sea floor may lie in rock. `mesh.surface(x)` shows it for the ground; smaller elements follow more closely.
+
+The mesh bends to an outline as far as its elements keep a good shape. Bodies with four sides near upright and level are met exactly if an element fits between them and the next line; a basin like a lens is wrong in 3 % of its area at the default, a dyke at 45° and two elements thick in 16 %. No element is squeezed below about a third of its size, so a thinner bed comes out thicker or is an error: one of 0.8 m in elements of 10 m became 4 m. Around a body elements may be longer than `elements_per_wavelength` asks, up to one wavelength. Look at `mesh.material` (-1 is a cavity) with `mesh.x` and `mesh.depth`. Around a round cavity of one S wavelength across, the default mesh is 0.4 to 1.7 % off, and around a soft inclusion 2.6 to 10 %; with 3 elements per wavelength 0.1 % and 0.9 %. Bent elements also shorten the time step.
 
 ## Look at the waves
 
@@ -164,7 +168,7 @@ Pressure in water needs smaller elements: with the default its error is 1.6 to 3
 
 Errors grow with the distance, as a small error of the velocity adds up. At the default, a force is 0.2 % off after 2 S wavelengths (of the pulse's frequency), 0.5 % after 8 and 1.2 % after 20, an explosion 0.3, 1.0 and 2.2 %, SH waves 0.2, 0.7 and 1.5 %.
 
-Ask what a run takes before you start it:
+What a run takes:
 
 ```{python}
 sf2.requirements(mesh, shot, receivers, duration=1.2)

@@ -95,9 +95,10 @@ class Inputs:
 
     ``events`` has one row per event, in the order of the catalog:
     ``event_id``, ``origin_id`` (the reference origin), ``latitude``,
-    ``longitude``, ``depth`` (m below sea level), ``horizontal_error`` (m,
-    0 when unknown) and ``depth_error`` (m, NaN when unknown), standard
-    deviations from the uncertainties and their confidence levels, and ``random_stream``
+    ``longitude``, ``depth`` (m below sea level), ``depth_type``,
+    ``horizontal_error`` (m, 0 when unknown) and ``depth_error`` (m, NaN when
+    unknown), standard deviations from the uncertainties and their confidence
+    levels, and ``random_stream``
     (the event's random stream, from its picks: `seis.core.tables.stream_ids()`).
     ``observations`` (`OBSERVATION_COLUMNS`) of event ``i`` are rows
     ``offsets[i]:offsets[i + 1]``: its polarities in pick order, then its
@@ -152,6 +153,7 @@ def _events(tables: T.EventTables, bottom: float | None):
             "latitude": coords[keep, 0],
             "longitude": coords[keep, 1],
             "depth": coords[keep, 2],
+            "depth_type": o["depth_type"].fillna("").to_numpy(dtype=object),
             "horizontal_error": np.where(_known(h_err), h_err, 0.0),
             "depth_error": np.where(_known(d_err), d_err, np.nan),
             "random_stream": T.stream_ids(tables)[keep],

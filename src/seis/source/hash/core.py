@@ -15,6 +15,7 @@ from seis._seis import hash as _hash
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import as_1d
+from seis.core._fixed_depths import ASSIGNED, fixed_depths
 from seis.core._params import Defaults
 from seis.core.stations import StationsLike
 from seis.core.velocity import layer_nodes
@@ -29,6 +30,7 @@ from seis.source.hash._catalog import (
 from seis.warnings import (
     DepthClampedWarning,
     EventSkippedWarning,
+    FixedDepthWarning,
     MechanismFailedWarning,
     PolarityCoverageWarning,
 )
@@ -780,6 +782,13 @@ def focal_mechanisms(
     PickSkippedWarning
         For rejected P picks, and picks without a station code or of a phase
         seis does not know, which are not used.
+    FixedDepthWarning
+        For events with a mechanism whose depth no location found: of the depth
+        type ``"operator assigned"``, or exactly the depth of many others; and,
+        with velocity models, for those less than 100 m below the top of a model
+        or above it, as depths in km are that were read as metres. A depth
+        uncertainty of 5000 m or more lets the grade show it, and gives no
+        warning.
     MissingStationWarning
         For polarities and S/P ratios at stations without coordinates, which
         are not used.
@@ -808,9 +817,10 @@ def focal_mechanisms(
 
     ``depth_uncertainty`` applies to origins without a depth uncertainty or
     with 0; their own, as a standard deviation, takes precedence. 0 or less
-    means 1000 m,
-    as in HASH. Depths above the model's surface are clamped to it without
-    a warning.
+    means 1000 m, as in HASH. Trial depths above the model's surface are
+    clamped to it without a warning. Give depths that were fixed, not found,
+    the error they may have, 5000 m or more: with 1000 m a mechanism from a
+    wrong depth can be graded A.
 
     An uncertainty $u$ given at confidence level $p$ (%) becomes the
     standard deviation
@@ -911,6 +921,7 @@ def focal_mechanisms(
             [_failure(out, i, params) for i in np.flatnonzero(out["status"])],
         )
         _warn_coverage(out, arrays["polarity"])
+        _warn_fixed_depths(inputs.events, out["status"] == 0, arrays)
         _warn.warn_events(
             DepthClampedWarning,
             "with trial depths below the takeoff tables",
@@ -969,6 +980,49 @@ def _warn_coverage(out: dict, polarity: np.ndarray) -> None:
         "rays sample one cone of the focal sphere, which constrains the "
         "planes only where they cross it",
         ring,
+    )
+
+
+#: Trial depths that vary by at least this much (m, one standard deviation)
+#: show in the grade that a fixed depth can be wrong (`FixedDepthWarning`).
+FIXED_DEPTH_ERROR = 5000.0
+#: A source less than this (m) below the top of a model is at the top
+#: (`FixedDepthWarning`): depths in km that were read as metres are.
+AT_THE_TOP = 100.0
+
+
+def _warn_fixed_depths(events: pd.DataFrame, solved: np.ndarray, arrays: dict) -> None:
+    """
+    The `FixedDepthWarning` about the events with a mechanism (``solved``)
+    whose depth was fixed (`fixed_depths()`), or with takeoff tables
+    (``arrays``) is at their top or above, unless the trial depths vary by at
+    least `FIXED_DEPTH_ERROR`.
+    """
+    depth, kind = events["depth"].to_numpy(), events["depth_type"].to_numpy()
+    fixed = fixed_depths(depth, kind)
+    top, instead = np.zeros(len(events), dtype=bool), "stations, velocity_models and "
+    if "tables" in arrays:
+        surface = max(float(t.depths[0]) for t in arrays["tables"])
+        top, instead = depth < surface + AT_THE_TOP, ""
+        solved = solved & (arrays["depth_sigma"] < FIXED_DEPTH_ERROR)
+    found = (fixed | top) & solved
+    why = np.where(top, "at the top of the model or above", "as many others")
+    why = np.where(kind == ASSIGNED, ASSIGNED, why)
+    if not found.any():
+        return
+    named = [
+        f"{event} ({z:g} m, {reason})"
+        for event, z, reason in zip(
+            events["event_id"][found], depth[found], why[found], strict=True
+        )
+    ]
+    _warn.warn(
+        FixedDepthWarning,
+        _warn.warning_message("whose depth is in doubt", named)
+        + ". A wrong depth gives wrong mechanisms of good grades. Give depths in m, "
+        f"and where they were fixed {instead}their error, {FIXED_DEPTH_ERROR:g} m "
+        "or more: the depth_uncertainty of the origins, or "
+        f"depth_uncertainty={FIXED_DEPTH_ERROR} where they have none",
     )
 
 

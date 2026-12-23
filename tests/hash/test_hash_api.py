@@ -45,6 +45,7 @@ from seis.warnings import (
     DepthClampedWarning,
     DuplicateWarning,
     EventSkippedWarning,
+    FixedDepthWarning,
     MechanismFailedWarning,
     MissingRayWarning,
     MissingStationWarning,
@@ -789,9 +790,8 @@ def test_warnings(dataset):
 
 
 def test_routine_conditions_do_not_warn(dataset):
-    """A source near or above the surface is clamped to it silently."""
+    """Trial depths above the surface are clamped to it silently."""
     cat = to_obspy(dataset.catalog)
-    cat[0].preferred_origin().depth = -500.0
     cat[1].preferred_origin().depth = 200.0
     cat[1].preferred_origin().depth_errors.uncertainty = 3000.0
     with warnings.catch_warnings():
@@ -1157,6 +1157,64 @@ def test_ray_azimuth_is_preferred(with_arrivals):
     used = after.observations["azimuth"].to_numpy()
     assert len(used) == len(before.observations) > 0
     assert np.isin(used, ray).all() and not np.isin(used, station).any()
+
+
+DEPTHS = {
+    "fixed at 0": 0.0,
+    "fixed at 10 km": 10_000.0,
+    "in km": lambda z: z / 1000.0,
+    "above the model": -500.0,
+}
+
+
+@pytest.mark.parametrize("depth", DEPTHS.values(), ids=DEPTHS)
+def test_depths_that_no_location_found_warn(depth):
+    """Fixed depths, and depths in km, give wrong mechanisms of good grades."""
+    ds = make_synthetic(
+        n_events=12, n_stations=30, mechanism=(20, 50, 0), depth_range=(8000, 14000)
+    )
+    tables = to_tables(true_origins(ds).catalog)
+    located = tables.origins.depth
+    moved = tables.origins.assign(depth=depth(located) if callable(depth) else depth)
+    args = (ds.inventory, ds.model)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        focal_mechanisms(tables, *args)
+        # Rounded to a kilometre, they still say about what was found.
+        rounded = tables.origins.assign(depth=located.round(-3))
+        focal_mechanisms(tables.replace(origins=rounded), *args)
+        # The error that such a depth may have shows in the grade instead.
+        far = focal_mechanisms(
+            tables.replace(origins=moved), *args, depth_uncertainty=5000.0
+        )
+    with pytest.warns(FixedDepthWarning, match="12 event.* in doubt.*depth_unc") as got:
+        out = focal_mechanisms(tables.replace(origins=moved), *args)
+    assert len(got) == 1
+    if depth != 10_000.0:  # (which is about the true depth)
+        good = out.focal_mechanisms.quality.isin(["A", "B"]).sum()
+        assert good > far.focal_mechanisms.quality.isin(["A", "B"]).sum()
+
+
+def test_assigned_depths_warn(with_arrivals):
+    """A depth of the type "operator assigned" was not found, whatever error
+    its origin states (catalogs give some 2 km)."""
+    ds = with_arrivals
+    tables = to_tables(ds.catalog)
+    o = tables.origins
+    kinds = np.where(np.arange(len(o)) == 1, "operator assigned", "from location")
+    assigned = tables.replace(
+        origins=o.assign(depth_type=kinds, depth_uncertainty=1900.0)
+    )
+    event = re.escape(o.event_id[1])
+    match = f"^1 event.* in doubt: {event} \\(.* m, operator assigned\\)"
+    with pytest.warns(FixedDepthWarning, match=match):
+        focal_mechanisms(assigned, ds.inventory, ds.model, n_trials=4)
+    # The rays of its arrivals were traced from that depth too.
+    with pytest.warns(FixedDepthWarning, match="Give .* stations, velocity_models"):
+        focal_mechanisms(assigned, n_trials=4)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        focal_mechanisms(tables, n_trials=4)
 
 
 def test_one_sided_polarities_warn():

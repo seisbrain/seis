@@ -342,6 +342,15 @@ class PolarityCoverageWarning(QualityWarning):
     """
 
 
+class FixedDepthWarning(QualityWarning):
+    """
+    Events whose depths were fixed and not found, or lie at the top of the
+    velocity model or above it, as depths in km do that were read as metres.
+    Their focal mechanisms (`seis.source.hash`) can be wrong and have a good
+    grade.
+    """
+
+
 class IllConditionedWarning(QualityWarning):
     """
     Moment tensors whose Gram matrix has a condition number above
@@ -483,6 +492,7 @@ __all__ = [
     "FailedWarning",
     "FileSkippedWarning",
     "FitFailedWarning",
+    "FixedDepthWarning",
     "GridFailedWarning",
     "GridSourceWarning",
     "IllConditionedWarning",

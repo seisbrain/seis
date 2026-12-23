@@ -276,7 +276,7 @@ def vp_from_vs(vs):
 
     Warns
     -----
-    seis.warnings.ExtrapolationWarning
+    ExtrapolationWarning
         If a velocity is above 4500 m/s.
 
     Examples
@@ -315,7 +315,7 @@ def density_from_vp(vp):
 
     Warns
     -----
-    seis.warnings.ExtrapolationWarning
+    ExtrapolationWarning
         If a velocity is outside 1500 to 8500 m/s.
     """
     return _relation(_DENSITY_FROM_VP, vp, "vp", 1500.0, 8500.0)

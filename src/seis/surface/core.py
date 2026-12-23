@@ -328,11 +328,11 @@ def invert_dispersion(
 
     Warns
     -----
-    seis.warnings.MissingModeWarning
+    MissingModeWarning
         If data are left out, as the model has no such mode at their period.
-    seis.warnings.PoorFitWarning
+    PoorFitWarning
         If ``rms_misfit`` is above 1.2, or the iterations stop too early.
-    seis.warnings.ExtrapolationWarning
+    ExtrapolationWarning
         If ``vp_rule="brocher"`` changed a layer to more than 5000 m/s.
 
     Notes
@@ -566,16 +566,16 @@ def measure_dispersion(
 
     Warns
     -----
-    seis.warnings.PeriodSkippedWarning
+    PeriodSkippedWarning
         For each reason why periods are left out: too near, too weak, no noise
         to compare with, beyond a jump of the curve, or phase velocities whose
         number of cycles ``velocity_model`` cannot tell.
-    seis.warnings.MissingWaveformWarning
+    MissingWaveformWarning
         If records do not hold the velocities searched, or have samples that
         are not finite.
-    seis.warnings.EventSkippedWarning
+    EventSkippedWarning
         If events have no time and position, or no record.
-    seis.warnings.MissingStationWarning
+    MissingStationWarning
         If stations have no coordinates.
 
     Notes
@@ -720,10 +720,10 @@ def dispersion_energy(
 
     Warns
     -----
-    seis.warnings.MissingWaveformWarning
+    MissingWaveformWarning
         If records do not hold the velocities, or have samples that are not
         finite.
-    seis.warnings.EventSkippedWarning, seis.warnings.MissingStationWarning
+    EventSkippedWarning, MissingStationWarning
         As `measure_dispersion()`.
 
     Examples

@@ -113,9 +113,9 @@ def invert_velocity_model(
 
     Warns
     -----
-    seis.warnings.EventSkippedWarning
+    EventSkippedWarning
         If events are left out: without an origin, or with too few picks.
-    seis.warnings.PoorFitWarning
+    PoorFitWarning
         If the search stopped before its best model, or if other start models
         ended further from the result than its uncertainty.
 

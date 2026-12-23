@@ -16,7 +16,7 @@ from source_helpers import MW, dataset
 
 from seis import source
 from seis.core import tables as T
-from seis.core import to_obspy
+from seis.core import to_catalog
 from seis.io import read_events
 from seis.warnings import (
     FitFailedWarning,
@@ -389,7 +389,7 @@ def test_local_magnitudes_options_and_failures():
     # The input (a catalog or tables) is not changed.
     tables = T.to_tables(d.catalog)
     frames = copy.deepcopy(tables.as_dict())
-    before = to_obspy(d.catalog)
+    before = to_catalog(d.catalog)
     out = source.local_magnitudes(tables, d.inventory, wa)
     assert out is not tables and len(out.magnitudes) > len(tables.magnitudes)
     for name, df in tables.as_dict().items():
@@ -566,7 +566,7 @@ def test_records_without_samples_hide_no_others():
     d = dataset()
     times = {
         p.waveform_id.station_code: p.time
-        for p in to_obspy(d.catalog)[0].picks
+        for p in to_catalog(d.catalog)[0].picks
         if p.phase_hint == "S"
     }
     codes = ("network", "station", "location", "channel", "sampling_rate")

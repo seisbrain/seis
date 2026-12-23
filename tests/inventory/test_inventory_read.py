@@ -300,7 +300,7 @@ def test_sources(tmp_path):
         *(io.BytesIO(data), file, gzip.compress(data)),
     ):
         assert seis.read_inventory(source) == want
-    assert seis.read_inventory(path, format="stationxml") == want
+    assert seis.read_inventory(path, file_format="stationxml") == want
     with pytest.raises(FileNotFoundError):
         seis.read_inventory(tmp_path / "missing.xml")
     with pytest.raises(TypeError):
@@ -309,7 +309,7 @@ def test_sources(tmp_path):
 
 def test_a_format_named_is_not_checked():
     data = CASES["no_schema_version"][1]
-    inv = seis.read_inventory(data, format="stationxml")
+    inv = seis.read_inventory(data, file_format="stationxml")
     assert inv.to_obspy() == seis.read_inventory(data).to_obspy()
 
 

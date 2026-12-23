@@ -4,7 +4,7 @@ Readers of GrowClust's input and output files.
 GrowClust's control file names an event list (``fin_evlist``), a station
 list (``fin_stlist``), differential times (``fin_xcordat``, text format) and
 a velocity model (``fin_vzmdl``, read by `seis.io.read_velocity_model()`
-with ``format="growclust.vzmodel"``). `read_evlist_inputs()`,
+with ``file_format="growclust.vzmodel"``). `read_evlist_inputs()`,
 `read_stlist_inputs()` and `read_xcordat_inputs()` read the first three
 as the catalog, stations and ``differential_times`` of
 `seis.locate.growclust.relocate()`, given the format codes of the control
@@ -26,7 +26,6 @@ from seis._seis import growclust as _growclust
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core.select import PHASE_CODES
-from seis.core.velocity import layered_model, layered_model_from_profile
 from seis.io._source import open_source
 from seis.warnings import DataSkippedWarning
 
@@ -351,49 +350,6 @@ def read_clusters(path=None, *, text: str | None = None) -> pd.DataFrame:
             "cluster_time_offset": heads["time_offset"][head],
         }
     )
-
-
-def _velocity_model_of(
-    text: str, name: str, datum: float, vp_vs_ratio: float, gradient_step: float
-) -> pd.DataFrame:
-    """
-    A GrowClust velocity model (``fin_vzmdl``) as a 1D seis model
-    (`seis.core.velocity.layered_model()`): the reader of
-    `seis.io.read_velocity_model()`'s ``growclust.vzmodel`` format.
-
-    ``text`` holds one ``depth vp vs`` line per point (km, km/s), with
-    interfaces as repeated depths; ``name`` names it in error messages.
-    Depths are below ``datum`` (m above sea level: 0 for station list
-    formats 0 and 1, the mean elevation of the listed stations for format
-    2), and the model's depths are m below sea level. A Vs of 0 is Vp /
-    ``vp_vs_ratio`` (below 0.01: the square root of 3, as in GrowClust).
-    GrowClust interpolates velocities linearly between points at different
-    depths; a gradient becomes layers of at most ``gradient_step`` m, each
-    at the mean velocity of its depth range, and points at different
-    depths with the same velocities make one layer. ``ValueError`` for a
-    file without points, a line that cannot be read, a point that is not
-    finite, depths that decrease, or velocities that are not 0 < Vs < Vp.
-    """
-    d = _growclust.parse_velocity_model(text, name)
-    depth, vp, vs = d["depth"], d["vp"], d["vs"]
-    if not gradient_step > 0:
-        raise ValueError(f"gradient_step: must be positive, got {gradient_step}")
-    if not len(depth):
-        raise ValueError(f"{name}: the velocity model has no points")
-    if vp_vs_ratio < 0.01:  # GrowClust's default (Config::effective_vpvs)
-        vp_vs_ratio = np.sqrt(3.0)
-    vs = np.where(vs == 0.0, vp / vp_vs_ratio, vs)
-    bad = ~np.isfinite(depth + vp + vs) | ~((vs > 0) & (vs < vp))
-    if bad.any():
-        raise ValueError(
-            f"{name}: velocity model point {int(np.argmax(bad)) + 1} must be "
-            "finite with 0 < Vs < Vp"
-        )
-    if np.any(np.diff(depth) < 0):
-        raise ValueError(f"{name}: velocity model depths must not decrease")
-    model = layered_model_from_profile(depth, vp, vs, gradient_step=gradient_step)
-    # (the datum subtracted from the layer tops, as GrowClust's depths are)
-    return layered_model(model["depth"] - datum, model["vp"], model["vs"])
 
 
 __all__ = [

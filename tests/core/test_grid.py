@@ -7,6 +7,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -342,36 +344,6 @@ class TestInterpolate:
         with pytest.raises(ValueError, match="packed"):
             G.interpolate(da, 0.0, 0.0, 0.0)
 
-    def test_latlon(self):
-        da = linear()
-        p = Projection.from_trans(FRAME)
-        lat, lon = p.to_latlon(np.array([0.0]), np.array([3.0]))
-        np.testing.assert_allclose(
-            G.interpolate_latlon(da, lat, lon, 1.0), [6.0 + 3.0], atol=1e-9
-        )
-        with pytest.raises(ValueError, match="no projection"):
-            G.interpolate_latlon(
-                G.make_grid(
-                    np.zeros((2, 2, 2)),
-                    origin=(0,) * 3,
-                    spacing=(1,) * 3,
-                    grid_type="VELOCITY",
-                ),
-                lat,
-                lon,
-                1.0,
-            )
-        flat = G.make_grid(
-            np.zeros((2, 2)),
-            origin=(0, 0),
-            spacing=(1, 1),
-            grid_type="TIME2D",
-            station="A",
-            source=(0, 0, 0),
-        )
-        with pytest.raises(ValueError, match="3D"):
-            G.interpolate_latlon(flat, lat, lon, 1.0)
-
     def test_point_limit(self):
         big = np.zeros(G.MAX_POINTS + 1)
         with pytest.raises(ValueError, match="split"):
@@ -464,6 +436,13 @@ def test_time_grids_pairs_times_and_angles():
         G.time_grids([linear()])
 
 
+def header(grid) -> str:
+    """The NonLinLoc header that a grid is written with."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = G._write_grid(grid, Path(folder) / "grid")
+        return root.with_name("grid.hdr").read_text()
+
+
 class TestFiles:
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
     @pytest.mark.parametrize(
@@ -496,7 +475,7 @@ class TestFiles:
             assert not back.data.flags.writeable
             assert back.attrs["data_units"] == si.attrs["data_units"]
             np.testing.assert_array_max_ulp(back.data, si.data, maxulp=2)
-        assert G.grid_header(back) == root.with_name("g.P.mod.hdr").read_text()
+        assert header(back) == root.with_name("g.P.mod.hdr").read_text()
 
     def test_km_velocities_read_exactly(self, tmp_path):
         """A float32 km/s file reads as the float32 nearest each value times
@@ -536,7 +515,7 @@ class TestFiles:
         with pytest.raises(ValueError, match=f"{grid_type} grids are in .*, not in "):
             G.check_grid(km)
         with pytest.raises(ValueError, match="convert the values"):
-            sio.write_grid(km, tmp_path / "g.P.mod", format="nonlinloc.grid")
+            sio.write_grid(km, tmp_path / "g.P.mod", file_format="nonlinloc.grid")
         assert not list(tmp_path.iterdir())
         # without the attr, the grid convention's SI holds
         bare = si.update_attrs(data_units=None)
@@ -548,7 +527,7 @@ class TestFiles:
         old.to_xarray().to_netcdf(tmp_path / "km.nc", engine="scipy")
         km = sio.read_grid(tmp_path / "km.nc")
         with pytest.raises(ValueError, match="VELOCITY grids are in m/s"):
-            sio.write_grid(km, tmp_path / "g.P.mod", format="nonlinloc.grid")
+            sio.write_grid(km, tmp_path / "g.P.mod", file_format="nonlinloc.grid")
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
     @pytest.mark.parametrize("mmap", [True, False])
@@ -567,7 +546,7 @@ class TestFiles:
             assert back.attrs["projection"] == da.attrs["projection"]
             assert "phase" not in back.attrs and "station" not in back.attrs
             hdr = (tmp_path / "model.P.mod.hdr").read_text()
-            assert G.grid_header(back) == hdr == G.grid_header(da)
+            assert header(back) == hdr == header(da)
             if mmap:
                 with pytest.raises(ValueError):
                     back.data[0, 0, 0] = 1
@@ -594,9 +573,9 @@ class TestFiles:
                 assert time.dims == ("distance", "depth")
                 assert time.attrs["x0"] == g[0].attrs["x0"] == 0.0
             hdr = root.with_name(root.name + ".hdr").read_text()
-            assert G.grid_header(time) == hdr
+            assert header(time) == hdr
             ahdr = root.with_name(f"m.{phase}.{label}.angle.hdr").read_text()
-            assert G.grid_header(angles) == ahdr
+            assert header(angles) == ahdr
             # written back, byte for byte
             out = tmp_path / "copy" / root.name
             out.parent.mkdir(exist_ok=True)
@@ -615,8 +594,6 @@ class TestFiles:
         da = linear().update_attrs(projection=proj.to_string())
         with pytest.raises(ValueError, match="NonLinLoc header"):
             G._write_grid(da, tmp_path / "a")
-        with pytest.raises(ValueError, match="NonLinLoc header"):
-            G.grid_header(da)
         ds = nll_grids["3D"][0]
         with pytest.raises(ValueError, match=r"\.time"):
             G._write_grid(ds, tmp_path / "b")
@@ -738,7 +715,7 @@ class TestFiles:
         [da] = G._read_grid(tmp_path / "t.time")
         assert da.attrs["x0"] == 3.0 and da.attrs["dx"] == 0.5
         assert G.geometry(da)[1] == (1.0, 2.0)
-        assert G.grid_header(da) == hdr
+        assert header(da) == hdr
         G._write_grid(da, tmp_path / "u.time")
         assert (tmp_path / "u.time.hdr").read_text() == hdr
         with pytest.raises(ValueError, match="dx"):

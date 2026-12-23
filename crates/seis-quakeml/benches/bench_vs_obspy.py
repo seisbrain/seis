@@ -58,7 +58,7 @@ def measure(case: str, files: list[str], repeat: int) -> dict:
     elif case == "seis catalog":
         run = lambda: [quakeml.read_quakeml(f) for f in files]  # noqa: E731
     elif case == "seis tables":
-        run = lambda: [sio.read_events(f, format="quakeml") for f in files]  # noqa: E731
+        run = lambda: [sio.read_events(f, file_format="quakeml") for f in files]  # noqa: E731
     elif case == "obspy write":
         cats = [obspy.read_events(f, "QUAKEML") for f in files]
 

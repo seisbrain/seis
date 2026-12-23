@@ -63,17 +63,10 @@ from seis.core.grid import evenly_spaced, geometry, make_grid, projection_of
 from seis.core.proj import as_projection
 
 __all__ = [
-    "check_layered_model",
-    "check_velocity_grid",
-    "check_velocity_model",
     "density_from_vp",
-    "is_layered",
-    "layer_nodes",
     "layered_model",
     "layered_model_from_profile",
     "layered_to_grid",
-    "require_1d",
-    "velocity_at",
     "velocity_grid",
     "vp_from_vs",
 ]
@@ -87,6 +80,13 @@ _PROFILE_COLUMN = "discontinuity"
 _SLOWEST_VP = 50.0
 #: Nor is one lighter everywhere (kg/m³): one that is, is in g/cm³.
 _LEAST_DENSITY = 50.0
+#: What every program that takes layers says of a profile.
+_GRADIENTS = (
+    "its velocities change linearly with depth, and a layer has one: give "
+    "gradient_step, the largest thickness (m) of the layers to cut it into, as in "
+    "seis.io.read_velocity_model(path, gradient_step=250.0) or, for a table, "
+    "seis.core.velocity.layered_model_from_profile(depth, vp, vs, gradient_step=250.0)"
+)
 # Brocher (2005), eq. 9 and eq. 1, in km/s and g/cm³
 _VP_FROM_VS = np.polynomial.Polynomial([0.9409, 2.0947, -0.8206, 0.2683, -0.0251])
 _DENSITY_FROM_VP = np.polynomial.Polynomial(
@@ -100,9 +100,8 @@ def layered_model(
     """
     A 1D model of constant-velocity layers over a half-space.
 
-    The model is checked by `check_layered_model()`, which refuses velocities
-    in km/s and densities in g/cm³. Depths in km are not told from thin layers:
-    a model whose last layer starts at 30 is 30 m thick.
+    Velocities in km/s and densities in g/cm³ are refused. Depths in km are not
+    told from thin layers: a model whose last layer starts at 30 is 30 m thick.
 
     Parameters
     ----------
@@ -133,7 +132,7 @@ def layered_model(
     ------
     ValueError
         If the arrays are not one-dimensional real numbers, are empty or differ
-        in length, or the model fails `check_layered_model()`.
+        in length, or the values are none of a model (as `NaN` or ``vs >= vp``).
 
     Examples
     --------
@@ -166,7 +165,7 @@ def layered_model(
 
 
 def layered_model_from_profile(
-    depth, vp, vs, *, gradient_step: float, name: str = "seis"
+    depth, vp, vs, *, gradient_step: float | None = None, name: str = "seis"
 ) -> pd.DataFrame:
     """
     A `layered_model()` of a piecewise-linear velocity profile.
@@ -177,9 +176,8 @@ def layered_model_from_profile(
     becomes layers of at most ``gradient_step`` m, each at the velocity at
     its middle (the mean over the layer); two points at different depths
     with the same velocities make one layer, and neighbouring layers with
-    the same velocities are merged. This is how a GrowClust velocity model
-    file and a NonLinLoc ``LAYER`` model with gradients
-    (`seis.io.read_velocity_model()`) become constant layers.
+    the same velocities are merged. `seis.io.read_velocity_model()` makes the
+    layers of a file with gradients in this way.
 
     Parameters
     ----------
@@ -189,9 +187,9 @@ def layered_model_from_profile(
         P velocities at the points (m/s).
     vs : array_like of float
         S velocities at the points (m/s).
-    gradient_step : float
-        Largest thickness (m) of the layers a gradient is cut into;
-        positive.
+    gradient_step : float, optional
+        Largest thickness (m) of the layers a gradient is cut into. Without it a
+        profile with gradients is refused.
     name : str, default "seis"
         The model's name (``attrs["name"]``).
 
@@ -203,17 +201,24 @@ def layered_model_from_profile(
     Raises
     ------
     ValueError
-        If ``gradient_step`` is not positive, the arrays are empty or of
-        different lengths, or the depths decrease.
+        If the profile has gradients and ``gradient_step`` is not given,
+        ``gradient_step`` is not positive, the arrays are empty or of
+        different lengths, a point is not finite with 0 < vs < vp, or the
+        depths decrease.
     """
     depth, vp, vs = (
         _floats(np.atleast_1d(np.asarray(v)), n)
         for v, n in zip((depth, vp, vs), ("depth", "vp", "vs"), strict=True)
     )
-    if not gradient_step > 0:
+    if gradient_step is not None and not gradient_step > 0:
         raise ValueError(f"gradient_step: must be positive, got {gradient_step}")
     if not (len(depth) == len(vp) == len(vs)) or len(depth) == 0:
         raise ValueError("depth, vp and vs must be non-empty and equally long")
+    bad = ~(np.isfinite([depth, vp, vs]).all(axis=0) & (vs > 0) & (vs < vp))
+    if bad.any():
+        raise ValueError(
+            f"point {np.argmax(bad) + 1} of the profile must be finite with 0 < vs < vp"
+        )
     if np.any(np.diff(depth) < 0):
         raise ValueError("profile depths must not decrease")
     tops, layer_vp, layer_vs = [], [], []
@@ -221,9 +226,11 @@ def layered_model_from_profile(
         z1, z2 = depth[k], depth[k + 1]
         if z2 == z1:
             continue  # an interface
-        n = max(1, int(np.ceil((z2 - z1) / gradient_step - 1e-9)))
-        if vp[k] == vp[k + 1] and vs[k] == vs[k + 1]:
-            n = 1
+        n = 1
+        if vp[k] != vp[k + 1] or vs[k] != vs[k + 1]:
+            if gradient_step is None:
+                raise ValueError(_GRADIENTS)
+            n = max(1, int(np.ceil((z2 - z1) / gradient_step - 1e-9)))
         # Mean velocity of each sublayer: the linear profile at its middle.
         frac = (np.arange(n) + 0.5) / n
         tops.extend(z1 + (z2 - z1) * np.arange(n) / n)
@@ -328,21 +335,7 @@ def density_from_vp(vp):
 
 
 def is_layered(model) -> TypeGuard[pd.DataFrame]:
-    """
-    Whether ``model`` is a table, as 1D models are.
-
-    The table is not yet checked (see `check_layered_model()`).
-
-    Parameters
-    ----------
-    model : object
-        Anything.
-
-    Returns
-    -------
-    bool
-        True for a `pandas.DataFrame`.
-    """
+    """Whether ``model`` is a table, as 1D models are (not yet checked)."""
     return isinstance(model, pd.DataFrame)
 
 
@@ -362,10 +355,7 @@ def _layers(model) -> pd.DataFrame:
         )
     if _PROFILE_COLUMN in model.columns:
         raise ValueError(
-            f"a table with a column {_PROFILE_COLUMN} is a TauP profile, whose "
-            "velocities are linear between its points, not a model of constant "
-            "layers: seis.core.velocity.layered_model_from_profile() cuts it into "
-            "layers"
+            f"a table with a column {_PROFILE_COLUMN} is a TauP profile: {_GRADIENTS}"
         )
     return model
 
@@ -387,36 +377,18 @@ def _check_density(density: np.ndarray, name: str = "density") -> None:
 
 def check_layered_model(model) -> pd.DataFrame:
     """
-    Check a 1D velocity model and return it.
-
-    A 1D model is a table with the columns ``depth``, ``vp`` and ``vs``,
+    A 1D model, checked: a table with the columns ``depth``, ``vp`` and ``vs``,
     optionally ``density``, ``qp`` and ``qs``, at least one layer, finite
     values (``qp`` and ``qs`` may be ``inf``), strictly increasing depths,
     positive properties, ``vs`` below ``vp``, and somewhere a ``vp`` of 50 m/s
     or more (less is a model in km/s) and a ``density`` of 50 kg/m³ or more
-    (less is one in g/cm³). Depths in km cannot be told from
-    thin layers and are not refused. Other columns are ignored,
-    but one named ``discontinuity`` makes the table a TauP profile, which is
-    refused.
+    (less is one in g/cm³). Depths in km cannot be told from thin layers and are
+    not refused.
 
-    Parameters
-    ----------
-    model : pandas.DataFrame
-        The model to check.
-
-    Returns
-    -------
-    pandas.DataFrame
-        A new table of these columns, float64 and in this order, with rows
-        numbered from 0 and ``attrs["name"]`` (``"seis"`` if ``model`` has no
-        name).
-
-    Raises
-    ------
-    TypeError
-        If ``model`` is not a table.
-    ValueError
-        Saying what is wrong, if the table is not a valid 1D model.
+    The result is a new table of these columns, float64 and in this order, with
+    rows numbered from 0 and ``attrs["name"]`` (``"seis"`` if ``model`` has no
+    name). ``TypeError`` for anything but a table, ``ValueError`` for another
+    fault.
     """
     model = _layers(model)
     names = [c for c in (*_LAYER_COLUMNS, *_OPTIONAL_LAYER_COLUMNS) if c in model]
@@ -465,32 +437,8 @@ def _floats(values: np.ndarray, name: str) -> np.ndarray:
 
 
 def check_velocity_model(model, *, cubic: bool = False) -> pd.DataFrame | Spool:
-    """
-    Check a 1D or a 3D velocity model and return it.
-
-    A table is checked by `check_layered_model()`, a spool of grids by
-    `check_velocity_grid()`.
-
-    Parameters
-    ----------
-    model : pandas.DataFrame or seis.Spool
-        A 1D model (`layered_model()`) or a 3D model (`velocity_grid()`).
-    cubic : bool, default False
-        Passed to `check_velocity_grid()` for a 3D model: require equal
-        spacings on all axes. Not used for a 1D model.
-
-    Returns
-    -------
-    pandas.DataFrame or seis.Spool
-        The model, as the check of its kind returns it.
-
-    Raises
-    ------
-    TypeError
-        If ``model`` is neither.
-    ValueError
-        Saying what is wrong, if it is not a valid model.
-    """
+    """A 1D or 3D model as `check_layered_model()` or `check_velocity_grid()`
+    (which takes ``cubic``) returns it; ``TypeError`` if it is neither."""
     if is_layered(model):
         return check_layered_model(model)
     if _is_3d(model):
@@ -523,35 +471,10 @@ def _velocity_at(model: pd.DataFrame, depth, wave: str) -> np.ndarray:
 def layer_nodes(
     model: pd.DataFrame, bottom: float, wave: str = "P"
 ) -> tuple[np.ndarray, np.ndarray]:
-    """
-    The layers of a 1D model as the points of a piecewise-linear profile.
-
-    Such profiles are used by programs that interpolate between points.
-    Interfaces appear as two points at the same depth; the half-space extends
-    to ``bottom``.
-
-    Parameters
-    ----------
-    model : pandas.DataFrame
-        A 1D velocity model (checked by `check_layered_model()`).
-    bottom : float
-        Depth in m the half-space extends to; must be below its top.
-    wave : str, default "P"
-        ``"P"`` or ``"S"`` (case-insensitive): the velocities to use.
-
-    Returns
-    -------
-    depth : numpy.ndarray
-        Depths of the points in m, a new array.
-    velocity : numpy.ndarray
-        Velocities of the points in m/s, a new array.
-
-    Raises
-    ------
-    ValueError
-        If ``bottom`` is not below the top of the half-space, the model is
-        not valid or ``wave`` is not P or S.
-    """
+    """The layers of a 1D model as the depths (m) and velocities (m/s) of a
+    profile that is linear between points, for programs that interpolate: an
+    interface is two points at one depth, and the half-space extends to
+    ``bottom`` (m, below its top)."""
     return _nodes(check_layered_model(model), bottom, wave)
 
 
@@ -570,32 +493,9 @@ def _nodes(model: pd.DataFrame, bottom: float, wave: str):
 
 
 def velocity_at(model: pd.DataFrame, depth, wave: str = "P") -> np.ndarray:
-    """
-    The P or S velocity of a 1D model at the given depths.
-
-    The velocity at a depth is that of the layer whose top is the deepest above
-    or at it; depths above the model take the first layer's velocity.
-
-    Parameters
-    ----------
-    model : pandas.DataFrame
-        A 1D velocity model (checked by `check_layered_model()`).
-    depth : float or array_like
-        Depth(s) in m.
-    wave : str, default "P"
-        ``"P"`` or ``"S"`` (case-insensitive): the velocity to return.
-
-    Returns
-    -------
-    numpy.ndarray or numpy.float64
-        The velocities in m/s, of the shape of ``depth``; a scalar for a
-        scalar ``depth``.
-
-    Raises
-    ------
-    ValueError
-        If the model is not valid or ``wave`` is not P or S.
-    """
+    """The velocity (m/s) of ``wave`` (``"P"`` or ``"S"``) of a 1D model at a
+    depth (m) or an array of them: that of the layer whose top is the deepest
+    above or at it, and above the model that of the first layer."""
     return _velocity_at(check_layered_model(model), depth, wave)
 
 
@@ -612,7 +512,7 @@ def layered_to_grid(
     Parameters
     ----------
     model : pandas.DataFrame
-        A 1D velocity model (checked by `check_layered_model()`).
+        A 1D velocity model.
     x : array_like
         Evenly spaced x node coordinates in m.
     y : array_like
@@ -737,8 +637,7 @@ def velocity_grid(vp, vs=None, *, x, y, depth, projection, spacing=None) -> Spoo
     -------
     seis.Spool
         A grid of ``vp`` (and one of ``vs``) on the dims ``("x", "y",
-        "depth")`` (see `seis.core.grid`), named by their attr ``quantity``
-        and checked by `check_velocity_grid()`.
+        "depth")`` (see `seis.core.grid`), named by their attr ``quantity``.
 
     Raises
     ------
@@ -775,34 +674,13 @@ def grids_of(model: Spool) -> dict[str, Patch]:
 
 
 def check_velocity_grid(model, *, cubic: bool = False) -> Spool:
-    """
-    Check a 3D velocity model and return it.
-
-    A 3D model is a spool of a ``vp`` and an optional ``vs`` grid
-    (`seis.core.grid.check_grid()`, grid type ``VELOCITY_METERS`` or
-    ``VELOCITY``, both m/s), named by their attr ``quantity``, of one
-    geometry and one projection, with finite positive velocities, ``vs``
-    below ``vp`` and a ``vp`` of 50 m/s or more somewhere (less is a model in
-    km/s).
-
-    Parameters
-    ----------
-    model : seis.Spool
-        The model to check.
-    cubic : bool, default False
-        Require all three spacings to be equal (NonLinLoc's travel-time
-        solvers need cubic cells).
-
-    Returns
-    -------
-    seis.Spool
-        ``model`` itself.
-
-    Raises
-    ------
-    ValueError
-        Saying what is wrong, also if ``model`` is not a spool.
-    """
+    """``model`` itself if it is a valid 3D model, else a ``ValueError``: a
+    spool of a ``vp`` and an optional ``vs`` grid (`seis.core.grid.check_grid()`,
+    grid type ``VELOCITY_METERS`` or ``VELOCITY``, both m/s), named by their
+    attr ``quantity``, of one geometry and one projection, with finite positive
+    velocities, ``vs`` below ``vp`` and a ``vp`` of 50 m/s or more somewhere
+    (less is a model in km/s); with ``cubic`` also of equal spacings, which
+    NonLinLoc's travel-time solvers need."""
     if not isinstance(model, Spool):
         raise ValueError(
             "a 3D velocity model is a seis.Spool of vp (and vs) grids, as "
@@ -834,26 +712,9 @@ def check_velocity_grid(model, *, cubic: bool = False) -> Spool:
 
 
 def require_1d(velocity_model, program: str, alternative: str) -> None:
-    """
-    Refuse a 3D velocity model given to a program that supports 1D models only.
-
-    Anything but a spool, as 3D models are, passes; the program checks it.
-
-    Parameters
-    ----------
-    velocity_model : object
-        The velocity model given to the program.
-    program : str
-        The program's name, which starts the error message.
-    alternative : str
-        What to use instead, which ends the error message.
-
-    Raises
-    ------
-    ValueError
-        ``"<program> supports 1D velocity models only; <alternative>"`` for a
-        3D model.
-    """
+    """Refuse a 3D model given to a ``program`` (its name) that takes layers
+    only; ``alternative`` says what to do instead. The program checks anything
+    else."""
     if _is_3d(velocity_model):
         raise ValueError(f"{program} supports 1D velocity models only; {alternative}")
 
@@ -863,9 +724,7 @@ def _read_1d(velocity_model, program: str, alternative: str):
     checked; a 3D model is refused (`require_1d()`)."""
     from seis.io import as_velocity_model
 
-    model = as_velocity_model(velocity_model, program=program, only_1d=alternative)
-    require_1d(model, program, alternative)
-    return model
+    return as_velocity_model(velocity_model, program=program, only_1d=alternative)
 
 
 def _checked_1d(velocity_model, program: str, alternative: str) -> pd.DataFrame:

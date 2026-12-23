@@ -36,7 +36,7 @@ from growclust_helpers import COMMENT, read_vzmodel, with_arrays
 from obspy import UTCDateTime
 from shared import make_synthetic, requires_reference
 
-from seis.core import to_obspy
+from seis.core import to_catalog
 from seis.core.velocity import layered_model
 from seis.locate import catalog_differential_times
 from seis.locate.growclust import io, relocate
@@ -89,7 +89,7 @@ def dataset():
         depth_range=(6000.0, 10000.0),
         seed=21,
     )
-    ds.catalog = to_obspy(ds.catalog)
+    ds.catalog = to_catalog(ds.catalog)
     for event in ds.catalog:
         o = event.preferred_origin()
         o.latitude, o.longitude = round(o.latitude, 6), round(o.longitude, 6)
@@ -203,7 +203,7 @@ def test_events_without_a_depth_are_left_out_by_both(dataset):
     """An event without a depth takes part in neither program: the others
     relocate alike, and it is returned unchanged. Before, the reference
     wrapper gave the original a depth of 0."""
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     cat[3].preferred_origin().depth = None
     ds = dataclasses.replace(dataset, catalog=cat)
     kw, noise, tol = CASES["defaults"]
@@ -375,15 +375,14 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     stations = io.read_stlist_inputs(tmp_path / "stlist.txt", fmt=2)
     datum = stations["elevation"].mean()
     assert datum == 1000.0
+    model_in = read_vzmodel(
+        tmp_path / "vzmodel.txt", vp_vs_ratio=float((model.vp / model.vs).mean())
+    )  # (depths below the datum)
     out, results = with_arrays(
         relocate,
         io.read_evlist_inputs(tmp_path / "evlist.txt", fmt=1),
         stations,
-        read_vzmodel(
-            tmp_path / "vzmodel.txt",
-            datum=datum,
-            vp_vs_ratio=float((model.vp / model.vs).mean()),
-        ),
+        model_in.assign(depth=model_in["depth"] - datum),
         differential_times=io.read_xcordat_inputs(
             tmp_path / "xcordata.txt", tdif_fmt=12
         ),
@@ -517,7 +516,9 @@ def test_example_from_files(tmp_path):
         relocate,
         io.read_evlist_inputs(EXAMPLE / "IN/evlist.txt", fmt=1),
         io.read_stlist_inputs(EXAMPLE / "IN/stlist.txt", fmt=1),
-        read_vzmodel(EXAMPLE / "IN/vzmodel.txt", vp_vs_ratio=1.732),
+        read_vzmodel(
+            EXAMPLE / "IN/vzmodel.txt", vp_vs_ratio=1.732, gradient_step=250.0
+        ),
         differential_times=io.read_xcordat_inputs(xcor, tdif_fmt=12),
         **SSPRINGS,
     )

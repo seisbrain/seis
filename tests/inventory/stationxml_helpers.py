@@ -173,7 +173,7 @@ def read(data, reader=obspy.read_inventory):
     """The inventory ``reader`` reads from StationXML, without warnings."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return reader(io.BytesIO(data), format="STATIONXML")
+        return reader(io.BytesIO(data), "STATIONXML")
 
 
 def infoset(node) -> tuple:

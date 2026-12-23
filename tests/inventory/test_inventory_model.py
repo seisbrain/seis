@@ -612,8 +612,8 @@ def test_written_by_seis_io(tmp_path):
     inv = read_inventory(TWO)
     sio.write_stations(inv, tmp_path / "a.xml")
     assert (tmp_path / "a.xml").read_bytes() == inv._text()
-    sio.write_stations(inv, tmp_path / "a.txt", format="STATIONTXT")
-    sio.write_stations(inv.to_obspy(), tmp_path / "b.txt", format="STATIONTXT")
+    sio.write_stations(inv, tmp_path / "a.txt", file_format="STATIONTXT")
+    sio.write_stations(inv.to_obspy(), tmp_path / "b.txt", file_format="STATIONTXT")
     assert (tmp_path / "a.txt").read_text() == (tmp_path / "b.txt").read_text()
 
 
@@ -668,7 +668,7 @@ def test_values_obspy_warns_of(tmp_path):
 def test_files_left_to_obspy(tmp_path, monkeypatch):
     want = obspy.read_inventory()
     want.write(tmp_path / "stations.txt", format="STATIONTXT")
-    named = read_inventory(tmp_path / "stations.txt", format="STATIONTXT")
+    named = read_inventory(tmp_path / "stations.txt", file_format="STATIONTXT")
     found = read_inventory(tmp_path / "stations.txt")
     pd.testing.assert_frame_equal(named.stations, found.stations)
     assert set(named.stations["station"]) == {s.code for n in want for s in n}
@@ -676,10 +676,10 @@ def test_files_left_to_obspy(tmp_path, monkeypatch):
     assert latin != TWO
     assert _ids(read_inventory(latin)) == _ids(read_inventory(TWO))
     with pytest.raises(ValueError, match="not readable as SC3ML"):
-        read_inventory(TWO, format="SC3ML")
+        read_inventory(TWO, file_format="SC3ML")
     monkeypatch.setattr("seis.io._obspy.installed", lambda: False)
     with pytest.raises(ValueError, match=r"not StationXML, which .*not installed"):
-        read_inventory(TWO, format="SC3ML")
+        read_inventory(TWO, file_format="SC3ML")
     with pytest.raises(ValueError, match=r"stations.txt: not StationXML.*not inst"):
         read_inventory(tmp_path / "stations.txt")
     with pytest.raises(ValueError, match=r"<bytes>: unsupported .*not installed"):
@@ -703,7 +703,7 @@ def test_files_that_cannot_be_read(tmp_path, read_file):
             read_file(path)
         assert "not installed" not in str(error.value)
     with pytest.raises(ValueError, match=r"file.xml: not readable as NONE|unknown"):
-        read_file(path, format="NONE")
+        read_file(path, "NONE")
 
 
 def test_responses_that_cannot_be_evaluated():

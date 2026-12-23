@@ -363,7 +363,7 @@ def test_catalogs(kind):
     picks = noted.picks
     picks["comments"] = [("checked", *c) for c in picks["comments"]]
     noted = noted.replace(picks=picks)
-    noted = {"obspy": T.to_obspy, "pydantic": T.to_pydantic}.get(kind, lambda t: t)(
+    noted = {"obspy": T.to_catalog, "pydantic": T.to_pydantic}.get(kind, lambda t: t)(
         noted
     )
     again = T.to_tables(pick.polarity(flipped, noted, overwrite=True)).picks
@@ -421,7 +421,7 @@ def test_catalog_unchanged_and_references():
     two.events.append(obspy.core.event.Event())
     measured = pick.polarity(st_, two)
     assert measured[1] is not two[1]
-    assert T.to_obspy(measured)[1] == two[1]
+    assert T.to_catalog(measured)[1] == two[1]
     assert two[0].picks[0].polarity is None
     # Picks sharing an id: the tables hold the first, which alone changes.
     dup = catalog_of(st_)

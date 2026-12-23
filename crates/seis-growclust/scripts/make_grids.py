@@ -29,7 +29,10 @@ lat0, lon0 = float(d["lat0"]), float(d["lon0"])
 proj = Projection.from_proj("tmerc", "WGS84", lat0, lon0, 0.0)
 sx, sy = (v / 1e3 for v in proj.to_xy(d["slat"], d["slon"]))
 model = sio.read_velocity_model(
-    f"{ds}/IN/vzmodel.txt", format="growclust.vzmodel", vp_vs_ratio=1.732
+    f"{ds}/IN/vzmodel.txt",
+    file_format="growclust.vzmodel",
+    vp_vs_ratio=1.732,
+    gradient_step=250.0,
 )
 # seis takes and gives m, the files and this script km
 rows = taup.travel_time_table(

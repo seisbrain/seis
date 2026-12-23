@@ -755,7 +755,7 @@ class TestRoundTrip:
                     if n not in schema.AXIS_FIELDS
                 }
             )
-        direct = T.to_obspy(tables)
+        direct = T.to_catalog(tables)
         via = T.to_pydantic(tables).to_obspy()
         for a, b in zip(direct.events, via.events, strict=True):
             assert a.picks == b.picks
@@ -770,7 +770,7 @@ class TestRoundTrip:
         assert sc.Catalog.model_validate(dumped).model_dump() == dumped
 
     def test_obspy_arrival_finds_pick(self, full_tables):
-        cat = T.to_obspy(full_tables)
+        cat = T.to_catalog(full_tables)
         event = cat.events[0]
         arrival = event.preferred_origin().arrivals[0]
         assert arrival.pick_id.get_referred_object() is event.picks[0]
@@ -806,7 +806,7 @@ class TestRoundTrip:
         t = T.to_tables(ev.Catalog())
         assert all(len(df) == 0 for df in t.as_dict().values())
         assert len(T.to_pydantic(t).events) == 0
-        assert len(T.to_obspy(t).events) == 0
+        assert len(T.to_catalog(t).events) == 0
 
     def test_missing_values(self):
         event = ev.Event(picks=[ev.Pick()], origins=[ev.Origin()])
@@ -814,7 +814,7 @@ class TestRoundTrip:
         assert t.picks["network"].iloc[0] == "" and pd.isna(t.picks["time"].iloc[0])
         assert np.isnan(t.origins["latitude"].iloc[0])
         assert pd.isna(t.origins["time_fixed"].iloc[0])
-        back = T.to_obspy(t).events[0]
+        back = T.to_catalog(t).events[0]
         assert back.picks[0].waveform_id is None
         assert back.origins[0].quality is None and back.origins[0].time is None
 
@@ -990,17 +990,14 @@ class TestMappingInput:
         assert pd.isna(t.origins["time_fixed"].iloc[1])
         assert t.origins["preferred"].tolist() == [False, True]
 
-    def test_repr_and_copy(self, full_tables):
+    def test_repr(self, full_tables):
         assert "picks=9" in repr(full_tables)
-        c = full_tables.copy()
-        assert c is not full_tables and c.picks is not full_tables.picks
-        pd.testing.assert_frame_equal(c.picks, full_tables.picks)
 
     def test_tables_are_fresh_copies(self, full_tables):
         """Each access gives a new frame: editing one, ``.loc`` writes
         included, leaves the tables as they were, and editing a frame
         after building tables of it does not reach them."""
-        t = full_tables.copy()
+        t = full_tables
         before = {k: v.copy(deep=True) for k, v in t.as_dict().items()}
         picks = t.picks
         assert picks is not t.picks
@@ -1126,7 +1123,7 @@ class TestResults:
             [origins["resource_id"].iloc[0]] * 2 + [origins["resource_id"].iloc[1]] * 3
         )
         assert out.arrivals["time_residual"].tolist() == [0.1, 0.2, 0.3, 0.4, 0.5]
-        cat = T.to_obspy(out)
+        cat = T.to_catalog(out)
         assert [len(e.picks) for e in cat] == [2, 3]
         assert (
             cat[1].preferred_origin().arrivals[2].pick_id.id
@@ -1209,11 +1206,12 @@ class TestResults:
         assert len(full_tables.origins) == 9
 
     def test_attach_leaves_the_tables(self, full_tables):
-        t = full_tables.copy()
-        before = t.copy()
+        t = full_tables
+        before = t.as_dict()
         out = T.attach(t, _results(t))
         assert out is not t and len(out.origins) == 12
-        assert_tables_equal(t, before)
+        for name, table in t.as_dict().items():
+            pd.testing.assert_frame_equal(table, before[name])
 
     def test_attach_errors(self, full_tables):
         with pytest.raises(ValueError, match="unknown tables"):
@@ -1262,7 +1260,7 @@ class TestResults:
         before = len(full_tables.events["station_magnitudes"].iloc[0])
         out = T.attach(full_tables, results)
         assert len(out.events["station_magnitudes"].iloc[0]) == before + 2
-        cat = T.to_obspy(out)
+        cat = T.to_catalog(out)
         event = cat[0]
         mag = event.magnitudes[-1]
         target = mag.station_magnitude_contributions[1].station_magnitude_id
@@ -1316,7 +1314,7 @@ class TestResults:
 
     @pytest.mark.parametrize("kind", ["pydantic", "obspy", "tables"])
     def test_output_results_leaves_the_input(self, full_tables, kind):
-        source = as_kind(T.to_obspy(full_tables), kind)
+        source = as_kind(T.to_catalog(full_tables), kind)
         before = copy.deepcopy(source)
         out = T.output_results(source, T.to_tables(source), _results(full_tables))
         assert out is not source
@@ -1582,7 +1580,7 @@ class TestAttachEdgeCases:
         assert not t.origins["preferred"].any()
 
     def test_copied_obspy_event_owns_its_id(self, full_tables):
-        source = T.to_obspy(full_tables)
+        source = T.to_catalog(full_tables)
         results = {k: v.iloc[:1] for k, v in _results(full_tables).items()}
         out = T.output_results(source, full_tables, results)
         assert out.events[0].resource_id.get_referred_object() is out.events[0]
@@ -1634,7 +1632,7 @@ class TestFidelity:
         cat = rich_catalog(3)
         back = as_kind(T.to_tables(cat), output)
         if output == "obspy":
-            back = sc.Catalog.model_validate(T.to_obspy(back))
+            back = sc.Catalog.model_validate(T.to_catalog(back))
         assert _events_lost(cat, back) == EVENT_LOSSES
         if output == "pydantic":
             assert lost_fields(cat, back) == set(schema.UNREPRESENTED)
@@ -1646,7 +1644,7 @@ class TestFidelity:
         before = sc.Catalog.model_validate(full)
         built = as_kind(T.to_tables(full), output)
         if output == "obspy":
-            after = sc.Catalog.model_validate(T.to_obspy(built))
+            after = sc.Catalog.model_validate(T.to_catalog(built))
         else:
             after = built
         if output == "pydantic":  # (ObsPy's extra, which validation drops)
@@ -1724,7 +1722,7 @@ class TestOwnFields:
             np.testing.assert_equal(t.arrivals["takeoff_azimuth"].to_numpy(), [want])
 
     def test_quakeml_round_trip(self, tmp_path):
-        out = T.to_obspy(T.to_tables(_arrival_event(_own(12.5))))
+        out = T.to_catalog(T.to_tables(_arrival_event(_own(12.5))))
         path = tmp_path / "own.xml"
         out.write(str(path), format="QUAKEML")
         assert schema.NAMESPACE in path.read_text()
@@ -1737,7 +1735,7 @@ class TestOwnFields:
         pyd = T.to_pydantic(t)
         texts = [c.text for c in pyd.events[0].origins[0].arrivals[0].comments]
         assert texts == ["kept", "seis:takeoff_azimuth=12.5"]
-        obs = T.to_obspy(pyd)
+        obs = T.to_catalog(pyd)
         arrival = obs[0].origins[0].arrivals[0]
         assert [c.text for c in arrival.comments] == ["kept"]
         assert arrival.extra.takeoff_azimuth.value == 12.5
@@ -1760,7 +1758,7 @@ class TestOwnFields:
         # as extra.
         pyd = T.to_pydantic(both).origins[0].arrivals[0]
         assert [c.text for c in pyd.comments] == ["seis:takeoff_azimuth=3.0"]
-        obs = T.to_obspy(T.to_pydantic(_arrival_event(comments=texts)))
+        obs = T.to_catalog(T.to_pydantic(_arrival_event(comments=texts)))
         arrival = obs.origins[0].arrivals[0]
         assert arrival.extra.takeoff_azimuth.value == 7.0
         assert [c.text for c in arrival.comments] == texts[1:]
@@ -1773,7 +1771,7 @@ class TestOwnFields:
         texts = ["seis:takeoff_azimuth=nan", *bad, "seis:takeoff_azimuth=10"]
         event = _arrival_event(comments=texts)
         pyd = T.to_pydantic(event)
-        obs = T.to_obspy(pyd)
+        obs = T.to_catalog(pyd)
         arrival = obs.origins[0].arrivals[0]
         assert [c.text for c in arrival.comments] == bad
         for kind in (event, pyd, obs, T.to_pydantic(obs)):
@@ -1783,7 +1781,7 @@ class TestOwnFields:
         # A NaN extra leaves the comment's number.
         mixed = _arrival_event(_own("north"), comments=texts[-1:])
         assert T.to_tables(mixed).arrivals["takeoff_azimuth"].tolist() == [10.0]
-        arrival = T.to_obspy(T.to_pydantic(mixed)).origins[0].arrivals[0]
+        arrival = T.to_catalog(T.to_pydantic(mixed)).origins[0].arrivals[0]
         assert arrival.extra.takeoff_azimuth.value == 10.0
 
     def test_origin_and_mechanism_fields_of_every_kind(self, tmp_path):
@@ -1811,7 +1809,7 @@ class TestOwnFields:
         assert [c.text for c in pyd.events[0].origins[0].comments] == [
             "seis:cluster=3.0"
         ]
-        obs = T.to_obspy(pyd)
+        obs = T.to_catalog(pyd)
         assert obs[0].focal_mechanisms[0].extra.quality.value == "B"
         assert obs[0].focal_mechanisms[0].comments == []
         path = tmp_path / "own.xml"
@@ -1836,7 +1834,7 @@ class TestOwnFields:
             event_id=t.events["event_id"], resource_id="smi:local/fm", **axes
         )
         t = t.replace(focal_mechanisms=fm)
-        cat = T.to_obspy(t)
+        cat = T.to_catalog(t)
         mechanism = cat[0].focal_mechanisms[0]
         assert mechanism.principal_axes is None
         assert mechanism.extra.t_azimuth.value == 10.0
@@ -1844,7 +1842,7 @@ class TestOwnFields:
         cat.write(str(path), format="QUAKEML", validate=True)
         # T and P complete: QuakeML holds them, an N without length is own.
         full = fm.assign(t_length=1.0, p_length=-1.0, n_length=n_length)
-        both = T.to_obspy(t.replace(focal_mechanisms=full))
+        both = T.to_catalog(t.replace(focal_mechanisms=full))
         held = both[0].focal_mechanisms[0]
         assert held.principal_axes.t_axis.length == 1.0
         assert (held.principal_axes.n_axis is None) == np.isnan(n_length)
@@ -1869,7 +1867,7 @@ class TestCrossKind:
         cat = rich_catalog(3)
         t = T.to_tables(cat)
         results = _one_origin(t, t.events["event_id"][:1])
-        out = T.to_obspy(T.output_results(cat, t, results))
+        out = T.to_catalog(T.output_results(cat, t, results))
         assert isinstance(out, ev.Catalog) and len(cat.events[0].origins) == 3
         back = sc.Catalog.model_validate(out)
         # Untouched events (with moment tensors, station magnitudes, ...)
@@ -2086,7 +2084,9 @@ class TestResultFields:
         with pytest.raises(ValueError, match="new origins without a time"):
             T.output_results(source, full_tables, {"origins": rows})
         # ObsPy and the tables take it.
-        out = T.to_obspy(T.output_results(full_tables, full_tables, {"origins": rows}))
+        out = T.to_catalog(
+            T.output_results(full_tables, full_tables, {"origins": rows})
+        )
         assert out.events[0].origins[-1].time is None
 
 
@@ -2117,7 +2117,7 @@ class TestTimeRange:
         assert t.events["creation_time"].isna().all()
         assert t.origins["time"].isna().all() and t.picks["time"].isna().all()
         assert len(t.arrivals) == 1
-        assert T.to_obspy(t)[0].origins[0].time is None
+        assert T.to_catalog(t)[0].origins[0].time is None
         with pytest.warns(EventSkippedWarning, match="origins without a time"):
             assert not T.to_pydantic(t).events
 
@@ -3114,11 +3114,11 @@ def test_relink_with_random_sharing(rnd):
 
 
 def test_copies_and_attached_tables_own_their_frames():
-    """A copy (``copy()``, ``copy.copy``, `attach()`) holds frames of its
+    """A copy (``copy.copy``, `attach()`) holds frames of its
     own: tables replaced from it leave it and the original as they were."""
     t = T.EventTables(picks=pd.DataFrame({"event_id": ["e"], "time": [0.0]}))
     new = T.attach(t, {})
-    for other in (t.copy(), new, copy.copy(t)):
+    for other in (new, copy.copy(t)):
         assert vars(other) is not vars(t)
         picks = other.picks
         picks.loc[0, "station"] = "CHANGED"
@@ -3132,7 +3132,7 @@ class TestImmutableAndReplace:
     """Event tables cannot be changed; `replace()` gives new ones."""
 
     def test_nothing_can_be_assigned_or_deleted(self, full_tables):
-        t = full_tables.copy()
+        t = full_tables
         with pytest.raises(AttributeError, match=r"tables\.replace\(picks=\.\.\.\)"):
             t.picks = t.picks
         with pytest.raises(AttributeError, match="immutable"):

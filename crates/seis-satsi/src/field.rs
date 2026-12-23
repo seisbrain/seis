@@ -173,7 +173,7 @@ pub(crate) struct Field {
     /// How many neighbours each group has.
     degree: Vec<f64>,
     /// The first group of those that each one is connected with.
-    region: Vec<usize>,
+    pub(crate) region: Vec<usize>,
 }
 
 impl Field {

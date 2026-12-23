@@ -14,7 +14,7 @@ use seis_core::rng::Rng;
 use seis_core::tensor::Axis;
 
 use crate::field::{Field, Groups, Trial};
-use crate::planes::{instability, probability};
+use crate::planes::{instability, plane_spread, probability};
 use crate::stress::{Elements, Products, Stress, add, elements, half_circle, products};
 
 /// Most mechanisms of a call.
@@ -179,6 +179,10 @@ pub struct GroupStress {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Output {
     pub stress: GroupStress,
+    /// How far (degrees) the faults are from having one direction
+    /// ([`plane_spread`]): if they have, the stress can be tens of degrees wrong, and
+    /// the uncertainties do not show it.
+    pub plane_spread: f64,
     pub planes: Planes,
     /// The stress of each sample: first the mechanisms themselves, on their
     /// more probable planes, then the bootstrap samples.
@@ -200,6 +204,8 @@ pub struct FieldOutput {
     /// For each of `group`, the condition number of all mechanisms that share
     /// in its stress: its own, those of its neighbours, of theirs and so on.
     pub shared_condition_number: Vec<f64>,
+    /// [`Output::plane_spread`] of the same mechanisms.
+    pub shared_plane_spread: Vec<f64>,
 }
 
 /// A mechanism as the inversion uses it.
@@ -216,12 +222,10 @@ pub fn run(mechanisms: &Mechanisms<'_>, params: &Params) -> Result<Output> {
     let field = Field::new(1, vec![]);
     let (mut out, samples) = invert(mechanisms, &vec![0; n], &field, None, params)?;
     let determined = |s: &GroupStress| s.phi.is_finite();
+    let stress = out.stresses.pop().filter(determined);
     Ok(Output {
-        stress: out
-            .stresses
-            .pop()
-            .filter(determined)
-            .ok_or(SatsiError::Undetermined(n))?,
+        stress: stress.ok_or(SatsiError::Undetermined(n))?,
+        plane_spread: out.shared_plane_spread[0],
         planes: out.planes,
         samples: stresses(&samples, 0),
     })
@@ -368,6 +372,17 @@ fn invert(
         }
     };
     let together = field.together(&sums);
+    let mut faults = vec![Vec::new(); field.n];
+    for ((m, p), g) in mechs.iter().zip(&first).zip(group) {
+        // (a plane that cannot be the fault does not count)
+        let normal = if *p > 0.0 { m.normal } else { m.slip };
+        let other = if *p < 1.0 { m.slip } else { m.normal };
+        faults[field.region[*g]].push([normal, other]);
+    }
+    let spreads: Vec<f64> = faults
+        .par_iter()
+        .map(|planes| plane_spread(planes))
+        .collect();
     Ok((
         FieldOutput {
             stresses: used.par_iter().enumerate().map(average).collect(),
@@ -376,6 +391,7 @@ fn invert(
             trials,
             damping,
             shared_condition_number: used.iter().map(|g| together[*g].1).collect(),
+            shared_plane_spread: used.iter().map(|g| spreads[field.region[*g]]).collect(),
         },
         samples,
     ))

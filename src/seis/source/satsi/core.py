@@ -37,13 +37,29 @@ The ``condition_number`` above which an ``IllConditionedWarning`` says that
 the mechanisms are too alike: the stated uncertainties are then too small.
 """
 
+_MIN_PLANE_SPREAD = 18.0
+"""
+The spread (degrees) of the faults about one direction below which the same
+warning says so. Faults of one direction with errors of 10 degrees have 14;
+random ones, or those close to failure in one stress, seldom less than 18.
+"""
+
 
 def _invert(columns, params: dict[str, Any], **options) -> dict[str, Any]:
     """The binding's result for the ``columns`` of mechanisms, with a warning
     where they are too alike."""
     columns = [np.asarray(x, dtype=np.float64) for x in columns]
     out = _satsi.stress_tensor(*columns, **options, **params)
-    if out["condition_number"] > MAX_CONDITION_NUMBER:
+    spread = out.pop("plane_spread")
+    if spread < _MIN_PLANE_SPREAD:
+        _warn.warn(
+            IllConditionedWarning,
+            "the mechanisms are too alike: their faults have about one direction "
+            f"(within {spread:.0f} degrees), so only events on other faults can "
+            "tell the stress, which may be tens of degrees outside the "
+            "uncertainties",
+        )
+    elif out["condition_number"] > MAX_CONDITION_NUMBER:
         _warn.warn(
             IllConditionedWarning,
             "the mechanisms are too alike, or too few, to determine the stress well "
@@ -158,8 +174,9 @@ def stress_tensor(
     Warns
     -----
     IllConditionedWarning
-        The mechanisms are too alike for the uncertainties to be right
-        (``condition_number`` above `MAX_CONDITION_NUMBER`).
+        The mechanisms are too alike for the uncertainties to be right:
+        their faults have about one direction, or ``condition_number`` is
+        above `MAX_CONDITION_NUMBER`.
 
     Examples
     --------
@@ -305,8 +322,9 @@ def stress_field(
         For events that are left out.
     IllConditionedWarning
         For groups without a stress, and for those whose mechanisms, with
-        those of all groups they are connected with, are too alike
-        (a condition number above `MAX_CONDITION_NUMBER`).
+        those of all groups they are connected with, are too alike: their
+        faults have about one direction, or their condition number is above
+        `MAX_CONDITION_NUMBER`.
 
     Notes
     -----
@@ -320,9 +338,10 @@ def stress_field(
     of the method, so many of them know the stress no better than few. Where a
     group with neighbours has only such, they are drawn, and left out to
     choose the ``damping``, all together. Its uncertainties are then large.
-    Where the faults of all groups have about the same direction, nothing
-    tells the error, and the uncertainties are too small, often without a
-    warning.
+    Where the faults of all groups have about one direction, the
+    uncertainties are too small. A warning says so if the directions are within
+    about 10 degrees. Those that scatter more look like faults close to
+    failure, which give the right stress: look at the nodal planes first.
 
     **Small cells** cost less than one would think, as the damping makes up for
     few mechanisms. Cells that are too large hide changes of the stress within
@@ -378,12 +397,19 @@ def stress_field(
 
     stress = pd.DataFrame(out["stress"])
     names = found.table.iloc[stress.pop("group")].reset_index(drop=True)
-    alike = out["shared_condition_number"] > MAX_CONDITION_NUMBER
     none = stress["phi"].isna().to_numpy()
+    one = ~none & (out["shared_plane_spread"] < _MIN_PLANE_SPREAD)
+    alike = ~none & ~one & (out["shared_condition_number"] > MAX_CONDITION_NUMBER)
     for these, why in (
         (none, "whose mechanisms, with those of their neighbours, determine no stress"),
         (
-            alike & ~none,
+            one,
+            "whose mechanisms, with those of their neighbours, are too alike: their "
+            "faults have about one direction, so only events on other faults can "
+            "tell the stress, which may be tens of degrees outside the uncertainties",
+        ),
+        (
+            alike,
             "whose mechanisms, with those of their neighbours, are too alike, or too "
             "few, to determine the stress well: it may lie outside the uncertainties",
         ),

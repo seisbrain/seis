@@ -46,6 +46,8 @@ with $w_i = 0.5$ and $w_s$ = `instability_weight`. After each update the samples
 
 **Condition number.** The ratio of the largest to the smallest singular value of the equations of all mechanisms, on both nodal planes with the weights $P$ and $1 - P$: the square root of the ratio of the eigenvalues of the normal equations, as [ISOLA's](isola.qmd) is. The unknowns are the parts of the stress along five orthogonal tensors of equal size, so the number does not depend on the coordinates. It is 1 where the planes constrain every part of the stress equally, and grows where their directions are alike.
 
+**Faults of one direction.** A second measure asks whether one plane would do for all faults: the angle between the direction that suits the mechanisms best and the nearer normal of the two nodal planes of each, as the root mean square of its sine. Below 18° a warning says so. The slip has no part in it, so it also works for a whole region in which the stress, and with it the slip, changes from place to place.
+
 **No stress.** Fewer than three different mechanisms do not determine a stress, nor do mechanisms whose slips cancel out, such as each beside its opposite: what remains is rounding error. Both are an error, and a bootstrap sample whose slips cancel out is left out.
 
 ### Many groups at once {#many-groups}
@@ -130,6 +132,23 @@ So a warning means that the uncertainties are most likely wrong, but no warning 
 
 The usual measure of variety, the RMS rotation of the mechanisms from their average (`mech_rms` in pySATSI), was tried first and separates these cases less well: faults close to failure in the stress differ from their average by only 25° to 30° and give the right answer, while faults about two directions can differ by 50° and do not.
 
+#### Faults of one direction {#one-direction}
+
+The condition number misses many groups whose faults have nearly one direction, so the spread of the nodal planes about their best common direction is judged too. The share of 200 groups that warn by either, for 10, 20 and 50 mechanisms with errors of 5° or 10° and either plane given, and in how many of those of 20 the uncertainties hold S1 and S3:
+
+| Faults | Warned: 10 | 20 | 50 | Held (20) |
+|---|---|---|---|---|
+| All in one direction | 100 % | 100 % | 100 % | 2 % |
+| Within about 5° of it | 98 % | 98 % | 100 % | 4 % |
+| Within about 10° | 74 % | 70 % | 63 % | 16 % |
+| Within about 15° | 22 % | 10 % | 4 % | 35 % |
+| Within about 30° | 1 % | 0 % | 0 % | 84 % |
+| Random, or instability above 0.7 or 0.8 | 0 % | 0 % | 0 % | 89 to 92 % |
+| Instability above 0.9 | 10 % | 2 % | 0 % | 92 % |
+| Instability above 0.95 | 41 % | 23 % | 16 % | 96 % |
+
+Faults that scatter by 15° cannot be told from faults that are all close to failure, for which the stress is right. Those are of two families, 60° apart, and halfway between them lies a direction from which each mechanism has a nodal plane only about 15° away. Of the measures tried, among them the length of the mean moment tensor, none caught more than a fifth of the groups of 20 with a scatter of 15° without a false warning for more than 5 % of some kind of varied faults. With three to five mechanisms, 12 to 42 % of the groups of random faults warn as well: so few can have one direction by chance.
+
 ### Fields of stress {#fields}
 
 Fields of 6 by 6 cells of a known stress, with 4 or 20 mechanisms in a cell on average, on faults of random directions, with errors of 10° and either plane given. 40 fields for each row; the error of S1 is the median over the cells, and "held" is the share of the cells whose 95 % uncertainties hold S1, S2 and S3:
@@ -154,15 +173,19 @@ Fields of 6 by 6 cells of a known stress, with 4 or 20 mechanisms in a cell on a
 
 **Cells of one fault.** In fields that turn by 5° from cell to cell, 6 of the 36 cells had 40 mechanisms of one fault, with errors of 5° to 15°, and the others 20 of varied faults. In the cells of one fault, the uncertainties held S1, S2 and S3 in 94 to 98 % of the cases, with an error of S1 of 5° to 14° and an uncertainty of 13° to 28°. Each such cell alone, as in `stress_tensor`, is 35° wrong, and its uncertainty of 3° to 12° holds the truth in 2 to 13 %. This help comes from neighbours with other faults.
 
-**A region of one fault direction.** If every cell has faults of the same direction, all are wrong alike, and the uncertainties do not show it. In 20 such fields for each row, with 20 mechanisms in a cell and a stress that turns by 5° from cell to cell:
+**A region of one fault direction.** If the faults of every cell have about the same direction, all are wrong alike, and the uncertainties do not show it. In 40 fields for each row, with 20 mechanisms in a cell, a stress that turns by 5° from cell to cell, and errors of 5° or 10°:
 
-| Directions of the faults | Held | Error of S1 | Fields with a warning |
+| Faults | Held | Error of S1 | Fields with a warning |
 |---|---|---|---|
-| All the same | 17 to 20 % | 38° | 55 % (errors of 10°) to 100 % (5°) |
-| Within about 15° | 35 to 43 % | 20° to 22° | none |
-| Within about 30° | 70 to 71 % | 8° | none |
+| All in one direction | 18 % | 30° to 37° | 100 % |
+| Within about 5° of it | 18 to 27 % | 30° to 35° | 100 % |
+| Within about 10° | 21 to 34 % | 28° to 30° | 100 % (errors of 5°), none (10°) |
+| Within about 15° | 37 to 42 % | 20° | none |
+| Within about 30° | 69 to 81 % | 5° to 6° | none |
+| Random | 97 to 99 % | 3° | none |
+| Close to failure (instability above 0.7 to 0.95) | 98 to 100 % | 3° to 10° | none |
 
-So no warning does not mean that the faults vary enough. Look at the nodal planes of the whole region first.
+Where the stress is the same in all cells, the damping is stronger and the uncertainties are smaller: with faults within 10° of one direction they held the truth in 0 to 8 % of the cells. So no warning does not mean that the faults vary enough ([why](#one-direction)). Look at the nodal planes of the whole region first.
 
 **Time and memory.** With 24 threads on a machine that was busy with other work, 1200 cells with 10,000 mechanisms took 0.2 s to choose the damping and 2 s with 1000 bootstrap samples, with 0.4 GB of memory at most. 10,000 cells with 20,000 mechanisms took 6 s and 127 s, with 1 GB. Most of the time goes into the samples, and more of it the stronger the damping: for a large grid, try `n_bootstrap=0` or 100 first.
 

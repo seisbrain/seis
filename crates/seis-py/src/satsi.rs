@@ -92,7 +92,8 @@ fn plane_columns(py: Python<'_>, planes: Planes) -> PyResult<Bound<'_, PyDict>> 
 /// ``tensor`` (QuakeML's order, tension positive, ``S1 - S3 = 1``), the axes
 /// (``s1_azimuth``, ``s1_plunge``, ``s1_uncertainty``, ...),
 /// ``shmax_azimuth``, ``phi``, their uncertainties, ``confidence_level``,
-/// ``misfit_angle`` and ``condition_number``, and dicts of the columns of
+/// ``misfit_angle``, ``condition_number`` and ``plane_spread`` (degrees, how far
+/// the faults are from having one direction), and dicts of the columns of
 /// ``planes`` (one row per mechanism) and, with ``samples``, of ``samples``
 /// (one row per sample). ``probabilities`` holds one
 /// ``fault_plane_probability`` per mechanism.
@@ -143,6 +144,7 @@ fn stress_tensor<'py>(
         .put_value("confidence_level", p.confidence_level)?
         .put_value("misfit_angle", s.misfit_angle)?
         .put_value("condition_number", s.condition_number)?
+        .put_value("plane_spread", o.plane_spread)?
         .put_value("planes", plane_columns(py, o.planes)?)?;
     if let Some(columns) = samples {
         let samples = Columns::new(py);
@@ -160,9 +162,10 @@ fn stress_tensor<'py>(
 /// ``damping`` the one that predicts best is taken. A dict of the columns of
 /// ``stress`` (one row per group with mechanisms; the values of
 /// ``stress_tensor``), ``planes`` (one per mechanism) and ``trade_off`` (one
-/// per damping tried), the value ``damping``, and the column
-/// ``shared_condition_number`` (for each row of ``stress``, of the mechanisms
-/// of its group and of all that are connected with it).
+/// per damping tried), the value ``damping``, and the columns
+/// ``shared_condition_number`` and ``shared_plane_spread`` (for each row of
+/// ``stress``, of the mechanisms of its group and of all that are connected
+/// with it).
 #[pyfunction]
 #[pyo3(signature = (
     strike, dip, rake, group, n_groups, neighbors, damping=None, *,
@@ -238,7 +241,8 @@ fn stress_field<'py>(
         .put_value("planes", plane_columns(py, o.planes)?)?
         .put_value("trade_off", trade_off.into_dict())?
         .put_value("damping", o.damping)?
-        .put("shared_condition_number", o.shared_condition_number)?;
+        .put("shared_condition_number", o.shared_condition_number)?
+        .put("shared_plane_spread", o.shared_plane_spread)?;
     let dict = cols.into_dict();
     a.attach(&dict)?;
     Ok(dict)

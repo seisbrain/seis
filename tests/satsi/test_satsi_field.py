@@ -95,7 +95,7 @@ def test_groups_of_ones_own():
 def test_labels_keep_their_kind():
     """Large integers beside a float stay apart, which as floats they would
     not; integers alone are a column of integers."""
-    _, planes, group = field([10, 10, 10], 0)
+    _, planes, group = field([30, 30, 30], 0)
     options = dict(n_bootstrap=0)
     names = np.array([2**60 + 1, 2**60 + 2, 0.5], dtype=object)
     stress, chosen, _ = satsi.stress_field(

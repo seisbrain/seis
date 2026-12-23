@@ -73,9 +73,7 @@ pub(super) fn raised(error: Error) -> PyErr {
             PyFileNotFoundError::new_err(e.to_string())
         }
         Error::Io(e) => PyOSError::new_err(e.to_string()),
-        Error::Unsupported { .. } | Error::Declined { .. } | Error::Undecided { .. } => {
-            unknown(error)
-        }
+        Error::Unsupported { .. } | Error::Declined { .. } => unknown(error),
         Error::NeedsDascore { .. } | Error::Unmerged { .. } => {
             PyNotImplementedError::new_err(error.to_string())
         }

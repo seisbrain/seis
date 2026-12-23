@@ -6,6 +6,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from typing import Self
 
+import numpy as np
+
 from seis._patch import _lanczos, _response
 from seis._patch._coords import _places
 from seis._patch._trace import TraceMethods
@@ -730,6 +732,103 @@ class Processing(ABC):
         self._along("correlate", dim)
         sources = {name: _places(name, at, text=True) for name, at in dim.items()}
         step = _bindings.Step.correlate(sources, samples, lag_dim, normalize, max_lag)
+        return self._run(step)
+
+    @cite("park1998")
+    def dispersion_phase_shift(
+        self,
+        phase_velocities,
+        approx_resolution: float | None = None,
+        approx_freq: tuple[float, float] | None = None,
+        time_dim: str | None = None,
+        distance_dim: str = "distance",
+        source_distance=None,
+        normalize: str | None = "phase",
+        *,
+        direction: str = "increasing",
+    ) -> Self:
+        """
+        Image the dispersion of the waves that travel along a line.
+
+        Each value says how well the channels agree at a frequency once each
+        is shifted by the time a wave of that velocity takes to it: 1 where
+        all do. `seis.surface.pick_dispersion()` reads the curves from it.
+
+        Parameters
+        ----------
+        phase_velocities : array_like of float
+            The velocities to try (m/s), increasing.
+        approx_resolution : float, optional
+            About how far apart the frequencies of the image lie (Hz). By
+            default one over the length of the record, which makes many: give
+            a tenth or so of the lowest frequency.
+        approx_freq : tuple of float, optional
+            The lowest and highest frequency (Hz). By default all below half
+            the sampling rate.
+        time_dim : str, optional
+            The dimension of times: ``time``, or ``lag_time`` where the patch
+            has none.
+        distance_dim : str, default "distance"
+            The dimension along the line, in m where it has no units.
+        source_distance : float or tuple, optional
+            Where on the line the source is, in m where the line has no units,
+            for channels on both sides of it: their distances from it then
+            count.
+        normalize : str or None, default "phase"
+            ``"phase"`` counts every channel alike, by dividing its spectrum
+            by its size. None stacks the spectra as they are; the values then
+            have the size of these.
+        direction : str, default "increasing"
+            Which way the waves travel: to larger distances, to smaller ones
+            (``"decreasing"``), or ``"both"``, the mean of the two images, for
+            waves that come from either end.
+
+        Returns
+        -------
+        Patch or Spool
+            The image, on ``(velocity, frequency)``; further dimensions, as
+            shots, stay in front of these, each with images of its own. Its
+            attrs ``line_length`` and ``line_spacing`` (m), the median step
+            from one channel to the next, tell which wavelengths it can hold,
+            and ``coherence`` whether its values are how well the channels
+            agree.
+
+        Notes
+        -----
+        It is DASCore's image, by its arguments; ``direction`` and these
+        attrs are not DASCore's.
+
+        Only waves along the line have the velocities of the image. One that
+        crosses it at an angle a looks faster by 1 / cos(a).
+
+        Examples
+        --------
+        ```python
+        speeds = np.arange(100.0, 700.0, 2.0)
+        image = shot.dispersion_phase_shift(speeds, approx_freq=(5.0, 50.0))
+        # one image for each half minute of a cable
+        images = cable.chunk(time=30.0).dispersion_phase_shift(
+            speeds, approx_resolution=0.2, approx_freq=(1.0, 20.0), direction="both"
+        )
+        ```
+        """
+        from seis.core._checks import numbers  # (it imports pandas)
+
+        speeds = numbers("phase_velocities", phase_velocities)
+        if (np.diff(speeds) <= 0).any():
+            raise ValueError("phase_velocities: must be increasing")
+        if normalize not in ("phase", None):
+            raise ValueError(f"normalize: must be 'phase' or None, got {normalize!r}")
+        step = _bindings.Step.dispersion_phase_shift(
+            speeds,
+            approx_resolution,
+            approx_freq,
+            time_dim,
+            distance_dim,
+            source_distance,
+            normalize == "phase",
+            direction,
+        )
         return self._run(step)
 
     @cite(*OBSPY, "virtanen2020")

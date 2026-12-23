@@ -549,18 +549,18 @@ def measure(waves, periods, wanted, distance, options, reference) -> SimpleNames
     out.n_wavelengths = time_at / wanted
     out.why[(out.why == "") & (out.n_wavelengths < options.min_wavelengths)] = "near"
     if reference is not None and (out.why == "").any():
-        _phases(out, found, chain, other, ask, distance, reference)
+        _phases(out, found, chain, other, ask, distance, reference, options)
     out.velocity[:, out.why != ""] = np.nan
     return out
 
 
-def _phases(out, found, chain, other, ask, distance, reference) -> None:
+def _phases(out, found, chain, other, ask, distance, reference, options) -> None:
     """Add to the curve ``out`` its phase velocities and how many cycles they are
     from the ``reference``, and whether that settles their number (``settled``)."""
     omega, time, band = found.omega[chain], found.time[chain], found.band[chain]
     # the phase k r, less the turn that the filter's band gives it, unwrapped
     turned = 0.5 * np.arctan(band**2 * _slope(omega, time, band))
-    kr = omega * time - found.phase[chain] + 0.25 * np.pi - turned
+    kr = omega * time - found.phase[chain] + options.source_phase - turned
     step = np.diff(kr) - 0.5 * (time[1:] + time[:-1]) * np.diff(omega)
     kr[1:] -= 2.0 * np.pi * np.cumsum(np.round(step / (2.0 * np.pi)))
     kr = np.interp(ask, omega, kr)

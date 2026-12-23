@@ -92,6 +92,7 @@ The oracle tests (`tests/oracle_tests`) compare each program with its original. 
 | FaultNVC | the same way: `uv venv --python 3.13 ~/faultnvc && uv pip install --python ~/faultnvc hdbscan==0.8.44 numba pandas pyproj scikit-learn matplotlib && curl -LO --output-dir ~/faultnvc https://www.gsj.jp/data/openfile/no0759/FaultNVC_v0.2.0.zip && unzip -d ~/faultnvc ~/faultnvc/FaultNVC_v0.2.0.zip`, then `export SEIS_FAULTNVC_PYTHON=~/faultnvc/bin/python` |
 | etas | an environment of its own with the example data of the release in its folder: `uv venv --python 3.13 ~/etas && uv pip install --python ~/etas etas==4.1.0 && curl -L https://github.com/lmizrahi/etas/archive/refs/tags/4.1.0.tar.gz \| tar xz -C ~/etas etas-4.1.0/input_data`, then `export SEIS_ETAS_PYTHON=~/etas/bin/python` |
 | EQcorrscan | an environment of its own, from conda-forge as PyPI has no wheels: `conda create -p ~/eqcorrscan -c conda-forge eqcorrscan=0.5.2`, then `export SEIS_EQCORRSCAN_PYTHON=~/eqcorrscan/bin/python` |
+| swprocess, SeisLib, NoisePy | an environment of its own, with Python 3.10 for NoisePy: `uv venv --python 3.10 ~/dispersion && uv pip install --python ~/dispersion swprocess==0.3.0 seislib==1.2.1 noisepy-seis==0.9.93`, then `export SEIS_DISPERSION_PYTHON=~/dispersion/bin/python` |
 
 : The originals {tbl-colwidths="[30,70]"}
 

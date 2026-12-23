@@ -15,7 +15,7 @@ from seis.core import _warn
 from seis.core._checks import not_negative, numbers, one_or_each, positive
 from seis.core._params import Defaults
 from seis.core.velocity import _layer_table, layered_model
-from seis.surface import _inversion, _measurement
+from seis.surface import _inversion, _measurement, _picking
 
 DEFAULTS = Defaults(
     {
@@ -25,6 +25,7 @@ DEFAULTS = Defaults(
         "alpha": 50.0,
         "min_snr": 5.0,
         "min_wavelengths": 3.0,
+        "source_phase": np.pi / 4,
         "vs_uncertainty": None,
         "smoothing_length": None,
         "vp_rule": "brocher",
@@ -482,6 +483,7 @@ def measure_dispersion(
     alpha: float | None = None,
     min_snr: float | None = None,
     min_wavelengths: float | None = None,
+    source_phase: float | None = None,
 ) -> pd.DataFrame:
     """
     The dispersion curve of the surface wave in each record.
@@ -537,6 +539,12 @@ def measure_dispersion(
         standard deviation of the noise, after the filter. 0 is no limit.
     min_wavelengths : float, default 3
         The least distance, in wavelengths. 0 is no limit.
+    source_phase : float, default pi/4
+        For the phase velocities of correlations: how far (rad) the wave is
+        ahead of one that left the first station at lag 0. Noise from everywhere
+        has pi/4. An earthquake in line with both stations has 0, and with the
+        default its phase velocities are too low, by an eighth of a wavelength
+        over the distance: 1 to 4 % at 12 to 3 wavelengths.
 
     Returns
     -------
@@ -619,6 +627,10 @@ def measure_dispersion(
     if begin is not None and len(begin) != 2:
         raise ValueError("start: must be a period and a velocity")
     options.start = begin
+    source_phase = float(DEFAULTS.value("source_phase", source_phase))
+    if not np.isfinite(source_phase):
+        raise ValueError(f"source_phase: must be finite, got {source_phase}")
+    options.source_phase = source_phase
     velocities = options.min_velocity, options.max_velocity
     sources = dict(
         catalog=catalog, stations=stations, distance=distance, origin_time=origin_time
@@ -780,4 +792,172 @@ def dispersion_energy(
             **{k: ("record", table[k].to_numpy()) for k in names},
         },
         ("record", "period", "velocity"),
+        {"category": "dispersion", "velocity_type": "group", "wave": found.wave},
     )
+
+
+@cite("park1998")
+def pick_dispersion(
+    image,
+    *,
+    mode: int = 0,
+    guide=None,
+    wave: str | None = None,
+    velocity_type: str | None = None,
+    min_height: float = 0.5,
+    min_wavelength: float | None = None,
+    max_wavelength: float | None = None,
+) -> pd.DataFrame:
+    """
+    The dispersion curve along the strongest ridge of an image.
+
+    Follows the peaks of the image from period to period. The result is what
+    `invert_dispersion()` takes. Draw the curve on the image before you use it.
+
+    Parameters
+    ----------
+    image : seis.Patch, seis.Spool or path
+        Velocity against frequency or period, as `Patch.dispersion_phase_shift()`
+        and `dispersion_energy()` make it, in m/s, Hz and s where it states no
+        units. Other dimensions, such as shots, and the patches of a spool are
+        repeats: their mean is picked. To look for the curve in a part of the
+        image, select it: ``image.select(velocity=(300.0, 600.0))``.
+    mode : int, default 0
+        The mode that the curve is, by your judgement: it goes into the table and
+        changes no pick. The strongest ridge is most often the fundamental mode,
+        0. For a higher one, say with ``guide`` or a part of the image which
+        ridge it is.
+    guide : array_like, optional
+        Points ``(period, velocity)``, in s and m/s, that the curve passes: it is
+        then made of the ridges within about half the width of a peak of them,
+        and not of the strongest. Where two of these ridges share a period, the
+        one that is nearer to its point counts.
+    wave : str, optional
+        ``"rayleigh"`` or ``"love"``. The default is what the image states, else
+        ``"rayleigh"``.
+    velocity_type : str, optional
+        ``"phase"`` or ``"group"``. The default is what the image states, else
+        ``"phase"``.
+    min_height : float, default 0.5
+        Leave out peaks lower than this, before they are followed. Waves of many
+        sources at once, such as traffic, and higher modes need less; the user
+        guide says how much.
+    min_wavelength, max_wavelength : float, optional
+        The wavelengths (m) to pick. The defaults are twice the spacing of the
+        line and a third of its length, where the image states them.
+
+    Returns
+    -------
+    pandas.DataFrame
+        A row for each period with a velocity: ``wave``, ``velocity_type``,
+        ``mode``, ``period`` (s), ``velocity`` (m/s), ``uncertainty`` (m/s, one
+        standard deviation), ``height`` and ``n_wavelengths``, the length of the
+        line in wavelengths (NaN where the image doesn't state it). The height
+        is that of the peak: how well the channels agree, 1 at best. Images of
+        something else, such as those made with ``normalize=None``, give it as a
+        part of the largest value of the period. DASCore's images don't say which
+        they are, and those that are dimensionless are taken for the first kind.
+
+    Raises
+    ------
+    ValueError
+        If the image lacks velocities or periods, its patches differ in them or
+        in the wave or type of velocity that they state, or a value is not valid.
+
+    Warns
+    -----
+    PeriodSkippedWarning
+        For each reason why periods have no velocity: waves too short or too long
+        for the line, peaks that are too low, or no curve there.
+    CurveWarning
+        If another ridge at the same periods is at least half as strong, no ridge
+        passes a point of ``guide``, or the velocities of the image are too far
+        apart for the width of its peaks.
+
+    Notes
+    -----
+    ``uncertainty`` comes from the height of the peak and the number of channels.
+    Where the image states no line, or its values aren't how well the channels
+    agree, it is half the width of the peak, which is too much. It is that of one
+    image: for the mean of many it is up to twice too large. A curve that is
+    another mode, and two modes that make one peak, are not in it.
+
+    Where the velocities of the image, or their slownesses, are evenly spaced, a
+    peak is placed between them; else it is at the velocity of the highest value.
+
+    How often picks are wrong, and what the limits do to that, is in the user
+    guide.
+
+    Examples
+    --------
+    ```python
+    import numpy as np
+    from seis import surface
+
+    image = shots.dispersion_phase_shift(
+        np.arange(100.0, 700.0, 2.0), approx_freq=(5.0, 50.0)
+    )
+    curve = surface.pick_dispersion(image)
+    ```
+    """
+    if not isinstance(mode, int | np.integer) or mode is True or mode < 0:
+        raise ValueError(f"mode: must be a whole number of at least 0, got {mode!r}")
+    if guide is not None:
+        guide = np.asarray(guide, dtype=np.float64)
+        if guide.ndim != 2 or guide.shape[1] != 2 or not len(guide):
+            raise ValueError("guide: must be a list of points (period, velocity)")
+        if not ((guide > 0) & (guide < np.inf)).all():
+            raise ValueError("guide: periods and velocities must be positive")
+    images = _picking.read(image)
+    names = {"wave": ("rayleigh", "love"), "velocity_type": ("phase", "group")}
+    given = {"wave": wave, "velocity_type": velocity_type}
+    for name, allowed in names.items():
+        value = given[name] or getattr(images, name) or allowed[0]
+        if value not in allowed:
+            raise ValueError(f"{name}: must be {allowed[0]!r} or {allowed[1]!r}")
+        names[name] = value
+    shortest = _picking.SHORTEST * images.spacing
+    longest = _picking.LONGEST * images.length
+    if min_wavelength is not None:
+        shortest = not_negative("min_wavelength", min_wavelength)
+    if max_wavelength is not None:
+        longest = positive("max_wavelength", max_wavelength)
+    options = SimpleNamespace(
+        guide=guide,
+        min_height=not_negative("min_height", min_height),
+        shortest=shortest,
+        longest=longest,
+    )
+    found = _picking.pick(images, options)
+    table = found.table
+    for at, (name, value) in enumerate(names.items()):
+        table.insert(at, name, pd.Series(value, index=table.index, dtype="str"))
+    table.insert(2, "mode", int(mode))
+
+    for reason, text in _picking.REASONS.items():
+        _warn.warn_events(
+            sw.PeriodSkippedWarning,
+            f"left out ({text.format(**vars(options))})",
+            [f"{1.0 / f:.3g} s" for f in images.frequency[found.why == reason][::-1]],
+            noun="period(s)",
+        )
+    _warn.warn_events(
+        sw.CurveWarning,
+        "of guide that no ridge passes",
+        [f"({period:.3g} s, {velocity:.4g} m/s)" for period, velocity in found.lost],
+        noun="point(s)",
+    )
+    _warn.warn_events(
+        sw.CurveWarning,
+        "at which the image has too few velocities for the width of its peaks",
+        [f"{period:.3g} s" for period in table["period"][found.coarse]],
+        noun="period(s)",
+    )
+    if found.rival:
+        period, velocity = found.rival
+        _warn.warn(
+            sw.CurveWarning,
+            f"another curve, at {velocity:.4g} m/s and {period:.3g} s, is at least "
+            "half as strong: draw the image, and say with guide which of them to take",
+        )
+    return table

@@ -349,6 +349,7 @@ reference:
         - surface.sensitivity
         - surface.measure_dispersion
         - surface.dispersion_energy
+        - surface.pick_dispersion
         - surface.invert_dispersion
         - surface.DEFAULTS
         - surface.LIMITS
@@ -863,6 +864,7 @@ reference:
         - warnings.PickUncertaintyWarning
         - warnings.ModelComponentsWarning
         - warnings.CycleSkippingWarning
+        - warnings.CurveWarning
         - warnings.CoarseStoreWarning
         - warnings.ShortSourceWarning
         - warnings.ShortWindowWarning

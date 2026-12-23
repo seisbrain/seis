@@ -110,6 +110,11 @@ def dense() -> seis.Patch:
     )
 
 
+def images() -> list:
+    velocities = np.linspace(500.0, 5000.0, 50)
+    return [dense().dispersion_phase_shift(velocities) for _ in range(2)]
+
+
 def of_records(*args, **options) -> tuple:
     return records, lambda f, spool: f(spool, *args, **options)
 
@@ -184,6 +189,7 @@ CALLS: dict[str, tuple[Callable[[], list], Callable[[Any, seis.Spool], Any]]] = 
         records,
         lambda f, spool: f(spool, [0.1, 0.2], [2e3, 5e3], **catalogued()),
     ),
+    "surface.pick_dispersion": (images, lambda f, spool: f(spool)),
     "source.isola.moment_tensors": (
         regional,
         lambda f, spool: f(

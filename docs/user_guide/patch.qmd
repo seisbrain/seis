@@ -123,6 +123,7 @@ band.attrs["history"]
 | sample at other times or places | `interpolate(time=times, method="lanczos")`, `interpolate(distance=[0.0, 5.0, 10.0])` (linear: 19 % off the amplitude at a fifth of the sampling rate) |
 | find the envelope, or the analytic signal | `envelope("time")`, `hilbert("time")` |
 | find onsets | `envelope("time").stalta(time=(0.5, 10.0))` |
+| image the dispersion of surface waves along a line | `dispersion_phase_shift(velocities)`, for [`pick_dispersion`](surface.qmd#measure-curves-along-a-line) |
 | correlate channels with one another | `correlate(seed_id="IU.ANMO.00.BHZ")`, `correlate(seed_id=None, normalize=True)` (all with all) |
 
 Numbers are in the units of the coordinate: seconds along `time`, and Hz for a band. Give a number its units to use others, as in `pass_filter(time=((0.1, "s"), (1.0, "s")))`, a band of periods. `pass_filter` runs forward and back unless you ask for `zerophase=False`.

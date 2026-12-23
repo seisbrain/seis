@@ -149,7 +149,7 @@ impl Setting<'_> {
         let distance = east.hypot(north);
         let velocity = &model.velocity[pick.phase];
         let ends = (at[3], station.z);
-        let head = HeadWaves::Below;
+        let head = HeadWaves::Both;
         let ray = first_arrival(
             &model.top, velocity, ends.0, ends.1, distance, head, scratch,
         );

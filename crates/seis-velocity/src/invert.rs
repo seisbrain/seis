@@ -293,9 +293,10 @@ impl Problem {
             let variance: Vec<f64> = (setting.picks.iter().zip(&r2).zip(&self.own))
                 .map(|((pick, r2), own)| (own + extra[pick.phase]).max(r2 / (OUTLIER * OUTLIER)))
                 .collect();
-            // How much the change of the variances changes the misfit.
+            // How much the variances change, and the misfit with them. (Of an
+            // exact fit the misfit alone would not tell.)
             let change = (r2.iter().zip(&setting.variance).zip(&variance))
-                .map(|((r2, old), new)| (r2 / old - r2 / new).abs())
+                .map(|((r2, old), new)| (r2 / old).max(1.0) * (1.0 - old / new).abs())
                 .sum::<f64>();
             let settled = change < 1e-3 * r2.len() as f64;
             if settled || round == MAX_ROUNDS {

@@ -387,6 +387,144 @@ fn slow_layers_only_on_request() {
     );
 }
 
+/// Exact times of P and S from 12 events, up to 5 km below the stations, to
+/// 16 stations at the depth `z` (m), all as `time(phase, distance, depth)` (km
+/// and s) says, in the layers `depth` (m) of the velocities `truth` (m/s).
+fn exact(
+    depth: &[f64],
+    truth: [Vec<f64>; 2],
+    z: f64,
+    time: impl Fn(usize, f64, f64) -> f64,
+) -> Made {
+    let mut random = Rng::new(3);
+    let frame = LocalFrame::new(40.0, -112.0);
+    let mut place = |km: f64| [0; 2].map(|_| km * (2.0 * random.uniform() - 1.0));
+    let stations = [(); 16].map(|()| place(20.0));
+    let events = [(); 12].map(|()| [place(15.0), place(1.0)]);
+    let degrees = |[x, y]: [f64; 2]| frame.to_latlon(x, y);
+    let table = |places: Vec<[f64; 2]>, depth: Vec<f64>| {
+        let (lat, lon) = places.into_iter().map(degrees).unzip();
+        [lat, lon, depth]
+    };
+    let deep = |[_, d]: &[[f64; 2]; 2]| z + 3000.0 + 2000.0 * d[0];
+    let depths: Vec<f64> = events.iter().map(deep).collect();
+    let [lat, lon, down] = table(events.iter().map(|e| e[0]).collect(), depths);
+    let off = |[[x, y], [_, d]]: &[[f64; 2]; 2]| [x + d, y - d];
+    let [near_lat, near_lon, _] = table(events.iter().map(off).collect(), vec![]);
+    let [station_lat, station_lon, elevation] = table(stations.to_vec(), vec![-z; 16]);
+    let mut made = Made {
+        depth: depth.to_vec(),
+        start: truth.clone(),
+        doubt: truth.each_ref().map(|v| vec![0.0; v.len()]),
+        truth,
+        delay: [vec![], vec![]],
+        stations: [station_lat, station_lon, elevation],
+        catalog: [near_lat, near_lon, vec![z + 3000.0; 12], vec![0.0; 12]],
+        hypocentres: [lat, lon, down, vec![0.0; 12]],
+        offsets: (0..=12).map(|i| 32 * i).collect(),
+        station: vec![],
+        phase: vec![],
+        time: vec![],
+        uncertainty: vec![0.0; 12 * 32],
+    };
+    for (event, down) in events.iter().zip(&made.hypocentres[2]) {
+        for (i, s) in stations.iter().enumerate() {
+            for phase in 0..2 {
+                let distance = (s[0] - event[0][0]).hypot(s[1] - event[0][1]);
+                made.time.push(time(phase, distance, (down - z) / 1000.0));
+                made.station.push(i as i64);
+                made.phase.push(phase as i64);
+            }
+        }
+    }
+    made
+}
+
+fn without_delays() -> Params {
+    Params {
+        delay_uncertainty: 0.0,
+        low_velocity_layers: true,
+        n_trials: 0,
+        ..Params::default()
+    }
+}
+
+#[test]
+fn sensors_and_events_under_a_faster_layer() {
+    // The sensors are 1 km below the bottom of a fast layer, along which the
+    // first waves of most picks run.
+    let truth = [vec![6000.0, 3000.0], vec![3500.0, 1700.0]];
+    let km = truth.each_ref().map(|v| [v[0] / 1000.0, v[1] / 1000.0]);
+    let along = std::cell::Cell::new(0);
+    let mut made = exact(&[0.0, 1000.0], truth, 2000.0, |phase, distance, depth| {
+        let [fast, slow] = km[phase];
+        let direct = distance.hypot(depth) / slow;
+        let vertical = 1.0 + 1.0 + depth;
+        let sine: f64 = slow / fast;
+        let cosine = (1.0 - sine * sine).sqrt();
+        let head = distance / fast + vertical * cosine / slow;
+        if distance < vertical * sine / cosine || direct < head {
+            return direct;
+        }
+        along.set(along.get() + 1);
+        head
+    });
+    assert!(along.get() > 100, "{}", along.get());
+    // Also with velocities that have to be found.
+    for doubt in [0.0, 0.05] {
+        for p in 0..2 {
+            made.start[p] = vec![
+                made.truth[p][0] * (1.0 - doubt),
+                made.truth[p][1] * (1.0 + doubt),
+            ];
+            made.doubt[p] = made.truth[p].iter().map(|v| v * doubt).collect();
+        }
+        let out = made.invert(&without_delays());
+        assert!(out.converged);
+        for (error, _) in velocity_errors(&made, &out) {
+            assert!(error.abs() < 1.0, "{error}");
+        }
+        for (z, truth) in out.depth.iter().zip(&made.hypocentres[2]) {
+            assert!((z - truth).abs() < 5.0, "{z} {truth}");
+        }
+    }
+}
+
+#[test]
+fn an_exact_fit_is_as_sure_as_its_times() {
+    // Residuals of 0 leave each time the least uncertainty, 1 ms, and those of
+    // the hypocentres are what this makes of straight rays.
+    let truth = [vec![5000.0], vec![3000.0]];
+    let made = exact(&[0.0], truth, 0.0, |phase, distance, depth| {
+        distance.hypot(depth) / [5.0, 3.0][phase]
+    });
+    let out = made.invert(&without_delays());
+    assert!(out.converged);
+    assert_eq!(out.extra_uncertainty, [1e-3; 2]);
+    for s in &out.uncertainty {
+        assert_relative_eq!(*s, 1e-3, max_relative = 1e-3);
+    }
+    let frame = LocalFrame::new(40.0, -112.0);
+    let [lat, lon, depth, _] = &made.hypocentres;
+    for (i, c) in out.covariance.iter().enumerate() {
+        let (x, y) = frame.to_xy(lat[i], lon[i]);
+        let mut normal = nalgebra::Matrix4::zeros();
+        for (&lat, &lon) in made.stations[0].iter().zip(&made.stations[1]) {
+            let (sx, sy) = frame.to_xy(lat, lon);
+            let ray = nalgebra::Vector3::new(x - sx, y - sy, depth[i] / 1000.0);
+            for v in [5000.0, 3000.0] {
+                let slope = ray.normalize() / v;
+                let row = nalgebra::RowVector4::new(1.0, slope[0], slope[1], slope[2]);
+                normal += row.transpose() * row / 1e-6;
+            }
+        }
+        let want = normal.try_inverse().unwrap();
+        for k in 0..4 {
+            assert_relative_eq!(c[k][k], want[(k, k)], max_relative = 1e-2);
+        }
+    }
+}
+
 #[test]
 fn contradicting_picks_do_not_panic() {
     // S picks 28 s apart at one station drive the velocity to 20 m/s, where

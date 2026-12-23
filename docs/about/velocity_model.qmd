@@ -41,7 +41,7 @@ The first term is the misfit of the arrival times, with residuals $r$ and uncert
 
 **The uncertainties** are those of all unknowns together, at the answer: those of a depth include the doubt about the velocities.
 
-**Geometry.** Distances are on a plane, those of the earth's surface near the middle of the stations and earthquakes, and layers are flat. Receivers are at their elevation. The first layer reaches up to the highest one, and no earthquake is above it.
+**Geometry.** Distances are on a plane, those of the earth's surface near the middle of the stations and earthquakes, and layers are flat. Receivers are at their elevation. The first layer reaches up to the highest one, and no earthquake is above it. First arrivals are direct waves and head waves, also those along the underside of a faster layer where the receiver and the earthquake are both below it, as in boreholes or on the sea floor.
 
 ## How far to trust the uncertainties
 
@@ -50,7 +50,7 @@ They hold if the picks and the tops of the layers are right. `scripts/velocity_m
 | What is wrong | Median error of velocities | within 1, 2 uncertainties | Median error of depths | within 1, 2 | Runs that warned |
 |---|---|---|---|---|---|
 | nothing | 0.23 % | 62, 93 % | 104 m | 67, 93 % | 11 % |
-| 1 % of the picks, by 2 s | 0.23 % | 64, 95 % | 103 m | 69, 94 % | 11 % |
+| 1 % of the picks, by 2 s | 0.23 % | 64, 95 % | 103 m | 69, 94 % | 10 % |
 | 5 % of the picks, by 2 s | 0.25 % | 79, 99 % | 109 m | 82, 98 % | 10 % |
 | the tops, by 500 m | 0.74 % | 27, 46 % | 236 m | 38, 64 % | 30 % |
 | the tops, by 1000 m | 1.1 % | 18, 34 % | 408 m | 26, 46 % | 52 % |

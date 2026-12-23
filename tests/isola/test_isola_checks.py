@@ -137,7 +137,7 @@ def test_every_reason_of_a_station_left_out():
         (message,) = (m for why, m in text.items() if reason in why)
         assert message.startswith("1 station(s) ") and f"XX.{name} (" in message
         assert name != "E" or "XX.E..HNZ" in message
-        assert name != "C" or ("0: 100 s)" in message and "window_length=" in message)
+        assert name != "C" or "window_length=" in message
     assert len(text) == 5
     out, said = run(dataset().stream.select(component="[ZN]"))
     assert not len(out.focal_mechanisms)
@@ -172,7 +172,6 @@ def test_a_store_that_does_not_reach_the_trial_sources(datum, depths, need, abov
 @pytest.fixture
 def windows(monkeypatch):
     """The samples of the windows that `moment_tensors()` takes."""
-    monkeypatch.setattr(core, "WINDOW_SAMPLES", 20)
     lengths, original = [], C.records
 
     def keep(*args, **kw):
@@ -184,25 +183,18 @@ def windows(monkeypatch):
     return lengths
 
 
-def test_the_default_window_holds_the_s_waves(windows):
-    """The farthest station's distance (58.9 km) over 2000 m/s, as far as all
-    records go; and the first samples alone with a covariance matrix."""
-    stream = dataset().stream
-    _, said = run(stream, window_length=None)
-    assert ShortWindowWarning not in said
-    _, said = run(stream.slice(T0 - 20, T0 + 25), window_length=None)
-    assert ShortWindowWarning not in said
-    _, said = run(stream, window_length=None, covariance="toeplitz")
-    assert windows == [59, 50, 20]
-    # an S wave from 8 km depth takes 10.0 s to the nearest station; the records'
-    # first samples are 0.4 s after the origin time
-    (message,) = said[ShortWindowWarning]
-    assert "(9.9 s; 5 of 5 stations)" in message and "window_length=" in message
+def test_the_window_must_be_given():
+    """The error says which length holds the S waves: here the farthest
+    station's distance from the source, 59.4 km, over 2000 m/s."""
+    with pytest.raises(ValueError, match=r"^window_length: needed, .* waves: 30 for"):
+        run(dataset().stream, window_length=None)
 
 
 def test_a_given_window_that_ends_before_the_s_waves(windows):
     (message,) = run(dataset().stream, window_length=11.5)[1][ShortWindowWarning]
-    assert "(11.4 s; 3 of 5 stations)" in message
+    # an S wave from 8 km depth takes 10.0 s to the nearest station; the records'
+    # first samples are 0.4 s after the origin time
+    assert "(11.4 s; 3 of 5 stations)" in message and "window_length=" in message
     assert ShortWindowWarning not in run(dataset().stream, window_length=30.0)[1]
     assert windows == [23, 60]
 
@@ -332,23 +324,6 @@ def test_records_with_missing_samples_come_last(since, missing, sensor):
         assert a.tensor == b.tensor and a.variance_reduction == b.variance_reduction
 
 
-@pytest.mark.parametrize(("end", "length"), [(200, 59), (25, 50)])
-def test_missing_samples_after_the_first_window(windows, end, length):
-    """In what is taken for the farthest station too (59 samples, not 20), or as
-    far as the record without them goes."""
-    stream = dataset().stream.copy()
-    vertical = stream[0]
-    clean = stream[:1].slice(T0 - 5, T0 + end, nearest_sample=False).copy()
-    vertical.data[round((T0 + 20 - vertical.stats.starttime) * RATE)] = np.nan
-    want, _ = run(stream[1:] + clean, window_length=None)
-    a = want.focal_mechanisms["moment_tensor"].iloc[0][0]
-    for given in (stream + clean, clean + stream):
-        out, said = run(given, window_length=None)
-        b = out.focal_mechanisms["moment_tensor"].iloc[0][0]
-        assert a.tensor == b.tensor and a.variance_reduction == b.variance_reduction
-        assert MissingWaveformWarning not in said
-    assert windows == [length] * 3
-
 
 @pytest.mark.parametrize(
     ("since", "options"),
@@ -356,7 +331,6 @@ def test_missing_samples_after_the_first_window(windows, end, length):
         (30.0, {}),  # in the window: the station is left out
         (-5.0, {"covariance": "noise", "noise_duration": 10.0}),  # and here
         (-15.0, {"covariance": "noise"}),  # the noise of all is as short
-        (15.0, {"window_length": None}),  # and here the window
     ],
 )
 def test_missing_samples_are_a_gap(windows, since, options):
@@ -385,8 +359,7 @@ def test_missing_samples_are_a_gap(windows, since, options):
     assert windows[0] == windows[1]
     left_out = "noise_duration" in options or since == 30.0
     assert used(nan) == ("ACDE" if left_out else NAMES)
-    if since != 15.0:
-        assert any("XX.B (" in message for message in said[MissingWaveformWarning])
+    assert any("XX.B (" in message for message in said[MissingWaveformWarning])
 
 
 @pytest.mark.parametrize("missing", [slice(5, 6), slice(0, 40)])
@@ -417,7 +390,7 @@ def test_a_transient_before_the_origin_time_is_no_offset():
 
 
 @pytest.mark.parametrize("unused", [{"weight": 0.0}, dict.fromkeys(USE, False)])
-def test_a_station_that_is_not_used_counts_for_nothing(unused, windows):
+def test_a_station_that_is_not_used_counts_for_nothing(unused):
     """Three at another rate, the farthest and a dead one among them."""
     stream = faster(dataset().stream, "CDE")
     for tr in stream.select(station="D"):
@@ -425,13 +398,13 @@ def test_a_station_that_is_not_used_counts_for_nothing(unused, windows):
     settings = pd.DataFrame({"network": "XX", "station": list(NAMES)})
     settings[["weight", *USE]] = [1.0, True, True, True]
     settings.loc[2:, list(unused)] = list(unused.values())
-    kw = dict(window_length=None, min_variance_reduction=1.0)
-    out, said = run(stream, station_settings=settings, **kw)
+    out, said = run(stream, station_settings=settings, min_variance_reduction=1.0)
     assert used(out) == "AB"
-    # (B, at 40.1 km, sets the window)
-    assert windows == [41] and MissingWaveformWarning not in said
+    assert MissingWaveformWarning not in said
     assert not any(f"XX.{name}" in said[PoorFitWarning][0] for name in "CDE")
     assert out.magnitudes["station_count"].iloc[-1] == 2
+    with pytest.raises(ValueError, match="waves: 21 for"):  # (of B, at 40.1 km)
+        run(stream, station_settings=settings, window_length=None)
 
 
 def test_another_band_of_the_sensor_used_is_no_news():
@@ -458,13 +431,6 @@ def test_another_band_of_the_sensor_used_is_no_news():
             f"XX.A (smi:local/isola-test/0: XX.A.{location}.{code}Z)"
         )
 
-
-def test_records_shorter_than_the_default_window():
-    """200 s at 2 Hz are too short for 1024 samples; the warning says so."""
-    out, said = run(dataset().stream, window_length=None)
-    assert not len(out.focal_mechanisms)
-    (message,) = said[MissingWaveformWarning]
-    assert "(window_length= sets it)" in message and "0: 512 s)" in message
 
 
 @pytest.mark.parametrize(("freqmax", "coarse"), [(0.1, False), (0.45, True)])

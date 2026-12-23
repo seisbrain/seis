@@ -10,7 +10,6 @@
 
 - Densities that are all below 50 kg/m³, those in g/cm³, are a `ValueError` in every program that takes them, `seis.source.fit_spectra` included ("density: must be in kg/m³ (2700, not 2.7), got at most 3.3"). They gave an Mw 2 too low without a warning. Densities that are missing or 0 in other rows of `fit_spectra_arrays` don't hide them. A TauP profile in km/s is refused as other models are.
 - `seis.source.isola.moment_tensors`:
-  - The default window, ISOLA's 1024 samples, is lengthened to the farthest station's distance over 2000 m/s, as far as all records go. At 100 Hz, 1024 samples end before the S waves. Give `window_length=1024 / rate` for the old one. The `"toeplitz"`, `"nonstationary"` and `"noise"` covariances keep 1024 samples.
   - The median of the record before the origin time is removed. An offset leaked into the band. Missing samples don't count in it. Of several records that hold the window, whatever their order, the one with the most samples before it is used.
   - The errors of the centroid's depth and time are at least the spacing of the grid over √12, and not given where one value was searched. They were as small as 5e-26 m.
   - Of stations with records of several sampling rates, those of the rate that most have are used, not those of the first station's; stations without a position, or with components at several, don't count. The `MissingWaveformWarning` of the stations left out gives the reason of each, and names the other sensors (location code or instrument letter) of a station that has several.

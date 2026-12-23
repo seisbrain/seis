@@ -51,8 +51,6 @@ _CITE = (
     "kikuchi1991",
 )
 
-WINDOW_SAMPLES = 1024
-"""ISOLA's record length (samples): the default window."""
 
 MAX_CONDITION_NUMBER = 10.0
 """ISOLA's rule of thumb: a condition number above 10 is an ill-posed
@@ -75,7 +73,6 @@ _ENGINE = tuple(_isola.DEFAULTS)
 DEFAULTS = Defaults(
     {
         **_isola.DEFAULTS,
-        "window_length": None,
         "noise_duration": None,
         "depths": None,
         "horizontal_spacing": 1000.0,
@@ -97,8 +94,7 @@ or None for ISOLA's guess, ``correlation_time`` and ``moving_window`` s
 or None for ISOLA's 100 and 301 samples, ``regularization``,
 ``covariance_iterations``) and the uncertainty (``n_samples``,
 ``n_bootstrap``, ``n_best``, ``jackknife``, ``seed``), and
-``legacy_isola``. Of `moment_tensors()`: ``window_length`` (s; None for
-ISOLA's `WINDOW_SAMPLES` samples or more), ``noise_duration`` (s; None for one
+``legacy_isola``. Of `moment_tensors()`: ``noise_duration`` (s; None for one
 to `seis.source.isola._catalog.NOISE_WINDOWS` windows), the trial
 sources (``depths`` None for the origin's depth plus
 `seis.source.isola._catalog.DEPTH_OFFSETS`, ``horizontal_spacing`` and
@@ -537,13 +533,13 @@ def moment_tensors(
         Spacing (m) of the square grid of nodes centred on the epicentre.
     search_radius : float, default 0
         Half-width (m) of that grid; 0 for the epicentre alone.
-    window_length : float, optional
-        Length of the records' window (s). If None, ISOLA's 1024 samples,
-        which the records must hold (512 s at 2 Hz: give a length for shorter
-        ones), lengthened to the farthest station's distance over 2000 m/s,
-        which holds its S waves, as far as every station's records go. With the
-        ``"toeplitz"``, ``"nonstationary"`` and ``"noise"`` covariances,
-        which are slow for a long window, always 1024 samples.
+    window_length : float
+        Length of the records' window (s) from the origin time on. Required:
+        the farthest station's distance from the source over 2000 m/s holds
+        its S waves.
+        Stations with shorter records are left out. The ``"toeplitz"``,
+        ``"nonstationary"`` and ``"noise"`` covariances are slow for windows
+        of many samples: resample the records to a few times ``freqmax``.
     noise_duration : float, optional
         The noise record of ``covariance="noise"``: the ``noise_duration``
         (s, rounded to whole samples) before the window, stations without
@@ -596,8 +592,9 @@ def moment_tensors(
     Raises
     ------
     ValueError
-        If a parameter is invalid, neither ``velocity_model`` nor
-        ``store`` is given, a receiver lies above the model's top, a
+        If a parameter is invalid, ``window_length`` or both of
+        ``velocity_model`` and ``store`` are missing, a receiver lies above
+        the model's top, a
         ``noise_duration`` is under two samples, or the store of an
         event cannot be computed from ``velocity_model`` (a
         `GreensStoreError`; for example, regional distances at a high
@@ -732,11 +729,7 @@ def moment_tensors(
     lookup = StationLookup(stations)
     tables = T.to_tables(catalog, read_picks=False)
     refs = _located_origins(tables)
-    covariance = DEFAULTS.value("covariance", covariance)
-    noise = covariance == "noise"
-    # (the matrices of the other covariances take too long, or too much memory,
-    # for a long window at a high sampling rate)
-    reach = window_length is None and covariance in ("none", "exponential")
+    noise = DEFAULTS.value("covariance", covariance) == "noise"
     motion_name = DEFAULTS.value("motion", motion)
     missing_waveforms: dict[str, list[str]] = {}
     missing_stations: list[str] = []
@@ -756,14 +749,11 @@ def moment_tensors(
         if lanes is None:
             lanes = _lanes.lanes(_spool(waveforms.get(origin.event_id, []), logs))
         rec = C.records(
-            origin.event_id,
+            origin,
             lanes,
             lookup,
             settings,
-            int(origin.time.value),
             window_length=opts["window_length"],
-            window_samples=WINDOW_SAMPLES,
-            epicentre=(origin.latitude, origin.longitude) if reach else None,
             freqmin=opts["freqmin"],
             freqmax=opts["freqmax"],
             noise=noise,
@@ -855,7 +845,7 @@ def moment_tensors(
     _warn.warn_events(
         ShortWindowWarning,
         "whose window ends before the S waves at some stations: give a longer "
-        "window_length=, or resample the records to a lower rate (patch.resample())",
+        "window_length=",
         short,
     )
     _warn.warn_events(EventSkippedWarning, "without a moment tensor", skipped)
@@ -1304,7 +1294,6 @@ __all__ = [
     "LIMITS",
     "MAX_CONDITION_NUMBER",
     "MIN_VARIANCE_REDUCTION",
-    "WINDOW_SAMPLES",
     "moment_tensors",
     "moment_tensors_arrays",
 ]

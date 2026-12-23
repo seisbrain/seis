@@ -915,13 +915,17 @@ def test_records_need_one_rate_and_aligned_components():
 def test_catalog_helpers():
     """The default depths are the origin's and 1 to 5 km above and
     below."""
-    from types import SimpleNamespace
-
     from seis.source.isola import _catalog as C
 
     origin = SimpleNamespace(latitude=0.0, longitude=0.0, depth=8000.0)
     points = C.trial_sources(origin, None, None, 1000.0, 0.0)
     np.testing.assert_array_equal(points["depth"], 8000.0 + 1000.0 * np.arange(-5, 6))
+
+
+#: The origin of `catalog()` for `_catalog.records()`.
+ORIGIN = SimpleNamespace(
+    event_id="x", time=pd.Timestamp(T0.ns), latitude=0.0, longitude=0.0
+)
 
 
 def _records(traces, inventory, missing, split=None, **kw):
@@ -933,13 +937,11 @@ def _records(traces, inventory, missing, split=None, **kw):
 
     reasons: dict[str, list[str]] = {}
     rec = C.records(
-        "x",
+        ORIGIN,
         lanes(traces),
         StationLookup(inventory),
         None,
-        T0.ns,
         window_length=100.0,
-        window_samples=1024,
         freqmin=0.02,
         freqmax=0.1,
         datum=0.0,
@@ -994,13 +996,11 @@ def test_noise_records():
             for j, (c, before) in enumerate(zip("ZNE", starts, strict=True))
         ]
         rec = C.records(
-            "x",
+            ORIGIN,
             lanes(traces),
             StationLookup(STATIONS.iloc[:3]),
             None,
-            T0.ns,
             window_length=100.0,
-            window_samples=1024,
             freqmin=0.02,
             freqmax=0.1,
             noise=True,

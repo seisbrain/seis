@@ -20,7 +20,6 @@ from seis.source.isola.core import (
     MAX_CONDITION_NUMBER,
     MAX_NOISE_MISFIT,
     MIN_VARIANCE_REDUCTION,
-    WINDOW_SAMPLES,
     moment_tensors,
     moment_tensors_arrays,
 )
@@ -42,7 +41,6 @@ __all__ = [
     "MAX_CONDITION_NUMBER",
     "MAX_NOISE_MISFIT",
     "MIN_VARIANCE_REDUCTION",
-    "WINDOW_SAMPLES",
     "io",
     "moment_tensors",
     "moment_tensors_arrays",

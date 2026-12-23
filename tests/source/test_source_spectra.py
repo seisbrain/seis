@@ -217,11 +217,29 @@ def test_stations_without_a_pick_of_the_phase_have_no_spectrum():
     d = dataset()
     tables = T.to_tables(d.catalog)
     picks = tables.picks[tables.picks.phase_hint == "P"]
+    ids = ", ".join(tables.events.event_id)
     tables = tables.replace(picks=picks)
-    spec = source.spectra(tables, d.stream)
+    match = rf"^2 event.* without an S pick \(phase='P' takes P .*: {ids}$"
+    with pytest.warns(EventSkippedWarning, match=match) as got:
+        spec = source.spectra(tables, d.stream)
+    assert len(got) == 1
     assert spec.shape[0] == 0 and spec.shape[1] > 0
     fits = source.fit_spectra(d.catalog, d.inventory, d.model, spec)
     assert fits.empty and {"station", "mw"} <= set(fits)
+
+
+def test_stations_without_an_s_pick_are_routine():
+    """No warning where other stations of the event have one."""
+    d = dataset()
+    tables = T.to_tables(d.catalog)
+    p, s = (tables.picks[tables.picks.phase_hint == hint] for hint in "PS")
+    kept = s[s.station != s.station.iloc[0]]
+    tables = tables.replace(picks=pd.concat([p, kept]))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        spec = source.spectra(tables, d.stream)
+        source.spectra(tables, d.stream, phase="P")
+    assert set(labels(spec, "station")) == set(kept.station)
 
 
 def _clipped(

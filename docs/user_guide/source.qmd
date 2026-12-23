@@ -41,7 +41,7 @@ data = examples.make_source(
 data.truth
 ```
 
-Spectra of the S windows: every channel, plus per instrument a combined spectrum (channel `HHH`, the root of the summed squares of its components) that the fit uses:
+Spectra of the S windows: every channel, plus per instrument a combined spectrum (channel `HHH`, the root of the summed squares of its components) that the fit uses. The events need S picks; with P picks only, give `phase="P"`:
 
 ```{python}
 spec = source.spectra(data.catalog, data.waveforms)

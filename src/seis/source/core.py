@@ -972,6 +972,12 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
     """The rows of `spectra()`: one per channel of each picked station."""
     refs = C.origins(tables)
     picks = C.station_picks(tables, refs)
+    picked = picks.loc[picks[f"{phase.lower()}_time"].notna(), "event_id"]
+    a, other = ("an", "P") if phase == "S" else ("a", "S")
+    _warn.skip_events(
+        f"without {a} {phase} pick (phase={other!r} takes {other} picks)",
+        refs.index[~refs.index.isin(picked)],
+    )
     origin_ns = refs["time"].to_numpy().astype("datetime64[ns]").view(np.int64)
     origin_of = dict(zip(refs.index, origin_ns, strict=True))
     rows, missing = [], []
@@ -1118,7 +1124,8 @@ def spectra(
     more spectrum (the root of the summed squares, channel ``<band><instrument>H``),
     the one `fit_spectra()` fits. Select the components to combine with
     `seis.Spool.select()` first (SourceSpec's default combines all three).
-    A channel of which no record holds the pick is left out with a
+    An event without a pick of ``phase`` is left out with an
+    `EventSkippedWarning`, a channel of which no record holds the pick with a
     `MissingWaveformWarning`, and an instrument with a flat-topped (clipped)
     signal window with a `ClippedWarning` (`clipped_traces()`; check the raw records
     too, as removing the response hides most clipping).

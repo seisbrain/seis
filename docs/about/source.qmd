@@ -104,6 +104,8 @@ $$
 
 where $W_i = \ell_i + u_i$ is the full width of the interval; a zero width takes the smallest positive width (1 if there is none), a fit without an interval is left out when others have one, and the weights are equal when no fit has an interval. $M_w$, $t^*$ and $Q$ are averaged linearly. $M_0$, $f_c$, $a$, $\Delta\sigma$, $E_R$ and $\sigma_a$ are averaged in $\log_{10}$: $x_i$ becomes $\log_{10} x_i$, $W_i = \log_{10}(x_i + u_i) - \log_{10}(x_i - \ell_i)$ (a lower end at or below 0 taken as $x_i / 10$), and the result is $10^{\bar{x}}$ with the interval $[10^{\bar{x} - \sigma_{\bar{x}}}, 10^{\bar{x} + \sigma_{\bar{x}}}]$. Before averaging, values outside $[Q_1 - k \, \mathrm{IQR}, \, Q_3 + k \, \mathrm{IQR}]$ are left out, with $Q_1$, $Q_3$ the quartiles of the values themselves (linear interpolation), $\mathrm{IQR} = Q_3 - Q_1$ and $k$ = `n_iqr` (default 1.5); there is no test when the values agree within 0.01% of their mean. The event $M_e$ is that of the average $E_R$, so it, like the event $M_w$, is the weighted mean of the station magnitudes with the normalized weights $w_i / \sum_j w_j$.
 
+$\sigma_{\bar{x}}$ is the spread of the stations, not the error of the mean, and does not hold what is wrong at all of them alike: a velocity model 10 % off moves $M_w$ by 0.09. An average of one station has no spread, so no interval (NaN), where SourceSpec gives 0.
+
 **Local magnitude.** The Wood-Anderson response to a record of displacement, velocity or acceleration ($m$ = 0, 1, 2) is ObsPy's,
 
 $$
@@ -122,7 +124,7 @@ $$
 M_L = \log_{10} A_{\mathrm{nm}} + 1.11 \log_{10} r + 0.00189 \, r - 2.09,
 $$
 
-with $A_{\mathrm{nm}}$ the amplitude in nm at a static magnification of 1 (the simulated amplitude divided by 2080). A station's $M_L$ is the mean of its horizontal channels, and the event's the mean of its stations after the outlier test above, with their standard deviation as its uncertainty.
+with $A_{\mathrm{nm}}$ the amplitude in nm at a static magnification of 1 (the simulated amplitude divided by 2080). A station's $M_L$ is the mean of its horizontal channels, and the event's the mean of its stations after the outlier test above, with their standard deviation as its uncertainty (none for one station).
 
 **Horizontal peaks** [@boore2006; @boore2010]: RotD50 and RotD100 are the median and largest peaks of the pair rotated through 0–179°.
 

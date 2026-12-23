@@ -1802,7 +1802,9 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
         ``m0`` (N·m), ``fc`` (Hz), ``t_star`` (s), ``radius`` (m), ``stress_drop`` (Pa),
         ``quality_factor``, ``energy`` (J), ``apparent_stress`` (Pa) and
         ``me`` the value with ``<name>_lower`` and ``<name>_upper``
-        (distances to the ends of its interval) and ``<name>_count``
+        (distances to the ends of its interval, the spread of the fits; NaN
+        from one station, whose fit has intervals of its own) and
+        ``<name>_count``
         (fits averaged: one per instrument, as in SourceSpec; which ones,
         `averaged_fits()`), and
         ``mw_stations``, ``energy_stations`` and ``me_stations`` (distinct
@@ -1935,9 +1937,11 @@ def _averages(fits: pd.DataFrame, k: float | None):
             logarithmic=log,
             n_iqr=k,
         )
+        # (Two instruments of one station say nothing of the spread of stations.)
+        spread = stations(s["weight"] > 0) > 1
         out[name] = s["value"]
-        out[f"{name}_lower"] = s["lower"]
-        out[f"{name}_upper"] = s["upper"]
+        out[f"{name}_lower"] = np.where(spread, s["lower"], np.nan)
+        out[f"{name}_upper"] = np.where(spread, s["upper"], np.nan)
         out[f"{name}_count"] = s["n"]
         weights[name] = s["weight"]
         if name in ("mw", "energy"):
@@ -2405,7 +2409,7 @@ def local_magnitudes(
     A channel's ML is `local_magnitude()` at the hypocentral distance; a
     station's the mean of its channels; the event's the mean of its stations
     after rejecting outliers beyond ``n_iqr`` interquartile ranges, with the
-    standard deviation as its uncertainty (see Notes).
+    standard deviation as its uncertainty, none from one station (see Notes).
 
     Parameters
     ----------

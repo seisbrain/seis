@@ -164,6 +164,17 @@ def test_wood_anderson_matches_obspy():
     assert not np.allclose(acc[0].data, vel[0].data)
 
 
+def test_one_station_has_no_ml_uncertainty():
+    d = dataset()
+    wa = source.wood_anderson(d.stream.select(station="S001"))
+    with pytest.warns(MissingWaveformWarning):
+        cat = source.local_magnitudes(d.catalog, d.inventory, wa)
+    m = T.to_tables(cat).magnitudes
+    assert (m.station_count == 1).all() and m.mag.notna().all()
+    errors = m[[c for c in m if "uncertainty" in c or "confidence" in c]]
+    assert errors.isna().all(axis=None)
+
+
 def test_local_magnitudes_of_the_synthetic_catalog():
     d = dataset()
     wa = source.wood_anderson(d.stream)

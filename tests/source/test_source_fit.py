@@ -110,6 +110,28 @@ def test_former_keywords_name_the_new_one(function, old, new):
         getattr(source, function)(*args, **{old: 1.0})
 
 
+def test_one_station_has_no_uncertainty():
+    """A standard deviation of one value, 0, would say that it is exact."""
+    fits, d = s_fits(), dataset()
+    one = fits[(fits.station == "S001") | (fits.event_id != fits.event_id[0])]
+    twin = one.iloc[[0]].assign(location="10", mw=one.mw.iloc[0] + 0.01)
+    for table in (one, pd.concat([one, twin], ignore_index=True)):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            par = source.source_parameters(table)
+            cat = source.spectral_magnitudes(d.catalog, table, par)
+        ends = [c for c in par if c.endswith(("_lower", "_upper"))]
+        assert len(ends) == 20
+        assert par.loc[0, ends].isna().all()
+        assert (par.loc[1, ends] > 0).all()
+        np.testing.assert_allclose(par.mw, MW, atol=0.01)
+        m = T.to_tables(cat).magnitudes
+        errors = m[[c for c in m if "uncertainty" in c or "confidence" in c]]
+        first = (m.event_id == d.truth.event_id[0]).to_numpy()
+        assert errors[first].isna().all(axis=None) and first.sum() == 2
+        assert errors[~first].notna().all(axis=None)
+
+
 def test_source_parameters_average_the_stations():
     fits = s_fits()
     par = source.source_parameters(fits)

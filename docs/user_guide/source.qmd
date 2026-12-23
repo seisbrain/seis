@@ -83,6 +83,8 @@ params = source.source_parameters(fits)
 params[["event_id", "mw", "mw_lower", "fc", "t_star", "stress_drop", "energy", "me"]]
 ```
 
+`<name>_lower` and `<name>_upper` are the spread between the stations, not the error of the mean. They are NaN for an event with one station, and don't hold errors common to all stations: velocities 10 % off move Mw by 0.09.
+
 Outliers are left out parameter by parameter, so a fit can count in the Mw average and not in the fc average. `averaged_fits` marks the fits of each average (`<name>_used`); count them by station, channel or phase:
 
 ```{python}

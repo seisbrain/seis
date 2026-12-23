@@ -124,8 +124,9 @@ velocity model it scales the S ray-parameter cut of the travel-time tables
 and None means the model's mean Vp/Vs, not the value here; it has no other
 effect there, since the model's Vs is always given. With grids it converts
 a station's only grid to its missing phase (S = P x factor, P = S /
-factor), and None means the value here. The grid keywords ``min_depth`` ... ``distance_spacing`` default to None: the grid of
-`table_grid()` for the events and stations of the call.
+factor), and None means the value here. The grid keywords ``min_depth`` ...
+``distance_spacing`` default to None: the grid of `table_grid()` for the events and
+stations of the call.
 """
 
 LIMITS = MappingProxyType(dict(_growclust.LIMITS))
@@ -239,6 +240,7 @@ points (``depth`` in m below the model top, or radius with
 #: grid is a volume in the projected frame, a ``TIME2D`` grid is indexed by
 #: the distance from its station.
 _GRID_KINDS = {"TIME": "volume", "TIME2D": "distance"}
+
 
 def _time_grid(grid) -> Patch:
     """``grid``, checked to be a ``TIME`` or ``TIME2D`` grid."""

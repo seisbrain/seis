@@ -1192,14 +1192,14 @@ def relocate(
     distance, and `seis.waveform.correlation_differential_times()` measures pairs by
     cross-correlation; ``pd.concat`` joins them. ``kind`` tells the rows apart: "ct"
     rows are hypoDD's catalog data (dt.ct), "cc" rows its cross-correlation data
-    (dt.cc). The kinds present are the data hypoDD uses (IDAT); an empty table is catalog
-    data. ``dt`` is the travel time at
-    event 1 minus at event 2, less ``origin_time_correction`` where given (DT - OTC,
-    as hypoDD applies dt.cc's OTC), and ``weight`` the data weight (it may be the
-    correlation coefficient); ``cc`` is not used. Catalog rows with both optional
-    travel_time_1 and travel_time_2 must agree with dt. Weights below 1e-5 are not used. A
-    station and phase may have a catalog and a cross-correlation row for the same pair:
-    hypoDD uses both, each with its own weight.
+    (dt.cc). The kinds present are the data hypoDD uses (IDAT); an empty table is
+    catalog data. ``dt`` is the travel time at event 1 minus at event 2, less
+    ``origin_time_correction`` where given (DT - OTC, as hypoDD applies dt.cc's OTC),
+    and ``weight`` the data weight (it may be the correlation coefficient); ``cc`` is
+    not used. Catalog rows with both optional
+    travel_time_1 and travel_time_2 must agree with dt. Weights below 1e-5 are not
+    used. A station and phase may have a catalog and a cross-correlation row for the
+    same pair: hypoDD uses both, each with its own weight.
 
     ``max_centroid_distance`` is hypoDD's DIST; ph2dt's MAXDIST is the
     ``max_pair_station_distance`` of `ph2dt_differential_times()`. The defaults,
@@ -1208,9 +1208,9 @@ def relocate(
 
     The time of SVD grows with the cube of the number of events of a cluster. With LSQR
     choose DAMP, the last column of ``iterations``, so that the condition number
-    (``attrs["condition_number"]`` of `relocate_tables()`) is between about 40 and 80, as
-    the user guide advises: the default, 70, is too much for a small cluster and holds its
-    events near where they started.
+    (``attrs["condition_number"]`` of `relocate_tables()`) is between about 40 and 80,
+    as the user guide advises: the default, 70, is too much for a small cluster and
+    holds its events near where they started.
 
     Objects that `seis.core.tables.to_tables()` leaves out (repeated resource ids
     within an event, times out of range) are named by its own warnings. The

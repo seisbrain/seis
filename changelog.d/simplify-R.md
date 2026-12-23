@@ -9,6 +9,7 @@
 - GrowClust: a missing `cc` (NaN, or no such column) is an error unless the new `fill_cc` says what it counts as. Before, NaN counted as fully correlated. Write `fill_cc=1.0` for that, as for catalog times alone, or `fill_cc=0.0` to rank those times below measured ones, in place of `.assign(cc=0.0)`. `MissingCorrelationWarning` is gone.
 - GrowClust and HypoDD: differential time tables need the column `kind`, `"ct"` (catalog) or `"cc"` (cross-correlation); every function of seis that makes such a table writes it. Before, a missing one was guessed from `cc`. Add `.assign(kind="ct")` or `.assign(kind="cc")` to a table of your own.
 - GrowClust: the travel-time tables are always every 500 m in depth and every 1000 m in distance unless you give `depth_spacing` or `distance_spacing`; only their extent follows the events and stations. Before, events below 60 km or stations beyond 480 km made them coarser, which moved every other event.
+- `correlation_differential_times`: both records of a pair are from the same instrument (location and first two letters of the channel), the first by code that recorded both picks. The codes of the picks are not used, and there is no search for the instrument with the most, the fastest or the most sensitive records. `BH*` comes before `HH*`, and records of the one are no longer compared with those of the other; a window with missing samples or beyond the end of its record is lost, also where another instrument has it. To use `HH*`, select it, `waveforms.select(channel="HH*")`.
 
 ### Removed
 

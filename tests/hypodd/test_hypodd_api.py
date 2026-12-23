@@ -15,7 +15,7 @@ import pytest
 from hypodd_helpers import PH, SMALL, exact_dataset, relative
 from obspy import UTCDateTime
 from obspy.core.event import Arrival, Event, Origin, Pick, WaveformStreamID
-from shared import Unreadable
+from shared import Unreadable, make_synthetic
 
 import seis.locate.hypodd as hypodd
 from seis.core import to_obspy
@@ -496,9 +496,7 @@ def test_stations_are_read_at_the_time_of_the_data(dataset):
     not of its first; one whose data are in both epochs has that of the
     first datum's, with a warning."""
     times = [e.preferred_origin().time for e in dataset.catalog]
-    kw = dict(
-        velocity_model=dataset.model, min_obs=4, max_centroid_distance=200000.0
-    )
+    kw = dict(velocity_model=dataset.model, min_obs=4, max_centroid_distance=200000.0)
 
     def run(stations):
         dt = hypodd.ph2dt_differential_times(dataset.catalog, stations, **PH)
@@ -611,7 +609,9 @@ def test_pairs_of_picks_on_two_sensors_are_used(dataset):
         for c in ("Z" if p.phase_hint == "P" else "NE")
     )
     ct = core_dt(tables)
-    with pytest.warns(MissingWaveformWarning, match="are of different instruments"):
+    with pytest.warns(
+        MissingWaveformWarning, match="without records of one instrument"
+    ):
         cc = wf.correlation_differential_times(tables, stream)
     assert 0 < (cc["channel"].str[:2] == "HN").sum() < (cc["channel"] != "").sum()
     for dt, n, warned in (
@@ -874,7 +874,7 @@ def test_solver(dataset):
 
 def test_a_large_cluster_needs_lsqr():
     """More than 200 events in one cluster: the error says what to give."""
-    ex = examples.make_synthetic(n_events=201, n_stations=4, seed=1)
+    ex = make_synthetic(n_events=201, n_stations=4, seed=1)
     names = [str(e) for e in to_tables(ex.catalog).events["event_id"]]
     dt = pd.DataFrame(
         {

@@ -38,6 +38,7 @@ from pathlib import Path
 import numpy as np
 import obspy.taup
 import pytest
+import taup_helpers as th
 from obspy.taup.taup_create import build_taup_model
 
 from seis import taup
@@ -307,7 +308,7 @@ def test_taup_java_output(model, file, phases, receiver):
 def test_kennett_ak135_tables(file, phases):
     """Every entry of Kennett's ak135 tables (ObsPy and TauP Java test a
     random tenth), first arrivals through `travel_time_table()`'s machinery
-    (`travel_times_arrays()`)."""
+    (the binding's)."""
     with open(JAVA / file, "rb") as fh:
         depths = [float(v) for v in fh.readline().split()]
         data = np.genfromtxt(fh)
@@ -317,7 +318,7 @@ def test_kennett_ak135_tables(file, phases):
     ray_param = data[:, -len(depths) :]
     sd = np.tile(np.array(depths) * 1000.0, len(distance))
     d = np.repeat(np.radians(distance) * 6371000.0, len(depths))
-    r = taup.travel_times_arrays(sd, d, phases=phases, velocity_model="ak135")
+    r = th.travel_times(sd, d, phases=phases, velocity_model="ak135")
     first = {}
     for k, t, p in zip(r["index"], r["time"], r["ray_parameter"], strict=True):
         first.setdefault(int(k), (t, p * 6371000.0 * math.pi / 180.0))

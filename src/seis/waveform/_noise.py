@@ -30,41 +30,24 @@ def reject_windows(windows, *, max_over_std: float = 10.0) -> Patch | Spool:
     Leave the channels out of windows in which they recorded earthquakes or
     glitches rather than noise.
 
-    Each channel is judged by itself, against its own usual level: the median
-    of the standard deviation over the windows given, so give a month at a
-    time rather than a day.
-
     Parameters
     ----------
     windows : Patch, Spool or anything `seis.spool()` reads
         The windows, as `seis.Spool.chunk()` cuts them, each patch of
-        ``time`` and at most one other dimension.
+        ``time`` and at most one other dimension. Give a month at a time rather
+        than a day: the usual level of a channel is the median of its standard
+        deviations in these windows.
     max_over_std : float, default 10.0
-        The largest sample a channel may have in a window, as a multiple of
-        its usual level; its mean there is removed first.
+        The largest sample a channel may have in a window, without its mean, as a
+        multiple of its usual level.
 
     Returns
     -------
     Patch or Spool
         The windows, with NaN in place of the channels left out, of which
         `correlate()` and `stack()` make nothing: a patch for a patch, else a
-        spool.
-
-    Warns
-    -----
-    MissingWaveformWarning
-        For the channels left out of windows, one for each reason: a sample
-        above `max_over_std`, and samples that are all the same or not all
-        finite.
-
-    Notes
-    -----
-    Records without a filter have their usual level from the strongest band,
-    often the microseisms, above which few earthquakes stand. Filter them
-    first, as with ``windows.pass_filter(time=(0.1, 1.0))``, where it matters.
-
-    The samples are read here, a patch at a time, and again when the
-    windows are used.
+        spool. A warning names them, and those whose samples are all the same or
+        not all finite, which are left out too.
 
     Examples
     --------
@@ -75,6 +58,8 @@ def reject_windows(windows, *, max_over_std: float = 10.0) -> Patch | Spool:
     windows = seis.spool("noise/").chunk(time=3600, align=True)
     quiet = wf.reject_windows(windows, max_over_std=10.0)
     ```
+
+    More in the [guide](../user-guide/waveform.qmd#correlate-ambient-noise).
     """
     if not max_over_std > 0:
         raise ValueError(f"max_over_std: must be above 0, got {max_over_std}")
@@ -161,15 +146,12 @@ def _without(patch: Patch, channels: np.ndarray) -> Patch:
 def stack(
     correlations,
     *,
-    length: float | None = None,
-    step: float | None = None,
+    window_length: float | None = None,
+    window_step: float | None = None,
 ) -> Spool:
     """
-    The mean of the correlations of many windows, pair by pair.
-
-    A pair is found by its two labels, such as the SEED ids of its channels,
-    not by its place, so windows may lack stations or have them in any order.
-    Distances along a fibre are the same if they agree to six decimals.
+    The mean of the correlations of many windows, pair by pair: of all, or of
+    those of each day or month.
 
     Parameters
     ----------
@@ -177,43 +159,20 @@ def stack(
         The correlations of each window, as `seis.Spool.correlate()` makes
         them, all at the same lags. They are read or computed one window at
         a time.
-    length : float, optional
-        Make a stack for each period of this length (s), for changes over
-        time; one stack of all without it. Stacks can't be cut into periods:
-        give the correlations of the windows.
-    step : float, optional
-        From the start of one period to that of the next (s), `length`
+    window_length : float, optional
+        Make a stack for each period of this length (s), such as 86400 for a day;
+        one stack of all without it.
+    window_step : float, optional
+        From the start of one period to that of the next (s), `window_length`
         without it. Periods with a shorter step overlap.
 
     Returns
     -------
     Spool
-        A patch for each period that has a window, in order, with all the
-        pairs of its windows. A pair without a window there, or of channels
-        that are not finite in all of them, is NaN. The coordinates
-        ``starttime`` and ``endtime`` are the first and the last sample that
-        went into each pair, and ``n_windows`` how many windows did.
-
-    Raises
-    ------
-    ValueError
-        For patches without ``lag_time`` or at other lags; a label that two
-        channels of a window share, as the code ``HHZ``; and periods of
-        stacks, or of correlations without a ``starttime``.
-
-    Notes
-    -----
-    Periods start at whole multiples of `step` from 1970-01-01 (UTC), the
-    first at or before the first window. A window belongs to those in which
-    it starts; up to a hundredth of the sampling interval early counts as on
-    time. The last periods may reach past the last window and hold fewer of
-    them, as ``n_windows`` says.
-
-    One stack can be made of several: each counts as the windows it holds.
-
-    Correlate stations by ``seed_id``, whose labels name the same channel in
-    every window. The distances along two fibres do not: stack each fibre by
-    itself.
+        A patch for each period that has a correlation, in order, with all pairs
+        of channels that it has. The coordinates ``starttime`` and ``endtime`` are
+        the first and the last sample that went into each pair, and ``n_windows``
+        how many correlations did; a pair without any is NaN.
 
     Examples
     --------
@@ -225,19 +184,21 @@ def stack(
     windows = windows.concatenate(seed_id=None).whiten(time=(0.08, 0.1, 1.5, 1.7))
     pairs = windows.correlate(seed_id=None, max_lag=60.0)
     whole = wf.stack(pairs)[0]
-    five_days = wf.stack(pairs, length=5 * 86400, step=86400)
+    five_days = wf.stack(pairs, window_length=5 * 86400, window_step=86400)
     ```
+
+    More in the [guide](../user-guide/waveform.qmd#correlate-ambient-noise).
     """
-    if step is not None and length is None:
-        raise ValueError("step: needs the length of the periods, as length=86400")
-    for name, value in (("length", length), ("step", step)):
+    if window_step is not None and window_length is None:
+        raise ValueError("window_step: needs the window_length, such as 86400")
+    for name, value in (("window_length", window_length), ("window_step", window_step)):
         if value is not None and not 0 < value < math.inf:
             raise ValueError(f"{name}: must be above 0 s, got {value}")
     of = spool(correlations)
-    windows = sorted(_windows(of, length is not None), key=lambda w: w.start)
+    windows = sorted(_windows(of, window_length is not None), key=lambda w: w.start)
     periods: dict[int, list[_Window]] = {}
     for window in windows:
-        for n in _periods(window.start, windows[0].start, length, step):
+        for n in _periods(window.start, windows[0].start, window_length, window_step):
             periods.setdefault(n, []).append(window)
             window.periods.append(n)
     return Spool(list(_stacks(of, windows, periods)))
@@ -316,13 +277,13 @@ def _windows(of: Spool, dated: bool) -> Iterator[_Window]:
         if dated:
             if "n_windows" in patch.coords:
                 raise ValueError(
-                    "length: must be given for the correlations of the windows "
+                    "window_length: must be given for the correlations of the windows "
                     f"themselves, got a stack in correlations[{at}]"
                 )
             starts = _of_pairs(patch, "starttime")
             if starts is None:
                 raise ValueError(
-                    "length: the correlations have no starttime, as those of "
+                    "window_length: the correlations have no starttime, as those of "
                     "seis.Spool.correlate() along dates have"
                 )
             interval = (lags[2] - lags[1]) / max(lags[0] - 1, 1)

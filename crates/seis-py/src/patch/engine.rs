@@ -299,13 +299,13 @@ pub(super) fn of_grid(grid: Grid, descr: &str, units: Option<String>) -> Result<
 
 /// Whether the engine reads `text` as units.
 pub(super) fn reads(text: &str) -> bool {
-    units::encoded(text, &mut Default::default()).is_some()
+    units::encoded(text).is_some()
 }
 
 /// What turns a number of some units into one of others; None where they
 /// measure different things. A number without units is one of the others.
 pub(super) fn scale(from: Option<&str>, to: Option<&str>) -> Option<f64> {
-    match units::factors(from, to, &mut Default::default())? {
+    match units::factors(from, to)? {
         None => Some(1.0),
         Some([first, add, second]) => (add.float() == 0.0).then(|| first.float() * second.float()),
     }
@@ -475,7 +475,7 @@ pub(super) fn same_coord(a: &Coord, b: &Coord) -> Result<bool> {
 /// Whether two texts name the same units, as dascore compares them (`m/s`
 /// and `m / s`); None or empty for no units.
 pub(super) fn same_units(a: Option<&str>, b: Option<&str>) -> bool {
-    a == b || units::matched(a, b, &mut Default::default()).unwrap_or(false)
+    a == b || units::matched(a, b).unwrap_or(false)
 }
 
 /// The exact step of evenly spaced labels: seconds, for times. A

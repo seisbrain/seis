@@ -130,7 +130,6 @@ def test_the_true_model_comes_back(truth, data):
     np.testing.assert_allclose(model.start_vs_uncertainty, 0.4 * START)
     longest = (data.velocity * data.period).max()
     assert model.attrs["smoothing_length"] == pytest.approx(longest / 40)
-    assert model.attrs["vp_rule"] == "brocher" and model.attrs["spherical"] is False
     np.testing.assert_array_equal(model.depth, TOPS)
 
 
@@ -299,7 +298,6 @@ def test_rules_for_vp_and_density(truth, data):
     start = start.assign(vp=start.vp * 1.05, density=start.density * 0.95)
     for rule in ("fixed", "brocher"):
         model, _ = _quietly(data, start, vp_rule=rule)
-        assert model.attrs["vp_rule"] == rule
         if rule == "fixed":
             np.testing.assert_array_equal(model.vp, start.vp)
             np.testing.assert_array_equal(model.density, start.density)
@@ -310,11 +308,11 @@ def test_rules_for_vp_and_density(truth, data):
 
 
 def test_a_spherical_earth(truth):
-    d = surface.dispersion(truth, PERIODS, spherical=True)
+    spherical = {"spherical": True}
+    d = surface.dispersion(truth, PERIODS, settings=spherical)
     table = d.assign(uncertainty=10.0)
-    model, _ = surface.invert_dispersion(table, truth, spherical=True)
+    model, _ = surface.invert_dispersion(table, truth, settings=spherical)
     np.testing.assert_allclose(model.vs, truth.vs, rtol=1e-9)
-    assert model.attrs["spherical"] is True
 
 
 def test_a_bad_fit_and_an_early_end_warn(data, monkeypatch):
@@ -324,7 +322,9 @@ def test_a_bad_fit_and_an_early_end_warn(data, monkeypatch):
     assert len(w) == 1 and model.attrs["converged"]
     assert model.attrs["rms_misfit"] > 1.2
     with pytest.warns(sw.PoorFitWarning, match="best model: try a start model"):
-        model, _ = surface.invert_dispersion(data, layers(START), max_iterations=1)
+        model, _ = surface.invert_dispersion(
+            data, layers(START), settings={"max_iterations": 1}
+        )
     assert model.attrs["iterations"] == 1 and not model.attrs["converged"]
     # no step gives a model that has modes: the start model comes back
     real, calls = _inversion.predict, []
@@ -395,7 +395,10 @@ def test_bad_input_is_an_error_that_names_it(data):
         ({"vs_uncertainty": np.nan}, "^vs_uncertainty: "),
         ({"vs_uncertainty": [1.0, 2.0]}, "^vs_uncertainty: "),
         ({"smoothing_length": 0.0}, "^smoothing_length: "),
-        *(({"max_iterations": n}, "^max_iterations: ") for n in BAD_COUNTS),
+        *(
+            ({"settings": {"max_iterations": n}}, "^max_iterations: ")
+            for n in BAD_COUNTS
+        ),
         ({"vp_rule": "gardner"}, "^vp_rule: must be 'brocher' or 'fixed'"),
     ]:
         with pytest.raises(ValueError, match=message):

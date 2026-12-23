@@ -26,7 +26,7 @@ import seis.locate.hypoinverse as hypo
 from seis import examples, greens, source
 from seis.core import _pydantic as sc
 from seis.core import _relative as relative
-from seis.core import select, to_obspy, traveltime, velocity
+from seis.core import select, to_catalog, traveltime, velocity
 from seis.core import tables as T
 from seis.core.velocity import (
     layer_nodes,
@@ -216,7 +216,7 @@ class TestRelative:
         # A pP pick is left out wherever picks are read for the programs:
         # phase_picks (HASH, Hypoinverse, NonLinLoc, HypoDD), pick_table and
         # catalog differential times (GrowClust, HypoDD).
-        cat = to_obspy(small_synthetic.catalog)
+        cat = to_catalog(small_synthetic.catalog)
         pick = cat.events[0].picks[0]
         assert pick.phase_hint == "P"
         before = (
@@ -307,7 +307,7 @@ class TestRelative:
     def test_missing_depth_is_skipped(self, small_synthetic):
         # An origin without a depth is not a surface hypocentre: its event
         # is left out of the pairs, with one warning naming it.
-        cat = to_obspy(small_synthetic.catalog)
+        cat = to_catalog(small_synthetic.catalog)
         full = relative.catalog_differential_times(cat, max_separation=1e6)
         first = cat.events[0]
         first.preferred_origin().depth = None
@@ -342,7 +342,7 @@ class TestRelative:
     def test_catalog_differential_times_brute_force(self):
         from shared import make_synthetic
 
-        cat = to_obspy(make_synthetic(n_events=8, n_stations=5, seed=7).catalog)
+        cat = to_catalog(make_synthetic(n_events=8, n_stations=5, seed=7).catalog)
         e = cat.events
         # Arrival weights, a repeated pick (the first one counts) and an
         # event without a reference origin.
@@ -602,7 +602,7 @@ class TestVelocity:
             {"depth": [0.0, 4.0], "vp": [5000.0, 6000.0], "vs": [3000.0, 3500.0]}
         ).assign(discontinuity="")
         for check in (velocity.check_layered_model, velocity.check_velocity_model):
-            with pytest.raises(ValueError, match=r"TauP profile.*from_profile\(\)"):
+            with pytest.raises(ValueError, match=r"TauP profile.*from_profile\("):
                 check(profile)
 
     def test_check_velocity_model(self):
@@ -878,7 +878,7 @@ class TestPickTableGuarantees:
     def test_rows_in_catalog_order(self, small_synthetic):
         # Hypoinverse relies on it: event_index never decreases and is never
         # -1, also with repeated event ids.
-        cat = to_obspy(small_synthetic.catalog)
+        cat = to_catalog(small_synthetic.catalog)
         doubled = cat + cat.copy()
         table = events.pick_table(doubled)
         index = table["event_index"].to_numpy()
@@ -891,7 +891,7 @@ class TestPickTableGuarantees:
             ]
 
     def test_repeated_pick_keeps_the_event(self, small_synthetic):
-        cat = to_obspy(small_synthetic.catalog)
+        cat = to_catalog(small_synthetic.catalog)
         bad = cat.events[1]
         bad.picks.append(copy.deepcopy(bad.picks[0]))  # the same id again
         with pytest.warns(DataSkippedWarning, match=re.escape(bad.resource_id.id)):
@@ -1103,7 +1103,7 @@ class TestRelocationInputs:
         assert list(out.columns) == relative.DT_COLUMNS
 
     def test_event_numbers_name_copies(self, small_synthetic):
-        cat = small_synthetic.catalog + to_obspy(small_synthetic.catalog)
+        cat = small_synthetic.catalog + to_catalog(small_synthetic.catalog)
         numbers = relative.event_numbers(cat)
         first = cat[0].resource_id.id
         n = len(small_synthetic.catalog)

@@ -295,4 +295,4 @@ def with_arrays(call, *args, **kwargs):
 
 def read_vzmodel(path, **options):
     """GrowClust's velocity model file, read by seis.io."""
-    return sio.read_velocity_model(path, format="growclust.vzmodel", **options)
+    return sio.read_velocity_model(path, file_format="growclust.vzmodel", **options)

@@ -23,7 +23,7 @@ import pytest
 from obspy.geodetics import gps2dist_azimuth
 from shared import make_synthetic, requires_reference
 
-from seis.core import to_obspy, velocity
+from seis.core import to_catalog, velocity
 from seis.locate.hypoinverse import locate, origin_table
 from seis.test.reference.hypoinverse import locate as reference
 
@@ -359,7 +359,7 @@ def test_reference_minute_is_the_first_cards(one_event):
     # pick is left out.
     results = []
     for late_first in (False, True):
-        cat = to_obspy(one_event.catalog)
+        cat = to_catalog(one_event.catalog)
         picks = cat[0].picks
         late = [p for p in picks if p.waveform_id.station_code == "S000"]
         for p in late:
@@ -377,7 +377,7 @@ def test_trial_station_is_the_last_of_equal_earliest_p(one_event):
     # the one listed last. Without iterations the location is the trial's.
     results = []
     for s014_first in (True, False):
-        cat = to_obspy(one_event.catalog)
+        cat = to_catalog(one_event.catalog)
         picks = cat[0].picks
         p = {x.waveform_id.station_code: x for x in picks if x.phase_hint == "P"}
         p["S014"].time = p["S013"].time
@@ -408,7 +408,7 @@ def test_reference_minute_is_the_p_of_the_first_card(one_event, late, s_first):
     # fit the card's seconds and is a card of its own, out of the window.
     # Text values put the S that many seconds after the P's minute: the
     # last centisecond of the card's field, and one beyond.
-    cat = to_obspy(one_event.catalog)
+    cat = to_catalog(one_event.catalog)
     picks = cat[0].picks
     (s,) = (
         p for p in picks if p.waveform_id.station_code == "S000" and p.phase_hint == "S"
@@ -449,7 +449,7 @@ def test_datum_matches_the_reference(one_event):
     # distinct distances and elevations, so that ties play no part (at
     # equal distance the port takes the first listed channel, the original
     # what its heapsort leaves first: PORTING.md).
-    cat = to_obspy(one_event.catalog)
+    cat = to_catalog(one_event.catalog)
     for p in cat[0].picks:
         p.waveform_id.channel_code = "HHZ"
     rows = [
@@ -491,7 +491,7 @@ def test_buried_and_moved_receivers_match_the_reference(one_event):
     # every channel 0.5 degree away, listed first: both programs are given
     # the sensors' elevations in the picks' epoch (finding 5 and 11), and
     # the datum is the mean of the five closest sensors.
-    cat = to_obspy(one_event.catalog)
+    cat = to_catalog(one_event.catalog)
     for p in cat[0].picks:
         p.waveform_id.channel_code = "HHZ"
     rows = [
@@ -535,7 +535,7 @@ def test_buried_and_moved_receivers_match_the_reference(one_event):
 def test_reference_arrivals_keep_the_catalog_order(one_event):
     # hyp2000 writes its phase lines in its own order; the wrapper's
     # arrivals follow the catalog's picks, as the port's do.
-    cat = to_obspy(one_event.catalog)
+    cat = to_catalog(one_event.catalog)
     cat[0].picks.reverse()
     out = reference(cat, one_event.inventory, one_event.model)
     arrivals = [str(a.pick_id) for a in out[0].preferred_origin().arrivals]
@@ -577,7 +577,7 @@ def test_station_delays_match_the_reference(dataset):
     )
     by_station = {s: round(0.1 * (k % 7) - 0.3, 2) for k, s in enumerate(stations)}
     delays = [(s, ph, d) for s, d in by_station.items() for ph in ("P", "S")]
-    late = to_obspy(dataset.catalog)
+    late = to_catalog(dataset.catalog)
     for event in late:
         for pick in event.picks:
             pick.time += by_station[pick.waveform_id.station_code]

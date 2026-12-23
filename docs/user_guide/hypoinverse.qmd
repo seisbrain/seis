@@ -263,7 +263,7 @@ A layered or table model (not a gradient model, CRL or CRV, whose depths are bel
 from seis import core
 from seis.core import velocity
 
-stations = core.station_table(ex.inventory).assign(elevation=2000.0)
+stations = core.channel_table(ex.inventory).assign(elevation=2000.0)
 m = ex.model
 moved = velocity.layered_model(m["depth"] - 3100.0, m["vp"], m["vs"])
 a = hypo.origin_table(hypo.locate(ex.catalog, stations, m))

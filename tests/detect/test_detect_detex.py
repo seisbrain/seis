@@ -23,8 +23,7 @@ from seis import detect
 @pytest.fixture(scope="module")
 def data():
     ex, records, _ = dh.swarm(n_hidden=60, n_stations=2, duration=6 * 3600.0)
-    detectors = detect.make_detectors(ex.catalog, records, **dh.WINDOW, min_cc=0.3)
-    detectors = detect.set_thresholds(detectors, records)
+    detectors = dh.make(ex.catalog, records, records, min_cc=0.3)
     return ex, records, detectors, detect.scan(records, detectors)
 
 
@@ -46,13 +45,13 @@ def test_statistic(data):
     n = 360
     x = records[0].select(channel=["HHE", "HHN", "HHZ"]).data[::-1]
     x = np.array(x[:, 40_000:42_000])
-    ours = detect.statistic_arrays(x, detectors.bases[0])
+    ours = dh.statistic(x, detectors.bases[0])
     detex = detex_statistic(x, detectors.bases[0])
     # The means of the channels are apart by little in records without low
     # frequencies.
     np.testing.assert_allclose(detex * 3 * n / (3 * n - 1), ours, atol=2e-3)
     one = detectors.bases[0][:1, :1] / np.linalg.norm(detectors.bases[0][0, 0])
-    ours = detect.statistic_arrays(x[0], one)
+    ours = dh.statistic(x[0], one)
     np.testing.assert_allclose(
         detex_statistic(x[:1], one) * n / (n - 1), ours, atol=1e-12
     )
@@ -84,8 +83,8 @@ def test_threshold(data):
     noise = dh.noise_records(rng, "white", ["S000"])
     here = detectors.table["station"] == "S000"
     with pytest.warns(UserWarning, match="thresholds of theory"):
-        ready = detect.set_thresholds(detectors, noise)
-    c = detect.statistic_arrays(noise[0].data[::-1], detectors.bases[0])
+        ready = dh.thresholds(detectors, noise)
+    c = dh.statistic(noise[0].data[::-1], detectors.bases[0])
     a, b, _, _ = stats.beta.fit(c[::7], floc=0, fscale=1)
     detex = stats.beta.isf(1e-12, a, b)
     assert here[0]
@@ -93,7 +92,7 @@ def test_threshold(data):
     assert ours < detex < 2.5 * ours
     # The distributions are the same one: of so many dimensions.
     assert 2 * a == pytest.approx(ready.table["n_dimensions"][0], rel=0.25)
-    assert 2 * (a + b) == pytest.approx(ready.table["noise_dimension"][0], rel=0.35)
+    assert 2 * (a + b) == pytest.approx(ready._laws[0].dimension, rel=0.35)
 
 
 def detex_magnitudes(window, waveforms, basis, magnitudes):
@@ -144,8 +143,7 @@ def test_obspy_finds_the_same_with_one_template(data):
     the statistic of one event weighs them by their energies."""
     ex, records, _, _ = data
     one = ex.catalog.select(ex.catalog.events["event_id"][:1])
-    made = detect.make_detectors(one, records, **dh.WINDOW)
-    made = detect.set_thresholds(made, records)
+    made = dh.make(one, records, records)
     found = detect.scan(records, made)
     found = found[found["station"] == "S000"]
     patch = records[0]

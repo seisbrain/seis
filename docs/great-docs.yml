@@ -100,7 +100,6 @@ user_guide:
     contents:
       - pick.qmd
       - model_pick.qmd
-      - seisbench.qmd
   - section: Detection
     contents:
       - detect.qmd
@@ -174,7 +173,6 @@ sections:
         contents:
           - pick.qmd
           - model_pick.qmd
-          - seisbench.qmd
       - section: Detection
         contents:
           - detect.qmd
@@ -242,22 +240,14 @@ reference:
       desc: Cross-correlation differential times, windows cut at picks or lined up by clustering similar waveforms, rotation of components, windows and stacks of ambient noise correlations, and local slopes on dense arrays (DAS). The processing of each record is on Patch and Spool.
       contents:
         - waveform.correlation_differential_times
-        - waveform.correlation_differential_times_arrays
         - waveform.trim_to
         - waveform.rotate
         - waveform.cluster
         - waveform.Clusters
-        - waveform.cluster_arrays
+        - waveform.SETTINGS
         - waveform.reject_windows
         - waveform.stack
         - waveform.local_slopes
-        - waveform.CHANNELS
-        - waveform.DEFAULTS
-        - waveform.CLUSTER_DEFAULTS
-        - waveform.CLUSTER_LIMITS
-        - waveform.CLUSTER_STATUS
-        - waveform.CORRELATION_LIMITS
-        - waveform.CORRELATION_STATUS
         - waveform.SLOPE_LIMITS
     - title: Velocity changes
       desc: The relative change of seismic velocity (dv/v) between a reference and later waveforms, noise correlations or codas of repeating earthquakes, by four methods.
@@ -299,22 +289,10 @@ reference:
         - io.write_velocity_model
         - io.write_grid
         - io.write_greens
-        - io.as_velocity_model
         - io.number_events
         - io.formats
         - io.detect_format
-        - io.KINDS
-    - subtitle: Format modules
-      contents:
-        - io.table.read_csv
-        - io.table.write_csv
-        - io.table.read_parquet
-        - io.table.write_parquet
-        - io.stationxml.write_stationxml
         - io.quakeml.read_quakeml
-        - io.quakeml.write_quakeml
-        - io.grid.read_grid
-        - io.grid.write_grid
     - title: Travel times
       desc: Travel times, ray parameters, angles, ray paths and pierce points of any seismic phase in spherical 1D models (TauP), and tables and grids of first arrivals for the programs that take them.
       contents:
@@ -364,62 +342,33 @@ reference:
         - simulate.specfem2d.Grid
         - simulate.specfem2d.DEFAULTS
     - title: Picking
-      desc: Characteristic functions, triggers and pickers on patches, spools, files and ObsPy streams.
+      desc: Triggers, pickers and polarities on patches, spools, files and ObsPy streams.
       contents:
-        - pick.characteristic
-        - pick.characteristic_arrays
-        - pick.trigger
-        - pick.trigger_arrays
-        - pick.trigger_onset_arrays
-        - pick.filterpicker
-        - pick.filterpicker_arrays
-        - pick.baer
-        - pick.baer_arrays
         - pick.ar_aic
-        - pick.ar_aic_arrays
-        - pick.refine
-        - pick.refine_arrays
+        - pick.baer
+        - pick.characteristic
+        - pick.filterpicker
         - pick.polarity
-        - pick.polarity_arrays
-        - pick.empty_picks
-        - pick.DEFAULTS
-        - pick.EXTRA_COLUMNS
-        - pick.METHODS
-        - pick.POLARITY_COMMENT
-        - pick.POLARITY_METHODS
-        - pick.POLARITY_STATUS
+        - pick.refine
+        - pick.trigger
     - subtitle: Deep-learning pickers
-      desc: PhaseNet and EQTransformer with SeisBench's pretrained weights, run without PyTorch, and the weights.
+      desc: PhaseNet and EQTransformer with SeisBench's pretrained weights, run without PyTorch, SeisBench's own models, and the weights.
       contents:
         - pick.model_pick
         - pick.model_detection
         - pick.model_characteristic
-        - pick.model_pick_arrays
-        - pick.model_detection_arrays
-        - pick.model_characteristic_arrays
         - pick.weights.available
         - pick.weights.info
         - pick.weights.fetch
         - pick.weights.cache_dir
         - pick.weights.MODELS
-    - subtitle: SeisBench
-      desc: Picks, detections and characteristic functions of SeisBench's deep-learning models as seis tables and patches.
-      contents:
-        - pick.seisbench.pick
-        - pick.seisbench.characteristic
-        - pick.seisbench.picks_table
-        - pick.seisbench.detections_table
-        - pick.seisbench.annotations
-        - pick.seisbench.EXTRA_COLUMNS
     - title: Detection
       desc: Subspace detection, finding small earthquakes that look like known ones in continuous records, after Detex.
       contents:
         - detect.make_detectors
         - detect.Detectors
-        - detect.set_thresholds
         - detect.scan
         - detect.associate
-        - detect.statistic_arrays
     - title: Association
       desc: Phase association, grouping picks into events.
 
@@ -722,35 +671,20 @@ reference:
       contents:
         - core.velocity.layered_model
         - core.velocity.layered_model_from_profile
-        - core.velocity.check_layered_model
-        - core.velocity.check_velocity_model
-        - core.velocity.is_layered
-        - core.velocity.require_1d
-        - core.velocity.velocity_at
         - core.velocity.vp_from_vs
         - core.velocity.density_from_vp
-        - core.velocity.layer_nodes
         - core.velocity.layered_to_grid
         - core.EventTables
         - core.to_tables
         - core.concat_tables
         - core.to_catalog
         - core.to_pydantic
-        - core.station_table
         - core.channel_table
-        - core.stations.StationLookup
-        - core.stations.receiver_elevation
         - core.select.phase_picks
         - core.select.first_picks
-        - core.select.phase_kind
         - core.select.missing_stations
-        - core.select.seed_ids
         - core.select.FIRST_ARRIVALS
-        - core.select.NSLC
-        - core.select.PHASE_CODES
-        - core.select.POLARITY_CODES
         - core.tables.stream_ids
-        - core.tables.PICK_TABLES
         - core.times.epoch_seconds
         - core.geo.gps2dist_azimuth
         - core.traveltime.first_arrival
@@ -758,12 +692,9 @@ reference:
       desc: Evenly sampled grids as patches, map projections, and 3D velocity models shared by every program.
       contents:
         - core.velocity.velocity_grid
-        - core.velocity.check_velocity_grid
         - core.proj.as_projection
         - core.grid.make_grid
-        - core.grid.check_grid
         - core.grid.interpolate
-        - core.grid.interpolate_latlon
         - core.grid.travel_time
         - core.grid.travel_time_and_angles
         - core.grid.station_label
@@ -813,7 +744,6 @@ reference:
         - warnings.QualityWarning
         - warnings.SearchEdgeWarning
         - warnings.PoorFitWarning
-        - warnings.SuspectPickWarning
         - warnings.RiskySettingWarning
         - warnings.ResponseWarning
     - title: Exceptions

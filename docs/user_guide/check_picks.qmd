@@ -47,6 +47,17 @@ for w in caught:
     print(f"{w.category.__name__}: {w.message}")
 ```
 
+A pick that you doubt gets the status `rejected`, and every program leaves it out from then on:
+
+```{python}
+#| warning: false
+picks = raw.picks
+picks.loc[picks["phase_hint"] == "?", "evaluation_status"] = "rejected"
+raw = raw.replace(picks=picks)
+```
+
+In an ObsPy catalog it is `pick.evaluation_status = "rejected"`.
+
 To see the picks before a run, `select.phase_picks` gives the P and S picks that the programs read (of a pick table without events too, before an association), `select.first_picks` the ones they use of these, and `select.missing_stations` the stations without coordinates:
 
 ```{python}

@@ -229,7 +229,7 @@ def test_no_validation_or_deepcopy(monkeypatch):
 
     rich = rich_catalog(3)
     t = T.to_tables(rich)
-    obspy_cat = T.to_obspy(t)
+    obspy_cat = T.to_catalog(t)
     obspy_t = T.to_tables(obspy_cat)
     origins = T.new_rows(
         "origins", "p", event_id=t.events["event_id"].iloc[:1], time=[0.0]
@@ -249,7 +249,7 @@ def test_no_validation_or_deepcopy(monkeypatch):
         ):
             monkeypatch.setattr(cls, "__init__", forbidden)
     assert len(T.to_pydantic(t).events) == 3
-    assert len(T.to_obspy(t).events) == 3
+    assert len(T.to_catalog(t).events) == 3
     results = {"origins": origins}
     out = T.output_results(rich, t, results)
     assert len(out.events[0].origins) == len(rich.events[0].origins) + 1
@@ -266,7 +266,7 @@ def test_pick_table_speed():
     """
     from seis.test.reference._events import pick_table
 
-    cat = T.to_obspy(_bench_tables(200, 32))
+    cat = T.to_catalog(_bench_tables(200, 32))
     assert len(pick_table(cat)) == 6400
     cost = best_time(lambda: pick_table(cat), rounds=3) / _unit()
     assert cost < 0.6, cost

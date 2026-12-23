@@ -27,8 +27,8 @@ use crate::util::{unit_scale, window_sums};
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArParams {
     /// ``f1``, ``f2``: band-pass corners (Hz).
-    pub low: f64,
-    pub high: f64,
+    pub freqmin: f64,
+    pub freqmax: f64,
     /// ``p_lta``, ``p_sta``: STA/LTA windows of the P search.
     pub p_lta: f64,
     pub p_sta: f64,
@@ -41,8 +41,6 @@ pub struct ArParams {
     /// ``l_p``, ``l_s``: prediction-error windows.
     pub p_window: f64,
     pub s_window: f64,
-    /// ``s_pick``: also pick S.
-    pub s_pick: bool,
     /// Reproduce ObsPy 1.5.2.
     pub legacy_obspy: bool,
 }
@@ -51,8 +49,8 @@ impl Default for ArParams {
     /// The values of ObsPy's trigger tutorial.
     fn default() -> Self {
         Self {
-            low: 1.0,
-            high: 20.0,
+            freqmin: 1.0,
+            freqmax: 20.0,
             p_lta: 1.0,
             p_sta: 0.1,
             s_lta: 4.0,
@@ -61,7 +59,6 @@ impl Default for ArParams {
             s_order: 8,
             p_window: 0.1,
             s_window: 0.2,
-            s_pick: true,
             legacy_obspy: false,
         }
     }
@@ -322,12 +319,14 @@ pub fn ar_aic(
     check_finite("z", z)?;
     check_finite("n", n)?;
     check_finite("e", e)?;
-    let low = positive("low", p.low)?;
-    let high = positive("high", p.high)?;
-    if !(low < high && high < rate / 2.0) {
+    let freqmin = positive("freqmin", p.freqmin)?;
+    let freqmax = positive("freqmax", p.freqmax)?;
+    if !(freqmin < freqmax && freqmax < rate / 2.0) {
         return Err(PickError::param(
-            "high",
-            format!("must be above low ({low}) and below the Nyquist frequency, got {high}"),
+            "freqmax",
+            format!(
+                "must be above freqmin ({freqmin}) and below the Nyquist frequency, got {freqmax}"
+            ),
         ));
     }
     let wp = Windows::new(
@@ -359,10 +358,10 @@ pub fn ar_aic(
     scale(&mut [&mut h1, &mut h2], legacy);
     let tsa = 1.0 / rate;
     let mut buff1 = tr.clone();
-    bandpass(&mut buff1, tsa, low, high);
+    bandpass(&mut buff1, tsa, freqmin, freqmax);
     let buff4 = buff1.clone();
-    bandpass(&mut h1, tsa, low, high);
-    bandpass(&mut h2, tsa, low, high);
+    bandpass(&mut h1, tsa, freqmin, freqmax);
+    bandpass(&mut h2, tsa, freqmin, freqmax);
     let mut hmax = 0.0;
     out.s_component = 0;
     for i in 0..ndat {
@@ -445,9 +444,6 @@ pub fn ar_aic(
     let i4 = aic_stage(&buff1, &mut buff2, n32, n32, &wp, legacy).map_or(0, |k| k as i64 + i3);
     if i4 > 0 {
         out.p = Some((i4 - nl) as usize);
-    }
-    if !p.s_pick {
-        return Ok(out);
     }
 
     // S: the maximum of the STA-LTA difference of the horizontal after P.
@@ -558,10 +554,6 @@ mod tests {
             assert!(pp.abs_diff(1000) <= 5, "{legacy} {picks:?}");
             assert!(ss.abs_diff(1800) <= 15, "{legacy} {picks:?}");
             assert_eq!(picks.s_component, 1);
-            let only_p = ArParams { s_pick: false, ..p };
-            let picks = ar_aic(&z, &e, &n, 100.0, &only_p).unwrap();
-            assert_eq!(picks.s, None);
-            assert_eq!(picks.p, Some(pp));
         }
         let [z, n, e] = event(1000, 1800);
         let picks = ar_aic(&z, &e, &n, 100.0, &ArParams::default()).unwrap();
@@ -591,15 +583,15 @@ mod tests {
         assert!(ar_aic(&x, &bad, &x, 100.0, &p).is_err());
         for q in [
             ArParams {
-                high: 60.0,
+                freqmax: 60.0,
                 ..p.clone()
             },
             ArParams {
-                low: 30.0,
+                freqmin: 30.0,
                 ..p.clone()
             },
             ArParams {
-                low: -1.0,
+                freqmin: -1.0,
                 ..p.clone()
             },
             ArParams {

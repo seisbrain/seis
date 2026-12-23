@@ -6,10 +6,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+#: The kinds of data, each read as one type by ``seis.io.read_<kind>``.
 KINDS = ("stations", "events", "differential_times", "velocity_model", "grid")
-"""
-The kinds of data, each read as one type by ``seis.io.read_<kind>``.
-"""
 
 
 @dataclass(frozen=True, eq=False)
@@ -18,16 +16,12 @@ class Format:
     One file format: its canonical ``name`` (lower case) and ``aliases``,
     the kinds it reads and writes, the extensions that name it, and its
     functions. ``read(source, kind, **options)`` returns the kind's shared
-    type from an ``seis.io._source.Source``; ``write(data, dest, kind,
-    **options)`` writes it. ``sniff(source, kind)`` says whether the
-    content is this format (never raising). ``read_options`` and
-    ``write_options`` are the keywords each accepts (None: passed on
-    unchecked, for ObsPy's formats). ``module`` holds the format's
-    lossless functions.
+    type from an ``seis.io._source.Source``, with those ``read_options`` that
+    are given; ``write(data, dest, kind)`` writes it. ``sniff(source, kind)``
+    says whether the content is this format (never raising).
     """
 
     name: str
-    module: str
     description: str
     reads: tuple[str, ...]
     writes: tuple[str, ...]
@@ -36,5 +30,4 @@ class Format:
     sniff: Callable[..., bool] | None = None
     extensions: tuple[str, ...] = ()
     aliases: tuple[str, ...] = ()
-    read_options: tuple[str, ...] | None = ()
-    write_options: tuple[str, ...] | None = ()
+    read_options: tuple[str, ...] = ()

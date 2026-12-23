@@ -21,7 +21,7 @@ from shared import Unreadable
 
 from seis.core import _pydantic as schema
 from seis.core import tables as T
-from seis.core import to_obspy
+from seis.core import to_catalog
 from seis.core.stations import channel_table
 from seis.core.traveltime import first_arrival
 from seis.examples import make_synthetic
@@ -46,7 +46,7 @@ KW = dict(search_spacing=2000.0, grid_spacing=1000.0)
 @pytest.fixture(scope="module")
 def two(synthetic):
     """Two events of the synthetic dataset (deep copies)."""
-    return to_obspy(synthetic.catalog[:2])
+    return to_catalog(synthetic.catalog[:2])
 
 
 def quiet_locate(cat, ds, **kw):
@@ -280,7 +280,7 @@ def test_output_kinds(synthetic, two):
             for t in (from_tables, as_tables)
         )
         pd.testing.assert_frame_equal(a, b)
-    obspy_from_tables = T.to_obspy(from_tables)
+    obspy_from_tables = T.to_catalog(from_tables)
     assert [hypocentre(e.preferred_origin()) for e in obspy_from_tables] == [
         hypocentre(e.preferred_origin()) for e in obspy_out
     ]
@@ -420,7 +420,7 @@ def test_results_do_not_share_containers_with_the_input(synthetic, two):
     cat = two.copy()
     cat.append(Event(resource_id="smi:x/empty"))
     out = quiet_locate(cat, ds)
-    for new, old in zip(to_obspy(out), cat, strict=True):
+    for new, old in zip(to_catalog(out), cat, strict=True):
         assert new is not old
         n = (len(old.picks), len(old.origins), len(old.comments))
         new.picks.append(Pick())
@@ -509,7 +509,7 @@ def test_results_reach_their_events(synthetic):
     from obspy.core.event import Origin
 
     ds = synthetic
-    cat = to_obspy(ds.catalog[:3])
+    cat = to_catalog(ds.catalog[:3])
     cat[0].picks[0].time = UTCDateTime(2300, 1, 1)
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")

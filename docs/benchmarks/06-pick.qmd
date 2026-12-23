@@ -15,7 +15,7 @@ sys.path.insert(0, str(top / "docs" / "benchmarks"))
 import _plots as bp
 ```
 
-`seis.pick` against ObsPy 1.5.2 and FilterPicker 1.1.0 on hour-long traces at 100 Hz with an onset every ten minutes (three traces per station for AR-AIC). seis takes all traces in one call; the originals loop over them.
+`seis.pick` against ObsPy 1.5.2 and FilterPicker 1.1.0 on hour-long traces at 100 Hz with an onset every ten minutes (three traces per station for AR-AIC). seis takes all traces in one call; the originals loop over them. The time is that of the picking, without the tables that seis makes of the picks.
 
 seis also fixes 8 bugs of the originals (4 in FilterPicker, 4 in ObsPy's pickers); see [Differences from the originals](../about/pick.qmd#differences-from-the-originals).
 

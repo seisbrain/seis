@@ -41,11 +41,24 @@ PROGRAMS = {
     "seis.catalog.fault_planes": ("catalog.FAULT_PLANES_DEFAULTS", {}),
     "seis.catalog.fit_etas": ("catalog.FIT_ETAS_DEFAULTS", {}),
     "seis.catalog.simulate_etas": ("catalog.SIMULATE_ETAS_DEFAULTS", {}),
+    "seis.detect.associate": (None, {}),
+    "seis.detect.make_detectors": (None, {}),
+    "seis.detect.scan": (None, {}),
     "seis.dvv.dtw": ("dvv.DEFAULTS:dtw", {}),
     "seis.dvv.mwcs": ("dvv.DEFAULTS:mwcs", {}),
     "seis.dvv.stretching": ("dvv.DEFAULTS:stretching", {}),
     "seis.dvv.wcc": ("dvv.DEFAULTS:wcc", {}),
     "seis.locate.growclust.relocate": ("growclust.DEFAULTS", {"velocity_model": MODEL}),
+    "seis.pick.ar_aic": ("pick.AR_AIC_DEFAULTS", {}),
+    "seis.pick.baer": ("pick.BAER_DEFAULTS", {}),
+    "seis.pick.characteristic": (None, {}),
+    "seis.pick.filterpicker": ("pick.FILTERPICKER_DEFAULTS", {}),
+    "seis.pick.model_characteristic": (None, {}),
+    "seis.pick.model_detection": (None, {}),
+    "seis.pick.model_pick": (None, {}),
+    "seis.pick.polarity": (None, {}),
+    "seis.pick.refine": ("pick.REFINE_DEFAULTS", {}),
+    "seis.pick.trigger": ("pick.TRIGGER_DEFAULTS", {}),
     "seis.source.clipped_traces": (None, {}),
     "seis.source.fit_spectra": ("source.FIT_SPECTRA_DEFAULTS", {}),
     "seis.source.horizontal_peaks": (None, {}),
@@ -66,8 +79,16 @@ PROGRAMS = {
     "seis.taup.travel_time_grids": (None, {}),
     "seis.taup.travel_time_table": (None, {}),
     "seis.taup.travel_times": (None, {}),
+    "seis.waveform.cluster": ("xcorr.CLUSTER_DEFAULTS", {}),
+    "seis.waveform.correlation_differential_times": ("xcorr.DEFAULTS", {}),
     "seis.waveform.reject_windows": (None, {}),
     "seis.waveform.stack": (None, {}),
+    "seis.waveform.trim_to": (None, {}),
+}
+
+#: The guides that do not have the name of their package.
+GUIDES = {
+    "seis.waveform": "xcorr",
 }
 
 #: What a function reads.
@@ -77,16 +98,22 @@ INPUTS = {
     "correlations": "patches of Patch.correlate()",
     "current": "the waveforms compared with the reference",
     "curves": "a table of dispersion curves",
+    "detections": "the table of seis.detect.scan()",
+    "detectors": "those of seis.detect.make_detectors()",
     "differential_times": "the table of seis.locate.check_differential_times()",
     "distance": "from the source to each channel, in place of stations (m)",
     "end": "the last time",
     "fits": "the table of seis.source.fit_spectra()",
     "grids": "travel-time grids of the stations",
     "image": "patches of heights by velocity and frequency",
+    "model": "a deep-learning picker: a name, or a SeisBench object",
+    "noise": "records without the events of the catalog",
     "parameters": "those of the ETAS model",
     "periods": "of the waves (s)",
+    "picks": "a table of picks, in part or in full",
     "planes": "the table of seis.catalog.event_planes()",
     "reference": "one waveform",
+    "references": "the events with their picks, or the result of a clustering",
     "region": "the corners of a polygon (latitude, longitude; degrees)",
     "spectra": "the patch of seis.source.spectra()",
     "start": "the first time",
@@ -101,14 +128,21 @@ INPUTS = {
 #: The options, each with its meaning, the same in every program. Limits begin
 #: with min_ or max_, numbers of something with n_.
 OPTIONS = {
+    "amplitude_window": "length of the signal whose amplitude is taken (s)",
     "clip_samples": "samples at full scale that make a record clipped",
+    "components": "the phases to measure, and the last letters of their channels",
     "datum": "elevation of the model's surface (m above sea level)",
     "density": "density of the rock (kg/m³)",
     "depth_uncertainty": "standard deviation of the depths (m)",
+    "detection_threshold": "probability from which an earthquake is found",
     "distance_correction": "the attenuation of the local magnitude",
+    "energy": "share of the energy of its events that a detector captures",
     "extra_depths": "more depths to give pierce points at (m below sea level)",
+    "false_alarm_rate": "false detections that are expected in a day",
     "fc": "lowest and highest corner frequency (Hz)",
     "fill_cc": "correlation of the differential times that have none",
+    "fill_value": "what stands for samples that are missing",
+    "filter_window": "longest period of the filters (s)",
     "free_surface": "amplification by the free surface",
     "freqmax": "upper end of the frequency band (Hz)",
     "freqmin": "lower end of the frequency band (Hz)",
@@ -118,45 +152,83 @@ OPTIONS = {
     "guide": "points (period, velocity) that the curve passes",
     "horizontal_uncertainty": "standard deviation of the epicentres (m)",
     "lag_window": "the lags that are compared, from and to (s)",
+    "linkage": "how the similarity of two clusters follows from that of their members",
+    "long_window": "length of the running averages (s)",
+    "lta": "length of the long-term average (s)",
     "magnitude_bin": "width of the bins of the magnitudes",
     "max_depth": "largest depth (m)",
     "max_distance": "largest distance (m)",
+    "max_down": "how long a trigger may fall below its level (s)",
     "max_dvv": "largest relative change of velocity that is searched",
+    "max_lag": "longest delay between two waveforms that is looked for (s)",
+    "max_length": "longest trigger (s)",
     "max_magnitude": "largest magnitude that is possible",
     "max_neighbors": "most neighbours of an event that are looked at",
     "max_over_std": "largest sample of a window in standard deviations of its channel",
     "max_rms": "largest RMS residual that is accepted (s)",
     "max_separation": "largest distance between the hypocentres of two events (m)",
+    "max_time_difference": "how far the origin times of one event may differ (s)",
     "max_time_separation": "largest time between two events (s)",
     "method": "the algorithm",
+    "min_cc": "correlation from which two waveforms are alike",
     "min_difference": "least difference of two magnitudes that is used",
     "min_events": "fewest events of a plane",
     "min_good_cc": "correlation from which a time is good; the others are used too",
     "min_height": "least height of a peak",
     "min_obs": "fewest times that must link two events",
+    "min_probability": "probability from which a polarity is decided",
+    "min_separation": "least time between two detections (s)",
     "min_snr": "least signal-to-noise ratio",
+    "min_stations": "fewest stations that must have detected an event",
+    "min_up": "how long a trigger must last (s)",
     "n": "fall-off of a spectrum above its corner",
     "n_bootstrap": "number of bootstrap resamples",
     "n_iqr": "interquartile ranges from the quartiles to the outliers",
     "n_modes": "number of modes, from the fundamental one up",
     "n_trials": "number of random trials",
+    "noise_length": "length of the noise that is measured (s)",
+    "off": "level below which a trigger ends",
+    "on": "level at which a trigger begins",
+    "overwrite": "whether values that are there are replaced",
+    "p_lta": "length of the long-term average for P (s)",
+    "p_order": "order of the autoregressive model for P",
+    "p_sta": "length of the short-term average for P (s)",
+    "p_threshold": "probability from which a P pick is made",
+    "p_window": "length of the window of the variance for P (s)",
+    "period_ratio": "ratio of the periods of neighbouring filters",
     "phase": "P or S",
-    "phases": "the phases that are computed",
-    "pre": "length before a pick (s)",
+    "phases": "the phases that are computed, or that a picker gives to each component",
+    "pick_offset": "how far after a pick its onset is expected, in standard deviations",
+    "pick_threshold": "level that the average of a trigger must reach",
+    "pick_uncertainty": "standard deviation of the pick times (s)",
+    "post": "end of the window (s after the pick)",
+    "pre": "start of the window (s before the pick)",
     "projection": "map projection of the frame",
     "quantity": "displacement, velocity or acceleration",
+    "quiet": "level of the noise, which is subtracted",
     "radiation": "average radiation pattern of a phase",
     "radius_constant": "k of the source radius k β / fc",
+    "ratio": "factor of the long-term average",
     "receiver_depth": "depth of the receiver (m)",
+    "s_lta": "length of the long-term average for S (s)",
+    "s_order": "order of the autoregressive model for S",
+    "s_sta": "length of the short-term average for S (s)",
+    "s_threshold": "probability from which an S pick is made",
+    "s_window": "length of the window of the variance for S (s)",
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
     "side": "the lags of a correlation that are used: causal, acausal or both",
     "smoothing_length": "depths over which a change of the model is alike (m)",
+    "sta": "length of the short-term average (s)",
     "t_star": "lowest and highest attenuation time t* (s)",
+    "trigger_threshold": "level that starts a trigger",
+    "up_window": "length of the average of a trigger (s)",
+    "update_threshold": "level below which samples count as noise",
     "vp_rule": "how vp follows vs",
     "vs_uncertainty": "of the start model (m/s)",
     "wave": "rayleigh or love",
     "wavelengths": "the least and the largest that are picked (m)",
+    "weights": "the weights of a network, by name",
     "window_length": "length of a window (s)",
     "window_step": "from one window to the next (s)",
     "zero_lag": "time from the first sample to zero lag (s)",
@@ -180,9 +252,12 @@ def rusts(defaults: str | None) -> Defaults:
 
 
 def settings_of(package: str) -> Defaults:
-    """The ``SETTINGS`` of a package; none if no function takes any."""
+    """The ``SETTINGS`` of a package; none if no function takes any, and for the
+    pickers, whose settings have the defaults of the weights."""
     module = importlib.import_module(package)
-    if not any("settings" in parameters(f) for f, _ in functions(package).values()):
+    if package == "seis.pick" or not any(
+        "settings" in parameters(f) for f, _ in functions(package).values()
+    ):
         return Defaults({})
     return module.SETTINGS
 
@@ -271,7 +346,8 @@ def test_a_wrong_setting_is_an_error(path):
 def test_the_guide_has_every_setting(package):
     """In its table of settings, with the default."""
     guides = Path(__file__).parents[2] / "docs" / "user_guide"
-    text = (guides / f"{package.split('.')[-1]}.qmd").read_text(encoding="utf-8")
+    guide = GUIDES.get(package, package.split(".")[-1])
+    text = (guides / f"{guide}.qmd").read_text(encoding="utf-8")
     for name, value in settings_of(package).items():
         shown = f"{value:g}" if isinstance(value, float) else value
         assert f"\n| `{name}` | {shown} |" in text, name

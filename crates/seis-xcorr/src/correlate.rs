@@ -351,9 +351,7 @@ pub fn peak(cc: &[f64], allow_negative: bool) -> PeakIndex {
 /// pulls the estimate towards the middle sample (by up to 0.1 sample at 4
 /// samples per period). Where no cosine fits (`y0 <= 0`, or
 /// `(ym + yp) / (2 y0)` not strictly inside (-1, 1): a flat or aliased
-/// peak), the vertex of the parabola through the samples, or the middle
-/// sample when the samples are not concave. The offset is within
-/// [-0.5, 0.5].
+/// peak), the middle sample. The offset is within [-0.5, 0.5].
 #[must_use]
 pub fn interpolate(ym: f64, y0: f64, yp: f64) -> (f64, f64) {
     let r = (ym + yp) / (2.0 * y0);
@@ -361,24 +359,6 @@ pub fn interpolate(ym: f64, y0: f64, yp: f64) -> (f64, f64) {
         let w = r.acos();
         let p = (ym - yp).atan2(2.0 * y0 * w.sin());
         return ((-p / w).clamp(-0.5, 0.5), y0 / p.cos());
-    }
-    let curvature = ym - 2.0 * y0 + yp;
-    if curvature < 0.0 {
-        let d = (0.5 * (ym - yp) / curvature).clamp(-0.5, 0.5);
-        return (d, y0 - 0.25 * (ym - yp) * d);
-    }
-    (0.0, y0)
-}
-
-/// The vertex offset and value of the parabola through `ym`, `y0`, `yp`
-/// (the alternative [`interpolate`] is compared with in the tests); the
-/// middle sample when they are not concave.
-#[must_use]
-pub fn parabolic(ym: f64, y0: f64, yp: f64) -> (f64, f64) {
-    let curvature = ym - 2.0 * y0 + yp;
-    if curvature < 0.0 {
-        let d = 0.5 * (ym - yp) / curvature;
-        return (d, y0 - 0.25 * (ym - yp) * d);
     }
     (0.0, y0)
 }
@@ -551,8 +531,9 @@ mod tests {
                 let (got, value) = interpolate(y(-1.0), y(0.0), y(1.0));
                 assert_relative_eq!(got, d, epsilon = 1e-12);
                 assert_relative_eq!(value, 0.8, epsilon = 1e-12);
-                // The parabola is biased towards the middle sample.
-                let (p, _) = parabolic(y(-1.0), y(0.0), y(1.0));
+                // The vertex of a parabola is biased towards the middle sample.
+                let (a, b, c) = (y(-1.0), y(0.0), y(1.0));
+                let p = 0.5 * (a - c) / (a - 2.0 * b + c);
                 if d.abs() > 0.1 && d.abs() < 0.4 && w > 1.0 {
                     assert!(p.abs() < d.abs() - 0.01, "w {w} d {d} p {p}");
                 }
@@ -561,18 +542,16 @@ mod tests {
     }
 
     #[test]
-    fn interpolation_fallbacks() {
-        // Aliased (ym + yp < -2 y0): the parabola's vertex.
-        let (d, v) = interpolate(-1.0, 0.4, -0.8);
-        assert_eq!((d, v), parabolic(-1.0, 0.4, -0.8));
-        assert!(d.abs() <= 0.5);
-        assert_relative_eq!(d, 0.1 / 2.6, epsilon = 1e-12);
-        // Non-positive middle sample: the parabola.
-        assert_eq!(interpolate(-0.6, -0.1, -0.3), parabolic(-0.6, -0.1, -0.3));
-        // Flat: the middle sample.
-        assert_eq!(interpolate(0.5, 0.5, 0.5), (0.0, 0.5));
-        assert_eq!(parabolic(0.5, 0.5, 0.5), (0.0, 0.5));
-        assert_eq!(interpolate(0.0, 0.0, 0.0), (0.0, 0.0));
+    fn no_cosine_leaves_the_middle_sample() {
+        // Aliased (ym + yp < -2 y0), a middle sample that is not positive, flat.
+        for (ym, y0, yp) in [
+            (-1.0, 0.4, -0.8),
+            (-0.6, -0.1, -0.3),
+            (0.5, 0.5, 0.5),
+            (0.0, 0.0, 0.0),
+        ] {
+            assert_eq!(interpolate(ym, y0, yp), (0.0, y0));
+        }
     }
 
     proptest! {

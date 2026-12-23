@@ -4,7 +4,6 @@ itself."""
 
 from __future__ import annotations
 
-import sys
 import types
 import warnings
 
@@ -18,7 +17,6 @@ from seis.pick import (
     model_characteristic,
     model_detection,
     model_pick,
-    seisbench,
     weights,
 )
 from seis.warnings import MissingWaveformWarning
@@ -65,7 +63,7 @@ def same(got, want):
             and np.array_equal(a.get_array("time"), b.get_array("time"))
             for a, b in zip(got, want, strict=True)
         )
-    values = ["station", "phase_hint", "time", "start_time", "end_time", "strength"]
+    values = ["station", "phase_hint", "time", "start_time", "end_time", "probability"]
     return len(want) > 0 and got[values].equals(want[values])
 
 
@@ -108,12 +106,11 @@ def test_channels_that_are_not_read_change_nothing(synthetic, model, others):
 def read_of(*patches, model="phasenet", **keywords):
     """What a model reads: channel, first and last second, in order; and the
     warnings."""
-    given = model, "original", "model_pick", "pick", keywords, seis.Spool(patches)
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(weights, "_network", lambda *_: None)
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            *_, lanes = _model._settings(*given)
+    entry = weights._entry(model, "original")[2]
+    options = dict.fromkeys(entry["defaults"]) | keywords
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _, lanes, _ = _model._prepared(entry, options, seis.Spool(patches))
     assert {w.category for w in caught} <= {MissingWaveformWarning}
     t0 = T0.astype("int64")
     spans = zip(lanes.channel, lanes.start, lanes.end, strict=True)
@@ -204,6 +201,7 @@ def test_records_at_odds_are_named(synthetic):
             both = find(seis.Spool(bh + hh), weights="synthetic")
         [said] = [str(w.message) for w in caught]
         assert said.startswith("3 channel(s) had overlapping records that disagreed")
+        assert "waveforms.chunk(time=None)" in said
         assert all(f"XX.A..{c} (200 s)" in said for c in HH)
     alone = model_characteristic(seis.Spool(bh), weights="synthetic")
     assert same(both.select(instrument="BH"), alone)
@@ -252,18 +250,9 @@ class Model:
 
 @pytest.mark.parametrize(
     "function",
-    [
-        model_pick,
-        model_detection,
-        model_characteristic,
-        lambda st, model: seisbench.pick(model, st),
-        lambda st, model: seisbench.characteristic(model, st),
-    ],
+    [model_pick, model_detection, model_characteristic],
 )
-def test_a_seisbench_model_gets_one_instrument_at_a_time(monkeypatch, function):
-    module = types.ModuleType("seisbench")
-    module.__version__ = "0.13.0"
-    monkeypatch.setitem(sys.modules, "seisbench", module)
+def test_a_seisbench_model_gets_one_instrument_at_a_time(function):
     lh = ("LHZ", "LHN", "LHE")
     waveforms = [
         *records(HH),
@@ -274,15 +263,15 @@ def test_a_seisbench_model_gets_one_instrument_at_a_time(monkeypatch, function):
     ]
     for order, given in {
         "ZNE": [[*HH, *HH], [*lh]],
-        # (a hydrophone goes with each, or is alone at its station)
-        "Z12H": [["HDH"], [*HH, "HDH", *HH], [*lh, "HDH"]],
+        # (a hydrophone has the code of another instrument)
+        "Z12H": [["HDH", "HDH"], [*HH, *HH], [*lh]],
     }.items():
         model = Model(order)
         found = silent(function, seis.Spool(waveforms), model)
         assert model.given == given
-        want = [("A", "HH"), ("A", "LH"), ("B", "HH"), ("C", "HD")][
-            : 4 - (order == "ZNE")
-        ]
+        want = [("A", "HH"), ("A", "LH"), ("B", "HH")]
+        if order == "Z12H":
+            want = [("A", "HD"), *want, ("C", "HD")]
         if isinstance(found, seis.Spool):
             found = [
                 (*p.get_array("station").tolist(), p.attrs["instrument"]) for p in found

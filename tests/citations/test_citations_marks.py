@@ -257,7 +257,7 @@ def test_of_refuses_what_has_no_name():
 
 
 def test_format_styles():
-    refs = citations.of("seis.pick.seisbench.pick")
+    refs = ["seis", "woollam2022seisbench"]
     text = citations.format(refs)
     assert "Woollam, J., Münchmeyer, J." in text
     assert "https://doi.org/10.1785/0220210324" in text

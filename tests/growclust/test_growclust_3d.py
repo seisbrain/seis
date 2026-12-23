@@ -250,8 +250,8 @@ def test_nonlinloc_grid_files(tmp_path, data):
     files = []
     for g in with_attrs(data["grids"], projection=nll):
         root = tmp_path / f"gc.{g.attrs['phase']}.{g.attrs['station']}.time"
-        sio.write_grid(g, root, format="nonlinloc.grid")
-        files += sio.read_grid(root, format="nonlinloc.grid")
+        sio.write_grid(g, root, file_format="nonlinloc.grid")
+        files += sio.read_grid(root, file_format="nonlinloc.grid")
     g = files[0]
     # (mapped read-only from the file, not read into memory)
     assert not g.data.flags.writeable and not g.data.flags.owndata
@@ -300,7 +300,7 @@ def test_nonlinloc_grid_files(tmp_path, data):
         "TRANSFORM  TRANS_MERC RefEllipsoid WGS-84  LatOrig 36.0  LongOrig -117.0  "
         "RotCW 0.0  UseFalseEasting 1  FalseEasting 500000  ScaleFactor 0.9996",
     )
-    [grid] = sio.read_grid(utm_stem, format="nonlinloc.grid")
+    [grid] = sio.read_grid(utm_stem, file_format="nonlinloc.grid")
     utm = Projection.from_string(grid.attrs["projection"])
     assert (utm.scale, utm.false_easting, utm.ellipsoid) == (0.9996, 500000.0, "WGS-84")
     # PROJ 9.5.1 (+proj=tmerc +lat_0=36 +lon_0=-117 +k_0=0.9996
@@ -332,7 +332,7 @@ def test_nonlinloc_frames_are_accepted(tmp_path, data, transform, kind):
         stem = tmp_path / f"frame.{name}.S00.time"
         grid = (times * factor, "TIME2D", transform, (0.0, 0.0, 0.0), (0.5, 0.5, 0.5))
         write_nll(stem, *grid)
-        [phase[name]] = sio.read_grid(stem, format="nonlinloc.grid")
+        [phase[name]] = sio.read_grid(stem, file_format="nonlinloc.grid")
     p = Projection.from_string(phase["P"].attrs["projection"])
     assert p.kind == kind
     grids = [

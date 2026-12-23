@@ -135,7 +135,7 @@ store = greens.wholespace.compute(
 )
 source = greens.source(40.0, -120.0, 9000.0, "2024-01-01", force=[0.0, 0.0, -1e9])
 records = greens.seismograms(store, source, stations, interpolation="nearest")
-assert len(records) == len(core.stations.station_table(stations))
+assert len(records) == len(core.channel_table(stations).drop_duplicates("station"))
 event = mechanisms.select(mechanisms.events["event_id"][:1])
 greens.basis_seismograms(store, event, stations, interpolation="nearest")
 
@@ -176,11 +176,11 @@ import seis.io as sio
 from seis import core
 
 for path in Path(sys.argv[1]).glob("*.in"):
-    tables = sio.read_events(path, format="quakeml")
+    tables = sio.read_events(path, file_format="quakeml")
     path.with_suffix(".pickle").write_bytes(pickle.dumps(tables))
-    sio.write_events(tables, path.with_suffix(".tables"), format="quakeml")
+    sio.write_events(tables, path.with_suffix(".tables"), file_format="quakeml")
     cat = core.to_pydantic(tables)
-    sio.write_events(cat, path.with_suffix(".pydantic"), format="quakeml")
+    sio.write_events(cat, path.with_suffix(".pydantic"), file_format="quakeml")
 """
 
 
@@ -194,7 +194,7 @@ def test_files_as_with_obspy(tmp_path):
     )
     _blocked(READS_AND_WRITES, str(tmp_path), warn="ignore")
     for path in tmp_path.glob("*.in"):
-        tables = sio.read_events(path, format="quakeml")
+        tables = sio.read_events(path, file_format="quakeml")
         blocked = pickle.loads(path.with_suffix(".pickle").read_bytes())
         # (Through ObsPy's objects: another way to the tables.)
         via = core.to_tables(quakeml.read_quakeml(path))
@@ -212,7 +212,7 @@ import seis.exceptions as se
 import seis.io as sio
 
 for call in (
-    lambda: sio.write_events(None, "x", format="typo"),
+    lambda: sio.write_events(None, "x", file_format="typo"),
     lambda: sio.read_events(b"not an event file"),
     lambda: sio.read_stations(b"not a station file"),
 ):
@@ -243,7 +243,7 @@ sio.write_stations(table, folder / "out.xml")
 table.to_pickle(folder / "table.pickle")
 for wrong in (b"<FDSNStationXML/>", folder):
     try:
-        sio.read_stations(wrong, format="stationxml")
+        sio.read_stations(wrong, file_format="stationxml")
     except ValueError as e:
         print(e)
 """
@@ -260,12 +260,12 @@ pydantic = core.to_pydantic(ex.catalog)
 text = "<!DOCTYPE q:quakeml><q:quakeml/>"
 for convert in (
     lambda: core.to_catalog(ex.catalog),
-    lambda: core.to_obspy(ex.catalog),
+    lambda: core.to_catalog(ex.catalog),
     pydantic.to_obspy,
     ex.inventory.to_obspy,
     lambda: times.to_utcdatetimes([0]),
     lambda: seis.io.read_events(text=text),
-    lambda: seis.io.read_events(text=text, format="QUAKEML"),
+    lambda: seis.io.read_events(text=text, file_format="QUAKEML"),
 ):
     with pytest.raises((ImportError, ValueError), match="pip install 'seis.obspy.'"):
         convert()
@@ -277,10 +277,8 @@ def test_the_errors_where_obspy_is_needed():
 
 
 SELF_TEST = """
-from seis.test import _selftest, test
+from seis.test import test
 
-# (SeisBench needs ObsPy itself)
-_selftest.CHECKS = [c for c in _selftest.CHECKS if c[0] != "SeisBench conversions"]
 result = test(verbose=False)
 assert (result["status"] == "ok").all(), result.to_string()
 print(len(result))
@@ -288,7 +286,7 @@ print(len(result))
 
 
 def test_the_self_test():
-    assert int(_blocked(SELF_TEST)) == len(CHECKS) - 1
+    assert int(_blocked(SELF_TEST)) == len(CHECKS)
 
 
 BENCHMARK = """

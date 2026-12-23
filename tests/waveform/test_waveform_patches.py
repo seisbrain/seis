@@ -15,7 +15,6 @@ from seis.core import _lanes
 from seis.warnings import (
     MissingWaveformWarning,
 )
-from seis.waveform import _xcorr
 
 SOURCE = source_example(n_events=3, n_stations=4)
 T0 = obspy.UTCDateTime("2024-01-01")
@@ -147,7 +146,7 @@ def test_cluster_parts_of_a_trace_with_a_gap():
     traces, pairs = clusters.traces, clusters.pairs
     assert traces.seed_id.tolist() == ["XX.S0..HHZ", "XX.S1..HHZ", "XX.S1..HHZ"]
     assert traces.starttime[2] - traces.starttime[0] == np.timedelta64(6010, "ms")
-    assert pairs.get_array("status")[0, 1] == 0
+    assert np.isfinite(pairs.data[0, 1])
     assert traces.patch.tolist() == [0, 1, 2]
 
 
@@ -171,14 +170,14 @@ def test_only_the_lanes_of_picks_are_read(tmp_path):
         tr.write(paths[-1], "MSEED")
     spool = seis.spool(paths)
     want = wf.correlation_differential_times(
-        SOURCE.catalog, spool, max_separation=1e6, channels={"S": ""}
+        SOURCE.catalog, spool, max_separation=1e6, components={"P": "Z"}
     )
     spool = seis.spool(paths)
     for path, patch in zip(paths, spool, strict=True):
         if patch.get_array("channel")[0].as_py() != "HHZ":
             path.unlink()
     got = wf.correlation_differential_times(
-        SOURCE.catalog, spool, max_separation=1e6, channels={"S": ""}
+        SOURCE.catalog, spool, max_separation=1e6, components={"P": "Z"}
     )
     same(got, want)
 
@@ -366,9 +365,7 @@ class TestRates:
     """Rates that differ in their last digits are one rate: nothing is refused
     or resampled."""
 
-    def test_differential_times(self, monkeypatch):
-        """Nothing is resampled."""
-        monkeypatch.setattr(_xcorr, "_at_rate", None)
+    def test_differential_times(self):
         near = obspy.Stream(
             trace(tr.data, tr.id, 100.0 * (1 + 1e-9 * (k % 3)), tr.stats.starttime)
             for k, tr in enumerate(SOURCE.stream)
@@ -392,7 +389,8 @@ class TestRates:
 
 
 def test_nothing_is_left():
-    with pytest.warns(MissingWaveformWarning, match="2 trace"):
+    with pytest.warns(MissingWaveformWarning, match="2 record"):
         out = wf.trim_to(cable(2), TestPatches.PICKS, pre=1.0, post=2.0)
     assert isinstance(out, seis.Spool) and len(out) == 0
-    assert wf.cluster(out).traces.empty
+    with pytest.raises(ValueError, match="waveforms: there are none"):
+        wf.cluster(out)

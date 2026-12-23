@@ -26,7 +26,7 @@ from source_helpers import (
 import seis
 from seis import source
 from seis.core import tables as T
-from seis.core import to_obspy
+from seis.core import to_catalog
 from seis.core.velocity import velocity_at
 from seis.source import _catalog as C
 from seis.warnings import (
@@ -629,7 +629,7 @@ def test_spectral_magnitudes():
     # Tables give tables; the input is not changed.
     tables = T.to_tables(d.catalog)
     frames = copy.deepcopy(tables.as_dict())
-    before = to_obspy(d.catalog)
+    before = to_catalog(d.catalog)
     out = source.spectral_magnitudes(tables, s_fits())
     assert out is not tables and len(out.magnitudes) == 4
     for name, df in tables.as_dict().items():
@@ -766,7 +766,7 @@ def test_station_magnitudes_round_trip(tmp_path):
     for events in (d.catalog, T.to_tables(d.catalog), T.to_pydantic(d.catalog)):
         out = source.spectral_magnitudes(events, fits)
         out = source.local_magnitudes(out, d.inventory, wa)
-        cat = T.to_obspy(out)
+        cat = T.to_catalog(out)
         got = summary(cat)
         assert all(linked for *_, linked in got)
         assert len(got) == 2 * (16 + 8 + 8)  # ML per channel; Mw, Me per fit
@@ -777,6 +777,6 @@ def test_station_magnitudes_round_trip(tmp_path):
         cat.write(str(path), format="QUAKEML")
         back = obspy.read_events(str(path))
         assert summary(back) == want
-        assert summary(T.to_obspy(T.to_tables(back))) == want
+        assert summary(T.to_catalog(T.to_tables(back))) == want
         ref = back[0].magnitudes[-1].station_magnitude_contributions[0]
         assert ref.station_magnitude_id.get_referred_object() is not None

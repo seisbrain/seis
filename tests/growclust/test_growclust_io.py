@@ -126,26 +126,17 @@ def test_read_xcordat_inputs_keeps_the_otc(tmp_path):
 
 def test_read_velocity_model(tmp_path):
     path = write(tmp_path, "vzmodel.txt", VZMODEL)
-    model = read_vzmodel(path, gradient_step=500.0)
+    model = read_vzmodel(path, gradient_step=500.0, vp_vs_ratio=1.732)
     # The file's km and km/s in m and m/s: 0-1000 m constant, 1000-2000 m
     # a gradient in two layers of their mean velocities, then the
     # half-space; a Vs of 0 is Vp / vp_vs_ratio.
     np.testing.assert_allclose(model.depth, [0.0, 1000.0, 1500.0, 2000.0])
     np.testing.assert_allclose(model.vp, [3000.0, 4750.0, 5250.0, 6000.0])
     np.testing.assert_allclose(model.vs, [3000.0 / 1.732, 2625.0, 2875.0, 3500.0])
-    # Depths below the datum (m) become depths below sea level.
-    shifted = read_vzmodel(path, datum=1250.0, vp_vs_ratio=2.0)
-    np.testing.assert_allclose(shifted.depth[:2], [-1250.0, -250.0])
-    assert shifted.vs[0] == 1500.0
-    # A factor below 0.01 is GrowClust's sqrt(3); one above is used as is.
-    for factor in (0.0, 0.005):
-        model = read_vzmodel(path, vp_vs_ratio=factor)
-        assert model.vs[0] == pytest.approx(3000.0 / np.sqrt(3.0))
     with pytest.raises(ValueError, match="point 1"):
         read_vzmodel(path, vp_vs_ratio=0.5)  # Vs 6 > Vp 3
-    # The default step (250 m, GrowClust's 0.25 km) splits the 1000 m
-    # gradient in four.
-    assert len(read_vzmodel(path).depth) == 6
+    with pytest.raises(ValueError, match=r"no S velocities.*give vp_vs_ratio"):
+        read_vzmodel(path)
 
 
 def test_layered_velocity_model_reads_back_exactly(tmp_path):
@@ -172,16 +163,16 @@ def test_layered_velocity_model_reads_back_exactly(tmp_path):
 @pytest.mark.parametrize(
     ("text", "match"),
     [
-        ("", "no points"),
-        ("1.0 3.0 0.0\n0.5 3.0 0.0\n", "must not decrease"),
+        ("", "must be non-empty"),
+        ("1.0 3.0 1.7\n0.5 3.0 1.7\n", "must not decrease"),
         ("0.0 3.0\n", "expected depth, vp and vs"),
         ("0.0 x 0.0\n", "cannot read"),
         # Invalid points fail even where an interface would hide them.
-        ("0.0 3.0 4.0\n", "point 1 must be finite with 0 < Vs < Vp"),
-        ("0 -3 1\n0 4 2\n1 4 2\n", "point 1 must be"),
-        ("0 4 2\n1 4 -2\n1 5 3\n", "point 2 must be"),
-        ("0 4 2\ninf 4 2\n", "point 2 must be"),
-        ("0 4 2\n1D999 4 2\n", "point 2 must be"),
+        ("0.0 3.0 4.0\n", "point 1 of the profile must be finite with 0 < vs < vp"),
+        ("0 -3 1\n0 4 2\n1 4 2\n", "point 1 of the profile"),
+        ("0 4 2\n1 4 -2\n1 5 3\n", "point 2 of the profile"),
+        ("0 4 2\ninf 4 2\n", "point 2 of the profile"),
+        ("0 4 2\n1D999 4 2\n", "point 2 of the profile"),
     ],
 )
 def test_bad_velocity_models(tmp_path, text, match):

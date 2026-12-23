@@ -149,7 +149,7 @@ stack
 | `wf.reject_windows` | takes a channel out of a window with an earthquake or a glitch, and a dead one |
 | `detrend`, `taper` | leave no step at the ends of a window |
 | `whiten` | lets all frequencies of the band count alike, not the microseisms alone |
-| `normalize(norm="bit")` | keeps the sign of each sample alone, so that nothing loud counts more; with `window=60.0` it divides by a running mean instead |
+| `normalize(norm="bit")` | keeps the sign of each sample alone, so that nothing loud counts more; `norm="l1", window=60.0` divides by the mean amplitude of the minute about it instead |
 | `correlate(max_lag=30)` | correlates every channel with every other, up to 30 s on both sides |
 | `wf.stack` | averages each pair over the windows that have it |
 
@@ -197,7 +197,7 @@ print("arrivals (s):", peak, "true:", along[[10, 20, 30]] / 400.0)
 - **A clock that is off:** channels whose samples lie between those of the others can't be in one patch with them. `concatenate` leaves them in patches of their own and names them in a `ChannelSkippedWarning`. Bring them to the times of the others first; the new times must lie within the record:
 
   ```python
-  times = seis.get_coord(start="2024-01-01T00:00:01", step=0.2, shape=107_990)
+  times = seis.get_coord(start="2024-01-01T00:00:01", step=0.2, shape=431_990)
   record = record.interpolate(time=times, method="lanczos").load()
   ```
 

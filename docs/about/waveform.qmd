@@ -423,7 +423,7 @@ The [benchmarks](../benchmarks/01-waveform.qmd) time the processing against ObsP
 
 Cross-correlation: 20,000 pairs on 64 traces take 0.46 s on one thread and 0.05 s on 16 (16 CPUs), 46 and 448 times faster than an ObsPy loop over the same windows.
 
-Ambient noise, all the steps of the guide on 24 CPUs: 0.6 s for a day of 20 stations at 20 Hz (190 pairs, lags up to 60 s), and 0.3 s for an hour of 100 stations, with 0.8 GB at most for the whole process.
+Ambient noise, all the steps of the guide on 24 CPUs: 0.6 s for a day of 20 stations at 20 Hz (190 pairs, lags up to 60 s), and 0.5 s for an hour of 100 stations, with 0.8 GB at most for the whole process.
 
 Clustering by similarity: 500 traces of 2000 samples (124,750 pairs, `max_lag` 1 s at 100 Hz) take 0.63 s on 16 threads and 4.9 s on one, against 24 s for a Python loop of ObsPy's `correlate` and `xcorr_max` over the pairs and SciPy's `linkage`, which finds whole-sample lags only.
 

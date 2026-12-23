@@ -209,7 +209,8 @@ def test_writing_a_mapped_grid(tmp_path, same_root):
     np.testing.assert_array_equal(mapped.data, g.data)  # the map is intact
     [back] = G._read_grid(out, mmap=False)
     np.testing.assert_array_equal(back.data, g.data)
-    assert G.grid_header(back) == G.grid_header(g)
+    assert G.geometry(back) == G.geometry(g)
+    assert back.attrs["projection"] == g.attrs["projection"]
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
         {"v.hdr", "v.buf", f"{target.name}.hdr", f"{target.name}.buf"}
     )
@@ -244,7 +245,7 @@ def test_a_failed_write_keeps_the_old_pair(tmp_path, failing):
     def check_old_pair():
         assert sorted(p.name for p in tmp_path.iterdir()) == ["v.buf", "v.hdr"]
         [back] = G._read_grid(root, mmap=False)
-        assert G.grid_header(back) == G.grid_header(old)
+        assert G.geometry(back) == G.geometry(old)
         np.testing.assert_array_equal(back.data, old.data)
 
     blocked = tmp_path / f"v.{failing}"

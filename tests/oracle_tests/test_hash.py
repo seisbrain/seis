@@ -19,7 +19,7 @@ from hash_helpers import (
 )
 from shared import make_synthetic, requires_reference, rotation
 
-from seis.core import to_obspy
+from seis.core import to_catalog
 from seis.source import double_couple_tensor
 from seis.source.hash import focal_mechanisms, legacy
 from seis.source.hash import io as hio
@@ -95,7 +95,7 @@ def test_the_oracle_takes_the_options_of_the_port(dataset, monkeypatch):
         return []
 
     monkeypatch.setattr(mod, "_run", spy)
-    cat = to_obspy(dataset.catalog)[:2]
+    cat = to_catalog(dataset.catalog)[:2]
     for event, error in zip(cat, (None, 300.0), strict=True):
         origin = event.preferred_origin()
         origin.depth_errors.uncertainty = error
@@ -227,7 +227,7 @@ def test_depths_below_sea_level(dataset):
     rewrite: raising the model's surface and every source by 2000 m changes
     nothing. Models with different surfaces cannot be given to HASH.
     """
-    raised = to_obspy(dataset.catalog)
+    raised = to_catalog(dataset.catalog)
     for event in raised:
         event.preferred_origin().depth -= 2000.0
     kw = dict(stations=dataset.inventory, n_trials=1)

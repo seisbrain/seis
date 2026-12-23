@@ -343,7 +343,7 @@ class TestSelect:
 
 class TestStations:
     def test_station_level_inventory(self):
-        from seis.core.stations import StationLookup, channel_table, station_table
+        from seis.core.stations import StationLookup, channel_table
 
         inv = Inventory(
             networks=[Network("XX", stations=[Station("A", 1.0, 2.0, 3.0)])], source="t"
@@ -354,7 +354,6 @@ class TestStations:
             2.0,
             3.0,
         ]
-        assert station_table(inv)["station"].tolist() == ["A"]
         lookup = StationLookup(inv)
         assert lookup.get("XX", "A", "00", "HHZ").latitude == 1.0
         assert lookup.get("XX", "B") is None
@@ -1298,7 +1297,7 @@ class TestEpochs:
 
     def test_one_position_per_station(self):
         """That of its first listed channel with coordinates."""
-        from seis.core.stations import channel_table, first_channels, station_table
+        from seis.core.stations import channel_table, first_channels
 
         table = channel_table(self.inventory())
         other = table.assign(station="B")
@@ -1308,11 +1307,9 @@ class TestEpochs:
         assert first["station"].tolist() == ["B"]
         nowhere = table[:1].assign(channel="HHN", latitude=np.nan)
         table = pd.concat([nowhere, table], ignore_index=True)
-        with pytest.warns(AdjustedWarning, match="one position per station"):
+        with pytest.warns(AdjustedWarning, match=r"one position per station.*XX\.A"):
             first = first_channels(table)
         assert first["latitude"].tolist() == [40.0]
-        with pytest.warns(AdjustedWarning, match="XX.A"):
-            station_table(table)
 
 
 def test_join_empty_station_table():

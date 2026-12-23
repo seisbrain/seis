@@ -29,10 +29,10 @@ use numpy::ndarray::{Array2, ArrayView2, Axis, Ix1, Ix2, Ix3, IxDyn};
 use numpy::{Element, IntoPyArray, PyArray2, PyReadonlyArrayDyn};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use seis_xcorr::align::{self as alignment, MAX_TRACES, PAIR_STATUS};
+use seis_xcorr::align as alignment;
 use seis_xcorr::linkage::Method as Linkage;
 use seis_xcorr::subspace::Detectors;
-use seis_xcorr::{Combine, MAX_ROWS, Params, Rows, STATUS};
+use seis_xcorr::{Combine, MAX_ROWS, Params, Rows};
 
 use crate::common::settings::{Setting, apply, dump, expected};
 use crate::common::traces::Traces;
@@ -112,8 +112,8 @@ fn rows_view<'a, T: Element>(
 /// (see the crate ``seis-xcorr``). Returns a dict of ``lag`` (s, the time
 /// to add to pick 2 to align it with pick 1), ``dt`` (s,
 /// ``travel_time_1 - travel_time_2 - lag``; travel times 0 when not
-/// given), ``cc`` (the peak coefficient), ``status`` (``STATUS``),
-/// ``n_components`` and ``component`` (int64), one value per row; NaN (or
+/// given), ``cc`` (the peak coefficient), ``status`` (the codes of
+/// ``seis_xcorr::Status``), ``n_components`` and ``component`` (int64), one value per row; NaN (or
 /// -1) where ``status`` is not 0. With ``_debug_input_addresses``, also
 /// ``_input_addresses``, the data addresses Rust read.
 #[pyfunction]
@@ -224,8 +224,8 @@ fn check_cluster_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
 /// dict of ``cluster`` (int64), ``shift`` (s, to add to each start time to
 /// line the traces up) and ``stack_cc``, one value per trace; ``cc``,
 /// ``lag`` (s, the delay of trace j behind trace i, positive when j
-/// arrives later: the sign of the differential times) and ``status``
-/// (``CLUSTER_STATUS``), one per pair in SciPy's condensed order; and
+/// arrives later: the sign of the differential times), one per pair in
+/// SciPy's condensed order, NaN for a pair that is not measured; and
 /// ``linkage``, the (n - 1, 4) SciPy linkage matrix on ``1 - cc``. With
 /// ``_debug_input_addresses``, also ``_input_addresses``.
 #[pyfunction]
@@ -270,7 +270,7 @@ fn cluster<'py>(
     let linkage =
         Array2::from_shape_vec((clustering.linkage.len(), 4), rows).map_err(value_error)?;
     let c = columns!(py, out; shift, cluster, stack_cc);
-    columns!(into c, clustering.pairs; cc, lag, status);
+    columns!(into c, clustering.pairs; cc, lag);
     c.put_array("linkage", linkage)?;
     let dict = c.into_dict();
     a.attach(&dict)?;
@@ -347,22 +347,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; subspace_statistic, subspace_maxima, subspace_peaks);
     let py = m.py();
     m.add("DEFAULTS", dump(py, &Params::default())?)?;
-    let status = PyDict::new(py);
-    for (code, meaning) in STATUS {
-        status.set_item(code as i64, meaning)?;
-    }
-    m.add("STATUS", status)?;
-    let limits = PyDict::new(py);
-    limits.set_item("max_rows", MAX_ROWS)?;
-    m.add("LIMITS", limits)?;
     m.add("CLUSTER_DEFAULTS", dump(py, &alignment::Params::default())?)?;
-    let status = PyDict::new(py);
-    for (code, meaning) in PAIR_STATUS {
-        status.set_item(code as i64, meaning)?;
-    }
-    m.add("CLUSTER_STATUS", status)?;
-    let limits = PyDict::new(py);
-    limits.set_item("max_traces", MAX_TRACES)?;
-    m.add("CLUSTER_LIMITS", limits)?;
     Ok(())
 }

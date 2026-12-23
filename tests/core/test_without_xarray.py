@@ -39,7 +39,7 @@ import seis.test
 
 result = seis.test.test(verbose=False)
 print(result[["check", "status", "error"]].to_string())
-sys.exit(not result["status"].isin(["ok", "skipped"]).all())
+sys.exit(not (result["status"] == "ok").all())
 """
 
 

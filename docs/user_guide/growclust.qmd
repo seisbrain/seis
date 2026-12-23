@@ -194,15 +194,12 @@ The numbers of a control file such as GrowClust's `ssprings.inp` become reader a
 import seis.io as sio
 
 stations = grow.io.read_stlist_inputs("stlist.txt", fmt=2)  # stlist_fmt 2, elevation in m
+model = sio.read_velocity_model("vzmodel.txt", "growclust.vzmodel")
+model["depth"] -= stations["elevation"].mean()  # from below GrowClust's datum to below sea level
 relocated = grow.relocate(
     grow.io.read_evlist_inputs("evlist.txt", fmt=1),  # evlist_fmt 1
     stations,
-    sio.read_velocity_model(
-        "vzmodel.txt",
-        format="growclust.vzmodel",
-        datum=stations["elevation"].mean(),
-        vp_vs_ratio=1.732,
-    ),
+    model,
     differential_times=grow.io.read_xcordat_inputs("xcordata.txt", tdif_fmt=12),  # tdif_fmt 12: t1 - t2
     min_good_cc=0.6, max_rms=0.2, min_obs=0,
     settings=dict(
@@ -225,7 +222,7 @@ os.chdir("../..")
 | `evlist_fmt`, `fin_evlist` | `grow.io.read_evlist_inputs(path, fmt=evlist_fmt)` |
 | `stlist_fmt`, `fin_stlist` | `grow.io.read_stlist_inputs(path, fmt=stlist_fmt)` (format 1 has no elevations: 0, sea-level datum) |
 | `xcordat_fmt`, `tdif_fmt`, `fin_xcordat` | `grow.io.read_xcordat_inputs(path, tdif_fmt=tdif_fmt)` (text only) |
-| `fin_vzmdl` | `sio.read_velocity_model(path, format="growclust.vzmodel", datum=..., vp_vs_ratio=...)` |
+| `fin_vzmdl` | `sio.read_velocity_model(path, "growclust.vzmodel")`, with `vp_vs_ratio` where its S velocities are 0 and `gradient_step=250.0` where it has gradients |
 | `rmin`, `rmsmax`, `ngoodmin`, `nboot`, `iseed` | `min_good_cc=`, `max_rms=`, `min_obs=`, `n_bootstrap=`, `seed=` |
 | `rmincut`, `iponly` | the rows: `dt[dt["cc"] >= rmincut]`, `dt[dt["phase"] == "P"]` |
 | `nbranch_min` | the result: `origins[origins["cluster_size"] >= nbranch_min]` |
@@ -235,7 +232,7 @@ os.chdir("../..")
 : `ssprings.inp` (GrowClust's EXAMPLE) in seis {tbl-colwidths="[40,60]"}
 
 - **Travel-time table:** without the `tt_...` settings depths are every 500 m and distances every 1000 m, as far as the events and stations need. The depth spacing is also the model's sampling step, so another one can change merges. An event deeper than the last table depth, or a station farther than the last distance, is an error; when the spacing does not divide the range, the last node falls short of `tt_dep1` or `tt_del1` (0 to 10500 m by 2000 m ends at 10000 m).
-- **Model datum:** the file's depths are below GrowClust's datum (mean station elevation with station format 2, else sea level); pass it as `datum=` (m) and get depths below sea level.
+- **Model datum:** the file's depths are below GrowClust's datum (mean station elevation with station format 2, else sea level); subtract that elevation from them, as above, for depths below sea level.
 - **The original's output:** `grow.io.read_catalog` and `grow.io.read_clusters` read its catalog and cluster files as tables, to compare. All readers: [reference](../reference/index.qmd#growclust-files).
 
 ## Coming from GrowClust

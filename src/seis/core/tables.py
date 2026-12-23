@@ -233,7 +233,7 @@ class EventTables:
     of every table.
 
     ``unread`` names the tables that were not read (``to_tables(...,
-    read_picks=False)``: `PICK_TABLES`), so that they are not taken
+    read_picks=False)``: picks, arrivals and amplitudes), so that they are not taken
     for empty ones: `output_results()` checks new rows of those
     tables against the source's objects instead.
 
@@ -436,15 +436,6 @@ class EventTables:
         """The frames held, without copies: for code that only reads them
         or hands them to `_trusted()`, which copies."""
         return {name: self.__dict__[name] for name in TABLES}
-
-    def copy(self) -> EventTables:
-        """A new container of copies of the DataFrames.
-
-        The copies are cheap: pandas copies on write, so they share the
-        data until one of them is changed, and changing one leaves the
-        other as it was.
-        """
-        return EventTables._trusted(self._stored(), self.unread)
 
     def select(self, event_ids) -> EventTables:
         """
@@ -714,19 +705,17 @@ def _derive_from_summary(frames: dict) -> dict:
         frames["origins"] = origins
         ev = ev.copy()
         ev["preferred_origin_id"] = origin_ids.to_numpy()
-    if (
-        frames.get("magnitudes") is None
-        and "magnitude" in ev.columns
-        and ev["magnitude"].notna().any()
-    ):
-        has = ev["magnitude"].notna().to_numpy()
+    mag = np.empty(0)
+    if frames.get("magnitudes") is None and "magnitude" in ev.columns:
+        mag = floats(ev["magnitude"], "events.magnitude")  # (text of a CSV file too)
+    if (has := ~np.isnan(mag)).any():
         mags = pd.DataFrame(
             {
                 "event_id": ids[has].to_numpy(),
                 "resource_id": (
                     "smi:local/seis/tables/magnitude/" + ids[has]
                 ).to_numpy(),
-                "mag": ev["magnitude"].to_numpy()[has],
+                "mag": mag[has],
                 "magnitude_type": (
                     ev["magnitude_type"].to_numpy()[has]
                     if "magnitude_type" in ev
@@ -761,6 +750,12 @@ def _normalize(
     # Arrivals take the event of their origin when they do not name one.
     if len(arrivals) and (arrivals["event_id"] == "").any():
         out["arrivals"] = _fill_arrival_events(arrivals, [out["origins"]])
+    for name, df in out.items():
+        if (df["event_id"] == "").any() and "event_id" not in frames[name]:
+            raise ValueError(
+                f"{name}: there is no column event_id; the columns are "
+                f"{list(frames[name].columns)}"
+            )
     # (First, so an event whose rows are all left out stays an event.)
     out["events"] = _add_missing_events(out)
     out["events"] = _prefer_flagged(
@@ -1039,19 +1034,19 @@ def events_of(obj) -> list:
     return [obj] if is_event(obj) else list(obj.events)
 
 
+#: The tables that ``to_tables(..., read_picks=False)`` leaves empty.
 PICK_TABLES = ("picks", "arrivals", "amplitudes")
-"""The tables that ``to_tables(..., read_picks=False)`` leaves empty."""
 
 
 def to_tables(obj, *, read_picks: bool = True) -> EventTables:
     """
     Event tables of an ObsPy or pydantic catalog, or of a mapping of tables.
 
-    Events that repeat an event id get unique ids in the tables (``x#2``,
-    see `seis.core._schema.EVENT_SCHEMA`); other ids may repeat across
-    events. Objects without an id get one. A time outside 1677 to 2262 counts
-    as missing, with an `seis.warnings.AdjustedWarning` that names the
-    objects. Objects that repeat an id within an event are left out, with a
+    Events that repeat an event id get unique ids in the tables (``x#2``);
+    other ids may repeat across events. Objects without an id get one. A time
+    outside 1677 to 2262 counts as missing, with an
+    `seis.warnings.AdjustedWarning` that names the objects. Objects that repeat
+    an id within an event are left out, with a
     `seis.warnings.DataSkippedWarning`.
 
     Parameters
@@ -1066,12 +1061,11 @@ def to_tables(obj, *, read_picks: bool = True) -> EventTables:
         never modified).
     read_picks : bool, default True
         False is for programs that read no picks (e.g. ones that take their
-        data from differential time tables): the tables of `PICK_TABLES` are
-        left empty, unread (and so unchecked), which saves most of the time on
-        catalogs with picks. Everything else is read and checked as usual, and
-        the partial tables work with `output_results()` (the source's picks
-        stay in an object output) and `to_catalog()` and `to_pydantic()` (events
-        without picks).
+        data from differential time tables): the tables ``picks``,
+        ``arrivals`` and ``amplitudes`` are left empty, unread (and so
+        unchecked), which saves most of the time on catalogs with picks.
+        Everything else is read and checked as usual, and the partial tables
+        work with `to_catalog()` and `to_pydantic()` (events without picks).
 
     Returns
     -------
@@ -1166,9 +1160,6 @@ def to_catalog(obj):
     ```
     """
     return _converted(obj, "obspy")
-
-
-to_obspy = to_catalog  # (its name beside `to_pydantic` and `to_tables`)
 
 
 def to_pydantic(obj):
@@ -1872,7 +1863,6 @@ def stream_ids(tables: EventTables) -> np.ndarray:
 
 
 __all__ = [
-    "PICK_TABLES",
     "EventTables",
     "attach",
     "check_input",
@@ -1888,7 +1878,6 @@ __all__ = [
     "output_results",
     "stream_ids",
     "to_catalog",
-    "to_obspy",
     "to_pydantic",
     "to_tables",
     "update_children",

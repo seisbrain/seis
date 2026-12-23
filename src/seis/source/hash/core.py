@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Mapping, Sequence
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -205,6 +206,7 @@ def run(
     if tables and farthest == math.inf and obs["distance"].max() > reach:
         reach = float(obs["distance"].max())
         tables = [takeoff_table(m, dep2, reach) for m in model_list]
+    rays: dict[str, Any]
     if tables:
         rays = dict(tables=tables, depth=ev["depth"], depth_sigma=ev["depth_error"])
     else:

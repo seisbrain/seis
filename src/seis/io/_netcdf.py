@@ -551,9 +551,9 @@ def _named(grids, kind: str) -> tuple[dict[str, Patch], dict]:
     return named, attrs
 
 
-def _write_netcdf(data, dest, kind: str, engine: str | None = None) -> None:
+def _write_netcdf(data, dest, kind: str) -> None:
     patches, attrs = _named(data, kind)
-    write_netcdf(patches, dest, attrs=attrs, engine=engine)
+    write_netcdf(patches, dest, attrs=attrs)
 
 
 def _write_zarr(data, dest, kind: str) -> None:
@@ -575,7 +575,6 @@ _KINDS = ("velocity_model", "grid")
 _FORMATS = (
     Format(
         name="netcdf",
-        module="seis.io",
         description="NetCDF 3 or 4 (HDF5) grids and 3D velocity models",
         reads=_KINDS,
         writes=_KINDS,
@@ -584,11 +583,9 @@ _FORMATS = (
         sniff=lambda src, kind: src.prefix().startswith((HDF5, *_CDF)),
         extensions=(".nc", ".nc4", ".cdf", ".netcdf", ".h5", ".hdf5"),
         aliases=("nc",),
-        write_options=("engine",),
     ),
     Format(
         name="zarr",
-        module="seis.io",
         description="zarr store (a directory) of grids and 3D velocity models",
         reads=_KINDS,
         writes=_KINDS,

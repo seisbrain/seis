@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import warnings
+from pathlib import Path
 
 import numpy as np
 import obspy
@@ -12,6 +13,7 @@ from greens_helpers import (
     MEDIUM,
     boxcar,
     closed_form,
+    seismograms_arrays,
     small_store,
     stations,
     step_samples,
@@ -53,7 +55,7 @@ def test_store_matches_the_closed_form(kind):
     sd, d, node_d, az = _node_rows(store)
     m = RNG.normal(size=(6, 6)) * 1e15 if kind != "force" else None
     f = RNG.normal(size=(6, 3)) * 1e10 if kind != "moment" else None
-    out = greens.seismograms_arrays(
+    out = seismograms_arrays(
         store,
         source_depth=sd,
         receiver_depth=0.0,
@@ -86,8 +88,9 @@ def test_geographic_stations_and_rotation():
     mt = RNG.normal(size=6) * 1e15
     src = greens.source(10.0, 20.0, 3000.0, t, moment_tensor=mt)
     sta = stations([10.02, 10.0, 9.98], [20.0, 20.03, 20.01])
-    st = greens.seismograms(store, src, sta, interpolation="nearest")
-    rt = greens.seismograms(store, src, sta, interpolation="nearest", components="ZRT")
+    nearest = {"interpolation": "nearest"}
+    st = greens.seismograms(store, src, sta, settings=nearest)
+    rt = greens.seismograms(store, src, sta, settings=nearest, components="ZRT")
     from seis.core.geo import gps2dist_azimuth
 
     dist, az, baz = gps2dist_azimuth(10.0, 20.0, sta["latitude"], sta["longitude"])
@@ -154,7 +157,7 @@ def test_finite_sources_match_the_closed_form(name, duration, quantity, worst):
         sampling_rate=rate,
         components=greens.MOMENT_COMPONENTS,
     )
-    out = greens.seismograms_arrays(
+    out = seismograms_arrays(
         store,
         source_depth=0.0,
         receiver_depth=0.0,
@@ -201,9 +204,9 @@ def test_velocity_and_acceleration_of_a_step():
     }
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RiskySettingWarning)
-        d = greens.seismograms_arrays(store, **args)
-        v = greens.seismograms_arrays(store, **args, quantity="velocity")
-        a = greens.seismograms_arrays(store, **args, quantity="acceleration")
+        d = seismograms_arrays(store, **args)
+        v = seismograms_arrays(store, **args, quantity="velocity")
+        a = seismograms_arrays(store, **args, quantity="acceleration")
     dt = 1 / d["sampling_rate"]
     n = d["n"][0]
     # The trace is 0 before its first sample and static after its last.
@@ -241,8 +244,8 @@ def test_source_time_function_is_a_convolution():
         "moment_tensor": mt,
         "interpolation": "nearest",
     }
-    step = greens.seismograms_arrays(store, **rows)
-    tri = greens.seismograms_arrays(
+    step = seismograms_arrays(store, **rows)
+    tri = seismograms_arrays(
         store, **rows, source_time_function="triangle", duration=0.5
     )
     dt = 1 / step["sampling_rate"]
@@ -269,7 +272,7 @@ def test_polarity_matches_obspy_farfield():
     for _ in range(5):
         mt = RNG.normal(size=6)
         az = RNG.uniform(0, 360)
-        out = greens.seismograms_arrays(
+        out = seismograms_arrays(
             store,
             source_depth=10000.0,
             receiver_depth=0.0,
@@ -304,8 +307,8 @@ def test_mixed_rate_store_matches_a_single_rate_store():
         "sampling_rate": 50.0,
         "interpolation": "nearest",
     }
-    a = greens.seismograms_arrays(single, **args)
-    b = greens.seismograms_arrays(mixed, **args)
+    a = seismograms_arrays(single, **args)
+    b = seismograms_arrays(mixed, **args)
     # Means at 100 Hz resampled to 50 Hz, against means at 50 Hz
     # (every trace of the mixed store starts two 50 Hz samples before its
     # P time, one sample earlier than the single store's): after a 1 s
@@ -323,9 +326,9 @@ def test_mixed_rate_store_matches_a_single_rate_store():
     with pytest.raises(
         ValueError, match=r"has 100 and 50 Hz.*such as sampling_rate=50"
     ):
-        greens.seismograms_arrays(mixed, **args)
+        seismograms_arrays(mixed, **args)
     near = {**args, "distance": 1000.0, "azimuth": 10.0}
-    assert greens.seismograms_arrays(mixed, **near)["sampling_rate"] == 100.0
+    assert seismograms_arrays(mixed, **near)["sampling_rate"] == 100.0
 
 
 def test_sources_sum():
@@ -385,7 +388,11 @@ def test_basis_seismograms_combine_to_seismograms():
         for x, y in zip(syn[i], st[i].data, strict=True):
             np.testing.assert_allclose(x[: len(y)], y, atol=1e-9 * np.abs(y).max())
     one = greens.basis_seismograms(
-        store, (0.0, 0.0, 3000.0), sta, elements=["Mrr"], interpolation="nearest"
+        store,
+        (0.0, 0.0, 3000.0),
+        sta,
+        elements=["Mrr"],
+        settings={"interpolation": "nearest"},
     )
     assert one.shape[:3] == (2, 3, 1)
     assert one.attrs["origin_time"].startswith("1970")
@@ -412,6 +419,7 @@ def test_thread_count_does_not_change_results():
     script = """
 import pickle, sys, warnings
 import numpy as np
+from greens_helpers import seismograms_arrays
 from seis import greens
 warnings.simplefilter("ignore")
 store = greens.wholespace.compute(vp=6000.0, vs=3464.0, density=2700.0,
@@ -419,13 +427,13 @@ store = greens.wholespace.compute(vp=6000.0, vs=3464.0, density=2700.0,
     sampling_rate=[(0.0, 80.0), (2500.0, 40.0)])
 rng = np.random.default_rng(3)
 n = 200
-out = greens.seismograms_arrays(store, source_depth=rng.uniform(3000, 4000, n),
+out = seismograms_arrays(store, source_depth=rng.uniform(3000, 4000, n),
     receiver_depth=0.0, distance=rng.uniform(0, 5000, n),
     azimuth=rng.uniform(0, 360, n), moment_tensor=rng.normal(size=(n, 6)),
     group=np.arange(n) % 7, sampling_rate=40.0)
 sys.stdout.buffer.write(pickle.dumps({k: out[k] for k in ("data", "start", "n")}))
 """
-    run_with_threads(script, threads=("1", "4", None))
+    run_with_threads(script, threads=("1", "4", None), path=[Path(__file__).parent])
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
@@ -436,8 +444,11 @@ def test_runs_on_the_seis_pool():
         "s = greens.wholespace.compute(vp=6000.0, vs=3464.0, density=2700.0,"
         " source_depths=[3000.0], distances=np.arange(0.0, 3000.0, 100.0),"
         " sampling_rate=50.0)\n"
-        "greens.seismograms_arrays(s, source_depth=3000.0, receiver_depth=0.0,"
-        " distance=np.linspace(0, 2900, 50), azimuth=0.0,"
-        " moment_tensor=[1.0] * 6, sampling_rate=20.0)\n",
+        "import pandas as pd\n"
+        "at = pd.DataFrame({'network': 'XX', 'elevation': 0.0,"
+        " 'station': [f'S{i}' for i in range(50)],"
+        " 'latitude': 0.0, 'longitude': np.linspace(0, 0.026, 50)})\n"
+        "greens.seismograms(s, greens.source(0.0, 0.0, 3000.0, 0.0,"
+        " moment_tensor=[1.0] * 6), at, sampling_rate=20.0)\n",
         threads=3,
     )

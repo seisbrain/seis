@@ -390,15 +390,14 @@ def collect(
         polarity=polarity, impulsive=impulsive.to_numpy(dtype=bool), log_sp=0.0
     )
     sp = None if sp_ratios is None else _sp_rows(events, sp_ratios, tables.events)
-    ratios = sp is not None and len(sp) > 0
-    if len(events) and not polarity.any() and not ratios:
+    if len(events) and not polarity.any() and not (sp is not None and len(sp)):
         raise ValueError("catalog: no P pick has the polarity 'positive' or 'negative'")
     if use_tables:
         pol, lost = _station_rays(events, first_picks(picks[polarity != 0]), stations)
         if sp is not None:
             sp, lost_sp = _station_rays(events, sp, stations)
             lost += lost_sp
-        if lost and not (len(pol) or (ratios and len(sp))):
+        if lost and not (len(pol) or (sp is not None and len(sp))):
             message = _warn.warning_message(
                 "at stations without coordinates, and no others",
                 lost,
@@ -432,7 +431,7 @@ def collect(
             for r in rayless
             for e, n, s in zip(r["event"], r["network"], r["station"], strict=True)
         ]
-        if lost and not (len(pol) or (ratios and len(sp))):
+        if lost and not (len(pol) or (sp is not None and len(sp))):
             raise ValueError(
                 f"catalog: none of the {len(lost)} observations has an arrival with "
                 f"a takeoff angle and an azimuth{MISSING_RAY_HINT}"

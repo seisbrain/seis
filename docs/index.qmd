@@ -36,8 +36,6 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 
 [[Pick · Classic pickers]{.gd-cta-title} [STA/LTA, FilterPicker, Baer, AR-AIC]{.gd-cta-desc}](user-guide/pick.qmd){.gd-cta-card}
 
-[[Pick · SeisBench]{.gd-cta-title} [SeisBench's pickers, with PyTorch]{.gd-cta-desc}](user-guide/seisbench.qmd){.gd-cta-card}
-
 [[Detect · Subspace]{.gd-cta-title} [Small events that look like known ones]{.gd-cta-desc}](user-guide/detect.qmd){.gd-cta-card}
 
 [[Associate · Octo]{.gd-cta-title} [Octree search]{.gd-cta-desc}](user-guide/octo.qmd){.gd-cta-card}
@@ -74,7 +72,7 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 
 [[Synthetics · Green's functions]{.gd-cta-title} [Seismograms for moment tensors, forces]{.gd-cta-desc}](user-guide/greens.qmd){.gd-cta-card}
 
-[[Synthetics · QSEIS]{.gd-cta-title} [Layers, gradients, oceans]{.gd-cta-desc}](user-guide/qseis.qmd){.gd-cta-card}
+[[Synthetics · QSEIS]{.gd-cta-title} [Layers, oceans on top]{.gd-cta-desc}](user-guide/qseis.qmd){.gd-cta-card}
 
 [[Synthetics · hspec96]{.gd-cta-title} [Layered, attenuating models]{.gd-cta-desc}](user-guide/hspec96.qmd){.gd-cta-card}
 :::

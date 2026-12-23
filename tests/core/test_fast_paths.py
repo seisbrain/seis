@@ -229,7 +229,7 @@ class TestReadPicks:
         # arrival) repeating a source object's id raises, as with full tables.
         cat = as_kind(_catalog(), kind)
         part = T.to_tables(cat, read_picks=False)
-        assert part.unread == set(T.PICK_TABLES) == part.copy().unread
+        assert part.unread == set(T.PICK_TABLES)
         assert "unread=" in repr(part) and not T.to_tables(cat).unread
         first = T.to_tables(cat).picks.iloc[[0]]
         for full in (T.to_tables(cat), part):
@@ -293,7 +293,7 @@ class TestReadPicks:
                 ),
             }
         )
-        cat = T.to_obspy(t)
+        cat = T.to_catalog(t)
 
         part = best_time(lambda: T.to_tables(cat, read_picks=False))
         full = best_time(lambda: T.to_tables(cat))
@@ -597,14 +597,14 @@ class TestObsPyMakers:
 
         cat = make_synthetic(n_events=2, seed=1).catalog
         tables = T.to_tables(cat)
-        fast = T.to_obspy(tables)
+        fast = T.to_catalog(tables)
         names = ("obspy_rid", "obspy_rids", "obspy_bind", "obspy_error")
         for name, maker in zip(
             (*names, "obspy_attribs"), B._makers(False), strict=True
         ):
             monkeypatch.setattr(B, name, maker)
         monkeypatch.setattr(O, "_KITS", {})  # (made with the fast ones)
-        slow = T.to_obspy(tables)
+        slow = T.to_catalog(tables)
         assert slow == fast == cat
         for out in (slow, fast):
             for event in out:

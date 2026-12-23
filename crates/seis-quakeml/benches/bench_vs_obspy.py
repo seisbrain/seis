@@ -10,7 +10,7 @@ measurement in a fresh process so that its peak memory (``ru_maxrss``) is
 its own: ObsPy's ``obspy.read_events``; ``seis.io.quakeml.read_quakeml``
 (an ObsPy catalog); ``seis.io.read_events`` (event tables) and,
 the route it replaces, ``obspy.read_events`` then ``seis.core.to_tables``;
-and the writers (``Catalog.write`` and ``seis.io.quakeml.write_quakeml``,
+and the writers (``Catalog.write`` and ``seis.io.write_events``,
 to memory, of catalogs read beforehand, not timed). Every case runs once
 untimed, then ``--repeat`` times. ``--cases`` picks measurements (default:
 all). Prints a Markdown row per measurement: the best and the worst of the timed
@@ -58,7 +58,7 @@ def measure(case: str, files: list[str], repeat: int) -> dict:
     elif case == "seis catalog":
         run = lambda: [quakeml.read_quakeml(f) for f in files]  # noqa: E731
     elif case == "seis tables":
-        run = lambda: [sio.read_events(f, format="quakeml") for f in files]  # noqa: E731
+        run = lambda: [sio.read_events(f, file_format="quakeml") for f in files]  # noqa: E731
     elif case == "obspy write":
         cats = [obspy.read_events(f, "QUAKEML") for f in files]
 
@@ -71,7 +71,7 @@ def measure(case: str, files: list[str], repeat: int) -> dict:
 
         def run():
             for c in cats:
-                quakeml.write_quakeml(c, io.BytesIO())
+                sio.write_events(c, io.BytesIO(), "quakeml")
 
     run()  # (a warm-up run, not timed)
     times = []

@@ -27,11 +27,11 @@ fn check(found: &Clusters, n: usize) {
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
     let params = Params {
-        tau_min: b.f64(1.0, 1e6),
-        tau_max: b.f64(1e5, 1e7),
-        p: b.f64(0.0, 1.0),
+        taumin: b.f64(1.0, 1e6),
+        taumax: b.f64(1e5, 1e7),
+        p1: b.f64(0.0, 1.0),
         xk: b.f64(0.0, 1.0),
-        radius_factor: b.f64(0.0, 50.0),
+        rfact: b.f64(0.0, 50.0),
         fractal_dimension: b.f64(0.1, 3.0),
         b_value: b.f64(0.0, 3.0),
         threshold: b.bool().then(|| b.f64(0.0, 1e-2)),

@@ -45,7 +45,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import common as _common
 from seis._seis import taup as _taup
-from shared import run_with_threads
+from shared import run_with_threads, station_table
 
 from seis import core, examples, taup
 from seis.core import geo, velocity
@@ -653,7 +653,7 @@ def test_ray_paths_of_a_catalog(synthetic):
     assert df["point_time"].dtype == "datetime64[ns]" and df["phase"].dtype == "str"
     tt = taup.travel_times(cat, synthetic.inventory, CRUST, phases=["p", "P", "s"])
     assert df["arrival"].nunique() == len(tt) and df["arrival"].is_monotonic_increasing
-    chans = core.station_table(synthetic.inventory).set_index("station")
+    chans = station_table(synthetic.inventory).set_index("station")
     origins = core.select.reference_origins(core.to_tables(cat)).set_index("event_id")
     for (event, station, _), rows in df.groupby(["event_id", "station", "arrival"]):
         o, s = origins.loc[event], chans.loc[station]

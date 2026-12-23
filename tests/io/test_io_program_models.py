@@ -25,7 +25,6 @@ from seis import Spool
 from seis.core import to_tables, velocity
 from seis.core._relative import catalog_differential_times
 from seis.exceptions import FormatError
-from seis.io import grid as agrid
 from seis.locate.hypoinverse import io as hpf
 
 #: A Hypoinverse CRH file of P layers (tops from 0, two decimals).
@@ -124,9 +123,9 @@ def test_hypoinverse(files, tmp_path):
             }
             got = hypo.locate(tables, ds.inventory, tmp_path / "p.crh", **mine)
             same_tables(got, hypo.locate(tables, ds.inventory, model))
-    with pytest.raises(ValueError, match="one wave; give vp_vs_ratio="):
+    with pytest.raises(ValueError, match="one wave; give vp_vs_ratio"):
         hypo.locate(tables, ds.inventory, tmp_path / "p.crh")
-    with pytest.raises(TypeError, match="read as csv, which takes no vp_vs_ratio="):
+    with pytest.raises(TypeError, match="read as csv, which takes no vp_vs_ratio"):
         hypo.locate(tables, ds.inventory, files["csv"], vp_vs_ratio=1.7)
     with pytest.raises(ValueError, match="s_offset apply to CrustModel"):
         hypo.locate(
@@ -187,7 +186,7 @@ def test_nonlinloc_model_grids(files, tmp_path):
     ds = dataset()
     model = sio.read_velocity_model(files["3d"])
     for wave, grid in zip("PS", model, strict=True):
-        agrid.write_grid(grid, tmp_path / f"m.{wave}.mod")
+        sio.write_grid(grid, tmp_path / f"m.{wave}.mod", "nonlinloc.grid")
     stations = ds.inventory.select(station="S00*")
     for path in (files["3d"], tmp_path / "m"):
         got = nll.travel_time_grids(stations, path)

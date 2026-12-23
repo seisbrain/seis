@@ -96,7 +96,7 @@ def _velocity_model(d, t):
 
 
 def _spectra(d, t):
-    kw = dict(signal_pre_time=0.2, window_length=2.0)
+    kw = dict(pre=0.2, window_length=2.0)
     out = source.spectra(t, d.waveforms, **kw)
     names = ("station", "pick_time", "snr")
     return pd.DataFrame({name: np.asarray(out.get_array(name)) for name in names})

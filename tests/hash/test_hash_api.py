@@ -25,7 +25,7 @@ from shared import Unreadable, make_synthetic, rotation
 
 from seis.core import _pydantic as sc
 from seis.core import tables as T
-from seis.core import to_obspy
+from seis.core import to_catalog
 from seis.core.stations import channel_table
 from seis.core.tables import EventTables, stream_ids, to_tables
 from seis.core.traveltime import first_arrival
@@ -247,7 +247,7 @@ def test_model_depths_are_below_sea_level(dataset):
     shallower is the same problem, and gives the same mechanisms.
     """
     high = shifted(dataset.model, -2000.0)
-    raised = to_obspy(dataset.catalog)
+    raised = to_catalog(dataset.catalog)
     for event in raised:
         event.preferred_origin().depth -= 2000.0
     kw = dict(n_trials=4, seed=2)
@@ -275,7 +275,7 @@ def test_far_stations_and_depth_errors_in_metres():
         for s in ds.inventory[0]
     )
     assert 5 < within < 35
-    ds.catalog = to_obspy(ds.catalog)
+    ds.catalog = to_catalog(ds.catalog)
     for event in ds.catalog:
         event.preferred_origin().depth_errors.uncertainty = 3000.0
     with warnings.catch_warnings():
@@ -471,7 +471,7 @@ def test_sp_ratios_keep_the_rays_of_undecidable_picks(with_arrivals):
     An S/P ratio takes the ray of its station's P arrival whatever that
     pick's polarity, and emergent polarities are not used with ratios.
     """
-    cat = to_obspy(with_arrivals.catalog)[:1]
+    cat = to_catalog(with_arrivals.catalog)[:1]
     event = cat[0]
     ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM, 1.0))
     ratios = ratios[ratios.event_id == str(event.resource_id)]
@@ -536,7 +536,7 @@ def test_missing_onset_and_distance(with_arrivals):
     A P pick without an onset counts as impulsive; an arrival without a
     distance counts as 0 m, so max_station_distance never leaves it out.
     """
-    base = to_obspy(with_arrivals.catalog)[:2]
+    base = to_catalog(with_arrivals.catalog)[:2]
     kw = dict(n_trials=4, seed=1)
     ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM, 1.0))
     ratios = ratios[ratios["event_id"].isin([str(e.resource_id) for e in base])]
@@ -574,7 +574,7 @@ def test_missing_onset_and_distance(with_arrivals):
 
 def test_depth_uncertainty_defaults_to_1000_m(dataset):
     """HASH's 1 km."""
-    cat = to_obspy(dataset.catalog)[:2]
+    cat = to_catalog(dataset.catalog)[:2]
     for event in cat:
         event.preferred_origin().depth_errors.uncertainty = None
     args = (cat, dataset.inventory, dataset.model)
@@ -587,13 +587,13 @@ def test_depth_uncertainty_defaults_to_1000_m(dataset):
 def test_a_given_uncertainty_counts_for_all(dataset, with_arrivals):
     """Also where the arrivals and origins have their own, which count
     without it."""
-    cat = to_obspy(with_arrivals.catalog)[:2]
+    cat = to_catalog(with_arrivals.catalog)[:2]
     for event in cat:
         for arrival in event.preferred_origin().arrivals:
             arrival.takeoff_angle_errors.uncertainty = 1.0
     own = focal_mechanisms(cat, n_trials=8)
     given = focal_mechanisms(cat, settings={"sthe": 40.0}, n_trials=8)
-    plain = to_obspy(with_arrivals.catalog)[:2]
+    plain = to_catalog(with_arrivals.catalog)[:2]
     for event in plain:
         for arrival in event.preferred_origin().arrivals:
             arrival.takeoff_angle_errors.uncertainty = None
@@ -601,7 +601,7 @@ def test_a_given_uncertainty_counts_for_all(dataset, with_arrivals):
     forty = focal_mechanisms(plain, settings={"sthe": 40.0}, n_trials=8)
     assert mechanisms(own) == mechanisms(one)
     assert mechanisms(given) == mechanisms(forty) != mechanisms(own)
-    cat = to_obspy(dataset.catalog)[:2]
+    cat = to_catalog(dataset.catalog)[:2]
     for event, error in zip(cat, (300.0, None), strict=True):
         event.preferred_origin().depth_errors.uncertainty = error
     args = (cat, dataset.inventory, dataset.model)
@@ -615,8 +615,8 @@ def test_a_given_uncertainty_counts_for_all(dataset, with_arrivals):
 def test_nan_uncertainties_are_missing(dataset, with_arrivals):
     """A NaN uncertainty means missing: the default replaces it, as None."""
     nan, unset = (
-        to_obspy(with_arrivals.catalog)[:2],
-        to_obspy(with_arrivals.catalog)[:2],
+        to_catalog(with_arrivals.catalog)[:2],
+        to_catalog(with_arrivals.catalog)[:2],
     )
     for cat, value in [(nan, float("nan")), (unset, None)]:
         for event in cat:
@@ -628,7 +628,7 @@ def test_nan_uncertainties_are_missing(dataset, with_arrivals):
         want = mechanisms(focal_mechanisms(unset, **kw))
         assert all(want) and mechanisms(focal_mechanisms(nan, **kw)) == want
     # The origin's depth uncertainty, with tables.
-    nan, unset = to_obspy(dataset.catalog)[:2], to_obspy(dataset.catalog)[:2]
+    nan, unset = to_catalog(dataset.catalog)[:2], to_catalog(dataset.catalog)[:2]
     for cat, value in [(nan, float("nan")), (unset, None)]:
         for event in cat:
             event.preferred_origin().depth_errors.uncertainty = value
@@ -642,13 +642,13 @@ def test_nan_uncertainties_are_missing(dataset, with_arrivals):
 def test_infinite_uncertainties_fail_the_event(dataset, with_arrivals):
     """An infinite uncertainty is invalid: quality F and a warning."""
     value = float("inf")
-    cat = to_obspy(with_arrivals.catalog)[:2]
+    cat = to_catalog(with_arrivals.catalog)[:2]
     cat[0].preferred_origin().arrivals[0].takeoff_angle_errors.uncertainty = value
     invalid = rf"{cat[0].resource_id} \(F: {STATUS[4]}\)"
     with pytest.warns(FitFailedWarning, match=invalid):
         out = focal_mechanisms(cat, n_trials=8)
     assert not out[0].focal_mechanisms and out[1].focal_mechanisms
-    cat = to_obspy(dataset.catalog)[:2]
+    cat = to_catalog(dataset.catalog)[:2]
     cat[0].preferred_origin().depth_errors.uncertainty = value
     invalid = rf"{cat[0].resource_id} \(F: {STATUS[4]}\)"
     with pytest.warns(FitFailedWarning, match=invalid):
@@ -659,7 +659,7 @@ def test_infinite_uncertainties_fail_the_event(dataset, with_arrivals):
 @pytest.mark.parametrize("value", [0.0, -1.0])
 def test_an_uncertainty_must_be_above_0(dataset, with_arrivals, value):
     """In the options, and in the catalog where it is used."""
-    cat = to_obspy(with_arrivals.catalog)[:2]
+    cat = to_catalog(with_arrivals.catalog)[:2]
     models = (dataset.inventory, dataset.model)
     for args, kw, name in (
         (models, dict(depth_uncertainty=value), "depth_uncertainty"),
@@ -683,7 +683,7 @@ def test_an_uncertainty_must_be_above_0(dataset, with_arrivals, value):
 
 
 def test_a_run_without_a_usable_polarity_is_an_error(with_arrivals):
-    cat = to_obspy(with_arrivals.catalog)[:2]
+    cat = to_catalog(with_arrivals.catalog)[:2]
     models = (with_arrivals.inventory, with_arrivals.model)
     stations = channel_table(with_arrivals.inventory).assign(network="YY")
     with pytest.raises(ValueError, match=r"^stations: .* and no others: XX.S000"):
@@ -698,7 +698,7 @@ def test_a_run_without_a_usable_polarity_is_an_error(with_arrivals):
     # S/P ratios are observations too.
     out = focal_mechanisms(cat, sp_ratios=ratios, n_trials=2)
     assert out[0].preferred_focal_mechanism().station_polarity_count == 0
-    bare = to_obspy(with_arrivals.catalog)[:2]
+    bare = to_catalog(with_arrivals.catalog)[:2]
     for event in bare:
         event.preferred_origin().arrivals = []
     with pytest.raises(ValueError, match=r"^catalog: none of .* has an arrival") as err:
@@ -711,7 +711,7 @@ def test_events_without_a_resource_id_get_their_own_streams(dataset):
     Events read without a resource id get content ids, so each has its own
     random stream, which does not depend on the other events.
     """
-    cat = to_obspy(dataset.catalog)[:3]
+    cat = to_catalog(dataset.catalog)[:3]
     for event in cat:
         event.resource_id = None
     inputs = collect(cat, dataset.inventory, True, sp_ratios=None)
@@ -728,7 +728,7 @@ def test_stream_does_not_depend_on_resource_ids(dataset):
     Random event ids (ObsPy's `Event()`, Octo's associations) leave each
     event's random stream, and so its mechanism, as they were.
     """
-    cat = to_obspy(dataset.catalog)[:3]
+    cat = to_catalog(dataset.catalog)[:3]
     renamed = cat.copy()
     for event in renamed:
         event.resource_id = ResourceIdentifier()
@@ -748,7 +748,7 @@ def test_repeated_pick_ids_keep_the_first(dataset):
     """
     args = (dataset.inventory, dataset.model)
     want = mechanisms(focal_mechanisms(dataset.catalog[:2], *args, n_trials=6))
-    cat = to_obspy(dataset.catalog)[:2]
+    cat = to_catalog(dataset.catalog)[:2]
     cat[0].picks.append(cat[0].picks[0].copy())
     with pytest.warns(DataSkippedWarning, match="repeat a resource id") as rec:
         out = focal_mechanisms(cat, *args, n_trials=6)
@@ -809,7 +809,7 @@ def test_repeated_events_get_the_same_result(dataset):
     An event and its copy in one catalog (the same resource id) share their
     random stream and their S/P ratios, so they get the same mechanisms.
     """
-    cat = dataset.catalog[:1] + to_obspy(dataset.catalog[:1])
+    cat = dataset.catalog[:1] + to_catalog(dataset.catalog[:1])
     ratios = sp_ratios(dataset, double_couple_tensor(*MECHANISM, 1.0))
     ratios = ratios[ratios["event_id"] == str(cat[0].resource_id)]
     out = focal_mechanisms(
@@ -828,7 +828,7 @@ def one_warning(record, category):
 
 
 def test_warnings(dataset):
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     ids = [str(ev.resource_id) for ev in cat]
     # Too few polarities.
     cat[0].picks = cat[0].picks[:6]
@@ -889,7 +889,7 @@ def test_warnings(dataset):
 
 def test_routine_conditions_do_not_warn(dataset):
     """Trial depths above the surface are clamped to it silently."""
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     cat[1].preferred_origin().depth = 200.0
     cat[1].preferred_origin().depth_errors.uncertainty = 3000.0
     with warnings.catch_warnings():
@@ -959,7 +959,7 @@ def test_input_catalog_is_unchanged(dataset):
 
 
 def test_input_equals_its_deep_copy(dataset):
-    cat = to_obspy(dataset.catalog[:2])
+    cat = to_catalog(dataset.catalog[:2])
     before = cat.copy()
     out = focal_mechanisms(cat, dataset.inventory, dataset.model, n_trials=5)
     assert cat == before
@@ -1037,7 +1037,7 @@ def test_legacy_flag_truncates_gaps():
 
 
 def test_arrival_details(with_arrivals):
-    cat = to_obspy(with_arrivals.catalog)[:1]
+    cat = to_catalog(with_arrivals.catalog)[:1]
     count = (
         focal_mechanisms(cat, n_trials=1)[0].focal_mechanisms[0].station_polarity_count
     )
@@ -1067,7 +1067,7 @@ def test_sp_ratios_without_a_ray_or_an_event_warn(with_arrivals):
     another. Ratios of an event the run skips are not reported
     again.
     """
-    cat = to_obspy(with_arrivals.catalog)[:2]
+    cat = to_catalog(with_arrivals.catalog)[:2]
     cat[1].origins = []  # skipped: no origin
     eid, skipped = str(cat[0].resource_id), str(cat[1].resource_id)
     ratios = pd.DataFrame(
@@ -1116,7 +1116,7 @@ def test_uncertainties_become_standard_deviations(with_arrivals):
     1.4826); one without a level is used as it is. Takeoff angle
     uncertainties likewise.
     """
-    cat = to_obspy(with_arrivals.catalog)[:3]
+    cat = to_catalog(with_arrivals.catalog)[:3]
     for event, level in zip(cat, (95.0, 50.0, None), strict=True):
         origin = event.preferred_origin() or event.origins[-1]
         origin.depth_errors.uncertainty = 1959.964
@@ -1137,7 +1137,7 @@ def test_uncertainties_become_standard_deviations(with_arrivals):
 
 def test_uncertainty_at_an_edge_level(with_arrivals):
     """A depth uncertainty at a level just below 100 % is converted."""
-    cat = to_obspy(with_arrivals.catalog)[:1]
+    cat = to_catalog(with_arrivals.catalog)[:1]
     errors = cat[0].preferred_origin().depth_errors
     errors.uncertainty = 1959.964
     errors.confidence_level = float(np.nextafter(100.0, 0.0))
@@ -1150,7 +1150,7 @@ def test_uncertainty_at_an_edge_level(with_arrivals):
 def test_ray_azimuth_is_preferred(with_arrivals):
     """An arrival's ray azimuth (``takeoff_azimuth``, NonLinLoc's) is used
     in place of the station azimuth (which is used without one)."""
-    t = T.to_tables(to_obspy(with_arrivals.catalog)[:1])
+    t = T.to_tables(to_catalog(with_arrivals.catalog)[:1])
     station = t.arrivals["azimuth"].to_numpy()
     before = collect(t, None, False, sp_ratios=None)
     assert np.isin(before.observations["azimuth"], station).all()

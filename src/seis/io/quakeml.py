@@ -5,11 +5,9 @@ writer (`seis._seis.quakeml`).
 `read_quakeml()` returns the catalog ObsPy's ``obspy.read_events`` reads,
 as an ObsPy catalog: every element and attribute of
 QuakeML's basic event description, the elements and attributes of other
-namespaces in ``extra`` (as ObsPy keeps them). `write_quakeml()` writes the
-QuakeML ObsPy's writer writes, of an ObsPy catalog, event tables or a pydantic
-catalog. ``sio.read_events`` (into event tables) and ``sio.write_events`` read
-and write QuakeML with the same reader and writer. Only an ObsPy catalog, as
-input or result, needs ObsPy.
+namespaces in ``extra`` (as ObsPy keeps them). ``sio.read_events`` (into event
+tables) uses the same reader, and ``sio.write_events`` writes what ObsPy's
+writer writes. Only an ObsPy catalog, as input or result, needs ObsPy.
 The few differences from ObsPy are listed in the I/O About note.
 """
 
@@ -32,7 +30,7 @@ from seis.io._format import Format
 from seis.io._source import Source, open_source, write_bytes
 from seis.warnings import AdjustedWarning
 
-__all__ = ["read_quakeml", "write_quakeml"]
+__all__ = ["read_quakeml"]
 
 #: The classes of the store, in the order the reader builds them (children
 #: first): ``(key, ObsPy class, has extra, columns)``, each column
@@ -463,28 +461,6 @@ def quakeml_bytes(catalog) -> bytes:
         return _q.write(_Store().store(catalog))
 
 
-def write_quakeml(catalog, path) -> None:
-    """
-    Write events as QuakeML 1.2, as ObsPy's writer writes them.
-
-    Parameters
-    ----------
-    catalog : Catalog, Event or EventTables
-        An ObsPy catalog or event, event tables or a
-        pydantic catalog or event. Only the first kind needs ObsPy.
-    path : str, os.PathLike or file object
-        A path, written atomically and compressed by a ``.gz``, ``.bz2``,
-        ``.xz`` or ``.zst`` suffix, or a binary file object.
-
-    Raises
-    ------
-    ValueError
-        If the catalog holds text XML cannot hold, or an ``extra`` item
-        with a bad name or namespace.
-    """
-    write_bytes(path, quakeml_bytes(catalog))
-
-
 def _store(src: Source):
     """The store of a QuakeML source, its deferred values resolved, or None
     for a document the Rust reader leaves to ObsPy (an error if it is not
@@ -528,7 +504,7 @@ def _read(src: Source, kind: str):
 
 
 def _write(data, dest, kind: str) -> None:
-    write_quakeml(data, dest)
+    write_bytes(dest, quakeml_bytes(data))
 
 
 def _sniff(src: Source, kind: str | None) -> bool:
@@ -540,7 +516,6 @@ def _sniff(src: Source, kind: str | None) -> bool:
 _FORMATS = (
     Format(
         name="quakeml",
-        module="seis.io.quakeml",
         description="QuakeML 1.2 event files",
         reads=("events",),
         writes=("events",),

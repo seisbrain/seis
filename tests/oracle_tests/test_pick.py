@@ -1,9 +1,8 @@
 """
 Differential tests against FilterPicker 1.1.0 (PyPI ``filterpicker``, see
 :mod:`seis.test.reference.pick`); the ObsPy pickers are compared in
-``tests/pick/test_pick_reference.py``. Legacy mode
-(``legacy_filterpicker110=True``) reproduces the original's picks and
-characteristic function to 1e-12 relative.
+``tests/pick/test_pick_reference.py``. `seis.pick.legacy.filterpicker()`
+reproduces the original's picks and characteristic function to 1e-12 relative.
 """
 
 from __future__ import annotations
@@ -13,10 +12,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from pick_helpers import RATE, wavelet
+from pick_helpers import RATE, of_one, wavelet
 from shared import requires_reference
 
-import seis.pick as ap
 import seis.test.reference.pick as ref
 
 pytestmark = requires_reference("filterpicker")
@@ -48,16 +46,8 @@ def _fp_case(seed: int):
 def test_filterpicker_legacy_matches_filterpicker110(seed, config):
     x = _fp_case(seed)
     theirs, cf = ref.filterpicker110(x, RATE, **config)
-    ours = ap.filterpicker_arrays(x, RATE, legacy_filterpicker110=True, **config)
-    from seis._seis import pick as _pick
-
-    mine = _pick.filterpicker(
-        [x],
-        np.array([RATE]),
-        legacy_filterpicker110=True,
-        characteristic=True,
-        **config,
-    )["characteristic"][0]
+    ours = of_one("filterpicker", x, legacy=True, characteristic=True, **config)
+    mine = ours["characteristic"][0]
     np.testing.assert_allclose(mine, cf, rtol=1e-12, atol=1e-12)
     assert len(theirs["index"]) > 0
     np.testing.assert_array_equal(ours["index"], theirs["index"])
@@ -74,13 +64,11 @@ def test_filterpicker_warm_up_ignores_onsets_as_filterpicker110(legacy):
     n = 4000
     x = rng.normal(size=n) + wavelet(n, 300, 40, 8) + wavelet(n, 3000, 40, 8)
     theirs, _ = ref.filterpicker110(x, RATE)
-    ours = ap.filterpicker_arrays(x, RATE, legacy_filterpicker110=legacy)
+    ours = of_one("filterpicker", x, legacy=legacy)
     assert list(theirs["index"]) == ours["index"].tolist() == [3000]
     # With a 2 s warm-up, both pick the onset at 3 s too.
     theirs, _ = ref.filterpicker110(x, RATE, long_window=2.0)
-    ours = ap.filterpicker_arrays(
-        x, RATE, legacy_filterpicker110=legacy, long_window=2.0
-    )
+    ours = of_one("filterpicker", x, legacy=legacy, long_window=2.0)
     assert np.isclose(np.asarray(theirs["index"]), 300, atol=3).any()
     assert np.isclose(ours["index"], 300, atol=3).any()
 
@@ -105,18 +93,8 @@ def test_filterpicker_original_test_data(name, dt, thresholds, times, bands):
         trigger_threshold=thresholds[0],
         pick_threshold=thresholds[1],
     )
-    ours = ap.filterpicker_arrays(y, 1 / dt, legacy_filterpicker110=True, **config)
+    ours = of_one("filterpicker", y, rate=1 / dt, legacy=True, **config)
     np.testing.assert_allclose(ours["index"] * dt, times, atol=1e-9)
     assert (ours["band"] + 1).tolist() == bands
     theirs, _ = ref.filterpicker110(y, 1 / dt, **config)
     np.testing.assert_array_equal(ours["index"], theirs["index"])
-
-
-def test_reference_characteristic_filterpicker():
-    x = _fp_case(0)
-    ours = ap.characteristic_arrays(
-        x, RATE, "filterpicker", legacy_filterpicker110=True
-    )
-    np.testing.assert_allclose(
-        ours, ref.characteristic(x, RATE, "filterpicker"), rtol=1e-12, atol=1e-12
-    )

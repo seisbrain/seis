@@ -17,7 +17,7 @@ fuzz_target!(|data: &[u8]| {
         min_up: b.below(200),
         trigger_threshold: b.f64(-1.0, 20.0),
         update_threshold: b.f64(-1.0, 20.0),
-        noise_window: b.below(5000),
+        noise_length: b.below(5000),
         amplitude_window: b.below(5000),
     };
     let mut cf = vec![0.0; x.len()];

@@ -41,8 +41,9 @@ slon = np.array([float(s[2]) for s in st])
 vz = np.loadtxt(os.path.join(EX, "IN", "vzmodel.txt"))
 model = sio.read_velocity_model(
     os.path.join(EX, "IN", "vzmodel.txt"),
-    format="growclust.vzmodel",
+    file_format="growclust.vzmodel",
     vp_vs_ratio=1.732,
+    gradient_step=250.0,
 )
 # seis takes and gives m, the files and this script km
 table = taup.travel_time_table(

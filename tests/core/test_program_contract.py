@@ -282,6 +282,7 @@ PROGRAMS = {
         call=lambda f, x, d, **kw: f(x, d.inventory, d.wa, **kw),
         bad=(dict(n_iqr=-1.0), "n_iqr"),
         summary=magnitudes,
+        defaults="SETTINGS",
     ),
     "velocity": Program(
         package="seis.locate",

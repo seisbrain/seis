@@ -68,6 +68,30 @@ Above `max_frequency` the two kinds differ. Below it the wavenumber engines' sam
 
 The interpolated basis traces are combined for the moment tensor and force at the pair's azimuth, convolved with the source time function and rotated to ZNE or ZRT. The source time function is integrated over each output interval, so a triangle, boxcar or Brune pulse keeps its exact area; a Brune moment function is $1 - (1 + t/\tau)e^{-t/\tau}$ with $\tau$ = duration/2π, taken as complete after $31\tau$. Velocity and acceleration are the same traces convolved with the derivatives of the source time function, taken as one and two more central differences of its moment function. These keep the moment exactly for a source of any duration, and each attenuates by one more $\mathrm{sinc}(f\,\Delta t)$. The centroid of a source of two output samples or longer is right to 0.06 samples in all three quantities. A source shorter than that is not resolved: its centroid can be a quarter of a sample off, and its velocity is the central difference of its displacement, which keeps the two at the same time. For a step source also, velocity is the central difference of the displacement, low by $\sin(2\pi f\,\Delta t)/(2\pi f\,\Delta t)$ (6.5 % at a tenth of the sampling rate, 36 % at a quarter), and acceleration its second difference, low by $\mathrm{sinc}^2(f\,\Delta t)$. Contributions of several sources, or of one source at stations of different distances in one output, start at different times. They are summed, each delayed to its own start. A delay of a fraction $f$ of a sample is linear interpolation, the kernel $[1 - f, f]$. Convolution commutes, so this is the same as delaying the source time function. The kernel is monotone, causal and of unit sum: a step stays a step, no displacement arrives before a source's first sample, and the final values are exact. Velocity and acceleration, being central differences, reach one sample further; a seismogram starts at the earliest source's first sample and does not hold that one. Its smoothing is at most one sample, within the discretization of the source time function.
 
+## Stores for given pairs
+
+`greens.compute_for_pairs` computes a hspec96 store for given source-receiver pairs. The store has the pairs' own distances and depths or, where that is fewer nodes, a grid between which `seismograms` interpolates:
+
+- **Distances** at most an eighth of the shortest S wavelength at the given `max_frequency` apart. For a shallowest source under 8 km below the receivers it is less in proportion to its depth, down to a 24th: shallow sources' Green's functions change faster with distance, as their surface waves are rich in content above `max_frequency`, some of which a filter keeps.
+- Distances also at most a tenth of the distance from the shallowest source apart: near the source the Green's functions change with the takeoff angle, over a length set by the source depth rather than the wavelength.
+- **Depths** of sources and receivers at most a 24th of the S wavelength of their layer apart, and a tenth of the distance to the nearest receiver or source, from the top of each layer to its bottom, as a source's Green's functions jump at an interface.
+
+The band of the store is a quarter of the sampling rate. What hspec96 refuses, mostly for its work limit, is asked for again: on distances an eighth of the wavelength apart whatever the depth (with a `CoarseStoreWarning`), then to a lower frequency, four times `max_frequency` or what puts two periods before the first arrival if that is more. A band-limited onset starts before the arrival, and what falls before the origin time is lost.
+
+The largest error of the interpolation, midway between the distances of the grid, against exact distances from 1 to 60 km (relative L2 of the seismograms of the six moment-tensor elements, band-passed; a crust of three layers with S velocities from 2.9 km/s; displacement and velocity and traces of 60 and 150 s, in the higher bands velocity and 60 s):
+
+| Source depth | 0.02–0.08 Hz, to two source depths | 0.02–0.08 Hz, beyond | 0.075–0.3 Hz | 0.25–1 Hz |
+|---|---|---|---|---|
+| 15 km | 0.8 % | 1.0 % | 0.7 % | 0.5 % |
+| 9 km | 0.9 % | 1.3 % | 1.0 % | 0.5 % |
+| 6 km | 0.9 % | 2.5 % | | |
+| 4 km | 0.9 % | 2.5 % | 0.8 % | 0.2 % |
+| 2.5 km | 0.8 % | 3.7 % | 0.7 % | 0.2 % |
+
+: Error of the interpolated seismograms {tbl-colwidths="[16,24,24,18,18]"}
+
+Unfiltered, they are 1 to 22 % off, as the store also holds the frequencies above `max_frequency`. With stations at 0 to 600 m and sources at 4 to 14 km, each at depths of its own, the seismograms are within 0.8 % of those of each pair computed by itself. A model with a water layer is refused, as hspec96 has no fluid layers.
+
 ## Validation
 
 - **Whole space against the closed form:** seismograms from a whole-space store at its nodes (`interpolation="nearest"`) match an independent implementation of Aki and Richards (2002, eqs. 4.23 and 4.29) to 1e-6 relative, for step sources of arbitrary moment tensors, forces and their sum, at arbitrary azimuths.

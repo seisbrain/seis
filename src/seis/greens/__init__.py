@@ -8,7 +8,8 @@ traces (``ZSS RSS TSS ZDS RDS TDS ZDD RDD ZEX REX`` for moment tensors,
 depth and distance, with a block index and a manifest. An engine computes
 one: `seis.greens.wholespace` the exact whole space, `seis.greens.qseis`
 (the reflectivity method) and `seis.greens.hspec96` (wavenumber
-integration) layered media. `seis.io.write_greens()` and
+integration) layered media; `compute_for_pairs()` chooses the grid of the
+last for given sources and receivers. `seis.io.write_greens()` and
 `seis.io.read_greens()` keep it as a zarr store. `seismograms()` turns a
 store into synthetic seismograms for sources (`source()`, or the events of
 a catalog) at stations, and `basis_seismograms()` gives the design matrix
@@ -21,6 +22,7 @@ away from the source, T 90° clockwise from R seen from above (ObsPy's
 
 from seis import _lazy
 from seis.greens._engine import rate_groups
+from seis.greens._pairs import compute_for_pairs
 from seis.greens._source import Source, source
 from seis.greens._store import (
     CONVENTIONS,
@@ -63,6 +65,7 @@ __all__ = [
     "basis_seismograms",
     "basis_seismograms_arrays",
     "check",
+    "compute_for_pairs",
     "concat",
     "layered_block",
     "rate_groups",

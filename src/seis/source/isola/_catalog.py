@@ -92,7 +92,9 @@ def check_station_settings(settings: pd.DataFrame | None) -> pd.DataFrame | None
         if name not in out:
             out[name] = np.nan if default is None else default
     for name in ("use_z", "use_n", "use_e"):
-        out[name] = out[name].astype(bool)
+        # (a missing value of any type is the default)
+        flags = [bool(pd.isna(use) or use) for use in out[name]]
+        out[name] = np.array(flags, dtype=bool)
     for name in ("weight", "freqmin", "freqmax"):
         out[name] = pd.to_numeric(out[name]).astype(np.float64)
     w = out["weight"].to_numpy()

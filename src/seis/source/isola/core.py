@@ -521,9 +521,9 @@ def moment_tensors(
         instead of one computed from ``velocity_model``.
     station_settings : DataFrame, optional
         The stations to use: columns network and station, and optionally
-        ``use_z``, ``use_n``, ``use_e`` (bool, default True), ``weight``
-        (default 1) and ``freqmin``, ``freqmax`` (Hz, NaN for the
-        function's). Every station of the waveforms if None.
+        ``use_z``, ``use_n``, ``use_e`` (bool, default True, also for a
+        missing value), ``weight`` (default 1) and ``freqmin``, ``freqmax``
+        (Hz, NaN for the function's). Every station of the waveforms if None.
     trial_sources : DataFrame, optional
         Columns latitude, longitude (degrees) and depth (m below sea
         level), the same for every event; else the grid of ``depths``,

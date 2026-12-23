@@ -22,4 +22,5 @@
 
 - `seis.source.fit_spectra` gave a negative `radius_upper`, and could give a negative `stress_drop_lower`, for a corner frequency below the band whose interval reaches 0. The radius has no upper bound then (`inf`).
 - `seis.source.hash.focal_mechanisms` failed with a `KeyError` for a missing `sp_ratio` (`pandas.NA`) in a column of one of pandas's nullable types. It is skipped with a `RatioSkippedWarning`, as NaN is.
+- A missing `use_z`, `use_n` or `use_e` in the `station_settings` of `seis.source.isola.moment_tensors` means the default, True, whatever the column's type. `pandas.NA` was an error that named neither the table nor the column, and `None` left the component out without a word.
 - `seis.source.isola.moment_tensors` gave a `CoarseStoreWarning` for a `store=` that is fine enough for `freqmax`, as it judged the nodes at the store's highest frequency.

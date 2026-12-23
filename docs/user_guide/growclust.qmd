@@ -107,7 +107,7 @@ The other parameters of GrowClust, such as the largest distance of two clusters 
 
 ## Read the results
 
-- Each relocated event has a new preferred origin. The others keep theirs and get a comment with the reason, and a `LocationFailedWarning` counts them. An event that an earlier run relocated keeps that run's origin and `cluster`.
+- Each relocated event has a new preferred origin. The others keep theirs and get a comment with the reason, and a `LocationFailedWarning` counts them. One that an earlier run relocated and this one does not keeps that run's origin and `cluster`.
 - The new origins have the columns `cluster`, `cluster_size`, `n_dt_p` and `n_dt_s` (good times used) in `core.to_tables(cat).origins`, `origin.extra` in ObsPy, and the RMS residual (s) in `standard_error`. A comment adds the number of pairs and the P and S RMS.
 - `n_bootstrap` ≥ 3 (with `grids`: 2): bootstrap MADs (median absolute deviations of the resampled locations) in `origin_uncertainty.horizontal_uncertainty`, `depth_errors` (m), `time_errors` (s); depth and time at confidence level 50 (a MAD is 0.6745 σ for Gaussian errors), the horizontal one (the quadrature sum of the east and north MADs) without a level.
 - **The errors are too small with catalog times:** the bootstrap draws differential times, but catalog times share picks. For made-up clusters with the right velocity model, the MADs held the true relative depth in 40% of the events, not 50%. A wrong model adds to that (21% with velocities 8% too low): relocate again with velocities 5% higher and lower and another Vp/Vs, and do not read what changes.

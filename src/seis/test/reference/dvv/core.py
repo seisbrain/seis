@@ -65,6 +65,11 @@ def segments(n, sampling_rate, start_lag, lag_window, side) -> np.ndarray:
         "acausal": [(-hi, -lo)],
         "both": [(-hi, -lo), (lo, hi)],
     }[side]
+    if side == "both":  # those that the traces have
+        if start_lag * sampling_rate > -1e-6:
+            bounds = bounds[1:]
+        elif start_lag * sampling_rate + n - 1 < 1e-6:
+            bounds = bounds[:1]
     rows = []
     for a, b in bounds:
         first = math.ceil((a - start_lag) * sampling_rate - 1e-6)

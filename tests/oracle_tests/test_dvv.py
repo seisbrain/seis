@@ -368,7 +368,7 @@ def test_stretching_matches_seisdvv(oracle, k):
     assert (ours["status"] == 0).all()
     lag = start + np.arange(len(reference)) / FS
     seg = ref.segments(
-        len(reference), FS, start, params["lag_window"], params.get("side", "causal")
+        len(reference), FS, start, params["lag_window"], params.get("side", "both")
     )
     samples = np.concatenate([np.arange(a, a + n) for a, n in seg])
     t_max = np.abs(lag[samples]).max()

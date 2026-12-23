@@ -16,14 +16,13 @@ from seis._seis import growclust as _growclust
 from seis.core import _warn
 from seis.core import grid as G
 from seis.core import tables as T
-from seis.core._checks import floats, require_columns
+from seis.core._checks import each, floats, require_columns
 from seis.core._keys import id_strings
 from seis.core._params import Defaults, reject_unknown
 from seis.core._relative import (
     check_differential_times,
     dt_events,
     events_table,
-    growclust_rxcor,
     travel_time_differences,
 )
 from seis.core.proj import Projection, as_projection
@@ -49,7 +48,6 @@ from seis.warnings import (
     DifferentialTimeSkippedWarning,
     GridSourceWarning,
     LocationFailedWarning,
-    MissingCorrelationWarning,
     MissingStationWarning,
     OutsideModelWarning,
     TimeOutOfRangeWarning,
@@ -822,45 +820,32 @@ _STATION_COLUMNS = (
 )
 
 
-def _check_cc(dts: pd.DataFrame) -> None:
-    """
-    A non-empty table without ``cc`` is refused: GrowClust reads ``cc``
-    (its rxcor), and a table without one would relocate with every rxcor
-    1.0 and ``min_cc`` selecting nothing out.
-    """
-    if "cc" not in dts.columns and len(dts):
-        raise ValueError(
-            "differential times have no cc column, the cross-correlation "
-            "coefficient GrowClust reads as rxcor (weight is not read): add cc, "
-            "NaN for differential times without one (rxcor 1.0)"
-        )
-
-
-def _rxcor(dts: pd.DataFrame) -> np.ndarray:
-    """
-    GrowClust's rxcor of each checked differential time
-    (`seis.core._relative.growclust_rxcor()`: ``cc`` in [-1, 1] as given,
-    1.0 where NaN: no correlation measured). Cross-correlation times
-    (``kind`` "cc") without a ``cc``, such as those of a dt.cc file, warn
-    with a `MissingCorrelationWarning` that counts them: they pass every
-    ``min_cc`` cut.
-    """
-    rxcor = growclust_rxcor(dts)
-    unknown = (dts["kind"] == "cc").to_numpy() & dts["cc"].isna().to_numpy()
-    if unknown.any():
-        _warn.warn(
-            MissingCorrelationWarning,
-            f"{int(unknown.sum())} cross-correlation differential time(s) (kind "
-            "'cc') have no cc (NaN: none measured, as in a dt.cc file) and are "
-            "read as rxcor 1.0, which passes every min_cc cut; give their cc",
-        )
-    return rxcor
+def _rxcor(dts: pd.DataFrame, fill_cc: float | None) -> np.ndarray:
+    """GrowClust's rxcor of each checked differential time: ``cc``, or
+    ``fill_cc`` where it is missing (a ``ValueError`` for None)."""
+    if "cc" in dts.columns:
+        cc = dts["cc"].to_numpy(np.float64)
+    else:
+        cc = np.full(len(dts), np.nan)
+    missing = np.isnan(cc)
+    if missing.any():
+        if fill_cc is None:
+            raise ValueError(
+                f"differential times.cc: missing in {missing.sum()} of {len(cc)} "
+                "rows: give fill_cc=1.0 to count them as fully correlated (as for "
+                "catalog times alone), or fill_cc=0.0 to rank them below measured "
+                "ones"
+            )
+        cc = np.where(missing, fill_cc, cc)
+    each("differential times.cc", cc, np.abs(cc) <= 1.0, "must lie in [-1, 1]")
+    return cc
 
 
 def _inputs(
     events: pd.DataFrame,
     stations: StationsLike,
     dts: pd.DataFrame,
+    fill_cc: float | None,
     tdifmax: float,
 ):
     """
@@ -873,8 +858,7 @@ def _inputs(
         events, ("event_id", "time", "latitude", "longitude", "depth"), "events"
     )
     dts = check_differential_times(dts)
-    _check_cc(dts)
-    rxcor = _rxcor(dts) if "cc" in dts.columns else np.zeros(0)
+    rxcor = _rxcor(dts, fill_cc)
     # The station-level coordinates: each station's first channel's
     # receiver (GrowClust has one position per station code).
     first = first_channels(channel_table(stations)).reset_index(drop=True)
@@ -1182,6 +1166,7 @@ def relocate_tables(
     velocity_model: pd.DataFrame | str | os.PathLike | None = None,
     *,
     differential_times: pd.DataFrame,
+    fill_cc: float | None = None,
     grids=None,
     projection=None,
     min_cc: float | None = None,
@@ -1242,6 +1227,8 @@ def relocate_tables(
         As in `relocate()`: give this or ``grids``.
     differential_times : pandas.DataFrame
         As in `relocate()` (keyword only; see Notes).
+    fill_cc : float, optional
+        As in `relocate()`.
     grids : seis.Spool or sequence of seis.Patch, optional
         As in `relocate()`; selects GrowClust3D.
     projection : Projection or str, optional
@@ -1305,8 +1292,8 @@ def relocate_tables(
         before the farthest station of a used differential time, grids
         that are not travel-time grids or whose projections differ, sizes
         over the engine's limits, non-unique event ids, a differential
-        time table that `seis.locate.check_differential_times()` refuses,
-        ``cc`` outside [-1, 1], or a non-empty table without ``cc``.
+        time table that `seis.locate.check_differential_times()` refuses, a
+        missing ``cc`` without ``fill_cc``, or a ``cc`` outside [-1, 1].
 
     Warns
     -----
@@ -1326,9 +1313,6 @@ def relocate_tables(
         Stations without an elevation, taken at sea level.
     GridSourceWarning
         A grid's ``source`` is more than 1 m from its station.
-    MissingCorrelationWarning
-        Cross-correlation times (``kind`` "cc") without a ``cc``, read as
-        rxcor 1.0.
     OutsideModelWarning
         Events outside the velocity model or grids.
     TimeOutOfRangeWarning
@@ -1379,10 +1363,8 @@ def relocate_tables(
 
     Differential times: ``cc`` is the cross-correlation coefficient that
     GrowClust reads as rxcor (``min_cc``, ``min_pair_cc`` and
-    ``min_cc_keep`` select on it), in [-1, 1] or NaN where none was
-    measured, which counts as fully correlated (rxcor 1.0). A table without
-    ``cc`` is refused, since every rxcor would be 1.0. ``weight`` is not
-    read. GrowClust relocates ``dt`` less any ``origin_time_correction``
+    ``min_cc_keep`` select on it), in [-1, 1], and ``fill_cc`` is read
+    where it is missing (NaN, or no column ``cc``). ``weight`` is not read. GrowClust relocates ``dt`` less any ``origin_time_correction``
     (the dt.cc convention; the original reads no correction, since it never
     mixes catalog and cross-correlation times).
 
@@ -1459,6 +1441,7 @@ def relocate_tables(
         events,
         stations,
         differential_times,
+        fill_cc,
         DEFAULTS["tdifmax"] if tdifmax is None else tdifmax,
     )
     if grids is not None:
@@ -1620,6 +1603,7 @@ def relocate(
     velocity_model: pd.DataFrame | str | os.PathLike | None = None,
     *,
     differential_times: pd.DataFrame,
+    fill_cc: float | None = None,
     grids=None,
     projection=None,
     min_cc: float | None = None,
@@ -1681,8 +1665,13 @@ def relocate(
         Examples).
     differential_times : pandas.DataFrame
         The differential time table of the
-        [io guide](../user-guide/io.qmd#differential-times), with its ``cc``
-        column (keyword only; see `relocate_tables()`).
+        [io guide](../user-guide/io.qmd#differential-times) (keyword only; see
+        `relocate_tables()`).
+    fill_cc : float, optional
+        The correlation of the differential times without one (``cc`` NaN, as of
+        catalog times, or no column ``cc``): 1.0 counts them as fully correlated,
+        as for catalog times alone; 0.0 ranks them below measured ones. None: such
+        times are an error.
     grids : seis.Spool or sequence of seis.Patch, optional
         Travel-time grids (``TIME`` or ``TIME2D`` grids of `seis.core.grid`,
         as `seis.locate.nonlinloc.travel_time_grids()` returns them; their
@@ -1847,7 +1836,9 @@ def relocate(
     ex = examples.load()
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
     dt = locate.catalog_differential_times(located)
-    relocated = grow.relocate(located, ex.inventory, ex.model, differential_times=dt)
+    relocated = grow.relocate(
+        located, ex.inventory, ex.model, differential_times=dt, fill_cc=1.0
+    )
     origins = relocated.origins.query("preferred").set_index("event_id")
     print(origins.loc[ex.truth.event_id[0]].comments[0])  # GrowClust cluster 1 ...
     ```
@@ -1867,7 +1858,11 @@ def relocate(
     labels = set(map(grid.station_label, used.network, used.station, used.location))
     grids = nll.travel_time_grids(ex3.inventory, ex3.model, labels=sorted(labels))
     relocated = grow.relocate(
-        ex3.catalog, ex3.inventory, differential_times=dt3, grids=grids
+        ex3.catalog,
+        ex3.inventory,
+        differential_times=dt3,
+        grids=grids,
+        fill_cc=1.0,
     )
     ```
 
@@ -1895,6 +1890,7 @@ def relocate(
         channels,
         velocity_model,
         differential_times=differential_times,
+        fill_cc=fill_cc,
         grids=grids,
         projection=projection,
         **options,

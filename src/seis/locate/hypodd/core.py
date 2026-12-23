@@ -1192,8 +1192,7 @@ def relocate(
     distance, and `seis.waveform.correlation_differential_times()` measures pairs by
     cross-correlation; ``pd.concat`` joins them. ``kind`` tells the rows apart: "ct"
     rows are hypoDD's catalog data (dt.ct), "cc" rows its cross-correlation data
-    (dt.cc); where it is missing it is inferred from ``cc`` (finite: "cc").
-    The kinds present are the data hypoDD uses (IDAT); an empty table is catalog
+    (dt.cc). The kinds present are the data hypoDD uses (IDAT); an empty table is catalog
     data. ``dt`` is the travel time at
     event 1 minus at event 2, less ``origin_time_correction`` where given (DT - OTC,
     as hypoDD applies dt.cc's OTC), and ``weight`` the data weight (it may be the

@@ -196,7 +196,7 @@ def heterogeneous_dataset(n_events=12, n_stations=8, seed=3, noise=0.002):
             "weight",
             "cc",
         ],
-    )
+    ).assign(kind="cc")
     gx = -6000.0 + 250.0 * np.arange(49)
     gz = 500.0 * np.arange(41)
     X, Y, Z = np.meshgrid(gx, gx, gz, indexing="ij")

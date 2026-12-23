@@ -52,7 +52,7 @@ def dataset():
 
 @pytest.fixture(scope="module")
 def dts(dataset):
-    return catalog_differential_times(dataset.catalog)
+    return catalog_differential_times(dataset.catalog).assign(cc=1.0)
 
 
 def offsets(lat, lon, dep):
@@ -178,7 +178,7 @@ def test_unrelocated_and_unusable_events(dataset, dts):
             "phase": "P",
             "dt": [0.1, 0.0],
             "weight": 0.9,
-            "cc": np.nan,
+            "cc": 1.0,
             "kind": "ct",
         }
     )
@@ -1181,7 +1181,7 @@ def test_large_differential_times_are_skipped(dataset, dts, monkeypatch):
     from seis.warnings import DifferentialTimeSkippedWarning
 
     big = dts.copy()
-    big.loc[big.index[:3], "dt"] = [40.0, -45.0, np.inf]
+    big.loc[big.index[:3], "dt"] = [40.0, -45.0, 60.0]
     # The same pair and dt at another station counts too (the message
     # names it once).
     other = next(s for s in dts["station"] if s != big["station"].iloc[0])

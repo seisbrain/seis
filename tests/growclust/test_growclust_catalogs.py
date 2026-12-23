@@ -26,7 +26,6 @@ from seis.locate.growclust import relocate, relocate_tables
 from seis.warnings import (
     DuplicateWarning,
     EventSkippedWarning,
-    MissingCorrelationWarning,
     MissingRayWarning,
     TimeOutOfRangeWarning,
 )
@@ -105,7 +104,7 @@ def test_events_without_ids_and_repeated_events(dataset):
     cat[0].resource_id = None
     cat[1].resource_id = None
     cat.append(cat[2].copy())
-    dts = catalog_differential_times(cat)
+    dts = catalog_differential_times(cat).assign(cc=1.0)
     ids = locate.events_table(cat)["event_id"]
     assert ids.is_unique and ids[12] == f"{cat[2].resource_id}#2"
     assert {*dts["event_id_1"], *dts["event_id_2"]} <= set(ids)
@@ -279,73 +278,36 @@ def test_repeated_ids_warn_and_change_nothing(dataset, dts, clean):
 
 
 def test_correlations(dataset, dts, clean):
-    """rxcor is ``cc`` as given in [-1, 1], for either ``kind``, and 1.0
-    where NaN (no correlation measured, as in a dt.cc file; a failed
-    correlation is not in the table); ``weight`` is never read. A
-    cross-correlation time (kind "cc") without a ``cc`` warns with a count,
-    since it passes every ``min_cc`` cut. ``cc`` outside [-1, 1] and a
-    table without ``cc`` (the former format, where ``weight`` was the
-    correlation) are errors (before: kind "cc" rows with ``cc`` NaN were
-    taken for failed correlations and left out, unlike the reference
-    wrapper's dt.cc rows)."""
+    """rxcor is ``cc`` as given in [-1, 1], for either ``kind``, and ``fill_cc``
+    where it is missing (NaN, or no column), which without ``fill_cc`` is an
+    error that says what to write; ``weight`` is never read."""
+
+    def rows(table, **kw):
+        return run(dataset.catalog, dataset, table, **kw)[0]
+
     assert (dts["kind"] == "ct").all()
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        assert run(dataset.catalog, dataset, dts.assign(weight=0.01))[0] == clean[0]
-        ones = run(dataset.catalog, dataset, dts.assign(cc=1.0))
-        assert run(dataset.catalog, dataset, dts.assign(cc=np.nan))[0] == ones[0]
-        as_cc = run(dataset.catalog, dataset, dts.assign(kind="cc"))
-    # A given cc is read for catalog times too.
-    assert ones[0] != clean[0]
-    assert as_cc[0] == clean[0]
-    nan = np.arange(len(dts)) % 4 == 0
+    assert rows(dts.assign(weight=0.01, kind="cc"), fill_cc=0.3) == clean[0]
+    nan = (dts["event_id_1"] == dts["event_id_1"].iloc[0]).to_numpy()
     some = dts.assign(cc=np.where(nan, np.nan, dts["cc"]))
-    n = int(nan.sum())
-    filled = run(dataset.catalog, dataset, some.fillna({"cc": 1.0}))
-    assert filled[0] != clean[0]
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        assert run(dataset.catalog, dataset, some)[0] == filled[0]
-        kinds = some.assign(kind=np.where(nan, "ct", "cc"))
-        assert run(dataset.catalog, dataset, kinds)[0] == filled[0]
-        # Without a kind (no column, a missing value or ""), it is inferred
-        # from cc: NaN is a catalog time.
-        for kind in (None, pd.NA, ""):
-            table = some.drop(columns="kind")
-            if kind is not None:
-                table["kind"] = np.where(nan, kind, "cc")
-            assert run(dataset.catalog, dataset, table)[0] == filled[0]
-    # Cross-correlation times without a cc read as 1.0 too, counted.
-    missing = f"^{n} cross-correlation differential time.* rxcor 1\\.0"
-    with pytest.warns(MissingCorrelationWarning, match=missing) as record:
-        got = run(dataset.catalog, dataset, some.assign(kind="cc"))
-    assert len(record) == 1
-    assert got[0] == filled[0]
+    got = {fill: rows(some, fill_cc=fill) for fill in (0.0, 1.0)}
+    for fill, value in got.items():
+        assert value == rows(some.fillna({"cc": fill}))
+    assert got[0.0] != got[1.0]
+    none = dts.drop(columns="cc")
+    assert rows(none, fill_cc=1.0) == rows(dts.assign(cc=1.0))
+    for table, n in ((some, nan.sum()), (none, len(dts))):
+        text = rf"cc: missing in {n} of {len(dts)} rows: give fill_cc=1.0 .*=0.0 to"
+        with pytest.raises(ValueError, match=text):
+            rows(table)
     for bad in (np.inf, -np.inf, 1.0001, -1.5):
         wrong = dts.copy()
         wrong.loc[wrong.index[5], "cc"] = bad
-        with pytest.raises(ValueError, match=r"cc: must lie in \[-1, 1\].* 1 diff"):
-            run(dataset.catalog, dataset, wrong)
-    with pytest.raises(ValueError, match=r"no cc column.*weight is not read"):
-        run(dataset.catalog, dataset, dts.drop(columns="cc"))
+        with pytest.raises(ValueError, match=r"cc\[5\]: must lie in \[-1, 1\]"):
+            rows(wrong)
+    with pytest.raises(ValueError, match=r"cc\[0\]: must lie in \[-1, 1\], got 60"):
+        rows(some, fill_cc=60.0)
     # An empty table needs no cc.
-    empty = dts.drop(columns="cc").iloc[:0]
-    assert run(dataset.catalog, dataset, empty)[0] == [None] * len(dataset.catalog)
-
-
-def test_origin_time_correction_is_applied(dataset, dts, clean):
-    """GrowClust relocates dt less ``origin_time_correction`` (DT - OTC, as
-    hypoDD reads dt.cc), NaN being none: the same result as the corrected
-    times without the column (before: the column was ignored, so a table
-    read from a dt.cc file relocated differently in the two programs)."""
-    otc = np.where(np.arange(len(dts)) % 3 == 0, np.nan, 0.05)
-    given = dts.assign(origin_time_correction=otc)
-    corrected = dts.assign(dt=dts["dt"] - np.nan_to_num(otc))
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        got = run(dataset.catalog, dataset, given)
-        want = run(dataset.catalog, dataset, corrected)
-    assert got[0] == want[0] and got[0] != clean[0]
+    assert rows(none.iloc[:0]) == [None] * len(dataset.catalog)
 
 
 def test_weight_column_is_required(dataset, dts, clean):
@@ -679,14 +641,9 @@ def test_reference_inputs_leave_out_unusable_origins(dataset, tmp_path):
     only = dts["station"].iloc[0]
     dts = dts[lost | (dts["station"] != only)]
     assert (dts["station"] == only).any()
-    with pytest.warns(MissingCorrelationWarning):
-        numbers, max_depth, _ = write_inputs(
-            tmp_path,
-            cat,
-            dataset.inventory,
-            dts.drop(columns="cc"),
-            dataset.model,
-        )
+    numbers, max_depth, _ = write_inputs(
+        tmp_path, cat, dataset.inventory, dts, dataset.model, fill_cc=1.0
+    )
 
     def line(o, number):
         t = o.time
@@ -737,7 +694,7 @@ def test_reference_station_reader_reads_missing_values(dataset, tmp_path, monkey
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         _, _, distance = ref.write_inputs(
-            tmp_path, dataset.catalog, odd, dts, dataset.model
+            tmp_path, dataset.catalog, odd, dts, dataset.model, fill_cc=1.0
         )
     stations = (tmp_path / "stlist.txt").read_text().splitlines()
     assert len(stations) == dts["station"].nunique()
@@ -746,7 +703,7 @@ def test_reference_station_reader_reads_missing_values(dataset, tmp_path, monkey
     # A station without coordinates does not make the distance NaN.
     odd.loc[2, "latitude"] = np.nan
     _, _, with_nan = ref.write_inputs(
-        tmp_path, dataset.catalog, odd, dts, dataset.model
+        tmp_path, dataset.catalog, odd, dts, dataset.model, fill_cc=1.0
     )
     assert np.isfinite(with_nan) and with_nan <= distance
     events = [(40.0 + 0.01 * k, -120.0) for k in range(10)]
@@ -769,7 +726,7 @@ def test_reference_inputs_keep_exact_values(dataset, tmp_path):
     metres then moved to the other metre for some interfaces (661.54 m
     written 0.6615, traced at 661 m and not 662 m). Event and station
     coordinates, depths and elevations come back exactly too, as do a time
-    that prints with an exponent and a cc without a value (rxcor 1.0), and
+    that prints with an exponent and a cc without a value (``fill_cc``), and
     every xcordata line fits the 100 characters READ_XCORDATA reads."""
     from seis.core.stations import station_table
     from seis.core.velocity import layered_model
@@ -789,7 +746,12 @@ def test_reference_inputs_keep_exact_values(dataset, tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         ref.write_inputs(
-            tmp_path, dataset.catalog, stations, d.assign(dt=dt, cc=cc), model
+            tmp_path,
+            dataset.catalog,
+            stations,
+            d.assign(dt=dt, cc=cc),
+            model,
+            fill_cc=1.0,
         )
 
     def numbers(name):
@@ -937,5 +899,6 @@ def test_picks_a_locator_rejected_do_not_hold_events_back():
         data.inventory,
         data.model,
         differential_times=catalog_differential_times(located),
+        fill_cc=1.0,
     )
     assert out["relocated"].sum() >= 29

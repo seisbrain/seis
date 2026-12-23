@@ -177,7 +177,6 @@ def test_given_catalog_and_cross_correlation_times(dataset):
             min_obs=4,
             iterations=[[10, 1.0, 0.5, -9, -9, -9, -9, -9, -9, 0]],
         )
-        # (The catalog rows have no kind: inferred from cc, NaN, as "ct".)
         b = hypodd.relocate(
             *args,
             differential_times=pd.concat([dt[DT_COLUMNS], cc]),
@@ -1501,8 +1500,8 @@ def test_picks_are_read_only_where_needed(dataset, monkeypatch):
 
 def test_the_kind_column_tells_the_data_apart(dataset):
     """Catalog ("ct") and cross-correlation ("cc") rows share one table;
-    where ``kind`` is missing (no column, or a missing value after a
-    concat), it is inferred from ``cc``: finite is cross-correlation data."""
+    ``cc`` does not say which: GrowClust's ``cc`` for catalog times changes
+    nothing."""
     args = (dataset.catalog, dataset.inventory, dataset.model)
     dt = hypodd.ph2dt_differential_times(*args[:2], **PH)
     assert set(dt["kind"]) == {"ct"}
@@ -1511,9 +1510,9 @@ def test_the_kind_column_tells_the_data_apart(dataset):
     kw = dict(iterations=both, **SMALL)
     given = hypodd.relocate_tables(*args, differential_times=pd.concat([dt, cc]), **kw)
     assert given["n_cc_p"].gt(0).all() and given["n_ct_p"].gt(0).all()
-    inferred = pd.concat([dt.assign(kind=None), cc.drop(columns="kind")])
+    other = pd.concat([dt.assign(cc=0.0), cc.assign(cc=np.nan)])
     pd.testing.assert_frame_equal(
-        hypodd.relocate_tables(*args, differential_times=inferred, **kw), given
+        hypodd.relocate_tables(*args, differential_times=other, **kw), given
     )
 
 

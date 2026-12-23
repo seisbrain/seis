@@ -111,7 +111,7 @@ def _growclust_data():
     data = _catalog_data(
         n_events=12, event_radius=2000.0, depth_range=(8000.0, 10000.0), seed=5
     )
-    data.dts = catalog_differential_times(data.input)
+    data.dts = catalog_differential_times(data.input).assign(cc=1.0)
     return data
 
 

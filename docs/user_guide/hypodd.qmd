@@ -198,7 +198,7 @@ os.chdir("../..")
 ```
 
 - **Selections** (hypoDD.inp's CID k, a single cluster, and ID lines, a list of events) raise `ValueError`. For CID k, set CID to 0 and keep the rows with `cluster == k` (clusters are relocated independently); for ID lines, remove them and keep those events in `inputs["catalog"]["events"]` and their pairs in `inputs["differential_times"]`. `relocate_arrays` takes both.
-- **dt.cc:** `dt` keeps DT as written and `origin_time_correction` the pair's OTC (origin-time correction), which both relocators subtract ([differential times](io.qmd#differential-times)); unknown corrections (OTC -999) are dropped. `cc` is NaN (the file holds weights), which GrowClust reads as fully correlated with a warning: set it from your correlations where you have them.
+- **dt.cc:** `dt` keeps DT as written and `origin_time_correction` the pair's OTC (origin-time correction), which both relocators subtract ([differential times](io.qmd#differential-times)); unknown corrections (OTC -999) are dropped. `cc` is NaN (the file holds weights): GrowClust needs your correlations there, or a `fill_cc`.
 - **Unknown stations** in `phase.dat` are dropped with a `MissingStationWarning`.
 - Readers and writers of every HypoDD file: [reference](../reference/index.qmd#hypodd-files).
 

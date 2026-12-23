@@ -16,7 +16,7 @@ What every program takes and returns, in which units. The location, relocation a
 |---|---|
 | Associate | `octo.associate(picks, stations, model)`: a pick table, not a catalog |
 | Locate | `hypo.locate(catalog, stations, model)`, `nll.locate(catalog, stations, model)` |
-| Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.ph2dt_differential_times` (pair selection) |
+| Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.ph2dt_differential_times` (pair selection); GrowClust needs `fill_cc=1.0` with these, which have no correlations |
 | Find a velocity model | `locate.invert_velocity_model(catalog, stations, model)`: a model to start from; returns the new model, the station delays, the catalog relocated and a table of the fit |
 | Mechanisms | `hash.focal_mechanisms(catalog, stations, velocity_models)`: one model or several |
 | Moment tensors | `isola.moment_tensors(catalog, stations, velocity_model, waveforms, freqmin=..., freqmax=...)`: a 1D model (or None and `store=`) and records |

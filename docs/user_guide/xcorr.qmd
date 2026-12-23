@@ -57,12 +57,12 @@ filtered = waveforms.pass_filter(time=(1.0, 15.0))  # 1 to 15 Hz
 cc = wf.correlation_differential_times(cat, filtered)
 ct = locate.catalog_differential_times(cat)
 relocated = grow.relocate(
-    cat, ex.inventory, ex.model, differential_times=pd.concat([ct, cc])
+    cat, ex.inventory, ex.model, differential_times=pd.concat([ct, cc]), fill_cc=0.0
 )
 cc[["event_id_2", "station", "channel", "phase", "dt", "cc", "weight", "lag"]].head(3)
 ```
 
-`lag` is the delay found, added to the second event's pick; `dt` is the catalog differential time corrected by it; `weight` is `cc²` (HypoDD's data weight), while GrowClust selects on `cc` (`min_cc`).
+`lag` is the delay found, added to the second event's pick; `dt` is the catalog differential time corrected by it; `weight` is `cc²` (HypoDD's data weight), while GrowClust ranks the pairs by `cc`: `fill_cc=0.0` puts the catalog times, which have none, below the measured ones.
 
 | Choice | Default | Keyword |
 |---|---|---|

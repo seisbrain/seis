@@ -608,9 +608,8 @@ def read_inputs(path) -> dict:
     `read_dt_ct()` does. ``min_obs`` is OBSCC or OBSCT, or their sum where
     IDAT selects both kinds of data, as hypoDD adds them.
     ``cc`` is NaN (none measured): dt.cc holds weights, not correlation
-    coefficients, so give the cross-correlation rows their ``cc`` before
-    passing the table to `seis.locate.growclust.relocate()`, which reads NaN
-    as a correlation of 1.0.
+    coefficients, so `seis.locate.growclust.relocate()` needs a ``fill_cc``
+    for them.
 
     A cluster selection (CID k) is relocating every cluster and keeping
     those rows of the result whose ``cluster`` is k: clusters are numbered
@@ -729,8 +728,8 @@ def _relative_table(dt: pd.DataFrame, values: pd.Series, kind: str) -> pd.DataFr
             "phase": dt["phase"].to_numpy(),
             "dt": values.to_numpy(np.float64),
             "weight": dt["weight"].to_numpy(np.float64),
-            "cc": np.nan,
             "kind": pd.array([kind] * len(dt), dtype="str"),
+            "cc": np.nan,
         }
     )
 

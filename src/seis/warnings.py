@@ -293,15 +293,6 @@ class TimeOutOfRangeWarning(SkippedWarning, AdjustedWarning):
     """
 
 
-class MissingCorrelationWarning(AdjustedWarning):
-    """
-    Cross-correlation differential times without a coefficient (no ``cc``
-    column, or ``cc`` NaN, as in a dt.cc file), given to a program that reads
-    one (GrowClust's rxcor): it is taken as 1.0, which passes every
-    ``min_cc`` cut.
-    """
-
-
 class MissingElevationWarning(AdjustedWarning):
     """Stations without an elevation, taken at sea level."""
 
@@ -565,7 +556,6 @@ __all__ = [
     "LocationFailedWarning",
     "MagnitudeFailedWarning",
     "MechanismFailedWarning",
-    "MissingCorrelationWarning",
     "MissingElevationWarning",
     "MissingModeWarning",
     "MissingRayWarning",

@@ -772,7 +772,9 @@ def _check_growclust(data: _Data) -> str:
     start = _perturbed(data.located)
     dt = locate.catalog_differential_times(start)
     origins = _preferred(
-        grow.relocate(start, ex.inventory, ex.model, differential_times=dt)
+        grow.relocate(
+            start, ex.inventory, ex.model, differential_times=dt, fill_cc=1.0
+        )
     )
     moved = ex.truth[
         ex.truth["event_id"].isin(origins.index[origins["program"] == "growclust"])

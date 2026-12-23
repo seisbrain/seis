@@ -40,7 +40,7 @@ KEYS = ["event_id_1", "event_id_2", "network", "station", "phase"]
 #: The columns of a correlation table, in the order of the shared schema.
 XCORR_COLUMNS = [
     *DT_COLUMNS,
-    *("cc", "kind", "pick_id_1", "pick_id_2", "lag", "n_components"),
+    *("cc", "pick_id_1", "pick_id_2", "lag", "n_components"),
 ]
 
 
@@ -899,7 +899,9 @@ def test_growclust_and_hypodd_take_the_table(measured):
             catalog, inv, DEFAULT_MODEL, differential_times=dt, n_bootstrap=0
         )
         alone, mixed = (
-            grow.relocate_tables(events, inv, DEFAULT_MODEL, differential_times=d)
+            grow.relocate_tables(
+                events, inv, DEFAULT_MODEL, differential_times=d, fill_cc=1.0
+            )
             for d in (dt, both)
         )
         relocated = hdd.relocate(catalog, inv, DEFAULT_MODEL, differential_times=dt)

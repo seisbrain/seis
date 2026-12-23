@@ -848,7 +848,6 @@ reference:
         - warnings.AdjustedWarning
         - warnings.DepthClampedWarning
         - warnings.TimeOutOfRangeWarning
-        - warnings.MissingCorrelationWarning
         - warnings.MissingElevationWarning
         - warnings.StationPositionWarning
         - warnings.ModelPreprocessingWarning

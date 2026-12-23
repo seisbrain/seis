@@ -70,14 +70,12 @@ Another instrument takes over for at least half a second, as the records of two 
 
 Picks of 4 hours of six stations of the La Habra sequence (weights `original`). One instrument is continuous, and `HH*` was cut to records around the events, as a triggered recorder keeps them. The whole `HH*` gives 1,734 picks with PhaseNet and 1,031 with EQTransformer:
 
-| Continuous | Records of `HH*` | PhaseNet: all as one | one at a time | EQTransformer: all as one | one at a time |
-|---|---|---|---|---|---|
-| `BH*`, 40 Hz | 25 s | 1,663 | 1,388 | 800 | 923 |
-| `BH*`, 40 Hz | 180 s | 1,710 | 1,612 | 918 | 900 |
-| `EHZ` alone | 25 s | 1,191 | 617 | 699 | 891 |
-| `EHZ` alone | 180 s | 1,504 | 1,420 | 921 | 902 |
-
-The rows of 180 s were measured when nothing was picked yet in gaps of `HH*` shorter than a window.
+| Continuous | Records of `HH*` | PhaseNet | EQTransformer |
+|---|---|---|---|
+| `BH*`, 40 Hz | 25 s | 1,388 | 923 |
+| `BH*`, 40 Hz | 180 s | 1,614 | 919 |
+| `EHZ` alone | 25 s | 617 | 891 |
+| `EHZ` alone | 180 s | 1,427 | 902 |
 
 Picks also change where only the windows begin elsewhere: with the whole `HH*` from 4 to 11 s later on, 7 % of PhaseNet's picks and 13 to 17 % of EQTransformer's are not found again.
 

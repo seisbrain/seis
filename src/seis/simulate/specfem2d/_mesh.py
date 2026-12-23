@@ -337,7 +337,8 @@ def section(
     velocity_model : pandas.DataFrame or path-like
         The layers, as `seis.core.velocity.layered_model()` makes them, with
         ``density``; or a file of them. With the quality factors ``qp`` and
-        ``qs`` waves are damped (``inf`` for no attenuation). A layer of water
+        ``qs`` waves are damped (``inf`` for no attenuation), and the velocities
+        hold at the mesh's ``max_frequency`` over 2.5. A layer of water
         has a ``vs`` of 0, in a table of your own (`layered_model()` takes
         none). The first layer's ``depth`` is the
         free surface, and the last layer goes down to ``bottom``.

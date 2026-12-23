@@ -81,8 +81,8 @@ _OF_PLACE = 1000
 #: Memory (bytes) for everything small in a run.
 _SMALL = 50_000_000
 
-#: The quality factors hold from the middle frequency, which is the mesh's
-#: highest over `BAND`, over this number to it times this number.
+#: The velocities hold at the middle frequency, which is the mesh's highest over
+#: `BAND`, and the quality factors from it over this number to it times this one.
 SPREAD = 10.0
 
 
@@ -443,7 +443,16 @@ def cable(x, depth, *, spacing: float, gauge_length: float) -> Cable:
 
 @dataclasses.dataclass(frozen=True, eq=False)
 class Grid:
-    """Points of a section for pictures of its waves, made by `grid()`."""
+    """
+    Points of a section for pictures of its waves, made by `grid()`.
+
+    Parameters
+    ----------
+    x, depth : numpy.ndarray
+        Its columns (m) and rows (m below sea level).
+    component : str or None
+        ``"Z"``, ``"X"`` or ``"Y"``; None for pressure.
+    """
 
     x: np.ndarray
     depth: np.ndarray
@@ -685,7 +694,6 @@ def _plan(
     sampling_rate: float | None,
     absorbing: Sequence[str] | None,
     azimuth: float | None,
-    reference_frequency: float | None,
     channel_prefix: str | None,
     max_memory: float = math.inf,
 ) -> _Plan:
@@ -707,14 +715,6 @@ def _plan(
     duration = positive("duration", duration)
     fmax = mesh.max_frequency
     middle = fmax / BAND
-    reference = middle
-    if reference_frequency is not None:
-        reference = positive("reference_frequency", reference_frequency)
-    if not middle / SPREAD <= reference <= middle * SPREAD:
-        raise ValueError(
-            "reference_frequency: must be where the quality factors hold, from "
-            f"{middle / SPREAD:g} to {middle * SPREAD:g} Hz, got {reference:g}"
-        )
     if isinstance(receivers, Grid) and sampling_rate is None:
         raise ValueError("sampling_rate: give the pictures per second of a grid()")
     rate = 10 * fmax
@@ -871,7 +871,7 @@ def _plan(
             "dt": dt,
             "every": every,
             "absorbing": [e in edges for e in EDGES],
-            "band": [middle / SPREAD, middle * SPREAD, reference],
+            "band": [middle / SPREAD, middle * SPREAD, middle],
         },
         rate=rate,
         before=before,
@@ -901,7 +901,6 @@ def requirements(
     sampling_rate: float | None = None,
     absorbing: Sequence[str] | None = None,
     azimuth: float | None = None,
-    reference_frequency: float | None = None,
 ) -> dict:
     """
     What a run of `simulate()` with the same arguments takes.
@@ -924,8 +923,6 @@ def requirements(
         The edges that let waves out.
     azimuth : float, optional
         The direction of x (degrees clockwise from north).
-    reference_frequency : float, optional
-        Where the velocities hold (Hz).
 
     Returns
     -------
@@ -951,7 +948,6 @@ def requirements(
         sampling_rate=sampling_rate,
         absorbing=absorbing,
         azimuth=azimuth,
-        reference_frequency=reference_frequency,
         channel_prefix=None,
     ).needs
 
@@ -967,7 +963,6 @@ def simulate(
     sampling_rate: float | None = None,
     absorbing: Sequence[str] | None = None,
     azimuth: float | None = None,
-    reference_frequency: float | None = None,
     time=None,
     channel_prefix: str | None = None,
     max_memory: float | None = None,
@@ -1016,12 +1011,6 @@ def simulate(
     azimuth : float, default 90.0
         The direction of x (degrees clockwise from north), for the forces and
         moment tensors.
-    reference_frequency : float, optional
-        The frequency (Hz) at which waves have the velocities of a model with
-        ``qp`` and ``qs``, as attenuation makes the high frequencies faster.
-        The default is the mesh's highest frequency over 2.5, the usual peak
-        of a source. The quality factors hold from a tenth of that to ten
-        times it.
     time : datetime-like, default "1970-01-01"
         The time of the sources' time 0 (UTC): text or a `datetime64`.
     channel_prefix : str, default "XX"
@@ -1081,7 +1070,6 @@ def simulate(
         sampling_rate=sampling_rate,
         absorbing=absorbing,
         azimuth=azimuth,
-        reference_frequency=reference_frequency,
         channel_prefix=channel_prefix,
         max_memory=positive("max_memory", DEFAULTS.value("max_memory", max_memory)),
     )

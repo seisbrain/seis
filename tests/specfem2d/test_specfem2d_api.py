@@ -747,14 +747,6 @@ def test_quality_factors():
     assert lossy.check()["memory"] > sea().check()["memory"]
     receivers = pd.DataFrame({"x": [900.0], "depth": [500.0]})
     push = sf2.source(500.0, 500.0, force=[0.0, 0.0, 1.0])
-    default = sf2.simulate(lossy, push, receivers, duration=0.5).data
-    # the velocities hold at 10 Hz / 2.5
-    same = sf2.simulate(lossy, push, receivers, duration=0.5, reference_frequency=4.0)
-    np.testing.assert_array_equal(default, same.data)
-    other = sf2.simulate(lossy, push, receivers, duration=0.5, reference_frequency=20.0)
-    assert np.abs(other.data - default).max() > 0.01 * np.abs(default).max()
-    with pytest.raises(ValueError, match="reference_frequency: must be where"):
-        sf2.simulate(lossy, push, receivers, duration=0.5, reference_frequency=50.0)
     with pytest.raises(ValueError, match="too high for qs"):
         bad = sea(qp=[np.inf, 500.0], qs=[np.inf, 40.0])
         sf2.simulate(bad, push, receivers, duration=0.5)

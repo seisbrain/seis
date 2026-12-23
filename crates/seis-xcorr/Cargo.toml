@@ -12,6 +12,7 @@ dasrust-core.workspace = true
 ndarray.workspace = true
 rayon.workspace = true
 realfft.workspace = true
+seis-slopes = { path = "../seis-slopes" }
 thiserror.workspace = true
 
 [dev-dependencies]

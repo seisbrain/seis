@@ -20,7 +20,7 @@ from ml_helpers import synthetic_entry
 from shared import doc_sections, documented_objects
 
 import seis
-from seis import examples, source
+from seis import detect, examples, source
 from seis.core import _lanes
 from seis.core import tables as T
 from seis.pick import _registry
@@ -88,6 +88,21 @@ def regional() -> list:
     return together(seis.spool(isola_helpers.dataset().stream))
 
 
+@cache
+def swarm() -> examples.SwarmExample:
+    return examples.make_swarm(4, 0, 2, duration=1200.0)
+
+
+@cache
+def detectors() -> detect.Detectors:
+    made = detect.make_detectors(swarm().catalog, swarm().waveforms, **WINDOW)
+    return detect.set_thresholds(made)
+
+
+def hours() -> list:
+    return together(swarm().waveforms)
+
+
 def dense() -> seis.Patch:
     data = np.random.default_rng(0).normal(size=(20, 400))
     return seis.Patch.from_timeseries(
@@ -107,6 +122,7 @@ def with_picks(**options) -> tuple:
     return records, lambda f, spool: f(spool, picks(), **options)
 
 
+WINDOW = {"pre": 1.0, "post": 8.0}
 NETWORK = {"weights": "synthetic"}
 LAGS = {"lag_window": (10.0, 60.0)}
 BAND = {**LAGS, "freqmin": 0.5, "freqmax": 2.0}
@@ -125,6 +141,12 @@ CALLS: dict[str, tuple[Callable[[], list], Callable[[Any, seis.Spool], Any]]] = 
     "pick.model_characteristic": of_records("phasenet", **NETWORK),
     "pick.seisbench.pick": (records, lambda f, spool: f(Model(), spool)),
     "pick.seisbench.characteristic": (records, lambda f, spool: f(Model(), spool)),
+    "detect.make_detectors": (
+        hours,
+        lambda f, spool: f(swarm().catalog, spool, **WINDOW),
+    ),
+    "detect.set_thresholds": (hours, lambda f, spool: f(detectors(), spool)),
+    "detect.scan": (hours, lambda f, spool: f(spool, detectors())),
     "waveform.trim_to": with_picks(pre=1.0, post=2.0),
     "waveform.cluster": of_records(),
     "waveform.correlation_differential_times": (

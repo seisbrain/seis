@@ -228,6 +228,23 @@ selftest = ["SeisBench conversions"]
 oracle_tests = ["seisbench"]
 benchmarks = []
 
+[detect]
+name = "Subspace detection"
+does = "small earthquakes that look like known ones, with magnitudes and picks"
+task = "Detection"
+package = "seis.detect"
+import = "from seis import detect"
+functions = ["make_detectors", "set_thresholds", "scan", "associate"]
+crates = ["seis-xcorr"]
+about = "detect"
+original = "Detex"
+licence = "BSD-3-Clause"
+oracle = "EQcorrscan 0.5.2 (LGPL-3.0), in an environment of its own (`SEIS_EQCORRSCAN_PYTHON`), and ObsPy 1.5.2; Detex, whose Python 2 code no longer runs, by its formulas"
+papers = ["harris2006", "chambers2015"]
+selftest = ["subspace detection"]
+oracle_tests = ["detect"]
+benchmarks = []
+
 [octo]
 name = "Octo"
 does = "Octo phase association"

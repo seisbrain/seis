@@ -135,6 +135,10 @@ FAULTNVC = "faultnvc"
 #: The oracle name of etas, the reference of the ETAS model:
 #: ``SEIS_ETAS_PYTHON`` names the Python of its environment.
 ETAS = "etas"
+#: EQcorrscan (``tests/detect/detect_helpers.py``) is the oracle of
+#: ``seis.detect``: ``SEIS_EQCORRSCAN_PYTHON`` names the Python of its
+#: environment.
+EQCORRSCAN = "eqcorrscan"
 
 
 def requires_reference(*names: str):
@@ -143,7 +147,8 @@ def requires_reference(*names: str):
     ``scripts/build_reference.sh`` and found through ``SEIS_BIN_DIR``),
     :data:`ORACLE_PACKAGES`, :data:`HYPODD_EXAMPLES`, :data:`ISOLA_EXAMPLE`,
     :data:`SEISDVV`, :data:`TAUP_JAVA`, :data:`PYSATSI`, :data:`SEISMOSTATS`,
-    :data:`BRUCES`, :data:`FAULT_IMAGING`, :data:`FAULTNVC` or :data:`ETAS`.
+    :data:`BRUCES`, :data:`FAULT_IMAGING`, :data:`FAULTNVC`, :data:`ETAS` or
+    :data:`EQCORRSCAN`.
 
     Such tests live in ``tests/oracle_tests``: ``tests/conftest.py`` skips
     them unless pytest runs with ``--oracle``, and then refuses to run when
@@ -153,7 +158,7 @@ def requires_reference(*names: str):
         set(PROGRAMS)
         | set(ORACLE_PACKAGES)
         | {HYPODD_EXAMPLES, ISOLA_EXAMPLE, SEISDVV, TAUP_JAVA, PYSATSI}
-        | {SEISMOSTATS, BRUCES, FAULT_IMAGING, FAULTNVC, ETAS}
+        | {SEISMOSTATS, BRUCES, FAULT_IMAGING, FAULTNVC, ETAS, EQCORRSCAN}
     )
     unknown = sorted(set(names) - known)
     assert names and not unknown, f"unknown oracles: {unknown}"
@@ -257,6 +262,13 @@ def missing_oracles(names) -> list[str]:
             problems.append(
                 f"pySATSI is missing: set {sh.PYSATSI_VARIABLE} to the Python of an "
                 f"environment with pysatsi=={sh.PYSATSI_VERSION}"
+            )
+    if EQCORRSCAN in names:
+        variable = "SEIS_EQCORRSCAN_PYTHON"
+        if not Path(os.environ.get(variable, "")).is_file():
+            problems.append(
+                f"EQcorrscan is missing: set {variable} to the Python of an "
+                "environment with eqcorrscan==0.5.2"
             )
     if not {SEISMOSTATS, BRUCES, FAULT_IMAGING, FAULTNVC, ETAS}.isdisjoint(names):
         import catalog_helpers

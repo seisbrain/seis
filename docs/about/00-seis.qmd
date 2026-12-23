@@ -41,6 +41,7 @@ seis is licensed under the [GNU General Public License v3.0](https://github.com/
 | [Pickers](pick.qmd) | FilterPicker (PyPI `filterpicker` 1.1.0), `obspy.signal.trigger` | MIT; LGPL-3.0 |
 | [PhaseNet and EQTransformer](model_pick.qmd) | SeisBench 0.13.0; the weights are downloaded from SeisBench, not shipped | GPL-3.0; [weights](model_pick.qmd#weights-and-licences): MIT (the authors' originals), CC BY 4.0 (`phasenet_sn`), none stated for the others |
 | [SeisBench's pickers](seisbench.qmd) | SeisBench, called and not ported | GPL-3.0 |
+| [Subspace detection](detect.qmd) | Detex | BSD-3-Clause |
 | [Octo](octo.qmd) | PyOcto 0.2.2 | MIT |
 | [REAL](real.qmd) | REAL (Zhang, Ellsworth and Beroza), commit 6435ace | MIT |
 | [Hypoinverse](hypoinverse.qmd) | Hypoinverse-2000 1.41 (USGS) | public domain |

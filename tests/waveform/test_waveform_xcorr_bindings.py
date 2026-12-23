@@ -238,7 +238,7 @@ sys.stdout.buffer.write(pickle.dumps(out))
 
 def test_thread_count_does_not_change_results():
     here = os.path.dirname(os.path.abspath(__file__))
-    one, _ = run_with_threads(SCRIPT, path=[here])
+    one, _ = run_with_threads(SCRIPT, path=[here, os.path.dirname(here)])
     assert (one[0]["status"] == 0).sum() > 100
     assert (one[1]["status"] == 0).sum() > 100
 

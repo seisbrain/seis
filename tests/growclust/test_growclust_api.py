@@ -13,14 +13,13 @@ from growclust_helpers import COMMENT, cluster_arrays, small_tables, with_arrays
 from obspy import Catalog, UTCDateTime
 from obspy.core.event import Comment, Event, FocalMechanism, Origin
 from seis._seis import growclust as _growclust
-from shared import Unreadable
+from shared import Unreadable, make_synthetic
 
 from seis import locate
 from seis.core import _warn, to_obspy
 from seis.core import tables as T
 from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
-from seis.examples import make_synthetic
 from seis.locate import catalog_differential_times
 from seis.locate.growclust import (
     relocate,

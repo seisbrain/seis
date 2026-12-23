@@ -38,8 +38,7 @@ def curves(model, periods=PERIODS, kinds=KINDS, modes=(0,), rng=None, error=0.00
     rows = []
     for wave, of in kinds:
         d = surface.dispersion(model, periods, wave=wave, n_modes=max(modes) + 1)
-        v = d[f"{of}_velocity"].sel(mode=list(modes)).to_dataframe("velocity")
-        rows.append(v.reset_index().assign(wave=wave, velocity_type=of))
+        rows.append(d[(d["velocity_type"] == of) & d["mode"].isin(modes)])
     out = pd.concat(rows).dropna().reset_index(drop=True)
     out["uncertainty"] = error * out.velocity
     if rng is not None:
@@ -97,7 +96,21 @@ def test_the_model_and_its_uncertainty_are_those_of_scipy(data):
     np.testing.assert_allclose(
         fit.residual / fit.uncertainty, out.fun[:m], atol=1e-2, rtol=0
     )
-    assert errors.rms_misfit == pytest.approx(np.sqrt(np.mean(out.fun[:m] ** 2)), 1e-3)
+    misfit = np.sqrt(np.mean(out.fun[:m] ** 2))
+    assert errors.attrs["rms_misfit"] == pytest.approx(misfit, 1e-3)
+    # the resolution matrix: the answer's change for a change of the data's earth
+    g = out.jac[:m]
+    want = np.linalg.solve(out.jac.T @ out.jac, g.T @ g)
+    np.testing.assert_allclose(np.stack(errors.resolution), want, atol=2e-3)
+    want = 1.0 - (sd / (300.0 / START)) ** 2
+    np.testing.assert_allclose(errors.vs_resolution, want, atol=2e-3)
+
+
+def test_the_resolution_of_independent_layers_is_the_diagonal(data):
+    _, errors, _ = _quietly(data, layers(START), smoothing_length=1.0)
+    diagonal = np.diag(np.stack(errors.resolution))
+    np.testing.assert_allclose(errors.vs_resolution, diagonal, atol=1e-9)
+    assert diagonal.max() > 0.5
 
 
 def test_the_true_model_comes_back(truth, data):
@@ -105,20 +118,20 @@ def test_the_true_model_comes_back(truth, data):
     model, errors, fit = surface.invert_dispersion(data, layers(START))
     off = (model.vs - truth.vs) / errors.vs_uncertainty
     assert np.abs(off).max() < 3.0
-    assert errors.converged is True and errors.rms_misfit < 1.2
+    assert errors.attrs["converged"] is True and errors.attrs["rms_misfit"] < 1.2
     closer = np.std(model.vs - truth.vs) / np.std(START - truth.vs)
     assert closer < 0.4
     velocity.check_layered_model(model)
-    d = surface.dispersion(model, PERIODS).phase_velocity[0]
-    np.testing.assert_allclose(fit.predicted[:12], d, rtol=1e-12)
+    d = surface.dispersion(model, PERIODS)
+    np.testing.assert_allclose(fit.predicted[:24], d.velocity, rtol=1e-12)
     np.testing.assert_array_equal(fit.residual, fit.velocity - fit.predicted)
     pd.testing.assert_frame_equal(data, before)
     # the defaults, as applied
     np.testing.assert_allclose(errors.start_vs_uncertainty, 0.4 * START)
     longest = (data.velocity * data.period).max()
-    assert errors.smoothing_length == pytest.approx(longest / 40)
-    assert (errors.vp_rule, errors.spherical) == ("brocher", False)
-    assert not any(v.values.flags.writeable for v in errors.data_vars.values())
+    assert errors.attrs["smoothing_length"] == pytest.approx(longest / 40)
+    assert errors.attrs["vp_rule"] == "brocher" and errors.attrs["spherical"] is False
+    np.testing.assert_array_equal(errors.depth, model.depth)
 
 
 def test_errors_are_as_large_as_stated():
@@ -143,9 +156,9 @@ def test_layers_below_the_reach_of_the_data_stay():
     model, errors, _ = surface.invert_dispersion(table, layers(vs, tops))
     assert model.vs.iloc[-1] == pytest.approx(vs[-1], rel=1e-6)
     doubt = errors.vs_uncertainty / errors.start_vs_uncertainty
-    assert doubt[-1].item() == pytest.approx(1.0, rel=1e-3) and doubt[0] < 0.1
-    assert np.abs(errors.resolution[-1]).max() < 1e-3
-    assert errors.resolution[0].sum().item() == pytest.approx(1.0, abs=0.1)
+    assert doubt.iloc[-1] == pytest.approx(1.0, rel=1e-3) and doubt[0] < 0.1
+    assert np.abs(errors.resolution.iloc[-1]).max() < 1e-3
+    assert errors.resolution[0].sum() == pytest.approx(1.0, abs=0.1)
 
 
 def test_layers_cut_in_two_give_the_same_uncertainty(data):
@@ -156,8 +169,8 @@ def test_layers_cut_in_two_give_the_same_uncertainty(data):
     for tops in (np.arange(0.0, 60e3, 2.5e3), np.arange(0.0, 60e3, 1.25e3)):
         start = layers(np.interp(tops, TOPS, START), tops)
         _, errors, _ = surface.invert_dispersion(data, start, **keywords)
-        sd.append(errors.vs_uncertainty.sel(depth=slice(10e3, 52.5e3)))
-    ratio = sd[1] / sd[0]  # (at the depths of both)
+        sd.append(errors.set_index("depth").vs_uncertainty.loc[10e3:52.5e3])
+    ratio = (sd[1] / sd[0]).dropna()  # (at the depths of both)
     assert len(ratio) == 18 and ((ratio > 0.95) & (ratio < 1.1)).all()
 
 
@@ -174,7 +187,8 @@ def test_a_held_layer_leaves_its_neighbours_free(truth, data):
         assert errors.vs_uncertainty[i] > 0.3 * free.vs_uncertainty[i]
     all_held, errors, _ = _quietly(data, start, vs_uncertainty=0.0)
     np.testing.assert_array_equal(all_held.vs, START)
-    assert errors.converged and (errors.vs_uncertainty == 0.0).all()
+    assert errors.attrs["converged"] and (errors.vs_uncertainty == 0.0).all()
+    assert (errors.vs_resolution == 0.0).all()
 
 
 def _quietly(*args, **keywords):
@@ -209,7 +223,8 @@ def test_distances_are_between_middles_and_the_top_of_the_half_space():
 )
 def test_nearly_singular_systems_have_an_answer(data, keywords):
     model, errors, fit = _quietly(data, layers(START), **keywords)
-    for values in (model.vs, errors.vs_uncertainty, errors.resolution, fit.predicted):
+    resolution = np.stack(errors.resolution)
+    for values in (model.vs, errors.vs_uncertainty, resolution, fit.predicted):
         assert np.isfinite(values).all()
     assert (errors.vs_uncertainty >= 0.0).all()
     if keywords == {"smoothing_length": 1e12}:  # one factor for all layers
@@ -247,7 +262,7 @@ def test_higher_modes_that_the_start_model_lacks(truth):
     slow = layers(START * np.linspace(1.0, 0.88, len(TOPS)))
     periods = np.unique(table.period)
     lacks, has = (
-        np.isfinite(surface.dispersion(m, periods, n_modes=3).phase_velocity)
+        surface.dispersion(m, periods, n_modes=3).velocity.notna()
         for m in (slow, truth)
     )
     assert has.sum() > lacks.sum()
@@ -259,7 +274,8 @@ def test_higher_modes_that_the_start_model_lacks(truth):
     with pytest.warns(sw.MissingModeWarning, match=f"^1 of {len(table) + 1} ") as w:
         _, errors, fit = surface.invert_dispersion(pd.concat([table, extra]), slow)
     assert [x.category for x in w] == [sw.MissingModeWarning]
-    assert np.isnan(fit.predicted.iloc[-1]) and np.isfinite(errors.rms_misfit)
+    assert np.isnan(fit.predicted.iloc[-1])
+    assert np.isfinite(errors.attrs["rms_misfit"])
     with pytest.raises(ValueError, match="start model has none of the modes"):
         surface.invert_dispersion(extra, slow)
 
@@ -269,7 +285,7 @@ def test_rules_for_vp_and_density(truth, data):
     start = start.assign(vp=start.vp * 1.05, density=start.density * 0.95)
     for rule in ("fixed", "brocher"):
         model, errors, _ = _quietly(data, start, vp_rule=rule)
-        assert errors.vp_rule == rule
+        assert errors.attrs["vp_rule"] == rule
         if rule == "fixed":
             np.testing.assert_array_equal(model.vp, start.vp)
             np.testing.assert_array_equal(model.density, start.density)
@@ -280,21 +296,22 @@ def test_rules_for_vp_and_density(truth, data):
 
 
 def test_a_spherical_earth(truth):
-    d = surface.dispersion(truth, PERIODS, spherical=True).phase_velocity[0]
-    table = curves(truth, kinds=KINDS[:1]).assign(velocity=d.to_numpy())
+    d = surface.dispersion(truth, PERIODS, spherical=True)
+    table = d.assign(uncertainty=10.0)
     model, errors, _ = surface.invert_dispersion(table, truth, spherical=True)
     np.testing.assert_allclose(model.vs, truth.vs, rtol=1e-9)
-    assert errors.spherical is True
+    assert errors.attrs["spherical"] is True
 
 
 def test_a_bad_fit_and_an_early_end_warn(data, monkeypatch):
     wrong = data.assign(velocity=data.velocity.where(data.index != 3, 2500.0))
     with pytest.warns(sw.PoorFitWarning, match="misfit is .* do not rely") as w:
         _, errors, _ = surface.invert_dispersion(wrong, layers(START))
-    assert len(w) == 1 and errors.converged and errors.rms_misfit > 1.2
+    assert len(w) == 1 and errors.attrs["converged"]
+    assert errors.attrs["rms_misfit"] > 1.2
     with pytest.warns(sw.PoorFitWarning, match="stopped before its best model"):
         _, errors, _ = surface.invert_dispersion(data, layers(START), max_iterations=1)
-    assert errors.iterations == 1 and not errors.converged
+    assert errors.attrs["iterations"] == 1 and not errors.attrs["converged"]
     # no step gives a model that has modes: the start model comes back
     real, calls = _inversion.predict, []
 
@@ -325,8 +342,9 @@ def test_a_stall_away_from_the_minimum_warns(monkeypatch):
     monkeypatch.setattr(_inversion, "predict", walled)
     with pytest.warns(sw.PoorFitWarning, match="stopped before its best model"):
         model, errors, _ = surface.invert_dispersion(table, layers(START))
-    assert errors.converged is False and errors.rms_misfit < 1.2
-    assert errors.iterations > 10 and model.vs[0] == pytest.approx(1.0001 * START[0])
+    assert errors.attrs["converged"] is False and errors.attrs["rms_misfit"] < 1.2
+    assert errors.attrs["iterations"] > 10
+    assert model.vs[0] == pytest.approx(1.0001 * START[0])
 
 
 def test_vs_far_above_the_range_of_brocher_warns_once():

@@ -93,7 +93,8 @@ def _correlation_times(d, t):
 def _spectra(d, t):
     kw = dict(signal_pre_time=0.2, window_length=2.0)
     out = source.spectra(t, d.waveforms, **kw)
-    return pd.DataFrame({c: out[c].values for c in ("station", "pick_time", "snr")})
+    names = ("station", "pick_time", "snr")
+    return pd.DataFrame({name: np.asarray(out.get_array(name)) for name in names})
 
 
 def _local_magnitudes(d, t, stations=None):

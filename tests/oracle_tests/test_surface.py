@@ -1,6 +1,6 @@
 """
-Surface-wave dispersion (`seis.surface`) against srfdis96, srfdrr96 and
-srfdrl96 (``seis.test.reference.surface``) and disba 0.7.0.
+Surface-wave dispersion (`seis.surface`) against srfdis96, srfdrr96, srfdrl96
+and sacmft96 (``seis.test.reference.surface``) and disba 0.7.0.
 
 **The originals** stop refining a phase velocity once it is bracketed to 1e-6
 of itself and return their last trial, so phase velocities agree to 3e-6
@@ -20,16 +20,28 @@ derivatives are right is tested in ``crates/seis-surface/tests/theory.rs``.
 **disba** computes phase velocities as srfdis96 does, in double precision.
 Its group velocities are differences of those over 1 % in period, so they
 agree only where the curve bends little (`DISBA_GROUP`).
+
+**sacmft96** measures curves. It ends its filters where they are exp(-pi), which
+moves the largest envelopes by up to 0.3 s in these records. After seis's filters
+are ended there too, their times agree to 0.02 s and their periods to 1e-3. Two
+slips of its interpolation shrink with the time between samples, so the records
+have one every 0.05 s: its times are half a sample early, as it takes the
+difference of two samples for the slope at the first, and its phases are up to
+a sample off, as it swaps the weights of the two (`HALF_SAMPLE`).
 """
 
 from __future__ import annotations
+
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
 from shared import requires_reference
 
+import seis
 from seis import surface
+from seis.surface import _measurement
 from seis.test.reference import surface as reference
 
 VELOCITY, GROUP, DISBA_GROUP = 3e-6, 2e-4, 5e-3
@@ -76,9 +88,25 @@ def periods_of(name) -> np.ndarray:
     return PERIODS.get(name, np.geomspace(4.0, 90.0, 12))
 
 
+def arrays(table: pd.DataFrame) -> dict[str, np.ndarray]:
+    """The velocities by mode and period, and their derivatives by layer too:
+    ``phase_velocity``, ``dphase_dvs`` and so on."""
+    out = {}
+    sizes = [table["mode"].nunique(), table["period"].nunique()]
+    slopes = [c for c in table if c.startswith("dvelocity_")]
+    for of, rows in table.groupby("velocity_type"):
+        shape = (*sizes, len(rows) // np.prod(sizes))
+        out[f"{of}_velocity"] = rows["velocity"].to_numpy().reshape(shape)[..., 0]
+        for c in slopes:
+            name = c.replace("velocity", of)
+            out[name] = rows[c].to_numpy().reshape(shape)
+    return out
+
+
 def misfit(got, want) -> np.ndarray:
     """The largest difference over the layers, over the largest value."""
-    return (abs(got - want).max("depth") / abs(want).max("depth")).to_numpy()
+    with np.errstate(invalid="ignore"):
+        return abs(got - want).max(axis=-1) / abs(want).max(axis=-1)
 
 
 def lasts(model, periods, **keywords) -> np.ndarray:
@@ -86,7 +114,7 @@ def lasts(model, periods, **keywords) -> np.ndarray:
     one that is within a step of the velocity of the half-space's S waves,
     and is of no use there where it finds one."""
     longer = surface.dispersion(model, 1.03 * periods, **keywords)
-    return np.isfinite(longer.phase_velocity.to_numpy())
+    return np.isfinite(arrays(longer)["phase_velocity"])
 
 
 def by_difference(module, model, periods, properties, **keywords) -> dict:
@@ -94,14 +122,12 @@ def by_difference(module, model, periods, properties, **keywords) -> dict:
     the results of ``module`` at periods 0.5 % shorter and longer."""
     h = 0.005
     first, second = (
-        module.sensitivity(model, periods / (1 + by), **keywords).assign_coords(
-            period=periods
-        )
+        arrays(module.sensitivity(model, periods / (1 + by), **keywords))
         for by in (h, -h)
     )
-    mean = 0.5 * (first + second)
-    ratio = mean.group_velocity / mean.phase_velocity
-    out = {"velocity": mean.group_velocity}
+    mean = {k: 0.5 * (first[k] + second[k]) for k in first}
+    out = {"velocity": mean["group_velocity"]}
+    ratio = (mean["group_velocity"] / mean["phase_velocity"])[..., None]
     for p in properties:
         phase = f"dphase_{p}"
         change = (first[phase] - second[phase]) / (2 * h)
@@ -116,15 +142,13 @@ def by_difference(module, model, periods, properties, **keywords) -> dict:
 def test_the_originals(name, wave, spherical):
     model, periods = MODELS[name], periods_of(name)
     keywords = {"wave": wave, "n_modes": 3, "spherical": spherical}
-    want = reference.sensitivity(model, periods, **keywords)
-    got = surface.sensitivity(model, periods, **keywords)
+    want = arrays(reference.sensitivity(model, periods, **keywords))
+    got = arrays(surface.sensitivity(model, periods, **keywords))
     exists = lasts(model, periods, **keywords)
     assert exists.sum() >= 12
-    c = got.phase_velocity.to_numpy()
-    np.testing.assert_allclose(
-        c[exists], want.phase_velocity.to_numpy()[exists], rtol=VELOCITY
-    )
-    assert np.isnan(want.phase_velocity.to_numpy()[np.isnan(c)]).all()
+    c, theirs = got["phase_velocity"], want["phase_velocity"]
+    np.testing.assert_allclose(c[exists], theirs[exists], rtol=VELOCITY)
+    assert np.isnan(theirs[np.isnan(c)]).all()
 
     properties = ["dvs"] + ["dvp"] * (wave == "rayleigh")
     if not spherical:  # (the originals move only one layer of a sphere)
@@ -132,9 +156,7 @@ def test_the_originals(name, wave, spherical):
     ours = by_difference(surface, model, periods, properties, **keywords)
     theirs = by_difference(reference, model, periods, properties, **keywords)
     np.testing.assert_allclose(
-        ours["velocity"].to_numpy()[exists],
-        want.group_velocity.to_numpy()[exists],
-        rtol=GROUP,
+        ours["velocity"][exists], want["group_velocity"][exists], rtol=GROUP
     )
     for p in properties:
         phase, group = f"dphase_{p}", want[f"dgroup_{p}"]
@@ -156,9 +178,12 @@ def test_where_the_originals_disagree_with_themselves():
         moved = model.copy()
         moved.loc[2:, "top"] += by
         velocities.append(reference.sensitivity(moved, periods, **keywords))
-    truth = (velocities[0].group_velocity - velocities[1].group_velocity)[0] / 400.0
+    deeper, shallower = (arrays(v)["group_velocity"][0] for v in velocities)
+    truth = (deeper - shallower) / 400.0
     got, original = (
-        module.sensitivity(model, periods, **keywords).dgroup_dthickness[0, :, 1]
+        arrays(module.sensitivity(model, periods, **keywords))["dgroup_dthickness"][
+            0, :, 1
+        ]
         for module in (surface, reference)
     )
     np.testing.assert_allclose(got, truth, rtol=5e-3)
@@ -175,16 +200,16 @@ def test_disba(name, wave):
     thickness = np.append(np.diff(model["top"]), 0.0)
     columns = [v / 1000.0 for v in (thickness, model.vp, model.vs, model.density)]
     columns = [np.asarray(c, dtype=np.float64) for c in columns]
-    got = surface.dispersion(model, periods, wave=wave, n_modes=3)
+    got = arrays(surface.dispersion(model, periods, wave=wave, n_modes=3))
     exists = lasts(model, periods, wave=wave, n_modes=3)
     for mode in range(3):
         curve = disba.PhaseDispersion(*columns)(periods, mode=mode, wave=wave)
         assert set(periods[exists[mode]]) <= set(curve.period)
-        ours = got.phase_velocity.sel(mode=mode, period=curve.period).to_numpy()
+        ours = got["phase_velocity"][mode, np.isin(periods, curve.period)]
         np.testing.assert_allclose(ours, 1000.0 * curve.velocity, rtol=VELOCITY)
     if name in ("crust", "low velocity"):
         curve = disba.GroupDispersion(*columns)(periods, mode=0, wave=wave)
-        ours = got.group_velocity.sel(mode=0, period=curve.period).to_numpy()
+        ours = got["group_velocity"][0, np.isin(periods, curve.period)]
         np.testing.assert_allclose(ours, 1000.0 * curve.velocity, rtol=DISBA_GROUP)
 
 
@@ -205,10 +230,90 @@ def test_modes_that_the_original_misses():
     )
     periods = np.array([0.5, 1.0, 2.0, 4.0, 6.0])
     keywords = {"wave": "love", "n_modes": 3}
-    c = surface.dispersion(model, periods, **keywords).phase_velocity.to_numpy()
+    c = arrays(surface.dispersion(model, periods, **keywords))["phase_velocity"]
     assert c[1, 0] - c[0, 0] < 5.0
     np.testing.assert_allclose(c[:, -1], [3351.5, 3733.2, 4396.0], atol=0.1)
     fine = reference.dispersion(model, periods, **keywords, velocity_step=0.2)
-    np.testing.assert_allclose(c, fine.phase_velocity, rtol=VELOCITY)
-    coarse = reference.dispersion(model, periods, **keywords).phase_velocity
-    np.testing.assert_allclose(coarse[0], c[2], rtol=VELOCITY)
+    np.testing.assert_allclose(c, arrays(fine)["phase_velocity"], rtol=VELOCITY)
+    coarse = arrays(reference.dispersion(model, periods, **keywords))
+    np.testing.assert_allclose(coarse["phase_velocity"][0], c[2], rtol=VELOCITY)
+
+
+STEP = 0.05
+HALF_SAMPLE = 0.5 * STEP
+FILTERS = requires_reference("sacmft96")
+
+
+def wave(kind: str, distance: float) -> np.ndarray:
+    """The positive lags of a correlation of noise, in the crust: cos(kr - pi/4)
+    at each frequency."""
+    f = np.fft.rfftfreq(40960, STEP)
+    band = np.clip((f - 1 / 100) * 150, 0, 1) * np.clip((0.3 - f) * 10, 0, 1)
+    use = np.flatnonzero(band)
+    curves = arrays(surface.dispersion(MODELS["crust"], 1.0 / f[use], wave=kind))
+    kr = 2.0 * np.pi * f[use] * distance / curves["phase_velocity"][0]
+    spectrum = np.zeros(len(f), complex)
+    spectrum[use] = band[use] * np.cos(kr - 0.25 * np.pi) / np.sqrt(kr)
+    return np.fft.irfft(spectrum)[: 40960 // 2].astype(np.float32)
+
+
+@FILTERS
+@pytest.mark.parametrize("distance", [400e3, 900e3])
+@pytest.mark.parametrize("kind", ["rayleigh", "love"])
+def test_the_largest_envelopes_are_those_of_sacmft96(kind, distance):
+    x = wave(kind, distance)
+    call = {"wave": kind, "periods": (6.0, 40.0)}
+    top = reference.multiple_filter(x, STEP, distance, **call)
+    top = top.groupby("period").first()
+    periods = top.index.to_numpy()
+    n = 32768  # as in sacmft96, so that the filters end at the same frequencies
+    f = np.fft.rfftfreq(n, STEP) * periods[:, None]
+    gain = 50.0 * (f - 1.0) ** 2
+    spectra = np.fft.rfft(x, n) * np.where(gain <= np.pi, np.exp(-gain), 0.0)
+    analytic = np.zeros((len(periods), n), complex)
+    analytic[:, : f.shape[1]] = 2.0 * spectra
+    waves = SimpleNamespace(
+        time=STEP * np.arange(len(x)),
+        step=STEP,
+        samples=np.fft.ifft(analytic)[:, : len(x)],
+        quiet=(),
+        window=(distance / 5000.0, distance / 2000.0),
+    )
+    found = _measurement._arrivals(waves, periods, 50.0)
+    time = distance / top.velocity.to_numpy() + HALF_SAMPLE
+    off = np.where(found.row == np.arange(len(periods))[:, None], found.time, np.inf)
+    k = np.argmin(np.abs(off - time[:, None]), axis=1)
+    np.testing.assert_allclose(found.time[k], time, atol=0.02)
+    instantaneous = 2.0 * np.pi / found.omega[k]
+    np.testing.assert_allclose(instantaneous, top.instantaneous_period, rtol=1e-3)
+
+    # the phase, by the velocity of any number of cycles
+    top = reference.multiple_filter(x, STEP, distance, phase=True, **call)
+    omega = 2.0 * np.pi / periods
+    theirs = omega * distance / top.groupby("period").velocity.first().to_numpy()
+    kr = omega * found.time[k] - found.phase[k] + 0.25 * np.pi
+    cycles = (kr - theirs) / (2.0 * np.pi)
+    off = np.abs(cycles - np.round(cycles)) * periods
+    assert np.median(off) < STEP and np.mean(off < 1.5 * STEP) > 0.9
+
+
+@FILTERS
+@pytest.mark.parametrize("kind", ["rayleigh", "love"])
+def test_curves_are_those_of_sacmft96(kind):
+    """What users get of both: apart by less than seis's own uncertainty, which
+    is the width of the filters as there is no noise, and 0.2 %."""
+    distance, periods = 900e3, np.geomspace(7.0, 35.0, 12)
+    x = wave(kind, distance)
+    top = reference.multiple_filter(x, STEP, distance, wave=kind, periods=(5.0, 50.0))
+    top = top.groupby("period").first().sort_values("instantaneous_period")
+    theirs = np.interp(periods, top.instantaneous_period, top.velocity)
+    lags = STEP * np.arange(len(x))
+    patch = seis.Patch(x[None], {"lag_time": lags}, ("distance", "lag_time"))
+    got = surface.measure_dispersion(patch, periods, distance=distance)
+    assert got.period.tolist() == periods.tolist()
+    apart = np.abs(got.velocity - theirs)
+    assert (apart < got.uncertainty + 2e-3 * theirs).all()
+    # and seis is the nearer one to the model
+    curves = surface.dispersion(MODELS["crust"], periods, wave=kind)
+    true = arrays(curves)["group_velocity"][0]
+    assert np.abs(got.velocity - true).mean() < np.abs(theirs - true).mean()

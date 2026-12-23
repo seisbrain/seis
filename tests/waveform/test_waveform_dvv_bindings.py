@@ -143,7 +143,7 @@ def test_binding_errors():
         _call("dtw", lag_window=(10.0, 90.0))
     with pytest.raises(ValueError, match="reach outside"):
         _call("dtw", side="both")
-    with pytest.raises(ValueError, match="sampling_rate must be finite and positive"):
+    with pytest.raises(ValueError, match="sampling_rate: must be finite and positive"):
         wf.wcc_arrays(R, C, 0.0, **PARAMS["wcc"])
     with pytest.raises(ValueError, match="constant"):
         _call("stretching", reference=np.ones_like(R))

@@ -9,5 +9,4 @@ publish = false
 
 [dependencies]
 rayon.workspace = true
-seis-core = { path = "../seis-core" }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }

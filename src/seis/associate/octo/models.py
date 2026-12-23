@@ -17,10 +17,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-import seis.io as sio
 from seis._seis import octo as _po
 from seis.citations import cite
 from seis.citations._bib import EIKONAL
+from seis.core._checks import positive
 from seis.core._keys import keys
 from seis.core.stations import (
     StationsLike,
@@ -29,7 +29,7 @@ from seis.core.stations import (
     receiver_elevation,
     warn_split_positions,
 )
-from seis.core.velocity import check_layered_model, require_1d, velocity_at
+from seis.core.velocity import _checked_1d, velocity_at
 
 #: A 1D travel-time table (`seis._seis.octo.TravelTimeTable`):
 #: P and S times on ``nx`` x ``nz`` nodes spaced ``grid_spacing`` m by epicentral
@@ -49,8 +49,7 @@ _THREE_D_ALTERNATIVE = "give a 1D model, a (vp, vs) pair or travel-time tables"
 def _check_extent(**values: float) -> None:
     """``ValueError`` unless every value is positive and finite."""
     for name, v in values.items():
-        if not (np.isfinite(v) and v > 0):
-            raise ValueError(f"{name} must be positive and finite, not {v}")
+        positive(name, v)
 
 
 #: Relative rounding allowed in node counts (``extent / grid_spacing``).
@@ -71,9 +70,7 @@ def _nodes(grid_spacing: float, extent: float) -> int:
 
 def _as_model(model) -> pd.DataFrame:
     """A 1D velocity model, or the path of a file of one, checked."""
-    model = sio.as_velocity_model(model, program="Octo", only_1d=_THREE_D_ALTERNATIVE)
-    require_1d(model, "Octo", _THREE_D_ALTERNATIVE)
-    return check_layered_model(model)
+    return _checked_1d(model, "Octo", _THREE_D_ALTERNATIVE)
 
 
 @cite(*EIKONAL)

@@ -1596,25 +1596,31 @@ def _doc_parameters(function) -> dict[str, str]:
     return {k: "\n".join(v).strip() for k, v in entries.items()}
 
 
+def _doc_names(line: str) -> set[str]:
+    """The parameters that a name line describes."""
+    return {name.strip() for name in line.split(" : ")[0].split(",")}
+
+
+#: The entry of a parameter that `relocate()` describes.
+REFERENCE = "As in `relocate()`."
+
+
 def test_relocate_docstrings_share_their_sections():
-    """relocate and relocate_tables are documented in full in the source (for
-    the static reference pages), so their shared sections are written twice:
-    they must stay identical, and name every parameter of the signature."""
+    """relocate describes the arguments, and relocate_tables, which takes the
+    same but for its catalog, refers to it. Both name every parameter of the
+    signature."""
     df, obj = _doc_parameters(hypodd.relocate_tables), _doc_parameters(hypodd.relocate)
     # (relocate_tables takes an events table too, as GrowClust's does.)
-    own = ("catalog",)
-    assert {k: v for k, v in obj.items() if k.split(" : ")[0] not in own} == {
-        k: v for k, v in df.items() if k.split(" : ")[0] != "catalog"
-    }
+    for line, text in df.items():
+        assert (text == REFERENCE) == (_doc_names(line) != {"catalog"}), line
+    assert REFERENCE not in obj.values()
     for function, params in ((hypodd.relocate_tables, df), (hypodd.relocate, obj)):
-        names = {n.strip() for line in params for n in line.split(":")[0].split(",")}
+        names = set().union(*map(_doc_names, params))
         signature = inspect.signature(function).parameters
         assert names == {n for n in signature if n != "removed"}
     a, b = _doc_sections(hypodd.relocate_tables), _doc_sections(hypodd.relocate)
-    for title in ("Raises", "Warns"):
-        assert a[title] == b[title], title
-    # relocate adds a paragraph on its results, and an example.
-    assert b["Notes"].startswith(a["Notes"] + "\n\n")
+    for title in ("Raises", "Warns", "Notes"):
+        assert "`relocate()`" in a[title], title
     sections = ["", "Parameters", "Returns", "Raises", "Warns", "Notes"]
     assert list(a) == sections
     assert list(b) == [*sections, "Examples"]
@@ -1640,7 +1646,8 @@ DIFFERING = {
 
 def test_shared_parameters_are_documented_alike():
     """A parameter of several functions has the same entry (type line and
-    meaning) in each, unless it is one of DIFFERING."""
+    meaning) in each, or refers to relocate's, unless it is one of
+    DIFFERING."""
     functions = (
         hypodd.ph2dt_differential_times_arrays,
         hypodd.ph2dt_differential_times,
@@ -1648,10 +1655,15 @@ def test_shared_parameters_are_documented_alike():
         hypodd.relocate,
         hypodd.relocate_arrays,
     )
+    described = set().union(*map(_doc_names, _doc_parameters(hypodd.relocate)))
     seen: dict[str, tuple[str, str, str]] = {}
     shared = set()
     for function in functions:
         for line, text in _doc_parameters(function).items():
+            if text == REFERENCE:
+                assert _doc_names(line) <= described
+                shared |= _doc_names(line)
+                continue
             name = line.split(" : ")[0]
             if name in DIFFERING:
                 continue

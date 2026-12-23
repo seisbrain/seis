@@ -21,7 +21,7 @@ from hash_helpers import (
 from obspy import Catalog
 from obspy.core.event import Event, Origin, OriginUncertainty, ResourceIdentifier
 from obspy.geodetics import gps2dist_azimuth
-from shared import Unreadable, rotation
+from shared import Unreadable, make_synthetic, rotation
 
 from seis.core import _pydantic as sc
 from seis.core import tables as T
@@ -30,7 +30,7 @@ from seis.core.stations import channel_table
 from seis.core.tables import EventTables, stream_ids, to_tables
 from seis.core.traveltime import first_arrival
 from seis.core.velocity import layered_model, layered_to_grid
-from seis.examples import make_synthetic, radiation
+from seis.examples import radiation
 from seis.source import double_couple_tensor
 from seis.source.hash import (
     DEFAULTS,

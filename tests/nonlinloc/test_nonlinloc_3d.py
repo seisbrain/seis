@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from nll_helpers import MODEL, PROJECTION, stations, with_arrays
-from shared import assert_mapped, assert_same_grids, by_station, run_with_threads
+from shared import assert_mapped, assert_same_grids, by_station, load, run_with_threads
 
 from seis import Patch, Spool, examples
 from seis.core.grid import geometry, projection_of
@@ -30,11 +30,11 @@ from seis.warnings import GridFailedWarning, PickSkippedWarning
 
 @pytest.fixture(scope="module")
 def ex():
-    return examples.load("synthetic3d")
+    return load("synthetic3d")
 
 
 def fresh():
-    return examples.load("synthetic3d")
+    return load("synthetic3d")
 
 
 def xy(projection, lat, lon):

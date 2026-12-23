@@ -28,7 +28,7 @@ use seis_hash::{HashParams, TakeoffTable, focal_mechanisms};
 use std::path::Path;
 use std::time::Instant;
 
-use seis_core::env::flag as env_flag;
+use seis_testsupport::env::flag as env_flag;
 
 /// Times `focal_mechanisms` on `events`, with takeoff tables if `models`
 /// is not empty.

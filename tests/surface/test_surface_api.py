@@ -13,7 +13,6 @@ import sys
 import numpy as np
 import pandas as pd
 import pytest
-import xarray as xr
 from seis._seis import surface as _surface
 from shared import (
     Draws,
@@ -42,38 +41,65 @@ def model():
     )
 
 
+def by_mode(table: pd.DataFrame, of: str, value="velocity") -> pd.DataFrame:
+    """A column for one velocity type, its modes by period (and layer)."""
+    columns = ["period", "depth"] if "depth" in table else "period"
+    return table[table["velocity_type"] == of].pivot(
+        index="mode", columns=columns, values=value
+    )
+
+
 @pytest.fixture(scope="module")
 def table(model):
     return pd.DataFrame(dict(model))
 
 
-def test_dispersion_is_a_labelled_dataset(model):
+def test_dispersion_has_a_row_for_each_velocity(model):
     d = surface.dispersion(model, PERIODS, n_modes=2)
-    assert set(d.data_vars) == {"phase_velocity", "group_velocity"}
-    assert d.phase_velocity.dims == ("mode", "period")
-    assert d.period.to_numpy().tolist() == PERIODS
-    assert d.mode.to_numpy().tolist() == [0, 1]
-    assert d.attrs == {"wave": "rayleigh", "spherical": False}
-    assert {v.attrs["units"] for v in d.data_vars.values()} == {"m/s"}
+    assert d.columns.tolist() == ["wave", "velocity_type", "mode", "period", "velocity"]
+    labels = pd.MultiIndex.from_product(
+        [["rayleigh"], ["phase", "group"], [0, 1], PERIODS]
+    )
+    assert pd.MultiIndex.from_frame(d.iloc[:, :4]).equals(labels)
+    assert d["wave"].dtype == d["velocity_type"].dtype == "str"
+    assert d.attrs == {"spherical": False}
     # a Rayleigh wave is a little slower than S waves, faster at long periods
-    c = d.phase_velocity.sel(mode=0)
-    assert 3000.0 < c.sel(period=5.0) < c.sel(period=20.0) < c.sel(period=40.0) < 4500.0
+    c = by_mode(d, "phase")
+    assert 3000.0 < c.loc[0, 5.0] < c.loc[0, 20.0] < c.loc[0, 40.0] < 4500.0
     # the first higher mode has a longest period
-    assert np.isnan(d.phase_velocity.sel(mode=1, period=40.0))
-    assert d.phase_velocity.sel(mode=1, period=5.0) > c.sel(period=5.0)
+    assert np.isnan(c.loc[1, 40.0]) and c.loc[1, 5.0] > c.loc[0, 5.0]
+    # the velocities are those of the binding
+    columns = [model[c].to_numpy() for c in ("depth", "vp", "vs", "density")]
+    out = _surface.dispersion(*columns, np.array(PERIODS), n_modes=2)
+    want = np.stack([out["phase_velocity"], out["group_velocity"]])
+    np.testing.assert_array_equal(d["velocity"], want.ravel())
+    assert surface.dispersion(model, []).empty
+
+
+def test_the_inversion_takes_the_table_as_it_is(model):
+    d = surface.dispersion(model, PERIODS, n_modes=2).dropna()
+    start = model.assign(vs=model["vs"] * 1.02)
+    _, _, fit = surface.invert_dispersion(d.assign(uncertainty=10.0), start)
+    # (three periods of the fundamental mode and one of the next, of each type)
+    assert len(d) == 8
+    pd.testing.assert_frame_equal(fit[d.columns], d)
 
 
 def test_sensitivity_predicts_a_change_of_the_model(model):
     s = surface.sensitivity(model, PERIODS, wave="love")
     d = surface.dispersion(model, PERIODS, wave="love")
-    xr.testing.assert_equal(s[["phase_velocity", "group_velocity"]], d)
-    assert s.dphase_dvs.dims == ("mode", "period", "depth")
+    # a row per layer of each row of the velocities
+    pd.testing.assert_frame_equal(
+        s[s["depth"] == 0.0][d.columns].reset_index(drop=True), d
+    )
+    assert s["depth"].tolist() == model["depth"].tolist() * 6
     faster = model.assign(vs=model.vs * 1.001)
     new = surface.dispersion(faster, PERIODS, wave="love")
     for of in ("phase", "group"):
-        change = new[f"{of}_velocity"] - d[f"{of}_velocity"]
-        predicted = (s[f"d{of}_dvs"] * 0.001 * model.vs.to_numpy()).sum("depth")
-        np.testing.assert_allclose(predicted, change, rtol=5e-3)
+        change = by_mode(new, of) - by_mode(d, of)
+        slopes = by_mode(s, of, "dvelocity_dvs").loc[0].unstack("depth")
+        predicted = (slopes * 0.001 * model.set_index("depth")["vs"]).sum(axis=1)
+        np.testing.assert_allclose(predicted, change.loc[0], rtol=5e-3)
 
 
 def test_models_as_tables_and_files(model, table, tmp_path):
@@ -84,9 +110,13 @@ def test_models_as_tables_and_files(model, table, tmp_path):
     sio.write_velocity_model(model, tmp_path / "model.parquet")
     layers_dataset(model).to_netcdf(tmp_path / "old.nc", engine="scipy")
     for name in ("top.csv", "model.csv", "model.parquet", "old.nc"):
-        xr.testing.assert_identical(surface.dispersion(tmp_path / name, PERIODS), want)
+        pd.testing.assert_frame_equal(
+            surface.dispersion(tmp_path / name, PERIODS), want, check_exact=True
+        )
     for value in (table, top):
-        xr.testing.assert_identical(surface.dispersion(value, PERIODS), want)
+        pd.testing.assert_frame_equal(
+            surface.dispersion(value, PERIODS), want, check_exact=True
+        )
 
 
 def test_water_is_a_first_layer_without_s_waves(table):
@@ -94,11 +124,11 @@ def test_water_is_a_first_layer_without_s_waves(table):
     ocean = pd.concat([water, table.assign(depth=table["depth"] + 4000.0)])
     wet = surface.sensitivity(ocean, [10.0])
     dry = surface.dispersion(table, [10.0])
-    assert wet.phase_velocity.item() < dry.phase_velocity.item()
-    assert wet.dphase_dvs.sel(depth=0.0).item() == 0.0
-    assert wet.dphase_dthickness.sel(depth=0.0).item() < 0.0
+    # (the rows of the phase velocity and the first layer)
+    assert wet["velocity"][0] < dry["velocity"][0]
+    assert wet["dvelocity_dvs"][0] == 0.0 and wet["dvelocity_dthickness"][0] < 0.0
     love = [surface.dispersion(m, [10.0], wave="love") for m in (ocean, table)]
-    xr.testing.assert_allclose(*love, rtol=1e-12)
+    pd.testing.assert_frame_equal(*love, rtol=1e-12)
 
 
 def test_a_spherical_earth_is_faster_at_long_periods(model):
@@ -106,7 +136,7 @@ def test_a_spherical_earth_is_faster_at_long_periods(model):
         surface.dispersion(model, [5.0, 200.0], spherical=spherical)
         for spherical in (False, True)
     )
-    ratio = (sphere.phase_velocity / flat.phase_velocity).to_numpy()[0]
+    ratio = sphere["velocity"] / flat["velocity"]
     assert abs(ratio[0] - 1.0) < 2e-3 < ratio[1] - 1.0
     assert sphere.attrs["spherical"] is True
 
@@ -146,6 +176,11 @@ def test_defaults_are_those_of_the_docstrings():
         "wave": "rayleigh",
         "n_modes": 1,
         "spherical": False,
+        "min_velocity": 2000.0,
+        "max_velocity": 5000.0,
+        "alpha": 50.0,
+        "min_snr": 5.0,
+        "min_wavelengths": 3.0,
         "vs_uncertainty": None,
         "smoothing_length": None,
         "vp_rule": "brocher",
@@ -174,8 +209,13 @@ def test_outputs_are_the_arrays_of_rust(table):
     for name, values in out.items():
         assert values.flags.owndata is False and values.base is not None, name
         assert values.shape == ((2, 3) if name.endswith("velocity") else (2, 3, 3))
-    public = surface.sensitivity(table, PERIODS)
-    assert not any(v.values.flags.writeable for v in public.data_vars.values())
+    # and those of the public table, row by row
+    public = surface.sensitivity(table, PERIODS, n_modes=2)
+    for of, rows in public.groupby("velocity_type"):
+        for to in ("vp", "vs", "density", "thickness"):
+            np.testing.assert_array_equal(
+                rows[f"dvelocity_d{to}"], out[f"d{of}_d{to}"].ravel(), err_msg=to
+            )
 
 
 def test_threads_change_nothing():

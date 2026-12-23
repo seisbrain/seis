@@ -14,9 +14,9 @@ pub enum PyOctoError {
     /// A travel-time table is invalid, or its file cannot be read.
     #[error("{0}")]
     Table(String),
-    /// A size beyond a documented limit.
+    /// A single value out of range, or a size beyond a documented limit.
     #[error(transparent)]
-    Limit(#[from] seis_check::CheckError),
+    Check(#[from] seis_check::CheckError),
     /// Reading or writing a table file failed.
     #[error("{0}")]
     Io(#[from] std::io::Error),

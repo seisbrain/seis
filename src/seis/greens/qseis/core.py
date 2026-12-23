@@ -24,9 +24,10 @@ import pandas as pd
 
 from seis._patch import Patch
 from seis._seis import qseis as _qseis
+from seis.core._checks import positive
 from seis.core._params import Defaults
-from seis.core.velocity import _layers, _with_depth
-from seis.greens._engine import rate_groups
+from seis.core.velocity import _layer_table
+from seis.greens._engine import axis, rate_groups
 from seis.greens._store import MODEL_COLUMNS, Store, layered_block
 
 __all__ = [
@@ -102,34 +103,24 @@ _STORE_PARAMS = tuple(
 
 
 def _axis(values, name: str) -> np.ndarray:
-    """A strictly increasing, non-empty 1-D float64 array."""
-    arr = np.atleast_1d(np.asarray(values, dtype=np.float64))
-    if arr.ndim != 1 or not len(arr):
-        raise ValueError(f"{name} must be a non-empty 1-D sequence")
+    """`seis.greens._engine.axis()`, whose nodes must increase strictly."""
+    arr = axis(values, name)
     if not np.all(np.isfinite(arr)):
         raise ValueError(f"{name} must be finite")
     if np.any(np.diff(arr) <= 0):
         raise ValueError(f"{name} must increase strictly")
-    return np.ascontiguousarray(arr)
+    return arr
 
 
 def _model_table(velocity_model) -> pd.DataFrame:
     """
     The model as a table of `MODEL_COLUMNS`: from a DataFrame with those
-    columns (``depth`` may stand for ``top``), or a CSV file of one.
+    columns (``depth`` may stand for ``top``), or a CSV file of one (which
+    `seis.io` would refuse for the layers of water that QSEIS takes).
     """
     if isinstance(velocity_model, str | os.PathLike):
         velocity_model = pd.read_csv(velocity_model)
-    table = _with_depth(_layers(velocity_model)).rename(columns={"depth": "top"})
-    missing = [c for c in MODEL_COLUMNS if c not in table.columns]
-    if missing:
-        raise ValueError(
-            f"the velocity model lacks {', '.join(missing)}: QSEIS needs "
-            f"{', '.join(MODEL_COLUMNS)} (m, m/s, kg/m³, quality factors)"
-        )
-    return pd.DataFrame(
-        {c: table[c].to_numpy(dtype=np.float64, copy=True) for c in MODEL_COLUMNS}
-    )
+    return _layer_table(velocity_model, MODEL_COLUMNS, program="QSEIS")
 
 
 def compute_arrays(
@@ -251,17 +242,13 @@ def compute_arrays(
             raise ValueError(
                 f"t0 must have shape {(len(sd), len(rd), len(d))}, not {t0.shape}"
             )
-    rate = float(sampling_rate)
-    if not (math.isfinite(rate) and rate > 0):
-        raise ValueError(f"sampling_rate must be positive and finite, not {rate}")
+    rate = positive("sampling_rate", sampling_rate)
     dt = 1.0 / rate
     starts = _starts(t0, sd, rd, d, params)
     default = duration is None
     if default:
         duration = _default_duration(model, sd, rd, d, starts)
-    dur = float(duration)
-    if not (math.isfinite(dur) and dur > 0):
-        raise ValueError(f"duration must be positive and finite, not {dur}")
+    dur = positive("duration", duration)
     samples = dur * rate
     if not samples < LIMITS["max_samples"]:
         raise ValueError(
@@ -358,10 +345,7 @@ def p_times(
     model = [np.ascontiguousarray(table[c].to_numpy()) for c in MODEL_COLUMNS]
     dt = None
     if sampling_rate is not None:
-        rate = float(sampling_rate)
-        if not (math.isfinite(rate) and rate > 0):
-            raise ValueError(f"sampling_rate must be positive and finite, not {rate}")
-        dt = 1.0 / rate
+        dt = 1.0 / positive("sampling_rate", sampling_rate)
     return _qseis.first_p_times(
         model,
         sd,

@@ -422,7 +422,7 @@ def test_records_without_samples_hide_no_others():
     ]
 
     def spectra(stream):
-        return source.spectra(d.catalog, stream)["signal"].to_numpy()
+        return source.spectra(d.catalog, stream).data
 
     def amplitudes(stream):
         out = source.local_magnitudes(d.catalog, d.inventory, stream)

@@ -42,12 +42,15 @@ import warnings
 from collections.abc import Iterable, Mapping
 from typing import Self
 
-from obspy import UTCDateTime
-from obspy.core import event as _ev
-from obspy.core.event.base import QuantityError as _QuantityError
-from obspy.core.util import AttribDict as _AttribDict
-
+from seis._optional import import_obspy
 from seis.core import _objects
+
+import_obspy()  # (its error names the extra)
+# isort: split
+from obspy import UTCDateTime  # noqa: E402
+from obspy.core import event as _ev  # noqa: E402
+from obspy.core.event.base import QuantityError as _QuantityError  # noqa: E402
+from obspy.core.util import AttribDict as _AttribDict  # noqa: E402
 
 _RID = _ev.ResourceIdentifier
 
@@ -245,9 +248,9 @@ class _Frozen:
         Examples
         --------
         ```python
-        from seis import examples
+        from seis import core, examples
 
-        cat = examples.load().catalog
+        cat = core.to_catalog(examples.load().catalog)
         event = cat[0]
         first = event.picks[0]
         moved = first.replace(time=first.time + 0.05)
@@ -375,9 +378,9 @@ class Event(_Frozen, _ev.Event):
         Examples
         --------
         ```python
-        from seis import examples
+        from seis import core, examples
 
-        event = examples.load().catalog[0]
+        event = core.to_catalog(examples.load().catalog)[0]
         first = event.picks[0]
         event2 = event.substitute(first, first.replace(phase_hint="Pg"))
         ```
@@ -519,9 +522,9 @@ class Catalog(_Frozen, _ev.Catalog):
         Examples
         --------
         ```python
-        from seis import examples
+        from seis import core, examples
 
-        cat = examples.load().catalog
+        cat = core.to_catalog(examples.load().catalog)
         first = cat[0].picks[0]
         cat2 = cat.substitute(first, first.replace(time=first.time + 0.05))
         ```

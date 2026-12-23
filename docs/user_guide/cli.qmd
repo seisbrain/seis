@@ -37,4 +37,4 @@ seis benchmark --quick --seis-only              # seis alone, skip the originals
 | `--out DIR` | Where to write the results; default a new folder `seis-benchmark-<date>` in the current directory. |
 | `--under-load` | Record that the machine was busy. |
 
-An original that is not available is reported as "original not available", with the reason, and seis is timed alone. [Running the tests](../developers/tests.qmd#the-oracle-tests) shows how to get each of them. ObsPy and SciPy, the originals of the waveform, inventory, cross-correlation and clustering comparisons, are always installed.
+An original that is not available is reported as "original not available", with the reason, and seis is timed alone. [Running the tests](../developers/tests.qmd#the-oracle-tests) shows how to get each of them. ObsPy is an original itself, or writes an original's input, in all comparisons but `dvv`, `polarity`, `octo`, `real`, `hash`, `isola` and `surface`: the others are left out where it is not installed (`pip install "seis[obspy]"`).

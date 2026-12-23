@@ -519,8 +519,8 @@ def spool(obj) -> Spool:
     The first call opens all files and keeps an index of them in the
     directory (``.dasrust_index.sqlite3``, the one that the Python package
     dasrust keeps), or in the user's cache folder where the directory cannot
-    be written. Later calls read the index alone, so they are fast however
-    many files there are, and do not see what has changed since:
+    be written. Later calls read the index alone, which takes some seconds
+    for a million files, and do not see what has changed since:
     `seis.Spool.update()` does. The patches are made from the index too: a
     file is opened when its samples are used, and before that only the first
     of each distinct set of channels (and one more where files hold a single
@@ -560,6 +560,9 @@ def spool(obj) -> Spool:
         ``seis.spool(dascore.spool(path))``.
     FileNotFoundError
         If there is no such file or directory.
+    ValueError
+        If the first indexing of a directory was interrupted, and its index
+        cannot be written to finish it.
 
     Warns
     -----

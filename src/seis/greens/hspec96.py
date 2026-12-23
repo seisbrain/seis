@@ -24,9 +24,10 @@ import pandas as pd
 from seis._seis import hspec96 as _hspec96
 from seis.citations import cite
 from seis.core import _warn
+from seis.core._checks import positive
 from seis.core._params import Defaults
 from seis.core.velocity import _layer_table
-from seis.greens._engine import rate_groups
+from seis.greens._engine import axis, rate_groups
 from seis.greens._store import MODEL_COLUMNS, Store, layered_block
 from seis.warnings import WavenumberCapWarning
 
@@ -52,13 +53,6 @@ DURATION_FACTOR = 1.25
 LEAD_FRACTION = 0.05
 
 _NAMES = tuple(DEFAULTS)
-
-
-def _axis(values, name: str) -> np.ndarray:
-    arr = np.atleast_1d(np.asarray(values, dtype=np.float64))
-    if arr.ndim != 1 or not len(arr):
-        raise ValueError(f"{name} must be a non-empty 1-D sequence")
-    return np.ascontiguousarray(arr)
 
 
 def _json_value(value):
@@ -162,11 +156,11 @@ def compute_arrays(
     params = DEFAULTS.collect(locals(), _NAMES)
     out = _arrays(
         _layer_table(velocity_model, MODEL_COLUMNS, program=ENGINE),
-        source_depths=_axis(source_depths, "source_depths"),
-        receiver_depths=_axis(
+        source_depths=axis(source_depths, "source_depths"),
+        receiver_depths=axis(
             [0.0] if receiver_depths is None else receiver_depths, "receiver_depths"
         ),
-        distances=_axis(distances, "distances"),
+        distances=axis(distances, "distances"),
         sampling_rate=sampling_rate,
         duration=duration,
         components=components,
@@ -193,15 +187,11 @@ def _arrays(
     its warning."""
     sd, rd, d = source_depths, receiver_depths, distances
     names = list(_hspec96.COMPONENTS if components is None else components)
-    rate = float(sampling_rate)
-    if not (math.isfinite(rate) and rate > 0):
-        raise ValueError(f"sampling_rate must be positive and finite, not {rate}")
+    rate = positive("sampling_rate", sampling_rate)
     dt = 1.0 / rate
     if duration is None:
         duration = _default_duration(model, sd, rd, d)
-    dur = float(duration)
-    if not (math.isfinite(dur) and dur > 0):
-        raise ValueError(f"duration must be positive and finite, not {dur}")
+    dur = positive("duration", duration)
     n = max(round(dur * rate) + 1, 2)
     if params.get("lead") is None:
         params = {**params, "lead": LEAD_FRACTION * (n - 1) * dt}
@@ -387,9 +377,9 @@ def compute(
     """
     params = DEFAULTS.collect(locals(), _NAMES)
     model = _layer_table(velocity_model, MODEL_COLUMNS, program=ENGINE)
-    d = _axis(distances, "distances")
-    sd = _axis(source_depths, "source_depths")
-    rd = _axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")
+    d = axis(distances, "distances")
+    sd = axis(source_depths, "source_depths")
+    rd = axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")
     if sampling_rate is None:
         raise ValueError("sampling_rate is required")
     rates = rate_groups(d.tolist(), sampling_rate, duration)

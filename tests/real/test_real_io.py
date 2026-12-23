@@ -133,10 +133,11 @@ class TestTravelTimeTable:
         t = rio.read_travel_time_table(
             VENDOR / "demo_real" / "REAL" / "tt_db" / "ttdb.txt"
         )
-        assert dict(t.sizes) == {"phase": 2, "distance": 140, "depth": 21}
-        assert t.depth.values[1] == 1_000.0
-        assert t.distance.values[0] == pytest.approx(1_111.9)
-        assert str(t.phase_name.sel(phase="P").values[0, 0]) in ("p", "P")
+        assert t.groupby("phase").size().to_dict() == {"P": 140 * 21, "S": 140 * 21}
+        assert t["distance"].nunique() == 140 and t["depth"].nunique() == 21
+        assert t["depth"][140] == 1_000.0
+        assert t["distance"][0] == pytest.approx(1_111.9)
+        assert t["phase_name"][0] in ("p", "P")
 
     def test_round_trip(self, tmp_path):
         t = real.travel_time_table((VP, VS), max_distance=5_000.0, max_depth=2_000.0)
@@ -144,16 +145,19 @@ class TestTravelTimeTable:
         back = rio.read_travel_time_table(tmp_path / "tt.txt")
         for v in ("time", "ray_parameter", "vertical_slowness"):
             np.testing.assert_allclose(back[v], t[v], rtol=1e-12, atol=1e-15)
-        np.testing.assert_allclose(back.distance, t.distance, rtol=1e-12)
+        for v in ("distance", "depth"):
+            np.testing.assert_allclose(back[v], t[v], rtol=1e-12)
+        assert (back["phase"] == t["phase"]).all()
         buf = pyio.BytesIO()
         rio.write_travel_time_table(t, buf)
         assert buf.getvalue().decode().splitlines()[0].endswith(" P S")
-        # the file's own phase names, and one name for every node
-        again = tmp_path / "again.txt"
-        rio.write_travel_time_table(
-            back.assign(phase_name=("phase", ["p", "s"])), again
-        )
-        assert again.read_text().splitlines()[-1].endswith(" p s")
+        # the file's own phase names, and the same file from rows in any order
+        named = back.assign(phase_name=back["phase"].str.lower())
+        rio.write_travel_time_table(named, tmp_path / "again.txt")
+        again = (tmp_path / "again.txt").read_text()
+        assert again.splitlines()[-1].endswith(" p s")
+        rio.write_travel_time_table(named[::-1], tmp_path / "again.txt")
+        assert (tmp_path / "again.txt").read_text() == again
 
     @pytest.mark.parametrize(
         "text",
@@ -170,10 +174,12 @@ class TestTravelTimeTable:
         with pytest.raises(ValueError, match="grid"):
             rio.read_travel_time_table(text=text)
 
-    def test_rejects_other_datasets(self, tmp_path):
+    def test_rejects_other_tables(self, tmp_path):
         t = real.travel_time_table((VP, VS), max_distance=5_000.0, max_depth=2_000.0)
-        with pytest.raises(ValueError, match="travel-time table"):
-            rio.write_travel_time_table(t.drop_vars("time"), tmp_path / "x")
+        with pytest.raises(ValueError, match="travel-time table has no column time"):
+            rio.write_travel_time_table(t.drop(columns="time"), tmp_path / "x")
+        with pytest.raises(TypeError, match=r"pandas\.DataFrame .* not dict"):
+            rio.write_travel_time_table(t.to_dict(), tmp_path / "x")
 
 
 @pytest.fixture(scope="module")

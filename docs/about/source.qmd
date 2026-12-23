@@ -167,7 +167,7 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 
 ## Differences from SourceSpec
 
-- One frequency grid for every spectrum (from `freqmin`), so spectra form one xarray Dataset.
+- One frequency grid for every spectrum (from `freqmin`), so the spectra form one patch.
 - Every sample of an even window enters the FFT (SourceSpec drops one and mislabels the frequencies).
 - Windows are not clipped to the trace: zero-padded, and refused when more than a quarter of the signal or noise window is outside.
 - A P window ends at the S pick, also when S follows P closely (SourceSpec's would then end before P).

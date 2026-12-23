@@ -1,4 +1,4 @@
-"""Run srfdis96 and srfdrr96 or srfdrl96 on a layered model."""
+"""Run srfdis96, srfdrr96 and srfdrl96 on a layered model, sacmft96 on a record."""
 
 from __future__ import annotations
 
@@ -7,9 +7,9 @@ from itertools import pairwise
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 from scipy.io import FortranFile
 
+from seis.surface.core import _mode_table
 from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
 from seis.test.reference.hspec96.core import _model96
@@ -103,7 +103,7 @@ def dispersion(
     velocity_step: float = 5.0,
     workdir: str | os.PathLike | None = None,
     timeout: float | None = 60.0,
-) -> xr.Dataset:
+) -> pd.DataFrame:
     """
     The phase velocities of srfdis96 alone, as `seis.surface.dispersion()`.
 
@@ -133,19 +133,16 @@ def dispersion(
 
     Returns
     -------
-    xarray.Dataset
-        ``phase_velocity`` (m/s) on ``(mode, period)``.
+    pandas.DataFrame
+        As `seis.surface.dispersion()`, of phase velocities.
     """
     periods = np.asarray(periods, dtype=np.float64)
     args = (velocity_model, periods, wave, n_modes, spherical, (velocity_step, 0.0))
     with working_directory(workdir) as wd:
         _, modes = _modes(wd, *args, False, timeout)
     c = np.where(modes["exists"], 1000.0 * modes["velocity"][:, 0], np.nan)
-    return xr.Dataset(
-        {"phase_velocity": (("mode", "period"), c.reshape(n_modes, -1))},
-        coords={"mode": np.arange(n_modes), "period": periods},
-        attrs={"wave": wave, "spherical": spherical},
-    )
+    out = {"phase_velocity": c.reshape(n_modes, -1)}
+    return _mode_table(out, periods, None, wave=wave, spherical=spherical)
 
 
 def sensitivity(
@@ -159,7 +156,7 @@ def sensitivity(
     period_step: float = 0.005,
     workdir: str | os.PathLike | None = None,
     timeout: float | None = 60.0,
-) -> xr.Dataset:
+) -> pd.DataFrame:
     """
     What srfdis96 and srfdrr96 or srfdrl96 give for a model, as
     `seis.surface.sensitivity()` (without the derivatives to the density,
@@ -192,7 +189,7 @@ def sensitivity(
 
     Returns
     -------
-    xarray.Dataset
+    pandas.DataFrame
         As `seis.surface.sensitivity()`.
     """
     periods = np.asarray(periods, dtype=np.float64)
@@ -209,13 +206,88 @@ def sensitivity(
     out |= {k: v for k, v in both.items() if "group" in k}
     for of in ("phase", "group"):
         out[f"{of}_velocity"] *= 1000.0
-    dims = ("mode", "period", "depth")
-    return xr.Dataset(
-        {k: (dims[: v.ndim], v) for k, v in out.items()},
-        coords={
-            "mode": np.arange(n_modes),
-            "period": periods,
-            "depth": velocity_model["top"].to_numpy(),
-        },
-        attrs={"wave": wave, "spherical": spherical},
+    depth = velocity_model["top"].to_numpy()
+    return _mode_table(out, periods, depth, wave=wave, spherical=spherical)
+
+
+#: Places of numbers in the header of a SAC file: 70 floats, 40 integers and
+#: 192 characters, and -12345 where there is nothing.
+_FLOATS = {"DELTA": 0, "B": 5, "E": 6, "O": 7, "DIST": 50}
+_INTEGERS = {"NVHDR": 6, "NPTS": 9, "IFTYPE": 15, "LEVEN": 35}
+
+
+def multiple_filter(
+    data,
+    step: float,
+    distance: float,
+    *,
+    start: float = 0.0,
+    wave: str = "rayleigh",
+    periods: tuple[float, float],
+    velocities: tuple[float, float] = (2000.0, 5000.0),
+    alpha: float = 50.0,
+    phase: bool = False,
+    workdir: str | os.PathLike | None = None,
+    timeout: float | None = 60.0,
+) -> pd.DataFrame:
+    """
+    The largest envelopes of a record after the filters of sacmft96.
+
+    Parameters
+    ----------
+    data : array_like
+        The record, at most 64,000 samples.
+    step : float
+        The time (s) from one sample to the next.
+    distance : float
+        The distance (m) from the source.
+    start : float, default 0.0
+        The time (s) of the first sample after the source.
+    wave : str, default "rayleigh"
+        ``"rayleigh"`` or ``"love"`` (a name in the output, no more).
+    periods, velocities : tuple of float
+        The least and the largest period (s) and group velocity (m/s).
+    alpha : float, default 50.0
+        The width of the filters (``-a0``).
+    phase : bool, default False
+        Whether to give the phase velocities of a correlation of noise
+        (``-PH``), a row for each number of cycles, instead of the group
+        velocities.
+    workdir : path, optional
+        Keep the files of the run there.
+    timeout : float, optional
+        Seconds for the run.
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``period`` (s, of the filter), ``instantaneous_period`` (s),
+        ``velocity`` and ``uncertainty`` (m/s) and ``amplitude``, largest
+        amplitude first for each period.
+    """
+    data = np.asarray(data, dtype=_REAL)
+    floats, integers = np.full(70, -12345.0, _REAL), np.full(40, -12345, _INT)
+    values = {"DELTA": step, "B": start, "O": 0.0, "DIST": distance / 1000.0}
+    values["E"] = start + step * (len(data) - 1)
+    for name, value in values.items():
+        floats[_FLOATS[name]] = value
+    for name, value in {"NVHDR": 6, "NPTS": len(data), "IFTYPE": 1, "LEVEN": 1}.items():
+        integers[_INTEGERS[name]] = value
+    slowest, fastest = (f"{v / 1000.0:.5f}" for v in velocities)
+    arguments = ["-f", "a.sac", "-R" if wave == "rayleigh" else "-L"]
+    arguments += ["-PMIN", f"{periods[0]:g}", "-PMAX", f"{periods[1]:g}"]
+    arguments += ["-VMIN", slowest, "-VMAX", fastest, "-a0", f"{alpha:g}"]
+    with working_directory(workdir) as wd:
+        (wd / "a.sac").write_bytes(
+            floats.tobytes() + integers.tobytes() + b"-12345  " * 24 + data.tobytes()
+        )
+        arguments += ["-PH"] if phase else []
+        run_program("sacmft96", arguments, cwd=wd, timeout=timeout)
+        text = (wd / ("phv96.disp" if phase else "mft96.disp")).read_text()
+    rows = [line.split() for line in text.splitlines()]
+    names = {4: "period", 16: "instantaneous_period", 5: "velocity"}
+    names |= {6: "uncertainty", 9: "amplitude"}
+    table = pd.DataFrame({n: [float(r[k]) for r in rows] for k, n in names.items()})
+    return table.assign(
+        velocity=1000.0 * table.velocity, uncertainty=1000.0 * table.uncertainty
     )

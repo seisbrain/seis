@@ -18,11 +18,10 @@ from hash_helpers import (
     true_origins,
 )
 from obspy.core.event import OriginUncertainty
-from shared import requires_reference, rotation
+from shared import make_synthetic, requires_reference, rotation
 
 from seis.core import to_obspy
 from seis.core._params import Defaults
-from seis.examples import make_synthetic
 from seis.source import double_couple_tensor
 from seis.source.hash import DEFAULTS, focal_mechanisms, focal_mechanisms_arrays
 from seis.source.hash import io as hio

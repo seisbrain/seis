@@ -16,16 +16,14 @@ from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.select import (
     NSLC,
+    _located_origins,
     first_picks,
     join_stations,
     phase_picks,
     timed_picks,
-    usable_origins,
 )
 from seis.core.stations import at_sea_level, channel_table, receiver_elevation
-from seis.core.velocity import check_layered_model, require_1d
 from seis.warnings import (
-    EventSkippedWarning,
     MissingStationWarning,
     MissingWaveformWarning,
 )
@@ -37,29 +35,9 @@ PROGRAM = "source"
 NS = 1_000_000_000
 
 
-def checked_model(velocity_model) -> pd.DataFrame:
-    """A 1D velocity model, from a table or a file path."""
-    from seis.io import as_velocity_model
-
-    only_1d = "use a 1D model of the source region"
-    model = as_velocity_model(velocity_model, program="seis.source", only_1d=only_1d)
-    require_1d(model, "seis.source", only_1d)
-    return check_layered_model(model)
-
-
 def origins(tables: T.EventTables) -> pd.DataFrame:
-    """
-    The reference origin of each event (`usable_origins()`) with a
-    time, latitude, longitude and depth (m), indexed by event id; the
-    others are left out with one `EventSkippedWarning`.
-    """
-    ref, usable, _ = usable_origins(tables)
-    _warn.warn_events(
-        EventSkippedWarning,
-        "have no reference origin with a time, position and depth",
-        ref.loc[~usable, "event_id"],
-    )
-    return ref[usable].set_index("event_id", drop=False)
+    """The usable origins of the events (`_located_origins()`), by event id."""
+    return _located_origins(tables).set_index("event_id", drop=False)
 
 
 def station_picks(tables: T.EventTables, refs: pd.DataFrame) -> pd.DataFrame:

@@ -10,7 +10,6 @@ A patch can hold several stations and channels, one row each: where the records 
 
 ```{python}
 import numpy as np
-import obspy
 import seis
 
 rng = np.random.default_rng(0)
@@ -48,7 +47,7 @@ seis.Patch(
 )
 ```
 
-Each dimension has a coordinate of its name; other coordinates name the dimension they lie along, as `depth` does. `seis.get_coord` keeps evenly spaced labels as their start and exact step, so times do not drift; it also takes the labels themselves, as for `distance` here. The step of times is in seconds: `step=1` is 1 s, where DASCore's `get_coord` takes the integer 1 as 1 ns.
+Each dimension has a coordinate of its name; other coordinates name the dimension they lie along, as `depth` does. If a patch has ids (`seed_id`) and no codes, seis reads the codes from the ids; only `write()` needs the codes themselves. `seis.get_coord` keeps evenly spaced labels as their start and exact step, so times do not drift; it also takes the labels themselves, as for `distance` here. The step of times is in seconds: `step=1` is 1 s, where DASCore's `get_coord` takes the integer 1 as 1 ns.
 
 ::: {.callout-important}
 ## A patch reads your array, it does not copy it
@@ -149,6 +148,8 @@ print(spectra.dims, spectra.shape)
 Each channel's response is found in the inventory by its codes, at the start of the patch.
 
 ```{python}
+import obspy
+
 recorded = seis.Patch.from_obspy(obspy.read())
 velocity = recorded.remove_response(
     obspy.read_inventory(), output="VEL", pre_filt=(0.05, 0.1, 30, 35)
@@ -288,6 +289,6 @@ print(seis.spool(stream))        # ObsPy objects and DASCore patches and spools
 print(seis.Patch.from_xarray(array) == patch)
 ```
 
-`patch.to_dascore()` and `spool.to_dascore()` give DASCore's objects over the same samples, for its plots and the rest of its processing; `seis.Patch.from_dascore(p)` and `seis.spool(p)` bring them back. They need `pip install "dascore>=1.0.0b1"`.
+`patch.to_xarray()` needs `pip install xarray`. `patch.to_dascore()` and `spool.to_dascore()` give DASCore's objects over the same samples, for its plots and the rest of its processing; `seis.Patch.from_dascore(p)` and `seis.spool(p)` bring them back. They need `pip install "dascore>=1.0.0b1"`.
 
 All parameters: the [API reference](../reference/index.qmd).

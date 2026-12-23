@@ -18,8 +18,8 @@ Background on `seis.surface`; to use it, see [Surface waves](../user-guide/surfa
 | which velocities are modes, and their numbers | Wittrick and Williams's count [@wittrick1971], written for seis |
 | the derivatives of the phase velocity | the period equation differentiated [@novotny1970; @cercato2007], written for seis |
 | the group velocity and its derivatives | the same, along the dispersion curve; Rodi and others give the relation [@rodi1975] |
-
 | the inversion of dispersion curves | least squares with a covariance over depth [@valentine2020], written for seis in Python |
+| curves measured from records | multiple filter analysis [@dziewonski1969; @herrmann1973], written for seis in Python; `sacmft96` does the same |
 | the P velocity and density of `vp_rule="brocher"` | Brocher's equations 9 and 1 [@brocher2005] |
 
 : What comes from where {tbl-colwidths="[40,60]"}
@@ -36,6 +36,53 @@ The period equation $F(c, \omega, p) = 0$ holds as a property $p$ of a layer cha
 
 A mode must be slower than the S waves of the half-space. A faster wave loses energy downward and is no mode, so its velocity is NaN.
 
+## Measuring a curve
+
+`measure_dispersion()` passes a record through narrow filters, one after the other. The largest envelope behind each filter is where the wave group of that period arrives, and the distance over that time is the group velocity [@dziewonski1969].
+
+**The filters** are $e^{-\alpha (f/f_k - 1)^2}$, with a width of $1/\sqrt{2\alpha}$ of their frequency $f_k$: 10 % with the default $\alpha = 50$. They are 0.4 widths apart. A record's spectrum is seldom flat, so what passes a filter has another mean frequency than the filter. The period is therefore measured on the wave at the envelope's maximum and not taken from the filter. The velocities at the periods asked for are interpolated.
+
+**Which maximum.** The curve starts at the strongest one at the longest period, where higher modes are weakest, or nearest to `start`. From there it goes on to the nearest maximum behind the next filter, in both directions, until that is further away than the envelope is wide. If this gives no curve, the strongest maximum at the next shorter period is tried, and so on.
+
+**One wave or two.** The envelope of a single wave group behind a filter of width $\beta$ (rad/s) has the width $\tau$ with $(\beta\tau)^2 = 1 + (\beta^2\, dt/d\omega)^2$, where $t(\omega)$ is the arrival time along the curve. Where two modes overlap, or the source sends out next to nothing, the envelope is wider or narrower. If $(\beta\tau)^2$ is more than 30 % off, the curve ends one filter width before. A smaller difference counts in the uncertainty.
+
+**The width of the filter** moves the maximum by $\frac{1}{4}\beta^2\, d^2t/d\omega^2$, as it averages the arrival times over its band [@levshin1992]. That is computed from the curve and taken out, and counts in the uncertainty in full.
+
+**Phase velocities** come from correlations, whose phase at zero lag is known. With $\varphi$ the phase of the filtered correlation at the maximum,
+
+$$k r = \omega t - \varphi + \frac{\pi}{4} - \frac{1}{2}\arctan\!\left(\beta^2 \frac{dt}{d\omega}\right) + 2\pi N.$$
+
+The $\pi/4$ is that of a wave from sources all around the two stations [@bensen2007; @lin2008], and the arctangent is the turn that a dispersive wave gets from the filter. $N$ is one number for the curve: from filter to filter the phase must change as the arrival time says, which leaves a single $N$ to be chosen at the longest period.
+
+**The uncertainty** is the root of a sum of squares:
+
+| Part | Size |
+|---|---|
+| noise, or another wave with a share $s$ of the amplitude | $s\,\beta\tau^2/\sqrt{2}$ in time and $s$ in phase, with $s$ the larger of 1/`snr` and what the envelope's width says |
+| the filter's width | the whole correction |
+| the source of an earthquake | 0.1 period |
+
+: What `uncertainty` holds {tbl-colwidths="[45,55]"}
+
+The noise is the louder of what is before and after the velocities searched, from the median of the envelope there.
+
+### How true the stated uncertainties are {#measured-uncertainties}
+
+**Earthquakes:** 10,957 velocities at periods from 6 to 50 s were measured on synthetic seismograms (`seis.greens.hspec96`) for random mechanisms at depths of 4 to 24 km, with noise of 0, 1 and 3 % of the largest amplitude. 84 % are within the stated uncertainty of the model's curve, 96 % within twice and 98 % within three times; the median stated is 1.0 %. The 0.1 period for the source was chosen on seismograms of this kind.
+
+| Distance | 200 km | 350 km | 500 km | 800 km | 1200 km |
+|---|---|---|---|---|---|
+| within 1 | 74 % | 82 % | 85 % | 87 % | 86 % |
+| within 2 | 93 % | 96 % | 96 % | 96 % | 96 % |
+
+: Share of velocities within the stated uncertainty and twice that {tbl-colwidths="[25,15,15,15,15,15]"}
+
+The rest are mostly near the zeros of the source's radiation, where the phase of the source changes quickly with the period. No single record shows this; other earthquakes do.
+
+**Correlations** of noise from 2000 sources all around, with noise of 2, 5 and 10 % added, at 200 to 800 km: the root mean square of true over stated error is 0.9 to 1.0 for group and 0.9 to 1.1 for phase velocities. The ratios stay below 1 when the sources are 70 % stronger than average on one side and as much weaker on the other.
+
+They are too small when the noise comes from few places. With 3000 sources at random azimuths the ratio is 1.2 for group and 1.8 for phase velocities, with 300 it is 1.3 and 2.2. The errors are still small then (the median is 0.4 % and 0.07 % with 3000), but the correlation can't tell how large they are.
+
 ## The inversion
 
 `invert_dispersion()` looks for the $m = \ln V_S$ of the layers with the smallest
@@ -50,7 +97,7 @@ The first term is the misfit of the data $d$ with uncertainties $\sigma$. The se
 
 **The steps** are Gauss-Newton steps, damped as Levenberg and Marquardt do where one doesn't lower the sum. The data count less at first, by the misfit of the start model, and twice as much at each step until they have their full weight. This changes the path, not the sum. The steps end when a full one would lower the sum by less than 1e-6. They also end when ten together lowered it by less than 1e-4, if a full one would lower it by less than 0.01, which is a tenth of an uncertainty away. If neither comes within `max_iterations`, or no step lowers the sum, a `PoorFitWarning` says so. Data of a mode that the model doesn't have are left out until it has it, and a step that loses one is not taken.
 
-**The uncertainties** are $V_S$ times the square root of the diagonal of $(G^T G + C^{-1})^{-1}$, with $G$ the derivatives of the weighted predictions to $\ln V_S$ at the answer. The resolution is that matrix times $G^T G$.
+**The uncertainties** are $V_S$ times the square root of the diagonal of $(G^T G + C^{-1})^{-1}$, with $G$ the derivatives of the weighted predictions to $\ln V_S$ at the answer. The resolution matrix is that matrix times $G^T G$: its row for a layer (`resolution`) holds the percent by which the layer's velocity changes for 1 % in each layer of the earth. `vs_resolution` is $1 - (\sigma/\sigma_0)^2$, with the standard deviations of $\ln V_S$ after and before. For layers whose errors are independent it is the diagonal of the matrix. Here neighbours share what the data say, so the diagonal is small where layers are thin: in the guide's example, between 12 and 52 km, it is 0.12 to 0.29 and `vs_resolution` 0.68 to 0.87.
 
 ### How far to trust the uncertainties
 
@@ -85,6 +132,12 @@ So start from more than one model, and take a sharp boundary that you know of as
 
 **The inversion** is not a port of `surf96`. The manual of Computer Programs in Seismology [@herrmann2002inversion, chapter 2] describes damped least squares: each step is damped, and the differences between adjacent layers may be weighed. The damping then holds a model back at each step but not in the end, so the answer depends on the number of steps: in one test Vs moved by up to 358 m/s between steps 5 and 80 at the same misfit. How smooth the model is depends on how its layers are cut. The results of the two were not compared, as they minimise different things.
 
+**Measured curves.** `sacmft96` writes the ten largest envelopes at each period and leaves the choice to the user, who picks a curve on the plot of `do_mft`. seis follows one and says where it ends. The other differences:
+
+- **The width of the filter** is corrected for. On noise-free Love waves at 900 km, seis's group velocities are off by 1.6 m/s on average and those of `sacmft96` by 2.3 m/s.
+- **Filters** of `sacmft96` end where they are $e^{-\pi}$ of their peak. seis's have no end.
+- **Two slips.** `sacmft96` gives arrival times half a sample early, as it takes the difference of two samples for the slope at the first. Its phases are up to a sample off, as it swaps the weights of the two samples between which it interpolates. Both shrink with the sampling interval: at 1 Hz and 500 km, half a sample is 0.3 % of 3 km/s.
+
 **Modes the original misses.** `srfdis96` raises the velocity in steps, of 5 m/s in `surf96`, until the period equation changes its sign. Two modes within one step change it twice, and it misses both. The modes above them then come out under the wrong numbers.
 
 Take Love waves in a crust with two slow layers alike (S velocities of 2.8 km/s at 4 to 8 km and at 20 to 24 km). At a period of 0.5 s each layer guides a mode, and the two are less than 5 m/s apart, so `srfdis96` steps over both. It starts the search at each period from the velocity at the period before, so it stays on the wrong mode for the rest of the curve:
@@ -115,6 +168,19 @@ A finite-element model of the same layers, which shares no code with seis, has o
 
 **The inversion** is compared with SciPy's `least_squares`, given the same sum. For 354 random problems (24 layers, 64 data, the earth drawn as the start model's uncertainty says), both end at the same minimum in 353 and seis lower in one. Vs then agrees to 0.04 of its uncertainty, and the uncertainties to 0.4 %. For the 960 harder runs above, both end at the same minimum in 860, seis lower in 71 and SciPy in 29. Started from seis's answers, SciPy moves no Vs by more than 0.05 of its uncertainty, but for the 24 runs that warned of an early end.
 
+**Measured curves** are compared with those of the model of synthetic seismograms and of correlations of simulated noise, and with `sacmft96` on the same records. After seis's filters are ended where `sacmft96` ends its own, and for samples every 0.05 s, their arrival times agree to 0.02 s and their periods to 0.1 %.
+
+**On real records** there is no truth, but a published model of the central United States [@herrmann2011] to compare with. It is for the region and not for a path, so differences of a few percent are to be expected. The table has two earthquakes at 9 periods from 8 to 40 s, with stations of the US network 510 to 1380 km away:
+
+| | stations | Rayleigh waves | Love waves | difference, median | largest |
+|---|---|---|---|---|---|
+| Mineral, Virginia, 2011 (Mw 5.8, a thrust) | 9 | 69 of 81 periods | 75 of 81 | 1.3 % | 6.7 % |
+| Mount Carmel, Illinois, 2008 (Mw 5.2, strike-slip) | 5 | 13 of 45 | 42 of 45 | 1.3 % | 12.5 % |
+
+: Measured group velocities against the model of the region {tbl-colwidths="[34,10,18,14,14,10]"}
+
+Most Rayleigh curves of the strike-slip earthquake end early because the envelope isn't that of a single wave. In synthetic seismograms that happens near a zero of the source's radiation; whether it is the reason here was not checked. The 12.5 % is a velocity at 40 s with an uncertainty of 7 %. The example of the guide (COWI, 1300 km) is one of the stations that fit best: all its velocities are within 3 %, and half within 1 %.
+
 The tests also check that known models come back, that errors are as large as stated when the earth is drawn as the start model's uncertainty says, and that layers out of reach stay as they were.
 
 ## Speed
@@ -130,11 +196,15 @@ Rayleigh waves, 5 modes at 50 periods, on one thread and with every core of a 24
 
 The original's times include starting its processes and reading and writing its files, about 0.7 ms each. `seis benchmark --program surface` repeats the comparison.
 
+`measure_dispersion()` takes 3 ms for a record of 34 minutes at 1 Hz (12 periods from 6 to 40 s), and 6 ms for one of an hour at 20 Hz. `sacmft96` takes 5 ms for the first, with its files. Records are measured one after the other, so memory doesn't grow with their number.
+
 ## Limits
 
 - The model is elastic. Attenuation changes velocities a little with the period (the originals ignore it too).
 - Layers are isotropic and constant. Velocities that change with depth are cut into thin layers.
 - Water can only be on top, and not at all in an inversion.
+- Curves are measured for the fundamental mode only. Phase velocities come from correlations and not from earthquakes, whose own phase is not known, nor from pairs of stations on the path of an earthquake.
+- A measured curve needs a wave that arrives apart from others. Two modes that overlap end it: in one test with the first higher mode five times as large, the curve was whole at 1200 km, and at 500 km lacked the periods where the two overlap.
 - The inversion finds the Vs of layers at fixed depths. It doesn't move interfaces, and has no attenuation or receiver functions.
 - Where the first two modes nearly touch (phase velocities less than about 3 % apart), a velocity changes abruptly with the model. The inversion then moves slowly and can stop too early; it warns.
 - On a sphere each layer is flattened as one, which is coarse for a thick layer. In a crust over a uniform upper mantle, a mantle cut into layers of 50 km gives phase velocities good to 0.04 %, of 100 km to 0.15 %, and one layer of 400 km to 1.5 %.
@@ -143,4 +213,4 @@ The original's times include starting its processes and reading and writing its 
 
 ## Licence
 
-Computer Programs in Seismology is under the MIT licence; the notice is in `crates/seis-surface/LICENSE-CPS`. The crate, as the rest of seis, is GPL-3.0-only.
+Computer Programs in Seismology is under the MIT licence; the notice is in `crates/seis-surface/LICENSE-CPS`. The crate, as the rest of seis, is GPL-3.0-only. `sacmft96` serves as an oracle for the tests only: `vendor/cps` has its source, with routines written for seis in place of those that read SAC files and draw.

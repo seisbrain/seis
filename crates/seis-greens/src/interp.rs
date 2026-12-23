@@ -1,7 +1,7 @@
 //! Interpolation weights on the rectilinear grid of a layered store:
 //! source depth, receiver depth and distance.
 
-use crate::error::{GreensError, Result, finite, invalid};
+use crate::error::{GreensError, Result, invalid};
 
 /// How to interpolate between grid nodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +44,7 @@ pub fn check_axis(values: &[f64], name: &str) -> Result<()> {
     if values.is_empty() {
         return Err(invalid(format!("the {name} axis must not be empty")));
     }
-    finite(values, name)?;
+    seis_check::all_finite(name, values)?;
     if values.windows(2).any(|w| w[1] <= w[0]) {
         return Err(invalid(format!("the {name} axis must increase strictly")));
     }

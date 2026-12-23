@@ -9,8 +9,18 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
-from source_helpers import FC, MW, T_STAR, dataset, s_fits, s_spectra
+from source_helpers import (
+    FC,
+    MW,
+    T_STAR,
+    dataset,
+    labels,
+    s_fits,
+    s_spectra,
+    with_coords,
+)
 
+import seis
 from seis import source
 from seis.core import tables as T
 from seis.core import to_obspy
@@ -309,20 +319,24 @@ def test_energy_below_the_noise_has_its_own_status_and_warning():
     energy status 3, one warning naming the fit, and the energy averages
     without it."""
     d = dataset()
-    spec = s_spectra().copy(deep=True)
-    k = int(np.flatnonzero(spec.combined.values & (spec.station == "S002").values)[0])
-    spec["noise"][k] = 2 * spec["signal"][k]  # the fit weights are unchanged
+    spec = s_spectra()
+    k = np.flatnonzero(
+        spec.get_array("combined") & (labels(spec, "station") == "S002")
+    )[0]
+    noise = spec.get_array("noise").copy()
+    noise[k] = 2 * spec.data[k]  # the fit weights are unchanged
+    spec = with_coords(spec, noise=(spec.dims, noise))
+    event = labels(spec, "event_id")[k]
     message = r"1 fits.*XX\.S002\.\.HHH \(energy status 3\)"
     with pytest.warns(EnergyFailedWarning, match=message):
         fits = source.fit_spectra(d.catalog, d.inventory, d.model, spec)
-    lost = (fits.station == "S002") & (fits.event_id == spec.event_id.values[k])
+    lost = (fits.station == "S002") & (fits.event_id == event)
     assert (fits.status == 0).all()
     assert (fits.energy_status[lost] == 3).all()
     assert (fits.energy_status[~lost] == 0).all()
     assert fits[lost][["energy", "me", "apparent_stress"]].isna().all().all()
     np.testing.assert_array_equal(fits.mw, s_fits().mw)
     par = source.source_parameters(fits).set_index("event_id")
-    event = spec.event_id.values[k]
     assert par.energy_count[event] == 7 and par.mw_count[event] == 8
     assert dict(source.ENERGY_STATUS)[3].startswith("not positive")
 
@@ -373,7 +387,6 @@ def test_missing_station_coordinates_warn():
 @pytest.mark.parametrize(
     ("spec", "kw", "match"),
     [
-        (xr_empty := None, {}, "Dataset of spectra"),
         ("no_phase", {}, "phase"),
         ("ok", dict(density=0.0), "density"),
         ("ok", dict(free_surface=-1.0), "free_surface"),
@@ -383,19 +396,17 @@ def test_missing_station_coordinates_warn():
     ],
 )
 def test_bad_fit_inputs(spec, kw, match):
-    import xarray as xr
-
     d = dataset()
     spectra = {
-        None: xr.Dataset(),
-        "no_phase": s_spectra().assign_attrs(phase=None),
+        "no_phase": s_spectra().update_attrs(phase=None),
         "ok": s_spectra(),
     }[spec]
     with pytest.raises(ValueError, match=match):
         source.fit_spectra(d.catalog, d.inventory, d.model, spectra, **kw)
     with pytest.raises(TypeError, match="phase"):
         source.fit_spectra(d.catalog, d.inventory, d.model, s_spectra(), phase="P")
-    assert xr_empty is None
+    with pytest.raises(TypeError, match=r"seis\.source\.spectra\(\) gives, not ndarr"):
+        source.fit_spectra(d.catalog, d.inventory, d.model, s_spectra().data)
 
 
 def test_fit_spectra_read_the_dims_by_name():
@@ -404,14 +415,28 @@ def test_fit_spectra_read_the_dims_by_name():
     naming it."""
     d = dataset()
     spec = s_spectra()
+
+    def fit(spectra):
+        return source.fit_spectra(d.catalog, d.inventory, d.model, spectra)
+
     flipped = spec.transpose("frequency", "spectrum")
-    fits = source.fit_spectra(d.catalog, d.inventory, d.model, flipped)
-    pd.testing.assert_frame_equal(fits, s_fits())
-    with pytest.raises(ValueError, match="no 'network'"):
-        source.fit_spectra(d.catalog, d.inventory, d.model, spec.drop_vars("network"))
-    renamed = spec.rename_dims(frequency="f")
-    with pytest.raises(ValueError, match=r"spectra\['signal'\] must have the dims"):
-        source.fit_spectra(d.catalog, d.inventory, d.model, renamed)
+    pd.testing.assert_frame_equal(fit(flipped), s_fits())
+    with pytest.raises(ValueError, match="coordinate 'network' along spectrum, as"):
+        fit(with_coords(spec, network=None))
+    weight = spec.get_array("weight")[0]
+    with pytest.raises(ValueError, match="'weight' along spectrum and frequency, as"):
+        fit(with_coords(spec, weight=("frequency", weight)))
+    with pytest.raises(ValueError, match=r"not \['spectrum', 'f'\]"):
+        fit(seis.Patch(spec.data, None, ("spectrum", "f"), {"phase": "S"}))
+
+
+def test_some_of_the_spectra_are_fitted_as_among_all():
+    d = dataset()
+    some = s_spectra().select(station="S00[1-3]", frequency=(0.0, 100.0))
+    fits = source.fit_spectra(d.catalog, d.inventory, d.model, some)
+    want = s_fits()[s_fits().station.isin(["S001", "S002", "S003"])]
+    assert len(fits) == 2 * 3
+    pd.testing.assert_frame_equal(fits, want.reset_index(drop=True))
 
 
 def test_spectral_magnitudes():

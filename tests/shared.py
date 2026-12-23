@@ -35,6 +35,8 @@ from obspy.core.event import Catalog
 from seis import Spool, examples
 from seis.core import _lanes
 from seis.core.grid import geometry
+from seis.core.tables import to_catalog
+from seis.core.times import to_utcdatetimes
 from seis.test.reference._programs import PROGRAMS, available_programs
 from seis.test.reference.pyocto import VERSION as PYOCTO_VERSION
 
@@ -62,7 +64,7 @@ def env_flag(name: str) -> bool:
     """
     Whether the environment switch ``name`` (``SEIS_SLOW_TESTS``,
     ``SEIS_GOLDEN_EXACT``, ...) is on. One rule for every switch, the same
-    as ``seis_core::env::flag`` in Rust: off when unset, empty, ``0``,
+    as ``seis_testsupport::env::flag`` in Rust: off when unset, empty, ``0``,
     ``false``, ``no`` or ``off``; on for ``1``, ``true``, ``yes`` or ``on``
     (case-insensitive, surrounding ASCII whitespace ignored); any other value
     raises ``ValueError``, so a misspelled switch cannot silently skip.
@@ -328,9 +330,32 @@ def restated(traces, **changes):
     return out
 
 
+def of_obspy(example):
+    """An example of `seis.examples` with its catalog (frozen), stations and
+    true times as ObsPy's objects, for the tests of what the programs make of
+    those."""
+    example.catalog = to_catalog(example.catalog)
+    example.inventory = example.inventory.to_obspy()
+    if "time" in example.truth:
+        times = to_utcdatetimes(example.truth["time"])
+        example.truth = example.truth.assign(time=times)
+    return example
+
+
+def load(name: str = "synthetic"):
+    """`of_obspy()` of `seis.examples.load()`."""
+    return of_obspy(examples.load(name))
+
+
+def make_synthetic(*args, **kwargs):
+    """`of_obspy()` of `seis.examples.make_synthetic()`."""
+    return of_obspy(examples.make_synthetic(*args, **kwargs))
+
+
 def source_example(*args, **kwargs):
-    """`seis.examples.make_source()`, with its records as a ``stream`` too."""
-    data = examples.make_source(*args, **kwargs)
+    """`of_obspy()` of `seis.examples.make_source()`, with its records as a
+    ``stream`` too."""
+    data = of_obspy(examples.make_source(*args, **kwargs))
     data.stream = data.waveforms.to_obspy()
     return data
 
@@ -785,6 +810,12 @@ def assert_mapped(array: np.ndarray, mapped: bool = True) -> None:
         first, last = (int(n, 16) for n in line.split()[0].split("-"))
         if first <= address < last:
             assert line.rstrip().endswith(".buf") == mapped, line
+
+
+def node_grid(table: pd.DataFrame, phase: str, column: str = "time") -> pd.DataFrame:
+    """A column of a phase of a travel-time table, distances by depths."""
+    rows = table[table["phase"] == phase]
+    return rows.pivot(index="distance", columns="depth", values=column)
 
 
 def layers_dataset(model: pd.DataFrame) -> xr.Dataset:

@@ -271,7 +271,8 @@ def test_no_waveforms():
             getattr(seis.Spool([spectrum]), name)()
 
 
-def test_a_station_that_goes_on_alone():
+@pytest.mark.parametrize("ids_alone", [False, True])
+def test_a_station_that_goes_on_alone(ids_alone):
     """Stations A and B, then B alone: B is whole, though its row changes."""
     patches = [
         seis.Patch.from_timeseries(
@@ -285,7 +286,16 @@ def test_a_station_that_goes_on_alone():
             (["XX.B..HHZ"], [1000], 300),
         ]
     ]
-    a, b = seis.spool(patches).chunk(time=None)
+    if ids_alone:  # (without the coordinates of the codes)
+        patches = [
+            seis.Patch(p.data, {k: p.coords[k] for k in p.dims}, p.dims)
+            for p in patches
+        ]
+        assert "station" not in patches[0].coords
+    files = seis.spool(patches)
+    assert files.get_channels()["station"].tolist() == ["A", "B"]
+    assert len(files.get_gaps()) == 0
+    a, b = files.chunk(time=None)
     for patch, name, samples in ((a, "XX.A..HHZ", 300), (b, "XX.B..HHZ", 600)):
         assert patch.get_array("seed_id").to_pylist() == [name]
         assert np.array_equal(patch.data[0], np.arange(samples) + 1000 * (patch is b))

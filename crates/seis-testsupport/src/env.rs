@@ -76,7 +76,7 @@ mod tests {
 
     #[test]
     fn flag_of_the_environment() {
-        assert!(!flag("SEIS_CORE_ENV_TEST_NEVER_SET"));
+        assert!(!flag("SEIS_ENV_TEST_NEVER_SET"));
         assert!(flag_value("X", Ok("yes".into())));
         assert!(!flag_value("X", Err(VarError::NotPresent)));
         let bad = std::panic::catch_unwind(|| flag_value("X", Ok("maybe".into())));

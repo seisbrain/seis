@@ -7,6 +7,7 @@
 //! cross-correlation does) and interpolates with a Lanczos kernel
 //! (a = 20); upsampling and shifts interpolate only.
 
+use seis_check::positive;
 use seis_waveform::butterworth::Filter;
 pub use seis_waveform::resample::LANCZOS_A;
 use seis_waveform::resample::interpolate;
@@ -89,9 +90,8 @@ pub fn lead_needed(dt_in: f64, dt_out: f64) -> usize {
 /// samples before its first sample to `lead` after its last sample's
 /// time (see [`lead_needed`]).
 pub fn resample(data: &[f64], last: f64, dt_in: f64, dt_out: f64, lead: usize) -> Result<Vec<f64>> {
-    if !(dt_in.is_finite() && dt_in > 0.0 && dt_out.is_finite() && dt_out > 0.0) {
-        return Err(invalid("sampling intervals must be positive and finite"));
-    }
+    positive("the sampling interval", dt_in)?;
+    positive("the new sampling interval", dt_out)?;
     let ratio = dt_out / dt_in;
     if !(1.0 / MAX_RATIO..=MAX_RATIO).contains(&ratio) {
         return Err(invalid(format!(

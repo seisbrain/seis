@@ -21,10 +21,9 @@ import numpy as np
 import pandas as pd
 import pytest
 from obspy.geodetics import gps2dist_azimuth
-from shared import requires_reference
+from shared import make_synthetic, requires_reference
 
 from seis.core import to_obspy, velocity
-from seis.examples import make_synthetic
 from seis.locate.hypoinverse import locate, origin_table
 from seis.test.reference.hypoinverse import locate as reference
 

@@ -19,10 +19,11 @@
 
 use ndarray::{Array3, ArrayView1, ArrayView2, ArrayView3};
 use rayon::prelude::*;
+use seis_check::{finite, positive};
 
 use crate::basis::{COMPONENTS, Force, N_SLOTS, Tensor, Weights, force_weights, moment_weights};
 use crate::basis::{ne_to_rt, rt_to_ne};
-use crate::error::{Result, finite, invalid};
+use crate::error::{Result, invalid};
 use crate::resample::{Extended, WHOLE, add_shifted, lead_needed, resample};
 use crate::stf::first_lag;
 
@@ -341,7 +342,7 @@ fn interpolate_resampled(sets: &[Resampled<'_, '_>], corners: &[Corner]) -> Resu
 /// The basis traces at one point: the weighted sum of the traces of
 /// `corners`, resampled to `dt` (see the module docs).
 pub fn interpolate(sets: &[NodeSet<'_>], corners: &[Corner], dt: f64) -> Result<Interpolated> {
-    check_dt(dt)?;
+    positive("the output sampling interval", dt)?;
     for (i, s) in sets.iter().enumerate() {
         check_set(s, i)?;
     }
@@ -350,16 +351,6 @@ pub fn interpolate(sets: &[NodeSet<'_>], corners: &[Corner], dt: f64) -> Result<
         .collect();
     let resampled = resample_sets(sets, &used, dt)?;
     interpolate_resampled(&resampled, corners)
-}
-
-fn check_dt(dt: f64) -> Result<()> {
-    if dt.is_finite() && dt > 0.0 {
-        Ok(())
-    } else {
-        Err(invalid(
-            "the output sampling interval must be positive and finite",
-        ))
-    }
 }
 
 /// `x` (extended by `last`) convolved with `w`: `len(x) + len(w) - 1`
@@ -421,10 +412,9 @@ fn pair_output(
     let source = sources
         .get(pair.source)
         .ok_or_else(|| invalid("a pair names a missing source"))?;
-    finite(
-        &[pair.origin, pair.azimuth, pair.back_azimuth],
-        "origin times and azimuths",
-    )?;
+    finite("the origin time", pair.origin)?;
+    finite("the azimuth", pair.azimuth)?;
+    finite("the back azimuth", pair.back_azimuth)?;
     let basis = interpolate_resampled(sets, &pair.corners)?;
     let mut zrt: [Vec<f64>; 3] = Default::default();
     let mut last = [0.0; 3];
@@ -529,9 +519,7 @@ fn group_output(
         }
     }
     if let Some(back) = group.rotate {
-        if !back.is_finite() {
-            return Err(invalid("back azimuths must be finite"));
-        }
+        finite("the back azimuth", back)?;
         let direction = back + 180.0;
         for k in 0..n {
             let (r, t) = ne_to_rt(data[1][k], data[2][k], direction);
@@ -555,7 +543,7 @@ pub fn synthesize(
     quantity: Quantity,
     n: Option<usize>,
 ) -> Result<Vec<Output>> {
-    check_dt(dt)?;
+    positive("the output sampling interval", dt)?;
     for (i, s) in sets.iter().enumerate() {
         check_set(s, i)?;
     }

@@ -5,9 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
-/// Whether `SEIS_ORACLE` is on ([`seis_core::env::flag`]).
+/// Whether `SEIS_ORACLE` is on ([`seis_testsupport::env::flag`]).
 pub fn require_reference() -> bool {
-    seis_core::env::flag("SEIS_ORACLE")
+    seis_testsupport::env::flag("SEIS_ORACLE")
 }
 
 /// `v`, or None after printing why the test is skipped; panics instead

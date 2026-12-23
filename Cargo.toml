@@ -41,7 +41,7 @@ license = "GPL-3.0-only"
 rust-version = "1.91"
 
 [workspace.dependencies]
-dasrust-core = { git = "https://github.com/DASDAE/dasrust", rev = "d30ef62078bd6a1d8a155de7130265349997c45d", default-features = false, features = ["kernels"] }
+dasrust-core = { git = "https://github.com/DASDAE/dasrust", rev = "ddf6413b842bb77b5c7e8333aa4a6dbeefa4edce", default-features = false, features = ["kernels"] }
 ndarray = "0.17"
 rayon = "1.12"
 thiserror = "2"
@@ -56,3 +56,5 @@ quick-xml = "0.42"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+# The names of the functions are a sixth of the extension; a panic's file and line stay.
+strip = "symbols"

@@ -14,7 +14,6 @@
 //! * [`time`]: civil dates and times (proleptic Gregorian, UTC).
 //! * [`stats`]: median and MAD.
 //! * [`brent`]: Brent's root finder, as SciPy's `brentq`.
-//! * [`env`]: the on/off rule of the environment switches of the tests.
 //! * [`rng`]: the deterministic random number generator.
 //! * [`ray`]: rays through 1D models: `LAYERTRACE`, tables of first
 //!   arrivals from a fan of rays, and first arrivals in constant layers.
@@ -64,7 +63,6 @@
 //! Public License, version 3 (GPL-3.0-only).
 
 pub mod brent;
-pub mod env;
 pub mod frame;
 pub mod geo;
 pub mod geom;

@@ -19,21 +19,19 @@ from seis.core import tables as T
 from seis.core._params import Defaults, reject_unknown
 from seis.core.select import phase_codes
 from seis.core.stations import StationsLike
-from seis.core.velocity import check_layered_model, require_1d
 from seis.locate._relocated import read_arrivals
 from seis.locate.hypodd._catalog import (
     SKIPPED,
-    THREE_D_ALTERNATIVE,
     Inputs,
     catalog_picks,
     checked_differential_times,
+    checked_model,
     collect,
     data_kinds,
     differential_time_columns,
     dt_frame,
     events_input,
     model_columns,
-    model_path,
     results,
 )
 from seis.warnings import LocationFailedWarning, QualityWarning
@@ -307,31 +305,19 @@ def relocate_arrays(
         Cross-correlation differential times (dt.cc): the same with ``dt`` (travel time
         1 minus 2) instead of the travel times, and an optional
         ``origin_time_correction`` (see Notes).
-    phases : str, default "PS"
-        Phases used: "P", "S" or "PS" (IPHA).
-    max_centroid_distance : float, default 150000
-        Largest station distance (m) from the events' centroid (DIST); ``inf`` is no
-        limit, and so is a negative one; 0 keeps no station.
-    min_obs_cc : int, default 0
-        Cross-correlation observations that link a pair into a cluster (OBSCC).
-    min_obs_ct : int, default 8
-        Catalog observations that link a pair into a cluster (OBSCT); with both kinds
-        their sum is used, and 0 turns clustering off.
-    min_pair_station_distance : float, default 0
-        Drop observations at stations nearer (m) to the pair (MINDS).
-    max_pair_station_distance : float, default inf
-        Drop observations at stations farther (m) from the pair (MAXDS); ``inf`` is no
-        limit, and so is one that is not positive.
-    max_azimuthal_gap : float, default inf
-        Drop pairs whose stations leave a larger azimuthal gap (degrees) (MAXGAP);
-        ``inf`` is no limit, and so is one that is not positive.
-    start : str, default "catalog"
-        Start from the "catalog" locations or the cluster "centroid" (ISTART).
+    phases, start : str
+        As in `relocate()`.
+    max_centroid_distance, max_azimuthal_gap : float
+        As in `relocate()`.
+    min_pair_station_distance, max_pair_station_distance : float
+        As in `relocate()`.
+    min_obs_cc, min_obs_ct : int
+        As in `relocate()`.
     solver : str, default "lsqr"
         "svd" (location errors) or "lsqr" (ISOLV); clusters of more than
         ``LIMITS["max_svd_events"]`` events are a ValueError with SVD.
-    remove_airquakes : bool, default True
-        Remove events relocated above the model top; False resets their depth (IAQ).
+    remove_airquakes, lsqr_errors : bool
+        As in `relocate()`.
     iterations : array_like, optional
         (n, 10) array of iteration sets (NITER, WTCCP, WTCCS, WRCC, WDCC, WTCTP, WTCTS,
         WRCT, WDCT, DAMP), as in hypoDD.inp but with the distance cutoffs WDCC and
@@ -341,9 +327,6 @@ def relocate_arrays(
         Relocate only this cluster (1-based; 0 for all) (CID).
     event_ids : array_like, optional
         Relocate only these event ids (ID).
-    lsqr_errors : bool, default False
-        Report LSQR location errors (NaN otherwise); they are not comparable with
-        hypoDD's.
 
     Returns
     -------
@@ -431,7 +414,7 @@ def relocate_arrays(
     ``pd.array(m, dtype="str")`` gives pandas strings, ``m.to_pylist()`` a list and
     ``m[i].as_py()`` one ``str``; a pyarrow scalar never equals a ``str``.
     """
-    velocity_model = model_path(velocity_model)
+    velocity_model = checked_model(velocity_model)
     top, vp, vs = model_columns(velocity_model)
     datum = float(velocity_model["depth"].values[0])
     events = _to_datum(events, "depth", -datum, LIMITS["max_events"])
@@ -579,9 +562,7 @@ def travel_times(
     """
     # (Python names source_depth where source_z was given in its place.)
     reject_unknown("travel_times", kwargs)
-    velocity_model = model_path(velocity_model)
-    require_1d(velocity_model, "HypoDD", THREE_D_ALTERNATIVE)
-    model = check_layered_model(velocity_model)
+    model = checked_model(velocity_model)
     # As given (no dtype conversion, so no copy of an array): the check
     # comes first.
     given = (source_x, source_y, source_depth, receiver_x, receiver_y, receiver_depth)
@@ -873,7 +854,7 @@ def _run(
     arrivals to carry (`read_arrivals()`), after the parameters are
     checked."""
     opt: dict[str, Any] = dict.fromkeys(_KEYWORDS) | options
-    velocity_model = model_path(velocity_model)
+    velocity_model = checked_model(velocity_model)
     table = _check(opt, velocity_model)
     read = keep_picks and read_arrivals(catalog)
     inputs = collect(catalog, stations, read_picks=read)
@@ -1014,8 +995,11 @@ def relocate_tables(
     iterations: Sequence[Sequence[float]] | None = None,
     lsqr_errors: bool | None = None,
 ) -> pd.DataFrame:
-    r"""
+    """
     Relocate events with HypoDD's double-difference method into a table.
+
+    As `relocate()`, which describes the arguments, from an events table or a
+    catalog to a table.
 
     Parameters
     ----------
@@ -1023,50 +1007,26 @@ def relocate_tables(
         The events and their starting locations: an events table with
         ``event_id``, ``time``, ``latitude``, ``longitude`` and ``depth`` (m below
         sea level), as `seis.locate.events_table()` gives it and
-        `seis.locate.growclust.relocate_tables()` takes it, or a catalog (see
-        Notes).
+        `seis.locate.growclust.relocate_tables()` takes it, or a catalog, as for
+        `relocate()`.
     stations : Inventory or DataFrame
-        Station coordinates (see Notes).
+        As in `relocate()`.
     velocity_model : pandas.DataFrame, str or PathLike
-        1D model (`seis.core.velocity.layered_model()`), layer tops in m below
-        sea level, or the path of a 1D model file
-        (`seis.io.as_velocity_model()`); its top is HypoDD's surface.
+        As in `relocate()`.
     differential_times : DataFrame
-        The differential times (`seis.locate.check_differential_times()`): catalog rows
-        (``kind`` "ct", dt.ct; `ph2dt_differential_times()`), cross-correlation
-        rows (``kind`` "cc", dt.cc; `seis.waveform.correlation_differential_times()`)
-        or both (see Notes).
-    phases : str, default "PS"
-        Phases used: "P", "S" or "PS" (IPHA).
-    max_centroid_distance : float, default 150000
-        Largest station distance (m) from the events' centroid (DIST); ``inf`` is no
-        limit, and so is a negative one; 0 keeps no station.
-    min_obs_cc : int, default 0
-        Cross-correlation observations that link a pair into a cluster (OBSCC).
-    min_obs_ct : int, default 8
-        Catalog observations that link a pair into a cluster (OBSCT); with both kinds
-        their sum is used, and 0 turns clustering off.
-    min_pair_station_distance : float, default 0
-        Drop observations at stations nearer (m) to the pair (MINDS).
-    max_pair_station_distance : float, default inf
-        Drop observations at stations farther (m) from the pair (MAXDS); ``inf`` is no
-        limit, and so is one that is not positive.
-    max_azimuthal_gap : float, default inf
-        Drop pairs whose stations leave a larger azimuthal gap (degrees) (MAXGAP);
-        ``inf`` is no limit, and so is one that is not positive.
-    start : str, default "catalog"
-        Start from the "catalog" locations or the cluster "centroid" (ISTART).
-    solver : str, optional
-        "svd" (location errors; at most 200 events) or "lsqr" (ISOLV); by default SVD up
-        to 50 events, else LSQR.
-    remove_airquakes : bool, default True
-        Remove events relocated above the model top; False resets their depth (IAQ).
+        As in `relocate()`.
+    phases, start, solver : str
+        As in `relocate()`.
+    max_centroid_distance, max_azimuthal_gap : float
+        As in `relocate()`.
+    min_pair_station_distance, max_pair_station_distance : float
+        As in `relocate()`.
+    min_obs_cc, min_obs_ct : int
+        As in `relocate()`.
+    remove_airquakes, lsqr_errors : bool
+        As in `relocate()`.
     iterations : array_like, optional
-        Iteration sets, an (n, 10) array (NSET and the iteration lines; see
-        `relocate_arrays()`); by default for the data given.
-    lsqr_errors : bool, default False
-        Report LSQR location errors (NaN otherwise); they are not comparable with
-        hypoDD's.
+        As in `relocate()`.
 
     Returns
     -------
@@ -1102,111 +1062,18 @@ def relocate_tables(
 
     Raises
     ------
-    TypeError
-        A keyword that the function does not take (the pair selection keywords of
-        `ph2dt_differential_times()` among them), ``differential_times`` that is not
-        a DataFrame, or a ``velocity_model`` that is neither a table nor a path.
-    ValueError
-        Invalid parameters or tables (checked before the catalog is read), such as
-        ``solver="svd"`` with more than ``LIMITS["max_svd_events"]`` events; a 3D
-        ``velocity_model`` (HypoDD supports 1D models only;
-        `seis.locate.growclust.relocate()` takes travel-time grids of 3D ones).
+    TypeError, ValueError
+        As `relocate()`.
 
     Warns
     -----
-    EventSkippedWarning
-        Events without a complete origin, skipped (named in one warning).
-    MissingStationWarning
-        Differential times at stations without coordinates, dropped.
-    MissingElevationWarning
-        Stations without an elevation, taken at sea level.
-    StationPositionWarning
-        Stations whose differential times are of sensors at different positions.
-    DifferentialTimeSkippedWarning
-        Differential times of unknown events, dropped, and those with a negative
-        weight or one above 0 but below 1e-5 (hypoDD uses no weight below 1e-5).
-    LocationFailedWarning
-        Events HypoDD does not relocate (named in one warning).
-    QualityWarning
-        A type weight of -9 in ``iterations`` for data that are given: hypoDD reads it
-        as -999, a weight of 999, not "data not used" (see `relocate_arrays()`).
+    SkippedWarning, FailedWarning, AdjustedWarning, QualityWarning
+        The kinds that `relocate()` lists.
 
     Notes
     -----
-    Parameters left ``None`` take the value of `DEFAULTS`. They are checked before
-    the catalog is read.
-
-    ``catalog`` is anything `seis.core.tables.to_tables()` reads: an ObsPy or
-    pydantic Catalog or Event, or event tables
-    (`seis.core.tables.EventTables`, or a mapping of table names to DataFrames,
-    e.g. ``{"events": events, "origins": origins, "picks": picks}``;
-    `seis.locate.hypodd.io.read_inputs()` gives one from HypoDD's files). The reference
-    origins (preferred, else last) are the starting locations; the picks are not
-    read.
-
-    ``stations`` is an Inventory (station or channel level), a DataFrame with network,
-    station, latitude, longitude and elevation (m), or a
-    `seis.core.stations.channel_table()`. Each station takes the position of the
-    sensor of its first differential time (its elevation less its burial depth): the
-    row's channel and location (`seis.core.stations.StationLookup`) at the origin time
-    of its first event. Rows that fit several positions of their station (files have no
-    channel codes) are used at its first listed channel with coordinates. Events
-    relocated above the top of ``velocity_model`` are air quakes, and stations below it
-    are put on it.
-
-    ``differential_times`` is the differential time table of the
-    [io guide](../user-guide/io.qmd#differential-times):
-    `ph2dt_differential_times()` selects catalog pairs as HypoDD's ph2dt does,
-    `seis.locate.catalog_differential_times()` takes every pair within a
-    distance, and `seis.waveform.correlation_differential_times()` measures pairs by
-    cross-correlation; ``pd.concat`` joins them. ``kind`` tells the rows apart: "ct"
-    rows are hypoDD's catalog data (dt.ct), "cc" rows its cross-correlation data
-    (dt.cc); where it is missing it is inferred from ``cc`` (finite: "cc").
-    The kinds present choose the data hypoDD uses (IDAT) and the default
-    ``iterations``; an empty table is catalog data. ``dt`` is the travel time at
-    event 1 minus at event 2, less ``origin_time_correction`` where given (DT - OTC,
-    as hypoDD applies dt.cc's OTC), and ``weight`` the data weight (it may be the
-    correlation coefficient); ``cc`` is not used. Catalog rows with both optional
-    travel_time_1 and travel_time_2 must agree with dt. Rows with a weight below 1e-5
-    are not used, with a warning unless the weight is 0 (the tables of seis have
-    no negative weights). A
-    station and phase may have a catalog and a cross-correlation row for the same pair:
-    hypoDD uses both, each with its own weight.
-
-    ``max_centroid_distance`` is hypoDD's DIST; ph2dt's MAXDIST is the
-    ``max_pair_station_distance`` of `ph2dt_differential_times()`. The defaults,
-    150000 m and 500000 m, are the user
-    guide's.
-
-    ``solver=None`` takes SVD when there are at most ``DEFAULTS["auto_svd_events"]``
-    (50) events, where it takes a few seconds and gives location errors, else LSQR. SVD
-    time grows with the cube of the number of events; more than
-    ``LIMITS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
-
-    Objects that `seis.core.tables.to_tables()` leaves out (repeated resource ids
-    within an event, times out of range) are named by its own warnings. The
-    location errors are 1.96 sigma (95%
-    confidence) relative errors within the cluster. With SVD the error of
-    parameter $n$ (m, or s for the origin time) is
-
-    $$
-    e_n = 1.96\,\sqrt{C_{nn}\,\mathrm{var}}, \qquad
-    \mathrm{var} = \frac{1}{\max(M - 4N,\ 1)}
-    \sum_{l=1}^{M} \left(r_l - \bar{r}\right)^2,
-    $$
-
-    where $C_{nn}$ is the diagonal element of the solution covariance
-    $\mathbf{S}\mathbf{V}\mathbf{K}^{-2}\mathbf{V}^{\mathsf{T}}\mathbf{S}$ of the last
-    iteration ($\mathbf{V}$, $\mathbf{K}$: the SVD of the column-scaled weighted system
-    with its four mean-shift rows; $\mathbf{S}$: the column scales), and $r_l$ the
-    weighted residuals (s) of its $M$ differential times (rows of ``residuals``, those
-    of weight 0 included) predicted by
-    the linearised update, with mean $\bar{r}$, for $N$ events still in the cluster
-    (Waldhauser & Ellsworth, 2000, eqs. 12-13;
-    [About HypoDD](../about/hypodd.qmd#method)). The horizontal ellipse has
-    semi-axes of 2.4477 sigma along east and north, the east and north errors
-    times 2.4477/1.96, so that it holds 95% in two dimensions if they are
-    uncorrelated (HypoDD gives no covariance).
+    The Notes of `relocate()` say how the inputs are read and how the errors are
+    computed.
     """
     options = {k: v for k, v in locals().items() if k in _KEYWORDS}
     return _run(events_input(catalog), stations, velocity_model, options)[1]
@@ -1428,7 +1295,8 @@ def relocate(
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
     dt = hdd.ph2dt_differential_times(located, ex.inventory)
     relocated = hdd.relocate(located, ex.inventory, ex.model, differential_times=dt)
-    print(relocated[0].preferred_origin().comments[0].text)  # HypoDD cluster 1; ...
+    origin = relocated.origins.query("preferred").iloc[0]
+    print(origin.comments[0])  # HypoDD cluster 1; ...
     ```
 
     More in the [HypoDD guide](../user-guide/hypodd.qmd).

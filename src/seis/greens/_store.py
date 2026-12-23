@@ -18,8 +18,9 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pandas as pd
 
-from seis._patch import Patch, get_coord
+from seis._patch import Patch, _convert, get_coord
 from seis._patch._coords import as_given
+from seis.core._checks import positive
 
 if TYPE_CHECKING:
     from seis.greens._io import StoredBlock
@@ -159,9 +160,7 @@ def layered_block(
         raise ValueError(
             f"data must have 5 dims {LAYERED_DIMS}, not shape {values.shape}"
         )
-    dt = float(dt)
-    if not (math.isfinite(dt) and dt > 0):
-        raise ValueError(f"dt must be positive and finite, not {dt}")
+    dt = positive("dt", dt)
     spatial = LAYERED_DIMS[:3]
     block = Patch(
         values,
@@ -732,9 +731,8 @@ class Store:
 
     def to_xarray(self):
         """
-        Return the store as one xarray array, if its blocks form one.
-
-        Needs xarray.
+        Return the store as one xarray array, if its blocks form one
+        (``pip install xarray``).
 
         Returns
         -------
@@ -747,8 +745,7 @@ class Store:
             If the store is empty, or its blocks differ in geometry,
             components, sampling or length, or do not tile one grid.
         """
-        import xarray as xr
-
+        xr = _convert.import_xarray()
         if not len(self):
             raise ValueError("the store is empty")
         index = self._index

@@ -13,15 +13,17 @@ import warnings
 from typing import Any
 
 import numpy as np
+
+from seis.core import _frozen, _objects  # (before ObsPy: its error names the extra)
+from seis.core._schema import ERROR_FIELDS, NAMESPACE
+from seis.core.tables import PREFERRED
+from seis.core.times import to_utcdatetimes
+
+# isort: split
 from obspy import UTCDateTime
 from obspy.core import event as _ev
 from obspy.core.event import resourceid as _resourceid
 from obspy.core.util import AttribDict
-
-from seis.core import _frozen, _objects
-from seis.core._schema import ERROR_FIELDS, NAMESPACE
-from seis.core.tables import PREFERRED
-from seis.core.times import to_utcdatetimes
 
 # ------------------------------------------------- resource ids and errors
 #

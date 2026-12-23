@@ -830,7 +830,7 @@ def run_summary() -> str:
 #: Rows of the software table: label and the `seis.benchmark._versions` names.
 SOFTWARE = (
     ("seis", ("seis",)),
-    ("Python and libraries", ("Python", "NumPy", "SciPy", "ObsPy", "pandas", "xarray")),
+    ("Python and libraries", ("Python", "NumPy", "SciPy", "ObsPy", "pandas")),
     ("Rust", ("Rust",)),
     ("Hypoinverse", ("Hypoinverse",)),
     ("NonLinLoc", ("NonLinLoc",)),

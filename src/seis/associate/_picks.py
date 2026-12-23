@@ -43,6 +43,16 @@ def usable_picks(hints, times) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return kind, ns, (kind != "") & ~np.isnat(ns)
 
 
+def unique_ids(ids) -> pd.Index:
+    """The station ids as an index, which gives a pick's station row;
+    ``ValueError`` for repeated ones."""
+    index = pd.Index(ids)
+    if index.has_duplicates:
+        dup = sorted(set(index[index.duplicated()].astype(str)))
+        raise ValueError(f"station ids must be unique; repeated: {dup}")
+    return index
+
+
 def relative_inputs(
     kind: np.ndarray, ns: np.ndarray, use: np.ndarray, *, midnight: bool = False
 ) -> tuple[np.ndarray, np.ndarray, np.datetime64]:

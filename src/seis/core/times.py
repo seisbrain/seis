@@ -36,6 +36,7 @@ import sys
 import numpy as np
 import pandas as pd
 
+from seis._optional import import_obspy
 from seis.core._utc import parse_utc
 
 _NAT = np.iinfo(np.int64).min
@@ -417,10 +418,9 @@ def from_seconds(seconds, reference=None) -> np.ndarray:
 
 def to_utcdatetimes(times) -> list:
     """ObsPy ``UTCDateTime`` objects of times (exact to the ns); None for NaT."""
-    from obspy import UTCDateTime
-
+    utc = import_obspy().UTCDateTime
     ns = epoch_ns(times).ravel().tolist()
-    return [None if n == _NAT else UTCDateTime(ns=n) for n in ns]
+    return [None if n == _NAT else utc(ns=n) for n in ns]
 
 
 def pydatetime(ns: int) -> _dt.datetime:

@@ -10,7 +10,7 @@
 //!   by element. Integer, letter and flag values match exactly, NaN matches
 //!   NaN, and float values match within [`tolerance`];
 //! - exact digests [`GOLDEN`] of every column, bit for bit, only when
-//!   ``SEIS_GOLDEN_EXACT`` is on ([`seis_core::env::flag`]) on linux
+//!   ``SEIS_GOLDEN_EXACT`` is on ([`seis_testsupport::env::flag`]) on linux
 //!   x86-64; otherwise a mismatch prints a note. Other math libraries (or
 //!   glibc's non-FMA code path) change the last bits of some results.
 //!
@@ -39,11 +39,11 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use common::synth::{self, SynthTrial};
-use seis_core::env::flag;
 use seis_hypoinverse::formats::TrialSource;
 use seis_hypoinverse::{
     Config, CrustModel, GradientOverHalfspace, LinearGradient, Locations, VelocityModel,
 };
+use seis_testsupport::env::flag;
 use seis_testsupport::pins::Pins;
 use seis_testsupport::{Fnv, exact_golden, note, on_threads, read_gz, write_gz};
 

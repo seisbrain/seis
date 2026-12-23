@@ -624,7 +624,7 @@ class TestObsPyMakers:
         assert error == ev.QuantityError(uncertainty=1.0)
 
     def test_slow_makers_build_the_same_catalog(self, monkeypatch):
-        from seis.examples import make_synthetic
+        from shared import make_synthetic
 
         cat = make_synthetic(n_events=2, seed=1).catalog
         tables = T.to_tables(cat)

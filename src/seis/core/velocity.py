@@ -823,6 +823,22 @@ def require_1d(velocity_model, program: str, alternative: str) -> None:
         raise ValueError(f"{program} supports 1D velocity models only; {alternative}")
 
 
+def _read_1d(velocity_model, program: str, alternative: str):
+    """The 1D model given to ``program``, read if it is a path and not yet
+    checked; a 3D model is refused (`require_1d()`)."""
+    from seis.io import as_velocity_model
+
+    model = as_velocity_model(velocity_model, program=program, only_1d=alternative)
+    require_1d(model, program, alternative)
+    return model
+
+
+def _checked_1d(velocity_model, program: str, alternative: str) -> pd.DataFrame:
+    """The 1D model given to ``program`` as a table or a path, checked
+    (`check_layered_model()`); a 3D model is refused (`require_1d()`)."""
+    return check_layered_model(_read_1d(velocity_model, program, alternative))
+
+
 def _with_depth(layers: pd.DataFrame) -> pd.DataFrame:
     """A table with a row per layer, their tops as ``depth``: it may call them
     ``top``, as the tables of `seis.greens` do."""
@@ -836,12 +852,9 @@ def _layer_table(velocity_model, columns, *, program: str) -> pd.DataFrame:
     one, for a program that needs more than ``vp`` and ``vs``. The tops of
     the layers are ``depth`` or ``top``, and named as in ``columns`` in the
     result. The program checks the values."""
-    from seis.io import as_velocity_model
-
-    only_1d = "give a layered model"
-    model = as_velocity_model(velocity_model, program=program, only_1d=only_1d)
-    require_1d(model, program, only_1d)
-    model = _with_depth(_layers(model))
+    model = _with_depth(
+        _layers(_read_1d(velocity_model, program, "give a layered model"))
+    )
     if "top" in columns:
         model = model.rename(columns={"depth": "top"})
     missing = [c for c in columns if c not in model.columns]

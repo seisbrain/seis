@@ -25,6 +25,7 @@ from seis.core import _lanes, _warn
 from seis.core import tables as T
 from seis.core._params import Defaults
 from seis.core._uncertainty import ONE_SIGMA
+from seis.core.select import _located_origins
 from seis.core.stations import StationLookup, warn_sea_level
 from seis.exceptions import GreensStoreError
 from seis.source.isola import _catalog as C
@@ -703,7 +704,7 @@ def moment_tensors(
     model = None if store is not None else _model(velocity_model)
     lookup = StationLookup(stations)
     tables = T.to_tables(catalog, read_picks=False)
-    refs = C.origins(tables)
+    refs = _located_origins(tables)
     noise = DEFAULTS.value("covariance", covariance) == "noise"
     motion_name = DEFAULTS.value("motion", motion)
     missing_waveforms: list[str] = []

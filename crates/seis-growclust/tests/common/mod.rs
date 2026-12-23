@@ -32,9 +32,9 @@ pub fn fixture() -> PathBuf {
 }
 
 /// True when slow tests (Julia oracle runs) are enabled by
-/// `SEIS_SLOW_TESTS` ([`seis_core::env::flag`]).
+/// `SEIS_SLOW_TESTS` ([`seis_testsupport::env::flag`]).
 pub fn slow_tests() -> bool {
-    seis_core::env::flag("SEIS_SLOW_TESTS")
+    seis_testsupport::env::flag("SEIS_SLOW_TESTS")
 }
 
 /// `None` (printing why) unless slow tests are enabled; checked before the

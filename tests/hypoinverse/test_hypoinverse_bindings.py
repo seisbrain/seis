@@ -35,6 +35,7 @@ def test_layered_model_reaches_rust_without_a_copy(monkeypatch):
     (its layer tops below the model top are a new array)."""
     from types import SimpleNamespace
 
+    from seis.core import velocity
     from seis.core.velocity import layered_model
     from seis.locate.hypoinverse import _catalog
 
@@ -47,7 +48,7 @@ def test_layered_model_reaches_rust_without_a_copy(monkeypatch):
 
     proxy = SimpleNamespace(CrustModel=SimpleNamespace(layered=layered))
     monkeypatch.setattr(_catalog, "_hyp", proxy)
-    monkeypatch.setattr(_catalog, "check_layered_model", lambda model: model)
+    monkeypatch.setattr(velocity, "check_layered_model", lambda model: model)
     p, s = hp.layered_model(model, "P"), hp.layered_model(model, "S")
     assert p.parameters()["velocity"].tolist() == [5.0, 6.0, 6.6]
     assert s.parameters()["velocity"].tolist() == [2.9, 3.5, 3.8]
@@ -1361,11 +1362,11 @@ def test_thread_count_does_not_change_results():
 POOL_CODE = """
 import sys
 import numpy as np
-sys.path.insert(0, {here!r})
+sys.path[:0] = [{here!r}, {here!r} + "/.."]
 from hypoinverse_helpers import EVENTS, exact_picks, layered
 from seis._seis import hypoinverse as _hyp
 import seis.locate.hypoinverse as hp
-from seis.examples import make_synthetic
+from shared import make_synthetic
 model = layered()
 data = exact_picks(model, EVENTS)
 out = _hyp.locate(**data, p_model=model)

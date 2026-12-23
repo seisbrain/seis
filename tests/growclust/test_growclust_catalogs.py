@@ -16,11 +16,11 @@ import pytest
 from growclust_helpers import with_arrays
 from obspy import UTCDateTime
 from obspy.core.event import Origin, ResourceIdentifier
+from shared import make_synthetic
 
-from seis import locate
+from seis import Inventory, locate
 from seis.core import to_obspy
 from seis.core.tables import to_tables
-from seis.examples import make_synthetic
 from seis.locate import catalog_differential_times
 from seis.locate.growclust import relocate, relocate_tables
 from seis.warnings import (
@@ -643,6 +643,7 @@ def test_reference_inputs_are_built_independently(dataset):
     inv[0].stations.append(Station("BARE", 40.5, -120.5, 12.0))
     rows = _station_rows(inv)
     pd.testing.assert_frame_equal(rows, station_table(inv))
+    pd.testing.assert_frame_equal(_station_rows(Inventory.from_obspy(inv)), rows)
     assert rows.iloc[-1].tolist() == ["XX", "BARE", 40.5, -120.5, 12.0]
     table = station_table(inv)
     pd.testing.assert_frame_equal(_station_rows(pd.concat([table, table])), table)
@@ -818,12 +819,12 @@ def test_table_inputs_are_counted_before_reading(dataset, dts, monkeypatch):
     on the count of their events table, before anything is read."""
     from seis.core.tables import to_tables
     from seis.locate.growclust import core as gc_core
-    from seis.locate.growclust._catalog import _n_events
+    from seis.locate.growclust._catalog import n_events
 
     tables = to_tables(dataset.catalog)
     mapping = {"events": tables.events, "origins": tables.origins}
-    assert _n_events(mapping) == _n_events(tables) == len(dataset.catalog)
-    assert _n_events({}) == 0
+    assert n_events(mapping) == n_events(tables) == len(dataset.catalog)
+    assert n_events({}) == 0
     monkeypatch.setattr(gc_core, "LIMITS", {**gc_core.LIMITS, "max_events": 5})
     for given in (tables, mapping):
         with pytest.raises(ValueError, match="events: 12 rows"):

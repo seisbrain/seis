@@ -1,12 +1,12 @@
 //! Finding the original programs that differential tests compare with. A
 //! test whose oracle is missing is skipped with a note, and fails instead
-//! when `SEIS_ORACLE` is on ([`seis_core::env::flag`]).
+//! when `SEIS_ORACLE` is on ([`crate::env::flag`]).
 
 use std::path::{Path, PathBuf};
 
 /// Whether a missing oracle fails the test: `SEIS_ORACLE` is on.
 pub fn required() -> bool {
-    seis_core::env::flag("SEIS_ORACLE")
+    crate::env::flag("SEIS_ORACLE")
 }
 
 /// `None`, printing that the test is skipped because of `why`; fails if

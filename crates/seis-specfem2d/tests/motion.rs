@@ -221,6 +221,7 @@ fn bad_input_is_an_error() {
     assert!(go(&good, &series[..9], probe(), &s).is_err());
     assert!(go(&good, &series, read(-1.0, 0.0, [1.0; 3]), &s).is_err());
     assert!(go(&good, &series, read(1.0, 0.0, [f64::NAN; 3]), &s).is_err());
+    assert!(go(&good, &series, read(1.0, 0.0, [1e300; 3]), &s).is_err());
     for bad in [
         Settings { dt: 0.0, ..s },
         Settings { dt: 1.0, ..s },

@@ -1,0 +1,109 @@
+---
+title: "Waves in a section (SPECFEM2D)"
+---
+
+`seis.simulate.specfem2d` computes how waves travel through a vertical section of the ground [@komatitsch1998]: P and SV waves that move in the section, or SH waves that move across it, with a free surface on top. You describe the layers, seis cuts them into elements and steps the motion forward in time.
+
+Nothing changes across the section, so **a source is an endless line**, not a point. Arrival times and kinds of waves are right. Amplitudes and the shape of pulses are not those of an earthquake or a shot; [what you may compare with a record](../about/specfem2d.qmd#line-and-point) is on the about page, with background, validation and licence. For a layered model and a real point source, use [Green's functions](greens.qmd).
+
+## Simulate a shot
+
+```{python}
+import numpy as np
+import pandas as pd
+import seis.simulate.specfem2d as sf2
+from seis.core import velocity
+
+model = velocity.layered_model(
+    [0.0, 200.0],          # tops, m
+    [1800.0, 3000.0],      # vp, m/s
+    [900.0, 1700.0],       # vs, m/s
+    density=[2000.0, 2300.0],  # kg/m³
+)
+section = sf2.section(model, x=(-1200.0, 2300.0), bottom=1500.0)  # m
+mesh = sf2.mesh(section, max_frequency=20.0)                     # Hz
+shot = sf2.source(0.0, 20.0, moment_tensor=[1e9, 1e9, 1e9, 0.0, 0.0, 0.0])
+receivers = pd.DataFrame({"x": np.arange(100.0, 1001.0, 20.0), "depth": 0.0})
+patch = sf2.simulate(mesh, shot, receivers, duration=1.2)
+patch
+```
+
+The result is a [patch](patch.qmd) with a channel for each receiver and component: `Z` up and `X` along the section (`Y` for SH waves). Its times count from the source's time 0, which is 1970 unless you give `time=`. It begins before that, as the source's pulse does.
+
+```{python}
+#| echo: false
+#| fig-alt: "Vertical velocity at 46 receivers up to 1 km from the shot: the refracted P wave first, then the strong dispersed surface waves."
+import matplotlib.pyplot as plt
+
+vertical = patch.data[::2]
+time = (patch.get_array("time") - np.datetime64(0, "ns")) / np.timedelta64(1, "s")
+fig, ax = plt.subplots(figsize=(7, 4), layout="constrained")
+for x, trace in zip(receivers["x"], vertical):
+    ax.plot(time, x + 25 * trace / np.abs(trace).max(), color="0.2", lw=0.7)
+ax.set(xlabel="time (s)", ylabel="x (m)", xlim=(-0.1, 1.2));
+```
+
+## Describe the source
+
+| Source | How |
+|---|---|
+| explosion | `sf2.source(x, depth, moment_tensor=[m, m, m, 0, 0, 0])`, in N·m per m of the line |
+| earthquake | `moment_tensor=[m_rr, m_tt, m_pp, m_rt, m_rp, m_tp]` with `source_time_function="step"` |
+| weight drop, vibrator | `force=[east, north, up]`, in N per m of the line |
+| your own pulse | `source_time_function=` a function of time (s) |
+| several | a list of sources; `delay=` (s) sets each one's time 0 |
+
+`x` points east unless `simulate(..., azimuth=)` says otherwise, and forces and moment tensors are turned into the section with it. `waves="SH"` takes the part of a source that acts across the section.
+
+## Record strain along a cable
+
+A `cable()` records the strain along itself, averaged over its gauge length, as an interrogator does. It may bend.
+
+```{python}
+fibre = sf2.cable([100.0, 1000.0], 1.0, spacing=5.0, gauge_length=10.0)  # m
+strain_rate = sf2.simulate(mesh, shot, fibre, duration=1.2)
+strain_rate.dims, strain_rate.attrs["data_units"]
+```
+
+Strain is positive where the cable gets longer. `quantity="strain"` gives strain instead of its rate.
+
+## Choose the mesh
+
+`max_frequency` sets the size of the elements, and with it the cost: twice the frequency takes four times the elements and twice the steps. The pulses of `source()` peak at `max_frequency / 2.5` unless you give a lower `frequency`.
+
+| Elements per wavelength | Error of an explosion | of a force |
+|---|---|---|
+| 1 | 3 % (at most 7 %) | 1.0 % |
+| 1.5 (the default) | 0.9 % (3 %) | 0.3 % |
+| 2 | 0.3 % (0.9 %) | 0.1 % |
+| 3 | 0.1 % (0.2 %) | 0.06 % |
+
+: Error against the exact motion of a half-space, for elements per shortest S wavelength at `max_frequency`: the median of 25 places of the source in its element. {tbl-colwidths="[34,33,33]"}
+
+The largest errors are those of an explosion or moment tensor exactly on the upright side of an element (`mesh.x` has the corners); move it, or take smaller elements.
+
+Ask what a run takes before you start it:
+
+```{python}
+sf2.requirements(mesh, shot, receivers, duration=1.2)
+```
+
+`simulate()` refuses a run that needs more than `max_memory` (4 GiB) or `max_element_steps` (2e10, over an hour on one core); raise them if you mean it.
+
+## Keep the edges away {#edges}
+
+The sides and the bottom let waves out, but not all of them. They return less than a tenth of a wave that meets them within 20° of head-on, up to 40 % of one at 60°, and about a tenth of a surface wave. **Do not put them close to the sources and receivers.** In a half-space, with an explosion or a force and receivers up to 1.5 km away, the edges changed the records by up to
+
+| Distance to the edge | Sides | Bottom |
+|---|---|---|
+| 340 m | 25 % | 33 % |
+| 1360 m | 21 % | 11 % |
+| 2710 m | 12 % | 3 % |
+| 3390 m | 7 % | 0.7 % |
+| 4070 m | 0.8 % | 0.6 % |
+
+: Largest change of a record over its peak, in a run of 4 s with an S velocity of 1700 m/s and a pulse of 4 Hz {tbl-colwidths="[40,30,30]"}
+
+So for 1 %, keep each edge from all sources and receivers by half the way that S waves travel during the run (here 3400 m), and a wavelength or two more. With half the way that P waves travel, nothing comes back in time.
+
+More: the [API reference](../reference/index.qmd) has every parameter.

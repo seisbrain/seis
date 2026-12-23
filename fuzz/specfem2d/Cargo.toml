@@ -1,0 +1,26 @@
+[package]
+name = "seis-specfem2d-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+seis-specfem2d = { path = "../../crates/seis-specfem2d" }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "simulate"
+path = "fuzz_targets/simulate.rs"
+test = false
+doc = false
+bench = false

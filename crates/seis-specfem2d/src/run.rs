@@ -17,6 +17,9 @@ pub const MAX_VALUES: usize = 2_000_000_000;
 
 /// How often the motion is searched for values out of bounds (steps).
 const WATCH: usize = 500;
+/// Largest part of a probe's direction: with motion below 1e200, the most
+/// that is let through, a trace stays a number.
+const MAX_WEIGHT: f64 = 1e100;
 
 /// A line source.
 #[derive(Clone, Debug, PartialEq)]
@@ -139,6 +142,9 @@ fn reads(mesh: &Mesh, g: &Gll, waves: Waves, k: usize, p: &Probe) -> Result<Weig
     let mut out = BTreeMap::<usize, f64>::new();
     for &([x, z], way) in &p.terms {
         all_finite(&name, &way)?;
+        let most = way.iter().fold(0.0, |m: f64, w| m.max(w.abs()));
+        let rule = "must have a direction no longer than 1e100";
+        require(&name, most, most <= MAX_WEIGHT, rule)?;
         let at = place(mesh, x, z, &name)?;
         let [value, _, _] = mesh.weights(g, &at);
         for (q, value) in value.iter().enumerate() {

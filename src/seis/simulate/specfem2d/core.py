@@ -94,7 +94,7 @@ class Source:
     """
     A line source across a section, made by `source()`.
 
-    Attributes
+    Parameters
     ----------
     x : float
         Where it is along the section (m).
@@ -218,7 +218,7 @@ class Cable:
     """
     A fibre in a section, made by `cable()`.
 
-    Attributes
+    Parameters
     ----------
     x, depth : numpy.ndarray
         The points the fibre runs through (m, and m below sea level).
@@ -589,19 +589,29 @@ def requirements(
 
     Parameters
     ----------
-    mesh, sources, receivers, quantity, waves, absorbing, azimuth
-        As `simulate()` takes them.
+    mesh : Mesh
+        As `simulate()` takes it, like all that follow.
+    sources : Source or sequence of Source
+        The sources.
+    receivers : pandas.DataFrame or Cable
+        The receivers.
     duration : float
         End of the run (s).
+    quantity, waves : str, optional
+        What is recorded, and of which waves.
     sampling_rate : float, optional
         Samples per second of the output (Hz).
+    absorbing : sequence of str, optional
+        The edges that let waves out.
+    azimuth : float, optional
+        The direction of x (degrees clockwise from north).
 
     Returns
     -------
     dict
         ``elements``, ``steps``, ``time_step`` (s), ``traces`` and
         ``samples`` of the output, ``memory`` (bytes, about) and
-        ``element_steps``, their product. A core does roughly five million
+        ``element_steps``, their product. A core does roughly four million
         element steps in a second.
 
     Raises
@@ -679,7 +689,7 @@ def simulate(
         The direction of x (degrees clockwise from north), for the forces and
         moment tensors.
     time : datetime-like, default "1970-01-01"
-        The time of the sources' time 0.
+        The time of the sources' time 0 (UTC): text or a `datetime64`.
     channel_prefix : str, default "XX"
         Band and instrument codes of the channels.
     max_memory : float, default 4294967296

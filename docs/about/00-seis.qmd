@@ -56,6 +56,7 @@ seis is licensed under the [GNU General Public License v3.0](https://github.com/
 | [Green's functions, whole space](greens.qmd) | none (from Aki and Richards, 2002) | — |
 | [QSEIS](qseis.qmd) | QSEIS 2006a (Wang), from Pyrocko's `fomosto-qseis`, commit 48f2b6b | GPL-3 |
 | [hspec96](hspec96.qmd) | Computer Programs in Seismology 3.30 (Herrmann) | MIT |
+| [SPECFEM2D](specfem2d.qmd) | SPECFEM2D 8.1.0 (Komatitsch, Tromp and others) | GPL-3.0-or-later |
 
 <!-- programs.py: end -->
 

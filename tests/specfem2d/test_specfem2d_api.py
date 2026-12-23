@@ -10,9 +10,9 @@ import sys
 import numpy as np
 import pandas as pd
 import pytest
+from seis._seis import specfem2d as binding
 
 import seis.simulate.specfem2d as sf2
-from seis._seis import specfem2d as binding
 from seis.core import velocity
 
 MODEL = velocity.layered_model(

@@ -26,7 +26,7 @@ from seis.simulate.specfem2d.core import (
 )
 
 #: What to cite for anything used from this package (`seis.citations`).
-__cite__ = ("komatitsch1998", "komatitsch1999")
+__cite__ = ("komatitsch1998", "komatitsch1999", "stacey1988")
 
 __all__ = [
     "DEFAULTS",

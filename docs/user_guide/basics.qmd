@@ -96,6 +96,7 @@ Evenly sampled grids are [patches](patch.qmd) in a map projection (`seis.core.pr
 | `locate.invert_velocity_model` | yes (to start from) | no | no |
 | HASH | yes | no | no |
 | ISOLA | yes (or a `seis.greens` store) | no | no |
+| SPECFEM2D | yes, with densities | no | no |
 
 : Velocity models by program {tbl-colwidths="[25,20,25,30]"}
 
@@ -238,6 +239,7 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 | `from seis import source` | source parameters and magnitudes |
 | `from seis import catalog` | completeness magnitudes and b-values, declustering, the ETAS model, and planes of events |
 | `from seis import greens` | stores of Green's functions and synthetic seismograms; `greens.qseis`, the reflectivity method for layered models; `greens.hspec96`, wavenumber integration for layered models |
+| `import seis.simulate.specfem2d as sf2` | waves in a vertical section through layered ground, by spectral elements |
 
 : {.table-stack}
 

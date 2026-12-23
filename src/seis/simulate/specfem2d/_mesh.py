@@ -28,7 +28,7 @@ class Section:
     """
     The model of a vertical section, made by `section()`.
 
-    Attributes
+    Parameters
     ----------
     layers : pandas.DataFrame
         The layers from the top down: ``depth`` of the top (m), ``vp`` and
@@ -52,7 +52,7 @@ class Mesh:
     The elements are quadrilaterals in ``nz`` rows and ``nx`` columns. The
     outer sides must be vertical and the bottom flat.
 
-    Attributes
+    Parameters
     ----------
     x, depth : numpy.ndarray
         Where the corners are (m, and m below sea level),

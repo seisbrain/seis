@@ -60,10 +60,6 @@ MIN_VARIANCE_REDUCTION = 0.5
 """Fits below this variance reduction are poor (Vackář et al., 2017;
 Zahradník & Sokos, 2018)."""
 
-MAX_NOISE_MISFIT = 1.5
-"""With ``covariance="noise"``, a misfit this many times the noise (rms) is
-mostly of the velocity model and the location, which the errors leave out. It
-was 0.9 to 1.1 for 80 synthetic events with both right."""
 
 #: Trial-source data per call of the elementary seismograms (bytes).
 CHUNK_BYTES = 256 * 2**20
@@ -630,9 +626,7 @@ def moment_tensors(
     IllConditionedWarning, PoorFitWarning
         For solutions above ``max_condition_number`` or below
         ``min_variance_reduction`` (with the three stations that fit
-        worst), and with ``covariance="noise"`` for those whose misfit is
-        more than `MAX_NOISE_MISFIT` times the noise, whose errors are far
-        too small; the solutions are kept.
+        worst); the solutions are kept.
     SearchEdgeWarning
         For solutions whose best trial source or time shift is at an end
         of the search: the shallowest or deepest trial depth, the edge of
@@ -1016,9 +1010,8 @@ def _invert(
 
 def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
     """The new origin, magnitude and focal mechanism rows of one event's
-    solution, and its notes for an `IllConditionedWarning`, two
-    `PoorFitWarning`s (the fit, the noise) and a `SearchEdgeWarning` (None if
-    not)."""
+    solution, and its notes for an `IllConditionedWarning`, a
+    `PoorFitWarning` and a `SearchEdgeWarning` (None if not)."""
     from seis import source
 
     p, s = out["best_point"], out["best_shift"]
@@ -1037,10 +1030,7 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
         if vr < opts["min_variance_reduction"]
         else None
     )
-    ratio = _misfit_over_noise(rec, out)
-    noisy = (
-        f"{origin.event_id} ({ratio:.1f} times)" if ratio > MAX_NOISE_MISFIT else None
-    )
+
     stats = _posterior(out["samples"], out["probability"], points, out["shifts"])
     stats["depth"] = _at_least_a_cell(stats["depth"], points["depth"], p)
     stats["time"] = _at_least_a_cell(stats["time"], out["shifts"], s)
@@ -1118,7 +1108,7 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
     }
     ends = _search_ends(points, p, out["shifts"], s)
     bound = f"{origin.event_id} ({', '.join(ends)})" if ends else None
-    return origin_row, magnitude_row, mechanism_row, ill, poor, noisy, bound
+    return origin_row, magnitude_row, mechanism_row, ill, poor, bound
 
 
 def _worst_stations(rec, out) -> str:
@@ -1131,15 +1121,6 @@ def _worst_stations(rec, out) -> str:
     names = (rec.stations["network"] + "." + rec.stations["station"]).tolist()
     order = [i for i in np.argsort(fit, kind="stable")[:3] if not np.isnan(fit[i])]
     return ", ".join(f"{names[i]} {fit[i]:.2f}" for i in order)
-
-
-def _misfit_over_noise(rec, out) -> float:
-    """The root-mean-square misfit of the used components over that of the
-    noise before the event, both filtered; NaN without ``covariance="noise"``."""
-    used = rec.weights > 0
-    misfit = ((out["data"] - out["synthetic"]) ** 2).mean(-1)[used].sum()
-    noise = out["noise_variance"][used].sum()
-    return float(np.sqrt(misfit / noise)) if noise > 0 else np.nan
 
 
 def _search_ends(points: pd.DataFrame, p: int, shifts, s: int) -> list[str]:
@@ -1159,7 +1140,7 @@ def _search_ends(points: pd.DataFrame, p: int, shifts, s: int) -> list[str]:
 def _rows(events: list[tuple], opts) -> dict[str, pd.DataFrame]:
     """The new origins, magnitudes and focal mechanisms of the events'
     `_event_rows()`."""
-    origin_rows, magnitude_rows, mechanism_rows, ill, poor, noisy, bound = zip(
+    origin_rows, magnitude_rows, mechanism_rows, ill, poor, bound = zip(
         *events, strict=True
     )
     _warn.warn_events(
@@ -1172,13 +1153,7 @@ def _rows(events: list[tuple], opts) -> dict[str, pd.DataFrame]:
         f"with a variance reduction below {opts['min_variance_reduction']:g}",
         [x for x in poor if x is not None],
     )
-    _warn.warn_events(
-        PoorFitWarning,
-        f"whose misfit is more than {MAX_NOISE_MISFIT:g} times the noise: the errors "
-        "stated hold the noise only and are far too small; compare solutions with "
-        "other velocity models",
-        [x for x in noisy if x is not None],
-    )
+
     _warn.warn_events(
         SearchEdgeWarning,
         "with the best solution at an end of the search, which bounds it: widen "

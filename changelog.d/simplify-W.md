@@ -9,3 +9,4 @@
 ### Removed
 
 - `seis.source.isola.WINDOW_SAMPLES`, the length of the default window.
+- The `PoorFitWarning` of `seis.source.isola.moment_tensors` for a misfit of more than 1.5 times the noise with `covariance="noise"`, and `seis.source.isola.MAX_NOISE_MISFIT`: it came for the events with the best signal. The stated errors hold the noise only: repeat the inversion with other models and take the spread. That for a variance reduction below `min_variance_reduction` stays.

@@ -186,22 +186,6 @@ def noisy(stream, scale):
     return stream
 
 
-def test_a_misfit_far_above_the_noise():
-    """Only of a solution that something else than the noise misfits."""
-    stream = noisy(dataset().stream, 0.02)
-    _, said = run(stream, covariance="noise", noise_duration=110.0)
-    assert PoorFitWarning not in said
-    for tr in stream.select(station="E"):
-        tr.data = -0.8 * tr.data
-    kw = dict(covariance="noise", noise_duration=110.0, min_variance_reduction=0.0)
-    _, said = run(stream, **kw)
-    (message,) = said[PoorFitWarning]
-    assert "more than 1.5 times the noise" in message
-    assert "errors stated hold the noise only" in message
-    _, said = run(stream, min_variance_reduction=0.0)
-    assert PoorFitWarning not in said
-
-
 def test_the_stations_that_fit_worst():
     """A dead one, then one of the wrong polarity."""
     stream = dataset().stream.copy()

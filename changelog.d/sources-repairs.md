@@ -2,7 +2,6 @@
 
 - `seis.source.isola.moment_tensors` says more of what makes a solution doubtful:
   - A `ShortWindowWarning` for a window that ends before the S waves at some stations.
-  - A `PoorFitWarning` with `covariance="noise"` where the misfit is more than 1.5 times the noise (`MAX_NOISE_MISFIT`): the stated errors hold the noise only, and are then far too small.
   - The three stations that fit worst, in the comment and in the `PoorFitWarning`.
 - `seis.taup.travel_times` counts the pairs of an event and a station without an arrival of any phase asked for in a `PhaseSkippedWarning`. The first arrivals of local events are `p` and `s`, not `P` and `S`.
 

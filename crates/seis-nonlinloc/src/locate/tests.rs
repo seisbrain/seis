@@ -926,6 +926,38 @@ fn delays_equal_picks_corrected_beforehand() {
     }
 }
 
+/// Picks at the same time are taken by station and phase, so that the order in
+/// which they are given does not move the event: NLLoc's origin-time weight
+/// of `EdtOtWt` counts each pair for its first pick only.
+#[test]
+fn the_order_of_picks_at_the_same_time_does_not_count() {
+    let g = grids(TimeGridMode::Grid2D);
+    let mut arr = synthetic(g, [1.0, -2.0, 5.0], 20.0, 0);
+    for (k, a) in arr.iter_mut().enumerate() {
+        let late = [0.1, -0.1, 0.05, 0.2, -0.15][k % 5];
+        a.second = ((a.second + late) * 2.0).round() / 2.0;
+    }
+    let mut seconds: Vec<f64> = arr.iter().map(|a| a.second).collect();
+    seconds.sort_by(f64::total_cmp);
+    seconds.dedup();
+    assert!(seconds.len() < arr.len() - 2, "{seconds:?}");
+    let turned: Vec<Arrival> = arr.iter().rev().cloned().collect();
+    for method in [Method::EdtOtWt, Method::EdtOtWtMl, Method::Edt] {
+        let cfg = config(Search::Grid { num_scatter: 0 }, method);
+        let [a, b] = [&arr, &turned].map(|v| {
+            let l = locate_one(v, g, &cfg);
+            (
+                l.hypocenter,
+                l.origin_time,
+                l.rms,
+                l.prob_max,
+                l.expectation,
+            )
+        });
+        assert_eq!(a, b, "{method:?}");
+    }
+}
+
 /// Two arrivals with the same time less their delays keep the order of the
 /// times as picked at any date: in epoch seconds 16.425 s - 0.3 s is
 /// 16.125 s in 1970 but 16.12499995 s in 2025. One of the two picks is
@@ -947,7 +979,7 @@ fn delays_that_make_times_equal_keep_the_order_of_the_times_as_picked() {
         let mut cfg = config(Search::Grid { num_scatter: 0 }, Method::EdtOtWt);
         let want = locate_one(&plain, g, &cfg);
         let mut swapped = plain.clone();
-        swapped.swap(c, d);
+        swapped[c].second += 2e-6; // now the later of the two
         let other = locate_one(&swapped, g, &cfg);
         let change = other.prob_max / want.prob_max - 1.0;
         assert!(change.abs() > 1e-3, "{change:e}");

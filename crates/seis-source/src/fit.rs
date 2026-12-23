@@ -826,13 +826,19 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
     let m0 = seismic_moment(mw);
     let (m0_lo, m0_hi) = (seismic_moment(mw - e_mw), seismic_moment(mw + e_mw));
     let (beta, k) = (medium[2], p.radius_k());
-    let fc_low = if fc - e_fc <= 0.0 { f[0] } else { fc - e_fc };
+    // (Where the interval of fc reaches zero, the lowest frequency stands for its
+    // end; below that the radius has no upper bound.)
+    let fc_low = match fc - e_fc {
+        low if low <= 0.0 && fc > f[0] => f[0],
+        low if low <= 0.0 => 0.0,
+        low => low,
+    };
     let radius = source_radius(fc, beta, k);
     let (r_lo, r_hi) = (
         source_radius(fc + e_fc, beta, k),
         source_radius(fc_low, beta, k),
     );
-    let ts_low = if ts - e_ts <= 0.0 { 0.001 } else { ts - e_ts };
+    let ts_low = ts - e_ts;
     let tt = x.travel_time[i];
     // A fixed t* (equal bounds, 0 included: Q infinite) fixes Q.
     let quality = if bounds[2].0 == bounds[2].1 {
@@ -842,11 +848,18 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
             upper: 0.0,
         }
     } else {
-        Bounded::new(
-            quality_factor(tt, ts),
-            quality_factor(tt, ts + e_ts),
-            quality_factor(tt, ts_low),
-        )
+        let value = quality_factor(tt, ts);
+        Bounded {
+            value,
+            lower: value - quality_factor(tt, ts + e_ts),
+            // No upper bound where the interval of t* reaches zero (NaN without
+            // a travel time).
+            upper: if ts_low <= 0.0 {
+                value + f64::INFINITY
+            } else {
+                quality_factor(tt, ts_low) - value
+            },
+        }
     };
     // Radiated energy, with the noise energy subtracted. A limit that is a
     // frequency of the grid keeps it, whichever way the grid rounded it.
@@ -1411,6 +1424,47 @@ mod tests {
         // Too few points: the free parameters' errors are infinite.
         let o = fit_shape(&f[..2], &y[..2], &w[..2], bounds, Shape::BRUNE);
         assert_eq!(o.errors, [f64::INFINITY, f64::INFINITY, 0.0]);
+    }
+
+    #[test]
+    fn intervals_that_reach_zero_have_no_upper_bound() {
+        // Spectra with a ripple of `size` magnitude units.
+        let fit = |fc: f64, ts: f64, size: f64| {
+            let mut c = case(3.0, fc, ts, 1e4, 1);
+            for (k, s) in c.signal.iter_mut().enumerate() {
+                *s *= 10f64.powf(1.5 * size * (k as f64).sin());
+            }
+            let p = FitParams {
+                weighting: Weighting::Uniform,
+                t_star_min: 0.0,
+                fc_min: Some(0.01),
+                ..FitParams::default()
+            };
+            let one = fit_spectra(&inputs(&c), &p).unwrap()[0];
+            assert_eq!(one.status, 0);
+            one
+        };
+        // Q, where the interval of t* does.
+        for ts in [5e-4, 0.0] {
+            let one = fit(6.0, ts, 0.1);
+            assert!(one.t_star.value < one.t_star.lower);
+            assert_eq!(one.quality_factor.upper, f64::INFINITY);
+            assert_eq!(one.quality_factor.value.is_infinite(), ts == 0.0);
+        }
+        let one = fit(6.0, 2e-3, 0.02);
+        let (q, t, tt) = (one.quality_factor, one.t_star, 1e4 / 3500.0);
+        assert_eq!(q.upper, tt / (t.value - t.lower) - q.value);
+        assert_eq!(q.lower, q.value - tt / (t.value + t.upper));
+        // The radius, where the interval of a corner below the band (0.5 Hz
+        // on) does; in the band, the lowest frequency bounds it.
+        let one = fit(0.1, 2e-3, 0.3);
+        assert!(one.fc.value < one.fc.lower && one.fc.value < 0.5);
+        assert_eq!(one.radius.upper, f64::INFINITY);
+        assert_eq!(one.stress_drop.lower, one.stress_drop.value);
+        let one = fit(1.1, 2e-3, 1.2);
+        assert!(one.fc.value < one.fc.lower && one.fc.value > 0.5);
+        let widest = one.radius.value + one.radius.upper;
+        assert_relative_eq!(widest, 0.3724 * 3500.0 / 0.5, max_relative = 1e-12);
     }
 
     #[test]

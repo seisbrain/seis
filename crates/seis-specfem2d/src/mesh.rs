@@ -65,6 +65,10 @@ impl Material {
     }
 }
 
+/// How far beyond the edge of the mesh a point may be, over the size of the
+/// element there.
+const SLACK: f64 = 1e-6;
+
 /// A side of a cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -127,6 +131,15 @@ pub(crate) fn map(c: &[[f64; 2]; 4], xi: f64, gamma: f64) -> ([f64; 2], [f64; 4]
     ([at(0), at(1)], [along(0), across(0), along(1), across(1)])
 }
 
+/// How much an element narrows a step in its own coordinates at most, from the
+/// derivatives of [`map`]: the least singular value of its Jacobian.
+fn width(t: &[f64; 4]) -> f64 {
+    let det = (t[0] * t[3] - t[1] * t[2]).abs();
+    let sum: f64 = t.iter().map(|v| v * v).sum();
+    let apart = (sum * sum - 4.0 * det * det).max(0.0).sqrt();
+    det / (0.5 * (sum + apart)).sqrt()
+}
+
 impl Mesh {
     /// A mesh of `nx` by `nz` cells.
     ///
@@ -136,8 +149,9 @@ impl Mesh {
     ///
     /// # Errors
     ///
-    /// For arrays of the wrong length, values that are not finite, a cell
-    /// that is folded, sides that are not vertical or a bottom that is not
+    /// For arrays of the wrong length, values that are not finite, a mesh that
+    /// does not run from left to right and from the bottom up, a cell that is
+    /// folded, sides that are not vertical or a bottom that is not
     /// flat, a bad material and a mesh without elements.
     pub fn new(
         nx: usize,
@@ -165,6 +179,13 @@ impl Mesh {
             return Err(CheckError::value("mesh", "must have at least one element").into());
         }
         let row = |k: usize| &corners[k * (nx + 1)..(k + 1) * (nx + 1)];
+        // (turned by half a circle, no cell is folded, but every side is another)
+        if row(0)[0][0] >= row(0)[nx][0] || row(0)[0][1] >= row(nz)[0][1] {
+            return Err(Error::Mesh(
+                "the mesh must have its top row of corners above the bottom one and x must increase along a row"
+                    .into(),
+            ));
+        }
         let straight =
             (0..=nz).all(|k| row(k)[0][0] == row(0)[0][0] && row(k)[nx][0] == row(0)[nx][0]);
         if !straight || row(0).iter().any(|c| c[1] != row(0)[0][1]) {
@@ -283,8 +304,15 @@ impl Mesh {
             c.iter()
                 .fold([f64::MAX, f64::MIN], |[a, b], p| [a.min(p[d]), b.max(p[d])])
         });
-        let slack = 1e-6 * ends.iter().fold(0.0, |m: f64, [a, b]| m.max(b - a));
+        let slack = SLACK * ends.iter().fold(0.0, |m: f64, [a, b]| m.max(b - a));
         ends.map(|[a, b]| [a - slack, b + slack])
+    }
+
+    /// The memory (bytes) of its arrays.
+    pub(crate) fn bytes(&self) -> usize {
+        size_of_val(&self.corners[..])
+            + size_of_val(&self.cell[..])
+            + size_of_val(&self.columns[..])
     }
 
     /// The largest side of element `e` (m).
@@ -322,25 +350,24 @@ impl Mesh {
             for j in 0..N {
                 for i in 0..N {
                     let (_, t) = map(&c, g.x[i], g.x[j]);
-                    let det = (t[0] * t[3] - t[1] * t[2]).abs();
-                    let sum: f64 = t.iter().map(|v| v * v).sum();
-                    let apart = (sum * sum - 4.0 * det * det).max(0.0).sqrt();
-                    let widest = (0.5 * (sum + apart)).sqrt();
-                    least = least.min(det / widest * gap / m.vp);
+                    least = least.min(width(&t) * gap / m.vp);
                 }
             }
         }
         least
     }
 
-    /// The element that holds the point `(x, z)`, and where in it. On a side
-    /// two elements share, one for which `prefer` holds is taken, else the
-    /// first. `None` outside the mesh or in a cavity.
+    /// The element that holds the point `(x, z)`, and where in it. Of elements
+    /// that share it, one for which `prefer` holds is taken, else the first,
+    /// which is the lowest. A point beyond the edge of the mesh or in a cavity
+    /// by a millionth of an element is taken to be on that edge; `None` further
+    /// out.
     pub fn locate(&self, x: f64, z: f64, prefer: impl Fn(&Material) -> bool) -> Option<Place> {
         let mut best: Option<(bool, Place)> = None;
         let within = |[low, high]: [f64; 2], v: f64| v >= low && v <= high;
         let columns = (0..self.nx).filter(|&ix| within(self.columns[ix], x));
         let cells = columns.flat_map(|ix| ix * self.nz..(ix + 1) * self.nz);
+        let mut near: Option<(f64, Place)> = None;
         for e in cells.filter(|&e| self.material(e).is_some()) {
             let [across, up] = self.span(e);
             if !within(across, x) || !within(up, z) {
@@ -357,20 +384,72 @@ impl Mesh {
                 // the inverse of a bilinear map may leave the cell far behind
                 (xi, gamma) = (xi.clamp(-1.5, 1.5), gamma.clamp(-1.5, 1.5));
             }
-            if xi.is_nan() || gamma.is_nan() || xi.abs().max(gamma.abs()) > 1.0 + 1e-6 {
-                continue;
-            }
+            let beyond = xi.abs().max(gamma.abs()) - 1.0;
             let place = Place {
                 element: e,
                 xi,
                 gamma,
             };
-            let good = self.material(e).is_some_and(&prefer);
-            if best.is_none_or(|(was, _)| good && !was) {
-                best = Some((good, place));
+            // what rounding of the coordinates may add
+            let far = c.iter().flatten().fold(0.0, |m: f64, v| m.max(v.abs()));
+            if beyond <= 16.0 * f64::EPSILON * (1.0 + far / width(&map(&c, xi, gamma).1)) {
+                let good = self.material(e).is_some_and(&prefer);
+                if best.is_none_or(|(was, _)| good && !was) {
+                    best = Some((good, place));
+                }
+            } else if beyond <= SLACK && near.as_ref().is_none_or(|(least, _)| beyond < *least) {
+                near = Some((beyond, place));
             }
         }
-        best.map(|(_, place)| place)
+        best.map(|(_, place)| place).or(near.map(|(_, place)| place))
+    }
+
+    /// The middle of the first part of the way from `a` to `b` that is outside
+    /// the mesh or in a cavity, by more than a millionth of an element: 0 is at
+    /// `a` and 1 at `b`. `None` if there is none.
+    pub fn gap(&self, a: [f64; 2], b: [f64; 2]) -> Option<f64> {
+        let way = [b[0] - a[0], b[1] - a[1]];
+        let ends = [0, 1].map(|d| [a[d].min(b[d]), a[d].max(b[d])]);
+        let meets = |s: [f64; 2], d: usize| s[0] <= ends[d][1] && s[1] >= ends[d][0];
+        let columns = (0..self.nx).filter(|&ix| meets(self.columns[ix], 0));
+        let cells = columns.flat_map(|ix| ix * self.nz..(ix + 1) * self.nz);
+        let mut parts = Vec::new();
+        for e in cells.filter(|&e| self.material(e).is_some()) {
+            let [across, up] = self.span(e);
+            if !meets(across, 0) || !meets(up, 1) {
+                continue;
+            }
+            // a cell has no angle beyond 180 degrees: cut the way at each side
+            let c = self.quad(e);
+            let slack = SLACK * self.size(e);
+            let (mut from, mut to) = (0.0f64, 1.0f64);
+            for (p, q) in [(0, 1), (1, 3), (3, 2), (2, 0)].map(|(p, q)| (c[p], c[q])) {
+                let side = [q[0] - p[0], q[1] - p[1]];
+                let length = side[0].hypot(side[1]);
+                let inward = |v: [f64; 2]| (side[0] * v[1] - side[1] * v[0]) / length;
+                let start = inward([a[0] - p[0], a[1] - p[1]]) + slack;
+                let rate = inward(way);
+                if rate > 0.0 {
+                    from = from.max(-start / rate);
+                } else if rate < 0.0 {
+                    to = to.min(-start / rate);
+                } else if start < 0.0 {
+                    to = -1.0;
+                }
+            }
+            if from <= to {
+                parts.push((from, to));
+            }
+        }
+        parts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut reached = 0.0f64;
+        for (from, to) in parts {
+            if from > reached {
+                return Some(0.5 * (reached + from));
+            }
+            reached = reached.max(to);
+        }
+        (reached < 1.0).then(|| 0.5 * (reached + 1.0))
     }
 
     /// What each point of an element adds to a value, its derivative along x
@@ -449,6 +528,70 @@ mod tests {
         }
         assert!(m.locate(16.0, 17.0, |_| true).is_none(), "in the cavity");
         assert!(m.locate(-1.0, 3.0, |_| true).is_none());
+    }
+
+    #[test]
+    fn a_point_is_in_the_element_that_holds_it() {
+        // also a hair from a side, and far from the origin
+        for x0 in [0.0, 5e5] {
+            let c = |x: f64, z: f64| [x0 + x, z];
+            let corners = [0.0, 100.0, 200.0]
+                .into_iter()
+                .flat_map(|z| [c(0.0, z), c(100.0, z), c(200.0, z)])
+                .collect();
+            let m = Mesh::new(2, 2, corners, vec![0; 4], vec![ROCK]).unwrap();
+            let at = |x: f64, z: f64| m.locate(x0 + x, z, |_| true).map(|p| p.element);
+            // up the columns: 0 and 1, then 2 and 3
+            for (z, e) in [(100.0 - 1e-7, 0), (100.0, 0), (100.0 + 1e-7, 1)] {
+                assert_eq!(at(50.0, z), Some(e), "{z}");
+            }
+            for (x, e) in [(100.0 - 1e-7, 0), (100.0, 0), (100.0 + 1e-7, 2)] {
+                assert_eq!(at(x, 50.0), Some(e), "{x}");
+            }
+            // at the edge of the mesh, a millionth of an element is let pass
+            assert_eq!(at(50.0, 200.0 + 1e-5), Some(1));
+            assert_eq!(at(50.0, 200.0 + 1e-3), None);
+        }
+    }
+
+    #[test]
+    fn a_way_that_leaves_the_mesh_is_seen() {
+        // a dent of the surface, and a cavity
+        let corners = [0.0, 100.0]
+            .into_iter()
+            .flat_map(|z| [0.0, 100.0, 200.0, 300.0, 400.0].map(|x| [x, z]))
+            .collect::<Vec<_>>();
+        let dented = {
+            let mut c = corners.clone();
+            c[6][1] = 60.0;
+            Mesh::new(4, 1, c, vec![0; 4], vec![ROCK]).unwrap()
+        };
+        let hollow = Mesh::new(4, 1, corners, vec![0, 0, VOID, 0], vec![ROCK]).unwrap();
+        let near = |got: Option<f64>, want: f64| {
+            let got = got.unwrap();
+            assert!((got - want).abs() < 1e-4, "{got} {want}");
+        };
+        near(dented.gap([0.0, 100.0], [200.0, 100.0]), 0.5);
+        near(dented.gap([200.0, 100.0], [0.0, 100.0]), 0.5);
+        assert_eq!(dented.gap([0.0, 100.0], [100.0, 60.0]), None);
+        assert_eq!(dented.gap([0.0, 59.0], [400.0, 59.0]), None);
+        assert_eq!(dented.gap([100.0, 0.0], [100.0, 60.0]), None);
+        near(hollow.gap([0.0, 50.0], [400.0, 50.0]), 0.625);
+        near(hollow.gap([0.0, 50.0], [250.0, 50.0]), 0.9);
+        near(hollow.gap([-100.0, 50.0], [100.0, 50.0]), 0.25);
+        near(hollow.gap([250.0, 20.0], [250.0, 20.0]), 0.5);
+        assert_eq!(hollow.gap([150.0, 20.0], [150.0, 20.0]), None);
+    }
+
+    #[test]
+    fn a_mesh_upside_down_is_an_error() {
+        // turned by half a circle, so that no cell is folded
+        let corners = [100.0, 0.0]
+            .into_iter()
+            .flat_map(|z| [[100.0, z], [0.0, z]])
+            .collect();
+        let e = Mesh::new(1, 1, corners, vec![0], vec![ROCK]).unwrap_err();
+        assert!(e.to_string().contains("above the bottom one"), "{e}");
     }
 
     #[test]

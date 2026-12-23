@@ -203,6 +203,21 @@ impl PyCrustModel {
         m(self.0.min_depth()) + 0.0
     }
 
+    /// The fastest velocity (m/s) the model is given with, for the check of
+    /// its units: read in place, however large a table is.
+    #[getter(_fastest)]
+    fn fastest(&self) -> f64 {
+        let largest = |v: &[f64]| v.iter().copied().fold(f64::NAN, f64::max);
+        m(match &*self.0 {
+            VelocityModel::Layered(l) => largest(l.velocity()),
+            VelocityModel::Table(t) => largest(t.velocities()),
+            VelocityModel::Gradient(g) => g.velocity,
+            VelocityModel::GradientOverHalfspace(g) => {
+                g.sea_level_velocity.max(g.halfspace_velocity)
+            }
+        })
+    }
+
     /// The model's parameters, as accepted by its constructor (m, m/s; a
     /// table's ``kdhr`` and ``kt`` are the file's integer codes).
     fn parameters<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {

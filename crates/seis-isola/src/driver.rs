@@ -280,6 +280,9 @@ pub struct Output {
     pub station_variance_reduction: Array2<f64>,
     /// `sigma^2` of `Kind::None` (m²); NaN for other covariances.
     pub data_variance: f64,
+    /// (station, component): the mean square (m²) of the noise of
+    /// `Kind::Noise`, processed as the data; NaN for other covariances.
+    pub noise_variance: Array2<f64>,
     /// Searches run (covariance iterations plus one).
     pub passes: usize,
     /// Posterior samples: cell (point, shift) and tensor.
@@ -625,8 +628,15 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
         taper: !p.legacy_isola,
     };
     let identity = vec![[Operator::Identity, Operator::Identity, Operator::Identity]; ns];
+    let mut noise_variance = Array2::from_elem((ns, 3), f64::NAN);
     let mut ops = match (p.covariance, inp.noise) {
-        (Kind::Noise, Some(z)) => covariance::stations(&settings, &processed(z), &used, n)?,
+        (Kind::Noise, Some(z)) => {
+            let z = processed(z);
+            for ((s, c), v) in noise_variance.indexed_iter_mut() {
+                *v = dotv(&z[s][c], &z[s][c]) / z[s][c].len() as f64;
+            }
+            covariance::stations(&settings, &z, &used, n)?
+        }
         _ => identity,
     };
     let passes = if p.covariance.from_residual() {
@@ -707,9 +717,11 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
             ops = covariance::stations(&settings, &res, &used, n)?;
             continue;
         }
-        return Ok(finish(
+        let mut out = finish(
             &ev, &data, p, outs, best, &g, &syn, &shifts, np, done, variance, noise, posterior,
-        ));
+        );
+        out.noise_variance = noise_variance;
+        return Ok(out);
     }
 }
 
@@ -899,6 +911,7 @@ fn finish(
         synthetic: syn_out,
         station_variance_reduction: station_vr,
         data_variance: variance,
+        noise_variance: Array2::from_elem((ns, 3), f64::NAN),
         passes,
         samples,
         bootstrap,

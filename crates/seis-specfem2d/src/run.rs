@@ -15,12 +15,18 @@ pub const MAX_STEPS: usize = 50_000_000;
 /// Most values in the output, and in the time functions of the sources.
 pub const MAX_VALUES: usize = 2_000_000_000;
 
+/// Largest time step over [`Mesh::crossing_time`]. The largest step is 2 over
+/// the highest frequency of the discrete ground, which is at most that of its
+/// worst element alone. Over all shapes of an element and all velocities the
+/// step of one element is at least 0.57 of its crossing time.
+pub const MAX_COURANT: f64 = 0.5;
+
 /// How often the motion is searched for values out of bounds (steps).
 const WATCH: usize = 500;
 /// Most acceleration over what the forces of the sources give the points they
 /// act on. Those points are light, a small part of an element, so that waves
 /// are far below it, also after many steps between free edges.
-const MOST_GROWTH: f64 = 1e3;
+pub(crate) const MOST_GROWTH: f64 = 1e3;
 /// Largest acceleration at all.
 const MOST: f64 = 1e200;
 /// Largest part of a probe's direction: with motion below `MOST` a trace stays
@@ -82,9 +88,9 @@ pub struct Settings {
 impl Settings {
     fn check(&self, mesh: &Mesh) -> Result<()> {
         positive("dt", self.dt)?;
-        let most = mesh.crossing_time();
+        let most = MAX_COURANT * mesh.crossing_time();
         let rule = format!(
-            "must be at most {most:e} s, in which a P wave crosses the points of an element"
+            "must be at most {most:e} s, half the time in which a P wave crosses the points of an element"
         );
         require("dt", self.dt, self.dt <= most, &rule)?;
         check_size("steps", self.steps, MAX_STEPS)?;
@@ -103,10 +109,11 @@ impl Settings {
     }
 }
 
-/// The memory (bytes) a mesh takes in motion, about, without the time
-/// functions of the sources and the output.
+/// The memory (bytes) a mesh takes with its motion, about, without the time
+/// functions of the sources, the probes and the output. The mesh counts three
+/// times: here, where the caller has it, and while it is handed over.
 pub fn memory(mesh: &Mesh, waves: Waves) -> usize {
-    Solver::bytes(mesh, waves)
+    Solver::bytes(mesh, waves) + 3 * mesh.bytes()
 }
 
 /// Numbers to multiply the values of a field with.
@@ -215,7 +222,11 @@ fn reads(
             }
         }
     }
-    Ok(out.map(|w| w.into_iter().filter(|(_, w)| *w != 0.0).collect()))
+    Ok(out.map(|w| {
+        let mut w: Weights = w.into_iter().filter(|(_, w)| *w != 0.0).collect();
+        w.shrink_to_fit();
+        w
+    }))
 }
 
 /// The largest acceleration (solids) and pressure (fluids) that are let

@@ -50,10 +50,21 @@ ax.set(xlabel="time (s)", ylabel="x (m)", xlim=(-0.1, 1.2));
 | explosion | `sf2.source(x, depth, moment_tensor=[m, m, m, 0, 0, 0])`, in N·m per m of the line |
 | earthquake | `moment_tensor=[m_rr, m_tt, m_pp, m_rt, m_rp, m_tp]` with `source_time_function="step"` |
 | weight drop, vibrator | `force=[east, north, up]`, in N per m of the line |
-| your own pulse | `source_time_function=` a function of time (s) |
+| your own pulse | `source_time_function=` samples, with their `sampling_rate=` (Hz) and `start=`, the time of the first (s) |
 | several | a list of sources; `delay=` (s) sets each one's time 0 |
 
-The run begins `1.5 / frequency` before the first source's time 0. A pulse of your own has no frequency, so it begins `3.75 / max_frequency` before, and the pulse must be 0 up to then. One that starts earlier is an error; shift it to later times and give the shift as a negative `delay`.
+Your own pulse is 0 before its first sample and keeps the last value after the last, as a permanent push or slip does. It needs at least 4 samples in a period of `max_frequency` and must be smooth: `simulate()` refuses one with more than a tenth of its spectrum's peak above `max_frequency`. It sees only the samples, so sample finely what changes quickly.
+
+```{python}
+t = np.arange(-0.1, 0.1, 1e-3)  # s
+bell = np.where(abs(t) < 0.05, np.cos(np.pi * t / 0.1) ** 2, 0.0)
+thump = sf2.source(
+    0.0, 20.0, force=[0.0, 0.0, -1e4],
+    source_time_function=bell, sampling_rate=1000.0, start=-0.1,
+)
+```
+
+The run begins `1.5 / frequency` before the first source's time 0, or at the first sample of your own pulse.
 
 `x` points east unless `simulate(..., azimuth=)` says otherwise, and forces and moment tensors are turned into the section with it. `waves="SH"` takes the part of a source that acts across the section.
 

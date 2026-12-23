@@ -27,6 +27,9 @@ __all__ = [
     "sh_half_space",
 ]
 
+#: The error of an integral over the size of what it adds up.
+_CLOSE = 1e-10
+
 #: What arrives after the end of the series, and would wrap around to its
 #: start, is this small a part of itself.
 _WRAP = 1e-9
@@ -215,30 +218,58 @@ def garvin(
     -------
     dict of numpy.ndarray
         ``x`` and ``up`` (m) at the times.
+
+    Raises
+    ------
+    ArithmeticError
+        If an integral does not converge.
     """
+    from scipy.integrate import quad_vec
+    from scipy.optimize import brentq
+
     a, b, h = 1 / vp, 1 / vs, source_depth
     r = np.hypot(x, h)
     scale = 1 / (density * vp**2) / (4 * np.pi * vs**2)
-    nodes, weights = np.polynomial.legendre.leggauss(400)
-    out = {"x": np.zeros(len(times)), "up": np.zeros(len(times))}
+    c = (np.pi * frequency) ** 2
+
+    def motion(at, t):
+        """What each place on Cagniard's path adds to the motion at ``t``."""
+        p = a * (x * np.cosh(at) + 1j * h * np.sinh(at)) / r
+        dp = a * (x * np.sinh(at) + 1j * h * np.cosh(at)) / r
+        qa, qb = np.sqrt(a**2 - p**2), np.sqrt(b**2 - p**2)
+        q = b**2 - 2 * p**2
+        rayleigh = q**2 + 4 * p**2 * qa * qb
+        late = t - r * a * np.cosh(at)
+        rate = (4 * c**2 * late**3 - 6 * c * late) * np.exp(-c * late**2)
+        both = np.array([4 * p * qb, 2 * q]) / rayleigh * dp
+        return 2 * scale * rate * np.imag(both)
+
+    # Under a shallow source the path passes close to the slowness of the S and
+    # of the Rayleigh wave, near which the motion changes quickly.
+    def surface(p):
+        q = 4 * p**2 * np.sqrt((p**2 - a**2) * (p**2 - b**2))
+        return (b**2 - 2 * p**2) ** 2 - q
+
+    near = [b, brentq(surface, b, 2 * b)]
+    close = [np.arccosh(p * r / (a * x)) for p in near if x > 0]
+    out = np.zeros((2, len(times)))
     for n, t in enumerate(times):
         # the times at which the source still changes, on Cagniard's path
         low, high = max(r * a, t - 2.5 / frequency), t + 2.5 / frequency
         if high <= low:
             continue
         low, high = np.arccosh(low / (r * a)), np.arccosh(high / (r * a))
-        at = 0.5 * ((high - low) * nodes + high + low)
-        p = a * (x * np.cosh(at) + 1j * h * np.sinh(at)) / r
-        dp = a * (x * np.sinh(at) + 1j * h * np.cosh(at)) / r
-        qa, qb = np.sqrt(a**2 - p**2), np.sqrt(b**2 - p**2)
-        q = b**2 - 2 * p**2
-        rayleigh = q**2 + 4 * p**2 * qa * qb
-        c, late = (np.pi * frequency) ** 2, t - r * a * np.cosh(at)
-        rate = (4 * c**2 * late**3 - 6 * c * late) * np.exp(-c * late**2)
-        rate *= scale * (high - low) * weights
-        out["x"][n] = np.sum(rate * np.imag(4 * p * qb / rayleigh * dp))
-        out["up"][n] = np.sum(rate * np.imag(2 * q / rayleigh * dp))
-    return out
+        # (the error is measured against the parts that add up)
+        size = np.abs(motion(np.linspace(low, high, 201), t)).mean() * (high - low)
+        out[:, n], error, info = quad_vec(
+            motion, low, high, args=(t,), epsrel=0.0, epsabs=_CLOSE * size, norm="max",
+            points=[p for p in close if low < p < high], full_output=True,
+        )  # fmt: skip
+        if not info.success:
+            raise ArithmeticError(
+                f"garvin: the integral at {t:g} s has an error of {error:g} m"
+            )
+    return dict(zip(("x", "up"), out, strict=True))
 
 
 def sh_half_space(

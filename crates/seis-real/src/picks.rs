@@ -56,12 +56,14 @@ pub fn exchange_sort(picks: &mut [Pick]) {
     }
 }
 
-/// `picks` (one station, one phase, in input order) sorted by time and
-/// thinned: of two consecutive picks closer than `window` s, the later is
-/// kept only if its weight is larger, and then replaces the earlier (each
-/// pick is compared with the one before it in time, kept or not).
-/// `legacy` sorts equal times as REAL's exchange sort does (otherwise in
-/// input order).
+/// `picks` (one station, one phase, in input order) sorted by time (equal
+/// times in input order) and thinned: a pick is left out when another closer
+/// than `window` s has a larger weight, or the same and is earlier.
+///
+/// `legacy` compares each pick only with the one before it in time, kept or
+/// not, as REAL does: the later is kept only if its weight is larger, and
+/// then replaces the earlier. Equal times are in the order that REAL's
+/// exchange sort leaves them in.
 pub fn thin(mut picks: Vec<Pick>, window: f64, legacy: bool) -> Vec<Pick> {
     picks.sort_by(|a, b| a.time.total_cmp(&b.time));
     if legacy && picks.windows(2).any(|w| w[0].time == w[1].time) {
@@ -71,11 +73,15 @@ pub fn thin(mut picks: Vec<Pick>, window: f64, legacy: bool) -> Vec<Pick> {
     }
     let mut keep = vec![true; picks.len()];
     for j in 1..picks.len() {
-        if picks[j].time - picks[j - 1].time < window {
-            if picks[j].weight > picks[j - 1].weight {
-                keep[j - 1] = false;
+        let near = |i: &usize| picks[j].time - picks[*i].time < window;
+        for i in (0..j).rev().take_while(near) {
+            if picks[j].weight > picks[i].weight {
+                keep[i] = false;
             } else {
                 keep[j] = false;
+            }
+            if legacy {
+                break;
             }
         }
     }
@@ -195,11 +201,32 @@ mod tests {
             let want = literal(&picks, window);
             let got = thin(picks.clone(), window, true);
             prop_assert_eq!(&got, &want);
-            // without ties the default mode agrees
-            let mut seen = std::collections::HashSet::new();
-            let distinct: Vec<Pick> =
-                picks.into_iter().filter(|q| seen.insert(q.time.to_bits())).collect();
-            prop_assert_eq!(thin(distinct.clone(), window, false), literal(&distinct, window));
+            // with equal weights the default mode keeps the same times
+            let times = |v: Vec<Pick>| v.iter().map(|q| q.time).collect::<Vec<_>>();
+            let equal: Vec<Pick> = picks.iter().map(|q| Pick { weight: 1.0, ..*q }).collect();
+            prop_assert_eq!(times(thin(equal.clone(), window, false)), times(literal(&equal, window)));
+        }
+
+        #[test]
+        fn the_heaviest_pick_is_kept_in_any_order(
+            raw in prop::collection::vec((0u32..20, 0u32..4), 1..20),
+            window in 0.5f64..3.0,
+        ) {
+            let picks: Vec<Pick> = raw
+                .iter()
+                .enumerate()
+                .map(|(i, &(t, w))| p(t as f64 * 0.5, w as f64, i))
+                .collect();
+            let kept = |v: Vec<Pick>| {
+                thin(v, window, false).iter().map(|q| (q.time, q.weight)).collect::<Vec<_>>()
+            };
+            let got = kept(picks.clone());
+            prop_assert_eq!(&got, &kept(picks.iter().rev().copied().collect()));
+            for q in &picks {
+                let near = |r: &&Pick| (r.time - q.time).abs() < window;
+                let heaviest = picks.iter().filter(near).all(|r| r.weight < q.weight || r == q);
+                prop_assert!(!heaviest || got.contains(&(q.time, q.weight)));
+            }
         }
 
         #[test]
@@ -248,7 +275,7 @@ mod tests {
 
     #[test]
     fn thinning_examples() {
-        // equal weights keep the first; the chain compares raw neighbours
+        // equal weights keep the first, and each pick leaves out the next
         let picks = vec![p(0.0, 1.0, 0), p(0.5, 1.0, 1), p(1.2, 1.0, 2)];
         let got: Vec<f64> = thin(picks, 1.0, false).iter().map(|q| q.time).collect();
         assert_eq!(got, vec![0.0]);
@@ -256,10 +283,16 @@ mod tests {
         let picks = vec![p(0.0, 1.0, 0), p(0.5, 2.0, 1)];
         let got: Vec<f64> = thin(picks, 1.0, false).iter().map(|q| q.time).collect();
         assert_eq!(got, vec![0.5]);
-        // a and c kept although they are within the window of each other
+        // REAL keeps a and c although they are within the window of each other
         let picks = vec![p(0.0, 2.0, 0), p(0.5, 1.0, 1), p(0.9, 3.0, 2)];
-        let got: Vec<f64> = thin(picks, 1.0, false).iter().map(|q| q.time).collect();
-        assert_eq!(got, vec![0.0, 0.9]);
+        let got = |legacy| -> Vec<f64> {
+            thin(picks.clone(), 1.0, legacy)
+                .iter()
+                .map(|q| q.time)
+                .collect()
+        };
+        assert_eq!(got(true), vec![0.0, 0.9]);
+        assert_eq!(got(false), vec![0.9]);
     }
 
     #[test]

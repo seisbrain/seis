@@ -4,6 +4,7 @@ relocation programs' inputs, and dt.cc files."""
 
 from __future__ import annotations
 
+import itertools
 import warnings
 
 import numpy as np
@@ -442,6 +443,130 @@ class TestInstruments:
             pd.testing.assert_frame_equal(
                 relocated(program, one, dt), relocated(program, one, blank)
             )
+
+
+def test_the_fastest_sensor_is_that_of_the_records_of_the_pair():
+    """Not the one with the fastest record of another day, nor by the last digits
+    of a measured rate."""
+
+    def pulse(rate, late=0.0):
+        t = np.arange(round(20 * rate)) / rate - 10 - late
+        return np.exp(-((t / 0.3) ** 2)) * np.cos(2 * np.pi * 5 * t), rate, 10.0
+
+    noisy, first = single_picks([pulse(200.0), pulse(200.0), pulse(100.0)])
+    for pick in (p for ev in noisy for p in ev.picks):
+        pick.waveform_id.location_code = pick.waveform_id.channel_code = ""
+    pair = to_obspy(noisy)[:2]
+
+    def second(*rates):
+        """The records of a sensor on which event 2 is 40 ms later."""
+        late = (0.0, 0.04, 0.0)
+        _, out = single_picks([pulse(*x) for x in zip(rates, late, strict=True)])
+        for tr in out:
+            tr.stats.location = "10"
+        return out
+
+    for rates, location, dt in (
+        ((100.0, 100.0, 250.0), "", 0.0),
+        ((200.0, 200.0002, 250.0), "", 0.0),
+        ((250.0, 100.0, 100.0), "", 0.0),
+        ((250.0, 250.0, 100.0), "10", -0.04),
+    ):
+        for records in (first + second(*rates), second(*rates) + first):
+            out = wf.correlation_differential_times(pair, records)
+            assert out["location"].tolist() == [location]
+            np.testing.assert_allclose(out["dt"], dt, atol=1e-3)
+
+
+class TestUsableRecords:
+    """Of overlapping records, and of several sensors, those that can be
+    correlated are compared, whatever the order of the input."""
+
+    @staticmethod
+    def pulse(rate, before=10.0, after=10.0, late=0.0):
+        """From ``before`` to ``after`` the pick (s), the pulse ``late``."""
+        t = np.arange(round((before + after) * rate)) / rate - before - late
+        return np.exp(-((t / 0.3) ** 2)) * np.cos(2 * np.pi * 5 * t), rate, before
+
+    def pair(self, one, two, code="..HHZ"):
+        """Records of two events on a channel."""
+        _, out = single_picks([one, two])
+        for tr in out:
+            _, tr.stats.location, tr.stats.channel = code.split(".")
+        return out
+
+    def check(self, sets, location, dt, phase="P", at=10.0):
+        """The sensor and the delay, for every order of ``sets``."""
+        cat, _ = single_picks([(np.zeros(9), 1.0, at)] * 2)
+        for ev in cat:
+            ev.picks[0].phase_hint = ev.origins[0].arrivals[0].phase = phase
+            code = ev.picks[0].waveform_id
+            code.location_code = code.channel_code = ""
+        for order in itertools.permutations(sets):
+            records = obspy.Stream([tr for one in order for tr in one])
+            out = wf.correlation_differential_times(cat, records)
+            assert out["location"].tolist() == [location]
+            np.testing.assert_allclose(out["dt"], dt, atol=1e-3)
+
+    def on_10(self, rate=200.0, code=".10.HHZ"):
+        """A sensor on which event 2 is 40 ms later."""
+        return self.pair(self.pulse(rate), self.pulse(rate, late=0.04), code)
+
+    def test_the_faster_of_equal_records(self):
+        """Two of a channel, with the pick as far from the nearer end."""
+        slow, fast = (
+            self.pair(self.pulse(rate, 10.0, after), self.pulse(rate, 10.0, after))
+            for rate, after in ((100.0, 11.0), (250.0, 12.0))
+        )
+        self.check([slow, fast, self.on_10()], "", 0.0)
+        self.check([slow, self.on_10()], "10", -0.04)
+
+    def test_a_component_too_short_says_nothing(self):
+        """Its rate does not choose the sensor for the others."""
+        east = self.pair(*[self.pulse(100.0)] * 2, "..HHE")
+        north = self.pair(*[self.pulse(400.0, 10.0, 0.05)] * 2, "..HHN")
+        other = self.on_10(code=".10.HHE")
+        self.check([east, north, other], "10", -0.04, "S")
+
+    def test_missing_samples(self):
+        """In the window of one event; elsewhere they don't matter."""
+        for seconds, location, dt in ((0.5, "10", -0.04), (5.0, "", 0.0)):
+            fast = self.pair(*[self.pulse(250.0)] * 2)
+            fast[1].data[round((10 + seconds) * 250)] = np.nan
+            self.check([fast, self.on_10()], location, dt)
+        # nor does a record with a hole hide another of its channel
+        fast[1].data[2550] = np.nan
+        self.check([fast, self.pair(*[self.pulse(100.0, 10.0, 9.0)] * 2)], "", 0.0)
+
+    def test_missing_samples_beside_the_window(self):
+        """Within ``max_lag`` of it they count in the second record alone."""
+        x = np.random.default_rng(42).standard_normal(600)
+        hole = np.where(np.arange(600) == 260, np.nan, x)
+        cat, (one, two) = single_picks([(hole, 100.0, 3.0), (x, 100.0, 3.0)])
+        late = one.slice(one.stats.starttime + 2.8)  # (in the window)
+        for records in itertools.permutations([one, late, two]):
+            out = wf.correlation_differential_times(cat, obspy.Stream(records))
+            np.testing.assert_allclose(out["dt"], [0.0], atol=1e-3)
+        cat, (one, two) = single_picks([(x, 100.0, 3.0), (hole, 100.0, 3.0)])
+        clean = two.copy()
+        clean.data = x[:590]
+        for records in itertools.permutations([one, two, clean]):
+            out = wf.correlation_differential_times(cat, obspy.Stream(records))
+            np.testing.assert_allclose(out["dt"], [0.0], atol=1e-3)
+
+    def test_a_window_lost_at_the_slower_rate(self):
+        """The end of a record, or all of one with a hole, is lost where it is
+        resampled to the rate of the other."""
+        before = 10.0125  # (a sample later at 40 Hz)
+        short, slow = self.pulse(100.0, before, 1.01), self.pulse(40.0, before)
+        assert len(short[0]) - 1 == 1001 + 100
+        other = (self.pulse(30.0, before), self.pulse(30.0, before, late=0.04))
+        other = self.pair(*other, ".10.HHZ")
+        self.check([self.pair(short, slow), other], "10", -0.04, at=before)
+        hole = self.pulse(100.0, before)
+        hole[0][1700] = np.nan
+        self.check([self.pair(hole, slow), other], "10", -0.04, at=before)
+        self.check([self.pair(hole, hole), other], "", 0.0, at=before)
 
 
 def test_a_fragment_at_a_faster_rate_is_counted():

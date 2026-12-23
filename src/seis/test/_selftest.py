@@ -21,6 +21,7 @@ from collections.abc import Callable
 from functools import cached_property
 from io import BytesIO
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -544,8 +545,9 @@ def _check_surface(data: _Data) -> str:
 
 def _check_greens(data: _Data) -> str:
     from seis import greens
+    from seis.greens import hspec96, qseis, wholespace
 
-    grid = {
+    grid: dict[str, Any] = {
         "source_depths": [8000.0],
         "distances": [5950.0, 6000.0, 6050.0],  # the station is at 6 km
         "sampling_rate": 20.0,
@@ -571,7 +573,7 @@ def _check_greens(data: _Data) -> str:
         return patch.data
 
     # what an explosion leaves behind 10 km away: M0 / (4 pi rho vp^2 r^2)
-    rock = greens.wholespace.compute(vp=6000.0, vs=3464.0, density=2700.0, **grid)
+    rock = wholespace.compute(vp=6000.0, vs=3464.0, density=2700.0, **grid)
     left = at_station(rock, [1e15, 1e15, 1e15, 0.0, 0.0, 0.0])[:, -1]
     want = 1e15 / (4.0 * np.pi * 2700.0 * 6000.0**2 * 1e8) * np.array([0.8, 0.6, 0.0])
     off = float(np.abs(left - want).max() / want.max())
@@ -588,16 +590,16 @@ def _check_greens(data: _Data) -> str:
         }
     )
     tensor = np.array([-0.4, 0.1, 0.3, 0.2, -0.5, 0.6]) * 1e15
-    qseis, hspec96 = (
+    one, other = (
         at_station(
             engine.compute(model, duration=16.0, lead=4.0, **grid),
             tensor,
             source_time_function="brune",
             duration=1.0,
         )
-        for engine in (greens.qseis, greens.hspec96)
+        for engine in (qseis, hspec96)
     )
-    off = float(np.linalg.norm(qseis - hspec96) / np.linalg.norm(hspec96))
+    off = float(np.linalg.norm(one - other) / np.linalg.norm(other))
     _expect(off < 0.02, f"QSEIS and hspec96 differ by {100 * off:.1f} %")
     return f"QSEIS and hspec96 within {100 * off:.1f} % of each other"
 

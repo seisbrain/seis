@@ -1,46 +1,23 @@
 """
-HypoDD (Waldhauser & Ellsworth, 2000) double-difference relocation and the ph2dt
-selection of catalog differential times. See
-`relocate()` and `ph2dt_differential_times()` for ObsPy or pydantic
-catalogs (or the shared event tables of `seis.core.tables`),
-`relocate_tables()` for a table of the new origins, `relocate_arrays()`,
-`ph2dt_differential_times_arrays()` and `travel_times()` for arrays, and
-`seis.locate.hypodd.io` for the HypoDD files.
+HypoDD (Waldhauser & Ellsworth, 2000): relocation of events relative to each other
+from the double differences of their travel times, and ph2dt, its choice of
+differential times.
+
+`relocate()` takes a catalog and gives one back; `ph2dt_differential_times()`
+makes the times from its picks. `SCHEDULE` is the default ``schedule`` and
+`SETTINGS` has the names and defaults of the rarely used ``settings``.
+`seis.locate.hypodd.io` reads and writes HypoDD's own files.
 """
 
 from seis.locate.hypodd import io
 from seis.locate.hypodd.core import (
-    CLUSTER_STATUS,
-    DEFAULTS,
-    EVENT_RESULT_COLUMNS,
-    LIMITS,
-    ORIGIN_COLUMNS,
-    PH2DT_STATUS,
-    STATUS,
+    SCHEDULE,
+    SETTINGS,
     ph2dt_differential_times,
-    ph2dt_differential_times_arrays,
     relocate,
-    relocate_arrays,
-    relocate_tables,
-    travel_times,
 )
 
 #: What to cite for anything used from this package (`seis.citations`).
 __cite__ = ("waldhauser2000", "waldhauser2001")
 
-__all__ = [
-    "CLUSTER_STATUS",
-    "DEFAULTS",
-    "EVENT_RESULT_COLUMNS",
-    "LIMITS",
-    "ORIGIN_COLUMNS",
-    "PH2DT_STATUS",
-    "STATUS",
-    "io",
-    "ph2dt_differential_times",
-    "ph2dt_differential_times_arrays",
-    "relocate",
-    "relocate_arrays",
-    "relocate_tables",
-    "travel_times",
-]
+__all__ = ["SCHEDULE", "SETTINGS", "io", "ph2dt_differential_times", "relocate"]

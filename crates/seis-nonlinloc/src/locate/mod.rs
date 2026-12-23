@@ -345,33 +345,34 @@ impl LocateConfig {
     pub fn validate(&self) -> Result<()> {
         self.grid.validate()?;
         let g = &self.gaussian;
-        nonnegative("LOCGAU sigma_t", g.sigma_t)?;
-        finite("LOCGAU corr_len", g.corr_len)?;
+        nonnegative("sigma_time", g.sigma_t)?;
+        finite("corr_len", g.corr_len)?;
         if let Some(g) = self.gaussian2
             && !(g.fraction >= 0.0 && g.min >= 0.0 && g.max >= g.min && g.max.is_finite())
         {
-            return invalid("LOCGAU2 needs fraction >= 0 and 0 <= min <= max (finite)");
+            return invalid(
+                "model_uncertainty: (fraction, min, max) needs fraction >= 0 and 0 <= min <= max \
+                 (finite)",
+            );
         }
         if let Some(r) = self.vp_vs_ratio {
             positive("vp_vs_ratio", r)?;
         }
         for (name, v) in [
-            ("max_station_grid_distance", self.max_dist_sta_grid),
-            ("min_station_grid_distance", self.min_dist_sta_grid),
+            ("max_dist_sta_grid", self.max_dist_sta_grid),
+            ("min_dist_sta_grid", self.min_dist_sta_grid),
         ] {
             require(name, v, !v.is_nan(), "must be a number")?;
         }
-        check_size("max_picks", self.max_num_arrivals, MAX_ARRIVALS)?;
-        check_size("n_samples", self.search.num_scatter(), MAX_SCATTER)?;
-        all_finite("LOCDELAY delays", self.delays.iter().map(|d| &d.delay))?;
+        check_size("max_num_phases", self.max_num_arrivals, MAX_ARRIVALS)?;
+        check_size("num_scatter", self.search.num_scatter(), MAX_SCATTER)?;
+        all_finite("delays", self.delays.iter().map(|d| &d.delay))?;
         match self.search {
             Search::OctTree(p) => {
                 if p.init_num_cells.contains(&0)
                     || !(p.min_node_size > 0.0 && p.min_node_size.is_finite())
                 {
-                    return invalid(
-                        "LOCSEARCH OCT needs >= 1 initial cells and a finite min_node_size > 0",
-                    );
+                    return invalid("init_num_cells must be >= 1 and min_node_size finite and > 0");
                 }
                 let cells = &p.init_num_cells;
                 checked_product("the number of initial cells", cells, MAX_OCTREE_NODES)?;

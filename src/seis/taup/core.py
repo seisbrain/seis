@@ -42,6 +42,7 @@ from seis.core.times import from_seconds
 from seis.core.traveltime import _nodes
 from seis.core.velocity import (
     _PROFILE_COLUMN,
+    _check_metres,
     check_layered_model,
     is_layered,
     layer_nodes,
@@ -165,6 +166,7 @@ def _profile_model(model: pd.DataFrame):
     if missing:
         raise ValueError(f"a TauP profile needs the columns {missing}")
     depth, vp, vs = (_floats(model, n) for n in _PROFILE_COLUMNS)
+    _check_metres(vp)
     _check_radius(model, depth)
     return _build(model.attrs.get("name", "seis"), depth, vp, vs, _bounds(model, depth))
 
@@ -568,6 +570,14 @@ def travel_times(
     ValueError
         As `travel_times_arrays()`, for a receiver above ``datum``, or for an
         arrival after 2262 (the end of ``datetime64[ns]``).
+
+    Warns
+    -----
+    PhaseSkippedWarning
+        For phases the model cannot have, and with the number of
+        event-station pairs that get no arrival of any of ``phases``. The
+        direct wave of a local event leaves the source upward and is ``p``
+        or ``s``, not ``P`` or ``S``.
     """
     tm = _model(velocity_model)
     names = _phase_list(phases)
@@ -575,6 +585,14 @@ def travel_times(
     out = tm.travel_times(q.source_depth, q.distance, q.receiver_depth, names)
     _warn_skipped(out.pop("skipped"))
     k = out.pop("index")
+    n = len(q.event)
+    if none := np.count_nonzero(np.bincount(k, minlength=n) == 0):
+        _warn.warn(
+            PhaseSkippedWarning,
+            f"{none} of {n} event-station pair(s) without an arrival of any phase "
+            f"asked for ({', '.join(names)}); a wave that leaves the source upward, "
+            "as the first of a local event does, is p or s, not P or S",
+        )
     seconds = out["time"]
     origin = q.ref["time"].to_numpy(dtype="datetime64[ns]")[q.event[k]]
     return pd.DataFrame(

@@ -32,14 +32,13 @@ fuzz_target!(|data: &[u8]| {
     };
     if let Ok(out) = wcc(&input, &params) {
         check(c.current.nrows(), &out.dvv, &out.dvv_error, &out.status);
-        for cc in out.window_cc.iter().filter(|v| !v.is_nan()) {
+        for cc in out.cc.iter().filter(|v| !v.is_nan()) {
             assert!((-1.0..=1.0).contains(cc));
         }
         assert!(out.safe_max_dvv > 0.0);
-        assert_eq!(out.window_frequency.len(), out.window_lag.len());
-        // A window is fitted only with a finite delay inside the bound.
-        for ((&used, &at_bound), &delay) in out.used.iter().zip(&out.at_bound).zip(&out.delay) {
-            assert!(!used || (!at_bound && delay.is_finite()));
+        // A window is fitted only with a finite delay.
+        for (&used, &delay) in out.used.iter().zip(&out.delay) {
+            assert!(!used || delay.is_finite());
         }
     }
 });

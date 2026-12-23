@@ -399,12 +399,6 @@ def source_example(*args, **kwargs):
     return data
 
 
-def dvv_traces(*args, **kwargs):
-    """`seis.examples.make_dvv_pair()` as a trace and a stream."""
-    reference, current = examples.make_dvv_pair(*args, **kwargs)
-    return reference.to_obspy()[0], current.to_obspy()
-
-
 def seeded_cases(build, n: int, seed: int = SAMPLE_SEED, draws=Draws) -> list:
     """``n`` cases of ``build(draws)`` from one seeded generator."""
     d = draws(rng=np.random.default_rng(seed))

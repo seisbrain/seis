@@ -11,7 +11,7 @@ from seis._seis import patch as _bindings
 import seis
 import seis.warnings as sw
 import seis.waveform as wf
-from seis import surface
+from seis import dvv, surface
 
 START = np.datetime64("2024-01-01", "ns")
 SECOND = np.timedelta64(1, "s")
@@ -310,9 +310,10 @@ class TestStack:
     )
     def test_periods(self, windows, length, step):
         """Start at multiples of the step; a window is in those it starts in."""
-        stacks = wf.stack(
-            windows, length=length * 3600, step=None if step is None else step * 3600
-        )
+        options = {"window_length": length * 3600}
+        if step is not None:
+            options["window_step"] = step * 3600
+        stacks = wf.stack(windows, **options)
         want = {}
         for n in range(24):
             first = START + n * (step or length) * HOUR
@@ -331,27 +332,31 @@ class TestStack:
     def test_periods_from_1970(self):
         """Not from the first window."""
         hours = noise(5)[3:]
-        stacks = wf.stack(seis.Spool(hours).correlate(seed_id=None), length=4 * 3600)
+        stacks = wf.stack(
+            seis.Spool(hours).correlate(seed_id=None), window_length=4 * 3600
+        )
         starts = [stack.get_array("starttime")[0, 0] for stack in stacks]
         assert starts == [START + 3 * HOUR, START + 4 * HOUR]
 
     def test_stacks_of_stacks(self, windows):
         """Count as their windows; they can't be cut into periods."""
         (whole,) = wf.stack(windows)
-        parts = wf.stack(windows, length=3 * 3600)
+        parts = wf.stack(windows, window_length=3 * 3600)
         (again,) = wf.stack(parts)
         np.testing.assert_allclose(again.data, whole.data, atol=1e-5)
         for name in ("n_windows", "starttime", "endtime"):
             np.testing.assert_array_equal(again.get_array(name), whole.get_array(name))
         with pytest.raises(
-            ValueError, match=r"^length: .* got a stack in correlations\[0\]$"
+            ValueError, match=r"^window_length: .* got a stack in correlations\[0\]$"
         ):
-            wf.stack(parts, length=6 * 3600)
+            wf.stack(parts, window_length=6 * 3600)
 
     def test_a_turned_stack(self, windows):
         """Keeps its weights and dates."""
         turn = ("source_seed_id", "lag_time", "seed_id")
-        parts = [part.transpose(*turn) for part in wf.stack(windows, length=2 * 3600)]
+        parts = [
+            part.transpose(*turn) for part in wf.stack(windows, window_length=2 * 3600)
+        ]
         (stack,), (whole,) = wf.stack(parts), wf.stack(windows)
         assert stack.dims == turn
         np.testing.assert_allclose(stack.data, whole.data.transpose(2, 1, 0), atol=1e-5)
@@ -365,7 +370,7 @@ class TestStack:
         windows = noise(3, "A")
         windows[0] = changed(windows[0], lambda data: data.fill(np.nan))
         lags = seis.Spool(windows).correlate(seed_id=None, max_lag=1.0)
-        parts = wf.stack(lags, length=3600)
+        parts = wf.stack(lags, window_length=3600)
         assert [part.get_array("n_windows").item() for part in parts] == [0, 1, 1]
         assert np.isnat(parts[0].get_array("starttime")).all()
         (stack,), (want,) = wf.stack(parts), wf.stack(lags)
@@ -384,16 +389,16 @@ class TestStack:
         np.testing.assert_allclose(stack.data, (lags[0].data + lags[1].data) / 2)
         assert "starttime" not in stack.coords
         assert (stack.get_array("n_windows") == 2).all()
-        with pytest.raises(ValueError, match=r"^length: .* no starttime"):
-            wf.stack(lags, length=10)
+        with pytest.raises(ValueError, match=r"^window_length: .* no starttime"):
+            wf.stack(lags, window_length=10)
 
     def test_refused(self, windows):
-        with pytest.raises(ValueError, match=r"^step: needs the length"):
-            wf.stack(windows, step=3600)
-        for name in ("length", "step"):
+        with pytest.raises(ValueError, match=r"^window_step: needs the window_length"):
+            wf.stack(windows, window_step=3600)
+        for name in ("window_length", "window_step"):
             for value in (0, -1.0, np.inf, np.nan):
                 with pytest.raises(ValueError, match=f"^{name}: must be above 0 s"):
-                    wf.stack(windows, **{"length": 60.0, name: value})
+                    wf.stack(windows, **{"window_length": 60.0, name: value})
         with pytest.raises(ValueError, match=r"^correlations\[1\]: .*seed_id, time$"):
             wf.stack([windows[0], noise(1)[0]])
         cut = windows[1].select(lag_time=(-SECOND, SECOND))
@@ -480,7 +485,7 @@ class TestFromRecords:
         np.testing.assert_array_equal(back.data, stack.data)
         # which dv/v and dispersion take as they are
         a = stack.select(source_seed_id="XX.A..HHZ", seed_id="XX.B..HHZ")
-        table = wf.stretching(a, a, lag_window=(8.0, 18.0), freqmin=0.1, freqmax=1.0)
+        table = dvv.stretching(a, a, lag_window=(8.0, 18.0), freqmin=0.1, freqmax=1.0)
         assert table["seed_id"].tolist() == ["XX.B..HHZ"]
         assert table["starttime"].tolist() == [START.astype("M8[us]").item()]
         assert abs(table["dvv"][0]) < 1e-6
@@ -509,10 +514,10 @@ class TestFromRecords:
             return wf.stack(lags, **options)
 
         ids = {"seed_id": "XX.A..HHZ", "source_seed_id": "XX.B..HHZ"}
-        want = stacks(0, length=10)
+        want = stacks(0, window_length=10)
         assert len(want) == 4
         for turn in (1, -1):
-            got = stacks(off, turn, length=10)
+            got = stacks(off, turn, window_length=10)
             assert [(p.get_array("n_windows") == 5).all() for p in got] == [True] * 4
             for one, other in zip(got, want, strict=True):
                 np.testing.assert_allclose(

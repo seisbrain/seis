@@ -142,7 +142,7 @@ def dispersion(
         _, modes = _modes(wd, *args, False, timeout)
     c = np.where(modes["exists"], 1000.0 * modes["velocity"][:, 0], np.nan)
     out = {"phase_velocity": c.reshape(n_modes, -1)}
-    return _mode_table(out, periods, None, wave=wave, spherical=spherical)
+    return _mode_table(out, periods, None, wave)
 
 
 def sensitivity(
@@ -207,7 +207,7 @@ def sensitivity(
     for of in ("phase", "group"):
         out[f"{of}_velocity"] *= 1000.0
     depth = velocity_model["top"].to_numpy()
-    return _mode_table(out, periods, depth, wave=wave, spherical=spherical)
+    return _mode_table(out, periods, depth, wave)
 
 
 #: Places of numbers in the header of a SAC file: 70 floats, 40 integers and

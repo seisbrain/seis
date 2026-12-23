@@ -428,17 +428,17 @@ def make_dvv_pair(
     freqmin: float = 0.5,
     freqmax: float = 2.0,
     noise: float = 0.0,
-    correlation: bool = False,
     seed: int = 0,
 ) -> tuple[Patch, Spool]:
     """
-    A reference waveform and current waveforms of known velocity changes,
-    for the dv/v measurements of `seis.waveform`.
+    A reference and current waveforms of known velocity changes, for the
+    functions of `seis.dvv`.
 
-    The reference is a band-limited coda: 200 cosines of random
-    frequencies in ``freqmin``-``freqmax`` and random phases, under an
-    exponential envelope decaying over ``duration / 3``. Current waveform
-    ``k`` is the reference with its lag axis stretched by ``dvv[k]``,
+    They are like the correlations of noise that `Patch.correlate()` gives: at
+    lags to both sides, each side a band-limited coda of its own, 200 cosines of
+    random frequencies in ``freqmin``-``freqmax`` and random phases under an
+    exponential envelope decaying over ``duration / 3``. Current waveform ``k``
+    is the reference with its lag axis stretched by ``dvv[k]``,
     ``current(t) = reference(t (1 + dvv[k]))`` (evaluated exactly, not
     interpolated), plus independent band-limited noise of ``noise`` times
     the reference's rms amplitude.
@@ -451,30 +451,26 @@ def make_dvv_pair(
     sampling_rate : float, default 20.0
         Samples per second (Hz).
     duration : float, default 80.0
-        The largest lag (s).
+        The largest lag (s): the lags are ``-duration..duration``.
     freqmin, freqmax : float, default 0.5 and 2.0
         The band of the waveforms (Hz).
     noise : float, default 0.0
         The rms of the noise added to each current waveform, relative to
         the reference's.
-    correlation : bool, default False
-        Make correlation functions of lags ``-duration..duration`` (zero
-        lag at the middle sample, ``zero_lag="center"``; the two sides
-        differ) instead of codas of lags ``0..duration`` (zero lag at the
-        start).
     seed : int, default 0
         The random seed.
 
     Returns
     -------
     tuple of seis.Patch and seis.Spool
-        The reference (one channel, ``XX.DVV..HHZ``, starting 2020-01-01) and
-        one such patch per value of ``dvv``, each starting a day later.
+        The reference (one channel, ``XX.DVV..HHZ``, on ``lag_time``, its
+        ``starttime`` 2020-01-01) and one such patch per value of ``dvv``, each a
+        day later.
     """
     rng = np.random.default_rng(seed)
     values = np.atleast_1d(np.asarray(dvv, dtype=np.float64))
     n = round(duration * sampling_rate)
-    lag = np.arange(-n if correlation else 0, n + 1) / sampling_rate
+    lag = np.arange(-n, n + 1) / sampling_rate
 
     def draw():
         return (
@@ -487,13 +483,13 @@ def make_dvv_pair(
     decay = duration / 3.0
     reference = _coda(lag, freqs, amplitudes, phases, decay)
     rms = np.sqrt(np.mean(reference**2))
+    labels = np.round(lag * 1e9).astype("m8[ns]")
 
     def patch(data, day) -> Patch:
         start = np.datetime64("2020-01-01", "ns") + np.timedelta64(day, "D")
-        step = 1.0 / sampling_rate
-        return Patch.from_timeseries(
-            data, start=start, step=step, channel="XX.DVV..HHZ"
-        )
+        coords = {"seed_id": ["XX.DVV..HHZ"], "lag_time": labels}
+        coords["starttime"] = (), start
+        return Patch(data[np.newaxis], coords, ("seed_id", "lag_time"))
 
     current = []
     for k, change in enumerate(values):

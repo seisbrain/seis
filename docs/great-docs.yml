@@ -662,6 +662,7 @@ reference:
         - catalog.decluster_nearest_neighbors
         - catalog.event_planes
         - catalog.fault_planes
+        - catalog.compare_planes
         - catalog.COMPLETENESS_METHODS
         - catalog.DEFAULTS
     - title: Green's functions

@@ -17,6 +17,7 @@ Background, method and validation: [About catalog statistics](../about/catalog.q
 | the main shocks and their aftershocks | `catalog.decluster_nearest_neighbors`, `catalog.decluster_links` or `catalog.decluster_windows` | a table with a row per event |
 | the orientation of the faults at each event | `catalog.event_planes` | a table with a row per event |
 | the faults, their size and the events of each | `catalog.fault_planes` | a table with a row per fault, and one with a row per event |
+| these planes against focal mechanisms and a stress | `catalog.compare_planes` | their table with more columns |
 
 Each takes any catalog seis reads: an ObsPy catalog, seis's event tables, or `{"events": df}`, a table with a row per event (`event_id`, `time`, `latitude`, `longitude`, `magnitude`). For a column of magnitudes alone, use the `_arrays` forms: `catalog.b_value_arrays(df["magnitude"], mc)`. An event counts with its preferred magnitude, else its last. Events without a magnitude are left out, with an `EventSkippedWarning`.
 
@@ -400,3 +401,36 @@ plt.show()
 | `max_separation` | none | The longest distance (m) to the events around one, to keep far ones out where events are sparse. |
 
 Two parallel faults that are closer to each other than their events are, or two that cross at less than about 30 degrees, can come as one plane between them.
+
+## Faults against mechanisms and stress {#mechanisms}
+
+A focal mechanism has two nodal planes, and the locations can say which one is the fault. `catalog.compare_planes` takes a table with `event_id`, `strike` and `dip`, from either function, and a catalog with focal mechanisms:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: a mechanism for every tenth event"
+with_mechanism = np.arange(0, 800, 10)
+mechanisms = {
+    "events": relocated.iloc[with_mechanism],
+    "focal_mechanisms": pd.DataFrame(
+        {
+            "event_id": relocated["event_id"].iloc[with_mechanism],
+            "strike_1": known["strike"].iloc[with_mechanism] + rng.normal(size=80) * 8,
+            "dip_1": (known["dip"].iloc[with_mechanism] + rng.normal(size=80) * 8).clip(0, 90),
+            "rake_1": np.repeat([180.0, 0.0], 40),
+        }
+    ),
+}
+# S1 is horizontal toward the north-east, S3 toward the south-east.
+stress = {"tensor": [0.0, 0.0, 0.0, 0.0, 0.0, 0.5]}
+```
+
+```{python}
+on_faults = members.merge(faults, on="plane_id")
+compared = catalog.compare_planes(on_faults, mechanisms, stress=stress)
+compared.groupby("plane_id")[["mechanism_angle", "instability"]].median().round(2)
+```
+
+- **`nodal_plane`** (1 or 2) is the one nearer to the plane, and `mechanism_angle` the angle (degrees) between the two. The nearer of two planes is close by chance, too: up to 10 degrees in 3 % of the cases, 20 degrees in 12 % and 30 degrees in 27 %. Compare the angle with these, and with `normal_uncertainty` and the uncertainty of the mechanism.
+- **`instability`** says how close the plane is to failure in a stress, here given by hand; `seis.source.satsi.stress_tensor` [finds one](satsi.qmd) from mechanisms, and you pass its first result on. It is 1 for the plane that fails first and 0 for the one that fails last [@vavrycuk2014], the median over friction coefficients of 0.4 to 1. A fault with a low value slips in a stress that favours others, or the stress there is another one.
+- Events without a mechanism have NaN.

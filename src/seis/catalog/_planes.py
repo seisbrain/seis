@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from seis._seis import catalog as _catalog
+from seis._seis import common
 from seis.catalog._magnitudes import DEFAULTS, _skip
 from seis.citations import cite
 from seis.core import geo
@@ -16,6 +17,8 @@ from seis.core import tables as T
 from seis.core._uncertainty import standard_deviation
 from seis.core.select import usable_origins
 from seis.core.times import epoch_seconds
+from seis.source.satsi import DEFAULTS as SATSI
+from seis.source.satsi._catalog import mechanisms
 
 
 def _location_errors(origins: pd.DataFrame, horizontal, depth) -> pd.DataFrame:
@@ -395,3 +398,111 @@ def fault_planes(
     level = DEFAULTS["fault_planes"].value("confidence_level", confidence_level)
     planes.attrs["confidence_level"] = level
     return planes, members
+
+
+@cite("vavrycuk2014")
+def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFrame:
+    """
+    Planes from the locations of events against the focal mechanisms of these
+    events, and against the stress.
+
+    Parameters
+    ----------
+    planes : pandas.DataFrame
+        A table with ``event_id``, ``strike`` and ``dip`` (degrees, right-hand
+        rule): the result of `event_planes()`, or that of `fault_planes()`
+        with its two tables merged (``members.merge(planes, on="plane_id")``).
+    catalog : EventTables, Mapping, or an ObsPy or pydantic Catalog
+        The focal mechanisms: of each event the preferred, else the first, as
+        in `seis.source.satsi`.
+    stress : dict, optional
+        The stress, from `seis.source.satsi.stress_tensor()`, of which the
+        ``tensor`` is read.
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``planes`` with more columns, NaN where the plane or the mechanism is
+        missing:
+
+        - ``nodal_plane``: the nodal plane (1 or 2) nearer to the plane, which
+          is more likely the one that slipped.
+        - ``mechanism_angle``: the angle (degrees) between the two.
+        - ``instability``: with ``stress`` only, how close the plane is to
+          failure in it, from 0 to 1, the plane that fails first (Vavryčuk
+          2014). It is the median over the friction coefficients that
+          `seis.source.satsi` has as its default.
+
+    Warns
+    -----
+    EventSkippedWarning
+        For events of ``catalog`` without a focal mechanism.
+
+    Notes
+    -----
+    **By chance** a plane is up to 10 degrees from the nearer of two nodal
+    planes in 3 % of the cases, 20 degrees in 12 % and 30 degrees in 27 %.
+    Weigh ``mechanism_angle`` against these, against ``normal_uncertainty``,
+    and against the uncertainty of the mechanism.
+
+    Examples
+    --------
+    ```python
+    import pandas as pd
+
+    from seis import catalog
+
+    planes = pd.DataFrame({"event_id": ["a"], "strike": [32.0], "dip": [60.0]})
+    mechanisms = {
+        "events": pd.DataFrame({"event_id": ["a"]}),
+        "focal_mechanisms": pd.DataFrame(
+            {"event_id": ["a"], "strike_1": [210.0], "dip_1": [30.0], "rake_1": [90.0]}
+        ),
+    }
+    compared = catalog.compare_planes(planes, mechanisms)
+    print(compared["nodal_plane"][0])  # 2.0
+    ```
+    """
+    of_event = mechanisms(catalog).set_index("event_id").reindex(planes["event_id"])
+    given = [of_event[name].to_numpy(np.float64) for name in ("strike", "dip", "rake")]
+    other = common.auxiliary_plane(*given)
+    normal = _normals(planes["strike"], planes["dip"])
+    to_given, to_other = (_angles(normal, _normals(*x[:2])) for x in (given, other))
+    angle = np.minimum(to_given, to_other)
+    which = of_event["nodal_plane"].to_numpy(np.float64)
+    which = np.where(to_other < to_given, 3 - which, which)
+    which[np.isnan(angle)] = np.nan
+    out = planes.assign(nodal_plane=which, mechanism_angle=angle)
+    if stress is not None:
+        out["instability"] = _instability(normal, stress["tensor"])
+    return out
+
+
+def _normals(strike, dip) -> np.ndarray:
+    """The unit normals (up, south, east) of planes, of shape ``(n, 3)``."""
+    strike, dip = (np.radians(np.asarray(x, np.float64)) for x in (strike, dip))
+    level = np.sin(dip)
+    return np.stack(
+        [np.cos(dip), level * np.sin(strike), level * np.cos(strike)], axis=1
+    )
+
+
+def _angles(one: np.ndarray, other: np.ndarray) -> np.ndarray:
+    """The angles (degrees) between planes given by their normals."""
+    sine = np.linalg.norm(np.cross(one, other), axis=1)
+    return np.degrees(np.arctan2(sine, np.abs(np.sum(one * other, axis=1))))
+
+
+def _instability(normal: np.ndarray, tensor) -> np.ndarray:
+    """Vavryčuk's equation 16 for planes in a stress ``[rr, tt, pp, rt, rp,
+    tp]``, tension positive."""
+    rr, tt, pp, rt, rp, tp = tensor
+    matrix = np.array([[rr, rt, rp], [rt, tt, tp], [rp, tp, pp]])
+    traction = normal @ matrix
+    along = np.einsum("ij,ij->i", traction, normal)
+    shear = np.linalg.norm(traction - along[:, None] * normal, axis=1)
+    s1, _, s3 = np.linalg.eigvalsh(matrix)
+    relief = along - s1
+    friction = np.array(SATSI["friction"])[:, None]
+    least_stable = 0.5 * (s3 - s1) * (friction + np.hypot(friction, 1.0))
+    return np.median((shear + friction * relief) / least_stable, axis=0)

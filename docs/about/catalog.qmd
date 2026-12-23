@@ -12,6 +12,7 @@ Background on `seis.catalog`: its methods, validation and licence. To use it, se
 - **Declustering:** the windows of @gardner1974, the links of @reasenberg1985, and the nearest neighbours of @baiesi2004 and @zaliapin2008, divided as by @zaliapin2013.
 - **Planes of events:** @truttmann2023, and version 0.1.1 of their program, [hypo_fault_imaging](https://github.com/sandrotruttmann/hypo_fault_imaging).
 - **Faults that events lie on:** @sawaki2025, and version 0.2.0 of their program, [FaultNVC](https://www.gsj.jp/publications/pub/openfile/openfile0759.html); the clusters of @campello2013, and the trials of @hennig2007.
+- **Instability of a plane:** @vavrycuk2014.
 
 ## Method
 
@@ -117,6 +118,10 @@ The default is 8, not the paper's 5. That loses planes on sparse faults, as in t
 
 **The trials.** Which events are taken together matters more than where each of them is exactly. If the events are only moved within their location errors, as `event_planes` does, the cone for 95 % held the true normal of made-up faults in 38 to 62 % of the cases. So each trial takes a random half of the events, moves them, and starts again with half of `max_neighbors` and `min_events`. It finds a plane again if a group has more than half of the events of both in common [@hennig2007]. Planes found again in fewer than 80 % of the trials are not returned. The cone around the normal holds `confidence_level` % of the normals of the trials that found the plane, and `membership` is the part of these, of those that drew the event, that had it in the group.
 
+## Planes against mechanisms and stress {#compare}
+
+`mechanism_angle` is the smaller of the angles between the normal of the plane and those of the two nodal planes; the second nodal plane is computed from the strike, dip and rake of the first. `instability` is that of @vavrycuk2014 as [SATSI](satsi.qmd) has it, with its friction coefficients. It is computed from the stress tensor itself, not from the relative size of the principal stresses, which programs define in two ways ($\phi$ and $R = 1 - \phi$).
+
 ## How it was made
 
 The methods were written in Rust from the papers. The papers of Aki and Utsu and that of Zaliapin and Ben-Zion (2013) were read. The formulas of the others were taken from open publications that restate them, which [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-catalog/PORTING.md) lists. What these leave open of Reasenberg's method was found by running his program, CLUSTER2000, on made-up catalogs.
@@ -210,7 +215,7 @@ Events on made-up faults of any strike and a dip of 20 to 90 degrees, 3 to 9 km 
 - Location errors can be an ellipse in any direction. The program takes errors along east, north and depth.
 - Positions are latitude, longitude and depth on the ellipsoid, not coordinates of a flat Earth. At 5° of longitude from the centre of such coordinates, at 37° N, north is off by 3°, and every strike with it.
 - The mean location error, strike and dip are not rounded to whole metres and degrees, and `max_time_difference` counts seconds. The program loses the minutes of origin times and cuts time differences to whole hours.
-- Classification of the faults, focal mechanisms and stress, which the program does too, are not in this function.
+- Classification of the faults, focal mechanisms and stress, which the program does too, are not in this function; for the last two there is `compare_planes`.
 
 ## Differences from FaultNVC
 
@@ -239,5 +244,6 @@ The completeness magnitudes, b-values and declustering are seis's own code, from
 - `event_planes` has no choice of `max_separation`, and takes the errors of location of different events as independent. So does `fault_planes`.
 - `fault_planes` compares all pairs of events in every trial: with 200 trials on 8 threads, 1,000 events take 0.1 s, 10,000 take 8 s and 30,000 take 33 s, on a machine with other work.
 - The planes are rectangles. A fault that bends is one plane or several, and the rectangle holds all its events, so one far from the others makes it longer.
+- `compare_planes` gives no uncertainty of its own: it depends on those of the planes, the mechanisms and the stress.
 
 ## References

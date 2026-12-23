@@ -1,4 +1,5 @@
-"""`seis.catalog.fault_planes()` on faults that are known."""
+"""`seis.catalog.fault_planes()` on faults that are known, and
+`seis.catalog.compare_planes()` with mechanisms and stresses that are."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ from catalog_helpers import angle, located, normal, on_fault
 from shared import Unreadable
 
 from seis import catalog
+from seis.source import satsi
 from seis.warnings import EventSkippedWarning
 
 GIVEN = {"horizontal_uncertainty": 10.0, "depth_uncertainty": 20.0}
@@ -235,3 +237,163 @@ def test_defaults_and_levels():
     assert low.attrs["confidence_level"] == 50.0
     # No event has another in reach.
     assert len(catalog.fault_planes(events, max_separation=1.0, **GIVEN)[0]) == 0
+
+
+# --------------------------------------------------------------------------
+# compare_planes
+# --------------------------------------------------------------------------
+
+
+def mechanisms(**columns) -> dict[str, pd.DataFrame]:
+    """A catalog of events ``a``, ``b``, ... with a focal mechanism each."""
+    table = pd.DataFrame(columns)
+    names = [chr(ord("a") + i) for i in range(len(table))]
+    return {
+        "events": pd.DataFrame({"event_id": names}),
+        "focal_mechanisms": table.assign(event_id=names),
+    }
+
+
+def table(strike, dip) -> pd.DataFrame:
+    names = [chr(ord("a") + i) for i in range(len(strike))]
+    return pd.DataFrame({"event_id": names, "strike": strike, "dip": dip})
+
+
+def test_the_nearer_nodal_plane():
+    # A reverse fault: its other plane has a strike of 210 and a dip of 30.
+    given = {"strike_1": [30.0] * 5, "dip_1": [60.0] * 5, "rake_1": [90.0] * 5}
+    planes = table([30.0, 40.0, 210.0, 205.0, 120.0], [60.0, 60.0, 30.0, 35.0, 90.0])
+    compared = catalog.compare_planes(planes, mechanisms(**given))
+    pd.testing.assert_frame_equal(compared[list(planes)], planes)
+    assert compared["nodal_plane"].tolist()[:4] == [1, 1, 2, 2]
+    expected = np.minimum(off(planes, 30.0, 60.0), off(planes, 210.0, 30.0))
+    np.testing.assert_allclose(compared["mechanism_angle"], expected, atol=1e-6)
+    assert compared["mechanism_angle"][4] == pytest.approx(90.0)
+    # The same with the mechanism given by both planes, the second preferred.
+    both = given | {"strike_2": [210.0] * 5, "dip_2": [30.0] * 5, "rake_2": [90.0] * 5}
+    again = catalog.compare_planes(planes, mechanisms(**both, preferred_plane=[2] * 5))
+    pd.testing.assert_series_equal(
+        again["mechanism_angle"], compared["mechanism_angle"]
+    )
+    assert again["nodal_plane"].tolist()[:4] == [1, 1, 2, 2]
+
+
+def test_oblique_mechanisms():
+    """The other plane is at right angles to the slip on the one given."""
+    rng = np.random.default_rng(4)
+    strike, dip, rake = rng.uniform([0, 5, -180], [360, 85, 180], (50, 3)).T
+    s, d, r = np.radians([strike, dip, rake])
+    slip = np.cos(r) * [np.cos(s), np.sin(s), 0 * s]
+    slip += np.sin(r) * [np.cos(d) * np.sin(s), -np.cos(d) * np.cos(s), np.sin(d)]
+    north, east, up = slip * np.where(slip[2] < 0, -1, 1)
+    source = mechanisms(strike_1=strike, dip_1=dip, rake_1=rake)
+    planes = pd.DataFrame(
+        {
+            "event_id": source["events"]["event_id"],
+            "strike": np.degrees(np.arctan2(-north, east)) % 360,
+            "dip": np.degrees(np.arccos(up)),
+        }
+    )
+    compared = catalog.compare_planes(planes, source)
+    assert (compared["nodal_plane"] == 2).all()
+    assert compared["mechanism_angle"].max() < 1e-4
+
+
+def test_events_without_a_plane_or_a_mechanism():
+    source = mechanisms(
+        strike_1=[30.0, np.nan], dip_1=[60.0, np.nan], rake_1=[90.0, np.nan]
+    )
+    planes = table([30.0, 30.0, 30.0, np.nan], [60.0, 60.0, 60.0, np.nan])
+    planes["event_id"] = ["a", "b", "elsewhere", "a"]
+    with pytest.warns(EventSkippedWarning, match="focal mechanism left out: b"):
+        compared = catalog.compare_planes(planes, source, stress={"tensor": TENSOR})
+    assert compared["mechanism_angle"].isna().tolist() == [False, True, True, True]
+    assert compared["nodal_plane"].isna().tolist() == [False, True, True, True]
+    assert compared["instability"].isna().tolist() == [False, False, False, True]
+
+
+#: S1 to the north, S2 up and S3 to the east, with phi = 0.4: tension is
+#: positive, S1 - S3 = 1, and the trace is 0.
+S1, S2, S3 = np.array([0.0, 0.6, 1.0]) - 1.6 / 3
+TENSOR = np.array([S2, S1, S3, 0.0, 0.0, 0.0])
+
+
+def test_instability_of_known_planes():
+    """Vavryčuk's equation 16 along the principal axes."""
+    rng = np.random.default_rng(5)
+    strike, dip = rng.uniform(0, 360, 200), rng.uniform(0, 90, 200)
+    north, east, up = normal(strike, dip).T
+    along = S1 * north**2 + S2 * up**2 + S3 * east**2
+    square = (S1 * north) ** 2 + (S2 * up) ** 2 + (S3 * east) ** 2
+    shear = np.sqrt(square - along**2)
+    values = []
+    for mu in satsi.DEFAULTS["friction"]:
+        # The plane that fails first has these tractions.
+        first = 0.5 / np.hypot(1, mu)
+        middle = 0.5 * (S1 + S3) + 0.5 * mu / np.hypot(1, mu)
+        values.append((shear + mu * (along - S1)) / (first + mu * (middle - S1)))
+    source = mechanisms(strike_1=strike, dip_1=dip, rake_1=np.zeros(200))
+    planes = pd.DataFrame(
+        {"event_id": source["events"]["event_id"], "strike": strike, "dip": dip}
+    )
+    stress = {"tensor": TENSOR}
+    compared = catalog.compare_planes(planes, source, stress=stress)
+    np.testing.assert_allclose(
+        compared["instability"], np.median(values, axis=0), atol=1e-12
+    )
+    # Vertical planes: across S1 (0), across S3 (closed by nothing, but
+    # without shear), and 27 degrees from S1, which fails first at a friction
+    # of 0.7, the middle one.
+    planes = table([90.0, 0.0, 0.5 * np.degrees(np.arctan(1 / 0.7))], [90.0] * 3)
+    source = mechanisms(strike_1=[0.0] * 3, dip_1=[90.0] * 3, rake_1=[0.0] * 3)
+    low, across, best = catalog.compare_planes(planes, source, stress=stress)[
+        "instability"
+    ]
+    assert low == pytest.approx(0.0, abs=1e-12)
+    assert 0.5 < across < 0.8 and 0.99 < best <= 1.0
+
+
+@pytest.mark.filterwarnings("ignore::seis.warnings.IllConditionedWarning")
+def test_a_stress_of_satsi():
+    """Mechanisms of faults close to failure in a stress, found again."""
+    rng = np.random.default_rng(6)
+    n = 60
+    # Strike-slip on planes 27 degrees to either side of S1 (north).
+    side = rng.choice([-1.0, 1.0], n)
+    strike = (side * 27.5 + rng.normal(0, 6, n)) % 360
+    dip = 90 - np.abs(rng.normal(0, 8, n))
+    rake = np.where(side > 0, 0.0, 180.0) + rng.normal(0, 8, n)
+    source = mechanisms(strike_1=strike, dip_1=dip, rake_1=rake)
+    stress, _ = satsi.stress_tensor(source, n_bootstrap=0)
+    planes = pd.DataFrame(
+        {"event_id": source["events"]["event_id"], "strike": strike, "dip": dip}
+    )
+    compared = catalog.compare_planes(planes, source, stress=stress)
+    assert (compared["nodal_plane"] == 1).all()
+    assert compared["mechanism_angle"].max() < 1e-5
+    assert compared["instability"].median() > 0.9
+
+
+def test_both_kinds_of_planes():
+    points, of = places(scattered=0)
+    events = located(points, **GIVEN)
+    planes, members = catalog.fault_planes({"events": events}, n_trials=50)
+    strike, dip = np.transpose(ANGLES)
+    source = {
+        "events": events,
+        "focal_mechanisms": pd.DataFrame(
+            {
+                "event_id": events["event_id"],
+                "strike_1": strike[of],
+                "dip_1": dip[of],
+                "rake_1": 90.0,
+            }
+        ),
+    }
+    compared = catalog.compare_planes(members.merge(planes, on="plane_id"), source)
+    assert compared["mechanism_angle"].median() < 2.0
+    assert "membership" in compared
+    of_events = catalog.event_planes({"events": events}, 300.0, n_trials=20)
+    compared = catalog.compare_planes(of_events, source)
+    assert compared["mechanism_angle"].isna().equals(of_events["strike"].isna())
+    assert compared["mechanism_angle"].median() < 5.0

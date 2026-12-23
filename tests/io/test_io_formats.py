@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from io_helpers import (
+    HAS_HDF5,
     differential_times,
     model_1d,
     model_3d,
@@ -497,11 +498,13 @@ def test_velocity_models_are_checked(tmp_path):
         _netcdf.write_netcdf(named, tmp_path / name, attrs=attrs)
         return tmp_path / name
 
-    for path, match in (
+    files = [
         (write("t.nc", *[vp] * 3), "named by their attr quantity"),
         (write("p.nc", vp.update_attrs(projection=None)), "need one projection"),
-        (write("f.nc", vp.select(depth=(0, 0), samples=True)), "no nodes"),
-    ):
+    ]
+    if HAS_HDF5:  # (NetCDF 3 has no axis without samples)
+        files.append((write("f.nc", vp.select(depth=(0, 0), samples=True)), "no nodes"))
+    for path, match in files:
         match = f"{path.name}: not a 3D velocity model: .*{match}"
         with pytest.raises(ValueError, match=match):
             sio.read_velocity_model(path)

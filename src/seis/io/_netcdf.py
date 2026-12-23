@@ -200,6 +200,10 @@ def _write_netcdf3(path, variables: dict[str, Variable], attrs: dict) -> None:
             else:
                 values = _netcdf3(name, values)
             for dim, size in zip(dims, values.shape, strict=True):
+                if not size:  # (0 says that an axis grows, only the first may)
+                    raise ValueError(
+                        f"{dim}: NetCDF 3 has no axis without samples; write NetCDF 4"
+                    )
                 if dim not in file.dimensions:
                     file.createDimension(dim, size)
             held = file.createVariable(name, values.dtype, dims)

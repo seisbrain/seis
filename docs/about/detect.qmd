@@ -1,0 +1,133 @@
+---
+title: "About subspace detection"
+---
+
+Background on `seis.detect`; to use it, see [Find small earthquakes](../user-guide/detect.qmd).
+
+## Based on
+
+`seis.detect` follows Detex [@chambers2015], a Python program that finds small earthquakes with subspace detectors [@harris2006]: it groups known events by the correlation of their waveforms, makes the detectors by singular value decomposition, sets their thresholds with a beta distribution fitted to the noise, scans the records station by station, sizes the detections by the events of their detector and joins the stations into events.
+
+seis takes these methods and what Detex learned about them, not its structure: no folders of files, no database, no fetching of data. A detector is a value that one function returns and the next takes.
+
+## Method
+
+**Groups.** At a station, all components of an instrument are one waveform, with one shift. The peak correlations of the windows around the picks group the events (single linkage at `min_cc`) and line them up along the dendrogram, as in `seis.waveform.cluster()`.
+
+**Detectors.** The lined-up windows of a group, each component without its mean, are the rows of a matrix. Its first $d$ right singular vectors $\mathbf u_i$ span the subspace that captures the most energy of the events with $d$ waveforms; $d$ is the smallest number that captures the share `energy` on average.
+
+**Statistic.** With $\mathbf x$ the window of the record, all components one after the other and each without its mean,
+
+$$
+c = \frac{\sum_{i=1}^{d} (\mathbf u_i^T \mathbf x)^2}{\mathbf x^T \mathbf x}.
+$$
+
+It is 0 for a window that has nothing of the subspace and 1 for one that lies in it. For a detector of one event at one component it is the squared correlation coefficient of a matched filter.
+
+**Threshold.** In Gaussian noise $c$ has a beta distribution, whose parameters are $d/2$ and $(N-d)/2$ with $N$ the number of independent samples in the window. That is a probability at one sample; but neighbouring samples give nearly the same statistic, so it does not say how many false alarms a day has. The number of times a smooth process crosses a level is proportional to its density there [@rice1945], so that of the peaks from $c$ on is
+
+$$
+\nu(c) = K\, c^{(d-1)/2} (1-c)^{(N-d-1)/2} \quad \text{a day.}
+$$
+
+`set_thresholds()` fits $K$ and $N$ to the largest statistics of a day of the records and takes the $c$ at which $\nu$ is the rate that you asked for, divided by the number of detectors of the station.
+
+**Detections.** Of the peaks above the threshold the one that noise gives least often comes first, whichever detector it is of. What the detector explains of the record is subtracted before the next is looked at. So an event that overlaps with a larger one stays, and the S wave of an event, which resembles the P wave of a smaller one, is not a detection of its own.
+
+**Magnitudes.** Each event of the detector gives one, by the ratio of the amplitudes; their mean is weighted by the squared correlations. The energy of the noise, from the window before, is taken off first. Its uncertainty is that of the noise and of the scatter of the known magnitudes about their amplitudes.
+
+**Events.** The most similar known event of a detection says how long its reference time is after the origin time. Detections of several stations whose origin times agree are an event.
+
+## False alarms {#false-alarms}
+
+How many false alarms there are on noise that the thresholds were not fitted to, for a day of noise to fit them and 64 station-days to count, at 3 components of 40 Hz filtered to 1 to 10 Hz, windows of 9 s, and 1 to 2 detectors of 5 dimensions on average at each station:
+
+| Noise | Thresholds | 100 a day asked for | 10 | 1 |
+|---|---|---|---|---|
+| White | from the records | 98 | 9.6 | 1.1 |
+| Coloured: falls with frequency from a peak at 2 Hz | from the records | 99 | 9.7 | 1.0 |
+| Traffic: a burst of 3 to 20 s at 4 to 8 Hz every 90 s, 3 to 10 times as large as the noise | from the records | 96 | 12 | 1.9 |
+| White | theory | 0.1 | 0 | 0 |
+| Coloured | theory | 0 | 0 | 0 |
+| Traffic | theory | 176 | 71 | 29 |
+
+: False alarms a day at a station {tbl-colwidths="[44,20,16,10,10]"}
+
+- **With records** the number is right on noise that stays the same, to about 20 % at one station, which is how well a day of noise tells it. Bursts, which are not Gaussian, give up to twice as many as asked for at the smallest rates. The noise of a day says little of what happens once in a month: ask for one a day or more, and let several stations decide.
+- **Many detectors** at a station give fewer than asked for, as they find the same noise: with 8 detectors of one event each, 6 (coloured) to 9 (white) a day instead of 10. On traffic they give more, 16 instead of 10 and 3 instead of 1.
+- **Theory** assumes Gaussian noise with the spectrum of the events. Noise with energy at more frequencies has more independent samples, and there it is very safe: its thresholds are 1.6 times as high as those from records, which costs about 0.1 magnitude units. For the traffic, which has energy at fewer frequencies than the events, it is wrong by far.
+
+Stations that have to agree take most false alarms away. If each of $n$ has $\nu$ a day, independent of the others, chance makes $\binom n2\, 2 \nu^2 w$ events of two stations a day and $\binom n3\, 3 \nu^3 w^2$ of three, with $w$ the `max_time_difference` in days. For 5 stations, 1 s and 100 false alarms a day at each, that is 2.3 and 0.004.
+
+## Validation
+
+**The size of the events found.** At one station and 10 false alarms a day for each method: the magnitude at which half of 260 hidden events are found, less that of a matched filter with one of the known events, so that -0.4 means events 0.4 magnitude units smaller. Means and standard errors of 6 made-up records of 8 hours (`seis.examples.make_swarm()`); the spread is one standard deviation of the places of the events along each axis.
+
+| Noise | Known events | Spread | Subspace | Each known event as a template | STA/LTA |
+|---|---|---|---|---|---|
+| White | 8 | 60 m | -0.17 ± 0.06 | -0.20 ± 0.05 | 0.19 ± 0.04 |
+| White | 8 | 150 m | -0.42 ± 0.05 | -0.44 ± 0.05 | -0.35 ± 0.05 |
+| White | 8 | 300 m | -0.43 ± 0.02 | -0.43 ± 0.01 | -0.57 ± 0.03 |
+| White | 30 | 300 m | -0.51 ± 0.03 | -0.53 ± 0.03 | -0.53 ± 0.05 |
+| Traffic | 8 | 60 m | -0.14 ± 0.03 | -0.15 ± 0.03 | 1.4 |
+| Traffic | 8 | 150 m | -0.50 ± 0.04 | -0.55 ± 0.04 | 0.4 |
+| Traffic | 8 | 300 m | -0.62 ± 0.08 | -0.64 ± 0.08 | 0.2 |
+
+: Magnitude units against one template (for STA/LTA in traffic the median, as in some of the records it finds hardly any) {tbl-colwidths="[12,14,12,20,24,18]"}
+
+- One template finds what is within some ten metres of its event. The subspace of all known events finds events 0.15 to 0.6 smaller; the more varied the source, the more it gains.
+- To run every known event as a template of its own finds as much, within 0.05, for twice as many waveforms at 60 m, and no more at 300 m, where few events share a detector. The subspace has fewer detections of one event by several detectors.
+- STA/LTA of the energy (1 s against 30 s) needs no known events. In steady white noise it is as good once the known events are too few for the source region, and its threshold is that of an ideal station. Bursts take it away.
+
+**Times and magnitudes**, on the same kind of records with events within 150 m of each other (one standard deviation along each axis):
+
+| | Bias | Standard deviation | Stated |
+|---|---|---|---|
+| Magnitude at one station, below 0 | 0.00 | 0.07 | 0.08 |
+| Magnitude at one station, 0 to 1 | 0.00 | 0.04 | 0.05 |
+| Magnitude of an event, 5 stations | 0.00 | 0.034 | 0.036 |
+| P pick of a new event (s) | -0.005 | 0.035 | 0.034 |
+| S pick of a new event (s) | -0.005 | 0.032 | 0.033 |
+
+: Errors against the truth, and the uncertainties that seis states {tbl-colwidths="[46,14,22,18]"}
+
+The errors of the smallest events are not normal: some of 4 % of the picks are off by a cycle of the waveform. Cross-correlation of the picks finds them ([Cross-correlate and cluster](../user-guide/xcorr.qmd)).
+
+**Detex** is Python 2 code of 2015 that no Python of today runs, and its examples download their data, so it was read, not run. A test writes its formulas out and compares: the statistic is the same to 1e-12 for one component, the number of dimensions is the same, the beta distribution fitted at every sample has the same parameters within the errors of the fit, and the magnitudes of seis lie between the two of Detex.
+
+**EQcorrscan** 0.5.2 (LGPL-3.0) is run as an oracle in an environment of its own. With the same waveforms its subspace detector finds the same detections, with statistics to 5e-5 (it works in single precision), and its correlation coefficients, squared, are the statistic of one event to 1e-6.
+
+**ObsPy** 1.5.2's `correlation_detector` finds the same strong detections, at the same samples, with a template of one event.
+
+## Differences from Detex {#differences}
+
+| | Detex | seis |
+|---|---|---|
+| Threshold | the level that one sample in 1e12 exceeds, by the fitted beta distribution | the level that noise reaches a given number of times a day |
+| Noise for it | windows at random, all samples | up to a day, the largest statistics of it, without known and evident events |
+| Magnitude | two: by the energy in the subspace, too small for events that are little like the known ones, and by the standard deviations, too large for small events | one between them: by all energy, without that of the noise |
+| Several detectors for one event | the best within a time | the best, then the next in what is left of the record |
+| Gaps, dead channels | a block of data with one is left out | no window across a gap; the detectors go on with the other channels |
+| Picks of new events | none | those of the known events, moved, with uncertainties |
+
+: What differs {tbl-colwidths="[20,42,38]"}
+
+The routines behind each row are in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-xcorr/PORTING.md).
+
+## Performance
+
+@@SPEED@@
+
+## Limits
+
+- A detector finds only what looks like the events it was made of. For a source region of some hundred metres a few events do; for a larger or more varied one you need more of them, and at a quiet station a detector of energy finds as much (the table above).
+- An emergent change of the noise, such as a machine that starts, makes false alarms if it looks like the events. Look at the detections of one station before you trust them.
+- The false alarms of nearby stations may not be independent, as large distant earthquakes and storms reach all of them.
+- Magnitudes come from amplitudes in one band. For events much larger than the known ones, whose corner frequency is in the band, they are too small.
+- Thresholds are for the noise of one time. For records of months, set them on records spread over them: `set_thresholds()` takes its day of noise in 144 pieces from the first to the last.
+
+## Licence and attribution
+
+Detex is © 2014-2015 Derrick Chambers, BSD 3-Clause licence; the notice is in `crates/seis-xcorr/LICENSE-DETEX`. Its files `streamPick.py` (from another project) and `pandas_dbms.py` were not opened. EQcorrscan and ObsPy were run as oracles; nothing of EQcorrscan was read or copied.
+
+## References

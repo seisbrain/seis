@@ -51,12 +51,13 @@ impl<'a> Detectors<'a> {
     ///
     /// # Errors
     ///
-    /// If a detector has none, or they are not orthonormal, or a channel of
+    /// If there is no detector or one has none, or they are not orthonormal, or a channel of
     /// one has a mean.
     pub fn new(basis: ArrayView3<'a, f64>, offsets: &'a [usize]) -> Result<Self> {
         let (n, _, samples) = basis.dim();
         let ends = (offsets.first(), offsets.last());
-        if ends != (Some(&0), Some(&n)) || offsets.windows(2).any(|o| o[0] >= o[1]) {
+        let rise = offsets.windows(2).all(|o| o[0] < o[1]);
+        if n == 0 || ends != (Some(&0), Some(&n)) || !rise {
             let rule = format!("offsets: must rise from 0 to the {n} waveforms");
             return Err(XcorrError::invalid(rule));
         }
@@ -552,6 +553,7 @@ mod tests {
         for offsets in [&[][..], &[0], &[0, 1], &[1, 2], &[0, 1, 1, 2]] {
             assert!(Detectors::new(u.view(), offsets).is_err());
         }
+        assert!(Detectors::new(u.slice(s![..0, .., ..]), &[0]).is_err());
         assert!(Detectors::new((&u * 1.1).view(), &[0, 2]).is_err());
         assert!(Detectors::new(array![[[0.6, 0.8]]].view(), &[0, 1]).is_err());
         let twice = ndarray::concatenate![Axis(0), u, u];

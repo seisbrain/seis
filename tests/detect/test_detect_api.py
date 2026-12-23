@@ -209,6 +209,44 @@ def test_the_component_that_most_events_lack_is_left_out(data):
     assert made.events["event_id"].nunique() == 8
 
 
+def test_picks_far_off_are_lined_up_along_a_chain_of_events():
+    """Each pick 0.4 s later than that of the event before, and a search of
+    0.5 s: the last is moved by more than that."""
+    ex, records, whole = dh.swarm(n_hidden=0, n_stations=1, radius=20.0)
+    picks = ex.catalog.picks
+    order = picks["time"].groupby(picks["event_id"]).transform("min")
+    late = pd.to_timedelta(0.4 * (order.rank(method="dense") - 4.5), unit="s")
+    catalog = ex.catalog.replace(picks=picks.assign(time=picks["time"] + late))
+    made = detect.make_detectors(catalog, records, **dh.WINDOW, max_lag=0.5)
+    assert made.table["n_events"].tolist() == whole.table["n_events"].tolist() == [8]
+    shift = made.events["time"].to_numpy() - whole.events["time"].to_numpy()
+    assert np.ptp(shift) <= np.timedelta64(50, "ms")
+
+
+def test_a_station_without_picks_has_no_detectors(data):
+    ex, records, detectors = data
+    more = seis.spool([*records, dh.patch(records[0].data, "S099")])
+    same(
+        detect.make_detectors(ex.catalog, more, **dh.WINDOW),
+        detect.make_detectors(ex.catalog, records, **dh.WINDOW),
+    )
+    assert len(detect.scan(more, detectors)) == len(detect.scan(records, detectors))
+
+
+def test_a_channel_with_nothing_of_the_events_finds_none(data):
+    """Of the detectors nothing is left on a channel that is 1e5 times as
+    small as the others in the records that they are made of."""
+    ex, records, _ = data
+    small = np.array([[1e-5], [1.0], [1.0]])
+    record = records[0].update(data=records[0].data * small)
+    with pytest.warns(MissingWaveformWarning, match="16 pick"):
+        made = detect.make_detectors(ex.catalog, record, **dh.WINDOW)
+    made = detect.set_thresholds(made)
+    with pytest.warns(MissingWaveformWarning, match="HHE"):
+        found = detect.scan(record.select(channel="HHZ"), made)
+    assert not len(found)
+
+
 def test_order_and_kind_of_input_change_nothing(data, detections):
     ex, records, detectors = data
     rng = np.random.default_rng(0)

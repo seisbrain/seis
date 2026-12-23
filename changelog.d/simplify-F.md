@@ -7,3 +7,9 @@
 - `seis.io.read_velocity_model` no longer takes a text file of three numbers a line for GrowClust's model format, whose velocities are linear between the lines: a table of layers came back as a profile. Give `format="growclust.vzmodel"` for that, or write layers as CSV with the columns `depth`, `vp` and `vs`.
 - **Which response is used:** that of the first listed epoch of the channel that holds the start of the record, with a warning where several do. Epochs of its station and network no longer choose between them: `inventory.select(time=...)` leaves out those that are closed.
 - An epoch of an inventory no longer holds its end, also where no other epoch follows: a record that starts at the very end of the last epoch has no response.
+- **Values a QuakeML file should not hold** (a latitude of `35,1`, a depth of `nan`, an evaluation mode that is none of the standard's) are read as missing, and one `AdjustedWarning` names them with the origin, pick or event they belong to. Before, each gave a warning of ObsPy that did not say where it was, and some were errors. An event with a type that is none of QuakeML's, as the `quarry` of some USGS files, is kept, with its type missing; ObsPy leaves such events out.
+- The channels without coordinates that a StationXML file holds are named in one `ChannelSkippedWarning`, not in one ObsPy warning each.
+
+### Removed
+
+- The option `legacy_obspy` of the QuakeML reader and writer. ObsPy's own are `obspy.read_events(path)` and `catalog.write(path, "QUAKEML")`.

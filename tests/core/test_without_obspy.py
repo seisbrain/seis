@@ -202,7 +202,7 @@ def test_files_as_with_obspy(tmp_path):
             pd.testing.assert_frame_equal(via.as_dict()[name], table)
         for kind, cat in (("tables", tables), ("pydantic", core.to_pydantic(tables))):
             written = path.with_suffix(f".{kind}").read_bytes()
-            expected = quakeml.quakeml_bytes(cat, legacy_obspy=True)
+            expected = quakeml.quakeml_bytes(cat)
             assert without_catalog_id(written) == without_catalog_id(expected)
 
 

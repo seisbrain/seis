@@ -406,7 +406,6 @@ impl Writer<'_> {
                 | Kind::Enum(_)
                 | Kind::EventType
                 | Kind::Number(_)
-                | Kind::SetterFloat
                 | Kind::Bool => {
                     let value = self.number_text(col, r)?;
                     match (value, field.write) {

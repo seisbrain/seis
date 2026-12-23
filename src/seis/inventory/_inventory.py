@@ -1014,7 +1014,7 @@ def read_inventory(path, *, format: str | None = None) -> Inventory:
     if format is None and stationxml._sniff(src, None):
         format = "STATIONXML"
     if format is not None and format.upper() == "STATIONXML":
-        doc = stationxml.read_document(src, stacklevel=2)
+        doc = stationxml.read_document(src)
         if doc is not None:
             return Inventory._of(_Contents(doc))
     else:

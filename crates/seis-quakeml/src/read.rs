@@ -19,7 +19,9 @@ use seis_xml::{Binding, check_document};
 use crate::dom::{Dom, Elem, Tok, Xml};
 use crate::error::{Error, ErrorKind, Result};
 use crate::schema::{Card, Cls, EVENT_TYPE_OTHER, EventType, Kind, Num};
-use crate::store::{Cell, Column, DEFAULT_PRECISION, ExtraItem, ExtraValue, Store, Time, Warning};
+use crate::store::{
+    Cell, Column, DEFAULT_PRECISION, ExtraItem, ExtraValue, Noted, Store, Time, columns,
+};
 
 /// The start of the namespace of QuakeML's root element (ObsPy's
 /// ``QUAKEML_ROOTTAG_REGEX``); the version follows.
@@ -61,7 +63,7 @@ pub fn read(bytes: &[u8], parallel: bool) -> Result<Store> {
             };
             let mut dom = Dom::new();
             let root = dom.read(&mut x, e, None, |_, _, _, _| Ok(false))?;
-            Reader::new(&dom, &mut out, &qml).event(root)?;
+            Reader::new(&dom, &mut out, &qml).object(Cls::Event, root)?;
         }
         Ok(out)
     };
@@ -276,56 +278,13 @@ fn scan(text: &str) -> Result<Scanned> {
     })
 }
 
-/// ``float()`` of text, deferred to Python unless it is a finite number in
-/// a form decided here.
-fn float_cell(t: Option<&str>) -> Cell<f64> {
+/// The value of the text of an event's ``<type>``, as ObsPy reads it.
+fn event_type(t: &str) -> Option<&'static str> {
     match t {
-        None => Cell::None,
-        Some(s) => match py_float(s) {
-            PyNum::Ok(v) if v.is_finite() => Cell::Val(v),
-            _ => Cell::Text(s.to_owned()),
-        },
+        "null" => Some("not reported"),
+        t if t == EVENT_TYPE_OTHER.0 => Some(EVENT_TYPE_OTHER.1),
+        t => EventType.lookup(&t.replace('_', " ")),
     }
-}
-
-/// ``int()`` of text, deferred to Python unless decided here.
-fn int_cell(t: Option<&str>) -> Cell<i64> {
-    match t {
-        None => Cell::None,
-        Some(s) => match py_int(s) {
-            PyNum::Ok(v) => Cell::Val(v),
-            _ => Cell::Text(s.to_owned()),
-        },
-    }
-}
-
-/// ``UTCDateTime()`` of text, deferred to Python unless decided here.
-fn time_cell(t: Option<&str>) -> Cell<Time> {
-    match t {
-        None => Cell::None,
-        Some(s) => match parse_iso(s) {
-            Some(ns) => Cell::Val(Time {
-                ns,
-                precision: DEFAULT_PRECISION,
-            }),
-            None => Cell::Text(s.to_owned()),
-        },
-    }
-}
-
-/// ObsPy's event type of the text of ``<type>``: ``Ok(None)`` without one,
-/// ``Err(value)`` for one that drops the event.
-pub fn event_type(t: Option<&str>) -> std::result::Result<Option<&'static str>, String> {
-    let Some(t) = t else { return Ok(None) };
-    let t = if t == "null" {
-        "not reported".to_owned()
-    } else {
-        t.replace('_', " ")
-    };
-    if t == EVENT_TYPE_OTHER.0 {
-        return Ok(Some(EVENT_TYPE_OTHER.1));
-    }
-    EventType.lookup(&t).map(Some).ok_or(t)
 }
 
 struct Reader<'a> {
@@ -347,44 +306,59 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Read an event; none if its type drops it.
-    fn event(&mut self, node: u32) -> Result<Option<u32>> {
-        if let Err(value) = event_type(self.dom.child_text(node, "type")) {
-            self.store.warnings.push(Warning::EventType { value });
-            return Ok(None);
-        }
-        self.object(Cls::Event, node).map(Some)
-    }
-
     /// A new object of `cls` read from `node`; its row.
     fn object(&mut self, cls: Cls, node: u32) -> Result<u32> {
         let row = self.store.push(cls);
-        let before = self.store.warnings.len();
         self.fill(cls, row, node)?;
-        if matches!(cls, Cls::Error | Cls::IntError) {
-            // (ObsPy's ``_value`` converts the confidence level first.)
-            let ws = &mut self.store.warnings[before..];
-            let last = cls.def().fields.len() - 1; // (no value fields: one column each)
-            if let Some(i) = ws
-                .iter()
-                .position(|w| matches!(w, Warning::Deferred { column, .. } if *column == last))
-            {
-                ws[..=i].rotate_right(1);
-            }
-        }
         Ok(row)
     }
 
+    /// Note a value that the format does not allow, or that Python must read.
+    fn note(&mut self, name: &str, value: &str, time: Option<(Cls, usize, u32)>) {
+        self.store.noted.push(Noted {
+            name: name.to_owned(),
+            value: value.to_owned(),
+            of: None,
+            time,
+        });
+    }
+
+    /// The number or time that is the text of `tag`; none, and noted, if it is
+    /// not one.
+    fn number(&mut self, num: Num, tag: &str, text: Option<&str>) -> Value {
+        let Some(t) = text else {
+            return Value::none(num);
+        };
+        let value = match num {
+            Num::Float => match py_float(t) {
+                PyNum::Ok(v) if v.is_finite() => Value::Float(Cell::Val(v)),
+                _ => Value::none(num),
+            },
+            Num::Int => match py_int(t) {
+                PyNum::Ok(v) => Value::Int(Cell::Val(v)),
+                _ => Value::none(num),
+            },
+            // (Python knows more forms of a time: `set` notes the text.)
+            Num::Time => Value::Time(parse_iso(t).map_or_else(
+                || Cell::Text(t.to_owned()),
+                |ns| {
+                    Cell::Val(Time {
+                        ns,
+                        precision: DEFAULT_PRECISION,
+                    })
+                },
+            )),
+        };
+        if matches!(value, Value::Float(Cell::None) | Value::Int(Cell::None)) {
+            self.note(tag, t, None);
+        }
+        value
+    }
+
     fn set(&mut self, cls: Cls, col: usize, row: u32, value: Value) {
-        if matches!(
-            value,
-            Value::Float(Cell::Text(_)) | Value::Int(Cell::Text(_)) | Value::Time(Cell::Text(_))
-        ) {
-            self.store.warnings.push(Warning::Deferred {
-                cls,
-                column: col,
-                row,
-            });
+        if let Value::Time(Cell::Text(t)) = &value {
+            let tag = cls.def().fields[columns(cls)[col].field].tag;
+            self.note(tag, t, Some((cls, col, row)));
         }
         let column = &mut self.store.table_mut(cls).columns[col];
         let r = row as usize;
@@ -402,6 +376,7 @@ impl<'a> Reader<'a> {
 
     fn fill(&mut self, cls: Cls, row: u32, node: u32) -> Result<()> {
         let dom = self.dom;
+        let before = self.store.noted.len();
         let mut col = 0;
         for field in cls.def().fields {
             let text = || dom.child_text(node, field.tag);
@@ -410,45 +385,31 @@ impl<'a> Reader<'a> {
                 Kind::TextOrEmpty | Kind::RidOrEmpty => {
                     Value::Text(Some(text().unwrap_or("").to_owned()))
                 }
-                Kind::Number(Num::Float) | Kind::SetterFloat => Value::Float(float_cell(text())),
-                Kind::Number(Num::Int) => Value::Int(int_cell(text())),
-                Kind::Number(Num::Time) => Value::Time(time_cell(text())),
+                Kind::Number(num) => self.number(num, field.tag, text()),
                 Kind::Bool => Value::Bool(text().and_then(|t| match t.to_lowercase().as_str() {
                     "true" | "1" => Some(true),
                     "false" | "0" => Some(false),
                     _ => None,
                 })),
-                Kind::Enum(e) => Value::Text(text().and_then(|t| match e.lookup(t) {
-                    Some(v) => Some(v.to_owned()),
-                    None => {
-                        self.store.warnings.push(Warning::Enum {
-                            attr: field.attr,
-                            value: t.to_owned(),
-                            enumeration: e.name,
-                        });
-                        None
+                Kind::Enum(_) | Kind::EventType => {
+                    let t = text();
+                    let value = t.and_then(|t| match field.kind {
+                        Kind::Enum(e) => e.lookup(t),
+                        _ => event_type(t),
+                    });
+                    if let (Some(t), None) = (t, value) {
+                        self.note(field.tag, t, None);
                     }
-                })),
-                Kind::EventType => Value::Text(
-                    event_type(text())
-                        .expect("events of bad types are left out")
-                        .map(str::to_owned),
-                ),
+                    Value::Text(value.map(str::to_owned))
+                }
                 Kind::Value(num) => {
-                    // (The value is converted before its errors, as ObsPy's
-                    // ``_value`` converts them.)
                     let errors = match dom.first(node, field.tag) {
                         None => {
                             self.set(cls, col, row, Value::none(num));
                             None
                         }
                         Some(el) => {
-                            let t = dom.child_text(el, "value");
-                            let value = match num {
-                                Num::Float => Value::Float(float_cell(t)),
-                                Num::Int => Value::Int(int_cell(t)),
-                                Num::Time => Value::Time(time_cell(t)),
-                            };
+                            let value = self.number(num, field.tag, dom.child_text(el, "value"));
                             self.set(cls, col, row, value);
                             let ecls = if num == Num::Int {
                                 Cls::IntError
@@ -500,14 +461,7 @@ impl<'a> Reader<'a> {
                     Value::Text(v.map(str::to_owned))
                 }
                 Kind::OwnText => Value::Text(dom.node(node).text.clone().filter(|t| !t.is_empty())),
-                Kind::PreferredPlane => Value::Int(match dom.attr(node, field.tag) {
-                    None => Cell::None,
-                    Some(s) => match py_int(s) {
-                        PyNum::Ok(v) => Cell::Val(v),
-                        PyNum::Invalid => Cell::None,
-                        PyNum::Unsure => Cell::Text(s.to_owned()),
-                    },
-                }),
+                Kind::PreferredPlane => self.number(Num::Int, field.tag, dom.attr(node, field.tag)),
             };
             self.set(cls, col, row, value);
             col += 1;
@@ -517,6 +471,15 @@ impl<'a> Reader<'a> {
             if !items.is_empty() {
                 let range = self.push_items(items);
                 self.store.table_mut(cls).extra[row as usize] = Some(range);
+            }
+        }
+        // (Up to the first object with an id, a name says what holds the value.)
+        let (tag, id) = (&dom.node(node).local, dom.attr(node, "publicID"));
+        let noted = &mut self.store.noted[before..];
+        for v in noted.iter_mut().filter(|v| v.of.is_none()) {
+            match id {
+                Some(id) => v.of = Some(format!("{tag} {id}")),
+                None => v.name = format!("{tag} {}", v.name),
             }
         }
         Ok(())

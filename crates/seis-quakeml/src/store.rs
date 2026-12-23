@@ -124,7 +124,6 @@ pub fn columns(cls: Cls) -> Vec<ColSpec> {
             | Kind::CodeAttr { .. }
             | Kind::OwnText => ColKind::Text,
             Kind::Number(n) => num(n),
-            Kind::SetterFloat => ColKind::Float,
             Kind::PreferredPlane => ColKind::Int,
             Kind::Bool => ColKind::Bool,
             Kind::Value(n) => {
@@ -207,21 +206,17 @@ pub struct ExtraItem {
     pub attrib: Option<Vec<(String, String)>>,
 }
 
-/// A warning ObsPy's reader gives.
+/// A value that is not what the format allows, which is none in its column; or
+/// a time as text ([`Cell::Text`]), which the caller reads or finds to be none.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Warning {
-    /// A value that is not one of an enumeration's: ``attr`` is left None.
-    Enum {
-        attr: &'static str,
-        value: String,
-        enumeration: &'static str,
-    },
-    /// An event type that is not QuakeML's: the event is left out.
-    EventType { value: String },
-    /// Text in a number or time column ([`Cell::Text`]) that the caller
-    /// converts here, in document order among the warnings (its conversion
-    /// may warn or raise, as ObsPy's does).
-    Deferred { cls: Cls, column: usize, row: u32 },
+pub struct Noted {
+    /// Its element or attribute, after those between it and `of`.
+    pub name: String,
+    pub value: String,
+    /// The element that holds it and has an id, and the id.
+    pub of: Option<String>,
+    /// The class, column and row of a time.
+    pub time: Option<(Cls, usize, u32)>,
 }
 
 /// A catalog in columns.
@@ -233,7 +228,7 @@ pub struct Store {
     /// The namespace declarations of the root (prefix, ``""`` for the
     /// default namespace; URI), in order.
     pub nsmap: Vec<(String, String)>,
-    pub warnings: Vec<Warning>,
+    pub noted: Vec<Noted>,
 }
 
 impl Default for Store {
@@ -258,7 +253,7 @@ impl Store {
             tables,
             extras: Vec::new(),
             nsmap: Vec::new(),
-            warnings: Vec::new(),
+            noted: Vec::new(),
         }
     }
 
@@ -442,15 +437,12 @@ impl Store {
             }
             item
         }));
-        self.warnings
-            .extend(other.warnings.into_iter().map(|w| match w {
-                Warning::Deferred { cls, column, row } => Warning::Deferred {
-                    cls,
-                    column,
-                    row: row + offsets[cls.index()],
-                },
-                w => w,
-            }));
+        self.noted.extend(other.noted.into_iter().map(|mut v| {
+            if let Some((cls, _, row)) = &mut v.time {
+                *row += offsets[cls.index()];
+            }
+            v
+        }));
         offsets
     }
 }

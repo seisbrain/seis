@@ -64,7 +64,7 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 | `netcdf`, `zarr` | 1D and 3D velocity models, grids | read whole; NetCDF 4 and zarr need [`seis[io]`](#install-the-optional-formats) |
 | `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf`, memory-mapped |
 | `stationxml` | stations | FDSN StationXML |
-| `quakeml` | events | QuakeML 1.2, read and written in Rust as ObsPy reads and writes it; `legacy_obspy=True` runs ObsPy |
+| `quakeml` | events | QuakeML 1.2, read and written in Rust as ObsPy reads and writes it. Values the format does not allow (a latitude of `35,1`) are read as missing, and one `AdjustedWarning` names them |
 | `hypoinverse.crh` | 1D velocity models | one wave: give `vp_vs_ratio=` or a second CRH file (`s_source=`) |
 | `growclust.vzmodel` | 1D velocity models | only with `format="growclust.vzmodel"`, as its velocities are linear between the lines: write a table of layers as CSV; `datum=`, `vp_vs_ratio=`, `gradient_step=` (default 250 m) |
 | `nonlinloc.layer` | 1D velocity models | `LAYER` statements; gradient layers need `gradient_step=` (m) |

@@ -93,12 +93,6 @@ class _View:
         rows = first + np.arange(total)
         return _View(self.s, self.s.children[self.cls][attr], rows), owner
 
-    def _deferred(self, deferred: dict):
-        """(position, value) of the resolved deferred values in this view."""
-        for p, r in enumerate(self.rows.tolist()):
-            if r in deferred:
-                yield p, deferred[r]
-
     def texts(self, attr: str) -> list[str]:
         """Text (and resource ids) of each object: "" for none."""
         n = len(self)
@@ -117,7 +111,7 @@ class _View:
 
     def floats(self, attr: str) -> np.ndarray:
         n = len(self)
-        values, missing, deferred = self.t[attr]
+        values, missing, _ = self.t[attr]
         if not len(values):
             return np.full(n, np.nan)
         out = values[self.at].astype(np.float64)
@@ -125,9 +119,6 @@ class _View:
         if self.any_none:
             gone = gone | self.none
         out[gone] = np.nan
-        if deferred:
-            for p, v in self._deferred(deferred):
-                out[p] = np.nan if v is None else float(v)
         return out
 
     def times(self, attr: str, out: dict, name: str) -> None:
@@ -145,7 +136,10 @@ class _View:
         bad = ~gone & (ns == _NAT)
         ns[gone] = _NAT
         if deferred:
-            for p, v in self._deferred(deferred):
+            for p, r in enumerate(self.rows.tolist()):
+                if r not in deferred:
+                    continue
+                v = deferred[r]
                 if v is None:
                     ns[p] = _NAT
                 elif _NAT < v.ns <= _MAX_NS:

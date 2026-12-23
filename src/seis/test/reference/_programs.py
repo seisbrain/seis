@@ -38,6 +38,7 @@ PROGRAMS = {
     "srfdis96": "Computer Programs in Seismology",
     "srfdrr96": "Computer Programs in Seismology",
     "srfdrl96": "Computer Programs in Seismology",
+    "sacmft96": "Computer Programs in Seismology",
     "isola_nocova": "ISOLA",
     "isola_gr_xyz": "ISOLA",
     "isola_elemse": "ISOLA",

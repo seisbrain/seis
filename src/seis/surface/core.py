@@ -2,22 +2,28 @@
 
 from __future__ import annotations
 
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 
 import numpy as np
 import pandas as pd
 
 import seis.warnings as sw
+from seis._patch import Patch
 from seis._seis import surface as _surface
 from seis.citations import cite
 from seis.core import _warn
 from seis.core._params import Defaults
 from seis.core.velocity import _layer_table, layered_model
-from seis.surface import _inversion
+from seis.surface import _inversion, _measurement
 
 DEFAULTS = Defaults(
     {
         **_surface.DEFAULTS,
+        "min_velocity": 2000.0,
+        "max_velocity": 5000.0,
+        "alpha": 50.0,
+        "min_snr": 5.0,
+        "min_wavelengths": 3.0,
         "vs_uncertainty": None,
         "smoothing_length": None,
         "vp_rule": "brocher",
@@ -26,9 +32,9 @@ DEFAULTS = Defaults(
 )
 """
 Defaults of the keywords left ``None`` (read-only): ``wave``, ``n_modes``
-and ``spherical`` of all functions, the others of `invert_dispersion()`. It
-works out those that are None here (``vs_uncertainty`` and
-``smoothing_length``) from the start model and the curves.
+and ``spherical`` of all functions, the others of `measure_dispersion()` and
+`invert_dispersion()`. Those that are None here (``vs_uncertainty`` and
+``smoothing_length``) come from the start model and the curves.
 """
 
 LIMITS = MappingProxyType(dict(_surface.LIMITS))
@@ -410,3 +416,356 @@ def invert_dispersion(
     fit = curves.assign(predicted=out.predicted, residual=residual)
     model = layered_model(top, out.vp, out.vs, density=out.density)
     return model, errors, fit
+
+
+def _positive(name: str, values, *, zero: bool = False) -> np.ndarray:
+    """``values`` as a 1-D array; ``ValueError`` unless all are positive, or
+    ``zero`` where that is allowed."""
+    x = np.atleast_1d(np.asarray(values, dtype=np.float64))
+    good = (x > 0) | (zero & (x == 0))
+    if x.ndim != 1 or not len(x) or not (good & (x < np.inf)).all():
+        what = "not negative" if zero else "positive"
+        raise ValueError(f"{name}: must be finite and {what}")
+    return x
+
+
+def _find(waveforms, periods, velocities, wave, alpha, sources) -> SimpleNamespace:
+    """The records of the ``sources``, with the checked ``periods``, ``wave``
+    and ``alpha`` to filter them with."""
+    periods = _positive("periods", periods)
+    wave = DEFAULTS.value("wave", wave)
+    if wave not in _measurement.COMPONENTS:
+        raise ValueError(f"wave: must be 'rayleigh' or 'love', not {wave!r}")
+    alpha = float(DEFAULTS.value("alpha", alpha))
+    if not 10.0 <= alpha < np.inf:
+        raise ValueError("alpha: must be finite and at least 10")
+    table, lanes = _measurement.find_records(waveforms, wave, velocities, **sources)
+    if len(table):
+        step = 1.0 / float(lanes.rate[table["lane"]].min())
+        shortest = _measurement.shortest_period(step, alpha)
+        if periods.min() < shortest:
+            raise ValueError(
+                f"periods: records with a sample every {step:g} s can be measured "
+                f"from {shortest:.3g} s, not at {periods.min():g} s"
+            )
+    return SimpleNamespace(
+        table=table, lanes=lanes, periods=periods, wave=wave, alpha=alpha
+    )
+
+
+def _filtered(found, periods, velocities):
+    """Each record of ``found`` through the filters; those with samples that
+    are not finite are left out, with a warning."""
+    broken = []
+    for record in found.table.itertuples():
+        waves = _measurement.filtered(
+            found.lanes, record, periods, velocities, found.alpha
+        )
+        if waves is None:
+            broken.append(record.seed_id)
+        else:
+            yield record, waves
+    _warn.warn_events(
+        sw.MissingWaveformWarning,
+        "left out (samples that are NaN or infinite)",
+        broken,
+        noun="record(s)",
+        count=len(broken),
+    )
+
+
+@cite("dziewonski1969", "herrmann1973", "levshin1992", "bensen2007", "lin2008")
+def measure_dispersion(
+    waveforms,
+    periods,
+    *,
+    catalog=None,
+    stations=None,
+    distance=None,
+    origin_time=None,
+    wave: str | None = None,
+    velocity_model=None,
+    start: tuple[float, float] | None = None,
+    min_velocity: float | None = None,
+    max_velocity: float | None = None,
+    alpha: float | None = None,
+    min_snr: float | None = None,
+    min_wavelengths: float | None = None,
+) -> pd.DataFrame:
+    """
+    The dispersion curve of the surface wave in each record.
+
+    Measures the group velocity of the fundamental mode at each period, from
+    earthquakes or from correlations of noise, and for correlations the phase
+    velocity too. The result is what `invert_dispersion()` takes.
+
+    Parameters
+    ----------
+    waveforms : seis.Patch, seis.Spool or path
+        Records, or correlations of the noise at two stations, as
+        `Patch.correlate()` gives: those have lags for times. Take the
+        instrument's response out first, as it delays the waves.
+    periods : array_like of float
+        The periods (s) to measure at.
+    catalog : Catalog or EventTables, optional
+        Earthquakes: each record is measured for every event whose surface
+        waves it holds.
+    stations : Inventory or DataFrame, optional
+        Where the channels are. With ``catalog``, or alone for correlations,
+        whose stations are read from ``source_seed_id`` and ``seed_id``.
+    distance : float or array_like, optional
+        Instead of both: the distance (m) from the source, of all records or
+        one for each channel of ``waveforms``.
+    origin_time : datetime-like, optional
+        With ``distance``, when the source was (`UTCDateTime`, `datetime64` or
+        text); not for correlations.
+    wave : str, default "rayleigh"
+        ``"rayleigh"``, measured on the vertical channels (Z), or ``"love"``,
+        on the transverse ones (T), which `seis.waveform.rotate()` makes for
+        the azimuth of each event. Other channels are left out; those without a
+        code are all measured.
+    velocity_model : pandas.DataFrame or path, optional
+        For correlations: layers as for `dispersion()`, to measure phase
+        velocities with. A record tells them up to a whole number of cycles;
+        those nearest to the model's are taken, at the longest period measured.
+    start : tuple of float, optional
+        A period (s) and a velocity (m/s) near the curve to follow. The
+        default is the strongest wave at the longest period that has one.
+        Give it where a higher mode was followed.
+    min_velocity, max_velocity : float, default 2000 and 5000
+        The group velocities (m/s) to search. A record must hold them all, and
+        10 periods of noise before or after them.
+    alpha : float, default 50
+        The filters are exp(-alpha (f/f0 - 1)²). A larger one separates periods
+        better and waves in time worse.
+    min_snr : float, default 5
+        The least signal-to-noise ratio: the wave's largest envelope over the
+        standard deviation of the noise, after the filter. 0 is no limit.
+    min_wavelengths : float, default 3
+        The least distance, in wavelengths. 0 is no limit.
+
+    Returns
+    -------
+    pandas.DataFrame
+        A row for each velocity: ``record`` (the number of the channel in
+        ``waveforms`` and the event, the same in `dispersion_energy()`;
+        numbers of records without a curve are missing), ``event_id``,
+        ``source_seed_id``, ``seed_id``, ``wave``, ``velocity_type``
+        (``"group"`` or ``"phase"``), ``mode`` (0), ``period`` (s),
+        ``velocity`` (m/s), ``uncertainty`` (m/s, one standard deviation),
+        ``distance`` (m), ``snr``, ``n_wavelengths`` (the distance in
+        wavelengths, by the group velocity) and ``cycles_from_reference`` (how
+        many cycles a phase velocity is from that of ``velocity_model``; NaN
+        for group velocities).
+
+    Raises
+    ------
+    ValueError
+        If a value is not valid, it is not said where the sources are, no
+        channel holds the wave, or a period is too short for the sampling rate.
+
+    Warns
+    -----
+    seis.warnings.PeriodSkippedWarning
+        For each reason why periods are left out: too near, too weak, no noise
+        to compare with, beyond a jump of the curve, or phase velocities whose
+        number of cycles ``velocity_model`` cannot tell.
+    seis.warnings.MissingWaveformWarning
+        If records do not hold the velocities searched, or have samples that
+        are not finite.
+    seis.warnings.EventSkippedWarning
+        If events have no time and position, or no record.
+    seis.warnings.MissingStationWarning
+        If stations have no coordinates.
+
+    Notes
+    -----
+    ``uncertainty`` covers the noise of the record, other waves that arrive
+    with the measured one, the width of the filters and, for earthquakes, 10 %
+    of a period for the phase of the source. It leaves out errors of the origin
+    time and position, which are often larger: at 500 km and 3 km/s, 1 s or
+    3 km are 0.6 %. A long source is late by half its duration: add that to
+    the origin time. Correlations are as good as the noise comes from
+    everywhere: compare those of different months.
+
+    The filters of neighbouring periods overlap: with the default ``alpha``,
+    periods less than about 20 % apart measure the same waves, and an inversion
+    then thinks itself too sure.
+
+    Examples
+    --------
+    ```python
+    import numpy as np
+    from seis import surface
+
+    periods = np.geomspace(5.0, 40.0, 12)
+    curves = surface.measure_dispersion(
+        records, periods, distance=400e3, origin_time="2024-01-01T00:00:00"
+    )
+    curves[["period", "velocity", "uncertainty", "snr"]]
+    ```
+    """
+    given = dict(
+        min_velocity=min_velocity,
+        max_velocity=max_velocity,
+        min_snr=min_snr,
+        min_wavelengths=min_wavelengths,
+    )
+    options = SimpleNamespace(
+        **{
+            k: _positive(k, DEFAULTS.value(k, v), zero="velocity" not in k).item()
+            for k, v in given.items()
+        }
+    )
+    if options.min_velocity >= options.max_velocity:
+        raise ValueError("min_velocity: must be below max_velocity")
+    begin = None if start is None else _positive("start", start)
+    if begin is not None and len(begin) != 2:
+        raise ValueError("start: must be a period and a velocity")
+    options.start = begin
+    velocities = options.min_velocity, options.max_velocity
+    sources = dict(
+        catalog=catalog, stations=stations, distance=distance, origin_time=origin_time
+    )
+    found = _find(waveforms, periods, velocities, wave, alpha, sources)
+    asked = found.periods
+    if begin is not None and not asked.min() <= begin[0] <= asked.max():
+        raise ValueError("start: its period must be within periods")
+    lags = bool(found.lanes.lag.any())
+    options.alpha = found.alpha
+    options.source_error = 0.0 if lags else _measurement.SOURCE_ERROR
+    reference = None
+    if velocity_model is not None:
+        if len(found.lanes) and not lags:
+            raise ValueError(
+                "velocity_model: phase velocities are measured from correlations "
+                "only, as an earthquake's own phase is not known"
+            )
+        modes = dispersion(velocity_model, found.periods, wave=found.wave)
+        reference = modes.velocity[modes.velocity_type == "phase"].to_numpy()
+        if np.isnan(reference).any():
+            raise ValueError(f"velocity_model: has no {found.wave} wave")
+
+    filters = _measurement.centres(found.periods, found.alpha)
+    curves, left = [], {reason: [] for reason in _measurement.REASONS}
+    for record, waves in _filtered(found, filters, velocities):
+        curve = _measurement.measure(
+            waves, filters, found.periods, record.distance, options, reference
+        )
+        name = record.seed_id or f"record {record.Index}"
+        for why in curve.why[curve.why != ""]:
+            left[why].append(name)
+        curve.record = record.Index
+        curves.append(curve)
+        if not curve.settled:
+            left["cycle"] += [name] * int((curve.why == "").sum())
+    for reason, items in left.items():
+        _warn.warn_events(
+            sw.PeriodSkippedWarning,
+            f"left out ({_measurement.REASONS[reason]})",
+            items,
+            noun="period(s)",
+            count=len(items),
+        )
+    return _measurement.result(found.table, found.wave, found.periods, curves)
+
+
+@cite("dziewonski1969", "herrmann1973")
+def dispersion_energy(
+    waveforms,
+    periods,
+    velocities,
+    *,
+    catalog=None,
+    stations=None,
+    distance=None,
+    origin_time=None,
+    wave: str | None = None,
+    alpha: float | None = None,
+) -> Patch:
+    """
+    How large each record is at each period and group velocity.
+
+    `measure_dispersion()` follows a ridge of it: draw both to see whether that
+    is the right one.
+
+    Parameters
+    ----------
+    waveforms : seis.Patch, seis.Spool or path
+        The records or correlations, as for `measure_dispersion()`.
+    periods : array_like of float
+        The periods (s) of the filters.
+    velocities : array_like of float
+        The group velocities (m/s), increasing.
+    catalog, stations, distance, origin_time
+        Where the sources are, as for `measure_dispersion()`.
+    wave : str, default "rayleigh"
+        ``"rayleigh"`` or ``"love"``.
+    alpha : float, default 50
+        The width of the filters, as for `measure_dispersion()`.
+
+    Returns
+    -------
+    seis.Patch
+        The envelopes of the filtered records on ``(record, period,
+        velocity)``, in the unit of the records, with ``event_id``,
+        ``source_seed_id``, ``seed_id`` and ``distance`` (m) for each record.
+        The labels of ``record`` are the numbers that `measure_dispersion()`
+        gives for the same ``waveforms`` and ``catalog``.
+
+    Raises
+    ------
+    ValueError
+        As `measure_dispersion()`.
+
+    Warns
+    -----
+    seis.warnings.MissingWaveformWarning
+        If records do not hold the velocities, or have samples that are not
+        finite.
+    seis.warnings.EventSkippedWarning, seis.warnings.MissingStationWarning
+        As `measure_dispersion()`.
+
+    Examples
+    --------
+    ```python
+    import numpy as np
+    from seis import surface
+
+    energy = surface.dispersion_energy(
+        records,
+        np.geomspace(5.0, 40.0, 60),
+        np.arange(2000.0, 5000.0, 20.0),
+        distance=400e3,
+        origin_time="2024-01-01T00:00:00",
+    )
+    ridge = energy.data[0] / energy.data[0].max(axis=1, keepdims=True)
+    ```
+    """
+    velocities = _positive("velocities", velocities)
+    if len(velocities) < 2 or (np.diff(velocities) <= 0).any():
+        raise ValueError("velocities: must be two or more, increasing")
+    sources = dict(
+        catalog=catalog, stations=stations, distance=distance, origin_time=origin_time
+    )
+    ends = velocities[0], velocities[-1]
+    found = _find(waveforms, periods, ends, wave, alpha, sources)
+    order = np.argsort(found.periods, kind="stable")
+    periods = found.periods[order]
+    kept, data = [], []
+    for record, waves in _filtered(found, periods, ends):
+        time = record.distance / velocities
+        data.append([np.interp(time, waves.time, np.abs(z)) for z in waves.samples])
+        kept.append(record.Index)
+    table = found.table.loc[kept]
+    names = ("event_id", "source_seed_id", "seed_id", "distance")
+    return Patch(
+        np.reshape(data, (len(kept), len(periods), len(velocities))),
+        {
+            "record": np.array(kept, dtype=np.int64),
+            "period": periods,
+            "velocity": velocities,
+            **{k: ("record", table[k].to_numpy()) for k in names},
+        },
+        ("record", "period", "velocity"),
+    )

@@ -330,10 +330,12 @@ reference:
         - taup.compat.Arrival
         - taup.compat.SeismicPhase
     - title: Surface waves
-      desc: Phase and group velocities of the modes of Rayleigh and Love waves in layered models, their partial derivatives, and S velocities from measured curves.
+      desc: Phase and group velocities of the modes of Rayleigh and Love waves in layered models, their partial derivatives, curves measured from records and from correlations of noise, and S velocities from them.
       contents:
         - surface.dispersion
         - surface.sensitivity
+        - surface.measure_dispersion
+        - surface.dispersion_energy
         - surface.invert_dispersion
         - surface.DEFAULTS
         - surface.LIMITS
@@ -789,6 +791,7 @@ reference:
         - warnings.MissingWindowWarning
         - warnings.MissingRayWarning
         - warnings.MissingModeWarning
+        - warnings.PeriodSkippedWarning
         - warnings.ModelDataSkippedWarning
         - warnings.StationSkippedWarning
         - warnings.ChannelSkippedWarning

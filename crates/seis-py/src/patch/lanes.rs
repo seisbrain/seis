@@ -25,8 +25,8 @@ fn counts(c: &Coordinate<'_>) -> bool {
 
 /// The codes of each channel of a patch, in the order of `CODES`. A code is
 /// text or an integer: labels along the channels (but for the numbers of
-/// `channel`), one label along no dimension, or an attr, for every channel.
-/// "" without one.
+/// `channel`), one label along no dimension, or an attr, for every channel;
+/// in a patch without any code, a part of `seed_id`. "" without one.
 pub(super) fn codes(patch: &Patch) -> Result<[Vec<String>; 4], String> {
     let others = patch.dims().iter().filter(|dim| *dim != "time");
     codes_along(patch, &others.cloned().collect::<Vec<_>>())
@@ -38,7 +38,7 @@ pub(super) fn codes(patch: &Patch) -> Result<[Vec<String>; 4], String> {
 pub(super) fn coded(patch: &Patch) -> Vec<String> {
     let named = |c: &Coordinate<'_>| {
         let along = !c.dims().is_empty() && !c.dims().iter().any(|dim| dim == "time");
-        along && CODES.contains(&c.name()) && !counts(c)
+        along && (CODES.contains(&c.name()) || c.name() == "seed_id") && !counts(c)
     };
     let others = || patch.dims().iter().filter(|dim| *dim != "time");
     let found = patch.coordinates().find(named);
@@ -83,7 +83,31 @@ pub(super) fn codes_along(patch: &Patch, on: &[String]) -> Result<[Vec<String>; 
             _ => labels,
         };
     }
+    if out.iter().flatten().all(String::is_empty) {
+        out = codes_of_ids(patch, on, rows).unwrap_or(out);
+    }
     Ok(out)
+}
+
+/// The codes in the labels `NET.STA.LOC.CHA` of `seed_id`; None where one is
+/// something else.
+fn codes_of_ids(patch: &Patch, on: &[String], rows: usize) -> Option<[Vec<String>; 4]> {
+    let ids = patch.coordinates().find(|c| c.name() == "seed_id")?;
+    let one = ids.dims().is_empty() && ids.len() == 1;
+    let Ok(Some(Labels::Text(text))) = ids.labels() else {
+        return None;
+    };
+    if !one && (ids.dims() != on || text.len() != rows) {
+        return None;
+    }
+    let mut out: [Vec<String>; 4] = Default::default();
+    for id in text.iter().cycle().take(rows) {
+        let codes: [&str; 4] = id.split('.').collect::<Vec<_>>().try_into().ok()?;
+        out.iter_mut()
+            .zip(codes)
+            .for_each(|(held, code)| held.push(code.into()));
+    }
+    Some(out)
 }
 
 /// What an error calls patch `k` of a spool: its place, and the id of its

@@ -2,7 +2,7 @@
 title: "Surface waves"
 ---
 
-`seis.surface` computes the dispersion of surface waves in a layered model: the phase and group velocities of the modes of Rayleigh and Love waves, and how each depends on the properties of each layer [@herrmann2013cps]. It also finds the S velocities of the layers from measured curves. Background, validation and licence: [About surface waves](../about/surface.qmd).
+`seis.surface` computes the dispersion of surface waves in a layered model: the phase and group velocities of the modes of Rayleigh and Love waves, and how each depends on the properties of each layer [@herrmann2013cps]. It also measures these velocities on the records of earthquakes and on correlations of noise, and finds the S velocities of the layers from them. Background, validation and licence: [About surface waves](../about/surface.qmd).
 
 ## Compute dispersion curves
 
@@ -107,9 +107,149 @@ s.groupby(["velocity_type", "period"]).change.sum().round(1)
 
 A thick layer has a larger derivative than a thin one at the same depth. For a kernel over depth, cut the model into thin layers of equal thickness, or divide by the thickness.
 
+## Measure curves from earthquakes
+
+`measure_dispersion` gives the group velocity of the fundamental mode at each period. The example is the 2011 earthquake at Mineral, Virginia (Mw 5.8), at station COWI in Wisconsin, 1300 km away. Download [US.COWI.mseed](data/surface/US.COWI.mseed) and [US.COWI.xml](data/surface/US.COWI.xml), which are from the United States National Seismic Network at [EarthScope](https://service.earthscope.org).
+
+First take out the instrument's response, which delays the waves, and turn the horizontal channels. Rayleigh waves are measured on the vertical channel (Z), Love waves on the transverse one (T), which depends on where the earthquake is:
+
+```{python}
+import seis
+import seis.waveform as wf
+from seis.core import geo
+
+inventory = seis.read_inventory("data/surface/US.COWI.xml")
+station = inventory.channels.iloc[0]
+distance, _, back_azimuth = geo.gps2dist_azimuth(
+    37.9097, -77.9363, station.latitude, station.longitude
+)
+
+raw = seis.spool("data/surface/US.COWI.mseed")
+records = raw.remove_response(inventory, output="VEL")
+records = wf.rotate(records, "->ZNE", inventory=inventory)  # it has LH1 and LH2
+records = wf.rotate(records, "NE->RT", back_azimuth=float(back_azimuth))
+```
+
+```{python}
+source = {"distance": float(distance), "origin_time": "2011-08-23T17:51:04.25"}
+asked = np.geomspace(8.0, 45.0, 9)          # s
+of_rayleigh = surface.measure_dispersion(records, asked, **source)
+of_love = surface.measure_dispersion(records, asked, wave="love", **source)
+of_rayleigh[["seed_id", "period", "velocity", "uncertainty", "snr"]].round(1)
+```
+
+Both tables together, `pd.concat([of_rayleigh, of_love])`, can go straight into [the inversion](#find-s-velocities-from-measured-curves). To see whether the right wave was followed, draw the curve over the energy, which `dispersion_energy` gives as a patch on period and velocity:
+
+```{python}
+grid = np.geomspace(8.0, 45.0, 60), np.arange(2500.0, 4500.0, 10.0)
+energy = [
+    surface.dispersion_energy(records, *grid, wave=wave, **source)
+    for wave in ("rayleigh", "love")
+]
+energy[0].dims, energy[0].shape
+```
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| fig-alt: "Energy of the vertical and transverse records over period (8 to 45 s) and group velocity (2.5 to 4.5 km/s), with the measured curves on the ridges: Rayleigh waves from 3.05 km/s at 8 s to 3.7 km/s at 45 s, Love waves from 3.4 to 3.9 km/s."
+from matplotlib.colors import LinearSegmentedColormap
+
+for ink, muted, paper, colors in themes.values():
+    fig, axes = plt.subplots(1, 2, figsize=(8, 3.4), sharey=True, facecolor=paper)
+    shade = LinearSegmentedColormap.from_list("energy", [paper, colors[0]])
+    for ax, patch, curve, title in zip(axes, energy, (of_rayleigh, of_love), ("Rayleigh (Z)", "Love (T)")):
+        ax.set_facecolor(paper)
+        ridge = patch.data[0] / patch.data[0].max(axis=1, keepdims=True)
+        ax.pcolormesh(grid[0], grid[1] / 1000, ridge.T, cmap=shade, shading="nearest", rasterized=True)
+        ax.errorbar(curve.period, curve.velocity / 1000, curve.uncertainty / 1000, fmt="o-", ms=4, lw=1.2, color=colors[1])
+        ax.set_xscale("log")
+        ax.set_xticks([10, 20, 40], ["10", "20", "40"])
+        ax.minorticks_off()
+        ax.set_title(title, color=ink, fontsize=10)
+        ax.set_xlabel("period (s)", color=ink)
+        ax.tick_params(colors=muted, which="both")
+        for side, spine in ax.spines.items():
+            spine.set_visible(side in ("left", "bottom"))
+            spine.set_color(muted)
+    axes[0].set_ylabel("group velocity (km/s)", color=ink)
+    fig.tight_layout()
+    plt.show()
+```
+
+| You have | Give |
+|---|---|
+| a catalog and an inventory | `catalog=`, `stations=`; each record is measured for every event whose waves it holds |
+| records of one event | `distance=` (m), one for all channels or one for each, and `origin_time=` |
+| correlations of noise | `stations=`, or `distance=` ([below](#measure-curves-from-noise)) |
+
+: Where the sources are {tbl-colwidths="[35,65]"}
+
+| To | Give |
+|---|---|
+| follow another wave than the strongest at the longest period | `start=(period, velocity)`, a point near the curve |
+| look for slower or faster waves, as in sediments | `min_velocity`, `max_velocity` (default: 2000 and 5000 m/s) |
+| separate periods better, and waves in time worse | a larger `alpha` (default: 50) |
+| keep weaker waves | a smaller `min_snr` (default: 5) |
+| keep records nearer to the source | a smaller `min_wavelengths` (default: 3) |
+
+: The options that change what is measured {tbl-colwidths="[50,50]"}
+
+A period that can't be trusted has no row, and a `PeriodSkippedWarning` for each reason counts them. Before you use a curve:
+
+- **Check the origin time and position.** `uncertainty` doesn't include their errors, which are often the largest: at 500 km and 3 km/s, 1 s or 3 km changes a velocity by 0.6 %. The waves of a long source are late by half its duration; add that to the origin time.
+- **Ask for periods 20 % apart or more** if the curve goes into an inversion. The filters of closer ones overlap, so their errors are alike, and the inversion then states uncertainties that are too small.
+- **Compare several earthquakes.** Where a source sends out few waves of a period, its curve can be off by up to half a period of time.
+
+## Measure curves from noise
+
+Correlate the records of two stations with `patch.correlate()`. The ids of both stay in the patch, so `measure_dispersion` needs only `stations`. With a `velocity_model` it measures phase velocities too: the correlation tells them up to a whole number of cycles, and those nearest to the model's are taken.
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: example data"
+stations = pd.DataFrame({
+    "network": "XX", "station": ["A", "B"],
+    "latitude": 45.0, "longitude": [7.0, 12.0], "elevation": 0.0,
+})
+apart = float(geo.gps2dist_azimuth(45.0, 7.0, 45.0, 12.0)[0])   # 394 km
+
+rng = np.random.default_rng(1)
+# a day of noise that comes from everywhere and travels as `model` says: at two
+# stations it has in common what is in phase with cos(kr - pi/4)
+n = 86400                                   # samples, one per second
+f = np.fft.rfftfreq(n)[1:]
+between = np.geomspace(2.0, 200.0, 200)
+curve = surface.dispersion(model, between).query("velocity_type == 'phase'")
+kr = 2 * np.pi * f * apart / np.interp(1 / f, between, curve.velocity)
+spectra = np.fft.rfft(rng.normal(size=(2, n)))[:, 1:]
+spectra[1] += spectra[0] * np.cos(kr - np.pi / 4)
+spectra *= np.exp(-0.5 * (np.log(12 * f) / 0.6) ** 2)
+day = seis.Patch.from_timeseries(
+    np.fft.irfft(np.pad(spectra, [(0, 0), (1, 0)]), n),
+    start="2024-01-01", step=1.0, channel=["XX.A..HHZ", "XX.B..HHZ"],
+)
+```
+
+```{python}
+correlations = day.correlate(seed_id="XX.A..HHZ").select(lag_time=(-1000, 1000))
+curves = surface.measure_dispersion(
+    correlations,
+    np.geomspace(6.0, 30.0, 7),
+    stations=stations,
+    velocity_model=model.assign(vs=0.98 * model.vs),  # what you think is there
+)
+curves.pivot(index="period", columns="velocity_type", values=["velocity", "uncertainty"]).round(1)
+```
+
+- **The number of cycles** is taken once for the whole curve, at its longest period, where a wrong model matters least. `cycles_from_reference` tells how far each velocity is from the model's. If the longest is more than a quarter of a cycle away, no phase velocities are given: measure a nearer pair first, or give a better model.
+- **Both sides** of a correlation are averaged as far as it has both. One side alone, at positive or negative lags, will do.
+- **Love waves** need the correlation of T with T: turn the channels of both stations to the azimuth of the pair before you correlate.
+- **Compare correlations of different months.** The method takes the noise to come from everywhere. `uncertainty` can't tell if it doesn't, and is then too small.
+
 ## Find S velocities from measured curves
 
-The measured velocities are a table with a row for each, as `dispersion` gives them, with the `uncertainty` of each. Here they are made from the model above, with errors of 1 %:
+The measured velocities are a table with a row for each and its `uncertainty`, as `measure_dispersion` gives them. Here they are made from the model above, with errors of 1 %:
 
 ```{python}
 #| code-fold: true
@@ -212,11 +352,14 @@ Before you trust a result:
 
 ## Coming from Computer Programs in Seismology
 
-| `srfdis96`, `srfdrr96`, `srfdrl96` (which `surf96` runs) | `seis.surface` |
+| `srfdis96`, `srfdrr96`, `srfdrl96` (which `surf96` runs) and `sacmft96` | `seis.surface` |
 |---|---|
 | km, km/s, g/cm³ | m, m/s, kg/m³ |
 | a search in steps of velocity, which misses two modes within a step | no step: every mode is found, under its own number |
 | Q in the model file | not used; the model is elastic |
 | `surf96` damps each step, so its model depends on when you stop | `invert_dispersion()` weighs the start model against the data and iterates to the end; give `vs_uncertainty` and `smoothing_length` instead of a damping |
+| `do_mft` runs `sacmft96` on SAC files, and you pick the ridge on its plot | `measure_dispersion()` follows it by itself, from `start` if you give one; `dispersion_energy()` gives what to plot |
+| distance and origin time in the SAC header | `catalog` and `stations`, or `distance` and `origin_time` |
+| `-a0`, the filter's width | `alpha`, the same number |
 
 : Differences that change a script {tbl-colwidths="[45,55]"}

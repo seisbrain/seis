@@ -115,6 +115,14 @@ class MissingModeWarning(SkippedWarning):
     """Dispersion data left out by an inversion: the model has no such mode."""
 
 
+class PeriodSkippedWarning(SkippedWarning):
+    """
+    Periods at which `seis.surface.measure_dispersion()` gives no velocity: too
+    close to the source, below the noise, or beyond a jump of the curve (the
+    message gives the reason).
+    """
+
+
 class ModelDataSkippedWarning(SkippedWarning):
     """
     Parts of the waveforms that a picking model (`seis.pick.model_pick()`) does
@@ -490,6 +498,7 @@ __all__ = [
     "ModelPreprocessingWarning",
     "OutsideModelWarning",
     "PatchSkippedWarning",
+    "PeriodSkippedWarning",
     "PhaseSkippedWarning",
     "PickSkippedWarning",
     "PickUncertaintyWarning",

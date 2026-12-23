@@ -498,6 +498,23 @@ class TestCodes:
         assert self.ids(self.patch(channel=codes)) == ["...HHZ", "...HHN", "...HHE"]
         assert self.ids(self.patch(channel=[0, 1, 2])) == ["..."] * 3
 
+    def test_ids_alone(self):
+        """A patch labelled by ``seed_id`` alone has the codes in it."""
+        ids = ["XX.A..HHZ", ".B.10.", "YY.C..EHN"]
+        assert self.ids(self.patch(seed_id=("channel", ids))) == ids
+        for rows in (0, 1, 3):
+            one = self.patch(rows, seed_id=((), ids[:1]))
+            assert self.ids(one) == ids[:1] * max(rows, 1)
+        # but not beside a code, nor from labels that are something else
+        beside = self.patch(seed_id=("channel", ids), attrs={"network": "ZZ"})
+        assert self.ids(beside) == ["ZZ..."] * 3
+        for labels in (list("abc"), [*ids[:2], "XX.C.HHZ"], [1.0, 2.0, 3.0]):
+            other = self.patch(seed_id=("channel", labels))
+            assert self.ids(other) == ["..."] * 3
+        for rows in (0, 2, 3):  # (several along no dimension name none)
+            several = self.patch(rows, seed_id=((), ids[:2]))
+            assert self.ids(several) == ["..."] * max(rows, 1)
+
     @pytest.mark.parametrize(
         "more",
         [
@@ -754,6 +771,18 @@ def test_coordinate():
     assert later.coordinate("along") == [2.0, None]
 
 
+def test_coordinate_of_correlations():
+    """Their source is that of every channel."""
+    ids = ["XX.A..HHZ", "XX.B..HHZ", "XX.C..HHZ"]
+    records = seis.Patch.from_timeseries(
+        noise(27).reshape(3, 9), start="2024-01-01", step=1.0, channel=ids
+    )
+    lanes = _lanes.lanes(records.correlate(seed_id=ids[1]), lags=True)
+    assert lanes.coordinate("source_seed_id") == [ids[1]] * 3
+    assert lanes.coordinate("station") == ["A", "B", "C"]
+    assert lanes.coordinate("lag_time") == [None] * 3
+
+
 class TestLike:
     def test_patch(self):
         """A patch gives a patch: its coordinates, and the attrs changed."""
@@ -871,6 +900,18 @@ class TestLike:
             made = _lanes.lanes(out)
             assert made.channel.tolist() == [channel or "HHN"]
             assert made.start[0] - lanes.start[0] == (2 * NS if timed else 0)
+
+    def test_pieces_of_ids_alone(self):
+        """A new channel code changes the id and none of its other codes."""
+        coords = {
+            "seed_id": ["XX.A..HHN", "YY.B.10.HHN"],
+            "time": seis.get_coord(start="2024-01-01", step=0.01, shape=10),
+        }
+        patch = seis.Patch(noise(20).reshape(2, 10), coords, ("seed_id", "time"))
+        lanes = _lanes.lanes(patch)
+        out = lanes.pieces([_lanes.Piece(k, 0, 5, channel="HHR") for k in (0, 1)])
+        assert _lanes.lanes(out).ids == ["XX.A..HHR", "YY.B.10.HHR"]
+        assert out.get_array("seed_id").to_pylist() == ["XX.A..HHR", "YY.B.10.HHR"]
 
     def test_used(self):
         """Each lane once, and the place of each choice."""

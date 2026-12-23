@@ -133,10 +133,6 @@ pub struct FaultPlanes {
     /// The part of these trials in which the event, if drawn, was on it; NaN
     /// for an event on none.
     pub membership: Vec<f64>,
-    /// The events of each group that is flat but no plane, as fewer than
-    /// `min_plane_fraction` of the trials found it, and this part of them.
-    pub left_out_events: Vec<i64>,
-    pub left_out_fraction: Vec<f64>,
 }
 
 /// The settings of one search for planes.
@@ -384,8 +380,6 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
     for ((group, scatter), normals) in flat.iter().zip(&normals) {
         let fraction = normals.len() as f64 / params.n_trials as f64;
         if fraction < params.min_plane_fraction {
-            out.left_out_events.push(group.len() as i64);
-            out.left_out_fraction.push(fraction);
             continue;
         }
         for &i in group {

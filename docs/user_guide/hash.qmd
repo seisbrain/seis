@@ -71,7 +71,7 @@ for ax, (s, d, r), title in [
 plt.show()
 ```
 
-- **Picks:** first-arrival P ([which phases](basics.qmd#events-and-picks)) with a `polarity`, `positive` or `negative`: an analyst's, or from [`pick.polarity`](pick.qmd#polarities). An `onset` that is not `impulsive`, or not given, gets half the weight ([pick columns](workflow.qmd#your-data)).
+- **Picks:** first-arrival P ([which phases](basics.qmd#events-and-picks)) with a `polarity`, `positive` or `negative`: an analyst's, or from [`pick.polarity`](pick.qmd#polarities). A pick counts as impulsive unless its `onset` says otherwise; `emergent` ones get half the weight ([pick columns](workflow.qmd#your-data)).
 - **Rays:** traced in `velocity_models` (one or several 1D models, cycled through the trials); without them, each arrival's azimuth (NonLinLoc's ray azimuth where given) and takeoff angle are used and no `stations` are needed. Relocated catalogs (HypoDD, GrowClust) have no takeoff angles: give `stations` and `velocity_models`.
 - **S/P ratios:** optional, see [Add S/P ratios](#sp-ratios).
 
@@ -86,7 +86,8 @@ plt.show()
 | `max_takeoff_gap` | 60 | Largest takeoff gap (°). |
 | `max_station_distance` | 120000 | Largest source-station distance (m). |
 | `bad_fraction` | 0.1 | Assumed fraction of wrong polarities. |
-| `depth_uncertainty` | 1000 | Depth error (m, one standard deviation) of origins that state none; the trials' depths vary by it. |
+| `depth_uncertainty` | the origin's, else 1000 | Depth error (m, one standard deviation); the trials' depths vary by it. A value counts for all events. |
+| `takeoff_uncertainty` | the arrival's, else 10 | Error of the takeoff angles (degrees, one standard deviation), without velocity models. A value counts for all arrivals. |
 | `n_trials` | 30 | Monte-Carlo ray trials; the first is unperturbed. |
 | `seed` | 0 | Random seed. |
 
@@ -107,13 +108,7 @@ The grade says how well the acceptable mechanisms agree (A: at least 80 % within
 
 **Signs:** nothing warns of a network whose polarities are reversed. Before you trust the rest, compare a few events with their known mechanisms or moment tensors.
 
-**Depths:** the takeoff angles come from them. A `PoorFitWarning` names events whose depth is of the type `operator assigned` or exactly that of many others, and those at the top of the model or above it, as depths in km are that were read as metres. Then:
-
-- Give depths in m.
-- Locate the events again where the picks allow it.
-- Else state how wrong the depths may be, 5000 m or more, and give `stations` and `velocity_models`: the takeoff angles are then computed for depths that vary by that much, so the grade shows it, and the warning goes. Takeoff angles of the catalog's own arrivals do not vary with the depth. `depth_uncertainty` counts only for origins without an uncertainty of their own; catalogs often give a fixed depth one of 2 km, which is too small. Replace it in the origins' `depth_uncertainty`.
-
-A single fixed depth without a depth type looks like any other, and gives no warning.
+**Depths:** HASH takes each depth as it is, in m. A wrong or fixed depth gives wrong mechanisms with good grades: locate such events again, or give `depth_uncertainty=5000.0`, with `stations` and `velocity_models`. The takeoff angles are then computed for depths that vary by that much, so the grade shows it. A `PoorFitWarning` names the events whose depth the catalog marks as fixed (the depth type `operator assigned`).
 
 ## Read the results
 
@@ -176,7 +171,7 @@ Per event: `event_id`, `status` (`seis.source.hash.STATUS`), `quality`, `n_polar
 
 ## Add S/P ratios {#sp-ratios}
 
-With S/P ratios, polarities of `emergent` picks are left out; an `onset` that is not given counts as `impulsive`. The two layers take them in different units:
+With S/P ratios, polarities of `emergent` picks are left out. The two layers take them in different units:
 
 | Layer | Input | Unit |
 |---|---|---|

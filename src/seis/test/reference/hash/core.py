@@ -81,16 +81,14 @@ def write_input(
     inputs: Inputs,
     *,
     azimuth_uncertainty: float,
-    depth_uncertainty: float,
     top: float = 0.0,
 ) -> None:
     """
     Write the seis HASH driver input file of ``inputs`` (events numbered
-    from 1 in their order). ``inputs``, ``depth_uncertainty`` and ``top``
-    are in seis's metres; the file is in HASH's km. Depths are written
-    below ``top`` (m below sea level), the surface of the velocity models,
-    and takeoff angles from the upward vertical (HASH's convention; 0 when
-    the tables provide them).
+    from 1 in their order). ``inputs`` and ``top`` are in seis's metres; the
+    file is in HASH's km. Depths are written below ``top`` (m below sea
+    level), the surface of the velocity models, and takeoff angles from the
+    upward vertical (HASH's convention; 0 when the tables provide them).
     """
     obs = inputs.observations
     # itertuples gives namedtuples (the stubs say plain tuples)
@@ -98,11 +96,10 @@ def write_input(
     with open(path, "w") as fh:
         for k, ev in enumerate(events):
             lo, hi = inputs.offsets[k], inputs.offsets[k + 1]
-            sez = depth_uncertainty if math.isnan(ev.depth_error) else ev.depth_error
             fh.write(
                 f"{k + 1} {hi - lo} {ev.latitude:.6f} {ev.longitude:.6f} "
                 f"{(ev.depth - top) / 1000.0:.4f} {ev.horizontal_error / 1000.0:.4f} "
-                f"{sez / 1000.0:.4f}\n"
+                f"{ev.depth_error / 1000.0:.4f}\n"
             )
             for ob in obs.iloc[lo:hi].itertuples(index=False):
                 the = 0.0 if math.isnan(ob.takeoff) else 180.0 - ob.takeoff
@@ -216,7 +213,6 @@ def focal_mechanisms(
     )
     sp_noise = DEFAULTS.value("sp_noise", sp_noise)
     azimuth_uncertainty = DEFAULTS.value("azimuth_uncertainty", azimuth_uncertainty)
-    takeoff_uncertainty = DEFAULTS.value("takeoff_uncertainty", takeoff_uncertainty)
     if grid_spacing < MIN_GRID_SPACING:
         raise ValueError(f"grid_spacing must be at least {MIN_GRID_SPACING}")
     if not 1 <= n_trials <= MAX_TRIALS:
@@ -239,6 +235,7 @@ def focal_mechanisms(
         bool(model_list),
         sp_ratios=sp_ratios,
         takeoff_uncertainty=takeoff_uncertainty,
+        depth_uncertainty=depth_uncertainty,
         bottom=top + MAX_TABLE_DEPTH if model_list else None,
     )
     _warn.warn_events(
@@ -263,7 +260,6 @@ def focal_mechanisms(
             f"{cutoff_angle} {min_multiple_probability}",
             sp_noise=sp_noise,
             azimuth_uncertainty=azimuth_uncertainty,
-            depth_uncertainty=DEFAULTS.value("depth_uncertainty", depth_uncertainty),
             workdir=workdir,
             timeout=timeout,
         )
@@ -304,7 +300,6 @@ def _run(
     control: str,
     sp_noise: float,
     azimuth_uncertainty: float,
-    depth_uncertainty: float,
     workdir,
     timeout,
 ) -> list[Mechanism]:
@@ -314,7 +309,6 @@ def _run(
             os.path.join(wd, "hash.inp"),
             inputs,
             azimuth_uncertainty=azimuth_uncertainty,
-            depth_uncertainty=depth_uncertainty,
             top=top,
         )
         lines = [

@@ -32,7 +32,7 @@ pub const MAX_EVENTS: usize = 1 << 22;
 
 /// Source depth uncertainty (km) that a `depth_sigma` not above zero
 /// stands for, as in HASH (`if (sez.le.0.) sez=1.`).
-pub const DEFAULT_DEPTH_SIGMA: f64 = 1.0;
+const DEFAULT_DEPTH_SIGMA: f64 = 1.0;
 
 /// Largest accepted number of acceptable-mechanism rows that a call may
 /// return: 2^25, about 33 million rows of 32 bytes (1 GB). Checked before
@@ -165,7 +165,7 @@ pub enum RaySource<'a> {
     /// Takeoff angles from these tables at the observation's distance. In
     /// every trial but the first the source ``depth`` (km, per event) is
     /// perturbed by ``depth_sigma`` (km; values not above zero mean
-    /// [`DEFAULT_DEPTH_SIGMA`], 1 km as in HASH) and the tables are cycled through (hash_driver2). Trial
+    /// 1 km as in HASH) and the tables are cycled through (hash_driver2). Trial
     /// depths outside a table are clamped to it, as in `seis_driver.f`, and counted in
     /// [`FocalMechanisms::n_depth_above_table`] and
     /// [`FocalMechanisms::n_depth_below_table`]. Depths are on the tables'

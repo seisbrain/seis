@@ -40,16 +40,10 @@ pub enum SatsiError {
     /// So many mechanisms of a group with neighbours are on the same plane that
     /// rounding hides what they do not determine.
     #[error(
-        "group {group}: too many of its mechanisms{} are on the same plane: the rounding in \
-         their sum hides which part of the stress its neighbours decide",
-        sample.map_or(String::new(), |r| format!(", as drawn in bootstrap sample {r},"))
+        "group {0}: too many of its mechanisms are on the same plane: the rounding in \
+         their sum hides which part of the stress its neighbours decide"
     )]
-    Rounding {
-        group: usize,
-        /// The bootstrap sample, from 1, that drew them; `None` if it is the
-        /// mechanisms as given, or without a part of them.
-        sample: Option<u64>,
-    },
+    Rounding(usize),
 }
 
 type Result<T> = std::result::Result<T, SatsiError>;
@@ -509,13 +503,7 @@ impl Source<'_> {
             }
             let mut difference = || [0.0; 5].map(|_| self.scatter * rng.normal());
             let ties: Vec<Elements> = field.pairs.iter().map(|_| difference()).collect();
-            solve(&sums, &ties).map_err(|error| match error {
-                SatsiError::Rounding { group, .. } => SatsiError::Rounding {
-                    group,
-                    sample: Some(r),
-                },
-                other => other,
-            })
+            solve(&sums, &ties)
         });
         let samples: Vec<Result<Vec<Elements>>> =
             rayon::iter::once(Ok(given)).chain(bootstrap).collect();

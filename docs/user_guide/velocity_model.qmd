@@ -129,7 +129,7 @@ print(f"median depth error {depth_error(before):.0f} m, then {depth_error(after)
 |---|---|
 | how far off the start model may be | `vp_uncertainty` and `vs_uncertainty` in m/s, for all layers or each (default: a tenth of the velocity) |
 | that a layer is known | an uncertainty of 0 for it |
-| how far off the tops may be | `top_uncertainty` in m, for all layers or each (default 0), and [read the spread](#check) |
+| how far off the tops may be | `top_uncertainty` in m, for all layers or each (default 0) |
 | how large delays may be | `delay_uncertainty` in s (default 0.3); 0 for a model without delays |
 | that a layer may be slower than the one above | `low_velocity_layers=True`. First arrivals hardly see such a layer, so give a small uncertainty |
 
@@ -145,21 +145,19 @@ You don't need uncertainties for the picks. What the model can't explain is foun
 
 ## Check the result {#check}
 
-**Say how sure you are of the tops.** The search is repeated from 20 more start models, drawn at random from the uncertainties, and `vp_spread` and `vs_spread` are how far from the result these ended. With `top_uncertainty=` each of them has tops of its own as well, so the spread holds what wrong tops do. Here they may be off by 1 km (one standard deviation):
+**Say how sure you are of the tops.** With `top_uncertainty` the uncertainties hold what wrong tops do to the velocities; the best model is then sought from your start model only. Here the tops may be off by 1 km (one standard deviation):
 
 ```{python}
-#| warning: false
 doubted, *_ = locate.invert_velocity_model(
     catalog, data.inventory, start, top_uncertainty=1000.0
 )
-doubted["vp_sure_to"] = np.hypot(doubted["vp_uncertainty"], doubted["vp_spread"])
-doubted[["depth", "vp", "vp_uncertainty", "vp_spread", "vp_sure_to"]].round(0)
+doubted[["depth", "vp", "vp_uncertainty"]].round(0)
 ```
 
-The velocities are the same as before, and `vp_sure_to` says how far to trust them. In made-up earths with tops off by as much as stated, 91 to 95 % of the velocities were within two of it. The uncertainties of depths and delays do not have this part.
+The velocities are the same as before. In made-up earths with tops off by as much as stated, 91 to 95 % of the velocities were within two of it. The uncertainties of depths and delays do not have this part.
 
 - **Run it on two halves of the earthquakes.** With thousands of picks an earth that isn't layered matters more than the errors of the picks, and the halves show by how much. [How far to trust it](../about/velocity_model.qmd#how-far-to-trust-the-uncertainties) has the numbers.
-- **Look for a `PoorFitWarning`.** It comes if the spread is larger than the uncertainty. With `top_uncertainty=` that is common, and hidden above. Without, the picks don't decide between several models: give fewer layers, or a start model that you are surer of.
+- **Look for a `PoorFitWarning`.** The search is repeated from 20 more start models, drawn at random from the uncertainties, and `vp_spread` and `vs_spread` are how far from the result these ended. The warning comes if that is further than the uncertainty. Then the picks don't decide between several models: give fewer layers, or a start model that you are surer of.
 - **Look at the resolution**, the part of the start model's variance that the picks remove. Near 1 they decide the velocity. At 0 no ray has been there.
 
 ```{python}

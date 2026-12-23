@@ -547,14 +547,14 @@ def test_default_grids_cover_the_default_search(synthetic, margin):
         assert q.used_phase_count == len(event.picks)
         gap = _true_gap(truth.latitude, truth.longitude, ds.inventory)
         assert q.azimuthal_gap == pytest.approx(gap, abs=1.0)
-    # grids too small for the search grid: one aggregated warning
+    # one station's grids too small for the search grid: its picks are dropped
     small = nll.travel_time_angle_grids(ds.inventory, ds.model, max_distance=60000.0)
-    with pytest.warns(SeisWarning) as record:
-        nll.locate(ds.catalog, ds.inventory, grids=small)
-    msg = {type(w.message): str(w.message) for w in record}
-    assert set(msg) == {PickSkippedWarning, LocationFailedWarning}
-    assert "grid_too_small" in msg[PickSkippedWarning]
-    assert "not_located, grid_too_small" in msg[LocationFailedWarning]
+    label = small[0].attrs["station"]
+    mixed = [*(g for g in grids if g.attrs["station"] != label)]
+    mixed += small.select(station=label)
+    with pytest.warns(PickSkippedWarning, match="grid_too_small") as record:
+        _, res = with_arrays(nll.locate, ds.catalog, ds.inventory, grids=mixed, **kw)
+    assert len(record) == 1 and len(res["dropped_pick"]) == 2 * len(ds.catalog)
 
 
 @pytest.mark.parametrize("mode", ["2D", "3D"])
@@ -574,7 +574,7 @@ def test_grids_cover_the_search_for_any_search_spacing(synthetic, mode):
                 ds.catalog,
                 ds.inventory,
                 grids=grids,
-                margin=5000.0,
+                margin=5000.0 if mode == "2D" else None,
                 search_spacing=spacing,
                 octree=(4, 4, 2, 500.0, 300, True),
             )
@@ -586,22 +586,23 @@ def test_grids_cover_the_search_for_any_search_spacing(synthetic, mode):
         assert origin[0] == lo and last <= hi < last + spacing + 1e-9
 
 
-def test_2d_grids_do_not_shorten_the_search(synthetic):
-    """2D grids too small for the automatic search grid leave it as it is:
-    their picks are dropped, and the warning gives its extent, which is that
-    of the stations and ``margin``."""
+def test_2d_grids_that_all_end_inside_the_search(synthetic):
+    """An error that gives the extent of the search, the stations' box and
+    ``margin`` around it."""
     ds = synthetic
     small = nll.travel_time_grids(ds.inventory, ds.model, max_distance=60000.0)
-    with pytest.warns(PickSkippedWarning) as record:
+    with pytest.raises(ValueError, match=r"^grids: none reaches all") as error:
         nll.locate(ds.catalog, ds.inventory, grids=small)
-    [said] = [str(w.message) for w in record if w.category is PickSkippedWarning]
     frame = G.projection_of(small[0])
     where = np.array([(s.latitude, s.longitude) for net in ds.inventory for s in net])
     for name, v in zip("xy", frame.to_xy(*where.T), strict=True):
-        low, high = re.search(rf"{name} (\S+) to (\S+) m", said).groups()
+        low, high = re.search(rf"{name} (\S+) to (\S+) m", str(error.value)).groups()
         assert float(low) == pytest.approx(min(v) - 30000.0, abs=1.0)
         assert max(v) + 29000.0 - 1.0 < float(high) <= max(v) + 30001.0
-    assert "margin" in said and "search_grid" in said
+    # also where the S picks have no grid at all
+    only_p = [g for g in small if g.attrs["phase"] == "P"]
+    with pytest.raises(ValueError, match=r"^grids: none reaches all"):
+        nll.locate(ds.catalog, ds.inventory, grids=only_p)
 
 
 @pytest.mark.parametrize("mode", ["2D", "3D"])

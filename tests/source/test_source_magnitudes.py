@@ -17,9 +17,9 @@ from source_helpers import MW, dataset
 from seis import source
 from seis.core import tables as T
 from seis.core import to_obspy
+from seis.io import read_events
 from seis.warnings import (
     ChannelSkippedWarning,
-    FewStationsWarning,
     MagnitudeFailedWarning,
     MissingWaveformWarning,
 )
@@ -222,7 +222,7 @@ def test_noise_has_no_local_magnitude():
     np.testing.assert_allclose(some.mag, good.mag, atol=0.1)
     with pytest.warns(MagnitudeFailedWarning), pytest.warns(ChannelSkippedWarning):
         assert ml(records(codes)).empty
-    with pytest.warns(FewStationsWarning), pytest.warns(ChannelSkippedWarning):
+    with pytest.warns(ChannelSkippedWarning):
         ml(records(codes, before_p=3.1))
 
 
@@ -267,50 +267,42 @@ def test_the_record_with_the_noise_is_measured():
         np.testing.assert_allclose(out.amplitudes.generic_amplitude.iloc[-1], 1e-4)
 
 
-def test_magnitudes_of_few_stations_after_noise_was_left_out_are_named():
-    """One `FewStationsWarning`, only where whole stations were lost to noise."""
+def test_the_snr_of_each_channel_is_in_its_amplitude(tmp_path):
+    """The peak over that of the noise before P, missing where none is measured."""
     d = dataset()
-    rng = np.random.default_rng(0)
+    wa = source.wood_anderson(d.stream)
 
-    def ml(noise, stations=(0, 1, 2, 3, 4, 5, 6, 7), **kw):
-        """MLs with noise in the channels whose code starts with one of ``noise``."""
-        kept = [f"S00{k}" for k in stations]
-        out = Stream([tr for tr in d.stream.copy() if tr.stats.station in kept])
-        for tr in out:
-            if f"{tr.stats.station}.{tr.stats.channel}".startswith(tuple(noise)):
-                tr.data = rng.normal(0.0, 1e-9, len(tr.data))
-        with warnings.catch_warnings(record=True) as got:
-            warnings.simplefilter("always")
-            cat = source.local_magnitudes(
-                d.catalog, d.inventory, source.wood_anderson(out), **kw
-            )
-        told = [str(w.message) for w in got if w.category is FewStationsWarning]
-        weak = any(w.category is ChannelSkippedWarning for w in got)
-        return T.to_tables(cat).magnitudes, told, weak
+    def amplitudes(min_snr, waveforms=wa):
+        cat = source.local_magnitudes(
+            d.catalog, d.inventory, waveforms, min_snr=min_snr
+        )
+        return cat, T.to_tables(cat).amplitudes
 
-    few, told, _ = ml([f"S00{k}" for k in range(6)])
-    assert few.station_count.tolist() == [2, 2]
-    assert len(told) == 1
-    assert all(f"{e} (2)" in told[0] for e in few.event_id)
-
-    channel = sorted(tr.stats.channel for tr in d.stream if tr.stats.station == "S006")[
-        0
-    ]
-    assert channel[-1] in "E1"
-    for noise, stations, kw, weak in (
-        ([], (6, 7), {}, False),  # never more than two stations
-        ([f"S006.{channel}"], (6, 7), {}, True),  # a channel, but no station lost
-        ([], (5, 6, 7), {"n_iqr": 0.0}, False),  # outliers, not noise
-        (["S000", "S001"], range(8), {"min_snr": 0}, False),  # noise not looked at
-    ):
-        mags, told, skipped = ml(noise, stations, **kw)
-        assert told == [], (noise, stations, kw)
-        assert skipped is weak
-        if len(stations) < 4:
-            assert (mags.station_count < 3).all()
-    # Three stations are enough.
-    mags, told, skipped = ml([f"S00{k}" for k in range(5)], n_iqr=np.inf)
-    assert (mags.station_count.tolist(), told, skipped) == ([3, 3], [], True)
+    cat, table = amplitudes(None)
+    assert (table.snr > 2).all()
+    pd.testing.assert_series_equal(amplitudes(0)[1].snr, table.snr)
+    row, picks = table.iloc[0], T.to_tables(d.catalog).picks
+    p = picks[(picks.event_id == row.event_id) & (picks.station == row.station)]
+    at = UTCDateTime(ns=p.time[p.phase_hint == "P"].iloc[0].value) - 1.0
+    records = wa.to_obspy().select(station=row.station, channel=row.channel)
+    records = [tr for tr in records if tr.stats.starttime < at < tr.stats.endtime]
+    noise = np.abs(records[0].slice(at - 15.0, at).data).max()
+    assert row.snr == pytest.approx(row.generic_amplitude / noise, rel=1e-9)
+    # (as QuakeML keeps it)
+    cat.write(tmp_path / "ml.xml", format="QUAKEML")
+    back = T.to_tables(read_events(tmp_path / "ml.xml")).amplitudes
+    np.testing.assert_allclose(back.snr, table.snr)
+    # a record that starts 1 s before the noise ends has none after its edge
+    with pytest.warns(MissingWaveformWarning), pytest.warns(MagnitudeFailedWarning):
+        late = amplitudes(None, Stream([tr.slice(at - 1.0) for tr in records[:1]]))[1]
+    assert len(late) == 1 and late.snr.isna().all()
+    # nor is there a ratio to a noise of zero
+    silent = records[0].copy()
+    quiet = silent.times() < at + 0.5 - silent.stats.starttime
+    silent.data = np.where(quiet, 0, silent.data)
+    with pytest.warns(MissingWaveformWarning), pytest.warns(MagnitudeFailedWarning):
+        silent = amplitudes(None, Stream([silent]))[1]
+    assert len(silent) == 1 and silent.snr.isna().all()
 
 
 def test_the_noise_ends_at_the_origin_time_without_a_p_pick():

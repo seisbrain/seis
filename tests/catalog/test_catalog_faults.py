@@ -13,7 +13,7 @@ from shared import Unreadable
 
 from seis import catalog
 from seis.source import satsi
-from seis.warnings import EventSkippedWarning, FitFailedWarning, PoorFitWarning
+from seis.warnings import EventSkippedWarning, PoorFitWarning
 
 GIVEN = {"horizontal_uncertainty": 10.0, "depth_uncertainty": 20.0}
 PLANES = ["plane_id", "latitude", "longitude", "depth", "strike", "dip", "length"]
@@ -221,91 +221,38 @@ def test_no_fault_at_all():
 
 
 def test_planes_that_too_few_trials_find():
-    """A warning tells of them, and a lower limit returns them."""
+    """A lower limit returns them."""
     rng = np.random.default_rng(1)
     points = [on_fault(rng, 40, 110.0, 50.0, 300.0), rng.uniform(-1500, 1500, (20, 3))]
     points = np.concatenate(points)
     events = {"events": located(points + rng.normal(size=points.shape) * [10, 10, 20])}
-    with pytest.warns(FitFailedWarning, match="1 group.* left out") as told:
-        planes, members = catalog.fault_planes(events, **GIVEN)
+    planes, members = catalog.fault_planes(events, **GIVEN)
     assert len(planes) == 0 and (members["plane_id"] == -1).all()
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        planes, members = catalog.fault_planes(events, min_plane_fraction=0.5, **GIVEN)
+    planes, members = catalog.fault_planes(events, min_plane_fraction=0.5, **GIVEN)
     (plane,) = planes.itertuples()
     assert off(planes, 110.0, 50.0)[0] < 3.0
     assert 0.5 < plane.plane_fraction < 0.8
     assert plane.n_events == np.sum(members["plane_id"] == 0)
-    said = (
-        f"(0.8) found them again: {plane.n_events} events ({plane.plane_fraction:.3g})"
-    )
-    assert str(told[0].message).endswith(said)
-
-
-def test_no_warning_of_groups_that_few_trials_find():
-    """Such groups are in any large cloud."""
-    cloud = np.random.default_rng(0).uniform(-1500, 1500, (500, 3))
-    events = {"events": located(cloud)}
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        planes, _ = catalog.fault_planes(events, n_trials=50, **GIVEN)
-        weak, _ = catalog.fault_planes(
-            events, n_trials=50, min_plane_fraction=0.01, **GIVEN
-        )
-    assert len(planes) == 0
-    assert len(weak) > 0 and (weak["plane_fraction"] < 0.5).all()
 
 
 @pytest.mark.parametrize("which", ["event_planes", "fault_planes"])
-@pytest.mark.parametrize("n", [15, 60])
-def test_fixed_depths(which, n):
+def test_fixed_depths(which):
     """They are on a level plane, which looks like a fault."""
-    points, _ = places()
-    events = located(points)
-    events.loc[: n - 1, "depth"] = 5000.0
-    find = {
-        "event_planes": lambda: catalog.event_planes(
-            {"events": events}, 300.0, n_trials=20, **GIVEN
-        ),
-        "fault_planes": lambda: catalog.fault_planes(
-            {"events": events}, n_trials=20, **GIVEN
-        ),
-    }[which]
-    if n < 0.05 * len(events):
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            find()
-        return
-    with pytest.warns(PoorFitWarning) as caught:
-        find()
-    (one,) = caught
-    assert one.filename == __file__
-    start = f"{n} of {len(events)} events have a depth of exactly 5000 m, as if"
-    assert str(one.message).startswith(start)
-
-
-def test_fixed_depths_among_rounded_ones():
-    points, _ = places()
-    events = located(points * [1.0, 1.0, 3.0])  # (over 6 km of depth)
-    events["depth"] = events["depth"].round(-2)
-    events.loc[:199, "depth"] = 5000.0
-    events.loc[200:299, "depth"] = 10_000.0
-    many = r" of \d+ events have a depth of exactly 5000 or 10000 m"
-    with pytest.warns(PoorFitWarning, match=many):
-        catalog.fault_planes({"events": events}, n_trials=20, **GIVEN)
-
-
-@pytest.mark.parametrize("step", [10, 100, 1000])
-def test_rounded_depths_are_not_fixed(step):
-    for seed in range(20):
-        rng = np.random.default_rng(seed)
-        points = on_fault(rng, 300, 30.0, 70.0, 5000.0)
-        points += rng.normal(size=points.shape) * [100.0, 100.0, 200.0]
-        events = located(points, depth=8000.0)
-        events["depth"] = (events["depth"] / step).round() * step
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            catalog.fault_planes({"events": events}, n_trials=1, **GIVEN)
+    given = {"n_trials": 20, **GIVEN}
+    if which == "event_planes":
+        given["max_separation"] = 300.0
+    find = getattr(catalog, which)
+    events = located(places()[0])
+    events.loc[:59, "depth"] = 5000.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        find({"events": events}, **given)
+    events["depth_type"] = "from location"
+    events.loc[[3, 5], "depth_type"] = "operator assigned"
+    match = "^2 event.* fixed .*leave them out: event 3, event 5$"
+    with pytest.warns(PoorFitWarning, match=match) as caught:
+        find({"events": events}, **given)
+    assert [x.filename for x in caught] == [__file__]
 
 
 def same_in_any_order(events: pd.DataFrame, **parameters) -> pd.DataFrame:
@@ -337,8 +284,6 @@ def test_the_order_does_not_decide_on_an_unsure_plane():
     assert set(found) == {0, 1}
 
 
-# (All of these events have one depth.)
-@pytest.mark.filterwarnings("ignore:.*have a depth:seis.warnings.PoorFitWarning")
 @pytest.mark.parametrize(("n", "planes"), [(9, 0), (10, 1), (11, 1), (12, 1)])
 def test_the_smallest_fault(n, planes):
     """Ten events (``min_events``) are enough if they lie on one alone."""

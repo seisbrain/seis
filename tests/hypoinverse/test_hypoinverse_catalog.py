@@ -286,7 +286,7 @@ def test_defaults_are_read_only():
     assert type(copied) is dict and json.loads(json.dumps(DEFAULTS)) == {
         k: list(v) if isinstance(v, tuple) else v for k, v in DEFAULTS.items()
     }
-    assert DEFAULTS["trial_depth"] == 5000.0
+    assert DEFAULTS["trial_depth"] is None
     assert DEFAULTS["weight_thresholds"] == (0.05, 0.1, 0.2, 0.4)
     assert DEFAULTS["vp_vs_ratio"] == 1.73 and DEFAULTS["s_offset"] == 0.0
 
@@ -421,8 +421,8 @@ def test_nan_and_infinite_uncertainties(dataset):
     picks[16].time = None  # left out, in the same warning
     with pytest.warns(PickSkippedWarning, match="infinite or negative") as record:
         origin = run(cat, dataset)[0].preferred_origin()
-    assert len(record) == 1
-    message = str(record[0].message)
+    message, unused = (str(w.message) for w in record)
+    assert unused.startswith("2 pick(s) not used") and ids[8] in unused
     assert message.startswith("4 pick(s)")
     assert all(ids[k] in message for k in (2, 4, 14, 16))
     assert (

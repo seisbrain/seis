@@ -459,6 +459,16 @@ def collect(
             )
         )
     ]
+    code = weight_codes(used["sigma"], weight_thresholds)
+    unused = used["resource_id"][code == 4]
+    _warn.warn_events(
+        PickSkippedWarning,
+        "not used, as their uncertainty is over the last of weight_thresholds "
+        f"({check_thresholds(weight_thresholds)[-1]:g} s)",
+        unused,
+        noun="pick(s)",
+        count=len(unused),
+    )
     event = used["event"].to_numpy(dtype=np.int64)
     event_offsets = offsets(event, len(ev))
     out = pd.DataFrame(
@@ -471,7 +481,7 @@ def collect(
             "seconds": epoch_seconds(used["time"].to_numpy()),
             "onset": used["onset"].to_numpy(dtype=object),
             "polarity": used["polarity"].to_numpy(dtype=object),
-            "code": weight_codes(used["sigma"], weight_thresholds),
+            "code": code,
             "station_row": used["station_row"].to_numpy(dtype=np.int64),
             "listed": used["listed"].to_numpy(dtype=np.int64),
         }

@@ -50,7 +50,7 @@ $$
 \hat{Y}(f) = M_w - \frac{2}{3\gamma} \log_{10}\!\left[1 + (f/f_c)^{\gamma n}\right] - \frac{2}{3} \, \pi f t^* \log_{10} e,
 $$
 
-minimizing $S = \sum_j w_j \left[Y(f_j) - \hat{Y}(f_j)\right]^2$ over $(M_w, f_c, t^*)$ within their bounds, with $w_j$ the weights of the spectrum (or 1, `weighting="uniform"`); the reported `misfit` is $\sqrt{S / \sum_j w_j}$, and the uncertainties are the square roots of the diagonal of $(\mathbf{J}^\mathsf{T} \mathbf{W} \mathbf{J})^{-1} S / (K - p)$ over the $p$ free parameters (3, fewer where equal bounds fix $f_c$ or $t^*$, whose uncertainty is then 0), with $\mathbf{J}$ the Jacobian of $\hat{Y}(f_j)$ with respect to $(M_w, f_c, t^*)$, $\mathbf{W} = \mathrm{diag}(w_j)$ and $K$ frequencies, as SciPy's `curve_fit` gives them. seis finds the minimum by a grid search and Levenberg–Marquardt from every local minimum of the grid, and keeps the lowest; SourceSpec's TNC ends in the minimum its starting values lead to ([PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md), difference 7).
+minimizing $S = \sum_j w_j \left[Y(f_j) - \hat{Y}(f_j)\right]^2$ over $M_w$, which has no bounds, and $f_c$ and $t^*$ within theirs, with $w_j$ the weights of the spectrum (or 1, `weighting="uniform"`); the reported `misfit` is $\sqrt{S / \sum_j w_j}$, and the uncertainties are the square roots of the diagonal of $(\mathbf{J}^\mathsf{T} \mathbf{W} \mathbf{J})^{-1} S / (K - p)$ over the $p$ free parameters (3, fewer where equal bounds fix $f_c$ or $t^*$, whose uncertainty is then 0), with $\mathbf{J}$ the Jacobian of $\hat{Y}(f_j)$ with respect to $(M_w, f_c, t^*)$, $\mathbf{W} = \mathrm{diag}(w_j)$ and $K$ frequencies, as SciPy's `curve_fit` gives them. seis finds the minimum by a grid search and Levenberg–Marquardt from every local minimum of the grid, and keeps the lowest; SourceSpec's TNC ends in the minimum its starting values lead to ([PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md), difference 7).
 
 **Moment and moment magnitude** [@iaspei2013, eq. 7a]:
 
@@ -142,7 +142,7 @@ No station corrections are applied, so each station's site shifts its magnitudes
 | 2 | +0.23 |
 | more than 8 | +0.02 |
 
-Against the network's Ml, for the 52 events that have one in both cases, the median difference goes from +0.19 to +0.23 and its standard deviation from 0.20 to 0.31; the 40 events with at least five stations left have +0.19 and 0.12. Noise itself is worse: four of the six events of the network that have no ML with the limit had one 0.8 to 1.2 too high without it. Hence the `FewStationsWarning` below three stations, and not a lower limit.
+Against the network's Ml, for the 52 events that have one in both cases, the median difference goes from +0.19 to +0.23 and its standard deviation from 0.20 to 0.31; the 40 events with at least five stations left have +0.19 and 0.12. Noise itself is worse: four of the six events of the network that have no ML with the limit had one 0.8 to 1.2 too high without it. Hence the advice to leave out events with fewer than three stations, and not a lower limit.
 
 ## ML between agencies {#ml-between-agencies}
 
@@ -185,6 +185,7 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 - Every sample of an even window enters the FFT (SourceSpec drops one and mislabels the frequencies).
 - Windows are not clipped to the trace: zero-padded, and refused when more than a quarter of the signal or noise window is outside.
 - A P window ends at the S pick, also when S follows P closely (SourceSpec's would then end before P).
+- Mw has no bounds; SourceSpec keeps it within 10 % of the values at the low frequencies, which is nothing for an Mw near 0.
 - Given `fc_min` and `fc_max` hold; SourceSpec widens them to its starting fc.
 - A fit with t* at a bound of its search counts in the averages, as in SourceSpec, and is marked in a column (`t_star_at_bound`), which SourceSpec does not do.
 - The fit is a grid search followed by bounded Levenberg–Marquardt, not TNC. $f_c$ and $t^*$ trade off, and some spectra have two minima of nearly the same misfit, one of them often at the upper bound of $f_c$. seis takes the lower one, and flags the fit (status 4) if that is at the bound; SourceSpec's TNC can end at the other.
@@ -195,7 +196,7 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 - Channels that hardly stand above the noise before P have no ML (`min_snr`: its peak against theirs); SourceSpec skips a trace whose mean envelope after P is not above that before it, which noise passes about every second time.
 - Spectral shapes other than Brune's (`n=`, `gamma=`); SourceSpec fits Brune's only.
 - Average radiation patterns only; no station-specific patterns from focal mechanisms yet.
-- Clipped records are found by their flat tops (at least `clip_samples` samples at the largest or smallest value, or on noisy plateaus near it; or in a record of raw counts that is stuck within 5 % of a 24-bit digitizer's full scale; `seis.source.clipped_traces`, a heuristic with the limits its docstring lists), not by SourceSpec's kernel density of the amplitudes; `spectra` and `wood_anderson` leave them out with a `ClippedWarning` (`spectra` tests each signal window, where a noisy plateau counts only near the extremes of the channel's whole record). Removing the response bends flat tops, so check the raw counts.
+- Clipped records are found by their flat tops (`seis.source.clipped_traces`), not by SourceSpec's kernel density of the amplitudes, and only where you look for them: `spectra` and `wood_anderson` don't. Removing the response bends flat tops: all of 9 made-up clipped records were found in the raw counts, and none with the response removed, in displacement, velocity or acceleration, with or without `pre_filt`.
 - The hypocentral distance and the velocity below the receiver are taken at the sensor, the channel's elevation less its burial depth (the receiver position of the [Conventions](conventions.qmd)); SourceSpec takes both at the channel's elevation and ignores the depth.
 - A window's first sample is its start rounded to a sample, and its length its duration rounded to samples plus one; SourceSpec trims to the sample nearest each end, so where a window's start falls between samples the two can differ by one sample.
 - More, with the original routine and the test of each, in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md).

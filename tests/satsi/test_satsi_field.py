@@ -144,23 +144,23 @@ def test_labels_keep_their_kind():
 
 
 def test_the_order_of_the_events_changes_nothing():
-    """The damping and the stresses of a catalog and of the same one
-    backwards; in a grid that goes around the globe the cells too."""
+    """The stresses of a catalog and of the same one backwards, with one
+    damping; in a grid that goes around the globe the cells too."""
 
     def both(catalog, **options):
         back = catalog.replace(events=catalog.events[::-1])
         for given in (catalog, back):
-            stress, _, trade_off = satsi.stress_field(given, n_bootstrap=0, **options)
-            yield stress.set_index("group").sort_index(), trade_off
+            stress, _, _ = satsi.stress_field(given, n_bootstrap=0, **options)
+            yield stress.set_index("group").sort_index()
 
     _, planes, group = field([15] * 8, 10)
-    options = dict(groups=labels(group), neighbors=chain(8))
-    for one, other in zip(*both(tables(*planes), **options), strict=True):
-        pd.testing.assert_frame_equal(one, other, rtol=1e-6)
+    options = dict(groups=labels(group), neighbors=chain(8), damping=1.0)
+    one, other = both(tables(*planes), **options)
+    pd.testing.assert_frame_equal(one, other, rtol=1e-6)
     _, planes, group = field([10] * 3, 30)
     catalog = located(planes, longitude=np.array([0.0, 120.0, -120.0])[group])
     one, other = both(catalog, horizontal_spacing=1e7, damping=1.0)
-    pd.testing.assert_frame_equal(one[0], other[0], rtol=1e-6)
+    pd.testing.assert_frame_equal(one, other, rtol=1e-6)
 
 
 def test_neighbours_and_the_damping():

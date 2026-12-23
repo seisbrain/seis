@@ -10,6 +10,7 @@ use seis_satsi::{
     FieldOutput, GroupStress, Groups, MAX_BOOTSTRAP, MAX_GROUPS, Mechanisms, Output, Params,
     SatsiError, run, run_field,
 };
+use seis_testsupport::{Fnv, exact_golden, on_threads};
 
 /// Mechanisms with the probabilities of their planes, and which are given
 /// by the auxiliary plane.
@@ -694,6 +695,87 @@ fn threads_and_the_order_of_neighbours_change_nothing() {
     );
     assert_eq!(first.trials, one.trials);
     assert_ne!(first.planes.fault_plane, one.planes.fault_plane);
+}
+
+/// The digest of every value of the result.
+fn digest(out: &FieldOutput) -> u64 {
+    let mut h = Fnv::new();
+    for s in &out.stresses {
+        h.u64(s.n_mechanisms as u64);
+        h.f64s(&s.tensor);
+        for a in &s.axes {
+            h.f64s(&[a.azimuth, a.plunge, a.uncertainty]);
+        }
+        h.f64s(&[s.shmax_azimuth, s.shmax_uncertainty, s.phi]);
+        h.f64s(&[s.phi_uncertainty, s.misfit_angle]);
+        h.f64s(&[s.condition_number, s.plane_spread]);
+    }
+    for t in &out.trials {
+        h.f64s(&[t.damping, t.misfit, t.roughness, t.prediction_misfit]);
+    }
+    let p = &out.planes;
+    h.i64s(&out.group);
+    h.i64s(&p.fault_plane);
+    for column in [&p.strike, &p.dip, &p.rake, &p.probability, &p.misfit_angle] {
+        h.f64s(column);
+    }
+    h.f64s(&out.shared_condition_number);
+    h.f64s(&out.shared_plane_spread);
+    h.finish()
+}
+
+/// Few and many groups give the results that they gave when the means over the
+/// samples were taken one group after the other: one stress on every platform,
+/// and by the rule of `SEIS_GOLDEN_EXACT` the digests, recorded with
+/// `--release` (a debug build rounds the second otherwise).
+#[test]
+fn golden_fields() {
+    let cases = [
+        (
+            6,
+            None,
+            0x5797_b247_dd55_3e2b,
+            [0.551586235647, 61.633293239247, 15.483981196830],
+        ),
+        (
+            1100,
+            Some(2.0),
+            0x8c37_a952_5e7e_80f4,
+            [0.638011837059, 66.803439134083, 14.499556784348],
+        ),
+    ];
+    for (n, damping, expected, [phi, shmax, uncertainty]) in cases {
+        let one = |g: u64| {
+            let truth = turned(0.4, 7.0 * (g % 9) as f64);
+            let mut group = faults_of(g, &truth, 1 + (g % 5) as usize, 10.0, 0.0, true);
+            // (their last bits depend on how the test is compiled)
+            for angles in [&mut group.strike, &mut group.dip, &mut group.rake] {
+                angles.mapv_inplace(|v| (1000.0 * v).round() / 1000.0);
+            }
+            group
+        };
+        let row = Row::new((0..n).map(one).collect());
+        let params = Params {
+            n_iterations: 1,
+            ..params(8)
+        };
+        let out = on_threads(3, || row.run(damping, &params));
+        let s = &out.stresses[4];
+        assert!((s.phi - phi).abs() < 1e-6, "{n}: {}", s.phi);
+        assert!(
+            (s.shmax_azimuth - shmax).abs() < 1e-4,
+            "{n}: {}",
+            s.shmax_azimuth
+        );
+        assert!(
+            (s.shmax_uncertainty - uncertainty).abs() < 1e-4,
+            "{n}: {}",
+            s.shmax_uncertainty
+        );
+        if exact_golden() {
+            assert_eq!(digest(&out), expected, "{n}: {:#x}", digest(&out));
+        }
+    }
 }
 
 #[test]

@@ -1746,6 +1746,7 @@ dependencies = [
  "rayon",
  "seis-check",
  "seis-core",
+ "seis-testsupport",
  "thiserror",
 ]
 

@@ -70,6 +70,17 @@ class TestUnlinkedGroups:
         _, told = run(hdd, dataset, dt, min_obs_ct=0, iterations=rows[1:])
         assert sw.UnlinkedGroupsWarning not in told
 
+    def test_a_negative_type_weight_links(self, dataset, cc_times):
+        """Sets without a cutoff use it with its size, as with 1."""
+        rows = [[2, w, w, -9, -9, 0, 0, -9, -9, 70] for w in (1, -1)]
+        out, told = zip(
+            *(run(hdd, dataset, cc_times, iterations=[row]) for row in rows),
+            strict=True,
+        )
+        assert sw.UnlinkedGroupsWarning not in told[0] | told[1]
+        depth = [o.origins.query("preferred")["depth"].to_numpy() for o in out]
+        np.testing.assert_allclose(*depth, rtol=1e-12)  # (rounding)
+
     def test_many_groups_are_counted_in_short(self, dataset, cc_times):
         """Pairs of events: the message names five groups."""
         rank = pd.Series(range(12), index=dataset.truth["event_id"])

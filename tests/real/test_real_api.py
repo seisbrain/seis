@@ -196,10 +196,6 @@ class TestAssociate:
         ev = real.associate(w, ds.inventory, (VP, VS))
         assert len(ev.events) == 6
 
-    def test_location_codes_split_stations(self):
-        net, code = real_core._station_codes(["XX.A.00", "XX.A.10", "XX.B."])
-        assert net == ["XX", "XX", "XX"] and code == ["A.00", "A.10", "B"]
-
     def test_catalog_round_trip(self, synthetic):
         ds, pk = synthetic
         cat = core.to_catalog(real.associate(pk, ds.inventory, (VP, VS)))

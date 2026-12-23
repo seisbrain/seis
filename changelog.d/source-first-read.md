@@ -7,5 +7,5 @@
 
 ### Changed
 
-- `seis.source.local_magnitudes` leaves out channels whose peak is less than `min_snr` (default 2) times that of the noise before P, with a `ChannelSkippedWarning`. Pure noise had a magnitude: with it at three of eight stations an ML of 3.41 came out as 1.55 ± 2.36. `min_snr=0` gives the former magnitudes.
+- `seis.source.local_magnitudes` leaves out channels whose peak is less than `min_snr` (default 2) times that of the noise before P, with a `ChannelSkippedWarning`. Pure noise had a magnitude: with it at three of eight stations an ML of 3.41 came out as 1.55 ± 2.36. `min_snr=0` gives the former magnitudes. Of several records of a channel, whatever their order, one whose noise can be measured is read. A `FewStationsWarning` names the events that lost whole stations to this and have an ML of fewer than three, which carries the sites of these.
 - An average of one station has no uncertainty: `source_parameters` gives NaN for `<name>_lower` and `<name>_upper`, and the `Mw`, `Me` and `ML` magnitudes in the catalog have none. It was 0, which says that the value is exact.

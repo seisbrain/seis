@@ -727,7 +727,7 @@ def test_wholespace_options():
         greens.wholespace.compute(
             vp=1000.0,
             vs=1000.0,
-            density=1.0,
+            density=1000.0,
             source_depths=[1.0],
             distances=[1.0],
             sampling_rate=1.0,

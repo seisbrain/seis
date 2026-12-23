@@ -161,6 +161,8 @@ class PhaseSkippedWarning(SkippedWarning):
     depth with no discontinuity, such as ``Pv410p`` in a crustal model or
     ``Pb`` without a Conrad, or a surface wave of no speed, ``0kmps``), or
     whose arrivals, ray paths or pierce points cannot be computed, left out.
+    Or pairs of an event and a station without an arrival of any phase asked
+    for (`seis.taup.travel_times()`).
     """
 
 
@@ -342,7 +344,9 @@ class SearchEdgeWarning(QualityWarning):
     Events whose best solution is at an end of the search, which bounds it
     instead of the data: NonLinLoc's maximum-likelihood hypocentre on an
     edge of the search grid, the top especially, or much of its probability
-    at a side; or ISOLA's best trial source or time shift.
+    at a side; ISOLA's best trial source or time shift; or the bottom or top
+    of the depths that Octo or REAL searches. Also a range of depths so small
+    that it was probably meant in km.
     """
 
 
@@ -374,7 +378,8 @@ class IllConditionedWarning(QualityWarning):
 class PoorFitWarning(QualityWarning):
     """
     Moment tensors whose variance reduction is below
-    ``min_variance_reduction``; NonLinLoc's locations with an RMS residual far
+    ``min_variance_reduction``, or whose misfit is far above the noise that their
+    stated errors hold; NonLinLoc's locations with an RMS residual far
     above the pick and model errors; an inversion of dispersion curves that fits
     them badly; such an inversion, a velocity model from arrival times or a fit
     of `seis.catalog.fit_etas()` that stopped before its best model; such a fit
@@ -390,11 +395,28 @@ class PoorFitWarning(QualityWarning):
     """
 
 
+class SuspectPickWarning(QualityWarning):
+    """
+    Picks that are probably not what they say, which make wrong results: S picks
+    at the time of a P (`seis.associate.octo.associate()`), P picks after
+    the first motion (`seis.pick.polarity()`), or the one P and one S that
+    `seis.pick.ar_aic()` gives for a long record.
+    """
+
+
+class FewStationsWarning(QualityWarning):
+    """
+    Local magnitudes of fewer than three stations, after others were left out
+    as noise. Such a magnitude carries the sites of its stations: weak events
+    keep those that read high, and come out too large.
+    """
+
+
 class PickUncertaintyWarning(QualityWarning):
     """
     `seis.pick.polarity()`: most picks are undecidable because of their own
     time uncertainties, which the default would decide (set
-    ``pick_uncertainty=``).
+    ``pick_uncertainty=``, unless they are errors of the onset).
     """
 
 
@@ -440,6 +462,14 @@ class CoarseStoreWarning(QualityWarning):
 
     Also a store of `seis.greens.compute_for_pairs()` whose distances had to
     be further apart than the depth of its sources asks.
+    """
+
+
+class ShortWindowWarning(QualityWarning):
+    """
+    A window of records that ends before the S waves reach some of the stations
+    (`seis.source.isola.moment_tensors()`), whose amplitudes and radiation then
+    do not constrain the solution.
     """
 
 
@@ -522,6 +552,7 @@ __all__ = [
     "EventSkippedWarning",
     "ExtrapolationWarning",
     "FailedWarning",
+    "FewStationsWarning",
     "FileSkippedWarning",
     "FitFailedWarning",
     "GridFailedWarning",
@@ -555,10 +586,12 @@ __all__ = [
     "SearchEdgeWarning",
     "SeisWarning",
     "ShortSourceWarning",
+    "ShortWindowWarning",
     "SkippedWarning",
     "SpectrumSkippedWarning",
     "StationPositionWarning",
     "StationSkippedWarning",
+    "SuspectPickWarning",
     "TimeOutOfRangeWarning",
     "UnlinkedGroupsWarning",
     "WavenumberCapWarning",

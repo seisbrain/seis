@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import weakref
 from fractions import Fraction
 from functools import partial
@@ -641,6 +642,52 @@ class TestChoice:
             time, *window = ((START + x).ns for x in (seconds, begin, end))
             assert lanes.covering(range(4), time, window) == chosen
         assert lanes.covering([2, 1], START.ns, (0, 0)) == ([], [z])
+
+    def test_covering_by_a_key(self):
+        """The first by it, else the fastest, then the one that begins first and
+        ends last, whatever their order."""
+        whole, late = trace(noise(1000)), trace(noise(700), start=START + 1)
+        short, fast = trace(noise(900)), trace(noise(1800), rate=200.0)
+        at = (START + 3).ns, ((START + 3).ns, (START + 5).ns)
+        for given, npts, latest in (
+            ([whole, late, short], 1000, False),
+            ([whole, late, short, fast], 1800, False),
+            ([whole, late, short, fast], 700, True),
+        ):
+            for order in itertools.permutations(given):
+                lanes = _lanes.lanes([*order])
+                start = -lanes.start * latest
+                key = (lambda k, start=start: (start[k],)) if latest else None
+                ((k,), without) = lanes.covering(range(len(order)), *at, key)
+                assert (lanes.npts[k], without) == (npts, [])
+
+    def test_missing_samples(self):
+        """A lane with some in the window comes after one without."""
+        hole, clean = trace(noise(1000)), trace(noise(800), start=START + 1)
+        hole.data[[299, 400, 500]] = np.nan, np.inf, -np.inf
+        for order in ([hole, clean], [clean, hole]):
+            lanes = _lanes.lanes(order)
+            k = order.index(hole)
+            assert lanes.missing(k).tolist() == [299, 400, 500]
+            assert lanes.finite(k, 0, 9999) == 997 and lanes.finite(k, 600, 9999) == 400
+            first = np.array([-5, 299, 300, 400, 999, 2000])
+            count = lanes.finite([k, k, k, k, 1 - k, k], first, first + 100)
+            assert count.tolist() == [95, 99, 100, 99, 0, 0]
+            for seconds, begin, end, chosen in (
+                (2.0, 1.0, 2.0, order.index(hole)),  # (equal, and it begins first)
+                (3.5, 2.5, 3.5, order.index(clean)),
+                (3.5, 0.0, 3.5, order.index(clean)),
+                (3.5, 3.0, 3.9, order.index(hole)),
+            ):
+                time, *window = ((START + x).ns for x in (seconds, begin, end))
+                assert lanes.covering([0, 1], time, window) == ([chosen], [])
+            # The window around a time, of the farthest from its ends.
+            times = [(START + x).ns for x in (3.2, 3.5, 6.0)]
+            lane, index = lanes.holding([0, 1], times, (0.1, 0.6))
+            assert lane.tolist() == [k, 1 - k, k]
+            np.testing.assert_allclose(index, [320, 250, 600], atol=1e-6)
+            # (a hole is better than nothing)
+            assert lanes.holding([k], times, (0.1, 0.6))[0].tolist() == [k] * 3
 
     def test_common(self):
         z = trace(noise(500), start=START)

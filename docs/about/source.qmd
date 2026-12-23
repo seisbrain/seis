@@ -132,6 +132,18 @@ with $A_{\mathrm{nm}}$ the amplitude in nm at a static magnification of 1 (the s
 
 The Rust crate `seis-source` is written from the published method and the papers SourceSpec cites, following SourceSpec's choices; it is not a transliteration. Each formula is listed with its reference and code location in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md). Every quantity is in SI base units. Nothing is random, and each row of a batch depends only on its own inputs, so results do not depend on the number of threads.
 
+## ML of few stations {#ml-of-few-stations}
+
+No station corrections are applied, so each station's site shifts its magnitudes, always in the same direction; with many stations these shifts average out. Leaving out noise takes stations from the weak events first, and leaves them those that read high. In the [La Habra study](../case-studies/la-habra-pipeline.qmd), 143 aftershocks in southern California, the medians of the stations' residuals run from −0.51 to +0.93, from 30 events with at least 12 stations, and the station with +0.93 is the one kept most often. With `min_snr` = 2 in place of 0:
+
+| Stations left | Median change of ML |
+|---|---|
+| 1 | +0.37 |
+| 2 | +0.23 |
+| more than 8 | +0.02 |
+
+Against the network's Ml, for the 52 events that have one in both cases, the median difference goes from +0.19 to +0.23 and its standard deviation from 0.20 to 0.31; the 40 events with at least five stations left have +0.19 and 0.12. Noise itself is worse: four of the six events of the network that have no ML with the limit had one 0.8 to 1.2 too high without it. Hence the `FewStationsWarning` below three stations, and not a lower limit.
+
 ## ML between agencies {#ml-between-agencies}
 
 `source.wood_anderson` applies ObsPy's Wood-Anderson response with a static magnification of 2080, the value @uhrhammer1990 measured, not the manufacturer's nominal 2800. Every distance correction reads its amplitudes at 2080:
@@ -177,6 +189,7 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 - A fit with t* at a bound of its search counts in the averages, as in SourceSpec, and is marked in a column (`t_star_at_bound`), which SourceSpec does not do.
 - The fit is a grid search followed by bounded Levenberg–Marquardt, not TNC. $f_c$ and $t^*$ trade off, and some spectra have two minima of nearly the same misfit, one of them often at the upper bound of $f_c$. seis takes the lower one, and flags the fit (status 4) if that is at the bound; SourceSpec's TNC can end at the other.
 - Stress drop and apparent stress are in Pa (SourceSpec: MPa); the apparent-stress interval is fixed.
+- Where the interval of t\* reaches 0, Q has no upper bound: its upper uncertainty is infinite, and the average of Q leaves the fit out, before the outliers are looked for. SourceSpec ends the interval of t\* at 0.001 s there, which gives a negative uncertainty for a t\* below that.
 - A magnitude's station count is of distinct stations; the averages, as SourceSpec's, are over the fits of every instrument.
 - The ML window starts `signal_pre_time` before the S pick (else P) for `ml_window_length`, with Hutton & Boore by default; SourceSpec takes it from an envelope trigger after P, with Bakun & Joyner by default.
 - Channels that hardly stand above the noise before P have no ML (`min_snr`: its peak against theirs); SourceSpec skips a trace whose mean envelope after P is not above that before it, which noise passes about every second time.

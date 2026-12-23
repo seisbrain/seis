@@ -30,6 +30,7 @@ from obspy.geodetics import gps2dist_azimuth
 from seis._seis import nonlinloc as _nll
 from shared import Unreadable, assert_mapped, by_station, make_synthetic
 
+from seis import examples
 from seis.core import grid as G
 from seis.core import tables as T
 from seis.core import to_obspy
@@ -1140,6 +1141,29 @@ def test_sigma_time_is_refused_where_gau2_replaces_it(synthetic):
 
     for kw in ({"gau2": False}, {"method": "GAU_ANALYTIC"}):
         assert error(sigma_time=0.5, **kw) > 2 * error(sigma_time=0.05, **kw)
+
+
+def test_picks_at_the_same_time_in_any_order():
+    """Two picks at the same time, exchanged, moved the event by 400 m in
+    depth: `EDT_OT_WT` counts each pair of picks for the first one only."""
+    data = examples.make_synthetic(n_events=12, n_stations=5, pick_noise=0.08, seed=5)
+    picks = data.catalog.picks.query("phase_hint == 'P'")
+    picks = picks.assign(time=picks["time"].dt.round("100ms"))
+    event = picks.groupby("event_id", sort=False)["time"]
+    tied = event.transform(lambda t: t.duplicated().any())
+    assert tied.any() and not tied.all()
+    grids = nll.travel_time_grids(
+        data.inventory, data.model, grid_spacing=1000.0, max_depth=60000.0
+    )
+
+    def hypocentres(rows):
+        catalog = data.catalog.replace(picks=rows)
+        out = nll.locate(catalog, data.inventory, grids=grids, search_spacing=2000.0)
+        best = out.origins[out.origins["preferred"].astype(bool)]
+        return best.set_index("event_id")[["latitude", "longitude", "depth", "time"]]
+
+    want = hypocentres(picks)
+    pd.testing.assert_frame_equal(hypocentres(picks[::-1]), want, check_exact=True)
 
 
 def test_station_frame_dataframe():

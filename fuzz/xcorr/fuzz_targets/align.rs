@@ -11,10 +11,10 @@
 
 mod common;
 
-use seis_xcorr::align::{Params, align, cluster, pairs};
-use seis_xcorr::linkage::Method;
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
+use seis_xcorr::align::{Params, align, cluster, pairs};
+use seis_xcorr::linkage::Method;
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

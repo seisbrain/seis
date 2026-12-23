@@ -28,8 +28,10 @@ git clone https://github.com/seisbrain/seis
 cd seis
 uv venv --python 3.14 .venv
 source .venv/bin/activate
-uv pip install -e ".[test,io]"
+uv pip install -e ".[test,io]" --group dascore
 ```
+
+The group `dascore` installs DASCore, which some tests compare `seis.Patch` with. Without it they are skipped, and Python coverage stays below the 100% that [pull requests must keep](#coverage-and-lint).
 
 The install compiles the Rust extension (a few minutes the first time). Run it again after changing Rust code; Python changes need no reinstall.
 
@@ -63,6 +65,7 @@ uvx ruff@0.15.5 check src tests docs/benchmarks
 uvx ruff@0.15.5 format --check src tests docs/benchmarks
 uvx ty@1.4.0 check --python .venv
 cargo fmt --all --check
+for crate in fuzz/*/Cargo.toml; do cargo fmt --manifest-path "$crate" --check; done
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
@@ -107,7 +110,7 @@ With `SEIS_ORACLE=1`, HypoDD's golden results on its example data must exist. Th
 SEIS_GOLDEN_PRINT=1 cargo test --release -p seis-hypodd --test golden -- --nocapture --test-threads 1
 ```
 
-This also rewrites the synthetic golden fixtures in `crates/seis-hypodd/tests/data/golden/`, which are in the repository: keep them unchanged (`git checkout crates/seis-hypodd/tests/data/golden`) unless the results were meant to change.
+This also rewrites the synthetic golden fixtures in `crates/seis-hypodd/tests/data/golden/`, which are in the repository: keep them unchanged (`git checkout crates/seis-hypodd/tests/data/golden`) unless the results were meant to change. In the same way, `SEIS_GOLDEN_PRINT=1` rewrites the fixtures of every other crate whose tests run with it: GrowClust's, HASH's, Hypoinverse's and NonLinLoc's, each in `crates/seis-<program>/tests/data/golden/`. So give it only with `-p` and one crate.
 
 ## Fuzzing
 
@@ -121,7 +124,18 @@ cargo +nightly fuzz run --fuzz-dir fuzz/hash <target> -- -max_total_time=300
 
 ## What CI runs
 
-CI (`.github/workflows/test.yaml`) runs the linters, a compile check of the fuzz targets, both coverage gates, the Rust tests with exact golden digests, and the Python tests against the built wheel (with `src/` removed) on Linux, macOS and Windows. It does not have the originals, so the oracle tests run only on developers' machines: run `pytest tests --oracle` before a pull request that changes a program.
+CI (`.github/workflows/test.yaml`) runs in two parts:
+
+| When | What |
+|---|---|
+| on every pull request, and on main | the linters, a compile check of the fuzz targets, Python coverage, and the Rust tests with exact golden digests |
+| on main and before a release only | Rust coverage, and the Python tests against the built wheel (with `src/` removed) on Linux, macOS and Windows |
+
+: What CI runs, and when {tbl-colwidths="[30,70]"}
+
+So a pull request can pass and still fail on main. To run everything on a branch of the repository: `gh workflow run test --ref <branch>`.
+
+CI does not have the originals, so the oracle tests run only on developers' machines: run `pytest tests --oracle` before a pull request that changes a program.
 
 The label `slow_tests` on a pull request also runs, at once and on each push after (`.github/workflows/slow_tests.yaml`):
 

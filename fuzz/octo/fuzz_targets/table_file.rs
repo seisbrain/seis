@@ -3,8 +3,8 @@
 //! allocation.
 #![no_main]
 
-use seis_octo::TravelTimeTable;
 use libfuzzer_sys::fuzz_target;
+use seis_octo::TravelTimeTable;
 
 fuzz_target!(|data: &[u8]| {
     let dir = std::env::temp_dir().join(format!("seis-octo-fuzz-{}", std::process::id()));

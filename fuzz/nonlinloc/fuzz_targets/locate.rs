@@ -8,14 +8,14 @@ mod common;
 
 use std::sync::OnceLock;
 
+use common::Bytes;
+use libfuzzer_sys::fuzz_target;
+use ndarray::Array1;
 use seis_nonlinloc::{
     DuplicatePolicy, Events, GridGeometry, Layer, LocateConfig, Method, ModelGridType,
     OctTreeParams, Picks, Search, Station, TimeGrid, TimeGridMode, TimeGridOptions, WaveType,
     grid2time, locate_events, vel2grid,
 };
-use common::Bytes;
-use libfuzzer_sys::fuzz_target;
-use ndarray::Array1;
 
 const LABELS: [&str; 4] = ["A", "B", "C", "D"];
 

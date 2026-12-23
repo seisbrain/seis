@@ -1570,6 +1570,7 @@ dependencies = [
  "ndarray",
  "proptest",
  "rayon",
+ "seis-check",
  "seis-core",
  "seis-waveform",
  "thiserror",
@@ -1769,6 +1770,7 @@ dependencies = [
  "proptest",
  "rayon",
  "realfft",
+ "seis-check",
  "seis-waveform",
  "thiserror",
 ]

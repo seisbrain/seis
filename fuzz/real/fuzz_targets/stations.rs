@@ -8,6 +8,8 @@ use seis_real::io;
 fuzz_target!(|data: &[u8]| {
     let text = String::from_utf8_lossy(data);
     if let Ok(v) = io::parse_stations(&text) {
-        for s in &v { assert!(!s.network.is_empty() && !s.station.is_empty()); }
+        for s in &v {
+            assert!(!s.network.is_empty() && !s.station.is_empty());
+        }
     }
 });

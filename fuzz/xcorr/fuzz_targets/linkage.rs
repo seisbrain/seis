@@ -7,9 +7,9 @@
 
 mod common;
 
-use seis_xcorr::linkage::{Method, check, linkage};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
+use seis_xcorr::linkage::{Method, check, linkage};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

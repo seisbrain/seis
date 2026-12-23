@@ -4,9 +4,9 @@
 #[path = "common.rs"]
 mod common;
 
-use seis_hypoinverse::formats::{ArchiveEvent, read_archive, write_archive};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
+use seis_hypoinverse::formats::{ArchiveEvent, read_archive, write_archive};
 
 fuzz_target!(|data: &[u8]| {
     let text = Bytes(data).text();

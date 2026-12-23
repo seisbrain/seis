@@ -620,6 +620,10 @@ def test_records_stuck_at_full_scale():
     assert not any(clipped for _, clipped in _clips([quiet, loud]))
     # a gap divides a constant one, and a stretch without samples has none
     assert _clips([_gap(np.full(20, rail - 1), 7, 13)]) == [(14, True), (14, True)]
+    for sign in (1, -1):  # infinite samples count on neither side
+        x = np.full(50, sign * (rail - 1))
+        x[:3], x[3:5] = np.inf, -np.inf
+        assert _clips([Trace(x)]) == [(45, True)]
     empty = Trace(np.full(50, np.nan), dict(station="A", channel="HHZ"))
     assert _clips([_counts(np.full(50, rail)), empty])[1] == (0, False)
 

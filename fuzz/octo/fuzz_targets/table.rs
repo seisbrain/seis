@@ -6,11 +6,9 @@ mod common;
 
 use std::sync::Arc;
 
-use seis_octo::{
-    Phase, Solver, Station, TableModel, TravelTimeTable, VelocityModel, Volume,
-};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
+use seis_octo::{Phase, Solver, Station, TableModel, TravelTimeTable, VelocityModel, Volume};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
@@ -20,7 +18,11 @@ fuzz_target!(|data: &[u8]| {
     let n_cells = nz.saturating_sub(1) + b.below(2);
     let vp: Vec<f64> = (0..n_cells).map(|_| b.f64(0.5, 9.0)).collect();
     let vs: Vec<f64> = (0..n_cells).map(|_| b.f64(0.3, 5.0)).collect();
-    let solver = if b.bool() { Solver::PodvinLecomte } else { Solver::FastMarching };
+    let solver = if b.bool() {
+        Solver::PodvinLecomte
+    } else {
+        Solver::FastMarching
+    };
     let source = b.below(nz + 1);
     let table = if b.bool() {
         TravelTimeTable::from_velocities(&vp, &vs, delta, (nx, nz), source, solver)
@@ -32,7 +34,9 @@ fuzz_target!(|data: &[u8]| {
     let mut model = TableModel::new(Arc::new(table), b.f64(0.0, 3.0));
     model.surface_p_velocity = b.f64(0.5, 9.0);
     model.datum = b.f64(-5.0, 5.0);
-    let Ok(model) = VelocityModel::Table(model).checked(1) else { return };
+    let Ok(model) = VelocityModel::Table(model).checked(1) else {
+        return;
+    };
     let st = [Station {
         x: b.f64(-50.0, 50.0),
         y: b.f64(-50.0, 50.0),
@@ -40,7 +44,11 @@ fuzz_target!(|data: &[u8]| {
         p_residual: 0.0,
         s_residual: b.f64(-1.0, 1.0),
     }];
-    if !(st[0].x.is_finite() && st[0].y.is_finite() && st[0].z.is_finite() && st[0].s_residual.is_finite()) {
+    if !(st[0].x.is_finite()
+        && st[0].y.is_finite()
+        && st[0].z.is_finite()
+        && st[0].s_residual.is_finite())
+    {
         return;
     }
     for _ in 0..8 {

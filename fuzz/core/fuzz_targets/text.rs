@@ -3,8 +3,8 @@
 
 use std::borrow::Cow;
 
-use seis_core::text::{BOM, decode, lines, normalize_newlines};
 use libfuzzer_sys::fuzz_target;
+use seis_core::text::{BOM, decode, lines, normalize_newlines};
 
 fuzz_target!(|data: &[u8]| {
     let text = decode(data);

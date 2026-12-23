@@ -11,7 +11,12 @@ use seis_isola::{Kind, Mode, Motion, Params};
 
 impl Bytes<'_> {
     pub fn mode(&mut self) -> Mode {
-        [Mode::Full, Mode::Deviatoric, Mode::DoubleCouple, Mode::Fixed][self.below(4)]
+        [
+            Mode::Full,
+            Mode::Deviatoric,
+            Mode::DoubleCouple,
+            Mode::Fixed,
+        ][self.below(4)]
     }
 
     pub fn kind(&mut self) -> Kind {
@@ -25,7 +30,11 @@ impl Bytes<'_> {
     }
 
     pub fn option(&mut self, lo: f64, hi: f64) -> Option<f64> {
-        if self.bool() { Some(self.f64(lo, hi)) } else { None }
+        if self.bool() {
+            Some(self.f64(lo, hi))
+        } else {
+            None
+        }
     }
 
     /// Parameters of a small run (few samples, replicates and shifts).
@@ -35,7 +44,11 @@ impl Bytes<'_> {
         Params {
             mode,
             mechanism: self.floats(n_mech, -360.0, 360.0),
-            motion: if self.bool() { Motion::Velocity } else { Motion::Displacement },
+            motion: if self.bool() {
+                Motion::Velocity
+            } else {
+                Motion::Displacement
+            },
             time_shift_min: self.f64(-5.0, 1.0),
             time_shift_max: self.f64(-1.0, 5.0),
             time_shift_step: self.option(0.1, 3.0),

@@ -6,10 +6,10 @@
 
 mod common;
 
-use seis_growclust::{GridKind, GridValues, ShallowMode, TravelTimeGrid};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;
+use seis_growclust::{GridKind, GridValues, ShallowMode, TravelTimeGrid};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

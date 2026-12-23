@@ -20,7 +20,11 @@ fuzz_target!(|data: &[u8]| {
             // repeated depths are discontinuities; now and then a bad one
             depth += if b.bool() { 0.0 } else { b.f64(0.0, 3000.0) };
         }
-        p.depth.push(if b.u8() == 255 { b.f64(-10.0, 7000.0) } else { depth });
+        p.depth.push(if b.u8() == 255 {
+            b.f64(-10.0, 7000.0)
+        } else {
+            depth
+        });
         p.vp.push(b.f64(0.0, 15.0));
         p.vs.push(if b.bool() { 0.0 } else { b.f64(0.0, 9.0) });
     }

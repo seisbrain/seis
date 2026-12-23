@@ -2,9 +2,9 @@
 //! NLLOC_OBS text with arbitrary quality-to-error tables, read and, when
 //! it parses, written back and read again (`format_nlloc_obs`).
 
+use libfuzzer_sys::fuzz_target;
 use seis_nonlinloc::obs::format_nlloc_obs;
 use seis_nonlinloc::{ObsOptions, parse_nlloc_obs};
-use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     let (head, rest) = data.split_at(data.len().min(2));

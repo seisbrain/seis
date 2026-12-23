@@ -24,14 +24,21 @@ impl Bytes<'_> {
                 _ => self.f64(30.0, 5000.0),
             })
             .collect();
-        let vp = vs.iter().map(|vs| (vs + 1.0) * self.f64(1.0, 9.0)).collect();
+        let vp = vs
+            .iter()
+            .map(|vs| (vs + 1.0) * self.f64(1.0, 9.0))
+            .collect();
         let density = (0..n).map(|_| self.f64(900.0, 9000.0)).collect();
         [top, vp, vs, density]
     }
 
     pub fn params(&mut self) -> Params {
         Params {
-            wave: if self.bool() { Wave::Love } else { Wave::Rayleigh },
+            wave: if self.bool() {
+                Wave::Love
+            } else {
+                Wave::Rayleigh
+            },
             n_modes: self.below(6),
             spherical: self.bool(),
         }

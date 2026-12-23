@@ -3,9 +3,9 @@
 //! formatting and every derived input must return a value or an error,
 //! never panic; formatted text parses back to the same statements.
 
+use libfuzzer_sys::fuzz_target;
 use seis_nonlinloc::NllError;
 use seis_nonlinloc::control::Control;
-use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     let Ok(text) = std::str::from_utf8(data) else {

@@ -6,13 +6,13 @@
 
 mod common;
 
+use common::{Bytes, small_config, tables};
+use libfuzzer_sys::fuzz_target;
+use ndarray::Array3;
 use seis_growclust::{
     Datum, DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, Projection, ShallowMode,
     StationGrids, Stations, TravelTimeGrid, TravelTimeModel, relocate_3d,
 };
-use common::{Bytes, small_config, tables};
-use libfuzzer_sys::fuzz_target;
-use ndarray::Array3;
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

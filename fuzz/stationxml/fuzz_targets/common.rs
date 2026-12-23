@@ -17,7 +17,10 @@ fn bare(doc: &Document) -> String {
         (s.element, s.children) = (0..0, Vec::new());
         s.child_channels.clear();
     }
-    format!("{networks:?}{stations:?}{:?}{:?}", doc.channels, doc.responses)
+    format!(
+        "{networks:?}{stations:?}{:?}{:?}",
+        doc.channels, doc.responses
+    )
 }
 
 /// Read `bytes` sequentially and in parallel (the same result), then
@@ -58,10 +61,18 @@ pub fn exercise(bytes: &[u8]) {
     let index = Index::new(&doc);
     for (k, c) in doc.channels.iter().enumerate().take(64) {
         let id = doc.seed_id(c);
-        assert_eq!(index.channels(&id).contains(&k), id.matches('.').count() == 3);
+        assert_eq!(
+            index.channels(&id).contains(&k),
+            id.matches('.').count() == 3
+        );
     }
     for r in doc.responses.iter().take(16) {
-        for (a, b) in [(None, None), (Some(1), Some(1)), (Some(2), None), (Some(0), Some(-1))] {
+        for (a, b) in [
+            (None, None),
+            (Some(1), Some(1)),
+            (Some(2), None),
+            (Some(0), Some(-1)),
+        ] {
             if let Ok(c) = compile(r, a, b) {
                 assert!(c.stages.len() <= r.stages.len());
             }

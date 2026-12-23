@@ -5,10 +5,10 @@
 #[path = "common.rs"]
 mod common;
 
-use seis_hash::search::{AmplitudeCriteria, PolarityCriteria, amplitude_search, polarity_search};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array2;
+use seis_hash::search::{AmplitudeCriteria, PolarityCriteria, amplitude_search, polarity_search};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

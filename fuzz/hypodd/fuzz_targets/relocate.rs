@@ -5,13 +5,13 @@
 #[path = "common.rs"]
 mod common;
 
+use common::Bytes;
+use libfuzzer_sys::fuzz_target;
 use seis_hypodd::cluster::DataTypes;
 use seis_hypodd::relocate::{
     HypoddConfig, IterationSet, PhaseSelection, Solver, StartLocations, relocate,
 };
 use seis_hypodd::velocity::LayeredModel;
-use common::Bytes;
-use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

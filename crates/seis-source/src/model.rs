@@ -2,6 +2,7 @@
 //! seismic moment (N·m), corner frequency (Hz), t* (s), distances (m),
 //! velocities (m/s), densities (kg/m³), energy (J), stresses (Pa).
 
+use seis_check::positive;
 use std::f64::consts::{LN_10, LOG10_E, PI};
 
 /// Moment magnitude of a seismic moment `m0` (N·m), the IASPEI (2013)
@@ -89,8 +90,9 @@ impl Shape {
     /// # Errors
     /// For a value out of range.
     pub fn validate(&self) -> crate::Result<()> {
-        crate::error::positive("n", self.n)?;
-        crate::error::positive("gamma", self.gamma)
+        positive("n", self.n)?;
+        positive("gamma", self.gamma)?;
+        Ok(())
     }
 
     /// Whether this is the Brune shape, computed by the Brune functions

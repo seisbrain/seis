@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+seis-check = { path = "../seis-check" }
 seis-core = { path = "../seis-core" }
 seis-waveform = { path = "../seis-waveform" }
 nalgebra = { version = "0.33", default-features = false, features = ["std"] }

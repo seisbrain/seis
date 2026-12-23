@@ -5,12 +5,11 @@
 
 #![no_main]
 
+use libfuzzer_sys::fuzz_target;
 use seis_growclust::io::{
     EventList, StationList, format_event_list, format_station_list, format_velocity_model,
-    format_xcor, parse_event_list, parse_station_list, parse_velocity_model, parse_xcor,
-    read_xcor,
+    format_xcor, parse_event_list, parse_station_list, parse_velocity_model, parse_xcor, read_xcor,
 };
-use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     let Some((&kind, rest)) = data.split_first() else {
@@ -41,7 +40,11 @@ fuzz_target!(|data: &[u8]| {
         }
         2 => {
             // Events 1-3 (3 twice when `kind` says so) and stations A, B.
-            let ids = if kind & 4 == 0 { vec![1, 2, 3] } else { vec![1, 3, 3] };
+            let ids = if kind & 4 == 0 {
+                vec![1, 2, 3]
+            } else {
+                vec![1, 3, 3]
+            };
             let events = EventList {
                 time: vec![0.0; 3],
                 lat: vec![0.0; 3],

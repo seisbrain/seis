@@ -5,12 +5,12 @@
 #[path = "common.rs"]
 mod common;
 
-use seis_nonlinloc::angles::{AngleValues, pack, unpack};
-use seis_nonlinloc::interp::interp_value;
-use seis_nonlinloc::{GridGeometry, GridValues, Station, TimeGridMode, TravelTimeGrid};
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;
+use seis_nonlinloc::angles::{AngleValues, pack, unpack};
+use seis_nonlinloc::interp::interp_value;
+use seis_nonlinloc::{GridGeometry, GridValues, Station, TimeGridMode, TravelTimeGrid};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

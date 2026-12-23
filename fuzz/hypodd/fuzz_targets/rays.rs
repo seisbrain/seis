@@ -4,10 +4,10 @@
 #[path = "common.rs"]
 mod common;
 
-use seis_hypodd::data::Phase;
-use seis_hypodd::velocity::LayeredModel;
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
+use seis_hypodd::data::Phase;
+use seis_hypodd::velocity::LayeredModel;
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);

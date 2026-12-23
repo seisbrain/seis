@@ -13,7 +13,11 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let text = String::from_utf8_lossy(rest);
-    let parsed = if which & 1 == 0 { parse_nd(&text) } else { parse_tvel(&text) };
+    let parsed = if which & 1 == 0 {
+        parse_nd(&text)
+    } else {
+        parse_tvel(&text)
+    };
     let Ok(profile) = parsed else {
         return;
     };

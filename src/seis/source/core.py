@@ -262,9 +262,10 @@ def _full_scale_side(values: np.ndarray, extremes: tuple[float, float]) -> int:
 
 
 def _at_full_scale(data: np.ndarray, side: int) -> int:
-    """The samples at full scale on ``side`` (`_full_scale_side()`), 0 for 0."""
+    """The finite samples at full scale on ``side`` (`_full_scale_side()`), 0
+    for 0."""
     level = _FULL_SCALE * (1.0 - _FULL_SCALE_BAND)
-    return int((side * data >= level).sum()) if side else 0
+    return int(((side * data >= level) & np.isfinite(data)).sum()) if side else 0
 
 
 def _flat_samples(

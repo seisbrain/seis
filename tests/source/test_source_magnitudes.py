@@ -72,11 +72,11 @@ def test_source_spectrum_default_is_brune_bit_for_bit():
 @pytest.mark.parametrize(
     ("kw", "match"),
     [
-        ({"n": 0.0}, "n must"),
-        ({"n": -2.0}, "n must"),
+        ({"n": 0.0}, "n: must"),
+        ({"n": -2.0}, "n: must"),
         ({"gamma": 0.0}, "gamma"),
         ({"gamma": np.nan}, "gamma"),
-        ({"n": np.inf}, "n must"),
+        ({"n": np.inf}, "n: must"),
     ],
 )
 def test_source_spectrum_shape_is_validated(kw, match):

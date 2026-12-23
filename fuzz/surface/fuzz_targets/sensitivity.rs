@@ -19,12 +19,17 @@ fuzz_target!(|data: &[u8]| {
         vs: &vs,
         density: &density,
     };
-    let periods: Vec<f64> = (0..b.below(3)).map(|_| 10f64.powf(b.f64(-1.5, 2.5))).collect();
+    let periods: Vec<f64> = (0..b.below(3))
+        .map(|_| 10f64.powf(b.f64(-1.5, 2.5)))
+        .collect();
     let params = b.params();
     let Ok(out) = sensitivity(&model, &periods, &params) else {
         return;
     };
-    let (c, u) = (&out.dispersion.phase_velocity, &out.dispersion.group_velocity);
+    let (c, u) = (
+        &out.dispersion.phase_velocity,
+        &out.dispersion.group_velocity,
+    );
     assert_eq!(c.len(), params.n_modes * periods.len());
     let halfspace = vs[vs.len() - 1] * (1.0 + 1e-12);
     for (i, (c, u)) in c.iter().zip(u).enumerate() {

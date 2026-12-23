@@ -107,7 +107,7 @@ With `SEIS_ORACLE=1`, HypoDD's golden results on its example data must exist. Th
 SEIS_GOLDEN_PRINT=1 cargo test --release -p seis-hypodd --test golden -- --nocapture --test-threads 1
 ```
 
-This also rewrites the synthetic golden fixtures in `crates/seis-hypodd/tests/data/golden/`, which are in the repository: keep them unchanged (`git checkout crates/seis-hypodd/tests/data/golden`) unless the results were meant to change.
+This also rewrites the synthetic golden fixtures in `crates/seis-hypodd/tests/data/golden/`, which are in the repository: keep them unchanged (`git checkout crates/seis-hypodd/tests/data/golden`) unless the results were meant to change. In the same way, `SEIS_GOLDEN_PRINT=1` rewrites the fixtures of every other crate whose tests run with it: GrowClust's, HASH's, Hypoinverse's and NonLinLoc's, each in `crates/seis-<program>/tests/data/golden/`. So give it only with `-p` and one crate.
 
 ## Fuzzing
 

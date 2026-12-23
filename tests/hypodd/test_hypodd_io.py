@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 from hypodd_helpers import (
     OTC,
+    exact_dataset,
     file_arrays,
     relocate_in_file_frame,
     sets,
@@ -17,13 +18,19 @@ from hypodd_helpers import (
     write_hypodd_files,
 )
 from obspy import UTCDateTime
+from obspy.core.event import Magnitude
 from seis._seis import hypodd as _hypodd
 
 import seis.io as sio
 import seis.locate.hypodd as hypodd
+from seis.core import to_obspy, to_tables
 from seis.core._relative import travel_time_differences
+from seis.core.velocity import layered_model
 from seis.locate.hypodd import io
 from seis.warnings import DataSkippedWarning, MissingStationWarning
+
+#: A model for a hypoDD.inp whose model does not matter.
+HALF_SPACE = layered_model([0.0], [5000.0], [3000.0])
 
 #: Small input files written from the format descriptions of the user
 #: guide (Waldhauser, 2001, OFR 01-113, and its 2012 update), so that the
@@ -144,13 +151,11 @@ def test_read_files_of_the_published_formats(formats):
     assert io.read_ph2dt_inp(formats / "ph2dt.inp") == {
         "station_file": "station.dat",
         "phase_file": "phase.dat",
-        "minwght": 0.0,
-        "maxdist": 500000.0,
         "max_separation": 10000.0,
         "max_neighbors": 10,
-        "minlnk": 8,
         "min_obs": 8,
         "max_obs": 50,
+        "settings": {"minwght": 0.0, "maxdist": 500000.0, "minlnk": 8},
     }
 
 
@@ -185,7 +190,7 @@ def test_writer_and_reader_errors(tmp_path):
         io.read_stations(bad)
     with pytest.raises(ValueError, match="missing columns"):
         io.write_stations(pd.DataFrame({"code": ["A"]}), tmp_path / "s")
-    with pytest.raises(ValueError, match="missing columns"):
+    with pytest.raises(ValueError, match=r"missing columns \['code'\]"):
         io.write_stations(
             pd.DataFrame({"latitude": [1.0], "longitude": [1.0], "elevation": [0.0]}),
             tmp_path / "s",
@@ -215,20 +220,14 @@ def test_writer_and_reader_errors(tmp_path):
     with pytest.raises(ValueError, match="at least two characters"):
         io.write_ph2dt_inp("s", "phase.dat", tmp_path / "p")
     with pytest.raises(ValueError, match="unknown file key"):
-        io.write_hypodd_inp(
-            {"nope": "x.dat"}, [0.0], [5000.0], [3000.0], tmp_path / "h", data="ct"
-        )
+        io.write_hypodd_inp({"nope": "x.dat"}, HALF_SPACE, tmp_path / "h", data="ct")
     with pytest.raises(ValueError, match="data: must be"):
-        io.write_hypodd_inp({}, [0.0], [5.0], [3.0], tmp_path / "h", data="xx")
+        io.write_hypodd_inp({}, HALF_SPACE, tmp_path / "h", data="xx")
     with pytest.raises(ValueError, match="must be a str"):
-        io.write_hypodd_inp(
-            {"events": 3}, [0.0], [5.0], [3.0], tmp_path / "h", data="ct"
-        )
+        io.write_hypodd_inp({"events": 3}, HALF_SPACE, tmp_path / "h", data="ct")
     io.write_hypodd_inp(
         {"events": "event.dat"},
-        [0.0],
-        [5.0],
-        [3.0],
+        HALF_SPACE,
         tmp_path / "h",
         data="ct",
         event_ids=[3, 4],
@@ -408,24 +407,149 @@ def test_read_inputs_by_data_selection(tmp_path):
 
 
 def test_read_inputs_errors(tmp_path):
-    """A cluster or event selection, which relocate does not take, and a
-    data file hypoDD.inp does not name are ValueErrors."""
-    write_hypodd_files(tmp_path, data="ct", cluster=1, **INP)
-    with pytest.raises(ValueError, match=r"cluster 1 \(CID\).*origins of cluster 1"):
-        io.read_inputs(tmp_path / "hypoDD.inp")
+    """An event selection, which relocate does not take, and a data file
+    hypoDD.inp does not name are ValueErrors."""
     write_hypodd_files(tmp_path, data="ct", event_ids=[1, 2], **INP)
     with pytest.raises(ValueError, match=r"2 event\(s\) \(ID lines\).*event_id_1"):
         io.read_inputs(tmp_path / "hypoDD.inp")
     io.write_hypodd_inp(
         {"events": "event.dat", "stations": "station.dat"},
-        [0.0],
-        [5000.0],
-        [3000.0],
+        HALF_SPACE,
         tmp_path / "hypoDD.inp",
         data="cc",
     )
     with pytest.raises(ValueError, match="names no dt_cc file"):
         io.read_inputs(tmp_path / "hypoDD.inp")
+
+
+def test_a_cluster_selection_reads_all(tmp_path):
+    """CID says which cluster to relocate; the inputs hold every one."""
+    write_hypodd_files(tmp_path, data="ct", **INP)
+    every = io.read_inputs(tmp_path / "hypoDD.inp")
+    write_hypodd_files(tmp_path, data="ct", cluster=7, **INP)
+    assert io.read_hypodd_inp(tmp_path / "hypoDD.inp")["cluster"] == 7
+    inputs = io.read_inputs(tmp_path / "hypoDD.inp")
+    pd.testing.assert_frame_equal(inputs["catalog"].origins, every["catalog"].origins)
+    pd.testing.assert_frame_equal(
+        inputs["differential_times"], every["differential_times"]
+    )
+
+
+def test_the_alternative_to_an_event_selection(tmp_path):
+    """What the error of ID lines says, only those events and their differential
+    times, relocates them as the binding does with the selection of the file."""
+    write_hypodd_files(tmp_path, data="ct", **INP)
+    inputs = io.read_inputs(tmp_path / "hypoDD.inp")
+    ids = inputs["catalog"].events["event_id"][::2].tolist()
+    dt = inputs["differential_times"]
+    pairs = dt["event_id_1"].isin(ids) & dt["event_id_2"].isin(ids)
+    inputs |= dict(catalog=inputs["catalog"].select(ids), differential_times=dt[pairs])
+    out = table(hypodd.relocate(**inputs))
+    assert out["relocated"].all() and out["event_id"].tolist() == ids
+    # The file's selection: the rows of the other events are not given either.
+    arrays = file_arrays(tmp_path)
+    keep = np.isin(arrays["events"]["id"], np.array(ids, np.int64))
+    ct = arrays["catalog_dt"]
+    rows = keep[ct["event_1"]] & keep[ct["event_2"]]
+    row = np.cumsum(keep) - 1
+    arrays["events"] = {k: v[keep] for k, v in arrays["events"].items()}
+    ct = {k: v[rows] for k, v in ct.items()}
+    arrays["catalog_dt"] = ct | {k: row[ct[k]] for k in ("event_1", "event_2")}
+    del arrays["cross_dt"]
+    expected = _hypodd.relocate(**arrays)["events"]
+    for name in ("latitude", "longitude"):
+        np.testing.assert_array_equal(out[name], expected[name])
+
+
+def test_no_time_of_the_selected_phase(tmp_path):
+    """IPHA leaves no row: relocate says that the table is empty."""
+    write_hypodd_files(tmp_path, data="ct", phases="P", **INP)
+    path = tmp_path / "dt.ct"
+    lines = path.read_text().splitlines(keepends=True)
+    path.write_text("".join(x for x in lines if not x.rstrip().endswith("P")))
+    inputs = io.read_inputs(tmp_path / "hypoDD.inp")
+    with pytest.raises(ValueError, match="the table has no rows"):
+        hypodd.relocate(**inputs)
+
+
+def exported(directory, catalog, stations, model, dt, **options) -> dict:
+    """The arguments of relocate written as HypoDD's files and read again."""
+    io.write_events(catalog, directory / "event.dat")
+    io.write_stations(stations, directory / "station.dat")
+    files = {"events": "event.dat", "stations": "station.dat"}
+    for kind, write in (("ct", io.write_dt_ct), ("cc", io.write_dt_cc)):
+        if (dt["kind"] == kind).any():
+            write(dt, directory / f"dt.{kind}")
+            files[f"dt_{kind}"] = f"dt.{kind}"
+    data = {3: "ct", 4: "both"}[len(files)]
+    io.write_hypodd_inp(files, model, directory / "hypoDD.inp", data=data, **options)
+    return io.read_inputs(directory / "hypoDD.inp")
+
+
+def test_the_writers_take_what_relocate_takes(tmp_path):
+    """A catalog of numbered events, an inventory, differential times of both
+    kinds with an origin time correction, a schedule and settings."""
+    ds = exact_dataset()
+    given = to_obspy(ds.catalog)
+    for k, event in enumerate(given):
+        event.magnitudes = [Magnitude(mag=1.0 + 0.1 * k)]
+    catalog, numbers = sio.number_events(to_tables(given))
+    ct = hypodd.ph2dt_differential_times(catalog, ds.inventory, min_obs=4)
+    ct["origin_time_correction"] = np.where(np.arange(len(ct)) % 2, 0.25, np.nan)
+    cc = ct.assign(kind="cc", weight=0.5, origin_time_correction=0.5)
+    options = dict(
+        max_station_distance=2e5,
+        min_obs=4,
+        schedule=hypodd.SCHEDULE.iloc[:1].assign(weight_cc_p=1.0),
+        solver="lsqr",
+        start_from="centroid",
+        settings={"maxgap": 300.0},
+    )
+    dt = pd.concat([ct, cc])
+    inputs = exported(tmp_path, catalog, ds.inventory, ds.model, dt, **options)
+    pd.testing.assert_frame_equal(inputs["schedule"], options.pop("schedule"))
+    given = options.pop("settings")
+    assert given.items() <= inputs["settings"].items()
+    assert options == {k: inputs[k] for k in options}
+    assert inputs["catalog"].events["event_id"].tolist() == list(
+        map(str, numbers.values())
+    )
+    origins = inputs["catalog"].origins
+    for name, atol in (("latitude", 5.1e-5), ("longitude", 5.1e-5), ("depth", 0.51)):
+        np.testing.assert_allclose(origins[name], catalog.origins[name], atol=atol)
+    magnitudes = io.read_events(tmp_path / "event.dat")["magnitude"]
+    np.testing.assert_allclose(magnitudes, catalog.magnitudes["mag"], atol=0.051)
+    assert set(inputs["stations"]["station"]) == set(ct["station"])
+    back = inputs["differential_times"]
+    assert len(back) == len(dt)
+    np.testing.assert_allclose(
+        travel_time_differences(back)[: len(ct)],
+        travel_time_differences(ct),
+        atol=1.01e-3,
+    )
+    np.testing.assert_allclose(
+        travel_time_differences(back)[len(ct) :], travel_time_differences(cc), atol=1e-6
+    )
+    # What the files cannot hold.
+    with pytest.raises(ValueError, match="number_events"):
+        io.write_events(ds.catalog, tmp_path / "event.dat")
+    with pytest.raises(ValueError, match="no row is of the kind 'cc'"):
+        io.write_dt_cc(ct, tmp_path / "dt.cc")
+    two = ct.assign(network=np.where(np.arange(len(ct)) % 2, "XX", "YY"))
+    stations = two[["network", "station"]].assign(
+        latitude=40.0, longitude=-120.0, elevation=0.0
+    )
+    for write, twice in ((io.write_dt_ct, two), (io.write_stations, stations)):
+        with pytest.raises(ValueError, match="in several networks"):
+            write(twice, tmp_path / "x")
+
+
+def test_ph2dt_inp_says_what_the_function_does(tmp_path):
+    """MINLNK counts as MINOBS where that is more."""
+    path = tmp_path / "ph2dt.inp"
+    for given, written in ((None, 6), ({"minlnk": 1}, 6), ({"minlnk": 9}, 9)):
+        io.write_ph2dt_inp("s.dat", "p.dat", path, min_obs=6, settings=given)
+        assert io.read_ph2dt_inp(path)["settings"]["minlnk"] == written
 
 
 def test_both_kinds_selected_one_without_rows(tmp_path):
@@ -473,7 +597,7 @@ def test_read_inputs_keeps_the_frame_of_the_files(tmp_path, top_shift):
     inputs = io.read_inputs(tmp_path / "hypoDD.inp")
     inp = io.read_hypodd_inp(tmp_path / "hypoDD.inp")
     np.testing.assert_array_equal(
-        inputs["velocity_model"].depth, [0.0, *inp["model_top"][1:]]
+        inputs["velocity_model"].depth, [0.0, *inp["velocity_model"].depth[1:]]
     )
     out = table(hypodd.relocate(**inputs))
     raw = relocate_in_file_frame(tmp_path, kinds=("ct",))
@@ -483,9 +607,9 @@ def test_read_inputs_keeps_the_frame_of_the_files(tmp_path, top_shift):
     np.testing.assert_allclose(out["depth"], raw["depth"], atol=1e-6)
     # Another first top: the same inputs.
     files = inp.pop("files")
-    top, vp, vs = inp.pop("model_top"), inp.pop("model_vp"), inp.pop("model_vs")
-    top[0] = -7000.0
-    io.write_hypodd_inp(files, top, vp, vs, tmp_path / "hypoDD.inp", **inp)
+    model = inp.pop("velocity_model")
+    model.loc[0, "depth"] = -7000.0
+    io.write_hypodd_inp(files, model, tmp_path / "hypoDD.inp", **inp)
     again = io.read_inputs(tmp_path / "hypoDD.inp")
     np.testing.assert_array_equal(
         again["velocity_model"].depth, inputs["velocity_model"].depth
@@ -505,9 +629,7 @@ def test_write_hypodd_inp_distance_cutoffs(tmp_path):
     written as hypoDD's -9 and reads back as infinite."""
     schedule = sets([4, 0, 0, np.inf, np.inf, 1, 0.5, np.inf, 10000.0, 70])
     path = tmp_path / "hypoDD.inp"
-    io.write_hypodd_inp(
-        {}, [0.0], [5000.0], [3000.0], path, data="ct", schedule=schedule
-    )
+    io.write_hypodd_inp({}, HALF_SPACE, path, data="ct", schedule=schedule)
     row = next(line for line in path.read_text().splitlines() if line.startswith("4 "))
     assert row.split()[4] == "-9" and float(row.split()[8]) == 10.0
     pd.testing.assert_frame_equal(io.read_hypodd_inp(path)["schedule"], schedule)

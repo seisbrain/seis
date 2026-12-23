@@ -12,12 +12,16 @@ times in s since 1970 (UTC), depths, distances and location errors in m
 elevations in m and phases as "P" or "S"; differential time tables refer to
 events by the files' integer ids and to stations by code. Each takes a
 ``path`` (a path, ``bytes`` or a file object, compressed or not) or
-``text=``. Writers take the readers' tables and write to ``path`` last: a
-path (written atomically) or a binary file object.
+``text=``. Writers take what the functions of `seis.locate.hypodd` take or
+the readers' tables and write to ``path`` last: a path (written atomically) or a
+binary file object. The files hold integer event ids: number the events of a
+catalog first (`seis.io.number_events()`).
 """
 
 from __future__ import annotations
 
+import os
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
@@ -26,12 +30,31 @@ import pandas as pd
 from seis._seis import hypodd as _hypodd
 from seis.core import _warn
 from seis.core import tables as T
+from seis.core._params import check_settings
 from seis.core._relative import check_differential_times
-from seis.core.select import PHASE_CODES, phase_codes
-from seis.core.velocity import layered_model
+from seis.core.select import (
+    PHASE_CODES,
+    _located_origins,
+    phase_codes,
+    preferred_magnitudes,
+)
+from seis.core.stations import (
+    StationsLike,
+    at_sea_level,
+    channel_table,
+    first_channels,
+    receiver_elevation,
+)
+from seis.core.times import epoch_seconds
+from seis.core.velocity import _checked_1d, layered_model
 from seis.io._ids import integer_ids
 from seis.io._source import open_source, write_text
-from seis.locate.hypodd._catalog import schedule_array, schedule_frame
+from seis.locate.hypodd._catalog import (
+    checked_differential_times,
+    schedule_array,
+    schedule_frame,
+)
+from seis.locate.hypodd.core import _HYPODD, _PH2DT, THREE_D_ALTERNATIVE
 from seis.warnings import DataSkippedWarning, MissingStationWarning
 
 
@@ -101,6 +124,47 @@ def _event_columns(events: pd.DataFrame) -> dict[str, np.ndarray]:
     return out
 
 
+def _event_table(catalog) -> pd.DataFrame:
+    """The located events of a catalog as `read_events()` gives them."""
+    tables = T.to_tables(catalog, read_picks=False)
+    origins = _located_origins(tables)
+    magnitudes = preferred_magnitudes(tables).reindex(origins["event_id"])
+    return pd.DataFrame(
+        {
+            "id": origins["event_id"],
+            "time": epoch_seconds(origins["time"].to_numpy(dtype="datetime64[ns]")),
+            **origins[["latitude", "longitude", "depth"]],
+            "magnitude": magnitudes.to_numpy(np.float64),
+        }
+    )
+
+
+def _station_table(stations: StationsLike) -> pd.DataFrame:
+    """The stations as `read_stations()` gives them, each at its first listed
+    channel, as `seis.locate.hypodd.relocate()` takes them."""
+    first = at_sea_level(first_channels(channel_table(stations)))
+    _require_one_network(first)
+    return pd.DataFrame(
+        {
+            "code": first["station"],
+            **first[["latitude", "longitude"]],
+            "elevation": receiver_elevation(first),
+        }
+    )
+
+
+def _require_one_network(table: pd.DataFrame) -> None:
+    """``ValueError`` if two stations of ``table`` have one code: HypoDD's files
+    have no networks."""
+    stations = table[["network", "station"]].drop_duplicates()
+    twice = stations["station"][stations["station"].duplicated()]
+    if len(twice):
+        raise ValueError(
+            f"station {twice.iloc[0]} is in several networks, which HypoDD's files "
+            "do not have: give each station a code of its own"
+        )
+
+
 def _station_columns(stations: pd.DataFrame) -> tuple[list[str], dict[str, np.ndarray]]:
     cols = _columns(
         stations,
@@ -135,17 +199,21 @@ def read_stations(path=None, *, text: str | None = None) -> pd.DataFrame:
     )
 
 
-def write_stations(stations: pd.DataFrame, path) -> None:
+def write_stations(stations: StationsLike, path) -> None:
     """
     Write station.dat.
 
     Parameters
     ----------
-    stations : pandas.DataFrame
-        Columns code, latitude, longitude and elevation (m).
+    stations : Inventory or pandas.DataFrame
+        The stations of `seis.locate.hypodd.relocate()`, or the table of
+        `read_stations()`. The file has no networks: a code in two of them is
+        an error.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """
+    if not (isinstance(stations, pd.DataFrame) and "network" not in stations):
+        stations = _station_table(stations)
     codes, cols = _station_columns(stations)
     write_text(path, _hypodd.format_stations(codes, cols))
 
@@ -172,17 +240,21 @@ def read_events(path=None, *, text: str | None = None) -> pd.DataFrame:
     return pd.DataFrame({k: d[k] for k in ("id", *_EVENT_FLOATS)})
 
 
-def write_events(events: pd.DataFrame, path) -> None:
+def write_events(events, path) -> None:
     """
     Write event.dat.
 
     Parameters
     ----------
-    events : pandas.DataFrame
-        The columns of `read_events()`; the last four are optional.
+    events : Catalog, EventTables or pandas.DataFrame
+        The catalog of `seis.locate.hypodd.relocate()`, or the table of
+        `read_events()`, whose last four columns are optional. Latitudes and
+        longitudes are written to 1e-4 degrees (10 m), as ph2dt does.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """
+    if not isinstance(events, pd.DataFrame):
+        events = _event_table(events)
     write_text(path, _hypodd.format_events(_event_columns(events)))
 
 
@@ -368,6 +440,26 @@ def read_dt_cc(
     )
 
 
+def _dt_rows(dt: pd.DataFrame, kind: str) -> pd.DataFrame:
+    """The rows of ``kind`` of a table of `seis.locate.hypodd.relocate()`, as
+    `read_dt_ct()` or `read_dt_cc()` gives them; a table of theirs as it is."""
+    if "event_id_1" not in dt:
+        return dt
+    table = checked_differential_times(dt)
+    table = table[table["kind"] == kind]
+    if not len(table):
+        raise ValueError(f"differential times: no row is of the kind {kind!r}")
+    _require_one_network(table)
+    otc = np.zeros(len(table))
+    if "origin_time_correction" in table:
+        otc = table["origin_time_correction"].fillna(0.0).to_numpy()
+    return table.rename(columns={"event_id_1": "id_1", "event_id_2": "id_2"}).assign(
+        # (dt.ct has no correction)
+        travel_time_1=table["travel_time_1"] - otc,
+        origin_time_correction=otc,
+    )
+
+
 def _dt_columns(dt: pd.DataFrame, floats: tuple[str, ...]):
     id_1, id_2 = integer_ids(dt["id_1"], "id_1"), integer_ids(dt["id_2"], "id_2")
     ids = np.unique(np.concatenate([id_1, id_2]))
@@ -392,10 +484,12 @@ def write_dt_ct(dt: pd.DataFrame, path) -> None:
     Parameters
     ----------
     dt : pandas.DataFrame
-        The columns of `read_dt_ct()`.
+        The differential times of `seis.locate.hypodd.relocate()`, of which
+        those of ``kind`` "ct" are written, or the table of `read_dt_ct()`.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """
+    dt = _dt_rows(dt, "ct")
     cols, ids, codes = _dt_columns(dt, ("travel_time_1", "travel_time_2", "weight"))
     write_text(path, _hypodd.format_dt_ct(cols, ids, codes))
 
@@ -407,11 +501,13 @@ def write_dt_cc(dt: pd.DataFrame, path) -> None:
     Parameters
     ----------
     dt : pandas.DataFrame
-        The columns of `read_dt_cc()`; origin_time_correction is optional, 0 when
-        missing.
+        The differential times of `seis.locate.hypodd.relocate()`, of which
+        those of ``kind`` "cc" are written, or the table of `read_dt_cc()`,
+        whose origin_time_correction is optional, 0 when missing.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """
+    dt = _dt_rows(dt, "cc")
     cols, ids, codes = _dt_columns(dt, ("dt", "weight", "origin_time_correction"))
     write_text(path, _hypodd.format_dt_cc(cols, ids, codes))
 
@@ -431,13 +527,29 @@ def read_ph2dt_inp(path=None, *, text: str | None = None) -> dict:
     Returns
     -------
     dict
-        ``station_file``, ``phase_file`` and the options and settings of
-        `seis.locate.hypodd.ph2dt_differential_times()`, by name.
+        ``station_file``, ``phase_file`` and the options and the ``settings`` of
+        `seis.locate.hypodd.ph2dt_differential_times()`.
     """
-    return dict(_parsed(_hypodd.parse_ph2dt_inp, path, text))
+    return _with_settings(_parsed(_hypodd.parse_ph2dt_inp, path, text), _PH2DT)
 
 
-def write_ph2dt_inp(station_file: str, phase_file: str, path, **params) -> None:
+def _with_settings(inp: dict, names) -> dict:
+    """``inp`` with its values of ``names`` in ``settings``."""
+    out = {k: v for k, v in inp.items() if k not in names}
+    return out | {"settings": {k: inp[k] for k in names}}
+
+
+def write_ph2dt_inp(
+    station_file: str,
+    phase_file: str,
+    path,
+    *,
+    max_separation: float = 10000.0,
+    max_neighbors: int = 10,
+    min_obs: int = 8,
+    max_obs: int = 50,
+    settings: Mapping | None = None,
+) -> None:
     """
     Write ph2dt.inp.
 
@@ -449,12 +561,20 @@ def write_ph2dt_inp(station_file: str, phase_file: str, path, **params) -> None:
         Name of the phase file.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
-    **params
-        Options and settings of
-        `seis.locate.hypodd.ph2dt_differential_times()`, by name; the defaults
-        for those that are missing.
+    max_separation, max_neighbors, min_obs, max_obs, settings : optional
+        As in `seis.locate.hypodd.ph2dt_differential_times()`. MINLNK is written
+        as it counts there: ``min_obs`` if that is more.
     """
-    write_text(path, _hypodd.format_ph2dt_inp(station_file, phase_file, **params))
+    text = _hypodd.format_ph2dt_inp(
+        station_file,
+        phase_file,
+        max_separation=max_separation,
+        max_neighbors=max_neighbors,
+        min_obs=min_obs,
+        max_obs=max_obs,
+        **check_settings(settings, _PH2DT),
+    )
+    write_text(path, text)
 
 
 def read_hypodd_inp(path=None, *, text: str | None = None) -> dict:
@@ -473,18 +593,35 @@ def read_hypodd_inp(path=None, *, text: str | None = None) -> dict:
     -------
     dict
         ``files`` (file names by key: dt_cc, dt_ct, events, stations, loc, reloc, sta,
-        res, src; None when not given), ``data`` ("cc", "ct" or "both"), ``model_top``
-        (m), ``model_vp``, ``model_vs`` (m/s), the options and settings of
-        `seis.locate.hypodd.relocate()` by name, and what only the file has:
-        ``phases`` ("P", "S" or "PS"), ``cluster`` (0 for all) and ``event_ids``
-        (empty for all). `read_inputs()` reads the files too.
+        res, src; None when not given), the ``velocity_model``, the options and the
+        ``settings`` of `seis.locate.hypodd.relocate()`, and what only the file has:
+        ``data`` ("cc", "ct" or "both"), ``phases`` ("P", "S" or "PS"), ``cluster``
+        (0 for all) and ``event_ids`` (empty for all). `read_inputs()` reads the
+        files too.
     """
-    out = dict(_parsed(_hypodd.parse_hypodd_inp, path, text))
-    return out | {"schedule": schedule_frame(out["schedule"])}
+    out = _with_settings(_parsed(_hypodd.parse_hypodd_inp, path, text), _HYPODD)
+    model = layered_model(*(out.pop(f"model_{k}") for k in ("top", "vp", "vs")))
+    return out | {
+        "velocity_model": model,
+        "schedule": schedule_frame(out["schedule"]),
+    }
 
 
 def write_hypodd_inp(
-    files: dict, model_top, model_vp, model_vs, path, *, data: str, **params
+    files: dict,
+    velocity_model: pd.DataFrame | str | os.PathLike,
+    path,
+    *,
+    data: str,
+    max_station_distance: float = 150000.0,
+    min_obs: int = 8,
+    schedule: pd.DataFrame | None = None,
+    solver: str = "svd",
+    start_from: str = "catalog",
+    settings: Mapping | None = None,
+    phases: str = "PS",
+    cluster: int = 0,
+    event_ids=(),
 ) -> None:
     """
     Write hypoDD.inp (version 2).
@@ -492,53 +629,57 @@ def write_hypodd_inp(
     Parameters
     ----------
     files : dict
-        File names by key, as `read_hypodd_inp()` gives them.
-    model_top : array_like
-        Layer tops (m).
-    model_vp : array_like
-        P velocities (m/s).
-    model_vs : array_like
-        S velocities (m/s).
+        File names by key, as `read_hypodd_inp()` gives them, such as
+        ``{"events": "event.dat", "stations": "station.dat", "dt_ct": "dt.ct"}``.
+    velocity_model : pandas.DataFrame, str or PathLike
+        A 1D model, or the path of a file of one. hypoDD's surface is depth 0,
+        whatever the top of its first layer.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     data : str
-        "cc", "ct" or "both" (IDAT).
-    **params
-        The other values of `read_hypodd_inp()`, by name; the defaults for those
-        that are missing.
+        "cc", "ct" or "both": the differential times that hypoDD reads.
+    max_station_distance, min_obs, schedule, solver, start_from, settings : optional
+        As in `seis.locate.hypodd.relocate()`.
+    phases : str, default "PS"
+        "P", "S" or "PS".
+    cluster : int, default 0
+        Relocate one cluster, 0 for all.
+    event_ids : array_like of int, optional
+        Relocate these events; without it, all.
     """
-    if params.get("schedule") is not None:
-        params["schedule"] = schedule_array(params["schedule"])
-    if params.get("event_ids") is not None:
-        params["event_ids"] = integer_ids(params["event_ids"], "event_ids")
-    write_text(
-        path,
-        _hypodd.format_hypodd_inp(
-            files,
-            np.asarray(model_top, dtype=np.float64),
-            np.asarray(model_vp, dtype=np.float64),
-            np.asarray(model_vs, dtype=np.float64),
-            data=data,
-            **params,
-        ),
+    model = _checked_1d(velocity_model, "HypoDD", THREE_D_ALTERNATIVE)
+    text = _hypodd.format_hypodd_inp(
+        files,
+        *(model[k].to_numpy(np.float64) for k in ("depth", "vp", "vs")),
+        data=data,
+        max_station_distance=max_station_distance,
+        min_obs=min_obs,
+        schedule=None if schedule is None else schedule_array(schedule),
+        solver=solver,
+        start_from=start_from,
+        **check_settings(settings, _HYPODD),
+        phases=phases,
+        cluster=cluster,
+        event_ids=integer_ids(event_ids, "event_ids"),
     )
+    write_text(path, text)
 
 
-def _velocity_model_of(inp: dict, name: str) -> pd.DataFrame:
+def _velocity_model_of(model: pd.DataFrame, name: str) -> pd.DataFrame:
     """
-    The 1D model of hypoDD.inp (`read_hypodd_inp()`'s ``inp``; ``name``
-    names the file in error messages), with the first layer top at 0, where
-    ``relocate`` puts hypoDD's surface (see `read_inputs()`).
-    ``ValueError`` for another layer top at or above depth 0.
+    The ``velocity_model`` of `read_hypodd_inp()` (``name`` names the file in
+    error messages), with the first layer top at 0, where ``relocate`` puts
+    hypoDD's surface (see `read_inputs()`). ``ValueError`` for another layer
+    top at or above depth 0.
     """
-    top = np.array(inp["model_top"], dtype=np.float64)
+    top = model["depth"].to_numpy(np.float64, copy=True)
     if len(top) > 1 and top[1] <= 0.0:
         raise ValueError(
             f"{name} has a layer top other than the first at or above depth 0 "
             f"({top[1]} m), where relocate puts hypoDD's surface"
         )
     top[0] = 0.0  # (hypoDD.inp has at least one layer)
-    return layered_model(top, inp["model_vp"], inp["model_vs"])
+    return model.assign(depth=top)
 
 
 def read_inputs(path) -> dict:
@@ -547,7 +688,9 @@ def read_inputs(path) -> dict:
     `seis.locate.hypodd.relocate()`.
 
     ``hdd.relocate(**hdd.io.read_inputs("hypoDD.inp"))`` relocates what the
-    compiled hypoDD would with that file.
+    compiled hypoDD would with that file. All clusters are read, also where the
+    file selects one (CID): each has its number in the result, and is relocated
+    alone by selecting its events.
 
     Parameters
     ----------
@@ -569,8 +712,8 @@ def read_inputs(path) -> dict:
     Raises
     ------
     ValueError
-        A cluster (CID) or event (ID) selection, which ``relocate`` does not
-        take (see Notes), a missing file name for the data selected, or a
+        An event selection (ID lines), which ``relocate`` does not take (see
+        Notes), a missing file name for the data selected, or a
         layer top other than the first at or above depth 0.
 
     Warns
@@ -588,20 +731,12 @@ def read_inputs(path) -> dict:
     ``cc`` is NaN: dt.cc holds weights, not correlation coefficients, so
     `seis.locate.growclust.relocate()` needs a ``fill_cc`` for them.
 
-    A cluster selection (CID k) is relocating every cluster and keeping
-    the origins whose ``cluster`` is k: clusters are numbered from the same data
-    either way and each is relocated on its own. An event selection (ID lines) is
+    An event selection (ID lines) is
     relocating only those events: ``catalog.select(event_ids)`` and the rows
     of ``differential_times`` whose two events are among them.
     """
     path = Path(path)
     inp = read_hypodd_inp(path)
-    if inp["cluster"] != 0:
-        k = inp["cluster"]
-        raise ValueError(
-            f"{path} selects cluster {k} (CID): relocate every cluster (CID 0; each "
-            f"is relocated on its own) and keep the origins of cluster {k}"
-        )
     if len(inp["event_ids"]):
         raise ValueError(
             f"{path} selects {len(inp['event_ids'])} event(s) (ID lines): remove "
@@ -615,7 +750,7 @@ def read_inputs(path) -> dict:
             raise ValueError(f"{path} names no {key} file")
         return path.parent / name
 
-    model = _velocity_model_of(inp, str(path))
+    model = _velocity_model_of(inp["velocity_model"], str(path))
     # (In the order of their ids: relocate numbers events by row, and clusters
     # of one size are numbered by the numbers of their events.)
     events = read_events(file("events")).sort_values(
@@ -646,9 +781,9 @@ def read_inputs(path) -> dict:
                 "schedule",
                 "solver",
                 "start_from",
+                "settings",
             )
         },
-        "settings": {k: inp[k] for k in ("dist", "minds", "maxgap", "iaq")},
     }
     tables = []
     if inp["data"] != "cc":

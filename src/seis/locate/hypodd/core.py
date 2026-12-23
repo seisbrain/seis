@@ -59,7 +59,7 @@ SCHEDULE = schedule_frame(_hypodd.SCHEDULE)
 """
 The default ``schedule`` of `relocate()`, a DataFrame with a row for each set of
 iterations; the [guide](../user-guide/hypodd.qmd#the-schedule) has its columns.
-``hdd.SCHEDULE.assign(damping=10.0)`` is one with another damping.
+``hdd.SCHEDULE.assign(weight_ct_s=0.5)`` is one with another weight.
 """
 
 #: What to do instead of giving HypoDD a 3D velocity model.
@@ -99,7 +99,7 @@ def ph2dt_differential_times(
     max_neighbors : int, default 10
         Number of neighbors to which an event is linked, nearest first.
     min_obs : int, default 8
-        Fewest times of a pair.
+        Fewest times of a pair. `relocate()` has a ``min_obs`` of its own.
     max_obs : int, default 50
         Most times of a pair, from the nearest stations. Picks of a negative
         weight are used besides.
@@ -153,7 +153,7 @@ def relocate(
     velocity_model: pd.DataFrame | str | os.PathLike,
     *,
     differential_times: pd.DataFrame,
-    max_station_distance: float = float("inf"),
+    max_station_distance: float = 150000.0,
     min_obs: int = 8,
     schedule: pd.DataFrame | None = None,
     solver: str = "svd",
@@ -182,25 +182,25 @@ def relocate(
         `ph2dt_differential_times()`,
         `seis.waveform.correlation_differential_times()` or both in one table.
         Those of a ``weight`` below 1e-5 are not used.
-    max_station_distance : float, default inf
-        Largest distance (m) of a station from the pair of events. Stations
-        farther than ``dist`` of the ``settings`` (150 km) from the center of all
-        events are not used either.
+    max_station_distance : float, default 150000
+        Farthest station (m) that is used, from the mean epicenter of all events
+        of the catalog, whatever their cluster.
     min_obs : int, default 8
-        Fewest times that must link two events.
+        Fewest times that must link two events. The table has only pairs with the
+        ``min_obs`` of the function that made it.
     schedule : pandas.DataFrame, optional
         The iterations, a row for each set of them, with the columns of
         `SCHEDULE`, which is used by default.
     solver : str, default "svd"
         ``"svd"`` gives uncertainties and takes clusters of up to 200 events.
         ``"lsqr"`` takes any number, gives no uncertainties, and needs a
-        ``damping`` that suits the data.
+        ``damping`` in the ``schedule`` that suits the data; ``"svd"`` has none.
     start_from : str, default "catalog"
         Start from the locations of the ``"catalog"``, or from the ``"centroid"``
         of each cluster.
     settings : dict, optional
         HypoDD's other parameters by its own names, only those you change, such
-        as ``{"dist": 200000.0}``: see `SETTINGS`.
+        as ``{"maxgap": 200.0}``: see `SETTINGS`.
 
     Returns
     -------
@@ -209,8 +209,8 @@ def relocate(
         preferred origin with the ``cluster``, its ``cluster_size``, the
         differential times used (``n_dt_p``, ``n_dt_s``) and, with
         ``solver="svd"``, 95 % uncertainties; its comment has the RMS residuals
-        and the condition number. The others keep their origins and have a
-        comment that says why.
+        and the condition number. The others keep their origins, and a comment of
+        the event says why.
 
     Notes
     -----
@@ -227,8 +227,9 @@ def relocate(
     with $C_{nn}$ of the solution's covariance, the weighted residuals $r_l$ of
     the $M$ times and their mean $\bar{r}$, for $N$ events
     ([About HypoDD](../about/hypodd.qmd#method)). There is none where the times
-    are no more than the unknowns. The horizontal ellipse is along east and
-    north, as HypoDD gives no covariance of the two.
+    cannot give one: they are no more than the unknowns, or fit exactly. The
+    horizontal ellipse is along east and north, as HypoDD gives no covariance of
+    the two.
 
     Examples
     --------
@@ -278,7 +279,9 @@ def relocate(
     )
     _warn_unlinked(out)
     out["events"]["depth"] += tops[0]
-    return T.output_results(catalog, tables, result_rows(inputs, out, stations))
+    timed = set(times["event_id_1"]) | set(times["event_id_2"])
+    results = result_rows(inputs, out, stations, timed)
+    return T.output_results(catalog, tables, results)
 
 
 def _warn_unlinked(result: dict) -> None:

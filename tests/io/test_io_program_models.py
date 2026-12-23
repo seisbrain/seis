@@ -211,7 +211,7 @@ def test_hypodd(files):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         dt = hdd.ph2dt_differential_times(tables, ds.inventory)
-        kw = dict(differential_times=dt, settings={"dist": 200000.0})
+        kw = dict(differential_times=dt, max_station_distance=200000.0)
         want = hdd.relocate(tables, ds.inventory, ds.model, **kw)
         same_tables(hdd.relocate(tables, ds.inventory, files["csv"], **kw), want)
     with pytest.raises(ValueError, match="HypoDD supports 1D velocity models only"):

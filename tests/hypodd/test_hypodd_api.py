@@ -61,8 +61,10 @@ DAMPED = PLAIN.assign(damping=1)
 #: The same with cross-correlation times too.
 BOTH = PLAIN.assign(weight_cc_p=1.0, weight_cc_s=0.5)
 
-#: A table of no differential times, for checks of the other parameters.
-NO_DT = pd.DataFrame({c: [] for c in DT_COLUMNS})
+#: A table of one differential time, for checks of the other parameters.
+ONE_DT = pd.DataFrame({c: ["a"] for c in DT_COLUMNS}).assign(
+    phase="P", dt=0.0, weight=1.0, cc=np.nan, kind="ct"
+)
 
 
 def dd(catalog, stations, model, **kw):
@@ -274,7 +276,15 @@ def test_skipped_events_dropped_data_and_failures(dataset):
     assert list(frame["event_id"]) == [str(e.resource_id) for e in catalog]
     assert frame["relocated"].iloc[:12].all() and not frame["relocated"].iloc[12:].any()
     why = frame["comment"].iloc[-1]
-    assert why == f"HypoDD: not relocated ({_hypodd.EVENT_STATUS[5]})", why
+    assert why == (
+        "HypoDD: not relocated (the table has no differential times of it)"
+    ), why
+    # One with times that no pair of min_obs has.
+    few = dt.iloc[:2].assign(event_id_2="smi:local/far")
+    with pytest.warns(LocationFailedWarning):
+        out = hypodd.relocate(*args, differential_times=pd.concat([dt, few]), **SMALL)
+    why = table(out)["comment"].iloc[-1]
+    assert why == "HypoDD: not relocated (no pair with min_obs differential times)"
 
 
 @pytest.mark.parametrize(
@@ -433,7 +443,7 @@ def test_one_position_per_station(dataset):
     old = channels[first].assign(end_date=time.datetime)
     old[["latitude", "elevation"]] += [0.2, 900.0]
     new = channels.assign(start_date=channels["start_date"].mask(first, time.datetime))
-    kw = dict(velocity_model=dataset.model, min_obs=4, settings={"dist": 200000.0})
+    kw = dict(velocity_model=dataset.model, min_obs=4, max_station_distance=200000.0)
 
     def run(stations):
         dt = hypodd.ph2dt_differential_times(dataset.catalog, stations, **PH)
@@ -660,14 +670,17 @@ def test_horizontal_ellipse_holds_95_percent(dataset, monkeypatch):
     assert ok.all() and len(moved) == ok.sum()
     for column, axis in (
         ("max_horizontal_uncertainty", np.maximum(ex, ey)),
-        ("horizontal_uncertainty", np.maximum(ex, ey)),
         ("min_horizontal_uncertainty", np.minimum(ex, ey)),
     ):
         np.testing.assert_allclose(moved[column], axis * scale, rtol=1e-12)
         assert np.isnan(moved[column].iloc[1])
     assert np.isnan(moved["azimuth_max_horizontal_uncertainty"].iloc[1])
+    # Each level goes with its own uncertainty.
+    assert np.isnan(moved["confidence_level"].iloc[1])
     assert np.isfinite(moved["depth_uncertainty"]).all()
-    assert np.isfinite(moved["horizontal_uncertainty"].drop(moved.index[1])).all()
+    assert (moved["depth_confidence_level"] == 95).all()
+    assert (moved["time_confidence_level"] == 95).all()
+    assert np.isfinite(moved["max_horizontal_uncertainty"].drop(moved.index[1])).all()
 
 
 def test_only_failed_clusters_give_their_message(dataset, monkeypatch):
@@ -693,7 +706,7 @@ def test_only_failed_clusters_give_their_message(dataset, monkeypatch):
 
 def test_errors_reach_the_catalog(dataset):
     out = dd(dataset.catalog, dataset.inventory, dataset.model)
-    assert table(out)["horizontal_uncertainty"].gt(0).all()
+    assert table(out)["max_horizontal_uncertainty"].gt(0).all()
     origin = out[0].preferred_origin()
     assert origin.origin_uncertainty.confidence_level == 95.0
     assert origin.depth_errors.confidence_level == 95.0
@@ -717,6 +730,40 @@ def test_no_uncertainty_without_redundant_data(dataset):
         assert out["time_uncertainty"].isna().all()
 
 
+def test_an_exact_fit_has_no_uncertainty():
+    """Two events at one place fit times of 0 with residuals of exactly 0, which
+    say nothing about the errors."""
+    angle = np.radians(np.arange(8) * 45.0)
+    stations = pd.DataFrame(
+        dict(
+            network="XX",
+            station=[f"S{i}" for i in range(8)],
+            latitude=40 + 0.2 * np.cos(angle),
+            longitude=-120 + 0.25 * np.sin(angle),
+            elevation=0.0,
+        )
+    )
+    events = pd.DataFrame(
+        dict(event_id=["a", "b"], time=pd.Timestamp("2020-01-01"), depth=8000.0)
+    ).assign(latitude=40.0, longitude=-120.0)
+    times = pd.DataFrame(
+        dict(station=np.tile(stations["station"], 2), phase=np.repeat(["P", "S"], 8))
+    ).assign(event_id_1="a", event_id_2="b", network="XX", dt=0.0, weight=1.0)
+    out = hypodd.relocate(
+        {"events": events},
+        stations,
+        layered_model([0.0], [6000.0], [3500.0]),
+        differential_times=times.assign(kind="ct"),
+        schedule=PLAIN,
+    )
+    out = table(out)
+    assert out["relocated"].all()
+    for name in ("max_horizontal_uncertainty", "depth_uncertainty", "time_uncertainty"):
+        assert out[name].isna().all()
+    for name in ("confidence_level", "depth_confidence_level", "time_confidence_level"):
+        assert out[name].isna().all()
+
+
 def condition_numbers(out) -> set[float]:
     """The condition numbers in the comments of a result's origins."""
     text = table(out)["comment"].str.extract(r"; condition number (\d+)$")[0]
@@ -727,10 +774,10 @@ def test_solver(dataset):
     """SVD unless LSQR is asked for, and the condition number of each cluster."""
     args = (dataset.catalog, dataset.inventory, dataset.model)
     out = dd(*args)
-    assert table(out)["horizontal_uncertainty"].notna().all()
+    assert table(out)["max_horizontal_uncertainty"].notna().all()
     assert_same(out, dd(*args, solver="svd"))
     out = dd(*args, solver="lsqr")
-    assert table(out)["horizontal_uncertainty"].isna().all()
+    assert table(out)["max_horizontal_uncertainty"].isna().all()
     # (more damping, a smaller condition number)
     schedule = hypodd.SCHEDULE.assign(damping=10.0)
     less = dd(*args, solver="lsqr", schedule=schedule)
@@ -875,16 +922,29 @@ def test_weights_below_1e_5_are_not_used(dataset):
     assert_same(frame, kept)
 
 
-def test_empty_and_unusable_catalogs(dataset):
-    from obspy import Catalog
+def test_catalogs_without_a_pair_are_errors(dataset):
+    for n in (0, 1):
+        with pytest.raises(ValueError, match="the table has no rows"):
+            dd(dataset.catalog[:n], dataset.inventory, dataset.model)
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        out = dd(Catalog(), dataset.inventory, dataset.model)
-    assert len(out) == 0
-    with pytest.warns(LocationFailedWarning):
-        one = dd(dataset.catalog[:1], dataset.inventory, dataset.model)
-    assert len(one[0].origins) == 1
+
+def test_the_warning_says_how_far_the_others_moved():
+    """An event that leaves its cluster moves the others: SVD holds the mean
+    of all in place."""
+    ds = make_synthetic(
+        n_events=15, n_stations=12, pick_noise=0.1, event_radius=500.0, seed=6
+    )
+    dt = hypodd.ph2dt_differential_times(ds.catalog, ds.inventory)
+    with pytest.warns(LocationFailedWarning) as record:
+        out = hypodd.relocate(ds.catalog, ds.inventory, ds.model, differential_times=dt)
+    (message,) = (str(w.message) for w in record)
+    said = re.search(r"above the surface; the rest .* moved (\d+) m along", message)
+    frame = table(out)
+    stayed = frame["relocated"]
+    assert stayed.sum() == 14
+    before = to_tables(ds.catalog).origins["depth"].to_numpy()[stayed]
+    moved = (frame["depth"][stayed] - before).mean()
+    assert abs(moved) > 100 and abs(float(said[1]) - abs(moved)) < 5
 
 
 def test_parameters_reach_the_relocation(dataset):
@@ -900,7 +960,7 @@ def test_parameters_reach_the_relocation(dataset):
     assert all(len(e.origins) == 2 for e in out)
     args = (dataset.catalog, dataset.inventory, dataset.model)
     with pytest.raises(ValueError, match="solver"):
-        hypodd.relocate(*args, differential_times=NO_DT, solver="qr")
+        hypodd.relocate(*args, differential_times=ONE_DT, solver="qr")
 
 
 def test_tables_in_and_out(dataset):
@@ -934,7 +994,7 @@ def test_table_and_type_errors(dataset):
     tables = to_tables(dataset.catalog)
     stations = station_table(dataset.inventory)
     m = dataset.model
-    kw = dict(differential_times=NO_DT)
+    kw = dict(differential_times=ONE_DT)
     with pytest.raises(ValueError, match="missing columns"):
         hypodd.relocate(tables, stations.drop(columns="elevation"), m, **kw)
     with pytest.raises(TypeError, match="ObsPy or pydantic Catalog"):
@@ -944,9 +1004,9 @@ def test_table_and_type_errors(dataset):
     with pytest.raises(TypeError, match=r"layered_model\(\) makes it"):
         hypodd.relocate(tables, stations, 1, **kw)
     for match, dt in (
-        ("missing columns", NO_DT[["event_id_1"]]),
-        (r"missing columns \['weight'\]", NO_DT.drop(columns="weight")),
-        (r'add \.assign\(kind="ct"\)', NO_DT.drop(columns="kind")),
+        ("missing columns", ONE_DT[["event_id_1"]]),
+        (r"missing columns \['weight'\]", ONE_DT.drop(columns="weight")),
+        (r'add \.assign\(kind="ct"\)', ONE_DT.drop(columns="kind")),
     ):
         with pytest.raises(ValueError, match=match):
             hypodd.relocate(tables, stations, m, differential_times=dt)
@@ -961,12 +1021,19 @@ def test_table_and_type_errors(dataset):
         (dict(max_station_distance=0.0), ValueError, "max_station_distance: must"),
         (dict(schedule=[1, 2, 3]), TypeError, "schedule"),
         (dict(schedule=PLAIN.drop(columns="damping")), ValueError, "damping"),
+        (dict(schedule=PLAIN.assign(dampin=1)), ValueError, "'dampin'; there are"),
+        (
+            dict(schedule=sets([1, 0, 0, -9, -9, 0, 0, -9, -9, 0])),
+            ValueError,
+            "every weight is 0",
+        ),
         (dict(schedule=PLAIN.assign(max_residual_ct=-9)), ValueError, "set 1: max_res"),
         (dict(schedule=PLAIN.assign(damping=-1), solver="lsqr"), ValueError, "damping"),
-        (dict(settings={"dist": np.nan}), ValueError, "dist: must"),
-        (dict(settings={"dist": -1.0}), ValueError, "dist: must be above 0"),
+        (dict(settings={"maxds": np.nan}), ValueError, "maxds: must"),
+        (dict(settings={"maxds": -1.0}), ValueError, "maxds: must be above 0"),
         (dict(settings={"maxgap": 0.0}), ValueError, "maxgap: must be above 0"),
         (dict(differential_times=pd.DataFrame()), ValueError, "missing columns"),
+        (dict(differential_times=ONE_DT[:0]), ValueError, "min_obs or a larger max_s"),
         (dict(differential_times=None), TypeError, "must be a pandas DataFrame"),
         # (The pair selection is ph2dt_differential_times'.)
         (dict(max_separation=1000.0), TypeError, "unexpected keyword"),
@@ -976,7 +1043,7 @@ def test_table_and_type_errors(dataset):
 def test_parameters_are_checked_before_the_catalog_is_read(dataset, kw, error, match):
     """Every parameter error is raised before the catalog is read (the
     sentinel fails on any read of ``.events``)."""
-    kw = dict(differential_times=NO_DT) | kw
+    kw = dict(differential_times=ONE_DT) | kw
     with pytest.raises(error, match=match):
         hypodd.relocate(Unreadable(), dataset.inventory, dataset.model, **kw)
 
@@ -1257,7 +1324,7 @@ def test_errors_number_iteration_sets_alike(dataset, column, value):
             dataset.catalog,
             dataset.inventory,
             dataset.model,
-            differential_times=NO_DT,
+            differential_times=ONE_DT,
             schedule=pd.concat([PLAIN, PLAIN.assign(**{column: value})]),
             solver="lsqr",
         )
@@ -1383,7 +1450,7 @@ def test_a_3d_velocity_model_is_refused(dataset):
     match = "HypoDD supports 1D velocity models only; .*seis.locate.growclust.relocate"
     with pytest.raises(ValueError, match=match):
         hypodd.relocate(
-            dataset.catalog, dataset.inventory, grid, differential_times=NO_DT
+            dataset.catalog, dataset.inventory, grid, differential_times=ONE_DT
         )
 
 

@@ -12,6 +12,7 @@ from shared import make_synthetic
 
 import seis.io as sio
 from seis.core import EventTables, to_tables
+from seis.core.velocity import layered_model
 from seis.io._ids import event_numbers, integer_ids
 from seis.locate.hypodd import io as hio
 
@@ -150,7 +151,11 @@ def test_hypodd_writers_refuse_text_ids(tmp_path):
         )
     with pytest.raises(ValueError, match=r"event_ids: event id 1\.9"):
         hio.write_hypodd_inp(
-            {}, [0.0], [5.0], [3.0], tmp_path / "hypoDD.inp", data="ct", event_ids=[1.9]
+            {},
+            layered_model([0.0], [5000.0], [3000.0]),
+            tmp_path / "hypoDD.inp",
+            data="ct",
+            event_ids=[1.9],
         )
     # decimal text writes as its number
     hio.write_events(events.assign(id=["1", "2"]), tmp_path / "event.dat")

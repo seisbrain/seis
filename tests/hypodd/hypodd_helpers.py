@@ -26,7 +26,7 @@ from seis.locate.hypodd._catalog import (
 PH = dict(min_obs=4, settings={"maxdist": 200000.0})
 
 #: hypoDD parameters for the small synthetic catalogs.
-SMALL = dict(min_obs=4, settings={"dist": 200000.0})
+SMALL = dict(min_obs=4, max_station_distance=200000.0)
 
 
 def sets(*rows) -> pd.DataFrame:
@@ -235,9 +235,7 @@ def write_hypodd_files(
     }
     io.write_hypodd_inp(
         files,
-        model.depth.values + top_shift,
-        model.vp.values,
-        model.vs.values,
+        model.assign(depth=model["depth"] + top_shift),
         directory / "hypoDD.inp",
         data=data,
         **params,
@@ -270,9 +268,10 @@ def file_arrays(directory) -> dict:
         stations={
             k: stations[k].to_numpy() for k in ("latitude", "longitude", "elevation")
         },
-        model_top=inp["model_top"],
-        model_vp=inp["model_vp"],
-        model_vs=inp["model_vs"],
+        **{
+            f"model_{k}": inp["velocity_model"][column].to_numpy(np.float64)
+            for k, column in (("top", "depth"), ("vp", "vp"), ("vs", "vs"))
+        },
         catalog_dt={
             **rows(ct),
             "travel_time_1": ct["travel_time_1"].to_numpy(),
@@ -284,7 +283,7 @@ def file_arrays(directory) -> dict:
             "origin_time_correction": cc["origin_time_correction"].to_numpy(),
         },
         schedule=schedule_array(inp["schedule"]),
-        **{k: inp[k] for k in _hypodd.DEFAULTS},
+        **{k: v for k, v in (inp | inp["settings"]).items() if k in _hypodd.DEFAULTS},
     )
 
 

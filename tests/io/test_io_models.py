@@ -439,9 +439,7 @@ def test_hypodd_inp(tmp_path):
     path = tmp_path / "hypoDD.inp"
     hio.write_hypodd_inp(
         {"events": "event.dat"},
-        [-1000.0, 3000.0],
-        [5000.0, 6000.0],
-        [3000.0, 3500.0],
+        velocity.layered_model([-1000.0, 3000.0], [5000.0, 6000.0], [3000.0, 3500.0]),
         path,
         data="ct",
     )
@@ -449,15 +447,17 @@ def test_hypodd_inp(tmp_path):
         sio.read_velocity_model(path)
     got = sio.read_velocity_model(path, format="hypodd.inp")
     inp = hio.read_hypodd_inp(path)
-    want = velocity.layered_model([0.0, 3000.0], inp["model_vp"], inp["model_vs"])
+    want = inp["velocity_model"].assign(depth=[0.0, 3000.0])
     assert_same_layers(got, want)
     with pytest.raises(ValueError, match=r"not a hypoDD\.inp file"):
         sio.read_velocity_model(text="x\n", format="hypodd.inp")
     hio.write_hypodd_inp(
         {"events": "event.dat"},
-        [-5000.0, -1000.0, 3000.0],
-        [5000.0, 5500.0, 6000.0],
-        [3000.0, 3200.0, 3500.0],
+        velocity.layered_model(
+            [-5000.0, -1000.0, 3000.0],
+            [5000.0, 5500.0, 6000.0],
+            [3000.0, 3200.0, 3500.0],
+        ),
         path,
         data="ct",
     )

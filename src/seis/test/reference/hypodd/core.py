@@ -40,6 +40,7 @@ from scipy.stats import chi2
 
 from seis.core import tables as T
 from seis.core._keys import id_string
+from seis.core._params import check_settings
 from seis.core._relative import check_differential_times, station_codes
 from seis.core._uncertainty import standard_deviation
 from seis.core.stations import (
@@ -322,9 +323,12 @@ def _hypodd_inp(files: dict, model: pd.DataFrame, data: str, opt: dict) -> str:
     # (OBSCC for cross-correlation data, OBSCT for catalog data; hypoDD adds
     # them for both)
     min_obs = f"{opt['min_obs']} 0" if data == "cc" else f"0 {opt['min_obs']}"
+    # (no smallest distance and no largest distance or gap: -9)
+    pair = [opt["minds"] / 1000.0 or -9, opt["maxds"] / 1000.0, opt["maxgap"]]
+    pair = " ".join(str(v if v < np.inf else -9) for v in pair)
     lines += [
-        f"{idat} 3 {opt['dist'] / 1000.0}",
-        f"{min_obs} -9 -9 -9",
+        f"{idat} 3 {opt['max_station_distance'] / 1000.0}",
+        f"{min_obs} {pair}",
         f"2 {1 if opt['solver'] == 'svd' else 2} "
         f"{1 if opt['iaq'] else 0} {len(iterations)}",
         *(
@@ -391,7 +395,6 @@ def _origins(reloc: pd.DataFrame, by_number: dict, datum: float, errors: bool):
     # hypoDD's EX and EY are 1.96 sigma (PORTING.md); an ellipse needs both.
     to_2d = np.sqrt(chi2.ppf(0.95, 2)) / 1.96
     ex, ey = ex * to_2d, ey * to_2d
-    h = np.maximum(ex, ey)
 
     def at_95(x):
         return np.where(np.isfinite(x), 95.0, np.nan)
@@ -414,16 +417,15 @@ def _origins(reloc: pd.DataFrame, by_number: dict, datum: float, errors: bool):
         longitude=reloc["longitude"].to_numpy(np.float64),
         depth=(reloc["depth"].to_numpy(np.float64) + datum) * 1000.0,
         depth_type="from location",
-        horizontal_uncertainty=h,
         min_horizontal_uncertainty=np.minimum(ex, ey),
-        max_horizontal_uncertainty=h,
+        max_horizontal_uncertainty=np.maximum(ex, ey),
         azimuth_max_horizontal_uncertainty=np.where(
-            np.isfinite(h), np.where(ex >= ey, 90.0, 0.0), np.nan
+            np.isfinite(ex), np.where(ex >= ey, 90.0, 0.0), np.nan
         ),
         preferred_description=np.where(
-            np.isfinite(h), "uncertainty ellipse", np.array(None)
+            np.isfinite(ex), "uncertainty ellipse", np.array(None)
         ).astype(object),
-        confidence_level=at_95(h),
+        confidence_level=at_95(ex),
         depth_uncertainty=ez,
         depth_confidence_level=at_95(ez),
         comments=comments,
@@ -441,6 +443,7 @@ def relocate(
     max_separation: float = 10000.0,
     max_neighbors: int = 10,
     max_obs: int = 50,
+    max_station_distance: float = 150000.0,
     min_obs: int = 8,
     schedule: pd.DataFrame = SCHEDULE,
     solver: str = "svd",
@@ -489,7 +492,7 @@ def relocate(
         with ``cross_dt`` alone (IDAT).
     max_separation, max_neighbors, max_obs
         As in `seis.locate.hypodd.ph2dt_differential_times()`.
-    min_obs, schedule, settings
+    max_station_distance, min_obs, schedule, settings
         As in `seis.locate.hypodd.relocate()`; ``min_obs`` and ``settings`` are
         ph2dt's too.
     solver
@@ -508,7 +511,7 @@ def relocate(
     """
     if not use_catalog and cross_dt is None:
         raise ValueError("give cross_dt or use catalog picks")
-    given = {**SETTINGS, **(settings or {})}
+    given = {**SETTINGS, **check_settings(settings, SETTINGS)}
     # In ph2dt.inp's order; MAXDIST and MAXSEP (m in seis) in km
     ph2dt_values = [
         given["minwght"],
@@ -519,7 +522,13 @@ def relocate(
         min_obs,
         max_obs,
     ]
-    opt = {**given, "min_obs": min_obs, "schedule": schedule, "solver": solver}
+    opt = {
+        **given,
+        "max_station_distance": max_station_distance,
+        "min_obs": min_obs,
+        "schedule": schedule,
+        "solver": solver,
+    }
     datum = float(km_model(velocity_model)["depth"].values[0])
     # For the output only: the picks are read from the objects, and the
     # output (of the catalog's object kind) keeps the catalog's.

@@ -242,8 +242,7 @@ def _ph2dt():
 
 def _hypodd_inp():
     inp = dio.read_hypodd_inp(text=HYPODD_INP)
-    model = [inp["model_top"], inp["model_vp"], inp["model_vs"]]
-    return [{"events": "event.dat"}, *model], {"data": "ct"}
+    return [{"events": "event.dat"}, inp["velocity_model"]], {"data": "ct"}
 
 
 def _obs():

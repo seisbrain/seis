@@ -21,6 +21,8 @@ from shared import SAMPLE_SEED, run_with_threads
 from seis import examples
 from seis.core import channel_table, to_tables
 from seis.core.velocity import layered_model
+from seis.locate import hypodd
+from seis.locate.hypodd import core
 from seis.locate.hypodd._catalog import catalog_picks, collect
 from seis.test import assert_runs_on_seis_pool
 
@@ -121,6 +123,35 @@ def test_relocate_borrows_inputs_and_moves_outputs(arrays):
     assert out["_input_addresses"]["events['time']"] == _data_address(strided["time"])
 
 
+def test_model_arrays_reach_rust_without_a_copy(monkeypatch):
+    """vp and vs are read where the checked model's table has them; the layer
+    tops below the datum are a new array."""
+    dataset = shared.make_synthetic(n_events=4, n_stations=8, seed=1)
+    dt = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, min_obs=4)
+    checked, seen = [], {}
+
+    def check(*args):
+        checked.append(core_check(*args))
+        return checked[-1]
+
+    def record(events, stations, top, vp, vs, **kw):
+        seen.update(
+            depth=_data_address(top), vp=_data_address(vp), vs=_data_address(vs)
+        )
+        return relocate(events, stations, top, vp, vs, **kw)
+
+    core_check, relocate = core._checked_1d, _hypodd.relocate
+    monkeypatch.setattr(core, "_checked_1d", check)
+    monkeypatch.setattr(core._hypodd, "relocate", record)
+    hypodd.relocate(
+        dataset.catalog, dataset.inventory, dataset.model, differential_times=dt
+    )
+    (model,) = checked
+    own = {k: _data_address(model[k].to_numpy()) for k in ("depth", "vp", "vs")}
+    assert seen["vp"] == own["vp"] and seen["vs"] == own["vs"]
+    assert seen["depth"] != own["depth"]
+
+
 def test_input_validation(arrays):
     inputs, picks, _ = arrays
     ev, st_ = inputs.events, inputs.stations
@@ -156,14 +187,14 @@ def test_input_validation(arrays):
         (dict(start_from="x"), "start_from"),
         (dict(solver="x"), "solver"),
         (dict(min_obs=0), "min_obs: must be at least 1"),
-        (dict(dist=0.0), "dist: must be above 0"),
+        (dict(maxds=0.0), "maxds: must be above 0"),
         (dict(maxgap=-1.0), "maxgap: must be above 0"),
         (dict(schedule=np.ones((1, 9))), "10 columns"),
         (dict(schedule=np.ones((0, 10))), "10 columns"),
         (dict(schedule=np.full((1, 10), 0.5)), "whole number"),
         (dict(schedule=np.full((2, 10), 6e4)), "at most"),
         (dict(schedule=np.array([[0, 1, 1, OFF, OFF] * 2])), "at least one it"),
-        (dict(dist=np.nan), "dist: must be above 0"),
+        (dict(maxds=np.nan), "maxds: must be above 0"),
     ):
         with pytest.raises(ValueError, match=match):
             reloc(ev, st_, top, vp, vs, catalog_dt=ct, **kw)
@@ -403,7 +434,7 @@ def build_relocate_case(d: Draws):
     elif perturb == "parameter":
         params = d.choice(
             [
-                dict(dist=np.nan),
+                dict(maxds=np.nan),
                 dict(min_obs=-1),
                 dict(solver="X"),
                 dict(schedule=np.full((1, 10), 1.5)),
@@ -616,7 +647,7 @@ POOL_CODE = {
     "catalogs": _POOL_SETUP + "dt = h.ph2dt_differential_times(catalog, inventory,"
     " min_obs=4, settings={'maxdist': 200000.0})\n"
     "h.relocate(catalog, inventory, model, differential_times=dt,"
-    " min_obs=4, solver='lsqr', settings={'dist': 200000.0})\n",
+    " min_obs=4, solver='lsqr', max_station_distance=200000.0)\n",
 }
 
 

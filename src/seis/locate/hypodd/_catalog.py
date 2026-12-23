@@ -92,9 +92,18 @@ def schedule_frame(sets: np.ndarray) -> pd.DataFrame:
 
 
 def schedule_array(schedule: pd.DataFrame) -> np.ndarray:
-    """The binding's iteration sets of a ``schedule``."""
+    """The binding's iteration sets of a ``schedule``. ``ValueError`` for a
+    column that it hasn't, and for weights that are all 0: the events would be
+    relocated by no time at all."""
     require_columns(schedule, SCHEDULE_COLUMNS, "schedule")
-    return schedule[list(SCHEDULE_COLUMNS)].to_numpy(np.float64)
+    for name in schedule.columns:
+        if name not in SCHEDULE_COLUMNS:
+            there = ", ".join(SCHEDULE_COLUMNS)
+            raise ValueError(f"schedule: no column {name!r}; there are {there}")
+    sets = schedule[list(SCHEDULE_COLUMNS)].to_numpy(np.float64)
+    if not schedule.filter(like="weight").to_numpy(np.float64).any():
+        raise ValueError("schedule: every weight is 0, so that no time counts")
+    return sets
 
 
 @dataclass
@@ -264,6 +273,11 @@ def checked_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
             'times of catalogs, .assign(kind="cc") to those of cross-correlation'
         )
     require_columns(table, ("weight",), "differential times")
+    if not len(table):
+        raise ValueError(
+            "differential times: the table has no rows. A smaller min_obs or a larger "
+            "max_separation of the function that made it gives more pairs"
+        )
     values = table["dt"].to_numpy(np.float64)
     if {"travel_time_1", "travel_time_2"} <= set(table.columns):
         tt1 = table["travel_time_1"].to_numpy(np.float64)
@@ -289,10 +303,8 @@ def checked_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
 def data_kinds(table: pd.DataFrame) -> list[str]:
     """The kinds of data a checked table (`checked_differential_times()`)
     gives hypoDD: "cc" with a cross-correlation row, "ct" with a catalog
-    row or none (an empty table is catalog data without rows) (IDAT)."""
-    kind = table["kind"].to_numpy(dtype=object)
-    is_cc = kind == "cc"
-    return ["cc"] * bool(is_cc.any()) + ["ct"] * bool((~is_cc).any() or not len(kind))
+    row (IDAT)."""
+    return sorted(set(table["kind"]))
 
 
 def differential_time_columns(
@@ -360,6 +372,11 @@ def dt_frame(dt: dict, picks: pd.DataFrame, travel_times) -> pd.DataFrame:
     )
 
 
+def _at_95(error: pd.Series) -> np.ndarray:
+    """The confidence level of each ``error``: none of one that isn't known."""
+    return np.where(np.isfinite(error), 95.0, np.nan)
+
+
 def _comment(row) -> str:
     rms = "".join(
         f"; rms {k} {v:.4f} s"
@@ -374,11 +391,12 @@ def _comment(row) -> str:
     )
 
 
-def result_rows(inputs: Inputs, out: dict, stations: StationsLike) -> dict:
+def result_rows(inputs: Inputs, out: dict, stations: StationsLike, timed: set) -> dict:
     """
     The new ``origins`` of the relocated events, with the ``arrivals`` of the
     origins they started from, and the ``events`` rows with a comment that says
-    why another was not relocated, from the binding's results ``out``.
+    why another was not relocated, from the binding's results ``out``. ``timed``
+    are the events that have a differential time.
     """
     ev = pd.DataFrame(out["events"]).assign(event_id=inputs.event_ids)
     failed = ev[ev["status"] != 0]
@@ -387,8 +405,9 @@ def result_rows(inputs: Inputs, out: dict, stations: StationsLike) -> dict:
     condition = dict(zip(last["cluster"], last["cnd"], strict=True))
     ev["condition"] = ev["cluster"].map(condition)
     ex, ey = ev["x_error"] * _ELLIPSE_95, ev["y_error"] * _ELLIPSE_95
-    known = np.isfinite(ex)  # (all errors are known, or none)
-    level = np.where(known, 95.0, np.nan)
+    # (an iteration without data of one direction has no error of it)
+    ellipse = np.isfinite(ex) & np.isfinite(ey)
+    ex, ey = ex.where(ellipse), ey.where(ellipse)
     origins = T.new_rows(
         "origins",
         PROGRAM,
@@ -396,18 +415,17 @@ def result_rows(inputs: Inputs, out: dict, stations: StationsLike) -> dict:
         time=np.round(ev["time"].to_numpy() * 1e9).astype("datetime64[ns]"),
         **ev[["latitude", "longitude", "depth"]],
         depth_type="from location",
-        horizontal_uncertainty=np.maximum(ex, ey),
         min_horizontal_uncertainty=np.minimum(ex, ey),
         max_horizontal_uncertainty=np.maximum(ex, ey),
         azimuth_max_horizontal_uncertainty=np.where(
-            known, np.where(ex >= ey, 90.0, 0.0), np.nan
+            ellipse, np.where(ex >= ey, 90.0, 0.0), np.nan
         ),
-        preferred_description=np.where(known, "uncertainty ellipse", ""),
-        confidence_level=level,
+        preferred_description=np.where(ellipse, "uncertainty ellipse", ""),
+        confidence_level=_at_95(ex),
         depth_uncertainty=ev["z_error"],
-        depth_confidence_level=level,
+        depth_confidence_level=_at_95(ev["z_error"]),
         time_uncertainty=ev["time_error"],
-        time_confidence_level=level,
+        time_confidence_level=_at_95(ev["time_error"]),
         cluster=ev["cluster"],
         cluster_size=ev.groupby("cluster")["cluster"].transform("size"),
         n_dt_p=ev["n_cc_p"] + ev["n_ct_p"],
@@ -425,12 +443,29 @@ def result_rows(inputs: Inputs, out: dict, stations: StationsLike) -> dict:
     why = [
         _hypodd.EVENT_STATUS[status]
         + (f": {messages[cluster]}" if status == _CLUSTER_FAILED else "")
-        for status, cluster in zip(failed["status"], failed["cluster"], strict=True)
+        if event in timed
+        else "the table has no differential times of it"
+        for event, status, cluster in zip(
+            failed["event_id"], failed["status"], failed["cluster"], strict=True
+        )
+    ]
+    # (the largest component of the mean change of the events that stayed)
+    shift = failed["cluster"].map(
+        dict(zip(last["cluster"], last["shift"], strict=True))
+    )
+    moved = [
+        f"; the rest of its cluster moved {m:.0f} m along one axis"
+        if np.isfinite(m)
+        else ""
+        for m in shift
     ]
     _warn.warn_events(
         LocationFailedWarning,
         "not relocated",
-        [f"{e} ({w})" for e, w in zip(failed["event_id"], why, strict=True)],
+        [
+            f"{e} ({w}{m})"
+            for e, w, m in zip(failed["event_id"], why, moved, strict=True)
+        ],
     )
     notes = T.new_rows(
         "events",

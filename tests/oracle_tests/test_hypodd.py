@@ -73,7 +73,7 @@ TIME_SLACK = 3.5e-3
 
 #: ph2dt and hypoDD parameters of the small catalogs: the reference runs
 #: both programs.
-BOTH = dict(min_obs=4, settings=PH["settings"] | SMALL["settings"])
+BOTH = PH | SMALL
 
 #: Three sets of iterations for catalog times alone.
 THREE_SETS = sets(
@@ -592,6 +592,47 @@ def test_origin_time_corrections_match(noisy, tmp_path):
     assert set(np.round(written["origin_time_correction"], 6)) == {0.0, 0.004, -0.006}
 
 
+@pytest.mark.parametrize(
+    "settings", [{"minds": 9000.0}, {"maxds": 25000.0}, {"maxgap": 70.0}]
+)
+def test_station_limits_are_from_the_first_event(noisy, settings, tmp_path):
+    """hypoDD measures MINDS, MAXDS and MAXGAP from the first event of a pair,
+    seis from the middle of the two (PORTING.md): with the times that the first
+    event's distances and gap leave, and no limit, seis gives its locations.
+    Measured at most 2.51 m horizontally, 3.06 m in depth, 3.6 ms in origin time
+    beyond the print resolution and errors within 0.74%; with its own rule seis
+    is up to 250 m away."""
+    args = (noisy.catalog, noisy.inventory, noisy.model)
+    ((name, limit),) = settings.items()
+    one = THREE_SETS.iloc[:1]
+    kw = BOTH | dict(schedule=one)
+    theirs = reference.relocate(
+        *args, workdir=tmp_path, **(kw | dict(settings=PH["settings"] | settings))
+    )
+    dt = hypodd.ph2dt_differential_times(*args[:2], **PH)
+    origins = to_tables(noisy.catalog).origins.set_index("event_id")
+    stations = station_table(noisy.inventory).set_index("station")
+    from_first = [
+        gps2dist_azimuth(*origins.loc[e, xy], *stations.loc[s, xy])[:2]
+        for xy in [["latitude", "longitude"]]
+        for e, s in zip(dt["event_id_1"], dt["station"], strict=True)
+    ]
+    dt[["distance", "azimuth"]] = from_first
+    if name == "maxgap":
+        pairs = dt.groupby(["event_id_1", "event_id_2"])["azimuth"]
+        kept = pairs.transform(lambda a: _largest_gap(a) <= limit)
+    else:
+        kept = dt["distance"] >= limit if name == "minds" else dt["distance"] <= limit
+    assert 0 < kept.sum() < len(dt)
+    ours = hypodd.relocate(*args, differential_times=dt[kept], schedule=one, **SMALL)
+    compare(ours, theirs, h_max=3.3, z_max=4.0, t_slack=4.7e-3, err_max=0.0096)
+
+
+def _largest_gap(azimuth) -> float:
+    a = np.sort(np.unique(azimuth))
+    return np.diff(np.append(a, a[0] + 360.0)).max()
+
+
 def test_defaults_match_the_reference(tmp_path):
     """The default call (SVD, ph2dt's MAXDIST 500000 m and hypoDD's DIST
     150000 m, which drops two of the stations out to 160000 m), and the same
@@ -615,9 +656,9 @@ def test_defaults_match_the_reference(tmp_path):
     stations = io.read_stations(tmp_path / "station.dat")
     oracle_dt = io.read_dt_ct(tmp_path / "dt.ct", events=events, stations=stations)
     assert len(hypodd.ph2dt_differential_times(*args[:2])) == len(oracle_dt) > 1000
-    assert io.read_ph2dt_inp(tmp_path / "ph2dt.inp")["maxdist"] == 500000.0
+    assert io.read_ph2dt_inp(tmp_path / "ph2dt.inp")["settings"]["maxdist"] == 5e5
     inp = io.read_hypodd_inp(tmp_path / "hypoDD.inp")
-    assert inp["dist"] == hypodd.SETTINGS["dist"] == 150000.0
+    assert inp["max_station_distance"] == 150000.0
     assert inp["solver"] == "svd"
     log = (tmp_path / "hypoDD.log").read_text(errors="replace")
     assert "# stations < maxdist =     30" in log
@@ -657,7 +698,7 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
         columns,
         *layers(model),
         catalog_dt=dt,
-        dist=200000.0,
+        max_station_distance=200000.0,
         min_obs=4,
         solver="lsqr",
         schedule=schedule_array(it),
@@ -772,8 +813,13 @@ def test_neighbours_without_a_pair_do_not_count(tmp_path):
     control = tmp_path / "ph2dt.inp"
     inp = io.read_ph2dt_inp(control)
     files = {k: inp.pop(k) for k in ("station_file", "phase_file")}
-    assert inp["minlnk"] == inp["min_obs"] == 8
-    io.write_ph2dt_inp(path=control, **files, **(inp | {"minlnk": 1}))
+    assert inp["settings"]["minlnk"] == inp["min_obs"] == 8
+    text = control.read_text()
+    io.write_ph2dt_inp(path=control, **files)  # (the defaults of both)
+    run_program("ph2dt", ["ph2dt.inp"], cwd=tmp_path)
+    assert (tmp_path / "dt.ct").read_text().count("#") == len(pairs)
+    assert text.count(" 8 8 50") == 1
+    control.write_text(text.replace(" 8 8 50", " 1 8 50"))
     run_program("ph2dt", ["ph2dt.inp"], cwd=tmp_path)
     text = (tmp_path / "dt.ct").read_text()
     assert text.count("#") < 0.5 * len(pairs)
@@ -1075,9 +1121,7 @@ def test_read_the_example_files(tmp_path):
     pd.testing.assert_frame_equal(again, cc, check_exact=False, atol=1e-6, rtol=0)
     io.write_hypodd_inp(
         inp.pop("files"),
-        inp.pop("model_top"),
-        inp.pop("model_vp"),
-        inp.pop("model_vs"),
+        inp.pop("velocity_model"),
         tmp_path / "h.inp",
         **inp,
     )

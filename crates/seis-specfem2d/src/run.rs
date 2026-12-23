@@ -4,7 +4,7 @@
 
 use crate::gll::{Gll, N, NN};
 use crate::mesh::{Mesh, Place};
-use crate::solver::Solver;
+use crate::solver::{Band, Moduli, Solver};
 use crate::{Error, Result, Waves};
 use rayon::prelude::*;
 use seis_check::{CheckError, Kind, all_finite, check_size, positive, require, require_len};
@@ -17,6 +17,7 @@ pub const MAX_VALUES: usize = 2_000_000_000;
 
 /// How often the motion is searched for values out of bounds (steps).
 const WATCH: usize = 500;
+
 /// Largest part of a probe's direction: with motion below 1e200, the most
 /// that is let through, a trace stays a number.
 const MAX_WEIGHT: f64 = 1e100;
@@ -43,10 +44,13 @@ pub enum Quantity {
     Velocity,
     /// Acceleration (m/s²).
     Acceleration,
+    /// Pressure (Pa), in fluids.
+    Pressure,
 }
 
 /// One recorded trace: a sum of motions at places, each along a direction
-/// `[x, y, z]`, whose length weighs it.
+/// `[x, y, z]`, whose length weighs it. Of a pressure, only the first
+/// number of the direction counts, as the weight.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Probe {
     /// The places `(x, z)` (m) and directions.
@@ -66,6 +70,8 @@ pub struct Settings {
     pub every: usize,
     /// Whether the left, right, bottom and top edge absorb; the others are free.
     pub absorbing: [bool; 4],
+    /// Where the quality factors and velocities hold.
+    pub band: Band,
 }
 
 impl Settings {
@@ -79,6 +85,15 @@ impl Settings {
         check_size("steps", self.steps, MAX_STEPS)?;
         require("steps", self.steps, self.steps > 0, "must be positive")?;
         require("every", self.every, self.every > 0, "must be positive")?;
+        let Band {
+            low,
+            high,
+            reference,
+        } = self.band;
+        positive("band low", low)?;
+        positive("band high", high)?;
+        positive("reference frequency", reference)?;
+        require("band high", high, high > low, "must be above its low end")?;
         Ok(())
     }
 }
@@ -92,17 +107,19 @@ pub fn memory(mesh: &Mesh, waves: Waves) -> usize {
 /// Numbers to multiply the values of a field with.
 type Weights = Vec<(usize, f64)>;
 
-fn place(mesh: &Mesh, x: f64, z: f64, what: &str) -> Result<Place> {
+fn place(mesh: &Mesh, x: f64, z: f64, fluid: bool, what: &str) -> Result<Place> {
     all_finite(what, &[x, z])?;
-    mesh.locate(x, z)
+    mesh.locate(x, z, |m| m.fluid() == fluid)
         .ok_or_else(|| Error::Place(format!("{what}: ({x}, {z}) m is not inside the mesh")))
 }
 
-/// What a source pushes, for 1 of its time function.
-fn pushes(mesh: &Mesh, g: &Gll, waves: Waves, k: usize, s: &Source) -> Result<Weights> {
+/// What each source pushes, for 1 of its time function: on the solid field
+/// and on the fluid field.
+fn pushes(mesh: &Mesh, g: &Gll, settings: &Settings, k: usize, s: &Source) -> Result<[Weights; 2]> {
+    let waves = settings.waves;
     let name = format!("sources[{k}]");
     all_finite(&name, s.force.iter().chain(&s.moment))?;
-    let p = place(mesh, s.x, s.z, &name)?;
+    let p = place(mesh, s.x, s.z, false, &name)?;
     let [value, dx, dz] = mesh.weights(g, &p);
     let points =
         |c: usize, width: usize| move |q: usize| width * mesh.point(p.element, q % N, q / N) + c;
@@ -122,6 +139,20 @@ fn pushes(mesh: &Mesh, g: &Gll, waves: Waves, k: usize, s: &Source) -> Result<We
         }
         _ => {}
     }
+    let m = mesh.material(p.element).copied();
+    if let Some(m) = m.filter(crate::Material::fluid) {
+        if waves == Waves::Sh || fx != 0.0 || fz != 0.0 || xz != 0.0 || xx != zz {
+            return bad("in a fluid only an explosion (xx = zz) can act");
+        }
+        // a moment is a stress, which the modulus of an instant change turns
+        // into a change of volume
+        let at = points(0, 1);
+        let modulus = Moduli::new(&m, &settings.band, settings.dt)?.bulk;
+        return Ok([
+            Vec::new(),
+            (0..NN).map(|q| (at(q), -xx / modulus * value[q])).collect(),
+        ]);
+    }
     let mut out = Vec::new();
     if waves == Waves::Sh {
         let at = points(0, 1);
@@ -133,32 +164,53 @@ fn pushes(mesh: &Mesh, g: &Gll, waves: Waves, k: usize, s: &Source) -> Result<We
             out.push((b(q), fz * value[q] + xz * dx[q] + zz * dz[q]));
         }
     }
-    Ok(out)
+    Ok([out, Vec::new()])
 }
 
-/// The values a probe adds up.
-fn reads(mesh: &Mesh, g: &Gll, waves: Waves, k: usize, p: &Probe) -> Result<Weights> {
+/// The values a probe adds up, of the solid field and of the fluid field.
+fn reads(
+    mesh: &Mesh,
+    g: &Gll,
+    waves: Waves,
+    quantity: Quantity,
+    k: usize,
+    p: &Probe,
+) -> Result<[Weights; 2]> {
     let name = format!("receivers[{k}]");
-    let mut out = BTreeMap::<usize, f64>::new();
+    let mut out = [BTreeMap::<usize, f64>::new(), BTreeMap::new()];
     for &([x, z], way) in &p.terms {
         all_finite(&name, &way)?;
         let most = way.iter().fold(0.0, |m: f64, w| m.max(w.abs()));
         let rule = "must have a direction no longer than 1e100";
         require(&name, most, most <= MAX_WEIGHT, rule)?;
-        let at = place(mesh, x, z, &name)?;
-        let [value, _, _] = mesh.weights(g, &at);
-        for (q, value) in value.iter().enumerate() {
+        let at = place(mesh, x, z, quantity == Quantity::Pressure, &name)?;
+        let [value, dx, dz] = mesh.weights(g, &at);
+        let fluid = mesh
+            .material(at.element)
+            .copied()
+            .filter(crate::Material::fluid);
+        if quantity == Quantity::Pressure && fluid.is_none() {
+            return Err(Error::Place(format!(
+                "{name}: pressure is recorded in fluids, and ({x}, {z}) m is in a solid"
+            )));
+        }
+        for q in 0..NN {
             let n = mesh.point(at.element, q % N, q / N);
-            let mut add = |n: usize, w: f64| *out.entry(n).or_default() += w * value;
-            if waves == Waves::Sh {
-                add(n, way[1]);
-            } else {
-                add(2 * n, way[0]);
-                add(2 * n + 1, way[2]);
+            let mut add = |field: usize, n: usize, w: f64| *out[field].entry(n).or_default() += w;
+            match (fluid, waves) {
+                // SH waves do not enter a fluid
+                (Some(_), Waves::Sh) => {}
+                (Some(_), _) if quantity == Quantity::Pressure => add(1, n, -way[0] * value[q]),
+                (Some(m), _) => add(1, n, (way[0] * dx[q] + way[2] * dz[q]) / m.density),
+                (None, Waves::Sh) => add(0, n, way[1] * value[q]),
+                (None, _) => {
+                    add(0, 2 * n, way[0] * value[q]);
+                    add(0, 2 * n + 1, way[2] * value[q]);
+                }
             }
         }
     }
-    Ok(out.into_iter().filter(|(_, w)| *w != 0.0).collect())
+    Ok(out.map(|w| w.into_iter().filter(|(_, w)| *w != 0.0).collect()))
 }
 
 /// The traces of `probes`, one after the other, `(steps - 1) / every + 1`
@@ -170,8 +222,8 @@ fn reads(mesh: &Mesh, g: &Gll, waves: Waves, k: usize, p: &Probe) -> Result<Weig
 ///
 /// # Errors
 ///
-/// For settings, sources or places that are not allowed, and a simulation
-/// that becomes unstable.
+/// For settings, sources or places that are not allowed, attenuation that
+/// cannot be, and a simulation that becomes unstable.
 pub fn simulate(
     mesh: &Mesh,
     sources: &[Source],
@@ -188,6 +240,9 @@ pub fn simulate(
         ..
     } = *settings;
     settings.check(mesh)?;
+    if waves == Waves::Sh && quantity == Quantity::Pressure {
+        return Err(CheckError::value("quantity", "SH waves have no pressure").into());
+    }
     let values = sources.len().saturating_mul(steps);
     check_size("source time functions", values, MAX_VALUES)?;
     require_len("source time functions", series.len(), values)?;
@@ -196,15 +251,15 @@ pub fn simulate(
     let total = probes.len().saturating_mul(samples);
     check_size("output", total, MAX_VALUES)?;
     let g = Gll::default();
-    let pushes: Vec<Weights> = sources
+    let pushes: Vec<[Weights; 2]> = sources
         .iter()
         .enumerate()
-        .map(|(k, s)| self::pushes(mesh, &g, waves, k, s))
+        .map(|(k, s)| self::pushes(mesh, &g, settings, k, s))
         .collect::<Result<_>>()?;
-    let reads: Vec<Weights> = probes
+    let reads: Vec<[Weights; 2]> = probes
         .par_iter()
         .enumerate()
-        .map(|(k, p)| self::reads(mesh, &g, waves, k, p))
+        .map(|(k, p)| self::reads(mesh, &g, waves, quantity, k, p))
         .collect::<Result<_>>()?;
     let mut data = Vec::new();
     data.try_reserve_exact(total).map_err(|_| {
@@ -212,28 +267,32 @@ pub fn simulate(
     })?;
     data.resize(total, 0.0);
 
-    let mut solver = Solver::new(mesh, waves, settings.absorbing, dt);
-    let mut push = Vec::new();
+    let mut solver = Solver::new(mesh, waves, &settings.band, settings.absorbing, dt)?;
+    let (mut on_solid, mut on_fluid) = (Vec::new(), Vec::new());
     for step in 0..steps {
-        push.clear();
-        for (k, weights) in pushes.iter().enumerate() {
+        on_solid.clear();
+        on_fluid.clear();
+        for (k, [solid, fluid]) in pushes.iter().enumerate() {
             let f = series[k * steps + step];
             if f != 0.0 {
-                push.extend(weights.iter().map(|&(n, w)| (n, w * f)));
+                on_solid.extend(solid.iter().map(|&(n, w)| (n, w * f)));
+                on_fluid.extend(fluid.iter().map(|&(n, w)| (n, w * f)));
             }
         }
-        solver.step(&push);
+        solver.step(&on_solid, &on_fluid);
         if step % every == 0 {
-            let field = match quantity {
-                Quantity::Displacement => &solver.solid.u,
-                Quantity::Velocity => &solver.solid.v,
-                Quantity::Acceleration => &solver.solid.a,
-            };
+            let fields = [&solver.solid, &solver.fluid].map(|f| match quantity {
+                Quantity::Displacement => &f.u,
+                Quantity::Velocity => &f.v,
+                Quantity::Acceleration | Quantity::Pressure => &f.a,
+            });
             data.par_chunks_mut(samples)
                 .zip(&reads)
                 .with_min_len(256)
                 .for_each(|(trace, w)| {
-                    trace[step / every] = w.iter().map(|&(n, w)| w * field[n]).sum();
+                    trace[step / every] = (0..2)
+                        .map(|c| w[c].iter().map(|&(n, w)| w * fields[c][n]).sum::<f64>())
+                        .sum();
                 });
         }
         if (step % WATCH == WATCH - 1 || step + 1 == steps) && !solver.sound() {

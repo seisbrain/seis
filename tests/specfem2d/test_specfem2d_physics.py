@@ -27,8 +27,10 @@ CLEAN = 1.6
 MOMENT = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0]
 
 
-def simulated(source, receivers, *, per=1.5, **more):
-    model = velocity.layered_model([0.0], [VP], [VS], density=[RHO])
+def simulated(source, receivers, *, per=1.5, q=(np.inf, np.inf), **more):
+    model = velocity.layered_model(
+        [0.0], [VP], [VS], density=[RHO], qp=[q[0]], qs=[q[1]]
+    )
     section = sf2.section(model, x=(0.0, 8000.0), bottom=4000.0)
     mesh = sf2.mesh(section, max_frequency=FMAX, elements_per_wavelength=per)
     return sf2.simulate(mesh, source, receivers, duration=CLEAN, **more)
@@ -145,3 +147,62 @@ def test_a_moment_tensor_is_turned_into_the_section():
     a = simulated(here, table(), azimuth=90.0).data
     b = simulated(there, table(), azimuth=0.0).data
     assert misfit(b, a) < 1e-12
+
+
+# Attenuation: Zener bodies imitate a constant quality factor over two decades
+# of frequency, to 9 % of 1/Q at worst. What is left of a wave after n
+# wavelengths, exp(-pi n / Q), is then off by up to 0.09 pi n / Q: for S waves
+# of the furthest receiver (n = 3 at 4 Hz, Q = 30) 3 %.
+QP, QS = 60.0, 30.0
+
+
+def test_attenuation_of_p_sv_waves():
+    source = sf2.source(SOURCE, 300.0, frequency=F0, force=[0.0, 0.0, 1.0])
+    patch = simulated(source, table(), quantity="displacement", q=(QP, QS))
+    t = relative_times(patch)
+    speeds = {
+        "vp": line_source.constant_q(VP, QP, F0),
+        "vs": line_source.constant_q(VS, QS, F0),
+    }
+    want = line_source.half_space(
+        OFFSETS, 300.0, 0.0, **speeds, density=RHO, series=line_source.ricker(t, F0),
+        step=t[1] - t[0], explosion=False, max_frequency=2.5 * FMAX,
+    )  # fmt: skip
+    both = np.concatenate(split(patch), axis=1)
+    want = np.concatenate([want["up"], want["x"]], axis=1)
+    assert misfit(both, want) < 0.03
+    # without attenuation it would be far off
+    elastic = simulated(source, table(), quantity="displacement")
+    assert misfit(np.concatenate(split(elastic), axis=1), want) > 0.2
+
+
+def test_attenuation_of_sh_waves():
+    source = sf2.source(SOURCE, 300.0, frequency=F0, force=[0.0, 1.0, 0.0])
+    patch = simulated(source, table(), quantity="displacement", waves="SH", q=(QP, QS))
+    t = relative_times(patch)
+    want = line_source.sh_half_space(
+        OFFSETS, 300.0, 0.0, vs=line_source.constant_q(VS, QS, F0), density=RHO,
+        series=line_source.ricker(t, F0), step=t[1] - t[0],
+    )  # fmt: skip
+    assert misfit(patch.data, want) < 0.03
+
+
+@pytest.mark.parametrize("q", [np.inf, QS], ids=["ideal", "attenuating"])
+def test_pressure_in_water(q):
+    water = pd.DataFrame(
+        {"depth": [0.0], "vp": 1500.0, "vs": 0.0, "density": 1000.0, "qp": q}
+    )
+    section = sf2.section(water, x=(0.0, 6000.0), bottom=3000.0)
+    # (at the default size the time steps alone make 3 %)
+    mesh = sf2.mesh(section, max_frequency=FMAX, elements_per_wavelength=3.0)
+    source = sf2.source(3000.0, 310.0, frequency=F0, moment_tensor=MOMENT)
+    receivers = pd.DataFrame({"x": 3000.0 + OFFSETS, "depth": 640.0})
+    patch = sf2.simulate(mesh, source, receivers, duration=1.6, quantity="pressure")
+    assert [str(c)[-1] for c in patch.get_array("channel")] == ["H"] * 3
+    t = relative_times(patch)
+    speed = 1500.0 if q == np.inf else line_source.constant_q(1500.0, q, F0)
+    want = line_source.fluid_half_space(
+        OFFSETS, 310.0, 640.0, vp=speed, series=line_source.ricker(t, F0),
+        step=t[1] - t[0],
+    )  # fmt: skip
+    assert misfit(patch.data, want) < (0.01 if q == np.inf else 0.03)

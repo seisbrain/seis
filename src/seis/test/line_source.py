@@ -6,7 +6,8 @@ waves, and SH waves.
 `half_space()` sums plane waves over wavenumber at complex frequencies;
 `garvin()` is the closed form of one case, found by Cagniard's path (Garvin,
 1956), with which the tests check the sum. `sh_half_space()` is the wave of a
-line and its mirror image.
+line and its mirror image, and so is `fluid_half_space()`. Velocities may
+depend on the frequency, as those of `constant_q()` do.
 
 Here ``x`` is horizontal, depths are below the free surface, and the motion is
 given along x and up.
@@ -16,7 +17,14 @@ from __future__ import annotations
 
 import numpy as np
 
-__all__ = ["garvin", "half_space", "ricker", "sh_half_space"]
+__all__ = [
+    "constant_q",
+    "fluid_half_space",
+    "garvin",
+    "half_space",
+    "ricker",
+    "sh_half_space",
+]
 
 #: What arrives after the end of the series, and would wrap around to its
 #: start, is this small a part of itself.
@@ -27,6 +35,31 @@ def ricker(times, frequency: float) -> np.ndarray:
     """A Ricker wavelet with its peak of 1 at time 0."""
     a = (np.pi * frequency * np.asarray(times)) ** 2
     return (1 - 2 * a) * np.exp(-a)
+
+
+def constant_q(velocity: float, q: float, frequency: float):
+    """
+    A velocity with the same quality factor at every frequency
+    (Kjartansson, 1979), as a function of the complex frequency s (1/s).
+
+    Parameters
+    ----------
+    velocity : float
+        The velocity (m/s) of which the square, times the density, is the real
+        part of the modulus at ``frequency``.
+    q : float
+        The quality factor: the real part of the modulus over its imaginary
+        part.
+    frequency : float
+        Where ``velocity`` holds (Hz).
+    """
+    power = np.arctan(1 / q) / np.pi
+
+    def speed(s):
+        ratio = s / (2 * np.pi * frequency)
+        return velocity * ratio**power / np.sqrt(np.cos(np.pi * power))
+
+    return speed
 
 
 def _transform(series: np.ndarray, step: float):
@@ -237,4 +270,36 @@ def sh_half_space(
     for h in (source_depth, -source_depth):
         r = np.hypot(np.atleast_1d(x), receiver_depth - h)[:, None]
         out = out + kv(0, s * r / v) / (2 * np.pi * density * v**2)
+    return back(out * spectrum)
+
+
+def fluid_half_space(
+    x, source_depth: float, receiver_depth: float, *, vp, series, step
+) -> np.ndarray:
+    """
+    Pressure (Pa), ``(receiver, time)``, in a fluid half-space from an
+    explosion of 1 N·m for each m of a line, times ``series``. The surface has
+    no pressure.
+
+    Parameters
+    ----------
+    x : array_like
+        Distances of the receivers along the section (m).
+    source_depth, receiver_depth : float
+        Depths (m).
+    vp : float or callable
+        P velocity (m/s), or a function of the complex frequency s (1/s).
+    series : array_like
+        The source time function from the first sample on.
+    step : float
+        Time between samples (s).
+    """
+    from scipy.special import kv
+
+    s, spectrum, back = _transform(np.asarray(series, dtype=np.float64), step)
+    v = vp(s) if callable(vp) else vp
+    out = 0.0
+    for h, sign in ((source_depth, 1), (-source_depth, -1)):
+        r = np.hypot(np.atleast_1d(x), receiver_depth - h)[:, None]
+        out = out + sign * kv(0, s * r / v) * (s / v) ** 2 / (2 * np.pi)
     return back(out * spectrum)

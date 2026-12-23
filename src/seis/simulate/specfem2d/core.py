@@ -53,7 +53,12 @@ EDGES = ("left", "right", "bottom", "top")
 COURANT = 0.3
 
 #: Units of the quantities at receivers and of those along a cable.
-MOTION = {"displacement": "m", "velocity": "m/s", "acceleration": "m/s^2"}
+MOTION = {
+    "displacement": "m",
+    "velocity": "m/s",
+    "acceleration": "m/s^2",
+    "pressure": "Pa",
+}
 STRAIN = {"strain": "m/m", "strain_rate": "1/s"}
 
 #: What is asked of the solver for each of `STRAIN`.
@@ -69,6 +74,10 @@ BAND = 2.5
 #: above the highest frequency of the mesh. (The three pulses at a frequency of
 #: 1 / `BAND` of the highest have 0.08 or less.)
 LEAKAGE = 0.1
+
+#: The quality factors hold from the middle frequency, which is the mesh's
+#: highest over `BAND`, over this number to it times this number.
+SPREAD = 10.0
 
 
 def _ricker(t, f):
@@ -145,7 +154,7 @@ def source(
     moment_tensor : sequence of 6 floats, optional
         ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` with r up, t south, p east,
         in N·m for each m of the line. An explosion is
-        ``(m, m, m, 0, 0, 0)``.
+        ``(m, m, m, 0, 0, 0)``, the only source there can be in a fluid.
     source_time_function : str or callable, default "ricker"
         What the force or moment is multiplied with: ``"ricker"`` (a Ricker
         wavelet), ``"gaussian"`` (a bell), both with their peak of 1 at time
@@ -354,7 +363,8 @@ def _in_section(s: Source, azimuth: float) -> list[float]:
         e * f_east + n * f_north,
         -n * f_east + e * f_north,
         f_up,
-        e * e * pp + 2 * e * n * en + n * n * tt,
+        # (so that an explosion stays one, whatever the azimuth)
+        tt + e * e * (pp - tt) + 2 * e * n * en,
         rr,
         e * ez + n * nz,
         e * n * (tt - pp) + (e * e - n * n) * en,
@@ -381,7 +391,7 @@ class _Plan:
     needs: dict
 
 
-def _station_terms(receivers: pd.DataFrame, sh: bool, prefix: str):
+def _station_terms(receivers: pd.DataFrame, sh: bool, prefix: str, pressure: bool):
     """The rows of motion of a table of receivers, and what labels them."""
     require_columns(receivers, ["x", "depth"], "receivers")
     x, depth = (receivers[c].to_numpy(dtype=np.float64) for c in ("x", "depth"))
@@ -395,7 +405,10 @@ def _station_terms(receivers: pd.DataFrame, sh: bool, prefix: str):
     }
     given = {c: receivers[c].astype(str).tolist() for c in codes if c in receivers}
     codes |= given
-    ways = {"Y": (0, 1, 0)} if sh else {"Z": (0, 0, 1), "X": (1, 0, 0)}
+    if pressure:
+        ways = {"H": (1, 0, 0)}
+    else:
+        ways = {"Y": (0, 1, 0)} if sh else {"Z": (0, 0, 1), "X": (1, 0, 0)}
     m = len(ways)
     terms = np.empty((n * m, 5))
     terms[:, 0], terms[:, 1] = np.repeat(x, m), np.repeat(-depth, m)
@@ -462,6 +475,7 @@ def _plan(
     sampling_rate: float | None,
     absorbing: Sequence[str] | None,
     azimuth: float | None,
+    reference_frequency: float | None,
     channel_prefix: str | None,
 ) -> _Plan:
     waves = DEFAULTS.value("waves", waves)
@@ -479,6 +493,15 @@ def _plan(
         raise ValueError(f"channel_prefix: must be 2 characters, got {prefix!r}")
     duration = positive("duration", duration)
     fmax = mesh.max_frequency
+    middle = fmax / BAND
+    reference = middle
+    if reference_frequency is not None:
+        reference = positive("reference_frequency", reference_frequency)
+    if not middle / SPREAD <= reference <= middle * SPREAD:
+        raise ValueError(
+            "reference_frequency: must be where the quality factors hold, from "
+            f"{middle / SPREAD:g} to {middle * SPREAD:g} Hz, got {reference:g}"
+        )
     rate = 10 * fmax
     if sampling_rate is not None:
         rate = positive("sampling_rate", sampling_rate)
@@ -526,7 +549,10 @@ def _plan(
         }
         attrs = {"gauge_length": receivers.gauge_length}
     else:
-        terms, offsets, coords = _station_terms(receivers, sh, prefix)
+        pressure = quantity == "pressure"
+        if sh and pressure:
+            raise ValueError("quantity: SH waves have no pressure")
+        terms, offsets, coords = _station_terms(receivers, sh, prefix, pressure)
         dims, attrs = ("seed_id", "time"), {}
     attrs |= {"data_type": quantity, "data_units": units[quantity]}
 
@@ -553,6 +579,7 @@ def _plan(
             "dt": dt,
             "every": every,
             "absorbing": [e in edges for e in EDGES],
+            "band": [middle / SPREAD, middle * SPREAD, reference],
         },
         start=-before / rate,
         rate=rate,
@@ -583,6 +610,7 @@ def requirements(
     sampling_rate: float | None = None,
     absorbing: Sequence[str] | None = None,
     azimuth: float | None = None,
+    reference_frequency: float | None = None,
 ) -> dict:
     """
     What a run of `simulate()` with the same arguments takes.
@@ -605,6 +633,8 @@ def requirements(
         The edges that let waves out.
     azimuth : float, optional
         The direction of x (degrees clockwise from north).
+    reference_frequency : float, optional
+        Where the velocities hold (Hz).
 
     Returns
     -------
@@ -629,6 +659,7 @@ def requirements(
         sampling_rate=sampling_rate,
         absorbing=absorbing,
         azimuth=azimuth,
+        reference_frequency=reference_frequency,
         channel_prefix=None,
     )
     return plan.needs
@@ -645,6 +676,7 @@ def simulate(
     sampling_rate: float | None = None,
     absorbing: Sequence[str] | None = None,
     azimuth: float | None = None,
+    reference_frequency: float | None = None,
     time=None,
     channel_prefix: str | None = None,
     max_memory: float | None = None,
@@ -670,13 +702,15 @@ def simulate(
         End of the record (s after time 0).
     quantity : str, optional
         At receivers ``"velocity"`` (m/s, the default), ``"displacement"``
-        (m) or ``"acceleration"`` (m/s²); along a cable ``"strain_rate"``
+        (m), ``"acceleration"`` (m/s²) or, in a fluid, ``"pressure"`` (Pa,
+        positive where it is squeezed; channel ``H``); along a cable ``"strain_rate"``
         (1/s, the default) or ``"strain"``, positive where it gets longer.
     waves : str, default "P-SV"
         ``"P-SV"``: P and S waves that move in the section, channels ending
         in ``Z`` (up) and ``X`` (along the section). ``"SH"``: S waves that
         move across it, channel ``Y``, 90° anticlockwise of x seen from
-        above. Each takes its own part of a source.
+        above. Each takes its own part of a source. A fluid carries no SH
+        waves.
     sampling_rate : float, optional
         Samples per second (Hz); 10 times the mesh's highest frequency if
         None. The time step divides it.
@@ -688,6 +722,12 @@ def simulate(
     azimuth : float, default 90.0
         The direction of x (degrees clockwise from north), for the forces and
         moment tensors.
+    reference_frequency : float, optional
+        The frequency (Hz) at which waves have the velocities of a model with
+        ``qp`` and ``qs``, as attenuation makes the high frequencies faster.
+        The default is the mesh's highest frequency over 2.5, the usual peak
+        of a source. The quality factors hold from a tenth of that to ten
+        times it.
     time : datetime-like, default "1970-01-01"
         The time of the sources' time 0 (UTC): text or a `datetime64`.
     channel_prefix : str, default "XX"
@@ -741,6 +781,7 @@ def simulate(
         sampling_rate=sampling_rate,
         absorbing=absorbing,
         azimuth=azimuth,
+        reference_frequency=reference_frequency,
         channel_prefix=channel_prefix,
     )
     needs = plan.needs

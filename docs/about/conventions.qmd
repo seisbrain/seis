@@ -20,6 +20,7 @@ Each rule says what it applies to, gives an example and names the code that impl
 | Stress | Pa | stress drop | | `seis.source.source_parameters` |
 | Frequency | Hz | keywords and arrays | `freqmin=0.5` | |
 | Force | N | point forces | | |
+| Pressure | Pa, positive where a fluid is squeezed | in fluids | `quantity="pressure"` | `seis.simulate.specfem2d.simulate` |
 | Line force, line moment | N/m, N·m/m: per metre of the line | sources across a section | `source(0.0, 20.0, force=[0.0, 0.0, -1e4])` | `seis.simulate.specfem2d.source` |
 | Strain, strain rate | m/m, 1/s, positive where the ground or cable gets longer | along a cable | `quantity="strain"` | `seis.simulate.specfem2d.simulate` |
 | Ground motion | m, m/s, m/s² | instrument-corrected waveforms (the attr `data_units` of a patch) and peak ground motion | `velocity = patch.remove_response(inv, output="VEL")` (m/s) | `seis.source.peak_ground_motion` |

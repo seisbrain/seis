@@ -1,5 +1,6 @@
 //! Waves in a vertical section by spectral elements, as SPECFEM2D computes
-//! them: P-SV and SH waves in solids, with absorbing edges and a free surface.
+//! them: P-SV and SH waves in solids, fluids coupled to them, attenuation,
+//! absorbing edges and a free surface over topography.
 //!
 //! SPECFEM2D 8.1.0, main historical authors Dimitri Komatitsch and Jeroen
 //! Tromp, CNRS, France and Princeton University, USA (and many others, see
@@ -25,6 +26,7 @@
 //! * [`Mesh`]: elements between a flat bottom and the topography.
 //! * [`simulate`]: the motion at places of a mesh from sources in it.
 
+pub mod attenuation;
 pub mod gll;
 pub mod mesh;
 mod run;
@@ -32,6 +34,7 @@ mod solver;
 
 pub use mesh::{Material, Mesh, Place, Side};
 pub use run::{MAX_STEPS, MAX_VALUES, Probe, Quantity, Settings, Source, memory, simulate};
+pub use solver::Band;
 
 /// Errors of this crate.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -45,6 +48,9 @@ pub enum Error {
     /// A source or a receiver is where it cannot be.
     #[error("{0}")]
     Place(String),
+    /// Quality factors that no Zener bodies give.
+    #[error("{0}")]
+    Attenuation(String),
     /// The motion grew without bound.
     #[error("the simulation became unstable at {time} s: the time step of {step} s is too long")]
     Unstable {
@@ -63,6 +69,6 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Waves {
     /// P and SV waves, moving in the section.
     Psv,
-    /// SH waves, moving across it.
+    /// SH waves, moving across it. Fluids do not carry them.
     Sh,
 }

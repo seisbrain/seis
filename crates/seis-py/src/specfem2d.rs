@@ -4,19 +4,22 @@
 //! A mesh is given as the ``x`` and ``z`` (up) of its corners (float64,
 //! ``(nz + 1, nx + 1)``, from the bottom up), the index of each element's
 //! material (int64, ``(nz, nx)``, -1 for a cavity) and the columns of the
-//! materials; ``check_mesh`` checks it and measures it. ``simulate`` runs.
+//! materials (a ``vs`` of 0 is a fluid, a quality factor of inf no
+//! attenuation); ``check_mesh`` checks it and measures it. ``simulate`` runs.
 //! Sources are rows of x, z, the three parts of a force (x, y, z) and the
 //! five of a moment tensor (xx, zz, xz, xy, yz), with a row of ``series``
 //! each. A trace adds the motion at the rows
 //! ``offsets[k]:offsets[k + 1]`` of ``terms``: x, z and a direction
-//! (x, y, z). The mesh is copied (it is checked and turned), ``series`` is
+//! (x, y, z), whose first number weighs a pressure. ``band`` is the lowest
+//! and highest frequency of the quality factors and the one of the
+//! velocities (Hz). The mesh is copied (it is checked and turned), ``series`` is
 //! read in place, and the output is a Rust array moved into numpy.
 
 use numpy::ndarray::{Array, ArrayView2};
 use numpy::{Ix1, Ix2, PyReadonlyArray};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use seis_specfem2d::{Material, Mesh, Probe, Quantity, Settings, Source, Waves};
+use seis_specfem2d::{Band, Material, Mesh, Probe, Quantity, Settings, Source, Waves};
 use seis_specfem2d::{memory, simulate};
 
 use crate::common::{
@@ -33,7 +36,7 @@ fn mesh(
     x: &Bound<'_, PyAny>,
     z: &Bound<'_, PyAny>,
     material: &Bound<'_, PyAny>,
-    materials: [&Bound<'_, PyAny>; 3],
+    materials: [&Bound<'_, PyAny>; 5],
 ) -> PyResult<Mesh> {
     let (x, z): (PyReadonlyArray<f64, Ix2>, PyReadonlyArray<f64, Ix2>) =
         (array_arg(x, "x")?, array_arg(z, "z")?);
@@ -60,20 +63,28 @@ fn mesh(
         let a: PyReadonlyArray<f64, Ix1> = array_arg(obj, name)?;
         Ok(slice(view(&a, name)?, name)?.into_owned())
     };
-    let [vp, vs, density] = materials;
-    let (vp, vs, density) = (
-        column(vp, "vp")?,
-        column(vs, "vs")?,
-        column(density, "density")?,
-    );
-    if vs.len() != vp.len() || density.len() != vp.len() {
-        return Err(value_error("vp, vs and density: must have the same length"));
+    const NAMES: [&str; 5] = ["vp", "vs", "density", "qp", "qs"];
+    let mut columns = [const { Vec::new() }; 5];
+    for (k, obj) in materials.into_iter().enumerate() {
+        columns[k] = column(obj, NAMES[k])?;
+        if columns[k].len() != columns[0].len() {
+            return Err(value_error(format!(
+                "{}: must have the same length",
+                NAMES.join(", ")
+            )));
+        }
     }
-    let materials = vp
-        .into_iter()
-        .zip(vs)
-        .zip(density)
-        .map(|((vp, vs), density)| Material { vp, vs, density })
+    let materials = (0..columns[0].len())
+        .map(|k| {
+            let [vp, vs, density, qp, qs] = std::array::from_fn(|c| columns[c][k]);
+            Material {
+                vp,
+                vs,
+                density,
+                qp,
+                qs,
+            }
+        })
         .collect();
     let corners = x.iter().zip(&z).map(|(&x, &z)| [x, z]).collect();
     Mesh::new(nx, nz, corners, cell.iter().copied().collect(), materials).map_err(value_error)
@@ -107,7 +118,7 @@ fn waves(sh: bool) -> Waves {
 /// side of an element is one wavelength of its S waves) and ``memory``
 /// (bytes in motion, without time functions and output).
 #[pyfunction]
-#[pyo3(signature = (x, z, material, vp, vs, density, *, sh=false))]
+#[pyo3(signature = (x, z, material, vp, vs, density, qp, qs, *, sh=false))]
 #[allow(clippy::too_many_arguments)]
 fn check_mesh<'py>(
     py: Python<'py>,
@@ -117,9 +128,11 @@ fn check_mesh<'py>(
     vp: &Bound<'py, PyAny>,
     vs: &Bound<'py, PyAny>,
     density: &Bound<'py, PyAny>,
+    qp: &Bound<'py, PyAny>,
+    qs: &Bound<'py, PyAny>,
     sh: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let mesh = mesh(x, z, material, [vp, vs, density])?;
+    let mesh = mesh(x, z, material, [vp, vs, density, qp, qs])?;
     let cols = Columns::new(py);
     cols.put_value("elements", mesh.elements().count())?
         .put_value("points", mesh.n_points())?
@@ -132,8 +145,8 @@ fn check_mesh<'py>(
 /// Run a simulation. Returns a dict of ``data``, ``(traces, samples)``.
 #[pyfunction(name = "simulate")]
 #[pyo3(signature = (
-    x, z, material, vp, vs, density, sources, series, terms, offsets, *, quantity, sh, dt,
-    every, absorbing, _debug_input_addresses=false
+    x, z, material, vp, vs, density, qp, qs, sources, series, terms, offsets, *, quantity, sh,
+    dt, every, absorbing, band, _debug_input_addresses=false
 ))]
 #[allow(clippy::too_many_arguments)]
 fn simulate_py<'py>(
@@ -144,6 +157,8 @@ fn simulate_py<'py>(
     vp: &Bound<'py, PyAny>,
     vs: &Bound<'py, PyAny>,
     density: &Bound<'py, PyAny>,
+    qp: &Bound<'py, PyAny>,
+    qs: &Bound<'py, PyAny>,
     sources: &Bound<'py, PyAny>,
     series: &Bound<'py, PyAny>,
     terms: &Bound<'py, PyAny>,
@@ -153,13 +168,15 @@ fn simulate_py<'py>(
     dt: f64,
     every: i64,
     absorbing: [bool; 4],
+    band: [f64; 3],
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let mesh = mesh(x, z, material, [vp, vs, density])?;
+    let mesh = mesh(x, z, material, [vp, vs, density, qp, qs])?;
     let quantity = match quantity {
         "displacement" => Quantity::Displacement,
         "velocity" => Quantity::Velocity,
         "acceleration" => Quantity::Acceleration,
+        "pressure" => Quantity::Pressure,
         other => return Err(value_error(format!("quantity: unknown {other:?}"))),
     };
     let sources: PyReadonlyArray<f64, Ix2> = array_arg(sources, "sources")?;
@@ -203,6 +220,11 @@ fn simulate_py<'py>(
         steps,
         every: count("every", every)?,
         absorbing,
+        band: Band {
+            low: band[0],
+            high: band[1],
+            reference: band[2],
+        },
     };
     let data = detach(py, || {
         simulate(&mesh, &sources, series, &probes, quantity, &settings)

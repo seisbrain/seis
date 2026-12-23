@@ -2,23 +2,46 @@
 
 use proptest::prelude::*;
 use seis_specfem2d::mesh::VOID;
-use seis_specfem2d::{Error, Material, Mesh, Probe, Quantity, Settings, Source, Waves, simulate};
+use seis_specfem2d::{
+    Band, Error, Material, Mesh, Probe, Quantity, Settings, Source, Waves, simulate,
+};
 use seis_testsupport::on_threads;
 
 const ROCK: Material = Material {
     vp: 3000.0,
     vs: 1700.0,
     density: 2300.0,
+    qp: f64::INFINITY,
+    qs: f64::INFINITY,
 };
 const SOIL: Material = Material {
     vp: 1500.0,
     vs: 700.0,
     density: 1900.0,
+    qp: f64::INFINITY,
+    qs: f64::INFINITY,
+};
+
+const BAND: Band = Band {
+    low: 0.5,
+    high: 50.0,
+    reference: 5.0,
+};
+
+const WATER: Material = Material {
+    vp: 1500.0,
+    vs: 0.0,
+    density: 1000.0,
+    ..ROCK
 };
 
 /// 100 m elements, inner corners moved by up to `warp` m, with soil on top
 /// and maybe a cavity.
 fn mesh(nx: usize, nz: usize, warp: f64, cavity: bool) -> Mesh {
+    mesh_of(nx, nz, warp, cavity, ROCK, SOIL)
+}
+
+fn mesh_of(nx: usize, nz: usize, warp: f64, cavity: bool, below: Material, top: Material) -> Mesh {
     let mut corners = Vec::new();
     for iz in 0..=nz {
         for ix in 0..=nx {
@@ -36,7 +59,7 @@ fn mesh(nx: usize, nz: usize, warp: f64, cavity: bool) -> Mesh {
     if cavity {
         cell[(nz / 2) * nx + nx / 2] = VOID;
     }
-    Mesh::new(nx, nz, corners, cell, vec![ROCK, SOIL]).unwrap()
+    Mesh::new(nx, nz, corners, cell, vec![below, top]).unwrap()
 }
 
 fn settings(waves: Waves, steps: usize) -> Settings {
@@ -46,6 +69,7 @@ fn settings(waves: Waves, steps: usize) -> Settings {
         steps,
         every: 1,
         absorbing: [true, true, true, false],
+        band: BAND,
     }
 }
 
@@ -105,6 +129,100 @@ fn source_and_receiver_can_be_swapped() {
     }
 }
 
+/// Water over rock, both with attenuation.
+fn sea() -> Mesh {
+    let rock = Material {
+        qp: 60.0,
+        qs: 30.0,
+        ..ROCK
+    };
+    let water = Material { qp: 90.0, ..WATER };
+    mesh_of(12, 8, 12.0, true, rock, water)
+}
+
+#[test]
+fn a_shot_in_water_and_a_push_on_rock_can_be_swapped() {
+    // the pressure of a force and the motion of an explosion: with
+    // p = -kappa div u, an explosion of rate g gives the velocity that a
+    // force g gives as minus the pressure over the modulus, and the
+    // attenuating modulus is part of both
+    let explosion = |at: [f64; 2]| Source {
+        moment: [1.0, 1.0, 0.0, 0.0, 0.0],
+        ..push(at[0], at[1], [0.0; 3])
+    };
+    let run = |m: &Mesh, s: Source, r: Probe, q| {
+        let out = settings(Waves::Psv, 1200);
+        simulate(m, &[s], &pulse(1200), &[r], q, &out).unwrap()
+    };
+    let (wet, dry) = ([410.0, 755.0], [930.0, 310.0]);
+    let m = mesh_of(12, 8, 12.0, true, ROCK, WATER);
+    let there = run(
+        &m,
+        explosion(wet),
+        read(dry[0], dry[1], [0.6, 0.0, 0.8]),
+        Quantity::Displacement,
+    );
+    let back = run(
+        &m,
+        push(dry[0], dry[1], [0.6, 0.0, 0.8]),
+        read(wet[0], wet[1], [1.0; 3]),
+        Quantity::Pressure,
+    );
+    let kappa = WATER.density * WATER.vp * WATER.vp;
+    // div u = -p / kappa
+    let back: Vec<f64> = back.iter().map(|p| -p / kappa).collect();
+    assert!(off(&there, &back) < 1e-11, "{}", off(&there, &back));
+    // from rock to rock through water that relaxes, to rounding
+    let m = sea();
+    let (a, b) = ([330.0, 410.0], [940.0, 520.0]);
+    let x = [1.0, 0.0, 0.0];
+    let z = [0.0, 0.0, 1.0];
+    let one = run(
+        &m,
+        push(a[0], a[1], x),
+        read(b[0], b[1], z),
+        Quantity::Displacement,
+    );
+    let two = run(
+        &m,
+        push(b[0], b[1], z),
+        read(a[0], a[1], x),
+        Quantity::Displacement,
+    );
+    assert!(off(&one, &two) < 1e-10, "{}", off(&one, &two));
+}
+
+#[test]
+fn water_stays_calm_on_top_and_takes_no_shear() {
+    let m = mesh_of(12, 8, 0.0, false, ROCK, WATER);
+    let s = settings(Waves::Psv, 900);
+    let shot = Source {
+        moment: [1.0, 1.0, 0.0, 0.0, 0.0],
+        ..push(510.0, 740.0, [0.0; 3])
+    };
+    let go = |r: Probe, q| simulate(&m, std::slice::from_ref(&shot), &pulse(900), &[r], q, &s);
+    let peak = |v: Vec<f64>| v.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let inside = peak(go(read(700.0, 750.0, [1.0; 3]), Quantity::Pressure).unwrap());
+    let top = peak(go(read(700.0, 800.0, [1.0; 3]), Quantity::Pressure).unwrap());
+    assert!(inside > 0.0 && top == 0.0, "{inside} {top}");
+    // no pressure in rock, no shear source in water, none across it
+    assert!(go(read(700.0, 350.0, [1.0; 3]), Quantity::Pressure).is_err());
+    for bad in [
+        push(510.0, 740.0, [0.0, 0.0, 1.0]),
+        Source {
+            moment: [1.0, 0.5, 0.0, 0.0, 0.0],
+            ..shot.clone()
+        },
+        Source {
+            moment: [1.0, 1.0, 0.1, 0.0, 0.0],
+            ..shot.clone()
+        },
+    ] {
+        let r = read(700.0, 350.0, [1.0; 3]);
+        assert!(simulate(&m, &[bad], &pulse(900), &[r], Quantity::Velocity, &s).is_err());
+    }
+}
+
 #[test]
 fn nothing_is_gained_or_lost_between_free_edges() {
     // a force that ends leaves the closed block with a steady mean motion:
@@ -123,7 +241,8 @@ fn nothing_is_gained_or_lost_between_free_edges() {
         .map(|(i, j)| read(50.0 * i as f64, 50.0 * j as f64, [0.0, 1.0, 0.0]))
         .filter(|p| {
             // the corners were moved, so an edge point may be just outside
-            m.locate(p.terms[0].0[0], p.terms[0].0[1]).is_some()
+            m.locate(p.terms[0].0[0], p.terms[0].0[1], |_| true)
+                .is_some()
         })
         .collect();
     let v = simulate(
@@ -158,31 +277,41 @@ fn nothing_is_gained_or_lost_between_free_edges() {
 
 #[test]
 fn the_same_bits_for_any_number_of_threads() {
-    let m = mesh(70, 6, 10.0, true);
-    for waves in [Waves::Psv, Waves::Sh] {
-        let force = match waves {
-            Waves::Psv => [0.3, 0.0, 1.0],
-            Waves::Sh => [0.0, 1.0, 0.0],
-        };
-        let probes: Vec<Probe> = (0..300)
-            .map(|k| read(20.0 * f64::from(k), 555.0, [0.5, 1.0, 1.0]))
-            .collect();
-        let go = |n| {
-            on_threads(n, || {
-                simulate(
-                    &m,
-                    &[push(3210.0, 300.0, force)],
-                    &pulse(400),
-                    &probes,
-                    Quantity::Velocity,
-                    &settings(waves, 400),
-                )
-                .unwrap()
-            })
-        };
-        let one = go(1);
-        assert!(one.iter().any(|v| *v != 0.0));
-        assert!(go(4) == one && go(7) == one);
+    let wet = Material { qp: 90.0, ..WATER };
+    let rock = Material {
+        qp: 60.0,
+        qs: 30.0,
+        ..ROCK
+    };
+    for m in [
+        mesh(70, 6, 10.0, true),
+        mesh_of(70, 6, 10.0, true, rock, wet),
+    ] {
+        for waves in [Waves::Psv, Waves::Sh] {
+            let force = match waves {
+                Waves::Psv => [0.3, 0.0, 1.0],
+                Waves::Sh => [0.0, 1.0, 0.0],
+            };
+            let probes: Vec<Probe> = (0..300)
+                .map(|k| read(20.0 * f64::from(k), 455.0, [0.5, 1.0, 1.0]))
+                .collect();
+            let go = |n| {
+                on_threads(n, || {
+                    simulate(
+                        &m,
+                        &[push(3210.0, 300.0, force)],
+                        &pulse(400),
+                        &probes,
+                        Quantity::Velocity,
+                        &settings(waves, 400),
+                    )
+                    .unwrap()
+                })
+            };
+            let one = go(1);
+            assert!(one.iter().any(|v| *v != 0.0));
+            assert!(go(4) == one && go(7) == one);
+        }
     }
 }
 

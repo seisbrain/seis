@@ -255,7 +255,7 @@ def _arguments() -> tuple[list, dict]:
     terms = np.array([[700.0, 0.0, 0, 0, 1.0], [900.0, -5.0, 1.0, 0, 0]])
     keys = {
         "quantity": "velocity", "sh": False, "dt": 1e-3, "every": 1,
-        "absorbing": [True, True, True, False],
+        "absorbing": [True, True, True, False], "band": [0.4, 40.0, 4.0],
     }  # fmt: skip
     return [*m._arrays(), sources, series, terms, np.array([0, 1, 2])], keys
 
@@ -263,7 +263,7 @@ def _arguments() -> tuple[list, dict]:
 def test_the_time_functions_are_not_copied():
     args, keys = _arguments()
     out = binding.simulate(*args, **keys, _debug_input_addresses=True)
-    series = args[7]
+    series = args[9]
     assert out["_input_addresses"]["series"] == series.__array_interface__["data"][0]
 
 
@@ -272,15 +272,17 @@ def test_the_time_functions_are_not_copied():
     [
         (0, np.zeros((2, 2)), "x: must have shape"),
         (2, np.zeros((8, 20)), "material: must have dtype int64"),
-        (3, np.ones(1), "vp, vs and density: must have the same length"),
-        (6, np.zeros((1, 9)), "sources: must have 10 columns"),
-        (7, np.zeros((2, 60)), "series: must be contiguous with a row"),
-        (7, np.full((1, 60), np.nan), "source time functions"),
-        (8, np.zeros((2, 4)), "terms: must have 5 columns"),
-        (9, np.array([0, 1, 5]), "offsets"),
+        (3, np.ones(1), "vp, vs, density, qp, qs: must have the same length"),
+        (8, np.zeros((1, 9)), "sources: must have 10 columns"),
+        (9, np.zeros((2, 60)), "series: must be contiguous with a row"),
+        (9, np.full((1, 60), np.nan), "source time functions"),
+        (10, np.zeros((2, 4)), "terms: must have 5 columns"),
+        (11, np.array([0, 1, 5]), "offsets"),
         ("quantity", "strain", "quantity: unknown"),
         ("every", 0, "every: must be positive"),
         ("dt", 1.0, "dt: must be at most"),
+        ("band", [2.0, 1.0, 1.5], "band high: must be above"),
+        ("band", [1.0, 2.0, 0.0], "reference frequency: "),
     ],
 )
 def test_the_binding_checks_its_input(where, value, message):
@@ -322,3 +324,62 @@ def test_results_do_not_depend_on_the_threads():
     }  # fmt: skip
     assert len(digests) == 1
     assert len(digests.pop().split()) == 3
+
+
+def sea(**quality) -> sf2.Mesh:
+    model = pd.DataFrame(
+        {"depth": [0.0, 200.0], "vp": [1500.0, 3000.0], "vs": [0.0, 1700.0]}
+    ).assign(density=[1000.0, 2300.0], **quality)
+    return sf2.mesh(sf2.section(model, x=(0.0, 1500.0), bottom=800.0), max_frequency=10)
+
+
+def test_water():
+    mesh = sea()
+    # rows as high as the slowest wave of each layer needs
+    rows = -np.diff(-mesh.depth[:, 0])
+    assert rows[0] == 100.0 and rows[-1] == pytest.approx(600 / 6)
+    receivers = pd.DataFrame({"x": [900.0], "depth": [50.0]})
+    # an explosion is one along any azimuth
+    shot = sf2.source(500.0, 60.0, moment_tensor=[1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
+    keys = {"duration": 0.5, "quantity": "pressure"}
+    one, two = (
+        sf2.simulate(mesh, shot, receivers, azimuth=a, **keys) for a in (90, 37)
+    )
+    np.testing.assert_array_equal(one.data, two.data)
+    assert one.shape[0] == 1 and one.attrs["data_units"] == "Pa"
+    assert one.attrs["data_type"] == "pressure"
+    push = sf2.source(500.0, 60.0, force=[0.0, 0.0, 1.0])
+    with pytest.raises(ValueError, match="only an explosion"):
+        sf2.simulate(mesh, push, receivers, **keys)
+    with pytest.raises(ValueError, match="pressure is recorded in fluids"):
+        sf2.simulate(mesh, shot, receivers.assign(depth=500.0), **keys)
+    with pytest.raises(ValueError, match="SH waves have no pressure"):
+        sf2.simulate(
+            mesh,
+            shot.__class__(**{**shot.__dict__, "force": np.ones(3)}),
+            receivers,
+            waves="SH",
+            **keys,
+        )
+
+
+def test_quality_factors():
+    lossy = sea(qp=[np.inf, 80.0], qs=[np.inf, 40.0])
+    assert lossy.materials["qs"].tolist() == [np.inf, 40.0]
+    assert lossy.check()["memory"] > sea().check()["memory"]
+    receivers = pd.DataFrame({"x": [900.0], "depth": [500.0]})
+    push = sf2.source(500.0, 500.0, force=[0.0, 0.0, 1.0])
+    default = sf2.simulate(lossy, push, receivers, duration=0.5).data
+    # the velocities hold at 10 Hz / 2.5
+    same = sf2.simulate(lossy, push, receivers, duration=0.5, reference_frequency=4.0)
+    np.testing.assert_array_equal(default, same.data)
+    other = sf2.simulate(lossy, push, receivers, duration=0.5, reference_frequency=20.0)
+    assert np.abs(other.data - default).max() > 0.01 * np.abs(default).max()
+    with pytest.raises(ValueError, match="reference_frequency: must be where"):
+        sf2.simulate(lossy, push, receivers, duration=0.5, reference_frequency=50.0)
+    with pytest.raises(ValueError, match="too high for qs"):
+        bad = sea(qp=[np.inf, 500.0], qs=[np.inf, 40.0])
+        sf2.simulate(bad, push, receivers, duration=0.5)
+    with pytest.raises(ValueError, match="too low for 3 Zener bodies"):
+        bad = sea(qp=[np.inf, 0.5], qs=[np.inf, 0.5])
+        sf2.simulate(bad, push, receivers, duration=0.5)

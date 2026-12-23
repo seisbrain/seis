@@ -67,6 +67,27 @@ strain_rate.dims, strain_rate.attrs["data_units"]
 
 Strain is positive where the cable gets longer. `quantity="strain"` gives strain instead of its rate.
 
+## Water and attenuation
+
+A layer of water has a `vs` of 0, in a table of your own. The columns `qp` and `qs` damp the waves; `inf` is no attenuation.
+
+```{python}
+sea = pd.DataFrame({
+    "depth": [0.0, 200.0],         # m
+    "vp": [1500.0, 3000.0],        # m/s
+    "vs": [0.0, 1700.0],           # m/s
+    "density": [1000.0, 2300.0],   # kg/m³
+    "qp": [np.inf, 80.0],
+    "qs": [np.inf, 40.0],
+})
+sea_mesh = sf2.mesh(sf2.section(sea, x=(-1200.0, 2300.0), bottom=1500.0), max_frequency=20.0)
+hydrophones = pd.DataFrame({"x": [500.0, 1000.0], "depth": 150.0})
+pressure = sf2.simulate(sea_mesh, shot, hydrophones, duration=1.2, quantity="pressure")
+pressure.shape, pressure.attrs["data_units"]
+```
+
+Pressure (Pa) is positive where the water is squeezed. In water only an explosion can act, and SH waves do not enter it. With attenuation, waves of a high frequency are faster: the velocities of the model hold at `reference_frequency`, by default `max_frequency / 2.5`, and the quality factors from a tenth of that to ten times it.
+
 ## Choose the mesh
 
 `max_frequency` sets the size of the elements, and with it the cost: twice the frequency takes four times the elements and twice the steps. The pulses of `source()` peak at `max_frequency / 2.5` unless you give a lower `frequency`.
@@ -79,6 +100,8 @@ Strain is positive where the cable gets longer. `quantity="strain"` gives strain
 | 3 | 0.1 % (0.2 %) | 0.06 % |
 
 : Error against the exact motion of a half-space, for elements per shortest S wavelength at `max_frequency`: the median of 25 places of the source in its element. {tbl-colwidths="[34,33,33]"}
+
+Pressure in water needs smaller elements: with the default its error is 1.6 to 3 % at 500 to 1500 m, with 3 elements per wavelength 0.4 to 0.8 %.
 
 The largest errors are those of an explosion or moment tensor exactly on the upright side of an element (`mesh.x` has the corners); move it, or take smaller elements.
 

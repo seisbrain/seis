@@ -6,7 +6,7 @@ Both do the same sums, in another order, so in double precision they differ
 by rounding alone. That grows with the number of steps; it is 1e-14 to 1e-13
 of the largest value in these runs, and `TOLERANCE` leaves it a factor of ten.
 SPECFEM2D must be built with ``--enable-double-precision``
-(``scripts/build_reference.sh`` does): in single precision it is 1e-6 off.
+(``scripts/build_reference.sh`` does): in single precision it differs much more.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from shared import requires_reference
 
 import seis.simulate.specfem2d as sf2
 from seis.core import velocity
+from seis.exceptions import ProgramError
 from seis.test.reference import specfem2d as reference
 
 pytestmark = requires_reference("xmeshfem2D", "xspecfem2D")
@@ -47,12 +48,18 @@ def bent(mesh: sf2.Mesh, by: float) -> sf2.Mesh:
     return sf2.Mesh(x, depth, mesh.material, mesh.materials, mesh.max_frequency)
 
 
-def compare(mesh, sources, *, waves="P-SV", quantity="velocity", **more):
+def compare(
+    mesh, sources, *, waves="P-SV", quantity="velocity", receivers=None, **more
+):
     """The largest difference of a channel over the largest value, and the
     channels of seis."""
-    receivers = pd.DataFrame(
-        {"x": [-450.0, 700.0, 1510.0, 3333.0], "depth": [30.0, 420.0, 990.0, 1900.0]}
-    )
+    if receivers is None:
+        receivers = pd.DataFrame(
+            {
+                "x": [-450.0, 700.0, 1510.0, 3333.0],
+                "depth": [30.0, 420.0, 990.0, 1900.0],
+            }
+        )
     keys = {"duration": 2.0, "sampling_rate": 100.0, "waves": waves}
     ours = [
         sf2.source(s["x"], s["depth"], frequency=FREQUENCY, **_push(s, waves))
@@ -76,6 +83,8 @@ def compare(mesh, sources, *, waves="P-SV", quantity="velocity", **more):
     )
     every = (needs["steps"] - 1) // (needs["samples"] - 1)
     names = ("y",) if waves == "SH" else ("z", "x")
+    if quantity == "pressure":
+        names = ("p",)
     want = np.stack([theirs[n][:, ::every] for n in names], axis=1)
     want = want.reshape(patch.shape)
     assert np.abs(want).max(axis=1).min() > 0
@@ -85,6 +94,8 @@ def compare(mesh, sources, *, waves="P-SV", quantity="velocity", **more):
 def _push(s: dict, waves: str) -> dict:
     if waves == "SH":
         return {"force": [0.0, s["force"], 0.0]}
+    if "explosion" in s:
+        return {"moment_tensor": [s["explosion"]] * 3 + [0.0] * 3}
     if "force" in s:
         return {"force": [s["force"][0], 0.0, s["force"][1]]}
     xx, zz, xz = s["moment"]
@@ -133,3 +144,83 @@ def test_edges(absorbing):
 def test_sh_waves():
     source = {"x": 1111.0, "depth": 333.0, "force": 2.0}
     assert compare(layered(), [source], waves="SH") < TOLERANCE
+
+
+def sea(**quality) -> sf2.Mesh:
+    """400 m of water over two layers of rock."""
+    model = pd.DataFrame(
+        {
+            "depth": [0.0, 400.0, 1100.0],
+            "vp": [1500.0, 3000.0, 4000.0],
+            "vs": [0.0, 1700.0, 2300.0],
+            "density": [1000.0, 2300.0, 2600.0],
+            **quality,
+        }
+    )
+    section = sf2.section(model, x=(-500.0, 3500.0), bottom=2000.0)
+    return sf2.mesh(section, max_frequency=10.0)
+
+
+SHOT = {"x": 1111.0, "depth": 133.0, "explosion": 1.0}
+IN_WATER = pd.DataFrame({"x": [-450.0, 700.0, 1510.0], "depth": [30.0, 220.0, 390.0]})
+
+
+@pytest.mark.parametrize("quantity", ["displacement", "velocity", "acceleration"])
+@pytest.mark.parametrize(
+    "source", [SHOT, FORCE | {"depth": 633.0}], ids=["shot", "force"]
+)
+def test_water_over_rock(source, quantity):
+    assert compare(sea(), [source], quantity=quantity) < TOLERANCE
+
+
+def test_pressure():
+    off = compare(sea(), [SHOT], quantity="pressure", receivers=IN_WATER)
+    assert off < TOLERANCE
+
+
+def test_an_uneven_sea_floor():
+    mesh = bent(sea(), 12.0)
+    # (the surface of the water stays level)
+    depth = np.vstack([0 * mesh.depth[:1], mesh.depth[1:]])
+    mesh = sf2.Mesh(mesh.x, depth, mesh.material, mesh.materials, mesh.max_frequency)
+    sources = [SHOT, FORCE | {"depth": 633.0}]
+    in_rock = pd.DataFrame(
+        {"x": [700.0, 1510.0, 3333.0], "depth": [520.0, 990.0, 1900.0]}
+    )
+    assert compare(mesh, sources, receivers=in_rock) < TOLERANCE
+    off = compare(mesh, sources, receivers=IN_WATER, quantity="pressure")
+    assert off < TOLERANCE
+    # the motion of water is a gradient, for which SPECFEM2D interpolates the
+    # derivatives of the coordinates, as for a moment tensor
+    assert TOLERANCE < compare(mesh, sources, receivers=IN_WATER) < 2e-4
+
+
+LOSS = {"qp": [np.inf, 60.0, 90.0], "qs": [np.inf, 30.0, 50.0]}
+
+
+@pytest.mark.parametrize(
+    "source", [FORCE | {"depth": 633.0}, SHOT], ids=["force", "shot"]
+)
+def test_attenuation_in_rock(source):
+    assert compare(sea(**LOSS), [source]) < TOLERANCE
+
+
+def test_the_original_has_no_attenuation_of_sh_waves():
+    model = LAYERED.assign(qp=[80.0, 90.0, 100.0], qs=[30.0, 40.0, 50.0])
+    section = sf2.section(model, x=(-500.0, 3500.0), bottom=2000.0)
+    mesh = sf2.mesh(section, max_frequency=10.0)
+    source = {"x": 1111.0, "depth": 333.0, "force": 2.0}
+    with pytest.raises(ProgramError, match="P_SV flag"):
+        compare(mesh, [source], waves="SH")
+
+
+def test_attenuation_in_water(monkeypatch):
+    """In water SPECFEM2D's attenuation has an error that falls with the time
+    step, that of seis with its square (`test_pressure_in_water` compares
+    with the exact solution). So the difference halves with the step."""
+    mesh = sea(qp=[40.0, 60.0, 90.0], qs=[np.inf, 30.0, 50.0])
+    off = []
+    for courant in (0.2, 0.1, 0.05):
+        monkeypatch.setattr(sf2.core, "COURANT", courant)
+        off.append(compare(mesh, [SHOT], quantity="pressure", receivers=IN_WATER))
+    assert 0.4 < off[1] / off[0] < 0.6 and 0.4 < off[2] / off[1] < 0.6

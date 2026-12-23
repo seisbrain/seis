@@ -96,7 +96,7 @@ Evenly sampled grids are [patches](patch.qmd) in a map projection (`seis.core.pr
 | `locate.invert_velocity_model` | yes (to start from) | no | no |
 | HASH | yes | no | no |
 | ISOLA | yes (or a `seis.greens` store) | no | no |
-| SPECFEM2D | yes, with densities | no | no |
+| SPECFEM2D | yes, with densities (water: a table with `vs` 0) | no | no |
 
 : Velocity models by program {tbl-colwidths="[25,20,25,30]"}
 

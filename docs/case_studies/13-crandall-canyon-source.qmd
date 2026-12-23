@@ -13,7 +13,8 @@ This case study was conducted by an AI agent, and its results have not been revi
 ```{=html}
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/13-crandall-canyon-source/">
 <p class="seis-study-summary">ML, Mw, corner frequency, stress drop, radiated energy and peak ground velocity for eight UUSS events of the Crandall Canyon sequence, with ObsPy and SourceSpec 1.8 as independent checks.</p>
-<p class="seis-study-meta">Crandall Canyon, Utah, USA · response removal, magnitudes and spectra, SourceSpec, ObsPy · seis 0.1.0 (12fec0c), run 2026-12-19 · <a href="https://seisbrain.github.io/seis_studies/studies/13-crandall-canyon-source/">View on its own</a></p>
+<p><span class="seis-study-programs"><a href="../user-guide/waveform.html">Process · Waveforms</a> <a href="../user-guide/inventory.html">Process · Responses</a> <a href="../user-guide/source.html">Measure · Source</a></span></p>
+<p class="seis-study-meta">Crandall Canyon, Utah, USA · seis 0.0.1 (a7a8943), run 2026-12-23 · <a href="https://seisbrain.github.io/seis_studies/studies/13-crandall-canyon-source/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/13-crandall-canyon-source/" title="Crandall Canyon: source size"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>

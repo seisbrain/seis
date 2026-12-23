@@ -12,12 +12,13 @@ import pandas as pd
 
 from seis._seis import catalog as _catalog
 from seis._seis import common
-from seis.catalog._magnitudes import DEFAULTS
+from seis.catalog._magnitudes import EVENT_PLANES, FAULT_PLANES, SETTINGS
 from seis.citations import cite
 from seis.core import geo
 from seis.core import tables as T
-from seis.core._checks import not_negative
+from seis.core._checks import positive
 from seis.core._mechanism import mechanisms
+from seis.core._params import check_settings
 from seis.core._uncertainty import standard_deviation
 from seis.core._warn import skip_events, warn_events
 from seis.core.select import usable_origins
@@ -59,27 +60,28 @@ def _location_errors(origins: pd.DataFrame, horizontal, depth) -> pd.DataFrame:
     return pd.DataFrame(dict(zip(names, (*ellipse, vertical), strict=True)))
 
 
-def _located(catalog, horizontal_uncertainty, depth_uncertainty):
-    """The ids of the events with a hypocentre, an origin time and location
-    errors, in the order of the catalog, and the columns that the binding
-    takes. The others are left out, with a warning, and another one names those
-    whose depth was fixed."""
-    otherwise = {
-        "horizontal_uncertainty": horizontal_uncertainty,
-        "depth_uncertainty": depth_uncertainty,
-    }
-    for name, value in otherwise.items():
-        if value is not None:
-            not_negative(name, value)
-    origins, usable, _ = usable_origins(T.to_tables(catalog, read_picks=False))
-    skip_events("without a hypocentre or an origin time", origins["event_id"][~usable])
+def _located(catalog, horizontal_uncertainty, depth_uncertainty, *also: str):
+    """The ids of the events with a hypocentre and location errors (and the
+    columns ``also`` of their origins), in the order of the catalog, and the
+    columns that the binding takes. The others are left out, with a warning, and
+    another one names those whose depth was fixed."""
+    otherwise = [
+        np.nan if value is None else positive(name, value)
+        for name, value in (
+            ("horizontal_uncertainty", horizontal_uncertainty),
+            ("depth_uncertainty", depth_uncertainty),
+        )
+    ]
+    need = ("latitude", "longitude", "depth", *also)
+    origins, usable, _ = usable_origins(T.to_tables(catalog, read_picks=False), need)
+    if not usable.any():
+        raise ValueError(f"no event has an origin with {', '.join(need)}")
+    skip_events(f"without {', '.join(need)}", origins["event_id"][~usable])
     origins = origins[usable].reset_index(drop=True)
-    columns = _location_errors(
-        origins, *(np.nan if v is None else v for v in otherwise.values())
-    )
+    columns = _location_errors(origins, *otherwise)
     known = columns.notna().all(axis=1)
     how = "give horizontal_uncertainty and depth_uncertainty (m, one sigma)"
-    if len(origins) and not known.any():
+    if not known.any():
         raise ValueError(f"no event has location errors: {how}")
     skip_events(f"without location errors ({how})", origins["event_id"][~known])
     columns = columns.join(origins[["latitude", "longitude", "depth"]])[known]
@@ -95,124 +97,68 @@ def _located(catalog, horizontal_uncertainty, depth_uncertainty):
     return origins["event_id"][known].array, arrays
 
 
+def _with_level(table: pd.DataFrame, params: dict) -> pd.DataFrame:
+    """``table`` with the level of its ``normal_uncertainty``."""
+    level = params.get("confidence_level", SETTINGS["confidence_level"])
+    table.attrs["confidence_level"] = level
+    return table
+
+
 @cite("truttmann2023")
 def event_planes(
     catalog,
-    max_separation: float,
     *,
-    max_time_difference: float | None = None,
-    min_events: int | None = None,
-    min_planarity: float | None = None,
-    n_trials: int | None = None,
-    seed: int | None = None,
-    confidence_level: float | None = None,
+    max_separation: float,
+    max_time_separation: float = np.inf,
+    min_events: int = 8,
+    n_trials: int = 1000,
+    seed: int = 0,
     horizontal_uncertainty: float | None = None,
     depth_uncertainty: float | None = None,
+    settings: Mapping | None = None,
 ) -> pd.DataFrame:
     """
-    The plane through the events around each event, by the method of
-    Truttmann and others (2023): on an active fault, its orientation there.
+    The plane through the events around each event: on an active fault, its
+    orientation there (Truttmann and others, 2023).
 
-    All events are moved at random within their location errors, and a plane
-    is fitted to those up to ``max_separation`` from each one. This is repeated
-    ``n_trials`` times. An event has a plane if at least 80 % of the samples
-    gave one, and it is the mean of theirs.
+    All events are moved at random within their location errors ``n_trials``
+    times. An event has a plane if at least 80 % of the trials gave one.
 
     Parameters
     ----------
-    catalog : EventTables, Mapping, or an ObsPy or pydantic Catalog
-        Anything `seis.core.to_tables()` reads. Take relocated events: with
-        errors as large as the faults, no plane is found. An event counts with
-        its preferred origin, else its last.
+    catalog : Catalog, Event or EventTables
+        Relocated events, or ``{"events": df}``. One counts with its preferred
+        origin, else its last; one without a hypocentre or location errors is
+        left out with a warning, as a neighbour too.
     max_separation : float
         The distance (m) from an event up to which others are its neighbours.
-        The result depends on it more than on anything else, so compare a few.
-    max_time_difference : float, optional
-        The longest time (s) between an event and its neighbours (default
-        ``inf``, no limit).
-    min_events : int, optional
-        The fewest events a plane goes through, the one it belongs to
-        included (default 8, at least 4; see the notes).
-    min_planarity : float, optional
-        How flat the events around one must be (default 5): the ratio of the
-        middle to the smallest eigenvalue of the covariance of their
-        positions.
-    n_trials : int, optional
-        How often the events are moved (default 1000).
-    seed : int, optional
-        Seed of the random numbers (default 0). They are drawn for one event
-        after the other, so leaving out or adding one changes those of all
-        events after it.
-    confidence_level : float, optional
-        The percentage of the normals of the samples that
-        ``normal_uncertainty`` holds, above 0 and below 100 (default 95).
+        The result depends on it more than on anything else: compare a few.
+    max_time_separation : float, default inf
+        The longest time (s) between an event and its neighbours.
+    min_events : int, default 8
+        The fewest events of a plane, the one it belongs to included: at least 4.
+    n_trials : int, default 1000
+        How often the events are moved: at least 3.
+    seed : int, default 0
+        Seed of the random numbers.
     horizontal_uncertainty, depth_uncertainty : float, optional
         One standard deviation (m) of the epicentre in any direction, and of
-        the depth, for events without their own. 0 is an exact location.
+        the depth, for events without their own.
+    settings : dict, optional
+        ``min_planarity`` and ``confidence_level``: see `SETTINGS`.
 
     Returns
     -------
     pandas.DataFrame
         One row per event that is not left out, in the order of the catalog:
-
-        - ``event_id``.
-        - ``strike``, ``dip``: the mean plane (degrees, right-hand rule).
-        - ``normal_uncertainty``: the angle (degrees) around the normal of
-          this plane that holds ``confidence_level`` % of the normals of the
-          samples that gave a plane.
-        - ``planarity``: the ratio that ``min_planarity`` limits, the median
-          of these samples.
-        - ``n_events``: the events up to ``max_separation`` away at the
-          positions of the catalog, its own included.
-        - ``plane_fraction``: the part of the samples that gave a plane.
-
-        An event without a plane has NaN but for ``n_events`` and
-        ``plane_fraction``, which tell why. ``attrs["confidence_level"]`` of
-        the table is the level.
-
-    Raises
-    ------
-    ValueError
-        If no event has location errors and the keywords for them are not
-        given.
-
-    Warns
-    -----
-    EventSkippedWarning
-        For events without a hypocentre, an origin time or location errors.
-        They are left out, as neighbours too.
-    PoorFitWarning
-        For events whose depth was fixed (of the depth type ``"operator
-        assigned"``). Leave them out: they lie on a level plane that is no
-        fault.
-
-    Notes
-    -----
-    **Location errors** decide what is a plane: its events must spread wider
-    than the mean error of the catalog in two directions. The errors are the
-    uncertainties of each origin, at their confidence levels: the horizontal
-    ellipse, else the horizontal uncertainty, else those of latitude and
-    longitude; and that of the depth. Many relocated catalogs have none, such
-    as those of `seis.locate.hypodd.relocate()` with ``solver="lsqr"``. State
-    them with ``horizontal_uncertainty`` and ``depth_uncertainty``.
-
-    **The number of events.** A few events can be close to a plane by chance.
-    The paper takes 5. In a cloud of events without any fault, with errors of
-    2 m (4 m in depth) and a distance of 150 m, up to 14 % of the events then
-    have a plane, but up to 2.5 % with 8. In return, 8 loses sparse faults: of
-    the 314 events of the paper's sequence at St. Léonard, 233 have a plane
-    with 5 and 202 with 8.
-
-    **Strike and dip** mislead where a plane is nearly horizontal or vertical.
-    Within about a degree of the horizontal any strike fits. Near the
-    vertical, the strike turns by 180 degrees as the dip changes sides.
-    ``normal_uncertainty`` is an angle in space and has neither problem.
-
-    **The uncertainty** is the spread of the samples that gave a plane. It is
-    as good as the location errors, and covers nothing else. On made-up faults
-    whose events were located with these errors, the angle for 95 % held the
-    true normal for 94 to 99 % of the events, but for 67 % with errors that
-    were stated half as large as they were.
+        ``event_id``; ``strike`` and ``dip`` (degrees, right-hand rule) of the
+        mean plane of the trials; ``normal_uncertainty``, the angle (degrees)
+        around its normal that holds 95 % (``attrs["confidence_level"]``) of
+        theirs; ``planarity``, the median
+        ratio of the middle to the smallest eigenvalue of the covariance of the
+        positions; ``n_events`` within ``max_separation``; and
+        ``plane_fraction``, the part of the trials that gave a plane. An event
+        without a plane has NaN but for the last two.
 
     Examples
     --------
@@ -227,190 +173,99 @@ def event_planes(
     events = pd.DataFrame(
         {
             "event_id": [f"event {i}" for i in range(200)],
-            "time": pd.date_range("2024-01-01", periods=200, freq="h"),
             "latitude": north / 111_000,
             "longitude": east / 111_000,
             "depth": 5000 + east,
+            "horizontal_uncertainty": 5.0,
+            "depth_uncertainty": 10.0,
         }
     )
-    planes = catalog.event_planes(
-        {"events": events}, 150, horizontal_uncertainty=5, depth_uncertainty=10
-    )
+    planes = catalog.event_planes({"events": events}, max_separation=150)
     print(planes["dip"].median().round())  # 45.0
     ```
+
+    More in the [guide](../user-guide/catalog.qmd#planes).
     """
-    params = DEFAULTS["event_planes"].collect(locals())
+    known = {name: SETTINGS[name] for name in EVENT_PLANES}
+    params = dict(
+        max_time_separation=max_time_separation,
+        min_events=min_events,
+        n_trials=n_trials,
+        seed=seed,
+        **check_settings(settings, known),
+    )
     _catalog.check_planes_params(max_separation, **params)
-    events, columns = _located(catalog, horizontal_uncertainty, depth_uncertainty)
+    timed = ("time",) if max_time_separation < np.inf else ()
+    events, columns = _located(
+        catalog, horizontal_uncertainty, depth_uncertainty, *timed
+    )
     result = _catalog.event_planes(columns, max_separation, **params)
     table = pd.DataFrame({"event_id": events, **result})
-    level = DEFAULTS["event_planes"].value("confidence_level", confidence_level)
-    table.attrs["confidence_level"] = level
-    return table
+    return _with_level(table, params)
 
 
 @cite("sawaki2025", "campello2013", "hennig2007")
 def fault_planes(
     catalog,
     *,
-    max_neighbors: int | None = None,
-    max_separation: float | None = None,
-    min_events: int | None = None,
-    min_planarity: float | None = None,
-    n_trials: int | None = None,
-    min_plane_fraction: float | None = None,
-    seed: int | None = None,
-    confidence_level: float | None = None,
+    max_neighbors: int = 50,
+    max_separation: float = np.inf,
+    min_events: int = 10,
+    n_trials: int = 200,
+    seed: int = 0,
     horizontal_uncertainty: float | None = None,
     depth_uncertainty: float | None = None,
+    settings: Mapping | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
-    The planes that the events lie on, and the events of each, by the method
-    of Sawaki and others (2025): the active faults, with their size.
+    The planes that the events lie on, and the events of each: the active
+    faults, with their size (Sawaki and others, 2025).
 
-    Two events are close if their places are, and if the planes through the
-    events around each of them have the same orientation. Groups of close
-    events (Campello and others 2013) are the planes. ``n_trials`` times this
-    is done again with a random half of the events, moved within their
-    location errors, and only planes that come back in most of these trials
-    (``min_plane_fraction``) are returned.
-
-    `event_planes()` gives the orientation at each event instead, within a
-    distance that you choose.
+    Events that are close, and have the same plane through the events around
+    them, are one plane, if most trials with a random half of the events, moved
+    within their location errors, find it again.
 
     Parameters
     ----------
-    catalog : EventTables, Mapping, or an ObsPy or pydantic Catalog
-        Anything `seis.core.to_tables()` reads. Take relocated events. An
-        event counts with its preferred origin, else its last.
-    max_neighbors : int, optional
-        How many events give the orientation at one of them, its own included
-        (default 50): the nearest ones. Fewer follow smaller faults, and more
-        even out the errors of location.
-    max_separation : float, optional
-        The longest distance (m) from an event to these. By default there is
-        no limit.
-    min_events : int, optional
-        The fewest events of a plane (default 10, at least 4), which are enough
-        only for a fault that is alone (see the notes). Groups this small can
-        split off a larger one, so take more if a fault comes in pieces.
-    min_planarity : float, optional
-        How flat the events of a plane must be (default 5): the ratio of the
-        middle to the smallest eigenvalue of the covariance of their
-        positions.
-    n_trials : int, optional
-        The number of trials (default 200).
-    min_plane_fraction : float, optional
-        The part of the trials that must find a plane again (default 0.8,
-        above 0 and at most 1). Lower it to see groups that were found less often.
-    seed : int, optional
-        Seed of the random numbers (default 0). They decide how sure a plane
-        is, so one with about ``min_plane_fraction`` can come or go with the
-        seed. More trials make that rarer. The order of the events changes
-        nothing.
-    confidence_level : float, optional
-        The percentage of the normals of the trials that
-        ``normal_uncertainty`` holds, above 0 and below 100 (default 95).
+    catalog : Catalog, Event or EventTables
+        Relocated events, or ``{"events": df}``. One counts with its preferred
+        origin, else its last; one without a hypocentre or location errors is
+        left out with a warning.
+    max_neighbors : int, default 50
+        How many events give the orientation at one of them, the nearest ones
+        and itself. Fewer follow smaller faults, more even out location errors.
+    max_separation : float, default inf
+        The longest distance (m) from an event to these.
+    min_events : int, default 10
+        The fewest events of a plane, at least 4. Take more if a fault comes in
+        pieces.
+    n_trials : int, default 200
+        The number of trials: at least 3.
+    seed : int, default 0
+        Seed of the random numbers.
     horizontal_uncertainty, depth_uncertainty : float, optional
         One standard deviation (m) of the epicentre in any direction, and of
-        the depth, for events without their own. 0 is an exact location.
+        the depth, for events without their own.
+    settings : dict, optional
+        ``min_planarity``, ``min_plane_fraction`` and ``confidence_level``: see
+        `SETTINGS`.
 
     Returns
     -------
     planes : pandas.DataFrame
-        One row per plane, the one with the most events first:
-
-        - ``plane_id``: 0, 1, ...
-        - ``latitude``, ``longitude``, ``depth`` (m): the centre of the
-          rectangle on the plane that holds its events.
-        - ``strike``, ``dip``: degrees, right-hand rule.
-        - ``length``, ``width``: the sides of the rectangle (m) along the
-          strike and along the dip.
-        - ``n_events``: the number of events on it.
-        - ``planarity``: the ratio that ``min_planarity`` limits.
-        - ``thickness``: how far its events are from it (m, root mean square).
-        - ``normal_uncertainty``: the angle (degrees) around the normal of the
-          plane that holds ``confidence_level`` % of its normals in the trials
-          that found it.
-        - ``plane_fraction``: the part of the trials that found it.
-
-        ``attrs["confidence_level"]`` of the table is the level.
+        One row per plane, the one with the most events first: ``plane_id``;
+        ``latitude``, ``longitude`` and ``depth`` (m), the centre of the
+        rectangle that holds its events; ``strike`` and ``dip`` (degrees,
+        right-hand rule); ``length`` and ``width``, its sides (m) along strike
+        and dip; ``n_events``; ``planarity``, as of `event_planes()`;
+        ``thickness``, the root mean square distance (m) of the events from it;
+        ``normal_uncertainty``, the angle (degrees) around its normal that holds
+        95 % (``attrs["confidence_level"]``) of those of the trials; and
+        ``plane_fraction``, the part of the trials that found it.
     members : pandas.DataFrame
         One row per event that is not left out, in the order of the catalog:
-
-        - ``event_id``.
-        - ``plane_id``: the plane it is on, -1 for none.
-        - ``membership``: how sure this is, the part of the trials that found
-          the plane with this event on it, of those that had both. NaN for an
-          event on no plane.
-
-    Raises
-    ------
-    ValueError
-        If no event has location errors and the keywords for them are not
-        given.
-
-    Warns
-    -----
-    EventSkippedWarning
-        For events without a hypocentre, an origin time or location errors.
-        They are left out.
-    PoorFitWarning
-        For events whose depth was fixed (of the depth type ``"operator
-        assigned"``). Leave them out: they lie on a level plane that is no
-        fault.
-
-    Notes
-    -----
-    **Scattered events** near a fault are not counted to it: those at less than
-    a third of the density that half of its events have. A few that are close to
-    the fault by chance stay. In made-up catalogs of 510 events on three faults
-    with 60 scattered ones, the ``length`` was typically 2 % too large and the
-    ``width`` 10 %.
-
-    **One fault alone.** All events are one plane if they are flat together,
-    and no farther from it than the events around each one are from theirs.
-    Those at less than half the density of most are left out as scattered.
-
-    **What it misses.** A fault that is not returned can still be there. In
-    made-up catalogs of three faults that often cross, 76 % of the faults were
-    found with location errors of 50 m, and 39 % with 200 m. Two faults that
-    are closer to each other than their events are, or that cross at less than
-    about 30 degrees, can come as one plane between them. If a fault zone is
-    so thick that the ``max_neighbors`` events around one have no plane, it is
-    not found: take more of them.
-
-    **What is left out.** Lower ``min_plane_fraction`` to see groups that were
-    found less often. At 0.5 a random cloud of 500 events had a plane in 27 % of
-    the cases.
-
-    **A zone, not a fault.** Compare ``thickness`` with the location errors. If
-    it is several times larger, the plane goes through a zone of several
-    faults or a bent one, however high its ``plane_fraction``. `event_planes()`
-    says more about these.
-
-    **Small faults.** Around an event of a fault with fewer events than
-    ``max_neighbors``, the nearest ones are also on other faults, and spoil the
-    orientation. In made-up catalogs, a fault beside three larger ones needed
-    60 events to be found in at least 80 % of the cases, and 25 with a
-    ``max_neighbors`` of 20. With a ``max_separation`` shorter than the way to
-    the other faults, 15 were enough, and 10 for a fault alone in its catalog.
-
-    **Location errors** are read as `event_planes()` reads them.
-
-    **How sure.** A trial finds a plane if more than half of the events of
-    both are in both (Hennig 2007). In made-up catalogs
-    ``normal_uncertainty`` held the true normal for 96 to 100 % of the planes,
-    and 97 % of the events with a ``membership`` of at least 0.95 were on that
-    fault, but only half to two thirds of those below 0.6.
-
-    **The rectangle** holds all events of the plane. Where these thin out
-    towards the ends, it stops where they are about nine times sparser than on
-    most of the fault.
-
-    **Many events.** The time of a trial grows with the square of their
-    number: 10,000 events take about 10 s on 8 threads, and 30,000 half a
-    minute. The memory does not.
+        ``event_id``, ``plane_id`` (-1 for none) and ``membership``, the part of
+        the trials with the plane and the event that had it on the plane.
 
     Examples
     --------
@@ -426,19 +281,28 @@ def fault_planes(
     events = pd.DataFrame(
         {
             "event_id": [f"event {i}" for i in range(400)],
-            "time": pd.date_range("2024-01-01", periods=400, freq="h"),
             "latitude": a / 111_000,
             "longitude": np.where(slope, b, 1000) / 111_000,
             "depth": 5000 + b,
+            "horizontal_uncertainty": 5.0,
+            "depth_uncertainty": 10.0,
         }
     )
-    planes, members = catalog.fault_planes(
-        {"events": events}, horizontal_uncertainty=5, depth_uncertainty=10
-    )
+    planes, members = catalog.fault_planes({"events": events})
     print(planes["n_events"].tolist())  # [200, 200]
     ```
+
+    More in the [guide](../user-guide/catalog.qmd#faults).
     """
-    params = DEFAULTS["fault_planes"].collect(locals())
+    known = {name: SETTINGS[name] for name in FAULT_PLANES}
+    params = dict(
+        max_neighbors=max_neighbors,
+        max_separation=max_separation,
+        min_events=min_events,
+        n_trials=n_trials,
+        seed=seed,
+        **check_settings(settings, known),
+    )
     _catalog.check_faults_params(**params)
     events, columns = _located(catalog, horizontal_uncertainty, depth_uncertainty)
     result = _catalog.fault_planes(columns, **params)
@@ -446,9 +310,7 @@ def fault_planes(
         {"event_id": events, **{k: result.pop(k) for k in ("plane_id", "membership")}}
     )
     planes = pd.DataFrame({"plane_id": np.arange(len(result["strike"])), **result})
-    level = DEFAULTS["fault_planes"].value("confidence_level", confidence_level)
-    planes.attrs["confidence_level"] = level
-    return planes, members
+    return _with_level(planes, params), members
 
 
 @cite("vavrycuk2014")
@@ -461,49 +323,23 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
     ----------
     planes : pandas.DataFrame
         A table with ``event_id``, ``strike`` and ``dip`` (degrees, right-hand
-        rule): the result of `event_planes()`, or that of `fault_planes()`
-        with its two tables merged (``members.merge(planes, on="plane_id")``).
-        NaN is no plane.
-    catalog : EventTables, Mapping, or an ObsPy or pydantic Catalog
-        The focal mechanisms: of each event the preferred, else the first, as
-        in `seis.source.satsi`.
+        rule; NaN is no plane): the result of `event_planes()`, or
+        ``members.merge(planes, on="plane_id")`` of `fault_planes()`.
+    catalog : Catalog, Event or EventTables
+        The focal mechanisms: of each event the preferred, else the first. An
+        event without one is named in a warning.
     stress : dict or pandas.Series, optional
-        The stress: the first result of `seis.source.satsi.stress_tensor()`, or
-        a row of that of `seis.source.satsi.stress_field()`, such as
-        ``stress.iloc[0]``. Only the tensor is read.
+        The first result of `seis.source.satsi.stress_tensor()`, or a row of that
+        of `seis.source.satsi.stress_field()`. Only the tensor is read.
 
     Returns
     -------
     pandas.DataFrame
         ``planes`` with more columns, NaN where the plane or the mechanism is
-        missing:
-
-        - ``nodal_plane``: the nodal plane (1 or 2) nearer to the plane, which
-          is more likely the one that slipped.
-        - ``mechanism_angle``: the angle (degrees) between the two.
-        - ``instability``: with ``stress`` only, how close the plane is to
-          failure in it, from 0 to 1, the plane that fails first (Vavryčuk
-          2014). It is the median over the friction coefficients that
-          `seis.source.satsi` has as its default. NaN in a stress that the
-          mechanisms did not determine.
-
-    Raises
-    ------
-    ValueError
-        If a strike of ``planes`` is infinite, or a dip is not from 0 to 90, or
-        ``stress`` has no tensor.
-
-    Warns
-    -----
-    EventSkippedWarning
-        For events of ``catalog`` without a focal mechanism.
-
-    Notes
-    -----
-    **By chance** a plane is up to 10 degrees from the nearer of two nodal
-    planes in 3 % of the cases, 20 degrees in 12 % and 30 degrees in 27 %.
-    Weigh ``mechanism_angle`` against these, against ``normal_uncertainty``,
-    and against the uncertainty of the mechanism.
+        missing: ``nodal_plane``, the nodal plane (1 or 2) nearer to the plane;
+        ``mechanism_angle``, the angle (degrees) between the two; and with
+        ``stress`` the ``instability``, how close the plane is to failure in it,
+        from 0 to 1, the plane that fails first (Vavryčuk, 2014).
 
     Examples
     --------
@@ -522,6 +358,8 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
     compared = catalog.compare_planes(planes, mechanisms)
     print(compared["nodal_plane"][0])  # 2.0
     ```
+
+    More in the [guide](../user-guide/catalog.qmd#mechanisms).
     """
     tensor = None if stress is None else _tensor(stress)
     strike, dip = (planes[name].to_numpy(np.float64) for name in ("strike", "dip"))
@@ -531,6 +369,11 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
         raise ValueError("dip: must be from 0 to 90 degrees, or NaN for no plane")
     of_event = mechanisms(catalog).set_index("event_id").reindex(planes["event_id"])
     given = [of_event[name].to_numpy(np.float64) for name in ("strike", "dip", "rake")]
+    if np.isnan(given).any(axis=0).all():
+        raise ValueError(
+            "no event of the planes has a focal mechanism in the catalog: the "
+            "event_id of both must be the same"
+        )
     other = common.auxiliary_plane(*given)
     normal = _normals(strike, dip)
     to_given, to_other = (_angles(normal, _normals(*x[:2])) for x in (given, other))

@@ -157,7 +157,7 @@ def test_a_fault_alone(scattered):
 
 
 @pytest.mark.parametrize("half", [200.0, 8000.0])
-@pytest.mark.parametrize("error", [0.0, 5.0])
+@pytest.mark.parametrize("error", [0.01, 5.0])
 def test_events_exactly_on_a_fault(half, error):
     """They are off a plane by the curvature of the Earth only."""
     points = on_fault(np.random.default_rng(4), 100, 30.0, 20.0, half)
@@ -228,7 +228,8 @@ def test_planes_that_too_few_trials_find():
     events = {"events": located(points + rng.normal(size=points.shape) * [10, 10, 20])}
     planes, members = catalog.fault_planes(events, **GIVEN)
     assert len(planes) == 0 and (members["plane_id"] == -1).all()
-    planes, members = catalog.fault_planes(events, min_plane_fraction=0.5, **GIVEN)
+    settings = {"min_plane_fraction": 0.5}
+    planes, members = catalog.fault_planes(events, settings=settings, **GIVEN)
     (plane,) = planes.itertuples()
     assert off(planes, 110.0, 50.0)[0] < 3.0
     assert 0.5 < plane.plane_fraction < 0.8
@@ -289,7 +290,7 @@ def test_the_smallest_fault(n, planes):
     """Ten events (``min_events``) are enough if they lie on one alone."""
     points = np.zeros((n, 3))
     points[:, :2] = np.random.default_rng(42).uniform(-100, 100, (n, 2))
-    exact = {"horizontal_uncertainty": 0.0, "depth_uncertainty": 0.0}
+    exact = {"horizontal_uncertainty": 0.01, "depth_uncertainty": 0.01}
     found, _ = catalog.fault_planes({"events": located(points)}, **exact)
     assert found["n_events"].tolist() == [n] * planes
 
@@ -316,43 +317,44 @@ def test_events_that_cannot_be_used_are_left_out():
         catalog.fault_planes({"events": located(places()[0])})
 
 
-def test_a_catalog_without_events():
-    empty = {"events": located(places()[0]).iloc[:0]}
-    planes, members = catalog.fault_planes(empty)
-    assert len(planes) == len(members) == 0
-    assert list(planes) == PLANES and list(members) == MEMBERS
+def test_a_catalog_without_usable_events():
+    with pytest.raises(ValueError, match=r"^no event has an origin with latitude"):
+        catalog.fault_planes({"events": located(places()[0]).iloc[:0]}, **GIVEN)
 
 
-def test_keywords_are_checked_before_the_catalog_is_read():
+def test_events_without_a_time():
+    """Nothing depends on it."""
+    events = located(places()[0])
+    planes, _ = catalog.fault_planes({"events": events}, n_trials=20, **GIVEN)
+    events["time"] = pd.NaT
+    again, _ = catalog.fault_planes({"events": events}, n_trials=20, **GIVEN)
+    pd.testing.assert_frame_equal(again, planes)
+
+
+def test_options_are_checked_before_the_catalog_is_read():
     for name, value in {
         "max_neighbors": 9,
         "max_separation": 0.0,
         "min_events": 3,
-        "min_planarity": np.nan,
-        "n_trials": 0,
-        "min_plane_fraction": 0.0,
-        "confidence_level": 0.0,
-        "horizontal_uncertainty": -1.0,
+        "n_trials": 2,
+        "horizontal_uncertainty": 0.0,
         "depth_uncertainty": np.inf,
     }.items():
         with pytest.raises(ValueError, match=f"^{name}: "):
             catalog.fault_planes(Unreadable(), **{name: value})
+    for name, value in {
+        "min_planarity": np.nan,
+        "min_plane_fraction": 0.0,
+        "confidence_level": 0.0,
+    }.items():
+        with pytest.raises(ValueError, match=f"^{name}: "):
+            catalog.fault_planes(Unreadable(), settings={name: value})
 
 
-def test_defaults_and_levels():
-    assert catalog.DEFAULTS["fault_planes"] == {
-        "max_neighbors": 50,
-        "max_separation": np.inf,
-        "min_events": 10,
-        "min_planarity": 5.0,
-        "n_trials": 200,
-        "min_plane_fraction": 0.8,
-        "seed": 0,
-        "confidence_level": 95.0,
-    }
+def test_levels():
     events = {"events": located(places()[0])}
     low, exact, high = (
-        catalog.fault_planes(events, confidence_level=level, **GIVEN)[0]
+        catalog.fault_planes(events, settings={"confidence_level": level}, **GIVEN)[0]
         for level in (50.0, None, 99.99)
     )
     assert (low["normal_uncertainty"] < exact["normal_uncertainty"]).all()
@@ -433,6 +435,9 @@ def test_events_without_a_plane_or_a_mechanism():
     assert compared["mechanism_angle"].isna().tolist() == [False, True, True, True]
     assert compared["nodal_plane"].isna().tolist() == [False, True, True, True]
     assert compared["instability"].isna().tolist() == [False, False, False, True]
+    match = r"^no event of the planes has a focal mechanism in the catalog"
+    with pytest.raises(ValueError, match=match):
+        catalog.compare_planes(planes.assign(event_id="elsewhere"), source)
 
 
 #: S1 to the north, S2 up and S3 to the east, with phi = 0.4: tension is
@@ -550,7 +555,9 @@ def test_both_kinds_of_planes():
     compared = catalog.compare_planes(members.merge(planes, on="plane_id"), source)
     assert compared["mechanism_angle"].median() < 2.0
     assert "membership" in compared
-    of_events = catalog.event_planes({"events": events}, 300.0, n_trials=20)
+    of_events = catalog.event_planes(
+        {"events": events}, max_separation=300.0, n_trials=20
+    )
     compared = catalog.compare_planes(of_events, source)
     assert compared["mechanism_angle"].isna().equals(of_events["strike"].isna())
     assert compared["mechanism_angle"].median() < 5.0

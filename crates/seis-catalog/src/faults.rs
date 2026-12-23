@@ -25,7 +25,8 @@ use seis_core::stats::median_in_place;
 
 use crate::hdbscan;
 use crate::planes::{
-    Events, Hypocentre, MAX_TRIALS, MIN_FRACTION, Scatter, cone, hypocentres, strike_and_dip,
+    Events, Hypocentre, MAX_TRIALS, MIN_FRACTION, MIN_TRIALS, Scatter, cone, hypocentres,
+    strike_and_dip,
 };
 
 /// The least ratio of the middle to the smallest eigenvalue of the events
@@ -95,7 +96,7 @@ impl Params {
         let far = self.max_separation;
         require("max_separation", far, far > 0.0, "must be positive")?;
         positive("min_planarity", self.min_planarity)?;
-        within("n_trials", self.n_trials, 1, MAX_TRIALS)?;
+        within("n_trials", self.n_trials, MIN_TRIALS, MAX_TRIALS)?;
         let least = self.min_plane_fraction;
         let ok = least > 0.0 && least <= 1.0;
         let rule = "must be above 0 and at most 1";
@@ -700,7 +701,7 @@ mod tests {
             (
                 "n_trials",
                 Params {
-                    n_trials: 0,
+                    n_trials: MIN_TRIALS - 1,
                     ..ok()
                 },
             ),

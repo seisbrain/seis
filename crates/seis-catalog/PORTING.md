@@ -48,13 +48,13 @@ The sources differ or are silent on these. Each was settled with made-up catalog
 1. **Reach.** Event `i` is linked to a later one within `rfact r(M_i) + r(M_1)`, `M_1` being the largest magnitude in the cluster of `i`, and never beyond 30 km for the sum. (CORSSA's summary, after Molchan and Dmitrieva, 1992, has the factor of 10 on the largest event and 1 on the last.)
 2. **Distance** is between hypocentres.
 3. **Limits** of time and distance include the limit itself.
-4. **Look-ahead time.** `tau_min` for the largest event of a cluster and for those before it. It is computed once, when the turn of event `i` comes, while the reach follows at once when a link gives its cluster a larger event.
-5. **Settings.** `tau_min` 2 days, `tau_max` 10 days, `p` 0.99, `xk` 0.5 and `xmeff` 1.5 are built in. The smallest magnitude that it asks for only rejects events.
+4. **Look-ahead time.** `taumin` for the largest event of a cluster and for those before it. It is computed once, when the turn of event `i` comes, while the reach follows at once when a link gives its cluster a larger event.
+5. **Settings.** `taumin` 2 days, `taumax` 10 days, `p1` 0.99, `xk` 0.5 and `xmeff` 1.5 are built in. The smallest magnitude that it asks for only rejects events.
 
 ### Deliberate differences
 
 1. **Main shocks of equal magnitude.** The first in time; CLUSTER2000 keeps the one that was in the cluster first, which depends on the order of links. Test: `links_join_clusters`.
-2. **An event in no cluster** reaches `radius_factor r(M)`. CLUSTER2000 adds the radius of magnitude 0, 11 m.
+2. **An event in no cluster** reaches `rfact r(M)`. CLUSTER2000 adds the radius of magnitude 0, 11 m.
 3. **Distances** are on a sphere of 6371 km, not the ellipsoid (up to 0.7 %). CLUSTER2000 can reduce them by the errors of locations; seis does not.
 4. **All latitudes and dates.** CLUSTER2000 reads southern latitudes as northern ones, and gives some pairs of events across the end of a year a wrong time. The oracle test stays north and within one year.
 5. **Windows** of main shocks only. bruces gives aftershocks windows of their own, as linked-window methods do. The oracle test accepts an event that only bruces removes if it is in the window of an aftershock.
@@ -62,7 +62,7 @@ The sources differ or are silent on these. Each was settled with made-up catalog
 
 Depths are optional: with one missing, the distance is that of the epicentres. Events at the same time are never each other's parent.
 
-`test_links` compares the catalogs whose clusters are the same with all distances 1 % larger and, for differences 2 and 3, 1 % and `0.25 / radius_factor` smaller. That is 390 of 600, and all agree.
+`test_links` compares the catalogs whose clusters are the same with all distances 1 % larger and, for differences 2 and 3, 1 % and `0.25 / rfact` smaller. That is 390 of 600, and all agree.
 
 ### Performance
 

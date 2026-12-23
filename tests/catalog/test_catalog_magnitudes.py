@@ -11,12 +11,14 @@ import pytest
 from catalog_helpers import LN10, event_table, rounded, sample
 from obspy import UTCDateTime
 from obspy.core import event as ev
+from seis._seis import catalog as _catalog
 from shared import Unreadable
 
 from seis import catalog
 from seis.warnings import EventSkippedWarning
 
 BINS = (0.0, 0.1, 0.5)
+METHODS = ("maximum_curvature", "goodness_of_fit", "b_value_stability")
 
 
 @pytest.mark.parametrize("magnitude_bin", BINS)
@@ -42,7 +44,7 @@ def test_known_b_value_and_a_value(b, magnitude_bin):
 @pytest.mark.parametrize("magnitude_bin", BINS)
 def test_the_uncertainty_covers_the_truth_as_often_as_it_should(magnitude_bin):
     rng = np.random.default_rng(2)
-    off = {catalog.b_value_arrays: [], catalog.b_positive_arrays: []}
+    off = {_catalog.b_value: [], _catalog.b_positive: []}
     for _ in range(3000):
         m = rounded(sample(rng, 300, 1.0, 1.0 - magnitude_bin / 2), magnitude_bin)
         for function, args in zip(off, ((m, 1.0), (m,)), strict=True):
@@ -67,7 +69,7 @@ def test_completeness_of_a_thinned_catalog():
         ("goodness_of_fit", {"min_goodness": 97.0}),
         ("b_value_stability", {}),
     ):
-        mc = catalog.completeness_magnitude(table, method, **keywords)
+        mc = catalog.completeness_magnitude(table, method=method, settings=keywords)
         assert mc == 1.5, method
     fit = catalog.b_value(table, 1.5)
     assert abs(fit["b_value"] - 1.0) < 3 * fit["b_value_uncertainty"]
@@ -84,11 +86,10 @@ def test_the_default_correction():
         magnitudes = sample(rng, 25_000, lowest=0.0)
         found = rng.random(25_000) < 1 / (1 + np.exp(-(magnitudes - 0.9) / 0.1))
         m = rounded(magnitudes[found], 0.1)
-        for correction, mc in (
-            (0.0, catalog.completeness_magnitude_arrays(m, correction=0.0)),
-            (0.2, catalog.completeness_magnitude_arrays(m)),
-        ):
-            fit = catalog.b_value_arrays(m, mc["completeness_magnitude"])
+        for correction, settings in ((0.0, {"correction": 0.0}), (0.2, {})):
+            find = _catalog.completeness_magnitude
+            mc = find(m, "maximum_curvature", **settings)["completeness_magnitude"]
+            fit = _catalog.b_value(m, mc)
             b[correction].append(fit["b_value"])
             off = abs(fit["b_value"] - 1.0)
             held[correction].append(off < 1.96 * fit["b_value_uncertainty"])
@@ -127,21 +128,20 @@ def test_cutoffs_of_every_method():
     rng = np.random.default_rng(6)
     magnitudes = rounded(sample(rng, 2000), 0.1)
     results = [
-        catalog.completeness_magnitude_arrays(magnitudes, method)
-        for method in catalog.COMPLETENESS_METHODS
+        _catalog.completeness_magnitude(magnitudes, method) for method in METHODS
     ]
     first = results[0]
     assert first["cutoff"][0] == 1.0 and first["cutoff"][-1] == magnitudes.max()
     assert first["n_events"][0] == 2000 and first["n_events"][-1] >= 1
     assert np.isnan(first["b_value"][-1]) and np.isnan(first["mean_b_value"][-4:]).all()
-    fit = catalog.b_value_arrays(magnitudes, 1.3)
+    fit = _catalog.b_value(magnitudes, 1.3)
     assert first["b_value"][3] == pytest.approx(fit["b_value"], rel=1e-12)
     for other in results[1:]:  # the same table, whatever the method
         for name in set(first) - {"completeness_magnitude"}:
             np.testing.assert_array_equal(first[name], other[name])
     table = event_table(magnitudes)
-    for method, result in zip(catalog.COMPLETENESS_METHODS, results, strict=True):
-        one = catalog.completeness_magnitude(table, method)
+    for method, result in zip(METHODS, results, strict=True):
+        one = catalog.completeness_magnitude(table, method=method)
         assert isinstance(one, float) and one == result["completeness_magnitude"]
 
 
@@ -174,11 +174,11 @@ def test_obspy_catalogs():
         EventSkippedWarning, match=r"event\(s\) without a magnitude left out: "
     ):
         fit = catalog.b_value(cat, 1.0)
-    arrays = catalog.b_value_arrays([1.0, 1.5, 1.2, 2.0], 1.0)
+    arrays = _catalog.b_value(np.array([1.0, 1.5, 1.2, 2.0]), 1.0)
     assert fit == arrays and isinstance(fit["n_events"], int)
     with pytest.warns(EventSkippedWarning, match="1"):
         plus = catalog.b_positive(cat)
-    assert plus == catalog.b_positive_arrays([1.0, 1.5, 1.2, 2.0])
+    assert plus == _catalog.b_positive(np.array([1.0, 1.5, 1.2, 2.0]))
     assert plus["n_differences"] == 2
 
 
@@ -188,7 +188,8 @@ def test_events_without_an_origin():
     with warnings.catch_warnings():
         warnings.simplefilter("error")  # they count where the time does not matter
         assert catalog.b_value(cat, 1.0)["n_events"] == 5
-        assert catalog.completeness_magnitude(cat, correction=0.0) == 1.0
+        mc = catalog.completeness_magnitude(cat, settings={"correction": 0.0})
+        assert mc == 1.0
     with pytest.warns(EventSkippedWarning, match="without an origin time"):
         assert catalog.b_positive(cat)["n_differences"] == 2
 
@@ -197,7 +198,7 @@ def test_events_at_the_same_time_keep_their_order():
     magnitudes = [1.0, 1.5, 1.2, 2.0, 3.0]
     minutes = np.array([5, 5, 5, 5, 0])  # the last listed is the first in time
     got = catalog.b_positive(event_table(magnitudes, minutes))
-    assert got == catalog.b_positive_arrays([3.0, 1.0, 1.5, 1.2, 2.0])
+    assert got == _catalog.b_positive(np.array([3.0, 1.0, 1.5, 1.2, 2.0]))
     assert got["n_differences"] == 2
     other = catalog.b_positive(event_table([1.0, 1.2, 1.5, 2.0, 3.0], minutes))
     assert other["n_differences"] == 3
@@ -230,78 +231,56 @@ def test_catalogs_without_an_answer():
 def test_no_cutoff_meets_the_criterion():
     # 60 events in every bin from 1.0 to 1.5, which no law of this kind fits.
     even = np.repeat(np.arange(10, 16) / 10, 60)
-    result = catalog.completeness_magnitude_arrays(even, "goodness_of_fit")
+    result = _catalog.completeness_magnitude(even, "goodness_of_fit")
     assert np.isnan(result["completeness_magnitude"])
     best = np.nanargmax(result["goodness_of_fit"])
     fit, cutoff = result["goodness_of_fit"][best], result["cutoff"][best]
     message = f"min_goodness=95: the best fit is {fit:.2f} % at {cutoff}"
-    with pytest.raises(ValueError, match=f"^no cutoff reaches {re.escape(message)} "):
-        catalog.completeness_magnitude(event_table(even), "goodness_of_fit")
-    with pytest.raises(ValueError, match=r"over stability_range=1\.2 "):
+    with pytest.raises(ValueError, match=f"^no cutoff reaches {re.escape(message)}$"):
+        catalog.completeness_magnitude(event_table(even), method="goodness_of_fit")
+    with pytest.raises(ValueError, match=r"over stability_range=1\.2$"):
         catalog.completeness_magnitude(
-            event_table(even), "b_value_stability", stability_range=1.2
+            event_table(even),
+            method="b_value_stability",
+            settings={"stability_range": 1.2},
         )
-
-
-@pytest.mark.parametrize(
-    "run",
-    [
-        lambda m: catalog.b_value_arrays(m, 1.0),
-        catalog.b_positive_arrays,
-        catalog.completeness_magnitude_arrays,
-    ],
-    ids=["b_value", "b_positive", "completeness_magnitude"],
-)
-def test_masked_magnitudes_are_missing(run):
-    magnitudes = np.ma.array([1.0, 9.0, 2.0, 1.5], mask=[False, True, False, False])
-    with pytest.raises(ValueError, match=r"^magnitudes\[1\]: must be from .* got NaN"):
-        run(magnitudes)
-    unmasked = np.ma.array([1.0, 1.5, 1.2, 2.0], mask=False)
-    np.testing.assert_equal(run(unmasked), run(unmasked.data))
 
 
 def test_bad_arguments():
-    m = [1.0, 1.5, 2.0]
-    find = catalog.completeness_magnitude_arrays
-    with pytest.raises(
-        ValueError, match=r"unknown method 'mbs'; use one of \['maximum"
+    table = event_table([1.0, 1.5, 2.0])
+    find = catalog.completeness_magnitude
+    with pytest.raises(ValueError, match=r"^method: must be one of 'maximum_curvature"):
+        find(table, method="mbs")
+    for method, setting in (
+        ("maximum_curvature", "min_goodness"),
+        ("goodness_of_fit", "correction"),
     ):
-        find(m, "mbs")
-    with pytest.raises(
-        TypeError, match="'min_goodness': method 'maximum_curvature' takes"
-    ):
-        find(m, min_goodness=95.0)
-    with pytest.raises(
-        TypeError, match=r"^completeness_magnitude\(\) got .*'correction'"
-    ):
-        catalog.completeness_magnitude(
-            event_table(m), "goodness_of_fit", correction=0.1
-        )
+        match = f"^settings: '{setting}' has no effect with method='{method}'$"
+        with pytest.raises(ValueError, match=match):
+            find(table, method=method, settings={setting: 1.0})
     with pytest.raises(ValueError, match=r"^magnitude_bin: must be finite and"):
-        find(m, magnitude_bin=0.0)
-    assert find([1.0, 1.0, 2.0], magnitude_bin=0.5)["completeness_magnitude"] == 1.2
+        find(table, magnitude_bin=0.0)
+    assert find(event_table([1.0, 1.0, 2.0]), magnitude_bin=0.5) == 1.2
     with pytest.raises(ValueError, match=r"^stability_range: must be more than one"):
-        find(m, "b_value_stability", magnitude_bin=0.5)
+        find(table, method="b_value_stability", magnitude_bin=0.5)
     with pytest.raises(ValueError, match=r"^magnitude_bin: must be 0 or from"):
-        catalog.b_value_arrays(m, 1.0, magnitude_bin=-0.1)
+        catalog.b_value(table, 1.0, magnitude_bin=-0.1)
     with pytest.raises(ValueError, match=r"^completeness_magnitude"):
-        catalog.b_value_arrays(m, np.nan)
-    with pytest.raises(
-        ValueError, match=r"^magnitudes\[1\]: must be from -20 to 20, got N"
-    ):
-        catalog.b_positive_arrays([1.0, np.nan, 2.0])
-    with pytest.raises(ValueError, match="one-dimensional"):
-        catalog.b_value_arrays([m], 1.0)
+        catalog.b_value(table, np.nan)
+    with pytest.raises(ValueError, match=r"^magnitudes\[1\]: must be from -20 to 20"):
+        catalog.b_positive(event_table([1.0, 99.0, 2.0]))
 
 
-def test_keywords_are_checked_before_the_catalog_is_read():
+def test_options_are_checked_before_the_catalog_is_read():
     unreadable = Unreadable()
     for run, name in (
         (lambda: catalog.b_value(unreadable, 1.0, magnitude_bin=2.0), "magnitude_bin"),
         (lambda: catalog.b_positive(unreadable, min_difference=-1.0), "min_diff"),
         (
             lambda: catalog.completeness_magnitude(
-                unreadable, "b_value_stability", stability_range=0.1
+                unreadable,
+                method="b_value_stability",
+                settings={"stability_range": 0.1},
             ),
             "stability_range",
         ),
@@ -310,28 +289,10 @@ def test_keywords_are_checked_before_the_catalog_is_read():
             run()
 
 
-def test_defaults():
-    """`DEFAULTS` has a section for each function, or for each method, and
-    they are what the functions use."""
+def test_akis_formula():
+    """Where the magnitudes follow the law, it and its error hold."""
     m = sample(np.random.default_rng(8), 1000)
-    given = {name: dict(section) for name, section in catalog.DEFAULTS.items()}
-    methods = catalog.COMPLETENESS_METHODS
-    others = {"decluster_links", "decluster_nearest_neighbors"}
-    others |= {"event_planes", "fault_planes", "fit_etas", "simulate_etas"}
-    assert set(given) == {"b_value", "b_positive", *methods, *others}
-    assert given["maximum_curvature"]["correction"] == 0.2
-    assert given["goodness_of_fit"]["min_goodness"] == 95.0
-    assert given["b_positive"].pop("min_difference") is None
-    explicit = catalog.b_value_arrays(m, 1.0, **given["b_value"])
-    assert catalog.b_value_arrays(m, 1.0) == explicit
-    explicit = catalog.b_positive_arrays(m, **given["b_positive"])
-    assert catalog.b_positive_arrays(m) == explicit
-    for method in methods:
-        default = catalog.completeness_magnitude_arrays(m, method)
-        explicit = catalog.completeness_magnitude_arrays(m, method, **given[method])
-        np.testing.assert_equal(default, explicit)
-    # Where the magnitudes follow the law, Aki's formula and error hold.
-    fit = catalog.b_value_arrays(m, 0.95, magnitude_bin=0.0)
+    fit = catalog.b_value(event_table(m), 0.95, magnitude_bin=0.0)
     b = 1 / (LN10 * (m.mean() - 0.95))
     assert fit["b_value"] == pytest.approx(b, rel=1e-12)
     assert fit["b_value_uncertainty"] == pytest.approx(b / np.sqrt(1000), rel=0.1)

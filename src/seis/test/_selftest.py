@@ -534,6 +534,66 @@ def _check_surface(data: _Data) -> str:
     return f"Rayleigh and {len(c)} Love modes as their equations have them"
 
 
+def _check_greens(data: _Data) -> str:
+    from seis import greens
+
+    grid = {
+        "source_depths": [8000.0],
+        "distances": [5950.0, 6000.0, 6050.0],  # the station is at 6 km
+        "sampling_rate": 20.0,
+        "max_frequency": 1.0,
+    }
+    station = pd.DataFrame(
+        {
+            "network": "XX",
+            "station": ["A"],
+            "latitude": [0.0],
+            "longitude": [np.degrees(6000.0 / 6371000.0)],
+            "elevation": 0.0,
+        }
+    )
+
+    def at_station(store, tensor, **source):
+        source = greens.source(
+            0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=tensor, **source
+        )
+        [patch] = greens.seismograms(
+            store, source, station, components="ZRT", interpolation="nearest"
+        )
+        return patch.data
+
+    # what an explosion leaves behind 10 km away: M0 / (4 pi rho vp^2 r^2)
+    rock = greens.wholespace.compute(vp=6000.0, vs=3464.0, density=2700.0, **grid)
+    left = at_station(rock, [1e15, 1e15, 1e15, 0.0, 0.0, 0.0])[:, -1]
+    want = 1e15 / (4.0 * np.pi * 2700.0 * 6000.0**2 * 1e8) * np.array([0.8, 0.6, 0.0])
+    off = float(np.abs(left - want).max() / want.max())
+    _expect(off < 1e-6, f"displacement of an explosion {off:.1e} off")
+    # two methods, one layered model
+    model = pd.DataFrame(
+        {
+            "top": [0.0, 2000.0],
+            "vp": [4500.0, 6000.0],
+            "vs": [2600.0, 3464.0],
+            "density": [2400.0, 2700.0],
+            "qp": [300.0, 600.0],
+            "qs": [150.0, 300.0],
+        }
+    )
+    tensor = np.array([-0.4, 0.1, 0.3, 0.2, -0.5, 0.6]) * 1e15
+    qseis, hspec96 = (
+        at_station(
+            engine.compute(model, duration=16.0, lead=4.0, **grid),
+            tensor,
+            source_time_function="brune",
+            duration=1.0,
+        )
+        for engine in (greens.qseis, greens.hspec96)
+    )
+    off = float(np.linalg.norm(qseis - hspec96) / np.linalg.norm(hspec96))
+    _expect(off < 0.02, f"QSEIS and hspec96 differ by {100 * off:.1f} %")
+    return f"QSEIS and hspec96 within {100 * off:.1f} % of each other"
+
+
 def _check_octo(data: _Data) -> str:
     import seis.associate.octo as octo
 
@@ -882,6 +942,7 @@ CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("SeisBench conversions", _check_seisbench),
     ("TauP travel times", _check_taup),
     ("surface-wave dispersion", _check_surface),
+    ("Green's functions", _check_greens),
     ("Octo association", _check_octo),
     ("REAL association", _check_real),
     ("Hypoinverse location", _check_hypoinverse),

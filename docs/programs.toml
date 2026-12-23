@@ -411,7 +411,7 @@ original = "none (from Aki and Richards, 2002)"
 licence = "—"
 oracle = "the closed form"
 papers = ["aki2002"]
-selftest = []
+selftest = ["Green's functions"]
 oracle_tests = []
 benchmarks = []
 
@@ -428,7 +428,7 @@ original = "QSEIS 2006a (Wang), from Pyrocko's `fomosto-qseis`, commit 48f2b6b"
 licence = "GPL-3"
 oracle = "`vendor/qseis` (Fortran 77), without its Numerical Recipes routines: `scripts/build_reference.sh` downloads them, and they are never ported or redistributed"
 papers = ["wang1999"]
-selftest = []
+selftest = ["Green's functions"]
 oracle_tests = ["greens"]
 benchmarks = []
 
@@ -445,6 +445,6 @@ original = "Computer Programs in Seismology 3.30 (Herrmann)"
 licence = "MIT"
 oracle = "`vendor/cps` (Fortran): hprep96, hspec96 and hpulse96"
 papers = ["herrmann2013cps", "bouchon1981", "wang1980"]
-selftest = []
+selftest = ["Green's functions"]
 oracle_tests = ["greens"]
 benchmarks = []

@@ -120,7 +120,8 @@ def _bounds(model: pd.DataFrame, depth: np.ndarray) -> list[float | None]:
     """The depths (m) of the discontinuities a profile names, None for the
     others."""
     found: dict[str, float] = {}
-    for z, names in zip(depth, model[_PROFILE_COLUMN].fillna(""), strict=True):
+    column = model[_PROFILE_COLUMN].astype(object).fillna("")
+    for z, names in zip(depth, column, strict=True):
         for name in str(names).split():
             if name not in _DISCONTINUITIES:
                 raise ValueError(
@@ -473,7 +474,6 @@ class _Pairs:
             DepthClampedWarning,
             "above the model's top, moved down to it",
             ref["event_id"].iloc[np.unique(e[above])],
-            stacklevel=3,
         )
         self.source_depth = np.maximum(source_depth, 0.0)
         self.receiver_depth = receiver_depth[s]

@@ -289,7 +289,9 @@ def test_a_profile_is_a_table(tmp_path):
     assert got["time"].tolist() == want["time"].tolist() and len(want["time"]) == 1
     # no name at all: an empty column read back is one of NaN
     back = back.assign(discontinuity=np.nan)
-    assert tcore._model(back).radius == R
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert tcore._model(back).radius == R
 
 
 # ---------------------------------------------------------------- catalogs
@@ -397,8 +399,9 @@ def test_travel_times_receivers_below_and_above(synthetic):
     with pytest.raises(ValueError, match="datum must be finite"):
         taup.travel_times(synthetic.catalog[:1], chans, CRUST, datum=np.nan)
     # a source above an ocean-bottom station's ground is moved down to it
-    with pytest.warns(DepthClampedWarning, match="above the model's top"):
+    with pytest.warns(DepthClampedWarning, match="above the model's top") as record:
         taup.travel_times(synthetic.catalog[:1], chans.assign(elevation=-1e5), CRUST)
+    assert record[0].filename == __file__  # it points at this call
 
 
 # ---------------------------------------------------------------- tables

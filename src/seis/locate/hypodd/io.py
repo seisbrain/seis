@@ -212,7 +212,7 @@ def write_stations(stations: StationsLike, path) -> None:
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """
-    if not (isinstance(stations, pd.DataFrame) and "network" not in stations):
+    if not isinstance(stations, pd.DataFrame) or "station" in stations:
         stations = _station_table(stations)
     codes, cols = _station_columns(stations)
     write_text(path, _hypodd.format_stations(codes, cols))
@@ -442,14 +442,19 @@ def read_dt_cc(
 
 def _dt_rows(dt: pd.DataFrame, kind: str) -> pd.DataFrame:
     """The rows of ``kind`` of a table of `seis.locate.hypodd.relocate()`, as
-    `read_dt_ct()` or `read_dt_cc()` gives them; a table of theirs as it is."""
+    `read_dt_ct()` or `read_dt_cc()` gives them, with its own ``id_1`` and ``id_2``
+    where it has them; a table of theirs as it is."""
     if "event_id_1" not in dt:
         return dt
     table = checked_differential_times(dt)
+    _require_one_network(table)
+    if {"id_1", "id_2"} <= set(dt):
+        table = table.assign(
+            event_id_1=dt["id_1"].to_numpy(), event_id_2=dt["id_2"].to_numpy()
+        )
     table = table[table["kind"] == kind]
     if not len(table):
         raise ValueError(f"differential times: no row is of the kind {kind!r}")
-    _require_one_network(table)
     otc = np.zeros(len(table))
     if "origin_time_correction" in table:
         otc = table["origin_time_correction"].fillna(0.0).to_numpy()
@@ -486,6 +491,7 @@ def write_dt_ct(dt: pd.DataFrame, path) -> None:
     dt : pandas.DataFrame
         The differential times of `seis.locate.hypodd.relocate()`, of which
         those of ``kind`` "ct" are written, or the table of `read_dt_ct()`.
+        Columns ``id_1`` and ``id_2`` are the events' numbers, if there are any.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """
@@ -503,7 +509,8 @@ def write_dt_cc(dt: pd.DataFrame, path) -> None:
     dt : pandas.DataFrame
         The differential times of `seis.locate.hypodd.relocate()`, of which
         those of ``kind`` "cc" are written, or the table of `read_dt_cc()`,
-        whose origin_time_correction is optional, 0 when missing.
+        whose origin_time_correction is optional, 0 when missing. Columns
+        ``id_1`` and ``id_2`` are the events' numbers, if there are any.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """
@@ -562,8 +569,9 @@ def write_ph2dt_inp(
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     max_separation, max_neighbors, min_obs, max_obs, settings : optional
-        As in `seis.locate.hypodd.ph2dt_differential_times()`. MINLNK is written
-        as it counts there: ``min_obs`` if that is more.
+        As in `seis.locate.hypodd.ph2dt_differential_times()`. Without a
+        ``minlnk``, the file has the ``min_obs`` for it: with less, ph2dt makes
+        other pairs than that function.
     """
     text = _hypodd.format_ph2dt_inp(
         station_file,

@@ -143,6 +143,6 @@ HypoDD has no licence. `seis.locate.hypodd` contains none of its code: it is a c
 
 - **Errors with catalog times:** too small, in the original as in seis, as the times share picks. The 95% of the SVD held the true relative depth in 41% of the events of made-up clusters in both.
 - **Not included:** 3D velocity models and station corrections.
-- **Selections in hypoDD.inp:** a cluster (CID k) or event (ID lines) selection raises `ValueError` ([what to do instead](../user-guide/hypodd.qmd#from-hypodd-files)).
+- **Selections in hypoDD.inp:** a selection of events (ID lines) raises `ValueError`, and all clusters are read, whatever its CID ([what to do instead](../user-guide/hypodd.qmd#from-hypodd-files)).
 
 ## References

@@ -15,10 +15,10 @@
   | `DEFAULTS`, `STATUS` | the signature, `SETTINGS` and `SCHEDULE`; the comment of an event says why it was not relocated |
 - HypoDD: a limit of 0 or below is an error, in the options, the `settings` and the `schedule`; only `inf` is no limit. So is a `min_obs` of 0, which relocated groups that no time links as one cluster.
 - HypoDD: no uncertainty where the weighted times are no more than the unknowns, or fit exactly. It was exactly 0 m, as in the original.
-- HypoDD: a table without differential times, a schedule whose weights are all 0 and an unknown column of a schedule are errors. An event without any time in the table says so in its comment, and the warning about an event that was not relocated says how far the rest of its cluster moved.
+- HypoDD: a table without differential times, a schedule without a weight for any of the times given and an unknown column of a schedule are errors. The warning about an event that was not relocated says how far the rest of its cluster moved.
 - HypoDD: the horizontal uncertainty is the ellipse alone (`max_horizontal_uncertainty`, `min_horizontal_uncertainty` and its azimuth); `horizontal_uncertainty`, which repeated the larger axis, is empty. A confidence level stands beside each uncertainty that is known.
 - `hdd.io.read_inputs` gives the arguments of `hdd.relocate`, `hdd.relocate(**hdd.io.read_inputs("hypoDD.inp"))`, with the phases of hypoDD.inp selected and all clusters, whatever its CID. `hdd.io.read_hypodd_inp`, `read_ph2dt_inp` and their writers use the new names, with the iterations as a `schedule`, the layers as a `velocity_model` and the settings in `settings`.
-- `hdd.io.write_events`, `write_stations`, `write_dt_ct` and `write_dt_cc` also take the catalog, the stations and the differential times of `hdd.relocate`; number the events first (`sio.number_events`). `write_hypodd_inp` takes a velocity model and the options of `hdd.relocate`.
+- `hdd.io.write_events`, `write_stations`, `write_dt_ct` and `write_dt_cc` also take the catalog, the stations and the differential times of `hdd.relocate`; number the events first (`sio.number_events`), or give the differential times `id_1` and `id_2`. `write_hypodd_inp` takes a velocity model and the options of `hdd.relocate`.
 
 ### Removed
 

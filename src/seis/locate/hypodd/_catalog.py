@@ -70,6 +70,9 @@ _ELLIPSE_95 = math.sqrt(-2.0 * math.log(0.05)) / 1.96
 #: (``EVENT_STATUS``).
 _CLUSTER_FAILED = 9
 
+#: The weight below which the crate does not use a differential time.
+MIN_WEIGHT = 1e-5
+
 #: The columns of a ``schedule``, in the order of a line of hypoDD.inp.
 SCHEDULE_COLUMNS = (
     "n_iterations",
@@ -93,17 +96,30 @@ def schedule_frame(sets: np.ndarray) -> pd.DataFrame:
 
 def schedule_array(schedule: pd.DataFrame) -> np.ndarray:
     """The binding's iteration sets of a ``schedule``. ``ValueError`` for a
-    column that it hasn't, and for weights that are all 0: the events would be
-    relocated by no time at all."""
+    column that it hasn't."""
     require_columns(schedule, SCHEDULE_COLUMNS, "schedule")
     for name in schedule.columns:
         if name not in SCHEDULE_COLUMNS:
             there = ", ".join(SCHEDULE_COLUMNS)
             raise ValueError(f"schedule: no column {name!r}; there are {there}")
-    sets = schedule[list(SCHEDULE_COLUMNS)].to_numpy(np.float64)
-    if not schedule.filter(like="weight").to_numpy(np.float64).any():
-        raise ValueError("schedule: every weight is 0, so that no time counts")
-    return sets
+    return schedule[list(SCHEDULE_COLUMNS)].to_numpy(np.float64)
+
+
+def check_weights(schedule: pd.DataFrame, columns: dict[str, dict]) -> None:
+    """``ValueError`` if no iteration of ``schedule`` has a weight for any of the
+    times given (`differential_time_columns()`): the events would be relocated by
+    no time at all."""
+    used = [
+        f"weight_{kind}_{phase}"
+        for kind, of in columns.items()
+        for phase, code in (("p", 0), ("s", 1))
+        if ((of["phase"] == code) & (of["weight"] >= MIN_WEIGHT)).any()
+    ]
+    if used and not schedule.loc[schedule["n_iterations"] > 0, used].any(axis=None):
+        raise ValueError(
+            "schedule: no set of iterations has a weight for the differential times "
+            f"given ({', '.join(used)})"
+        )
 
 
 @dataclass
@@ -275,8 +291,9 @@ def checked_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     require_columns(table, ("weight",), "differential times")
     if not len(table):
         raise ValueError(
-            "differential times: the table has no rows. A smaller min_obs or a larger "
-            "max_separation of the function that made it gives more pairs"
+            "differential times: nothing to relocate, as the table has no rows: it is "
+            "of a single event, of a selection that matches none, or of limits "
+            "(min_obs, max_separation) that leave no pair"
         )
     values = table["dt"].to_numpy(np.float64)
     if {"travel_time_1", "travel_time_2"} <= set(table.columns):
@@ -391,12 +408,11 @@ def _comment(row) -> str:
     )
 
 
-def result_rows(inputs: Inputs, out: dict, stations: StationsLike, timed: set) -> dict:
+def result_rows(inputs: Inputs, out: dict, stations: StationsLike) -> dict:
     """
     The new ``origins`` of the relocated events, with the ``arrivals`` of the
     origins they started from, and the ``events`` rows with a comment that says
-    why another was not relocated, from the binding's results ``out``. ``timed``
-    are the events that have a differential time.
+    why another was not relocated, from the binding's results ``out``.
     """
     ev = pd.DataFrame(out["events"]).assign(event_id=inputs.event_ids)
     failed = ev[ev["status"] != 0]
@@ -443,21 +459,18 @@ def result_rows(inputs: Inputs, out: dict, stations: StationsLike, timed: set) -
     why = [
         _hypodd.EVENT_STATUS[status]
         + (f": {messages[cluster]}" if status == _CLUSTER_FAILED else "")
-        if event in timed
-        else "the table has no differential times of it"
-        for event, status, cluster in zip(
-            failed["event_id"], failed["status"], failed["cluster"], strict=True
-        )
+        for status, cluster in zip(failed["status"], failed["cluster"], strict=True)
     ]
-    # (the largest component of the mean change of the events that stayed)
-    shift = failed["cluster"].map(
-        dict(zip(last["cluster"], last["shift"], strict=True))
-    )
+    # (the largest component of the mean change of the events that stayed, if any)
+    left = set(ev["cluster"])
+    shift = {
+        c: m for c, m in zip(last["cluster"], last["shift"], strict=True) if c in left
+    }
     moved = [
-        f"; the rest of its cluster moved {m:.0f} m along one axis"
-        if np.isfinite(m)
+        f"; the rest of its cluster moved {shift[c]:.0f} m along one axis"
+        if c in shift
         else ""
-        for m in shift
+        for c in failed["cluster"]
     ]
     _warn.warn_events(
         LocationFailedWarning,

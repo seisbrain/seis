@@ -20,6 +20,7 @@ from seis.core.velocity import _checked_1d
 from seis.locate._relocated import read_arrivals
 from seis.locate.hypodd._catalog import (
     catalog_picks,
+    check_weights,
     checked_differential_times,
     collect,
     data_kinds,
@@ -97,7 +98,7 @@ def ph2dt_differential_times(
     max_separation : float, default 10000
         Largest distance (m) between the hypocenters of a pair.
     max_neighbors : int, default 10
-        Number of neighbors to which an event is linked, nearest first.
+        Neighbors that the search of each event takes, nearest first.
     min_obs : int, default 8
         Fewest times of a pair. `relocate()` has a ``min_obs`` of its own.
     max_obs : int, default 50
@@ -186,8 +187,8 @@ def relocate(
         Farthest station (m) that is used, from the mean epicenter of all events
         of the catalog, whatever their cluster.
     min_obs : int, default 8
-        Fewest times that must link two events. The table has only pairs with the
-        ``min_obs`` of the function that made it.
+        Fewest times that must link two events. The function that made the table
+        may have left out pairs with fewer.
     schedule : pandas.DataFrame, optional
         The iterations, a row for each set of them, with the columns of
         `SCHEDULE`, which is used by default.
@@ -255,8 +256,8 @@ def relocate(
         start_from=start_from,
         **check_settings(settings, _HYPODD),
     )
-    if schedule is not None:
-        params["schedule"] = schedule_array(schedule)
+    schedule = SCHEDULE if schedule is None else schedule
+    params["schedule"] = schedule_array(schedule)
     times = checked_differential_times(differential_times)
     # HypoDD's surface is depth 0: its depths are from the top of the model.
     tops, vp, vs = (model[k].to_numpy(np.float64) for k in ("depth", "vp", "vs"))
@@ -269,6 +270,7 @@ def relocate(
     inputs = collect(tables, stations, times)
     columns, dropped = differential_time_columns(times, inputs)
     dropped.warn()
+    check_weights(schedule, columns)
     out = _hypodd.relocate(
         inputs.events | {"depth": inputs.events["depth"] - tops[0]},
         inputs.stations | {"elevation": inputs.stations["elevation"] + tops[0]},
@@ -279,8 +281,7 @@ def relocate(
     )
     _warn_unlinked(out)
     out["events"]["depth"] += tops[0]
-    timed = set(times["event_id_1"]) | set(times["event_id_2"])
-    results = result_rows(inputs, out, stations, timed)
+    results = result_rows(inputs, out, stations)
     return T.output_results(catalog, tables, results)
 
 

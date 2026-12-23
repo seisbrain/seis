@@ -429,7 +429,6 @@ fn check_limits(c: &HypoddConfig) -> PyResult<()> {
             m(c.min_ds)
         )));
     }
-    at_least_one("min_obs", c.min_obs)?;
     for (k, s) in c.iterations.iter().enumerate() {
         for (name, value) in [
             ("max_residual_cc", s.wr_cc),
@@ -470,6 +469,7 @@ fn check_params(
     let schedule = view_opt(&schedule, "schedule")?;
     let c = hypodd_config(data_of(data)?, model, schedule, params, "check_params")?;
     check_limits(&c)?;
+    at_least_one("min_obs", c.min_obs)?;
     c.validate().map_err(value_error)
 }
 
@@ -549,6 +549,7 @@ fn relocate<'py>(
         "relocate",
     )?;
     check_limits(&config)?;
+    at_least_one("min_obs", config.min_obs)?;
     config.validate().map_err(value_error)?;
     let e = Table::new("events", events);
     let s = Table::new("stations", stations);
@@ -775,12 +776,12 @@ fn format_ph2dt_inp(
     phase_file: String,
     params: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<String> {
-    let mut config = Ph2dtConfig::default();
-    apply(&mut config, params, "format_ph2dt_inp")?;
-    config.validate().map_err(value_error)?;
-    // As `ph2dt` counts them; the original takes a smaller MINLNK otherwise
-    // (PORTING.md, *Strong neighbours*).
-    config.min_lnk = config.min_lnk.max(config.min_obs);
+    let mut config = ph2dt_config(params, "format_ph2dt_inp")?;
+    // As `ph2dt` counts; the original makes other pairs with less (PORTING.md,
+    // *Strong neighbours*).
+    if params.is_none_or(|p| !p.contains("minlnk").unwrap_or(false)) {
+        config.min_lnk = config.min_obs;
+    }
     Ok(control::format_ph2dt_inp(&Ph2dtControl {
         station_file: file_name("station_file", station_file)?,
         phase_file: file_name("phase_file", phase_file)?,
@@ -862,6 +863,8 @@ fn format_hypodd_inp(
     if let Some(ids) = view_opt(&event_ids, "event_ids")? {
         config.event_ids = ids.to_vec();
     }
+    // (not of min_obs: a file may have 0)
+    check_limits(&config)?;
     config.validate().map_err(value_error)?;
     for (k, _) in files.iter() {
         let k: String = k
@@ -961,8 +964,7 @@ fn event_status(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
         (EventStatus::InvalidEvent, "invalid event values"),
         (
             EventStatus::Unlinked,
-            "none of its differential times has a weight of 1e-5 or more and a station within \
-             max_station_distance, minds and maxds",
+            "no time of this event was left after the selection",
         ),
         (
             EventStatus::Isolated,

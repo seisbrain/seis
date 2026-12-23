@@ -277,7 +277,7 @@ def test_skipped_events_dropped_data_and_failures(dataset):
     assert frame["relocated"].iloc[:12].all() and not frame["relocated"].iloc[12:].any()
     why = frame["comment"].iloc[-1]
     assert why == (
-        "HypoDD: not relocated (the table has no differential times of it)"
+        "HypoDD: not relocated (no time of this event was left after the selection)"
     ), why
     # One with times that no pair of min_obs has.
     few = dt.iloc[:2].assign(event_id_2="smi:local/far")
@@ -930,7 +930,7 @@ def test_catalogs_without_a_pair_are_errors(dataset):
 
 def test_the_warning_says_how_far_the_others_moved():
     """An event that leaves its cluster moves the others: SVD holds the mean
-    of all in place."""
+    of all nearly in place. Where none stays, there is nothing to say."""
     ds = make_synthetic(
         n_events=15, n_stations=12, pick_noise=0.1, event_radius=500.0, seed=6
     )
@@ -945,6 +945,49 @@ def test_the_warning_says_how_far_the_others_moved():
     before = to_tables(ds.catalog).origins["depth"].to_numpy()[stayed]
     moved = (frame["depth"][stayed] - before).mean()
     assert abs(moved) > 100 and abs(float(said[1]) - abs(moved)) < 5
+    schedule = PLAIN.loc[[0, 0]].assign(max_residual_ct=[np.inf, 1e-9])
+    args = (ds.catalog, ds.inventory, ds.model)
+    with pytest.warns(LocationFailedWarning) as record:
+        out = hypodd.relocate(*args, differential_times=dt, schedule=schedule)
+    assert not table(out)["relocated"].any()
+    assert not any("cluster moved" in str(w.message) for w in record)
+
+
+def test_a_schedule_without_a_weight_for_the_times_given(dataset):
+    """An error, whatever weight it has for others or in a set of no iterations;
+    0 in a set, or for a phase, is not."""
+    args = (dataset.catalog, dataset.inventory, dataset.model)
+    dt = core_dt(dataset.catalog)
+    p = dt[dt["phase"] == "P"]
+    none = PLAIN.assign(weight_ct_p=0.0, weight_ct_s=0.0)
+    idle = PLAIN.assign(n_iterations=0)
+    for times, schedule, names in (
+        (dt, none.assign(weight_cc_p=1.0), "weight_ct_p, weight_ct_s"),
+        (dt, pd.concat([idle, none]), "weight_ct_p, weight_ct_s"),
+        (p, PLAIN.assign(weight_ct_p=0.0), "weight_ct_p"),
+        (dt.assign(weight=dt["weight"].where(dt["phase"] == "P", 0.0)),
+         PLAIN.assign(weight_ct_p=0.0), "weight_ct_p"),
+    ):  # fmt: skip
+        with pytest.raises(ValueError, match=rf"given \({names}\)$"):
+            hypodd.relocate(
+                *args, differential_times=times, **(SMALL | dict(schedule=schedule))
+            )
+    for schedule in (pd.concat([PLAIN, none]), PLAIN.assign(weight_ct_s=0.0)):
+        options = SMALL | dict(schedule=schedule)
+        out = hypodd.relocate(*args, differential_times=dt, **options)
+        assert table(out)["relocated"].all()
+
+
+def test_no_time_is_left_after_a_selection(dataset):
+    """The reason says no more than that: here every pair has too large a gap."""
+    with pytest.warns(LocationFailedWarning, match="was left after the selection"):
+        out = dd(
+            dataset.catalog,
+            dataset.inventory,
+            dataset.model,
+            settings={"maxgap": 1.0},
+        )
+    assert not table(out)["relocated"].any()
 
 
 def test_parameters_reach_the_relocation(dataset):
@@ -1022,18 +1065,13 @@ def test_table_and_type_errors(dataset):
         (dict(schedule=[1, 2, 3]), TypeError, "schedule"),
         (dict(schedule=PLAIN.drop(columns="damping")), ValueError, "damping"),
         (dict(schedule=PLAIN.assign(dampin=1)), ValueError, "'dampin'; there are"),
-        (
-            dict(schedule=sets([1, 0, 0, -9, -9, 0, 0, -9, -9, 0])),
-            ValueError,
-            "every weight is 0",
-        ),
         (dict(schedule=PLAIN.assign(max_residual_ct=-9)), ValueError, "set 1: max_res"),
         (dict(schedule=PLAIN.assign(damping=-1), solver="lsqr"), ValueError, "damping"),
         (dict(settings={"maxds": np.nan}), ValueError, "maxds: must"),
         (dict(settings={"maxds": -1.0}), ValueError, "maxds: must be above 0"),
         (dict(settings={"maxgap": 0.0}), ValueError, "maxgap: must be above 0"),
         (dict(differential_times=pd.DataFrame()), ValueError, "missing columns"),
-        (dict(differential_times=ONE_DT[:0]), ValueError, "min_obs or a larger max_s"),
+        (dict(differential_times=ONE_DT[:0]), ValueError, "nothing to relocate"),
         (dict(differential_times=None), TypeError, "must be a pandas DataFrame"),
         # (The pair selection is ph2dt_differential_times'.)
         (dict(max_separation=1000.0), TypeError, "unexpected keyword"),

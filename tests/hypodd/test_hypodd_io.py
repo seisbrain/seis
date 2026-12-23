@@ -539,17 +539,70 @@ def test_the_writers_take_what_relocate_takes(tmp_path):
     stations = two[["network", "station"]].assign(
         latitude=40.0, longitude=-120.0, elevation=0.0
     )
-    for write, twice in ((io.write_dt_ct, two), (io.write_stations, stations)):
+    # (also where the two networks are of different kinds of data)
+    kinds = pd.concat([ct.assign(network="XX"), cc.assign(network="YY")])
+    for write, twice in (
+        (io.write_dt_ct, two),
+        (io.write_dt_ct, kinds),
+        (io.write_dt_cc, kinds),
+        (io.write_stations, stations),
+    ):
         with pytest.raises(ValueError, match="in several networks"):
             write(twice, tmp_path / "x")
 
 
 def test_ph2dt_inp_says_what_the_function_does(tmp_path):
-    """MINLNK counts as MINOBS where that is more."""
+    """MINLNK is MINOBS, unless it is given."""
     path = tmp_path / "ph2dt.inp"
-    for given, written in ((None, 6), ({"minlnk": 1}, 6), ({"minlnk": 9}, 9)):
+    for given, written in ((None, 6), ({"minlnk": 1}, 1), ({"minlnk": 9}, 9)):
         io.write_ph2dt_inp("s.dat", "p.dat", path, min_obs=6, settings=given)
-        assert io.read_ph2dt_inp(path)["settings"]["minlnk"] == written
+        inp = io.read_ph2dt_inp(path)
+        assert inp["settings"]["minlnk"] == written
+        text = path.read_text()
+        io.write_ph2dt_inp(path=path, **inp)
+        assert path.read_text() == text
+
+
+def test_the_numbers_given_are_written(tmp_path):
+    """Not the event ids, also where these are numbers."""
+    ds = exact_dataset()
+    catalog, _ = sio.number_events(to_tables(ds.catalog))
+    ct = hypodd.ph2dt_differential_times(catalog, ds.inventory, min_obs=4)
+    given = ct.assign(
+        id_1=ct["event_id_1"].astype(int) + 100, id_2=ct["event_id_2"].astype(int) + 100
+    )
+    events = pd.DataFrame({"id": np.unique(given[["id_1", "id_2"]])})
+    stations = pd.DataFrame({"code": ct["station"].unique(), "network": "XX"})
+    path = tmp_path / "dt"
+    for kind, write, read in (
+        ("ct", io.write_dt_ct, io.read_dt_ct),
+        ("cc", io.write_dt_cc, io.read_dt_cc),
+    ):
+        write(given.assign(kind=kind), path)
+        back = read(path, events=events, stations=stations)
+        assert len(back) == len(ct)
+        for name in ("id_1", "id_2"):
+            np.testing.assert_array_equal(back[name], given[name])
+    # (nor does a network keep a table of codes from being written as it is)
+    stations = stations.assign(latitude=1.0, longitude=2.0, elevation=3.0)
+    io.write_stations(stations, path)
+    assert io.read_stations(path)["code"].tolist() == stations["code"].tolist()
+
+
+@pytest.mark.parametrize(
+    ("kw", "match"),
+    [
+        (dict(settings={"maxds": -1.0}), "maxds: must be above 0"),
+        (dict(max_station_distance=0.0), "max_station_distance: must be above 0"),
+        (dict(schedule=hypodd.SCHEDULE.assign(max_residual_ct=0.0)), "set 1: max_res"),
+    ],
+)
+def test_the_writers_check_the_limits(tmp_path, kw, match):
+    model = exact_dataset().model
+    with pytest.raises(ValueError, match=match):
+        io.write_hypodd_inp({}, model, tmp_path / "x", data="ct", **kw)
+    with pytest.raises(ValueError, match="max_obs: must be at least 1"):
+        io.write_ph2dt_inp("s.dat", "p.dat", tmp_path / "x", max_obs=0)
 
 
 def test_both_kinds_selected_one_without_rows(tmp_path):

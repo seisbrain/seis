@@ -323,12 +323,19 @@ def _hypodd_inp(files: dict, model: pd.DataFrame, data: str, opt: dict) -> str:
     # (OBSCC for cross-correlation data, OBSCT for catalog data; hypoDD adds
     # them for both)
     min_obs = f"{opt['min_obs']} 0" if data == "cc" else f"0 {opt['min_obs']}"
-    # (no smallest distance and no largest distance or gap: -9)
-    pair = [opt["minds"] / 1000.0 or -9, opt["maxds"] / 1000.0, opt["maxgap"]]
-    pair = " ".join(str(v if v < np.inf else -9) for v in pair)
+    # (no limit: -9)
+    dist, minds, maxds, maxgap = (
+        v if 0 < v < np.inf else -9
+        for v in (
+            opt["max_station_distance"] / 1000.0,
+            opt["minds"] / 1000.0,
+            opt["maxds"] / 1000.0,
+            opt["maxgap"],
+        )
+    )
     lines += [
-        f"{idat} 3 {opt['max_station_distance'] / 1000.0}",
-        f"{min_obs} {pair}",
+        f"{idat} 3 {dist}",
+        f"{min_obs} {minds} {maxds} {maxgap}",
         f"2 {1 if opt['solver'] == 'svd' else 2} "
         f"{1 if opt['iaq'] else 0} {len(iterations)}",
         *(
@@ -395,6 +402,8 @@ def _origins(reloc: pd.DataFrame, by_number: dict, datum: float, errors: bool):
     # hypoDD's EX and EY are 1.96 sigma (PORTING.md); an ellipse needs both.
     to_2d = np.sqrt(chi2.ppf(0.95, 2)) / 1.96
     ex, ey = ex * to_2d, ey * to_2d
+    ellipse = np.isfinite(ex) & np.isfinite(ey)
+    ex, ey = np.where(ellipse, ex, np.nan), np.where(ellipse, ey, np.nan)
 
     def at_95(x):
         return np.where(np.isfinite(x), 95.0, np.nan)
@@ -420,10 +429,10 @@ def _origins(reloc: pd.DataFrame, by_number: dict, datum: float, errors: bool):
         min_horizontal_uncertainty=np.minimum(ex, ey),
         max_horizontal_uncertainty=np.maximum(ex, ey),
         azimuth_max_horizontal_uncertainty=np.where(
-            np.isfinite(ex), np.where(ex >= ey, 90.0, 0.0), np.nan
+            ellipse, np.where(ex >= ey, 90.0, 0.0), np.nan
         ),
         preferred_description=np.where(
-            np.isfinite(ex), "uncertainty ellipse", np.array(None)
+            ellipse, "uncertainty ellipse", np.array(None)
         ).astype(object),
         confidence_level=at_95(ex),
         depth_uncertainty=ez,

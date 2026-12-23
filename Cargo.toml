@@ -43,7 +43,7 @@ license = "GPL-3.0-only"
 rust-version = "1.91"
 
 [workspace.dependencies]
-dasrust-core = { git = "https://github.com/DASDAE/dasrust", rev = "1860c392a51e2b956a55cb88c2368ba8b702b998", default-features = false, features = ["kernels"] }
+dasrust-core = { git = "https://github.com/DASDAE/dasrust", rev = "1535be06b2eb8bf6fc175b35404513ae83a2e97a", default-features = false, features = ["kernels"] }
 ndarray = "0.17"
 rayon = "1.12"
 thiserror = "2"

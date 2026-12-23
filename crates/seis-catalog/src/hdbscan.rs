@@ -15,20 +15,23 @@
 /// Distances are not taken as smaller than this, so that points at one place
 /// have a density.
 const MIN_DISTANCE: f64 = 1e-9;
+/// The most distances that are held for each point at a time.
+const MAX_HELD: usize = 32;
 
-/// The clusters of `n` points, each a list of points. `square` is the square
-/// of the distance of two of them. The group of all points is one only if
-/// `is_one` holds for it.
+/// The clusters of `n` points, each a list of points, for a `min_points` of
+/// at least 2. `square` is the square of the distance of two of them. The group
+/// of all points is one only if `is_one` holds for it.
 pub(crate) fn clusters(
     n: usize,
     min_points: usize,
     square: impl Fn(usize, usize) -> f64,
     is_one: impl Fn(&[usize]) -> bool,
 ) -> Vec<Vec<usize>> {
-    if n <= min_points {
+    if n < min_points {
         return Vec::new();
     }
-    let core = core_distances(n, min_points, &square);
+    // `min_points` points alone are a group, though each has one neighbour less.
+    let core = core_distances(n, min_points.min(n - 1), &square);
     let reach = |i: usize, j: usize| square(i, j).max(core[i]).max(core[j]);
     let mut links = spanning_tree(n, reach);
     links.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
@@ -39,9 +42,19 @@ pub(crate) fn clusters(
     hierarchy.chosen(is_one)
 }
 
-/// The distance of each point to its `k`-th neighbour, squared as `distance`
-/// is.
+/// The distance of each point to the `k`-th nearest of the others, squared as
+/// `distance` is.
 fn core_distances(n: usize, k: usize, distance: impl Fn(usize, usize) -> f64) -> Vec<f64> {
+    if k > MAX_HELD {
+        // One point after the other: every pair twice, but nothing is kept.
+        let mut row = Vec::with_capacity(n);
+        let of = |i: usize| {
+            row.clear();
+            row.extend((0..n).filter(|&j| j != i).map(|j| distance(i, j)));
+            *row.select_nth_unstable_by(k - 1, f64::total_cmp).1
+        };
+        return (0..n).map(of).collect();
+    }
     // The k smallest distances of each point so far, in order, and the last.
     let mut nearest = vec![f64::INFINITY; n * k];
     let mut last = vec![f64::INFINITY; n];
@@ -378,7 +391,7 @@ mod tests {
             .map(|i| {
                 let mut row: Vec<f64> = (0..n).filter(|&j| j != i).map(|j| d(i, j)).collect();
                 row.sort_by(f64::total_cmp);
-                row[min_points - 1]
+                row[min_points.min(n - 1) - 1]
             })
             .collect();
         let reach: Vec<Vec<f64>> = (0..n)
@@ -416,7 +429,7 @@ mod tests {
                 points.sort_by(|a, b| a.partial_cmp(b).unwrap());
                 points.dedup();
             }
-            prop_assume!(points.len() > min_points);
+            prop_assume!(points.len() >= min_points);
             let clusters = found(&points, min_points, one);
             prop_assert_eq!(&clusters, &by_definition(&points, min_points, one));
             // The order of the points doesn't matter.
@@ -439,7 +452,30 @@ mod tests {
         assert_eq!(found(&points, 3, false), expected);
         // Two groups are the better answer than all points.
         assert_eq!(found(&points, 3, true), expected);
-        assert!(found(&points[..3], 3, true).is_empty());
+        assert!(found(&points[..2], 3, true).is_empty());
+    }
+
+    #[test]
+    fn the_smallest_group() {
+        let points = [[0.0, 0.0], [0.1, 0.0], [0.0, 0.1]];
+        assert_eq!(found(&points, 3, true), Clusters::from([(0..3).collect()]));
+        assert!(found(&points, 4, true).is_empty());
+    }
+
+    /// Both ways to find the core distances are those of the definition.
+    #[test]
+    fn core_distances_of_few_and_many() {
+        let mut rng = seis_core::rng::Rng::new(2);
+        let points: Vec<f64> = (0..90).map(|_| (rng.uniform() * 50.0).round()).collect();
+        let distance = |i: usize, j: usize| (points[i] - points[j]).powi(2);
+        for k in [1, 4, MAX_HELD, MAX_HELD + 1, 89] {
+            for (i, core) in core_distances(90, k, distance).into_iter().enumerate() {
+                let mut row: Vec<f64> = (0..90).map(|j| distance(i, j)).collect();
+                row.sort_by(f64::total_cmp);
+                // (The first is the point itself.)
+                assert_eq!(core, row[k]);
+            }
+        }
     }
 
     /// A group with scattered points around it: these are far below half of

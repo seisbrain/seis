@@ -193,6 +193,21 @@ Events on made-up faults of any strike and a dip of 20 to 90 degrees, 3 to 9 km 
 - **Thick fault zones.** Zones 2 km long and wide and 300 m thick, with 10 % scattered events, were found in all of 100 catalogs with 200 events, and with 1,000, and in 9 of 12 with 3,000. At 600 m they were found with 200 events, but in only 4 % of the cases with 1,000, as the nearest 50 events are then within the zone and have no plane. With 200 for `max_neighbors` all were found. At 900 m none was found.
 - **Two faults that meet** can be found in pieces, as one of them only, or not at all: of pairs of 6 by 3 km that cross in the middle at 45 or 70 degrees, 50 to 54 % of the faults were found. At 25 degrees they came as one plane between the two in a third of the cases, and in all if they were square, with a cone that mostly held neither. Two parallel faults with 300 or 600 m between them came as one plane, 1,000 m apart not at all, and 2,000 m apart as two.
 
+### Small faults {#small-faults}
+
+How many events a fault needs was measured on made-up square faults of 600 by 600 m, of any strike and a dip of 20 to 90 degrees, with location errors of 10 m (20 m in depth). Each cell has the part of 100 catalogs in which `fault_planes` returned a plane with more than half of the events of the fault, within 15 degrees of it, with its default settings if nothing else is said. The scattered events are up to 1.5 km away along each axis. The other faults are three of 1,000 by 1,000 m with 200 events each, 2 km away.
+
+| Events on the fault | 20 | 30 | 40 | 50 | 60 |
+|---|---|---|---|---|---|
+| Among scattered events, half as many | 61 % | 64 % | 26 % | 87 % | 100 % |
+| Beside three faults | 68 % | 76 % | 52 % | 82 % | 100 % |
+| Beside three faults, `max_neighbors=20` | 51 % | 100 % | 100 % | 100 % | 100 % |
+| Beside three faults, `max_separation=1000` | 100 % | 100 % | 100 % | 100 % | 100 % |
+
+- **Alone** in its catalog, a fault of 10 events, the default of `min_events`, was returned in every one, with location errors and without.
+- **Beside others** `max_neighbors` counts. With fewer events on the fault than that, the nearest ones to each are also on other faults, and spoil the orientation. With 25 events and `max_neighbors=20` the fault was found in every catalog.
+- **`max_separation`** keeps the other faults out. Then the fault was found in 97 % of the catalogs with 15 events, 44 % with 14 and 1 % with 13. A trial draws half of all events, and at least six of the fault must be among them: one and its five neighbours (half of `min_events`).
+
 ## Differences from SeismoStats
 
 - The uncertainty is that of the estimate for grouped magnitudes. SeismoStats uses Shi and Bolt's formula for continuous ones, which is 0.4 % smaller for b = 1 in bins of 0.1 and 10 % smaller in bins of 0.5, where it covers the truth too rarely.

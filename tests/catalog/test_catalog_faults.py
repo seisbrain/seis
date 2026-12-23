@@ -159,18 +159,43 @@ def test_no_fault_at_all():
         assert len(planes) == 0 and len(members) == 300
 
 
+def same_in_any_order(events: pd.DataFrame, **parameters) -> pd.DataFrame:
+    """The planes of ``events``, which are the same for other orders of them."""
+    planes, members = catalog.fault_planes({"events": events}, **parameters)
+    for order in range(3):
+        shuffled = events.sample(frac=1.0, random_state=order)
+        again, other = catalog.fault_planes({"events": shuffled}, **parameters)
+        pd.testing.assert_frame_equal(again, planes, check_exact=True)
+        of_event = members.set_index("event_id").loc[shuffled["event_id"]]
+        pd.testing.assert_frame_equal(other, of_event.reset_index(), check_exact=True)
+    return planes
+
+
 def test_the_order_of_the_events_does_not_matter():
-    events = located(places()[0])
-    planes, members = catalog.fault_planes({"events": events}, **GIVEN)
-    shuffled = events.sample(frac=1.0, random_state=1)
-    again, other = catalog.fault_planes({"events": shuffled}, **GIVEN)
-    assert other["event_id"].tolist() == shuffled["event_id"].tolist()
-    members = members.set_index("event_id").loc[shuffled["event_id"]]
-    assert other["plane_id"].tolist() == members["plane_id"].tolist()
-    drawn = ["normal_uncertainty", "plane_fraction"]
-    pd.testing.assert_frame_equal(
-        again.drop(columns=drawn), planes.drop(columns=drawn), rtol=1e-6
-    )
+    assert len(same_in_any_order(located(places()[0]), **GIVEN)) == 3
+
+
+def test_the_order_does_not_decide_on_an_unsure_plane():
+    """About 80 % of the trials find this plane, which is the limit."""
+    rng = np.random.default_rng(12)
+    points = on_fault(rng, 80, 30.0, 60.0, 500.0)
+    points += rng.normal(size=points.shape) * [20.0, 20.0, 40.0]
+    errors = {"horizontal_uncertainty": 100.0, "depth_uncertainty": 200.0}
+    found = [
+        len(same_in_any_order(located(points), seed=seed, **errors))
+        for seed in range(8)
+    ]
+    assert set(found) == {0, 1}
+
+
+@pytest.mark.parametrize(("n", "planes"), [(9, 0), (10, 1), (11, 1), (12, 1)])
+def test_the_smallest_fault(n, planes):
+    """Ten events (``min_events``) are enough if they lie on one alone."""
+    points = np.zeros((n, 3))
+    points[:, :2] = np.random.default_rng(42).uniform(-100, 100, (n, 2))
+    exact = {"horizontal_uncertainty": 0.0, "depth_uncertainty": 0.0}
+    found, _ = catalog.fault_planes({"events": located(points)}, **exact)
+    assert found["n_events"].tolist() == [n] * planes
 
 
 def test_faults_across_the_antimeridian():
@@ -351,6 +376,24 @@ def test_instability_of_known_planes():
     ]
     assert low == pytest.approx(0.0, abs=1e-12)
     assert 0.5 < across < 0.8 and 0.99 < best <= 1.0
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("dip", 120.0),
+        ("dip", -60.0),
+        ("dip", np.inf),
+        ("strike", np.inf),
+        ("strike", -np.inf),
+    ],
+)
+def test_angles_that_are_no_plane(column, value):
+    source = mechanisms(strike_1=[30.0] * 2, dip_1=[60.0] * 2, rake_1=[90.0] * 2)
+    planes = table([np.nan, 30.0], [np.nan, 60.0])
+    planes.loc[1, column] = value
+    with pytest.raises(ValueError, match=f"^{column}: must be"):
+        catalog.compare_planes(planes, source)
 
 
 @pytest.mark.filterwarnings("ignore::seis.warnings.IllConditionedWarning")

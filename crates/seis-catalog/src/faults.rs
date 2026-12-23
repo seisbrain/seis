@@ -11,6 +11,7 @@
 //! (2007) does for clusters of any kind: each takes a random half of the
 //! events, moves them within their location errors, and starts again.
 
+use std::cmp::Ordering;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use rayon::prelude::*;
@@ -275,9 +276,31 @@ fn trial(
 /// (`min_planarity`) are planes, if at least 80 % of the trials find them again:
 /// a group with more than half of the events of both in common. All events that
 /// are dense enough can be one cluster.
+///
+/// The order of the events doesn't matter.
 pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
     params.validate()?;
-    let catalog = hypocentres(events)?;
+    // The random numbers are drawn for the events in an order that is made
+    // from their values, or the rows of a catalog would decide on planes that
+    // about 80 % of the trials find.
+    let mut catalog: Vec<_> = hypocentres(events)?.into_iter().enumerate().collect();
+    let columns = [
+        events.latitude,
+        events.longitude,
+        events.depth,
+        events.time,
+        events.major_error,
+        events.minor_error,
+        events.error_azimuth,
+        events.depth_error,
+    ];
+    catalog.sort_by(|(i, _), (j, _)| {
+        let of = |row: usize| columns.iter().map(move |column| column[row]);
+        of(*i).zip(of(*j)).fold(Ordering::Equal, |order, (a, b)| {
+            order.then_with(|| a.total_cmp(&b))
+        })
+    });
+    let (rows, catalog): (Vec<usize>, Vec<Hypocentre>) = catalog.into_iter().unzip();
     let at: Vec<Vec3> = catalog.iter().map(|e| e.position).collect();
     let search = Search {
         max_neighbors: params.max_neighbors,
@@ -335,9 +358,9 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
             continue;
         }
         for &i in group {
-            out.plane_id[i] = out.strike.len() as i64;
+            out.plane_id[rows[i]] = out.strike.len() as i64;
             let [drawn, member] = counts[i].each_ref().map(|n| f64::from(n.load(Relaxed)));
-            out.membership[i] = member / drawn;
+            out.membership[rows[i]] = member / drawn;
         }
         let (normal, small, middle) = scatter.plane();
         let mean = scatter.mean();
@@ -561,12 +584,21 @@ mod tests {
         at.reverse();
         let mut back = run(&at, &params());
         back.plane_id.reverse();
-        assert_eq!(back.plane_id, planes.plane_id);
-        for (a, b) in [
-            (&back.strike, &planes.strike),
-            (&back.length, &planes.length),
-        ] {
-            assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6));
+        back.membership.reverse();
+        assert_eq!(format!("{back:?}"), format!("{planes:?}"));
+    }
+
+    /// `min_events` that lie on a fault are enough, alone in the catalog.
+    #[test]
+    fn the_smallest_fault() {
+        let mut rng = Rng::new(3);
+        let flat: Vec<Vec3> = (0..12)
+            .map(|_| [200.0 * rng.uniform(), 200.0 * rng.uniform(), 0.0])
+            .collect();
+        for (n, planes) in [(9, 0), (10, 1), (11, 1), (12, 1)] {
+            let catalog = Catalog::new(&flat[..n], [46.0, 7.4], 0.0);
+            let found = fault_planes(&catalog.events(), &Params::default()).unwrap();
+            assert_eq!(found.strike.len(), planes, "{n} events");
         }
     }
 

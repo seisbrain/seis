@@ -273,9 +273,9 @@ def fault_planes(
         The longest distance (m) from an event to these. By default there is
         no limit.
     min_events : int, optional
-        The fewest events of a plane (default 10, at least 4). Groups this
-        small can split off a larger one, so take more if a fault comes in
-        pieces.
+        The fewest events of a plane (default 10, at least 4), which are enough
+        only for a fault that is alone (see the notes). Groups this small can
+        split off a larger one, so take more if a fault comes in pieces.
     min_planarity : float, optional
         How flat the events of a plane must be (default 5): the ratio of the
         middle to the smallest eigenvalue of the covariance of their
@@ -283,8 +283,10 @@ def fault_planes(
     n_trials : int, optional
         The number of trials (default 200).
     seed : int, optional
-        Seed of the random numbers (default 0), which are drawn for the events
-        in their order. They do not change what is a plane, but how sure it is.
+        Seed of the random numbers (default 0). They decide how sure a plane
+        is, so one that about 80 % of the trials find can come or go with the
+        seed. More trials make that rarer. The order of the events changes
+        nothing.
     confidence_level : float, optional
         The percentage of the normals of the trials that
         ``normal_uncertainty`` holds (default 95).
@@ -345,6 +347,13 @@ def fault_planes(
     about 30 degrees, can come as one plane between them. If a fault zone is
     so thick that the ``max_neighbors`` events around one have no plane, it is
     not found: take more of them.
+
+    **Small faults.** Around an event of a fault with fewer events than
+    ``max_neighbors``, the nearest ones are also on other faults, and spoil the
+    orientation. In made-up catalogs, a fault beside three larger ones needed
+    50 events to be found in at least 80 % of the cases, and 25 with a
+    ``max_neighbors`` of 20. With a ``max_separation`` shorter than the way to
+    the other faults, 15 were enough, and 10 for a fault alone in its catalog.
 
     **Location errors** are read as `event_planes()` reads them.
 
@@ -412,6 +421,7 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
         A table with ``event_id``, ``strike`` and ``dip`` (degrees, right-hand
         rule): the result of `event_planes()`, or that of `fault_planes()`
         with its two tables merged (``members.merge(planes, on="plane_id")``).
+        NaN is no plane.
     catalog : EventTables, Mapping, or an ObsPy or pydantic Catalog
         The focal mechanisms: of each event the preferred, else the first, as
         in `seis.source.satsi`.
@@ -432,6 +442,11 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
           failure in it, from 0 to 1, the plane that fails first (Vavryčuk
           2014). It is the median over the friction coefficients that
           `seis.source.satsi` has as its default.
+
+    Raises
+    ------
+    ValueError
+        If a strike of ``planes`` is infinite, or a dip is not from 0 to 90.
 
     Warns
     -----
@@ -463,10 +478,15 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
     print(compared["nodal_plane"][0])  # 2.0
     ```
     """
+    strike, dip = (planes[name].to_numpy(np.float64) for name in ("strike", "dip"))
+    if np.isinf(strike).any():
+        raise ValueError("strike: must be finite, or NaN for no plane")
+    if ((dip < 0) | (dip > 90)).any():
+        raise ValueError("dip: must be from 0 to 90 degrees, or NaN for no plane")
     of_event = mechanisms(catalog).set_index("event_id").reindex(planes["event_id"])
     given = [of_event[name].to_numpy(np.float64) for name in ("strike", "dip", "rake")]
     other = common.auxiliary_plane(*given)
-    normal = _normals(planes["strike"], planes["dip"])
+    normal = _normals(strike, dip)
     to_given, to_other = (_angles(normal, _normals(*x[:2])) for x in (given, other))
     angle = np.minimum(to_given, to_other)
     which = of_event["nodal_plane"].to_numpy(np.float64)

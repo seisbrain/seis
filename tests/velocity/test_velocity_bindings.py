@@ -65,6 +65,8 @@ def test_unknown_parameter():
         ("layers", "vp", 0, 2000.0, "vs"),
         ("layers", "depth", 1, 0.0, "depth"),
         ("layers", "vs_uncertainty", 1, -1.0, "uncertaint"),
+        ("layers", "top_uncertainty", 1, np.nan, "top_uncertainty"),
+        ("layers", "top_uncertainty", 1, -1.0, "top_uncertainty"),
         ("stations", "latitude", 0, 95.0, "latitude"),
         ("stations", "elevation", 0, np.nan, "elevation"),
         ("events", "longitude", 0, np.nan, "longitude"),

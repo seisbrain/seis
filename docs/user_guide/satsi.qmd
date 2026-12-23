@@ -226,7 +226,7 @@ For a stress known to be steady, leave out `time_breaks`.
 
 ## Let the stress choose the fault planes {#fault-planes}
 
-Faults that are close to failure in the stress slip more easily. With `choose_planes=True`, the nodal plane that is closer to failure becomes more probable, and the stress is found again until nothing changes [@vavrycuk2014]:
+Faults that are close to failure in the stress slip more easily. With `choose_planes=True`, the nodal plane that is closer to failure becomes more probable, and the stress is found again until nothing changes, at most 10 times [@vavrycuk2014]:
 
 ```{python}
 stress, planes = satsi.stress_tensor(catalog, choose_planes=True)

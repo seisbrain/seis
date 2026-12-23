@@ -242,9 +242,9 @@ ml[["event_id", "mag", "mag_uncertainty", "station_count"]].round(2)
 
 ML comes out 0.3 to 0.4 above Mw (2.5 and 3.5) here: ML and Mw are different scales ([why](../about/source.qmd#ml-between-agencies)). Each average gives the outlying station (S007, lowest) weight 0, so 7 of the 8 stations count.
 
-**Noise has a magnitude too**, so a channel whose peak is less than `min_snr` (2) times that of the noise before P is left out with a `ChannelSkippedWarning`. An event with three of eight stations of noise only got an ML of 1.55 ± 2.36 without this check, and 3.40 ± 0.03 with it (3.41 without noise). A record needs at least 3 s before the P pick for it; one that starts later is not checked.
+**Noise has a magnitude too**, so a channel whose peak is less than `min_snr` (2) times that of the noise before P is left out with a `ChannelSkippedWarning`. An event with three of eight stations of noise only got an ML of 1.55 ± 2.36 without this check, and 3.40 ± 0.03 with it (3.41 without noise). A record needs at least 3 s before the P pick for it; one that starts later is not checked, and has no `snr`.
 
-**An ML of one or two stations carries their sites.** Weak events are left with the stations that read high, and come out too large; a `FewStationsWarning` names the events that lost whole stations as noise and have an ML of fewer than three ([an example](../about/source.qmd#ml-of-few-stations)). Where magnitudes are compared or counted, leave out all with so few, also those that never had more and are not named: `ml[ml.station_count >= 3]`.
+**An ML of one or two stations carries their sites.** Weak events are left with the stations that read high, and come out too large ([an example](../about/source.qmd#ml-of-few-stations)). Where magnitudes are compared or counted, leave out all with so few: `ml[ml.station_count >= 3]`.
 
 **A station without an S pick is measured from its P pick.** Make `ml_window_length` (15 s) longer than S − P, about 1 s for every 8 km, or its ML is that of the P wave.
 
@@ -256,7 +256,7 @@ ML comes out 0.3 to 0.4 above Mw (2.5 and 3.5) here: ML and Mw are different sca
 
 **Calibrate for your region.** Each curve was fitted to one region's records: Hutton & Boore to southern California, Bakun & Joyner to central California, IASPEI's to southern California's as the global standard. Elsewhere attenuation differs and ML can be off by several tenths (in southwest Wyoming, Hutton & Boore gave 0.46 below the regional network's ML). Compare with the regional network's ML on common events, keep the curve that agrees best, and correct by the mean difference if one remains.
 
-Each channel's amplitude is in the catalog as an `AML` amplitude (zero-to-peak, m) with its pick and window, and its `ML` as a station magnitude that refers to it; the magnitude's contributions give each station an equal share of the average (0 for an outlier), split between its channels. No station corrections are applied.
+Each channel's amplitude is in the catalog as an `AML` amplitude (zero-to-peak, m) with its pick, its window and its `snr` (the channel's peak over that of the noise before P), and its `ML` as a station magnitude that refers to it; the magnitude's contributions give each station an equal share of the average (0 for an outlier), split between its channels. No station corrections are applied.
 
 Amplitudes are simulated at a static magnification of 2080, not the nominal 2800. To compare with another agency's ML, see [why ML differs between agencies](../about/source.qmd#ml-between-agencies).
 

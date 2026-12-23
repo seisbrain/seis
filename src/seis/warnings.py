@@ -399,14 +399,6 @@ class SuspectPickWarning(QualityWarning):
     """
 
 
-class FewStationsWarning(QualityWarning):
-    """
-    Local magnitudes of fewer than three stations, after others were left out
-    as noise. Such a magnitude carries the sites of its stations: weak events
-    keep those that read high, and come out too large.
-    """
-
-
 class PickUncertaintyWarning(QualityWarning):
     """
     `seis.pick.polarity()`: most picks are undecidable because of their own
@@ -545,7 +537,6 @@ __all__ = [
     "EventSkippedWarning",
     "ExtrapolationWarning",
     "FailedWarning",
-    "FewStationsWarning",
     "FileSkippedWarning",
     "FitFailedWarning",
     "GridFailedWarning",

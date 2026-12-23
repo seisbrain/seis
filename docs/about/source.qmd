@@ -142,7 +142,7 @@ No station corrections are applied, so each station's site shifts its magnitudes
 | 2 | +0.23 |
 | more than 8 | +0.02 |
 
-Against the network's Ml, for the 52 events that have one in both cases, the median difference goes from +0.19 to +0.23 and its standard deviation from 0.20 to 0.31; the 40 events with at least five stations left have +0.19 and 0.12. Noise itself is worse: four of the six events of the network that have no ML with the limit had one 0.8 to 1.2 too high without it. Hence the `FewStationsWarning` below three stations, and not a lower limit.
+Against the network's Ml, for the 52 events that have one in both cases, the median difference goes from +0.19 to +0.23 and its standard deviation from 0.20 to 0.31; the 40 events with at least five stations left have +0.19 and 0.12. Noise itself is worse: four of the six events of the network that have no ML with the limit had one 0.8 to 1.2 too high without it. Hence the advice to leave out events with fewer than three stations, and not a lower limit.
 
 ## ML between agencies {#ml-between-agencies}
 

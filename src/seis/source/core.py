@@ -34,7 +34,6 @@ from seis.source import _catalog as C
 from seis.warnings import (
     ChannelSkippedWarning,
     EnergyFailedWarning,
-    FewStationsWarning,
     FitFailedWarning,
     MagnitudeFailedWarning,
     PoorFitWarning,
@@ -125,9 +124,6 @@ _REMOVE = "remove the instrument response (remove_response(output=...))"
 #: Seconds after which the start of a record no longer rings in its simulated
 #: Wood-Anderson record (its natural period is 0.8 s).
 _WA_EDGE = 1.0
-
-#: Below this number of stations the sites of an ML's stations don't average out.
-_FEW_STATIONS = 3
 
 #: Below this median ``snr`` of its fits, noise lowers the stress drop of an
 #: event by 10 % (fc of 3 Hz) to a half (14 Hz) or more (`source_parameters()`).
@@ -2183,9 +2179,8 @@ def local_magnitudes(
     hold it one whose noise before P can be measured too; a channel of which
     no record holds that pick is left out with a `MissingWaveformWarning`,
     and one whose peak is less than ``min_snr`` times that of the noise before
-    P with a `ChannelSkippedWarning`; a `FewStationsWarning` names the events
-    that lost whole stations to this and have an ML of fewer than three. A channel's
-    ML is `local_magnitude()` at the hypocentral distance; a station's the mean of its
+    P with a `ChannelSkippedWarning`. A channel's ML is
+    `local_magnitude()` at the hypocentral distance; a station's the mean of its
     channels; the event's the mean of its stations after rejecting outliers beyond
     ``n_iqr`` interquartile ranges, with the standard deviation as its uncertainty, none
     from one station (see Notes).
@@ -2213,7 +2208,8 @@ def local_magnitudes(
         into the record, after the edge effects of the simulation. A record
         with less than 1 s of noise is not checked: with the defaults, one that
         starts less than 3 s before the P pick. Nor is one with missing samples
-        in it.
+        in it. Leaving out noise favours stations that read high, so leave out
+        events with few stations too: ``ml[ml.station_count >= 3]``.
     n_iqr : float, optional
         Outlier limit in interquartile ranges (default 1.5); ``numpy.inf``
         keeps every station.
@@ -2226,7 +2222,9 @@ def local_magnitudes(
         The catalog, of the kind of ``catalog``, with an ``ML`` magnitude
         per event (preferred when the event had no preferred magnitude), an
         ``AML`` amplitude per channel (zero-to-peak, m, its pick and
-        window) and an ``ML`` station magnitude per amplitude. The
+        window; its ``snr`` is the channel's peak over that of the noise before
+        P, missing where that can't be measured or is zero) and an ``ML`` station
+        magnitude per amplitude. The
         magnitude's station magnitude contributions weigh each channel by
         its station's share of the average (equal shares, 0 for an
         outlier) divided among the station's channels, so the weighted
@@ -2338,11 +2336,11 @@ def local_magnitudes(
         )
 
     out = measure(slice(None), start, start + length)
-    table = table.assign(distance=geo.distance, **out, snr=np.inf)
-    known = np.flatnonzero((quiet - first >= _WA_EDGE) & (min_snr > 0))
+    table = table.assign(distance=geo.distance, **out, snr=np.nan)
+    known = np.flatnonzero(quiet - first >= _WA_EDGE)
     noise = measure(known, first[known], quiet[known])["amplitude"]
-    with np.errstate(divide="ignore", invalid="ignore"):
-        table.loc[known, "snr"] = out["amplitude"][known] / noise
+    noise = np.where(noise > 0, noise, np.nan)  # QuakeML has no infinite ratio
+    table.loc[known, "snr"] = out["amplitude"][known] / noise
     weak = (table["status"] == 0) & (table["snr"] < min_snr)
     _warn.warn_events(
         ChannelSkippedWarning,
@@ -2363,6 +2361,7 @@ def local_magnitudes(
         type=["AML"] * len(good),
         category=["point"] * len(good),
         unit=["m"] * len(good),
+        snr=good["snr"].to_numpy(dtype=np.float64),
         magnitude_hint=["ML"] * len(good),
         pick_id=good["pick_id"].to_numpy(dtype=object),
         network=good["network"].to_numpy(dtype=object),
@@ -2378,7 +2377,6 @@ def local_magnitudes(
     )
     good = good.assign(amplitude_id=amplitudes["resource_id"].to_numpy(dtype=object))
     magnitudes, station_rows = _event_local_magnitudes(tables, refs, good, k)
-    _warn_few_stations(magnitudes, good, table[weak])
     return T.output_results(
         catalog,
         tables,
@@ -2387,25 +2385,6 @@ def local_magnitudes(
             "magnitudes": magnitudes,
             "events": C.station_magnitude_events(station_rows),
         },
-    )
-
-
-def _warn_few_stations(magnitudes, good: pd.DataFrame, weak: pd.DataFrame) -> None:
-    """One `FewStationsWarning` for the events of ``magnitudes`` with fewer than
-    `_FEW_STATIONS` stations that lost a station to noise: one with channels in
-    ``weak`` and none in ``good``."""
-    station = ["event_id", "network", "station"]
-    lost = pd.MultiIndex.from_frame(weak[station])
-    lost = lost.difference(pd.MultiIndex.from_frame(good[station]))
-    few = magnitudes[
-        (magnitudes["station_count"] < _FEW_STATIONS).to_numpy(dtype=bool)
-        & magnitudes["event_id"].isin(lost.get_level_values("event_id")).to_numpy()
-    ]
-    _warn.warn_events(
-        FewStationsWarning,
-        f"have a local magnitude of fewer than {_FEW_STATIONS} stations, after "
-        "others were left out as noise: it carries the sites of these stations",
-        few["event_id"] + " (" + few["station_count"].astype(int).astype(str) + ")",
     )
 
 

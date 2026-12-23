@@ -1,0 +1,324 @@
+"""The interface of `seis.simulate.specfem2d`: models, meshes, checks, output."""
+
+from __future__ import annotations
+
+import logging
+import os
+import subprocess
+import sys
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import seis.simulate.specfem2d as sf2
+from seis._seis import specfem2d as binding
+from seis.core import velocity
+
+MODEL = velocity.layered_model(
+    [0.0, 200.0], [1800.0, 3000.0], [900.0, 1700.0], density=[2000.0, 2300.0]
+)
+SHOT = {"moment_tensor": [1e9, 1e9, 1e9, 0.0, 0.0, 0.0]}
+RECEIVERS = pd.DataFrame({"x": [700.0, 900.0], "depth": 0.0})
+
+
+def small(**more) -> sf2.Mesh:
+    section = sf2.section(MODEL, x=(0.0, 1200.0), bottom=600.0)
+    return sf2.mesh(section, **{"max_frequency": 10.0, **more})
+
+
+def test_a_mesh_follows_the_layers():
+    m = small()
+    assert m.material.shape == (4 + 4, 20)
+    assert m.x.shape == m.depth.shape == (9, 21)
+    np.testing.assert_allclose(
+        m.depth[:, 0], [0, 50, 100, 150, 200, 300, 400, 500, 600]
+    )
+    assert m.material[3, 0] == 0
+    assert m.material[4, 0] == 1
+    size = m.check()
+    assert size["elements"] == 160
+    assert size["resolved_frequency"] == pytest.approx(900.0 / 60.0)
+    assert not m.x.flags.writeable
+
+
+def test_a_coarse_mesh_is_an_error():
+    m = small()
+    with pytest.raises(ValueError, match=r"must be at most 15 Hz, got 16"):
+        sf2.Mesh(m.x, m.depth, m.material, m.materials, max_frequency=16.0)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"max_frequency": 0.0}, "max_frequency: must be"),
+        ({"max_frequency": 1e6}, "at most 4000000 elements"),
+        ({"elements_per_wavelength": 0.9}, "must be at least 1"),
+    ],
+)
+def test_bad_meshes(change, message):
+    with pytest.raises(ValueError, match=message):
+        small(**change)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"x": (5.0, 5.0)}, "x: must be two increasing numbers"),
+        ({"x": 5.0}, "x: must be two increasing numbers"),
+        ({"bottom": 200.0}, "bottom: must be below"),
+        ({"velocity_model": MODEL.drop(columns="density")}, "it has no density"),
+        ({"velocity_model": MODEL.assign(vs=[-1.0, 900.0])}, "must be positive"),
+    ],
+)
+def test_bad_sections(change, message):
+    given = {"velocity_model": MODEL, "x": (0.0, 1200.0), "bottom": 600.0}
+    with pytest.raises(ValueError, match=message):
+        sf2.section(**(given | change))
+
+
+def test_a_patch_of_receivers():
+    receivers = RECEIVERS.assign(station=["A", "B"], network="XX")
+    patch = sf2.simulate(
+        small(), sf2.source(600.0, 100.0, **SHOT), receivers, duration=0.5,
+        time="2020-01-01", sampling_rate=50.0,
+    )  # fmt: skip
+    assert patch.dims == ("seed_id", "time")
+    assert patch.get_array("seed_id").tolist() == [
+        "XX.A..XXZ", "XX.A..XXX", "XX.B..XXZ", "XX.B..XXX",
+    ]  # fmt: skip
+    np.testing.assert_allclose(patch.get_array("x"), [700, 700, 900, 900])
+    time = patch.get_array("time")
+    # the pulse of 4 Hz begins 0.375 s before its peak: 19 samples
+    assert time[0] == np.datetime64("2019-12-31T23:59:59.620", "ns")
+    assert time[-1] == np.datetime64("2020-01-01T00:00:00.500", "ns")
+    assert patch.attrs["data_units"] == "m/s"
+    assert patch.attrs["data_type"] == "velocity"
+    assert np.abs(patch.data).max() > 0
+
+
+def test_a_patch_along_a_cable():
+    fibre = sf2.cable(
+        [100.0, 700.0, 1100.0], [5.0, 5.0, 305.0], spacing=50.0, gauge_length=20.0
+    )
+    assert fibre.distance[0] == 10.0
+    assert len(fibre.distance) == 22
+    source = sf2.source(600.0, 100.0, **SHOT)
+    patch = sf2.simulate(small(), source, fibre, duration=0.3)
+    assert patch.dims == ("distance", "time")
+    assert patch.shape[0] == 22
+    assert patch.attrs["data_units"] == "1/s"
+    x, depth = patch.get_array("x"), patch.get_array("depth")
+    np.testing.assert_allclose([x[0], depth[0]], [110.0, 5.0])
+    np.testing.assert_allclose([x[-1], depth[-1]], [1068.0, 281.0])
+
+
+def test_a_gauge_round_a_bend_adds_its_pieces():
+    """A motion of ``u = (x, z)`` stretches every direction by 1."""
+    fibre = sf2.cable(
+        [0.0, 30.0, 60.0], [0.0, 40.0, 0.0], spacing=10.0, gauge_length=30.0
+    )
+    terms, ends = fibre._terms()
+    strain = terms[:, 0] * terms[:, 2] + terms[:, 1] * terms[:, 4]
+    got = np.add.reduceat(strain, ends[:-1])
+    np.testing.assert_allclose(got, 1.0)
+
+
+def test_what_a_run_takes(caplog):
+    m, source = small(), sf2.source(600.0, 100.0, **SHOT)
+    needs = sf2.requirements(m, source, RECEIVERS, duration=0.5)
+    assert needs["elements"] == 160
+    assert needs["traces"] == 4
+    assert needs["samples"] == 1 + round((0.38 + 0.5) * 100)
+    assert needs["element_steps"] == 160 * needs["steps"]
+    assert needs["time_step"] <= 0.3 * m.check()["crossing_time"]
+    with caplog.at_level(logging.INFO, logger="seis.simulate"):
+        patch = sf2.simulate(m, source, RECEIVERS, duration=0.5)
+    assert patch.shape == (4, needs["samples"])
+    assert "160 elements" in caplog.text
+    for name in ("memory", "element_steps"):
+        limit = {f"max_{name}": needs[name] - 1}
+        with pytest.raises(ValueError, match=f"max_{name}: must be at least"):
+            sf2.simulate(m, source, RECEIVERS, duration=0.5, **limit)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"duration": -1.0}, "duration: must be"),
+        ({"quantity": "strain"}, "quantity: must be displacement"),
+        ({"waves": "P"}, "waves: must be"),
+        ({"waves": "SH"}, "makes no SH waves"),
+        ({"sampling_rate": 19.0}, "sampling_rate: must be at least twice"),
+        ({"absorbing": "left"}, "absorbing: must be some of"),
+        ({"absorbing": ["side"]}, "absorbing: must be some of"),
+        ({"azimuth": np.nan}, "azimuth: must be finite"),
+        ({"channel_prefix": "HHZ"}, "channel_prefix: must be 2"),
+        ({"max_memory": 0.0}, "max_memory: must be"),
+        ({"sources": []}, "sources: must be one or more"),
+        ({"receivers": RECEIVERS.iloc[:0]}, "receivers: must have at least one row"),
+        ({"receivers": RECEIVERS.assign(x=1300.0)}, r"receivers\[0\]: .*not inside"),
+        ({"receivers": RECEIVERS.assign(depth=-1.0)}, r"receivers\[0\]: .*not inside"),
+        ({"sources": sf2.source(0.0, 700.0, **SHOT)}, r"sources\[0\]: .*not inside"),
+        ({"sources": sf2.source(0.0, 0.0, **SHOT, frequency=5.0)}, "at most the mesh"),
+        (
+            {"sources": sf2.source(0, 0, **SHOT, source_time_function=lambda t: t > 0)},
+            "its spectrum above",
+        ),
+        (
+            {"sources": sf2.source(0, 0, **SHOT, source_time_function=lambda t: 1.0)},
+            "must return a finite value",
+        ),
+    ],
+)
+def test_bad_runs(change, message):
+    given = {
+        "mesh": small(), "sources": sf2.source(600.0, 100.0, **SHOT),
+        "receivers": RECEIVERS, "duration": 0.5,
+    }  # fmt: skip
+    with pytest.raises(ValueError, match=message):
+        sf2.simulate(**(given | change))
+
+
+def test_receivers_of_another_kind_are_a_type_error():
+    with pytest.raises(TypeError, match="receivers: must be a table"):
+        sf2.simulate(small(), sf2.source(0, 0, **SHOT), [1.0], duration=1.0)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"force": [0, 0, 1]}, "and not both"),
+        ({"moment_tensor": None}, "and not both"),
+        ({"moment_tensor": [1.0]}, "moment_tensor: must be 6 finite numbers"),
+        ({"x": np.inf}, "x: must be finite"),
+        ({"source_time_function": "boxcar"}, "source_time_function: must be ricker"),
+        ({"source_time_function": 3}, "must be a name or a function"),
+        ({"source_time_function": np.sin, "frequency": 1.0}, "has none of its own"),
+        ({"frequency": -1.0}, "frequency: must be"),
+    ],
+)
+def test_bad_sources(change, message):
+    with pytest.raises(ValueError, match=message):
+        sf2.source(**({"x": 0.0, "depth": 0.0, **SHOT} | change))
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"x": [1.0]}, "at least two points"),
+        ({"depth": [1.0, 2.0, 3.0]}, "at least two points"),
+        ({"x": [0.0, np.nan]}, "must be finite"),
+        ({"x": [0.0, 0.0]}, "must not be the same"),
+        ({"gauge_length": 200.0}, "gauge_length: must be at most"),
+        ({"spacing": 0.0}, "spacing: must be"),
+    ],
+)
+def test_bad_cables(change, message):
+    given = {"x": [0.0, 100.0], "depth": 0.0, "spacing": 10.0, "gauge_length": 10.0}
+    with pytest.raises(ValueError, match=message):
+        sf2.cable(**(given | change))
+
+
+def test_a_cable_records_no_sh_waves():
+    fibre = sf2.cable([0.0, 100.0], 0.0, spacing=10.0, gauge_length=10.0)
+    source = sf2.source(0.0, 0.0, force=[0.0, 1.0, 0.0])
+    with pytest.raises(ValueError, match="do not stretch a cable"):
+        sf2.simulate(small(), source, fibre, duration=0.1, waves="SH")
+
+
+@pytest.mark.parametrize("pulse", ["ricker", "gaussian", "step"])
+def test_a_function_is_as_good_as_a_name(pulse):
+    from seis.simulate.specfem2d.core import _PULSES
+
+    named = sf2.source(600.0, 100.0, **SHOT, source_time_function=pulse, delay=0.1)
+    own = sf2.source(
+        600.0, 100.0, **SHOT, delay=0.1,
+        source_time_function=lambda t: _PULSES[pulse](t, 4.0),
+    )  # fmt: skip
+    a, b = (sf2.simulate(small(), s, RECEIVERS, duration=0.4) for s in (named, own))
+    np.testing.assert_array_equal(a.data, b.data)
+
+
+def test_sources_add_up():
+    a, b = sf2.source(300.0, 100.0, **SHOT), sf2.source(500.0, 50.0, force=[1e6, 0, 0])
+    one, two, both = (
+        sf2.simulate(small(), s, RECEIVERS, duration=0.4).data for s in (a, b, [a, b])
+    )
+    np.testing.assert_allclose(both, one + two, atol=1e-12 * np.abs(both).max())
+
+
+def _arguments() -> tuple[list, dict]:
+    m = small()
+    sources = np.array([[600.0, -100.0, 0, 0, 1.0, 0, 0, 0, 0, 0]])
+    series = np.random.default_rng(1).normal(size=(1, 60))
+    terms = np.array([[700.0, 0.0, 0, 0, 1.0], [900.0, -5.0, 1.0, 0, 0]])
+    keys = {
+        "quantity": "velocity", "sh": False, "dt": 1e-3, "every": 1,
+        "absorbing": [True, True, True, False],
+    }  # fmt: skip
+    return [*m._arrays(), sources, series, terms, np.array([0, 1, 2])], keys
+
+
+def test_the_time_functions_are_not_copied():
+    args, keys = _arguments()
+    out = binding.simulate(*args, **keys, _debug_input_addresses=True)
+    series = args[7]
+    assert out["_input_addresses"]["series"] == series.__array_interface__["data"][0]
+
+
+@pytest.mark.parametrize(
+    ("where", "value", "message"),
+    [
+        (0, np.zeros((2, 2)), "x: must have shape"),
+        (2, np.zeros((8, 20)), "material: must have dtype int64"),
+        (3, np.ones(1), "vp, vs and density: must have the same length"),
+        (6, np.zeros((1, 9)), "sources: must have 10 columns"),
+        (7, np.zeros((2, 60)), "series: must be contiguous with a row"),
+        (7, np.full((1, 60), np.nan), "source time functions"),
+        (8, np.zeros((2, 4)), "terms: must have 5 columns"),
+        (9, np.array([0, 1, 5]), "offsets"),
+        ("quantity", "strain", "quantity: unknown"),
+        ("every", 0, "every: must be positive"),
+        ("dt", 1.0, "dt: must be at most"),
+    ],
+)
+def test_the_binding_checks_its_input(where, value, message):
+    args, keys = _arguments()
+    if isinstance(where, str):
+        keys[where] = value
+    else:
+        args[where] = value
+    with pytest.raises(ValueError, match=message):
+        binding.simulate(*args, **keys)
+
+
+_THREADS = """
+import hashlib
+from test_specfem2d_api import RECEIVERS, SHOT, sf2, small
+
+fibre = sf2.cable([100.0, 1000.0], 0.0, spacing=2.0, gauge_length=10.0)
+for receivers, waves in ((RECEIVERS, "P-SV"), (RECEIVERS, "SH"), (fibre, "P-SV")):
+    push = {"force": [0.0, 1.0, 0.0]} if waves == "SH" else SHOT
+    p = sf2.simulate(
+        small(), sf2.source(600.0, 100.0, **push), receivers, duration=0.4, waves=waves
+    )
+    print(hashlib.sha256(p.data.tobytes()).hexdigest())
+"""
+
+
+def test_results_do_not_depend_on_the_threads():
+    digests = {
+        subprocess.run(
+            [sys.executable, "-c", _THREADS],
+            env={
+                **os.environ,
+                "RAYON_NUM_THREADS": n,
+                "PYTHONPATH": os.path.dirname(__file__),
+            },
+            capture_output=True, text=True, check=True,
+        ).stdout
+        for n in ("1", "2", "5")
+    }  # fmt: skip
+    assert len(digests) == 1
+    assert len(digests.pop().split()) == 3

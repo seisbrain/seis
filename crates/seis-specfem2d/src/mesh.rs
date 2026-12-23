@@ -1,0 +1,422 @@
+//! The mesh: columns of quadrilaterals between a flat bottom and the top.
+//!
+//! It is a grid of `nx` by `nz` cells whose corners may lie anywhere, so that
+//! rows of cells follow the topography and the interfaces, as in
+//! `meshfem2D`. Each cell has a material or is empty (a cavity). `z` is up.
+//! The sides of a cell are straight and the inside is bilinear in the
+//! corners (the original's elements of 4 nodes).
+
+use crate::gll::{Gll, N, NN, lagrange};
+use crate::{Error, Result};
+use seis_check::{CheckError, all_finite, check_indices, checked_product, positive, require_len};
+
+/// Most elements of a mesh. The solver holds up to about 9 kB for each.
+pub const MAX_ELEMENTS: usize = 4_000_000;
+
+/// The index of the material of a cell with nothing in it.
+pub const VOID: i64 = -1;
+
+/// What an element is made of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Material {
+    /// P velocity (m/s).
+    pub vp: f64,
+    /// S velocity (m/s).
+    pub vs: f64,
+    /// Density (kg/m³).
+    pub density: f64,
+}
+
+impl Material {
+    /// The shear modulus (Pa).
+    pub(crate) fn shear(&self) -> f64 {
+        self.density * self.vs * self.vs
+    }
+
+    /// An error naming the first value that cannot be.
+    pub fn check(&self, name: &str) -> Result<()> {
+        positive(&format!("{name}.vp"), self.vp)?;
+        positive(&format!("{name}.density"), self.density)?;
+        // above it the bulk modulus is negative
+        if !(self.vs > 0.0 && self.vs < self.vp * 0.75f64.sqrt()) {
+            let rule = "must be positive and below 0.866 of vp";
+            return Err(CheckError::value(format!("{name}.vs"), rule)
+                .got(self.vs)
+                .into());
+        }
+        Ok(())
+    }
+}
+
+/// A side of a cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    /// Towards smaller x.
+    Left,
+    /// Towards larger x.
+    Right,
+    /// Down.
+    Bottom,
+    /// Up.
+    Top,
+}
+
+impl Side {
+    /// All four.
+    pub const ALL: [Self; 4] = [Self::Left, Self::Right, Self::Bottom, Self::Top];
+
+    /// The local point `k` along the side: `(i, j)`.
+    pub fn point(self, k: usize) -> (usize, usize) {
+        match self {
+            Self::Left => (0, k),
+            Self::Right => (N - 1, k),
+            Self::Bottom => (k, 0),
+            Self::Top => (k, N - 1),
+        }
+    }
+}
+
+/// A place in an element, by its local coordinates (-1 to 1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    /// The element.
+    pub element: usize,
+    /// Along x.
+    pub xi: f64,
+    /// Along z.
+    pub gamma: f64,
+}
+
+/// The mesh.
+#[derive(Clone, Debug)]
+pub struct Mesh {
+    nx: usize,
+    nz: usize,
+    corners: Vec<[f64; 2]>,
+    cell: Vec<i64>,
+    materials: Vec<Material>,
+}
+
+/// The position of a local point of the quadrilateral `c`, and the
+/// derivatives dx/dxi, dx/dgamma, dz/dxi, dz/dgamma there.
+pub(crate) fn map(c: &[[f64; 2]; 4], xi: f64, gamma: f64) -> ([f64; 2], [f64; 4]) {
+    let (l, r) = (0.5 * (1.0 - xi), 0.5 * (1.0 + xi));
+    let (b, t) = (0.5 * (1.0 - gamma), 0.5 * (1.0 + gamma));
+    let at = |d: usize| b * (l * c[0][d] + r * c[1][d]) + t * (l * c[2][d] + r * c[3][d]);
+    let along = |d: usize| 0.5 * (b * (c[1][d] - c[0][d]) + t * (c[3][d] - c[2][d]));
+    let across = |d: usize| 0.5 * (l * (c[2][d] - c[0][d]) + r * (c[3][d] - c[1][d]));
+    ([at(0), at(1)], [along(0), across(0), along(1), across(1)])
+}
+
+impl Mesh {
+    /// A mesh of `nx` by `nz` cells.
+    ///
+    /// `corners` are the `(nx + 1) * (nz + 1)` corners, x fastest, from the
+    /// bottom row up; `cell` the material of each cell, x fastest, from the
+    /// bottom up ([`VOID`] for none).
+    ///
+    /// # Errors
+    ///
+    /// For arrays of the wrong length, values that are not finite, a cell
+    /// that is folded, sides that are not vertical or a bottom that is not
+    /// flat, a bad material and a mesh without elements.
+    pub fn new(
+        nx: usize,
+        nz: usize,
+        corners: Vec<[f64; 2]>,
+        cell: Vec<i64>,
+        materials: Vec<Material>,
+    ) -> Result<Self> {
+        let n = checked_product("mesh", &[nx, nz], MAX_ELEMENTS)?;
+        if n == 0 {
+            return Err(CheckError::value("mesh", "must have at least one element").into());
+        }
+        require_len("corners", corners.len(), (nx + 1) * (nz + 1))?;
+        require_len("material", cell.len(), n)?;
+        all_finite("corners", corners.iter().flatten())?;
+        for (k, m) in materials.iter().enumerate() {
+            m.check(&format!("materials[{k}]"))?;
+        }
+        check_indices(
+            "material",
+            cell.iter().filter(|&&m| m != VOID),
+            materials.len(),
+        )?;
+        if cell.iter().all(|&m| m == VOID) {
+            return Err(CheckError::value("mesh", "must have at least one element").into());
+        }
+        let row = |k: usize| &corners[k * (nx + 1)..(k + 1) * (nx + 1)];
+        let straight =
+            (0..=nz).all(|k| row(k)[0][0] == row(0)[0][0] && row(k)[nx][0] == row(0)[nx][0]);
+        if !straight || row(0).iter().any(|c| c[1] != row(0)[0][1]) {
+            return Err(Error::Mesh(
+                "the sides of the mesh must be vertical and its bottom flat".into(),
+            ));
+        }
+        let mesh = Self {
+            nx,
+            nz,
+            corners,
+            cell,
+            materials,
+        };
+        for e in mesh.elements() {
+            let c = mesh.quad(e);
+            // the determinant is bilinear, so its least value is at a corner
+            for (xi, gamma) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let (p, j) = map(&c, xi, gamma);
+                let det = j[0] * j[3] - j[1] * j[2];
+                if det.is_nan() || det <= 0.0 {
+                    return Err(Error::Mesh(format!(
+                        "the cell at x = {:.6}, z = {:.6} m is folded or has no area",
+                        p[0], p[1]
+                    )));
+                }
+            }
+        }
+        Ok(mesh)
+    }
+
+    /// Cells along x.
+    pub fn nx(&self) -> usize {
+        self.nx
+    }
+
+    /// Cells along z.
+    pub fn nz(&self) -> usize {
+        self.nz
+    }
+
+    /// The cells that hold something, column by column. Element `e` is in
+    /// column `e / nz`, row `e % nz`.
+    pub fn elements(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.nx * self.nz).filter(|&e| self.material(e).is_some())
+    }
+
+    fn cell_index(&self, ix: usize, iz: usize) -> usize {
+        iz * self.nx + ix
+    }
+
+    /// What element `e` is made of.
+    pub fn material(&self, e: usize) -> Option<&Material> {
+        let k = self.cell[self.cell_index(e / self.nz, e % self.nz)];
+        usize::try_from(k).ok().map(|k| &self.materials[k])
+    }
+
+    /// The element beyond a side of `e`: `None` at the edge of the mesh.
+    pub fn neighbour(&self, e: usize, side: Side) -> Option<usize> {
+        let (ix, iz) = (e / self.nz, e % self.nz);
+        match side {
+            Side::Left => (ix > 0).then(|| e - self.nz),
+            Side::Right => (ix + 1 < self.nx).then(|| e + self.nz),
+            Side::Bottom => (iz > 0).then(|| e - 1),
+            Side::Top => (iz + 1 < self.nz).then(|| e + 1),
+        }
+    }
+
+    /// The corners of element `e`: bottom left and right, top left and right.
+    pub(crate) fn quad(&self, e: usize) -> [[f64; 2]; 4] {
+        let k = (e % self.nz) * (self.nx + 1) + e / self.nz;
+        let up = k + self.nx + 1;
+        [
+            self.corners[k],
+            self.corners[k + 1],
+            self.corners[up],
+            self.corners[up + 1],
+        ]
+    }
+
+    /// The number of points of the grid (those inside a cavity included).
+    pub fn n_points(&self) -> usize {
+        (self.nx * (N - 1) + 1) * (self.nz * (N - 1) + 1)
+    }
+
+    /// The number of a local point of element `e`. Points are numbered up the
+    /// columns, so that neighbouring columns are near each other in memory.
+    pub(crate) fn point(&self, e: usize, i: usize, j: usize) -> usize {
+        let (ix, iz) = (e / self.nz, e % self.nz);
+        (ix * (N - 1) + i) * (self.nz * (N - 1) + 1) + iz * (N - 1) + j
+    }
+
+    /// The largest side of element `e` (m).
+    pub fn size(&self, e: usize) -> f64 {
+        let c = self.quad(e);
+        [(0, 1), (2, 3), (0, 2), (1, 3)]
+            .iter()
+            .map(|&(a, b)| (c[a][0] - c[b][0]).hypot(c[a][1] - c[b][1]))
+            .fold(0.0, f64::max)
+    }
+
+    /// The highest frequency (Hz) at which every element's largest side is at
+    /// most the shortest wavelength over `per_wavelength`.
+    pub fn resolved_frequency(&self, per_wavelength: f64) -> f64 {
+        self.elements()
+            .filter_map(|e| Some(self.material(e)?.vs / self.size(e)))
+            .fold(f64::INFINITY, f64::min)
+            / per_wavelength
+    }
+
+    /// The shortest time (s) a P wave takes between two neighbouring points
+    /// of an element: the time step over it is the Courant number.
+    pub fn crossing_time(&self) -> f64 {
+        let g = Gll::default();
+        let mut least = f64::INFINITY;
+        for e in self.elements() {
+            let Some(m) = self.material(e) else { continue };
+            let c = self.quad(e);
+            let at = |i: usize, j: usize| map(&c, g.x[i], g.x[j]).0;
+            for a in 0..N {
+                for b in 1..N {
+                    for (p, q) in [(at(b - 1, a), at(b, a)), (at(a, b - 1), at(a, b))] {
+                        least = least.min((p[0] - q[0]).hypot(p[1] - q[1]) / m.vp);
+                    }
+                }
+            }
+        }
+        least
+    }
+
+    /// The element that holds the point `(x, z)`, and where in it: the first
+    /// of those that share it. `None` outside the mesh or in a cavity.
+    pub fn locate(&self, x: f64, z: f64) -> Option<Place> {
+        for e in self.elements() {
+            let c = self.quad(e);
+            let span = |d: usize| {
+                c.iter()
+                    .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p[d]), b.max(p[d])))
+            };
+            let ((x0, x1), (z0, z1)) = (span(0), span(1));
+            let slack = 1e-6 * (x1 - x0).max(z1 - z0);
+            if x < x0 - slack || x > x1 + slack || z < z0 - slack || z > z1 + slack {
+                continue;
+            }
+            let (mut xi, mut gamma) = (0.0f64, 0.0f64);
+            for _ in 0..30 {
+                let (p, j) = map(&c, xi, gamma);
+                let det = j[0] * j[3] - j[1] * j[2];
+                let (rx, rz) = (x - p[0], z - p[1]);
+                xi += (j[3] * rx - j[1] * rz) / det;
+                gamma += (j[0] * rz - j[2] * rx) / det;
+                // the inverse of a bilinear map may leave the cell far behind
+                (xi, gamma) = (xi.clamp(-1.5, 1.5), gamma.clamp(-1.5, 1.5));
+            }
+            if xi.is_nan() || gamma.is_nan() || xi.abs().max(gamma.abs()) > 1.0 + 1e-6 {
+                continue;
+            }
+            return Some(Place {
+                element: e,
+                xi,
+                gamma,
+            });
+        }
+        None
+    }
+
+    /// What each point of an element adds to a value, its derivative along x
+    /// and that along z, at a place.
+    pub(crate) fn weights(&self, g: &Gll, p: &Place) -> [[f64; NN]; 3] {
+        let (hx, dx) = lagrange(&g.x, p.xi);
+        let (hz, dz) = lagrange(&g.x, p.gamma);
+        let (_, q) = map(&self.quad(p.element), p.xi, p.gamma);
+        let det = q[0] * q[3] - q[1] * q[2];
+        let mut w = [[0.0; NN]; 3];
+        for j in 0..N {
+            for i in 0..N {
+                let (a, b) = (dx[i] * hz[j], hx[i] * dz[j]);
+                w[0][j * N + i] = hx[i] * hz[j];
+                w[1][j * N + i] = (a * q[3] - b * q[2]) / det;
+                w[2][j * N + i] = (b * q[0] - a * q[1]) / det;
+            }
+        }
+        w
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub(crate) const ROCK: Material = Material {
+        vp: 3000.0,
+        vs: 1500.0,
+        density: 2300.0,
+    };
+
+    fn skewed() -> Mesh {
+        let corners = vec![
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [20.0, 0.0],
+            [0.0, 9.0],
+            [11.0, 10.0],
+            [20.0, 12.0],
+            [0.0, 20.0],
+            [9.0, 22.0],
+            [20.0, 19.0],
+        ];
+        Mesh::new(2, 2, corners, vec![0, 0, 0, VOID], vec![ROCK]).unwrap()
+    }
+
+    #[test]
+    fn a_place_is_found_and_a_linear_field_is_exact_there() {
+        let (m, g) = (skewed(), Gll::default());
+        for (x, z) in [
+            (3.0, 4.0),
+            (15.0, 3.0),
+            (4.0, 17.0),
+            (0.0, 0.0),
+            (20.0, 12.0),
+        ] {
+            let p = m.locate(x, z).unwrap();
+            let c = m.quad(p.element);
+            let w = m.weights(&g, &p);
+            let mut got = [0.0; 3];
+            for j in 0..N {
+                for i in 0..N {
+                    let q = map(&c, g.x[i], g.x[j]).0;
+                    let f = 2.0 * q[0] - 3.0 * q[1];
+                    for (s, w) in got.iter_mut().zip(&w) {
+                        *s += w[j * N + i] * f;
+                    }
+                }
+            }
+            for (got, want) in got.iter().zip([2.0 * x - 3.0 * z, 2.0, -3.0]) {
+                assert!((got - want).abs() < 1e-10, "{got} {want}");
+            }
+        }
+        assert!(m.locate(16.0, 17.0).is_none(), "in the cavity");
+        assert!(m.locate(-1.0, 3.0).is_none());
+    }
+
+    #[test]
+    fn neighbours_share_points() {
+        let m = skewed();
+        for e in 0..4 {
+            for (side, other) in [(Side::Right, Side::Left), (Side::Top, Side::Bottom)] {
+                let Some(n) = m.neighbour(e, side) else {
+                    continue;
+                };
+                assert_eq!(m.neighbour(n, other), Some(e));
+                for k in 0..N {
+                    let ((i, j), (p, q)) = (side.point(k), other.point(k));
+                    assert_eq!(m.point(e, i, j), m.point(n, p, q));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bad_meshes_are_errors() {
+        let square = |z: f64| vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, z]];
+        let new = |c, cell, m| Mesh::new(1, 1, c, cell, vec![m]);
+        assert!(new(square(1.0), vec![0], ROCK).is_ok());
+        assert!(new(square(-0.1), vec![0], ROCK).is_err());
+        assert!(new(square(f64::NAN), vec![0], ROCK).is_err());
+        assert!(new(square(1.0), vec![1], ROCK).is_err());
+        assert!(new(square(1.0), vec![-2], ROCK).is_err());
+        assert!(new(square(1.0), vec![VOID], ROCK).is_err());
+        assert!(new(square(1.0), vec![0], Material { vs: 2900.0, ..ROCK }).is_err());
+        assert!(Mesh::new(usize::MAX, 2, vec![], vec![], vec![]).is_err());
+        assert!(Mesh::new(0, 2, vec![], vec![], vec![]).is_err());
+    }
+}

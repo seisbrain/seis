@@ -1,0 +1,229 @@
+//! Bindings of the simulation of waves in a vertical section
+//! (``seis._seis.specfem2d``, crate ``seis-specfem2d``).
+//!
+//! A mesh is given as the ``x`` and ``z`` (up) of its corners (float64,
+//! ``(nz + 1, nx + 1)``, from the bottom up), the index of each element's
+//! material (int64, ``(nz, nx)``, -1 for a cavity) and the columns of the
+//! materials; ``check_mesh`` checks it and measures it. ``simulate`` runs.
+//! Sources are rows of x, z, the three parts of a force (x, y, z) and the
+//! five of a moment tensor (xx, zz, xz, xy, yz), with a row of ``series``
+//! each. A trace adds the motion at the rows
+//! ``offsets[k]:offsets[k + 1]`` of ``terms``: x, z and a direction
+//! (x, y, z). The mesh is copied (it is checked and turned), ``series`` is
+//! read in place, and the output is a Rust array moved into numpy.
+
+use numpy::ndarray::{Array, ArrayView2};
+use numpy::{Ix1, Ix2, PyReadonlyArray};
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
+use seis_specfem2d::{Material, Mesh, Probe, Quantity, Settings, Source, Waves};
+use seis_specfem2d::{memory, simulate};
+
+use crate::common::{
+    Addresses, Columns, array_arg, count, detach, functions, offsets, slice, value_error, view,
+};
+
+/// Most rows of ``terms``.
+const MAX_TERMS: usize = 100_000_000;
+/// Most sources.
+const MAX_SOURCES: usize = 1_000_000;
+
+/// The mesh from its arrays.
+fn mesh(
+    x: &Bound<'_, PyAny>,
+    z: &Bound<'_, PyAny>,
+    material: &Bound<'_, PyAny>,
+    materials: [&Bound<'_, PyAny>; 3],
+) -> PyResult<Mesh> {
+    let (x, z): (PyReadonlyArray<f64, Ix2>, PyReadonlyArray<f64, Ix2>) =
+        (array_arg(x, "x")?, array_arg(z, "z")?);
+    let cell: PyReadonlyArray<i64, Ix2> = array_arg(material, "material")?;
+    let (x, z, cell) = (view(&x, "x")?, view(&z, "z")?, view(&cell, "material")?);
+    let (nz, nx) = cell.dim();
+    let elements = nz.saturating_mul(nx);
+    if elements > seis_specfem2d::mesh::MAX_ELEMENTS {
+        return Err(value_error(format!(
+            "material: must be at most {} elements, got {elements}",
+            seis_specfem2d::mesh::MAX_ELEMENTS
+        )));
+    }
+    for (a, name) in [(&x, "x"), (&z, "z")] {
+        if a.dim() != (nz + 1, nx + 1) {
+            return Err(value_error(format!(
+                "{name}: must have shape {:?}, a corner more than material each way, got {:?}",
+                (nz + 1, nx + 1),
+                a.dim()
+            )));
+        }
+    }
+    let column = |obj: &Bound<'_, PyAny>, name: &str| -> PyResult<Vec<f64>> {
+        let a: PyReadonlyArray<f64, Ix1> = array_arg(obj, name)?;
+        Ok(slice(view(&a, name)?, name)?.into_owned())
+    };
+    let [vp, vs, density] = materials;
+    let (vp, vs, density) = (
+        column(vp, "vp")?,
+        column(vs, "vs")?,
+        column(density, "density")?,
+    );
+    if vs.len() != vp.len() || density.len() != vp.len() {
+        return Err(value_error("vp, vs and density: must have the same length"));
+    }
+    let materials = vp
+        .into_iter()
+        .zip(vs)
+        .zip(density)
+        .map(|((vp, vs), density)| Material { vp, vs, density })
+        .collect();
+    let corners = x.iter().zip(&z).map(|(&x, &z)| [x, z]).collect();
+    Mesh::new(nx, nz, corners, cell.iter().copied().collect(), materials).map_err(value_error)
+}
+
+/// The columns of a table of `N` numbers a row.
+fn rows<const N: usize>(
+    a: ArrayView2<'_, f64>,
+    name: &str,
+    most: usize,
+) -> PyResult<Vec<[f64; N]>> {
+    if a.ncols() != N || a.nrows() > most {
+        return Err(value_error(format!(
+            "{name}: must have {N} columns and at most {most} rows, got shape {:?}",
+            a.dim()
+        )));
+    }
+    Ok(a.rows()
+        .into_iter()
+        .map(|r| std::array::from_fn(|k| r[k]))
+        .collect())
+}
+
+fn waves(sh: bool) -> Waves {
+    if sh { Waves::Sh } else { Waves::Psv }
+}
+
+/// Check a mesh and measure it. Returns a dict of ``elements``, ``points``,
+/// ``crossing_time`` (s, the shortest a P wave takes from one point of an
+/// element to the next), ``resolved_frequency`` (Hz, at which the longest
+/// side of an element is one wavelength of its S waves) and ``memory``
+/// (bytes in motion, without time functions and output).
+#[pyfunction]
+#[pyo3(signature = (x, z, material, vp, vs, density, *, sh=false))]
+#[allow(clippy::too_many_arguments)]
+fn check_mesh<'py>(
+    py: Python<'py>,
+    x: &Bound<'py, PyAny>,
+    z: &Bound<'py, PyAny>,
+    material: &Bound<'py, PyAny>,
+    vp: &Bound<'py, PyAny>,
+    vs: &Bound<'py, PyAny>,
+    density: &Bound<'py, PyAny>,
+    sh: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let mesh = mesh(x, z, material, [vp, vs, density])?;
+    let cols = Columns::new(py);
+    cols.put_value("elements", mesh.elements().count())?
+        .put_value("points", mesh.n_points())?
+        .put_value("crossing_time", mesh.crossing_time())?
+        .put_value("resolved_frequency", mesh.resolved_frequency(1.0))?
+        .put_value("memory", memory(&mesh, waves(sh)))?;
+    Ok(cols.into_dict())
+}
+
+/// Run a simulation. Returns a dict of ``data``, ``(traces, samples)``.
+#[pyfunction(name = "simulate")]
+#[pyo3(signature = (
+    x, z, material, vp, vs, density, sources, series, terms, offsets, *, quantity, sh, dt,
+    every, absorbing, _debug_input_addresses=false
+))]
+#[allow(clippy::too_many_arguments)]
+fn simulate_py<'py>(
+    py: Python<'py>,
+    x: &Bound<'py, PyAny>,
+    z: &Bound<'py, PyAny>,
+    material: &Bound<'py, PyAny>,
+    vp: &Bound<'py, PyAny>,
+    vs: &Bound<'py, PyAny>,
+    density: &Bound<'py, PyAny>,
+    sources: &Bound<'py, PyAny>,
+    series: &Bound<'py, PyAny>,
+    terms: &Bound<'py, PyAny>,
+    offsets: &Bound<'py, PyAny>,
+    quantity: &str,
+    sh: bool,
+    dt: f64,
+    every: i64,
+    absorbing: [bool; 4],
+    _debug_input_addresses: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let mesh = mesh(x, z, material, [vp, vs, density])?;
+    let quantity = match quantity {
+        "displacement" => Quantity::Displacement,
+        "velocity" => Quantity::Velocity,
+        "acceleration" => Quantity::Acceleration,
+        other => return Err(value_error(format!("quantity: unknown {other:?}"))),
+    };
+    let sources: PyReadonlyArray<f64, Ix2> = array_arg(sources, "sources")?;
+    let sources: Vec<Source> = rows::<10>(view(&sources, "sources")?, "sources", MAX_SOURCES)?
+        .into_iter()
+        .map(|[x, z, fx, fy, fz, xx, zz, xz, xy, yz]| Source {
+            x,
+            z,
+            force: [fx, fy, fz],
+            moment: [xx, zz, xz, xy, yz],
+        })
+        .collect();
+    let mut a = Addresses::new(_debug_input_addresses);
+    let series: PyReadonlyArray<f64, Ix2> = array_arg(series, "series")?;
+    let series = a.view(&series, "series")?;
+    let (n, steps) = series.dim();
+    let Some(series) = series.to_slice().filter(|_| n == sources.len()) else {
+        return Err(value_error(format!(
+            "series: must be contiguous with a row for each of {} sources, got {n} rows",
+            sources.len()
+        )));
+    };
+    let terms: PyReadonlyArray<f64, Ix2> = array_arg(terms, "terms")?;
+    let terms = rows::<5>(view(&terms, "terms")?, "terms", MAX_TERMS)?;
+    let ends: PyReadonlyArray<i64, Ix1> = array_arg(offsets, "offsets")?;
+    let ends = view(&ends, "offsets")?;
+    self::offsets("offsets", ends, terms.len(), MAX_TERMS)?;
+    let ends = slice(ends, "offsets")?;
+    let probes: Vec<Probe> = ends
+        .windows(2)
+        .map(|w| Probe {
+            terms: terms[w[0] as usize..w[1] as usize]
+                .iter()
+                .map(|&[x, z, a, b, c]| ([x, z], [a, b, c]))
+                .collect(),
+        })
+        .collect();
+    let settings = Settings {
+        waves: waves(sh),
+        dt,
+        steps,
+        every: count("every", every)?,
+        absorbing,
+    };
+    let data = detach(py, || {
+        simulate(&mesh, &sources, series, &probes, quantity, &settings)
+    })?
+    .map_err(value_error)?;
+    let samples = data.len().checked_div(probes.len()).unwrap_or(0);
+    let data = Array::from_shape_vec((probes.len(), samples), data).map_err(value_error)?;
+    let cols = Columns::new(py);
+    cols.put_array("data", data)?;
+    let dict = cols.into_dict();
+    a.attach(&dict)?;
+    Ok(dict)
+}
+
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    functions!(m; check_mesh, simulate_py);
+    let limits = PyDict::new(m.py());
+    limits.set_item("max_elements", seis_specfem2d::mesh::MAX_ELEMENTS)?;
+    limits.set_item("max_sources", MAX_SOURCES)?;
+    limits.set_item("max_steps", seis_specfem2d::MAX_STEPS)?;
+    limits.set_item("max_values", seis_specfem2d::MAX_VALUES)?;
+    m.add("LIMITS", limits)?;
+    Ok(())
+}

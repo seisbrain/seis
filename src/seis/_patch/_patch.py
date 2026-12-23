@@ -372,7 +372,8 @@ class Patch(Processing):
         Parameters
         ----------
         path : str or path
-            The file. For SAC, which holds one channel, also a folder: each
+            The file. For SAC, which holds one channel, also a folder, made
+            if it is not there (a path without an extension is one): each
             channel goes to a file there named by its codes,
             ``NET.STA.LOC.CHA.sac``. Such a folder holds one record for each
             channel: the next record of one replaces it.
@@ -387,18 +388,21 @@ class Patch(Processing):
             samples differ by too much for that), ``record_length`` (bytes,
             4096 by default) and ``publication_version``. For SAC
             ``round_samples=True``, to round to float32 what it does not
-            hold. For both
+            hold, as the float64 samples of most results. For both
             ``round_times=True``, to write times up to half a sample off.
 
         Examples
         --------
         ```python
         patch.write("day.mseed", "MSEED", record_length=512)
-        patch.write("folder", "SAC")
+        patch.write("folder", "SAC", round_samples=True)
         ```
         """
         writer = _writer(file_format, file_version, options)
-        self._raw.write(os.path.expanduser(path), writer)
+        path = os.path.expanduser(path)
+        if writer.one_channel and not os.path.splitext(path)[1]:
+            os.makedirs(path, exist_ok=True)
+        self._raw.write(path, writer)
 
     def to_dascore(self):
         """
@@ -511,7 +515,7 @@ class Patch(Processing):
             one series. They are read where they lie: see `seis.Patch`.
         start : time
             The time of the first sample: text, ``datetime64``,
-            ``datetime`` or ObsPy's ``UTCDateTime``.
+            ``datetime``, ObsPy's ``UTCDateTime`` or seconds since 1970.
         step : number, fractions.Fraction or timedelta64
             The time from one sample to the next, in seconds.
         units : str, optional

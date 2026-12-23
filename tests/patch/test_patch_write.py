@@ -156,12 +156,13 @@ class TestSac:
             np.testing.assert_array_equal(read.data, trace.data)
 
     def test_a_folder(self, tmp_path):
-        """A file for each channel."""
+        """A file for each channel; a folder that is not there is made."""
         patch = make_patch()
-        patch.write(tmp_path, "SAC")
-        names = [f"IU.{station}.00.BHZ.sac" for station in ("ANMO", "COLA")]
-        assert sorted(path.name for path in tmp_path.iterdir()) == names
-        assert_holds(tmp_path / "*.sac", patch)
+        for folder in (tmp_path, tmp_path / "new" / "folder"):
+            patch.write(folder, "SAC")
+            names = [f"IU.{station}.00.BHZ.sac" for station in ("ANMO", "COLA")]
+            assert sorted(path.name for path in folder.iterdir()) == names
+            assert_holds(folder / "*.sac", patch)
 
     def test_rounding(self, tmp_path):
         path, patch = tmp_path / "a.sac", make_patch(stations=["ANMO"])
@@ -209,8 +210,8 @@ class TestRefusals:
         # (miniSEED refuses a channel without a code)
         data, time = np.ones(100, "f4"), make_patch().coords["time"]
         nameless = seis.Patch(data, {"time": time}, "time")
-        nameless.write(tmp_path / "a", "SAC")
-        (tmp_path / "a").unlink()
+        nameless.write(tmp_path / "a.sac", "SAC")
+        (tmp_path / "a.sac").unlink()
         # in seis's names
         with pytest.raises(ValueError, match="no code names its file; give the path"):
             nameless.write(tmp_path, "SAC")

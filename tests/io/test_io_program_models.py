@@ -25,7 +25,6 @@ from seis import Spool
 from seis.core import to_tables, velocity
 from seis.core._relative import catalog_differential_times
 from seis.exceptions import FormatError
-from seis.io import grid as agrid
 from seis.locate.hypoinverse import io as hpf
 
 #: A Hypoinverse CRH file of P layers (tops from 0, two decimals).
@@ -191,7 +190,7 @@ def test_nonlinloc_model_grids(files, tmp_path):
     ds = dataset()
     model = sio.read_velocity_model(files["3d"])
     for wave, grid in zip("PS", model, strict=True):
-        agrid.write_grid(grid, tmp_path / f"m.{wave}.mod")
+        sio.write_grid(grid, tmp_path / f"m.{wave}.mod", "nonlinloc.grid")
     stations = ds.inventory.select(station="S00*")
     for path in (files["3d"], tmp_path / "m"):
         got = nll.travel_time_grids(stations, path)

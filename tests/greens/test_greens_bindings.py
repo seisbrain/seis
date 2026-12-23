@@ -7,13 +7,12 @@ import contextlib
 import warnings
 
 import numpy as np
-from greens_helpers import MEDIUM, small_store
+from greens_helpers import MEDIUM, seismograms_arrays, small_store
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import greens as _g
 from seis._seis.common import _data_address
 
-from seis import greens
 from seis.warnings import SeisWarning
 
 D = np.array([0.0, 1000.0, 2000.0])
@@ -244,7 +243,7 @@ def test_fuzz_public_api(data):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SeisWarning)
         _quiet(
-            greens.seismograms_arrays,
+            seismograms_arrays,
             store,
             source_depth=data.draw(reals),
             receiver_depth=data.draw(st.sampled_from([0.0, 1.0, np.nan])),
@@ -252,9 +251,7 @@ def test_fuzz_public_api(data):
                 data, (data.draw(st.integers(1, 3)),), st.floats(-10, 5000) | reals
             ),
             azimuth=data.draw(reals),
-            moment_tensor=data.draw(
-                st.none() | st.lists(reals, min_size=6, max_size=6)
-            ),
+            moment_tensor=data.draw(st.lists(reals, min_size=6, max_size=6)),
             force=data.draw(st.none() | st.lists(reals, min_size=3, max_size=3)),
             source_time_function=data.draw(
                 st.sampled_from(["step", "triangle", "brune", "x"])

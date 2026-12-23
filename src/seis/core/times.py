@@ -333,8 +333,8 @@ def epoch_seconds(times):
     Parameters
     ----------
     times : array_like or scalar
-        Times as `seis.core.times.to_datetime64()` accepts them:
-        ``datetime64``, ``UTCDateTime``, ``datetime`` or a pandas column.
+        Times: ``datetime64``, ``UTCDateTime``, ``datetime``, text, seconds
+        since 1970 or a pandas column.
 
     Returns
     -------

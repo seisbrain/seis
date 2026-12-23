@@ -30,7 +30,7 @@ from stationxml_helpers import (
 
 import seis
 from seis.core.times import text_ns
-from seis.io.stationxml import parse_document
+from seis.io._stationxml import parse_document
 from seis.test import assert_runs_on_seis_pool
 
 

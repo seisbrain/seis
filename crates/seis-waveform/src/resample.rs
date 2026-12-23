@@ -30,19 +30,6 @@ pub fn interpolate(x: f64, at: impl Fn(i64) -> f64) -> f64 {
         .sum()
 }
 
-/// `n` samples of `data`, interpolated every `step` (at least 1) of its
-/// samples from the first one ([`lanczos_at`]).
-pub fn lanczos_resample(data: &[f64], step: f64, n: usize) -> Result<Vec<f64>> {
-    if !(step.is_finite() && step >= 1.0) || n > data.len() {
-        return Err(WaveformError::invalid(format!(
-            "{n} samples every {step} samples (at least 1) do not lie within a trace of {}",
-            data.len()
-        )));
-    }
-    let places: Vec<f64> = (0..n).map(|m| m as f64 * step).collect();
-    lanczos_at(data, &places)
-}
-
 /// `data` at `places`, in its samples from the first one, interpolated (0
 /// outside the trace, as ObsPy's `lanczos_interpolation`). No low-pass: for a
 /// slower rate band-limit the trace below the new Nyquist frequency first.
@@ -81,24 +68,21 @@ mod tests {
     #[test]
     fn a_sine_at_another_rate() {
         let x: Vec<f64> = (0..400).map(|k| (0.3 * k as f64).sin()).collect();
-        let y = lanczos_resample(&x, 2.5, 160).unwrap();
+        let every = |step: f64, n| (0..n).map(|m| f64::from(m) * step).collect::<Vec<_>>();
+        let y = lanczos_at(&x, &every(2.5, 160)).unwrap();
         for (m, v) in y.iter().enumerate().take(150).skip(10) {
             assert_relative_eq!(*v, (0.75 * m as f64).sin(), epsilon = 1e-3);
         }
         // the trace's own samples
-        for (a, b) in x.iter().zip(lanczos_resample(&x, 1.0, 400).unwrap()) {
+        for (a, b) in x.iter().zip(lanczos_at(&x, &every(1.0, 400)).unwrap()) {
             assert_relative_eq!(*a, b, epsilon = 1e-14);
         }
     }
 
     #[test]
     fn limits() {
-        assert_eq!(lanczos_resample(&[], 1.0, 0).unwrap(), Vec::<f64>::new());
-        assert!(lanczos_resample(&[], 1.0, 1).is_err());
-        assert!(lanczos_resample(&[1.0; 3], 1.0, 4).is_err());
-        assert!(lanczos_resample(&[1.0; 3], 0.5, 2).is_err());
-        assert!(lanczos_resample(&[1.0; 3], f64::NAN, 2).is_err());
-        assert_eq!(lanczos_resample(&[2.0], 5.0, 1).unwrap(), [2.0]);
+        assert_eq!(lanczos_at(&[], &[]).unwrap(), Vec::<f64>::new());
+        assert!(lanczos_at(&[], &[0.0]).is_err());
         assert_eq!(lanczos_at(&[2.0; 3], &[2.0, 0.0]).unwrap(), [2.0; 2]);
         for x in [-0.1, 2.1, f64::NAN] {
             assert!(lanczos_at(&[1.0; 3], &[x]).is_err());

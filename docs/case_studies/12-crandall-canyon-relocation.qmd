@@ -13,7 +13,8 @@ This case study was conducted by an AI agent, and its results have not been revi
 ```{=html}
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/12-crandall-canyon-relocation/">
 <p class="seis-study-summary">Catalog and cross-correlation differential times for eight UUSS events of the Crandall Canyon sequence, checked against ObsPy, then relocated with seis’s GrowClust and HypoDD: what the default settings do with the collapse, how to keep the whole sequence, and what the relative depths show.</p>
-<p class="seis-study-meta">Crandall Canyon, Utah, USA · cross-correlation, GrowClust, HypoDD · seis 0.1.0 (12fec0c), run 2026-12-19 · <a href="https://seisbrain.github.io/seis_studies/studies/12-crandall-canyon-relocation/">View on its own</a></p>
+<p><span class="seis-study-programs"><a href="../user-guide/waveform.html">Process · Waveforms</a> <a href="../user-guide/xcorr.html">Process · Cross-correlation</a> <a href="../user-guide/growclust.html">Relocate · GrowClust</a> <a href="../user-guide/hypodd.html">Relocate · HypoDD</a></span></p>
+<p class="seis-study-meta">Crandall Canyon, Utah, USA · seis 0.0.1 (a7a8943), run 2026-12-23 · <a href="https://seisbrain.github.io/seis_studies/studies/12-crandall-canyon-relocation/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/12-crandall-canyon-relocation/" title="Crandall Canyon: relocation"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>

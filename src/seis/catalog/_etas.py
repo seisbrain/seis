@@ -13,7 +13,6 @@ import pandas as pd
 
 from seis._seis import catalog as _catalog
 from seis.catalog._decluster import _events
-from seis.catalog._magnitudes import DEFAULTS
 from seis.citations import cite
 from seis.core import tables as T
 from seis.core._warn import search_stopped, warn
@@ -45,40 +44,34 @@ def fit_etas(
     *,
     start=None,
     end=None,
-    magnitude_bin: float | None = None,
+    magnitude_bin: float = 0.1,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     r"""
     Fit the ETAS model to a catalog: background events, and the aftershocks
     that every event can have, aftershocks too (Ogata, 1998).
 
-    Instead of putting each event in one cluster, it gives the probability
-    that it is a background event, and the numbers of aftershocks to expect.
-
     Parameters
     ----------
-    catalog : EventTables, Mapping, or an ObsPy or pydantic Catalog or Event
-        Anything `seis.core.to_tables()` reads. An event counts with its
-        preferred origin and magnitude, else its last.
+    catalog : Catalog, Event or EventTables
+        Any catalog, or ``{"events": df}``. An event counts with its preferred
+        origin and magnitude, else its last; one without a magnitude, an origin
+        time or an epicentre is left out with a warning.
     completeness_magnitude : float
         The magnitude from which the catalog has every event, such as
         `seis.catalog.completeness_magnitude()` gives. Smaller events are
         left out.
     region : sequence of (float, float)
         The corners (latitude, longitude; degrees) of the polygon in which
-        the model explains the events. Its sides are straight in latitude
-        and longitude. The longitudes of one across the antimeridian go on
-        beyond 180. Events outside it count as triggers only, so give the
+        the model explains the events, with longitudes beyond 180 across the
+        antimeridian. Events outside it count as triggers only, so give the
         catalog a margin around it.
     start, end : datetime-like, optional
         The first and the last time of the events to explain, by default
         those of all events of the catalog, also of the small ones and those
-        without a magnitude: a time without larger events counts. Earlier
-        events count as triggers only: with a ``start`` some years after that
-        of the catalog, the first events are not taken for background events
-        for want of their triggers.
-    magnitude_bin : float, optional
-        The width of the bins to which the magnitudes are rounded (default
-        0.1); 0 for magnitudes that are not.
+        without a magnitude. Earlier events count as triggers only.
+    magnitude_bin : float, default 0.1
+        The width of the bins to which the magnitudes are rounded; 0 for
+        magnitudes that are not.
 
     Returns
     -------
@@ -87,86 +80,26 @@ def fit_etas(
         standard deviation (``uncertainty``), the 95 % interval (``lower``
         to ``upper``) and the ``resolution``: the part of the value that
         comes from the catalog, 1, and not from what is assumed before the
-        fit, 0. The parameters are
-
-        - ``background_rate``: background events per day in the region.
-        - ``k`` and ``alpha``: an event of magnitude $M$ has
-          $k \, e^{\alpha (M - M_0)}$ direct aftershocks on average.
-        - ``c`` (s), ``p`` and ``tau`` (s): their rate falls with the time
-          $t$ after it as $(t + c)^{-p} \, e^{-t / \tau}$.
-        - ``d`` (m²), ``gamma`` and ``q``: their density falls with the
-          distance $r$ from it as $(r^2 + d \, e^{\gamma (M - M_0)})^{-q}$.
-        - ``b_value``: of the events explained.
-        - ``reference_magnitude``: $M_0$, half a ``magnitude_bin`` below
-          the completeness magnitude. It is not fitted.
-        - ``branching_ratio``: the mean number of direct aftershocks of an
-          event of any magnitude, infinite if ``alpha`` is not below
-          $b \ln 10$. At 1 and above, sequences need not end.
-
-        ``attrs`` has the ``area`` (m²) of the region, whether the fit
-        ``converged``, and the ``confidence_level`` (95) of the intervals.
+        fit, 0. They are ``background_rate`` (events per day in the region),
+        ``k``, ``alpha``, ``c`` (s), ``p``, ``tau`` (s), ``d`` (m²), ``gamma``,
+        ``q``, ``b_value``, ``reference_magnitude`` and ``branching_ratio``, which
+        the guide explains. ``attrs`` has the ``area`` (m²) of the region,
+        whether the fit ``converged``, and the ``confidence_level`` (95).
     events : pandas.DataFrame
-        One row per event used, in the order of the catalog:
-
-        - ``event_id``.
-        - ``background_probability``: that it is a background event; NaN for
-          the events that count as triggers only.
-        - ``parent_event_id`` and ``parent_probability``: the event that
-          most probably triggered it, and how probably; missing without an
-          earlier event near enough.
-        - ``n_aftershocks``: the number of its direct aftershocks in the
-          catalog, the sum of the probabilities that it triggered each.
-        - ``expected_aftershocks``: the number that the model gives an event
-          of its magnitude, place and time, in the region until ``end``.
-
-    Raises
-    ------
-    ValueError
-        If the region has no clear inside, no event is in it (the longitudes
-        may come first), or fewer than two different magnitudes are.
+        One row per event used, in the order of the catalog: ``event_id``;
+        ``background_probability``, that it is a background event, NaN for one
+        that counts as a trigger only; ``parent_event_id`` and
+        ``parent_probability``, the event that most probably triggered it;
+        ``n_aftershocks``, its direct aftershocks in the catalog; and
+        ``expected_aftershocks``, those that the model gives an event of its
+        magnitude, place and time.
 
     Warns
     -----
-    EventSkippedWarning
-        For events without a magnitude, an origin time or an epicentre,
-        which are left out.
     PoorFitWarning
-        If the fit stopped before its best parameters; or if its
-        ``branching_ratio`` is 1 or more, or its ``tau`` more than 10 times the
-        time from ``start`` to ``end``. Then the background events are most
-        often in a small part of the ``region``, or events are missing above the
-        ``completeness_magnitude``. Do not trust forecasts from such a fit.
-
-    Notes
-    -----
-    The parameters are those of the highest posterior probability: the
-    likelihood of the events, times wide distributions of what is usual for
-    each parameter, which decide only where the catalog says nothing. The
-    uncertainties are those of the normal distribution with the same
-    curvature there. They are of the finite number of events, not of the
-    choice of the region, the times and the completeness magnitude: compare
-    a few.
-
-    The background is the same everywhere in the region. Where background
-    events are on a few faults instead, the model takes their closeness for
-    triggering, and the uncertainties do not show it: with all of them in
-    half of the region, a branching ratio of 0.57 came out as 0.86, and with
-    them in a fifth as 2.3. A region drawn around the seismicity gave 0.59.
-    The `PoorFitWarning` finds most of these, but not all: in simulations, 82 %
-    of the wrong fits with the background in half of the region, and nearly all
-    with it in a fifth.
-
-    With an ``alpha`` near $b \ln 10$ the ``branching_ratio`` is that of rare,
-    very large events, and can be above 1 for no other reason. A simulation then
-    needs a ``max_magnitude``.
-
-    A catalog that lacks small events in the hours after large ones, as
-    most do, gives an ``alpha`` too small and a ``k`` too large. A higher
-    completeness magnitude lessens this, but the aftershocks of the events
-    below it then count as background events, and ``p`` is a bit too small.
-
-    Pairs of events farther apart than 100 rupture lengths of the earlier
-    one, and 50 km, are taken as unrelated.
+        If the fit stopped before its best parameters, or has signs of a region
+        that the seismicity does not fill, or of missing events. Do not trust
+        forecasts from such a fit.
 
     Examples
     --------
@@ -183,8 +116,11 @@ def fit_etas(
     parameters, events = catalog.fit_etas(events, 3.0, region)
     print(parameters.round(3))
     ```
+
+    More in the [guide](../user-guide/catalog.qmd#etas).
     """
-    params = DEFAULTS["fit_etas"].collect(locals())
+    params = {"magnitude_bin": magnitude_bin}
+    _catalog.check_params(**params)
     corners = _corners(region)
     tables = T.to_tables(catalog, read_picks=False)
     times = reference_origins(tables)["time"]
@@ -243,8 +179,8 @@ def simulate_etas(
     end,
     *,
     catalog=None,
-    max_magnitude: float | None = None,
-    seed: int | None = None,
+    max_magnitude: float = np.inf,
+    seed: int = 0,
 ) -> tuple[T.EventTables, pd.DataFrame]:
     """
     A random catalog of the ETAS model, on its own or as the continuation of
@@ -263,15 +199,15 @@ def simulate_etas(
     start, end : datetime-like
         The first and the last time of the catalog. A forecast can start at
         the very time of an earthquake of ``catalog``.
-    catalog : EventTables, Mapping, or an ObsPy or pydantic Catalog or Event, optional
+    catalog : Catalog, Event or EventTables, optional
         The events up to ``start``, itself included, whose aftershocks go on
         in the new catalog. Those after ``start`` and those below the reference
         magnitude are not read. Without it nothing happened before.
-    max_magnitude : float, optional
-        The largest magnitude that the region can have (default: any).
-    seed : int, optional
-        The seed of the random numbers (default 0). Another one gives another
-        catalog: for a forecast, make a thousand and count.
+    max_magnitude : float, default inf
+        The largest magnitude that the region can have.
+    seed : int, default 0
+        The seed of the random numbers. Another one gives another catalog: for a
+        forecast, make a thousand and count.
 
     Returns
     -------
@@ -283,33 +219,9 @@ def simulate_etas(
         (``parent_event_id``), one of ``catalog`` or of these; missing for
         a background event and for one triggered from outside the region.
 
-    Raises
-    ------
-    ValueError
-        If the region has no clear inside, a parameter is missing or cannot
-        be, or the model gives more than 5 million events, as one with a
-        branching ratio above 1 can.
-
-    Warns
-    -----
-    EventSkippedWarning
-        For events of ``catalog`` without a magnitude, an origin time or an
-        epicentre, which are left out.
-
-    Notes
-    -----
-    Aftershocks spread beyond the region and can trigger others in it, but no
-    background events come from outside: near the edges a catalog has a few
-    aftershocks too few. For exact numbers there, simulate a larger region,
-    with a background rate for its larger area.
-
     Examples
     --------
-    The numbers of events in the week after an earthquake of magnitude 6:
-
     ```python
-    import pandas as pd
-
     from seis import catalog
 
     region = [(34, -119), (34, -115), (37, -115), (37, -119)]
@@ -318,23 +230,12 @@ def simulate_etas(
         "tau": 1e8, "d": 1e6, "gamma": 1.2, "q": 1.7, "b_value": 1.0,
         "reference_magnitude": 2.95,
     }  # fmt: skip
-    main = pd.DataFrame(
-        {
-            "event_id": ["main"], "time": pd.to_datetime(["2020-01-01"]),
-            "latitude": 35.5, "longitude": -117.0, "magnitude": 6.0,
-        }
-    )  # fmt: skip
-    week = ("2020-01-01", "2020-01-08")
-    numbers = []
-    for seed in range(100):
-        future, _ = catalog.simulate_etas(
-            model, region, *week, catalog={"events": main}, seed=seed
-        )
-        numbers.append(len(future.events))
-    print(pd.Series(numbers).quantile([0.05, 0.5, 0.95]))
+    events, parents = catalog.simulate_etas(model, region, "2020-01-01", "2021-01-01")
+    print(len(parents), parents["is_background"].sum())
     ```
+
+    More in the [guide](../user-guide/catalog.qmd#etas-forecasts).
     """
-    params = DEFAULTS["simulate_etas"].collect(locals())
     if not isinstance(parameters, Mapping):
         names = parameters["parameter"]
         parameters = dict(zip(names, parameters["value"], strict=True))
@@ -347,6 +248,7 @@ def simulate_etas(
     if catalog is not None:
         ids, columns = _events(catalog)
     first, last = (float(epoch_seconds(time)) for time in (start, end))
+    params = {"max_magnitude": max_magnitude, "seed": seed}
     found = _catalog.simulate_etas(*columns, model, corners, first, last, **params)
 
     names = ("time", "latitude", "longitude", "magnitude")

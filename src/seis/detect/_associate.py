@@ -18,7 +18,16 @@ from seis.warnings import EventSkippedWarning
 
 from ._detectors import Detectors, magnitude_variance
 
-_NEEDED = ("detector", "time", "event_id", "cc", "magnitude", "magnitude_uncertainty")
+#: The columns of `scan()` that are read.
+_NEEDED = (
+    "detector",
+    "time",
+    "statistic",
+    "event_id",
+    "cc",
+    "magnitude",
+    "magnitude_uncertainty",
+)
 
 
 @cite("harris2006", "chambers2015")
@@ -29,8 +38,11 @@ def associate(
     min_stations: int = 2,
     max_time_difference: float = 1.0,
 ) -> EventTables:
-    r"""
-    Make events of the detections that several stations have of one origin time.
+    """
+    Join the detections of several stations into events.
+
+    Detections belong together that give the same origin time, by the known event that
+    each is most like.
 
     Parameters
     ----------
@@ -39,75 +51,41 @@ def associate(
     detectors : Detectors
         The detectors that they are of.
     min_stations : int, default 2
-        The fewest stations of an event.
+        Fewest stations of an event, at most those that have detectors.
     max_time_difference : float, default 1.0
-        How far the origin times that the stations of an event give may be
-        apart (s). Detections within it of an event of the catalog are that
-        event.
+        How far apart (s) the origin times that the stations of an event give may be.
+        Detections within it of an event of the catalog are that event.
 
     Returns
     -------
     seis.core.tables.EventTables
-        The catalog of the detectors, as it was, and the new events after it,
-        for relocation and statistics. A new event has
-
-        - the median of the times that its stations give, with their scatter
-          as the uncertainty (one standard deviation);
-        - the place of the event that it is most like, without an uncertainty:
-          relocate it;
-        - the picks of P and S that the events of its detectors have, but for
-          those with a time weight of 0 in their location, moved to it and to
-          the instrument that detected it, with uncertainties;
-        - a magnitude, the mean of its stations weighted by their
-          uncertainties, if the events of the detectors have some.
-
-    Raises
-    ------
-    ValueError
-        For detections of other detectors, and parameters out of their range.
-
-    Warns
-    -----
-    EventSkippedWarning
-        Events of the detectors without an origin: detections that are like
-        them have no origin time, and count for nothing.
-
-    See Also
-    --------
-    seis.waveform.correlation_differential_times : Differential times of the
-        events by cross-correlation.
-    seis.locate.hypodd.relocate : Relocation with them.
-
-    Notes
-    -----
-    A detection at time $t$ that is most like event $e$ has the origin time
-    $t - (r_e - o_e)$, where $r_e$ is the reference time of $e$ at the station
-    and $o_e$ its origin time. Of all times the one is taken first within
-    ``max_time_difference`` of which most stations have a detection, and of as
-    many the one with the largest statistics; and so on with those that are
-    left.
-
-    A pick is that of the detection and the mean of what the picks of the
-    detector's events are after their reference times. Its uncertainty is one
-    standard deviation, from how these differ, from their own uncertainties and
-    from the sampling interval.
+        The catalog that the detectors were made of, and the new events after it. A
+        new event has the place of the known one that it is most like, without an
+        uncertainty: relocate it. Its time, its P and S picks and its magnitude have
+        theirs (one standard deviation).
 
     Examples
     --------
     ```python
-    import seis.waveform as wf
     from seis import detect, examples
 
-    ex = examples.make_swarm()
-    detectors = detect.make_detectors(ex.catalog, ex.waveforms, pre=1.0, post=8.0)
-    detectors = detect.set_thresholds(detectors, ex.waveforms)
+    ex, before = examples.make_swarm(), examples.make_swarm(1, 0)
+    detectors = detect.make_detectors(
+        ex.catalog, ex.waveforms, before.waveforms, pre=1.0, post=8.0
+    )
     detections = detect.scan(ex.waveforms, detectors)
-    events = detect.associate(detections, detectors, min_stations=3)
-    print(len(ex.catalog.events), len(events.events))
+    catalog = detect.associate(detections, detectors, min_stations=3)
+    print(len(ex.catalog.events), len(catalog.events))
     ```
+
+    More in the [guide](../user-guide/detect.qmd#events).
     """
-    if min_stations < 1:
-        raise ValueError(f"min_stations: must be at least 1, got {min_stations}")
+    stations = len(detectors.table[["network", "station"]].drop_duplicates())
+    if not 1 <= min_stations <= stations:
+        raise ValueError(
+            f"min_stations: must be 1 to {stations}, the number of stations with "
+            f"detectors, not {min_stations}"
+        )
     width = _checks.positive("max_time_difference", max_time_difference)
     _checks.require_columns(detections, _NEEDED, "detections")
     catalog = detectors.catalog
@@ -141,7 +119,9 @@ def associate(
             "datetime64[ns]"
         ),
         # (of one station there is no scatter)
-        time_uncertainty=events["origin"].std().to_numpy(),
+        time_uncertainty=np.sqrt(
+            events["origin"].var() + events["rounding"].mean()
+        ).to_numpy(),
         latitude=place["latitude"].to_numpy(),
         longitude=place["longitude"].to_numpy(),
         depth=place["depth"].to_numpy(),
@@ -159,8 +139,9 @@ def associate(
 
 
 def _with_origins(detections: pd.DataFrame, detectors: Detectors) -> pd.DataFrame:
-    """The detections with their ``site`` (network and station) and the
-    ``origin`` time that each gives, without those that give none."""
+    """The detections with their ``site`` (network and station), the ``origin`` time
+    that each gives, without those that give none, and the variance (s²) that its
+    ``rounding`` to a sample has."""
     table, events = detectors.table, detectors.events
     found = detections.reset_index(drop=True)
     if not found["detector"].isin(table.index).all():
@@ -172,8 +153,9 @@ def _with_origins(detections: pd.DataFrame, detectors: Detectors) -> pd.DataFram
     if not like.isin(after.index).all():
         raise ValueError("detections: are like events that their detectors don't have")
     found["origin"] = found["time"] - after[like].to_numpy()
-    codes = table.loc[found["detector"], ["network", "station"]]
-    found["site"] = (codes["network"] + "." + codes["station"]).to_numpy()
+    of = table.loc[found["detector"]]
+    found["site"] = (of["network"] + "." + of["station"]).to_numpy()
+    found["rounding"] = 1.0 / (12.0 * of["sampling_rate"].to_numpy() ** 2)
     lost = found["origin"].isna()
     _warn.warn_events(
         EventSkippedWarning,

@@ -23,9 +23,8 @@ from shared import (
     written,
 )
 
-import seis.io as sio
 import seis.locate.hypoinverse as hp
-from seis.core import channel_table, to_obspy, velocity
+from seis.core import channel_table, to_catalog, velocity
 from seis.core import tables as T
 from seis.core.geo import metres_to_degrees
 from seis.core.traveltime import first_arrival
@@ -164,7 +163,7 @@ def test_elevated_stations_set_the_depth_datum(dataset):
 
 
 def test_events_that_cannot_be_located_warn(dataset):
-    cat = to_obspy(dataset.catalog[:3])
+    cat = to_catalog(dataset.catalog[:3])
     cat[1].picks = cat[1].picks[:3]
     cat[2].picks = []
     with pytest.warns(LocationFailedWarning, match=r"2 event\(s\) not located") as rec:
@@ -189,17 +188,17 @@ def said(cat) -> list[str]:
 def test_the_reason_is_the_true_one(dataset):
     slow = CrustModel.linear_gradient(100.0, 1.0, use_station_elevation=True)
     high = channel_table(dataset.inventory).assign(elevation=3000.0)
-    cat = to_obspy(dataset.catalog[:1])
+    cat = to_catalog(dataset.catalog[:1])
     cat[0].picks = [
         p for p in cat[0].picks if p.waveform_id.station_code in ("S001", "S002")
     ]
     for pick in cat[0].picks:
         pick.waveform_id.channel_code = "HHZ"
-    s_only = to_obspy(dataset.catalog[:1])
+    s_only = to_catalog(dataset.catalog[:1])
     s_only[0].picks = [p for p in s_only[0].picks if p.phase_hint == "S"]
-    no_depth = to_obspy(dataset.catalog[:2])
+    no_depth = to_catalog(dataset.catalog[:2])
     no_depth[0].preferred_origin().depth = None
-    deep = to_obspy(dataset.catalog[:1])
+    deep = to_catalog(dataset.catalog[:1])
     deep[0].preferred_origin().depth = 2e6
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", LocationFailedWarning)
@@ -220,7 +219,7 @@ def test_the_reason_is_the_true_one(dataset):
 
 
 def test_missing_stations_and_duplicate_picks_warn(dataset):
-    cat = to_obspy(dataset.catalog[:1])
+    cat = to_catalog(dataset.catalog[:1])
     event = cat[0]
     event.picks.append(
         Pick(
@@ -253,7 +252,7 @@ def test_missing_stations_and_duplicate_picks_warn(dataset):
 
 
 def test_trial_from_catalog_or_earliest_pick(dataset):
-    cat = to_obspy(dataset.catalog[:1])
+    cat = to_catalog(dataset.catalog[:1])
     origin = cat[0].preferred_origin()
     # A catalog depth above the model top means "no trial depth"; the event
     # is still located.
@@ -301,7 +300,7 @@ def test_free_trial_depths_near_a_layer_top_do_not_trap():
     trapped = far(start_from="station", locate=legacy.locate)
     assert trapped > 0.3  # , as in the original
     # a depth of the event's own origin is such a trial too
-    own = to_obspy(data.catalog)
+    own = to_catalog(data.catalog)
     for event in own:
         event.preferred_origin().depth = top
     assert far(own) == 0
@@ -363,7 +362,7 @@ def test_layer_tops_of_s_do_not_start_an_event_without_s():
     vp, vs = np.array([5000.0, 5000.0, 7000.0]), np.array([2800.0, 3000.0, 4000.0])
     model = velocity.layered_model([0.0, 5000.0, 25000.0], vp, vs)
     data = make_synthetic(model=model, n_events=2, n_stations=12, seed=3)
-    both = to_obspy(data.catalog)
+    both = to_catalog(data.catalog)
     event = both[0]
     event.picks = [p for p in event.picks if p.phase_hint != "S"]
     kept = {p.resource_id for p in event.picks}
@@ -549,7 +548,7 @@ def test_depth_datum_counts_each_site_once(dataset):
 
 
 def test_skipped_picks_are_named(dataset):
-    cat = to_obspy(dataset.catalog[:1])
+    cat = to_catalog(dataset.catalog[:1])
     event = cat[0]
     late = event.picks[-2]  # the only P pick of its station
     assert late.phase_hint == "P"
@@ -587,7 +586,7 @@ def test_no_uncertainty_where_nothing_resolves_the_depth():
 
 def test_no_epicentre_and_stopped_far(dataset):
     """An event without an epicentre starts below its earliest station."""
-    cat = to_obspy(dataset.catalog[:2])
+    cat = to_catalog(dataset.catalog[:2])
     for event in cat:
         event.preferred_origin().latitude = None
         event.preferred_origin().longitude = None
@@ -615,7 +614,7 @@ def test_values_against_the_truth(dataset):
     # Oracle-free checks of signs and units: residuals are observed minus
     # calculated, takeoff angles are from the downward vertical, distances
     # are in degrees and errors in m.
-    cat = to_obspy(dataset.catalog[:1])
+    cat = to_catalog(dataset.catalog[:1])
     late = next(p for p in cat[0].picks if p.phase_hint == "P")
     late.time += 0.3
     with warnings.catch_warnings():
@@ -721,14 +720,11 @@ def test_a_table_without_vs(dataset, tmp_path, kind):
     inputs = dataset.catalog[:2], dataset.inventory
     if kind != "table":
         path = tmp_path / f"model.{kind}"
-        write = getattr(sio.table, f"write_{kind}")
-        write(model, path)
-        write(want, whole := tmp_path / f"whole.{kind}")
+        for table, file in ((model, path), (want, whole := tmp_path / f"whole.{kind}")):
+            table.to_csv(file, index=False) if kind == "csv" else table.to_parquet(file)
         model = path
         with pytest.raises(ValueError, match="own S velocities"):
             locate(*inputs, whole, vp_vs_ratio=1.75)
-        with pytest.raises(TypeError, match="vp_vs_ratio: is for velocity models"):
-            sio.read_stations(path, vp_vs_ratio=1.75)
     with pytest.raises(ValueError, match="has no vs: give vp_vs_ratio"):
         locate(*inputs, model)
     got, own = (
@@ -866,7 +862,7 @@ def test_origin_table(dataset, tmp_path):
         pd.testing.assert_frame_equal(again[columns], table[columns].iloc[:n])
     # An event whose preferred origin is another, unreadable one keeps its
     # Hypoinverse origin in the table.
-    odd = to_obspy(cat)
+    odd = to_catalog(cat)
     old = odd[0].origins[0]
     old.time = UTCDateTime(1500, 1, 1)
     odd[0].preferred_origin_id = old.resource_id
@@ -1027,7 +1023,7 @@ def test_bad_station_delays(dataset, delays, match):
 def test_station_delays_of_a_code_in_two_networks_are_refused(dataset):
     # A delay belongs to one place: a station code that two networks use
     # among the picked stations is ambiguous.
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     for pick in cat[0].picks:
         if pick.waveform_id.station_code == "S001":
             pick.waveform_id.network_code = "XY"
@@ -1058,7 +1054,7 @@ def test_station_delays_of_a_code_in_two_networks_are_refused(dataset):
 
 def test_station_delays_of_unpicked_stations_are_fine(dataset):
     # The keys are checked against every station given, picked or not.
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     cat[0].picks = [p for p in cat[0].picks if p.waveform_id.station_code != "S000"]
     locate(cat[:1], dataset.inventory, dataset.model, delays=[("S000", "P", 0.1)])
 

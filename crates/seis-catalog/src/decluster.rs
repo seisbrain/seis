@@ -42,17 +42,17 @@ pub struct Events<'a> {
 pub struct Params {
     /// The shortest and the longest time (s) in which [`links`] looks for
     /// the next event of a cluster.
-    pub tau_min: f64,
-    pub tau_max: f64,
+    pub taumin: f64,
+    pub taumax: f64,
     /// The probability of seeing the next event of a cluster within the
     /// look-ahead time of [`links`].
-    pub p: f64,
+    pub p1: f64,
     /// The part of the largest magnitude of a cluster by which [`links`]
     /// raises the completeness magnitude during it.
     pub xk: f64,
     /// The radius around an event in which [`links`] looks for the next
     /// one, in source radii.
-    pub radius_factor: f64,
+    pub rfact: f64,
     /// The fractal dimension of the epicentres of [`nearest_neighbors`].
     pub fractal_dimension: f64,
     /// The b-value of [`nearest_neighbors`].
@@ -65,11 +65,11 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Self {
-            tau_min: DAY,
-            tau_max: 10.0 * DAY,
-            p: 0.95,
+            taumin: DAY,
+            taumax: 10.0 * DAY,
+            p1: 0.95,
             xk: 0.5,
-            radius_factor: 10.0,
+            rfact: 10.0,
             fractal_dimension: 1.6,
             b_value: 1.0,
             threshold: None,
@@ -80,18 +80,18 @@ impl Default for Params {
 impl Params {
     /// Check the values.
     pub fn validate(&self) -> Result<()> {
-        positive("tau_min", self.tau_min)?;
-        let longer = self.tau_max.is_finite() && self.tau_max >= self.tau_min;
+        positive("taumin", self.taumin)?;
+        let longer = self.taumax.is_finite() && self.taumax >= self.taumin;
         require(
-            "tau_max",
-            self.tau_max,
+            "taumax",
+            self.taumax,
             longer,
-            "must be finite and at least tau_min",
+            "must be finite and at least taumin",
         )?;
-        let open = 0.0 < self.p && self.p < 1.0;
-        require("p", self.p, open, "must be between 0 and 1")?;
+        let open = 0.0 < self.p1 && self.p1 < 1.0;
+        require("p1", self.p1, open, "must be between 0 and 1")?;
         within("xk", self.xk, 0.0, 1.0)?;
-        nonnegative("radius_factor", self.radius_factor)?;
+        nonnegative("rfact", self.rfact)?;
         within("fractal_dimension", self.fractal_dimension, 0.1, 3.0)?;
         within("b_value", self.b_value, 0.0, 5.0)?;
         if let Some(threshold) = self.threshold {
@@ -330,13 +330,13 @@ pub fn links(
     for i in 0..e.len() {
         let mut largest = forest.largest_of_cluster(i);
         // (the look-ahead time stays as it is while events are linked to i)
-        let tau = largest.map_or(params.tau_min, |k| {
+        let tau = largest.map_or(params.taumin, |k| {
             let magnitude = (1.0 - params.xk) * e.magnitude[k] - completeness_magnitude;
             let rate = exp10(2.0 * (magnitude - 1.0) / 3.0);
-            let wait = -(1.0 - params.p).ln() * (e.time[i] - e.time[k]) / rate;
-            wait.clamp(params.tau_min, params.tau_max)
+            let wait = -(1.0 - params.p1).ln() * (e.time[i] - e.time[k]) / rate;
+            wait.clamp(params.taumin, params.taumax)
         });
-        let near = params.radius_factor * source_radius(e.magnitude[i]);
+        let near = params.rfact * source_radius(e.magnitude[i]);
         for j in e.after(i, tau) {
             let (a, b) = (root(&mut forest.parent, i), root(&mut forest.parent, j));
             if a == b {
@@ -976,23 +976,23 @@ mod tests {
         let p = Params::default();
         for (name, p) in [
             (
-                "tau_min",
+                "taumin",
                 Params {
-                    tau_min: 0.0,
+                    taumin: 0.0,
                     ..p.clone()
                 },
             ),
             (
-                "tau_max",
+                "taumax",
                 Params {
-                    tau_max: 1.0,
+                    taumax: 1.0,
                     ..p.clone()
                 },
             ),
             (
-                "p",
+                "p1",
                 Params {
-                    p: 1.0,
+                    p1: 1.0,
                     ..p.clone()
                 },
             ),
@@ -1004,9 +1004,9 @@ mod tests {
                 },
             ),
             (
-                "radius_factor",
+                "rfact",
                 Params {
-                    radius_factor: -1.0,
+                    rfact: -1.0,
                     ..p.clone()
                 },
             ),

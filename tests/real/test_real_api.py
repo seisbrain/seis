@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from real_helpers import FAST, M_PER_DEGREE, VP, VS, WIDE, arc, arrays, picks, stations
-from shared import layers_dataset, make_synthetic, node_grid
+from shared import layers_dataset, make_synthetic, node_grid, station_table
 
 import seis.associate.real as real
 from seis import core, taup
@@ -721,7 +721,7 @@ class TestSecondReview:
         """`associate_tables` takes the stations with picks, as `associate`
         does, so that quiet stations leave the defaults alone."""
         ds, picks = synthetic
-        st = core.station_table(ds.inventory)
+        st = station_table(ds.inventory)
         st["id"] = st["network"] + "." + st["station"]
         quiet = st.iloc[:3].assign(
             id=["XX.Q1", "XX.Q2", "XX.Q3"], latitude=st["latitude"].max() + 1.0

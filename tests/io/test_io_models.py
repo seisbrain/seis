@@ -24,8 +24,6 @@ from seis.core import grid as G
 from seis.core import velocity
 from seis.exceptions import FormatError
 from seis.io import _netcdf
-from seis.io import grid as agrid
-from seis.locate.growclust import io as gio
 from seis.locate.hypodd import io as hio
 from seis.locate.hypoinverse import io as hpf
 from seis.locate.nonlinloc import io as nio
@@ -143,13 +141,13 @@ def test_crh_errors(tmp_path):
         sio.read_velocity_model(tmp_path / "p.crh", s_source=b"x\n 0.00 0.00\n")
     with pytest.raises(ValueError, match="not a CRH file"):
         sio.read_velocity_model(
-            text="x\nfast slow\n", format="hypoinverse.crh", vp_vs_ratio=2
+            text="x\nfast slow\n", file_format="hypoinverse.crh", vp_vs_ratio=2
         )
     # a ratio that makes Vs at least Vp
     with pytest.raises(ValueError, match="smaller than vp"):
         sio.read_velocity_model(tmp_path / "p.crh", vp_vs_ratio=0.9)
-    with pytest.raises(TypeError, match="datum"):
-        sio.read_velocity_model(tmp_path / "p.crh", datum=1.0)
+    with pytest.raises(TypeError, match=r"hypoinverse\.crh, which takes no gradient"):
+        sio.read_velocity_model(tmp_path / "p.crh", gradient_step=1.0)
 
 
 def test_crt_is_refused(tmp_path):
@@ -178,21 +176,49 @@ def test_crt_detected_from_a_prefix():
 # --------------------------------------------------------------- GrowClust
 
 
-def test_vzmodel_reads_as_growclust_reads_it(tmp_path):
+def test_vzmodel_points_become_layers():
     text = "0.0 5.0 2.9\n4.0 6.0 0.0\n4.0 6.5 3.7\n20.0 7.0 4.0\n"
-    path = tmp_path / "vzmodel.txt"
+    got = sio.read_velocity_model(
+        text=text,
+        file_format="growclust.vzmodel",
+        vp_vs_ratio=1.8,
+        gradient_step=8000.0,
+    )
+    want = velocity.layered_model_from_profile(
+        [0.0, 4000.0, 4000.0, 20000.0],
+        [5000.0, 6000.0, 6500.0, 7000.0],
+        [2900.0, 6000.0 / 1.8, 3700.0, 4000.0],
+        gradient_step=8000.0,
+    )
+    assert_same_layers(got, want)
+    assert want["depth"].tolist() == [0.0, 4000.0, 12000.0, 20000.0]
+
+
+@pytest.mark.parametrize(
+    ("file_format", "text"),
+    [
+        ("growclust.vzmodel", "0 5 2.9\n4 6 3.5\n"),
+        ("hash.velocity", "0 5\n4 6\n"),
+        ("nonlinloc.layer", "LAYER 0 5 0.1 2.9 0 2.7 0\nLAYER 4 6 0 3.5 0 2.7 0\n"),
+        ("taup.nd", "0 5 2.9 2.7\n4 6 3.5 2.7\n"),
+        ("taup.tvel", "a\nb\n0 5 2.9 2.7\n4 6 3.5 2.7\n"),
+    ],
+)
+def test_gradients_need_a_step(tmp_path, file_format, text):
+    """One rule and one message for every file whose velocities are linear
+    between points; a program says it of a file too."""
+    kw = {"vp_vs_ratio": 1.75} if file_format == "hash.velocity" else {}
+    match = "add gradient_step=250.0, .* to the call of seis.io.read_velocity_model"
+    with pytest.raises(ValueError, match=match):
+        sio.read_velocity_model(text=text, file_format=file_format, **kw)
+    kw["gradient_step"] = 1000.0
+    got = sio.read_velocity_model(text=text, file_format=file_format, **kw)
+    assert got["depth"].tolist() == [0.0, 1000.0, 2000.0, 3000.0, 4000.0]
+    path = tmp_path / f"model{'.nd' if file_format == 'taup.nd' else ''}"
     path.write_text(text)
-    assert_same_layers(
-        sio.read_velocity_model(path, "growclust.vzmodel"),
-        gio._velocity_model_of(text, "vzmodel.txt", 0.0, 1.732, 250.0),
-    )
-    options = dict(datum=0.5, vp_vs_ratio=1.8, gradient_step=1.0)
-    assert_same_layers(
-        sio.read_velocity_model(text=text, format="growclust.vzmodel", **options),
-        gio._velocity_model_of(text, "vzmodel.txt", 0.5, 1.8, 1.0),
-    )
-    with pytest.raises(ValueError, match="no points"):
-        sio.read_velocity_model(text="\n", format="growclust.vzmodel")
+    if file_format in ("nonlinloc.layer", "taup.nd"):  # (told by a path alone)
+        with pytest.raises(ValueError, match=match):
+            sio.as_velocity_model(path, program="X")
 
 
 def test_profile_layers():
@@ -209,6 +235,8 @@ def test_profile_layers():
         velocity.layered_model_from_profile([0.0], [5.0], [3.0], gradient_step=0)
     with pytest.raises(ValueError, match="equally long"):
         velocity.layered_model_from_profile([0.0], [5.0], [], gradient_step=1)
+    with pytest.raises(ValueError, match="point 2 of the profile must be finite"):
+        velocity.layered_model_from_profile([0.0, 1.0], [5.0, 3.0], [3.0, 3.0])
     with pytest.raises(ValueError, match="must not decrease"):
         velocity.layered_model_from_profile(
             [1.0, 0.0], [5.0, 6.0], [3.0, 3.0], gradient_step=1
@@ -234,10 +262,8 @@ def test_layer_statements(tmp_path):
     assert_same_layers(sio.read_velocity_model(text=lines), want)
 
 
-def test_layer_gradients_need_a_step(tmp_path):
+def test_layer_gradients():
     text = _layer_text(gradient=0.1)
-    with pytest.raises(ValueError, match="gradient_step="):
-        sio.read_velocity_model(text=text)
     got = sio.read_velocity_model(text=text, gradient_step=4000.0)
     # 4-15 km at 6.0 + 0.1 km/s per km (0.1 m/s per m): three layers of
     # 11/3 km at their middles
@@ -254,18 +280,19 @@ def test_layer_gradients_need_a_step(tmp_path):
 
 def test_layer_errors():
     with pytest.raises(ValueError, match="no NonLinLoc LAYER model"):
-        sio.read_velocity_model(text="LAYER 0 5\n", format="nonlinloc.layer")
+        sio.read_velocity_model(text="LAYER 0 5\n", file_format="nonlinloc.layer")
     with pytest.raises(ValueError, match="no LAYER statements"):
-        sio.read_velocity_model(text="CONTROL 1 5\n", format="nonlinloc.layer")
-    with pytest.raises(ValueError, match="strictly increasing"):
-        sio.read_velocity_model(
-            text="LAYER 4 5 0 2.9 0 2.7 0\nLAYER 0 6 0 3.5 0 2.7 0\n"
-        )
+        sio.read_velocity_model(text="CONTROL 1 5\n", file_format="nonlinloc.layer")
+    for top in (0, 4):  # (at one depth, the first would be no layer)
+        with pytest.raises(ValueError, match="tops of its LAYERs must strictly"):
+            sio.read_velocity_model(
+                text=f"LAYER 4 5 0 2.9 0 2.7 0\nLAYER {top} 6 0 3.5 0 2.7 0\n"
+            )
     # statements that change the model beyond its layers are not dropped
     for other in ("SPHERE 5 0 0 2 7 4 2.7", "INCLUDE more.in"):
         text = f"LAYER 0 5 0 3 0 2.7 0\n{other}\n"
         with pytest.raises(ValueError, match="1D model of its LAYERs would drop"):
-            sio.read_velocity_model(text=text, format="nonlinloc.layer")
+            sio.read_velocity_model(text=text, file_format="nonlinloc.layer")
         with pytest.raises(FormatError):
             sio.read_velocity_model(text=text)
 
@@ -309,8 +336,8 @@ def _write_model_grids(folder: Path, model: Spool, p_type: str = "SLOW_LEN"):
         "SLOW2_METERS": "s²/m²",
     }.get(p_type, "m/s")
     p = p.update(values).update_attrs(grid_type=p_type, data_units=units)
-    agrid.write_grid(p, folder / "m.P.mod")
-    agrid.write_grid(s, folder / "m.S.mod")
+    sio.write_grid(p, folder / "m.P.mod", "nonlinloc.grid")
+    sio.write_grid(s, folder / "m.S.mod", "nonlinloc.grid")
 
 
 @pytest.mark.parametrize(
@@ -354,38 +381,39 @@ def test_model_grids(tmp_path, p_type):
 def test_model_grids_errors(tmp_path):
     model = model_3d()
     with pytest.raises(ValueError, match="needs a path"):
-        sio.read_velocity_model(b"x", format="nonlinloc.model")
+        sio.read_velocity_model(b"x", file_format="nonlinloc.model")
     (tmp_path / "x.csv").write_text("depth,vp,vs\n0,5000,3000\n")
     with pytest.raises(ValueError, match="no NonLinLoc P model grid"):
-        sio.read_velocity_model(tmp_path / "x.csv", format="nonlinloc.model")
+        sio.read_velocity_model(tmp_path / "x.csv", file_format="nonlinloc.model")
     # a P grid alone is a P-only model
     vp, vs = model
-    agrid.write_grid(vp.update(vp.data.astype("float32")), tmp_path / "p.P.mod")
+    small = vp.update(vp.data.astype("float32"))
+    sio.write_grid(small, tmp_path / "p.P.mod", "nonlinloc.grid")
     got = sio.read_velocity_model(tmp_path / "p")
     assert [grid.attrs["quantity"] for grid in got] == ["vp"]
     # not a model grid type
     length = vp.update_attrs(grid_type="LENGTH", data_units="m")
-    agrid.write_grid(length, tmp_path / "t.P.mod")
+    sio.write_grid(length, tmp_path / "t.P.mod", "nonlinloc.grid")
     assert not _sniff(tmp_path / "t")
     with pytest.raises(ValueError, match="not a velocity model grid"):
-        sio.read_velocity_model(tmp_path / "t", format="nonlinloc.model")
+        sio.read_velocity_model(tmp_path / "t", file_format="nonlinloc.model")
     # a header that does not parse
     (tmp_path / "h.P.mod.hdr").write_text("nonsense\n")
     assert not _sniff(tmp_path / "h")
     # SLOW_LEN with unequal spacings
-    agrid.write_grid(
-        vp.update(1 / vp.data).update_attrs(grid_type="SLOW_LEN"), tmp_path / "u.P.mod"
-    )
+    slow = vp.update(1 / vp.data).update_attrs(grid_type="SLOW_LEN")
+    sio.write_grid(slow, tmp_path / "u.P.mod", "nonlinloc.grid")
     with pytest.raises(ValueError, match="equal spacings"):
         sio.read_velocity_model(tmp_path / "u")
     # S on other nodes
-    agrid.write_grid(vp, tmp_path / "d.P.mod")
-    agrid.write_grid(vs.select(x=(0, 1), samples=True), tmp_path / "d.S.mod")
+    sio.write_grid(vp, tmp_path / "d.P.mod", "nonlinloc.grid")
+    cut = vs.select(x=(0, 1), samples=True)
+    sio.write_grid(cut, tmp_path / "d.S.mod", "nonlinloc.grid")
     with pytest.raises(ValueError, match="differ in nodes"):
         sio.read_velocity_model(tmp_path / "d")
     # no projection
     frameless = vp.update_attrs(projection=None, nll_transform=None)
-    agrid.write_grid(frameless, tmp_path / "n.P.mod")
+    sio.write_grid(frameless, tmp_path / "n.P.mod", "nonlinloc.grid")
     with pytest.raises(ValueError, match="needs a projection"):
         sio.read_velocity_model(tmp_path / "n")
 
@@ -426,10 +454,10 @@ def test_a_time_grid_is_not_a_model(tmp_path):
         station="XX_A_",
         source=(0.0, 0.0, 0.0),
     )
-    agrid.write_grid(time, tmp_path / "t.P.mod")
+    sio.write_grid(time, tmp_path / "t.P.mod", "nonlinloc.grid")
     assert not _sniff(tmp_path / "t")
     with pytest.raises(ValueError, match="TIME2D grid, not a velocity model"):
-        sio.read_velocity_model(tmp_path / "t", format="nonlinloc.model")
+        sio.read_velocity_model(tmp_path / "t", file_format="nonlinloc.model")
 
 
 # ------------------------------------------------------------------ HypoDD
@@ -447,12 +475,12 @@ def test_hypodd_inp(tmp_path):
     )
     with pytest.raises(FormatError, match=r"hypodd\.inp"):
         sio.read_velocity_model(path)
-    got = sio.read_velocity_model(path, format="hypodd.inp")
+    got = sio.read_velocity_model(path, file_format="hypodd.inp")
     inp = hio.read_hypodd_inp(path)
     want = velocity.layered_model([0.0, 3000.0], inp["model_vp"], inp["model_vs"])
     assert_same_layers(got, want)
     with pytest.raises(ValueError, match=r"not a hypoDD\.inp file"):
-        sio.read_velocity_model(text="x\n", format="hypodd.inp")
+        sio.read_velocity_model(text="x\n", file_format="hypodd.inp")
     hio.write_hypodd_inp(
         {"events": "event.dat"},
         [-5000.0, -1000.0, 3000.0],
@@ -462,7 +490,7 @@ def test_hypodd_inp(tmp_path):
         data="ct",
     )
     with pytest.raises(ValueError, match="layer top other than the first"):
-        sio.read_velocity_model(path, format="hypodd.inp")
+        sio.read_velocity_model(path, file_format="hypodd.inp")
 
 
 # ---------------------------------------------------------------- detection
@@ -470,12 +498,14 @@ def test_hypodd_inp(tmp_path):
 
 def test_detection_lists_the_candidates():
     """Content more than one parser takes is ambiguous: FormatError names
-    them, and format= decides."""
+    them, and file_format decides."""
     # a CRH file whose lines are also HASH's points
     text = "1 2\n 5.00 0.00\n 6.00 4.00\n"
     with pytest.raises(FormatError, match=r"hypoinverse\.crh.*hash\.velocity"):
         sio.read_velocity_model(text=text)
-    got = sio.read_velocity_model(text=text, format="hypoinverse.crh", vp_vs_ratio=2.0)
+    got = sio.read_velocity_model(
+        text=text, file_format="hypoinverse.crh", vp_vs_ratio=2.0
+    )
     assert list(got["depth"].values) == [0.0, 4000.0]
     with pytest.raises(FormatError, match="no format of velocity_model"):
         sio.read_velocity_model(b"\x00\x01")
@@ -505,14 +535,12 @@ def test_formats_table_lists_the_model_formats():
 def test_a_model_passes_untouched():
     for model in (model_1d(), model_3d()):
         assert sio.as_velocity_model(model, program="X") is model
-        assert sio.as_velocity_model(model, program="X", only_1d="y") is model
+    assert sio.as_velocity_model(model_1d(), program="X", only_1d="y") is not None
+    with pytest.raises(ValueError, match="X supports 1D velocity models only; y"):
+        sio.as_velocity_model(model_3d(), program="X", only_1d="y")
     other = object()
     assert sio.as_velocity_model(other, program="X") is other
     assert sio.as_velocity_model(None, program="X") is None
-    with pytest.raises(TypeError, match="apply to a path"):
-        sio.as_velocity_model(model_1d(), program="X", vp_vs_ratio=1.7)
-    with pytest.raises(TypeError, match="apply to a path"):
-        sio.as_velocity_model(model_1d(), program="X", format="csv")
 
 
 def test_a_path_is_read_and_checked(tmp_path):
@@ -521,10 +549,6 @@ def test_a_path_is_read_and_checked(tmp_path):
     assert_same_layers(got, sio.read_velocity_model(tmp_path / "m.csv"))
     (tmp_path / "p.crh").write_text(CRH)
     got = sio.as_velocity_model(tmp_path / "p.crh", program="X", vp_vs_ratio=1.75)
-    assert len(got) == 3
-    got = sio.as_velocity_model(
-        tmp_path / "p.crh", program="X", format="hypoinverse.crh", vp_vs_ratio=1.75
-    )
     assert len(got) == 3
     with pytest.raises(ValueError, match=r"own S velocities \(vs\)"):
         sio.as_velocity_model(tmp_path / "m.csv", program="X", vp_vs_ratio=1.7)
@@ -535,8 +559,7 @@ def test_a_path_is_read_and_checked(tmp_path):
 
 
 def test_3d_models(tmp_path):
-    """A 3D model is read and its file closed; a 1D-only program refuses it,
-    model grids unread."""
+    """A 3D model is read and its file closed; a 1D-only program refuses it."""
     model = model_3d()
     sio.write_velocity_model(model, tmp_path / "m.nc")
     got = sio.as_velocity_model(tmp_path / "m.nc", program="X")
@@ -548,8 +571,7 @@ def test_3d_models(tmp_path):
     with pytest.raises(ValueError, match=message):
         sio.as_velocity_model(tmp_path / "m.nc", program="HASH", only_1d="do this")
     (tmp_path / "m.nc").unlink()
-    agrid.write_grid(model[0], tmp_path / "g.P.mod")
-    (tmp_path / "g.P.mod.buf").write_bytes(b"")  # (never read)
+    sio.write_grid(model[0], tmp_path / "g.P.mod", "nonlinloc.grid")
     with pytest.raises(ValueError, match=message):
         sio.as_velocity_model(tmp_path / "g", program="HASH", only_1d="do this")
     # an old 1D NetCDF model for a 1D-only program
@@ -592,17 +614,7 @@ def test_model_readers_take_any_text(text, fmt, options):
     ValueError (FormatError included), TypeError for an option the format
     does not take, or a checked 1D model; never a crash."""
     try:
-        got = sio.read_velocity_model(text=text, format=fmt, **options)
+        got = sio.read_velocity_model(text=text, file_format=fmt, **options)
     except (ValueError, TypeError):
         return
     assert_same_layers(velocity.check_layered_model(got), got)
-
-
-def test_program_formats_name_their_io_modules():
-    """formats() names the module of each format's lossless functions: a
-    program's formats its io module."""
-    table = sio.formats().set_index("name")["module"]
-    assert table["hypoinverse.crh"] == "seis.locate.hypoinverse.io"
-    assert table["nonlinloc.layer"] == "seis.locate.nonlinloc.io"
-    assert table["hash.fpfit_phase"] == "seis.source.hash.io"
-    assert isinstance(table, pd.Series)

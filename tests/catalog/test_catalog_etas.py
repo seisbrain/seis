@@ -251,11 +251,10 @@ def test_small_events_count_for_the_time_of_a_catalog(simulated):
 def test_a_fit_that_stops_early_warns(simulated, monkeypatch):
     real = _etas._catalog.fit_etas
 
-    class Binding:
-        def fit_etas(*args, **keywords):
-            return real(*args, **keywords) | {"converged": False}
+    def stopped(*args, **keywords):
+        return real(*args, **keywords) | {"converged": False}
 
-    monkeypatch.setattr(_etas, "_catalog", Binding)
+    monkeypatch.setattr(_etas._catalog, "fit_etas", stopped)
     with pytest.warns(PoorFitWarning, match="stopped before") as caught:
         parameters, _ = catalog.fit_etas(simulated[0], 3.0, REGION)
     assert caught[0].filename == __file__
@@ -332,6 +331,13 @@ def test_input_that_makes_no_sense(simulated):
         catalog.fit_etas(tables, 3.0, REGION, end="2009-01-01")
     with pytest.raises(ValueError, match="completeness_magnitude"):
         catalog.fit_etas(tables, 11.0, REGION)
+    unlocated = {"events": pd.DataFrame({"event_id": ["a"], "magnitude": [5.0]})}
+    for function in (
+        lambda: catalog.fit_etas(unlocated, 3.0, REGION),
+        lambda: catalog.simulate_etas(MODEL, REGION, *TIMES, catalog=unlocated),
+    ):
+        with pytest.raises(ValueError, match="no event has a magnitude, an origin ti"):
+            function()
     with pytest.raises(ValueError, match="start: must be finite"):
         catalog.simulate_etas(MODEL, REGION, pd.NaT, TIMES[1])
     some = {name: MODEL[name] for name in MODEL if name not in ("k", "q")}

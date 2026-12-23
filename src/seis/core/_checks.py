@@ -56,6 +56,15 @@ def not_negative(name: str, value) -> float:
     return v
 
 
+def count(name: str, value) -> int:
+    """``value`` as an int: ``TypeError`` for no integer, ``ValueError`` below 1."""
+    if isinstance(value, bool) or not isinstance(value, int | np.integer):
+        raise TypeError(f"{name}: must be an integer, got {type(value).__name__}")
+    if value < 1:
+        raise ValueError(f"{name}: must be at least 1, got {value}")
+    return int(value)
+
+
 def floats(values, name: str | None = None) -> np.ndarray:
     """
     ``values``, a column of a table, as a float64 array, NaN where one is

@@ -196,9 +196,9 @@ def test_units_a_patch_states(units, accepts):
 def test_units_of_the_motion():
     d, patches = dataset(), three_rows()
     acc = [p.update_attrs(data_units="m/s^2") for p in patches]
-    source.spectra(d.catalog, acc, motion="acceleration")
-    wa = source.wood_anderson(acc, motion="acceleration")
-    with pytest.raises(ValueError, match=r'is in m, .* \(now motion="velocity"\)'):
+    source.spectra(d.catalog, acc, quantity="acceleration")
+    wa = source.wood_anderson(acc, quantity="acceleration")
+    with pytest.raises(ValueError, match=r'is in m, .* \(now quantity="velocity"\)'):
         source.wood_anderson(wa)
     # patches that are not asked for do not matter
     far = [restated(tr, station="FAR") for tr in d.stream[:3]]

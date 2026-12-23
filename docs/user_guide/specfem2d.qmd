@@ -133,7 +133,7 @@ pictures = sf2.simulate(uneven_mesh, shot, points, duration=0.6, sampling_rate=1
 pictures.dims, pictures.shape
 ```
 
-Points in the air or in a cavity are NaN. `pictures.select(time=0.4, samples=False)` and the like take parts, and `requirements()` counts all pictures.
+Points in the air or in a cavity are NaN. `pictures.data[k]` is one picture. `requirements()` counts the memory of all.
 
 ## Choose the mesh
 

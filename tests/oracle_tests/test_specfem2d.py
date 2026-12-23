@@ -11,9 +11,12 @@ SPECFEM2D must be built with ``--enable-double-precision``
 
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.interpolate import CubicSpline
 from shared import requires_reference
 
 import seis.simulate.specfem2d as sf2
@@ -259,3 +262,84 @@ def test_topography_basin_and_tunnel():
     source = {"x": 1111.0, "depth": 333.0, "force": 2.0}
     off = compare(mesh, [source], waves="SH", receivers=receivers)
     assert off < TOLERANCE
+
+
+def test_an_example_of_the_original():
+    """The model of ``simple_topography_and_also_a_simple_fluid_layer``, an
+    example of SPECFEM2D: hills, a layer of water between rocks and a block of
+    rock in it. Here each program has a mesh of its own, SPECFEM2D that of the
+    example with elements half as wide and high, so they agree to the error of
+    the two meshes."""
+    lines = [
+        [(0, 3000), (500, 3000), (1000, 3100), (1500, 3350), (2000, 3250),
+         (2500, 3180), (3000, 3090), (5000, 3000)],
+        [(0, 2000), (500, 2000), (1000, 1900), (1500, 1847), (2000, 1900),
+         (2500, 2000), (3000, 2090), (3500, 2020), (5000, 2000)],
+        [(0, 1000), (1500, 1100), (2000, 1180), (2500, 1200), (3000, 1220),
+         (3500, 1170), (5000, 1100)],
+    ]  # fmt: skip
+    curves = []
+    for line in lines:
+        x, z = np.array(line, dtype=float).T
+        slope = np.diff(z) / np.diff(x)
+        ends = ((1, slope[0]), (1, slope[-1]))
+        curves.append(CubicSpline(x, -z, bc_type=ends))
+    rocks = pd.DataFrame(
+        {
+            "vp": [2500.0, 2700.0, 3000.0],
+            "vs": [1443.375, 0.0, 1732.051],
+            "density": [2200.0, 2500.0, 2700.0],
+        }
+    )
+    soft = {"vp": 2200.0, "vs": 1343.375, "density": 2200.0}
+
+    # the example's mesh: 160 columns, 40 rows in each layer
+    x = np.linspace(0.0, 4000.0, 161)
+    edges = np.array([*(c(x) for c in curves), 0 * x])
+    part = np.arange(40)[:, None] / 40
+    rows = [a + part * (b - a) for a, b in itertools.pairwise(edges)]
+    material = np.repeat([0, 1, 2], 40)[:, None] * np.ones(160, dtype=int)
+    material[40:80, 118:140] = 3  # x = 2950 to 3500 m
+    table = pd.concat([rocks, pd.DataFrame([soft])], ignore_index=True)
+    table = table.assign(qp=np.inf, qs=np.inf)
+    depth = np.vstack([*rows, edges[-1:]])
+    theirs = sf2.Mesh(np.tile(x, (121, 1)), depth, material, table, 20.0)
+
+    fine = np.linspace(0.0, 4000.0, 801)
+    top, *inner = (pd.DataFrame({"x": fine, "depth": c(fine)}) for c in curves)
+    wall = np.linspace(2950.0, 3500.0, 111)
+    outline = [*curves[1](wall), *curves[2](wall[::-1])]
+    section = sf2.section(
+        rocks.assign(depth=[-3000.0, -2000.0, -1100.0]),
+        x=(0.0, 4000.0),
+        bottom=0.0,
+        surface=top,
+        interfaces=dict(enumerate(inner, 1)),
+        bodies=[sf2.body([*wall, *wall[::-1]], outline, **soft)],
+    )
+    ours = sf2.mesh(section, max_frequency=25.0)
+    # on the ground, and down a hole but for the source and the water's edge
+    receivers = pd.DataFrame({"x": [*np.linspace(300.0, 3700.0, 11), *[2500.0] * 7]})
+    hole = [-2250.0, -1750.0, -1500.0, -1000.0, -750.0, -500.0, -250.0]
+    ground = receivers["x"][:11]
+    receivers["depth"] = [*ours.surface(ground), *hole]
+    shot = sf2.source(2500.0, -2500.0, force=[0, 0, 1e10], frequency=10.0)
+    patch = sf2.simulate(
+        ours, shot, receivers, duration=1.5, quantity="displacement", sampling_rate=1000
+    )
+    start = patch.get_array("time")[0] - np.datetime64(0, "ns")
+    want = reference.seismograms(
+        theirs,
+        [{"x": 2500.0, "depth": -2500.0, "force": (0.0, 1e10)}],
+        receivers["x"],
+        [*theirs.surface(ground), *hole],
+        frequency=10.0,
+        step=5e-4,
+        n_steps=2 * patch.shape[1] - 1,
+        lead=-start / np.timedelta64(1, "s"),
+    )
+    want = np.stack([want["z"], want["x"]], axis=1)[:, :, ::2]
+    off = np.linalg.norm(patch.data.reshape(want.shape) - want, axis=(1, 2))
+    off /= np.linalg.norm(want, axis=(1, 2))
+    # 0.12 to 0.43 %, about what the guide states for one mesh at this distance
+    assert off.max() < 0.01

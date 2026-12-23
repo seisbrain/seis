@@ -25,7 +25,7 @@ print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
 print(o.comments[0])
 ```
 
-Catalog differential times depend on the origin times, so make them from the catalog you relocate (`ex.differential_times` belong to `ex.catalog`'s starting origins).
+Catalog differential times depend on the origin times, so make them from the catalog you relocate (`ex.differential_times` belong to `ex.catalog`'s starting origins). Times made from another catalog, whose origin times differ by 0.5 s, gave origin times 0.5 s wrong with a stated error of 0.008 s. The warning is of two events that no cluster took in ([below](#read-the-results)).
 
 ## Prepare differential times
 
@@ -36,7 +36,7 @@ One row per pair, station and phase, in the [differential-time table](io.qmd#dif
 | `event_id_1`, `event_id_2` | | The event pair. |
 | `network`, `station` | | Station recording both. |
 | `phase` | | P or S first arrival (`P`, `Pg`, `Sn`, ...). |
-| `dt` | s | Travel time of event 1 minus event 2. |
+| `dt` | s | Travel time of event 1 minus event 2, not the lag of the correlation. |
 | `cc` | | Correlation coefficient; NaN if not measured. |
 | `origin_time_correction` | s | Optional: subtracted from `dt`, as in HypoDD's dt.cc. |
 
@@ -46,6 +46,7 @@ The table's other required columns (`location`, `channel`, `weight`) are carried
 
 - **Large catalogs:** the rows grow with the square of the event density (pairs within `max_separation` times the picks they share), and GrowClust's run time with them. Lower `max_separation`, raise `min_observations` (`locate.catalog_differential_times(located, max_separation=3000.0, min_observations=8)`) and check `len(dt)` on a subset first; `hdd.ph2dt_differential_times` instead stops each event's own search for neighbours at `max_neighbors` (an event can still have more partners, which chose it in their searches).
 - **Cross-correlation times:** [measure them on waveforms](xcorr.qmd#cross-correlation-differential-times) and `pd.concat` them with the catalog times.
+- **Sign:** a reversed `dt` gives a wrong cluster (by 800 to 1000 m in a made-up case) that is compact and has small residuals; a `DifferentialTimeSignWarning` tells where the cross-correlation times run against the starting locations.
 - **Correlations:** times without a `cc` (NaN) count as fully correlated; cross-correlation rows (`kind` `"cc"`) without one, as read from a dt.cc file, also warn, since they pass every `min_cc` cut.
 - **Catalog and cross-correlation times together:** GrowClust reads one number per time, its `cc`. Times below `min_cc_keep` are dropped, and every other time shapes the locations. Clusters grow pair by pair, most similar first, where a pair's similarity is the sum of its `cc` values at or above `min_cc` (stations within `max_pair_station_distance`). Only those times count in the residual statistics (`rms_p`, `n_dt_p`, ...), and a pair whose `cc` values average below `min_pair_cc` is dropped. A catalog time without a `cc` counts as 1, so pairs with many catalog times merge first, ahead of pairs with well-correlated waveforms. To rank the pairs by the measured correlations alone and still use the catalog times, give the catalog rows a `cc` from `min_cc_keep` up to, but below, `min_cc` (with the defaults, `0.0`; keep `min_pair_cc` at 0). They then move the events but do not set the order of merging or the statistics ([below](#both-kinds)).
 - **Equal similarities:** where many times share one `cc`, as catalog times do, many pairs are equally similar, and their order in the table can decide which clusters merge, large ones too. Relocate again with the rows shuffled (`dt.sample(frac=1)`) to see how firm the clusters are ([an example](../about/growclust.qmd#limits)).
@@ -194,6 +195,7 @@ os.chdir("../..")
 | `max_pair_station_distance` | 80000 | Largest distance (m) of the station from the pair for a good observation. |
 | `max_rms` | 0.2 | Largest RMS residual (s) of a merge. |
 | `distmax` | 8000 | Largest centroid distance (m) to try a merge. |
+| `min_good` | 0 | Good observations a pair needs. With 0, a single observation can join two clusters: give 4 or more. |
 | `p_only` | False | Keep only P differential times. |
 | `n_bootstrap`, `seed` | 0, 0 | Bootstrap resamples for uncertainties, and their seed. |
 
@@ -201,12 +203,13 @@ All 36 options, with GrowClust3D's (`maxlink`, `shallow`, ...), are in [`seis.lo
 
 ## Read the results
 
-- Clustered events get a new preferred origin; others are unchanged.
+- Clustered events get a new preferred origin. The others keep theirs and get a comment with the reason, and a `LocationFailedWarning` counts them. List them with `relocate_tables`, whose table has the columns `relocated` and `reason`; in the catalog, an event that an earlier run relocated keeps that run's origin and `cluster`.
 - `quality.standard_error`: RMS residual (s); seis's own `cluster`, `cluster_size`, `n_dt_p` and `n_dt_s` (columns of `core.to_tables(cat).origins`, `origin.extra` in ObsPy), so one `relocate` call gives what `relocate_tables` does; a comment repeats them with the pair count and P and S RMS.
 - `n_bootstrap` ≥ 3 (GrowClust3D: 2): bootstrap MADs (median absolute deviations of the resampled locations) in `origin_uncertainty.horizontal_uncertainty`, `depth_errors` (m), `time_errors` (s); depth and time at confidence level 50 (a MAD is 0.6745 σ for Gaussian errors), the horizontal one (the quadrature sum of the east and north MADs) without a level.
+- **The errors are too small with catalog times:** the bootstrap draws differential times, but catalog times share picks. For made-up clusters with the right velocity model, the MADs held the true relative depth in 40% of the events, not 50%. A wrong model adds to that (21% with velocities 8% too low): relocate again with velocities 5% higher and lower and another Vp/Vs, and do not read what changes.
 - The new origin carries the arrivals of the origin it started from (picks, phases, weights; distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and `velocity_models`. Events without a depth are left out.
 - `relocate_tables(locate.events_table(catalog), ...)`: one row per event.
-- **[Warnings](basics.qmd#warnings):** `EventSkippedWarning`, `DifferentialTimeSkippedWarning` (of unknown events, or larger than `tdifmax`), `MissingStationWarning`, `MissingCorrelationWarning`, `OutsideModelWarning`, `TimeOutOfRangeWarning`, `GridSourceWarning`.
+- **[Warnings](basics.qmd#warnings):** `EventSkippedWarning`, `DifferentialTimeSkippedWarning` (of unknown events, or larger than `tdifmax`), `DifferentialTimeSignWarning`, `LocationFailedWarning`, `MissingStationWarning`, `MissingCorrelationWarning`, `OutsideModelWarning`, `TimeOutOfRangeWarning`, `GridSourceWarning`.
 - Events relocated above the top of the model (the datum of a 1D model) are kept and listed by an `OutsideModelWarning`; HypoDD leaves such airquakes out. Check the model's top and the depths before trusting them.
 
 ### Inspect the merge history {#merge-history}

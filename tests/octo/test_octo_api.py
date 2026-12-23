@@ -182,7 +182,7 @@ class TestTables:
             )
 
     def test_bad_extent(self):
-        frame = pd.DataFrame({"depth": [0.0], "vp": [6.0], "vs": [3.5]})
+        frame = pd.DataFrame({"depth": [0.0], "vp": [6000.0], "vs": [3500.0]})
         with pytest.raises(ValueError, match="grid_spacing"):
             po.travel_time_table(
                 frame, grid_spacing=0.0, max_distance=5.0, max_depth=5.0

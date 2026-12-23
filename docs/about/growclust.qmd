@@ -133,6 +133,8 @@ print(f"3D model: {spread(three_d):.0f} m, layered model: {spread(one_d):.0f} m"
 - **Station elevation:** each station is given the elevation of its sensor, the inventory's elevation less the channel's burial depth (the original takes one elevation per station; see [Stations](../user-guide/basics.qmd#stations)).
 - **Datum:** the mean elevation of the stations used, not all listed; depths are below sea level, not the datum.
 - **Above the model:** events relocated above the model top are listed by an `OutsideModelWarning` (the original writes them silently).
+- **Not relocated:** the events that no cluster took in are counted in a `LocationFailedWarning`, with the reason in the result (the original writes their input locations).
+- **Sign:** a `DifferentialTimeSignWarning` tells where the cross-correlation times run against those that the starting locations predict along straight rays (their correlation over the stations of each pair is below -0.2, and below three times its scatter for that many events).
 - **Differential times:** one table with HypoDD ([differential times](../user-guide/io.qmd#differential-times)). `dt` less its `origin_time_correction` is relocated, where the original ignores dt.cc's OTC (the xcordata reader keeps it, and leaves out an unknown one, −999, with a warning); rxcor is `cc`, 1.0 where none was measured; phases are 0 (P) and 1 (S) in `relocate_arrays` and `parse_xcor`, not the file's 1 and 2.
 - **GrowClust3D grids:** NonLinLoc's `AZIMUTHAL_EQUIDIST`, `SIMPLE` and `SDC` grids work, with NonLinLoc's ellipsoids, and projections compare exactly (`==`). `legacy_growclust=True` reads grid projections as GrowClust3D does (PROJ's ellipsoids, PROJ's `aeqd` for NonLinLoc's spherical `AZIMUTHAL_EQUIDIST`; `SIMPLE` and `SDC` refused): positions differ by 4 mm in 100 000 m with `WGS-84` and 4.1 m with `International`, up to 0.33% of the distance with `AZIMUTHAL_EQUIDIST` at 36°N (0.67% at the equator).
 - **Catalogs:** events without a depth are left out with an `EventSkippedWarning` (not put at 0 m); new origins carry the arrivals of the origin they started from (distances and azimuths recomputed, no takeoff angles or residuals); depth and time MAD uncertainties are recorded at confidence level 50 (the horizontal one, the quadrature sum of the east and north MADs, without a level).
@@ -166,6 +168,7 @@ GrowClust is Copyright 2016-2024 Daniel T. Trugman (with Peter M. Shearer), and 
 
 ## Limits
 
+- **Errors with catalog times:** too small, in the original as in seis, as the times share picks. The depth MAD held the true relative depth in 36% of the events of made-up clusters in GrowClust and in 40% in seis; a MAD holds 50%.
 - **Equal similarities:** GrowClust has no rule for pairs of equal similarity, and their order in the input decides which merges first, in the original as in seis. With catalog times of one `cc` most pairs tie. In a case study of 2,658 events 91 % of the pairs did, and two clusters of 496 and 397 events merged or stayed apart depending on two of 7.9 million times, or on the order of the pairs.
 - **Not included:** reading the control file (its settings are keywords), writing GrowClust's output files, and binary `xcordata`.
 - **GrowClust3D:** per-station 1D tables (`ttabsrc = "trace"`) and cubic grid interpolation are not ported; give per-station 1D times as distance grids.

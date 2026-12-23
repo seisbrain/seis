@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import math
 import warnings
+from pathlib import Path
 
 import numpy as np
 import obspy
@@ -15,7 +16,13 @@ from hypoinverse_helpers import EVENTS, TIGHT, exact_picks, layered
 from obspy import UTCDateTime
 from obspy.core.event import Pick, WaveformStreamID
 from obspy.geodetics import gps2dist_azimuth
-from shared import doc_sections, make_synthetic, parameter_entries, written
+from shared import (
+    doc_sections,
+    make_synthetic,
+    parameter_entries,
+    run_with_threads,
+    written,
+)
 
 import seis.locate.hypoinverse as hp
 from seis.core import tables as T
@@ -35,6 +42,7 @@ from seis.locate.hypoinverse import (
 )
 from seis.warnings import (
     DuplicatePickWarning,
+    LocalMinimumWarning,
     LocationFailedWarning,
     MissingStationWarning,
     PickSkippedWarning,
@@ -974,3 +982,149 @@ def test_station_delays_of_unpicked_stations_are_fine(dataset):
     cat = to_obspy(dataset.catalog)
     cat[0].picks = [p for p in cat[0].picks if p.waveform_id.station_code != "S000"]
     locate(cat[:1], dataset.inventory, dataset.model, delays=[("S000", "P", 0.1)])
+
+
+def other_minimum(catalog, data, **kw) -> list[str]:
+    """The messages of the `LocalMinimumWarning` of a location."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        hp.locate(catalog, data.inventory, data.model, **kw)
+    return [str(w.message) for w in caught if w.category is LocalMinimumWarning]
+
+
+def shallow_events(n_events: int):
+    """Events at depths of 20 to 300 m, for which the usual start is a bad one."""
+    vp = np.array([4500.0, 5600.0, 6100.0, 6700.0, 7900.0])
+    tops = [0.0, 3000.0, 10000.0, 20000.0, 32000.0]
+    return make_synthetic(
+        n_events=n_events,
+        n_stations=14,
+        model=velocity.layered_model(tops, vp, vp / 1.75),
+        station_radius=60000.0,
+        depth_range=(20.0, 300.0),
+        pick_noise=0.03,
+        seed=5,
+    )
+
+
+def test_shallow_events_at_a_wrong_depth_warn():
+    """From the default start, Hypoinverse leaves shallow earthquakes
+    kilometres too deep, with small uncertainties, at an RMS that another start
+    improves clearly: one warning names them. Starts that find them give none."""
+    data = shallow_events(8)
+    truth = data.truth.set_index("event_id")["depth"]
+    with pytest.warns(LocalMinimumWarning) as caught:
+        table = hp.origin_table(
+            hp.locate(data.catalog, data.inventory, data.model, use_catalog_trial=False)
+        ).set_index("event_id")
+    wrong = table.index[(table["depth"] - truth).abs() > 2000.0]
+    assert len(wrong) >= 5
+    assert (table.loc[wrong, "depth_uncertainty"] < 1500.0).all()
+    (message,) = [str(w.message) for w in caught if w.category is LocalMinimumWarning]
+    assert message.startswith(f"{len(wrong)} event(s) for which another start")
+    assert "the lower RMS need not be the right one" in message
+
+    starts = dict(use_catalog_trial=False, trial_depth=[500.0, 5000.0, 12000.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        good = hp.origin_table(
+            hp.locate(data.catalog, data.inventory, data.model, **starts)
+        ).set_index("event_id")
+    assert (good["depth"] - truth).abs().max() < 300.0
+    for i in wrong:  # both depths and their RMS
+        said = message.partition(f"{i} (")[2].partition(")")[0]
+        given, other = (
+            f"{t.at[i, 'depth']:.0f} m, RMS {t.at[i, 'standard_error']:.2g} s"
+            for t in (table, good)
+        )
+        assert said == f"given {given}; other {other}"
+    # a depth that is held, or a location without iterations, has no start
+    held = dict(use_catalog_trial=False, trial_depth=8000.0, fix_depth=True)
+    assert other_minimum(data.catalog, data, **held) == []
+    assert other_minimum(data.catalog, data, max_iterations=0) == []
+
+
+MINIMUM_SCRIPT = """
+import pickle, sys, warnings
+import seis.locate.hypoinverse as hp
+from seis.warnings import LocalMinimumWarning
+from seis.core import to_tables
+from shared import make_synthetic
+from test_hypoinverse_api import shallow_events
+
+def run(data, **kw):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        out = to_tables(hp.locate(data.catalog, data.inventory, data.model, **kw))
+    tables = {n: getattr(out, n) for n in ("events", "origins", "picks", "arrivals")}
+    # repr gives every bit of a float; the ids of a run are random
+    columns = {f"{n}.{c}": repr(t[c].to_list()) for n, t in tables.items() for c in t}
+    for name in ("events.preferred_origin_id", "origins.resource_id",
+                 "origins.creation_time", "arrivals.origin_id",
+                 "arrivals.resource_id", "arrivals.creation_time"):
+        del columns[name]
+    return columns, [w.category is LocalMinimumWarning for w in caught]
+
+check, results = hp.core._warn_other_minimum, []
+for data in (shallow_events(8), make_synthetic(n_events=12, pick_noise=0.05, seed=8)):
+    for kw in ({}, {"use_catalog_trial": False}):
+        hp.core._warn_other_minimum = check
+        on = run(data, **kw)
+        hp.core._warn_other_minimum = lambda *args: None
+        results.append((on, run(data, **kw)))
+sys.stdout.buffer.write(pickle.dumps(results))
+"""
+
+
+def test_the_second_starts_change_no_result():
+    """Every value of the located tables (but the random ids and the times of
+    creation) is the same bit for bit with the check and without it, where it
+    warns and where it does not, on one thread and on the default number."""
+    here = Path(__file__).parent
+    one, _ = run_with_threads(
+        MINIMUM_SCRIPT, threads=("1", None), path=[here, here.parent]
+    )
+    for (with_check, warned), (without, silent) in one:
+        assert with_check == without
+        assert "nan" not in with_check["origins.depth"]
+        assert silent == []
+        assert warned in ([], [True])
+    assert [len(on[1]) for on, _ in one][1:] == [1, 0, 0]
+
+
+def test_a_start_that_stops_far_from_the_stations_is_no_other_minimum():
+    """`locate()` would refuse it, so the warning does not name it."""
+    data = shallow_events(120)
+    event = data.catalog[110:111]  # a warning lists 20 events at most
+    kw = dict(use_catalog_trial=False)
+    (anywhere,) = other_minimum(event, data, **kw)
+    assert "event/110 (" in anywhere
+    with warnings.catch_warnings():  # located all the same, so no other warning
+        warnings.simplefilter("error")
+        hp.locate(event, data.inventory, data.model, d2far=15000.0, **kw)
+
+
+@pytest.mark.parametrize("noise", [0.0, 0.05])
+def test_well_located_events_have_no_other_minimum(noise):
+    data = make_synthetic(n_events=40, pick_noise=noise, seed=8)
+    assert other_minimum(data.catalog, data) == []
+    assert other_minimum(data.catalog, data, use_catalog_trial=False) == []
+
+
+def test_a_gradient_model_has_second_starts_too(monkeypatch):
+    """The second starts lie below the model's top, wherever it is."""
+    data = make_synthetic(n_events=3, seed=8)
+    model = CrustModel.linear_gradient(5500.0, 0.05, reference_elevation=-2000.0)
+    starts, engine = [], hp.core._hyp.locate
+
+    def record(*args, **kw):
+        starts.append(kw["trial_depths"])
+        return engine(*args, **kw)
+
+    monkeypatch.setattr(hp.core._hyp, "locate", record)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = hp.locate(data.catalog, data.inventory, model, trial_depth=9000.0)
+    assert len(hp.origin_table(out)) == 3
+    top = model.min_depth
+    assert starts == [[9000.0], [top + 500.0, top + 12000.0]] and top != 0.0

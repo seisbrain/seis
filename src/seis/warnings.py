@@ -326,12 +326,36 @@ class QualityWarning(SeisWarning):
     warnings of quality."""
 
 
+class DifferentialTimeSignWarning(QualityWarning):
+    """
+    Cross-correlation differential times that run against those the starting
+    locations predict: ``dt`` must be the travel time of event 1 less that of
+    event 2. A reversed sign gives a wrong cluster that looks good.
+    """
+
+
+class UnlinkedGroupsWarning(QualityWarning):
+    """
+    Groups of events that no differential time links, which HypoDD relocated as
+    one cluster: their positions relative to each other mean nothing. Its
+    clustering is off where ``min_obs_ct`` and ``min_obs_cc`` ask for no links.
+    """
+
+
 class SearchEdgeWarning(QualityWarning):
     """
     Events whose best solution is at an end of the search, which bounds it
     instead of the data: NonLinLoc's maximum-likelihood hypocentre on an
-    edge of the search grid, the top especially, or ISOLA's best trial
-    source or time shift.
+    edge of the search grid, the top especially, or much of its probability
+    at a side; or ISOLA's best trial source or time shift.
+    """
+
+
+class LocalMinimumWarning(QualityWarning):
+    """
+    Events that Hypoinverse located at a depth where its iterations stopped,
+    though they reach another one with a clearly lower RMS from another start,
+    as they often do for shallow earthquakes.
     """
 
 
@@ -355,7 +379,8 @@ class IllConditionedWarning(QualityWarning):
 class PoorFitWarning(QualityWarning):
     """
     Moment tensors whose variance reduction is below
-    ``min_variance_reduction``; an inversion of dispersion curves that fits
+    ``min_variance_reduction``; NonLinLoc's locations with an RMS residual far
+    above the pick and model errors; an inversion of dispersion curves that fits
     them badly; such an inversion, a velocity model from arrival times or a fit
     of `seis.catalog.fit_etas()` that stopped before its best model; such a fit
     with a ``branching_ratio`` or a ``tau`` that a wrong region gives; a velocity
@@ -483,6 +508,7 @@ __all__ = [
     "CompatWarning",
     "CycleSkippingWarning",
     "DepthClampedWarning",
+    "DifferentialTimeSignWarning",
     "DifferentialTimeSkippedWarning",
     "DuplicatePickWarning",
     "DuplicateWarning",
@@ -496,6 +522,7 @@ __all__ = [
     "GridFailedWarning",
     "GridSourceWarning",
     "IllConditionedWarning",
+    "LocalMinimumWarning",
     "LocationFailedWarning",
     "MagnitudeFailedWarning",
     "MechanismFailedWarning",
@@ -528,5 +555,6 @@ __all__ = [
     "StationPositionWarning",
     "StationSkippedWarning",
     "TimeOutOfRangeWarning",
+    "UnlinkedGroupsWarning",
     "WavenumberCapWarning",
 ]

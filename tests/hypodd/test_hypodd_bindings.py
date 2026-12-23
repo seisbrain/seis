@@ -866,7 +866,7 @@ ct = {k: v for k, v in p["dt"].items() if k not in ("pick_1", "pick_2")}
 out = []
 for solver in ("svd", "lsqr"):
     r = hypodd.relocate_arrays(inputs.events, inputs.stations, d.model, catalog_dt=ct,
-                               min_obs_ct=4, solver=solver, lsqr_errors=True)
+                               min_obs_ct=4, solver=solver)
     out.append(r["events"])
 out.append(p["dt"])
 # Eight copies of the table: several of format_dt_ct's parallel groups of

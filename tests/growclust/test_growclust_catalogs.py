@@ -917,3 +917,25 @@ def test_relocated_origins_carry_the_arrivals(dataset, dts):
     with warnings.catch_warnings():
         warnings.simplefilter("error", MissingRayWarning)
         hash.focal_mechanisms(out, dataset.inventory, dataset.model, n_trials=1)
+
+
+def test_picks_a_locator_rejected_do_not_hold_events_back():
+    """30 picks of 960 are 3 s late and get weight 0 from Hypoinverse. Before,
+    their differential times left 13 of 30 events relocated."""
+    import seis.locate.hypoinverse as hypo
+
+    data = make_synthetic(n_events=30, pick_noise=0.02, seed=3)
+    tables = to_tables(data.catalog)
+    late = np.zeros(len(tables.picks))
+    late[np.random.default_rng(0).choice(len(late), 30, replace=False)] = 3.0
+    time = tables.picks["time"] + pd.to_timedelta(late, "s")
+    tables = tables.replace(picks=tables.picks.assign(time=time))
+    located = hypo.locate(tables, data.inventory, data.model)
+    assert (located.arrivals["time_weight"] == 0.0).sum() == 30
+    out = relocate_tables(
+        locate.events_table(located),
+        data.inventory,
+        data.model,
+        differential_times=catalog_differential_times(located),
+    )
+    assert out["relocated"].sum() >= 29

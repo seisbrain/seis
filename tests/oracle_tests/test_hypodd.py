@@ -1069,7 +1069,9 @@ def _ph2dt_weights(tmp_path, weights: list[list[float]]) -> dict:
             for k, (s, w) in enumerate(zip(stations, ws, strict=True))
         ]
     (tmp_path / "phase.dat").write_text("\n".join(lines) + "\n")
-    (tmp_path / "ph2dt.inp").write_text("station.dat\nphase.dat\n0 500 10 10 1 1 100\n")
+    (tmp_path / "ph2dt.inp").write_text(
+        "station.dat\nphase.dat\n1e-5 500 10 10 1 1 100\n"
+    )
     run_program("ph2dt", ["ph2dt.inp"], cwd=tmp_path)
     out = {}
     for line in (tmp_path / "dt.ct").read_text().splitlines():

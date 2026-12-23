@@ -50,8 +50,16 @@ def read_evlist_inputs(
     text : str, optional
         Its text, instead of ``path``.
     fmt : int
-        Its format, the control file's ``evlist_fmt``: 0 = evlist, 1 =
-        phase-file event lines, 2 = GrowClust catalog, 3 = HypoInverse-like.
+        What a line holds, the control file's ``evlist_fmt``:
+
+        - 0: an event of an "evlist", in fixed columns.
+        - 1: the event line of a phase file: year, month, day, hour, minute,
+          second, latitude, longitude, depth (km), magnitude, three errors
+          and the event's id.
+        - 2: an event of GrowClust's own catalog (``out.growclust_cat``): the
+          time, the id, latitude, longitude, depth and magnitude.
+        - 3: an event as Hypoinverse lists it: the id, the time, latitude,
+          longitude, depth, three errors and the magnitude.
 
     Returns
     -------
@@ -93,8 +101,12 @@ def read_stlist_inputs(path=None, *, text: str | None = None, fmt: int) -> pd.Da
     text : str, optional
         Its text, instead of ``path``.
     fmt : int
-        Its format, the control file's ``stlist_fmt``: 0 = SEED channel
-        lines, 1 = ``[net] sta lat lon``, 2 = ``[net] sta lat lon elev``.
+        What a line holds, the control file's ``stlist_fmt``:
+
+        - 0: a channel of a SEED station list, in fixed columns.
+        - 1: the station, latitude and longitude, after a network code or
+          without one.
+        - 2: the same, and the elevation (m).
 
     Returns
     -------
@@ -141,8 +153,9 @@ def read_xcordat_inputs(
     text : str, optional
         Its text, instead of ``path``.
     tdif_fmt : int
-        Its sign convention, the control file's ``tdif_fmt``: 12 when ``dt``
-        is travel time 1 minus travel time 2, 21 for the reverse.
+        The sign of its times, the control file's ``tdif_fmt``: 12 where they
+        are travel time 1 minus travel time 2, 21 where they are travel time 2
+        minus travel time 1.
 
     Returns
     -------

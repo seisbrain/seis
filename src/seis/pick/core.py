@@ -599,9 +599,10 @@ def polarity(
     """
     Find whether the first motion of each P pick is up or down.
 
-    Refine picks that come late first (`refine()`): this function does not move
-    them. Each is measured on the vertical channel of its station. An option of
-    the other method is an error.
+    Refine picks before you ask for their polarity (`refine()`): a pick that
+    comes after the first motion gets the polarity of a later swing, often the
+    wrong one, without a warning. Each is measured on the vertical channel of
+    its station. An option of the other method is an error.
 
     Parameters
     ----------

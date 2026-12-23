@@ -17,7 +17,15 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from obspy.signal import trigger as obspy_trigger
-from pick_helpers import RATE, of_one, onset_signal, three_component, wavelet
+from pick_helpers import (
+    RATE,
+    T0,
+    of_one,
+    onset_signal,
+    station_stream,
+    three_component,
+    wavelet,
+)
 from seis._seis import pick as _pick
 
 import seis.pick as ap
@@ -215,11 +223,24 @@ def test_ar_aic_legacy_matches_obspy():
         assert abs(fixed["p"][0] - p) <= 30 and abs(fixed["s"][0] - s) <= 100
 
 
+def test_the_public_legacy_ar_aic_is_obspys():
+    """`seis.pick.legacy.ar_aic()` gives the times of ar_pick, which here are
+    1 to 5 samples off those of `seis.pick.ar_aic()`."""
+    for seed in range(4):
+        stream = station_stream(seed)
+        want = ref.ar_aic(*(t.data for t in stream), RATE)
+        picks = ap.legacy.ar_aic(stream)
+        times = picks["time"].to_numpy() - np.datetime64(T0.datetime)
+        assert picks["phase_hint"].tolist() == ["P", "S"]
+        assert np.allclose(times / np.timedelta64(1, "s"), want, atol=1.01 / RATE)
+        assert not picks["time"].equals(ap.ar_aic(stream)["time"])
+
+
 def test_baer_time_is_obspys_one_based_sample_converted():
     """ObsPy's pk_baer returns a 1-based sample number p; the pick time is
     (p - 1) / df after the first sample, which seis.pick.baer reports."""
     from obspy import Stream
-    from pick_helpers import T0, trace
+    from pick_helpers import trace
 
     x = onset_signal(3, n=6000, at=3000, amp=20.0).astype(np.float32).astype(float)
     p, _ = ref.baer(x, RATE)[:2]

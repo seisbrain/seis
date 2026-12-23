@@ -271,7 +271,7 @@ def vp_from_vs(vs):
     The P velocity that rocks with an S velocity have on average.
 
     By Brocher (2005, eq. 9), for a first model where nothing better is known.
-    Soft ground below the water table has a higher one.
+    Soil has a lower one, and below the water table a higher one: measure it.
 
     Parameters
     ----------

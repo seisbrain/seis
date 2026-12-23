@@ -17,7 +17,6 @@ import pandas as pd
 
 from seis._patch import Spool
 from seis._seis import common
-from seis._seis import hash as _hash
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import floats, require_columns
@@ -122,12 +121,12 @@ def _known(values) -> np.ndarray:
     return ~np.isnan(v) & (v != 0.0)
 
 
-def _uncertainty(name: str, given: float | None, own) -> np.ndarray:
+def _uncertainty(given: float | None, own, missing: float) -> np.ndarray:
     """The uncertainty of each row: ``given`` for all, else its ``own``, and
-    the default of ``name`` where that is unknown."""
+    ``missing`` where that is unknown."""
     if given is not None:
         return np.full(len(own), float(given))
-    return np.where(_known(own), own, _hash.DEFAULTS[name])
+    return np.where(_known(own), own, missing)
 
 
 def _events(tables: T.EventTables, bottom: float | None, depth_uncertainty):
@@ -163,7 +162,7 @@ def _events(tables: T.EventTables, bottom: float | None, depth_uncertainty):
             "depth": coords[keep, 2],
             "depth_type": o["depth_type"].fillna("").to_numpy(dtype=object),
             "horizontal_error": np.where(_known(h_err), h_err, 0.0),
-            "depth_error": _uncertainty("depth_uncertainty", depth_uncertainty, d_err),
+            "depth_error": _uncertainty(depth_uncertainty, d_err, 1000.0),
             "random_stream": T.stream_ids(tables)[keep],
         }
     )
@@ -234,7 +233,7 @@ def _arrival_rays(tables, picks: pd.DataFrame, takeoff_uncertainty: float | None
     rays = picks.assign(
         azimuth=np.where(np.isnan(ray_azimuth), station_azimuth, ray_azimuth),
         takeoff=merged["takeoff_angle"].to_numpy(dtype=np.float64),
-        takeoff_sigma=_uncertainty("takeoff_uncertainty", takeoff_uncertainty, sigma),
+        takeoff_sigma=_uncertainty(takeoff_uncertainty, sigma, 10.0),
         distance=np.where(np.isnan(dist), 0.0, degrees_to_metres(dist)),
     )
     usable = rays["azimuth"].notna() & rays["takeoff"].notna()

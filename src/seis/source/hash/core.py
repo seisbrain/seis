@@ -70,8 +70,8 @@ The functions of this module share it, each taking the keys it has: the
 search parameters of `focal_mechanisms_arrays()` (all but
 ``max_output`` and ``use_sp_ratios`` also of `focal_mechanisms()`);
 ``azimuth_uncertainty``, ``takeoff_uncertainty`` and ``depth_uncertainty``
-of `focal_mechanisms()` and `focal_mechanism_inputs()`; the
-``table_*`` keys of `takeoff_table()`.
+of `focal_mechanisms()` and `focal_mechanism_inputs()` (``None`` for the last
+two: the catalog's own); the ``table_*`` keys of `takeoff_table()`.
 """
 
 LIMITS = MappingProxyType(dict(_hash.LIMITS))
@@ -469,13 +469,13 @@ def focal_mechanism_inputs(
         this far.
     azimuth_uncertainty : float, default 5
         Azimuth standard deviation without velocity models (degrees).
-    takeoff_uncertainty : float, default 10
+    takeoff_uncertainty : float, optional
         Takeoff angle standard deviation (degrees) of all arrivals without
-        velocity models. If not given, each arrival's own, and the default
-        where it has none.
-    depth_uncertainty : float, default 1000
+        velocity models. If not given, each arrival's own, and 10 where it
+        has none.
+    depth_uncertainty : float, optional
         Depth standard deviation (m) of all sources with velocity models.
-        If not given, each origin's own, and the default where it has none.
+        If not given, each origin's own, and 1000 where it has none.
     max_depth : float, default 100000
         Deepest source of the takeoff tables (m below sea level); deeper
         events are skipped.
@@ -729,13 +729,13 @@ def focal_mechanisms(
         Assumed noise of log10 S/P ratios.
     azimuth_uncertainty : float, default 5
         Azimuth standard deviation without velocity models (degrees).
-    takeoff_uncertainty : float, default 10
+    takeoff_uncertainty : float, optional
         Takeoff angle standard deviation (degrees) of all arrivals without
-        velocity models. If not given, each arrival's own, and the default
-        where it has none.
-    depth_uncertainty : float, default 1000
+        velocity models. If not given, each arrival's own, and 10 where it
+        has none.
+    depth_uncertainty : float, optional
         Depth standard deviation (m) of all sources with velocity models.
-        If not given, each origin's own, and the default where it has none. An
+        If not given, each origin's own, and 1000 where it has none. An
         origin's depth uncertainty becomes a standard deviation by its
         confidence level (`depth_errors.confidence_level`): a 95% uncertainty
         is divided by 1.96, a 50% one (GrowClust's bootstrap median absolute

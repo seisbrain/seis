@@ -13,7 +13,7 @@ point. Arrival times and kinds of waves are right; amplitudes and the shape
 of pulses differ from those of an earthquake or a shot.
 """
 
-from seis.simulate.specfem2d._mesh import Mesh, Section, mesh, section
+from seis.simulate.specfem2d._mesh import Body, Mesh, Section, body, mesh, section
 from seis.simulate.specfem2d.core import (
     DEFAULTS,
     LIMITS,
@@ -31,10 +31,12 @@ __cite__ = ("komatitsch1998", "komatitsch1999", "komatitsch2000", "stacey1988")
 __all__ = [
     "DEFAULTS",
     "LIMITS",
+    "Body",
     "Cable",
     "Mesh",
     "Section",
     "Source",
+    "body",
     "cable",
     "mesh",
     "requirements",

@@ -285,18 +285,26 @@ impl Mesh {
 
     /// The shortest time (s) a P wave takes between two neighbouring points
     /// of an element: the time step over it is the Courant number.
+    ///
+    /// Of a slanted element it is the time across it, not along its sides:
+    /// a rectangle that fits into it at a point has the same limit of the step
+    /// (the least singular value of the Jacobian times the gap in the
+    /// element's own coordinates).
     pub fn crossing_time(&self) -> f64 {
         let g = Gll::default();
+        let gap = g.x[1] - g.x[0];
         let mut least = f64::INFINITY;
         for e in self.elements() {
             let Some(m) = self.material(e) else { continue };
             let c = self.quad(e);
-            let at = |i: usize, j: usize| map(&c, g.x[i], g.x[j]).0;
-            for a in 0..N {
-                for b in 1..N {
-                    for (p, q) in [(at(b - 1, a), at(b, a)), (at(a, b - 1), at(a, b))] {
-                        least = least.min((p[0] - q[0]).hypot(p[1] - q[1]) / m.vp);
-                    }
+            for j in 0..N {
+                for i in 0..N {
+                    let (_, t) = map(&c, g.x[i], g.x[j]);
+                    let det = (t[0] * t[3] - t[1] * t[2]).abs();
+                    let sum: f64 = t.iter().map(|v| v * v).sum();
+                    let apart = (sum * sum - 4.0 * det * det).max(0.0).sqrt();
+                    let widest = (0.5 * (sum + apart)).sqrt();
+                    least = least.min(det / widest * gap / m.vp);
                 }
             }
         }

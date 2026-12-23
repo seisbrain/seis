@@ -23,6 +23,7 @@ __all__ = [
     "garvin",
     "half_space",
     "ricker",
+    "sh_cylinder",
     "sh_half_space",
 ]
 
@@ -302,4 +303,58 @@ def fluid_half_space(
     for h, sign in ((source_depth, 1), (-source_depth, -1)):
         r = np.hypot(np.atleast_1d(x), receiver_depth - h)[:, None]
         out = out + sign * kv(0, s * r / v) * (s / v) ** 2 / (2 * np.pi)
+    return back(out * spectrum)
+
+
+def sh_cylinder(
+    source, receivers, radius: float, *, vs, density, series, step,
+    inside=None, max_frequency: float,
+) -> np.ndarray:  # fmt: skip
+    """
+    Displacement across the section, ``(receiver, time)``, from a line force
+    of 1 N for each m beside a cylinder in a whole space, all across the
+    section, with its middle at (0, 0).
+
+    Parameters
+    ----------
+    source : (float, float)
+        Where the line is (m), outside the cylinder.
+    receivers : array_like
+        Rows of x and z (m), outside the cylinder.
+    radius : float
+        Radius of the cylinder (m).
+    vs, density : float
+        S velocity (m/s) and density (kg/m³) of the space.
+    series : array_like
+        The source time function from the first sample on.
+    step : float
+        Time between samples (s).
+    inside : (float, float), optional
+        S velocity and density of the cylinder; a cavity if None.
+    max_frequency : float
+        Frequencies (Hz) above it are left out.
+    """
+    from scipy.special import iv, ivp, kv, kvp
+
+    s, spectrum, back = _transform(np.asarray(series, dtype=np.float64), step)
+    use = s.imag <= 2 * np.pi * max_frequency
+    k = (s[use] / vs)[:, None]
+    receivers = np.atleast_2d(np.asarray(receivers, dtype=np.float64))
+    far, r = np.hypot(*source), np.hypot(*receivers.T)
+    turn = np.arctan2(receivers[:, 1], receivers[:, 0]) - np.arctan2(*source[::-1])
+    n = np.arange(int(1.5 * np.abs(k).max() * radius) + 12)
+    mu = density * vs**2
+    top, bottom = -ivp(n, k * radius), kvp(n, k * radius)
+    if inside is not None:
+        # displacement and traction are the same on both sides
+        k1, mu1 = k * vs / inside[0], inside[1] * inside[0] ** 2
+        i, slope = iv(n, k1 * radius), mu1 * k1 / (mu * k) * ivp(n, k1 * radius)
+        top = slope * iv(n, k * radius) + top * i
+        bottom = bottom * i - slope * kv(n, k * radius)
+    parts = np.where(n > 0, 2, 1) * top / bottom * kv(n, k * far)
+    out = np.zeros((len(r), len(s)), complex)
+    for m, point in enumerate(receivers):
+        direct = kv(0, k[:, 0] * np.hypot(*(point - source)))
+        around = np.sum(parts * kv(n, k * r[m]) * np.cos(n * turn[m]), axis=1)
+        out[m, use] = (direct + around) / (2 * np.pi * mu)
     return back(out * spectrum)

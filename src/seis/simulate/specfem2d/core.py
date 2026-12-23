@@ -148,7 +148,8 @@ def source(
     x : float
         Where it is along the section (m).
     depth : float
-        Its depth (m below sea level).
+        Its depth (m below sea level). On an uneven surface,
+        ``mesh.surface(x)`` is the depth of the ground.
     force : sequence of 3 floats, optional
         Force east, north and up, in N for each m of the line.
     moment_tensor : sequence of 6 floats, optional
@@ -391,9 +392,13 @@ class _Plan:
     needs: dict
 
 
-def _station_terms(receivers: pd.DataFrame, sh: bool, prefix: str, pressure: bool):
+def _station_terms(
+    mesh, receivers: pd.DataFrame, sh: bool, prefix: str, pressure: bool
+):
     """The rows of motion of a table of receivers, and what labels them."""
-    require_columns(receivers, ["x", "depth"], "receivers")
+    require_columns(receivers, ["x"], "receivers")
+    if "depth" not in receivers:
+        receivers = receivers.assign(depth=mesh.surface(receivers["x"]))
     x, depth = (receivers[c].to_numpy(dtype=np.float64) for c in ("x", "depth"))
     n = len(x)
     if not n:
@@ -552,7 +557,7 @@ def _plan(
         pressure = quantity == "pressure"
         if sh and pressure:
             raise ValueError("quantity: SH waves have no pressure")
-        terms, offsets, coords = _station_terms(receivers, sh, prefix, pressure)
+        terms, offsets, coords = _station_terms(mesh, receivers, sh, prefix, pressure)
         dims, attrs = ("seed_id", "time"), {}
     attrs |= {"data_type": quantity, "data_units": units[quantity]}
 
@@ -696,8 +701,9 @@ def simulate(
         From `source()`. The waves of all are added.
     receivers : pandas.DataFrame or Cable
         A row for each receiver, with its ``x`` (m) and ``depth`` (m below
-        sea level) and maybe the codes ``network``, ``station`` and
-        ``location``; or a `cable()`, which records strain.
+        sea level; on the surface if there is no such column) and maybe the
+        codes ``network``, ``station`` and ``location``; or a `cable()`,
+        which records strain.
     duration : float
         End of the record (s after time 0).
     quantity : str, optional

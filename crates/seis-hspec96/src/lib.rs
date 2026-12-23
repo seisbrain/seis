@@ -317,7 +317,7 @@ pub const MAX_ALP: f64 = 10.0;
 /// The most kernel evaluations and Bessel sums (over wavenumber,
 /// frequency, depth pair and distance) a call may need: some minutes on
 /// one core.
-pub const MAX_WORK: f64 = 4.0e9;
+pub const MAX_WORK: f64 = 1.0e10;
 
 /// The largest grid and trace accepted (a guard against requests that
 /// cannot fit in memory).

@@ -40,8 +40,8 @@ and the best trial source and time maximize $\psi$. The condition number is $\sq
 
 - Distances spaced by the wavelength alone gave a centroid 1 km too deep with a station at 3.1 km; spaced by the source's depth too, as they are, they give the right one.
 - Noise-free records of 8 and 30 stations at 22 to 100 km, elevations of 0 to 1.2 km and burial depths of 0, 1 and 28 m give the tensor to 1 % (0.02 to 0.1 Hz).
-- 20 stations at 10–300 km, a 5 × 5 grid at 2 km and trial sources from 4 km, at 1 Hz and 300 s, are beyond hspec96's work limit on the finer distances for shallow sources. They are computed on 96 distances in 42 s on 16 threads, with a `CoarseStoreWarning`.
-- For 8 stations at 2.5 to 30 km around sources at 2, 8 and 15 km, the narrower band of a store that hspec96 refuses to a quarter of the sampling rate changes the tensor by at most 0.6 %, as it leaves two periods before the first arrival; with less than one, it was up to 82 %. The traces also start two periods before the first arrival: at 60 km with a window of 30 s, the error is 0.06 % so, and 0.33 % with hspec96's own lead, a twentieth of the window.
+- For 20 stations at 10–300 km, a 5 × 5 grid at 2 km and trial sources from 4 km, at 1 Hz and 300 s, the store has 213 distances and takes 14 s on 24 threads.
+- For 8 stations at 2.5 to 30 km around sources at 2, 8 and 15 km, the band of the store changes the tensor by at most 0.6 %, against a band of a quarter of the sampling rate, as it leaves two periods before the first arrival; with less than one, it was up to 82 %.
 
 A store that cannot be computed is an error that names the event, its stations and `store=`.
 

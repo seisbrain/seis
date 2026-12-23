@@ -619,10 +619,6 @@ def moment_tensors(
         noise before the window.
     ShortWindowWarning
         For events whose window ends before the S waves at some stations.
-    CoarseStoreWarning
-        For events whose store computed from ``velocity_model`` had to be
-        coarser than the depth of their trial sources asks
-        (`seis.greens.compute_for_pairs()`).
     IllConditionedWarning, PoorFitWarning
         For solutions above ``max_condition_number`` or below
         ``min_variance_reduction`` (with the three stations that fit
@@ -731,7 +727,6 @@ def moment_tensors(
     missing_stations: list[str] = []
     split_stations: list[str] = []
     no_elevation: list[str] = []
-    coarse: list[str] = []
     skipped: list[str] = []
     short: list[str] = []
     logs: list[str] = []
@@ -782,9 +777,7 @@ def moment_tensors(
             skipped.append(f"{origin.event_id} ({why})")
             continue
         try:
-            out = _invert(
-                rec, points, origin, model, store, opts, motion_name, engine, coarse
-            )
+            out = _invert(rec, points, origin, model, store, opts, motion_name, engine)
         except GreensStoreError:
             raise
         except ValueError as e:
@@ -816,12 +809,7 @@ def moment_tensors(
     )
     for why, names in missing_waveforms.items():
         _warn.warn_events(MissingWaveformWarning, why, names, noun="station(s)")
-    _warn.warn_events(
-        CoarseStoreWarning,
-        "whose store hspec96 refuses on distances as close as their shallow trial "
-        "sources ask for: it is interpolated less accurately; give them a store=",
-        coarse,
-    )
+
     _warn.warn_events(
         ShortWindowWarning,
         "whose window ends before the S waves at some stations: give a longer "
@@ -908,11 +896,8 @@ def _before_s(rec, origin, model) -> list[str]:
     ]
 
 
-def _invert(
-    rec, points, origin, model, store, opts, motion: str, engine, coarse: list[str]
-) -> dict:
-    """`moment_tensors_arrays()` for one event; the event is added to
-    ``coarse`` if its computed store had to be coarser."""
+def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dict:
+    """`moment_tensors_arrays()` for one event."""
     from seis import greens
     from seis.greens import _pairs
 
@@ -929,9 +914,8 @@ def _invert(
                 f"freqmax must be at most a quarter of the sampling rate ({rate} Hz), "
                 "the flat band of the computed store"
             )
-        where = f"event {origin.event_id}"
         try:
-            store, coarser = _pairs.for_pairs(
+            store = _pairs.for_pairs(
                 model,
                 distances=dist,
                 source_depths=depth[:, None] + top[None, :],
@@ -944,15 +928,12 @@ def _invert(
         except GreensStoreError as e:
             names = rec.stations["network"] + "." + rec.stations["station"]
             raise GreensStoreError(
-                f"{where}, stations {', '.join(names)}: {e}; take a lower freqmax or "
-                "leave out the farthest stations (station_settings), or compute a "
-                "store covering them, in parts if need be "
-                "(seis.greens.hspec96.compute, seis.greens.concat), and give it as "
-                "store="
+                f"event {origin.event_id}, stations {', '.join(names)}: {e}; take a "
+                "lower freqmax or leave out the farthest stations "
+                "(station_settings), or compute a store covering them, in parts if "
+                "need be (seis.greens.hspec96.compute, seis.greens.concat), and give "
+                "it as store="
             ) from e
-        if coarser:
-            coarse.append(where)
-    narrowed = computed and store.index["max_frequency"].min() < rate / 4
     stf = opts["source_time_function"]
     per_point = ns * 3 * 6 * n * 8
     chunk = max(1, CHUNK_BYTES // per_point)
@@ -962,9 +943,8 @@ def _invert(
         with warnings.catch_warnings():
             if computed:
                 # its nodes are spaced for the band, to which the elementary
-                # seismograms are filtered
+                # seismograms are filtered, and what it lacks is filtered out
                 warnings.simplefilter("ignore", CoarseStoreWarning)
-            if narrowed:  # (what it lacks is filtered out)
                 warnings.simplefilter("ignore", ShortSourceWarning)
             out = greens.basis_seismograms_arrays(
                 store,

@@ -252,57 +252,34 @@ def test_grid_of_depths(hspec):
     assert len(got) < 20 and 3000.0 in got and 3000.0 - 1e-3 not in got
 
 
-def test_what_hspec96_refuses(hspec):
-    """The finer distances for a shallow source are given up first, with a
-    warning; then the band, down to four times ``max_frequency``, or more
-    where the first arrival comes soon after the origin time."""
-    dist = np.linspace(60e3, 90e3, 60)
+def test_the_band(hspec):
+    """Four times ``max_frequency``, more where the first arrival comes soon
+    after the origin time, at most a quarter of the sampling rate; and the
+    traces go on for the duration after the first arrival."""
     trial = np.arange(3000.0, 13001.0, 1000.0)[:, None]
-    pairs = dict(
-        source_depths=trial + 17.0 * np.arange(60),
-        receiver_depths=np.resize([0.0, 1.0, 28.0], 60),
-        sampling_rate=5.0,
-    )
-    with pytest.warns(CoarseStoreWarning, match="shallower than 8 km"):
-        fine, wide = hspec(1, distances=dist, **pairs)
-    assert np.isclose(np.diff(wide["distances"])[0], 2900.0 / 0.1 / 8)
-    assert len(wide["distances"]) < len(fine["distances"])
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        *_, narrow = hspec(2, distances=dist, **pairs)
-    np.testing.assert_array_equal(narrow["distances"], fine["distances"])
-    assert (fine["max_frequency"], fine["lead"]) == (1.25, None)
-    assert (narrow["max_frequency"], narrow["lead"]) == (0.4, 5.0)
+    pairs = dict(source_depths=trial, sampling_rate=5.0)
     slant = np.hypot(20e3, 3000.0)
-    for nearest, bands in (
-        (60e3, {1.25, 0.4}),
-        (20e3, {1.25, 2.0 * 7800.0 / slant}),
-        (5e3, {1.25}),
-    ):
-        with pytest.raises(GreensStoreError) as e:
-            hspec(9, distances=np.linspace(nearest, 90e3, 60), **pairs)
-        assert {kw["max_frequency"] for kw in hspec.asked} == bands
-        assert max(len(kw["source_depths"]) for kw in hspec.asked) < 20
-        assert len(hspec.asked[0]["receiver_depths"]) == 2
-        # each refusal, without hspec96's advice on its own parameters
-        message = str(e.value)
-        assert message.count("8e9 evaluations") == len(hspec.asked) == 2 * len(bands)
-        assert "alp" not in message and "2 receiver depths" in message
+    for nearest, band in ((60e3, 0.4), (20e3, 2.0 * 7800.0 / slant), (5e3, 1.25)):
+        (kw,) = hspec(distances=np.linspace(nearest, 90e3, 60), **pairs)
+        assert kw["max_frequency"] == pytest.approx(band)
+        assert kw["duration"] == pytest.approx(100.0 + 4.0 / band)
+        assert "lead" not in kw
+    (kw,) = hspec(distances=0.0, source_depths=0.0)
+    assert kw["max_frequency"] == 0.5
 
 
-@slow  # half a minute; test_what_hspec96_refuses fakes the refusal
-def test_regional_store_at_1_hz(monkeypatch):
+def test_what_hspec96_refuses(hspec):
+    """It is asked once, and its reason is in the error."""
+    match = r"3 distances, 1 source and 1 receiver depths to 0.4 Hz: .* 8e9 eval"
+    with pytest.raises(GreensStoreError, match=match):
+        hspec(1, distances=[60e3, 70e3, 80e3], source_depths=3000.0)
+    assert len(hspec.asked) == 1
+
+
+@slow  # half a minute
+def test_regional_store_at_1_hz():
     """20 stations 10 to 300 km away, a 5 x 5 grid at 2 km, 11 depths
-    from 4 km, 0.1 Hz, records at 1 Hz and 300 s: the store hspec96
-    refuses on the finer spacing (173 distances) is computed on 96, an
-    eighth of the wavelength (3625 m) apart at most."""
-    compute, asked = hspec96.compute, []
-
-    def spy(*args, **kwargs):
-        asked.append(np.asarray(kwargs["distances"]))
-        return compute(*args, **kwargs)
-
-    monkeypatch.setattr(hspec96, "compute", spy)
+    from 4 km, 0.1 Hz, records at 1 Hz and 300 s."""
     rng = np.random.default_rng(0)
     r = np.linspace(10e3, 300e3, 20)
     angle = rng.uniform(0, 2 * np.pi, 20)
@@ -311,20 +288,18 @@ def test_regional_store_at_1_hz(monkeypatch):
         (r * np.cos(angle))[None, :] - x.ravel()[:, None],
         (r * np.sin(angle))[None, :] - y.ravel()[:, None],
     )
-    with pytest.warns(CoarseStoreWarning):
-        store = greens.compute_for_pairs(
-            MODEL,
-            distances=dist[:, None, :],
-            source_depths=np.arange(4000.0, 14001.0, 1000.0)[:, None],
-            max_frequency=0.1,
-            sampling_rate=1.0,
-            duration=300.0,
-            components=MOMENT,
-        )
-    fine, wide = asked
-    assert (len(fine), len(wide)) == (173, 96)
-    assert (wide[0], wide[-1]) == (dist.min(), dist.max())
-    assert np.diff(wide).max() <= 2900.0 / 0.1 / 8 + 1e-6
+    store = greens.compute_for_pairs(
+        MODEL,
+        distances=dist[:, None, :],
+        source_depths=np.arange(4000.0, 14001.0, 1000.0)[:, None],
+        max_frequency=0.1,
+        sampling_rate=1.0,
+        duration=300.0,
+        components=MOMENT,
+    )
+    (block,) = store
+    got = block.get_array("distance")
+    assert len(got) < dist.size and np.diff(got).max() <= 2900.0 / 0.1 / 16 + 1e-6
     assert store.index["distance_max"].max() >= dist.max()
 
 

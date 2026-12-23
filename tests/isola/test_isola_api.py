@@ -31,6 +31,7 @@ import seis.source.isola as isola
 from seis.core import tables as T
 from seis.core._lanes import lanes
 from seis.core.stations import channel_table
+from seis.exceptions import GreensStoreError
 from seis.warnings import (
     ChannelSkippedWarning,
     CoarseStoreWarning,
@@ -572,37 +573,15 @@ def test_store_of_a_station_near_the_epicentre():
 
 
 def test_store_beyond_hspec96s_limit(monkeypatch):
-    """A store hspec96 refuses (its work limit) is computed again with
-    distances an eighth of the wavelength apart whatever the depth, with
-    a `CoarseStoreWarning` naming the event; if that fails too, the
-    error names the event, its stations and both refusals."""
+    """The error names the event, its stations and what to give."""
     from seis.greens import hspec96
 
-    d = dataset()
-    kw = QUICK | dict(depths=[4000.0, TRUE_DEPTH], n_samples=0, n_bootstrap=0)
-    kw |= dict(horizontal_spacing=1500.0, search_radius=1500.0, mode="full")
-    hspec = hspec96.compute
-    asked = []
+    def refuse(*args, **kwargs):
+        raise ValueError("the request needs about 2e10 wavenumber evaluations")
 
-    def limited(*args, **kwargs):
-        asked.append(len(kwargs["distances"]))
-        if len(asked) == 1 or fail:
-            raise ValueError("the request needs about 8e9 wavenumber evaluations")
-        return hspec(*args, **kwargs)
-
-    monkeypatch.setattr(hspec96, "compute", limited)
-    fail = False
-    with pytest.warns(CoarseStoreWarning, match="isola-test/0"):
-        out = isola.moment_tensors(catalog(), STATIONS, MODEL, d.stream, **kw)
-    assert asked[1] < asked[0]  # an eighth, not a sixteenth, of the wavelength
-    fm = out[0].preferred_focal_mechanism()
-    error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
-    assert error < 0.02, error
-    fail = True
-    with pytest.raises(ValueError, match=r"isola-test/0.*XX\.A.*store=") as e:
-        isola.moment_tensors(catalog(), STATIONS, MODEL, d.stream, **kw)
-    message = str(e.value)  # each refusal: of either band, on either distances
-    assert message.count("8e9") == 4 and f"at {asked[-1]} distances" in message
+    monkeypatch.setattr(hspec96, "compute", refuse)
+    with pytest.raises(GreensStoreError, match=r"isola-test/0.*XX\.A.*2e10.*store="):
+        isola.moment_tensors(catalog(), STATIONS, MODEL, dataset().stream, **QUICK)
 
 
 @pytest.mark.parametrize(
@@ -622,12 +601,11 @@ def test_model_without_layers(model):
         isola.moment_tensors(catalog(), STATIONS, model, d.stream, **QUICK)
 
 
-@slow  # 90 s; test_what_hspec96_refuses looks at the requests alone
-@pytest.mark.parametrize("narrow", [False, True])
-def test_tensor_of_stations_at_many_depths(monkeypatch, narrow):
+@slow  # 90 s
+def test_tensor_of_stations_at_many_depths():
     """The case of #138: noise-free records of six stations, each from exact
     Green's functions at its own depths, give the tensor to 2 % (measured 1
-    %), with the band that hspec96 is asked for first or the lower one."""
+    %)."""
     import seis
     from seis import greens
     from seis.core.geo import gps2dist_azimuth
@@ -659,15 +637,6 @@ def test_tensor_of_stations_at_many_depths(monkeypatch, narrow):
             lead=15.0,
         )
         patches += greens.seismograms(exact, src, one, quantity="velocity")
-    compute, bands = greens.hspec96.compute, []
-
-    def limited(*args, **kwargs):
-        if narrow and kwargs["max_frequency"] == 1.25:
-            raise ValueError("the request needs about 8e9 wavenumber evaluations")
-        bands.append(kwargs["max_frequency"])
-        return compute(*args, **kwargs)
-
-    monkeypatch.setattr(greens.hspec96, "compute", limited)
     out = isola.moment_tensors(
         catalog(),
         stations,
@@ -681,16 +650,12 @@ def test_tensor_of_stations_at_many_depths(monkeypatch, narrow):
     fm = out[0].preferred_focal_mechanism()
     error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
     assert error < 0.02, error
-    (band,) = bands
-    assert 0.4 < band < 0.8 if narrow else band == 1.25
 
 
-def test_narrower_band_in_a_short_window(monkeypatch):
-    """The store of the narrower band starts two periods before the first
-    arrival, also where the window is short: the tensor is within 0.1 %
-    (measured 0.02 %; 0.18 % with hspec96's lead, a twentieth of the
-    window). A source shorter than the band gives no warning: what the band
-    lacks is filtered out."""
+def test_a_short_window():
+    """The tensor from a window of 30 s and the store that is computed for it
+    is within 0.1 %. A source shorter than its band gives no warning: what the
+    band lacks is filtered out."""
     import seis
     from seis import greens
     from seis.core.geo import gps2dist_azimuth
@@ -710,8 +675,7 @@ def test_narrower_band_in_a_short_window(monkeypatch):
     dist = gps2dist_azimuth(0.0, 0.0, stations["latitude"], stations["longitude"])[0]
     stf = dict(source_time_function="triangle", duration=1.0)
     src = greens.source(0.0, 0.0, TRUE_DEPTH, T0, moment_tensor=TRUTH, **stf)
-    compute, asked = greens.hspec96.compute, []
-    exact = compute(
+    exact = greens.hspec96.compute(
         MODEL,
         source_depths=[TRUE_DEPTH],
         receiver_depths=[0.0],
@@ -721,14 +685,6 @@ def test_narrower_band_in_a_short_window(monkeypatch):
         lead=15.0,
     )
     patches = greens.seismograms(exact, src, stations, quantity="velocity")
-
-    def limited(*args, **kwargs):
-        if kwargs["max_frequency"] == 1.25:
-            raise ValueError("the request needs about 8e9 wavenumber evaluations")
-        asked.append(kwargs)
-        return compute(*args, **kwargs)
-
-    monkeypatch.setattr(greens.hspec96, "compute", limited)
     with warnings.catch_warnings():
         warnings.simplefilter("error", ShortSourceWarning)
         out = isola.moment_tensors(
@@ -749,8 +705,6 @@ def test_narrower_band_in_a_short_window(monkeypatch):
     fm = out[0].preferred_focal_mechanism()
     error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
     assert error < 0.001, error
-    (kw,) = asked
-    assert np.isclose(kw["max_frequency"], 0.4) and np.isclose(kw["lead"], 5.0)
 
 
 @pytest.mark.parametrize(

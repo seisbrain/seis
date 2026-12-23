@@ -6,20 +6,16 @@ asked for. Its docstring says how well each choice below does.
 
 from __future__ import annotations
 
-import itertools
 import math
-import re
 
 import numpy as np
 import pandas as pd
 
 from seis.citations import cite
-from seis.core import _warn
 from seis.core._checks import each, positive
 from seis.core.velocity import _layer_table
 from seis.exceptions import GreensStoreError
 from seis.greens._store import MODEL_COLUMNS, Store
-from seis.warnings import CoarseStoreWarning
 
 #: The largest spacing of the distances, as a fraction of the shortest S
 #: wavelength at ``max_frequency``.
@@ -44,8 +40,7 @@ DEPTH_SPACING = 1 / 24
 #: those of a receiver do not.
 JUMP = 1e-3
 
-#: The least band over ``max_frequency`` of a store that hspec96 refuses to
-#: compute to a quarter of the sampling rate: a filter rolls off above it.
+#: The band of a store over ``max_frequency``: a filter rolls off above it.
 BAND_FACTOR = 4.0
 
 #: The least periods of that band from the origin time to the first arrival:
@@ -98,9 +93,10 @@ def compute_for_pairs(
     Returns
     -------
     Store
-        A store that covers every pair. Its band (``max_frequency`` in its
-        index) is a quarter of the sampling rate, or narrower where hspec96
-        refuses that.
+        A store that covers every pair. It holds frequencies to four times
+        ``max_frequency``, or to two periods before the first arrival if that
+        is more, and at most a quarter of the sampling rate (``max_frequency``
+        in its index).
 
     Raises
     ------
@@ -115,9 +111,6 @@ def compute_for_pairs(
 
     Warns
     -----
-    CoarseStoreWarning
-        If the distances had to be further apart than sources shallower than
-        8 km ask for.
     WavenumberCapWarning
         As `seis.greens.hspec96.compute()`.
 
@@ -148,11 +141,10 @@ def compute_for_pairs(
     to 100 km, with elevations of 0 to 1.2 km, are within 1 % of the truth
     (0.02-0.1 Hz).
 
-    What hspec96 refuses is asked for again, first with distances an eighth of
-    the wavelength apart whatever the depth, then with a band of four times
-    ``max_frequency``, or of two periods before the first arrival if that is
-    more, where this is narrower. That band changes the inverted tensor by at
-    most 0.6 % (sources at 2 to 15 km, stations at 2.5 to 30 km).
+    The band of the store changes seismograms filtered to ``max_frequency`` by
+    at most 1.2 % and an inverted tensor by at most 0.6 %, against a band of a
+    quarter of the sampling rate (sources at 2 to 15 km, stations at 2.5 to 30
+    km).
 
     Examples
     --------
@@ -193,7 +185,7 @@ def compute_for_pairs(
             raise ValueError(f"{name}: must not be empty")
         good = np.isfinite(values) & (values >= 0)
         each(name, values, good, "must be finite and not negative")
-    store, coarse = for_pairs(
+    return for_pairs(
         model_table(velocity_model),
         **pairs,
         max_frequency=highest,
@@ -201,14 +193,6 @@ def compute_for_pairs(
         duration=positive("duration", duration),
         components=components,
     )
-    if coarse:
-        _warn.warn(
-            CoarseStoreWarning,
-            "hspec96 refuses distances as close as sources shallower than "
-            f"{SHALLOW_DEPTH / 1000:g} km ask for: the store is interpolated less "
-            "accurately; take a lower max_frequency or stores of fewer pairs",
-        )
-    return store
 
 
 def model_table(velocity_model) -> pd.DataFrame:
@@ -234,9 +218,8 @@ def for_pairs(
     sampling_rate: float,
     duration: float,
     components,
-) -> tuple[Store, bool]:
-    """`compute_for_pairs()` with a `model_table()` and checked arrays, and in
-    place of its `CoarseStoreWarning` whether it would give one."""
+) -> Store:
+    """`compute_for_pairs()` with a `model_table()` and checked arrays."""
     from seis.greens import hspec96
 
     distances, source_depths, receiver_depths = np.broadcast_arrays(
@@ -247,11 +230,11 @@ def for_pairs(
     height = float(abs(source_depths - receiver_depths).min())
     near = float(distances.min())
 
-    def spaced(fraction: float) -> np.ndarray:
-        wave = fraction * vs.min() / max_frequency
-        return _nodes(
-            distances, lambda r: min(wave, GEOMETRY_SPACING * math.hypot(r, height))
-        )
+    shallow = min(max(height / SHALLOW_DEPTH, 1 / 3), 1.0)
+    wave = shallow * DISTANCE_SPACING * vs.min() / max_frequency
+    grid = _nodes(
+        distances, lambda r: min(wave, GEOMETRY_SPACING * math.hypot(r, height))
+    )
 
     def depths(own: np.ndarray, others: np.ndarray, jump: float) -> np.ndarray:
         def step(z):
@@ -260,41 +243,28 @@ def for_pairs(
 
         return _nodes(own, step, top, jump)
 
-    grids = [spaced(DISTANCE_SPACING * min(max(height / SHALLOW_DEPTH, 1 / 3), 1.0))]
-    wide = spaced(DISTANCE_SPACING)
-    if len(wide) < len(grids[0]):
-        grids.append(wide)
-    full = sampling_rate / 4
-    bands = [full]
-    # no later than the first arrival, which no ray is ahead of
-    first = math.hypot(near, height) / model["vp"].max()
-    if first * full > BAND_PERIODS and BAND_FACTOR * max_frequency < full:
-        bands.append(max(BAND_FACTOR * max_frequency, BAND_PERIODS / first))
     sources = depths(source_depths, receiver_depths, JUMP)
     receivers = depths(receiver_depths, source_depths, 0.0)
-    refusals: list[tuple[str, ValueError]] = []
-    for band, grid in itertools.product(bands, grids):
-        try:
-            store = hspec96.compute(
-                model,
-                source_depths=sources,
-                distances=grid,
-                receiver_depths=receivers,
-                sampling_rate=sampling_rate,
-                duration=duration + hspec96.LEAD_PERIODS / band,
-                components=components,
-                max_frequency=band,
-            )
-        except ValueError as e:
-            # without hspec96's advice, on parameters that are chosen here
-            why = re.split(r": lower |: split |, split ", str(e))[0]
-            refusals.append((f"to {band:g} Hz at {len(grid)} distances, {why}", e))
-            continue
-        return store, grid is wide
-    raise GreensStoreError(
-        f"hspec96 refuses a store of {len(sources)} source and {len(receivers)} "
-        f"receiver depths: {'; '.join(why for why, _ in refusals)}"
-    ) from refusals[0][1]
+    # no later than the first arrival, which no ray is ahead of
+    first = math.hypot(near, height) / model["vp"].max()
+    least = BAND_PERIODS / first if first else math.inf
+    band = min(max(BAND_FACTOR * max_frequency, least), sampling_rate / 4)
+    try:
+        return hspec96.compute(
+            model,
+            source_depths=sources,
+            distances=grid,
+            receiver_depths=receivers,
+            sampling_rate=sampling_rate,
+            duration=duration + hspec96.LEAD_PERIODS / band,
+            components=components,
+            max_frequency=band,
+        )
+    except ValueError as e:
+        raise GreensStoreError(
+            f"hspec96 refuses a store of {len(grid)} distances, {len(sources)} source "
+            f"and {len(receivers)} receiver depths to {band:g} Hz: {e}"
+        ) from e
 
 
 def _nodes(values, step, tops=(), jump: float = 0.0) -> np.ndarray:

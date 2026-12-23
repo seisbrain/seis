@@ -8,7 +8,10 @@
 - `seis.surface.measure_dispersion` leaves no period out for a record too short to tell the noise: `snr` is NaN there, `min_snr` isn't applied, and `uncertainty` leaves the noise out. To ask for a long period took the short ones away. Write `curves.dropna(subset="snr")` for what it gave.
 - `seis.greens.seismograms`, its `_arrays` and `basis_` forms and `Store.traces` raise an error where the traces used have several sampling rates and no `sampling_rate` is given. They took the lowest, so that a far station changed the rate of all. Write `sampling_rate=10.0` for that.
 - `seis.greens.hspec96` and `seis.greens.qseis` start and end their traces by one rule, so stores of one request to both can be joined. By default they start, as with QSEIS before, four periods of the lowest `max_frequency` before the first P arrival (with hspec96 it was a twentieth of the longest trace, too little for low frequencies). Both end their traces 1.25 times the time of the slowest wave after the first P arrival; with QSEIS it was after the origin time, and low frequencies were cut off while the S waves passed. A `lead` of less than one period is an error, and so is a `duration` that isn't longer than the lead, as no wave is in it: with a low `max_frequency`, write a longer `duration` or the `lead` you had, if it is long enough.
-- The `duration` of `seis.greens.compute_for_pairs` counts from the first P arrival. It counted from the start of the traces, which depended on the band.
+- `seis.greens.compute_for_pairs`, and `seis.source.isola.moment_tensors` without a `store`:
+  - The store holds frequencies to four times `max_frequency` (`freqmax`), or to two periods before the first arrival if that is more, and at most a quarter of the sampling rate. It went to a quarter of the sampling rate unless hspec96 refused that. For higher frequencies, give a higher `max_frequency`.
+  - hspec96 is asked once, on the distances that the depth of the sources asks for, and what it refuses is an error. It was asked again for distances further apart, with a `CoarseStoreWarning`, and for a lower band. Its work limit is 1e10 evaluations instead of 4e9.
+  - The `duration` of `compute_for_pairs` counts from the first P arrival. It counted from the start of the traces, which depended on the band.
 
 ### Removed
 

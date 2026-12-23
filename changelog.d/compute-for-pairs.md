@@ -1,6 +1,6 @@
 ### Added
 
-- `seis.greens.compute_for_pairs()` computes a store for the sources and stations you have: give it the distance and depths of each pair and the highest frequency you need, and it chooses the distances, depths, band and start of the traces that `seis.greens.hspec96` is asked for. `seis.source.isola.moment_tensors()` chose them so before, and still does, with the same results.
+- `seis.greens.compute_for_pairs()` computes a store for the sources and stations you have: give it the distance and depths of each pair and the highest frequency you need, and it chooses the distances, depths and band that `seis.greens.hspec96` is asked for. `seis.source.isola.moment_tensors()` uses it for a `velocity_model`.
 
 ### Changed
 

@@ -76,7 +76,7 @@ The interpolated basis traces are combined for the moment tensor and force at th
 - Distances also at most a tenth of the distance from the shallowest source apart: near the source the Green's functions change with the takeoff angle, over a length set by the source depth rather than the wavelength.
 - **Depths** of sources and receivers at most a 24th of the S wavelength of their layer apart, and a tenth of the distance to the nearest receiver or source, from the top of each layer to its bottom, as a source's Green's functions jump at an interface.
 
-The band of the store is a quarter of the sampling rate. What hspec96 refuses, mostly for its work limit, is asked for again: on distances an eighth of the wavelength apart whatever the depth (with a `CoarseStoreWarning`), then to a lower frequency, four times `max_frequency` or what puts two periods before the first arrival if that is more. A band-limited onset starts before the arrival, and what falls before the origin time is lost.
+The store holds frequencies to four times `max_frequency`, or to two periods before the first arrival if that is more, and at most a quarter of the sampling rate. A filter rolls off above `max_frequency`, and a band-limited onset starts before the arrival: what falls before the origin time is lost. Against a band of a quarter of the sampling rate, seismograms filtered to `max_frequency` differ by at most 1.2 % (0.06 % with a station at 10 km). What hspec96 refuses, mostly for its work limit, is an error.
 
 ### How far to trust it
 

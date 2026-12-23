@@ -206,8 +206,9 @@ def _layered_model(model: pd.DataFrame):
     if first < 0.0:
         raise ValueError(
             f"velocity_model: its first top is {-first:g} m above sea level, but TauP "
-            "counts depths from the model's surface: shift the tops to start at 0 and "
-            f"give datum={-first}"
+            "counts depths from the model's surface: shift the tops to start at 0, "
+            "and count the depths of sources and stations from there "
+            f"(datum={-first} does that in the functions that take it)"
         )
     if deepest >= radius:
         raise ValueError(

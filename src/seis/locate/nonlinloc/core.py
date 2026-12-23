@@ -1590,7 +1590,8 @@ def locate(
     grids and ends at their bottom. They must reach its sides, as those of
     `travel_time_grids()` with the same ``margin`` do. Picks whose grids do not
     cover the search grid are dropped as ``grid_too_small`` with a
-    `PickSkippedWarning`; if no grid does, it is a ``ValueError``.
+    `PickSkippedWarning`; if that leaves no pick to use, it is a
+    ``ValueError``.
 
     With a 3D model, the travel-time grids are on the model's nodes and in
     its frame (`travel_time_grids()`). ``grid_spacing`` and ``margin`` are refused, a
@@ -1799,11 +1800,8 @@ def locate(
         projection=projection,
         **params,
     )
-    dropped = [
-        (int(k), DROP_REASONS[int(r)])
-        for k, r in zip(result["dropped_pick"], result["dropped_reason"], strict=True)
-    ]
-    if dropped and [r for _, r in dropped] == ["grid_too_small"] * len(picks):
+    reasons = [DROP_REASONS[int(r)] for r in result["dropped_reason"]]
+    if len(reasons) == len(picks) and "grid_too_small" in reasons:
         raise ValueError(
             "grids: none reaches all of the search grid, which is x {} to {} m, "
             "y {} to {} m and depth {} to {} m: give larger ones, or a smaller "
@@ -1816,7 +1814,9 @@ def locate(
             )
         )
     ids = picks["resource_id"].to_numpy(dtype=object)
-    unused = [f"{ids[k]} ({r})" for k, r in dropped]
+    unused = [
+        f"{i} ({r})" for i, r in zip(ids[result["dropped_pick"]], reasons, strict=True)
+    ]
     _warn.warn_events(
         PickSkippedWarning, "not used", unused, noun="pick(s)", count=len(unused)
     )

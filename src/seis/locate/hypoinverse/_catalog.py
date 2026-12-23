@@ -464,7 +464,7 @@ def collect(
     _warn.warn_events(
         PickSkippedWarning,
         "not used, as their uncertainty is over the last of weight_thresholds "
-        f"({weight_thresholds[-1]:g} s)",
+        f"({check_thresholds(weight_thresholds)[-1]:g} s)",
         unused,
         noun="pick(s)",
         count=len(unused),

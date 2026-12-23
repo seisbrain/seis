@@ -599,6 +599,10 @@ def test_2d_grids_that_all_end_inside_the_search(synthetic):
         low, high = re.search(rf"{name} (\S+) to (\S+) m", str(error.value)).groups()
         assert float(low) == pytest.approx(min(v) - 30000.0, abs=1.0)
         assert max(v) + 29000.0 - 1.0 < float(high) <= max(v) + 30001.0
+    # also where the S picks have no grid at all
+    only_p = [g for g in small if g.attrs["phase"] == "P"]
+    with pytest.raises(ValueError, match=r"^grids: none reaches all"):
+        nll.locate(ds.catalog, ds.inventory, grids=only_p)
 
 
 @pytest.mark.parametrize("mode", ["2D", "3D"])

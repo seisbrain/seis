@@ -1,0 +1,793 @@
+<?xml version='1.0' encoding='utf-8'?>
+<q:quakeml xmlns="http://quakeml.org/xmlns/bed/1.2" xmlns:q="http://quakeml.org/xmlns/quakeml/1.2">
+  <eventParameters publicID="smi:local/seis/tables/catalog/0029d08b-16eb-4914-9cb4-3318de8db677">
+    <event publicID="smi:local/e0">
+      <preferredOriginID>smi:local/o0</preferredOriginID>
+      <origin publicID="smi:local/o0">
+        <time>
+          <value>2024-01-01T00:00:00.000000Z</value>
+        </time>
+        <latitude>
+          <value>39.97087217682183</value>
+        </latitude>
+        <longitude>
+          <value>-119.97400656598647</value>
+        </longitude>
+        <depth>
+          <value>7125.747155562772</value>
+        </depth>
+      </origin>
+      <pick publicID="smi:local/p0_0">
+        <time>
+          <value>2024-01-01T00:00:08.494680Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0000" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_1">
+        <time>
+          <value>2024-01-01T00:00:06.307051Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0001" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_2">
+        <time>
+          <value>2024-01-01T00:00:09.341480Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0002" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_3">
+        <time>
+          <value>2024-01-01T00:00:02.820893Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0003" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_4">
+        <time>
+          <value>2024-01-01T00:00:09.111991Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0004" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_5">
+        <time>
+          <value>2024-01-01T00:00:09.162117Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0005" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_6">
+        <time>
+          <value>2024-01-01T00:00:04.679872Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0006" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_7">
+        <time>
+          <value>2024-01-01T00:00:10.340120Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0007" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_8">
+        <time>
+          <value>2024-01-01T00:00:10.207738Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0008" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_9">
+        <time>
+          <value>2024-01-01T00:00:02.791843Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0009" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_10">
+        <time>
+          <value>2024-01-01T00:00:08.931405Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0010" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_11">
+        <time>
+          <value>2024-01-01T00:00:01.679661Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0011" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_12">
+        <time>
+          <value>2024-01-01T00:00:06.952891Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0012" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_13">
+        <time>
+          <value>2024-01-01T00:00:07.702597Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0013" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_14">
+        <time>
+          <value>2024-01-01T00:00:05.720949Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0014" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_15">
+        <time>
+          <value>2024-01-01T00:00:06.841869Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0015" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_16">
+        <time>
+          <value>2024-01-01T00:00:08.809729Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0016" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_17">
+        <time>
+          <value>2024-01-01T00:00:05.609517Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0017" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_18">
+        <time>
+          <value>2024-01-01T00:00:04.608752Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0018" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p0_19">
+        <time>
+          <value>2024-01-01T00:00:09.204607Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0019" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+    </event>
+    <event publicID="smi:local/e1">
+      <preferredOriginID>smi:local/o1</preferredOriginID>
+      <origin publicID="smi:local/o1">
+        <time>
+          <value>2024-01-01T01:00:00.000000Z</value>
+        </time>
+        <latitude>
+          <value>39.99728558911495</value>
+        </latitude>
+        <longitude>
+          <value>-119.98998041736877</value>
+        </longitude>
+        <depth>
+          <value>9324.509149815318</value>
+        </depth>
+      </origin>
+      <pick publicID="smi:local/p1_0">
+        <time>
+          <value>2024-01-01T01:00:08.348704Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0100" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_1">
+        <time>
+          <value>2024-01-01T01:00:10.321776Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0101" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_2">
+        <time>
+          <value>2024-01-01T01:00:09.985496Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0102" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_3">
+        <time>
+          <value>2024-01-01T01:00:06.445714Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0103" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_4">
+        <time>
+          <value>2024-01-01T01:00:10.501741Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0104" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_5">
+        <time>
+          <value>2024-01-01T01:00:05.071239Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0105" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_6">
+        <time>
+          <value>2024-01-01T01:00:09.619898Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0106" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_7">
+        <time>
+          <value>2024-01-01T01:00:04.775405Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0107" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_8">
+        <time>
+          <value>2024-01-01T01:00:07.082654Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0108" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_9">
+        <time>
+          <value>2024-01-01T01:00:03.431533Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0109" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_10">
+        <time>
+          <value>2024-01-01T01:00:09.916454Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0110" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_11">
+        <time>
+          <value>2024-01-01T01:00:09.747249Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0111" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_12">
+        <time>
+          <value>2024-01-01T01:00:04.310183Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0112" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_13">
+        <time>
+          <value>2024-01-01T01:00:07.793384Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0113" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_14">
+        <time>
+          <value>2024-01-01T01:00:05.616887Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0114" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_15">
+        <time>
+          <value>2024-01-01T01:00:07.632117Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0115" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_16">
+        <time>
+          <value>2024-01-01T01:00:07.842564Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0116" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_17">
+        <time>
+          <value>2024-01-01T01:00:03.876298Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0117" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_18">
+        <time>
+          <value>2024-01-01T01:00:09.831629Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0118" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p1_19">
+        <time>
+          <value>2024-01-01T01:00:05.768299Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0119" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+    </event>
+    <event publicID="smi:local/e2">
+      <preferredOriginID>smi:local/o2</preferredOriginID>
+      <origin publicID="smi:local/o2">
+        <time>
+          <value>2024-01-01T02:00:00.000000Z</value>
+        </time>
+        <latitude>
+          <value>40.01067558058423</value>
+        </latitude>
+        <longitude>
+          <value>-119.99990062771299</value>
+        </longitude>
+        <depth>
+          <value>6732.379061732742</value>
+        </depth>
+      </origin>
+      <pick publicID="smi:local/p2_0">
+        <time>
+          <value>2024-01-01T02:00:02.442177Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0200" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_1">
+        <time>
+          <value>2024-01-01T02:00:08.057768Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0201" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_2">
+        <time>
+          <value>2024-01-01T02:00:07.472996Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0202" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_3">
+        <time>
+          <value>2024-01-01T02:00:08.024147Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0203" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_4">
+        <time>
+          <value>2024-01-01T02:00:09.167523Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0204" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_5">
+        <time>
+          <value>2024-01-01T02:00:07.812897Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0205" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_6">
+        <time>
+          <value>2024-01-01T02:00:08.116718Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0206" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_7">
+        <time>
+          <value>2024-01-01T02:00:07.428491Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0207" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_8">
+        <time>
+          <value>2024-01-01T02:00:08.318566Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0208" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_9">
+        <time>
+          <value>2024-01-01T02:00:05.391427Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0209" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_10">
+        <time>
+          <value>2024-01-01T02:00:08.108489Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0210" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_11">
+        <time>
+          <value>2024-01-01T02:00:08.733953Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0211" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_12">
+        <time>
+          <value>2024-01-01T02:00:05.121769Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0212" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_13">
+        <time>
+          <value>2024-01-01T02:00:10.517059Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0213" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_14">
+        <time>
+          <value>2024-01-01T02:00:09.294910Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0214" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_15">
+        <time>
+          <value>2024-01-01T02:00:10.029628Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0215" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_16">
+        <time>
+          <value>2024-01-01T02:00:05.755368Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0216" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_17">
+        <time>
+          <value>2024-01-01T02:00:07.347326Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0217" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_18">
+        <time>
+          <value>2024-01-01T02:00:05.839315Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0218" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p2_19">
+        <time>
+          <value>2024-01-01T02:00:02.800156Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0219" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+    </event>
+    <event publicID="smi:local/e3">
+      <preferredOriginID>smi:local/o3</preferredOriginID>
+      <origin publicID="smi:local/o3">
+        <time>
+          <value>2024-01-01T03:00:00.000000Z</value>
+        </time>
+        <latitude>
+          <value>39.9810422924533</value>
+        </latitude>
+        <longitude>
+          <value>-120.00573706548788</value>
+        </longitude>
+        <depth>
+          <value>9716.757379992889</value>
+        </depth>
+      </origin>
+      <pick publicID="smi:local/p3_0">
+        <time>
+          <value>2024-01-01T03:00:06.910481Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0300" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_1">
+        <time>
+          <value>2024-01-01T03:00:06.717208Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0301" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_2">
+        <time>
+          <value>2024-01-01T03:00:03.040593Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0302" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_3">
+        <time>
+          <value>2024-01-01T03:00:06.144098Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0303" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_4">
+        <time>
+          <value>2024-01-01T03:00:05.748089Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0304" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_5">
+        <time>
+          <value>2024-01-01T03:00:03.507471Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0305" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_6">
+        <time>
+          <value>2024-01-01T03:00:07.689751Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0306" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_7">
+        <time>
+          <value>2024-01-01T03:00:07.225028Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0307" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_8">
+        <time>
+          <value>2024-01-01T03:00:02.627759Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0308" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_9">
+        <time>
+          <value>2024-01-01T03:00:04.357828Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0309" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_10">
+        <time>
+          <value>2024-01-01T03:00:09.718804Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0310" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_11">
+        <time>
+          <value>2024-01-01T03:00:04.683753Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0311" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_12">
+        <time>
+          <value>2024-01-01T03:00:06.656641Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0312" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_13">
+        <time>
+          <value>2024-01-01T03:00:10.339763Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0313" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_14">
+        <time>
+          <value>2024-01-01T03:00:03.788687Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0314" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_15">
+        <time>
+          <value>2024-01-01T03:00:06.775622Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0315" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_16">
+        <time>
+          <value>2024-01-01T03:00:09.754508Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0316" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_17">
+        <time>
+          <value>2024-01-01T03:00:02.413201Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0317" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_18">
+        <time>
+          <value>2024-01-01T03:00:03.639512Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0318" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+      </pick>
+      <pick publicID="smi:local/p3_19">
+        <time>
+          <value>2024-01-01T03:00:09.884556Z</value>
+        </time>
+        <waveformID networkCode="XX" stationCode="0319" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+      </pick>
+    </event>
+  </eventParameters>
+</q:quakeml>

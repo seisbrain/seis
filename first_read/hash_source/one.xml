@@ -1,0 +1,377 @@
+<?xml version='1.0' encoding='utf-8'?>
+<q:quakeml xmlns="http://quakeml.org/xmlns/bed/1.2" xmlns:q="http://quakeml.org/xmlns/quakeml/1.2">
+  <eventParameters publicID="smi:local/seis/tables/catalog/f267dbd7-6852-4115-af84-4af5008fd9ad">
+    <event publicID="smi:local/seis/examples/event/0">
+      <preferredOriginID>smi:local/seis/examples/event/0/origin</preferredOriginID>
+      <preferredMagnitudeID>smi:local/seis/source/magnitude/47cb32a9-b91b-478c-9c41-a3d227964aa4</preferredMagnitudeID>
+      <origin publicID="smi:local/seis/examples/event/0/origin">
+        <time>
+          <value>2024-05-01T12:00:26.301314Z</value>
+        </time>
+        <latitude>
+          <value>39.99243749612406</value>
+        </latitude>
+        <longitude>
+          <value>-119.93279337931777</value>
+        </longitude>
+        <depth>
+          <value>7123.7251791525605</value>
+        </depth>
+      </origin>
+      <magnitude publicID="smi:local/seis/source/magnitude/47cb32a9-b91b-478c-9c41-a3d227964aa4">
+        <mag>
+          <value>2.9969290440390384</value>
+          <uncertainty>0.0</uncertainty>
+          <lowerUncertainty>0.0</lowerUncertainty>
+          <upperUncertainty>0.0</upperUncertainty>
+          <confidenceLevel>68.27</confidenceLevel>
+        </mag>
+        <type>Mw</type>
+        <originID>smi:local/seis/examples/event/0/origin</originID>
+        <methodID>smi:local/seis/method/source/Mw</methodID>
+        <stationCount>1</stationCount>
+        <evaluationMode>automatic</evaluationMode>
+        <stationMagnitudeContribution>
+          <stationMagnitudeID>smi:local/seis/source/station_magnitude/4875596f-e94d-456c-87bf-320741a0bedc</stationMagnitudeID>
+          <weight>1.0</weight>
+          <residual>0.0</residual>
+        </stationMagnitudeContribution>
+        <comment id="smi:local/seis/source/magnitude/47cb32a9-b91b-478c-9c41-a3d227964aa4/comment/0">
+          <text>seis.source: fc=4.896 Hz, stress_drop=9.714e+05 Pa, energy=3.02e+08 J, t_star=0.01809 s, radius=260.8 m, m0=3.939e+13 N*m</text>
+        </comment>
+        <creationInfo>
+          <author>seis/source</author>
+          <creationTime>2026-12-23T06:05:43.110624Z</creationTime>
+          <version>0.0.1</version>
+        </creationInfo>
+      </magnitude>
+      <magnitude publicID="smi:local/seis/source/magnitude/44831076-2680-4d8e-be86-32d242df099c">
+        <mag>
+          <value>2.7199820800081724</value>
+          <uncertainty>0.0</uncertainty>
+          <lowerUncertainty>0.0</lowerUncertainty>
+          <upperUncertainty>0.0</upperUncertainty>
+          <confidenceLevel>68.27</confidenceLevel>
+        </mag>
+        <type>Me</type>
+        <originID>smi:local/seis/examples/event/0/origin</originID>
+        <methodID>smi:local/seis/method/source/Me</methodID>
+        <stationCount>1</stationCount>
+        <evaluationMode>automatic</evaluationMode>
+        <stationMagnitudeContribution>
+          <stationMagnitudeID>smi:local/seis/source/station_magnitude/37d03500-582e-4347-8336-d05c28e828b0</stationMagnitudeID>
+          <weight>1.0</weight>
+          <residual>0.0</residual>
+        </stationMagnitudeContribution>
+        <creationInfo>
+          <author>seis/source</author>
+          <creationTime>2026-12-23T06:05:43.114211Z</creationTime>
+          <version>0.0.1</version>
+        </creationInfo>
+      </magnitude>
+      <magnitude publicID="smi:local/seis/source/magnitude/acf4193b-fb03-4c66-bec5-17c09bdfda19">
+        <mag>
+          <value>3.4124179933748273</value>
+          <uncertainty>0.0</uncertainty>
+          <lowerUncertainty>0.0</lowerUncertainty>
+          <upperUncertainty>0.0</upperUncertainty>
+          <confidenceLevel>68.27</confidenceLevel>
+        </mag>
+        <type>ML</type>
+        <originID>smi:local/seis/examples/event/0/origin</originID>
+        <methodID>smi:local/seis/method/source/ML</methodID>
+        <stationCount>1</stationCount>
+        <evaluationMode>automatic</evaluationMode>
+        <stationMagnitudeContribution>
+          <stationMagnitudeID>smi:local/seis/source/station_magnitude/bf21b4e7-7854-4d65-895d-35d306387673</stationMagnitudeID>
+          <weight>0.5</weight>
+          <residual>0.0013517840527272895</residual>
+        </stationMagnitudeContribution>
+        <stationMagnitudeContribution>
+          <stationMagnitudeID>smi:local/seis/source/station_magnitude/5f41f45d-fc28-4715-8b9f-6783b9a69795</stationMagnitudeID>
+          <weight>0.5</weight>
+          <residual>-0.0013517840527272895</residual>
+        </stationMagnitudeContribution>
+        <creationInfo>
+          <author>seis/source</author>
+          <creationTime>2026-12-23T06:05:43.213270Z</creationTime>
+          <version>0.0.1</version>
+        </creationInfo>
+      </magnitude>
+      <stationMagnitude publicID="smi:local/seis/source/station_magnitude/4875596f-e94d-456c-87bf-320741a0bedc">
+        <originID>smi:local/seis/examples/event/0/origin</originID>
+        <mag>
+          <value>2.9969290440390384</value>
+          <lowerUncertainty>0.0014282097663948193</lowerUncertainty>
+          <upperUncertainty>0.0014282097663948193</upperUncertainty>
+        </mag>
+        <type>Mw</type>
+        <methodID>smi:local/seis/method/source/Mw</methodID>
+        <waveformID networkCode="XX" stationCode="S000" locationCode="" channelCode="HH"></waveformID>
+        <creationInfo>
+          <author>seis/source</author>
+          <creationTime>2026-12-23T06:05:43.118417Z</creationTime>
+          <version>0.0.1</version>
+        </creationInfo>
+      </stationMagnitude>
+      <stationMagnitude publicID="smi:local/seis/source/station_magnitude/37d03500-582e-4347-8336-d05c28e828b0">
+        <originID>smi:local/seis/examples/event/0/origin</originID>
+        <mag>
+          <value>2.7199820800081724</value>
+        </mag>
+        <type>Me</type>
+        <methodID>smi:local/seis/method/source/Me</methodID>
+        <waveformID networkCode="XX" stationCode="S000" locationCode="" channelCode="HH"></waveformID>
+        <creationInfo>
+          <author>seis/source</author>
+          <creationTime>2026-12-23T06:05:43.118417Z</creationTime>
+          <version>0.0.1</version>
+        </creationInfo>
+      </stationMagnitude>
+      <stationMagnitude publicID="smi:local/seis/source/station_magnitude/bf21b4e7-7854-4d65-895d-35d306387673">
+        <originID>smi:local/seis/examples/event/0/origin</originID>
+        <mag>
+          <value>3.4137697774275546</value>
+        </mag>
+        <type>ML</type>
+        <amplitudeID>smi:local/seis/source/amplitude/39dc64c3-c8f8-4998-9ee4-d2fa10d18340</amplitudeID>
+        <methodID>smi:local/seis/method/source/ML</methodID>
+        <waveformID networkCode="XX" stationCode="S000" locationCode="" channelCode="HHN"></waveformID>
+        <creationInfo>
+          <author>seis/source</author>
+          <creationTime>2026-12-23T06:05:43.216750Z</creationTime>
+          <version>0.0.1</version>
+        </creationInfo>
+      </stationMagnitude>
+      <stationMagnitude publicID="smi:local/seis/source/station_magnitude/5f41f45d-fc28-4715-8b9f-6783b9a69795">
+        <originID>smi:local/seis/examples/event/0/origin</originID>
+        <mag>
+          <value>3.4110662093221</value>
+        </mag>
+        <type>ML</type>
+        <amplitudeID>smi:local/seis/source/amplitude/35ae6942-6415-45d5-8f74-dace00cf8637</amplitudeID>
+        <methodID>smi:local/seis/method/source/ML</methodID>
+        <waveformID networkCode="XX" stationCode="S000" locationCode="" channelCode="HHE"></waveformID>
+        <creationInfo>
+          <author>seis/source</author>
+          <creationTime>2026-12-23T06:05:43.216750Z</creationTime>
+          <version>0.0.1</version>
+        </creationInfo>
+      </stationMagnitude>
+      <pick publicID="smi:local/seis/examples/event/0/pick/S000/P">
+        <time>
+          <value>2024-05-01T12:00:33.027622Z</value>
+          <uncertainty>0.02</uncertainty>
+        </time>
+        <waveformID networkCode="XX" stationCode="S000" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+        <evaluationMode>manual</evaluationMode>
+      </pick>
+      <pick publicID="smi:local/seis/examples/event/0/pick/S000/S">
+        <time>
+          <value>2024-05-01T12:00:37.769905Z</value>
+          <uncertainty>0.02</uncertainty>
+        </time>
+        <waveformID networkCode="XX" stationCode="S000" locationCode="" channelCode="HHE"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>S</phaseHint>
+        <evaluationMode>manual</evaluationMode>
+      </pick>
+      <pick publicID="smi:local/seis/examples/event/0/pick/S001/P">
+        <time>
+          <value>2024-05-01T12:00:33.047317Z</value>
+          <uncertainty>0.02</uncertainty>
+        </time>
+        <waveformID networkCode="XX" stationCode="S001" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+        <evaluationMode>manual</evaluationMode>
+      </pick>
+      <pick publicID="smi:local/seis/examples/event/0/pick/S001/S">
+        <time>
+          <value>2024-05-01T12:00:37.804371Z</value>
+          <uncertainty>0.02</uncertainty>
+        </time>
+        <waveformID networkCode="XX" stationCode="S001" locationCode="" channelCode="HHE"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>S</phaseHint>
+        <evaluationMode>manual</evaluationMode>
+      </pick>
+      <pick publicID="smi:local/seis/examples/event/0/pick/S002/P">
+        <time>
+          <value>2024-05-01T12:00:32.593679Z</value>
+          <uncertainty>0.02</uncertainty>
+        </time>
+        <waveformID networkCode="XX" stationCode="S002" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+        <evaluationMode>manual</evaluationMode>
+      </pick>
+      <pick publicID="smi:local/seis/examples/event/0/pick/S002/S">
+        <time>
+          <value>2024-05-01T12:00:37.010504Z</value>
+          <uncertainty>0.02</uncertainty>
+        </time>
+        <waveformID networkCode="XX" stationCode="S002" locationCode="" channelCode="HHE"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>S</phaseHint>
+        <evaluationMode>manual</evaluationMode>
+      </pick>
+      <pick publicID="smi:local/seis/examples/event/0/pick/S003/P">
+        <time>
+          <value>2024-05-01T12:00:31.732528Z</value>
+          <uncertainty>0.02</uncertainty>
+        </time>
+        <waveformID networkCode="XX" stationCode="S003" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+        <evaluationMode>manual</evaluationMode>
+      </pick>
+      <pick publicID="smi:local/seis/examples/event/0/pick/S003/S">
+        <time>
+          <value>2024-05-01T12:00:35.503489Z</value>
+          <uncertainty>0.02</uncertainty>
+        </time>
+        <waveformID networkCode="XX" stationCode="S003" locationCode="" channelCode="HHE"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>S</phaseHint>
+        <evaluationMode>manual</evaluationMode>
+      </pick>
+      <pick publicID="smi:local/seis/examples/event/0/pick/S004/P">
+        <time>
+          <value>2024-05-01T12:00:32.593945Z</value>
+          <uncertainty>0.02</uncertainty>
+        </time>
+        <waveformID networkCode="XX" stationCode="S004" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+        <evaluationMode>manual</evaluationMode>
+      </pick>
+      <pick publicID="smi:local/seis/examples/event/0/pick/S004/S">
+        <time>
+          <value>2024-05-01T12:00:37.010970Z</value>
+          <uncertainty>0.02</uncertainty>
+        </time>
+        <waveformID networkCode="XX" stationCode="S004" locationCode="" channelCode="HHE"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>S</phaseHint>
+        <evaluationMode>manual</evaluationMode>
+      </pick>
+      <pick publicID="smi:local/seis/examples/event/0/pick/S005/P">
+        <time>
+          <value>2024-05-01T12:00:34.214087Z</value>
+          <uncertainty>0.02</uncertainty>
+        </time>
+        <waveformID networkCode="XX" stationCode="S005" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+        <evaluationMode>manual</evaluationMode>
+      </pick>
+      <pick publicID="smi:local/seis/examples/event/0/pick/S005/S">
+        <time>
+          <value>2024-05-01T12:00:39.846219Z</value>
+          <uncertainty>0.02</uncertainty>
+        </time>
+        <waveformID networkCode="XX" stationCode="S005" locationCode="" channelCode="HHE"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>S</phaseHint>
+        <evaluationMode>manual</evaluationMode>
+      </pick>
+      <pick publicID="smi:local/seis/examples/event/0/pick/S006/P">
+        <time>
+          <value>2024-05-01T12:00:30.263516Z</value>
+          <uncertainty>0.02</uncertainty>
+        </time>
+        <waveformID networkCode="XX" stationCode="S006" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>negative</polarity>
+        <evaluationMode>manual</evaluationMode>
+      </pick>
+      <pick publicID="smi:local/seis/examples/event/0/pick/S006/S">
+        <time>
+          <value>2024-05-01T12:00:32.932719Z</value>
+          <uncertainty>0.02</uncertainty>
+        </time>
+        <waveformID networkCode="XX" stationCode="S006" locationCode="" channelCode="HHE"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>S</phaseHint>
+        <evaluationMode>manual</evaluationMode>
+      </pick>
+      <pick publicID="smi:local/seis/examples/event/0/pick/S007/P">
+        <time>
+          <value>2024-05-01T12:00:28.301816Z</value>
+          <uncertainty>0.02</uncertainty>
+        </time>
+        <waveformID networkCode="XX" stationCode="S007" locationCode="" channelCode="HHZ"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>P</phaseHint>
+        <polarity>positive</polarity>
+        <evaluationMode>manual</evaluationMode>
+      </pick>
+      <pick publicID="smi:local/seis/examples/event/0/pick/S007/S">
+        <time>
+          <value>2024-05-01T12:00:29.499744Z</value>
+          <uncertainty>0.02</uncertainty>
+        </time>
+        <waveformID networkCode="XX" stationCode="S007" locationCode="" channelCode="HHE"></waveformID>
+        <onset>impulsive</onset>
+        <phaseHint>S</phaseHint>
+        <evaluationMode>manual</evaluationMode>
+      </pick>
+      <amplitude publicID="smi:local/seis/source/amplitude/39dc64c3-c8f8-4998-9ee4-d2fa10d18340">
+        <genericAmplitude>
+          <value>0.01065651215269844</value>
+        </genericAmplitude>
+        <type>AML</type>
+        <category>point</category>
+        <unit>m</unit>
+        <methodID>smi:local/seis/method/source</methodID>
+        <timeWindow>
+          <reference>2024-05-01T12:00:37.769905Z</reference>
+          <begin>1.0</begin>
+          <end>14.0</end>
+        </timeWindow>
+        <pickID>smi:local/seis/examples/event/0/pick/S000/S</pickID>
+        <waveformID networkCode="XX" stationCode="S000" locationCode="" channelCode="HHN"></waveformID>
+        <magnitudeHint>ML</magnitudeHint>
+        <evaluationMode>automatic</evaluationMode>
+        <creationInfo>
+          <author>seis/source</author>
+          <creationTime>2026-12-23T06:05:43.199697Z</creationTime>
+          <version>0.0.1</version>
+        </creationInfo>
+      </amplitude>
+      <amplitude publicID="smi:local/seis/source/amplitude/35ae6942-6415-45d5-8f74-dace00cf8637">
+        <genericAmplitude>
+          <value>0.010590379338371047</value>
+        </genericAmplitude>
+        <type>AML</type>
+        <category>point</category>
+        <unit>m</unit>
+        <methodID>smi:local/seis/method/source</methodID>
+        <timeWindow>
+          <reference>2024-05-01T12:00:37.769905Z</reference>
+          <begin>1.0</begin>
+          <end>14.0</end>
+        </timeWindow>
+        <pickID>smi:local/seis/examples/event/0/pick/S000/S</pickID>
+        <waveformID networkCode="XX" stationCode="S000" locationCode="" channelCode="HHE"></waveformID>
+        <magnitudeHint>ML</magnitudeHint>
+        <evaluationMode>automatic</evaluationMode>
+        <creationInfo>
+          <author>seis/source</author>
+          <creationTime>2026-12-23T06:05:43.199697Z</creationTime>
+          <version>0.0.1</version>
+        </creationInfo>
+      </amplitude>
+    </event>
+  </eventParameters>
+</q:quakeml>

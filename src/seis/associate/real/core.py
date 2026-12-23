@@ -74,10 +74,8 @@ _TABLE_COLUMNS = ("phase", "depth", "distance", "time", "ray_parameter")
 LIMITS = MappingProxyType(dict(_real.LIMITS))
 """
 Largest inputs of a call (more are a ValueError): nodes of the search grid
-(``max_grid_nodes``) and of a travel-time table (``max_table_nodes``),
-annealing iterations (``max_annealing_iterations``, ``sanum``), and rows of
-stations or picks given as broadcast arrays, which have no memory of their
-own (``max_broadcast_rows``). Read-only.
+(``max_grid_nodes``) and of a travel-time table (``max_table_nodes``), and
+annealing iterations (``max_annealing_iterations``, ``sanum``). Read-only.
 """
 
 #: The settings `associate()` names in its signature.
@@ -392,13 +390,7 @@ def associate_arrays(
     PickSkippedWarning
         With ``legacy_real``, for picks after REAL's 2,700,000 s.
     """
-    station_latitude = _view(station_latitude, "station_latitude")
-    station_longitude = _view(station_longitude, "station_longitude")
-    station_elevation = _view(station_elevation, "station_elevation")
-    pick_station = _view(pick_station, "pick_station")
-    pick_phase = _view(pick_phase, "pick_phase")
-    pick_weight = _view(pick_weight, "pick_weight")
-    times = as_1d(_view(pick_time, "pick_time"), np.float64, "pick_time")
+    times = as_1d(pick_time, np.float64, "pick_time")
     if _legacy(params) and times is not None:
         rows = np.flatnonzero(times > _MAXTIME)
         _warn.warn_events(PickSkippedWarning, _LATE, rows, noun="pick(s)")
@@ -426,9 +418,8 @@ def _arrays(
     _debug_input_addresses=None,
     **params,
 ) -> dict:
-    """`associate_arrays()` without its checks of the array views
-    (`_view()`) and its warning, for the callers that give one aggregated
-    warning of their own."""
+    """`associate_arrays()` without its warning, for the callers that give one
+    aggregated warning of their own."""
     legacy = _legacy(params)
     model, attrs = _model(velocity_model, legacy)
     settings = {**attrs, **_settings(params, "associate_arrays")}
@@ -465,25 +456,6 @@ _LATE = (
     "from left out (REAL's limit, kept by legacy_real; as REAL, a station's "
     "picks listed after one may go too)"
 )
-
-
-def _view(x, name: str) -> np.ndarray | None:
-    """``x`` as a one-dimensional array without converting it (a view of
-    an array or of what exposes one), None for None; ``ValueError`` for
-    another dimension, or for one that repeats a value (stride 0) over
-    more rows than ``LIMITS["max_broadcast_rows"]``, before any copy."""
-    if x is None:
-        return None
-    a = np.asarray(x)
-    if a.ndim != 1:
-        raise ValueError(f"{name}: must be one-dimensional, got {a.ndim}-dimensional")
-    limit = LIMITS["max_broadcast_rows"]
-    if a.strides[0] == 0 and a.size > limit:
-        raise ValueError(
-            f"{name} repeats one value over {a.size} rows; broadcast arrays "
-            f"may have at most {limit}"
-        )
-    return a
 
 
 def _warn_skipped(hints, skipped: np.ndarray, late: np.ndarray) -> None:

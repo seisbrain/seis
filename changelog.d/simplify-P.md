@@ -10,3 +10,4 @@
 ### Removed
 
 - `PickUncertaintyWarning`: `polarity` no longer measures a second time to find that the picks' own uncertainties are too wide.
+- `seis.associate.real.LIMITS["max_broadcast_rows"]`: arrays that repeat one value (`numpy.broadcast_to`) have the bound of the other array functions.

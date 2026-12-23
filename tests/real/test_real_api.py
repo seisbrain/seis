@@ -8,7 +8,6 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
-import xarray as xr
 from real_helpers import FAST, M_PER_DEGREE, VP, VS, WIDE, arc, arrays, picks, stations
 from shared import layers_dataset, make_synthetic, node_grid
 
@@ -738,7 +737,7 @@ class TestSecondReview:
             np.testing.assert_allclose(events["longitude"], o["longitude"], atol=1e-9)
             np.testing.assert_allclose(events["depth"], o["depth"], atol=1e-6)
 
-    def test_one_skipped_pick_warning_and_broadcast_limits(self, table_case):
+    def test_one_skipped_pick_warning_and_dimensions(self, table_case):
         st, pk, _ = table_case
         bad = pk.copy()
         bad.loc[0, "phase"] = "AMP"
@@ -751,21 +750,10 @@ class TestSecondReview:
         assert "1 not P or S" in str(skipped[0].message)
         assert "1 more than 2,700,000 s" in str(skipped[0].message)
         a = arrays(st, pk)
-        # each input alone, as an array or wrapped (no memory of its own,
-        # which a conversion would allocate), and one more dimension
-        n = real.LIMITS["max_broadcast_rows"] + 1
-        wide = np.broadcast_to(0.0, n)
         for name in [*a, "pick_weight"]:
-            for x in (wide, memoryview(wide), xr.DataArray(wide)):
-                with pytest.raises(ValueError, match=f"{name} repeats one value"):
-                    real.associate_arrays(
-                        **{**a, name: x}, velocity_model=(VP, VS), **WIDE
-                    )
             with pytest.raises(ValueError, match=f"{name}: must be one-dim"):
                 real.associate_arrays(
-                    **{**a, name: np.broadcast_to(0.0, (2, n))},
-                    velocity_model=(VP, VS),
-                    **WIDE,
+                    **{**a, name: np.zeros((2, 9))}, velocity_model=(VP, VS), **WIDE
                 )
         late = {**a, "pick_time": a["pick_time"] + 2_700_000.0}
         with pytest.warns(PickSkippedWarning, match="2,700,000 s"):

@@ -58,7 +58,7 @@ import seis.warnings as sw
 from seis._patch import Patch, Spool
 from seis.citations import cite
 from seis.core import _warn
-from seis.core._checks import require_columns
+from seis.core._checks import positive, require_columns
 from seis.core.grid import evenly_spaced, geometry, make_grid, projection_of
 from seis.core.proj import as_projection
 
@@ -756,7 +756,7 @@ def _with_vs(layers: pd.DataFrame, vp_vs_ratio: float | None) -> pd.DataFrame:
         return layers
     if vp_vs_ratio is None:
         raise ValueError("the velocity model has no vs: give vp_vs_ratio")
-    return layers.assign(vs=layers["vp"] / float(vp_vs_ratio))
+    return layers.assign(vs=layers["vp"] / positive("vp_vs_ratio", vp_vs_ratio))
 
 
 def _layer_table(velocity_model, columns, *, program: str) -> pd.DataFrame:

@@ -34,6 +34,7 @@ from seis.core.stations import (
     receiver_elevation,
 )
 from seis.core.times import to_datetime64
+from seis.core.velocity import _with_vs
 from seis.io._source import source_text, text_arrays, write_text
 from seis.locate import _delays
 from seis.locate.hypoinverse import _catalog
@@ -192,11 +193,15 @@ def write_crh(velocity_model, path, *, wave: str = "P") -> None:
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     wave : str, default "P"
-        ``"P"`` or ``"S"``: which velocities of a table to write.
+        ``"P"`` or ``"S"``: which velocities of a table to write. A table
+        needs only those of ``"P"`` for P.
     """
     if wave not in ("P", "S"):
         raise ValueError(f"wave: must be 'P' or 'S', got {wave!r}")
     if not isinstance(velocity_model, _hyp.CrustModel):
+        if wave == "P" and "vs" not in velocity_model:
+            # (any ratio: the check of the table asks for vs, the file does not)
+            velocity_model = _with_vs(velocity_model, 2.0)
         velocity_model = _catalog.crust_model(velocity_model, wave)
     write_text(path, _hyp.write_crh(f"seis {wave}", velocity_model))
 

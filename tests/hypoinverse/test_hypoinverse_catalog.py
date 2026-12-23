@@ -28,6 +28,7 @@ from shared import Unreadable, make_synthetic
 from seis.core import tables as T
 from seis.core import to_catalog
 from seis.core.select import preferred_origins, standard_deviation
+from seis.core.velocity import layered_model
 from seis.locate.hypoinverse import SETTINGS, _catalog, io, locate
 from seis.locate.hypoinverse._catalog import check_thresholds, weight_codes
 from seis.test.reference import hypoinverse as reference
@@ -557,6 +558,17 @@ def test_unsolved_depth_has_no_uncertainty(dataset):
     )
     for event in run(dataset.catalog, dataset, fix_depth=True):
         assert event.preferred_origin().depth_errors.uncertainty is None
+
+
+def test_a_crh_file_of_p_needs_no_vs(tmp_path):
+    """The file of P is the same without them; that of S asks for them."""
+    model = layered_model([0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0])
+    p = model.drop(columns="vs")
+    io.write_crh(model, tmp_path / "whole.crh")
+    io.write_crh(p, tmp_path / "p.crh")
+    assert (tmp_path / "p.crh").read_text() == (tmp_path / "whole.crh").read_text()
+    with pytest.raises(ValueError, match="vs"):
+        io.write_crh(p, tmp_path / "s.crh", wave="S")
 
 
 def test_crh_files_keep_three_decimals(tmp_path):

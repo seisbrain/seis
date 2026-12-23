@@ -725,8 +725,13 @@ def test_a_table_without_vs(dataset, tmp_path, kind):
         model = path
         with pytest.raises(ValueError, match="own S velocities"):
             locate(*inputs, whole, vp_vs_ratio=1.75)
+        with pytest.raises(TypeError, match=r"^s_velocity_model: got str\. There"):
+            locate(*inputs, str(model), s_velocity_model=str(model))
     with pytest.raises(ValueError, match="has no vs: give vp_vs_ratio"):
         locate(*inputs, model)
+    for ratio in (0.0, -1.7, np.nan, np.inf):
+        with pytest.raises(ValueError, match="vp_vs_ratio: must be finite and pos"):
+            locate(*inputs, model, vp_vs_ratio=ratio)
     got, own = (
         hp.origin_table(locate(*inputs, m, **kw)).query("preferred")
         for m, kw in ((model, {"vp_vs_ratio": 1.75}), (want, {}))

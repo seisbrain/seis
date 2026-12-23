@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from fractions import Fraction
 
 import numpy as np
@@ -15,27 +15,20 @@ from seis._patch import Patch, get_coord
 from seis._patch._convert import recorded
 from seis._seis import specfem2d as _specfem2d
 from seis.core._checks import positive, require_columns
-from seis.core._params import Defaults
+from seis.core._params import Defaults, check_settings
 from seis.core.times import to_datetime64
 from seis.simulate.specfem2d._mesh import Mesh, frozen
 
 _log = logging.getLogger("seis.simulate")
 
-DEFAULTS = Defaults(
-    {
-        "elements_per_wavelength": 1.5,
-        "waves": "P-SV",
-        "absorbing": ("left", "right", "bottom"),
-        "azimuth": 90.0,
-        "time": "1970-01-01",
-        "max_memory": 4 * 2**30,
-        "channel_prefix": "XX",
-    }
+SETTINGS = Defaults(
+    {"time": "1970-01-01", "channel_prefix": "XX", "max_memory": 4 * 2**30}
 )
 """
-Default values of the keyword parameters of `mesh()` and `simulate()` left ``None``
-(read-only; ``dict(DEFAULTS)`` is a mutable copy). The defaults that depend on
-the mesh are not in it: `simulate()` describes them.
+The ``settings`` of `simulate()` and their defaults: ``time``, that of the
+sources' time 0 (UTC; text or a ``datetime64``), ``channel_prefix``, the band and
+instrument codes of the channels, and ``max_memory``: a run that takes more
+(bytes) is refused.
 """
 
 #: The edges of a section, as the binding orders them.
@@ -708,30 +701,29 @@ def _plan(
     *,
     duration: float,
     quantity: str | None,
-    waves: str | None,
+    waves: str,
     sampling_rate: float | None,
-    absorbing: Sequence[str] | None,
-    azimuth: float | None,
-    channel_prefix: str | None,
+    absorbing: Sequence[str],
+    azimuth: float,
+    channel_prefix: str = SETTINGS["channel_prefix"],
     max_memory: float = math.inf,
 ) -> _Plan:
     """Check the arguments and count what the run takes before anything of
     that size is made."""
     if not isinstance(mesh, Mesh):
         raise TypeError(f"mesh: must be a Mesh, from mesh(), got {type(mesh).__name__}")
-    waves = DEFAULTS.value("waves", waves)
     if waves not in ("P-SV", "SH"):
         raise ValueError(f"waves: must be 'P-SV' or 'SH', got {waves!r}")
     sh = waves == "SH"
-    edges = DEFAULTS.value("absorbing", absorbing)
-    if isinstance(edges, str) or not set(edges) <= set(EDGES):
-        raise ValueError(f"absorbing: must be some of {EDGES}, got {edges!r}")
-    azimuth = float(DEFAULTS.value("azimuth", azimuth))
+    if isinstance(absorbing, str) or not set(absorbing) <= set(EDGES):
+        raise ValueError(f"absorbing: must be some of {EDGES}, got {absorbing!r}")
+    azimuth = float(azimuth)
     if not math.isfinite(azimuth):
         raise ValueError(f"azimuth: must be finite, got {azimuth}")
-    prefix = DEFAULTS.value("channel_prefix", channel_prefix)
-    if not isinstance(prefix, str) or len(prefix) != 2:
-        raise ValueError(f"channel_prefix: must be 2 characters, got {prefix!r}")
+    if not isinstance(channel_prefix, str) or len(channel_prefix) != 2:
+        raise ValueError(
+            f"channel_prefix: must be 2 characters, got {channel_prefix!r}"
+        )
     duration = positive("duration", duration)
     fmax = mesh.max_frequency
     middle = fmax / BAND
@@ -865,7 +857,7 @@ def _plan(
             return rows, np.append(0, np.cumsum(here, dtype=np.int64))
 
     else:
-        labels = _stations(receivers, ways, prefix)
+        labels = _stations(receivers, ways, channel_prefix)
         coords = lambda: labels  # noqa: E731
         x, depth = (receivers[c].to_numpy(dtype=np.float64) for c in ("x", "depth"))
         if len(bad := np.flatnonzero(~_inside(mesh, x, depth))):
@@ -895,7 +887,7 @@ def _plan(
             "sh": sh,
             "dt": dt,
             "every": every,
-            "absorbing": [e in edges for e in EDGES],
+            "absorbing": [e in absorbing for e in EDGES],
             "band": band,
         },
         rate=rate,
@@ -922,10 +914,10 @@ def requirements(
     *,
     duration: float,
     quantity: str | None = None,
-    waves: str | None = None,
+    waves: str = "P-SV",
     sampling_rate: float | None = None,
-    absorbing: Sequence[str] | None = None,
-    azimuth: float | None = None,
+    absorbing: Sequence[str] = ("left", "right", "bottom"),
+    azimuth: float = 90.0,
 ) -> dict:
     """
     What a run of `simulate()` with the same arguments takes.
@@ -940,13 +932,15 @@ def requirements(
         The receivers.
     duration : float
         End of the run (s after time 0, which is not its beginning).
-    quantity, waves : str, optional
-        What is recorded, and of which waves.
+    quantity : str, optional
+        What is recorded.
+    waves : str, default "P-SV"
+        Of which waves.
     sampling_rate : float, optional
         Samples per second of the output (Hz).
-    absorbing : sequence of str, optional
+    absorbing : sequence of str, default ("left", "right", "bottom")
         The edges that let waves out.
-    azimuth : float, optional
+    azimuth : float, default 90.0
         The direction of x (degrees clockwise from north).
 
     Returns
@@ -974,7 +968,6 @@ def requirements(
         sampling_rate=sampling_rate,
         absorbing=absorbing,
         azimuth=azimuth,
-        channel_prefix=None,
     ).needs
 
 
@@ -985,13 +978,11 @@ def simulate(
     *,
     duration: float,
     quantity: str | None = None,
-    waves: str | None = None,
+    waves: str = "P-SV",
     sampling_rate: float | None = None,
-    absorbing: Sequence[str] | None = None,
-    azimuth: float | None = None,
-    time=None,
-    channel_prefix: str | None = None,
-    max_memory: float | None = None,
+    absorbing: Sequence[str] = ("left", "right", "bottom"),
+    azimuth: float = 90.0,
+    settings: Mapping | None = None,
 ) -> Patch:
     """
     Simulate the waves of sources in a section and record them.
@@ -1039,12 +1030,9 @@ def simulate(
     azimuth : float, default 90.0
         The direction of x (degrees clockwise from north), for the forces and
         moment tensors.
-    time : datetime-like, default "1970-01-01"
-        The time of the sources' time 0 (UTC): text or a `datetime64`.
-    channel_prefix : str, default "XX"
-        Band and instrument codes of the channels.
-    max_memory : float, default 4294967296
-        A run that takes more memory (bytes) is refused.
+    settings : dict, optional
+        Rarely needed: ``time``, ``channel_prefix`` and ``max_memory``: see
+        `SETTINGS`.
 
     Returns
     -------
@@ -1084,13 +1072,14 @@ def simulate(
     from seis.core import velocity
 
     model = velocity.layered_model([0.0], [3000.0], [1700.0], density=[2300.0])
-    section = sf2.section(model, x=(0.0, 2000.0), bottom=1000.0)
+    section = sf2.section(model, x=(0.0, 2000.0), max_depth=1000.0)
     mesh = sf2.mesh(section, max_frequency=20.0)
     shot = sf2.source(800.0, 20.0, moment_tensor=[1e9, 1e9, 1e9, 0, 0, 0])
     receivers = pd.DataFrame({"x": [1000.0, 1200.0], "depth": 0.0})
     patch = sf2.simulate(mesh, shot, receivers, duration=0.5)
     ```
     """
+    settings = SETTINGS | check_settings(settings, SETTINGS)
     plan = _plan(
         mesh,
         sources,
@@ -1101,10 +1090,10 @@ def simulate(
         sampling_rate=sampling_rate,
         absorbing=absorbing,
         azimuth=azimuth,
-        channel_prefix=channel_prefix,
-        max_memory=positive("max_memory", DEFAULTS.value("max_memory", max_memory)),
+        channel_prefix=settings["channel_prefix"],
+        max_memory=positive("max_memory", settings["max_memory"]),
     )
-    along = _times(DEFAULTS.value("time", time), plan)
+    along = _times(settings["time"], plan)
     _log.info("SPECFEM2D: %s", _summary(plan.needs))
     terms, ends = plan.terms()
     data = _specfem2d.simulate(

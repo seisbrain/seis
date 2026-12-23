@@ -9,12 +9,14 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
+from greens_helpers import stations
 from scipy.signal import butter, sosfilt
 from shared import slow
 
 from seis import greens
 from seis.exceptions import GreensStoreError
 from seis.greens import hspec96
+from seis.greens._synth import basis_arrays
 from seis.warnings import RiskySettingWarning
 
 #: A three-layer crust over a half-space, with density and Q.
@@ -40,7 +42,7 @@ def seismograms(store, distance, source_depth, receiver_depth, freqmax, rate):
     with warnings.catch_warnings():
         # (it warns of what the band-pass takes away)
         warnings.simplefilter("ignore", RiskySettingWarning)
-        out = greens.basis_seismograms_arrays(
+        out = basis_arrays(
             store,
             source_depth=np.broadcast_to(source_depth, n),
             receiver_depth=np.broadcast_to(receiver_depth, n),
@@ -87,7 +89,7 @@ def test_interpolated_distances(depth, freqmax, far_error):
         distances=middle,
         source_depths=[depth],
         sampling_rate=rate,
-        duration=60.0 + 16.0 / rate,  # (its lead, four periods of rate / 4)
+        duration=60.0,
         components=MOMENT,
     )
     error = misfit(
@@ -128,9 +130,9 @@ def test_sources_and_stations_at_depth():
         assert misfit(a, b)[0] < 0.026
 
 
-def test_seismograms_used_to_the_highest_frequency():
-    """`seismograms()` warns of a grid for the whole band of the store, and of a
-    source too short for it, but not with the ``max_frequency`` of the grid."""
+def test_the_seismograms_are_good_to_the_frequency_asked_for():
+    """`seismograms()` neither warns of the grid, though its traces go on to
+    four times the frequency, nor of a source long enough for it."""
     distances = np.linspace(30e3, 50e3, 40)
     store = greens.compute_for_pairs(
         MODEL,
@@ -142,21 +144,17 @@ def test_seismograms_used_to_the_highest_frequency():
         components=MOMENT,
     )
     assert len(store[0].get_array("distance")) < 10
-    pairs = dict(source_depth=9e3, receiver_depth=0.0, distance=distances)
-    tensor = [1e15, -1e15, 0.0, 0.0, 0.0, 0.0]
-    kw = pairs | dict(azimuth=30.0, moment_tensor=tensor)
-    short = dict(source_time_function="triangle", duration=1.0)
-    with pytest.warns(RiskySettingWarning, match="max_frequency="):
-        out = greens.seismograms_arrays(store, **kw)
-    with pytest.warns(RiskySettingWarning, match="max_frequency="):
-        greens.seismograms_arrays(store, **kw | dict(distance=30e3), **short)
+    at = stations(np.zeros(40), np.linspace(0.3, 0.44, 40))
+    step = greens.source(0.0, 0.0, 9e3, 0.0, moment_tensor=[1e15, -1e15, 0, 0, 0, 0])
+    long, short = (
+        step.replace(source_time_function="triangle", duration=t) for t in (20.0, 10.0)
+    )
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        same = greens.seismograms_arrays(store, **kw, max_frequency=0.1)
-        greens.seismograms_arrays(store, **kw, **short, max_frequency=0.1)
-    np.testing.assert_array_equal(out["data"], same["data"])
-    with pytest.raises(ValueError, match="max_frequency: must be finite and positive"):
-        greens.seismograms_arrays(store, **kw, max_frequency=0.0)
+        for source in (step, long):
+            greens.seismograms(store, source, at)
+    with pytest.warns(RiskySettingWarning, match="too short"):
+        greens.seismograms(store, short, at)
 
 
 def test_single_pair():
@@ -173,12 +171,12 @@ def test_single_pair():
             duration=20.0,
             **kw,
         )
-    # (a lead of four periods of 1 Hz, before the duration)
-    kw |= dict(distances=[12e3], source_depths=[8e3], duration=24.0)
+    kw |= dict(distances=[12e3], source_depths=[8e3], duration=20.0)
     exact = hspec96.compute(MODEL, **kw)
     np.testing.assert_array_equal(store[0].data, exact[0].data)
     assert store[0].shape[:4] == (1, 1, 1, 15)
-    assert store.index["max_frequency"].tolist() == [1.0]
+    # what it is good to, not the 1 Hz of its traces
+    assert store.index["max_frequency"].tolist() == [0.5]
 
 
 @pytest.fixture
@@ -190,7 +188,8 @@ def hspec(monkeypatch):
         refuse = 0
         asked: list[dict]
 
-        def compute(self, model, **kwargs):
+        def compute(self, legacy, model, **kwargs):
+            assert not legacy and kwargs["good_to"] == 0.1
             self.asked.append(kwargs)
             if len(self.asked) <= self.refuse:
                 raise ValueError("the request needs 8e9 evaluations: lower alp")
@@ -203,7 +202,7 @@ def hspec(monkeypatch):
             return self.asked
 
     fake = Hspec()
-    monkeypatch.setattr(hspec96, "compute", fake.compute)
+    monkeypatch.setattr(hspec96.core, "_compute", fake.compute)
     return fake
 
 
@@ -274,8 +273,8 @@ def test_the_band(hspec):
     for nearest, band in ((60e3, 0.4), (20e3, 2.0 * 7800.0 / slant), (5e3, 1.25)):
         (kw,) = hspec(distances=np.linspace(nearest, 90e3, 60), **pairs)
         assert kw["max_frequency"] == pytest.approx(band)
-        assert kw["duration"] == pytest.approx(100.0 + 4.0 / band)
-        assert "lead" not in kw
+        assert kw["duration"] == 100.0
+        assert kw["lead"] is None
     (kw,) = hspec(distances=0.0, source_depths=0.0)
     assert kw["max_frequency"] == 0.5
 

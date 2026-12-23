@@ -1,7 +1,6 @@
 """
 The Green's-function store: blocks of basis traces, a block index and a
-manifest (`Store`), with `layered_block()`, `concat()` and
-`check()`.
+manifest (`Store`), with `layered_block()` and `concat()`.
 """
 
 from __future__ import annotations
@@ -110,50 +109,16 @@ def layered_block(
     lead: float,
 ) -> Patch:
     """
-    Build one block of a layered store.
+    One block of a layered store: a float32 patch with the dims `LAYERED_DIMS`.
 
-    Parameters
-    ----------
-    data : array_like
-        Displacement for a step source (m per N·m, m per N for forces):
-        shape (source depth, receiver depth, distance, component, time).
-    source_depths, receiver_depths, distances : array_like of float
-        The grid (m; depths positive down from the model's top, distance
-        horizontal), each strictly increasing.
-    components : sequence of str
-        The basis components of the data's fourth axis (see
-        `MOMENT_COMPONENTS` and `FORCE_COMPONENTS`).
-    dt : float
-        Sampling interval (s).
-    t0 : array_like of float
-        Time of each trace's first sample after the origin time (s):
-        shape (source depth, receiver depth, distance).
-    static : array_like of float
-        The value after each trace's last sample (the static
-        displacement): shape (source depth, receiver depth, distance,
-        component).
-    max_frequency : float
-        The highest frequency the traces are accurate to (Hz), at most
-        the Nyquist frequency.
-    lead : float
-        Time from each trace's first sample to the arrival its ``t0`` is
-        set by (s, e.g. two samples before P), the same for every block
-        of a store: interpolation aligns node traces on their first
-        samples, so equal leads align their arrivals.
-
-    Returns
-    -------
-    seis.Patch
-        The block: float32, with dims `LAYERED_DIMS`, ``time`` the lag
-        from ``t0`` (``0, dt, ...``), the coordinates ``t0`` and
-        ``static`` along the dimensions they depend on, and the attrs
-        ``geometry="layered"``, ``lead``, ``max_frequency``,
-        ``quantity="displacement"`` and ``source="step"``.
-
-    Raises
-    ------
-    ValueError
-        If the shapes or values do not form a block (see `check()`).
+    ``data`` is the displacement for a step source (m per N·m, m per N for
+    forces), as the grid (m, each strictly increasing) and ``components`` label
+    it, sampled every ``dt`` (s); ``t0`` the time (s after the origin) of each
+    trace's first sample and ``static`` the value after its last, along the
+    dimensions they depend on. The traces are accurate to ``max_frequency``
+    (Hz). ``lead`` (s) is the time from a trace's first sample to the arrival
+    its ``t0`` is set by. It is the same for every block of a store:
+    interpolation aligns the traces on their first samples.
     """
     values = np.array(data, dtype=np.float32)  # (a copy: the caller may write to data)
     if values.ndim != 5:
@@ -464,8 +429,8 @@ class Store:
     index and a manifest.
 
     A block is a `seis.Patch` of float32 displacement for a step source,
-    in a layered geometry (dims `LAYERED_DIMS`, built with
-    `layered_block()`) or a 3D one (dims `DIMS_3D`, one block per
+    in a layered geometry (dims ``source_depth``, ``receiver_depth``,
+    ``distance``, ``component``, ``time``) or a 3D one (one block per
     station; provisional, and may change in a later version). ``store[i]``
     is a block, ``len(store)`` their number, and a loop over the store
     gives each. A block of a store on disk is read whole each time, and
@@ -480,12 +445,11 @@ class Store:
     Parameters
     ----------
     blocks : sequence of seis.Patch
-        The blocks (see `check()` for the rules), kept as float32. As for
+        The blocks, kept as float32. As for
         any patch, the arrays they were made of must not change.
     model : pandas.DataFrame, optional
-        The model as a table, one row per layer, with the columns
-        `MODEL_COLUMNS` (``top`` m, ``vp`` and ``vs`` m/s, ``density``
-        kg/m³, ``qp``, ``qs``).
+        The model as a table, one row per layer, with the columns ``top``
+        (m), ``vp`` and ``vs`` (m/s), ``density`` (kg/m³), ``qp`` and ``qs``.
     engine : str
         The program that computed the blocks.
     engine_version : str, optional
@@ -590,13 +554,13 @@ class Store:
         """
         The store-wide metadata, read-only: ``engine``, ``engine_version``,
         ``parameters`` (JSON text), ``seis_version``, ``projection``,
-        ``conventions`` (`CONVENTIONS`) and ``store_id``.
+        ``conventions`` and ``store_id``.
         """
         return self._manifest
 
     @property
     def model(self) -> pd.DataFrame:
-        """The model as a table (`MODEL_COLUMNS`): a new DataFrame."""
+        """The model as a table: a new DataFrame."""
         return self._model.copy()
 
     @property
@@ -879,9 +843,8 @@ def concat(stores: Iterable[Store]) -> Store:
     For example a high-rate near-field store with a long-period one, or the
     stores of more stations. Where several blocks hold one grid node,
     `seis.greens.seismograms()` uses the one of the highest sampling rate.
-    The stores must share one ``lead`` (see `layered_block()`), so that
-    interpolation between their blocks aligns arrivals: compute them with
-    the same ``lead=``.
+    The stores must share one ``lead``, so that interpolation between their
+    blocks aligns arrivals: compute them with the same ``lead=``.
 
     Parameters
     ----------
@@ -954,72 +917,3 @@ def concat(stores: Iterable[Store]) -> Store:
     index = pd.concat([s._index for s in stores], ignore_index=True)
     manifest["store_id"] = _store_id(index, first._model, manifest)
     return Store._from_parts(handles, index, manifest, first._model)
-
-
-def check(store: Store) -> None:
-    """
-    Validate a store, reading every block.
-
-    Checks each block's dims, coordinates (finite and strictly
-    increasing; ``time`` from 0 at an even step), component names,
-    attributes, ``t0`` and ``static`` (their dims, finite values) and
-    values (float32, finite), that the index describes the blocks, and
-    the manifest. Layered and 3D geometries are both checked; only layered
-    stores give seismograms so far.
-
-    Parameters
-    ----------
-    store : Store
-        The store.
-
-    Raises
-    ------
-    ValueError
-        Listing every problem found.
-    """
-    if not isinstance(store, Store):
-        raise TypeError(f"check takes a Store, not {type(store).__name__}")
-    problems = []
-    rows = []
-    for i in range(len(store)):
-        where = f"block {i}"
-        block = store[i]
-        found = _block_problems(block, where)
-        problems += found
-        if found:
-            continue
-        for name in ("t0", "static"):
-            if not np.all(np.isfinite(block.get_array(name))):
-                problems.append(f"{where}: {name} must be finite")
-        if not np.all(np.isfinite(block.data)):
-            problems.append(f"{where}: values must be finite")
-        location = str(store._index["location"].iloc[i])
-        rows.append(_index_row(store._handles[i], location))
-    if not problems:
-        index = _index(rows) if rows else store._index.iloc[:0]
-        if not index.equals(store._index.reset_index(drop=True)):
-            problems.append("the index does not describe the blocks")
-    manifest = store.manifest
-    if manifest.get("conventions") != CONVENTIONS:
-        problems.append(f"conventions: must be {CONVENTIONS!r}")
-    for key in ("engine", "store_id", "seis_version"):
-        if not isinstance(manifest.get(key), str) or not manifest[key]:
-            problems.append(f"the manifest has no {key}")
-    try:
-        params = _parameters_json(manifest.get("parameters"))
-    except (TypeError, ValueError) as e:
-        problems.append(f"manifest parameters: {e}")
-        params = None
-    if (
-        params is not None
-        and not problems
-        and manifest["store_id"] != _store_id(store._index, store._model, manifest)
-    ):
-        problems.append(
-            "store_id does not match the index, model, engine and parameters"
-        )
-    if (store._index["geometry"] == "3d").any() and not isinstance(
-        manifest.get("projection"), str
-    ):
-        problems.append("a 3D store needs a projection in its manifest")
-    _raise(problems)

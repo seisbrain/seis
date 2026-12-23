@@ -25,19 +25,19 @@ A store is a sequence of blocks: `store[0]`, `len(store)` and `for block in stor
 store[0].select(source_depth=(10000.0, 10000.0), distance=(0.0, 5000.0), component="ZSS")
 ```
 
-| Keyword | Meaning |
+| Option | Meaning |
 |---|---|
-| `source_depths`, `distances` | the grid (m); `receiver_depths` defaults to `[0.0]` |
-| `sampling_rate` | Hz; a scalar, a function of distance, or `(from_distance, rate)` rows for coarser rates far away |
-| `duration` | trace length (s) after the first sample; by default each trace reaches its static displacement |
+| `source_depths`, `distances` | the grid (m); `receiver_depths` is the surface by default |
+| `sampling_rate` | Hz; a number, a function of distance, or `(from_distance, rate)` rows for coarser rates far away |
+| `duration` | how long the traces go on after the first P wave (s), given the same ways; by default until the waves have passed |
 | `components` | the basis traces to keep (default: all 15, `greens.MOMENT_COMPONENTS` and `greens.FORCE_COMPONENTS`) |
-| `max_frequency` | the top of the band the store is computed for (Hz; default a tenth of the sampling rate; what a sample means in it depends on the engine, see [About](../about/greens.qmd#conventions)) |
+| `lead` | how long before the first P wave the traces start (s) |
 
-: Engine keywords {tbl-colwidths="[25,75]"}
+: Options of every engine {tbl-colwidths="[25,75]"}
 
 ### Layered media
 
-Two engines compute stores of layered, attenuating models with the same model table, grid keywords and band limit: `greens.qseis`, Wang's reflectivity method ([Layered models (QSEIS)](qseis.qmd)), and `greens.hspec96`, Herrmann's wavenumber integration ([Layered models (hspec96)](hspec96.qmd)). With `greens.compute_for_pairs` you need no grid: it chooses one for your sources and stations ([example](hspec96.qmd#compute-a-store-for-your-stations)).
+Two engines compute stores of layered, attenuating models with the same model table and the same options, `max_frequency` besides those above: `greens.qseis`, Wang's reflectivity method ([Layered models (QSEIS)](qseis.qmd)), and `greens.hspec96`, Herrmann's wavenumber integration ([Layered models (hspec96)](hspec96.qmd)). With `greens.compute_for_pairs` you need no grid: it chooses one for your sources and stations ([example](hspec96.qmd#compute-a-store-for-your-stations)).
 
 ## Compute seismograms
 
@@ -82,23 +82,27 @@ for ax in axes[-1]:
 
 `sources` is a `greens.source(...)`, a catalog or event tables, as every program takes them (an event's moment tensor, or a nodal plane with Mw, placed and timed as the [Conventions](../about/conventions.qmd#greens-functions) say: an ISOLA or GCMT result at its centroid), or a list of them; the seismograms of all are summed. A force is `force=[east, north, up]` in N, constant or as a history sampled at `sampling_rate`. The source time function is `"step"` (the default), `"triangle"`, `"boxcar"` or `"brune"` with a `duration`, or a moment-rate array of unit area with its `sampling_rate`.
 
-| Keyword | Meaning |
+| Option | Meaning |
 |---|---|
 | `quantity` | `"displacement"` (m, default), `"velocity"` or `"acceleration"` |
 | `components` | `"ZNE"` (default) or `"ZRT"` (R away from the source) |
 | `sampling_rate` | output rate (Hz), needed where the traces used have several; those at other rates are resampled |
-| `interpolation` | `"linear"` (default) between grid nodes, or `"nearest"` |
-| `max_frequency` | the highest frequency (Hz) that you use the seismograms to: the two warnings below are then about the band below it. Nothing is filtered |
 | `receiver_depth` | depth of every receiver below the model's top (m); from the station's elevation and burial depth by default |
 | `datum` | elevation of the model's top (m above sea level); each station's ground by default, so the model hangs below every station and a source's store depth is its depth plus the station's elevation |
+| `settings` | rarely needed ([below](#settings)) |
 
-: Seismogram keywords {tbl-colwidths="[25,75]"}
+: Options of `seismograms` {tbl-colwidths="[25,75]"}
 
-A `seis.warnings.RiskySettingWarning` has one of two reasons. The grid is too coarse for linear interpolation: its nodes are more than a tenth of an S wavelength apart at the store's `max_frequency`, or at the inverse of the shortest source duration if that is lower. Use a finer grid, `interpolation="nearest"`, or a longer source time function; if you filter the seismograms, give the highest frequency you keep as `max_frequency`. Or a source time function is too short for the store (a triangle or boxcar below 2/`max_frequency`, others below 1/`max_frequency`), so the seismograms hold frequencies the store does not.
+A `seis.warnings.RiskySettingWarning` has one of two reasons:
+
+- **The grid is too coarse** to interpolate in: its nodes are more than a tenth of an S wavelength apart at the store's `max_frequency`, or at the inverse of the shortest source duration if that is lower. Compute the store with more distances and depths, or with the `max_frequency` that you filter to.
+- **A source time function is too short** for the store (a triangle or boxcar below 2/`max_frequency`, others below 1/`max_frequency`), so the seismograms lack frequencies that the source has. Filter them to the store's band, or compute it to a higher `max_frequency`.
+
+A source less than 8 km deep needs closer distances than that at low frequencies, in proportion to its depth and down to a third, as its surface waves change faster with distance; [`compute_for_pairs`](hspec96.qmd#compute-a-store-for-your-stations) does it for you.
 
 ## Invert for a moment tensor
 
-`greens.basis_seismograms` gives the seismograms of each moment-tensor element (and force component) for unit sources: the columns of the design matrix of a linear inversion. The result is a patch, and a source's seismograms are the sum over its elements.
+`greens.basis_seismograms` gives the seismograms of each moment-tensor element (and force component) for unit sources: the columns of the design matrix of a linear inversion. The result is a patch, and a source's seismograms are the sum over its elements. Give the source time function here: that of a `greens.source` that says where the source is isn't used.
 
 ```{python}
 basis = greens.basis_seismograms(
@@ -133,4 +137,15 @@ near = stored.select(distance=(0.0, 5000.0), source_depth=(9000.0, 11000.0))
 near.index[["source_depth_min", "source_depth_max", "distance_min", "distance_max", "shape"]]
 ```
 
-`select` takes ranges, `(n, 2)` arrays of ranges, and patterns for the text columns of `store.index`; `greens.concat` joins stores of one model, `store.to_xarray()` merges blocks of one grid into one `xarray.DataArray` (`pip install xarray`), and `greens.check` validates a store.
+`select` takes ranges, `(n, 2)` arrays of ranges, and patterns for the text columns of `store.index`; `greens.concat` joins stores of one model, `store.to_xarray()` merges blocks of one grid into one `xarray.DataArray` (`pip install xarray`).
+
+## Settings {#settings}
+
+The parameters of `settings=` of `greens.seismograms`, and of `greens.basis_seismograms` the first. `greens.SETTINGS` has the defaults.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `interpolation` | linear | `"linear"` between the nodes of the store, or `"nearest"`, for sources and stations at its nodes. |
+| `channel_prefix` | XX | The band and instrument codes of the channels: `"HH"` gives `HHZ`, `HHN`, `HHE`. |
+
+: Seismograms {tbl-colwidths="[20,12,68]"}

@@ -1,11 +1,12 @@
 """
-Synthetic seismograms from a layered store: `seismograms()`,
-`basis_seismograms()` and their ``_arrays`` layers.
+Synthetic seismograms from a layered store: `seismograms()` and
+`basis_seismograms()`.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from functools import partial
 
 import numpy as np
@@ -15,9 +16,8 @@ from seis._patch import Patch, Spool, get_coord
 from seis._patch._convert import recorded
 from seis.citations import cite
 from seis.core import _warn
-from seis.core._checks import positive
 from seis.core._lanes import MOTION
-from seis.core._params import Defaults
+from seis.core._params import Defaults, check_settings
 from seis.core.times import from_seconds, seconds_since
 from seis.greens._source import (
     FORCE_ELEMENTS,
@@ -38,15 +38,13 @@ from seis.greens._store import (
 )
 from seis.warnings import RiskySettingWarning
 
-DEFAULTS = Defaults(
-    {
-        "quantity": "displacement",
-        "components": "ZNE",
-        "interpolation": "linear",
-        "channel_prefix": "XX",
-    }
-)
-"""The defaults of `seismograms` and `seismograms_arrays` keywords left None."""
+SETTINGS = Defaults({"interpolation": "linear", "channel_prefix": "XX"})
+"""
+The ``settings`` of `seismograms()` and `basis_seismograms()` and their defaults:
+``interpolation`` between the nodes of the store, ``"linear"`` or
+``"nearest"``, and ``channel_prefix``, the band and instrument codes of the
+channels (of `seismograms()` alone).
+"""
 
 _SLOTS = {name: i for i, name in enumerate(MOMENT_COMPONENTS + FORCE_COMPONENTS)}
 _ELEMENTS = TENSOR_ELEMENTS + FORCE_ELEMENTS
@@ -69,11 +67,9 @@ def _greens():
     return greens
 
 
-def _option(name: str, value, allowed) -> str:
-    value = DEFAULTS[name] if value is None else value
+def _option(name: str, value, allowed) -> None:
     if value not in allowed:
         raise ValueError(f"{name}: must be one of {tuple(allowed)}, got {value!r}")
-    return value
 
 
 # ----------------------------------------------------------- node lookup
@@ -287,8 +283,8 @@ def _max_frequency(plan: _Plan, used) -> float:
 
 
 def _warn_short(sources: list[Source], fmax: float, dt: float, highest: float) -> None:
-    """`RiskySettingWarning`s for a store to ``fmax`` and seismograms used to
-    ``highest`` (Hz)."""
+    """`RiskySettingWarning`s for a store to ``fmax`` (Hz) and seismograms used
+    to ``highest``."""
     fine = [
         s
         for s in sources
@@ -315,8 +311,8 @@ def _warn_short(sources: list[Source], fmax: float, dt: float, highest: float) -
             f"{len(short)} source time functions (shortest {shortest:.6g} s) are too "
             f"short for the store's max_frequency ({fmax:.6g} Hz): below "
             f"{2.0 / fmax:.6g} s for a triangle or a boxcar, {1.0 / fmax:.6g} s for "
-            "others, the seismograms hold frequencies the store does not; if you "
-            "filter those out, give max_frequency=, the highest you use",
+            "others, the seismograms lack frequencies that these sources have: "
+            "filter them to that band, or compute the store with a higher one",
         )
 
 
@@ -362,9 +358,8 @@ def _warn_coarse(
             RiskySettingWarning,
             f"linear interpolation between grid nodes {worst:.6g} m apart, more than "
             f"a tenth of the shortest S wavelength ({tenth:.6g} m at "
-            f"{fmax:.6g} Hz): the seismograms are approximate; use a finer store "
-            "or interpolation='nearest', or if you filter them, give max_frequency=, "
-            "the highest you use",
+            f"{fmax:.6g} Hz): the seismograms are approximate; compute the store "
+            "with more depths and distances, or with the max_frequency that you use",
         )
 
 
@@ -453,11 +448,12 @@ def _run(
     start: np.ndarray | None = None,
     n: int | None = None,
     check_components: bool = True,
-    max_frequency: float | None = None,
+    highest: float | None = None,
 ):
     """Seismograms of pair rows (``source``, ``origin`` s, ``source_depth``,
     ``receiver_depth``, ``distance``, ``azimuth``, ``back_azimuth``) summed
-    by ``groups`` (offsets into the rows, which are in group order)."""
+    by ``groups`` (offsets into the rows, which are in group order), used to
+    ``highest`` (Hz; None: the whole band of the store)."""
     points = np.column_stack(
         [rows["source_depth"], rows["receiver_depth"], rows["distance"]]
     ).astype(np.float64)
@@ -468,15 +464,15 @@ def _run(
     sets, corner_set, corner_node, dt, used = plan.node_sets(dt_out)
     if check_components:
         _check_components(plan, used, sources)
-    highest = math.inf
-    if max_frequency is not None:
-        highest = positive("max_frequency", max_frequency)
-        if highest > (held := _max_frequency(plan, used)) * (1 + 1e-9):
-            raise ValueError(
-                f"store: holds frequencies up to {held:g} Hz, and up to {highest:g} Hz "
-                "are used; compute it with a higher max_frequency, or use lower ones"
-            )
-    _warn_short(sources, _max_frequency(plan, used), dt, highest)
+    held = _max_frequency(plan, used)
+    if highest is None:
+        highest = math.inf
+    elif highest > held * (1 + 1e-9):
+        raise ValueError(
+            f"store: holds frequencies up to {held:g} Hz, and up to {highest:g} Hz "
+            "are used; compute it with a higher max_frequency, or use lower ones"
+        )
+    _warn_short(sources, held, dt, highest)
     _warn_coarse(plan, used, sources, interpolation, highest)
     terms = _terms(sources, dt, quantity)
     n_groups = len(groups) - 1
@@ -551,29 +547,32 @@ def _geometry(sources: list[Source], table: pd.DataFrame):
     return dist, az, baz  # (station, source)
 
 
+def _settings(settings, unused=(), given="") -> dict:
+    """`SETTINGS` with those given."""
+    out = SETTINGS | check_settings(settings, SETTINGS, unused, given)
+    _option("interpolation", out["interpolation"], ("linear", "nearest"))
+    return out
+
+
 @cite("brune1970")
 def seismograms(
     store: Store,
     sources,
     stations,
     *,
-    quantity: str | None = None,
-    components: str | None = None,
+    quantity: str = "displacement",
+    components: str = "ZNE",
     sampling_rate: float | None = None,
-    interpolation: str | None = None,
-    max_frequency: float | None = None,
     receiver_depth: float | None = None,
     datum: float | None = None,
-    channel_prefix: str | None = None,
+    settings: Mapping | None = None,
 ) -> Spool:
     """
     Compute synthetic seismograms from a layered store.
 
     Each source's contribution at each station is interpolated from the
-    store's basis traces (aligned on their first samples), combined for
-    its moment tensor and force at the source-station azimuth, convolved
-    with its source time function and rotated; the contributions of all
-    sources are summed.
+    store's basis traces, combined for its moment tensor and force, convolved
+    with its source time function and rotated; those of all sources are summed.
 
     Parameters
     ----------
@@ -582,50 +581,35 @@ def seismograms(
     sources : Source, Catalog, EventTables or list
         A `seis.greens.source()`; events, as every program takes them (event
         tables, a seis or ObsPy ``Catalog`` or ``Event``); or a list of
-        either. The seismograms of all are summed. An event's source is its
-        moment tensor, or its nodal plane with the scalar moment or Mw, at
-        the origin its moment tensor was computed at, else its reference
-        origin, timed as
+        either. An event's source is its moment tensor, or its nodal plane
+        with the scalar moment or Mw, at the origin its moment tensor was
+        computed at, else its reference origin, timed as
         [Conventions](../about/conventions.qmd#greens-functions) say.
     stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         Anything `seis.core.stations.channel_table()` reads; one output per
         network and station, at its first channel's position.
-    quantity : str, optional
-        ``"displacement"`` (m, the default), ``"velocity"`` (m/s) or
-        ``"acceleration"`` (m/s²), the store's traces convolved with the
-        derivatives of the source time function; for a step source,
-        central differences of the displacement.
-    components : str, optional
-        ``"ZNE"`` (the default) or ``"ZRT"`` (R away from the first
-        source, T 90° clockwise from R seen from above, as ObsPy's
-        ``rotate("NE->RT")``).
+    quantity : str, default "displacement"
+        ``"displacement"`` (m), ``"velocity"`` (m/s) or ``"acceleration"``
+        (m/s²).
+    components : str, default "ZNE"
+        ``"ZNE"`` or ``"ZRT"`` (R away from the first source, T 90°
+        clockwise from R seen from above, as ObsPy's ``rotate("NE->RT")``).
     sampling_rate : float, optional
         Output rate (Hz); that of the store's traces if None. Needed where
         the traces used have several rates. Traces at other rates are
-        resampled first (low-passed at 0.45 times the new rate, zero phase,
-        and interpolated, Lanczos a = 20).
-    interpolation : str, optional
-        ``"linear"`` (the default) in source depth, receiver depth and
-        distance, or ``"nearest"``.
-    max_frequency : float, optional
-        The highest frequency (Hz) that you use the seismograms to, at most
-        the store's; the warnings are about the band below it. Nothing is
-        filtered. If None, they are about the whole band of the store.
+        resampled first.
     receiver_depth : float, optional
         Depth of every receiver below the model's top (m); if None, from
         the station's elevation and burial depth (0 where missing, with an
-        `AdjustedWarning` for elevations):
-        ``top - (elevation - depth)``.
+        `AdjustedWarning` for elevations).
     datum : float, optional
         Elevation of the model's top, the free surface (m above sea
         level). If None, each station's ground (its elevation): every
-        source-station pair then sees the model below that station, the
-        source ``depth + elevation`` below its top. Source depths are
-        below sea level (seis's datum), so a store's source depth is
-        ``depth + top``.
-    channel_prefix : str, optional
-        Band and instrument codes of the channels (``"XX"`` by default:
-        ``XXZ``, ``XXN``, ``XXE``).
+        source-station pair then sees the model below that station. Source
+        depths are below sea level, so a store's source depth is ``depth +
+        datum``.
+    settings : dict, optional
+        ``interpolation`` and ``channel_prefix``: see `SETTINGS`.
 
     Returns
     -------
@@ -647,10 +631,10 @@ def seismograms(
     Warns
     -----
     RiskySettingWarning
-        Linear interpolation between nodes far apart for the frequencies.
-        A triangle or boxcar shorter than 2 periods of the store's highest
-        frequency, or another source time function shorter than 1, unless
-        ``max_frequency`` says that you use lower frequencies only.
+        Linear interpolation between nodes more than a tenth of the
+        shortest S wavelength apart. A triangle or boxcar shorter than 2
+        periods of the store's highest frequency, or another source time
+        function shorter than 1.
 
     Examples
     --------
@@ -673,11 +657,12 @@ def seismograms(
     )
     spool = greens.seismograms(store, src, stations, quantity="velocity")
     ```
+
+    More in the [guide](../user-guide/greens.qmd#compute-seismograms).
     """
-    quantity = _option("quantity", quantity, MOTION)
-    components = _option("components", components, ("ZNE", "ZRT"))
-    interpolation = _option("interpolation", interpolation, ("linear", "nearest"))
-    prefix = DEFAULTS["channel_prefix"] if channel_prefix is None else channel_prefix
+    interpolation, prefix = _settings(settings).values()
+    _option("quantity", quantity, MOTION)
+    _option("components", components, ("ZNE", "ZRT"))
     if not isinstance(prefix, str) or len(prefix) != 2:
         raise ValueError(f"channel_prefix: must be 2 characters, got {prefix!r}")
     srcs = as_sources(sources)
@@ -708,7 +693,6 @@ def seismograms(
         quantity=quantity,
         sampling_rate=sampling_rate,
         interpolation=interpolation,
-        max_frequency=max_frequency,
     )
     step = 1.0 / out["sampling_rate"]
     starts = from_seconds(out["start"], reference)
@@ -734,163 +718,6 @@ def _array(value, name: str, n: int | None = None) -> np.ndarray:
     if not np.all(np.isfinite(arr)):
         raise ValueError(f"{name}: must be finite")
     return arr if n is None else np.broadcast_to(arr, (n,))
-
-
-def _vectors(value, name: str, width: int) -> np.ndarray | None:
-    """``value`` as one row of ``width`` or ``(n, width)`` rows."""
-    if value is None:
-        return None
-    arr = np.asarray(value, dtype=np.float64)
-    if arr.ndim not in (1, 2) or arr.shape[-1] != width:
-        raise ValueError(
-            f"{name}: must have {width} values, or one row of {width} per row, "
-            f"not shape {arr.shape}"
-        )
-    return arr
-
-
-@cite("brune1970")
-def seismograms_arrays(
-    store: Store,
-    *,
-    source_depth,
-    receiver_depth,
-    distance,
-    azimuth,
-    back_azimuth=None,
-    origin_time=None,
-    moment_tensor=None,
-    force=None,
-    group=None,
-    source_time_function=None,
-    duration: float | None = None,
-    stf_sampling_rate: float | None = None,
-    quantity: str | None = None,
-    components: str | None = None,
-    sampling_rate: float | None = None,
-    interpolation: str | None = None,
-    max_frequency: float | None = None,
-) -> dict:
-    """
-    Compute synthetic seismograms of source-receiver rows from a layered
-    store, as arrays.
-
-    Each row is one source seen at one receiver; rows of one ``group``
-    are summed into one output.
-
-    Parameters
-    ----------
-    store : Store
-        A layered store.
-    source_depth, receiver_depth, distance : array_like of float
-        Per row (or one for all): depths (m, positive down) and horizontal
-        distance (m).
-    azimuth : array_like of float
-        Azimuth from the source to the receiver (degrees clockwise from
-        north).
-    back_azimuth : array_like of float, optional
-        Back azimuth at the receiver (degrees); ``azimuth + 180`` if None.
-    origin_time : array_like of float, optional
-        Origin time of each row's source (s, any clock); 0 if None.
-    moment_tensor : array_like, optional
-        (rows, 6) or (6,): N·m, in QuakeML's r, t, p order Mrr, Mtt, Mpp,
-        Mrt, Mrp, Mtp, with r up, t south, p east
-        ([Conventions](../about/conventions.qmd#moment-tensors-and-forces)).
-    force : array_like, optional
-        (rows, 3) or (3,): N, east, north, up.
-    group : array_like of int, optional
-        The output of each row; each row its own if None.
-    source_time_function, duration, stf_sampling_rate : optional
-        The source time function of every row, as for
-        `seis.greens.source()`: ``duration`` in s, ``stf_sampling_rate``
-        (its ``sampling_rate``) in Hz.
-    quantity, components, sampling_rate, interpolation, max_frequency : optional
-        As for `seismograms()` (``components="ZRT"`` rotates each group for
-        the back azimuth of its first row).
-
-    Returns
-    -------
-    dict
-        ``data`` (group, component, time; float64, shorter outputs
-        extended with their final value), ``start`` (time of each group's
-        first sample, s, on the clock of ``origin_time``), ``n`` (samples
-        of each group, int64), ``group`` (the group labels, sorted),
-        ``sampling_rate`` (Hz) and ``components`` (str).
-    """
-    quantity = _option("quantity", quantity, MOTION)
-    components = _option("components", components, ("ZNE", "ZRT"))
-    interpolation = _option("interpolation", interpolation, ("linear", "nearest"))
-    if moment_tensor is None and force is None:
-        raise ValueError("give a moment_tensor, a force or both")
-    m_rows = _vectors(moment_tensor, "moment_tensor", 6)
-    f_rows = _vectors(force, "force", 3)
-    per_row = [source_depth, receiver_depth, distance, azimuth]
-    per_row += [v for v in (back_azimuth, origin_time, group) if v is not None]
-    lengths = [len(np.atleast_1d(v)) for v in per_row]
-    lengths += [len(v) for v in (m_rows, f_rows) if v is not None and v.ndim == 2]
-    n = max(lengths)
-    sd = _array(source_depth, "source_depth", n)
-    rd = _array(receiver_depth, "receiver_depth", n)
-    dist = _array(distance, "distance", n)
-    az = _array(azimuth, "azimuth", n)
-    baz = (
-        az + 180.0 if back_azimuth is None else _array(back_azimuth, "back_azimuth", n)
-    )
-    origin = (
-        np.zeros(n) if origin_time is None else _array(origin_time, "origin_time", n)
-    )
-    try:
-        mt = None if m_rows is None else np.broadcast_to(m_rows, (n, 6))
-        f = None if f_rows is None else np.broadcast_to(f_rows, (n, 3))
-    except ValueError:
-        raise ValueError(
-            "moment_tensor and force need one row, or one row per row"
-        ) from None
-    labels = np.arange(n) if group is None else np.asarray(group)
-    if labels.shape != (n,):
-        raise ValueError("group: must have one value per row")
-    unique, inverse = np.unique(labels, return_inverse=True)
-    order = np.argsort(inverse, kind="stable")
-    sources = [
-        _row_source(
-            None if mt is None else mt[i],
-            None if f is None else f[i],
-            source_time_function,
-            duration,
-            stf_sampling_rate,
-        )
-        for i in order
-    ]
-    rows = {
-        "source": np.arange(n),
-        "origin": origin[order],
-        "source_depth": sd[order],
-        "receiver_depth": rd[order],
-        "distance": dist[order],
-        "azimuth": az[order],
-        "back_azimuth": baz[order],
-    }
-    counts = np.bincount(inverse, minlength=len(unique))
-    offsets = np.concatenate([[0], np.cumsum(counts)])
-    rotate = (
-        baz[order][offsets[:-1]]
-        if components == "ZRT"
-        else np.full(len(unique), np.nan)
-    )
-    out = _run(
-        store,
-        sources,
-        rows,
-        offsets,
-        rotate,
-        quantity=quantity,
-        sampling_rate=sampling_rate,
-        interpolation=interpolation,
-        max_frequency=max_frequency,
-    )
-    out["group"] = unique
-    out["components"] = components
-    return out
 
 
 def _row_source(mt, force, stf, duration, sampling_rate) -> Source:
@@ -935,8 +762,7 @@ def _unit(element: str, stf, duration, sampling_rate) -> Source:
     )
 
 
-@cite("brune1970")
-def basis_seismograms_arrays(
+def basis_arrays(
     store: Store,
     *,
     source_depth,
@@ -947,58 +773,34 @@ def basis_seismograms_arrays(
     elements=None,
     source_time_function=None,
     duration: float | None = None,
-    stf_sampling_rate: float | None = None,
-    quantity: str | None = None,
-    components: str | None = None,
+    source_sampling_rate: float | None = None,
+    quantity: str = "displacement",
+    components: str = "ZNE",
     sampling_rate: float | None = None,
-    interpolation: str | None = None,
-    max_frequency: float | None = None,
+    interpolation: str = "linear",
+    highest: float | None = None,
     start=None,
     npts: int | None = None,
 ) -> dict:
     """
-    Compute the seismograms of unit moment-tensor and force elements at
-    receivers, as arrays: the design matrix of a moment-tensor inversion.
+    `basis_seismograms()` at receivers, whose depths below the model's top and
+    distance (m), azimuth from the source and ``back_azimuth`` (degrees;
+    ``azimuth + 180`` if None) are arrays, or one for all.
 
-    Parameters
-    ----------
-    store : Store
-        A layered store.
-    source_depth, receiver_depth, distance, azimuth : array_like of float
-        Per receiver (or one for all): source and receiver depths below
-        the model's top and distance (m), azimuth from the source
-        (degrees).
-    back_azimuth : array_like of float, optional
-        At each receiver (degrees); ``azimuth + 180`` if None.
-    elements : sequence of str, optional
-        Of ``Mrr Mtt Mpp Mrt Mrp Mtp`` (1 N·m each, QuakeML's r, t, p order) and
-        ``Fe Fn Fz`` (1 N east, north, up); those the store has components
-        for if None.
-    source_time_function, duration, stf_sampling_rate : optional
-        The elements' source time function, as for `seismograms_arrays()`
-        (``duration`` in s, ``stf_sampling_rate`` in Hz): a step at the
-        origin time by default.
-    quantity, components, sampling_rate, interpolation, max_frequency : optional
-        As for `seismograms()`.
-    start : float or array_like of float, optional
-        Per receiver (or one for all): the time of the first sample after
-        the origin time (s), so that several calls share one time axis
-        (zero before the store's traces begin, their final value after
-        they end); the store trace's own start if None.
-    npts : int, optional
-        Samples per receiver; as many as the longest trace if None.
+    ``highest`` is the highest frequency (Hz) the seismograms are used to: a
+    store without it is an error, and warnings are about the band below it.
+    ``start`` is the time of the first sample after the origin time (s) of each
+    receiver, so that several calls share one time axis (zero before the
+    store's traces begin, their final value after they end), and ``npts`` the
+    samples; the store trace's own if None.
 
-    Returns
-    -------
-    dict
-        ``data`` (receiver, component, element, time; every receiver as
-        long as the longest, extended with its final values), ``t0`` (time
-        of each receiver's first sample after the origin time, s),
-        ``elements``, ``components`` and ``sampling_rate``.
+    Returns ``data`` (receiver, component, element, time; every receiver as
+    long as the longest, extended with its final values), ``t0`` (time of each
+    receiver's first sample after the origin time, s), ``elements``,
+    ``components`` and ``sampling_rate``.
     """
-    quantity = _option("quantity", quantity, MOTION)
-    components = _option("components", components, ("ZNE", "ZRT"))
-    interpolation = _option("interpolation", interpolation, ("linear", "nearest"))
+    _option("quantity", quantity, MOTION)
+    _option("components", components, ("ZNE", "ZRT"))
     per_receiver = (source_depth, receiver_depth, distance, azimuth)
     n = max(len(np.atleast_1d(v)) for v in per_receiver)
     sd = _array(source_depth, "source_depth", n)
@@ -1015,7 +817,7 @@ def basis_seismograms_arrays(
     if not wanted:
         raise ValueError("the store has neither moment-tensor nor force components")
     sources = [
-        _unit(e, source_time_function, duration, stf_sampling_rate) for e in wanted
+        _unit(e, source_time_function, duration, source_sampling_rate) for e in wanted
     ]
     ne = len(sources)
     # Pair (receiver r, element e) is row r * ne + e, its own group.
@@ -1042,7 +844,7 @@ def basis_seismograms_arrays(
         interpolation=interpolation,
         start=None if start is None else np.repeat(_array(start, "start", n), ne),
         n=None if npts is None else int(npts),
-        max_frequency=max_frequency,
+        highest=highest,
     )
     start = out["start"].reshape(n, ne)[:, 0]
     data = out["data"].reshape(n, ne, 3, -1).transpose(0, 2, 1, 3)
@@ -1064,14 +866,13 @@ def basis_seismograms(
     elements=None,
     source_time_function=None,
     duration: float | None = None,
-    stf_sampling_rate: float | None = None,
-    quantity: str | None = None,
-    components: str | None = None,
+    source_sampling_rate: float | None = None,
+    quantity: str = "displacement",
+    components: str = "ZNE",
     sampling_rate: float | None = None,
-    interpolation: str | None = None,
-    max_frequency: float | None = None,
     receiver_depth: float | None = None,
     datum: float | None = None,
+    settings: Mapping | None = None,
 ) -> Patch:
     """
     Compute the seismograms of unit moment-tensor and force elements at
@@ -1083,7 +884,7 @@ def basis_seismograms(
         A layered store.
     location : Source, Event, EventTables or tuple
         Where the source is: a `seis.greens.source()` (its position, depth
-        and origin time); one event, as `seismograms()` takes them (its
+        and origin time alone, not its source time function); one event, as `seismograms()` takes them (its
         origin as there, the source time function timed as
         [Conventions](../about/conventions.qmd#greens-functions) say); or
         ``(latitude, longitude, depth)`` (degrees, m) with the origin time
@@ -1097,15 +898,19 @@ def basis_seismograms(
     source_time_function : str or array_like, optional
         ``"step"`` (the default), ``"triangle"``, ``"boxcar"`` or
         ``"brune"`` with a `duration` (s), or a moment-rate array of unit
-        area sampled at `stf_sampling_rate` (Hz), as `seis.greens.source()`.
-    duration, stf_sampling_rate : float, optional
+        area sampled at `source_sampling_rate` (Hz), as `seis.greens.source()`.
+    duration, source_sampling_rate : float, optional
         Duration of a named shape (s) and sampling rate of an array (Hz);
         see `source_time_function`.
-    quantity, components, sampling_rate, interpolation, max_frequency : optional
+    quantity, components : str
         As for `seismograms()`.
+    sampling_rate : float, optional
+        Output rate (Hz), as for `seismograms()`.
     receiver_depth, datum : float, optional
         Receiver depth below the model's top and the top's elevation (m),
         as for `seismograms()`.
+    settings : dict, optional
+        ``{"interpolation": "nearest"}``: see `SETTINGS`.
 
     Returns
     -------
@@ -1118,7 +923,27 @@ def basis_seismograms(
         and ``sampling_rate``. A source's seismograms are
         ``np.einsum("scet,e->sct", basis.data, m)`` with ``m`` the elements'
         values.
+
+    Examples
+    --------
+    ```python
+    import pandas as pd
+    from seis import greens
+
+    store = greens.wholespace.compute(
+        vp=6000.0, vs=3464.0, density=2700.0, source_depths=[5000.0],
+        distances=range(0, 10001, 50), sampling_rate=20.0,
+    )
+    stations = pd.DataFrame({"network": "XX", "station": ["A", "B"],
+                             "latitude": [0.02, 0.0], "longitude": [0.0, 0.05],
+                             "elevation": 0.0})
+    basis = greens.basis_seismograms(store, (0.0, 0.0, 5000.0), stations)
+    ```
+
+    More in the [guide](../user-guide/greens.qmd#invert-for-a-moment-tensor).
     """
+    unused = ["channel_prefix"]
+    interpolation = _settings(settings, unused, "basis_seismograms()")["interpolation"]
     if isinstance(location, Source):
         src = location
     elif isinstance(location, tuple):
@@ -1136,11 +961,11 @@ def basis_seismograms(
             moment_tensor=np.zeros(6),
             source_time_function=source_time_function,
             duration=duration,
-            sampling_rate=stf_sampling_rate,
+            sampling_rate=source_sampling_rate,
         )
     table, top, rdepth = _stations(stations, receiver_depth, datum)
     dist, az, baz = _geometry([src], table)
-    out = basis_seismograms_arrays(
+    out = basis_arrays(
         store,
         source_depth=src.depth + top,
         receiver_depth=rdepth,
@@ -1150,12 +975,11 @@ def basis_seismograms(
         elements=elements,
         source_time_function=source_time_function,
         duration=duration,
-        stf_sampling_rate=stf_sampling_rate,
+        source_sampling_rate=source_sampling_rate,
         quantity=quantity,
         components=components,
         sampling_rate=sampling_rate,
         interpolation=interpolation,
-        max_frequency=max_frequency,
     )
     ids = [
         f"{r.network}.{r.station}.{r.location}" for r in table.itertuples(index=False)
@@ -1173,7 +997,7 @@ def basis_seismograms(
         dims=("station", "component", "element", "time"),
         attrs={
             "origin_time": str(src.time),
-            "quantity": _option("quantity", quantity, MOTION),
+            "quantity": quantity,
             "sampling_rate": float(out["sampling_rate"]),
         },
     )
@@ -1189,7 +1013,7 @@ def point_traces(
     sampling_rate,
 ) -> Patch:
     """`Store.traces()`."""
-    method = _option("interpolation", interpolation, ("linear", "nearest"))
+    _option("interpolation", interpolation, ("linear", "nearest"))
     if receiver_depth is None:
         depths = np.unique(store._index[["receiver_depth_min", "receiver_depth_max"]])
         if len(depths) != 1:
@@ -1198,7 +1022,7 @@ def point_traces(
             )
         receiver_depth = float(depths[0])
     point = np.array([[float(source_depth), float(receiver_depth), float(distance)]])
-    plan = _Plan(store, point, method)
+    plan = _Plan(store, point, interpolation)
     dt_out = None if sampling_rate is None else 1.0 / _rate(sampling_rate)
     sets, corner_set, corner_node, dt, _ = plan.node_sets(dt_out)
     out = _greens().interpolate(sets, corner_set, corner_node, plan.weight, dt)

@@ -98,7 +98,7 @@ def earthquakes(model):
         source_depths=[6e3, 18e3],
         distances=[200e3, 400e3, 600e3],
         sampling_rate=1.0,
-        duration=500.0,
+        duration=480.0,
         max_frequency=0.2,
     )
     rng, patches, events = np.random.default_rng(3), [], []

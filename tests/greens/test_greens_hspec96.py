@@ -3,12 +3,15 @@ Python API and its binding (zero copy, fuzzing, thread counts)."""
 
 from __future__ import annotations
 
+import json
 import sys
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
+from greens_helpers import hspec96_arrays
 from seis._seis import hspec96 as _hspec96
 from seis._seis.common import _data_address
 from shared import Draws, layers_dataset, run_fuzz, run_with_threads, slow
@@ -18,6 +21,8 @@ from seis import greens
 from seis import io as sio
 from seis.core.velocity import layered_model, layered_to_grid
 from seis.greens import hspec96
+from seis.greens._engine import LEAD_PERIODS
+from seis.greens._store import MODEL_COLUMNS
 from seis.test import assert_runs_on_seis_pool
 from seis.warnings import RiskySettingWarning
 
@@ -103,8 +108,8 @@ def test_matches_the_whole_space(source_depth, receiver_depth, distance):
     ours = hspec96.compute(
         whole_space_model(),
         duration=12.0,
-        top_boundary="halfspace",
         lead=float(exact.attrs["lead"]) + 1.0,
+        settings={"top_boundary": "halfspace"},
         **kw,
     )[0]
     n = int(12.0 * rate)
@@ -127,7 +132,7 @@ def test_store_blocks_and_manifest():
         source_depths=[5000.0, 8000.0],
         distances=[5000.0, 10000.0, 30000.0],
         sampling_rate=[(0.0, 10.0), (20000.0, 5.0)],
-        duration=[(0.0, 15.0), (20000.0, 25.0)],
+        duration=[(0.0, 11.8), (20000.0, 21.8)],
         components=["ZSS", "THF"],
     )
     blocks = list(store)
@@ -142,10 +147,9 @@ def test_store_blocks_and_manifest():
     manifest = store.manifest
     assert manifest["engine"] == "hspec96"
     pd.testing.assert_frame_equal(store.model, crust())
-    import json
-
     params = json.loads(manifest["parameters"])
-    assert params["reduction_velocity"] is None and params["alp"] == 2.5
+    assert params["vred"] is None and params["alp"] == 2.5
+    assert params["legacy"] is False
     assert [b["sampling_rate"] for b in params["blocks"]] == [10.0, 5.0]
     assert all(b["xleng"] > 2 * 30000.0 for b in params["blocks"])
 
@@ -181,7 +185,7 @@ def test_the_default_traces_hold_the_waves(engine):
     kw |= dict(max_frequency=0.2, components=greens.MOMENT_COMPONENTS)
     default, long = (
         np.diff(engine.compute(model, duration=t, **kw)[0].data[0, 0, 0])
-        for t in (None, 50.0)
+        for t in (None, 30.0)
     )
     peak = np.abs(long).max()
     assert np.abs(default[:, -1]).max() < 0.1 * peak
@@ -197,22 +201,23 @@ def test_a_lead_or_a_duration_too_short(engine):
         max_frequency=0.1,
         components=["ZEX"],
     )
-    with pytest.raises(ValueError, match=r"30 s hold no wave.*40 s before.*add these"):
-        engine.compute(crust(), duration=30.0, **kw)
     with pytest.raises(ValueError, match=r"lead|max_frequency \(10"):
         engine.compute(crust(), duration=30.0, lead=5.0, **kw)
-    (block,) = engine.compute(crust(), duration=30.0, lead=10.0, **kw)
-    assert block.attrs["lead"] == 10.0
+    with pytest.raises(ValueError, match="duration: must be finite and positive"):
+        engine.compute(crust(), duration=-1.0, **kw)
+    # the duration counts from the P wave, however long the lead
+    for lead in (10.0, 40.0):
+        (block,) = engine.compute(crust(), duration=30.0, lead=lead, **kw)
+        assert block.attrs["lead"] == lead and block.shape[-1] == lead + 31
 
 
-def test_a_duration_too_short_with_a_reduction_velocity():
-    """The traces start 40 s before the origin time, 50 s before the P wave."""
-    kw = dict(source_depths=[8e3], distances=[60e3], reduction_velocity=np.inf)
+def test_a_duration_with_a_reduction_velocity():
+    """The traces start 40 s before the origin time and go on for the duration
+    after the P wave, 10 s after it."""
+    kw = dict(source_depths=[8e3], distances=[60e3], settings={"vred": np.inf})
     kw |= dict(sampling_rate=1.0, max_frequency=0.1, components=["ZEX"])
-    for duration in (30.0, 45.0):
-        with pytest.raises(ValueError, match=r"hold no wave.* 5\d\.\d+ s before"):
-            hspec96.compute(crust(), duration=duration, **kw)
-    assert hspec96.compute(crust(), duration=80.0, **kw)[0].shape[-1] == 81
+    (block,) = hspec96.compute(crust(), duration=30.0, **kw)
+    assert block.get_array("t0").item() == -40.0 and block.shape[-1] == 81
 
 
 def test_inf_parameters_are_kept_as_text_and_default_duration():
@@ -221,13 +226,11 @@ def test_inf_parameters_are_kept_as_text_and_default_duration():
         source_depths=[8000.0],
         distances=[10000.0],
         sampling_rate=4.0,
-        reduction_velocity=np.inf,
         components=["ZEX"],
+        settings={"vred": np.inf},
     )
-    import json
-
     params = json.loads(store.manifest["parameters"])
-    assert params["reduction_velocity"] == "inf"
+    assert params["vred"] == "inf"
     # from the lead before the origin time, four periods of 1 Hz
     want = 4.0 + 1.25 * np.hypot(10000.0, 8000.0) / 2600.0
     assert store[0].shape[-1] == np.ceil(want * 4.0) + 1
@@ -236,7 +239,7 @@ def test_inf_parameters_are_kept_as_text_and_default_duration():
 @pytest.mark.parametrize("name", ["top.csv", "depth.csv", "model.parquet"])
 def test_a_model_file(tmp_path, name):
     kw = dict(source_depths=[8000.0], distances=[10000.0], sampling_rate=4.0)
-    kw |= dict(duration=8.0, components=["ZDD"])
+    kw |= dict(duration=4.0, components=["ZDD"])
     m, path = crust(), tmp_path / name
     if name == "model.parquet":
         columns = {c: m[c] for c in m.columns if c != "top"}
@@ -262,27 +265,27 @@ def test_a_model_file_without_density(tmp_path):
 def test_model_forms():
     m = crust()
     kw = dict(
-        source_depths=[8000.0], distances=[10000.0], sampling_rate=4.0, duration=8.0
+        source_depths=[8000.0], distances=[10000.0], sampling_rate=4.0, duration=4.0
     )
     kw["components"] = ["ZDD"]
-    want = hspec96.compute_arrays(m, **kw)["data"]
+    want = hspec96.compute(m, **kw)[0].data
     by_depth = m.rename(columns={"top": "depth"})
-    np.testing.assert_array_equal(hspec96.compute_arrays(by_depth, **kw)["data"], want)
+    np.testing.assert_array_equal(hspec96.compute(by_depth, **kw)[0].data, want)
     model = layered_model(**by_depth)
-    np.testing.assert_array_equal(hspec96.compute_arrays(model, **kw)["data"], want)
+    np.testing.assert_array_equal(hspec96.compute(model, **kw)[0].data, want)
     with pytest.raises(ValueError, match="no density, qs"):
-        hspec96.compute_arrays(m.drop(columns=["density", "qs"]), **kw)
+        hspec96.compute(m.drop(columns=["density", "qs"]), **kw)
     grid = layered_to_grid(model, *[[0.0, 1000.0]] * 3, "SIMPLE 35 -117 0")
     with pytest.raises(ValueError, match="1D velocity models only"):
-        hspec96.compute_arrays(grid, **kw)
+        hspec96.compute(grid, **kw)
     for other in (layers_dataset(model), [1, 2, 3]):
         with pytest.raises(TypeError, match=r"layered_model\(\)"):
-            hspec96.compute_arrays(other, **kw)
+            hspec96.compute(other, **kw)
     fluid = m.assign(vs=[0.0, 3460.0, 4400.0])
     with pytest.raises(ValueError, match="fluid layers"):
-        hspec96.compute_arrays(fluid, **kw)
+        hspec96.compute(fluid, **kw)
     with pytest.raises(ValueError, match="fluid layers"):
-        hspec96.compute_arrays(fluid, **{**kw, "duration": None})
+        hspec96.compute(fluid, **{**kw, "duration": None})
 
 
 @pytest.mark.parametrize(
@@ -293,58 +296,60 @@ def test_model_forms():
         ({"source_depths": []}, ValueError, "non-empty"),
         ({"distances": [[1.0]]}, ValueError, "non-empty 1-D"),
         ({"components": ["ZZZ"]}, ValueError, "unknown component"),
-        ({"top_boundary": "open"}, ValueError, "'free', 'halfspace' or 'rigid'"),
-        ({"bottom_boundary": 3}, ValueError, "bottom_boundary: expected a str"),
-        ({"alp": -1.0}, ValueError, "alp: must be finite and positive"),
-        ({"source_depths": [-5.0]}, ValueError, "not negative"),
-        # finite, but the traces end at no finite time
         (
-            {
-                "sampling_rate": 1e-308,
-                "duration": 1.6e308,
-                "lead": 0.0,
-                "legacy_hspec96": True,
-            },
+            {"settings": {"top_boundary": "open"}},
             ValueError,
-            "end at a finite time",
+            "'free', 'halfspace' or 'rigid'",
         ),
+        (
+            {"settings": {"bottom_boundary": 3}},
+            ValueError,
+            "bottom_boundary: expected a str",
+        ),
+        ({"settings": {"alp": -1.0}}, ValueError, "alp: must be finite and positive"),
+        (
+            {"settings": {"causal_q": False, "reference_frequency": 2.0}},
+            ValueError,
+            "'reference_frequency' has no effect with causal_q=False",
+        ),
+        ({"source_depths": [-5.0]}, ValueError, "not negative"),
     ],
 )
 def test_bad_inputs_raise(kw, error, match):
     base = dict(
-        source_depths=[8000.0], distances=[10000.0], sampling_rate=4.0, duration=8.0
+        source_depths=[8000.0], distances=[10000.0], sampling_rate=4.0, duration=4.0
     )
     with pytest.raises(error, match=match):
-        hspec96.compute_arrays(crust(), **{**base, **kw})
+        hspec96.compute(crust(), **{**base, **kw})
 
 
-def test_legacy_switch_changes_the_traces():
+def test_legacy_changes_the_traces():
     kw = dict(
         source_depths=[8000.0],
         distances=[10000.0],
         sampling_rate=10.0,
-        duration=12.0,
+        duration=10.0,
         components=["ZDD"],
-        xleng=400000.0,
+        settings={"xleng": 400000.0},
     )
-    new = hspec96.compute_arrays(crust(), **kw)
-    old = hspec96.compute_arrays(crust(), legacy_hspec96=True, **kw)
-    assert new["xleng"] == old["xleng"] == 400000.0
-    assert not np.array_equal(new["data"], old["data"])
-    assert not np.array_equal(new["static"], old["static"])
+    new, old = hspec96.compute(crust(), **kw), hspec96.legacy.compute(crust(), **kw)
+    for store in (new, old):
+        (block,) = json.loads(store.manifest["parameters"])["blocks"]
+        assert block["xleng"] == 400000.0
+    assert not np.array_equal(new[0].data, old[0].data)
+    assert not np.array_equal(new[0].get_array("static"), old[0].get_array("static"))
 
 
-def test_defaults_and_check_params():
-    assert dict(hspec96.DEFAULTS) == _hspec96.DEFAULTS
-    assert hspec96.DEFAULTS["top_boundary"] == "free"
-    assert hspec96.DEFAULTS["xleng"] is None
+def test_settings_and_check_params():
+    assert hspec96.SETTINGS["top_boundary"] == "free"
+    assert hspec96.SETTINGS["xleng"] is None
     with pytest.raises(TypeError):
-        hspec96.DEFAULTS["alp"] = 1.0
+        hspec96.SETTINGS["alp"] = 1.0
     _hspec96.check_params(alp=3.0, top_boundary="rigid")
     with pytest.raises(TypeError, match="nonsense"):
         _hspec96.check_params(nonsense=1)
-    with pytest.raises(ValueError, match="reduction_velocity: must be positive"):
-        _hspec96.check_params(reduction_velocity=0.0)
+    with pytest.raises(ValueError, match="vred: must be positive"):
+        _hspec96.check_params(vred=0.0)
     assert list(COMPONENTS) == _hspec96.COMPONENTS
     assert _hspec96.TAPER == 0.5 and _hspec96.MAX_SAMPLES == 1 << 24
 
@@ -352,7 +357,7 @@ def test_defaults_and_check_params():
 def _binding_args(sd, rd, d, n=16, components=("ZSS",)):
     m = crust()
     return [
-        *(m[c].to_numpy() for c in greens.MODEL_COLUMNS),
+        *(m[c].to_numpy() for c in MODEL_COLUMNS),
         sd,
         rd,
         d,
@@ -482,11 +487,11 @@ def test_fuzz_binding(sampled):
 SCRIPT = """
 import pickle, sys
 import numpy as np, pandas as pd
-from seis.greens import hspec96
+from greens_helpers import hspec96_arrays
 m = pd.DataFrame({"top": [0.0, 2000.0], "vp": [4500.0, 6000.0],
                   "vs": [2600.0, 3460.0], "density": [2400.0, 2700.0],
                   "qp": [200.0, 600.0], "qs": [100.0, 300.0]})
-out = hspec96.compute_arrays(m, source_depths=[3000.0, 6000.0],
+out = hspec96_arrays(m, source_depths=[3000.0, 6000.0],
                              distances=[2000.0, 8000.0], sampling_rate=4.0,
                              duration=8.0)
 sys.stdout.buffer.write(pickle.dumps({k: out[k] for k in ("data", "t0", "static")}))
@@ -494,7 +499,7 @@ sys.stdout.buffer.write(pickle.dumps({k: out[k] for k in ("data", "t0", "static"
 
 
 def test_thread_count_does_not_change_results():
-    run_with_threads(SCRIPT, threads=("1", "4", None))
+    run_with_threads(SCRIPT, threads=("1", "4", None), path=[Path(__file__).parent])
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
@@ -517,7 +522,7 @@ def test_one_lead_for_every_block():
         source_depths=[5000.0],
         distances=[2000.0, 30000.0],
         sampling_rate=[(0.0, 8.0), (10000.0, 2.0)],
-        duration=[(0.0, 10.0), (10000.0, 30.0)],
+        duration=[(0.0, 2.0), (10000.0, 22.0)],
         components=["ZEX"],
     )
     # (four periods of the lowest max_frequency)
@@ -526,7 +531,7 @@ def test_one_lead_for_every_block():
         - b.get_array("t0").ravel()
         for b in store
     ]
-    np.testing.assert_allclose(np.concatenate(leads), hspec96.LEAD_PERIODS / 0.5)
+    np.testing.assert_allclose(np.concatenate(leads), LEAD_PERIODS / 0.5)
     # a near block ends by its own distance
     store = hspec96.compute(
         whole_space_model(),
@@ -540,8 +545,6 @@ def test_one_lead_for_every_block():
     start = near.get_array("t0").item()
     end = start + (near.shape[-1] - 1) * 0.1
     assert start < tp < 1.25 * np.hypot(1000.0, 1000.0) / MEDIUM["vs"] <= end < 1.0
-    with pytest.raises(ValueError, match="sampling_rate is required"):
-        hspec96.compute(whole_space_model(), source_depths=[5000.0], distances=[1.0])
 
 
 def _band(x, rate, lo, hi):
@@ -559,13 +562,9 @@ def test_warns_where_the_wavenumber_cap_limits_the_statics():
     the static needs."""
     model = whole_space_model()  # (a free surface on top by default)
     kw = dict(source_depths=[0.0, 8000.0], receiver_depths=[0.0])
-    kw |= dict(components=["ZVF", "RVF"], duration=10.0)
+    kw |= dict(components=["ZVF", "RVF"], duration=8.4)
     message = r"^1 depth pair\(s\) \(source/receiver, m\) end .* the cap\): 0/0$"
-    with pytest.warns(RiskySettingWarning, match=message) as record:
-        out = hspec96.compute_arrays(
-            model, distances=[500.0, 2000.0], sampling_rate=10.0, **kw
-        )
-    assert [w.filename for w in record] == [__file__]
+    out = hspec96_arrays(model, distances=[500.0, 2000.0], sampling_rate=10.0, **kw)
     assert out["cap_limited"].tolist() == [[True], [False]]
     # two blocks, both limited: one warning
     with pytest.warns(RiskySettingWarning, match=message) as record:
@@ -579,10 +578,7 @@ def test_warns_where_the_wavenumber_cap_limits_the_statics():
     assert [w.filename for w in record] == [__file__]
     with warnings.catch_warnings():
         warnings.simplefilter("error", RiskySettingWarning)
-        out = hspec96.compute_arrays(
-            model, distances=[2000.0], sampling_rate=10.0, **kw
-        )
-    assert not out["cap_limited"].any()
+        hspec96.compute(model, distances=[2000.0], sampling_rate=10.0, **kw)
 
 
 @pytest.mark.parametrize(
@@ -605,7 +601,7 @@ def test_shallow_sources_under_a_free_surface(
     """With a free surface and a surface receiver (the defaults), shallow
     sources vary smoothly with depth down to 0 m (a pair at the same depth,
     whose wavenumber sum the whole-space test checks), and their traces
-    match the original's (``legacy_hspec96``) in the band both resolve.
+    match the original's (``legacy``) in the band both resolve.
 
     The wavenumber cap at low frequency must apply to them: without it,
     statics were off by up to 100 times at 1 m to 100 m. The original
@@ -618,7 +614,7 @@ def test_shallow_sources_under_a_free_surface(
         xleng=xleng,
         lead=2.0,
     )
-    ours = hspec96.compute_arrays(crust(), source_depths=depths, **kw)
+    ours = hspec96_arrays(crust(), source_depths=depths, **kw)
     force = np.array([c.endswith("F") for c in ours["components"]])
     data, static = ours["data"][:, 0, 0], ours["static"][:, 0, 0]
     for kind in (force, ~force):
@@ -630,10 +626,8 @@ def test_shallow_sources_under_a_free_surface(
     # against the original: velocity (differences, free of the static
     # offset the original keeps) in the band from an eighth to half of the
     # flat band, before the end (where the original's offset wraps)
-    ours = hspec96.compute_arrays(crust(), source_depths=original, **kw)
-    legacy = hspec96.compute_arrays(
-        crust(), source_depths=original, legacy_hspec96=True, **kw
-    )
+    ours = hspec96_arrays(crust(), source_depths=original, **kw)
+    legacy = hspec96_arrays(crust(), source_depths=original, legacy=True, **kw)
     lo, hi = ours["max_frequency"] / 8.0, ours["max_frequency"] / 2.0
     a = _band(np.diff(ours["data"][:, 0, 0], axis=-1), rate, lo, hi)
     b = _band(np.diff(legacy["data"][:, 0, 0], axis=-1), rate, lo, hi)

@@ -32,7 +32,7 @@ def setup(case, size):
     """Elements of 100 m, an explosion and 100 receivers at the surface."""
     model = velocity.layered_model([0.0], [3464.0], [2000.0], density=[2300.0])
     width = 200.0 * size
-    section = sf2.section(model, x=(0.0, width), bottom=width / 2)
+    section = sf2.section(model, x=(0.0, width), max_depth=width / 2)
     mesh = sf2.mesh(section, max_frequency=10.0, elements_per_wavelength=2.0)
     source = sf2.source(
         width / 2, 300.0, moment_tensor=[1, 1, 1, 0, 0, 0], frequency=FREQUENCY

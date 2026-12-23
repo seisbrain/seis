@@ -86,7 +86,7 @@ def compute_arrays(
     duration: float,
     xleng: float | None = None,
     top_boundary: str = "free",
-    reduction_velocity: float = math.inf,
+    vred: float = math.inf,
     time_shift: float = 0.0,
     workdir: str | os.PathLike | None = None,
     timeout: float | None = 600.0,
@@ -111,7 +111,7 @@ def compute_arrays(
     top_boundary : str, default "free"
         ``"free"``, ``"halfspace"`` or ``"rigid"`` (hprep96 ``-TF``,
         ``-TH``, ``-TR``).
-    reduction_velocity : float, default inf
+    vred : float, default inf
         m/s (the dfile's ``VRED``, 0 for inf).
     time_shift : float, default 0.0
         The dfile's ``TSHIFT`` (s).
@@ -147,7 +147,7 @@ def compute_arrays(
         raise ValueError(f"the original takes at most {_MAX_DISTANCES} distances")
     if 1 << max(n - 1, 1).bit_length() > _MAX_FFT:
         raise ValueError(f"the original takes at most {_MAX_FFT} samples")
-    vred = reduction_velocity / 1000.0 if math.isfinite(reduction_velocity) else 0.0
+    vred = vred / 1000.0 if math.isfinite(vred) else 0.0
     dfile = "".join(f"{r / 1000.0} {dt} {n} {time_shift} {vred}\n" for r in d)
     names = list(CPS_ORDER)
     seis_order = [

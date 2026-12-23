@@ -145,7 +145,7 @@ pub(crate) fn integrate(
     } else {
         r[nr - 1].hypot(zdis)
     };
-    let sampling = match params.wavenumber_sampling {
+    let sampling = match params.sample_rate {
         None if params.legacy_qseis => Some(crate::LEGACY_WAVENUMBER_SAMPLING),
         given => given,
     };
@@ -189,16 +189,16 @@ pub(crate) fn integrate(
         })?;
         ([0.0, 0.0, 0.0, k1], [0.0, 0.0, k2.min(kc), k2], 0)
     } else {
-        let w = params.slowness_window;
+        let w = params.slw;
         let kcut2 = [0, 1, 2, 3].map(|i| pi2 * fcut * w[i]);
         ([0.0; 4], kcut2, 1)
     };
     let nbsj = 2 + (kcut1[3].max(kcut2[3]) / dk).min(1e15) as usize;
     let name = "the wavenumber samples per frequency (lower the windows' end or max_frequency, \
-                or give wavenumber_sampling)";
+                or give sample_rate)";
     check_size(name, nbsj, MAX_WAVENUMBERS)?;
     let name = "the work of a run, frequencies x wavenumbers x (sublayers + distances) (lower \
-                the windows' end or max_frequency, or give wavenumber_sampling)";
+                the windows' end or max_frequency, or give sample_rate)";
     checked_product(name, &[nf, nbsj, s.lp + nr], MAX_WORK)?;
     let name = "the Bessel-function table (wavenumbers x distances x 5)";
     checked_product(name, &[nbsj, nr, 5], MAX_BESSEL_VALUES)?;
@@ -309,7 +309,7 @@ pub(crate) fn integrate(
     let flat: Vec<f64> = r
         .iter()
         .map(|&ri| {
-            if !s.flat_earth {
+            if !s.sw_flat_earth_transform {
                 return 1.0;
             }
             let rs = EARTH_RADIUS * (-s.zs / EARTH_RADIUS).exp();

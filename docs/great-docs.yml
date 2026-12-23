@@ -372,7 +372,7 @@ reference:
         - simulate.specfem2d.Source
         - simulate.specfem2d.Cable
         - simulate.specfem2d.Grid
-        - simulate.specfem2d.DEFAULTS
+        - simulate.specfem2d.SETTINGS
     - title: Picking
       desc: Characteristic functions, triggers and pickers on patches, spools, files and ObsPy streams.
       contents:
@@ -713,37 +713,24 @@ reference:
         - greens.Store
         - greens.compute_for_pairs
         - greens.seismograms
-        - greens.seismograms_arrays
         - greens.basis_seismograms
-        - greens.basis_seismograms_arrays
         - greens.source
         - greens.Source
         - greens.concat
-        - greens.check
-        - greens.layered_block
-        - greens.rate_groups
         - greens.wholespace.compute
-        - greens.wholespace.compute_arrays
-        - greens.CONVENTIONS
-        - greens.DEFAULTS
-        - greens.DIMS_3D
         - greens.FORCE_COMPONENTS
-        - greens.LAYERED_DIMS
-        - greens.MODEL_COLUMNS
         - greens.MOMENT_COMPONENTS
+        - greens.SETTINGS
     - subtitle: qseis
       desc: Basis traces of layered models by the reflectivity method (Wang's QSEIS).
       contents:
         - greens.qseis.compute
-        - greens.qseis.compute_arrays
-        - greens.qseis.p_times
-        - greens.qseis.DEFAULTS
+        - greens.qseis.SETTINGS
     - subtitle: hspec96
       desc: Basis traces of layered models by wavenumber integration (Herrmann's hspec96).
       contents:
         - greens.hspec96.compute
-        - greens.hspec96.compute_arrays
-        - greens.hspec96.DEFAULTS
+        - greens.hspec96.SETTINGS
     - title: Shared tables and models
       desc: Event and station tables, velocity models and differential times shared by every program.
       contents:

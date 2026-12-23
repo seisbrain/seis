@@ -343,16 +343,17 @@ def test_the_first_sensor_by_its_codes():
 def test_coarse_nodes_are_judged_in_the_band(freqmax, coarse):
     """Nodes 1 km apart: a tenth of the S wavelength of 3500 m/s is 3.5 km at
     0.1 Hz, 0.8 km at 0.45 Hz and 0.7 km at the store's 0.5 Hz."""
-    store = greens.wholespace.compute(
+    exact = greens.wholespace.compute(
         vp=6000.0,
         vs=3500.0,
         density=2700.0,
         source_depths=DEPTHS,
         distances=np.arange(30e3, 62e3, 1e3),
         sampling_rate=RATE,
-        max_frequency=0.5,
         duration=60.0,
     )
+    blocks = [block.update_attrs(max_frequency=0.5) for block in exact]
+    store = greens.Store(blocks, model=exact.model, engine="wholespace")
     _, said = run(records(), store=store, freqmax=freqmax, window_length=40.0)
     assert (RiskySettingWarning in said) == coarse
 

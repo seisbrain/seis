@@ -55,13 +55,19 @@ impl Setting for BoundaryName {
 
 settings! { Params {
     alp, xleng, xfac, max_frequency, causal_q, reference_frequency,
-    top_boundary as BoundaryName, bottom_boundary as BoundaryName, lead, reduction_velocity,
-    legacy_hspec96,
+    top_boundary as BoundaryName, bottom_boundary as BoundaryName, lead, vred,
 } }
 
 /// The parameters from the keywords, validated.
-fn params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<Params> {
-    let mut p = Params::default();
+fn params(
+    params: Option<&Bound<'_, PyDict>>,
+    legacy_hspec96: bool,
+    function: &str,
+) -> PyResult<Params> {
+    let mut p = Params {
+        legacy_hspec96,
+        ..Params::default()
+    };
     apply(&mut p, params, function)?;
     p.validate().map_err(value_error)?;
     Ok(p)
@@ -70,9 +76,9 @@ fn params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<Params
 /// Check the keyword parameters without data: ``TypeError`` for an
 /// unknown name, ``ValueError`` for a bad value.
 #[pyfunction]
-#[pyo3(signature = (**params))]
-fn check_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
-    self::params(params, "check_params").map(drop)
+#[pyo3(signature = (legacy=false, **params))]
+fn check_params(legacy: bool, params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+    self::params(params, legacy, "check_params").map(drop)
 }
 
 /// A 1-D float64 argument, borrowed.
@@ -88,11 +94,11 @@ fn column<'py>(
 /// (source depth, receiver depth, distance), ``static`` (as ``data``
 /// without time), ``cap_limited`` (bool, source depth, receiver depth),
 /// and the floats ``dt``, ``max_frequency``, ``xleng`` and ``alpha`` and
-/// the int ``nfft``.
+/// the int ``nfft``. ``legacy`` reproduces hprep96, hspec96 and hpulse96.
 #[pyfunction(name = "compute")]
 #[pyo3(signature = (
     top, vp, vs, density, qp, qs, source_depths, receiver_depths, distances, dt, n,
-    components, _debug_input_addresses=false, **params
+    components, legacy=false, _debug_input_addresses=false, **params
 ))]
 #[allow(clippy::too_many_arguments)]
 fn compute_py<'py>(
@@ -109,10 +115,11 @@ fn compute_py<'py>(
     dt: f64,
     n: i64,
     components: Vec<String>,
+    legacy: bool,
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let p = self::params(params, "compute")?;
+    let p = self::params(params, legacy, "compute")?;
     let model_column = |obj: &Bound<'py, PyAny>, name: &str| -> PyResult<Vec<f64>> {
         let a = column(obj, name)?;
         Ok(slice(view(&a, name)?, name)?.into_owned())

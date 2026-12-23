@@ -26,28 +26,90 @@ from seis.examples import DEFAULT_MODEL as MODEL
 #: that has no binding), and what a call needs besides the parameters without a
 #: default.
 PROGRAMS = {
+    "seis.greens.basis_seismograms": (None, {}),
+    "seis.greens.compute_for_pairs": (None, {}),
+    "seis.greens.concat": (None, {}),
+    "seis.greens.hspec96.compute": ("hspec96.DEFAULTS", {}),
+    "seis.greens.qseis.compute": ("qseis.DEFAULTS", {}),
+    "seis.greens.seismograms": (None, {}),
+    "seis.greens.source": (None, {}),
     "seis.locate.growclust.relocate": ("growclust.DEFAULTS", {"velocity_model": MODEL}),
+    "seis.simulate.specfem2d.body": (None, {}),
+    "seis.simulate.specfem2d.cable": (None, {}),
+    "seis.simulate.specfem2d.grid": (None, {}),
+    "seis.simulate.specfem2d.mesh": (None, {}),
+    "seis.simulate.specfem2d.requirements": (None, {}),
+    "seis.simulate.specfem2d.section": (None, {}),
+    "seis.simulate.specfem2d.simulate": (None, {}),
+    "seis.simulate.specfem2d.source": (None, {}),
 }
 
 #: What a function reads.
 INPUTS = {
     "catalog": "the events, of any kind",
+    "depth": "depth of a point or of each of a line of them (m)",
     "differential_times": "the table of seis.locate.check_differential_times()",
     "grids": "travel-time grids of the stations",
+    "latitude": "of a point (degrees)",
+    "location": "the point of a source, or something with one",
+    "longitude": "of a point (degrees)",
+    "mesh": "that of seis.simulate.specfem2d.mesh()",
+    "receivers": "where the waves are recorded",
+    "section": "that of seis.simulate.specfem2d.section()",
+    "sources": "one or several, of any kind",
     "stations": "an inventory or a station table",
+    "store": "Green's functions",
+    "stores": "several of them",
+    "time": "of the source, the origin time",
     "velocity_model": "a table or a file",
+    "x": "distance along a section (m)",
 }
 
 #: The options, each with its meaning, the same in every program. Limits begin
 #: with min_ or max_, numbers of something with n_.
 OPTIONS = {
+    "absorbing": "edges that let waves out",
+    "azimuth": "direction of a section or to a receiver (degrees from north)",
+    "bodies": "regions of another material",
+    "component": "the one of the components that is recorded",
+    "components": "those that are computed",
+    "datum": "elevation of the model's top (m)",
+    "delay": "time by which a source is late (s)",
+    "density": "kg/m³",
+    "distances": "horizontal ones between sources and receivers (m)",
+    "duration": "how long the traces, a simulation or a source last (s)",
+    "elements": "elementary sources that are computed",
+    "elements_per_wavelength": "fewest elements to a shortest wavelength",
     "fill_cc": "correlation of the differential times that have none",
+    "force": "that of a source (N), one or its history",
+    "frequency": "dominant one of a source (Hz)",
+    "gauge_length": "length over which strain is measured (m)",
+    "interfaces": "tops of layers that are not flat",
+    "lead": "how long before the first P wave the traces start (s)",
+    "max_depth": "bottom of a section (m)",
+    "max_frequency": "highest one that is accurate (Hz)",
     "max_rms": "largest RMS residual that is accepted (s)",
     "min_good_cc": "correlation from which a time is good; the others are used too",
     "min_obs": "fewest times that must link two events",
+    "moment_tensor": "that of a source (N m)",
     "n_bootstrap": "number of bootstrap resamples",
+    "qp": "quality factor of P waves",
+    "qs": "quality factor of S waves",
+    "quantity": "motion that the traces hold",
+    "receiver_depth": "that of every receiver (m)",
+    "receiver_depths": "those of the receivers (m)",
+    "sampling_rate": "samples per second (Hz)",
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
+    "source_depths": "those of the sources (m)",
+    "source_sampling_rate": "that of a source time function (Hz)",
+    "source_time_function": "shape of a source in time",
+    "spacing": "distance between channels (m)",
+    "start": "time of the first sample of a source (s)",
+    "surface": "the free surface where it is not flat",
+    "vp": "P velocity (m/s)",
+    "vs": "S velocity (m/s)",
+    "waves": "P-SV or SH",
 }
 
 PACKAGES = sorted({name.rpartition(".")[0] for name in PROGRAMS})
@@ -122,7 +184,8 @@ def test_option_names():
 def test_defaults_are_rusts(package):
     """Every parameter of the binding is an option of the function or one of
     ``SETTINGS``, with its default. An option that the binding doesn't know
-    is the wrapper's own."""
+    is the wrapper's own, and so are the settings of a package without a
+    binding's defaults."""
     settings = settings_of(package)
     assert isinstance(settings, Defaults)
     known = set()
@@ -131,7 +194,7 @@ def test_defaults_are_rusts(package):
         assert not given.keys() & settings.keys()
         assert {k: (given | settings).get(k, "none") for k in rust} == rust
         known |= rust.keys()
-    assert settings.keys() <= known
+    assert not known or settings.keys() <= known
 
 
 @pytest.mark.parametrize(

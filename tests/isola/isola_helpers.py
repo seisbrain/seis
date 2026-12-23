@@ -77,7 +77,7 @@ def store():
         source_depths=DEPTHS,
         distances=np.unique(np.r_[dist, dist.min() - 1500.0, dist.max() + 1500.0]),
         sampling_rate=RATE,
-        duration=150.0,
+        duration=142.0,
     )
 
 

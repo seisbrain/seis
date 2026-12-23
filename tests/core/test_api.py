@@ -26,26 +26,56 @@ from seis.examples import DEFAULT_MODEL as MODEL
 #: that has no binding), and what a call needs besides the parameters without a
 #: default.
 PROGRAMS = {
+    "seis.detect.associate": (None, {}),
+    "seis.detect.make_detectors": (None, {}),
+    "seis.detect.scan": (None, {}),
     "seis.locate.growclust.relocate": ("growclust.DEFAULTS", {"velocity_model": MODEL}),
+    "seis.waveform.cluster": ("xcorr.CLUSTER_DEFAULTS", {}),
+    "seis.waveform.correlation_differential_times": ("xcorr.DEFAULTS", {}),
+    "seis.waveform.trim_to": (None, {}),
+}
+
+#: The guides that do not have the name of their package.
+GUIDES = {
+    "seis.waveform": "xcorr",
 }
 
 #: What a function reads.
 INPUTS = {
     "catalog": "the events, of any kind",
+    "detections": "the table of seis.detect.scan()",
+    "detectors": "those of seis.detect.make_detectors()",
     "differential_times": "the table of seis.locate.check_differential_times()",
     "grids": "travel-time grids of the stations",
+    "noise": "records without the events of the catalog",
+    "references": "the events with their picks, or the result of a clustering",
     "stations": "an inventory or a station table",
     "velocity_model": "a table or a file",
+    "waveforms": "the records, of any kind",
 }
 
 #: The options, each with its meaning, the same in every program. Limits begin
 #: with min_ or max_, numbers of something with n_.
 OPTIONS = {
+    "components": "the phases to measure, and the last letters of their channels",
+    "energy": "share of the energy of its events that a detector captures",
+    "false_alarm_rate": "false detections that are expected in a day",
     "fill_cc": "correlation of the differential times that have none",
+    "fill_value": "what stands for samples that are missing",
+    "linkage": "how the similarity of two clusters follows from that of their members",
+    "max_lag": "longest delay between two waveforms that is looked for (s)",
     "max_rms": "largest RMS residual that is accepted (s)",
+    "max_separation": "largest distance between the hypocentres of two events (m)",
+    "max_time_difference": "how far the origin times of one event may differ (s)",
+    "min_cc": "correlation from which two waveforms are alike",
     "min_good_cc": "correlation from which a time is good; the others are used too",
     "min_obs": "fewest times that must link two events",
+    "min_separation": "least time between two detections (s)",
+    "min_stations": "fewest stations that must have detected an event",
     "n_bootstrap": "number of bootstrap resamples",
+    "phase": "the picks that a window is cut at, P or S",
+    "post": "end of the window (s after the pick)",
+    "pre": "start of the window (s before the pick)",
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
 }
@@ -153,7 +183,8 @@ def test_a_wrong_setting_is_an_error(path):
 def test_the_guide_has_every_setting(package):
     """In its table of settings, with the default."""
     guides = Path(__file__).parents[2] / "docs" / "user_guide"
-    text = (guides / f"{package.split('.')[-1]}.qmd").read_text(encoding="utf-8")
+    guide = GUIDES.get(package, package.split(".")[-1])
+    text = (guides / f"{guide}.qmd").read_text(encoding="utf-8")
     for name, value in settings_of(package).items():
         shown = f"{value:g}" if isinstance(value, float) else value
         assert f"\n| `{name}` | {shown} |" in text, name

@@ -1,6 +1,6 @@
 ### Fixed
 
-- `waveform.cluster` lags have xcorr's sign: `lag` of `wf.cluster` and `wf.cluster_arrays` is the delay of the second trace behind the first, positive when it arrives later, as in `wf.correlation_differential_times` (it had the opposite sign).
+- `waveform.cluster` lags have xcorr's sign: `lag` of `wf.cluster` is the delay of the second trace behind the first, positive when it arrives later, as in `wf.correlation_differential_times` (it had the opposite sign).
 - `seis-hypoinverse`'s readers (`read_archive`, `read_crh`, `read_crt`, `read_stations` and `read_delays`) also end a line at a lone CR, the classic Mac OS line end, like every other seis reader (they read such a file as one line). Only the Rust crate and the private binding were affected: `seis.locate.hypoinverse.io` decodes every line end to `\n` first.
 - The docs of `hypo.locate_arrays`'s `singular_values` and of `eigtol` say what they are: singular values of the weighted derivative matrix as Hypoinverse scales it, with an origin-time column that has no unit and spatial columns in s/km. No SI unit applies to them, so they keep Hypoinverse's values and meaning (a listed departure on the Conventions page). Nothing else changes.
 - `nll.io.read_hyp` refuses a file whose `TRANSFORM` is `GLOBAL` with a `ValueError` naming the transform. Such a file's x and y are degrees, and they were read as km and scaled by 1000.

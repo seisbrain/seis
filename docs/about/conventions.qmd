@@ -177,8 +177,8 @@ What two programs both take has one name, whatever the originals call it:
 | Reach of a travel-time table (m) | `max_distance`, `max_depth` | HASH, NonLinLoc, Octo, REAL, `seis.taup` |
 | Grid of trial sources (m) | `search_radius` (half its width), `horizontal_spacing`, `depth_spacing`; `margin` around the stations | ISOLA, REAL; NonLinLoc, Octo |
 | Fewest picks of an event | `min_picks`, `min_p_picks`, `min_s_picks`, `min_p_and_s_picks` (stations with both); `max_picks` for the most | Hypoinverse, NonLinLoc, Octo, REAL |
-| Fewest differential times that must link two events | `min_obs` | GrowClust, HypoDD |
-| Fewest observations of a pair or a mechanism | `min_observations` | HypoDD, HASH, the differential times |
+| Fewest differential times that must link two events | `min_obs` | GrowClust, HypoDD, `waveform.correlation_differential_times` |
+| Fewest observations of a pair or a mechanism | `min_observations` | HypoDD, HASH, `locate.catalog_differential_times` |
 | Delay of a station (s) | `delays`; `station_p_delay` and `station_s_delay` of arrays, `p_delay` and `s_delay` of tables | Hypoinverse, NonLinLoc, Octo |
 | How often something is done | `n_iterations`, `n_trials`, `n_bootstrap`, `n_samples`; `max_iterations` where it may stop earlier | GrowClust, HASH, Hypoinverse, ISOLA, NonLinLoc, SATSI, `seis.catalog`, `seis.surface` |
 | Random numbers | `seed` for the run, `random_stream` for the stream of each event in arrays | HASH, NonLinLoc; `seed` in every program that draws |

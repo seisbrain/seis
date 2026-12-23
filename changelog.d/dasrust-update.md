@@ -13,5 +13,4 @@
 
 ### Fixed
 
-- `correlation_differential_times`: pairs of records at two sampling rates, of which the faster one states a measured rate (20.00003 Hz among records at 20 Hz), were off by the part of a sample that the rates differ by for each sample since the record began: 0.1 s in a day.
 - `cluster` takes records whose rates differ by a few parts in a million, or refuses them, in any order.

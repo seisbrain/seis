@@ -9,7 +9,7 @@ use pyo3::types::PyDict;
 
 use super::join::{by_channel, by_dtype};
 use super::process::{PyStep, amount, choice};
-use super::values::{self, raised, retold, unknown};
+use super::values::{self, raised, retold};
 use super::write::{PyWriter, unwritten};
 use super::{PyPatch, backend_in, backend_name, blank, engine, named, refusal, size_engine};
 use crate::common::{detach_serial, value_error};
@@ -137,20 +137,7 @@ impl PySpool {
     #[staticmethod]
     fn read(py: Python<'_>, paths: Vec<PathBuf>) -> PyResult<PySpool> {
         size_engine();
-        let read = || {
-            let patches = paths.iter().map(dasrust::read);
-            let patches = patches.collect::<Result<Vec<_>, _>>().map_err(raised)?;
-            Spool::new(patches.concat()).map_err(|error| {
-                // which file it is (a patch may have a step that no spool holds)
-                let mut files = paths.iter().zip(patches);
-                let refused = files.find_map(|(path, p)| Some((path, Spool::new(p).err()?)));
-                refused.map_or_else(
-                    || raised(error),
-                    |(path, e)| unknown(format!("{} was not read: {e}.", path.display())),
-                )
-            })
-        };
-        let spool = detach_serial(py, |_| read())?;
+        let spool = detach_serial(py, |_| Spool::read(paths)).map_err(raised)?;
         Ok(PySpool(spool.set_backend(Backend::Lazy), Of::Given))
     }
 
@@ -191,16 +178,17 @@ impl PySpool {
         Ok(PySpool(spool, self.1.clone()))
     }
 
-    /// The files of which the spool has no patch, and why, where its index
-    /// was made or changed for it. One that holds a log beside its waveforms
-    /// has patches.
-    fn left_out(&self, py: Python<'_>) -> PyResult<Vec<(PathBuf, String)>> {
-        if self.0.scanned() == 0 {
+    /// The files of which the spool has no patch, and those with waveforms
+    /// that are not decoded: the path, why, and whether it has patches all
+    /// the same. Of a directory, where its index was made or changed for it.
+    /// One that holds a log beside its waveforms is not among them.
+    fn left_out(&self, py: Python<'_>) -> PyResult<Vec<(PathBuf, String, bool)>> {
+        if matches!(self.1, Of::Directory(_)) && self.0.scanned() == 0 {
             return Ok(vec![]);
         }
         let skipped = detach_serial(py, |_| self.0.skipped()).map_err(raised)?;
-        let whole = skipped.into_iter().filter(|s| !s.partly);
-        Ok(whole.map(|s| (s.path, s.why)).collect())
+        let told = skipped.into_iter().filter(|s| s.undecoded || !s.partly);
+        Ok(told.map(|s| (s.path, s.why, s.partly)).collect())
     }
 
     fn __len__(&self, py: Python<'_>) -> PyResult<usize> {

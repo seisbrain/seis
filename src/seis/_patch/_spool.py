@@ -13,7 +13,7 @@ from seis._patch._processing import Processing, _restored
 from seis._seis import patch as _bindings
 from seis.citations import cite
 from seis.citations._bib import OBSPY
-from seis.warnings import FileSkippedWarning
+from seis.warnings import ChannelSkippedWarning, FileSkippedWarning
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -313,7 +313,7 @@ class Spool(Processing):
         archive = seis.spool("archive").update()
         ```
         """
-        return _indexed(self._raw.update())
+        return _made(self._raw.update())
 
     def load(self) -> Spool:
         """
@@ -567,10 +567,12 @@ def spool(obj) -> Spool:
     Warns
     -----
     FileSkippedWarning
-        Where files of a directory are left out, when it is indexed.
+        For files without waveforms, of a directory when it is indexed.
     ChannelSkippedWarning
-        For ObsPy's traces of log channels, which are left out
-        (`Spool.from_obspy()`).
+        For channels of a miniSEED file in an encoding that is not read
+        (Steim-3), of a directory when it is indexed, and for ObsPy's traces
+        of log channels (`Spool.from_obspy()`): they are left out. The log
+        channels of a file are left out without a warning.
 
     Examples
     --------
@@ -598,7 +600,7 @@ def _spool(obj, skipped: list[str]) -> Spool:
     if isinstance(obj, str | os.PathLike):
         path = os.path.expanduser(os.fspath(obj))
         if os.path.isdir(path):
-            return _indexed(_bindings.Spool.open(os.path.abspath(path)))
+            return _made(_bindings.Spool.open(os.path.abspath(path)))
         return _read([path])
     for module, names, make in (
         (
@@ -624,18 +626,19 @@ def _spool(obj, skipped: list[str]) -> Spool:
     return Spool(patch for item in items for patch in _spool(item, skipped))
 
 
-def _indexed(raw: _bindings.Spool) -> Spool:
-    """The spool of a directory, with a warning of the files that it is
-    without where they were just looked at."""
+def _made(raw: _bindings.Spool) -> Spool:
+    """The spool of files, with a warning of those that it is without and one
+    of those with channels that it is without, where they were just looked
+    at."""
     if files := raw.left_out():
         from seis.core import _warn
 
-        _warn.warn_events(
-            FileSkippedWarning,
-            "left out, as seis reads no waveforms from them",
-            [f"{path} ({why})" for path, why in files],
-            noun="file(s)",
-        )
+        whole = [f"{path} ({why})" for path, why, partly in files if not partly]
+        what = "left out, as seis reads no waveforms from them"
+        _warn.warn_events(FileSkippedWarning, what, whole, noun="file(s)")
+        parts = [f"{path} ({why})" for path, why, partly in files if partly]
+        what = "read without the channels that seis cannot decode"
+        _warn.warn_events(ChannelSkippedWarning, what, parts, noun="file(s)")
     return Spool._of(raw)
 
 
@@ -648,4 +651,4 @@ def _read(paths: list) -> Spool:
                 f"{path} is a directory, which goes alone: seis.spool({path!r})"
             )
         open(path, "rb").close()  # a missing file is refused by its name
-    return Spool._of(_bindings.Spool.read(paths))
+    return _made(_bindings.Spool.read(paths))

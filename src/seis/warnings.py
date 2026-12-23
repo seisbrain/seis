@@ -80,10 +80,10 @@ class MissingWaveformWarning(SkippedWarning):
 
 class FileSkippedWarning(SkippedWarning):
     """
-    Files under a directory of which `seis.spool()` has no patch: they are
-    no waveforms, or of a format that seis's readers do not know. Given when
-    the directory is indexed, and by `seis.Spool.update()` where it finds
-    files that are new or changed.
+    Files of which `seis.spool()` has no patch: they are no waveforms, or,
+    under a directory, of a format that seis's readers do not know. Given of
+    a directory when it is indexed, and by `seis.Spool.update()` where it
+    finds files that are new or changed.
     """
 
 
@@ -147,8 +147,9 @@ class ChannelSkippedWarning(SkippedWarning):
     last letter of the code; by `model_pick()` also those sampled at 2 Hz or
     less, and at each time all but one instrument where a station has several;
     by `seis.waveform.rotate()` those without the other components at the same
-    times, or without an orientation; and by `seis.spool()`, so by every
-    function of an ObsPy stream, log channels (text, or a sampling rate of 0 Hz).
+    times, or without an orientation; and by `seis.spool()` those of a miniSEED
+    file in an encoding that is not read, and, so by every function, the log
+    channels (text, or a sampling rate of 0 Hz) of an ObsPy stream.
     """
 
 

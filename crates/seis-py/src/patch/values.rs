@@ -96,7 +96,7 @@ pub(super) fn attrs_in(attrs: &Bound<'_, PyDict>) -> PyResult<Attrs> {
 }
 
 /// What dasrust's readers refuse of a file.
-pub(super) fn unknown(error: impl std::fmt::Display) -> PyErr {
+fn unknown(error: impl std::fmt::Display) -> PyErr {
     FormatError::new_err(format!(
         "{error} ObsPy may read it: seis.spool(obspy.read(path)); or DASCore: \
          seis.spool(dascore.spool(path))"

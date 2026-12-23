@@ -19,7 +19,7 @@ from seis._patch import Spool
 from seis._seis import common
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._checks import require_columns
+from seis.core._checks import floats, require_columns
 from seis.core._uncertainty import standard_deviation
 from seis.core.geo import degrees_to_metres, gps2dist_azimuth
 from seis.core.select import (
@@ -263,9 +263,8 @@ def _sp_rows(
     table, skipped events included), are left out with a
     `RatioSkippedWarning` each.
     """
-    # (the missing values of pandas's nullable types as NaN)
-    ratio = pd.to_numeric(sp_ratios["sp_ratio"], errors="coerce").astype(np.float64)
-    ok = (ratio > 0).to_numpy()
+    ratio = floats(sp_ratios["sp_ratio"], "sp_ratios.sp_ratio")
+    ok = ratio > 0
     bad = sp_ratios[~ok]
     _warn.warn_events(
         RatioSkippedWarning,
@@ -308,7 +307,7 @@ def _sp_rows(
             "key": key[ok],
             "network": sp_ratios["network"].astype(str).to_numpy(dtype=object)[ok],
             "station": sp_ratios["station"].astype(str).to_numpy(dtype=object)[ok],
-            "log_sp": np.log10(ratio.to_numpy(dtype=np.float64)[ok]),
+            "log_sp": np.log10(ratio[ok]),
         }
     )
     n = np.arange(len(events))

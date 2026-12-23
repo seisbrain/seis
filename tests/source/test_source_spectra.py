@@ -172,6 +172,19 @@ def test_gappy_traces_are_split_and_the_covering_segment_used():
         assert len(source.spectra(cat, masked.merge(method=1)).data) == 4
 
 
+def test_a_record_with_missing_samples_hides_no_other():
+    """Of two that hold the windows, whatever their order."""
+    d = dataset()
+    clean = d.stream
+    holes = clean.copy()
+    for tr in holes:
+        tr.data[: len(tr) // 2] = np.nan
+    want = source.spectra(d.catalog, clean)
+    for given in (holes + clean, clean + holes):
+        out = source.spectra(d.catalog, given)
+        np.testing.assert_array_equal(out.data, want.data)
+
+
 def test_single_trace_input():
     d = dataset()
     tr = d.stream.select(station="S003", channel="HHE")[0]

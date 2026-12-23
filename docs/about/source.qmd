@@ -189,7 +189,7 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 - A fit with t* at a bound of its search counts in the averages, as in SourceSpec, and is marked in a column (`t_star_at_bound`), which SourceSpec does not do.
 - The fit is a grid search followed by bounded Levenberg–Marquardt, not TNC. $f_c$ and $t^*$ trade off, and some spectra have two minima of nearly the same misfit, one of them often at the upper bound of $f_c$. seis takes the lower one, and flags the fit (status 4) if that is at the bound; SourceSpec's TNC can end at the other.
 - Stress drop and apparent stress are in Pa (SourceSpec: MPa); the apparent-stress interval is fixed.
-- Where the interval of t\* reaches 0, Q has no upper bound: its upper uncertainty is infinite, and the average of Q leaves the fit out. SourceSpec ends the interval of t\* at 0.001 s there, which gives a negative uncertainty for a t\* below that.
+- Where the interval of t\* reaches 0, Q has no upper bound: its upper uncertainty is infinite, and the average of Q leaves the fit out, before the outliers are looked for. SourceSpec ends the interval of t\* at 0.001 s there, which gives a negative uncertainty for a t\* below that.
 - A magnitude's station count is of distinct stations; the averages, as SourceSpec's, are over the fits of every instrument.
 - The ML window starts `signal_pre_time` before the S pick (else P) for `ml_window_length`, with Hutton & Boore by default; SourceSpec takes it from an envelope trigger after P, with Bakun & Joyner by default.
 - Channels that hardly stand above the noise before P have no ML (`min_snr`: its peak against theirs); SourceSpec skips a trace whose mean envelope after P is not above that before it, which noise passes about every second time.

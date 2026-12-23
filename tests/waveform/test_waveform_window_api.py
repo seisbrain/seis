@@ -1,6 +1,6 @@
 """``seis.waveform.cluster`` and ``trim_to``: synthetic truth, pick
-matching, windows, warnings, the results of the former
-``align_similarity`` bit for bit, and the SciPy and ObsPy oracles."""
+matching, windows, warnings, recorded results bit for bit, and the SciPy
+and ObsPy oracles."""
 
 from __future__ import annotations
 
@@ -544,21 +544,20 @@ def test_stack_cc_is_the_correlation_with_the_other_traces():
         assert 0.3 < expected < 0.99
 
 
-#: ``align_similarity(st, max_lag=0.3, linkage=..., min_cc=0.6)`` of the
-#: stream of `test_same_bits_as_align_similarity` before it was replaced:
-#: the shifted start times (ns), ``stack_cc`` (hex) and clusters, for
-#: single and average linkage alike.
+#: What the clustering of `test_same_bits_for_different_lengths` gave before
+#: traces of one length were compared both ways (#205): the shifted start
+#: times (ns) and ``stack_cc`` (hex), for single and average linkage alike.
 GOLDEN_STARTS = [
-    1704067200158210263, 1704067200070016639, 1704067200062528856,
-    1704067199929064005, 1704067199938014049, 1704067200084582075,
-    1704067199896574145, 1704067199926982292, 1704067199912175688,
-    1704067200053351988,
+    1704067200158175089, 1704067200069932377, 1704067200062279891,
+    1704067199929091445, 1704067199938093384, 1704067200084793561,
+    1704067199896767200, 1704067199926752154, 1704067199912131527,
+    1704067200053483372,
 ]  # fmt: skip
 GOLDEN_STACK_CC = [
-    "0x1.be91e0e68c3c5p-1", "0x1.ddfdae9a3e121p-1", "0x1.db2049de62c6fp-1",
-    "0x1.e002baf454857p-1", "0x1.bd92b98fedec9p-1", "0x1.df0d5fe1bb310p-1",
-    "0x1.e1fdba203dd7fp-1", "0x1.e211deac21a16p-1", "0x1.b6ce415f13fcap-1",
-    "0x1.e525ecf61099bp-1",
+    "0x1.bea02fcd2c430p-1", "0x1.dea72ef5372ccp-1", "0x1.db1dbab052391p-1",
+    "0x1.dfc69f69c10c7p-1", "0x1.bd8e9ffbd9f5ap-1", "0x1.df63ec4624116p-1",
+    "0x1.e2b9f368dd18cp-1", "0x1.e289d8193d708p-1", "0x1.b70695b44563bp-1",
+    "0x1.e58ce2aa6db39p-1",
 ]  # fmt: skip
 
 
@@ -572,10 +571,9 @@ EXACT = (
 
 
 @pytest.mark.parametrize("linkage", ["single", "average"])
-def test_same_bits_as_align_similarity(linkage):
-    """The clustering and its shifts equal those of ``align_similarity``,
-    which the split into ``cluster`` and ``trim_to`` replaced, bit for bit
-    (on the same start times: then relative to the first trace's)."""
+def test_same_bits_for_different_lengths(linkage):
+    """The clustering of traces of different lengths and its shifts are bit
+    for bit as they were recorded."""
     rng = np.random.default_rng(11)
     t = np.arange(400) / 100.0
     st = obspy.Stream()
@@ -587,7 +585,7 @@ def test_same_bits_as_align_similarity(linkage):
         x = x + 0.05 * rng.standard_normal(t.size)
         start = UTCDateTime(2024, 1, 1) + 0.0007 * k
         st += obspy.Trace(
-            x,
+            x[: t.size - k],
             header={
                 "network": "XX",
                 "station": f"S{k}",
@@ -723,11 +721,12 @@ def test_linkage_matches_scipy(method, seed):
 @pytest.mark.parametrize("shift", [0.0137, -0.0421, 0.13])
 @pytest.mark.parametrize("noise", [0.0, 0.1])
 def test_pair_lags_match_obspy(shift, noise):
-    """A pair of equal traces starting together: ObsPy's
-    ``correlate_template(normalize="full")`` of the middle of the first
-    (``max_lag`` in from each end) with the second, refined by the same
-    cosine, gives the lag and cc to 1e-9; ``xcorr_max`` of
-    ``correlate(a, b)`` the same whole-sample lag with the opposite sign."""
+    """A pair of traces of one length starting together: ObsPy's
+    ``correlate_template(normalize="full")`` of the middle of each
+    (``max_lag`` in from each end) with the other, the mean of the two
+    refined by the same cosine, gives the lag and cc to 1e-9; ``xcorr_max``
+    of ``correlate(a, b)`` the same whole-sample lag with the opposite
+    sign."""
     rng = np.random.default_rng(7)
     t = np.arange(800) / RATE
     a = wavelet(t, 4.0) + noise * rng.standard_normal(t.size)
@@ -735,9 +734,13 @@ def test_pair_lags_match_obspy(shift, noise):
     max_lag = 0.3
     lags = round(max_lag * RATE)
     out = wf.cluster_arrays([a, b], RATE, max_lag=max_lag)
-    cc = correlate_template(
-        b, a[lags:-lags], mode="valid", normalize="full", demean=True
+    there, back = (
+        correlate_template(
+            y, x[lags:-lags], mode="valid", normalize="full", demean=True
+        )
+        for x, y in ((a, b), (b, a))
     )
+    cc = (there + back[::-1]) / 2
     k = int(np.argmax(cc))
     ym, y0, yp = cc[k - 1 : k + 2]
     w = np.arccos((ym + yp) / (2 * y0))

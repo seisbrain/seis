@@ -53,7 +53,6 @@ from shared import DISPERSION, requires_reference
 from surface_helpers import RATE, correlations, elsewhere, pulse, shots
 
 import seis
-import seis.warnings as sw
 from seis import surface
 from seis.surface import _measurement
 from seis.test.reference import surface as reference
@@ -381,8 +380,7 @@ def test_the_image_and_the_picks_of_swprocess(second):
     np.testing.assert_allclose(twice.data * places[-1], theirs, rtol=0, atol=1e-11)
 
     image = shot.dispersion_phase_shift(speeds, approx_freq=band)
-    with pytest.warns(sw.DataSkippedWarning):
-        got = surface.pick_dispersion(image)
+    got = surface.pick_dispersion(image)
     peaks = peaks[np.searchsorted(f, 1 / got.period.to_numpy() - 1e-6)]
     apart, true = np.abs(got.velocity - peaks), truth(got.period)
     assert len(got) > 35 and np.abs(got.velocity / true - 1).max() < 0.05

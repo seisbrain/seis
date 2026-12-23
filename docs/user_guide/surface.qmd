@@ -218,11 +218,11 @@ curves = surface.measure_dispersion(
 - **Love waves take one earthquake at a time**, as T is another direction for each: rotate its records to its back azimuth, then measure them with a catalog of this event alone, as above.
 :::
 
-A period that can't be trusted has no row, and a `DataSkippedWarning` says how many and why. Before you use a curve:
+A period that can't be trusted has no row. Each option that leaves periods out has a column to compare it with: `min_snr` has `snr`, `min_wavelengths` has `n_wavelengths`, and `min_height` of the [picks on an image](#measure-curves-along-a-line) has `height`. Set the option to 0 to see what it left out, as far as the curve goes on. Only if no period is left, a `DataSkippedWarning` says why. Before you use a curve:
 
 - **Check the origin time and position**, as their errors aren't in `uncertainty`. The waves of a long source are late by half its duration; add that to the origin time.
 - **Ask for periods 20 % apart or more** if the curve goes into an inversion. The filters of closer ones overlap, so their errors are alike, and the inversion then states uncertainties that are too small.
-- **See where a curve ends.** Two modes that arrive together make one wave of neither velocity, so the curve ends there. `guide` picks a mode only where it arrives apart.
+- **See where a curve ends.** Two modes that arrive together make one wave of neither velocity, so the curve ends there, whatever the options ([why](../about/surface.qmd#measuring-a-curve)). `guide` picks a mode only where it arrives apart.
 - **Compare several earthquakes.** Where a source sends out few waves of a period, its curve can be off by up to half a period of time.
 
 ## Measure curves from noise
@@ -278,6 +278,13 @@ curves.pivot(index="period", columns="velocity_type", values=["velocity", "uncer
 
   ```python
   curves = curves[curves.cycles_settled]
+  ```
+
+- **Few periods with a velocity?** Noise from few places arrives as several waves on top of each other. Correlations over more months help if the noise then comes from more places: in simulated noise, 21 % of the periods had a velocity with 100 sources, 49 % with 300 and 76 % with 3000. Other filters (`alpha`) didn't help. For a rough look at the other periods, pick the group velocities on the energy, which doesn't ask whether it is one wave. In the same noise that gave 84 to 93 % of the periods, with an uncertainty of about 25 %:
+
+  ```python
+  energy = surface.dispersion_energy(correlations, periods, group_speeds, stations=stations)
+  rough = surface.pick_dispersion(energy)
   ```
 
 - **Both sides** of a correlation are averaged; one alone will do.

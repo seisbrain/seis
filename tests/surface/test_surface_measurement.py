@@ -7,7 +7,6 @@ sacmft96 is in ``tests/oracle_tests/test_surface.py``.
 
 from __future__ import annotations
 
-import re
 import warnings
 from pathlib import Path
 
@@ -146,18 +145,16 @@ def earthquakes(model):
 def measured(earthquakes):
     """The curves of all of them, both waves."""
     spool, events, stations = earthquakes
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", sw.DataSkippedWarning)
-        return pd.concat(
-            surface.measure_dispersion(
-                spool,
-                PERIODS,
-                catalog=T.EventTables(events=events),
-                stations=stations,
-                wave=wave,
-            )
-            for wave in ("rayleigh", "love")
+    return pd.concat(
+        surface.measure_dispersion(
+            spool,
+            PERIODS,
+            catalog=T.EventTables(events=events),
+            stations=stations,
+            wave=wave,
         )
+        for wave in ("rayleigh", "love")
+    )
 
 
 def test_curves_of_earthquakes_are_those_of_the_model(measured, truth):
@@ -186,13 +183,9 @@ def test_what_is_measured_does_not_depend_on_the_order(earthquakes, measured):
         p.select(seed_id=[i]) for p in spool for i in p.get_array("seed_id").tolist()
     ]
     other = T.EventTables(events=events[::-1].reset_index(drop=True))
-    with pytest.warns(sw.DataSkippedWarning):
-        got = surface.measure_dispersion(
-            seis.Spool(parts[::-1]),
-            PERIODS[::-1],
-            catalog=other,
-            stations=stations[::-1],
-        )
+    got = surface.measure_dispersion(
+        seis.Spool(parts[::-1]), PERIODS[::-1], catalog=other, stations=stations[::-1]
+    )
     by = ["event_id", "seed_id", "period"]
     want = measured[measured.wave == "rayleigh"]
     got, want = (d.sort_values(by).reset_index(drop=True) for d in (got, want))
@@ -305,7 +298,8 @@ def test_curves_of_noise_are_those_of_the_model(noise, model, truth, wave):
     patches, stations = noise
     # every channel with every other: each pair twice, and each with itself
     pairs = [p.correlate(seed_id=None) for p in patches]
-    with pytest.warns(sw.DataSkippedWarning, match="min_wavelengths"):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # (each station with itself is no news)
         got = surface.measure_dispersion(
             pairs, PERIODS, stations=stations, wave=wave, velocity_model=model
         )
@@ -335,8 +329,7 @@ def test_one_source_and_distances(noise, truth):
     assert set(by_position.source_seed_id) == {"XX.A..HHZ"}
     assert by_position.seed_id.unique().tolist() == ["XX.B..HHZ", "XX.C..HHZ"]
     far = [0.0, 200e3, 450e3]
-    with pytest.warns(sw.DataSkippedWarning, match="5 of 15 periods"):
-        by_distance = surface.measure_dispersion(one, PERIODS[:5], distance=far)
+    by_distance = surface.measure_dispersion(one, PERIODS[:5], distance=far)
     np.testing.assert_allclose(by_distance.velocity, by_position.velocity, rtol=1e-5)
 
 
@@ -345,11 +338,9 @@ def test_the_stated_uncertainty_is_the_scatter(model, truth, share, least):
     """Of many noisy records of one wave: group and phase velocities."""
     rng, distance = np.random.default_rng(5), 400e3
     x = np.stack([noisy(pulse(truth, distance), share, rng) for _ in range(150)])
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", sw.DataSkippedWarning)
-        got = surface.measure_dispersion(
-            correlations(x), PERIODS, distance=distance, velocity_model=model
-        )
+    got = surface.measure_dispersion(
+        correlations(x), PERIODS, distance=distance, velocity_model=model
+    )
     for kind in ("group", "phase"):
         _, ratio = errors(got, truth, kind)
         assert len(ratio) > least
@@ -575,12 +566,10 @@ def test_a_curve_ends_at_a_hole_of_the_spectrum(truth):
     f = np.fft.rfftfreq(2048, 1.0)
     x = pulse(truth, 800e3, first=-600)
     x = np.fft.irfft(np.fft.rfft(x) * np.tanh((f - 1 / 14) / 0.004), 2048)
-    with pytest.warns(sw.DataSkippedWarning, match="not that of one wave") as caught:
-        got = surface.measure_dispersion(
-            record(x, start=-600), PERIODS, **event_at(S=800e3)
-        )
-    n = int(re.match(r"\d+", str(caught[0].message)).group())
-    assert n + len(got) == len(PERIODS) and 5 <= n <= 7
+    got = surface.measure_dispersion(
+        record(x, start=-600), PERIODS, **event_at(S=800e3)
+    )
+    assert 5 <= len(PERIODS) - len(got) <= 7
     assert got.period.min() > 14.0
     assert np.abs(errors(got, truth)[0]).max() < 0.03
 
@@ -624,11 +613,10 @@ def test_a_record_too_short_to_tell_the_noise(truth, lags):
         assert measured(400, few, min_snr=0).index.tolist() == few.tolist()
     with pytest.warns(sw.DataSkippedWarning) as said:
         assert measured(400).empty
-    assert str(said[0].message).startswith("5 of 5 periods")
+    assert str(said[0].message).startswith("none of 5 periods has a velocity: ")
     assert "4 with a record too short after the wave to" in str(said[0].message)
     # each period by itself: 550 s tell the noise at 20 s and less
-    with pytest.warns(sw.DataSkippedWarning, match="2 of 5 .*: 2 with a record too"):
-        assert measured(550).index.tolist() == periods[:3].tolist()
+    assert measured(550).index.tolist() == periods[:3].tolist()
 
 
 def test_noise_alone_has_no_velocity():
@@ -636,7 +624,7 @@ def test_noise_alone_has_no_velocity():
     x = np.random.default_rng(0).normal(size=(20, 2001))
     for until in (350, 1000):
         waves = correlations(x[:, 1000 - until : 1001 + until])
-        with pytest.warns(sw.DataSkippedWarning, match="60 of 60 periods"):
+        with pytest.warns(sw.DataSkippedWarning, match="none of 60 periods"):
             got = surface.measure_dispersion(waves, [6.0, 8.0, 10.0], distance=600e3)
         assert got.empty
 
@@ -672,12 +660,18 @@ def test_why_periods_and_records_are_left_out(truth):
         with pytest.warns(category, match=text):
             got = surface.measure_dispersion(bad, PERIODS, **call)
         assert got.empty and got.period.dtype == np.float64
-    # too near
-    with pytest.warns(sw.DataSkippedWarning, match="wavelengths from the source"):
+    # too near: a warning only where nothing is left
+    waves = record(x, start=-600)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
         got = surface.measure_dispersion(
-            record(x, start=-600), PERIODS, **call, settings={"min_wavelengths": 6.0}
+            waves, PERIODS, **call, settings={"min_wavelengths": 6.0}
         )
     assert got.n_wavelengths.min() >= 6.0 and got.period.max() < 24.0
+    with pytest.warns(sw.DataSkippedWarning, match="fewer than min_wavelengths from"):
+        surface.measure_dispersion(
+            waves, PERIODS, **call, settings={"min_wavelengths": 99.0}
+        )
     with pytest.raises(ValueError, match="waveforms: there are none"):
         surface.measure_dispersion(seis.Spool([]), PERIODS, **call)
 
@@ -833,9 +827,7 @@ def test_a_record_has_one_number(earthquakes, truth):
     # of a catalog, a number for each event and channel
     spool, events, stations = earthquakes
     call = {"catalog": T.EventTables(events=events), "stations": stations}
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", sw.DataSkippedWarning)
-        curves = surface.measure_dispersion(spool, PERIODS, **call)
+    curves = surface.measure_dispersion(spool, PERIODS, **call)
     energy = surface.dispersion_energy(spool, PERIODS[:2], [2500.0, 4500.0], **call)
     names = {k: energy.get_array(k).tolist() for k in ("event_id", "seed_id")}
     of = pd.DataFrame(names, index=energy.get_array("record"))

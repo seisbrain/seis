@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import itertools
-import warnings
 
 import numpy as np
 import pandas as pd
@@ -17,7 +16,7 @@ from seis.core import tables as T
 from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
 from seis.examples import make_synthetic
-from seis.warnings import AdjustedWarning, MissingStationWarning
+from seis.warnings import AdjustedWarning, MissingStationWarning, PickSkippedWarning
 
 
 def pick_table(*rows) -> pd.DataFrame:
@@ -75,14 +74,16 @@ def test_prepare():
     )
     given = picks.copy()
     stations = channels().drop_duplicates(["station", "location"])
-    with pytest.warns(MissingStationWarning, match="2 station.*XX.NOPE, XX.C") as w:
-        got = _picks.prepare(picks, stations, MissingStationWarning)
-    assert len(w) == 1
+    with (
+        pytest.warns(MissingStationWarning, match="2 station.*XX.NOPE, XX.C"),
+        pytest.warns(PickSkippedWarning, match=r"^2 pick.*not P or S.*: P, PKP$") as w,
+    ):
+        got = _picks.prepare(picks, stations)
+    assert len(w) == 2
     pd.testing.assert_frame_equal(picks, given)
     assert got.picks.index.tolist() == list(range(8))
     assert got.picks["location"].tolist() == ["", "", "10", "", "", "", "00", "20"]
     assert got.kind.tolist() == ["P", "", "P", "P", "S", "S", "S", "S"]
-    assert got.usable.tolist() == [False, False] + 6 * [True]
     assert got.use.tolist() == [False, False, True, False, False, True, True, True]
     assert got.stations["key"].tolist() == ["XX.A", "XX.B"]
     assert got.stations["latitude"].tolist() == [10.0, 12.0]
@@ -110,7 +111,7 @@ def test_a_station_with_several_positions():
     for order, depth in (([deep, table], 100.0), ([table, deep], 0.0)):
         stations = pd.concat(order, ignore_index=True)
         with pytest.warns(AdjustedWarning, match=r"^1 station.*: XX\.B$"):
-            got = _picks.prepare(picks, stations, MissingStationWarning)
+            got = _picks.prepare(picks, stations)
         assert got.stations[["key", "depth"]].to_numpy().tolist() == [["XX.B", depth]]
         assert got.station.tolist() == [0, 0]
 
@@ -165,11 +166,10 @@ def test_events_do_not_depend_on_which_sensor_has_picks(program, options, boreho
 def test_station_tables_are_at_the_places_of_the_association(borehole):
     """Also for picks of one sensor only."""
     _, deep, table, model = borehole
-    options = {"depth_range": (0.0, 30e3)}
     with pytest.warns(AdjustedWarning, match="12 station"):
-        tables = octo.station_tables(model, table, max_distance=65e3, **options)
+        tables = octo.station_tables(model, table, min_depth=0.0, max_depth=30e3)
     with pytest.warns(AdjustedWarning):
-        got = octo.associate(deep, table, tables, **options)
+        got = octo.associate(deep, table, tables, max_depth=30e3)
     assert tables.n_padding == 1
     assert len(got.origins) == 1
 
@@ -211,9 +211,8 @@ def test_two_sensors_count_as_one_station(program, two_sensors):
         both["station"].isin(sorted(both["station"].unique())[:5])
         & (both["phase_hint"] == "P")
     ]
-    minima = dict(min_s_picks=0, min_p_and_s_picks=0)
-    assert not len(associate(few, ds, min_picks=6, min_p_picks=6, **minima).events)
-    assert len(associate(few, ds, min_picks=5, min_p_picks=5, **minima).events)
+    assert not len(associate(few, ds, min_picks=6, min_p_picks=6).events)
+    assert len(associate(few, ds, min_picks=5, min_p_picks=5).events)
 
 
 def test_real_takes_the_likelier_of_two_sensors(two_sensors):
@@ -245,9 +244,9 @@ def test_real_takes_the_likeliest_of_three_sensors_in_any_order(two_sensors, lat
 
 def test_no_usable_picks():
     picks = pick_table(("A", "", "PKP", "2019-01-01"), ("B", "", "P", None))
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        got = _picks.prepare(picks, channels(), MissingStationWarning)
+    with pytest.warns(PickSkippedWarning, match="2 pick") as w:
+        got = _picks.prepare(picks, channels())
+    assert len(w) == 1
     assert not len(got.stations) and (got.station == -1).all()
     for midnight in (False, True):
         seconds, phase, reference = _picks.relative_inputs(
@@ -255,6 +254,15 @@ def test_no_usable_picks():
         )
         assert reference == np.datetime64(0, "ns")
         assert (seconds == 0).all() and phase.dtype == np.int64
+
+
+def test_columns_that_a_pick_table_may_lack():
+    picks = pick_table(("A", "", "P", "2021-01-01"))
+    few = picks.drop(columns=["location", "channel"])
+    got = _picks.prepare(few, channels())
+    assert got.use.all() and got.picks[["location", "channel"]].eq("").all(axis=None)
+    with pytest.raises(ValueError, match="phase_hint"):
+        _picks.prepare(picks.drop(columns="phase_hint"), channels())
 
 
 def test_new_associations():
@@ -265,7 +273,8 @@ def test_new_associations():
         ("A", "", "S", "2021-01-01 00:00:20"),
         ("B", "00", "P", "2021-01-01 00:00:15"),
     )
-    got = _picks.prepare(picks, channels(), MissingStationWarning)
+    with pytest.warns(PickSkippedWarning, match="PKP"):
+        got = _picks.prepare(picks, channels())
     reference = np.datetime64("2021-01-01T00:00:00", "ns")
     origins, arrivals = _picks.new_associations(
         "octo",

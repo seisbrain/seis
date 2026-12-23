@@ -39,13 +39,23 @@ const M_PER_DEG: f64 = 111_190.0;
 // The settings of :func:`associate` (keyword arguments).
 settings! { Config {
     search_radius, max_depth, "horizontal_spacing" => grid_spacing, depth_spacing,
-    min_interevent_time, "max_azimuthal_gap" => max_gap,
-    "max_station_distance" => association_cutoff_distance, search_center, latitude_center,
-    vp0, vs0, surface_p_velocity, surface_s_velocity, use_elevation, "min_p_picks" => n_p_picks,
-    "min_s_picks" => n_s_picks, "min_picks" => n_picks,
-    "min_p_and_s_picks" => n_p_and_s_picks, std0, dtps, nrt, drt, nxd, rsel, rweig, rnps, sacoef, sanum, seed,
-    legacy_real,
+    "max_station_distance" => association_cutoff_distance, "min_picks" => n_picks,
+    "min_p_picks" => n_p_picks, "min_s_picks" => n_s_picks,
+    "min_p_and_s_picks" => n_p_and_s_picks, "max_time_spread" => std0,
+    vp0, vs0, "s_vp0" => surface_p_velocity, "s_vs0" => surface_s_velocity,
+    "ielev" => use_elevation, "tint" => min_interevent_time, "gap" => max_gap, latref0, lonref0,
+    dtps, nrt, drt, nxd, rsel, rweig, rnps, "SAcoef" => sacoef, "SAnum" => sanum, seed,
+    latitude_center, legacy_real,
 } }
+
+/// The settings that are not in ``DEFAULTS``: the required one, and those of
+/// REAL's interface and of ``legacy`` alone.
+const HIDDEN: [&str; 4] = [
+    "search_radius",
+    "min_p_and_s_picks",
+    "latitude_center",
+    "legacy_real",
+];
 
 /// Settings in m that the crate takes in degrees of arc.
 const ARCS: [&str; 3] = [
@@ -54,14 +64,7 @@ const ARCS: [&str; 3] = [
     "max_station_distance",
 ];
 /// Settings in m (m/s) that the crate takes in km (km/s).
-const KMS: [&str; 6] = [
-    "max_depth",
-    "depth_spacing",
-    "vp0",
-    "vs0",
-    "surface_p_velocity",
-    "surface_s_velocity",
-];
+const KMS: [&str; 6] = ["max_depth", "depth_spacing", "vp0", "vs0", "s_vp0", "s_vs0"];
 
 /// The settings (keyword arguments of `function`), validated
 /// (``Config::checked``): SI, or REAL's units with `native`.
@@ -108,6 +111,9 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
         if let Some(v) = d.get_item(name)?.and_then(|v| v.extract::<f64>().ok()) {
             d.set_item(name, m(v))?;
         }
+    }
+    for name in HIDDEN {
+        d.del_item(name)?;
     }
     Ok(d)
 }
@@ -691,7 +697,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     );
     m.add("DEFAULTS", defaults(m.py())?)?;
     m.add("M_PER_DEGREE", M_PER_DEG)?;
-    // The largest inputs of a call (``seis.associate.real.LIMITS``).
+    // The largest inputs of a call (read by ``seis.associate.real``).
     let limits = PyDict::new(m.py());
     limits.set_item("max_grid_nodes", seis_real::config::MAX_NODES)?;
     limits.set_item("max_table_nodes", seis_real::config::MAX_NODES)?;

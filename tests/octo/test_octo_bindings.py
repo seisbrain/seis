@@ -203,7 +203,6 @@ class TestModel:
         table = R.TravelTimeTable.homogeneous(5000.0, 3000.0, 1000.0, 11, 11)
         m = R.TravelTimeModel.table(table, 1.0, surface_p_velocity=5000.0, datum=-500.0)
         assert m.kind == "table" and m.datum == -500.0
-        assert m.z_padding_thickness is None
         m = R.TravelTimeModel.table(table, 1.0, surface_p_velocity=5000.0)
         args = (np.array([3000.0]), np.array([0.0]), np.array([4000.0]), "P", 0.0, 0.0)
         assert m.travel_time(*args, 0.0)[0] == pytest.approx(1.0)
@@ -217,7 +216,6 @@ class TestModel:
         m = R.TravelTimeModel.station_tables([table, table], 2, 1.0)
         assert m.kind == "station_tables"
         assert m.datum is None
-        np.testing.assert_array_equal(m.z_padding_thickness, [2000.0, 2000.0])
         x, z = np.array([3000.0]), np.array([4000.0])
         args = (x, np.array([0.0]), z, "P", 0.0, 0.0, 0.0)
         assert m.travel_time(*args, station=1)[0] == pytest.approx(1.0)
@@ -230,7 +228,7 @@ class TestModel:
             lambda: R.TravelTimeModel.homogeneous(-5.0, 3.0, 1.0),
             lambda: R.TravelTimeModel.homogeneous(5.0, 3.0, np.nan),
             lambda: R.TravelTimeModel.homogeneous(
-                5.0, 3.0, 1.0, max_station_distance=-1.0
+                5.0, 3.0, 1.0, association_cutoff_distance=-1.0
             ),
             lambda: R.TravelTimeModel.table(
                 R.TravelTimeTable.homogeneous(5.0, 3.0, 1.0, 3, 3),
@@ -350,6 +348,57 @@ class TestAssociate:
                 **args,
             )
 
+    def test_errors_state_si_units(self, case):
+        """Model errors give values in m and m/s; setting errors about
+        lengths give none (the compatibility layer passes km)."""
+        for make, expected in (
+            (
+                lambda: R.TravelTimeModel.homogeneous(-6000.0, 3500.0, 1.0),
+                "p_velocity: must be finite and positive, got -6000 m/s",
+            ),
+            (
+                lambda: R.TravelTimeModel.homogeneous(
+                    6000.0, 3500.0, 1.0, location_cutoff_distance=-2000.0
+                ),
+                "location_cutoff_distance: must not be negative or NaN, got -2000",
+            ),
+            (
+                lambda: R.TravelTimeTable.homogeneous(6000.0, -3500.0, 1000.0, 3, 3),
+                "vs: must be finite and positive, got -3500 m/s",
+            ),
+            (
+                lambda: R.TravelTimeTable.homogeneous(6000.0, 3500.0, -1000.0, 3, 3),
+                "grid_spacing: must be finite and positive$",
+            ),
+        ):
+            with pytest.raises(ValueError, match=expected):
+                make()
+        stations, picks, _ = case
+        for kw, expected in (
+            (
+                dict(xlim=(1000, -1000)),
+                "xlim: must be finite with the lower limit first$",
+            ),
+            (
+                dict(depth_range=(1000, -1000)),
+                "min_depth, max_depth: must be finite with the lower limit first$",
+            ),
+            (
+                dict(min_node_size=-1000.0),
+                "min_node_size: must be finite and positive$",
+            ),
+            (
+                dict(time_before=-1.0),
+                "time_before: must be finite and not negative, got -1",
+            ),
+        ):
+            with pytest.raises(ValueError, match=expected):
+                R.associate(
+                    **_arrays(stations, picks),
+                    model=R.TravelTimeModel.homogeneous(VP_M, VS_M, 1.0),
+                    **limits_m(stations) | kw,
+                )
+
     def test_mismatched_lengths(self, case):
         stations, picks, _ = case
         arrays = _arrays(stations, picks)
@@ -371,7 +420,8 @@ class TestAssociate:
     def test_defaults(self):
         assert R.DEFAULTS["min_picks"] == 10
         assert R.DEFAULTS["time_slicing"] == 1200.0
-        assert R.DEFAULTS["legacy_pyocto"] is False
+        # what no option or setting is
+        assert not {"legacy_pyocto", "min_p_and_s_picks"} & R.DEFAULTS.keys()
         # lengths in m (the crate's 10 and 1.5 km)
         assert R.DEFAULTS["min_node_size"] == 10000.0
         assert R.DEFAULTS["min_node_size_location"] == 1500.0

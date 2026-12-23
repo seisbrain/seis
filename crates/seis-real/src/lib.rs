@@ -573,9 +573,7 @@ pub fn associate(
     let shape = [nlat, nlon, ndep].map(|n| n.max(0) as usize);
     seis_check::checked_product("the number of grid nodes", &shape, config::MAX_NODES)?;
     if tint >= 1.0e7 {
-        return Err(RealError::Config(
-            "min_interevent_time: must be below 1e7 s".into(),
-        ));
+        return Err(RealError::Config("tint: must be below 1e7 s".into()));
     }
 
     let elev: Vec<f64> = stations
@@ -637,7 +635,7 @@ pub fn associate(
         r: resolved,
         rh,
         dh,
-        center: config.search_center,
+        center: config.latref0.zip(config.lonref0),
     };
     if gcarc0.is_nan() || gcarc0 <= 0.0 || shape.contains(&0) {
         return empty(ctx.r);

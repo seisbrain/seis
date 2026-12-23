@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+from seis._seis import real as _real
 
 #: Velocities of the synthetic medium (m/s).
 VP, VS = 6000.0, 3500.0
@@ -12,7 +13,7 @@ VP, VS = 6000.0, 3500.0
 M_PER_DEGREE = 111_190.0
 
 #: Settings for small, fast runs.
-FAST = {"sanum": 200, "search_radius": 15_000.0, "horizontal_spacing": 2_500.0}
+FAST = {"SAnum": 200, "search_radius": 15_000.0, "horizontal_spacing": 2_500.0}
 
 #: A radius for the stations of `make_synthetic()`, some 20 km apart.
 WIDE = {"search_radius": 35_000.0}
@@ -103,3 +104,68 @@ def arrays(st: pd.DataFrame, pk: pd.DataFrame) -> dict:
         "pick_station": pk["station"].map(ids).to_numpy(np.int64),
         "pick_phase": (pk["phase"] == "S").to_numpy(np.int64),
     }
+
+
+def pick_table(pk: pd.DataFrame) -> pd.DataFrame:
+    """The picks of `picks()` as a pick table; time 0 is midnight."""
+    codes = pk["station"].str.split(".")
+    return pd.DataFrame(
+        {
+            "network": codes.str[0],
+            "station": codes.str[1],
+            "phase_hint": pk["phase"],
+            "time": pd.Timestamp("2016-10-14") + pd.to_timedelta(pk["time"], unit="s"),
+        }
+    )
+
+
+def station_table(st: pd.DataFrame) -> pd.DataFrame:
+    """The stations of `stations()` as `seis.associate.real` takes them."""
+    return st.rename(columns={"code": "station"}).drop(columns="id")
+
+
+def constant_table(
+    max_distance: float = 150_000.0,
+    max_depth: float = 30_000.0,
+    spacing: float = 1_000.0,
+) -> pd.DataFrame:
+    """The travel-time table (as `seis.taup.travel_time_table()`'s, with REAL's
+    vertical slownesses) of straight rays at `VP` and `VS`."""
+    distance = np.arange(round(max_distance / spacing) + 1) * spacing
+    depth = np.arange(round(max_depth / spacing) + 1) * spacing
+    z, x = (a.ravel() for a in np.meshgrid(depth, distance, indexing="ij"))
+    r = np.hypot(x, z)
+    node = {
+        "depth": z,
+        "distance": x,
+        "takeoff_angle": 180 - np.degrees(np.arctan2(x, z)),
+    }
+    # (at the receiver itself, the vertical ray)
+    along = np.divide(x, r, out=np.zeros_like(r), where=r > 0)
+    down = np.divide(z, r, out=np.ones_like(r), where=r > 0)
+    return pd.concat(
+        [
+            pd.DataFrame(
+                node
+                | {
+                    "phase": phase,
+                    "time": r / v,
+                    "ray_parameter": along / v,
+                    "vertical_slowness": down / v,
+                }
+            )
+            for phase, v in (("P", VP), ("S", VS))
+        ],
+        ignore_index=True,
+    )
+
+
+def associate(st: pd.DataFrame, pk: pd.DataFrame, table: pd.DataFrame, **settings):
+    """What the binding gives with a travel-time table."""
+    p, s = (table[table["phase"] == phase] for phase in ("P", "S"))
+    columns = [p["distance"], p["depth"]]
+    for name in ("time", "ray_parameter", "vertical_slowness"):
+        columns += [p[name], s[name]]
+    model = _real.TravelTimeTable(*(c.to_numpy(np.float64) for c in columns))
+    settings = {"vp0": VP, "vs0": VS, **FAST, **settings}
+    return _real.associate(**arrays(st, pk), model=model, **settings)

@@ -599,11 +599,6 @@ DEPTH_PARAMETERS = {
     "_seis.hypodd.travel_times": ["source_depth", "receiver_depth"],
     "_seis.octo.associate": ["station_depth", "depth_range"],
     "_seis.octo.check_params": ["depth_range"],
-    "associate.octo.associate": ["depth_range"],
-    "associate.octo.associate_tables": ["depth_range"],
-    "associate.octo.associate_arrays": ["station_depth", "depth_range"],
-    "associate.octo.station_tables": ["depth_range"],
-    "associate.octo.TravelTimeModel.travel_time": ["depth", "station_depth"],
     "locate.hypodd.travel_times": ["source_depth", "receiver_depth"],
 }
 
@@ -617,20 +612,14 @@ def test_depths_are_named_depth(name):
 
 
 def test_octo_depths_are_named_depth():
-    """Octo's settings and event columns; compat keeps PyOcto's ``z`` and
+    """Octo's options; compat keeps PyOcto's ``z`` and
     ``zlim``."""
     from seis.associate import octo
     from seis.associate.octo import compat
 
-    assert "depth_range" in octo.DEFAULTS and "zlim" not in octo.DEFAULTS
-    model = octo.TravelTimeModel.homogeneous(6000.0, 3500.0, 1.0)
-    limits = dict(xlim=(0, 1), ylim=(0, 1), depth_range=(0, 1), time_before=1.0)
-    out = octo.associate_arrays([0.0], [0.0], [0.0], [], [], [], model=model, **limits)
-    assert "depth" in out and "z" not in out
-    picks = pd.DataFrame({"station": [], "phase": [], "time": []})
-    stations = pd.DataFrame({"id": ["A"], "x": [0.0], "y": [0.0], "depth": [0.0]})
-    events, _ = octo.associate_tables(picks, stations, (6000.0, 3500.0), **limits)
-    assert "depth" in events and "z" not in events
+    for function in (octo.associate, octo.station_tables):
+        names = inspect.signature(function).parameters.keys()
+        assert {"min_depth", "max_depth"} <= names
     assert "zlim" in inspect.signature(compat.OctoAssociator).parameters
 
 

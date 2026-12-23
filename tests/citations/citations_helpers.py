@@ -164,7 +164,7 @@ NOTEBOOK = [
         "metadata": {},
         "execution_count": None,
         "outputs": [],
-        "source": ["\n", "%%time\n", "octo.travel_time_table\n"],
+        "source": ["\n", "%%time\n", "octo.legacy\n"],
     },
     {
         "cell_type": "code",
@@ -173,7 +173,7 @@ NOTEBOOK = [
         "outputs": [],
         "source": [
             "%time octo.station_tables\n",
-            "%timeit -n 10 -r2 -q octo.resolve_model\n",
+            "%timeit -n 10 -r2 -q octo.compat\n",
             "def later():\n",
             "    return grow.relocate\n",
         ],

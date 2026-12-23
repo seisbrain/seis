@@ -1,6 +1,6 @@
 //! Settings of the association, in REAL's units (degrees, km, s, km/s),
 //! with the defaults of seis's main API (LOC-FLOW's settings for machine-
-//! learning picks); settings that depend on the stations or the model are
+//! learning picks, but for the S picks, which seis does not ask for); settings that depend on the stations or the model are
 //! `None` and computed from them, and `search_radius` must be given.
 
 use crate::error::{RealError, Result};
@@ -35,9 +35,11 @@ pub struct Config {
     /// Default the diagonal of the stations' extent, and at most the
     /// table's largest distance less 0.05 degrees.
     pub association_cutoff_distance: Option<f64>,
-    /// A fixed grid centre (latitude, longitude; `latref0/lonref0`);
-    /// default the initiating station.
-    pub search_center: Option<(f64, f64)>,
+    /// Latitude of a fixed grid centre (degrees), with `lonref0`; default the
+    /// initiating station.
+    pub latref0: Option<f64>,
+    /// See `latref0`.
+    pub lonref0: Option<f64>,
     /// Latitude (degrees) at which longitude spacing matches latitude
     /// spacing (`-D`'s `lat_center`). Default the stations' mean latitude.
     pub latitude_center: Option<f64>,
@@ -107,7 +109,8 @@ impl Default for Config {
             min_interevent_time: 0.0,
             max_gap: 360.0,
             association_cutoff_distance: None,
-            search_center: None,
+            latref0: None,
+            lonref0: None,
             latitude_center: None,
             vp0: None,
             vs0: None,
@@ -115,9 +118,9 @@ impl Default for Config {
             surface_s_velocity: None,
             use_elevation: true,
             n_p_picks: 3,
-            n_s_picks: 2,
+            n_s_picks: 0,
             n_picks: 8,
-            n_p_and_s_picks: 2,
+            n_p_and_s_picks: 0,
             std0: 0.5,
             dtps: 0.1,
             nrt: 1.2,
@@ -165,18 +168,23 @@ impl Config {
             return err("depth_spacing: must be finite and positive");
         }
         if !non_negative(self.min_interevent_time) {
-            return err("min_interevent_time: must be finite and not negative");
+            return err("tint: must be finite and not negative");
         }
         if self.max_gap.is_nan() || self.max_gap < 0.0 {
-            return err("max_azimuthal_gap: must not be negative or NaN");
+            return err("gap: must not be negative or NaN");
         }
         if !self.association_cutoff_distance.is_none_or(|v| v > 0.0) {
             return err("max_station_distance: must be positive");
         }
-        if let Some((lat, lon)) = self.search_center
-            && !((-90.0..=90.0).contains(&lat) && lon.is_finite())
-        {
-            return err("search_center: must be a latitude in [-90, 90] and a finite longitude");
+        match (self.latref0, self.lonref0) {
+            (None, None) => {}
+            (Some(lat), Some(lon)) if (-90.0..=90.0).contains(&lat) && lon.is_finite() => {}
+            _ => {
+                return err(
+                    "latref0, lonref0: must be given together, a latitude in [-90, 90] and a \
+                     finite longitude",
+                );
+            }
         }
         if !self
             .latitude_center
@@ -187,8 +195,8 @@ impl Config {
         for (name, v) in [
             ("vp0", self.vp0),
             ("vs0", self.vs0),
-            ("surface_p_velocity", self.surface_p_velocity),
-            ("surface_s_velocity", self.surface_s_velocity),
+            ("s_vp0", self.surface_p_velocity),
+            ("s_vs0", self.surface_s_velocity),
         ] {
             if !v.is_none_or(positive) {
                 return err(&format!("{name}: must be finite and positive"));
@@ -198,7 +206,7 @@ impl Config {
             return err("min_picks: must be at least 1");
         }
         if !(non_negative(self.std0) && self.std0 < 1e7) {
-            return err("std0: must be finite, not negative and below 1e7 s");
+            return err("max_time_spread: must be finite, not negative and below 1e7 s");
         }
         if !self.dtps.is_finite() {
             return err("dtps: must be finite");
@@ -222,11 +230,11 @@ impl Config {
             return err("rweig: must be finite");
         }
         if !(self.sacoef > 0.0 && self.sacoef <= 1.0) {
-            return err("sacoef: must be in (0, 1]");
+            return err("SAcoef: must be in (0, 1]");
         }
         if self.sanum > MAX_ANNEALING_ITERATIONS {
             return err(&format!(
-                "sanum: must be at most {MAX_ANNEALING_ITERATIONS}"
+                "SAnum: must be at most {MAX_ANNEALING_ITERATIONS}"
             ));
         }
         Ok(self)
@@ -254,8 +262,9 @@ mod tests {
             Box::new(|c| c.min_interevent_time = -1.0),
             Box::new(|c| c.max_gap = f64::NAN),
             Box::new(|c| c.association_cutoff_distance = Some(-1.0)),
-            Box::new(|c| c.search_center = Some((91.0, 0.0))),
-            Box::new(|c| c.search_center = Some((0.0, f64::NAN))),
+            Box::new(|c| (c.latref0, c.lonref0) = (Some(91.0), Some(0.0))),
+            Box::new(|c| (c.latref0, c.lonref0) = (Some(0.0), Some(f64::NAN))),
+            Box::new(|c| c.latref0 = Some(0.0)),
             Box::new(|c| c.latitude_center = Some(89.5)),
             Box::new(|c| c.vp0 = Some(0.0)),
             Box::new(|c| c.surface_s_velocity = Some(-3.0)),

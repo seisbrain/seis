@@ -50,10 +50,11 @@ def _table(**kw):
 class TestSettings:
     def test_defaults(self):
         d = R.DEFAULTS
-        assert (d["min_p_picks"], d["min_s_picks"], d["min_picks"]) == (3, 2, 8)
-        assert d["min_p_and_s_picks"] == 2 and d["drt"] == 0.0
+        assert (d["min_p_picks"], d["min_s_picks"], d["min_picks"]) == (3, 0, 8)
+        assert d["max_time_spread"] == 0.5 and d["drt"] == 0.0
         assert d["max_depth"] == 20_000.0 and d["depth_spacing"] == 2_000.0
-        assert d["search_radius"] is None and d["legacy_real"] is False
+        # what no option with a default or setting is
+        assert not {"search_radius", "legacy_real"} & d.keys()
         assert R.M_PER_DEGREE == 111_190.0
 
     def test_check_params(self):
@@ -71,15 +72,15 @@ class TestSettings:
             {"horizontal_spacing": 0.0},
             {"depth_spacing": np.nan},
             {"max_depth": -5.0},
-            {"std0": -1.0},
+            {"max_time_spread": -1.0},
             {"rsel": np.inf},
-            {"sacoef": 1.5},
-            {"sanum": 10**9},
-            {"max_azimuthal_gap": -1.0},
+            {"SAcoef": 1.5},
+            {"SAnum": 10**9},
+            {"gap": -1.0},
             {"vp0": 0.0},
-            {"search_center": (95.0, 0.0)},
+            {"latref0": 95.0, "lonref0": 0.0},
             {"latitude_center": 91.0},
-            {"min_interevent_time": -1.0},
+            {"tint": -1.0},
             {"search_radius": "far"},
         ],
     )
@@ -122,10 +123,10 @@ class TestTable:
         assert not t.regular
 
     def test_table_model_matches_homogeneous(self, case):
-        a = _run(case, sanum=0)
+        a = _run(case, SAnum=0)
         st_, pk, _ = case
         b = R.associate(
-            **arrays(st_, pk), model=_table(), vp0=VP, vs0=VS, **{**FAST, "sanum": 0}
+            **arrays(st_, pk), model=_table(), vp0=VP, vs0=VS, **{**FAST, "SAnum": 0}
         )
         assert len(a["time"]) == len(b["time"]) == 6
         np.testing.assert_allclose(a["latitude"], b["latitude"], atol=0.02)
@@ -175,7 +176,7 @@ class TestAssociate:
             model=(VP / 1000, VS / 1000),
             search_radius=FAST["search_radius"] / 111_190.0,
             horizontal_spacing=FAST["horizontal_spacing"] / 111_190.0,
-            sanum=FAST["sanum"],
+            SAnum=FAST["SAnum"],
             _native=True,
         )
         ref = _run(case)
@@ -240,7 +241,7 @@ class TestAssociate:
         np.testing.assert_array_equal(a["latitude"], _run(case, seed=1)["latitude"])
 
     def test_no_annealing_keeps_the_grid_node(self, case):
-        out = _run(case, sanum=0)
+        out = _run(case, SAnum=0)
         np.testing.assert_array_equal(out["latitude"], out["grid_latitude"])
         np.testing.assert_array_equal(out["time"], out["grid_time"])
 
@@ -365,7 +366,7 @@ def fuzz_case(draw):
 @given(fuzz_case())
 def test_fuzz_never_crashes(kw):
     try:
-        out = R.associate(**kw, model=(VP, VS), sanum=20)
+        out = R.associate(**kw, model=(VP, VS), SAnum=20)
     except ValueError:
         return
     assert len(out["pick_event"]) == out["n_picks"].sum()
@@ -395,7 +396,7 @@ st = stations(6, 0.08)
 pk, _ = picks(st, 30, gap=8.0, false_picks=80, noise=0.05)
 out = {}
 for legacy in (False, True):
-    out[legacy] = dict(R.associate(**arrays(st, pk), model=(VP, VS), sanum=300,
+    out[legacy] = dict(R.associate(**arrays(st, pk), model=(VP, VS), SAnum=300,
                                    search_radius=9000.0, legacy_real=legacy))
     out[legacy].pop("resolved")
 pickle.dump(out, sys.stdout.buffer)

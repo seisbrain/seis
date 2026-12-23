@@ -26,6 +26,12 @@ from seis.examples import DEFAULT_MODEL as MODEL
 #: that has no binding), and what a call needs besides the parameters without a
 #: default.
 PROGRAMS = {
+    "seis.associate.octo.associate": ("octo.DEFAULTS", {"velocity_model": MODEL}),
+    "seis.associate.octo.station_tables": (None, {"velocity_model": MODEL}),
+    "seis.associate.real.associate": (
+        "real.DEFAULTS",
+        {"velocity_model": MODEL, "search_radius": 4e4},
+    ),
     "seis.locate.growclust.relocate": ("growclust.DEFAULTS", {"velocity_model": MODEL}),
 }
 
@@ -34,6 +40,7 @@ INPUTS = {
     "catalog": "the events, of any kind",
     "differential_times": "the table of seis.locate.check_differential_times()",
     "grids": "travel-time grids of the stations",
+    "picks": "a pick table",
     "stations": "an inventory or a station table",
     "velocity_model": "a table or a file",
 }
@@ -41,11 +48,22 @@ INPUTS = {
 #: The options, each with its meaning, the same in every program. Limits begin
 #: with min_ or max_, numbers of something with n_.
 OPTIONS = {
+    "depth_spacing": "vertical spacing of what is searched (m)",
     "fill_cc": "correlation of the differential times that have none",
+    "grid_spacing": "spacing of the nodes of a grid (m)",
+    "horizontal_spacing": "horizontal spacing of what is searched (m)",
+    "max_depth": "bottom of what is searched (m below sea level)",
     "max_rms": "largest RMS residual that is accepted (s)",
+    "max_station_distance": "farthest station that is used (m)",
+    "max_time_spread": "how far the picks of an event may be from agreeing (s)",
+    "min_depth": "top of what is searched (m below sea level)",
     "min_good_cc": "correlation from which a time is good; the others are used too",
     "min_obs": "fewest times that must link two events",
+    "min_p_picks": "fewest P picks of an event",
+    "min_picks": "fewest picks of an event",
+    "min_s_picks": "fewest S picks of an event",
     "n_bootstrap": "number of bootstrap resamples",
+    "search_radius": "how far around the stations is searched (m)",
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
 }

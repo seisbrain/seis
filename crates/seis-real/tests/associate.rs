@@ -336,7 +336,8 @@ fn elevations_and_fixed_centres() {
         s.elevation = 0.1 * (i % 3) as f64;
     }
     let c = Config {
-        search_center: Some((42.75, 13.25)),
+        latref0: Some(42.75),
+        lonref0: Some(13.25),
         search_radius: Some(0.25),
         grid_spacing: Some(0.025),
         surface_p_velocity: Some(5.0),
@@ -559,6 +560,8 @@ fn far_events_and_few_picks_are_dropped() {
         // the nearest station must lie within nxd of the cutoff distance
         let near = Config {
             nxd: Some(1e-6),
+            n_s_picks: 2,
+            n_p_and_s_picks: 2,
             ..config(legacy)
         };
         let a = case.run(&HOMOGENEOUS, &near).unwrap();

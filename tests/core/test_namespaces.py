@@ -73,9 +73,6 @@ PRIVATE = {
     "seis.core.grid": ["nll_arrays"],
     "seis.inventory": ["compile_responses", "warn_diagnostics"],
     "seis.locate.growclust": ["origin_rows"],
-    "seis.associate.octo": ["run_df", "merge_picks", "model_file", "table_extent"],
-    "seis.associate.octo.core": ["run_df", "merge_picks", "model_file", "pick_codes"],
-    "seis.associate.octo.models": ["table_of"],
     # the seis.io sweep and the program io modules (finding 30)
     "seis.io": ["hash"],
     "seis.io.table": ["REQUIRED", "to_kind", "from_kind", "FORMATS"],

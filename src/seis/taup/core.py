@@ -1219,12 +1219,10 @@ def travel_time_table(
     first of TauP's ``p``, ``P``, ``Pn``, ``Pdiff``, ``PKP``, ``PKiKP`` and
     ``PKIKP``), with its ray parameter and angles: the table a program with
     a 1D model interpolates instead of tracing rays.
-    `seis.associate.real.associate()` takes it as it is. The times of a phase
-    as a grid, ``rows.pivot(index="distance", columns="depth",
-    values="time")``, are what
-    `seis.associate.octo.TravelTimeTable.from_times()` takes, and
-    `travel_time_grids()` gives them as each station's ``TIME2D`` grids for
-    NonLinLoc and GrowClust.
+    `seis.associate.real.associate()` makes one of its model. The times of a
+    phase as a grid are ``rows.pivot(index="distance", columns="depth",
+    values="time")``, and `travel_time_grids()` gives them as each station's
+    ``TIME2D`` grids for NonLinLoc and GrowClust.
 
     Parameters
     ----------

@@ -12,7 +12,7 @@ import pandas as pd
 
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._checks import require_columns
+from seis.core._checks import positive, require_columns
 from seis.core._keys import keys
 from seis.core.geo import gps2dist_azimuth, metres_to_degrees
 from seis.core.select import (
@@ -30,25 +30,25 @@ from seis.core.stations import (
     first_channels,
 )
 from seis.core.times import from_seconds, seconds_since, to_datetime64
-from seis.warnings import SearchEdgeWarning, SeisWarning
+from seis.warnings import MissingStationWarning, PickSkippedWarning, SearchEdgeWarning
 
 #: Depth ranges below this (m) were probably meant in km.
 _SHORT_RANGE = 500.0
 
 
 def warn_depth_edges(
-    depth, name: str, top: float, bottom: float, within: float, above: bool = False
+    depth, top: float, bottom: float, within: float, above: bool = False
 ) -> None:
     """
     One `seis.warnings.SearchEdgeWarning` for the events whose ``depth`` is
     ``within`` m of the ``bottom`` of the depths searched (m below sea level),
     and, where stations stand well ``above`` it, of the ``top``; or for a range so
-    short that it was probably meant in km. ``name`` is the setting to change.
+    short that it was probably meant in km.
     """
     if 0 < bottom - top < _SHORT_RANGE:
         _warn.warn(
             SearchEdgeWarning,
-            f"{name} spans only {bottom - top:g} m; depths are in metres",
+            f"the depths searched span only {bottom - top:g} m; depths are in metres",
         )
         return
     n = len(depth)
@@ -59,37 +59,28 @@ def warn_depth_edges(
         ends.append(
             f"{deep} of {n} events are at the bottom of the depths searched "
             f"({bottom:.0f} m below sea level): they may be deeper, and their "
-            "epicentres are then wrong too"
+            "epicentres are then wrong too. Give a larger max_depth"
         )
     if high:
         ends.append(
             f"{high} of {n} events are at the top of the depths searched "
             f"({top:.0f} m below sea level), under stations higher up: they may be "
-            "shallower"
+            "shallower. Give a smaller min_depth"
         )
     if ends:
-        _warn.warn(SearchEdgeWarning, f"{'; '.join(ends)}. Give a larger {name}")
+        _warn.warn(SearchEdgeWarning, ". ".join(ends))
 
 
-def usable_picks(hints, times) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """
-    The phase kind (`seis.core.select.phase_kind()`), the time
-    (`seis.core.times.to_datetime64()`) and whether each pick can be
-    associated (a P or S first arrival with a time).
-    """
-    kind = phase_kind(hints)
-    ns = to_datetime64(times)
-    return kind, ns, (kind != "") & ~np.isnat(ns)
-
-
-def unique_ids(ids) -> pd.Index:
-    """The station ids as an index, which gives a pick's station row;
-    ``ValueError`` for repeated ones."""
-    index = pd.Index(ids)
-    if index.has_duplicates:
-        dup = sorted(set(index[index.duplicated()].astype(str)))
-        raise ValueError(f"station ids must be unique; repeated: {dup}")
-    return index
+def constant_velocities(pair) -> tuple[float, float]:
+    """The P and S velocities (m/s) of a ``velocity_model`` that is a pair."""
+    if len(pair) != 2:
+        raise ValueError(
+            f"velocity_model: constant velocities are a pair (vp, vs), got {pair}"
+        )
+    vp, vs = pair
+    positive("velocity_model: vp", vp)
+    positive("velocity_model: vs", vs)
+    return float(vp), float(vs)
 
 
 def relative_inputs(
@@ -97,7 +88,7 @@ def relative_inputs(
 ) -> tuple[np.ndarray, np.ndarray, np.datetime64]:
     """
     The times (s, 0 for picks not in ``use``) and phase codes
-    (`seis.core.select.PHASE_CODES`) of picks (`usable_picks()`), and the
+    (`seis.core.select.PHASE_CODES`) of picks (`prepare()`), and the
     reference the times are after: the earliest pick of ``use``, or with
     ``midnight`` the start of its day (UTC).
     """
@@ -125,10 +116,8 @@ class Prepared:
     picks: pd.DataFrame
     #: Each pick's phase kind ("" for other phases).
     kind: np.ndarray
-    #: Whether each pick is a P or S first arrival with a time.
-    usable: np.ndarray
-    #: Whether it has coordinates too, and was not rejected: the picks to
-    #: associate.
+    #: Whether each pick is associated: a P or S first arrival with a time, not
+    #: rejected, at a station with coordinates.
     use: np.ndarray
     #: The stations with picks: the place (latitude, longitude, elevation,
     #: depth) of each ``key`` (``NET.STA``).
@@ -137,25 +126,34 @@ class Prepared:
     station: np.ndarray
 
 
-def prepare(
-    picks: pd.DataFrame, stations: StationsLike, missing: type[SeisWarning]
-) -> Prepared:
+def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
     """
-    Read a pick table (network, station, location, channel, phase_hint and
-    time columns) and the stations of its usable picks: one station per
-    network and station code, whatever its location codes, so that two
-    sensors at one site do not count as two stations, at its first listed
-    channel (`seis.core.stations.first_channels()`). Usable picks at
-    stations without coordinates give one ``missing`` warning, stations
-    without an elevation, taken at sea level, one
-    `seis.warnings.AdjustedWarning`. Rejected picks are not
-    associated, with one `seis.warnings.PickSkippedWarning`.
+    Read a pick table (network, station, phase_hint and time columns, and
+    location and channel where it has them) and the stations of its usable
+    picks: one station per network and station code, whatever its location
+    codes, so that two sensors at one site do not count as two stations, at its
+    first listed channel (`seis.core.stations.first_channels()`). One
+    `seis.warnings.PickSkippedWarning` for picks that are no P or S first
+    arrival or have no time, one for rejected picks, one
+    `seis.warnings.MissingStationWarning` for stations without coordinates,
+    and one `seis.warnings.AdjustedWarning` for those without an elevation,
+    taken at sea level.
     """
-    require_columns(picks, (*NSLC, "phase_hint", "time"), "picks")
+    require_columns(picks, ("network", "station", "phase_hint", "time"), "picks")
     picks = picks.reset_index(drop=True)
     for col in NSLC:
-        picks[col] = picks[col].astype(object).where(picks[col].notna(), "").astype(str)
-    kind, ns, usable = usable_picks(picks["phase_hint"], picks["time"])
+        codes = picks[col] if col in picks else pd.Series("", index=picks.index)
+        picks[col] = codes.astype(object).where(codes.notna(), "").astype(str)
+    kind = phase_kind(picks["phase_hint"])
+    ns = to_datetime64(picks["time"])
+    usable = (kind != "") & ~np.isnat(ns)
+    _warn.warn_events(
+        PickSkippedWarning,
+        "not P or S, or without a time, left out",
+        picks["phase_hint"][~usable].astype(str),
+        noun="pick(s)",
+        count=int((~usable).sum()),
+    )
     bad = rejected(picks)
     warn_rejected(seed_ids(picks[usable & bad]))
     candidate = usable & ~bad
@@ -165,7 +163,7 @@ def prepare(
     station = pd.Index(places["key"]).get_indexer(key).astype(np.int64)
     located = station >= 0
     _warn.warn_events(
-        missing,
+        MissingStationWarning,
         "without coordinates left out",
         key[candidate & ~located],
         noun="station(s) with picks",
@@ -174,7 +172,6 @@ def prepare(
     return Prepared(
         picks=picks.assign(time=ns),
         kind=kind,
-        usable=usable,
         use=use,
         stations=places,
         station=np.where(use, station, -1),

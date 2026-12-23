@@ -303,6 +303,53 @@ def test_the_offset_is_of_the_record_that_begins_earlier():
         assert b.scalar_moment == pytest.approx(a.scalar_moment, rel=1e-6)
 
 
+@pytest.mark.parametrize(
+    ("since", "missing", "sensor"),
+    [
+        (-20, (-20, 0), ""),  # nothing for the median
+        (-10, (-20, 0), ""),
+        (-10, (50, 52), ""),  # in the window
+        (0, (50, 52), "10"),
+    ],
+)
+def test_records_with_missing_samples_come_last(since, missing, sensor):
+    """Beside a clean one of the channel, or of another sensor, whatever their
+    order and however much earlier they begin."""
+    stream = dataset().stream.copy()
+    for tr in stream:
+        tr.data = tr.data + 1e-5 * (not sensor)
+    clean = stream.slice(T0 + since, nearest_sample=False).copy()
+    want, _ = run(clean)
+    for tr in stream:
+        t = tr.times(reftime=T0)
+        tr.data[(t >= missing[0]) & (t < missing[1])] = np.nan
+        tr.stats.location = sensor
+    a = want.focal_mechanisms["moment_tensor"].iloc[0][0]
+    for given in (stream + clean, clean + stream):
+        out, said = run(given)
+        assert list(said) == [MissingWaveformWarning] * bool(sensor)
+        b = out.focal_mechanisms["moment_tensor"].iloc[0][0]
+        assert a.tensor == b.tensor and a.variance_reduction == b.variance_reduction
+
+
+@pytest.mark.parametrize(("end", "length"), [(200, 59), (25, 50)])
+def test_missing_samples_after_the_first_window(windows, end, length):
+    """In what is taken for the farthest station too (59 samples, not 20), or as
+    far as the record without them goes."""
+    stream = dataset().stream.copy()
+    vertical = stream[0]
+    clean = stream[:1].slice(T0 - 5, T0 + end, nearest_sample=False).copy()
+    vertical.data[round((T0 + 20 - vertical.stats.starttime) * RATE)] = np.nan
+    want, _ = run(stream[1:] + clean, window_length=None)
+    a = want.focal_mechanisms["moment_tensor"].iloc[0][0]
+    for given in (stream + clean, clean + stream):
+        out, said = run(given, window_length=None)
+        b = out.focal_mechanisms["moment_tensor"].iloc[0][0]
+        assert a.tensor == b.tensor and a.variance_reduction == b.variance_reduction
+        assert MissingWaveformWarning not in said
+    assert windows == [length] * 3
+
+
 @pytest.mark.parametrize("missing", [slice(5, 6), slice(0, 40)])
 def test_missing_samples_before_the_origin_time(missing):
     """They are not in the median. Without any other the offset stays, here

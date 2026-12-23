@@ -823,14 +823,14 @@ def associate(
         An Inventory (seis's or ObsPy's) or a station DataFrame
         (`seis.core.stations.channel_table()`). A station of the
         associator is a network and station code, at the receiver of its first
-        pick (`seis.core.stations.StationLookup`: by channel, else location,
-        else station, in the epoch of the pick time; elevation less burial
-        depth, at sea level without an elevation, with a
-        `MissingElevationWarning`). Two sensors of a station (location codes)
-        count as one: an event takes the earliest of their picks of a phase
-        that fits it, and sensors at different positions give a
-        `StationPositionWarning`. Picks without coordinates are left out with
-        a `MissingStationWarning`.
+        location code with picks (elevation less burial depth, at sea level
+        without an elevation, with a `MissingElevationWarning`); with
+        `StationTables`, of its first location code, as they are made for it.
+        Two sensors of a station (location codes) count as one: an event takes
+        the earliest of their picks of a phase that fits it, and picks of a
+        sensor at another position give a `StationPositionWarning`. Picks
+        without coordinates (`seis.core.stations.StationLookup`) are left out
+        with a `MissingStationWarning`.
     velocity_model
         The association model: a 1D model (a table of constant layers,
         `seis.core.velocity.layered_model()`; a travel-time table is
@@ -920,14 +920,16 @@ def associate(
     MissingStationWarning
         For picks at stations without coordinates.
     StationPositionWarning
-        For stations whose picks have receivers at different positions: that
-        of the first pick is used.
+        For stations with picks of receivers at different positions, or
+        elsewhere than their `StationTables`: that of the first location code
+        is used.
     MissingElevationWarning
         For stations without an elevation, taken at sea level.
     SuspectPickWarning
         When many S picks of the events are at the time of their station's P
         pick, where the event predicts them later: probably P arrivals on
-        horizontal channels, which make the depths too shallow.
+        horizontal channels, which make the depths too shallow. It can miss
+        picks that have moved the event itself.
     SearchEdgeWarning
         For events at the bottom of ``depth_range``, or at its top where stations
         stand well above it, and for a ``depth_range`` of less than 500 m.
@@ -952,7 +954,13 @@ def associate(
     # Bad values fail before the picks are read.
     _po.check_params(**_settings(params, "associate"))
     velocity_model, location_model = map(_model_file, (velocity_model, location_model))
-    prepared = prepare(picks, stations, MissingStationWarning)
+    # (station tables are made for the places of the stations, not of the picks)
+    tables = any(
+        getattr(model, "kind", None) == "station_tables"
+        or isinstance(model, StationTables)
+        for model in (velocity_model, location_model)
+    )
+    prepared = prepare(picks, stations, MissingStationWarning, tables=tables)
     _warn_skipped(prepared.picks["phase_hint"], prepared.usable)
     first = prepared.stations
     ids = first["key"].tolist()

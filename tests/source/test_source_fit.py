@@ -343,6 +343,23 @@ def test_noisy_events_warn():
     assert (noisy.fc + 2 * noisy.fc_upper < 8.0).any()
 
 
+@pytest.mark.parametrize("name", ["quality_factor", "radius"])
+def test_values_without_an_upper_bound_judge_no_outlier(name):
+    """They are not averaged, so the one with a bound is, however far from them."""
+    table = pd.DataFrame({"event_id": "a", "network": "XX", "station": [*"ABCDE"]})
+    table = table.assign(status=0, mw=3.0, fc=5.0)
+    table[name] = [6000.0, 6100.0, 5900.0, 6000.0, 300.0]
+    table[f"{name}_lower"] = 100.0
+    table[f"{name}_upper"] = [np.inf] * 4 + [100.0]
+    out = source.source_parameters(table)
+    assert out[name][0] == pytest.approx(300.0, rel=1e-12)
+    assert out[f"{name}_count"][0] == 1
+    assert source.averaged_fits(table)[f"{name}_used"].tolist() == [False] * 4 + [True]
+    # With a bound they do: it is the outlier.
+    out = source.source_parameters(table.assign(**{f"{name}_upper": 100.0}))
+    assert out[f"{name}_count"][0] == 4 and out[name][0] > 5900
+
+
 @pytest.mark.parametrize("backend", ["numpy_nullable", "pyarrow"])
 def test_missing_values_of_nullable_types_are_nan(backend):
     """An event whose snr is not known has its averages, and no warning."""
@@ -354,6 +371,13 @@ def test_missing_values_of_nullable_types_are_nan(backend):
         pd.testing.assert_frame_equal(
             source.source_parameters(fits), source.source_parameters(plain)
         )
+    # (what pandas makes of a column with pd.NA and numbers, too)
+    objects = plain.astype({"snr": object, "mw_upper": object})
+    objects.loc[plain.snr.isna(), ["snr", "mw_upper"]] = pd.NA
+    unknown = plain.assign(mw_upper=plain.mw_upper.where(plain.snr.notna()))
+    pd.testing.assert_frame_equal(
+        source.source_parameters(objects), source.source_parameters(unknown)
+    )
     # The other event is named.
     noisy = fits.assign(snr=fits.snr * 0 + 2)
     with pytest.warns(PoorFitWarning, match=r"^1 event.*event/1 \(2\.0\)"):
@@ -416,16 +440,17 @@ def test_an_array_of_densities_in_g_cm3_is_refused(place, name):
         source.fit_spectra_arrays(*args)
 
 
+@pytest.mark.parametrize("none", [np.nan, 0.0, -1.0, np.inf])
 @pytest.mark.parametrize(("place", "name"), [(6, "source"), (9, "station")])
-def test_a_missing_density_hides_no_other(place, name):
+def test_a_missing_density_hides_no_other(place, name, none):
     """A row without one fails alone, and those in g/cm³ are refused."""
     f, one = np.geomspace(0.5, 60, 60), np.ones((2, 60))
     per = [[v, v] for v in (2e4, 6.0, 2500.0, 3500.0, 3500.0, 2500.0, 3500.0, 0.62)]
     args = [f, one, one, one, *per]
-    args[place] = [2500.0, np.nan]
+    args[place] = [2500.0, none]
     status = source.fit_spectra_arrays(*args)["status"]
     assert source.STATUS[status[1]] != source.STATUS[status[0]]
-    args[place] = [np.nan, 2.5]
+    args[place] = [none, 2.5]
     with pytest.raises(ValueError, match=rf"{name}_density: must be in kg/m³ .*2\.5"):
         source.fit_spectra_arrays(*args)
 

@@ -317,6 +317,24 @@ def test_missing_flags_of_station_settings_are_the_default(dtype, missing):
     assert out["use_n"].dtype == np.dtype(bool)
 
 
+def test_missing_numbers_of_the_tables():
+    """A missing one of any type is NaN: the band of the function, and no
+    weight or trial source."""
+    from seis.source.isola._catalog import check_station_settings, check_trial_sources
+
+    one = pd.DataFrame({"network": "XX", "station": ["A", "B"]})
+    for column in (pd.array([pd.NA, 0.1], "Float64"), np.array([pd.NA, 0.1], object)):
+        out = check_station_settings(one.assign(freqmin=column))
+        np.testing.assert_array_equal(out["freqmin"], [np.nan, 0.1])
+        with pytest.raises(ValueError, match="weights must be finite"):
+            check_station_settings(one.assign(weight=column))
+        trial = pd.DataFrame({"latitude": column, "longitude": 0.0, "depth": 1.0})
+        with pytest.raises(ValueError, match="finite"):
+            check_trial_sources(trial)
+    with pytest.raises(ValueError, match=r"station_settings\.weight: must be numbers"):
+        check_station_settings(one.assign(weight=pd.to_timedelta(1.0, unit="s")))
+
+
 def test_skipped_events_and_poor_fits():
     d = dataset()
     cat = catalog(2)

@@ -235,8 +235,14 @@ def test_the_record_with_the_noise_is_measured():
     codes = dict(network=p.network.iloc[0], station="S000", channel="HHN")
     steady = 1e-6 * np.cos(2 * np.pi * 5.0 * np.arange(2101) / 100.0)
     whole = Trace(steady, codes | {"sampling_rate": 100.0, "starttime": at - 5})
-    late, later = whole.slice(at - 2), whole.slice(at - 1.5)
-    for records in ([whole, late], [late, whole], [later, whole, late]):
+    late, later = whole.slice(at - 2).copy(), whole.slice(at - 1.5)
+    some, short = whole.slice(at - 4), whole.slice(at - 4, at + 13.5)
+    gone, hole = whole.copy(), whole.copy()
+    gone.data[:400] = hole.data[900] = np.nan  # (in its noise, and in the window)
+    for records in (
+        *([whole, late], [late, whole], [later, whole, late]),
+        *([gone, some], [some, gone], [hole, some], [some, hole]),
+    ):
         with (
             pytest.warns(MagnitudeFailedWarning),
             pytest.warns(ChannelSkippedWarning, match=r"HHN \(.*: 1\.0\)"),
@@ -244,6 +250,21 @@ def test_the_record_with_the_noise_is_measured():
             source.local_magnitudes(
                 tables.replace(picks=p), d.inventory, Stream(records)
             )
+    # Without any noise that can be measured there is no check.
+    for records in ([gone], [gone, late], [late, gone]):
+        with pytest.warns(MagnitudeFailedWarning) as caught:
+            out = source.local_magnitudes(
+                tables.replace(picks=p), d.inventory, Stream(records)
+            )
+        assert len(caught) == 1 and len(out.magnitudes) == 1 + len(tables.magnitudes)
+    # Nor by a record that ends before the window does, and before the peak.
+    late.data[-220] = gone.data[-220] = 1e-4
+    for records in ([late, short], [short, late], [gone, short], [short, gone]):
+        with pytest.warns(MagnitudeFailedWarning):
+            out = source.local_magnitudes(
+                tables.replace(picks=p), d.inventory, Stream(records)
+            )
+        np.testing.assert_allclose(out.amplitudes.generic_amplitude.iloc[-1], 1e-4)
 
 
 def test_magnitudes_of_few_stations_after_noise_was_left_out_are_named():

@@ -568,11 +568,7 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
     picks = tables.picks
     keep = _keep(picks, hint, kind, phases)
     out = picks[keep].copy()
-    out["derived_uncertainty"] = derived_uncertainty(
-        out["uncertainty"].to_numpy(dtype=np.float64),
-        out["lower_uncertainty"].to_numpy(dtype=np.float64),
-        out["upper_uncertainty"].to_numpy(dtype=np.float64),
-    )
+    out["derived_uncertainty"] = pick_errors(out)[0]
     out["phase_hint"] = pd.array(hint[keep].astype(str), dtype="str")
     out["phase"] = pd.array(kind[keep].astype(str), dtype="str")
     if arrivals:

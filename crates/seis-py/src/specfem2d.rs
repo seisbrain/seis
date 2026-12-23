@@ -276,11 +276,6 @@ fn simulate_py<'py>(
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; check_mesh, inside, simulate_py);
-    let limits = PyDict::new(m.py());
-    limits.set_item("max_elements", seis_specfem2d::mesh::MAX_ELEMENTS)?;
-    limits.set_item("max_terms", MAX_TERMS)?;
-    limits.set_item("max_steps", seis_specfem2d::MAX_STEPS)?;
-    limits.set_item("max_values", seis_specfem2d::MAX_VALUES)?;
-    m.add("LIMITS", limits)?;
+    m.add("MAX_ELEMENTS", seis_specfem2d::mesh::MAX_ELEMENTS)?;
     Ok(())
 }

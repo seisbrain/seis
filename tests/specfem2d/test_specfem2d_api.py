@@ -155,7 +155,6 @@ def test_what_a_run_takes(caplog):
     assert needs["elements"] == 160
     assert needs["traces"] == 4
     assert needs["samples"] == 1 + round((0.38 + 0.5) * 100)
-    assert needs["element_steps"] == 160 * needs["steps"]
     assert needs["time_step"] <= 0.3 * m.check()["crossing_time"]
     more = needs["steps"] + 4 * needs["samples"]
     assert needs["memory"] > m.check()["memory"] + 8 * more
@@ -163,10 +162,9 @@ def test_what_a_run_takes(caplog):
         patch = sf2.simulate(m, source, RECEIVERS, duration=0.5)
     assert patch.shape == (4, needs["samples"])
     assert "160 elements" in caplog.text
-    for name in ("memory", "element_steps"):
-        limit = {f"max_{name}": needs[name] - 1}
-        with pytest.raises(ValueError, match=f"max_{name}: must be at least"):
-            sf2.simulate(m, source, RECEIVERS, duration=0.5, **limit)
+    limit = needs["memory"] - 1
+    with pytest.raises(ValueError, match="max_memory: must be at least"):
+        sf2.simulate(m, source, RECEIVERS, duration=0.5, max_memory=limit)
 
 
 #: Where another process finds this file, and seis where this one does.
@@ -220,7 +218,7 @@ def test_the_memory_of_a_run_is_what_was_said():
     for line in out.splitlines()[1:]:
         said, was = map(int, line.split())
         # (it may be more than is taken, not much less)
-        assert 30e6 < said < 10 * was and was < 1.05 * said + 5e6, out
+        assert 30e6 < said < 10 * was + 50e6 and was < said, out
 
 
 def test_a_flat_mesh_takes_a_block_in_each_strip():
@@ -257,18 +255,17 @@ def test_a_run_too_large_is_refused_before_anything_large_is_made(monkeypatch):
         monkeypatch.setattr(owner, name, never)
     with pytest.raises(ValueError, match="max_memory: must be at least"):
         sf2.simulate(small(), shot, fibre, **keys)
-    # and beyond the hard limits also by requirements(), whatever max_memory is
+    # requirements() counts any run without making it
+    monkeypatch.setattr(core, "_check_samples", lambda *_: None)
     many = pd.DataFrame({"x": np.linspace(0, 1200, 500), "depth": 0.0})
-    for given, message in (
-        ({"receivers": many, "duration": 21000.0}, "2000000000 values in the output"),
-        ({"sources": [shot] * 60, "duration": 40000.0}, "steps of all sources"),
-    ):
-        run = {"sources": shot, "receivers": RECEIVERS, "sampling_rate": 100.0}
-        with pytest.raises(ValueError, match=message):
-            sf2.requirements(small(), **(run | given))
+    monkeypatch.setattr(core, "_stations", lambda *_: {})
     fine = sf2.cable([0, 1200], 0.0, spacing=1e-9, gauge_length=10.0)
-    with pytest.raises(ValueError, match="receivers: must make at most 100000000 "):
-        sf2.requirements(small(), shot, fine, duration=0.1)
+    points = sf2.grid(np.arange(1e4), np.arange(1e4), component="Z")
+    for receivers, duration in ((many, 1e300), (fine, 0.1), (points, 0.1)):
+        needs = sf2.requirements(
+            small(), shot, receivers, duration=duration, sampling_rate=100.0
+        )
+        assert needs["memory"] > 1e11
 
 
 @pytest.mark.parametrize("gauge", [0.3, 1.0, 7.0, 50.0])
@@ -314,9 +311,11 @@ def test_the_pieces_of_a_cable_are_counted_before_they_are_made(gauge):
             {"sources": [sf2.source(0, 0, **SHOT), sf2.source(0.0, 700.0, **SHOT)]},
             r"sources\[1\]: x = 0, depth = 700 m is not inside the mesh",
         ),
-        ({"duration": 1e300}, "must take at most 50000000 steps, got about 1e.303"),
-        ({"duration": 1.7e308}, "must take at most 50000000 steps, got about inf"),
-        ({"sources": sf2.source(0, 0, **SHOT, delay=-1e300)}, "must take at most"),
+        ({"duration": 1e300}, "max_memory: must be at least"),
+        (
+            {"sources": sf2.source(0, 0, **SHOT, delay=-1e300)},
+            "max_memory: must be at least",
+        ),
         ({"sources": sf2.source(0.0, 0.0, **SHOT, frequency=5.0)}, "at most the mesh"),
     ],
 )
@@ -327,13 +326,13 @@ def test_bad_runs(change, message):
     }  # fmt: skip
     with pytest.raises(ValueError, match=message):
         sf2.simulate(**(given | change))
-    if not set(change) & {"channel_prefix", "max_memory"}:
+    if "channel_prefix" not in change and not message.startswith("max_memory"):
         with pytest.raises(ValueError, match=message):
             sf2.requirements(**(given | change))
 
 
 def test_a_message_has_no_long_numbers():
-    with pytest.raises(ValueError, match="duration") as error:
+    with pytest.raises(ValueError, match="max_memory") as error:
         sf2.simulate(small(), sf2.source(0, 0, **SHOT), RECEIVERS, duration=1e300)
     assert len(str(error.value)) < 200
 
@@ -783,12 +782,6 @@ def test_lines():
     top = np.argmax(mesh.material[:, 0] == 1)
     want = np.interp(mesh.x[0], [0.0, 1000.0, 2000.0], [200.0, 300.0, 350.0])
     np.testing.assert_allclose(mesh.depth[top], want)
-    # receivers without a depth are on the surface
-    receivers = pd.DataFrame({"x": [400.0, 1000.0]})
-    patch = sf2.simulate(
-        mesh, sf2.source(700.0, 100.0, **SHOT), receivers, duration=0.1
-    )
-    np.testing.assert_allclose(patch.get_array("depth"), [-20.0, -20.0, -50.0, -50.0])
 
 
 @pytest.mark.parametrize(
@@ -878,23 +871,26 @@ def test_bodies():
     np.testing.assert_array_equal(mesh.depth[0], 0.0)
     np.testing.assert_array_equal(mesh.x[:, 0], 0.0)
     np.testing.assert_array_equal(mesh.depth[-1], 1000.0)
-    receivers = pd.DataFrame({"x": [900.0]})
+    receivers = pd.DataFrame({"x": [900.0], "depth": 0.0})
     shot = sf2.source(1000.0, 400.0, **SHOT)
     assert np.abs(sf2.simulate(mesh, shot, receivers, duration=0.4).data).max() > 0
     with pytest.raises(ValueError, match="not inside the mesh"):
         sf2.simulate(mesh, shot, receivers.assign(depth=110.0), duration=0.1)
 
 
-def test_a_slanted_dyke_and_specks():
-    # a dyke along the diagonal of the elements, which no block fits
+def test_a_slanted_dyke():
+    """Along the diagonal of the elements, which no block fits."""
     dyke = sf2.body([500, 620, 1400, 1280], [900, 900, 350, 350], **SOIL)
+    section = sf2.section(ROCK, **KEYS, bodies=[dyke])
+    mesh = sf2.mesh(section, max_frequency=10.0)
+    assert area(mesh, 2) == pytest.approx(120 * 550, rel=0.1)
     # smaller than an element, and beside the section
     speck = sf2.body([700, 701, 701], [150, 150, 151], **SOIL)
     outside = sf2.body([3000, 3100, 3100], [150, 150, 250], **SOIL)
-    section = sf2.section(ROCK, **KEYS, bodies=[dyke, speck, outside])
-    mesh = sf2.mesh(section, max_frequency=10.0)
-    assert area(mesh, 2) == pytest.approx(120 * 550, rel=0.1)
-    assert len(mesh.materials) == 5 and not np.isin(mesh.material, [3, 4]).any()
+    for lost in (speck, outside):
+        section = sf2.section(ROCK, **KEYS, bodies=[dyke, lost])
+        with pytest.raises(ValueError, match=r"bodies\[1\]: holds the middle of no"):
+            sf2.mesh(section, max_frequency=10.0)
 
 
 def test_pictures():
@@ -902,7 +898,7 @@ def test_pictures():
     x, depth = np.array([500.0, 700.0, 900.0]), np.array([-10.0, 100.0, 250.0, 400.0])
     push = sf2.source(600.0, 100.0, **SHOT)
     keys = {"duration": 0.4, "sampling_rate": 5.0}
-    needs = sf2.requirements(mesh, push, sf2.grid(x, depth), **keys)
+    needs = sf2.requirements(mesh, push, sf2.grid(x, depth, component="Z"), **keys)
     assert needs["traces"] == 12
     at = [(a, b) for b in depth[1:] for a in x]
     receivers = pd.DataFrame(at, columns=["x", "depth"])
@@ -944,10 +940,13 @@ def test_bad_grids(change, message):
 def test_the_component_must_fit():
     across = sf2.grid([700.0], [100.0], component="Y")
     push = sf2.source(600.0, 100.0, **SHOT)
-    with pytest.raises(ValueError, match="component: must be 'Z' or 'X' for P-SV"):
+    with pytest.raises(ValueError, match="component: must be 'Z' or 'X' for the"):
+        sf2.requirements(small(), push, across, duration=0.1, sampling_rate=5.0)
+    with pytest.raises(ValueError, match="sampling_rate: give the pictures per second"):
         sf2.requirements(small(), push, across, duration=0.1)
-    with pytest.raises(ValueError, match="and None for pressure"):
-        sf2.requirements(small(), push, across, duration=0.1, quantity="pressure")
+    with pytest.raises(ValueError, match="component: must be None for the pressure"):
+        keys = {"duration": 0.1, "sampling_rate": 5.0, "quantity": "pressure"}
+        sf2.requirements(small(), push, across, **keys)
 
 
 def test_a_cable_must_not_cross_a_valley():

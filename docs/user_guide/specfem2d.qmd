@@ -116,20 +116,21 @@ uneven = sf2.section(
     surface=hill, interfaces={1: dipping}, bodies=[tunnel],
 )
 uneven_mesh = sf2.mesh(uneven, max_frequency=20.0)
-on_the_ground = pd.DataFrame({"x": np.arange(100.0, 1301.0, 20.0)})  # no depth
+x = np.arange(100.0, 1301.0, 20.0)
+on_the_ground = pd.DataFrame({"x": x, "depth": uneven_mesh.surface(x)})
 over_the_hill = sf2.simulate(uneven_mesh, shot, on_the_ground, duration=1.2)
 ```
 
-Receivers without a `depth` stand on the surface; `mesh.surface(x)` tells how deep it is. A layer goes from side to side and has some thickness everywhere; make one that ends with `body()`.
+`mesh.surface(x)` tells how deep the ground is. A layer goes from side to side and has some thickness everywhere; make one that ends with `body()`.
 
-The mesh bends to an outline as far as its elements keep a good shape, so a body keeps at most four sharp corners, and one much smaller than an element is lost. Look at `mesh.material` (-1 is a cavity) with `mesh.x` and `mesh.depth`. Around a round cavity of one S wavelength across, the default mesh is 0.4 to 1.7 % off, and around a soft inclusion 2.5 to 8 %; with 3 elements per wavelength 0.1 % and 0.9 %. Bent elements also shorten the time step.
+The mesh bends to an outline as far as its elements keep a good shape. Bodies with four sides near upright and level are met exactly; a basin like a lens is wrong in 3 % of its area at the default, a dyke at 45° and two elements thick in 16 %. Look at `mesh.material` (-1 is a cavity) with `mesh.x` and `mesh.depth`. Around a round cavity of one S wavelength across, the default mesh is 0.4 to 1.7 % off, and around a soft inclusion 2.5 to 8 %; with 3 elements per wavelength 0.1 % and 0.9 %. Bent elements also shorten the time step.
 
 ## Look at the waves
 
 A `grid()` in place of the receivers gives pictures of one component, `sampling_rate` of them per second.
 
 ```{python}
-points = sf2.grid(x=np.arange(0.0, 1401.0, 20.0), depth=np.arange(-100.0, 501.0, 20.0))
+points = sf2.grid(x=np.arange(0.0, 1401.0, 20.0), depth=np.arange(-100.0, 501.0, 20.0), component="Z")
 pictures = sf2.simulate(uneven_mesh, shot, points, duration=0.6, sampling_rate=10.0)
 pictures.dims, pictures.shape
 ```
@@ -163,7 +164,7 @@ sf2.requirements(mesh, shot, receivers, duration=1.2)
 
 The record is not filtered. At the default `sampling_rate`, 10 times `max_frequency`, nothing is lost. At the lowest that is allowed, twice `max_frequency`, 2 to 8 % of an explosion's record is above half the rate and folds back; from 3 times on it is 0.02 %.
 
-`simulate()` refuses a run that needs more than `max_memory` (4 GiB) or `max_element_steps` (2e10, over an hour on one core); raise them if you mean it.
+A core does about four million elements times steps in a second. `simulate()` refuses a run that needs more than `max_memory` (about; 4 GiB).
 
 ## Keep the edges away {#edges}
 

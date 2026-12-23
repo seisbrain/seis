@@ -399,7 +399,8 @@ def test_a_slope_is_a_tilted_half_space(explosion):
     if not explosion:
         push = {"force": [np.sin(tilt), 0.0, np.cos(tilt)]}
     source = sf2.source(*place(-500.0, 300.0), frequency=F0, **push)
-    receivers = pd.DataFrame({"x": place(OFFSETS - 500.0, 0.0)[0]})  # on the surface
+    receivers = pd.DataFrame({"x": place(OFFSETS - 500.0, 0.0)[0]})
+    receivers["depth"] = mesh.surface(receivers["x"])
     patch = sf2.simulate(mesh, source, receivers, duration=1.5, quantity="displacement")
     z, x = split(patch)
     along = x * np.cos(tilt) - z * np.sin(tilt)

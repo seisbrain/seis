@@ -373,7 +373,6 @@ reference:
         - simulate.specfem2d.Cable
         - simulate.specfem2d.Grid
         - simulate.specfem2d.DEFAULTS
-        - simulate.specfem2d.LIMITS
     - title: Picking
       desc: Characteristic functions, triggers and pickers on patches, spools, files and ObsPy streams.
       contents:

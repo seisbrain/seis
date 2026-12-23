@@ -98,8 +98,8 @@ def body(
     vp: float | None = None,
     vs: float | None = None,
     density: float | None = None,
-    qp: float = math.inf,
-    qs: float = math.inf,
+    qp: float | None = None,
+    qs: float | None = None,
 ) -> Body:
     """
     A region of its own material in a section: a basin, a dyke, a tunnel.
@@ -118,8 +118,8 @@ def body(
         Velocities (m/s); a ``vs`` of 0 is a fluid.
     density : float, optional
         Density (kg/m³).
-    qp, qs : float, default inf
-        Quality factors; ``inf`` is no attenuation.
+    qp, qs : float, optional
+        Quality factors; None is no attenuation.
 
     Returns
     -------
@@ -156,12 +156,16 @@ def body(
         raise ValueError("x and depth: two neighbouring points must not be the same")
     given = {"vp": vp, "vs": vs, "density": density}
     if all(v is None for v in given.values()):
-        if not (qp == math.inf and qs == math.inf):
+        if not (qp is None and qs is None):
             raise ValueError("qp and qs: a cavity has none")
         return Body(x, depth, None)
     if any(v is None for v in given.values()):
         raise ValueError("vp, vs and density: give all of them, or none for a cavity")
-    row = pd.DataFrame({"depth": [0.0], **given, "qp": qp, "qs": qs})
+    given |= {
+        "qp": math.inf if qp is None else qp,
+        "qs": math.inf if qs is None else qs,
+    }
+    row = pd.DataFrame({"depth": [0.0], **given})
     return Body(x, depth, _checked(row).iloc[0, 1:].to_dict())
 
 
@@ -434,9 +438,9 @@ def mesh(
     are upright. In each layer they are at most the shortest S wavelength (in
     a fluid, P) at ``max_frequency`` over ``elements_per_wavelength`` high; all
     columns are as narrow as the slowest layer and the steepest line need.
-    Elements with their middle in a body are of its material, and their corners
-    are moved towards its outline, as far as they keep a good shape: the outline
-    is followed to a fraction of an element.
+    A body is either a block of elements bent to its outline or all elements with
+    their middle in it, whichever leaves less area wrong; corners move only as far
+    as the elements keep a good shape.
 
     Parameters
     ----------
@@ -459,8 +463,8 @@ def mesh(
     TypeError
         If ``section`` is not a `Section`.
     ValueError
-        If ``elements_per_wavelength`` is below 1, or the mesh would have more
-        elements than ``LIMITS["max_elements"]``.
+        If ``elements_per_wavelength`` is below 1, the mesh would have more
+        than 4,000,000 elements, or a body is too small for them.
     """
     from seis.simulate.specfem2d.core import DEFAULTS  # (core imports this module)
 
@@ -499,7 +503,7 @@ def mesh(
     # (a hair less, so that a layer of whole elements gets no more)
     cut = lambda length, h: np.maximum(np.ceil(length / h * (1 - 1e-9)), 1)  # noqa: E731
     columns, rows = cut(right - left, (fine / steep).min()), cut(thick, fine)
-    limit = _specfem2d.LIMITS["max_elements"]
+    limit = _specfem2d.MAX_ELEMENTS
     if columns * rows.sum() > limit:
         raise ValueError(
             f"max_frequency: the mesh must have at most {limit} elements, "
@@ -541,16 +545,19 @@ def _fit(section, x, depth, material, rails, waves):
         if len(tries) == 2:
             wrong = [_mismatch(_moved(p, [t], rails, most), b, t[0]) for t in tries]
             tries = [tries[int(np.argmin(wrong))]]
-        ways += tries or [None]
+        if not tries:
+            raise ValueError(
+                f"bodies[{len(ways)}]: holds the middle of no element; leave it out, "
+                "or take smaller elements"
+            )
+        ways += tries
     number = len(section.layers)
     for b, way in zip(bodies, ways, strict=True):
-        if way is not None:
-            material[way[0]] = -1 if b.material is None else number
-            if b.material is not None:
-                most[way[0]] = np.minimum(most[way[0]], waves[number])
+        material[way[0]] = -1 if b.material is None else number
+        if b.material is not None:
+            most[way[0]] = np.minimum(most[way[0]], waves[number])
         number += b.material is not None
-    found = [way for way in ways if way is not None]
-    return _moved(p, found, rails, most, material >= 0) if found else p
+    return _moved(p, ways, rails, most, material >= 0)
 
 
 def _clipped(b: Body, section, rails) -> Body:

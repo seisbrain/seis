@@ -9,8 +9,11 @@ use crate::model::Phase;
 use crate::picks::{self, MAXTIME};
 use crate::{Ctx, gap, median, spread};
 
+/// The spread and gap of a node with too few picks.
+const INVALID: f64 = 1.0e8;
+
 /// The score of one grid node (REAL's `pscounts` row).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Node {
     pub lat: f64,
     pub lon: f64,
@@ -193,9 +196,9 @@ impl Ctx<'_> {
                 time: -1.0e8,
                 n_p,
                 n_s,
-                std: 1.0e8,
+                std: INVALID,
                 n,
-                gap: 1.0e8,
+                gap: INVALID,
                 n_both: both,
                 weight,
             }
@@ -263,8 +266,9 @@ pub(crate) fn best(nodes: &[Node], legacy: bool, std0: f64) -> usize {
 }
 
 /// Runs the search over every initiating P pick, earliest first, and
-/// returns the candidate events in the order found.
-pub(crate) fn search(ctx: &Ctx) -> Vec<Candidate> {
+/// returns the candidate events in the order found, and the origin times of
+/// those left out only because their origin times spread by more than `std0`.
+pub(crate) fn search(ctx: &Ctx) -> (Vec<Candidate>, Vec<f64>) {
     let nst = ctx.points.len();
     let mut ptrig: Vec<Vec<f64>> = ctx.picks.iter().map(|s| s.p_time.clone()).collect();
     let maxt0 = ptrig
@@ -278,7 +282,7 @@ pub(crate) fn search(ctx: &Ctx) -> Vec<Candidate> {
     let (ptw, stw) = (ctx.r.p_window, ctx.r.s_window);
     let nrt = ctx.config.nrt;
     let drt = ctx.config.drt;
-    let mut out = Vec::new();
+    let (mut out, mut spread) = (Vec::new(), Vec::new());
     loop {
         // the earliest remaining P pick (the first station of equal ones)
         let mut first: Option<(f64, usize)> = None;
@@ -356,6 +360,8 @@ pub(crate) fn search(ctx: &Ctx) -> Vec<Candidate> {
                     }
                 }
             }
+        } else if b.std > ctx.config.std0 && b.std < INVALID && b.gap <= ctx.config.max_gap {
+            spread.push(b.time);
         }
         // the initiating pick: REAL keeps it when the window removal took
         // other picks (legacy)
@@ -366,7 +372,7 @@ pub(crate) fn search(ctx: &Ctx) -> Vec<Candidate> {
             }
         }
     }
-    out
+    (out, spread)
 }
 
 #[cfg(test)]

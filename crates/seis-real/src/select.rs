@@ -244,8 +244,9 @@ impl Ctx<'_> {
 
     /// The two outlier passes of `ReselectClear` (lines 1185-1238): an
     /// event whose nearest station is too far is dropped; picks far beyond
-    /// the median time (P times scaled to S) are removed.
-    fn outliers(&self, e: &mut Clear) {
+    /// the median time (P times scaled to S) are removed. Whether the
+    /// station was too far.
+    fn outliers(&self, e: &mut Clear) -> bool {
         let scaled = |s: &Slot| {
             if s.phase == Phase::P {
                 s.pk * 1.731
@@ -268,9 +269,10 @@ impl Ctx<'_> {
                 }
             }
             // (no picks: REAL's median and spread of nothing leave none)
-            if n == 0 || (pass == 0 && ts_min * self.r.vs0 > self.r.max_nearest_distance) {
+            let far = pass == 0 && ts_min * self.r.vs0 > self.r.max_nearest_distance;
+            if n == 0 || far {
                 e.count = 0;
-                return;
+                return n > 0;
             }
             let med = median(&ts);
             ts[imax] = med;
@@ -294,9 +296,10 @@ impl Ctx<'_> {
             }
             if e.count < 2 {
                 e.count = 0;
-                return;
+                return false;
             }
         }
+        false
     }
 
     /// Sorts the picks by azimuth: REAL's exchange sort copies the codes
@@ -372,11 +375,10 @@ impl Ctx<'_> {
         e.gap = gap(&backazimuth);
     }
 
-    /// Whether an event passes REAL's final thresholds (line 860).
-    fn passes(&self, e: &Clear) -> bool {
+    /// Whether an event passes REAL's final thresholds (line 860) but `std0`.
+    fn passes_but_spread(&self, e: &Clear) -> bool {
         e.count > 0
             && self.counts_pass(e.n_p, e.n_s, e.count as usize, e.n_both, e.weight)
-            && e.std <= self.config.std0
             && e.gap <= self.config.max_gap
     }
 }
@@ -502,10 +504,30 @@ fn resolve(events: &mut [Clear]) {
     }
 }
 
+/// The number of events among the origin times `times` of candidates left
+/// out: a run of them closer than `apart` to each other counts as one, and one
+/// as close to a `selected` event (in time order) not at all.
+pub(crate) fn count_apart(mut times: Vec<f64>, selected: &[Candidate], apart: f64) -> usize {
+    times.sort_by(f64::total_cmp);
+    let mut last = f64::NEG_INFINITY;
+    times.retain(|&t| {
+        let next = selected.partition_point(|e| e.time <= t - apart);
+        let new = t - last >= apart && selected.get(next).is_none_or(|e| e.time >= t + apart);
+        last = t;
+        new
+    });
+    times.len()
+}
+
 /// The events of the selected candidates: their picks, after REAL's
 /// outlier, distance and duplicate selections, that pass its thresholds;
-/// longitudes in [−180, 180].
-pub(crate) fn collect(ctx: &Ctx, selected: &[Candidate], stations: &[Station]) -> Vec<Clear> {
+/// longitudes in [−180, 180]. And the numbers of those dropped because their
+/// nearest station is too far, and because of `std0` alone.
+pub(crate) fn collect(
+    ctx: &Ctx,
+    selected: &[Candidate],
+    stations: &[Station],
+) -> (Vec<Clear>, usize, usize) {
     let codes: Vec<Codes> = if ctx.legacy {
         let wn = stations
             .iter()
@@ -520,24 +542,27 @@ pub(crate) fn collect(ctx: &Ctx, selected: &[Candidate], stations: &[Station]) -
     } else {
         vec![(Box::default(), Box::default()); stations.len()]
     };
-    let mut events: Vec<Clear> = selected
+    let (mut events, far): (Vec<Clear>, Vec<bool>) = selected
         .par_iter()
         .map(|c| {
             let mut e = ctx.take_picks(c, &codes);
-            ctx.outliers(&mut e);
+            let far = ctx.outliers(&mut e);
             ctx.sort_azimuths(&mut e);
-            e
+            (e, far)
         })
-        .collect();
+        .unzip();
     if ctx.legacy {
         resolve_legacy(&mut events, &ctx.group);
     } else {
         resolve(&mut events);
     }
     events.par_iter_mut().for_each(|e| ctx.recount(e));
-    events
+    events.retain(|e| ctx.passes_but_spread(e));
+    let candidates = events.len();
+    events.retain(|e| e.std <= ctx.config.std0);
+    let spread = candidates - events.len();
+    let events = events
         .into_iter()
-        .filter(|e| ctx.passes(e))
         .map(|mut e| {
             // (REAL relocates from the wrapped node; the default mode from
             // the node the picks were selected at, wrapping its output)
@@ -546,7 +571,8 @@ pub(crate) fn collect(ctx: &Ctx, selected: &[Candidate], stations: &[Station]) -
             }
             e
         })
-        .collect()
+        .collect();
+    (events, far.into_iter().filter(|&f| f).count(), spread)
 }
 
 /// `lon` in [-180, 180), seis's convention; with `legacy`, REAL's one
@@ -570,6 +596,20 @@ pub(crate) fn wrap_longitude(lon: f64, legacy: bool) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn events_left_out_are_counted_once() {
+        let event = |time| Candidate {
+            time,
+            ..Candidate::default()
+        };
+        let selected = [event(100.0), event(200.0)];
+        // three at 50 s, one beside each event, one after both
+        let times = vec![250.0, 50.0, 51.5, 53.0, 101.0, 199.5];
+        assert_eq!(count_apart(times.clone(), &selected, 2.0), 2);
+        assert_eq!(count_apart(times, &[], 2.0), 4);
+        assert_eq!(count_apart(vec![], &selected, 2.0), 0);
+    }
+
     #[test]
     fn longitudes_wrap_into_seis_range() {
         use super::wrap_longitude;

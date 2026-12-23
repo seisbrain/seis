@@ -75,8 +75,9 @@ pub struct Config {
     /// no longer start searches (`drt`; 0 keeps them all).
     pub drt: f64,
     /// Events whose nearest station is farther than `nxd` times the
-    /// cutoff distance are dropped (`nxd`).
-    pub nxd: f64,
+    /// cutoff distance are dropped (`nxd`). Default none, and REAL's 0.5
+    /// with `legacy_real`.
+    pub nxd: Option<f64>,
     /// Picks with residuals beyond `rsel` standard deviations are dropped
     /// (`rsel`).
     pub rsel: f64,
@@ -122,7 +123,7 @@ impl Default for Config {
             dtps: 0.1,
             nrt: 1.2,
             drt: 0.0,
-            nxd: 0.5,
+            nxd: None,
             rsel: 4.0,
             rweig: 0.85,
             rnps: 2.0,
@@ -196,7 +197,11 @@ impl Config {
         if !positive(self.nrt) {
             return err("nrt: must be finite and positive");
         }
-        for (name, v) in [("drt", self.drt), ("nxd", self.nxd), ("rnps", self.rnps)] {
+        for (name, v) in [
+            ("drt", self.drt),
+            ("nxd", self.nxd.unwrap_or(0.0)),
+            ("rnps", self.rnps),
+        ] {
             if !non_negative(v) {
                 return err(&format!("{name}: must be finite and not negative"));
             }

@@ -292,6 +292,49 @@ def test_station_settings_and_warnings(monkeypatch):
     np.testing.assert_array_equal(rec.freqmax, [0.08, 0.1, 0.09])
 
 
+@pytest.mark.parametrize(
+    ("dtype", "missing"),
+    [
+        ("boolean", pd.NA),
+        ("bool[pyarrow]", pd.NA),
+        ("Int64", pd.NA),
+        (float, np.nan),
+        (object, np.nan),
+        (object, pd.NA),
+        (object, None),
+    ],
+)
+def test_missing_flags_of_station_settings_are_the_default(dtype, missing):
+    """A component is used unless its flag says no, whatever the column's type."""
+    from seis.source.isola._catalog import check_station_settings
+
+    settings = pd.DataFrame({"network": "XX", "station": ["A", "B", "C"]})
+    for name in ("use_z", "use_n", "use_e"):
+        settings[name] = pd.Series([False, missing, True], dtype=dtype)
+    settings["use_z"] = True
+    out = check_station_settings(settings)
+    assert out["use_n"].tolist() == out["use_e"].tolist() == [False, True, True]
+    assert out["use_n"].dtype == np.dtype(bool)
+
+
+def test_missing_numbers_of_the_tables():
+    """A missing one of any type is NaN: the band of the function, and no
+    weight or trial source."""
+    from seis.source.isola._catalog import check_station_settings, check_trial_sources
+
+    one = pd.DataFrame({"network": "XX", "station": ["A", "B"]})
+    for column in (pd.array([pd.NA, 0.1], "Float64"), np.array([pd.NA, 0.1], object)):
+        out = check_station_settings(one.assign(freqmin=column))
+        np.testing.assert_array_equal(out["freqmin"], [np.nan, 0.1])
+        with pytest.raises(ValueError, match="weights must be finite"):
+            check_station_settings(one.assign(weight=column))
+        trial = pd.DataFrame({"latitude": column, "longitude": 0.0, "depth": 1.0})
+        with pytest.raises(ValueError, match="finite"):
+            check_trial_sources(trial)
+    with pytest.raises(ValueError, match=r"station_settings\.weight: must be numbers"):
+        check_station_settings(one.assign(weight=pd.to_timedelta(1.0, unit="s")))
+
+
 def test_skipped_events_and_poor_fits():
     d = dataset()
     cat = catalog(2)
@@ -883,11 +926,13 @@ def test_catalog_helpers():
 
 def _records(traces, inventory, missing, split=None, **kw):
     """`_catalog.records()` of station A's ``traces`` with the receivers of
-    ``inventory``; ``kw``: ``noise`` and ``noise_duration``."""
+    ``inventory``, those not used for whatever reason in ``missing``; ``kw``:
+    ``noise`` and ``noise_duration``."""
     from seis.core.stations import StationLookup
     from seis.source.isola import _catalog as C
 
-    return C.records(
+    reasons: dict[str, list[str]] = {}
+    rec = C.records(
         "x",
         lanes(traces),
         StationLookup(inventory),
@@ -899,7 +944,7 @@ def _records(traces, inventory, missing, split=None, **kw):
         freqmax=0.1,
         datum=0.0,
         receiver_depth=None,
-        missing_waveforms=missing,
+        missing_waveforms=reasons,
         missing_stations=missing,
         split_stations=[] if split is None else split,
         missing_noise=missing,
@@ -907,6 +952,8 @@ def _records(traces, inventory, missing, split=None, **kw):
         short_noise=[],
         **({"noise": False, "noise_duration": None, "motion": "velocity"} | kw),
     )
+    missing.extend(name for names in reasons.values() for name in names)
+    return rec
 
 
 def test_noise_records():
@@ -961,7 +1008,7 @@ def test_noise_records():
             datum=0.0,
             receiver_depth=None,
             motion="velocity",
-            missing_waveforms=[],
+            missing_waveforms={},
             missing_stations=[],
             split_stations=[],
             missing_noise=lacking,

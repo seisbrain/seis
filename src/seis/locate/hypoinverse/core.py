@@ -231,7 +231,7 @@ def locate_arrays(
     pick_weight_code : array_like of int
         Hypoinverse weight codes 0-9; 4 and above are not used.
     p_model : CrustModel
-        P velocity model.
+        P velocity model (m/s; one in km/s raises ``ValueError``).
     s_model : CrustModel, optional
         S velocity model; otherwise S times are ``vp_vs_ratio`` times the P times
         plus ``s_offset`` [SAL].
@@ -423,6 +423,8 @@ def locate_arrays(
     ``str``.
     """
     settings = _binding(DEFAULTS.collect(locals(), _SETTINGS))
+    _check_units(p_model, "p_model")
+    _check_units(s_model, "s_model")
     f, i = np.float64, np.int64
     options = {
         "vp_vs_ratio": vp_vs_ratio,
@@ -482,6 +484,12 @@ def _model_path(velocity_model, s_velocity_model, vp_vs_ratio):
     return velocity_model, s_velocity_model, vp_vs_ratio
 
 
+def _check_units(model, name: str) -> None:
+    """Refuse a `CrustModel` of any kind whose velocities are in km/s."""
+    if isinstance(model, CrustModel):
+        _check_metres(np.array([model._fastest]), name)
+
+
 def _models(velocity_model, s_velocity_model, vp_vs_ratio, s_offset):
     """The P model and the S model keywords of ``locate_arrays``; none for a
     1D model (a table), whose S model `locate()` builds when needed."""
@@ -506,10 +514,8 @@ def _models(velocity_model, s_velocity_model, vp_vs_ratio, s_offset):
             f"or a read_crh result, got "
             f"{type(velocity_model).__name__}"
         )
-    # Layers and tables have an array of velocities, gradients a number of m/s.
-    given = velocity_model.parameters()
-    speed = given.get("velocity", given.get("velocities"))
-    _check_metres(np.asarray(speed if speed is not None else np.nan))
+    _check_units(velocity_model, "velocity_model")
+    _check_units(s_velocity_model, "s_velocity_model")
     s = {"s_model": s_velocity_model, "vp_vs_ratio": vp_vs_ratio, "s_offset": s_offset}
     return velocity_model, {k: v for k, v in s.items() if v is not None}
 
@@ -738,11 +744,11 @@ def locate(
         from the stations (``d2far``); they are unchanged.
     LocalMinimumWarning
         Events that a start 500 m or 12000 m below the model top takes to a
-        depth more than 1000 m away with an RMS at least a fifth lower: their
-        depth may be wrong by more than its uncertainty. The warning names both
-        depths and their RMS; the lower RMS need not be the right one, as with a
-        wrong velocity model. The result is that of ``trial_depth`` all the
-        same. Not given with ``fix_depth``.
+        depth more than 1000 m away with an RMS lower by a fifth or more, and
+        by more than 0.01 s: their depth may be wrong by more than its
+        uncertainty. The warning names both depths and their RMS; the lower RMS
+        need not be the right one, as with a wrong velocity model. The result is
+        that of ``trial_depth`` all the same. Not given with ``fix_depth``.
 
     Notes
     -----
@@ -833,27 +839,32 @@ def _warn_other_minimum(
 ) -> None:
     """
     One `LocalMinimumWarning` for the located events of ``out`` (located from
-    ``data`` with ``settings``) of which the best of the starts at
-    `_SECOND_STARTS` is at a depth more than 1000 m away with a clearly lower
-    RMS: by a fifth or more, and by more than 0.01 s, with the same number of
-    weighted readings or one less at most, as leaving out readings lowers the
-    RMS too. ``out`` stays as it is.
+    ``data`` with ``settings``) which one of the starts at `_SECOND_STARTS`
+    takes to a depth more than 1000 m away with a clearly lower RMS: by a fifth
+    or more, and by more than 0.01 s, with the same number of weighted readings
+    or one less at most, as leaving out readings lowers the RMS too. Each start
+    is checked for itself, and of those that pass the one with the lowest RMS is
+    named. ``out`` stays as it is.
     """
-    starts = [data["p_model"].min_depth + z for z in _SECOND_STARTS]
-    again = _binding(settings | {"trial_depth": starts})
     free = {"trial_model_depth": np.full(len(inputs.events), np.nan)}
-    second = _hyp.locate(**data | free, **again)
-    rms, other = out["rms"], second["rms"]
-    better = (
-        (out["status"] == 0)
-        & ~out["stopped_far"]
-        & (second["status"] == 0)
-        & ~second["stopped_far"]
-        & (np.abs(out["depth"] - second["depth"]) > 1000.0)
-        & (other < 0.8 * rms)
-        & (rms - other > 0.01)
-        & (second["n_weighted"] >= out["n_weighted"] - 1)
-    )
+    rms = out["rms"]
+    located = (out["status"] == 0) & ~out["stopped_far"]
+    other, other_depth = np.full(len(rms), np.inf), np.full(len(rms), np.nan)
+    for start in _SECOND_STARTS:
+        trial = {"trial_depth": data["p_model"].min_depth + start}
+        second = _hyp.locate(**data | free, **_binding(settings | trial))
+        better = (
+            located
+            & (second["status"] == 0)
+            & ~second["stopped_far"]
+            & (np.abs(out["depth"] - second["depth"]) > 1000.0)
+            & (second["rms"] < 0.8 * rms)
+            & (rms - second["rms"] > 0.01)
+            & (second["n_weighted"] >= out["n_weighted"] - 1)
+            & (second["rms"] < other)
+        )
+        other[better] = second["rms"][better]
+        other_depth[better] = second["depth"][better]
     ids = inputs.events["event_id"].to_numpy(dtype=object)
     _warn.warn_events(
         LocalMinimumWarning,
@@ -863,8 +874,8 @@ def _warn_other_minimum(
         "(trial_depth, with use_catalog_trial=False) with what is known of the area",
         [
             f"{ids[k]} (given {out['depth'][k]:.0f} m, RMS {rms[k]:.2g} s; "
-            f"other {second['depth'][k]:.0f} m, RMS {other[k]:.2g} s)"
-            for k in np.flatnonzero(better)
+            f"other {other_depth[k]:.0f} m, RMS {other[k]:.2g} s)"
+            for k in np.flatnonzero(np.isfinite(other))
         ],
     )
 

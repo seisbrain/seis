@@ -6,7 +6,8 @@ Differential times from waveform cross-correlation (the Rust crate
 from __future__ import annotations
 
 import itertools
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import partial
 from types import MappingProxyType
 from typing import NamedTuple
 
@@ -332,10 +333,13 @@ def correlation_differential_times(
     ``BH`` and ``HH``, but not a short-period and a broadband sensor, as
     ``EH`` and ``HH``. Of several, the one with the most components whose
     records hold both windows is taken, then one band before two, then a
-    high-gain seismometer (``HH`` before ``HN``), then the fastest, then the
-    first by code. Picks that name one instrument are measured on that. Where
-    they name different ones, as ``HHZ`` for a small event and ``HNZ`` for a
-    large one, any that recorded both events is taken.
+    high-gain seismometer (``HH`` before ``HN``), then the one whose records
+    of these two picks are the fastest (the slower of the two counts), then
+    the first by code. Components count whose records hold both windows without
+    a missing sample, at the rate at which they are compared. Picks that name
+    one instrument are measured on that. Where they name different ones, as
+    ``HHZ`` for a small event and ``HNZ`` for a large one, any that recorded
+    both events is taken.
 
     Two traces of a pair at different sampling rates are compared at the
     slower rate: the faster one is resampled to it (low-passed at 0.45
@@ -399,8 +403,9 @@ def correlation_differential_times(
     traces of a pick are those of its station whose component is in
     ``channels`` for its phase, with the pick's location and band and
     instrument codes where it has them, and that hold the pick's time
-    (of overlapping traces, the one in which the pick is farthest from
-    the ends; the first in their order of equals). Rows run in parallel in Rust; the
+    (of overlapping traces, the one without missing samples around the pick,
+    then the one in which it is farthest from the ends, then the fastest,
+    then the first by code). Rows run in parallel in Rust; the
     results do not depend on the number of threads.
 
     Examples
@@ -446,10 +451,12 @@ def correlation_differential_times(
     width = max((len(w) for w in letters), default=1) or 1
     lanes = _lanes.lanes(waveforms)
     window = tuple(DEFAULTS.value(k, params.get(k)) for k in ("pre", "post", "max_lag"))
-    held = _held(lanes, picks.iloc[used], letters, width, window)
+    rates = _lanes.equal_rates(lanes.rate)
+    held = _held(lanes, rates, picks.iloc[used], letters, width, window)
     at_1 = np.searchsorted(used, links.pick_1)
     at_2 = np.searchsorted(used, links.pick_2)
-    one_1, one_2, found, absent, apart = _one_instrument(held, at_1, at_2)
+    whole = partial(_whole, lanes, rates, held, window)
+    one_1, one_2, found, absent, apart = _one_instrument(held, at_1, at_2, whole)
     trace_1, trace_2 = held.trace[at_1, one_1], held.trace[at_2, one_2]
     both = found[:, None] & (trace_1 >= 0) & (trace_2 >= 0)
     kept = np.zeros(len(lanes), dtype=bool)
@@ -503,21 +510,37 @@ class _Held(NamedTuple):
     trace: np.ndarray
     index: np.ndarray
     #: Whether that record holds the pick's window too, as the first of a pair,
-    #: and the window moved by up to ``max_lag``, as the second.
+    #: and the window moved by up to ``max_lag``, as the second; without missing
+    #: samples, which are looked for where there is a ``choice``.
     first: np.ndarray
     second: np.ndarray
+    #: Whether several instruments hold the pick.
+    choice: np.ndarray
     #: The sensor of (picks, instruments): the bands of one sensor have the same
     #: number; -1 where the station has no more instruments.
     sensor: np.ndarray
     #: The (picks, instruments) that the codes of the pick allow and that have
     #: records of the components, at any time.
     own: np.ndarray
+    #: How far a record is preferred: by its rate, that of a high-gain
+    #: seismometer (``HH`` before ``HN``) always before others.
+    prefer: np.ndarray
     #: The location, band and instrument code of each pick, as a number.
     name: np.ndarray
 
 
+def _span(at: np.ndarray, rate: np.ndarray, window: tuple, second: bool) -> tuple:
+    """The first sample and the end of the window around samples ``at``, of the
+    second record of a pair moved by up to ``max_lag`` both ways: whole samples
+    as the kernel counts them, halves up."""
+    pre, post, lag = (np.floor(t * rate + 0.5) for t in window)
+    at, lag = np.floor(at + 0.5), lag if second else 0.0
+    return at - pre - lag, at + post + lag + 1.0
+
+
 def _held(
     lanes: _lanes.Lanes,
+    rates: np.ndarray,
     picks: pd.DataFrame,
     letters: list[str],
     width: int,
@@ -526,20 +549,18 @@ def _held(
     """The records of the components ``letters`` (a str per pick) that hold each
     pick and its ``window`` (``pre``, ``post`` and ``max_lag``, s). The
     instruments of a station (location, band and instrument code) are in the
-    order in which one is preferred: a high-gain seismometer (``HH`` before
-    ``HN``), then the fastest, then by code."""
+    order of these codes."""
     stations: dict[tuple, list[tuple]] = {}
     for (*site, location, code), channels in lanes.by_instrument.items():
         of = [k for same in channels.values() for k in same]
-        rank = code[1:2] != "H", -float(lanes.rate[of].max()), location, code
-        stations.setdefault(tuple(site), []).append((rank, of))
+        stations.setdefault(tuple(site), []).append((location, code, of))
     shape = len(picks), max(map(len, stations.values()), default=1)
     instrument = np.zeros(len(lanes), dtype=np.int64)
     sensors: dict[tuple, list[int]] = {}
     for site, found in stations.items():
         numbers: dict[tuple, int] = {}
         sensors[site] = [-1] * shape[1]
-        for i, ((*_, location, code), of) in enumerate(sorted(found)):
+        for i, (location, code, of) in enumerate(sorted(found)):
             instrument[of] = i
             sensor = location, code[:1] in _SHORT_PERIOD, code[1:]
             sensors[site][i] = numbers.setdefault(sensor, i)
@@ -549,7 +570,9 @@ def _held(
         first=np.zeros((*shape, width), dtype=bool),
         second=np.zeros((*shape, width), dtype=bool),
         sensor=np.full(shape, -1, np.int64),
+        choice=np.zeros(len(picks), dtype=bool),
         own=np.zeros(shape, dtype=bool),
+        prefer=np.full((*shape, width), -np.inf),
         name=np.zeros(len(picks), dtype=np.int64),
     )
     times = picks["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
@@ -567,28 +590,74 @@ def _held(
             own = lanes.on_channel((*site, location, code, 0), letter)
             held.own[np.ix_(rows, np.unique(instrument[own]))] = True
             of = np.array(lanes.on_channel((*site, "", "", 0), letter), dtype=np.int64)
+            of = of[np.argsort(lanes.order[of])]  # (the first of equals is taken)
             for i in np.unique(instrument[of]):
                 held.trace[rows, i, j], held.index[rows, i, j] = lanes.holding(
                     of[instrument[of] == i], times[rows], around
                 )
-    # (whole samples as the kernel counts them, halves up)
     there = np.nonzero(held.trace >= 0)
-    of, at = held.trace[there], np.floor(held.index[there] + 0.5)
-    pre, post, lag = (np.floor(t * lanes.rate[of] + 0.5) for t in window)
-    room = np.minimum(at - pre, lanes.npts[of] - 1 - (at + post))
-    held.first[there], held.second[there] = room >= 0, room >= lag
+    of = held.trace[there]
+    held.choice[:] = (held.trace >= 0).any(axis=2).sum(axis=1) > 1
+    several = held.choice[there[0]]
+    for whole, second in ((held.first, False), (held.second, True)):
+        begin, end = _span(held.index[there], rates[of], window, second)
+        good = (begin >= 0) & (end <= lanes.npts[of])
+        look = np.flatnonzero(good & several)
+        n = lanes.finite(of[look], begin[look], end[look])
+        good[look] = n == (end - begin)[look]
+        whole[there] = good
+    high = np.array([code[:-1][1:2] == "H" for code in lanes.channel], dtype=bool)
+    # (of the others below 0)
+    held.prefer[there] = np.where(high, rates, -1.0 / rates)[of]
     return held
 
 
-def _one_instrument(held: _Held, at_1: np.ndarray, at_2: np.ndarray) -> tuple:
+def _whole(
+    lanes: _lanes.Lanes,
+    rates: np.ndarray,
+    held: _Held,
+    window: tuple[float, float, float],
+    one: tuple[np.ndarray, int],
+    two: tuple[np.ndarray, int],
+) -> np.ndarray:
+    """Whether the records of pairs, at the (picks, instrument) ``one`` and
+    ``two``, both hold their windows, of (pairs, components): at the slower of
+    the two rates, at which they are compared (`_common_rates()`)."""
+    lane_1, lane_2 = held.trace[one], held.trace[two]
+    good_1, good_2 = held.first[one], held.second[two]
+    out = good_1 & good_2
+    both = (lane_1 >= 0) & (lane_2 >= 0)
+    look = np.broadcast_to(
+        (held.choice[one[0]] | held.choice[two[0]])[:, None], both.shape
+    )
+    for lane, other, index, good, second in (
+        (lane_1, lane_2, held.index[one], good_2, False),
+        (lane_2, lane_1, held.index[two], good_1, True),
+    ):
+        fast = both & (rates[lane] > rates[other])
+        if fast.any():
+            k, rate = lane[fast], rates[other[fast]]
+            begin, end = _span(index[fast] * (rate / rates[k]), rate, window, second)
+            fits = (begin >= 0) & (end <= _resampled(lanes.npts[k], rates[k], rate))
+            # (a missing sample spreads over all that is resampled)
+            at = np.flatnonzero(fits & look[fast])
+            fits[at] = lanes.finite(k[at], 0, lanes.npts[k[at]]) == lanes.npts[k[at]]
+            out[fast] = fits & good[fast]
+    return out
+
+
+def _one_instrument(
+    held: _Held, at_1: np.ndarray, at_2: np.ndarray, holding: Callable
+) -> tuple:
     """
     The instrument of each pair's records at event 1 and at event 2 (places in
     ``held``): one sensor for both, as the records of two differ by more than
     the delay of the events. Of several, that with the most components whose
-    windows both records hold, then one instrument before two bands, then the
-    station's first. The codes of both picks have to allow it, but where these
-    name different instruments and none that they allow holds the windows, any
-    instrument will do.
+    windows both records hold (`_whole()`, ``holding(one, two)``), then one
+    instrument before two bands, then the one of which such a component is
+    preferred, then the first by code. The codes of
+    both picks have to allow it, but where these name different instruments and
+    none that they allow holds the windows, any instrument will do.
 
     Also which pairs have one, and of the others those with a pick whose
     channels have no record at all and those whose picks lie in records of
@@ -600,16 +669,21 @@ def _one_instrument(held: _Held, at_1: np.ndarray, at_2: np.ndarray) -> tuple:
     places = sorted(places, key=lambda x: (x[0] != x[1], x))
 
     def choose(rows: np.ndarray, own: np.ndarray) -> None:
+        best = np.full(len(at_1), -np.inf)
         for i, j in places:
             same = (held.sensor[:, i] == held.sensor[:, j]) & (held.sensor[:, i] >= 0)
             k = rows[(same & own[:, i])[at_1[rows]] & own[at_2[rows], j]]
             a, b = at_1[k], at_2[k]
-            whole = (held.first[a, i] & held.second[b, j]).sum(axis=1)
+            whole = holding((a, i), (b, j))
             # (records without the windows are chosen last, to say why)
-            count = 2 * whole + (holds[a, i] & holds[b, j]).any(axis=1)
-            better = count > most[k]
+            count = 2 * whole.sum(axis=1) + (holds[a, i] & holds[b, j]).any(axis=1)
+            prefer = np.minimum(held.prefer[a, i], held.prefer[b, j])
+            prefer = np.where(whole, prefer, -np.inf).max(axis=1)
+            equal = (count == most[k]) & ((i == j) | (one_1[k] != one_2[k]))
+            better = (count > most[k]) | (equal & (prefer > best[k]))
             k = k[better]
             one_1[k], one_2[k], most[k] = i, j, count[better]
+            best[k] = prefer[better]
 
     choose(np.arange(len(at_1)), held.own)
     differ = held.name[at_1] != held.name[at_2]
@@ -666,6 +740,16 @@ def _common_rates(lanes: _lanes.Lanes, pairs: tuple):
     return data, np.array(rates), (trace_1, index_1, trace_2, index_2)
 
 
+#: The order of the low-pass filter before resampling.
+_CORNERS = 8
+
+
+def _resampled(npts, rate, new_rate):
+    """How many samples `_at_rate()` makes of ``npts``."""
+    n = np.floor((npts - 1) * new_rate / rate + 1e-9) + 1
+    return np.where(npts <= 3 * (_CORNERS + 1), 0, n).astype(np.int64)
+
+
 def _at_rate(data: np.ndarray, rate: float, new_rate: float) -> np.ndarray:
     """
     ``data`` (sampled at ``rate``) at the slower ``new_rate``, from its
@@ -676,16 +760,15 @@ def _at_rate(data: np.ndarray, rate: float, new_rate: float) -> np.ndarray:
     that the filter cannot take, as it is shorter than what it adds at each
     end, comes back without samples: no window lies in it.
     """
-    corners = 8
-    if len(data) <= 3 * (corners + 1):
+    n = int(_resampled(len(data), rate, new_rate))
+    if not n:
         return data[:0]
     time = get_coord(start=0.0, step=1.0 / rate, shape=len(data))
     # Without its mean: a constant record stays one to the last digit, and the
     # interpolation, which takes zeros beyond the record, does not ring there.
     mean = data.mean(dtype=np.float64)
     patch = Patch(data - mean, {"time": time}, ("time",))
-    smooth = patch.pass_filter(corners=corners, time=(None, 0.45 * new_rate)).data
-    n = int(np.floor((len(data) - 1) * new_rate / rate + 1e-9)) + 1
+    smooth = patch.pass_filter(corners=_CORNERS, time=(None, 0.45 * new_rate)).data
     step = (1.0 / new_rate) / (1.0 / rate)
     return _waveform.lanczos_resample(smooth, step, n) + mean
 

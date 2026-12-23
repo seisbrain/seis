@@ -22,7 +22,7 @@ from shared import PICK_WEIGHTS, env_flag, weighted_picks_catalog
 
 import seis
 import seis.locate.hypoinverse as hypo
-from seis import examples
+from seis import examples, greens, source
 from seis.core import _pydantic as sc
 from seis.core import _relative as relative
 from seis.core import select, to_obspy, traveltime, velocity
@@ -460,8 +460,45 @@ class TestVelocity:
             dispersion(table, [1.0, 2.0])
         data = examples.make_synthetic(n_events=1)
         crust = hypo.CrustModel.layered(np.array([vp]), np.zeros(1))
+        # (a CrustModel has no vp)
+        got = got.replace(re.escape("velocity_model.vp"), "velocity_model")
         with pytest.raises(ValueError, match=got) if refused else nullcontext():
             hypo.locate(data.catalog, data.inventory, crust)
+
+    @pytest.mark.parametrize(
+        "density, refused", [(2.8, True), (49.9, True), (50.0, False)]
+    )
+    def test_a_density_in_g_cm3_is_refused(self, tmp_path, density, refused):
+        """In whatever takes one, as the velocities in km/s are."""
+        got = re.escape(
+            f"density: must be in kg/m³ (2700, not 2.7), got at most {density:g}"
+        )
+        rho = np.array([density / 2, density])
+        table = pd.DataFrame(
+            {"depth": [0.0, 4e3], "vp": [5e3, 6e3], "vs": [2.9e3, 3.5e3]}
+        ).assign(density=rho, qp=300.0, qs=150.0)
+        table.to_csv(path := tmp_path / "model.csv", index=False)
+        columns = {name: table[name].to_numpy() for name in table}
+        grid = dict(source_depths=[2e3], distances=[1e4], sampling_rate=2.0)
+        medium = dict(vp=5e3, vs=2.9e3, density=density)
+        data = examples.make_source(n_events=1, n_stations=2)
+        spectra = (data.catalog, data.inventory, data.model)
+        spectra += (source.spectra(data.catalog, data.waveforms),)
+        for make in (
+            lambda: layered_model(
+                table["depth"], table["vp"], table["vs"], density=rho
+            ),
+            lambda: greens.hspec96.compute(path, duration=20.0, **grid),
+            lambda: dispersion(table, [1.0, 2.0]),
+            lambda: greens.hspec96.compute(table, duration=20.0, **grid),
+            lambda: greens.qseis.compute(table, duration=20.0, **grid),
+            lambda: greens.qseis.compute_arrays(**columns, duration=20.0, **grid),
+            lambda: greens.wholespace.compute(**medium, **grid),
+            lambda: greens.wholespace.compute_arrays(**medium, **grid),
+            lambda: source.fit_spectra(*spectra, density=density),
+        ):
+            with pytest.raises(ValueError, match=got) if refused else nullcontext():
+                make()
 
     def test_a_checked_model_is_a_new_table(self):
         depth, vp = np.array([0.0, 4.0]), np.array([5000.0, 6000.0])

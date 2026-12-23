@@ -413,6 +413,39 @@ def test_wrong_sp_ratios_warn():
         assert int(str(got[0].message).split()[0]) >= 6
 
 
+def test_the_misfit_of_ratios_with_the_legacy_switch_says_nothing_of_them():
+    """HASH v1.2's is that of another mechanism: right ratios do not warn."""
+    ds = true_origins(make_synthetic(n_events=1, n_stations=30, seed=3))
+    ratios = sp_ratios(ds, double_couple_tensor(*MECHANISM, 1.0))
+    ratios["sp_ratio"] *= 4.9
+    kw = dict(sp_ratios=ratios, sp_noise=0.15, n_trials=2, legacy_hash_v12=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        cat = focal_mechanisms(ds.catalog, ds.inventory, ds.model, **kw)
+    assert "S/P ratios 26, misfit 0.50" in mechanisms(cat)[0][0][-1]
+
+
+@pytest.mark.parametrize("dtype", ["Float64", "double[pyarrow]", object])
+def test_missing_ratios_of_nullable_types_are_skipped(dtype):
+    """As NaN is: with a warning, and the others stay."""
+    ds = true_origins(make_synthetic(n_events=1, n_stations=30, seed=3))
+    plain = sp_ratios(ds, double_couple_tensor(*MECHANISM, 1.0))
+    plain["sp_ratio"] *= 4.9
+    nullable = plain.astype({"sp_ratio": dtype})
+    plain.loc[3, "sp_ratio"], nullable.loc[3, "sp_ratio"] = np.nan, pd.NA
+    found = []
+    for table in (plain, nullable):
+        with pytest.warns(RatioSkippedWarning, match=r"^1 S/P ratio.*XX\.S005"):
+            cat = focal_mechanisms(
+                ds.catalog, ds.inventory, ds.model, sp_ratios=table, n_trials=2
+            )
+        found.append(mechanisms(cat))
+    assert found[0] == found[1] and found[0][0]
+    table["sp_ratio"] = pd.to_timedelta(1.0, unit="s")
+    with pytest.raises(ValueError, match=r"sp_ratios\.sp_ratio: must be numbers"):
+        focal_mechanisms(ds.catalog, ds.inventory, ds.model, sp_ratios=table)
+
+
 def test_polarities_at_unknown_stations_warn(dataset):
     """
     With velocity models, polarities at stations missing from ``stations``

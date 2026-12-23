@@ -1,0 +1,3 @@
+### Fixed
+
+- `seis.locate.hypodd`: the distance cutoffs (WDCC, WDCT) of the first iteration set now act before the clusters are formed, on the catalog locations, as in hypoDD. Results change only for runs whose first set has such a cutoff (the defaults have none): where it drops pairs that a cluster needs as links, where that set has no iterations or `start` is not the catalog locations, and in the percentages of data in the iteration log, which no longer count the dropped times. On a real sequence with cutoffs of 2 and 5 km, where hypoDD relocates 79 events, seis left three out and put another 1.9 km away; now it relocates the same 79, within 1.1 m. `attrs["selection"]` counts the times dropped in `distance_cutoff`.

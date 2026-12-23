@@ -1029,7 +1029,15 @@ fn locate_event(
         .iter()
         .map(|&i| (p.time[i] / 86400.0).floor() * 86400.0)
         .fold(f64::INFINITY, f64::min);
-    read.sort_by(|&a, &b| p.time[a].total_cmp(&p.time[b]));
+    // NLLoc leaves picks at the same time in the order of its input, and the
+    // origin-time weight of EDT_OT_WT depends on that order; by station and
+    // phase, the order of the input does not count.
+    read.sort_by(|&a, &b| {
+        p.time[a]
+            .total_cmp(&p.time[b])
+            .then_with(|| p.station[a].cmp(&p.station[b]))
+            .then_with(|| p.phase[a].cmp(&p.phase[b]))
+    });
     let mut work: Vec<Work> = Vec::new();
     // every pick checked so far, dropped ones included: (station, P phase,
     // grid if used), the arrivals NLLoc's `IsSameArrival` searches for the

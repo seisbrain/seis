@@ -321,6 +321,7 @@ def seismograms(
         for name in ("y",) if sh else ("x", "z"):
             files = sorted((wd / "OUTPUT_FILES").glob(f"U{name}_file_double*.bin"))
             if len(files) != 1:
-                raise ProgramError(f"xspecfem2D wrote no U{name}_file_double*.bin")
+                missing = f"it wrote no U{name}_file_double*.bin"
+                raise ProgramError("xspecfem2D", 0, "", missing)
             out[name] = np.fromfile(files[0]).reshape(len(x), -1)
         return out

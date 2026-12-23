@@ -42,6 +42,30 @@ def test_a_mesh_follows_the_layers():
     assert not m.x.flags.writeable
 
 
+def test_the_default_mesh():
+    fine = small(elements_per_wavelength=sf2.DEFAULTS["elements_per_wavelength"])
+    np.testing.assert_array_equal(small().x, fine.x)
+    sh, psv = (small().check(waves=w)["memory"] for w in ("SH", "P-SV"))
+    assert sh < psv == small().check()["memory"]
+    with pytest.raises(ValueError, match="waves: must be"):
+        small().check(waves="S")
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"x": np.zeros(5)}, "must have two dimensions"),
+        ({"material": np.full((8, 20), 0.9)}, "material: must be whole numbers"),
+        ({"material": np.full((8, 20), np.nan)}, "material: must be whole numbers"),
+    ],
+)
+def test_bad_arrays(change, message):
+    m = small()
+    names = ("x", "depth", "material", "materials", "max_frequency")
+    with pytest.raises(ValueError, match=message):
+        sf2.Mesh(**({n: getattr(m, n) for n in names} | change))
+
+
 def test_a_coarse_mesh_is_an_error():
     m = small()
     with pytest.raises(ValueError, match=r"must be at most 15 Hz, got 16"):
@@ -124,6 +148,20 @@ def test_a_gauge_round_a_bend_adds_its_pieces():
     np.testing.assert_allclose(got, 1.0)
 
 
+def test_a_gauge_that_ends_at_a_bend_far_from_the_origin():
+    """Two points 1e-14 m apart have one x of 5e5 m."""
+    fibre = sf2.cable(
+        [500100, 500120.2, 500200], [1, 1, 20], spacing=0.1, gauge_length=1.0
+    )
+    terms, ends = fibre._terms()
+    assert np.all(np.isfinite(terms))
+    # (from numbers of 5e5 m, the metre is good to 1e-10)
+    strain = (terms[:, 0] - 500100) * terms[:, 2] + terms[:, 1] * terms[:, 4]
+    np.testing.assert_allclose(np.add.reduceat(strain, ends[:-1]), 1.0, atol=1e-9)
+    level = sf2.cable([5e5, 500020.2, 5e5 + 100], 1.0, spacing=0.1, gauge_length=1.0)
+    assert np.all(np.isfinite(level._terms()[0]))
+
+
 def test_what_a_run_takes(caplog):
     m, source = small(), sf2.source(600.0, 100.0, **SHOT)
     needs = sf2.requirements(m, source, RECEIVERS, duration=0.5)
@@ -132,6 +170,8 @@ def test_what_a_run_takes(caplog):
     assert needs["samples"] == 1 + round((0.38 + 0.5) * 100)
     assert needs["element_steps"] == 160 * needs["steps"]
     assert needs["time_step"] <= 0.3 * m.check()["crossing_time"]
+    more = needs["steps"] + 4 * needs["samples"]
+    assert needs["memory"] == m.check()["memory"] + 8 * more
     with caplog.at_level(logging.INFO, logger="seis.simulate"):
         patch = sf2.simulate(m, source, RECEIVERS, duration=0.5)
     assert patch.shape == (4, needs["samples"])
@@ -157,9 +197,30 @@ def test_what_a_run_takes(caplog):
         ({"max_memory": 0.0}, "max_memory: must be"),
         ({"sources": []}, "sources: must be one or more"),
         ({"receivers": RECEIVERS.iloc[:0]}, "receivers: must have at least one row"),
-        ({"receivers": RECEIVERS.assign(x=1300.0)}, r"receivers\[0\]: .*not inside"),
+        (
+            {"receivers": RECEIVERS.assign(x=[900.0, 1300.0], depth=10.0)},
+            r"receivers\[1\]: x = 1300, depth = 10 m is not inside the mesh",
+        ),
         ({"receivers": RECEIVERS.assign(depth=-1.0)}, r"receivers\[0\]: .*not inside"),
-        ({"sources": sf2.source(0.0, 700.0, **SHOT)}, r"sources\[0\]: .*not inside"),
+        (
+            {"receivers": RECEIVERS.assign(depth=[0.0, np.nan])},
+            r"receivers\[1\].depth: must be finite, got nan",
+        ),
+        (
+            {"receivers": RECEIVERS.assign(network="XX", station="A")},
+            r"receivers\[1\]: an earlier row has the same codes \(XX.A.\)",
+        ),
+        (
+            {"receivers": sf2.cable([0, 1300], 1.0, spacing=100.0, gauge_length=10.0)},
+            r"the cable is not inside the mesh at x = 1210, depth = 1 m",
+        ),
+        (
+            {"sources": [sf2.source(0, 0, **SHOT), sf2.source(0.0, 700.0, **SHOT)]},
+            r"sources\[1\]: x = 0, depth = 700 m is not inside the mesh",
+        ),
+        ({"duration": 1e300}, "must take at most 50000000 steps, got about 1e.303"),
+        ({"duration": 1.7e308}, "must take at most 50000000 steps, got about inf"),
+        ({"sources": sf2.source(0, 0, **SHOT, delay=-1e300)}, "must take at most"),
         ({"sources": sf2.source(0.0, 0.0, **SHOT, frequency=5.0)}, "at most the mesh"),
         (
             {"sources": sf2.source(0, 0, **SHOT, source_time_function=lambda t: t > 0)},
@@ -178,11 +239,34 @@ def test_bad_runs(change, message):
     }  # fmt: skip
     with pytest.raises(ValueError, match=message):
         sf2.simulate(**(given | change))
+    if not set(change) & {"channel_prefix", "max_memory"}:
+        with pytest.raises(ValueError, match=message):
+            sf2.requirements(**(given | change))
 
 
-def test_receivers_of_another_kind_are_a_type_error():
+def test_a_message_has_no_long_numbers():
+    with pytest.raises(ValueError, match="duration") as error:
+        sf2.simulate(small(), sf2.source(0, 0, **SHOT), RECEIVERS, duration=1e300)
+    assert len(str(error.value)) < 200
+
+
+def test_arguments_of_another_kind_are_type_errors():
+    shot = sf2.source(0, 0, **SHOT)
     with pytest.raises(TypeError, match="receivers: must be a table"):
-        sf2.simulate(small(), sf2.source(0, 0, **SHOT), [1.0], duration=1.0)
+        sf2.simulate(small(), shot, [1.0], duration=1.0)
+    section = sf2.section(MODEL, x=(0.0, 1200.0), bottom=600.0)
+    with pytest.raises(TypeError, match=r"mesh: must be a Mesh, .*, got Section"):
+        sf2.simulate(section, shot, RECEIVERS, duration=1.0)
+    with pytest.raises(TypeError, match=r"section: must be a Section, .* DataFrame"):
+        sf2.mesh(MODEL, max_frequency=5.0)
+
+
+@pytest.mark.parametrize("missing", [None, np.nan, pd.NA])
+def test_a_missing_code_is_empty(missing):
+    receivers = RECEIVERS.assign(station=["A", "B"], network=["XX", missing])
+    source = sf2.source(600.0, 100.0, **SHOT)
+    patch = sf2.simulate(small(), source, receivers, duration=0.1)
+    assert patch.get_array("seed_id").tolist()[::2] == ["XX.A..XXZ", ".B..XXZ"]
 
 
 @pytest.mark.parametrize(
@@ -212,6 +296,10 @@ def test_bad_sources(change, message):
         ({"x": [0.0, 0.0]}, "must not be the same"),
         ({"gauge_length": 200.0}, "gauge_length: must be at most"),
         ({"spacing": 0.0}, "spacing: must be"),
+        (
+            {"spacing": 1e-9},
+            "spacing: must make at most 1000000 channels, got about 9e",
+        ),
     ],
 )
 def test_bad_cables(change, message):
@@ -238,6 +326,66 @@ def test_a_function_is_as_good_as_a_name(pulse):
     )  # fmt: skip
     a, b = (sf2.simulate(small(), s, RECEIVERS, duration=0.4) for s in (named, own))
     np.testing.assert_array_equal(a.data, b.data)
+
+
+def pulse(frequency, name="ricker"):
+    from seis.simulate.specfem2d.core import _PULSES
+
+    return lambda t: _PULSES[name](t, frequency)
+
+
+@pytest.mark.parametrize("own", [False, True])
+@pytest.mark.parametrize(
+    ("delay", "duration"),
+    [
+        *((d, 0.4) for d in (0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.8)),
+        *((0.0, d) for d in (0.01, 0.02, 0.03, 0.05)),
+    ],
+)
+def test_the_end_of_the_run_may_cut_a_pulse(delay, duration, own):
+    pulse_ = {"source_time_function": pulse(4.0)} if own else {}
+    late = sf2.source(600.0, 100.0, **SHOT, delay=delay, **pulse_)
+    now = sf2.source(500.0, 100.0, **SHOT)
+    keys = {"receivers": RECEIVERS, "sampling_rate": 100.0}
+    short = sf2.simulate(small(), [now, late], duration=duration, **keys).data
+    long = sf2.simulate(small(), [now, late], duration=1.3, **keys).data
+    np.testing.assert_array_equal(short, long[:, : short.shape[1]])
+
+
+@pytest.mark.parametrize(
+    "function",
+    [
+        np.ones_like,
+        pulse(1.0),
+        pulse(1.0, "gaussian"),
+        pulse(1.5, "gaussian"),
+        lambda t: np.cos(5 * t),
+    ],
+    ids=["ones", "1 Hz", "1 Hz bell", "1.5 Hz bell", "cosine"],
+)
+def test_a_function_that_starts_too_early_is_an_error(function):
+    early = sf2.source(600.0, 100.0, **SHOT, source_time_function=function)
+    with pytest.raises(ValueError, match="must be 0 when the run begins, at its time"):
+        sf2.simulate(small(), early, RECEIVERS, duration=0.5)
+
+
+def test_a_slow_function_is_shifted_with_the_delay():
+    """As the message says; it is then as good as the named one."""
+    own = sf2.source(
+        600.0, 100.0, **SHOT, delay=-1.2,
+        source_time_function=lambda t: pulse(1.0)(t - 1.2),
+    )  # fmt: skip
+    named = sf2.source(600.0, 100.0, **SHOT, frequency=1.0)
+    a, b = (sf2.simulate(small(), s, RECEIVERS, duration=0.5) for s in (own, named))
+    shared = min(a.shape[1], b.shape[1])
+    off = np.abs(a.data[:, -shared:] - b.data[:, -shared:]).max()
+    assert off < 1e-5 * np.abs(b.data).max()
+
+
+def test_a_jump_at_the_end_of_the_run_is_seen():
+    shot = sf2.source(0, 0, **SHOT, source_time_function=lambda t: 1.0 * (t > 0.49))
+    with pytest.raises(ValueError, match="its spectrum above"):
+        sf2.simulate(small(), shot, RECEIVERS, duration=0.5)
 
 
 def test_sources_add_up():
@@ -291,6 +439,14 @@ def test_the_binding_checks_its_input(where, value, message):
         args[where] = value
     with pytest.raises(ValueError, match=message):
         binding.simulate(*args, **keys)
+
+
+def test_the_binding_checks_points():
+    mesh = small()._arrays()
+    x, z = np.array([0.0, 600.0, 1300.0, np.nan]), np.array([0.0, -600.0, 0.0, 0.0])
+    assert binding.inside(*mesh, x, z).tolist() == [True, True, False, False]
+    with pytest.raises(ValueError, match="px and pz: must have the same length"):
+        binding.inside(*mesh, x, z[:2])
 
 
 _THREADS = """

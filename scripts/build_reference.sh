@@ -2,7 +2,7 @@
 # Build the original Fortran/C programs (the reference implementations that
 # the Rust rewrites are tested against) into build/reference/seis/bin.
 #
-# Needs cmake, gfortran and a C compiler. HypoDD is downloaded from its
+# Needs cmake, Ninja, make, gfortran and a C compiler. HypoDD is downloaded from its
 # upstream repository at build time and is never redistributed; ISOLA's
 # Fortran release is downloaded from Zenodo (MD5 checked), CLUSTER2000
 # from the USGS, VELEST from ETH Zurich and SPECFEM2D from GitHub (SHA-256

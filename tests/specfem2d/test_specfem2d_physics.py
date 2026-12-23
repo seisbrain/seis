@@ -137,11 +137,124 @@ def test_strain_along_a_cable():
     assert misfit(patch.data, exact(patch, True, 40.0)["strain"]) < 0.03
 
 
+def symmetric(rr, tt, pp, rt, rp, tp) -> np.ndarray:
+    """A moment tensor's matrix for east, north and up."""
+    return np.array([[pp, -tp, rp], [-tp, tt, -rt], [rp, -rt, rr]])
+
+
 def test_a_moment_tensor_is_turned_into_the_section():
-    """The same couple, along sections in two directions."""
-    here = sf2.source(SOURCE, 300.0, moment_tensor=[1.0, 0.2, 0.7, 0.0, 0.4, 0.0])
-    # north takes the part of east (t is south), and north-up that of east-up
-    there = sf2.source(SOURCE, 300.0, moment_tensor=[1.0, 0.7, 0.2, -0.4, 0.0, 0.0])
-    a = simulated(here, table(), azimuth=90.0).data
-    b = simulated(there, table(), azimuth=0.0).data
-    assert misfit(b, a) < 1e-12
+    """A section towards any azimuth sees what one towards east sees of the
+    source turned the same way."""
+    given = [1.0, 0.2, 0.7, 0.3, 0.4, -0.6]
+    push = np.array([0.8, -0.5, 0.4])
+    for azimuth in (0.0, 30.0, 205.0):
+        a = np.radians(azimuth)
+        # the parts along the section, 90 degrees anticlockwise of it, and up
+        turn = np.array(
+            [[np.sin(a), np.cos(a), 0], [-np.cos(a), np.sin(a), 0], [0, 0, 1.0]]
+        )
+        m = turn @ symmetric(*given) @ turn.T
+        there = [m[2, 2], m[1, 1], m[0, 0], -m[1, 2], m[0, 2], -m[0, 1]]
+        for waves in ("P-SV", "SH"):
+            for here, east in (
+                ({"moment_tensor": given}, {"moment_tensor": there}),
+                ({"force": push}, {"force": turn @ push}),
+            ):
+                one = sf2.source(SOURCE, 300.0, **here)
+                two = sf2.source(SOURCE, 300.0, **east)
+                got = simulated(one, table(), azimuth=azimuth, waves=waves, per=1.0)
+                want = simulated(two, table(), azimuth=90.0, waves=waves, per=1.0)
+                assert misfit(got.data, want.data) < 1e-12
+
+
+@pytest.mark.parametrize("part", range(6), ids=["rr", "tt", "pp", "rt", "rp", "tp"])
+def test_a_moment_tensor_is_pairs_of_forces(part):
+    """The original has no moment tensors for SH waves. In the matrix of
+    `symmetric`, the part of row i and column j is a force along i with an arm
+    along j."""
+    tensor = np.eye(6)[part]
+    if part == 1:
+        with pytest.raises(ValueError, match="makes no"):  # nothing moves along x
+            simulated(sf2.source(SOURCE, 300.0, moment_tensor=tensor), table())
+        return
+    arm = 1.0  # m
+    pairs = []
+    for i, j in np.argwhere(symmetric(*tensor)):
+        if j != 1:  # (an arm across the section does nothing)
+            for side in (0.5, -0.5):
+                force = np.zeros(3)
+                force[i] = np.sign(side) / arm * symmetric(*tensor)[i, j]
+                x, up = side * arm * np.eye(3)[j][[0, 2]]
+                # (well inside an element)
+                pairs.append(sf2.source(SOURCE + 20 + x, 300.0 - up, force=force))
+    waves = "SH" if part in (3, 5) else "P-SV"
+    one = sf2.source(SOURCE + 20, 300.0, moment_tensor=tensor)
+    got = simulated(one, table(), waves=waves).data
+    assert misfit(got, simulated(pairs, table(), waves=waves).data) < 2e-4
+
+
+@pytest.mark.parametrize("edge", ["left", "right", "bottom", "top"])
+def test_each_edge_absorbs_and_the_others_reflect(edge):
+    """Head-on waves: next to a section without the edge, one that absorbs
+    changes the record by less than 5 % of what a free one does."""
+
+    def record(far, absorbing, force):
+        model = velocity.layered_model([-far], [VP], [VS], density=[RHO])
+        section = sf2.section(model, x=(-far, 3000.0 + far), bottom=3000.0 + far)
+        mesh = sf2.mesh(section, max_frequency=FMAX)
+        source = sf2.source(1500.0, 1500.0, frequency=F0, force=force)
+        way = {"left": (-1, 0), "right": (1, 0), "bottom": (0, 1), "top": (0, -1)}
+        x, depth = (1500.0 + 900.0 * w for w in way[edge])
+        receiver = pd.DataFrame({"x": [x], "depth": [depth]})
+        keys = {"duration": 1.3, "absorbing": absorbing, "sampling_rate": 100.0}
+        return sf2.simulate(mesh, source, receiver, **keys).data
+
+    others = [e for e in sf2.core.EDGES if e != edge]
+    for force in ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0)):
+        on = record(1500.0, sf2.core.EDGES, force)
+        absorbed, free = (
+            np.abs(record(0.0, edges, force) - on).max()
+            for edges in (sf2.core.EDGES, others)
+        )
+        assert absorbed < 0.05 * free
+
+
+def test_slanted_elements_get_shorter_steps():
+    """Every second column of corners lies lower, so that elements 50 m wide are
+    slanted by up to 73 degrees, though none of their sides is short."""
+    x, depth = np.meshgrid(50.0 * np.arange(25), 50.0 * np.arange(17))
+    by = np.linspace(163.0, 0.0, 17) * (np.arange(25) % 2)[:, None]
+    depth = depth + by.T
+    rock = pd.DataFrame({"vp": [3000.0], "vs": [1700.0], "density": [2300.0]})
+    mesh = sf2.Mesh(x, depth, np.zeros((16, 24), int), rock, max_frequency=8.0)
+    level = sf2.Mesh(
+        *np.meshgrid(x[0], np.linspace(0, 800, 17)), mesh.material, rock, 8
+    )
+    assert mesh.check()["crossing_time"] < 0.5 * level.check()["crossing_time"]
+    source = sf2.source(610.0, 500.0, force=[0.3, 0.0, 1.0])
+    receivers = pd.DataFrame({"x": [260.0, 900.0], "depth": [400.0, 700.0]})
+    peaks = [
+        np.abs(sf2.simulate(m, source, receivers, duration=3.0).data).max()
+        for m in (mesh, level)
+    ]
+    assert 0.3 < peaks[0] / peaks[1] < 3.0
+
+
+def test_a_line_is_a_sum_of_points():
+    """The point sources with which the about page compares a line."""
+    t = np.arange(-0.4, 0.8, 4e-3)
+    keys = {"vp": VP, "vs": VS, "density": RHO, "step": 4e-3, "max_frequency": 20.0}
+    keys["series"] = line_source.ricker(t, F0)
+    # points along the line up to where nothing arrives in time
+    y = np.arange(-4500.0, 4500.0, 25.0)
+    away = np.hypot(500.0, y)
+    for explosion in (True, False):
+        line = line_source.half_space([500.0], 300.0, 0.0, explosion=explosion, **keys)
+        points = line_source.half_space(
+            away, 300.0, 0.0, explosion=explosion, point=True, **keys
+        )
+        assert "strain" not in points
+        up = 25.0 * points["up"].sum(axis=0)
+        along = 25.0 * (points["x"] * (500.0 / away)[:, None]).sum(axis=0)
+        assert misfit(up[None], line["up"]) < 1e-3
+        assert misfit(along[None], line["x"]) < 1e-3

@@ -23,6 +23,16 @@ def frozen(value, dtype) -> np.ndarray:
     return out
 
 
+def is_sh(waves: str | None) -> bool:
+    """Whether ``waves`` (None for the default) are SH waves."""
+    from seis.simulate.specfem2d.core import DEFAULTS  # (core imports this module)
+
+    waves = DEFAULTS.value("waves", waves)
+    if waves not in ("P-SV", "SH"):
+        raise ValueError(f"waves: must be 'P-SV' or 'SH', got {waves!r}")
+    return waves == "SH"
+
+
 @dataclasses.dataclass(frozen=True, eq=False)
 class Section:
     """
@@ -76,7 +86,10 @@ class Mesh:
         put = object.__setattr__
         for name in ("x", "depth"):
             put(self, name, frozen(getattr(self, name), np.float64))
-        put(self, "material", frozen(self.material, np.int64))
+        material = np.asarray(self.material)
+        if material.dtype.kind not in "iu" and np.any(material != np.floor(material)):
+            raise ValueError("material: must be whole numbers, rows of materials")
+        put(self, "material", frozen(material, np.int64))
         columns = {
             c: np.ascontiguousarray(self.materials[c], dtype=np.float64)
             for c in COLUMNS[1:]
@@ -98,24 +111,25 @@ class Mesh:
         columns = (self.materials[c].to_numpy() for c in COLUMNS[1:])
         return *(np.ascontiguousarray(a[::-1]) for a in up), *columns
 
-    def check(self, *, sh: bool = False) -> dict:
+    def check(self, *, waves: str | None = None) -> dict:
         """
         Measure the mesh.
 
         Parameters
         ----------
-        sh : bool, default False
-            Count the memory for SH waves instead of P-SV waves.
+        waves : str, default "P-SV"
+            Count the memory for these waves, ``"P-SV"`` or ``"SH"``.
 
         Returns
         -------
         dict
             ``elements``; ``points``; ``crossing_time``, the shortest time
-            (s) a P wave takes between two points of an element;
+            (s) a P wave takes between two points of an element, across it
+            if it is slanted;
             ``resolved_frequency`` (Hz), at which the longest side of some
             element is one S wavelength; ``memory`` (bytes) of the solver.
         """
-        return _specfem2d.check_mesh(*self._arrays(), sh=sh)
+        return _specfem2d.check_mesh(*self._arrays(), sh=is_sh(waves))
 
 
 def section(velocity_model, *, x, bottom: float) -> Section:
@@ -174,7 +188,10 @@ def section(velocity_model, *, x, bottom: float) -> Section:
 
 
 def mesh(
-    section: Section, *, max_frequency: float, elements_per_wavelength: float = 1.5
+    section: Section,
+    *,
+    max_frequency: float,
+    elements_per_wavelength: float | None = None,
 ) -> Mesh:
     """
     Cut a section into elements.
@@ -202,12 +219,21 @@ def mesh(
 
     Raises
     ------
+    TypeError
+        If ``section`` is not a `Section`.
     ValueError
         If ``elements_per_wavelength`` is below 1, or the mesh would have more
         elements than ``LIMITS["max_elements"]``.
     """
+    from seis.simulate.specfem2d.core import DEFAULTS  # (core imports this module)
+
+    if not isinstance(section, Section):
+        raise TypeError(
+            f"section: must be a Section, from section(), got {type(section).__name__}"
+        )
     fmax = positive("max_frequency", max_frequency)
-    per = positive("elements_per_wavelength", elements_per_wavelength)
+    name = "elements_per_wavelength"
+    per = positive(name, DEFAULTS.value(name, elements_per_wavelength))
     if per < 1:
         raise ValueError(f"elements_per_wavelength: must be at least 1, got {per}")
     layers = section.layers

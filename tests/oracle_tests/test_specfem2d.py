@@ -130,6 +130,14 @@ def test_edges(absorbing):
     assert compare(layered(), [FORCE], absorbing=absorbing) < TOLERANCE
 
 
+@pytest.mark.parametrize("absorbing", [("top",), sf2.core.EDGES])
+@pytest.mark.parametrize("waves", ["P-SV", "SH"])
+def test_a_top_that_absorbs_and_is_not_flat(absorbing, waves):
+    source = {"x": 1111.0, "depth": 333.0, "force": 2.0} if waves == "SH" else FORCE
+    mesh = bent(layered(), 12.0)
+    assert compare(mesh, [source], waves=waves, absorbing=absorbing) < TOLERANCE
+
+
 def test_sh_waves():
     source = {"x": 1111.0, "depth": 333.0, "force": 2.0}
     assert compare(layered(), [source], waves="SH") < TOLERANCE

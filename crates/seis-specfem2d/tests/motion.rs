@@ -51,9 +51,14 @@ fn settings(waves: Waves, steps: usize) -> Settings {
 
 /// A smooth pulse of 5 Hz, `steps` long.
 fn pulse(steps: usize) -> Vec<f64> {
+    pulse_of(steps, 1e-3)
+}
+
+/// The same with steps of `dt` s.
+fn pulse_of(steps: usize, dt: f64) -> Vec<f64> {
     (0..steps)
         .map(|k| {
-            let a = (std::f64::consts::PI * 5.0 * (k as f64 * 1e-3 - 0.25)).powi(2);
+            let a = (std::f64::consts::PI * 5.0 * (k as f64 * dt - 0.25)).powi(2);
             (1.0 - 2.0 * a) * (-a).exp()
         })
         .collect()
@@ -239,25 +244,248 @@ fn bad_input_is_an_error() {
 }
 
 #[test]
+fn the_first_bad_probe_is_named() {
+    let m = mesh(4, 4, 0.0, false);
+    let s = settings(Waves::Psv, 10);
+    let mut probes = vec![read(300.0, 390.0, [1.0, 0.0, 0.0]); 3];
+    probes.extend((0..3000).map(|k| read(-1.0 - f64::from(k), 0.0, [1.0, 0.0, 0.0])));
+    for _ in 0..20 {
+        let got = on_threads(4, || {
+            simulate(
+                &m,
+                &[push(120.0, 130.0, [1.0, 0.0, 0.0])],
+                &pulse(10),
+                &probes,
+                Quantity::Velocity,
+                &s,
+            )
+        });
+        let text = got.unwrap_err().to_string();
+        assert!(text.starts_with("receivers[3]: (-1, 0) m"), "{text}");
+    }
+}
+
+#[test]
 fn a_run_that_grows_without_bound_stops() {
     let m = mesh(4, 4, 0.0, false);
-    // just within the check of the step, beyond what is stable
-    let s = Settings {
-        dt: 0.99 * m.crossing_time(),
-        steps: 20_000,
-        ..settings(Waves::Psv, 1)
+    let go = |part: f64, steps: usize| {
+        // just within the check of the step, beyond what is stable
+        let s = Settings {
+            dt: part * m.crossing_time(),
+            steps,
+            ..settings(Waves::Psv, 1)
+        };
+        let mut series = vec![0.0; steps];
+        series[0] = 1.0;
+        simulate(
+            &m,
+            &[push(120.0, 130.0, [1.0, 0.0, 0.0])],
+            &series,
+            &[read(120.0, 130.0, [1.0, 0.0, 0.0])],
+            Quantity::Acceleration,
+            &s,
+        )
     };
-    let mut series = vec![0.0; s.steps];
-    series[0] = 1.0;
-    let got = simulate(
-        &m,
-        &[push(120.0, 130.0, [1.0, 0.0, 0.0])],
-        &series,
-        &[],
-        Quantity::Velocity,
-        &s,
-    );
-    assert!(matches!(got, Err(Error::Unstable { .. })), "{got:?}");
+    let peak = |v: Vec<f64>| v.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let right = peak(go(0.3, 300).unwrap());
+    let mut stopped = 0;
+    // growth is noticed long before the numbers end
+    for steps in (20..600).step_by(20) {
+        match go(0.99, steps) {
+            Ok(v) => assert!(peak(v) < 1e4 * right),
+            Err(e) => {
+                assert!(matches!(e, Error::Unstable { .. }), "{e}");
+                stopped += 1;
+            }
+        }
+    }
+    assert!(stopped > 0);
+}
+
+/// A row of elements of 50 m in uniform rock.
+fn row(nx: usize, nz: usize) -> Mesh {
+    let corners = (0..=nz)
+        .flat_map(|iz| (0..=nx).map(move |ix| [50.0 * ix as f64, 50.0 * iz as f64]))
+        .collect();
+    Mesh::new(nx, nz, corners, vec![0; nx * nz], vec![ROCK]).unwrap()
+}
+
+/// The forces of a sheet across the rows of elements of 50 m at `x`, 1 N along
+/// `way` for each m².
+fn sheet(x: f64, nz: usize, way: [f64; 3]) -> Vec<Source> {
+    let heights = [0.0, 0.5 - (3.0f64 / 28.0).sqrt(), 0.5];
+    let mut out = Vec::new();
+    for iz in 0..nz {
+        for (h, w) in heights.iter().zip([0.05, 49.0 / 180.0, 32.0 / 90.0]) {
+            let z = |h: f64| 50.0 * (iz as f64 + h);
+            out.push(push(x, z(*h), way.map(|f| 50.0 * w * f)));
+            if *h < 0.5 {
+                out.push(push(x, z(1.0 - h), way.map(|f| 50.0 * w * f)));
+            }
+        }
+    }
+    out
+}
+
+/// The motion of a sheet of forces is half the force over density times
+/// velocity, late by the way over the velocity.
+fn plane_wave(k: usize, dt: f64, way: f64, speed: f64) -> f64 {
+    let a = std::f64::consts::PI * 5.0 * (k as f64 * dt - 0.25 - way / speed);
+    0.5 / (ROCK.density * speed) * (1.0 - 2.0 * a * a) * (-a * a).exp()
+}
+
+#[test]
+fn plane_p_and_sv_waves_are_exact() {
+    // in the middle of a high section, before the waves of its ends arrive
+    let (m, steps, dt) = (row(12, 80), 1160, 5e-4);
+    for (way, speed) in [([1.0, 0.0, 0.0], ROCK.vp), ([0.0, 0.0, 1.0], ROCK.vs)] {
+        let sources = sheet(310.0, 80, way);
+        let s = Settings {
+            dt,
+            absorbing: [true, true, false, false],
+            ..settings(Waves::Psv, steps)
+        };
+        let series = pulse_of(steps, dt).repeat(sources.len());
+        let probe = [read(420.0, 2010.0, way)];
+        let v = simulate(&m, &sources, &series, &probe, Quantity::Velocity, &s).unwrap();
+        for (k, v) in v.iter().enumerate() {
+            let want = plane_wave(k, dt, 110.0, speed);
+            let most = 0.5 / (ROCK.density * speed);
+            assert!((v - want).abs() < 5e-3 * most, "{k}: {v:e} {want:e}");
+        }
+    }
+}
+
+#[test]
+fn a_plane_sh_wave_is_exact_and_leaves_through_the_sides() {
+    let m = row(40, 1);
+    let sheet = sheet(700.0, 1, [0.0, 1.0, 0.0]);
+    let (steps, dt) = (3600, 5e-4);
+    let series = pulse_of(steps, dt).repeat(sheet.len());
+    let probes = [125.0, 1330.0].map(|x| read(x, 20.0, [0.0, 1.0, 0.0]));
+    let s = Settings {
+        dt,
+        absorbing: [true, true, false, false],
+        ..settings(Waves::Sh, steps)
+    };
+    let v = simulate(&m, &sheet, &series, &probes, Quantity::Velocity, &s).unwrap();
+    let most = 0.5 / (ROCK.density * ROCK.vs);
+    for (trace, x) in v.chunks(steps).zip([125.0f64, 1330.0]) {
+        for (k, v) in trace.iter().enumerate() {
+            let want = plane_wave(k, dt, (x - 700.0).abs(), ROCK.vs);
+            // (what comes back from a side would arrive at the end)
+            assert!((v - want).abs() < 2e-3 * most, "{x} {k}: {v:e} {want:e}");
+        }
+    }
+}
+
+#[test]
+fn head_on_waves_leave_through_an_absorbing_edge() {
+    // near the right edge, P from a force along x and S from one along z
+    // are the waves of a section that goes on
+    let far = [false, true, true, true];
+    for way in [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]] {
+        let go = |nx: usize| {
+            simulate(
+                &row(nx, 40),
+                &[push(1010.0, 1010.0, way)],
+                &pulse(900),
+                &[read(1980.0, 1010.0, way)],
+                Quantity::Velocity,
+                &Settings {
+                    absorbing: far,
+                    ..settings(Waves::Psv, 900)
+                },
+            )
+            .unwrap()
+        };
+        let (near, on) = (go(40), go(60));
+        assert!(off(&on, &near) < 0.04, "{way:?} {}", off(&on, &near));
+    }
+}
+
+#[test]
+fn a_moment_is_a_pair_of_forces() {
+    let m = mesh(12, 8, 9.0, false);
+    let (x, z, h) = (560.0, 340.0, 0.5);
+    let probes = [
+        read(300.0, 760.0, [1.0, 1.0, 0.0]),
+        read(830.0, 420.0, [0.0, 1.0, 1.0]),
+    ];
+    // the parts of the moment tensor (xx, zz, xz, xy, yz): force and arm; the
+    // xz part is two pairs
+    let (ex, ey, ez) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    let along = ([h, 0.0], [0.0, h]);
+    for (part, pairs) in [
+        vec![(ex, along.0)],
+        vec![(ez, along.1)],
+        vec![(ex, along.1), (ez, along.0)],
+        vec![(ey, along.0)],
+        vec![(ey, along.1)],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let waves = if part < 3 { Waves::Psv } else { Waves::Sh };
+        let go = |sources: &[Source]| {
+            let series = pulse(700).repeat(sources.len());
+            let s = settings(waves, 700);
+            simulate(&m, sources, &series, &probes, Quantity::Displacement, &s).unwrap()
+        };
+        let mut moment = push(x, z, [0.0; 3]);
+        moment.moment[part] = 1.0;
+        let forces: Vec<Source> = pairs
+            .iter()
+            .flat_map(|&(f, [a, b])| {
+                [0.5, -0.5].map(|s| push(x + s * a, z + s * b, f.map(|v| 2.0 * s * v / h)))
+            })
+            .collect();
+        let off = off(&go(&[moment]), &go(&forces));
+        assert!(off < 1e-4, "part {part}: {off:e}");
+    }
+}
+
+#[test]
+fn a_slanted_absorbing_top_lets_waves_out() {
+    // under a slope of 30 degrees, a wave head-on to it: with the part of the
+    // edge that couples the components, only a little comes back
+    let (nx, slope) = (40usize, 30f64.to_radians().tan());
+    let build = |high: f64| {
+        let nz = (high / 50.0) as usize;
+        let corners = (0..=nz)
+            .flat_map(|iz| (0..=nx).map(move |ix| (ix, iz)))
+            .map(|(ix, iz)| {
+                let x = 50.0 * ix as f64;
+                [x, (high + slope * x) * iz as f64 / nz as f64]
+            })
+            .collect();
+        Mesh::new(nx, nz, corners, vec![0; nx * nz], vec![ROCK]).unwrap()
+    };
+    let (sin, cos) = 30f64.to_radians().sin_cos();
+    // 500 m below the middle of the slope, across it, and 60 m below
+    let middle = [1000.0, 700.0 + slope * 1000.0];
+    let at = |d: f64| [middle[0] + d * sin, middle[1] - d * cos];
+    let (out, along) = ([-sin, 0.0, cos], [cos, 0.0, sin]);
+    let go = |high: f64, way: [f64; 3]| {
+        let ([x, z], [rx, rz]) = (at(500.0), at(60.0));
+        simulate(
+            &build(high),
+            &[push(x, z, way)],
+            &pulse_of(1920, 2.5e-4),
+            &[read(rx, rz, out), read(rx, rz, along)],
+            Quantity::Velocity,
+            &Settings {
+                dt: 2.5e-4,
+                absorbing: [true; 4],
+                ..settings(Waves::Psv, 1920)
+            },
+        )
+        .unwrap()
+    };
+    for way in [out, along] {
+        let (near, on) = (go(700.0, way), go(1300.0, way));
+        assert!(off(&on, &near) < 0.04, "{way:?} {}", off(&on, &near));
+    }
 }
 
 proptest! {

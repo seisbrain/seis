@@ -2320,8 +2320,9 @@ def horizontal_peaks(waveforms) -> pd.DataFrame:
     The two horizontal components of an instrument (channels ending in N
     and E, else 1 and 2, of one location and band) are cut to their
     common span; for traces in segments, the common spans of every pair
-    of segments (with one sampling rate and sample times within 1% of an
-    interval) are measured together. The combinations (Boore et al., 2006; Boore, 2010):
+    of segments (with one sampling rate) are measured together, paired sample
+    by sample, up to half a sample apart. The combinations (Boore et al., 2006;
+    Boore, 2010):
     ``larger`` (the larger of the two peaks), ``geometric_mean``
     (``sqrt(peak1 peak2)``), ``vector_sum`` (the peak of
     ``sqrt(x1² + x2²)``), ``rotd50`` and ``rotd100`` (the median and the

@@ -5,6 +5,7 @@
 - `seis.associate.real` needs `search_radius`, the half-width (m) of the grid of trial sources around the first station with a pick: write about the distance between stations, such as `search_radius=40_000.0` for a regional network. Without it there is an error. Before, it was twice the median distance from a station with picks to its nearest neighbour, so that eleven nodes 400 m apart in a regional network of ten stations made it 800 m, and six of ten events were lost.
 - `seis.waveform.wcc` and `wcc_arrays` need `max_dvv`, the largest change to look for: write for example `max_dvv=0.01`. Without it there is an error. Before, it came from the frequencies of the reference, which could make it smaller than the change itself, with no result. `CycleSkippingWarning` still tells when a window could jump by a period, and names the largest value that is safe, which `wcc_arrays` returns as `safe_max_dvv` (it was `default_max_dvv`; the output `max_dvv` is gone).
 - `seis.pick.polarity` takes every pick's time as good to 0.01 s, whatever uncertainty the picks have. Give another with `pick_uncertainty=0.02`, or `pick_uncertainty="own"` for each pick's own (the default before). A network catalog's weight classes, with which no polarity came out, no longer count unless asked for.
+- `seis.pick.ar_aic` and `seis.source.horizontal_peaks` pair the components of an instrument sample by sample, up to half a sample apart, as `seis.waveform.rotate` does. Before, components more than 1 % of a sample apart (0.2 ms at 100 Hz) were left out.
 
 ### Removed
 

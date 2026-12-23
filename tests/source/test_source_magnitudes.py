@@ -517,12 +517,13 @@ def test_horizontal_peaks_cut_to_the_common_span():
     far_e.stats.starttime += 100
     off_n = Trace(np.ones(3), header={**hdr, "channel": "SHN"})
     off_e = Trace(np.ones(3), header={**hdr, "channel": "SHE"})
-    off_e.stats.starttime += 0.4  # samples between the other's
+    off_e.stats.starttime += 0.4  # each with the nearest of the other
     out = source.horizontal_peaks(
         Stream([n, e, other_rate, other_e, far_n, far_e, off_n, off_e])
     )
-    assert list(out.channel) == ["HH"]
+    assert list(out.channel) == ["HH", "SH"]
     assert out.larger[0] == 2.0
+    assert out.vector_sum[1] == pytest.approx(np.sqrt(2))
     arrays = source.horizontal_peaks_arrays([n.data], [n.data])
     assert arrays["vector_sum"][0] == pytest.approx(9 * np.sqrt(2))
     with pytest.raises(ValueError):

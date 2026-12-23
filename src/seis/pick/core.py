@@ -842,9 +842,10 @@ def ar_aic(waveforms, **params) -> pd.DataFrame:
     channel code without its last letter); a group needs a vertical (``Z``)
     and two horizontals (``N`` and ``E``, or ``1`` and ``2``). Each vertical
     segment (gaps split traces) is paired with the horizontal segments that
-    overlap it most, and the three are trimmed to their common span; they
-    must have one sampling rate and sample grid. Groups without that are
-    left out with a `StationSkippedWarning`.
+    overlap it most, and the three are trimmed to their common span.
+    Components are paired sample by sample, up to half a sample apart; they
+    must have one sampling rate. Groups without that are left out with a
+    `StationSkippedWarning`.
 
     Parameters
     ----------
@@ -873,7 +874,7 @@ def ar_aic(waveforms, **params) -> pd.DataFrame:
     -----
     StationSkippedWarning
         For groups left out (no vertical and two horizontals at the same
-        time, or components of different sampling rates or sample times).
+        time, or components of different sampling rates).
     SuspectPickWarning
         For records longer than 300 s.
 
@@ -908,9 +909,8 @@ def ar_aic(waveforms, **params) -> pd.DataFrame:
     spans = [(group, lanes.common(group)) for group in found]
     _warn.warn_events(
         StationSkippedWarning,
-        "left out: components of different sampling rates or sample times (bring "
-        "them to common times first, patch.interpolate(time=...)), or no time they "
-        "all share",
+        "left out: components of different sampling rates (resample them first), or "
+        "no time they all share",
         [lanes.ids[group[0]] for group, span in spans if span is None],
         noun="station(s)",
     )

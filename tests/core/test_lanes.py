@@ -694,22 +694,22 @@ class TestChoice:
         assert lanes.common([0, 1, 2]) == ([50, 0, 25], 400)
         assert lanes.common([0, 2]) == ([25, 0], 450)
         a, b = z.copy(), z.copy()
-        a.stats.starttime += 0.0202  # 2 % of a sample off the grid
-        b.stats.starttime += 0.00505  # about halfway
+        a.stats.starttime += 0.0204  # 40 % of a sample off the grid
+        b.stats.starttime += 0.005  # halfway
         late, fast = trace(noise(9), start=START + 60), trace(noise(900), 200.0)
-        near = trace(noise(500), start=START + 0.02005)  # within 1 %
         empty = trace(np.zeros(0))
-        lanes = _lanes.lanes([z, a, b, late, fast, near, empty])
-        assert [lanes.common([0, k]) for k in (1, 2, 3, 4, 6)] == [None] * 5
-        assert lanes.common([0, 5]) == ([2, 0], 498)
+        lanes = _lanes.lanes([z, a, b, late, fast, empty])
+        assert lanes.common([0, 1]) == ([2, 0], 498)
+        assert lanes.common([0, 2]) == ([1, 0], 499)
+        assert [lanes.common([0, k]) for k in (3, 4, 5)] == [None] * 3
         # rates that differ in their last digits, and lanes on either side
         traces = [z.copy() for _ in range(4)]
         traces[1].stats.sampling_rate = 100.00001
-        traces[2].stats.starttime += 0.00008
-        traces[3].stats.starttime -= 0.00008
+        traces[2].stats.starttime += 0.004
+        traces[3].stats.starttime -= 0.004
         lanes = _lanes.lanes(traces)
         assert lanes.common([0, 1, 2, 3]) == ([0] * 4, 500)
-        assert lanes.common([2, 3]) is None
+        assert lanes.common([2, 3]) == ([0, 1], 499)
 
     def test_common_is_the_nearest_samples(self):
         """It is ObsPy's `slice()` of each to the common span (but for a
@@ -731,7 +731,7 @@ class TestChoice:
                 if start <= end:
                     cut = [tr.slice(start, end) for tr in group]
                     late, early = (tr.stats.starttime for tr in cut)
-                    if abs(late - early) <= 0.01 / rate:
+                    if abs(late - early) <= 0.5 / rate:
                         count = min(len(tr.data) for tr in cut)
                 if count < 2:
                     assert out is None or out[1] == 1

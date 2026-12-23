@@ -186,11 +186,22 @@ def test_ar_aic_groups_and_skips():
     assert df["phase_hint"].tolist() == ["P"] and df["station"].tolist() == ["A"]
     rates = st[:3].copy()
     rates[1].stats.sampling_rate = 50.0
-    grid = st[:3].copy()
-    grid[1].stats.starttime += 0.005  # half a sample
-    for bad in (rates, grid):
-        with pytest.warns(StationSkippedWarning, match="sampling rates or sample"):
-            assert ap.ar_aic(bad).empty
+    with pytest.warns(StationSkippedWarning, match="different sampling rates"):
+        assert ap.ar_aic(rates).empty
+
+
+@pytest.mark.parametrize("late", [0.0002, 0.004, 0.005, -0.005])
+def test_ar_aic_pairs_the_nearest_samples(late):
+    """Components up to half a sample apart: the picks of P stay, those of S
+    have the times of their own component."""
+    stream = station_stream(2)
+    want = ap.ar_aic(stream)
+    for tr in stream[1:]:
+        tr.stats.starttime += late
+    got = ap.ar_aic(stream)
+    moved = (got["time"] - want["time"]).dt.total_seconds()
+    by_phase = dict(zip(got["phase_hint"], moved, strict=True))
+    assert by_phase == {"P": 0.0, "S": pytest.approx(late, abs=1e-9)}
 
 
 def test_ar_aic_keeps_every_recording():

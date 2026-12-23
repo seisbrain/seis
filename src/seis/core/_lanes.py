@@ -675,13 +675,12 @@ class Lanes:
         without = [code for code, ks in of.items() if not ks]
         return [self.best(ks, key or most) for ks in of.values() if ks], without
 
-    def common(self, lanes, within: float = 0.01) -> tuple[list[int], int] | None:
+    def common(self, lanes) -> tuple[list[int], int] | None:
         """
         The common time span of lanes: the first sample of each in it, and
-        the number of samples, each with the nearest one of the first lane.
-        None without one: other sampling rates (`same_rate()`), no common
-        sample, or samples farther from those of the first lane than
-        `apart()` allows.
+        the number of samples, each with the nearest one of the first lane, up
+        to half a sample away. None without one: other sampling rates
+        (`same_rate()`), rates that drift farther apart, or no common sample.
         """
         rate = self.rate[lanes]
         if not same_rate(rate, rate[0]).all():
@@ -697,8 +696,7 @@ class Lanes:
         # (rates that differ slightly drift apart; times are whole ns)
         off = since + first * step - first[0] * step[0]
         drift = (count - 1) * (step - step[0])
-        most = self.apart(lanes, within) * step[0]
-        if np.abs([off, off + drift]).max() > most + 1.0:
+        if np.abs([off, off + drift]).max() > 0.5 * step[0] + 1.0:
             return None
         return first.tolist(), count
 

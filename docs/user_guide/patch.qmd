@@ -145,7 +145,7 @@ print(spectra.dims, spectra.shape)
 
 ## Remove the instrument response
 
-Each channel's response is found in the inventory by its codes, at the start of the patch.
+Each channel's response is found in the inventory by its codes, at the start of the patch. A `ResponseWarning` names the channels whose response changes before the patch ends: [cut the patch there](waveform.qmd#join-records-that-follow-one-another) first.
 
 ```{python}
 import obspy

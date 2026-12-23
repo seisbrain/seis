@@ -36,6 +36,11 @@ def warn(kind: str, ids: Sequence[str], stacklevel: int) -> None:
         return
     text = {
         "several": "Found more than one matching response; using the first",
+        "changed": (
+            "Another response begins before the record ends, and the one at its "
+            "start was used to its end (cut the record there first, with "
+            "select(time=...))"
+        ),
         "list": (
             "A response list stage is extrapolated beyond its frequencies; "
             "consider adjusting 'pre_filt' and/or 'water_level'"

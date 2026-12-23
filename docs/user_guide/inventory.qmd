@@ -95,6 +95,8 @@ The arguments are those of ObsPy's `remove_response`. A patch gives a patch and 
 
 Every channel is checked before any is changed: channels without a matching response raise one `ValueError` that names them all.
 
+The response at the start of a record is used to its end. A `ResponseWarning` names the channels with another before that, and when it begins: cut those records there first, with `select(time=...)`.
+
 Sensors whose response is a polynomial (air pressure, temperature, mass positions) give what they measured, in its units; they have no spectrum, so the filter options do not apply.
 
 ### Leave out records without a response

@@ -18,7 +18,7 @@ Each row of a patch is a channel, labelled along `seed_id` by its id, such as `X
 
 ## Join records that follow one another
 
-`spool.chunk(time=None)` joins the patches of the same channels that follow one another, such as the files of successive days of a network. A gap keeps two patches apart, so no sample is ever made up or masked. Join first and process afterwards: every patch is detrended, tapered and filtered to its own ends, so a taper of each file cuts a hole into the record at every file boundary.
+`spool.chunk(time=None)` joins the patches of the same channels that follow one another, such as the files of successive days of a network. A gap keeps two patches apart, so no sample is ever made up or masked. Join first and process afterwards: every patch is detrended, tapered and filtered to its own ends, so a taper of each file cuts a hole into the record at every file boundary. But do not join across a change of the instrument: `remove_response` takes the response at the start of a record to its end, and a `ResponseWarning` says where another begins before that. Cut the record there first: `select(time=(None, change))` and `select(time=(change, None))`.
 
 ```{python}
 import numpy as np

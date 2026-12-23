@@ -716,9 +716,10 @@ class Processing(ABC):
         Warns
         -----
         ResponseWarning
-            Where several responses match a channel (the first is used), the
-            stages do not give the stated sensitivity, or a list of amplitudes
-            is extrapolated.
+            Where several responses match a channel (the first is used),
+            another response begins before the record ends (the one at its
+            start is used to its end), the stages do not give the stated
+            sensitivity, or a list of amplitudes is extrapolated.
 
         See Also
         --------
@@ -793,7 +794,9 @@ class Processing(ABC):
         Warns
         -----
         ResponseWarning
-            Where several responses match a channel (the first is used).
+            Where several responses match a channel (the first is used), or
+            another sensitivity begins before the record ends (the one at its
+            start is used to its end).
 
         Examples
         --------

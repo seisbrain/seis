@@ -5,6 +5,8 @@ A plane through the events around each event of a catalog (the Rust crate
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import numpy as np
 import pandas as pd
 
@@ -461,9 +463,10 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
     catalog : EventTables, Mapping, or an ObsPy or pydantic Catalog
         The focal mechanisms: of each event the preferred, else the first, as
         in `seis.source.satsi`.
-    stress : dict, optional
-        The stress, from `seis.source.satsi.stress_tensor()`, of which the
-        ``tensor`` is read.
+    stress : dict or pandas.Series, optional
+        The stress: the first result of `seis.source.satsi.stress_tensor()`, or
+        a row of that of `seis.source.satsi.stress_field()`, such as
+        ``stress.iloc[0]``. Only the tensor is read.
 
     Returns
     -------
@@ -477,12 +480,14 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
         - ``instability``: with ``stress`` only, how close the plane is to
           failure in it, from 0 to 1, the plane that fails first (Vavryčuk
           2014). It is the median over the friction coefficients that
-          `seis.source.satsi` has as its default.
+          `seis.source.satsi` has as its default. NaN in a stress that the
+          mechanisms did not determine.
 
     Raises
     ------
     ValueError
-        If a strike of ``planes`` is infinite, or a dip is not from 0 to 90.
+        If a strike of ``planes`` is infinite, or a dip is not from 0 to 90, or
+        ``stress`` has no tensor.
 
     Warns
     -----
@@ -514,6 +519,7 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
     print(compared["nodal_plane"][0])  # 2.0
     ```
     """
+    tensor = None if stress is None else _tensor(stress)
     strike, dip = (planes[name].to_numpy(np.float64) for name in ("strike", "dip"))
     if np.isinf(strike).any():
         raise ValueError("strike: must be finite, or NaN for no plane")
@@ -529,9 +535,24 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
     which = np.where(to_other < to_given, 3 - which, which)
     which[np.isnan(angle)] = np.nan
     out = planes.assign(nodal_plane=which, mechanism_angle=angle)
-    if stress is not None:
-        out["instability"] = _instability(normal, stress["tensor"])
+    if tensor is not None:
+        out["instability"] = _instability(normal, tensor)
     return out
+
+
+def _tensor(stress) -> np.ndarray:
+    """The tensor ``[rr, tt, pp, rt, rp, tp]`` of a stress of
+    `seis.source.satsi`."""
+    names = [f"tensor_{x}" for x in ("rr", "tt", "pp", "rt", "rp", "tp")]
+    if isinstance(stress, Mapping | pd.Series):
+        if "tensor" in stress:
+            return np.asarray(stress["tensor"], np.float64)
+        if all(name in stress for name in names):
+            return np.array([stress[name] for name in names], np.float64)
+    raise ValueError(
+        "stress: must be the first result of satsi.stress_tensor() or one row of that "
+        f"of satsi.stress_field(), got {type(stress).__name__}"
+    )
 
 
 def _normals(strike, dip) -> np.ndarray:
@@ -552,6 +573,8 @@ def _angles(one: np.ndarray, other: np.ndarray) -> np.ndarray:
 def _instability(normal: np.ndarray, tensor) -> np.ndarray:
     """Vavryčuk's equation 16 for planes in a stress ``[rr, tt, pp, rt, rp,
     tp]``, tension positive."""
+    if np.isnan(tensor).any():
+        return np.full(len(normal), np.nan)
     rr, tt, pp, rt, rp, tp = tensor
     matrix = np.array([[rr, rt, rp], [rt, tt, tp], [rp, tp, pp]])
     traction = normal @ matrix

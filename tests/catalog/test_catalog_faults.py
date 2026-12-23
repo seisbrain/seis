@@ -516,6 +516,22 @@ def test_a_stress_of_satsi():
     assert (compared["nodal_plane"] == 1).all()
     assert compared["mechanism_angle"].max() < 1e-5
     assert compared["instability"].median() > 0.9
+    # A row of the stress of a field: the same mechanisms, and too few.
+    groups = {event: "all" for event in planes["event_id"][1:]}
+    groups[planes["event_id"][0]] = "one"
+    field, _, _ = satsi.stress_field(source, groups=groups, n_bootstrap=0)
+    rows = {row["group"]: row for _, row in field.iterrows()}
+    of_field = catalog.compare_planes(planes, source, stress=rows["all"])
+    np.testing.assert_allclose(
+        of_field["instability"], compared["instability"], atol=0.05
+    )
+    by_name = catalog.compare_planes(planes, source, stress=dict(rows["all"]))
+    pd.testing.assert_frame_equal(by_name, of_field)
+    unknown = catalog.compare_planes(planes, source, stress=rows["one"])
+    assert unknown["instability"].isna().all()
+    for wrong in (field, {"phi": 0.5}, stress["tensor"]):
+        with pytest.raises(ValueError, match=r"^stress: must be the first result"):
+            catalog.compare_planes(planes, source, stress=wrong)
 
 
 def test_both_kinds_of_planes():

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
+from functools import partial
 from itertools import pairwise, product
 from types import MappingProxyType
 from typing import Any, cast
@@ -1516,9 +1517,9 @@ def fit_spectra_arrays(
             radiation,
         )
     ]
-    # (a row without a density fails alone)
+    # (a row without a density, or with one that is none, fails alone)
     for name, rho in (("source_density", f64[6]), ("station_density", f64[9])):
-        _check_density(rho[np.isfinite(rho)], name)
+        _check_density(rho[(rho > 0) & (rho < np.inf)], name)
     return _src.fit_spectra(*f64, **params)
 
 
@@ -1859,7 +1860,8 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
 
     with $W_i = \ell_i + u_i$ (a zero width takes the smallest positive one;
     a fit without an interval is left out when others have one, and one whose
-    interval is infinite, as that of Q where t* may be 0, always) and
+    interval is infinite always; one without an upper bound of Q, where t* may
+    be 0, or of the radius before the outliers are looked for) and
     $\bar{x} \pm \sigma$ the result. For a
     parameter averaged in log10, $x_i$ is $\log_{10} x_i$,
     $W_i = \log_{10}(x_i + u_i) - \log_{10}(x_i - \ell_i)$ (a lower end at or
@@ -1938,6 +1940,11 @@ def averaged_fits(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     return out
 
 
+#: The parameters whose upper bound a fit may lack, where an interval of t* or fc
+#: reaches 0. Such a fit is not averaged, so it is no measure of the outliers.
+_UNBOUNDED = ("quality_factor", "radius")
+
+
 def _averages(fits: pd.DataFrame, k: float | None):
     """
     The good fits of ``fits`` (status 0) in event order, with ``_row``,
@@ -1977,10 +1984,13 @@ def _averages(fits: pd.DataFrame, k: float | None):
                 return np.ascontiguousarray(good[key].to_numpy(dtype=np.float64))
             return np.full(len(good), np.nan)
 
+        value, upper = column(""), column("_upper")
+        if name in _UNBOUNDED:
+            value = np.where(upper == np.inf, np.nan, value)
         s = _src.summarize(
-            column(""),
+            value,
             column("_lower"),
-            column("_upper"),
+            upper,
             offsets.astype(np.int64),
             logarithmic=log,
             n_iqr=k,
@@ -2433,6 +2443,41 @@ def local_magnitudes_arrays(
     )
 
 
+def _first_noise(quiet, length: float):
+    """The start of the noise window that ends at ``quiet`` (s from the first
+    sample): it is as long as that of the peak, or shorter, after the edge."""
+    return np.maximum(quiet - length, _WA_EDGE)
+
+
+def _ml_record(
+    lanes: _lanes.Lanes, window: tuple[int, int], quiet: int, noise: bool, k: int
+) -> tuple:
+    """What puts the records of one channel in order for `local_magnitudes()`:
+    first those with a peak in ``window`` (ns), then, if ``noise`` counts, those
+    with one in the noise that ends at ``quiet`` (ns), then those with the most
+    of the window, then with the most noise."""
+
+    def peak(start: float, end: float) -> bool:
+        """Whether the kernel measures one (`seis_source::peaks::peak_in`): not
+        with a missing sample, or with more than a quarter beyond the ends."""
+        a, b = (math.floor(t * lanes.rate[k] + 0.5) for t in (start, end))
+        begin, stop = max(a, 0), min(b + 1, int(lanes.npts[k]))
+        inside, n = stop - begin, b + 1 - a
+        return 0 < inside == lanes.finite(k, begin, stop) and (n - inside) * 4 <= n
+
+    length = (window[1] - window[0]) / C.NS
+    start, last = lanes.since(window[0], k), lanes.since(quiet, k)
+    first = float(_first_noise(last, length))
+    quieter = noise and last - first >= _WA_EDGE and peak(first, last)
+    most = window[1] - window[0], quiet - int(lanes.start[k]) - round(_WA_EDGE * C.NS)
+    return (
+        not peak(start, start + length),
+        not quieter,
+        -lanes.held(k, window),
+        -min(most) if quieter else 0,
+    )
+
+
 @cite(*_CITE_LOCAL, "uhrhammer1990", *OBSPY)
 def local_magnitudes(
     catalog,
@@ -2452,8 +2497,8 @@ def local_magnitudes(
     For each event's reference origin and each station with a pick, the
     peak absolute Wood-Anderson displacement of each horizontal channel
     (ending in N, E, 1 or 2) is read from ``signal_pre_time`` before the
-    S pick (else the P pick) for ``ml_window_length``, of several records that
-    hold it the one with the most of the noise before P; a channel of which
+    S pick (else the P pick) for ``ml_window_length``, of several records one
+    whose noise before P can be measured too; a channel of which
     no record holds that pick is left out with a `MissingWaveformWarning`,
     and one whose peak is less than ``min_snr`` times that of the noise before
     P with a `ChannelSkippedWarning`; a `FewStationsWarning` names the events
@@ -2483,7 +2528,8 @@ def local_magnitudes(
         the P pick (at the origin time without one) and starts at least 1 s
         into the record, after the edge effects of the simulation. A record
         with less than 1 s of noise is not checked: with the defaults, one that
-        starts less than 3 s before the P pick.
+        starts less than 3 s before the P pick. Nor is one with missing samples
+        in it.
     n_iqr : float, optional
         Outlier limit in interquartile ranges (default 1.5); ``numpy.inf``
         keeps every station.
@@ -2557,8 +2603,9 @@ def local_magnitudes(
             quiet = int(pd.Timestamp(refs.at[pk.event_id, "time"]).value)
         else:
             quiet = int(pd.Timestamp(pk.p_time).value) - round(pre * C.NS)
-        before = quiet - round((length + _WA_EDGE) * C.NS), quiet
-        found, without = lanes.covering(horizontal, t_ns, (begin, finish), before)
+        window = begin, finish
+        key = partial(_ml_record, lanes, window, quiet, min_snr > 0)
+        found, without = lanes.covering(horizontal, t_ns, window, key)
         missing += [f"{code} ({pk.event_id})" for code in without]
         for i in found:
             codes = lanes.codes(i)
@@ -2599,7 +2646,7 @@ def local_magnitudes(
     lanes, lane = lanes.used(table["lane"])
     start = table["start"].to_numpy(dtype=np.float64)
     quiet = table["quiet"].to_numpy(dtype=np.float64)
-    first = np.maximum(quiet - length, _WA_EDGE)  # of the noise window
+    first = _first_noise(quiet, length)
 
     def measure(rows, start, end):
         return _src.local_magnitudes(

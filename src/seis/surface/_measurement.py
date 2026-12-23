@@ -14,6 +14,7 @@ import pandas as pd
 import seis.warnings as sw
 from seis._patch import Spool, spool
 from seis.core import _lanes, _warn
+from seis.core._checks import one_or_each
 from seis.core.geo import gps2dist_azimuth
 from seis.core.select import NSLC, join_stations, usable_origins
 from seis.core.tables import to_tables
@@ -177,14 +178,7 @@ def find_records(
             catalog, stations, lanes, chosen, velocities
         )
     elif distance is not None:
-        far = np.asarray(distance, dtype=np.float64)
-        if far.shape not in ((), (len(lanes),)):
-            raise ValueError(
-                f"distance: must be one number, or one for each of {len(lanes)} records"
-            )
-        if not ((far >= 0) & (far < np.inf)).all():
-            raise ValueError("distance: must be finite and not negative")
-        far = np.broadcast_to(far, len(lanes))[chosen]
+        far = one_or_each("distance", distance, len(lanes), "records")[chosen]
     else:
         if not all(source):
             raise ValueError(

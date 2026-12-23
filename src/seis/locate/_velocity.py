@@ -12,6 +12,7 @@ from seis._seis import velocity as _velocity
 from seis.citations import cite
 from seis.core import _warn, select
 from seis.core import tables as T
+from seis.core._checks import one_or_each
 from seis.core._keys import keys
 from seis.core._params import Defaults
 from seis.core.geo import azimuthal_gaps, gps2dist_azimuth, metres_to_degrees
@@ -197,10 +198,9 @@ def _layers(velocity_model, vp_uncertainty, vs_uncertainty) -> pd.DataFrame:
     of = "seis.locate.invert_velocity_model"
     layers = _checked_1d(velocity_model, of, "give a layered model")
     for v, given in (("vp", vp_uncertainty), ("vs", vs_uncertainty)):
-        doubt = 0.1 * layers[v] if given is None else np.asarray(given, np.float64)
-        if doubt.shape not in ((), (len(layers),)):
-            raise ValueError(f"{v}_uncertainty: must be one or one per layer")
-        layers[f"{v}_uncertainty"] = doubt
+        name = f"{v}_uncertainty"
+        doubt = 0.1 * layers[v] if given is None else given
+        layers[name] = one_or_each(name, doubt, len(layers), "layers")
     return layers
 
 

@@ -443,7 +443,7 @@ def test_a_bad_fit_is_told(few, monkeypatch):
 @pytest.mark.parametrize(
     "changes, message",
     [
-        (dict(vp_uncertainty=[1.0, 2.0]), "vp_uncertainty: must be one or one per"),
+        (dict(vp_uncertainty=[1.0, 2.0]), "vp_uncertainty: must be one number, or one"),
         (dict(vs_uncertainty=-1.0), "uncertaint"),
         (dict(vs_uncertainty=np.nan), "uncertaint"),
         (dict(start=EARTH.assign(vs=EARTH["vp"])), "vs: must be smaller than vp"),

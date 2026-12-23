@@ -624,6 +624,28 @@ class TestChecks:
             with pytest.raises(ValueError, match="a: must be finite and not negative"):
                 checks.not_negative("a", bad)
 
+    def test_numbers(self):
+        assert checks.numbers("a", 2).tolist() == [2.0]
+        assert checks.numbers("a", [0, 1], zero=True).tolist() == [0.0, 1.0]
+        for zero, value in ((False, 0.0), (True, -1.0), (True, np.nan), (True, np.inf)):
+            rule = "must be finite and " + ("not negative" if zero else "positive")
+            for given, name in ((value, "a"), ([1.0, value, value], r"a\[1\]")):
+                with pytest.raises(ValueError, match=f"^{name}: {rule}, got {value}$"):
+                    checks.numbers("a", given, zero=zero)
+        for bad in ([], [[1.0]]):
+            with pytest.raises(ValueError, match="a: must be a number or a sequence"):
+                checks.numbers("a", bad)
+
+    def test_one_or_each(self):
+        assert checks.one_or_each("a", 0, 2, "layers").tolist() == [0.0, 0.0]
+        given = np.array([1.0, 2.0])
+        out = checks.one_or_each("a", given, 2, "layers")
+        assert out.tolist() == [1.0, 2.0] and not np.shares_memory(out, given)
+        with pytest.raises(ValueError, match="or one for each of 3 layers"):
+            checks.one_or_each("a", given, 3, "layers")
+        with pytest.raises(ValueError, match=r"^a\[1\]: .* not negative, got -1\.0$"):
+            checks.one_or_each("a", [0.0, -1.0], 2, "layers")
+
     def test_as_1d(self):
         x = np.arange(3.0)
         assert checks.as_1d(x, np.float64, "x") is x

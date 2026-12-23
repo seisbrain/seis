@@ -15,7 +15,7 @@ import pandas as pd
 
 from seis.citations import cite
 from seis.core import _warn
-from seis.core._checks import positive
+from seis.core._checks import each, positive
 from seis.core.velocity import _layer_table
 from seis.exceptions import GreensStoreError
 from seis.greens._store import MODEL_COLUMNS, Store
@@ -188,8 +188,10 @@ def compute_for_pairs(
     }
     pairs = {k: np.asarray(v, dtype=np.float64) for k, v in given.items()}
     for name, values in pairs.items():
-        if not values.size or not np.all(np.isfinite(values) & (values >= 0)):
-            raise ValueError(f"{name}: must be finite and not negative, and not empty")
+        if not values.size:
+            raise ValueError(f"{name}: must not be empty")
+        good = np.isfinite(values) & (values >= 0)
+        each(name, values, good, "must be finite and not negative")
     store, coarse = for_pairs(
         model_table(velocity_model),
         **pairs,

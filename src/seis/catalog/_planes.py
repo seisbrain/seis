@@ -14,6 +14,7 @@ from seis.catalog._magnitudes import DEFAULTS
 from seis.citations import cite
 from seis.core import geo
 from seis.core import tables as T
+from seis.core._checks import not_negative
 from seis.core._mechanism import mechanisms
 from seis.core._uncertainty import standard_deviation
 from seis.core._warn import skip_events
@@ -64,8 +65,8 @@ def _located(catalog, horizontal_uncertainty, depth_uncertainty):
         "depth_uncertainty": depth_uncertainty,
     }
     for name, value in otherwise.items():
-        if value is not None and not 0 <= value < np.inf:
-            raise ValueError(f"{name}: must be finite and not negative, got {value}")
+        if value is not None:
+            not_negative(name, value)
     origins, usable, _ = usable_origins(T.to_tables(catalog, read_picks=False))
     skip_events("without a hypocentre or an origin time", origins["event_id"][~usable])
     origins = origins[usable].reset_index(drop=True)

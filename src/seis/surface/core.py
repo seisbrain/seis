@@ -12,6 +12,7 @@ from seis._patch import Patch
 from seis._seis import surface as _surface
 from seis.citations import cite
 from seis.core import _warn
+from seis.core._checks import not_negative, numbers, one_or_each, positive
 from seis.core._params import Defaults
 from seis.core.velocity import _layer_table, layered_model
 from seis.surface import _inversion, _measurement
@@ -366,14 +367,12 @@ def invert_dispersion(
     top, _, vs, _ = layers = [table[c].to_numpy() for c in _COLUMNS]
     if not (vs > 0).all():
         raise ValueError("velocity_model: vs must be positive, so no water on top")
-    doubt = 0.4 * vs if vs_uncertainty is None else np.asarray(vs_uncertainty, float)
-    if doubt.shape not in ((), vs.shape) or not ((doubt >= 0) & (doubt < np.inf)).all():
-        raise ValueError("vs_uncertainty: must be one or one per layer, 0 or more")
-    doubt = np.array(np.broadcast_to(doubt, vs.shape))
+    if vs_uncertainty is None:
+        vs_uncertainty = 0.4 * vs
+    doubt = one_or_each("vs_uncertainty", vs_uncertainty, len(vs), "layers")
     if smoothing_length is None:
         smoothing_length = (data["velocity"] * data["period"]).max() / 40.0
-    if not 0 < smoothing_length < np.inf:
-        raise ValueError("smoothing_length: must be finite and positive")
+    smoothing_length = positive("smoothing_length", smoothing_length)
     max_iterations = DEFAULTS.value("max_iterations", max_iterations)
     whole = isinstance(max_iterations, int | np.integer) and max_iterations is not True
     if not whole or max_iterations < 1:
@@ -410,7 +409,7 @@ def invert_dispersion(
         resolution=list(out.resolution),
     )
     model.attrs |= dict(
-        smoothing_length=float(smoothing_length),
+        smoothing_length=smoothing_length,
         vp_rule=vp_rule,
         spherical=spherical,
         rms_misfit=misfit,
@@ -421,21 +420,10 @@ def invert_dispersion(
     return model, curves.assign(predicted=out.predicted, residual=residual)
 
 
-def _positive(name: str, values, *, zero: bool = False) -> np.ndarray:
-    """``values`` as a 1-D array; ``ValueError`` unless all are positive, or
-    ``zero`` where that is allowed."""
-    x = np.atleast_1d(np.asarray(values, dtype=np.float64))
-    good = (x > 0) | (zero & (x == 0))
-    if x.ndim != 1 or not len(x) or not (good & (x < np.inf)).all():
-        what = "not negative" if zero else "positive"
-        raise ValueError(f"{name}: must be finite and {what}")
-    return x
-
-
 def _find(waveforms, periods, velocities, wave, alpha, sources) -> SimpleNamespace:
     """The records of the ``sources``, with the checked ``periods``, ``wave``
     and ``alpha`` to filter them with."""
-    periods = _positive("periods", periods)
+    periods = numbers("periods", periods)
     wave = DEFAULTS.value("wave", wave)
     if wave not in _measurement.COMPONENTS:
         raise ValueError(f"wave: must be 'rayleigh' or 'love', got {wave!r}")
@@ -608,21 +596,18 @@ def measure_dispersion(
     curves[["period", "velocity", "uncertainty", "snr"]]
     ```
     """
-    given = dict(
-        min_velocity=min_velocity,
-        max_velocity=max_velocity,
-        min_snr=min_snr,
-        min_wavelengths=min_wavelengths,
-    )
+    given = {
+        "min_velocity": (positive, min_velocity),
+        "max_velocity": (positive, max_velocity),
+        "min_snr": (not_negative, min_snr),
+        "min_wavelengths": (not_negative, min_wavelengths),
+    }
     options = SimpleNamespace(
-        **{
-            k: _positive(k, DEFAULTS.value(k, v), zero="velocity" not in k).item()
-            for k, v in given.items()
-        }
+        **{k: check(k, DEFAULTS.value(k, v)) for k, (check, v) in given.items()}
     )
     if options.min_velocity >= options.max_velocity:
         raise ValueError("min_velocity: must be below max_velocity")
-    begin = None if start is None else _positive("start", start)
+    begin = None if start is None else numbers("start", start)
     if begin is not None and len(begin) != 2:
         raise ValueError("start: must be a period and a velocity")
     options.start = begin
@@ -745,7 +730,7 @@ def dispersion_energy(
     ridge = energy.data[0] / energy.data[0].max(axis=1, keepdims=True)
     ```
     """
-    velocities = _positive("velocities", velocities)
+    velocities = numbers("velocities", velocities)
     if len(velocities) < 2 or (np.diff(velocities) <= 0).any():
         raise ValueError("velocities: must be two or more, increasing")
     sources = dict(

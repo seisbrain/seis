@@ -56,4 +56,48 @@ def not_negative(name: str, value) -> float:
     return v
 
 
-__all__ = ["as_1d", "not_negative", "positive", "require_columns"]
+def each(name: str, values, good, rule: str) -> None:
+    """``ValueError`` naming the first of ``values`` that isn't ``good``."""
+    bad = np.flatnonzero(~np.asarray(good))
+    if len(bad):
+        row = f"[{bad[0]}]" if np.ndim(values) else ""
+        value = np.asarray(values).flat[bad[0]]
+        raise ValueError(f"{name}{row}: {rule}, got {value}")
+
+
+def numbers(name: str, values, *, zero: bool = False) -> np.ndarray:
+    """
+    ``values``, one number or a sequence of them, as a one-dimensional array;
+    ``ValueError`` unless there is one and all are finite and above 0, or 0
+    where ``zero`` says so.
+    """
+    x = np.asarray(values, dtype=np.float64)
+    if x.ndim > 1 or not x.size:
+        raise ValueError(f"{name}: must be a number or a sequence of them")
+    good = ((x > 0) | (zero & (x == 0))) & (x < np.inf)
+    each(name, x, good, f"must be finite and {'not negative' if zero else 'positive'}")
+    return np.atleast_1d(x)
+
+
+def one_or_each(name: str, values, n: int, of: str) -> np.ndarray:
+    """
+    ``values``, one number for all or one for each of the ``n`` ``of`` (e.g.
+    "layers"), as an array of ``n``; ``ValueError`` for another number of them
+    and unless all are finite and at least 0.
+    """
+    x = np.asarray(values, dtype=np.float64)
+    if x.shape not in ((), (n,)):
+        raise ValueError(f"{name}: must be one number, or one for each of {n} {of}")
+    each(name, x, (x >= 0) & (x < np.inf), "must be finite and not negative")
+    return np.array(np.broadcast_to(x, n))
+
+
+__all__ = [
+    "as_1d",
+    "each",
+    "not_negative",
+    "numbers",
+    "one_or_each",
+    "positive",
+    "require_columns",
+]

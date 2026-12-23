@@ -674,13 +674,13 @@ def test_bad_input_is_a_value_error(noise, model, truth):
             surface.measure_dispersion(waveforms, periods, **keywords)
 
     for periods in ([], [0.0], [np.nan], [[5.0]], [-1.0, 5.0]):
-        refuses("^periods: must be finite and positive", periods=periods, **here)
+        refuses("^periods.*: must be", periods=periods, **here)
     refuses("^periods: records with a sample every 1 s", periods=[2.0], **here)
     refuses("^wave: must be", wave="P", **here)
     refuses("^alpha: ", alpha=5.0, **here)
     refuses("^min_snr: must be finite and not", min_snr=-1.0, **here)
     refuses("^min_velocity: must be below", min_velocity=6000.0, **here)
-    refuses("^start: must be finite", start=(10.0, -1.0), **here)
+    refuses(r"^start\[1\]: must be finite", start=(10.0, -1.0), **here)
     refuses("^start: must be a period and", start=(10.0,), **here)
     refuses("^start: its period must be within", start=(100.0, 3e3), **here)
     refuses("^say where the sources are")
@@ -700,5 +700,5 @@ def test_bad_input_is_a_value_error(noise, model, truth):
     unnamed = seis.Patch(bare.data, {"lag_time": bare.get_array("lag_time")}, bare.dims)
     refuses("^velocity_model: has no love wave", unnamed, **nothing)
     for velocities in ([3000.0], [3000.0, 2000.0], [0.0, 2000.0]):
-        with pytest.raises(ValueError, match=r"^velocities: "):
+        with pytest.raises(ValueError, match=r"^velocities"):
             surface.dispersion_energy(dated, PERIODS, velocities, **here)

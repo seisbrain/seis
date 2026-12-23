@@ -12,7 +12,7 @@
 - `seis.source.isola.moment_tensors`:
   - The median of the record before the origin time is removed. An offset leaked into the band. Missing samples don't count in it. Of several records that hold the window, whatever their order, the one with the most samples before it is used.
   - The errors of the centroid's depth and time are at least the spacing of the grid over √12, and not given where one value was searched. They were as small as 5e-26 m.
-  - Of stations with records of several sampling rates, those of the rate that most have are used, not those of the first station's; stations without a position, or with components at several, don't count. The `MissingWaveformWarning` of the stations left out gives the reason of each, and names the other sensors (location code or instrument letter) of a station that has several.
+  - The `MissingWaveformWarning` of the stations left out gives the reason of each, and names the other sensors (location code or instrument letter) of a station that has several.
   - A station of weight 0, or without a component to use, in `station_settings` counts for nothing. It counted in the magnitude's `station_count`.
   - A `store=` whose source depths do not cover the trial depths plus the stations' elevations is said so, before the inversion.
 - `seis.source.fit_spectra`: where the interval of t* reaches 0, Q has no upper bound: `quality_factor_upper` is `inf`, and `source_parameters` leaves the fit out of the average of Q, before it looks for outliers; the average is NaN where no fit of the event bounds it. The interval was ended at a t* of 0.001 s, as in SourceSpec, so a smaller t* had a negative `quality_factor_upper` (-8245 beside a Q of 14,245), and one of 0 an infinite negative one.

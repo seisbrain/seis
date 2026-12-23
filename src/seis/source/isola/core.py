@@ -73,6 +73,7 @@ _ENGINE = tuple(_isola.DEFAULTS)
 DEFAULTS = Defaults(
     {
         **_isola.DEFAULTS,
+        "sampling_rate": None,
         "depths": None,
         "horizontal_spacing": 1000.0,
         "search_radius": 0.0,
@@ -93,7 +94,8 @@ or None for ISOLA's guess, ``correlation_time`` and ``moving_window`` s
 or None for ISOLA's 100 and 301 samples, ``regularization``,
 ``covariance_iterations``) and the uncertainty (``n_samples``,
 ``n_bootstrap``, ``n_best``, ``jackknife``, ``seed``), and
-``legacy_isola``. Of `moment_tensors()`: the trial
+``legacy_isola``. Of `moment_tensors()`: ``sampling_rate`` (Hz; None for the
+one rate that all records have), the trial
 sources (``depths`` None for the origin's depth plus
 `seis.source.isola._catalog.DEPTH_OFFSETS`, ``horizontal_spacing`` and
 ``search_radius`` in m), the source time function
@@ -441,6 +443,7 @@ def moment_tensors(
     search_radius: float | None = None,
     window_length: float | None = None,
     noise_duration: float | None = None,
+    sampling_rate: float | None = None,
     source_time_function: str | None = None,
     source_duration: float | None = None,
     datum: float | None = None,
@@ -498,9 +501,8 @@ def moment_tensors(
     waveforms : obspy.Stream, Patch, Spool or mapping
         The records, corrected for the instrument response to ground
         ``motion`` (m/s or m; records that state no unit are taken to be
-        in it) and sampled at one rate, a few times ``freqmax``: of an
-        event's stations of several rates, those of the rate that most
-        have are used. A stream, or a `seis.Patch` or `seis.Spool` (anything
+        in it) and sampled at one rate, a few times ``freqmax`` (else give
+        ``sampling_rate``). A stream, or a `seis.Patch` or `seis.Spool` (anything
         `seis.spool()` reads), for all events, or a mapping of event ids
         to them. A gap (masked samples) ends a record, and so do missing samples
         (NaN): a record with some in the window does not hold it.
@@ -542,6 +544,9 @@ def moment_tensors(
         Required with ``covariance="noise"``: the seconds before the origin
         time to take the noise from, best four times ``window_length``.
         Stations without it are left out.
+    sampling_rate : float, optional
+        Hz: only the records at this rate are used. If None, all records of
+        an event must have one rate.
     source_time_function : str, default "step"
         Of the elementary seismograms: ``"step"`` (a step of moment at
         the centroid time), ``"triangle"`` or ``"boxcar"`` of
@@ -589,8 +594,9 @@ def moment_tensors(
     ValueError
         If a parameter is invalid, ``window_length``, both of
         ``velocity_model`` and ``store`` or (``covariance="noise"``)
-        ``noise_duration`` are missing, a receiver lies above
-        the model's top, a
+        ``noise_duration`` are missing, an event's records have several
+        sampling rates and no ``sampling_rate`` is given, a receiver lies
+        above the model's top, a
         ``noise_duration`` is under two samples, or the store of an
         event cannot be computed from ``velocity_model`` (a
         `GreensStoreError`; for example, regional distances at a high
@@ -611,9 +617,8 @@ def moment_tensors(
     MissingWaveformWarning
         For stations not used, a warning for each reason: without three
         components, with records that do not cover the window or have a
-        gap or missing samples in it, at another sampling rate than most of the event's
-        usable stations, or (``covariance="noise"``) without the noise before
-        the window; and for the instruments of a used station that are not
+        gap or missing samples in it, or (``covariance="noise"``) without the
+        noise before the window; and for the instruments of a used station that are not
         used.
     ShortWindowWarning
         For events whose window ends before the S waves at some stations.
@@ -711,6 +716,7 @@ def moment_tensors(
         search_radius=search_radius,
         window_length=window_length,
         noise_duration=noise_duration,
+        sampling_rate=sampling_rate,
         source_time_function=source_time_function,
         source_duration=source_duration,
         max_condition_number=max_condition_number,
@@ -747,6 +753,7 @@ def moment_tensors(
             lookup,
             settings,
             window_length=opts["window_length"],
+            sampling_rate=opts["sampling_rate"],
             freqmin=opts["freqmin"],
             freqmax=opts["freqmax"],
             noise=noise,
@@ -853,7 +860,7 @@ def _catalog_options(**values) -> dict[str, Any]:
         if d.ndim != 1 or not len(d) or not np.isfinite(d).all():
             raise ValueError("depths must be finite values")
         out["depths"] = d
-    for name in ("window_length", "noise_duration", "source_duration"):
+    for name in ("window_length", "noise_duration", "sampling_rate", "source_duration"):
         v = out[name]
         if v is not None and not (math.isfinite(float(v)) and float(v) > 0):
             raise ValueError(f"{name} must be positive, not {v!r}")

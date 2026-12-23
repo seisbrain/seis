@@ -884,16 +884,19 @@ def test_stations_without_an_elevation_are_at_sea_level(result):
 
 
 def test_records_need_one_rate_and_aligned_components():
-    """A station whose components differ in rate or start is left out."""
+    """Components of several rates are an error, and a station whose components
+    differ in start is left out."""
     d = dataset()
     a = d.stream.select(station="A")
     other = d.stream.select(station="[BCDE]")
     slow = obspy.Stream([restated(a[0], sampling_rate=1.0), *a[1:]])
     late = obspy.Stream([restated(a[0], starttime=a[0].stats.starttime + 0.3), *a[1:]])
-    for bad in (slow, late):
+    with pytest.raises(ValueError, match="sampling rates of 1 and 2 Hz"):
+        run(catalog(), STATIONS, slow + other)
+    for bad, kw in ((slow, {"sampling_rate": 2.0}), (late, {})):
         with pytest.warns(MissingWaveformWarning, match="XX.A"):
             out = isola.moment_tensors(
-                catalog(), STATIONS, None, bad + other, store=d.store, **QUICK
+                catalog(), STATIONS, None, bad + other, store=d.store, **QUICK, **kw
             )
         mt = out[0].preferred_focal_mechanism().moment_tensor
         assert mt.data_used[0].station_count == 4
@@ -929,6 +932,7 @@ def _records(traces, inventory, missing, split=None, **kw):
         StationLookup(inventory),
         None,
         window_length=100.0,
+        sampling_rate=None,
         freqmin=0.02,
         freqmax=0.1,
         datum=0.0,
@@ -961,11 +965,11 @@ def test_noise_records():
         )
         return obspy.Trace(np.arange(n) - before * rate + offset, header=stats)
 
-    def noise(histories, noise_duration, extra=()):
+    def noise(histories, noise_duration):
         """The stations used, the length of their noise and those left out, of
-        stations A and B whose Z N E traces start ``histories`` s before T0
-        (after the traces ``extra``), checked sample by sample."""
-        traces = [*extra] + [
+        stations A and B whose Z N E traces start ``histories`` s before T0,
+        checked sample by sample."""
+        traces = [
             ramp(station, c, before, 1000.0 * k + 100.0 * j)
             for k, (station, starts) in enumerate(zip("AB", histories, strict=True))
             for j, (c, before) in enumerate(zip("ZNE", starts, strict=True))
@@ -994,15 +998,7 @@ def test_noise_records():
     assert noise(histories, 600.0) == (None, 0, ["XX.A (x)", "XX.B (x)"])
     with pytest.raises(ValueError, match=r"0 sample.*2 or more"):
         noise(histories, 0.2)
-    # 1 s is 2 samples at the event's 2 Hz, though 1 at another
-    # instrument's 1 Hz
-    other = obspy.Trace(
-        np.zeros(400),
-        header=dict(
-            network="XX", station="A", channel="BHZ", sampling_rate=1.0, starttime=T0
-        ),
-    )
-    assert noise(histories, 1.0, extra=[other]) == ("AB", 2, [])
+    assert noise(histories, 1.0) == ("AB", 2, [])
 
 
 def test_records_take_aligned_traces_at_one_position():

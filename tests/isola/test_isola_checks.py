@@ -30,11 +30,9 @@ from seis.source.isola import core
 from seis.warnings import (
     CoarseStoreWarning,
     EventSkippedWarning,
-    MissingStationWarning,
     MissingWaveformWarning,
     PoorFitWarning,
     ShortWindowWarning,
-    StationPositionWarning,
 )
 
 NAMES = "ABCDE"
@@ -72,49 +70,29 @@ def faster(stream, names):
     return obspy.Stream(out)
 
 
-@pytest.mark.parametrize(
-    ("fast", "left_out"), [("AB", "AB"), ("CDE", "AB"), ("AC", "AC")]
-)
-def test_the_rate_of_the_most_stations(fast, left_out):
-    """Whatever the order of the records; the lower of two as frequent."""
-    stream = faster(dataset().stream, fast)
-    if left_out == "AC":  # (two and two)
-        stream = obspy.Stream([tr for tr in stream if tr.stats.station != "E"])
-    names = [n for n in NAMES if stream.select(station=n)]
-    want = sorted(set(names) - set(left_out))
-    for order in (names, names[::-1]):
-        given = obspy.Stream([tr for n in order for tr in stream.select(station=n)])
-        out, said = run(given)
-        assert sorted(used(out)) == want
+def test_records_of_several_rates():
+    """An error, until one is chosen: whatever the order of the records."""
+    stream = faster(dataset().stream, "AB")
+    for given in (stream, stream[::-1]):
+        with pytest.raises(
+            ValueError,
+            match=r"rates of 2 and 4 Hz: give the one to use as sampling_rate,",
+        ):
+            run(given)
+    for rate, names in ((2.0, "CDE"), (4.0, "AB")):
+        out, said = run(stream, sampling_rate=rate)
+        assert used(out) == names
         (message,) = said[MissingWaveformWarning]
-        assert "2 station(s) at another sampling rate" in message
-        assert "patch.resample()" in message
-        rates = "4 Hz, not 2 Hz" if fast == left_out else "2 Hz, not 4 Hz"
-        for name in left_out:
-            assert f"XX.{name} (smi:local/isola-test/0: {rates})" in message
-
-
-def test_stations_that_cannot_be_used_have_no_vote_on_the_rate():
-    """Three at the faster rate, whose components are at two positions each or
-    have none, against two that are fine."""
-    stream = faster(dataset().stream, "CDE")
-    codes = [(s, tr.stats.channel) for s in NAMES for tr in stream.select(station=s)]
-    channels = pd.DataFrame(codes, columns=["station", "channel"]).merge(STATIONS)
-    channels = channels.assign(location="", depth=0.0)
-    north = channels["station"].isin([*"CDE"]) & channels["channel"].str.endswith("N")
-    split = channels.assign(latitude=channels["latitude"] + 0.01 * north)
-    unknown = channels.assign(latitude=channels["latitude"].mask(north))
-    alone, _ = run(obspy.Stream([tr for tr in stream if tr.stats.station in "AB"]))
-    for stations, warning in (
-        (split, StationPositionWarning),
-        (unknown, MissingStationWarning),
-    ):
-        out, said = run(stream, stations)
-        assert used(out) == "AB"
-        assert set(said) == {warning}
-        assert all(f"XX.{name} (" in said[warning][0] for name in "CDE")
-        a, b = (x.focal_mechanisms["moment_tensor"].iloc[0][0] for x in (alone, out))
-        assert a.tensor == b.tensor
+        assert f"{5 - len(names)} station(s) without three components" in message
+        assert "at the sampling rate used" in message
+    # a record of another time does not count
+    late = restated(stream[0], starttime=T0 + 1000)
+    assert used(run(obspy.Stream([late, *stream]), sampling_rate=2.0)[0]) == "CDE"
+    same = dataset().stream
+    assert used(run(obspy.Stream([late, *same]))[0]) == NAMES
+    out, said = run(same.slice(None, T0))  # nor is there one of the window
+    (message,) = said[MissingWaveformWarning]
+    assert not len(out.focal_mechanisms) and "do not cover the window" in message
 
 
 def test_every_reason_of_a_station_left_out():
@@ -123,21 +101,21 @@ def test_every_reason_of_a_station_left_out():
     holed.data = np.ma.masked_array(holed.data, np.arange(len(holed)) == 100)
     other = [restated(tr, channel=f"HN{tr.stats.channel[-1]}") for tr in e]
     given = [*a[1:], holed, *b[1:], *c.slice(T0 - 20, T0 + 50), *faster(d, "D")]
-    out, said = run(obspy.Stream([*given, *e, *other]))
+    out, said = run(obspy.Stream([*given, *e, *other]), sampling_rate=RATE)
     assert used(out) == "E"
     text = {m[: m.index(": XX.")]: m for m in said[MissingWaveformWarning]}
-    for name, reason in {
-        "A": "without three components",
+    for names, reason in {
+        "AD": "without three components",
         "B": "with a gap or missing samples (NaN) in the window",
         "C": "do not cover the window",
-        "D": "at another sampling rate",
         "E": "with several sensors",
     }.items():
         (message,) = (m for why, m in text.items() if reason in why)
-        assert message.startswith("1 station(s) ") and f"XX.{name} (" in message
-        assert name != "E" or "XX.E..HNZ" in message
-        assert name != "C" or "window_length=" in message
-    assert len(text) == 5
+        assert message.startswith(f"{len(names)} station(s) ")
+        assert all(f"XX.{name} (" in message for name in names)
+        assert names != "E" or "XX.E..HNZ" in message
+        assert names != "C" or "window_length=" in message
+    assert len(text) == 4
     out, said = run(dataset().stream.select(component="[ZN]"))
     assert not len(out.focal_mechanisms)
     (message,) = said[MissingWaveformWarning]

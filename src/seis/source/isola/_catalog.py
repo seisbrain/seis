@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from collections import Counter
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -17,7 +17,7 @@ import pandas as pd
 
 from seis.core._checks import floats
 from seis.core._keys import pydantic_schema
-from seis.core._lanes import MOTION, Lanes, same_rate
+from seis.core._lanes import MOTION, Lanes, equal_rates, same_rate
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.proj import Projection
@@ -185,12 +185,6 @@ class Records:
     sampling_rate: float
 
 
-#: Why a station whose window is there is not used.
-OTHER_RATE = (
-    "at another sampling rate than most stations of their event, not used: resample "
-    "the records to one rate (patch.resample())"
-)
-
 #: Why a station whose records end too early, or begin too late, is not used.
 TOO_SHORT = (
     "whose records do not cover the window from the origin time on (window_length=)"
@@ -201,8 +195,7 @@ NO_NOISE = "without the noise before the window (noise_duration=)"
 
 #: Why a sensor of a station that is used is not.
 OTHER_SENSOR = (
-    "with several sensors, of which the first with a whole window at the event's "
-    "sampling rate is used, and left out"
+    "with several sensors, of which the first with a whole window is used, and left out"
 )
 
 
@@ -210,10 +203,10 @@ def _instruments(lanes: Lanes) -> dict[tuple[str, str], list[dict[str, list[int]
     """The instruments of each (network, station) with lanes of all three
     components (Z, N and E), in the order of the first such lane of each:
     the lanes of each component."""
-    out: dict[tuple[str, str], list[dict[str, list[int]]]] = {}
+    out: dict[tuple[str, str], list[dict[str, list[int]]]] = defaultdict(list)
     for (network, station, *_), comps in lanes.by_instrument.items():
         if comps.keys() >= set(COMPONENTS):
-            out.setdefault((network, station), []).append(comps)
+            out[network, station].append(comps)
     for instruments in out.values():
         instruments.sort(key=lambda comps: min(comps[c][0] for c in COMPONENTS))
     return out
@@ -222,17 +215,16 @@ def _instruments(lanes: Lanes) -> dict[tuple[str, str], list[dict[str, list[int]
 def _select(
     lanes: Lanes,
     comps: dict[str, list[int]],
-    rate: float,
     origin_ns: int,
     n: int,
     before: int,
 ):
     """
     One instrument's window of ``n`` samples: the first three lanes, one per
-    component, at the sampling rate ``rate`` that cover it and ``before`` samples
-    before it, and align within `ALIGNMENT` samples. Of a component, the one with
-    the most samples before the window comes first. The lanes with the sample and
-    time each starts at (`_window()`), or None. Lanes are not joined.
+    component, that cover it and ``before`` samples before it, and align within
+    `ALIGNMENT` samples. Of a component, the one with the most samples before the
+    window comes first. The lanes with the sample and time each starts at
+    (`_window()`), or None. Lanes are not joined.
     """
 
     def key(window: tuple[int, int, float]) -> tuple:
@@ -244,8 +236,7 @@ def _select(
         [
             (k, *w)
             for k in comps[c]
-            if same_rate(lanes.rate[k], rate)
-            and (w := _window(lanes, k, origin_ns, n, before)) is not None
+            if (w := _window(lanes, k, origin_ns, n, before)) is not None
         ]
         for c in COMPONENTS
     ]
@@ -253,11 +244,9 @@ def _select(
         if len(of) > 1:
             of.sort(key=key)
     for trio in itertools.product(*covering):
-        starts = [start for *_, start in trio]
-        if (
-            max(starts) - min(starts)
-            <= lanes.apart([k for k, *_ in trio], ALIGNMENT) / rate
-        ):
+        ks, _, starts = zip(*trio, strict=True)
+        apart = (max(starts) - min(starts)) * lanes.rate[ks[0]]
+        if apart <= lanes.apart(list(ks), ALIGNMENT):
             return trio
     return None
 
@@ -275,9 +264,12 @@ def _why_not(
     lanes: Lanes, own: list[dict[str, list[int]]], origin_ns: int, length: float
 ) -> str:
     """Why none of a station's instruments has a window of ``length`` s from
-    the origin time on, at any one sampling rate."""
+    the origin time on."""
     if not own:
-        return "without three components (Z, N, E, or 1, 2 rotated to N, E)"
+        return (
+            "without three components (Z, N, E, or 1, 2 rotated to N, E) at the "
+            "sampling rate used"
+        )
 
     def reach(ks: list[int]) -> bool:
         """Whether the records ``ks`` begin and end outside of the window."""
@@ -290,7 +282,7 @@ def _why_not(
     if any(all(reach(comps[c]) for c in COMPONENTS) for comps in own):
         return (
             "with a gap or missing samples (NaN) in the window, or components of "
-            "different sampling rates or sample times"
+            "different sample times"
         )
     return TOO_SHORT
 
@@ -321,6 +313,7 @@ def records(
     settings: pd.DataFrame | None,
     *,
     window_length: float | None,
+    sampling_rate: float | None,
     freqmin: float,
     freqmax: float,
     noise: bool,
@@ -336,9 +329,9 @@ def records(
     """
     The usable records of an event (a row of its ``origin``): every station of
     ``lanes`` (or of ``settings``) with coordinates and three components covering
-    the window of ``window_length`` (s) from the origin time on
-    at the sampling rate that the most of them have (the lower of two that
-    as many have), and with ``noise`` the ``noise_duration`` (s)
+    the window of ``window_length`` (s) from the origin time on, of the records at
+    ``sampling_rate`` (None: that of all, else a ``ValueError``), and with
+    ``noise`` the ``noise_duration`` (s)
     before it; each at the receiver ``lookup`` resolves for
     its chosen channels at the origin time (a
     `seis.warnings.StationPositionWarning` and none where their
@@ -354,6 +347,8 @@ def records(
         wanted = list(zip(settings["network"], settings["station"], strict=True))
     else:
         wanted = list(lanes.by_station)
+    if sampling_rate is not None:
+        lanes = lanes.take(same_rate(lanes.rate, sampling_rate))
     event_id, origin_ns = origin.event_id, int(origin.time.value)
     instruments = _instruments(lanes)
     live = lookup.open_at(origin_ns)
@@ -379,20 +374,22 @@ def records(
             "origin time to take the noise from: best four times window_length, "
             f"{4 * window_length:g}"
         )
-    noise_duration = noise_duration if noise else 0.0
-
-    def windows(rate: float, noise_duration: float) -> dict:
-        """The first instrument of each station with a window at ``rate``, and
-        the window (`_select()`)."""
-        n, before = round(window_length * rate), round(noise_duration * rate)
-        args = (rate, origin_ns, n, before)
-        out = {}
-        for key in known:
-            for comps in instruments.get(key, []):
-                if window := _select(lanes, comps, *args):
-                    out[key] = comps, window
-                    break
-        return out
+    rate = sampling_rate
+    if rate is None:
+        window = origin_ns, origin_ns + round(window_length * 1e9)
+        own = (comps[c] for key in known for comps in instruments[key] for c in comps)
+        here = [k for ks in own for k in ks if lanes.held(k, window) > 0]
+        rates = np.unique(equal_rates(lanes.rate[here]))
+        if len(rates) > 1:
+            raise ValueError(
+                f"event {event_id}: the records have sampling rates of "
+                f"{' and '.join(f'{r:g}' for r in rates)} Hz: give the one to use as "
+                "sampling_rate, or bring all to one with "
+                f'patch.resample(time=({rates[0]:g}, "Hz"))'
+            )
+        rate = float(rates.max(initial=0.0))
+    n = max(round(window_length * rate), 1)  # (no record, no rate)
+    before = round(noise_duration * rate) if noise else 0
 
     def sensor(comps: dict[str, list[int]]) -> tuple[str, str]:
         """The location and the instrument letter, whatever the band."""
@@ -403,69 +400,48 @@ def records(
         name = f"{'.'.join(key)} ({event_id}{more})"
         missing_waveforms.setdefault(why, []).append(name)
 
-    verticals = [k for key in known for c in instruments.get(key, []) for k in c["Z"]]
-    rates: list[float] = []
-    for rate in np.unique(lanes.rate[verticals]).tolist():
-        if not rates or not same_rate(rate, rates[-1]):
-            rates.append(rate)
-    at_rate = {rate: windows(rate, noise_duration) for rate in rates}
+    chosen = {}
+    for key in known:
+        own = instruments[key]
+        windows = ((c, _select(lanes, c, origin_ns, n, before)) for c in own)
+        comps, trio = next((x for x in windows if x[1]), (None, None))
+        if trio:
+            chosen[key] = trio
+            rest = {sensor(c): lanes.ids[c["Z"][0]] for c in own}
+            del rest[sensor(comps)]
+            if rest:
+                leave_out(OTHER_SENSOR, key, f": {', '.join(rest.values())}")
+        elif noise and any(_select(lanes, c, origin_ns, n, 0) for c in own):
+            leave_out(NO_NOISE, key)
+        else:
+            leave_out(_why_not(lanes, own, origin_ns, window_length), key)
+    if not chosen:
+        return None
+    if noise and before < 2:
+        raise ValueError(
+            f"noise_duration={noise_duration} s is {before} "
+            f"sample(s) at {rate} Hz: the noise covariance needs 2 or more"
+        )
+    taken = [k for trio in chosen.values() for k, *_ in trio]
+    lanes.check_codes(taken)
+    advice = f'give the motion of the records (now motion="{motion}")'
+    lanes.check_units(taken, (MOTION[motion],), advice)
     # the three components of a station need a position, and the same one
-    every = [(r, key) for r in rates for key in at_rate[r]]
-    trios = [[k for k, *_ in at_rate[r][key][1]] for r, key in every]
-    ids = pd.DataFrame(lanes.codes(np.array(trios, dtype=np.int64).ravel()))
-    at = np.full(len(ids), origin_ns, dtype="datetime64[ns]")
+    at = np.full(len(taken), origin_ns, dtype="datetime64[ns]")
+    ids = pd.DataFrame(lanes.codes(taken))
     receivers = lookup.resolve(ids, at).reshape(-1, 3)
     whole = (receivers >= 0).all(axis=1)
     split = split_positions(
         np.repeat(np.flatnonzero(whole), 3),
         lookup.channels.iloc[receivers[whole].ravel()],
     )
-    fault = {every[i]: missing_stations for i in np.flatnonzero(~whole)}
-    fault |= {every[i]: split_stations for i in split}
-    receiver = dict(zip(every, receivers[:, 0].tolist(), strict=True))
-    # the rate of the most stations that can be used, the lower of two, whatever
-    # their order
-    usable = Counter(r for r, key in every if (r, key) not in fault)
-    rate = max(rates, key=lambda r: (usable[r], -r), default=np.nan)
-    chosen = at_rate.get(rate, {})
-    quiet = {key for r in rates for key in windows(r, 0.0)} if noise else set()
-    for key in known:
-        own = instruments.get(key, [])
-        if key in chosen:
-            rest = {sensor(c): lanes.ids[c["Z"][0]] for c in own}
-            del rest[sensor(chosen[key][0])]
-            if rest:
-                leave_out(OTHER_SENSOR, key, f": {', '.join(rest.values())}")
-        elif other := [r for r in rates if key in at_rate[r]]:
-            if well := [r for r in other if (r, key) not in fault]:
-                leave_out(OTHER_RATE, key, f": {well[0]:g} Hz, not {rate:g} Hz")
-            else:
-                fault[other[0], key].append(f"{'.'.join(key)} ({event_id})")
-        elif key in quiet:
-            leave_out(NO_NOISE, key)
-        else:
-            leave_out(_why_not(lanes, own, origin_ns, window_length), key)
-    if not chosen:
+    names = [f"{'.'.join(key)} ({event_id})" for key in chosen]
+    missing_stations.extend(names[i] for i in np.flatnonzero(~whole))
+    split_stations.extend(names[i] for i in split)
+    good = [i for i in np.flatnonzero(whole).tolist() if i not in split]
+    if not good:
         return None
-    n, before = round(window_length * rate), round(noise_duration * rate)
-    if noise and before < 2:
-        raise ValueError(
-            f"noise_duration={noise_duration} s is {before} "
-            f"sample(s) at {rate} Hz: the noise covariance needs 2 or more"
-        )
-    taken = [k for _, trio in chosen.values() for k, *_ in trio]
-    lanes.check_codes(taken)
-    advice = f'give the motion of the records (now motion="{motion}")'
-    lanes.check_units(taken, (MOTION[motion],), advice)
-    rows, kept = [], []
-    for key, (_, window) in chosen.items():
-        if (rate, key) in fault:
-            fault[rate, key].append(f"{'.'.join(key)} ({event_id})")
-            continue
-        rows.append(receiver[rate, key])
-        kept.append(window)
-    if not rows:
-        return None
+    rows, kept = receivers[good, 0], [list(chosen.values())[i] for i in good]
     data, offset, start, used = [], [], [], []
     for trio in kept:
         data.append([lanes.samples(k)[i - before : i + n] for k, i, _ in trio])

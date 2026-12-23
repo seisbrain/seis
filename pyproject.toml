@@ -48,6 +48,7 @@ test = [
   "hypothesis>=6",
   "pytest>=8",
   "pytest-cov",
+  "pytest-xdist",
   # files and patches compared with xarray's; seis itself does not need it
   "xarray>=2025.1",
 ]

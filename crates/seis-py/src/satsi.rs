@@ -165,7 +165,7 @@ fn stress_tensor<'py>(
 /// per damping tried), the value ``damping``, and the columns
 /// ``shared_condition_number`` and ``shared_plane_spread`` (for each row of
 /// ``stress``, of the mechanisms of its group and of all that are connected
-/// with it).
+/// with it). A ``ValueError`` about one group has its number as ``group``.
 #[pyfunction]
 #[pyo3(signature = (
     strike, dip, rake, group, n_groups, neighbors, damping=None, *,
@@ -202,7 +202,20 @@ fn stress_field<'py>(
         n_groups,
         neighbors: a.view(&neighbors, "neighbors")?,
     };
-    let o = detach(py, || run_field(&mechanisms, &groups, damping, &p))?.map_err(value_error)?;
+    let o = match detach(py, || run_field(&mechanisms, &groups, damping, &p))? {
+        Ok(o) => o,
+        Err(e) => {
+            let group = match e {
+                SatsiError::Rounding(group) => Some(group),
+                _ => None,
+            };
+            let error = value_error(e);
+            if let Some(group) = group {
+                error.value(py).setattr("group", group)?;
+            }
+            return Err(error);
+        }
+    };
 
     let column = |f: &dyn Fn(&GroupStress) -> f64| o.stresses.iter().map(f).collect::<Vec<_>>();
     let stress = Columns::new(py);

@@ -392,12 +392,21 @@ impl Row {
         damping: Option<f64>,
         params: &Params,
     ) -> FieldOutput {
+        self.result(neighbors, damping, params).unwrap()
+    }
+
+    fn result(
+        &self,
+        neighbors: ArrayView2<'_, i64>,
+        damping: Option<f64>,
+        params: &Params,
+    ) -> Result<FieldOutput, SatsiError> {
         let groups = Groups {
             group: self.group.view(),
             n_groups: self.neighbors.nrows() + 1,
             neighbors,
         };
-        run_field(&self.all.view(), &groups, damping, params).unwrap()
+        run_field(&self.all.view(), &groups, damping, params)
     }
 }
 
@@ -697,32 +706,41 @@ fn threads_and_the_order_of_neighbours_change_nothing() {
     assert_ne!(first.planes.fault_plane, one.planes.fault_plane);
 }
 
-/// The sum over many copies of one mechanism can carry more rounding than a
-/// positive definite matrix allows. They determine no stress, in any number
-/// of groups and with any damping.
+/// The sum over many copies of one mechanism can carry more rounding than the
+/// solver allows for. That is an error with the number of the group, not a
+/// stress: more of a correction would decide what the neighbours know, and
+/// turn SHmax of the first of these fields by 89 degrees.
 #[test]
-fn many_copies_of_one_mechanism_determine_no_stress() {
-    let n = 30_000;
-    let [strike, dip, rake, given] = [80.0, 70.0, -60.0, 1.0].map(|v| Array1::from_elem(n, v));
-    let copies = Mechanisms {
-        strike: strike.view(),
-        dip: dip.view(),
-        rake: rake.view(),
-        fault_plane_probability: Some(given.view()),
+fn many_copies_of_one_mechanism_are_an_error() {
+    let a = [(80.0, 70.0, -60.0)];
+    let x = [
+        (90.0, 22.5, 30.0),
+        (120.0, 67.5, 150.0),
+        (330.0, 45.0, 150.0),
+    ];
+    let opposite = |planes: &[(f64, f64, f64)]| -> Vec<_> {
+        let turned =
+            |&(s, d, r): &(f64, f64, f64)| (s, d, if r > 0.0 { r - 180.0 } else { r + 180.0 });
+        planes.iter().map(turned).collect()
     };
-    let group = Array1::zeros(n);
-    for n_groups in [2, 5, 50] {
-        let neighbors = Array2::from_shape_fn((n_groups - 1, 2), |(i, k)| (i + k) as i64);
-        let groups = Groups {
-            group: group.view(),
-            n_groups,
-            neighbors: neighbors.view(),
-        };
-        for damping in [1e-10, 1.0 / 64.0, 1e6] {
-            let out = run_field(&copies, &groups, Some(damping), &params(2)).unwrap();
-            assert!(out.stresses[0].phi.is_nan(), "{n_groups} {damping}");
-            assert_eq!(out.shared_condition_number, [f64::INFINITY]);
-        }
+    let copies = || Group::new(&a.repeat(30_000), 1.0);
+    let varied = || Group::new(&x.repeat(10_000), 1.0);
+    let empty = || Group::new(&[], 1.0);
+    // (their slips cancel, but for those that the neighbour adds)
+    let cancelling = [opposite(&a), x.to_vec(), opposite(&x)].concat();
+    let cancelling = Group::new(&cancelling.repeat(15_000), 1.0);
+    for (groups, damping, bad) in [
+        (vec![copies(), varied()], Some(1e-10), 0),
+        (vec![copies(), varied()], None, 0),
+        (vec![cancelling, copies()], Some(15_000.0), 1),
+        (vec![copies(), empty()], Some(1.0 / 64.0), 0),
+        (vec![varied(), copies(), copies()], Some(1e6), 1),
+    ] {
+        let row = Row::new(groups);
+        let error = row.result(row.neighbors.view(), damping, &params(2));
+        let error = error.unwrap_err();
+        assert_eq!(error, SatsiError::Rounding(bad));
+        assert!(error.to_string().starts_with(&format!("group {bad}: ")));
     }
 }
 
@@ -750,6 +768,7 @@ fn digest(out: &FieldOutput) -> u64 {
     }
     h.f64s(&out.shared_condition_number);
     h.f64s(&out.shared_plane_spread);
+    h.f64s(&[out.damping]);
     h.finish()
 }
 
@@ -763,13 +782,13 @@ fn golden_fields() {
         (
             6,
             None,
-            0x5797_b247_dd55_3e2b,
+            0x2fc7_34c3_e4a4_9c7b,
             [0.551586235647, 61.633293239247, 15.483981196830],
         ),
         (
             1100,
             Some(2.0),
-            0x8c37_a952_5e7e_80f4,
+            0xa4ae_40a6_ab61_9434,
             [0.638011837059, 66.803439134083, 14.499556784348],
         ),
     ];

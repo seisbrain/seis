@@ -339,8 +339,9 @@ def stress_field(
         If neither a grid nor ``groups`` are given, or both; if no event can
         be used; if the grid has more than ``LIMITS["max_groups"]`` cells; if
         there are more than 50 million samples, one for each group with
-        mechanisms and each of ``n_bootstrap``; or for a parameter out of
-        range.
+        mechanisms and each of ``n_bootstrap``; if a group with neighbours has
+        so many copies of one mechanism, tens of thousands, that rounding
+        hides what they do not determine; or for a parameter out of range.
 
     Warns
     -----
@@ -423,14 +424,22 @@ def stress_field(
         found = labels(events, groups, neighbors)
     kept = found.row >= 0
     rows = rows[kept]
-    out = _satsi.stress_field(
-        *(rows[name].to_numpy(np.float64) for name in ANGLES),
-        found.row[kept],
-        len(found.table),
-        found.neighbors,
-        damping,
-        **params,
-    )
+    try:
+        out = _satsi.stress_field(
+            *(rows[name].to_numpy(np.float64) for name in ANGLES),
+            found.row[kept],
+            len(found.table),
+            found.neighbors,
+            damping,
+            **params,
+        )
+    except ValueError as error:
+        if not hasattr(error, "group"):
+            raise
+        # (its number there is the label here)
+        why = str(error).partition(": ")[2]
+        label = found.table["group"].iloc[error.group]
+        raise ValueError(f"group {label}: {why}") from None
 
     stress = pd.DataFrame(out["stress"])
     names = found.table.iloc[stress.pop("group")].reset_index(drop=True)

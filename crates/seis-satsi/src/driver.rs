@@ -37,6 +37,13 @@ pub enum SatsiError {
          that differ, and whose slips do not cancel out"
     )]
     Undetermined(usize),
+    /// So many mechanisms of a group with neighbours are the same that rounding
+    /// hides what they do not determine.
+    #[error(
+        "group {0}: too many of its mechanisms are copies of the same one: the rounding in \
+         their sum hides which part of the stress its neighbours decide; leave out copies"
+    )]
+    Rounding(usize),
 }
 
 type Result<T> = std::result::Result<T, SatsiError>;
@@ -276,7 +283,7 @@ fn invert(
     let units: Vec<&[usize]> = order
         .chunk_by(|a, b| unit(a) < field.n && unit(a) == unit(b))
         .collect();
-    let trials = field.trials(&each, group, &units, damping, params.seed);
+    let trials = field.trials(&each, group, &units, damping, params.seed)?;
     // Neighbours none of which has a mechanism say nothing.
     let without = Field::new(field.n, vec![]);
     let field = if trials.is_empty() { &without } else { field };
@@ -308,7 +315,7 @@ fn invert(
         damping,
         scatter,
     };
-    let (mut samples, mut mean) = source.sample(&first, params);
+    let (mut samples, mut mean) = source.sample(&first, params)?;
     for _ in 0..params.n_iterations {
         let new: Vec<f64> = mechs
             .par_iter()
@@ -334,7 +341,7 @@ fn invert(
             .sum::<f64>()
             / mechs.len() as f64;
         first = new;
-        (samples, mean) = source.sample(&first, params);
+        (samples, mean) = source.sample(&first, params)?;
         if change < params.convergence_threshold {
             break;
         }
@@ -431,6 +438,10 @@ fn read(mechanisms: &Mechanisms<'_>, params: &Params) -> Result<(Vec<Mechanism>,
     Ok((mechs, first))
 }
 
+/// The stresses of the groups with mechanisms in each sample, and the mean of
+/// every group.
+type Stresses = (Vec<Vec<Elements>>, Vec<Option<Stress>>);
+
 /// What the samples are drawn from.
 struct Source<'a> {
     mechs: &'a [Mechanism],
@@ -455,7 +466,7 @@ impl Source<'_> {
     /// iterations differ by the probabilities `first` alone. It draws as many
     /// units as there are in all groups together, then the differences between
     /// neighbours.
-    fn sample(&self, first: &[f64], params: &Params) -> (Vec<Vec<Elements>>, Vec<Option<Stress>>) {
+    fn sample(&self, first: &[f64], params: &Params) -> Result<Stresses> {
         let Source {
             mechs,
             group,
@@ -464,9 +475,9 @@ impl Source<'_> {
             used,
             ..
         } = *self;
-        let solve = |sums: &[Products], ties: &[Elements]| -> Vec<Elements> {
-            let all = field.solve(sums, self.damping, ties);
-            used.iter().map(|g| all[*g]).collect()
+        let solve = |sums: &[Products], ties: &[Elements]| -> Result<Vec<Elements>> {
+            let all = field.solve(sums, self.damping, ties)?;
+            Ok(used.iter().map(|g| all[*g]).collect())
         };
         let mut sums = vec![[0.0; 20]; field.n];
         for (i, p) in first.iter().enumerate() {
@@ -493,9 +504,11 @@ impl Source<'_> {
             let ties: Vec<Elements> = field.pairs.iter().map(|_| difference()).collect();
             solve(&sums, &ties)
         });
-        let samples: Vec<Vec<Elements>> = rayon::iter::once(solve(&sums, &[]))
+        let samples: Vec<Result<Vec<Elements>>> = rayon::iter::once(solve(&sums, &[]))
             .chain(bootstrap)
             .collect();
+        // (the first error, for any number of threads)
+        let samples = samples.into_iter().collect::<Result<Vec<_>>>()?;
         let mut mean = vec![None; field.n];
         let average = |(at, g): (usize, &usize)| -> Option<Stress> {
             if !determined(*g) {
@@ -513,7 +526,7 @@ impl Source<'_> {
         for (g, one) in used.iter().zip(means) {
             mean[*g] = one;
         }
-        (samples, mean)
+        Ok((samples, mean))
     }
 }
 

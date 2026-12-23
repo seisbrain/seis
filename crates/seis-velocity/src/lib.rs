@@ -68,6 +68,9 @@ pub struct Layers<'a> {
     /// One standard deviation of each (m/s); 0 holds it.
     pub vp_uncertainty: &'a [f64],
     pub vs_uncertainty: &'a [f64],
+    /// One standard deviation of the tops (m) but the first, by which the
+    /// trials move them; the model keeps those given.
+    pub top_uncertainty: &'a [f64],
 }
 
 /// The receivers (degrees, and m above sea level).
@@ -254,6 +257,7 @@ pub fn invert(
             .collect(),
         own,
         top: km(layers.depth),
+        top_error: km(layers.top_uncertainty),
         scale: errors.iter().zip(&velocities).map(|(e, v)| e / v).collect(),
         start,
         delay_error: params.delay_uncertainty,
@@ -293,6 +297,11 @@ fn check(
     if !layers.depth.is_sorted_by(|a, b| a < b) {
         return Err(CheckError::value("depth", "must increase"));
     }
+    rows.column("top_uncertainty", layers.top_uncertainty.len())?;
+    let rule = "must be from 0 to 1e6 m";
+    each("top_uncertainty", layers.top_uncertainty, rule, |e| {
+        (0.0..=1e6).contains(e)
+    })?;
     for (name, v, error) in [
         ("vp", layers.vp, layers.vp_uncertainty),
         ("vs", layers.vs, layers.vs_uncertainty),

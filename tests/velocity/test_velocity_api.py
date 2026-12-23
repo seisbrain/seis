@@ -306,6 +306,42 @@ def test_the_seed_draws_the_trials(few):
     assert quiet(few)[0]["vp_spread"].isna().all()
 
 
+def test_wrong_tops(few):
+    """The trials move the tops, but the result keeps those of the start."""
+    held = quiet(few, n_trials=0)[0]
+    moved = quiet(few, n_trials=10, top_uncertainty=[500.0, 1000.0, 1000.0, 1000.0])[0]
+    first = quiet(few, n_trials=10, top_uncertainty=[0.0, 1000.0, 1000.0, 1000.0])[0]
+    pd.testing.assert_frame_equal(moved, first)
+    for v in ("depth", "vp", "vs", "vp_uncertainty", "vs_uncertainty"):
+        np.testing.assert_array_equal(moved[v], held[v])
+    with pytest.warns(sw.PoorFitWarning, match="other start models"):
+        invert(few, n_trials=10, top_uncertainty=1000.0)
+
+
+def test_the_spread_of_moved_tops_holds_the_truth():
+    """In earths whose tops are 1 km off (standard deviation), the uncertainty
+    and the spread together do, and the uncertainty alone doesn't. The truth is
+    the mean velocity between the tops of the model, that of a ray straight
+    down."""
+    tops = EARTH["depth"].to_numpy()
+    inside = np.linspace(tops, np.append(tops[1:], 18000.0), 1001)[:-1]
+    errors = []
+    for seed in range(8):
+        moved = tops[1:] + 1000.0 * np.random.default_rng(seed).normal(size=3)
+        earth = EARTH.assign(depth=[0.0, *np.sort(moved.clip(min=1000.0))])
+        data = make(seed, n_events=40, earth=earth)
+        layer = np.searchsorted(earth["depth"], inside, "right") - 1
+        start = data.start.assign(depth=tops)
+        model = quiet(data, start=start, n_trials=20, top_uncertainty=1000.0)[0]
+        for v in ("vp", "vs"):
+            truth = 1.0 / np.mean(1.0 / earth[v].to_numpy()[layer], axis=0)
+            alone, spread = model[f"{v}_uncertainty"], model[f"{v}_spread"]
+            for sure in (alone, np.hypot(alone, spread)):
+                errors.append(np.abs(model[v] - truth) / sure)
+    within = np.mean(np.reshape(errors, (-1, 2, 4)) < 2.0, axis=(0, 2))
+    assert within[0] < 0.75 and within[1] > 0.85
+
+
 def test_wrong_picks(data, result):
     """One pick in a hundred off by 2 s, as when a picker takes another phase,
     changes the velocities by less than their uncertainty, and is found in the
@@ -445,6 +481,8 @@ def test_a_bad_fit_is_told(few, monkeypatch):
     [
         (dict(vp_uncertainty=[1.0, 2.0]), "vp_uncertainty: must be one number, or one"),
         (dict(vs_uncertainty=-1.0), "uncertaint"),
+        (dict(top_uncertainty=-1.0), "top_uncertainty: must be"),
+        (dict(top_uncertainty=[1.0, 2.0]), "top_uncertainty: must be one number"),
         (dict(vs_uncertainty=np.nan), "uncertaint"),
         (dict(start=EARTH.assign(vs=EARTH["vp"])), "vs: must be smaller than vp"),
     ],

@@ -37,7 +37,7 @@ picks["time"] += pd.to_timedelta(
 catalog = data.catalog.replace(picks=picks)
 ```
 
-The start model is what you know without the picks, such as the model that located the catalog. This one is 4 to 8 % off:
+The start model is what you know without the picks, such as the model that located the catalog: the top of each layer in m below sea level, and its velocities in m/s. This one is 4 to 8 % off:
 
 ```{python}
 from seis import locate
@@ -53,6 +53,35 @@ model, delays, located, fit = locate.invert_velocity_model(
 model[["depth", "vp", "vp_uncertainty", "vs", "vs_uncertainty"]].round(0)
 ```
 
+::: {.callout-note title="Instead: your own files"}
+The catalog needs P picks, better P and S, and an origin for each event to start from.
+
+```python
+import seis
+import seis.io as sio
+
+catalog = sio.read_events("catalog.xml")          # QuakeML
+stations = seis.read_inventory("stations.xml")    # StationXML
+model, delays, located, fit = locate.invert_velocity_model(
+    catalog, stations, "start.csv"                # columns depth (m), vp, vs (m/s)
+)
+```
+
+Without S velocities to start from, take `vp / 1.73`.
+
+From CSV files, times in UTC and depths in m:
+
+```python
+catalog = {
+    # event_id, time, latitude, longitude, depth
+    "events": pd.read_csv("events.csv"),
+    # event_id, network, station, phase_hint (P or S), time, and uncertainty (s) if known
+    "picks": pd.read_csv("picks.csv"),
+}
+stations = sio.read_stations("stations.csv")      # network, station, latitude, longitude, elevation (m)
+```
+:::
+
 The truth, to compare:
 
 ```{python}
@@ -67,6 +96,10 @@ truth
 | `fit` | a row per pick: its residual, and the uncertainty that it was given |
 
 : {tbl-colwidths="[15,85]"}
+
+::: {.callout-important}
+The uncertainties, one standard deviation each, hold only if the tops of the layers are right and the earth is layered. In made-up earths whose tops were 500 m off, fewer than half of the velocities were within two uncertainties of the truth, and most runs gave no warning. [Say how sure you are of the tops, and compare two halves of the earthquakes](#check), before you use a model.
+:::
 
 Locate the rest of your catalog with the first two. A delay belongs to its model, so use them together. Where stations are high above sea level, use [NonLinLoc](nonlinloc.qmd), which has the layers at the same depths as here. Hypoinverse hangs them from [the stations' elevation](hypoinverse.qmd#depth-datum).
 
@@ -88,7 +121,7 @@ print(f"median depth error {depth_error(before):.0f} m, then {depth_error(after)
 ## Choose the earthquakes and layers
 
 - **Earthquakes:** a few dozen to a few hundred well recorded ones, with ten or more picks each, a station nearer than the depth, and stations on all sides. Spread them over the area and over depth: a layer without rays keeps its start velocity. Thousands of earthquakes in one place add little.
-- **S picks:** they hold the depths. With P alone the velocities near the sources are much less certain.
+- **S picks:** they hold the depths. With P alone the velocities near the sources are much less certain, and `vs` stays about that of the start model.
 - **Layers:** the tops stay where you put them. Start with a few thick layers, and put a top at each boundary that you know of. Where the result has two layers alike, they could be one.
 - **The first layer** reaches up to the highest station.
 
@@ -96,6 +129,7 @@ print(f"median depth error {depth_error(before):.0f} m, then {depth_error(after)
 |---|---|
 | how far off the start model may be | `vp_uncertainty` and `vs_uncertainty` in m/s, for all layers or each (default: a tenth of the velocity) |
 | that a layer is known | an uncertainty of 0 for it |
+| how far off the tops may be | `top_uncertainty` in m, for all layers or each (default 0), and [read the spread](#check) |
 | how large delays may be | `delay_uncertainty` in s (default 0.3); 0 for a model without delays |
 | that a layer may be slower than the one above | `low_velocity_layers=True`. First arrivals hardly see such a layer, so give a small uncertainty |
 
@@ -109,9 +143,23 @@ You don't need uncertainties for the picks. What the model can't explain is foun
 [round(model.attrs[f"{phase}_time_uncertainty"], 3) for phase in "ps"]
 ```
 
-## Check the result
+## Check the result {#check}
 
-- **Look for a `PoorFitWarning`.** The search is repeated from 20 more start models, drawn at random from the uncertainties. If they end further from the result than its uncertainty, the picks don't decide between several models. Give fewer layers, or a start model that you are surer of.
+**Say how sure you are of the tops.** The search is repeated from 20 more start models, drawn at random from the uncertainties, and `vp_spread` and `vs_spread` are how far from the result these ended. With `top_uncertainty=` each of them has tops of its own as well, so the spread holds what wrong tops do. Here they may be off by 1 km (one standard deviation):
+
+```{python}
+#| warning: false
+doubted, *_ = locate.invert_velocity_model(
+    catalog, data.inventory, start, top_uncertainty=1000.0
+)
+doubted["vp_sure_to"] = np.hypot(doubted["vp_uncertainty"], doubted["vp_spread"])
+doubted[["depth", "vp", "vp_uncertainty", "vp_spread", "vp_sure_to"]].round(0)
+```
+
+The velocities are the same as before, and `vp_sure_to` says how far to trust them. In made-up earths with tops off by as much as stated, 91 to 95 % of the velocities were within two of it. The uncertainties of depths and delays do not have this part.
+
+- **Run it on two halves of the earthquakes.** With thousands of picks an earth that isn't layered matters more than the errors of the picks, and the halves show by how much. [How far to trust it](../about/velocity_model.qmd#how-far-to-trust-the-uncertainties) has the numbers.
+- **Look for a `PoorFitWarning`.** It comes if the spread is larger than the uncertainty. With `top_uncertainty=` that is common, and hidden above. Without, the picks don't decide between several models: give fewer layers, or a start model that you are surer of.
 - **Look at the resolution**, the part of the start model's variance that the picks remove. Near 1 they decide the velocity. At 0 no ray has been there.
 
 ```{python}
@@ -127,7 +175,6 @@ len(wrong)
 ```
 
 - **Look at the delays on a map.** Neighbours should be alike, late on sediments and early on hard rock. One that stands out may have a wrong clock or wrong coordinates.
-- **Run it on two halves of the earthquakes.** The uncertainties leave out tops at the wrong depth and an earth that isn't layered. With thousands of picks these matter more than the errors of the picks, and the halves show by how much. [How far to trust it](../about/velocity_model.qmd#how-far-to-trust-the-uncertainties) has the numbers.
 
 ## Coming from VELEST
 

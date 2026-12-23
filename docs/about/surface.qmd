@@ -52,7 +52,9 @@ A mode must be slower than the S waves of the half-space. A faster wave loses en
 
 $$k r = \omega t - \varphi + \frac{\pi}{4} - \frac{1}{2}\arctan\!\left(\beta^2 \frac{dt}{d\omega}\right) + 2\pi N.$$
 
-The $\pi/4$ is that of a wave from sources all around the two stations [@bensen2007; @lin2008], and the arctangent is the turn that a dispersive wave gets from the filter. $N$ is one number for the curve: from filter to filter the phase must change as the arrival time says, which leaves a single $N$ to be chosen at the longest period.
+The $\pi/4$ is that of a wave from sources all around the two stations [@bensen2007; @lin2008], and the arctangent is the turn that a dispersive wave gets from the filter. $N$ is one number for the curve: from filter to filter the phase must change as the arrival time says, which leaves a single $N$ to be chosen by the velocity model.
+
+A wrong $N$ adds the same phase at all periods, and a wrong model about the same share of it, so the whole curve tells them apart. Each $N$ gives a phase $k r$ at each period, and $\boldsymbol\delta$ are its relative differences from that of the model, $k r / (k r)_\mathrm{model} - 1$. They are weighed by the covariance $\mathbf{C}$ that they would have if the S velocity of each layer of the model were 5 % off (one standard deviation). The errors of two layers at depths $z_1$ and $z_2$ have the correlation $\exp(-|\ln(z_1/z_2)|/2)$, and the derivatives of the phase velocity turn them into those of the phases; 0.3 % is added for what this leaves out, and the error of the measured phase. The misfit $\boldsymbol\delta^T\mathbf{C}^{-1}\boldsymbol\delta$ is a parabola in $N$, and the $N$ with the smallest is taken. If that is above 25, or another $N$ has less than 9 more, the number is in doubt: a `CycleSkippingWarning` says so, and `cycles_settled` is False.
 
 **The uncertainty** is the root of a sum of squares:
 
@@ -99,7 +101,25 @@ The rest are mostly near the zeros of the source's radiation, where the phase of
 
 **Correlations** of noise from 2000 sources all around, with noise of 2, 5 and 10 % added, at 200 to 800 km: the root mean square of true over stated error is 0.9 to 1.0 for group and 0.9 to 1.1 for phase velocities. The ratios stay below 1 when the sources are 70 % stronger than average on one side and as much weaker on the other.
 
-They are too small when the noise comes from few places. With 3000 sources at random azimuths the ratio is 1.2 for group and 1.8 for phase velocities, with 300 it is 1.3 and 2.2. The errors are still small then (the median is 0.4 % and 0.07 % with 3000), but the correlation can't tell how large they are.
+They are too small when the noise comes from few places. With 3000 sources at random azimuths the ratio is 1.2 for group and 1.8 for phase velocities, with 300 it is 1.3 and 2.2. The errors are still small then (the median is 0.4 % and 0.07 % with 3000), but the correlation can't tell how large they are. If all the noise comes from one direction, 20° off the line of the stations, the velocities are 2 to 8 % too high; from exactly along the line, the phase velocities are 0.6 to 3.5 % too low.
+
+#### The number of cycles {#number-of-cycles}
+
+The rule was tested on 300 correlations for each row, of random earths, with both waves, stations 3.5 to 15 wavelengths apart at the longest period, bands with a factor of 1.5 to 6 between the longest and the shortest, and noise of 0, 3 or 10 %:
+
+| The model given | Right | Right, warned | Wrong, warned | Wrong without a warning |
+|---|---|---|---|---|
+| all of Vs off by less than 2 % | 84 % | 16 % | 0 % | 0 % |
+| by less than 7 % | 78 % | 20 % | 2 % | 0 % |
+| by 7 to 12 % | 61 % | 28 % | 11 % | 0.3 % |
+| each layer off by 5 %, at random | 69 % | 20 % | 9 % | 2 % |
+| errors of 5 %, alike over 5 km | 54 % | 39 % | 8 % | 0 % |
+| errors of 5 %, alike over 20 km | 50 % | 37 % | 13 % | 0.3 % |
+| one straight line with depth for all earths | 28 % | 51 % | 19 % | 2 % |
+
+: Curves with the right number of cycles, or a wrong one {tbl-colwidths="[40,15,15,15,15]"}
+
+How far apart the stations are matters most. Models good to 2 % never got the warning up to 9 wavelengths, in 14 % of the cases from 9 to 12, and in 47 % from 12 to 15. With stations 15 to 45 wavelengths apart they got it in 80 % of the cases, and of the curves for any kind of model 0 to 0.7 % were wrong without a warning. A band that is narrow for its distance doesn't settle the number either, whatever the model.
 
 ### Models found {#how-far-to-trust-the-uncertainties}
 

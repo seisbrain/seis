@@ -4,6 +4,8 @@ uncertainties hold is in the tests of the Rust crate."""
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -160,6 +162,18 @@ def test_a_forecast_of_aftershocks():
         (forecast(seed)[1]["parent_event_id"] == "main").sum() for seed in range(100)
     ]
     assert np.mean(counts) == pytest.approx(wanted, abs=4 * np.sqrt(wanted / 100))
+    # A forecast can start at the time of the main shock.
+    model = {**MODEL, "background_rate": 0}
+    start = pd.Timestamp("2020-01-01")
+    of_main = [
+        len(
+            catalog.simulate_etas(
+                model, REGION, at, "2020-01-08", catalog={"events": main}, seed=1
+            )[1]
+        )
+        for at in (start, start + pd.Timedelta("1ms"), start - pd.Timedelta("1ms"))
+    ]
+    assert of_main[0] == of_main[1] > 20 and of_main[2] == 0
     # A sequence without a background, no larger than an M4.
     model = {**MODEL, "background_rate": 0}
     tables, parents = forecast(1, model, max_magnitude=4.0)
@@ -248,6 +262,54 @@ def test_a_fit_that_stops_early_warns(simulated, monkeypatch):
     assert parameters.attrs["converged"] is False
 
 
+def in_a_band(part: float, years: int, tau: float, seed: int):
+    """A catalog whose background events are in a part of `REGION`, from its
+    south on, with a `tau` in years."""
+    band = [(40 + (lat - 40) * part, lon) for lat, lon in REGION]
+    end = f"{2010 + years}-01-01"
+    model = {**MODEL, "tau": tau * 365.25 * 86400, "background_rate": 0.15 * 10 / years}
+    tables, _ = catalog.simulate_etas(model, band, TIMES[0], end, seed=seed)
+    return tables, {"start": TIMES[0], "end": end}
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+def test_a_region_much_larger_than_the_seismicity_warns(seed):
+    tables, window = in_a_band(0.1, 10, 3.0, seed)
+    with pytest.warns(PoorFitWarning, match="a branching_ratio of [1-9]") as caught:
+        parameters, _ = catalog.fit_etas(tables, 3.0, REGION, **window)
+    (one,) = caught
+    assert one.filename == __file__
+    for words in ("region is much larger", "completeness magnitude", "forecasts"):
+        assert words in str(one.message)
+    values = parameters.set_index("parameter")["value"]
+    assert values["branching_ratio"] >= 1
+
+
+def test_the_signs_of_a_poor_fit():
+    year = 365.25 * 86400
+    good = {"branching_ratio": 0.99, "tau": 10 * year}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _etas._judge(good, year)
+    for bad, words in (
+        ({"branching_ratio": 1.0}, "a branching_ratio of 1. Most"),
+        ({"branching_ratio": np.inf}, "a branching_ratio of inf. Most"),
+        ({"tau": 15 * year}, "the fit has a tau of 15 times the length of the catalog"),
+    ):
+        with pytest.warns(PoorFitWarning, match=words):
+            _etas._judge(good | bad, year)
+
+
+@pytest.mark.parametrize(("years", "tau"), [(1, 1.0), (1, 30.0), (3, 100.0)])
+def test_a_short_catalog_does_not_warn(years, tau):
+    """Though it can't tell a long ``tau``."""
+    for seed in range(3):
+        tables, window = in_a_band(1.0, years, tau, seed)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            catalog.fit_etas(tables, 3.0, REGION, **window)
+
+
 def test_input_that_makes_no_sense(simulated):
     tables, _ = simulated
     with pytest.raises(ValueError, match="region: must be a sequence of corners"):
@@ -256,6 +318,16 @@ def test_input_that_makes_no_sense(simulated):
         catalog.fit_etas(tables, 3.0, [(40, 0), (44, 5), (44, 0), (41, 5)])
     with pytest.raises(ValueError, match="region: must not have sides that cross"):
         catalog.simulate_etas(MODEL, REGION * 2, *TIMES)
+    order = r"\(a corner is a latitude, then a longitude\), got none"
+    with pytest.raises(ValueError, match=f"^region: must have events .* {order}"):
+        catalog.fit_etas(tables, 3.0, [(10, 40), (15, 40), (15, 44), (10, 44)])
+    turned = [corner[::-1] for corner in REGION]
+    for function in (
+        lambda: catalog.fit_etas(tables, 3.0, turned),
+        lambda: catalog.simulate_etas(MODEL, turned, *TIMES),
+    ):
+        with pytest.raises(ValueError, match="90, each before its longitude"):
+            function()
     with pytest.raises(ValueError, match="end: must be after the start"):
         catalog.fit_etas(tables, 3.0, REGION, end="2009-01-01")
     with pytest.raises(ValueError, match="completeness_magnitude"):

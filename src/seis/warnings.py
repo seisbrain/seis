@@ -365,12 +365,15 @@ class PoorFitWarning(QualityWarning):
     Moment tensors whose variance reduction is below
     ``min_variance_reduction``; an inversion of dispersion curves that fits
     them badly; such an inversion, a velocity model from arrival times or a fit
-    of `seis.catalog.fit_etas()` that stopped before its best model; a velocity
+    of `seis.catalog.fit_etas()` that stopped before its best model; such a fit
+    with a ``branching_ratio`` or a ``tau`` that a wrong region gives; a velocity
     model that depends on the start model; S/P ratios that misfit their mechanism
     by far more than their noise; event averages of spectra with little more
-    signal than noise; or a fitted threshold of
+    signal than noise; a fitted threshold of
     `seis.catalog.decluster_nearest_neighbors()` that may mean nothing, as the
-    distances do not form two groups.
+    distances do not form two groups; or events whose depths were fixed, which
+    `seis.catalog.event_planes()` and `seis.catalog.fault_planes()` find on a
+    level plane that is no fault.
     """
 
 
@@ -397,7 +400,10 @@ class CycleSkippingWarning(QualityWarning):
     period away (cycle skipping): in some window, ``max_dvv`` times its
     central lag exceeds half a period of the reference's dominant
     frequency there (see `seis.waveform.wcc()`). The measurement is made as
-    asked; the default ``max_dvv`` lowers the risk.
+    asked; the default ``max_dvv`` lowers the risk. Or phase velocities whose
+    number of cycles the velocity model does not settle
+    (`seis.surface.measure_dispersion()`): longer periods, nearer stations or a
+    better model do.
     """
 
 

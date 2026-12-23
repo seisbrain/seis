@@ -59,6 +59,7 @@ settings! { PlanesParams {
 
 settings! { FaultsParams {
     max_neighbors, max_separation, min_events, min_planarity, n_trials, seed, confidence_level,
+    as_original,
 } }
 
 /// The parameters of each section of ``DEFAULTS``.
@@ -401,7 +402,7 @@ fn fit_etas<'py>(
 
 /// A random catalog of the ETAS model of a dict of parameters, from
 /// ``start`` to ``end`` (s) in ``region``, with the aftershocks of the events
-/// given that are before the start.
+/// given up to the start.
 ///
 /// Returns a dict of ``time`` (s), ``latitude``, ``longitude``, ``magnitude``,
 /// ``parent`` (int64: the position of the event that triggered it among the
@@ -541,6 +542,7 @@ fn check_faults_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
 /// ``depth`` (m), ``strike``, ``dip``, ``length``, ``width`` (m), ``n_events``
 /// (int64), ``planarity``, ``normal_uncertainty`` and ``plane_fraction``, and,
 /// one value per event, ``plane_id`` (int64, -1 for none) and ``membership``.
+/// ``as_original`` takes the groups of the original, for the comparison with it.
 #[pyfunction]
 #[pyo3(signature = (events, _debug_input_addresses=false, **params))]
 fn fault_planes<'py>(
@@ -579,6 +581,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let planes = dump(m.py(), &PlanesParams::default())?;
     defaults.set_item("event_planes", planes)?;
     let faults = dump(m.py(), &FaultsParams::default())?;
+    faults.del_item("as_original")?;
     defaults.set_item("fault_planes", faults)?;
     let simulation = dump(m.py(), &SimulationParams::default())?;
     defaults.set_item("simulate_etas", simulation)?;

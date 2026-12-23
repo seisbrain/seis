@@ -83,6 +83,67 @@ def test_the_sum_over_wavenumbers_is_garvins_solution():
         assert misfit(ours[name], closed[name][None]) < 1e-7
 
 
+def test_garvins_solution_under_a_shallow_source():
+    """Cagniard's path then passes close to the pole of the surface wave."""
+    keys = {"vp": VP, "vs": VS, "density": RHO}
+    t = np.arange(-0.4, 1.0, 4e-3)
+    closed = line_source.garvin(t, 1000.0, 10.0, **keys, frequency=F0)
+    ours = line_source.half_space(
+        [1000.0], 10.0, 0.0, **keys, series=line_source.ricker(t, F0), step=4e-3,
+        explosion=True, max_frequency=30.0,
+    )  # fmt: skip
+    for name in ("x", "up"):
+        assert misfit(ours[name], closed[name][None]) < 1e-7
+    # 1 m deep: the value of Gauss' rule with 6400 points
+    shallow = line_source.garvin([0.58], 1000.0, 1.0, **keys, frequency=F0)["up"]
+    np.testing.assert_allclose(shallow, 1.14468e-13, rtol=1e-5)
+
+
+def test_an_integral_that_does_not_converge_is_an_error(monkeypatch):
+    monkeypatch.setattr(line_source, "_CLOSE", 0.0)
+    keys = {"vp": VP, "vs": VS, "density": RHO}
+    with pytest.raises(ArithmeticError, match=r"the integral at 0.58 s has an error"):
+        line_source.garvin([0.58], 1000.0, 1.0, **keys, frequency=F0)
+
+
+@pytest.mark.parametrize("depth", [20.0, 300.0])
+def test_lambs_solution_is_reciprocal_to_garvins(depth):
+    """What an explosion moves the surface up is the change of volume that an
+    upward force on the surface makes where the explosion was."""
+    t = np.arange(-0.4, 1.6, 4e-3)
+    keys = {
+        "vp": VP, "vs": VS, "density": RHO, "series": line_source.ricker(t, F0),
+        "step": 4e-3, "explosion": False, "max_frequency": 30.0,
+    }  # fmt: skip
+    x, h = [200.0, 1000.0], 0.5
+    here, above, below = (
+        line_source.half_space(x, 0.0, depth + by, **keys) for by in (0.0, -h, h)
+    )
+    volume = here["strain"] + (above["up"] - below["up"]) / (2 * h)
+    for k in range(len(x)):
+        up = line_source.garvin(
+            t, x[k], depth, vp=VP, vs=VS, density=RHO, frequency=F0
+        )["up"]
+        assert misfit(volume[k][None], up[None]) < 1e-4
+
+
+@pytest.mark.parametrize("depth", [1.0, 300.0])
+def test_the_exact_sh_wave_is_a_sum_over_the_line(depth):
+    """The waves of all points of the line, one after the other, and those of
+    its mirror image."""
+    t = np.arange(-0.4, 1.6, 4e-3)
+    got = line_source.sh_half_space(
+        [30.0, 1000.0], depth, 0.0, vs=VS, density=RHO,
+        series=line_source.ricker(t, F0), step=4e-3,
+    )  # fmt: skip
+    # (the distance of a point is r times the cosh of this)
+    at = np.linspace(0.0, 6.0, 40001)
+    for k, x in enumerate((30.0, 1000.0)):
+        late = t[::10, None] - np.hypot(x, depth) / VS * np.cosh(at)
+        points = np.trapezoid(line_source.ricker(late, F0), at, axis=1)
+        assert misfit(got[k][None, ::10], points[None] / (np.pi * RHO * VS**2)) < 1e-6
+
+
 @pytest.mark.parametrize("depth", [0.0, 700.0])
 @pytest.mark.parametrize("explosion", [True, False], ids=["garvin", "lamb"])
 def test_p_sv_waves(explosion, depth):

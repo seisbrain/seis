@@ -944,9 +944,11 @@ def dtw(
     pandas.DataFrame
         One row per current trace (or part between gaps): ``seed_id``,
         ``starttime``, ``patch``, ``dvv``, ``dvv_error`` (the standard error of
-        the slope, which treats every sample as independent), ``intercept`` (s),
-        ``distance`` (the summed squared difference along the path) and
-        ``status`` (`DVV_STATUS`). `dtw_arrays()` also gives the warping path.
+        the slope, which treats every sample as independent, but at least one
+        sample over the lags of the window: ``1 / (sampling_rate * span)``),
+        ``intercept`` (s), ``distance`` (the summed squared difference along
+        the path) and ``status`` (`DVV_STATUS`). `dtw_arrays()` also gives
+        the warping path.
 
     Warns
     -----
@@ -956,7 +958,13 @@ def dtw(
     Notes
     -----
     DTW follows shifts of many periods without cycle skipping, so it suits
-    large or lag-dependent changes. Shifts the trace cannot provide (at the
+    large or lag-dependent changes. The shifts are whole samples, so ``dvv``
+    is known to about one sample over the lags of the window at best, 3e-4
+    for 100 Hz and 30 s, which is the least ``dvv_error``; a smaller change
+    may leave no shift and a ``dvv`` of 0. With noise the real error is
+    larger than ``dvv_error``, most of all at the default ``b``: at a signal
+    to noise ratio of 3, 7e-3 for ``b=1`` and 1e-3 for ``b=10`` (1 to 4 Hz,
+    lags of 10 to 40 s). Shifts the trace cannot provide (at the
     window's ends) take the error of the nearest sample that can, as in
     SeisDvv.jl. Memory grows as the window's samples times ``2 L + 1``.
 

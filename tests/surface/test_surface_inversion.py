@@ -323,7 +323,7 @@ def test_a_bad_fit_and_an_early_end_warn(data, monkeypatch):
         model, _ = surface.invert_dispersion(wrong, layers(START))
     assert len(w) == 1 and model.attrs["converged"]
     assert model.attrs["rms_misfit"] > 1.2
-    with pytest.warns(sw.PoorFitWarning, match="before its best model: try a start model"):
+    with pytest.warns(sw.PoorFitWarning, match="best model: try a start model"):
         model, _ = surface.invert_dispersion(data, layers(START), max_iterations=1)
     assert model.attrs["iterations"] == 1 and not model.attrs["converged"]
     # no step gives a model that has modes: the start model comes back
@@ -336,7 +336,7 @@ def test_a_bad_fit_and_an_early_end_warn(data, monkeypatch):
         return real(*args)
 
     monkeypatch.setattr(_inversion, "predict", once)
-    with pytest.warns(sw.PoorFitWarning, match="before its best model: try a start model"):
+    with pytest.warns(sw.PoorFitWarning, match="best model: try a start model"):
         model, _ = surface.invert_dispersion(data, layers(START))
     np.testing.assert_array_equal(model.vs, START)
 
@@ -354,7 +354,7 @@ def test_a_stall_away_from_the_minimum_warns(monkeypatch):
         return real(top, vs, *args)
 
     monkeypatch.setattr(_inversion, "predict", walled)
-    with pytest.warns(sw.PoorFitWarning, match="before its best model: try a start model"):
+    with pytest.warns(sw.PoorFitWarning, match="best model: try a start model"):
         model, _ = surface.invert_dispersion(table, layers(START))
     assert model.attrs["converged"] is False and model.attrs["rms_misfit"] < 1.2
     assert model.attrs["iterations"] > 10

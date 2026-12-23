@@ -321,6 +321,17 @@ body.quarto-dark .sidebar-filter-container {
 /* Case studies: a study from the case-studies site in a frame
    (docs/assets/case-studies.html sizes it and passes the theme) */
 .seis-study-meta { font-size: .875rem; color: var(--gd-text-muted); }
+/* The seis programs a study runs, as tags that link to their guides */
+.seis-study-programs { display: flex; flex-wrap: wrap; gap: .35rem; margin: .35rem 0 .75rem; }
+.seis-study-programs > * {
+  padding: .1rem .65rem;
+  border: 1px solid var(--gd-border-color);
+  border-radius: 999px;
+  font-size: .8rem;
+}
+/* ("a[href]" and :is to outrank the one link style above) */
+#quarto-document-content :is(p, li) .seis-study-programs a[href] { text-decoration: none; }
+#quarto-document-content .seis-study-programs a:is(:hover, :focus-visible) { border-color: var(--seis-accent); }
 .seis-study-frame { display: block; width: 100%; height: 0; border: 0; visibility: hidden; background: transparent; }
 .seis-study-frame.is-ready { visibility: visible; }
 .seis-study-toc { margin: 0 0 1rem; font-size: .9rem; }

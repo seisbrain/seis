@@ -1051,16 +1051,16 @@ def test_a_gradient_model_has_second_starts_too(monkeypatch):
     """The second starts lie below the model's top, wherever it is."""
     data = make_synthetic(n_events=3, seed=8)
     model = CrustModel.linear_gradient(5500.0, 0.05, reference_elevation=-2000.0)
-    starts, arrays = [], hp.core.locate_arrays
+    starts, engine = [], hp.core._hyp.locate
 
-    def record(**kw):
-        starts.append(kw["trial_depth"])
-        return arrays(**kw)
+    def record(*args, **kw):
+        starts.append(kw["trial_depths"])
+        return engine(*args, **kw)
 
-    monkeypatch.setattr(hp.core, "locate_arrays", record)
+    monkeypatch.setattr(hp.core._hyp, "locate", record)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         out = hp.locate(data.catalog, data.inventory, model, trial_depth=9000.0)
     assert len(hp.origin_table(out)) == 3
     top = model.min_depth
-    assert starts == [9000.0, [top + 500.0, top + 12000.0]] and top != 0.0
+    assert starts == [[9000.0], [top + 500.0, top + 12000.0]] and top != 0.0

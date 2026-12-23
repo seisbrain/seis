@@ -17,7 +17,7 @@ from seis._seis import specfem2d as _specfem2d
 from seis.core._checks import positive, require_columns
 from seis.core._params import Defaults
 from seis.core.times import to_datetime64
-from seis.simulate.specfem2d._mesh import Mesh, frozen, is_sh
+from seis.simulate.specfem2d._mesh import Mesh, frozen
 
 _log = logging.getLogger("seis.simulate")
 
@@ -29,7 +29,6 @@ DEFAULTS = Defaults(
         "azimuth": 90.0,
         "time": "1970-01-01",
         "max_memory": 4 * 2**30,
-        "max_element_steps": 2e10,
         "channel_prefix": "XX",
     }
 )
@@ -39,24 +38,20 @@ Default values of the keyword parameters of `mesh()` and `simulate()` left ``Non
 the mesh are not in it: `simulate()` describes them.
 """
 
-LIMITS = Defaults(dict(_specfem2d.LIMITS))
-"""
-Largest sizes of a run (read-only): ``max_elements`` of a mesh,
-``max_terms``, two for each straight piece of each gauge or one for each
-channel, ``max_steps`` and ``max_values`` of an output or
-of all source time functions. `simulate()` stops earlier, at its
-``max_memory`` and ``max_element_steps``.
-"""
-
 #: The edges of a section, as the binding orders them.
 EDGES = ("left", "right", "bottom", "top")
 
 #: The largest time step over the shortest time a P wave takes between two
-#: points of an element.
-COURANT = 0.3
+#: points of an element, which the solver allows.
+COURANT = _specfem2d.MAX_COURANT
 
 #: Units of the quantities at receivers and of those along a cable.
-MOTION = {"displacement": "m", "velocity": "m/s", "acceleration": "m/s^2"}
+MOTION = {
+    "displacement": "m",
+    "velocity": "m/s",
+    "acceleration": "m/s^2",
+    "pressure": "Pa",
+}
 STRAIN = {"strain": "m/m", "strain_rate": "1/s"}
 
 #: What is asked of the solver for each of `STRAIN`.
@@ -79,12 +74,16 @@ LEAKAGE = 0.1
 #: with 8 the images of the spectrum around the sampling rate shake the elements.
 SAMPLES = 10
 
-#: Memory (bytes, measured) that a run takes for each step of a source time
-#: function, for each sample of the caller's own, and for each source, trace and
-#: row of motion. A row takes less where it reads a point on the side of an
-#: element, or near another row.
-_OF_STEP, _OF_SAMPLE = 50, 220
-_OF_SOURCE, _OF_TRACE, _OF_TERM = 3000, 700, 1000
+#: Memory (bytes) of the points around a place: 25 in two directions, each a number
+#: and a weight, and the row of motion itself.
+_OF_PLACE = 1000
+
+#: Memory (bytes) for everything small in a run.
+_SMALL = 50_000_000
+
+#: The velocities hold at the middle frequency, which is the mesh's highest over
+#: `BAND`, and the quality factors from it over this number to it times this one.
+SPREAD = 10.0
 
 
 def _ricker(t, f):
@@ -163,13 +162,15 @@ def source(
     x : float
         Where it is along the section (m).
     depth : float
-        Its depth (m below sea level).
+        Its depth (m below sea level). On an uneven surface,
+        ``mesh.surface(x)`` is the depth of the ground.
     force : sequence of 3 floats, optional
         Force east, north and up, in N for each m of the line.
     moment_tensor : sequence of 6 floats, optional
         ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` with r up, t south, p east,
-        in N·m for each m of the line. An explosion is
-        ``(m, m, m, 0, 0, 0)``.
+        in N·m for each m of the line. The moment of an earthquake (N·m) may go
+        in as it is, as amplitudes are not its own anyway. An explosion is
+        ``(m, m, m, 0, 0, 0)``, the only source there can be in a fluid.
     source_time_function : str or array_like, default "ricker"
         What the force or moment is multiplied with: ``"ricker"`` (a Ricker
         wavelet), ``"gaussian"`` (a bell), both with their peak of 1 at time
@@ -302,14 +303,9 @@ class Cable:
         return 0.5 * self.gauge_length + self.spacing * np.arange(self._channels())
 
     def _channels(self) -> int:
-        room = self._along()[-1] - self.gauge_length + self._slack()
-        return math.floor(room / self.spacing) + 1
-
-    def _slack(self) -> float:
-        """How far (m) the fibre may be longer than its length in numbers, as
-        its points are rounded to what a number of their size can hold."""
-        largest = max(np.abs(self.x).max(), np.abs(self.depth).max())
-        return len(self.x) * float(np.spacing(largest)) + 1e-12 * self._along()[-1]
+        room = self._along()[-1] - self.gauge_length
+        # (a hair more, as points at a large x are rounded)
+        return math.floor(room / self.spacing + 1e-3) + 1
 
     def _along(self) -> np.ndarray:
         steps = np.hypot(np.diff(self.x), np.diff(self.depth))
@@ -332,18 +328,19 @@ class Cable:
         s = self._along()
         return np.interp(distance, s, self.x), np.interp(distance, s, self.depth)
 
+    def _coords(self) -> dict:
+        """What labels its channels."""
+        x, depth = self.positions(self.distance)
+        return {
+            "distance": self.distance,
+            "x": ("distance", x),
+            "depth": ("distance", depth),
+        }
+
     def _gauges(self) -> tuple[np.ndarray, np.ndarray]:
         """Where the gauges begin and end along the fibre."""
         middle, half = self.distance, self.gauge_length / 2
         return middle - half, np.minimum(middle + half, self._along()[-1])
-
-    def _count(self) -> int:
-        """How many straight pieces all gauges have at most, before they are
-        made: one for each, and one more for each bend within or at an end."""
-        bends = self._along()[1:-1]
-        first = np.ceil((bends - self.gauge_length) / self.spacing).clip(0)
-        last = np.floor(bends / self.spacing).clip(None, self._channels() - 1)
-        return self._channels() + int(np.sum((last - first + 1).clip(0)))
 
     def _pieces(self, low, high):
         """The straight pieces from ``low`` to ``high`` along the fibre: how
@@ -379,6 +376,9 @@ class Cable:
 def cable(x, depth, *, spacing: float, gauge_length: float) -> Cable:
     """
     A fibre-optic cable in a section, which records strain along itself.
+
+    The first channel is half a gauge length from the first point, and
+    ``distance`` counts along the fibre from that point.
 
     Parameters
     ----------
@@ -424,12 +424,84 @@ def cable(x, depth, *, spacing: float, gauge_length: float) -> Cable:
     along = out._along()
     if np.any(np.diff(along) <= 0):
         raise ValueError("x and depth: two neighbouring points must not be the same")
-    if out.gauge_length > along[-1] + out._slack():
+    if out._channels() < 1:
         raise ValueError(
             f"gauge_length: must be at most the length of the fibre "
             f"({along[-1]:g} m), got {out.gauge_length:g}"
         )
     return out
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class Grid:
+    """
+    Points of a section for pictures of its waves, made by `grid()`.
+
+    Parameters
+    ----------
+    x, depth : numpy.ndarray
+        Its columns (m) and rows (m below sea level).
+    component : str or None
+        ``"Z"``, ``"X"`` or ``"Y"``; None for pressure.
+    """
+
+    x: np.ndarray
+    depth: np.ndarray
+    component: str | None
+
+    def _points(self) -> tuple[np.ndarray, np.ndarray]:
+        """The x and depth of all, those of one depth after each other."""
+        depth, x = np.meshgrid(self.depth, self.x, indexing="ij")
+        return x.ravel(), depth.ravel()
+
+
+def grid(x, depth, *, component: str | None = None) -> Grid:
+    """
+    A grid of points in a section, for pictures of the waves in it.
+
+    Parameters
+    ----------
+    x : array_like
+        The columns of the grid along the section (m), increasing.
+    depth : array_like
+        Its rows (m below sea level), increasing.
+    component : str, optional
+        ``"Z"`` (up) or ``"X"`` (along the section) of P-SV waves, ``"Y"``
+        (across it) of SH waves; None for pressure.
+
+    Returns
+    -------
+    Grid
+        The points, for `simulate()`.
+
+    Raises
+    ------
+    ValueError
+        For an ``x`` or ``depth`` that is not finite or does not increase, and
+        another component.
+
+    Examples
+    --------
+    ```python
+    import numpy as np
+    import seis.simulate.specfem2d as sf2
+
+    x, depth = np.arange(0.0, 2001.0, 10.0), np.arange(0.0, 1001.0, 10.0)
+    points = sf2.grid(x, depth, component="Z")
+    ```
+    """
+    axes = {"x": frozen(x, np.float64), "depth": frozen(depth, np.float64)}
+    for name, a in axes.items():
+        if (
+            a.ndim != 1
+            or not len(a)
+            or not np.isfinite(a).all()
+            or (a[1:] <= a[:-1]).any()
+        ):
+            raise ValueError(f"{name}: must be finite numbers that increase")
+    if component not in (None, "Z", "X", "Y"):
+        raise ValueError(f"component: must be 'Z', 'X' or 'Y', got {component!r}")
+    return Grid(**axes, component=component)
 
 
 def _in_section(s: Source, azimuth: float) -> list[float]:
@@ -448,7 +520,8 @@ def _in_section(s: Source, azimuth: float) -> list[float]:
         e * f_east + n * f_north,
         -n * f_east + e * f_north,
         f_up,
-        e * e * pp + 2 * e * n * en + n * n * tt,
+        # (so that an explosion stays one, whatever the azimuth)
+        tt + e * e * (pp - tt) + 2 * e * n * en,
         rr,
         e * ez + n * nz,
         e * n * (tt - pp) + (e * e - n * n) * en,
@@ -470,18 +543,22 @@ class _Plan:
     #: Samples before time 0, and all.
     before: int
     samples: int
-    #: The patch's dimension across time, its coordinates and attributes.
-    dims: tuple[str, str]
-    coords: dict
+    #: The patch's dimensions, its coordinates and attributes.
+    dims: tuple[str, ...]
+    coords: Callable[[], dict]
     attrs: dict
     needs: dict
 
 
 #: The channels of a receiver, and the way each one looks (x, y, z).
-_WAYS = {False: {"Z": (0, 0, 1), "X": (1, 0, 0)}, True: {"Y": (0, 1, 0)}}
+_WAYS = {
+    "P-SV": {"Z": (0, 0, 1), "X": (1, 0, 0)},
+    "SH": {"Y": (0, 1, 0)},
+    "pressure": {"H": (1, 0, 0)},
+}
 
 
-def _stations(receivers: pd.DataFrame, sh: bool, prefix: str) -> dict:
+def _stations(receivers: pd.DataFrame, ways: dict, prefix: str) -> dict:
     """What labels the channels of a table of receivers."""
     x, depth = (receivers[c].to_numpy(dtype=np.float64) for c in ("x", "depth"))
     n = len(x)
@@ -507,7 +584,6 @@ def _stations(receivers: pd.DataFrame, sh: bool, prefix: str) -> dict:
             f"({'.'.join(named.iloc[row])}); give each receiver its own station or "
             "location"
         )
-    ways = _WAYS[sh]
     ids = [
         [*station, prefix + way]
         for station in zip(*codes.values(), strict=True)
@@ -519,19 +595,14 @@ def _stations(receivers: pd.DataFrame, sh: bool, prefix: str) -> dict:
     }
 
 
-def _station_terms(x: np.ndarray, depth: np.ndarray, sh: bool):
+def _station_terms(x: np.ndarray, depth: np.ndarray, looks: dict):
     """The rows of motion of the channels at some places."""
-    ways = np.array(list(_WAYS[sh].values()), dtype=np.float64)
+    ways = np.array(list(looks.values()), dtype=np.float64)
     n, m = len(x), len(ways)
     terms = np.empty((n * m, 5))
     terms[:, 0], terms[:, 1] = np.repeat(x, m), np.repeat(-depth, m)
     terms[:, 2:] = np.tile(ways, (n, 1))
     return terms, np.arange(n * m + 1, dtype=np.int64)
-
-
-def _at_most(name: str, number: int, limit: str, what: str) -> None:
-    if number > (most := LIMITS[limit]):
-        raise ValueError(f"{name}: must make at most {most} {what}, got {number}")
 
 
 def _begin(k: int, s: Source, fmax: float) -> float:
@@ -555,26 +626,25 @@ def _check_samples(k: int, s: Source, fmax: float) -> None:
         return  # (that of a named one follows from its frequency)
     # (a hair less for a rate that is the quotient of two rounded numbers)
     if s.sampling_rate < SAMPLES * fmax * (1 - 1e-9):
-        raise ValueError(
-            f"sources[{k}].sampling_rate: must be at least {SAMPLES} times the "
-            f"mesh's max_frequency ({SAMPLES * fmax:g} Hz), got {s.sampling_rate:g}"
-        )
-    rate = np.diff(s.source_time_function, prepend=0.0)
-    # (so fine that no peak between two of its frequencies is missed)
-    n = next_fast_len(8 * len(rate), real=True)
-    spectrum = np.abs(rfft(rate, n))
-    above = math.floor(fmax * n / s.sampling_rate) + 1
-    turns = np.exp(-2j * np.pi * fmax / s.sampling_rate * np.arange(len(rate)))
-    if (
-        high := max(spectrum[above:].max(), abs(turns @ rate))
-    ) > LEAKAGE * spectrum.max():
-        raise ValueError(
-            f"sources[{k}].source_time_function: the spectrum of its rate of "
-            f"change above the mesh's max_frequency ({fmax:g} Hz) must be below "
-            f"{LEAKAGE:g} of its peak, got "
-            f"{high / spectrum.max():.2g}; use a finer mesh, or smoother samples that "
-            "begin near 0"
-        )
+        got = f"{s.sampling_rate:g} Hz"
+    else:
+        rate = np.diff(s.source_time_function, prepend=0.0)
+        # (so fine that no peak between two of its frequencies is missed)
+        n = next_fast_len(8 * len(rate), real=True)
+        spectrum = np.abs(rfft(rate, n))
+        above = math.floor(fmax * n / s.sampling_rate) + 1
+        turns = np.exp(-2j * np.pi * fmax / s.sampling_rate * np.arange(len(rate)))
+        high = max(spectrum[above:].max(), abs(turns @ rate)) / spectrum.max()
+        if high <= LEAKAGE:
+            return
+        got = f"{high:.2g} of it"
+    raise ValueError(
+        f"sources[{k}].source_time_function: samples need a rate of at least "
+        f"{SAMPLES * fmax:g} Hz, {SAMPLES} times the mesh's max_frequency, and less "
+        f"than {LEAKAGE:g} of the peak of the spectrum of their rate of change above "
+        f"{fmax:g} Hz, got {got}; low-pass them (and resample them after it), as the "
+        "guide shows"
+    )
 
 
 def _series(s: Source, times: np.ndarray, fmax: float) -> np.ndarray:
@@ -590,16 +660,51 @@ def _series(s: Source, times: np.ndarray, fmax: float) -> np.ndarray:
     return np.where(at < 0, 0.0, between)
 
 
-def _inside(mesh: Mesh, x: np.ndarray, depth: np.ndarray) -> np.ndarray:
-    """Whether each point is in an element."""
+def _inside(mesh: Mesh, x, depth, *, fluid: bool | None = None) -> np.ndarray:
+    """Whether each point is in an element, or in one of a fluid or a solid. A
+    point between them is in both."""
     points = (np.ascontiguousarray(a, dtype=np.float64) for a in (x, -depth))
-    return _specfem2d.inside(*mesh._arrays(), *points)
+    return _specfem2d.inside(*mesh._arrays(), *points, fluid)
+
+
+def _not_inside(what: str, mesh: Mesh, x: float, depth: float) -> ValueError:
+    return ValueError(
+        f"{what}: x = {x:.10g}, depth = {depth:.10g} m is not inside the mesh, which "
+        f"goes from x = {mesh.x[0, 0]:.10g} to {mesh.x[0, -1]:.10g} m; its surface "
+        f"there is at depth {float(mesh.surface(x)):.10g} m (mesh.surface())"
+    )
+
+
+def _outside(mesh: Mesh, x, depth) -> np.ndarray:
+    """Points of the lines from point to point that are outside the ground, one
+    of each part that is: the lines are cut where they cross the edges between
+    elements and air, and the middles of the parts are looked at."""
+    ground = np.pad(mesh.material >= 0, 1)
+    corners = np.array([mesh.x, mesh.depth])
+    level = ground[1:, 1:-1] != ground[:-1, 1:-1]
+    upright = ground[1:-1, 1:] != ground[1:-1, :-1]
+    a = np.hstack([corners[:, :, :-1][:, level], corners[:, :-1][:, upright]])
+    b = np.hstack([corners[:, :, 1:][:, level], corners[:, 1:][:, upright]])
+    line, edge = np.diff([x, depth]), b - a
+    middles = []
+    for start, way in zip(np.array([x, depth]).T[:-1], line.T, strict=True):
+        off = a - start[:, None]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            cross = way[0] * edge[1] - way[1] * edge[0]
+            t = (off[0] * edge[1] - off[1] * edge[0]) / cross
+            s = (off[0] * way[1] - off[1] * way[0]) / cross
+        # (a hair more than the edge, so that none slips between two)
+        met = (np.abs(s - 0.5) <= 0.5 + 1e-9) & (t > 0) & (t < 1)
+        cuts = np.unique([0.0, *t[met], 1.0])
+        middles.append(start[:, None] + way[:, None] * (cuts[1:] + cuts[:-1]) / 2)
+    middles = np.hstack(middles)
+    return middles[:, ~_inside(mesh, *middles)]
 
 
 def _plan(
     mesh: Mesh,
     sources: Source | Sequence[Source],
-    receivers: pd.DataFrame | Cable,
+    receivers: pd.DataFrame | Cable | Grid,
     *,
     duration: float,
     quantity: str | None,
@@ -608,15 +713,16 @@ def _plan(
     absorbing: Sequence[str] | None,
     azimuth: float | None,
     channel_prefix: str | None,
-    limits: dict[str, float] | None = None,
+    max_memory: float = math.inf,
 ) -> _Plan:
     """Check the arguments and count what the run takes before anything of
-    that size is made. ``limits`` are the most of ``memory`` and
-    ``element_steps``."""
+    that size is made."""
     if not isinstance(mesh, Mesh):
         raise TypeError(f"mesh: must be a Mesh, from mesh(), got {type(mesh).__name__}")
     waves = DEFAULTS.value("waves", waves)
-    sh = is_sh(waves)
+    if waves not in ("P-SV", "SH"):
+        raise ValueError(f"waves: must be 'P-SV' or 'SH', got {waves!r}")
+    sh = waves == "SH"
     edges = DEFAULTS.value("absorbing", absorbing)
     if isinstance(edges, str) or not set(edges) <= set(EDGES):
         raise ValueError(f"absorbing: must be some of {EDGES}, got {edges!r}")
@@ -628,10 +734,13 @@ def _plan(
         raise ValueError(f"channel_prefix: must be 2 characters, got {prefix!r}")
     duration = positive("duration", duration)
     fmax = mesh.max_frequency
+    middle = fmax / BAND
+    if isinstance(receivers, Grid) and sampling_rate is None:
+        raise ValueError("sampling_rate: give the pictures per second of a grid()")
     rate = 10 * fmax
     if sampling_rate is not None:
         rate = positive("sampling_rate", sampling_rate)
-    if rate < 2 * fmax:
+    if rate < 2 * fmax and not isinstance(receivers, Grid):
         raise ValueError(
             "sampling_rate: must be at least twice the mesh's max_frequency "
             f"({2 * fmax:g} Hz), got {rate:g}"
@@ -656,18 +765,23 @@ def _plan(
     here = _inside(mesh, rows[:, 0], -rows[:, 1])
     if len(bad := np.flatnonzero(~here)):
         s = sources[bad[0]]
-        raise ValueError(
-            f"sources[{bad[0]}]: x = {s.x:.10g}, depth = {s.depth:.10g} m is not "
-            "inside the mesh"
-        )
+        raise _not_inside(f"sources[{bad[0]}]", mesh, s.x, s.depth)
+    for k in np.flatnonzero(~_inside(mesh, rows[:, 0], -rows[:, 1], fluid=False)):
+        fx, _, fz, xx, zz, xz = rows[k, 2:8]
+        if sh or fx or fz or xz or xx != zz:
+            raise ValueError(
+                f"sources[{k}]: is in water, which SH waves do not enter and where "
+                "only an explosion can act: moment_tensor=[m, m, m, 0, 0, 0]"
+            )
 
     if isinstance(receivers, Cable):
         units, quantity = STRAIN, "strain_rate" if quantity is None else quantity
-    elif isinstance(receivers, pd.DataFrame):
+    elif isinstance(receivers, pd.DataFrame | Grid):
         units, quantity = MOTION, "velocity" if quantity is None else quantity
     else:
         raise TypeError(
-            "receivers: must be a table with the columns x and depth, or a cable(), "
+            "receivers: must be a table with the columns x and depth, a cable() or a "
+            "grid(), "
             f"got {type(receivers).__name__}"
         )
     if quantity not in units:
@@ -675,34 +789,45 @@ def _plan(
     if isinstance(receivers, Cable):
         if sh:
             raise ValueError("waves: SH waves do not stretch a cable in the section")
-        traces, terms = receivers._channels(), 2 * receivers._count()
+        traces, ways = receivers._channels(), {}
+        # two ends of each straight piece of a gauge, if bends are spread evenly
+        part = receivers.gauge_length / receivers._along()[-1]
+        terms = 2 * math.ceil(traces * (1 + len(receivers.x) * part))
     else:
+        if sh and quantity == "pressure":
+            raise ValueError("quantity: SH waves have no pressure")
+        ways = _WAYS["pressure" if quantity == "pressure" else waves]
+    if isinstance(receivers, Grid):
+        names = [None] if quantity == "pressure" else list(ways)
+        if (component := receivers.component) not in names:
+            raise ValueError(
+                f"component: must be {' or '.join(map(repr, names))} for the "
+                f"{quantity} of {waves} waves, got {component!r}"
+            )
+        ways = {"": ways["H" if component is None else component]}
+        traces = terms = len(receivers.x) * len(receivers.depth)
+    elif isinstance(receivers, pd.DataFrame):
         require_columns(receivers, ["x", "depth"], "receivers")
-        traces = terms = len(receivers) * len(_WAYS[sh])
+        traces = terms = len(receivers) * len(ways)
         if not traces:
             raise ValueError("receivers: must have at least one row")
-    _at_most("receivers", terms, "max_terms", "straight pieces of all gauges, twice")
 
     # whole samples before time 0, for the first source to begin
-    size = mesh.check(waves=waves)
+    size = mesh._check(sh=sh)
+    band = [middle / SPREAD, middle * SPREAD, middle]
+    _specfem2d.check_quality(*mesh._arrays(), sh=sh, band=band)
     every = max(math.ceil(1 / (rate * COURANT * size["crossing_time"]) - 1e-9), 1)
     first = min(_begin(k, s, fmax) for k, s in enumerate(sources))
-    most = LIMITS["max_steps"]
-    if not (expected := (duration + max(-first, 0.0)) * rate * every) < most:
-        raise ValueError(
-            f"duration: the run, from {first:.4g} s on, must take at most {most} "
-            f"steps, got about {expected:.4g}"
-        )
     before = max(math.ceil(-first * rate - 1e-9), 0)
     samples = before + math.floor(duration * rate + 1e-9) + 1
     steps = (samples - 1) * every + 1
     dt = 1 / (rate * every)
-    _at_most("duration", traces * samples, "max_values", "values in the output")
-    _at_most("duration", len(sources) * steps, "max_values", "steps of all sources")
     own = [len(s.source_time_function) for s in sources if s.sampling_rate is not None]
-    memory = size["memory"] + 8 * (len(sources) * steps + traces * samples)
-    memory += _OF_STEP * steps + _OF_SAMPLE * max(own, default=0)
-    memory += _OF_SOURCE * len(sources) + _OF_TRACE * traces + _OF_TERM * terms
+    # the mesh with its motion, the output, the time functions (and six rows more
+    # while one is made), the spectrum of samples, and the points of all places
+    memory = size["memory"] + 8 * traces * samples
+    memory += 8 * (len(sources) + 6) * steps + 8 * 28 * max(own, default=0)
+    memory += _OF_PLACE * (len(sources) + terms) + _SMALL
     needs = {
         "elements": size["elements"],
         "steps": steps,
@@ -710,47 +835,49 @@ def _plan(
         "traces": traces,
         "samples": samples,
         "memory": memory,
-        "element_steps": size["elements"] * steps,
     }
-    for name, most in (limits or {}).items():
-        if needs[name] > most:
-            raise ValueError(
-                f"max_{name}: must be at least {needs[name]:.4g} for this run "
-                f"({_summary(needs)}), got {most:.4g}"
-            )
+    if memory > max_memory:
+        raise ValueError(
+            f"max_memory: must be at least {memory:.4g} for this run "
+            f"({_summary(needs)}), got {max_memory:.4g}"
+        )
 
     for k, s in enumerate(sources):
         _check_samples(k, s, fmax)
     if isinstance(receivers, Cable):
-        # (the ground has no dents, so a cable whose corners are in it is in it)
-        reach = receivers._gauges()[1][-1]
-        bends = receivers._along()
-        x, depth = receivers.positions(np.append(bends[bends < reach], reach))
-        if len(bad := np.flatnonzero(~_inside(mesh, x, depth))):
-            raise ValueError(
-                f"receivers: the cable is not inside the mesh at "
-                f"x = {x[bad[0]]:.10g}, depth = {depth[bad[0]]:.10g} m"
-            )
-        distance = receivers.distance
-        x, depth = receivers.positions(distance)
+        way = receivers.positions(receivers._along())
+        if (bad := _outside(mesh, *way)).size:
+            raise _not_inside("receivers: the cable", mesh, *bad[:, 0])
         dims = ("distance", "time")
-        coords = {
-            "distance": distance,
-            "x": ("distance", x),
-            "depth": ("distance", depth),
-        }
+        coords = receivers._coords
         attrs: dict[str, object] = {"gauge_length": receivers.gauge_length}
         motion = receivers._terms
+    elif isinstance(receivers, Grid):
+        dims, attrs = ("time", "depth", "distance"), {}
+        coords = lambda: {"depth": receivers.depth, "distance": receivers.x}  # noqa: E731
+
+        def motion() -> tuple[np.ndarray, np.ndarray]:
+            x, depth = receivers._points()
+            here = _inside(
+                mesh, x, depth, fluid=True if quantity == "pressure" else None
+            )
+            rows = _station_terms(x[here], depth[here], ways)[0]
+            return rows, np.append(0, np.cumsum(here, dtype=np.int64))
+
     else:
-        coords = _stations(receivers, sh, prefix)
+        labels = _stations(receivers, ways, prefix)
+        coords = lambda: labels  # noqa: E731
         x, depth = (receivers[c].to_numpy(dtype=np.float64) for c in ("x", "depth"))
         if len(bad := np.flatnonzero(~_inside(mesh, x, depth))):
+            raise _not_inside(f"receivers[{bad[0]}]", mesh, x[bad[0]], depth[bad[0]])
+        dry = ~_inside(mesh, x, depth, fluid=True)
+        if quantity == "pressure" and len(bad := np.flatnonzero(dry)):
             raise ValueError(
-                f"receivers[{bad[0]}]: x = {x[bad[0]]:.10g}, "
-                f"depth = {depth[bad[0]]:.10g} m is not inside the mesh"
+                f"receivers[{bad[0]}]: x = {x[bad[0]]:.10g}, depth = "
+                f"{depth[bad[0]]:.10g} m is in rock, and pressure is recorded in water"
             )
         dims, attrs = ("seed_id", "time"), {}
-        motion = lambda: _station_terms(x, depth, sh)  # noqa: E731
+        motion = lambda: _station_terms(x, depth, ways)  # noqa: E731
 
     def series() -> np.ndarray:
         times = (np.arange(steps) - before * every) * dt
@@ -769,6 +896,7 @@ def _plan(
             "dt": dt,
             "every": every,
             "absorbing": [e in edges for e in EDGES],
+            "band": band,
         },
         rate=rate,
         before=before,
@@ -782,7 +910,7 @@ def _plan(
 
 def _summary(needs: dict) -> str:
     return (
-        f"{needs['elements']} elements, {needs['steps']} steps of "
+        f"{needs['elements']} elements, {needs['steps']:.6g} steps of "
         f"{needs['time_step']:.3g} s, {needs['memory'] / 1e6:.3g} MB"
     )
 
@@ -790,7 +918,7 @@ def _summary(needs: dict) -> str:
 def requirements(
     mesh: Mesh,
     sources: Source | Sequence[Source],
-    receivers: pd.DataFrame | Cable,
+    receivers: pd.DataFrame | Cable | Grid,
     *,
     duration: float,
     quantity: str | None = None,
@@ -808,10 +936,10 @@ def requirements(
         As `simulate()` takes it, like all that follow.
     sources : Source or sequence of Source
         The sources.
-    receivers : pandas.DataFrame or Cable
+    receivers : pandas.DataFrame, Cable or Grid
         The receivers.
     duration : float
-        End of the run (s).
+        End of the run (s after time 0, which is not its beginning).
     quantity, waves : str, optional
         What is recorded, and of which waves.
     sampling_rate : float, optional
@@ -825,15 +953,16 @@ def requirements(
     -------
     dict
         ``elements``, ``steps``, ``time_step`` (s), ``traces`` and
-        ``samples`` of the output, ``memory`` (bytes, about) and
-        ``element_steps``, elements times steps. A core does roughly four
-        million element steps in a second.
+        ``samples`` of the output, and ``memory`` (bytes, about; rather too
+        much, but some 10 % too little with tens of thousands of sources; it
+        takes the bends of a cable as spread evenly). A
+        core does roughly four million elements times steps in a second.
 
     Raises
     ------
     TypeError, ValueError
-        For arguments `simulate()` refuses, and a run beyond `LIMITS`. Its
-        ``max_memory`` and ``max_element_steps`` do not hold here.
+        For arguments `simulate()` refuses. Its ``max_memory`` does not hold
+        here.
     """
     return _plan(
         mesh,
@@ -852,7 +981,7 @@ def requirements(
 def simulate(
     mesh: Mesh,
     sources: Source | Sequence[Source],
-    receivers: pd.DataFrame | Cable,
+    receivers: pd.DataFrame | Cable | Grid,
     *,
     duration: float,
     quantity: str | None = None,
@@ -863,7 +992,6 @@ def simulate(
     time=None,
     channel_prefix: str | None = None,
     max_memory: float | None = None,
-    max_element_steps: float | None = None,
 ) -> Patch:
     """
     Simulate the waves of sources in a section and record them.
@@ -877,25 +1005,31 @@ def simulate(
         The elements, from `mesh()`.
     sources : Source or sequence of Source
         From `source()`. The waves of all are added.
-    receivers : pandas.DataFrame or Cable
+    receivers : pandas.DataFrame, Cable or Grid
         A row for each receiver, with its ``x`` (m) and ``depth`` (m below
-        sea level) and maybe the codes ``network``, ``station`` and
-        ``location``, no two rows the same; or a `cable()`, which records
-        strain.
+        sea level; `Mesh.surface()` tells that of the ground) and maybe the
+        codes ``network``, ``station`` and ``location``, no two rows the same;
+        or a `cable()`, which records strain; or a `grid()`, for pictures of
+        one component.
     duration : float
-        End of the record (s after time 0).
+        End of the record (s after time 0). It begins earlier, with the first
+        source's pulse, so it is longer than this.
     quantity : str, optional
-        At receivers ``"velocity"`` (m/s, the default), ``"displacement"``
-        (m) or ``"acceleration"`` (m/s²); along a cable ``"strain_rate"``
-        (1/s, the default) or ``"strain"``, positive where it gets longer.
+        One for all receivers: ``"velocity"`` (m/s, the default),
+        ``"displacement"`` (m), ``"acceleration"`` (m/s²) or, in a fluid,
+        ``"pressure"`` (Pa, positive where it is squeezed; channel ``H``);
+        along a cable ``"strain_rate"`` (1/s, the default) or ``"strain"``,
+        positive where it gets longer.
     waves : str, default "P-SV"
         ``"P-SV"``: P and S waves that move in the section, channels ending
         in ``Z`` (up) and ``X`` (along the section). ``"SH"``: S waves that
         move across it, channel ``Y``, 90° anticlockwise of x seen from
-        above. Each takes its own part of a source.
+        above. Each takes its own part of a source. A fluid carries no SH
+        waves.
     sampling_rate : float, optional
         Samples per second (Hz); 10 times the mesh's highest frequency if
-        None. The time step divides it. The record is not filtered: what is
+        None. Of a `grid()`, the pictures per second, which must be given. The
+        time step divides it. The record is not filtered: what is
         above half this rate folds back, which is little for the default.
     absorbing : sequence of str, default ("left", "right", "bottom")
         The edges that let waves out, of ``"left"``, ``"right"``,
@@ -911,27 +1045,30 @@ def simulate(
         Band and instrument codes of the channels.
     max_memory : float, default 4294967296
         A run that takes more memory (bytes) is refused.
-    max_element_steps : float, default 2e10
-        A run with more elements times steps is refused.
 
     Returns
     -------
     seis.Patch
         ``(seed_id, time)`` for receivers, a channel for each component, or
         ``(distance, time)`` along a cable, with the coordinates ``x`` and
-        ``depth``. It begins before time 0, as the source time functions do.
+        ``depth``, or ``(time, depth, distance)`` of a grid, where ``distance``
+        is x and points outside the ground (for pressure, outside fluids) are
+        NaN. It begins before time 0, as the source time functions do.
 
     Raises
     ------
     TypeError
-        If ``mesh`` is not a `Mesh` or ``receivers`` not one of the two kinds.
+        If ``mesh`` is not a `Mesh` or ``receivers`` not one of the three kinds.
     ValueError
         For a bad argument, a source or receiver outside the mesh, a source
         with too much above the mesh's highest frequency, or a run beyond
-        ``max_memory``, ``max_element_steps`` or `LIMITS`.
+        ``max_memory``.
 
     Notes
     -----
+    Call `requirements()` before a large run: this one says nothing until it is
+    done.
+
     The time step is at most 0.3 of the shortest time a P wave takes between
     two points of an element. The run begins ``1.5 / frequency`` before the
     time 0 of the first source, or at the first sample of a time function of
@@ -954,7 +1091,6 @@ def simulate(
     patch = sf2.simulate(mesh, shot, receivers, duration=0.5)
     ```
     """
-    given = {"max_memory": max_memory, "max_element_steps": max_element_steps}
     plan = _plan(
         mesh,
         sources,
@@ -966,17 +1102,19 @@ def simulate(
         absorbing=absorbing,
         azimuth=azimuth,
         channel_prefix=channel_prefix,
-        limits={
-            name.removeprefix("max_"): positive(name, DEFAULTS.value(name, value))
-            for name, value in given.items()
-        },
+        max_memory=positive("max_memory", DEFAULTS.value("max_memory", max_memory)),
     )
     along = _times(DEFAULTS.value("time", time), plan)
     _log.info("SPECFEM2D: %s", _summary(plan.needs))
+    terms, ends = plan.terms()
     data = _specfem2d.simulate(
-        *mesh._arrays(), plan.sources, plan.series(), *plan.terms(), **plan.solve
+        *mesh._arrays(), plan.sources, plan.series(), terms, ends, **plan.solve
     )["data"]
-    return Patch(data, plan.coords | {"time": along}, plan.dims, plan.attrs)
+    if isinstance(receivers, Grid):
+        data[np.diff(ends) == 0] = np.nan  # (points that are not in the ground)
+        shape = len(receivers.depth), len(receivers.x), -1
+        data = np.moveaxis(data.reshape(shape), -1, 0)
+    return Patch(data, plan.coords() | {"time": along}, plan.dims, plan.attrs)
 
 
 def _times(zero, plan: _Plan):

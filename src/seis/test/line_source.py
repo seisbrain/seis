@@ -6,7 +6,8 @@ waves, and SH waves.
 `half_space()` sums plane waves over wavenumber at complex frequencies;
 `garvin()` is the closed form of one case, found by Cagniard's path (Garvin,
 1956), with which the tests check the sum. `sh_half_space()` is the wave of a
-line and its mirror image.
+line and its mirror image, and so is `fluid_half_space()`. Velocities may
+depend on the frequency, as those of `constant_q()` do.
 
 Here ``x`` is horizontal, depths are below the free surface, and the motion is
 given along x and up.
@@ -16,7 +17,15 @@ from __future__ import annotations
 
 import numpy as np
 
-__all__ = ["garvin", "half_space", "ricker", "sh_half_space"]
+__all__ = [
+    "constant_q",
+    "fluid_half_space",
+    "garvin",
+    "half_space",
+    "ricker",
+    "sh_cylinder",
+    "sh_half_space",
+]
 
 #: The error of an integral over the size of what it adds up.
 _CLOSE = 1e-10
@@ -30,6 +39,31 @@ def ricker(times, frequency: float) -> np.ndarray:
     """A Ricker wavelet with its peak of 1 at time 0."""
     a = (np.pi * frequency * np.asarray(times)) ** 2
     return (1 - 2 * a) * np.exp(-a)
+
+
+def constant_q(velocity: float, q: float, frequency: float):
+    """
+    A velocity with the same quality factor at every frequency
+    (Kjartansson, 1979), as a function of the complex frequency s (1/s).
+
+    Parameters
+    ----------
+    velocity : float
+        The velocity (m/s) of which the square, times the density, is the real
+        part of the modulus at ``frequency``.
+    q : float
+        The quality factor: the real part of the modulus over its imaginary
+        part.
+    frequency : float
+        Where ``velocity`` holds (Hz).
+    """
+    power = np.arctan(1 / q) / np.pi
+
+    def speed(s):
+        ratio = s / (2 * np.pi * frequency)
+        return velocity * ratio**power / np.sqrt(np.cos(np.pi * power))
+
+    return speed
 
 
 def _transform(series: np.ndarray, step: float):
@@ -268,4 +302,89 @@ def sh_half_space(
     for h in (source_depth, -source_depth):
         r = np.hypot(np.atleast_1d(x), receiver_depth - h)[:, None]
         out = out + kv(0, s * r / v) / (2 * np.pi * density * v**2)
+    return back(out * spectrum)
+
+
+def fluid_half_space(
+    x, source_depth: float, receiver_depth: float, *, vp, series, step
+) -> np.ndarray:
+    """
+    Pressure (Pa), ``(receiver, time)``, in a fluid half-space from an
+    explosion of 1 N·m for each m of a line, times ``series``. The surface has
+    no pressure.
+
+    Parameters
+    ----------
+    x : array_like
+        Distances of the receivers along the section (m).
+    source_depth, receiver_depth : float
+        Depths (m).
+    vp : float
+        P velocity (m/s).
+    series : array_like
+        The source time function from the first sample on.
+    step : float
+        Time between samples (s).
+    """
+    from scipy.special import kv
+
+    s, spectrum, back = _transform(np.asarray(series, dtype=np.float64), step)
+    out = 0.0
+    for h, sign in ((source_depth, 1), (-source_depth, -1)):
+        r = np.hypot(np.atleast_1d(x), receiver_depth - h)[:, None]
+        out = out + sign * kv(0, s * r / vp) * (s / vp) ** 2 / (2 * np.pi)
+    return back(out * spectrum)
+
+
+def sh_cylinder(
+    source, receivers, radius: float, *, vs, density, series, step,
+    inside=None, max_frequency: float,
+) -> np.ndarray:  # fmt: skip
+    """
+    Displacement across the section, ``(receiver, time)``, from a line force
+    of 1 N for each m beside a cylinder in a whole space, all across the
+    section, with its middle at (0, 0).
+
+    Parameters
+    ----------
+    source : (float, float)
+        Where the line is (m), outside the cylinder.
+    receivers : array_like
+        Rows of x and z (m), outside the cylinder.
+    radius : float
+        Radius of the cylinder (m).
+    vs, density : float
+        S velocity (m/s) and density (kg/m³) of the space.
+    series : array_like
+        The source time function from the first sample on.
+    step : float
+        Time between samples (s).
+    inside : (float, float), optional
+        S velocity and density of the cylinder; a cavity if None.
+    max_frequency : float
+        Frequencies (Hz) above it are left out.
+    """
+    from scipy.special import iv, ivp, kv, kvp
+
+    s, spectrum, back = _transform(np.asarray(series, dtype=np.float64), step)
+    use = s.imag <= 2 * np.pi * max_frequency
+    k = (s[use] / vs)[:, None]
+    receivers = np.atleast_2d(np.asarray(receivers, dtype=np.float64))
+    far, r = np.hypot(*source), np.hypot(*receivers.T)
+    turn = np.arctan2(receivers[:, 1], receivers[:, 0]) - np.arctan2(*source[::-1])
+    n = np.arange(int(1.5 * np.abs(k).max() * radius) + 12)
+    mu = density * vs**2
+    top, bottom = -ivp(n, k * radius), kvp(n, k * radius)
+    if inside is not None:
+        # displacement and traction are the same on both sides
+        k1, mu1 = k * vs / inside[0], inside[1] * inside[0] ** 2
+        i, slope = iv(n, k1 * radius), mu1 * k1 / (mu * k) * ivp(n, k1 * radius)
+        top = slope * iv(n, k * radius) + top * i
+        bottom = bottom * i - slope * kv(n, k * radius)
+    parts = np.where(n > 0, 2, 1) * top / bottom * kv(n, k * far)
+    out = np.zeros((len(r), len(s)), complex)
+    for m, point in enumerate(receivers):
+        direct = kv(0, k[:, 0] * np.hypot(*(point - source)))
+        around = np.sum(parts * kv(n, k * r[m]) * np.cos(n * turn[m]), axis=1)
+        out[m, use] = (direct + around) / (2 * np.pi * mu)
     return back(out * spectrum)

@@ -16,7 +16,7 @@ pub const MAX_ELEMENTS: usize = 4_000_000;
 /// The index of the material of a cell with nothing in it.
 pub const VOID: i64 = -1;
 
-/// What an element is made of.
+/// What an element is made of. A fluid has `vs` 0.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Material {
     /// P velocity (m/s).
@@ -25,12 +25,31 @@ pub struct Material {
     pub vs: f64,
     /// Density (kg/m³).
     pub density: f64,
+    /// Quality factor of P waves; infinite for none, and in a fluid.
+    pub qp: f64,
+    /// Quality factor of S waves; infinite for none.
+    pub qs: f64,
+}
+
+impl std::fmt::Display for Material {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "vp {}, vs {}, density {}",
+            self.vp, self.vs, self.density
+        )
+    }
 }
 
 impl Material {
-    /// The shear modulus (Pa).
-    pub(crate) fn shear(&self) -> f64 {
-        self.density * self.vs * self.vs
+    /// Whether it carries no S waves.
+    pub fn fluid(&self) -> bool {
+        self.vs == 0.0
+    }
+
+    /// The velocity of its slowest wave (m/s).
+    pub fn slowest(&self) -> f64 {
+        if self.fluid() { self.vp } else { self.vs }
     }
 
     /// An error naming the first value that cannot be.
@@ -38,11 +57,23 @@ impl Material {
         positive(&format!("{name}.vp"), self.vp)?;
         positive(&format!("{name}.density"), self.density)?;
         // above it the bulk modulus is negative
-        if !(self.vs > 0.0 && self.vs < self.vp * 0.75f64.sqrt()) {
-            let rule = "must be positive and below 0.866 of vp";
+        if !(self.vs >= 0.0 && self.vs < self.vp * 0.75f64.sqrt()) {
+            let rule = "must be 0 (a fluid) or positive, and below 0.866 of vp";
             return Err(CheckError::value(format!("{name}.vs"), rule)
                 .got(self.vs)
                 .into());
+        }
+        for (q, what) in [(self.qp, "qp"), (self.qs, "qs")] {
+            if q.is_nan() || q <= 0.0 {
+                let rule = "must be positive (inf for no attenuation)";
+                return Err(CheckError::value(format!("{name}.{what}"), rule)
+                    .got(q)
+                    .into());
+            }
+        }
+        if self.fluid() && (self.qp.is_finite() || self.qs.is_finite()) {
+            let rule = "must have no qp and qs (inf), as fluids are not attenuated";
+            return Err(CheckError::value(name, rule).into());
         }
         Ok(())
     }
@@ -234,6 +265,16 @@ impl Mesh {
         usize::try_from(k).ok().map(|k| &self.materials[k])
     }
 
+    /// The index of the material of element `e`, [`VOID`] for none.
+    pub(crate) fn material_index(&self, e: usize) -> i64 {
+        self.cell[self.cell_index(e / self.nz, e % self.nz)]
+    }
+
+    /// The materials.
+    pub fn materials(&self) -> &[Material] {
+        &self.materials
+    }
+
     /// The element beyond a side of `e`: `None` at the edge of the mesh.
     pub fn neighbour(&self, e: usize, side: Side) -> Option<usize> {
         let (ix, iz) = (e / self.nz, e % self.nz);
@@ -301,7 +342,7 @@ impl Mesh {
     /// most the shortest wavelength over `per_wavelength`.
     pub fn resolved_frequency(&self, per_wavelength: f64) -> f64 {
         self.elements()
-            .filter_map(|e| Some(self.material(e)?.vs / self.size(e)))
+            .filter_map(|e| Some(self.material(e)?.slowest() / self.size(e)))
             .fold(f64::INFINITY, f64::min)
             / per_wavelength
     }
@@ -330,11 +371,13 @@ impl Mesh {
         least
     }
 
-    /// The element that holds the point `(x, z)`, and where in it: the first
-    /// of those that share it, which is the lowest. A point beyond the edge of
-    /// the mesh or in a cavity by a millionth of an element is taken to be on
-    /// that edge; `None` further out.
-    pub fn locate(&self, x: f64, z: f64) -> Option<Place> {
+    /// The element that holds the point `(x, z)`, and where in it. Of elements
+    /// that share it, one for which `prefer` holds is taken, else the first,
+    /// which is the lowest. A point beyond the edge of the mesh or in a cavity
+    /// by a millionth of an element is taken to be on that edge; `None` further
+    /// out.
+    pub fn locate(&self, x: f64, z: f64, prefer: impl Fn(&Material) -> bool) -> Option<Place> {
+        let mut best: Option<(bool, Place)> = None;
         let within = |[low, high]: [f64; 2], v: f64| v >= low && v <= high;
         let columns = (0..self.nx).filter(|&ix| within(self.columns[ix], x));
         let cells = columns.flat_map(|ix| ix * self.nz..(ix + 1) * self.nz);
@@ -364,13 +407,16 @@ impl Mesh {
             // what rounding of the coordinates may add
             let far = c.iter().flatten().fold(0.0, |m: f64, v| m.max(v.abs()));
             if beyond <= 16.0 * f64::EPSILON * (1.0 + far / width(&map(&c, xi, gamma).1)) {
-                return Some(place);
-            }
-            if beyond <= SLACK && near.as_ref().is_none_or(|(least, _)| beyond < *least) {
+                let good = self.material(e).is_some_and(&prefer);
+                if best.is_none_or(|(was, _)| good && !was) {
+                    best = Some((good, place));
+                }
+            } else if beyond <= SLACK && near.as_ref().is_none_or(|(least, _)| beyond < *least) {
                 near = Some((beyond, place));
             }
         }
-        near.map(|(_, place)| place)
+        best.map(|(_, place)| place)
+            .or(near.map(|(_, place)| place))
     }
 
     /// What each point of an element adds to a value, its derivative along x
@@ -401,6 +447,8 @@ mod tests {
         vp: 3000.0,
         vs: 1500.0,
         density: 2300.0,
+        qp: f64::INFINITY,
+        qs: f64::INFINITY,
     };
 
     fn skewed() -> Mesh {
@@ -428,7 +476,7 @@ mod tests {
             (0.0, 0.0),
             (20.0, 12.0),
         ] {
-            let p = m.locate(x, z).unwrap();
+            let p = m.locate(x, z, |_| true).unwrap();
             let c = m.quad(p.element);
             let w = m.weights(&g, &p);
             let mut got = [0.0; 3];
@@ -445,8 +493,8 @@ mod tests {
                 assert!((got - want).abs() < 1e-10, "{got} {want}");
             }
         }
-        assert!(m.locate(16.0, 17.0).is_none(), "in the cavity");
-        assert!(m.locate(-1.0, 3.0).is_none());
+        assert!(m.locate(16.0, 17.0, |_| true).is_none(), "in the cavity");
+        assert!(m.locate(-1.0, 3.0, |_| true).is_none());
     }
 
     #[test]
@@ -459,7 +507,7 @@ mod tests {
                 .flat_map(|z| [c(0.0, z), c(100.0, z), c(200.0, z)])
                 .collect();
             let m = Mesh::new(2, 2, corners, vec![0; 4], vec![ROCK]).unwrap();
-            let at = |x: f64, z: f64| m.locate(x0 + x, z).map(|p| p.element);
+            let at = |x: f64, z: f64| m.locate(x0 + x, z, |_| true).map(|p| p.element);
             // up the columns: 0 and 1, then 2 and 3
             for (z, e) in [(100.0 - 1e-7, 0), (100.0, 0), (100.0 + 1e-7, 1)] {
                 assert_eq!(at(50.0, z), Some(e), "{z}");
@@ -535,6 +583,7 @@ mod tests {
         assert!(new(square(1.0), vec![-2], ROCK).is_err());
         assert!(new(square(1.0), vec![VOID], ROCK).is_err());
         assert!(new(square(1.0), vec![0], Material { vs: 2900.0, ..ROCK }).is_err());
+        assert!(new(square(1.0), vec![0], Material { qp: 0.0, ..ROCK }).is_err());
         assert!(Mesh::new(usize::MAX, 2, vec![], vec![], vec![]).is_err());
         assert!(Mesh::new(0, 2, vec![], vec![], vec![]).is_err());
     }

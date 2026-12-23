@@ -38,7 +38,7 @@ def test_a_mesh_follows_the_layers():
     )
     assert m.material[3, 0] == 0
     assert m.material[4, 0] == 1
-    size = m.check()
+    size = m._check()
     assert size["elements"] == 160
     assert size["resolved_frequency"] == pytest.approx(900.0 / 60.0)
     assert not m.x.flags.writeable
@@ -47,10 +47,8 @@ def test_a_mesh_follows_the_layers():
 def test_the_default_mesh():
     fine = small(elements_per_wavelength=sf2.DEFAULTS["elements_per_wavelength"])
     np.testing.assert_array_equal(small().x, fine.x)
-    sh, psv = (small().check(waves=w)["memory"] for w in ("SH", "P-SV"))
-    assert sh < psv == small().check()["memory"]
-    with pytest.raises(ValueError, match="waves: must be"):
-        small().check(waves="S")
+    sh, psv = (small()._check(sh=w)["memory"] for w in (True, False))
+    assert sh < psv == small()._check()["memory"]
 
 
 def test_a_coarse_mesh_is_an_error():
@@ -80,10 +78,6 @@ def test_bad_meshes(change, message):
         ({"bottom": 200.0}, "bottom: must be below"),
         ({"velocity_model": MODEL.drop(columns="density")}, "it has no density"),
         ({"velocity_model": MODEL.assign(vs=[-1.0, 900.0])}, "must be positive"),
-        (
-            {"velocity_model": MODEL.assign(qp=[np.inf, 80.0], qs=np.inf)},
-            "qp is not used",
-        ),
     ],
 )
 def test_bad_sections(change, message):
@@ -159,18 +153,16 @@ def test_what_a_run_takes(caplog):
     assert needs["elements"] == 160
     assert needs["traces"] == 4
     assert needs["samples"] == 1 + round((0.38 + 0.5) * 100)
-    assert needs["element_steps"] == 160 * needs["steps"]
-    assert needs["time_step"] <= 0.3 * m.check()["crossing_time"]
+    assert needs["time_step"] <= 0.3 * m._check()["crossing_time"]
     more = needs["steps"] + 4 * needs["samples"]
-    assert needs["memory"] > m.check()["memory"] + 8 * more
+    assert needs["memory"] > m._check()["memory"] + 8 * more
     with caplog.at_level(logging.INFO, logger="seis.simulate"):
         patch = sf2.simulate(m, source, RECEIVERS, duration=0.5)
     assert patch.shape == (4, needs["samples"])
     assert "160 elements" in caplog.text
-    for name in ("memory", "element_steps"):
-        limit = {f"max_{name}": needs[name] - 1}
-        with pytest.raises(ValueError, match=f"max_{name}: must be at least"):
-            sf2.simulate(m, source, RECEIVERS, duration=0.5, **limit)
+    limit = needs["memory"] - 1
+    with pytest.raises(ValueError, match="max_memory: must be at least"):
+        sf2.simulate(m, source, RECEIVERS, duration=0.5, max_memory=limit)
 
 
 #: Where another process finds this file, and seis where this one does.
@@ -224,7 +216,7 @@ def test_the_memory_of_a_run_is_what_was_said():
     for line in out.splitlines()[1:]:
         said, was = map(int, line.split())
         # (it may be more than is taken, not much less)
-        assert 30e6 < said < 10 * was and was < 1.05 * said + 5e6, out
+        assert 30e6 < said < 10 * was + 50e6 and was < said, out
 
 
 def test_a_flat_mesh_takes_a_block_in_each_strip():
@@ -232,7 +224,7 @@ def test_a_flat_mesh_takes_a_block_in_each_strip():
     model = velocity.layered_model([0.0], [1800.0], [900.0], density=[2000.0])
     flat = sf2.mesh(sf2.section(model, x=(0.0, 3840.0), bottom=60.0), max_frequency=10)
     assert flat.material.shape == (1, 64)
-    assert flat.check()["memory"] > 64 * 8 * 25 * 6 * 8
+    assert flat._check()["memory"] > 64 * 8 * 25 * 6 * 8
 
 
 def test_the_code_of_the_guide_runs():
@@ -261,25 +253,30 @@ def test_a_run_too_large_is_refused_before_anything_large_is_made(monkeypatch):
         monkeypatch.setattr(owner, name, never)
     with pytest.raises(ValueError, match="max_memory: must be at least"):
         sf2.simulate(small(), shot, fibre, **keys)
-    # and beyond the hard limits also by requirements(), whatever max_memory is
+    # requirements() counts any run without making it
+    monkeypatch.setattr(core, "_check_samples", lambda *_: None)
     many = pd.DataFrame({"x": np.linspace(0, 1200, 500), "depth": 0.0})
-    for given, message in (
-        ({"receivers": many, "duration": 21000.0}, "2000000000 values in the output"),
-        ({"sources": [shot] * 60, "duration": 40000.0}, "steps of all sources"),
-    ):
-        run = {"sources": shot, "receivers": RECEIVERS, "sampling_rate": 100.0}
-        with pytest.raises(ValueError, match=message):
-            sf2.requirements(small(), **(run | given))
+    monkeypatch.setattr(core, "_stations", lambda *_: {})
     fine = sf2.cable([0, 1200], 0.0, spacing=1e-9, gauge_length=10.0)
-    with pytest.raises(ValueError, match="receivers: must make at most 100000000 "):
-        sf2.requirements(small(), shot, fine, duration=0.1)
+    points = sf2.grid(np.arange(1e4), np.arange(1e4), component="Z")
+    for receivers, duration in ((many, 1e300), (fine, 0.1), (points, 0.1)):
+        needs = sf2.requirements(
+            small(), shot, receivers, duration=duration, sampling_rate=100.0
+        )
+        assert needs["memory"] > 1e11
 
 
 @pytest.mark.parametrize("gauge", [0.3, 1.0, 7.0, 50.0])
-def test_the_pieces_of_a_cable_are_counted_before_they_are_made(gauge):
+def test_the_pieces_of_a_cable_are_estimated_before_they_are_made(gauge):
     at = np.sort(np.random.default_rng(3).uniform(0, 100, 400))
-    fibre = sf2.cable(at, np.sin(at), spacing=1.0, gauge_length=gauge)
-    assert len(fibre._terms()[0]) == 2 * fibre._count()
+    fibre = sf2.cable(at, 2 + np.sin(at), spacing=1.0, gauge_length=gauge)
+    shot = sf2.source(50.0, 10.0, **SHOT)
+    keys = {"sampling_rate": 30.0, "duration": 0.1}
+    needs = sf2.requirements(small(), shot, fibre, **keys)["memory"]
+    level = sf2.cable([0.0, 100.0], 1.0, spacing=1.0, gauge_length=gauge)
+    straight = sf2.requirements(small(), shot, level, **keys)["memory"]
+    bends = len(fibre._terms()[0]) - len(level._terms()[0])
+    assert needs - straight == pytest.approx(1000 * bends, rel=0.25)
 
 
 @pytest.mark.parametrize(
@@ -312,15 +309,17 @@ def test_the_pieces_of_a_cable_are_counted_before_they_are_made(gauge):
         ),
         (
             {"receivers": sf2.cable([0, 1300], 1.0, spacing=100.0, gauge_length=10.0)},
-            r"the cable is not inside the mesh at x = 1210, depth = 1 m",
+            r"the cable: x = 1250, depth = 1 m is not inside the mesh",
         ),
         (
             {"sources": [sf2.source(0, 0, **SHOT), sf2.source(0.0, 700.0, **SHOT)]},
             r"sources\[1\]: x = 0, depth = 700 m is not inside the mesh",
         ),
-        ({"duration": 1e300}, "must take at most 50000000 steps, got about 1e.303"),
-        ({"duration": 1.7e308}, "must take at most 50000000 steps, got about inf"),
-        ({"sources": sf2.source(0, 0, **SHOT, delay=-1e300)}, "must take at most"),
+        ({"duration": 1e300}, "max_memory: must be at least"),
+        (
+            {"sources": sf2.source(0, 0, **SHOT, delay=-1e300)},
+            "max_memory: must be at least",
+        ),
         ({"sources": sf2.source(0.0, 0.0, **SHOT, frequency=5.0)}, "at most the mesh"),
     ],
 )
@@ -331,13 +330,13 @@ def test_bad_runs(change, message):
     }  # fmt: skip
     with pytest.raises(ValueError, match=message):
         sf2.simulate(**(given | change))
-    if not set(change) & {"channel_prefix", "max_memory"}:
+    if "channel_prefix" not in change and not message.startswith("max_memory"):
         with pytest.raises(ValueError, match=message):
             sf2.requirements(**(given | change))
 
 
 def test_a_message_has_no_long_numbers():
-    with pytest.raises(ValueError, match="duration") as error:
+    with pytest.raises(ValueError, match="max_memory") as error:
         sf2.simulate(small(), sf2.source(0, 0, **SHOT), RECEIVERS, duration=1e300)
     assert len(str(error.value)) < 200
 
@@ -508,7 +507,8 @@ def test_samples_too_fast_for_the_mesh_are_an_error(function):
         # (however long the run is)
         for duration in (0.01, 0.5, 2.0):
             with pytest.raises(
-                ValueError, match=r"sources\[0\].source_time_function: the spec"
+                ValueError,
+                match=r"sources\[0\].source_time_function: .* got [\d.]+ of it; low",
             ):
                 go(small(), source, RECEIVERS, duration=duration)
 
@@ -521,7 +521,9 @@ def test_zeros_after_a_pulse_do_not_change_its_spectrum(more):
         600.0, 100.0, **SHOT,
         source_time_function=np.append(fast, np.zeros(more)), sampling_rate=100.0,
     )  # fmt: skip
-    with pytest.raises(ValueError, match=r"below 0\.1 of its peak, got 0\.25"):
+    with pytest.raises(
+        ValueError, match=r"less than 0\.1 of the peak .* got 0\.25 of it"
+    ):
         sf2.requirements(small(), source, RECEIVERS, duration=0.5)
 
 
@@ -539,7 +541,7 @@ def test_nothing_moves_before_the_first_sample():
 def test_samples_too_far_apart_are_an_error():
     source = samples(pulse(4.0), -0.5, 0.5, 99.0)
     with pytest.raises(
-        ValueError, match=r"sampling_rate: must be at least 10 .* \(100 Hz"
+        ValueError, match=r"a rate of at least 100 Hz, 10 times .* got 99 Hz"
     ):
         sf2.simulate(small(), source, RECEIVERS, duration=0.5)
 
@@ -600,7 +602,7 @@ def test_a_source_a_hair_above_a_boundary_is_in_the_upper_layer():
     assert np.abs(on - near).max() > 0.1 * np.abs(on).max()
 
 
-@pytest.mark.parametrize("x", [0.0, 5e5, 4.2e6])
+@pytest.mark.parametrize("x", [0.0, 5e5 + 0.1, 4.2e6 + 0.1])
 def test_a_cable_has_the_same_channels_everywhere(x):
     for length, spacing, gauge in (
         (20.1, 0.1, 1.0), (0.1, 0.1, 0.1), (1000.0, 1.0, 10.0), (33.3, 0.3, 0.9),
@@ -629,7 +631,7 @@ def _arguments() -> tuple[list, dict]:
     terms = np.array([[700.0, 0.0, 0, 0, 1.0], [900.0, -5.0, 1.0, 0, 0]])
     keys = {
         "quantity": "velocity", "sh": False, "dt": 1e-3, "every": 1,
-        "absorbing": [True, True, True, False],
+        "absorbing": [True, True, True, False], "band": [0.4, 40.0, 4.0],
     }  # fmt: skip
     return [*m._arrays(), sources, series, terms, np.array([0, 1, 2])], keys
 
@@ -637,7 +639,7 @@ def _arguments() -> tuple[list, dict]:
 def test_the_time_functions_are_not_copied():
     args, keys = _arguments()
     out = binding.simulate(*args, **keys, _debug_input_addresses=True)
-    series = args[7]
+    series = args[9]
     assert out["_input_addresses"]["series"] == series.__array_interface__["data"][0]
 
 
@@ -646,16 +648,18 @@ def test_the_time_functions_are_not_copied():
     [
         (0, np.zeros((2, 2)), "x: must have shape"),
         (2, np.zeros((8, 20)), "material: must have dtype int64"),
-        (3, np.ones(1), "vp, vs and density: must have the same length"),
-        (6, np.zeros((1, 9)), "sources: must have 10 columns"),
-        (7, np.zeros((2, 60)), "series: must be contiguous with a row"),
-        (7, np.full((1, 60), np.nan), "source time functions"),
-        (8, np.zeros((2, 4)), "terms: must have 5 columns"),
-        (9, np.array([0, 1, 5]), "offsets"),
+        (3, np.ones(1), "vp, vs, density, qp, qs: must have the same length"),
+        (8, np.zeros((1, 9)), "sources: must have 10 columns"),
+        (9, np.zeros((2, 60)), "series: must be contiguous with a row"),
+        (9, np.full((1, 60), np.nan), "source time functions"),
+        (10, np.zeros((2, 4)), "terms: must have 5 columns"),
+        (11, np.array([0, 1, 5]), "offsets"),
         ("quantity", "strain", "quantity: unknown"),
         ("every", 0, "every: must be positive"),
         ("dt", 1.0, "dt: must be at most"),
-        ("dt", 0.51 * small().check()["crossing_time"], "dt: must be at most"),
+        ("band", [2.0, 1.0, 1.5], "band high: must be above"),
+        ("band", [1.0, 2.0, 0.0], "reference frequency: "),
+        ("dt", 0.301 * small()._check()["crossing_time"], "dt: must be at most"),
     ],
 )
 def test_the_binding_checks_its_input(where, value, message):
@@ -671,9 +675,9 @@ def test_the_binding_checks_its_input(where, value, message):
 def test_the_binding_checks_points():
     mesh = small()._arrays()
     x, z = np.array([0.0, 600.0, 1300.0, np.nan]), np.array([0.0, -600.0, 0.0, 0.0])
-    assert binding.inside(*mesh, x, z).tolist() == [True, True, False, False]
+    assert binding.inside(*mesh, x, z, None).tolist() == [True, True, False, False]
     with pytest.raises(ValueError, match="px and pz: must have the same length"):
-        binding.inside(*mesh, x, z[:2])
+        binding.inside(*mesh, x, z[:2], None)
 
 
 _THREADS = """
@@ -705,3 +709,389 @@ def test_results_do_not_depend_on_the_threads():
     }  # fmt: skip
     assert len(digests) == 1
     assert len(digests.pop().split()) == 3
+
+
+def sea(**quality) -> sf2.Mesh:
+    model = pd.DataFrame(
+        {"depth": [0.0, 200.0], "vp": [1500.0, 3000.0], "vs": [0.0, 1700.0]}
+    ).assign(density=[1000.0, 2300.0], **quality)
+    return sf2.mesh(sf2.section(model, x=(0.0, 1500.0), bottom=800.0), max_frequency=10)
+
+
+def test_water():
+    mesh = sea()
+    # rows as high as the slowest wave of each layer needs
+    rows = -np.diff(-mesh.depth[:, 0])
+    assert rows[0] == 100.0 and rows[-1] == pytest.approx(600 / 6)
+    receivers = pd.DataFrame({"x": [900.0], "depth": [50.0]})
+    # an explosion is one along any azimuth
+    shot = sf2.source(500.0, 60.0, moment_tensor=[1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
+    keys = {"duration": 0.5, "quantity": "pressure"}
+    one, two = (
+        sf2.simulate(mesh, shot, receivers, azimuth=a, **keys) for a in (90, 37)
+    )
+    np.testing.assert_array_equal(one.data, two.data)
+    assert one.shape[0] == 1 and one.attrs["data_units"] == "Pa"
+    assert one.attrs["data_type"] == "pressure"
+    push = sf2.source(500.0, 60.0, force=[0.0, 0.0, 1.0])
+    for go in (sf2.simulate, sf2.requirements):
+        with pytest.raises(ValueError, match="only an explosion can act: moment_ten"):
+            go(mesh, push, receivers, **keys)
+        with pytest.raises(ValueError, match="depth = 500 m is in rock, and pressure"):
+            go(mesh, shot, receivers.assign(depth=500.0), **keys)
+    # on the sea floor the pressure is that of the water, the motion of the rock
+    floor = receivers.assign(depth=200.0)
+    assert sf2.simulate(mesh, shot, floor, **keys).data.any()
+    across = sf2.source(500.0, 500.0, force=[0.0, 1.0, 0.0])
+    assert sf2.simulate(mesh, across, floor, duration=0.5, waves="SH").data.any()
+    # a row of a picture there, a hair below in float32
+    deep = sf2.mesh(
+        sf2.section(
+            pd.DataFrame({"depth": [0.0, 200.1], "vp": [1500.0, 1800.0],
+                          "vs": [0.0, 900.0], "density": [1000.0, 2050.0]}),
+            x=(0.0, 1200.0), bottom=600.0),
+        max_frequency=10.0,
+    )  # fmt: skip
+    rows = np.array([20.0, 200.1, 210.0], dtype=np.float32)
+    points = sf2.grid([500.0, 600.0], rows)
+    picture = sf2.simulate(deep, shot, points, sampling_rate=50.0, **keys)
+    assert np.isnan(picture.data).any(axis=(0, 2)).tolist() == [False, True, True]
+    with pytest.raises(ValueError, match="SH waves have no pressure"):
+        sf2.simulate(
+            mesh,
+            sf2.source(500.0, 500.0, force=[0.0, 1.0, 0.0]),
+            receivers,
+            waves="SH",
+            **keys,
+        )
+
+
+def test_quality_factors():
+    lossy = sea(qp=[np.inf, 80.0], qs=[np.inf, 40.0])
+    assert lossy.materials["qs"].tolist() == [np.inf, 40.0]
+    assert lossy._check()["memory"] > sea()._check()["memory"]
+    receivers = pd.DataFrame({"x": [900.0], "depth": [500.0]})
+    push = sf2.source(500.0, 500.0, force=[0.0, 0.0, 1.0])
+    with pytest.raises(
+        ValueError, match=r"materials\[1\] \(vp 3000, .* to 124.5675 at"
+    ):
+        bad = sea(qp=[np.inf, 500.0], qs=[np.inf, 40.0])
+        sf2.requirements(bad, push, receivers, duration=0.5)
+    # SH waves know nothing of qp
+    across = sf2.source(500.0, 500.0, force=[0.0, 1.0, 0.0])
+    keys = {"duration": 0.5, "waves": "SH"}
+    alone = sf2.simulate(sea(qs=[np.inf, 40.0]), across, receivers, **keys)
+    both = sf2.simulate(lossy, across, receivers, **keys)
+    np.testing.assert_array_equal(alone.data, both.data)
+    with pytest.raises(ValueError, match=r"water \(vs = 0\) is not attenuated"):
+        sea(qp=[90.0, 80.0], qs=[np.inf, 40.0])
+    with pytest.raises(ValueError, match=r"water \(vs = 0\) is not attenuated"):
+        sf2.body([0, 1, 1], [0, 1, 2], vp=1500, vs=0, density=1000, qp=50.0)
+    with pytest.raises(ValueError, match="must be at least 5"):
+        bad = sea(qp=[np.inf, 0.5], qs=[np.inf, 0.5])
+        sf2.requirements(bad, push, receivers, duration=0.5)
+
+
+ROCK = velocity.layered_model(
+    [0.0, 300.0], [1800.0, 3000.0], [900.0, 1700.0], density=[1900.0, 2300.0]
+)
+KEYS = {"x": (0.0, 2000.0), "bottom": 1000.0}
+
+
+def line(*depth, x=(0.0, 1000.0, 2000.0)) -> pd.DataFrame:
+    return pd.DataFrame({"x": x, "depth": depth})
+
+
+def test_lines():
+    section = sf2.section(
+        ROCK, **KEYS, surface=line(0.0, -50.0, 0.0), interfaces={1: line(200, 300, 350)}
+    )
+    mesh = sf2.mesh(section, max_frequency=10.0)
+    np.testing.assert_allclose(mesh.surface([0.0, 500.0, 1000.0]), [0.0, -25.0, -50.0])
+    top = np.argmax(mesh.material[:, 0] == 1)
+    want = np.interp(mesh.x[0], [0.0, 1000.0, 2000.0], [200.0, 300.0, 350.0])
+    np.testing.assert_allclose(mesh.depth[top], want)
+
+
+@pytest.mark.parametrize(
+    ("more", "error", "message"),
+    [
+        ({"surface": [0.0, 1.0]}, TypeError, "surface: must be a table"),
+        (
+            {"surface": line(0, 0, 0, x=[0, 5, 5])},
+            ValueError,
+            "surface: x must increase",
+        ),
+        ({"surface": line(0, 0, 0, x=[0, 5, 9])}, ValueError, "surface: must reach"),
+        ({"surface": line(0, np.nan, 0)}, ValueError, "surface: must be at least two"),
+        (
+            {"interfaces": {0: line(0, 0, 0)}},
+            ValueError,
+            "numbers of layers from 1 to 1",
+        ),
+        ({"interfaces": {1: line(100, -1, 9)}}, ValueError, "layer 0 must have some"),
+        (
+            {"interfaces": {1: line(100, 999, 1001)}},
+            ValueError,
+            "bottom: must be below",
+        ),
+        ({"bodies": [1.0]}, TypeError, r"bodies: must be a sequence of body\(\)"),
+    ],
+)
+def test_bad_lines(more, error, message):
+    with pytest.raises(error, match=message):
+        sf2.section(ROCK, **KEYS, **more)
+
+
+@pytest.mark.parametrize(
+    ("x", "depth", "more", "message"),
+    [
+        ([0, 1], [0, 1], {}, "at least three points"),
+        ([0, 1, 2], [0, 1, np.inf], {}, "must be finite"),
+        ([0, 1, 1], [0, 1, 1], {}, "neighbouring points"),
+        ([0, 1, 1], [0, 1, 2], {"vp": 3000.0}, "give all of them, or none"),
+        ([0, 1, 1], [0, 1, 2], {"qp": 30.0}, "a cavity has none"),
+        (
+            [0, 1, 1],
+            [0, 1, 2],
+            {"vp": 1e3, "vs": 1.1e3, "density": 1e3},
+            "smaller than",
+        ),
+    ],
+)
+def test_bad_bodies(x, depth, more, message):
+    with pytest.raises(ValueError, match=message):
+        sf2.body(x, depth, **more)
+
+
+SOIL = {"vp": 1500.0, "vs": 800.0, "density": 1800.0}
+
+
+def area(mesh, material) -> float:
+    c = np.array([mesh.x, mesh.depth])
+    one, two = c[:, 1:, 1:] - c[:, :-1, :-1], c[:, 1:, :-1] - c[:, :-1, 1:]
+    return float(
+        0.5 * np.abs(one[0] * two[1] - one[1] * two[0])[mesh.material == material].sum()
+    )
+
+
+def test_a_mesh_is_one_line_of_text():
+    assert repr(small()) == "<Mesh of 20 x 8 elements, up to 10 Hz>"
+
+
+def test_a_box_is_met_exactly():
+    box = sf2.body([610, 1170, 1170, 610], [410, 410, 730, 730], **SOIL)
+    mesh = sf2.mesh(sf2.section(ROCK, **KEYS, bodies=[box]), max_frequency=10.0)
+    assert area(mesh, 2) == pytest.approx(560 * 320, rel=1e-9)
+    # no element is so slim that the steps get much shorter
+    flat = sf2.mesh(sf2.section(ROCK, **KEYS), max_frequency=10.0)
+    assert mesh._check()["crossing_time"] > 0.2 * flat._check()["crossing_time"]
+
+
+def test_a_box_across_an_uneven_layer_is_met_exactly():
+    line = pd.DataFrame({"x": [0.0, 2000.0], "depth": [240.0, 360.0]})
+    box = sf2.body([600, 1200, 1200, 600], [190, 190, 530, 530], **SOIL)
+    section = sf2.section(ROCK, **KEYS, interfaces={1: line}, bodies=[box])
+    mesh = sf2.mesh(section, max_frequency=10.0)
+    assert area(mesh, 2) == pytest.approx(600 * 340, rel=1e-9)
+
+
+def test_bodies():
+    around = np.linspace(0, 2 * np.pi, 50, endpoint=False)
+    basin = sf2.body([300, 700, 1200, 1700], [-40, 240, 200, -40], **SOIL, qp=50.0)
+    tunnel = sf2.body(900 + 60 * np.cos(around), 110 + 60 * np.sin(around))
+    water = sf2.body([1400, 1900, 1900, 1400], [500, 500, 800, 800], vp=1500, vs=0,
+                     density=1000)  # fmt: skip
+    section = sf2.section(ROCK, **KEYS, bodies=[basin, tunnel, water])
+    mesh = sf2.mesh(section, max_frequency=10.0)
+    assert mesh.materials["vs"].tolist() == [900.0, 1700.0, 800.0, 0.0]
+    assert mesh.materials["qp"].tolist() == [np.inf, np.inf, 50.0, np.inf]
+    assert area(mesh, -1) == pytest.approx(np.pi * 60**2, rel=0.05)
+    assert area(mesh, 3) == pytest.approx(500 * 300, rel=0.01)
+    # the section's own sides and lines stay
+    np.testing.assert_array_equal(mesh.depth[0], 0.0)
+    np.testing.assert_array_equal(mesh.x[:, 0], 0.0)
+    np.testing.assert_array_equal(mesh.depth[-1], 1000.0)
+    receivers = pd.DataFrame({"x": [900.0], "depth": 0.0})
+    shot = sf2.source(1000.0, 400.0, **SHOT)
+    assert np.abs(sf2.simulate(mesh, shot, receivers, duration=0.4).data).max() > 0
+    with pytest.raises(ValueError, match="not inside the mesh"):
+        sf2.simulate(mesh, shot, receivers.assign(depth=110.0), duration=0.1)
+
+
+def test_interfaces_are_numbered():
+    with pytest.raises(TypeError, match=r"such as \{1: table\}, got list"):
+        sf2.section(ROCK, **KEYS, interfaces=[line(200, 300, 350)])
+
+
+def test_a_body_touches_only_what_its_outline_does():
+    """A tunnel does not come out as a trench, nor two tunnels as one."""
+
+    def cavity(left, right, top, bottom):
+        return sf2.body([left, right, right, left], [top, top, bottom, bottom])
+
+    def cut(*bodies, per=1.5):
+        section = sf2.section(ROCK, x=(0.0, 200.0), bottom=350.0, bodies=bodies)
+        return sf2.mesh(section, max_frequency=60.0, elements_per_wavelength=per)
+
+    shallow = cavity(90.0, 110.0, 4.0, 14.0)
+    with pytest.raises(ValueError, match=r"bodies\[0\]: would touch the surface"):
+        cut(shallow)
+    assert area(cut(shallow, per=3.0), -1) == pytest.approx(200.0, rel=1e-6)
+    one, two = cavity(50.0, 90.0, 40.0, 80.0), cavity(93.0, 130.0, 40.0, 80.0)
+    with pytest.raises(ValueError, match=r"bodies\[1\]: would touch bodies\[0\]"):
+        cut(one, two)
+    # a dipping bed of 0.8 m, which a block would make 8 m thick
+    hard = {"vp": 3000.0, "vs": 1600.0, "density": 2400.0}
+    bed = sf2.body([50, 150, 150, 50], [20, 40, 40.8, 20.8], **hard)
+    with pytest.raises(ValueError, match="holds the middle of no element"):
+        cut(bed)
+    # those that share a wall may
+    side = cavity(90.0, 130.0, 40.0, 80.0)
+    assert area(cut(one, side), -1) == pytest.approx(3200.0, rel=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("x", "depth", "off"),
+    [
+        ([600, 1400, 1000], [300, 300, 700], 0.1),  # three sides
+        # thinner than an element, so that it comes out thicker
+        ([1350, 830, 820, 1030], [650, 680, 630, 620], 0.5),
+    ],
+)
+def test_bodies_that_no_block_fits(x, depth, off):
+    section = sf2.section(ROCK, **KEYS, bodies=[sf2.body(x, depth, **SOIL)])
+    mesh = sf2.mesh(section, max_frequency=10.0)
+    want = 0.5 * abs(np.dot(x, np.roll(depth, -1)) - np.dot(depth, np.roll(x, -1)))
+    assert area(mesh, 2) == pytest.approx(want, rel=off)
+
+
+def test_a_slanted_dyke():
+    """Along the diagonal of the elements, which no block fits."""
+    dyke = sf2.body([500, 620, 1400, 1280], [900, 900, 350, 350], **SOIL)
+    section = sf2.section(ROCK, **KEYS, bodies=[dyke])
+    mesh = sf2.mesh(section, max_frequency=10.0)
+    assert area(mesh, 2) == pytest.approx(120 * 550, rel=0.1)
+    # smaller than an element, and beside the section
+    speck = sf2.body([700, 701, 701], [150, 150, 151], **SOIL)
+    square = sf2.body([700, 701, 701, 700], [150, 150, 151, 151], **SOIL)
+    outside = sf2.body([3000, 3100, 3100], [150, 150, 250], **SOIL)
+    for lost in (speck, square, outside):
+        section = sf2.section(ROCK, **KEYS, bodies=[dyke, lost])
+        with pytest.raises(ValueError, match=r"bodies\[1\]: holds the middle of no"):
+            sf2.mesh(section, max_frequency=10.0)
+
+
+def test_pictures():
+    mesh = sea()
+    x, depth = np.array([500.0, 700.0, 900.0]), np.array([-10.0, 100.0, 250.0, 400.0])
+    push = sf2.source(600.0, 100.0, **SHOT)
+    keys = {"duration": 0.4, "sampling_rate": 5.0}
+    needs = sf2.requirements(mesh, push, sf2.grid(x, depth, component="Z"), **keys)
+    assert needs["traces"] == 12
+    at = [(a, b) for b in depth[1:] for a in x]
+    receivers = pd.DataFrame(at, columns=["x", "depth"])
+    records = sf2.simulate(mesh, push, receivers, duration=0.4, sampling_rate=100.0)
+    for k, component in enumerate("ZX"):
+        points = sf2.grid(x, depth, component=component)
+        pictures = sf2.simulate(mesh, push, points, **keys)
+        assert pictures.dims == ("time", "depth", "distance")
+        assert pictures.shape == (needs["samples"], 4, 3)
+        np.testing.assert_array_equal(pictures.get_array("distance"), x)
+        np.testing.assert_array_equal(pictures.get_array("depth"), depth)
+        assert np.isnan(pictures.data[:, 0]).all()  # above the sea
+        # from time 0 on every 20th sample of the records
+        want = records.data[k::2, records.shape[1] - 41 :: 20]
+        got = pictures.data[-3:, 1:].reshape(3, 9).T
+        np.testing.assert_allclose(got, want, rtol=0, atol=2e-3 * np.abs(want).max())
+    # of pressure those in the water
+    pressure = sf2.simulate(mesh, push, sf2.grid(x, depth), quantity="pressure", **keys)
+    dry = np.isnan(pressure.data).all(axis=(0, 2))
+    np.testing.assert_array_equal(dry, depth != 100.0)
+    rock = sf2.simulate(small(), push, sf2.grid(x, depth), quantity="pressure", **keys)
+    assert np.isnan(rock.data).all()
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"x": []}, "x: must be finite numbers that increase"),
+        ({"depth": [1.0, 1.0]}, "depth: must be finite numbers that increase"),
+        ({"depth": [1.0, np.nan]}, "depth: must be finite"),
+        ({"component": "N"}, "component: must be 'Z', 'X' or 'Y'"),
+    ],
+)
+def test_bad_grids(change, message):
+    with pytest.raises(ValueError, match=message):
+        sf2.grid(**({"x": [1.0, 2.0], "depth": [1.0, 2.0]} | change))
+
+
+def test_the_component_must_fit():
+    across = sf2.grid([700.0], [100.0], component="Y")
+    push = sf2.source(600.0, 100.0, **SHOT)
+    with pytest.raises(ValueError, match="component: must be 'Z' or 'X' for the"):
+        sf2.requirements(small(), push, across, duration=0.1, sampling_rate=5.0)
+    with pytest.raises(ValueError, match="sampling_rate: give the pictures per second"):
+        sf2.requirements(small(), push, across, duration=0.1)
+    with pytest.raises(ValueError, match="component: must be None for the pressure"):
+        keys = {"duration": 0.1, "sampling_rate": 5.0, "quantity": "pressure"}
+        sf2.requirements(small(), push, across, **keys)
+
+
+def test_a_cable_must_not_cross_a_valley():
+    valley = line(0.0, 200.0, 0.0)
+    mesh = sf2.mesh(sf2.section(ROCK, **KEYS, surface=valley), max_frequency=10.0)
+    push = sf2.source(700.0, 400.0, **SHOT)
+    keys = {"spacing": 100.0, "gauge_length": 100.0}
+    with pytest.raises(
+        ValueError, match="the cable: x = 1000, depth = 1 m is not inside"
+    ):
+        over = sf2.cable([0.0, 2000.0], 1.0, **keys)
+        sf2.requirements(mesh, push, over, duration=0.1)
+    # also where only 4 m of it are in the air, between two channels
+    dent = pd.DataFrame({"x": [0, 80, 100, 120, 200], "depth": [0, 0, 5, 0, 0]})
+    rock = velocity.layered_model([0.0], [1800.0], [900.0], density=[2050.0])
+    dented = sf2.mesh(
+        sf2.section(rock, x=(0.0, 200.0), bottom=100.0, surface=dent),
+        max_frequency=28.0,
+    )
+    shot = sf2.source(40.0, 1.0, force=[0.0, 0.0, -1e4])
+    level = [
+        sf2.cable([2.5, 197.5], d, spacing=10.0, gauge_length=15.0) for d in (4.5, 5.0)
+    ]
+    with pytest.raises(ValueError, match=r"the cable: x = 100, depth = 4\.5 m is not"):
+        sf2.requirements(dented, shot, level[0], duration=0.1)
+    sf2.requirements(dented, shot, level[1], duration=0.1)
+    # and in what is left over after its last gauge
+    end = sf2.cable([5.0, 65.0, 68.0], [0.0, 0.0, 1.0], spacing=10.0, gauge_length=10.0)
+    sf2.requirements(dented, shot, end, duration=0.1)
+    end = sf2.cable(
+        [5.0, 65.0, 68.0], [0.0, 0.0, -1.0], spacing=10.0, gauge_length=10.0
+    )
+    with pytest.raises(ValueError, match="the cable: x = 6"):
+        sf2.requirements(dented, shot, end, duration=0.1)
+    along = sf2.cable(mesh.x[0], mesh.depth[0], **keys)
+    patch = sf2.simulate(mesh, push, along, duration=0.1)
+    assert np.isfinite(patch.data).all()
+
+
+@pytest.mark.parametrize("per", [1.0, 1.2, 1.5, 2.0, 2.5])
+def test_a_wall_between_uneven_layers_keeps_its_corners(per):
+    top, base = line(400, 300, 350), line(700, 750, 600)
+    ends = np.array([900.0, 1300.0])
+    upper, lower = (np.interp(ends, t["x"], t["depth"]) for t in (top, base))
+    x = [900.0, 1000.0, 1300.0, 1300.0, 1000.0, 900.0]
+    depth = [upper[0], 300.0, upper[1], lower[1], 750.0, lower[0]]
+    wall = sf2.body(x, depth, vp=2200.0, vs=1200.0, density=2100.0)
+    layers = pd.DataFrame(
+        {"depth": [0, 350, 700], "vp": [2500, 1500, 3000], "vs": [1400, 0, 1700]}
+    ).assign(density=[2200, 1000, 2700])
+    section = sf2.section(layers, **KEYS, interfaces={1: top, 2: base}, bodies=[wall])
+    mesh = sf2.mesh(section, max_frequency=20.0, elements_per_wavelength=per)
+    rows, columns = np.nonzero(mesh.material == 3)
+    left, right = columns.min(), columns.max() + 1
+    above, below = rows.min(), rows.max() + 1
+    assert (mesh.material[above:below, left:right] == 3).all()
+    for got, want in ((above, upper), (below, lower)):
+        np.testing.assert_allclose(mesh.x[got, [left, right]], ends, atol=0.1)
+        np.testing.assert_allclose(mesh.depth[got, [left, right]], want, atol=0.1)

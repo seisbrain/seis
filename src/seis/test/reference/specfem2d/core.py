@@ -27,11 +27,8 @@ NGNOD = 4
 setup_with_binary_database = 0
 MODEL = default
 SAVE_MODEL = default
-ATTENUATION_VISCOELASTIC = .false.
-ATTENUATION_VISCOACOUSTIC = .false.
 N_SLS = 3
-ATTENUATION_f0_REFERENCE = 1.d0
-READ_VELOCITIES_AT_f0 = .false.
+READ_VELOCITIES_AT_f0 = .true.
 USE_SOLVOPT = .false.
 ATTENUATION_PORO_FLUID_PART = .false.
 Q0_poroelastic = 1
@@ -128,7 +125,7 @@ GPU_MODE = .false.
 #: Numbers of the sides of an element, and the corners along them (numbered
 #: from the bottom left anticlockwise).
 _SIDES = {"bottom": (1, 0, 1), "right": (2, 1, 2), "top": (3, 3, 2), "left": (4, 0, 3)}
-_SEISMOTYPE = {"displacement": 1, "velocity": 2, "acceleration": 3}
+_SEISMOTYPE = {"displacement": 1, "velocity": 2, "acceleration": 3, "pressure": 4}
 
 
 def _f(value: float) -> str:
@@ -136,9 +133,24 @@ def _f(value: float) -> str:
     return f"{value:.17e}".replace("e", "d")
 
 
+def _yes(value) -> str:
+    return ".true." if value else ".false."
+
+
 def _table(path: Path, rows) -> None:
     lines = [" ".join(map(str, row)) for row in rows]
     path.write_text("\n".join([str(len(lines)), *lines]) + "\n")
+
+
+def _quality(m) -> str:
+    """The quality factors of the bulk (in a section, that of lambda + mu)
+    and of the shear modulus of a material; 9999 is none."""
+    if m.vs == 0:
+        bulk, shear = m.qp, math.inf
+    else:
+        loss = (m.vp**2 / m.qp - m.vs**2 / m.qs) / (m.vp**2 - m.vs**2)
+        bulk, shear = 1 / loss if loss > 1e-12 else math.inf, m.qs
+    return " ".join(_f(q) if math.isfinite(q) else "9999" for q in (bulk, shear))
 
 
 def write_mesh(mesh, absorbing, directory) -> list[str]:
@@ -198,7 +210,7 @@ def write_mesh(mesh, absorbing, directory) -> list[str]:
     for name, table in rows.items():
         _table(directory / name, table)
     return [
-        f"{k + 1} 1 {_f(m.density)} {_f(m.vp)} {_f(m.vs)} 0 0 9999 9999 0 0 0 0 0 0"
+        f"{k + 1} 1 {_f(m.density)} {_f(m.vp)} {_f(m.vs)} 0 0 {_quality(m)} 0 0 0 0 0 0"
         for k, m in enumerate(mesh.materials.itertuples())
     ]
 
@@ -233,7 +245,7 @@ def seismograms(
     sources : list of dict
         ``x`` and ``depth`` (m) and ``force``, the parts along x and up (N/m;
         for SH waves one number, across the section), or ``moment``, the
-        parts xx, zz and xz (N·m/m).
+        parts xx, zz and xz (N·m/m), or in a fluid ``explosion`` (N·m/m).
     x, depth : array_like
         Positions of the receivers (m).
     frequency : float
@@ -247,7 +259,8 @@ def seismograms(
     waves : str, default "P-SV"
         ``"P-SV"`` or ``"SH"``.
     quantity : str, default "displacement"
-        Or ``"velocity"`` or ``"acceleration"``.
+        Or ``"velocity"``, ``"acceleration"`` or ``"pressure"`` (which the
+        original gives in solids too).
     absorbing : sequence of str
         The absorbing edges.
     workdir : path-like, optional
@@ -258,7 +271,7 @@ def seismograms(
     Returns
     -------
     dict of numpy.ndarray
-        ``x`` and ``z`` (up), or ``y``, each ``(receiver, step)``.
+        ``x`` and ``z`` (up), or ``y``, or ``p``, each ``(receiver, step)``.
     """
     sh = waves == "SH"
     with working_directory(workdir) as wd:
@@ -267,6 +280,8 @@ def seismograms(
         data.mkdir(parents=True, exist_ok=True)
         (wd / "OUTPUT_FILES").mkdir(exist_ok=True)
         materials = write_mesh(mesh, absorbing, data)
+        solid = mesh.materials["vs"].to_numpy() > 0
+        lossy = np.isfinite(mesh.materials[["qp", "qs"]].to_numpy()).any(axis=1)
         settings = {
             "NSTEP": n_steps,
             "DT": _f(step),
@@ -275,15 +290,21 @@ def seismograms(
             "seismotype": _SEISMOTYPE[quantity],
             "NTSTEP_BETWEEN_OUTPUT_SEISMOS": n_steps,
             "USER_T0": _f(lead),
+            "ATTENUATION_VISCOELASTIC": _yes(lossy[solid].any()),
+            "ATTENUATION_VISCOACOUSTIC": _yes(lossy[~solid].any()),
+            "ATTENUATION_f0_REFERENCE": _f(frequency),
             "nbmodels": len(materials),
         }
         text = _PARAMETERS + "".join(f"{k} = {v}\n" for k, v in settings.items())
         (data / "Par_file").write_text(text + "\n".join(materials) + "\n")
         blocks = []
         for s in sources:
-            force = "force" in s
+            force = "moment" not in s
             fx, fz = (0.0, -s["force"]) if sh and force else s.get("force", (0.0, 0.0))
             size = math.hypot(fx, fz) * (np.sign(s["force"]) if sh and force else 1.0)
+            if "explosion" in s:
+                # its potential is the pressure's with the other sign
+                size = -s["explosion"]
             xx, zz, xz = s.get("moment", (0.0, 0.0, 0.0))
             blocks.append(
                 {
@@ -316,12 +337,17 @@ def seismograms(
             )
         )
         for program in ("xmeshfem2D", "xspecfem2D"):
-            run_program(program, cwd=wd, timeout=timeout, env={"OMP_NUM_THREADS": "1"})
+            done = run_program(
+                program, cwd=wd, timeout=timeout, env={"OMP_NUM_THREADS": "1"}
+            )
         out = {}
-        for name in ("y",) if sh else ("x", "z"):
+        names = ("p",) if quantity == "pressure" else ("y",) if sh else ("x", "z")
+        for name in names:
             files = sorted((wd / "OUTPUT_FILES").glob(f"U{name}_file_double*.bin"))
             if len(files) != 1:
-                missing = f"it wrote no U{name}_file_double*.bin"
-                raise ProgramError("xspecfem2D", 0, "", missing)
+                # (it ends with exit code 0 where it refuses a run)
+                raise ProgramError(
+                    "xspecfem2D", done.returncode, done.stdout, done.stderr
+                )
             out[name] = np.fromfile(files[0]).reshape(len(x), -1)
         return out

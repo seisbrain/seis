@@ -415,6 +415,26 @@ class TestChunk:
         (joined,) = seis.Spool(parts).chunk(distance=None)
         assert joined.get_array("station").to_pylist() == ["ANMO"] * 2 + ["COLA"] * 2
 
+    def test_overlap_along_another_dimension_than_time_is_refused(self):
+        """Regression (#204): of the spectra of several events, which count
+        from 0 in each patch, only those of the first were kept."""
+
+        def spectra(first, last, highest=4.0):
+            rows = np.arange(first, last + 1)
+            coords = {"spectrum": rows, "frequency": [1.0, 2.0, highest]}
+            data = np.repeat(rows[:, None], 3, 1)
+            return seis.Patch(data, coords, ("spectrum", "frequency"))
+
+        # rows at other frequencies do not overlap
+        parts = [spectra(0, 3), spectra(0, 2, 5.0), spectra(4, 6), spectra(3, 4, 5.0)]
+        whole = [spectra(0, 6), spectra(0, 4, 5.0)]
+        assert seis.Spool(parts).chunk(spectrum=None) == seis.Spool(whole)
+        spool = seis.Spool([*parts, spectra(6, 9)])
+        match = r"spectrum: the patch from 6 to 9 overlaps .*concatenate\(spectrum=None"
+        for length in (None, 2):
+            with pytest.raises(ValueError, match=match):
+                spool.chunk(spectrum=length)
+
     def test_gaps_stay(self):
         spool = seis.Spool(hours(0, 100, 250)).chunk(time=...)
         assert [p.shape for p in spool] == [(2, 200), (2, 100)]

@@ -7,7 +7,7 @@ use pyo3::exceptions::PyBaseException;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use super::join::{by_channel, by_dtype};
+use super::join::{by_channel, by_dtype, no_overlap};
 use super::process::{PyStep, amount, choice, count};
 use super::values::{self, raised, retold};
 use super::write::{PyWriter, unwritten};
@@ -361,6 +361,9 @@ impl PySpool {
             };
             let (mut joined, mut short) = (vec![], None);
             for patches in groups {
+                if dim != "time" {
+                    no_overlap(&patches, dim, conflict).map_err(raised)?;
+                }
                 // (a sample that comes this little before a window is its first, so
                 // that a clock some microseconds ahead cuts no other windows)
                 let early = match align && dim == "time" {

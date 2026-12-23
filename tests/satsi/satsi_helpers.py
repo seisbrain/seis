@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from seis._seis import common
+from seis._seis import satsi as _satsi
 from shared import Draws
 
 from seis.core import EventTables
@@ -129,6 +130,11 @@ def tables(strike, dip, rake, **columns) -> EventTables:
         events=pd.DataFrame({"event_id": ids}),
         focal_mechanisms=pd.DataFrame(rows | columns),
     )
+
+
+def stress(strike, dip, rake, **params) -> dict:
+    """The stress of arrays, with the ``planes`` and the ``samples``."""
+    return _satsi.stress_tensor(strike, dip, rake, samples=True, **params)
 
 
 def turned(axes, degrees):

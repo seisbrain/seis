@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from satsi_helpers import apart, directions, mechanisms, random_axes, tables
+from satsi_helpers import stress as stress_of
 
 import seis.source.satsi as satsi
 from seis import core
@@ -64,7 +65,7 @@ def test_the_stress_and_the_planes(group):
     assert planes["focal_mechanism_id"][3] == "mechanism/3"
     np.testing.assert_array_equal(planes["strike"], given[0])
     # the numbers of the arrays
-    out = satsi.stress_tensor_arrays(*given, n_bootstrap=200)
+    out = stress_of(*given, n_bootstrap=200)
     assert set(out) - set(stress) == {"planes", "samples"}
     assert all(np.array_equal(stress[k], out[k]) for k in STRESS)
 
@@ -89,9 +90,7 @@ def test_the_preferred_plane_is_the_one_given(group):
         given, fault_plane_probability=1.0, n_bootstrap=0
     )
     second = given.focal_mechanisms[["strike_2", "dip_2", "rake_2"]].to_numpy().T
-    want = satsi.stress_tensor_arrays(
-        *second.copy(), fault_plane_probability=1.0, n_bootstrap=0
-    )
+    want = stress_of(*second.copy(), fault_plane_probability=1.0, n_bootstrap=0)
     assert (planes["fault_plane"] == 2).all()
     np.testing.assert_array_equal(planes["dip"], second[1])
     assert stress["phi"] == want["phi"]
@@ -121,17 +120,16 @@ def test_one_mechanism_per_event(group):
 
 def test_hash_mechanisms():
     """What HASH returns goes in as it is. The example's events share one
-    mechanism, so they are too alike to determine a stress well."""
+    mechanism, which the spread of the planes tells."""
     import seis.locate.hypoinverse as hypo
     import seis.source.hash as hash
     from seis import examples
-    from seis.warnings import PoorFitWarning
 
     ex = examples.load()
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
     found = hash.focal_mechanisms(located, ex.inventory, ex.model)
-    with pytest.warns(PoorFitWarning, match="alike"):
-        stress, planes = satsi.stress_tensor(found, n_bootstrap=10)
+    stress, planes = satsi.stress_tensor(found, n_bootstrap=10)
+    assert stress["plane_spread"] < 18
     assert stress["n_mechanisms"] == len(planes) == len(found.events)
 
 
@@ -144,3 +142,19 @@ def test_errors_come_before_the_catalog_is_read(group):
         satsi.stress_tensor(None, fault_plane_probability=[0.5, 1.0])
     with pytest.raises(ValueError, match="the 2 mechanisms do not determine"):
         satsi.stress_tensor(tables(*(x[:2] for x in group[1])))
+
+
+def test_the_choice_of_the_planes(group):
+    """The settings weigh the planes only with ``choose_planes``."""
+    given = tables(*group[1])
+    options = dict(choose_planes=True, n_bootstrap=0)
+    _, planes = satsi.stress_tensor(given, **options)
+    assert planes["probability"].nunique() > 10
+    _, same = satsi.stress_tensor(given, **options, settings=dict(satsi.SETTINGS))
+    pd.testing.assert_frame_equal(planes, same)
+    _, other = satsi.stress_tensor(given, **options, settings={"friction": [0.1]})
+    assert (planes["probability"] != other["probability"]).any()
+    with pytest.raises(ValueError, match=r"friction.*choose_planes False"):
+        satsi.stress_tensor(given, settings={"friction": [0.6]})
+    with pytest.raises(ValueError, match="instability_weight, friction"):
+        satsi.stress_tensor(given, choose_planes=True, settings={"seed": 1})

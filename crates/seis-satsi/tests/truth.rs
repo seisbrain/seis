@@ -18,7 +18,8 @@ struct Group {
     strike: Array1<f64>,
     dip: Array1<f64>,
     rake: Array1<f64>,
-    probability: Array1<f64>,
+    /// Of the plane given, for all.
+    probability: f64,
     swapped: Vec<bool>,
 }
 
@@ -28,7 +29,7 @@ impl Group {
             strike: planes.iter().map(|p| p.0).collect(),
             dip: planes.iter().map(|p| p.1).collect(),
             rake: planes.iter().map(|p| p.2).collect(),
-            probability: Array1::from_elem(planes.len(), probability),
+            probability,
             swapped: vec![false; planes.len()],
         }
     }
@@ -38,12 +39,18 @@ impl Group {
             strike: self.strike.view(),
             dip: self.dip.view(),
             rake: self.rake.view(),
-            fault_plane_probability: Some(self.probability.view()),
+        }
+    }
+
+    fn params(&self, params: &Params) -> Params {
+        Params {
+            fault_plane_probability: self.probability,
+            ..params.clone()
         }
     }
 
     fn run(&self, params: &Params) -> Output {
-        run(&self.view(), params).unwrap()
+        run(&self.view(), &self.params(params)).unwrap()
     }
 }
 
@@ -172,6 +179,7 @@ fn iterations_find_the_fault_planes() {
         for seed in 0..20 {
             let group = faults_of(seed, &truth, 100, 5.0, 0.9, true);
             let out = group.run(&Params {
+                choose_planes: true,
                 n_iterations,
                 ..params(200)
             });
@@ -200,6 +208,7 @@ fn iterations_find_the_fault_planes() {
 fn threads_change_nothing_and_the_seed_does() {
     let group = faults(&oblique(0.4), 30, 10.0, 0.0, true);
     let params = Params {
+        choose_planes: true,
         n_iterations: 3,
         ..params(64)
     };
@@ -311,7 +320,7 @@ fn invalid_input_is_an_error() {
             strike: good.strike.clone(),
             dip: good.dip.clone(),
             rake: good.rake.clone(),
-            probability: good.probability.clone(),
+            probability: good.probability,
             swapped: Vec::new(),
         };
         let mut p = params(5);
@@ -319,19 +328,14 @@ fn invalid_input_is_an_error() {
         run(&group.view(), &p).unwrap_err().to_string()
     };
     type Change<'a> = &'a dyn Fn(&mut Group, &mut Params);
-    let cases: [(Change, &str); 15] = [
+    let cases: [(Change, &str); 13] = [
         (&|g, _| g.strike[2] = f64::NAN, "strike[2]"),
         (&|g, _| g.dip[1] = 91.0, "dip[1]"),
         (&|g, _| g.rake[0] = f64::INFINITY, "rake[0]"),
-        (&|g, _| g.probability[3] = 1.5, "fault_plane_probability[3]"),
         (&|g, _| g.dip = Array1::zeros(3), "dip: must have length 10"),
         (
             &|g, _| g.rake = Array1::zeros(3),
             "rake: must have length 10",
-        ),
-        (
-            &|g, _| g.probability = Array1::zeros(3),
-            "fault_plane_probability: must have length 10",
         ),
         (
             &|_, p| p.fault_plane_probability = 1.5,
@@ -374,7 +378,7 @@ impl Row {
                 strike: join(|g| &g.strike),
                 dip: join(|g| &g.dip),
                 rake: join(|g| &g.rake),
-                probability: join(|g| &g.probability),
+                probability: groups[0].probability,
                 swapped: Vec::new(),
             },
             group: sizes.iter().enumerate().flat_map(number).collect(),
@@ -406,7 +410,8 @@ impl Row {
             n_groups: self.neighbors.nrows() + 1,
             neighbors,
         };
-        run_field(&self.all.view(), &groups, damping, params)
+        let params = self.all.params(params);
+        run_field(&self.all.view(), &groups, damping, &params)
     }
 }
 
@@ -453,12 +458,7 @@ fn the_order_changes_nothing() {
     };
     let mut back = row();
     let all = &mut back.all;
-    for column in [
-        &mut all.strike,
-        &mut all.dip,
-        &mut all.rake,
-        &mut all.probability,
-    ] {
+    for column in [&mut all.strike, &mut all.dip, &mut all.rake] {
         column.invert_axis(ndarray::Axis(0));
     }
     let [one, other] = [row(), back].map(|row| row.run(Some(1.0), &params(0)));
@@ -568,9 +568,6 @@ fn few_mechanisms_need_neighbours() {
     assert!(
         misfits[..42].iter().all(|a| a.is_finite()) && misfits[42..].iter().all(|a| a.is_nan())
     );
-    let shared = &out.shared_condition_number;
-    assert!(shared[0] < 3.0 && shared[1] == shared[0], "{shared:?}");
-    assert!(shared[2] > 3.0, "{shared:?}");
 }
 
 /// Neighbours none of which has a mechanism change nothing, whatever the
@@ -703,6 +700,7 @@ fn threads_and_the_order_of_neighbours_change_nothing() {
     let groups = |g: u64| faults_of(g, &turned(0.4, 20.0 * g as f64), 10, 5.0, 0.8, true);
     let row = Row::new((0..5).map(groups).collect());
     let params = Params {
+        choose_planes: true,
         n_iterations: 3,
         ..params(40)
     };
@@ -720,7 +718,7 @@ fn threads_and_the_order_of_neighbours_change_nothing() {
     let first = row.run(
         None,
         &Params {
-            n_iterations: 0,
+            choose_planes: false,
             ..params.clone()
         },
     );
@@ -828,8 +826,6 @@ fn digest(out: &FieldOutput) -> u64 {
     for column in [&p.strike, &p.dip, &p.rake, &p.probability, &p.misfit_angle] {
         h.f64s(column);
     }
-    h.f64s(&out.shared_condition_number);
-    h.f64s(&out.shared_plane_spread);
     h.f64s(&[out.damping]);
     h.finish()
 }
@@ -866,6 +862,7 @@ fn golden_fields() {
         };
         let row = Row::new((0..n).map(one).collect());
         let params = Params {
+            choose_planes: true,
             n_iterations: 1,
             ..params(8)
         };

@@ -40,6 +40,7 @@ fuzz_target!(|data: &[u8]| {
         fault_plane_probability: b.f64(0.0, 1.0),
         n_bootstrap: b.below(5),
         seed: u64::from(b.u8()),
+        choose_planes: b.bool(),
         n_iterations: b.below(3),
         ..Params::default()
     };
@@ -47,7 +48,6 @@ fuzz_target!(|data: &[u8]| {
         strike: strike.view(),
         dip: dip.view(),
         rake: rake.view(),
-        fault_plane_probability: None,
     };
     let groups = Groups {
         group: group.view(),

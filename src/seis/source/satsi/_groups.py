@@ -130,16 +130,13 @@ def cells(
     horizontal_spacing,
     depth_breaks,
     time_breaks,
-    *,
-    damp_time: bool,
 ) -> Groups:
     """
     The cells of a grid that the preferred origins of ``events`` are in:
     squares of ``horizontal_spacing`` (m), layers between ``depth_breaks`` (m)
     and times between ``time_breaks``; None does not divide the events. Cells
-    that share a side are neighbours, those of different times only with
-    ``damp_time``. Events without the coordinates it takes are left out with a
-    warning.
+    of one time that share a side are neighbours. Events without the coordinates
+    it takes are left out with a warning.
     """
     spacing = horizontal_spacing
     if spacing is not None:
@@ -190,8 +187,7 @@ def cells(
         for name, values in direction.columns.items():
             table[name] = values[index.ravel()]
     pairs = [np.empty((0, 2), dtype=np.int64)]
-    apart = time_breaks is not None and not damp_time
-    for axis in range(len(shape) - apart):  # (time is the last)
+    for axis in range(len(shape) - (time_breaks is not None)):  # (time is the last)
         along = np.moveaxis(number, axis, 0)
         pairs.append(np.stack([along[:-1].ravel(), along[1:].ravel()], axis=1))
     return Groups(row, table, _pairs(np.concatenate(pairs)))

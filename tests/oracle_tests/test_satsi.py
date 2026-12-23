@@ -28,6 +28,7 @@ from satsi_helpers import (
     mechanisms,
     pysatsi,
     random_axes,
+    stress,
     tables,
 )
 from shared import PYSATSI, requires_reference
@@ -68,7 +69,7 @@ def both(cases, ours: dict, theirs: dict):
     """seis's and pySATSI's results on ``cases`` with their parameters."""
     others = pysatsi([case | theirs for case in cases])
     for case, other in zip(cases, others, strict=True):
-        yield satsi.stress_tensor_arrays(*case.values(), **ours), other
+        yield stress(*case.values(), **ours), other
 
 
 def axes_apart(ours: dict, other: dict, prefix: str, rows=slice(None)) -> np.ndarray:
@@ -104,7 +105,8 @@ def test_the_mechanisms_as_given(cases):
 def test_one_update_of_the_probabilities(cases, weight):
     """The instability of both planes and the probabilities after one update
     from the same stress."""
-    ours = dict(n_bootstrap=0, max_iterations=1, instability_weight=weight)
+    ours = dict(n_bootstrap=0, choose_planes=True, _n_iterations=1)
+    ours["instability_weight"] = weight
     theirs = dict(nboot=1, niterations=1, instability_weight=weight)
     for out, other in both(cases, ours, theirs):
         first = out["planes"]["fault_plane"] == 1
@@ -126,21 +128,18 @@ def statistics(samples: dict, azimuth: str, plunge: str) -> tuple:
     return np.array(axes), np.array([*numbers, phi.mean(), phi.std()])
 
 
-@pytest.mark.parametrize("max_iterations", [0, 3])
-def test_the_bootstrap(cases, max_iterations):
+@pytest.mark.parametrize("n_iterations", [0, 3])
+def test_the_bootstrap(cases, n_iterations):
     """The averages and the uncertainties over the samples. pySATSI takes the
     stress of the probabilities before its last update, so its ``k + 1``
     iterations give the stress of seis's ``k``, here before either stops."""
     ours = dict(n_bootstrap=N_BOOTSTRAP - 1)
+    if n_iterations:
+        ours |= dict(choose_planes=True, _n_iterations=n_iterations)
     theirs = dict(nboot=N_BOOTSTRAP, convergence_threshold=0.0)
-    theirs["niterations"] = max_iterations + 1 if max_iterations else 0
+    theirs["niterations"] = n_iterations + 1 if n_iterations else 0
     for case, other in zip(cases, pysatsi([c | theirs for c in cases]), strict=True):
-        outs = [
-            satsi.stress_tensor_arrays(
-                *case.values(), **ours, max_iterations=max_iterations, seed=seed
-            )
-            for seed in range(N_SEEDS)
-        ]
+        outs = [stress(*case.values(), **ours, seed=seed) for seed in range(N_SEEDS)]
         names = "s%d_azimuth", "s%d_plunge"
         draws = [statistics(out["samples"], *names) for out in outs]
         samples = {k.removeprefix("samples_"): v for k, v in other.items()}
@@ -170,7 +169,7 @@ def test_shmax():
     away = []
     for azimuth in (45.0, 135.0):
         # turned about the vertical until SHmax is there
-        shmax = satsi.stress_tensor_arrays(*planes)["shmax_azimuth"]
+        shmax = stress(*planes)["shmax_azimuth"]
         planes[0] = (planes[0] + azimuth - shmax) % 360
         ((out, other),) = both([dict(zip(KEYS, planes, strict=True))], *parameters)
         assert out["shmax_azimuth"] == pytest.approx(azimuth, abs=0.5)

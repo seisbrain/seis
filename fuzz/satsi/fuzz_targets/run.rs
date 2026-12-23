@@ -27,13 +27,13 @@ fuzz_target!(|data: &[u8]| {
     let strike = column(&mut b, n, 0.0, 360.0);
     let dip = column(&mut b, n, 0.0, 90.0);
     let rake = column(&mut b, n, -180.0, 180.0);
-    let probability = column(&mut b, n, 0.0, 1.0);
     let n_friction = 1 + b.below(3);
     let params = Params {
         fault_plane_probability: b.f64(0.0, 1.0),
         n_bootstrap: b.below(9),
         confidence_level: b.f64(1.0, 99.0),
         seed: u64::from(b.u8()),
+        choose_planes: b.bool(),
         n_iterations: b.below(4),
         iteration_weight: b.f64(0.0, 1.0),
         instability_weight: b.f64(0.0, 1.0),
@@ -44,7 +44,6 @@ fuzz_target!(|data: &[u8]| {
         strike: strike.view(),
         dip: dip.view(),
         rake: rake.view(),
-        fault_plane_probability: b.bool().then(|| probability.view()),
     };
     let Ok(out) = run(&mechanisms, &params) else {
         return;

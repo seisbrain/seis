@@ -2,7 +2,7 @@
 title: "About subspace detection"
 ---
 
-Background on `seis.detect`; to use it, see [Find small earthquakes](../user-guide/detect.qmd).
+Background on `seis.detect`; to use it, see the [guide](../user-guide/detect.qmd).
 
 ## Based on
 

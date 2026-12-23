@@ -1,8 +1,8 @@
 ---
-title: "Find small earthquakes"
+title: "Subspace detection"
 ---
 
-Earthquakes that are close to each other and slip alike give nearly the same records. `seis.detect` learns these records from the events of a catalog and looks for more of them in continuous records, where it finds earthquakes far too small to be picked [@harris2006; @chambers2015]. This guide goes from records and a catalog of 8 events to a relocated cluster of more than 30.
+Earthquakes that are close to each other and slip alike give nearly the same records. A subspace detector is made of the records that the events of a catalog have in common, and looks for more like them in continuous records. `seis.detect` finds earthquakes this way that are far too small to be picked [@harris2006; @chambers2015]. This guide goes from records and a catalog of 8 events to a relocated cluster of more than 30.
 
 Background, validation and licence: [About subspace detection](../about/detect.qmd).
 

@@ -393,8 +393,8 @@ class PoorFitWarning(QualityWarning):
     `seis.catalog.decluster_nearest_neighbors()` that may mean nothing, as the
     distances do not form two groups; or events whose depths were fixed, which
     `seis.catalog.event_planes()` and `seis.catalog.fault_planes()` find on a
-    level plane that is no fault, and which, as those at the top of the velocity
-    model, can have a wrong mechanism of a good grade in `seis.source.hash`.
+    level plane that is no fault, and which can have a wrong mechanism of a
+    good grade in `seis.source.hash`.
     """
 
 

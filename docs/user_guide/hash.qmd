@@ -107,13 +107,7 @@ The grade says how well the acceptable mechanisms agree (A: at least 80 % within
 
 **Signs:** nothing warns of a network whose polarities are reversed. Before you trust the rest, compare a few events with their known mechanisms or moment tensors.
 
-**Depths:** the takeoff angles come from them. A `PoorFitWarning` names events whose depth is of the type `operator assigned` or exactly that of many others, and those at the top of the model or above it, as depths in km are that were read as metres. Then:
-
-- Give depths in m.
-- Locate the events again where the picks allow it.
-- Else state how wrong the depths may be, 5000 m or more, and give `stations` and `velocity_models`: the takeoff angles are then computed for depths that vary by that much, so the grade shows it, and the warning goes. Takeoff angles of the catalog's own arrivals do not vary with the depth.
-
-A single fixed depth without a depth type looks like any other, and gives no warning.
+**Depths:** HASH takes each depth as it is, in m. A wrong or fixed depth gives wrong mechanisms with good grades: locate such events again, or give `depth_uncertainty=5000.0`, with `stations` and `velocity_models`. The takeoff angles are then computed for depths that vary by that much, so the grade shows it. A `PoorFitWarning` names the events whose depth the catalog marks as fixed (the depth type `operator assigned`).
 
 ## Read the results
 

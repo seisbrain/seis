@@ -697,6 +697,35 @@ fn threads_and_the_order_of_neighbours_change_nothing() {
     assert_ne!(first.planes.fault_plane, one.planes.fault_plane);
 }
 
+/// The sum over many copies of one mechanism can carry more rounding than a
+/// positive definite matrix allows. They determine no stress, in any number
+/// of groups and with any damping.
+#[test]
+fn many_copies_of_one_mechanism_determine_no_stress() {
+    let n = 30_000;
+    let [strike, dip, rake, given] = [80.0, 70.0, -60.0, 1.0].map(|v| Array1::from_elem(n, v));
+    let copies = Mechanisms {
+        strike: strike.view(),
+        dip: dip.view(),
+        rake: rake.view(),
+        fault_plane_probability: Some(given.view()),
+    };
+    let group = Array1::zeros(n);
+    for n_groups in [2, 5, 50] {
+        let neighbors = Array2::from_shape_fn((n_groups - 1, 2), |(i, k)| (i + k) as i64);
+        let groups = Groups {
+            group: group.view(),
+            n_groups,
+            neighbors: neighbors.view(),
+        };
+        for damping in [1e-10, 1.0 / 64.0, 1e6] {
+            let out = run_field(&copies, &groups, Some(damping), &params(2)).unwrap();
+            assert!(out.stresses[0].phi.is_nan(), "{n_groups} {damping}");
+            assert_eq!(out.shared_condition_number, [f64::INFINITY]);
+        }
+    }
+}
+
 /// The digest of every value of the result.
 fn digest(out: &FieldOutput) -> u64 {
     let mut h = Fnv::new();

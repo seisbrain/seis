@@ -278,16 +278,10 @@ impl Field {
         let mut missing = vec![0.0; 5 * (self.n + self.pairs.len())];
         for g in (0..self.n).filter(|g| self.degree[*g] > 0.0) {
             let (matrix, right) = equations(&sums[g]);
-            let rounding = ROUNDING * matrix.trace();
-            let factor = |more: f64| {
-                let l = Cholesky::new(matrix + SMatrix::from_diagonal_element(rounding + more));
-                l.expect("a positive definite matrix").l()
-            };
-            let inverse =
-                factor(damping * self.degree[g]).solve_lower_triangular(&Matrix5::identity());
+            let (own, tied) = factors(&matrix, damping * self.degree[g]);
+            let inverse = tied.solve_lower_triangular(&Matrix5::identity());
             system.turn[g] = inverse.expect("a positive diagonal").transpose();
-            if rounding > 0.0 {
-                let l = factor(0.0);
+            if let Some(l) = own {
                 system.group[g] = l.transpose() * system.turn[g];
                 let known = l
                     .solve_lower_triangular(&right)
@@ -427,6 +421,26 @@ impl Field {
             squared_distance(&stresses[g], &mean)
                 <= ALIKE * ALIKE * squared_distance(&mean, &[0.0; 5])
         })
+    }
+}
+
+/// The Cholesky factors of the `matrix` of a group with [`ROUNDING`] on its
+/// diagonal: alone, `None` without mechanisms, and with `tied`, above zero, on
+/// the diagonal too. The sum over many equal mechanisms can be further from
+/// positive definite than that: then with as much more as it takes.
+fn factors(matrix: &Matrix5, tied: f64) -> (Option<Matrix5>, Matrix5) {
+    let factor = |more: f64| Cholesky::new(matrix + Matrix5::from_diagonal_element(more));
+    let mut rounding = ROUNDING * matrix.trace();
+    loop {
+        let own = (rounding > 0.0).then(|| factor(rounding));
+        match (own, factor(rounding + tied)) {
+            (Some(Some(own)), Some(both)) => return (Some(own.l()), both.l()),
+            (None, Some(both)) => return (None, both.l()),
+            _ => {
+                let least = (ROUNDING * matrix.amax()).max(f64::MIN_POSITIVE);
+                rounding = (10.0 * rounding).max(least);
+            }
+        }
     }
 }
 

@@ -615,6 +615,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         of_patch
     );
     m.add("SAME_RATE", engine::SAME_RATE)?;
+    m.add("SAME_TIME", engine::SAME_TIME)?;
     m.add_class::<PyCoord>()?;
     m.add_class::<PyPatch>()?;
     m.add_class::<PyStep>()?;

@@ -237,7 +237,8 @@ def correlation_differential_times(
 
     The pairs of picks are those of
     `seis.locate.catalog_differential_times()`, whose docstring states the
-    rule (``max_separation`` and ``min_observations`` are its options); each is
+    rule (``max_separation`` and ``min_observations`` are its options): picks of
+    weight 0, such as those a locator rejected, are not used. Each is
     measured on the traces of ``waveforms`` that hold both picks, of one
     instrument (see Notes). The table
     goes to `seis.locate.growclust.relocate()` and

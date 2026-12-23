@@ -77,7 +77,7 @@ len(dt)
 | `min_links`, `min_observations` | 8, 8 | Observations of a strong link, and of a kept pair. |
 | `max_observations` | 50 | Kept per pair, nearest stations first. |
 
-- **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)), weighted by their arrival's `time_weight` (else 1); ph2dt always keeps a pick of negative weight. Picks a locator rejected (`time_weight` 0) are used at half weight beside a good pick: give `min_weight=1e-5` to leave them out, also before GrowClust, which does not read the weights.
+- **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)), weighted by their arrival's `time_weight` (else 1). Picks of weight 0, such as those a locator rejected, are not used; one of negative weight always is.
 - **Origin times:** make the times from the catalog you relocate. Times made from another catalog, whose origin times differ by 0.5 s, gave origin times 0.5 s wrong with a stated error of 0.008 s.
 - **Sign:** `dt` is the travel time of event 1 less that of event 2, not the lag of the correlation. A reversed sign gives a wrong cluster (by 800 to 1000 m in a made-up case) that is compact and has small residuals, and nothing warns of it.
 - **Cross-correlation times:** `pd.concat` rows of `kind` "cc" ([measured on waveforms](xcorr.qmd#cross-correlation-differential-times)); the kinds present are the data used, each with its own weights. The same table goes to [GrowClust](growclust.qmd).

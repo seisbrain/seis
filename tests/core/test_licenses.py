@@ -23,6 +23,7 @@ REQUIRED = [
     "crates/seis-real/LICENSE-REAL",
     "crates/seis-waveform/LICENSE-NUMPY",
     "crates/seis-waveform/LICENSE-SCIPY",
+    "crates/seis-xcorr/LICENSE-DETEX",
     "src/seis/core/LICENSE-OBSPLUS",
 ]
 NOTICES = sorted(

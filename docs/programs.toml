@@ -166,13 +166,13 @@ does = "dispersion of surface waves, in a model or measured on records, and S ve
 task = "Surface waves"
 package = "seis.surface"
 import = "from seis import surface"
-functions = ["dispersion", "sensitivity", "measure_dispersion", "invert_dispersion"]
+functions = ["dispersion", "sensitivity", "measure_dispersion", "pick_dispersion", "invert_dispersion"]
 crates = ["seis-surface"]
 about = "surface"
-original = "Computer Programs in Seismology 3.30 (Herrmann), with the search for modes, the derivatives, the measurement of curves and the inversion from papers"
+original = "Computer Programs in Seismology 3.30 (Herrmann), with the search for modes, the derivatives, the measurement and picking of curves and the inversion from papers"
 licence = "MIT"
-oracle = "`vendor/cps` (Fortran): srfdis96, srfdrr96 and srfdrl96, and sacmft96 for measured curves; PyPI `disba==0.7.0` (BSD-3-Clause)"
-papers = ["herrmann2013cps", "dunkin1965", "wittrick1971", "cercato2007", "dziewonski1969", "lin2008"]
+oracle = "`vendor/cps` (Fortran): srfdis96, srfdrr96 and srfdrl96, and sacmft96 for measured curves; PyPI `disba==0.7.0` (BSD-3-Clause); for picked curves PyPI `swprocess==0.3.0` (GPL-3.0-or-later), `seislib==1.2.1` and `noisepy-seis==0.9.93` (MIT)"
+papers = ["herrmann2013cps", "dunkin1965", "wittrick1971", "cercato2007", "dziewonski1969", "lin2008", "park1998"]
 selftest = ["surface-wave dispersion"]
 oracle_tests = ["surface"]
 benchmarks = ["surface"]
@@ -226,6 +226,23 @@ oracle = "PyPI `seisbench==0.13.0` with torch"
 papers = ["woollam2022seisbench"]
 selftest = ["SeisBench conversions"]
 oracle_tests = ["seisbench"]
+benchmarks = []
+
+[detect]
+name = "Subspace detection"
+does = "small earthquakes that look like known ones, with magnitudes and picks"
+task = "Detection"
+package = "seis.detect"
+import = "from seis import detect"
+functions = ["make_detectors", "set_thresholds", "scan", "associate"]
+crates = ["seis-xcorr"]
+about = "detect"
+original = "Detex"
+licence = "BSD-3-Clause"
+oracle = "EQcorrscan 0.5.2 (LGPL-3.0), in an environment of its own (`SEIS_EQCORRSCAN_PYTHON`), and ObsPy 1.5.2; Detex, whose Python 2 code no longer runs, by its formulas"
+papers = ["harris2006", "chambers2015"]
+selftest = ["subspace detection"]
+oracle_tests = ["detect"]
 benchmarks = []
 
 [octo]

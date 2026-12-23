@@ -17,6 +17,7 @@ from seis import citations
 from seis.core import _lanes
 
 RATE = 100.0
+SPEEDS = np.array([100.0, 250.0, 900.0])
 SECOND = np.timedelta64(1, "s")
 
 
@@ -282,6 +283,37 @@ class TestSpectra:
         np.testing.assert_allclose(signal.data, sig.hilbert(patch.data))
         np.testing.assert_allclose(patch.envelope("time").data, abs(signal.data))
 
+    def test_whiten(self):
+        """Even amplitudes and the phases there were; a channel that cannot
+        be so is NaN alone."""
+        patch = waves(dtype="f4")
+        out = patch.whiten(time=None)
+        assert out.dtype == "f4" and out.attrs["history"]
+        spectrum, white = (np.fft.rfft(p.data[:, :]) for p in (patch, out))
+        np.testing.assert_allclose(np.abs(white * 0.01), 1, atol=1e-3)
+        np.testing.assert_allclose(np.angle(white / spectrum), 0, atol=1e-3)
+        band = patch.whiten(smooth_size=2.0, time=(5.0, 10.0, 20.0, 30.0))
+        f, spectrum = np.fft.rfftfreq(2000, 0.01), np.abs(np.fft.rfft(band.data))
+        inside = (f > 10) & (f < 20)
+        assert spectrum[:, (f < 4.9) | (f > 30.1)].max() < 0.01 * spectrum.max()
+        assert spectrum[:, inside].mean() == pytest.approx(100.0, rel=0.1)
+        assert patch.whiten(smooth_size=2.0, time=[5, 10, 20, 30]) == band
+        data = patch.data.copy()
+        data[0], data[2, 5] = 0, np.nan
+        out = patch.update(data=data).whiten(smooth_size=2.0, time=None).data
+        assert np.isnan(out[[0, 2]]).all()
+        want = patch.whiten(smooth_size=2.0, time=None).data
+        np.testing.assert_array_equal(out[1], want[1])
+        for wrong in (5.0, (1.0,), (1.0, 2.0, 3.0), "all"):
+            with pytest.raises(ValueError, match=r"^time: .* two or four frequencies"):
+                patch.whiten(time=wrong)
+        with pytest.raises(ValueError, match="too narrow"):
+            patch.whiten(time=(5.0, 5.01))
+        with pytest.raises(ValueError, match="water_level"):
+            patch.whiten(smooth_size=2.0, water_level=2.0, time=None)
+        with pytest.raises(ValueError, match="name one dimension"):
+            patch.whiten()
+
 
 class TestDetection:
     def test_stalta(self):
@@ -325,8 +357,25 @@ class TestDetection:
         assert (some.get_array("source_distance") == [0, 50]).all()
         same = patch.correlate(True, lag_dim="time", distance=[0, 2])
         np.testing.assert_array_equal(same.data, some.data)
+        # the dates that were correlated stay
+        times = patch.get_array("time")
+        for lags in (out, some, unit):
+            assert lags.coords["starttime"].values == times[0]
+            assert lags.coords["endtime"].values == times[-1]
+            assert lags.coords.dim_map["starttime"] == ()
+        along = patch.correlate(time=START, lag_dim="distance")
+        assert "starttime" not in along.coords
         with pytest.raises(ValueError, match="lag_dim"):
             patch.correlate(distance=0.0, lag_dim="depth")
+        # up to a lag, those are the lags there are
+        for most in (0.25, (250, "ms"), np.timedelta64(250, "ms")):
+            near = patch.correlate(distance=None, normalize=True, max_lag=most)
+            want = unit.select(lag_time=(-0.25, 0.25))
+            assert near.shape == (3, 51, 3) and near.coords == want.coords
+            np.testing.assert_allclose(near.data, want.data, atol=1e-12)
+        for wrong in (-1.0, float("nan")):
+            with pytest.raises(ValueError, match="max_lag"):
+                patch.correlate(distance=None, max_lag=wrong)
         with pytest.raises(ValueError, match=r"^distance: .*99.* for its labels"):
             patch.correlate(distance=99.0)
         blank = {"distance": seis.get_coord(shape=3), "time": patch.coords["time"]}
@@ -343,6 +392,83 @@ class TestDetection:
         np.testing.assert_array_equal(
             out.data, patch.correlate(samples=True, time=13).data
         )
+
+
+class TestDispersion:
+    """The image of a line, whose values are DASCore's (`TestDascore`)."""
+
+    def test_the_way_of_the_waves(self):
+        """A wave shows in the image of its own direction, and in half its
+        height in that of both."""
+        x, t = np.arange(24)[:, None] * 25.0, np.arange(2000) / RATE
+        late = t - 5.0 - x / 250.0
+        data = np.exp(-((late / 0.05) ** 2))
+        coords = {
+            "distance": seis.get_coord(x[:, 0], units="m"),
+            "time": seis.get_coord(start=START, step=0.01, shape=2000),
+        }
+        line = seis.Patch(data, coords, ("distance", "time"))
+        up, down, both = (
+            line.dispersion_phase_shift(
+                SPEEDS, approx_freq=(2.0, 6.0), direction=direction
+            )
+            for direction in ("increasing", "decreasing", "both")
+        )
+        assert up.dims == ("velocity", "frequency")
+        assert up.data[1].min() > 0.99 and up.data[[0, 2]].mean() < 0.4
+        assert down.data.mean() < 0.4
+        np.testing.assert_allclose(both.data, (up.data + down.data) / 2, atol=1e-12)
+        assert up.attrs["line_length"] == 23 * 25.0
+        assert up.attrs["line_spacing"] == 25.0
+        # (the patch states no unit; the image states that it has none)
+        assert up.attrs["data_units"] == "dimensionless"
+        assert up.attrs["coherence"] is True
+
+    @pytest.mark.parametrize("units", ["s", None])
+    def test_lags_in_seconds(self, units):
+        """Lags written as numbers are the lags they stand for."""
+        patch, lag = waves(), np.arange(2000) * 0.01
+        coords = [
+            {"distance": patch.coords["distance"], "lag_time": labels}
+            for labels in (
+                seis.get_coord(lag - 10.0, units=units),
+                (lag * 1e3).round().astype("timedelta64[ms]"),
+            )
+        ]
+        got, expected = (
+            seis.Patch(patch.data, held, tuple(held)).dispersion_phase_shift(
+                SPEEDS, approx_freq=(2.0, 20.0)
+            )
+            for held in coords
+        )
+        np.testing.assert_allclose(got.data, expected.data, atol=1e-9)
+
+    def test_each_part_of_a_spool(self):
+        """A spool gives an image for each of its patches."""
+        patch = waves()
+        parts = seis.spool(patch).chunk(time=5.0)
+        images = parts.dispersion_phase_shift(SPEEDS, approx_freq=(2.0, 20.0))
+        assert len(images) == len(parts) == 4
+        for image, part in zip(images, parts, strict=True):
+            expected = part.dispersion_phase_shift(SPEEDS, approx_freq=(2.0, 20.0))
+            np.testing.assert_array_equal(image.data, expected.data)
+
+    @pytest.mark.parametrize(
+        "change, words",
+        [
+            ({"phase_velocities": [200.0, 100.0]}, "phase_velocities: must be incr"),
+            ({"phase_velocities": [0.0, 100.0]}, "phase_velocities"),
+            ({"normalize": "max"}, "normalize: must be 'phase' or None"),
+            ({"direction": "up"}, "direction"),
+            ({"approx_resolution": "x"}, "approx_resolution"),
+            ({"approx_freq": (30.0, 60.0)}, "Nyquist"),
+            ({"time_dim": "lag_time"}, "lag_time"),
+        ],
+    )
+    def test_refuses(self, change, words):
+        given = {"phase_velocities": SPEEDS} | change
+        with pytest.raises(ValueError, match=words):
+            waves().dispersion_phase_shift(**given)
 
 
 class TestSourcesOfText:
@@ -503,6 +629,10 @@ class TestDascore:
             ("stalta", (), {"time": (0.5, 5.0)}),
             ("correlate", (), {"distance": 0.0}),
             ("correlate", (True,), {"distance": 1, "normalize": True}),
+            ("dispersion_phase_shift", (SPEEDS,), {}),
+            ("dispersion_phase_shift", (SPEEDS, 0.5, (2.0, 20.0)), {}),
+            ("dispersion_phase_shift", (SPEEDS,), {"source_distance": 30.0}),
+            ("dispersion_phase_shift", (SPEEDS,), {"normalize": None}),
         ],
     )
     def test_agrees(self, name, args, kwargs):
@@ -514,8 +644,10 @@ class TestDascore:
             out.data, there.data, rtol=0, atol=1e-9 * np.nanmax(abs(there.data))
         )
         back = seis.Patch.from_dascore(there)
-        assert out.dims == back.dims and out.coords.keys() == back.coords.keys()
-        assert all(out.coords[c] == back.coords[c] for c in out.coords)
+        # (seis alone keeps the dates that were correlated)
+        dates = {"starttime", "endtime"} if name == "correlate" else set()
+        assert out.dims == back.dims and {*out.coords} == {*back.coords} | dates
+        assert all(out.coords[c] == back.coords[c] for c in back.coords)
         assert out.attrs["history"] == back.attrs["history"]
         units = [p.attrs.get("data_units") for p in (out, back)]
         assert _bindings.same_units(*units)

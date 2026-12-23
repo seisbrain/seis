@@ -193,10 +193,10 @@ def seismostats(cases: list[dict]) -> list[dict]:
     """SeismoStats's results for ``cases`` of ``magnitudes``,
     ``magnitude_bin``, ``mc`` and ``dmc`` (its smallest difference)."""
     given = [{**c, "magnitudes": list(c["magnitudes"])} for c in cases]
-    return _run_elsewhere(SEISMOSTATS_VARIABLE, _SEISMOSTATS, given)
+    return run_elsewhere(SEISMOSTATS_VARIABLE, _SEISMOSTATS, given)
 
 
-def _run_elsewhere(variable: str, script: str, given):
+def run_elsewhere(variable: str, script: str, given):
     """What ``script`` prints last, read as JSON, after the Python that
     ``variable`` names has run it on ``given``."""
     run = subprocess.run(
@@ -275,7 +275,7 @@ def bruces(events: pd.DataFrame, fractal_dimension: float, b_value: float) -> di
         "fractal_dimension": fractal_dimension,
         "b_value": b_value,
     }
-    return _run_elsewhere(BRUCES_VARIABLE, _BRUCES, given)
+    return run_elsewhere(BRUCES_VARIABLE, _BRUCES, given)
 
 
 def fault_imaging_release() -> Path:
@@ -315,7 +315,7 @@ def fault_imaging(events: pd.DataFrame, **parameters) -> tuple[np.ndarray, np.nd
     release's catalogs."""
     source = str(fault_imaging_release() / "src")
     given = {"events": events.to_dict("list"), "source": source, **parameters}
-    result = np.array(_run_elsewhere(FAULT_IMAGING_VARIABLE, _FAULT_IMAGING, given))
+    result = np.array(run_elsewhere(FAULT_IMAGING_VARIABLE, _FAULT_IMAGING, given))
     return result[:, [1, 0, 2]], np.nan_to_num(result[:, 3])
 
 
@@ -358,7 +358,7 @@ def faultnvc(events: pd.DataFrame, **parameters) -> tuple[pd.DataFrame, np.ndarr
     """The planes of FaultNVC, and the plane of each event (negative: none), of
     events at ``E``, ``N`` and ``D`` (km). Distances are in km."""
     given = {"events": events.to_dict("list"), "source": str(faultnvc_release())}
-    result = _run_elsewhere(FAULTNVC_VARIABLE, _FAULTNVC, given | parameters)
+    result = run_elsewhere(FAULTNVC_VARIABLE, _FAULTNVC, given | parameters)
     return pd.DataFrame(result["planes"]), np.array(result["cluster"])
 
 
@@ -447,4 +447,4 @@ print(json.dumps(call(**given), default=float))
 
 def etas(call: str, **given):
     """What etas gives for a ``fit`` or a ``simulate``, see the script."""
-    return _run_elsewhere(ETAS_VARIABLE, _ETAS, {"call": call, **given})
+    return run_elsewhere(ETAS_VARIABLE, _ETAS, {"call": call, **given})

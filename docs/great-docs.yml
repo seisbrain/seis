@@ -101,6 +101,9 @@ user_guide:
       - pick.qmd
       - model_pick.qmd
       - seisbench.qmd
+  - section: Detection
+    contents:
+      - detect.qmd
   - section: Association
     contents:
       - octo.qmd
@@ -172,6 +175,9 @@ sections:
           - pick.qmd
           - model_pick.qmd
           - seisbench.qmd
+      - section: Detection
+        contents:
+          - detect.qmd
       - section: Association
         contents:
           - octo.qmd
@@ -233,7 +239,7 @@ reference:
   package: seis
   sections:
     - title: Waveforms
-      desc: Cross-correlation differential times, windows cut at picks or lined up by clustering similar waveforms, rotation of components, velocity changes (dv/v), and local slopes on dense arrays (DAS). The processing of each record is on Patch and Spool.
+      desc: Cross-correlation differential times, windows cut at picks or lined up by clustering similar waveforms, rotation of components, windows and stacks of ambient noise correlations, velocity changes (dv/v), and local slopes on dense arrays (DAS). The processing of each record is on Patch and Spool.
       contents:
         - waveform.correlation_differential_times
         - waveform.correlation_differential_times_arrays
@@ -242,6 +248,8 @@ reference:
         - waveform.cluster
         - waveform.Clusters
         - waveform.cluster_arrays
+        - waveform.reject_windows
+        - waveform.stack
         - waveform.stretching
         - waveform.stretching_arrays
         - waveform.mwcs
@@ -343,6 +351,7 @@ reference:
         - surface.sensitivity
         - surface.measure_dispersion
         - surface.dispersion_energy
+        - surface.pick_dispersion
         - surface.invert_dispersion
         - surface.DEFAULTS
         - surface.LIMITS
@@ -413,6 +422,15 @@ reference:
         - pick.seisbench.detections_table
         - pick.seisbench.annotations
         - pick.seisbench.EXTRA_COLUMNS
+    - title: Detection
+      desc: Subspace detection, finding small earthquakes that look like known ones in continuous records, after Detex.
+      contents:
+        - detect.make_detectors
+        - detect.Detectors
+        - detect.set_thresholds
+        - detect.scan
+        - detect.associate
+        - detect.statistic_arrays
     - title: Association
       desc: Phase association, grouping picks into events.
 
@@ -800,6 +818,8 @@ reference:
         - examples.make_source
         - examples.SourceExample
         - examples.make_dvv_pair
+        - examples.make_swarm
+        - examples.SwarmExample
         - examples.radiation
     - title: Self-test
       desc: A few seconds' check that every program works in this installation.
@@ -865,6 +885,7 @@ reference:
         - warnings.PickUncertaintyWarning
         - warnings.ModelComponentsWarning
         - warnings.CycleSkippingWarning
+        - warnings.CurveWarning
         - warnings.CoarseStoreWarning
         - warnings.ShortSourceWarning
         - warnings.ShortWindowWarning

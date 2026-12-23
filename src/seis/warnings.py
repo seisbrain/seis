@@ -117,9 +117,10 @@ class MissingModeWarning(SkippedWarning):
 
 class PeriodSkippedWarning(SkippedWarning):
     """
-    Periods at which `seis.surface.measure_dispersion()` gives no velocity: too
-    close to the source, below the noise, or beyond a jump of the curve (the
-    message gives the reason).
+    Periods at which `seis.surface.measure_dispersion()` or
+    `seis.surface.pick_dispersion()` gives no velocity: too close to the source,
+    below the noise, beyond a jump of the curve, or waves too short or too long
+    for the line of sensors (the message gives the reason).
     """
 
 
@@ -148,7 +149,10 @@ class ChannelSkippedWarning(SkippedWarning):
     less, and at each time all but one instrument where a station has several;
     by `seis.waveform.rotate()` those without the other components at the same
     times, or without an orientation; by `seis.source.local_magnitudes()` those
-    that hardly stand above the noise; and by `seis.spool()` those of a miniSEED
+    that hardly stand above the noise; by `seis.waveform.reject_windows()` those
+    out of the ordinary, in a window; by `seis.Spool.concatenate()` those whose
+    samples lie between those of the others, which get patches of their own;
+    and by `seis.spool()` those of a miniSEED
     file in an encoding that is not read, and, so by every function, the log
     channels (text, or a sampling rate of 0 Hz) of an ObsPy stream.
     """
@@ -441,6 +445,14 @@ class CycleSkippingWarning(QualityWarning):
     """
 
 
+class CurveWarning(QualityWarning):
+    """
+    Curves of `seis.surface.pick_dispersion()` that may be wrong: another one is
+    at least half as strong, no ridge passes a point of ``guide``, or the image
+    has too few velocities for the width of its peaks.
+    """
+
+
 class CoarseStoreWarning(QualityWarning):
     """
     Linear interpolation between grid nodes of a Green's-function store more
@@ -531,6 +543,7 @@ __all__ = [
     "ClippedWarning",
     "CoarseStoreWarning",
     "CompatWarning",
+    "CurveWarning",
     "CycleSkippingWarning",
     "DepthClampedWarning",
     "DifferentialTimeSkippedWarning",

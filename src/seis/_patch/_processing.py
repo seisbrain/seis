@@ -285,6 +285,10 @@ class Processing(ABC):
         ```
         """
         self._along("whiten", dim)
+        if water_level is not None and smooth_size is None:
+            raise ValueError(
+                "water_level: needs the width to smooth over, as smooth_size=0.05"
+            )
         return self._run(_bindings.Step.whiten(dim, smooth_size, water_level))
 
     def taper(self, window_type: str = "hann", **dim) -> Self:

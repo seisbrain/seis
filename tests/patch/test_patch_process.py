@@ -294,6 +294,12 @@ def test_an_argument_there_is_not(method, kwargs, name):
         getattr(make_patch(), method)(**kwargs)
 
 
+def test_a_water_level_needs_a_width():
+    """It is a part of the largest smoothed amplitude."""
+    with pytest.raises(ValueError, match=r"^water_level: needs .* smooth_size=0.05$"):
+        make_patch().whiten(time=None, water_level=0.1)
+
+
 class TestDascore:
     """DASCore's data, attrs and coordinates, where it is installed."""
 

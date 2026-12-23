@@ -6,7 +6,7 @@ title: "Measure velocity changes (dv/v)"
 
 ## Compare correlations with a reference {#example}
 
-Give the reference, the current waveforms and the lags to compare: from after the direct waves to where the noise begins.
+Give the reference, the current waveforms and the lags to compare: from after the direct waves to where the envelope of the reference stops falling, as from there on it is noise. A coherence of 0.7 doesn't tell the two apart: noise alone has it.
 
 ```{python}
 #| code-fold: true
@@ -23,27 +23,25 @@ reference, current = examples.make_dvv_pair(dvv=truth, noise=0.2)
 from seis import dvv
 
 band = dict(freqmin=0.5, freqmax=2.0)
-change = dvv.stretching(reference, current, lag_window=(10.0, 60.0), side="both", **band)
+change = dvv.stretching(reference, current, lag_window=(10.0, 60.0), **band)
 change
 ```
 
-Correlations are what [`Patch.correlate`](patch.qmd#correlate-records-of-different-files) and [`waveform.stack`](waveform.qmd#correlate-ambient-noise) make: stack all of them for the reference, and those of each day for `current`. `side` is `"causal"` for the positive lags alone, which is the default, `"acausal"` for the negative ones, or `"both"`.
+Correlations are what [`Patch.correlate`](patch.qmd#correlate-records-of-different-files) and [`waveform.stack`](waveform.qmd#correlate-ambient-noise) make: stack all of them for the reference, and those of each day for `current`. dv/v is relative to the mean of what you stack: for a change at a known time, stack the days before it. Both sides of zero lag count, as far as the waveforms have them; `side="causal"` takes the positive lags alone, `"acausal"` the negative ones.
 
-The reference is one channel, and `current` has a row for each channel of each patch, in order; the column `patch` is the place of that patch. Both can be anything `seis.spool()` reads, files too. The functions don't filter: the waveforms must be in the band of `freqmin` to `freqmax` already.
-
-A correlation of a channel with itself is compared too, and so is every other channel of a stack: `select` the pair you want first.
+The reference is one channel. The table has a row for each channel of each patch of `current`, so `select` the pair you want first; the column `patch` is the place of the patch. The functions don't filter: the waveforms must be in the band of `freqmin` to `freqmax` already.
 
 ### The codas of repeating earthquakes {#codas}
 
-Records with dates don't say where zero lag is, so `zero_lag` does: the time of the origin after the first sample (s). Cut all records alike:
+Records with dates don't say where zero lag is, so `zero_lag` does: the time of the origin after the first sample (s). An origin seldom falls on a sample, so put each record on samples that begin at its own, here 60 s at 100 Hz:
 
 ```python
-import numpy as np
+import seis
 
-codas = [
-    record.select(time=(origin, origin + np.timedelta64(60, "s")))
-    for record, origin in zip(records, origins)
-]
+codas = []
+for record, origin in zip(records, origins):  # an origin is a numpy.datetime64
+    time = seis.get_coord(start=origin, step=0.01, shape=6000)
+    codas.append(record.interpolate(time=time, method="lanczos"))
 change = dvv.mwcs(
     codas[0], codas[1:], zero_lag=0.0, lag_window=(10.0, 50.0), window_length=5.0,
     freqmin=1.0, freqmax=5.0,
@@ -52,7 +50,7 @@ change = dvv.mwcs(
 
 Origin times are off by some hundredths of a second, and a shift of the whole coda looks like a change to `stretching`. `mwcs` tells the two apart: the shift is its `intercept`.
 
-Bring both to one clock first. A clock that drifts by 10 s in a day stretches the waves by 1e-4, which none of the methods can tell from a change of the ground.
+Bring both to one clock first: one that drifts by 10 s in a day looks like a change of 1e-4 to every method.
 
 ## Choose a method
 
@@ -61,7 +59,7 @@ Each takes the same waveforms and lags:
 ```{python}
 import pandas as pd
 
-lags = dict(lag_window=(10.0, 60.0), side="both")
+lags = dict(lag_window=(10.0, 60.0))
 tables = {
     "stretching": change,
     "mwcs": dvv.mwcs(reference, current, window_length=10.0, **band, **lags),
@@ -87,19 +85,19 @@ How each one works: [About waveform processing](../about/waveform.qmd#velocity-c
 ## See whether a value is good
 
 - `status` is 0 for a measured row, and `dvv.STATUS` says what the others mean. The value is missing then, and a `FitFailedWarning` counts these rows. A waveform of another length, rate or first lag than the reference is one of them, and so is each part of a record with a gap.
-- `n_windows`, for `mwcs` and `wcc`: few of the windows fitted means that the others had low coherence or a delay beyond `max_dvv`.
-- `dvv_error` is one standard deviation. It is missing where a waveform is the reference itself, which fits exactly.
+- `n_windows`, for `mwcs` and `wcc`: the others had a delay beyond `max_dvv` or, in `mwcs`, low coherence. `wcc` leaves out none for a low `cc`.
+- `dvv_error` is one standard deviation, missing where a waveform is the reference itself. `mwcs` and `wcc` take their windows to be independent, so with a `window_step` below half a window it is too small: a half to a third of the scatter for 10 s windows every 1 s.
 - Measure early and late lags apart. A change that is the same at all lags gives the same dv/v in both, and a skipped cycle or a change in one part of the ground does not:
 
 ```{python}
 parts = {
-    window: dvv.mwcs(reference, current, lag_window=window, side="both", window_length=10.0, **band)
+    window: dvv.mwcs(reference, current, lag_window=window, window_length=10.0, **band)
     for window in ((10.0, 35.0), (35.0, 60.0))
 }
 pd.DataFrame({f"{a:g} to {b:g} s": t["dvv"] for (a, b), t in parts.items()}).round(4)
 ```
 
-Leave out waveforms that fail such a check before you average dv/v over days or pairs of stations, rather than weighting them by `cc`.
+Leave out waveforms that fail such a check before you average over days or pairs of stations.
 
 ## Settings {#settings}
 
@@ -116,3 +114,21 @@ The parameters of `settings=`, only those you change, such as `settings={"b": 10
 | `b` | 1 | `dtw` | The shift changes by one sample at most in this many samples: more is smoother. |
 
 : {tbl-colwidths="[22,10,18,50]"}
+
+## Coming from MSNoise
+
+| MSNoise 1.6 | `seis.dvv` |
+|---|---|
+| `mwcs_low`, `mwcs_high` | `freqmin`, `freqmax` |
+| `mwcs_wlen`, `mwcs_step` | `window_length`, and `window_step` in `settings` |
+| `dtt_minlag=5`, `dtt_width=30` | `lag_window=(5.0, 35.0)`, the first and the last lag |
+| `dtt_lag="dynamic"`, `dtt_v` | a `lag_window` for each pair, from the distance over the velocity |
+| `dtt_sides`: `left`, `right`, `both` | `side`: `"acausal"`, `"causal"`, `"both"` |
+| `dtt_mincoh`, `dtt_maxerr` | `min_coherence`, `max_delay_error` in `settings`, with the same defaults |
+| `dtt_maxdt`, in seconds | `max_dvv`, a share of the lag |
+| `ref_begin`, `ref_end`; `mov_stack` | what you stack for the reference; [`waveform.stack`](waveform.qmd#correlate-ambient-noise) with `window_length` and `window_step` |
+| `M`, `EM`, `A`: a line of dt/t | `dvv`, which is -dt/t, `dvv_error` and `intercept` |
+| `M0`: the line through zero lag | `dvv` with `settings={"fit_intercept": False}` |
+| `stretching_max`, `stretching_nsteps` | `max_dvv`, and `n_stretch` in `settings` |
+
+: {tbl-colwidths="[40,60]"}

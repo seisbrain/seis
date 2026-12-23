@@ -548,17 +548,14 @@ def _check_seisbench(data: _Data) -> str:
 
 
 def _check_taup(data: _Data) -> str:
-    from seis import taup
+    from seis.taup.compat import TauPyModel
 
-    distance = np.radians(30.0) * 6371000.0  # 30 degrees on iasp91's sphere
-    out = taup.travel_times_arrays(
-        [10000.0], [distance], phases=["P", "S"], velocity_model="iasp91"
-    )
-    names = out["phase"].to_pylist()
+    arrivals = TauPyModel("iasp91").get_travel_times(10.0, 30.0, ["P", "S"])
+    names = [a.name for a in arrivals]
     _expect(names == ["P", "S"], f"arrivals {names}, not P and S")
     # ObsPy 1.5.2's obspy.taup, iasp91, 10 km deep, 30 degrees
     truth = np.array([368.7345094089297, 667.6449043197421])
-    off = float(np.abs(out["time"] - truth).max())
+    off = float(np.abs([a.time for a in arrivals] - truth).max())
     _expect(off < 1e-6, f"P and S {off:.1e} s from ObsPy's")
     return f"iasp91 P and S at 30 degrees within {off:.0e} s of ObsPy's"
 

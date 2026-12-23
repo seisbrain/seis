@@ -313,17 +313,10 @@ reference:
       desc: Travel times, ray parameters, angles, ray paths and pierce points of any seismic phase in spherical 1D models (TauP), and tables and grids of first arrivals for the programs that take them.
       contents:
         - taup.travel_times
-        - taup.travel_times_arrays
         - taup.ray_paths
-        - taup.ray_paths_arrays
         - taup.pierce_points
-        - taup.pierce_points_arrays
         - taup.travel_time_table
         - taup.travel_time_grids
-        - taup.is_profile
-        - taup.DEFAULTS
-        - taup.LIMITS
-        - taup.MODELS
     - subtitle: TauP files
       desc: TauP's model files, read as written into a profile of points.
       contents:

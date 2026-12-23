@@ -7,12 +7,13 @@ What was ported, and from where:
 | Here | From |
 |---|---|
 | `stress.rs`: the normal equations of Michael's (1984) inversion, one group, no damping | `functions/stress.py`, `slickenside` |
+| `field.rs`: the equations that draw neighbours together | `functions/stress.py`, `slickenside` (the matrix `D`) |
 | `driver.rs`: the bootstrap, the iterations over the nodal planes, the rank of the confidence level, the mean of an axis | `functions/bootmech.py`, `compute_boot`, `randomize_mech`, `avguncert_azimuth_plunge`, `uncert` |
 | `planes.rs`, `probability`: the update of the probability of a plane | `functions/bootmech.py`, `compute_boot` |
 | `planes.rs`, `instability` | Vavryčuk (2014), equation 16, not pySATSI's `fault_instability` |
 | `stress.rs`, `shmax_azimuth` | Lund and Townend (2007), equation 11, not pySATSI's `calc_shmax` |
 
-The origin of two routines of pySATSI wasn't clear from the release, `mech_noise` and `fault_instability`, so they weren't used: the first is left out and the second is written from the paper. `functions/knee.py` (the choice of the damping) was not opened, and `gridding.py`, `plotting.py` and `checkerboard.py` were not needed. STRESSINVERSE and ILSI were not used.
+The origin of two routines of pySATSI wasn't clear from the release, `mech_noise` and `fault_instability`, so they weren't used: the first is left out and the second is written from the paper. `functions/knee.py` (the choice of the damping) was not opened; the rule here is another (row 16). `gridding.py` was read for the meaning of the breaks, and `src/seis/source/satsi/_groups.py` divides the events without its code. `plotting.py` and `checkerboard.py` were not needed. The article of Hardebeck and Michael (2006) could not be had, so the damping is compared with pySATSI's, not with the article's. STRESSINVERSE and ILSI were not used.
 
 Everything not listed here matches the original within the tolerances of `tests/oracle_tests/test_satsi.py` (its module docstring states and justifies them).
 
@@ -33,10 +34,18 @@ Everything not listed here matches the original within the tolerances of `tests/
 | 11 | numpy's random generator with a fixed seed | `seis_core::rng::Rng::for_stream(seed, r)` for sample `r`, the same stream in every iteration | The same results for any number of threads, and iterations that differ by the probabilities alone | `tests/truth.rs::threads_change_nothing_and_the_seed_does` |
 | 12 | Results rounded to 1 decimal (angles) and 6 (tensor, `phi`) | Not rounded | Rounding is for the display | |
 | 13 | 30 bootstrap samples by default (`nboot`, which counts the mechanisms as given) | 1000, and the mechanisms as given (`n_bootstrap`) | pySATSI's manual asks for more than 1000 for uncertainties; they take milliseconds here | |
+| 14 | `stress.py`, `slickenside`: the squared differences between neighbours are those of five of the elements of the tensor (all but one of the diagonal), times the fourth power of `damp_param` | The squared Frobenius norm of the difference of the two tensors, times `damping` | It does not depend on the coordinates: with five of the elements, a region turned by 90 degrees about a horizontal axis is smoothed otherwise | `tests/truth.rs::the_damping_does_not_depend_on_the_directions`; oracle `test_a_damped_field` |
+| 15 | `stress.py`: the damped system solved by LSMR to a relative tolerance of 1e-6 | By LSQR (`seis_core::lsqr`) to 1e-10, from the one stress of all connected groups, with unknowns that make the equations of each group orthogonal | pySATSI's stop leaves errors of up to 0.14 in the tensors of a small field (with S1 − S3 = 1); seis's solution agrees with its equations, solved to the end, within 1e-9. A strong damping still takes longer: on 10,000 cells, a sample takes four times the processor time at a damping of 64 as at 1 | `field.rs::solves_the_normal_equations`; oracle `test_a_damped_field` |
+| 16 | The damping at the knee of the curve of misfit against roughness | The one that predicts best the slips of mechanisms left out, a tenth at a time (`Field::trials`) | On made-up fields, the error of S1 at the knee is up to three times as large (`docs/about/satsi.qmd`), and it depends on the values tried | `tests/truth.rs::the_damping_is_that_which_predicts_best`; `tests/satsi/test_satsi_field.py` |
+| 17 | `bootmech.py`, `compute_boot`: the samples of a damped field draw the mechanisms alone | They draw the differences between neighbours too, with the size that the damping supposes (Wahba, 1983) | Without, the cones leave out how far a stress lies from what its neighbours make of it, and hold the truth in 84 to 95 % of the cells where the stress varies; with, in 94 to 100 % | `tests/satsi/test_satsi_calibration.py::test_the_cones_of_a_field` |
+| 18 | `bootmech.py`: every mechanism is drawn on its own | In a group with neighbours whose mechanisms are alike (the mean of their unit moment tensors is at least 0.75 long), they are drawn, and left out to choose the damping, all together | They repeat one error of the method, not independent ones. In a prototype that drew them one by one, the 95 % cones of such cells held the truth in 15 to 50 %. Drawn together, in 94 to 98 % | `tests/truth.rs::mechanisms_of_one_kind_count_as_one`; `tests/satsi/test_satsi_field.py::test_mechanisms_that_are_alike` |
+| 19 | `gridding.py`: the grid starts at the edge of the events, middle layers of `depth_breaks` are numbered in the column of the time, and cells with fewer than `minev` (15) mechanisms are left out | The events are in the middle of the grid; every layer counts; no smallest number | Few mechanisms are what the damping is for, and the uncertainty tells how few | `tests/satsi/test_satsi_field.py::test_the_cells_of_a_grid` |
 
 ## Not ported
 
-- The grid in space and time, its damping and the choice of the damping: planned as a function of its own.
+- Grids that are turned (`rotate_deg`), of several cell sizes (`quadroot`), and neighbours across corners: labels and pairs of one's own (`groups`, `neighbors`) do the first and the last.
+- `iterative_damping`, a new damping after each update of the planes.
+- `report_empty_clusters`: a cell without mechanisms has only what its neighbours pass on.
 - `mech_uncertainty` and the plane uncertainties of the mechanism file (`mech_noise`): the noise added to each sample. The bootstrap already carries the errors of the mechanisms, as they are in the scatter it resamples (with errors of 10 degrees, the 95 % uncertainties of the axes hold the truth in 90 to 99 % of the groups: `docs/about/satsi.qmd`).
 - `iteration_weight` and `convergence_threshold` as keywords: they only steer the iterations. The crate has both, at pySATSI's defaults (0.5 and 1 %).
 - `final_instability` (the last two iterations with weights of 1): the same choice as rounding the probabilities returned.

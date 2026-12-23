@@ -1,12 +1,15 @@
 //! The inversion against stresses known beforehand: mechanisms that slip
 //! along the shear traction of a given tensor.
 
-use ndarray::Array1;
+use ndarray::{Array1, Array2, ArrayView2};
 use seis_core::geom::{Vec3, auxiliary_plane, cross, dot, norm, ray_vector, unit, vectors_to_sdr};
 use seis_core::rng::Rng;
 use seis_satsi::planes::instability;
 use seis_satsi::stress::Stress;
-use seis_satsi::{MAX_BOOTSTRAP, Mechanisms, Output, Params, SatsiError, run};
+use seis_satsi::{
+    FieldOutput, GroupStress, Groups, MAX_BOOTSTRAP, MAX_GROUPS, Mechanisms, Output, Params,
+    SatsiError, run, run_field,
+};
 
 /// Mechanisms with the probabilities of their planes, and which are given
 /// by the auxiliary plane.
@@ -100,8 +103,21 @@ fn oblique(phi: f64) -> Stress {
     Stress::new(&[m(2, 2), m(0, 0), m(1, 1), m(0, 2), -m(1, 2), -m(0, 1)]).unwrap()
 }
 
+/// The stress of [`oblique`] turned by `degrees` about the vertical.
+fn turned(phi: f64, degrees: f64) -> Stress {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let r = Array2::from_shape_vec((3, 3), vec![cos, -sin, 0.0, sin, cos, 0.0, 0.0, 0.0, 1.0]);
+    let r = r.unwrap();
+    let [dd, nn, ee, nd, ed, ne] = oblique(phi).tensor;
+    let (ed, ne) = (-ed, -ne);
+    let m = Array2::from_shape_vec((3, 3), vec![nn, ne, nd, ne, ee, ed, nd, ed, dd]).unwrap();
+    let m = r.dot(&m).dot(&r.t());
+    let at = |i: usize, j: usize| m[(i, j)];
+    Stress::new(&[at(2, 2), at(0, 0), at(1, 1), at(0, 2), -at(1, 2), -at(0, 1)]).unwrap()
+}
+
 /// The angles (degrees) between the axes of `out` and of `truth`.
-fn errors(out: &Output, truth: &Stress) -> [f64; 3] {
+fn errors(out: &GroupStress, truth: &Stress) -> [f64; 3] {
     [0, 1, 2].map(|k| {
         let (a, b) = (out.axes[k], truth.axes[k]);
         let a = ray_vector(90.0 + a.plunge, a.azimuth);
@@ -123,12 +139,20 @@ fn recovers_the_stress_and_states_the_error() {
         let truth = oblique(phi);
         let group = faults(&truth, 100, 5.0, 0.0, false);
         let out = group.run(&params(500));
-        for (e, axis) in errors(&out, &truth).iter().zip(&out.axes) {
+        for (e, axis) in errors(&out.stress, &truth).iter().zip(&out.stress.axes) {
             assert!(*e < axis.uncertainty + 1.0, "{e} {axis:?}");
             assert!(axis.uncertainty < 10.0, "{axis:?}");
         }
-        assert!((out.phi - phi).abs() < 0.1, "{} for {phi}", out.phi);
-        assert!(out.misfit_angle < 20.0, "{}", out.misfit_angle);
+        assert!(
+            (out.stress.phi - phi).abs() < 0.1,
+            "{} for {phi}",
+            out.stress.phi
+        );
+        assert!(
+            out.stress.misfit_angle < 20.0,
+            "{}",
+            out.stress.misfit_angle
+        );
         assert_eq!(out.planes.fault_plane, [1; 100]);
         assert_eq!(out.planes.strike, group.strike.to_vec());
         assert_eq!(out.samples.len(), 501);
@@ -154,10 +178,10 @@ fn iterations_find_the_fault_planes() {
             let right = found.filter(|(plane, s)| (**plane == 2) == **s).count();
             let one = [
                 right as f64 / 100.0,
-                errors(&out, &truth)[0],
-                (out.phi - 0.5).abs(),
-                out.axes[0].uncertainty,
-                out.misfit_angle,
+                errors(&out.stress, &truth)[0],
+                (out.stress.phi - 0.5).abs(),
+                out.stress.axes[0].uncertainty,
+                out.stress.misfit_angle,
             ];
             for (sum, v) in sums.iter_mut().zip(one) {
                 *sum += v / 20.0;
@@ -193,9 +217,9 @@ fn without_bootstrap_there_is_no_uncertainty() {
     let truth = oblique(0.5);
     let out = faults(&truth, 20, 0.0, 0.0, false).run(&params(0));
     assert_eq!(out.samples.len(), 1);
-    assert!(out.phi_uncertainty.is_nan());
-    assert!(out.axes.iter().all(|a| a.uncertainty.is_nan()));
-    assert!(errors(&out, &truth).iter().all(|e| *e < 10.0));
+    assert!(out.stress.phi_uncertainty.is_nan());
+    assert!(out.stress.axes.iter().all(|a| a.uncertainty.is_nan()));
+    assert!(errors(&out.stress, &truth).iter().all(|e| *e < 10.0));
 }
 
 #[test]
@@ -264,10 +288,18 @@ fn the_condition_number_tells_mechanisms_that_are_alike() {
         .map(|_| (near(33.0), near(48.0), near(-71.0)))
         .collect();
     let alike = Group::new(&planes, 1.0).run(&params(100));
-    assert!(alike.condition_number > 7.0, "{}", alike.condition_number);
-    assert!(alike.axes[0].uncertainty < 15.0);
+    assert!(
+        alike.stress.condition_number > 7.0,
+        "{}",
+        alike.stress.condition_number
+    );
+    assert!(alike.stress.axes[0].uncertainty < 15.0);
     let varied = faults(&oblique(0.5), 50, 0.0, 0.0, false).run(&params(0));
-    assert!(varied.condition_number < 2.0, "{}", varied.condition_number);
+    assert!(
+        varied.stress.condition_number < 2.0,
+        "{}",
+        varied.stress.condition_number
+    );
 }
 
 #[test]
@@ -318,5 +350,366 @@ fn invalid_input_is_an_error() {
     for (change, expected) in cases {
         let got = message(change);
         assert!(got.starts_with(expected), "{got} for {expected}");
+    }
+}
+
+/// The mechanisms of all `groups`, the number of each mechanism's group, and
+/// one after the other as neighbours.
+struct Row {
+    all: Group,
+    group: Array1<i64>,
+    neighbors: Array2<i64>,
+}
+
+impl Row {
+    fn new(groups: Vec<Group>) -> Self {
+        let sizes: Vec<usize> = groups.iter().map(|g| g.strike.len()).collect();
+        let join = |column: fn(&Group) -> &Array1<f64>| -> Array1<f64> {
+            groups.iter().flat_map(|g| column(g).to_vec()).collect()
+        };
+        let number = |(g, n): (usize, &usize)| vec![g as i64; *n];
+        Self {
+            all: Group {
+                strike: join(|g| &g.strike),
+                dip: join(|g| &g.dip),
+                rake: join(|g| &g.rake),
+                probability: join(|g| &g.probability),
+                swapped: Vec::new(),
+            },
+            group: sizes.iter().enumerate().flat_map(number).collect(),
+            neighbors: Array2::from_shape_fn((sizes.len() - 1, 2), |(i, k)| (i + k) as i64),
+        }
+    }
+
+    fn run(&self, damping: Option<f64>, params: &Params) -> FieldOutput {
+        self.run_with(self.neighbors.view(), damping, params)
+    }
+
+    fn run_with(
+        &self,
+        neighbors: ArrayView2<'_, i64>,
+        damping: Option<f64>,
+        params: &Params,
+    ) -> FieldOutput {
+        let groups = Groups {
+            group: self.group.view(),
+            n_groups: self.neighbors.nrows() + 1,
+            neighbors,
+        };
+        run_field(&self.all.view(), &groups, damping, params).unwrap()
+    }
+}
+
+/// The largest difference of the tensors of two stresses.
+fn apart(a: &GroupStress, b: &GroupStress) -> f64 {
+    let pairs = a.tensor.iter().zip(&b.tensor);
+    pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f64::max)
+}
+
+/// Eight groups of a stress that turns by 10 degrees from one to the next:
+/// the damping chosen makes the errors smaller, and the stated ones hold
+/// them.
+#[test]
+fn neighbours_help_each_other() {
+    let truths: Vec<Stress> = (0..8).map(|g| turned(0.5, 10.0 * f64::from(g))).collect();
+    let mut sums = [0.0; 3];
+    for seed in 0..10 {
+        let one =
+            |(g, truth): (u64, &Stress)| faults_of(100 * seed + g, truth, 12, 15.0, 0.0, true);
+        let row = Row::new((0..).zip(&truths).map(one).collect());
+        for (k, damping) in [Some(0.0), None].into_iter().enumerate() {
+            let out = row.run(damping, &params(200));
+            for (s, truth) in out.stresses.iter().zip(&truths) {
+                let error = errors(s, truth)[0];
+                sums[k] += error / 80.0;
+                if k == 1 && error < s.axes[0].uncertainty {
+                    sums[2] += 1.0 / 80.0;
+                }
+            }
+        }
+    }
+    let [apart, damped, held] = sums;
+    assert!(damped < 0.7 * apart, "{sums:?}");
+    assert!(held > 0.9, "{sums:?}");
+}
+
+#[test]
+fn the_damping_is_that_which_predicts_best() {
+    let truth = oblique(0.5);
+    let same = Row::new(
+        (0..6)
+            .map(|g| faults_of(g, &truth, 20, 10.0, 0.0, true))
+            .collect(),
+    );
+    let turning = |g: u64| faults_of(g, &turned(0.5, 30.0 * g as f64), 60, 5.0, 0.0, false);
+    let varied = Row::new((0..6).map(turning).collect());
+    let [same, varied] = [same, varied].map(|row| row.run(None, &params(0)));
+    for out in [&same, &varied] {
+        let taken: Vec<_> = out
+            .trials
+            .iter()
+            .filter(|t| t.damping == out.damping)
+            .collect();
+        assert_eq!(taken.len(), 1);
+        let best = |t: &seis_satsi::Trial| t.prediction_misfit >= taken[0].prediction_misfit;
+        assert!(out.trials.iter().all(best));
+        for pair in out.trials.windows(2) {
+            assert_eq!(pair[1].damping, 2.0 * pair[0].damping);
+            assert!(pair[1].roughness < pair[0].roughness && pair[1].misfit > pair[0].misfit);
+        }
+        assert!(out.trials[0].prediction_misfit > out.trials[0].misfit);
+    }
+    assert!(
+        same.damping > 10.0 * varied.damping,
+        "{} {}",
+        same.damping,
+        varied.damping
+    );
+}
+
+/// Without bootstrap samples, so that the draws do not matter.
+#[test]
+fn the_damping_goes_from_groups_alone_to_all_in_one() {
+    let groups = |g: u64| faults_of(g, &turned(0.4, 20.0 * g as f64), 15, 5.0, 0.0, true);
+    let row = Row::new((0..4).map(groups).collect());
+    let alone: Vec<Output> = (0..4).map(|g| groups(g).run(&params(0))).collect();
+    let none = Array2::zeros((0, 2));
+    let untied = row.run_with(none.view(), None, &params(0));
+    let zero = row.run(Some(0.0), &params(0));
+    // (by their text, as NaN is not equal to itself)
+    let text = |s: &[GroupStress]| format!("{s:?}");
+    let stresses: Vec<_> = alone.iter().map(|o| o.stress.clone()).collect();
+    assert_eq!(text(&untied.stresses), text(&stresses));
+    assert_eq!(text(&zero.stresses), text(&stresses));
+    assert!(untied.trials.is_empty() && untied.damping.is_nan() && zero.damping == 0.0);
+    let together = row.all.run(&params(0)).stress;
+    for (weak, strong) in [(1e-9, 1e9), (f64::from_bits(1), f64::MAX)] {
+        let [weak, strong] = [weak, strong].map(|d| row.run(Some(d), &params(0)));
+        for g in 0..4 {
+            assert!(apart(&weak.stresses[g], &alone[g].stress) < 1e-6);
+            assert!(apart(&strong.stresses[g], &together) < 1e-6);
+        }
+    }
+    assert!(alone.iter().all(|o| apart(&o.stress, &together) > 0.05));
+}
+
+/// Two groups with an empty one between them are tied half as much as
+/// neighbours are.
+#[test]
+fn an_empty_group_passes_the_damping_on() {
+    let [a, b] = [0, 1].map(|g| faults_of(g, &turned(0.4, 40.0 * g as f64), 15, 5.0, 0.0, true));
+    let mut row = Row::new(vec![a, Group::new(&[], 0.5), b]);
+    let between = row.run(Some(6.0), &params(0));
+    assert_eq!(between.group, [0, 2]);
+    row.neighbors = Array2::from_shape_vec((2, 2), vec![0, 2, 2, 0]).unwrap();
+    let beside = row.run(Some(3.0), &params(0));
+    for (a, b) in between.stresses.iter().zip(&beside.stresses) {
+        assert!(apart(a, b) < 1e-9);
+    }
+    assert!(apart(&between.stresses[0], &between.stresses[1]) > 0.01);
+}
+
+/// Mechanisms that determine no stress alone get one from their neighbours.
+#[test]
+fn few_mechanisms_need_neighbours() {
+    let few = || Group::new(&[(33.0, 48.0, -71.0), (120.0, 80.0, 10.0)], 0.5);
+    let enough = || faults(&oblique(0.5), 40, 5.0, 0.0, true);
+    let row = Row::new(vec![enough(), few(), few()]);
+    let out = row.run_with(
+        row.neighbors.view().split_at(ndarray::Axis(0), 1).0,
+        None,
+        &params(50),
+    );
+    assert_eq!(out.group, [0, 1, 2]);
+    let [_, tied, alone] = &out.stresses[..] else {
+        unreachable!()
+    };
+    assert!(tied.axes[0].uncertainty > 0.0);
+    assert!(alone.tensor.iter().all(|v| v.is_nan()) && alone.misfit_angle.is_nan());
+    assert_eq!(
+        (alone.n_mechanisms, alone.axes[1].uncertainty.is_nan()),
+        (2, true)
+    );
+    let misfits = &out.planes.misfit_angle;
+    assert!(
+        misfits[..42].iter().all(|a| a.is_finite()) && misfits[42..].iter().all(|a| a.is_nan())
+    );
+    let shared = &out.shared_condition_number;
+    assert!(shared[0] < 3.0 && shared[1] == shared[0], "{shared:?}");
+    assert!(shared[2] > 3.0, "{shared:?}");
+}
+
+/// Neighbours none of which has a mechanism change nothing, whatever the
+/// damping, and give nothing to choose it from.
+#[test]
+fn neighbours_without_mechanisms_say_nothing() {
+    let one = faults(&oblique(0.5), 20, 5.0, 0.0, true);
+    let row = Row::new(vec![one, Group::new(&[], 0.5), Group::new(&[], 0.5)]);
+    let pairs = row.neighbors.view().split_at(ndarray::Axis(0), 1).1;
+    let alone = row.run(Some(0.0), &params(20));
+    for damping in [None, Some(5e-324), Some(f64::MAX)] {
+        let out = row.run_with(pairs, damping, &params(20));
+        assert!(out.trials.is_empty() && out.damping.is_nan() == damping.is_none());
+        assert_eq!(out.group, [0]);
+        assert_eq!(
+            format!("{:?}", out.stresses),
+            format!("{:?}", alone.stresses)
+        );
+    }
+}
+
+/// Mechanisms of one fault repeat one error of the method. Alone, their
+/// small uncertainty misses the stress. Between groups of varied faults it is
+/// large, holds the stress, and is not smaller for more of them.
+#[test]
+fn mechanisms_of_one_kind_count_as_one() {
+    let truths: Vec<Stress> = (0..3).map(|g| turned(0.5, 15.0 * f64::from(g))).collect();
+    let one_fault = |seed: u64, n: usize| {
+        let mut rng = Rng::new(seed);
+        let normal = unit(&[rng.normal(), rng.normal(), rng.normal()]);
+        let slip = unit(&truths[1].traction(&normal).1);
+        let one = |_| {
+            let about = [0; 3].map(|_| 10f64.to_radians() * rng.normal());
+            vectors_to_sdr(&turn(&normal, &about), &turn(&slip, &about))
+        };
+        Group::new(&(0..n).map(one).collect::<Vec<_>>(), 0.5)
+    };
+    let mut held = [0; 2];
+    let mut cones = [0.0; 3];
+    for seed in 0..20 {
+        for (k, n) in [15, 60].into_iter().enumerate() {
+            let row = Row::new(vec![
+                faults_of(100 + seed, &truths[0], 30, 10.0, 0.0, true),
+                one_fault(seed, n),
+                faults_of(200 + seed, &truths[2], 30, 10.0, 0.0, true),
+            ]);
+            let out = row.run(None, &params(200));
+            let [side, middle, _] = &out.stresses[..] else {
+                unreachable!()
+            };
+            cones[k] += middle.axes[0].uncertainty / 20.0;
+            cones[2] += side.axes[0].uncertainty / 40.0;
+            let hold = |s: &GroupStress| errors(s, &truths[1])[0] <= s.axes[0].uncertainty;
+            held[1] += usize::from(hold(middle));
+            held[0] += usize::from(hold(&row.run(Some(0.0), &params(200)).stresses[1]));
+        }
+    }
+    assert!(held[0] < 24 && held[1] >= 37, "{held:?} of 40");
+    let [few, many, varied] = cones;
+    assert!(few.min(many) > 1.4 * varied, "{cones:?}");
+    assert!(many > 0.8 * few, "{cones:?}");
+    // Beside empty groups only, nothing is known of the stress.
+    let varied = faults(&truths[0], 30, 10.0, 0.0, true);
+    let empty = || Group::new(&[], 0.5);
+    let row = Row::new(vec![varied, one_fault(1, 40), empty()]);
+    let pairs = row.neighbors.view().split_at(ndarray::Axis(0), 1).1;
+    let out = row.run_with(pairs, None, &params(200));
+    let least = |s: &GroupStress| {
+        s.axes
+            .map(|a| a.uncertainty)
+            .into_iter()
+            .fold(90.0, f64::min)
+    };
+    assert!(least(&out.stresses[0]) < 30.0 && least(&out.stresses[1]) > 60.0);
+    // The only group with mechanisms is as it is alone.
+    let row = Row::new(vec![one_fault(1, 40), empty()]);
+    let [beside, alone] = [Some(1.0), Some(0.0)].map(|d| row.run(d, &params(50)));
+    for (a, b) in beside.stresses[0].axes.iter().zip(&alone.stresses[0].axes) {
+        assert!((a.uncertainty / b.uncertainty - 1.0).abs() < 1e-6 && a.uncertainty < 20.0);
+    }
+}
+
+/// Directions turn with the mechanisms, and nothing else changes: the size
+/// of a difference does not depend on the coordinates.
+#[test]
+fn the_damping_does_not_depend_on_the_directions() {
+    let groups = |g: u64| faults_of(g, &turned(0.4, 20.0 * g as f64), 10, 5.0, 0.0, true);
+    let mut row = Row::new((0..4).map(groups).collect());
+    let before = row.run(None, &params(0));
+    row.all.strike += 25.0;
+    let after = row.run(None, &params(0));
+    assert_eq!(before.damping, after.damping);
+    for (a, b) in before.stresses.iter().zip(&after.stresses) {
+        assert!((a.phi - b.phi).abs() < 1e-7);
+        for (a, b) in a.axes.iter().zip(&b.axes) {
+            let turn = (b.azimuth - a.azimuth).rem_euclid(360.0);
+            assert!((turn - 25.0).abs() < 1e-4 && (a.plunge - b.plunge).abs() < 1e-4);
+        }
+    }
+}
+
+#[test]
+fn threads_and_the_order_of_neighbours_change_nothing() {
+    let groups = |g: u64| faults_of(g, &turned(0.4, 20.0 * g as f64), 10, 5.0, 0.8, true);
+    let row = Row::new((0..5).map(groups).collect());
+    let params = Params {
+        n_iterations: 3,
+        ..params(40)
+    };
+    let on = |threads: usize, neighbors: &Array2<i64>| {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+        let run = || row.run_with(neighbors.view(), None, &params);
+        pool.build().unwrap().install(run)
+    };
+    let one = on(1, &row.neighbors);
+    assert_eq!(one, on(5, &row.neighbors));
+    // each pair twice, once the other way round
+    let twice = Array2::from_shape_fn((8, 2), |(i, k)| row.neighbors[(i / 2, (i + k) % 2)]);
+    assert_eq!(one, on(1, &twice));
+    // the iterations turned some planes, by the stress of their groups
+    let first = row.run(
+        None,
+        &Params {
+            n_iterations: 0,
+            ..params.clone()
+        },
+    );
+    assert_eq!(first.trials, one.trials);
+    assert_ne!(first.planes.fault_plane, one.planes.fault_plane);
+}
+
+#[test]
+fn invalid_groups_are_an_error() {
+    let all = faults(&oblique(0.5), 3, 0.0, 0.0, false);
+    let message =
+        |group: Vec<i64>, n_groups: usize, pairs: Vec<i64>, columns: usize, damping: f64| {
+            let neighbors =
+                Array2::from_shape_vec((pairs.len() / columns, columns), pairs).unwrap();
+            let group = Array1::from(group);
+            let groups = Groups {
+                group: group.view(),
+                n_groups,
+                neighbors: neighbors.view(),
+            };
+            let error = run_field(&all.view(), &groups, Some(damping), &params(0)).unwrap_err();
+            error.to_string()
+        };
+    for (error, expected) in [
+        (
+            message(vec![0, 1], 2, vec![], 2, 1.0),
+            "group: must have length 3",
+        ),
+        (message(vec![0, 2, 1], 2, vec![], 2, 1.0), "group[1]"),
+        (message(vec![0, -1, 1], 2, vec![], 2, 1.0), "group[1]"),
+        (
+            message(vec![0; 3], MAX_GROUPS + 1, vec![], 2, 1.0),
+            "n_groups",
+        ),
+        (
+            message(vec![0; 3], 2, vec![0, 1, 1], 3, 1.0),
+            "neighbors, columns",
+        ),
+        (
+            message(vec![0; 3], 2, vec![0, 1, 1, 2], 2, 1.0),
+            "neighbors[",
+        ),
+        (
+            message(vec![0; 3], 2, vec![0, 1, 1, 1], 2, 1.0),
+            "neighbors[1]",
+        ),
+        (message(vec![0; 3], 2, vec![0, 1], 2, -1.0), "damping"),
+        (message(vec![0; 3], 2, vec![0, 1], 2, f64::NAN), "damping"),
+    ] {
+        assert!(error.starts_with(expected), "{error} for {expected}");
     }
 }

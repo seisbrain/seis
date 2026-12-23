@@ -25,3 +25,10 @@ path = "fuzz_targets/run.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "field"
+path = "fuzz_targets/field.rs"
+test = false
+doc = false
+bench = false

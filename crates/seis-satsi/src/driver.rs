@@ -1,10 +1,11 @@
-//! The stress of a group of mechanisms: bootstrap samples, the iterations
-//! that weigh the nodal planes, averages and uncertainties.
+//! The stress of one or many groups of mechanisms: bootstrap samples, the
+//! iterations that weigh the nodal planes, averages and uncertainties.
 
 use ndarray::{Array2, ArrayView1};
 use rayon::prelude::*;
 use seis_check::{
-    CheckError, all_finite, check_size, each, nonnegative, require, require_len, within,
+    CheckError, all_finite, check_size, checked_product, each, nonnegative, require, require_len,
+    within,
 };
 use seis_core::geom::{
     self, Vec3, acos_clamped, dot, norm, ray_vector, sdr_to_vectors, trend_plunge, vectors_to_sdr,
@@ -12,13 +13,17 @@ use seis_core::geom::{
 use seis_core::rng::Rng;
 use seis_core::tensor::Axis;
 
+use crate::field::{Field, Groups, Trial};
 use crate::planes::{instability, probability};
-use crate::stress::{Products, Stress, half_circle, products, solve};
+use crate::stress::{Elements, Products, Stress, add, elements, half_circle, products};
 
 /// Most mechanisms of a call.
 pub const MAX_MECHANISMS: usize = 1_000_000;
 /// Most bootstrap samples of a call.
 pub const MAX_BOOTSTRAP: usize = 1_000_000;
+
+/// Most stresses of all groups and samples of a call, of 40 bytes each.
+const MAX_SAMPLES: usize = 50_000_000;
 
 /// What went wrong.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -136,14 +141,17 @@ pub struct Planes {
     pub rake: Vec<f64>,
     /// The probability that it is the fault.
     pub probability: Vec<f64>,
-    /// The angle (degrees) between the slip and the shear traction of
-    /// [`Output::tensor`] on the plane; NaN without shear traction.
+    /// The angle (degrees) between the slip and the shear traction on the
+    /// plane, of [`GroupStress::tensor`]; NaN without shear traction.
     pub misfit_angle: Vec<f64>,
 }
 
-/// The stress of a group of mechanisms.
+/// The stress of one group of mechanisms, averaged over its samples. NaN
+/// where its mechanisms, with those of the groups it is connected with, do
+/// not determine one.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Output {
+pub struct GroupStress {
+    pub n_mechanisms: usize,
     /// The mean of the samples' tensors, scaled to `S1 - S3 = 1` and without
     /// its trace; tension positive, in QuakeML's order.
     pub tensor: [f64; 6],
@@ -161,14 +169,37 @@ pub struct Output {
     pub phi_uncertainty: f64,
     /// The mean misfit angle of the planes (degrees).
     pub misfit_angle: f64,
-    /// The condition number of the equations of all mechanisms ([`solve`]),
-    /// on both planes by their probabilities: large where the mechanisms are
-    /// alike.
+    /// The condition number of the equations of all mechanisms of the group
+    /// ([`elements`]), on both planes by their probabilities: large where the
+    /// mechanisms are alike.
     pub condition_number: f64,
+}
+
+/// The stress of a group of mechanisms.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Output {
+    pub stress: GroupStress,
     pub planes: Planes,
     /// The stress of each sample: first the mechanisms themselves, on their
     /// more probable planes, then the bootstrap samples.
     pub samples: Vec<Stress>,
+}
+
+/// The stresses of many groups.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldOutput {
+    /// The groups that have mechanisms, in order.
+    pub group: Vec<i64>,
+    /// One for each of them.
+    pub stresses: Vec<GroupStress>,
+    pub planes: Planes,
+    /// The dampings tried; empty if no group has a neighbour.
+    pub trials: Vec<Trial>,
+    /// The damping given, else the best of those tried; NaN without either.
+    pub damping: f64,
+    /// For each of `group`, the condition number of all mechanisms that share
+    /// in its stress: its own, those of its neighbours, of theirs and so on.
+    pub shared_condition_number: Vec<f64>,
 }
 
 /// A mechanism as the inversion uses it.
@@ -179,9 +210,179 @@ struct Mechanism {
     products: [Products; 2],
 }
 
-/// The stress of the group of `mechanisms`.
+/// The stress of one group, all `mechanisms`.
 pub fn run(mechanisms: &Mechanisms<'_>, params: &Params) -> Result<Output> {
+    let n = mechanisms.strike.len();
+    let field = Field::new(1, vec![]);
+    let (mut out, samples) = invert(mechanisms, &vec![0; n], &field, None, params)?;
+    let determined = |s: &GroupStress| s.phi.is_finite();
+    Ok(Output {
+        stress: out
+            .stresses
+            .pop()
+            .filter(determined)
+            .ok_or(SatsiError::Undetermined(n))?,
+        planes: out.planes,
+        samples: stresses(&samples, 0),
+    })
+}
+
+/// The stresses of many groups at once, with the squared differences between
+/// neighbours, times `damping`, added to the squared misfit; by default the
+/// damping that predicts best the mechanisms left out ([`Trial`]). With a
+/// damping of 0 no group has neighbours.
+pub fn run_field(
+    mechanisms: &Mechanisms<'_>,
+    groups: &Groups<'_>,
+    damping: Option<f64>,
+    params: &Params,
+) -> Result<FieldOutput> {
+    if let Some(damping) = damping {
+        nonnegative("damping", damping)?;
+    }
+    let (mut field, group) = Field::checked(groups, mechanisms.strike.len())?;
+    if damping == Some(0.0) {
+        field = Field::new(field.n, vec![]);
+    }
+    Ok(invert(mechanisms, &group, &field, damping, params)?.0)
+}
+
+/// The stresses of the groups of `field` and, for each sample, of those with
+/// mechanisms.
+fn invert(
+    mechanisms: &Mechanisms<'_>,
+    group: &[usize],
+    field: &Field,
+    damping: Option<f64>,
+    params: &Params,
+) -> Result<(FieldOutput, Vec<Vec<Elements>>)> {
     params.validate()?;
+    let (mechs, mut first) = read(mechanisms, params)?;
+    let mut each: Vec<Products> = Vec::new();
+    if !field.pairs.is_empty() {
+        each.extend(mechs.iter().zip(&first).map(|(m, p)| -> Products {
+            let [a, b] = &m.products;
+            std::array::from_fn(|k| p * a[k] + (1.0 - p) * b[k])
+        }));
+    }
+    // The units that are drawn, and left out to find the damping: each
+    // mechanism, but those of one kind in a group together.
+    let one_kind = field.one_kind(&each, group);
+    let mut order: Vec<usize> = (0..mechs.len()).collect();
+    let unit = |i: &usize| {
+        if one_kind[group[*i]] {
+            group[*i]
+        } else {
+            field.n
+        }
+    };
+    order.sort_by_key(unit);
+    let units: Vec<&[usize]> = order
+        .chunk_by(|a, b| unit(a) < field.n && unit(a) == unit(b))
+        .collect();
+    let trials = field.trials(&each, group, &units, damping, params.seed);
+    // Neighbours none of which has a mechanism say nothing.
+    let without = Field::new(field.n, vec![]);
+    let field = if trials.is_empty() { &without } else { field };
+    let best = trials
+        .iter()
+        .min_by(|a, b| a.prediction_misfit.total_cmp(&b.prediction_misfit));
+    let damping = damping.or(best.map(|t| t.damping)).unwrap_or(f64::NAN);
+    // A slip has two directions in its plane. Neighbours differ as much as
+    // the damping supposes if the right side of its equations varies as much
+    // as that of the mechanisms.
+    let scatter = best.map_or(0.0, |t| t.prediction_misfit / 2f64.sqrt());
+
+    let mut n_mechanisms = vec![0; field.n];
+    for g in group {
+        n_mechanisms[*g] += 1;
+    }
+    let used: Vec<usize> = (0..field.n).filter(|g| n_mechanisms[*g] > 0).collect();
+    checked_product(
+        "n_bootstrap for each group",
+        &[params.n_bootstrap, used.len()],
+        MAX_SAMPLES,
+    )?;
+    let source = Source {
+        mechs: &mechs,
+        group,
+        units: &units,
+        field,
+        used: &used,
+        damping,
+        scatter,
+    };
+    let (mut samples, mut mean) = source.sample(&first, params);
+    for _ in 0..params.n_iterations {
+        let new: Vec<f64> = mechs
+            .par_iter()
+            .zip(&first)
+            .zip(group)
+            .map(|((m, old), g)| {
+                let Some(stress) = &mean[*g] else {
+                    return *old;
+                };
+                let both = [&m.normal, &m.slip].map(|v| instability(stress, v, &params.friction));
+                probability(
+                    *old,
+                    both,
+                    params.instability_weight,
+                    params.iteration_weight,
+                )
+            })
+            .collect();
+        let change = new
+            .iter()
+            .zip(&first)
+            .map(|(a, b)| (a - b).abs())
+            .sum::<f64>()
+            / mechs.len() as f64;
+        first = new;
+        (samples, mean) = source.sample(&first, params);
+        if change < params.convergence_threshold {
+            break;
+        }
+    }
+
+    let planes = choose(mechanisms, &mechs, &first, |i| mean[group[i]].as_ref());
+    let mut misfits = vec![(0, 0.0); field.n];
+    let mut sums = vec![[0.0; 20]; field.n];
+    for (i, (m, p)) in mechs.iter().zip(&first).enumerate() {
+        let (count, total) = &mut misfits[group[i]];
+        if planes.misfit_angle[i].is_finite() {
+            (*count, *total) = (*count + 1, *total + planes.misfit_angle[i]);
+        }
+        for (weight, products) in [*p, 1.0 - p].iter().zip(&m.products) {
+            for (a, b) in sums[group[i]].iter_mut().zip(products) {
+                *a += weight * b;
+            }
+        }
+    }
+    let average = |(at, &g): (usize, &usize)| {
+        let (count, total) = misfits[g];
+        GroupStress {
+            n_mechanisms: n_mechanisms[g],
+            misfit_angle: total / f64::from(count),
+            condition_number: elements(&sums[g]).1,
+            ..averages(&samples, at, mean[g].as_ref(), params.confidence_level)
+        }
+    };
+    let together = field.together(&sums);
+    Ok((
+        FieldOutput {
+            stresses: used.par_iter().enumerate().map(average).collect(),
+            group: used.iter().map(|g| *g as i64).collect(),
+            planes,
+            trials,
+            damping,
+            shared_condition_number: used.iter().map(|g| together[*g].1).collect(),
+        },
+        samples,
+    ))
+}
+
+/// The checked mechanisms, and the probability of the plane given of each.
+fn read(mechanisms: &Mechanisms<'_>, params: &Params) -> Result<(Vec<Mechanism>, Vec<f64>)> {
     let Mechanisms {
         strike,
         dip,
@@ -205,8 +406,7 @@ pub fn run(mechanisms: &Mechanisms<'_>, params: &Params) -> Result<Output> {
         })?;
         first = prior.to_vec();
     }
-
-    let mechs: Vec<Mechanism> = (0..n)
+    let mechs = (0..n)
         .into_par_iter()
         .map(|i| {
             let (normal, slip) = sdr_to_vectors(strike[i], dip[i], rake[i]);
@@ -217,114 +417,139 @@ pub fn run(mechanisms: &Mechanisms<'_>, params: &Params) -> Result<Output> {
             }
         })
         .collect();
-    let (mut samples, mut mean) = sample(&mechs, &first, params)?;
-    for _ in 0..params.n_iterations {
-        let new: Vec<f64> = mechs
-            .par_iter()
-            .zip(&first)
-            .map(|(m, old)| {
-                let both = [&m.normal, &m.slip].map(|v| instability(&mean, v, &params.friction));
-                probability(
-                    *old,
-                    both,
-                    params.instability_weight,
-                    params.iteration_weight,
-                )
-            })
-            .collect();
-        let change = new
-            .iter()
-            .zip(&first)
-            .map(|(a, b)| (a - b).abs())
-            .sum::<f64>()
-            / n as f64;
-        first = new;
-        (samples, mean) = sample(&mechs, &first, params)?;
-        if change < params.convergence_threshold {
-            break;
-        }
-    }
+    Ok((mechs, first))
+}
 
-    let planes = choose(mechanisms, &mechs, &first, &mean);
-    let misfits = planes.misfit_angle.iter().filter(|a| a.is_finite());
-    let (count, total) = misfits.fold((0, 0.0), |(k, sum), a| (k + 1, sum + a));
+/// What the samples are drawn from.
+struct Source<'a> {
+    mechs: &'a [Mechanism],
+    group: &'a [usize],
+    /// What is drawn as one: a mechanism, or all of a group if of one kind.
+    units: &'a [&'a [usize]],
+    field: &'a Field,
+    /// The groups with mechanisms.
+    used: &'a [usize],
+    damping: f64,
+    /// The standard deviation of the differences between neighbours, times
+    /// the square root of the damping.
+    scatter: f64,
+}
+
+impl Source<'_> {
+    /// The stresses of the groups `used` from the mechanisms on their more
+    /// probable planes and from the bootstrap samples, and for every group the
+    /// mean of its tensors, `None` where the mechanisms do not determine one.
+    ///
+    /// Sample `r` draws from stream `r` in every iteration, so that successive
+    /// iterations differ by the probabilities `first` alone. It draws as many
+    /// units as there are in all groups together, then the differences between
+    /// neighbours.
+    fn sample(&self, first: &[f64], params: &Params) -> (Vec<Vec<Elements>>, Vec<Option<Stress>>) {
+        let Source {
+            mechs,
+            group,
+            units,
+            field,
+            used,
+            ..
+        } = *self;
+        let solve = |sums: &[Products], ties: &[Elements]| -> Vec<Elements> {
+            let all = field.solve(sums, self.damping, ties);
+            used.iter().map(|g| all[*g]).collect()
+        };
+        let mut sums = vec![[0.0; 20]; field.n];
+        for (i, p) in first.iter().enumerate() {
+            add(
+                &mut sums[group[i]],
+                &mechs[i].products[usize::from(*p < 0.5)],
+            );
+        }
+        let together = field.together(&sums);
+        let determined = |g: usize| together[g].0.is_some() && together[g].1.is_finite();
+        let bootstrap = (1..=params.n_bootstrap as u64).into_par_iter().map(|r| {
+            let mut rng = Rng::for_stream(params.seed, r);
+            let mut sums = vec![[0.0; 20]; field.n];
+            for _ in 0..units.len() {
+                for &i in units[rng.below(units.len())] {
+                    let auxiliary = rng.uniform() >= first[i];
+                    add(
+                        &mut sums[group[i]],
+                        &mechs[i].products[usize::from(auxiliary)],
+                    );
+                }
+            }
+            let mut difference = || [0.0; 5].map(|_| self.scatter * rng.normal());
+            let ties: Vec<Elements> = field.pairs.iter().map(|_| difference()).collect();
+            solve(&sums, &ties)
+        });
+        let samples: Vec<Vec<Elements>> = rayon::iter::once(solve(&sums, &[]))
+            .chain(bootstrap)
+            .collect();
+        let mut mean = vec![None; field.n];
+        for (at, g) in used.iter().enumerate().filter(|(_, g)| determined(**g)) {
+            let mut total = [0.0; 6];
+            for s in stresses(&samples, at) {
+                for (a, b) in total.iter_mut().zip(&s.tensor) {
+                    *a += b;
+                }
+            }
+            mean[*g] = Stress::new(&total);
+        }
+        (samples, mean)
+    }
+}
+
+/// The stresses of one group in the `samples`, without those that have none.
+fn stresses(samples: &[Vec<Elements>], at: usize) -> Vec<Stress> {
+    samples.iter().filter_map(|s| Stress::of(&s[at])).collect()
+}
+
+/// The averages of the `samples` of one group, whose mean tensor is `mean`;
+/// NaN if it has none.
+fn averages(
+    samples: &[Vec<Elements>],
+    at: usize,
+    mean: Option<&Stress>,
+    level: f64,
+) -> GroupStress {
+    let none = GroupStress {
+        n_mechanisms: 0,
+        tensor: [f64::NAN; 6],
+        axes: [MeanAxis {
+            azimuth: f64::NAN,
+            plunge: f64::NAN,
+            uncertainty: f64::NAN,
+        }; 3],
+        shmax_azimuth: f64::NAN,
+        shmax_uncertainty: f64::NAN,
+        phi: f64::NAN,
+        phi_uncertainty: f64::NAN,
+        misfit_angle: f64::NAN,
+        condition_number: f64::NAN,
+    };
+    let Some(mean) = mean else { return none };
+    let samples = stresses(samples, at);
     let phi = samples.iter().map(|s| s.phi).sum::<f64>() / samples.len() as f64;
-    let level = params.confidence_level;
     let (shmax_azimuth, shmax_uncertainty) = mean_shmax(&samples, level);
-    Ok(Output {
+    GroupStress {
         tensor: mean.tensor,
         axes: [0, 1, 2].map(|k| mean_axis(samples.iter().map(|s| &s.axes[k]), level)),
         shmax_azimuth,
         shmax_uncertainty,
         phi,
         phi_uncertainty: spread(samples.iter().map(|s| (s.phi - phi).abs()).collect(), level),
-        misfit_angle: total / f64::from(count),
-        condition_number: condition_number(&mechs, &first),
-        planes,
-        samples,
-    })
+        ..none
+    }
 }
 
-/// The stresses of the mechanisms on their more probable planes and of the
-/// bootstrap samples, and the mean of their tensors.
-///
-/// Sample `r` draws from stream `r` in every iteration, so that successive
-/// iterations differ by the probabilities `first` alone. A sample without
-/// stress is left out.
-fn sample(mechs: &[Mechanism], first: &[f64], params: &Params) -> Result<(Vec<Stress>, Stress)> {
-    let undetermined = || SatsiError::Undetermined(mechs.len());
-    let add = |sum: &mut Products, i: usize, plane: bool| {
-        for (a, b) in sum.iter_mut().zip(&mechs[i].products[usize::from(plane)]) {
-            *a += b;
-        }
-    };
-    let mut sum = [0.0; 20];
-    for (i, p) in first.iter().enumerate() {
-        add(&mut sum, i, *p < 0.5);
-    }
-    let (data, condition) = solve(&sum);
-    let data = data
-        .filter(|_| condition.is_finite())
-        .ok_or_else(undetermined)?;
-    let bootstrap = (1..=params.n_bootstrap as u64).into_par_iter().map(|r| {
-        let mut rng = Rng::for_stream(params.seed, r);
-        let mut sum = [0.0; 20];
-        for _ in 0..mechs.len() {
-            let i = rng.below(mechs.len());
-            add(&mut sum, i, rng.uniform() >= first[i]);
-        }
-        solve(&sum).0
-    });
-    let samples: Vec<Stress> = rayon::iter::once(Some(data))
-        .chain(bootstrap)
-        .flatten_iter()
-        .collect();
-    let mut total = [0.0; 6];
-    for s in &samples {
-        for (a, b) in total.iter_mut().zip(&s.tensor) {
-            *a += b;
-        }
-    }
-    let mean = Stress::new(&total).ok_or_else(undetermined)?;
-    Ok((samples, mean))
-}
-
-/// The condition number of the equations of all mechanisms on both planes,
-/// with the probabilities `first` and `1 - first` as weights.
-fn condition_number(mechs: &[Mechanism], first: &[f64]) -> f64 {
-    let mut sum = [0.0; 20];
-    for (m, p) in mechs.iter().zip(first) {
-        for (weight, products) in [*p, 1.0 - p].iter().zip(&m.products) {
-            for (a, b) in sum.iter_mut().zip(products) {
-                *a += weight * b;
-            }
-        }
-    }
-    solve(&sum).1
-}
-
-/// The more probable plane of each mechanism and its misfit in `stress`.
-fn choose(given: &Mechanisms<'_>, mechs: &[Mechanism], first: &[f64], stress: &Stress) -> Planes {
+/// The more probable plane of each mechanism and its misfit in the stress of
+/// its group, NaN where that has none.
+fn choose<'a>(
+    given: &Mechanisms<'_>,
+    mechs: &[Mechanism],
+    first: &[f64],
+    stress: impl Fn(usize) -> Option<&'a Stress>,
+) -> Planes {
     let mut out = Planes::default();
     for (i, (m, p)) in mechs.iter().zip(first).enumerate() {
         let auxiliary = *p < 0.5;
@@ -338,14 +563,16 @@ fn choose(given: &Mechanisms<'_>, mechs: &[Mechanism], first: &[f64], stress: &S
         } else {
             (given.strike[i], given.dip[i], given.rake[i])
         };
-        let (_, shear) = stress.traction(&normal);
+        let misfit = stress(i).map_or(f64::NAN, |stress| {
+            let (_, shear) = stress.traction(&normal);
+            acos_clamped(dot(&slip, &shear) / norm(&shear)).to_degrees()
+        });
         out.fault_plane.push(1 + i64::from(auxiliary));
         out.strike.push(strike);
         out.dip.push(dip);
         out.rake.push(rake);
         out.probability.push(p.max(1.0 - p));
-        out.misfit_angle
-            .push(acos_clamped(dot(&slip, &shear) / norm(&shear)).to_degrees());
+        out.misfit_angle.push(misfit);
     }
     out
 }

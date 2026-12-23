@@ -210,8 +210,6 @@ def stress_field(
     confidence_level: float | None = None,
     seed: int | None = None,
     max_iterations: int | None = None,
-    instability_weight: float | None = None,
-    friction: Sequence[float] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
     The stress tensors of many groups of focal mechanisms at once, such as the
@@ -273,11 +271,8 @@ def stress_field(
         samples are drawn, as another seed does, but not the ``damping``.
     max_iterations : int, default 0
         As in `stress_tensor()`. An event's planes are judged by the stress of
-        its group. The ``damping`` is chosen before the first iteration.
-    instability_weight : float, default 0.5
-        As in `stress_tensor()`.
-    friction : sequence of float
-        As in `stress_tensor()`.
+        its group, with the default ``instability_weight`` and ``friction``.
+        The ``damping`` is chosen before the first iteration.
 
     Returns
     -------
@@ -368,7 +363,8 @@ def stress_field(
     )
     ```
     """
-    params = DEFAULTS.collect(locals())
+    single = ("instability_weight", "friction")  # (of `stress_tensor()` only)
+    params = DEFAULTS.collect(locals(), [k for k in DEFAULTS if k not in single])
     _satsi.check_params(**params)
     grid = (horizontal_spacing, depth_breaks, time_breaks)
     has_grid = any(x is not None for x in grid)

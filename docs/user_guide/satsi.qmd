@@ -121,7 +121,7 @@ plt.show()
 | `confidence_level` | 95 | Percentage of the samples that the uncertainties hold. |
 | `seed` | 0 | Random seed. |
 
-Every option is in [`seis.source.satsi.stress_tensor`](../reference/source.satsi.stress_tensor.qmd). `stress_field` has the same, and those of its groups ([below](#map)).
+Every option is in [`seis.source.satsi.stress_tensor`](../reference/source.satsi.stress_tensor.qmd). `stress_field` has the same, but for `instability_weight` and `friction`, and those of its groups ([below](#map)).
 
 ## Read the results
 

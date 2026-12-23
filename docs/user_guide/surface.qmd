@@ -218,7 +218,7 @@ curves = surface.measure_dispersion(
 - **Love waves take one earthquake at a time**, as T is another direction for each: rotate its records to its back azimuth, then measure them with a catalog of this event alone, as above.
 :::
 
-A period that can't be trusted has no row, and a `DataSkippedWarning` says how many and why. Before you use a curve:
+A period that can't be trusted has no row. Each option that leaves periods out has a column to compare it with: `min_snr` has `snr`, `min_wavelengths` has `n_wavelengths`, and `min_height` of the [picks on an image](#measure-curves-along-a-line) has `height`. Set the option to 0 to see what it left out, as far as the curve goes on. Only if no period is left, a `DataSkippedWarning` says why. Before you use a curve:
 
 - **Check the origin time and position**, as their errors aren't in `uncertainty`. The waves of a long source are late by half its duration; add that to the origin time.
 - **Ask for periods 20 % apart or more** if the curve goes into an inversion. The filters of closer ones overlap, so their errors are alike, and the inversion then states uncertainties that are too small.

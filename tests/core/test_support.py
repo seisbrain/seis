@@ -458,7 +458,6 @@ class TestVelocity:
             {"depth": [0.0, 4e3], "vp": [5e3, 6e3], "vs": [2.9e3, 3.5e3]}
         ).assign(density=rho, qp=300.0, qs=150.0)
         table.to_csv(path := tmp_path / "model.csv", index=False)
-        columns = {name: table[name].to_numpy() for name in table}
         grid = dict(source_depths=[2e3], distances=[1e4], sampling_rate=2.0)
         medium = dict(vp=5e3, vs=2.9e3, density=density)
         data = examples.make_source(n_events=1, n_stations=2)
@@ -473,9 +472,7 @@ class TestVelocity:
             lambda: dispersion(table, [1.0, 2.0]),
             lambda: greens.hspec96.compute(table, duration=20.0, **grid),
             lambda: greens.qseis.compute(table, duration=20.0, **grid),
-            lambda: greens.qseis.compute_arrays(**columns, duration=20.0, **grid),
             lambda: greens.wholespace.compute(**medium, **grid),
-            lambda: greens.wholespace.compute_arrays(**medium, **grid),
             lambda: fit(model, spectra, density=density),
             lambda: fit(model.assign(density=density), spectra),
         ):

@@ -134,10 +134,11 @@ store = greens.wholespace.compute(
     distances=[0.0, 80000.0], sampling_rate=2.0, duration=60.0,
 )
 source = greens.source(40.0, -120.0, 9000.0, "2024-01-01", force=[0.0, 0.0, -1e9])
-records = greens.seismograms(store, source, stations, interpolation="nearest")
+nearest = {"interpolation": "nearest"}
+records = greens.seismograms(store, source, stations, settings=nearest)
 assert len(records) == len(core.channel_table(stations).drop_duplicates("station"))
 event = mechanisms.select(mechanisms.events["event_id"][:1])
-greens.basis_seismograms(store, event, stations, interpolation="nearest")
+greens.basis_seismograms(store, event, stations, settings=nearest)
 
 picks = tables.picks.drop(columns="event_id")
 speeds = 6000.0, 3500.0

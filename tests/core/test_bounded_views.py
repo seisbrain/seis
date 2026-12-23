@@ -69,7 +69,7 @@ CALLS = {
     ),
     "qseis.compute": (
         lambda **kw: _qseis.compute(
-            **_qseis_model(kw), components=["ZDD"], dt=0.1, n=64
+            **_qseis_model(kw), components=["ZDD"], dt=0.1, n=64, t0=np.zeros((1, 1, 1))
         ),
         {**dict(zip(LAYER_NAMES, LAYER, strict=True)), **POINTS},
     ),

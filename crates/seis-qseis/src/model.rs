@@ -187,7 +187,7 @@ pub(crate) struct Structure {
     pub zs: f64,
     pub zr: f64,
     pub isurf: usize,
-    pub flat_earth: bool,
+    pub sw_flat_earth_transform: bool,
 }
 
 /// The flat-earth depth of `z` (Müller, 1985).
@@ -206,7 +206,7 @@ struct Nodes {
 }
 
 fn flat_depths() -> QseisError {
-    invalid("with flat_earth, depths must be less than half the Earth's radius")
+    invalid("with sw_flat_earth_transform, depths must be less than half the Earth's radius")
 }
 
 fn nodes(model: &Model, params: &Params) -> Result<Nodes> {
@@ -224,7 +224,7 @@ fn nodes(model: &Model, params: &Params) -> Result<Nodes> {
             }
         })
         .collect();
-    if params.flat_earth {
+    if params.sw_flat_earth_transform {
         if h[n - 1] >= 0.5 * EARTH_RADIUS {
             return Err(flat_depths());
         }
@@ -240,21 +240,23 @@ fn nodes(model: &Model, params: &Params) -> Result<Nodes> {
 }
 
 /// The P velocities of a model as homogeneous layers, for its first P
-/// arrivals, flattened with `flat_earth`: its gradients cut into the
+/// arrivals, flattened with `sw_flat_earth_transform`: its gradients cut into the
 /// sublayers of a run up to the frequency `fcut` (Hz), or without it into
-/// sublayers at most 1 % apart (or as finely as `gradient_resolution`
+/// sublayers at most 1 % apart (or as finely as `vp_res` ...
 /// asks).
 pub(crate) struct PLayers {
     top: Vec<f64>,
     vp: Vec<f64>,
-    flat_earth: bool,
+    sw_flat_earth_transform: bool,
 }
 
 impl PLayers {
     pub(crate) fn new(model: &Model, params: &Params, fcut: Option<f64>) -> Result<Self> {
         let Nodes { h, vp, vs, ro } = nodes(model, params)?;
         let coarse = Params {
-            gradient_resolution: params.gradient_resolution.map(|r| r.max(0.01)),
+            vp_res: params.vp_res.max(0.01),
+            vs_res: params.vs_res.max(0.01),
+            ro_res: params.ro_res.max(0.01),
             ..*params
         };
         let (fcut, params) = match fcut {
@@ -265,13 +267,13 @@ impl PLayers {
         Ok(Self {
             top: sub.z,
             vp: sub.vp,
-            flat_earth: params.flat_earth,
+            sw_flat_earth_transform: params.sw_flat_earth_transform,
         })
     }
 
     /// Refuse depths that cannot be flattened.
     pub(crate) fn check_depths<'a>(&self, depths: impl IntoIterator<Item = &'a f64>) -> Result<()> {
-        if self.flat_earth && depths.into_iter().any(|z| *z >= 0.5 * EARTH_RADIUS) {
+        if self.sw_flat_earth_transform && depths.into_iter().any(|z| *z >= 0.5 * EARTH_RADIUS) {
             return Err(flat_depths());
         }
         Ok(())
@@ -280,7 +282,7 @@ impl PLayers {
     /// The first P arrival (s) from source depth `zs` to receiver depth
     /// `zr` at distance `r` (m).
     pub(crate) fn first_p(&self, zs: f64, zr: f64, r: f64) -> f64 {
-        let (zs, zr) = if self.flat_earth {
+        let (zs, zr) = if self.sw_flat_earth_transform {
             (flatten(zs), flatten(zr))
         } else {
             (zs, zr)
@@ -309,7 +311,7 @@ impl Structure {
     ) -> Result<Self> {
         let Nodes { h, vp, vs, ro } = nodes(model, params)?;
         let (mut zs, mut zr) = (zs, zr);
-        if params.flat_earth {
+        if params.sw_flat_earth_transform {
             if zs.max(zr) >= 0.5 * EARTH_RADIUS {
                 return Err(flat_depths());
             }
@@ -319,8 +321,8 @@ impl Structure {
         let fcut = 0.5 / dt;
         let sub = sublayers(&h, &vp, &vs, &ro, &model.qp, &model.qs, fcut, params)?;
         let mut s = layers(sub, zs, zr);
-        s.isurf = params.filter_surface_effects;
-        s.flat_earth = params.flat_earth;
+        s.isurf = params.isurf;
+        s.sw_flat_earth_transform = params.sw_flat_earth_transform;
         s.cut(r, t0, twindow, arrives)?;
         // Up- and down-going S exist in solid layers only.
         for l in 0..s.lp {
@@ -463,7 +465,7 @@ fn sublayers(
     params: &Params,
 ) -> Result<Sublayers> {
     let n = h.len();
-    let res = params.gradient_resolution;
+    let res = [params.vp_res, params.vs_res, params.ro_res];
     let mut out = Sublayers {
         z: vec![],
         h: vec![],
@@ -512,7 +514,7 @@ fn sublayers(
     // (and the half-space below)
     let total = counts.iter().fold(1usize, |sum, &k| sum.saturating_add(k));
     check_size(
-        "the number of sublayers (lower it with fewer layers, a larger gradient_resolution or a \
+        "the number of sublayers (lower it with fewer layers, larger vp_res, vs_res and ro_res or a \
          lower sampling rate)",
         total,
         MAX_SUBLAYERS,
@@ -605,6 +607,6 @@ fn layers(sub: Sublayers, zs: f64, zr: f64) -> Structure {
         zs,
         zr,
         isurf: 0,
-        flat_earth: false,
+        sw_flat_earth_transform: false,
     }
 }

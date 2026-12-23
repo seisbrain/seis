@@ -82,8 +82,6 @@ def _models(velocity_model, s_velocity_model, vp_vs_ratio):
                 **{k: v for k, v in options.items() if v is not None},
             )
         except TypeError as error:  # (a file of a table takes no second one)
-            if s_velocity_model is None:
-                raise
             raise _wrong_pair("s_velocity_model", s_velocity_model) from error
         vp_vs_ratio = s_velocity_model = None
     if is_layered(velocity_model):

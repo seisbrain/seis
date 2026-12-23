@@ -375,7 +375,7 @@ def array_runs():
             grow.relocate,
             {"fill_cc": 1.0},
         ),
-        ("hypodd", "seis.locate.hypodd.core.relocate_arrays", hdd.relocate, {}),
+        ("hypodd", "seis._seis.hypodd.relocate", hdd.relocate, {}),
         (
             "hash",
             "seis.source.hash.core.focal_mechanisms_arrays",
@@ -596,7 +596,6 @@ def test_event_origins():
 #: bindings too: a wrapper that calls one positionally does not show its
 #: keywords.
 DEPTH_PARAMETERS = {
-    "_seis.hypodd.travel_times": ["source_depth", "receiver_depth"],
     "_seis.octo.associate": ["station_depth", "depth_range"],
     "_seis.octo.check_params": ["depth_range"],
     "associate.octo.associate": ["depth_range"],
@@ -604,7 +603,6 @@ DEPTH_PARAMETERS = {
     "associate.octo.associate_arrays": ["station_depth", "depth_range"],
     "associate.octo.station_tables": ["depth_range"],
     "associate.octo.TravelTimeModel.travel_time": ["depth", "station_depth"],
-    "locate.hypodd.travel_times": ["source_depth", "receiver_depth"],
 }
 
 

@@ -14,10 +14,13 @@ use seis_core::neighbors::PointGrid;
 use seis_core::rng::Rng;
 
 /// The part of the samples that must give an event a plane.
-const MIN_FRACTION: f64 = 0.8;
+pub(crate) const MIN_FRACTION: f64 = 0.8;
 /// Most planes of samples held at a time (32 bytes each). A large catalog
 /// takes its turn in blocks of events.
 const MAX_HELD: usize = 10 << 20;
+/// The equatorial radius (km) and squared eccentricity of WGS84.
+pub(crate) const A: f64 = 6378.137;
+pub(crate) const E2: f64 = 6.694_379_990_14e-3;
 /// Where a sample gave no plane.
 const NO_PLANE: [f64; 4] = [f64::NAN; 4];
 
@@ -110,15 +113,41 @@ pub struct EventPlanes {
 }
 
 /// An event in Earth-centred coordinates (km).
-struct Hypocentre {
-    position: Vec3,
+pub(crate) struct Hypocentre {
+    pub(crate) position: Vec3,
     /// One standard deviation along each axis of the location error.
     errors: [Vec3; 3],
     /// Unit vectors to the east, to the north and up.
     local: [Vec3; 3],
 }
 
-fn hypocentres(events: &Events) -> Result<Vec<Hypocentre>> {
+impl Hypocentre {
+    /// The position after a random location error.
+    pub(crate) fn moved(&self, rng: &mut Rng) -> Vec3 {
+        let mut position = self.position;
+        for error in &self.errors {
+            let x = rng.normal();
+            for k in 0..3 {
+                position[k] += x * error[k];
+            }
+        }
+        position
+    }
+}
+
+/// Unit vectors to the east, to the north and up at a latitude and a
+/// longitude (degrees).
+pub(crate) fn local_axes(latitude: f64, longitude: f64) -> [Vec3; 3] {
+    let (sin_lat, cos_lat) = latitude.to_radians().sin_cos();
+    let (sin_lon, cos_lon) = longitude.to_radians().sin_cos();
+    [
+        [-sin_lon, cos_lon, 0.0],
+        [-sin_lat * cos_lon, -sin_lat * sin_lon, cos_lat],
+        unit_vector(latitude, longitude),
+    ]
+}
+
+pub(crate) fn hypocentres(events: &Events) -> Result<Vec<Hypocentre>> {
     let columns = [
         ("latitude", events.latitude),
         ("longitude", events.longitude),
@@ -138,16 +167,11 @@ fn hypocentres(events: &Events) -> Result<Vec<Hypocentre>> {
         x.abs() <= 90.0
     })?;
     let hypocentre = |i: usize| {
-        let (sin_lat, cos_lat) = events.latitude[i].to_radians().sin_cos();
-        let (sin_lon, cos_lon) = events.longitude[i].to_radians().sin_cos();
-        let east = [-sin_lon, cos_lon, 0.0];
-        let north = [-sin_lat * cos_lon, -sin_lat * sin_lon, cos_lat];
-        let up = unit_vector(events.latitude[i], events.longitude[i]);
-        // The equatorial radius (km) and squared eccentricity of WGS84.
-        let (a, e2) = (6378.137, 6.694_379_990_14e-3);
-        let radius = a / (1.0 - e2 * sin_lat * sin_lat).sqrt();
+        let [east, north, up] = local_axes(events.latitude[i], events.longitude[i]);
+        let sin_lat = up[2];
+        let radius = A / (1.0 - E2 * sin_lat * sin_lat).sqrt();
         let mut position = up.map(|x| (radius - events.depth[i] / 1000.0) * x);
-        position[2] -= e2 * radius * sin_lat;
+        position[2] -= E2 * radius * sin_lat;
         let azimuth = events.error_azimuth[i].to_radians();
         let (sin, cos) = azimuth.sin_cos();
         let horizontal = |length: f64, e: f64, n: f64| {
@@ -167,6 +191,59 @@ fn hypocentres(events: &Events) -> Result<Vec<Hypocentre>> {
     Ok((0..events.time.len()).map(hypocentre).collect())
 }
 
+/// The scatter of points about their mean, from the offsets of all but one
+/// from that one.
+#[derive(Default)]
+pub(crate) struct Scatter {
+    others: usize,
+    sum: Vec3,
+    products: [[f64; 3]; 3],
+}
+
+impl Scatter {
+    pub(crate) fn add(&mut self, d: &Vec3) {
+        self.others += 1;
+        for a in 0..3 {
+            self.sum[a] += d[a];
+            for b in 0..3 {
+                self.products[a][b] += d[a] * d[b];
+            }
+        }
+    }
+
+    /// The number of points.
+    pub(crate) fn count(&self) -> usize {
+        self.others + 1
+    }
+
+    /// The offset of their mean.
+    pub(crate) fn mean(&self) -> Vec3 {
+        self.sum.map(|x| x / self.count() as f64)
+    }
+
+    /// The sum of their variances along the axes, about the mean and over the
+    /// number of points.
+    pub(crate) fn total(&self) -> f64 {
+        let square: f64 = (0..3).map(|k| self.products[k][k]).sum();
+        let mean = self.mean();
+        square / self.count() as f64 - dot(&mean, &mean)
+    }
+
+    /// The unit normal of the plane that fits the points best, and the
+    /// smallest and the middle eigenvalue of their covariance.
+    pub(crate) fn plane(&self) -> (Vec3, f64, f64) {
+        let m = self.count() as f64;
+        let covariance =
+            |a: usize, b: usize| (self.products[a][b] - self.sum[a] * self.sum[b] / m) / (m - 1.0);
+        let (values, vectors) =
+            symmetric_eigen3([0, 1, 2].map(|a| [0, 1, 2].map(|b| covariance(a, b))));
+        let mut order = [0, 1, 2];
+        order.sort_by(|&a, &b| values[a].total_cmp(&values[b]));
+        let [small, middle, _] = order.map(|k| values[k].max(0.0));
+        ([0, 1, 2].map(|k| vectors[k][order[0]]), small, middle)
+    }
+}
+
 /// The search for planes among positions (km) of the events.
 struct Search<'a> {
     time: &'a [f64],
@@ -179,41 +256,28 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-    /// The number of events within reach of event `i`, its own included, and
-    /// the covariance of their positions.
-    fn neighborhood(&self, at: &[Vec3], grid: &PointGrid, i: usize) -> (usize, [[f64; 3]; 3]) {
+    /// The events within reach of event `i`, its own included.
+    fn neighborhood(&self, at: &[Vec3], grid: &PointGrid, i: usize) -> Scatter {
         let offset = |j: usize| [0, 1, 2].map(|k| at[j][k] - at[i][k]);
-        let (mut n, mut sum, mut products) = (1, [0.0; 3], [[0.0; 3]; 3]);
+        let mut events = Scatter::default();
         let add = |j: usize, _| {
+            // (Without a limit, times may be NaN.)
             if (self.time[j] - self.time[i]).abs() > self.max_time_difference {
                 return;
             }
-            let d = offset(j);
-            n += 1;
-            for a in 0..3 {
-                sum[a] += d[a];
-                for b in 0..3 {
-                    products[a][b] += d[a] * d[b];
-                }
-            }
+            events.add(&offset(j));
         };
         grid.within(i, |j| norm(&offset(j)), add);
-        let m = n as f64;
-        let covariance = |a: usize, b: usize| (products[a][b] - sum[a] * sum[b] / m) / (m - 1.0);
-        (n, [0, 1, 2].map(|a| [0, 1, 2].map(|b| covariance(a, b))))
+        events
     }
 
     /// The normal and the planarity of the plane at event `i`, or [`NO_PLANE`].
     fn plane(&self, at: &[Vec3], grid: &PointGrid, i: usize) -> [f64; 4] {
-        let (n, covariance) = self.neighborhood(at, grid, i);
-        if n < self.params.min_events {
+        let events = self.neighborhood(at, grid, i);
+        if events.count() < self.params.min_events {
             return NO_PLANE;
         }
-        let (values, vectors) = symmetric_eigen3(covariance);
-        let mut order = [0, 1, 2];
-        order.sort_by(|&a, &b| values[a].total_cmp(&values[b]));
-        let [small, middle, _] = order.map(|k| values[k].max(0.0));
-        let [x, y, z] = [0, 1, 2].map(|k| vectors[k][order[0]]);
+        let ([x, y, z], small, middle) = events.plane();
         let found = middle > self.min_eigenvalue && middle > self.params.min_planarity * small;
         if found {
             [x, y, z, middle / small]
@@ -229,23 +293,40 @@ impl Search<'_> {
 fn mean_plane(found: &[[f64; 4]], local: &[Vec3; 3], level: f64) -> [f64; 4] {
     let normals = || found.iter().map(|&[x, y, z, _]| [x, y, z]);
     let axis = mean_axis(normals());
-    let mut angles: Vec<f64> = normals()
-        .map(|x| norm(&cross(&x, &axis)).atan2(dot(&x, &axis).abs()))
-        .collect();
     let mut planarity: Vec<f64> = found.iter().map(|x| x[3]).collect();
-    angles.sort_unstable_by(f64::total_cmp);
     planarity.sort_unstable_by(f64::total_cmp);
     let n = found.len();
+    let [strike, dip] = strike_and_dip(&axis, local);
+    [
+        strike,
+        dip,
+        cone(normals(), &axis, level),
+        0.5 * (planarity[(n - 1) / 2] + planarity[n / 2]),
+    ]
+}
+
+/// The angle (degrees) about `axis` that holds `level` percent of the
+/// `normals`, of which there is at least one.
+pub(crate) fn cone(normals: impl Iterator<Item = Vec3>, axis: &Vec3, level: f64) -> f64 {
+    let mut angles: Vec<f64> = normals
+        .map(|x| norm(&cross(&x, axis)).atan2(dot(&x, axis).abs()))
+        .collect();
+    angles.sort_unstable_by(f64::total_cmp);
+    let n = angles.len();
     let held = ((level * n as f64 / 100.0).ceil() as usize).clamp(1, n);
-    let [east, north, up] = local.map(|direction| dot(&axis, &direction));
+    angles[held - 1].to_degrees()
+}
+
+/// Strike and dip (degrees, right-hand rule) of the plane with this normal,
+/// where `local` are the directions of [`local_axes`].
+pub(crate) fn strike_and_dip(normal: &Vec3, local: &[Vec3; 3]) -> [f64; 2] {
+    let [east, north, up] = local.map(|direction| dot(normal, &direction));
     // The normal that points up leans to where the plane dips.
     let (east, north) = (east * up.signum(), north * up.signum());
     [
         // (An angle that rounds to 360 is 0.)
         wrap360((-north).atan2(east).to_degrees()) % 360.0,
         east.hypot(north).atan2(up.abs()).to_degrees(),
-        angles[held - 1].to_degrees(),
-        0.5 * (planarity[(n - 1) / 2] + planarity[n / 2]),
     ]
 }
 
@@ -287,7 +368,7 @@ fn in_blocks(
     };
     let given: Vec<Vec3> = catalog.iter().map(|e| e.position).collect();
     let grid = PointGrid::new(&given, search.max_distance, None);
-    let count = |i: usize| search.neighborhood(&given, &grid, i).0 as i64;
+    let count = |i: usize| search.neighborhood(&given, &grid, i).count() as i64;
     let n_events = (0..n).into_par_iter().map(count).collect();
     let mut rows: Vec<[f64; 5]> = Vec::with_capacity(n);
     let block = (max_held / params.n_samples).clamp(1, n.max(1));
@@ -300,15 +381,7 @@ fn in_blocks(
             .enumerate()
             .for_each(|(s, planes)| {
                 let mut rng = Rng::for_stream(params.seed, s as u64);
-                let mut at = given.clone();
-                for (position, event) in at.iter_mut().zip(&catalog) {
-                    for error in &event.errors {
-                        let x = rng.normal();
-                        for k in 0..3 {
-                            position[k] += x * error[k];
-                        }
-                    }
-                }
+                let at: Vec<Vec3> = catalog.iter().map(|e| e.moved(&mut rng)).collect();
                 let grid = PointGrid::new(&at, search.max_distance, None);
                 for (k, plane) in planes.iter_mut().enumerate() {
                     *plane = search.plane(&at, &grid, first + k);
@@ -340,19 +413,19 @@ fn in_blocks(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use seis_core::geom::sdr_to_vectors;
 
     /// A catalog; the columns in the order of [`Events`].
     #[derive(Clone)]
-    struct Catalog([Vec<f64>; 8]);
+    pub(crate) struct Catalog(pub(crate) [Vec<f64>; 8]);
 
     impl Catalog {
         /// Events at offsets (m) to the north, to the east and down from a
         /// point 5 km below `latitude` and `longitude`, one second apart, with
         /// errors (m) of `sigma` in the epicentre and twice that in depth.
-        fn new(offsets: &[Vec3], [latitude, longitude]: [f64; 2], sigma: f64) -> Self {
+        pub(crate) fn new(offsets: &[Vec3], [latitude, longitude]: [f64; 2], sigma: f64) -> Self {
             // The radii of the meridian and of the circle of latitude (m).
             let (sin, cos) = latitude.to_radians().sin_cos();
             let w = 1.0 - 6.694_379_990_14e-3 * sin * sin;
@@ -372,7 +445,7 @@ mod tests {
             ])
         }
 
-        fn events(&self) -> Events<'_> {
+        pub(crate) fn events(&self) -> Events<'_> {
             let [
                 time,
                 latitude,

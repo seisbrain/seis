@@ -166,7 +166,7 @@ What two programs both take has one name, whatever the originals call it:
 | Largest azimuthal gap (degrees) | `max_azimuthal_gap` | HASH, HypoDD, REAL |
 | Farthest station from an event, at its trial or catalog location (m) | `max_station_distance`; `max_location_station_distance` where another limit holds for the location | HASH, Octo, REAL |
 | Farthest station from another point (m): the middle of a pair of events, the centroid of a cluster, the centre of the search grid | `max_pair_station_distance`, `max_centroid_distance`, `max_station_grid_distance`; `min_pair_station_distance` and `min_station_grid_distance` for the nearest | GrowClust and HypoDD, HypoDD, NonLinLoc |
-| Largest separation of two events (m) | `max_separation` | HypoDD, `locate.catalog_differential_times`, `waveform.correlation_differential_times`, `catalog.event_planes` |
+| Largest separation of two events (m) | `max_separation` | HypoDD, `locate.catalog_differential_times`, `waveform.correlation_differential_times`, `catalog.event_planes`, `catalog.fault_planes` |
 | Nodes of a travel-time table (m) | `distance_spacing` and `depth_spacing`, or `grid_spacing` where they are one | GrowClust, HASH, REAL; NonLinLoc, Octo, `seis.taup` |
 | Reach of a travel-time table (m) | `max_distance`, `max_depth` | GrowClust, HASH, NonLinLoc, Octo, REAL, `seis.taup` |
 | Grid of trial sources (m) | `search_radius` (half its width), `horizontal_spacing`, `depth_spacing`; `margin` around the stations | ISOLA, REAL; NonLinLoc, Octo |

@@ -316,7 +316,8 @@ def test_defaults():
     m = sample(np.random.default_rng(8), 1000)
     given = {name: dict(section) for name, section in catalog.DEFAULTS.items()}
     methods = catalog.COMPLETENESS_METHODS
-    others = {"decluster_links", "decluster_nearest_neighbors", "event_planes"}
+    others = {"decluster_links", "decluster_nearest_neighbors"}
+    others |= {"event_planes", "fault_planes"}
     assert set(given) == {"b_value", "b_positive", *methods, *others}
     assert given["maximum_curvature"]["correction"] == 0.2
     assert given["goodness_of_fit"]["min_goodness"] == 95.0

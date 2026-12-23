@@ -86,7 +86,8 @@ def test_keywords():
 
 
 def fault_columns() -> dict[str, np.ndarray]:
-    """What ``event_planes`` takes: 60 events on a fault, with errors."""
+    """What ``event_planes`` and ``fault_planes`` take: 60 events on a fault,
+    with errors."""
     table = located(on_fault(np.random.default_rng(1), 60, 30.0, 60.0, 200.0))
     names = ("latitude", "longitude", "depth")
     given = {name: table[name].to_numpy(np.float64, copy=True) for name in names}
@@ -115,6 +116,19 @@ def test_events_on_a_fault_are_read_without_a_copy():
         _catalog.check_planes_params(100.0, r_nn=100.0)
 
 
+def test_faults_are_found_without_a_copy():
+    given = fault_columns()
+    out = _catalog.fault_planes(given, n_trials=5, _debug_input_addresses=True)
+    assert out.pop("_input_addresses") == {
+        f"events['{k}']": v.__array_interface__["data"][0] for k, v in given.items()
+    }
+    for name, column in out.items():
+        assert len(column) == (60 if name in ("plane_id", "membership") else 1), name
+        assert column.flags.owndata is False and column.base is not None, name
+    with pytest.raises(TypeError, match="unexpected keyword argument 'epsilon'"):
+        _catalog.check_faults_params(epsilon=0.3)
+
+
 @settings(deadline=None, max_examples=200)
 @given(data=st.data(), distance=st.floats(0.1, 1e7), samples=st.integers(1, 9))
 def test_fuzz_of_event_planes(data, distance, samples):
@@ -132,6 +146,28 @@ def test_fuzz_of_event_planes(data, distance, samples):
     assert ((out["strike"][found] >= 0) & (out["strike"][found] < 360)).all()
     assert ((out["dip"][found] >= 0) & (out["dip"][found] <= 90)).all()
     np.testing.assert_array_equal(found, out["plane_fraction"] >= 0.8)
+
+
+@settings(deadline=None, max_examples=200)
+@given(data=st.data(), neighbors=st.integers(4, 40), trials=st.integers(1, 9))
+def test_fuzz_of_fault_planes(data, neighbors, trials):
+    n = data.draw(st.integers(0, 40))
+    value = st.floats(-90, 90) | st.sampled_from([0.0, np.nan, np.inf, 1e300])
+    columns = {
+        name: data.draw(hnp.arrays(np.float64, n, elements=value))
+        for name in fault_columns()
+    }
+    try:
+        out = _catalog.fault_planes(
+            columns, max_neighbors=neighbors, n_trials=trials, min_events=4
+        )
+    except ValueError:
+        return
+    assert ((out["strike"] >= 0) & (out["strike"] < 360)).all()
+    assert ((out["dip"] >= 0) & (out["dip"] <= 90)).all()
+    assert (out["plane_fraction"] >= 0.8).all()
+    on = np.bincount(out["plane_id"] + 1, minlength=len(out["strike"]) + 1)[1:]
+    np.testing.assert_array_equal(on, out["n_events"])
 
 
 @settings(deadline=None)
@@ -182,6 +218,12 @@ events = {"events": located(on_fault(np.random.default_rng(1), 200, 30, 60, 300)
 errors = {"horizontal_uncertainty": 5, "depth_uncertainty": 9}
 planes = catalog.event_planes(events, 150, n_trials=50, **errors)
 out.append({k: planes[k].to_numpy() for k in planes})
+rng = np.random.default_rng(2)
+faults = [on_fault(rng, 200, 20, 80, 300), on_fault(rng, 200, 110, 40, 300) + 1000.0]
+events = {"events": located(np.concatenate(faults))}
+planes, members = catalog.fault_planes(events, n_trials=50, **errors)
+assert len(planes) == 2
+out += [{k: table[k].to_numpy() for k in table} for table in (planes, members)]
 sys.stdout.buffer.write(pickle.dumps(out))
 """
 

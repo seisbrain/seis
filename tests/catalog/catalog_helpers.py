@@ -1,6 +1,6 @@
 """Helpers of the ``seis.catalog`` tests: catalogs of known b-value, known
 sequences and known faults, and the reference implementations SeismoStats,
-CLUSTER2000, bruces and hypo_fault_imaging."""
+CLUSTER2000, bruces, hypo_fault_imaging and FaultNVC."""
 
 from __future__ import annotations
 
@@ -23,6 +23,9 @@ BRUCES_VARIABLE = "SEIS_BRUCES_PYTHON"
 #: The variable that names the Python of an environment for hypo_fault_imaging
 #: 0.1.1, whose release is unpacked in the environment's folder.
 FAULT_IMAGING_VARIABLE = "SEIS_FAULT_IMAGING_PYTHON"
+#: The variable that names the Python of an environment for FaultNVC 0.2.0,
+#: whose release is unpacked in the environment's folder.
+FAULTNVC_VARIABLE = "SEIS_FAULTNVC_PYTHON"
 
 LN10 = np.log(10.0)
 
@@ -311,3 +314,46 @@ def fault_imaging(events: pd.DataFrame, **parameters) -> tuple[np.ndarray, np.nd
     given = {"events": events.to_dict("list"), "source": source, **parameters}
     result = np.array(_run_elsewhere(FAULT_IMAGING_VARIABLE, _FAULT_IMAGING, given))
     return result[:, [1, 0, 2]], np.nan_to_num(result[:, 3])
+
+
+def faultnvc_release() -> Path:
+    """The folder of the release of FaultNVC."""
+    python = Path(os.environ[FAULTNVC_VARIABLE])
+    return python.parents[1] / "FaultNVC_v0.2.0" / "FaultNVC"
+
+
+_FAULTNVC = """
+import contextlib, io, json, os, sys
+sys.tracebacklimit = 0
+os.environ["MPLBACKEND"] = "agg"
+given = json.load(sys.stdin)
+sys.path.insert(0, given["source"])
+import pandas as pd
+from fnvc import FaultHDBSCAN
+
+events, least = pd.DataFrame(given["events"]), given["min_events"]
+with contextlib.redirect_stdout(io.StringIO()):
+    faults = FaultHDBSCAN(
+        max_neighbors_normal_vector=given["max_neighbors"],
+        min_neighbors_normal_vector=least,
+        max_dist_neighbors=given["max_separation"],
+        min_planarity=1.25,
+    )
+    faults.calc_normal_vector(events, id_points=events.index.values, max_workers=1)
+    labels = faults.fit_predict(
+        min_cluster_size=least, min_samples=least, cluster_selection_epsilon=0.0)
+    planes, events = faults.output_planes(labels)
+events = events.reset_index().sort_values("id")
+print(json.dumps({
+    "planes": planes.reset_index().to_dict("list"),
+    "cluster": events["index_cluster"].tolist(),
+}))
+"""
+
+
+def faultnvc(events: pd.DataFrame, **parameters) -> tuple[pd.DataFrame, np.ndarray]:
+    """The planes of FaultNVC, and the plane of each event (negative: none), of
+    events at ``E``, ``N`` and ``D`` (km). Distances are in km."""
+    given = {"events": events.to_dict("list"), "source": str(faultnvc_release())}
+    result = _run_elsewhere(FAULTNVC_VARIABLE, _FAULTNVC, given | parameters)
+    return pd.DataFrame(result["planes"]), np.array(result["cluster"])

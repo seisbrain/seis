@@ -116,7 +116,20 @@ The routines behind each row are in [PORTING.md](https://github.com/seisbrain/se
 
 ## Performance
 
-@@SPEED@@
+One station, 3 channels at 40 Hz, windows of 9 s, on a Core Ultra 9 290HX that was shared with other work, so the times are good to a factor of 1.5:
+
+| | One thread | 24 threads |
+|---|---|---|
+| A day, 100 detectors of 4 dimensions | 7 to 10 s | 0.6 to 1.5 s |
+| A day, 100 templates | 2 to 4 s | |
+| A day, one detector of 4 dimensions | 0.4 s | 0.1 to 0.4 s |
+| Their thresholds, 100 detectors | 10 to 13 s | 1 to 5 s |
+| EQcorrscan 0.5.2, a day, one detector of 4 dimensions | 9.3 s | |
+| EQcorrscan 0.5.2, a day, 10 templates (its correlation alone) | 0.8 s | |
+
+: Time by the number of threads {tbl-colwidths="[56,22,22]"}
+
+A month of ten stations in 300 miniSEED files (3.2 GB, 28 detectors with 101 dimensions together) takes 74 s on all threads, thresholds 4 s. @@MEMORY@@
 
 ## Limits
 
@@ -128,6 +141,6 @@ The routines behind each row are in [PORTING.md](https://github.com/seisbrain/se
 
 ## Licence and attribution
 
-Detex is © 2014-2015 Derrick Chambers, BSD 3-Clause licence; the notice is in `crates/seis-xcorr/LICENSE-DETEX`. Its files `streamPick.py` (from another project) and `pandas_dbms.py` were not opened. EQcorrscan and ObsPy were run as oracles; nothing of EQcorrscan was read or copied.
+Detex is under the BSD 3-Clause licence; its notice is in `crates/seis-xcorr/LICENSE-DETEX`. Its files `streamPick.py` (from another project) and `pandas_dbms.py` were not opened. EQcorrscan and ObsPy were run as oracles; nothing of EQcorrscan was read or copied.
 
 ## References

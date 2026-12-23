@@ -360,6 +360,15 @@ def test_gaps_and_dead_channels(data, detections):
     assert (dh.matched(two["time"], dh.arrivals(ex)["S000"]) < 0).sum() <= 1
 
 
+def test_an_instrument_that_stands_still_is_said(data):
+    ex, records, _ = data
+    still = records[0].update(data=np.full_like(records[0].data, 0.25))
+    with pytest.warns(MissingWaveformWarning, match="16 pick"):
+        only = detect.make_detectors(ex.catalog, records[:1], **dh.WINDOW)
+    with pytest.warns(MissingWaveformWarning, match=r"XX.S000..HHE \(4.00 h\)"):
+        assert not len(detect.scan(still, detect.set_thresholds(only)))
+
+
 def test_thresholds(data):
     _, records, detectors = data
     assert detectors.table["threshold"].between(0.0, 1.0, inclusive="neither").all()

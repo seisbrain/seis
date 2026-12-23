@@ -146,8 +146,9 @@ def scan(
     -----
     MissingWaveformWarning
         Channels that are missing or still for more than a minute of the
-        records of their instrument, where the detectors ran on the others;
-        gaps of all channels; and detectors whose instrument has no records.
+        records of their instrument, where the detectors ran on the others, if
+        there are some; gaps of all channels; and detectors whose instrument
+        has no records.
 
     See Also
     --------
@@ -161,8 +162,8 @@ def scan(
     orthonormal again, with the threshold for as many false alarms.
 
     The magnitude is that of the events of the detector, each corrected by the
-    ratio of the amplitudes and weighted by the squared correlation with it
-    (Chambers and others, 2015):
+    ratio of the amplitudes and weighted by the squared correlation with it, as
+    in Detex:
 
     $$
     M = \frac{\sum_e r_e^2 M_e}{\sum_e r_e^2}, \qquad
@@ -274,9 +275,9 @@ def _peaks(
     bank: Bank, data: np.ndarray, first: int, missing: np.ndarray
 ) -> Iterator[Peak]:
     """The peaks in ``data``, whose first place is ``first``; the places where a
-    channel (a row) is missing are marked in ``missing``."""
+    channel (a row) is there are unmarked in ``missing``."""
     for start, end, live in live_runs(data, bank.size):
-        missing[~live, start:end] = True
+        missing[live, start:end] = False
         tuned = bank.tuned(live)
         if not len(tuned.detectors):
             continue
@@ -306,7 +307,7 @@ def _scan(
         # (with those that may be better on either side)
         low, high = max(a, first - margin), min(b, last + margin)
         data = bank.read(low, high - low)
-        gone = np.zeros((len(data), high - low), dtype=bool)
+        gone = np.ones((len(data), high - low), dtype=bool)
         peaks = list(_peaks(bank, data, low, gone))
         for name, places in zip(bank.components, gone, strict=True):
             count = np.count_nonzero(places[first - low : last - low])

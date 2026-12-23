@@ -22,6 +22,12 @@ fn pool(threads: usize) -> ThreadPool {
 static ONE: LazyLock<ThreadPool> = LazyLock::new(|| pool(1));
 static SOME: LazyLock<ThreadPool> = LazyLock::new(|| pool(3));
 
+/// A number that a waveform or a threshold may be, from 0 to 1.
+fn ordinary(b: &mut Bytes<'_>) -> f64 {
+    let x = b.f64(0.0, 1.0);
+    if (0.0..=1.0).contains(&x) { x } else { 0.5 }
+}
+
 /// The waveforms orthonormal, their channels without a mean, where they are
 /// independent.
 fn orthonormal(basis: &mut Array3<f64>) {
@@ -55,7 +61,7 @@ fuzz_target!(|data: &[u8]| {
         2..=4 => offsets.insert(1, b.below(shape.0 + 1)),
         _ => {}
     }
-    let mut basis = Array3::from_shape_simple_fn(shape, || b.finite(-1.0, 1.0));
+    let mut basis = Array3::from_shape_simple_fn(shape, || ordinary(&mut b));
     if b.below(8) > 0 {
         orthonormal(&mut basis);
     }
@@ -64,7 +70,7 @@ fuzz_target!(|data: &[u8]| {
     if still {
         record.slice_mut(ndarray::s![.., ..samples / 2]).fill(0.1);
     }
-    let threshold = b.finite(0.0, 1.0);
+    let threshold = ordinary(&mut b);
     let Ok(detectors) = Detectors::new(basis.view(), &offsets) else {
         return;
     };

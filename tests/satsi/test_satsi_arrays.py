@@ -12,10 +12,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from satsi_helpers import apart, directions, mechanisms, random_axes
+from satsi_helpers import SatsiDraws, apart, directions, mechanisms, random_axes
 from seis._seis import common
 from seis._seis import satsi as _satsi
-from shared import Draws, run_fuzz, run_with_threads
+from shared import run_fuzz, run_with_threads
 
 import seis.source.satsi as satsi
 from seis.test import assert_runs_on_seis_pool
@@ -226,14 +226,6 @@ def test_bad_arrays():
     with pytest.raises(TypeError, match="unexpected keyword"):
         _satsi.check_params(colour="red")
     _satsi.check_params(n_bootstrap=3)
-
-
-class SatsiDraws(Draws):
-    def column(self, n, low, high):
-        values = [self.real(low, high) for _ in range(n)]
-        if n and self.integer(0, 9) == 0:
-            values[0] = self.choice([np.nan, np.inf, -1e300])
-        return np.array(values)
 
 
 def build(d: SatsiDraws):

@@ -242,9 +242,7 @@ mod tests {
                 (300.0, 30.0, 5.0),
             ] {
                 let (n, s) = sdr_to_vectors(strike + turn, dip, rake);
-                for (a, b) in sum.iter_mut().zip(products(&n, &s)) {
-                    *a += b;
-                }
+                add(&mut sum, &products(&n, &s));
             }
             solve(&sum).1
         };
@@ -300,9 +298,7 @@ mod tests {
             let mut sum = [0.0; 20];
             for k in 0..n {
                 let (normal, slip) = sdr_to_vectors(f64::from(360 * k / n), 45.0, -90.0);
-                for (a, b) in sum.iter_mut().zip(products(&normal, &slip)) {
-                    *a += b;
-                }
+                add(&mut sum, &products(&normal, &slip));
             }
             let stress = solve(&sum).0.unwrap();
             assert_abs_diff_eq!(stress.axes[0].plunge, 90.0, epsilon = 1e-6);
@@ -334,9 +330,7 @@ mod tests {
             for (takeoff, azimuth) in rays {
                 let n = ray_vector(takeoff, azimuth);
                 let (_, shear) = truth.traction(&n);
-                for (a, b) in sum.iter_mut().zip(products(&n, &shear)) {
-                    *a += b;
-                }
+                add(&mut sum, &products(&n, &shear));
             }
             let (got, condition) = solve(&sum);
             prop_assume!(condition < 1e3);

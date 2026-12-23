@@ -361,8 +361,19 @@ impl PySpool {
             };
             let (mut joined, mut short) = (vec![], None);
             for patches in groups {
-                let merged = Spool::new(patches).and_then(|spool| spool.merge_with(dim, &how));
-                let members = merged.and_then(|spool| spool.iter().collect::<Result<Vec<_>, _>>());
+                // (a sample that comes this little before a window is its first, so
+                // that a clock some microseconds ahead cuts no other windows)
+                let early = match align && dim == "time" {
+                    true => engine::early(&patches),
+                    false => 0,
+                };
+                let patches = patches.into_iter().map(|patch| engine::later(patch, early));
+                let merged = (patches.collect::<Result<Vec<_>, _>>().and_then(Spool::new))
+                    .and_then(|spool| spool.merge_with(dim, &how));
+                let members = merged.and_then(|spool| {
+                    let back = |patch: Result<Patch, _>| engine::later(patch?, -early);
+                    spool.iter().map(back).collect::<Result<Vec<_>, _>>()
+                });
                 match members {
                     // (refused where no group has a stretch as long)
                     Err(e) if e.kind() == Some(Kind::NoOutput) => short = short.or(Some(e)),
@@ -391,9 +402,10 @@ impl PySpool {
             how = how.count(count(dim, members)?);
         }
         let join = || {
-            let patches = engine::of_one_rate(self.patches()?).map_err(raised)?;
-            let patches = patches.into_iter().map(engine::in_lowest_terms);
-            let patches: Vec<_> = patches.collect::<Result<_, _>>().map_err(raised)?;
+            let mut patches = engine::of_one_rate(self.patches()?).map_err(raised)?;
+            if dim != "time" {
+                patches = engine::at_shared_times(patches).map_err(raised)?;
+            }
             let spool = Spool::new(patches).and_then(|spool| spool.concatenate(dim, &how));
             Ok(self.made(&spool.map_err(raised)?))
         };

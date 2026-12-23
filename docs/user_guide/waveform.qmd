@@ -169,7 +169,7 @@ pd.DataFrame({
 })[1:].round(2)
 ```
 
-The stack goes straight into [`surface.measure_dispersion`](surface.qmd#measure-curves-from-noise). For [dv/v](dvv.qmd), make a stack for each period; `starttime` in the table is that of the first window in it. Stacks of a day can be stacked again to weeks, with whole multiples of a day as `length` and `step`:
+The stack goes straight into [`surface.measure_dispersion`](surface.qmd#measure-curves-from-noise). For [dv/v](dvv.qmd), make a stack for each period; `starttime` in the table is that of the first window in it:
 
 ```{python}
 pair = {"source_seed_id": "XX.A..HHZ", "seed_id": "XX.D..HHZ"}
@@ -194,11 +194,13 @@ peak = np.abs(later.data[[10, 20, 30], :, 0]).argmax(axis=1) * 0.01
 print("arrivals (s):", peak, "true:", along[[10, 20, 30]] / 400.0)
 ```
 
-- **A clock that is off:** channels whose samples lie between those of the others can't be in one patch with them. `concatenate` leaves them in patches of their own and names them in a `ChannelSkippedWarning`. Bring them to the times of the others first; the new times must lie within the record:
+- **A clock that is off:** records whose samples lie within a hundredth of the sampling interval of each other count as taken together. Channels farther off can't be in one patch with the others: `concatenate` leaves them in patches of their own and names them in a `ChannelSkippedWarning`. Bring the records to whole steps first:
 
-  ```python
-  times = seis.get_coord(start="2024-01-01T00:00:01", step=0.2, shape=431_990)
-  record = record.interpolate(time=times, method="lanczos").load()
+  ```{python}
+  spans = [pd.date_range(r.get_coord("time").min(), r.get_coord("time").max(), freq="200ms") for r in records]
+  records = seis.Spool(
+      r.interpolate(time=span.ceil("200ms")[:-1], method="lanczos").load() for r, span in zip(records, spans)
+  )
   ```
 
 - **`water_level` of `whiten`** is relative to the loudest channel of the patch. Use it before `concatenate`, or not at all.

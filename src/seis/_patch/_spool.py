@@ -262,6 +262,8 @@ class Spool(Processing):
             the next (the length less the `overlap`), counted from 1970-01-01
             (UTC): hours on the hour, 10 s at 0, 10, 20 s. So those of
             different channels cover the same times, whatever gaps they have.
+            A sample up to a hundredth of the sampling interval before such a
+            time counts as on it.
             Along another dimension the multiples count from 0.
         conflict : {"raise", "drop", "keep_first"}
             What to do with an attr in which the parts differ: refuse, leave
@@ -303,8 +305,12 @@ class Spool(Processing):
         Join patches side by side, as those of several stations into one.
 
         Patches join where all their other coordinates are the same, such as
-        the times of `chunk()` with ``align=True``. No samples are read, and
-        processing steps that wait go on waiting.
+        the times of `chunk()` with ``align=True``. Times are the same where
+        the samples of two patches lie within a hundredth of the sampling
+        interval of each other, from the first to the last: the patches get
+        the times of the first of them in the spool, and their samples stay
+        as they are. No samples are read, and processing steps that wait go
+        on waiting.
 
         Parameters
         ----------

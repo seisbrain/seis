@@ -11,9 +11,9 @@ import numpy as np
 import pandas as pd
 
 from seis._patch import Coord, Patch, Spool, get_coord, spool
+from seis._seis import patch as _bindings
 from seis.citations import cite
 from seis.core import _lanes, _warn
-from seis.core.select import NSLC
 from seis.warnings import ChannelSkippedWarning
 
 #: The dimension of the lags.
@@ -184,7 +184,7 @@ def stack(
 
     A pair is found by its two labels, such as the SEED ids of its channels,
     not by its place, so windows may lack stations or have them in any order.
-    Distances along a fibre are the same within a millionth of their spacing.
+    Distances along a fibre are the same if they agree to six decimals.
 
     Parameters
     ----------
@@ -194,7 +194,8 @@ def stack(
         a time.
     length : float, optional
         Make a stack for each period of this length (s), for changes over
-        time; one stack of all without it.
+        time; one stack of all without it. Stacks can't be cut into periods:
+        give the correlations of the windows.
     step : float, optional
         From the start of one period to that of the next (s), `length`
         without it. Periods with a shorter step overlap.
@@ -208,29 +209,28 @@ def stack(
         pairs of its windows. A pair without a window there, or of channels
         that are not finite in all of them, is NaN. The coordinates
         ``starttime`` and ``endtime`` are the first and the last sample that
-        went into each pair, and ``n_windows`` how many windows did;
-        ``last_starttime`` is when the last window of the period starts.
+        went into each pair, and ``n_windows`` how many windows did.
 
     Raises
     ------
     ValueError
-        For patches without ``lag_time`` or at other lags; labels that do not
-        tell the channels apart, as two of the code ``HHZ``; and periods of
-        correlations without a ``starttime``, or that cut through a stack.
+        For patches without ``lag_time`` or at other lags; a label that two
+        channels of a window share, as the code ``HHZ``; and periods of
+        stacks, or of correlations without a ``starttime``.
 
     Notes
     -----
     Periods start at whole multiples of `step` from 1970-01-01 (UTC), the
     first at or before the first window. A window belongs to those in which
-    it starts. The last periods may reach past the last window and hold
-    fewer of them, as ``n_windows`` says.
+    it starts; up to a hundredth of the sampling interval early counts as on
+    time. The last periods may reach past the last window and hold fewer of
+    them, as ``n_windows`` says.
 
-    Stacks can be stacked again: each counts as the windows that it holds.
-    The new `length` and `step` must be whole multiples of the old `length`,
-    so that no stack is in two periods.
+    One stack can be made of several: each counts as the windows it holds.
 
-    The labels along a fibre are distances: stack each fibre by itself, as
-    those of two would count as the same channels.
+    Correlate stations by ``seed_id``, whose labels name the same channel in
+    every window. The distances along two fibres do not: stack each fibre by
+    itself.
 
     Examples
     --------
@@ -253,23 +253,10 @@ def stack(
         if value is not None and not 0 < value < math.inf:
             raise ValueError(f"{name}: must be above 0 s, got {value}")
     of = spool(correlations)
-    windows = _matched(list(_windows(of, length is not None)))
-    windows.sort(key=lambda w: w.start)
+    windows = sorted(_windows(of, length is not None), key=lambda w: w.start)
     periods: dict[int, list[_Window]] = {}
     for window in windows:
-        first, last = (
-            _periods(start, windows[0].start, length, step)
-            for start in (window.start, window.last)
-        )
-        if first != last:
-            starts = np.array([window.start, window.last], "M8[ns]").astype("M8[s]")
-            raise ValueError(
-                f"length: must be a whole multiple of the length that the stacks were "
-                f"made with, and step too, got {length:g} s, which cuts through "
-                f"correlations[{window.at}] of windows that start from {starts[0]} to "
-                f"{starts[1]}"
-            )
-        for n in first:
+        for n in _periods(window.start, windows[0].start, length, step):
             periods.setdefault(n, []).append(window)
             window.periods.append(n)
     return Spool(list(_stacks(of, windows, periods)))
@@ -289,11 +276,11 @@ def _periods(
 class _Window(NamedTuple):
     """The correlations of one window of `stack()`, without their samples."""
 
-    #: Its place in the spool, and its first sample (ns since 1970); of a
-    #: stack also that of its last window.
+    #: Its place in the spool.
     at: int
+    #: Its first sample (ns since 1970), later by as much as `chunk()` lets
+    #: one come before its window; 0 where no periods are asked for.
     start: int
-    last: int
     #: The labels along each dimension but that of the lags.
     labels: tuple[tuple, ...]
     #: The numbers of the periods that it is in.
@@ -301,10 +288,8 @@ class _Window(NamedTuple):
 
 
 def _windows(of: Spool, dated: bool) -> Iterator[_Window]:
-    """Those of correlations at the same lags, and ``dated`` with a start:
-    stacks of no window have none."""
+    """Those of correlations at the same lags, and ``dated`` with a start."""
     dims, lags = (), (0, 0.0, 0.0)
-    codes: dict[tuple, str] = {}
     for at, patch in enumerate(of):
         if LAG not in patch.dims or patch.ndim < 2:
             raise ValueError(
@@ -329,89 +314,54 @@ def _windows(of: Spool, dated: bool) -> Iterator[_Window]:
                 f"from {lags[1]:g} to {lags[2]:g} s, got {here[0]} from "
                 f"{here[1]:g} to {here[2]:g} s"
             )
-        labels = {dim: tuple(_labels(patch, dim)) for dim in dims if dim != LAG}
+        # (distances are computed anew in each window, and off by rounding)
+        labels = {
+            dim: tuple(
+                round(label, 6) if isinstance(label, float) else label
+                for label in _labels(patch, dim)
+            )
+            for dim in dims
+            if dim != LAG
+        }
         for dim, held in labels.items():
-            _check_channels(patch, at, dim, held, codes)
-        starts = _of_pairs(patch, "starttime")
-        if starts is None and dated:
-            raise ValueError(
-                "length: the correlations have no starttime, as those of "
-                "seis.Spool.correlate() along dates have"
-            )
-        start = last = _NAT
-        if starts is not None and (starts != _NAT).any():
-            start = last = int(starts[starts != _NAT].min())
-            if (lasts := _of_pairs(patch, "last_starttime")) is not None:
-                last = int(lasts.max())
-        elif dated:
-            continue
-        yield _Window(at, start, last, tuple(labels.values()), [])
-
-
-def _check_channels(
-    patch: Patch, at: int, dim: str, labels: tuple, codes: dict[tuple, str]
-) -> None:
-    """``ValueError`` where the labels along ``dim`` do not tell the channels
-    apart, in this window or from those of the others (``codes``)."""
-    if len(set(labels)) < len(labels):
-        twice = next(label for label in labels if labels.count(label) > 1)
-        raise ValueError(
-            f"correlations[{at}]: must have each label of {dim} once, to tell the "
-            f"pairs, got {twice} twice; correlate by the ids, as seed_id=None"
-        )
-    names = [name for name in NSLC if patch.coords.dim_map.get(name) == (dim,)]
-    held = [np.asarray(patch.get_array(name)).tolist() for name in names]
-    for label, *of in zip(labels, *held, strict=True) if held else ():
-        code = ".".join(map(str, of))
-        before = codes.setdefault((dim, label), code)
-        if code != before:
-            raise ValueError(
-                f"correlations[{at}]: {dim} {label} must be the same channel in all, "
-                f"got {code} after {before}; correlate by the ids, as seed_id=None"
-            )
-
-
-def _matched(windows: list[_Window]) -> list[_Window]:
-    """The windows with one number for distances that differ by rounding, as
-    those of the sources along a fibre may."""
-    numbers = {
-        labels: np.array(labels)
-        for window in windows
-        for labels in window.labels
-        if labels and isinstance(labels[0], float)
-    }
-    if not numbers:
-        return windows
-    apart = [np.diff(np.sort(x)).min() for x in numbers.values() if len(x) > 1]
-    every = np.unique(np.concatenate(list(numbers.values())))
-    near = np.diff(every, prepend=-np.inf) <= 1e-6 * min(apart, default=0.0)
-    first = every[~near]
-    one = {
-        labels: tuple(first[np.searchsorted(first, x, side="right") - 1].tolist())
-        for labels, x in numbers.items()
-    }
-    return [
-        window._replace(labels=tuple(one.get(of, of) for of in window.labels))
-        for window in windows
-    ]
+            if len(set(held)) < len(held):
+                twice = next(label for label in held if held.count(label) > 1)
+                raise ValueError(
+                    f"correlations[{at}]: must have each label of {dim} once, to "
+                    f"tell the pairs, got {twice} twice; correlate by the ids, as "
+                    "seed_id=None"
+                )
+        start = 0
+        if dated:
+            if "n_windows" in patch.coords:
+                raise ValueError(
+                    "length: must be given for the correlations of the windows "
+                    f"themselves, got a stack in correlations[{at}]"
+                )
+            starts = _of_pairs(patch, "starttime")
+            if starts is None:
+                raise ValueError(
+                    "length: the correlations have no starttime, as those of "
+                    "seis.Spool.correlate() along dates have"
+                )
+            interval = (lags[2] - lags[1]) / max(lags[0] - 1, 1)
+            start = int(starts.min()) + round(_bindings.SAME_TIME * interval * 1e9)
+        yield _Window(at, start, tuple(labels.values()), [])
 
 
 def _of_pairs(patch: Patch, name: str) -> np.ndarray | None:
     """The whole numbers of a coordinate of each pair, or of all of them (times
     in ns since 1970); None without it."""
-    pairs = [dim for dim in patch.dims if dim != LAG]
     on = patch.coords.dim_map.get(name)
-    if on is None or not set(on) <= set(pairs):
+    if on is None:
         return None
     values = np.asarray(patch.get_array(name))
     if values.dtype.kind == "M":
         values = values.astype("M8[ns]").view(np.int64)
+    sizes = {k: n for k, n in zip(patch.dims, patch.shape, strict=True) if k != LAG}
     # (its dimensions keep their order when those of the patch are turned)
-    held = [dim for dim in pairs if dim in on]
-    values = values.transpose([on.index(dim) for dim in held])
-    sizes = dict(zip(patch.dims, patch.shape, strict=True))
-    values = values.reshape([sizes[dim] if dim in on else 1 for dim in pairs])
-    return np.broadcast_to(values, [sizes[dim] for dim in pairs])
+    values = values.transpose([on.index(dim) for dim in sizes if dim in on])
+    return np.broadcast_to(values, list(sizes.values()))
 
 
 def _stacks(
@@ -456,7 +406,7 @@ class _Stack:
         self.count = np.zeros(shape, dtype=np.int64)
         self.start = np.full(shape, np.iinfo(np.int64).max)
         self.end = np.full(shape, _NAT)
-        self.last = max(window.last for window in windows)
+        self.dated = "starttime" in first.coords
 
     def _joined(
         self, of: Spool, dim: str, held: dict[tuple, int]
@@ -516,9 +466,8 @@ class _Stack:
         with np.errstate(invalid="ignore"):  # (NaN without a window)
             self.sum /= np.expand_dims(self.count, self.axis)
         coords = self.coords | {"n_windows": (self.pairs, self.count)}
-        if self.last != _NAT:
+        if self.dated:
             self.start[self.count == 0] = _NAT
-            coords["last_starttime"] = (), np.datetime64(self.last, "ns")
             for name, times in (("starttime", self.start), ("endtime", self.end)):
                 coords[name] = self.pairs, times.view("M8[ns]")
         return Patch(self.sum.astype(self.dtype), coords, self.dims, self.attrs)

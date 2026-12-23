@@ -6,7 +6,7 @@
 //! nothing outside this file names it, and both crates are pinned to one
 //! revision.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
 use std::sync::Arc;
 
@@ -14,10 +14,10 @@ use dasrust::{
     Coord, CoordManager, Coordinate, EngineError, LabelKind, MAX_INDEX_RUNS, Num, Patch, Ratio,
     Result, Value, same_coords,
 };
-use dasrust_core::coords::build;
 use dasrust_core::coords::numeric::NumericCoord;
 use dasrust_core::coords::request::{self, Data, Held, Request};
 use dasrust_core::coords::run::Run;
+use dasrust_core::coords::{build, change};
 use dasrust_core::error::{Arg, Error, Given};
 use dasrust_core::io::kernels::mseed;
 use dasrust_core::io::write::Codes;
@@ -355,23 +355,84 @@ pub(super) fn relabelled(
     with_coords(patch, each_named(patch, of)?)
 }
 
-/// The patch with the steps of its grids in lowest terms, and the same
-/// labels: the engine takes two grids for different that start at other
-/// fractions of a nanosecond, also where no label shows it.
-pub(super) fn in_lowest_terms(patch: Patch) -> Result<Patch> {
-    let shared = |grid: &ExactGrid| grid.den / grid.step_ticks().den;
-    let reducible = |c: Coordinate<'_>| exact_grid(c.coord()).is_some_and(|g| shared(&g) > 1);
-    if !patch.coordinates().any(reducible) {
+/// How far apart, in sampling intervals, the samples of two records may lie
+/// and still count as taken together. It turns the phase by 0.03 rad near
+/// the highest frequency.
+pub(super) const SAME_TIME: f64 = 0.01;
+
+/// The same as a time (ns).
+fn same_time(grid: &ExactGrid) -> i128 {
+    (grid.step_ticks().to_f64().abs() * SAME_TIME) as i128
+}
+
+/// The grid of a patch's times, and its first and last label.
+fn times(patch: &Patch) -> Option<(ExactGrid, (i128, i128))> {
+    let grid = exact_grid(patch.coordinate("time").ok()?.coord())?;
+    Some((grid, grid.end_ticks()?))
+}
+
+/// `SAME_TIME` of the records of one channel (ns), 0 where their samples are
+/// at no dates or not evenly spaced.
+pub(super) fn early(patches: &[Patch]) -> i64 {
+    let of = |patch: &Patch| {
+        let dates = patch.coordinate("time").ok()?.kind() == LabelKind::Time;
+        times(patch)
+            .filter(|_| dates)
+            .map(|(grid, _)| same_time(&grid))
+    };
+    let all: Option<Vec<_>> = patches.iter().map(of).collect();
+    let least = all.and_then(|all| all.into_iter().min());
+    least.and_then(|ns| ns.try_into().ok()).unwrap_or(0)
+}
+
+/// The patch with its times later by so many nanoseconds.
+pub(super) fn later(patch: Patch, by: i64) -> Result<Patch> {
+    if by == 0 {
         return Ok(patch);
     }
-    relabelled(&patch, |c| {
-        let (Some(held), Some(grid)) = (c.coord().numeric(), exact_grid(c.coord())) else {
-            return Ok(c.coord().clone());
+    relabelled(&patch, |c| match c.coord().numeric() {
+        Some(held) if c.name() == "time" => {
+            Ok(Coord::Numeric(change::shifted(held, Num::ns(by, true))?))
+        }
+        _ => Ok(c.coord().clone()),
+    })
+}
+
+/// These patches, each at the times of the first one with as many samples
+/// whose first and last lie within `SAME_TIME` of its own.
+pub(super) fn at_shared_times(patches: Vec<Patch>) -> Result<Vec<Patch>> {
+    let mut firsts: BTreeMap<(i64, i128, i128), usize> = BTreeMap::new();
+    let mut out: Vec<Patch> = Vec::with_capacity(patches.len());
+    for patch in patches {
+        let Some((grid, (start, end))) = times(&patch) else {
+            out.push(patch);
+            continue;
         };
-        let (step, phase) = (grid.step_ticks(), grid.phase / shared(&grid));
-        let grid = ExactGrid::new(grid.origin, step.num, step.den, grid.count, 0, phase)?;
-        let coord = held.with_runs(vec![Run::Exact(grid)], None)?;
-        Ok(Coord::Numeric(Arc::new(coord)))
+        let (n, within) = (grid.count, same_time(&grid));
+        let near = firsts
+            .range((n, start - within, i128::MIN)..=(n, start + within, i128::MAX))
+            .filter(|((.., other), _)| (other - end).abs() <= within)
+            .map(|(_, &first)| first)
+            .min();
+        let Some(first) = near else {
+            firsts.insert((n, start, end), out.len());
+            out.push(patch);
+            continue;
+        };
+        out.push(at_times_of(patch, &out[first])?);
+    }
+    Ok(out)
+}
+
+/// The patch at the times of another with as many samples.
+fn at_times_of(patch: Patch, other: &Patch) -> Result<Patch> {
+    let time = other.coordinate("time")?.coord();
+    if grid(time) == grid(patch.coordinate("time")?.coord()) {
+        return Ok(patch);
+    }
+    relabelled(&patch, |c| match c.name() {
+        "time" => Ok(time.clone()),
+        _ => Ok(c.coord().clone()),
     })
 }
 

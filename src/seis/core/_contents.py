@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from seis._seis import patch as _bindings
 from seis.core import _lanes, _warn
 from seis.core.select import NSLC
 from seis.core.times import seconds_since
@@ -99,6 +100,13 @@ def gaps(spool) -> pd.DataFrame:
     return table[apart].reset_index(drop=True)
 
 
+def _in_units(ns: float) -> str:
+    """A time (ns) in the largest unit of which it is one or more."""
+    units = {"s": 1e9, "ms": 1e6, "us": 1e3}
+    unit = next((name for name, size in units.items() if abs(ns) >= size), "ns")
+    return f"{ns / units.get(unit, 1.0):+.4g} {unit}"
+
+
 def warn_between(joined, dim: str) -> None:
     """One warning of the channels that `seis.Spool.concatenate()` along
     ``dim`` left apart as their samples lie between those of others: patches
@@ -109,29 +117,31 @@ def warn_between(joined, dim: str) -> None:
             continue
         time = patch.get_coord("time")
         if time.dtype.kind == "M" and (grid := time._raw.grid):
-            start, num, den, _, phase = grid
-            found.append((start, num / den, phase / den, patch))
+            start, num, den, *_ = grid
+            found.append((start, num / den, patch))
     found.sort(key=lambda of: of[0])
     together: list[list] = []
-    for start, step, *rest in found:
+    for start, step, patch in found:
         if not together or start - together[-1][0][0] >= step:
             together.append([])
-        together[-1].append((start, step, *rest))
-    off: dict[str, float] = {}
+        together[-1].append((start, step, patch))
+    off: dict[str, tuple[float, str]] = {}
     for near in together:
-        most = max(near, key=lambda of: of[-1].shape[of[-1].get_axis(dim)])
-        first, interval, fraction, _ = most
-        for start, step, part, patch in near:
+        first, interval, _ = max(near, key=lambda of: of[2].shape[of[2].get_axis(dim)])
+        within = _bindings.SAME_TIME * interval
+        for start, step, patch in near:
             late = start - first
-            late -= round(late / interval) * interval
-            if late or step != interval or part != fraction:
+            told = abs(late), _in_units(late)
+            if abs(step - interval) * patch.shape[patch.get_axis("time")] > within:
+                told = np.inf, f"at {1e9 / step:.9g} Hz"
+            if told[0] > within:
                 for label in np.asarray(patch.get_array(dim)).tolist():
-                    off[label] = max(off.get(label, 0.0), late / 1e9, key=abs)
+                    off[label] = max(off.get(label, told), told)
     _warn.warn_events(
         ChannelSkippedWarning,
         "in patches of their own, as their samples lie between those of the "
         "others: bring them to the same times before with "
         "interpolate(time=..., method='lanczos')",
-        [f"{label} ({late:+.6f} s)" for label, late in off.items()],
+        [f"{label} ({how})" for label, (_, how) in off.items()],
         noun="channel(s)",
     )

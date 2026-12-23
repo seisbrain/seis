@@ -86,6 +86,16 @@ def test_bad_values(case, table, column, row, value, message):
         V.invert(**given, **FEW)
 
 
+@pytest.mark.parametrize("longitude", [0.0, 30.0])
+def test_an_event_off_the_map_is_an_error(longitude):
+    """A station with grossly wrong coordinates takes events with it."""
+    case = columns(n_events=12)
+    case["stations"]["longitude"] = case["stations"]["longitude"].copy()
+    case["stations"]["longitude"][0] = longitude
+    with pytest.raises(ValueError, match=r"^events\[2\]: .*coordinates of every station"):
+        V.invert(**case, n_trials=0)
+
+
 def test_columns_are_read_and_returned_without_a_copy(case):
     out = V.invert(**case, **FEW, _debug_input_addresses=True)
     assert out.pop("_input_addresses") == {

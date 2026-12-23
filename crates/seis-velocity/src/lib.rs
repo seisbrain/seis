@@ -266,6 +266,11 @@ pub fn invert(
         bounds,
     };
     let (end, trials) = problem.run(&mut setting, params.n_trials, params.seed);
+    let off_the_map = |l: &event::Located| !frame.maps([l.at[1], l.at[2], l.at[3]]);
+    if let Some(i) = end.state.located.iter().position(off_the_map) {
+        let rule = "must stay near the stations: are the coordinates of every station right?";
+        return Err(CheckError::value("events", rule).at(i));
+    }
     let mut out = output(&problem, &setting, &end, &trials, &frame);
     for (phase, (v, error)) in [
         (layers.vp, layers.vp_uncertainty),

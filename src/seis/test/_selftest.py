@@ -1,5 +1,5 @@
 """
-The self-test: one small case through every program, in a few seconds.
+The self-test: a small case of most programs, in a few seconds.
 
 Every check calls seis's public API as a user would, on the example data
 (`seis.examples`) or on a few synthetic signals, and compares the result

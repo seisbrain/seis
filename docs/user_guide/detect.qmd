@@ -19,7 +19,7 @@ print(ex.catalog)
 print(records)
 ```
 
-Filter the records to the band in which the events are above the noise, and use the same filtered records in every step. Files are joined first (`chunk`), so that the filter sees no ends at the hours. Long archives need no `load()`: they are read a part at a time.
+Filter the records to the band in which the events are above the noise, and use the same filtered records in every step. Files are joined first (`chunk`), so that the filter sees no ends at the hours. A gap must be one between files or patches: a filter makes a record that holds a NaN all NaN. Long archives need no `load()`: they are read a part at a time.
 
 ## Make the detectors {#detectors}
 
@@ -54,7 +54,7 @@ detectors = detect.set_thresholds(detectors, before, false_alarm_rate=1.0)
 detectors.table[["station", "n_dimensions", "threshold"]]
 ```
 
-The noise is that of the records you give. The events of the detectors are left out of it; apart from these the records should be mostly noise. A few unknown earthquakes in a day do no harm, but for a swarm give records from before it, as here four hours with one earthquake. With the swarm itself the thresholds come out higher, and 6 of the new events below are missed. Give it a day or more if you have it, as four hours say less of what happens once a day. Without records (`detect.set_thresholds(detectors)`) the thresholds are those of theory, which are safe for quiet stations and wrong for noisy ones ([how far off](../about/detect.qmd#false-alarms)).
+The noise is that of the records you give. The events of the detectors are left out of it; apart from these the records should be mostly noise. A few unknown earthquakes in a day do no harm, but for a swarm give records from before it, as here four hours with one earthquake. With the swarm itself the thresholds come out higher, and 6 of the new events below are missed. Give it a day or more if you have it, as four hours say less of what happens once a day. Without records (`detect.set_thresholds(detectors)`) the thresholds are those of theory, which are safe for quiet stations and wrong for noisy ones ([how far off](../about/detect.qmd#false-alarms)). They are also the ones to take where the noise is less than one count, so that the records are mostly zeros.
 
 False alarms of several stations seldom agree on an origin time. Where an event needs three stations, ask for more of them and find smaller events: with 100 a day at each of 5 stations, chance makes an event of three detections about once in 250 days, if their noise is independent.
 
@@ -70,7 +70,7 @@ detections[
 
 `time` is that of the P wave, `statistic` the share of the energy of the window that the waveforms of the detector explain, and `false_alarm_rate` how often noise gives as much. `event_id` names the known event that a detection is most like, and `cc` is the correlation with it. An event within the window of a larger one is found only if it has a peak of its own: here one of magnitude 0.7, two seconds before one of 1.1, is missed at four of the five stations.
 
-A detector needs all its channels: where one is missing it does not run, and a warning says for how long. To go on with the others, make detectors from records of these alone. Or take the missing samples as a number, with `fill_value=0.0`: the statistic is then that of the other channels, and noise passes the threshold more or less often than you asked for ([how much](../about/detect.qmd#missing-channels)). Give `set_thresholds()` records without the same channel and the same `fill_value`, and the thresholds are right again.
+A detector needs all its channels: where one is missing it does not run, and a warning says for how long. To go on with the others, make detectors from records of these alone. Or take the missing samples as a number, with `fill_value=0.0`: the statistic is then that of the other channels, and noise passes the threshold more or less often than you asked for ([how much](../about/detect.qmd#missing-channels)). Give `set_thresholds()` records without the same channel and the same `fill_value`, and the thresholds are right again. The picks of new events are named after the channels of the detector, also after one that is missing.
 
 ## Join the stations into events {#events}
 

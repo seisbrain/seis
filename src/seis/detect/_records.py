@@ -64,9 +64,10 @@ class Records:
         """The place on the grid of each time (ns), as the last file that began
         before it says."""
         order = np.argsort(self._lanes.start[self._lane], kind="stable")
-        start = self._lanes.start[self._lane[order]]
+        lane = self._lane[order]
+        start, step = self._lanes.start[lane], self._lanes.step[lane]
         last = np.maximum(np.searchsorted(start, times, "right") - 1, 0)
-        return self._first[order][last] + (times - start[last]) / 1e9 * self.rate
+        return self._first[order][last] + (times - start[last]) / step[last]
 
     @property
     def length(self) -> int:

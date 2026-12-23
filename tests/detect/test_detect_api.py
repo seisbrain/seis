@@ -421,6 +421,24 @@ def test_a_pick_between_two_files():
     np.testing.assert_array_equal(made.waveforms[0], detectors.waveforms[0])
 
 
+def test_a_clock_that_drifts():
+    """The window is at the pick, however far the clock went from the rate that
+    the recorder states: here 1.4 s in two hours."""
+    ex, record, detectors, at = one_event()
+    lead, step = 2 * 3600 * 40, 0.025 * (1 + 200e-6)
+    time = seis.get_coord(
+        start=record.get_array("time")[at]
+        - np.timedelta64(round((lead + at) * step * 1e9), "ns"),
+        step=step,
+        shape=lead + record.data.shape[1],
+    )
+    data = np.pad(record.data, ((0, 0), (lead, 0)))
+    coords = {"seed_id": record.get_array("seed_id"), "time": time}
+    late = seis.Patch(data, coords, record.dims).update_attrs(sample_rate=40.0)
+    made = detect.make_detectors(ex.catalog, late, **dh.WINDOW)
+    np.testing.assert_allclose(made.waveforms[0], detectors.waveforms[0])
+
+
 def test_overlapping_events_where_two_parts_meet():
     """What is taken out for the first is before the part of the second."""
     from seis.detect import _scan

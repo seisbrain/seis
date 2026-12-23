@@ -72,17 +72,20 @@ def noisy(x, share, rng):
     return x + share * np.abs(x).max() * rng.normal(size=x.shape)
 
 
-def pulse(truth, distance, *, npts=2048, step=1.0, first=-1024, wave="rayleigh"):
+def pulse(
+    truth, distance, *, npts=2048, step=1.0, first=-1024, wave="rayleigh", ahead=0.25
+):
     """What sources all around two stations ``distance`` apart leave in their
-    correlation: cos(kr - pi/4) at each frequency, at both sides of zero lag.
-    The first sample is ``first`` samples after zero lag."""
+    correlation: cos(kr - pi/4) at each frequency, at both sides of zero lag; or
+    those in line with them, with ``ahead`` 0. The first sample is ``first``
+    samples after zero lag."""
     f = np.fft.rfftfreq(npts, step)
     band = np.clip((f - 1 / 100) * 150, 0, 1) * np.clip((0.3 - f) * 10, 0, 1)
     use = band > 0
     c = truth(1.0 / f[use], wave, "phase")
     spectrum = np.zeros(len(f), complex)
     kr = 2.0 * np.pi * f[use] * distance / c
-    spectrum[use] = band[use] * np.cos(kr - 0.25 * np.pi) / np.sqrt(kr)
+    spectrum[use] = band[use] * np.cos(kr - ahead * np.pi) / np.sqrt(kr)
     return np.roll(np.fft.irfft(spectrum, npts), -first)
 
 
@@ -502,6 +505,25 @@ def test_a_wrong_cycle_is_said(model, truth):
     right, silent = np.array(right), np.array(silent)
     assert right.mean() >= 0.85 and silent.mean() >= 0.5
     assert (silent & ~right).sum() <= 2
+
+
+def test_an_earthquake_in_line_with_two_stations(model, truth):
+    """Its correlation has no phase of its own: with 0 the velocities are right,
+    with that of noise too low by an eighth of a wavelength over the distance.
+    The group velocities do not depend on it."""
+    waves = correlations(pulse(truth, 200e3, ahead=0.0))
+    periods = np.geomspace(6.0, 15.0, 6)
+    given = dict(distance=200e3, velocity_model=model)
+    right = surface.measure_dispersion(waves, periods, source_phase=0.0, **given)
+    assert np.abs(errors(right, truth, "phase")[0]).max() < 3e-3
+    noise = surface.measure_dispersion(waves, periods, **given)
+    low, _ = errors(noise, truth, "phase")
+    wave = periods * truth(periods, kind="phase")
+    np.testing.assert_allclose(low, -wave / 200e3 / 8, atol=3e-3)
+    group = [table.query("velocity_type == 'group'") for table in (right, noise)]
+    pd.testing.assert_frame_equal(*group)
+    with pytest.raises(ValueError, match="source_phase: must be finite"):
+        surface.measure_dispersion(waves, periods, source_phase=np.nan, **given)
 
 
 def test_doubtful_curves_are_left_out_by_their_column(model, truth):

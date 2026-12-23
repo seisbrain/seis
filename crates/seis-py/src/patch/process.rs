@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use dasrust::{
     Amount, Antialias, Band, Coordinate, Correlate, Decimate, Detrend, Dft, Differentiate, Dims,
-    Edges, Error, Integrate, LabelKind, Labels, Norm, Normalize, PassFilter, Patch, Resample,
-    Result, Sources, Stalta, Stft, Taper, Trend, Window, labels, range,
+    Direction, Edges, Error, Integrate, LabelKind, Labels, Norm, Normalize, PassFilter, Patch,
+    PhaseShift, Resample, Result, Sources, Stalta, Stft, Taper, Trend, Window, labels, range,
 };
 use numpy::PyReadonlyArray1;
 use numpy::datetime::{Datetime, Timedelta, units::Nanoseconds};
@@ -647,6 +647,46 @@ impl PyStep {
             };
             p.correlate(&dim, sources, &options)
                 .map_err(|error| on_its_labels(&dim, error))
+        }))
+    }
+
+    #[staticmethod]
+    #[allow(clippy::too_many_arguments)]
+    fn dispersion_phase_shift(
+        velocities: Vec<f64>,
+        resolution: Option<&Bound<'_, PyAny>>,
+        band: Option<(Bound<'_, PyAny>, Bound<'_, PyAny>)>,
+        time_dim: Option<&str>,
+        distance_dim: &str,
+        source: Option<&Bound<'_, PyAny>>,
+        normalize: bool,
+        direction: &str,
+    ) -> PyResult<PyStep> {
+        const DIRECTIONS: [(&str, Direction); 3] = [
+            ("increasing", Direction::Increasing),
+            ("decreasing", Direction::Decreasing),
+            ("both", Direction::Both),
+        ];
+        let mut options = PhaseShift::default()
+            .distance_dim(distance_dim)
+            .normalize(normalize)
+            .direction(choice("direction", direction, &DIRECTIONS)?);
+        if let Some(resolution) = resolution {
+            options = options.approx_resolution(amount("approx_resolution", resolution)?);
+        }
+        if let Some((low, high)) = band {
+            let limit = |value| amount("approx_freq", value);
+            options = options.approx_freq(limit(&low)?, limit(&high)?);
+        }
+        if let Some(dim) = time_dim {
+            options = options.time_dim(dim);
+        }
+        if let Some(source) = source {
+            options = options.source_distance(amount("source_distance", source)?);
+        }
+        let velocities = Labels::Float(velocities);
+        Ok(PyStep::new(move |p| {
+            p.dispersion_phase_shift(&velocities, &options)
         }))
     }
 }

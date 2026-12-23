@@ -17,6 +17,7 @@ from seis import citations
 from seis.core import _lanes
 
 RATE = 100.0
+SPEEDS = np.array([100.0, 250.0, 900.0])
 SECOND = np.timedelta64(1, "s")
 
 
@@ -345,6 +346,63 @@ class TestDetection:
         )
 
 
+class TestDispersion:
+    """The image of a line, whose values are DASCore's (`TestDascore`)."""
+
+    def test_the_way_of_the_waves(self):
+        """A wave shows in the image of its own direction, and in half its
+        height in that of both."""
+        x, t = np.arange(24)[:, None] * 25.0, np.arange(2000) / RATE
+        late = t - 5.0 - x / 250.0
+        data = np.exp(-((late / 0.05) ** 2))
+        coords = {
+            "distance": seis.get_coord(x[:, 0], units="m"),
+            "time": seis.get_coord(start=START, step=0.01, shape=2000),
+        }
+        line = seis.Patch(data, coords, ("distance", "time"))
+        up, down, both = (
+            line.dispersion_phase_shift(
+                SPEEDS, approx_freq=(2.0, 6.0), direction=direction
+            )
+            for direction in ("increasing", "decreasing", "both")
+        )
+        assert up.dims == ("velocity", "frequency")
+        assert up.data[1].min() > 0.99 and up.data[[0, 2]].mean() < 0.4
+        assert down.data.mean() < 0.4
+        np.testing.assert_allclose(both.data, (up.data + down.data) / 2, atol=1e-12)
+        assert up.attrs["line_length"] == 23 * 25.0
+        assert up.attrs["line_spacing"] == 25.0
+        # (the patch states no unit; the image states that it has none)
+        assert up.attrs["data_units"] == "dimensionless"
+
+    def test_each_part_of_a_spool(self):
+        """A spool gives an image for each of its patches."""
+        patch = waves()
+        parts = seis.spool(patch).chunk(time=5.0)
+        images = parts.dispersion_phase_shift(SPEEDS, approx_freq=(2.0, 20.0))
+        assert len(images) == len(parts) == 4
+        for image, part in zip(images, parts, strict=True):
+            expected = part.dispersion_phase_shift(SPEEDS, approx_freq=(2.0, 20.0))
+            np.testing.assert_array_equal(image.data, expected.data)
+
+    @pytest.mark.parametrize(
+        "change, words",
+        [
+            ({"phase_velocities": [200.0, 100.0]}, "phase_velocities: must be incr"),
+            ({"phase_velocities": [0.0, 100.0]}, "phase_velocities"),
+            ({"normalize": "max"}, "normalize: must be 'phase' or None"),
+            ({"direction": "up"}, "direction"),
+            ({"approx_resolution": "x"}, "approx_resolution"),
+            ({"approx_freq": (30.0, 60.0)}, "Nyquist"),
+            ({"time_dim": "lag_time"}, "lag_time"),
+        ],
+    )
+    def test_refuses(self, change, words):
+        given = {"phase_velocities": SPEEDS} | change
+        with pytest.raises(ValueError, match=words):
+            waves().dispersion_phase_shift(**given)
+
+
 class TestSourcesOfText:
     """Along labels of text, such as SEED ids, in whatever order they are."""
 
@@ -503,6 +561,10 @@ class TestDascore:
             ("stalta", (), {"time": (0.5, 5.0)}),
             ("correlate", (), {"distance": 0.0}),
             ("correlate", (True,), {"distance": 1, "normalize": True}),
+            ("dispersion_phase_shift", (SPEEDS,), {}),
+            ("dispersion_phase_shift", (SPEEDS, 0.5, (2.0, 20.0)), {}),
+            ("dispersion_phase_shift", (SPEEDS,), {"source_distance": 30.0}),
+            ("dispersion_phase_shift", (SPEEDS,), {"normalize": None}),
         ],
     )
     def test_agrees(self, name, args, kwargs):

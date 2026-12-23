@@ -117,9 +117,10 @@ class MissingModeWarning(SkippedWarning):
 
 class PeriodSkippedWarning(SkippedWarning):
     """
-    Periods at which `seis.surface.measure_dispersion()` gives no velocity: too
-    close to the source, below the noise, or beyond a jump of the curve (the
-    message gives the reason).
+    Periods at which `seis.surface.measure_dispersion()` or
+    `seis.surface.pick_dispersion()` gives no velocity: too close to the source,
+    below the noise, beyond a jump of the curve, or waves too short or too long
+    for the line of sensors (the message gives the reason).
     """
 
 
@@ -416,6 +417,14 @@ class CycleSkippingWarning(QualityWarning):
     number of cycles the velocity model does not settle
     (`seis.surface.measure_dispersion()`): longer periods, nearer stations or a
     better model do.
+    """
+
+
+class CurveWarning(QualityWarning):
+    """
+    Curves of `seis.surface.pick_dispersion()` that may be wrong: the image has
+    too few velocities for the width of its peaks, no ridge passes a point of
+    ``guide``, or a curve is nearer to another mode of ``velocity_model``.
     """
 
 

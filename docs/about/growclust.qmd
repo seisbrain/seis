@@ -19,7 +19,7 @@ $$
 Z_{ij} = \sum_{k} c_{ij,k} \qquad \text{over } c_{ij,k} \ge c_{\min} \text{ and } \Delta_k \le \Delta_{\max},
 $$
 
-where $c_{ij,k}$ is the correlation coefficient (`cc`, the paper's $r_{ij,k}$) of events $i$ and $j$ at observation $k$, $c_{\min}$ is `min_cc`, $\Delta_k$ is the epicentral distance (m) of the station from the pair's mean epicentre and $\Delta_{\max}$ is `max_station_distance`; these are the good observations. A pair with no good observation has $Z_{ij} = 0$ and comes last. GrowClust3D ranks by the mean of the `nbeststa` ($n_b$) largest correlations of all of a pair's kept observations instead, with zeros for a pair that has fewer than $n_b$, as GrowClust3D.jl does with the default settings [@trugman2023]:
+where $c_{ij,k}$ is the correlation coefficient (`cc`, the paper's $r_{ij,k}$) of events $i$ and $j$ at observation $k$, $c_{\min}$ is `min_good_cc`, $\Delta_k$ is the epicentral distance (m) of the station from the pair's mean epicentre and $\Delta_{\max}$ is `delmax`; these are the good observations. A pair with no good observation has $Z_{ij} = 0$ and comes last. GrowClust3D ranks by the mean of the `nbeststa` ($n_b$) largest correlations of all of a pair's kept observations instead, with zeros for a pair that has fewer than $n_b$, as GrowClust3D.jl does with the default settings [@trugman2023]:
 
 $$
 Z_{ij}^{\mathrm{3D}} = \frac{1}{n_b} \sum_{m=1}^{n_b} c_{ij,(m)},
@@ -63,7 +63,7 @@ $$
 \mathrm{MAD}(X) = \operatorname{med}_b \left\lvert X_b - \operatorname{med}(X) \right\rvert,
 $$
 
-unscaled (not multiplied by 1.4826), for the depth (m) and the origin time (s); the horizontal uncertainty (m) is $\sqrt{\mathrm{MAD}_{\mathrm{east}}^2 + \mathrm{MAD}_{\mathrm{north}}^2}$, with the MADs of latitude and longitude converted to m at the event's latitude (GrowClust3D: of the projected coordinates). Uncertainties need at least 3 resamples (GrowClust3D: 2). seis draws uniformly with an independent random stream per resample, where the original draws its first and last observation half as often, and keeps the first pair in the bootstrap's ranking ([PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-growclust/PORTING.md)).
+unscaled (not multiplied by 1.4826), for the depth (m) and the origin time (s); the horizontal uncertainty (m) is $\sqrt{\mathrm{MAD}_{\mathrm{east}}^2 + \mathrm{MAD}_{\mathrm{north}}^2}$, with the MADs of latitude and longitude converted to m at the event's latitude (GrowClust3D: of the projected coordinates). Only the resamples in which a cluster took the event in count, at least 3 of them; the originals count the others too, in which the event stays at its catalog location, so that an event alone in most of them gets an uncertainty of 0. seis draws uniformly with an independent random stream per resample, where the original draws its first and last observation half as often, and keeps the first pair in the bootstrap's ranking ([PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-growclust/PORTING.md)).
 
 ## How it was made
 
@@ -130,7 +130,8 @@ print(f"3D model: {spread(three_d):.0f} m, layered model: {spread(one_d):.0f} m"
 - **Precision:** double precision, so grid-search near-ties can differ and results agree statistically ([Validation](#validation)).
 - **Velocity model:** GrowClust interpolates between model points; seis uses thin constant layers (`gradient_step`) and does not round the fine model.
 - **Bootstrap:** one random stream per resample (independent of the thread count); fixes the original's broken nonzero `iseed` (gfortran), non-uniform resampling and skipped first pair.
-- **Limits and errors:** no array limits; where the original stops (e.g. an origin-time correction above 50 s), `ValueError`.
+- **Uncertainties** leave out the resamples in which the event stayed alone ([above](#method)).
+- **Limits and errors:** no array limits; where the original stops (e.g. an origin-time correction above 50 s), `ValueError`, and so where no time is good, with which the original relocates all the same.
 - **`tdifmax`** is fixed at 30 s, and a large negative time is an error too, where the original stops at positive ones alone.
 - **Both orders:** a pair of events given both as A, B and as B, A is an error. The original takes them as two pairs.
 - **Station elevation:** each station is given the elevation of its sensor, the inventory's elevation less the channel's burial depth (the original takes one elevation per station; see [Stations](../user-guide/basics.qmd#stations)).
@@ -153,11 +154,11 @@ What stands for each name of the control file, `grow_params.f90` and GrowClust3D
 | `fin_vzmdl` | `velocity_model` |
 | `ttabsrc = nllgrid`, `fdir_ttab` | `grids` |
 | `proj`, `lat0`, `lon0`, `rotANG` | the projection of the `grids` |
-| `rmin`, `delmax`, `rmsmax`, `ngoodmin` | `min_cc`, `max_station_distance`, `max_rms`, `min_obs` |
+| `rmin`, `rmsmax`, `ngoodmin` | `min_good_cc`, `max_rms`, `min_obs` |
 | `nboot`, `iseed` | `n_bootstrap`, `seed` |
 | `rmincut`, `iponly` | select rows of the differential times |
 | `tdifmax` | fixed at 30 s |
-| `rpsavgmin`, `distmax`, `distmax2`, `hshiftmax`, `vshiftmax`, `nclustshiftmin`, `rmedmax`, `boxwid`, `nit`, `irelonorm`, `samp_type`, `rayparam_min`, `vpvs_factor`, `tt_dep0`, `tt_dep1`, `tt_ddep`, `tt_del0`, `tt_del1`, `tt_ddel` | `settings` |
+| `delmax`, `rpsavgmin`, `distmax`, `distmax2`, `hshiftmax`, `vshiftmax`, `nclustshiftmin`, `rmedmax`, `boxwid`, `nit`, `irelonorm`, `samp_type`, `rayparam_min`, `vpvs_factor`, `tt_dep0`, `tt_dep1`, `tt_ddep`, `tt_del0`, `tt_del1`, `tt_ddel` | `settings` |
 | `maxlink`, `nbeststa`, `torgdifmax`, `shallowmode` (GrowClust3D) | `settings` of a run with `grids` |
 
 ## Licence and attribution

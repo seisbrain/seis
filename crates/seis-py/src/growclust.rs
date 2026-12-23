@@ -68,8 +68,8 @@ impl Setting for PerMetre {
 // Lengths in m and `rayparam_min` in s/m; `irelonorm` and `samp_type` take
 // the original's integer codes.
 settings! { Config {
-    "min_cc" => rmin, "max_station_distance" => delmax as Metres, "max_rms" => rmsmax,
-    "min_obs" => ngoodmin, "n_bootstrap" => nboot, seed, rpsavgmin, distmax as Metres,
+    "min_good_cc" => rmin, "max_rms" => rmsmax,
+    "min_obs" => ngoodmin, "n_bootstrap" => nboot, seed, rpsavgmin, delmax as Metres, distmax as Metres,
     distmax2 as Metres, nclustshiftmin, hshiftmax as Metres, vshiftmax as Metres, rmedmax,
     boxwid as Metres, nit, "irelonorm" => norm, samp_type, tt_dep0 as Metres,
     tt_dep1 as Metres, tt_ddep as Metres, tt_del0 as Metres, tt_del1 as Metres,

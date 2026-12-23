@@ -41,6 +41,7 @@ CONTROL = {
     "tt_del0": 0.0,
     "tt_del1": None,
     "tt_ddel": None,
+    "delmax": 80_000.0,
     "rpsavgmin": 0.0,
     "rmincut": 0.0,
     "iponly": 0,
@@ -237,7 +238,7 @@ def write_inputs(
     """
     numbers = event_numbers(catalog)
     dt = check_differential_times(differential_times)
-    # GrowClust's rxcor (which min_cc selects on) is the correlation
+    # GrowClust's rxcor (which min_good_cc selects on) is the correlation
     # coefficient as given, or fill_cc where there is none, never weight.
     # Computed here, not by the rewrite's code, so that the oracle checks its
     # mapping.
@@ -376,7 +377,7 @@ def control_file(max_depth: float, max_distance: float, values: dict) -> str:
         f"{v['vpvs_factor']} {v['rayparam_min'] * 1000.0}",
         "{tt_dep0} {tt_dep1} {tt_ddep}".format(**table),
         "{tt_del0} {tt_del1} {tt_ddel}".format(**table),
-        f"{v['min_cc']} {v['max_station_distance'] / 1000.0} {v['max_rms']}",
+        f"{v['min_good_cc']} {v['delmax'] / 1000.0} {v['max_rms']}",
         f"{v['rpsavgmin']} {v['rmincut']} {v['min_obs']} {v['iponly']}",
         f"{v['n_bootstrap']} 1",
         "out.growclust_cat",
@@ -394,8 +395,7 @@ def relocate(
     *,
     differential_times: pd.DataFrame,
     fill_cc: float | None = None,
-    min_cc: float = 0.6,
-    max_station_distance: float = 80_000.0,
+    min_good_cc: float = 0.6,
     max_rms: float = 0.2,
     min_obs: int = 0,
     n_bootstrap: int = 0,
@@ -433,9 +433,9 @@ def relocate(
         dt; NaN none). Unlike the rewrite, no ``cc`` value is refused: the
         original reads what it is given. See
         `seis.locate.catalog_differential_times()`.
-    fill_cc, min_cc, max_station_distance, max_rms, min_obs, n_bootstrap, seed
-        As in `seis.locate.growclust.relocate()`: rmin, delmax, rmsmax,
-        ngoodmin, nboot (at most 100) and iseed of GrowClust.
+    fill_cc, min_good_cc, max_rms, min_obs, n_bootstrap, seed
+        As in `seis.locate.growclust.relocate()`: rmin, rmsmax, ngoodmin,
+        nboot (at most 100) and iseed of GrowClust.
     settings
         As in `seis.locate.growclust.relocate()`, and three that seis has
         not, as rows of the table are left out instead: ``rmincut``,
@@ -460,8 +460,7 @@ def relocate(
     if unknown := sorted(set(control) - set(CONTROL)):
         raise ValueError(f"settings: no {unknown}")
     control |= dict(
-        min_cc=min_cc,
-        max_station_distance=max_station_distance,
+        min_good_cc=min_good_cc,
         max_rms=max_rms,
         min_obs=min_obs,
         n_bootstrap=n_bootstrap,

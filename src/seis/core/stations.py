@@ -155,7 +155,10 @@ def _all_rows(stations: StationsLike) -> pd.DataFrame:
                 df[col] = None
         df = df[CHANNEL_COLUMNS]
     else:
-        raise TypeError("stations: must be an Inventory or a pandas DataFrame")
+        raise TypeError(
+            "stations: must be an Inventory or a pandas DataFrame, not "
+            f"{type(stations).__name__} (read a file with seis.io.read_stations())"
+        )
     for col in _CODES:
         df[col] = df[col].astype(object).where(df[col].notna(), "").astype(str)
     for col in ("latitude", "longitude", "elevation"):

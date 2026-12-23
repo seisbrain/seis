@@ -227,8 +227,8 @@ def test_a_three_d_velocity_model():
 
 
 def test_no_station_inside_a_three_d_model():
-    """No station inside the model gives no grids, which is an error; no
-    differential times, or none with a grid, relocate nothing."""
+    """No station inside the model gives no grids, which is an error, and so
+    are grids of other stations; no differential times relocate nothing."""
     ex = load("synthetic3d")
     far = ex.inventory.copy()
     dts = ex.differential_times.assign(cc=1.0)
@@ -239,13 +239,11 @@ def test_no_station_inside_a_three_d_model():
     with pytest.raises(ValueError, match="grids: give at least one"):
         relocate(ex.catalog, far, differential_times=dts, grids=[])
     grids = model_grids(ex.inventory, ex.model, phases=("P",))
-    with pytest.warns(LocationFailedWarning) as record:
+    with pytest.warns(LocationFailedWarning, match="with no usable differential"):
         relocate(ex.catalog, ex.inventory, differential_times=dts[:0], grids=grids)
-        elsewhere = [g.update_attrs(station="XX_ELSE_--") for g in grids[:1]]
+    elsewhere = [g.update_attrs(station="XX_ELSE_--") for g in grids[:1]]
+    with pytest.raises(ValueError, match="the first is for XX_ELSE_--"):
         relocate(ex.catalog, ex.inventory, differential_times=dts, grids=elsewhere)
-    text = [str(w.message) for w in record]
-    assert sum("with no usable differential times" in t for t in text) == 2
-    assert sum("16 station(s) without travel-time grids" in t for t in text) == 1
 
 
 def test_a_three_d_velocity_model_is_refused(tmp_path):

@@ -50,7 +50,7 @@ Other columns, such as HypoDD's `weight`, are not read.
 - **Cross-correlation times:** [measure them on waveforms](xcorr.qmd#cross-correlation-differential-times) and `pd.concat` them with the catalog times.
 - **Sign and order:** give each pair of events in one order; one given both as A, B and as B, A is an error. A reversed `dt` gives a wrong cluster (by 800 to 1000 m in a made-up case) that is compact and has small residuals, and nothing warns of it.
 - **Correlations:** GrowClust ranks pairs by `cc`. Where it is missing (catalog times, times of a dt.cc file), say what it counts as: `fill_cc=1.0` is fully correlated, right for catalog times alone; `fill_cc=0.0` ranks those times below measured ones. Without `fill_cc` such times are an error.
-- **Catalog and cross-correlation times together:** GrowClust reads one number per time, its `cc`. Times with a negative one are not used, and every other time shapes the locations. Clusters grow pair by pair, most similar first, where a pair's similarity is the sum of its `cc` values at or above `min_cc` (stations within `max_station_distance`): its good times. Only those count for `min_obs`, in the numbers of times (`n_dt_p`, `n_dt_s`) and in the residuals. With `fill_cc=1.0` pairs with many catalog times merge first, ahead of pairs with well-correlated waveforms. With `fill_cc=0.0` the measured correlations alone rank the pairs: the catalog times still move the events, but do not set the order of merging or the statistics ([below](#both-kinds)). Which is better differs from case to case.
+- **Catalog and cross-correlation times together:** GrowClust reads one number per time, its `cc`. Times with a negative one are not used, and every other time shapes the locations. Clusters grow pair by pair, most similar first, where a pair's similarity is the sum of its `cc` values at or above `min_good_cc` (stations within `delmax`): its good times. Only those count for `min_obs`, in the numbers of times (`n_dt_p`, `n_dt_s`) and in the residuals. With `fill_cc=1.0` pairs with many catalog times merge first, ahead of pairs with well-correlated waveforms. With `fill_cc=0.0` the measured correlations alone rank the pairs: the catalog times still move the events, but do not set the order of merging or the statistics ([below](#both-kinds)). Which is better differs from case to case.
 - **Equal similarities:** where many times share one `cc`, as catalog times do, many pairs are equally similar, and their order in the table can decide which clusters merge, large ones too. Relocate again with the rows shuffled (`dt.sample(frac=1)`) to see how firm the clusters are ([an example](../about/growclust.qmd#limits)).
 
 ### Rank by the measured correlations {#both-kinds}
@@ -96,8 +96,7 @@ The defaults are GrowClust's.
 | Option | Default | Meaning |
 |---|---|---|
 | `fill_cc` | none | What times without a `cc` count as: 1.0 (catalog times alone) or 0.0 (below measured ones). |
-| `min_cc` | 0.6 | Smallest correlation of a good time. |
-| `max_station_distance` | 80000 | Largest distance (m) of the station from the middle of the pair for a good time. |
+| `min_good_cc` | 0.6 | Smallest correlation of a good time. |
 | `max_rms` | 0.2 | Largest RMS residual (s) of a merge. Raise it for times of poor picks. |
 | `min_obs` | 0 | Good times a pair needs. With 0, a single one can join two clusters: give 4 or more. |
 | `n_bootstrap`, `seed` | 0, 0 | Bootstrap resamples for uncertainties, and their seed. |
@@ -183,9 +182,9 @@ relocated = grow.relocate(
         vp_vs_ratio=1.732,
     ),
     differential_times=grow.io.read_xcordat_inputs("xcordata.txt", tdif_fmt=12),  # tdif_fmt 12: t1 - t2
-    min_cc=0.6, max_station_distance=80000.0, max_rms=0.2, min_obs=0,
+    min_good_cc=0.6, max_rms=0.2, min_obs=0,
     settings=dict(
-        rpsavgmin=0.0, rayparam_min=0.0, vpvs_factor=1.732,
+        delmax=80000.0, rpsavgmin=0.0, rayparam_min=0.0, vpvs_factor=1.732,
         tt_dep0=0.0, tt_dep1=26000.0, tt_ddep=1000.0,  # the file's km in m
         tt_del0=0.0, tt_del1=200000.0, tt_ddel=2000.0,
     ),
@@ -225,7 +224,7 @@ os.chdir("../..")
 | GrowClust | seis |
 |---|---|
 | Depths below the datum, km | Depths below sea level, m; the datum is the mean elevation of the stations used |
-| `rmin`, `nboot`, ... in a control file | Options (`min_cc`, `n_bootstrap`) and [`settings`](#settings) ([which is which](#from-growclust-files)) |
+| `rmin`, `nboot`, ... in a control file | Options (`min_good_cc`, `n_bootstrap`) and [`settings`](#settings) ([which is which](#from-growclust-files)) |
 | Single precision, rounded fine model | Double precision: results agree statistically, not digit for digit ([validation](../about/growclust.qmd#validation)) |
 | Stops on bad input | `ValueError` |
 | `tdifmax` | Fixed at 30 s: a longer time, a negative one too, is an error. Take it out of the table |
@@ -239,6 +238,7 @@ The parameters of `settings=` with GrowClust's names, lengths in m and times in 
 | Setting | Default | Meaning |
 |---|---|---|
 | `rpsavgmin` | 0 | Smallest mean correlation of a pair of events, over all its times. |
+| `delmax` | 80000 | Farthest station (m), from the middle of a pair, of a good time. |
 | `distmax` | 8000 | Largest distance (m) of two clusters' centroids to try a merge. |
 | `distmax2` | 6000 | Largest distance (m) of the centroids after a merge. |
 | `hshiftmax` | 2000 | Largest horizontal shift (m) of a cluster in a merge. |

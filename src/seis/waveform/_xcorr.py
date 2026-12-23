@@ -384,7 +384,7 @@ def correlation_differential_times(
     windows and shifts events with different spectra differently.
 
     The weight ``cc**2`` is HypoDD's a-priori weight of the observation;
-    GrowClust reads ``cc`` itself (its ``min_cc`` selects on it). The
+    GrowClust reads ``cc`` itself (its ``min_good_cc`` selects on it). The
     traces of a pick are those of its station whose component is in
     ``channels`` for its phase and that hold the pick's time
     (of overlapping traces, the first listed that holds the whole window, for

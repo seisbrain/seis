@@ -193,9 +193,9 @@ pub struct Config {
     /// Keep only P-phase differential times (`iponly = 1`).
     pub p_only: bool,
     // ---- control file, line 16 ----
-    /// Number of bootstrap resamples (0 disables the bootstrap; uncertainty
-    /// statistics need at least 3; at most [`MAX_BOOT`], and `nboot` times
-    /// the number of events at most [`MAX_BOOT_VALUES`]).
+    /// Number of bootstrap resamples: 0 (no bootstrap) or at least
+    /// [`MIN_BOOT`]; at most [`MAX_BOOT`], and `nboot` times
+    /// the number of events at most [`MAX_BOOT_VALUES`].
     pub nboot: usize,
     /// Minimum cluster size written to the cluster file.
     pub nbranch_min: usize,
@@ -285,6 +285,8 @@ impl Default for Config {
     }
 }
 
+/// Fewest bootstrap resamples that give an event uncertainties.
+pub const MIN_BOOT: usize = 3;
 /// Largest number of bootstrap resamples.
 pub const MAX_BOOT: usize = 100_000;
 /// Largest `nboot` times the number of events: the bootstrap keeps six
@@ -334,7 +336,7 @@ impl Config {
             ("tt_del0", self.tt_del0),
             ("tt_del1", self.tt_del1),
             ("tt_ddel", self.tt_ddel),
-            ("min_cc", self.rmin),
+            ("min_good_cc", self.rmin),
             ("rpsavgmin", self.rpsavgmin),
             ("rmincut", self.rmincut),
             ("boxwid", self.boxwid),
@@ -346,7 +348,7 @@ impl Config {
         }
         // (infinite: no limit)
         for (name, v) in [
-            ("max_station_distance", self.delmax),
+            ("delmax", self.delmax),
             ("max_rms", self.rmsmax),
             ("distmax", self.distmax),
             ("distmax2", self.distmax2),
@@ -361,6 +363,12 @@ impl Config {
             finite("datum", d)?;
         }
         check_size("n_bootstrap", self.nboot, MAX_BOOT)?;
+        require(
+            "n_bootstrap",
+            self.nboot,
+            self.nboot == 0 || self.nboot >= MIN_BOOT,
+            "must be 0 or at least 3",
+        )?;
         if self.tt_dep0 < 0.0 || self.tt_dep1 < self.tt_dep0 || self.tt_ddep > self.tt_dep1 {
             return Err(GrowClustError::param(
                 "tt_dep0, tt_dep1, tt_ddep",
@@ -397,7 +405,7 @@ impl Config {
             self.rmsmax > 0.0,
             "must be positive",
         )?;
-        length("max_station_distance", self.delmax)?;
+        length("delmax", self.delmax)?;
         length("hshiftmax", self.hshiftmax)?;
         length("vshiftmax", self.vshiftmax)?;
         require(
@@ -549,6 +557,10 @@ mod tests {
             },
             Config {
                 nboot: MAX_BOOT + 1,
+                ..Config::default()
+            },
+            Config {
+                nboot: MIN_BOOT - 1,
                 ..Config::default()
             },
             Config {

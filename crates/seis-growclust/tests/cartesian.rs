@@ -111,15 +111,6 @@ fn bootstrap_is_thread_independent_and_bounded() {
         assert!(a.events.se_z[q].is_finite() && a.events.se_z[q] < 0.3);
         assert!(boot.size_min[q] >= 1 && boot.size_max[q] <= 8);
     }
-    // One resample: no statistics (GrowClust3D needs nboot > 1).
-    let one = sc
-        .run(
-            TravelTimeModel::Grids(&grids),
-            &Config { nboot: 1, ..cfg },
-            &opts,
-        )
-        .unwrap();
-    assert!(one.events.mad_h.iter().all(|v| v.is_nan()));
     // Per-pair resampling also runs.
     let per_pair = Config {
         samp_type: seis_growclust::SampleType::PerPair,
@@ -387,7 +378,7 @@ fn input_checks() {
         },
         TravelTimeModel::Grids(&StationGrids::default()),
         &projection(),
-        &Config { nboot: 2, ..cfg },
+        &Config { nboot: 3, ..cfg },
         &opts,
     )
     .unwrap();

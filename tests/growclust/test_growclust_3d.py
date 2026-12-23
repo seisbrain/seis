@@ -31,7 +31,7 @@ from seis.core.grid import make_grid, station_label
 from seis.core.proj import Projection
 from seis.core.velocity import layered_model
 from seis.locate.growclust import relocate
-from seis.warnings import LocationFailedWarning, MissingStationWarning
+from seis.warnings import MissingStationWarning
 
 
 @pytest.fixture(scope="module")
@@ -133,6 +133,12 @@ def test_missing_grids_and_projection_checks(data):
     only = r"^1 station\(s\) without travel-time grids.*: XX.S03$"
     with pytest.warns(MissingStationWarning, match=only):
         relocate(*args, differential_times=dts, grids=some)
+    for match, option in (
+        ("n_bootstrap: must be 0", dict(n_bootstrap=2)),
+        (r"no .* good.*delmax, 1 m", dict(settings={"delmax": 1.0})),
+    ):
+        with pytest.raises(ValueError, match=match):
+            relocate(*args, differential_times=dts, grids=grids, **option)
     # Every phase with times at a station needs its grid.
     one = [
         g for g in grids if g.attrs["station"] != "XX_S03_--" or g.attrs["phase"] == "P"
@@ -168,13 +174,9 @@ def test_missing_grids_and_projection_checks(data):
         with pytest.raises(ValueError, match=match):
             relocate(*args, differential_times=dts, grids=bad)
     # The former "NET.STA" form names no station label.
-    with (
-        pytest.warns(LocationFailedWarning, match="12 event"),
-        pytest.warns(MissingStationWarning, match="8 station"),
-    ):
-        relocate(
-            *args, differential_times=dts, grids=with_attrs([grid], station="XX.S00")
-        )
+    label = with_attrs([grid], station="XX.S00")
+    with pytest.raises(ValueError, match=r"is for XX\.S00, the .* station XX_S00_--"):
+        relocate(*args, differential_times=dts, grids=label)
 
 
 def test_station_labels_and_locations(data):
@@ -215,9 +217,8 @@ def test_station_labels_and_locations(data):
     np.testing.assert_array_equal(res["events"]["depth"], base["events"]["depth"])
     # Locations other than the first channel's: none taken.
     other = Spool([*located("10"), *located("20")])
-    with (
-        pytest.warns(MissingStationWarning, match="8 station"),
-        pytest.warns(LocationFailedWarning, match="12 event"),
+    with pytest.raises(
+        ValueError, match="is for XX_S00_10, the first station XX_S00_00"
     ):
         relocate(data["catalog"], stations, differential_times=data["dts"], grids=other)
 
@@ -553,7 +554,7 @@ def build_grid_case(d: Draws):
     frame = d.choice(sorted(FRAMES))
     params = d.options(
         {
-            "n_bootstrap": lambda d: d.integer(0, 3),
+            "n_bootstrap": lambda d: d.choice([0, 3]),
             "shallowmode": lambda d: d.choice(["flat", "reflect", "linear", "throw"]),
             "maxlink": lambda d: d.integer(1, 3),
             "irelonorm": lambda d: d.integer(1, 3),

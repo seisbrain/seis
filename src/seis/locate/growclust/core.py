@@ -28,8 +28,7 @@ from seis.warnings import MissingStationWarning, SearchEdgeWarning
 
 #: The parameters of the binding that are options of `relocate()`.
 _OPTIONS = (
-    "min_cc",
-    "max_station_distance",
+    "min_good_cc",
     "max_rms",
     "min_obs",
     "n_bootstrap",
@@ -39,7 +38,7 @@ _OPTIONS = (
 SETTINGS = Defaults({k: v for k, v in _growclust.DEFAULTS.items() if k not in _OPTIONS})
 """
 The ``settings`` of `relocate()` and their defaults, under GrowClust's own names,
-lengths in m and times in s. The
+lengths in m and times in s. Give only those that you change; the
 [guide](../user-guide/growclust.qmd#settings) says what each one does.
 """
 
@@ -69,8 +68,7 @@ def relocate(
     differential_times: pd.DataFrame,
     fill_cc: float | None = None,
     grids=None,
-    min_cc: float = 0.6,
-    max_station_distance: float = 80_000.0,
+    min_good_cc: float = 0.6,
     max_rms: float = 0.2,
     min_obs: int = 0,
     n_bootstrap: int = 0,
@@ -107,22 +105,21 @@ def relocate(
         Travel-time grids of each station, for P and for S where it has such
         times, as `seis.locate.nonlinloc.travel_time_grids()` gives them for
         a 3D model.
-    min_cc : float, default 0.6
-        Smallest correlation of a good time. The good ones alone choose which
-        events are joined first and count for ``min_obs`` and the residuals.
-    max_station_distance : float, default 80000.0
-        Farthest station (m) of a good time.
+    min_good_cc : float, default 0.6
+        Smallest correlation of a good time. The good ones alone count for
+        ``min_obs`` and the residuals and, without ``grids``, choose which
+        events are joined first. The others still move the events.
     max_rms : float, default 0.2
         Largest RMS residual (s) with which two clusters are joined.
     min_obs : int, default 0
         Fewest good times that must link two events.
     n_bootstrap : int, default 0
-        Number of bootstrap resamples, for uncertainties (3 or more).
+        Number of bootstrap resamples, for uncertainties: 0 or at least 3.
     seed : int, default 0
         Seed of the bootstrap's random numbers.
     settings : dict, optional
-        GrowClust's other parameters by its own names, such as
-        ``{"hshiftmax": 5000.0}``: see `SETTINGS`.
+        GrowClust's other parameters by its own names, only those you change,
+        such as ``{"hshiftmax": 5000.0}``: see `SETTINGS`.
 
     Returns
     -------
@@ -161,8 +158,7 @@ def relocate(
     else:
         settings = check_settings(settings, SETTINGS, _TABLE_SETTINGS, "grids")
     params = dict(
-        min_cc=min_cc,
-        max_station_distance=max_station_distance,
+        min_good_cc=min_good_cc,
         max_rms=max_rms,
         min_obs=min_obs,
         n_bootstrap=n_bootstrap,
@@ -235,6 +231,12 @@ def _relocate_3d(arrays: dict, sites: pd.DataFrame, grids, params: dict):
         raise ValueError("grids: give at least one, all with the same projection")
     used, index = _station_grids(grids, sites)
     without = (index < 0).all(axis=0)[arrays["station"]]
+    if len(without) and without.all():
+        label = G.station_label(*sites.loc[0, ["network", "station", "location"]])
+        raise ValueError(
+            "grids: none is for a station of the differential times: the first is for "
+            f"{grids[0].attrs['station']}, the first station {label}"
+        )
     names = (sites["network"] + "." + sites["station"]).to_numpy(dtype=object)
     _warn.warn_events(
         MissingStationWarning,

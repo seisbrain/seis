@@ -194,12 +194,12 @@ def test_strided_inputs_match_contiguous(data):
 def test_config_parameters(data):
     given = dict(
         max_rms=0.5,
-        min_cc=0.5,
-        max_station_distance=100000.0,
+        min_good_cc=0.5,
         min_obs=2,
         n_bootstrap=0,
         seed=7,
         rpsavgmin=0.1,
+        delmax=100000.0,
         distmax=5000.0,
         distmax2=3000.0,
         nclustshiftmin=10,
@@ -236,10 +236,11 @@ BAD_PARAMS = [
     ({"n_bootstrap": True}, "n_bootstrap"),
     ({"n_bootstrap": 1.5}, "n_bootstrap"),
     ({"n_bootstrap": 10**9}, "n_bootstrap"),
+    ({"n_bootstrap": 2}, "^n_bootstrap: must be 0 or at least 3, got 2$"),
     ({"irelonorm": 4}, "^irelonorm: must be 1, 2 or 3, got 4$"),
     ({"samp_type": 0}, "^samp_type: must be 1 or 2, got 0$"),
     ({"nit": 0}, "nit"),
-    ({"min_cc": float("nan")}, "min_cc"),
+    ({"min_good_cc": float("nan")}, "min_good_cc"),
     ({"tt_ddep": 0.0}, "tt_ddep"),
     ({"tt_del1": 5000.0}, "extend tt_del1"),
     ({"tt_dep1": 3000.0}, "extend tt_dep1"),
@@ -275,7 +276,7 @@ def test_invalid_inputs(data):
     # (longer than the catalog's origin times shift; see tdifmax)
     big = data["dt"].copy()
     big[3] = -40.0
-    bad("differential time of 40 s exceeds tdifmax, 30 s: take it out", dt=big)
+    bad(r"dt\[3\]: must be within tdifmax, 30 s: take it out, got -40", dt=big)
 
 
 def test_invalid_models(data):
@@ -367,8 +368,8 @@ def build_relocation(d: Draws):
         kw = {k: v[:0] for k, v in kw.items()}
     params = d.options(
         {
-            "n_bootstrap": lambda d: d.integer(0, 4),
-            "min_cc": lambda d: d.real(-1, 2),
+            "n_bootstrap": lambda d: d.choice([0, 3, 4]),
+            "min_good_cc": lambda d: d.real(-1, 1),
             "boxwid": lambda d: d.real(100.0, 5000.0),
             "datum": lambda d: d.real(-1000.0, 1000.0),
             "irelonorm": lambda d: d.integer(1, 3),

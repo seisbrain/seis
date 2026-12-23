@@ -51,15 +51,15 @@ SHIFTS = {"hshiftmax": 10000.0, "vshiftmax": 10000.0}
 CASES = {
     "defaults": ({}, 0.0, LOOSE),
     "relaxed-shifts-p-only": (
-        dict(min_cc=0.5, max_rms=0.3, settings=SHIFTS | {"irelonorm": 2}),
+        dict(min_good_cc=0.5, max_rms=0.3, settings=SHIFTS | {"irelonorm": 2}),
         0.003,
         LOOSE,
     ),
     "robust-cuts": (
         dict(
             min_obs=6,
-            max_station_distance=40000.0,
             settings=dict(
+                delmax=40000.0,
                 rpsavgmin=0.2,
                 hshiftmax=4000.0,
                 vshiftmax=3000.0,
@@ -108,7 +108,7 @@ def noisy_dts(dataset, noise, seed=0):
     dts = catalog_differential_times(dataset.catalog)
     rng = np.random.default_rng(seed)
     dts["dt"] = (dts["dt"] + rng.normal(0, noise, len(dts))).round(5)
-    # The correlation both programs read as rxcor (min_cc and the other
+    # The correlation both programs read as rxcor (min_good_cc and the other
     # cuts select on it); the weight is not read.
     dts["cc"] = rng.uniform(0.5, 1.0, len(dts)).round(4)
     return dts
@@ -481,8 +481,7 @@ def test_table_settings_give_the_original_grid(tmp_path):
 #: 2017) and what its control file sets.
 EXAMPLE = Path(__file__).resolve().parents[2] / "vendor/growclust/EXAMPLE"
 SSPRINGS = dict(
-    min_cc=0.6,
-    max_station_distance=80000.0,
+    min_good_cc=0.6,
     max_rms=0.2,
     min_obs=0,
     n_bootstrap=0,
@@ -495,6 +494,7 @@ SSPRINGS = dict(
         tt_del0=0.0,
         tt_del1=200000.0,
         tt_ddel=2000.0,
+        delmax=80000.0,
         rpsavgmin=0.0,
     ),
 )

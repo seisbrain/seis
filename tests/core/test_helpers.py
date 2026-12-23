@@ -388,7 +388,7 @@ class TestStations:
             assert channel_table(not_one) is not not_one
         with pytest.raises(ValueError, match="missing columns"):
             channel_table(df.drop(columns="latitude"))
-        with pytest.raises(TypeError, match="Inventory"):
+        with pytest.raises(TypeError, match=r"Inventory.*seis\.io\.read_stations"):
             channel_table([1])
 
 

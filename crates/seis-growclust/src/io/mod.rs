@@ -161,8 +161,7 @@ pub fn run_control_file(
         ],
     };
     write_text(&path(&ctl.out_log), &format_log(&names, cfg, &output))?;
-    if cfg.nboot >= 3
-        && !is_none_path(&ctl.out_boot)
+    if !is_none_path(&ctl.out_boot)
         && let Some(text) = format_bootstrap(events, &output, cfg)?
     {
         write_text(&path(&ctl.out_boot), &text)?;

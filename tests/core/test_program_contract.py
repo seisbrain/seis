@@ -351,7 +351,7 @@ def test_result_kind_is_fixed(prog):
         ("hypodd", "max_pair_station_distance", 5e6),
         ("hypodd", "max_azimuthal_gap", 360.0),
         ("nonlinloc", "max_station_grid_distance", 5e6),
-        ("growclust", "max_station_distance", 5e6),
+        ("growclust", "delmax", 5e6),
         ("growclust", "max_rms", 1e3),
         ("growclust", "rmedmax", 1e3),
         ("growclust", "distmax", 5e6),

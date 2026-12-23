@@ -13,9 +13,9 @@ names of the package's ``SETTINGS``::
         {k: v for k, v in _growclust.DEFAULTS.items() if k not in _OPTIONS}
     )
 
-    def relocate(catalog, *, min_cc=0.6, settings=None):
+    def relocate(catalog, *, min_good_cc=0.6, settings=None):
         settings = check_settings(settings, SETTINGS)
-        _growclust.relocate(..., min_cc=min_cc, **settings)
+        _growclust.relocate(..., min_good_cc=min_good_cc, **settings)
 
 ``tests/core/test_api.py`` compares both with the Rust defaults. Programs that
 are not in its list yet have ``DEFAULTS`` instead: flat keywords that default

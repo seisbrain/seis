@@ -42,8 +42,7 @@ INPUTS = {
 OPTIONS = {
     "fill_cc": "correlation of the differential times that have none",
     "max_rms": "largest RMS residual that is accepted (s)",
-    "max_station_distance": "farthest station that counts (m)",
-    "min_cc": "smallest correlation that counts",
+    "min_good_cc": "correlation from which a time is good; the others are used too",
     "min_obs": "fewest times that must link two events",
     "n_bootstrap": "number of bootstrap resamples",
     "seed": "seed of the random numbers",

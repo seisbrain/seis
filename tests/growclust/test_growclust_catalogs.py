@@ -572,9 +572,9 @@ def test_reference_inputs_keep_exact_values(dataset, tmp_path):
 
 
 def test_every_differential_time_of_a_cluster_counts(dataset, dts):
-    """One cluster, every correlation above ``min_cc`` and every station
-    within ``max_station_distance``: ``n_dt_p`` and ``n_dt_s`` count every
-    differential time of an event."""
+    """One cluster, every correlation above ``min_good_cc`` and every station
+    within ``delmax``: ``n_dt_p`` and ``n_dt_s`` count every differential
+    time of an event."""
     tables = to_tables(dataset.catalog)
     out = relocate(
         tables,

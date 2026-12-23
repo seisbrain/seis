@@ -31,6 +31,8 @@ from seis.warnings import (
 )
 
 PROGRAM = "growclust"
+#: Longest differential time (s), GrowClust's ``tdifmax``.
+MAX_DT = 30.0
 
 
 def _correlations(dts: pd.DataFrame, fill_cc: float | None) -> np.ndarray:
@@ -75,6 +77,13 @@ def inputs(tables: T.EventTables, channels: pd.DataFrame, differential_times, fi
     dts = check_differential_times(
         differential_times.filter([*DT_REQUIRED, *DT_OPTIONAL])
     )
+    dt = travel_time_differences(dts)
+    each(
+        "differential times.dt",
+        dt,
+        np.abs(dt) <= MAX_DT,
+        f"must be within {MAX_DT:g} s, less its origin_time_correction: take it out",
+    )
     cc = _correlations(dts, fill_cc)
     station_keys = keys(dts, "network", "station")
     sites = at_sea_level(first_channels(channels, station_keys)).reset_index(drop=True)
@@ -102,7 +111,7 @@ def inputs(tables: T.EventTables, channels: pd.DataFrame, differential_times, fi
         a, b = events["event_id"].iloc[list(divmod(int(both[0]), len(events)))]
         raise ValueError(
             f"differential times: the pair {a}, {b} is given in both orders: swap the "
-            "events of one and change the sign of its dt"
+            "events of one and change the sign of its dt and origin_time_correction"
         )
     arrays = dict(
         time=np.asarray(epoch_seconds(events["time"].to_numpy()), np.float64),
@@ -115,7 +124,7 @@ def inputs(tables: T.EventTables, channels: pd.DataFrame, differential_times, fi
         event_2=event_2,
         station=station[keep].astype(np.int64),
         phase=dts["phase"].map(PHASE_CODES).to_numpy(np.int64)[keep],
-        dt=travel_time_differences(dts)[keep],
+        dt=dt[keep],
         cc=cc[keep],
     )
     return events, sites, arrays
@@ -162,7 +171,8 @@ def result_rows(events: pd.DataFrame, arrays: dict, out: dict, n_events: int) ->
     used = np.isin(np.arange(len(ids)), [arrays["event_1"], arrays["event_2"]])
     why = np.where(
         used[~moved],
-        "no link to another event within the limits",
+        "no link to another event within the limits: see distmax, max_rms, "
+        "hshiftmax and vshiftmax",
         "no usable differential times",
     )
     _warn.warn_events(

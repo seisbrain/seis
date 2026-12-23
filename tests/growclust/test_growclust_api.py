@@ -214,8 +214,18 @@ def test_wrong_calls(dataset, dts):
     with pytest.raises(ValueError, match="phases must be P or S"):
         relocate(*args, differential_times=odd)
     late = dts.assign(dt=np.where(np.arange(len(dts)) == 3, -40.0, dts["dt"]))
-    with pytest.raises(ValueError, match="time of 40 s exceeds tdifmax, 30 s: take it"):
+    with pytest.raises(ValueError, match=r"dt\[3\]: must be within 30 s.*got -40"):
         relocate(*args, differential_times=late)
+    # No good time: nothing to rank the pairs by, and no residual.
+    alone = dict(differential_times=dts.assign(cc=np.nan))
+    for given in (
+        dict(**alone, fill_cc=0.0),
+        dict(**alone, fill_cc=1.0, settings={"delmax": 80.0}),
+    ):
+        with pytest.raises(
+            ValueError, match=r"no .* good.*min_good_cc.*fill_cc.*delmax"
+        ):
+            relocate(*args, **given)
     # A setting that the run has no use for.
     for grids, name, given in (
         (None, "maxlink", "a velocity_model"),
@@ -260,7 +270,7 @@ def test_a_pair_in_both_orders_is_an_error(dataset, dts):
     base = relocate(*args, differential_times=dts, **SHIFTS)
     np.testing.assert_allclose(origins(whole), origins(base), rtol=0, atol=1e-6)
     a, b = dts[ids].iloc[0]
-    with pytest.raises(ValueError, match=f"pair {a}, {b} is given in both orders"):
+    with pytest.raises(ValueError, match=rf"pair {a}, {b} .* both orders.*correction"):
         relocate(*args, differential_times=turned(pair & (dts["phase"] == "S")))
 
 
@@ -559,13 +569,13 @@ def test_input_kinds_and_unchanged_input(dataset, dts):
 
 #: Another value than the default of every option and setting.
 CHANGED = {
-    "min_cc": 0.55,
-    "max_station_distance": 90000.0,
+    "min_good_cc": 0.55,
     "max_rms": 0.25,
     "min_obs": 2,
     "n_bootstrap": 3,
     "seed": 7,
     "rpsavgmin": 0.05,
+    "delmax": 90000.0,
     "distmax": 9000.0,
     "distmax2": 5500.0,
     "nclustshiftmin": 3,

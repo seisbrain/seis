@@ -433,10 +433,10 @@ def mesh(
     The rows of elements follow the layers and their lines, and the columns
     are upright. In each layer they are at most the shortest S wavelength (in
     a fluid, P) at ``max_frequency`` over ``elements_per_wavelength`` high; all
-    columns are as narrow as the slowest layer and the steepest line need. Elements with their middle in a body
-    are of its material, and their corners are moved towards its outline, as
-    far as they keep a good shape: the outline is followed to a fraction of an
-    element.
+    columns are as narrow as the slowest layer and the steepest line need.
+    Elements with their middle in a body are of its material, and their corners
+    are moved towards its outline, as far as they keep a good shape: the outline
+    is followed to a fraction of an element.
 
     Parameters
     ----------
@@ -616,7 +616,10 @@ def _block(p, b: Body, rails):
     # (heights in rows of the mesh, which may be uneven itself)
     near = np.abs(p[0, 0] - b.x[:, None]).argmin(axis=1)
     row = np.array(
-        [np.interp(d, p[1, :, c], np.arange(nz + 1)) for d, c in zip(b.depth, near)]
+        [
+            np.interp(d, p[1, :, c], np.arange(nz + 1))
+            for d, c in zip(b.depth, near, strict=True)
+        ]
     )
     top = round(0.5 * (row[tips[:2]].mean() + row.min()))
     bottom = round(0.5 * (row[tips[2:]].mean() + row.max()))

@@ -1045,12 +1045,12 @@ fn example3_hypodd_removal_rules() {
     let (mh, mz) = (h[h.len() / 2], z[z.len() / 2]);
     let s = stats(&d);
     eprintln!("example3 after 25 iterations: median h {mh:.3} m, z {mz:.3} m, {s:?}");
-    // Measured: median 0.8 / 1.0 m (36 / 57 m before the distance taper),
-    // RMS 35.6 / 8.3 m, max 683 / 114 m (one event each: path dependence,
-    // PORTING.md); caps 1.3 x (for the median, of 0.85, the end of its
-    // printed 0.8), and for the median depth, printed to 1 m, the
-    // measurement plus 1.05 print units.
-    assert!(mh < 1.11 && mz < 2.05, "{mh} {mz}");
+    // Measured: median 0.56 / 1.0 m (0.8 / 1.0 m before the residual cutoff
+    // counted the pairs WDCC removes, issue #82; 36 / 57 m before the
+    // distance taper), RMS 35.9 / 7.0 m, max 700 / 112 m (one event each:
+    // the ray tolerance, PORTING.md); caps 1.3 x or less, and for the median
+    // depth, printed to 1 m, the measurement plus 1.05 print units.
+    assert!(mh < 0.73 && mz < 2.05, "{mh} {mz}");
     assert!(
         s.rms_h < 46.4 && s.rms_z < 10.8 && s.max_h < 888.0 && s.max_z < 148.0,
         "{s:?}"
@@ -1081,9 +1081,9 @@ fn example3_hypodd_removal_rules() {
     eprintln!("res counts: oracle {a:?}, port {b:?}");
     for k in 0..4 {
         let rel = (a[k] as f64 - b[k] as f64).abs() / a[k] as f64;
-        // Measured at most 0.455% (cc S; 0.89%, cc P, before the distance
-        // taper); cap 0.6%.
-        assert!(rel < 0.006, "type {}: {} vs {}", k + 1, a[k], b[k]);
+        // Measured at most 0.041% (ct S, 2 rows; 0.455%, cc S, before the
+        // residual cutoff counted the pairs WDCC removes); cap 0.1%.
+        assert!(rel < 0.001, "type {}: {} vs {}", k + 1, a[k], b[k]);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1573,6 +1573,81 @@ fn example1_airquake_repeat_is_not_tapered() {
         assert!(tapers > 100, "{name}: {tapers}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The MAD of a residual cutoff is taken over the data in use before the
+/// iteration (PORTING.md, *Cutoff c*; issue #82). The pairs that WDCC and
+/// WDCT remove in an iteration do not count in the first (example 2) but do
+/// after a successful one (example 2 behind an iteration in which nothing
+/// moves), and so do those of the air quakes just removed (example 1 with
+/// shallow events). Every case reweights at the catalog locations, so the
+/// final weights show the cutoff.
+#[test]
+#[ignore = "slow in debug builds; run with --release --include-ignored"]
+fn residual_cutoff_counts_the_data_dropped_in_the_iteration() {
+    require!(binary("hypoDD"), "hypoDD binary");
+    let ex = require!(examples(), "HypoDD example data");
+    // The caps are 1.3 times the largest difference measured, 3.95e-4,
+    // 2.42e-3 and 1.31e-4. With the other rule each case is out: 0.35, 0.33
+    // and 0.10.
+    let none = f64::INFINITY;
+    for (name, wd, rise, frozen, cap, oracle_rows) in [
+        ("example2", (1.0, 2.0), 0.0, false, 5.1e-4, 1),
+        ("example2", (0.3, 0.6), 0.0, true, 3.1e-3, 4),
+        ("example1", (none, none), 9.5, false, 1.7e-4, 0),
+    ] {
+        let dir = scratch(&format!("cutoff-{name}"));
+        if name == "example1" {
+            example1(&dir, &ex);
+        } else {
+            copy(
+                &ex.join(name),
+                &dir,
+                &["dt.cc", "dt.ct", "event.sel", "station.sel", "hypoDD.inp"],
+            );
+        }
+        let mut events = parse_events(&read_file(dir.join("event.sel")).unwrap()).unwrap();
+        events.depth.iter_mut().for_each(|z| *z -= rise);
+        write_file(
+            dir.join("event.sel"),
+            &format_events(events.view()).unwrap(),
+        )
+        .unwrap();
+        let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
+        let set = IterationSet {
+            wr_cc: 3.0,
+            wr_ct: 3.0,
+            ..distance_set(1, wd, 80.0)
+        };
+        // A first iteration in which nothing moves and nothing is removed.
+        let still = distance_set(1, (none, none), 1e9);
+        ctl.config.iterations = if frozen { vec![still, set] } else { vec![set] };
+        write_file(dir.join("cutoff.inp"), &format_hypodd_inp(&ctl)).unwrap();
+        let (_, port) = run_both_with(&dir, "cutoff.inp", true);
+        let res = ctl.files.res.as_ref().unwrap();
+        let oracle = parse_res(&read_file(dir.join(res)).unwrap()).unwrap();
+        let (pairs, only_oracle, only_port) = matched_weights(&oracle, &port.res);
+        let worst = pairs.iter().map(|p| (p.1 - p.2).abs()).fold(0.0, f64::max);
+        eprintln!(
+            "{name}, residual cutoff: {} rows matched, {only_oracle} only the oracle's, \
+             {only_port} only the port's, air quakes {:?}, weights within {worst:.2e}",
+            pairs.len(),
+            port.log.airquakes,
+        );
+        assert_eq!(port.log.airquakes[0] > 0, rise > 0.0);
+        assert!(worst < cap, "{name}: {worst}");
+        // The oracle's few rows more have a weight at the 1e-5 below which
+        // data are removed (measured at most 1.1e-5).
+        assert!(only_oracle <= oracle_rows && only_port == 0);
+        let key = |t: &ResTable, i: usize| (t.id1[i], t.id2[i], t.station[i].clone(), t.kind[i]);
+        let ours: std::collections::HashSet<_> = (0..port.res.kind.len())
+            .map(|i| key(&port.res, i))
+            .collect();
+        for i in (0..oracle.kind.len()).filter(|&i| !ours.contains(&key(&oracle, i))) {
+            assert!(oracle.weight[i] < 2e-5, "{name}: {}", oracle.weight[i]);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// hypoDD's numbers for clusters of one size, and its count of successful

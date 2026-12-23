@@ -63,7 +63,7 @@ $$
 w_l^{\mathrm{misfit}} = \max\left(0,\ 1 - \left(\frac{\lvert dr_l \rvert}{c}\right)^{3}\right)^{3}, \qquad c = \begin{cases} \mathrm{WR}, & 0 < \mathrm{WR} < 1, \\ \mathrm{WR}\,\dfrac{\operatorname{med}\left\lvert dr - \operatorname{med}(dr) \right\rvert}{0.67449}, & \mathrm{WR} \ge 1, \end{cases}
 $$
 
-where WR is the iteration set's WRCC or WRCT, a cutoff in s below 1 and otherwise a multiple of the Gaussian standard deviation estimated from the median absolute deviation of the residuals $dr$ of that class (cross-correlation or catalog data, P and S together) that still carry weight; with $c = 0$ (all those residuals equal) an exact fit keeps its weight and any other residual gets 0. The paper's biweight, $\max^2\left(0, 1 - (dr_l/c)^2\right)$, does not reproduce the compiled program's weights; the tricube does. Data of event pairs farther apart than WDCC or WDCT (m), at the locations an iteration starts from, are dropped for the rest of the run. Once an iteration of the cluster has succeeded, the data of the other pairs also take the distance weight of the paper [@waldhauser2000, eq. 16]:
+where WR is the iteration set's WRCC or WRCT, a cutoff in s below 1 and otherwise a multiple of the Gaussian standard deviation estimated from the median absolute deviation of the residuals $dr$ of that class (cross-correlation or catalog data, P and S together) that were in use before the iteration, those of pairs that WDCC or WDCT removes in it included after the first; with $c = 0$ (all those residuals equal) an exact fit keeps its weight and any other residual gets 0. The paper's biweight, $\max^2\left(0, 1 - (dr_l/c)^2\right)$, does not reproduce the compiled program's weights; the tricube does. Data of event pairs farther apart than WDCC or WDCT (m), at the locations an iteration starts from, are dropped for the rest of the run. Once an iteration of the cluster has succeeded, the data of the other pairs also take the distance weight of the paper [@waldhauser2000, eq. 16]:
 
 $$
 w_l^{\mathrm{distance}} = \max\left(0,\ 1 - \left(\frac{s_{ij}}{\mathrm{WD}}\right)^{a}\right)^{a}, \qquad (\mathrm{WD}, a) = \begin{cases} (\mathrm{WDCC}, 5), & \text{cross-correlation data}, \\ (\mathrm{WDCT}, 3), & \text{catalog data}, \end{cases}
@@ -91,12 +91,12 @@ HypoDD's source code carries no licence, and its author asks that modified code 
 |---|---|---|---|
 | HypoDD example 1 (16 events) | SVD | 0.30 / 0.35 m | 0.53 / 1 m |
 | HypoDD example 1 | LSQR | 0.34 / 0.43 m | 0.57 / 1 m |
-| HypoDD example 2 (308 events) | LSQR | 0.77 / 6.0 m | 4.9 / 49 m |
-| HypoDD example 3 (517 events) | LSQR | 36 / 8.3 m | 683 / 114 m |
+| HypoDD example 2 (308 events) | LSQR | 0.70 / 6.5 m | 4.8 / 51 m |
+| HypoDD example 3 (517 events) | LSQR | 36 / 7.0 m | 700 / 112 m |
 
 : From [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hypodd/PORTING.md), which states the test bounds of each case.
 
-The first iterations agree to under a metre RMS. After the long LSQR runs of examples 2 and 3 the median differences are about 1 m horizontally and 2 m in depth, but single events part through path dependence across iterations (in example 3, from iteration 4 on, starting near a layer top). An event that comes to lie a few tens of metres under a layer top can jump by kilometres in either program, also between hypoDD's own single and double precision: its direct rays leave almost horizontally, so its times hardly depend on its depth, and its depth is not determined. The files in [Relocate from HypoDD files](../user-guide/hypodd.qmd#from-hypodd-files) give 40.0041 -120.0019, 8705 m with the compiled hypoDD for the first event, and 8704 m with seis; over the 12 events the two differ by 0.7 m RMS horizontally and 0.5 m in depth.
+The first iterations agree to under a metre RMS. After the long LSQR runs of examples 2 and 3 the median differences are about 1 m horizontally and 2 m in depth, but single events part. In example 3 the cause is the ray to the station: hypoDD's ends up to 20 m from it, seis's on it, and with hypoDD's rays the largest difference is 4.4 m instead of 700 m. An event that comes to lie a few tens of metres under a layer top can jump by kilometres in either program, also between hypoDD's own single and double precision: its direct rays leave almost horizontally, so its times hardly depend on its depth, and its depth is not determined. The files in [Relocate from HypoDD files](../user-guide/hypodd.qmd#from-hypodd-files) give 40.0041 -120.0019, 8705 m with the compiled hypoDD for the first event, and 8704 m with seis; over the 12 events the two differ by 0.7 m RMS horizontally and 0.5 m in depth.
 
 ## Differences from the original
 

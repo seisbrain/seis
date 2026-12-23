@@ -132,13 +132,13 @@ def components(picks: pd.DataFrame) -> list[str]:
     ]
 
 
-def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters):
+def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters, window):
     """
     The lane of each pick of ``rows`` (positions in ``picks``): the first
     of its component ``letters`` (a str per row) with a lane of the pick's
     station, location and band and instrument codes (where the pick has
-    them) that holds the pick's time (`Lanes.find()`, as
-    `seis.waveform.correlation_differential_times()` finds them); a lane
+    them) that holds the pick's time and, of several, the ``window`` around it
+    (s before and after; `Lanes.find()`); a lane
     of exactly the pick's location (an empty one too) before one of
     another location for a pick without one.
     Returns the rows found, the lanes that hold them, the position among
@@ -159,7 +159,7 @@ def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters):
         # location too), then of any location where the pick has none.
         tries = [(c, exact) for exact in (True, False) for c in wanted]
         for letter, exact in [] if np.isnat(times[i]) else tries:
-            k, x = lanes.find(pick, letter, exact_location=exact)
+            k, x = lanes.find(pick, letter, exact, window)
             if k >= 0:
                 break
         if k < 0:
@@ -177,10 +177,10 @@ def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters):
     )
 
 
-def plan(lanes: _lanes.Lanes, given: Rows) -> Plan:
+def plan(lanes: _lanes.Lanes, given: Rows, window: tuple[float, float]) -> Plan:
     """
     The P picks of ``given`` (`p_picks()`) paired with the vertical lane
-    that holds them; the others are left out with one
+    that holds them and the ``window`` around them; the others are left out with one
     `PickSkippedWarning` per reason.
     """
     picks = given.picks
@@ -194,7 +194,7 @@ def plan(lanes: _lanes.Lanes, given: Rows) -> Plan:
     )
     wanted = np.flatnonzero(is_p)
     rows, used, trace, index, missing = find_lanes(
-        lanes, picks, wanted, ["Z"] * len(wanted)
+        lanes, picks, wanted, ["Z"] * len(wanted), window
     )
     _warn.warn_events(
         PickSkippedWarning,

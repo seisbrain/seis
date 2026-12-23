@@ -404,9 +404,8 @@ def correlation_differential_times(
     traces of a pick are those of its station whose component is in
     ``channels`` for its phase, with the pick's location and band and
     instrument codes where it has them, and that hold the pick's time
-    (of overlapping traces, the one without missing samples in the window,
-    for event 2 also within ``max_lag`` of it, then the one in which the pick
-    is farthest from the ends, then the fastest, then the first by code).
+    (of overlapping traces, the first listed that holds the whole window, for
+    event 2 also ``max_lag`` around it, without a missing sample).
     Rows run in parallel in Rust; the results do not depend on the number of
     threads.
 
@@ -592,7 +591,6 @@ def _held(
             own = lanes.on_channel((*site, location, code, 0), letter)
             held.own[np.ix_(rows, np.unique(instrument[own]))] = True
             of = np.array(lanes.on_channel((*site, "", "", 0), letter), dtype=np.int64)
-            of = of[np.argsort(lanes.order[of])]  # (the first of equals is taken)
             for i, (role, more) in itertools.product(np.unique(instrument[of]), roles):
                 at = role, rows, i, j
                 held.trace[at], held.index[at] = lanes.holding(

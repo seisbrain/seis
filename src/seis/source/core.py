@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
-from functools import partial
 from itertools import pairwise, product
 from types import MappingProxyType
 from typing import Any, cast
@@ -986,39 +985,6 @@ def _windows(phase: str, p, s, origin, window_length, pre, noise_pre):
     return start, end, noise_end - (end - start), noise_end
 
 
-def _measured(lanes: _lanes.Lanes, k: int, first: int, n: int) -> bool:
-    """Whether the kernels measure ``n`` samples of a lane from ``first`` on: not
-    with a missing one, or with more than a quarter beyond the ends."""
-    begin, stop = max(first, 0), min(first + n, int(lanes.npts[k]))
-    inside = stop - begin
-    return 0 < inside == lanes.finite(k, begin, stop) and (n - inside) * 4 <= n
-
-
-def _spectra_record(lanes: _lanes.Lanes, pick: int, w: tuple, k: int) -> tuple:
-    """What puts the records of one channel in order for `spectra()`: first those
-    of which both windows ``w`` (`_windows()`) are measured, then those with the
-    most of them, then those at a rate that each component of the instrument has
-    among its first: only at one rate are they combined."""
-
-    def windows(k: int) -> tuple:
-        s, e, a, b = (lanes.since(t, k) for t in w)
-        # (the samples as in spectrum.rs: the noise as many as the signal, to its end)
-        signal, n, noise, m = (
-            math.floor(t * lanes.rate[k] + 0.5) for t in (s, e - s, a, b - a)
-        )
-        both = [_measured(lanes, k, i, n + 1) for i in (signal, noise + m - n)]
-        return not all(both), -lanes.held(k, (min(w), max(w)))
-
-    net, sta, loc, channel = map(str, lanes.codes(k).values())
-    shared = True
-    for component in lanes.by_instrument[net, sta, loc, channel[:-1]].values():
-        keys = {i: windows(i) for i in component if lanes.holds(i, pick)}
-        first = min(keys.values(), default=None)
-        rates = [lanes.rate[i] for i, key in keys.items() if key == first]
-        shared &= not rates or lanes.rate[k] in rates
-    return *windows(k), not shared
-
-
 def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
     """The rows of `spectra()`: one per channel of each picked station."""
     refs = C.origins(tables)
@@ -1047,8 +1013,7 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
             missing.append(f"{pk.network}.{pk.station}")
             continue
         pick = s if phase == "S" else p
-        key = partial(_spectra_record, lanes, pick, w)
-        found, without = lanes.covering(positions, pick, (min(w), max(w)), key)
+        found, without = lanes.covering(positions, pick, (min(w), max(w)))
         missing += [f"{code} ({pk.event_id})" for code in without]
         for i in found:
             codes = lanes.codes(i)
@@ -1168,7 +1133,9 @@ def spectra(
     S-P time) and lasts ``window_length`` (a P window ends at the S
     pick). The noise window, as long, ends ``noise_pre_time`` before the
     P pick plus its length, and at most where a P window would start (at
-    the origin time without a P pick). Each window is tapered, its
+    the origin time without a P pick). Of several records of a channel, the
+    first listed that holds all from the one window to the other without a
+    missing sample is used. Each window is tapered, its
     amplitude spectrum ``|DFT| Δt`` integrated to displacement, cut to
     ``[freqmin, freqmax]``, smoothed in log frequency and sampled on a
     common log-spaced grid; the channels of an instrument (location and
@@ -2482,31 +2449,6 @@ def _first_noise(quiet, length: float):
     return np.maximum(quiet - length, _WA_EDGE)
 
 
-def _ml_record(
-    lanes: _lanes.Lanes, window: tuple[int, int], quiet: int, noise: bool, k: int
-) -> tuple:
-    """What puts the records of one channel in order for `local_magnitudes()`:
-    first those with a peak in ``window`` (ns), then those with the most of it,
-    then, if ``noise`` counts, those with a peak in the noise that ends at
-    ``quiet`` (ns), then with the most noise."""
-
-    def peak(start: float, end: float) -> bool:
-        a, b = (math.floor(t * lanes.rate[k] + 0.5) for t in (start, end))
-        return _measured(lanes, k, a, b + 1 - a)
-
-    length = (window[1] - window[0]) / C.NS
-    start, last = lanes.since(window[0], k), lanes.since(quiet, k)
-    first = float(_first_noise(last, length))
-    quieter = noise and last - first >= _WA_EDGE and peak(first, last)
-    most = window[1] - window[0], quiet - int(lanes.start[k]) - round(_WA_EDGE * C.NS)
-    return (
-        not peak(start, start + length),
-        -lanes.held(k, window),
-        not quieter,
-        -min(most) if quieter else 0,
-    )
-
-
 @cite(*_CITE_LOCAL, "uhrhammer1990", *OBSPY)
 def local_magnitudes(
     catalog,
@@ -2526,12 +2468,13 @@ def local_magnitudes(
     For each event's reference origin and each station with a pick, the
     peak absolute Wood-Anderson displacement of each horizontal channel
     (ending in N, E, 1 or 2) is read from ``signal_pre_time`` before the
-    S pick (else the P pick) for ``ml_window_length``, of several records that
-    hold it one whose noise before P can be measured too; a channel of which
-    no record holds that pick is left out with a `MissingWaveformWarning`,
-    and one whose peak is less than ``min_snr`` times that of the noise before
-    P with a `ChannelSkippedWarning`; a `FewStationsWarning` names the events
-    that lost whole stations to this and have an ML of fewer than three. A channel's
+    S pick (else the P pick) for ``ml_window_length``, of several records of a
+    channel on the first listed that holds this window without a missing sample;
+    a channel of which no record holds that pick is left out with a
+    `MissingWaveformWarning`, and one whose peak is less than ``min_snr`` times
+    that of the noise before P with a `ChannelSkippedWarning`; a
+    `FewStationsWarning` names the events that lost whole stations to this and
+    have an ML of fewer than three. A channel's
     ML is `local_magnitude()` at the hypocentral distance; a station's the mean of its
     channels; the event's the mean of its stations after rejecting outliers beyond
     ``n_iqr`` interquartile ranges, with the standard deviation as its uncertainty, none
@@ -2632,9 +2575,7 @@ def local_magnitudes(
             quiet = int(pd.Timestamp(refs.at[pk.event_id, "time"]).value)
         else:
             quiet = int(pd.Timestamp(pk.p_time).value) - round(pre * C.NS)
-        window = begin, finish
-        key = partial(_ml_record, lanes, window, quiet, min_snr > 0)
-        found, without = lanes.covering(horizontal, t_ns, window, key)
+        found, without = lanes.covering(horizontal, t_ns, (begin, finish))
         missing += [f"{code} ({pk.event_id})" for code in without]
         for i in found:
             codes = lanes.codes(i)

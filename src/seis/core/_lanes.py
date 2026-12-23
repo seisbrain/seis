@@ -557,55 +557,59 @@ class Lanes:
         return out
 
     def find(
-        self, pick: tuple, letter: str, exact_location: bool = False
+        self,
+        pick: tuple,
+        letter: str,
+        exact_location: bool = False,
+        window: tuple[float, float] = (0.0, 0.0),
     ) -> tuple[int, float]:
-        """The lane of `on_channel()` that holds the pick's time farthest
-        from its ends (of overlapping ones the likeliest to hold the
-        windows; the first of equals); and the pick's sample position in
-        it. (-1, NaN) if none."""
+        """The lane of `on_channel()` for the pick's time and the ``window``
+        around it (`holding()`), and the pick's sample position in it.
+        (-1, NaN) if none."""
         lanes = self.on_channel(pick, letter, exact_location)
-        lane, index = self.holding(lanes, [pick[-1]])
+        lane, index = self.holding(lanes, [pick[-1]], window)
         return int(lane[0]), float(index[0])
 
     def holding(
         self, lanes: Collection[int], times, window: tuple[float, float] = (0.0, 0.0)
     ) -> tuple[np.ndarray, np.ndarray]:
-        """The one of ``lanes`` that holds each of ``times`` (ns), and the
-        ``window`` around it (s before and after), farthest from its ends, the
-        first of equals, and the sample position in it: -1 and NaN if none holds
-        the time. One of several with missing samples in the window comes after
-        the others."""
+        """The one rule for which of several records is used: for each of
+        ``times`` (ns) the first of ``lanes`` that holds the whole ``window``
+        around it (s before and after) without a missing sample; if none does,
+        the first that holds the time. And the sample position of the time in it;
+        -1 and NaN if none holds it."""
         times, of = (np.asarray(x, dtype=np.int64) for x in (times, lanes))
         lane, index = np.full(len(times), -1), np.full(len(times), np.nan)
-        margin = np.full(len(times), -np.inf)
         order = np.argsort(times)
         # (an end can be rounded down)
         a = np.searchsorted(times[order], self.start[of])
         b = np.searchsorted(times[order], self.end[of] + 1, "right")
-        # (missing samples are looked for only where there is a choice)
-        steps = np.zeros(len(times) + 1, dtype=np.int64)
-        if any(window):
-            np.add.at(steps, a[b > a], 1)
-            np.add.at(steps, b[b > a], -1)
-        several = np.cumsum(steps)[:-1] > 1
-        for i in np.flatnonzero(b > a).tolist():
-            k, at = of[i], order[a[i] : b[i]]
+        within = [order[i:j] for i, j in zip(a, b, strict=True)]
+        several = np.zeros(len(times), dtype=np.int64)
+        for at in within:
+            several[at] += 1
+        whole = np.zeros(len(times), dtype=bool)
+        for k, at in zip(of.tolist(), within, strict=True):
+            at = at[~whole[at]]
             rate, last = self.rate[k], self.npts[k] - 1.0
             here = (times[at] - self.start[k]) * rate / 1e9 * self.speed[k]
             # (or up, beyond the last sample)
             here = np.where(times[at] <= self.end[k], np.minimum(here, last), here)
-            before, after = here / rate, (last - here) / rate
-            room = np.minimum(before - window[0], after - window[1])
-            if (look := several[a[i] : b[i]]).any():
-                around = here - window[0] * rate, here + window[1] * rate + 1.0
-                begin, end = np.clip(np.floor(np.array(around) + 0.5), 0, last + 1)
-                gone = self.finite(k, begin, end) < end - begin
-                room = np.where(look & gone, room - 1e9, room)
-            # (equal to the times' ns)
-            more = room > margin[at] + 1e-9
-            better = (before >= 0.0) & (after >= 0.0) & more
-            best = at[better]
-            lane[best], index[best], margin[best] = k, here[better], room[better]
+            at, here = (
+                at[(here >= 0) & (here <= last)],
+                here[(here >= 0) & (here <= last)],
+            )
+            begin = np.floor(here - window[0] * rate + 0.5)
+            end = np.floor(here + window[1] * rate + 0.5) + 1.0
+            holds = (begin >= 0) & (end <= last + 1.0)
+            # (missing samples are looked for only where there is a choice)
+            look = holds & (several[at] > 1)
+            if look.any():
+                finite = self.finite(k, begin[look], end[look])
+                holds[look] = finite == (end - begin)[look]
+            new = holds | (lane[at] < 0)
+            lane[at[new]], index[at[new]] = k, here[new]
+            whole[at] = holds
         return lane, index
 
     @cached_property
@@ -618,21 +622,9 @@ class Lanes:
         out[np.lexsort(keys)] = np.arange(len(self))
         return out
 
-    def best(self, lanes: list[int], key: Callable[[int], tuple]) -> int:
-        """The first of ``lanes`` by ``key(lane)``, which puts those that cannot
-        be used last, then by `order`. (One alone is not looked at.)"""
-        if len(lanes) == 1:
-            return lanes[0]
-        return min(lanes, key=lambda k: (key(k), self.order[k]))
-
     def holds(self, lane: int, time: int) -> bool:
         """Whether ``time`` (ns) is within a lane."""
         return bool(self.npts[lane] and self.start[lane] <= time <= self.end[lane])
-
-    def held(self, lane: int, window: tuple[int, int]) -> int:
-        """How much of ``window`` (its start and end, ns) is within a lane (ns);
-        negative for one apart from it."""
-        return int(min(self.end[lane], window[1]) - max(self.start[lane], window[0]))
 
     def missing(self, lane: int) -> np.ndarray:
         """The positions of the samples of a lane that are missing (NaN, or
@@ -657,27 +649,21 @@ class Lanes:
         return count
 
     def covering(
-        self,
-        lanes,
-        time: int,
-        window: tuple[int, int],
-        key: Callable[[int], tuple] | None = None,
+        self, lanes, time: int, window: tuple[int, int]
     ) -> tuple[list[int], list[str]]:
-        """The lane of each channel among ``lanes`` that contains ``time``, of
-        several the `best()` by ``key``: by default one without missing samples
-        in ``window`` (its start and end; all in ns), then the one that holds the
-        most of it. And the ids of the channels without one."""
-
-        def most(k: int) -> tuple:
-            a, b = (math.ceil(self.since(t, k) * self.rate[k]) for t in window)
-            a, b = max(a, 0), min(b, int(self.npts[k]))
-            return bool(self.finite(k, a, b) < b - a), -self.held(k, window)
-
+        """The lane of each channel among ``lanes`` for ``time`` and the
+        ``window`` (its start and end; all in ns) around it (`holding()`), and the
+        ids of the channels without one."""
         of: dict[str, list[int]] = {}
         for k in lanes:
             of.setdefault(self.ids[k], []).extend([k] if self.holds(k, time) else [])
-        without = [code for code, ks in of.items() if not ks]
-        return [self.best(ks, key or most) for ks in of.values() if ks], without
+        around = (time - window[0]) / 1e9, (window[1] - time) / 1e9
+        found = [
+            ks[0] if len(ks) == 1 else int(self.holding(ks, [time], around)[0][0])
+            for ks in of.values()
+            if ks
+        ]
+        return found, [code for code, ks in of.items() if not ks]
 
     def common(self, lanes, within: float = 0.01) -> tuple[list[int], int] | None:
         """

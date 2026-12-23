@@ -1058,8 +1058,8 @@ def refine(waveforms, picks: pd.DataFrame, *, window: Sequence[float] | None = N
     A pick's trace is a trace of its station whose location and band and
     instrument codes are the pick's (where the pick has them; a trace of
     exactly the pick's location, an empty one too, before any other) and
-    that holds the pick's time (of overlapping traces, the one in which
-    the pick is farthest from the ends), as `polarity()` finds it. Its
+    that holds the pick's time (of overlapping traces, the first listed that
+    holds the whole window without a missing sample), as `polarity()` finds it. Its
     component is the pick's own (the last letter of a three-letter
     channel code); a pick without one is refined on the first component
     holding it of those of its phase hint in `seis.waveform.CHANNELS`
@@ -1067,8 +1067,13 @@ def refine(waveforms, picks: pd.DataFrame, *, window: Sequence[float] | None = N
     """
     require_columns(picks, ("network", "station", "time"), "picks")
     out = picks.copy()
+    around = DEFAULTS["refine"] | _window(window)
     rows, lanes, lane, index, missing = C.find_lanes(
-        _lanes.lanes(waveforms), out, range(len(out)), C.components(out)
+        _lanes.lanes(waveforms),
+        out,
+        range(len(out)),
+        C.components(out),
+        (around["before"], around["after"]),
     )
     _warn.warn_events(
         PickSkippedWarning,
@@ -1077,7 +1082,6 @@ def refine(waveforms, picks: pd.DataFrame, *, window: Sequence[float] | None = N
         noun="pick(s)",
     )
     at = np.round(index).astype(np.int64)
-    around = _window(window)
 
     def onsets(data, rates, trace, picks):
         return {"index": _pick.refine(data, rates, trace, at[picks], **around)}
@@ -1377,9 +1381,9 @@ def polarity(
 
     A pick's trace is the vertical trace of its station whose location
     and band and instrument codes are the pick's (where the pick has
-    them) and that holds the pick's time (of overlapping traces, the one
-    in which the pick is farthest from the ends), as in
-    `seis.waveform.correlation_differential_times()`. The method and its
+    them) and that holds the pick's time (of overlapping traces, the first
+    listed that holds ``noise_window`` before and ``window`` after it without a
+    missing sample). The method and its
     validation are in the [About the pickers](../about/pick.qmd)
     note. Picks run in parallel in Rust; the results do not depend on the
     number of threads.
@@ -1410,7 +1414,10 @@ def polarity(
     if not isinstance(overwrite, (bool, np.bool_)):
         raise ValueError(f"overwrite must be True or False, not {overwrite!r}")
     rows = C.read_picks(picks)
-    p = C.plan(_lanes.lanes(waveforms), rows)
+    around = DEFAULTS["polarity"] | params
+    p = C.plan(
+        _lanes.lanes(waveforms), rows, (around["noise_window"], around["window"])
+    )
     # A given pick_uncertainty replaces the picks' own (the binding fills
     # every pick with it when no per-pick values are given).
     own = None if pick_uncertainty is not None else p.uncertainty

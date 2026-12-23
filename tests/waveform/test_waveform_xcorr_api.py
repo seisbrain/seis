@@ -507,15 +507,6 @@ class TestUsableRecords:
         """A sensor on which event 2 is 40 ms later."""
         return self.pair(self.pulse(rate), self.pulse(rate, late=0.04), code)
 
-    def test_the_faster_of_equal_records(self):
-        """Two of a channel, with the pick as far from the nearer end."""
-        slow, fast = (
-            self.pair(self.pulse(rate, 10.0, after), self.pulse(rate, 10.0, after))
-            for rate, after in ((100.0, 11.0), (250.0, 12.0))
-        )
-        self.check([slow, fast, self.on_10()], "", 0.0)
-        self.check([slow, self.on_10()], "10", -0.04)
-
     def test_a_component_too_short_says_nothing(self):
         """Its rate does not choose the sensor for the others."""
         east = self.pair(*[self.pulse(100.0)] * 2, "..HHE")

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import weakref
 from fractions import Fraction
 from functools import partial
@@ -575,13 +574,21 @@ class TestCodes:
 
 class TestChoice:
     def test_find(self):
-        """The lane a pick is in farthest from its ends."""
+        """The first lane that holds the window around a pick, else the pick."""
         at = lambda s: (START + s).ns  # noqa: E731
         lanes = _lanes.lanes(
             [*overlapping(), trace(noise(500), code="XX.A.10.HHZ", start=START - 9)]
         )
-        for seconds, best in ((1.0, 0), (3.5, 0), (4.9, 1), (10.9, 2)):
-            lane, index = lanes.find(("XX", "A", "", "HH", at(seconds)), "Z")
+        for seconds, after, best in (
+            (1.0, 0.0, 0),
+            (4.9, 0.0, 0),
+            (4.9, 0.09, 0),  # up to the last sample
+            (4.9, 0.1, 1),
+            (4.9, 9.0, 0),  # none holds it
+            (10.9, 0.0, 2),
+        ):
+            pick = ("XX", "A", "", "HH", at(seconds))
+            lane, index = lanes.find(pick, "Z", window=(0.5, after))
             assert lane == best
             first = (lanes.start[best] - START.ns) / NS
             assert index == pytest.approx((seconds - first) * 100, abs=1e-6)
@@ -598,11 +605,6 @@ class TestChoice:
         assert lanes.find(early, "Z")[0] == 3
         assert lanes.find(early, "Z", exact_location=True)[0] == -1
         assert lanes.find(early, "N")[0] == -1
-        # the first of equals
-        assert (
-            _lanes.lanes([trace(noise(9))] * 2).find(("XX", "A", "", "", at(0)), "Z")[0]
-            == 0
-        )
 
     def test_find_the_last_sample(self):
         """Its time can be rounded up, past the exact time of the sample."""
@@ -626,40 +628,21 @@ class TestChoice:
         assert lanes.covering([0, 2], *at) == ([], [empty.id])
 
     def test_covering(self):
-        """One lane per channel, of those that contain the time the one that
-        holds the most of the window, and the channels without one."""
+        """One lane per channel, of those that contain the time the first that
+        holds the whole window, else the first; and the channels without one."""
         lanes = _lanes.lanes([*overlapping(), trace(noise(9), code="XX.A..HHN")])
         z, n = lanes.ids[0], lanes.ids[3]
         for seconds, begin, end, chosen in (
             (0.0, 0.0, 9.0, ([0, 3], [])),
-            (4.0, 3.5, 4.5, ([0], [n])),  # (the first of equals)
-            (4.0, 3.0, 4.5, ([0], [n])),
+            (4.0, 3.5, 4.5, ([0], [n])),
             (4.0, 3.5, 5.5, ([1], [n])),
-            (4.0, 6.0, 9.0, ([1], [n])),  # (a window that begins later)
+            (4.0, 2.0, 5.5, ([0], [n])),  # (none holds it)
             (6.0, 5.0, 7.0, ([1], [n])),
             (99, 98, 100, ([], [z, n])),
         ):
             time, *window = ((START + x).ns for x in (seconds, begin, end))
             assert lanes.covering(range(4), time, window) == chosen
         assert lanes.covering([2, 1], START.ns, (0, 0)) == ([], [z])
-
-    def test_covering_by_a_key(self):
-        """The first by it, else the fastest, then the one that begins first and
-        ends last, whatever their order."""
-        whole, late = trace(noise(1000)), trace(noise(700), start=START + 1)
-        short, fast = trace(noise(900)), trace(noise(1800), rate=200.0)
-        at = (START + 3).ns, ((START + 3).ns, (START + 5).ns)
-        for given, npts, latest in (
-            ([whole, late, short], 1000, False),
-            ([whole, late, short, fast], 1800, False),
-            ([whole, late, short, fast], 700, True),
-        ):
-            for order in itertools.permutations(given):
-                lanes = _lanes.lanes([*order])
-                start = -lanes.start * latest
-                key = (lambda k, start=start: (start[k],)) if latest else None
-                ((k,), without) = lanes.covering(range(len(order)), *at, key)
-                assert (lanes.npts[k], without) == (npts, [])
 
     def test_missing_samples(self):
         """A lane with some in the window comes after one without."""
@@ -674,18 +657,18 @@ class TestChoice:
             count = lanes.finite([k, k, k, k, 1 - k, k], first, first + 100)
             assert count.tolist() == [95, 99, 100, 99, 0, 0]
             for seconds, begin, end, chosen in (
-                (2.0, 1.0, 2.0, order.index(hole)),  # (equal, and it begins first)
+                (2.0, 1.0, 2.0, 0),  # (both hold it)
                 (3.5, 2.5, 3.5, order.index(clean)),
-                (3.5, 0.0, 3.5, order.index(clean)),
-                (3.5, 3.0, 3.9, order.index(hole)),
+                (3.5, 0.0, 3.5, 0),  # (neither)
+                (3.5, 3.0, 3.9, 0),
             ):
                 time, *window = ((START + x).ns for x in (seconds, begin, end))
                 assert lanes.covering([0, 1], time, window) == ([chosen], [])
-            # The window around a time, of the farthest from its ends.
             times = [(START + x).ns for x in (3.2, 3.5, 6.0)]
             lane, index = lanes.holding([0, 1], times, (0.1, 0.6))
-            assert lane.tolist() == [k, 1 - k, k]
-            np.testing.assert_allclose(index, [320, 250, 600], atol=1e-6)
+            assert lane.tolist() == [0, 1 - k, 0]
+            starts = np.where(lane == k, 0, 100)
+            np.testing.assert_allclose(index + starts, [320, 350, 600], atol=1e-6)
             # (a hole is better than nothing)
             assert lanes.holding([k], times, (0.1, 0.6))[0].tolist() == [k] * 3
 

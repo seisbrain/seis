@@ -226,45 +226,29 @@ def test_noise_has_no_local_magnitude():
         ml(records(codes, before_p=3.1))
 
 
-def test_the_record_with_the_noise_is_measured():
-    """Of two that hold the window of the peak, whatever their order."""
+def test_the_first_record_that_holds_the_window_is_measured():
+    """Of several of a channel; else the first that holds the pick."""
     d = dataset()
     tables = T.to_tables(d.catalog)
     p = tables.picks.query("station == 'S000' and phase_hint == 'P'").iloc[[0]]
     at = UTCDateTime(ns=p.time.iloc[0].value)
     codes = dict(network=p.network.iloc[0], station="S000", channel="HHN")
-    steady = 1e-6 * np.cos(2 * np.pi * 5.0 * np.arange(2101) / 100.0)
-    whole = Trace(steady, codes | {"sampling_rate": 100.0, "starttime": at - 5})
-    late, later = whole.slice(at - 2).copy(), whole.slice(at - 1.5)
-    some, short = whole.slice(at - 4), whole.slice(at - 4, at + 13.5)
-    gone, hole = whole.copy(), whole.copy()
-    gone.data[:400] = hole.data[900] = np.nan  # (in its noise, and in the window)
-    for records in (
-        *([whole, late], [late, whole], [later, whole, late]),
-        *([gone, some], [some, gone], [hole, some], [some, hole]),
+    x = 1e-6 * np.cos(2 * np.pi * 5.0 * np.arange(2101) / 100.0)
+    whole = Trace(x, codes | {"sampling_rate": 100.0, "starttime": at - 5})
+    double, hole = whole.copy(), whole.copy()
+    double.data = 2 * whole.data
+    hole.data[900] = np.nan
+    short = whole.slice(at - 4, at + 10)
+    for records, peak in (
+        ([whole, double], 1e-6),
+        ([double, whole], 2e-6),
+        ([hole, short, double, whole], 2e-6),
     ):
-        with (
-            pytest.warns(MagnitudeFailedWarning),
-            pytest.warns(ChannelSkippedWarning, match=r"HHN \(.*: 1\.0\)"),
-        ):
-            source.local_magnitudes(
-                tables.replace(picks=p), d.inventory, Stream(records)
-            )
-    # Without any noise that can be measured there is no check.
-    for records in ([gone], [gone, late], [late, gone]):
-        with pytest.warns(MagnitudeFailedWarning) as caught:
-            out = source.local_magnitudes(
-                tables.replace(picks=p), d.inventory, Stream(records)
-            )
-        assert len(caught) == 1 and len(out.magnitudes) == 1 + len(tables.magnitudes)
-    # Nor by a record that ends before the window does, and before the peak.
-    late.data[-220] = gone.data[-220] = 1e-4
-    for records in ([late, short], [short, late], [gone, short], [short, gone]):
         with pytest.warns(MagnitudeFailedWarning):
             out = source.local_magnitudes(
-                tables.replace(picks=p), d.inventory, Stream(records)
+                tables.replace(picks=p), d.inventory, Stream(records), min_snr=0.0
             )
-        np.testing.assert_allclose(out.amplitudes.generic_amplitude.iloc[-1], 1e-4)
+        assert out.amplitudes.generic_amplitude.iloc[-1] == pytest.approx(peak)
 
 
 def test_magnitudes_of_few_stations_after_noise_was_left_out_are_named():

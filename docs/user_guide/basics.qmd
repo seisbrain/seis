@@ -42,7 +42,7 @@ What every program takes and returns, in which units. The location, relocation a
 
 ## Waveforms
 
-A `seis.Patch` is the channels of one record over time, as an array with labelled dimensions; a `seis.Spool` holds many patches, from files or memory. `seis.spool("day.mseed")` opens a file. Every function of waveforms takes a patch, a spool, the path of a file or an ObsPy stream (anything `seis.spool()` reads), with the same values for the same records. A gap separates two patches. The rows of a patch are labelled by their ids (`seed_id`, such as `IU.ANMO.00.BHZ`), and the codes are named as in the tables of seis: `spool.select(channel="*Z")`. [Process waveforms](waveform.qmd) and [Work with patches](patch.qmd).
+A `seis.Patch` is the channels of one record over time, as an array with labelled dimensions; a `seis.Spool` holds many patches, from files or memory. `seis.spool("day.mseed")` opens a file. Every function of waveforms takes a patch, a spool, the path of a file or an ObsPy stream (anything `seis.spool()` reads), with the same values for the same records. A gap separates two patches. Where records of a channel overlap, the functions that measure around a pick use the first listed that holds their whole window without a missing sample, else the first that holds the pick; to join records that overlap, call `spool.chunk(time=None)` first. The rows of a patch are labelled by their ids (`seed_id`, such as `IU.ANMO.00.BHZ`), and the codes are named as in the tables of seis: `spool.select(channel="*Z")`. [Process waveforms](waveform.qmd) and [Work with patches](patch.qmd).
 
 ## Stations
 

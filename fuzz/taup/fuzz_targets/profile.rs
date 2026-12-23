@@ -4,6 +4,7 @@
 #![no_main]
 
 mod common;
+mod quick;
 
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
@@ -33,6 +34,9 @@ fuzz_target!(|data: &[u8]| {
     }
     if b.bool() {
         p.cmb = Some(b.f64(0.0, 6371.0));
+    }
+    if !quick::to_sample(&p) {
+        return;
     }
     let Ok(model) = Model::from_profile("fuzz", &p) else {
         return;

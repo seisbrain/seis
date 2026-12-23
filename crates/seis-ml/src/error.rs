@@ -36,6 +36,14 @@ impl MlError {
         }
     }
 
+    /// The error of a waveform operation, attributed to trace `index`.
+    pub(crate) fn at(self, index: usize) -> Self {
+        match self {
+            Self::Waveform(e) => Self::Waveform(e.at(index)),
+            other => other,
+        }
+    }
+
     pub(crate) fn input(reason: impl Into<String>) -> Self {
         Self::InvalidInput(reason.into())
     }

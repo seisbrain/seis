@@ -12,10 +12,15 @@ use ndarray::{ArrayViewMut1, s};
 
 use crate::error::{Result, WaveformError};
 
+/// The most corners a filter can have, which bounds the design's memory and
+/// time.
+pub const MAX_CORNERS: usize = 1000;
+
 /// A Butterworth filter designed for one sampling rate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Filter {
     sections: Sections,
+    highpass: bool,
     zerophase: bool,
 }
 
@@ -58,8 +63,17 @@ impl Filter {
             butterworth(corners, band).map_err(|e| WaveformError::invalid(e.to_string()))?;
         Ok(Self {
             sections: Sections::new(sections, false).expect("one pass starts from rest"),
+            highpass,
             zerophase,
         })
+    }
+
+    /// Whether it has no upper corner, as where that of a band is at the
+    /// Nyquist frequency or above (ObsPy warns that the band-pass became a
+    /// high-pass).
+    #[must_use]
+    pub fn is_highpass(&self) -> bool {
+        self.highpass
     }
 
     /// Filters `x` in place, on this thread.
@@ -120,8 +134,10 @@ mod tests {
         let above = new((1.0, f64::INFINITY));
         for high in [50.0, 50.0 * (1.0 - 0.9e-6), 80.0] {
             assert_eq!(new((1.0, high)), above);
+            assert!(new((1.0, high)).is_highpass());
         }
         assert_ne!(new((1.0, 49.99)), above);
+        assert!(!new((1.0, 49.99)).is_highpass() && !new((0.0, 10.0)).is_highpass());
     }
 
     #[test]
@@ -150,6 +166,7 @@ mod tests {
         ] {
             assert!(Filter::new(band, 4, true, rate).is_err(), "{band:?} {rate}");
         }
-        assert!(Filter::new((1.0, 10.0), 1001, true, 100.0).is_err());
+        let corners = |n| Filter::new((0.0, 25.0), n, true, 100.0);
+        assert!(corners(MAX_CORNERS).is_ok() && corners(MAX_CORNERS + 1).is_err());
     }
 }

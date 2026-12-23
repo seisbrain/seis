@@ -6,7 +6,7 @@ mod common;
 
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
-use seis_greens::wholespace::{Grid, Medium, compute};
+use seis_greens::wholespace::{Grid, Medium, Ray, compute, samples_needed};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
@@ -26,6 +26,21 @@ fuzz_target!(|data: &[u8]| {
     } else {
         None
     };
+    // Stores of up to 2^20 samples: a slow S wave and a short dt ask for
+    // gigabytes.
+    let farthest = |x: f64, y: f64| x.max(y.abs());
+    let depths = sd.iter().flat_map(|s| rd.iter().map(move |r| r - s));
+    let offset = [
+        d.iter().copied().fold(0.0, farthest),
+        0.0,
+        depths.fold(0.0, farthest),
+    ];
+    if let Ok(ray) = Ray::new(&medium, offset) {
+        let samples = samples_needed(&ray, dt, lead.unwrap_or(1.0));
+        if samples.saturating_mul(sd.len() * rd.len() * d.len() * slots.len()) > 1 << 20 {
+            return;
+        }
+    }
     let grid = Grid {
         source_depths: &sd,
         receiver_depths: &rd,

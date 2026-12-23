@@ -193,11 +193,6 @@ POLYNOMIALS = {
 }
 
 
-#: Channels that differ from ObsPy by more than 1e-9 of the peak, for a reason
-#: not found yet, with the difference that stays.
-OPEN = {("US.AAM.00.VH1", "remove_response"): 1e-6}
-
-
 def _every_file():
     """The files of ObsPy's tests that may have responses, but those with a
     random number in every element, which are no instruments."""
@@ -235,8 +230,16 @@ def test_every_response_of_obspys_files(path):
             }
         )
         # (without a water level, what is far down the stop band of an
-        # instrument is rounding noise, in evalresp and in seis)
-        band = tuple(f * tr.stats.sampling_rate for f in (0.002, 0.005, 0.15, 0.2))
+        # instrument is rounding noise, in evalresp and in seis: so too past
+        # the Nyquist frequency of its last stage, which is below that of the
+        # trace where the file states no sampling rate, as for US.AAM.00.VH1)
+        last = [
+            s.decimation_input_sample_rate / s.decimation_factor
+            for s in cha.response.response_stages
+            if s.decimation_input_sample_rate and s.decimation_factor
+        ][-1:]
+        rate = min([tr.stats.sampling_rate, *last])
+        band = tuple(f * rate for f in (0.002, 0.005, 0.15, 0.2))
         raw = {"output": "DEF", "water_level": None, "pre_filt": band}
         for method, kw in (
             ("remove_response", {"output": "VEL"}),
@@ -258,7 +261,7 @@ def test_every_response_of_obspys_files(path):
                     found, c = want[0].data, POLYNOMIALS[tr.id][1]
                     want[0].data = np.polynomial.Polynomial(c)(tr.data)
                     assert not np.allclose(found - c[0], want[0].data - c[0])
-                assert_like_obspy(got, want, OPEN.get((tr.id, method), 1e-9))
+                assert_like_obspy(got, want)
             elif isinstance(want, Exception):
                 assert isinstance(got, ValueError) or (tr.id, method) in ONLY_SEIS
             else:

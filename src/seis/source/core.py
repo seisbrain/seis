@@ -67,6 +67,10 @@ _CITE_LOCAL = ("hutton1987", "bakun1984", "iaspei2013")
 #: ``clip_samples`` (`clipped_traces()`).
 CLIP_SAMPLES = 10
 
+#: Full scale of a 24-bit digitizer (counts), and how far from it, as a share
+#: of it, a record lies that is stuck there (`_at_full_scale()`).
+_FULL_SCALE = 2.0**23
+_FULL_SCALE_BAND = 0.05
 #: A noisy plateau (`clipped_traces()`) reaches within this share of a
 #: record's range of its extreme, and stays within twice it, ...
 _FLAT_BAND = 0.01
@@ -240,6 +244,29 @@ def _extremes(records) -> tuple[float, float]:
     return top, bottom
 
 
+def _full_scale_side(values: np.ndarray, extremes: tuple[float, float]) -> int:
+    """
+    The side, 1 or -1, on which a record is stuck at the full scale of a
+    24-bit digitizer, else 0: its finite samples ``values`` are whole numbers
+    (raw counts) with their median within `_FULL_SCALE_BAND` of it, and the
+    ``extremes`` of its channel are not beyond (its digitizer would have more
+    bits).
+    """
+    low, high = (_FULL_SCALE * (1.0 + s * _FULL_SCALE_BAND) for s in (-1, 1))
+    if not low <= max(extremes[0], -extremes[1]) <= high or not len(values):
+        return 0
+    median = np.median(values)
+    if abs(median) < low or not np.array_equal(values, np.rint(values)):
+        return 0
+    return 1 if median > 0 else -1
+
+
+def _at_full_scale(data: np.ndarray, side: int) -> int:
+    """The samples at full scale on ``side`` (`_full_scale_side()`), 0 for 0."""
+    level = _FULL_SCALE * (1.0 - _FULL_SCALE_BAND)
+    return int((side * data >= level).sum()) if side else 0
+
+
 def _flat_samples(
     data: np.ndarray,
     extremes: tuple[float, float] | None = None,
@@ -291,16 +318,21 @@ def _channel_flats(lanes: _lanes.Lanes) -> list[int]:
     """
     The flat-top samples of each lane (`_flat_samples()`), judged at the
     extremes of all the lanes of its channel, since full scale belongs to
-    the channel. A flat top that a gap divides counts whole on both sides:
-    the samples at full scale that end one lane and begin the next.
+    the channel, or those of a lane stuck at full scale
+    (`_at_full_scale()`). A flat top that a gap divides counts whole on both
+    sides: the samples at full scale that end one lane and begin the next.
     """
     flat = [0] * len(lanes)
     for channel in lanes.by_channel:
         extremes = _extremes(map(lanes.samples, channel))
-        if not extremes[0] > extremes[1]:
-            continue  # constant, or without a finite sample
+        if not extremes[0] > extremes[1] and not _full_scale_side(
+            np.array(extremes[:1]), extremes
+        ):
+            continue  # constant below full scale, or without a finite sample
         for k in channel:
-            flat[k] = _flat_samples(lanes.samples(k), extremes, stretch=True)
+            x = lanes.samples(k)
+            stuck = _at_full_scale(x, _full_scale_side(x[np.isfinite(x)], extremes))
+            flat[k] = max(stuck, _flat_samples(x, extremes, stretch=True))
         tol = 1e-9 * max(map(abs, extremes))
         for a, b in pairwise(sorted(channel, key=lanes.start.item)):
             if lanes.start[b] <= lanes.end[a]:
@@ -416,10 +448,11 @@ def clipped_traces(waveforms, *, clip_samples=None) -> pd.DataFrame:
 
     A digitizer that saturates holds its full-scale value, so a clipped
     record has a flat top, where an unclipped one has a peak. A record's
-    flat-top samples (``flat_samples``) are the largest of three counts:
+    flat-top samples (``flat_samples``) are the largest of four counts:
     its samples at its largest or at its smallest value (within 1e-9 of
     it, the larger of the two), its samples in noisy plateaus near its
-    largest value, and those near its smallest.
+    largest value, those near its smallest, and those at full scale of a
+    record that is stuck there.
 
     Full scale belongs to the channel, so each side counts only where it
     comes within 2 % of the range of all the channel's records in
@@ -431,6 +464,12 @@ def clipped_traces(waveforms, *, clip_samples=None) -> pd.DataFrame:
     different full scales (another digitizer or gain, or scaled by
     themselves) in separate calls: those that saturate at a lower level
     are not found beside louder ones.
+
+    A record stuck at full scale for most of its length has no peak to
+    compare with. It is found for 24-bit digitizers only: whole numbers
+    (raw counts) whose median lies within 5 % of 8,388,608 or -8,388,608
+    counts, of a channel without a sample beyond that. All its samples in
+    that band count, also those of a constant record.
 
     A noisy plateau is a run of at least 5 valid samples that comes
     within 1 % of the record's range of the extreme and stays within 2 %
@@ -454,7 +493,10 @@ def clipped_traces(waveforms, *, clip_samples=None) -> pd.DataFrame:
     wave's shape) unless their samples sit exactly at full scale; noisy
     plateaus of fewer than 5 samples (clipped signals above about a tenth
     of the sampling rate); and noisy plateaus on the median's side (a
-    record saturated most of the time). It can take a noisy smooth wave
+    record saturated most of the time) at another level than 24 bits, or
+    after the counts were scaled or their mean was taken off. It can take a
+    channel of a digitizer with more bits, whose offset happens to lie
+    there, for a stuck one, and a noisy smooth wave
     whose top stays within 2 % of its peak for 40 % of its half cycle (a
     flat-topped wave, such as ``tanh(3 sin(2 pi f t))`` sampled 50 times
     a cycle) for a clipped one; a sine with a third harmonic of a ninth
@@ -1193,14 +1235,18 @@ def _unclipped(rows: list[dict], lanes: _lanes.Lanes, clip: int) -> list[dict]:
     The rows of `spectra()` without the instruments (groups) of which a
     channel's signal window is flat-topped, its noisy plateaus found only
     near the extremes of all the lanes of the channel (`_flat_samples()`),
-    with one `ClippedWarning`; the groups renumbered.
+    or at full scale in a lane that is stuck there (`_at_full_scale()`), with
+    one `ClippedWarning`; the groups renumbered.
     """
-    used, extremes = {r["lane"] for r in rows}, {}
+    used, extremes, sides = {r["lane"] for r in rows}, {}, {}
     channels = [c for c in lanes.by_channel if not used.isdisjoint(c)]
     lanes.check_codes([k for channel in channels for k in channel])
     for channel in channels:
         both = _extremes(map(lanes.samples, channel))
         extremes |= dict.fromkeys(channel, both)
+        for k in used.intersection(channel):
+            x = lanes.samples(k)
+            sides[k] = _full_scale_side(x[np.isfinite(x)], both)
     clipped, names = set(), []
     for r in rows:
         d, rate = lanes.samples(r["lane"]), lanes.rate[r["lane"]]
@@ -1212,7 +1258,8 @@ def _unclipped(rows: list[dict], lanes: _lanes.Lanes, clip: int) -> list[dict]:
         start = int(np.copysign(np.floor(abs(s * rate) + 0.5), s * rate))
         n = int(np.floor((e - s) * rate + 0.5)) + 1
         window = d[max(start, 0) : max(start + n, 0)]
-        if _flat_samples(window, extremes=extremes[r["lane"]]) >= clip:
+        stuck = _at_full_scale(window, sides[r["lane"]])
+        if max(stuck, _flat_samples(window, extremes=extremes[r["lane"]])) >= clip:
             clipped.add(r["group"])
             names.append(
                 f"{r['event_id']}:{r['network']}.{r['station']}."

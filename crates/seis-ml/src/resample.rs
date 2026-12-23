@@ -3,9 +3,9 @@
 
 use realfft::RealFftPlanner;
 use realfft::num_complex::Complex;
-use seis_waveform::filter::{Band, Butterworth};
+use seis_waveform::butterworth::Filter;
 use seis_waveform::time::py_mod;
-use seis_waveform::window::Window;
+use seis_waveform::window::hann;
 
 use crate::error::{MlError, Result};
 
@@ -96,12 +96,7 @@ pub fn resample(
     }
     if py_mod(sampling_rate, target) == 0.0 {
         let mut x = data.to_vec();
-        let spec = Butterworth {
-            band: Band::Lowpass(target * 0.5),
-            corners: 4,
-            zerophase,
-        };
-        seis_waveform::filter::filter(&mut x, sampling_rate, &spec)?;
+        Filter::new((0.0, target * 0.5), 4, zerophase, sampling_rate)?.run(&mut x);
         let factor = (sampling_rate / target) as usize;
         let data: Vec<f64> = x.into_iter().step_by(factor).collect();
         return Ok(Some(Resampled {
@@ -201,7 +196,7 @@ pub(crate) fn fourier(data: &[f64], sampling_rate: f64, target: f64, num: usize)
     if npts.is_multiple_of(2) {
         x_i[half - 1] = 0.0;
     }
-    let w = Window::Hann.values(npts, false);
+    let w = hann(npts);
     let shift = npts / 2;
     for k in 0..half {
         let wk = w[(k + shift) % npts];

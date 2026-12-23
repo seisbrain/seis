@@ -378,41 +378,30 @@ pub fn compute(medium: &Medium, grid: &Grid<'_>) -> Result<Output> {
         )));
     }
     let nc = grid.slots.len();
-    let traces: Vec<(f64, Vec<Vec<f64>>, Vec<f64>)> = rays
-        .par_iter()
-        .map(|ray| {
-            let t0 = ray.tp - lead;
-            let mut data = Vec::with_capacity(nc);
-            let mut statics = Vec::with_capacity(nc);
-            for &s in grid.slots {
+    let mut data = vec![0.0; nodes.len() * nc * n];
+    let mut statics = vec![0.0; nodes.len() * nc];
+    let t0: Vec<f64> = rays.iter().map(|ray| ray.tp - lead).collect();
+    data.par_chunks_mut(nc * n)
+        .zip(statics.par_chunks_mut(nc))
+        .zip(rays.par_iter().zip(&t0))
+        .for_each(|((traces, statics), (ray, &t0))| {
+            let of_slots = traces.chunks_mut(n).zip(statics).zip(grid.slots);
+            for ((trace, fixed), &s) in of_slots {
                 let (terms, c) = match defining_source(s) {
                     Defining::Moment(m, c) => (moment_terms(medium, &m, ray), c),
                     Defining::Force(f, c) => (force_terms(medium, &f, ray), c),
                 };
                 let u = displacement(&terms, ray, t0, grid.dt, n);
-                let ned: [&[f64]; 3] = [&u[0], &u[1], &u[2]];
-                data.push(
-                    (0..n)
-                        .map(|k| zrt(c, &[ned[0][k], ned[1][k], ned[2][k]]))
-                        .collect(),
-                );
-                statics.push(zrt(c, &static_displacement(&terms, ray)));
+                for (k, v) in trace.iter_mut().enumerate() {
+                    *v = zrt(c, &[u[0][k], u[1][k], u[2][k]]);
+                }
+                *fixed = zrt(c, &static_displacement(&terms, ray));
             }
-            (t0, data, statics)
-        })
-        .collect();
-    let mut data = Array5::zeros((ns, nr, nd, nc, n));
-    let mut t0 = Array3::zeros((ns, nr, nd));
-    let mut statics = Array4::zeros((ns, nr, nd, nc));
-    for (&(i, j, k), (t, d, s)) in nodes.iter().zip(traces) {
-        t0[[i, j, k]] = t;
-        for c in 0..nc {
-            statics[[i, j, k, c]] = s[c];
-            for (l, v) in d[c].iter().enumerate() {
-                data[[i, j, k, c, l]] = *v;
-            }
-        }
-    }
+        });
+    let shaped = "as many values as the shape has";
+    let data = Array5::from_shape_vec((ns, nr, nd, nc, n), data).expect(shaped);
+    let t0 = Array3::from_shape_vec((ns, nr, nd), t0).expect(shaped);
+    let statics = Array4::from_shape_vec((ns, nr, nd, nc), statics).expect(shaped);
     // Extreme media or nodes very close to the source overflow; stores
     // hold float32.
     let fits = |v: &f64| v.abs() <= f64::from(f32::MAX);
@@ -429,6 +418,7 @@ mod tests {
     use super::*;
     use approx::assert_relative_eq;
     use proptest::prelude::prop;
+    use seis_testsupport::on_threads;
 
     const MEDIUM: Medium = Medium {
         vp: 6000.0,
@@ -656,6 +646,45 @@ mod tests {
                     .sum();
                 assert_relative_eq!(got, *want, epsilon = 1e-9 * want.abs().max(1e-20));
             }
+        }
+    }
+
+    /// Each node's traces lie in their own place, the same to the bit for any
+    /// number of threads and whatever other nodes the store has.
+    #[test]
+    fn compute_puts_each_node_in_its_place() {
+        let grid = Grid {
+            source_depths: &[1000.0, 2000.0],
+            receiver_depths: &[0.0, 50.0],
+            distances: &[0.0, 500.0, 3000.0],
+            slots: &[14, 0, 9],
+            dt: 0.005,
+            n: Some(400),
+            lead: None,
+        };
+        let bits = |x: &[f64]| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        let on = |threads| on_threads(threads, || compute(&MEDIUM, &grid).unwrap());
+        let (one, many) = (on(1), on(5));
+        assert_eq!(
+            bits(one.data.as_slice().unwrap()),
+            bits(many.data.as_slice().unwrap())
+        );
+        for (i, j, k) in [(0, 0, 0), (1, 0, 2), (0, 1, 1), (1, 1, 2)] {
+            let node = Grid {
+                source_depths: &grid.source_depths[i..=i],
+                receiver_depths: &grid.receiver_depths[j..=j],
+                distances: &grid.distances[k..=k],
+                ..grid.clone()
+            };
+            let alone = compute(&MEDIUM, &node).unwrap();
+            for c in 0..3 {
+                for l in 0..400 {
+                    let (a, b) = (one.data[[i, j, k, c, l]], alone.data[[0, 0, 0, c, l]]);
+                    assert_eq!(a.to_bits(), b.to_bits());
+                }
+                assert_eq!(one.statics[[i, j, k, c]], alone.statics[[0, 0, 0, c]]);
+            }
+            assert_eq!(one.t0[[i, j, k]], alone.t0[[0, 0, 0]]);
         }
     }
 

@@ -128,7 +128,9 @@ def by_hand(programs):
     yield f"{path} (mod)", found(path, r"^mod (\w+);"), bindings, other
     added = found(path, r'add_submodule\(m, "(\w+)"')
     yield f"{path} (add_submodule)", added, bindings, other
-    yield "fuzz/", names("fuzz/*"), bindings, {"core", "support"}
+    # (what is left of seis-waveform reads no bytes; its callers are fuzzed)
+    fuzzed = bindings - {"waveform"}
+    yield "fuzz/", names("fuzz/*"), fuzzed, {"core", "support"}
 
     packages = {p["package"] for p in values} - {"seis"}
     parents = sorted({package.rpartition(".")[0] for package in packages})

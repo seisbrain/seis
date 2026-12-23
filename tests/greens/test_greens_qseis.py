@@ -469,6 +469,27 @@ def test_defaults_are_read_only_and_checked_by_the_binding():
     }
 
 
+def test_too_many_sublayers():
+    """Issue #129: the time of a first arrival grows with the square of the
+    sublayers, so there is a limit, and the error says how many there are."""
+    model = pd.DataFrame(
+        {
+            "depth": [0.0, 20000.0],
+            "vp": [4000.0, 8000.0],
+            "vs": [2300.0, 4600.0],
+            "density": [2700.0, 2700.0],
+            "qp": [500.0, 500.0],
+            "qs": [250.0, 250.0],
+        }
+    )
+    kw = dict(source_depths=[10.0], distances=[1000.0], gradients=True)
+    with pytest.raises(ValueError, match=r"sublayers .*at most 8192, got 4\d{4}"):
+        greens.qseis.p_times(
+            model, **kw, gradient_resolution=[1e-7] * 3, sampling_rate=8000.0
+        )
+    assert np.isfinite(greens.qseis.p_times(model, **kw, sampling_rate=8000.0)).all()
+
+
 # --------------------------------------------------------------------------
 # physics
 # --------------------------------------------------------------------------

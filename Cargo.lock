@@ -1482,6 +1482,7 @@ dependencies = [
  "rayon",
  "seis-check",
  "seis-core",
+ "seis-testsupport",
  "seis-waveform",
  "thiserror",
 ]
@@ -1810,7 +1811,6 @@ dependencies = [
  "dasrust-core",
  "ndarray",
  "proptest",
- "rayon",
  "thiserror",
 ]
 

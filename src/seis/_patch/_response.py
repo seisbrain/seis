@@ -214,9 +214,10 @@ class _Responses:
     """The responses of channels: for each the place of its inventory in
     `inventories` (``which``) and its row there (``rows``). The first match is
     used, of the first inventory with one; `warn()` names those with more, and
-    those with another before their last sample. An epoch that ends as the
-    channel starts counts where no other contains it, and one whose station or
-    network is closed where no other is open in full."""
+    those with another before their last sample. An epoch (of the channel, its
+    station or its network) that ends as the record starts counts where no other
+    contains the start, whatever the order of the inventories, and one whose
+    station or network is closed where no other is open in full."""
 
     def __init__(self, channels: list[Channel], inventory):
         from seis.inventory._diagnostics import every

@@ -118,7 +118,7 @@ A single fixed depth without a depth type looks like any other, and gives no war
 - **Fields:** `azimuthal_gap`, `station_polarity_count`, `misfit` (weighted fraction) and `station_distribution_ratio`, and seis's own fields: the P, T and N axes of the solution (`t_azimuth`, `t_plunge`, `p_*`, `n_*`, degrees, plunge below the horizontal), `quality` (grade A–D), `probability` and `n_acceptable` (the number of acceptable mechanisms). They are columns of `core.to_tables(cat).focal_mechanisms` and `fm.extra` in ObsPy. The axes are not `principal_axes`, which QuakeML allows only with each axis's length (an eigenvalue, which needs a moment HASH does not give), so the catalog writes valid QuakeML.
 - **Comment:** the same grade, probability and count, the plane uncertainties (°), takeoff gap, and with S/P ratios their count and misfit, as text.
 - **No mechanism:** grade E (gap) or F (too few or invalid data, none acceptable), listed by a `MechanismFailedWarning`.
-- **Warnings:** `EventSkippedWarning`, `MechanismFailedWarning`, `DepthClampedWarning`, `MissingStationWarning`, `MissingRayWarning`, `RatioSkippedWarning`, `PolarityCoverageWarning`, `FixedDepthWarning` ([Warnings](basics.qmd#warnings)).
+- **Warnings:** `EventSkippedWarning`, `MechanismFailedWarning`, `DepthClampedWarning`, `MissingStationWarning`, `MissingRayWarning`, `RatioSkippedWarning`, `PolarityCoverageWarning`, `FixedDepthWarning`, `PoorFitWarning` ([Warnings](basics.qmd#warnings)).
 
 ## Check what the polarities constrain {#coverage}
 
@@ -181,6 +181,8 @@ With S/P ratios, only impulsive polarities count. The two layers take them in di
 | `focal_mechanisms_arrays` | `log_sp_ratio` where `polarity` is 0, with `use_sp_ratios=True` | log10 of the same ratio |
 
 To prepare them as HASH's example 3 does, keep a station when its P amplitude is not 0, both signal-to-noise ratios (`|P| / P noise`, `S / S noise`) are at least 3, and it has a log10 correction `c`; then `log_sp_ratio = log10(S / |P|) - c` and `sp_ratio = 10 ** log_sp_ratio`.
+
+Wrong ratios can raise the grade: of 20 made-up events, 10 are graded A with the right ratios, all within 30° of the truth, and 13 with P/S in place of S/P, 10 of them wrong by more. A `PoorFitWarning` names events whose ratios misfit their mechanism by far more than `sp_noise` (0.3). It doesn't see a missing station correction of a factor of 3 or ratios of the right size at random, so look at the misfit in the comment or at `sp_misfit` too: right ratios give a median of 0.2 to 0.35 over the events; above 0.4, doubt them.
 
 ## Run HASH's input files {#hashs-example-files}
 

@@ -33,6 +33,7 @@ from seis.warnings import (
     FixedDepthWarning,
     MechanismFailedWarning,
     PolarityCoverageWarning,
+    PoorFitWarning,
 )
 
 #: A 1D velocity model or a file of one.
@@ -782,6 +783,10 @@ def focal_mechanisms(
     PickSkippedWarning
         For rejected P picks, and picks without a station code or of a phase
         seis does not know, which are not used.
+    PoorFitWarning
+        For events whose S/P ratios misfit their mechanism by far more than
+        ``sp_noise``, as P/S ratios or logarithms do. They can have a good
+        grade.
     FixedDepthWarning
         For events with a mechanism whose depth no location found: of the depth
         type ``"operator assigned"``, or exactly the depth of many others; and,
@@ -922,6 +927,7 @@ def focal_mechanisms(
         )
         _warn_coverage(out, arrays["polarity"])
         _warn_fixed_depths(inputs.events, out["status"] == 0, arrays)
+        _warn_ratio_misfit(out, DEFAULTS.value("sp_noise", sp_noise))
         _warn.warn_events(
             DepthClampedWarning,
             "with trial depths below the takeoff tables",
@@ -1023,6 +1029,30 @@ def _warn_fixed_depths(events: pd.DataFrame, solved: np.ndarray, arrays: dict) -
         f"and where they were fixed {instead}their error, {FIXED_DEPTH_ERROR:g} m "
         "or more: the depth_uncertainty of the origins, or "
         f"depth_uncertainty={FIXED_DEPTH_ERROR} where they have none",
+    )
+
+
+def _warn_ratio_misfit(out: dict, sp_noise: float) -> None:
+    """
+    One `PoorFitWarning` for the events whose S/P ratios misfit the preferred
+    mechanism by more than 1.5 times the largest sum that the search allows
+    without need, $Q_\\mathrm{tot} + Q_\\mathrm{extra}$ (see
+    `focal_mechanisms_arrays()`): right ratios with a scatter of ``sp_noise``
+    stay below it, whatever their number.
+    """
+    events, first = np.unique(out["solution_event"], return_index=True)
+    n, misfit = out["n_sp_ratios"][events], out["sp_misfit"][first]
+    allowed = np.maximum(n * sp_noise, 2.0) + np.maximum(n * sp_noise / 2, 2.0)
+    bad = n * misfit > 1.5 * allowed
+    _warn.warn_events(
+        PoorFitWarning,
+        f"with S/P ratios that misfit their mechanism by far more than sp_noise "
+        f"({sp_noise:g}): give linear S/P, not P/S or its logarithm, corrected for "
+        "the stations",
+        [
+            f"{out['event_id'][i]} ({n} ratios off by {m:.2f} in log10 on average)"
+            for i, n, m in zip(events[bad], n[bad], misfit[bad], strict=True)
+        ],
     )
 
 

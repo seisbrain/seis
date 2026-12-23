@@ -90,6 +90,8 @@ Each entry gives the original location, the change, the reason and the tests tha
 
 23. **Depths that no location found are named.** The drivers take the depth of the phase file as it is and grade the mechanism; a depth fixed at 0, or given in km where metres are read, gives grades A and B to wrong mechanisms (of 40 made-up events with all depths at 0, the original grades 24 A or B, 20 of them more than 30° wrong; seis 31 and 26). The results are the same in seis; the Python catalog API adds a `FixedDepthWarning` for the depth type `operator assigned`, a depth that many events share, or one less than 100 m below the top of a velocity model or above it. It is silent where the trial depths vary by 5000 m or more. Tests: `tests/hash/test_hash_api.py::test_depths_that_no_location_found_warn`, `tests/hash/test_hash_api.py::test_assigned_depths_warn`.
 
+24. **S/P ratios that don't fit are named.** hash_driver3 prints the mean S/P misfit (`mavg`) and grades by the probability and the plane uncertainties only, so P/S ratios or logarithms given for S/P give more mechanisms of grade A, not fewer. The results are the same in seis; the Python catalog API gives a `PoorFitWarning` where the summed misfit of an event's ratios in the preferred mechanism exceeds 1.5 times the sum of its two limits (`qmismax`, `qextra`: together 1.5 `qbadfac` per ratio, at least 4). Measured in the about page. Test: `tests/hash/test_hash_api.py::test_wrong_sp_ratios_warn`.
+
 ## Reproducing the sample drivers
 
 The controls of `example1.inp` to `example3.inp`, as keywords of `focal_mechanisms_arrays` (driver 1 given rays, driver 2 tables, driver 3 tables and S/P ratios):

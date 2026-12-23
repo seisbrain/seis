@@ -49,6 +49,7 @@ from seis.warnings import (
     MechanismFailedWarning,
     MissingRayWarning,
     MissingStationWarning,
+    PoorFitWarning,
     RatioSkippedWarning,
     SeisWarning,
 )
@@ -391,6 +392,26 @@ def test_sp_ratios(dataset):
     assert "S/P" not in cat[0].preferred_focal_mechanism().comments[0].text
     with pytest.raises(ValueError, match="missing columns"):
         focal_mechanisms(dataset.catalog, sp_ratios=junk.drop(columns="sp_ratio"))
+
+
+def test_wrong_sp_ratios_warn():
+    """P/S for S/P, or the logarithm, can give grade A to wrong mechanisms;
+    right ratios with the scatter that ``sp_noise`` assumes do not warn."""
+    ds = true_origins(make_synthetic(n_events=8, n_stations=30, seed=3))
+    ratios = sp_ratios(ds, double_couple_tensor(*MECHANISM, 1.0))
+    ratios["sp_ratio"] *= 4.9  # HASH's $(v_P / v_S)^3$
+    args = (ds.catalog, ds.inventory, ds.model)
+    for noise in (0.15, 0.3, 0.5):
+        scatter = np.random.default_rng(1).normal(0.0, noise, len(ratios))
+        right = ratios.assign(sp_ratio=ratios.sp_ratio * 10**scatter)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            focal_mechanisms(*args, sp_ratios=right, sp_noise=noise)
+    for wrong in (1 / ratios.sp_ratio, np.log10(ratios.sp_ratio).clip(lower=1e-3)):
+        with pytest.warns(PoorFitWarning, match="misfit their mechanism") as got:
+            focal_mechanisms(*args, sp_ratios=ratios.assign(sp_ratio=wrong))
+        assert len(got) == 1
+        assert int(str(got[0].message).split()[0]) >= 6
 
 
 def test_polarities_at_unknown_stations_warn(dataset):

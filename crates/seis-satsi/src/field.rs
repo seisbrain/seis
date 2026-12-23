@@ -46,9 +46,9 @@ const COHERENCE: f64 = 0.75;
 const ROUNDING: f64 = 1e-13;
 
 /// Fields of more groups than this are solved by [`Field::descend`], which
-/// takes about a third to a fifth of the time of LSQR and comes at least as close to
-/// the solution. Smaller ones, which take seconds at most, stay with LSQR and so
-/// keep their results to the last bit.
+/// takes about a fifth to a half of the time of LSQR and, at dampings from
+/// 1/64 to 262,144, comes closer to the solution. Smaller ones, which take
+/// seconds at most, stay with LSQR and so keep their results to the last bit.
 const MANY_GROUPS: usize = 1000;
 
 /// Conjugate gradients stop when the size of the residual, as the
@@ -673,7 +673,7 @@ mod tests {
         }
     }
 
-    /// How close conjugate gradients come at the dampings that are tried, on
+    /// How close conjugate gradients come at dampings from 1/64 to 262,144, on
     /// maps with few mechanisms in a cell: a looser [`RESIDUAL`] fails.
     #[test]
     fn descends_to_the_solution() {

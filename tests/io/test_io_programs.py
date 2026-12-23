@@ -21,6 +21,7 @@ import pytest
 
 import seis.io as sio
 from seis.core.tables import EventTables
+from seis.examples import make_synthetic
 from seis.locate.growclust import io as gio
 from seis.locate.hypodd import io as dio
 from seis.locate.hypoinverse import CrustModel
@@ -45,6 +46,7 @@ PROGRAMS = {
 NOT_ONE_TEXT_FILE = {
     hio.read_inputs,
     dio.read_inputs,
+    nio.read_inputs,
     nio.read_scatter,
     isola_io.read_elemse,
     isola_io.read_elemse_inputs,
@@ -188,9 +190,7 @@ READERS = [
     (hio.read_crt, crt_text, dict),
     (hio.read_archive, lambda: vendor("hypoinverse", "testone", "testone.arc"), dict),
     (nio.read_control, lambda: (NLL_DATA / "control.in").read_text(), dict),
-    (nio.read_control_inputs, lambda: (NLL_DATA / "control.in").read_text(), dict),
     (nio.read_obs, lambda: (NLL_DATA / "picks.obs").read_text(), dict),
-    (nio.read_obs_inputs, lambda: (NLL_DATA / "picks.obs").read_text(), dict),
     (nio.read_hyp, lambda: (NLL_DATA / "event.hyp").read_text(), dict),
     (nio.read_grid_header, lambda: GRID_HEADER, dict),
     (gio.read_evlist_inputs, lambda: EVLIST, lambda: {"fmt": 1}),
@@ -251,8 +251,8 @@ def _hypodd_inp():
 
 
 def _obs():
-    time = np.array([1.7e9, 1.7e9 + 1.5])
-    return [["S1", "S2"], ["P", "S"], time, np.array([0.1, 0.2]), [0, 2]], {}
+    ds = make_synthetic(n_events=2, n_stations=4, seed=3)
+    return [ds.catalog, ds.inventory], {}
 
 
 #: (writer, its data and keywords, the reader of the file it writes, and

@@ -217,8 +217,9 @@ PROGRAMS = {
         verb="locate",
         data=lambda: _catalog_data(n_events=3, seed=5, pick_noise=0.03),
         call=lambda f, x, d, **kw: f(x, d.inventory, d.model, **_NONLINLOC, **kw),
-        bad=(dict(method="L1"), "method"),
+        bad=(dict(settings=dict(method="L1")), "method"),
         summary=origins,
+        defaults="SETTINGS",
     ),
     "growclust": Program(
         package="seis.locate.growclust",
@@ -352,7 +353,7 @@ def test_result_kind_is_fixed(prog):
         ("hash", "max_station_distance", 5e6),
         ("hypodd", "max_pair_station_distance", 5e6),
         ("hypodd", "max_azimuthal_gap", 360.0),
-        ("nonlinloc", "max_station_grid_distance", 5e6),
+        ("nonlinloc", "max_dist_sta_grid", 5e6),
         ("growclust", "delmax", 5e6),
         ("growclust", "max_rms", 1e3),
         ("growclust", "rmedmax", 1e3),
@@ -407,9 +408,8 @@ def test_no_keyword_chooses_the_return_type(name):
     return type, and none changes the input (``inplace``): other kinds come
     from ``seis.core.to_catalog``,
     ``to_pydantic`` and ``to_tables``, raw arrays from ``<verb>_arrays``,
-    take-off angles from their own functions
-    (``seis.core.grid.travel_time_and_angles``,
-    ``seis.locate.nonlinloc.travel_time_angle_grids``)."""
+    take-off angles from their own function
+    (``seis.core.grid.travel_time_and_angles``)."""
     takers = []
     for package in [
         *DOC_PACKAGES,

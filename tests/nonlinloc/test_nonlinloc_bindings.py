@@ -13,7 +13,7 @@ import pyarrow as pa
 import pytest
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
-from nll_helpers import SEARCH, Draws, pick_arrays, small_grids
+from nll_helpers import SEARCH, Draws, locate_arrays, pick_arrays, small_grids
 from seis._seis import common as _common
 from seis._seis import nonlinloc as _nll
 from shared import SAMPLE_SEED, assert_mapped, run_with_threads
@@ -24,7 +24,6 @@ from seis.core import grid as G
 from seis.core.proj import Projection
 from seis.locate import nonlinloc as nll
 from seis.test import assert_runs_on_seis_pool
-from seis.warnings import PickSkippedWarning
 
 SPECIAL = [np.nan, np.inf, -np.inf, 1e300, -1e300, 0.0, -1.0]
 #: Vel2Grid layers: top (m), vp, its gradient, vs, its gradient (m/s, 1/s),
@@ -64,9 +63,8 @@ def strided(a):
 
 def test_locate_inputs_reach_rust_without_copies(grids, picks):
     """Addresses Rust read are those of the caller's arrays, strided and
-    float32 memory-mapped ones included, through ``locate_arrays``."""
+    float32 memory-mapped ones included."""
     kw = dict(
-        weight=np.ones(len(picks["time"])),
         random_stream=np.array([3, 4, 5], dtype=np.int64),
     )
     for p, g in (
@@ -76,14 +74,13 @@ def test_locate_inputs_reach_rust_without_copies(grids, picks):
             grids,
         ),
     ):
-        out = nll.locate_arrays(
+        out = locate_arrays(
             **p, grids=g, search_grid=SEARCH, _debug_input_addresses=True, **kw
         )
         a = out["_input_addresses"]
         assert a["time"] == _common._data_address(p["time"])
         assert a["error"] == _common._data_address(p["error"])
         assert a["offsets"] == _common._data_address(p["offsets"])
-        assert a["weight"] == _common._data_address(kw["weight"])
         assert a["random_stream"] == _common._data_address(kw["random_stream"])
         for i, (times, angles) in enumerate(G.time_grids(g)):
             # float32 grids: numpy's data pointer (common's helper takes
@@ -102,14 +99,14 @@ def test_memory_mapped_float32_grids_are_borrowed(grids, picks, tmp_path):
     for g in mapped:
         assert_mapped(g.data)
         assert g.dtype == np.float32
-    out = nll.locate_arrays(
+    out = locate_arrays(
         **picks, grids=mapped, search_grid=SEARCH, _debug_input_addresses=True
     )
     a = out["_input_addresses"]
     assert [a[f"grid_times[{i}]"] for i in range(len(mapped))] == [
         g.data.ctypes.data for g in mapped
     ]
-    ref = nll.locate_arrays(**picks, grids=grids, search_grid=SEARCH)
+    ref = locate_arrays(**picks, grids=grids, search_grid=SEARCH)
     # float32 times: same cells, hypocenters within the oct-tree cell size
     np.testing.assert_allclose(out["hypocenter"], ref["hypocenter"], atol=0.05)
 
@@ -181,7 +178,7 @@ def test_grid2time_phases_and_solvers(tmp_path):
             homogeneous, origin, spacing, ["A"], xyz[1:], phase="P", solver=solver
         )
         np.testing.assert_allclose(r["times"][0], exact * 0.5 / 5.0, rtol=1e-6)
-    assert _nll.DEFAULTS["solver"] == nll.DEFAULTS["solver"] == "plfd"
+    assert _nll.DEFAULTS["solver"] == nll.SETTINGS["solver"] == "plfd"
     for bad, match in [
         ({"solver": "podvin"}, "solver"),
         ({"phase": ["P"]}, "2 models for 1 phases"),
@@ -217,8 +214,8 @@ def test_grid2time_phases_and_solvers(tmp_path):
 
 
 def test_outputs_are_moved_not_copied(grids, picks):
-    out = nll.locate_arrays(
-        **picks, grids=grids, search_grid=SEARCH, keep_scatter=True, n_samples=10
+    out = locate_arrays(
+        **picks, grids=grids, search_grid=SEARCH, keep_scatter=True, num_scatter=10
     )
     arrays = [v for v in out.values() if isinstance(v, np.ndarray)]
     assert len(arrays) > 30
@@ -234,9 +231,7 @@ def test_misaligned_or_odd_strided_inputs_are_rejected(grids, picks):
     rec = np.zeros(len(picks["time"]), dtype=[("a", "u1"), ("t", "<f8")])
     rec["t"] = picks["time"]
     with pytest.raises(ValueError, match="ascontiguousarray"):
-        nll.locate_arrays(
-            **{**picks, "time": rec["t"]}, grids=grids, search_grid=SEARCH
-        )
+        locate_arrays(**{**picks, "time": rec["t"]}, grids=grids, search_grid=SEARCH)
     raw = np.zeros(8 * 30 + 1, np.uint8)[1:].view(np.float64)
     with pytest.raises(ValueError, match="ascontiguousarray"):
         _nll.model_grid(raw[:8].reshape(2, 2, 2), 1.0)
@@ -246,7 +241,7 @@ def test_misaligned_or_odd_strided_inputs_are_rejected(grids, picks):
 
 def test_validation(grids, picks):
     def run(**kw):
-        return nll.locate_arrays(
+        return locate_arrays(
             **{**picks, **kw.pop("p", {})},
             grids=kw.pop("g", grids),
             search_grid=kw.pop("s", SEARCH),
@@ -259,19 +254,12 @@ def test_validation(grids, picks):
         dict(p={"time": picks["time"][:-1]}),
         dict(p={"station": picks["station"][:-1]}),
         dict(s=([0, 21, 13], [0, 0, 0], [1, 1, 1])),
-        # the grid search allocates the search grid (the oct-tree does not)
-        dict(s=([10**6, 10**6, 10**3], [0, 0, 0], [1, 1, 1]), search="grid"),
         dict(s=([21, 21, 13], [0, 0, np.nan], [1, 1, 1])),
-        dict(search="random"),
-        dict(search="grid", octree=(2, 2, 2, 100.0, 100, True)),
         dict(method="L1"),
-        dict(octree=(0, 1, 1, 100.0, 10, True)),
-        dict(n_samples=-1),
+        dict(init_num_cells=(0, 1, 1)),
+        dict(num_scatter=-1),
         dict(sigma_time=np.nan),
-        dict(gau2=(0.1, -1.0, 2.0)),
-        dict(duplicates="sometimes"),
-        dict(projection="LAMBERT"),
-        dict(weight=np.ones(2)),
+        dict(model_uncertainty=(0.1, -1.0, 2.0)),
         dict(random_stream=np.ones(1, np.int64)),
         dict(min_picks=-1),
         dict(delays=[("A", "P", np.nan)]),
@@ -288,19 +276,16 @@ def test_validation(grids, picks):
 
 
 def test_text_inputs_of_every_kind(grids, picks):
-    """Station, phase and instrument codes go in as lists, numpy arrays,
-    pandas ``str`` Series or pyarrow arrays, with the same result (delays
-    and the warnings read them too); a missing value is refused by name."""
+    """Station and phase codes go in as lists, numpy arrays, pandas ``str``
+    Series or pyarrow arrays, with the same result; a missing value is refused
+    by name."""
     kw = dict(grids=grids, search_grid=SEARCH)
     text = {
         "station": [str(s) for s in picks["station"]],
         "phase": [str(p) for p in picks["phase"]],
     }
-    text["instrument"] = ["?"] * len(text["station"])
     kw["delays"] = [(text["station"][0], text["phase"][0], 0.01)]
-    text["phase"][1] = "$X"  # (dropped, and named by the warning)
-    with pytest.warns(PickSkippedWarning):
-        expected = nll.locate_arrays(**{**picks, **text}, **kw)
+    expected = locate_arrays(**{**picks, **text}, **kw)
 
     def series(v):
         return pd.Series(v, index=range(len(v), 0, -1))
@@ -310,26 +295,12 @@ def test_text_inputs_of_every_kind(grids, picks):
 
     for make in (np.array, series, pa.array, categorical, tuple):
         columns = {k: make(v) for k, v in text.items()}
-        with pytest.warns(PickSkippedWarning, match=r"\(\$X 1\)"):
-            out = nll.locate_arrays(**{**picks, **columns}, **kw)
+        out = locate_arrays(**{**picks, **columns}, **kw)
         np.testing.assert_array_equal(out["hypocenter"], expected["hypocenter"])
         np.testing.assert_array_equal(out["arrival_pick"], expected["arrival_pick"])
     for name, values in text.items():
         with pytest.raises(ValueError, match=f"^{name}: must not hold missing"):
-            nll.locate_arrays(**{**picks, **text, name: [None, *values[1:]]}, **kw)
-
-
-def test_delays_must_name_a_label(grids, picks):
-    """A delay whose station is no pick's or grid's label raises: NLLoc
-    ignores it without a word (Green River B1)."""
-    label = str(picks["station"][0])
-    kw = dict(grids=grids, search_grid=SEARCH)
-    out = nll.locate_arrays(**picks, **kw, delays=[(label, "P", 0.2)])
-    rows = out["arrival_pick"][out["arrival_delay"] != 0.0]
-    assert len(rows) and {str(picks["station"][k]) for k in rows} == {label}
-    code = label.split("_")[1]
-    with pytest.raises(ValueError, match=f"match no pick's station label .*: {code}"):
-        nll.locate_arrays(**picks, **kw, delays=[(code, "P", 0.2)])
+            locate_arrays(**{**picks, **text, name: [None, *values[1:]]}, **kw)
 
 
 def test_invalid_pick_fails_only_its_event(grids, picks):
@@ -337,9 +308,9 @@ def test_invalid_pick_fails_only_its_event(grids, picks):
     time = picks["time"].copy()
     n0 = picks["offsets"][1]
     time[n0 + 2] = np.nan
-    out = nll.locate_arrays(**{**picks, "time": time}, grids=grids, search_grid=SEARCH)
-    assert [nll.STATUS[s] for s in out["status"]] == ["located", "invalid", "located"]
-    assert nll.REASONS[out["reason"][1]] == "invalid_pick"
+    out = locate_arrays(**{**picks, "time": time}, grids=grids, search_grid=SEARCH)
+    assert [_nll.STATUS[s] for s in out["status"]] == ["located", "invalid", "located"]
+    assert _nll.REASONS[out["reason"][1]] == "invalid_pick"
     assert out["failure_index"].tolist() == [-1, n0 + 2, -1]
     assert np.isnan(out["hypocenter"][1]).all()
 
@@ -350,7 +321,7 @@ def test_dropped_picks_are_counted(grids, picks):
     phase = list(picks["phase"])
     phase[1] = "X"  # LOCPHASEID $ X: never used
     ids = [("P", ["P"]), ("S", ["S"]), ("$", ["X"])]
-    out = nll.locate_arrays(
+    out = locate_arrays(
         **{**picks, "station": station, "phase": phase},
         grids=grids,
         search_grid=SEARCH,
@@ -359,7 +330,7 @@ def test_dropped_picks_are_counted(grids, picks):
     dropped = sorted(
         zip(
             out["dropped_pick"].tolist(),
-            [nll.DROP_REASONS[r] for r in out["dropped_reason"]],
+            [_nll.DROP_REASONS[r] for r in out["dropped_reason"]],
             strict=True,
         )
     )
@@ -512,52 +483,47 @@ def test_low_level_grid_functions():
         _nll.model_grid(np.full((2, 2, 2), 5.0), 1.0, grid_type="BANANA")
 
 
-def test_defaults_and_control_kwargs():
-    assert _nll.DEFAULTS["search"] == "octree" and _nll.DEFAULTS["min_picks"] == 4
-    assert _nll.LIMITS["max_grid_nodes"] == nll.LIMITS["max_grid_nodes"] == 2**27
-    assert "limits" not in _nll.DEFAULTS
-    kw = _nll.control_inputs(
-        "LOCSEARCH OCT 4 4 2 0.1 100 50 0 1\n"
+def test_control_kwargs():
+    text = (
+        "GTSRCE A XYZ 0 0 0 0\nLOCSEARCH OCT 4 4 2 0.1 100 50 0 1\n"
         "LOCGRID 5 5 5 0 0 0 1 1 1 PROB_DENSITY SAVE\n"
         "LOCMETH EDT 9999.0 4 -1 -1 -1 6 -1.0 1\nLOCGAU 0.1 0.0\n"
-    )["locate"]
+    )
+    out = _nll.control_inputs(text)
+    kw = out["params"]
     # LOCSEARCH's km minimum node size in m
-    assert kw["octree"] == (4, 4, 2, 100.0, 100, True) and kw["n_samples"] == 50
-    assert kw["search_shape"] == [5, 5, 5]
-    # a grid search takes no octree, so its keywords leave it out
-    grid = _nll.control_inputs(
-        "LOCSEARCH GRID 50\nLOCGRID 5 5 5 0 0 0 1 1 1 PROB_DENSITY SAVE\n"
-        "LOCMETH EDT 9999.0 4 -1 -1 -1 6 -1.0 1\nLOCGAU 0.1 0.0\n"
-    )["locate"]
-    assert grid["search"] == "grid" and "octree" not in grid
-    _nll.check_params(**grid)
-    assert set(kw) - {"search_shape", "search_origin", "search_spacing"} == set(
-        _nll.DEFAULTS
-    ) - {"mode", "max_memory", "solver", "grid_type", "qual2err"}
+    assert (kw["init_num_cells"], kw["min_node_size"]) == ((4, 4, 2), 100.0)
+    assert (kw["max_num_nodes"], kw["num_scatter"]) == (100, 50)
+    assert kw["stop_on_min_node_size"] is True and out["search_shape"] == [5, 5, 5]
+    _nll.check_params(**kw)
+    assert set(kw) == set(_nll.DEFAULTS) - {"solver", "search_grid"}
+    with pytest.raises(ValueError, match="LOCSEARCH: seis searches with an oct-tree"):
+        _nll.control_inputs(text.replace("OCT 4 4 2 0.1 100 50 0 1", "GRID 50"))
 
 
 def test_check_params():
     """The location parameters are checked without data, with the search
     grid when it is given."""
     _nll.check_params()
-    _nll.check_params(**{k: None for k in ("method", "octree", "gau2")})
-    _nll.check_params(gau2=False, duplicates="keep", phase_ids=[("P", ["P"])])
+    _nll.check_params(**{k: None for k in ("method", "min_picks")})
+    _nll.check_params(model_uncertainty=False, phase_ids=[("P", ["P"])])
     with pytest.raises(TypeError, match="unexpected keyword argument 'nonsense'"):
         _nll.check_params(nonsense=1)
     for kw, match in [
         ({"method": "L1"}, "method: .*location method L1 not supported"),
-        ({"duplicates": "some"}, "duplicates: must be 'reject'"),
-        ({"search": "random"}, "search: must be 'octree' or 'grid'"),
-        ({"octree": [10, 10, 5, 0.01, 20000, True]}, "octree: expected a tuple"),
-        ({"octree": (10, 10, 5, 0.01, -1, True)}, "octree"),
-        ({"gau2": True}, "gau2: expected"),
+        ({"init_num_cells": (10, 10)}, "init_num_cells: expected"),
+        ({"min_node_size": 0.0}, "min_node_size finite and > 0"),
+        ({"max_num_nodes": -1}, "max_num_nodes: "),
+        ({"model_uncertainty": True}, "model_uncertainty: expected"),
+        ({"model_uncertainty": (0.1, 2.0, 1.0)}, "model_uncertainty: "),
         ({"phase_ids": "P"}, "phase_ids: expected"),
-        ({"projection": "NONE"}, "projection: expected a seis Projection"),
-        ({"delays": [("A", "P")]}, "delays: expected"),
-        ({"exclude": [("A",)]}, "exclude: expected"),
-        ({"seed": -1}, "seed"),
-        ({"sigma_time": -1.0}, "LOCGAU"),
-        ({"search": "grid", "octree": (4, 4, 2, 0.1, 100, True)}, "octree applies"),
+        ({"random_seed": 0.5}, "random_seed: expected"),
+        ({"sigma_time": -1.0}, "sigma_time: "),
+        ({"corr_len": np.inf}, "corr_len: "),
+        ({"max_dist_sta_grid": np.nan}, "max_dist_sta_grid: "),
+        ({"min_dist_sta_grid": np.nan}, "min_dist_sta_grid: "),
+        ({"max_num_phases": 10**6}, "max_num_phases: "),
+        ({"num_scatter": 10**9}, "num_scatter: "),
         ({"search_shape": [2, 2, 2]}, "all of search_shape"),
         (
             {
@@ -581,15 +547,15 @@ def locate_inputs(draw, grids, picks):
 
 
 LOCATE_PARAMS = [
-    ("n_samples", -1),
+    ("num_scatter", -1),
     ("sigma_time", np.nan),
-    ("correlation_length", np.inf),
+    ("corr_len", np.inf),
     ("min_picks", -3),
-    ("max_picks", -1),
-    ("octree", (1, 1, 1, np.nan, 10, True)),
-    ("octree", (1, 1, 1, 0.1, -10, True)),
-    ("seed", -1),
-    ("max_station_grid_distance", np.nan),
+    ("max_num_phases", -1),
+    ("min_node_size", np.nan),
+    ("max_num_nodes", -10),
+    ("random_seed", 0.5),
+    ("max_dist_sta_grid", np.nan),
 ]
 
 
@@ -600,21 +566,13 @@ def build_locate_inputs(d: Draws, picks):
         for k, v in picks.items()
     }
     kw["time"] = kw["time"] + d.real(-0.05, 0.05)
-    kw["search"] = d.choice(["octree", "grid"])
-    if kw["search"] == "octree":
-        kw["octree"] = (
-            d.integer(2, 5),
-            d.integer(2, 5),
-            d.integer(1, 3),
-            0.1,
-            300,
-            True,
-        )
-    kw["n_samples"] = d.integer(0, 30)
+    kw["init_num_cells"] = (d.integer(2, 5), d.integer(2, 5), d.integer(1, 3))
+    kw["min_node_size"] = 0.1
+    kw["max_num_nodes"] = 300
+    kw["num_scatter"] = d.integer(0, 30)
     kw["keep_scatter"] = d.boolean()
-    kw["keep_pdf"] = d.boolean()
     kw["method"] = d.choice(["EDT", "EDT_OT_WT", "EDT_OT_WT_ML", "GAU_ANALYTIC"])
-    kw["legacy_nonlinloc"] = d.boolean()
+    kw["legacy"] = d.boolean()
     kw["min_picks"] = d.integer(1, 10)
     perturb = d.choice(
         [None, None, None, "value", "length", "offsets", "phase", "param"]
@@ -654,7 +612,7 @@ def check_locate(case, grids, outcomes: Counter) -> None:
     perturb, kw = case
     must_fail = perturb in ("length", "offsets", "param")
     try:
-        out = nll.locate_arrays(**kw, grids=grids, search_grid=SEARCH)
+        out = locate_arrays(**kw, grids=grids, search_grid=SEARCH)
     except ValueError:
         outcomes["locate error"] += 1
         assert must_fail or perturb == "value", perturb
@@ -670,7 +628,7 @@ def check_locate(case, grids, outcomes: Counter) -> None:
     assert np.all(np.isnan(out["hypocenter"][~found]))
     outcomes["rejected events"] += int((out["status"] == 1).sum())
     assert np.all(np.diff(out["arrival_event"]) >= 0)
-    assert np.all(np.isin(out["status"], list(nll.STATUS)))
+    assert np.all(np.isin(out["status"], list(_nll.STATUS)))
     if kw["keep_scatter"]:
         assert np.all(out["scatter_event"] < n_events)
     outcomes["located events"] += int(ok.sum())
@@ -822,8 +780,7 @@ def test_fuzzing_reached_the_success_path(grids, picks):
 SCRIPT = """
 import pickle, sys
 import numpy as np
-from nll_helpers import SEARCH, pick_arrays, small_grids
-from seis.locate import nonlinloc as nll
+from nll_helpers import locate_arrays, pick_arrays, small_grids
 grids = small_grids(mode="3D", grid_spacing=1000.0)
 hypos = [
     (x, y, z)
@@ -832,26 +789,23 @@ hypos = [
     for z in (3000.0, 8000.0)
 ]
 p = pick_arrays(grids, hypos, [10.0 * i for i in range(len(hypos))])
-out = nll.locate_arrays(**p, grids=grids, search_grid=SEARCH, keep_scatter=True,
-                        n_samples=20,
-                        octree=(4, 4, 2, 100.0, 400, True))
-grid = nll.locate_arrays(**p, grids=grids, search_grid=SEARCH, search="grid",
-                         keep_pdf=True, method="GAU_ANALYTIC")
-for r in (out, grid):
-    r["search_info"] = r["search_info"].to_pylist()
+out = locate_arrays(
+    **p, grids=grids, keep_scatter=True, num_scatter=20,
+    init_num_cells=(4, 4, 2), min_node_size=100.0, max_num_nodes=400,
+)
+out["search_info"] = out["search_info"].to_pylist()
 times = [g.data for g in grids.select(grid_type="TIME")]
 angles = [g.data for g in grids.select(grid_type="ANGLE")]
-sys.stdout.buffer.write(pickle.dumps((out, grid, times, angles)))
+sys.stdout.buffer.write(pickle.dumps((out, times, angles)))
 """
 
 
 def test_thread_count_does_not_change_results():
     here = os.path.dirname(os.path.abspath(__file__))
     path = (here, os.path.dirname(here))  # nll_helpers and shared
-    (out, grid, _, _), _ = run_with_threads(SCRIPT, path=path)
-    # the oct-tree draws about n_samples samples per event
+    (out, _, _), _ = run_with_threads(SCRIPT, path=path)
+    # the oct-tree draws about num_scatter samples per event
     assert len(out["scatter"]) > 12 * 15 and (out["status"] == 0).all()
-    assert len(grid["pdf"]) == 12 * 21 * 21 * 13
 
 
 def test_model_grids_are_bounded():
@@ -928,7 +882,7 @@ def test_grid2time_runs_on_the_seis_pool():
     pool, never on rayon's global one."""
     assert_runs_on_seis_pool(
         "from seis.locate import nonlinloc as nll\n"
-        "nll.travel_time_angle_grids(stations, model, grid_spacing=1000.0)\n",
+        "nll.travel_time_grids(stations, model, grid_spacing=1000.0, angles=True)\n",
         given=_pool_inputs(),
         threads=3,
     )
@@ -939,8 +893,12 @@ def test_locate_runs_on_the_seis_pool(tmp_path):
     """Locations on grids read from files (so no grid is computed in the
     checked process) run on seis's pool."""
     inputs = _pool_inputs()
-    grids = nll.travel_time_angle_grids(
-        inputs["stations"], inputs["model"], grid_spacing=1000.0, directory=tmp_path
+    grids = nll.travel_time_grids(
+        inputs["stations"],
+        inputs["model"],
+        grid_spacing=1000.0,
+        directory=tmp_path,
+        angles=True,
     )
     assert_runs_on_seis_pool(
         "import pathlib\n"

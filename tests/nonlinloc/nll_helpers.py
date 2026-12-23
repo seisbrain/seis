@@ -6,15 +6,18 @@ import math
 
 import numpy as np
 import pandas as pd
+import pytest
 import shared
 from hypothesis import strategies as st
 from obspy.geodetics import gps2dist_azimuth
+from seis._seis import nonlinloc as _nll
 
 from seis import Spool
 from seis.core import grid as G
 from seis.core.proj import Projection
 from seis.core.velocity import layered_model
-from seis.locate.nonlinloc import travel_time_angle_grids, travel_time_grids
+from seis.locate.nonlinloc import travel_time_grids
+from seis.locate.nonlinloc.core import _grid_inputs, _grid_pairs, _search_inputs
 
 VP = np.array([5000.0, 6000.0, 6800.0])
 MODEL = layered_model([0.0, 5000.0, 20000.0], VP, VP / 1.75)
@@ -46,8 +49,30 @@ def small_grids(mode: str = "2D", *, angles: bool = True, **kw) -> Spool:
     kw.setdefault("grid_spacing", 500.0)
     kw.setdefault("max_depth", 14000.0)
     kw.setdefault("margin", 8000.0)
-    compute = travel_time_angle_grids if angles else travel_time_grids
-    return compute(stations(), MODEL, projection=PROJECTION, mode=mode, **kw)
+    return travel_time_grids(
+        stations(),
+        MODEL,
+        projection=PROJECTION,
+        angles=angles,
+        settings={"grid_mode": mode},
+        **kw,
+    )
+
+
+def locate_arrays(
+    station, phase, time, error, offsets, *, grids, search_grid=SEARCH, **kw
+) -> dict:
+    """The binding's ``locate`` with ``grids``, for tests of what it computes."""
+    return _nll.locate(
+        station,
+        phase,
+        time,
+        error,
+        offsets,
+        **_grid_inputs(_grid_pairs(grids)),
+        **_search_inputs(search_grid),
+        **kw,
+    )
 
 
 def pick_arrays(grids, hypocenters, origin_times, error=0.05):
@@ -97,11 +122,16 @@ class Draws(shared.Draws):
 
 
 def with_arrays(call, *args, **kwargs):
-    """``call(*args, **kwargs)`` and the arrays of its ``_locate`` call
-    (:func:`locate_arrays` without its warnings; None without one), which it
-    does not return; ``keep_scatter`` and ``keep_pdf``, which only the
-    arrays hold, go to that call."""
-    also = {k: kwargs.pop(k) for k in ("keep_scatter", "keep_pdf") if k in kwargs}
-    return shared.spy_arrays(
-        "seis.locate.nonlinloc.core._locate", call, *args, also=also, **kwargs
-    )
+    """``call(*args, **kwargs)`` and what the binding's ``locate`` returned to it
+    (None without such a call)."""
+    real, results = _nll.locate, []
+
+    def spy(*a, **k):
+        results.append(real(*a, **k))
+        return results[-1]
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_nll, "locate", spy)
+        out = call(*args, **kwargs)
+    (arrays,) = results or [None]
+    return out, arrays

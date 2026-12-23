@@ -368,7 +368,7 @@ def array_runs():
             hypo.locate,
             None,
         ),
-        ("nonlinloc", "seis.locate.nonlinloc.core._locate", nll.locate, None),
+        ("nonlinloc", "seis._seis.nonlinloc.locate", nll.locate, None),
         (
             "growclust",
             "seis._seis.growclust.relocate",

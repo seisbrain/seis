@@ -123,7 +123,7 @@ def result_rows(
     """
     New ``origins`` and ``arrivals`` rows (`seis.core.tables.new_rows()`)
     of the ``located`` events of ``res``, the result of
-    `seis.locate.nonlinloc.locate_arrays()` for rows ``order`` of
+    the binding's ``locate`` for rows ``order`` of
     ``tables.events`` and the picks of `collect()`.
     """
     ids = tables.events["event_id"].to_numpy(dtype=object)[order]

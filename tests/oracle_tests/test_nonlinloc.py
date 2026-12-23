@@ -19,7 +19,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from nll_helpers import epicentral_m
+from nll_helpers import epicentral_m, with_arrays
+from seis._seis import nonlinloc as _nll
 from shared import (
     assert_mapped,
     by_station,
@@ -29,8 +30,8 @@ from shared import (
 )
 
 from seis import Spool
+from seis.core import channel_table, to_catalog
 from seis.core import grid as G
-from seis.core import to_catalog
 from seis.locate import nonlinloc as nll
 from seis.test.reference.nonlinloc import locate as reference_locate
 
@@ -65,7 +66,7 @@ def hyp_files(wd: Path) -> list[Path]:
 #: and the latitude/longitude errors (relative, largest and mean |log|).
 #: The location values are deterministic; the ellipsoid, covariance and
 #: error values come from the pdf samples (random), so they are the largest
-#: over ``seed`` 0-9 (and the earlier per-event random streams), not one
+#: over ``random_seed`` 0-9 (and the earlier per-event random streams), not one
 #: draw's. They sit within the original's own spread: two runs of the
 #: original, whose global random stream is moved on by copies of the events
 #: before them, differ by up to (max over 45 pairs of 10 runs) axes 0.11,
@@ -133,24 +134,27 @@ def cap(solver: str, name: str) -> float:
     return 1.5 * MEASURED[solver][name]
 
 
+def search_of(wd: Path, **settings) -> dict:
+    """Options of `locate` for the projection and search grid of a run."""
+    _, _, options = nll.io.read_inputs(wd / "nll_P.in", root=wd)
+    grid = options["settings"]["search_grid"]
+    return dict(
+        projection=options["projection"],
+        settings={"search_grid": grid, **settings},
+    )
+
+
 @pytest.fixture(scope="module", params=["fmm", "plfd"])
 def located(run, request):
     """The rewrite's locations with its own grids of each solver, and with
-    ``legacy_nonlinloc``, on the original's search: the projection
+    ``legacy``, on the original's search: the projection
     (``TRANS``) and search grid (``LOCGRID``) of the reference run's control
     file, so both sample the same volume from the same initial cells."""
     ds, _, wd = run
     solver = request.param
-    inputs = nll.io.read_control_inputs(wd / "nll_P.in")
-    same = dict(
-        projection=inputs["projection"],
-        search_grid=inputs["locate"]["search_grid"],
-        solver=solver,
-    )
+    same = search_of(wd, solver=solver)
     new = nll.locate(ds.catalog, ds.inventory, ds.model, **same)
-    legacy = nll.locate(
-        ds.catalog, ds.inventory, ds.model, legacy_nonlinloc=True, **same
-    )
+    legacy = nll.legacy.locate(ds.catalog, ds.inventory, ds.model, **same)
     return solver, new, legacy
 
 
@@ -178,14 +182,7 @@ def test_control_file_matches_the_original_run_on_it(run):
     loss), locates within the same caps as the model it was written from."""
     ds, ref, wd = run
     control = wd / "nll_P.in"
-    inputs = nll.io.read_control_inputs(control)
-    model = nll.locate(
-        ds.catalog,
-        ds.inventory,
-        control,
-        projection=inputs["projection"],
-        search_grid=inputs["locate"]["search_grid"],
-    )
+    model = nll.locate(ds.catalog, ds.inventory, control, **search_of(wd))
     check_locations(ref, model, "plfd")
 
 
@@ -270,7 +267,7 @@ def test_catalog_errors_match(run, located):
     cos(latitude), so the original's value is compared with ours times
     cos(latitude).
 
-    The ellipsoid rotation of ``legacy_nonlinloc`` (the original's formula)
+    The ellipsoid rotation of ``legacy.locate`` (the original's formula)
     orients the intermediate and minor axes about the major one: normalized
     like the ellipse azimuth by ``d^2 - 1`` for the intermediate-to-minor
     axis ratio ``d``, and at most :data:`MAX_TURN` (event 5, ``d`` 1.03,
@@ -313,35 +310,20 @@ def read_grids(folder) -> Spool:
 
 
 def test_locations_with_the_original_files_match_the_hyp_files(run):
-    """``locate_arrays`` on the original's memory-mapped float32 grids,
-    observation file and control file finds the original's
+    """``read_inputs`` of the original's files and its memory-mapped float32
+    grids give ``locate`` the original's
     maximum-likelihood hypocenter and origin time (same grids, same oct-tree
     subdivision), and its statistics within the scatter sampling error."""
     _, _, wd = run
-    inputs = nll.io.read_control_inputs(wd / "nll_P.in")
-    obs = nll.io.read_obs(
-        wd / "seis.obs", qual2err=inputs["qual2err"], phase_ids=inputs["phase_ids"]
-    )
+    obs = nll.io.read_obs(wd / "seis.obs")
+    catalog, stations, options = nll.io.read_inputs(wd / "nll_P.in", root=wd)
     grids = read_grids(wd / "time")
     times = [g.data for g, angles in G.time_grids(grids) if angles is not None]
     assert len(times) == 32
     for t in times:
         assert_mapped(t)
     assert all(t.dtype == np.float32 and not t.flags.writeable for t in times)
-    res = nll.locate_arrays(
-        obs["station"],
-        obs["phase"],
-        obs["time"],
-        obs["error"],
-        obs["offsets"],
-        grids,
-        weight=obs["weight"],
-        _debug_input_addresses=True,
-        **inputs["locate"],
-    )
-    addresses = res.pop("_input_addresses")
-    for i, t in enumerate(times):
-        assert addresses[f"grid_times[{i}]"] == t.ctypes.data  # float32
+    _, res = with_arrays(nll.locate, catalog, stations, grids=grids, **options)
     assert list(res["status"]) == [0] * 6
     for row, path in enumerate(hyp_files(wd)):
         (h,) = nll.io.read_hyp(path)
@@ -397,14 +379,15 @@ def test_travel_times_match_grid2time(run, solver, measured):
     grids = read_grids(wd / "time")
     ref = by_station(grids)
     proj = G.projection_of(grids[0])
-    new = nll.travel_time_angle_grids(
+    new = nll.travel_time_grids(
         ds.inventory,
         ds.model,
         projection=proj,
         max_distance=130000.0,
-        top=-1000.0,
+        min_depth=-1000.0,
         max_depth=40000.0,
-        solver=solver,
+        settings={"solver": solver},
+        angles=True,
     )
     new = by_station(new)
     assert set(new) == set(ref)
@@ -488,9 +471,8 @@ def test_control_file_round_trip(run):
         == statements
     )
     assert dict(statements)["LOCGRID"]["save"] == "SAVE"
-    inputs = nll.io.read_control_inputs(str(wd / "nll_P.in"))
-    assert inputs["mode"] == "2D" and inputs["angles"] is True
-    assert inputs["station_xyz"].shape == (16, 3)
+    _, stations, _ = nll.io.read_inputs(str(wd / "nll_P.in"), root=wd)
+    assert len(stations) == 16
 
 
 def test_observations_match_the_catalog(run):
@@ -548,7 +530,6 @@ def test_both_apply_the_same_uncertainty_rule(tmp_path):
     from obspy.core.event import Pick, QuantityError
 
     from seis.core import tables as T
-    from seis.core.stations import channel_table
     from seis.locate.nonlinloc._catalog import collect
 
     ds = make_synthetic(n_events=2, seed=11)
@@ -676,10 +657,10 @@ def test_both_locate_an_event_with_an_unreadable_origin(tmp_path):
 
 def test_nlloc_on_3d_grids(tmp_path):
     """The original NLLoc on the 3D grids of ``travel_time_grids`` (a 3D
-    velocity model, written as Grid2Time writes its grids) against
-    ``locate_arrays`` on its control and observation files, and against
-    ``locate`` with the 3D model and the same search: the grid search is
-    deterministic, so the maximum-likelihood nodes coincide."""
+    velocity model, written as Grid2Time writes its grids) against ``locate``
+    on its control and observation files, and on the catalog with the 3D model
+    and the same search: the oct-tree divides the same cells, so the
+    maximum-likelihood points coincide."""
     from shared import load
 
     from seis.core.stations import StationLookup
@@ -692,20 +673,26 @@ def test_nlloc_on_3d_grids(tmp_path):
     wd = tmp_path
     for sub in ("time", "loc"):
         (wd / sub).mkdir()
-    grids = nll.travel_time_angle_grids(ex.inventory, ex.model, directory=wd / "time")
+    grids = nll.travel_time_grids(
+        ex.inventory, ex.model, directory=wd / "time", angles=True
+    )
     assert len(grids) == 64
     picks = pick_table(ex.catalog)
     write_observations(
         wd / "seis.obs", ex.catalog, picks, StationLookup(ex.inventory), 0.05
     )
-    search = ([41, 41, 21], [-20000.0, -20000.0, 0.0], [1000.0] * 3)
     lines = [
         "CONTROL 1 54321",
         f"TRANS {frame.trans}",
+        *(
+            f"GTSRCE {s.network}_{s.station}_-- LATLON {s.latitude} {s.longitude} 0 "
+            f"{s.elevation / 1000}"
+            for s in channel_table(ex.inventory).drop_duplicates("station").itertuples()
+        ),
         "LOCSIG seis",
         "LOCFILES ./seis.obs NLLOC_OBS ./time/seis ./loc/seis",
         "LOCHYPOUT SAVE_NLLOC_ALL NLL_FORMAT_VER_2 FILENAME_PUBLIC_ID",
-        "LOCSEARCH GRID 500",
+        "LOCSEARCH OCT 10 10 5 0.01 20000 1000 0 1",
         "LOCGRID 41 41 21 -20.0 -20.0 0.0 1.0 1.0 1.0 PROB_DENSITY SAVE",
         "LOCMETH GAU_ANALYTIC 9999.0 4 -1 -1 -1 -1 -1.0 1",
         "LOCGAU 0.2 0.0",
@@ -724,30 +711,11 @@ def test_nlloc_on_3d_grids(tmp_path):
             hyps[int(h["text"]["PUBLIC_ID"])] = h
     assert sorted(hyps) == list(range(1, 13))
     assert all(h["status"] == "LOCATED" for h in hyps.values())
-    inputs = nll.io.read_control_inputs(wd / "nll.in")
-    obs = nll.io.read_obs(
-        wd / "seis.obs", qual2err=inputs["qual2err"], phase_ids=inputs["phase_ids"]
-    )
+    catalog, stations, options = nll.io.read_inputs(wd / "nll.in", root=wd)
     files = read_grids(wd / "time")
-    res = nll.locate_arrays(
-        obs["station"],
-        obs["phase"],
-        obs["time"],
-        obs["error"],
-        obs["offsets"],
-        files,
-        weight=obs["weight"],
-        **inputs["locate"],
-    )
+    _, res = with_arrays(nll.locate, catalog, stations, grids=files, **options)
     assert list(res["status"]) == [0] * 12
-    out = nll.locate(
-        ex.catalog,
-        ex.inventory,
-        velocity_model=ex.model,
-        search="grid",
-        method="GAU_ANALYTIC",
-        search_grid=search,
-    )
+    out = nll.locate(ex.catalog, ex.inventory, ex.model, **options)
     for row in range(12):
         v = hyps[row + 1]["values"]
         ml = [v["HYPOCENTER.x"], v["HYPOCENTER.y"], v["HYPOCENTER.z"]]
@@ -766,7 +734,7 @@ def test_nlloc_on_3d_grids(tmp_path):
 @pytest.mark.parametrize("phases", ["P", "PS"])
 def test_vp_vs_ratio_matches_nlloc(run, tmp_path, phases):
     """``LOCMETH`` with a positive ``VpVsRatio`` (1.70, not the model's
-    1.75): the original NLLoc and ``locate_arrays`` with ``vp_vs_ratio`` on
+    1.75): the original NLLoc and ``locate`` with ``vp_vs_ratio`` on
     the reference run's grids and oct-tree search, with observations
     without station S000's P picks, find the same maximum-likelihood points
     (the same oct-tree subdivision) and predict the same travel times (to
@@ -792,18 +760,14 @@ def test_vp_vs_ratio_matches_nlloc(run, tmp_path, phases):
     )
     columns = {k: obs[k][keep] for k in obs if k not in ("offsets", "public_id")}
     offsets = np.searchsorted(event[keep], np.arange(len(obs["public_id"]) + 1))
-    nll.io.write_obs(
-        **columns,
-        offsets=offsets,
-        path=tmp_path / "seis.obs",
-        public_id=obs["public_id"],
-    )
+    text = _nll.format_obs(**columns, offsets=offsets, public_id=obs["public_id"])
+    (tmp_path / "seis.obs").write_text(text)
     text = "\n".join(
         f"LOCMETH EDT_OT_WT 9999.0 4 -1 -1 {ratio} 6 -1.0 1  # S from P"
         if line.startswith("LOCMETH")
         else line
         for line in (wd / "nll_P.in").read_text().splitlines()
-        if not line.startswith(("GT", "VG", "LAYER"))
+        if not line.startswith(("GTF", "GTM", "GT_", "VG", "LAYER"))
     )
     (tmp_path / "nll.in").write_text(text + "\n")
     run_program("NLLoc", ["nll.in"], cwd=tmp_path)
@@ -813,15 +777,11 @@ def test_vp_vs_ratio_matches_nlloc(run, tmp_path, phases):
             (h,) = nll.io.read_hyp(path)
             hyps[h["text"]["PUBLIC_ID"]] = h
     assert sorted(hyps) == sorted(obs["public_id"])
-    inputs = nll.io.read_control_inputs(tmp_path / "nll.in")
-    assert inputs["locate"]["vp_vs_ratio"] == ratio
-    picks = nll.io.read_obs_inputs(
-        tmp_path / "seis.obs",
-        qual2err=inputs["qual2err"],
-        phase_ids=inputs["phase_ids"],
-    )
+    catalog, stations, options = nll.io.read_inputs(tmp_path / "nll.in", root=tmp_path)
+    assert options["vp_vs_ratio"] == ratio
     grids = read_grids(tmp_path / "time")
-    res = nll.locate_arrays(**picks, grids=grids, **inputs["locate"])
+    _, res = with_arrays(nll.locate, catalog, stations, grids=grids, **options)
+    picks = {k: obs[k][keep].tolist() for k in ("station", "phase")}
     assert list(res["status"]) == [0] * len(hyps)
     p_grid, s_grid = (
         {g.attrs["station"]: g for g in grids.select(phase=p, grid_type="TIME*")}

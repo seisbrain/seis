@@ -26,6 +26,7 @@ from seis.core.stations import channel_table
 from seis.core.traveltime import first_arrival
 from seis.examples import make_synthetic
 from seis.locate import nonlinloc as nll
+from seis.locate.nonlinloc import core
 from seis.warnings import (
     AdjustedWarning,
     DataSkippedWarning,
@@ -288,7 +289,7 @@ def test_output_kinds(synthetic, two):
 
 def test_input_is_unchanged(synthetic, two):
     """The input (a catalog or event tables) equals a deep copy taken
-    before the call; ``inplace`` is gone."""
+    before the call."""
     ds = synthetic
     cat = two.copy()
     before = cat.copy()
@@ -300,8 +301,6 @@ def test_input_is_unchanged(synthetic, two):
     quiet_locate(tables, ds)
     for name, df in tables.as_dict().items():
         pd.testing.assert_frame_equal(df, frames[name])
-    with pytest.raises(TypeError, match="inplace"):
-        nll.locate(cat, ds.inventory, ds.model, inplace=True)
 
 
 def test_parameters_fail_before_the_catalog_is_read(synthetic):
@@ -314,13 +313,13 @@ def test_parameters_fail_before_the_catalog_is_read(synthetic):
     for kwargs in (
         {"pick_uncertainty": math.inf},
         {"pick_uncertainty": -1.0},
-        {"sigma_time": -1.0},
-        {"solver": "nope"},
+        {"min_picks": -1},
+        {"settings": {"solver": "nope"}},
         {"projection": "TRANS NONSENSE"},
     ):
         with pytest.raises(ValueError):
             nll.locate(cat, ds.inventory, ds.model, **kwargs)
-    with pytest.raises(ValueError, match="velocity_model or grids"):
+    with pytest.raises(ValueError, match="velocity_model: give one, or grids"):
         nll.locate(cat, ds.inventory)
 
 
@@ -384,35 +383,6 @@ def test_duplicate_picks_and_missing_stations_are_named(synthetic, two):
     assert PickSkippedWarning not in kinds
 
 
-def test_defaults_are_read_only():
-    """DEFAULTS is a frozen dict, nested values included, and shares no
-    mutable state with the bindings' defaults."""
-    from seis._seis import nonlinloc as _nll
-
-    assert isinstance(nll.DEFAULTS, dict)
-    with pytest.raises(TypeError):
-        nll.DEFAULTS["pick_uncertainty"] = 1.0  # type: ignore[index]
-    with pytest.raises(TypeError):
-        nll.LIMITS["max_grid_nodes"] = 1  # type: ignore[index]
-    assert "limits" not in nll.DEFAULTS
-    phase_ids = nll.DEFAULTS["phase_ids"]
-    assert isinstance(phase_ids, tuple)
-    assert all(isinstance(codes, tuple) for _, codes in phase_ids)
-    with pytest.raises(AttributeError):
-        phase_ids.clear()  # type: ignore[attr-defined]
-    for name in ("delays", "exclude", "qual2err"):
-        assert not isinstance(nll.DEFAULTS[name], list), name
-    # changing the bindings' (mutable) dict does not reach DEFAULTS
-    raw = _nll.DEFAULTS["phase_ids"]
-    before = nll.DEFAULTS["phase_ids"]
-    raw.append(("X", ["X"]))
-    try:
-        assert nll.DEFAULTS["phase_ids"] == before
-    finally:
-        raw.pop()
-    assert dict(nll.DEFAULTS)["pick_uncertainty"] == 0.05
-
-
 def test_results_do_not_share_containers_with_the_input(synthetic, two):
     """Changing the lists of a result's events leaves the input unchanged,
     for located events and for events left as they were."""
@@ -463,31 +433,27 @@ def test_search_info_is_a_text_column(synthetic, two):
     assert info[0].as_py() == text[0] == info.to_pylist()[0]
 
 
-@pytest.mark.parametrize("legacy", [False, True])
 @pytest.mark.parametrize("n_samples", [200, 0])
-def test_search_info_is_in_metres(synthetic, two, n_samples, legacy):
-    """The lengths of ``search_info`` and of the origins' comments are m
-    and m³, rebuilt from the pdf's cells: the smallest node side, the
-    integral of the likelihood relative to its maximum, and the scatter
-    volume, that integral over the cells sampled, the likeliest first."""
-    kw = dict(keep_pdf=True, n_samples=n_samples, legacy_nonlinloc=legacy)
+def test_search_info_is_in_metres(synthetic, two, n_samples):
+    """The lengths of ``search_info`` and of the origins' comments are m and m³:
+    the sides of the smallest cell are the search volume's over the first cells
+    and a power of 2, and the volumes lie between that of such a cell and the
+    whole."""
+    grid = ([41, 41, 21], [-20000.0, -20000.0, 0.0], [1000.0] * 3)
+    kw = dict(settings={"num_scatter": n_samples, "search_grid": grid})
     out, res = with_arrays(quiet_locate, two, synthetic, **kw)
+    first = np.array([40000.0, 40000.0, 20000.0]) / nll.SETTINGS["init_num_cells"]
     for k, text in enumerate(res["search_info"].to_pylist()):
         fields = text.split()
         info = dict(zip(fields[1::2], fields[2::2], strict=True))
-        pdf = res["pdf"][res["pdf_event"] == k]
-        sides, density = pdf[:, 3:6], np.exp(pdf[:, 6])  # (m, m⁻³)
-        smallest = [float(v) for v in info["smallestNodeSide"].split("/")]
-        np.testing.assert_allclose(smallest, sides.min(axis=0), rtol=0, atol=5e-7)
+        smallest = np.array([float(v) for v in info["smallestNodeSide"].split("/")])
+        halvings = np.log2(first / smallest)
+        np.testing.assert_allclose(halvings, np.round(halvings[0]), atol=1e-6)
         integral = float(info["oct_tree_integral"])
-        assert integral * density.max() == pytest.approx(1.0, rel=1e-6)
+        assert smallest.prod() < integral < 40000.0**2 * 20000.0
+        assert ("scatter_volume" in info) == (n_samples > 0)
         if n_samples:
-            cells = integral * density * sides.prod(axis=1)  # (m³, by likelihood)
-            sampled = np.cumsum(cells[::-1])
-            volume = float(info["scatter_volume"])
-            assert np.abs(sampled / volume - 1.0).min() < 2e-6
-        else:
-            assert "scatter_volume" not in info
+            assert integral <= float(info["scatter_volume"]) < 40000.0**2 * 20000.0
         assert text in out[k].preferred_origin().comments[0].text
 
 
@@ -707,84 +673,50 @@ def test_delays_are_checked_before_the_catalog_is_read(synthetic):
             nll.locate(Unreadable(), ds.inventory, ds.model, delays=delays)
 
 
-def test_maximum_likelihood_on_the_search_grid_edge_warns(synthetic, two):
-    """A maximum likelihood pinned by the search grid warns, naming the
-    edge (Green River case study: without station terms it went to the
-    grid top, 0.55 km above the ground, silently)."""
-    with pytest.warns(SearchEdgeWarning, match="a side of the search grid") as got:
-        out = nll.locate(
-            two,
-            synthetic.inventory,
-            synthetic.model,
-            max_depth=4000.0,
-            search="grid",
-            **KW,
-        )
-    depths = [e.preferred_origin().depth for e in out]
-    bottom = [
-        str(e.resource_id)
-        for e, d in zip(two, depths, strict=True)
-        if d == max(depths) == 4000.0
-    ]
-    assert len(got) == 1 and bottom
-    assert str(got[0].message).endswith(", ".join(f"{e} (bottom)" for e in bottom))
-
-
-def test_maximum_likelihood_at_the_search_grid_top_warns():
-    from seis.locate.nonlinloc.core import _warn_edges
-
-    grid = ([5, 5, 5], [0.0, 0.0, -1000.0], [1000.0, 1000.0, 1000.0])
-    result = {
-        "status": np.array([0, 0, 0, 1]),
-        "hypocenter": np.array(
-            [
-                [2000.0, 4000.0, -900.0],  # top and north
-                [100.0, 3900.0, 1000.0],  # west and north
-                [2000.0, 2000.0, 1000.0],  # inside
-                [2000.0, 2000.0, -1000.0],  # not located
-            ]
-        ),
-        "expectation": np.full((4, 3), 1500.0),
-        "covariance": np.tile(np.eye(3), (4, 1, 1)),
+def edges(hypocenter, expectation, deviation: float, status) -> dict:
+    """What `_warn_edges` reads of a result."""
+    return {
+        "status": np.array(status),
+        "hypocenter": np.array(hypocenter),
+        "expectation": np.array(expectation),
+        "covariance": np.tile(np.eye(3) * deviation**2, (len(status), 1, 1)),
     }
+
+
+def test_a_place_at_a_side_of_the_search_warns():
+    """One within half a spacing of a side or the bottom; at the top it is a
+    bound, which the guide explains, and gives no warning."""
+    grid = ([5, 5, 5], [0.0, 0.0, -1000.0], [1000.0, 1000.0, 1000.0])
+    best = [
+        [2000.0, 4000.0, -900.0],  # top and north
+        [100.0, 3900.0, 1000.0],  # west and north
+        [2000.0, 2000.0, 1000.0],  # inside
+        [2000.0, 2000.0, 3000.0],  # not located
+    ]
+    result = edges(best, np.full((4, 3), 1500.0), 1.0, [0, 0, 0, 1])
     ids = np.array(["a", "b", "c", "d"], dtype=object)
     with pytest.warns(SearchEdgeWarning) as got:
-        _warn_edges(ids, result, grid)
-    messages = [str(w.message) for w in got]
-    assert len(messages) == 2
-    assert "top of the search grid (-1000 m below sea level)" in messages[0]
-    assert messages[0].endswith(": a")
-    assert messages[1].endswith(": a (north), b (west, north)")
+        core._warn_edges(ids, result, grid, core._SIDES)
+    assert [str(w.message).rpartition(": ")[2] for w in got] == [
+        "a (north), b (west, north)"
+    ]
 
 
 def test_probability_at_a_side_of_the_search_grid_warns():
     """An expectation within a standard deviation of a side or the bottom:
     the grid cuts the probability off, as for a location on an edge. Near the
     top there is no more to search."""
-    from seis.locate.nonlinloc.core import _warn_edges
-
     grid = ([11, 11, 11], [0.0, 0.0, 0.0], [1000.0, 1000.0, 1000.0])
-    result = {
-        "status": np.array([0, 0, 0, 0, 1]),
-        "hypocenter": np.full((5, 3), 5000.0),
-        "expectation": np.array(
-            [
-                [1900.0, 5000.0, 9000.0],  # west and bottom
-                [5000.0, 5000.0, 1000.0],  # near the top
-                [2100.0, 5000.0, 5000.0],  # over a deviation from the west
-                [1900.0, 5000.0, 5000.0],  # on an edge
-                [1900.0, 5000.0, 5000.0],  # not located
-            ]
-        ),
-        "covariance": np.tile(np.eye(3) * 2000.0**2, (5, 1, 1)),
-    }
-    result["hypocenter"][3, 0] = 0.0
-    ids = np.array(["a", "b", "c", "d", "e"], dtype=object)
-    with pytest.warns(SearchEdgeWarning) as got:
-        _warn_edges(ids, result, grid)
-    (cut,) = (str(w.message) for w in got)
-    assert cut.startswith("2 event(s) at, or within one standard deviation of, a side")
-    assert cut.endswith(": a (west, bottom), d (west)")
+    mean = [
+        [1900.0, 5000.0, 9000.0],  # west and bottom
+        [5000.0, 5000.0, 1000.0],  # near the top
+        [2100.0, 5000.0, 5000.0],  # over a deviation from the west
+        [1900.0, 5000.0, 5000.0],  # not located
+    ]
+    result = edges(np.full((4, 3), 5000.0), mean, 2000.0, [0, 0, 0, 1])
+    ids = np.array(["a", "b", "c", "d"], dtype=object)
+    with pytest.warns(SearchEdgeWarning, match=r"enlarge .*: a \(west, bottom\)$"):
+        core._warn_edges(ids, result, grid, core._SIDES)
 
 
 def shifted(data, east: float, depth: float = 0.0):
@@ -827,9 +759,7 @@ def test_events_beyond_a_side_name_it_and_what_to_give(tables):
     the warning names the side."""
     near = shifted(tables, 75000.0)  # just outside the grid
     said = messages(tables, near)[LocationFailedWarning]
-    assert "rejected, as their best point is at a side of the search grid" in said
-    assert "give a larger one (margin, max_depth or search_grid)" in said
-    assert "(east" in said
+    assert "its best point is at a side of the search volume (east" in said
     assert messages(tables, near, margin=80000.0) == {}
     deep = shifted(tables, 0.0, 50000.0)
     assert "(bottom)" in messages(tables, deep)[LocationFailedWarning]
@@ -844,7 +774,7 @@ def test_the_sides_of_a_turned_grid_are_those_of_its_axes(tables, rotation, east
     said = messages(
         tables,
         shifted(tables, 40000.0),
-        search_grid=grid,
+        settings={"search_grid": grid},
         projection=f"SIMPLE 40 -120 {rotation}",
     )[LocationFailedWarning]
     assert f"({east})" in said

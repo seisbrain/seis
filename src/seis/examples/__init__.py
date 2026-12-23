@@ -137,7 +137,9 @@ def _synthetic3d() -> Example:
     )
 
     # Named, so the dataset does not change with NonLinLoc's default.
-    grids = nll.travel_time_angle_grids(data.inventory, model, solver="plfd")
+    grids = nll.travel_time_grids(
+        data.inventory, model, angles=True, settings={"solver": "plfd"}
+    )
     stations = data.inventory.stations.set_index("station")
     truth = data.truth
     ex, ey = projection.to_xy(truth["latitude"].values, truth["longitude"].values)

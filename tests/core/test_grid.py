@@ -67,14 +67,15 @@ def nll_grids():
     inv = Inventory(networks=[Network("XX", stations=stations)], source="t")
     out = {}
     for mode in ("2D", "3D"):
-        grids = nll.travel_time_angle_grids(
+        grids = nll.travel_time_grids(
             inv,
             DEFAULT_MODEL,
             projection=FRAME,
-            mode=mode,
             grid_spacing=500.0,
             max_depth=8000.0,
             margin=4000.0,
+            angles=True,
+            settings={"grid_mode": mode},
         )
         out[mode] = list(by_station(grids).values())
     return out

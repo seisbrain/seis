@@ -14,6 +14,7 @@ from nll_helpers import (
     PROJECTION,
     SEARCH,
     epicentral_m,
+    locate_arrays,
     pick_arrays,
     small_grids,
     stations,
@@ -44,7 +45,6 @@ from seis.locate.nonlinloc._catalog import grid_stations
 from seis.locate.nonlinloc.core import _search_grid
 from seis.warnings import (
     AdjustedWarning,
-    DuplicatePickWarning,
     EventSkippedWarning,
     FitFailedWarning,
     LocationFailedWarning,
@@ -180,7 +180,7 @@ def test_stream_does_not_depend_on_ids(synthetic):
     for event in renamed:
         event.resource_id = ResourceIdentifier()
     args = (synthetic.inventory, synthetic.model)
-    kw = dict(n_samples=40)
+    kw = dict(settings={"num_scatter": 40})
     a, b = nll.locate(cat, *args, **kw), nll.locate(renamed, *args, **kw)
     for x, y in zip(a, b, strict=True):
         assert x.resource_id != y.resource_id
@@ -197,12 +197,12 @@ def test_same_event_alone_or_in_a_catalog_gives_the_same_scatter():
         grids, [(1000.0, 2000.0, 6000.0), (-3000.0, 1000.0, 9000.0)], [100.0, 300.0]
     )
     stream = np.array([12345, -678])
-    kw = dict(n_samples=40, keep_scatter=True, octree=(6, 6, 3, 50.0, 2000, True))
-    both = nll.locate_arrays(
+    kw = dict(num_scatter=40, keep_scatter=True, max_num_nodes=2000)
+    both = locate_arrays(
         **arrays, grids=grids, search_grid=SEARCH, random_stream=stream, **kw
     )
     n0 = arrays["offsets"][1]
-    alone = nll.locate_arrays(
+    alone = locate_arrays(
         station=arrays["station"][n0:],
         phase=arrays["phase"][n0:],
         time=arrays["time"][n0:],
@@ -435,11 +435,14 @@ def test_warnings_and_skipped_data(synthetic):
     assert out[1].preferred_origin() is not cat[1].preferred_origin()
     assert "smi:x/empty" in kinds[EventSkippedWarning]
     assert "smi:x/nostation" in kinds[EventSkippedWarning]
-    assert "smi:x/few (not_located, too_few_phases)" in kinds[LocationFailedWarning]
+    assert "smi:x/few (fewer than min_picks picks)" in kinds[LocationFailedWarning]
     assert len(out[-1].origins) == 0 and len(out[-3].origins) == 0
     # (the events of the result rows: 0-5 and 8)
     assert len(res["status"]) == 7
-    assert nll.STATUS[int(res["status"][-1])] == "not_located"
+    assert _nll.STATUS[int(res["status"][-1])] == "not_located"
+    assert out[-1].comments[0].text == (
+        "NonLinLoc: not located (fewer than min_picks picks)"
+    )
 
 
 def test_nothing_to_locate(synthetic):
@@ -458,12 +461,13 @@ def test_given_grids_and_their_projection(synthetic):
     """Grids carry the projection; locate uses it, and refuses a mix."""
     ds = synthetic
     proj = Projection.from_trans("AZIMUTHAL_EQUIDIST WGS-84 40.0 -120.0 20.0")
-    grids = nll.travel_time_angle_grids(
+    grids = nll.travel_time_grids(
         ds.inventory,
         ds.model,
         projection=proj,
         max_distance=150000.0,
         max_depth=40000.0,
+        angles=True,
     )
     assert len(grids) == 64 and {g.attrs["phase"] for g in grids} == {"P", "S"}
     with warnings.catch_warnings():
@@ -503,20 +507,15 @@ def test_given_grids_and_their_projection(synthetic):
     # a projection other than that of the grids
     with pytest.raises(ValueError, match="is not that of the grids"):
         nll.locate(ds.catalog, ds.inventory, grids=grids, projection=PROJECTION)
-    with pytest.raises(ValueError, match="velocity_model or grids"):
+    with pytest.raises(ValueError, match="velocity_model: give one, or grids"):
         nll.locate(ds.catalog, ds.inventory)
     # a model or grids, not both, and no grid options with grids; checked
     # before the model path is read
     for model in (ds.model, "missing-model.csv"):
         with pytest.raises(ValueError, match="not both"):
             nll.locate(ds.catalog, ds.inventory, model, grids=grids)
-    for options, names in (
-        ({"solver": "fmm"}, "solver"),
-        ({"grid_spacing": 1000.0}, "grid_spacing"),
-        ({"solver": "plfd", "grid_spacing": 500.0}, "solver and grid_spacing"),
-    ):
-        with pytest.raises(ValueError, match=f"^{names} set how locate computes"):
-            nll.locate(ds.catalog, ds.inventory, grids=grids, **options)
+    with pytest.raises(ValueError, match=r"solver.*grids"):
+        nll.locate(ds.catalog, ds.inventory, grids=grids, settings={"solver": "fmm"})
     # not grids
     velocity = G.make_grid(
         np.ones((2, 2, 2)), origin=(0,) * 3, spacing=(1,) * 3, grid_type="VELOCITY"
@@ -550,7 +549,7 @@ def test_default_grids_cover_the_default_search(synthetic, margin):
     (with any margin used for both) and the gaps are those of the truth."""
     ds = synthetic
     kw = {} if margin is None else {"margin": margin}
-    grids = nll.travel_time_angle_grids(ds.inventory, ds.model, **kw)
+    grids = nll.travel_time_grids(ds.inventory, ds.model, **kw, angles=True)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         out, res = with_arrays(nll.locate, ds.catalog, ds.inventory, grids=grids, **kw)
@@ -561,7 +560,9 @@ def test_default_grids_cover_the_default_search(synthetic, margin):
         gap = _true_gap(truth.latitude, truth.longitude, ds.inventory)
         assert q.azimuthal_gap == pytest.approx(gap, abs=1.0)
     # one station's grids too small for the search grid: its picks are dropped
-    small = nll.travel_time_angle_grids(ds.inventory, ds.model, max_distance=60000.0)
+    small = nll.travel_time_grids(
+        ds.inventory, ds.model, max_distance=60000.0, angles=True
+    )
     label = small[0].attrs["station"]
     mixed = [*(g for g in grids if g.attrs["station"] != label)]
     mixed += small.select(station=label)
@@ -577,7 +578,11 @@ def test_grids_cover_the_search_for_any_search_spacing(synthetic, mode):
     no pick is dropped as ``grid_too_small``."""
     ds = synthetic
     grids = nll.travel_time_grids(
-        ds.inventory, ds.model, mode=mode, grid_spacing=1000.0, margin=5000.0
+        ds.inventory,
+        ds.model,
+        grid_spacing=1000.0,
+        margin=5000.0,
+        settings={"grid_mode": mode},
     )
     for spacing in (0.7, 2.0, 3.0, 4.5, 11.0):
         with warnings.catch_warnings():
@@ -587,9 +592,9 @@ def test_grids_cover_the_search_for_any_search_spacing(synthetic, mode):
                 ds.catalog,
                 ds.inventory,
                 grids=grids,
-                margin=5000.0 if mode == "2D" else None,
+                margin=5000.0,
                 search_spacing=spacing,
-                octree=(4, 4, 2, 500.0, 300, True),
+                settings={"min_node_size": 500.0, "max_num_nodes": 300},
             )
         assert len(res["dropped_pick"]) == 0, spacing
     # the last node never rounds past the box plus margin
@@ -625,10 +630,12 @@ def test_grids_of_some_stations_are_those_of_all(synthetic, mode):
     those of a call without ``labels`` and cover the default search of
     ``locate``, which drops no pick."""
     ds = synthetic
-    kw = dict(mode=mode, grid_spacing=1000.0, phases=["P", "S"])
-    every = nll.travel_time_angle_grids(ds.inventory, ds.model, **kw)
+    kw = dict(grid_spacing=1000.0, settings={"grid_mode": mode})
+    every = nll.travel_time_grids(ds.inventory, ds.model, **kw, angles=True)
     labels = sorted({g.attrs["station"] for g in every})[:3]
-    some = nll.travel_time_angle_grids(ds.inventory, ds.model, labels=labels, **kw)
+    some = nll.travel_time_grids(
+        ds.inventory, ds.model, labels=labels, **kw, angles=True
+    )
     assert len(some) == 12 and some == every.select(station=labels)
     # events picked only at those stations
     cat = to_catalog(ds.catalog)
@@ -651,34 +658,10 @@ def test_grids_of_some_stations_are_those_of_all(synthetic, mode):
     assert np.sum(res["used_phase_count"]) == sum(len(e.picks) for e in cat) > 0
 
 
-def test_location_without_projection_has_no_latitude():
-    """Without a projection (None or NONE) the location is rectangular
-    only: latitude and longitude are NaN, not NLLoc's y and x."""
-    grids = small_grids()
-    arrays = pick_arrays(grids, [(2000.0, -1500.0, 6000.0)], [500.0])
-    kw = dict(n_samples=100, octree=(6, 6, 3, 50.0, 2000, True))
-    with_proj = nll.locate_arrays(
-        **arrays, grids=grids, search_grid=SEARCH, projection=PROJECTION, **kw
-    )
-    assert np.isfinite(with_proj["latitude"]).all()
-    assert np.isfinite(with_proj["expectation_latlon"]).all()
-    for projection in (None, "NONE"):
-        res = nll.locate_arrays(
-            **arrays, grids=grids, search_grid=SEARCH, projection=projection, **kw
-        )
-        np.testing.assert_array_equal(res["hypocenter"], with_proj["hypocenter"])
-        assert np.isnan(res["latitude"]).all() and np.isnan(res["longitude"]).all()
-        assert np.isnan(res["expectation_latlon"]).all()
-        assert np.isfinite(res["expectation"]).all()
-
-
 def test_scatter_count_and_prob_max():
-    """As in NLLoc, each cell's share of ``n_samples`` is rounded at
-    random: the oct-tree draws at most ``n_samples`` samples, the grid
-    search about as many. ``prob_max`` is the largest value of the
-    normalized pdf for both searches (with the default EDT_OT_WT too);
-    ``legacy_nonlinloc`` gives NLLoc's values, unnormalized for the
-    oct-tree."""
+    """As in NLLoc, each cell's share of ``num_scatter`` is rounded at random:
+    at most ``num_scatter`` samples, and about as many. The largest probability
+    is that of the normalized pdf, and with ``legacy`` NLLoc's, which is not."""
     grids = small_grids()
     hypos = [
         (2000.0, -1500.0, 6000.0),
@@ -686,32 +669,14 @@ def test_scatter_count_and_prob_max():
         (1000.0, 1000.0, 8000.0),
     ]
     arrays = pick_arrays(grids, hypos, [500.0, 900.0, 1300.0])
-    kw = dict(grids=grids, search_grid=SEARCH, keep_scatter=True, keep_pdf=True)
-    oct_ = nll.locate_arrays(**arrays, n_samples=1000, **kw)
-    grid = nll.locate_arrays(**arrays, n_samples=1000, search="grid", **kw)
-    for res in (oct_, grid):
-        counts = np.bincount(res["scatter_event"], minlength=3)
-        assert np.all(np.abs(counts - 1000) < 60), counts
-    assert np.all(np.bincount(oct_["scatter_event"]) <= 1000)
-    for res in (oct_, grid):
-        for e in range(3):
-            ln = res["pdf"][res["pdf_event"] == e, 6]
-            assert res["prob_max"][e] == pytest.approx(np.exp(ln.max()), rel=1e-9)
-    legacy = nll.locate_arrays(**arrays, legacy_nonlinloc=True, **kw)
-    np.testing.assert_array_equal(legacy["hypocenter"], oct_["hypocenter"])
-    assert np.all(legacy["prob_max"] > 1e6 * oct_["prob_max"])
-    # a legacy grid search's Pmax is a density, per m^3 as the others
-    # (GAU_ANALYTIC: NLLoc re-evaluates the pdf at the searched node)
-    for search in ("grid", "octree"):
-        gau = dict(kw, method="GAU_ANALYTIC", search=search)
-        normal = nll.locate_arrays(**arrays, **gau)
-        legacy = nll.locate_arrays(**arrays, legacy_nonlinloc=True, **gau)
-        if search == "grid":
-            np.testing.assert_allclose(
-                legacy["prob_max"], normal["prob_max"], rtol=1e-9
-            )
-        else:
-            assert np.all(legacy["prob_max"] > 1e6 * normal["prob_max"])
+    kw = dict(grids=grids, keep_scatter=True)
+    for method in ("EDT_OT_WT", "GAU_ANALYTIC"):
+        out = locate_arrays(**arrays, method=method, **kw)
+        counts = np.bincount(out["scatter_event"], minlength=3)
+        assert np.all(counts > 940) and np.all(counts <= 1000), counts
+        legacy = locate_arrays(**arrays, method=method, legacy=True, **kw)
+        np.testing.assert_array_equal(legacy["hypocenter"], out["hypocenter"])
+        assert np.all(legacy["prob_max"] > 1e6 * out["prob_max"])
 
 
 def test_search_grid_above_the_travel_time_grids():
@@ -721,9 +686,9 @@ def test_search_grid_above_the_travel_time_grids():
     arrays = pick_arrays(grids, [(2000.0, -1500.0, 6000.0)], [500.0])
     top = min(G.geometry(g)[0][-1] for g in grids)
     high = (SEARCH[0], [*SEARCH[1][:2], top - 2.0], SEARCH[2])
-    res = nll.locate_arrays(**arrays, grids=grids, search_grid=high)
-    assert nll.REASONS[int(res["reason"][0])] == "grid_too_small"
-    assert {nll.DROP_REASONS[int(r)] for r in res["dropped_reason"]} == {
+    res = locate_arrays(**arrays, grids=grids, search_grid=high)
+    assert _nll.REASONS[int(res["reason"][0])] == "grid_too_small"
+    assert {_nll.DROP_REASONS[int(r)] for r in res["dropped_reason"]} == {
         "grid_too_small"
     }
     assert len(res["dropped_pick"]) == len(arrays["station"])
@@ -733,8 +698,12 @@ def test_phase_codes_select_grids(synthetic):
     """A Pn pick uses a Pn grid, and a Pg pick the P grid through the phase
     ids."""
     ds = synthetic
-    grids = nll.travel_time_angle_grids(
-        ds.inventory, ds.model, projection=PROJECTION, max_distance=150000.0
+    grids = nll.travel_time_grids(
+        ds.inventory,
+        ds.model,
+        projection=PROJECTION,
+        max_distance=150000.0,
+        angles=True,
     )
     pn = [
         g.update(g.data - np.float32(0.5)).update_attrs(phase="Pn")
@@ -775,8 +744,8 @@ def test_rotation_does_not_change_geographic_results(synthetic):
     """The same events located in frames rotated by 0 and 30 degrees, with
     picks only from stations east of the events (an elongated error
     ellipse): same epicentres, arrival azimuths, ellipse azimuths and
-    east/north errors. Grid search with ``GAU_ANALYTIC`` on 500 m nodes;
-    the node positions differ between the frames, hence the tolerances."""
+    east/north errors. The cells differ between the frames, hence the
+    tolerances."""
     ds = synthetic
     inv = {s.code: s for s in ds.inventory[0]}
     east = {k for k, s in inv.items() if s.longitude > -119.98}
@@ -786,20 +755,20 @@ def test_rotation_does_not_change_geographic_results(synthetic):
     out = []
     for rot in (0.0, 30.0):
         proj = Projection.from_trans(f"AZIMUTHAL_EQUIDIST WGS-84 40.0 -120.0 {rot}")
-        grids = nll.travel_time_angle_grids(
+        grids = nll.travel_time_grids(
             ds.inventory,
             ds.model,
             projection=proj,
             max_distance=150000.0,
             max_depth=30000.0,
+            angles=True,
         )
         located = nll.locate(
             cat,
             ds.inventory,
             grids=grids,
-            method="GAU_ANALYTIC",
-            search="grid",
             search_spacing=500.0,
+            settings={"method": "GAU_ANALYTIC"},
         )
         out.append([e.preferred_origin() for e in located])
     for a, b in zip(*out, strict=True):
@@ -837,7 +806,7 @@ def test_travel_time_grids_options():
         sta,
         MODEL,
         projection=PROJECTION,
-        mode="3D",
+        settings={"grid_mode": "3D"},
         grid_spacing=1000.0,
         margin=5000.0,
         max_depth=10000.0,
@@ -857,42 +826,47 @@ def test_travel_time_grids_options():
     assert 0 <= t < math.sqrt(3) / 5
     t = G.travel_time(g, sx + 3000.0, sy + 4000.0, 0.0)
     assert t == pytest.approx(5.0 / 5.0, rel=0.02)
-    with pytest.raises(ValueError, match="mode"):
-        nll.travel_time_angle_grids(sta, MODEL, mode="1D")
+    with pytest.raises(ValueError, match="grid_mode"):
+        nll.travel_time_grids(sta, MODEL, settings={"grid_mode": "1D"})
     with pytest.raises(ValueError, match=r"not among the stations: \['nope'\]"):
-        nll.travel_time_angle_grids(sta, MODEL, labels=["XX_S00_--", "nope"])
+        nll.travel_time_grids(sta, MODEL, labels=["XX_S00_--", "nope"], angles=True)
     with pytest.raises(ValueError, match="no stations"):
-        nll.travel_time_angle_grids(sta, MODEL, labels=[])
-    with pytest.raises(ValueError, match="no phases"):
-        nll.travel_time_angle_grids(sta, MODEL, phases=[])
+        nll.travel_time_grids(sta, MODEL, labels=[], angles=True)
+    with pytest.raises(ValueError, match="phases: must have"):
+        nll.travel_time_grids(sta, MODEL, phases=[], angles=True)
     # a station below the grid fails alone
     deep = sta.assign(depth=[0.0] * 7 + [50000.0])
     with pytest.warns(FitFailedWarning, match="XX_S07_--"):
-        grids = nll.travel_time_angle_grids(
-            deep, MODEL, max_depth=10000.0, phases=["P"]
+        grids = nll.travel_time_grids(
+            deep, MODEL, max_depth=10000.0, phases=["P"], angles=True
         )
     assert len(grids) == 2 * 7
     # default projection: centred on the stations
-    g = nll.travel_time_angle_grids(
-        sta, MODEL, max_depth=5000.0, grid_spacing=1000.0, phases=["S"]
+    g = nll.travel_time_grids(
+        sta, MODEL, max_depth=5000.0, grid_spacing=1000.0, phases=["S"], angles=True
     )[0]
     p = G.projection_of(g)
     assert p.kind == "aeqd_sphere" and p.rotation == 0.0
     assert (p.latitude, p.longitude) == pytest.approx((40.0, -120.0), abs=0.05)
     with pytest.raises(TypeError, match=r"layered_model\(\)\) or a spool of 3D"):
-        nll.travel_time_angle_grids(sta, 1)
+        nll.travel_time_grids(sta, 1, angles=True)
     # transverse Mercator: stations beyond its domain (85 degrees from the
     # central meridian on the equator) are refused
     tm = Projection.from_trans("TRANS_MERC WGS-84 40 -120 0")
     assert (
-        len(nll.travel_time_angle_grids(sta, MODEL, projection=tm, max_depth=5000.0))
+        len(
+            nll.travel_time_grids(
+                sta, MODEL, projection=tm, max_depth=5000.0, angles=True
+            )
+        )
         == 2 * 16
     )
     with pytest.raises(ValueError, match=r"domain .*\['XX_S00_--'\]"):
-        nll.travel_time_angle_grids(
+        nll.travel_time_grids(
             sta.assign(latitude=[0.0] + [40.0] * 7, longitude=[-35.0] + [-120.0] * 7),
             MODEL,
             projection=tm,
+            angles=True,
         )
 
 
@@ -910,7 +884,9 @@ def test_travel_time_grids_solvers(tmp_path):
     )
     by_solver = {}
     for solver in ("fmm", "plfd"):
-        grids = nll.travel_time_angle_grids(sta, MODEL, solver=solver, **kw)
+        grids = nll.travel_time_grids(
+            sta, MODEL, settings={"solver": solver}, **kw, angles=True
+        )
         assert list(by_station(grids)) == [(k, p) for p in "PS" for k in labels]
         by_solver[solver] = grids.select(grid_type="TIME2D")
     for g, h in zip(by_solver["fmm"], by_solver["plfd"], strict=True):
@@ -918,9 +894,12 @@ def test_travel_time_grids_solvers(tmp_path):
         assert np.max(np.abs(a - b) / (1 + b)) < 0.02
         assert np.any(a != b)
     out = tmp_path / "grids"
-    for bad, match in [({"solver": "PLFD"}, "solver"), ({"mode": "4D"}, "mode")]:
+    for bad, match in [
+        ({"solver": "PLFD"}, "solver"),
+        ({"grid_mode": "4D"}, "grid_mode"),
+    ]:
         with pytest.raises(ValueError, match=match):
-            nll.travel_time_angle_grids(sta, MODEL, directory=out, **kw, **bad)
+            nll.travel_time_grids(sta, MODEL, directory=out, **kw, settings=bad)
         assert not out.exists()
 
 
@@ -936,7 +915,7 @@ def test_correlated_errors(synthetic):
         noisy.catalog,
         noisy.inventory,
         noisy.model,
-        correlation_length=20000.0,
+        settings={"corr_len": 20000.0},
     )
     assert np.all(np.isfinite(corr["hypocenter"]))
     assert np.any(corr["arrival_weight"] != plain["arrival_weight"])
@@ -949,14 +928,15 @@ def test_travel_time_grids_to_a_directory(tmp_path):
     values as in memory, for any memory budget."""
     sta = stations()
     kw = dict(projection=PROJECTION, grid_spacing=1000.0, max_depth=10000.0)
-    mem = nll.travel_time_angle_grids(sta, MODEL, **kw)
+    mem = nll.travel_time_grids(sta, MODEL, **kw, angles=True)
     with pytest.warns(FitFailedWarning, match="XX_S07_--"):
-        files = nll.travel_time_angle_grids(
+        files = nll.travel_time_grids(
             sta.assign(depth=[0.0] * 7 + [50000.0]),
             MODEL,
             directory=tmp_path / "grids",
-            max_memory=0,
+            settings={"max_memory": 0},
             **kw,
+            angles=True,
         )
     assert len(files) == len(mem) - 4
     names = sorted(p.name for p in (tmp_path / "grids").iterdir())
@@ -977,153 +957,98 @@ def test_travel_time_grids_to_a_directory(tmp_path):
     assert {g.attrs["grid_type"] for g in again} == {"TIME2D"}
     assert not list((tmp_path / "grids").glob("*.angle.*"))
     with pytest.raises(ValueError, match="max_memory"):
-        nll.travel_time_angle_grids(sta, MODEL, max_memory=-1, **kw)
+        nll.travel_time_grids(sta, MODEL, settings={"max_memory": -1}, **kw)
     with pytest.raises(ValueError, match="file name"):
-        nll.travel_time_angle_grids(
-            sta.assign(station="a/b"), MODEL, directory=tmp_path, **kw
+        nll.travel_time_grids(
+            sta.assign(station="a/b"), MODEL, directory=tmp_path, **kw, angles=True
         )
-    assert nll.DEFAULTS["max_memory"] == 2**31
+    assert nll.SETTINGS["max_memory"] == 2**31
 
 
 def test_dataframe_stations_with_locations():
     sta = stations().assign(location="00", channel="HHZ", depth=0.0)
-    [g, _] = nll.travel_time_angle_grids(
-        sta, MODEL, labels=["XX_S03_00"], phases=["P"], max_depth=5000.0
+    [g, _] = nll.travel_time_grids(
+        sta, MODEL, labels=["XX_S03_00"], phases=["P"], max_depth=5000.0, angles=True
     )
     assert g.attrs["station"] == G.station_label("XX", "S03", "00") == "XX_S03_00"
     assert G.station_label("XX", "S03") == "XX_S03_--"
+    # a NonLinLoc label of its own
+    assert G.station_label("", "S03") == "S03"
+    plain = sta.assign(network="", location="")
+    [g] = nll.travel_time_grids(plain, MODEL, labels=["S03"], phases=["P"])
+    assert g.attrs["station"] == "S03"
 
 
-def test_grid_search_pdf_and_arrays(synthetic):
-    """``search='grid'`` with ``keep_pdf`` gives the likelihood grid; its
-    maximum is the located point."""
+def test_location_samples_are_what_the_errors_come_from(synthetic, located):
+    """The samples of an event have the standard deviations that `locate()`
+    gives it, and lie around its place."""
     ds = synthetic
-    _, res = with_arrays(
-        nll.locate,
-        Catalog(ds.catalog[:1]),
-        ds.inventory,
-        ds.model,
-        search="grid",
-        method="GAU_ANALYTIC",
-        keep_pdf=True,
-        search_spacing=2000.0,
+    out = nll.location_samples(ds.catalog, ds.inventory, ds.model)
+    assert list(out) == ["event_id", "latitude", "longitude", "depth"]
+    events = {str(e.resource_id): e.preferred_origin() for e in located[0]}
+    assert list(out["event_id"].unique()) == list(events)
+    for name, samples in out.groupby("event_id"):
+        o = events[name]
+        assert 900 < len(samples) <= 1000
+        got = samples[["latitude", "longitude", "depth"]]
+        spread = got.std(ddof=0).to_numpy()
+        want = [
+            o[f"{c}_errors"].uncertainty for c in ("latitude", "longitude", "depth")
+        ]
+        np.testing.assert_allclose(spread, want, rtol=2e-3)
+        far = np.abs(got.mean().to_numpy() - [o.latitude, o.longitude, o.depth])
+        assert np.all(far < spread)
+    # the options and settings of locate, and the same samples again
+    some = dict(settings={"num_scatter": 50}, min_picks=33)
+    few = nll.location_samples(
+        ds.catalog[:1], ds.inventory, ds.model, settings={"num_scatter": 50}
     )
-    shape = (int(res["pdf"][:, 0].size),)
-    assert shape[0] > 1000
-    xs = np.unique(res["pdf"][:, 0])
-    ys = np.unique(res["pdf"][:, 1])
-    zs = np.unique(res["pdf"][:, 2])
-    grid = ((len(xs), len(ys), len(zs)), (xs[0], ys[0], zs[0]), (2000.0,) * 3)
-    pdf = nll.pdf_grid(res, 0, grid)
-    assert pdf.attrs["grid_type"] == "PROB_DENSITY" and pdf.shape == grid[0]
-    assert G.geometry(pdf) == (grid[1], grid[2], grid[0])
-    assert G.projection_of(pdf) is None
-    i = np.unravel_index(np.nanargmax(pdf.data), pdf.shape)
-    best = [float(pdf.get_array(d)[k]) for d, k in zip(pdf.dims, i, strict=True)]
-    np.testing.assert_allclose(best, res["hypocenter"][0], atol=1e-9)
-    with pytest.raises(ValueError, match="no grid-search pdf"):
-        nll.pdf_grid(res, 1, grid)
-    # ln pdf normalized to unit integral (per m^3)
-    dv = 2000.0**3
-    assert np.nansum(np.exp(pdf.data)) * dv == pytest.approx(1.0, rel=1e-9)
-    assert np.nanmax(np.exp(pdf.data)) == pytest.approx(res["prob_max"][0], rel=1e-9)
-    # in a frame
-    framed = nll.pdf_grid(res, 0, grid, projection=PROJECTION)
-    assert G.projection_of(framed) == PROJECTION
-    np.testing.assert_array_equal(framed.data, pdf.data)
+    assert 30 < len(few) <= 50
+    again = nll.location_samples(ds.catalog, ds.inventory, ds.model)
+    pd.testing.assert_frame_equal(out, again)
+    # none of an event that is not located, or that has no picks
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SeisWarning)
+        none = nll.location_samples(ds.catalog, ds.inventory, ds.model, **some)
+        empty = nll.location_samples(ds.catalog[:0], ds.inventory, ds.model)
+    for table in (none, empty):
+        assert len(table) == 0
+        pd.testing.assert_series_equal(table.dtypes, out.dtypes)
 
 
-def _scatter_checks(res, search_grid=None):
-    """Scatter samples carry the ln pdf of their cell (oct-tree leaf or
-    grid node) up to one offset, and lie inside the cell, spread over it."""
-    cells = res["pdf"][res["pdf_event"] == 0]
-    xyz = res["scatter"][res["scatter_event"] == 0]
-    ln = res["scatter_ln_pdf"][res["scatter_event"] == 0]
-    assert xyz.shape == (len(ln), 3) and len(ln) > 100
-    lo, hi = cells[:, :3] - cells[:, 3:6] / 2, cells[:, :3] + cells[:, 3:6] / 2
-    inside = np.all((xyz[:, None] >= lo - 1e-9) & (xyz[:, None] <= hi + 1e-9), axis=2)
-    assert inside.any(axis=1).all()
-    offsets = [ln[k] - cells[inside[k], 6].max() for k in range(len(ln))]
-    np.testing.assert_allclose(offsets, offsets[0], atol=1e-6)
-    # spread over the cells, not on their centres
-    centre = cells[inside.argmax(axis=1), :3]
-    assert np.abs(xyz - centre).max() > 0.2 * cells[:, 3:6].min()
-    return offsets[0]
-
-
-@pytest.mark.parametrize("search", ["octree", "grid"])
-def test_scatter_values(synthetic, search):
-    ds = synthetic
-    _, res = with_arrays(
-        nll.locate,
-        Catalog(ds.catalog[:1]),
-        ds.inventory,
-        ds.model,
-        search=search,
-        method="GAU_ANALYTIC",
-        n_samples=500,
-        keep_scatter=True,
-        keep_pdf=True,
-        search_spacing=2000.0,
-    )
-    offset = _scatter_checks(res)
-    if search == "grid":
-        assert offset == pytest.approx(0.0, abs=1e-9)  # normalized
-
-
-def test_defaults_come_from_rust():
-    assert nll.DEFAULTS["method"] == _nll.DEFAULTS["method"] == "EDT_OT_WT"
-    assert nll.DEFAULTS["octree"] == (10, 10, 5, 10.0, 20000, True)
+def test_settings_come_from_rust():
+    assert nll.SETTINGS["method"] == "EDT_OT_WT"
+    assert nll.SETTINGS["init_num_cells"] == (10, 10, 5)
     # the Rust values, lists frozen to tuples
-    for k, v in _nll.DEFAULTS.items():
-        assert nll.DEFAULTS[k] == Defaults({k: v})[k]
-    assert isinstance(nll.DEFAULTS, dict)
-    assert set(nll.STATUS.values()) == {"located", "rejected", "not_located", "invalid"}
-    assert nll.REASONS[0] == "none" and nll.IGNORE_REASONS[0] == "used"
-    assert "duplicate" in nll.DROP_REASONS.values()
+    for k, v in (_nll.DEFAULTS | _nll.GRID_DEFAULTS).items():
+        if k not in ("min_picks", "model_uncertainty", "vp_vs_ratio"):
+            assert nll.SETTINGS[k] == Defaults({k: v})[k]
 
 
 def test_invalid_arguments(synthetic):
     ds = synthetic
-    with pytest.raises(ValueError):
-        nll.locate(ds.catalog, ds.inventory, ds.model, method="L1")
-    with pytest.raises(ValueError):
-        nll.locate(ds.catalog, ds.inventory, ds.model, sigma_time=-1.0)
-    with pytest.raises(ValueError, match="solver"):
-        nll.locate(ds.catalog, ds.inventory, ds.model, solver="podvin")
+    for bad, match in [
+        ({"method": "L1"}, "method: "),
+        ({"solver": "podvin"}, "solver"),
+        ({"init_num_cells": (0, 1, 1)}, "init_num_cells"),
+        ({"grid_mode": "3D"}, "grid_mode"),  # (of travel_time_grids alone)
+        ({"nonsense": 1}, "nonsense"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            nll.locate(ds.catalog, ds.inventory, ds.model, settings=bad)
+    with pytest.raises(ValueError, match="corr_len"):
+        nll.travel_time_grids(ds.inventory, ds.model, settings={"corr_len": 1.0})
     with pytest.raises(TypeError):
         nll.locate(ds.catalog, ds.inventory, ds.model, nonsense=1)
-    # keywords of seis.test.reference.nonlinloc.locate name their replacement;
-    # names seis never released are plain unknown keywords
-    for old in ("margin_km", "max_depth_km"):
-        with pytest.raises(TypeError, match=f"argument '{old}'$"):
-            nll.locate(ds.catalog, ds.inventory, ds.model, **{old: 1})
-    for old, new in [
-        ("octtree", "octree"),
-        ("default_uncertainty", "pick_uncertainty"),
-    ]:
-        match = f"unexpected keyword argument '{old}': {new}"
-        with pytest.raises(TypeError, match=match):
-            nll.locate(ds.catalog, ds.inventory, ds.model, **{old: 1})
-    # the 6th octree value is the stop flag (NonLinLoc's scatter count is refused)
-    for bad in [(10, 10, 5, 0.01, 20000, 1), (10, 10, 5, 0.01, 20000, 1000), (1, 2)]:
-        with pytest.raises(TypeError, match="bool last"):
-            nll.locate(ds.catalog, ds.inventory, ds.model, octree=bad)
-    out = nll.locate(
-        ds.catalog[:1], ds.inventory, ds.model, octree=(4, 4, 2, 100.0, 500, np.True_)
-    )
-    assert out[0].preferred_origin() is not None
 
 
 def test_legacy_flag_changes_only_the_documented_values(synthetic):
-    """``legacy_nonlinloc`` reproduces the original's Vp/Vs estimate (pair 0
+    """``legacy.locate`` reproduces the original's Vp/Vs estimate (pair 0
     left out, ``B`` not squared); the location is unchanged."""
     ds = synthetic
     noisy = make_synthetic(pick_noise=0.05, seed=3)
     _, new = with_arrays(nll.locate, noisy.catalog, noisy.inventory, noisy.model)
-    _, old = with_arrays(
-        nll.locate, noisy.catalog, noisy.inventory, noisy.model, legacy_nonlinloc=True
-    )
+    _, old = with_arrays(nll.legacy.locate, noisy.catalog, noisy.inventory, noisy.model)
     np.testing.assert_array_equal(new["hypocenter"], old["hypocenter"])
     assert np.all(np.isfinite(new["vp_vs"])) and np.all(np.isfinite(old["vp_vs"]))
     assert np.any(new["vp_vs"] != old["vp_vs"])
@@ -1137,12 +1062,9 @@ def test_pick_uncertainty_default(synthetic):
     cat = to_catalog(ds.catalog[:1])
     for p in cat[0].picks:
         p.time_errors = QuantityError()
-    small = nll.locate(
-        cat, ds.inventory, ds.model, pick_uncertainty=0.01, gau2=False, sigma_time=0.0
-    )
-    large = nll.locate(
-        cat, ds.inventory, ds.model, pick_uncertainty=0.2, gau2=False, sigma_time=0.0
-    )
+    kw = dict(model_uncertainty=False, settings={"sigma_time": 0.0})
+    small = nll.locate(cat, ds.inventory, ds.model, pick_uncertainty=0.01, **kw)
+    large = nll.locate(cat, ds.inventory, ds.model, pick_uncertainty=0.2, **kw)
     a = (
         small[0]
         .preferred_origin()
@@ -1156,24 +1078,29 @@ def test_pick_uncertainty_default(synthetic):
     assert b > 5 * a
 
 
-def test_sigma_time_is_refused_where_gau2_replaces_it(synthetic):
-    """``sigma_time`` changed nothing by default, as ``gau2`` replaces it in the
-    EDT methods. Giving it there is an error, before the catalog is read;
-    it counts with ``gau2=False`` and in ``GAU_ANALYTIC``."""
+def test_sigma_time_is_refused_beside_model_uncertainty(synthetic):
+    """``model_uncertainty`` replaces ``sigma_time`` in the EDT methods, so giving
+    it there is an error, before the catalog is read; it counts with
+    ``model_uncertainty=False`` and in ``GAU_ANALYTIC``."""
     ds = synthetic
-    match = "sigma_time: must be left out while gau2 is on.*got 0.5"
-    for kw in ({}, {"gau2": (0.05, 0.1, 2.0)}, {"method": "EDT"}):
-        with pytest.raises(ValueError, match=match):
-            nll.locate(Unreadable(), ds.inventory, ds.model, sigma_time=0.5, **kw)
-    with pytest.raises(ValueError, match=match):
-        nll.locate_arrays([], [], [], [], [0], [], None, sigma_time=0.5)
+    for kw in ({}, {"method": "EDT"}):
+        with pytest.raises(ValueError, match=r"sigma_time.*model_uncertainty"):
+            nll.locate(
+                Unreadable(), ds.inventory, ds.model, settings={"sigma_time": 0.5, **kw}
+            )
 
-    def error(**kw):
-        out = nll.locate(ds.catalog[:1], ds.inventory, ds.model, **kw)
+    def error(sigma_time, settings, **kw):
+        settings = {"sigma_time": sigma_time, **settings}
+        out = nll.locate(
+            ds.catalog[:1], ds.inventory, ds.model, settings=settings, **kw
+        )
         return out[0].preferred_origin().depth_errors.uncertainty
 
-    for kw in ({"gau2": False}, {"method": "GAU_ANALYTIC"}):
-        assert error(sigma_time=0.5, **kw) > 2 * error(sigma_time=0.05, **kw)
+    for settings, kw in (
+        ({}, {"model_uncertainty": False}),
+        ({"method": "GAU_ANALYTIC"}, {}),
+    ):
+        assert error(0.5, settings, **kw) > 2 * error(0.05, settings, **kw)
 
 
 def test_picks_at_the_same_time_in_any_order():
@@ -1203,12 +1130,13 @@ def test_station_frame_dataframe():
     """Station DataFrames with elevation in m and burial depth in m."""
     sta = stations()
     assert isinstance(sta, pd.DataFrame)
-    g = nll.travel_time_angle_grids(
+    g = nll.travel_time_grids(
         sta.assign(depth=[100.0] + [0.0] * 7),
         MODEL,
         labels=["XX_S00_--"],
         phases=["P"],
         max_depth=5000.0,
+        angles=True,
     )
     assert g[0].attrs["source"][2] == pytest.approx(-200.0)
     assert math.isfinite(G.travel_time(g, 0.0, 0.0, 3000.0))
@@ -1237,15 +1165,16 @@ def test_parameters_are_checked_before_the_catalog(synthetic):
     when read)."""
     ds = synthetic
     bad = [
-        {"sigma_time": -1.0},
-        {"method": "L1"},
-        {"octree": (0, 1, 1, 0.1, 10, True)},
+        {"model_uncertainty": (-1.0, 0.0, 1.0)},
+        {"min_picks": -1},
+        {"settings": {"method": "L1"}},
+        {"settings": {"max_num_nodes": -1}},
         {"pick_uncertainty": 0.0},
         {"search_spacing": math.nan},
         {"grid_spacing": -1.0},
         {"margin": -1.0},
         {"max_depth": math.inf},
-        {"search_grid": ([0, 1, 1], [0.0] * 3, [1.0] * 3)},
+        {"settings": {"search_grid": ([0, 1, 1], [0.0] * 3, [1.0] * 3)}},
         {"projection": "TRANS NONSENSE"},
     ]
     for kwargs in bad:
@@ -1289,19 +1218,14 @@ def test_networks_across_the_antimeridian():
 def test_s_times_from_p_grids_with_vp_vs_ratio(synthetic):
     """``vp_vs_ratio`` (NLLoc's ``LOCMETH`` ``VpVsRatio``): S picks take the
     P grids' times times the ratio, and the P take-off angles; without it,
-    S picks without S grids are dropped, with a warning counting them."""
+    S picks without S grids are dropped."""
     grids = small_grids()
     p_only = grids.select(phase="P")
     truth = (2000.0, -1500.0, 6000.0)
     picks = pick_arrays(grids, [truth], [500.0])
-    with pytest.warns(PickSkippedWarning, match=r"8 pick\(s\).*no_grid \(S 8\)"):
-        off = nll.locate_arrays(**picks, grids=p_only, search_grid=SEARCH)
+    off = locate_arrays(**picks, grids=p_only)
     assert list(off["status"]) == [0] and len(off["dropped_pick"]) == 8
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        on = nll.locate_arrays(
-            **picks, grids=p_only, search_grid=SEARCH, vp_vs_ratio=1.75
-        )
+    on = locate_arrays(**picks, grids=p_only, vp_vs_ratio=1.75)
     assert len(on["dropped_pick"]) == 0 and on["used_phase_count"][0] == 16
     phase = np.array(picks["phase"])[on["arrival_pick"]]
     station = np.array(picks["station"])[on["arrival_pick"]]
@@ -1312,15 +1236,12 @@ def test_s_times_from_p_grids_with_vp_vs_ratio(synthetic):
         for key in ("arrival_takeoff_angle", "arrival_ray_azimuth"):
             assert on[key][s] == on[key][p]
     # the model's vp/vs is 1.75: the location with its S grids
-    both = nll.locate_arrays(**picks, grids=grids, search_grid=SEARCH)
+    both = locate_arrays(**picks, grids=grids, search_grid=SEARCH)
     np.testing.assert_allclose(on["hypocenter"], both["hypocenter"], atol=0.01)
     assert on["rms"][0] == pytest.approx(both["rms"][0], rel=1e-3)
-    assert nll.DEFAULTS["vp_vs_ratio"] is None
     for bad in (0.0, -1.0, math.nan, "x"):
         with pytest.raises(ValueError, match="vp_vs_ratio"):
-            nll.locate_arrays(
-                **picks, grids=p_only, search_grid=SEARCH, vp_vs_ratio=bad
-            )
+            locate_arrays(**picks, grids=p_only, search_grid=SEARCH, vp_vs_ratio=bad)
 
 
 def test_locate_with_vp_vs_ratio_computes_p_grids_only(synthetic):
@@ -1341,45 +1262,34 @@ def test_locate_with_vp_vs_ratio_computes_p_grids_only(synthetic):
     )
     assert plain is not None
     np.testing.assert_allclose(res["hypocenter"], plain["hypocenter"], atol=0.3)
-    seen = []
-    real = nll.core._locate
-
-    def spy(*args, **kw):
-        seen.extend(g.attrs["phase"] for g, _ in args[5])
-        return real(*args, **kw)
-
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(nll.core, "_locate", spy)
+        seen = {}
+        patch.setattr(
+            _nll,
+            "locate",
+            lambda *a, _real=_nll.locate, **kw: seen.update(kw) or _real(*a, **kw),
+        )
         nll.locate(
             synthetic.catalog, synthetic.inventory, synthetic.model, vp_vs_ratio=1.7
         )
-    assert set(seen) == {"P"}
+    assert set(seen["grid_phase"]) == {"P"}
 
 
-def test_dropped_pick_warnings_of_locate_arrays():
-    """One warning per kind and call, counting the dropped picks by reason
-    and phase; duplicates have their own kind."""
-    grids = small_grids()
-    picks = pick_arrays(grids, [(2000.0, -1500.0, 6000.0)], [500.0])
-    n = len(picks["station"])
-    picks["station"] = [*picks["station"], picks["station"][0], *["NONE"] * 3]
-    # a Series not indexed from 0: phases are read by position
-    phases = [*picks["phase"], picks["phase"][0], "P", "$", ""]
-    picks["phase"] = pd.Series(phases, index=range(100, 100 + n + 4))
-    picks["time"] = np.append(picks["time"], [500.0, 501.0, 502.0, 503.0])
-    picks["error"] = np.append(picks["error"], [0.05] * 4)
-    picks["offsets"] = np.array([0, n + 4])
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        nll.locate_arrays(**picks, grids=grids, search_grid=SEARCH)
-    messages = {type(w.message): str(w.message) for w in caught}
-    assert len(caught) == 2
-    assert messages[DuplicatePickWarning] == (
-        "1 pick(s) left out of the location: duplicate (P 1)"
-    )
-    assert messages[PickSkippedWarning] == (
-        "3 pick(s) left out of the location: no_grid (P 1, '' 1), dollar_phase ($ 1)"
-    )
+def test_a_model_without_s_velocities_takes_a_ratio(synthetic, tmp_path):
+    """A table or a file with P velocities alone locates as with S velocities by
+    the same ratio."""
+    ds = synthetic
+    p_only = ds.model.drop(columns="vs")
+    path = tmp_path / "model.csv"
+    p_only.to_csv(path, index=False)
+    kw = dict(vp_vs_ratio=1.75, grid_spacing=1000.0)
+    want = nll.locate(ds.catalog[:1], ds.inventory, ds.model, **kw)
+    for model in (p_only, path):
+        got = nll.locate(ds.catalog[:1], ds.inventory, model, **kw)
+        a, b = got[0].preferred_origin(), want[0].preferred_origin()
+        assert (a.time, a.latitude, a.depth) == (b.time, b.latitude, b.depth)
+        with pytest.raises(ValueError, match="vp_vs_ratio"):
+            nll.locate(ds.catalog[:1], ds.inventory, model)
 
 
 def test_max_distance_is_the_last_distance_node():

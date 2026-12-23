@@ -166,10 +166,11 @@ def test_cite_changes_nothing_but_the_mark():
 
 def test_marked_objects_pickle_and_keep_their_signatures():
     import seis.locate.nonlinloc as nll
+    from seis import taup
 
     assert pickle.loads(pickle.dumps(nll.locate)) is nll.locate
-    assert not hasattr(nll.locate, "__wrapped__")
-    assert "solver" in inspect.signature(nll.locate).parameters
+    assert "min_picks" in inspect.signature(nll.locate).parameters
+    assert not hasattr(taup.travel_times, "__wrapped__")
     spool = seis.Spool([])
     assert type(pickle.loads(pickle.dumps(spool))) is seis.Spool
 

@@ -295,8 +295,3 @@ def test_stations_without_an_elevation_are_at_sea_level(data, run):
         out = run(data, tables, sea.assign(elevation=sea["elevation"].mask(first)))
     assert len(w) == 1
     pd.testing.assert_frame_equal(out[columns], expected[columns])
-
-
-def test_nonlinloc_has_no_duplicates_to_handle(data):
-    with pytest.raises(TypeError, match="duplicates"):
-        nonlinloc.locate(data.catalog, data.inventory, data.model, duplicates="keep")

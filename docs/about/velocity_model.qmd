@@ -60,6 +60,10 @@ The uncertainties hold if the picks and the tops of the layers are right. `scrip
 - **Wrong tops are the danger**, and most often nothing warns of them. The first layer takes the blame: with its lower end 700 m too deep, its velocity came out 32 % too low in one case. Compare models with other tops.
 - **Real earths have structure in all directions**, and thousands of picks don't average it out: see [On real data](#on-real-data).
 
+## How it was made
+
+There is no original program that was ported: the Rust crate `seis-velocity` is written from the papers. VELEST states no licence, so its source was not opened, nor the translations of it that others published. Its user's guide was read, and its results on made-up picks. The random start models are tried in parallel, each with a random stream of its own, so results are identical for any number of threads. The crate's [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-velocity/PORTING.md) lists what differs from VELEST on purpose, with the tests.
+
 ## Validation
 
 - **SciPy's `least_squares`** gets all unknowns at once, travel times from the formulas of direct and head waves, and derivatives from differences. Started from seis's answer, it moves velocities, delays and hypocentres by less than 0.1 of their uncertainties, and the uncertainties agree to 2 %. Because of the edges the sum has several minima: started elsewhere, on 14 data sets of 12 earthquakes, SciPy ended between 0.04 lower and 0.54 higher than seis, in sums of about 300, with velocities up to 0.28 of an uncertainty away.
@@ -126,7 +130,7 @@ These are upper limits: the processor (Intel Core Ultra 9 290HX Plus, 24 threads
 
 ## Licence and attribution
 
-The function is seis's own code, GPL-3.0-only. VELEST, by W. L. Ellsworth, E. Kissling, U. Kradolfer, H. Maurer and others, states no licence. It is downloaded from ETH Zurich for the tests, run as a program of its own, and not distributed with seis. Its source was not opened, nor the translations of it that others published; its user's guide was read. If you use the function, cite @kissling1994, @crosson1976, @pavlis1980 and @tarantola1982.
+The function is seis's own code, GPL-3.0-only. VELEST, by W. L. Ellsworth, E. Kissling, U. Kradolfer, H. Maurer and others, states no licence. It is downloaded from ETH Zurich for the tests, run as a program of its own, and not distributed with seis. If you use the function, cite @kissling1994, @crosson1976, @pavlis1980 and @tarantola1982.
 
 ## Limits
 

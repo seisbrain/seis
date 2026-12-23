@@ -101,6 +101,8 @@ print(f"median depth error {depth_error(before):.0f} m, then {depth_error(after)
 
 : What you know, and how to say it {tbl-colwidths="[40,60]"}
 
+A tenth is narrow, as the start model has already located the earthquakes. [`invert_dispersion()`](surface.qmd) has 0.4 of Vs, for curves alone.
+
 You don't need uncertainties for the picks. What the model can't explain is found from the residuals and added to each pick's own uncertainty. Here the picks claim 0.02 s but were made with 0.05 s, so for P and S this much is added (s):
 
 ```{python}

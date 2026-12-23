@@ -130,6 +130,12 @@ This is the true error divided by the stated one. It would be 1 if the uncertain
 
 So start from more than one model, and take a sharp boundary that you know of as a top of a layer. The numbers are from `scripts/surface_inversion_errors.py`. In them P velocity and density follow Brocher's relations in the earth too; where they don't, the errors are larger: a wrong rule moved Vs by one to three standard deviations in the cases tried.
 
+## How it was made
+
+The Rust crate `seis-surface` holds the curves of a model and their derivatives. The equations of the waves in a layer are translated from `srfdis96`, and the flattening of a sphere from the three programs. The search for the modes and the derivatives are written from published methods, because the originals' ways miss modes and lose digits. Of the archive's other files, `srfinv96.f`, which `surf96` runs, was not opened: it holds code of Lawson and Hanson. The crate's [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-surface/PORTING.md) lists every difference with its test.
+
+The inversion and the measurement of curves are written in Python with numpy, from the papers. What `surf96` does was taken from the manual of Computer Programs in Seismology.
+
 ## Validation
 
 **Against theory.** The Rayleigh wave of a half-space, Love waves of a layer over a half-space and Rayleigh waves of an ocean over a half-space match their closed equations to 1e-10 or better. Every derivative matches differences of the velocities to 1e-6, for both waves, flat and spherical.

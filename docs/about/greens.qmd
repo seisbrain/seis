@@ -94,6 +94,10 @@ The largest error of the interpolation, midway between the distances of the grid
 
 Unfiltered, they are 1 to 22 % off, as the store also holds the frequencies above `max_frequency`. With stations at 0 to 600 m and sources at 4 to 14 km, each at depths of its own, the seismograms are within 0.8 % of those of each pair computed by itself. A model with a water layer is refused, as hspec96 has no fluid layers.
 
+## How it was made
+
+The store, its files and the choice of a grid for given pairs are Python (`seis.greens`); the whole-space engine and the seismograms are Rust (crate `seis-greens`), written from the equations. The traces of layered media come from ports of [hspec96](hspec96.qmd) and [QSEIS](qseis.qmd). The grid that `compute_for_pairs` chooses is the one that seis's ISOLA took for its moment tensors; both now use the same code.
+
 ## Validation
 
 - **Whole space against the closed form:** seismograms from a whole-space store at its nodes (`interpolation="nearest"`) match an independent implementation of Aki and Richards (2002, eqs. 4.23 and 4.29) to 1e-6 relative, for step sources of arbitrary moment tensors, forces and their sum, at arbitrary azimuths.
@@ -104,6 +108,17 @@ Unfiltered, they are 1 to 22 % off, as the store also holds the frequencies abov
 - **Resampling:** for a 1 s triangle source at nodes 1 km and 3 km from it, seismograms from a store at 100 Hz and 50 Hz, resampled to 50 Hz, match those of a 50 Hz store within 0.5 % of the peak; between nodes 2 m apart at 100 Hz and 10 Hz, the P arrival stays at its time. Other source durations and grids are not tested.
 - **Store round trip:** a store written and read back has the same `store_id` and gives identical seismograms.
 - **Thread counts:** results are bit-identical for any number of threads.
+
+## Licence and attribution
+
+`seis-greens` and `seis.greens` are seis's own code, GPL-3.0-only. The engines for layered media have licences and authors of their own: see the pages on [hspec96](hspec96.qmd) and [QSEIS](qseis.qmd).
+
+## Limits
+
+- The engines take a whole space or layers. A store of a 3D earth (`geometry="3d"`) can be kept, but no engine here computes one.
+- `seismograms` takes a store, not a model.
+- What an engine can't do, `compute_for_pairs` can't either: hspec96 has no fluid layers, and refuses very large requests. For 100 events at 5 to 10 km depth and 20 stations out to 60 km, a store up to 0.2 Hz takes 4 s; up to 1 Hz it is 20 times too large.
+- A store has more frequencies than `max_frequency`, and those are not exact between its nodes. Filter the seismograms to the band you asked for.
 
 ## References
 

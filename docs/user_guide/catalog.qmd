@@ -569,4 +569,21 @@ compared.groupby("plane_id")[["mechanism_angle", "instability"]].median().round(
 - **`instability`** says how close the plane is to failure in a stress, here given by hand; `seis.source.satsi.stress_tensor` [finds one](satsi.qmd) from mechanisms, and you pass its first result on. It is 1 for the plane that fails first and 0 for the one that fails last [@vavrycuk2014], the median over friction coefficients of 0.4 to 1. A fault with a low value slips in a stress that favours others, or the stress there is another one.
 - Events without a mechanism have NaN.
 
+## Coming from other programs {#coming-from}
+
+| Program | seis |
+|---|---|
+| SeismoStats: magnitudes rounded to bins before | any magnitudes; `magnitude_bin` groups them |
+| SeismoStats: the a-value from the centre of the lowest bin | from its lower edge, so it is smaller by half a bin times b |
+| CLUSTER2000: 2 days for `tau_min`, 0.99 for `p`, completeness 1.5 | `decluster_links(catalog, 1.5, tau_min=2 * 86400, p=0.99)`; the defaults are 1 day and 0.95 |
+| etas: days, kilometres and logarithms | seconds, metres and no logarithms; `p = 1 + omega`, `q = 1 + rho`, `alpha = a - rho * gamma` |
+| etas: limits for the parameters | none; a parameter that the catalog doesn't tell has a low `resolution` |
+| hypo_fault_imaging: 5 events for a plane, coordinates of a flat earth | `event_planes` with `min_events` 8; latitude, longitude and depth |
+| FaultNVC: every group of events, flat or not | `fault_planes`, which returns those that are flat and found again in most trials |
+| FaultNVC: three smallest numbers of events, `cluster_selection_epsilon` | one `min_events`; a larger one joins pieces |
+
+: Differences that change a script {tbl-colwidths="[45,55]"}
+
+Every difference is in [About catalog statistics](../about/catalog.qmd#differences-from-seismostats).
+
 ## References

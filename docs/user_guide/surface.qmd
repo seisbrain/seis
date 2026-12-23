@@ -342,6 +342,8 @@ for ink, muted, paper, colors in themes.values():
 
 : What you know, and how to say it {tbl-colwidths="[45,55]"}
 
+The default of 0.4 is wide, as the curves may be all that you have. [`invert_velocity_model()`](velocity_model.qmd) has 0.1: its start model has already located the earthquakes.
+
 ## Check the result
 
 Before you trust a model of `invert_dispersion()`:

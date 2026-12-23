@@ -70,7 +70,7 @@ pub const ENERGY_STATUS: [(i64, &str); 6] = [
 ];
 
 /// Status codes of a fit (0 is success).
-pub const STATUS: [(i64, &str); 8] = [
+pub const STATUS: [(i64, &str); 7] = [
     (0, "fitted"),
     (1, "fewer than 4 usable frequencies"),
     (
@@ -84,7 +84,6 @@ pub const STATUS: [(i64, &str); 8] = [
         6,
         "invalid distance, velocity, density or radiation pattern",
     ),
-    (7, "t* at a bound of its search"),
 ];
 
 /// The wave of the spectra.
@@ -349,6 +348,9 @@ pub struct Fit {
     pub fc: Bounded,
     /// Attenuation t* (s).
     pub t_star: Bounded,
+    /// Whether a free t* is at a bound of its search: the spectrum asks for
+    /// less (or more) attenuation, and fc makes up for it.
+    pub t_star_at_bound: bool,
     /// Weighted RMS misfit (magnitude units).
     pub misfit: f64,
     /// Seismic moment (N·m).
@@ -377,6 +379,7 @@ impl Fit {
             mw: Bounded::NAN,
             fc: Bounded::NAN,
             t_star: Bounded::NAN,
+            t_star_at_bound: false,
             misfit: f64::NAN,
             m0: Bounded::NAN,
             radius: Bounded::NAN,
@@ -776,12 +779,11 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
     let fc_free = fc_lo < fc_hi;
     let (ts_lo, ts_hi) = bounds[2];
     let near = |bound: f64| (ts - bound).abs() <= 1e-8 + 1e-4 * bound;
+    let t_star_at_bound = ts_lo < ts_hi && (near(ts_lo) || near(ts_hi));
     let status = if fc_free && (fc - fc_lo).abs() <= 1e-8 + 0.1 * fc_lo {
         3
     } else if fc_free && (fc - fc_hi).abs() <= 1e-8 + 1e-4 * fc_hi {
         4
-    } else if ts_lo < ts_hi && (near(ts_lo) || near(ts_hi)) {
-        7
     } else if p.max_misfit.is_some_and(|m| opt.misfit > m) {
         5
     } else {
@@ -867,6 +869,7 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
             lower: e_ts,
             upper: e_ts,
         },
+        t_star_at_bound,
         misfit: opt.misfit,
         m0: Bounded::new(m0, m0_lo, m0_hi),
         radius: Bounded::new(radius, r_lo, r_hi),
@@ -1539,24 +1542,6 @@ mod tests {
             ..FitParams::default()
         };
         assert_eq!(fit_spectra(&inputs(&c), &p).unwrap()[4].status, 4);
-        // t* (0.02 s) beyond a bound: a fit at the edge of its search, whose
-        // corner frequency makes up for it.
-        for p in [
-            FitParams {
-                t_star_min: 0.03,
-                ..FitParams::default()
-            },
-            FitParams {
-                t_star_max: 0.01,
-                ..FitParams::default()
-            },
-        ] {
-            assert_eq!(fit_spectra(&inputs(&c), &p).unwrap()[5].status, 7);
-        }
-        assert_eq!(
-            fit_spectra(&inputs(&c), &FitParams::default()).unwrap()[5].status,
-            0
-        );
         // Boatwright spreading, P waves and an energy band.
         let p = FitParams {
             geometric_spreading: SpreadingModel::Boatwright,
@@ -1596,6 +1581,31 @@ mod tests {
         let fit = fit_spectra(&inputs(&c), &p).unwrap()[3];
         assert!(fit.energy.is_nan() && fit.mw.value.is_finite());
         assert_eq!(fit.energy_status, 4);
+    }
+
+    /// A free t* at a bound is marked and leaves the status alone; a fixed
+    /// one is at none, nor is that of a fit without values.
+    #[test]
+    fn t_star_at_a_bound_is_marked() {
+        let mut c = case(2.0, 3.0, 0.02, 10_000.0, 2);
+        c.r[1] = f64::NAN;
+        let fit = |t_star_min, t_star_max, max_misfit| {
+            let p = FitParams {
+                t_star_min,
+                t_star_max,
+                max_misfit,
+                ..FitParams::default()
+            };
+            let fits = fit_spectra(&inputs(&c), &p).unwrap();
+            assert_eq!((fits[1].status, fits[1].t_star_at_bound), (6, false));
+            (fits[0].status, fits[0].t_star_at_bound)
+        };
+        assert_eq!(fit(0.001, 0.25, None), (0, false));
+        assert_eq!(fit(0.03, 0.25, None), (0, true));
+        assert_eq!(fit(0.001, 0.01, None), (0, true));
+        assert_eq!(fit(0.001, 0.01, Some(1e-30)), (5, true));
+        assert_eq!(fit(0.02, 0.02, None), (0, false));
+        assert_eq!(fit(0.01, 0.01, None), (0, false));
     }
 
     /// A limit of the energy band that is a frequency of the grid keeps it

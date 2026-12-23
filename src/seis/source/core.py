@@ -1599,8 +1599,8 @@ def fit_spectra(
         Bounds of t* (s, default 0.001 and 0.25). Equal bounds fix t* (for
         example from a regional Q, or 0 for no attenuation, with an
         infinite Q): the fit then has one parameter fewer, and t* and Q
-        have no uncertainty. A fit with t* at one of two other bounds has
-        status 7.
+        have no uncertainty. ``t_star_at_bound`` marks fits with t* at one of
+        two other bounds.
     fc_min, fc_max : float, optional
         Bounds of fc (Hz; default a decade below and above the starting
         value, SourceSpec's frequency of the first maximum of the weight).
@@ -1635,7 +1635,8 @@ def fit_spectra(
         ``station``, ``location``, ``channel``, ``phase``, ``distance``
         (m), ``azimuth`` (degrees clockwise from north, source to station),
         ``travel_time`` (s), ``snr``,
-        ``status`` (`STATUS`), ``n_frequencies``, and each of ``mw``,
+        ``status`` (`STATUS`), ``n_frequencies``, ``t_star_at_bound`` (bool,
+        see the notes), and each of ``mw``,
         ``fc`` (Hz), ``t_star`` (s), ``m0`` (N·m), ``radius`` (m),
         ``stress_drop`` (Pa), ``quality_factor`` and ``apparent_stress``
         (Pa) with ``<name>_lower`` and ``<name>_upper`` (distances to the
@@ -1695,6 +1696,13 @@ def fit_spectra(
     $\Phi = \tfrac{2}{\pi} [\arctan x - x / (1 + x^2)]$ with $x = f_2 / f_c$
     (Lancieri et al., 2012, eq. 4); for another shape, a regularized
     incomplete beta function (see the about-note on `seis.source`).
+
+    ``t_star_at_bound`` is True where t* is at ``t_star_min`` (or
+    ``t_star_max``): the spectrum asks for less (or more) attenuation than
+    that, and fc and the stress drop make up for it. Such a fit keeps its
+    status and counts in the averages. On real records it is mostly a property
+    of the station, its site or its response. It is False for a fixed t* and
+    for a fit without values.
 
     Examples
     --------
@@ -1791,8 +1799,8 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     Event source parameters: the averages of the station fits, as
     SourceSpec's weighted means.
 
-    Fits with status 0 count, so none with fc or t* at a bound of its
-    search. For each parameter, outliers beyond
+    Fits with status 0 count, also those with t* at a bound of its search
+    (``t_star_at_bound``). For each parameter, outliers beyond
     ``n_iqr`` interquartile ranges from the quartiles are left out; the
     rest are averaged with weights $1 / W^2$ ($W$ the width of each fit's
     one-sigma interval, in log10 for parameters averaged in log10), or

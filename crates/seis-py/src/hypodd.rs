@@ -526,6 +526,8 @@ fn relocation<'py>(
     .into_dict();
     selection.set_item("station_distance", detail.station_distance)?;
     out.put_value("selection", selection)?;
+    let rows: Vec<i64> = detail.cc_rows.iter().map(|&k| k as i64).collect();
+    out.put("cc_rows", rows)?;
     Ok(out.into_dict())
 }
 
@@ -546,7 +548,7 @@ fn relocation<'py>(
 /// (see :func:`check_params`). Returns a dict of tables (dicts of
 /// columns): ``events`` (one row per input event; see ``seis.locate.hypodd.STATUS``),
 /// ``clusters``, ``stations``, ``residuals``, ``iterations``, and the
-/// ``selection`` counts.
+/// ``selection`` counts; and ``cc_rows``, the rows of ``cross_dt`` used.
 #[pyfunction]
 #[pyo3(signature = (
     events, stations, model_top, model_vp, model_vs, *, catalog_dt=None, cross_dt=None,

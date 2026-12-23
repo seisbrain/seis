@@ -20,6 +20,7 @@ from seis.core._checks import require_columns
 from seis.core._keys import id_strings
 from seis.core._params import Defaults, reject_unknown
 from seis.core._relative import (
+    METRES_PER_DEGREE,
     check_differential_times,
     check_sign,
     dt_events,
@@ -858,18 +859,64 @@ def _rxcor(dts: pd.DataFrame) -> np.ndarray:
     return rxcor
 
 
+#: The keywords that select the differential times before the relocation.
+_SELECTING = (
+    "min_cc",
+    "max_pair_station_distance",
+    "min_pair_cc",
+    "min_cc_keep",
+    "min_good",
+    "p_only",
+)
+
+
+def _counting(arrays: Mapping, projection: Projection | None, settings: Mapping):
+    """
+    Which differential times of ``arrays`` the relocation takes (the crate's
+    ``select_pairs``): with ``p_only`` those of P, with an rxcor of at least
+    ``min_cc_keep``, of the pairs with ``min_good`` good ones among them (at
+    least ``min_cc``, and a station within ``max_pair_station_distance`` m) and
+    a mean rxcor, of all times given, of at least ``min_pair_cc``. The distance
+    from the middle of the pair is on the plane of the ``projection`` or, without
+    one, on a flat earth.
+    """
+    event_1, event_2, station = (arrays[k] for k in ("event_1", "event_2", "station"))
+    is_s, rxcor = arrays["phase"] == PHASE_CODES["S"], arrays["cc"]
+    events = arrays["latitude"], arrays["longitude"]
+    stations = arrays["station_latitude"], arrays["station_longitude"]
+    if projection is not None:
+        events, stations = projection.to_xy(*events), projection.to_xy(*stations)
+    kept = rxcor >= settings["min_cc_keep"]
+    if settings["p_only"]:
+        kept &= ~is_s
+    middle = ((values[event_1] + values[event_2]) / 2 for values in events)
+    x, y = (s[station] - m for s, m in zip(stations, middle, strict=True))
+    if projection is None:  # (degrees north and east)
+        between = stations[0][station] - x / 2
+        x = x * METRES_PER_DEGREE
+        y = y * np.cos(np.radians(between)) * METRES_PER_DEGREE
+    distance = np.hypot(x, y)
+    good = kept & (rxcor >= settings["min_cc"])
+    good &= distance <= settings["max_pair_station_distance"]
+    pair, _ = pd.factorize(event_1 * len(events[0]) + event_2)
+    mean = np.bincount(pair, rxcor) / np.bincount(pair)
+    chosen = np.bincount(pair, good) >= settings["min_good"]
+    chosen &= mean >= settings["min_pair_cc"]
+    return kept & chosen[pair]
+
+
 def _inputs(
     events: pd.DataFrame,
     stations: StationsLike,
     dts: pd.DataFrame,
     tdifmax: float,
-    p_only: bool,
 ):
     """
     Arrays for `relocate_arrays()` from the three tables. Column-wise
     numpy and pandas work, with strings built only for distinct values:
     memory proportional to the number of differential times, nothing of
-    size events x stations.
+    size events x stations. The last result tells which differential times
+    are of kind ``"cc"``.
     """
     require_columns(
         events, ("event_id", "time", "latitude", "longitude", "depth"), "events"
@@ -959,18 +1006,6 @@ def _inputs(
         )
     keep = known & (station >= 0)
     keep[large] = False
-    cc = keep & (dts["kind"] == "cc").to_numpy()
-    if p_only:
-        cc &= ~is_s
-    check_sign(
-        (lat[rows], lon[rows], depth[rows]),
-        (coords[st_rows, 0], coords[st_rows, 1], -coords[st_rows, 2]),
-        event_1[cc],
-        event_2[cc],
-        station[cc],
-        is_s[cc],
-        dt[cc],
-    )
     stas = first.iloc[st_rows][list(_STATION_COLUMNS)].reset_index(drop=True)
     arrays = dict(
         time=t[rows],
@@ -987,7 +1022,7 @@ def _inputs(
         dt=dt[keep],
         cc=rxcor[keep],
     )
-    return ids, ns, rows, arrays, stas
+    return ids, ns, rows, arrays, stas, (dts["kind"] == "cc").to_numpy()[keep]
 
 
 def _location_grids(grids) -> dict[str, dict[str, dict[str, Patch]]]:
@@ -1466,18 +1501,18 @@ def relocate_tables(
             "catalog use seis.locate.growclust.relocate"
         )
     velocity_model, config = _checked(options, velocity_model, grids, projection)
+    projection = as_projection(projection)
     _check_sizes(
         len(events),
         len(stations) if isinstance(stations, pd.DataFrame) else None,
         len(differential_times),
         config,
     )
-    ids, ns, rows, arrays, stas = _inputs(
+    ids, ns, rows, arrays, stas, is_cc = _inputs(
         events,
         stations,
         differential_times,
         DEFAULTS["tdifmax"] if tdifmax is None else tdifmax,
-        DEFAULTS.value("p_only", options.get("p_only")),
     )
     if grids is not None:
         unique, p_idx, s_idx, projection = _station_grids(
@@ -1518,6 +1553,19 @@ def relocate_tables(
             **arrays, tables=tables, projection=projection, **config
         )
         top = 0.0 - datum  # the tables' top, m below sea level (no -0)
+    selecting = {k: DEFAULTS.value(k, options.get(k)) for k in _SELECTING}
+    counts = is_cc & _counting(arrays, projection, selecting)
+    check_sign(
+        (arrays["latitude"], arrays["longitude"], arrays["depth"]),
+        (
+            arrays["station_latitude"],
+            arrays["station_longitude"],
+            -arrays["station_elevation"],
+        ),
+        *(arrays[k][counts] for k in ("event_1", "event_2", "station")),
+        arrays["phase"][counts] == PHASE_CODES["S"],
+        arrays["dt"][counts],
+    )
     if results["warnings"]:
         _warn.warn(OutsideModelWarning, "GrowClust: " + "; ".join(results["warnings"]))
     used = np.union1d(arrays["event_1"], arrays["event_2"])

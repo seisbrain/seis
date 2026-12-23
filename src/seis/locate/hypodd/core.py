@@ -352,7 +352,8 @@ def relocate_arrays(
         otherwise)), ``stations`` (residuals per station),
         ``residuals`` (per differential time of the last iteration, with ``input_row``
         the row of its input table and ``kind`` 1 to 4 for cc P, cc S, ct P and ct S),
-        ``iterations`` (the iteration log) and ``selection``, counts of the data
+        ``iterations`` (the iteration log), ``cc_rows`` (the rows of ``cross_dt`` that
+        the relocation takes) and ``selection``, counts of the data
         selection: ``stations_used`` (stations within ``max_centroid_distance`` of the
         centroid), ``ct_read``, ``cc_read`` (rows given), ``ct_kept``, ``cc_kept``
         (observations used), and the observations dropped: ``station_distance``
@@ -871,21 +872,6 @@ def _run(
         )
     data, dropped = differential_time_columns(table, inputs)
     dropped.warn()
-    if "cc" in data:
-        cc, at, to = data["cc"], inputs.events, inputs.stations
-        phases = DEFAULTS.value("phases", opt["phases"])
-        counts = np.isin(cc["phase"], ["PS".index(p) for p in phases])
-        counts &= (cc["weight"] > 0) & np.isfinite(cc["dt"])
-        cc = {k: v[counts] for k, v in cc.items()}
-        check_sign(
-            (at["latitude"], at["longitude"], at["depth"]),
-            (to["latitude"], to["longitude"], -to["elevation"]),
-            cc["event_1"],
-            cc["event_2"],
-            cc["station"],
-            cc["phase"] == 1,
-            cc["dt"],
-        )
     hypodd_options: dict[str, Any] = {k: opt[k] for k in _HYPODD_KEYWORDS}
     hypodd_options["solver"] = solver
     result = relocate_arrays(
@@ -896,6 +882,18 @@ def _run(
         cross_dt=data.get("cc"),
         **hypodd_options,
     )
+    if "cc" in data:
+        cc = {k: v[result["cc_rows"]] for k, v in data["cc"].items()}
+        at, to = inputs.events, inputs.stations
+        check_sign(
+            (at["latitude"], at["longitude"], at["depth"]),
+            (to["latitude"], to["longitude"], -to["elevation"]),
+            cc["event_1"],
+            cc["event_2"],
+            cc["station"],
+            cc["phase"] == 1,
+            cc["dt"],
+        )
     _warn_unlinked(result)
     frame = _origin_frame(inputs, result)
     frame.attrs["selection"] = {k: int(v) for k, v in result["selection"].items()}

@@ -658,6 +658,10 @@ pub struct SelectionDetail {
     /// weight and, for cross-correlation data, a known origin time
     /// correction.
     pub station_distance: usize,
+    /// Rows of the cross-correlation data that the relocation takes: those
+    /// kept, of the clusters to relocate, that have a weight in an iteration
+    /// set before one with a cutoff removes them.
+    pub cc_rows: Vec<usize>,
 }
 
 /// Result of [`relocate`].
@@ -1038,6 +1042,30 @@ pub fn relocate_counted(
         .enumerate()
         .filter(|(c, _)| out.clusters.status[*c] == cluster_status::RELOCATED)
         .collect();
+    // The first set that weights or removes a time decides (`weigh`).
+    let counts = |o: &Obs| {
+        for set in config.iterations.iter().filter(|s| s.niter > 0) {
+            let w = if o.phase == Phase::P {
+                set.wt_ccp
+            } else {
+                set.wt_ccs
+            } * o.weight;
+            if set.has_cutoff() {
+                return w >= MIN_DATA_WEIGHT;
+            }
+            if w != 0.0 {
+                return true;
+            }
+        }
+        false
+    };
+    detail.cc_rows = todo
+        .iter()
+        .flat_map(|(_, obs)| obs)
+        .filter(|o| o.cc && counts(o))
+        .map(|o| o.input_row)
+        .collect();
+    detail.cc_rows.sort_unstable();
     if config.solver == Solver::Svd
         && let Some((c, _)) = todo
             .iter()
@@ -2941,7 +2969,25 @@ mod tests {
         assert_eq!(detail.station_distance, ct.len() + cc.len());
         assert_eq!(r.selection.ct_kept + r.selection.cc_kept, 0);
         cfg.max_dist = -1.0;
-        assert_eq!(counted(&cfg).1, SelectionDetail::default());
+        let (_, detail) = counted(&cfg);
+        assert_eq!(detail.station_distance, 0);
+        assert_eq!(detail.cc_rows, (0..cc.len()).collect::<Vec<_>>());
+        // S data without a weight in any set do not count.
+        let mut only_p = cfg.clone();
+        for set in &mut only_p.iterations {
+            set.wt_ccs = 0.0;
+        }
+        let p: Vec<usize> = (0..cc.len()).filter(|&k| cc.phase[k] == 0).collect();
+        assert_eq!(counted(&only_p).1.cc_rows, p);
+        // Given a weight in the last set, they do, unless a cutoff in a set
+        // before has removed them.
+        only_p.iterations = vec![only_p.iterations[0]; 2];
+        only_p.iterations[1].wt_ccs = 0.5;
+        assert_eq!(counted(&only_p).1.cc_rows.len(), cc.len());
+        only_p.iterations[0].wd_cc = 1e3;
+        let (r, detail) = counted(&only_p);
+        assert_eq!(detail.cc_rows, p);
+        assert!(!r.residuals.kind.contains(&2));
         // A row of unknown origin time correction is not counted: it is
         // unusable at any distance.
         let mut unknown = cc.clone();

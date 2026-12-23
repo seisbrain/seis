@@ -16,6 +16,9 @@ import seis.locate.growclust as grow
 import seis.locate.hypodd as hdd
 import seis.warnings as sw
 from seis import examples, locate
+from seis.core import _relative as relative
+from seis.core.proj import Projection
+from seis.core.stations import channel_table
 
 PROGRAMS = [hdd, grow]
 #: GrowClust's limits for starting locations some 2 km off.
@@ -73,6 +76,24 @@ class TestSign:
             count = f"the {len(dt)} cross-correlation"
             assert told[sw.DifferentialTimeSignWarning].startswith(count)
 
+    def test_only_times_that_count_are_judged(self, program, dataset, cc_times):
+        """GrowClust drops an rxcor below min_cc_keep, HypoDD a weight below
+        1e-5: such times neither warn nor hide those that count."""
+        out = {"weight": 5e-6} if program is hdd else {"cc": 0.3}
+        kw = {} if program is hdd else {"min_cc_keep": 0.5}
+        reverse = cc_times.assign(dt=-cc_times["dt"])
+        few = np.arange(len(cc_times)) % 4 == 0
+        for used, dropped, warns in (
+            (cc_times[few], reverse[~few].assign(**out), False),
+            (reverse[few], cc_times[~few].assign(**out), True),
+        ):
+            dt = pd.concat([used, dropped], ignore_index=True)
+            _, told = run(program, dataset, dt, **kw)
+            assert (sw.DifferentialTimeSignWarning in told) == warns
+            if warns:
+                message = told[sw.DifferentialTimeSignWarning]
+                assert message.startswith(f"the {few.sum()} cross-correlation")
+
     def test_good_times_are_quiet(self, program, dataset, cc_times):
         """Origin times that are off by seconds change no sign, nor does a
         program say so of the catalog's own times."""
@@ -94,6 +115,96 @@ class TestSign:
         catalog = dataset.catalog.replace(origins=origins)
         _, told = run(program, dataset, cc_times, catalog)
         assert sw.DifferentialTimeSignWarning not in told
+
+
+@pytest.mark.parametrize("rule", ["min_good", "min_pair_cc"])
+def test_pairs_that_growclust_drops_are_not_judged(dataset, cc_times, rule):
+    """Pairs with too few good times, or a mean rxcor that is too low."""
+    pair = cc_times["event_id_1"] + cc_times["event_id_2"]
+    dropped = pair.isin(pair.unique()[::2])
+    if rule == "min_good":  # (6 of the 12 stations, both phases)
+        first = cc_times.groupby(pair).cumcount() < 8
+        dt, kw = cc_times[~dropped | first], {"min_good": 9}
+    else:
+        dt, kw = cc_times.assign(cc=np.where(dropped, 0.7, 0.9)), {"min_pair_cc": 0.8}
+    dropped = dropped[dt.index]
+    n = f"the {(~dropped).sum()} cross-correlation"
+    for wrong, warns in ((dropped, False), (~dropped, True)):
+        told = run(
+            grow, dataset, dt.assign(dt=np.where(wrong, -dt["dt"], dt["dt"])), **kw
+        )[1]
+        assert (sw.DifferentialTimeSignWarning in told) == warns
+        assert not warns or told[sw.DifferentialTimeSignWarning].startswith(n)
+
+
+def test_growclust_measures_on_the_plane_of_a_projection():
+    """The station distance that makes a time a good one, across the
+    antimeridian too."""
+    arrays = {
+        "latitude": np.zeros(2),
+        "longitude": np.array([179.99, -179.99]),
+        "station_latitude": np.zeros(2),
+        "station_longitude": np.array([179.98, 179.0]),
+        "event_1": np.zeros(2, int),
+        "event_2": np.ones(2, int),
+        "station": np.arange(2),
+        "phase": np.ones(2, int),
+        "cc": np.ones(2),
+    }
+    kw = dict(min_cc_keep=0.0, min_cc=0.6, min_pair_cc=0.0, p_only=False)
+    kw["max_pair_station_distance"] = 5000.0
+    plane = Projection.from_trans("SIMPLE 0 180 0")
+    for projection, n, takes in ((plane, 1, True), (plane, 2, False), (None, 1, False)):
+        used = grow.core._counting(arrays, projection, kw | {"min_good": n})
+        assert used.tolist() == [takes] * 2
+
+
+def test_a_projection_given_as_text(dataset, cc_times):
+    """As `relocate` takes it, with a 1D velocity model."""
+    text = "SIMPLE 35 -118 0"
+    _, told = run(grow, dataset, cc_times, projection=text)
+    assert sw.DifferentialTimeSignWarning not in told
+    reverse = cc_times.assign(dt=-cc_times["dt"])
+    assert (
+        sw.DifferentialTimeSignWarning
+        in run(grow, dataset, reverse, projection=text)[1]
+    )
+
+
+@pytest.mark.parametrize(
+    "rule", ["max_centroid_distance", "max_pair_station_distance", "iterations"]
+)
+def test_times_that_hypodd_leaves_out_are_not_judged(dataset, cc_times, rule):
+    """Those of far stations, and of a phase without a weight in every set."""
+    if rule == "iterations":
+        dropped = (cc_times["phase"] == "S").to_numpy()
+        kw = {rule: hdd.DEFAULTS["iterations_cc"].copy()}
+        kw[rule][:, 2] = 0.0
+    else:
+        position = ["latitude", "longitude"]
+        events = locate.events_table(dataset.catalog).set_index("event_id")[position]
+        table = channel_table(dataset.inventory).drop_duplicates("station")
+        middle = events.mean().to_numpy()
+        if rule == "max_pair_station_distance":
+            pair = (events.loc[cc_times[f"event_id_{k}"]].to_numpy() for k in (1, 2))
+            middle = sum(pair) / 2
+        table = table.set_index("station")[position]
+        north, east = (table.loc[cc_times["station"]].to_numpy() - middle).T
+        cosine = np.cos(np.radians(events["latitude"].mean()))
+        away = np.hypot(north, east * cosine) * relative.METRES_PER_DEGREE
+        steps = np.unique(away)
+        steps = steps[len(steps) // 4 : -len(steps) // 4]
+        at = np.argmax(np.diff(steps))  # (the widest gap, whatever the earth's shape)
+        kw = {rule: steps[at : at + 2].mean()}
+        dropped = away > kw[rule]
+    assert 0.2 < dropped.mean() < 0.8
+    for wrong, warns in ((dropped, False), (~dropped, True)):
+        dt = cc_times.assign(dt=np.where(wrong, -1.0, 1.0) * cc_times["dt"])
+        told = run(hdd, dataset, dt, **kw)[1]
+        assert (sw.DifferentialTimeSignWarning in told) == warns
+        if warns:
+            message = told[sw.DifferentialTimeSignWarning]
+            assert message.startswith(f"the {(~dropped).sum()} cross-correlation")
 
 
 class TestUnlinkedGroups:

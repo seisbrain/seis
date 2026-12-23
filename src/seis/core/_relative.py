@@ -93,7 +93,7 @@ DT_PROVENANCE = [
 
 #: The velocities (m/s) and the length of a degree (m) of `check_sign()`.
 _VP, _VS = 6000.0, 3460.0
-_METRES_PER_DEGREE = 111195.0
+METRES_PER_DEGREE = np.radians(6371000.0)
 
 #: Every column of a differential time table, in order.
 DT_ALL_COLUMNS = [*DT_COLUMNS, *DT_OPTIONAL, *DT_PROVENANCE]
@@ -164,8 +164,8 @@ def check_sign(
         north = slat[station] - elat[event]
         east = (slon[station] - elon[event] + 180.0) % 360.0 - 180.0
         east = east * np.cos(np.radians(elat[event]))
-        up = (sdep[station] - edep[event]) / _METRES_PER_DEGREE
-        distance = np.sqrt(north**2 + east**2 + up**2) * _METRES_PER_DEGREE
+        up = (sdep[station] - edep[event]) / METRES_PER_DEGREE
+        distance = np.sqrt(north**2 + east**2 + up**2) * METRES_PER_DEGREE
         return distance / np.where(is_s, _VS, _VP)
 
     pair, _ = pd.factorize(event_1 * len(elat) + event_2)

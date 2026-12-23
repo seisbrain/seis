@@ -240,6 +240,8 @@ def _read_layer(src: Source, kind: str, gradient_step=None) -> pd.DataFrame:
     except ValueError as e:
         raise ValueError(f"{src.name}: no NonLinLoc LAYER model: {e}") from e
     depth, vp, vp_grad, vs, vs_grad = layers[:, :5].T
+    if np.any(np.diff(depth) <= 0):  # (in a profile, equal depths are an interface)
+        raise ValueError(f"{src.name}: the tops of its LAYERs must strictly increase")
     if vp_grad[-1] or vs_grad[-1]:
         raise ValueError(
             f"{src.name}: its last LAYER (the half-space) has a velocity gradient, "

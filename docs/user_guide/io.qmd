@@ -117,7 +117,7 @@ picks = pd.read_parquet(folder / "picks.parquet")
 spool = seis.spool(folder / "records")
 ```
 
-A CSV file of picks needs care: pandas reads the location code `00` as the number 0, unless `dtype=str` is given for it. More on waveforms: [Write files](patch.qmd#write-files). An inventory is written with `inv.write("stations.xml")` ([Instrument responses](inventory.qmd#write-stationxml)).
+Parquet is best for tables with codes. From a CSV file pandas makes the number 0 of the location code `00` and a missing value of the network `NA`, unless you read it as text, `pd.read_csv(path, dtype=str, na_filter=False)`; the programs make numbers and times of the text. Write CSV without the index, `picks.drop(columns="comments").to_csv(path, index=False)` (comments are lists, which CSV does not hold). More on waveforms: [Write files](patch.qmd#write-files). An inventory is written with `inv.write("stations.xml")` ([Instrument responses](inventory.qmd#write-stationxml)).
 
 ## Read and write velocity models
 
@@ -163,6 +163,8 @@ A layer has one velocity. A file whose velocities change linearly with depth is 
 nd = "0.0 5.0 2.9 2.7\n10.0 6.0 3.5 2.8\n30.0 6.0 3.5 2.8\n"
 sio.read_velocity_model(text=nd, file_format="taup.nd", gradient_step=2500.0)
 ```
+
+Each layer has the velocity at its middle, so thinner layers give times and angles closer to those of the gradient, and a model of more layers. A step at least as thick as the widest interval between the file's points makes one layer of each interval (1000 m for the models that come with HASH, such as `vz.socal`: 61 layers, and 241 with 250 m).
 
 ## Read NonLinLoc grids
 

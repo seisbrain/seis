@@ -130,13 +130,30 @@ def test_a_csv_file_of_events_is_a_table(tmp_path):
     path = tmp_path / "regional.csv"
     path.write_text(
         "event_id,time,latitude,longitude,depth,magnitude\n"
-        "1,2020-01-01T00:00:05,35.0,-117.0,8000,2.5\n"
+        "01,2020-01-01T00:00:05,35.0,-117.0,8000,2.5\n"
+        "02,2020-01-01T00:01:05,35.0,-117.0,9000,\n"
     )
-    with pytest.raises(FormatError, match=r'\{"events": pandas\.read_csv\(path\)\}'):
+    with pytest.raises(FormatError, match=r'pandas\.read_csv\(path, dtype=\{"event_id'):
         sio.read_events(path)
-    tables = to_tables({"events": pd.read_csv(path)})
-    assert tables.origins["depth"].tolist() == [8000.0]
-    assert tables.magnitudes["mag"].tolist() == [2.5]
+    # or all of it as text, as a table of codes is read
+    for options in {"dtype": {"event_id": str}}, {"dtype": str, "na_filter": False}:
+        tables = to_tables({"events": pd.read_csv(path, **options)})
+        assert tables.events["event_id"].tolist() == ["01", "02"]
+        assert tables.origins["depth"].tolist() == [8000.0, 9000.0]
+        assert tables.magnitudes["mag"].tolist() == [2.5]
+
+
+def test_picks_through_csv(tmp_path):
+    """Codes that pandas takes for numbers and missing values stay codes, as
+    the io guide reads them."""
+    codes = {"network": ["NA"], "station": ["001"], "location": ["00"]}
+    time = ["2020-01-01T00:00:07.123456789"]
+    given = {"event_id": ["01"], **codes, "time": time, "uncertainty": [0.05]}
+    want = to_tables({"picks": pd.DataFrame(given)}).picks
+    want.drop(columns="comments").to_csv(tmp_path / "picks.csv", index=False)
+    picks = pd.read_csv(tmp_path / "picks.csv", dtype=str, na_filter=False)
+    got = to_tables({"picks": picks}).picks
+    pd.testing.assert_frame_equal(got, want)
 
 
 def test_ambiguous_content(tmp_path):

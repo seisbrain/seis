@@ -283,14 +283,13 @@ def test_registered_kinds():
     stations = sio.read_stations(HASH / "scsn.stations_5char")
     assert {"network", "station", "location", "channel"} <= set(stations.columns)
     assert len(sio.read_stations(HASH / "scsn.stations")) == 9944
-    options = {"vp_vs_ratio": 1.75, "gradient_step": 1e9}
+    # (the widest interval between its points: a layer for each)
+    options = {"vp_vs_ratio": 1.75, "gradient_step": 1000.0}
     model = sio.read_velocity_model(HASH / "vz.socal", **options)
     assert model.attrs["name"] == "hash" and len(model) == 61
     assert model["vp"][0] == pytest.approx((4700.0 + 4990.9) / 2)
     assert model["vs"].iloc[-1] == pytest.approx(model["vp"].iloc[-1] / 1.75)
-    with pytest.raises(
-        ValueError, match=r"path, vp_vs_ratio=1.75, gradient_step=250.0\)"
-    ):
+    with pytest.raises(ValueError, match=r"add vp_vs_ratio=1.75 .*gradient_step="):
         sio.read_velocity_model(HASH / "vz.socal")
     # a catalog of the phase file runs through HASH
     result = hash.focal_mechanisms(tables, n_trials=2)

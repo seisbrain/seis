@@ -32,6 +32,18 @@ class TestTimeseries:
         assert patch.get_coord("time").min() == np.datetime64("1970-01-01T00:00:05")
         assert patch.select(time=(5, 5.05)).shape == (2, 6)
 
+    @pytest.mark.parametrize("start", [1700000000.01, np.float64(1e9 + 0.07), 0.1])
+    def test_a_start_is_read_as_select_reads_it(self, start):
+        """As the decimal it is written as, so the first sample is kept."""
+        patch = self.make(start=start)
+        first = np.datetime64(int(start), "s") + np.timedelta64(
+            round(start % 1 * 100) * 10, "ms"
+        )
+        assert patch.get_coord("time").min() == first
+        assert patch.select(time=(start, None)).shape == patch.shape
+        months = self.make(start=np.datetime64("2020-03"))
+        assert months.get_coord("time").min() == np.datetime64("2020-03-01")
+
     def test_ids_of_codes_with_a_dot(self):
         """The label of a channel gives back its codes."""
         stats = {"network": "XX", "station": "A.B%2E", "channel": "HHZ"}
@@ -140,7 +152,10 @@ class TestTimeseries:
             ({"data": [np.zeros(3), np.ma.masked_all(3)]}, ValueError, "masked"),
             ({"channel": [["A"], ["B"]]}, ValueError, "text labels lie along one"),
             ({"channel": [b"IU.A..BHZ", b"IU.B..BHZ"]}, ValueError, "channel|dtype"),
-            ({"start": None}, ValueError, "a time is missing"),
+            ({"start": None}, ValueError, "start: None is not a time"),
+            ({"start": np.nan}, ValueError, "start: nan is not a time"),
+            ({"start": 1e12}, ValueError, "start: 1000000000000.0 is not a time"),
+            ({"start": True}, ValueError, "start: True is neither a number nor a time"),
             ({"step": 0}, ValueError, "step: 0 is not above 0"),
             ({"step": -1.0}, ValueError, "step: -1.0 is not above 0"),
             ({"channel": [1, 2, 3]}, ValueError, r"channel: labels .* 2 rows"),

@@ -206,9 +206,10 @@ def test_vzmodel_points_become_layers():
 )
 def test_gradients_need_a_step(tmp_path, file_format, text):
     """One rule and one message for every file whose velocities are linear
-    between points, which shows the call; a program says it of a file too."""
+    between points; a program says it of a file too."""
     kw = {"vp_vs_ratio": 1.75} if file_format == "hash.velocity" else {}
-    with pytest.raises(ValueError, match=r"\(path, gradient_step=250.0\)"):
+    match = "add gradient_step=250.0, .* to the call of seis.io.read_velocity_model"
+    with pytest.raises(ValueError, match=match):
         sio.read_velocity_model(text=text, file_format=file_format, **kw)
     kw["gradient_step"] = 1000.0
     got = sio.read_velocity_model(text=text, file_format=file_format, **kw)
@@ -216,7 +217,7 @@ def test_gradients_need_a_step(tmp_path, file_format, text):
     path = tmp_path / f"model{'.nd' if file_format == 'taup.nd' else ''}"
     path.write_text(text)
     if file_format in ("nonlinloc.layer", "taup.nd"):  # (told by a path alone)
-        with pytest.raises(ValueError, match=r"\(path, gradient_step=250.0\)"):
+        with pytest.raises(ValueError, match=match):
             sio.as_velocity_model(path, program="X")
 
 
@@ -282,10 +283,11 @@ def test_layer_errors():
         sio.read_velocity_model(text="LAYER 0 5\n", file_format="nonlinloc.layer")
     with pytest.raises(ValueError, match="no LAYER statements"):
         sio.read_velocity_model(text="CONTROL 1 5\n", file_format="nonlinloc.layer")
-    with pytest.raises(ValueError, match="must not decrease"):
-        sio.read_velocity_model(
-            text="LAYER 4 5 0 2.9 0 2.7 0\nLAYER 0 6 0 3.5 0 2.7 0\n"
-        )
+    for top in (0, 4):  # (at one depth, the first would be no layer)
+        with pytest.raises(ValueError, match="tops of its LAYERs must strictly"):
+            sio.read_velocity_model(
+                text=f"LAYER 4 5 0 2.9 0 2.7 0\nLAYER {top} 6 0 3.5 0 2.7 0\n"
+            )
     # statements that change the model beyond its layers are not dropped
     for other in ("SPHERE 5 0 0 2 7 4 2.7", "INCLUDE more.in"):
         text = f"LAYER 0 5 0 3 0 2.7 0\n{other}\n"

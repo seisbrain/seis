@@ -80,12 +80,13 @@ _PROFILE_COLUMN = "discontinuity"
 _SLOWEST_VP = 50.0
 #: Nor is one lighter everywhere (kg/m³): one that is, is in g/cm³.
 _LEAST_DENSITY = 50.0
-#: What every program that takes layers says of a profile.
+#: What every program that takes layers says of a profile. (No whole call: some
+#: files need more in it.)
 _GRADIENTS = (
-    "its velocities change linearly with depth, and a layer has one: give "
-    "gradient_step, the largest thickness (m) of the layers to cut it into, as in "
-    "seis.io.read_velocity_model(path, gradient_step=250.0) or, for a table, "
-    "seis.core.velocity.layered_model_from_profile(depth, vp, vs, gradient_step=250.0)"
+    "its velocities change linearly with depth, and a layer has one: add "
+    "gradient_step=250.0, the largest thickness (m) of the layers to cut it into, to "
+    "the call of seis.io.read_velocity_model() or, for a table, of "
+    "seis.core.velocity.layered_model_from_profile()"
 )
 # Brocher (2005), eq. 9 and eq. 1, in km/s and g/cm³
 _VP_FROM_VS = np.polynomial.Polynomial([0.9409, 2.0947, -0.8206, 0.2683, -0.0251])

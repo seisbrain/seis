@@ -705,19 +705,17 @@ def _derive_from_summary(frames: dict) -> dict:
         frames["origins"] = origins
         ev = ev.copy()
         ev["preferred_origin_id"] = origin_ids.to_numpy()
-    if (
-        frames.get("magnitudes") is None
-        and "magnitude" in ev.columns
-        and ev["magnitude"].notna().any()
-    ):
-        has = ev["magnitude"].notna().to_numpy()
+    mag = np.empty(0)
+    if frames.get("magnitudes") is None and "magnitude" in ev.columns:
+        mag = floats(ev["magnitude"], "events.magnitude")  # (text of a CSV file too)
+    if (has := ~np.isnan(mag)).any():
         mags = pd.DataFrame(
             {
                 "event_id": ids[has].to_numpy(),
                 "resource_id": (
                     "smi:local/seis/tables/magnitude/" + ids[has]
                 ).to_numpy(),
-                "mag": ev["magnitude"].to_numpy()[has],
+                "mag": mag[has],
                 "magnitude_type": (
                     ev["magnitude_type"].to_numpy()[has]
                     if "magnitude_type" in ev

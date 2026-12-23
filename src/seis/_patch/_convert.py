@@ -362,8 +362,6 @@ def recorded(ids: list) -> dict:
 
 
 def from_timeseries(cls, data, start, step, units, channel, distance, coords):
-    from seis.core.times import to_datetime64  # (it imports pandas)
-
     several = isinstance(data, list | tuple) and len(data) and np.ndim(data[0])
     data = _stacked(data) if several else np.asanyarray(data)
     if data.ndim not in (1, 2):
@@ -373,7 +371,9 @@ def from_timeseries(cls, data, start, step, units, channel, distance, coords):
         )
     data = data[np.newaxis] if data.ndim == 1 else data
     rows, count = data.shape
-    time = get_coord(start=to_datetime64(start)[()], step=step, shape=count)
+    time = get_coord(start=_seconds_read(start), step=step, shape=count)
+    if getattr(time.dtype, "kind", "") != "M":
+        raise ValueError(f"start: {start!r} is not a time")
     if not (time.step_exact or 0) > 0:
         raise ValueError(f"step: {step!r} is not above 0")
     along = dict(coords or {})
@@ -400,6 +400,18 @@ def from_timeseries(cls, data, start, step, units, channel, distance, coords):
             made["channel"] = channel
     made = {name: (on, labels) for name, labels in made.items()} | named
     return cls(data, made | {"time": time}, (on, "time"), attrs)
+
+
+def _seconds_read(time):
+    """A number of seconds since 1970 as the time `select` reads it as: that of
+    the decimal it is written as. Anything else, or none in range, as it is."""
+    number = np.asarray(time)
+    if number.ndim or number.dtype.kind not in "iuf":
+        return time
+    seconds = number.item()
+    if not abs(seconds) < 2**63 / 1e9:  # (nor is NaN)
+        return time
+    return np.datetime64(round(Fraction(str(seconds)) * 10**9), "ns")
 
 
 def _along(name: str, labels, rows: int) -> Coord:

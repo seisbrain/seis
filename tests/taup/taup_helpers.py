@@ -1,4 +1,6 @@
-"""Run TauP Java's `TauP_Time` as an oracle (`tests/oracle_tests/test_taup.py`).
+"""The arrivals, paths and pierce points of numpy arrays, as the binding gives
+them, and TauP Java's `TauP_Time` as an oracle
+(`tests/oracle_tests/test_taup.py`).
 
 `SEIS_TAUP_JAR` names the TauP jar (TauP 2.x, whose interactive
 `TauP_Time` reads distances and `h` depth changes from stdin), and
@@ -16,8 +18,36 @@ from pathlib import Path
 
 import numpy as np
 
+from seis.taup import core
+
 JAR_VARIABLE = "SEIS_TAUP_JAR"
 JAVA_VARIABLE = "SEIS_JAVA"
+
+
+def _call(name, depth, distance, receiver_depth, phases, velocity_model, *extra):
+    """The binding's method ``name`` for depths and distances (m) that
+    broadcast together."""
+    queries = np.broadcast_arrays(
+        *(
+            np.atleast_1d(np.asarray(v, float))
+            for v in (depth, distance, receiver_depth)
+        )
+    )
+    model = core._model(velocity_model)
+    return getattr(model, name)(*queries, core._phase_list(phases), *extra)
+
+
+def travel_times(z, x, *, phases, receiver_depth=0.0, velocity_model="iasp91"):
+    return _call("travel_times", z, x, receiver_depth, phases, velocity_model)
+
+
+def ray_paths(z, x, *, phases, receiver_depth=0.0, velocity_model="iasp91"):
+    return _call("ray_paths", z, x, receiver_depth, phases, velocity_model)
+
+
+def pierce_points(z, x, *, phases, receiver_depth=0.0, extra_depths=()):
+    extra = np.atleast_1d(np.asarray(extra_depths, float))
+    return _call("pierce_points", z, x, receiver_depth, phases, "iasp91", extra)
 
 
 def java() -> str | None:

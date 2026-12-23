@@ -23,8 +23,8 @@ from seis.core._params import Defaults
 from seis.examples import DEFAULT_MODEL as MODEL
 
 #: Every public function: where in ``seis._seis`` its defaults are (None for one
-#: that has no binding), and what a call needs besides the parameters without a
-#: default.
+#: that has no binding, ``:mwcs`` for one entry of them), and what a call needs
+#: besides the parameters without a default.
 PROGRAMS = {
     "seis.catalog.b_positive": ("catalog.B_POSITIVE_DEFAULTS", {}),
     "seis.catalog.b_value": ("catalog.B_VALUE_DEFAULTS", {}),
@@ -41,6 +41,10 @@ PROGRAMS = {
     "seis.catalog.fault_planes": ("catalog.FAULT_PLANES_DEFAULTS", {}),
     "seis.catalog.fit_etas": ("catalog.FIT_ETAS_DEFAULTS", {}),
     "seis.catalog.simulate_etas": ("catalog.SIMULATE_ETAS_DEFAULTS", {}),
+    "seis.dvv.dtw": ("dvv.DEFAULTS:dtw", {}),
+    "seis.dvv.mwcs": ("dvv.DEFAULTS:mwcs", {}),
+    "seis.dvv.stretching": ("dvv.DEFAULTS:stretching", {}),
+    "seis.dvv.wcc": ("dvv.DEFAULTS:wcc", {}),
     "seis.locate.growclust.relocate": ("growclust.DEFAULTS", {"velocity_model": MODEL}),
     "seis.source.clipped_traces": (None, {}),
     "seis.source.fit_spectra": ("source.FIT_SPECTRA_DEFAULTS", {}),
@@ -51,34 +55,58 @@ PROGRAMS = {
     "seis.source.spectra": ("source.SPECTRA_DEFAULTS", {}),
     "seis.source.spectral_magnitudes": ("source.SOURCE_PARAMETERS_DEFAULTS", {}),
     "seis.source.wood_anderson": ("source.WOOD_ANDERSON_DEFAULTS", {}),
+    "seis.surface.dispersion": ("surface.DEFAULTS", {}),
+    "seis.surface.dispersion_energy": (None, {}),
+    "seis.surface.invert_dispersion": (None, {}),
+    "seis.surface.measure_dispersion": (None, {}),
+    "seis.surface.pick_dispersion": (None, {}),
+    "seis.surface.sensitivity": ("surface.DEFAULTS", {}),
+    "seis.taup.pierce_points": (None, {}),
+    "seis.taup.ray_paths": (None, {}),
+    "seis.taup.travel_time_grids": (None, {}),
+    "seis.taup.travel_time_table": (None, {}),
+    "seis.taup.travel_times": (None, {}),
+    "seis.waveform.reject_windows": (None, {}),
+    "seis.waveform.stack": (None, {}),
 }
 
 #: What a function reads.
 INPUTS = {
     "catalog": "the events, of any kind",
     "completeness_magnitude": "magnitude from which a catalog has every event",
+    "correlations": "patches of Patch.correlate()",
+    "current": "the waveforms compared with the reference",
+    "curves": "a table of dispersion curves",
     "differential_times": "the table of seis.locate.check_differential_times()",
+    "distance": "from the source to each channel, in place of stations (m)",
     "end": "the last time",
     "fits": "the table of seis.source.fit_spectra()",
     "grids": "travel-time grids of the stations",
+    "image": "patches of heights by velocity and frequency",
     "parameters": "those of the ETAS model",
+    "periods": "of the waves (s)",
     "planes": "the table of seis.catalog.event_planes()",
+    "reference": "one waveform",
     "region": "the corners of a polygon (latitude, longitude; degrees)",
     "spectra": "the patch of seis.source.spectra()",
     "start": "the first time",
     "stations": "an inventory or a station table",
     "stress": "the first result of seis.source.satsi.stress_field()",
+    "velocities": "of the waves (m/s): a list, or a pair to search between",
     "velocity_model": "a table or a file",
-    "waveforms": "patches, a spool, ObsPy's streams or files",
+    "waveforms": "anything seis.spool() reads",
+    "windows": "patches of equal length",
 }
 
 #: The options, each with its meaning, the same in every program. Limits begin
 #: with min_ or max_, numbers of something with n_.
 OPTIONS = {
     "clip_samples": "samples at full scale that make a record clipped",
+    "datum": "elevation of the model's surface (m above sea level)",
     "density": "density of the rock (kg/m³)",
     "depth_uncertainty": "standard deviation of the depths (m)",
     "distance_correction": "the attenuation of the local magnitude",
+    "extra_depths": "more depths to give pierce points at (m below sea level)",
     "fc": "lowest and highest corner frequency (Hz)",
     "fill_cc": "correlation of the differential times that have none",
     "free_surface": "amplification by the free surface",
@@ -86,10 +114,17 @@ OPTIONS = {
     "freqmin": "lower end of the frequency band (Hz)",
     "full_scale": "level from which a record is at full scale (counts)",
     "gamma": "sharpness of the corner of a spectrum",
+    "grid_spacing": "spacing of the nodes of a travel-time table or grid (m)",
+    "guide": "points (period, velocity) that the curve passes",
     "horizontal_uncertainty": "standard deviation of the epicentres (m)",
+    "lag_window": "the lags that are compared, from and to (s)",
     "magnitude_bin": "width of the bins of the magnitudes",
+    "max_depth": "largest depth (m)",
+    "max_distance": "largest distance (m)",
+    "max_dvv": "largest relative change of velocity that is searched",
     "max_magnitude": "largest magnitude that is possible",
     "max_neighbors": "most neighbours of an event that are looked at",
+    "max_over_std": "largest sample of a window in standard deviations of its channel",
     "max_rms": "largest RMS residual that is accepted (s)",
     "max_separation": "largest distance between the hypocentres of two events (m)",
     "max_time_separation": "largest time between two events (s)",
@@ -97,22 +132,35 @@ OPTIONS = {
     "min_difference": "least difference of two magnitudes that is used",
     "min_events": "fewest events of a plane",
     "min_good_cc": "correlation from which a time is good; the others are used too",
+    "min_height": "least height of a peak",
     "min_obs": "fewest times that must link two events",
     "min_snr": "least signal-to-noise ratio",
     "n": "fall-off of a spectrum above its corner",
     "n_bootstrap": "number of bootstrap resamples",
     "n_iqr": "interquartile ranges from the quartiles to the outliers",
+    "n_modes": "number of modes, from the fundamental one up",
     "n_trials": "number of random trials",
     "phase": "P or S",
+    "phases": "the phases that are computed",
     "pre": "length before a pick (s)",
+    "projection": "map projection of the frame",
     "quantity": "displacement, velocity or acceleration",
     "radiation": "average radiation pattern of a phase",
     "radius_constant": "k of the source radius k β / fc",
+    "receiver_depth": "depth of the receiver (m)",
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
+    "side": "the lags of a correlation that are used: causal, acausal or both",
+    "smoothing_length": "depths over which a change of the model is alike (m)",
     "spreading_exponent": "power of the distance in the geometric spreading",
     "t_star": "lowest and highest attenuation time t* (s)",
+    "vp_rule": "how vp follows vs",
+    "vs_uncertainty": "of the start model (m/s)",
+    "wave": "rayleigh or love",
+    "wavelengths": "the least and the largest that are picked (m)",
     "window_length": "length of a window (s)",
+    "window_step": "from one window to the next (s)",
+    "zero_lag": "time from the first sample to zero lag (s)",
 }
 
 PACKAGES = sorted({name.rpartition(".")[0] for name in PROGRAMS})
@@ -125,7 +173,11 @@ def found(path: str):
 
 
 def rusts(defaults: str | None) -> Defaults:
-    return Defaults(found(f"seis._seis.{defaults}") if defaults else {})
+    if not defaults:
+        return Defaults({})
+    path, _, entry = defaults.partition(":")
+    values = found(f"seis._seis.{path}")
+    return Defaults(values[entry] if entry else values)
 
 
 def settings_of(package: str) -> Defaults:
@@ -141,10 +193,11 @@ def parameters(function) -> dict:
 
 
 def options(function) -> dict:
-    """The options of a function and their defaults."""
+    """The options of a function and their defaults, None for one that must be
+    given, as in Rust."""
     given = {k: p for k, p in parameters(function).items() if k not in INPUTS}
     assert all(p.kind is p.KEYWORD_ONLY for p in given.values())
-    return {k: p.default for k, p in given.items()}
+    return {k: None if p.default is p.empty else p.default for k, p in given.items()}
 
 
 def functions(package: str) -> dict:
@@ -187,7 +240,7 @@ def test_option_names():
 def test_defaults_are_rusts(package):
     """Every parameter of the binding is an option of the function or one of
     ``SETTINGS``, with its default. An option that the binding doesn't know
-    is the wrapper's own."""
+    is the wrapper's own, and so are the settings of functions without one."""
     settings = settings_of(package)
     assert isinstance(settings, Defaults)
     known = set()
@@ -196,7 +249,8 @@ def test_defaults_are_rusts(package):
         assert not given.keys() & settings.keys()
         assert {k: (given | settings).get(k, "none") for k in rust} == rust
         known |= rust.keys()
-    assert settings.keys() <= known
+    bound = all(rust for _, rust in functions(package).values())
+    assert settings.keys() <= known or not bound
 
 
 @pytest.mark.parametrize(

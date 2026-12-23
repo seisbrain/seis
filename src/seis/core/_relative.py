@@ -14,7 +14,9 @@ Required columns (`DT_COLUMNS`):
   `seis.core.tables.to_tables()` gives them).
 - ``network``, ``station``, ``location``, ``channel``: the station
   (text); ``location`` and ``channel`` may be ``""``, and are ``""`` where
-  the two picks of a pair differ.
+  the two picks of a pair differ. Those of a cross-correlation measurement
+  are the records' where the picks name none, of several components the
+  first. HypoDD takes the position of that sensor.
 - ``phase``: ``"P"`` or ``"S"``.
 - ``dt``: the measured differential travel time (s), travel time at event
   1 minus travel time at event 2, as the measurement gave it.

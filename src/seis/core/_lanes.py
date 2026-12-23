@@ -561,18 +561,32 @@ class Lanes:
         from its ends (of overlapping ones the likeliest to hold the
         windows; the first of equals); and the pick's sample position in
         it. (-1, NaN) if none."""
-        time = pick[-1]
-        best, margin = (-1, np.nan), -1.0
-        for k in self.on_channel(pick, letter, exact_location):
-            rate = self.rate[k]
-            index = (time - self.start[k]) * rate / 1e9 * self.speed[k]
-            if time <= self.end[k]:
-                # (the time of the last sample can be rounded up)
-                index = min(index, self.npts[k] - 1.0)
-            room = min(index, self.npts[k] - 1 - index) / rate
-            if room >= 0.0 and room > margin:
-                best, margin = (k, index), room
-        return best
+        lanes = self.on_channel(pick, letter, exact_location)
+        lane, index = self.holding(lanes, [pick[-1]])
+        return int(lane[0]), float(index[0])
+
+    def holding(self, lanes: Collection[int], times) -> tuple[np.ndarray, np.ndarray]:
+        """The one of ``lanes`` that holds each of ``times`` (ns) farthest from
+        its ends, the first of equals, and the sample position in it: -1 and
+        NaN if none does."""
+        times, of = (np.asarray(x, dtype=np.int64) for x in (times, lanes))
+        lane, index = np.full(len(times), -1), np.full(len(times), np.nan)
+        margin = np.full(len(times), -1.0)
+        order = np.argsort(times)
+        # (an end can be rounded down)
+        a = np.searchsorted(times[order], self.start[of])
+        b = np.searchsorted(times[order], self.end[of] + 1, "right")
+        for i in np.flatnonzero(b > a).tolist():
+            k, at = of[i], order[a[i] : b[i]]
+            rate, last = self.rate[k], self.npts[k] - 1.0
+            here = (times[at] - self.start[k]) * rate / 1e9 * self.speed[k]
+            # (or up, beyond the last sample)
+            here = np.where(times[at] <= self.end[k], np.minimum(here, last), here)
+            room = np.minimum(here, last - here) / rate
+            better = (room >= 0.0) & (room > margin[at])
+            best = at[better]
+            lane[best], index[best], margin[best] = k, here[better], room[better]
+        return lane, index
 
     def covering(
         self, lanes, time: int, window: tuple[int, int]

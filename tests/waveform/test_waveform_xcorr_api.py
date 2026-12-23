@@ -15,8 +15,10 @@ from obspy.signal.cross_correlation import (
     xcorr_max,
     xcorr_pick_correction,
 )
+from shared import make_synthetic
 from waveform_helpers import RATE, dataset_with_waveforms, shifted_pair
 
+import seis.io as sio
 import seis.locate.growclust as grow
 import seis.locate.hypodd as hdd
 import seis.waveform as wf
@@ -29,7 +31,9 @@ from seis.core._relative import (
     pick_pairs,
     travel_time_differences,
 )
-from seis.warnings import MissingWaveformWarning
+from seis.core.stations import channel_table
+from seis.examples import DEFAULT_MODEL
+from seis.warnings import MissingWaveformWarning, StationPositionWarning
 
 KEYS = ["event_id_1", "event_id_2", "network", "station", "phase"]
 #: The columns of a correlation table, in the order of the shared schema.
@@ -219,6 +223,158 @@ def test_traces_are_matched_by_location_band_and_time():
         for pick in ev.picks:
             pick.waveform_id.channel_code = ""
     assert len(wf.correlation_differential_times(located, st)) == len(full)
+
+
+@pytest.fixture(scope="module")
+def data():
+    """Picks without a location and a channel, records on HH, their starts by
+    event, and the times measured on them."""
+    noisy, st, *_ = dataset_with_waveforms(n_events=4, n_stations=4)
+    starts = [(ev.preferred_origin() or ev.origins[-1]).time - 5.0 for ev in noisy]
+    noisy = to_obspy(noisy)
+    for pick in (p for ev in noisy for p in ev.picks):
+        pick.waveform_id.location_code = pick.waveform_id.channel_code = ""
+    return noisy, st, starts, wf.correlation_differential_times(noisy, st)
+
+
+class TestInstruments:
+    """The two records of a pair come from one instrument of the station."""
+
+    @staticmethod
+    def beside(st, code, location=""):
+        """The records of another instrument, on which all is 30 ms later."""
+        out = st.copy()
+        for tr in out:
+            tr.stats.channel = code + tr.stats.channel[-1]
+            tr.stats.location = location
+            tr.data = np.roll(tr.data, 3)
+        return out
+
+    @staticmethod
+    def of(table, event):
+        """The rows with an event."""
+        ids = table[["event_id_1", "event_id_2"]]
+        return (ids == event.resource_id.id).any(axis=1)
+
+    @pytest.mark.parametrize("other", [("HN", ""), ("HH", "10")])
+    def test_one_for_both(self, data, other):
+        """Whichever of the records holds a pick farther from its ends."""
+        noisy, st, starts, alone = data
+        assert set(alone["location"]) == {""}
+        assert set(alone["channel"]) == {"HHZ", "HHN"}
+        assert (alone["channel"].eq("HHZ") == alone["phase"].eq("P")).all()
+        first = st.copy()
+        for tr in first:
+            if starts.index(tr.stats.starttime) % 2:
+                tr.trim(tr.stats.starttime + 1)
+        both = first + self.beside(st, *other)
+        for records in (both, both[::-1]):
+            out = wf.correlation_differential_times(noisy, records)
+            pd.testing.assert_frame_equal(out, alone)
+
+    def test_one_for_all_components(self, data):
+        """That with the most components at both events."""
+        noisy, st, starts, alone = data
+        first = obspy.Stream(
+            tr
+            for tr in st
+            if tr.stats.channel != "HHE" or tr.stats.starttime != starts[0]
+        )
+        out = wf.correlation_differential_times(noisy, first + self.beside(st, "HN"))
+        assert (out["n_components"] == alone["n_components"]).all()
+        moved = self.of(out, noisy[0]) & (out["phase"] == "S")
+        assert set(out["channel"][moved]) == {"HNN"}
+        pd.testing.assert_frame_equal(out[~moved], alone[~moved])
+
+    def test_without_a_common_one(self, data):
+        """Such pairs are not measured, and counted with their stations."""
+        noisy, st, starts, alone = data
+        second = self.beside(st, "HN")
+        clipped = [tr for tr in st if tr.stats.starttime != starts[1]]
+        clipped += [tr for tr in second if tr.stats.starttime == starts[1]]
+        with pytest.warns(MissingWaveformWarning) as rec:
+            out = wf.correlation_differential_times(noisy, obspy.Stream(clipped))
+        left = self.of(alone, noisy[1])
+        pd.testing.assert_frame_equal(out, alone[~left].reset_index(drop=True))
+        (one,) = rec
+        n, stations = int(left.sum()), sorted(set(alone["station"]))
+        assert str(one.message) == (
+            f"{n} of {len(alone)} pick pair(s) not measured: {n} at 4 station(s) "
+            "whose records of the two events are of different instruments "
+            f"(location, band or instrument code): XX.{', XX.'.join(stations)}"
+        )
+
+    def test_bands_of_one_sensor(self, data):
+        """BH and HH are of one sensor, EH and HH are not."""
+        noisy, st, starts, alone = data
+        first = obspy.Stream(tr for tr in st if tr.stats.starttime == starts[0])
+        rest = obspy.Stream(tr for tr in st if tr.stats.starttime != starts[0])
+        broad, short = first.copy(), first.copy()
+        for one, two in zip(broad, short, strict=True):
+            one.stats.channel = "BH" + one.stats.channel[-1]
+            two.stats.channel = "EH" + two.stats.channel[-1]
+        changed = self.of(alone, noisy[0])
+        out = wf.correlation_differential_times(noisy, rest + broad)
+        assert set(out["channel"][changed]) == {""}
+        pd.testing.assert_series_equal(out["dt"], alone["dt"])
+        # (one band at both events comes first)
+        out = wf.correlation_differential_times(noisy, rest + broad + first)
+        pd.testing.assert_frame_equal(out, alone)
+        with pytest.warns(MissingWaveformWarning, match="different instruments"):
+            out = wf.correlation_differential_times(noisy, rest + short)
+        pd.testing.assert_frame_equal(out, alone[~changed].reset_index(drop=True))
+
+    def test_the_channel_of_the_table(self, data):
+        """That of the component chosen, or that of the picks."""
+        noisy, st, *_ = data
+        best = wf.correlation_differential_times(noisy, st, combine="best")
+        assert set(best["channel"]) == {"HHZ", "HHN", "HHE"}
+        named = to_obspy(noisy)
+        for pick in (p for ev in named for p in ev.picks):
+            pick.waveform_id.channel_code = "HHZ"
+        both = st + self.beside(st, "HN")
+        out = wf.correlation_differential_times(named, both)
+        assert set(out["channel"]) == {"HHZ"}
+        # Picks that name channels of two instruments are measured on those.
+        for pick in named[0].picks:
+            pick.waveform_id.channel_code = "HNZ"
+        out = wf.correlation_differential_times(named, both)
+        changed = self.of(out, noisy[0])
+        assert 0 < changed.sum() < len(out)
+        assert (out["channel"] == np.where(changed, "", "HHZ")).all()
+
+    def test_the_relocation_programs_take_it(self, data, tmp_path):
+        """The columns come back from files, and tell HypoDD the sensor."""
+        noisy, *_, dt = data
+        for name in ("dt.csv", "dt.parquet"):
+            sio.write_differential_times(dt, tmp_path / name)
+            back = sio.read_differential_times(tmp_path / name)
+            for column in ("location", "channel"):
+                assert back[column].tolist() == dt[column].tolist()
+        inventory = make_synthetic(n_events=4, n_stations=4, seed=3).inventory
+        one = channel_table(inventory)
+        events = locate.events_table(noisy)
+        # An accelerometer 100 m away, which the data are not of.
+        other = one["channel"].str.replace("HH", "HN")
+        other = one.assign(channel=other, latitude=one["latitude"] + 1e-3)
+        two = pd.concat([other, one], ignore_index=True)
+
+        def relocated(program, stations, table):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                warnings.simplefilter("error", StationPositionWarning)
+                return program.relocate_tables(
+                    events, stations, DEFAULT_MODEL, differential_times=table
+                )
+
+        pd.testing.assert_frame_equal(relocated(hdd, two, dt), relocated(hdd, one, dt))
+        blank = dt.assign(location="", channel="")
+        with pytest.raises(StationPositionWarning, match="do not say which"):
+            relocated(hdd, two, blank)
+        for program in (hdd, grow):
+            pd.testing.assert_frame_equal(
+                relocated(program, one, dt), relocated(program, one, blank)
+            )
 
 
 def test_a_fragment_at_a_faster_rate_is_counted():
@@ -542,8 +698,6 @@ def measured():
 
 
 def test_growclust_and_hypodd_take_the_table(measured):
-    from seis.examples import DEFAULT_MODEL
-
     catalog, inv, dt = measured
     events = locate.events_table(catalog)
     both = pd.concat([catalog_differential_times(catalog), dt], ignore_index=True)

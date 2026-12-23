@@ -191,6 +191,7 @@ The classes are in `src/seis/_patch`: they add the dates of ObsPy's catalogs, co
 
 | Step | How |
 |---|---|
+| Records | of one instrument at both events. In made-up networks with two at each station (a seismometer and an accelerometer, or one at the surface and one in a borehole), 46 to 54 % of the pairs were off by 30 to 45 ms where the two were mixed, at coefficients of 0.6 to 0.9 |
 | Coefficient | Pearson's for each delay, both windows demeaned (ObsPy's `correlate_template(..., normalize="full")`; equal to 1e-9); FFTs for long windows |
 | Search | in whole samples from the picks' nearest samples, so a refined `lag` can exceed `max_lag` by up to a sample; a peak on the edge is status 6 |
 | Components | correlation functions averaged, after moving them onto one lag grid where the picks fall at different fractions of a sample |

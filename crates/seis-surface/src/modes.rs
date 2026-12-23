@@ -15,11 +15,13 @@ use crate::layers::{Stack, Waves, count};
 /// Iterations of the root finder, which needs about ten.
 const MAX_ITERATIONS: usize = 100;
 
-/// A velocity and the number of modes slower than it.
+/// A velocity, the number of modes slower than it and the period equation
+/// there.
 #[derive(Clone, Copy)]
 struct Bound {
     c: f64,
     slower: usize,
+    equation: f64,
 }
 
 /// The velocities (km/s) of the `n_modes` slowest modes, slowest first;
@@ -33,9 +35,13 @@ pub(crate) fn phase_velocities<W: Waves<N>, const N: usize>(
     omega: f64,
     n_modes: usize,
 ) -> Vec<f64> {
-    let bound = |c| Bound {
-        c,
-        slower: count::<W, N>(stack, omega, c).0,
+    let bound = |c| {
+        let (slower, equation) = count::<W, N>(stack, omega, c);
+        Bound {
+            c,
+            slower,
+            equation,
+        }
     };
     let top = bound(stack.halfspace.b);
     // The slowest mode is a little slower than the slowest waves, except
@@ -56,7 +62,10 @@ pub(crate) fn phase_velocities<W: Waves<N>, const N: usize>(
         let mut high = above.fold(top, |a, b| if b.c < a.c { *b } else { a });
         let c = loop {
             if low.slower == mode && high.slower == mode + 1 {
-                let equation = |c| Ok::<_, Infallible>(count::<W, N>(stack, omega, c).1);
+                let equation = |c| {
+                    let known = [low, high].into_iter().find(|b| b.c == c);
+                    Ok::<_, Infallible>(known.unwrap_or_else(|| bound(c)).equation)
+                };
                 if let Ok(Some(c)) = brentq(equation, low.c, high.c, 0.0, MAX_ITERATIONS) {
                     // at a mode of negative group velocity the count falls,
                     // so check that it passes this mode's number here

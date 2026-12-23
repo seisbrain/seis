@@ -138,8 +138,14 @@ Each entry gives the original location, the reason and the test that demonstrate
 ### Catalog results (Python API)
 
 - Original: the summary and archive files list every event the program iterated, including events with fewer weighted readings than `MIN` and events whose iterations stopped because the second closest station was beyond `D2FAR`.
-- Reason: a catalog origin should be a usable location. `seis.locate.hypoinverse.locate` leaves such events unchanged and lists them in one `LocationFailedWarning` (status 1 and `stopped_far`); the array API reports them as the original does.
-- Test: `tests/hypoinverse/test_hypoinverse_api.py::test_no_epicentre_and_stopped_far`, `test_events_that_cannot_be_located_warn`.
+- Reason: a catalog origin should be a usable location. `seis.locate.hypoinverse.locate` keeps the origins of such events, lists them in one `LocationFailedWarning` and says why in a comment of the event. Of several trial depths, a solution that stopped far away ranks behind a usable one, whatever their RMS (`locate.rs::rank`).
+- Test: `tests/hypoinverse/test_hypoinverse_api.py::test_no_epicentre_and_stopped_far`, `test_events_that_cannot_be_located_warn`, `locate.rs::tests::a_solution_stopped_far_away_ranks_behind_a_usable_one`.
+
+### Settings that the port refuses
+
+- Original: `CON 0` with a fixed depth solves for the depth all the same, `EIGTOL` 0 divides by a singular value of 0, and `WET` of zeros locates nothing.
+- Reason: a fixed depth moved, and an unresolved depth got an uncertainty of exactly 0. The three are errors, and errors that aren't finite are none (NaN).
+- Test: `config.rs::tests::messages_give_lengths_in_metres`, `solve.rs::tests::hysol_solves_least_squares`, `tests/hypoinverse/test_hypoinverse_api.py::test_no_uncertainty_where_nothing_resolves_the_depth`.
 
 ### Station elevations from an inventory (Python API)
 
@@ -459,7 +465,7 @@ Behaviour that changed:
   - Test: `test_repeated_pick_id_uses_the_first`.
 - **Stations without coordinates.** A channel without a finite latitude and longitude has no coordinates, in every program of seis: its picks are left out with a `MissingStationWarning`, as for a channel missing from the inventory.
   - This replaces the earlier rule (2026-12-14), by which only a NaN latitude meant "no coordinates", and an infinite coordinate or a NaN longitude was a `ValueError`.
-  - A finite coordinate out of range, and a NaN elevation of a station with coordinates, are still `ValueError`s.
+  - A finite coordinate out of range is still a `ValueError`; a missing elevation is sea level, with a warning.
   - Tests: `test_a_channel_without_coordinates_is_missing` here, and `test_a_station_without_coordinates_is_left_out` and `test_a_coordinate_out_of_range_is_an_error` for every program (`tests/core/test_program_contract.py`).
 - **Uncertainties** follow the shared rule (`seis.core.select.derived_uncertainty`) since the API audit (2026-12-16): the uncertainty where given, else the mean of lower and upper, else the one bound given; NaN means full weight (code 0). A pick with an infinite or negative uncertainty is left out with a `PickSkippedWarning`, as NonLinLoc leaves it out. Hypoinverse itself reads weight codes, not uncertainties, so the rule is seis's own, in `legacy` too. In catalogs ERH and ERZ are one-sigma uncertainties (confidence level 68.27), except the placeholder of a parameter not solved for (`hysol.for`: variance 999 km², printed 31.61 km), which the catalog leaves empty (`seis.locate.hypoinverse._catalog.solved`; test `tests/hypoinverse/test_hypoinverse_catalog.py::test_unsolved_depth_has_no_uncertainty`).
   - Before (the rule of the previous seis API, `_catalog.pick_uncertainty`): a negative uncertainty met the first threshold and got full weight, an upper bound alone was ignored (full weight), a lower bound alone was halved (a missing upper counting as 0), and an infinite one got code 4.

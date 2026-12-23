@@ -273,14 +273,13 @@ impl PyCrustModel {
     /// Returns a dict of ``time`` (s), ``dtdr`` (s/m), ``dtdz`` (s/m),
     /// ``takeoff`` (degrees from down) and ``valid``; values are NaN where
     /// no ray is found (``valid`` False).
-    #[pyo3(signature = (distance, depth, elevation, *, _legacy=false))]
+    #[pyo3(signature = (distance, depth, elevation))]
     fn ray<'py>(
         &self,
         py: Python<'py>,
         distance: PyReadonlyArray1<'py, f64>,
         depth: PyReadonlyArray1<'py, f64>,
         elevation: PyReadonlyArray1<'py, f64>,
-        _legacy: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
         let x = view(&distance, "distance")?;
         let z = view(&depth, "depth")?;
@@ -293,14 +292,7 @@ impl PyCrustModel {
         let (columns, valid) = detach(py, || {
             let rays: Vec<_> = (0..n)
                 .into_par_iter()
-                .map(|i| {
-                    let (x, z) = (km(x[i]), km(z[i]));
-                    if _legacy {
-                        model.legacy_ray(x, z, e[i])
-                    } else {
-                        model.ray(x, z, e[i])
-                    }
-                })
+                .map(|i| model.ray(km(x[i]), km(z[i]), e[i]))
                 .collect();
             let column = |f: fn(&seis_hypoinverse::Ray) -> f64| -> Vec<f64> {
                 rays.iter()
@@ -902,6 +894,10 @@ fn archive_columns(u: &Unlocked, events: &[ArchiveEvent]) -> Built {
             u.text(events.iter().map(|e| e.header.crust_model.as_str())),
         )
         .add("header_event_id", hdr_i(|h| h.event_id))
+        .add(
+            "header_depth_type",
+            u.text(events.iter().map(|e| e.header.depth_type.to_string())),
+        )
         .add("header_datum", hdr(|h| h.datum))
         .add("header_geoid_depth", hdr(|h| m(h.geoid_depth)));
 
@@ -1148,6 +1144,7 @@ fn write_archive(py: Python<'_>, columns: &Bound<'_, PyDict>) -> PyResult<String
                     n_valid: nvr[i],
                     crust_model: model[i].to_string(),
                     event_id: id[i],
+                    depth_type: ' ',
                     datum: datum[i],
                     geoid_depth: km(geoid[i]),
                 },

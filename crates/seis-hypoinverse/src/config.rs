@@ -163,6 +163,14 @@ impl Config {
             "must be 4 or more",
         )?;
         within("itrlim", self.max_iterations, 0, MAX_ITERATIONS)?;
+        // (0 solves for the depth from the first iteration.)
+        let ok = !self.fix_depth || self.max_iterations > 0;
+        require(
+            "itrlim",
+            self.max_iterations,
+            ok,
+            "must be 1 or more with fix_depth",
+        )?;
         for (name, start) in [
             ("itrdis", self.distance_weighting.start_iteration),
             ("itrdi1", self.initial_distance_weighting.start_iteration),
@@ -174,6 +182,7 @@ impl Config {
             ("reading_error", self.reading_error),
             ("drqt", self.min_rms_change),
             ("damp", self.damping.damp),
+            ("eigtol", self.damping.eigtol),
             ("rmscut", self.residual_weighting.cutoff),
         ] {
             positive(name, v)?;
@@ -198,7 +207,6 @@ impl Config {
         }
         for (name, v) in [
             ("ercof", self.rms_error_factor),
-            ("eigtol", self.damping.eigtol),
             ("rback", self.damping.rback),
             ("swt", self.s_weight),
         ] {
@@ -213,6 +221,9 @@ impl Config {
         each("wtvals", &self.code_weights, rule, |w| {
             w.is_finite() && *w >= 0.0
         })?;
+        if self.code_weights.iter().all(|&w| w == 0.0) {
+            return Err(CheckError::value("wtvals", "must not all be 0").into());
+        }
         finite("ielmin", self.min_datum_elevation)?;
         let (d, d1) = (&self.distance_weighting, &self.initial_distance_weighting);
         let r = &self.residual_weighting;
@@ -298,6 +309,13 @@ mod tests {
             change(&mut c);
             c.validate().unwrap_err().to_string()
         };
+        assert!(message(|c| c.damping.eigtol = 0.0).starts_with("eigtol: must be"));
+        assert_eq!(
+            message(|c| c.code_weights = [0.0; 4]),
+            "wtvals: must not all be 0"
+        );
+        let held = message(|c| (c.fix_depth, c.max_iterations) = (true, 0));
+        assert_eq!(held, "itrlim: must be 1 or more with fix_depth, got 0");
         let want = "dxfix: must be finite and not negative, got -1000";
         assert_eq!(message(|c| c.damping.dxfix = -1.0), want);
         let want = "dquit: must be finite and positive, got -40";

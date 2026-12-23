@@ -1104,6 +1104,26 @@ def test_a_start_that_stops_far_from_the_stations_is_no_other_minimum():
         hp.locate(event, data.inventory, data.model, d2far=15000.0, **kw)
 
 
+def test_each_start_is_checked_for_itself():
+    """The start 12000 m below the top reaches the lowest RMS, but with two
+    readings fewer; the one at 500 m, which finds the right depth of 25 m
+    with all of them, is named all the same."""
+    vp = np.array([4500.0, 5600.0, 6100.0, 6700.0, 7900.0])
+    tops = [0.0, 3000.0, 10000.0, 20000.0, 32000.0]
+    data = make_synthetic(
+        n_events=80,
+        n_stations=6,
+        model=velocity.layered_model(tops, vp, vp / 1.75),
+        station_radius=60000.0,
+        depth_range=(20.0, 300.0),
+        pick_noise=0.15,
+        seed=2,
+    )
+    kw = dict(use_catalog_trial=False)
+    (said,) = other_minimum(data.catalog[56:57], data, **kw)
+    assert "given 5570 m, RMS 0.17 s; other 13 m, RMS 0.089 s" in said
+
+
 @pytest.mark.parametrize("noise", [0.0, 0.05])
 def test_well_located_events_have_no_other_minimum(noise):
     data = make_synthetic(n_events=40, pick_noise=noise, seed=8)
@@ -1127,4 +1147,4 @@ def test_a_gradient_model_has_second_starts_too(monkeypatch):
         out = hp.locate(data.catalog, data.inventory, model, trial_depth=9000.0)
     assert len(hp.origin_table(out)) == 3
     top = model.min_depth
-    assert starts == [[9000.0], [top + 500.0, top + 12000.0]] and top != 0.0
+    assert starts == [[9000.0], [top + 500.0], [top + 12000.0]] and top != 0.0

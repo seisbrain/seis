@@ -833,27 +833,32 @@ def _warn_other_minimum(
 ) -> None:
     """
     One `LocalMinimumWarning` for the located events of ``out`` (located from
-    ``data`` with ``settings``) of which the best of the starts at
-    `_SECOND_STARTS` is at a depth more than 1000 m away with a clearly lower
-    RMS: by a fifth or more, and by more than 0.01 s, with the same number of
-    weighted readings or one less at most, as leaving out readings lowers the
-    RMS too. ``out`` stays as it is.
+    ``data`` with ``settings``) which one of the starts at `_SECOND_STARTS`
+    takes to a depth more than 1000 m away with a clearly lower RMS: by a fifth
+    or more, and by more than 0.01 s, with the same number of weighted readings
+    or one less at most, as leaving out readings lowers the RMS too. Each start
+    is checked for itself, and of those that pass the one with the lowest RMS is
+    named. ``out`` stays as it is.
     """
-    starts = [data["p_model"].min_depth + z for z in _SECOND_STARTS]
-    again = _binding(settings | {"trial_depth": starts})
     free = {"trial_model_depth": np.full(len(inputs.events), np.nan)}
-    second = _hyp.locate(**data | free, **again)
-    rms, other = out["rms"], second["rms"]
-    better = (
-        (out["status"] == 0)
-        & ~out["stopped_far"]
-        & (second["status"] == 0)
-        & ~second["stopped_far"]
-        & (np.abs(out["depth"] - second["depth"]) > 1000.0)
-        & (other < 0.8 * rms)
-        & (rms - other > 0.01)
-        & (second["n_weighted"] >= out["n_weighted"] - 1)
-    )
+    rms = out["rms"]
+    located = (out["status"] == 0) & ~out["stopped_far"]
+    other, other_depth = np.full(len(rms), np.inf), np.full(len(rms), np.nan)
+    for start in _SECOND_STARTS:
+        trial = {"trial_depth": data["p_model"].min_depth + start}
+        second = _hyp.locate(**data | free, **_binding(settings | trial))
+        better = (
+            located
+            & (second["status"] == 0)
+            & ~second["stopped_far"]
+            & (np.abs(out["depth"] - second["depth"]) > 1000.0)
+            & (second["rms"] < 0.8 * rms)
+            & (rms - second["rms"] > 0.01)
+            & (second["n_weighted"] >= out["n_weighted"] - 1)
+            & (second["rms"] < other)
+        )
+        other[better] = second["rms"][better]
+        other_depth[better] = second["depth"][better]
     ids = inputs.events["event_id"].to_numpy(dtype=object)
     _warn.warn_events(
         LocalMinimumWarning,
@@ -863,8 +868,8 @@ def _warn_other_minimum(
         "(trial_depth, with use_catalog_trial=False) with what is known of the area",
         [
             f"{ids[k]} (given {out['depth'][k]:.0f} m, RMS {rms[k]:.2g} s; "
-            f"other {second['depth'][k]:.0f} m, RMS {other[k]:.2g} s)"
-            for k in np.flatnonzero(better)
+            f"other {other_depth[k]:.0f} m, RMS {other[k]:.2g} s)"
+            for k in np.flatnonzero(np.isfinite(other))
         ],
     )
 

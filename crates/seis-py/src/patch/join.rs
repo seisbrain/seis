@@ -3,7 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use dasrust::{Coordinate, Error, LabelKind, Labels, Patch, Result, Samples};
+use dasrust::{
+    Conflict, Coordinate, Error, LabelKind, Labels, Merge, Num, Patch, Result, Samples, Spool,
+};
 
 use super::engine;
 use super::lanes::{coded, codes_along};
@@ -143,6 +145,34 @@ pub(super) fn by_dtype(patches: Vec<Patch>) -> Vec<Vec<Patch>> {
         }
     }
     out
+}
+
+/// Refuses patches that overlap along `dim`, where the engine keeps the samples
+/// of one and drops those of the others.
+pub(super) fn no_overlap(patches: &[Patch], dim: &str, conflict: Conflict) -> Result<()> {
+    let how = Merge::default().conflict(conflict);
+    let size = |patch: &Patch| patch.shape().iter().product::<usize>();
+    let drops = |patches: &[Patch]| -> Result<bool> {
+        let joined = Spool::new(patches.iter().cloned())?.merge_with(dim, &how)?;
+        let kept: Result<usize> = joined.iter().map(|patch| Ok(size(&patch?))).sum();
+        Ok(kept? < patches.iter().map(size).sum())
+    };
+    if !drops(patches)? {
+        return Ok(());
+    }
+    // the first patch that overlaps one before it
+    let counts: Vec<usize> = (1..=patches.len()).collect();
+    let k = counts.partition_point(|&n| !drops(&patches[..n]).unwrap_or(false));
+    let ends = engine::extremes(patches[k].coordinate(dim)?.coord())?;
+    let label = |x: Num| match x.is_time() {
+        true => x.ns_ticks().map_or(f64::NAN, |ns| ns as f64 / 1e9),
+        false => x.as_f64(),
+    };
+    let (first, last) = ends.map_or((f64::NAN, f64::NAN), |(a, b)| (label(a), label(b)));
+    Err(engine::refused(format!(
+        "{dim}: the patch from {first} to {last} overlaps one before it; \
+         concatenate({dim}=None) puts them in one patch"
+    )))
 }
 
 /// The first and the last time of a patch and the time between two samples,

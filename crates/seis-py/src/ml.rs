@@ -24,7 +24,7 @@ use seis_ml::annotate::{Annotated, normalise};
 use seis_ml::classify::{self, Kind, Rule};
 use seis_ml::group::Span;
 use seis_ml::network::run_windows;
-use seis_ml::pieces::{self, Picker, Read};
+use seis_ml::pieces::{Picker, Read};
 use seis_ml::spec::{AnnotateParams, Bandpass, ModelSpec, Norm, NormAxes, Stacking};
 use seis_ml::stream::{Notes, Trace, TraceId};
 use seis_ml::template::{self, Weight};
@@ -326,29 +326,7 @@ fn model(
     Ok((spec, params))
 }
 
-/// When traces began, and when the sample after their last one would be (two
-/// int64 arrays, ns), if their recorders' clocks counted other times.
-type Recorded<'py> = Option<(Bound<'py, PyAny>, Bound<'py, PyAny>)>;
-
-/// The pairs of [`Recorded`] of `n` traces, or none.
-fn pairs(recorded: &Recorded<'_>, n: usize) -> PyResult<Vec<(i64, i64)>> {
-    let Some((first, last)) = recorded else {
-        return Ok(Vec::new());
-    };
-    let first = array_arg::<i64, Ix1>(first, "recorded")?;
-    let last = array_arg::<i64, Ix1>(last, "recorded")?;
-    let (first, last) = (view(&first, "recorded")?, view(&last, "recorded")?);
-    let lens = [
-        ("start", n),
-        ("recorded[0]", first.len()),
-        ("recorded[1]", last.len()),
-    ];
-    same_len(&lens, MAX_ROWS)?;
-    Ok(first.iter().copied().zip(last.iter().copied()).collect())
-}
-
-/// SeisBench's ``annotate`` with the network `network`, of one instrument of a
-/// station at each time: a dict of the annotation traces (``network``,
+/// SeisBench's ``annotate`` with the network `network`: a dict of the annotation traces (``network``,
 /// ``station``, ``location`` and ``instrument``, the channel code without the
 /// component, as pyarrow strings; ``label``, ``start`` in ns, ``sampling_rate``; ``data``, a
 /// list of float32 arrays) and what SeisBench would have warned about
@@ -357,7 +335,7 @@ fn pairs(recorded: &Recorded<'_>, n: usize) -> PyResult<Vec<(i64, i64)>> {
 #[pyfunction]
 #[pyo3(signature = (
     network, traces, sampling_rate, start, trace_network, trace_station, trace_location,
-    trace_channel, dtype, calib, *, recorded=None, component_order, in_samples, model_sampling_rate, norm,
+    trace_channel, dtype, calib, *, component_order, in_samples, model_sampling_rate, norm,
     norm_axes, taper, filter, overlap, blinding, stacking, strict, flexible_horizontal_components,
     zerophase_resample, batch_size, _debug_input_addresses=false
 ))]
@@ -374,7 +352,6 @@ fn annotate<'py>(
     trace_channel: &Bound<'py, PyAny>,
     dtype: &Bound<'py, PyAny>,
     calib: &Bound<'py, PyAny>,
-    recorded: Recorded<'py>,
     component_order: String,
     in_samples: i64,
     model_sampling_rate: f64,
@@ -445,7 +422,6 @@ fn annotate<'py>(
         ],
         n,
     )?;
-    let recorded = pairs(&recorded, n)?;
     let net = &network.0;
     let run = |u: &Unlocked| -> Result<AnnotationColumns, String> {
         let (ids, index) = trace_ids(&cols);
@@ -460,8 +436,7 @@ fn annotate<'py>(
                 calib: calibs[i],
             });
         }
-        let out = seis_ml::annotate(input, &ids, &recorded, &spec, &params, net)
-            .map_err(|e| e.to_string())?;
+        let out = seis_ml::annotate(input, &ids, &spec, &params, net).map_err(|e| e.to_string())?;
         Ok(AnnotationColumns::from(u, out, &ids))
     };
     let out = detach_with(py, run)?.map_err(value_error)?;
@@ -487,8 +462,7 @@ fn not_a_type(i: usize) -> String {
     format!("dtype[{i}] is not a numpy type number")
 }
 
-/// Where traces lie, their types and their ids, from the columns of [`pick`]
-/// and [`shares`].
+/// Where traces lie, their types and their ids, from the columns of [`pick`].
 fn lying(
     py: Python<'_>,
     sampling_rate: &Bound<'_, PyAny>,
@@ -544,80 +518,6 @@ fn lying(
     Ok((spans, dtypes, ids))
 }
 
-/// How much of the instrument of each trace is annotated beside the others of
-/// its station, as far as the times of the traces tell: whether it is to
-/// ``read``, and for how long (s) something would be predicted from it
-/// ``alone``, and is (``chosen``); NaN if it has the station for itself.
-#[pyfunction]
-#[pyo3(signature = (
-    sampling_rate, start, npts, trace_network, trace_station, trace_location, trace_channel, dtype,
-    *, recorded=None, component_order, in_samples, model_sampling_rate, norm, norm_axes, taper, filter, overlap,
-    blinding, stacking, strict, flexible_horizontal_components, zerophase_resample, batch_size
-))]
-#[allow(clippy::too_many_arguments)]
-fn shares<'py>(
-    py: Python<'py>,
-    sampling_rate: &Bound<'py, PyAny>,
-    start: &Bound<'py, PyAny>,
-    npts: &Bound<'py, PyAny>,
-    trace_network: &Bound<'py, PyAny>,
-    trace_station: &Bound<'py, PyAny>,
-    trace_location: &Bound<'py, PyAny>,
-    trace_channel: &Bound<'py, PyAny>,
-    dtype: &Bound<'py, PyAny>,
-    recorded: Recorded<'py>,
-    component_order: String,
-    in_samples: i64,
-    model_sampling_rate: f64,
-    norm: &str,
-    norm_axes: &str,
-    taper: bool,
-    filter: Option<(f64, f64, i64, bool)>,
-    overlap: f64,
-    blinding: (i64, i64),
-    stacking: &str,
-    strict: bool,
-    flexible_horizontal_components: bool,
-    zerophase_resample: bool,
-    batch_size: i64,
-) -> PyResult<Bound<'py, PyDict>> {
-    let (spec, params) = model(
-        (
-            component_order,
-            in_samples,
-            model_sampling_rate,
-            norm,
-            norm_axes,
-            taper,
-            filter,
-        ),
-        (
-            overlap,
-            blinding,
-            stacking,
-            strict,
-            flexible_horizontal_components,
-            zerophase_resample,
-            batch_size,
-        ),
-    )?;
-    let codes = [trace_network, trace_station, trace_location, trace_channel];
-    let (spans, dtypes, ids) = lying(py, sampling_rate, start, npts, codes, dtype)?;
-    let recorded = pairs(&recorded, spans.len())?;
-    let shares = detach(py, || {
-        pieces::shares(&spans, &dtypes, &ids, &recorded, &spec, &params)
-    })?
-    .map_err(value_error)?;
-    let c = Columns::new(py);
-    c.put("read", shares.iter().map(|s| s.read).collect::<Vec<_>>())?;
-    c.put("alone", shares.iter().map(|s| s.alone).collect::<Vec<_>>())?;
-    c.put(
-        "chosen",
-        shares.iter().map(|s| s.chosen).collect::<Vec<_>>(),
-    )?;
-    Ok(c.into_dict())
-}
-
 /// The picks and detections of `rules` (as of [`classify_annotations`]) in
 /// traces whose samples are read as they are needed, about `longest` at a
 /// time: ``read(trace, first, count, again)`` gets three int64 arrays and one
@@ -630,7 +530,7 @@ fn shares<'py>(
 #[pyfunction]
 #[pyo3(signature = (
     network, read, sampling_rate, start, npts, trace_network, trace_station, trace_location,
-    trace_channel, dtype, *, rules, longest, recorded=None, component_order, in_samples, model_sampling_rate, norm,
+    trace_channel, dtype, *, rules, longest, component_order, in_samples, model_sampling_rate, norm,
     norm_axes, taper, filter, overlap, blinding, stacking, strict, flexible_horizontal_components,
     zerophase_resample, batch_size
 ))]
@@ -649,7 +549,6 @@ fn pick<'py>(
     dtype: &Bound<'py, PyAny>,
     rules: Vec<(i64, f64, String)>,
     longest: i64,
-    recorded: Recorded<'py>,
     component_order: String,
     in_samples: i64,
     model_sampling_rate: f64,
@@ -689,12 +588,9 @@ fn pick<'py>(
     let longest = count("longest", longest)?;
     let codes = [trace_network, trace_station, trace_location, trace_channel];
     let (spans, dtypes, ids) = lying(py, sampling_rate, start, npts, codes, dtype)?;
-    let recorded = pairs(&recorded, spans.len())?;
     let net = &network.0;
     let mut picker = detach(py, || {
-        Picker::new(
-            spans, &dtypes, &ids, &recorded, &spec, &params, &rules, net, longest,
-        )
+        Picker::new(spans, &dtypes, &ids, &spec, &params, &rules, net, longest)
     })?
     .map_err(value_error)?;
     while let Some(wanted) = detach(py, || picker.next())?.map_err(value_error)? {
@@ -992,6 +888,6 @@ fn predict<'py>(
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyNetwork>()?;
-    functions!(m; templates, template_slots, annotate, classify_annotations, pick, predict, shares);
+    functions!(m; templates, template_slots, annotate, classify_annotations, pick, predict);
     Ok(())
 }

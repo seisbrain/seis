@@ -24,11 +24,7 @@ fuzz_target!(|data: &[u8]| {
         })
         .collect();
     let c = Config {
-        search_radius: if b.bool() {
-            Some(b.f64(0.0, 0.3))
-        } else {
-            None
-        },
+        search_radius: Some(b.f64(0.0, 0.3)),
         grid_spacing: if b.bool() {
             Some(b.f64(0.005, 0.1))
         } else {

@@ -129,6 +129,7 @@ user_guide:
       - greens.qmd
       - qseis.qmd
       - hspec96.qmd
+      - specfem2d.qmd
   # programs.py: end
   - section: Reference
     contents:
@@ -202,6 +203,7 @@ sections:
           - greens.qmd
           - qseis.qmd
           - hspec96.qmd
+          - specfem2d.qmd
       # programs.py: end
   # Case Studies: seis on real data, embedded from the case-studies site
   # (https://seisbrain.github.io/seis_studies/). The pages are generated
@@ -353,6 +355,21 @@ reference:
         - surface.invert_dispersion
         - surface.DEFAULTS
         - surface.LIMITS
+    - title: Simulations
+      desc: Waves in a vertical section through layered ground, by spectral elements (SPECFEM2D).
+      contents:
+        - simulate.specfem2d.section
+        - simulate.specfem2d.mesh
+        - simulate.specfem2d.source
+        - simulate.specfem2d.cable
+        - simulate.specfem2d.requirements
+        - simulate.specfem2d.simulate
+        - simulate.specfem2d.Section
+        - simulate.specfem2d.Mesh
+        - simulate.specfem2d.Source
+        - simulate.specfem2d.Cable
+        - simulate.specfem2d.DEFAULTS
+        - simulate.specfem2d.LIMITS
     - title: Picking
       desc: Characteristic functions, triggers and pickers on patches, spools, files and ObsPy streams.
       contents:
@@ -643,9 +660,7 @@ reference:
         - source.isola.DEFAULTS
         - source.isola.LIMITS
         - source.isola.MAX_CONDITION_NUMBER
-        - source.isola.MAX_NOISE_MISFIT
         - source.isola.MIN_VARIANCE_REDUCTION
-        - source.isola.WINDOW_SAMPLES
     - subtitle: ISOLA files
       desc: ISOLA's input and output files, read and written in seis's units.
       contents:
@@ -751,7 +766,6 @@ reference:
         - core.to_tables
         - core.concat_tables
         - core.to_catalog
-        - core.to_obspy
         - core.to_pydantic
         - core.station_table
         - core.channel_table
@@ -767,7 +781,6 @@ reference:
         - core.select.PHASE_CODES
         - core.select.POLARITY_CODES
         - core.tables.stream_ids
-        - core.tables.ESSENTIAL_TIMES
         - core.tables.PICK_TABLES
         - core.times.epoch_seconds
         - core.geo.gps2dist_azimuth
@@ -822,59 +835,18 @@ reference:
         - warnings.DuplicatePickWarning
         - warnings.MissingStationWarning
         - warnings.MissingWaveformWarning
-        - warnings.MissingWindowWarning
-        - warnings.MissingRayWarning
-        - warnings.MissingModeWarning
-        - warnings.PeriodSkippedWarning
-        - warnings.ModelDataSkippedWarning
-        - warnings.StationSkippedWarning
-        - warnings.ChannelSkippedWarning
         - warnings.FileSkippedWarning
-        - warnings.PatchSkippedWarning
-        - warnings.PhaseSkippedWarning
-        - warnings.DifferentialTimeSkippedWarning
-        - warnings.RatioSkippedWarning
-        - warnings.SpectrumSkippedWarning
-        - warnings.ClippedWarning
-        - warnings.DuplicateWarning
+        - warnings.DataSkippedWarning
         - warnings.FailedWarning
         - warnings.LocationFailedWarning
-        - warnings.MechanismFailedWarning
         - warnings.FitFailedWarning
-        - warnings.EnergyFailedWarning
-        - warnings.MagnitudeFailedWarning
-        - warnings.GridFailedWarning
-        - warnings.DvvFailedWarning
         - warnings.AdjustedWarning
-        - warnings.DepthClampedWarning
-        - warnings.TimeOutOfRangeWarning
-        - warnings.MissingCorrelationWarning
-        - warnings.MissingElevationWarning
-        - warnings.StationPositionWarning
-        - warnings.ModelPreprocessingWarning
         - warnings.QualityWarning
-        - warnings.UnlinkedGroupsWarning
         - warnings.SearchEdgeWarning
-        - warnings.LocalMinimumWarning
-        - warnings.PolarityCoverageWarning
-        - warnings.IllConditionedWarning
         - warnings.PoorFitWarning
         - warnings.SuspectPickWarning
-        - warnings.FewStationsWarning
-        - warnings.PickUncertaintyWarning
-        - warnings.ModelComponentsWarning
-        - warnings.CycleSkippingWarning
-        - warnings.CurveWarning
-        - warnings.CoarseStoreWarning
-        - warnings.ShortSourceWarning
-        - warnings.ShortWindowWarning
-        - warnings.WavenumberCapWarning
-        - warnings.ExtrapolationWarning
-        - warnings.OutsideModelWarning
-        - warnings.GridSourceWarning
+        - warnings.RiskySettingWarning
         - warnings.ResponseWarning
-        - warnings.CompatWarning
-        - warnings.CitationScanWarning
     - title: Exceptions
       desc: The exceptions of seis (seis.exceptions); wrong arguments raise ValueError or TypeError.
       contents:

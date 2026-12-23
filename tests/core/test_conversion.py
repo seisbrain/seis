@@ -22,13 +22,14 @@ import pytest
 from _rich import rich_catalog
 from obspy import UTCDateTime, read_events
 from obspy.core import event as ev
+from obspy.core.util import AttribDict
 from shared import as_kind
 
 from seis.core import _keys, to_obspy
 from seis.core import _pydantic as sc
 from seis.core import tables as T
 from seis.test.reference import _events as E
-from seis.warnings import DuplicateWarning, EventSkippedWarning, TimeOutOfRangeWarning
+from seis.warnings import AdjustedWarning, DataSkippedWarning, EventSkippedWarning
 
 T0 = UTCDateTime("2024-05-01T12:00:00.123456")
 CORE = pathlib.Path(T.__file__).parent
@@ -160,26 +161,75 @@ def _models(model) -> list:
     return out
 
 
+class TestObsPyOutput:
+    """An ObsPy catalog that seis returns is an ordinary one, which shares
+    nothing with the input."""
+
+    @staticmethod
+    def _parts(obj) -> list:
+        """The lists, times and event objects within ``obj``."""
+        if isinstance(obj, list):
+            return [obj, *(y for x in obj for y in TestObsPyOutput._parts(x))]
+        if isinstance(obj, ev.Catalog | AttribDict):
+            values = obj.__dict__.values()
+            return [obj, *(y for x in values for y in TestObsPyOutput._parts(x))]
+        return [obj] if isinstance(obj, UTCDateTime) else []
+
+    def _outputs(self, cat) -> list:
+        t = T.to_tables(cat)
+        first = {cat[0].picks[0].resource_id.id: lambda pick: {"polarity": "negative"}}
+        return [
+            T.to_catalog(cat),
+            T.output_results(cat, t, _new_origin(t, t.events["event_id"][0])),
+            T.update_children(cat, "picks", {t.events["event_id"][0]: first}),
+        ]
+
+    def test_shares_nothing_and_can_be_edited(self):
+        cat = T.to_catalog(rich_catalog())
+        cat[0].extra = AttribDict(note=AttribDict(value=[1, 2], namespace="n"))
+        cat[0].extra.number = np.float64(1.5)
+        before = copy.deepcopy(cat)
+        given = self._parts(cat)
+        for out in self._outputs(cat):
+            parts = self._parts(out)
+            assert not {id(x) for x in given} & {id(x) for x in parts}
+            assert len({id(x) for x in parts}) == len(parts)
+            assert {type(x).__module__.split(".")[0] for x in parts} <= {
+                "obspy",
+                "builtins",
+            }
+            assert out[0].extra == cat[0].extra
+            out[0].picks[0].time += 1.0
+            out[0].picks.append(ev.Pick())
+            out[0].extra.note.value.append(3)
+            assert cat == before
+            assert T.to_tables(out).picks["time"][0] - T.to_tables(cat).picks["time"][
+                0
+            ] == pd.Timedelta("1s")
+
+    def test_references_stay_within_each_catalog(self):
+        """Also those of the input that were bound to nothing."""
+        cat = T.to_catalog(rich_catalog())
+        event = cat[0]
+        origin = event.origins[0]
+        event.preferred_origin_id = origin.resource_id.id
+        for out in self._outputs(cat):
+            assert event.preferred_origin() is origin
+            for e in (event, out[0]):
+                for arrival in e.origins[0].arrivals:
+                    pick = arrival.pick_id.get_referred_object()
+                    assert any(pick is p for p in e.picks)
+            assert any(out[0].preferred_origin() is o for o in out[0].origins)
+
+
 class TestNeverAbort:
-    def test_untouched_bad_events_pass_through(self):
+    def test_untouched_events_pass_through(self):
         cat = _awkward_catalog()
-        bad = cat.events[2]
-        # Its reference origin cannot be read: the event is left out.
-        bad.origins[0].time = UTCDateTime(2500, 1, 1)
-        with pytest.warns(EventSkippedWarning, match="smi:local/awkward/2"):
-            t = T.to_tables(cat)
-        assert "smi:local/awkward/2" not in set(t.events["event_id"])
+        other = cat.events[2]
+        t = T.to_tables(cat)
         out = T.output_results(cat, t, _new_origin(t, "smi:local/awkward/1"))
-        # A frozen copy of the ordinary input's event ...
-        assert out.events[2] is not bad and out.events[2] == bad
+        assert out.events[2] is not other and out.events[2] == other
         assert len(out.events[1].origins) == 2
-        # ... and a frozen input's event itself.
-        frozen = out
-        with pytest.warns(EventSkippedWarning, match="smi:local/awkward/2"):
-            t = T.to_tables(frozen)
-        again = T.output_results(frozen, t, _new_origin(t, "smi:local/awkward/0"))
-        assert again.events[2] is frozen.events[2]
-        assert len(again.events[0].origins) == len(frozen.events[0].origins) + 1
 
     def test_repeated_pick_keeps_its_event(self):
         cat = _awkward_catalog()
@@ -187,7 +237,7 @@ class TestNeverAbort:
         plain.picks.append(copy.deepcopy(plain.picks[0]))  # the same id again
         rid = plain.picks[0].resource_id.id
         with pytest.warns(
-            DuplicateWarning,
+            DataSkippedWarning,
             match=rf"picks {re.escape(rid)} \(event smi:local/awkward/2\)",
         ):
             t = T.to_tables(cat)
@@ -208,69 +258,20 @@ class TestNeverAbort:
         with warnings.catch_warnings():
             warnings.simplefilter("error", EventSkippedWarning)
             with pytest.warns(
-                DuplicateWarning, match=rf"magnitudes {rid} \(event {eid}\)"
+                DataSkippedWarning, match=rf"magnitudes {rid} \(event {eid}\)"
             ):
                 t = T.to_tables(cat)
             assert len(t.events) == len(cat)
             assert t.magnitudes["resource_id"].tolist() == [mag.resource_id.id]
-            with pytest.warns(DuplicateWarning):
+            with pytest.warns(DataSkippedWarning):
                 picks = E.pick_table(cat)
         assert set(picks["event_index"]) == set(range(len(cat)))
-
-    def test_far_time_on_an_unused_pick(self, small_synthetic):
-        cat = to_obspy(small_synthetic.catalog)
-        event = cat.events[1]
-        far = ev.Pick(
-            time=UTCDateTime(1600, 1, 1),
-            phase_hint="L",
-            waveform_id=ev.WaveformStreamID("XX", "S0"),
-        )
-        event.picks.append(far)
-        rid = re.escape(far.resource_id.id)
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", EventSkippedWarning)
-            with pytest.warns(
-                TimeOutOfRangeWarning,
-                match=rf"1 pick\(s\) or origin\(s\).*picks {rid}",
-            ):
-                t = T.to_tables(cat)
-        assert len(t.events) == len(cat)
-        mine = t.picks[t.picks["event_id"] == event.resource_id.id]
-        assert len(mine) == len(event.picks) - 1
-        assert far.resource_id.id not in set(t.picks["resource_id"])
-
-    def test_skipped_events_are_not_also_out_of_range(self):
-        far = UTCDateTime(2500, 1, 1)
-        events = [
-            ev.Event(
-                resource_id=ev.ResourceIdentifier(f"smi:e/{i}"),
-                origins=[
-                    ev.Origin(
-                        time=far if i == 1 else T0,
-                        creation_info=ev.CreationInfo(creation_time=far),
-                    )
-                ],
-                # Also a far pick and a repeated one: named with the event only.
-                picks=[ev.Pick(resource_id=ev.ResourceIdentifier("smi:p"), time=far)]
-                * 2,
-            )
-            for i in range(2)
-        ]
-        with warnings.catch_warnings(record=True) as record:
-            warnings.simplefilter("always")
-            T.to_tables(ev.Catalog(events=events))
-        by_kind = {type(w.message): str(w.message) for w in record}
-        assert "smi:e/1" in by_kind[EventSkippedWarning]
-        out_of_range = by_kind[TimeOutOfRangeWarning]
-        assert "smi:e/0" in out_of_range and "smi:e/1" not in out_of_range
-        assert "smi:e/1" not in by_kind[DuplicateWarning]
-        assert all(w.filename == __file__ for w in record)
 
     def test_constructor_warnings_point_at_the_caller(self):
         origins = pd.DataFrame(
             {"event_id": ["a"], "time": [0.0], "creation_time": ["2500-01-01"]}
         )
-        with pytest.warns(TimeOutOfRangeWarning) as record:
+        with pytest.warns(AdjustedWarning) as record:
             T.EventTables(origins=origins)
         assert record[0].filename == __file__
 

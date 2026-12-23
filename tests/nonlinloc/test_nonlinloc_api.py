@@ -43,14 +43,14 @@ from seis.locate import nonlinloc as nll
 from seis.locate.nonlinloc._catalog import grid_stations
 from seis.locate.nonlinloc.core import _search_grid
 from seis.warnings import (
+    AdjustedWarning,
     DuplicatePickWarning,
     EventSkippedWarning,
-    GridFailedWarning,
+    FitFailedWarning,
     LocationFailedWarning,
     MissingStationWarning,
     PickSkippedWarning,
     SeisWarning,
-    StationPositionWarning,
 )
 
 
@@ -176,9 +176,9 @@ def test_stream_does_not_depend_on_ids(synthetic):
     """Random event ids (as ObsPy and associators make) leave the random
     stream, and so the scatter-based errors, as they were."""
     cat = synthetic.catalog[:2]
-    renamed = cat.replace(
-        events=[e.replace(resource_id=ResourceIdentifier()) for e in cat]
-    )
+    renamed = cat.copy()
+    for event in renamed:
+        event.resource_id = ResourceIdentifier()
     args = (synthetic.inventory, synthetic.model)
     kw = dict(n_samples=40)
     a, b = nll.locate(cat, *args, **kw), nll.locate(renamed, *args, **kw)
@@ -326,7 +326,7 @@ def test_label_with_receivers_at_two_positions_warns(synthetic):
         origin.time += 7200
     cat.append(later)
     kw = dict(grid_spacing=1000.0, search_spacing=2000.0)
-    with pytest.warns(StationPositionWarning, match="one position per grid label"):
+    with pytest.warns(AdjustedWarning, match="one position per grid label"):
         nll.locate(cat, stations, synthetic.model, **kw)
 
 
@@ -372,6 +372,19 @@ def test_grids_count_each_receiver_once(synthetic):
         got = nll.locate(cat, given, synthetic.model, **kw)[0].preferred_origin()
         for key in ("time", "latitude", "longitude", "depth"):
             assert got[key] == want[key], key
+
+
+def test_grids_do_without_a_station_that_has_no_place(synthetic):
+    table = channel_table(synthetic.inventory)
+    lost = table["station"] == table["station"].iloc[0]
+    label = "_".join([*table.iloc[-1][["network", "station"]], "--"])
+    kw = dict(labels=[label], grid_spacing=1000.0)
+    given = table.assign(latitude=table["latitude"].mask(lost))
+    got = nll.travel_time_grids(given, synthetic.model, **kw)
+    want = nll.travel_time_grids(table[~lost], synthetic.model, **kw)
+    assert len(got) == len(want) > 0
+    for a, b in zip(got, want, strict=True):
+        np.testing.assert_array_equal(a.data, b.data)
 
 
 def test_warnings_and_skipped_data(synthetic):
@@ -547,14 +560,14 @@ def test_default_grids_cover_the_default_search(synthetic, margin):
         assert q.used_phase_count == len(event.picks)
         gap = _true_gap(truth.latitude, truth.longitude, ds.inventory)
         assert q.azimuthal_gap == pytest.approx(gap, abs=1.0)
-    # grids too small for the search grid: one aggregated warning
+    # one station's grids too small for the search grid: its picks are dropped
     small = nll.travel_time_angle_grids(ds.inventory, ds.model, max_distance=60000.0)
-    with pytest.warns(SeisWarning) as record:
-        nll.locate(ds.catalog, ds.inventory, grids=small)
-    msg = {type(w.message): str(w.message) for w in record}
-    assert set(msg) == {PickSkippedWarning, LocationFailedWarning}
-    assert "grid_too_small" in msg[PickSkippedWarning]
-    assert "not_located, grid_too_small" in msg[LocationFailedWarning]
+    label = small[0].attrs["station"]
+    mixed = [*(g for g in grids if g.attrs["station"] != label)]
+    mixed += small.select(station=label)
+    with pytest.warns(PickSkippedWarning, match="grid_too_small") as record:
+        _, res = with_arrays(nll.locate, ds.catalog, ds.inventory, grids=mixed, **kw)
+    assert len(record) == 1 and len(res["dropped_pick"]) == 2 * len(ds.catalog)
 
 
 @pytest.mark.parametrize("mode", ["2D", "3D"])
@@ -574,7 +587,7 @@ def test_grids_cover_the_search_for_any_search_spacing(synthetic, mode):
                 ds.catalog,
                 ds.inventory,
                 grids=grids,
-                margin=5000.0,
+                margin=5000.0 if mode == "2D" else None,
                 search_spacing=spacing,
                 octree=(4, 4, 2, 500.0, 300, True),
             )
@@ -586,22 +599,23 @@ def test_grids_cover_the_search_for_any_search_spacing(synthetic, mode):
         assert origin[0] == lo and last <= hi < last + spacing + 1e-9
 
 
-def test_2d_grids_do_not_shorten_the_search(synthetic):
-    """2D grids too small for the automatic search grid leave it as it is:
-    their picks are dropped, and the warning gives its extent, which is that
-    of the stations and ``margin``."""
+def test_2d_grids_that_all_end_inside_the_search(synthetic):
+    """An error that gives the extent of the search, the stations' box and
+    ``margin`` around it."""
     ds = synthetic
     small = nll.travel_time_grids(ds.inventory, ds.model, max_distance=60000.0)
-    with pytest.warns(PickSkippedWarning) as record:
+    with pytest.raises(ValueError, match=r"^grids: none reaches all") as error:
         nll.locate(ds.catalog, ds.inventory, grids=small)
-    [said] = [str(w.message) for w in record if w.category is PickSkippedWarning]
     frame = G.projection_of(small[0])
     where = np.array([(s.latitude, s.longitude) for net in ds.inventory for s in net])
     for name, v in zip("xy", frame.to_xy(*where.T), strict=True):
-        low, high = re.search(rf"{name} (\S+) to (\S+) m", said).groups()
+        low, high = re.search(rf"{name} (\S+) to (\S+) m", str(error.value)).groups()
         assert float(low) == pytest.approx(min(v) - 30000.0, abs=1.0)
         assert max(v) + 29000.0 - 1.0 < float(high) <= max(v) + 30001.0
-    assert "margin" in said and "search_grid" in said
+    # also where the S picks have no grid at all
+    only_p = [g for g in small if g.attrs["phase"] == "P"]
+    with pytest.raises(ValueError, match=r"^grids: none reaches all"):
+        nll.locate(ds.catalog, ds.inventory, grids=only_p)
 
 
 @pytest.mark.parametrize("mode", ["2D", "3D"])
@@ -853,7 +867,7 @@ def test_travel_time_grids_options():
         nll.travel_time_angle_grids(sta, MODEL, phases=[])
     # a station below the grid fails alone
     deep = sta.assign(depth=[0.0] * 7 + [50000.0])
-    with pytest.warns(GridFailedWarning, match="XX_S07_--"):
+    with pytest.warns(FitFailedWarning, match="XX_S07_--"):
         grids = nll.travel_time_angle_grids(
             deep, MODEL, max_depth=10000.0, phases=["P"]
         )
@@ -936,7 +950,7 @@ def test_travel_time_grids_to_a_directory(tmp_path):
     sta = stations()
     kw = dict(projection=PROJECTION, grid_spacing=1000.0, max_depth=10000.0)
     mem = nll.travel_time_angle_grids(sta, MODEL, **kw)
-    with pytest.warns(GridFailedWarning, match="XX_S07_--"):
+    with pytest.warns(FitFailedWarning, match="XX_S07_--"):
         files = nll.travel_time_angle_grids(
             sta.assign(depth=[0.0] * 7 + [50000.0]),
             MODEL,
@@ -1257,14 +1271,9 @@ def test_networks_across_the_antimeridian():
         sta.longitude = turn(sta.longitude)
         for cha in sta.channels:
             cha.longitude = turn(cha.longitude)
-    ds.catalog = ds.catalog.replace(
-        events=[
-            e.replace(
-                origins=[o.replace(longitude=turn(o.longitude)) for o in e.origins]
-            )
-            for e in ds.catalog
-        ]
-    )
+    for event in ds.catalog:
+        for o in event.origins:
+            o.longitude = turn(o.longitude)
     lons = [s.longitude for s in ds.inventory[0]]
     assert min(lons) < -179 and max(lons) > 179
     cat = nll.locate(ds.catalog, ds.inventory, ds.model)

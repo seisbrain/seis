@@ -125,12 +125,12 @@ def test_hash_mechanisms():
     import seis.locate.hypoinverse as hypo
     import seis.source.hash as hash
     from seis import examples
-    from seis.warnings import IllConditionedWarning
+    from seis.warnings import PoorFitWarning
 
     ex = examples.load()
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
     found = hash.focal_mechanisms(located, ex.inventory, ex.model)
-    with pytest.warns(IllConditionedWarning, match="alike"):
+    with pytest.warns(PoorFitWarning, match="alike"):
         stress, planes = satsi.stress_tensor(found, n_bootstrap=10)
     assert stress["n_mechanisms"] == len(planes) == len(found.events)
 

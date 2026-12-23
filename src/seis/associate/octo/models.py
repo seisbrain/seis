@@ -18,14 +18,14 @@ import numpy as np
 import pandas as pd
 
 from seis._seis import octo as _po
-from seis.associate._picks import station_places, warn_places
+from seis.associate._picks import station_places
 from seis.citations import cite
 from seis.citations._bib import EIKONAL
 from seis.core._checks import floats, positive
 from seis.core.stations import (
-    StationLookup,
     StationsLike,
-    at_sea_level,
+    channel_table,
+    first_channels,
     receiver_elevation,
 )
 from seis.core.velocity import _checked_1d, velocity_at
@@ -355,11 +355,9 @@ def _station_depths(stations) -> tuple[list[str], np.ndarray]:
         ids = stations["id"].astype(str).tolist()
         depth = floats(stations["depth"], "stations.depth")
     else:
-        channels = StationLookup(stations).channels
-        places = station_places(channels)
-        warn_places(places, channels)
+        places = station_places(first_channels(channel_table(stations)))
         ids = places["key"].tolist()
-        depth = -receiver_elevation(at_sea_level(places))
+        depth = -receiver_elevation(places)
     if len(set(ids)) != len(ids):
         raise ValueError("station ids must be unique")
     if np.isnan(depth).any():
@@ -395,9 +393,8 @@ def station_tables(
     stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         The stations of `associate()` (`seis.core.stations.channel_table()`):
         one table per network and station code, named ``NET.STA`` as
-        `associate()` names them, at the receiver of its first location code
-        and epoch (elevation less burial depth), so leave out sensors and
-        epochs without picks if they are elsewhere; or the stations of
+        `associate()` names them, at the receiver of its first listed channel
+        (elevation less burial depth); or the stations of
         `associate_tables()`, a DataFrame with id and depth (m below sea
         level of the receiver) columns and no latitude or longitude.
     max_distance : float
@@ -428,10 +425,9 @@ def station_tables(
 
     Warns
     -----
-    StationPositionWarning
+    AdjustedWarning
         For stations whose channels are at different positions: that of the
-        first location code is used.
-    MissingElevationWarning
+        first listed channel is used.
         For stations without an elevation, taken at sea level.
 
     Examples

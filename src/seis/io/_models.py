@@ -8,7 +8,8 @@ The velocity model files of the programs, read as velocity models
 - ``hypoinverse.crt``: a travel-time table, not a velocity model: refused.
 - ``growclust.vzmodel``: GrowClust's ``depth vp vs`` points, read by
   ``seis.locate.growclust.io`` (gradients cut into layers of
-  ``gradient_step`` m, depths from ``datum``).
+  ``gradient_step`` m, depths from ``datum``); only with
+  ``format="growclust.vzmodel"``.
 - ``nonlinloc.layer``: the ``LAYER`` statements of a NonLinLoc control
   file (or of a file of them); velocity gradients need ``gradient_step=``
   (they are cut into layers of at most that many m) and are refused
@@ -40,7 +41,6 @@ import pandas as pd
 
 from seis._patch import Patch, Spool
 from seis._seis import common as _common
-from seis._seis import growclust as _growclust
 from seis._seis import hypodd as _hypodd
 from seis._seis import hypoinverse as _hyp
 from seis._seis import nonlinloc as _nll
@@ -161,19 +161,15 @@ def _read_vzmodel(
     return _velocity_model_of(src.text(), src.name, datum, vp_vs_ratio, gradient_step)
 
 
-def _vzmodel_points(text: str) -> None:
-    """Detection only: lines of numbers alone (GrowClust reads the first three
-    of each line, so text such as a NonLinLoc grid header would read too),
-    at least three on every line, which tells a vzmodel from a HASH ``vz``
-    file (``hash.velocity``: depth and P velocity, two numbers a line)."""
-    for line in text.splitlines():
-        tokens = line.split()
-        if tokens and len(tokens) < 3:
-            raise ValueError("fewer than three numbers")
-        for token in tokens:
-            float(token)
-    if not len(_growclust.parse_velocity_model(text, "")["depth"]):
-        raise ValueError("no points")
+def is_table_of_numbers(src: Source) -> bool:
+    """Whether the content is lines of three numbers or more alone, which do not
+    say if the velocities are layers' or points' of a profile (GrowClust's)."""
+    text, _ = _head(src) or ("", False)
+    rows = [line.replace(",", " ").split() for line in text.splitlines()]
+    try:
+        return any(rows) and all(len(list(map(float, r))) > 2 for r in rows if r)
+    except ValueError:
+        return False
 
 
 # --------------------------------------------------------------- NonLinLoc
@@ -463,7 +459,6 @@ FORMATS = (
         reads=_KIND,
         writes=(),
         read=_read_vzmodel,
-        sniff=lambda src, kind: _parses(src, _vzmodel_points),
         read_options=("datum", "vp_vs_ratio", "gradient_step"),
     ),
     Format(

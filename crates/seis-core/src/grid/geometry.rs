@@ -81,9 +81,13 @@ impl GridGeometry {
         (0..3).all(|a| p[a] >= self.origin[a] && p[a] <= self.max(a))
     }
 
-    /// True if `self` lies entirely inside `other` (`IsGridInside`).
+    /// True if `self` lies entirely inside `other` (`IsGridInside`), but for the
+    /// roundoff that [`super::interp::locate_cell`] allows too.
     pub fn is_inside(&self, other: &GridGeometry) -> bool {
-        (0..3).all(|a| self.origin[a] >= other.origin[a] && self.max(a) <= other.max(a))
+        (0..3).all(|a| {
+            let roundoff = super::interp::ROUNDOFF * other.spacing[a];
+            self.origin[a] >= other.origin[a] - roundoff && self.max(a) <= other.max(a) + roundoff
+        })
     }
 
     /// True if all three spacings are equal (required by Grid2Time).
@@ -109,6 +113,11 @@ mod tests {
         let small = GridGeometry::new([2, 2, 2], [1.0, 2.0, -1.0], [0.5, 0.5, 0.5]).unwrap();
         assert!(small.is_inside(&g));
         assert!(!g.is_inside(&small));
+        // the last nodes, 31 and 30.999999999999993, differ by rounding
+        let wide = GridGeometry::new([46; 3], [-32.0; 3], [1.4; 3]).unwrap();
+        let search = |last| GridGeometry::new([64; 3], [last - 63.0; 3], [1.0; 3]).unwrap();
+        assert!(search(31.0).max(0) > wide.max(0));
+        assert!(search(31.0).is_inside(&wide) && !search(31.001).is_inside(&wide));
     }
 
     #[test]

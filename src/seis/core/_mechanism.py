@@ -41,7 +41,7 @@ def mechanisms(catalog) -> pd.DataFrame:
     plane, 1 where none is) and its ``strike``, ``dip`` and ``rake``. Events
     without nodal planes are left out, with a warning.
     """
-    tables = to_tables(catalog, need_origin=False, read_picks=False)
+    tables = to_tables(catalog, read_picks=False)
     events = tables.events["event_id"].to_numpy()
     rows = preferred_mechanisms(tables).reindex(events)
     second = rows["preferred_plane"].to_numpy() == 2

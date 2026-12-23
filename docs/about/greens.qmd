@@ -64,7 +64,7 @@ Above `max_frequency` the two kinds differ. Below it the wavenumber engines' sam
 
 ## Method
 
-`seismograms` finds the grid nodes around each source-station pair (in source depth, receiver depth and distance) in the block that holds them, the highest-rate one where blocks overlap; a point between blocks takes the nearest nodes from both. The whole-space engine's blocks never overlap: each covers one run of consecutive distances at one rate. Traces at other rates than the output are resampled first: low-passed at 0.45 times the new rate (Butterworth, order 8, zero phase) and interpolated with a Lanczos kernel (a = 20), with samples kept before the first and after the last to cover the filter's and the kernel's spread. Interpolation is linear in the three coordinates, with each node's trace aligned on its own `t0` and the result starting at the weighted `t0`. Alignment on `t0` follows the arrivals only when every block starts its traces the same time before them, so a store's blocks share one `lead`: a store with blocks of different leads is an error, and `concat` of stores computed with different leads raises (recompute one with the other's `lead=`). The whole-space engine starts each trace two samples of the store's lowest rate before its P arrival by default. Interpolation is exact at nodes, and close between them when the nodes are less than a tenth of the shortest S wavelength apart, at `max_frequency` or at the inverse of the shortest source duration if that is lower (`CoarseStoreWarning` otherwise): midway between two pulses a tenth of a period apart, interpolation loses 5 % of the amplitude at that frequency.
+`seismograms` finds the grid nodes around each source-station pair (in source depth, receiver depth and distance) in the block that holds them, the highest-rate one where blocks overlap; a point between blocks takes the nearest nodes from both. The whole-space engine's blocks never overlap: each covers one run of consecutive distances at one rate. Traces at other rates than the output are resampled first: low-passed at 0.45 times the new rate (Butterworth, order 8, zero phase) and interpolated with a Lanczos kernel (a = 20), with samples kept before the first and after the last to cover the filter's and the kernel's spread. Interpolation is linear in the three coordinates, with each node's trace aligned on its own `t0` and the result starting at the weighted `t0`. Alignment on `t0` follows the arrivals only when every block starts its traces the same time before them, so a store's blocks share one `lead`: a store with blocks of different leads is an error, and `concat` of stores computed with different leads raises (recompute one with the other's `lead=`). The whole-space engine starts each trace two samples of the store's lowest rate before its P arrival by default. Interpolation is exact at nodes, and close between them when the nodes are less than a tenth of the shortest S wavelength apart, at the store's `max_frequency`, at the inverse of the shortest source duration if that is lower, or at the highest frequency you use, if you give it as `max_frequency` (`RiskySettingWarning` otherwise): midway between two pulses a tenth of a period apart, interpolation loses 5 % of the amplitude at that frequency.
 
 The interpolated basis traces are combined for the moment tensor and force at the pair's azimuth, convolved with the source time function and rotated to ZNE or ZRT. The source time function is integrated over each output interval, so a triangle, boxcar or Brune pulse keeps its exact area; a Brune moment function is $1 - (1 + t/\tau)e^{-t/\tau}$ with $\tau$ = duration/2π, taken as complete after $31\tau$. Velocity and acceleration are the same traces convolved with the derivatives of the source time function, taken as one and two more central differences of its moment function. These keep the moment exactly for a source of any duration, and each attenuates by one more $\mathrm{sinc}(f\,\Delta t)$. The centroid of a source of two output samples or longer is right to 0.06 samples in all three quantities. A source shorter than that is not resolved: its centroid can be a quarter of a sample off, and its velocity is the central difference of its displacement, which keeps the two at the same time. For a step source also, velocity is the central difference of the displacement, low by $\sin(2\pi f\,\Delta t)/(2\pi f\,\Delta t)$ (6.5 % at a tenth of the sampling rate, 36 % at a quarter), and acceleration its second difference, low by $\mathrm{sinc}^2(f\,\Delta t)$. Contributions of several sources, or of one source at stations of different distances in one output, start at different times. They are summed, each delayed to its own start. A delay of a fraction $f$ of a sample is linear interpolation, the kernel $[1 - f, f]$. Convolution commutes, so this is the same as delaying the source time function. The kernel is monotone, causal and of unit sum: a step stays a step, no displacement arrives before a source's first sample, and the final values are exact. Velocity and acceleration, being central differences, reach one sample further; a seismogram starts at the earliest source's first sample and does not hold that one. Its smoothing is at most one sample, within the discretization of the source time function.
 
@@ -72,11 +72,11 @@ The interpolated basis traces are combined for the moment tensor and force at th
 
 `greens.compute_for_pairs` computes a hspec96 store for given source-receiver pairs. The store has the pairs' own distances and depths or, where that is fewer nodes, a grid between which `seismograms` interpolates:
 
-- **Distances** at most an eighth of the shortest S wavelength at the given `max_frequency` apart. For a shallowest source under 8 km below the receivers it is less in proportion to its depth, down to a 24th: shallow sources' Green's functions change faster with distance, as their surface waves are rich in content above `max_frequency`, some of which a filter keeps.
+- **Distances** at most a tenth of the shortest S wavelength at the given `max_frequency` apart, the spacing above which `seismograms` warns. For a shallowest source under 8 km below the receivers it is less in proportion to its depth, down to a 30th: shallow sources' Green's functions change faster with distance, as their surface waves are rich in content above `max_frequency`, some of which a filter keeps.
 - Distances also at most a tenth of the distance from the shallowest source apart: near the source the Green's functions change with the takeoff angle, over a length set by the source depth rather than the wavelength.
-- **Depths** of sources and receivers at most a 24th of the S wavelength of their layer apart, and a tenth of the distance to the nearest receiver or source, from the top of each layer to its bottom, as a source's Green's functions jump at an interface.
+- **Depths** of sources and receivers at most a 24th of the S wavelength of their layer apart, a tenth of the shortest S wavelength, and a tenth of the distance to the nearest receiver or source, from the top of each layer to its bottom, as a source's Green's functions jump at an interface.
 
-The band of the store is a quarter of the sampling rate. What hspec96 refuses, mostly for its work limit, is asked for again: on distances an eighth of the wavelength apart whatever the depth (with a `CoarseStoreWarning`), then to a lower frequency, four times `max_frequency` or what puts two periods before the first arrival if that is more. A band-limited onset starts before the arrival, and what falls before the origin time is lost.
+The store holds frequencies to four times `max_frequency`, or to two periods before the first arrival if that is more, and at most a quarter of the sampling rate. A filter rolls off above `max_frequency`, and a band-limited onset starts before the arrival: what falls before the origin time is lost. Against a band of a quarter of the sampling rate, seismograms filtered to `max_frequency` differ by at most 1.2 %. What hspec96 refuses, mostly for its work limit, is an error.
 
 ### How far to trust it
 
@@ -84,15 +84,15 @@ The largest error of the interpolation, midway between the distances of the grid
 
 | Source depth | 0.02–0.08 Hz, to two source depths | 0.02–0.08 Hz, beyond | 0.075–0.3 Hz | 0.25–1 Hz |
 |---|---|---|---|---|
-| 15 km | 0.8 % | 1.0 % | 0.7 % | 0.5 % |
-| 9 km | 0.9 % | 1.3 % | 1.0 % | 0.5 % |
-| 6 km | 0.9 % | 2.5 % | | |
-| 4 km | 0.9 % | 2.5 % | 0.8 % | 0.2 % |
-| 2.5 km | 0.8 % | 3.7 % | 0.7 % | 0.2 % |
+| 15 km | 0.8 % | 0.6 % | 0.5 % | 0.3 % |
+| 9 km | 0.9 % | 1.0 % | 1.0 % | 0.3 % |
+| 6 km | 0.9 % | 1.7 % | 0.9 % | 0.2 % |
+| 4 km | 0.9 % | 1.8 % | 0.8 % | 0.1 % |
+| 2.5 km | 0.8 % | 2.6 % | 0.7 % | 0.1 % |
 
 : Error of the interpolated seismograms {tbl-colwidths="[16,24,24,18,18]"}
 
-Unfiltered, they are 1 to 22 % off, as the store also holds the frequencies above `max_frequency`. With stations at 0 to 600 m and sources at 4 to 14 km, each at depths of its own, the seismograms are within 0.8 % of those of each pair computed by itself. A model with a water layer is refused, as hspec96 has no fluid layers.
+Unfiltered, they are further off, as the store also holds frequencies above `max_frequency`. With stations at 0 to 600 m and sources at 4 to 14 km, each at depths of its own, the seismograms are within 0.8 % of those of each pair computed by itself. A model with a water layer is refused, as hspec96 has no fluid layers.
 
 ## How it was made
 
@@ -117,8 +117,8 @@ The store, its files and the choice of a grid for given pairs are Python (`seis.
 
 - The engines take a whole space or layers. A store of a 3D earth (`geometry="3d"`) can be kept, but no engine here computes one.
 - `seismograms` takes a store, not a model.
-- What an engine can't do, `compute_for_pairs` can't either: hspec96 has no fluid layers, and refuses very large requests. For 100 events at 5 to 10 km depth and 20 stations out to 60 km, a store up to 0.2 Hz takes 4 s; up to 1 Hz it is 20 times too large.
-- A store has more frequencies than `max_frequency`, and those are not exact between its nodes. Filter the seismograms to the band you asked for.
+- What an engine can't do, `compute_for_pairs` can't either: hspec96 has no fluid layers, and refuses very large requests. For 100 events at 5 to 10 km depth and 20 stations out to 60 km, a store up to 0.2 Hz takes 4 s; up to 1 Hz it is twice too large.
+- A store has more frequencies than `max_frequency`, and those are not exact between its nodes. Filter the seismograms to the band you asked for, and give `seismograms` its `max_frequency`: its warnings are then about that band.
 
 ## References
 

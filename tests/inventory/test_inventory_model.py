@@ -138,39 +138,21 @@ def _selections(want) -> list[dict]:
 
 def _at(want, time):
     """What an ObsPy inventory has at a time: the networks, stations and
-    channels whose epochs contain it, start <= t < end, or whose end it is and
-    no other of the same codes does (see the conventions)."""
+    channels whose epochs contain it, start <= t < end."""
     out = copy.deepcopy(want)
-    ended: dict[int, list] = {1: [], 2: [], 4: []}
-    inside: dict[int, set] = {1: set(), 2: set(), 4: set()}
 
-    def keep(node, *codes: str) -> bool:
+    def keep(node) -> bool:
         start, end = node.start_date, node.end_date
-        if (start is not None and start > time) or (end is not None and end < time):
-            return False
-        if end is not None and end == time:
-            ended[len(codes)].append((node, codes))
-        else:
-            inside[len(codes)].add(codes)
-        return True
+        return (start is None or start <= time) and (end is None or time < end)
 
-    for net in out:
-        for sta in net:
-            for cha in sta:
-                cha.keep = keep(cha, net.code, sta.code, cha.location_code, cha.code)
-            sta.keep = keep(sta, net.code, sta.code)
-        net.keep = keep(net, net.code)
-    for n, nodes in ended.items():
-        for node, codes in nodes:
-            node.keep = codes not in inside[n]
     for net in out:
         for sta in net:
             had = len(sta.channels)
-            sta.channels = [c for c in sta if c.keep]
-            sta.keep = sta.keep and (bool(sta.channels) or not had)
+            sta.channels = [c for c in sta if keep(c)]
+            sta.keep = keep(sta) and (bool(sta.channels) or not had)
         had = len(net.stations)
         net.stations = [s for s in net if s.keep]
-        net.keep = net.keep and (bool(net.stations) or not had)
+        net.keep = keep(net) and (bool(net.stations) or not had)
     out.networks = [n for n in out if n.keep]
     return out
 
@@ -183,7 +165,9 @@ def test_select(pair):
             if "time" in kwargs:
                 kept = _at(want, kwargs["time"])
             else:
-                kept = want.select(**kwargs)
+                # (an epoch of ObsPy's holds its end)
+                more = {k: t + 1e-6 for k, t in kwargs.items() if k == "starttime"}
+                kept = want.select(**kwargs | more)
         got = inv.select(**kwargs)
         assert _ids(got) == _obspy_ids(kept), kwargs
         stations = [s.code for net in kept for s in net]
@@ -421,18 +405,19 @@ def test_epochs():
     assert read_inventory(_file(first, near)).get_coordinates(SEED) == position
 
 
-def test_the_end_of_an_epoch_is_the_next_ones():
+def test_an_epoch_does_not_hold_its_end():
     first = channel(start="2010-01-01T00:00:00", end="2012-01-01T00:00:00")
     second = channel(start="2012-01-01T00:00:00", end="2013-01-01T00:00:00")
     second = second.replace("<Latitude>1<", "<Latitude>11<")
     third = channel(start="2014-01-01T00:00:00", end="2015-01-01T00:00:00")
     inv = read_inventory(_file(first, second, third))
+    later = inv.select(starttime="2012-01-01", endtime="2012-01-02")
+    assert later._kept[2].tolist() == [1]
     for time, row in {
         "2011-12-31T23:59:59.999999": 0,
         "2012-01-01": 1,
-        "2013-01-01": 1,  # (no epoch follows at once, so it keeps its end)
+        "2012-12-31T23:59:59.999999": 1,
         "2014-01-01": 2,
-        "2015-01-01": 2,
     }.items():
         kept = inv.select(time=time)
         assert kept._kept[2].tolist() == [row]
@@ -440,7 +425,7 @@ def test_the_end_of_an_epoch_is_the_next_ones():
         assert inv.get_coordinates(SEED, time)["latitude"] == latitude
         response = inv.get_response(SEED, time)
         assert response._inventory._kept[2].tolist() == [row]
-    for time in ("2009-12-31T23:59:59", "2013-01-01T00:00:00.000001", "2016-01-01"):
+    for time in ("2009-12-31T23:59:59", "2013-01-01", "2015-01-01"):
         assert not inv.select(time=time)
         for get in (inv.get_coordinates, inv.get_response):
             with pytest.raises(ValueError, match=f"not in the inventory at {time}"):
@@ -448,7 +433,7 @@ def test_the_end_of_an_epoch_is_the_next_ones():
     # two epochs at a time: the first, with a warning
     both = read_inventory(_file(first, first))
     with pytest.warns(ResponseWarning, match="more than one matching") as caught:
-        both.get_response(SEED, "2012-01-01")
+        both.get_response(SEED, "2011-01-01")
     assert caught[0].filename == __file__
 
 
@@ -469,26 +454,22 @@ def test_the_day_a_sensor_is_replaced():
 
 
 def test_epochs_of_networks_and_stations():
-    """Of two channels open at a time, the one counts whose station and network
-    are open, too."""
+    """`select()` looks at them too, the rest at the channel's epoch alone."""
     old = network("XX", station("AAA", channel())).replace(
         'code="XX"', 'code="XX" endDate="2015-01-01T00:00:00"'
     )
     new = network("XX", station("AAA", channel(), start="2016-01-01"))
     new = new.replace("<Latitude>1<", "<Latitude>8<")
     data = document(old + new)
-    inv, want, time = read_inventory(data), read(data), "2020-01-01"
-    position = inv.get_coordinates(SEED, time)
-    assert position["latitude"] == 8.0
-    assert (
-        position["latitude"]
-        == want.get_coordinates(SEED, UTCDateTime(time))["latitude"]
-    )
-    assert inv.select(time=time).get_coordinates(SEED) == position
-    # a channel open in a network that is not counts where no other does
-    closed = read_inventory(document(old))
-    assert closed.get_coordinates(SEED, time)["latitude"] == 1.0
-    assert not closed.select(time=time)
+    inv, time = read_inventory(data), "2020-01-01"
+    with pytest.raises(ValueError, match=f"at several positions at {time}"):
+        inv.get_coordinates(SEED, time)
+    with pytest.warns(ResponseWarning, match="more than one matching"):
+        inv.get_response(SEED, time)
+    open_then = inv.select(time=time)
+    assert open_then.get_coordinates(SEED, time)["latitude"] == 8.0
+    open_then.get_response(SEED, time)
+    assert not read_inventory(document(old)).select(time=time)
 
 
 def test_what_obspys_inventories_have_points_to_the_tables():

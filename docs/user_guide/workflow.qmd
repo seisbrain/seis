@@ -140,7 +140,10 @@ import seis.locate.growclust as grow
 from seis import locate
 
 dt = locate.catalog_differential_times(located)
-relocated = grow.relocate(located, stations, model, differential_times=dt)
+# fill_cc=1.0: catalog times have no correlation; count them all alike
+relocated = grow.relocate(
+    located, stations, model, differential_times=dt, fill_cc=1.0
+)
 check(relocated)
 ```
 
@@ -158,7 +161,7 @@ mechanisms[["strike_1", "dip_1", "rake_1", "strike_2", "dip_2", "rake_2"]].round
 
 The example events share one mechanism, 30/60/90, whose auxiliary plane is 210/30/90. HASH reports either plane first, so a solution near 210/30/90 in `strike_1`, `dip_1`, `rake_1` is the same mechanism. With 16 P polarities per event many planes fit, and HASH reports the average of the acceptable ones: expect it up to about 20° (rotation angle) from the truth, about as far as the spread of the acceptable planes that HASH reports as the fault plane uncertainty (about 20° here; [HASH](hash.qmd#find-mechanisms-for-a-catalog)). With several acceptable solutions, an event has more than one row; `preferred` marks the one to use.
 
-`core.to_catalog(result)` gives an ObsPy catalog, for example to write QuakeML. It is immutable, as every catalog seis returns: `replace` makes changed copies ([Results](basics.qmd#results)).
+`core.to_catalog(result)` gives an ObsPy catalog, for example to write QuakeML. It is yours to change ([Results](basics.qmd#results)).
 
 ## An earthquake of your own {#download}
 
@@ -197,7 +200,7 @@ Then read the files as in [Your data](#your-data), "Instead: your own files", an
 - **Associate, locate:** Octo finds the four events again, and Hypoinverse puts them about 1 km from the network's own epicentres, and 0.3 to 1.7 km deeper.
 - **Relocate:** all four keep their Hypoinverse origins, since no merge of these times fits within GrowClust's `max_rms` of 0.2 s. With `max_rms=0.5` it relocates two of them, and HypoDD relocates all four.
 - **Mechanisms:** HASH finds one for the two largest. The two small events have too few polarities, as a warning says. Some of the picks are automatic (`evaluation_mode`); for mechanisms of your own, check the polarities first.
-- **Stations:** `StationPositionWarning` names the stations whose channels are not all at one position.
+- **Stations:** `AdjustedWarning` names the stations whose sensors are not all at one position, where the choice matters: the first listed is used.
 
 `event.mseed` has the records of the first event at four stations, for the [pickers](model_pick.qmd) and the guides on [waveforms](waveform.qmd):
 

@@ -35,10 +35,9 @@ from seis.associate.octo import core as core_module
 from seis.core import tables as T
 from seis.core import velocity
 from seis.core.proj import Projection
-from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
 from seis.exceptions import FormatError
-from seis.warnings import CompatWarning, MissingStationWarning, PickSkippedWarning
+from seis.warnings import MissingStationWarning, PickSkippedWarning, QualityWarning
 
 
 @pytest.fixture(scope="module")
@@ -1002,20 +1001,6 @@ STRICT = {"min_p_picks": 4, "min_s_picks": 4, "min_p_and_s_picks": 4}
 
 
 class TestCatalog:
-    def test_picks_without_a_channel_take_their_location(self, dataset):
-        """SeisBench picks name no channel: their location's receiver is
-        used, not the first channel of the station (finding 4), here a
-        location 10 listed first, 1 degree away."""
-        picks = T.to_tables(dataset.catalog).picks.drop(columns="event_id")
-        table = channel_table(dataset.inventory)
-        decoy = table.assign(location="10", latitude=table["latitude"] + 1.0)
-        stations = pd.concat([decoy, table], ignore_index=True)
-        kw = dict(depth_range=(0, 30000.0))
-        want = po.associate(picks, dataset.inventory, dataset.model, **kw)
-        got = po.associate(picks.assign(channel=""), stations, dataset.model, **kw)
-        columns = ["time", "latitude", "longitude", "depth"]
-        pd.testing.assert_frame_equal(got.origins[columns], want.origins[columns])
-
     def test_recovers_sources_above_sea_level(self):
         """A network 2000 m up with events between 1800 and 800 m above sea
         level, from a pick table and a channel table: the events are found
@@ -1399,7 +1384,7 @@ class TestOctoAssociator:
                 "n_threads": 1,
             },
         )
-        with pytest.warns(CompatWarning, match="after 2 second pass"):
+        with pytest.warns(QualityWarning, match="after 2 second pass"):
             events, assignments = two_pass.associate(picks, stations)
         assert len(events) == len(truth)
         assert events["time"].is_monotonic_increasing
@@ -1417,7 +1402,7 @@ class TestOctoAssociator:
             _assoc(second_pass_overwrites={"bogus": 1}).associate(picks, stations)
 
     def test_pick_count_warnings(self):
-        with pytest.warns(CompatWarning) as w:
+        with pytest.warns(QualityWarning) as w:
             _assoc(n_picks=2, n_p_picks=2, n_s_picks=2, n_p_and_s_picks=3)
         assert len(w) == 4
 
@@ -1459,7 +1444,7 @@ class TestOctoAssociator:
             bare.transform_stations(stations)
         with pytest.raises(ValueError, match="CRS is not set"):
             bare.transform_events(ev)
-        with pytest.warns(CompatWarning):
+        with pytest.warns(QualityWarning):
             compat.OctoAssociator.get_crs(
                 pd.DataFrame({"latitude": [0.0, 30.0], "longitude": [170.0, -150.0]})
             )

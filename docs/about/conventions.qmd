@@ -20,6 +20,8 @@ Each rule says what it applies to, gives an example and names the code that impl
 | Stress | Pa | stress drop | | `seis.source.source_parameters` |
 | Frequency | Hz | keywords and arrays | `freqmin=0.5` | |
 | Force | N | point forces | | |
+| Line force, line moment | N/m, N·m/m: per metre of the line | sources across a section | `source(0.0, 20.0, force=[0.0, 0.0, -1e4])` | `seis.simulate.specfem2d.source` |
+| Strain, strain rate | m/m, 1/s, positive where the ground or cable gets longer | along a cable | `quantity="strain"` | `seis.simulate.specfem2d.simulate` |
 | Ground motion | m, m/s, m/s² | instrument-corrected waveforms (the attr `data_units` of a patch) and peak ground motion | `velocity = patch.remove_response(inv, output="VEL")` (m/s) | `seis.source.peak_ground_motion` |
 | Angle | degrees | latitude, longitude, azimuth, takeoff, strike, dip, rake, plunge | `strike=30.0` | |
 | Magnitude, ratio, weight, correlation coefficient | dimensionless | | | |
@@ -40,7 +42,7 @@ Each rule says what it applies to, gives an example and names the code that impl
 | Depth of a source or a model point | m below sea level, positive down | origins, velocity models and grids (`depth`), keywords | `depth=8000.0` is 8 km below sea level; `-500.0` is 500 m above it | |
 | Channel `depth` | m below the ground surface (burial), as StationXML | channel tables | a borehole sensor at `depth=150.0` | `seis.core.stations.channel_table` |
 | Receiver position | the channel's elevation less its burial depth, $e_r = e - d$; its depth below sea level is $-e_r$ | every program that uses receiver elevations | `elevation=1520.0, depth=150.0` puts the receiver at 1370 m | `seis.core.stations.receiver_elevation` |
-| Missing elevation | that of another channel of the station at the same latitude and longitude, else sea level, with one `MissingElevationWarning` that counts the stations | every program that takes a station table and uses elevations; the array interfaces and `octo`'s own station tables take no missing elevation | `elevation=NaN` is read as 0 m | `seis.core.stations.at_sea_level` |
+| Missing elevation | that of another channel of the station at the same latitude and longitude, else sea level, with one `AdjustedWarning` that counts the stations | every program that takes a station table and uses elevations; the array interfaces and `octo`'s own station tables take no missing elevation | `elevation=NaN` is read as 0 m | `seis.core.stations.at_sea_level` |
 | Region | the corners of a polygon, each `(latitude, longitude)`, in either direction. Its sides are straight in latitude and longitude, so that one with four corners can be a box of these. Across the antimeridian the longitudes go on beyond 180 | keywords | `region=[(-20, 175), (-20, 185), (-15, 185), (-15, 175)]` | `seis.catalog.fit_etas` |
 | Epicentral and hypocentral distance | m, whatever the geometry: seis's own on the WGS84 ellipsoid (or the 6371 km sphere where the docstring says so); a program's as the original computes it (Hypoinverse's map projection, NonLinLoc's rectangular frame), as its about note says | keywords, arrays, tables (not QuakeML's degrees, above) | | `seis.core.geo.gps2dist_azimuth` |
 
@@ -51,6 +53,8 @@ Each rule says what it applies to, gives an example and names the code that impl
 | x | m east of the projection origin, for a projection without a rotation | | `seis.core.proj.Projection.to_xy` |
 | y | m north of the projection origin, for a projection without a rotation; a rotation r turns both axes r counter-clockwise, so north lies r clockwise from y (NonLinLoc's and GrowClust's convention) | `SIMPLE 0 0 30`: y points to azimuth 330, x to 60 | `seis.core.proj.Projection.to_xy` |
 | z | m up, where an interface names a vertical axis; a depth is named `depth` (m below sea level, positive down), as on the depth axis of seis's grids and velocity models | a 3D model on dims `(x, y, depth)` | `seis.core.velocity.velocity_grid`, `seis.core.grid.make_grid` |
+
+A vertical section has x in m along it, towards its `azimuth` (degrees clockwise from north, 90 if not given), `depth` as above, z up and y across it, 90° anticlockwise of x seen from above: for a section towards the east these are the axes of the table (`seis.simulate.specfem2d`).
 
 A grid is a patch (`seis.core.grid`), and the grids of several stations and phases are one spool. A grid names its projection in its attr `projection` when it has one (`seis.core.grid.projection_of`; `seis.core.proj.as_projection` reads one); a grid without one is in an unnamed local frame. NonLinLoc's `TRANS NONE` is the identity: it takes degrees as its km, so x is 1000 times the longitude, not a distance east. The equations of the about notes write a hypocentre as $(x, y, z)$ with $z$ its depth ([notation](shared_methods.qmd#notation)).
 
@@ -117,7 +121,7 @@ The strike-slip is $M_{ne} = M_{en} = 10^{15}$ in north, east, down; t points so
 | `datetime64[ns]`, timezone-naive UTC, NaT when missing | event tables, the tables seis builds and the `time` of patches; a file reader keeps a coarser unit where the file's dates need it (GrowClust's readers: `datetime64[us]`), and a column the caller passed in comes back as given | `tables.picks["time"]` | `seis.core.tables.EventTables` |
 | float seconds from a stated reference | arrays: the docstring names the reference (the epoch, 1970-01-01T00:00:00 UTC, an origin time, a record's start) | `epoch_seconds(times)` | `seis.core.times.epoch_seconds` |
 | A sample's time | sample $k$ of a patch is at its start plus $k$ steps, the step an exact fraction of a second; the label in whole nanoseconds is rounded down (in a patch of an ObsPy trace to the nearest, as ObsPy has it) | at 3 Hz the samples are at 0, 0.333333333 and 0.666666666 s | `seis.get_coord`, `seis.Coord.step_exact` |
-| Epochs of networks, stations and channels | an epoch contains a time from its start up to, not including, its end: start ≤ t < end. The end is in it too where no other epoch of the same codes contains that time, so the last epoch keeps its end | where one epoch ends at midnight and the next starts then, midnight is in the next one | `seis.core.stations.StationLookup` |
+| Epochs of networks, stations and channels | an epoch contains a time from its start up to, not including, its end: start ≤ t < end | where one epoch ends at midnight and the next starts then, midnight is in the next one | `seis.core.stations.StationLookup` |
 | Durations and windows | s, relative to the time they follow from | `pick.refine(waveforms, picks, window=(1.0, 0.5))`: 1 s before to 0.5 s after each pick | |
 
 ## Signs of derived quantities
@@ -188,7 +192,7 @@ The developers' side is in [AGENTS.md](https://github.com/seisbrain/seis/blob/ma
 | Rule | Example | Code |
 |---|---|---|
 | No function changes its input, and there is no `inplace=` | `band = patch.pass_filter(time=(1.0, 10.0))` | |
-| Every ObsPy catalog seis returns is frozen: `replace(**changes)` gives a changed copy sharing the rest, `substitute(old, new)` swaps one object for another in a `Catalog` or `Event`; `core.to_obspy` gives an ordinary, editable copy | `pick = pick.replace(time=pick.time + 0.1)` | `seis.core.to_catalog`, `seis.core.to_obspy` |
+| An ObsPy catalog that seis returns is an ordinary one, which shares nothing with the input. Tables made from it hold what it was then | `cat[0].picks[0].time += 0.1` | `seis.core.to_catalog` |
 | Event tables are immutable: a table is a fresh copy on every access, so editing it with pandas (`.loc`, new columns) leaves the tables as they were, and assigning one raises; `replace(**tables)` gives new tables with the tables named replaced and checked as the constructor does, and the others kept as far as the links allow. Objects inside cells are shared, as with any pandas copy | `tables = tables.replace(picks=tables.picks.assign(polarity=""))` | `seis.core.EventTables.replace` |
 | A `seis.Inventory` never changes: `select` gives another one, and its tables are copies. ObsPy's inventories can be changed, but no seis function does | `part = inv.select(station="A*")` | `seis.Inventory` |
 | A `seis.Patch` has DASCore's names and semantics. It never changes, and its data and labels are read-only. It reads the array it is given where it lies, so that array must not be changed, resized or closed while a patch made from it is in use. `update(data=x)` gives a patch of other samples with the same labels | `patch = patch.update(data=2 * patch.data)` | `seis.Patch`, `seis.Patch.update` |

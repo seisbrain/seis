@@ -61,7 +61,7 @@ import seis.warnings as sw
 from seis.core import _schema
 from seis.core._relative import DT_ALL_COLUMNS
 from seis.core.stations import CHANNEL_COLUMNS
-from seis.warnings import CoarseStoreWarning
+from seis.warnings import RiskySettingWarning
 
 #: Name parts that are units. ``s`` is not one: as a name part it is the S
 #: phase (``s_weight``, ``n_dt_s``), as ``p`` is P (conventions.qmd, Units).
@@ -352,9 +352,9 @@ def table_columns() -> dict[str, list[str]]:
 
 
 def array_runs():
-    """``(name, spied, function, relocates)``: a catalog function on the
-    example data, the ``_arrays`` call whose result it reads, and whether it
-    takes the example's differential times."""
+    """``(name, spied, function, options)``: a catalog function on the example
+    data, the ``_arrays`` call whose result it reads, and its options where it
+    takes the example's differential times, else None."""
     import seis.locate.growclust as grow
     import seis.locate.hypodd as hdd
     import seis.locate.hypoinverse as hypo
@@ -366,21 +366,21 @@ def array_runs():
             "hypoinverse",
             "seis.locate.hypoinverse.core.locate_arrays",
             hypo.locate,
-            False,
+            None,
         ),
-        ("nonlinloc", "seis.locate.nonlinloc.core._locate", nll.locate, False),
+        ("nonlinloc", "seis.locate.nonlinloc.core._locate", nll.locate, None),
         (
             "growclust",
             "seis.locate.growclust.core.relocate_arrays",
             grow.relocate,
-            True,
+            {"fill_cc": 1.0},
         ),
-        ("hypodd", "seis.locate.hypodd.core.relocate_arrays", hdd.relocate, True),
+        ("hypodd", "seis.locate.hypodd.core.relocate_arrays", hdd.relocate, {}),
         (
             "hash",
             "seis.source.hash.core.focal_mechanisms_arrays",
             hash.focal_mechanisms,
-            False,
+            None,
         ),
     ]
 
@@ -409,8 +409,10 @@ def example():
 @pytest.mark.parametrize("run", array_runs(), ids=lambda r: r[0])
 def test_returned_columns_carry_no_units(run, example):
     """The dicts of arrays the programs return, run on the example data."""
-    name, spied, function, relocates = run
-    kw = {"differential_times": example.differential_times} if relocates else {}
+    name, spied, function, options = run
+    kw = {}
+    if options is not None:
+        kw = {"differential_times": example.differential_times, **options}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         _, arrays = spy_arrays(
@@ -765,7 +767,7 @@ def test_moment_tensor_order(wholespace_store, mechanism):
 
     def seismograms(sources):
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", CoarseStoreWarning)
+            warnings.simplefilter("ignore", RiskySettingWarning)
             st = greens.seismograms(wholespace_store, sources, stations)
         return np.concatenate([patch.data for patch in st])
 
@@ -805,7 +807,7 @@ def test_moment_tensor_frame(wholespace_store):
         0.0, 0.0, 3500.0, obspy.UTCDateTime(2020, 1, 1), moment_tensor=tensor
     )
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", CoarseStoreWarning)
+        warnings.simplefilter("ignore", RiskySettingWarning)
         st = greens.seismograms(wholespace_store, src, stations)
     first = {}
     for patch in st.select(channel="*Z"):

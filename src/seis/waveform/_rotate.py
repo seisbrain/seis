@@ -13,7 +13,7 @@ from seis._seis import waveform as _wf
 from seis.core import _lanes, _warn
 from seis.core.select import NSLC
 from seis.core.stations import orientation_table
-from seis.warnings import ChannelSkippedWarning
+from seis.warnings import MissingWaveformWarning
 
 #: The components each method takes, the first set that an instrument has,
 #: and those it gives in their place.
@@ -94,7 +94,7 @@ def rotate(
 
     Warns
     -----
-    ChannelSkippedWarning
+    MissingWaveformWarning
         For the records left out: those without the other components at the
         same time, and for ``"->ZNE"`` those of which a component has no
         orientation in the inventory at the start or the end of its record,
@@ -179,7 +179,7 @@ def rotate(
     for why, of in left.items():
         out = dict.fromkeys(k for k in of if k not in aligned and k not in gone)
         _warn.warn_events(
-            ChannelSkippedWarning,
+            MissingWaveformWarning,
             f"left out: {why}",
             [lanes.ids[k] for k in out],
             noun="record(s)",
@@ -230,7 +230,7 @@ def _instruments(lanes: _lanes.Lanes, sets: tuple[str, ...]):
                     for k in (each[_overlap(lanes, each, group)] if group else each)
                 ]
             for group in groups:
-                if span := lanes.common(group, within=0.5):
+                if span := lanes.common(group):
                     begin = lanes.times(span[0][:1], group[:1])[0].astype(np.int64)
                     spans.append((int(begin), rank, group, *span))
         used: set[int] = set()
@@ -292,7 +292,7 @@ def _warn_of_others(lanes: _lanes.Lanes, components: set[str]) -> None:
         if len(letters) > 1 and not set(of) & components:
             others.append(f"{'.'.join(code)}[{''.join(letters)}]")
     _warn.warn_events(
-        ChannelSkippedWarning,
+        MissingWaveformWarning,
         "left as they are: rotate them with '->ZNE' and an inventory first",
         others,
         noun="instrument(s)",

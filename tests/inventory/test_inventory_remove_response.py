@@ -330,37 +330,17 @@ def test_an_inventory_file_is_read_first(tmp_path):
     assert_like_obspy(ours(st, seis.read_inventory(path)), expected)
 
 
-def test_an_epoch_that_ends_counts_where_no_other_contains_it():
-    """The next one may be in another inventory, before or after it."""
-    old, new = seismometer(1500.0), seismometer(3000.0)
-    st = stream_of([old])
-    before, after = inventory_of(st, [old], end=T0), inventory_of(st, [new], start=T0)
-    for inv in ([before, after], [after, before]):
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            spool = seis.Spool.from_obspy(st).remove_response(
-                inv, hide_sensitivity_mismatch_warning=True
-            )
-        assert_like_obspy(spool, theirs(st, after))
-    assert_like_obspy(ours(st, before), theirs(st, before))
-
-
-def test_a_station_that_is_open_counts_before_one_that_is_not():
-    """In one inventory or in two, in any order: the channels themselves are
-    open in both stations."""
+def test_the_first_listed_epoch_counts():
+    """Of several that hold the start of the record, with a warning."""
     st = stream_of([seismometer(1500.0)])
-    old = inventory_of(st, [seismometer(1500.0)])
-    new = inventory_of(st, [seismometer(3000.0)])
-    old[0][0].end_date, new[0][0].start_date = T0 - 100, T0 - 50
-    both = old.copy() + new.copy()
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        for inv in (both, [old, new], [new, old]):
-            spool = seis.Spool.from_obspy(st).remove_response(
-                inv, hide_sensitivity_mismatch_warning=True
-            )
-            assert_like_obspy(spool, theirs(st, new))
-    assert_like_obspy(ours(st, old), theirs(st, old))
+    invs = [inventory_of(st, [seismometer(s)]) for s in (1500.0, 3000.0)]
+    for given in (invs, invs[::-1]):
+        for inv in (given, given[0] + given[1]):
+            with pytest.warns(ResponseWarning, match="more than one matching"):
+                spool = seis.Spool.from_obspy(st).remove_response(
+                    inv, hide_sensitivity_mismatch_warning=True
+                )
+            assert_like_obspy(spool, theirs(st, given[0]))
 
 
 def test_of_obspys_inventories_only_the_codes_of_the_records_are_converted(monkeypatch):
@@ -474,61 +454,22 @@ class TestChangesDuringTheRecord:
             warnings.filterwarnings("error", self.CHANGE)
             getattr(early, method)(inv)
 
-    @pytest.mark.parametrize("above", ["station", "network"])
     @pytest.mark.parametrize("method", METHODS)
-    def test_another_epoch_of_the_station(self, method, above):
-        """Its channels may state no epoch of their own."""
+    def test_at_the_change_of_two_inventories(self, method):
+        """The epoch that begins there counts, whatever their order; none if
+        the last one ends there."""
         st = stream_of([seismometer(1500.0)])
-        old, new = (inventory_of(st, [seismometer(s)]) for s in (1500.0, 6000.0))
-        first, second = (x[0] if above == "network" else x[0][0] for x in (old, new))
-        first.end_date = second.start_date = T0 + 2
-        # (one that ended long ago in the later epoch begins no more)
-        gone = inventory_of(st, [seismometer(9.0)], start=T0 - 99, end=T0 - 50)
-        new[0][0].channels += gone[0][0].channels
-        both = old + new
-        spool = seis.Spool.from_obspy(st)
-        with pytest.warns(ResponseWarning, match=self.CHANGE) as caught:
-            getattr(spool, method)(both)
-        (one,) = (w for w in caught if self.CHANGE in str(w.message))
-        assert str(one.message).endswith(f"XX.S0..HHZ at {str(T0 + 2)[:19]}.")
-        with warnings.catch_warnings():
-            warnings.filterwarnings("error", self.CHANGE)
-            getattr(spool.select(time=(None, str(T0 + 2))), method)(both)
-            getattr(spool.select(time=(str(T0 + 2), None)), method)(both)
-
-    @pytest.mark.parametrize("of", ["channel", "station", "network"])
-    @pytest.mark.parametrize("method", METHODS)
-    def test_at_the_change_of_two_inventories(self, method, of):
-        """The epoch that begins there counts, whatever their order."""
-        st = stream_of([seismometer(1500.0)])
-        epochs = [inventory_of(st, [seismometer(s)]) for s in (1500.0, 6000.0)]
-        for inv, end in zip(epochs, ("end_date", "start_date"), strict=True):
-            network = inv[0]
-            one = {"network": network, "station": network[0], "channel": network[0][0]}
-            setattr(one[of], end, T0 + 2)
+        old = inventory_of(st, [seismometer(1500.0)], end=T0 + 2)
+        new = inventory_of(st, [seismometer(6000.0)], start=T0 + 2)
         late = seis.Spool.from_obspy(st).select(time=(str(T0 + 2), None))
-        want = getattr(late, method)(epochs[1])[0].data
-        for given in (epochs, epochs[::-1]):
+        want = getattr(late, method)(new)[0].data
+        for given in ([old, new], [new, old]):
             with warnings.catch_warnings():
                 warnings.filterwarnings("error", "Found more than one")
                 out = getattr(late, method)(given)
             np.testing.assert_array_equal(out[0].data, want)
-        assert not np.array_equal(getattr(late, method)(epochs[0])[0].data, want)
-
-    @pytest.mark.parametrize("of", [0, 1])
-    @pytest.mark.parametrize("method", METHODS)
-    def test_at_the_end_of_a_station(self, method, of):
-        """Or of a network: it still counts, beside one that ended before."""
-        st = stream_of([seismometer(1500.0)])
-        gone, ends = (inventory_of(st, [seismometer(s)]) for s in (6000.0, 1500.0))
-        for inv, end in ((gone, T0 - 86400), (ends, T0)):
-            (inv[0], inv[0][0])[of].end_date = end
-        spool = seis.Spool.from_obspy(st)
-        want = getattr(spool, method)(ends)[0].data
-        for given in ([gone, ends], [ends, gone]):
-            out = getattr(spool, method)(given)[0].data
-            np.testing.assert_array_equal(out, want)
-        assert not np.array_equal(getattr(spool, method)(gone)[0].data, want)
+        with pytest.raises(ValueError, match="no response in the inventory"):
+            getattr(late, method)(old)
 
     @pytest.mark.parametrize("method", METHODS)
     def test_an_epoch_with_the_same_response(self, method):

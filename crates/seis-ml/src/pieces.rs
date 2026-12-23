@@ -2,7 +2,7 @@
 //!
 //! [`Picker`] is given where the traces lie, not their samples. It says
 //! which samples it needs next ([`Picker::next`]), and takes them
-//! ([`Picker::give`]). Stations of at most `longest` samples go through
+//! ([`Picker::give`]). Instruments of at most `longest` samples go through
 //! [`annotate`], several small ones together. A larger one goes through the
 //! same steps, each done on where its traces lie:
 //!
@@ -10,8 +10,7 @@
 //!   [`Record`]. Only shared samples are read for this ([`Channel`]).
 //! - The records at the model's rate are joined again, and those at odds
 //!   dropped, as [`stream::sanitize`] does: [`group::stretches`] gives the
-//!   arrays of the rest ([`Long`]), and [`one_at_a_time`] the parts of them
-//!   that are read where a station has several instruments.
+//!   arrays of the rest ([`Long`]).
 //! - An array is cut between windows into pieces of about `longest` samples
 //!   ([`Piece`]). The next one starts with the first window that reaches past
 //!   the samples this one completes, so every sample gets the sum of the same
@@ -33,7 +32,6 @@ use seis_waveform::merge::{Step, step};
 use seis_waveform::time::{self, py_mod};
 
 use crate::annotate::{self, Windows, annotate};
-use crate::choice::{Instruments, one_at_a_time, over, seconds};
 use crate::classify::{self, Found, Rule, Source, Trigger, classify};
 use crate::error::{MlError, Result};
 use crate::group::{self, Part, Span, Stretch};
@@ -242,112 +240,6 @@ fn records(channels: Vec<Channel>) -> Vec<Record> {
     channels.into_iter().flat_map(of).collect()
 }
 
-/// How much of the instrument of a trace is annotated.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Share {
-    /// Whether samples of it are needed.
-    pub read: bool,
-    /// For how long (s) something would be predicted from it if it were alone
-    /// at its station, and for how long something is.
-    pub alone: f64,
-    pub chosen: f64,
-}
-
-/// The [`Share`] of the instrument of each trace, as far as the times tell:
-/// samples that two traces of one id share are taken to be equal, but as they
-/// may not be, all instruments of their station are read. An instrument that
-/// has its station for itself is not looked at: its share has no numbers.
-/// `recorded` as for [`annotate`].
-pub fn shares(
-    traces: &[Span],
-    dtypes: &[i32],
-    ids: &[TraceId],
-    recorded: &[(i64, i64)],
-    spec: &ModelSpec,
-    params: &AnnotateParams,
-) -> Result<Vec<Share>> {
-    spec.validate()?;
-    annotate::check_traces(traces, ids)?;
-    check_types(traces, dtypes)?;
-    let instruments = Instruments::new(traces, ids, recorded, spec.sampling_rate);
-    let mut stations: HashMap<String, Vec<Vec<usize>>> = HashMap::new();
-    for of in group::instruments(traces, ids) {
-        let site = ids[traces[of[0]].id].site();
-        stations.entry(site).or_default().push(of);
-    }
-    let unknown = Share {
-        read: true,
-        alone: f64::NAN,
-        chosen: f64::NAN,
-    };
-    let mut out = vec![unknown; traces.len()];
-    for station in stations.into_values().filter(|s| s.len() > 1) {
-        let (mut all, mut failed, mut shared) = (Vec::new(), Vec::new(), false);
-        for of in &station {
-            let records = (of.iter().filter(|&&i| traces[i].npts > 0))
-                .map(|&i| Record::new(i, traces[i], dtypes[i]))
-                .collect();
-            match stretches(records, ids, spec, params) {
-                Ok((found, some)) => {
-                    all.extend(found);
-                    shared |= some;
-                    failed.push(None);
-                }
-                // (no matter, if the others are annotated all that time)
-                Err(e) => {
-                    all.push(over(of, traces, ids, spec.sampling_rate));
-                    failed.push(Some(e));
-                }
-            }
-        }
-        let long = |stretches: &[Stretch], of: &[usize]| {
-            let number = |id| instruments.number(id);
-            let own = (stretches.iter()).filter(|s| number(s.id) == number(traces[of[0]].id));
-            seconds(own, spec, params)
-        };
-        let alone: Vec<f64> = station.iter().map(|of| long(&all, of)).collect();
-        let kept = one_at_a_time(all, ids, &instruments, spec, params)?;
-        for ((of, alone), failed) in station.iter().zip(alone).zip(failed) {
-            let chosen = long(&kept, of);
-            let read = match failed {
-                Some(e) if chosen > 0.0 => return Err(e),
-                Some(_) => false,
-                // (what is too short for a window is noted)
-                None => shared || chosen > 0.0 || alone == 0.0,
-            };
-            for &i in of {
-                out[i] = Share {
-                    read,
-                    alone,
-                    chosen,
-                };
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// Where the instrument of `traces` is annotated alone, if the samples that two
-/// of them share are equal, and whether there are any.
-fn stretches(
-    traces: Vec<Record>,
-    ids: &[TraceId],
-    spec: &ModelSpec,
-    params: &AnnotateParams,
-) -> Result<(Vec<Stretch>, bool)> {
-    let (mut channels, mut shared) = (channels(traces, ids)?, false);
-    for c in &mut channels {
-        while let Some((_, held, _)) = &c.shares {
-            shared = true;
-            c.compared(held.len(), true, ids)?;
-        }
-    }
-    let (records, notes) = (records(channels), &mut Notes::default());
-    let long = Long::new(records, ids, spec, params, None, usize::MAX, notes)?;
-    let stretches = long.stretches.into_iter().map(|(s, _)| s).collect();
-    Ok((stretches, shared))
-}
-
 /// Checks that each trace has a type.
 fn check_types(traces: &[Span], dtypes: &[i32]) -> Result<()> {
     if dtypes.len() == traces.len() {
@@ -385,7 +277,7 @@ struct Piece {
     blocks: Vec<Block>,
 }
 
-/// A station that is read in pieces.
+/// An instrument that is read in pieces.
 #[derive(Debug)]
 struct Long {
     /// At their own rates; at which numbers of samples in and out of the
@@ -411,15 +303,13 @@ struct Long {
 }
 
 impl Long {
-    /// Of the records that the traces of a station make, one of `instruments`
-    /// at each time, if given. What the preprocessing and the grouping of them
-    /// say goes into `notes`.
+    /// Of the records that the traces of an instrument make. What the
+    /// preprocessing and the grouping of them say goes into `notes`.
     fn new(
         records: Vec<Record>,
         ids: &[TraceId],
         spec: &ModelSpec,
         params: &AnnotateParams,
-        instruments: Option<&Instruments>,
         longest: usize,
         notes: &mut Notes,
     ) -> Result<Self> {
@@ -466,7 +356,7 @@ impl Long {
         joined.retain(|_| !drop.next().expect("one for each record"));
         let spans: Vec<Span> = joined.iter().map(|r| r.span).collect();
         let mut of = Notes::default();
-        let mut stretches = group::stretches(
+        let stretches = group::stretches(
             &spans,
             ids,
             spec,
@@ -475,9 +365,6 @@ impl Long {
             &mut of,
         )?;
         notes.add(of);
-        if let Some(instruments) = instruments {
-            stretches = one_at_a_time(stretches, ids, instruments, spec, params)?;
-        }
         let stretches = (stretches.into_iter())
             .map(|s| {
                 // A sample of the stretch is one of each channel, at its rate.
@@ -629,7 +516,7 @@ impl Long {
 enum Stage {
     /// Traces to annotate.
     Whole(Vec<usize>),
-    /// The traces of a long station become records.
+    /// The traces of a long instrument become records.
     Records(Vec<Channel>),
     Pieces(Box<Long>),
 }
@@ -640,14 +527,12 @@ pub struct Picker<'a> {
     traces: Vec<Span>,
     dtypes: &'a [i32],
     ids: &'a [TraceId],
-    recorded: &'a [(i64, i64)],
-    instruments: Instruments,
     spec: &'a ModelSpec,
     params: &'a AnnotateParams,
     rules: &'a [Rule],
     net: &'a dyn Network,
     longest: usize,
-    /// The traces of small stations that go together, or of a long one.
+    /// The traces of small instruments that go together, or of a long one.
     waiting: VecDeque<(bool, Vec<usize>)>,
     stage: Option<Stage>,
     asked: Vec<Read>,
@@ -657,14 +542,12 @@ pub struct Picker<'a> {
 
 impl<'a> Picker<'a> {
     /// Of `traces` (their ids indexing `ids`) with samples stored as `dtypes`
-    /// ([`Trace::dtype`]) and `recorded` as for [`annotate`], reading about
-    /// `longest` samples at a time.
+    /// ([`Trace::dtype`]), reading about `longest` samples at a time.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         traces: Vec<Span>,
         dtypes: &'a [i32],
         ids: &'a [TraceId],
-        recorded: &'a [(i64, i64)],
         spec: &'a ModelSpec,
         params: &'a AnnotateParams,
         rules: &'a [Rule],
@@ -678,7 +561,7 @@ impl<'a> Picker<'a> {
         let mut waiting = VecDeque::new();
         let mut together = Vec::new();
         let mut samples = 0_usize;
-        for mut members in group::stations(&traces, ids) {
+        for mut members in group::instruments(&traces, ids) {
             members.retain(|&i| traces[i].npts > 0);
             // Their samples, or those that resampling makes of them.
             let n = members.iter().fold(0_usize, |sum, &i| {
@@ -704,11 +587,9 @@ impl<'a> Picker<'a> {
                 became_highpass: stream::check_bandpass(&traces, spec)?,
                 ..Notes::default()
             },
-            instruments: Instruments::new(&traces, ids, recorded, spec.sampling_rate),
             traces,
             dtypes,
             ids,
-            recorded,
             spec,
             params,
             rules,
@@ -761,7 +642,6 @@ impl<'a> Picker<'a> {
                         self.ids,
                         self.spec,
                         self.params,
-                        Some(&self.instruments),
                         self.longest,
                         &mut self.notes,
                     )?)));
@@ -865,10 +745,7 @@ impl<'a> Picker<'a> {
                 calib: 1.0,
             })
             .collect();
-        let recorded: Vec<_> = (traces.iter())
-            .filter_map(|&i| self.recorded.get(i).copied())
-            .collect();
-        let out = annotate(input, self.ids, &recorded, self.spec, self.params, self.net)?;
+        let out = annotate(input, self.ids, self.spec, self.params, self.net)?;
         self.notes.add(out.notes);
         let annotations: Vec<classify::Trace<'_>> = (out.annotations.iter())
             .map(|a| classify::Trace {
@@ -955,7 +832,6 @@ impl Long {
                 start: 0,
                 samples: p.samples,
                 parts: p.blocks.iter().map(|b| b.part).collect(),
-                keep: 0..p.samples,
             };
             let traces: Vec<Trace<'_>> = blocks.by_ref().take(p.blocks.len()).collect();
             let data = annotate::fill(&filled, &traces, spec.channels());
@@ -973,12 +849,9 @@ impl Long {
                 if rule.1.label >= net.classes() {
                     continue;
                 }
-                let (from, to) = (
-                    p.done.start.max(stretch.keep.start),
-                    p.done.end.min(stretch.keep.end),
-                );
+                let from = p.done.start;
                 let values = stack.class(rule.1.label);
-                let mut values = &values[from.min(to) - p.start..to - p.start];
+                let mut values = &values[from - p.start..p.done.end - p.start];
                 if start.is_none() {
                     // SeisBench's annotations start with the first prediction.
                     let Some(b) = values.iter().position(|v| !v.is_nan()) else {
@@ -1130,17 +1003,7 @@ mod tests {
     ) -> Result<(Vec<Found>, Notes, Vec<usize>)> {
         let spans = traces.iter().map(|t| t.0).collect();
         let dtypes: Vec<i32> = traces.iter().map(|t| t.1).collect();
-        let mut picker = Picker::new(
-            spans,
-            &dtypes,
-            ids,
-            &[],
-            spec,
-            params,
-            rules,
-            &Fake,
-            longest,
-        )?;
+        let mut picker = Picker::new(spans, &dtypes, ids, spec, params, rules, &Fake, longest)?;
         let mut sizes = Vec::new();
         while let Some(reads) = picker.next()? {
             sizes.push(reads.iter().map(|r| r.count).sum());
@@ -1354,7 +1217,7 @@ mod tests {
         let spans = vec![at(0, 0, RATE, 2_000_000_000)];
         let (ids, spec, params) = (ids(), spec(None), params(false, WINDOW - 1));
         let mut picker =
-            Picker::new(spans, &[12], &ids, &[], &spec, &params, &RULES, &Fake, 1000).unwrap();
+            Picker::new(spans, &[12], &ids, &spec, &params, &RULES, &Fake, 1000).unwrap();
         for k in 0..3 {
             let reads = picker.next().unwrap().unwrap().to_vec();
             assert_eq!(reads, picker.next().unwrap().unwrap());
@@ -1420,81 +1283,6 @@ mod tests {
         assert!(sizes.iter().all(|&n| n <= 3000), "{sizes:?}");
     }
 
-    /// Three instruments of one station.
-    fn instruments() -> Vec<TraceId> {
-        ["HHZ", "HHN", "HNZ", "HNN", "EHZ"]
-            .map(|channel| TraceId {
-                channel: channel.into(),
-                ..ids()[0].clone()
-            })
-            .to_vec()
-    }
-
-    /// Of an annotation: the instrument, when it starts (samples), its values.
-    type Annotated = (String, i64, Vec<f32>);
-
-    /// The annotations of class 0 in order of time.
-    fn annotated(
-        traces: &[(Span, i32, &[f64])],
-        recorded: &[(i64, i64)],
-        params: &AnnotateParams,
-    ) -> Vec<Annotated> {
-        let (ids, spec) = (instruments(), spec(None));
-        let given = (traces.iter())
-            .map(|(s, dtype, data)| Trace {
-                id: s.id,
-                start: s.start,
-                sampling_rate: s.sampling_rate,
-                data: Cow::Borrowed(data),
-                dtype: *dtype,
-                calib: 1.0,
-            })
-            .collect();
-        let out = annotate(given, &ids, recorded, &spec, params, &Fake).unwrap();
-        let mut out: Vec<Annotated> = (out.annotations.into_iter())
-            .filter(|a| a.label == 0)
-            .map(|a| {
-                let code = ids[a.id].channel[..2].to_string();
-                (code, (a.start - START + 5_000_000) / 10_000_000, a.data)
-            })
-            .collect();
-        out.sort_by_key(|a| a.1);
-        out
-    }
-
-    /// Checks who of `traces` is annotated from which sample to which, each as
-    /// if it were alone, and that pieces give the picks of the whole.
-    #[track_caller]
-    fn takes_turns(traces: &[(Span, i32, &[f64])], want: &[(&str, i64, i64)]) {
-        let ids = instruments();
-        let params = params(false, 10);
-        let both = annotated(traces, &[], &params);
-        let turns: Vec<_> = (both.iter())
-            .map(|(code, start, x)| (code.as_str(), *start, start + x.len() as i64))
-            .collect();
-        assert_eq!(turns, want);
-        for band in ["HH", "HN"] {
-            let own: Vec<_> = (traces.iter().copied())
-                .filter(|t| ids[t.0.id].channel.starts_with(band))
-                .collect();
-            let alone = annotated(&own, &[], &params);
-            for (_, start, x) in both.iter().filter(|a| a.0 == band) {
-                assert!((alone.iter()).any(|(_, first, all)| {
-                    let k = start - first;
-                    k >= 0 && all.get(k as usize..k as usize + x.len()) == Some(x)
-                }));
-            }
-        }
-        let spec = spec(None);
-        let find = |longest| run(&ids, traces, &spec, &params, &RULES, longest).unwrap();
-        let (whole, notes, _) = find(LONG);
-        assert!(whole.len() > 20, "{}", whole.len());
-        for longest in [1, 700, 3000] {
-            let (got, n, _) = find(longest);
-            assert_eq!((got, n), (whole.clone(), notes.clone()), "{longest}");
-        }
-    }
-
     /// The samples of `x` from `first` to `end`, where they are.
     fn on(x: &[f64], id: usize, first: usize, end: usize) -> (Span, i32, &[f64]) {
         let start = first as i64 * NS / 100;
@@ -1502,160 +1290,52 @@ mod tests {
     }
 
     #[test]
-    fn instruments_take_turns() {
-        let x = noise(31, 6000);
-        let beside = |hh: &[(usize, usize, usize)]| {
-            let mut all = vec![on(&x, 2, 0, 6000), on(&x, 3, 0, 6000)];
-            all.extend(hh.iter().map(|&(id, first, end)| on(&x, id, first, end)));
-            all
-        };
-        // Gaps of 0.6 s and 0.3 s, and what windows leave out at their ends:
-        // nobody takes over for less than half a second.
-        let gaps = [(500, 2000), (2060, 3000), (3030, 4000)];
-        let hh: Vec<_> = (gaps.iter())
-            .flat_map(|&(a, b)| [(0, a, b), (1, a, b)])
-            .collect();
-        takes_turns(
-            &beside(&hh),
-            &[
-                ("HN", 3, 503),
-                ("HH", 503, 1997),
-                ("HN", 1997, 2063),
-                ("HH", 2063, 2997),
-                ("HH", 3033, 3997),
-                ("HN", 3997, 5997),
-            ],
-        );
-        // One component is missing for a while: the other has both.
-        takes_turns(
-            &beside(&[(0, 0, 2000), (0, 2100, 6000), (1, 0, 6000)]),
-            &[("HH", 3, 2000), ("HN", 2000, 2100), ("HH", 2100, 5997)],
-        );
-        // Shorter than a window, and nearly as long as the other.
-        takes_turns(&beside(&[(0, 500, 539), (1, 500, 539)]), &[("HN", 3, 5997)]);
-        takes_turns(&beside(&[(0, 2, 5990), (1, 0, 5995)]), &[("HH", 3, 5992)]);
-    }
-
-    proptest::proptest! {
-        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(400))]
-        #[test]
-        fn any_instruments_take_turns(
-            parts in proptest::collection::vec(
-                (0_usize..5, 0_usize..3000, 1_usize..1500, 0_u8..8), 1..10),
-            strict in proptest::bool::ANY,
-            blinding in (0_usize..8, 0_usize..8),
-        ) {
-            let (x, y) = (noise(41, 9000), noise(42, 9000));
-            // Now and then a record that says something else, or is at half
-            // the rate, but not in a channel with others.
-            let traces: Vec<_> = (parts.iter())
-                .map(|&(id, first, n, kind)| {
-                    let (mut span, dtype, data) = on(
-                        if kind == 0 { &y } else { &x }, id, first, first + n);
-                    if kind == 1 && parts.iter().filter(|p| p.0 == id).count() == 1 {
-                        span.sampling_rate = 50.0;
-                    }
-                    (span, dtype, data)
-                })
-                .collect();
-            let (ids, spec, params) = (instruments(), spec(None), params(strict, 10));
-            let params = AnnotateParams { blinding, ..params };
-            let of = |band: &str| -> Vec<Annotated> {
-                let own: Vec<_> = (traces.iter().copied())
-                    .filter(|t| ids[t.0.id].channel.starts_with(band))
-                    .collect();
-                annotated(&own, &[], &params)
-            };
-            let alone = ["HH", "HN", "EH"].map(|band| (band, of(band)));
-            let both = annotated(&traces, &[], &params);
-            // Each value is one of the instrument alone (or none, where windows
-            // leave out more than they overlap).
-            let mut times = vec![0_usize; 20_000];
-            for (code, start, x) in &both {
-                let (_, own) = (alone.iter()).find(|a| a.0 == code).expect("one of them");
-                let bits = |x: &[f32]| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
-                let as_alone = own.iter().any(|(_, first, all)| {
-                    let k = (start - first) as usize;
-                    start >= first && all.get(k..k + x.len()).map(bits) == Some(bits(x))
-                });
-                proptest::prop_assert!(as_alone);
-                times[*start as usize..*start as usize + x.len()]
-                    .iter_mut()
-                    .for_each(|n| *n += 1);
-            }
-            let turns = || both.iter().map(|(c, a, x)| (c, *a, a + x.len() as i64));
-            proptest::prop_assert!(
-                times.iter().all(|&n| n <= 1),
-                "{:?}",
-                turns().collect::<Vec<_>>()
-            );
-            // What any annotates alone is annotated, but for where it would
-            // take over for less than half a second.
-            for (_, start, x) in alone.iter().flat_map(|a| &a.1) {
-                let own = &times[*start as usize..*start as usize + x.len()];
-                let longest = own.split(|&n| n > 0).map(<[usize]>::len).max();
-                proptest::prop_assert!(longest <= Some(50), "{longest:?}");
-            }
-            // And pieces give what the whole gives.
-            let find = |longest| {
-                run(&ids, &traces, &spec, &params, &RULES, longest).map(|(f, n, _)| (f, n))
-            };
-            let plain = traces.iter().all(|t| t.0.sampling_rate == RATE);
-            if plain {
-                proptest::prop_assert_eq!(find(700).unwrap(), find(LONG).unwrap());
-            }
+    fn each_instrument_by_itself() {
+        let (x, y) = (noise(31, 6000), noise(32, 6000));
+        let mut ids = ids();
+        for (id, channel) in ids.iter_mut().zip(["HHZ", "HHN", "HNZ", "EHZ"]) {
+            id.channel = channel.into();
+            id.station = "A".into();
         }
-    }
-
-    #[test]
-    fn who_disagrees_leaves_it_to_the_other() {
-        let (x, y) = (noise(32, 6000), noise(33, 6000));
-        let traces = [
-            on(&x, 2, 0, 6000),
+        let all = [
             on(&x, 0, 0, 2000),
-            on(&y, 0, 1900, 3900),
-            on(&x, 0, 3950, 6000),
+            on(&x, 1, 500, 4000),
+            on(&y, 2, 0, 6000),
+            on(&x, 3, 1000, 5000),
         ];
-        takes_turns(&traces, &[("HN", 3, 3953), ("HH", 3953, 5997)]);
-        // Only the samples tell, so all are read.
-        let (ids, spec, params) = (instruments(), spec(None), params(false, 10));
-        let spans = traces.map(|t| t.0);
-        let got = shares(&spans, &[12; 4], &ids, &[], &spec, &params).unwrap();
-        for (k, s) in got.into_iter().enumerate() {
-            let (alone, chosen) = if k == 0 {
-                (59.94, 0.56)
-            } else {
-                (59.38, 59.38)
-            };
-            assert!(s.read && (s.alone - alone).abs() < 1e-9, "{s:?}");
-            assert!((s.chosen - chosen).abs() < 1e-9, "{s:?}");
+        let (spec, params) = (spec(None), params(false, 10));
+        let find = |traces: &[_], longest| {
+            let found = run(&ids, traces, &spec, &params, &RULES, longest)
+                .unwrap()
+                .0;
+            let mut found: Vec<_> = (found.iter())
+                .map(|f| (f.rule, f.start, f.end, f.peak, f.peak_value.to_bits()))
+                .collect();
+            found.sort_unstable();
+            found
+        };
+        for longest in [700, 3000, LONG] {
+            let mut alone: Vec<_> = [&all[..2], &all[2..3], &all[3..]]
+                .into_iter()
+                .flat_map(|traces| find(traces, longest))
+                .collect();
+            alone.sort_unstable();
+            assert!(alone.len() > 20);
+            assert_eq!(find(&all, longest), alone);
         }
     }
 
     #[test]
     fn what_goes_on_is_told() {
-        // Five files that follow each other, read in pieces of one and a half,
-        // and an instrument that is needed in a gap of them only.
+        // Files that follow each other, read in pieces of one and a half.
         let x = noise(35, 5000);
-        let mut traces: Vec<_> = (0..5)
+        let traces: Vec<_> = (0..5)
             .map(|k| on(&x, 0, 1000 * k, 1000 * (k + 1)))
             .collect();
-        traces.remove(3);
-        traces.extend((0..5).map(|k| on(&x, 2, 1000 * k, 1000 * (k + 1))));
         let spans = traces.iter().map(|t| t.0).collect();
-        let (ids, spec, params) = (instruments(), spec(None), params(false, 10));
-        let mut picker = Picker::new(
-            spans,
-            &[12; 9],
-            &ids,
-            &[],
-            &spec,
-            &params,
-            &RULES,
-            &Fake,
-            1500,
-        )
-        .unwrap();
+        let (ids, spec, params) = (ids(), spec(None), params(false, 10));
+        let mut picker =
+            Picker::new(spans, &[12; 5], &ids, &spec, &params, &RULES, &Fake, 1500).unwrap();
         let mut seen: Vec<(Vec<usize>, Vec<bool>)> = Vec::new();
         while let Some(reads) = picker.next().unwrap() {
             let reads = reads.to_vec();
@@ -1671,54 +1351,6 @@ mod tests {
             assert_eq!(again, &want, "{seen:?}");
         }
         assert!(seen.len() > 3 && seen.iter().any(|s| s.1.contains(&true)));
-        // (of HN the file in the gap, and the ends of those beside it)
-        let hn = seen.iter().flat_map(|s| &s.0).filter(|&&t| t > 3).max();
-        assert_eq!(hn, Some(&8));
-    }
-
-    #[test]
-    fn who_is_not_needed_is_not_read() {
-        let (ids, spec, params) = (instruments(), spec(None), params(false, 10));
-        let shares = |spans: &[Span], dtypes: &[i32]| {
-            shares(spans, dtypes, &ids, &[], &spec, &params).map(|all| {
-                let read = |s: &Share| s.read;
-                all.iter().map(read).collect::<Vec<_>>()
-            })
-        };
-        let hh = at(0, 0, RATE, 6000);
-        let hn = |s, n| at(2, s * NS, RATE, n);
-        assert_eq!(shares(&[hh, hn(5, 5000)], &[12; 2]).unwrap(), [true, false]);
-        assert_eq!(shares(&[hh, hn(5, 6000)], &[12; 2]).unwrap(), [true, true]);
-        // Too short for a window: that is noted.
-        assert_eq!(shares(&[hh, hn(5, 10)], &[12; 2]).unwrap(), [true, true]);
-        // Records that cannot be one matter only where they would be read.
-        let unlike = |s| [hh, hn(s, 2000), hn(s + 20, 2000)];
-        assert_eq!(
-            shares(&unlike(5), &[12, 12, 5]).unwrap(),
-            [true, false, false]
-        );
-        assert!(shares(&unlike(30), &[12, 12, 5]).is_err());
-        // Alone at its station.
-        assert_eq!(shares(&unlike(30)[1..], &[12, 5]).unwrap(), [true, true]);
-    }
-
-    #[test]
-    fn instruments_are_compared_by_when_they_were() {
-        // The clock of HH counts a second in 100 more than there were.
-        let x = noise(34, 20_000);
-        let (n, late) = (10_100, 50 * NS);
-        let traces = [
-            (at(2, 0, RATE, 20_000), 12, &x[..]),
-            (at(0, late, RATE, n), 12, &x[..n]),
-        ];
-        let when = [(0, 200), (50, 150)].map(|(a, b)| (START + a * NS, START + b * NS));
-        let turns = |recorded: &[(i64, i64)]| -> Vec<(i64, i64)> {
-            (annotated(&traces, recorded, &params(false, 10)).iter())
-                .map(|(_, start, x)| (*start, start + x.len() as i64))
-                .collect()
-        };
-        assert_eq!(turns(&[]), [(3, 5003), (5003, 15_097), (15_097, 19_997)]);
-        assert_eq!(turns(&when), [(3, 5003), (5003, 15_097), (14_998, 19_997)]);
     }
 
     #[test]
@@ -1887,9 +1519,18 @@ mod tests {
                 .map(|(i, span)| Record::new(i, span, 12))
                 .collect();
             let of = |s: Stretch| ((s.start - START) / 1_000_000, s.samples);
-            let (spec, params) = (spec(None), params(strict, 10));
-            let out = stretches(traces, &ids(), &spec, &params).unwrap().0;
-            out.into_iter().map(of).collect::<Vec<_>>()
+            let (spec, params, ids) = (spec(None), params(strict, 10), ids());
+            let mut channels = channels(traces, &ids).unwrap();
+            for c in &mut channels {
+                while let Some((_, held, _)) = &c.shares {
+                    c.compared(held.len(), true, &ids).unwrap();
+                }
+            }
+            let (records, notes) = (records(channels), &mut Notes::default());
+            let long = Long::new(records, &ids, &spec, &params, LONG, notes).unwrap();
+            (long.stretches.into_iter())
+                .map(|(s, _)| of(s))
+                .collect::<Vec<_>>()
         };
         // A window has 40 samples at the model's rate, not at its own.
         assert_eq!(
@@ -1914,17 +1555,6 @@ mod tests {
         assert_eq!(found(&channels, false), [(0, 100)]);
         assert_eq!(found(&channels, true), [(200, 50)]);
         assert_eq!(found(&[(0, 0, RATE, 0)], false), []);
-        let (spec, params) = (spec(None), params(false, 10));
-        let one = Span {
-            npts: 1,
-            ..span(&(0, 0, RATE, Vec::new(), 12))
-        };
-        assert!(shares(&[one], &[], &ids(), &[], &spec, &params).is_err());
-        let spec = ModelSpec {
-            in_samples: 0,
-            ..spec
-        };
-        assert!(shares(&[one], &[12], &ids(), &[], &spec, &params).is_err());
     }
 
     #[test]

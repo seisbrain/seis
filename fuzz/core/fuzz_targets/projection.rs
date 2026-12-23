@@ -47,7 +47,6 @@ fuzz_target!(|data: &[u8]| {
     if let Some(line) = p.nll_transform_line() {
         let _ = Projection::from_nll_transform(&line).expect("TRANSFORM line parses back");
     }
-    let _ = p.growclust3d();
     for _ in 0..4 {
         let (x, y) = p.to_xy(b.f64(-90.0, 90.0), b.f64(-180.0, 180.0));
         let _ = p.to_latlon(x, y);

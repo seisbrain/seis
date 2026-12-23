@@ -15,8 +15,8 @@ print(tt[["station", "distance", "phase", "travel_time", "takeoff_angle"]].head(
 ```
 
 - **Result:** one row per event, station and arrival, by time: `distance` (m along the model's surface), `phase`, `time` (the arrival as a datetime), `travel_time` (s), `ray_parameter` (s/m), `takeoff_angle` (degrees from the downward vertical), `incidence_angle` (degrees from the vertical at the receiver), `purist_distance` and `purist_name`.
-- **Phases:** any TauP name (`P`, `pP`, `PcP`, `PKiKP`, `Pdiff`, `P'P'`, `4kmps`, `Pv410p`, ...) or group (`ttp`, `tts`, `ttbasic`, `ttall`, the default). A name ends with a P or S leg, at the receiver (`Pv410p`, not `Pv410`), or is a surface-wave speed (`4kmps`); others are a `ValueError`. A phase the model cannot have is left out with a `PhaseSkippedWarning`. The direct wave of a local event leaves the source upward and is `p` or `s`, not `P` or `S`: for first arrivals at any distance give both, `phases=["p", "P", "s", "S"]`. Pairs of an event and a station without an arrival of any phase asked for are counted in a `PhaseSkippedWarning`.
-- **Positions:** sources at their reference origin, receivers at their elevation less burial depth. The model's surface hangs at `datum` (m above sea level), by default each station's ground, so a source is `depth + datum` below it and a receiver `datum − (elevation − burial depth)` ([Datum](../about/conventions.qmd#datum)); a source above the surface is moved down to it with a `DepthClampedWarning`.
+- **Phases:** any TauP name (`P`, `pP`, `PcP`, `PKiKP`, `Pdiff`, `P'P'`, `4kmps`, `Pv410p`, ...) or group (`ttp`, `tts`, `ttbasic`, `ttall`, the default). A name ends with a P or S leg, at the receiver (`Pv410p`, not `Pv410`), or is a surface-wave speed (`4kmps`); others are a `ValueError`. A phase the model cannot have is left out with a `DataSkippedWarning`. The direct wave of a local event leaves the source upward and is `p` or `s`, not `P` or `S`: for first arrivals at any distance give both, `phases=["p", "P", "s", "S"]`. Pairs of an event and a station without an arrival of any phase asked for are counted in a `DataSkippedWarning`. A station deeper than the source gets no direct wave, as in ObsPy; `travel_time_table` and `travel_time_grids` have it.
+- **Positions:** sources at their reference origin, receivers at their elevation less burial depth. The model's surface hangs at `datum` (m above sea level), by default each station's ground, so a source is `depth + datum` below it and a receiver `datum − (elevation − burial depth)` ([Datum](../about/conventions.qmd#datum)); a source above the surface is moved down to it with an `AdjustedWarning`. A layered model with tops above sea level is a `ValueError`: shift them to start at 0 and give `datum=`.
 
 ## Arrays of depths and distances
 
@@ -103,7 +103,7 @@ print(p.shape, p.loc[50000.0, 10000.0])
 
 | Program | Use |
 |---|---|
-| REAL | the table itself as the velocity model: `real.associate(picks, inventory, table, vp0=..., vs0=...)` |
+| REAL | the table itself as the velocity model: `real.associate(picks, inventory, table, vp0=..., vs0=..., search_radius=...)` |
 | Octo | `octo.TravelTimeTable.from_times(p.to_numpy(), s.to_numpy(), 1000.0)`, the two grids above, as the velocity model |
 | NonLinLoc, GrowClust | `grids = taup.travel_time_grids(inventory, model, ...)`, then `nll.locate(cat, inventory, grids=grids)` or `grow.relocate(..., grids=grids)` |
 
@@ -141,7 +141,7 @@ print(arrivals)
 | km, degrees, s/rad | m, m along the surface, s/m; `seis.taup.compat` keeps ObsPy's |
 | one call per distance and depth | arrays and whole tables in one call, in parallel |
 | `P'P'` refused | read as `PKPPKP` |
-| prints "Error with this phase, skipping it" | `PhaseSkippedWarning` |
+| prints "Error with this phase, skipping it" | `DataSkippedWarning` |
 | `get_ray_paths`, `get_pierce_points` (per call, km and radians) | `ray_paths`, `pierce_points` and their `_arrays` forms (SI, catalogs and arrays, in parallel); `seis.taup.compat` has ObsPy's methods, `_geo` forms included |
 | `add_depth=` moves conversions named for a nearby depth (`P410s` converts at 410 km in PREM) | `extra_depths=` are no discontinuities (`P410s` converts at PREM's 400 km, as in TauP Java) |
 | planet flattening, `plot_rays` | not ported: use `obspy.taup` |

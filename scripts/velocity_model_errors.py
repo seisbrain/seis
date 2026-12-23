@@ -82,7 +82,6 @@ def run(seed, wrong, moved, given):
         true = truth[names].to_numpy()
     v = model[names].to_numpy()
     doubt = model[[f"{n}_uncertainty" for n in names]].to_numpy()
-    spread = model[[f"{n}_spread" for n in names]].to_numpy()
     d = delays[["p_delay", "s_delay"]].to_numpy()
     d_doubt = delays[["p_delay_uncertainty", "s_delay_uncertainty"]].to_numpy()
     o = located.origins[located.origins["preferred"]].merge(
@@ -92,7 +91,6 @@ def run(seed, wrong, moved, given):
     time = (o["time"] - o["time_true"]).dt.total_seconds().to_numpy()
     return warned, {
         "velocities": ((v - true) / doubt, 100.0 * (v / true - 1.0)),
-        "with spread": ((v - true) / np.hypot(doubt, spread), 100.0 * (v / true - 1.0)),
         "delays": ((d - late) / d_doubt, d - late),
         "depths": (depth / o["depth_uncertainty"].to_numpy(), depth),
         "origin times": (time / o["time_uncertainty"].to_numpy(), time),

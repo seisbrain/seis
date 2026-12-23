@@ -605,6 +605,26 @@ def _check_surface(data: _Data) -> str:
     return f"Rayleigh and {len(c)} Love modes as their equations have them"
 
 
+def _check_specfem2d(data: _Data) -> str:
+    import seis.simulate.specfem2d as sf2
+    from seis.core import velocity
+    from seis.test import line_source
+
+    rock = {"vp": 3464.0, "vs": 2000.0, "density": 2300.0}
+    model = velocity.layered_model([0.0], [3464.0], [2000.0], density=[2300.0])
+    section = sf2.section(model, x=(0.0, 4000.0), bottom=2000.0)
+    mesh = sf2.mesh(section, max_frequency=10.0)
+    source = sf2.source(2000.0, 300.0, moment_tensor=[1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
+    receiver = pd.DataFrame({"x": [2500.0], "depth": [0.0]})
+    patch = sf2.simulate(mesh, source, receiver, duration=0.7, quantity="displacement")
+    time = (patch.get_array("time") - np.datetime64(0, "ns")) / np.timedelta64(1, "s")
+    exact = line_source.garvin(time, 500.0, 300.0, **rock, frequency=4.0)
+    exact = np.array([exact["up"], exact["x"]])
+    off = float(np.linalg.norm(patch.data - exact) / np.linalg.norm(exact))
+    _expect(off < 0.02, f"motion from an explosion {off:.1e} off")
+    return f"Garvin's problem to {100 * off:.1f} %"
+
+
 def _check_greens(data: _Data) -> str:
     from seis import greens
     from seis.greens import hspec96, qseis, wholespace
@@ -654,7 +674,7 @@ def _check_greens(data: _Data) -> str:
     tensor = np.array([-0.4, 0.1, 0.3, 0.2, -0.5, 0.6]) * 1e15
     one, other = (
         at_station(
-            engine.compute(model, duration=16.0, lead=4.0, **grid),
+            engine.compute(model, duration=16.0, **grid),
             tensor,
             source_time_function="brune",
             duration=1.0,
@@ -719,7 +739,12 @@ def _check_real(data: _Data) -> str:
     half_space = velocity.layered_model([0.0], [6000.0], [3500.0])
     ex = examples.make_synthetic(model=half_space)
     picks = ex.catalog.picks
-    out = real.associate(picks.drop(columns="event_id"), ex.inventory, (6000.0, 3500.0))
+    out = real.associate(
+        picks.drop(columns="event_id"),
+        ex.inventory,
+        (6000.0, 3500.0),
+        search_radius=40_000.0,
+    )
 
     def groups(table):
         """The pick ids of each event, as a set of sets."""
@@ -772,7 +797,7 @@ def _check_growclust(data: _Data) -> str:
     start = _perturbed(data.located)
     dt = locate.catalog_differential_times(start)
     origins = _preferred(
-        grow.relocate(start, ex.inventory, ex.model, differential_times=dt)
+        grow.relocate(start, ex.inventory, ex.model, differential_times=dt, fill_cc=1.0)
     )
     moved = ex.truth[
         ex.truth["event_id"].isin(origins.index[origins["program"] == "growclust"])
@@ -869,8 +894,7 @@ def _check_isola(data: _Data) -> str:
         source_depths=depths,
         distances=[33000.0, 33250.0, 33500.0],
         sampling_rate=1.0,
-        duration=100.0,
-        lead=8.0,  # traces that start before the origin time, as the window does
+        duration=110.0,
     )
     event = {"event_id": ["event"], "time": ["2024-01-01"], "depth": [8000.0]}
     event |= {"latitude": [0.0], "longitude": [0.0]}
@@ -1074,6 +1098,7 @@ CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("surface-wave dispersion", _check_surface),
     ("Green's functions", _check_greens),
     ("subspace detection", _check_detect),
+    ("waves in a section", _check_specfem2d),
     ("Octo association", _check_octo),
     ("REAL association", _check_real),
     ("Hypoinverse location", _check_hypoinverse),

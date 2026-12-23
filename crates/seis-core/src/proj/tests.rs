@@ -896,53 +896,6 @@ fn trans_merc_and_lambert_match_nonlinloc_c() {
 }
 
 #[test]
-fn growclust3d_mapping() {
-    assert_eq!(Ellipsoid::growclust3d_proj_name("WGS-84"), Some("WGS84"));
-    assert_eq!(
-        Ellipsoid::growclust3d_proj_name("International"),
-        Some("new_intl")
-    );
-    assert_eq!(Ellipsoid::growclust3d_proj_name("Mars"), None);
-    let tm =
-        Projection::from_nll_trans("TRANS_MERC International 35 -118 10 1 500000 0.9996").unwrap();
-    let g = tm.growclust3d().unwrap();
-    assert_eq!(g.ellipsoid().unwrap().id, EllipsoidId::Proj("new_intl"));
-    assert_eq!(g.scale_and_false_easting(), (0.9996, 500.0));
-    assert_eq!(g.growclust3d().unwrap(), g);
-    let az = Projection::from_nll_trans("AZIMUTHAL_EQUIDIST WGS-84 35 -118 0").unwrap();
-    assert_eq!(
-        az.growclust3d().unwrap().kind(),
-        ProjectionKind::AzimuthalEquidistant
-    );
-    let l = Projection::from_nll_trans("LAMBERT Bessel 35 -118 33 37 0").unwrap();
-    assert_eq!(
-        l.growclust3d().unwrap().ellipsoid().unwrap().name(),
-        Some("bessel")
-    );
-    for p in [
-        Projection::identity(),
-        Projection::from_nll_trans("SDC 35 -118 0").unwrap(),
-    ] {
-        assert!(matches!(p.growclust3d(), Err(ProjError::Unsupported(_))));
-    }
-    // every name of GrowClust3D's map is a PROJ ellipsoid
-    let mut mapped = 0;
-    for (name, ..) in super::ellipsoid::NLL_ELLIPSOIDS {
-        if let Some(proj) = Ellipsoid::growclust3d_proj_name(name) {
-            assert!(Ellipsoid::proj(proj).is_ok(), "{name} -> {proj}");
-            mapped += 1;
-        }
-    }
-    assert_eq!(mapped, 12);
-    // NonLinLoc names absent from GrowClust3D's map
-    let nad = Projection::from_nll_trans("TRANS_MERC NAD-27 35 -118 0").unwrap();
-    assert!(matches!(
-        nad.growclust3d(),
-        Err(ProjError::UnknownEllipsoid(_))
-    ));
-}
-
-#[test]
 fn spherical_azimuthal_equidistant_edges() {
     // the origin and its antipode on the equator: cos(c) is exactly +-1
     let p = Projection::from_nll_trans("AZIMUTHAL_EQUIDIST WGS-84 0 20 0").unwrap();

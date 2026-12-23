@@ -30,7 +30,7 @@ from seis.core.select import PHASE_CODES, phase_codes
 from seis.core.velocity import layered_model
 from seis.io._ids import integer_ids
 from seis.io._source import open_source, write_text
-from seis.warnings import DifferentialTimeSkippedWarning, MissingStationWarning
+from seis.warnings import DataSkippedWarning, MissingStationWarning
 
 
 def _parsed(parse, path, text, *args):
@@ -540,8 +540,7 @@ def _velocity_model_of(inp: dict, name: str) -> pd.DataFrame:
 INPUT_PARAMETERS = (
     "phases",
     "max_centroid_distance",
-    "min_obs_cc",
-    "min_obs_ct",
+    "min_obs",
     "min_pair_station_distance",
     "max_pair_station_distance",
     "max_azimuthal_gap",
@@ -590,7 +589,7 @@ def read_inputs(path) -> dict:
 
     Warns
     -----
-    DifferentialTimeSkippedWarning
+    DataSkippedWarning
         Cross-correlation times of unknown origin time correction (OTC
         -999), dropped as hypoDD drops them.
 
@@ -606,14 +605,11 @@ def read_inputs(path) -> dict:
     keeps the file's DT as ``dt`` and its OTC as ``origin_time_correction``,
     which ``relocate_tables`` subtracts, DT - OTC, as hypoDD does. Rows of
     events or stations not in event.dat or station.dat are dropped, as
-    `read_dt_ct()` does. The kinds of rows in ``differential_times`` are the
-    data used; when IDAT selects both and one file gives no rows (dt.cc with
-    only unknown OTCs, say), the other kind's ``min_obs_cc`` or
-    ``min_obs_ct`` is the sum of the two, hypoDD's link threshold for both.
+    `read_dt_ct()` does. ``min_obs`` is OBSCC or OBSCT, or their sum where
+    IDAT selects both kinds of data, as hypoDD adds them.
     ``cc`` is NaN (none measured): dt.cc holds weights, not correlation
-    coefficients, so give the cross-correlation rows their ``cc`` before
-    passing the table to `seis.locate.growclust.relocate()`, which reads NaN
-    as a correlation of 1.0.
+    coefficients, so `seis.locate.growclust.relocate()` needs a ``fill_cc``
+    for them.
 
     A cluster selection (CID k) is relocating every cluster and keeping
     those rows of the result whose ``cluster`` is k: clusters are numbered
@@ -700,7 +696,7 @@ def read_inputs(path) -> dict:
             unknown = otc.isna().to_numpy()
             pairs = cc.loc[unknown, ["id_1", "id_2"]].drop_duplicates()
             _warn.warn(
-                DifferentialTimeSkippedWarning,
+                DataSkippedWarning,
                 f"{int(unknown.sum())} cross-correlation time(s) of "
                 f"{len(pairs)} event pair(s) with an unknown origin time "
                 "correction (OTC -999) left out, as hypoDD does",
@@ -714,11 +710,6 @@ def read_inputs(path) -> dict:
     out["differential_times"] = check_differential_times(
         pd.concat(tables, ignore_index=True)
     )
-    if len(tables) == 2 and not all(len(t) for t in tables):
-        # The kinds in the table are the data used; with one kind left, its
-        # link threshold is hypoDD's for both kinds, their sum.
-        left = "min_obs_cc" if len(tables[1]) else "min_obs_ct"
-        out[left] = inp["min_obs_cc"] + inp["min_obs_ct"]
     return out
 
 
@@ -737,8 +728,8 @@ def _relative_table(dt: pd.DataFrame, values: pd.Series, kind: str) -> pd.DataFr
             "phase": dt["phase"].to_numpy(),
             "dt": values.to_numpy(np.float64),
             "weight": dt["weight"].to_numpy(np.float64),
-            "cc": np.nan,
             "kind": pd.array([kind] * len(dt), dtype="str"),
+            "cc": np.nan,
         }
     )
 

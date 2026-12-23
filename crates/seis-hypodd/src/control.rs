@@ -210,8 +210,12 @@ pub fn parse_hypodd_inp(text: &str) -> Result<HypoddControl> {
         let v: f64 = float(F, ln, s, what)?;
         Ok(if v > 0.0 { v.round() as usize } else { 0 })
     };
-    let obs_cc = count(f[0], "OBSCC")?;
-    let obs_ct = count(f[1], "OBSCT")?;
+    let (obs_cc, obs_ct) = (count(f[0], "OBSCC")?, count(f[1], "OBSCT")?);
+    let min_obs = match data {
+        DataTypes::Cross => obs_cc,
+        DataTypes::Catalog => obs_ct,
+        DataTypes::Both => obs_cc.saturating_add(obs_ct),
+    };
     let min_ds = float(F, ln, f[2], "MINDS")?.max(0.0);
     let max_ds = from_nines(float(F, ln, f[3], "MAXDS")?);
     let max_gap = from_nines(float(F, ln, f[4], "MAXGAP")?);
@@ -303,8 +307,7 @@ pub fn parse_hypodd_inp(text: &str) -> Result<HypoddControl> {
             data,
             phases,
             max_dist,
-            obs_cc,
-            obs_ct,
+            min_obs,
             min_ds,
             max_ds,
             max_gap,
@@ -364,11 +367,14 @@ pub fn format_hypodd_inp(c: &HypoddControl) -> String {
             nines(p.max_dist)
         }
     );
+    // (with both kinds of data the original adds them)
+    let (obs_cc, obs_ct) = match p.data {
+        DataTypes::Cross => (p.min_obs, 0),
+        DataTypes::Catalog | DataTypes::Both => (0, p.min_obs),
+    };
     let _ = writeln!(
         s,
-        "* OBSCC OBSCT MINDS MAXDS MAXGAP\n{} {} {} {} {}",
-        p.obs_cc,
-        p.obs_ct,
+        "* OBSCC OBSCT MINDS MAXDS MAXGAP\n{obs_cc} {obs_ct} {} {} {}",
         nines(p.min_ds),
         nines(p.max_ds),
         nines(p.max_gap)
@@ -471,8 +477,7 @@ hypoDD.res
         assert_eq!(c.files.src, None);
         let p = &c.config;
         assert_eq!(p.data, DataTypes::Both);
-        assert_eq!(p.obs_ct, 8);
-        assert_eq!(p.obs_cc, 0);
+        assert_eq!(p.min_obs, 8);
         assert_eq!(p.solver, Solver::Svd);
         assert!(p.remove_airquakes);
         assert_eq!(p.iterations.len(), 2);
@@ -494,6 +499,21 @@ hypoDD.res
         assert_eq!(again.config.model.top(), c.config.model.top());
         for (a, b) in again.config.model.vs().iter().zip(c.config.model.vs()) {
             assert!((a - b).abs() < 1e-12);
+        }
+    }
+
+    /// The threshold of links is that of the data used, or the sum of both.
+    #[test]
+    fn min_obs_is_of_the_data_used() {
+        for (idat, min_obs, written) in [(1, 3, "3 0"), (2, 8, "0 8"), (3, 11, "0 11")] {
+            let text = EXAMPLE
+                .replace("    3     3 ", &format!("    {idat}     3 "))
+                .replace("     0     8 ", "     3     8 ");
+            let c = parse_hypodd_inp(&text).unwrap();
+            assert_eq!(c.config.min_obs, min_obs);
+            let text = format_hypodd_inp(&c);
+            assert!(text.contains(&format!("MAXGAP\n{written} ")), "{text}");
+            assert_eq!(parse_hypodd_inp(&text).unwrap().config.min_obs, min_obs);
         }
     }
 

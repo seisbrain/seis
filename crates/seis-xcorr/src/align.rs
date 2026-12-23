@@ -8,7 +8,9 @@
 //!    trace for every lag up to `max_lag` either way is compared with each
 //!    equally long piece of the other ([`correlate::normalized`],
 //!    Pearson's coefficient, FFTs for long windows), in the traces' own
-//!    times (their start times). The peak is refined between samples by
+//!    times (their start times). Two traces as long as each other are
+//!    compared both ways, and the two coefficients at each lag averaged, so
+//!    that their order does not matter. The peak is refined between samples by
 //!    the cosine fit of the differential times ([`crate::measure`]), and
 //!    its lag has their sign: positive when the second trace of the pair
 //!    arrives later. A peak at `max_lag`, no positive peak, constant data
@@ -171,7 +173,6 @@ pub struct Alignment {
 struct PairWork {
     ws: Workspace,
     plans: Plans,
-    values: Vec<f64>,
 }
 
 /// The traces of one call, checked.
@@ -183,16 +184,14 @@ struct Input<'a, T> {
 }
 
 impl<T: AsRef<[f64]> + Sync> Input<'_, T> {
-    /// The status, coefficient and lag (s, the delay of `j` behind `i`) of
-    /// the pair `(i, j)`.
-    fn pair(&self, i: usize, j: usize, work: &mut PairWork) -> (PairStatus, f64, f64) {
-        let (ti, tj) = (self.traces[i].as_ref(), self.traces[j].as_ref());
-        // The template from the shorter trace (the first on ties).
-        let (a, b, flip) = if tj.len() < ti.len() {
-            (j, i, true)
-        } else {
-            (i, j, false)
-        };
+    /// The correlation with trace `b`, at every lag, of the part of trace `a`
+    /// that stays inside it at all of them, or why there is none.
+    fn one_way(
+        &self,
+        a: usize,
+        b: usize,
+        work: &mut PairWork,
+    ) -> std::result::Result<Function, PairStatus> {
         let (ta, tb) = (self.traces[a].as_ref(), self.traces[b].as_ref());
         // Sample k of a is at position k + delta of b.
         let delta = (self.starttime[a] - self.starttime[b]) * self.rate;
@@ -202,7 +201,7 @@ impl<T: AsRef<[f64]> + Sync> Input<'_, T> {
         let k0 = (l - c).max(0);
         let k1 = na.min(nb - c - l);
         if k1 - k0 < 2 {
-            return (PairStatus::NoOverlap, f64::NAN, f64::NAN);
+            return Err(PairStatus::NoOverlap);
         }
         let template = &ta[k0 as usize..k1 as usize];
         let segment = &tb[(k0 + c - l) as usize..(k1 + c + l) as usize];
@@ -210,35 +209,41 @@ impl<T: AsRef<[f64]> + Sync> Input<'_, T> {
         if Method::Auto.fft(template.len(), lags) {
             work.plans.insert(segment.len());
         }
-        let mut values = std::mem::take(&mut work.values);
-        let flat = correlate::normalized(
-            template,
-            segment,
-            Method::Auto,
-            &work.plans,
-            &mut work.ws,
-            &mut values,
-        )
-        .is_err();
-        let function = Function {
+        let mut values = Vec::with_capacity(lags);
+        let (plans, ws) = (&work.plans, &mut work.ws);
+        correlate::normalized(template, segment, Method::Auto, plans, ws, &mut values)
+            .map_err(|_| PairStatus::Flat)?;
+        Ok(Function {
             component: 0,
             rate: self.rate,
             lag: l,
             offset: -(delta - c as f64),
             values,
-        };
-        let peak = if flat {
-            Err(Status::Flat)
-        } else {
-            pick(&function, false)
-        };
-        work.values = function.values;
-        match peak {
-            // `lag` is the delay of b behind a.
-            Ok((lag, cc)) => (PairStatus::Measured, cc, if flip { -lag } else { lag }),
-            Err(Status::Flat) => (PairStatus::Flat, f64::NAN, f64::NAN),
-            Err(Status::AtLagLimit) => (PairStatus::AtLagLimit, f64::NAN, f64::NAN),
-            Err(_) => (PairStatus::NoPeak, f64::NAN, f64::NAN),
+        })
+    }
+
+    /// The coefficient and lag (s, the delay of `j` behind `i`) of the pair
+    /// `(i, j)`, or why it has none.
+    fn pair(
+        &self,
+        i: usize,
+        j: usize,
+        work: &mut PairWork,
+    ) -> std::result::Result<(f64, f64), PairStatus> {
+        let (ni, nj) = (self.traces[i].as_ref().len(), self.traces[j].as_ref().len());
+        // The template from the shorter trace, of two as long from each.
+        let (a, b, sign) = if nj < ni { (j, i, -1.0) } else { (i, j, 1.0) };
+        let mut function = self.one_way(a, b, work)?;
+        if ni == nj {
+            let back = self.one_way(b, a, work)?;
+            for (v, back) in function.values.iter_mut().zip(back.values.iter().rev()) {
+                *v = 0.5 * (*v + back);
+            }
+        }
+        match pick(&function, false) {
+            Ok((lag, cc)) => Ok((cc, sign * lag)),
+            Err(Status::AtLagLimit) => Err(PairStatus::AtLagLimit),
+            Err(_) => Err(PairStatus::NoPeak),
         }
     }
 }
@@ -325,15 +330,17 @@ pub fn pairs<T: AsRef<[f64]> + Sync>(
         lag: samples(max_lag * rate),
     };
     let n = traces.len();
-    let rows: Vec<Vec<(PairStatus, f64, f64)>> = (0..n)
+    let rows: Vec<Vec<_>> = (0..n)
         .into_par_iter()
         .map_init(PairWork::default, |work, i| {
             (i + 1..n).map(|j| input.pair(i, j, work)).collect()
         })
         .collect();
     let mut out = Pairs::default();
-    for (status, cc, lag) in rows.into_iter().flatten() {
-        out.status.push(status as i64);
+    for pair in rows.into_iter().flatten() {
+        let (cc, lag) = pair.unwrap_or((f64::NAN, f64::NAN));
+        out.status
+            .push(pair.err().unwrap_or(PairStatus::Measured) as i64);
         out.cc.push(cc);
         out.lag.push(lag);
     }
@@ -735,6 +742,23 @@ mod tests {
         let traces = vec![long.clone(), long.clone()];
         let pairs = pairs(&traces, &[100.0; 2], &[0.0, 0.0123], 0.3).unwrap();
         assert_relative_eq!(pairs.lag[0], 0.0123, epsilon = 1e-4);
+    }
+
+    #[test]
+    fn the_order_of_equally_long_traces_does_not_matter() {
+        // Short against max_lag, so that much of each trace is outside the
+        // part compared, and noisy.
+        let of = |k: usize| wavelet(125, 100.0, 0.5 + 0.03 * k as f64, 4.0, 1.5, k as u64);
+        for (k, start) in [0.0, 0.0123, -0.1, 0.4].into_iter().enumerate() {
+            let pair = |traces: [Vec<f64>; 2], starts: [f64; 2]| {
+                pairs(&traces, &[100.0; 2], &starts, 0.3).unwrap()
+            };
+            let there = pair([of(k), of(k + 1)], [0.0, start]);
+            let back = pair([of(k + 1), of(k)], [start, 0.0]);
+            assert_eq!(there.status, vec![0]);
+            assert_eq!(there.cc, back.cc);
+            assert_eq!(there.lag[0], -back.lag[0]);
+        }
     }
 
     #[test]

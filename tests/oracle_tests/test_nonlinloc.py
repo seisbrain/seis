@@ -592,7 +592,7 @@ def test_both_apply_the_same_uncertainty_rule(tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         reference_locate(cat, stations, ds.model, workdir=tmp_path)
-        port, grids = collect(T.to_tables(cat, need_origin=False), stations, 0.05)
+        port, grids = collect(T.to_tables(cat), stations, 0.05)
     words = [s.split() for s in (tmp_path / "nll_P.in").read_text().splitlines()]
     placed = {w[1]: float(w[3]) for w in words if w[:1] == ["GTSRCE"]}
     label = port["label"][port["station"] == here.station_code].iloc[0]
@@ -634,9 +634,8 @@ def test_both_apply_the_same_uncertainty_rule(tmp_path):
 
 def test_both_locate_an_event_with_an_unreadable_origin(tmp_path):
     """
-    An event whose reference origin is dated 1500 (out of range for the
-    event tables) is located by both, with the same picks: only that origin
-    is left out of the tables (``need_origin=False``), not the event.
+    An event whose reference origin is dated 1500 (missing in the event
+    tables) is located by both, with the same picks.
     """
     from obspy import UTCDateTime
     from obspy.core.event import Origin
@@ -660,7 +659,7 @@ def test_both_locate_an_event_with_an_unreadable_origin(tmp_path):
         warnings.simplefilter("ignore")
         ref = reference_locate(cat, ds.inventory, ds.model, workdir=tmp_path)
         out = nll.locate(cat, ds.inventory, ds.model)
-        port, _ = collect(T.to_tables(cat, need_origin=False), ds.inventory, 0.05)
+        port, _ = collect(T.to_tables(cat), ds.inventory, 0.05)
     for located in (ref, out):
         assert located[0].preferred_origin_id != old.resource_id
         assert located[0].preferred_origin().time.year != 1500
@@ -695,7 +694,7 @@ def test_nlloc_on_3d_grids(tmp_path):
         (wd / sub).mkdir()
     grids = nll.travel_time_angle_grids(ex.inventory, ex.model, directory=wd / "time")
     assert len(grids) == 64
-    picks = pick_table(ex.catalog, need_origin=False)
+    picks = pick_table(ex.catalog)
     write_observations(
         wd / "seis.obs", ex.catalog, picks, StationLookup(ex.inventory), 0.05
     )

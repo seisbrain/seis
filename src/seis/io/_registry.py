@@ -118,6 +118,13 @@ def detect(src: Source, kind: str | None) -> Format:
             f"{src.name} reads as several formats{of}: {[f.name for f in hits]}; "
             "pass format="
         )
+    if kind == "velocity_model" and _models.is_table_of_numbers(src):
+        raise FormatError(
+            f"{src.name}: a table of numbers does not say if its velocities are "
+            'constant in each layer. Give format="growclust.vzmodel" if they are '
+            "linear between the lines, or write layers as CSV with the columns "
+            "depth, vp, vs (m, m/s)"
+        )
     raise FormatError(
         f"no format{of} recognized in {src.name}; pass format= one of "
         f"{[f.name for f in candidates]}"

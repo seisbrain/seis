@@ -15,6 +15,7 @@ from seis._patch import Patch, Spool, get_coord
 from seis._patch._convert import recorded
 from seis.citations import cite
 from seis.core import _warn
+from seis.core._checks import positive
 from seis.core._lanes import MOTION
 from seis.core._params import Defaults
 from seis.core.times import from_seconds, seconds_since
@@ -35,7 +36,7 @@ from seis.greens._store import (
     names,
     traces,
 )
-from seis.warnings import CoarseStoreWarning, ShortSourceWarning
+from seis.warnings import RiskySettingWarning
 
 DEFAULTS = Defaults(
     {
@@ -52,6 +53,11 @@ _ELEMENTS = TENSOR_ELEMENTS + FORCE_ELEMENTS
 
 
 _DIM_NAMES = ("source_depth", "receiver_depth", "distance")
+
+#: The largest spacing of nodes to interpolate between linearly, in shortest S
+#: wavelengths: midway between pulses a tenth of a period apart, 5 % of their
+#: amplitude is lost at that frequency.
+NODE_SPACING = 1 / 10
 
 #: The origin time of a source given by its position alone.
 _EPOCH = np.datetime64(0, "ns")
@@ -207,7 +213,7 @@ class _Plan:
 
     def node_sets(self, dt_out: float | None):
         """The node traces of each block used, the corners as indices into
-        them, and the output interval (the largest interval used if None)."""
+        them, and the output interval (that of the traces if None)."""
         sets, set_of_block = [], {}
         corner_set = np.full(self.block.shape, -1, dtype=np.int64)
         corner_node = np.full(self.block.shape, -1, dtype=np.int64)
@@ -235,13 +241,19 @@ class _Plan:
                 )
             )
         used = list(set_of_block)
-        steps = [s[4] for s in sets if math.isfinite(s[4])]
         if dt_out is None:
+            steps = {f"{1.0 / s[4]:g}": s[4] for s in sets if math.isfinite(s[4])}
             if not steps:
                 raise ValueError(
                     "give a sampling_rate: every trace used has one sample"
                 )
-            dt_out = max(steps)
+            if len(steps) > 1:
+                lowest = max(steps, key=lambda rate: steps[rate])
+                raise ValueError(
+                    f"sampling_rate: the store has {' and '.join(steps)} Hz at these "
+                    f"distances, give one for all, such as sampling_rate={lowest}"
+                )
+            (dt_out,) = steps.values()
         sets = [s if math.isfinite(s[4]) else (*s[:4], dt_out) for s in sets]
         return sets, corner_set, corner_node, dt_out, used
 
@@ -274,7 +286,9 @@ def _max_frequency(plan: _Plan, used) -> float:
     return float(plan.store._index["max_frequency"].iloc[list(used)].min())
 
 
-def _warn_short(sources: list[Source], fmax: float, dt: float) -> None:
+def _warn_short(sources: list[Source], fmax: float, dt: float, highest: float) -> None:
+    """`RiskySettingWarning`s for a store to ``fmax`` and seismograms used to
+    ``highest`` (Hz)."""
     fine = [
         s
         for s in sources
@@ -286,7 +300,7 @@ def _warn_short(sources: list[Source], fmax: float, dt: float) -> None:
     ]
     if fine:
         _warn.warn(
-            ShortSourceWarning,
+            RiskySettingWarning,
             f"{len(fine)} sources have time functions or force histories sampled "
             f"more finely than the output ({1.0 / dt:.6g} Hz): what happens within "
             "an output sample is averaged (a force pulse that returns to zero "
@@ -294,14 +308,15 @@ def _warn_short(sources: list[Source], fmax: float, dt: float) -> None:
             "higher sampling_rate",
         )
     short = [s for s in sources if 0 < s.stf_duration() < _shortest(s) / fmax]
-    if short:
+    if short and highest > fmax:
         shortest = min(s.stf_duration() for s in short)
         _warn.warn(
-            ShortSourceWarning,
+            RiskySettingWarning,
             f"{len(short)} source time functions (shortest {shortest:.6g} s) are too "
             f"short for the store's max_frequency ({fmax:.6g} Hz): below "
             f"{2.0 / fmax:.6g} s for a triangle or a boxcar, {1.0 / fmax:.6g} s for "
-            "others, the seismograms hold frequencies the store does not",
+            "others, the seismograms hold frequencies the store does not; if you "
+            "filter those out, give max_frequency=, the highest you use",
         )
 
 
@@ -315,25 +330,23 @@ def _shortest(source: Source) -> float:
 
 
 def _warn_coarse(
-    plan: _Plan, used, sources: list[Source], method: str, band: float
+    plan: _Plan, used, sources: list[Source], method: str, highest: float
 ) -> None:
-    """A `CoarseStoreWarning` if the nodes are far apart for seismograms used up
-    to ``band`` (Hz)."""
+    """A `RiskySettingWarning` if the nodes are far apart for seismograms used
+    to ``highest`` (Hz)."""
     if method != "linear":
         return
     vs = plan.store._model["vs"].to_numpy()
     vs = vs[vs > 0]
     if not len(vs):
         return
-    fmax = min(_max_frequency(plan, used), band)
+    fmax = min(_max_frequency(plan, used), highest)
     # The source of the shortest time function sets the band (a step
     # source the store's own).
     shortest = min(s.stf_duration() for s in sources)
     if shortest > 0:
         fmax = min(fmax, 1.0 / shortest)
-    # Linear interpolation midway between pulses a tenth of a period apart
-    # loses 5 % of their amplitude at that frequency.
-    tenth = vs.min() / fmax / 10.0
+    tenth = NODE_SPACING * vs.min() / fmax
     worst = 0.0
     for k in range(8):
         for j in range(8):
@@ -344,13 +357,14 @@ def _warn_coarse(
                 a = _coordinate(plan, k, d)
                 b = _coordinate(plan, j, d)
                 worst = max(worst, float(np.nanmax(np.abs(a - b)[ok], initial=0.0)))
-    if worst > tenth:
+    if worst > tenth * (1 + 1e-9):
         _warn.warn(
-            CoarseStoreWarning,
+            RiskySettingWarning,
             f"linear interpolation between grid nodes {worst:.6g} m apart, more than "
             f"a tenth of the shortest S wavelength ({tenth:.6g} m at "
             f"{fmax:.6g} Hz): the seismograms are approximate; use a finer store "
-            "or interpolation='nearest'",
+            "or interpolation='nearest', or if you filter them, give max_frequency=, "
+            "the highest you use",
         )
 
 
@@ -439,7 +453,7 @@ def _run(
     start: np.ndarray | None = None,
     n: int | None = None,
     check_components: bool = True,
-    band: float = math.inf,
+    max_frequency: float | None = None,
 ):
     """Seismograms of pair rows (``source``, ``origin`` s, ``source_depth``,
     ``receiver_depth``, ``distance``, ``azimuth``, ``back_azimuth``) summed
@@ -454,8 +468,16 @@ def _run(
     sets, corner_set, corner_node, dt, used = plan.node_sets(dt_out)
     if check_components:
         _check_components(plan, used, sources)
-    _warn_short(sources, _max_frequency(plan, used), dt)
-    _warn_coarse(plan, used, sources, interpolation, band)
+    highest = math.inf
+    if max_frequency is not None:
+        highest = positive("max_frequency", max_frequency)
+        if highest > (held := _max_frequency(plan, used)) * (1 + 1e-9):
+            raise ValueError(
+                f"store: holds frequencies up to {held:g} Hz, and up to {highest:g} Hz "
+                "are used; compute it with a higher max_frequency, or use lower ones"
+            )
+    _warn_short(sources, _max_frequency(plan, used), dt, highest)
+    _warn_coarse(plan, used, sources, interpolation, highest)
     terms = _terms(sources, dt, quantity)
     n_groups = len(groups) - 1
     # Times relative to the earliest origin: an epoch clock would cost
@@ -526,8 +548,6 @@ def _geometry(sources: list[Source], table: pd.DataFrame):
         table["latitude"].to_numpy(np.float64)[:, None],
         table["longitude"].to_numpy(np.float64)[:, None],
     )
-    if not np.all(np.isfinite(dist)):
-        raise ValueError("stations need finite latitudes and longitudes")
     return dist, az, baz  # (station, source)
 
 
@@ -541,6 +561,7 @@ def seismograms(
     components: str | None = None,
     sampling_rate: float | None = None,
     interpolation: str | None = None,
+    max_frequency: float | None = None,
     receiver_depth: float | None = None,
     datum: float | None = None,
     channel_prefix: str | None = None,
@@ -579,16 +600,21 @@ def seismograms(
         source, T 90° clockwise from R seen from above, as ObsPy's
         ``rotate("NE->RT")``).
     sampling_rate : float, optional
-        Output rate (Hz); the lowest rate among the traces used if None.
-        Traces at other rates are resampled first (low-passed at 0.45 times
-        the new rate, zero phase, and interpolated, Lanczos a = 20).
+        Output rate (Hz); that of the store's traces if None. Needed where
+        the traces used have several rates. Traces at other rates are
+        resampled first (low-passed at 0.45 times the new rate, zero phase,
+        and interpolated, Lanczos a = 20).
     interpolation : str, optional
         ``"linear"`` (the default) in source depth, receiver depth and
         distance, or ``"nearest"``.
+    max_frequency : float, optional
+        The highest frequency (Hz) that you use the seismograms to, at most
+        the store's; the warnings are about the band below it. Nothing is
+        filtered. If None, they are about the whole band of the store.
     receiver_depth : float, optional
         Depth of every receiver below the model's top (m); if None, from
-        the station's elevation and burial depth (0 where missing, with a
-        `MissingElevationWarning` for elevations):
+        the station's elevation and burial depth (0 where missing, with an
+        `AdjustedWarning` for elevations):
         ``top - (elevation - depth)``.
     datum : float, optional
         Elevation of the model's top, the free surface (m above sea
@@ -615,15 +641,16 @@ def seismograms(
     ------
     ValueError
         For a point outside the store, a store without the components a
-        source needs, a 3D store, or a bad option.
+        source needs, traces of several rates without ``sampling_rate``, a 3D
+        store, or a bad option.
 
     Warns
     -----
-    CoarseStoreWarning
+    RiskySettingWarning
         Linear interpolation between nodes far apart for the frequencies.
-    ShortSourceWarning
-        A triangle or boxcar shorter than 2/``max_frequency``, or another
-        source time function shorter than 1/``max_frequency``.
+        A triangle or boxcar shorter than 2 periods of the store's highest
+        frequency, or another source time function shorter than 1, unless
+        ``max_frequency`` says that you use lower frequencies only.
 
     Examples
     --------
@@ -681,6 +708,7 @@ def seismograms(
         quantity=quantity,
         sampling_rate=sampling_rate,
         interpolation=interpolation,
+        max_frequency=max_frequency,
     )
     step = 1.0 / out["sampling_rate"]
     starts = from_seconds(out["start"], reference)
@@ -741,6 +769,7 @@ def seismograms_arrays(
     components: str | None = None,
     sampling_rate: float | None = None,
     interpolation: str | None = None,
+    max_frequency: float | None = None,
 ) -> dict:
     """
     Compute synthetic seismograms of source-receiver rows from a layered
@@ -775,8 +804,8 @@ def seismograms_arrays(
         The source time function of every row, as for
         `seis.greens.source()`: ``duration`` in s, ``stf_sampling_rate``
         (its ``sampling_rate``) in Hz.
-    quantity, components, sampling_rate, interpolation : optional
-        As `seismograms()` (``components="ZRT"`` rotates each group for
+    quantity, components, sampling_rate, interpolation, max_frequency : optional
+        As for `seismograms()` (``components="ZRT"`` rotates each group for
         the back azimuth of its first row).
 
     Returns
@@ -857,6 +886,7 @@ def seismograms_arrays(
         quantity=quantity,
         sampling_rate=sampling_rate,
         interpolation=interpolation,
+        max_frequency=max_frequency,
     )
     out["group"] = unique
     out["components"] = components
@@ -922,9 +952,9 @@ def basis_seismograms_arrays(
     components: str | None = None,
     sampling_rate: float | None = None,
     interpolation: str | None = None,
+    max_frequency: float | None = None,
     start=None,
     npts: int | None = None,
-    _band: float = math.inf,
 ) -> dict:
     """
     Compute the seismograms of unit moment-tensor and force elements at
@@ -948,8 +978,8 @@ def basis_seismograms_arrays(
         The elements' source time function, as for `seismograms_arrays()`
         (``duration`` in s, ``stf_sampling_rate`` in Hz): a step at the
         origin time by default.
-    quantity, components, sampling_rate, interpolation : optional
-        As `seismograms()`.
+    quantity, components, sampling_rate, interpolation, max_frequency : optional
+        As for `seismograms()`.
     start : float or array_like of float, optional
         Per receiver (or one for all): the time of the first sample after
         the origin time (s), so that several calls share one time axis
@@ -1012,7 +1042,7 @@ def basis_seismograms_arrays(
         interpolation=interpolation,
         start=None if start is None else np.repeat(_array(start, "start", n), ne),
         n=None if npts is None else int(npts),
-        band=_band,
+        max_frequency=max_frequency,
     )
     start = out["start"].reshape(n, ne)[:, 0]
     data = out["data"].reshape(n, ne, 3, -1).transpose(0, 2, 1, 3)
@@ -1039,6 +1069,7 @@ def basis_seismograms(
     components: str | None = None,
     sampling_rate: float | None = None,
     interpolation: str | None = None,
+    max_frequency: float | None = None,
     receiver_depth: float | None = None,
     datum: float | None = None,
 ) -> Patch:
@@ -1058,7 +1089,7 @@ def basis_seismograms(
         ``(latitude, longitude, depth)`` (degrees, m) with the origin time
         1970-01-01.
     stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
-        As `seismograms()`.
+        As for `seismograms()`.
     elements : sequence of str, optional
         Of ``Mrr Mtt Mpp Mrt Mrp Mtp`` (1 N·m each, QuakeML's r, t, p order) and
         ``Fe Fn Fz`` (1 N east, north, up); those the store has components
@@ -1070,8 +1101,8 @@ def basis_seismograms(
     duration, stf_sampling_rate : float, optional
         Duration of a named shape (s) and sampling rate of an array (Hz);
         see `source_time_function`.
-    quantity, components, sampling_rate, interpolation : optional
-        As `seismograms()`.
+    quantity, components, sampling_rate, interpolation, max_frequency : optional
+        As for `seismograms()`.
     receiver_depth, datum : float, optional
         Receiver depth below the model's top and the top's elevation (m),
         as for `seismograms()`.
@@ -1124,6 +1155,7 @@ def basis_seismograms(
         components=components,
         sampling_rate=sampling_rate,
         interpolation=interpolation,
+        max_frequency=max_frequency,
     )
     ids = [
         f"{r.network}.{r.station}.{r.location}" for r in table.itertuples(index=False)

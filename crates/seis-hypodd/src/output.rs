@@ -793,7 +793,7 @@ mod tests {
         let ct = s.catalog_dt();
         let config = HypoddConfig {
             data: crate::cluster::DataTypes::Catalog,
-            obs_ct: 4,
+            min_obs: 4,
             max_dist: 500.0,
             solver: Solver::Svd,
             iterations: vec![IterationSet {

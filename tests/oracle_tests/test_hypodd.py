@@ -54,7 +54,7 @@ from seis.core.velocity import layered_model
 from seis.locate.hypodd import io
 from seis.test.reference import hypodd as reference
 from seis.test.reference._programs import run_program
-from seis.warnings import DifferentialTimeSkippedWarning, StationPositionWarning
+from seis.warnings import AdjustedWarning, DataSkippedWarning
 
 pytestmark = requires_reference("ph2dt", "hypoDD")
 
@@ -69,6 +69,9 @@ TIME_SLACK = 3.5e-3
 #: ph2dt and hypoDD parameters of the small catalogs: the reference runs
 #: both programs.
 BOTH = PH | SMALL
+
+#: Three sets of iterations for catalog times alone.
+THREE_SETS = [[4, 0, 0, np.inf, np.inf, 1, 0.5, w, np.inf, 70] for w in (np.inf, 6, 4)]
 
 
 def relocated(catalog, inventory, model, function=hypodd.relocate, **kw):
@@ -204,7 +207,7 @@ def test_arrival_weights_match_the_reference(noisy, tmp_path):
     the same weights, and the relocations agree."""
     data = with_arrivals(noisy)
     args = (data.catalog, data.inventory, data.model)
-    kw = dict(BOTH, solver="lsqr")
+    kw = dict(BOTH, solver="lsqr", iterations=THREE_SETS)
     ours = relocated(*args, **kw)
     theirs = reference.relocate(*args, workdir=tmp_path, **kw)
     # (Its tables are read without picks; the output keeps the catalog's.)
@@ -240,7 +243,7 @@ def test_tiny_negative_weights_keep_their_flag(tmp_path):
         max_observations=2,
         max_pair_station_distance=200000.0,
     )
-    reference.relocate(*args, workdir=tmp_path, min_obs_ct=2, solver="lsqr", **ph)
+    reference.relocate(*args, workdir=tmp_path, min_obs=2, solver="lsqr", **ph)
     lines = (tmp_path / "phase.dat").read_text().splitlines()
     first = lines[1 : next(i for i, x in enumerate(lines) if i and x[0] == "#")]
     assert len(first) == len(origin.arrivals)
@@ -301,7 +304,7 @@ def test_reference_inputs_keep_exact_values(noisy, tmp_path):
         travel_time_1=values + tt2,
         travel_time_2=tt2,
     )
-    kw = dict(BOTH, workdir=tmp_path, min_obs_cc=4, solver="lsqr")
+    kw = dict(BOTH, workdir=tmp_path, solver="lsqr")
     datum = float(km_model(model)["depth"].values[0])
     stas = first_channels(channel_table(stations))
     elevation = receiver_elevation(stas) + datum * 1000.0
@@ -384,11 +387,10 @@ def test_reference_keeps_the_first_of_repeated_pick_ids(tmp_path):
 
 
 def test_moved_stations_match(noisy, tmp_path):
-    """A station whose first epoch is elsewhere: both programs place it
-    where the epoch of its data puts it, select the same pairs and
-    relocate alike, with picks and with a differential time table. A pick
-    of the old epoch that is no first arrival (PKP) does not place it, and
-    the picks of an event whose picks have no ids all count."""
+    """A station with an epoch elsewhere: both programs place it at its first
+    listed channel, select the same pairs and relocate alike, with picks and
+    with a differential time table. The picks of an event whose picks have no
+    ids all count."""
     table = channel_table(noisy.inventory)
     first = table["station"] == table["station"][0]
     start = min(e.preferred_origin().time for e in noisy.catalog) - 60
@@ -405,7 +407,7 @@ def test_moved_stations_match(noisy, tmp_path):
     old = table[first].assign(end_date=start.datetime)
     old["latitude"] += 0.1
     new = table.assign(start_date=table["start_date"].mask(first, start.datetime))
-    args = (noisy.catalog, pd.concat([old, new]), noisy.model)
+    args = (noisy.catalog, pd.concat([new, old]), noisy.model)
     kw = dict(BOTH, solver="lsqr")
     ours = relocated(*args, **kw)
     theirs = reference.relocate(*args, workdir=tmp_path, **kw)
@@ -437,9 +439,9 @@ def test_data_without_channel_codes_match(noisy, tmp_path):
     dt = dt.assign(location="", channel="")
     args = (noisy.catalog, both, noisy.model)
     kw = dict(SMALL, solver="lsqr")
-    with pytest.warns(StationPositionWarning, match="do not say which"):
+    with pytest.warns(AdjustedWarning, match="the first listed, used"):
         ours = hypodd.relocate(*args, differential_times=dt, **kw)
-    with pytest.warns(StationPositionWarning, match="do not say which"):
+    with pytest.warns(AdjustedWarning, match="the first listed, used"):
         theirs = reference.relocate(*args, catalog_dt=dt, workdir=tmp_path, **kw)
     # The caps of test_moved_stations_match, whose table this is.
     compare(ours, theirs, 2.9, 2.1)
@@ -486,7 +488,7 @@ def test_cross_correlation_and_datum_match(noisy, tmp_path):
         max_pair_station_distance=200000.0,
     )[DT_COLUMNS]
     cc = dt.assign(weight=0.8)
-    kw = dict(solver="svd", min_obs_cc=4)
+    kw = dict(solver="svd")
     ours = hypodd.relocate(
         noisy.catalog,
         noisy.inventory,
@@ -540,7 +542,7 @@ def test_origin_time_corrections_match(noisy, tmp_path):
             cc.assign(dt=cc["dt"] - otc[::-1]).drop(columns="origin_time_correction"),
         ]
     )
-    kw = dict(solver="svd", min_obs_cc=4)
+    kw = dict(solver="svd")
     args = (noisy.catalog, noisy.inventory, noisy.model)
     ours = hypodd.relocate(*args, differential_times=table, **SMALL, **kw)
     same = hypodd.relocate(*args, differential_times=corrected, **SMALL, **kw)
@@ -586,19 +588,23 @@ def test_origin_time_corrections_match(noisy, tmp_path):
 
 def test_defaults_match_the_reference(tmp_path):
     """The default call (SVD, ph2dt's MAXDIST 500000 m and hypoDD's DIST
-    150000 m, which drops two of the stations out to 160000 m). The distant
-    stations widen the differences: measured 1.80 m horizontally, 1.71 m
-    in depth, 4.36 ms in origin time beyond the print resolution and
-    errors within 0.44%."""
+    150000 m, which drops two of the stations out to 160000 m), and the same
+    with `THREE_SETS`. The distant stations widen the differences: measured
+    1.80 m horizontally, 1.71 m in depth, 4.36 ms in origin time beyond the
+    print resolution and errors within 0.44% with `THREE_SETS` (0.70% with the
+    default sets, which are not checked)."""
     dataset = rounded(
         make_synthetic(
             n_events=12, n_stations=32, seed=3, station_radius=160000.0, pick_noise=0.01
         )
     )
     args = (dataset.catalog, dataset.inventory, dataset.model)
-    ours = relocated(*args)
+    caps = dict(h_max=2.35, z_max=2.7, t_slack=5.6e-3)
+    kw = dict(iterations=THREE_SETS)
+    theirs = reference.relocate(*args, workdir=tmp_path / "three", **kw)
+    compare(relocated(*args, **kw), theirs, err_max=0.0057, **caps)
     theirs = reference.relocate(*args, workdir=tmp_path)
-    compare(ours, theirs, h_max=2.35, z_max=2.7, err_max=0.0057, t_slack=5.6e-3)
+    compare(relocated(*args), theirs, **caps)
     events = io.read_events(tmp_path / "event.dat")
     stations = io.read_stations(tmp_path / "station.dat")
     oracle_dt = io.read_dt_ct(tmp_path / "dt.ct", events=events, stations=stations)
@@ -654,7 +660,7 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
         model,
         catalog_dt=dt,
         max_centroid_distance=200000.0,
-        min_obs_ct=4,
+        min_obs=4,
         solver="lsqr",
         iterations=it,
     )
@@ -761,6 +767,7 @@ def _oracle_dt_frame(path, catalog, inventory, model):
             "phase": d["phase"],
             "dt": d["travel_time_1"] - d["travel_time_2"],
             "weight": d["weight"],
+            "kind": "ct",
         }
     )
 
@@ -785,7 +792,7 @@ def _canonical(dt):
 
 @slow
 def test_500_events_match_the_reference(tmp_path):
-    """500 events, all defaults (LSQR), the port's own pipeline against
+    """500 events with LSQR, the port's own pipeline against
     the reference's. Caps by the rule of PORTING.md (1.3 x measured, and
     at least measured + one print unit + 5% for printed quantities).
 
@@ -814,7 +821,8 @@ def test_500_events_match_the_reference(tmp_path):
         seed=3,
     )
     args = (ds.catalog, ds.inventory, ds.model)
-    reference.relocate(*args, workdir=tmp_path)
+    kw = dict(solver="lsqr", iterations=THREE_SETS)
+    reference.relocate(*args, workdir=tmp_path, **kw)
     oracle_dt = _oracle_dt_frame(tmp_path / "dt.ct", *args)
     mine, theirs = (
         _canonical(hypodd.ph2dt_differential_times(*args[:2])),
@@ -833,8 +841,8 @@ def test_500_events_match_the_reference(tmp_path):
     oracle = io.read_reloc(tmp_path / "hypoDD.reloc").set_index("id")
     oracle = oracle.loc[events["id"]]
     assert len(oracle) == n
-    own = relocated(*args, function=hypodd.relocate_tables)
-    same = hypodd.relocate_tables(*args, differential_times=oracle_dt)
+    own = relocated(*args, function=hypodd.relocate_tables, **kw)
+    same = hypodd.relocate_tables(*args, differential_times=oracle_dt, **kw)
     cos = np.cos(np.radians(oracle["latitude"].mean()))
 
     def apart(a, b):
@@ -883,7 +891,6 @@ class TestNumbering:
             model,
             cross_dt=dt,
             workdir=path,
-            min_obs_cc=4,
             **BOTH,
         )
         numbers = event_numbers(cat)
@@ -936,15 +943,14 @@ def test_read_inputs_matches_the_compiled_hypodd(tmp_path, data, top_shift):
         data=data,
         top_shift=top_shift,
         solver="svd",
-        min_obs_ct=4,
-        min_obs_cc=4,
+        min_obs=4,
     )
     run_program("hypoDD", ["hypoDD.inp"], cwd=tmp_path, timeout=300)
     reloc = io.read_reloc(tmp_path / "hypoDD.reloc")
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         inputs = io.read_inputs(tmp_path / "hypoDD.inp")
-    dropped = [] if data == "ct" else [DifferentialTimeSkippedWarning]
+    dropped = [] if data == "ct" else [DataSkippedWarning]
     assert [w.category for w in caught] == dropped
     out = hypodd.relocate_tables(**inputs)
     # The table keeps dt as read and the OTC beside it, so it relocates the

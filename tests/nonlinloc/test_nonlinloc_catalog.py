@@ -27,8 +27,9 @@ from seis.core.traveltime import first_arrival
 from seis.examples import make_synthetic
 from seis.locate import nonlinloc as nll
 from seis.warnings import (
+    AdjustedWarning,
+    DataSkippedWarning,
     DuplicatePickWarning,
-    DuplicateWarning,
     EventSkippedWarning,
     LocationFailedWarning,
     MissingStationWarning,
@@ -36,7 +37,6 @@ from seis.warnings import (
     PoorFitWarning,
     SearchEdgeWarning,
     SeisWarning,
-    TimeOutOfRangeWarning,
 )
 
 #: Fast location parameters; every test compares runs with equal ones.
@@ -441,7 +441,7 @@ def test_repeated_pick_ids_keep_the_event(synthetic, two):
         warnings.simplefilter("always")
         out, res = with_arrays(nll.locate, cat, ds.inventory, ds.model, **KW)
     new_origin_times(out, res, [0, 1])
-    assert any(isinstance(w.message, DuplicateWarning) for w in record)
+    assert any(isinstance(w.message, DataSkippedWarning) for w in record)
     clean = two.copy()
     assert hypocentre(out[0].preferred_origin()) == hypocentre(
         quiet_locate(clean, ds)[0].preferred_origin()
@@ -502,9 +502,9 @@ def new_origin_times(out, res, positions) -> None:
 
 
 def test_results_reach_their_events(synthetic):
-    """Each result reaches its event: with a pick the tables leave out
-    (dated 2300), an event without usable picks, and an event the tables
-    leave out (its preferred origin dated 1500)."""
+    """Each result reaches its event: with a pick and a preferred origin
+    whose times count as missing (dated 2300 and 1500), and an event without
+    usable picks."""
     from obspy import UTCDateTime
     from obspy.core.event import Origin
 
@@ -514,15 +514,13 @@ def test_results_reach_their_events(synthetic):
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
         out, res = with_arrays(nll.locate, cat, ds.inventory, ds.model, **KW)
-    assert any(isinstance(w.message, TimeOutOfRangeWarning) for w in record)
+    assert any(isinstance(w.message, AdjustedWarning) for w in record)
     new_origin_times(out, res, [0, 1, 2])
     # an event without picks in the middle
     gap = Catalog([cat[1], Event(resource_id="smi:x/none"), cat[2]])
     out, res = with_arrays(quiet_locate, gap, ds)
     new_origin_times(out, res, [0, 2])
     assert out[1].preferred_origin() is None
-    # an event whose reference origin is out of range: only that origin is
-    # left out of the tables, and the event is located
     bad = cat[1].copy()
     old = Origin(time=UTCDateTime(1500, 1, 1), latitude=0.0, longitude=0.0)
     bad.origins.append(old)
@@ -673,8 +671,7 @@ def test_delays_by_station_code_as_hypoinverse(synthetic, two):
 @pytest.mark.parametrize("column", ["latitude", "longitude"])
 def test_a_station_without_coordinates_is_left_out(synthetic, two, column, value):
     """It takes no part in centring or sizing the grids, with picks or
-    without: the locations are those without the station. A delay may still
-    name it."""
+    without: the locations are those without the station."""
     ds = synthetic
     table = channel_table(ds.inventory)
     code = two[0].picks[0].waveform_id.station_code
@@ -684,16 +681,16 @@ def test_a_station_without_coordinates_is_left_out(synthetic, two, column, value
     for event in unpicked:
         event.picks = [p for p in event.picks if p.waveform_id.station_code != code]
 
-    def locate(cat, stations, missing, **kw):
+    def locate(cat, stations, missing):
         with warnings.catch_warnings(record=True) as record:
             warnings.simplefilter("always")
-            out = nll.locate(cat, stations, ds.model, **KW, **kw)
+            out = nll.locate(cat, stations, ds.model, **KW)
         assert [w.category for w in record] == [MissingStationWarning] * missing
         origins = [e.preferred_origin() for e in out]
         return [(hypocentre(o), errors(o)) for o in origins]
 
     want = locate(two, table[~at], 1)
-    assert locate(two, masked, 1, delays=[(code, "P", 0.3)]) == want
+    assert locate(two, masked, 1) == want
     # The sampled errors follow the event's random stream, which its picks set.
     assert [h for h, _ in locate(unpicked, masked, 0)] == [h for h, _ in want]
 
@@ -714,7 +711,7 @@ def test_maximum_likelihood_on_the_search_grid_edge_warns(synthetic, two):
     """A maximum likelihood pinned by the search grid warns, naming the
     edge (Green River case study: without station terms it went to the
     grid top, 0.55 km above the ground, silently)."""
-    with pytest.warns(SearchEdgeWarning, match="edge of the search grid") as got:
+    with pytest.warns(SearchEdgeWarning, match="a side of the search grid") as got:
         out = nll.locate(
             two,
             synthetic.inventory,
@@ -752,7 +749,7 @@ def test_maximum_likelihood_at_the_search_grid_top_warns():
     }
     ids = np.array(["a", "b", "c", "d"], dtype=object)
     with pytest.warns(SearchEdgeWarning) as got:
-        _warn_edges(ids, result, grid, "more")
+        _warn_edges(ids, result, grid)
     messages = [str(w.message) for w in got]
     assert len(messages) == 2
     assert "top of the search grid (-1000 m below sea level)" in messages[0]
@@ -762,8 +759,8 @@ def test_maximum_likelihood_at_the_search_grid_top_warns():
 
 def test_probability_at_a_side_of_the_search_grid_warns():
     """An expectation within a standard deviation of a side or the bottom:
-    the grid cuts the probability off. Near the top there is no more to
-    search, and a location on an edge has a warning of its own."""
+    the grid cuts the probability off, as for a location on an edge. Near the
+    top there is no more to search."""
     from seis.locate.nonlinloc.core import _warn_edges
 
     grid = ([11, 11, 11], [0.0, 0.0, 0.0], [1000.0, 1000.0, 1000.0])
@@ -784,11 +781,10 @@ def test_probability_at_a_side_of_the_search_grid_warns():
     result["hypocenter"][3, 0] = 0.0
     ids = np.array(["a", "b", "c", "d", "e"], dtype=object)
     with pytest.warns(SearchEdgeWarning) as got:
-        _warn_edges(ids, result, grid, "a larger margin")
-    on_edge, cut = (str(w.message) for w in got)
-    assert on_edge.endswith(": d (west)")
-    assert cut.startswith("1 event(s) with much of the probability at a side")
-    assert cut.endswith("give a larger margin: a (west, bottom)")
+        _warn_edges(ids, result, grid)
+    (cut,) = (str(w.message) for w in got)
+    assert cut.startswith("2 event(s) at, or within one standard deviation of, a side")
+    assert cut.endswith(": a (west, bottom), d (west)")
 
 
 def shifted(data, east: float, depth: float = 0.0):
@@ -828,29 +824,15 @@ def tables():
 
 def test_events_beyond_a_side_name_it_and_what_to_give(tables):
     """NLLoc rejects an event whose best point is at a side or the bottom:
-    the warning names the side and the setting, as it applies."""
+    the warning names the side."""
     near = shifted(tables, 75000.0)  # just outside the grid
     said = messages(tables, near)[LocationFailedWarning]
     assert "rejected, as their best point is at a side of the search grid" in said
-    assert "give a larger margin (sides) or max_depth (bottom): " in said
+    assert "give a larger one (margin, max_depth or search_grid)" in said
     assert "(east" in said
     assert messages(tables, near, margin=80000.0) == {}
     deep = shifted(tables, 0.0, 50000.0)
     assert "(bottom)" in messages(tables, deep)[LocationFailedWarning]
-    own = ([21, 21, 11], [-10000.0, -10000.0, 0.0], [1000.0] * 3)
-    said = messages(tables, near, search_grid=own)[LocationFailedWarning]
-    assert "give a larger search_grid: " in said
-
-
-def test_what_widens_the_search():
-    from seis.locate.nonlinloc.core import _widening
-
-    assert _widening(True, True, False, False) == "a larger search_grid"
-    model = "a larger velocity model, which bounds the search"
-    assert _widening(False, False, True, False) == model
-    cut = _widening(False, False, True, True)
-    assert cut == f"a larger max_depth (bottom), or {model}"
-    assert _widening(False, True, False, True).endswith("computed with the same")
 
 
 @pytest.mark.parametrize(

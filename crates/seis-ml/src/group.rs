@@ -7,7 +7,6 @@
 //! traces ([`Span`]), not their samples.
 
 use std::collections::HashMap;
-use std::ops::Range;
 
 use seis_waveform::time::{self, key};
 use seis_waveform::trim::Segment;
@@ -515,8 +514,6 @@ pub struct Stretch {
     pub samples: usize,
     /// In order: later parts overwrite earlier ones.
     pub parts: Vec<Part>,
-    /// The samples whose predictions are kept.
-    pub keep: Range<usize>,
 }
 
 /// The [`Stretch`] of the sliced traces of one group. `None` when the group
@@ -574,7 +571,6 @@ pub fn stretch(group: &[Sliced], ids: &[TraceId], comp: &CompDict) -> Result<Opt
         start: time::add(t_start, seis_waveform::sum::mean(&offsets))?,
         samples,
         parts,
-        keep: 0..samples,
     }))
 }
 
@@ -625,20 +621,10 @@ pub fn stretches(
 /// (``_group_instrument``'s pre-groups), as indices into `traces`.
 #[must_use]
 pub fn instruments(traces: &[Span], ids: &[TraceId]) -> Vec<Vec<usize>> {
-    alike(traces, |t| ids[t.id].instrument())
-}
-
-/// Those of each station ([`TraceId::site`]).
-#[must_use]
-pub fn stations(traces: &[Span], ids: &[TraceId]) -> Vec<Vec<usize>> {
-    alike(traces, |t| ids[t.id].site())
-}
-
-fn alike(traces: &[Span], key: impl Fn(&Span) -> String) -> Vec<Vec<usize>> {
     let mut pos: HashMap<String, usize> = HashMap::new();
     let mut out: Vec<Vec<usize>> = Vec::new();
     for (i, t) in traces.iter().enumerate() {
-        let k = *pos.entry(key(t)).or_insert_with(|| {
+        let k = *pos.entry(ids[t.id].instrument()).or_insert_with(|| {
             out.push(Vec::new());
             out.len() - 1
         });

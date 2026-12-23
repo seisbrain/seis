@@ -542,8 +542,7 @@ fn check_faults_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
 /// ``depth`` (m), ``strike``, ``dip``, ``length``, ``width`` (m), ``n_events``
 /// (int64), ``planarity``, ``thickness`` (m), ``normal_uncertainty`` and
 /// ``plane_fraction``; one value per event, ``plane_id`` (int64, -1 for none) and
-/// ``membership``; and, one per group that too few trials found again,
-/// ``left_out_events`` (int64) and ``left_out_fraction``.
+/// ``membership``.
 /// ``as_original`` takes the groups of the original, for the comparison with it.
 #[pyfunction]
 #[pyo3(signature = (events, _debug_input_addresses=false, **params))]
@@ -560,7 +559,7 @@ fn fault_planes<'py>(
         |out, r| {
             columns!(into *out, r; latitude, longitude, depth, strike, dip, length, width,
                 n_events, planarity, thickness, normal_uncertainty, plane_fraction, plane_id,
-                membership, left_out_events, left_out_fraction);
+                membership);
             Ok(())
         },
     )

@@ -70,11 +70,6 @@ fuzz_target!(|data: &[u8]| {
         assert!(planes.thickness[p] >= 0.0);
         assert!(planes.planarity[p] >= params.min_planarity * (1.0 - 1e-6));
     }
-    let left_out = planes.left_out_events.iter().zip(&planes.left_out_fraction);
-    for (events, fraction) in left_out {
-        assert!(*events as usize >= params.min_events);
-        assert!((0.0..params.min_plane_fraction).contains(fraction));
-    }
     for (plane, membership) in planes.plane_id.iter().zip(&planes.membership) {
         assert!(membership.is_nan() || (*plane >= 0 && (0.0..=1.0).contains(membership)));
     }

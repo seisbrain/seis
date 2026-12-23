@@ -28,7 +28,7 @@ from seis.test._selftest import CHECKS
 
 #: The modules that import ObsPy at their top (AGENTS.md, "ObsPy at the
 #: boundary"): ObsPy's event objects and formats.
-BOUNDARY = {"seis.core._frozen", "seis.core._obspy"}
+BOUNDARY = {"seis.core._obspy"}
 #: Tools that compare seis with the original programs, ObsPy among them.
 COMPARISONS = ("seis.benchmark", "seis.test.reference")
 
@@ -81,7 +81,7 @@ def _blocked(code: str, *args, warn: str = "error::UserWarning") -> str:
 def test_blocked_obspy_fails():
     """(The block of these tests: importing ObsPy raises.)"""
     with pytest.raises(AssertionError, match="import of obspy halted"):
-        _blocked("import seis.core._frozen")
+        _blocked("import seis.core._obspy")
 
 
 PROGRAMS = """
@@ -127,7 +127,7 @@ sio.write_events(core.to_pydantic(mechanisms), tmp / "pydantic.xml")
 assert len(nll.locate(tables, stations, model).origins) > len(tables.origins)
 dt = locate.catalog_differential_times(located)
 hdd.relocate(located, stations, model, differential_times=dt)
-grow.relocate(located, stations, model, differential_times=dt)
+grow.relocate(located, stations, model, differential_times=dt, fill_cc=1.0)
 
 store = greens.wholespace.compute(
     vp=6000.0, vs=3500.0, density=2700.0, source_depths=[5000.0, 15000.0],
@@ -141,7 +141,8 @@ greens.basis_seismograms(store, event, stations, interpolation="nearest")
 
 picks = tables.picks.drop(columns="event_id")
 speeds = 6000.0, 3500.0
-sio.write_events(real.associate(picks, stations, speeds), tmp / "real.xml")
+found = real.associate(picks, stations, speeds, search_radius=40_000.0)
+sio.write_events(found, tmp / "real.xml")
 sio.write_events(octo.associate(picks, stations, model), tmp / "octo.xml")
 assert not [m for m in sys.modules if m.startswith("obspy.")]
 """
@@ -196,13 +197,13 @@ def test_files_as_with_obspy(tmp_path):
         tables = sio.read_events(path, format="quakeml")
         blocked = pickle.loads(path.with_suffix(".pickle").read_bytes())
         # (Through ObsPy's objects: another way to the tables.)
-        via = core.to_tables(quakeml.read_quakeml(path), need_origin=False)
+        via = core.to_tables(quakeml.read_quakeml(path))
         for name, table in tables.as_dict().items():
             pd.testing.assert_frame_equal(blocked.as_dict()[name], table)
             pd.testing.assert_frame_equal(via.as_dict()[name], table)
         for kind, cat in (("tables", tables), ("pydantic", core.to_pydantic(tables))):
             written = path.with_suffix(f".{kind}").read_bytes()
-            expected = quakeml.quakeml_bytes(cat, legacy_obspy=True)
+            expected = quakeml.quakeml_bytes(cat)
             assert without_catalog_id(written) == without_catalog_id(expected)
 
 
@@ -352,28 +353,24 @@ def test_inventory(tmp_path):
 
 
 THREADS = """
-import pickle
 import sys
 import threading
 
 import seis
 from seis import core, io
 
-with open(sys.argv[1], "rb") as f:
-    pickled, quakeml = pickle.load(f)
-tables = io.read_events(quakeml)
-calls = [lambda: pickle.loads(pickled), lambda: core.to_catalog(tables)] * 4
-start, errors = threading.Barrier(len(calls)), []
+tables = io.read_events(sys.argv[1])
+start, errors = threading.Barrier(8), []
 
-def run(call):
+def run():
     start.wait()
     try:
-        call()
+        core.to_catalog(tables)
     except Exception as e:
         errors.append(repr(e))
 
 assert "obspy" not in sys.modules
-threads = [threading.Thread(target=run, args=(call,)) for call in calls]
+threads = [threading.Thread(target=run) for _ in range(8)]
 for t in threads:
     t.start()
 for t in threads:
@@ -383,11 +380,8 @@ assert not errors, errors
 
 
 def test_first_use_from_several_threads(tmp_path):
-    """The modules of ObsPy's objects do not import each other in a cycle:
-    threads that enter them from either end find them whole."""
-    data = quakeml.quakeml_bytes(rich_catalog(1))
-    path = tmp_path / "events.pickle"
-    frozen = pickle.dumps(quakeml.read_quakeml(data))
-    path.write_bytes(pickle.dumps((frozen, data)))
+    """Threads that make the first ObsPy objects together."""
+    path = tmp_path / "events.xml"
+    path.write_bytes(quakeml.quakeml_bytes(rich_catalog(1)))
     for _ in range(3):
         subprocess.run([sys.executable, "-c", THREADS, str(path)], check=True)

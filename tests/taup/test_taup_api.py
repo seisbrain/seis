@@ -18,10 +18,9 @@ from seis import core, taup
 from seis.core import velocity
 from seis.taup import core as tcore
 from seis.warnings import (
-    DepthClampedWarning,
+    AdjustedWarning,
+    DataSkippedWarning,
     EventSkippedWarning,
-    PhaseSkippedWarning,
-    StationPositionWarning,
 )
 
 R = 6371000.0
@@ -91,7 +90,7 @@ def test_arrays_errors():
 
 
 def test_arrays_skipped_phases_warn_once():
-    with pytest.warns(PhaseSkippedWarning, match=r"1 phase\(s\).*Pb") as w:
+    with pytest.warns(DataSkippedWarning, match=r"1 phase\(s\).*Pb") as w:
         r = taup.travel_times_arrays([0.0, 5000.0], 1000.0, phases=["P", "Pb"])
     assert len(w) == 1
     assert "Pb" not in r["phase"].to_pylist()
@@ -168,7 +167,7 @@ def _grid_path(tmp_path):
     return path
 
 
-def test_layered_model_above_sea_level_and_deep(monkeypatch):
+def test_layered_model(monkeypatch):
     built = []
 
     def build(name, depth, vp, vs, bounds):
@@ -178,7 +177,7 @@ def test_layered_model_above_sea_level_and_deep(monkeypatch):
     real = tcore._build
     monkeypatch.setattr(tcore, "_build", build)
     shifted = velocity.layered_model(
-        [-2000.0, 18000.0, 35000.0], [5800.0, 6500.0, 8040.0], [3360.0, 3750.0, 4470.0]
+        [0.0, 18000.0, 35000.0], [5800.0, 6500.0, 8040.0], [3360.0, 3750.0, 4470.0]
     )
     tcore._model(shifted)
     depth, vp, _, bounds = built.pop()
@@ -188,8 +187,39 @@ def test_layered_model_above_sea_level_and_deep(monkeypatch):
     above = velocity.layered_model(
         [-5000.0, -1000.0], [4000.0, 6000.0], [2000.0, 3500.0]
     )
-    tcore._model(above)
-    assert built.pop()[:3] == ([0.0, R], [6000.0, 6000.0], [3500.0, 3500.0])
+    with pytest.raises(ValueError, match=r"5000 m above sea level.*datum=5000.0"):
+        tcore._model(above)
+    # what the error says to do: 1 km below sea level is 6 km below the top
+    shifted = above.assign(depth=above["depth"] + 5000.0)
+    at = {"velocity_model": shifted, "receiver_depth": 5000.0}
+    arrays = taup.travel_times_arrays(6000.0, 20000.0, phases="p", **at)
+    table = taup.travel_time_table(
+        grid_phases={"P": ["p"]}, max_distance=20000.0, max_depth=6000.0, **at
+    )
+    node = table[(table["depth"] == 6000.0) & (table["distance"] == 20000.0)]
+    assert node["time"].tolist() == pytest.approx(arrays["time"][:1])
+    station = pd.DataFrame(
+        {
+            "network": ["XX"],
+            "station": ["A"],
+            "latitude": [0.0],
+            "longitude": [0.0],
+            "elevation": [0.0],
+        }
+    )
+    source = pd.DataFrame(
+        {
+            "event_id": ["e"],
+            "time": [pd.Timestamp("2024-01-01")],
+            "latitude": [0.0],
+            "longitude": [np.degrees(20000.0 / R)],
+            "depth": [1000.0],
+        }
+    )
+    rows = taup.travel_times(
+        {"origins": source}, station, shifted, phases="p", datum=5000.0
+    )
+    assert rows["travel_time"].tolist() == pytest.approx(arrays["time"], abs=1e-6)
     deep = velocity.layered_model([0.0, 7e6], [5000.0, 6000.0], [3000.0, 3500.0])
     with pytest.raises(ValueError, match="centre"):
         tcore._model(deep)
@@ -355,7 +385,7 @@ def test_pairs_without_an_arrival(synthetic):
     P and S finds an arrival of few pairs, which one warning counts."""
     ds = synthetic
     n = len(ds.catalog) * len(core.station_table(ds.inventory))
-    with pytest.warns(PhaseSkippedWarning) as caught:
+    with pytest.warns(DataSkippedWarning) as caught:
         df = taup.travel_times(ds.catalog, ds.inventory, CRUST, phases=["P", "S"])
     without = n - len(df.groupby(["event_id", "station"]))
     assert 0 < without <= n
@@ -370,21 +400,16 @@ def test_pairs_without_an_arrival(synthetic):
 
 
 def test_travel_times_skips_and_clamps(synthetic):
-    cat = synthetic.catalog
-    ev0 = cat[0]
-    up = ev0.replace(
-        origins=[ev0.origins[0].replace(depth=-500.0)], preferred_origin_id=None
-    )
-    none = cat[1].replace(origins=[], preferred_origin_id=None)
-    import obspy
-
-    small = obspy.Catalog([up, none, cat[2]])
+    small = synthetic.catalog[:3].copy()
+    up, none, last = small
+    up.origins[0].depth = -500.0
+    none.origins, none.preferred_origin_id = [], None
     with (
         pytest.warns(EventSkippedWarning, match="1 event"),
-        pytest.warns(DepthClampedWarning, match="1 event"),
+        pytest.warns(AdjustedWarning, match="1 event"),
     ):
         df = taup.travel_times(small, synthetic.inventory, CRUST, phases="ttp")
-    assert set(df["event_id"]) == {str(up.resource_id), str(cat[2].resource_id)}
+    assert set(df["event_id"]) == {str(up.resource_id), str(last.resource_id)}
 
 
 def test_travel_times_receivers_below_and_above(synthetic):
@@ -420,7 +445,7 @@ def test_travel_times_receivers_below_and_above(synthetic):
     with pytest.raises(ValueError, match="datum: must be finite"):
         taup.travel_times(synthetic.catalog[:1], chans, CRUST, datum=np.nan)
     # a source above an ocean-bottom station's ground is moved down to it
-    with pytest.warns(DepthClampedWarning, match="above the model's top") as record:
+    with pytest.warns(AdjustedWarning, match="above the model's top") as record:
         taup.travel_times(synthetic.catalog[:1], chans.assign(elevation=-1e5), CRUST)
     assert record[0].filename == __file__  # it points at this call
 
@@ -586,7 +611,7 @@ def test_grids_keep_station_elevations(synthetic):
             (chans["station"] == high) & (chans.index > chans.index[0]), 2000.0, 0.0
         )
     )
-    with pytest.warns(StationPositionWarning):
+    with pytest.warns(AdjustedWarning):
         grids = taup.travel_time_grids(split, CRUST, datum=1000.0, **kw)
     assert pick(grids, high).attrs["source"][2] == 0.0
     # ocean-bottom stations: the grids start at the sea floor, which must be
@@ -755,22 +780,22 @@ def test_tables_of_a_deeper_receiver():
 
 
 def test_tables_warn_skipped_phases_once(synthetic):
-    with pytest.warns(PhaseSkippedWarning, match="0kmps") as record:
+    with pytest.warns(DataSkippedWarning, match="0kmps") as record:
         table = taup.travel_time_table(
             grid_phases={"P": ["0kmps", "p", "P"], "S": ["0kmps", "s", "S"]},
             max_distance=2000.0,
             max_depth=2000.0,
         )
-    assert len([w for w in record if w.category is PhaseSkippedWarning]) == 1
+    assert len([w for w in record if w.category is DataSkippedWarning]) == 1
     assert np.isfinite(table["time"]).all()
-    with pytest.warns(PhaseSkippedWarning) as record:
+    with pytest.warns(DataSkippedWarning) as record:
         taup.travel_time_grids(
             synthetic.inventory,
             grid_phases={"P": ["0kmps", "p", "P"]},
             max_distance=2000.0,
             max_depth=2000.0,
         )
-    assert len([w for w in record if w.category is PhaseSkippedWarning]) == 1
+    assert len([w for w in record if w.category is DataSkippedWarning]) == 1
 
 
 def test_sizes_are_checked_before_arrays_are_made(synthetic, monkeypatch):
@@ -818,7 +843,7 @@ def test_errors_name_the_first_bad_query_in_metres():
 
 def test_slow_surface_waves_are_skipped():
     slow = "0." + "0" * 305 + "1kmps"
-    with pytest.warns(PhaseSkippedWarning, match="too small"):
+    with pytest.warns(DataSkippedWarning, match="too small"):
         r = taup.travel_times_arrays(0.0, 1000.0, phases=[slow, "4kmps"])
     assert np.isfinite(r["time"]).all() and set(r["phase"].to_pylist()) == {"4kmps"}
 
@@ -826,11 +851,8 @@ def test_slow_surface_waves_are_skipped():
 def test_catalog_times_past_2262_are_errors(synthetic):
     from obspy import UTCDateTime
 
-    event = synthetic.catalog[0]
-    late = event.preferred_origin().replace(time=UTCDateTime(2262, 4, 11, 23, 47, 16))
-    catalog = synthetic.catalog.replace(
-        events=[event.replace(origins=[late], preferred_origin_id=late.resource_id)]
-    )
+    catalog = synthetic.catalog[:1].copy()
+    catalog[0].preferred_origin().time = UTCDateTime(2262, 4, 11, 23, 47, 16)
     with pytest.raises(ValueError, match="2262"):
         taup.travel_times(catalog, synthetic.inventory, phases=["s", "S"])
 

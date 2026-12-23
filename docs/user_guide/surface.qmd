@@ -111,6 +111,8 @@ A thick layer has a larger derivative than a thin one at the same depth. For a k
 
 `measure_dispersion` gives the group velocity of the fundamental mode at each period. The example is the 2011 earthquake at Mineral, Virginia (Mw 5.8), at station COWI in Wisconsin, 1300 km away. Download [US.COWI.mseed](data/surface/US.COWI.mseed) and [US.COWI.xml](data/surface/US.COWI.xml), which are from the United States National Seismic Network at [EarthScope](https://service.earthscope.org).
 
+This is for the crust. On soil the modes overlap within a few kilometres, and little of a curve is left: record shots or noise with a [line of sensors](#measure-curves-along-a-line) instead.
+
 First take out the instrument's response, which delays the waves, and turn the horizontal channels. Rayleigh waves are measured on the vertical channel (Z), Love waves on the transverse one (T), which depends on where the earthquake is:
 
 ```{python}
@@ -210,11 +212,11 @@ curves = surface.measure_dispersion(
 )
 ```
 
-- **Cut the records long enough:** from the origin time to the distance over `min_velocity` plus 14 times the longest period. At 500 km, with the default of 2000 m/s and periods to 40 s, that is 810 s. The noise after the wave tells how strong it is; if there is too little, a warning says how long the record has to be.
+- **Cut the records long enough:** from the origin time to the distance over `min_velocity` plus 14 times the longest period. At 500 km, with the default of 2000 m/s and periods to 40 s, that is 810 s. The noise after the wave tells how strong it is. Where the record is too short to tell the noise, `snr` is NaN, `min_snr` isn't applied, and `uncertainty` leaves the noise out; `curves.dropna(subset="snr")` takes such rows away.
 - **Love waves take one earthquake at a time**, as T is another direction for each: rotate its records to its back azimuth, then measure them with `distance` and `origin_time`, as above.
 :::
 
-A period that can't be trusted has no row, and a `PeriodSkippedWarning` for each reason counts them. Before you use a curve:
+A period that can't be trusted has no row, and a `DataSkippedWarning` for each reason counts them. Before you use a curve:
 
 - **Check the origin time and position**, as their errors aren't in `uncertainty`. The waves of a long source are late by half its duration; add that to the origin time.
 - **Ask for periods 20 % apart or more** if the curve goes into an inversion. The filters of closer ones overlap, so their errors are alike, and the inversion then states uncertainties that are too small.
@@ -225,7 +227,7 @@ A period that can't be trusted has no row, and a `PeriodSkippedWarning` for each
 Correlate the records of two stations with `patch.correlate()`; `seed_id` is the channel to correlate the others with. The ids of both stay in the patch, so `measure_dispersion` needs only `stations`, an inventory or a table like the one below. With a `velocity_model` it measures phase velocities too.
 
 ::: {.callout-important title="Two errors that the uncertainty doesn't show"}
-- **A wrong number of cycles.** A correlation tells the phase velocities up to a whole number of cycles, and the `velocity_model` decides which. A wrong number changes them by 10 % where the stations are 10 wavelengths apart, by 20 % where they are 5. A `CycleSkippingWarning` names the pairs whose number the model doesn't settle, and `cycles_settled` is False for their phase velocities: leave these out, as below. Ask for longer periods too, measure a nearer pair first, or give a better model. In tests, a model good to 2 % always settled it for stations up to 9 wavelengths apart at the longest period, in half of the cases from 12 to 15, and in a fifth beyond that. A model that is far off can also be wrong without a warning, in up to 2 % of the curves ([numbers](../about/surface.qmd#number-of-cycles)).
+- **A wrong number of cycles.** A correlation tells the phase velocities up to a whole number of cycles, and the `velocity_model` decides which. A wrong number changes them by 10 % where the stations are 10 wavelengths apart, by 20 % where they are 5. A `RiskySettingWarning` names the pairs whose number the model doesn't settle, and `cycles_settled` is False for their phase velocities: leave these out, as below. Ask for longer periods too, measure a nearer pair first, or give a better model. In tests, a model good to 2 % always settled it for stations up to 9 wavelengths apart at the longest period, in half of the cases from 12 to 15, and in a fifth beyond that. A model that is far off can also be wrong without a warning, in up to 2 % of the curves ([numbers](../about/surface.qmd#number-of-cycles)).
 - **Noise from one side.** The method takes the noise to come from everywhere. If it all came from one direction, 20° off the line of the stations, the velocities would be 2 to 8 % too high, and from exactly along the line, the phase velocities 0.6 to 3.5 % too low. Compare correlations of different months: if they differ by more than their uncertainties, the noise is to blame.
 :::
 
@@ -327,6 +329,18 @@ fundamental = surface.pick_dispersion(images)
 fundamental.iloc[::8].round(3)
 ```
 
+Files of geophones know the station codes, not the distances. Put the channels of a shot into one patch, and make one with the distances of it:
+
+```{python}
+#| eval: false
+shot = seis.spool("shot.mseed").concatenate(seed_id=None)[0]  # its channels by their ids
+shot = seis.Patch(
+    shot.data,
+    coords={"distance": geophones, "time": shot.get_coord("time")},
+    dims=("distance", "time"),
+)
+```
+
 The shots are repeats: their mean image is picked. `height` is the value of the image, from which the `uncertainty` comes, and `n_wavelengths` the length of the line in wavelengths.
 
 A higher mode isn't looked for. Where you see one in the image, pick it on purpose: give a point on it, or the part of the image that holds it, `images.select(velocity=(250.0, 500.0), frequency=(15.0, 45.0))`, and name it with `mode`:
@@ -386,7 +400,7 @@ below[["depth", "vs", "vs_uncertainty"]].round(1)  # 180, 280 and 500 m/s are tr
 
 Before you use a curve:
 
-- **Draw it on the image.** 1 to 2 % of the velocities picked on several shots over made-up soils were more than 5 % off, and 2 to 3 % on a single shot; with `min_height=0`, 5 to 15 % and 7 to 20 % ([numbers](../about/surface.qmd#picked-curves)). Most of the wrong ones are a whole curve on a higher mode. A `CurveWarning` tells of another curve that is at least half as strong, and gives a point for `guide`.
+- **Draw it on the image.** 1 to 2 % of the velocities picked on several shots over made-up soils were more than 5 % off, and 2 to 3 % on a single shot; with `min_height=0`, 5 to 15 % and 7 to 20 % ([numbers](../about/surface.qmd#picked-curves)). Most of the wrong ones are a whole curve on a higher mode. A `PoorFitWarning` tells of another curve that is at least half as strong, and gives a point for `guide`.
 - **The uncertainty** is that of a single shot, and held the true velocity in 71 to 73 % of the cases, and twice it in 92 to 95 %. For the mean of many shots it is too large, about 2.4 times from seven on. It can't tell of the wrong mode, of two modes that make one peak, or of waves too long for the line.
 - **Don't trust a higher mode on a short line**, where the ridges of two modes run into each other. With a point given on it, 4 % of the velocities were more than 5 % off.
 
@@ -423,7 +437,7 @@ curve.iloc[::12].round(3)
 
 - **Heights are lower** than for shots, as the waves of many vehicles overlap. Channels that have nothing in common reach about one over the root of their number. A `min_height` of 1.25 times that keeps them out with ten windows or more, and 2 times that with a single one.
 - **Pick stretches of the cable**, `cable.select(distance=(2000.0, 2500.0))`, and compare neighbours, as the ground changes along it.
-- **See which mode it is.** The strongest can be another on a longer or shorter stretch. In a test cable with two modes it was the fundamental one on 500 and 1000 m, and the next on 250, 1500 and 2500 m. A `CurveWarning` came with 13 of the 14 wrong curves, but with most of the right ones too. Draw the image, and give `guide` a point of the curve you want: with one, the picks followed the fundamental mode on every stretch.
+- **See which mode it is.** The strongest can be another on a longer or shorter stretch. In a test cable with two modes it was the fundamental one on 500 and 1000 m, and the next on 250, 1500 and 2500 m. A `PoorFitWarning` came with 13 of the 14 wrong curves, but with most of the right ones too. Draw the image, and give `guide` a point of the curve you want: with one, the picks followed the fundamental mode on every stretch.
 - **The traffic must be in line with the cable.** A wave from the side passes the channels too fast, and nothing in the image tells:
 
 | The traffic | The velocities, in tests on 500 m of cable | What to do |
@@ -455,7 +469,7 @@ points = plt.ginput(-1, timeout=0)      # click along the curve; the middle butt
 curve = surface.pick_dispersion(images, guide=[(1 / f, v) for f, v in points], min_height=0.15)
 ```
 
-One point is enough for a curve without gaps. A `CurveWarning` names the points that no ridge passes.
+One point is enough for a curve without gaps. A `PoorFitWarning` names the points that no ridge passes.
 
 ## Find S velocities from measured curves
 
@@ -476,7 +490,7 @@ curves["velocity"] += curves.uncertainty * rng.normal(size=len(curves))
 curves.head(3)
 ```
 
-The inversion changes the S velocities of a start model and leaves its layers where they are. Make the layers at the top about a quarter of the shortest wavelength (velocity times period) thick, and let the start model be what is known without the curves:
+The inversion changes the S velocities of a start model and leaves its layers where they are. Make the layers at the top about a quarter of the shortest wavelength (velocity times period) thick, and let the start model be what is known without the curves. Make its half-space rather too fast than too slow: with a slow one the search can stop far from the best model, and a `PoorFitWarning` says so.
 
 ```{python}
 tops = np.arange(0.0, 60000.0, 2000.0)
@@ -546,7 +560,7 @@ for ink, muted, paper, colors in themes.values():
 |---|---|
 | how far off the start model may be | `vs_uncertainty` in m/s, for all layers or each (default: 0.4 of its Vs) |
 | that a layer is known | a `vs_uncertainty` of 0 for it |
-| over what depth its errors are alike | `smoothing_length` in m; longer is smoother (default: 1/40 of the longest wave) |
+| over what depth its errors are alike | `smoothing_length` in m; longer is smoother (default: 1/40 of the longest wave; it follows the longest period, so give a length when you compare inversions of different curves) |
 | that there is a sharp boundary | a jump in the start model there; it stays, as only the change is smooth |
 | that P velocity and density are known, or the ground is under water | `vp_rule="fixed"` |
 

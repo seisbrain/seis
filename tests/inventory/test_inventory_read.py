@@ -44,6 +44,7 @@ from stationxml_helpers import (
 
 import seis
 from seis.io import _obspy
+from seis.warnings import MissingStationWarning
 
 
 def test_obspys_files_are_there():
@@ -314,7 +315,7 @@ def test_a_format_named_is_not_checked():
 
 def test_dropped_channels_are_warned_of():
     data = CASES["dropped_channel"][1]
-    with pytest.warns(UserWarning, match="does not have a complete set") as w:
+    with pytest.warns(MissingStationWarning, match="without a latitude") as w:
         inv = seis.read_inventory(data)
     assert len(w) == 1 and w[0].filename == __file__
     assert inv.channels.empty and len(inv.stations) == 1

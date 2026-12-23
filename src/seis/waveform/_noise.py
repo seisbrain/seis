@@ -14,7 +14,7 @@ from seis._patch import Coord, Patch, Spool, get_coord, spool
 from seis._seis import patch as _bindings
 from seis.citations import cite
 from seis.core import _lanes, _warn
-from seis.warnings import ChannelSkippedWarning
+from seis.warnings import MissingWaveformWarning
 
 #: The dimension of the lags.
 LAG = "lag_time"
@@ -52,7 +52,7 @@ def reject_windows(windows, *, max_over_std: float = 10.0) -> Patch | Spool:
 
     Warns
     -----
-    ChannelSkippedWarning
+    MissingWaveformWarning
         For the channels left out of windows, one for each reason: a sample
         above `max_over_std`, and samples that are all the same or not all
         finite.
@@ -102,7 +102,7 @@ def reject_windows(windows, *, max_over_std: float = 10.0) -> Patch | Spool:
         (broken, "samples that are all the same or not all finite"),
     ):
         _warn.warn_events(
-            ChannelSkippedWarning,
+            MissingWaveformWarning,
             f"left out of windows, for {why}",
             [
                 f"{names[channel[k]]} at {lanes.times([0], [k]).astype('M8[s]')[0]}"

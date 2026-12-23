@@ -206,7 +206,7 @@ fn stress_field<'py>(
         Ok(o) => o,
         Err(e) => {
             let group = match e {
-                SatsiError::Rounding { group, .. } => Some(group),
+                SatsiError::Rounding(group) => Some(group),
                 _ => None,
             };
             let error = value_error(e);

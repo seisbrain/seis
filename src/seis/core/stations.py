@@ -2,30 +2,18 @@
 Station tables from inventories or DataFrames, and the one rule that
 finds the receiver of a pick.
 
-Receivers. A pick's channel (network, station, location and channel
-codes, and its time) is matched to the channel table by
-`StationLookup`, which `seis.core.select.join_stations()` and every
-program use:
-
-1. the channel (network, station, location and channel);
-2. else the location (network, station and location), for picks that
-   name no channel or a channel the inventory lacks (SeisBench picks have
-   an empty channel);
-3. else the station (network and station).
-
-The candidates are those of the first level with rows whose epoch
-contains the pick's time. Where none does (UUSS, for one, labels old picks
-with a location code that only later channels have), the next level's
-open at that time are, with one `seis.warnings.StationPositionWarning`;
-where no level has one, or the pick has no time, every candidate of the
-first level is. Candidates within `POSITION_TOLERANCE` of the first one
-are one position, and the first is the receiver; candidates at different
-positions are ambiguous and match nothing, with one
-`seis.warnings.StationPositionWarning`. Rows that repeat a channel
-and its epoch start are not separate candidates: `channel_table()` keeps
-the first one listed, with a `seis.warnings.StationPositionWarning`
-where their positions differ, so the order of the rows decides the
-receiver.
+Receivers. `StationLookup` places every pick, in every program and in
+`seis.core.select.join_stations()`, by one rule: a pick is at the first
+listed channel that fits its codes and is open at its time; if none fits, at
+the first listed channel of its station that is open then, else at the first
+listed. An empty location or channel code of a pick fits every one, and the
+beginning of a code fits it (``HH`` fits ``HHZ``); a channel with just the
+pick's codes comes before these. One
+`seis.warnings.AdjustedWarning` names the stations where the choice
+matters: the channels it was made from are more than `POSITION_TOLERANCE`
+apart. Programs with one position per station take that of its first listed
+channel (`first_channels()`), with such a warning too. A channel without a
+latitude or longitude counts as not listed.
 
 The receiver's elevation is the station elevation less the channel's
 burial depth (`receiver_elevation()`): the sensor's position, which every
@@ -38,16 +26,19 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any, NamedTuple, TypeGuard, cast
+from typing import TYPE_CHECKING, Any, TypeGuard, cast
 
 import numpy as np
 import pandas as pd
 
 from seis.core import _warn
 from seis.core._checks import floats, require_columns
-from seis.core._keys import is_inventory, keys
+from seis.core._keys import is_inventory, isin, keys
 from seis.core.times import _checked_ns, _scalar_ns
-from seis.warnings import MissingElevationWarning, StationPositionWarning
+from seis.warnings import (
+    AdjustedWarning,
+    MissingStationWarning,
+)
 
 if TYPE_CHECKING:
     import obspy
@@ -108,7 +99,7 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
         of the sensor, 0 where missing), start_date and end_date
         (``datetime64[ns]``, NaT where open or outside its range), one row
         per channel epoch. Rows repeating a channel and start date are
-        left out, with a `seis.warnings.StationPositionWarning` if
+        left out, with an `seis.warnings.AdjustedWarning` if
         they are at another position.
 
     Raises
@@ -137,7 +128,7 @@ def _channel_rows(stations: StationsLike) -> pd.DataFrame:
         )
         moved = _off_first(df, pd.factorize(epoch)[0])
         _warn.warn_events(
-            StationPositionWarning,
+            AdjustedWarning,
             "listed twice for one epoch at different positions; the first listed kept",
             _seed_ids(df[moved & repeated]),
             noun="channel(s)",
@@ -278,8 +269,7 @@ def receiver_elevation(channels: pd.DataFrame) -> np.ndarray:
 
     Every program places receivers at this elevation. Programs with one
     elevation per station take it from the station's first channel
-    (`first_channels()`), except HypoDD, which takes the receiver of the
-    station's first datum.
+    (`first_channels()`).
 
     Parameters
     ----------
@@ -348,6 +338,13 @@ def _known_elevations(channels: pd.DataFrame) -> pd.DataFrame:
     return channels.assign(elevation=channels["elevation"].fillna(known))
 
 
+def _placed(channels: pd.DataFrame) -> pd.DataFrame:
+    """The ``channels`` of a channel table with a finite latitude and longitude,
+    with `_known_elevations()`."""
+    placed = np.isfinite(channels[["latitude", "longitude"]]).all(axis=1)
+    return _known_elevations(channels[placed])
+
+
 def at_sea_level(rows: pd.DataFrame, names: list[str] | None = None) -> pd.DataFrame:
     """
     ``rows`` of a channel table, those without an elevation at sea level
@@ -368,9 +365,9 @@ def at_sea_level(rows: pd.DataFrame, names: list[str] | None = None) -> pd.DataF
 
 
 def warn_sea_level(stations: Iterable[str]) -> None:
-    """One `seis.warnings.MissingElevationWarning` counting ``stations``."""
+    """One `seis.warnings.AdjustedWarning` counting ``stations``."""
     _warn.warn_events(
-        MissingElevationWarning,
+        AdjustedWarning,
         "without an elevation taken at sea level",
         stations,
         noun="station(s)",
@@ -438,29 +435,43 @@ def split_positions(key, rows: pd.DataFrame) -> list:
 
 def warn_split_positions(key, rows: pd.DataFrame, what: str) -> None:
     """
-    One `seis.warnings.StationPositionWarning` naming the ``key``
+    One `seis.warnings.AdjustedWarning` naming the ``key``
     values (one per row of ``rows``, which have latitude, longitude,
     elevation and depth) whose rows are at more than one position, for a
     program with one position per ``what`` that uses the first.
     """
     _warn.warn_events(
-        StationPositionWarning,
-        f"with channels or epochs at different positions; one position per "
-        f"{what}, the first listed, used",
+        AdjustedWarning,
+        f"with sensors or epochs at different positions; one position per {what}, "
+        "the first listed, used (to change it, leave the others out of stations)",
         [str(k).replace("\x00", ".") for k in split_positions(key, rows)],
         noun="station(s)",
     )
 
 
-def first_channels(channels: pd.DataFrame) -> pd.DataFrame:
+def first_channels(channels: pd.DataFrame, used=None) -> pd.DataFrame:
     """
-    The first channel listed for each network and station of a channel
-    table: the position of programs with one position per station, with
-    `warn_split_positions()` for stations whose channels or epochs are
-    at different positions.
+    The first channel listed with coordinates for each network and station of
+    a channel table: the position of programs with one position per station,
+    with `warn_split_positions()` for stations whose channels or epochs are
+    at different positions. With ``used``, only the stations of these
+    `seis.core._keys.keys()` of network and station; without, a
+    `seis.warnings.MissingStationWarning` names those without coordinates.
     """
-    channels = _known_elevations(channels)
-    warn_split_positions(keys(channels, "network", "station"), channels, "station")
+    every, channels = channels, _placed(channels)
+    key = keys(channels, "network", "station")
+    if used is None:
+        lost = every[~isin(keys(every, "network", "station"), key)]
+        _warn.warn_events(
+            MissingStationWarning,
+            "without a latitude and longitude left out",
+            lost["network"] + "." + lost["station"],
+            noun="station(s)",
+        )
+    else:
+        rows = isin(key, used)
+        channels, key = channels[rows], key[rows]
+    warn_split_positions(key, channels, "station")
     return channels.drop_duplicates(["network", "station"])
 
 
@@ -469,8 +480,8 @@ def station_table(stations: StationsLike) -> pd.DataFrame:
     Return one row per network and station.
 
     The coordinates are those of the first channel listed for the station;
-    a station with channels or epochs at different positions gives a
-    `seis.warnings.StationPositionWarning`.
+    a station with channels or epochs at different positions gives an
+    `seis.warnings.AdjustedWarning`.
 
     Parameters
     ----------
@@ -488,36 +499,10 @@ def station_table(stations: StationsLike) -> pd.DataFrame:
     ].reset_index(drop=True)
 
 
-class _Found(NamedTuple):
-    """What `StationLookup._find()` gives for each row it is asked for."""
-
-    #: The row of the channel table, -1 where none matches or several do.
-    receiver: np.ndarray
-    #: Whether the candidates are at several positions.
-    several: np.ndarray
-    #: Whether the candidates are of a less specific level than the codes'.
-    fell_back: np.ndarray
-    #: Whether the channel table has the row's own channel.
-    listed: np.ndarray
-    #: The time (int64 ns, NaT for none).
-    time: np.ndarray
-    #: The distinct channels (NUL-joined codes), and that of each row.
-    keys: list[str]
-    code: np.ndarray
-
-    def named(self, rows: np.ndarray, n: int = 4) -> list[str]:
-        """The distinct channels of the rows ``rows`` (a mask), by their
-        first ``n`` codes."""
-        of_rows = (self.keys[i].split("\x00")[:n] for i in np.unique(self.code[rows]))
-        return list(dict.fromkeys(map(".".join, of_rows)))
-
-
 class StationLookup:
     """
-    The receiver of each pick: the channel table row of its channel, else
-    of its location, else of its station, the epoch containing its time
-    (the rule of this module's introduction). Every program and
-    `seis.core.select.join_stations()` use it.
+    The receiver of each pick, by the one rule of this module's introduction,
+    which every program and `seis.core.select.join_stations()` use.
 
     Parameters
     ----------
@@ -526,21 +511,17 @@ class StationLookup:
     """
 
     def __init__(self, stations: StationsLike):
-        self.channels = _known_elevations(channel_table(stations))
-        ch = self.channels
-        #: Whether each channel has a finite latitude and longitude.
-        self.located = np.isfinite(ch[["latitude", "longitude"]]).all(axis=1).to_numpy()
+        ch = _placed(channel_table(stations)).reset_index(drop=True)
+        #: The channels with a finite latitude and longitude.
+        self.channels = ch
+        self._codes = ch[["location", "channel"]].to_numpy(dtype=object)
         self._xyz = _xyz(ch)
         start = ch["start_date"].to_numpy().view(np.int64)
         end = ch["end_date"].to_numpy().view(np.int64)
-        self._start = np.where(start == _NAT, _NAT, start)
+        self._start = start  # (an open one is the smallest number)
         self._end = np.where(end == _NAT, np.iinfo(np.int64).max, end)
-        self._levels = []
-        for n in (4, 3, 2):
-            groups: dict[str, list[int]] = {}
-            for i, k in enumerate(keys(ch, *_CODES[:n])):
-                groups.setdefault(k, []).append(i)
-            self._levels.append({k: np.array(v) for k, v in groups.items()})
+        #: The rows of each station.
+        self._stations = ch.groupby(keys(ch, "network", "station")).indices
 
     def open_at(self, time: int) -> pd.DataFrame:
         """
@@ -559,74 +540,28 @@ class StationLookup:
         rows = np.arange(len(self.channels))
         return self.channels[self._inside(rows, np.array([[time]]))[0]]
 
-    def _candidates(self, key: tuple[str, ...]) -> list[np.ndarray]:
-        """The candidate rows of each level with rows (channel, location,
-        station), most specific first; each level holds the next."""
-        found = (
-            groups.get("\x00".join(key[:n]))
-            for n, groups in zip((4, 3, 2), self._levels, strict=True)
-        )
-        return [c for c in found if c is not None]
+    def _inside(self, rows: np.ndarray, t: np.ndarray) -> np.ndarray:
+        """Whether the epoch of each of the channels ``rows`` contains each time
+        of ``t`` (a column of int64 ns)."""
+        return (self._start[rows] <= t) & (t < self._end[rows])
 
-    def _inside(self, cands: np.ndarray, t: np.ndarray) -> np.ndarray:
-        """Whether the epoch of each candidate contains each time of
-        ``t`` (a column of int64 ns, NaT for none)."""
-        return (self._start[cands] <= t) & (t < self._end[cands]) & (t != _NAT)
-
-    def _first_of(
-        self, cands: np.ndarray, inside: np.ndarray, one_place: bool
-    ) -> np.ndarray:
-        """The first candidate of each row of ``inside``, -1 where the
-        candidates it holds are at several positions."""
-        first = np.argmax(inside, axis=1)
-        found = cands[first]
-        if not one_place:
-            xyz = self._xyz[cands]
-            moved = inside & _apart(xyz[None, :, :], xyz[first][:, None, :])
-            found = np.where(moved.any(axis=1), -1, found)
-        return found
-
-    def _pick(
-        self, levels: list[np.ndarray], ns: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray]:
+    def _place(self, listed: np.ndarray, asked: list[str], ns: np.ndarray):
         """
-        The row for each time of ``ns`` (int64, NaT missing) and whether
-        it came from a less specific level than the first. The candidates
-        of the first level whose epoch contains the time; where none
-        does, those of the next level (location, then station) that do;
-        where no level has one (or no time is given), every candidate of
-        the first level. -1 where the candidates kept are at several
-        positions.
+        The channel for the location and channel codes ``asked`` at each time
+        of ``ns`` (int64, NaT for none), of those ``listed`` for the station,
+        and whether another that fits as well is elsewhere.
         """
-        out = np.empty(len(ns), dtype=np.int64)
-        fell_back = np.zeros(len(ns), dtype=bool)
-        if len(levels[-1]) == 1:  # one row in all: nothing to choose
-            out[:] = levels[-1][0]
-            return out, fell_back
-        # every pair within the tolerance (not only each to the first,
-        # which may not be the one open at the time)
-        one_place = [
-            not _apart(self._xyz[c][:, None, :], self._xyz[c][None, :, :]).any()
-            for c in levels
-        ]
-        # in batches, so the work arrays stay small for many picks
-        for at in range(0, len(ns), _BATCH):
-            t = ns[at : at + _BATCH, None]
-            found = np.full(len(t), -1, dtype=np.int64)
-            done = np.zeros(len(t), dtype=bool)
-            for depth, (cands, same) in enumerate(zip(levels, one_place, strict=True)):
-                inside = self._inside(cands, t)
-                now = inside.any(axis=1) & ~done
-                if now.any():
-                    found[now] = self._first_of(cands, inside[now], same)
-                    fell_back[at : at + _BATCH][now] = depth > 0
-                    done |= now
-            rest = ~done
-            if rest.any():
-                every = np.ones((int(rest.sum()), len(levels[0])), dtype=bool)
-                found[rest] = self._first_of(levels[0], every, one_place[0])
-            out[at : at + _BATCH] = found
-        return out, fell_back
+        codes = self._codes[listed]
+        begins = [list(map(str.startswith, row, asked)) for row in codes]
+        # 0: the pick's own codes; 1: codes that fit; 2: any open; 3: any
+        rank = np.where((codes == asked).all(axis=1), 0, 2 - np.all(begins, axis=1))
+        xyz = self._xyz[listed]
+        apart = _apart(xyz[:, None], xyz[None])
+        t = ns[:, None]
+        ranks = np.where(self._inside(listed, t) | (t == _NAT), rank, 3)
+        best = ranks == ranks.min(axis=1, keepdims=True)
+        first = best.argmax(axis=1)
+        return listed[first], (best & apart[first]).any(axis=1)
 
     def resolve(self, rows: pd.DataFrame, times=None) -> np.ndarray:
         """
@@ -639,85 +574,16 @@ class StationLookup:
             (missing codes count as empty).
         times : array_like, optional
             The time of each row (anything `seis.core.times.to_datetime64()`
-            reads; missing values allowed), which selects the channel's
-            epoch.
+            reads; a missing one fits every epoch).
 
         Returns
         -------
         numpy.ndarray
-            Each row's row of ``self.channels`` (int64), -1 where none
-            matches, the one that does has no finite latitude and
-            longitude, or the candidates are at several positions (those
-            give one `seis.warnings.StationPositionWarning`). A row whose
-            channel and location have no epoch at its time, but its
-            station has, gets the station's receiver at that time, with
-            one `seis.warnings.StationPositionWarning`.
+            Each row's row of ``self.channels`` (int64), -1 where its station
+            has no channel with a latitude and longitude. One
+            `seis.warnings.AdjustedWarning` names the stations with
+            sensors at several positions and rows that do not say which.
         """
-        found = self._find(rows, times)
-        missing = found.time == _NAT
-        _warn.warn_events(
-            StationPositionWarning,
-            "match channels or epochs at different positions (give the "
-            "pick times, or an inventory of one epoch); left without "
-            "coordinates",
-            found.named(found.several & missing),
-            noun="channel(s)",
-        )
-        _warn.warn_events(
-            StationPositionWarning,
-            "match channels or epochs at different positions at the pick "
-            "time, or, where no epoch holds it, at any time (correct the "
-            "inventory's epochs); left without coordinates",
-            found.named(found.several & ~missing),
-            noun="channel(s)",
-        )
-        self._warn_fell_back(found, ~found.several)
-        located = np.append(self.located, False)[found.receiver]
-        return np.where(located, found.receiver, -1)
-
-    def _warn_fell_back(self, found: _Found, used: np.ndarray) -> None:
-        _warn.warn_events(
-            StationPositionWarning,
-            "have no epoch at the pick time; the station's channels open "
-            "then give the position",
-            found.named(found.fell_back & used),
-            noun="channel(s)",
-        )
-
-    def _resolve_by_station(self, rows: pd.DataFrame, times=None) -> np.ndarray:
-        """
-        `resolve()` for a program with one position per station, which needs
-        no channel's position to use a row: a row whose codes or time fit
-        several positions, or only a channel without coordinates that is not
-        its own, gets the station's first listed channel with coordinates,
-        with one `seis.warnings.StationPositionWarning` naming the
-        stations. -1 only where the row's own channel, or every channel of
-        the station, has no finite latitude and longitude, and where the
-        station is not listed. A time outside the epochs of the row's own
-        channel falls back to the station, as in `resolve()`.
-        """
-        found = self._find(rows, times)
-        located = np.append(self.located, False)[found.receiver]
-        self._warn_fell_back(found, located)
-        own = found.listed & ~found.fell_back & ~found.several
-        first = np.full(len(found.keys), -1)
-        for i, key in enumerate(found.keys):
-            channels = self._levels[2].get("\x00".join(key.split("\x00")[:2]), [])
-            first[i] = next((c for c in channels if self.located[c]), -1)
-        first = first[found.code]
-        placed = ~located & ~own & (first >= 0)
-        _warn.warn_events(
-            StationPositionWarning,
-            "have channels or epochs at different positions, and data whose codes "
-            "or time do not say which; these data are used at the station's first "
-            "listed channel with coordinates",
-            found.named(placed, 2),
-            noun="station(s)",
-        )
-        return np.where(located, found.receiver, np.where(placed, first, -1))
-
-    def _find(self, rows: pd.DataFrame, times) -> _Found:
-        """The candidates of `resolve()`, without its warnings."""
         n = len(rows)
         if times is None:
             ns = np.full(n, _NAT, dtype=np.int64)
@@ -727,20 +593,29 @@ class StationLookup:
                 raise ValueError(f"times: {len(ns)} values for {n} rows")
         codes = rows[_CODES].astype(object).where(rows[_CODES].notna(), "")
         code, distinct = pd.factorize(keys(codes, *_CODES))
-        out = np.full(n, -1, dtype=np.int64)
         order = np.argsort(code, kind="stable")
         bounds = np.searchsorted(code[order], np.arange(len(distinct) + 1))
-        several, fell_back = np.zeros(n, dtype=bool), np.zeros(n, dtype=bool)
-        listed = np.zeros(n, dtype=bool)
+        out = np.full(n, -1, dtype=np.int64)
+        vague = []
         for i, key in enumerate(distinct):
-            levels = self._candidates(tuple(key.split("\x00")))
-            if not levels:
+            station, *asked = key.rsplit("\x00", 2)
+            listed = self._stations.get(station)
+            if listed is None:
                 continue
-            at = order[bounds[i] : bounds[i + 1]]
-            out[at], fell_back[at] = self._pick(levels, ns[at])
-            several[at] = out[at] < 0
-            listed[at] = key in self._levels[0]
-        return _Found(out, several, fell_back, listed, ns, list(distinct), code)
+            # in batches, so the work arrays stay small for many picks
+            for start in range(bounds[i], bounds[i + 1], _BATCH):
+                at = order[start : min(start + _BATCH, bounds[i + 1])]
+                out[at], unsaid = self._place(listed, asked, ns[at])
+                if unsaid.any():
+                    vague.append(station.replace("\x00", "."))
+        _warn.warn_events(
+            AdjustedWarning,
+            "with sensors or epochs at different positions, and data that do not "
+            "say which: these are placed at the first listed channel",
+            vague,
+            noun="station(s)",
+        )
+        return out
 
     def join_with_positions(
         self, rows: pd.DataFrame, times=None
@@ -794,7 +669,7 @@ class StationLookup:
         -------
         namedtuple or None
             The receiver's row of ``self.channels``, or None if there is
-            none (or the candidates are at several positions).
+            none.
         """
         rows = pd.DataFrame(
             [[network, station, location, channel]], columns=_CODES, dtype=object

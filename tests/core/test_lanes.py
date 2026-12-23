@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import weakref
 from fractions import Fraction
 from functools import partial
@@ -206,6 +205,18 @@ def test_random_rates_come_back():
     traces = [trace(np.zeros(3), rate) for rate in rates.tolist()]
     lanes = _lanes.lanes(traces)
     assert lanes.rate.tolist() == [tr.stats.sampling_rate for tr in traces]
+
+
+def test_a_window_of_half_a_sample_more_is_rounded_as_the_programs_do():
+    """12.5 samples before and after are 13: a record of 12 is not chosen."""
+    rows = [trace(np.zeros(100), 50.0) for _ in range(2)]
+    rows[0].stats.starttime = rows[1].stats.starttime + 38 / 50
+    lanes = _lanes.lanes(rows)
+    pick = [rows[1].stats.starttime.ns + 10**9]
+    lane, index = lanes.holding([0, 1], pick, (0.25, 0.25))
+    assert (lane[0], round(index[0], 6)) == (1, 50.0)
+    lane, index = lanes.holding([0, 1], pick, (0.24, 0.25))
+    assert (lane[0], round(index[0], 6)) == (0, 12.0)
 
 
 def test_times():
@@ -575,13 +586,22 @@ class TestCodes:
 
 class TestChoice:
     def test_find(self):
-        """The lane a pick is in farthest from its ends."""
+        """The first record of each channel that holds the window around a pick,
+        else the pick."""
         at = lambda s: (START + s).ns  # noqa: E731
         lanes = _lanes.lanes(
             [*overlapping(), trace(noise(500), code="XX.A.10.HHZ", start=START - 9)]
         )
-        for seconds, best in ((1.0, 0), (3.5, 0), (4.9, 1), (10.9, 2)):
-            lane, index = lanes.find(("XX", "A", "", "HH", at(seconds)), "Z")
+        for seconds, after, best in (
+            (1.0, 0.0, 0),
+            (4.9, 0.0, 0),
+            (4.9, 0.09, 0),  # up to the last sample
+            (4.9, 0.1, 1),
+            (4.9, 9.0, 0),  # none holds it
+            (10.9, 0.0, 2),
+        ):
+            pick = ("XX", "A", "", "HH", at(seconds))
+            ((lane, index),) = lanes.find(pick, "Z", window=(0.5, after))
             assert lane == best
             first = (lanes.start[best] - START.ns) / NS
             assert index == pytest.approx((seconds - first) * 100, abs=1e-6)
@@ -591,18 +611,15 @@ class TestChoice:
             ("XX", "B", "", "HHZ", at(1.0)),  # another station
             ("XX", "A", "20", "HHZ", at(1.0)),  # another location
         ]:
-            lane, index = lanes.find(pick, "Z")
-            assert lane == -1 and np.isnan(index)
-        # a pick without a location may be on any, unless it must be empty
+            assert lanes.find(pick, "Z") == []
+        # a pick without a location may be on any
         early = ("XX", "A", "", "", at(-8.0))
-        assert lanes.find(early, "Z")[0] == 3
-        assert lanes.find(early, "Z", exact_location=True)[0] == -1
-        assert lanes.find(early, "N")[0] == -1
-        # the first of equals
-        assert (
-            _lanes.lanes([trace(noise(9))] * 2).find(("XX", "A", "", "", at(0)), "Z")[0]
-            == 0
-        )
+        assert [k for k, _ in lanes.find(early, "Z")] == [3]
+        assert lanes.find(early, "N") == []
+        # the first of equals of a channel, and one of each channel
+        two = [trace(noise(9)), trace(noise(9)), trace(noise(9), code="XX.A..HNZ")]
+        found = _lanes.lanes(two).find(("XX", "A", "", "", at(0)), "Z")
+        assert found == [(0, 0.0), (2, 0.0)]
 
     def test_find_the_last_sample(self):
         """Its time can be rounded up, past the exact time of the sample."""
@@ -612,10 +629,10 @@ class TestChoice:
             for k in (0, 1):
                 one, last = lanes.take([k]), lanes.npts[k] - 1
                 pick = ("XX", "A", "", "HHZ", int(one.end[0]))
-                lane, index = one.find(pick, "Z")
+                ((lane, index),) = one.find(pick, "Z")
                 assert lane == 0 and last - 1e-6 < index <= last
                 after = (*pick[:4], pick[4] + 2)
-                assert one.find(after, "Z")[0] == -1
+                assert one.find(after, "Z") == []
 
     def test_covering_without_samples(self):
         """A record without samples contains no time."""
@@ -626,40 +643,21 @@ class TestChoice:
         assert lanes.covering([0, 2], *at) == ([], [empty.id])
 
     def test_covering(self):
-        """One lane per channel, of those that contain the time the one that
-        holds the most of the window, and the channels without one."""
+        """One lane per channel, of those that contain the time the first that
+        holds the whole window, else the first; and the channels without one."""
         lanes = _lanes.lanes([*overlapping(), trace(noise(9), code="XX.A..HHN")])
         z, n = lanes.ids[0], lanes.ids[3]
         for seconds, begin, end, chosen in (
             (0.0, 0.0, 9.0, ([0, 3], [])),
-            (4.0, 3.5, 4.5, ([0], [n])),  # (the first of equals)
-            (4.0, 3.0, 4.5, ([0], [n])),
+            (4.0, 3.5, 4.5, ([0], [n])),
             (4.0, 3.5, 5.5, ([1], [n])),
-            (4.0, 6.0, 9.0, ([1], [n])),  # (a window that begins later)
+            (4.0, 2.0, 5.5, ([0], [n])),  # (none holds it)
             (6.0, 5.0, 7.0, ([1], [n])),
             (99, 98, 100, ([], [z, n])),
         ):
             time, *window = ((START + x).ns for x in (seconds, begin, end))
             assert lanes.covering(range(4), time, window) == chosen
         assert lanes.covering([2, 1], START.ns, (0, 0)) == ([], [z])
-
-    def test_covering_by_a_key(self):
-        """The first by it, else the fastest, then the one that begins first and
-        ends last, whatever their order."""
-        whole, late = trace(noise(1000)), trace(noise(700), start=START + 1)
-        short, fast = trace(noise(900)), trace(noise(1800), rate=200.0)
-        at = (START + 3).ns, ((START + 3).ns, (START + 5).ns)
-        for given, npts, latest in (
-            ([whole, late, short], 1000, False),
-            ([whole, late, short, fast], 1800, False),
-            ([whole, late, short, fast], 700, True),
-        ):
-            for order in itertools.permutations(given):
-                lanes = _lanes.lanes([*order])
-                start = -lanes.start * latest
-                key = (lambda k, start=start: (start[k],)) if latest else None
-                ((k,), without) = lanes.covering(range(len(order)), *at, key)
-                assert (lanes.npts[k], without) == (npts, [])
 
     def test_missing_samples(self):
         """A lane with some in the window comes after one without."""
@@ -668,24 +666,19 @@ class TestChoice:
         for order in ([hole, clean], [clean, hole]):
             lanes = _lanes.lanes(order)
             k = order.index(hole)
-            assert lanes.missing(k).tolist() == [299, 400, 500]
-            assert lanes.finite(k, 0, 9999) == 997 and lanes.finite(k, 600, 9999) == 400
-            first = np.array([-5, 299, 300, 400, 999, 2000])
-            count = lanes.finite([k, k, k, k, 1 - k, k], first, first + 100)
-            assert count.tolist() == [95, 99, 100, 99, 0, 0]
             for seconds, begin, end, chosen in (
-                (2.0, 1.0, 2.0, order.index(hole)),  # (equal, and it begins first)
+                (2.0, 1.0, 2.0, 0),  # (both hold it)
                 (3.5, 2.5, 3.5, order.index(clean)),
-                (3.5, 0.0, 3.5, order.index(clean)),
-                (3.5, 3.0, 3.9, order.index(hole)),
+                (3.5, 0.0, 3.5, 0),  # (neither)
+                (3.5, 3.0, 3.9, 0),
             ):
                 time, *window = ((START + x).ns for x in (seconds, begin, end))
                 assert lanes.covering([0, 1], time, window) == ([chosen], [])
-            # The window around a time, of the farthest from its ends.
             times = [(START + x).ns for x in (3.2, 3.5, 6.0)]
             lane, index = lanes.holding([0, 1], times, (0.1, 0.6))
-            assert lane.tolist() == [k, 1 - k, k]
-            np.testing.assert_allclose(index, [320, 250, 600], atol=1e-6)
+            assert lane.tolist() == [0, 1 - k, 0]
+            starts = np.where(lane == k, 0, 100)
+            np.testing.assert_allclose(index + starts, [320, 350, 600], atol=1e-6)
             # (a hole is better than nothing)
             assert lanes.holding([k], times, (0.1, 0.6))[0].tolist() == [k] * 3
 
@@ -697,22 +690,22 @@ class TestChoice:
         assert lanes.common([0, 1, 2]) == ([50, 0, 25], 400)
         assert lanes.common([0, 2]) == ([25, 0], 450)
         a, b = z.copy(), z.copy()
-        a.stats.starttime += 0.0202  # 2 % of a sample off the grid
-        b.stats.starttime += 0.00505  # about halfway
+        a.stats.starttime += 0.0204  # 40 % of a sample off the grid
+        b.stats.starttime += 0.005  # halfway
         late, fast = trace(noise(9), start=START + 60), trace(noise(900), 200.0)
-        near = trace(noise(500), start=START + 0.02005)  # within 1 %
         empty = trace(np.zeros(0))
-        lanes = _lanes.lanes([z, a, b, late, fast, near, empty])
-        assert [lanes.common([0, k]) for k in (1, 2, 3, 4, 6)] == [None] * 5
-        assert lanes.common([0, 5]) == ([2, 0], 498)
+        lanes = _lanes.lanes([z, a, b, late, fast, empty])
+        assert lanes.common([0, 1]) == ([2, 0], 498)
+        assert lanes.common([0, 2]) == ([1, 0], 499)
+        assert [lanes.common([0, k]) for k in (3, 4, 5)] == [None] * 3
         # rates that differ in their last digits, and lanes on either side
         traces = [z.copy() for _ in range(4)]
         traces[1].stats.sampling_rate = 100.00001
-        traces[2].stats.starttime += 0.00008
-        traces[3].stats.starttime -= 0.00008
+        traces[2].stats.starttime += 0.004
+        traces[3].stats.starttime -= 0.004
         lanes = _lanes.lanes(traces)
         assert lanes.common([0, 1, 2, 3]) == ([0] * 4, 500)
-        assert lanes.common([2, 3]) is None
+        assert lanes.common([2, 3]) == ([0, 1], 499)
 
     def test_common_is_the_nearest_samples(self):
         """It is ObsPy's `slice()` of each to the common span (but for a
@@ -734,7 +727,7 @@ class TestChoice:
                 if start <= end:
                     cut = [tr.slice(start, end) for tr in group]
                     late, early = (tr.stats.starttime for tr in cut)
-                    if abs(late - early) <= 0.01 / rate:
+                    if abs(late - early) <= 0.5 / rate:
                         count = min(len(tr.data) for tr in cut)
                 if count < 2:
                     assert out is None or out[1] == 1

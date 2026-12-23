@@ -361,7 +361,10 @@ class Processing(ABC):
             The dimension, several to work along in turn, or None for all.
         definite : bool, default False
             Whether to integrate over the whole dimension, which leaves it
-            one sample long, rather than up to each sample.
+            one sample long, rather than up to each sample. Its label is the
+            mean of those it had: a float where the mean of whole numbers is
+            none, and in nanoseconds where that of coarser times lies between
+            two of them.
 
         Returns
         -------
@@ -425,9 +428,8 @@ class Processing(ABC):
         Returns
         -------
         Patch or Spool
-            The samples from the first label on. The other coordinates along
-            the dimension are left out, and so are the units of its labels
-            where they are numbers, as in DASCore.
+            The samples from the first label on, in the units the labels had.
+            The other coordinates along the dimension are left out.
 
         Examples
         --------
@@ -469,9 +471,9 @@ class Processing(ABC):
         Returns
         -------
         Patch or Spool
-            The samples at those labels. Past the ends, ``"linear"`` goes on
-            along the line through the last two samples. Labels that are
-            numbers lose their units, as in DASCore.
+            The samples at those labels, in the units of the dimension. Past
+            the ends, ``"linear"`` goes on along the line through the last two
+            samples.
 
         Examples
         --------
@@ -541,7 +543,15 @@ class Processing(ABC):
         Patch or Spool
             The samples with their labels and units, without the padding.
             They are complex, unless the negative frequencies were left out
-            (``real`` of `dft()`).
+            (``real`` of `dft()`). The patch is a ``fourier_transform`` until
+            the last dimension is transformed back, which gives it the
+            ``data_type`` it had.
+
+        Raises
+        ------
+        ValueError
+            If the negative frequencies were left out by a selection and the
+            samples were complex (as after `hilbert()`), which need them.
         """
         return self._run(_bindings.Step.idft(dim))
 

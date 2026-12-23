@@ -44,6 +44,8 @@ PROGRAMS = {
     "isola_elemse": "ISOLA",
     "REAL": "REAL",
     "cluster2000x": "CLUSTER2000",
+    "xmeshfem2D": "SPECFEM2D",
+    "xspecfem2D": "SPECFEM2D",
     "velest": "VELEST",
 }
 

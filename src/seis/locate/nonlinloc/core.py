@@ -15,7 +15,6 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Sequence
-from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 
@@ -41,9 +40,9 @@ from seis.core.grid import (
 )
 from seis.core.proj import Projection, _centre_projection, as_projection
 from seis.core.stations import (
+    StationLookup,
     StationsLike,
     at_sea_level,
-    channel_table,
     receiver_elevation,
     warn_split_positions,
 )
@@ -59,7 +58,7 @@ from seis.locate import _delays
 from seis.locate.nonlinloc._catalog import collect, label_delays, result_rows
 from seis.warnings import (
     DuplicatePickWarning,
-    GridFailedWarning,
+    FitFailedWarning,
     LocationFailedWarning,
     PickSkippedWarning,
     PoorFitWarning,
@@ -204,7 +203,7 @@ def _station_rows(stations: StationsLike, *, warn: bool = True):
     (sorted), which size and centre the grids and the search: a station counts
     once, however many channels it lists, in any order.
     """
-    table = at_sea_level(channel_table(stations))
+    table = at_sea_level(StationLookup(stations).channels)
     labels = [
         station_label(n, s, loc)
         for n, s, loc in zip(
@@ -333,8 +332,8 @@ def travel_time_grids(
         (`seis.core.grid.station_label()`), at the first channel's
         receiver (`seis.core.stations.receiver_elevation()`: the
         elevation less the burial depth); a label whose channels or epochs
-        are at different positions gives a
-        `seis.warnings.StationPositionWarning`.
+        are at different positions gives an
+        `seis.warnings.AdjustedWarning`.
     velocity_model : pandas.DataFrame, seis.Spool, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), depths in m
         below sea level, velocities in m/s; the top layer is extended up to the highest
@@ -392,7 +391,7 @@ def travel_time_grids(
         phase with ``station``, ``source``, ``phase`` and ``projection``
         attrs: ``grids.select(station="XX_S01_--", phase="P")[0]``. Stations
         whose grid fails (e.g. below the grid, or outside a 3D model) are
-        left out with a `GridFailedWarning`. `travel_time_angle_grids()`
+        left out with a `FitFailedWarning`. `travel_time_angle_grids()`
         also computes take-off angles.
 
     Notes
@@ -427,7 +426,7 @@ def travel_time_grids(
     call's 3D grids gives those grids exactly. ``grid_spacing``,
     ``margin``, ``max_distance``, ``max_depth`` and ``top`` are refused
     with a 3D model, and so is ``mode="2D"``. A station outside the model
-    fails with a `GridFailedWarning`.
+    fails with a `FitFailedWarning`.
 
     ``max_memory`` counts each station running as 20 bytes per travel-time
     grid node plus 3.6 MB for the refined grid around the station in 3D
@@ -492,8 +491,8 @@ def travel_time_angle_grids(
         (`seis.core.grid.station_label()`), at the first channel's
         receiver (`seis.core.stations.receiver_elevation()`: the
         elevation less the burial depth); a label whose channels or epochs
-        are at different positions gives a
-        `seis.warnings.StationPositionWarning`.
+        are at different positions gives an
+        `seis.warnings.AdjustedWarning`.
     velocity_model : pandas.DataFrame, seis.Spool, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), depths in m
         below sea level, velocities in m/s; the top layer is extended up to the highest
@@ -547,7 +546,7 @@ def travel_time_angle_grids(
         The grids of `travel_time_grids()`, each followed by its angle grid,
         which has the same attrs but for ``grid_type``:
         ``grids.select(station="XX_S01_--", phase="P", grid_type="ANGLE*")``.
-        Stations whose grid fails are left out with a `GridFailedWarning`.
+        Stations whose grid fails are left out with a `FitFailedWarning`.
     """
     return _travel_time_grids(
         stations,
@@ -702,7 +701,7 @@ def _travel_time_grids(
         attrs = dict(station=label, source=tuple(map(float, sxyz)), phase=phase)
         out += _grids(r, mode, origin, spacings, projection, attrs)
     _warn.warn_events(
-        GridFailedWarning,
+        FitFailedWarning,
         "failed",
         failed,
         noun="travel-time grid(s)",
@@ -1236,125 +1235,68 @@ def _nodes_inside(lo: float, hi: float, spacing: float) -> int:
     return n
 
 
-def _nodes_to_end(lo: float, hi: float, spacing: float, end: float) -> int:
-    """
-    `_nodes_inside`, for a grid of travel times or of a model that ends at
-    ``end``: a whole number of steps rounded below it keeps its last node
-    while that node is not beyond ``end``.
-    """
-    count = (hi - lo) / spacing
-    k = round(count)
-    if abs(count - k) < 1e-9 and lo + k * spacing <= end:
-        return k + 1
-    return _nodes_inside(lo, hi, spacing)
-
-
-def _common_area(boxes) -> list[tuple[float, float]]:
-    """The first and last x and y that all ``boxes`` (``(origin, spacing,
-    shape)`` of 3D travel-time grids) reach."""
-    return [
-        (
-            max(o[a] for o, _, _ in boxes),
-            min(o[a] + (n[a] - 1) * s[a] for o, s, n in boxes),
-        )
-        for a in (0, 1)
-    ]
-
-
-def _fitted(search_grid, boxes):
-    """
-    ``search_grid`` without a last node that ends at one of ``boxes``
-    (``(origin, spacing, shape)`` of travel-time grids or of a model) but is
-    beyond it by rounding in km, in which the locator compares the two.
-    """
-    shape, origin, spacing = search_grid
-    shape = list(shape)
-    for a, (lo, step) in enumerate(zip(origin, spacing, strict=True)):
-        node = (shape[a] - 1) * step
-        in_km = lo / 1000.0 + (shape[a] - 1) * (step / 1000.0)
-        for first, sp, n in boxes:
-            end = first[a] + (n[a] - 1) * sp[a]
-            end_in_km = first[a] / 1000.0 + (n[a] - 1) * (sp[a] / 1000.0)
-            if in_km > end_in_km and lo + node - end < 1e-6 * step:
-                shape[a] -= 1
-                break
-    return shape, origin, spacing
-
-
-def _cut_sides(xy_points, margin, area) -> np.ndarray:
-    """Whether ``area`` ends before the stations' box plus ``margin``: (x and
-    y, low and high side)."""
-    return np.array(
-        [
-            (min(v) - margin < first, max(v) + margin > last)
-            for v, (first, last) in zip(xy_points, area, strict=True)
-        ]
-    )
-
-
-def _search_grid(xy_points, z_top, max_depth, margin, spacing, area=None):
+def _search_grid(xy_points, z_top, max_depth, margin, spacing):
     """
     The automatic search grid: horizontally, nodes from the stations' box
     minus ``margin`` (as the reference wrapper's LOCGRID) and inside the
     box plus ``margin``, so any grid covering that box (as those of
     ``travel_time_grids`` with the same ``margin``) covers it whatever the
     spacing; vertically, from ``z_top`` down to ``max_depth``.
-
-    With an ``area``, the first and last x and y that all 3D travel-time grids
-    reach, it ends where they end.
     """
     origin, shape = [], []
-    for a, v in enumerate(xy_points):
+    for v in xy_points:
         lo, hi = min(v) - margin, max(v) + margin
-        nodes = _nodes_inside
-        if area is not None:
-            first, last = area[a]
-            if max(lo, first) > min(hi, last):
-                raise ValueError(
-                    "grids: must share an area with each other and with the stations "
-                    f"and margin around them, got none in {'xy'[a]}; leave out grids "
-                    "of other areas, or give a search_grid"
-                )
-            lo = max(lo, first)
-            if hi > last:
-                hi, nodes = last, partial(_nodes_to_end, end=last)
         origin.append(lo)
-        shape.append(nodes(lo, hi, spacing))
+        shape.append(_nodes_inside(lo, hi, spacing))
     nz = math.ceil((max_depth - z_top) / spacing - 1e-9) + 1
     return [*shape, nz], [*origin, z_top], [spacing] * 3
 
 
-def _model_search_grid(bounds, search_grid, max_depth, spacing):
+def _shared_volume(boxes) -> tuple[list[float], list[float]]:
+    """The first and last x, y and depth that all ``boxes`` (``(origin, spacing,
+    shape)`` of a model or of travel-time grids) reach; 2D grids have no x and y."""
+    lo, hi = [], []
+    for origin, spacing, shape in boxes:
+        free = [math.inf] * (3 - len(origin))
+        end = [o + (n - 1) * s for o, s, n in zip(origin, spacing, shape, strict=True)]
+        if free:  # (distance and depth)
+            origin, end, free = origin[-1:], end[-1:], [math.inf] * 2
+        lo.append([-v for v in free] + list(origin))
+        hi.append(free + end)
+    return np.max(lo, axis=0).tolist(), np.min(hi, axis=0).tolist()
+
+
+def _volume_search_grid(volume, search_grid, max_depth, spacing):
     """
-    The search grid of a 3D model with node ``(origin, spacing, shape)``
-    ``bounds``: by default nodes from the model's first node to its last
-    (to ``max_depth``); a given ``search_grid`` or ``max_depth`` must lie
-    inside the model.
+    The search grid in a 3D ``volume`` (the first and last x, y and depth):
+    by default all of it (to ``max_depth``), with a last node that is outside
+    only by rounding; a given ``search_grid`` or ``max_depth`` must lie inside.
     """
-    origin, sp, shape = bounds
-    hi = [o + (n - 1) * s for o, s, n in zip(origin, sp, shape, strict=True)]
-    model_hi = list(hi)
+    lo, hi = volume
+    if any(a > b for a, b in zip(lo, hi, strict=True)):
+        raise ValueError(
+            "grids: the 3D grids share no volume; leave out those of other areas, "
+            "or give a search_grid"
+        )
     if max_depth is not None:
-        if not origin[2] < float(max_depth) <= hi[2]:
+        if not lo[2] < float(max_depth) <= hi[2]:
             raise ValueError(
-                f"max_depth {max_depth} is outside the 3D velocity model "
-                f"(depth {origin[2]} to {hi[2]} m)"
+                f"max_depth {max_depth} is outside the 3D velocity model or grids "
+                f"(depth {lo[2]} to {hi[2]} m)"
             )
-        hi[2] = float(max_depth)
+        hi = [*hi[:2], float(max_depth)]
     if search_grid is None:
-        n = [
-            _nodes_to_end(lo, h, spacing, end)
-            for lo, h, end in zip(origin, hi, model_hi, strict=True)
-        ]
-        return _fitted((n, list(origin), [spacing] * 3), [bounds])
+        ends = [h + 1e-9 * spacing for h in hi]
+        shape = [_nodes_inside(a, b, spacing) for a, b in zip(lo, ends, strict=True)]
+        return shape, lo, [spacing] * 3
     g_shape, g_origin, g_sp = search_grid
     for a, name in enumerate(("x", "y", "depth")):
-        lo = float(g_origin[a])
-        top = lo + (int(g_shape[a]) - 1) * float(g_sp[a])
-        if lo < origin[a] or top > hi[a]:
+        first = float(g_origin[a])
+        last = first + (int(g_shape[a]) - 1) * float(g_sp[a])
+        if first < lo[a] or last > hi[a]:
             raise ValueError(
-                f"search_grid {name} {lo} to {top} m is outside the 3D velocity "
-                f"model ({origin[a]} to {hi[a]} m)"
+                f"search_grid {name} {first} to {last} m is outside the 3D velocity "
+                f"model ({lo[a]} to {hi[a]} m)"
             )
     return search_grid
 
@@ -1472,9 +1414,8 @@ def locate(
     angles, or `seis.io.read_grid()` of Grid2Time files, labelled
     ``NET_STA_LOC``): one or the other, never both. Each event's P and S
     picks are located by oct-tree search on a grid covering all
-    ``stations`` plus ``margin`` m (its nodes within
-    ``margin`` of the stations' box), down to ``max_depth`` m, or with a 3D
-    model on the model's own volume (see Notes). The search grid,
+    ``stations`` plus ``margin`` m, down to ``max_depth`` m. With a 3D model or
+    3D ``grids`` it covers all of the volume that they share. The search grid,
     projection and depths depend only on the stations and parameters, so
     an event gets the same location alone or with others (events outside
     the grid end on its boundary and are rejected). Parameters that are None
@@ -1517,9 +1458,8 @@ def locate(
         Node spacing (m) of the automatic search grid.
     margin : float, default 30000.0
         Horizontal margin (m) of the automatic search grid around the
-        stations; not with a 3D model. The search grid ends where 3D
-        ``grids`` end, also within a ``margin`` that is given; 2D ``grids``
-        must reach it.
+        stations; not with a 3D model or 3D ``grids``. 2D ``grids`` must
+        reach it.
     max_depth : float, default 40000.0
         Bottom (m below sea level) of the automatic search grid; with
         ``grids``, by default the bottom of the shallowest grid, with a 3D
@@ -1603,25 +1543,22 @@ def locate(
         summary and the rectangular coordinates. Events not located keep
         their origins. `locate_arrays()` gives the raw arrays (the pdf
         samples of ``keep_scatter`` and the pdf of ``keep_pdf`` included).
-        ``catalog`` is not changed. An ObsPy result is immutable
-        (`seis.core.to_catalog()`) and shares unchanged objects (picks,
-        unchanged origins, ...) with ``catalog``; `seis.core.to_obspy()`
-        gives an editable copy. A pydantic result shares them too: deepcopy
-        it to edit them.
+        ``catalog`` is not changed. A pydantic result shares its unchanged
+        objects (picks, other origins, ...) with it: deepcopy it to edit them.
 
     Warns
     -----
     LocationFailedWarning
         One warning listing the events rejected because their best point is at a
-        side or the bottom of the search grid, naming the side and what to
-        raise, and one the others that were not located, with the reason.
+        side or the bottom of the search grid, naming the side, and one the
+        others that were not located, with the reason.
     PickSkippedWarning
         Rejected picks, picks without a station code or of a phase seis does
         not know, without a time or with an infinite or negative time
         uncertainty, and picks dropped by the location.
     MissingStationWarning
         Picks on channels without coordinates.
-    MissingElevationWarning
+    AdjustedWarning
         Stations without an elevation, taken at sea level.
     DuplicatePickWarning
         Second P or S picks of an event at a station.
@@ -1630,10 +1567,9 @@ def locate(
     SearchEdgeWarning
         Located events whose maximum likelihood is within half a node
         spacing of an edge of the search grid: one warning for the top
-        (which the oct-tree search, as NonLinLoc, does not reject), one for
-        the other edges, and one for events of which much of the probability
-        is at a side or the bottom: the expectation is within one standard
-        deviation of it, so the uncertainties are too small.
+        (which the oct-tree search, as NonLinLoc, does not reject), and one for
+        a side or the bottom, also where the expectation is within one standard
+        deviation of it, as the uncertainties are then too small.
     PoorFitWarning
         Located events whose RMS residual is more than 3 times the root mean
         square of their pick and model errors: often events outside the search
@@ -1647,27 +1583,19 @@ def locate(
     model: with a made-up 3D earth located in its mean model by depth, 10 % of the
     epicentres were inside their 68 % ellipses.
 
-    With ``grids``, the automatic search grid starts no higher than the
-    grids and ends at their bottom, or at the last node above a ``max_depth``
-    that is given, which they must reach. Horizontally it ends where 3D grids
-    end, at the area that all of them cover, as an event beyond it has no
-    travel times for some of the picks: ``margin`` does not reach farther,
-    and the warnings of events at a side name the sides where the grids end
-    the search. If they share no area, give a ``search_grid`` (without one it
-    is a ``ValueError``). 2D grids do not shorten it horizontally, so they
-    must reach it (as those of `travel_time_grids()` with the same ``margin``
-    do, for any ``search_spacing``). A ``search_grid`` that is given stays as
-    it is. Picks whose grids do not cover the search grid are dropped as
-    ``grid_too_small`` with a `PickSkippedWarning`, which names its extent.
+    With 2D ``grids``, the automatic search grid starts no higher than the
+    grids and ends at their bottom. They must reach its sides, as those of
+    `travel_time_grids()` with the same ``margin`` do. Picks whose grids do not
+    cover the search grid are dropped as ``grid_too_small`` with a
+    `PickSkippedWarning`; if that leaves no pick to use, it is a
+    ``ValueError``.
 
     With a 3D model, the travel-time grids are on the model's nodes and in
-    its frame (`travel_time_grids()`), and the automatic search grid
-    spans the model, from its first node to its last (to ``max_depth``)
-    with ``search_spacing``. ``grid_spacing`` and ``margin`` are refused, a
+    its frame (`travel_time_grids()`). ``grid_spacing`` and ``margin`` are refused, a
     ``projection`` other than the model's, a ``max_depth`` or a
     ``search_grid`` outside the model raise ``ValueError``, and picks of
     stations outside the model are dropped (with a
-    `GridFailedWarning` and a `PickSkippedWarning`), as are
+    `FitFailedWarning` and a `PickSkippedWarning`), as are
     S picks when the model has no ``vs``.
 
     The random stream of each event is `seis.core.tables.stream_ids()`:
@@ -1721,23 +1649,28 @@ def locate(
     grid_spacing = positive(
         "grid_spacing", DEFAULTS.value("grid_spacing", grid_spacing)
     )
+    three_d = model is not None or any(g.ndim == 3 for g, _ in grids or ())
+    if three_d and margin is not None:
+        raise ValueError(
+            "margin: 3D grids fix the search volume (all of what they share); "
+            "leave it out, or give a search_grid"
+        )
     margin = not_negative("margin", DEFAULTS.value("margin", margin))
     solver = _solver(solver)
     if max_depth is not None and not math.isfinite(float(max_depth)):
         raise ValueError(f"max_depth: must be finite, got {max_depth!r}")
     projection = _projection(grids, as_projection(projection))
-    # what to change where the search grid is too small
-    given = (grids is not None, model is not None, max_depth is not None)
-    widen = _widening(search_grid is not None, *given)
+    volume = None
     if model is not None:
-        search_grid = _model_search_grid(bounds, search_grid, max_depth, spacing)
+        volume = _shared_volume([bounds])
+    elif grids is not None:
+        volume = _shared_volume(geometry(g) for g, _ in grids)
+    if model is not None or (three_d and search_grid is None):
+        search_grid = _volume_search_grid(volume, search_grid, max_depth, spacing)
     _nll.check_params(
         **({} if search_grid is None else _search_inputs(search_grid)), **params
     )
-
-    # NonLinLoc reads picks (and the phases of the reference origin's
-    # arrivals), so an unreadable origin leaves out only that origin
-    tables = T.to_tables(catalog, need_origin=False)
+    tables = T.to_tables(catalog)
     ev = tables.events
     picks, receivers = collect(tables, stations, uncertainty)
     if station_delays:
@@ -1765,37 +1698,15 @@ def locate(
     lab = list(dict.fromkeys(picks["label"]))
     ax, ay = projection.to_xy(lat, lon)
     if search_grid is None:
-        if max_depth is None:
-            max_depth = (
-                DEFAULTS["max_depth"]
-                if grids is None
-                else min(
-                    o[-1] + (n[-1] - 1) * s[-1]
-                    for o, s, n in (geometry(g) for g, _ in grids)
-                )
-            )
-        bottom = float(max_depth)
+        bottom = DEFAULTS["max_depth"] if volume is None else volume[1][2]
+        if max_depth is not None:
+            bottom = float(max_depth)
         z_top = math.floor(az.min() / spacing) * spacing - spacing
-        if grids is not None:
+        if volume is not None:
             # inside the grids: NLLoc rejects grids the search grid leaves
-            z_top = max([z_top, *(geometry(g)[0][-1] for g, _ in grids)])
+            z_top = max(z_top, volume[0][2])
             bottom = z_top + math.floor((bottom - z_top) / spacing) * spacing
-        boxes = [geometry(g) for g, _ in grids or () if g.ndim == 3]
-        area = _common_area(boxes) if boxes else None
-        search_grid = _search_grid((ax, ay), z_top, bottom, margin, spacing, area)
-        if area is not None:
-            search_grid = _fitted(search_grid, boxes)
-            if params.get("search") != "grid" and min(search_grid[0][:2]) < 2:
-                raise ValueError(
-                    "search_spacing: must fit in the area that the grids share with "
-                    f"each other and with the stations and margin, got {spacing:g} m "
-                    f"({_extent(search_grid)}); an oct-tree search takes at least 2 "
-                    "nodes"
-                )
-            # the sides where the grids end it: also the bottom without max_depth
-            cut = np.vstack([_cut_sides((ax, ay), margin, area), [False, not given[2]]])
-            names = _side_names(cut, _side_labels(projection, search_grid))
-            widen = _widening(False, *given, ends=names, all_sides=bool(cut[:2].all()))
+        search_grid = _search_grid((ax, ay), z_top, bottom, margin, spacing)
     shape, origin, sp = search_grid
     # S times from the P grids with vp_vs_ratio, as NLLoc's GTFILES P
     wanted = ("P",) if vp_vs_ratio is not None else ("P", "S")
@@ -1883,71 +1794,40 @@ def locate(
         projection=projection,
         **params,
     )
-    dropped = [
-        (int(k), DROP_REASONS[int(r)])
-        for k, r in zip(result["dropped_pick"], result["dropped_reason"], strict=True)
-    ]
-    ids = picks["resource_id"].to_numpy(dtype=object)
-    for small, reason in (
-        (False, "not used"),
-        (
-            True,
-            "not used, as the search grid reaches beyond their travel-time grids "
-            f"({_extent(search_grid)}): give a smaller search_grid, or a smaller "
-            "margin or max_depth where it is automatic, or larger travel-time grids",
-        ),
-    ):
-        unused = [f"{ids[k]} ({r})" for k, r in dropped if (r == _TOO_SMALL) is small]
-        _warn.warn_events(
-            PickSkippedWarning, reason, unused, noun="pick(s)", count=len(unused)
+    reasons = [DROP_REASONS[int(r)] for r in result["dropped_reason"]]
+    if len(reasons) == len(picks) and "grid_too_small" in reasons:
+        raise ValueError(
+            "grids: none reaches all of the search grid, which is x {} to {} m, "
+            "y {} to {} m and depth {} to {} m: give larger ones, or a smaller "
+            "margin, max_depth or search_grid".format(
+                *(
+                    round(o + k * d)
+                    for n, o, d in zip(*search_grid, strict=True)
+                    for k in (0, n - 1)
+                )
+            )
         )
+    ids = picks["resource_id"].to_numpy(dtype=object)
+    unused = [
+        f"{i} ({r})" for i, r in zip(ids[result["dropped_pick"]], reasons, strict=True)
+    ]
+    _warn.warn_events(
+        PickSkippedWarning, "not used", unused, noun="pick(s)", count=len(unused)
+    )
     event_ids = ev["event_id"].to_numpy(dtype=object)[order]
     sides = _side_labels(projection, search_grid)
-    located = _warn_failed(event_ids, result, search_grid, widen, sides)
-    _warn_edges(event_ids, result, search_grid, widen, sides)
+    located = _warn_failed(event_ids, result, search_grid, sides)
+    _warn_edges(event_ids, result, search_grid, sides)
     _warn_misfit(event_ids, result, picks["error"].to_numpy(dtype=np.float64))
     results = result_rows(tables, picks, order, result, projection, located)
     return T.output_results(catalog, tables, results)
 
 
-#: Why a pick is dropped whose travel-time grid does not cover the search grid.
-_TOO_SMALL = "grid_too_small"
-
-
-def _extent(search_grid) -> str:
-    """The first and last x, y and depth of ``search_grid``, for a message."""
-    return ", ".join(
-        f"{name} {o:.0f} to {o + (n - 1) * s:.0f} m"
-        for name, n, o, s in zip(("x", "y", "depth"), *search_grid, strict=True)
-    )
-
-
-def _widening(
-    own_grid: bool,
-    own_times: bool,
-    model_3d: bool,
-    cut: bool,
-    ends: str = "",
-    all_sides: bool = False,
-) -> str:
-    """What to change where the search grid is too small; ``cut``: a
-    ``max_depth`` was given; ``ends``: where 3D travel-time grids end it, and
-    whether that is at ``all_sides`` (but the top and bottom)."""
-    if own_grid:
-        return "a larger search_grid"
-    if model_3d:
-        deeper = "a larger max_depth (bottom), or " if cut else ""
-        return f"{deeper}a larger velocity model, which bounds the search"
-    if ends:
-        rest = ["margin (sides)"] * (not all_sides) + ["max_depth (bottom)"] * cut
-        elsewhere = f"; elsewhere a larger {' or '.join(rest)}, which they must reach"
-        return (
-            f"larger travel-time grids, which end the search grid ({ends})"
-            f"{elsewhere if rest else ''}"
-        )
-    too = ", with travel-time grids computed with the same" if own_times else ""
-    return f"a larger margin (sides) or max_depth (bottom){too}"
-
+#: What to do about a search grid that is too small.
+_LARGER = (
+    "give a larger one (margin, max_depth or search_grid), which the travel-time "
+    "grids or the 3D model must reach"
+)
 
 #: The sides of the search grid: names of the low and the high end of an axis.
 _SIDES = (("west", "east"), ("south", "north"), ("top", "bottom"))
@@ -1980,14 +1860,12 @@ def _side_names(near: np.ndarray, sides) -> str:
     return ", ".join(sides[axis][end] for axis, end in np.argwhere(near))
 
 
-def _warn_failed(
-    ids: np.ndarray, result: dict, search_grid, widen: str, sides
-) -> np.ndarray:
+def _warn_failed(ids: np.ndarray, result: dict, search_grid, sides) -> np.ndarray:
     """
     Whether each event of ``result`` (event ids ``ids``) was located. One
     `LocationFailedWarning` lists the events rejected because their best point
-    is at a side of ``search_grid``, naming the side and what to give
-    (``widen``), and one the others, with the reason.
+    is at a side of ``search_grid``, naming the side, and one the others, with
+    the reason.
     """
     status = np.array([STATUS[int(v)] for v in result["status"]], dtype=object)
     located = status == "located"
@@ -2007,7 +1885,7 @@ def _warn_failed(
     _warn.warn_events(
         LocationFailedWarning,
         "rejected, as their best point is at a side of the search grid, so they may "
-        f"lie outside it: give {widen}",
+        f"lie outside it: {_LARGER}",
         outside,
         count=len(outside),
     )
@@ -2015,22 +1893,18 @@ def _warn_failed(
     return located
 
 
-def _warn_edges(
-    ids: np.ndarray, result: dict, search_grid, widen: str, sides=_SIDES
-) -> None:
+def _warn_edges(ids: np.ndarray, result: dict, search_grid, sides=_SIDES) -> None:
     """
     `SearchEdgeWarning` for the located events that the edges of
     ``search_grid`` bound: one for a maximum-likelihood hypocentre within half
-    a node spacing of the top, where the grid bounds the depth from above; one
-    for those as near to another edge; and one for the others of which much of
-    the probability lies at a side or the bottom, as their expectation is
+    a node spacing of the top, where the grid bounds the depth from above, and
+    one for those as near to a side or the bottom, or with their expectation
     within one standard deviation of it.
     """
     distance, spacing = _to_sides(result["hypocenter"], search_grid)
     located = np.asarray(result["status"]) == 0
     edge = (distance <= spacing / 2) & located[:, None, None]
-    top = edge[:, 2, 0].copy()
-    edge[:, 2, 0] = False  # the top has a warning of its own
+    top = edge[:, 2, 0]
     _warn.warn_events(
         SearchEdgeWarning,
         f"with the maximum likelihood at the top of the search grid "
@@ -2039,25 +1913,19 @@ def _warn_edges(
         "model that does not fit the data, not of a shallow source",
         ids[top].tolist(),
     )
-    at_edge = edge.any(axis=(1, 2))
-    _warn.warn_events(
-        SearchEdgeWarning,
-        "with the maximum likelihood on an edge of the search grid, which "
-        f"bounds it: give {widen}",
-        [f"{ids[k]} ({_side_names(edge[k], sides)})" for k in np.flatnonzero(at_edge)],
-    )
     distance, _ = _to_sides(result["expectation"], search_grid)
     variance = np.diagonal(result["covariance"], axis1=1, axis2=2)
     deviation = np.sqrt(np.maximum(variance, 0.0))[:, :, None]
-    cut = (distance < deviation) & (located & ~at_edge)[:, None, None]
-    cut[:, 2, 0] = False  # the ground, not the grid, ends the depths there
+    near = edge | ((distance < deviation) & located[:, None, None])
+    near[:, 2, 0] = False  # the top has a warning of its own
     _warn.warn_events(
         SearchEdgeWarning,
-        "with much of the probability at a side of the search grid, which cuts it "
-        f"off, so that their uncertainties are too small: give {widen}",
+        "at, or within one standard deviation of, a side of the search grid, which "
+        "cuts their probability off, so that their uncertainties are too small: "
+        f"{_LARGER}",
         [
-            f"{ids[k]} ({_side_names(cut[k], sides)})"
-            for k in np.flatnonzero(cut.any(axis=(1, 2)))
+            f"{ids[k]} ({_side_names(near[k], sides)})"
+            for k in np.flatnonzero(near.any(axis=(1, 2)))
         ],
     )
 

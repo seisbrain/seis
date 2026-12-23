@@ -36,8 +36,6 @@ VENDOR_SAMPLES = (
         ("hash.velocity", f"hash/vz.{name}", "velocity_model")
         for name in ("socal", "north", "lab1", "sgm1", "vb1")
     ),
-    ("growclust.vzmodel", "growclust/EXAMPLE/IN/vzmodel.txt", "velocity_model"),
-    ("growclust.vzmodel", "growclust/EXAMPLE/TT/vzfine.txt", "velocity_model"),
 )
 
 
@@ -198,8 +196,9 @@ def test_formats_table():
     }
     assert set(sio.formats("grid")["name"]) == {"netcdf", "zarr", "nonlinloc.grid"}
     # (hypoDD.inp only with format=: its model section is not a model file;
-    # TauP's models by extension: their rows of numbers read as other models)
+    # TauP's models by extension; GrowClust's is a plain table of numbers)
     assert df.loc[~df["detect"], "name"].tolist() == [
+        "growclust.vzmodel",
         "hypodd.inp",
         "taup.nd",
         "taup.tvel",
@@ -299,12 +298,13 @@ def test_a_model_file_is_a_file_of_grids(tmp_path):
         assert_same_grids(read(tmp_path / "vp.zarr"), model_3d()[:1])
 
 
-def test_velocity_points_of_two_programs():
-    """A HASH vz file has two numbers a line (depth, vp), a GrowClust
-    vzmodel three or more (depth, vp, vs): the count tells them apart."""
+def test_velocity_tables_of_numbers():
+    """A HASH vz file has two numbers a line (depth, vp); three can be layers
+    or GrowClust's points, which the file doesn't say."""
     two = b"0.0 4.7\n1.0 4.99\n2.0 5.28\n"
-    three = b"0.0 4.7 2.7\n1.0 4.99 2.88\n2.0 5.28 3.05\n"
     assert sio.detect_format(two, "velocity_model") == "hash.velocity"
-    assert sio.detect_format(three, "velocity_model") == "growclust.vzmodel"
+    for three in ("0.0 4.7 2.7\n1.0 4.99 2.88\n", "0, 4.7, 2.7\n\n1, 5, 3\n"):
+        with pytest.raises(FormatError, match=r'format="growclust\.vzmodel" if'):
+            sio.read_velocity_model(text=three)
     with pytest.raises(FormatError, match="no format of velocity_model"):
         sio.detect_format(two[:-1] + b" 2.0\n0 1\n", "velocity_model")

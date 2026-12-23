@@ -17,7 +17,7 @@ from seis.core import tables as T
 from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
 from seis.examples import make_synthetic
-from seis.warnings import MissingStationWarning, StationPositionWarning
+from seis.warnings import AdjustedWarning, MissingStationWarning
 
 
 def pick_table(*rows) -> pd.DataFrame:
@@ -61,21 +61,22 @@ def channels() -> pd.DataFrame:
 def test_prepare():
     """Picks that cannot be used, interleaved with those that can, keep
     their rows; a station is a network and station code, whatever its location
-    codes, at the receiver of its first usable pick, at its time; the table
-    given is kept."""
+    codes, at the receiver of its first listed channel; the table given is
+    kept."""
     picks = pick_table(
         ("B", "", "P", None),  # no time
         ("A", "", "PKP", "2021-01-01"),  # no first arrival
         ("B", "10", "Pg", "2021-01-01 23:59:59"),  # at the station's 00
         ("NOPE", "", "P", "2021-01-01 12:00:00"),
         ("C", "", "S", "2021-01-01 12:00:00"),  # no coordinates
-        ("A", None, "Sn", "2021-01-02 00:00:01"),  # the second epoch
+        ("A", None, "Sn", "2021-01-02 00:00:01"),
         ("B", "00", "S", "2021-01-02 00:00:02"),
         ("B", "20", "S", "2021-01-02 00:00:02"),  # a second sensor
     )
     given = picks.copy()
+    stations = channels().drop_duplicates(["station", "location"])
     with pytest.warns(MissingStationWarning, match="2 station.*XX.NOPE, XX.C") as w:
-        got = _picks.prepare(picks, channels(), MissingStationWarning)
+        got = _picks.prepare(picks, stations, MissingStationWarning)
     assert len(w) == 1
     pd.testing.assert_frame_equal(picks, given)
     assert got.picks.index.tolist() == list(range(8))
@@ -83,10 +84,9 @@ def test_prepare():
     assert got.kind.tolist() == ["P", "", "P", "P", "S", "S", "S", "S"]
     assert got.usable.tolist() == [False, False] + 6 * [True]
     assert got.use.tolist() == [False, False, True, False, False, True, True, True]
-    assert got.stations["key"].tolist() == ["XX.B", "XX.A"]
-    assert got.stations["latitude"].tolist() == [12.0, 11.0]
-    assert got.station.tolist() == [-1, -1, 0, -1, -1, 1, 0, 0]
-    np.testing.assert_array_equal(got.latitude[got.use], [12.0, 11.0, 12.0, 12.0])
+    assert got.stations["key"].tolist() == ["XX.A", "XX.B"]
+    assert got.stations["latitude"].tolist() == [10.0, 12.0]
+    assert got.station.tolist() == [-1, -1, 1, -1, -1, 0, 1, 1]
     times = got.picks["time"].to_numpy()
     for midnight, reference in (
         (False, "2021-01-01T23:59:59"),
@@ -102,29 +102,17 @@ def test_prepare():
         assert phase[got.use].tolist() == [0, 1, 1, 1]
 
 
-def test_a_station_that_moved_between_its_picks():
-    """One position per station: the first pick's, with a warning."""
-    picks = pick_table(("A", "", "P", "2019-01-01"), ("A", "", "S", "2021-01-01"))
-    with pytest.warns(StationPositionWarning, match="position per station"):
-        got = _picks.prepare(picks, channels(), MissingStationWarning)
-    assert got.stations["latitude"].tolist() == [10.0]
-    assert got.station.tolist() == [0, 0]
-    # the distances and azimuths of its arrivals are those of each epoch
-    assert got.latitude.tolist() == [10.0, 11.0]
-
-
-def test_sensors_at_different_positions():
-    """A station whose sensors are apart is one station, at the place of its
-    first location code, with a warning that says so."""
+def test_a_station_with_several_positions():
+    """It has one, that of its first listed channel, whichever has the picks."""
     table = channels()
     deep = table[table["station"] == "B"].assign(location="20", depth=100.0)
-    table = pd.concat([deep, table], ignore_index=True)
     picks = pick_table(("B", "20", "P", "2021-01-01"), ("B", "00", "S", "2021-01-01"))
-    match = r"^1 station.*XX\.B \(location '00'\)"
-    with pytest.warns(StationPositionWarning, match=match):
-        got = _picks.prepare(picks, table, MissingStationWarning)
-    assert got.stations[["key", "depth"]].to_numpy().tolist() == [["XX.B", 0.0]]
-    assert got.station.tolist() == [0, 0]
+    for order, depth in (([deep, table], 100.0), ([table, deep], 0.0)):
+        stations = pd.concat(order, ignore_index=True)
+        with pytest.warns(AdjustedWarning, match=r"^1 station.*: XX\.B$"):
+            got = _picks.prepare(picks, stations, MissingStationWarning)
+        assert got.stations[["key", "depth"]].to_numpy().tolist() == [["XX.B", depth]]
+        assert got.station.tolist() == [0, 0]
 
 
 @pytest.fixture(scope="module")
@@ -150,56 +138,46 @@ def borehole():
     return picks, deep, table.reset_index(drop=True), model
 
 
-@pytest.mark.parametrize("program", [octo, real], ids=["octo", "real"])
-def test_the_order_of_sensors_apart_does_not_move_events(program, borehole):
-    """Nor that of the picks, nor that of the stations."""
+#: The programs, and what each needs for the network of `borehole`.
+SMALL = pytest.mark.parametrize(
+    ("program", "options"),
+    [(octo, {}), (real, {"search_radius": 1e3})],
+    ids=["octo", "real"],
+)
+
+
+@SMALL
+def test_events_do_not_depend_on_which_sensor_has_picks(program, options, borehole):
+    """Nor on the order of the picks."""
     picks, deep, table, _ = borehole
     v = (6000.0, 3500.0)
     both = pd.concat([picks, deep], ignore_index=True)
-    alone = program.associate(picks, table, v).origins[["latitude", "depth"]]
+    first = table[table["location"] == ""]
+    alone = program.associate(picks, first, v, **options).origins
     assert len(alone) == 1
-    for p in (both, both.iloc[::-1]):
-        for stations in (table, table.iloc[::-1]):
-            with pytest.warns(StationPositionWarning, match="location ''"):
-                got = program.associate(p, stations, v)
-            np.testing.assert_allclose(
-                got.origins[["latitude", "depth"]], alone, rtol=1e-12
-            )
-
-
-@pytest.mark.parametrize("program", [octo, real], ids=["octo", "real"])
-def test_a_sensor_without_picks_does_not_place_the_station(program, borehole):
-    """Picks of the borehole sensors alone are at these, with no warning."""
-    _, deep, table, _ = borehole
-    v = (6000.0, 3500.0)
-    own = table[table["location"] == "10"]
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", StationPositionWarning)
-        want = program.associate(deep, own, v).origins["depth"].tolist()
-        for stations in (table, table.iloc[::-1]):
-            got = program.associate(deep, stations, v).origins["depth"].tolist()
-            assert len(got) == 1 and got == pytest.approx(want, rel=1e-12)
+    for p in (picks, both, both.iloc[::-1]):
+        with pytest.warns(AdjustedWarning, match="12 station.*first listed"):
+            got = program.associate(p, table, v, **options).origins
+        want = alone[["latitude", "depth"]]
+        np.testing.assert_allclose(got[["latitude", "depth"]], want, rtol=1e-12)
 
 
 def test_station_tables_are_at_the_places_of_the_association(borehole):
-    """Whatever the order of the stations, also for picks of one sensor only."""
+    """Also for picks of one sensor only."""
     _, deep, table, model = borehole
     options = {"depth_range": (0.0, 30e3)}
-    depths = []
-    for stations in (table, table.iloc[::-1]):
-        with pytest.warns(StationPositionWarning, match="12 station.*location ''"):
-            tables = octo.station_tables(model, stations, max_distance=65e3, **options)
-        with pytest.warns(StationPositionWarning):
-            got = octo.associate(deep, stations, tables, **options)
-        assert tables.n_padding == 1
-        depths.append(got.origins["depth"].tolist())
-    assert len(depths[0]) == 1 and depths[0] == depths[1]
+    with pytest.warns(AdjustedWarning, match="12 station"):
+        tables = octo.station_tables(model, table, max_distance=65e3, **options)
+    with pytest.warns(AdjustedWarning):
+        got = octo.associate(deep, table, tables, **options)
+    assert tables.n_padding == 1
+    assert len(got.origins) == 1
 
 
 PROGRAMS = {
     "octo": lambda picks, ds, **kw: octo.associate(picks, ds.inventory, ds.model, **kw),
     "real": lambda picks, ds, **kw: real.associate(
-        picks, ds.inventory, (6000.0, 3500.0), **kw
+        picks, ds.inventory, (6000.0, 3500.0), **{"search_radius": 4e4, **kw}
     ),
 }
 
@@ -306,9 +284,9 @@ def test_new_associations():
     assert origins["used_phase_count"].tolist() == [3.0, 1.0]
     assert origins["time"][0] == pd.Timestamp("2021-01-01 00:00:01.5")
     assert arrivals["phase"].tolist() == ["P", "S", "P", "P"]
-    # A is 1 degree of longitude east of the first event, B at the second
-    assert arrivals["azimuth"][0] == pytest.approx(90.0, abs=0.2)
-    assert arrivals["distance"][0] == pytest.approx(0.982, abs=2e-3)
+    # A is 1 degree south of the first event, B at the second
+    assert arrivals["azimuth"][0] == pytest.approx(180.0, abs=0.2)
+    assert arrivals["distance"][0] == pytest.approx(0.995, abs=2e-3)
     assert arrivals["distance"][3] == 0.0
     out = T.new_events("octo", origins, got.picks, **arrivals)
     assert len(out.events) == 2 and len(out.arrivals) == len(out.picks) == 4

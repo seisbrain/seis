@@ -180,7 +180,6 @@ fn output<'py>(py: Python<'py>, o: Output) -> PyResult<Bound<'py, PyDict>> {
         .put_array("synthetic", o.synthetic)?
         .put_array("station_variance_reduction", o.station_variance_reduction)?
         .put_value("data_variance", o.data_variance)?
-        .put_array("noise_variance", o.noise_variance)?
         .put_value("passes", o.passes)?
         .put_value("samples", replicates(py, o.samples, "replicate")?)?
         .put_value("bootstrap", replicates(py, o.bootstrap, "replicate")?)?
@@ -195,7 +194,7 @@ fn output<'py>(py: Python<'py>, o: Output) -> PyResult<Bound<'py, PyDict>> {
 /// ``point_shift`` per trial source), the best solution (``best_point``,
 /// ``best_shift``, ``variance_reduction_cd``, ``model_covariance``,
 /// ``data``, ``synthetic``, ``station_variance_reduction``,
-/// ``data_variance``, ``noise_variance``, ``passes``) and dicts of
+/// ``data_variance``, ``passes``) and dicts of
 /// ``samples``, ``bootstrap`` and ``jackknife`` solutions.
 #[pyfunction]
 #[pyo3(signature = (

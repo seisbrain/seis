@@ -144,18 +144,13 @@ pub enum Kind {
     Rid,
     /// A resource id, ``""`` if missing or empty.
     RidOrEmpty,
-    /// The element's text converted (a warning and None if it cannot be).
+    /// The element's text converted (None, and noted, if it cannot be).
     Number(Num),
-    /// ``Amplitude.snr``: read as text, converted by ObsPy's setter with
-    /// ``float()``, which raises if it cannot.
-    SetterFloat,
     /// ``"true"``/``"1"`` or ``"false"``/``"0"`` (any case), else None.
     Bool,
-    /// One of an enumeration's values (any case), else None with a
-    /// warning.
+    /// One of an enumeration's values (any case), else None, and noted.
     Enum(Enumeration),
-    /// ``Event.event_type``: an enumeration whose bad values drop the
-    /// event.
+    /// ``Event.event_type``: an enumeration with spellings of its own.
     EventType,
     /// ``<tag><value>...</value>`` and its errors (two columns).
     Value(Num),
@@ -171,8 +166,7 @@ pub enum Kind {
     PublicId,
     /// The ``id`` attribute of a comment (``resource_id``).
     CommentId,
-    /// The ``preferredPlane`` attribute: ``int()`` of it, None if it
-    /// cannot be converted (no warning).
+    /// The ``preferredPlane`` attribute: an integer.
     PreferredPlane,
     /// A code attribute of a ``WaveformStreamID`` (``""`` if missing for
     /// the network and station, None for the location and channel).
@@ -776,7 +770,7 @@ pub static CLASSES: [ClassDef; N_CLASSES] = [
             f("unit", "unit", Kind::Enum(AmplitudeUnit)),
             f("method_id", "methodID", Kind::Rid),
             f("period", "period", VALUE),
-            f("snr", "snr", Kind::SetterFloat),
+            f("snr", "snr", FLOAT),
             f(
                 "time_window",
                 "timeWindow",

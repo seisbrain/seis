@@ -11,18 +11,19 @@ inventories); inventories are read by ``seis.read_inventory``.
 from __future__ import annotations
 
 import time
-import warnings
 from collections.abc import Iterable
 from typing import Any
 
 import pandas as pd
 
 from seis._seis import stationxml as _sx
+from seis.core import _warn
 from seis.core._keys import is_inventory
 from seis.core.stations import _channel_rows, channel_table
 from seis.core.times import ExactTime, text_ns
 from seis.io._format import Format
 from seis.io._source import Source, text_arrays, write_bytes
+from seis.warnings import MissingStationWarning
 
 __all__ = ["write_stationxml"]
 
@@ -173,10 +174,10 @@ def parse_document(data: bytes):
     return doc
 
 
-def read_document(src: Source, stacklevel: int):
+def read_document(src: Source):
     """`parse_document()` of a file, or None if ObsPy must read it, for what
-    the reader does not support (an error if ObsPy is not installed). Warns
-    ``stacklevel`` frames above the caller of the channels that are not read."""
+    the reader does not support (an error if ObsPy is not installed). One
+    warning names the channels that are not read."""
     from seis.io._obspy import require
 
     data = src.data()
@@ -187,20 +188,13 @@ def read_document(src: Source, stacklevel: int):
             raise ValueError(f"{src.name}: {e}") from None
         require(f"{src.name}: {e}")
         return None
-    warn_dropped(doc, stacklevel + 1)
+    _warn.warn_events(
+        MissingStationWarning,
+        "without a latitude, longitude, elevation or depth in the file left out",
+        [f"{sta}.{loc or ''}.{code}" for loc, code, sta in doc.dropped()],
+        noun="channel(s)",
+    )
     return doc
-
-
-def warn_dropped(doc, stacklevel: int) -> None:
-    """Warn, as ObsPy does, of the channels of a document that are not read."""
-    for loc, code, sta in doc.dropped():
-        warnings.warn(
-            f"Channel {loc}.{code} of station {sta} does not have a complete set "
-            "of coordinates (latitude, longitude), elevation and depth and thus "
-            "it cannot be read. It will not be part of the final inventory object.",
-            UserWarning,
-            stacklevel=stacklevel + 1,
-        )
 
 
 def document_frames(doc) -> dict[str, pd.DataFrame]:
@@ -259,7 +253,7 @@ def document_table(frames: dict[str, pd.DataFrame], kept: tuple | None = None):
 
 
 def _read(src: Source, kind: str) -> pd.DataFrame:
-    doc = read_document(src, 4)  # (warns at the caller of `seis.io.read_stations`)
+    doc = read_document(src)
     if doc is None:
         return _read_stations(src, "STATIONXML")  # (read, or refused, by ObsPy)
     return document_table(document_frames(doc))

@@ -73,15 +73,8 @@ def dataset_with_waveforms(
                     "starttime": start,
                 }
                 st.append(obspy.Trace(x, header=header))
-    noisy = exact.replace(
-        events=[
-            ev.replace(
-                picks=[
-                    p.replace(time=p.time + float(rng.normal(0.0, pick_noise)))
-                    for p in ev.picks
-                ]
-            )
-            for ev in exact
-        ]
-    )
+    noisy = exact.copy()
+    for ev in noisy:
+        for p in ev.picks:
+            p.time += float(rng.normal(0.0, pick_noise))
     return noisy, st, exact, data.inventory

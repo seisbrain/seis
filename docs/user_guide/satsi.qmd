@@ -139,7 +139,7 @@ out["samples"]["phi"].std().round(2)
 
 ## Check the result {#check}
 
-- **Alike mechanisms.** Earthquakes on one fault slip alike, and many stresses explain them. The bootstrap cannot show this: it gives a small uncertainty around a wrong answer. Two numbers do, and an `IllConditionedWarning` comes with the worst of each ([numbers](../about/satsi.qmd#alike-mechanisms)). More events of the same kind do not help; events on other faults do.
+- **Alike mechanisms.** Earthquakes on one fault slip alike, and many stresses explain them. The bootstrap cannot show this: it gives a small uncertainty around a wrong answer. Two numbers do, and a `PoorFitWarning` comes with the worst of each ([numbers](../about/satsi.qmd#alike-mechanisms)). More events of the same kind do not help; events on other faults do.
   - **`condition_number`:** near 1, the mechanisms constrain every part of the stress; above 2.8, they are too alike or too few, with a warning.
   - **`plane_spread`** (degrees) tells how far the faults are from having one direction. Faults of all directions have about 34° (31° with 20 mechanisms). Only below 18° is there a warning, but the stress is in doubt below 30° too:
 

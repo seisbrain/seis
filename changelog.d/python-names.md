@@ -24,4 +24,3 @@
 - `seis.source.isola.moment_tensors` leaves out a station whose latitude or longitude is missing or infinite, with its `MissingStationWarning`, and inverts the others. Before, one such station skipped the whole event.
 - `seis.locate.nonlinloc.locate` locates with the other stations when one in the station table has no coordinates. Before, that station took part in centring and sizing the grids, and the call stopped with `LatOrig: NaN not in [-90, 90]`, even where the station had no picks.
 - `seis.source.isola.moment_tensors` raises a `ValueError` for a station with an infinite elevation or burial depth. Before, it used a huge finite depth.
-- `seis.pick.polarity` of an ordinary ObsPy catalog returns an immutable catalog, as every other function of seis does: `replace` makes changed copies, and `seis.core.to_obspy` an editable one. Before, its result could be edited in place. Events without a measured pick are shared with an immutable input instead of copied.

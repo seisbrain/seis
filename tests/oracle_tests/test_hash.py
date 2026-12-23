@@ -108,26 +108,32 @@ def test_defaults_come_from_the_port(dataset, monkeypatch):
         min_multiple_probability=0.2,
         sp_noise=0.4,
         azimuth_uncertainty=3.0,
-        takeoff_uncertainty=6.0,
-        depth_uncertainty=2500.0,
     )
     monkeypatch.setattr(mod, "DEFAULTS", Defaults({**DEFAULTS, **changed}))
     seen = {}
 
     def spy(inputs, *args, **kw):
         seen.update(kw, takeoff_sigma=set(inputs.observations["takeoff_sigma"]))
+        seen["depth_error"] = inputs.events["depth_error"].tolist()
         return []
 
     monkeypatch.setattr(mod, "_run", spy)
-    cat = to_obspy(dataset.catalog)[:1]
-    for arrival in cat[0].preferred_origin().arrivals:
-        arrival.takeoff_angle_errors.uncertainty = None
+    cat = to_obspy(dataset.catalog)[:2]
+    for event, error in zip(cat, (None, 300.0), strict=True):
+        origin = event.preferred_origin()
+        origin.depth_errors.uncertainty = error
+        for arrival in origin.arrivals:
+            arrival.takeoff_angle_errors.uncertainty = error and 3.0
     reference(cat)
     # max_station_distance in HASH's km
     assert seen["control"] == "7 80 50 4.0 9 500 0.2 110.0 40.0 0.2"
     assert (seen["sp_noise"], seen["azimuth_uncertainty"]) == (0.4, 3.0)
-    assert seen["depth_uncertainty"] == 2500.0
-    assert seen["takeoff_sigma"] == {6.0}
+    # The uncertainties too: the catalog's own, and values for missing ones.
+    assert seen["takeoff_sigma"] == {10.0, 3.0}
+    assert seen["depth_error"] == [1000.0, 300.0]
+    reference(cat, takeoff_uncertainty=7.0, depth_uncertainty=2000.0)
+    assert seen["takeoff_sigma"] == {7.0}
+    assert seen["depth_error"] == [2000.0, 2000.0]
     with pytest.raises(ValueError, match="whole degrees"):
         reference(cat, max_azimuthal_gap=80.5)
 

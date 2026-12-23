@@ -499,3 +499,20 @@ papers = ["herrmann2013cps", "bouchon1981", "wang1980"]
 selftest = ["Green's functions"]
 oracle_tests = ["greens"]
 benchmarks = []
+
+[specfem2d]
+name = "SPECFEM2D"
+does = "waves in a vertical section through layered ground, by spectral elements"
+task = "Synthetics"
+package = "seis.simulate.specfem2d"
+import = "import seis.simulate.specfem2d as sf2"
+functions = ["section", "mesh", "source", "cable", "simulate"]
+crates = ["seis-specfem2d"]
+about = "specfem2d"
+original = "SPECFEM2D 8.1.0 (Komatitsch, Tromp and others)"
+licence = "GPL-3.0-or-later"
+oracle = "`cmake/specfem2d` (Fortran, downloaded from GitHub): SPECFEM2D 8.1.0 in double precision; the exact motion of a half-space (Lamb's and Garvin's problems)"
+papers = ["komatitsch1998", "komatitsch1999", "stacey1988"]
+selftest = ["waves in a section"]
+oracle_tests = ["specfem2d"]
+benchmarks = ["specfem2d"]

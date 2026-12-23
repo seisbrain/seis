@@ -16,7 +16,7 @@ Two layers:
   `write_greens()`.
 - **Format modules** read and write each format losslessly:
   `seis.io.table` (CSV, Parquet), `seis.io.stationxml`, `seis.io.quakeml`
-  (QuakeML as frozen ObsPy catalogs) and `seis.io.grid` (NonLinLoc grid
+  (QuakeML as ObsPy catalogs) and `seis.io.grid` (NonLinLoc grid
   files). NetCDF and zarr hold a grid whole, so they have no functions of
   their own.
 

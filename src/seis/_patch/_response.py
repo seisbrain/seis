@@ -212,13 +212,9 @@ def _made(patch, change, kind: str, step: str, call: str, dtype: str = "float64"
 
 class _Responses:
     """The responses of channels: for each the place of its inventory in
-    `inventories` (``which``) and its row there (``rows``). The first match is
-    used, of the first inventory with one; `warn()` names those with more, and
-    those with another before their last sample. Whatever the order of the
-    inventories, an epoch that ends as the record starts counts where no other
-    contains the start, then one whose station or network is closed where no
-    other is open in full, then one whose station or network ends as the record
-    starts where that of no other goes on."""
+    `inventories` (``which``) and its row there (``rows``). The first listed
+    epoch with a response that holds the start of the record is used; `warn()`
+    names those with more, and those with another before their last sample."""
 
     def __init__(self, channels: list[Channel], inventory):
         from seis.inventory._diagnostics import every
@@ -226,16 +222,11 @@ class _Responses:
 
         ids, starts = [c.id for c in channels], [c.start for c in channels]
         self.channels, self.inventories = channels, inventories(inventory, ids)
-        none = np.empty(0, dtype=np.int64)
-        found = [(none, none, none, *[none.astype(bool)] * 3)]
+        found = [(np.empty(0, dtype=np.int64),) * 3]
         for k, inv in enumerate(self.inventories):
-            rows, of, whole, ends, above = inv._responses(ids, starts)
-            found.append((np.full(len(rows), k), rows, of, ~ends, whole, ~above))
-        which, rows, of, *rules = map(np.concatenate, zip(*found, strict=True))
-        use = np.ones(len(of), dtype=bool)
-        for rule in rules:
-            use &= rule | ~np.isin(of, of[use & rule])
-        which, rows, of = which[use], rows[use], of[use]
+            rows, of = inv._responses(ids, starts)
+            found.append((np.full(len(rows), k), rows, of))
+        which, rows, of = map(np.concatenate, zip(*found, strict=True))
         matches = np.bincount(of, minlength=len(ids))
         self._several = [ids[k] for k in np.flatnonzero(matches > 1)]
         # (each channel without one, at the start of its first record)

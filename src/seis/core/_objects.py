@@ -1178,10 +1178,9 @@ class Converter:
             comments = out.__dict__["comments"]
             tagged, values = _comment_fields([c.text for c in comments], table)
             if values:
-                # (A new list: the copy's is frozen, and may be shared.)
-                out.__dict__["comments"] = type(comments)(
+                out.__dict__["comments"] = [
                     c for c, x in zip(comments, tagged, strict=True) if not x
-                )
+                ]
                 _fill(own, values)
         for name, value in own.items():
             if not _missing(value):
@@ -1191,7 +1190,7 @@ class Converter:
         t = type(v)
         if t in _PLAIN:
             return v
-        if isinstance(v, list | tuple):  # (a frozen object's lists too)
+        if isinstance(v, list | tuple):
             rids = None
             if v and "resource_id" in getattr(v[0], "__dict__", ()):
                 rids = child_ids(v, parent, _snake(type(v[0]).__name__))
@@ -1265,10 +1264,9 @@ def catalog_attributes(catalog, k) -> dict:
 
 def updated(obj, updates: dict):
     """
-    A shallow copy of ``obj`` (ObsPy or pydantic) with the attributes
-    ``updates``, sharing every other attribute; ``obj`` is not changed. An
-    ObsPy copy gets its own resource id object, bound to it, and a new
-    resource id is bound to its object.
+    ``obj`` with the attributes ``updates``: of a pydantic object a shallow
+    copy, sharing every other attribute; an ObsPy object itself, as outputs
+    hold copies of their own. A new ObsPy resource id is bound to its object.
     """
     if hasattr(type(obj), "model_fields"):  # pydantic
         return _model(
@@ -1297,12 +1295,11 @@ def own_lists(obj, updates: dict | None = None) -> dict[str, list]:
 def with_ids(event, key: str, k) -> dict:
     """
     The child lists of an event that hold objects without a resource id
-    (or origins with arrivals without one), with those objects replaced by
-    copies that carry the ids the tables gave them, so that outputs can
-    refer to them; an event without an id also takes its id of the tables
-    (``resource_id``). The event and its objects are not changed. An
-    object shared by events gets a copy in each, carrying the id of that
-    event's tables (``.../e/pick/0``, ``.../f/pick/0``).
+    (or origins with arrivals without one), with those objects `updated()` to
+    carry the ids the tables gave them, so that outputs can refer to them; an
+    event without an id also takes its id of the tables (``resource_id``). An
+    object shared by events carries in each the id of that event's tables
+    (``.../e/pick/0``, ``.../f/pick/0``).
     """
 
     def has_id(o) -> bool:
@@ -1343,10 +1340,7 @@ def with_ids(event, key: str, k) -> dict:
 def lacks_ids(event) -> bool:
     """
     Whether an object of ``event`` (or an arrival of its origins) has no
-    resource id, so that `with_ids()` gives it one: by copying it
-    (or, for arrivals, the origin holding them, which keeps its id), so
-    that references to the objects of the event may need binding to the
-    copies.
+    resource id, so that `with_ids()` gives it one.
     """
     d = event.__dict__
     for attr in _ID_LISTS:

@@ -4,7 +4,7 @@ title: "Key concepts"
 
 ::: {.callout-tip title="In short"}
 - **Units:** SI base units everywhere (m, s, m/s), angles in degrees; [Names and units](#names-and-units).
-- **Results:** no function changes its input, and the catalogs seis returns are immutable: `replace` makes changed copies; [Results](#results).
+- **Results:** no function changes its input, and an ObsPy catalog that seis returns is yours to change; [Results](#results).
 - **Three layers:** `<verb>` takes catalogs or event tables, `<verb>_tables` DataFrames, `<verb>_arrays` numpy arrays; [Events and picks](#events-and-picks).
 - **Imports:** one short alias per module, the same in every example; [Import aliases](#import-aliases).
 - **Files:** `seis.io` reads and writes data files; waveforms with `seis.spool`, inventories with `seis.read_inventory`; [Files and formats](io.qmd).
@@ -16,10 +16,10 @@ What every program takes and returns, in which units. The location, relocation a
 |---|---|
 | Associate | `octo.associate(picks, stations, model)`: a pick table, not a catalog |
 | Locate | `hypo.locate(catalog, stations, model)`, `nll.locate(catalog, stations, model)` |
-| Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.ph2dt_differential_times` (pair selection) |
+| Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.ph2dt_differential_times` (pair selection); GrowClust needs `fill_cc=1.0` with these, which have no correlations |
 | Find a velocity model | `locate.invert_velocity_model(catalog, stations, model)`: a model to start from; returns the new model, the station delays, the catalog relocated and a table of the fit |
 | Mechanisms | `hash.focal_mechanisms(catalog, stations, velocity_models)`: one model or several |
-| Moment tensors | `isola.moment_tensors(catalog, stations, velocity_model, waveforms, freqmin=..., freqmax=...)`: a 1D model (or None and `store=`) and records |
+| Moment tensors | `isola.moment_tensors(catalog, stations, velocity_model, waveforms, freqmin=..., freqmax=..., window_length=...)`: a 1D model (or None and `store=`) and records |
 | Stress | `satsi.stress_tensor(catalog)`: focal mechanisms only; returns a dict and a DataFrame, not a catalog |
 | Stress of many groups | `satsi.stress_field(catalog, horizontal_spacing=5_000)`: focal mechanisms, with locations for a grid; returns three DataFrames |
 | Pick | `pick.filterpicker(waveforms)` and the other pickers: waveforms only |
@@ -27,7 +27,7 @@ What every program takes and returns, in which units. The location, relocation a
 ## Events and picks
 
 - **In:** an ObsPy `Catalog` or `Event` [@beyreuther2010], a pydantic catalog (`core.to_pydantic`'s, or [obsplus](https://niosh-mining.github.io/obsplus/)'s), or [event tables](#event-tables).
-- **Out:** the same kind (event tables for Octo's pick-table input); `core.to_catalog`, `core.to_pydantic` and `core.to_tables` convert between kinds. ObsPy catalogs come back immutable ([Results](#results)). Convert the input rather than the result to get tables of a pydantic catalog: pydantic times hold microseconds, so `hypo.locate(core.to_tables(cat), ...)` keeps nanosecond times that `core.to_tables(hypo.locate(cat, ...))` rounds.
+- **Out:** the same kind (event tables for Octo's pick-table input); `core.to_catalog`, `core.to_pydantic` and `core.to_tables` convert between kinds. Convert the input rather than the result to get tables of a pydantic catalog: pydantic times hold microseconds, so `hypo.locate(core.to_tables(cat), ...)` keeps nanosecond times that `core.to_tables(hypo.locate(cat, ...))` rounds.
 - **Tables:** the catalog functions take event tables directly. A few programs also have a `_tables` form for a standalone DataFrame interface, where the natural input is a table that is not a catalog:
 
   | Function | Takes | Returns |
@@ -42,18 +42,18 @@ What every program takes and returns, in which units. The location, relocation a
 
 ## Waveforms
 
-A `seis.Patch` is the channels of one record over time, as an array with labelled dimensions; a `seis.Spool` holds many patches, from files or memory. `seis.spool("day.mseed")` opens a file. Every function of waveforms takes a patch, a spool, the path of a file or an ObsPy stream (anything `seis.spool()` reads), with the same values for the same records. A gap separates two patches. The rows of a patch are labelled by their ids (`seed_id`, such as `IU.ANMO.00.BHZ`), and the codes are named as in the tables of seis: `spool.select(channel="*Z")`. [Process waveforms](waveform.qmd) and [Work with patches](patch.qmd).
+A `seis.Patch` is the channels of one record over time, as an array with labelled dimensions; a `seis.Spool` holds many patches, from files or memory. `seis.spool("day.mseed")` opens a file. Every function of waveforms takes a patch, a spool, the path of a file or an ObsPy stream (anything `seis.spool()` reads), with the same values for the same records. A gap separates two patches. Where records of a channel overlap, the functions that measure around a pick use the first listed that holds their whole window without a missing sample, else the first that holds the pick; to join records that overlap, call `spool.chunk(time=None)` first. The rows of a patch are labelled by their ids (`seed_id`, such as `IU.ANMO.00.BHZ`), and the codes are named as in the tables of seis: `spool.select(channel="*Z")`. [Process waveforms](waveform.qmd) and [Work with patches](patch.qmd).
 
 ## Stations
 
-An inventory (`seis.Inventory` or `obspy.Inventory`), or a DataFrame with `network`, `station`, `latitude`, `longitude` and `elevation` (m), optionally `location`, `channel`, `depth` (burial depth, m) and the epoch's `start_date` and `end_date`. Picks at unknown stations are left out with a `MissingStationWarning`; a station without an elevation is taken at sea level, with a `MissingElevationWarning`.
+An inventory (`seis.Inventory` or `obspy.Inventory`), or a DataFrame with `network`, `station`, `latitude`, `longitude` and `elevation` (m), optionally `location`, `channel`, `depth` (burial depth, m) and the epoch's `start_date` and `end_date`. Picks at unknown stations are left out with a `MissingStationWarning`; a station without an elevation is taken at sea level, with an `AdjustedWarning`.
 
-Every program finds a pick's receiver with the same rule (`seis.core.stations.StationLookup`):
+Every program finds a pick's receiver with the same rule (`seis.core.stations.StationLookup`): a pick is at the first listed channel that fits its codes and is open at its time; if none fits, at the first listed channel of its station that is open then, else at the first listed.
 
-- **Match:** the pick's channel (network, station, location, channel), else its location (a SeisBench pick names no channel), else its station. The pick keeps its own codes.
-- **Epochs:** of a channel with several epochs, the one containing the pick's time.
-- **Conflicts:** candidates at different positions (more than 1 m apart) match nothing, with a `StationPositionWarning`: give channel codes, pick times or an inventory of one epoch. The exception is a channel listed twice with the same epoch start: the first row listed is kept, with a `StationPositionWarning` where the rows' positions differ, so the order of the rows decides.
-- **Elevation:** the receiver is at the station elevation less the channel's burial depth (`seis.core.stations.receiver_elevation`), in every program that uses elevations (HASH's takeoff tables are for receivers at the surface, as in HASH; Octo's PyOcto-compatible classes take your station table as PyOcto does). GrowClust has one position per station, the first listed channel's; HypoDD one per station, its first pick's receiver (with a differential time table, its first row's), so it also uses data whose candidates are at different positions, at the station's first listed channel with coordinates, with a `StationPositionWarning`; NonLinLoc and Octo one per location, its first pick's receiver. Each warns when the channels or epochs of one differ.
+- **Codes:** a pick's empty location or channel code fits every one, and `HH`, as a pick of a deep-learning model names its instrument, fits `HHZ`; a channel with exactly the pick's codes comes first. The pick keeps its own codes.
+- **Several positions:** an `AdjustedWarning` names the stations whose sensors are more than 1 m apart and whose picks do not say which one they are of. Give codes and times to the picks, or leave the other sensors out of the stations.
+- **One position per station:** GrowClust, HypoDD, Octo, REAL and `seis.locate.invert_velocity_model` take that of the station's first listed channel, with an `AdjustedWarning` where others are elsewhere. For a station that was moved, give an inventory of the time of your data. NonLinLoc has one position per location code, that of the receiver of its first pick.
+- **Elevation:** the receiver is at the station elevation less the channel's burial depth (`seis.core.stations.receiver_elevation`), in every program that uses elevations (HASH's takeoff tables are for receivers at the surface, as in HASH; Octo's PyOcto-compatible classes take your station table as PyOcto does).
 
 ## Velocity models and grids
 
@@ -96,6 +96,7 @@ Evenly sampled grids are [patches](patch.qmd) in a map projection (`seis.core.pr
 | `locate.invert_velocity_model` | yes (to start from) | no | no |
 | HASH | yes | no | no |
 | ISOLA | yes (or a `seis.greens` store) | no | no |
+| SPECFEM2D | yes, with densities | no | no |
 
 : Velocity models by program {tbl-colwidths="[25,20,25,30]"}
 
@@ -142,37 +143,20 @@ Every program returns the kind it was given, whatever its options, and never cha
 
 What is guaranteed, and what is not:
 
-- **Guaranteed:** no function or method changes its input: results are new objects (a converter given the kind it returns, such as `core.to_tables` of event tables, returns its input). The samples and labels of patches are read-only, and every method returns a new patch or spool. ObsPy catalogs seis returns are immutable too (below).
+- **Guaranteed:** no function or method changes its input: results are new objects (a converter given the kind it returns, such as `core.to_tables` of event tables, returns its input). The samples and labels of patches are read-only, and every method returns a new patch or spool.
+- **ObsPy catalogs:** the catalog you get is yours to change, and shares nothing with the input. Tables made from a catalog hold what it was then: after an edit, make them again with `core.to_tables(cat)`. For large catalogs use event tables, which are smaller and faster.
 - **Event tables:** they are immutable. A table is a fresh copy on every access (`tables.picks`), so editing it with pandas (`.loc`, new columns) leaves the tables as they were. To keep an edit, `tables = tables.replace(picks=picks)` gives new tables with the edited table, normalized and checked as the constructor does. The other tables stay as they were, except where the links need a change: an event left out leaves every table, and `preferred` follows the events table. Assigning a table (`tables.picks = picks`) raises `AttributeError`.
-- **Not locked:** pydantic catalogs, ObsPy's inventories (a `seis.Inventory` never changes), and the array a patch was made from, which the patch reads where it lies. A pydantic result shares its unchanged parts (picks, earlier origins) with the input, so copy before editing those (`copy.deepcopy(catalog)`; a pydantic catalog's `copy()` is shallow).
-
-::: {.callout-important}
-## Catalogs are immutable
-
-Every ObsPy catalog seis returns is immutable: a program's result and `core.to_catalog` of any catalog or event tables. Setting an attribute (`pick.time = t`) or changing a list (`event.picks.append(p)`) raises `TypeError`, at any depth: events, picks, origins, arrivals, their errors, waveform ids, comments and `extra`. `replace(**changes)` returns a new object with the changes and shares everything else; `catalog.substitute(old, new)` returns a new catalog with one object swapped for another wherever it is. Since nothing can change, a result shares the input's unchanged objects (picks, earlier origins) without copying, and so does a replaced object. Nothing else differs: ObsPy's methods (`write`, `filter`, slicing, `count`), pickling, `copy` and obsplus's `events_to_df` and `picks_to_df` work as before.
+- **With care:** a patch reads the array it was made from where it lies, so don't change that array. A pydantic result shares its unchanged parts (picks, earlier origins) with the input, so copy before editing those (`copy.deepcopy(catalog)`; a pydantic catalog's `copy()` is shallow).
 
 ```{python}
 from seis import core, examples
 
 ex = examples.load()
 cat = core.to_catalog(ex.catalog)
-first = cat[0].picks[0]
-later = first.replace(time=first.time + 0.1)  # a new pick; `first` is unchanged
-new = cat.substitute(first, later)  # a new catalog sharing the rest
-new = new.replace(events=[e for e in new if len(e.picks) >= 8])
-print(new[0].picks[0].time - cat[0].picks[0].time, len(new))
+cat[0].picks[0].time += 0.1
+cat.events = [event for event in cat if len(event.picks) >= 8]
+print(core.to_tables(cat).picks["time"][0] - ex.catalog.picks["time"][0], len(cat))
 ```
-
-| ObsPy | seis |
-|---|---|
-| `pick.time += 0.1` | `pick = pick.replace(time=pick.time + 0.1)` |
-| `event.picks.append(p)` | `event = event.replace(picks=[*event.picks, p])` |
-| `cat[0] = event`, `del cat[0]` | `cat = cat.substitute(cat[0], event)`, `cat = cat[1:]` |
-| `cat.append(event)`, `cat.extend(events)` | `cat = cat.append(event)`: a new catalog |
-| editing a catalog in place | `plain = core.to_obspy(cat)`: an ordinary, editable copy |
-
-Replacing a pick or an origin within an event (`event.replace(picks=...)`) keeps the event's references right: arrivals refer to the new picks, the preferred ids to the new objects. Hand code that edits events in place, such as obsplus's `Catalog.model_validate`, an ordinary copy (`core.to_obspy(cat)`); `core.to_pydantic(cat)` converts without one.
-:::
 
 ## Event tables
 
@@ -239,6 +223,7 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 | `from seis import source` | source parameters and magnitudes |
 | `from seis import catalog` | completeness magnitudes and b-values, declustering, the ETAS model, and planes of events |
 | `from seis import greens` | stores of Green's functions and synthetic seismograms; `greens.qseis`, the reflectivity method for layered models; `greens.hspec96`, wavenumber integration for layered models |
+| `import seis.simulate.specfem2d as sf2` | waves in a vertical section through layered ground, by spectral elements |
 
 : {.table-stack}
 

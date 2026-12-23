@@ -15,7 +15,7 @@ import seis
 from seis import source
 from seis.core import _lanes
 from seis.core import tables as T
-from seis.warnings import ClippedWarning, MissingWaveformWarning
+from seis.warnings import MissingWaveformWarning
 
 NEW = ["resource_id", "creation_time", "amplitude_id", "magnitude_id"]
 
@@ -78,7 +78,7 @@ FUNCTIONS = {
 
 
 @pytest.mark.parametrize("name", FUNCTIONS)
-@pytest.mark.filterwarnings("ignore::seis.warnings.SpectrumSkippedWarning")
+@pytest.mark.filterwarnings("ignore::seis.warnings.MissingWaveformWarning")
 class TestSameValues:
     def check(self, name, waveforms, stream):
         got, want = FUNCTIONS[name](waveforms), FUNCTIONS[name](stream)
@@ -132,25 +132,6 @@ class TestWoodAnderson:
             wa.transpose("seed_id", "time").data, [tr.data for tr in want.to_obspy()]
         )
 
-    def test_clipped_channels(self):
-        """They are left out; the others stay, if any."""
-        patch = self.patch()
-        low = 0.02 * np.abs(patch.data).max(axis=1, keepdims=True)
-        held = np.clip(patch.data, -low, low)
-        one = patch.data.copy()
-        one[1] = held[1]
-        with pytest.warns(ClippedWarning, match="1 record"):
-            wa = source.wood_anderson(with_data(patch, one))
-        assert wa.get_array("channel").to_pylist() == ["HHZ", "HHE"]
-        np.testing.assert_array_equal(wa.data, source.wood_anderson(patch).data[[0, 2]])
-        every = with_data(patch, held)
-        with pytest.warns(ClippedWarning, match="3 record"):
-            wa = source.wood_anderson(every)
-        assert wa.shape == (0, patch.shape[1])
-        with pytest.warns(ClippedWarning, match="3 record"):
-            assert len(source.wood_anderson([every, every])) == 0
-        assert source.wood_anderson(every, clip_samples=0).shape == patch.shape
-
     def test_spool(self):
         assert isinstance(source.wood_anderson(three_rows()), seis.Spool)
 
@@ -177,11 +158,6 @@ def test_rows_of_the_same_codes():
             ValueError, match=r"several channels .* codes XX\.S000\.\.HHN"
         ):
             FUNCTIONS[name](two)
-    # nor whose record gives the extremes that a window is judged by
-    far = [restated(tr, starttime=tr.stats.starttime - 9000) for tr in (n, n)]
-    far = seis.Patch.from_obspy(obspy.Stream([far[0], far[1].normalize()]))
-    with pytest.raises(ValueError, match=r"several channels .* codes XX\.S000\.\.HHN"):
-        spectra([far, *seis.spool(dataset().stream)])
     # channels that are not asked for do not matter
     two = waveforms(z, restated(n, channel="HHZ"), e)
     for name in ("horizontal_peaks", "local_magnitudes"):

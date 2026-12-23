@@ -165,7 +165,7 @@ CALLS: dict[str, tuple[Callable[[], list], Callable[[Any, seis.Spool], Any]]] = 
     ),
     "waveform.stretching": of_pair(**BAND),
     "waveform.mwcs": of_pair(**BAND, window_length=10.0),
-    "waveform.wcc": of_pair(**LAGS, window_length=10.0),
+    "waveform.wcc": of_pair(**LAGS, window_length=10.0, max_dvv=0.01),
     "waveform.dtw": of_pair(**LAGS),
     "waveform.reject_windows": of_records(),
     "waveform.stack": (

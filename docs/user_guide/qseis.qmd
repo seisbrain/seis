@@ -33,7 +33,7 @@ store = greens.qseis.compute(
 store.index[["distance_min", "distance_max", "time_step", "max_frequency"]]
 ```
 
-The traces are displacement for a step source, as point samples of a zero-phase response that is flat to `max_frequency` (half the Nyquist frequency by default; each block records it) and tapered to zero at twice it by a half-cosine, as `greens.hspec96` defines it. A sampling rate of four times `max_frequency` is enough: nothing rings at the Nyquist frequency. Each trace starts `lead` seconds before its first P arrival (`greens.qseis.p_times`, the direct wave or a head wave, whichever comes first), the same lead for every block (stores join only with equal leads). The band-limited response rings before each arrival, and a trace loses what rings before its first sample, so the lead is four periods of the lowest `max_frequency` by default and at least one. Depths are measured below the model's first top.
+The traces are displacement for a step source, as point samples of a zero-phase response that is flat to `max_frequency` (half the Nyquist frequency by default; each block records it) and tapered to zero at twice it by a half-cosine, as `greens.hspec96` defines it. A sampling rate of four times `max_frequency` is enough: nothing rings at the Nyquist frequency. Each trace starts `lead` seconds before its first P arrival (`greens.qseis.p_times`, the direct wave or a head wave, whichever comes first), the same lead for every block (stores join only with equal leads). The band-limited response rings before each arrival, and a trace loses what rings before its first sample, so the lead is four periods of the lowest `max_frequency` by default and at least one. By default the traces end 1.25 times the time that the slowest wave takes over the largest distance after the first P arrival; a `duration` counts from the start of the trace, so it must be longer than `lead`. Depths are measured below the model's first top.
 
 ```{python}
 #| fig-cap: "The vertical strike-slip basis trace (ZSS) at three distances, source at 8 km"
@@ -55,7 +55,7 @@ ax.legend();
 
 | Keyword | Meaning |
 |---|---|
-| `sampling_rate`, `duration` | Hz and s; scalars, functions of distance or `(from_distance, value)` rows, one block per pair of values |
+| `sampling_rate`, `duration` | Hz and s (from the start of each trace); scalars, functions of distance or `(from_distance, value)` rows, one block per pair of values |
 | `max_frequency` | top of the flat band (Hz, at most half the Nyquist frequency, the default); tapered to zero at twice it |
 | `lead` | seconds from each trace's first sample to its first P arrival; four periods of the lowest `max_frequency` by default, at least one |
 | `wavenumber_sampling` | by default the wavenumber step follows the windows, so traces converge for any duration; a number fixes it relative to the largest source-receiver distance, as QSEIS does (its usual 2.5 errs by up to 20 % in the force traces at the largest distance, and any fixed value grows worse in long windows) |

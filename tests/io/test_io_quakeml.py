@@ -1,8 +1,8 @@
 """
 seis's QuakeML reader and writer (`seis.io.quakeml`) against ObsPy's: the
-catalogs, warnings and errors of ObsPy's reader on every QuakeML file of
-ObsPy's own tests, the text of its writer, the event tables of both
-paths, and fuzzing of the bindings.
+catalogs and errors of ObsPy's reader on every QuakeML file of ObsPy's own
+tests, the text of its writer, the event tables of both paths, and fuzzing of
+the bindings.
 """
 
 from __future__ import annotations
@@ -27,8 +27,9 @@ from seis._seis import quakeml as _q
 
 import seis.io as sio
 from seis import core
-from seis.core import _frozen, to_obspy, to_tables
+from seis.core import to_obspy, to_tables
 from seis.io import quakeml
+from seis.warnings import AdjustedWarning
 
 DATA = Path(obspy.__file__).parent / "io" / "quakeml" / "tests" / "data"
 FILES = sorted(DATA.glob("*.xml"))
@@ -95,44 +96,22 @@ def differences(a, b, path="catalog", out=None) -> list[str]:
     return out
 
 
-def obspy_read(source):
-    """ObsPy's catalog (frozen), its warnings, or its error."""
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        try:
-            got = _frozen.freeze(obspy.read_events(source, "QUAKEML"))
-        except Exception as e:
-            got = e
-    return got, [(x.category, str(x.message)) for x in w]
-
-
-def seis_read(source):
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        try:
-            got = quakeml.read_quakeml(source)
-        except Exception as e:
-            got = e
-    return got, [(x.category, str(x.message)) for x in w]
-
-
 def assert_reads_as_obspy(data: bytes) -> None:
-    theirs, their_warnings = obspy_read(io.BytesIO(data))
-    ours, our_warnings = seis_read(data)
-    if isinstance(theirs, Exception):
-        assert isinstance(ours, ValueError), (theirs, ours)
-    else:
-        assert not isinstance(ours, Exception), ours
-        assert differences(ours, theirs) == []
-    assert our_warnings == their_warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            # (which leaves out an event of a type that is not QuakeML's)
+            good = data.replace(b"<type>quarry</type>", b"")
+            theirs = obspy.read_events(io.BytesIO(good), "QUAKEML")
+        except Exception:
+            with pytest.raises(ValueError):
+                quakeml.read_quakeml(data)
+            return
+        assert differences(quakeml.read_quakeml(data), theirs) == []
 
 
 def obspy_text(cat) -> bytes:
-    """ObsPy's QuakeML of a catalog (of an ordinary copy of a frozen one,
-    whose namespaces are a dict again, as ObsPy's reader gives them)."""
-    if _frozen.is_frozen(cat):
-        cat = _frozen.thaw(cat)
-        cat.nsmap = dict(cat.nsmap)
+    """ObsPy's QuakeML of a catalog."""
     buf = io.BytesIO()
     cat.write(buf, "QUAKEML")
     return buf.getvalue()
@@ -152,16 +131,13 @@ class TestObsPyFiles:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             cat = obspy.read_events(path, "QUAKEML")
-            ours = quakeml.quakeml_bytes(cat)
-            assert ours == obspy_text(cat)
-            # A frozen catalog (seis's) writes the same.
-            assert quakeml.quakeml_bytes(_frozen.freeze(cat)) == ours
+            assert quakeml.quakeml_bytes(cat) == obspy_text(cat)
 
     def test_tables_without_objects(self, path):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             direct = sio.read_events(path, format="quakeml")
-            via = to_tables(quakeml.read_quakeml(path), need_origin=False)
+            via = to_tables(quakeml.read_quakeml(path))
         tables_equal(direct, via)
 
 
@@ -258,7 +234,7 @@ class TestTablesAndPydantic:
         tables = sio.read_events(data, format="quakeml")
         assert tables.focal_mechanisms["moment_tensor"].tolist() == [()]
         assert b"momentTensor" not in quakeml.quakeml_bytes(tables)
-        via = to_tables(quakeml.read_quakeml(data), need_origin=False)
+        via = to_tables(quakeml.read_quakeml(data))
         for name, table in tables.as_dict().items():
             pd.testing.assert_frame_equal(via.as_dict()[name], table)
 
@@ -314,39 +290,51 @@ def test_round_trips_with_obspy(tmp_path, synthetic):
     quakeml.write_quakeml(cat, path)
     assert path.read_bytes() == obspy_text(cat)
     back = obspy.read_events(path)
-    assert differences(_frozen.freeze(back), quakeml.read_quakeml(path)) == []
+    assert differences(back, quakeml.read_quakeml(path)) == []
     tables = sio.read_events(path)
     quakeml.write_quakeml(tables, tmp_path / "t.xml.gz")
     tables_equal(sio.read_events(tmp_path / "t.xml.gz"), tables)
 
 
-def test_sources_and_legacy_obspy(tmp_path):
+def test_sources():
     data = (DATA / "usgs_event.xml").read_bytes()
-    with pytest.warns(UserWarning, match="does not comply"):
+    with pytest.warns(AdjustedWarning, match="type 'quarry' of event"):
         base = quakeml.read_quakeml(data)
     for source in (io.BytesIO(data), gzip.compress(data)):
-        with pytest.warns(UserWarning, match="does not comply"):
+        with pytest.warns(AdjustedWarning):
             assert differences(quakeml.read_quakeml(source), base) == []
-    with pytest.warns(UserWarning, match="does not comply"):
+    with pytest.warns(AdjustedWarning):
         assert differences(quakeml.read_quakeml(text=data.decode()), base) == []
-    with pytest.warns(UserWarning, match="does not comply"):
-        legacy = quakeml.read_quakeml(data, legacy_obspy=True)
-    assert differences(legacy, base) == []
-    with pytest.warns(UserWarning, match="does not comply"):
-        tables = sio.read_events(data, format="quakeml", legacy_obspy=True)
-    with pytest.warns(UserWarning, match="does not comply"):
-        tables_equal(tables, sio.read_events(data, format="quakeml"))
-    buf = io.BytesIO()
-    sio.write_events(base, buf, format="quakeml", legacy_obspy=True)
-    assert (
-        differences(
-            quakeml.read_quakeml(buf.getvalue()),
-            quakeml.read_quakeml(quakeml.quakeml_bytes(base)),
-        )
-        == []
-    )
     with pytest.raises(TypeError):
         sio.read_events(data, format="quakeml", bogus=1)
+
+
+def test_values_the_format_does_not_allow():
+    """They are missing, and one warning names them with what holds them."""
+    data = doc(
+        '<event publicID="e"><type>quarry</type><origin publicID="o"><time><value>'
+        "bad</value></time><latitude><value>35,1</value><uncertainty>x</uncertainty>"
+        "</latitude><longitude><value>7.5</value></longitude><depth><value>inf"
+        "</value></depth><evaluationMode>no</evaluationMode><quality>"
+        "<usedPhaseCount>1.5</usedPhaseCount></quality><arrival><phase>P</phase>"
+        "<timeWeight>1,5</timeWeight></arrival></origin>"
+        '<amplitude publicID="a"><snr>x</snr></amplitude><focalMechanism '
+        'publicID="f"><nodalPlanes preferredPlane="x"/></focalMechanism></event>'
+    ).encode()
+    for read in (quakeml.read_quakeml, sio.read_events):
+        with pytest.warns(AdjustedWarning) as caught:
+            got = read(data)
+        assert [str(w.message) for w in caught] == [
+            "10 value(s) are not what the file format allows and are read as "
+            "missing: type 'quarry' of event e, time 'bad' of origin o, latitude "
+            "'35,1' of origin o, latitude uncertainty 'x' of origin o, depth 'inf' of "
+            "origin o, quality usedPhaseCount '1.5' of origin o, evaluationMode 'no' "
+            "of origin o, arrival timeWeight '1,5' of origin o, snr 'x' of amplitude "
+            "a, nodalPlanes preferredPlane 'x' of focalMechanism f"
+        ]
+        assert caught[0].filename == __file__
+    (origin,) = got.origins.itertuples()
+    assert np.isnan(origin.latitude) and origin.longitude == 7.5
 
 
 def test_documents_left_to_obspy():
@@ -382,31 +370,23 @@ def test_other_quakeml_versions_as_obspy():
 @pytest.mark.parametrize(
     "events",
     [
-        # Conversions ObsPy warns about, and drops.
+        # Values that are missing in both.
         '<event publicID="e"><origin publicID="o"><time><value>bad</value></time>'
         "<latitude><value>x</value></latitude><evaluationMode>no</evaluationMode>"
         "<quality><usedPhaseCount>1.5</usedPhaseCount></quality></origin></event>",
         '<event publicID="e"><type>quarry</type></event><event publicID="f"/>',
-        # Values Python converts that the Rust reader does not decide.
+        # Numbers and times of other forms.
         '<event publicID="e"><origin publicID="o"><time><value>'
         "2020-01-01T00:00:00.123456789Z</value></time><latitude><value> 1_0 "
-        "</value></latitude><longitude><value>\uff11.\uff15</value></longitude>"
-        "</origin><pick><time><value>2500-01-01T00:00:00Z</value></time></pick>"
+        "</value></latitude></origin><pick><time><value>2500-01-01T00:00:00Z</value></time></pick>"
         "</event>",
         '<event publicID="e"><focalMechanism publicID="f"><nodalPlanes '
         'preferredPlane="x"><nodalPlane1><strike><value>1</value></strike>'
         '</nodalPlane1></nodalPlanes></focalMechanism><focalMechanism publicID="g">'
-        '<nodalPlanes preferredPlane="99999999999999999999"><nodalPlane1>'
-        "<strike><value>1</value></strike></nodalPlane1></nodalPlanes></focalMechanism>"
-        '<focalMechanism publicID="h"><nodalPlanes preferredPlane="\u00e9">'
+        '<nodalPlanes preferredPlane="\u00e9">'
         "<nodalPlane1><strike><value>1</value></strike></nodalPlane1></nodalPlanes>"
         "</focalMechanism></event>",
-        # Errors ObsPy raises.
-        '<event publicID="e"><origin publicID="o"><depth><value>nan</value></depth>'
-        "</origin></event>",
-        '<event publicID="e"><amplitude publicID="a"><snr>x</snr></amplitude></event>',
-        '<event publicID="e"><amplitude publicID="a"><snr>inf</snr></amplitude>'
-        "</event>",
+        # An error in both.
         '<event publicID="e"><creationInfo/><creationInfo/></event>',
         # extra: nested, attributes, names repeated.
         '<x:c>1</x:c><event publicID="e" x:a="1"><x:n><x:m k="v">1</x:m><x:m>2</x:m>'
@@ -424,7 +404,7 @@ def test_reads_as_obspy_in_odd_cases(events):
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            via = to_tables(quakeml.read_quakeml(data), need_origin=False)
+            via = to_tables(quakeml.read_quakeml(data))
     except ValueError:
         with pytest.raises(ValueError), warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -455,7 +435,8 @@ def test_tables_of_unusual_catalogs():
         "<timeWindow><begin>0</begin><end>1</end><reference>bad</reference>"
         "</timeWindow></amplitude>"
         '<focalMechanism><momentTensor publicID="m"><scalarMoment><value>1</value>'
-        '</scalarMoment></momentTensor><waveformID networkCode="N"/>'
+        "</scalarMoment><creationInfo><creationTime>1500-01-01T00:00:00.1234567Z"
+        '</creationTime></creationInfo></momentTensor><waveformID networkCode="N"/>'
         "<principalAxes><tAxis><azimuth><value>1</value></azimuth></tAxis>"
         "</principalAxes><s:quality>A</s:quality></focalMechanism>"
         "<magnitude><mag><value>1</value></mag><stationMagnitudeContribution>"
@@ -467,7 +448,7 @@ def test_tables_of_unusual_catalogs():
     data = doc(events).encode()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        via = to_tables(quakeml.read_quakeml(data), need_origin=False)
+        via = to_tables(quakeml.read_quakeml(data))
         direct = sio.read_events(data, format="quakeml")
     tables_equal(direct, via)
     assert direct.events["event_id"].tolist() == ["e", "e#2"]
@@ -488,8 +469,6 @@ def test_resource_ids_bind_to_their_objects():
     assert event.resource_id.get_referred_object() is event
     assert cat.resource_id.get_referred_object() is cat
     assert event._format == "QUAKEML"
-    with pytest.raises(TypeError):
-        event.origins.append(None)
 
 
 def test_catalog_without_id_gets_one():
@@ -664,7 +643,7 @@ def test_writer_checks_stores():
     sto["tables"][0]["uncertainty"].append(1.0)
     with pytest.raises(ValueError, match="values for"):
         _q.write(sto)
-    assert store["warnings"] == []
+    assert store["noted"] == []
 
 
 @settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow])
@@ -721,7 +700,7 @@ def test_writes_what_it_reads_pinned():
 @settings(max_examples=100, deadline=None)
 @given(
     st.dictionaries(
-        st.sampled_from(["tables", "extras", "nsmap", "warnings", "x"]),
+        st.sampled_from(["tables", "extras", "nsmap", "noted", "x"]),
         st.none() | st.integers() | st.lists(st.integers(), max_size=3),
         max_size=5,
     )
@@ -763,29 +742,10 @@ def test_references_stay_in_their_event(route):
     assert first[0].preferred_origin() is not second[0].preferred_origin()
 
 
-def test_non_finite_uncertainties_as_obspy(tmp_path):
-    # A QuantityError holds any float (only the setters of the event
-    # classes refuse NaN), also in a file ObsPy writes.
-    cat = obspy.read_events(DATA / "quakeml_1.2_origin.xml")
-    origin = cat[0].origins[0]
-    origin.latitude_errors.uncertainty = float("nan")
-    origin.longitude_errors.confidence_level = float("inf")
-    cat.write(tmp_path / "nan.xml", "QUAKEML")
-    assert_reads_as_obspy((tmp_path / "nan.xml").read_bytes())
-    back = quakeml.read_quakeml(tmp_path / "nan.xml")
-    assert np.isnan(back[0].origins[0].latitude_errors.uncertainty)
-    assert quakeml.quakeml_bytes(back) == (tmp_path / "nan.xml").read_bytes()
-
-
-def test_writes_events_and_frozen_catalogs(tmp_path):
+def test_writes_events(tmp_path):
     cat = quakeml.read_quakeml(DATA / "quakeml_1.2_origin.xml")
     sio.write_events(cat[0], tmp_path / "one.xml", format="quakeml")
     assert len(quakeml.read_quakeml(tmp_path / "one.xml")) == 1
-    # A frozen catalog's own write: the Rust writer, the bytes ObsPy writes.
-    cat.write(tmp_path / "cat.xml", format="QUAKEML")
-    assert (tmp_path / "cat.xml").read_bytes() == obspy_text(cat)
-    cat[0].write(tmp_path / "event.xml", format="quakeml")
-    assert len(quakeml.read_quakeml(tmp_path / "event.xml")) == 1
 
 
 def test_writes_unusual_values_as_obspy():
@@ -853,28 +813,13 @@ def test_left_to_obspy_or_refused():
         assert_reads_as_obspy(data)
 
 
-def test_warnings_in_obspy_order():
-    # A value converted in Python between two enum warnings, and an error
-    # in an object after a warning.
-    assert_reads_as_obspy(
-        doc(
-            '<event publicID="e"><origin publicID="o"><time><value>2020-01-01T00:00'
-            ":00Z</value></time><latitude><value>x</value></latitude>"
-            "<depthType>bad</depthType><evaluationMode>no</evaluationMode>"
-            "<compositeTime><year><value>y</value><uncertainty>z</uncertainty>"
-            "<confidenceLevel>c</confidenceLevel></year></compositeTime></origin>"
-            "</event>"
-        ).encode()
-    )
-
-
 def test_tables_keep_nested_own_fields():
     ns = "https://seisbrain.github.io/seis"
     data = doc(
         f'<event publicID="e" xmlns:s="{ns}"><focalMechanism publicID="f">'
         "<s:quality><s:a>1</s:a></s:quality></focalMechanism></event>"
     ).encode()
-    via = to_tables(quakeml.read_quakeml(data), need_origin=False).focal_mechanisms
+    via = to_tables(quakeml.read_quakeml(data)).focal_mechanisms
     direct = sio.read_events(data, format="quakeml").focal_mechanisms
     # (A text column: the text of a dict, or of ObsPy's AttribDict.)
     item = {"a": {"value": "1", "namespace": ns}}

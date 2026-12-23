@@ -42,6 +42,7 @@ SMALL = {
     "source": (2, {}),
     "taup": (1, {"DEPTHS": 2}),
     "surface": (3, {"MODES": 2}),
+    "specfem2d": (4, {"DURATION": 0.2}),
 }
 
 #: The programs whose original is always installed.
@@ -94,6 +95,7 @@ def test_seis_side(monkeypatch, cache, name, case):
         "hypodd",
         "isola",
         "surface",
+        "specfem2d",
     )
     check_rows(got, reps=2, scopes=("call", "engine") if engine else ("call",))
 
@@ -206,6 +208,22 @@ def test_original_side_of_surface(monkeypatch, cache, case):
         )
 
 
+def test_original_side_of_specfem2d(monkeypatch, cache):
+    """SPECFEM2D takes the steps seis takes, on seis's mesh."""
+    mod, size = small(monkeypatch, "specfem2d")
+    record = Recorder()
+    monkeypatch.setattr(mod.reference, "seismograms", record)
+    got = measure(mod, "simulate", size, "original")
+    check_rows(got, scopes=("call", "native"), untimed=("native",))
+    assert len(record.calls) == 2
+    (mesh, [push], x, _), kwargs = record.calls[0]
+    inputs = mod.setup("simulate", size)
+    needs = mod.sf2.requirements(*inputs, duration=mod.DURATION)
+    assert type(mesh) is type(inputs[0]) and len(x) == 100
+    assert push["moment"] == (1.0, 1.0, 0.0)
+    assert (kwargs["step"], kwargs["n_steps"]) == (needs["time_step"], needs["steps"])
+
+
 @pytest.mark.parametrize("case", ["0d", "1d"])
 def test_original_side_of_octo(monkeypatch, cache, case):
     """seis's drop-in port stands in for PyOcto: the same API, n_threads
@@ -303,6 +321,7 @@ def write_programs(folder: Path, *names: str) -> Path:
         ("hypodd", ["ph2dt", "hypoDD"]),
         ("isola", ["isola_nocova"]),
         ("surface", ["srfdis96", "srfdrr96"]),
+        ("specfem2d", ["xmeshfem2D", "xspecfem2D"]),
         ("real", ["REAL"]),
     ],
 )

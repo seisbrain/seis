@@ -24,17 +24,20 @@ def missing() -> str | None:
 
 def setup(case, size):
     ds = _data.events(size, n_stations=30, cluster=True)
-    return ds.catalog, ds.inventory, ds.model
+    # (the time of SVD grows with the cube of the number of events)
+    return ds.catalog, ds.inventory, ds.model, "svd" if size <= 50 else "lsqr"
 
 
 def run_seis(case, inputs, threads):
+    *args, solver = inputs
     with timed(*[(hdd.core, name) for name in ENGINE]) as engine:
-        dts = hdd.ph2dt_differential_times(*inputs[:2])
-        hdd.relocate(*inputs, differential_times=dts)
+        dts = hdd.ph2dt_differential_times(*args[:2])
+        hdd.relocate(*args, differential_times=dts, solver=solver)
     return {"engine": engine[0]}
 
 
 def run_original(case, inputs, threads):
+    *args, solver = inputs
     with timed((reference, "run_program")) as native:
-        reference.relocate(*inputs)
+        reference.relocate(*args, solver=solver)
     return {"native": native[0]}

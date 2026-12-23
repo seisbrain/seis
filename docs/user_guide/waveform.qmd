@@ -153,7 +153,7 @@ stack
 | `correlate(max_lag=30)` | correlates every channel with every other, up to 30 s on both sides |
 | `wf.stack` | averages each pair over the windows that have it |
 
-The lag is positive where the channel is later than the source, and the largest value is where the wave arrives:
+The lag is positive where the channel is later than the source, and the largest value is close to where the wave arrives:
 
 ```{python}
 import pandas as pd
@@ -194,14 +194,15 @@ peak = np.abs(later.data[[10, 20, 30], :, 0]).argmax(axis=1) * 0.01
 print("arrivals (s):", peak, "true:", along[[10, 20, 30]] / 400.0)
 ```
 
-- **A clock that is off:** records whose samples lie within a hundredth of the sampling interval of each other count as taken together. Channels farther off can't be in one patch with the others: `concatenate` leaves them in patches of their own and names them in a `ChannelSkippedWarning`. `chunk` joins the files of one channel up to a fifth of an interval off, and these count as evenly sampled. Bring the records to whole steps first:
+- **A clock that is off:** records whose samples lie within a hundredth of the sampling interval of each other count as taken together. Channels farther off can't be in one patch with the others: `concatenate` leaves them in patches of their own and names them in a `MissingWaveformWarning`. `chunk` joins the files of one channel up to a fifth of an interval off, and these count as evenly sampled. Join the files and bring the records to whole steps first:
 
   ```{python}
   def whole_steps(time, step="200ms"):
       return pd.date_range(pd.Timestamp(time.min()).ceil(step), time.max(), freq=step)
 
   records = seis.Spool(
-      r.interpolate(time=whole_steps(r.get_coord("time")), method="lanczos").load() for r in records
+      r.interpolate(time=whole_steps(r.get_coord("time")), method="lanczos").load()
+      for r in records.chunk(time=None)
   )
   ```
 

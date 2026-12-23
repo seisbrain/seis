@@ -15,7 +15,7 @@ from seis.core._mechanism import ANGLES, PLANES, mechanisms
 from seis.core._params import Defaults
 from seis.core.tables import to_tables
 from seis.source.satsi._groups import cells, labels
-from seis.warnings import IllConditionedWarning
+from seis.warnings import PoorFitWarning
 
 DEFAULTS = Defaults(_satsi.DEFAULTS)
 """
@@ -33,16 +33,29 @@ cells.
 
 MAX_CONDITION_NUMBER = 2.8
 """
-The ``condition_number`` above which an ``IllConditionedWarning`` says that
+The ``condition_number`` above which a ``PoorFitWarning`` says that
 the mechanisms are too alike: the stated uncertainties are then too small.
 """
 
 _MIN_PLANE_SPREAD = 18.0
 """
 The spread (degrees) of the faults about one direction below which the same
-warning says so. Faults of one direction with errors of 10 degrees have 14;
+warning comes. Faults of one direction with errors of 10 degrees have 14;
 random ones, or those close to failure in one stress, seldom less than 18.
 """
+
+
+_TOO_ALIKE = (
+    "are too alike, or too few, to determine the stress well: it may lie far outside "
+    "the uncertainties"
+)
+
+
+def _too_alike(plane_spread, condition_number):
+    """Whether a ``PoorFitWarning`` is due."""
+    return (plane_spread < _MIN_PLANE_SPREAD) | (
+        condition_number > MAX_CONDITION_NUMBER
+    )
 
 
 def _invert(columns, params: dict[str, Any], **options) -> dict[str, Any]:
@@ -50,22 +63,8 @@ def _invert(columns, params: dict[str, Any], **options) -> dict[str, Any]:
     where they are too alike."""
     columns = [np.asarray(x, dtype=np.float64) for x in columns]
     out = _satsi.stress_tensor(*columns, **options, **params)
-    spread = out["plane_spread"]
-    if spread < _MIN_PLANE_SPREAD:
-        _warn.warn(
-            IllConditionedWarning,
-            "the mechanisms are too alike: their faults have about one direction "
-            f"(within {spread:.0f} degrees), so only events on other faults can "
-            "tell the stress, which may be tens of degrees outside the "
-            "uncertainties",
-        )
-    elif out["condition_number"] > MAX_CONDITION_NUMBER:
-        _warn.warn(
-            IllConditionedWarning,
-            "the mechanisms are too alike, or too few, to determine the stress well "
-            f"(condition number {out['condition_number']:.1f}, above "
-            f"{MAX_CONDITION_NUMBER}): it may lie outside the uncertainties",
-        )
+    if _too_alike(out["plane_spread"], out["condition_number"]):
+        _warn.warn(PoorFitWarning, f"the mechanisms {_TOO_ALIKE}")
     return out
 
 
@@ -183,7 +182,7 @@ def stress_tensor(
 
     Warns
     -----
-    IllConditionedWarning
+    PoorFitWarning
         The mechanisms are too alike for the uncertainties to be right:
         their faults have about one direction, or ``condition_number`` is
         above `MAX_CONDITION_NUMBER`.
@@ -297,8 +296,8 @@ def stress_field(
         below 100.
     seed : int, default 0
         Seed of the bootstrap samples, and of the mechanisms left out in turn
-        to choose the ``damping``. The order of the events can change which
-        samples are drawn, as another seed does, but not the ``damping``.
+        to choose the ``damping``. The order of the events and the ``seed`` can
+        change the ``damping`` a little.
     max_iterations : int, default 0
         As in `stress_tensor()`. An event's planes are judged by the stress of
         its group, with the default ``instability_weight`` and ``friction``.
@@ -341,14 +340,13 @@ def stress_field(
         there are more than 50 million samples, one for each group with
         mechanisms and each of ``n_bootstrap``; if a group with neighbours has
         so many mechanisms on one plane, thousands of them, that rounding
-        hides what they do not determine, as given or in a bootstrap sample; or
-        for a parameter out of range.
+        hides what they do not determine; or for a parameter out of range.
 
     Warns
     -----
     EventSkippedWarning
         For events that are left out.
-    IllConditionedWarning
+    PoorFitWarning
         For groups without a stress, and for those whose mechanisms, with
         those of all groups they are connected with, are too alike: their
         faults have about one direction, or their condition number is above
@@ -416,7 +414,7 @@ def stress_field(
         )
     if damp_time and time_breaks is None:
         raise ValueError("damp_time: must be False without time_breaks, got True")
-    tables = to_tables(catalog, need_origin=has_grid, read_picks=False)
+    tables = to_tables(catalog, read_picks=False)
     rows = _mechanisms(tables)
     events = rows["event_id"].to_numpy()
     if has_grid:
@@ -445,24 +443,16 @@ def stress_field(
     stress = pd.DataFrame(out["stress"])
     names = found.table.iloc[stress.pop("group")].reset_index(drop=True)
     none = stress["phi"].isna().to_numpy()
-    one = ~none & (out["shared_plane_spread"] < _MIN_PLANE_SPREAD)
-    alike = ~none & ~one & (out["shared_condition_number"] > MAX_CONDITION_NUMBER)
+    alike = _too_alike(out["shared_plane_spread"], out["shared_condition_number"])
     for these, why in (
-        (none, "whose mechanisms, with those of their neighbours, determine no stress"),
-        (
-            one,
-            "whose mechanisms, with those of their neighbours, are too alike: their "
-            "faults have about one direction, so only events on other faults can "
-            "tell the stress, which may be tens of degrees outside the uncertainties",
-        ),
-        (
-            alike,
-            "whose mechanisms, with those of their neighbours, are too alike, or too "
-            "few, to determine the stress well: it may lie outside the uncertainties",
-        ),
+        (none, "determine no stress"),
+        (~none & alike, _TOO_ALIKE),
     ):
         _warn.warn_events(
-            IllConditionedWarning, why, names["group"][these], noun="group(s)"
+            PoorFitWarning,
+            f"whose mechanisms, with those of their neighbours, {why}",
+            names["group"][these],
+            noun="group(s)",
         )
     stress = pd.concat([names, stress], axis=1)
     stress.attrs["damping"] = out["damping"]

@@ -492,5 +492,5 @@ def test_the_phase_of_a_grid_selects_picks():
     pairs = core._grid_pairs([g.update_attrs(phase="Pb")])
     assert "Pb" in core._known_phases(pairs, None)
     # a grid without one is refused
-    with pytest.raises(ValueError, match="need.* travel-time grids with a phase"):
+    with pytest.raises(ValueError, match="travel-time grids with a phase"):
         core._grid_pairs([g.update_attrs(phase=None)])

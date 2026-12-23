@@ -32,7 +32,6 @@
 - Octo and REAL: a pick table needs `network`, `station`, `phase_hint` and `time` only.
 - `octo.station_tables` keeps the search it was made for, and `associate` refuses another one, for which the tables have no travel times.
 - A setting of Octo or REAL given as a keyword is an error that says that it goes in `settings`.
-- REAL's files: `real.io.write_travel_time_table` takes the tables of `taup.travel_time_table` as before.
 
 ### Removed
 

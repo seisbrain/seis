@@ -491,28 +491,50 @@ fn normal(
     (a, b)
 }
 
+/// Whether the symmetric `a` is positive definite over the `free`
+/// parameters: every pivot of its elimination is positive.
+fn positive_definite(mut a: [[f64; 3]; 3], free: &[bool; 3]) -> bool {
+    for i in (0..3).filter(|&i| free[i]) {
+        if !(a[i][i] > 0.0 && a[i][i].is_finite()) {
+            return false;
+        }
+        for j in (i + 1..3).filter(|&j| free[j]) {
+            let factor = a[i][j] / a[i][i];
+            for k in j..3 {
+                a[j][k] -= factor * a[i][k];
+            }
+        }
+    }
+    true
+}
+
 /// Bounded Levenberg-Marquardt in `(Mw, ln fc, t*)` from `x`, whose cost
 /// is `s`, projected onto `lower` and `upper`: the refined cost and point.
-/// The matrix is the full second derivative of the cost, not `Jᵀ W J`
-/// alone: without the curvature of the model in ln fc, a spectrum that
-/// resolves fc and t* poorly takes a thousand steps and more.
+///
+/// The matrix is `Jᵀ W J` or, with `full`, the full second derivative of
+/// the cost: without the curvature of the model in ln fc, a spectrum that
+/// resolves fc and t* poorly takes a thousand steps and more. Far from a
+/// minimum the full one can be indefinite, and its step no descent:
+/// `lambda` grows until it is positive definite.
 fn refine(
     f: &[f64],
     y: &[f64],
     w: &[f64],
     (mut s, mut x): (f64, [f64; 3]),
-    lower: [f64; 3],
-    upper: [f64; 3],
+    [lower, upper]: [[f64; 3]; 2],
     shape: Shape,
+    full: bool,
 ) -> (f64, [f64; 3]) {
     let mut lambda = 1e-3;
     for _ in 0..200 {
         let q = [x[0], x[1].exp(), x[2]];
         let (mut a, b) = normal(f, y, w, q, true, shape);
         let scale: [f64; 3] = std::array::from_fn(|i| a[i][i].max(1e-12));
-        for ((&f, &y), &w) in f.iter().zip(y).zip(w) {
-            let r = y - shape.magnitude(f, q[0], q[1], q[2]);
-            a[1][1] -= w * r * shape.curvature(f, q[1]);
+        if full {
+            for ((&f, &y), &w) in f.iter().zip(y).zip(w) {
+                let r = y - shape.magnitude(f, q[0], q[1], q[2]);
+                a[1][1] -= w * r * shape.curvature(f, q[1]);
+            }
         }
         // Fixed parameters, and those at a bound with the descent pointing
         // out, stay there.
@@ -527,7 +549,10 @@ fn refine(
             for i in 0..3 {
                 damped[i][i] += lambda * scale[i];
             }
-            let Some(step) = solve(&damped, &b, &free) else {
+            let step = (!full || positive_definite(damped, &free))
+                .then(|| solve(&damped, &b, &free))
+                .flatten();
+            let Some(step) = step else {
                 lambda *= 10.0;
                 continue;
             };
@@ -622,8 +647,16 @@ pub fn fit_shape(
     let lower = [m_lo, f_lo.ln(), t_lo];
     let upper = [m_hi, f_hi.ln(), t_hi];
     let (mut s, mut x) = (f64::INFINITY, points[0]);
-    for k in grid_minima(&costs, f_steps.len()) {
-        let (sk, xk) = refine(f, y, w, (costs[k], points[k]), lower, upper, shape);
+    let minima = grid_minima(&costs, f_steps.len());
+    // The full second derivative from every minimum; and `Jᵀ W J` from the
+    // best cell, whose longer steps get past the kinks of a very sharp corner.
+    let best = (0..costs.len())
+        .filter(|&k| costs[k] < f64::INFINITY)
+        .min_by(|&i, &j| costs[i].total_cmp(&costs[j]));
+    let starts = minima.iter().map(|&k| (k, true));
+    for (k, full) in starts.chain(best.map(|k| (k, false))) {
+        let start = (costs[k], points[k]);
+        let (sk, xk) = refine(f, y, w, start, [lower, upper], shape, full);
         if sk < s {
             (s, x) = (sk, xk);
         }
@@ -1014,6 +1047,62 @@ mod tests {
         assert_eq!(high.params[1], 23.93);
     }
 
+    /// Exact spectra of sharp corners are fitted exactly.
+    #[test]
+    fn exact_spectra_of_sharp_corners_are_recovered() {
+        let recovered = |n: f64, gamma: f64, f: &[f64], fc: f64, t_star: f64, range| {
+            let shape = Shape { n, gamma };
+            let y: Vec<f64> = f
+                .iter()
+                .map(|&f| shape.magnitude(f, 2.0, fc, t_star))
+                .collect();
+            let bounds = [(1.7, 2.2), range, (0.001, 0.25)];
+            let o = fit_shape(f, &y, &vec![1.0; f.len()], bounds, shape);
+            assert!(o.misfit < 1e-9, "n {n}, gamma {gamma}, fc {fc}: {o:?}");
+        };
+        recovered(2.5, 4.0, &[1.0, 2.0, 3.0, 4.0], 6.2, 0.035, (0.3, 30.0));
+        // The full second derivative alone stops at a kink of some of these.
+        let f: Vec<f64> = (0..16).map(|k| 0.5 * 1.25f64.powi(k)).collect();
+        for k in 0..60 {
+            let fc = 1.02 * 1.03f64.powi(k);
+            recovered(3.0, 20.0, &f, fc, 0.01, (0.3, 30.0));
+        }
+        recovered(3.0, 1e308, &[0.5, 1.0, 2.0, 4.0], 1.0, 0.05, (1.0, 10.0));
+    }
+
+    /// Cells without a cost around the best one hide it from
+    /// `grid_minima`; it is refined all the same.
+    #[test]
+    fn the_best_cell_is_refined_beside_cells_without_a_cost() {
+        let f = [1.0, 2.0, 3.0, 4.0];
+        let y = f.map(|f| Shape::BRUNE.magnitude(f, 2.0, 3e-154, 0.05));
+        let bounds = [(2.0, 2.0), (1e-155, 1e-153), (0.05, 0.05)];
+        let o = fit_shape(&f, &y, &[1.0, 1.0, 1.0, 0.0], bounds, Shape::BRUNE);
+        assert!(o.misfit < 1e-9, "{o:?}");
+    }
+
+    /// Where the full second derivative is indefinite, its step pointed out
+    /// of the bounds in fc, and the refinement stopped there.
+    #[test]
+    fn the_full_second_derivative_descends_from_afar() {
+        let shape = Shape { n: 2.5, gamma: 4.0 };
+        let f = [1.0, 2.0, 3.0, 4.0];
+        let y = f.map(|f| shape.magnitude(f, 2.0, 6.2, 0.035));
+        let w = [1.0; 4];
+        let bounds = [[1.7, 0.3f64.ln(), 0.001], [2.2, 30f64.ln(), 0.25]];
+        for fc in (0..12).map(|k| 2.0 * 1.25f64.powi(k)) {
+            for t_star in (0..20).map(|k| 0.001 + 0.005 * f64::from(k)) {
+                // The best Mw there, as a cell of the grid has it.
+                let level = |k: usize| y[k] - shape.magnitude(f[k], 0.0, fc, t_star);
+                let mw = ((0..4).map(level).sum::<f64>() / 4.0).clamp(1.7, 2.2);
+                let s = cost(&f, &y, &w, [mw, fc, t_star], shape);
+                let start = (s, [mw, fc.ln(), t_star]);
+                let (s, x) = refine(&f, &y, &w, start, bounds, shape, true);
+                assert!(s < 1e-18, "from fc {fc}, t* {t_star}: {s:e} at {x:?}");
+            }
+        }
+    }
+
     /// fc and t* trade off along a valley of nearly equal misfit: from its
     /// far end the refinement must still reach the minimum (issue #85).
     #[test]
@@ -1027,7 +1116,7 @@ mod tests {
         let from = |fc: f64, t_star: f64| {
             let x = [1.35685, fc.ln(), t_star];
             let s = cost(&f, &y, &w, [x[0], fc, x[2]], Shape::BRUNE);
-            refine(&f, &y, &w, (s, x), lower, upper, Shape::BRUNE)
+            refine(&f, &y, &w, (s, x), [lower, upper], Shape::BRUNE, true)
         };
         let (a, b) = (from(8.0, 0.01), from(14.0, 0.023));
         assert_eq!((a.1[0], b.1[0]), (1.35685, 1.35685));

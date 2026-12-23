@@ -146,8 +146,11 @@ def test_faults_are_found_without_a_copy():
     assert out.pop("_input_addresses") == {
         f"events['{k}']": v.__array_interface__["data"][0] for k, v in given.items()
     }
+    # One value for each event, none for groups left out, else one for the plane.
+    sizes = {"plane_id": 60, "membership": 60}
+    sizes |= {"left_out_events": 0, "left_out_fraction": 0}
     for name, column in out.items():
-        assert len(column) == (60 if name in ("plane_id", "membership") else 1), name
+        assert len(column) == sizes.get(name, 1), name
         assert column.flags.owndata is False and column.base is not None, name
     with pytest.raises(TypeError, match="unexpected keyword argument 'epsilon'"):
         _catalog.check_faults_params(epsilon=0.3)

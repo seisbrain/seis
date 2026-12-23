@@ -58,8 +58,8 @@ settings! { PlanesParams {
 } }
 
 settings! { FaultsParams {
-    max_neighbors, max_separation, min_events, min_planarity, n_trials, seed, confidence_level,
-    as_original,
+    max_neighbors, max_separation, min_events, min_planarity, n_trials, min_plane_fraction, seed,
+    confidence_level, as_original,
 } }
 
 /// The parameters of each section of ``DEFAULTS``.
@@ -540,8 +540,10 @@ fn check_faults_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
 /// The planes that the events lie on, from the columns that ``event_planes``
 /// takes. Returns a dict of, one value per plane, ``latitude``, ``longitude``,
 /// ``depth`` (m), ``strike``, ``dip``, ``length``, ``width`` (m), ``n_events``
-/// (int64), ``planarity``, ``normal_uncertainty`` and ``plane_fraction``, and,
-/// one value per event, ``plane_id`` (int64, -1 for none) and ``membership``.
+/// (int64), ``planarity``, ``thickness`` (m), ``normal_uncertainty`` and
+/// ``plane_fraction``; one value per event, ``plane_id`` (int64, -1 for none) and
+/// ``membership``; and, one per group that too few trials found again,
+/// ``left_out_events`` (int64) and ``left_out_fraction``.
 /// ``as_original`` takes the groups of the original, for the comparison with it.
 #[pyfunction]
 #[pyo3(signature = (events, _debug_input_addresses=false, **params))]
@@ -557,7 +559,8 @@ fn fault_planes<'py>(
         |events| faults::fault_planes(events, &p),
         |out, r| {
             columns!(into *out, r; latitude, longitude, depth, strike, dip, length, width,
-                n_events, planarity, normal_uncertainty, plane_fraction, plane_id, membership);
+                n_events, planarity, thickness, normal_uncertainty, plane_fraction, plane_id,
+                membership, left_out_events, left_out_fraction);
             Ok(())
         },
     )

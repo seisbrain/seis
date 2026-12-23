@@ -655,8 +655,8 @@ def focal_mechanisms(
 
     Each event's reference origin (preferred, else last) and its P picks
     with a positive or negative polarity are used; impulsive onsets weigh
-    twice as much as emergent ones, and a pick without an ``onset`` counts
-    as emergent (with ``sp_ratios`` as impulsive). Picks of other phases,
+    twice as much as emergent ones, and a pick counts as impulsive unless its
+    ``onset`` says otherwise. Picks of other phases,
     without a polarity or undecidable are not used, nor are rejected ones
     (``evaluation_status``). A station
     counts once an event, with its first such pick
@@ -702,7 +702,7 @@ def focal_mechanisms(
         velocity models.
     sp_ratios : DataFrame, optional
         S/P ratio table; when given, the polarities of emergent picks are not
-        used, those of picks without an ``onset`` are.
+        used.
     min_observations : int, default 8
         Fewest polarities (plus S/P ratios) for a mechanism.
     max_azimuthal_gap : float, default 90

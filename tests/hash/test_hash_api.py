@@ -550,21 +550,21 @@ def test_emergent_polarities_weigh_half():
 
 def test_missing_onset_and_distance(with_arrivals):
     """
-    A P pick without an onset counts as emergent, with S/P ratios as
-    impulsive (emergent ones are left out then); an arrival without a
+    A P pick without an onset counts as impulsive; an arrival without a
     distance counts as 0 m, so max_station_distance never leaves it out.
     """
     base = to_obspy(with_arrivals.catalog)[:2]
     kw = dict(n_trials=4, seed=1)
     ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM, 1.0))
     ratios = ratios[ratios["event_id"].isin([str(e.resource_id) for e in base])]
-    out, both = {}, {}
+    both = {}
     for onset in (None, "emergent", "questionable", "impulsive"):
         cat = base.copy()
         for event in cat:
             for pick in event.picks:
                 pick.onset = onset
-        out[onset] = mechanisms(focal_mechanisms(cat, **kw))
+        impulsive = focal_mechanism_inputs(cat)["impulsive"]
+        assert set(impulsive) == {onset in (None, "impulsive")}
         # With S/P ratios emergent polarities are not used.
         with_sp = focal_mechanisms(cat, sp_ratios=ratios, **kw)
         counts = [e.preferred_focal_mechanism().station_polarity_count for e in with_sp]
@@ -573,7 +573,6 @@ def test_missing_onset_and_distance(with_arrivals):
             assert all(counts), counts
         else:
             assert not any(counts), (onset, counts)
-    assert out[None] == out["emergent"]
     assert both[None] == both["impulsive"] != both["emergent"]
     # Distances: none within 1000 m, unless missing.
     with pytest.warns(MechanismFailedWarning):

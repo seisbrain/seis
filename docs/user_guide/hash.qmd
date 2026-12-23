@@ -71,7 +71,7 @@ for ax, (s, d, r), title in [
 plt.show()
 ```
 
-- **Picks:** first-arrival P ([which phases](basics.qmd#events-and-picks)) with a `polarity`, `positive` or `negative`: an analyst's, or from [`pick.polarity`](pick.qmd#polarities). An `onset` that is not `impulsive`, or not given, gets half the weight ([pick columns](workflow.qmd#your-data)).
+- **Picks:** first-arrival P ([which phases](basics.qmd#events-and-picks)) with a `polarity`, `positive` or `negative`: an analyst's, or from [`pick.polarity`](pick.qmd#polarities). A pick counts as impulsive unless its `onset` says otherwise; `emergent` ones get half the weight ([pick columns](workflow.qmd#your-data)).
 - **Rays:** traced in `velocity_models` (one or several 1D models, cycled through the trials); without them, each arrival's azimuth (NonLinLoc's ray azimuth where given) and takeoff angle are used and no `stations` are needed. Relocated catalogs (HypoDD, GrowClust) have no takeoff angles: give `stations` and `velocity_models`.
 - **S/P ratios:** optional, see [Add S/P ratios](#sp-ratios).
 
@@ -176,7 +176,7 @@ Per event: `event_id`, `status` (`seis.source.hash.STATUS`), `quality`, `n_polar
 
 ## Add S/P ratios {#sp-ratios}
 
-With S/P ratios, polarities of `emergent` picks are left out; an `onset` that is not given counts as `impulsive`. The two layers take them in different units:
+With S/P ratios, polarities of `emergent` picks are left out. The two layers take them in different units:
 
 | Layer | Input | Unit |
 |---|---|---|

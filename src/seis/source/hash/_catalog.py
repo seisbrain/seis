@@ -364,8 +364,7 @@ def collect(
     (the first in pick order, whatever its polarity), and is left out if
     there is none (one `MissingRayWarning` for all such polarities
     and S/P ratios). S/P ratios (``sp_ratios``: event_id, network, station,
-    sp_ratio) take the station's ray the same way, and an unknown onset then
-    counts as impulsive, else as emergent; ratios that are not
+    sp_ratio) take the station's ray the same way; ratios that are not
     positive numbers, and ratios of no event in the catalog, are left out
     with one `RatioSkippedWarning` for each kind.
 
@@ -378,9 +377,7 @@ def collect(
     picks = phase_picks(tables.select(events["event_id"]), ("P",), arrivals=False)
     picks["event"] = pd.Index(events["event_id"]).get_indexer(picks["event_id"])
     polarity = polarity_codes(picks["polarity"]).astype(np.int64)
-    impulsive = picks["onset"] == "impulsive"
-    if sp_ratios is not None:  # which leave out what is not impulsive
-        impulsive |= picks["onset"].fillna("") == ""
+    impulsive = picks["onset"].fillna("").isin(["", "impulsive"])
     picks = picks.assign(
         polarity=polarity, impulsive=impulsive.to_numpy(dtype=bool), log_sp=0.0
     )

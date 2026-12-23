@@ -130,9 +130,10 @@ def warn_between(joined, dim: str) -> None:
         first, interval, _ = max(near, key=lambda of: of[2].shape[of[2].get_axis(dim)])
         within = _bindings.SAME_TIME * interval
         for start, step, patch in near:
-            late = start - first
+            drift = (step - interval) * patch.shape[patch.get_axis("time")]
+            late = max(start - first, start - first + drift, key=abs)
             told = abs(late), _in_units(late)
-            if abs(step - interval) * patch.shape[patch.get_axis("time")] > within:
+            if abs(drift) > within:
                 told = np.inf, f"at {1e9 / step:.9g} Hz"
             if told[0] > within:
                 for label in np.asarray(patch.get_array(dim)).tolist():

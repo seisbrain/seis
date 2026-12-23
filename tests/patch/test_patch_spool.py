@@ -695,6 +695,15 @@ class TestConcatenate:
             with pytest.warns(sw.ChannelSkippedWarning, match=rf"BHZ \({how}\)$"):
                 seis.Spool([*parts[:2], other]).concatenate(seed_id=None)
 
+    def test_a_small_drift_and_a_small_offset_together(self):
+        """Each is within a hundredth of a sample, their sum isn't."""
+        a = make_patch(n=1000, stations=("A",))
+        late = START + np.timedelta64(60, "us")
+        b = make_patch(n=1000, stations=("B",), start=late, step=0.01 + 6e-8)
+        with pytest.warns(sw.ChannelSkippedWarning, match=r"BHZ \(\+120 us\)$"):
+            out = seis.Spool([a, b]).concatenate(seed_id=None)
+        assert len(out) == 2
+
     def test_wrong_use(self):
         with pytest.raises(TypeError, match="concatenate takes one dimension"):
             seis.Spool([make_patch()]).concatenate()

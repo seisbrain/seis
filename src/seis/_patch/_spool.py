@@ -326,6 +326,8 @@ class Spool(Processing):
         Spool
             The new patches. Along text, such as SEED ids, the parts are in
             the order of the spool, along others in that of their labels.
+            Patches whose attrs say that they are of another kind (such as
+            ``tag`` and ``data_category``) stay apart, as in `chunk()`.
 
         Warns
         -----

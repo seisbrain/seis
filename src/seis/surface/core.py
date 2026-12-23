@@ -830,7 +830,8 @@ def pick_dispersion(
     guide : array_like, optional
         Points ``(period, velocity)``, in s and m/s, that the curve passes: it is
         then made of the ridges within about half the width of a peak of them,
-        and not of the strongest.
+        and not of the strongest. Where two of these ridges share a period, the
+        one that is nearer to its point counts.
     wave : str, optional
         ``"rayleigh"`` or ``"love"``. The default is what the image states, else
         ``"rayleigh"``.
@@ -854,7 +855,8 @@ def pick_dispersion(
         line in wavelengths (NaN where the image doesn't state it). The height
         is that of the peak: how well the channels agree, 1 at best. Images of
         something else, such as those made with ``normalize=None``, give it as a
-        part of the largest value of the period.
+        part of the largest value of the period. DASCore's images don't say which
+        they are, and those that are dimensionless are taken for the first kind.
 
     Raises
     ------

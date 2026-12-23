@@ -281,6 +281,21 @@ def test_units():
         np.testing.assert_allclose(got.period, 1e3 / f[::-1])
 
 
+def test_rounded_velocities():
+    """Labels in float32 are evenly spaced, and those in km/s are the same."""
+    speeds, f = 1.0 / np.linspace(0.01, 1.0 / 900.0, 300), np.arange(10.0, 31.0)
+    made = hills(speeds, f, 205.0, 10.0)
+    exact = quietly(made)
+    rounded, kilometres = (
+        seis.Patch(made.data, {"velocity": v, "frequency": f}, made.dims)
+        for v in (speeds.astype("f4"), seis.get_coord(speeds / 1e3, units="km/s"))
+    )
+    np.testing.assert_allclose(quietly(rounded).velocity, exact.velocity, rtol=1e-5)
+    assert np.abs(speeds - exact.velocity[0]).min() > 0.1  # (between two of them)
+    both = quietly(seis.spool([made, kilometres]))
+    np.testing.assert_allclose(both.velocity, exact.velocity)
+
+
 def test_uneven_frequencies():
     """A ridge goes on along its slope over a gap, past a weaker one beside it."""
     f = np.r_[10.0:19.0, 21.0:31.0]

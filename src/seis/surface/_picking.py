@@ -70,8 +70,9 @@ def read(given) -> SimpleNamespace:
     lengths, spacings = [], []
     for patch in patches:
         for name, expected in (("velocity", velocity), (along, label)):
-            if name not in patch.dims or not np.array_equal(
-                _labels(patch, name, to[name]), expected
+            if name not in patch.dims or not (
+                patch.get_coord(name).shape == expected.shape
+                and np.allclose(_labels(patch, name, to[name]), expected, atol=0.0)
             ):
                 raise ValueError(f"image: its patches must have the same {name}")
         lengths.append(patch.attrs.get("line_length") or np.nan)
@@ -152,8 +153,9 @@ def peaks(image, slowness) -> SimpleNamespace:
     row, at = np.nonzero((y > low) & (y >= high) & (y >= least))
     at = at + 1
     before, after = np.diff(slowness)[[at - 1, at]]
-    even = np.isclose(before, after, atol=0.0)
-    even |= np.isclose(*np.diff(1.0 / slowness)[[at - 1, at]], atol=0.0)
+    # (to a thousandth, as float32 labels are rounded)
+    even = np.isclose(before, after, 1e-3, 0.0)
+    even |= np.isclose(*np.diff(1.0 / slowness)[[at - 1, at]], 1e-3, 0.0)
     top = image[row, at]
     rise = (top - image[row, at - 1]) / before
     fall = (image[row, at + 1] - top) / after

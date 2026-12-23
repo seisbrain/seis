@@ -386,9 +386,9 @@ def test_pieces_match_seisbench(stream, model, monkeypatch):
     theirs = quiet(sb.characteristic, m, stream.copy().split())
     reads, read = [], _lanes.Lanes.read
 
-    def spied(self, lane, first, count):
+    def spied(self, lane, first, count, *again):
         reads.append(len(lane))
-        return read(self, lane, first, count)
+        return read(self, lane, first, count, *again)
 
     monkeypatch.setattr(_lanes.Lanes, "read", spied)
     monkeypatch.setattr(_model, "PIECE", 10_000)

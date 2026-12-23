@@ -9,6 +9,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
+from shared import source_example
 from source_helpers import (
     FC,
     MW,
@@ -31,6 +32,7 @@ from seis.warnings import (
     FitFailedWarning,
     MagnitudeFailedWarning,
     MissingStationWarning,
+    PoorFitWarning,
     SeisWarning,
 )
 
@@ -280,6 +282,56 @@ def test_equal_bounds_fix_t_star_and_fc():
     assert (fc.fc_lower == 0).all()
     with pytest.raises(ValueError, match="t_star_max"):
         fit(t_star_min=0.03, t_star_max=0.02)
+
+
+def test_t_star_at_a_bound_is_no_good_fit():
+    """fc makes up for a t* beyond its bound: such fits have a status, are
+    counted in the warning and left out of the averages."""
+    d = dataset()
+
+    def fit(**kw):
+        return source.fit_spectra(d.catalog, d.inventory, d.model, s_spectra(), **kw)
+
+    # (With t* too high, some fits reach the upper bound of fc first.)
+    for kw, statuses in (
+        (dict(t_star_max=T_STAR / 2), {7}),
+        (dict(t_star_min=2 * T_STAR), {4, 7}),
+    ):
+        with pytest.warns(FitFailedWarning, match=r"^16 .*\(status 7\)") as got:
+            beyond = fit(**kw)
+        assert len(got) == 1
+        assert set(beyond.status) == statuses and beyond.fc.notna().all()
+        assert source.source_parameters(beyond).empty
+    assert source.STATUS[7] == "t* at a bound of its search"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        inside = fit(t_star_min=T_STAR / 2, t_star_max=2 * T_STAR)
+        assert (inside.status == 0).all()
+        source.source_parameters(inside)
+
+
+def test_noisy_events_warn():
+    """Noise lowers fc and the stress drop of all stations alike."""
+    kw = dict(n_events=2, n_stations=8, mw=3.0, fc=8.0, t_star=T_STAR)
+
+    def average(noise):
+        d = source_example(**kw, noise=noise)
+        fits = source.fit_spectra(
+            d.catalog, d.inventory, d.model, source.spectra(d.catalog, d.stream)
+        )
+        return fits, source.source_parameters(fits)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fits, good = average(0.005)
+        source.source_parameters(fits.drop(columns="snr"))
+        source.source_parameters(fits.assign(snr=np.nan))  # no noise
+    np.testing.assert_allclose(good.fc, 8.0, rtol=0.05)
+    match = r"^2 event.*signal-to-noise ratio \(snr\) below 5: .*event/0 \([23]\.\d\)"
+    with pytest.warns(PoorFitWarning, match=match) as got:
+        _, noisy = average(0.03)
+    assert len(got) == 1
+    assert (noisy.fc + 2 * noisy.fc_upper < 8.0).any()
 
 
 def test_spectral_shapes():

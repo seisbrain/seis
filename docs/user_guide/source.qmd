@@ -111,10 +111,9 @@ Options (windows, frequency band, fc and t* bounds, density, spreading, radius c
 
 ## Check the fits {#quality-control}
 
-`status` says whether a fit is usable (`source.STATUS`); fits with status 3 (fc within 10% of `fc_min`) or 4 (fc at `fc_max`) are left out of the averages. Worth flagging as well: t* at a bound (status 0 can have it), the band where the signal-to-noise weight is above 0.2 and the weight at fc, `snr`, `n_frequencies` and `energy_status` (`source.ENERGY_STATUS`):
+`status` says whether a fit is usable (`source.STATUS`); fits with status 3 (fc within 10% of `fc_min`), 4 (fc at `fc_max`) or 7 (t* at `t_star_min` or `t_star_max`) are left out of the averages. Worth flagging as well: the band where the signal-to-noise weight is above 0.2 and the weight at fc, `snr`, `n_frequencies` and `energy_status` (`source.ENERGY_STATUS`):
 
 ```{python}
-t_min, t_max = source.DEFAULTS["t_star_min"], source.DEFAULTS["t_star_max"]  # or your own
 keys = ["event_id", "network", "station", "location", "channel"]
 combined = spec.select(combined=spec.get_array("combined"))
 frequency, weight = combined.get_array("frequency"), combined.get_array("weight")
@@ -132,13 +131,23 @@ qc["fc_weight"] = [
 ]
 qc = qc.assign(
     fc_at_bound=qc.status.isin([3, 4]),
-    t_star_at_bound=(t_min < t_max)  # a fixed t* is not at a bound
-    & (np.isclose(qc.t_star, t_min, atol=1e-6) | np.isclose(qc.t_star, t_max, atol=1e-6)),
+    t_star_at_bound=qc.status == 7,
 )
 qc.drop(columns=["network", "location", "channel"]).round(3).head()
 ```
 
 The band can have gaps, so a corner between its ends is not necessarily well recorded.
+
+**Noise lowers the stress drop**, and the intervals don't show it, as it does so at every station: it adds to the spectrum above the corner. Averages of 20 made-up events of Mw 3 with fc = 8 Hz and t\* = 0.02 s, at eight stations with white noise:
+
+| Median `snr` | Stress drop, of the true one | Events with the true fc within two intervals |
+|---|---|---|
+| 26 | 0.97 | 19 of 20 |
+| 8 | 0.87 | 13 |
+| 4 | 0.68 | 3 |
+| 3 | 0.52 | 1 |
+
+A higher corner frequency suffers more. Trust corner frequencies of fits with an `snr` above about 10; `source_parameters` names events with a median below 5 in a `PoorFitWarning`. The windows matter too: `window_length` (5 s by default) should be several times 1/fc.
 
 **Small events: the fc–t\* trade-off.** When fc is near or above the top of the band, the corner and the attenuation both steepen the fall-off, so a lower fc with a lower t\*, or a higher fc with a higher t\*, fit about equally well. Many fits with fc at `fc_max` (status 4), and stress drops that change systematically with magnitude, are this trade-off, not the source. Fix t\* with equal bounds, from a regional Q (t\* = travel time / Q) or from the larger events' fits, and compare fc and the misfit with the free fit; equal `fc_min` and `fc_max` fix fc the same way. A fixed parameter has no uncertainty and is never at a bound. The bounds hold for every spectrum of the call, so this example fixes one t\* from the median travel time, a test of how fc depends on t\*; a constant Q, with t\* growing with each path's travel time, takes one call per group of similar travel times:
 
@@ -201,7 +210,7 @@ ax.legend()
 plt.show()
 ```
 
-To choose, fit the candidates and compare their misfits. The example's records are Brune pulses, so the default fits best; the other shapes also move fc and t* and put some fits at an fc bound, which `fit_spectra` reports in a `FitFailedWarning` (counted here as `at_fc_bound`):
+To choose, fit the candidates and compare their misfits. The example's records are Brune pulses, so the default fits best; the other shapes also move fc and t* and put fits at a bound of either, with `n=3` all of them, which `fit_spectra` reports in a `FitFailedWarning` (counted here as `at_a_bound`):
 
 ```{python}
 import warnings
@@ -213,9 +222,9 @@ for label, kw in [("Brune", {}), ("Boatwright", {"gamma": 2.0}), ("n=3", {"n": 3
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", sw.FitFailedWarning)  # counted below
         shaped = source.fit_spectra(data.catalog, data.inventory, data.model, spec, **kw)
-    good = shaped[shaped.status == 0]
-    rows.append({"shape": label, "fits": len(good), "misfit": good.misfit.median(),
-                 "at_fc_bound": int(shaped.status.isin([3, 4]).sum())})
+    rows.append({"shape": label, "misfit": shaped.misfit.median(),
+                 "good_fits": int((shaped.status == 0).sum()),
+                 "at_a_bound": int(shaped.status.isin([3, 4, 7]).sum())})
 pd.DataFrame(rows).round(4)
 ```
 

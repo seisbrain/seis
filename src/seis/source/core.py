@@ -35,6 +35,7 @@ from seis.warnings import (
     EnergyFailedWarning,
     FitFailedWarning,
     MagnitudeFailedWarning,
+    PoorFitWarning,
     ResponseWarning,
     SpectrumSkippedWarning,
 )
@@ -144,6 +145,10 @@ LIMITS = MappingProxyType(dict(_src.LIMITS))
 
 #: What to do about samples that are no ground motion.
 _REMOVE = "remove the instrument response (remove_response(output=...))"
+
+#: Below this median ``snr`` of its fits, noise lowers the stress drop of an
+#: event by 10 % (fc of 3 Hz) to a half (14 Hz) or more (`source_parameters()`).
+LOW_SNR = 5.0
 
 _SPECTRA = ("taper_halfwidth", "smooth_width", "freqmin", "freqmax", "motion")
 _FIT = (
@@ -1587,7 +1592,8 @@ def fit_spectra(
         Bounds of t* (s, default 0.001 and 0.25). Equal bounds fix t* (for
         example from a regional Q, or 0 for no attenuation, with an
         infinite Q): the fit then has one parameter fewer, and t* and Q
-        have no uncertainty.
+        have no uncertainty. A fit with t* at one of two other bounds has
+        status 7.
     fc_min, fc_max : float, optional
         Bounds of fc (Hz; default a decade below and above the starting
         value, SourceSpec's frequency of the first maximum of the weight).
@@ -1778,7 +1784,8 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     Event source parameters: the averages of the station fits, as
     SourceSpec's weighted means.
 
-    Fits with status 0 count. For each parameter, outliers beyond
+    Fits with status 0 count, so none with fc or t* at a bound of its
+    search. For each parameter, outliers beyond
     ``n_iqr`` interquartile ranges from the quartiles are left out; the
     rest are averaged with weights $1 / W^2$ ($W$ the width of each fit's
     one-sigma interval, in log10 for parameters averaged in log10), or
@@ -1833,9 +1840,23 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     $W_i = \log_{10}(x_i + u_i) - \log_{10}(x_i - \ell_i)$ (a lower end at or
     below 0 taken as $x_i / 10$), and the result $10^{\bar{x}}$ with the
     interval $[10^{\bar{x} - \sigma}, 10^{\bar{x} + \sigma}]$.
+
+    Noise adds to the spectra above the corner, which lowers fc and the
+    stress drop of every station alike, so the intervals do not show it. An
+    event whose averaged fits have a median ``snr`` below 5 is named in a
+    `PoorFitWarning`.
     """
     k = _n_iqr(n_iqr)
-    out = _averages(fits, k)[1]
+    good, out, weights = _averages(fits, k)
+    if "snr" in good:
+        snr = good.loc[weights["fc"] > 0].groupby("event_id", sort=False)["snr"]
+        _warn.warn_events(
+            PoorFitWarning,
+            f"with a median signal-to-noise ratio (snr) below {LOW_SNR:g}: noise "
+            "lowers fc and the stress drop, by about half at 3, and the intervals "
+            "do not show it",
+            [f"{e} ({x:.1f})" for e, x in snr.median().items() if x < LOW_SNR],
+        )
     out["n_iqr"] = np.inf if k is None else k
     return out
 

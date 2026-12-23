@@ -165,7 +165,7 @@ Otherwise, ML differs between agencies because of:
 
 The shape changes what fc means: at fc the Brune spectrum is at half its plateau, Boatwright's at 1/√2 and the general shape at `2^(−1/γ)`, and a steeper fall-off moves the fitted corner. The radius constants `k` [@brune1970; @kaneko2014; @madariaga1976] were derived for ω² circular sources and are applied to every shape unchanged, so corner frequencies, radii and stress drops are comparable only between fits of one shape. @abercrombie1995 found the ω⁻² model a good average for her borehole data, with real scatter in n.
 
-`n` is not fitted. @abercrombie1995 let n vary only with Q fixed or attenuation ignored; here t* is always free, and n and t* both set the decay above the corner (on the guide's example, n = 3 drives t* to its lower bound). Fitting both would need another grid dimension; fitting a few fixed shapes and comparing misfits, as the guide does, shows the same trade-off.
+`n` is not fitted. @abercrombie1995 let n vary only with Q fixed or attenuation ignored; here t* is always free, and n and t* both set the decay above the corner (on the guide's example, n = 3 drives t* to its lower bound, status 7). Fitting both would need another grid dimension; fitting a few fixed shapes and comparing misfits, as the guide does, shows the same trade-off.
 
 ## Differences from SourceSpec
 
@@ -174,6 +174,7 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 - Windows are not clipped to the trace: zero-padded, and refused when more than a quarter of the signal or noise window is outside.
 - A P window ends at the S pick, also when S follows P closely (SourceSpec's would then end before P).
 - Given `fc_min` and `fc_max` hold; SourceSpec widens them to its starting fc.
+- A fit with t* at a bound of its search has a status (7) and is left out of the averages; SourceSpec tests the corner frequency, and t* only against a range of its own (`pi_t_star_min_max`), unset by default.
 - The fit is a grid search followed by bounded Levenberg–Marquardt, not TNC.
 - Stress drop and apparent stress are in Pa (SourceSpec: MPa); the apparent-stress interval is fixed.
 - A magnitude's station count is of distinct stations; the averages, as SourceSpec's, are over the fits of every instrument.

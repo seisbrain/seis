@@ -177,7 +177,6 @@ def test_public_array_functions_match_the_bindings():
         (lambda: _src.check_fit_params(n=np.nan), "n: must"),
         (lambda: _src.check_fit_params(gamma=0.0), "gamma"),
         (lambda: fit_call(n="two"), "n"),
-        (lambda: _src.check_fit_params(mw_variability=-1.0), "mw_variability"),
         (lambda: _src.check_spectra_params(taper_halfwidth=0.6), "taper_halfwidth"),
     ],
 )

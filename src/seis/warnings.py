@@ -192,14 +192,6 @@ class SpectrumSkippedWarning(SkippedWarning):
     """
 
 
-class ClippedWarning(SkippedWarning):
-    """
-    Flat-topped (clipped) records left out: at least ``clip_samples``
-    samples at their largest or smallest value, or on noisy plateaus near
-    it (see `seis.source.clipped_traces()`).
-    """
-
-
 class DuplicateWarning(SkippedWarning):
     """
     Objects (picks, origins, magnitudes, focal mechanisms) that repeat a
@@ -386,8 +378,7 @@ class PoorFitWarning(QualityWarning):
     of `seis.catalog.fit_etas()` that stopped before its best model; such a fit
     with a ``branching_ratio`` or a ``tau`` that a wrong region gives; a velocity
     model that depends on the start model; S/P ratios that misfit their mechanism
-    by far more than their noise; event averages of spectra with little more
-    signal than noise; a fitted threshold of
+    by far more than their noise; a fitted threshold of
     `seis.catalog.decluster_nearest_neighbors()` that may mean nothing, as the
     distances do not form two groups; or events whose depths were fixed, which
     `seis.catalog.event_planes()` and `seis.catalog.fault_planes()` find on a
@@ -402,14 +393,6 @@ class SuspectPickWarning(QualityWarning):
     at the time of a P (`seis.associate.octo.associate()`), P picks after
     the first motion (`seis.pick.polarity()`), or the one P and one S that
     `seis.pick.ar_aic()` gives for a long record.
-    """
-
-
-class FewStationsWarning(QualityWarning):
-    """
-    Local magnitudes of fewer than three stations, after others were left out
-    as noise. Such a magnitude carries the sites of its stations: weak events
-    keep those that read high, and come out too large.
     """
 
 
@@ -538,7 +521,6 @@ __all__ = [
     "AdjustedWarning",
     "ChannelSkippedWarning",
     "CitationScanWarning",
-    "ClippedWarning",
     "CoarseStoreWarning",
     "CompatWarning",
     "CurveWarning",
@@ -552,7 +534,6 @@ __all__ = [
     "EventSkippedWarning",
     "ExtrapolationWarning",
     "FailedWarning",
-    "FewStationsWarning",
     "FileSkippedWarning",
     "FitFailedWarning",
     "GridFailedWarning",

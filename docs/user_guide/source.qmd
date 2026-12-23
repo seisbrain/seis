@@ -13,7 +13,7 @@ Background, method, validation and licence: [About source parameters](../about/s
 | catalog with picks, velocity records | displacement spectra with noise and weights | `source.spectra` |
 | spectra, stations, 1D model | per-station Mw, fc, t*, M0, radius, stress drop, Er, Me | `source.fit_spectra` |
 | per-station fits | event averages with uncertainties, outliers rejected | `source.source_parameters` |
-| fits and their event averages | `Mw` and `Me` magnitudes with station magnitudes in the catalog | `source.spectral_magnitudes` |
+| per-station fits | `Mw` and `Me` magnitudes with station magnitudes in the catalog | `source.spectral_magnitudes` |
 | records in m, m/s or m/s² | PGD, PGV or PGA per channel | `source.peak_ground_motion` |
 | two horizontal components | larger, geometric mean, vector sum, RotD50, RotD100 (median and largest over rotation angles) | `source.horizontal_peaks` |
 | velocity records | Wood-Anderson records | `source.wood_anderson` |
@@ -92,10 +92,10 @@ used = source.averaged_fits(fits)
 used.groupby("event_id")[["mw_used", "fc_used", "stress_drop_used"]].sum()
 ```
 
-Write the averages into the catalog as `Mw` and `Me` magnitudes, with a station magnitude per fit and its weight in the average:
+Write the averages into the catalog as `Mw` and `Me` magnitudes, with a station magnitude per fit and its weight in the average. To leave out events, leave out their fits:
 
 ```{python}
-cat = source.spectral_magnitudes(data.catalog, fits, params)
+cat = source.spectral_magnitudes(data.catalog, fits)
 mw = cat.magnitudes.iloc[0]
 print(mw.comments[0])
 contribution = mw.station_magnitude_contributions[0]
@@ -146,7 +146,7 @@ The band can have gaps, so a corner between its ends is not necessarily well rec
 | 4 | 0.68 | 3 |
 | 3 | 0.52 | 1 |
 
-A higher corner frequency suffers more. Trust corner frequencies of fits with an `snr` above about 10; `source_parameters` names events with a median below 5 in a `PoorFitWarning`. The windows matter too: `window_length` (5 s by default) should be several times 1/fc.
+A higher corner frequency suffers more. Trust corner frequencies of fits with an `snr` above about 10; the column `snr` of `source_parameters` is the median of an event's fits, so keep `params[params.snr >= 5]`. The windows matter too: `window_length` (5 s by default) should be several times 1/fc.
 
 **Small events: the fc–t\* trade-off.** When fc is near or above the top of the band, the corner and the attenuation both steepen the fall-off, so a lower fc with a lower t\*, or a higher fc with a higher t\*, fit about equally well. Many fits with fc at `fc_max` (status 4), and stress drops that change systematically with magnitude, are this trade-off, not the source. Fix t\* with equal bounds, from a regional Q (t\* = travel time / Q) or from the larger events' fits, and compare fc and the misfit with the free fit; equal `fc_min` and `fc_max` fix fc the same way. A fixed parameter has no uncertainty and is never at a bound, and a wrong one is not seen: for an event with fc = 8 Hz and t\* = 0.02 s, half the true t\* gave 0.4 times the stress drop, and twice the true one 14 times. The bounds hold for every spectrum of the call, so this example fixes one t\* from the median travel time, a test of how fc depends on t\*; a constant Q, with t\* growing with each path's travel time, takes one call per group of similar travel times:
 
@@ -242,9 +242,11 @@ ml[["event_id", "mag", "mag_uncertainty", "station_count"]].round(2)
 
 ML comes out 0.3 to 0.4 above Mw (2.5 and 3.5) here: ML and Mw are different scales ([why](../about/source.qmd#ml-between-agencies)). Each average gives the outlying station (S007, lowest) weight 0, so 7 of the 8 stations count.
 
-**Noise has a magnitude too**, so a channel whose peak is less than `min_snr` (2) times that of the noise before P is left out with a `ChannelSkippedWarning`. An event with three of eight stations of noise only got an ML of 1.55 ± 2.36 without this check, and 3.40 ± 0.03 with it (3.41 without noise). A record needs at least 3 s before the P pick for it; one that starts later is not checked.
+**Noise has a magnitude too**, so a channel whose peak is less than `min_snr` (2) times that of the noise before P is left out with a `ChannelSkippedWarning`. An event with three of eight stations of noise only got an ML of 1.55 ± 2.36 without this check, and 3.40 ± 0.03 with it (3.41 without noise). A record needs at least 3 s before the P pick for it; one that starts later is not checked, and has no `snr`.
 
-**An ML of one or two stations carries their sites.** Weak events are left with the stations that read high, and come out too large; a `FewStationsWarning` names the events that lost whole stations as noise and have an ML of fewer than three ([an example](../about/source.qmd#ml-of-few-stations)). Where magnitudes are compared or counted, leave out all with so few, also those that never had more and are not named: `ml[ml.station_count >= 3]`.
+**An ML of one or two stations carries their sites.** Weak events are left with the stations that read high, and come out too large ([an example](../about/source.qmd#ml-of-few-stations)). Where magnitudes are compared or counted, leave out all with so few: `ml[ml.station_count >= 3]`.
+
+**A station without an S pick is measured from its P pick.** Make `ml_window_length` (15 s) longer than S − P, about 1 s for every 8 km, or its ML is that of the P wave.
 
 | `distance_correction=` | Curve |
 |---|---|
@@ -254,28 +256,32 @@ ML comes out 0.3 to 0.4 above Mw (2.5 and 3.5) here: ML and Mw are different sca
 
 **Calibrate for your region.** Each curve was fitted to one region's records: Hutton & Boore to southern California, Bakun & Joyner to central California, IASPEI's to southern California's as the global standard. Elsewhere attenuation differs and ML can be off by several tenths (in southwest Wyoming, Hutton & Boore gave 0.46 below the regional network's ML). Compare with the regional network's ML on common events, keep the curve that agrees best, and correct by the mean difference if one remains.
 
-Each channel's amplitude is in the catalog as an `AML` amplitude (zero-to-peak, m) with its pick and window, and its `ML` as a station magnitude that refers to it; the magnitude's contributions give each station an equal share of the average (0 for an outlier), split between its channels. No station corrections are applied.
+Each channel's amplitude is in the catalog as an `AML` amplitude (zero-to-peak, m) with its pick, its window and its `snr` (the channel's peak over that of the noise before P), and its `ML` as a station magnitude that refers to it; the magnitude's contributions give each station an equal share of the average (0 for an outlier), split between its channels. No station corrections are applied.
 
 Amplitudes are simulated at a static magnification of 2080, not the nominal 2800. To compare with another agency's ML, see [why ML differs between agencies](../about/source.qmd#ml-between-agencies).
 
 ## Leave out clipped records {#clipped}
 
-A saturated digitizer holds its full-scale value, so a clipped record is flat-topped, and its spectra and amplitudes come out too small. `source.clipped_traces` marks records with at least `clip_samples` (10) samples on a flat top: at their largest or smallest value, or on a noisy plateau near it (a constant plus noise near the extreme for at least 5 samples, filling much of its half cycle or leaving it steeply; the `clipped_traces` docstring has the rule and its limits); `source.wood_anderson` leaves such records out, and `source.spectra` the instruments with such a signal window (a noisy plateau there counts only near the channel's extremes), with a `ClippedWarning` (`clip_samples=0` keeps them). The table has a row for each channel of each patch, in the order of the spool, and its column `patch` says which patch. Each is judged at the extremes of all the records of its channel, so give the records of a channel in one call. A channel stuck at full scale throughout is found for 24-bit digitizers only, from raw counts near ±8,388,608; for others, compare the median of the counts with the digitizer's full scale. Here station S000 saturates:
+A saturated digitizer holds its full-scale value, so a clipped record has a flat top, and its spectra and amplitudes come out too small. `source.clipped_traces` marks a record if at least `clip_samples` (10) samples are at the largest or smallest value of its channel, or at or beyond ±`full_scale` (counts, not checked unless given). Give the records of a channel in one call. Here station S000 saturates:
 
 ```{python}
 import seis
 
 records = data.waveforms.select(station="S000")
-full_scale = 0.05 * max(np.abs(patch.data).max() for patch in records)
+limit = 0.05 * max(np.abs(patch.data).max() for patch in records)
 saturated = [
-    seis.Patch(patch.data.clip(-full_scale, full_scale), patch.coords, patch.dims, patch.attrs)
+    seis.Patch(patch.data.clip(-limit, limit), patch.coords, patch.dims, patch.attrs)
     for patch in records
 ]
 table = source.clipped_traces([*saturated, *data.waveforms.select(station="S00[1-9]")])
 table[table.clipped][["station", "channel", "starttime", "flat_samples"]]
 ```
 
-Removing the response bends flat tops (its high-pass), so check the raw counts before it, as in [Real data](#real-data).
+The column `patch` says which patch of the spool a row is of.
+
+**Clipping with noise on top** (analog telemetry), or a channel stuck near full scale, is not found without `full_scale`: give a value a little below the level where the records flatten, such as `full_scale=8.0e6` for a 24-bit digitizer (8,388,608 counts).
+
+`spectra` and `wood_anderson` don't look for clipping, because removing the response hides it: run `clipped_traces` on the raw counts and leave out what it marks, before you remove the response, as in [Real data](#real-data).
 
 ## Real data
 

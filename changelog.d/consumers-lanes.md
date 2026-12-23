@@ -6,7 +6,7 @@
 ### Changed
 
 - `seis.source.clipped_traces` gives a row for each contiguous stretch of a trace with gaps, as `seis.source.peak_ground_motion` does. It gave one row per trace.
-- `seis.source.clipped_traces` judges each record at the extremes of all the records of its channel in the stream, so streams with several traces of one channel change too: quiet noise of a few counts beside a loud record is no longer clipped, and the samples of a flat top that a gap divides count on both sides of the gap.
+- `seis.source.clipped_traces` judges each record at the extremes of all the records of its channel in the stream, so streams with several traces of one channel change too: quiet noise of a few counts beside a loud record is no longer clipped.
 
 ### Fixed
 

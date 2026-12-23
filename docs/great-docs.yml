@@ -835,7 +835,6 @@ reference:
         - warnings.DifferentialTimeSkippedWarning
         - warnings.RatioSkippedWarning
         - warnings.SpectrumSkippedWarning
-        - warnings.ClippedWarning
         - warnings.DuplicateWarning
         - warnings.FailedWarning
         - warnings.LocationFailedWarning
@@ -860,7 +859,6 @@ reference:
         - warnings.IllConditionedWarning
         - warnings.PoorFitWarning
         - warnings.SuspectPickWarning
-        - warnings.FewStationsWarning
         - warnings.PickUncertaintyWarning
         - warnings.ModelComponentsWarning
         - warnings.CycleSkippingWarning

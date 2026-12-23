@@ -14,7 +14,7 @@
 //!    the cosine fit of the differential times ([`crate::measure`]), and
 //!    its lag has their sign: positive when the second trace of the pair
 //!    arrives later. A peak at `max_lag`, no positive peak, constant data
-//!    or too little overlap leaves the pair unmeasured ([`PairStatus`]).
+//!    or too little overlap leaves the pair unmeasured (NaN).
 //! 2. **Dendrogram.** The traces are clustered on the distance `1 - cc`
 //!    ([`crate::linkage`], single linkage by default as in Detex; an
 //!    unmeasured pair is at distance 2).
@@ -44,7 +44,7 @@ use rayon::prelude::*;
 use crate::correlate::{self, Method, Plans, Workspace};
 use crate::error::{Result, XcorrError};
 use crate::linkage::{self, Merge, condensed_index};
-use crate::measure::{Function, Status, pick, samples};
+use crate::measure::{Function, pick, samples};
 
 /// Most traces of one call: the pair results take `n (n - 1) / 2`
 /// entries each (1.2 GB at the limit).
@@ -95,37 +95,10 @@ impl Params {
     }
 }
 
-/// The status of a pair ([`Pairs::status`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(i64)]
-pub enum PairStatus {
-    /// Measured.
-    Measured = 0,
-    /// The traces do not overlap by two samples or more at every lag up
-    /// to `max_lag`.
-    NoOverlap = 1,
-    /// A trace holds constant data where they overlap.
-    Flat = 2,
-    /// The correlation peak is at `max_lag`.
-    AtLagLimit = 3,
-    /// No positive correlation.
-    NoPeak = 4,
-}
-
-/// Every pair status code with its meaning.
-pub const PAIR_STATUS: [(PairStatus, &str); 5] = [
-    (PairStatus::Measured, "measured"),
-    (
-        PairStatus::NoOverlap,
-        "traces do not overlap at every lag up to max_lag",
-    ),
-    (PairStatus::Flat, "constant data where the traces overlap"),
-    (PairStatus::AtLagLimit, "correlation peak at max_lag"),
-    (PairStatus::NoPeak, "no positive correlation"),
-];
-
 /// The pairs of traces `(i, j)`, `i < j`, in SciPy's condensed order
-/// ([`condensed_index`]); NaN where `status` is not 0.
+/// ([`condensed_index`]); NaN for a pair that is not measured: with fewer than
+/// two samples that overlap at every lag up to `max_lag`, constant data there,
+/// the peak at `max_lag` or no positive one.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Pairs {
     /// The peak correlation coefficient, in (0, 1].
@@ -135,8 +108,6 @@ pub struct Pairs {
     /// [`crate::measure`] with `i` as waveform 1 and `j` as waveform 2, and
     /// the time to subtract from the start of `j` to align it with `i`.
     pub lag: Vec<f64>,
-    /// [`PairStatus`] code.
-    pub status: Vec<i64>,
 }
 
 /// The result of [`cluster`]: the pairs, the dendrogram and the clusters.
@@ -185,13 +156,8 @@ struct Input<'a, T> {
 
 impl<T: AsRef<[f64]> + Sync> Input<'_, T> {
     /// The correlation with trace `b`, at every lag, of the part of trace `a`
-    /// that stays inside it at all of them, or why there is none.
-    fn one_way(
-        &self,
-        a: usize,
-        b: usize,
-        work: &mut PairWork,
-    ) -> std::result::Result<Function, PairStatus> {
+    /// that stays inside it at all of them, if there is one.
+    fn one_way(&self, a: usize, b: usize, work: &mut PairWork) -> Option<Function> {
         let (ta, tb) = (self.traces[a].as_ref(), self.traces[b].as_ref());
         // Sample k of a is at position k + delta of b.
         let delta = (self.starttime[a] - self.starttime[b]) * self.rate;
@@ -201,7 +167,7 @@ impl<T: AsRef<[f64]> + Sync> Input<'_, T> {
         let k0 = (l - c).max(0);
         let k1 = na.min(nb - c - l);
         if k1 - k0 < 2 {
-            return Err(PairStatus::NoOverlap);
+            return None;
         }
         let template = &ta[k0 as usize..k1 as usize];
         let segment = &tb[(k0 + c - l) as usize..(k1 + c + l) as usize];
@@ -211,9 +177,8 @@ impl<T: AsRef<[f64]> + Sync> Input<'_, T> {
         }
         let mut values = Vec::with_capacity(lags);
         let (plans, ws) = (&work.plans, &mut work.ws);
-        correlate::normalized(template, segment, Method::Auto, plans, ws, &mut values)
-            .map_err(|_| PairStatus::Flat)?;
-        Ok(Function {
+        correlate::normalized(template, segment, Method::Auto, plans, ws, &mut values).ok()?;
+        Some(Function {
             component: 0,
             rate: self.rate,
             lag: l,
@@ -223,13 +188,8 @@ impl<T: AsRef<[f64]> + Sync> Input<'_, T> {
     }
 
     /// The coefficient and lag (s, the delay of `j` behind `i`) of the pair
-    /// `(i, j)`, or why it has none.
-    fn pair(
-        &self,
-        i: usize,
-        j: usize,
-        work: &mut PairWork,
-    ) -> std::result::Result<(f64, f64), PairStatus> {
+    /// `(i, j)`, if it is measured.
+    fn pair(&self, i: usize, j: usize, work: &mut PairWork) -> Option<(f64, f64)> {
         let (ni, nj) = (self.traces[i].as_ref().len(), self.traces[j].as_ref().len());
         // The template from the shorter trace, of two as long from each.
         let (a, b, sign) = if nj < ni { (j, i, -1.0) } else { (i, j, 1.0) };
@@ -240,11 +200,8 @@ impl<T: AsRef<[f64]> + Sync> Input<'_, T> {
                 *v = 0.5 * (*v + back);
             }
         }
-        match pick(&function, false) {
-            Ok((lag, cc)) => Ok((cc, sign * lag)),
-            Err(Status::AtLagLimit) => Err(PairStatus::AtLagLimit),
-            Err(_) => Err(PairStatus::NoPeak),
-        }
+        let (lag, cc) = pick(&function, false).ok()?;
+        Some((cc, sign * lag))
     }
 }
 
@@ -339,8 +296,6 @@ pub fn pairs<T: AsRef<[f64]> + Sync>(
     let mut out = Pairs::default();
     for pair in rows.into_iter().flatten() {
         let (cc, lag) = pair.unwrap_or((f64::NAN, f64::NAN));
-        out.status
-            .push(pair.err().unwrap_or(PairStatus::Measured) as i64);
         out.cc.push(cc);
         out.lag.push(lag);
     }
@@ -365,8 +320,7 @@ pub fn cluster<T: AsRef<[f64]> + Sync>(
     let distance: Vec<f64> = pairs
         .cc
         .iter()
-        .zip(&pairs.status)
-        .map(|(cc, s)| if *s == 0 { 1.0 - cc } else { 2.0 })
+        .map(|cc| if cc.is_nan() { 2.0 } else { 1.0 - cc })
         .collect();
     let merges = linkage::linkage(&distance, n, params.linkage)?;
     let (_, cluster) = walk(&pairs, &merges, n, 1.0 - params.min_cc);
@@ -381,11 +335,7 @@ pub fn cluster<T: AsRef<[f64]> + Sync>(
 /// lengths and the dendrogram's size and structure ([`linkage::check`]).
 fn check_clustering(p: &Pairs, merges: &[Merge], n: usize) -> Result<()> {
     let pairs = n * n.saturating_sub(1) / 2;
-    for (name, len) in [
-        ("cc", p.cc.len()),
-        ("lag", p.lag.len()),
-        ("status", p.status.len()),
-    ] {
+    for (name, len) in [("cc", p.cc.len()), ("lag", p.lag.len())] {
         if len != pairs {
             return Err(XcorrError::invalid(format!(
                 "{name} has {len} pairs but {n} traces have {pairs}"
@@ -462,9 +412,9 @@ fn walk(pairs: &Pairs, merges: &[Merge], n: usize, cut: f64) -> (Vec<f64>, Vec<i
             let mut best: Option<(f64, usize, usize)> = None;
             for &p in &a {
                 for &q in &b {
-                    let at = condensed_index(n, p, q);
-                    if pairs.status[at] == 0 && best.is_none_or(|(cc, _, _)| pairs.cc[at] > cc) {
-                        best = Some((pairs.cc[at], p, q));
+                    let cc = pairs.cc[condensed_index(n, p, q)];
+                    if !cc.is_nan() && best.is_none_or(|(most, _, _)| cc > most) {
+                        best = Some((cc, p, q));
                     }
                 }
             }
@@ -734,7 +684,6 @@ mod tests {
             (vec![short.clone(), long.clone()], vec![1.35, 0.0]),
         ] {
             let pairs = pairs(&traces, &[100.0; 2], &starts, 0.3).unwrap();
-            assert_eq!(pairs.status, vec![0]);
             assert_relative_eq!(pairs.cc[0], 1.0, epsilon = 1e-6);
             assert!(pairs.lag[0].abs() < 1e-6, "{}", pairs.lag[0]);
         }
@@ -755,7 +704,7 @@ mod tests {
             };
             let there = pair([of(k), of(k + 1)], [0.0, start]);
             let back = pair([of(k + 1), of(k)], [start, 0.0]);
-            assert_eq!(there.status, vec![0]);
+            assert!(there.cc[0] > 0.0);
             assert_eq!(there.cc, back.cc);
             assert_eq!(there.lag[0], -back.lag[0]);
         }
@@ -811,36 +760,28 @@ mod tests {
     }
 
     #[test]
-    fn pair_statuses() {
+    fn pairs_that_are_not_measured() {
         let w = wavelet(200, 100.0, 1.0, 4.0, 0.0, 0);
-        // No overlap: one trace a minute later.
-        let p = pairs(&[w.clone(), w.clone()], &[100.0; 2], &[0.0, 60.0], 0.2).unwrap();
-        assert_eq!(p.status, vec![PairStatus::NoOverlap as i64]);
-        assert!(p.cc[0].is_nan() && p.lag[0].is_nan());
-        // Flat.
-        let p = pairs(&[w.clone(), vec![3.0; 200]], &[100.0; 2], &[0.0, 0.0], 0.2).unwrap();
-        assert_eq!(p.status, vec![PairStatus::Flat as i64]);
-        // A peak beyond max_lag.
+        let neg: Vec<f64> = w.iter().map(|v| -v).collect();
         let broad = wavelet(200, 100.0, 1.0, 0.3, 0.0, 0);
         let late = wavelet(200, 100.0, 1.5, 0.3, 0.0, 0);
-        let p = pairs(&[broad, late], &[100.0; 2], &[0.0, 0.0], 0.2).unwrap();
-        assert_eq!(p.status, vec![PairStatus::AtLagLimit as i64]);
-        // Only negative correlation.
-        let neg: Vec<f64> = w.iter().map(|v| -v).collect();
-        let p = pairs(&[w.clone(), neg], &[100.0; 2], &[0.0, 0.0], 0.0).unwrap();
-        assert_eq!(p.status, vec![PairStatus::NoPeak as i64]);
+        for (a, b, start, max_lag) in [
+            (&w, &w, 60.0, 0.2),             // no overlap: a minute later
+            (&w, &vec![3.0; 200], 0.0, 0.2), // flat
+            (&broad, &late, 0.0, 0.2),       // a peak beyond max_lag
+            (&w, &neg, 0.0, 0.0),            // only negative correlation
+        ] {
+            let p = pairs(&[a, b], &[100.0; 2], &[0.0, start], max_lag).unwrap();
+            assert!(p.cc[0].is_nan() && p.lag[0].is_nan());
+        }
         // max_lag 0: the zero lag, measured.
-        let p = pairs(&[w.clone(), w.clone()], &[100.0; 2], &[0.0, 0.0], 0.0).unwrap();
-        assert_eq!(p.status, vec![0]);
+        let p = pairs(&[&w, &w], &[100.0; 2], &[0.0, 0.0], 0.0).unwrap();
         assert_relative_eq!(p.cc[0], 1.0, epsilon = 1e-12);
         // Unmeasured pairs are at distance 2: never aligned.
         let a = run(&[w.clone(), vec![3.0; 200]], &[0.0, 0.0], &params()).unwrap();
         assert_eq!(a.linkage[0].distance, 2.0);
         assert_eq!(a.cluster, vec![0, 1]);
         assert_eq!(a.shift, vec![0.0, 0.0]);
-        for (code, _) in PAIR_STATUS {
-            assert!((code as i64) < 5);
-        }
     }
 
     #[test]
@@ -850,7 +791,6 @@ mod tests {
         let pairs = |cc02: f64| Pairs {
             cc: vec![0.9, cc02, 0.8],
             lag: vec![-0.1, -0.3, 0.05],
-            status: vec![0, 0, 0],
         };
         let p = pairs(0.5);
         let d: Vec<f64> = p.cc.iter().map(|c| 1.0 - c).collect();
@@ -960,7 +900,7 @@ mod tests {
         );
         let edits: [fn(&mut Clustering); 4] = [
             |c| c.pairs.lag.truncate(2),
-            |c| c.pairs.status.push(0),
+            |c| c.pairs.cc.push(0.5),
             |c| c.linkage[1].a = 7,
             |c| c.linkage.truncate(1),
         ];
@@ -1026,12 +966,7 @@ mod tests {
         // Empty and one-sample traces: no pair measured.
         let tiny = vec![vec![], vec![1.0], wavelet(100, 100.0, 0.5, 4.0, 0.0, 0)];
         let a = run(&tiny, &[0.0; 3], &params()).unwrap();
-        assert!(
-            a.pairs
-                .status
-                .iter()
-                .all(|s| *s == PairStatus::NoOverlap as i64)
-        );
+        assert!(a.pairs.cc.iter().all(|c| c.is_nan()));
         assert_eq!(a.cluster, vec![0, 1, 2]);
     }
 
@@ -1112,7 +1047,7 @@ mod tests {
         // Bit for bit (Debug prints each f64 exactly; NaN != NaN).
         assert_eq!(format!("{one:?}"), format!("{:?}", run_on(7)));
         assert!(one.cluster.iter().all(|c| *c == 0));
-        assert!(one.pairs.status.iter().all(|s| *s == 0));
+        assert!(one.pairs.cc.iter().all(|c| *c > 0.0));
     }
 
     proptest! {
@@ -1143,7 +1078,7 @@ mod tests {
             for i in 0..n {
                 for j in i + 1..n {
                     let at = condensed_index(n, i, j);
-                    if a.pairs.status[at] == 0 && a.pairs.cc[at] > 0.9 {
+                    if a.pairs.cc[at] > 0.9 {
                         let rest = a.pairs.lag[at] + (a.shift[j] - a.shift[i]);
                         prop_assert!(rest.abs() < 3e-3, "{} {} {}", i, j, rest);
                     }
@@ -1164,8 +1099,9 @@ mod tests {
             prop_assert_eq!(a.shift.len(), n);
             prop_assert_eq!(a.linkage.len(), n.saturating_sub(1));
             prop_assert!(a.shift.iter().all(|s| s.is_finite()));
-            for (cc, s) in a.pairs.cc.iter().zip(&a.pairs.status) {
-                prop_assert!(*s != 0 || (*cc > 0.0 && *cc <= 1.0));
+            for (cc, lag) in a.pairs.cc.iter().zip(&a.pairs.lag) {
+                prop_assert!(cc.is_nan() == lag.is_nan());
+                prop_assert!(cc.is_nan() || (*cc > 0.0 && *cc <= 1.0));
             }
         }
     }

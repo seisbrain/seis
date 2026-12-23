@@ -10,7 +10,6 @@ import math
 import numbers
 from dataclasses import dataclass
 from fractions import Fraction
-from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
@@ -20,24 +19,11 @@ from seis._patch._convert import WINDOW
 from seis._seis import patch as _patch
 from seis._seis import xcorr as _xcorr
 from seis.citations import cite
-from seis.core import _arrays, _lanes, _warn
+from seis.core import _lanes, _warn
 from seis.core._checks import require_columns
-from seis.core._params import Defaults
 from seis.core.select import _keep, phase_kind, phase_picks, timed_picks
 from seis.core.tables import conform, to_tables
 from seis.warnings import MissingWaveformWarning
-
-CLUSTER_DEFAULTS = Defaults(_xcorr.CLUSTER_DEFAULTS)
-"""Defaults of the keywords of `cluster()` and `cluster_arrays()`."""
-
-CLUSTER_STATUS = MappingProxyType(dict(_xcorr.CLUSTER_STATUS))
-"""
-Meaning of the pair ``status`` codes of `cluster()` and
-`cluster_arrays()` (0: measured).
-"""
-
-CLUSTER_LIMITS = MappingProxyType(dict(_xcorr.CLUSTER_LIMITS))
-"""Largest inputs of `cluster()`: ``max_traces``."""
 
 #: Nanoseconds per second.
 _NS = 1_000_000_000
@@ -46,45 +32,31 @@ _NS = 1_000_000_000
 @dataclass(frozen=True, eq=False)
 class Clusters:
     """
-    The clusters of waveforms: the result of `cluster()`.
-
-    `trim_to()` takes it as it is, to cut the lined-up windows.
+    The clusters of waveforms that `cluster()` found.
 
     Parameters
     ----------
     traces : pandas.DataFrame
-        A row for each trace, in input order.
+        A row for each trace, in input order: its ``seed_id``, ``starttime`` and
+        ``patch`` (the place of its patch in ``seis.spool(waveforms)``), and
 
-        - ``seed_id``, ``starttime`` (``datetime64[ns]``) and ``patch`` (the
-          place of the patch in ``seis.spool(waveforms)``, from 0): which
-          trace it is.
-        - ``cluster``: its cluster, a subtree of the dendrogram joined at a
-          distance up to ``1 - min_cc``. Clusters are numbered from 0 in
-          order of their first trace, and a trace alone is a cluster.
-        - ``time_shift`` (s): the time to add to the trace's times to line it
-          up with the others of its cluster, from the dendrogram walk,
-          between samples. The shifts of a cluster average zero, a trace
-          alone has 0.
-        - ``stack_cc``: the correlation of the lined-up trace with the mean
-          of the other traces of its cluster, each scaled to unit root mean
-          square and at its nearest whole sample; NaN for a trace alone.
-        - ``reference_time`` (``datetime64[ns]``): the trace's origin minus
-          its ``time_shift``, the time `trim_to()` cuts around: the same
-          moment of the waveform in every trace of a cluster.
+        - ``cluster``, numbered from 0 in the order of the first trace of each. A
+          trace that is like no other is a cluster by itself.
+        - ``time_shift``: the time (s) to add to the trace's times to line it up with
+          the others of its cluster. The mean of a cluster is 0.
+        - ``stack_cc``: the correlation of the lined-up trace with the mean of the
+          others of its cluster; NaN for a trace alone.
+        - ``reference_time``: the same moment of the waveform in every trace of a
+          cluster, around which `trim_to()` cuts.
     pairs : Patch
-        The peak correlation coefficient of each pair of traces, with the
-        dimensions ``trace`` and ``other`` (positions in ``traces``) and two
-        coordinates along both. ``lag`` (s) is the delay of trace ``other``
-        behind trace ``trace``, positive when ``other`` arrives later, the
-        sign of `correlation_differential_times()`; it is antisymmetric.
-        ``status`` is of `CLUSTER_STATUS`: the coefficient and ``lag`` are
-        NaN where it is not 0. The diagonal is 1, 0 and 0. The attrs are
-        ``max_lag`` (s), ``linkage`` (the method's name), ``min_cc`` and
-        ``sampling_rate`` (Hz).
+        The highest correlation of each pair of traces, with the dimensions
+        ``trace`` and ``other`` (rows of ``traces``). Its coordinate ``lag`` (s) is
+        the delay of ``other`` behind ``trace``. Both are NaN for a pair that could
+        not be measured: with too little overlap, or without a positive highest
+        correlation within ``max_lag``. The attrs have the options of `cluster()`.
     linkage : numpy.ndarray
-        The dendrogram, a SciPy linkage matrix of ``n - 1`` rows on the
-        distance ``1 - cc`` (2 for a pair not measured):
-        ``scipy.cluster.hierarchy.dendrogram(clusters.linkage)``.
+        The dendrogram, a SciPy linkage matrix on the distance ``1 - cc`` (2 for a
+        pair that was not measured).
     """
 
     traces: pd.DataFrame
@@ -114,98 +86,6 @@ def _origins(lanes: _lanes.Lanes) -> np.ndarray:
     return out
 
 
-@cite("harris2006", "virtanen2020", "schaff2004", "cespedes1995")
-def cluster_arrays(
-    data,
-    sampling_rate,
-    starttime=None,
-    *,
-    max_lag: float | None = None,
-    linkage: str | None = None,
-    min_cc: float | None = None,
-    _debug_input_addresses: bool = False,
-) -> dict:
-    """
-    Cluster traces given as arrays by waveform similarity.
-
-    The method of `cluster()` on arrays.
-
-    Parameters
-    ----------
-    data : numpy.ndarray or sequence of numpy.ndarray
-        The traces: a 2-D array (one trace per row) or a sequence of 1-D
-        arrays of any lengths (a 1-D array is one trace). float64 arrays
-        are read without a copy; masked samples become NaN, refused.
-    sampling_rate : float or array_like
-        Samples per second, one for all traces or one per trace (all
-        equal).
-    starttime : array_like of float, optional
-        Each trace's start time (s, on any common origin): lags are
-        measured between the traces as they lie on it. 0 for all when not
-        given.
-    max_lag, linkage, min_cc : optional
-        As for `cluster()`.
-
-    Returns
-    -------
-    dict
-        One numpy array per key. Per trace: ``cluster`` (int64, numbered
-        from 0 in order of each cluster's first trace), ``shift`` (s, to
-        add to the start time to line the trace up with the others of its
-        cluster; the shifts of a cluster average zero) and ``stack_cc``.
-        Per pair ``(i, j)``, ``i < j``, in SciPy's condensed order (that
-        of `scipy.spatial.distance.squareform`): ``cc`` (the peak
-        correlation coefficient), ``lag`` (s, the delay of trace ``j``
-        behind trace ``i``, positive when ``j`` arrives later, the sign of
-        `correlation_differential_times()`) and ``status``
-        (`CLUSTER_STATUS`; ``cc`` and ``lag`` are NaN where it is not 0).
-        ``linkage``: the dendrogram, a SciPy linkage matrix of ``n - 1``
-        rows on the distance ``1 - cc`` (2 for a pair not measured), for
-        `scipy.cluster.hierarchy.dendrogram` and ``fcluster``.
-
-    Raises
-    ------
-    ValueError
-        Invalid parameters, sampling rates that differ, start times or
-        samples that are not finite, or more than
-        ``CLUSTER_LIMITS["max_traces"]`` traces.
-
-    Notes
-    -----
-    The dendrogram is built on the distance $d_{ij} = 1 - c_{ij}$ of the
-    peak coefficient $c_{ij}$ of traces $i$ and $j$ (2 for a pair not
-    measured), as in `cluster()`.
-
-    Examples
-    --------
-    ```python
-    import numpy as np
-
-    import seis.waveform as wf
-
-    t = np.arange(500) / 100.0
-    arrivals = np.array([2.0, 2.13, 1.94])
-    data = [np.exp(-((t - at) * 8) ** 2) for at in arrivals]
-    out = wf.cluster_arrays(data, 100.0)
-    print(np.round(arrivals + out["shift"], 3))  # [2.023 2.023 2.023]: the mean
-    print(out["linkage"].shape)  # (2, 4)
-    ```
-    """
-    params = CLUSTER_DEFAULTS.collect(locals(), tuple(CLUSTER_DEFAULTS))
-    _xcorr.check_cluster_params(**params)
-    arrays = _arrays.traces(data)
-    rate = np.asarray(sampling_rate, dtype=np.float64)
-    rate = np.full(len(arrays), float(rate)) if rate.ndim == 0 else rate
-    start = np.zeros(len(arrays)) if starttime is None else starttime
-    return _xcorr.cluster(
-        arrays,
-        rate,
-        np.asarray(start, dtype=np.float64),
-        _debug_input_addresses=_debug_input_addresses,
-        **params,
-    )
-
-
 def _square(values: np.ndarray, n: int, diagonal, sign: int = 1) -> np.ndarray:
     """The ``n`` by ``n`` matrix of condensed pair ``values``: ``(i, j)``
     above the diagonal, ``sign`` times it below."""
@@ -221,106 +101,43 @@ def _square(values: np.ndarray, n: int, diagonal, sign: int = 1) -> np.ndarray:
 def cluster(
     waveforms,
     *,
-    max_lag: float | None = None,
-    linkage: str | None = None,
-    min_cc: float | None = None,
+    max_lag: float = 1.0,
+    linkage: str = "single",
+    min_cc: float = 0.5,
 ) -> Clusters:
-    r"""
-    Cluster waveforms by similarity.
+    """
+    Cluster waveforms by similarity, and find what lines them up.
 
-    Every pair of traces is cross-correlated, the traces are clustered by
-    their correlation (a dendrogram), and the dendrogram is walked from the
-    most similar pairs up to find the shift that lines each trace up with
-    the others of its cluster. Nothing is cut or moved: `trim_to()` cuts
-    the lined-up windows.
+    Every two traces are correlated and the most similar ones joined first, as in
+    Detex. Nothing is cut or moved: `trim_to()` cuts the lined-up windows.
 
     Parameters
     ----------
     waveforms : obspy.Stream, Patch or Spool
-        The traces, of one sampling rate (any lengths): a stream, or a
-        `seis.Patch` or `seis.Spool` (anything `seis.spool()` reads), such as
-        the windows of `trim_to()`. A trace with gaps is split at them.
-        Each trace's times count from its origin: its coordinate
-        ``reference_time`` (the pick a window was cut around, say;
-        ``stats.window.reference_time`` of an ObsPy trace), else its start
-        time; so windows of different events, cut around their
-        picks, are compared pick to pick. Measured as given: filter them
-        first.
+        The traces, of one sampling rate, such as the windows of `trim_to()`:
+        anything that `seis.spool()` reads. They are compared as they are, so filter
+        them first. The windows of `trim_to()` are compared pick to pick, other
+        traces from their first samples.
     max_lag : float, default 1.0
-        Largest lag searched between two traces, either way (s), in whole
-        samples from their relative position; the refined lag, which
-        includes the traces' offset from whole samples, can exceed it by
-        up to a sample. Each pair compares the part of the shorter trace
-        that stays inside the other at every lag, so traces must overlap
-        by more than ``2 * max_lag``. Two traces of one length are compared
-        both ways, and the two correlations at each lag averaged, so that
-        their order does not matter.
+        Longest delay (s) that is looked for between two traces, either way. They
+        must overlap by more than twice as much.
     linkage : str, default "single"
-        How clusters are joined: ``"single"`` (by their most similar
-        pair), ``"complete"`` (least similar), ``"average"`` or
-        ``"weighted"``, as `scipy.cluster.hierarchy.linkage`.
+        How clusters are joined: by their most similar pair (``"single"``), the least
+        similar one (``"complete"``), or the mean of the pairs (``"average"``) or of
+        the clusters that were joined (``"weighted"``).
     min_cc : float, default 0.5
-        Clusters join, and are lined up with each other, only at a
-        distance ``1 - cc`` up to ``1 - min_cc`` (a correlation of at
-        least ``min_cc``); above it they stay apart. Above -1 and at
-        most 1.
+        Lowest correlation with which clusters are joined.
 
     Returns
     -------
     Clusters
-        Three parts: ``traces``, a table with each trace's cluster, time
-        shift, correlation with its cluster's stack and reference time;
-        ``pairs``, a patch of the correlation, lag and status of each pair;
-        and ``linkage``, the dendrogram as a SciPy linkage matrix.
-
-    Raises
-    ------
-    ValueError
-        Traces of different sampling rates or with samples that are not
-        finite (both name the traces), invalid parameters, or more than
-        ``CLUSTER_LIMITS["max_traces"]`` traces.
-
-    See Also
-    --------
-    cluster_arrays : The same on arrays.
-    trim_to : Cut windows around ``reference_time``.
-
-    Notes
-    -----
-    Each pair's lag is the peak of their normalized cross-correlation,
-    refined between samples as in `correlation_differential_times()`; a
-    peak at ``max_lag``, no positive peak or too little overlap leaves the
-    pair unmeasured (distance 2). Walking the dendrogram from its leaves,
-    each merge of two clusters shifts every trace of the second by the same
-    amount, so that the most correlated pair of traces across them (for
-    single linkage, the pair that made the merge), $p$ of the first and $q$
-    of the second, ends with $s_q - s_p = -\tau_{pq}$, the delay of $q$
-    behind $p$ taken out ($s$ the ``time_shift``): a later trace moves
-    earlier. The method is that of Detex (Chambers), with sub-sample lags.
-    Pairs run in parallel; the result does not depend on the number of
-    threads.
-
-    The distance of traces $i$ and $j$ is $d_{ij} = 1 - c_{ij}$, with
-    $c_{ij}$ their peak coefficient (2 for a pair not measured). Joining
-    clusters $I$ and $J$ (of $n_I$ and $n_J$ traces) sets the distance of
-    the new cluster to any other cluster $K$ to
-
-    $$
-    \min(d_{IK}, d_{JK}), \quad
-    \max(d_{IK}, d_{JK}), \quad
-    \frac{n_I d_{IK} + n_J d_{JK}}{n_I + n_J} \quad \text{or} \quad
-    \frac{d_{IK} + d_{JK}}{2}
-    $$
-
-    for ``"single"``, ``"complete"``, ``"average"`` and ``"weighted"``
-    linkage (SciPy's `scipy.cluster.hierarchy.linkage`); the clusters are
-    the subtrees joined at $d \le 1 - c_{\min}$ (``min_cc``).
+        ``traces``, a table with each trace's cluster and time shift; ``pairs``, the
+        correlation and lag of each pair; and ``linkage``, the dendrogram.
 
     Examples
     --------
     ```python
     import numpy as np
-    from scipy.cluster.hierarchy import dendrogram
 
     import seis
     import seis.waveform as wf
@@ -333,10 +150,11 @@ def cluster(
     )
     clusters = wf.cluster(patch)
     print(clusters.traces.time_shift.round(3).tolist())  # [0.01, -0.11, 0.1]
-    tree = dendrogram(clusters.linkage, no_plot=True)
     ```
+
+    More in the [guide](../user-guide/xcorr.qmd#cluster-similar-waveforms).
     """
-    params = CLUSTER_DEFAULTS.collect(locals(), tuple(CLUSTER_DEFAULTS))
+    params = dict(max_lag=max_lag, linkage=linkage, min_cc=min_cc)
     _xcorr.check_cluster_params(**params)
     lanes = _lanes.lanes(waveforms)
     ids, rates, n = lanes.ids, _lanes.equal_rates(lanes.rate), len(lanes)
@@ -346,16 +164,15 @@ def cluster(
             f"the traces must share one sampling rate: {ids[0]} has "
             f"{rates[0]} Hz, other rates in {_listed(other)}"
         )
-    data = lanes.data
+    data = list(lanes.data)
     bad = [ids[k] for k in range(n) if not np.isfinite(data[k]).all()]
     if bad:
         raise ValueError(
             f"non-finite samples in {_listed(bad)}; fill or remove them first"
         )
     starts, origins = lanes.start, _origins(lanes)
-    out = cluster_arrays(data, rates, (starts - origins) / _NS, **params)
+    out = _xcorr.cluster(data, rates, (starts - origins) / _NS, **params)
     shift_ns = np.round(out["shift"] * _NS).astype(np.int64)
-    used = {**CLUSTER_DEFAULTS, **params}
     traces = pd.DataFrame(
         {
             "seed_id": pd.Series(ids, dtype="str"),
@@ -371,18 +188,9 @@ def cluster(
     lag = get_coord(_square(out["lag"], n, 0.0, sign=-1), units="s")
     pairs = Patch(
         _square(out["cc"], n, 1.0),
-        {
-            **dict.fromkeys(pair, np.arange(n)),
-            "lag": (pair, lag),
-            "status": (pair, _square(out["status"], n, 0)),
-        },
+        {**dict.fromkeys(pair, np.arange(n)), "lag": (pair, lag)},
         pair,
-        {
-            "max_lag": used["max_lag"],
-            "linkage": used["linkage"],
-            "min_cc": used["min_cc"],
-            "sampling_rate": float(rates[0]) if n else math.nan,
-        },
+        {**params, "sampling_rate": float(rates[0]) if n else math.nan},
     )
     return Clusters(traces, pairs, out["linkage"])
 
@@ -531,111 +339,40 @@ def trim_to(
     *,
     pre: float,
     post: float,
-    phase: str | None = None,
+    phase: str = "P",
 ) -> Spool:
     """
-    Cut each trace to a window around its reference time.
-
-    Each trace gets one reference time, from its pick or from a
-    clustering, and is cut to the samples from ``reference - pre`` to
-    ``reference + post``. Times stay true: start times remain the real
-    UTC times of the samples, nothing is re-timed. The input is not
-    modified.
+    Cut each trace to a window around its pick, or around where a cluster lines up.
 
     Parameters
     ----------
     waveforms : obspy.Stream, Patch or Spool
-        The traces: a stream, or a `seis.Patch` or `seis.Spool` (anything
-        `seis.spool()` reads). A trace with gaps is split at them, and each
-        part is a trace here.
+        The traces: anything that `seis.spool()` reads.
     references : Catalog, EventTables, pandas.DataFrame or Clusters
-        Where each trace's reference time comes from:
-
-        - picks: anything `seis.core.tables.to_tables()` reads (the phase
-          of a pick without a phase hint is taken from its arrival), or a
-          pick table with at least the columns ``network``, ``station``,
-          ``time`` and ``phase_hint`` (and ``location``, ``channel`` and
-          ``event_id`` where known; the picks schema of
-          `seis.core.tables`, as `seis.pick` returns). The reference is
-          the trace's pick of ``phase`` (see Notes).
-        - what `cluster()` gives for these waveforms (the same traces, ids and
-          start times, in order): the reference is the ``reference_time`` of
-          its table ``traces``, the trace's origin minus its ``time_shift``, so
-          the windows of a cluster hold the same part of the waveform. A trace
-          of a cluster of one (alone below ``min_cc``) keeps its origin.
+        What to cut around: the picks of a catalog, or of a table with at least
+        ``network``, ``station``, ``time`` and ``phase_hint``. Or the clusters that
+        `cluster()` found in these same traces: then the windows of a cluster hold
+        the same part of the waveform.
     pre : float
-        Seconds before the reference time.
+        Start of the window (s before the reference).
     post : float
-        Seconds after the reference time; ``pre + post`` must not be
-        negative.
+        End of the window (s after the reference).
     phase : str, default "P"
-        For picks only: ``"P"`` or ``"S"``, the picks of first arrivals of
-        that kind (``P``, ``Pg``, ``Pn``, ... as in
-        `seis.core.select.phase_kind()`).
+        Which picks to cut around, ``"P"`` or ``"S"``. Clusters have no phase.
 
     Returns
     -------
     Spool
-        The windows, a patch of one channel each, in input order, of
-        ``floor((pre + post) * sampling_rate + 0.5) + 1`` samples (copies).
-        Beside the coordinates of its trace each has ``reference_time``,
-        ``offset`` (s, the window's start minus ``reference - pre``: the
-        rounding to the sample grid, within half a sample), and ``pick_id``
-        and ``event_id`` for picks or ``cluster`` for a clustering:
-        ``windows.select(event_id=...)`` takes those of one event,
-        ``windows.select(cluster=(0, 0))`` those of one cluster (a number is
-        chosen by a range). Windows of windows keep the labels they had,
-        with new times. `seis.Spool.to_obspy()` puts the labels in
-        ``stats.window``, where the functions of seis find them in an ObsPy
-        stream.
-
-    Raises
-    ------
-    TypeError
-        ``phase`` with a clustering.
-    ValueError
-        A phase other than P or S, a pick table without the columns, a
-        clustering of other traces (or not a clustering), ``pre``/``post``
-        not finite or summing to less than 0, a patch with a dimension,
-        coordinate or attr of its own under one of the names above (a
-        coordinate ``reference_time`` is replaced), or picks on a patch in
-        which several channels have the pick's codes.
-
-    Warns
-    -----
-    MissingWaveformWarning
-        One, counting the traces left out: without a pick of ``phase`` in
-        their time span, with picks of more than one event in it, or with
-        a window that is not all inside the trace.
-    PickSkippedWarning
-        Picks left out: rejected, without a time or a station code, or of a
-        phase that seis does not know (`seis.core.select.phase_picks()`).
-
-    Notes
-    -----
-    The window starts at the sample nearest ``reference - pre`` (a tie
-    goes to the later one), so its start is within half a sample of the
-    time asked for (``offset`` is the difference) and its end
-    within a sample of ``reference + post``; every window of a call at one
-    sampling rate has the same number of samples. Times are taken to the
-    nanosecond (``pre`` and ``post`` too), so the rounding is exact.
-    Windows are not padded: a trace whose window would reach beyond its
-    data is left out (and counted in the warning).
-
-    A trace takes the picks of its network and station whose time lies
-    within the trace (first to last sample), with the pick's location and
-    band and instrument codes (``HH`` of ``HHZ``) where the pick has them,
-    so every component of an instrument takes its P pick. A pick on the
-    trace's own channel is preferred, so a station picked on two channels
-    has the window of each around its own pick; else the first listed counts.
-    The picks must all belong to one event (their ``event_id``; a pick without one is
-    an event of its own), else the trace is ambiguous and left out.
+        The windows, a patch of one channel each, in input order. They keep the true
+        times of their samples, and all of one sampling rate have the same number of
+        samples: the first is the one nearest to ``reference - pre``. New coordinates
+        say where each was cut: ``reference_time``, ``offset`` (s, from
+        ``reference - pre`` to the first sample), and ``event_id`` and ``pick_id``,
+        or ``cluster``. Traces without a pick, with picks of several events, or too
+        short for the window are left out, with a warning.
 
     Examples
     --------
-    Two traces of one station, the wavelet at 2.0 s and 3.5 s after their
-    starts, picked there:
-
     ```python
     import numpy as np
     import pandas as pd
@@ -644,18 +381,17 @@ def trim_to(
     import seis.waveform as wf
 
     t = np.arange(1000) / 100.0
-    records, picks = [], []
-    for k, (start, at) in enumerate([("2024-01-01", 2.0), ("2024-02-01", 3.5)]):
-        records.append(seis.Patch.from_timeseries(
-            np.exp(-((t - at) * 10) ** 2), start=start, step=0.01, channel="XX.A..HHZ"))
-        picks.append({"network": "XX", "station": "A", "phase_hint": "P",
-                      "event_id": f"e{k}",
-                      "time": pd.Timestamp(start) + pd.Timedelta(seconds=at)})
-    windows = wf.trim_to(records, pd.DataFrame(picks), pre=1.0, post=2.0)
-    print([w.shape for w in windows])  # [(1, 301), (1, 301)]
-    print(windows[1].get_array("time")[0])  # 2024-02-01T00:00:02.500000000
-    print(windows[1].get_array("reference_time"))  # ['2024-02-01T00:00:03.500...']
+    record = seis.Patch.from_timeseries(
+        np.exp(-((t - 2.0) * 10) ** 2), start="2024-01-01", step=0.01,
+        channel="XX.A..HHZ")
+    picks = pd.DataFrame({
+        "network": ["XX"], "station": ["A"], "phase_hint": ["P"],
+        "time": [pd.Timestamp("2024-01-01T00:00:02")]})
+    windows = wf.trim_to(record, picks, pre=1.0, post=2.0)
+    print(windows[0].shape)  # (1, 301)
     ```
+
+    More in the [guide](../user-guide/xcorr.qmd#cut-windows).
     """
     for name, value in (("pre", pre), ("post", post)):
         real = isinstance(value, numbers.Real) and not isinstance(value, bool)
@@ -668,8 +404,6 @@ def trim_to(
     reasons: list[str] = []
     windows: list[Patch | None] = [None] * len(lanes)
     if isinstance(references, Clusters):
-        if phase is not None:
-            raise TypeError("trim_to: phase applies to picks, not to clusters")
         _check_clustering(lanes, references)
         traces = references.traces
         ref = traces["reference_time"].to_numpy(dtype="datetime64[ns]")
@@ -679,7 +413,6 @@ def trim_to(
             windows[k] = _window(lanes, k, ref_ns, pre_ns, post_ns, info)
         unreferenced: set[int] = set()
     else:
-        phase = "P" if phase is None else phase
         if phase not in ("P", "S"):
             raise ValueError(f"phase: must be 'P' or 'S', got {phase!r}")
         table = _pick_table(references, phase)
@@ -711,11 +444,7 @@ def trim_to(
 
 
 __all__ = [
-    "CLUSTER_DEFAULTS",
-    "CLUSTER_LIMITS",
-    "CLUSTER_STATUS",
     "Clusters",
     "cluster",
-    "cluster_arrays",
     "trim_to",
 ]

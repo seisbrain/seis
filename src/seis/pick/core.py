@@ -1046,7 +1046,7 @@ def refine(waveforms, picks: pd.DataFrame, *, window: Sequence[float] | None = N
     without a channel code, it is kept unchanged. The
     component is the pick's own (the last letter of a three-letter
     channel code); a pick without one is refined on the first component
-    holding it of those of its phase hint in `seis.waveform.CHANNELS`
+    holding it of those of its phase hint
     (P on Z; S on N, E, 1, then 2). Of overlapping traces of the channel, it
     is the first listed that holds the whole window without a missing sample.
     """

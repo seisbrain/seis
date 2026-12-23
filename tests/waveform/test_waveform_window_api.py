@@ -18,7 +18,9 @@ from obspy.core.event import Arrival, Catalog, Event, Origin, Pick, WaveformStre
 from obspy.signal.cross_correlation import correlate, correlate_template, xcorr_max
 from scipy.cluster.hierarchy import dendrogram, fcluster
 from scipy.cluster.hierarchy import linkage as scipy_linkage
+from seis._seis import xcorr as _xcorr
 from shared import env_flag, restated
+from waveform_helpers import cluster
 
 import seis
 import seis.waveform as wf
@@ -330,11 +332,9 @@ def test_trim_to_errors():
     with pytest.warns(MissingWaveformWarning, match="3 trace"):
         assert len(wf.trim_to(st, picks.iloc[:0], pre=1, post=1)) == 0
     assert len(wf.trim_to(obspy.Stream(), picks, pre=1, post=1)) == 0
-    # A clustering: of this stream only, and without phase.
+    # A clustering: of this stream only.
     z = st.select(channel="HHZ")
     clusters = wf.cluster(z)
-    with pytest.raises(TypeError, match="phase applies to picks"):
-        wf.trim_to(z, clusters, phase="P", pre=1, post=1)
     with pytest.raises(
         ValueError, match="the waveforms have 3 traces but the clustering 1"
     ):
@@ -406,19 +406,16 @@ def test_the_three_parts():
         "min_cc": 0.6,
         "sampling_rate": RATE,
     }
-    lag, status = (pairs.get_array(name) for name in ("lag", "status"))
+    lag = pairs.get_array("lag")
     np.testing.assert_array_equal(pairs.data, pairs.data.T)
     np.testing.assert_array_equal(lag, -lag.T)
     np.testing.assert_array_equal(np.diag(pairs.data), 1.0)
-    np.testing.assert_array_equal(np.diag(status), 0)
     # A selection takes the lags of the pairs it takes.
     pair = pairs.select(trace=(0, 0), other=(4, 4))
     assert pair.data == pairs.data[0, 4] == pytest.approx(1.0)
     assert pair.get_array("lag") == lag[0, 4] == pytest.approx(0.0, abs=1e-6)
-    # The arrays form, in SciPy's condensed order.
-    out = wf.cluster_arrays(
-        [tr.data for tr in st], RATE, max_lag=0.5, linkage="average", min_cc=0.6
-    )
+    # The binding's, in SciPy's condensed order.
+    out = cluster([tr.data for tr in st], max_lag=0.5, linkage="average", min_cc=0.6)
     upper = np.triu_indices(5, 1)
     np.testing.assert_array_equal(lag[upper], out["lag"])
     np.testing.assert_array_equal(linkage, out["linkage"])
@@ -596,9 +593,8 @@ def test_same_bits_for_different_lengths(linkage):
         )
     first = st[0].stats.starttime.ns
     starts = np.array([(tr.stats.starttime.ns - first) / 10**9 for tr in st])
-    out = wf.cluster_arrays(
-        [tr.data for tr in st], 100.0, starts, max_lag=0.3, linkage=linkage, min_cc=0.6
-    )
+    data = [tr.data for tr in st]
+    out = cluster(data, starts, max_lag=0.3, linkage=linkage, min_cc=0.6)
     moved = [
         tr.stats.starttime.ns + round(float(s) * 10**9)
         for tr, s in zip(st, out["shift"], strict=True)
@@ -641,7 +637,7 @@ def test_cluster_edge_cases():
             for k in range(3)
         ]
     )
-    assert (wf.cluster(st, max_lag=0.1).pairs.get_array("status") == 0).all()
+    assert np.isfinite(wf.cluster(st, max_lag=0.1).pairs.data).all()
     # Windows count from their reference times: these, a minute apart from
     # their starts, never overlap within the search, so stay apart, not moved.
     origins = [
@@ -651,7 +647,8 @@ def test_cluster_edge_cases():
     clusters = wf.cluster(labelled(st, "reference_time", origins), max_lag=0.1)
     assert clusters.traces.cluster.tolist() == [0, 1, 2]
     assert (clusters.traces.time_shift == 0).all()
-    assert (clusters.pairs.get_array("status")[np.triu_indices(3, 1)] == 1).all()
+    for values in clusters.pairs.data, clusters.pairs.get_array("lag"):
+        assert np.isnan(values[np.triu_indices(3, 1)]).all()
     np.testing.assert_array_equal(
         clusters.traces.reference_time.astype(np.int64),
         [tr.stats.starttime.ns - 60 * k * 10**9 for k, tr in enumerate(st)],
@@ -691,10 +688,6 @@ def test_cluster_errors_name_the_traces():
 # ------------------------------------------------------- SciPy and ObsPy
 
 
-def condensed_distance(out):
-    return np.where(out["status"] == 0, 1.0 - out["cc"], 2.0)
-
-
 @pytest.mark.parametrize("method", ["single", "complete", "average", "weighted"])
 @pytest.mark.parametrize("seed", [0, 1, 2])
 def test_linkage_matches_scipy(method, seed):
@@ -708,8 +701,8 @@ def test_linkage_matches_scipy(method, seed):
         + rng.uniform(0.05, 0.6) * rng.standard_normal(t.size)
         for _ in range(25)
     ]
-    out = wf.cluster_arrays(data, RATE, max_lag=0.4, linkage=method, min_cc=0.4)
-    ref = scipy_linkage(condensed_distance(out), method=method)
+    out = cluster(data, max_lag=0.4, linkage=method, min_cc=0.4)
+    ref = scipy_linkage(np.nan_to_num(1.0 - out["cc"], nan=2.0), method=method)
     np.testing.assert_array_equal(out["linkage"][:, [0, 1, 3]], ref[:, [0, 1, 3]])
     np.testing.assert_allclose(out["linkage"][:, 2], ref[:, 2], rtol=0, atol=1e-12)
     labels = fcluster(ref, 1 - 0.4, criterion="distance")
@@ -733,7 +726,7 @@ def test_pair_lags_match_obspy(shift, noise):
     b = wavelet(t, 4.0 + shift) + noise * rng.standard_normal(t.size)
     max_lag = 0.3
     lags = round(max_lag * RATE)
-    out = wf.cluster_arrays([a, b], RATE, max_lag=max_lag)
+    out = cluster([a, b], max_lag=max_lag)
     there, back = (
         correlate_template(
             y, x[lags:-lags], mode="valid", normalize="full", demean=True
@@ -755,16 +748,15 @@ def test_pair_lags_match_obspy(shift, noise):
 
 @pytest.mark.parametrize("shift", [0.0137, -0.0421, 0.13])
 def test_pair_lags_have_the_sign_of_the_differential_times(shift):
-    """A second trace ``shift`` s late has the lag ``shift`` in
-    `cluster_arrays` and `cluster`, as in
-    `correlation_differential_times_arrays` (regression: the clustering's
-    lag had the opposite sign)."""
+    """A second trace ``shift`` s late has the lag ``shift`` in `cluster`, as in
+    `correlation_differential_times` (regression: the clustering's lag had the
+    opposite sign)."""
     t = np.arange(800) / RATE
     a, b = wavelet(t, 4.0), wavelet(t, 4.0 + shift)
-    pair = wf.cluster_arrays([a, b], RATE, max_lag=0.3)
-    measured = wf.correlation_differential_times_arrays(
-        [a, b], RATE, [0], [400.0], [1], [400.0], max_lag=0.3
-    )
+    pair = cluster([a, b], max_lag=0.3)
+    at, one, other = np.array([400.0]), np.array([0]), np.array([1])
+    rates = np.full(2, RATE)
+    measured = _xcorr.measure([a, b], rates, one, at, other, at, max_lag=0.3)
     assert measured["lag"][0] == pytest.approx(shift, abs=1e-4)
     assert pair["lag"][0] == pytest.approx(measured["lag"][0], abs=1e-4)
     clusters = wf.cluster(obspy.Stream([trace(a), trace(b, station="B")]), max_lag=0.3)
@@ -786,6 +778,6 @@ def test_pair_lags_keep_their_sign_with_a_shorter_trace(swap):
     data, start, delay = [long, short], [0.0, 1.5123], 0.0523
     if swap:
         data, start, delay = data[::-1], start[::-1], -delay
-    out = wf.cluster_arrays(data, RATE, start, max_lag=0.3)
+    out = cluster(data, start, max_lag=0.3)
     assert out["lag"][0] == pytest.approx(delay, abs=1e-4)
     assert out["shift"][1] - out["shift"][0] == pytest.approx(-out["lag"][0], abs=1e-12)

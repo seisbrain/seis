@@ -1,214 +1,43 @@
-"""
-Differential times from waveform cross-correlation (the Rust crate
-``seis-xcorr``): the catalog function and its array form.
-"""
+"""Differential times by waveform cross-correlation (Rust crate ``seis-xcorr``)."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
 
-from seis._patch import Patch, get_coord
-from seis._seis import waveform as _waveform
 from seis._seis import xcorr as _xcorr
 from seis.citations import cite
-from seis.core import _arrays, _lanes, _warn
-from seis.core._params import Defaults
+from seis.core import _lanes, _warn
+from seis.core._params import Defaults, check_settings
 from seis.core._relative import dt_table, pick_pairs
 from seis.warnings import MissingWaveformWarning
 
-CHANNELS = MappingProxyType({"P": "Z", "S": "NE12"})
+SETTINGS = Defaults({k: _xcorr.DEFAULTS[k] for k in ("combine", "allow_negative")})
 """
-The trace components (last letter of the channel code) correlated for
-each phase by default: the vertical for P, the horizontals for S.
-"""
-
-DEFAULTS = Defaults({**_xcorr.DEFAULTS, "channels": dict(CHANNELS)})
-"""
-Defaults of the keywords of `correlation_differential_times()` and
-`correlation_differential_times_arrays()`, and ``channels``.
+The ``settings`` of `correlation_differential_times()` and their defaults. Give only
+those that you change; the [guide](../user-guide/xcorr.qmd#settings) says what each
+one does.
 """
 
-CORRELATION_STATUS = MappingProxyType(dict(_xcorr.STATUS))
-"""
-Meaning of the ``status`` codes of
-`correlation_differential_times_arrays()` (0: measured).
-"""
+#: The components on which the waves of each phase are looked for, here and in
+#: `seis.pick`: the vertical one for P, the horizontal ones for S.
+CHANNELS = {"P": "Z", "S": "NE12"}
 
-CORRELATION_LIMITS = MappingProxyType(dict(_xcorr.LIMITS))
-"""Largest inputs of a call: ``max_rows``, rows times components."""
-
-#: The keywords passed to the binding.
-_KEYWORDS = tuple(_xcorr.DEFAULTS)
-
-#: Statuses that mean the waveforms did not cover a pair (status 1 of a pick
-#: whose station has no record of the channels is counted apart).
-_MISSING = {
+#: Why a pair was not measured, by the binding's status. The waveforms do not cover
+#: a pair up to `_NOT_COVERED` (a pick at a station that has no record of the
+#: components is counted apart); of the others the correlation failed.
+_REASONS = {
     1: "without records of one instrument at both events",
     2: "with a window outside its record",
-    3: "with records of different sampling rates",
-    4: "with non-finite samples",
+    3: "with missing samples",
+    4: "with constant samples",
+    5: "with the highest correlation at max_lag",
+    6: "without a positive correlation",
+    7: "with both picks on the same samples",
 }
-
-
-@cite("schaff2004", "cespedes1995")
-def correlation_differential_times_arrays(
-    data,
-    sampling_rate,
-    trace_1,
-    index_1,
-    trace_2,
-    index_2,
-    *,
-    travel_time_1=None,
-    travel_time_2=None,
-    pre: float | None = None,
-    post: float | None = None,
-    max_lag: float | None = None,
-    combine: str | None = None,
-    allow_negative: bool | None = None,
-    _debug_input_addresses: bool = False,
-) -> dict:
-    r"""
-    Differential times of pairs of picks on arrays, by cross-correlation.
-
-    Row ``r`` pairs the pick at sample ``index_1[r]`` of trace
-    ``trace_1[r]`` (event 1) with the pick at ``index_2[r]`` of
-    ``trace_2[r]`` (event 2). Given 2-D, the four arrays hold one column
-    per component (e.g. the two horizontals of an S pick), -1 in
-    ``trace_1`` or ``trace_2`` where a component is missing; the
-    components are combined as ``combine`` says. See
-    `correlation_differential_times()` for the method and the keywords.
-
-    Parameters
-    ----------
-    data : numpy.ndarray or sequence of numpy.ndarray
-        The traces: a 1-D array, a 2-D array (one trace per row) or a
-        sequence of 1-D arrays of any lengths. float64 arrays are read
-        without a copy.
-    sampling_rate : float or array_like
-        Samples per second, one, or one per trace.
-    trace_1, trace_2 : array_like of int
-        The trace of each row's pick of event 1 and event 2 (positions in
-        ``data``; -1: none), 1-D or 2-D (rows, components).
-    index_1, index_2 : array_like of float
-        The picks' sample positions in their traces (fractional), of the
-        shape of ``trace_1``.
-    travel_time_1, travel_time_2 : array_like of float, optional
-        The picks' travel times (s), one per row, for ``dt``; 0 when not
-        given.
-    pre, post, max_lag : float, optional
-        As for `correlation_differential_times()`.
-    allow_negative : bool, optional
-        As for `correlation_differential_times()`.
-    combine : str, optional
-        As for `correlation_differential_times()`.
-
-    Returns
-    -------
-    dict
-        One numpy array per key, one value per row: ``lag`` (s, the time
-        to add to pick 2 to align it with pick 1), ``dt`` (s,
-        ``travel_time_1 - travel_time_2 - lag``), ``cc`` (the peak
-        correlation coefficient), ``status`` (`CORRELATION_STATUS`, 0:
-        measured), ``n_components`` (components correlated) and
-        ``component`` (the one ``combine="best"`` chose, or the first one
-        correlated). ``lag``, ``dt`` and ``cc`` are NaN and ``component`` -1
-        where ``status`` is not 0.
-
-    Raises
-    ------
-    ValueError
-        Invalid parameters, shapes, trace positions or sampling rates. Bad
-        data fails its row only (``status``).
-
-    Notes
-    -----
-    With the peak of the normalized cross-correlation at $\hat\ell$ whole
-    samples, refined by $\delta$ samples (see
-    `correlation_differential_times()`),
-
-    $$
-    \mathrm{lag} = \frac{\hat\ell + \delta + (i_1 - c_1) - (i_2 - c_2)}{f_s},
-    \qquad
-    \mathrm{dt} = T_1 - T_2 - \mathrm{lag},
-    $$
-
-    where $i_k$ is ``index_k``, $c_k$ the nearest whole sample, $f_s$ the
-    sampling rate (Hz) and $T_k$ ``travel_time_k`` (s).
-
-    Examples
-    --------
-    One pair: a 5 Hz wavelet in each event's trace, event 2's picked 30
-    ms early. Pass the pick arrays by keyword; their positional order is
-    ``trace_1, index_1, trace_2, index_2``:
-
-    ```python
-    import numpy as np
-
-    import seis.waveform as wf
-
-    t = np.arange(1000) / 100.0  # 10 s at 100 Hz
-
-
-    def wavelet(arrival):
-        x = t - arrival
-        return np.exp(-((5 * x) ** 2)) * np.cos(2 * np.pi * 5 * x)
-
-
-    data = np.vstack([wavelet(4.0), wavelet(5.03)])  # one trace per event
-    out = wf.correlation_differential_times_arrays(
-        data,
-        100.0,
-        trace_1=[0], index_1=[400.0],  # event 1: trace 0, sample 400 (4 s)
-        trace_2=[1], index_2=[500.0],  # event 2: trace 1, 5 s, 30 ms early
-        travel_time_1=[2.0], travel_time_2=[3.0],
-    )
-    print(out["status"][0], round(out["lag"][0], 3))  # 0 0.03
-    print(round(out["dt"][0], 3))  # -1.03: 2.0 - 3.0 - lag
-    ```
-    """
-    params = DEFAULTS.collect(locals(), _KEYWORDS)
-    arrays = _arrays.traces(data)
-    return _xcorr.measure(
-        arrays,
-        _arrays.rates(sampling_rate, len(arrays)),
-        np.asarray(trace_1, dtype=np.int64),
-        np.asarray(index_1, dtype=np.float64),
-        np.asarray(trace_2, dtype=np.int64),
-        np.asarray(index_2, dtype=np.float64),
-        travel_time_1=_optional(travel_time_1),
-        travel_time_2=_optional(travel_time_2),
-        _debug_input_addresses=_debug_input_addresses,
-        **params,
-    )
-
-
-def _optional(values) -> np.ndarray | None:
-    return None if values is None else np.asarray(values, dtype=np.float64)
-
-
-def _channels(channels: Mapping[str, str] | None) -> dict[str, str]:
-    """The components of each phase: the defaults updated with
-    ``channels``, upper case."""
-    rule = dict(CHANNELS)
-    for phase, letters in (channels or {}).items():
-        if phase not in CHANNELS:
-            raise ValueError(f"channels: phases are P and S, not {phase!r}")
-        if not isinstance(letters, str):
-            raise ValueError(
-                f"channels: the components of {phase} must be a str of channel "
-                f"code letters, not {letters!r}"
-            )
-        rule[phase] = letters
-    return {phase: letters.upper() for phase, letters in rule.items()}
-
-
-def _text(values) -> list[str]:
-    return pd.Series(values, dtype=object).fillna("").astype(str).tolist()
+_NOT_COVERED = 3
 
 
 @cite("schaff2004", "cespedes1995")
@@ -217,185 +46,62 @@ def correlation_differential_times(
     waveforms,
     *,
     max_separation: float = 10000.0,
-    min_observations: int = 1,
-    channels: Mapping[str, str] | None = None,
-    pre: float | None = None,
-    post: float | None = None,
-    max_lag: float | None = None,
-    combine: str | None = None,
-    allow_negative: bool | None = None,
+    min_obs: int = 1,
+    components: Mapping[str, str] = {"P": "Z", "S": "NE12"},
+    pre: float = 0.25,
+    post: float = 1.0,
+    max_lag: float = 0.3,
+    settings: Mapping | None = None,
 ) -> pd.DataFrame:
-    r"""
-    Differential times of a catalog's picks measured by waveform cross-correlation.
+    """
+    Measure the differential times of a catalog's picks by cross-correlation.
 
-    The pairs of picks are those of
-    `seis.locate.catalog_differential_times()`, whose docstring states the
-    rule (``max_separation`` and ``min_observations`` are its options): picks of
-    weight 0, such as those a locator rejected, are not used. Each is
-    measured on the traces of ``waveforms`` that hold both picks, of one
-    instrument (see Notes). The table
-    goes to `seis.locate.growclust.relocate()` and
-    `seis.locate.hypodd.relocate()` as ``differential_times``, alone or
-    joined with the catalog's (``pd.concat``; ``kind`` tells the rows
-    apart).
+    Two events that both have a pick of one phase at one station give one time: the
+    window around the pick of the first event is compared with the record of the
+    second, and the delay with the highest correlation corrects the difference of
+    their picks.
 
     Parameters
     ----------
     catalog : Catalog or EventTables
-        The events with their origins and picks: anything
-        `seis.core.tables.to_tables()` accepts.
+        The events with their origins and picks.
     waveforms : obspy.Stream, Patch or Spool
-        Waveforms holding the picks (event waveforms or continuous data):
-        a stream, or a `seis.Patch` or `seis.Spool` (anything `seis.spool()`
-        reads). Traces with gaps are split at them. Measured as given:
-        filter them first (see Notes).
+        The records that hold the picks, of each event or continuous: anything that
+        `seis.spool()` reads. They are measured as they are, so filter them first.
+        Of the instruments of a station, the one that both picks name is used, or
+        else the first by code that recorded both. Both records must have one
+        sampling rate.
     max_separation : float, default 10000.0
-        Largest distance between the hypocentres of a pair (m), as in
-        `seis.locate.catalog_differential_times()`.
-    min_observations : int, default 1
-        Pairs of events with fewer picks in common are left out (counted
-        before correlation), as in
-        `seis.locate.catalog_differential_times()`.
-    channels : mapping of str to str, optional
-        The trace components (last letters of the channel codes) used for
-        each phase, ``DEFAULTS["channels"]`` (P on ``"Z"``, S on
-        ``"NE12"``) updated with the given phases; ``""`` leaves a phase
-        out. Use ``{"S": "Z"}`` to measure S on the vertical.
+        Largest distance (m) between the hypocentres of two events.
+    min_obs : int, default 1
+        Fewest pairs of picks that two events must have.
+    components : dict of str to str
+        The phases to measure, ``"P"``, ``"S"`` or both, and the components of each,
+        by the last letter of their channel codes. By default P on ``"Z"`` and S on
+        ``"NE12"``, the horizontals.
     pre : float, default 0.25
-        Window start before the pick (s).
+        Start of the window (s before the pick).
     post : float, default 1.0
-        Window end after the pick (s).
+        End of the window (s after the pick).
     max_lag : float, default 0.3
-        Largest lag searched either way (s), in whole samples from the
-        picks' nearest samples; the refined ``lag``, which includes the
-        picks' offsets from those samples, can exceed it by up to a
-        sample.
-    combine : str, default "mean"
-        How the components of a phase (the horizontals of an S pick) make
-        one measurement: ``"mean"``, the mean of their correlation
-        functions, whose peak gives the lag and ``cc`` (a component whose
-        picks fall at other fractions of a sample is first moved onto the
-        first component's lag grid by linear interpolation); ``"best"``,
-        the component with the largest peak.
-    allow_negative : bool, default False
-        Take the correlation peak largest in size, negative ones included
-        (polarity reversals; ``cc`` is then negative), instead of the
-        largest positive one.
+        Longest delay (s) that is looked for, either way. A highest correlation there
+        is no measurement.
+    settings : dict, optional
+        What is rarely changed, such as ``{"combine": "best"}``: see `SETTINGS`.
 
     Returns
     -------
     pandas.DataFrame
-        The pairs measured, as the differential time table of the
-        [io guide](../user-guide/io.qmd#differential-times): ``event_id_1``,
-        ``event_id_2``, ``network``, ``station``, ``location`` and
-        ``channel`` (those of the records measured, of several components
-        the first that counted), ``phase``,
-        ``dt`` (travel time at event 1 minus travel time at event 2, s,
-        from the catalog's origin times: the picks' travel-time difference
-        minus ``lag``), ``weight`` (``cc**2``), ``cc`` (the peak
-        correlation coefficient), ``kind`` ("cc"), ``pick_id_1`` and
-        ``pick_id_2``, ``lag`` (s, the time added to the pick of event 2
-        to align it with that of event 1) and ``n_components``. Rows are in
-        the order of `seis.locate.catalog_differential_times()`; pairs not
-        measured, failed correlations included, are left out
-        (`correlation_differential_times_arrays()` gives the reasons).
-
-    Warns
-    -----
-    PickSkippedWarning, DuplicatePickWarning
-        Picks left out, as in `seis.locate.catalog_differential_times()`.
-    MissingWaveformWarning
-        Pairs not measured for lack of usable waveforms, counted by
-        reason: a pick at a station with no record of the channels
-        (counted apart and its stations named: expected for the stations
-        whose waveforms were not fetched), no records of one instrument at
-        both events, a window outside its record,
-        non-finite samples. Pairs whose correlation has no peak inside
-        ``max_lag``,
-        or no positive one, and pairs of picks on one record so close that
-        the search reaches the first window's own samples, are left out
-        without a warning.
-
-    Notes
-    -----
-    Both records are from the same instrument (location and first two letters of
-    the channel): the first by code that recorded both picks. To use another,
-    select it: ``waveforms.select(channel="HH*")``. Between two instruments, the
-    difference of their responses would count as a delay of the earthquakes, some
-    10 ms for a seismometer and an accelerometer. The codes of the picks are not
-    used: the lag of two records of one sensor does not depend on where the
-    arrivals were picked.
-
-    Two traces of a pair at different sampling rates are compared at the
-    slower rate: the faster one is resampled to it (low-passed at 0.45
-    times the slower rate by a zero-phase Butterworth filter of order 8,
-    then interpolated at the slower rate's sample times from its own first
-    sample, Lanczos with a = 20), so a 100 Hz and a 40 Hz record are
-    measured at 40 Hz with no time shift. Filter the waveforms first for a
-    narrower band.
-
-    For each pair, the window from ``pre`` before to ``post`` after the
-    pick of event 1 (rounded to whole samples around the pick's nearest
-    sample) is compared with every equally long window of event 2's trace
-    within ``max_lag`` of its pick; the coefficient is Pearson's, of the
-    two windows each demeaned (ObsPy's ``correlate_template`` with
-    ``normalize="full"``). The peak is refined between samples by a cosine
-    through it and its two neighbours (Céspedes et al., 1995), exact for
-    the cosine a band-limited correlation function is near its peak, where
-    a parabola pulls the lag towards whole samples (by up to 0.05 sample
-    at four samples per period). Where the cosine through the three
-    samples would peak above 1.01, they are not a cosine and the parabola is
-    used, or failing that the sample itself. A peak at ``max_lag`` is not
-    a measurement. The picks' offsets from their nearest samples are part of
-    ``lag``, so ``dt`` is the travel-time difference of the arrivals,
-    whatever the picks' rounding.
-
-    With $x_j$ the window of event 1 and $y_j(\ell)$ the window of event 2
-    moved by $\ell$ samples ($|\ell| \le L$, ``max_lag`` in samples), the
-    coefficient, the peak offset $\delta$ (samples) from the cosine through
-    $C_0 = C(\hat\ell)$ and $C_\pm = C(\hat\ell \pm 1)$, and the results
-    are
-
-    $$
-    C(\ell) = \frac{\sum_j (x_j - \bar x)(y_j(\ell) - \bar y(\ell))}
-      {\sqrt{\sum_j (x_j - \bar x)^2 \sum_j (y_j(\ell) - \bar y(\ell))^2}},
-    \qquad
-    \delta = -\frac{\theta}{\omega_0}, \quad
-    \cos\omega_0 = \frac{C_- + C_+}{2 C_0}, \quad
-    \tan\theta = \frac{C_- - C_+}{2 C_0 \sin\omega_0},
-    $$
-
-    $$
-    \mathrm{lag} = (\hat\ell + \delta)\,\Delta t
-      + (t_1 - \hat t_1) - (t_2 - \hat t_2), \qquad
-    \mathrm{dt} = (t_1 - t_{0,1}) - (t_2 - t_{0,2}) - \mathrm{lag},
-    $$
-
-    where $\Delta t$ is the sample interval (s), $t_k$ the time of the pick
-    of event $k$, $\hat t_k$ that of its nearest sample and $t_{0,k}$ the
-    event's origin time; ``cc`` is $C_0 / \cos\theta$, at most 1. No
-    threshold is applied to ``cc``: select on it afterwards. See
-    [About waveform processing](../about/waveform.qmd#method).
-
-    The traces are measured as given, so filter them first
-    (``spool.pass_filter(time=(1.0, 10.0))``). A zero-phase filter adds no
-    phase delay, so the arrivals stay near their picks; a causal one delays
-    each frequency by its own amount, which moves arrivals later in their
-    windows and shifts events with different spectra differently.
-
-    The weight ``cc**2`` is HypoDD's a-priori weight of the observation;
-    GrowClust reads ``cc`` itself (its ``min_good_cc`` selects on it). The
-    traces of a pick are those of its station whose component is in
-    ``channels`` for its phase and that hold the pick's time
-    (of overlapping traces, the first listed that holds the whole window, for
-    event 2 also ``max_lag`` around it, without a missing sample).
-    Rows run in parallel in Rust; the results do not depend on the number of
-    threads.
+        The pairs that could be measured, as
+        [differential times](../user-guide/io.qmd#differential-times) for
+        `seis.locate.growclust.relocate()` and `seis.locate.hypodd.relocate()`:
+        ``dt`` (s), its correlation ``cc``, the ``weight`` ``cc**2``, and also the
+        ``lag`` (s) of the second event's record behind the first's, from pick to
+        pick, and ``n_components``. ``location`` and ``channel`` are those of the
+        records.
 
     Examples
     --------
-    Two example events with a 5 Hz wavelet at each P pick:
-
     ```python
     import numpy as np
 
@@ -403,47 +109,43 @@ def correlation_differential_times(
     import seis.waveform as wf
     from seis import examples
 
-    ex = examples.load()
-    cat = ex.catalog.select(ex.truth["event_id"][:2])
+    catalog = examples.load().catalog
     x = np.arange(2000) / 100.0 - 10.0  # s from the pick
     wavelet = np.exp(-((5 * x) ** 2)) * np.cos(2 * np.pi * 5 * x)
     records = [
         seis.Patch.from_timeseries(
             wavelet, start=p.time - np.timedelta64(10, "s"), step=0.01,
             channel=f"XX.{p.station}..HHZ")
-        for p in cat.picks.query("phase_hint == 'P'").itertuples()
+        for p in catalog.picks.query("phase_hint == 'P'").itertuples()
     ]
-    cc = wf.correlation_differential_times(cat, records, channels={"S": ""})
-    print(len(cc), "delays, median cc", round(cc["cc"].median(), 3))  # 16 ... 1.0
+    times = wf.correlation_differential_times(catalog, records, components={"P": "Z"})
     ```
 
     More in the
     [guide](../user-guide/xcorr.qmd#cross-correlation-differential-times).
     """
-    params = DEFAULTS.collect(locals(), _KEYWORDS)
-    rule = _channels(channels)
+    settings = check_settings(settings, SETTINGS)
+    params = dict(pre=pre, post=post, max_lag=max_lag, **settings)
     _xcorr.check_params(**params)
-    links = pick_pairs(
-        catalog, max_separation=max_separation, min_observations=min_observations
-    )
+    rule = _letters(components)
+    links = pick_pairs(catalog, max_separation=max_separation, min_observations=min_obs)
     picks, travel = links.picks, links.travel_times
-    wanted = np.array([bool(rule[p]) for p in _text(picks["phase"])], dtype=bool)
-    keep = wanted[links.pick_1]
-    links = links._replace(pick_1=links.pick_1[keep], pick_2=links.pick_2[keep])
-    used = np.unique(np.concatenate([links.pick_1, links.pick_2]))
-    letters = [rule[str(picks["phase"].iat[p])] for p in used]
-    width = max((len(w) for w in letters), default=1) or 1
+    keep = picks["phase"].isin(list(rule)).to_numpy(dtype=bool)[links.pick_1]
+    pick_1, pick_2 = links.pick_1[keep], links.pick_2[keep]
+    used = np.unique(np.concatenate([pick_1, pick_2]))
     lanes = _lanes.lanes(waveforms)
-    window = tuple(DEFAULTS.value(k, params.get(k)) for k in ("pre", "post", "max_lag"))
-    trace, index, known = _held(lanes, picks.iloc[used], letters, width, window)
+    letters = [rule[phase] for phase in picks["phase"].iloc[used]]
+    trace, index, known, named = _held(
+        lanes, picks.iloc[used], letters, (pre, post, max_lag)
+    )
     lanes.check_codes(np.unique(trace[trace >= 0]))
-    at_1 = np.searchsorted(used, links.pick_1)
-    at_2 = np.searchsorted(used, links.pick_2)
-    # The first instrument with a component whose records hold both picks.
-    one = np.zeros(len(at_1), dtype=np.int64)
-    for i in reversed(range(trace.shape[2])):
-        both = (trace[0, at_1, i] >= 0) & (trace[1, at_2, i] >= 0)
-        one[both.any(axis=1)] = i
+    at_1, at_2 = np.searchsorted(used, pick_1), np.searchsorted(used, pick_2)
+    # The first instrument that both picks name, else the first, of those with a
+    # component whose records hold both picks.
+    held = trace >= 0
+    able = (held[0, at_1] & held[1, at_2]).any(axis=2)
+    meant = able & named[at_1] & named[at_2]
+    one = np.where(meant.any(axis=1), meant.argmax(axis=1), able.argmax(axis=1))
     trace_1, trace_2 = trace[0, at_1, one], trace[1, at_2, one]
     both = (trace_1 >= 0) & (trace_2 >= 0)
     kept = np.zeros(len(lanes), dtype=bool)
@@ -451,25 +153,25 @@ def correlation_differential_times(
     place = np.append(np.cumsum(kept) - 1, -1)  # (-1 of no record stays)
     trace_1, trace_2 = (np.where(both, place[t], -1) for t in (trace_1, trace_2))
     lanes = lanes.take(kept)
-    index_1, index_2 = index[0, at_1, one], index[1, at_2, one]
-    data, rates, pairs = _common_rates(lanes, (trace_1, index_1, trace_2, index_2))
-    out = correlation_differential_times_arrays(
-        data,
-        rates,
-        *pairs,
-        travel_time_1=travel[links.pick_1],
-        travel_time_2=travel[links.pick_2],
+    lanes.rate = _lanes.equal_rates(lanes.rate)
+    _check_rates(lanes, np.concatenate([trace_1, trace_2], axis=1))
+    out = _xcorr.measure(
+        list(lanes.data),
+        lanes.rate,
+        trace_1,
+        index[0, at_1, one],
+        trace_2,
+        index[1, at_2, one],
+        travel_time_1=travel[pick_1],
+        travel_time_2=travel[pick_2],
         **params,
     )
-    status = out["status"]
-    stations = _text(picks["network"] + "." + picks["station"])
     absent = ~(known[at_1] & known[at_2])
-    _warn_missing(
-        status, absent, [stations[p] for p in np.unique(links.pick_1[absent])]
-    )
-    ok = status == 0
+    stations = (picks["network"] + "." + picks["station"]).to_numpy(dtype=object)
+    _report(out["status"], absent, stations[np.unique(pick_1[absent])].tolist())
+    ok = out["status"] == 0
     cc = out["cc"][ok]
-    table = dt_table(picks, travel, links.pick_1[ok], links.pick_2[ok], weight=cc**2)
+    table = dt_table(picks, travel, pick_1[ok], pick_2[ok], weight=cc**2)
     of = trace_1[ok, out["component"][ok]]
     return table.assign(
         location=pd.array(lanes.location[of].astype(str), dtype="str"),
@@ -482,13 +184,26 @@ def correlation_differential_times(
     )
 
 
+def _letters(components: Mapping[str, str]) -> dict[str, str]:
+    """The components of each phase to measure, upper case."""
+    given = dict(components)
+    if not given or not all(
+        phase in ("P", "S") and isinstance(letters, str) and letters
+        for phase, letters in given.items()
+    ):
+        raise ValueError(
+            "components: must be the phases to measure and the last letters of their "
+            f"channel codes, such as {CHANNELS}, not {components!r}"
+        )
+    return {phase: letters.upper() for phase, letters in given.items()}
+
+
 def _held(
     lanes: _lanes.Lanes,
     picks: pd.DataFrame,
     letters: list[str],
-    width: int,
     window: tuple[float, float, float],
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     The records of the components ``letters`` (a str per pick) that hold each
     pick, on each instrument of its station in the order of their codes: the lane
@@ -496,121 +211,87 @@ def _held(
     components), -1 and NaN where there is none. Those of 0, for the first event
     of a pair, are chosen by the pick's ``window`` (``pre``, ``post`` and
     ``max_lag``, s); those of 1, for the second, by it moved by up to ``max_lag``
-    too. Also which picks have records of their components at any time.
+    too. Also which picks have records of their components at any time, and which
+    instruments (columns) each names.
     """
-    instruments: dict[tuple, list[dict[str, list[int]]]] = {}
-    for (*site, _, _), components in sorted(lanes.by_instrument.items()):
-        instruments.setdefault(tuple(site), []).append(components)
+    instruments: dict[tuple, list[tuple]] = {}
+    for (*site, location, code), of in sorted(lanes.by_instrument.items()):
+        instruments.setdefault(tuple(site), []).append((location, code, of))
     most = max(map(len, instruments.values()), default=1)
+    width = max(map(len, letters), default=1)
     trace = np.full((2, len(picks), most, width), -1, np.int64)
     index = np.full(trace.shape, np.nan)
     known = np.zeros(len(picks), dtype=bool)
+    named = np.zeros((len(picks), most), dtype=bool)
     times = picks["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
+    network, station, location, channel = (
+        picks[c].fillna("").to_numpy(dtype=object)
+        for c in ("network", "station", "location", "channel")
+    )
     alike: dict[tuple, list[int]] = {}
-    codes = (_text(picks[c]) for c in ("network", "station"))
-    for row, key in enumerate(zip(*codes, letters, strict=True)):
+    for row, key in enumerate(zip(network, station, letters, strict=True)):
         alike.setdefault(key, []).append(row)
     pre, post, lag = window
     for (*site, wanted), rows in alike.items():
-        for i, components in enumerate(instruments.get(tuple(site), ())):
+        for i, (at_site, code, of) in enumerate(instruments.get(tuple(site), ())):
+            named[rows, i] = [
+                len(channel[r]) >= 2
+                and channel[r][:2] == code
+                and location[r] in ("", at_site)
+                for r in rows
+            ]
             for j, letter in enumerate(wanted):
-                of = components.get(letter, [])
-                known[rows] |= len(of) > 0
+                records = of.get(letter, [])
+                known[rows] |= len(records) > 0
                 for role, more in (0, 0.0), (1, lag):
                     at = role, rows, i, j
                     around = pre + more, post + more
-                    trace[at], index[at] = lanes.holding(of, times[rows], around)
-    return trace, index, known
+                    trace[at], index[at] = lanes.holding(records, times[rows], around)
+    return trace, index, known, named
 
 
-def _common_rates(lanes: _lanes.Lanes, pairs: tuple):
-    """
-    The lanes' data and rates and the pairs' arrays with every pair of
-    lanes at one sampling rate. ``pairs`` is ``(trace_1, index_1,
-    trace_2, index_2)``: the lanes and the picks' sample positions (one
-    column per component). Where a pair's two rates differ, by more than their last
-    digits (`_lanes.same_rate()`), the faster lane is resampled to the slower
-    rate (`_at_rate()`) and the pick's sample moved with it; the resampled
-    samples follow those of the lanes in the data returned.
-    """
-    data = list(lanes.data)
-    rates = _lanes.equal_rates(lanes.rate).tolist()
-    trace_1, index_1, trace_2, index_2 = (a.copy() for a in pairs)
-    resampled: dict[tuple[int, float], int] = {}
-    both = (trace_1 >= 0) & (trace_2 >= 0)
-    for r, j in zip(*np.nonzero(both), strict=True):
-        k1, k2 = int(trace_1[r, j]), int(trace_2[r, j])
-        rate = min(rates[k1], rates[k2])
-        for k, trace, index in ((k1, trace_1, index_1), (k2, trace_2, index_2)):
-            if rates[k] == rate:
-                continue
-            if (k, rate) not in resampled:
-                data.append(_at_rate(data[k], rates[k], rate))
-                rates.append(rate)
-                resampled[k, rate] = len(data) - 1
-            trace[r, j] = resampled[k, rate]
-            index[r, j] *= rate / rates[k]
-    return data, np.array(rates), (trace_1, index_1, trace_2, index_2)
+def _check_rates(lanes: _lanes.Lanes, traces: np.ndarray) -> None:
+    """``ValueError`` where the lanes of a pair (a row; -1: none) have not one
+    sampling rate."""
+    rates = np.where(traces >= 0, np.append(lanes.rate, np.nan)[traces], np.nan)
+    low, high = np.fmin.reduce(rates, axis=1), np.fmax.reduce(rates, axis=1)
+    for pair in np.flatnonzero(low < high)[:1]:
+        name = lanes.ids[traces[pair].max()][:-1]
+        raise ValueError(
+            f"waveforms: {name} has records of {low[pair]} and {high[pair]} Hz; "
+            "resample them to one rate"
+        )
 
 
-#: The order of the low-pass filter before resampling.
-_CORNERS = 8
-
-
-def _at_rate(data: np.ndarray, rate: float, new_rate: float) -> np.ndarray:
-    """
-    ``data`` (sampled at ``rate``) at the slower ``new_rate``, from its
-    first sample: low-passed below the new Nyquist frequency (zero-phase
-    Butterworth, so no time shift) and interpolated (Lanczos) at the new
-    sample times. Fourier resampling (ObsPy's ``resample``) would stretch
-    a record whose length is not a whole number of new samples. A record
-    that the filter cannot take, as it is shorter than what it adds at each
-    end, comes back without samples: no window lies in it.
-    """
-    if len(data) <= 3 * (_CORNERS + 1):
-        return data[:0]
-    n = int(np.floor((len(data) - 1) * new_rate / rate + 1e-9)) + 1
-    time = get_coord(start=0.0, step=1.0 / rate, shape=len(data))
-    # Without its mean: a constant record stays one to the last digit, and the
-    # interpolation, which takes zeros beyond the record, does not ring there.
-    mean = data.mean(dtype=np.float64)
-    patch = Patch(data - mean, {"time": time}, ("time",))
-    smooth = patch.pass_filter(corners=_CORNERS, time=(None, 0.45 * new_rate)).data
-    step = (1.0 / new_rate) / (1.0 / rate)
-    return _waveform.lanczos_resample(smooth, step, n) + mean
-
-
-def _warn_missing(status: np.ndarray, absent: np.ndarray, stations: list) -> None:
-    """One `MissingWaveformWarning` counting the pairs not measured for
-    lack of waveforms, by reason: the pairs with a pick at a station without
-    any record of the channels (``absent``, at ``stations``, NET.STA) apart from
-    the other pairs of status 1."""
-    counts = {code: int((status == code).sum()) for code in _MISSING}
-    n_absent = int(np.count_nonzero(absent))
-    counts[1] -= n_absent
-    missing = n_absent + sum(counts.values())
-    if not missing:
-        return
-    reasons = [f"{n} {_MISSING[c]}" for c, n in counts.items() if n]
-    if n_absent:
+def _report(status: np.ndarray, absent: np.ndarray, stations: list[str]) -> None:
+    """One `MissingWaveformWarning` that counts the pairs that the waveforms do not
+    cover, by reason: those with a pick at a station without any record of the
+    components (``absent``, at ``stations``, NET.STA) apart from the others of status
+    1. An error with all reasons if no pair was measured."""
+    failed = len(status) > 0 and (status > 0).all()
+    counts = np.bincount(status[~absent], minlength=len(_REASONS) + 1)
+    shown = [c for c in _REASONS if counts[c] and (failed or c <= _NOT_COVERED)]
+    reasons = [f"{counts[c]} {_REASONS[c]}" for c in shown]
+    if absent.any():
         # Last: the station list ends the message.
         where = _warn.warning_message(
-            "without any record of the channels in the waveforms",
+            "without any record of the components in the waveforms",
             stations,
             noun="station(s)",
         )
-        reasons.append(f"{n_absent} with a pick at {where}")
-    _warn.warn(
-        MissingWaveformWarning,
-        f"{missing} of {len(status)} pick pair(s) not measured: {'; '.join(reasons)}",
-    )
+        reasons.append(f"{np.count_nonzero(absent)} with a pick at {where}")
+    if failed:
+        raise ValueError(
+            f"none of the {len(status)} pairs of picks was measured: "
+            + "; ".join(reasons)
+        )
+    if reasons:
+        missing = counts[shown].sum() + np.count_nonzero(absent)
+        _warn.warn(
+            MissingWaveformWarning,
+            f"{missing} of {len(status)} pick pair(s) not measured: "
+            + "; ".join(reasons),
+        )
 
 
-__all__ = [
-    "CHANNELS",
-    "CORRELATION_LIMITS",
-    "CORRELATION_STATUS",
-    "DEFAULTS",
-    "correlation_differential_times",
-    "correlation_differential_times_arrays",
-]
+__all__ = ["SETTINGS", "correlation_differential_times"]

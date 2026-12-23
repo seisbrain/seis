@@ -7,7 +7,7 @@ const VERY_SMALL_DOUBLE: f64 = 1.0e-30;
 const SMALL_FLOAT: f64 = 1.0e-20;
 /// Fractional offsets this close outside `[0, 1]` (in cells) are floating
 /// point roundoff of a point on the first or last node plane.
-const ROUNDOFF: f64 = 1.0e-9;
+pub(super) const ROUNDOFF: f64 = 1.0e-9;
 
 /// Trilinear interpolation weights of the 8 cube corners
 /// (`InterpCubeLagrange`). Corners are ordered `[x][y][z]` (index

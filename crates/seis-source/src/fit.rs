@@ -16,10 +16,10 @@
 //!    first weight above 0.5 up to it (bounds the extremes there widened by
 //!    `mw_variability`), `fc` within a decade of `fc0`, `t*` within
 //!    `[t_star_min, t_star_max]`; equal bounds fix a parameter, which
-//!    the fit then leaves out. The minimum is found by a grid search
-//!    over `(fc, t*)`, `Mw` solved in closed form, refined by bounded
-//!    Levenberg-Marquardt; SourceSpec uses SciPy's truncated Newton from
-//!    the initial values.
+//!    the fit then leaves out. The minimum is the lowest of those that
+//!    bounded Levenberg-Marquardt finds from the local minima of a grid
+//!    over `(fc, t*)`, `Mw` solved in closed form; SourceSpec uses SciPy's
+//!    truncated Newton from the initial values.
 //! 3. Uncertainties are the square roots of the diagonal of SciPy
 //!    ``curve_fit``'s covariance (`sigma = 1/sqrt(weight)`, not absolute),
 //!    `(Jᵀ W J)⁻¹ Σ w r² / (n - p)` over the `p` free parameters, as
@@ -70,7 +70,7 @@ pub const ENERGY_STATUS: [(i64, &str); 6] = [
 ];
 
 /// Status codes of a fit (0 is success).
-pub const STATUS: [(i64, &str); 8] = [
+pub const STATUS: [(i64, &str); 7] = [
     (0, "fitted"),
     (1, "fewer than 4 usable frequencies"),
     (
@@ -84,7 +84,6 @@ pub const STATUS: [(i64, &str); 8] = [
         6,
         "invalid distance, velocity, density or radiation pattern",
     ),
-    (7, "t* at a bound of its search"),
 ];
 
 /// The wave of the spectra.
@@ -349,6 +348,9 @@ pub struct Fit {
     pub fc: Bounded,
     /// Attenuation t* (s).
     pub t_star: Bounded,
+    /// Whether a free t* is at a bound of its search: the spectrum asks for
+    /// less (or more) attenuation, and fc makes up for it.
+    pub t_star_at_bound: bool,
     /// Weighted RMS misfit (magnitude units).
     pub misfit: f64,
     /// Seismic moment (N·m).
@@ -377,6 +379,7 @@ impl Fit {
             mw: Bounded::NAN,
             fc: Bounded::NAN,
             t_star: Bounded::NAN,
+            t_star_at_bound: false,
             misfit: f64::NAN,
             m0: Bounded::NAN,
             radius: Bounded::NAN,
@@ -488,11 +491,119 @@ fn normal(
     (a, b)
 }
 
+/// Whether the symmetric `a` is positive definite over the `free`
+/// parameters: every pivot of its elimination is positive.
+fn positive_definite(mut a: [[f64; 3]; 3], free: &[bool; 3]) -> bool {
+    for i in (0..3).filter(|&i| free[i]) {
+        if !(a[i][i] > 0.0 && a[i][i].is_finite()) {
+            return false;
+        }
+        for j in (i + 1..3).filter(|&j| free[j]) {
+            let factor = a[i][j] / a[i][i];
+            for k in j..3 {
+                a[j][k] -= factor * a[i][k];
+            }
+        }
+    }
+    true
+}
+
+/// Bounded Levenberg-Marquardt in `(Mw, ln fc, t*)` from `x`, whose cost
+/// is `s`, projected onto `lower` and `upper`: the refined cost and point.
+///
+/// The matrix is `Jᵀ W J` or, with `full`, the full second derivative of
+/// the cost: without the curvature of the model in ln fc, a spectrum that
+/// resolves fc and t* poorly takes a thousand steps and more. Far from a
+/// minimum the full one can be indefinite, and its step no descent:
+/// `lambda` grows until it is positive definite.
+fn refine(
+    f: &[f64],
+    y: &[f64],
+    w: &[f64],
+    (mut s, mut x): (f64, [f64; 3]),
+    [lower, upper]: [[f64; 3]; 2],
+    shape: Shape,
+    full: bool,
+) -> (f64, [f64; 3]) {
+    let mut lambda = 1e-3;
+    for _ in 0..200 {
+        let q = [x[0], x[1].exp(), x[2]];
+        let (mut a, b) = normal(f, y, w, q, true, shape);
+        let scale: [f64; 3] = std::array::from_fn(|i| a[i][i].max(1e-12));
+        if full {
+            for ((&f, &y), &w) in f.iter().zip(y).zip(w) {
+                let r = y - shape.magnitude(f, q[0], q[1], q[2]);
+                a[1][1] -= w * r * shape.curvature(f, q[1]);
+            }
+        }
+        // Fixed parameters, and those at a bound with the descent pointing
+        // out, stay there.
+        let free: [bool; 3] = std::array::from_fn(|i| {
+            !(lower[i] == upper[i]
+                || (x[i] <= lower[i] && b[i] < 0.0)
+                || (x[i] >= upper[i] && b[i] > 0.0))
+        });
+        let mut improved = false;
+        while lambda < 1e12 {
+            let mut damped = a;
+            for i in 0..3 {
+                damped[i][i] += lambda * scale[i];
+            }
+            let step = (!full || positive_definite(damped, &free))
+                .then(|| solve(&damped, &b, &free))
+                .flatten();
+            let Some(step) = step else {
+                lambda *= 10.0;
+                continue;
+            };
+            let trial: [f64; 3] =
+                std::array::from_fn(|i| (x[i] + step[i]).clamp(lower[i], upper[i]));
+            let st = cost(f, y, w, [trial[0], trial[1].exp(), trial[2]], shape);
+            if st < s {
+                let gain = (s - st) / s.max(1e-300);
+                x = trial;
+                s = st;
+                lambda = (lambda / 10.0).max(1e-12);
+                improved = gain > 1e-15;
+                break;
+            }
+            lambda *= 10.0;
+        }
+        if !improved {
+            break;
+        }
+    }
+    (s, x)
+}
+
+/// The cells of a grid of `rows` rows (`cost`, row by row) whose cost is
+/// below that of their (up to 8) neighbours, lowest first; of equal
+/// neighbours the first counts as the lower.
+fn grid_minima(cost: &[f64], rows: usize) -> Vec<usize> {
+    let columns = cost.len() / rows;
+    let lower = |a: usize, b: usize| cost[a] < cost[b] || (cost[a] == cost[b] && a < b);
+    let mut minima: Vec<usize> = (0..cost.len())
+        .filter(|&k| {
+            let (r, c) = (k / columns, k % columns);
+            (r.saturating_sub(1)..(r + 2).min(rows)).all(|i| {
+                (c.saturating_sub(1)..(c + 2).min(columns))
+                    .map(|j| i * columns + j)
+                    .all(|n| n == k || lower(k, n))
+            })
+        })
+        .collect();
+    minima.sort_by(|&a, &b| cost[a].total_cmp(&cost[b]));
+    minima
+}
+
 /// The weighted least-squares fit of the `shape` ([`Shape::magnitude`])
 /// to `(f, y, w)` within `bounds` (`[(Mw), (fc), (t*)]`, fc bounds
 /// positive): a grid search over `(fc, t*)` with the best `Mw` in closed
-/// form, refined by bounded Levenberg-Marquardt in `(Mw, ln fc, t*)`. A
-/// parameter with equal bounds is fixed: it has no grid, no step and an
+/// form, each local minimum of the grid refined by bounded
+/// Levenberg-Marquardt in `(Mw, ln fc, t*)`, and the lowest kept: fc and
+/// t* trade off, and a spectrum can have a minimum at a low fc and one at a
+/// high fc or its bound whose misfits differ by less than the grid's error.
+/// A parameter with equal bounds is fixed: it has no grid, no step and an
 /// error of 0, and it does not count in the degrees of freedom.
 #[must_use]
 pub fn fit_shape(
@@ -512,10 +623,11 @@ pub fn fit_shape(
             .map(|a| a as f64 / (n_grid - 1).max(1) as f64)
             .collect()
     };
-    let mut best = (f64::INFINITY, [m_lo, f_lo, t_lo]);
+    let (f_steps, t_steps) = (steps(fixed[1]), steps(fixed[2]));
+    let mut costs = Vec::with_capacity(f_steps.len() * t_steps.len());
+    let mut points = Vec::with_capacity(costs.capacity());
     let mut g = vec![0.0; f.len()];
-    let t_steps = steps(fixed[2]);
-    for a in steps(fixed[1]) {
+    for &a in &f_steps {
         let fc = f_lo * (f_hi / f_lo).powf(a);
         for &b in &t_steps {
             let ts = t_lo + (t_hi - t_lo) * b;
@@ -528,50 +640,25 @@ pub fn fit_shape(
             let s: f64 = (0..f.len())
                 .map(|k| w[k] * (y[k] - mw - g[k]).powi(2))
                 .sum();
-            if s < best.0 {
-                best = (s, [mw, fc, ts]);
-            }
+            costs.push(s);
+            points.push([mw, fc.ln(), ts]);
         }
     }
-    // Levenberg-Marquardt in (Mw, ln fc, t*), projected onto the bounds.
     let lower = [m_lo, f_lo.ln(), t_lo];
     let upper = [m_hi, f_hi.ln(), t_hi];
-    let (mut s, q) = best;
-    let mut x = [q[0], q[1].ln(), q[2]];
-    let mut lambda = 1e-3;
-    for _ in 0..200 {
-        let q = [x[0], x[1].exp(), x[2]];
-        let (a, b) = normal(f, y, w, q, true, shape);
-        // Fixed parameters, and those at a bound with the descent pointing
-        // out, stay there.
-        let free: [bool; 3] = std::array::from_fn(|i| {
-            !(fixed[i] || (x[i] <= lower[i] && b[i] < 0.0) || (x[i] >= upper[i] && b[i] > 0.0))
-        });
-        let mut improved = false;
-        while lambda < 1e12 {
-            let mut damped = a;
-            for i in 0..3 {
-                damped[i][i] += lambda * a[i][i].max(1e-12);
-            }
-            let Some(step) = solve(&damped, &b, &free) else {
-                lambda *= 10.0;
-                continue;
-            };
-            let trial: [f64; 3] =
-                std::array::from_fn(|i| (x[i] + step[i]).clamp(lower[i], upper[i]));
-            let st = cost(f, y, w, [trial[0], trial[1].exp(), trial[2]], shape);
-            if st < s {
-                let gain = (s - st) / s.max(1e-300);
-                x = trial;
-                s = st;
-                lambda = (lambda / 10.0).max(1e-12);
-                improved = gain > 1e-15;
-                break;
-            }
-            lambda *= 10.0;
-        }
-        if !improved {
-            break;
+    let (mut s, mut x) = (f64::INFINITY, points[0]);
+    let minima = grid_minima(&costs, f_steps.len());
+    // The full second derivative from every minimum; and `Jᵀ W J` from the
+    // best cell, whose longer steps get past the kinks of a very sharp corner.
+    let best = (0..costs.len())
+        .filter(|&k| costs[k] < f64::INFINITY)
+        .min_by(|&i, &j| costs[i].total_cmp(&costs[j]));
+    let starts = minima.iter().map(|&k| (k, true));
+    for (k, full) in starts.chain(best.map(|k| (k, false))) {
+        let start = (costs[k], points[k]);
+        let (sk, xk) = refine(f, y, w, start, [lower, upper], shape, full);
+        if sk < s {
+            (s, x) = (sk, xk);
         }
     }
     // exp(ln fc) can round past a bound (or off a fixed fc).
@@ -725,12 +812,11 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
     let fc_free = fc_lo < fc_hi;
     let (ts_lo, ts_hi) = bounds[2];
     let near = |bound: f64| (ts - bound).abs() <= 1e-8 + 1e-4 * bound;
+    let t_star_at_bound = ts_lo < ts_hi && (near(ts_lo) || near(ts_hi));
     let status = if fc_free && (fc - fc_lo).abs() <= 1e-8 + 0.1 * fc_lo {
         3
     } else if fc_free && (fc - fc_hi).abs() <= 1e-8 + 1e-4 * fc_hi {
         4
-    } else if ts_lo < ts_hi && (near(ts_lo) || near(ts_hi)) {
-        7
     } else if p.max_misfit.is_some_and(|m| opt.misfit > m) {
         5
     } else {
@@ -816,6 +902,7 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
             lower: e_ts,
             upper: e_ts,
         },
+        t_star_at_bound,
         misfit: opt.misfit,
         m0: Bounded::new(m0, m0_lo, m0_hi),
         radius: Bounded::new(radius, r_lo, r_hi),
@@ -891,6 +978,150 @@ mod tests {
 
     fn grid() -> Vec<f64> {
         (0..60).map(|k| 0.5 * 10f64.powf(k as f64 * 0.04)).collect()
+    }
+
+    #[test]
+    fn grid_minima_are_ordered_and_a_plateau_counts_once() {
+        // Two basins (0.5 and 0.2) and a corner on a plateau of 1.
+        let cost = [
+            1.0, 1.0, 1.0, 1.0, //
+            1.0, 0.5, 0.9, 0.8, //
+            1.0, 0.9, 0.7, 0.2,
+        ];
+        assert_eq!(grid_minima(&cost, 3), [11, 5]);
+        assert_eq!(grid_minima(&[1.0; 12], 3), [0]);
+        assert_eq!(grid_minima(&[3.0, 1.0, 2.0, 1.0], 1), [1, 3]);
+        assert_eq!(grid_minima(&[4.0], 1), [0]);
+    }
+
+    /// The S spectrum of CI.CLC of ci41134935 (M 1.5, near Trona), SCSN
+    /// data: `(first index of the 0.04-decade grid from 0.5 Hz, Y, w)`.
+    #[rustfmt::skip]
+    const TWO_MINIMA: (usize, [f64; 37], [f64; 37]) = (8, [
+        1.4188, 1.4171, 1.4164, 1.4195, 1.4266, 1.4464, 1.4724, 1.5040, 1.5299, 1.5197, 1.4685,
+        1.4217, 1.4244, 1.4407, 1.4400, 1.4181, 1.4135, 1.4175, 1.3993, 1.3625, 1.3771, 1.4056,
+        1.3678, 1.3229, 1.3530, 1.3740, 1.3341, 1.2687, 1.2142, 1.1860, 1.1941, 1.1955, 1.1747,
+        1.1593, 1.1468, 1.1241, 1.0020,
+    ], [
+        0.0540, 0.1707, 0.2772, 0.3730, 0.4664, 0.5517, 0.6181, 0.6631, 0.7077, 0.7382, 0.7348,
+        0.7004, 0.6534, 0.6200, 0.6211, 0.6706, 0.7419, 0.8013, 0.8312, 0.8430, 0.8554, 0.8773,
+        0.8977, 0.9091, 0.9165, 0.9211, 0.9181, 0.9114, 0.9114, 0.9225, 0.9410, 0.9622, 0.9824,
+        0.9966, 1.0000, 0.9780, 0.9141,
+    ]);
+
+    /// As [`TWO_MINIMA`], of CI.SRT of ci40183866.
+    #[rustfmt::skip]
+    const MW_AT_ITS_BOUND: (usize, [f64; 27], [f64; 27]) = (18, [
+        1.4011, 1.4139, 1.4083, 1.3871, 1.3499, 1.2877, 1.2386, 1.2020, 1.2030, 1.2311, 1.2335,
+        1.2031, 1.1579, 1.0763, 1.0083, 0.9971, 0.9683, 0.8993, 0.8325, 0.7858, 0.7467, 0.6840,
+        0.5749, 0.4577, 0.3881, 0.3693, 0.3307,
+    ], [
+        0.2541, 0.3525, 0.4390, 0.4789, 0.4740, 0.4507, 0.4392, 0.4526, 0.4989, 0.5735, 0.6609,
+        0.7436, 0.8003, 0.8167, 0.8160, 0.8218, 0.8212, 0.8143, 0.8340, 0.8891, 0.9552, 1.0000,
+        0.9980, 0.9612, 0.9311, 0.8999, 0.8233,
+    ]);
+
+    /// The frequencies of `n` values from index `first` of the spectra's
+    /// default grid.
+    fn frequencies(first: usize, n: usize) -> Vec<f64> {
+        (first..first + n)
+            .map(|k| 0.5 * 10f64.powf(k as f64 * 0.04))
+            .collect()
+    }
+
+    /// Two minima, at 16.3 Hz and at the upper fc bound, whose misfits
+    /// differ by 0.4 %, less than the error of the grid's cells: the cell
+    /// with the lowest cost is beside the higher minimum (issue #85).
+    #[test]
+    fn the_lower_of_two_minima_is_found() {
+        let (first, y, w) = TWO_MINIMA;
+        let f = frequencies(first, y.len());
+        let fit = |lo: f64, hi: f64| {
+            let bounds = [(1.3018, 1.6829), (lo, hi), (0.001, 0.25)];
+            fit_shape(&f, &y, &w, bounds, Shape::BRUNE)
+        };
+        let (whole, low, high) = (fit(0.2393, 23.93), fit(0.2393, 20.0), fit(20.0, 23.93));
+        assert!(low.misfit < high.misfit * (1.0 - 3e-3));
+        assert_relative_eq!(whole.misfit, low.misfit, max_relative = 1e-9);
+        assert!((whole.params[1] - 16.34).abs() < 0.05, "{whole:?}");
+        assert_eq!(high.params[1], 23.93);
+    }
+
+    /// Exact spectra of sharp corners are fitted exactly.
+    #[test]
+    fn exact_spectra_of_sharp_corners_are_recovered() {
+        let recovered = |n: f64, gamma: f64, f: &[f64], fc: f64, t_star: f64, range| {
+            let shape = Shape { n, gamma };
+            let y: Vec<f64> = f
+                .iter()
+                .map(|&f| shape.magnitude(f, 2.0, fc, t_star))
+                .collect();
+            let bounds = [(1.7, 2.2), range, (0.001, 0.25)];
+            let o = fit_shape(f, &y, &vec![1.0; f.len()], bounds, shape);
+            assert!(o.misfit < 1e-9, "n {n}, gamma {gamma}, fc {fc}: {o:?}");
+        };
+        recovered(2.5, 4.0, &[1.0, 2.0, 3.0, 4.0], 6.2, 0.035, (0.3, 30.0));
+        // The full second derivative alone stops at a kink of some of these.
+        let f: Vec<f64> = (0..16).map(|k| 0.5 * 1.25f64.powi(k)).collect();
+        for k in 0..60 {
+            let fc = 1.02 * 1.03f64.powi(k);
+            recovered(3.0, 20.0, &f, fc, 0.01, (0.3, 30.0));
+        }
+        recovered(3.0, 1e308, &[0.5, 1.0, 2.0, 4.0], 1.0, 0.05, (1.0, 10.0));
+    }
+
+    /// Cells without a cost around the best one hide it from
+    /// `grid_minima`; it is refined all the same.
+    #[test]
+    fn the_best_cell_is_refined_beside_cells_without_a_cost() {
+        let f = [1.0, 2.0, 3.0, 4.0];
+        let y = f.map(|f| Shape::BRUNE.magnitude(f, 2.0, 3e-154, 0.05));
+        let bounds = [(2.0, 2.0), (1e-155, 1e-153), (0.05, 0.05)];
+        let o = fit_shape(&f, &y, &[1.0, 1.0, 1.0, 0.0], bounds, Shape::BRUNE);
+        assert!(o.misfit < 1e-9, "{o:?}");
+    }
+
+    /// Where the full second derivative is indefinite, its step pointed out
+    /// of the bounds in fc, and the refinement stopped there.
+    #[test]
+    fn the_full_second_derivative_descends_from_afar() {
+        let shape = Shape { n: 2.5, gamma: 4.0 };
+        let f = [1.0, 2.0, 3.0, 4.0];
+        let y = f.map(|f| shape.magnitude(f, 2.0, 6.2, 0.035));
+        let w = [1.0; 4];
+        let bounds = [[1.7, 0.3f64.ln(), 0.001], [2.2, 30f64.ln(), 0.25]];
+        for fc in (0..12).map(|k| 2.0 * 1.25f64.powi(k)) {
+            for t_star in (0..20).map(|k| 0.001 + 0.005 * f64::from(k)) {
+                // The best Mw there, as a cell of the grid has it.
+                let level = |k: usize| y[k] - shape.magnitude(f[k], 0.0, fc, t_star);
+                let mw = ((0..4).map(level).sum::<f64>() / 4.0).clamp(1.7, 2.2);
+                let s = cost(&f, &y, &w, [mw, fc, t_star], shape);
+                let start = (s, [mw, fc.ln(), t_star]);
+                let (s, x) = refine(&f, &y, &w, start, bounds, shape, true);
+                assert!(s < 1e-18, "from fc {fc}, t* {t_star}: {s:e} at {x:?}");
+            }
+        }
+    }
+
+    /// fc and t* trade off along a valley of nearly equal misfit: from its
+    /// far end the refinement must still reach the minimum (issue #85).
+    #[test]
+    fn a_poorly_resolved_corner_converges() {
+        let (first, y, w) = MW_AT_ITS_BOUND;
+        let f = frequencies(first, y.len());
+        let (lower, upper) = (
+            [1.0421, 0.8689f64.ln(), 0.001],
+            [1.35685, 86.89f64.ln(), 0.25],
+        );
+        let from = |fc: f64, t_star: f64| {
+            let x = [1.35685, fc.ln(), t_star];
+            let s = cost(&f, &y, &w, [x[0], fc, x[2]], Shape::BRUNE);
+            refine(&f, &y, &w, (s, x), [lower, upper], Shape::BRUNE, true)
+        };
+        let (a, b) = (from(8.0, 0.01), from(14.0, 0.023));
+        assert_eq!((a.1[0], b.1[0]), (1.35685, 1.35685));
+        assert_relative_eq!(a.0, b.0, max_relative = 1e-12);
+        assert_relative_eq!(a.1[1], b.1[1], max_relative = 1e-5);
     }
 
     #[test]
@@ -1400,24 +1631,6 @@ mod tests {
             ..FitParams::default()
         };
         assert_eq!(fit_spectra(&inputs(&c), &p).unwrap()[4].status, 4);
-        // t* (0.02 s) beyond a bound: a fit at the edge of its search, whose
-        // corner frequency makes up for it.
-        for p in [
-            FitParams {
-                t_star_min: 0.03,
-                ..FitParams::default()
-            },
-            FitParams {
-                t_star_max: 0.01,
-                ..FitParams::default()
-            },
-        ] {
-            assert_eq!(fit_spectra(&inputs(&c), &p).unwrap()[5].status, 7);
-        }
-        assert_eq!(
-            fit_spectra(&inputs(&c), &FitParams::default()).unwrap()[5].status,
-            0
-        );
         // Boatwright spreading, P waves and an energy band.
         let p = FitParams {
             geometric_spreading: SpreadingModel::Boatwright,
@@ -1457,6 +1670,31 @@ mod tests {
         let fit = fit_spectra(&inputs(&c), &p).unwrap()[3];
         assert!(fit.energy.is_nan() && fit.mw.value.is_finite());
         assert_eq!(fit.energy_status, 4);
+    }
+
+    /// A free t* at a bound is marked and leaves the status alone; a fixed
+    /// one is at none, nor is that of a fit without values.
+    #[test]
+    fn t_star_at_a_bound_is_marked() {
+        let mut c = case(2.0, 3.0, 0.02, 10_000.0, 2);
+        c.r[1] = f64::NAN;
+        let fit = |t_star_min, t_star_max, max_misfit| {
+            let p = FitParams {
+                t_star_min,
+                t_star_max,
+                max_misfit,
+                ..FitParams::default()
+            };
+            let fits = fit_spectra(&inputs(&c), &p).unwrap();
+            assert_eq!((fits[1].status, fits[1].t_star_at_bound), (6, false));
+            (fits[0].status, fits[0].t_star_at_bound)
+        };
+        assert_eq!(fit(0.001, 0.25, None), (0, false));
+        assert_eq!(fit(0.03, 0.25, None), (0, true));
+        assert_eq!(fit(0.001, 0.01, None), (0, true));
+        assert_eq!(fit(0.001, 0.01, Some(1e-30)), (5, true));
+        assert_eq!(fit(0.02, 0.02, None), (0, false));
+        assert_eq!(fit(0.01, 0.01, None), (0, false));
     }
 
     /// A limit of the energy band that is a frequency of the grid keeps it

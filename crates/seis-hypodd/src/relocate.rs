@@ -1233,6 +1233,9 @@ struct ClusterState {
     pos: Vec<[f64; 3]>,
     tau: Vec<f64>,
     active: Vec<bool>,
+    /// Events that the last attempt at the current iteration removed as air
+    /// quakes: their data still count in the next residual cutoff.
+    just_removed: Vec<bool>,
     /// Why an inactive event left the cluster.
     removed: Vec<Option<EventStatus>>,
     /// Observations not yet removed by a residual or distance cutoff;
@@ -1250,6 +1253,13 @@ impl ClusterState {
     /// Whether observation `o` (index `l`) can still be used.
     fn usable(&self, l: usize, o: &Obs) -> bool {
         self.alive[l] && self.active[o.ev1] && self.active[o.ev2]
+    }
+
+    /// Whether observation `o` (index `l`) was in use before the current
+    /// attempt at an iteration: usable, or of an air quake just removed.
+    fn in_use_before(&self, l: usize, o: &Obs) -> bool {
+        let was = |e: usize| self.active[e] || self.just_removed[e];
+        self.alive[l] && was(o.ev1) && was(o.ev2)
     }
 }
 
@@ -1328,6 +1338,7 @@ fn relocate_cluster(
         },
         tau: vec![0.0; n],
         active: vec![true; n],
+        just_removed: vec![false; n],
         removed: vec![None; n],
         alive: vec![true; obs.len()],
         err: vec![[f64::NAN; 4]; n],
@@ -1353,7 +1364,7 @@ fn relocate_cluster(
                 let rays = {
                     let mut needed = vec![false; keys.len()];
                     for (l, o) in obs.iter().enumerate() {
-                        if state.usable(l, o) {
+                        if state.in_use_before(l, o) {
                             needed[ray_of[l].0] = true;
                             needed[ray_of[l].1] = true;
                         }
@@ -1449,6 +1460,7 @@ fn relocate_cluster(
                     state.tau = before_tau;
                     for &k in &aq {
                         state.deactivate(k, EventStatus::AirQuake);
+                        state.just_removed[k] = true;
                     }
                     log.successful.push(successful as i64);
                     for col in [
@@ -1767,6 +1779,10 @@ fn distance_weight(ratio: f64, cc: bool) -> f64 {
 
 /// Residuals, separations and weights of all observations for one
 /// iteration; applies the distance and residual cutoffs (permanently).
+/// The MAD of a residual cutoff is taken over the data that were in use
+/// before, those of air quakes just removed included, and those that the
+/// distance cutoff removes in this call unless `first` (black-box finding,
+/// PORTING.md, *Cutoff c*).
 /// The distance cutoff WDCC or WDCT removes the pairs beyond it. Until an
 /// iteration of the cluster has succeeded (`first`; an iteration repeated
 /// without its air quakes is still the first) it leaves the weights of the
@@ -1787,8 +1803,10 @@ fn weigh(
     let m = obs.len();
     let mut residual = vec![0.0; m];
     let mut weight = vec![0.0; m];
+    // The rows that the residual cutoffs are taken over.
+    let mut counts = vec![false; m];
     for (l, o) in obs.iter().enumerate() {
-        if !state.usable(l, o) {
+        if !state.in_use_before(l, o) {
             continue;
         }
         let (r1, r2) = ray_of[l];
@@ -1798,27 +1816,34 @@ fn weigh(
             state.tau[o.ev1],
             state.tau[o.ev2],
         );
+        let prior = o.weight * set.type_weight(o.kind());
+        counts[l] = prior > 0.0;
+        if !state.usable(l, o) {
+            continue;
+        }
         let wd = if o.cc { set.wd_cc } else { set.wd_ct };
         let mut taper = 1.0;
         if is_on(wd) {
             let separation = geom::norm(&sub(&state.pos[o.ev1], &state.pos[o.ev2]));
             if separation > wd {
                 state.alive[l] = false;
+                counts[l] &= !first;
                 continue;
             }
             if !first {
                 taper = distance_weight(separation / wd, o.cc);
             }
         }
-        weight[l] = o.weight * set.type_weight(o.kind()) * taper;
+        weight[l] = prior * taper;
     }
+    state.just_removed.fill(false);
     for is_cc in [true, false] {
         let wr = if is_cc { set.wr_cc } else { set.wr_ct };
         if !is_on(wr) {
             continue;
         }
         let class: Vec<usize> = (0..m)
-            .filter(|&l| obs[l].cc == is_cc && state.usable(l, &obs[l]))
+            .filter(|&l| obs[l].cc == is_cc && counts[l])
             .collect();
         reweight(&residual, &mut weight, &class, wr);
     }
@@ -1833,17 +1858,12 @@ fn weigh(
     Weighting { residual, weight }
 }
 
-/// Misfit reweighting of one class of data (`class`: its rows) with the
-/// cutoff parameter `wr` (WRCC or WRCT): the cutoff comes from the
-/// residuals of the rows that still carry weight (black-box finding), and
-/// each weight is multiplied by the tricube of its uncentred residual
+/// Misfit reweighting of one class of data with the cutoff parameter `wr`
+/// (WRCC or WRCT): the cutoff comes from the residuals of the rows `class`,
+/// and each weight is multiplied by the tricube of its uncentred residual
 /// (as the residual enters eq. 15 of Waldhauser & Ellsworth, 2000).
 fn reweight(residual: &[f64], weight: &mut [f64], class: &[usize], wr: f64) {
-    let res: Vec<f64> = class
-        .iter()
-        .filter(|&&l| weight[l] > 0.0)
-        .map(|&l| residual[l])
-        .collect();
+    let res: Vec<f64> = class.iter().map(|&l| residual[l]).collect();
     let cutoff = residual_cutoff(wr, &res);
     for &l in class {
         weight[l] *= misfit_weight(residual[l], cutoff);
@@ -2058,16 +2078,14 @@ mod tests {
         assert!(weight.iter().all(|&w| w > 0.7));
     }
 
-    /// The MAD of the cutoff is taken over the rows that still carry
-    /// weight (black-box finding, PORTING.md): a zero-weighted outlier
-    /// does not widen it.
+    /// The cutoff is a multiple of the MAD of the rows it is given, and
+    /// leaves the others alone.
     #[test]
-    fn reweighting_cutoff_ignores_unweighted_rows() {
+    fn reweighting_cutoff() {
         let residual = [0.0, 0.01, -0.01, 0.02, -0.02, 5.0];
-        let mut weight = [1.0, 1.0, 1.0, 1.0, 1.0, 0.0];
-        reweight(&residual, &mut weight, &[0, 1, 2, 3, 4, 5], 3.0);
-        // MAD 0.01 s over the five weighted rows (0.015 s with the
-        // outlier).
+        let mut weight = [1.0; 6];
+        reweight(&residual, &mut weight, &[0, 1, 2, 3, 4], 3.0);
+        // MAD 0.01 s over the five rows (0.015 s with the outlier).
         let cutoff = 3.0 * 0.01 / MAD_GAUSSIAN;
         assert_abs_diff_eq!(weight[3], misfit_weight(0.02, cutoff), epsilon = 1e-12);
         assert_abs_diff_eq!(
@@ -2075,11 +2093,95 @@ mod tests {
             (1.0f64 - (0.02 / cutoff).powi(3)).powi(3),
             epsilon = 1e-12
         );
-        assert_eq!(weight[5], 0.0);
+        assert_eq!(weight[5], 1.0);
         // A cutoff below 1 is in seconds, whatever the residuals.
         let mut weight = [1.0; 6];
         reweight(&residual, &mut weight, &[0, 1, 2, 3, 4, 5], 0.04);
         assert_abs_diff_eq!(weight[3], misfit_weight(0.02, 0.04), epsilon = 1e-12);
+    }
+
+    /// The MAD of a residual cutoff is taken over the data in use before the
+    /// iteration (black-box finding, PORTING.md, *Cutoff c*): those that the
+    /// distance cutoff removes in it, except in the first iteration, and
+    /// those of air quakes just removed count; those without a weight, or
+    /// removed before, do not.
+    #[test]
+    fn residual_cutoff_counts_the_data_dropped_in_the_iteration() {
+        // Events 0 and 1 are 0.1 km apart, 2 is 3 km away, 3 near 0. The S
+        // data have a type weight of 0.
+        let row = |ev1, ev2, dt, phase| Obs {
+            ev1,
+            ev2,
+            station: 0,
+            phase,
+            cc: true,
+            dt,
+            weight: 1.0,
+            input_row: 0,
+        };
+        let obs = [
+            row(0, 1, 0.01, Phase::P),
+            row(0, 1, -0.01, Phase::P),
+            row(0, 1, 0.02, Phase::P),
+            row(0, 2, 0.3, Phase::P),  // beyond the distance cutoff
+            row(1, 2, -0.4, Phase::P), // beyond it
+            row(0, 3, 0.2, Phase::P),  // of the event removed as an air quake
+            row(0, 1, 7.0, Phase::S),  // without a weight
+            row(0, 1, 9.0, Phase::P),  // removed before
+        ];
+        let ray = Ray {
+            time: 1.0,
+            dtdx: 0.0,
+            dtdy: 0.0,
+            dtdz: 0.1,
+            takeoff: 90.0,
+            azimuth: 0.0,
+            refracted: false,
+        };
+        let set = IterationSet {
+            wt_ccs: 0.0,
+            wr_cc: 6.0,
+            wd_cc: 0.5,
+            ..Default::default()
+        };
+        let state = |just_removed| ClusterState {
+            pos: vec![
+                [0.0, 0.0, 5.0],
+                [0.1, 0.0, 5.0],
+                [3.0, 0.0, 5.0],
+                [0.0, 0.1, 5.0],
+            ],
+            tau: vec![0.0; 4],
+            active: vec![true, true, true, false],
+            just_removed: vec![false, false, false, just_removed],
+            removed: vec![None; 4],
+            alive: vec![true, true, true, true, true, true, true, false],
+            err: vec![[f64::NAN; 4]; 4],
+        };
+        let ray_of = vec![(0, 0); obs.len()];
+        for (first, just_removed, counted) in [
+            (false, true, vec![0.01, -0.01, 0.02, 0.3, -0.4, 0.2]),
+            (false, false, vec![0.01, -0.01, 0.02, 0.3, -0.4]),
+            // The first iteration drops the pairs beyond WDCC beforehand.
+            (true, true, vec![0.01, -0.01, 0.02, 0.2]),
+        ] {
+            let mut state = state(just_removed);
+            let w = weigh(&obs, &ray_of, &[ray], &mut state, &set, first, true);
+            let taper = if first {
+                1.0
+            } else {
+                distance_weight(0.2, true)
+            };
+            let cutoff = residual_cutoff(6.0, &counted);
+            let kept = [0.01, -0.01, 0.02].map(|r| taper * misfit_weight(r, cutoff));
+            for (got, want) in w.weight.iter().zip(kept) {
+                assert_abs_diff_eq!(*got, want, epsilon = 1e-12);
+            }
+            assert_eq!(w.weight[3..], [0.0; 5]);
+            // The air quake's data count once.
+            assert_eq!(state.just_removed, [false; 4]);
+            assert_eq!(state.alive[..5], [true, true, true, false, false]);
+        }
     }
 
     #[test]

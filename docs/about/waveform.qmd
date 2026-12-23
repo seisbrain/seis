@@ -353,7 +353,7 @@ The processing is compared with ObsPy on the same records, in CI on Linux, macOS
 
 float32 records stay in float32, with a tolerance of 1e-6.
 
-On 9,779 records (74 million samples) of six [case studies](../case_studies/01-trona-california.qmd), removing the mean, integrating and normalizing gave the same bits as ObsPy, and removing a line the same within 2e-11 of the largest sample.
+On 9,779 records (74 million samples) of six [case studies](../case-studies/trona-california.qmd), removing the mean, integrating and normalizing gave the same bits as ObsPy, and removing a line the same within 2e-11 of the largest sample.
 
 Cross-correlation lags agree with an ObsPy loop over the same windows (`correlate_template` and the same cosine refinement) to 1e-15 s.
 

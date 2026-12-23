@@ -307,6 +307,12 @@ fn fit_spectra<'py>(
         "n_frequencies",
         fits.iter().map(|f| f.n_frequencies).collect::<Vec<i64>>(),
     )?
+    .put(
+        "t_star_at_bound",
+        fits.iter()
+            .map(|f| f.t_star_at_bound)
+            .collect::<Vec<bool>>(),
+    )?
     .put("misfit", col(&|f| f.misfit))?
     .put("energy", col(&|f| f.energy))?
     .put(

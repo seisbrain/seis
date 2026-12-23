@@ -212,7 +212,7 @@ def test_check_params_accept_defaults():
     _src.check_spectra_params()
     _src.check_fit_params()
     _src.check_local_params(distance_correction="bakun_joyner_1984")
-    assert set(source.STATUS) == set(range(8))
+    assert set(source.STATUS) == set(range(7))
     assert set(source.ENERGY_STATUS) == set(range(6))
     assert source.LIMITS["max_rows"] > 0
 

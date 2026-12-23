@@ -50,7 +50,7 @@ def _invert(columns, params: dict[str, Any], **options) -> dict[str, Any]:
     where they are too alike."""
     columns = [np.asarray(x, dtype=np.float64) for x in columns]
     out = _satsi.stress_tensor(*columns, **options, **params)
-    spread = out.pop("plane_spread")
+    spread = out["plane_spread"]
     if spread < _MIN_PLANE_SPREAD:
         _warn.warn(
             IllConditionedWarning,
@@ -146,11 +146,12 @@ def stress_tensor(
         every direction), and ``shmax_uncertainty``; ``phi``, the relative
         size ``(S2 - S3) / (S1 - S3)``, and ``phi_uncertainty``;
         ``confidence_level``; ``misfit_angle``, the mean of the ``planes``;
-        and ``condition_number``, that of the equations, which is large where
-        the mechanisms are too alike to determine the stress. All angles are
-        in degrees. The values are means over the samples. The uncertainty of
-        an axis is the angle around it that holds ``confidence_level`` % of
-        the samples.
+        ``condition_number``, that of the equations, which is large where the
+        mechanisms are too alike to determine the stress; and
+        ``plane_spread``, how far the faults are from having one direction
+        (see the notes). All angles are in degrees. The values are means over
+        the samples. The uncertainty of an axis is the angle around it that
+        holds ``confidence_level`` % of the samples.
 
         ``tensor`` is the mean stress as an array ``[rr, tt, pp, rt, rp,
         tp]`` (r up, t south, p east, QuakeML's order), tension positive,
@@ -178,6 +179,19 @@ def stress_tensor(
         The mechanisms are too alike for the uncertainties to be right:
         their faults have about one direction, or ``condition_number`` is
         above `MAX_CONDITION_NUMBER`.
+
+    Notes
+    -----
+    **Faults of one direction** give a wrong stress with small uncertainties.
+    ``plane_spread`` tells how far they are from it: the angle between the
+    direction that suits the mechanisms best and the nearer normal of the two
+    nodal planes of each, as the root mean square of its sine. Faults of all
+    directions have about 34 degrees (31 with 20 mechanisms, 27 with 6). In
+    simulations of whole regions, S1 was wrong by 4 degrees above 33, by 9
+    degrees between 24 and 30, and by 20 degrees below 24, often outside its
+    uncertainty. The warning comes only below 18, as faults close to failure in
+    the stress have 20 to 31 too, and give the right one: the nodal planes tell
+    them apart, as they are of two families.
 
     Examples
     --------
@@ -292,8 +306,9 @@ def stress_field(
         ``start_time`` and ``end_time`` (NaT for the open ones). Then the
         values of `stress_tensor()` for each group, with the tensor in the
         columns ``tensor_rr``, ``tensor_tt``, ``tensor_pp``, ``tensor_rt``,
-        ``tensor_rp`` and ``tensor_tp``. ``misfit_angle`` and
-        ``condition_number`` are those of the group's own mechanisms.
+        ``tensor_rp`` and ``tensor_tp``. ``misfit_angle``,
+        ``condition_number`` and ``plane_spread`` are those of the group's own
+        mechanisms.
         ``attrs["damping"]`` is the damping taken (NaN if there are no
         neighbours and none is given), ``attrs["confidence_level"]`` the
         level.
@@ -342,9 +357,9 @@ def stress_field(
     group with neighbours has only such, they are drawn, and left out to
     choose the ``damping``, all together. Its uncertainties are then large.
     Where the faults of all groups have about one direction, the
-    uncertainties are too small. A warning says so if the directions are within
-    about 10 degrees. Those that scatter more look like faults close to
-    failure, which give the right stress: look at the nodal planes first.
+    uncertainties are too small, mostly without a warning. The
+    ``plane_spread`` of all mechanisms together, from `stress_tensor()`, tells
+    (see its notes); that of a group alone is small by chance if it has few.
 
     **Small cells** cost less than one would think, as the damping makes up for
     few mechanisms. Cells that are too large hide changes of the stress within

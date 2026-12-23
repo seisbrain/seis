@@ -144,7 +144,7 @@ fn stress_tensor<'py>(
         .put_value("confidence_level", p.confidence_level)?
         .put_value("misfit_angle", s.misfit_angle)?
         .put_value("condition_number", s.condition_number)?
-        .put_value("plane_spread", o.plane_spread)?
+        .put_value("plane_spread", s.plane_spread)?
         .put_value("planes", plane_columns(py, o.planes)?)?;
     if let Some(columns) = samples {
         let samples = Columns::new(py);
@@ -228,7 +228,8 @@ fn stress_field<'py>(
         .put("phi", column(&|s| s.phi))?
         .put("phi_uncertainty", column(&|s| s.phi_uncertainty))?
         .put("misfit_angle", column(&|s| s.misfit_angle))?
-        .put("condition_number", column(&|s| s.condition_number))?;
+        .put("condition_number", column(&|s| s.condition_number))?
+        .put("plane_spread", column(&|s| s.plane_spread))?;
     let column = |f: fn(&Trial) -> f64| o.trials.iter().map(f).collect::<Vec<_>>();
     let trade_off = Columns::new(py);
     trade_off

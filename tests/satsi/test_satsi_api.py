@@ -30,6 +30,7 @@ STRESS = [
     "confidence_level",
     "misfit_angle",
     "condition_number",
+    "plane_spread",
 ]
 PLANES = [
     "event_id",

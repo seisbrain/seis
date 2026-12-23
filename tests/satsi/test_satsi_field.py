@@ -38,6 +38,7 @@ VALUES = [
     "phi_uncertainty",
     "misfit_angle",
     "condition_number",
+    "plane_spread",
 ]
 #: metres of a degree of latitude
 DEGREE = np.radians(6_371_000.0)
@@ -304,7 +305,7 @@ def test_groups_without_a_stress():
         stress, chosen, _ = satsi.stress_field(
             tables(*planes), groups=labels(given), neighbors=[("many", "beside")]
         )
-    values = stress[VALUES[1:-1]].isna()
+    values = stress[VALUES[1:-2]].isna()
     assert values.all(axis=1).tolist() == [False, False, True]
     assert values.any(axis=1).tolist() == [False, False, True]
     assert chosen["misfit_angle"].isna().tolist() == [False] * 42 + [True] * 2

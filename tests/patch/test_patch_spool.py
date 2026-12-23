@@ -578,6 +578,15 @@ class TestConcatenate:
         (whole,) = seis.Spool([near, far]).concatenate(distance=None)
         assert whole == fibre
 
+    def test_along_time(self):
+        """With the gap between the parts left as it is."""
+        parts = [make_patch(start=START + np.timedelta64(s, "h")) for s in (0, 1)]
+        (whole,) = seis.Spool(parts).concatenate(time=None)
+        for name, axis in (("data", 1), ("time", 0)):
+            pieces = [p.data if axis else p.get_array(name) for p in parts]
+            got = whole.data if axis else whole.get_array(name)
+            np.testing.assert_array_equal(got, np.concatenate(pieces, axis=axis))
+
     def test_channels_between_the_samples_of_others(self):
         """Get patches of their own, and are told once with how far they are
         off; those of other times are not."""

@@ -130,6 +130,20 @@ class TestRejectWindows:
             whole = wf.reject_windows(fibre)
         assert isinstance(whole, seis.Patch) and whole.shape == fibre.shape
 
+    def test_a_trace_and_no_samples(self):
+        """A patch of time alone is one channel; one without samples stays as
+        it is."""
+        data = np.random.default_rng(2).normal(size=1000)
+        data[700] = 300.0
+        times = seis.get_coord(start=START, step=0.1, shape=1000)
+        trace = seis.Patch(data, {"time": times}, ("time",))
+        windows = seis.spool(trace).chunk(time=20)
+        with pytest.warns(sw.ChannelSkippedWarning, match=r"^1 .* 0 at 2024-01-01T00:"):
+            out = wf.reject_windows(windows)
+        assert [np.isnan(p.data).all() for p in out] == [k == 3 for k in range(5)]
+        nothing = noise(1)[0].select(time=(0, 0), samples=True)
+        assert wf.reject_windows(nothing) == nothing
+
     def test_the_order_of_windows(self):
         """Changes nothing."""
         windows = noise()

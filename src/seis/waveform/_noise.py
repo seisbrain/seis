@@ -90,6 +90,8 @@ def reject_windows(
     channel = np.zeros(len(lanes), dtype=np.int64)
     ends = np.searchsorted(lanes.patch, np.arange(len(of) + 1))
     for patch, first, last in zip(of, ends[:-1], ends[1:], strict=True):
+        if first == last:  # (without samples)
+            continue
         std[first:last], peak[first:last], held[first:last] = _levels(patch)
         labels = _labels(patch, _lanes._axes(patch)[1])
         rows = zip(lanes.ids[first:last], labels, strict=True)
@@ -130,8 +132,6 @@ def _levels(patch: Patch) -> np.ndarray:
     number of samples that are not zero, of each channel."""
     rows = _lanes._rows(patch, {})
     out = np.zeros((3, len(rows)))
-    if not rows.size:
-        return out
     size = max(_BLOCK // rows.shape[1], 1)
     for first in range(0, len(rows), size):
         block = rows[first : first + size]

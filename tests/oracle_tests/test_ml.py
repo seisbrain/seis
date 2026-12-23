@@ -450,7 +450,8 @@ def test_keywords_reach_seisbench_alike(stream, key):
     }
     plain = stream.copy().split()
     theirs_cf = seis.spool(quiet(m.annotate, plain.copy(), **direct))
-    ours_cf = quiet(model_characteristic, stream, model, weights=weights, **annotate)
+    call = {"weights": weights, "settings": annotate}
+    ours_cf = quiet(model_characteristic, stream, model, **call)
     assert_same_annotations(ours_cf, theirs_cf, TOLS.get(key, TOL))
     # half the highest probability of each phase: picks, whatever the weights
     thr = {
@@ -468,9 +469,9 @@ def test_keywords_reach_seisbench_alike(stream, key):
     output = quiet(
         m.classify, plain.copy(), P_threshold=thr["P"], S_threshold=thr["S"], **direct
     )
-    annotate |= {"p_threshold": thr["P"], "s_threshold": thr["S"]}
-    ours = quiet(model_pick, stream, model, weights=weights, **annotate)
-    theirs = quiet(model_pick, stream, m, **annotate)
+    call |= {"p_threshold": thr["P"], "s_threshold": thr["S"]}
+    ours = quiet(model_pick, stream, model, **call)
+    theirs = quiet(model_pick, stream, m, **call | {"weights": None})
     assert_same_rows(theirs, output.picks)
     assert len(ours) and len(theirs)
     assert_same_table(

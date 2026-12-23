@@ -214,6 +214,32 @@ def test_refine_late_picks_first():
     assert early["polarity"].tolist() == ["positive"]
 
 
+@pytest.mark.parametrize("kind", ["frame", "tables", "obspy"])
+@pytest.mark.parametrize("method", [m for m in _pick.METHODS if m != "filterpicker"])
+def test_picks_of_a_trigger_are_refined_first(method, kind):
+    """They come after the first motion: left as they are, in a table and in a
+    catalog, until `refine()` has moved them."""
+    stream = stream_of(1.0)
+    levels = {"carl": dict(sta=0.5, on=5.0, off=0.0)}.get(method, {})
+    found = pick.trigger(stream, method=method, **levels).iloc[:1]
+
+    def of_kind(picks):
+        if kind == "frame":
+            return picks
+        events = pd.DataFrame({"event_id": ["smi:local/e"]})
+        tables = T.EventTables(events, picks=picks.assign(event_id="smi:local/e"))
+        return tables if kind == "tables" else T.to_catalog(tables)
+
+    def polarities(picks):
+        out = pick.polarity(stream, of_kind(picks))
+        out = out if kind == "frame" else T.to_tables(out).picks
+        return out["polarity"].fillna("").tolist()
+
+    with pytest.warns(PickSkippedWarning, match=r"1 pick.*trigger.*refine\(\) first"):
+        assert polarities(found) == [""]
+    assert polarities(pick.refine(stream, found)) == ["positive"]
+
+
 def test_uncertainties_at_a_confidence_level_are_standard_deviations():
     """A pick's uncertainty at a confidence level is taken as one standard
     deviation (``"pugh"``'s sigma), as HASH takes it: 0.0392 s at 95 % is

@@ -55,12 +55,9 @@ INPUTS = {
 #: with min_ or max_, numbers of something with n_.
 OPTIONS = {
     "amplitude_window": "length of the signal whose amplitude is taken (s)",
-    "batch_size": "windows that a network takes at once",
-    "blinding": "what is not used at the start and end of a window (s)",
     "detection_threshold": "probability from which an earthquake is found",
     "fill_cc": "correlation of the differential times that have none",
     "filter_window": "longest period of the filters (s)",
-    "flexible_horizontal_components": "whether 1 and 2 are read as N and E",
     "freqmax": "upper corner of the band-pass (Hz)",
     "freqmin": "lower corner of the band-pass (Hz)",
     "long_window": "length of the running averages (s)",
@@ -77,7 +74,6 @@ OPTIONS = {
     "noise_length": "length of the noise that is measured (s)",
     "off": "level below which a trigger ends",
     "on": "level at which a trigger begins",
-    "overlap": "overlap of windows that follow each other (s)",
     "overwrite": "whether values that are there are replaced",
     "p_lta": "length of the long-term average for P (s)",
     "p_order": "order of the autoregressive model for P",
@@ -101,14 +97,11 @@ OPTIONS = {
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
     "sta": "length of the short-term average (s)",
-    "stacking": "how windows that overlap are joined",
-    "strict": "whether every component must have data",
     "trigger_threshold": "level that starts a trigger",
     "up_window": "length of the average of a trigger (s)",
     "update_threshold": "level below which samples count as noise",
     "weights": "the weights of a network, by name",
     "window_length": "length of a window (s)",
-    "zerophase_resample": "whether the filter of a resampling has no delay",
 }
 
 PACKAGES = sorted({name.rpartition(".")[0] for name in PROGRAMS})
@@ -125,9 +118,12 @@ def rusts(defaults: str | None) -> Defaults:
 
 
 def settings_of(package: str) -> Defaults:
-    """The ``SETTINGS`` of a package; none if no function takes any."""
+    """The ``SETTINGS`` of a package; none if no function takes any, and for the
+    pickers, whose settings have the defaults of the weights."""
     module = importlib.import_module(package)
-    if not any("settings" in parameters(f) for f, _ in functions(package).values()):
+    if package == "seis.pick" or not any(
+        "settings" in parameters(f) for f, _ in functions(package).values()
+    ):
         return Defaults({})
     return module.SETTINGS
 

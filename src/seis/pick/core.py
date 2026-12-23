@@ -30,7 +30,12 @@ def _phased(
     """The lanes whose component is in ``phases``, with the phase hint of each.
     One warning counts the lanes without a channel code, unless ``phases`` has
     the component ""; no lane at all is a ``ValueError``."""
-    rule = {k.upper(): hint or "" for k, hint in phases.items()}
+    if not isinstance(phases, Mapping):
+        raise TypeError(
+            'phases: must be a dict such as {"Z": "P", "N": "S", "E": "S"}, got '
+            f"{phases!r}"
+        )
+    rule = {str(k).upper(): hint or "" for k, hint in phases.items()}
     lanes = _lanes.lanes(_of_components(waveforms, {*rule, ""}))
     if "" not in rule:
         C.warn_unnamed(lanes, ', or pick them with phases={"": "P"}')
@@ -92,7 +97,7 @@ def _table(
         uncertainty=np.broadcast_to(uncertainty, n),
         evaluation_mode=["automatic"] * n,
         evaluation_status=["preliminary"] * n,
-        method_id=[f"smi:local/seis/method/pick/{method}"] * n,
+        method_id=[C.METHOD_ID + method] * n,
     ).drop(columns="event_id")
     df["strength"] = strength
     df["end_time"] = lanes.times([-1] * n if end_index is None else end_index, lane)
@@ -225,7 +230,7 @@ def trigger(
 
     waveforms = examples.make_source().waveforms
     picks = pick.trigger(waveforms, method="classic", on=5.0)
-    picks = pick.refine(waveforms, picks)  # triggers come late
+    picks = pick.refine(waveforms, picks)  # the picks of a trigger come late
     ```
     """
     return _trigger(**locals())
@@ -519,7 +524,8 @@ def refine(
     Move picks to the onset, where noise becomes signal (Maeda, 1985).
 
     Useful after a trigger, which comes late: the window around each pick is
-    split where the two parts differ most in their variance.
+    split where the two parts differ most in their variance. Give the raw
+    records, as a filter delays the onset or hides the first motion.
 
     Parameters
     ----------
@@ -533,8 +539,9 @@ def refine(
     Returns
     -------
     pandas.DataFrame
-        ``picks`` with the new times. A pick without a waveform, or one that
-        does not say which of several channels it is on, stays as it is, with a
+        ``picks`` with the new times, and ``refine`` as the ``method_id`` of
+        those moved. A pick without a waveform, or one that does not say which
+        of several channels it is on, stays as it is, with a
         `PickSkippedWarning`.
 
     Examples
@@ -572,6 +579,9 @@ def refine(
     times = np.atleast_1d(to_datetime64(out["time"])).copy()
     times[rows[ok]] = lanes.times(new[ok], lane[ok])
     out["time"] = times
+    methods = C._text(out, "method_id")
+    methods[rows[ok]] = C.METHOD_ID + "refine"
+    out["method_id"] = pd.array(methods, dtype="str")
     return out
 
 
@@ -599,16 +609,16 @@ def polarity(
     """
     Find whether the first motion of each P pick is up or down.
 
-    Refine picks before you ask for their polarity (`refine()`): a pick that
-    comes after the first motion gets the polarity of a later swing, often the
-    wrong one, without a warning. Each is measured on the vertical channel of
-    its station. An option of the other method is an error.
+    Each is measured on the vertical channel of its station. A pick that comes
+    after the first motion gets the polarity of a later swing, often the wrong
+    one. So do all picks on records without their low frequencies: refine picks
+    (`refine()`) and measure polarities on the raw records. The picks of
+    `trigger()`, which come late, are left as they are until they are refined.
 
     Parameters
     ----------
     waveforms : obspy.Stream, Patch or Spool
-        The waveforms, positive up, used as they are: anything `seis.spool()`
-        reads.
+        The raw waveforms, positive up: anything `seis.spool()` reads.
     picks : Catalog, EventTables or pandas.DataFrame
         A catalog or event of any kind, or a pick table with ``network``,
         ``station``, ``time`` and ``phase_hint``.
@@ -647,7 +657,8 @@ def polarity(
     from seis import examples, pick
 
     waveforms = examples.make_source().waveforms
-    picks = pick.polarity(waveforms, pick.filterpicker(waveforms), overwrite=True)
+    picks = pick.refine(waveforms, pick.filterpicker(waveforms))
+    picks = pick.polarity(waveforms, picks, overwrite=True)
     ```
 
     More in the [guide](../user-guide/pick.qmd#polarities) and in

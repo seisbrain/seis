@@ -201,6 +201,7 @@ def test_records_at_odds_are_named(synthetic):
             both = find(seis.Spool(bh + hh), weights="synthetic")
         [said] = [str(w.message) for w in caught]
         assert said.startswith("3 channel(s) had overlapping records that disagreed")
+        assert "waveforms.chunk(time=None)" in said
         assert all(f"XX.A..{c} (200 s)" in said for c in HH)
     alone = model_characteristic(seis.Spool(bh), weights="synthetic")
     assert same(both.select(instrument="BH"), alone)

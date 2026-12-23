@@ -3,7 +3,7 @@ PyTorch) or by a SeisBench model object."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 import numpy as np
 import pandas as pd
@@ -14,6 +14,7 @@ from seis._seis import ml as _ml
 from seis.citations import cite
 from seis.core import _lanes, _warn
 from seis.core import tables as T
+from seis.core._params import check_settings
 from seis.core.select import NSLC
 from seis.pick import _seisbench
 from seis.pick import weights as W
@@ -38,6 +39,19 @@ _DETECTION_CITES = (
     "mousavi2020eqtransformer",
     "woollam2022seisbench",
     "munchmeyer2022picker",
+)
+
+#: The ``settings`` by SeisBench's names. Their defaults are those of the weights.
+_SETTINGS = dict.fromkeys(
+    (
+        "overlap",
+        "blinding",
+        "stacking",
+        "strict",
+        "flexible_horizontal_components",
+        "zerophase_resample",
+        "batch_size",
+    )
 )
 
 #: About how many samples `model_pick()` reads at a time, of all channels
@@ -70,11 +84,10 @@ def _is_seisbench(model, weights) -> bool:
     return True
 
 
-def _checked(options: dict, defaults: dict | None = None) -> dict:
-    """The options, checked: for None the one of `defaults`, or without them
-    left out."""
-    own = defaults or {}
-    values = {n: own.get(n) if v is None else v for n, v in options.items()}
+def _checked(options: dict, defaults: dict) -> dict:
+    """The options, checked: for None the one of `defaults`, or left out where
+    that has none."""
+    values = {n: defaults.get(n) if v is None else v for n, v in options.items()}
     values = {n: v for n, v in values.items() if v is not None}
     for name, value in values.items():
         if name.endswith("_threshold"):
@@ -116,7 +129,9 @@ def _prepared(entry: dict, options: dict, waveforms) -> tuple[dict, _lanes.Lanes
         )
     flexible = values["flexible_horizontal_components"]
     order = entry["component_order"]
-    lanes, rates = lanes_for(waveforms, order, flexible, rate, SLOWEST)
+    lanes, rates = lanes_for(
+        waveforms, order, flexible, values["strict"], rate, SLOWEST
+    )
     needs = ("component_order", "in_samples", "norm", "norm_axes", "taper", "filter")
     how = ("stacking", "strict", "zerophase_resample", "batch_size")
     given = {
@@ -146,7 +161,10 @@ def _warn_input(out: dict) -> None:
             "were not annotated"
         )
     if out["mismatching_records"]:
-        what = "had overlapping records that disagreed and were left out"
+        what = (
+            "had overlapping records that disagreed and were left out (those of a "
+            "clock that drifts are joined by waveforms.chunk(time=None))"
+        )
         items = [f"{c} ({n:.0f} s)" for c, n in out["mismatching_records"]]
         skipped.append(_warn.warning_message(what, items, noun="channel(s)"))
     if skipped:
@@ -168,7 +186,7 @@ def _warn_input(out: dict) -> None:
     _warn.warn_events(
         RiskySettingWarning,
         "have both 1 and N (or 2 and E) components, taken as one instrument "
-        "(select one, or pass flexible_horizontal_components=False)",
+        "(select one, or pass settings={'flexible_horizontal_components': False})",
         out["both_horizontals"],
         noun="station(s)",
     )
@@ -200,12 +218,13 @@ def _table(
     return df.sort_values(keys, kind="stable", ignore_index=True)
 
 
-def _found(waveforms, model, weights, outputs: tuple[str, ...], **options):
+def _found(waveforms, model, weights, outputs: tuple[str, ...], settings, **options):
     """The picks of a model on its ``outputs`` P and S, or its detections on
     ``Detection``. The samples are read as seis-ml asks for them, and let go."""
     kind = "detection" if outputs == ("Detection",) else "pick"
+    options = {**options, **_SETTINGS, **check_settings(settings, _SETTINGS)}
     if _is_seisbench(model, weights):
-        options = _checked(options)
+        options = _checked(options, _seisbench.thresholds(model))
         return _table(**_seisbench.classify(model, waveforms, options, f"{kind}s"))
     model, weights, entry = W._entry(model, weights)
     labels = entry["labels"]
@@ -269,13 +288,7 @@ def model_pick(
     weights: str | None = None,
     p_threshold: float | None = None,
     s_threshold: float | None = None,
-    overlap: float | None = None,
-    blinding: tuple[float, float] | None = None,
-    stacking: str | None = None,
-    strict: bool | None = None,
-    flexible_horizontal_components: bool | None = None,
-    zerophase_resample: bool | None = None,
-    batch_size: int | None = None,
+    settings: Mapping | None = None,
 ) -> pd.DataFrame:
     """
     Pick P and S phases with a deep-learning model, PhaseNet or EQTransformer.
@@ -297,23 +310,11 @@ def model_pick(
         The name of the weights of `seis.pick.weights.available()`,
         ``"original"`` by default. A SeisBench object has its own.
     p_threshold, s_threshold : float, optional
-        The probability that a pick needs. This and the other options have the
-        defaults of the weights (`seis.pick.weights.info()`).
-    overlap : float, optional
-        How much (s) the windows overlap in which the model sees the waveforms.
-    blinding : tuple of float, optional
-        How much (s) of a window's start and end is not used. With an
-        ``overlap`` below the sum of both, parts of the waveforms are not picked.
-    stacking : str, optional
-        ``"avg"`` or ``"max"``: how overlapping windows are combined.
-    strict : bool, optional
-        Pick only where every component has data. Else one without is zeros.
-    flexible_horizontal_components : bool, optional
-        Take the components 1 and 2 for N and E.
-    zerophase_resample : bool, optional
-        Use a zero-phase filter before the sampling rate is lowered.
-    batch_size : int, optional
-        How many windows are in memory at once. It does not change the result.
+        The probability that a pick needs, by default that of the weights
+        (`seis.pick.weights.info()`).
+    settings : dict, optional
+        How the model is run, by SeisBench's names, only those you change, such
+        as ``{"strict": True}``: see the [guide](../user-guide/model_pick.qmd#settings).
 
     Returns
     -------
@@ -343,13 +344,7 @@ def model_detection(
     *,
     weights: str | None = None,
     detection_threshold: float | None = None,
-    overlap: float | None = None,
-    blinding: tuple[float, float] | None = None,
-    stacking: str | None = None,
-    strict: bool | None = None,
-    flexible_horizontal_components: bool | None = None,
-    zerophase_resample: bool | None = None,
-    batch_size: int | None = None,
+    settings: Mapping | None = None,
 ) -> pd.DataFrame:
     """
     Detect earthquakes with a deep-learning model, EQTransformer.
@@ -365,9 +360,7 @@ def model_detection(
         As for `model_pick()`.
     detection_threshold : float, optional
         The probability that a detection needs, by default that of the weights.
-    overlap, blinding, stacking, strict : optional
-        As for `model_pick()`.
-    flexible_horizontal_components, zerophase_resample, batch_size : optional
+    settings : dict, optional
         As for `model_pick()`.
 
     Returns
@@ -394,13 +387,7 @@ def model_characteristic(
     model="phasenet",
     *,
     weights: str | None = None,
-    overlap: float | None = None,
-    blinding: tuple[float, float] | None = None,
-    stacking: str | None = None,
-    strict: bool | None = None,
-    flexible_horizontal_components: bool | None = None,
-    zerophase_resample: bool | None = None,
-    batch_size: int | None = None,
+    settings: Mapping | None = None,
 ) -> Spool:
     """
     The probabilities on which `model_pick()` and `model_detection()` trigger.
@@ -413,9 +400,7 @@ def model_characteristic(
         As for `model_pick()`.
     weights : str, optional
         As for `model_pick()`.
-    overlap, blinding, stacking, strict : optional
-        As for `model_pick()`.
-    flexible_horizontal_components, zerophase_resample, batch_size : optional
+    settings : dict, optional
         As for `model_pick()`.
 
     Returns
@@ -438,9 +423,10 @@ def model_characteristic(
     return _probabilities(**locals())
 
 
-def _probabilities(waveforms, model, weights, **options) -> Spool:
+def _probabilities(waveforms, model, weights, settings) -> Spool:
+    options = _SETTINGS | check_settings(settings, _SETTINGS)
     if _is_seisbench(model, weights):
-        return _spool(_seisbench.annotate(model, waveforms, _checked(options)))
+        return _spool(_seisbench.annotate(model, waveforms, _checked(options, {})))
     model, weights, entry = W._entry(model, weights)
     _, lanes, given = _prepared(entry, options, waveforms)
     net = W._network(model, weights)

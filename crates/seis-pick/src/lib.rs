@@ -121,7 +121,14 @@ impl Characteristic {
     pub fn compute(&self, x: &[f64], sampling_rate: f64, out: &mut [f64]) -> Result<(), PickError> {
         let r = error::rate(sampling_rate)?;
         let windows = |sta: f64, lta: f64| -> Result<(usize, usize), PickError> {
-            Ok((samples("sta", sta, r, 1)?, samples("lta", lta, r, 1)?))
+            let n = (samples("sta", sta, r, 1)?, samples("lta", lta, r, 1)?);
+            if sta >= lta {
+                return Err(PickError::param(
+                    "sta",
+                    format!("must be shorter than lta ({lta} s), got {sta} s"),
+                ));
+            }
+            Ok(n)
         };
         match self {
             Self::Classic { sta, lta } => {
@@ -238,6 +245,10 @@ mod tests {
             .is_err()
         );
         assert!(Characteristic::Z { sta: -1.0 }.of(&x, 100.0).is_err());
+        for (sta, lta) in [(10.0, 0.5), (1.0, 1.0)] {
+            let e = Characteristic::Recursive { sta, lta }.of(&x, 100.0);
+            assert!(e.unwrap_err().to_string().contains("shorter than lta"));
+        }
     }
 
     #[test]

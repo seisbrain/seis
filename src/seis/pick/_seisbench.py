@@ -19,10 +19,23 @@ if TYPE_CHECKING:
 _POLARITY = {"U": "positive", "D": "negative", "N": "undecidable"}
 
 
+#: SeisBench's names of the thresholds.
+_THRESHOLDS = {
+    "p_threshold": "P_threshold",
+    "s_threshold": "S_threshold",
+    "detection_threshold": "detection_threshold",
+}
+
+
+def thresholds(model) -> dict:
+    """The thresholds of the weights of a SeisBench model; None for one without."""
+    own = getattr(model, "default_args", {})
+    return {name: own.get(of) for name, of in _THRESHOLDS.items()}
+
+
 def _options(model, options: dict) -> dict:
     """The options by SeisBench's names, with its samples for seconds."""
-    names = {"p_threshold": "P_threshold", "s_threshold": "S_threshold"}
-    out = {names.get(name, name): value for name, value in options.items()}
+    out = {_THRESHOLDS.get(name, name): value for name, value in options.items()}
     if "overlap" in out:
         out["overlap"] = round(out["overlap"] * model.sampling_rate)
     if "blinding" in out:
@@ -45,6 +58,7 @@ def _streams(model, options: dict, waveforms) -> Iterator[tuple[str, obspy.Strea
         waveforms,
         getattr(model, "component_order", None) or "ZNE",
         options.get("flexible_horizontal_components", True),
+        options.get("strict", False),
         getattr(model, "sampling_rate", None),
     )
     code = np.array([c[:-1] for c in lanes.channel], dtype=str)

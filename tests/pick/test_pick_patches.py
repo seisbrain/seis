@@ -116,7 +116,7 @@ def test_errors_name_the_trace(name, size, picked, monkeypatch):
                 tr.data[3000:] = np.nan
     time = pd.Timestamp((T0 + 3000 / RATE).datetime)
     picks = pick.trigger(st[2:3]).iloc[[0] * len(picked)]
-    picks = picks.assign(station=list(picked), time=time)
+    picks = picks.assign(station=list(picked), time=time, method_id="")
     call = PICKERS[name]
     if name == "polarity":
         call = partial(pick.polarity, method="sign", window_length=0.05)

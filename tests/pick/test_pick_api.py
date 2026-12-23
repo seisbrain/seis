@@ -193,8 +193,10 @@ def test_refine_moves_late_picks_to_the_onset(stream):
         t = seconds(refined[refined["station"] == sta]).min()
         assert t == pytest.approx(truth, abs=0.02)
     assert seconds(picks).min() >= 20.03  # the triggers were late
+    assert set(refined["method_id"]) == {"smi:local/seis/method/pick/refine"}
+    changed = ["time", "method_id"]
     pd.testing.assert_frame_equal(
-        refined.drop(columns="time"), picks.drop(columns="time")
+        refined.drop(columns=changed), picks.drop(columns=changed)
     )
 
 
@@ -206,11 +208,14 @@ def test_refine_without_trace_or_minimum(stream):
     with pytest.warns(PickSkippedWarning, match=r"2 pick\(s\)"):
         out = ap.refine(stream, lost)
     assert out.loc[0, "time"] == lost.loc[0, "time"]
+    refined = out["method_id"].str.endswith("/refine")
+    assert not refined[:2].any() and refined[2:].all()
     flat = Stream([trace("HHZ", np.ones(6000), station=s) for s in ("A", "B")])
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         same = ap.refine(flat, picks)
-    pd.testing.assert_series_equal(same["time"], picks["time"])
+    for column in ("time", "method_id"):  # (not moved: still a trigger's)
+        pd.testing.assert_series_equal(same[column], picks[column])
 
 
 def test_refine_finds_traces_as_polarity_does():
@@ -430,6 +435,11 @@ def test_nothing_to_pick(function):
 def test_no_channel_of_the_component(stream):
     with pytest.raises(ValueError, match="none of component X"):
         ap.trigger(stream, phases={"X": "P"})
+    match = r"""^phases: must be a dict such as {"Z": "P".*got \['Z', 'N'\]"""
+    with pytest.raises(TypeError, match=match):
+        ap.filterpicker(stream, phases=["Z", "N"])
+    with pytest.raises(ValueError, match=r"sta: must be shorter than lta \(0.5 s\)"):
+        ap.trigger(stream, sta=10, lta=0.5)
     with pytest.raises(ValueError, match="none of component Z"):
         ap.filterpicker(stream.select(channel="HHN"))
 

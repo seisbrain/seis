@@ -16,7 +16,7 @@ import pytest
 from ml_helpers import random_state, sharpen
 from obspy import UTCDateTime
 from seis._seis import ml as _ml
-from shared import source_example
+from shared import Unreadable, source_example
 
 import seis
 from seis.core import _lanes
@@ -81,26 +81,28 @@ def test_a_pick_is_the_peak_of_its_characteristic(synthetic, data):
 def test_defaults_come_from_the_weights(synthetic, data):
     defaults = synthetic[("phasenet", "synthetic")]["defaults"]
     a = model_pick(data, "phasenet", weights="synthetic")
-    b = model_pick(data, "phasenet", weights="synthetic", **defaults_of(defaults))
+    thresholds = {k: defaults[k] for k in ("p_threshold", "s_threshold")}
+    settings = {k: defaults[k] for k in _model._SETTINGS}
+    assert {*thresholds, *settings} == set(defaults)
+    call = dict(weights="synthetic", settings=settings, **thresholds)
+    b = model_pick(data, "phasenet", **call)
     pd.testing.assert_frame_equal(
         a.drop(columns=["resource_id", "creation_time"]),
         b.drop(columns=["resource_id", "creation_time"]),
     )
 
 
-def defaults_of(defaults):
-    return {k: v for k, v in defaults.items() if k != "detection_threshold"}
-
-
 def test_overlap_and_blinding_are_seconds(synthetic, data):
-    a = model_characteristic(data, "phasenet", weights="synthetic", blinding=(5, 5))
+    def run(**settings):
+        call = dict(weights="synthetic", settings=settings)
+        return model_characteristic(data, "phasenet", **call)
+
+    a = run(blinding=(5, 5))
     b = model_characteristic(data, "phasenet", weights="synthetic")
     later = a[0].get_array("time")[0] - b[0].get_array("time")[0]
     assert later == np.timedelta64(2500, "ms")  # default 2.5 s
     # Without overlap or blinding, each 30.01 s is one window, as predicted alone.
-    c = model_characteristic(
-        data, "phasenet", weights="synthetic", overlap=0, blinding=(0, 0)
-    )
+    c = run(overlap=0, blinding=(0, 0))
     order = W.info("phasenet", "synthetic")["component_order"]
     first = data.select(station="S000")
     start = min(tr.stats.starttime for tr in first)
@@ -121,9 +123,7 @@ def test_overlap_and_blinding_are_seconds(synthetic, data):
             np.testing.assert_allclose(
                 tr.data[:3001], alone["prediction"][0, k], atol=1e-6
             )
-    overlapping = model_characteristic(
-        data, "phasenet", weights="synthetic", blinding=(0, 0)
-    )
+    overlapping = run(blinding=(0, 0))
     assert not np.array_equal(overlapping[0].data[:, :3001], c[0].data[:, :3001])
 
 
@@ -350,10 +350,11 @@ class TestLongRecordings:
         st.write(day, "MSEED")
         for given in (st, day):
             for strict in (False, True):
-                got = find(given, strict=strict)
+                kw = dict(settings={"strict": strict})
+                got = find(given, **kw)
                 with monkeypatch.context() as whole:
                     whole.setattr(_model, "PIECE", 10**9)
-                    same_rows(got, find(given, strict=strict))
+                    same_rows(got, find(given, **kw))
 
     def test_day_files(self, switching, reads, monkeypatch, tmp_path):
         """Files that follow each other, or share a sample or more, are one
@@ -522,21 +523,74 @@ def test_a_clock_within_a_sample(switching, monkeypatch, piece):
     same_rows(model_pick(joined, "phasenet", **kw), want)
 
 
+def drifting(folder, step, n=90_000):
+    """A miniSEED file that says 100 Hz, of a recorder that takes a sample every
+    ``step`` ns: its records start by the clock."""
+    st = obspy.Stream()
+    for tr in recording(n / 100):
+        for k in range(0, n, 3000):
+            piece = tr.slice(T0 + k / 100, T0 + (k + 2999) / 100).copy()
+            piece.stats.starttime = UTCDateTime(ns=T0.ns + k * step)
+            st += piece
+    folder.mkdir()
+    st.write(folder / "a.mseed", "MSEED")
+    return seis.spool(folder / "a.mseed")
+
+
+@pytest.mark.parametrize("model", ["phasenet", "a SeisBench object"])
 @pytest.mark.parametrize("function", [model_pick, model_characteristic])
-def test_a_clock_that_drifts(synthetic, function):
-    """An error that names the channels, before anything is downloaded; at one
-    rate the waveforms go through."""
-    st = recording(900)
-    late = files(st[:1], (0, 90_000), step=10_000_450)
-    given = seis.Spool([*late, *files(st[1:], (0, 90_000))])
+def test_a_clock_that_drifts(synthetic, tmp_path, function, model):
+    """An error that names the channels where the clock leaves the rate of the
+    file by a sample or more, before anything is downloaded; at one rate the
+    waveforms go through. 15 parts in a million are 1.3 samples in 900 s."""
+    late = drifting(tmp_path / "late", 10_000_150)
+    named = model == "phasenet"
+    model, kw = (model, dict(weights="synthetic")) if named else (Model(), {})
     match = (
-        r"^waveforms: 1 channel\(s\) have a clock that drifts.*: XX\.A\.\.HHZ "
-        r"\(99\.9955.*resample\(time=0\.01\)"
+        r"^waveforms: 3 channel\(s\) have a clock that drifts from their sampling "
+        r"rate: XX\.A\.\.HHE \(1\.3 samples\).*resample\(time=0\.0[12]\)"
     )
     with pytest.raises(ValueError, match=match):
-        function(given, "phasenet", weights="synthetic")
+        function(late, model, **kw)
     assert not any(W.cache_dir().rglob("*.pt.*"))
-    assert len(function(given.resample(time=0.01), "phasenet", weights="synthetic"))
+    assert len(function(late.resample(time=0.01), model, **kw))
+    assert len(function(drifting(tmp_path / "good", 10_000_100), model, **kw))
+
+
+@pytest.mark.parametrize("piece", [60_000, 10**9])
+def test_the_rate_that_a_file_states(switching, monkeypatch, tmp_path, piece):
+    """SAC files say 119.9999904 Hz for 120: the same picks. A rate without a
+    ratio to the model's, as ObsPy reads 75 Hz of SAC (75.0019), is no error."""
+    monkeypatch.setattr(_model, "PIECE", piece)
+    kw = dict(weights="synthetic", p_threshold=0.5, s_threshold=0.5)
+    st = recording(900, 120.0)
+    want = model_pick(st, "phasenet", **kw)
+    assert len(want) > 100
+    for tr in st:
+        tr.write(str(tmp_path / f"{tr.id}.sac"), "SAC")
+    files = seis.spool(tmp_path)
+    assert _lanes.lanes(files).rate[0] != 120.0
+    same_rows(model_pick(files, "phasenet", **kw), want)
+    for tr in (odd := recording(900, 75.0)):
+        tr.stats.sampling_rate = 75.001875
+    assert len(model_pick(odd, "phasenet", **kw)) > 100
+
+
+@pytest.mark.parametrize("model", ["phasenet", "a SeisBench object"])
+def test_strict_needs_an_instrument_with_all_components(synthetic, data, model):
+    """HH1 and HH2 are N and E, unless told otherwise."""
+    kw = dict(weights="synthetic") if model == "phasenet" else {}
+    model = model if kw else Model()
+    z, one, two = stream(*((("A", f"HH{c}", 0, 4000, 100.0)) for c in "Z12"))
+    strict = {"strict": True}
+    match = "^strict: no instrument has all components of the model, ([ZNE](, )?){3}$"
+    for given in ([z], [z, one]):
+        with pytest.raises(ValueError, match=match):
+            model_pick(given, model, settings=strict, **kw)
+    model_pick([z, one, two], model, settings=strict, **kw)
+    plain = strict | {"flexible_horizontal_components": False}
+    with pytest.raises(ValueError, match=match):
+        model_pick([z, one, two], model, settings=plain, **kw)
 
 
 def silent(function, *args):
@@ -693,12 +747,12 @@ def test_keywords_are_checked(synthetic, data):
         model_characteristic(data, "phasenet", weights="synthetic", p_threshold=0.1)
     for bad in (-1, float("nan"), float("inf")):
         with pytest.raises(ValueError, match="overlap"):
-            model_pick(data, "phasenet", weights="synthetic", overlap=bad)
+            model_pick(data, settings={"overlap": bad})
     for bad in ("x", (1,), (1, -1)):
         with pytest.raises(ValueError, match="blinding"):
-            model_pick(data, "phasenet", weights="synthetic", blinding=bad)
+            model_pick(data, settings={"blinding": bad})
     with pytest.raises(ValueError, match="stacking"):
-        model_pick(data, "phasenet", weights="synthetic", stacking="median")
+        model_pick(data, settings={"stacking": "median"})
     with pytest.raises(ValueError, match="threshold"):
         model_pick(data, "phasenet", weights="synthetic", p_threshold=30)
     with pytest.raises(ValueError, match="unknown model"):
@@ -729,12 +783,13 @@ def test_keywords_are_checked(synthetic, data):
 )
 def test_values_are_checked_before_anything_runs(synthetic, data, key, value):
     W._network.cache_clear()
+    given = {key: value} if key == "p_threshold" else {"settings": {key: value}}
     with pytest.raises(ValueError, match=key):
-        model_pick(data, "phasenet", weights="synthetic", **{key: value})
+        model_pick(data, "phasenet", weights="synthetic", **given)
     assert not any(W.cache_dir().rglob("*.pt.*"))  # nothing downloaded
     model = Model()
     with pytest.raises(ValueError, match=key):
-        model_pick(data, model, **{key: value})
+        model_pick(data, model, **given)
     assert model.calls == []
 
 
@@ -755,11 +810,23 @@ def test_values_are_checked_before_anything_runs(synthetic, data, key, value):
 def test_durations_are_seconds_within_the_window(synthetic, data, kwargs, match):
     W._network.cache_clear()
     with pytest.raises(ValueError, match=match):
-        model_pick(data, "phasenet", weights="synthetic", **kwargs)
+        model_pick(data, "phasenet", weights="synthetic", settings=kwargs)
     assert not any(W.cache_dir().rglob("*.pt.*"))  # nothing downloaded
     # half a window is 15 s, not 0.5 (SeisBench's fraction of a window)
-    half = model_characteristic(data, "phasenet", weights="synthetic", overlap=15.005)
-    assert len(half)
+    half = dict(weights="synthetic", settings={"overlap": 15.005})
+    assert len(model_characteristic(data, "phasenet", **half))
+
+
+@pytest.mark.parametrize(
+    "function", [model_pick, model_detection, model_characteristic]
+)
+def test_a_wrong_setting_lists_the_right_ones(function):
+    """Of both engines, before the waveforms are read."""
+    names = "overlap, blinding, stacking, strict, flexible_horizontal_components, "
+    match = f"^settings: no 'overlaps'; there are {names}zerophase_resample, batch_size"
+    for model in ("eqtransformer", Model()):
+        with pytest.raises(ValueError, match=match):
+            function(Unreadable(), model, settings={"overlaps": 1})
 
 
 def test_the_stream_is_checked_before_anything_runs(synthetic):
@@ -770,10 +837,17 @@ def test_the_stream_is_checked_before_anything_runs(synthetic):
 
 
 def test_weights_that_find_no_p(data):
-    """SeisBench's threshold for P of iquique is above 1: give one."""
+    """SeisBench's threshold for P of iquique is above 1: give one, to its
+    object as well."""
     assert _registry.WEIGHTS["phasenet", "iquique"]["defaults"]["p_threshold"] > 1
     with pytest.raises(ValueError, match=r"from 0 to 1, got 1\.12.*, the default of"):
         model_pick(data, "phasenet", weights="iquique")
+    model = Model()
+    model.default_args = {"P_threshold": 1.12, "S_threshold": 0.14}
+    with pytest.raises(ValueError, match=r"^p_threshold: .*1\.12.*, the default of"):
+        model_pick(data, model)
+    model_pick(data, model, p_threshold=0.2)
+    assert model.calls == [{"P_threshold": 0.2, "S_threshold": 0.14}]
 
 
 def warned(f, *args, **kwargs):
@@ -903,7 +977,8 @@ def model_seen(given, function) -> obspy.Stream:
 
 def test_a_seisbench_object_takes_the_same_keywords(data):
     model = Model()
-    picks = model_pick(data, model, p_threshold=0.2, overlap=10, blinding=(1, 2))
+    settings = {"overlap": 10, "blinding": (1, 2)}
+    picks = model_pick(data, model, p_threshold=0.2, settings=settings)
     assert model.calls[-1] == {
         "P_threshold": 0.2,
         "overlap": 500,
@@ -913,7 +988,7 @@ def test_a_seisbench_object_takes_the_same_keywords(data):
     found = model_detection(data, model, detection_threshold=0.4)
     assert model.calls[-1] == {"detection_threshold": 0.4}
     assert found["probability"].tolist() == [0.7]
-    cf = model_characteristic(data, model, stacking="max")
+    cf = model_characteristic(data, model, settings={"stacking": "max"})
     assert model.calls[-1] == {"stacking": "max"}
     assert sum(patch.shape[0] for patch in cf) == len(data)
 
@@ -961,7 +1036,7 @@ def test_a_seisbench_object_needs_no_rate_without_durations(data):
     try:
         model_pick(data, model, p_threshold=0.2)
         with pytest.raises(AttributeError):
-            model_pick(data, model, overlap=1)
+            model_pick(data, model, settings={"overlap": 1})
     finally:
         Model.sampling_rate = 50.0
 

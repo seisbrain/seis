@@ -21,6 +21,12 @@ from seis.core.times import to_datetime64
 from seis.warnings import MissingWaveformWarning, PickSkippedWarning
 from seis.waveform._xcorr import CHANNELS
 
+#: The ``method_id`` of a pick is this and the name of its method.
+METHOD_ID = "smi:local/seis/method/pick/"
+
+#: Those of the picks of `seis.pick.trigger()`.
+_TRIGGERS = {METHOD_ID + m for m in _pick.METHODS if m != "filterpicker"}
+
 #: Start of the pick comment that holds the probabilities.
 COMMENT_PREFIX = "seis.pick.polarity"
 
@@ -193,9 +199,9 @@ def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters, window):
 
 def plan(lanes: _lanes.Lanes, given: Rows, window: tuple[float, float]) -> Plan:
     """
-    The P picks of ``given`` (`p_picks()`) paired with the vertical lane
-    that holds them and the ``window`` around them; the others are left out with one
-    `PickSkippedWarning` per reason.
+    The P picks of ``given`` (`p_picks()`) but those of a trigger, paired with
+    the vertical lane that holds them and the ``window`` around them; the others
+    are left out with one `PickSkippedWarning` per reason.
     """
     picks = given.picks
     labels = pick_labels(picks)
@@ -206,7 +212,15 @@ def plan(lanes: _lanes.Lanes, given: Rows, window: tuple[float, float]) -> Plan:
         [labels[i] for i in np.flatnonzero(~is_p)],
         noun="pick(s)",
     )
-    wanted = np.flatnonzero(is_p)
+    late = is_p & np.array([m in _TRIGGERS for m in _text(picks, "method_id")], bool)
+    _warn.warn_events(
+        PickSkippedWarning,
+        "left unchanged: picks of a trigger, which come after the first motion: "
+        "move them with refine() first",
+        [labels[i] for i in np.flatnonzero(late)],
+        noun="pick(s)",
+    )
+    wanted = np.flatnonzero(is_p & ~late)
     rows, used, trace, index, missing = find_lanes(
         lanes, picks, wanted, ["Z"] * len(wanted), window
     )

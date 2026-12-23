@@ -170,7 +170,7 @@ region = core.EventTables(events=events, focal_mechanisms=mechanisms)
 For your own catalog, read it with [`sio.read_events`](io.qmd#read-and-write-events), or give tables like those of the setup above: `events` with `event_id`, `time`, `latitude`, `longitude` and `depth` (m), and `focal_mechanisms` with `event_id`, `strike_1`, `dip_1` and `rake_1` (degrees, Aki & Richards).
 
 ::: {.callout-important}
-Look at the nodal planes of the whole region first. If all faults have about one direction, the stresses can be tens of degrees wrong with small uncertainties, and a warning comes only if the directions are within 5° to 10° ([numbers](../about/satsi.qmd#fields)).
+Look at the nodal planes of the whole region first. If all faults have about one direction, the stresses can be tens of degrees wrong with small uncertainties, and often without a warning ([numbers](../about/satsi.qmd#fields)).
 :::
 
 ```{python}
@@ -214,7 +214,8 @@ For a map of S1 itself, take `s1_azimuth`, `s1_plunge` and `s1_uncertainty`.
 To find out whether the stress changed, give the two periods as groups. Without `neighbors` each stands alone:
 
 ```{python}
-after = events.set_index("event_id")["time"] >= "2024-02-15"
+origins = core.select.reference_origins(core.to_tables(region))
+after = origins.set_index("event_id")["time"] >= "2024-02-15"
 stress, planes, trade_off = satsi.stress_field(
     region, groups=after.map({False: "before", True: "after"})
 )
@@ -223,7 +224,7 @@ stress[["group", "n_mechanisms", "shmax_azimuth", "shmax_uncertainty"]]
 
 Take the events of a part of the region where the stress is alike, with the same faults active in both periods.
 
-`time_breaks` divides the cells of a map in time instead. The two periods of a cell are then neighbours, drawn together like those on the map, so **a change comes out too small**. In made-up regions with a turn of 20° everywhere, the map showed 11° with 100 mechanisms in each period and 15° with 300, and the 95 % uncertainties held the truth in 83 to 89 % of the cells. Use it to see where the stress differs, not by how much:
+`time_breaks` divides the cells of a map in time instead. The two periods of a cell are then neighbours, drawn together like those on the map, so **a change comes out too small**. In made-up regions with a turn of 20° everywhere, SHmax turned by 11° on the map with 100 mechanisms in each period and 15° with 300, and the 95 % uncertainties held the truth in 83 to 89 % of the cells. Use it to see where the stress differs, not by how much:
 
 ```{python}
 stress, planes, trade_off = satsi.stress_field(

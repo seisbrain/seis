@@ -54,7 +54,7 @@ model[["depth", "vp", "vp_uncertainty", "vs", "vs_uncertainty"]].round(0)
 ```
 
 ::: {.callout-note title="Instead: your own files"}
-The catalog needs P and S picks, and an origin for each event to start from.
+The catalog needs P picks, better P and S, and an origin for each event to start from.
 
 ```python
 import seis
@@ -121,7 +121,7 @@ print(f"median depth error {depth_error(before):.0f} m, then {depth_error(after)
 ## Choose the earthquakes and layers
 
 - **Earthquakes:** a few dozen to a few hundred well recorded ones, with ten or more picks each, a station nearer than the depth, and stations on all sides. Spread them over the area and over depth: a layer without rays keeps its start velocity. Thousands of earthquakes in one place add little.
-- **S picks:** they hold the depths. With P alone the velocities near the sources are much less certain, and `vs` stays that of the start model.
+- **S picks:** they hold the depths. With P alone the velocities near the sources are much less certain, and `vs` stays about that of the start model.
 - **Layers:** the tops stay where you put them. Start with a few thick layers, and put a top at each boundary that you know of. Where the result has two layers alike, they could be one.
 - **The first layer** reaches up to the highest station.
 

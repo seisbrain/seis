@@ -201,15 +201,16 @@ for ink, muted, paper, colors in themes.values():
 ```python
 import seis.io as sio
 
+inv = seis.read_inventory("stations.xml")        # StationXML
 curves = surface.measure_dispersion(
-    seis.spool("records.mseed").remove_response(inventory, output="VEL"),
+    seis.spool("records.mseed").remove_response(inv, output="VEL"),
     asked,
     catalog=sio.read_events("catalog.xml"),      # QuakeML
-    stations=seis.read_inventory("stations.xml"),
+    stations=inv,
 )
 ```
 
-- **Cut the records long enough.** Each has to hold all velocities searched, from the distance over `max_velocity` to the distance over `min_velocity` after the origin time, and 10 of the longest periods of noise before or after that. At 500 km with the defaults and periods to 40 s, that is from 100 to 650 s.
+- **Cut the records long enough.** Each has to hold all velocities searched, from the distance over `max_velocity` to the distance over `min_velocity` after the origin time, and more than 10 of the longest periods of noise before or after that; take 15. At 500 km with the defaults and periods to 40 s, that is from 100 to 850 s.
 - **Love waves take one earthquake at a time**, as the direction of T is another for each: rotate its records to its back azimuth, then measure them with `distance` and `origin_time`, as above.
 :::
 
@@ -224,7 +225,7 @@ A period that can't be trusted has no row, and a `PeriodSkippedWarning` for each
 Correlate the records of two stations with `patch.correlate()`; `seed_id` is the channel to correlate the others with, and `stations` a table like the one below or an inventory. The ids of both stay in the patch, so `measure_dispersion` needs only `stations`. With a `velocity_model` it measures phase velocities too: the correlation tells them up to a whole number of cycles, and those nearest to the model's are taken.
 
 ::: {.callout-important}
-Ask for periods long enough that the model decides the cycle. If the stations are $n$ wavelengths apart at the longest period, the model's phase velocity there has to be right to $1/(4n)$: 5 % at 5 wavelengths, 2 % at 12. A model that is off by about a whole cycle gives wrong phase velocities without a warning, with an `uncertainty` that doesn't show it. In a test at 9 wavelengths, a model 8 % too slow gave velocities up to 9 % too low, with a stated uncertainty of 0.1 %.
+Ask for periods long enough that the model decides the cycle. If the stations are $n$ wavelengths apart at the longest period measured, the model's phase velocity there has to be right to $1/(4n)$: 5 % at 5 wavelengths, 2 % at 12. A model that is off by about a whole cycle gives wrong phase velocities without a warning, with an `uncertainty` that doesn't show it. In a test at 10 wavelengths, a model whose phase velocity was 7 % too slow gave velocities up to 9 % too low, with a stated uncertainty of 0.1 %.
 :::
 
 ```{python}

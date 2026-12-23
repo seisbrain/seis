@@ -274,7 +274,7 @@ parameters.set_index("parameter").map("{:.4g}".format)
 ```
 
 - There are 0.11 background events a day in the region. A `resolution` near 1 says that the catalog decided a value, one near 0 that it was assumed.
-- The intervals (`lower` to `upper`) hold the truth in 95 % of catalogs that are like the model. They don't show the two errors that are often the largest: [a region that the seismicity doesn't fill](#etas-region), and [aftershocks that were missed](#etas-missing).
+- The intervals (`lower` to `upper`) hold the truth in about 95 % of catalogs that are like the model. They don't show the two errors that are often the largest: [a region that the seismicity doesn't fill](#etas-region), and [aftershocks that were missed](#etas-missing).
 - An event of magnitude $M$ has $k \, e^{\alpha (M - M_0)}$ direct aftershocks on average, with $M_0$ the `reference_magnitude`, half a bin below the completeness magnitude. The factor of 10 per magnitude that this catalog was made with is an `alpha` of 2.30.
 - Their rate falls with the time $t$ as $(t + c)^{-p} \, e^{-t / \tau}$. The sequences were cut after 30 days, which a `tau` of about 40 days follows. `c` and `tau` are in s.
 - Their density falls with the distance $r$ as $(r^2 + d \, e^{\gamma (M - M_0)})^{-q}$, with `d` in m².
@@ -363,27 +363,31 @@ pd.DataFrame(compared).loc[["alpha", "k", "p", "c"]]
 ### Forecasts {#etas-forecasts}
 
 ::: {.callout-important}
-A forecast is only as good as the fit. In three made-up catalogs with background events in a tenth of the [region](#etas-region), it came out 35 to 55 % too low, with no warning. In one that lacked the [small aftershocks](#etas-missing) of a magnitude 6.1, it was a quarter too low.
+A forecast is only as good as the fit. In three made-up catalogs with background events in a tenth of the [region](#etas-region), its middle came out 35 to 55 % too low, with no warning. In one that lacked the [small aftershocks](#etas-missing) of a magnitude 6.1, it was a quarter too low.
 :::
 
-With `catalog=`, a simulation starts from the events before it and their aftershocks, also those of the first hour here if you have them. One simulation is one possible future, so make many. Here an earthquake of magnitude 5 has just happened, and the question is the week after its first hour:
+With `catalog=`, a simulation starts from the events before it and their aftershocks. One simulation is one possible future, so make many. Here an earthquake of magnitude 5 has just happened, and the question is the week after its first hour:
 
 ```{python}
 now = pd.Timestamp("2020-01-01")
 large = {"event_id": "large", "time": now, "latitude": 35.0, "longitude": -117.0, "magnitude": 5.0}
 known = core.to_tables({"events": pd.concat([sequences, pd.DataFrame([large])])})
-week = now + pd.Timedelta("1h"), now + pd.Timedelta("7D")
+times = now + pd.Timedelta("1s"), now + pd.Timedelta("7D")  # just after the earthquake
 numbers, largest = [], []
 for seed in range(300):
     future, _ = catalog.simulate_etas(
-        parameters, region, *week, catalog=known, max_magnitude=7.0, seed=seed
+        parameters, region, *times, catalog=known, max_magnitude=7.0, seed=seed
     )
-    numbers.append(len(future.events))
-    largest.append(future.magnitudes["mag"].max())
+    late = (future.origins["time"] >= now + pd.Timedelta("1h")).to_numpy()
+    found = future.magnitudes["mag"][late & (future.magnitudes["mag"] >= 2.0).to_numpy()]
+    numbers.append(len(found))
+    largest.append(found.max())
 low, middle, high = np.quantile(numbers, [0.05, 0.5, 0.95])
 print(f"{low:.0f} to {high:.0f} events of magnitude 2 and larger (90 %), {middle:.0f} in the middle")
 print(f"one of magnitude 5 or larger with a probability of {np.mean(np.array(largest) >= 5):.0%}")
 ```
+
+The simulation starts just after the earthquake, as the catalog has no aftershocks of the first hour, and these have aftershocks too. If you have them, start after the hour. An event at the start itself is not read.
 
 This takes the parameters as known, so the true range is wider even where the model is right. `max_magnitude` is your choice: the largest magnitude that the region can have.
 
@@ -490,7 +494,13 @@ A plane within about a degree of the horizontal has no useful strike, and near t
 
 ## Which events are on the same fault {#faults}
 
-`catalog.fault_planes` finds the faults themselves: groups of events that are close to each other and have the same plane through the events around them. For the two faults above:
+`catalog.fault_planes` finds the faults themselves: groups of events that are close to each other and have the same plane through the events around them.
+
+::: {.callout-important}
+Leave out events whose depth was fixed. They lie on a level plane that is no fault. With half of the depths fixed at 10 km, 19 of 20 made-up catalogs gave one, with a `plane_fraction` of 0.9 and a `normal_uncertainty` of 5°.
+:::
+
+For the two faults above:
 
 ```{python}
 faults, members = catalog.fault_planes({"events": relocated})
@@ -513,8 +523,7 @@ The columns are `event_id`, `time`, `latitude`, `longitude`, `depth`, `horizonta
 :::
 
 ::: {.callout-important}
-- **The size is an upper limit where there are scattered events.** Some of them always count as on a fault, and one is enough to stretch the rectangle. In made-up catalogs of three faults, 10 % scattered events made the largest typically 1.8 times too long and 2.4 times too wide. Without scattered events both were right within about 5 %. Look at the map before you compute an area or a magnitude from it.
-- **Leave out events whose depth was fixed.** They lie on a level plane that is no fault. With half of the depths fixed at 10 km, 19 of 20 made-up catalogs gave one, with a `plane_fraction` of 0.9 and a `normal_uncertainty` of 5°.
+**Scattered events can make a fault look much too large.** One that counts as on the fault is enough to stretch the rectangle. In made-up catalogs of three faults, 10 % scattered events made the largest typically 1.8 times too long and 2.4 times too wide. Without scattered events both were right within about 5 %. Look at the map before you compute an area or a magnitude from it.
 :::
 
 Use `event_planes` for the orientation at each event, such as where a fault bends or many small ones meet, and choose the distance over which it is averaged. Use `fault_planes` for which faults there are and which events are on each; it takes the nearest 50 events around each one (`max_neighbors`), however far they are, so there is no distance to choose.

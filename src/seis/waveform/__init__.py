@@ -1,6 +1,6 @@
 """
 Functions of many waveforms, in Rust: cross-correlation, clustering,
-rotation and velocity changes. `seis.Patch` and `seis.Spool` have the
+rotation, velocity changes and local slopes. `seis.Patch` and `seis.Spool` have the
 processing of each one, such as filters and the instrument response.
 
 `correlation_differential_times()` measures the differential times of a
@@ -21,6 +21,9 @@ and east.
 velocity change (dv/v) of current waveforms against a reference (coda
 wave interferometry on repeating-event codas or noise correlation
 functions), in Rust; each has an ``*_arrays`` form for numpy arrays.
+
+`local_slopes()` finds the slope of the arrivals at each sample of a dense
+array, such as a DAS recording, and how sure it is.
 """
 
 from seis.waveform._dvv import (
@@ -37,6 +40,7 @@ from seis.waveform._dvv import (
     wcc_arrays,
 )
 from seis.waveform._rotate import rotate
+from seis.waveform._slopes import SLOPE_LIMITS, local_slopes
 from seis.waveform._window import (
     CLUSTER_DEFAULTS,
     CLUSTER_LIMITS,
@@ -66,6 +70,7 @@ __all__ = [
     "DVV_DEFAULTS",
     "DVV_LIMITS",
     "DVV_STATUS",
+    "SLOPE_LIMITS",
     "Clusters",
     "cluster",
     "cluster_arrays",
@@ -73,6 +78,7 @@ __all__ = [
     "correlation_differential_times_arrays",
     "dtw",
     "dtw_arrays",
+    "local_slopes",
     "mwcs",
     "mwcs_arrays",
     "rotate",

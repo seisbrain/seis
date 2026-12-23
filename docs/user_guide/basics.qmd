@@ -214,7 +214,7 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 
 | Import | Module |
 |---|---|
-| `import seis.waveform as wf` | windows at picks, rotation of components; cross-correlation differential times, clustering; velocity changes (dv/v) |
+| `import seis.waveform as wf` | windows at picks, rotation of components; cross-correlation differential times, clustering; velocity changes (dv/v); local slopes of the arrivals on dense arrays |
 | `import seis` | waveforms (`seis.spool`, `seis.Patch`, `seis.Spool`, `seis.get_coord`) and station metadata (`seis.read_inventory`, `seis.Inventory`) |
 | `from seis import inventory` | StationXML and instrument responses |
 | `import seis.io as sio` | one reader and writer per kind of data |

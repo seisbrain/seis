@@ -132,6 +132,18 @@ with $A_{\mathrm{nm}}$ the amplitude in nm at a static magnification of 1 (the s
 
 The Rust crate `seis-source` is written from the published method and the papers SourceSpec cites, following SourceSpec's choices; it is not a transliteration. Each formula is listed with its reference and code location in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md). Every quantity is in SI base units. Nothing is random, and each row of a batch depends only on its own inputs, so results do not depend on the number of threads.
 
+## ML of few stations {#ml-of-few-stations}
+
+No station corrections are applied, so each station's site shifts its magnitudes, always in the same direction; with many stations these shifts average out. Leaving out noise takes stations from the weak events first, and leaves them those that read high. In the [La Habra study](../case-studies/la-habra-pipeline.qmd), 143 aftershocks in southern California, the medians of the stations' residuals run from −0.51 to +0.93, from 30 events with at least 12 stations, and the station with +0.93 is the one kept most often. With `min_snr` = 2 in place of 0:
+
+| Stations left | Median change of ML |
+|---|---|
+| 1 | +0.37 |
+| 2 | +0.23 |
+| more than 8 | +0.02 |
+
+Against the network's Ml, for the 52 events that have one in both cases, the median difference goes from +0.19 to +0.23 and its standard deviation from 0.20 to 0.31; the 40 events with at least five stations left have +0.19 and 0.12. Noise itself is worse: four of the six events of the network that have no ML with the limit had one 0.8 to 1.2 too high without it. Hence the `FewStationsWarning` below three stations, and not a lower limit.
+
 ## ML between agencies {#ml-between-agencies}
 
 `source.wood_anderson` applies ObsPy's Wood-Anderson response with a static magnification of 2080, the value @uhrhammer1990 measured, not the manufacturer's nominal 2800. Every distance correction reads its amplitudes at 2080:

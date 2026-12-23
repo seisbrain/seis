@@ -406,7 +406,6 @@ reference:
       contents:
         - locate.catalog_differential_times
         - locate.check_differential_times
-        - locate.events_table
         - locate.invert_velocity_model
         - locate.VELOCITY_DEFAULTS
         - locate.VELOCITY_LIMITS
@@ -483,20 +482,11 @@ reference:
       desc: Double-difference relative relocation.
       contents:
         - locate.hypodd.relocate
-        - locate.hypodd.relocate_tables
-        - locate.hypodd.relocate_arrays
         - locate.hypodd.ph2dt_differential_times
-        - locate.hypodd.ph2dt_differential_times_arrays
-        - locate.hypodd.travel_times
-        - locate.hypodd.DEFAULTS
-        - locate.hypodd.EVENT_RESULT_COLUMNS
-        - locate.hypodd.LIMITS
-        - locate.hypodd.ORIGIN_COLUMNS
-        - locate.hypodd.PH2DT_STATUS
-        - locate.hypodd.STATUS
-        - locate.hypodd.CLUSTER_STATUS
+        - locate.hypodd.SCHEDULE
+        - locate.hypodd.SETTINGS
     - subtitle: HypoDD files
-      desc: read_inputs gives the keywords of relocate_tables; the other readers give one file as written.
+      desc: read_inputs gives the keywords of relocate; the other readers give one file as written.
       contents:
         - locate.hypodd.io.read_inputs
         - locate.hypodd.io.read_hypodd_inp
@@ -516,10 +506,6 @@ reference:
         - locate.hypodd.io.write_events
         - locate.hypodd.io.write_dt_ct
         - locate.hypodd.io.write_dt_cc
-        - locate.hypodd.io.write_reloc
-        - locate.hypodd.io.write_loc
-        - locate.hypodd.io.write_res
-        - locate.hypodd.io.write_sta
     - title: Source
       desc: Displacement spectra, Brune fits and source parameters as SourceSpec computes them, peak ground motion and local magnitudes.
       contents:

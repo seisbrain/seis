@@ -41,7 +41,7 @@ pub use data::*;
 pub use error::{Error, Result};
 pub use ph2dt::{Ph2dtConfig, Ph2dtResult, Ph2dtStatus, ph2dt};
 pub use relocate::{
-    EventStatus, HypoddConfig, IterationSet, PhaseSelection, Relocation, SelectionDetail, Solver,
-    StartLocations, relocate, relocate_counted,
+    EventStatus, HypoddConfig, IterationSet, PhaseSelection, Relocation, Solver, StartLocations,
+    relocate,
 };
 pub use velocity::{LayeredModel, Ray};

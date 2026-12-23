@@ -5,9 +5,8 @@ reference origins, picks and their arrivals, magnitudes) and the station
 table, independently of the seis.locate.hypodd port and of the shared readers
 of `seis.core.select`, so that the original programs check the
 port's reading of the catalog as well as its algorithms. Shared are the
-defaults (`seis.locate.hypodd.DEFAULTS`), so that both programs get the
-same parameters, the event and station numbering of
-`seis.core._relative`, the checks of differential time tables, and
+defaults, so that both programs get the same parameters, the event and station
+numbering of `seis.core._relative`, the checks of differential time tables, and
 `seis.core.tables` for the output.
 
 The numbers the original relocates with are written in full (`.17g` gives
@@ -32,7 +31,7 @@ import datetime as dt_
 import os
 import re
 import warnings
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping
 from typing import Any, cast
 
 import numpy as np
@@ -41,6 +40,7 @@ from scipy.stats import chi2
 
 from seis.core import tables as T
 from seis.core._keys import id_string
+from seis.core._params import check_settings
 from seis.core._relative import check_differential_times, station_codes
 from seis.core._uncertainty import standard_deviation
 from seis.core.stations import (
@@ -50,7 +50,8 @@ from seis.core.stations import (
     receiver_elevation,
 )
 from seis.exceptions import ProgramError
-from seis.locate.hypodd import DEFAULTS
+from seis.locate.hypodd import SCHEDULE, SETTINGS
+from seis.locate.hypodd._catalog import schedule_array
 from seis.test.reference import km_model
 from seis.test.reference._events import reference_origin
 from seis.test.reference._programs import run_program
@@ -306,13 +307,12 @@ def _dt_file(table, numbers, events, stations: _Stations, kind: str) -> tuple[st
 def _hypodd_inp(files: dict, model: pd.DataFrame, data: str, opt: dict) -> str:
     """hypoDD.inp in the version 2 format."""
     # (a copy) The distance cutoffs WDCC and WDCT, m in seis, are km here;
-    # seis's "off" (infinite or not positive) is hypoDD's -9, as hypoDD reads
-    # other negative values as cutoffs (-0.009 changed its residuals).
-    iterations = np.array(opt["iterations"], dtype=np.float64)
+    # seis's "off" (infinite) is hypoDD's -9, as hypoDD reads other negative
+    # values as cutoffs (-0.009 changed its residuals).
+    iterations = schedule_array(opt["schedule"])
     iterations[:, [4, 8]] /= 1000.0
     cutoffs = iterations[:, [3, 4, 7, 8]]
-    on = (cutoffs > 0) & (cutoffs < np.inf)
-    iterations[:, [3, 4, 7, 8]] = np.where(on, cutoffs, -9.0)
+    iterations[:, [3, 4, 7, 8]] = np.where(cutoffs < np.inf, cutoffs, -9.0)
     model = km_model(model)
     depth, vp, vs = (model[n].values for n in ("depth", "vp", "vs"))
     top = depth - depth[0]
@@ -323,11 +323,21 @@ def _hypodd_inp(files: dict, model: pd.DataFrame, data: str, opt: dict) -> str:
     # (OBSCC for cross-correlation data, OBSCT for catalog data; hypoDD adds
     # them for both)
     min_obs = f"{opt['min_obs']} 0" if data == "cc" else f"0 {opt['min_obs']}"
+    # (no limit: -9)
+    dist, minds, maxds, maxgap = (
+        v if 0 < v < np.inf else -9
+        for v in (
+            opt["max_station_distance"] / 1000.0,
+            opt["minds"] / 1000.0,
+            opt["maxds"] / 1000.0,
+            opt["maxgap"],
+        )
+    )
     lines += [
-        f"{idat} 3 {opt['max_centroid_distance'] / 1000.0}",
-        f"{min_obs} -9 -9 -9",
+        f"{idat} 3 {dist}",
+        f"{min_obs} {minds} {maxds} {maxgap}",
         f"2 {1 if opt['solver'] == 'svd' else 2} "
-        f"{1 if opt['remove_airquakes'] else 0} {len(iterations)}",
+        f"{1 if opt['iaq'] else 0} {len(iterations)}",
         *(
             " ".join(
                 str(int(v)) if k == 0 else repr(float(v)) for k, v in enumerate(it)
@@ -392,7 +402,8 @@ def _origins(reloc: pd.DataFrame, by_number: dict, datum: float, errors: bool):
     # hypoDD's EX and EY are 1.96 sigma (PORTING.md); an ellipse needs both.
     to_2d = np.sqrt(chi2.ppf(0.95, 2)) / 1.96
     ex, ey = ex * to_2d, ey * to_2d
-    h = np.maximum(ex, ey)
+    ellipse = np.isfinite(ex) & np.isfinite(ey)
+    ex, ey = np.where(ellipse, ex, np.nan), np.where(ellipse, ey, np.nan)
 
     def at_95(x):
         return np.where(np.isfinite(x), 95.0, np.nan)
@@ -415,16 +426,15 @@ def _origins(reloc: pd.DataFrame, by_number: dict, datum: float, errors: bool):
         longitude=reloc["longitude"].to_numpy(np.float64),
         depth=(reloc["depth"].to_numpy(np.float64) + datum) * 1000.0,
         depth_type="from location",
-        horizontal_uncertainty=h,
         min_horizontal_uncertainty=np.minimum(ex, ey),
-        max_horizontal_uncertainty=h,
+        max_horizontal_uncertainty=np.maximum(ex, ey),
         azimuth_max_horizontal_uncertainty=np.where(
-            np.isfinite(h), np.where(ex >= ey, 90.0, 0.0), np.nan
+            ellipse, np.where(ex >= ey, 90.0, 0.0), np.nan
         ),
         preferred_description=np.where(
-            np.isfinite(h), "uncertainty ellipse", np.array(None)
+            ellipse, "uncertainty ellipse", np.array(None)
         ).astype(object),
-        confidence_level=at_95(h),
+        confidence_level=at_95(ex),
         depth_uncertainty=ez,
         depth_confidence_level=at_95(ez),
         comments=comments,
@@ -438,19 +448,15 @@ def relocate(
     *,
     catalog_dt: pd.DataFrame | None = None,
     cross_dt: pd.DataFrame | None = None,
-    use_catalog: bool | None = None,
-    min_weight: float | None = None,
-    max_pair_station_distance: float | None = None,
-    max_separation: float | None = None,
-    max_neighbors: int | None = None,
-    min_links: int | None = None,
-    min_observations: int | None = None,
-    max_observations: int | None = None,
-    max_centroid_distance: float | None = None,
-    min_obs: int | None = None,
-    solver: str | None = None,
-    iterations: Sequence[Sequence[float]] | None = None,
-    remove_airquakes: bool | None = None,
+    use_catalog: bool = True,
+    max_separation: float = 10000.0,
+    max_neighbors: int = 10,
+    max_obs: int = 50,
+    max_station_distance: float = 150000.0,
+    min_obs: int = 8,
+    schedule: pd.DataFrame = SCHEDULE,
+    solver: str = "svd",
+    settings: Mapping | None = None,
     workdir: str | os.PathLike | None = None,
     timeout: float | None = None,
 ):
@@ -468,7 +474,7 @@ def relocate(
     negative one (ph2dt's flag of a pick to use always) keeps its sign.
     The top of the velocity model
     is the datum of depths and station elevations. The parameters mean
-    the same, with the same defaults (`seis.locate.hypodd.DEFAULTS`).
+    the same, with the same defaults.
     Catalog differential times are made by ph2dt from the picks, unless
     ``catalog_dt`` gives them or ``use_catalog`` is False; waveform
     cross-correlation differential times can be added with ``cross_dt``.
@@ -493,11 +499,11 @@ def relocate(
     use_catalog
         Use catalog differential times (default True); False relocates
         with ``cross_dt`` alone (IDAT).
-    min_weight, max_pair_station_distance, max_separation, max_neighbors,
-    min_links, min_observations, max_observations
-        As in `seis.locate.hypodd.ph2dt_differential_times()` (lengths in m).
-    max_centroid_distance, min_obs, iterations, remove_airquakes
-        As in `seis.locate.hypodd.relocate()` (lengths in m).
+    max_separation, max_neighbors, max_obs
+        As in `seis.locate.hypodd.ph2dt_differential_times()`.
+    max_station_distance, min_obs, schedule, settings
+        As in `seis.locate.hypodd.relocate()`; ``min_obs`` and ``settings`` are
+        ph2dt's too.
     solver
         "svd" (default) or "lsqr". SVD takes at most `MAX_SVD_EVENTS` events.
     workdir
@@ -512,33 +518,25 @@ def relocate(
     kind) in which every relocated event has a new preferred origin; the
     other events are unchanged.
     """
-    use_catalog = True if use_catalog is None else use_catalog
     if not use_catalog and cross_dt is None:
         raise ValueError("give cross_dt or use catalog picks")
-    ph2dt_opt = {
-        k: DEFAULTS["ph2dt"][k] if v is None else v
-        for k, v in {
-            "min_weight": min_weight,
-            "max_pair_station_distance": max_pair_station_distance,
-            "max_separation": max_separation,
-            "max_neighbors": max_neighbors,
-            "min_links": min_links,
-            "min_observations": min_observations,
-            "max_observations": max_observations,
-        }.items()
-    }
-    # ph2dt.inp's order; MAXDIST and MAXSEP (m in seis) in km
+    given = {**SETTINGS, **check_settings(settings, SETTINGS)}
+    # In ph2dt.inp's order; MAXDIST and MAXSEP (m in seis) in km
     ph2dt_values = [
-        v / 1000.0 if k in ("max_pair_station_distance", "max_separation") else v
-        for k, v in ph2dt_opt.items()
+        given["minwght"],
+        given["maxdist"] / 1000.0,
+        max_separation / 1000.0,
+        max_neighbors,
+        max(given["minlnk"], min_obs),  # (seis's rule: PORTING.md, *Strong neighbours*)
+        min_obs,
+        max_obs,
     ]
     opt = {
-        "max_centroid_distance": DEFAULTS.value(
-            "max_centroid_distance", max_centroid_distance
-        ),
-        "min_obs": DEFAULTS.value("min_obs", min_obs),
-        "remove_airquakes": DEFAULTS.value("remove_airquakes", remove_airquakes),
-        "iterations": DEFAULTS.value("iterations", iterations),
+        **given,
+        "max_station_distance": max_station_distance,
+        "min_obs": min_obs,
+        "schedule": schedule,
+        "solver": solver,
     }
     datum = float(km_model(velocity_model)["depth"].values[0])
     # For the output only: the picks are read from the objects, and the
@@ -547,14 +545,12 @@ def relocate(
     numbers = {name: k for k, name in enumerate(tables.events["event_id"], start=1)}
     events, objects = _events(catalog, numbers, datum)
     n = len(events)
-    solver = DEFAULTS.value("solver", solver)
     if solver not in ("svd", "lsqr"):
         raise ValueError("solver must be 'svd' or 'lsqr'")
     if solver == "svd" and n > MAX_SVD_EVENTS:
         raise ValueError(
             f"the HypoDD build's SVD takes at most {MAX_SVD_EVENTS} events"
         )
-    opt["solver"] = solver
     stas = _Stations(stations)
     with working_directory(workdir) as wd:
         _write(

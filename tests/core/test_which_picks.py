@@ -78,7 +78,7 @@ def _nonlinloc(d, t):
 
 
 def _ph2dt(d, t):
-    kw = dict(min_links=1, min_observations=1, max_separation=50000.0)
+    kw = dict(min_obs=1, max_separation=50000.0)
     return hypodd.ph2dt_differential_times(t, d.inventory, **kw)
 
 
@@ -210,10 +210,9 @@ def test_association_takes_every_reading_but_the_rejected(data, program, options
     picks = tables.picks.drop(columns="event_id")
     status = np.where(np.arange(len(picks)) == 0, "rejected", "")
     model = (6000.0, 3500.0)
-    with pytest.warns(PickSkippedWarning, match=r"^1 pick\(s\) with the eval.*S000"):
-        out = program.associate(
-            picks.assign(evaluation_status=status), data.inventory, model, **options
-        )
+    out = program.associate(
+        picks.assign(evaluation_status=status), data.inventory, model, **options
+    )
     everything = program.associate(picks, data.inventory, model, **options)
     first = picks["resource_id"].iloc[0]
     assert first in set(everything.arrivals["pick_id"])

@@ -246,16 +246,16 @@ def test_default_grids_ignore_which_stations_are_picked():
     """The default grids' top and reach come from all stations: an event
     picked only at sea-level stations gets the same origin whether or not
     another event of the call has picks at an elevated station."""
-    ds = make_synthetic(n_events=2, n_stations=8, station_radius=5.0, seed=5)
+    ds = make_synthetic(n_events=2, n_stations=8, station_radius=5000.0, seed=5)
     high = ds.inventory[0][0]
     high.elevation = 300.0
     for cha in high.channels:
         cha.elevation = 300.0
     # a fast layer above sea level that only grids reaching -2 km contain
     model = layered_model(
-        depth=np.array([-2.0, -1.0, 4.0]),
-        vp=np.array([10.0, 2.0, 6.0]),
-        vs=np.array([6.0, 1.0, 3.4]),
+        depth=np.array([-2000.0, -1000.0, 4000.0]),
+        vp=np.array([10000.0, 2000.0, 6000.0]),
+        vs=np.array([6000.0, 1000.0, 3400.0]),
     )
     low = to_obspy(ds.catalog[0])
     low.picks = [p for p in low.picks if p.waveform_id.station_code != high.code]

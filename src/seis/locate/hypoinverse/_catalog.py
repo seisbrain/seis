@@ -17,7 +17,6 @@ import numpy as np
 import pandas as pd
 
 from seis._seis import hypoinverse as _hyp
-from seis.core import _warn
 from seis.core import tables as T
 from seis.core._keys import keys
 from seis.core._uncertainty import ONE_SIGMA

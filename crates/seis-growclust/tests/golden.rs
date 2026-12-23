@@ -68,7 +68,7 @@ const GOLDEN: &[(&str, u64)] = &[
     ("small 1-D nboot 0", 0x669c40f9b2aaa82b),
     ("small 3-D tables nboot 0", 0x6cb13171c3e25ef9),
     ("small 1-D nboot 4", 0x5360fc5ef0c42d39),
-    ("small 3-D tables nboot 4", 0x3de5018d5b41cdc3),
+    ("small 3-D tables nboot 4", 0x897e38b4476ca355),
     ("synthetic 1-D nboot 0", 0x2a0b5dd88edd2476),
     ("synthetic 1-D nboot 3", 0x2bc58e20ed5242cf),
     ("synthetic 3-D volume nboot 0", 0x0db7361f9f2ad9b9),

@@ -41,35 +41,7 @@ The other parameters of REAL go in `settings` by its own names, only those you c
 
 - **Run time** grows with the number of sources tried for every P pick, about `(2 * search_radius / horizontal_spacing + 1)**2 * (max_depth / depth_spacing + 1)`. Keep the spacing coarse: the refined location is not bound to it.
 - **STA/LTA picks:** REAL's demo is stricter, with `min_picks=12` and `settings={"dtps": 0.2, "nrt": 1.0, "drt": 0.25, "nxd": 0.2}`.
-- **Is `min_picks` high enough?** Shift the picks of each station at random and associate again, [as with Octo](octo.qmd#shifted-picks). Every event found is then false, and many of them mean that `min_picks` is too low; few do not prove that the catalog is clean. With the picks of that example:
-
-```{python}
-#| code-fold: true
-#| code-summary: "Setup: a dense sequence, 200 events in 100 minutes"
-import pandas as pd
-
-ds = examples.make_synthetic(n_events=200, pick_noise=0.05)
-times = ds.catalog.picks["time"]
-hours = times.dt.floor("h") - times.min().floor("h")
-dense = ds.catalog.picks.drop(columns="event_id")
-dense["time"] = times - hours + hours / 120  # one event each 30 s, not each hour
-```
-
-```{python}
-import numpy as np
-
-start = dense["time"].min()
-seconds = (dense["time"] - start).dt.total_seconds()
-codes = dense["station"].unique()
-shifts = np.random.default_rng(0).uniform(0, seconds.max(), len(codes))
-moved = (seconds + dense["station"].map(pd.Series(shifts, codes))) % seconds.max()
-shifted = dense.assign(time=start + pd.to_timedelta(moved, unit="s"))
-for n in (6, 8, 12):
-    options = {"search_radius": 40_000.0, "min_picks": n}
-    found = real.associate(dense, ds.inventory, ds.model, **options)
-    chance = real.associate(shifted, ds.inventory, ds.model, **options)
-    print(f"min_picks={n}: {len(found.events)} events, {len(chance.events)} from shifted picks")
-```
+- **Is `min_picks` high enough?** Shift the picks of each station at random and associate again, [as with Octo](octo.qmd#shifted-picks). Every event found is then false, and many of them mean that `min_picks` is too low; few do not prove that the catalog is clean.
 
 ## Read the result {#result}
 

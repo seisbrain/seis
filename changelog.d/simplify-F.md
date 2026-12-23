@@ -9,6 +9,7 @@
 - An epoch of an inventory no longer holds its end, also where no other epoch follows: a record that starts at the very end of the last epoch has no response.
 - **Values a QuakeML file should not hold** (a latitude of `35,1`, a depth of `nan`, an evaluation mode that is none of the standard's) are read as missing, and one `AdjustedWarning` names them with the origin, pick or event they belong to. Before, each gave a warning of ObsPy that did not say where it was, and some were errors. An event with a type that is none of QuakeML's, as the `quarry` of some USGS files, is kept, with its type missing; ObsPy leaves such events out.
 - The channels without coordinates that a StationXML file holds are named in one `ChannelSkippedWarning`, not in one ObsPy warning each.
+- `seis citations` and `seis.citations.scan` count every use of an imported name, also where a variable has the name of the module, and don't follow an assignment to another name (`x = nll`).
 
 ### Removed
 

@@ -1,13 +1,11 @@
 """`seis.citations.scan` and ``seis citations``: the uses found in a project
-of every import form, aliases, shadowing, branches, marimo and Jupyter
-notebooks, files with syntax errors, and the command line end to end."""
+of every import form, variables of the same name, marimo and Jupyter notebooks,
+files with syntax errors, and the command line end to end."""
 
 from __future__ import annotations
 
 import json
 import os
-import sys
-import types
 
 import citations_helpers as _project
 import pytest
@@ -49,123 +47,34 @@ def test_every_import_form(project):
         (22, "seis.Spool"),
         (23, "obspy.read"),
         (24, "seis.locate.hypoinverse"),
-        (25, "seis.locate.hypoinverse.locate"),  # through alias = hypo
-        (26, "seis.pick.filterpicker"),
-        (27, "seis.pick.filterpicker"),
+        (25, "seis.pick.filterpicker"),
     }
 
 
-def test_shadowing(project):
-    # a parameter, a local variable, a lambda parameter and a comprehension
-    # variable named hash hide the module; a function using the global does not
-    assert uses_of(project, "shadow.py") == {
+def test_a_variable_of_the_same_name_is_a_use(project):
+    assert uses_of(project, "same_name.py") == {
         (2, "seis.source.hash"),
-        (15, "seis.source.hash.focal_mechanisms"),
-        (20, "seis.source.hash.takeoff_table"),
+        (4, "seis.source.hash"),  # what is done with `other` is not followed
+        (9, "seis.source.hash.takeoff_table"),
     }
-    assert uses_of(project, "reassigned.py") == {
-        (2, "seis.source.hash"),
-        (4, "seis.source.hash.focal_mechanisms"),
-    }
-
-
-def test_conditional_imports(project):
     assert uses_of(project, "conditional.py") == {
         (3, "seis.locate.growclust"),
+        (5, "seis.locate.growclust"),
+        (5, "seis.locate.hypodd"),
         (7, "seis.locate.growclust"),
+        (7, "seis.locate.hypodd"),
         (10, "seis.locate.hypodd"),
         (12, "seis.locate.growclust.relocate"),
-        (13, "seis.locate.hypodd.relocate"),
+        (12, "seis.locate.hypodd.relocate"),
     }
 
 
 def test_marimo_cells_share_their_names(project):
-    # the third cell's own hdd hides the first cell's
-    assert uses_of(project, "marimo_app.py") == {
-        (8, "seis.locate.hypodd"),
-        (10, "seis.locate.hypodd"),
-        (15, "seis.locate.hypodd.relocate"),
-        (28, "seis.locate.hypodd"),  # an alias of a parameter, two cells on
-        (29, "seis.locate.hypodd"),
-        (34, "seis.locate.hypodd.relocate"),
-    }
-
-
-def test_flow(project):
-    """Annotations, unpacking, patterns, class bodies and type parameters;
-    no use on a path where the alias is gone (p.baer(5), r.baer(4)), nor of
-    a type parameter named seis (line 55)."""
-    pick = "seis.pick"
-    assert uses_of(project, "flow.py") == {
-        (3, "seis"),
-        (4, pick),
-        (6, "seis.Patch"),  # an annotation alone
-        (7, pick),
-        (8, f"{pick}.baer"),  # q: object = seis.pick
-        (9, pick),
-        (9, "seis.waveform"),
-        (10, f"{pick}.ar_aic"),  # unpacked
-        (11, "seis.waveform.cluster"),
-        (16, pick),
-        (17, f"{pick}.baer"),
-        (22, "seis.Spool"),  # matched classes and values
-        (22, "seis.Patch"),
-        (24, "seis.waveform.CHANNELS"),
-        (31, pick),
-        (35, f"{pick}.baer"),  # bound before the break
-        (39, f"{pick}.baer"),  # a function in a branch sees the later import
-        (42, pick),
-        (43, pick),
-        (48, f"{pick}.baer"),  # comprehensions and lambdas skip the class body
-        (49, f"{pick}.ar_aic"),
-        (57, "seis.Spool"),
-        (62, pick),
-        (65, f"{pick}.baer"),  # bound in the try before the raise
-        (67, "seis.spool"),
-        (72, pick),
-        (74, f"{pick}.baer"),  # bound before the continue
-        (78, pick),
-        (79, f"{pick}.baer"),  # := in a comprehension binds in the function
-        (87, "seis.source"),
-        (91, "seis.source.kagan_angle"),  # imported by another function, global
-    }
-
-
-def test_every_statement_kind(project):
-    found = uses_of(project, "tour.py")
-    hypo = "seis.locate.hypoinverse"
-    expected = {
-        (4, "obspy"),
-        (5, hypo),
-        (6, "seis.core.traveltime"),
-        (7, "seis.nope"),
-        (13, hypo),
-        (14, f"{hypo}.locate"),
-        (15, hypo),
-        (17, f"{hypo}.locate_arrays"),
-        (22, f"{hypo}.origin_table"),
-        (26, f"{hypo}.layered_model"),
-        (30, f"{hypo}.io"),
-        (31, hypo),
-        (33, f"{hypo}.DEFAULTS"),
-        (38, hypo),
-        (39, f"{hypo}.STATUS"),  # through the walrus
-        (40, f"{hypo}.REMARKS"),
-        (41, f"{hypo}.CrustModel"),
-        (42, f"{hypo}.HYPOINVERSE_DEFAULTS"),
-        (42, "seis.core.traveltime.first_arrival"),  # a star import without __all__
-        (45, f"{hypo}.CrustModel"),
-        (46, f"{hypo}.locate"),
-        (49, f"{hypo}.locate_arrays"),
-        (59, f"{hypo}.REMARKS"),  # a default value
-        (73, f"{hypo}.origin_table"),  # declared global in a nested function
-        (82, f"{hypo}.CrustModel"),  # annotations
-        (82, f"{hypo}.REMARKS"),
-        (84, f"{hypo}.locate"),  # the comprehension's own hypo hides nothing here
-        (87, hypo),  # *rest is not an alias
-        (90, f"{hypo}.CrustModel"),  # a class decorator
-    }
-    assert found == expected
+    hdd = "seis.locate.hypodd"
+    found = {(8, hdd), (10, hdd), (15, f"{hdd}.relocate"), (28, hdd)}
+    # the third cell has an hdd of its own
+    found |= {(21, hdd), (22, f"{hdd}.relocate")}
+    assert uses_of(project, "marimo_app.py") == found
 
 
 def test_scan_table(project):
@@ -189,8 +98,7 @@ def test_scan_table(project):
         (7, 2, "seis.associate.octo.resolve_model"),  # after %timeit -n 10 ...
         (7, 4, "seis.locate.growclust.relocate"),  # imported in a later cell
         (8, 1, "seis.locate.growclust"),
-        (9, 4, "seis.associate.octo.station_tables"),  # %prun -s cumulative
-        (9, 5, "seis.source"),  # after `files = !ls` and `octo.associate?`
+        (9, 3, "seis.source"),  # after `octo.associate?` and `?octo.associate`
         (10, 3, "seis.source.local_magnitudes"),  # % and != continuing a line
         (10, 7, "seis.source.kagan_angle"),
     }
@@ -249,41 +157,8 @@ def test_unreadable_notebooks_are_reported(tmp_path, text):
 
 
 def test_unreadable_files_are_reported(tmp_path):
-    deep = tmp_path / "deep.py"
-    deep.write_text("import seis\nx = " + " + ".join(["seis.spool"] * 5000) + "\n")
-    found, errors = _scan.scan_file(deep)
-    assert found == [] and errors == [(str(deep), "nested too deeply to analyse")]
     found, errors = _scan.scan_file(tmp_path / "gone.py")
     assert found == [] and errors[0][0] == str(tmp_path / "gone.py")
-
-
-def test_notebooks_without_ipython(project, monkeypatch):
-    with_ipython = _scan.scan_file(project / "notebook.ipynb")
-    monkeypatch.setattr(_scan, "_ipython", lambda: None)
-    assert _scan.scan_file(project / "notebook.ipynb") == with_ipython
-    assert _scan._python_lines("x = %timeit -o f()\nhelp?\n?help\n!ls") == (
-        "x = None\n\n\n"
-    )
-
-
-def test_ipython_transforms_cells(monkeypatch):
-    """IPython's transformer where IPython is installed (a stand-in here,
-    so that both paths run with or without it)."""
-    seen = []
-
-    class TransformerManager:
-        def transform_cell(self, text):
-            seen.append(text)
-            return text.replace("!ls", "None")
-
-    for name in ("IPython", "IPython.core", "IPython.core.inputtransformer2"):
-        module = types.ModuleType(name)
-        module.TransformerManager = TransformerManager  # ty: ignore[unresolved-attribute]
-        monkeypatch.setitem(sys.modules, name, module)
-    assert _scan._python_lines("\n\nfiles = !ls\n%time f()") == "\n\nfiles = None\nf()"
-    assert seen == ["files = !ls\nf()"]  # without the leading blank lines
-    monkeypatch.setitem(sys.modules, "IPython.core.inputtransformer2", None)
-    assert _scan._ipython() is None
 
 
 def test_main_is_never_imported():

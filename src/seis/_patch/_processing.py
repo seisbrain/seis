@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from typing import Self
 
-from seis._patch import _response
+from seis._patch import _lanczos, _response
 from seis._patch._coords import _places
 from seis._patch._trace import TraceMethods
 from seis._seis import patch as _bindings
@@ -378,12 +378,25 @@ class Processing(ABC):
         self._along("resample", dim)
         return self._run(_bindings.Step.resample(dim, samples))
 
-    def interpolate(self, **dim) -> Self:
+    def interpolate(self, *, method: str = "linear", **dim) -> Self:
         """
-        Sample a dimension at other positions, linearly between the samples.
+        Sample a dimension at other positions, between its samples.
+
+        ``"linear"`` weakens high frequencies, by an amount that differs with
+        the fraction of a sample between the old and the new labels: up to
+        5 % at a tenth of the sampling rate, 19 % at a fifth, 41 % at three
+        tenths. Take ``"lanczos"`` before spectra and amplitudes are measured:
+        it keeps them, to 1 % up to 0.45 of the sampling rate.
 
         Parameters
         ----------
+        method : {"linear", "lanczos"}
+            The line between the two samples around a label, or the Lanczos
+            sum over the 20 samples to either side (ObsPy's ``"lanczos"`` with
+            ``a=20``). That needs evenly spaced labels, and new ones within
+            them. Near the ends, where samples are missing, it is less exact:
+            go 20 samples beyond the part you need. Neither filters: for a
+            lower rate, filter first with `pass_filter()`.
         **dim
             The dimension and its new labels: a list, an array or a
             coordinate from `seis.get_coord()`, whose units are converted to
@@ -394,9 +407,9 @@ class Processing(ABC):
         Returns
         -------
         Patch or Spool
-            The samples at those labels. Past the ends, the line through the
-            last two samples goes on. Labels that are numbers lose their
-            units, as in DASCore.
+            The samples at those labels. Past the ends, ``"linear"`` goes on
+            along the line through the last two samples. Labels that are
+            numbers lose their units, as in DASCore.
 
         Examples
         --------
@@ -404,11 +417,15 @@ class Processing(ABC):
         even = patch.interpolate(time=None)
         start = patch.get_coord("time").min()
         time = seis.get_coord(start=start, step=0.004, shape=500)
-        shifted = patch.interpolate(time=time)
+        shifted = patch.interpolate(time=time, method="lanczos")
         ```
         """
         self._along("interpolate", dim)
+        if method not in ("linear", "lanczos"):
+            raise ValueError(f"method: must be 'linear' or 'lanczos', got {method!r}")
         at = {name: _places(name, values) for name, values in dim.items()}
+        if method == "lanczos":
+            return self._of_channels(_lanczos.interpolate, at)
         return self._run(_bindings.Step.interpolate(at))
 
     def dft(

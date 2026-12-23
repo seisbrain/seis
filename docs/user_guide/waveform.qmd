@@ -98,7 +98,7 @@ print([window.shape[1] for window in windows])
 | `differentiate()`, `integrate()` | `differentiate("time")`, `integrate("time")`; the first and last samples of the derivative differ |
 | `resample(50.0)` | `resample(time=1 / 50)`, the sampling interval: without the window that ObsPy applies to the spectrum by default (`window="hann"`), so higher frequencies keep their amplitude |
 | `decimate(4)` | `decimate(time=4)`: filters without a delay, where ObsPy's low-pass delays the signal |
-| `interpolate(50.0)` | `interpolate(time=times)`: linear, at the times you give; ObsPy's other methods are not there |
+| `interpolate(50.0, method="lanczos", a=20)` | `interpolate(time=times, method="lanczos")`, at the times you give; the default is `"linear"`, which weakens high frequencies, and ObsPy's other methods are not there |
 | `normalize()` | `normalize("time", norm="max")` |
 | `remove_response(inv)`, `remove_sensitivity(inv)` | the same |
 | `rotate("NE->RT", back_azimuth)` | [`wf.rotate(spool, "NE->RT", back_azimuth=back_azimuth)`](patch.qmd#rotate-the-components) |

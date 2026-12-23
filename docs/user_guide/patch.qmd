@@ -4,7 +4,7 @@ title: "Work with patches"
 
 A `seis.Patch` is an array of samples whose dimensions have names and labels: a trace, a network over one time window, or a distributed acoustic sensing (DAS) recording. A `seis.Spool` holds many of them, from files or memory. Both have the names and the behaviour of [DASCore](https://dascore.org)'s `Patch` and spool, and run in Rust without DASCore or ObsPy. [Process waveforms](waveform.qmd) is the short way through them for seismic records, with a table of ObsPy's methods.
 
-A patch can hold several stations and channels, one row each: where the records of several stations of a network have one location and channel code and the same times, `seis.spool` puts them into one patch. So go through all its channels, and never take the first one for the patch. Records downloaded from a data centre usually give a patch for each channel, since they seldom start and end at exactly the same times. seis finds a channel by its codes, whichever patch it is in. For one array of them all, take them to common times with `interpolate(time=times)`, within the span that every record covers, and make a patch of the rows with `seis.Patch.from_timeseries`.
+A patch can hold several stations and channels, one row each: where the records of several stations of a network have one location and channel code and the same times, `seis.spool` puts them into one patch. So go through all its channels, and never take the first one for the patch. Records downloaded from a data centre usually give a patch for each channel, since they seldom start and end at exactly the same times. seis finds a channel by its codes, whichever patch it is in. For one array of them all, take them to common times with `interpolate(time=times, method="lanczos")`, within the span that every record covers, and make a patch of the rows with `seis.Patch.from_timeseries`, as in [Correlate records of different files](#correlate-records-of-different-files).
 
 ## Make a patch
 
@@ -120,7 +120,7 @@ band.attrs["history"]
 | differentiate, integrate | `differentiate("time")`, `integrate("time")` |
 | lower the sampling rate by a whole factor | `decimate(time=4)` |
 | change it to any other, at some loss of amplitude in the upper band | `resample(time=(40.0, "Hz"))` |
-| sample at other times or places | `interpolate(time=times)`, `interpolate(distance=[0.0, 5.0, 10.0])` |
+| sample at other times or places | `interpolate(time=times, method="lanczos")`, `interpolate(distance=[0.0, 5.0, 10.0])` (linear: 19 % off the amplitude at a fifth of the sampling rate) |
 | find the envelope, or the analytic signal | `envelope("time")`, `hilbert("time")` |
 | find onsets | `envelope("time").stalta(time=(0.5, 10.0))` |
 | correlate channels with one another | `correlate(seed_id="IU.ANMO.00.BHZ")`, `correlate(seed_id=None, normalize=True)` (all with all) |
@@ -128,6 +128,29 @@ band.attrs["history"]
 Numbers are in the units of the coordinate: seconds along `time`, and Hz for a band. Give a number its units to use others, as in `pass_filter(time=((0.1, "s"), (1.0, "s")))`, a band of periods. `pass_filter` runs forward and back unless you ask for `zerophase=False`.
 
 `patch.tr` has the methods that work as ObsPy's do, under ObsPy's names: `patch.tr.filter("bandpass", freqmin=1.0, freqmax=10.0)`, and `detrend`, `normalize` and `integrate`. `detrend` has no default here, since ObsPy's, `"simple"`, is missing. They differ from ObsPy's for integers, for missing samples and at the Nyquist frequency: see `seis.Patch.tr`.
+
+### Correlate records of different files
+
+`correlate` works on the channels of one patch, so take records of several files to common times first, and make one patch of them. Cut it into parts, correlate each and stack the results, here for two stations that record the same noise, the second 0.5 s later:
+
+```{python}
+noise = rng.normal(size=360_050)  # an hour at 100 Hz
+first = seis.Patch.from_timeseries(noise[50:], start="2024-01-01", step=0.01, channel="XX.A..HHZ")
+second = seis.Patch.from_timeseries(noise[:-50], start="2024-01-01T00:00:00.004", step=0.01, channel="XX.B..HHZ")
+
+spans = [patch.get_coord("time") for patch in (first, second)]
+times = np.arange(max(t.min() for t in spans), min(t.max() for t in spans), np.timedelta64(10, "ms"))
+both = seis.Patch.from_timeseries(
+    np.concatenate([p.interpolate(time=times, method="lanczos").data for p in (first, second)]),
+    start=times[0], step=0.01, channel=["XX.A..HHZ", "XX.B..HHZ"],
+)
+lags = seis.spool(both).chunk(time=600).correlate(seed_id="XX.A..HHZ", normalize=True)
+stack = lags[0].update(data=np.mean([patch.data for patch in lags], axis=0))
+delay = stack.select(seed_id="XX.B..HHZ").data.ravel().argmax()
+print(len(lags), "parts;", stack.get_array("lag_time")[delay], "s")
+```
+
+Such stacks, one for each day or hour, go straight into [the functions for velocity changes](dvv.qmd).
 
 ## Compute spectra
 

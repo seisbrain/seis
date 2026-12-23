@@ -509,9 +509,11 @@ impl PyPatch {
         Ok(self.patch.update_attrs(changes).map_err(raised)?.into())
     }
 
-    /// What `run` makes of the samples, as an array of the same shape and of
-    /// `dtype`, with these attrs. On the lazy backend it is called when they
-    /// are first used, on any thread; `step` is what an error calls it then.
+    /// What `run` makes of the samples, as an array of `dtype` with these
+    /// attrs, and the coordinates of `like`, whose shape it has (without, of
+    /// this patch). On the lazy backend it is called when they are first used,
+    /// on any thread; `step` is what an error calls it then.
+    #[pyo3(signature = (step, attrs, dtype, run, like=None))]
     fn computed(
         &self,
         py: Python<'_>,
@@ -519,6 +521,7 @@ impl PyPatch {
         attrs: &Bound<'_, PyDict>,
         dtype: &str,
         run: Py<PyAny>,
+        like: Option<PyRef<'_, PyPatch>>,
     ) -> PyResult<PyPatch> {
         let attrs = values::attrs_in(attrs)?;
         let dtype = engine::native(dtype)
@@ -530,7 +533,8 @@ impl PyPatch {
             };
             Python::attach(made).map_err(engine::carrying)
         };
-        let coords = self.patch.coords().clone();
+        let coords = like.as_ref().map_or(&self.patch, |like| &like.patch);
+        let coords = coords.coords().clone();
         let make = || (self.patch).computed(step, coords, attrs, dtype, run);
         Ok(detach_serial(py, |_| make()).map_err(raised)?.into())
     }

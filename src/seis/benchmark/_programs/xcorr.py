@@ -1,6 +1,6 @@
-"""Cross-correlation differential times: seis's arrays function against
-ObsPy's ``xcorr_pick_correction``, one call per pick pair, on the same
-traces and picks. ObsPy correlates zero-padded windows and fits a
+"""Cross-correlation differential times: the compiled measurement of seis
+against ObsPy's ``xcorr_pick_correction``, one call per pick pair, on the
+same traces and picks. ObsPy correlates zero-padded windows and fits a
 parabola to the peak; seis correlates the windows over the lag range and
 refines with a cosine fit, so the work per pair is alike, not identical."""
 
@@ -10,7 +10,7 @@ import numpy as np
 import obspy
 from obspy.signal.cross_correlation import xcorr_pick_correction
 
-import seis.waveform as wf
+from seis._seis import xcorr as _xcorr
 from seis.benchmark._harness import Case
 
 TITLE = "Cross-correlation dt"
@@ -50,10 +50,9 @@ def setup(case, size):
 
 def run_seis(case, inputs, threads):
     data, first, second, _ = inputs
-    index = np.full(len(first), float(PICK))
-    wf.correlation_differential_times_arrays(
-        data, RATE, first, index, second, index, pre=PRE, post=POST, max_lag=MAX_LAG
-    )
+    index, rate = np.full(len(first), float(PICK)), np.full(len(data), RATE)
+    windows = {"pre": PRE, "post": POST, "max_lag": MAX_LAG}
+    _xcorr.measure(data, rate, first, index, second, index, **windows)
 
 
 def run_original(case, inputs, threads):

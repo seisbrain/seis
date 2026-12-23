@@ -155,13 +155,6 @@ class PoorFitWarning(QualityWarning):
     """
 
 
-class SuspectPickWarning(QualityWarning):
-    """
-    P picks after the first motion, whose polarity would be that of a later
-    swing (`seis.pick.polarity()`).
-    """
-
-
 class RiskySettingWarning(QualityWarning):
     """
     A setting with which the results can be wrong: a grid too coarse, a window
@@ -199,5 +192,4 @@ __all__ = [
     "SearchEdgeWarning",
     "SeisWarning",
     "SkippedWarning",
-    "SuspectPickWarning",
 ]

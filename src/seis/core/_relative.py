@@ -58,7 +58,7 @@ import pandas as pd
 from scipy.spatial import KDTree
 
 from seis.core import _objects, _warn, geo, select, tables
-from seis.core._checks import each, floats, require_columns
+from seis.core._checks import count, each, floats, require_columns
 from seis.core._keys import id_strings
 from seis.warnings import EventSkippedWarning
 
@@ -435,18 +435,7 @@ def check_pair_options(max_separation, min_observations) -> tuple[float, int]:
         )
     if not max_separation >= 0:
         raise ValueError(f"max_separation: must be 0 m or more, got {max_separation}")
-    if isinstance(min_observations, bool) or not isinstance(
-        min_observations, int | np.integer
-    ):
-        raise TypeError(
-            "min_observations: must be an integer, got "
-            f"{type(min_observations).__name__}"
-        )
-    if min_observations < 1:
-        raise ValueError(
-            f"min_observations: must be at least 1, got {min_observations}"
-        )
-    return float(max_separation), int(min_observations)
+    return float(max_separation), count("min_observations", min_observations)
 
 
 def pick_pairs(

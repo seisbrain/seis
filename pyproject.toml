@@ -39,7 +39,7 @@ io = [
 # ObsPy's objects (Stream, Catalog, Inventory) and the file formats that only
 # ObsPy reads; seis's own need nothing more.
 obspy = ["obspy>=1.5"]
-# SeisBench's pickers for seis.pick.seisbench (pulls in torch); tested with 0.13.0.
+# SeisBench's models for seis.pick.model_pick() (pulls in torch); tested with 0.13.0.
 seisbench = ["seisbench>=0.5"]
 test = [
   "seis[obspy]",

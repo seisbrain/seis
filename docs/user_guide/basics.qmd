@@ -110,7 +110,7 @@ import seis.locate.hypoinverse as hypo
 located = hypo.locate(ex.catalog, ex.inventory, model, trial_depth=8000.0, min_picks=6)
 ```
 
-GrowClust has its defaults in the signature, and its rarely used parameters in `settings`, a dict: `settings={"distmax": 5000.0}`; `seis.locate.growclust.SETTINGS` lists them. In the other programs `None` takes the default from the program's `DEFAULTS` (e.g. `seis.source.hash.DEFAULTS["n_trials"]` is 30). Invalid values raise `ValueError`, unknown keywords `TypeError`, both before the catalog is read. A `**extra` in a signature takes no other keywords: it only lets the original program's names fail with a hint naming the keyword to use.
+GrowClust has its defaults in the signature, and its rarely used parameters in `settings`, a dict: `settings={"distmax": 5000.0}`; `seis.locate.growclust.SETTINGS` lists them. The pickers have their defaults in the signature or, where they depend on the method or the weights, in the guides ([pickers](pick.qmd#options), [models](model_pick.qmd#settings)). In the other programs `None` takes the default from the program's `DEFAULTS` (e.g. `seis.source.hash.DEFAULTS["n_trials"]` is 30). Invalid values raise `ValueError`, unknown keywords `TypeError`, both before the catalog is read. A `**extra` in a signature takes no other keywords: it only lets the original program's names fail with a hint naming the keyword to use.
 
 ## Names and units
 
@@ -206,8 +206,7 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 | `import seis.io as sio` | one reader and writer per kind of data |
 | `from seis import taup` | TauP travel times, ray parameters and angles of any phase |
 | `from seis import surface` | dispersion of surface waves, in a model or measured on records, and S velocities from it |
-| `from seis import pick` | classic pickers, triggers and polarities; PhaseNet and EQTransformer without PyTorch |
-| `from seis.pick import seisbench` | SeisBench's pickers, run by SeisBench (SeisBench's own: `import seisbench.models as sbm`) |
+| `from seis import pick` | classic pickers, triggers and polarities; PhaseNet and EQTransformer without PyTorch, and SeisBench's other models with it |
 | `from seis import detect` | small earthquakes that look like known ones, with magnitudes and picks |
 | `import seis.associate.octo as octo` | Octo phase association |
 | `import seis.associate.real as real` | REAL phase association |

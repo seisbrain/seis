@@ -108,9 +108,8 @@ class Records:
         ]
 
 
-def instruments(waveforms) -> Iterator[Records]:
+def instruments(lanes: _lanes.Lanes) -> Iterator[Records]:
     """The records of each instrument, by its codes."""
-    lanes = _lanes.lanes(waveforms)
     lanes = lanes.take(lanes.npts > 0)
     lanes.check_codes(range(len(lanes)))
     lanes.rate = _lanes.equal_rates(lanes.rate)

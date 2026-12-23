@@ -749,6 +749,14 @@ def _like(patch: Patch, rows: np.ndarray, arrays, attrs: dict) -> Patch:
     return Patch(data, coords, patch.dims, kept | given)
 
 
+def some(waveforms) -> Lanes:
+    """The `lanes()` of waveforms, ``ValueError`` if there are none."""
+    found = lanes(waveforms)
+    if not len(found):
+        raise ValueError("waveforms: there are none")
+    return found
+
+
 def lanes(waveforms, *, lags: bool = False) -> Lanes:
     """
     The lanes of waveforms.

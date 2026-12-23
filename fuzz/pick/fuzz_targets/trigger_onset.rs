@@ -14,8 +14,7 @@ fuzz_target!(|data: &[u8]| {
     let cf: Vec<f64> = (0..n).map(|_| b.f64(-5.0, 10.0)).collect();
     let (on, off) = (b.f64(-5.0, 10.0), b.f64(-5.0, 10.0));
     let max_len = if b.bool() { Some(b.below(50)) } else { None };
-    let delete = b.bool();
-    if let Ok(t) = trigger_onset(&cf, on, off, max_len, delete) {
+    if let Ok(t) = trigger_onset(&cf, on, off, max_len) {
         for (k, tr) in t.iter().enumerate() {
             assert!(tr.on <= tr.off && tr.off < n);
             if let Some(m) = max_len {

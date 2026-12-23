@@ -35,6 +35,18 @@ def stream():
     return st + other
 
 
+def cable(start, step=1.0, n=1000, dtype="f8"):
+    """Two samples of each channel of a cable, from the distance `start` (m)
+    on; a channel's samples tell where it was recorded."""
+    distance = (start + step * np.arange(n)).astype(dtype)
+    coords = {
+        "distance": seis.get_coord(distance, units="m"),
+        "time": make_patch(n=2).coords["time"],
+    }
+    data = np.repeat(start + step * np.arange(n)[:, None], 2, axis=1)
+    return seis.Patch(data, coords, ("distance", "time"))
+
+
 def write_records(
     path,
     starts,
@@ -392,6 +404,52 @@ class TestChunk:
         bare = [seis.Patch(p.data, {"time": p.coords["time"]}, p.dims) for p in spool]
         shapes = [p.shape for p in seis.Spool(bare).chunk(time=None)]
         assert shapes == ([(1, 1000)] * 2 if rate == 99.0 else [(1, 2000)])
+
+    @pytest.mark.parametrize("sign", [1, -1])
+    @pytest.mark.parametrize("length", [None, 100])
+    def test_other_spacings_stay_apart(self, sign, length):
+        """Steps up to 5 % apart on one grid labelled the channel recorded at
+        1000 m 1019.99 m (dasrust #75)."""
+        parts = [cable(0.0, sign), cable(1000.0 * sign, 1.04 * sign)]
+        joined = seis.Spool(parts).chunk(distance=length)
+        ends = [(p.data[0, 0], p.data[-1, 0]) for p in joined]
+        if length is None:
+            assert sorted(ends) == sorted((p.data[0, 0], p.data[-1, 0]) for p in parts)
+        for patch in joined:
+            distance = patch.get_array("distance")
+            np.testing.assert_allclose(distance, patch.data[:, 0], rtol=1e-12)
+        # (of the 1,040 m of the second, ten windows of 100 m hold 962)
+        assert sum(len(p.data) for p in joined) == (2000 if length is None else 1962)
+
+    @pytest.mark.parametrize("length", [None, 100])
+    @pytest.mark.parametrize(
+        ("step", "dtype"), [(1.0, "f8"), (-1.0, "f8"), (0.1, "f8"), (0.25, "f4")]
+    )
+    def test_channels_of_one_spacing_join(self, step, dtype, length):
+        """Also where the next one starts a little off, or was recorded too."""
+        for off in (0.0, 0.15 * step, -5 * step):
+            parts = [cable(0.0, step, dtype=dtype)]
+            parts.append(cable(1000 * step + off, step, dtype=dtype))
+            n = 1995 if off == -5 * step else 2000
+            sizes, how = [n], {"distance": None}
+            if length is not None:
+                sizes = [100] * 19 + [n - 1900]
+                how = {"distance": length * abs(step), "keep_partial": True}
+            joined = seis.Spool(parts).chunk(**how)
+            assert [len(p.data) for p in joined] == sizes
+            for patch in joined:
+                distance = patch.get_array("distance")
+                assert distance.dtype == dtype
+                moved = np.abs(distance - patch.data[:, 0]).max()
+                assert moved <= abs(off if n == 2000 else 0.0) + 1e-4
+
+    @pytest.mark.parametrize(("step", "patches"), [(1.002, 1), (1.004, 2)])
+    def test_no_channel_moves_by_more_than_a_spacing(self, step, patches):
+        joined = seis.Spool([cable(0.0), cable(1000.0, step)]).chunk(distance=None)
+        assert len(joined) == patches
+        for patch in joined:
+            moved = np.abs(patch.get_array("distance") - patch.data[:, 0]).max()
+            assert moved <= (step if patches == 1 else 1e-9)
 
     def test_joining_in_turns(self):
         """As in one call, also where the starts are off the grid."""

@@ -151,8 +151,12 @@ def test_table_writers_refuse_non_frames(tmp_path):
 def test_table_kind_errors(tmp_path):
     with pytest.raises(ValueError, match="write 3D models as netcdf or zarr"):
         sio.write_velocity_model(model_3d(), tmp_path / "m.csv")
-    with pytest.raises(ValueError, match=r"needs columns \['vs'\]"):
-        sio.read_velocity_model(text="depth,vp\n0,5\n", format="csv")
+    with pytest.raises(ValueError, match=r"no vs: give vp_vs_ratio"):
+        sio.read_velocity_model(text="depth,vp\n0,5000\n", format="csv")
+    p_only = sio.read_velocity_model(text="depth,vp\n0,5000\n", vp_vs_ratio=2.0)
+    assert p_only.values.tolist() == [[0.0, 5000.0, 2500.0]]
+    with pytest.raises(ValueError, match=r"needs columns \['vp'\]"):
+        sio.read_velocity_model(text="depth,vs\n0,5\n", format="csv")
     with pytest.raises(ValueError, match="column 'vp'"):
         sio.read_velocity_model(text="depth,vp,vs\n0,fast,3\n", format="csv")
     with pytest.raises(ValueError, match="strictly increasing"):

@@ -236,7 +236,8 @@ def read_velocity_model(
 
     - ``csv``, ``parquet``: a table of layers (one row per layer, ``depth``
       of its top in m, ``vp`` and ``vs`` in m/s, optionally ``density`` in
-      kg/m³, ``qp`` and ``qs``), 1D.
+      kg/m³, ``qp`` and ``qs``), 1D. One without ``vs`` needs
+      ``vp_vs_ratio=`` (S velocities are P / ``vp_vs_ratio``).
     - ``netcdf``, ``zarr``: a 3D model, or the 1D model of an older file.
     - ``hypoinverse.crh`` (``.crh``): the layers of one wave, 1D. Needs
       ``vp_vs_ratio=`` (S velocities are P / ``vp_vs_ratio``) or ``s_source=`` (a CRH

@@ -55,6 +55,7 @@ from seis.core.velocity import (
     _LAYER_COLUMNS,
     _OPTIONAL_LAYER_COLUMNS,
     _with_depth,
+    _with_vs,
     check_layered_model,
     require_1d,
 )
@@ -67,7 +68,7 @@ __all__ = ["read_csv", "read_parquet", "write_csv", "write_parquet"]
 _REQUIRED = {
     "stations": ("network", "station", "latitude", "longitude", "elevation"),
     "differential_times": tuple(DT_REQUIRED),
-    "velocity_model": _LAYER_COLUMNS,
+    "velocity_model": ("depth", "vp"),  # (and vs, or vp_vs_ratio)
 }
 _NUMERIC = {
     "stations": ("latitude", "longitude", "elevation", "depth"),
@@ -234,10 +235,13 @@ def _numbers(df: pd.DataFrame, kind: str, name: str) -> pd.DataFrame:
     return df
 
 
-def _to_kind(df: pd.DataFrame, kind: str, name: str):
-    """A table read from ``name`` as the shared type of ``kind``."""
+def _to_kind(df: pd.DataFrame, kind: str, name: str, vp_vs_ratio=None):
+    """A table read from ``name`` as the shared type of ``kind``; a velocity
+    model without ``vs`` needs ``vp_vs_ratio``."""
     if kind == "velocity_model":
         df = _with_depth(df)
+    elif vp_vs_ratio is not None:
+        raise TypeError("vp_vs_ratio: is for velocity models")
     missing = [c for c in _REQUIRED[kind] if c not in df.columns]
     if missing:
         raise ValueError(f"{name}: a {kind} table needs columns {missing}")
@@ -247,7 +251,7 @@ def _to_kind(df: pd.DataFrame, kind: str, name: str):
             return channel_table(df)
         if kind == "differential_times":
             return check_differential_times(df)
-        return check_layered_model(df)
+        return check_layered_model(_with_vs(df, vp_vs_ratio))
     except (TypeError, ValueError) as e:
         raise ValueError(f"{name}: {e}") from e
 
@@ -279,16 +283,16 @@ def _sniff_csv(src: Source, kind: str | None) -> bool:
     return any(set(_REQUIRED[k]) <= columns for k in kinds if k in _REQUIRED)
 
 
-def _read_csv(src: Source, kind: str):
-    return _to_kind(_csv(src), kind, src.name)
+def _read_csv(src: Source, kind: str, vp_vs_ratio=None):
+    return _to_kind(_csv(src), kind, src.name, vp_vs_ratio)
 
 
 def _write_csv(data, dest, kind: str) -> None:
     write_csv(_from_kind(data, kind), dest)
 
 
-def _read_parquet(src: Source, kind: str):
-    return _to_kind(_parquet(src), kind, src.name)
+def _read_parquet(src: Source, kind: str, vp_vs_ratio=None):
+    return _to_kind(_parquet(src), kind, src.name, vp_vs_ratio)
 
 
 def _write_parquet(data, dest, kind: str) -> None:
@@ -308,6 +312,7 @@ _FORMATS = (
         write=_write_csv,
         sniff=_sniff_csv,
         extensions=(".csv",),
+        read_options=("vp_vs_ratio",),
     ),
     Format(
         name="parquet",
@@ -319,5 +324,6 @@ _FORMATS = (
         write=_write_parquet,
         sniff=lambda src, kind: src.prefix().startswith(b"PAR1"),
         extensions=(".parquet", ".pq"),
+        read_options=("vp_vs_ratio",),
     ),
 )

@@ -526,7 +526,7 @@ def test_a_path_is_read_and_checked(tmp_path):
         tmp_path / "p.crh", program="X", format="hypoinverse.crh", vp_vs_ratio=1.75
     )
     assert len(got) == 3
-    with pytest.raises(TypeError, match=r"read as csv, which takes no vp_vs_ratio="):
+    with pytest.raises(ValueError, match=r"own S velocities \(vs\)"):
         sio.as_velocity_model(tmp_path / "m.csv", program="X", vp_vs_ratio=1.7)
     with pytest.raises(ValueError, match="one wave"):
         sio.as_velocity_model(tmp_path / "p.crh", program="X")

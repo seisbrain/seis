@@ -132,7 +132,7 @@ def test_hypoinverse(files, tmp_path):
             same_tables(got, hypo.locate(tables, ds.inventory, model))
     with pytest.raises(ValueError, match="one wave; give vp_vs_ratio "):
         hypo.locate(tables, ds.inventory, tmp_path / "p.crh")
-    with pytest.raises(TypeError, match="read as csv, which takes no vp_vs_ratio="):
+    with pytest.raises(ValueError, match=r"own S velocities \(vs\)"):
         hypo.locate(tables, ds.inventory, files["csv"], vp_vs_ratio=1.7)
     with pytest.raises(ValueError, match="posb"):
         hypo.locate(

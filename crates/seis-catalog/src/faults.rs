@@ -59,6 +59,8 @@ pub struct Params {
     /// covariance of the events of a plane.
     pub min_planarity: f64,
     pub n_trials: usize,
+    /// The part of the trials that must find a plane again.
+    pub min_plane_fraction: f64,
     pub seed: u64,
     /// The percentage of the normals of the trials that the cone holds.
     pub confidence_level: f64,
@@ -75,6 +77,7 @@ impl Default for Params {
             min_events: 10,
             min_planarity: 5.0,
             n_trials: 200,
+            min_plane_fraction: MIN_FRACTION,
             seed: 0,
             confidence_level: 95.0,
             as_original: false,
@@ -93,6 +96,10 @@ impl Params {
         require("max_separation", far, far > 0.0, "must be positive")?;
         positive("min_planarity", self.min_planarity)?;
         within("n_trials", self.n_trials, 1, MAX_TRIALS)?;
+        let least = self.min_plane_fraction;
+        let ok = least > 0.0 && least <= 1.0;
+        let rule = "must be above 0 and at most 1";
+        require("min_plane_fraction", least, ok, rule)?;
         between("confidence_level", self.confidence_level, 0.0, 100.0).map(drop)
     }
 }
@@ -114,6 +121,8 @@ pub struct FaultPlanes {
     pub n_events: Vec<i64>,
     /// The ratio that `min_planarity` limits.
     pub planarity: Vec<f64>,
+    /// The root mean square of the distances (m) of the events from the plane.
+    pub thickness: Vec<f64>,
     /// The angle (degrees) about the normal that holds `confidence_level`
     /// percent of the normals of the trials that found the plane.
     pub normal_uncertainty: Vec<f64>,
@@ -124,6 +133,10 @@ pub struct FaultPlanes {
     /// The part of these trials in which the event, if drawn, was on it; NaN
     /// for an event on none.
     pub membership: Vec<f64>,
+    /// The events of each group that is flat but no plane, as fewer than
+    /// `min_plane_fraction` of the trials found it, and this part of them.
+    pub left_out_events: Vec<i64>,
+    pub left_out_fraction: Vec<f64>,
 }
 
 /// The settings of one search for planes.
@@ -287,17 +300,17 @@ fn trial(
 /// `sqrt(d^2 + 2 (1 - |cos a|))`, where `d` is their distance over the total
 /// standard deviation of the positions, and `a` the angle between their
 /// normals. The clusters in these distances of which the events are flat enough
-/// (`min_planarity`) are planes, if at least 80 % of the trials find them again:
-/// a group with more than half of the events of both in common. An event of
-/// less than a third of the density that half of a cluster has is not of it.
-/// All events that are dense enough can be one cluster, too.
+/// (`min_planarity`) are planes, if at least `min_plane_fraction` of the trials
+/// find them again: a group with more than half of the events of both in common.
+/// An event of less than a third of the density that half of a cluster has is
+/// not of it. All events that are dense enough can be one cluster, too.
 ///
 /// The order of the events doesn't matter.
 pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
     params.validate()?;
     // The random numbers are drawn for the events in an order that is made
     // from their values, or the rows of a catalog would decide on planes that
-    // about 80 % of the trials find.
+    // about `min_plane_fraction` of the trials find.
     let mut catalog: Vec<_> = hypocentres(events)?.into_iter().enumerate().collect();
     let columns = [
         events.latitude,
@@ -370,7 +383,9 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
     };
     for ((group, scatter), normals) in flat.iter().zip(&normals) {
         let fraction = normals.len() as f64 / params.n_trials as f64;
-        if fraction < MIN_FRACTION {
+        if fraction < params.min_plane_fraction {
+            out.left_out_events.push(group.len() as i64);
+            out.left_out_fraction.push(fraction);
             continue;
         }
         for &i in group {
@@ -411,6 +426,8 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
         out.width.push(1000.0 * width);
         out.n_events.push(group.len() as i64);
         out.planarity.push(middle / small);
+        let mean_square = small * (1.0 - 1.0 / group.len() as f64);
+        out.thickness.push(1000.0 * mean_square.sqrt());
         out.normal_uncertainty
             .push(cone(normals.iter().copied(), &normal, level));
         out.plane_fraction.push(fraction);
@@ -690,6 +707,20 @@ mod tests {
                 "n_trials",
                 Params {
                     n_trials: 0,
+                    ..ok()
+                },
+            ),
+            (
+                "min_plane_fraction",
+                Params {
+                    min_plane_fraction: 0.0,
+                    ..ok()
+                },
+            ),
+            (
+                "min_plane_fraction",
+                Params {
+                    min_plane_fraction: 1.01,
                     ..ok()
                 },
             ),

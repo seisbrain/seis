@@ -14,7 +14,7 @@ import pandas as pd
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core.stations import StationsLike
-from seis.core.velocity import layer_nodes
+from seis.core.velocity import _nodes
 from seis.exceptions import ProgramError
 from seis.source.hash import DEFAULTS
 from seis.source.hash._catalog import (
@@ -69,7 +69,7 @@ def _velocity_file(path, model: pd.DataFrame) -> None:
     model = km_model(model)
     tops = model["depth"].values
     bottom = max(200.0, float(tops[-1]) + 100.0)
-    depth, vel = layer_nodes(model, bottom, "P")
+    depth, vel = _nodes(model, bottom, "P")
     depth = depth - tops[0]
     with open(path, "w") as fh:
         for d, v in zip(depth, vel, strict=True):

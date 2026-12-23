@@ -32,6 +32,19 @@ def _comment(row) -> str:
     )
 
 
+def notes(table: pd.DataFrame) -> pd.DataFrame:
+    """New ``events`` rows with a comment on each usable event that was not
+    relocated, from a result table of `relocate_tables()`."""
+    usable = table[["time", "latitude", "longitude", "depth"]].notna().all(axis=1)
+    left = table[usable & ~table["relocated"]]
+    return T.new_rows(
+        "events",
+        PROGRAM,
+        event_id=left["event_id"].to_numpy(dtype=object),
+        comments=[(f"GrowClust: not relocated ({r})",) for r in left["reason"]],
+    )
+
+
 def origin_rows(table: pd.DataFrame) -> pd.DataFrame:
     """
     Build new ``origins`` rows from a result table of `relocate_tables()`.

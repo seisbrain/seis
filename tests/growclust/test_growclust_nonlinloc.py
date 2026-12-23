@@ -19,7 +19,11 @@ from seis.core.velocity import layered_model, layered_to_grid, velocity_grid
 from seis.locate import events_table
 from seis.locate.growclust import relocate, relocate_tables
 from seis.locate.nonlinloc import travel_time_angle_grids, travel_time_grids
-from seis.warnings import GridFailedWarning, MissingStationWarning
+from seis.warnings import (
+    GridFailedWarning,
+    LocationFailedWarning,
+    MissingStationWarning,
+)
 
 #: The frame of the medium below: the dataset's (36°N 117°W, rotated 20°)
 #: in NonLinLoc's TRANS_MERC.
@@ -184,6 +188,8 @@ def test_a_three_d_velocity_model():
     grids = model_grids(ex.inventory, ex.model)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
+        # three events have no link to another
+        warnings.simplefilter("ignore", LocationFailedWarning)
         cat3, res3 = with_arrays(relocate, *args, differential_times=dts, grids=grids)
     cat1, res1 = with_arrays(relocate, *args, one_d, differential_times=dts)
     vp = ex.model[0]

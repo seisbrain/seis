@@ -55,7 +55,7 @@ $$
 e_n = 1.96\,\sqrt{C_{nn}\,\mathrm{var}}, \qquad \mathbf{C} = \mathbf{S}\mathbf{V}\mathbf{K}^{-2}\mathbf{V}^{\mathsf{T}}\mathbf{S}, \qquad \mathrm{var} = \frac{1}{\max(M - 4N,\ 1)} \sum_{l=1}^{M} \left(r_l - \bar{r}\right)^2,
 $$
 
-where $e_n$ is the error of parameter $n$ (m, or s for an origin time), $\mathbf{V}$ and $\mathbf{K}$ are the right singular vectors and singular values of the column-scaled system with its four constraint rows (singular values at or below $10^{-10}$ of the largest are dropped), $\mathbf{S}$ its column scales, $M$ the differential times still in use (those that the iteration set gives weight 0 count), $N$ the events still in the cluster, and $r_l$ the weighted residuals of the $M$ data rows predicted by the linearised update (constraint rows excluded), with mean $\bar{r}$ (the paper's second term in eq. 13, $\left(\sum_l (r_l - \bar{r})\right)^2 / M$, is zero). The paper gives one standard deviation; the factor 1.96, a 95% half-width, is the compiled program's. With `lsqr_errors=True`, LSQR's errors are Paige and Saunders' standard errors times 1.96; they do not reproduce the program's LSQR errors, which the user guide calls not meaningful.
+where $e_n$ is the error of parameter $n$ (m, or s for an origin time), $\mathbf{V}$ and $\mathbf{K}$ are the right singular vectors and singular values of the column-scaled system with its four constraint rows (singular values at or below $10^{-10}$ of the largest are dropped), $\mathbf{S}$ its column scales, $M$ the differential times still in use (those that the iteration set gives weight 0 count), $N$ the events still in the cluster, and $r_l$ the weighted residuals of the $M$ data rows predicted by the linearised update (constraint rows excluded), with mean $\bar{r}$ (the paper's second term in eq. 13, $\left(\sum_l (r_l - \bar{r})\right)^2 / M$, is zero). The paper gives one standard deviation; the factor 1.96, a 95% half-width, is the compiled program's. LSQR gives no errors: the program writes some, which its user guide calls not meaningful, and Paige and Saunders' standard errors, taken as 95% half-widths, held the true value in 0 to 5% of the events of made-up clusters.
 
 The weight of differential time $l$ is its input weight times the weight of its data type in the iteration set (WTCCP, WTCCS, WTCTP, WTCTS, with -9 read as -999 as the program reads it; a negative weight keeps its sign in the reported `weight` and enters the solution by its magnitude, and its data are dropped in a set with any cutoff) times, in a set with a residual cutoff, a misfit weight, times, once an iteration of the cluster has succeeded, a distance weight. The misfit weight is a tricube of the residual, where the paper has a biweight [@waldhauser2000, eq. 15]:
 
@@ -107,7 +107,8 @@ The first iterations agree to under a metre RMS. After the long LSQR runs of exa
 - **ph2dt** keeps the first of repeated picks of a phase at a station.
 - **Depths:** every depth and elevation, the arrays of `relocate_arrays` included, is in m below (above) sea level; hypoDD's surface, the model's top, is converted to inside. `ph2dt_differential_times` takes no velocity model: ph2dt's pairs do not depend on the datum.
 - **Differential times:** one table with GrowClust ([differential times](../user-guide/io.qmd#differential-times)); dt.cc's DT and OTC are read into `dt` and `origin_time_correction`, and DT - OTC is relocated, as hypoDD does.
-- **LSQR errors** are NaN unless `lsqr_errors=True`, and differ from the original's.
+- **LSQR errors** are not given (NaN); the original writes values that its user guide calls not meaningful.
+- **A warning the original does not give:** clusters of groups that no differential time links. With OBSCC 0 and cross-correlation times only, the original relocates such groups as one cluster too: two made-up groups ended 1315 m from their true depth difference in hypoDD and 1312 m in seis, both with a stated error of 24 m.
 - **Failures:** a numerical failure fails only its cluster. There is no `legacy_*` switch.
 - **Station elevation:** each station is given the elevation of its sensor, the inventory's elevation less the channel's burial depth (the original takes one elevation per station; see [Stations](../user-guide/basics.qmd#stations)).
 - **Catalogs:** new origins carry the arrivals of the origin they started from (distances and azimuths recomputed, no takeoff angles or residuals); errors are recorded at confidence level 95, the horizontal ellipse along east and north with semi-axes of 2.4477 σ (the original's 1.96 σ errors times 1.249), which hold 95% in two dimensions if the east and north errors are uncorrelated (the original gives no covariance; 1.96 σ per axis holds 85.4%).
@@ -136,6 +137,7 @@ HypoDD has no licence. `seis.locate.hypodd` contains none of its code: it is a c
 
 ## Limits
 
+- **Errors with catalog times:** too small, in the original as in seis, as the times share picks. The 95% of the SVD held the true relative depth in 41% of the events of made-up clusters in both.
 - **Not included:** 3D velocity models and station corrections.
 - **Selections in hypoDD.inp:** a cluster (CID k) or event (ID lines) selection raises `ValueError` in `relocate_tables`; `relocate_arrays` takes both ([how](../user-guide/hypodd.qmd#from-hypodd-files)).
 

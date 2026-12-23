@@ -832,7 +832,9 @@ reference:
         - warnings.StationPositionWarning
         - warnings.ModelPreprocessingWarning
         - warnings.QualityWarning
+        - warnings.UnlinkedGroupsWarning
         - warnings.SearchEdgeWarning
+        - warnings.LocalMinimumWarning
         - warnings.PolarityCoverageWarning
         - warnings.IllConditionedWarning
         - warnings.PoorFitWarning

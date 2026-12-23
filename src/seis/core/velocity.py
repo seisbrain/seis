@@ -83,6 +83,8 @@ _LAYER_COLUMNS = ("depth", "vp", "vs")
 _OPTIONAL_LAYER_COLUMNS = ("density", "qp", "qs")
 #: The column that tells a TauP profile from a 1D model.
 _PROFILE_COLUMN = "discontinuity"
+#: No model is slower everywhere (m/s): one that is, is in km/s.
+_SLOWEST_VP = 50.0
 # Brocher (2005), eq. 9 and eq. 1, in km/s and g/cm³
 _VP_FROM_VS = np.polynomial.Polynomial([0.9409, 2.0947, -0.8206, 0.2683, -0.0251])
 _DENSITY_FROM_VP = np.polynomial.Polynomial(
@@ -96,7 +98,9 @@ def layered_model(
     """
     A 1D model of constant-velocity layers over a half-space.
 
-    The model is checked by `check_layered_model()`.
+    The model is checked by `check_layered_model()`, which refuses velocities
+    in km/s. Depths in km are not told from thin layers: a model whose last
+    layer starts at 30 is 30 m thick.
 
     Parameters
     ----------
@@ -364,6 +368,15 @@ def _layers(model) -> pd.DataFrame:
     return model
 
 
+def _check_metres(vp: np.ndarray) -> None:
+    """Refuse P velocities that are all below 50: km/s, not m/s. None, or one
+    that is not positive, is another fault, which the caller refuses."""
+    if vp.size and vp.min() > 0 and (fastest := vp.max()) < _SLOWEST_VP:
+        raise ValueError(
+            f"velocity_model.vp: must be in m/s, got at most {fastest:g} (km/s?)"
+        )
+
+
 def check_layered_model(model) -> pd.DataFrame:
     """
     Check a 1D velocity model and return it.
@@ -371,7 +384,9 @@ def check_layered_model(model) -> pd.DataFrame:
     A 1D model is a table with the columns ``depth``, ``vp`` and ``vs``,
     optionally ``density``, ``qp`` and ``qs``, at least one layer, finite
     values (``qp`` and ``qs`` may be ``inf``), strictly increasing depths,
-    positive properties and ``vs`` below ``vp``. Other columns are ignored,
+    positive properties, ``vs`` below ``vp`` and a ``vp`` of 50 m/s or more
+    somewhere (less is a model in km/s). Depths in km cannot be told from
+    thin layers and are not refused. Other columns are ignored,
     but one named ``discontinuity`` makes the table a TauP profile, which is
     refused.
 
@@ -414,6 +429,7 @@ def check_layered_model(model) -> pd.DataFrame:
         raise ValueError("layer depths must be strictly increasing")
     if np.any(vp <= 0) or np.any(vs <= 0):
         raise ValueError("velocities: must be positive")
+    _check_metres(vp)
     if np.any(vs >= vp):
         raise ValueError("vs: must be smaller than vp in every layer")
     for n in names[3:]:
@@ -525,7 +541,11 @@ def layer_nodes(
         If ``bottom`` is not below the top of the half-space, the model is
         not valid or ``wave`` is not P or S.
     """
-    model = check_layered_model(model)
+    return _nodes(check_layered_model(model), bottom, wave)
+
+
+def _nodes(model: pd.DataFrame, bottom: float, wave: str):
+    """`layer_nodes()` of a checked model, or of one in other units."""
     vel = _velocities(model, wave)
     top = model["depth"].to_numpy()
     if bottom <= top[-1]:
@@ -750,8 +770,9 @@ def check_velocity_grid(model, *, cubic: bool = False) -> Spool:
     A 3D model is a spool of a ``vp`` and an optional ``vs`` grid
     (`seis.core.grid.check_grid()`, grid type ``VELOCITY_METERS`` or
     ``VELOCITY``, both m/s), named by their attr ``quantity``, of one
-    geometry and one projection, with finite positive velocities and ``vs``
-    below ``vp``.
+    geometry and one projection, with finite positive velocities, ``vs``
+    below ``vp`` and a ``vp`` of 50 m/s or more somewhere (less is a model in
+    km/s).
 
     Parameters
     ----------
@@ -792,6 +813,7 @@ def check_velocity_grid(model, *, cubic: bool = False) -> Spool:
             )
         if not np.all(np.isfinite(grid.data)) or not np.all(grid.data > 0):
             raise ValueError(f"{name}: must be finite and positive")
+    _check_metres(vp.data)
     if "vs" in grids and not np.all(grids["vs"].data < vp.data):
         raise ValueError("vs: must be smaller than vp everywhere")
     spacing = geometry(vp)[1]
@@ -866,4 +888,7 @@ def _layer_table(velocity_model, columns, *, program: str) -> pd.DataFrame:
             f"{', '.join(missing)} (layered_model() takes density= in kg/m³, qp= "
             "and qs=, inf for no attenuation; a table or file has a column of each)"
         )
-    return pd.DataFrame({c: model[c].to_numpy(dtype=np.float64) for c in columns})
+    out = pd.DataFrame({c: model[c].to_numpy(dtype=np.float64) for c in columns})
+    if "vp" in columns:
+        _check_metres(out["vp"].to_numpy())
+    return out

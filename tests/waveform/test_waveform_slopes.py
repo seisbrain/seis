@@ -95,6 +95,28 @@ def test_known_slopes(slope):
     assert np.median(error[semblance.data[inner] > 0.5]) < 2.5e-5
 
 
+@pytest.mark.parametrize("shift", [1.0, 2.0, 1.5, 1.85, -0.6])
+def test_filtered_records_do_not_lean_towards_half_samples(shift):
+    # (interpolation weakens white noise most halfway between two samples, so
+    # without the filter the median error is up to 0.19 and the mean 0.10)
+    channel, sample = np.arange(60), np.arange(1000)
+    at = 500 + shift * channel  # (samples)
+    t = (sample - at[:, None]) * 2e-3
+    arrival = np.exp(-((t / 0.03) ** 2)) * np.cos(2 * np.pi * 15.0 * t)
+    inner = channel[6:-6]
+    errors = []
+    for seed in range(6):
+        noise = np.random.default_rng(seed).normal(scale=0.2, size=t.shape)
+        patch = seis.Patch.from_timeseries(
+            arrival + noise, start="2024-01-01", step=2e-3, distance=channel * DX
+        ).pass_filter(time=(5.0, 30.0))
+        slopes, _ = wf.local_slopes(patch, -1e-3, 1e-3, distance=90.0, time=0.06)
+        found = slopes.data[inner, np.round(at[inner]).astype(int)]
+        errors.append(found * DX / 2e-3 - shift)
+    assert np.median(np.abs(errors)) < 0.045
+    assert abs(np.mean(errors)) < 0.02
+
+
 def test_the_scan_in_numpy_gives_the_same():
     data = plane(1.27e-4, channels=14, samples=120, noise=1.0)
     data[5, 60:] = np.nan

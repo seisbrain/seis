@@ -98,6 +98,12 @@ def local_slopes(
     from one to the next; a parabola through the best and its two neighbours
     gives the slope between them.
 
+    Samples between two are interpolated linearly, which weakens white noise
+    most halfway between them. In records that are not filtered, slopes so
+    lean towards half a sample per channel, by some tenths of a sample where
+    the noise is strong; in records filtered to the band of the arrivals
+    they do not.
+
     An arrival that moves by more than half a period from one channel to the
     next, $f\,|p|\,\Delta x > 1/2$ for the frequency $f$ and the channel
     spacing $\Delta x$, nearly fits a slope that is $1/(f \Delta x)$ less

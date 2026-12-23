@@ -2,7 +2,7 @@
 title: "Find local slopes (DAS)"
 ---
 
-`wf.local_slopes` measures, at each sample of a DAS recording or another line of closely spaced sensors, the slope of the arrival there: its delay per metre along the array, one over its apparent velocity. Filter the record to the band of the arrivals first.
+`wf.local_slopes` measures, at each sample of a DAS recording or another line of closely spaced sensors, the slope of the arrival there: its delay per metre along the array, one over its apparent velocity. Filter the record to the band of the arrivals first: unfiltered noise pulls the slopes towards half a sample per channel, by 0.2 to 0.3 samples per channel at worst in a test with noise of a fifth to half of the amplitude, and not after the filter.
 
 ```{python}
 #| code-fold: true
@@ -26,7 +26,8 @@ das = seis.Patch.from_timeseries(
 ```{python}
 import seis.waveform as wf
 
-slopes, semblance = wf.local_slopes(das, -5e-4, 5e-4, distance=80.0, time=0.02)
+band = das.pass_filter(time=(10.0, 100.0))
+slopes, semblance = wf.local_slopes(band, -5e-4, 5e-4, distance=80.0, time=0.02)
 sure = semblance.data > 0.6
 print(f"{sure.mean():.1%} of the samples, median {np.median(slopes.data[sure]):.2e} s/m")
 ```

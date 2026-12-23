@@ -25,8 +25,19 @@ The local slopes of arrivals on a dense array, by the semblance of Neidell and T
    | 0.30 | none | 0.170, 0.119 | 0.080, 0.018 | 0.020, 0.005 |
    | 0.30 | as the signal | 0.170, 0.114 | 0.080, 0.024 | 0.020, 0.008 |
 
+   The noise is white, and none of the three slopes is near a whole number of samples per channel, where such noise has a larger error (5).
+
    With a step of 4 the scan misses the arrivals of the highest frequency. On two DAS records (an earthquake off Chile and an icequake), how well channels left out are predicted along the slopes changes by 0.01 at most with any of these.
-5. **Samples between two are interpolated linearly**, which weakens the highest frequencies a little. The energies are those of the interpolated samples, so what the interpolation takes from a channel does not count as disagreement by itself.
+5. **Samples between two are interpolated linearly**, which weakens the highest frequencies, most of all halfway between two samples, where white noise keeps half of its energy. The energies in the semblance are those of the interpolated samples, so noise that is weakened counts less against a slope, and slopes in unfiltered noise lean towards half a sample per channel. Median error and mean error in samples per channel, for a pulse of 15 Hz sampled at 500 Hz, windows of 9 channels and 31 samples, 12 records of white noise of 0.2 and 0.5 of the amplitude, read on the arrival:
+
+   | Slope (samples per channel) | Noise 0.2 | Noise 0.5 | Noise 0.2, filtered (5 to 30 Hz) | Noise 0.5, filtered |
+   |---|---|---|---|---|
+   | 1 | 0.19, 0.00 | 0.28, 0.00 | 0.03, 0.00 | 0.08, 0.00 |
+   | 2 | 0.19, 0.00 | 0.28, 0.01 | 0.03, 0.00 | 0.08, 0.00 |
+   | 1.85 | 0.10, -0.10 | 0.15, -0.08 | 0.03, 0.00 | 0.08, 0.00 |
+   | 1.5 | 0.05, 0.00 | 0.16, 0.01 | 0.03, 0.00 | 0.07, 0.00 |
+
+   Records filtered to the band of the arrivals have no lean, since interpolation weakens little there; the test is `test_filtered_records_do_not_lean_towards_half_samples` (Python). Other interpolations were tried in numpy. For a slope of 1 without a filter, a cubic B-spline over 4 samples has errors of 0.04 and 0.16 at the two noises, and a windowed sinc over 12 samples 0.06 and 0.22. The energies interpolated instead, (1 - f) a² + f b², give 0.02 and 0.03 there, but lean by 0.02 to 0.07 at a slope of 1.85, also in filtered and in clean records. None is better than the linear one on filtered records, and the B-spline helps only as a low-pass filter that the user does not see. So the interpolation stayed linear, and the filter is the user's.
 6. **The semblance is that of the best slope tried**, not of the slope between two that the parabola gives, which is not measured.
 7. **Samples more than some 1e150 times smaller than the largest of the record** count as zero: the record is scaled by its largest sample, so that no square overflows.
 

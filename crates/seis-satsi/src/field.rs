@@ -286,10 +286,7 @@ impl Field {
             let rounding = ROUNDING * matrix.trace();
             let factor = |more: f64| {
                 let l = Cholesky::new(matrix + SMatrix::from_diagonal_element(rounding + more));
-                l.map(|l| l.l()).ok_or(SatsiError::Rounding {
-                    group: g,
-                    sample: None,
-                })
+                l.map(|l| l.l()).ok_or(SatsiError::Rounding(g))
             };
             let inverse =
                 factor(damping * self.degree[g])?.solve_lower_triangular(&Matrix5::identity());
@@ -342,9 +339,7 @@ impl Field {
     /// the `units` left out. None if no mechanism has a neighbour.
     ///
     /// Every tenth unit is left out, ten times over: after a shuffle (stream 0
-    /// of `seed`), group by group, so that each loses about a tenth. They
-    /// start in an order that what the mechanisms hold decides, so that their
-    /// own does not matter, nor the numbers of the groups.
+    /// of `seed`), group by group, so that each loses about a tenth.
     pub(crate) fn trials(
         &self,
         each: &[Products],
@@ -356,20 +351,13 @@ impl Field {
         if self.pairs.is_empty() {
             return Ok(Vec::new());
         }
-        let mut place = vec![0; each.len()];
-        let mut group_place = vec![0; self.n];
-        for (k, i) in by_content(each, group, self.n).into_iter().enumerate() {
-            place[i] = k;
-            group_place[group[i]] = k;
-        }
         let mut order: Vec<usize> = (0..units.len()).collect();
-        order.sort_by_key(|u| units[*u].iter().map(|i| place[*i]).min());
         let mut rng = Rng::for_stream(seed, 0);
         for i in (1..order.len()).rev() {
             order.swap(i, rng.below(i + 1));
         }
         order.retain(|u| self.degree[group[units[*u][0]]] > 0.0);
-        order.sort_by_key(|u| group_place[group[units[*u][0]]]);
+        order.sort_by_key(|u| group[units[*u][0]]);
         if order.is_empty() {
             return Ok(Vec::new());
         }
@@ -440,21 +428,6 @@ impl Field {
                 <= ALIKE * ALIKE * squared_distance(&mean, &[0.0; 5])
         })
     }
-}
-
-/// The mechanisms with the products `each`, group by group, sorted by their
-/// products, and so the groups.
-fn by_content(each: &[Products], group: &[usize], n_groups: usize) -> Vec<usize> {
-    let key = |i: &usize| each[*i].map(f64::to_bits);
-    let mut members = vec![Vec::new(); n_groups];
-    for (i, g) in group.iter().enumerate() {
-        members[*g].push(i);
-    }
-    for these in &mut members {
-        these.sort_by_key(key);
-    }
-    members.sort_by(|a, b| a.iter().map(key).cmp(b.iter().map(key)));
-    members.concat()
 }
 
 fn squared_distance(a: &Elements, b: &Elements) -> f64 {

@@ -147,8 +147,9 @@ impl Shape {
     #[must_use]
     pub(crate) fn curvature(&self, f: f64, fc: f64) -> f64 {
         let (_, share) = self.log_terms(f, fc);
-        // In this order an overflow of γn cannot meet a factor of 0.
-        -(2.0 / 3.0) / LN_10 * (share * (1.0 - share) * self.n * self.n * self.gamma)
+        // In this order an overflow of γn cannot meet a factor of 0, and the
+        // largest γ gives a finite curvature.
+        -(2.0 / 3.0) / LN_10 * (share * (1.0 - share)) * self.n * self.n * self.gamma
     }
 
     /// The fraction of the shape's radiated energy (the integral of its
@@ -523,6 +524,14 @@ mod tests {
             3.0 - 4.0 / 3.0,
             epsilon = 1e-12
         );
+        // Its curvature is finite although 9 γ / 4 is not, and 0 off fc.
+        let step = Shape { n: 3.0, ..step };
+        assert_relative_eq!(
+            step.curvature(1.0, 1.0),
+            -1.5e308 / LN_10,
+            max_relative = 1e-12
+        );
+        assert_eq!(step.curvature(10.0, 1.0), 0.0);
     }
 
     #[test]

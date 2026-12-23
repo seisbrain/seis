@@ -15,6 +15,7 @@ from seis.core import tables as T
 from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.stations import StationsLike
 from seis.core.velocity import _check_metres, _with_vs, is_layered, require_1d
+from seis.locate._failed import not_located
 from seis.locate.hypoinverse import _catalog
 from seis.warnings import PickSkippedWarning
 
@@ -321,7 +322,8 @@ def _results(
         noun="pick(s)",
         count=int(skipped.sum()),
     )
-    left = _catalog.not_located(inputs, failed)
+    ids = inputs.events["event_id"].to_numpy(dtype=object)
+    left = not_located(_catalog.PROGRAM, "Hypoinverse", ids, failed)
     event = picks["event"].to_numpy(dtype=np.int64)
     is_located = np.zeros(len(inputs.events), dtype=bool)
     is_located[located] = True

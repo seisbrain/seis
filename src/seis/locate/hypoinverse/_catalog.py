@@ -35,7 +35,6 @@ from seis.core.times import epoch_seconds, to_datetime64
 from seis.core.velocity import check_layered_model
 from seis.locate import _delays
 from seis.warnings import (
-    LocationFailedWarning,
     MissingStationWarning,
     PickSkippedWarning,
 )
@@ -656,24 +655,6 @@ def results(
     return {"origins": origins, "arrivals": arrivals}
 
 
-def not_located(inputs: Inputs, failed: dict[int, str]) -> pd.DataFrame:
-    """The ``events`` rows with a comment that says why each of the ``failed``
-    (row: reason) was not located, with one warning."""
-    ids = inputs.events["event_id"].to_numpy(dtype=object)
-    rows, reasons = sorted(failed), [failed[e] for e in sorted(failed)]
-    _warn.warn_events(
-        LocationFailedWarning,
-        "not located (the events' comments say why)",
-        [f"{ids[e]} ({reason})" for e, reason in zip(rows, reasons, strict=True)],
-    )
-    return T.new_rows(
-        "events",
-        PROGRAM,
-        event_id=ids[rows],
-        comments=[(f"Hypoinverse: not located ({reason})",) for reason in reasons],
-    )
-
-
 __all__ = [
     "NSLC",
     "READING_COLUMNS",
@@ -684,7 +665,6 @@ __all__ = [
     "check_thresholds",
     "collect",
     "crust_model",
-    "not_located",
     "quality_columns",
     "results",
     "trial_datums",

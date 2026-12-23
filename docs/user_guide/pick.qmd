@@ -98,9 +98,9 @@ Each function has an `*_arrays` form on numpy arrays that returns a dict of arra
 ::: {.callout-warning}
 ## Picks for association
 
-The triggers, FilterPicker and Baer pick only vertical components and label their picks P ([Phases](#phases)); `ar_aic` gives P and S. Octo's defaults need S picks, so for P picks alone set its pick minima ([P picks only](octo.qmd#p-picks-only)), or [pick S too](#continuous-p-and-s).
+The triggers, FilterPicker and Baer pick only vertical components and label their picks P ([Phases](#phases)); `ar_aic` gives P and S. [Octo](octo.qmd) and [REAL](real.qmd) take P picks alone; [S picks too](#continuous-p-and-s) make the depths better.
 
-An S wave often triggers the vertical again, as a P pick, and six of them make a second event some seconds after the first. Use FilterPicker, which picked 2 % of the S waves in a test and not 38 to 70 %, or give the associator `min_interevent_time=10.0`.
+An S wave often triggers the vertical again, as a P pick, and six of them make a second event some seconds after the first. Use FilterPicker, which picked 2 % of the S waves in a test and not 38 to 70 %, or make the associator leave out the second of two events within 10 s: `settings={"min_interevent_time": 10.0}` of Octo, `settings={"tint": 10.0}` of REAL.
 :::
 
 ## Choose a method

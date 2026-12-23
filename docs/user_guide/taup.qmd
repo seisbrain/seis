@@ -103,8 +103,7 @@ print(p.shape, p.loc[50000.0, 10000.0])
 
 | Program | Use |
 |---|---|
-| REAL | the table itself as the velocity model: `real.associate(picks, inventory, table, vp0=..., vs0=..., search_radius=...)` |
-| Octo | `octo.TravelTimeTable.from_times(p.to_numpy(), s.to_numpy(), 1000.0)`, the two grids above, as the velocity model |
+| REAL, Octo | none needed: `associate` makes its own of the velocity model |
 | NonLinLoc, GrowClust | `grids = taup.travel_time_grids(inventory, model, ...)`, then `nll.locate(cat, inventory, grids=grids)` or `grow.relocate(..., grids=grids)` |
 
 `travel_time_grids` gives one `TIME2D` grid per station and phase (P and S by default, as `nll.travel_time_grids` gives them), the table's times at the station's depth (a borehole station gets the ray straight down to it from the nodes above it, by reciprocity). The model hangs at each station's ground, or at `datum=`: a grid's depth axis, below sea level, starts there, so stations keep their elevation. An event must be below the top of every grid that locates it, so for events above sea level give a common `datum` at or above them. NonLinLoc's own grids keep a layered model's interfaces at their depths and extend its top layer up instead, so near the surface the two differ a little. NonLinLoc needs grids that reach the far corners of its search from every station: keep `max_distance` (default 300 km) beyond them.

@@ -16,21 +16,21 @@ $$
 T_k = \tau(\Delta_k, z) + h_k / v_s,
 $$
 
-where $\tau$ is the travel time from depth $z$ (straight rays at the model's velocities, or the nearest node of a table plus the first-order terms $(\Delta - \Delta_0)\,\partial\tau/\partial\Delta + (z - z_0)\,\partial\tau/\partial z$ from its ray parameter and vertical slowness) and $v_s$ the surface velocity of the phase.
+where $\tau$ is the travel time from depth $z$ (straight rays for constant velocities, else the nearest node of a table plus the first-order terms $(\Delta - \Delta_0)\,\partial\tau/\partial\Delta + (z - z_0)\,\partial\tau/\partial z$ from its ray parameter and vertical slowness) and $v_s$ the surface velocity of the phase.
 
-**Windows.** A grid cell is $c = \sqrt{2(\delta\,111.19)^2 + \delta_z^2}$ km across (`horizontal_spacing` $\delta$, `depth_spacing` $\delta_z$), and the windows are the times across it, $w_P = c / v_{P0}$ and $w_S = c / v_{S0}$ (`vp0`, `vs0`). A station's picks of one phase are thinned: a pick is left out when another closer than the window has a larger weight, or the same and is earlier.
+**Windows.** A grid cell is $c = \sqrt{2(\delta\,111.19)^2 + \delta_z^2}$ km across (`horizontal_spacing` $\delta$, `depth_spacing` $\delta_z$), and the windows are the times across it, $w_P = c / v_{P0}$ and $w_S = c / v_{S0}$ (`vp0`, `vs0`: unless given, the average velocities of a vertical ray from `max_depth` to sea level). A station's picks of one phase are thinned: a pick is left out when another closer than the window has a larger weight, or the same and is earlier.
 
-**Search.** Each P pick, earliest first, starts a search on a grid of nodes within `search_radius` of its station (or of `search_center`), down to `max_depth`. A node implies the origin time $t_0 = t_\mathrm{init} - T_\mathrm{init}$; every other station within `max_station_distance` $\Delta_c$ contributes its first P pick within $\pm n_{rt} w_P / 2$ of $t_0 + T_k$ (`nrt`) and its first S pick within $\pm n_{rt} w_S / 2$ of its prediction, more than `dtps` after the P. The node scores the number of picks, then the spread
+**Search.** Each P pick, earliest first, starts a search on a grid of nodes within `search_radius` of its station (or of `latref0` and `lonref0`), down to `max_depth`. A node implies the origin time $t_0 = t_\mathrm{init} - T_\mathrm{init}$; every other station within `max_station_distance` $\Delta_c$ contributes its first P pick within $\pm n_{rt} w_P / 2$ of $t_0 + T_k$ (`nrt`) and its first S pick within $\pm n_{rt} w_S / 2$ of its prediction, more than `dtps` after the P. The node scores the number of picks, then the spread
 
 $$
 \sigma = \sqrt{\frac{1}{n-1}\sum_k \big(t_{0,k} - \tilde t_0\big)^2}
 $$
 
-of the origin times $t_{0,k} = t_k - T_k$ about their median $\tilde t_0$, and the distance weight $W = \sum_k \cos\!\big(\pi \Delta_k / (3\Delta_c)\big)$. The node with the most picks, then the smallest $\sigma$, is a candidate event if it passes the thresholds: `min_p_picks`, `min_s_picks`, `min_picks` and `min_p_and_s_picks`, $\sigma \le$ `std0`, its azimuthal gap at most `max_azimuthal_gap`, and, for events with at most `rnps` times `min_picks` picks, $W \ge$ `rweig` times their number. The picks within $\pm$`drt`$\,w_P/2$ of its predicted P times then initiate no more searches.
+of the origin times $t_{0,k} = t_k - T_k$ about their median $\tilde t_0$, and the distance weight $W = \sum_k \cos\!\big(\pi \Delta_k / (3\Delta_c)\big)$. The node with the most picks, then the smallest $\sigma$, is a candidate event if it passes the thresholds: `min_p_picks`, `min_s_picks` and `min_picks`, $\sigma \le$ `max_time_spread` (REAL's `std0`), its azimuthal gap at most `gap`, and, for events with at most `rnps` times `min_picks` picks, $W \ge$ `rweig` times their number. The picks within $\pm$`drt`$\,w_P/2$ of its predicted P times then initiate no more searches.
 
-**Selection.** Of two candidates closer in time than `min_interevent_time` (at least `nrt`$\,w_S$), taken in time order, one is kept over the other when its $W$ is larger, or within 1 of the other's with a smaller $\sigma$. Each event then takes its picks again, within `rsel`$\,\sigma$ of the predictions; it is dropped if its shortest travel time (P scaled by 1.731 to S), times $v_{S0}$, is beyond `nxd`$\,\Delta_c$ (no limit by default), that is if its nearest station is too far; picks whose travel times (scaled so) lie beyond the median plus $0.75\,$`rsel` times their spread are removed, twice; a pick taken by two events goes to the later one if the earlier has the smaller $W$ and the pick's residual is below twice the later event's $\sigma$; and the thresholds are applied again.
+**Selection.** Of two candidates closer in time than `tint` (at least `nrt`$\,w_S$), taken in time order, one is kept over the other when its $W$ is larger, or within 1 of the other's with a smaller $\sigma$. Each event then takes its picks again, within `rsel`$\,\sigma$ of the predictions; it is dropped if its shortest travel time (P scaled by 1.731 to S), times $v_{S0}$, is beyond `nxd`$\,\Delta_c$ (no limit by default), that is if its nearest station is too far; picks whose travel times (scaled so) lie beyond the median plus $0.75\,$`rsel` times their spread are removed, twice; a pick taken by two events goes to the later one if the earlier has the smaller $W$ and the pick's residual is below twice the later event's $\sigma$; and the thresholds are applied again.
 
-**Relocation.** Each event is relocated by very fast simulated annealing [@ingber1989] in two stages of `sanum` trials: first the epicentre within two grid steps of the node, then the depth (0 to `max_depth`) and the origin time (within $w_P$). At trial $i$, with temperature $T_i = $ `sacoef`$^{\,i}$ and a uniform deviate $u$, each parameter moves from its best value so far by $T_i\,h\,y$, where $h$ is the half-width of its range (for the depth, the whole range) and
+**Relocation.** Each event is relocated by very fast simulated annealing [@ingber1989] in two stages of `SAnum` trials: first the epicentre within two grid steps of the node, then the depth (0 to `max_depth`) and the origin time (within $w_P$). At trial $i$, with temperature $T_i = $ `SAcoef`$^{\,i}$ and a uniform deviate $u$, each parameter moves from its best value so far by $T_i\,h\,y$, where $h$ is the half-width of its range (for the depth, the whole range) and
 
 $$
 y = \operatorname{sgn}\big(u - \tfrac12\big)\, T_i \Big[\big(1 + 1/T_i\big)^{|2u-1|} - 1\Big] \in [-1, 1]
@@ -38,13 +38,35 @@ $$
 
 is Ingber's generating distribution; a move outside the range is drawn again (up to 1000 times, then clamped). A trial is kept if it lowers the root-mean-square residual weighted by the distance weights.
 
+## Travel times of a layered model {#travel-times}
+
+REAL needs a table of travel times and, apart from it, average velocities `vp0` and `vs0`, from which its time windows follow. `associate` makes both from the velocity model:
+
+- **The table** is that of `seis.taup.travel_time_table`: first arrivals in a spherical Earth. Its nodes are at half the spacing of the sources tried, `horizontal_spacing` or `depth_spacing`, whichever is smaller; it goes down to `max_depth` and out to where no station can be farther from a source. Between the nodes REAL corrects the times by their slownesses.
+- **`vp0` and `vs0`** are the average velocities of a vertical ray from `max_depth` to sea level. They set only how wide the windows are: the lower they are, the wider.
+
+What the choice does was measured on two sets of PhaseNet picks, with the same table and a model of southern California (P velocities of 4700 m/s at the top and 6504 m/s at 20 km):
+
+| `vp0` (m/s), `vs0` in proportion | Ridgecrest, 70 minutes: events, of 34 catalogued | La Habra, 4 hours: events, of 61 catalogued |
+|---|---|---|
+| 6059, the vertical ray | 103, 26 | 107, 45 |
+| 6000 | 100, 26 | 108, 46 |
+| 6504, at `max_depth` | 108, 27 | 112, 48 |
+| 4700, at the top | 56, 19 | 86, 37 |
+
+Only the velocity at the top is a poor choice: its windows are a quarter wider.
+
+Distances are read at REAL's 111.19 km a degree, TauP's sphere has 111.195 km (a difference of 5 parts in 100,000). The vertical slownesses follow from the ray parameters and takeoff angles, $-p/\tan i$, as REAL's `taup_tt.py` computes them, and for vertical rays (distance 0, where $p = 0$) from the slowness $p/\sin i$ of the nearest ray from the same depth.
+
+What a model has above sea level is left out: the time from there to the stations is their elevation over `s_vp0` or `s_vs0`, as in REAL.
+
 ## How it was made
 
-The Rust crate `seis-real` translates `REAL.c`: the grid search, the selection and the relocation, in REAL's units and arithmetic order. The distance and azimuth were written from Bullen's formulas and the relocation's random numbers from Ingber's generating distribution, not from REAL's code. Nodes are scored and events collected and relocated in parallel, each event with its own random stream, so results are identical for any number of threads and on every run. `seis.associate.real` adds the three layers on seis's tables in SI units, `io` for REAL's files and `compat` for its command line.
+The Rust crate `seis-real` translates `REAL.c`: the grid search, the selection and the relocation, in REAL's units and arithmetic order. The distance and azimuth were written from Bullen's formulas and the relocation's random numbers from Ingber's generating distribution, not from REAL's code. Nodes are scored and events collected and relocated in parallel, each event with its own random stream, so results are identical for any number of threads and on every run. `seis.associate.real.associate` runs it on seis's pick tables in SI units, `io` reads and writes REAL's files, and `compat` takes its command line.
 
 ## Validation
 
-The original, built from `vendor/real`, is the differential oracle (`pytest --oracle` and `SEIS_ORACLE=1 cargo test`). With `legacy_real=True`, the association agrees with REAL's to the last printed digit (origin times within 0.0005 s, spreads within 0.00005 s, coordinates within 0.00005°, depths within 0.005 km, gaps within 0.005°): both compute the same double-precision operations in the same order, so only REAL's printing rounds. The same events with the same picks in the same order were found on:
+The original, built from `vendor/real`, is the differential oracle (`pytest --oracle` and `SEIS_ORACLE=1 cargo test`). `real.legacy.associate` agrees with REAL to the last printed digit (origin times within 0.0005 s, spreads within 0.00005 s, coordinates within 0.00005°, depths within 0.005 km, gaps within 0.005°): both compute the same double-precision operations in the same order, so only REAL's printing rounds. The same events with the same picks in the same order were found on:
 
 - REAL's demo day (central Italy, 2016-10-14, 60 stations, 85,289 STA/LTA picks): all 895 events of the day, and one-hour slices by default;
 - an hour of the demo's PhaseNet picks with LOC-FLOW's settings;
@@ -55,17 +77,18 @@ REAL seeds its relocation from the clock, so the refined locations are compared 
 
 ## Differences from the original
 
-- **Fixed accidents, reproduced by `legacy_real=True`.** Table rows are read by their coordinates; REAL's row index assumes rows from distance 0, while its own table script writes them from one step out, so REAL reads the node one step farther. The latest P pick initiates a search (REAL's loop stops before it). Windows are not clamped and scans miss no pick at a bound. The initiating pick is always used up. Among equal nodes the first is taken, and sorts carry every field of an event or pick. Picks are not skipped while others are deleted, and picks are compared by station and phase, not by the bytes after the end of their codes. An S pick at a station without a P pick is not bound to come after REAL's −100 s (its times start at midnight; seis's may be on any scale). The default cutoff within a table is its reach, not 0.05 degrees less (which leaves a table shorter than that no stations).
+- **Fixed accidents, reproduced by `real.legacy.associate`.** Table rows are read by their coordinates; REAL's row index assumes rows from distance 0, while its own table script writes them from one step out, so REAL reads the node one step farther. The latest P pick initiates a search (REAL's loop stops before it). Windows are not clamped and scans miss no pick at a bound. The initiating pick is always used up. Among equal nodes the first is taken, and sorts carry every field of an event or pick. Picks are not skipped while others are deleted, and picks are compared by station and phase, not by the bytes after the end of their codes. An S pick at a station without a P pick is not bound to come after REAL's −100 s (its times start at midnight; seis's may be on any scale). The default cutoff within a table is its reach, not 0.05 degrees less (which leaves a table shorter than that no stations).
 - **The relocation is reproducible** and its trial draws are bounded; REAL's is seeded from the clock inside a parallel loop and redraws without limit.
 - **No limits** of 500 stations, 20000 picks a station and phase, one month of picks or 20000 table lines; inputs are checked, with clear errors.
 - **Longitudes are wrapped** into [−180, 180), seis's convention, refined ones too (REAL wraps the grid node's by one turn into [−180, 180]).
-- **The stations' extent** (the default cutoff) takes the longitudes about their mean, so that a network across the antimeridian keeps its extent, and a cutoff given is used as given (REAL caps it at the extent; one beyond a table is refused). `legacy_real` keeps REAL's corners.
-- **Nodes without an arrival.** A table node may be NaN (TauP's mark of no arrival): stations whose nearest node it is have no predicted time there, and the relocation takes no trial where one of the event's picks has none. `legacy_real` and REAL's table file need every node.
-- **One origin per event**, the refined one; the grid node is in `associate_arrays` only. Its azimuthal gap is that of its own arrivals; REAL's gap, of the grid node's azimuths, is in `associate_tables` and `associate_arrays`.
+- **The stations' extent** (the default cutoff) takes the longitudes about their mean, so that a network across the antimeridian keeps its extent, and a cutoff given is used as given (REAL caps it at the extent). `real.legacy.associate` keeps REAL's corners.
+- **Nodes without an arrival.** Stations whose nearest node of the table has no arrival (TauP finds none) have no predicted time there, and the relocation takes no trial where one of the event's picks has none. `real.legacy.associate` and REAL's table file need every node.
+- **One origin per event**, the refined one. Its azimuthal gap is that of its own arrivals; REAL's is of the grid node's azimuths.
 - **No magnitudes** (REAL's preliminary ML from pick amplitudes): use `seis.source`. No resolution file.
 - **Absolute times and calendar dates**, where REAL writes day 32 past the end of a month.
-- **No `nxd` by default** (REAL's is 0.5, which `legacy_real` and `compat` keep). The limit holds the depth too, so on networks of 1 to 5 km radius it dropped 11 to 31 of 40 synthetic events at depths of 0.3 to 5 km; without it all are found, and no false ones. On networks of 10 to 80 km radius all 40 are found with and without it.
-- **Stations** are network and station codes, as REAL's; of the picks of its sensors within a window, the one of largest weight stays, whatever their order. REAL compares each pick only with the one before it, so that the most probable may go or a less probable one stay beside it. With equal weights both rules keep the same picks. The default `latitude_center` is the stations' mean latitude (REAL's is 0, which distorts the grid away from the equator).
+- **No smallest number of S picks**, and none of stations with both phases: REAL's `ns0` and `npsboth0` are 0 unless `min_s_picks` is given. LOC-FLOW's 2 and 2 find nothing in P picks alone.
+- **No `nxd` by default** (REAL's is 0.5, which `real.legacy.associate` and `compat` keep). The limit holds the depth too, so on networks of 1 to 5 km radius it dropped 11 to 31 of 40 synthetic events at depths of 0.3 to 5 km; without it all are found, and no false ones. On networks of 10 to 80 km radius all 40 are found with and without it.
+- **Stations** are network and station codes, as REAL's; of the picks of its sensors within a window, the one of largest weight stays, whatever their order. REAL compares each pick only with the one before it, so that the most probable may go or a less probable one stay beside it. With equal weights both rules keep the same picks. The grid is scaled at the stations' mean latitude (REAL's is 0, which distorts the grid away from the equator).
 
 The full list, with the original lines and the tests, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-real/PORTING.md).
 
@@ -75,7 +98,6 @@ REAL is © 2019 Miao Zhang, MIT licence. The port is distributed with seis under
 
 ## Limits
 
-- Layered velocity models need a travel-time table: `seis.taup.travel_time_table`'s, or REAL's own from its `taup_tt.py` read with `seis.associate.real.io.read_travel_time_table`. Tables have the columns of TauP's (`phase`, `depth`, `distance`, `time`, `ray_parameter` and the angles); a table without vertical slownesses gets them from its ray parameters and takeoff angles, $-p/\tan i$, as REAL's `taup_tt.py` computes them, and for vertical rays (distance 0, where $p = 0$) from the slowness $p/\sin i$ of the nearest ray with an arrival from the same depth. With TauP's ray parameters at the surface of its sphere, both are the slowness at the source scaled by $r/R$ (0.5% at 30 km). Distances are read at REAL's 111.19 km a degree, TauP's sphere has 111.195 km (a difference of 5 parts in 100,000).
 - The cost is the number of P picks times the grid nodes times the stations: keep `search_radius` near the station spacing and the grid coarse.
 
 ## References

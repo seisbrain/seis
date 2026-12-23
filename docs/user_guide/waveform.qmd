@@ -169,7 +169,7 @@ pd.DataFrame({
 })[1:].round(2)
 ```
 
-The stack goes straight into [`surface.measure_dispersion`](surface.qmd#measure-curves-from-noise). For [dv/v](dvv.qmd), make a stack for each period; `starttime` in the table is that of the first window in it:
+The stack goes straight into [`surface.measure_dispersion`](surface.qmd#measure-curves-from-noise). For [dv/v](dvv.qmd), make a stack for each period; `starttime` in the table is that of the first window in it. Stacks of a day can be stacked again to weeks, with whole multiples of a day as `length` and `step`:
 
 ```{python}
 pair = {"source_seed_id": "XX.A..HHZ", "seed_id": "XX.D..HHZ"}

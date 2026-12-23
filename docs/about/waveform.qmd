@@ -340,10 +340,10 @@ The dv/v methods were written in Rust from the papers. SeisDvv.jl fixed what the
 | Step | How |
 |---|---|
 | Windows | `chunk(align=True)` starts them at whole multiples of the distance between two, counted from 1970-01-01 (UTC); samples are not moved |
-| Rejection | the largest sample of a channel in a window, without the mean, against the median over its windows of their standard deviation. NoisePy [@jiang2020] takes the standard deviation of the whole file, which a large earthquake raises so much that a smaller one of the same day stays |
+| Rejection | the largest sample of a channel in a window, without the mean, against the median of the standard deviation over its windows, without those that are short or dead. NoisePy [@jiang2020] takes the standard deviation of the whole file, which a large earthquake raises so much that a smaller one of the same day stays |
 | Whitening | DASCore's `whiten`; each channel whose samples are not all finite, or all zero, is NaN by itself |
 | Largest lag | the lags beyond it are not computed: the transforms are shorter |
-| Stacks | sums in float64 of the pairs with the same two labels, over the windows in which both channels are finite |
+| Stacks | sums in float64 of the pairs with the same two labels, over the windows in which both channels are finite; distances along a fibre are the same within a millionth of their spacing. Labels that do not tell the channels apart are refused, and so is a stack that a new period would cut in two |
 
 : Ambient noise {tbl-colwidths="[16,84]"}
 

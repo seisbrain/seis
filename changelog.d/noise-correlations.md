@@ -5,7 +5,7 @@
     - `seis.waveform.reject_windows` leaves channels out of windows with earthquakes, glitches or too few samples.
     - `seis.Patch.whiten` and `seis.Spool.whiten` flatten the amplitude spectrum in a band.
     - `correlate(..., max_lag=60.0)` computes the lags up to 60 s only.
-    - `seis.waveform.stack` averages the correlations pair by pair, over all windows or for each period (`length`, `step`).
+    - `seis.waveform.stack` averages the correlations pair by pair, over all windows or for each period (`length`, `step`). Labels that do not tell the channels apart, as two of the code `HHZ`, are refused.
 
 ### Changed
 

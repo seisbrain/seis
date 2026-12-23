@@ -110,6 +110,36 @@ class TestRejectWindows:
             [True] * 3,
         ]
 
+    @pytest.mark.parametrize("value", [0.0, 0.1, 1e-9])
+    def test_constant_samples(self, value):
+        """Are a dead channel, also where their mean is off by rounding."""
+        dead = record(np.full(3000, value))
+        with pytest.warns(sw.ChannelSkippedWarning, match="^1 .* all the same"):
+            assert np.isnan(wf.reject_windows(dead).data).all()
+
+    def test_a_channel_that_is_left_alone(self):
+        """Has the usual level that it had among others."""
+        data = np.sin(np.arange(6000) * 0.1)
+        data[5200:5300] += 100 * np.sin(np.arange(100))
+        other = np.random.default_rng(0).normal(size=5000)
+        windows = seis.Spool([record(data), record(other, "B")])
+        windows = windows.chunk(time=100, align=True).concatenate(seed_id=None)
+        assert [patch.shape[0] for patch in windows] == [2, 2, 2, 2, 2, 1]
+        with pytest.warns(sw.ChannelSkippedWarning, match=r"^1 .* XX\.A\.\.HHZ at"):
+            out = wf.reject_windows(windows)
+        assert np.isnan(out[5].data).all()
+
+    def test_the_usual_level_is_of_whole_windows(self):
+        """Not of those whose gaps are zeros."""
+        data = np.random.default_rng(42).normal(size=10_000)
+        data.reshape(10, 1000)[:6, 50:] = 0
+        windows = seis.spool(record(data)).chunk(time=100)
+        with pytest.warns(sw.ChannelSkippedWarning) as said:
+            out = wf.reject_windows(windows, min_fraction=0.9)
+        (text,) = texts(said)
+        assert text.startswith("6 channel(s) left out of windows, for less than 0.9")
+        assert [np.isnan(p.data).all() for p in out] == [True] * 6 + [False] * 4
+
     @pytest.mark.parametrize("turned", [False, True])
     def test_a_fibre(self, turned):
         """One patch, cut or not, of whole numbers and in either order."""
@@ -248,24 +278,65 @@ class TestStack:
         assert dict(stack.attrs) == {
             k: v for k, v in spool[0].attrs.items() if k != "data_id"
         }
-        # (of a patch that was relabelled)
-        lags = [
+
+    def test_labels_that_name_no_channel(self):
+        """Two of one code, and numbers that are another station's in another
+        window, are refused: the pairs could not be told."""
+        windows = []
+        for k, stations in enumerate((["A", "B"], ["B", "A"])):
+            patch = seis.Patch.from_timeseries(
+                noise(1, "AB", seed=k)[0].data, start=START + k * HOUR, step=0.1
+            )
+            coords = {n: (patch.coords.dim_map[n], c) for n, c in patch.coords.items()}
+            coords |= {"station": ("channel", stations)}
+            windows.append(seis.Patch(patch.data, coords, patch.dims))
+        lags = seis.Spool(windows).correlate(channel=None)
+        with pytest.raises(
+            ValueError,
+            match=r"^correlations\[1\]: channel 0 .* got B.0 after A.0; .*ids",
+        ):
+            wf.stack(lags)
+        (stack,) = wf.stack(lags[0])
+        assert stack.get_array("station").to_pylist() == ["A", "B"]
+        coded = [
             seis.Patch(
                 p.data,
                 {n: (p.coords.dim_map[n], c) for n, c in p.coords.items()}
-                | {"seed_id": ["XX.A..HHZ", "XX.A..HHZ", "XX.B..HHZ"]},
+                | {"channel": ["HHZ", "HHZ"]},
                 p.dims,
+            ).correlate(channel=None)
+            for p in windows[:1] * 2
+        ]
+        for given in (coded, coded[0]):
+            with pytest.raises(
+                ValueError, match=r"^correlations\[0\]: .* HHZ twice; .* seed_id=None"
+            ):
+                wf.stack(given)
+
+    def test_parts_of_a_fibre(self):
+        """The distances of the sources are computed anew in each window, and
+        so are off by rounding: they are the same channels."""
+        data = np.random.default_rng(5).normal(size=(12, 2000))
+        fibre = seis.Patch.from_timeseries(
+            data, start=START, step=0.01, distance=np.arange(12) * 2.4
+        )
+        windows = seis.spool(fibre).chunk(time=10)
+        parts = [
+            window.select(distance=part, samples=True).correlate(
+                distance=None, max_lag=0.1
             )
-            for p in spool[:2]
+            for window, part in zip(windows, [(0, 8), (1, 12)], strict=True)
         ]
-        (stack,) = wf.stack(lags)
-        assert stack.get_array("seed_id").to_pylist() == ["XX.A..HHZ"] * 2 + [
-            "XX.B..HHZ"
-        ]
-        np.testing.assert_allclose(stack.data, (lags[0].data + lags[1].data) / 2)
-        lags = [lags[0], lags[1].select(seed_id=(0, 2), samples=True)]
-        with pytest.raises(ValueError, match=r"^correlations\[0\]: .* seed_id once"):
-            wf.stack(lags)
+        labels = [set(p.get_array("source_distance").tolist()) for p in parts]
+        assert len(labels[0] | labels[1]) > 12
+        (stack,) = wf.stack(parts)
+        assert stack.shape == (12, 21, 12)
+        first, count = parts[0].get_array("source_distance"), np.ones((12, 12))
+        np.testing.assert_array_equal(stack.get_array("source_distance")[:8], first)
+        count[1:8, 1:8], count[0, 8:], count[8:, 0] = 2, 0, 0
+        np.testing.assert_array_equal(stack.get_array("n_windows"), count)
+        want = (parts[0].data[1:, :, 1:] + parts[1].data[:7, :, :7]) / 2
+        np.testing.assert_allclose(stack.data[1:8, :, 1:8], want, atol=1e-12)
 
     @pytest.mark.parametrize(
         ("length", "step"), [(1, None), (2, None), (3, 1), (2, 3), (24, None)]
@@ -304,6 +375,58 @@ class TestStack:
         np.testing.assert_allclose(again.data, whole.data, atol=1e-5)
         for name in ("n_windows", "starttime", "endtime"):
             np.testing.assert_array_equal(again.get_array(name), whole.get_array(name))
+
+    def test_a_stack_in_two_periods(self, windows):
+        """Is refused: which of its windows are of which is not known."""
+        parts = wf.stack(windows, length=2 * 3600)
+        lasts = [part.get_array("last_starttime")[()] for part in parts]
+        assert lasts == [START + k * HOUR for k in (1, 3, 5, 6)]
+        with pytest.raises(
+            ValueError, match=r"^length: .* multiple .* got 10800 s"
+        ) as why:
+            wf.stack(parts, length=3 * 3600)
+        text = "correlations[1] of windows that start from 2024-01-01T02:00:00 to "
+        assert text + "2024-01-01T03:00:00" in str(why.value)
+        with pytest.raises(ValueError, match=r"^length: .* and step too"):
+            wf.stack(parts, length=4 * 3600, step=3600)
+        for part, whole in zip(
+            wf.stack(parts, length=4 * 3600, step=2 * 3600),
+            wf.stack(windows, length=4 * 3600, step=2 * 3600),
+            strict=True,
+        ):
+            np.testing.assert_allclose(part.data, whole.data, atol=1e-5)
+            for name in ("n_windows", "starttime", "endtime", "last_starttime"):
+                np.testing.assert_array_equal(
+                    part.get_array(name), whole.get_array(name)
+                )
+        # (windows that reach over the border are in the period they start in)
+        late = seis.Spool(noise(4, n=54_000)).correlate(seed_id=None, max_lag=1.0)
+        again = wf.stack(wf.stack(late, length=2 * 3600), length=4 * 3600)
+        assert [(p.get_array("n_windows") == 4).all() for p in again] == [True]
+
+    def test_a_turned_stack(self, windows):
+        """Keeps its weights and dates."""
+        turn = ("source_seed_id", "lag_time", "seed_id")
+        parts = [part.transpose(*turn) for part in wf.stack(windows, length=2 * 3600)]
+        (stack,), (whole,) = wf.stack(parts), wf.stack(windows)
+        assert stack.dims == turn
+        np.testing.assert_allclose(stack.data, whole.data.transpose(2, 1, 0), atol=1e-5)
+        for name in ("n_windows", "starttime", "endtime"):
+            np.testing.assert_array_equal(
+                stack.get_array(name), whole.get_array(name).T
+            )
+
+    def test_a_period_without_a_window(self):
+        """Is passed over when its stack is stacked by dates."""
+        windows = noise(3, "A")
+        windows[0] = changed(windows[0], lambda data: data.fill(np.nan))
+        lags = seis.Spool(windows).correlate(seed_id=None, max_lag=1.0)
+        parts = wf.stack(lags, length=3600)
+        assert [part.get_array("n_windows").item() for part in parts] == [0, 1, 1]
+        (stack,) = wf.stack(parts, length=3 * 3600)
+        (want,) = wf.stack(lags, length=3 * 3600)
+        np.testing.assert_allclose(stack.data, want.data)
+        assert stack.get_array("n_windows").item() == 2
 
     def test_no_dates(self):
         """Of records that have none, one stack alone."""

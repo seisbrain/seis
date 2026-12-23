@@ -11,7 +11,7 @@ Every program that takes a catalog reads its picks with the same rules, and says
 - **Weights:** differential times, of picks or of waveforms, are not made from picks of weight 0 (their arrival's `time_weight`), such as those a locator rejected.
 - **Uncertainties:** one at a confidence level is converted to a standard deviation before a program weights the pick with it.
 
-[Association](workflow.qmd#associate) takes every reading that is not rejected, as its picks have no events yet; its events then follow the rules above. The array interfaces (`locate_arrays` ...) use what they are given.
+[Association](workflow.qmd#associate) takes every reading that is not rejected, as its picks have no events yet; its events then follow the rules above. The array interfaces (`relocate_arrays` ...) use what they are given.
 
 The example picks with four problem picks added stand in for yours:
 

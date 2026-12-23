@@ -445,21 +445,13 @@ reference:
       desc: Probabilistic, non-linear location on travel-time grids.
       contents:
         - locate.nonlinloc.locate
-        - locate.nonlinloc.locate_arrays
+        - locate.nonlinloc.location_samples
         - locate.nonlinloc.travel_time_grids
-        - locate.nonlinloc.travel_time_angle_grids
-        - locate.nonlinloc.pdf_grid
-        - locate.nonlinloc.DEFAULTS
-        - locate.nonlinloc.LIMITS
-        - locate.nonlinloc.REASONS
-        - locate.nonlinloc.STATUS
-        - locate.nonlinloc.DROP_REASONS
-        - locate.nonlinloc.IGNORE_REASONS
+        - locate.nonlinloc.SETTINGS
     - subtitle: NonLinLoc files
-      desc: The *_inputs readers give the arguments of locate_arrays; the other readers give one file as written.
+      desc: read_inputs gives the inputs of locate; the other readers give one file as written.
       contents:
-        - locate.nonlinloc.io.read_control_inputs
-        - locate.nonlinloc.io.read_obs_inputs
+        - locate.nonlinloc.io.read_inputs
         - locate.nonlinloc.io.read_control
         - locate.nonlinloc.io.read_obs
         - locate.nonlinloc.io.read_hyp

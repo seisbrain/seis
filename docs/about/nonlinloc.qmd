@@ -17,7 +17,7 @@ $$
 \sigma(\mathbf{x}) \propto \rho(\mathbf{x}) \, L(\mathbf{x}) ,
 $$
 
-where $\mathbf{x} = (x, y, z)$ is the hypocentre (m, rectangular frame of the projection, depth below sea level), $\rho(\mathbf{x})$ the prior density (uniform over the search grid: seis has no priors) and $L(\mathbf{x})$ the likelihood of `method`. A point where a used pick has no travel time has zero probability. Below, $t_k$ is the arrival time (s) of pick $k$, after its `delays` correction, $T_k(\mathbf{x})$ its travel time (s) from the grid of its station and phase, $\sigma_{t,k}$ its pick error (s) and $p_k$ its prior weight (1 unless `use_prior_weights` with `weight`). Only picks with a travel time count. A pick without absolute timing (instrument starting with `*`) is left out of the `GAU_ANALYTIC` sums; in the EDT sum it is paired with the picks listed after it only if they share its station and instrument, but, as in NLLoc, a pick with absolute timing listed before it is paired with it whatever its station.
+where $\mathbf{x} = (x, y, z)$ is the hypocentre (m, rectangular frame of the projection, depth below sea level), $\rho(\mathbf{x})$ the prior density (uniform over the search grid: seis has no priors) and $L(\mathbf{x})$ the likelihood of `method`. A point where a used pick has no travel time has zero probability. Below, $t_k$ is the arrival time (s) of pick $k$, after its `delays` correction, $T_k(\mathbf{x})$ its travel time (s) from the grid of its station and phase, $\sigma_{t,k}$ its pick error (s) and $p_k$ its prior weight (1: seis gives every pick the same). Only picks with a travel time count. A pick without absolute timing (instrument starting with `*`) is left out of the `GAU_ANALYTIC` sums; in the EDT sum it is paired with the picks listed after it only if they share its station and instrument, but, as in NLLoc, a pick with absolute timing listed before it is paired with it whatever its station.
 
 The travel-time (model) errors are correlated between stations as Gaussian in their distance [@tarantola1982; @lomax2000]:
 
@@ -25,7 +25,7 @@ $$
 (\mathbf{C}_T)_{kl} = \sigma_T^2 \exp\!\left( -\frac{d_{kl}^2}{2\lambda^2} \right), \qquad K_{kl} = \exp\!\left( -\frac{d_{kl}^2}{2\lambda^2} \right),
 $$
 
-for picks $k$, $l$ of the same phase (0 otherwise), where $\sigma_T$ is `sigma_time` (s), $d_{kl}$ the distance (m) between their stations and $\lambda$ the `correlation_length` (m; 0 turns the correlation off, leaving $(\mathbf{C}_T)_{kk} = \sigma_T^2$).
+for picks $k$, $l$ of the same phase (0 otherwise), where $\sigma_T$ is `sigma_time` (s), $d_{kl}$ the distance (m) between their stations and $\lambda$ the `corr_len` (m; 0 turns the correlation off, leaving $(\mathbf{C}_T)_{kk} = \sigma_T^2$).
 
 `GAU_ANALYTIC` is the L2 likelihood with the origin time eliminated analytically [@tarantola1982; @lomax2000]:
 
@@ -41,7 +41,7 @@ $$
 \ln L(\mathbf{x}) = N \ln \sum_{a<b} P_{ab}, \qquad P_{ab} = \frac{\sqrt{p_a p_b} \, (1 - K_{ab})}{\sqrt{\sigma_a^2 + \sigma_b^2}} \exp\!\left( -\frac{\left\{ [t_a - t_b] - [T_a(\mathbf{x}) - T_b(\mathbf{x})] \right\}^2}{2 (\sigma_a^2 + \sigma_b^2)} \right),
 $$
 
-where the sum runs once over each pair of picks (floored at $10^{-20}$), $N$ is the number of picks and $\sigma_a^2 = \sigma_{t,a}^2 + \sigma_T^2$, or with `gau2` = $(f, \sigma_{\min}, \sigma_{\max})$ (`LOCGAU2`, the default) $\sigma_a^2 = \sigma_{t,a}^2 + \min(\max(f\,T_a(\mathbf{x}), \sigma_{\min}), \sigma_{\max})^2$, which replaces $\sigma_T$. The factor 1/2 in the exponent, the pair sum taken once and the correlation factor $1 - K_{ab}$ are the program's (`CalcSolutionQuality_EDT`); the published form has $\sigma_a^2 + \sigma_b^2$ without the 1/2 [@lomax2009].
+where the sum runs once over each pair of picks (floored at $10^{-20}$), $N$ is the number of picks and $\sigma_a^2 = \sigma_{t,a}^2 + \sigma_T^2$, or with `model_uncertainty` = $(f, \sigma_{\min}, \sigma_{\max})$ (`LOCGAU2`, the default) $\sigma_a^2 = \sigma_{t,a}^2 + \min(\max(f\,T_a(\mathbf{x}), \sigma_{\min}), \sigma_{\max})^2$, which replaces $\sigma_T$. The factor 1/2 in the exponent, the pair sum taken once and the correlation factor $1 - K_{ab}$ are the program's (`CalcSolutionQuality_EDT`); the published form has $\sigma_a^2 + \sigma_b^2$ without the 1/2 [@lomax2009].
 
 For `EDT_OT_WT` and `EDT_OT_WT_ML` the EDT likelihood is down-weighted where the origin times implied by the picks disagree:
 
@@ -57,27 +57,27 @@ $$
 
 searched from the best single-pick origin time in steps of 1/100 of the RMS $\sigma_a$ each way, stopping where $L(t_0)$ first decreases or at 3 times that RMS (a local maximum). The spread of the single-pick origin times about it is $\operatorname{var}(t_0) = \sum_a (Q_a/\sigma_a)(t_a - T_a - \hat t_0)^2 / \sum_a (Q_a/\sigma_a)$. For the EDT methods `rms` is its square root, as NLLoc reports: the RMS of the residuals $r_a = t_a - \hat t_0 - T_a(\mathbf{x})$ weighted by $Q_a/\sigma_a$, not by the arrival weights $w_a \propto \sum_{b \ne a} P_{ab}$ (scaled to sum to $N$).
 
-The oct-tree search (`search="octree"`) evaluates $\sigma$ at the centres of a coarse grid of cells, then repeatedly divides into 8 the leaf cell $i$ of highest probability
+The oct-tree search evaluates $\sigma$ at the centres of a coarse grid of cells, then repeatedly divides into 8 the leaf cell $i$ of highest probability
 
 $$
 P_i = V_i \, \sigma(\mathbf{x}_i)
 $$
 
-(with its neighbours of at least its size), where $V_i$ is the cell volume (m³) and $\mathbf{x}_i$ its centre [@lomax2009]. The pdf (`keep_pdf`) is normalised to unit integral over the leaves (oct-tree) or grid nodes (grid search, cells of volume $\Delta V$). The scatter samples are drawn cell by cell, $N_s P_i / \sum_j P_j$ per cell (the fraction by a random draw), uniformly within the cell, $N_s$ being `n_samples`. NonLinLoc's Metropolis-Gibbs sampler (`LOCSEARCH MET`) is not ported.
+(with its neighbours of at least its size), where $V_i$ is the cell volume (m³) and $\mathbf{x}_i$ its centre [@lomax2009]. The pdf is normalised to unit integral over the leaves. The scatter samples are drawn cell by cell, $N_s P_i / \sum_j P_j$ per cell (the fraction by a random draw), uniformly within the cell, $N_s$ being `num_scatter`; `location_samples()` gives them. NonLinLoc's grid search (`LOCSEARCH GRID`) is only in the crate, whose tests take it as the truth of the oct-tree, and its Metropolis-Gibbs sampler (`LOCSEARCH MET`) is not ported.
 
-The expectation and covariance (`expectation`, `covariance`) are those of the $N$ samples $\mathbf{x}_n$ (oct-tree) or of the gridded pdf (grid search) [@lomax2000]:
+The expectation and covariance are those of the $N$ samples $\mathbf{x}_n$ [@lomax2000]:
 
 $$
-E(\mathbf{x}) = \frac{1}{N} \sum_n \mathbf{x}_n \quad\text{or}\quad \Delta V \sum_n \sigma(\mathbf{x}_n) \, \mathbf{x}_n , \qquad \mathbf{C} = E\!\left[ (\mathbf{x} - E(\mathbf{x})) (\mathbf{x} - E(\mathbf{x}))^T \right].
+E(\mathbf{x}) = \frac{1}{N} \sum_n \mathbf{x}_n , \qquad \mathbf{C} = E\!\left[ (\mathbf{x} - E(\mathbf{x})) (\mathbf{x} - E(\mathbf{x}))^T \right].
 $$
 
-Without scatter samples the oct-tree moments are integrated over the leaves, each a uniform cell. The 68% confidence ellipsoid (`ellipsoid`) has the eigenvectors of $\mathbf{C}$ as axes and semi-axes $\sqrt{\Delta\chi^2 \lambda_i}$, with $\lambda_i$ the eigenvalues (m²) and $\Delta\chi^2 = 3.53$ (3 degrees of freedom); the horizontal ellipse (`ellipse`) is that of the horizontal $2 \times 2$ block with $\Delta\chi^2 = 2.30$.
+Without samples (`num_scatter` 0) the moments are integrated over the leaves, each a uniform cell. The 68% confidence ellipsoid (`ellipsoid`) has the eigenvectors of $\mathbf{C}$ as axes and semi-axes $\sqrt{\Delta\chi^2 \lambda_i}$, with $\lambda_i$ the eigenvalues (m²) and $\Delta\chi^2 = 3.53$ (3 degrees of freedom); the horizontal ellipse (`ellipse`) is that of the horizontal $2 \times 2$ block with $\Delta\chi^2 = 2.30$.
 
-Where seis departs from NLLoc in these steps (maximum-likelihood grid node, `prob_max`, statistics without scatter, cells without travel times): [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-nonlinloc/PORTING.md#deliberate-differences).
+Where seis departs from NLLoc in these steps (largest probability, statistics without scatter, cells without travel times): [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-nonlinloc/PORTING.md#deliberate-differences).
 
 ## How it was made
 
-`seis.locate.nonlinloc` is a Rust port of NonLinLoc's C source, computed in double precision, with a Python API on catalogs, tables and arrays. It has two travel-time solvers:
+`seis.locate.nonlinloc` is a Rust port of NonLinLoc's C source, computed in double precision, with a Python API on catalogs and tables. It has two travel-time solvers:
 
 - `"plfd"` (the default) implements the Podvin-Lecomte method of Time_3d, Grid2Time's solver, written from the paper and from reading Time_3d without translating it.
 - `"fmm"` is an independent fast-marching solver [@sethian1996] with the source singularity factored out [@fomel2009; @treister2016].
@@ -101,16 +101,16 @@ The compiled Vel2Grid, Grid2Time and NLLoc are the reference: the same models, s
 
 - **Travel times** match Grid2Time to 1.0% with `"plfd"`, or 1.4% with `"fmm"` (see above).
 - **Picks at the same time** (times rounded to 0.1 s, for example), of those used, are taken by station and phase; of repeated picks of a station and phase the first listed counts. NLLoc keeps the order of the observation file, and exchanging two lines can then move an event located with `EDT_OT_WT`, by 130 m in depth in one made-up case.
-- **Random draws:** one stream per event (from `seed` and the event's picks, not its resource id), so the same on every run and independent of threads and other events.
+- **Random draws:** one stream per event (from `random_seed` and the event's picks, not its resource id), so the same on every run and independent of threads and other events.
 - **NaN** for missing values; failures reported per event and station, not fatal.
-- **Search-grid edge:** a located event whose maximum likelihood is on the search grid's edge gives a `SearchEdgeWarning`. NLLoc's oct-tree rejects a maximum likelihood on a side or the bottom but not the top, and the grid search rejects none.
+- **Search-grid edge:** a located event whose maximum likelihood is at a side or the bottom of the search volume gives a `SearchEdgeWarning`. As in NLLoc, one on the side itself or the bottom is rejected, one at the top is not.
 - **Events outside the grid:** NLLoc rejects them or places them inside with small uncertainties, and so does seis: of 20 made-up events some 100 km from the network's centre, NLLoc placed 11, a median of 39 km wrong, and seis 10, 41 km wrong, both with a semi-major axis of 7 km. The warning of a rejection names the side of the grid; a `SearchEdgeWarning` names events of which the expectation is within one standard deviation of a side or the bottom; and a `PoorFitWarning` those whose RMS is over 3 times the root mean square of their pick and model errors.
 - **Control files:** text after a statement's values must be a `#` comment (NLLoc ignores any); an `INCLUDE` inside an included file raises (NLLoc loses the rest of the outer control file).
-- **No fixed array limits**; sizes are capped in `seis.locate.nonlinloc.LIMITS` (`max_grid_nodes`, `max_search_nodes`, `max_octree_nodes`, `max_scatter`, `max_picks`, `max_events`), and several undefined or looping cases are fixed.
+- **No fixed array limits:** sizes beyond what a computer holds are errors, and several undefined or looping cases are fixed.
 - **Projections:** `TRANS_MERC` uses Krüger's series, exact where the original's series drifts (3 mm at 500 000 m, 0.4 m at 1 000 000 m) and has a domain; degenerate `LAMBERT` cones are refused.
-- **Station delays:** `locate` takes `delays` by station code or `NET.STA`, as Hypoinverse's, and gives each the station's every grid label; a delay naming no station (in `locate_arrays`, no pick's or grid's label) raises `ValueError`, where `LOCDELAY` is ignored without a word.
+- **Station delays:** `locate` takes `delays` by station code or `NET.STA`, as Hypoinverse's, and gives each the station's every grid label; a delay naming no station raises `ValueError`, where `LOCDELAY` is ignored without a word.
 - **Catalogs:** arrivals keep the ray's take-off azimuth as seis's `takeoff_azimuth` (ObsPy `arrival.extra`), next to QuakeML's station `azimuth`; one-sigma uncertainties are recorded at confidence level 68.27, and so are the horizontal ellipse and the ellipsoid, whose levels are their coverage in two and three dimensions (NLLoc's Δχ² of 2.30 and 3.53 hold 68.34 % and 68.31 %).
-- **`legacy_nonlinloc=True`** restores five original behaviors: the minimum-misfit grid-search node, station counts and distances, the QuakeML ellipsoid rotation, the Vp/Vs estimate, and the original `prob_max` (unnormalized for the oct-tree, re-evaluated at the hypocenter for the grid search).
+- **`nll.legacy.locate`** restores four original behaviors: station counts and distances, the QuakeML ellipsoid rotation, the Vp/Vs estimate, and the largest probability, which is not normalized.
 
 Each difference, with the original routine and the test that shows it: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-nonlinloc/PORTING.md#deliberate-differences).
 
@@ -118,11 +118,11 @@ Each difference, with the original routine and the test that shows it: [PORTING.
 
 With a positive `LOCMETH` Vp/Vs ratio (`vp_vs_ratio`), S travel times are the P grids' times times the ratio, so P grids suffice (as with `GTFILES ... P`). Given S grids as well, an S pick takes the ratio only when the first earlier P pick of its station in the event is used, as in NLLoc (a later P pick does not count, even when the first has zero weight); otherwise it takes its station's S grid, and the P grid times the ratio only when there is no S grid. So with S grids for every station, an unpaired S pick is located on the S grid, not on the scaled P times.
 
-## Control statements and keywords
+## Control statements, options and settings
 
-The keywords of `locate` and `travel_time_grids` and the NonLinLoc statements they replace. The statements take km, the keywords m.
+The options and settings of `locate` and `travel_time_grids` and the NonLinLoc statements they replace. The statements take km, the options m.
 
-| Keyword | NonLinLoc statement |
+| Option or setting | NonLinLoc statement |
 |---|---|
 | `velocity_model` | `LAYER`, model grid |
 | `grids` | Grid2Time output |
@@ -134,28 +134,26 @@ The keywords of `locate` and `travel_time_grids` and the NonLinLoc statements th
 | `max_depth` | `LOCGRID` `z_num` (`locate`), `VGGRID` `z_num` (`travel_time_grids`) |
 | `pick_uncertainty` | `NLLOC_OBS` `ErrMag` |
 | `solver` | `GT_PLFD` |
-| `search` | `LOCSEARCH OCT`/`GRID` |
-| `octree` | `LOCSEARCH OCT` |
-| `n_samples` | `LOCSEARCH` `num_scatter` |
+| `init_num_cells`, `min_node_size`, `max_num_nodes`, `num_scatter`, `stop_on_min_node_size` | `LOCSEARCH OCT` |
 | `method` | `LOCMETH` method |
-| `sigma_time`, `correlation_length` | `LOCGAU` `SigmaT`, `CorrLen` |
-| `gau2` | `LOCGAU2`, which replaces `SigmaT` in the EDT methods; seis refuses `sigma_time` given beside it, and `nll.io.read_control_inputs` leaves it out |
-| `min_picks`, `max_picks`, `min_s_picks` | `LOCMETH` `minNumberPhases`, `maxNumberPhases`, `minNumberSphases` |
+| `sigma_time`, `corr_len` | `LOCGAU` `SigmaT`, `CorrLen` |
+| `model_uncertainty` | `LOCGAU2`, which replaces `SigmaT` in the EDT methods; seis refuses `sigma_time` given beside it, and `nll.io.read_inputs` leaves it out |
+| `min_picks`, `max_num_phases`, `min_num_s_phases` | `LOCMETH` `minNumberPhases`, `maxNumberPhases`, `minNumberSphases` |
 | `vp_vs_ratio` | `LOCMETH` `VpVsRatio` |
-| `max_station_grid_distance`, `min_station_grid_distance` | `LOCMETH` `maxDistStaGrid`, `minDistStaGrid` |
-| `duplicates` (`locate_arrays`) | `LOCMETH` `iRejectDuplicateArrivals` |
-| `angles` | `LOCANGLES` |
+| `max_dist_sta_grid`, `min_dist_sta_grid` | `LOCMETH` `maxDistStaGrid`, `minDistStaGrid` |
+| `angles` | `GTMODE` `ANGLES_YES` |
 | `phase_ids` | `LOCPHASEID` |
 | `delays` | `LOCDELAY` |
-| `exclude` | `LOCEXCLUDE` |
-| `seed` | `CONTROL` seed |
+| `random_seed` | `CONTROL` seed |
 | `phases` | `VGTYPE` |
 | `max_distance` | `VGGRID` `y_num` (400000 m at 1000 m spacing: 401 nodes, as `VGGRID 2 401`) |
-| `top` | `VGGRID` `z_orig` |
-| `mode` | `GTMODE` `GRID2D`/`GRID3D` (`travel_time_angle_grids`: `ANGLES_YES`) |
+| `min_depth` | `VGGRID` `z_orig` |
+| `grid_mode` | `GTMODE` `GRID2D`/`GRID3D` |
 | `labels` | `GTSRCE` |
 | `directory` | `GTFILES` |
-| `max_memory`, `legacy_nonlinloc` | none |
+| `max_memory` | none |
+
+A catalog has a pick of a station and phase once, so there is nothing to choose for `iRejectDuplicateArrivals`, and a pick that `LOCEXCLUDE` leaves out is a rejected one there.
 
 ## Licence and attribution
 
@@ -163,6 +161,6 @@ NonLinLoc is copyright Anthony Lomax (ALomax Scientific) and contributors and di
 
 ## Limits
 
-Not included: NonLinLoc's other programs (Grid2GMT, Vel2Grid3D (3D models come as model grids instead), PhsAssoc, SSST, NLDiffLoc, format converters and grid utilities); `LOCSEARCH MET` and the `LOCMETH` methods other than `EDT`, `EDT_OT_WT`, `EDT_OT_WT_ML` and `GAU_ANALYTIC`; priors, station weighting, elevation corrections, topography, magnitudes; the `GLOBAL` projection; observation formats other than `NLLOC_OBS`; velocity formats other than `LAYER` and model grids. Full list: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-nonlinloc/PORTING.md#scope).
+Not included: NonLinLoc's other programs (Grid2GMT, Vel2Grid3D (3D models come as model grids instead), PhsAssoc, SSST, NLDiffLoc, format converters and grid utilities); `LOCSEARCH MET` and `GRID` and the `LOCMETH` methods other than `EDT`, `EDT_OT_WT`, `EDT_OT_WT_ML` and `GAU_ANALYTIC`; priors, station weighting, elevation corrections, topography, magnitudes; the `GLOBAL` projection; observation formats other than `NLLOC_OBS`; velocity formats other than `LAYER` and model grids. Full list: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-nonlinloc/PORTING.md#scope).
 
 ## References

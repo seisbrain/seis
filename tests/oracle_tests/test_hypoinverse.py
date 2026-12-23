@@ -15,7 +15,9 @@ bounded instead of compared.
 from __future__ import annotations
 
 import math
+import re
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -23,8 +25,9 @@ import pytest
 from obspy.geodetics import gps2dist_azimuth
 from shared import make_synthetic, requires_reference
 
-from seis.core import to_obspy, velocity
-from seis.locate.hypoinverse import legacy, locate, origin_table
+from seis.core import channel_table, to_obspy, velocity
+from seis.locate.hypoinverse import io, legacy, locate, origin_table
+from seis.test.reference._programs import run_program
 from seis.test.reference.hypoinverse import locate as reference
 
 pytestmark = requires_reference("hyp2000")
@@ -615,3 +618,34 @@ def test_reference_refuses_what_the_original_cannot_run(dataset):
     model = velocity.layered_model(depth, 5000.0 + depth / 10, 2900.0 + depth / 20)
     with pytest.raises(ValueError, match="at most 20 CRH layers"):
         reference(dataset.catalog, dataset.inventory, model)
+
+
+def test_the_original_locates_from_the_exported_files(dataset, tmp_path):
+    """Hypoinverse, run on the files of the writers with the commands of the
+    guide, gives the locations of `legacy.locate`."""
+    io.write_stations(dataset.inventory, tmp_path / "my.sta")
+    io.write_archive(dataset.catalog, dataset.inventory, tmp_path / "my.phs")
+    for wave in "PS":
+        io.write_crh(dataset.model, tmp_path / f"my_{wave}.crh", wave=wave)
+    guide = Path(__file__).parents[2] / "docs" / "user_guide" / "hypoinverse.qmd"
+    commands = re.search(r"```text\n(200 T.*?)```", guide.read_text("utf-8"), re.S)[1]
+    (tmp_path / "my.hyp").write_text(commands)
+    run_program("hyp2000", cwd=tmp_path, stdin="@my.hyp\n", timeout=120)
+    theirs = io.read_archive(tmp_path / "my.arc")
+    ours = origin_table(
+        legacy.locate(dataset.catalog, dataset.inventory, dataset.model)
+    )
+    assert theirs["header_event_id"].tolist() == list(range(1, 13))
+    for name, atol in (("latitude", 5e-4), ("longitude", 6e-4)):
+        np.testing.assert_allclose(theirs[f"header_{name}"], ours[name], atol=atol)
+    np.testing.assert_allclose(theirs["header_depth"], ours["model_depth"], atol=100.0)
+    # With GEO T the file's depths are below sea level, not below the model.
+    for geo, kind in (("F", "M"), ("T", "G")):
+        high = channel_table(dataset.inventory).assign(elevation=700.0)
+        io.write_stations(high, tmp_path / "my.sta")
+        (tmp_path / "my.hyp").write_text(f"GEO {geo} -120\n{commands}")
+        run_program("hyp2000", cwd=tmp_path, stdin="@my.hyp\n", timeout=120)
+        theirs = io.read_archive(tmp_path / "my.arc")
+        assert set(theirs["header_depth_type"]) == {kind}
+        read = io.read_inputs(tmp_path / "my.sta", tmp_path / "my.arc")[0].origins
+        np.testing.assert_allclose(read["depth"], theirs["header_geoid_depth"], atol=11)

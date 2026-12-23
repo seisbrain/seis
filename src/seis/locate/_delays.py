@@ -18,6 +18,8 @@ import pandas as pd
 from seis.core._checks import floats, require_columns
 
 _COLUMNS = {"p_delay": "P", "s_delay": "S"}
+#: What else the table of `seis.locate.invert_velocity_model()` has.
+_UNREAD = ("p_delay_uncertainty", "s_delay_uncertainty")
 
 
 def check_delays(
@@ -29,10 +31,16 @@ def check_delays(
     station code or ``NET.STA``, a phase of ``phases`` (any phase code
     when None), a finite delay at most ``max_delay`` in size, and each
     station and phase once. A table has a row per station: ``network``,
-    ``station``, ``p_delay`` and ``s_delay`` (missing for none).
+    ``station``, ``p_delay`` and ``s_delay`` (missing for none), and no other
+    column but the uncertainties of `seis.locate.invert_velocity_model()`.
     """
     if isinstance(delays, pd.DataFrame):
-        require_columns(delays, ("network", "station", *_COLUMNS), "delays")
+        known = ("network", "station", *_COLUMNS)
+        require_columns(delays, known, "delays")
+        if unknown := [c for c in delays if c not in (*known, *_UNREAD)]:
+            raise ValueError(
+                f"delays: unknown column(s) {unknown}; there are {', '.join(known)}"
+            )
         names = delays["network"] + "." + delays["station"]
         delays = [
             (name, phase, delay)

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import functools
+import inspect
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -16,7 +18,6 @@ from seis.core._params import Defaults, check_settings
 from seis.core.stations import StationsLike
 from seis.core.velocity import _check_metres, is_layered, require_1d
 from seis.locate.hypoinverse import _catalog
-from seis.locate.hypoinverse._catalog import STATUS
 from seis.warnings import PickSkippedWarning
 
 CrustModel = _hyp.CrustModel
@@ -50,6 +51,32 @@ says what each one does.
 """
 
 
+def names_settings[**P, R](function: Callable[P, R]) -> Callable[P, R]:
+    """``function``, whose error for a setting given as a keyword says that it
+    goes in ``settings``."""
+    options = inspect.signature(function).parameters
+
+    @functools.wraps(function)
+    def call(*args: P.args, **kwargs: P.kwargs) -> R:
+        for name in kwargs:
+            if name in SETTINGS and name not in options:
+                raise TypeError(f"{name}: is a setting, settings={{{name!r}: ...}}")
+        return function(*args, **kwargs)
+
+    return call
+
+
+def _wrong_pair(name: str, model) -> TypeError:
+    """The error for a ``model`` that is none of those that go together."""
+    return TypeError(
+        f"{name}: got {type(model).__name__}. There are a table "
+        "(seis.core.velocity.layered_model) or a file of one, which have the S "
+        "velocities; a CRH file with vp_vs_ratio or a CRH file as "
+        "s_velocity_model; and a CrustModel with vp_vs_ratio or a CrustModel as "
+        "s_velocity_model"
+    )
+
+
 def _models(velocity_model, s_velocity_model, vp_vs_ratio):
     """
     The velocity model, a table or a `CrustModel`, and the binding's keywords
@@ -57,7 +84,13 @@ def _models(velocity_model, s_velocity_model, vp_vs_ratio):
     own). A CRH file takes ``vp_vs_ratio`` or ``s_velocity_model``, a second
     file, and is a table then.
     """
+    given = {"velocity_model": velocity_model, "s_velocity_model": s_velocity_model}
+    for model in given.values():
+        if not isinstance(model, str | os.PathLike):
+            require_1d(model, "Hypoinverse", _catalog.THREE_D_ALTERNATIVE)
     if isinstance(velocity_model, str | os.PathLike):
+        if not isinstance(s_velocity_model, str | os.PathLike | None):
+            raise _wrong_pair("s_velocity_model", s_velocity_model)
         options = {"vp_vs_ratio": vp_vs_ratio, "s_source": s_velocity_model}
         velocity_model = sio.as_velocity_model(
             velocity_model,
@@ -66,10 +99,9 @@ def _models(velocity_model, s_velocity_model, vp_vs_ratio):
             **{k: v for k, v in options.items() if v is not None},
         )
         vp_vs_ratio = s_velocity_model = None
-    require_1d(velocity_model, "Hypoinverse", _catalog.THREE_D_ALTERNATIVE)
-    given = (vp_vs_ratio is not None) + (s_velocity_model is not None)
+    n_given = (vp_vs_ratio is not None) + (s_velocity_model is not None)
     if is_layered(velocity_model):
-        if given:
+        if n_given:
             raise ValueError(
                 "velocity_model: a table has its own S velocities: give no "
                 "vp_vs_ratio or s_velocity_model"
@@ -80,14 +112,10 @@ def _models(velocity_model, s_velocity_model, vp_vs_ratio):
         models["s_velocity_model"] = s_velocity_model
     for name, model in models.items():
         if not isinstance(model, CrustModel):
-            raise TypeError(
-                f"{name}: must be a table (seis.core.velocity.layered_model), a file "
-                "or a seis.locate.hypoinverse.CrustModel, the S velocities of the "
-                f"same kind as those of P, got {type(model).__name__}"
-            )
+            raise _wrong_pair(name, model)
         # (of any kind, in m/s and not km/s)
         _check_metres(np.array([model._fastest]), name)
-    if given != 1:
+    if n_given != 1:
         raise ValueError(
             "velocity_model: a CrustModel has the P velocities alone: give either "
             "vp_vs_ratio or s_velocity_model"
@@ -97,6 +125,7 @@ def _models(velocity_model, s_velocity_model, vp_vs_ratio):
     return velocity_model, {"vp_vs_ratio": vp_vs_ratio}
 
 
+@names_settings
 def locate(
     catalog,
     stations: StationsLike,
@@ -141,8 +170,9 @@ def locate(
     delays : sequence of (str, str, float) or pandas.DataFrame, optional
         [Station delays](../user-guide/hypoinverse.qmd#station-residuals)
         ``(station, phase, delay)`` in s, added to the travel times, or the
-        table of `seis.locate.invert_velocity_model()`. The station is a code,
-        or ``NET.STA`` where two networks use it.
+        table of `seis.locate.invert_velocity_model()` or of
+        `seis.locate.hypoinverse.io.read_inputs()`. The station is a code, or
+        ``NET.STA`` where two networks use it.
     start_from : str, default "catalog"
         ``"catalog"``: each event starts at the epicentre and time of its
         preferred origin (else its last one). ``"station"``: below the station
@@ -154,16 +184,18 @@ def locate(
         or one above the model.
     fix_depth : bool, default False
         Hold the depths where they start, an origin above the top of the model
-        at the top.
+        at the top. An event without a depth is not located.
     min_picks : int, default 4
-        Fewest picks with some weight that locate an event, 4 or more.
+        Fewest picks that locate an event, 4 or more. Those count that keep a
+        weight above 0.1, where the mean weight of the picks is 1.
     reading_error : float, default 0.1
         Error of the picks (s), from which the uncertainties are computed. The
         uncertainties of the picks themselves only weight them.
     full_weight_distance : float, default 50000.0
-        Stations count fully up to this distance (m), less and less beyond it,
-        and not at all from three times it. Where the second closest station
-        is farther, its distance takes the place of this one.
+        Least scale distance of the distance weights (m): this one, or that of
+        the second closest station where it is farther. With the default
+        ``disw1`` and ``disw2`` stations count fully up to it, less and less
+        beyond it, and not at all from three times it.
     settings : dict, optional
         Hypoinverse's other parameters by its own names, only those you
         change, such as ``{"dxfix": 10000.0}``: see `SETTINGS`.
@@ -174,7 +206,8 @@ def locate(
         The catalog, of the kind given. Each located event has a new preferred
         origin (depth in m below sea level) with its uncertainties, RMS
         residual and gap, and arrivals with the residual and weight of each
-        pick. The others keep their origins, and a warning names them.
+        pick. The others keep their origins; a warning names them and a comment
+        of the event says why.
         `origin_table()` has Hypoinverse's own values besides.
 
     Examples
@@ -211,10 +244,7 @@ def _locate(
 ):
     """`locate()`, or with ``legacy`` that of `seis.locate.hypoinverse.legacy`."""
     T.check_input(catalog)
-    if start_from not in ("catalog", "station"):
-        raise ValueError(
-            f"start_from: must be 'catalog' or 'station', got {start_from!r}"
-        )
+    _catalog.check_start(start_from)
     if fix_depth and start_from == "station" and trial_depths is None:
         raise ValueError(
             "fix_depth: give the depth, trial_depths, as start_from='station' has none"
@@ -227,7 +257,9 @@ def _locate(
     )
     if "posb" in settings:
         s_model["posb"] = settings.pop("posb")
-    station_delays = _catalog.check_delays(() if delays is None else delays)
+    station_delays = _catalog.check_delays(
+        () if delays is None else delays, vp_vs_ratio
+    )
     params = {"fix_depth": fix_depth, "legacy": legacy, **options, **settings}
     if trial_depths is not None:
         params["trial_depths"] = (
@@ -244,7 +276,8 @@ def _locate(
         # still locates P-only catalogs.
         has_s = (inputs.picks["phase"] == "S").any()
         s_model = {"s_model": _catalog.crust_model(model, "S") if has_s else p_model}
-    if start_from == "catalog" and trial_depths is None:
+    from_origins = start_from == "catalog" and trial_depths is None
+    if from_origins:
         _catalog.trial_model_depths(inputs, p_model, **params)
     out = _hyp.locate(
         **inputs.arrays(),
@@ -255,22 +288,52 @@ def _locate(
         **s_model,
         **params,
     )
-    return T.output_results(catalog, inputs.tables, _results(inputs, out, fix_depth))
+    results = _results(inputs, out, fix_depth, from_origins)
+    return T.output_results(catalog, inputs.tables, results)
 
 
-def _results(inputs: _catalog.Inputs, out: dict, fix_depth: bool) -> dict:
+def _reasons(picks: pd.DataFrame, status, stopped_far) -> dict[int, str]:
+    """Why each event that was not located wasn't (row: reason), from its
+    ``picks`` and the binding's ``status`` and ``stopped_far``."""
+    out = {}
+    for e in np.flatnonzero((status != 0) | stopped_far).tolist():
+        mine = picks[picks["event"] == e]
+        if status[e] == 0:
+            out[e] = "its second closest station is farther than d2far"
+        elif status[e] == 1:
+            out[e] = "fewer than min_picks picks kept a weight above 0.1"
+        elif status[e] == 3:
+            out[e] = "the model has no travel time to a station"
+        elif status[e] == 4:
+            out[e] = "its origin is off the globe or below 1000 km"
+        elif (mine["code"] < 4).sum() < 4:
+            out[e] = "fewer than 4 usable picks"
+        elif mine["station_row"].nunique() < 3:
+            out[e] = "picks on fewer than 3 channels"
+        else:
+            out[e] = (
+                "fewer than 4 picks kept a weight above 0.1, the others are too far "
+                "away or don't fit: see full_weight_distance and rmscut"
+            )
+    return out
+
+
+def _results(
+    inputs: _catalog.Inputs, out: dict, fix_depth: bool, from_origins: bool
+) -> dict:
     """
-    The origin and arrival rows of the located events, with one warning
-    about the picks skipped by the time window and one about the events
-    not located.
+    The origin and arrival rows of the located events and the comments of the
+    others, with one warning about the picks skipped by the time window and one
+    about the events not located.
     """
-    status = out["status"]
-    failed = {int(e): STATUS[int(status[e])] for e in np.flatnonzero(status != 0)}
-    far = np.flatnonzero((status == 0) & out["stopped_far"])
-    failed.update({int(e): "stopped far from the stations (d2far)" for e in far})
-    located = np.flatnonzero((status == 0) & ~out["stopped_far"])
     picks = inputs.picks
     skipped = out["pick_skipped"]
+    failed = _reasons(picks[~skipped], out["status"], out["stopped_far"])
+    if fix_depth and from_origins:
+        no_depth = inputs.events["model_depth"].isna().to_numpy()
+        for e in np.flatnonzero(no_depth & (out["status"] == 0)).tolist():
+            failed[e] = "it has no depth to hold: give it one or trial_depths"
+    located = np.setdiff1d(np.arange(len(inputs.events)), list(failed))
     _warn.warn_events(
         PickSkippedWarning,
         "more than 6 minutes from their event's reference minute left out",
@@ -278,7 +341,7 @@ def _results(inputs: _catalog.Inputs, out: dict, fix_depth: bool) -> dict:
         noun="pick(s)",
         count=int(skipped.sum()),
     )
-    _catalog.warn_failed(inputs, failed)
+    left = _catalog.not_located(inputs, failed)
     event = picks["event"].to_numpy(dtype=np.int64)
     is_located = np.zeros(len(inputs.events), dtype=bool)
     is_located[located] = True
@@ -315,12 +378,14 @@ def _results(inputs: _catalog.Inputs, out: dict, fix_depth: bool) -> dict:
         "takeoff": out["pick_takeoff"][rows],
         "delay": out["pick_delay"][rows],
     }
-    # A fixed depth that stayed at its trial (with itrlim=0 the
-    # first step solves for depth too, as in the original).
-    held = fix_depth & (out["model_depth"][located] == out["trial_depth"][located])
-    return _catalog.results(
-        inputs, solutions, readings, held_depth=held, pick_rows=np.flatnonzero(rows)
+    new = _catalog.results(
+        inputs,
+        solutions,
+        readings,
+        held_depth=np.full(len(located), fix_depth),
+        pick_rows=np.flatnonzero(rows),
     )
+    return new | {"events": left}
 
 
 def origin_table(catalog) -> pd.DataFrame:
@@ -371,8 +436,8 @@ def origin_table(catalog) -> pd.DataFrame:
     ``depth_type``: ``"operator assigned"`` for a depth held at its trial
     with ``fix_depth``, else ``"from location"`` (the reference wrapper
     always gives ``"from location"``).
-    An event that was not located keeps its input origins: compare the
-    preferred origin ids before and after `locate()` to find it.
+    An event that was not located keeps its input origins and has a comment
+    that says why.
     """
     tables = T.to_tables(catalog, read_picks=False)
     origins = tables.origins

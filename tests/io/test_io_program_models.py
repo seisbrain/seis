@@ -130,7 +130,7 @@ def test_hypoinverse(files, tmp_path):
             }
             got = hypo.locate(tables, ds.inventory, tmp_path / "p.crh", **mine)
             same_tables(got, hypo.locate(tables, ds.inventory, model))
-    with pytest.raises(ValueError, match="one wave; give vp_vs_ratio="):
+    with pytest.raises(ValueError, match="one wave; give vp_vs_ratio "):
         hypo.locate(tables, ds.inventory, tmp_path / "p.crh")
     with pytest.raises(TypeError, match="read as csv, which takes no vp_vs_ratio="):
         hypo.locate(tables, ds.inventory, files["csv"], vp_vs_ratio=1.7)
@@ -142,8 +142,8 @@ def test_hypoinverse(files, tmp_path):
             vp_vs_ratio=1.7,
             settings={"posb": 1.0},
         )
-    with pytest.raises(TypeError, match="same kind"):
-        _, crust = hpf.read_crh(text=CRH)
+    with pytest.raises(TypeError, match=r"s_velocity_model: got .* a table"):
+        crust = hpf.read_crh(text=CRH)
         hypo.locate(tables, ds.inventory, crust, s_velocity_model=tmp_path / "s.crh")
     with pytest.raises(ValueError, match="Hypoinverse supports 1D velocity models"):
         hypo.locate(tables, ds.inventory, files["3d"])
@@ -155,7 +155,7 @@ def test_hypoinverse_crh_path_is_the_crust_model(tmp_path):
     from seis.locate.hypoinverse._catalog import crust_model
 
     (tmp_path / "p.crh").write_text(CRH)
-    _, crust = hpf.read_crh(text=CRH)
+    crust = hpf.read_crh(text=CRH)
     model = sio.read_velocity_model(tmp_path / "p.crh", vp_vs_ratio=1.75)
     for key, value in crust_model(model, "P").parameters().items():
         np.testing.assert_array_equal(value, crust.parameters()[key])

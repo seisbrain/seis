@@ -15,9 +15,10 @@ from collections.abc import Mapping, Sequence
 import pandas as pd
 
 from seis.core.stations import StationsLike
-from seis.locate.hypoinverse.core import CrustModel, _locate
+from seis.locate.hypoinverse.core import CrustModel, _locate, names_settings
 
 
+@names_settings
 def locate(
     catalog,
     stations: StationsLike,

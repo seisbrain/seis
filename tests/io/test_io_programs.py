@@ -226,16 +226,17 @@ READERS = [
 ]
 
 
-def _hypoinverse_stations():
-    s = hio.read_stations(text=vendor("hypoinverse", "testone", "allseed.sta"))
-    columns = ("station", "network", "channel", "location")
-    columns += ("latitude", "longitude", "elevation")
-    return [s[k] for k in columns], {"weight": s["weight"], "component": s["component"]}
+def _hypoinverse(*names):
+    """Inputs of ``testone`` as ``read_inputs`` gives them."""
 
+    def data():
+        files = ("allseed.sta", "testone.phs", "gey4.del")
+        sta, phs, de = (vendor("hypoinverse", "testone", f).encode() for f in files)
+        given = hio.read_inputs(sta, phs, delays=de)
+        found = dict(zip(("catalog", "stations", "delays"), given, strict=True))
+        return [found[n] for n in names], {}
 
-def _hypoinverse_delays():
-    d = hio.read_delays(text=vendor("hypoinverse", "testone", "gey4.del"))
-    return [d["station"], d["network"], d["delay"]], {}
+    return data
 
 
 def _ph2dt():
@@ -257,12 +258,12 @@ def _obs():
 #: (writer, its data and keywords, the reader of the file it writes, and
 #: the reader's keywords)
 WRITERS = [
-    (hio.write_stations, _hypoinverse_stations, hio.read_stations, dict),
-    (hio.write_delays, _hypoinverse_delays, hio.read_delays, dict),
+    (hio.write_stations, _hypoinverse("stations"), hio.read_stations, dict),
+    (hio.write_delays, _hypoinverse("delays", "stations"), hio.read_delays, dict),
     (
         hio.write_crh,
         lambda: (
-            list(hio.read_crh(text=vendor("hypoinverse", "testone", "gey.crh"))),
+            [hio.read_crh(text=vendor("hypoinverse", "testone", "gey.crh"))],
             {},
         ),
         hio.read_crh,
@@ -271,10 +272,7 @@ WRITERS = [
     (hio.write_crt, lambda: ([hio.read_crt(text=crt_text())], {}), hio.read_crt, dict),
     (
         hio.write_archive,
-        lambda: (
-            [hio.read_archive(text=vendor("hypoinverse", "testone", "testone.arc"))],
-            {},
-        ),
+        _hypoinverse("catalog", "stations"),
         hio.read_archive,
         dict,
     ),

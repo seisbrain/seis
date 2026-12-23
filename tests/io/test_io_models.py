@@ -101,7 +101,7 @@ def test_crh_with_a_vp_vs_ratio(tmp_path):
 
 def test_crh_round_trips_the_hypoinverse_model():
     """The model's P layers are the CRH file's (as Hypoinverse reads it)."""
-    _, crust = hpf.read_crh(VENDOR_CRH)
+    crust = hpf.read_crh(VENDOR_CRH)
     model = sio.read_velocity_model(VENDOR_CRH, vp_vs_ratio=1.78)
     params = crust.parameters()
     np.testing.assert_array_equal(model["depth"], params["top"])
@@ -133,7 +133,7 @@ def test_crh_with_an_s_file(tmp_path):
 
 def test_crh_errors(tmp_path):
     (tmp_path / "p.crh").write_text(CRH)
-    with pytest.raises(ValueError, match=r"one wave; give vp_vs_ratio=.*read_velocity"):
+    with pytest.raises(ValueError, match=r"one wave; give vp_vs_ratio .* second CRH"):
         sio.read_velocity_model(tmp_path / "p.crh")
     with pytest.raises(ValueError, match="not both"):
         sio.read_velocity_model(

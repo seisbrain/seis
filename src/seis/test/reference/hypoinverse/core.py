@@ -269,9 +269,10 @@ def locate(
     -------
     The catalog in which every located event has a new preferred origin
     with arrivals linked to the picks. Events Hypoinverse could not locate
-    are unchanged, listed in one ``LocationFailedWarning``.
+    keep their origins, listed in one ``LocationFailedWarning``.
     """
     T.check_input(catalog)
+    _catalog.check_start(start_from)
     station_delays = _catalog.check_delays(delays)
     for station, _ in station_delays:
         p, s = (station_delays.get((station, ph), 0.0) for ph in ("P", "S"))
@@ -327,11 +328,11 @@ def locate(
         for res in archive
         if res.event_id is not None and 1 <= res.event_id <= n_events
     }
-    _catalog.warn_failed(
+    left = _catalog.not_located(
         inputs,
         {e: "not located by Hypoinverse" for e in range(n_events) if e not in located},
     )
-    results = _results(inputs, located, pick_rows)
+    results = _results(inputs, located, pick_rows) | {"events": left}
     return T.output_results(catalog, inputs.tables, results)
 
 

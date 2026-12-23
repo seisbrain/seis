@@ -257,7 +257,7 @@ def test_checks_come_before_the_catalog_is_read(dataset):
         call(settings={"weight_thresholds": [[0.1]]})
     with pytest.raises(ValueError, match="own S velocities"):
         call(vp_vs_ratio=1.7)
-    with pytest.raises(TypeError, match="velocity_model: must be"):
+    with pytest.raises(TypeError, match="velocity_model: got int"):
         locate(Unreadable(), dataset.inventory, 1)
     with pytest.raises(TypeError, match="inplace"):
         reference.locate({}, dataset.inventory, dataset.model, inplace=True)
@@ -310,10 +310,12 @@ def test_events_without_ids_get_one(dataset):
     with pytest.warns(LocationFailedWarning, match=f"{ids[1]} ") as rec:
         out = run(cat, dataset)
     assert len(rec) == 1
-    # The located event carries its table id; the other is returned as it
-    # was (an event of its own, sharing its objects with the input).
+    # The located event carries its table id; the other is an event of its own
+    # with a comment, sharing its objects with the input.
     assert str(out[0].resource_id) == ids[0]
-    assert out[1] == cat[1] and out[1].resource_id is None
+    assert [c.text for c in out[1].comments] == [
+        "Hypoinverse: not located (fewer than 4 usable picks)"
+    ]
     assert out[1] is not cat[1] and out[1].origins is not cat[1].origins
     assert out[1].origins[0] == cat[1].origins[0]
     assert out[0].preferred_origin().method_id is not None
@@ -584,8 +586,8 @@ def test_reference_crh_files_keep_three_decimals(tmp_path):
         warnings.simplefilter("error")
         write_crh(tmp_path / "p.crh", model, "P")
         write_crh(tmp_path / "s.crh", model, "S")
-    p = io.read_crh(tmp_path / "p.crh")[1].parameters()
-    s = io.read_crh(tmp_path / "s.crh")[1].parameters()
+    p = io.read_crh(tmp_path / "p.crh").parameters()
+    s = io.read_crh(tmp_path / "s.crh").parameters()
     close = dict(rtol=0, atol=1e-9)
     np.testing.assert_allclose(p["velocity"], [5000, 6310, 6320, 6322], **close)
     np.testing.assert_allclose(p["top"], [0, 2500, 7654, 12350], **close)

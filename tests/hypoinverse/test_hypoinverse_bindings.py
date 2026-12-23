@@ -3,6 +3,7 @@ formats, fuzzing and thread-count determinism."""
 
 from __future__ import annotations
 
+import io
 import os
 import sys
 import warnings
@@ -337,11 +338,6 @@ def test_rays():
     # the derivatives are s/m: dt/dr at most the slowness of the fastest layer
     # passed, here the source layer's
     assert 0.0 < r["dtdr"][0] < 1.0 / 6000.0 + 1e-12
-    crl = CrustModel.linear_gradient(5000.0, 0.1, reference_elevation=1000.0)
-    one = np.ones(1)
-    legacy = crl.ray(one * 10000, one * 3000, one * 0, _legacy=True)
-    shifted = crl.ray(one * 10000, one * 2000, one * 0)
-    assert legacy["time"][0] == shifted["time"][0]
     with pytest.raises(ValueError, match="depth has 3 elements but distance has 2"):
         m.ray(np.ones(2), np.ones(3), np.ones(2))
 
@@ -448,8 +444,7 @@ def test_testone_files_round_trip():
     stations = hp.io.read_stations(TESTONE / "allseed.sta")
     assert len(stations["station"]) == 9325
     assert stations["latitude"].dtype == np.float64
-    text = written(
-        hp.io.write_stations,
+    text = _hyp.write_stations(
         stations["station"],
         stations["network"],
         stations["channel"],
@@ -473,13 +468,11 @@ def test_testone_files_round_trip():
     assert len(delays["delay"]) > 300
     # The file has no header (hydel.for): its first line is CML's delay.
     assert (delays["station"][0], delays["delay"][0]) == ("CML", 0.11)
-    text = written(
-        hp.io.write_delays, delays["station"], delays["network"], delays["delay"]
-    )
+    text = _hyp.write_delays(delays["station"], delays["network"], delays["delay"])
     assert np.array_equal(hp.io.read_delays(text=text)["delay"], delays["delay"])
-    name, crh = hp.io.read_crh(TESTONE / "gey.crh")
-    assert crh.kind == "layered" and name
-    assert hp.io.read_crh(text=written(hp.io.write_crh, name, crh))[1].parameters()[
+    crh = hp.io.read_crh(TESTONE / "gey.crh")
+    assert crh.kind == "layered"
+    assert hp.io.read_crh(text=written(hp.io.write_crh, crh)).parameters()[
         "top"
     ].tolist() == (crh.parameters()["top"].tolist())
     table, _ = table_model()
@@ -488,7 +481,7 @@ def test_testone_files_round_trip():
         hp.io.read_crt(text=text).parameters()["kt"], table.parameters()["kt"]
     )
     with pytest.raises(ValueError, match="layered"):
-        written(hp.io.write_crh, "X", table)
+        written(hp.io.write_crh, table)
     with pytest.raises(ValueError, match="table"):
         written(hp.io.write_crt, crh)
 
@@ -552,16 +545,13 @@ def test_writers_refuse_control_characters():
 
 
 @pytest.mark.parametrize("code", ["", "    A", "$ABC"])
-def test_write_archive_refuses_codes_that_do_not_read_back(code, tmp_path):
+def test_write_archive_refuses_codes_that_do_not_read_back(code):
     # Blank columns 1-4 end the event, and a line starting with $ is skipped.
     arc = hp.io.read_archive(TESTONE / "testone.arc")
     station = arc["phase_station"].astype(object)
     station[1] = code
     with pytest.raises(ValueError, match=r"station .* starts with"):
-        hp.io.write_archive(
-            dict(arc, phase_station=station.astype(str)), tmp_path / "x.arc"
-        )
-    assert not (tmp_path / "x.arc").exists()
+        _hyp.write_archive(dict(arc, phase_station=station.astype(str)))
 
 
 def test_archive_round_trip():
@@ -569,7 +559,7 @@ def test_archive_round_trip():
     assert len(arc["header_minute"]) == 1
     assert len(arc["phase_station"]) == 126
     assert arc["header_error_length"].shape == (1, 3)
-    text = written(hp.io.write_archive, arc)
+    text = _hyp.write_archive(arc)
     again = hp.io.read_archive(text=text)
     assert again.keys() == arc.keys()
     # The writer writes input fields only (not the location results).
@@ -642,7 +632,8 @@ def test_inputs_of_testone_locate_it():
     assert catalog.events["event_id"].tolist() == ["71329580"]
     (origin,) = catalog.origins.itertuples()
     assert origin.latitude == written["header_latitude"][0]
-    assert origin.depth == written["header_depth"][0] - written["header_datum"][0]
+    # below the top of the model, which is 710 m high (that of testone.arc)
+    assert origin.depth == written["header_depth"][0] - 710.0
     # a line has a P, an S or both, each with its weight code
     picks = catalog.picks
     assert len(picks) == written["has_p"].sum() + written["has_s"].sum()
@@ -652,9 +643,9 @@ def test_inputs_of_testone_locate_it():
         assert (picks["uncertainty"] == limits[c]).sum() == (code == c).sum()
     rejected = picks["evaluation_status"] == "rejected"
     assert rejected.sum() == (code >= 4).sum() > 0
-    np.testing.assert_array_equal(delays["p_delay"], delays["s_delay"])
+    assert delays.columns.tolist() == ["network", "station", "delay"]
     assert set(delays["station"]) <= set(stations["station"])
-    _, crh = hp.io.read_crh(TESTONE / "gey.crh")
+    crh = hp.io.read_crh(TESTONE / "gey.crh")
     kw = dict(delays=delays, vp_vs_ratio=1.78)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -665,7 +656,120 @@ def test_inputs_of_testone_locate_it():
     assert row.longitude == pytest.approx(arc["header_longitude"][0], abs=0.01)
 
 
-def test_inputs_of_odd_files(tmp_path):
+def small_files(**changes):
+    """A station and an archive file of ``testone``, ``changes`` to the columns
+    of the archive."""
+    phases = hp.io.read_archive(TESTONE / "testone.phs")
+    phases = {k: np.array(v, copy=True) for k, v in phases.items()} | changes
+    return (TESTONE / "allseed.sta").read_bytes(), _hyp.write_archive(phases).encode()
+
+
+def test_a_delay_counts_for_s_with_the_ratio():
+    """The delay of a file is that of P and, times Vp/Vs, of S."""
+    delay = pd.DataFrame({"network": ["NC"], "station": ["GAC"], "delay": [0.2]})
+    for ratio, s in ((None, 0.2), (1.78, 0.356)):
+        got = _catalog.check_delays(delay, ratio)
+        assert got == {("NC.GAC", "P"): 0.2, ("NC.GAC", "S"): pytest.approx(s)}
+    files = [TESTONE / "allseed.sta", TESTONE / "testone.phs"]
+    catalog, stations, delays = hp.io.read_inputs(*files, delays=TESTONE / "gey4.del")
+    kw = dict(vp_vs_ratio=1.78, start_from="station", delays=delays)
+    out = hp.locate(catalog, stations, hp.io.read_crh(TESTONE / "gey.crh"), **kw)
+    own = delays.set_index(["network", "station"])["delay"]
+    picks = out.arrivals.merge(out.picks, left_on="pick_id", right_on="resource_id")
+    want = own.reindex(pd.MultiIndex.from_frame(picks[["network", "station"]]))
+    want = want.fillna(0.0).to_numpy() * np.where(picks["phase"] == "S", 1.78, 1.0)
+    assert (picks["phase"] == "S").sum() > 1 and (want[picks["phase"] == "S"] > 0).any()
+    np.testing.assert_allclose(picks["time_correction"].fillna(0.0), want)
+    hp.io.write_delays(delays, stations, back := io.BytesIO())
+    again = pd.DataFrame(hp.io.read_delays(back.getvalue()))
+    assert sorted(again["delay"]) == sorted(delays["delay"])
+
+
+def test_weights_of_channels():
+    """Picks of a channel of weight 0 are left out, though the station has
+    others; a weight between 0 and 1 is an error where a pick has it."""
+    sta, phs = small_files()
+    codes = pd.DataFrame(hp.io.read_stations(sta))
+    first = hp.io.read_inputs(sta, phs)[0].picks.iloc[0]
+    mine = (codes["station"] == first["station"]) & (
+        codes["channel"] == first["channel"]
+    )
+    other = codes[mine].assign(channel="XYZ")
+
+    def file(weight):
+        table = pd.concat(
+            [codes.assign(weight=codes["weight"].mask(mine, weight)), other]
+        )
+        names = ["station", "network", "channel", "location"]
+        names += ["latitude", "longitude", "elevation"]
+        return _hyp.write_stations(
+            *(table[n].reset_index(drop=True) for n in names[:4]),
+            *(table[n].to_numpy() for n in names[4:]),
+            weight=table["weight"].to_numpy(),
+        ).encode()
+
+    picks = hp.io.read_inputs(file(0.0), phs)[0].picks
+    off = (picks["station"] == first["station"]) & (
+        picks["channel"] == first["channel"]
+    )
+    assert off.any() and (picks["evaluation_status"][off] == "rejected").all()
+    with pytest.raises(ValueError, match="has a weight between 0 and 1, and picks"):
+        hp.io.read_inputs(file(0.5), phs)
+
+
+def test_trials_of_an_archive():
+    """The terminator line before the header; what an event can't hold is an
+    error that names it."""
+    one = np.ones(1)
+    header = hp.io.read_archive(small_files()[1])
+    named = dict(has_terminator=one > 0, terminator_event_id=header["header_event_id"])
+    trial = dict(
+        named,
+        terminator_latitude=one * 38.5,
+        terminator_longitude=one * -122.5,
+        terminator_depth=one * 3000.0,
+        terminator_hour=np.array([0]),
+        terminator_minute=np.array([1]),
+        terminator_seconds=one * 2.5,
+    )
+    catalog, stations, _ = hp.io.read_inputs(*small_files(**trial))
+    (origin,) = catalog.origins.itertuples()
+    assert (origin.latitude, origin.longitude) == (38.5, -122.5)
+    assert (origin.time.minute, origin.time.second) == (1, 2)
+    # the depth is below the top of the model: locate() starts there
+    crh = hp.io.read_crh(TESTONE / "gey.crh")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        held = hp.locate(catalog, stations, crh, vp_vs_ratio=1.78, fix_depth=True)
+    model_depth = hp.origin_table(held)["model_depth"]
+    np.testing.assert_allclose(model_depth, 3000.0, atol=1e-3)
+    blank = dict(header_latitude=one * 0, header_longitude=one * 0)
+    number = header["header_event_id"][0]
+    for changes, what in (
+        (dict(named, terminator_fix=np.array(["-"])), "a fix code"),
+        (blank | dict(header_depth=one * 5000.0), "a trial depth and no epicentre"),
+    ):
+        with pytest.raises(ValueError, match=f"archive: event {number} has {what}"):
+            hp.io.read_inputs(*small_files(**changes))
+
+
+def test_files_without_network_codes():
+    sta, phs = small_files()
+    blank = np.array([""] * len(hp.io.read_archive(phs)["phase_network"]))
+    with pytest.raises(ValueError, match="the archive file has no network code for"):
+        hp.io.read_inputs(*small_files(phase_network=blank))
+    codes = hp.io.read_stations(sta)
+    names = ["station", "network", "channel", "location"]
+    codes["network"] = np.array([""] * len(codes["station"]))
+    places = [codes[n] for n in ("latitude", "longitude", "elevation")]
+    bare = _hyp.write_stations(*(codes[n] for n in names), *places).encode()
+    with pytest.raises(ValueError, match="the station file has no network code for"):
+        hp.io.read_inputs(bare, phs)
+    catalog, _, _ = hp.io.read_inputs(bare, small_files(phase_network=blank)[1])
+    assert len(catalog.picks) > 100
+
+
+def test_inputs_of_odd_files():
     """Events of one number, blank origins, stations out of use and delays given
     twice."""
     lines = (TESTONE / "allseed.sta").read_text().splitlines()[:3]
@@ -675,24 +779,21 @@ def test_inputs_of_odd_files(tmp_path):
     arrays = [codes[c] for c in columns] + [codes[c].to_numpy() for c in places]
 
     def stations(weight):
-        path = tmp_path / "w.sta"
-        hp.io.write_stations(*arrays, path, weight=np.array(weight))
-        return path
+        return _hyp.write_stations(*arrays, weight=np.array(weight)).encode()
 
     phases = (TESTONE / "testone.phs").read_text()
     archive = hp.io.read_archive(text=phases + phases)
     for name in ("latitude", "longitude", "depth"):
         archive[f"header_{name}"] = np.array([0.0, 1.0]) * archive[f"header_{name}"]
-    hp.io.write_archive(archive, tmp_path / "two.phs")
+    two = _hyp.write_archive(archive).encode()
     first = (codes["station"][0], codes["network"][0])
-    hp.io.write_delays(
+    twice = _hyp.write_delays(
         [first[0], first[0], "NOPE"],
         [first[1], first[1], "XX"],
         np.array([0.1, 0.2, 0.3]),
-        tmp_path / "a.del",
-    )
+    ).encode()
     catalog, table, delays = hp.io.read_inputs(
-        stations([1.0, 0.0, 1.0]), tmp_path / "two.phs", delays=tmp_path / "a.del"
+        stations([1.0, 0.0, 1.0]), two, delays=twice
     )
     assert catalog.events["event_id"].tolist() == ["71329580", "71329580#2"]
     assert catalog.origins["event_id"].tolist() == ["71329580#2"]
@@ -700,10 +801,10 @@ def test_inputs_of_odd_files(tmp_path):
         *("station", "network", "channel", "location"),
         *places,
     ]
-    assert delays.values.tolist() == [[*first, 0.2, 0.2]]
+    assert delays.values.tolist() == [[first[1], first[0], 0.2]]
     assert len(hp.io.read_inputs(stations([1.0] * 3), b"")[0].events) == 0
-    with pytest.raises(ValueError, match="weight between 0 and 1"):
-        hp.io.read_inputs(stations([1.0, 0.5, 1.0]), b"")
+    # (a weight that no pick has)
+    assert len(hp.io.read_inputs(stations([1.0, 0.5, 1.0]), two)[1]) == 2
 
 
 def test_read_archive_known_values():
@@ -1060,13 +1161,13 @@ def model_parameters(d: Draws):
     x = d.reals(4, 0, 300000, wild=True)
     z = d.reals(4, -2000, 60000, wild=True)
     e = d.reals(4, -500, 3000)
-    return velocity, top, params, (x, z, e), d.boolean()
+    return velocity, top, params, (x, z, e)
 
 
 @FUZZ_MODES
 def test_fuzz_models_and_rays(sampled):
     def check(example):
-        velocity, top, params, (x, z, e), legacy = example
+        velocity, top, params, (x, z, e) = example
         models = []
         for build in (
             lambda: CrustModel.layered(velocity, top),
@@ -1081,7 +1182,7 @@ def test_fuzz_models_and_rays(sampled):
                 models.append(build())
         valid = 0
         for m in models:
-            r = m.ray(x, z, e, _legacy=legacy)
+            r = m.ray(x, z, e)
             assert np.isnan(r["time"][~r["valid"]]).all()
             ok = r["valid"]
             assert np.isfinite(r["time"][ok]).all() and (r["time"][ok] >= 0).all()

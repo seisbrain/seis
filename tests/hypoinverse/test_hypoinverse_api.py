@@ -24,12 +24,13 @@ from shared import (
 )
 
 import seis.locate.hypoinverse as hp
+from seis.core import channel_table, to_obspy, velocity
 from seis.core import tables as T
-from seis.core import to_obspy, velocity
 from seis.core.geo import metres_to_degrees
 from seis.core.traveltime import first_arrival
-from seis.locate.hypoinverse import SETTINGS, CrustModel, io, legacy, locate
+from seis.locate.hypoinverse import SETTINGS, CrustModel, _catalog, io, legacy, locate
 from seis.locate.hypoinverse._catalog import REMARKS, crust_model
+from seis.test.reference.hypoinverse.core import write_inputs
 from seis.warnings import (
     DuplicatePickWarning,
     LocationFailedWarning,
@@ -127,12 +128,16 @@ def test_options(dataset):
         assert horizontal(oa, ob) < 50.0
         # Integer azimuths in legacy mode.
         assert all(float(x.azimuth).is_integer() for x in oa.arrivals)
-    # Settings reach the locator: without weights nothing is located.
-    with pytest.warns(LocationFailedWarning, match=r"2 event\(s\) not located"):
-        none = locate(
-            cat, dataset.inventory, dataset.model, settings={"wtvals": [0.0] * 4}
+    with pytest.raises(ValueError, match="wtvals: must not all be 0"):
+        locate(cat, dataset.inventory, dataset.model, settings={"wtvals": [0.0] * 4})
+    with pytest.raises(ValueError, match="itrlim: must be 1 or more with fix_depth"):
+        locate(
+            cat,
+            dataset.inventory,
+            dataset.model,
+            fix_depth=True,
+            settings={"itrlim": 0},
         )
-    assert all(len(ev.origins) == 1 for ev in none)
 
 
 def test_elevated_stations_set_the_depth_datum(dataset):
@@ -166,10 +171,48 @@ def test_events_that_cannot_be_located_warn(dataset):
     assert len(rec) == 1
     assert issubclass(rec[0].category, SeisWarning)
     message = str(rec[0].message)
-    assert f"{cat[1].resource_id} (not enough usable readings)" in message
+    assert f"{cat[1].resource_id} (fewer than 4 usable picks)" in message
     assert str(cat[2].resource_id) in message
     assert out[0].preferred_origin().method_id is not None
     assert len(out[1].origins) == len(out[2].origins) == 1
+    assert said(out) == ["fewer than 4 usable picks"] * 2
+
+
+def said(cat) -> list[str]:
+    """Why events were not located, from their comments."""
+    texts = [c.text for event in cat for c in event.comments]
+    assert all(t.startswith("Hypoinverse: not located (") for t in texts)
+    return [t.partition("(")[2].removesuffix(")") for t in texts]
+
+
+def test_the_reason_is_the_true_one(dataset):
+    slow = CrustModel.linear_gradient(100.0, 1.0, use_station_elevation=True)
+    high = channel_table(dataset.inventory).assign(elevation=3000.0)
+    cat = to_obspy(dataset.catalog[:1])
+    cat[0].picks = [
+        p for p in cat[0].picks if p.waveform_id.station_code in ("S001", "S002")
+    ]
+    for pick in cat[0].picks:
+        pick.waveform_id.channel_code = "HHZ"
+    s_only = to_obspy(dataset.catalog[:1])
+    s_only[0].picks = [p for p in s_only[0].picks if p.phase_hint == "S"]
+    no_depth = to_obspy(dataset.catalog[:2])
+    no_depth[0].preferred_origin().depth = None
+    deep = to_obspy(dataset.catalog[:1])
+    deep[0].preferred_origin().depth = 2e6
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", LocationFailedWarning)
+        two = locate(cat, dataset.inventory, dataset.model)
+        below = locate(deep, dataset.inventory, dataset.model)
+        light = locate(s_only, dataset.inventory, dataset.model, settings={"swt": 0.0})
+        no_ray = locate(dataset.catalog[:1], high, slow, vp_vs_ratio=1.7)
+        depthless = locate(no_depth, dataset.inventory, dataset.model, fix_depth=True)
+    assert said(depthless) == ["it has no depth to hold: give it one or trial_depths"]
+    assert len(depthless[1].origins) == 2
+    assert said(no_ray) == ["the model has no travel time to a station"]
+    assert said(two) == ["picks on fewer than 3 channels"]
+    assert said(below) == ["its origin is off the globe or below 1000 km"]
+    assert said(light)[0].startswith("fewer than 4 picks kept a weight above 0.1")
 
 
 def test_missing_stations_and_duplicate_picks_warn(dataset):
@@ -524,6 +567,20 @@ def test_skipped_picks_are_named(dataset):
     assert horizontal(origin, dataset.truth.iloc[0]) < 10.0
 
 
+def test_no_uncertainty_where_nothing_resolves_the_depth():
+    """It was exactly 0 with an ``eigtol`` of 0, which is an error now."""
+    ex = make_synthetic(
+        n_events=2, n_stations=9, depth_range=(100.0, 200.0), station_radius=8000.0
+    )
+    model = velocity.layered_model([0.0, 20000.0], [5000.0, 7000.0], [2900.0, 4000.0])
+    kw = dict(trial_depths=0.0)
+    with pytest.raises(ValueError, match="eigtol: must be finite and positive"):
+        locate(ex.catalog, ex.inventory, model, settings={"eigtol": 0.0}, **kw)
+    tiny = {"eigtol": 1e-300, "dxfix": 1e5}
+    out = hp.origin_table(locate(ex.catalog, ex.inventory, model, settings=tiny, **kw))
+    assert out[["depth_uncertainty", "horizontal_uncertainty"]].isna().all(axis=None)
+
+
 def test_no_epicentre_and_stopped_far(dataset):
     """An event without an epicentre starts below its earliest station."""
     cat = to_obspy(dataset.catalog[:2])
@@ -543,7 +600,7 @@ def test_no_epicentre_and_stopped_far(dataset):
             settings={"d2far": 1000.0},
         )
     assert all(len(ev.origins) == 1 for ev in far)
-    with pytest.warns(LocationFailedWarning, match="fewer weighted readings"):
+    with pytest.warns(LocationFailedWarning, match="fewer than min_picks picks"):
         few = locate(
             dataset.catalog[:1], dataset.inventory, dataset.model, min_picks=50
         )
@@ -639,16 +696,21 @@ def test_settings(dataset):
         for posb in (0.0, 0.3)
     )
     assert abs(one - two) > 100.0
+    for function in (locate, legacy.locate):
+        with pytest.raises(TypeError, match=r"itrlim: is a setting, settings={"):
+            function(*inputs, dataset.model, itrlim=30)
+        with pytest.raises(TypeError, match="unexpected keyword argument 'nope'"):
+            function(*inputs, dataset.model, nope=30)
     for settings in ({"posb": 0.1}, {"min_picks": 5}, {"nope": 1}):
         with pytest.raises((TypeError, ValueError), match=next(iter(settings))):
             locate(*inputs, dataset.model, settings=settings)
 
 
-def test_crust_models(dataset):
+def test_crust_models(dataset, tmp_path):
     cat = dataset.catalog[:1]
     base = locate(cat, dataset.inventory, dataset.model)[0].preferred_origin()
     p, s = (crust_model(dataset.model, wave) for wave in "PS")
-    _, crh = io.read_crh(text=written(io.write_crh, "P", p))
+    crh = io.read_crh(text=written(io.write_crh, dataset.model))
     for kwargs in [
         dict(velocity_model=p, s_velocity_model=s),
         dict(velocity_model=crh, s_velocity_model=s),
@@ -664,8 +726,25 @@ def test_crust_models(dataset):
         assert origin.depth == pytest.approx(base.depth, abs=100.0)
     with pytest.raises(ValueError, match="own S velocities"):
         locate(cat, dataset.inventory, dataset.model, vp_vs_ratio=1.7)
-    with pytest.raises(TypeError, match="velocity_model: must be"):
-        locate(cat, dataset.inventory, 1)
+    file = written(io.write_crh, dataset.model).encode()
+    (tmp_path / "p.crh").write_bytes(file)
+    for pair in (
+        dict(velocity_model=1),
+        dict(velocity_model=p, s_velocity_model=file),
+        dict(velocity_model=tmp_path / "p.crh", s_velocity_model=p),
+    ):
+        with pytest.raises(TypeError, match=r"velocity_model: got .* a table"):
+            locate(cat, dataset.inventory, **pair)
+    x = np.array([0.0, 1e4])
+    v = np.full((2, 2, 2), 5000.0)
+    frame = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
+    grid = velocity.velocity_grid(v, v / 2, x=x, y=x, depth=x, projection=frame)
+    for pair in (
+        dict(velocity_model=grid),
+        dict(velocity_model=p, s_velocity_model=grid),
+    ):
+        with pytest.raises(ValueError, match=r"1D velocity models only.*nonlinloc"):
+            locate(cat, dataset.inventory, **pair)
     # S velocities are only needed for S picks.
     m = dataset.model
     slow = velocity.layered_model(m.depth, m.vp, np.full(len(m.vp), 0.5))  # < 1 m/s
@@ -809,26 +888,13 @@ def test_remarks_are_the_engines_codes():
     assert set(REMARKS) == set("#-")
 
 
-def test_depth_type_is_operator_assigned_only_where_held(dataset):
-    # With itrlim=0 the first step solves for depth too (as the
-    # original does with CON 0), so a fixed depth can move: not held.
+def test_a_held_depth_is_operator_assigned(dataset):
     kw = dict(fix_depth=True, start_from="station", trial_depths=9000.0)
     held = hp.origin_table(
         locate(dataset.catalog[:2], dataset.inventory, dataset.model, **kw)
     )
-    moved = hp.origin_table(
-        locate(
-            dataset.catalog[:2],
-            dataset.inventory,
-            dataset.model,
-            settings={"itrlim": 0},
-            **kw,
-        )
-    )
     assert (held["model_depth"] == 9000.0).all()
     assert (held["depth_type"] == "operator assigned").all()
-    assert (moved["model_depth"] != 9000.0).all()
-    assert (moved["depth_type"] == "from location").all()
 
 
 def _delayed(catalog, delays):
@@ -1032,3 +1098,59 @@ def test_shallow_events_need_a_shallow_start():
     assert (errors() > 2000.0).sum() >= 5
     for depths in (500.0, [500.0, 5000.0, 12000.0]):
         assert errors(trial_depths=depths).max() < 300.0
+
+
+def test_exported_files_are_the_inputs(dataset, tmp_path):
+    """The files of the writers, read back, give the same locations but for the
+    0.01 s of the times; and they are those of the reference wrapper."""
+    cat = dataset.catalog
+    io.write_archive(cat, dataset.inventory, tmp_path / "a.phs")
+    io.write_stations(dataset.inventory, tmp_path / "a.sta")
+    for wave in "PS":
+        io.write_crh(dataset.model, tmp_path / f"{wave}.crh", wave=wave)
+    again, stations, _ = io.read_inputs(tmp_path / "a.sta", tmp_path / "a.phs")
+    assert again.events["event_id"].tolist() == [str(k + 1) for k in range(len(cat))]
+    got = locate(
+        again, stations, tmp_path / "P.crh", s_velocity_model=tmp_path / "S.crh"
+    )
+    want = locate(cat, dataset.inventory, dataset.model)
+    got, want = hp.origin_table(got), hp.origin_table(want)
+    for column, atol in (("latitude", 5e-4), ("longitude", 5e-4), ("depth", 100.0)):
+        np.testing.assert_allclose(got[column], want[column], atol=atol)
+    np.testing.assert_allclose(got["used_phase_count"], want["used_phase_count"])
+    inputs = _catalog.collect(
+        cat,
+        dataset.inventory,
+        weight_thresholds=np.array(SETTINGS["weight_thresholds"]),
+        start_from="catalog",
+    )
+    _catalog.trial_model_depths(inputs, crust_model(dataset.model, "P"))
+    kw = dict(trials_on_terminator=False, fix_depth=False)
+    write_inputs(tmp_path, inputs, dataset.inventory, dataset.model, **kw)
+    mine, theirs = (io.read_archive(tmp_path / f) for f in ("a.phs", "seis.phs"))
+    for key in mine:
+        if not key.startswith("terminator"):
+            np.testing.assert_array_equal(mine[key], theirs[key], err_msg=key)
+
+
+def test_exports_say_what_the_files_cannot_hold(dataset, tmp_path):
+    table = channel_table(dataset.inventory)
+    moved = pd.concat([table, table[:1].assign(latitude=1.0, start_date="2030-01-01")])
+    with pytest.raises(ValueError, match=r"XX\.S000\.\.HHZ has several positions"):
+        io.write_stations(moved, tmp_path / "x")
+    delays = [("S001", "P", 0.1), ("S001", "S", 0.1)]
+    io.write_delays(delays, table, tmp_path / "x.del")
+    back = io.read_delays(tmp_path / "x.del")
+    assert (back["network"][0], back["station"][0], back["delay"][0]) == (
+        "XX",
+        "S001",
+        0.1,
+    )
+    with pytest.raises(ValueError, match=r"one delay for P and S, XX\.S001 has"):
+        io.write_delays(delays[:1], table, tmp_path / "x")
+    with pytest.raises(ValueError, match="wave: must"):
+        io.write_crh(dataset.model, tmp_path / "x", wave="Q")
+    unknown = pd.DataFrame({"network": ["XX"], "station": ["S001"], "p_delay": [0.1]})
+    unknown = unknown.assign(s_delay=0.1, elevation=3.0)
+    with pytest.raises(ValueError, match=r"delays: unknown column.*'elevation'"):
+        locate(dataset.catalog, table, dataset.model, delays=unknown)

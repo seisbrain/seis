@@ -108,13 +108,10 @@ def _at(tops: np.ndarray, values: np.ndarray, depth: np.ndarray) -> np.ndarray:
 
 def _read_crh(src: Source, kind: str, vp_vs_ratio=None, s_source=None) -> pd.DataFrame:
     if (vp_vs_ratio is None) == (s_source is None):
-        given = (
-            "not both" if vp_vs_ratio is not None else "to seis.io.read_velocity_model"
-        )
         raise ValueError(
             f"{src.name}: a Hypoinverse CRH file holds the layers of one wave; "
-            "give vp_vs_ratio= (S = P / vp_vs_ratio) or s_source= (the CRH file of "
-            f"the S layers), {given}"
+            "give vp_vs_ratio (S = P / vp_vs_ratio) or a second CRH file, with the "
+            "layers of S, and not both"
         )
     vp, top = _crh_layers(src)
     if vp_vs_ratio is not None:

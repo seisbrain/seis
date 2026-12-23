@@ -19,6 +19,7 @@ import pandas as pd
 from seis._seis import hypoinverse as _hyp
 from seis.core import _warn
 from seis.core import tables as T
+from seis.core._checks import floats
 from seis.core._keys import keys
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import metres_to_degrees
@@ -41,15 +42,6 @@ from seis.warnings import (
 )
 
 PROGRAM = "hypoinverse"
-
-#: Meaning of the ``status`` codes of the binding's ``locate``.
-STATUS = {
-    0: "located",
-    1: "located, but with fewer weighted readings than min_picks",
-    2: "not enough usable readings",
-    3: "travel time could not be computed",
-    4: "invalid pick or trial",
-}
 
 #: Meaning of Hypoinverse's remark codes (the program remark of its summary
 #: record, ``hyloc.for``), for the comments. (Its "X" and "O" need a fix code of
@@ -91,12 +83,18 @@ def check_thresholds(thresholds) -> np.ndarray:
 MAX_DELAY = 3600.0
 
 
-def check_delays(delays) -> dict[tuple[str, str], float]:
+def check_delays(delays, vp_vs_ratio=None) -> dict[tuple[str, str], float]:
     """
     ``delays``, a sequence of ``(station, phase, delay s)``, checked as
     `seis.locate._delays.check_delays()` does, with phase ``"P"`` or
-    ``"S"`` and delays at most `MAX_DELAY` in size.
+    ``"S"`` and delays at most `MAX_DELAY` in size. A table with a column
+    ``delay``, as a delay file has it, holds that of P and, times
+    ``vp_vs_ratio`` where there is one, that of S (``hyloc.for``).
     """
+    if isinstance(delays, pd.DataFrame) and "delay" in delays:
+        p = floats(delays["delay"], "delays.delay")
+        s = p if vp_vs_ratio is None else vp_vs_ratio * p
+        delays = delays.rename(columns={"delay": "p_delay"}).assign(s_delay=s)
     return _delays.check_delays(delays, phases=tuple(PHASE_CODES), max_delay=MAX_DELAY)
 
 
@@ -318,6 +316,14 @@ def _trials(tables: T.EventTables, picks: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def check_start(start_from: str) -> None:
+    """``ValueError`` unless ``start_from`` is one of the two."""
+    if start_from not in ("catalog", "station"):
+        raise ValueError(
+            f"start_from: must be 'catalog' or 'station', got {start_from!r}"
+        )
+
+
 def collect(
     catalog,
     stations: StationsLike,
@@ -406,19 +412,13 @@ def collect(
     return Inputs(tables, events, out, event_offsets, channels, known)
 
 
-def trial_model_depths(inputs: Inputs, p_model, *, fix_depth=None, **settings) -> None:
-    """
-    Set each event's trial model depth (m) from its catalog depth (m below
-    sea level) plus the depth datum (m) the event would have at its trial epicenter
-    (``seis._seis.hypoinverse.trial_datums``), so that a depth that came
-    from a location converts back to the model depth it was found at. A
-    depth at or above the model top counts as not given, and with ``fix_depth``
-    is the top.
-    """
-    arrays = inputs.arrays()
+def trial_datums(inputs: Inputs, p_model, **settings) -> np.ndarray:
+    """The depth datum (m above sea level) of each event at its trial epicentre
+    (``seis._seis.hypoinverse.trial_datums``), NaN without one or without
+    picks."""
     trials = inputs.trials()
-    datum = _hyp.trial_datums(
-        **arrays,
+    return _hyp.trial_datums(
+        **inputs.arrays(),
         p_model=p_model,
         trial_latitude=trials["trial_latitude"],
         trial_longitude=trials["trial_longitude"],
@@ -426,34 +426,24 @@ def trial_model_depths(inputs: Inputs, p_model, *, fix_depth=None, **settings) -
         station_site=inputs.station_site,
         **settings,
     )
+
+
+def trial_model_depths(inputs: Inputs, p_model, *, fix_depth=None, **settings) -> None:
+    """
+    Set each event's trial model depth (m) from its catalog depth (m below
+    sea level) plus the depth datum (m) the event would have at its trial epicenter
+    (`trial_datums()`), so that a depth that came
+    from a location converts back to the model depth it was found at. A
+    depth at or above the model top counts as not given, and with ``fix_depth``
+    is the top.
+    """
+    datum = trial_datums(inputs, p_model, **settings)
     z = inputs.events["depth"].to_numpy(dtype=np.float64) + datum
     top = p_model.min_depth
     above = top if fix_depth else np.nan
     with np.errstate(invalid="ignore"):
         inputs.events["model_depth"] = np.where(z <= top, above, z)
 
-
-#: Columns of the solutions given to `results()`, one row per located
-#: event.
-SOLUTION_COLUMNS = (
-    "event",  # row of Inputs.events
-    "time",  # epoch s (float) or datetime64
-    "latitude",
-    "longitude",
-    "depth",  # m below sea level
-    "model_depth",  # m
-    "datum",  # m above sea level
-    "rms",  # s
-    "erh",  # m; NaN when not known
-    "erz",  # m; NaN when not known
-    "gap",  # degrees
-    "min_distance",  # m
-    "error_azimuth",  # (n, 3) degrees clockwise from north
-    "error_dip",  # (n, 3) degrees down
-    "error_length",  # (n, 3) m
-    "remark",
-    "quality",
-)
 
 #: Columns of the readings given to `results()`.
 READING_COLUMNS = (
@@ -572,7 +562,7 @@ def results(
 ) -> dict[str, pd.DataFrame]:
     """
     New ``origins`` and ``arrivals`` rows (`seis.core.tables.new_rows()`)
-    of the ``solutions`` (`SOLUTION_COLUMNS`) and their
+    of the ``solutions`` (a column for each value of an event) and their
     ``readings`` (`READING_COLUMNS`): each origin (depth in m below
     sea level, depth and horizontal uncertainties in m; depth type
     ``"operator assigned"`` where ``held_depth`` (one bool per solution),
@@ -671,13 +661,21 @@ def results(
     return {"origins": origins, "arrivals": arrivals}
 
 
-def warn_failed(inputs: Inputs, failed: dict[int, str]) -> None:
-    """One warning about the ``failed`` events (row: reason), left unchanged."""
+def not_located(inputs: Inputs, failed: dict[int, str]) -> pd.DataFrame:
+    """The ``events`` rows with a comment that says why each of the ``failed``
+    (row: reason) was not located, with one warning."""
     ids = inputs.events["event_id"].to_numpy(dtype=object)
+    rows, reasons = sorted(failed), [failed[e] for e in sorted(failed)]
     _warn.warn_events(
         LocationFailedWarning,
-        "not located, left unchanged",
-        [f"{ids[e]} ({reason})" for e, reason in sorted(failed.items())],
+        "not located (the events' comments say why)",
+        [f"{ids[e]} ({reason})" for e, reason in zip(rows, reasons, strict=True)],
+    )
+    return T.new_rows(
+        "events",
+        PROGRAM,
+        event_id=ids[rows],
+        comments=[(f"Hypoinverse: not located ({reason})",) for reason in reasons],
     )
 
 
@@ -685,16 +683,16 @@ __all__ = [
     "NSLC",
     "READING_COLUMNS",
     "REMARKS",
-    "SOLUTION_COLUMNS",
-    "STATUS",
     "Inputs",
     "check_delays",
+    "check_start",
     "check_thresholds",
     "collect",
     "crust_model",
+    "not_located",
     "quality_columns",
     "results",
+    "trial_datums",
     "trial_model_depths",
-    "warn_failed",
     "weight_codes",
 ]

@@ -32,7 +32,6 @@ from seis.warnings import (
     FitFailedWarning,
     MagnitudeFailedWarning,
     MissingStationWarning,
-    SeisWarning,
 )
 
 
@@ -120,7 +119,7 @@ def test_one_station_has_no_uncertainty():
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             par = source.source_parameters(table)
-            cat = source.spectral_magnitudes(d.catalog, table, par)
+            cat = source.spectral_magnitudes(d.catalog, table)
         ends = [c for c in par if c.endswith(("_lower", "_upper"))]
         assert len(ends) == 20
         assert par.loc[0, ends].isna().all()
@@ -199,7 +198,7 @@ def test_source_parameters_skip_failed_fits_and_need_a_fit_table():
     out = source.source_parameters(narrow)
     assert np.isnan(out.fc).all() and np.isfinite(out.mw).all()
     # Their station magnitudes have no location or channel.
-    cat = source.spectral_magnitudes(dataset().catalog, narrow, out)
+    cat = source.spectral_magnitudes(dataset().catalog, narrow)
     codes = {s.waveform_id.channel_code for s in cat[0].station_magnitudes}
     assert codes <= {None, ""}
 
@@ -623,8 +622,7 @@ def test_some_of_the_spectra_are_fitted_as_among_all():
 
 def test_spectral_magnitudes():
     d = dataset()
-    par = source.source_parameters(s_fits())
-    cat = source.spectral_magnitudes(d.catalog, s_fits(), par)
+    cat = source.spectral_magnitudes(d.catalog, s_fits())
     assert cat is not d.catalog
     for ev, mw in zip(cat, MW, strict=True):
         types = {m.magnitude_type: m for m in ev.magnitudes}
@@ -651,20 +649,20 @@ def test_spectral_magnitudes():
             assert w.sum() == pytest.approx(1.0)
             assert w @ m == pytest.approx(mag.mag, abs=1e-9)
     # An event with a preferred magnitude keeps it.
-    again = source.spectral_magnitudes(cat, s_fits(), par)
+    again = source.spectral_magnitudes(cat, s_fits())
     assert again[0].preferred_magnitude().resource_id == cat[0].preferred_magnitude_id
     # Tables give tables; the input is not changed.
     tables = T.to_tables(d.catalog)
     frames = copy.deepcopy(tables.as_dict())
     before = to_obspy(d.catalog)
-    out = source.spectral_magnitudes(tables, s_fits(), par)
+    out = source.spectral_magnitudes(tables, s_fits())
     assert out is not tables and len(out.magnitudes) == 4
     for name, df in tables.as_dict().items():
         pd.testing.assert_frame_equal(df, frames[name])
-    source.spectral_magnitudes(d.catalog, s_fits(), par)
+    source.spectral_magnitudes(d.catalog, s_fits())
     assert d.catalog == before
     with pytest.raises(TypeError, match="inplace"):
-        source.spectral_magnitudes(tables, s_fits(), par, inplace=True)
+        source.spectral_magnitudes(tables, s_fits(), inplace=True)
 
 
 def test_spectral_magnitudes_warn_for_events_without_one():
@@ -673,75 +671,28 @@ def test_spectral_magnitudes_warn_for_events_without_one():
     first = fits.event_id == fits.event_id[0]
     fits.loc[~first, "status"] = 3  # no usable fit of the second event
     fits.loc[first, "energy"] = np.nan  # no energy of the first
-    par = source.source_parameters(fits)
     with pytest.warns(MagnitudeFailedWarning, match="event/1"):
-        cat = source.spectral_magnitudes(d.catalog, fits, par)
+        cat = source.spectral_magnitudes(d.catalog, fits)
     assert [m.magnitude_type for m in cat[0].magnitudes] == ["Mw"]
     assert not cat[1].magnitudes
     assert {m.station_magnitude_type for m in cat[0].station_magnitudes} == {"Mw"}
-    with pytest.raises(ValueError, match="source_parameters"):
-        source.spectral_magnitudes(d.catalog, fits, par.drop(columns="me"))
-    # Parameters of other fits, or of several calls, are refused.
-    other = fits.copy()
-    other.loc[0, "mw"] += 0.5
-    with pytest.raises(ValueError, match="not the source_parameters"):
-        source.spectral_magnitudes(d.catalog, other, par)
-    mixed = pd.concat([par, source.source_parameters(fits, n_iqr=1.0)])
-    with pytest.raises(ValueError, match="one source_parameters"):
-        source.spectral_magnitudes(d.catalog, fits, mixed)
 
 
-@pytest.mark.parametrize(
-    "change",
-    ["energy", "me_upper", "mw_stations", "fc", "drop_event", "twin_event"],
-)
-def test_spectral_magnitudes_check_every_parameter_they_use(change):
-    """Parameters with the right Mw but another value used (the energy,
-    an uncertainty, a count, a comment's value) or other events are
-    refused, naming what differs."""
+def test_spectral_magnitudes_average_as_source_parameters():
+    """Of the fits given, with the same outlier limit."""
     d = dataset()
-    fits = s_fits()
-    par = source.source_parameters(fits)
-    if change == "drop_event":
-        par, name = par.iloc[1:], "event_id"
-    elif change == "twin_event":
-        par, name = pd.concat([par, par.iloc[:1]]), "event_id"
-    else:
-        par, name = par.copy(), change
-        par.loc[0, change] *= 2
-    with pytest.raises(ValueError, match=f"{name} differs"):
-        source.spectral_magnitudes(d.catalog, fits, par)
-
-
-def test_spectral_magnitudes_use_the_checked_parameters():
-    """The magnitudes are the parameters as checked: numeric event ids of
-    string ones (``1`` of ``"1"``) still reach their events, a station
-    count must be equal, not close, and a negative outlier limit is refused
-    as by source_parameters()."""
-    d = dataset()
-    fits = s_fits()
-    ids = {e: str(k + 1) for k, e in enumerate(fits["event_id"].unique())}
-    tables = T.to_tables(d.catalog).as_dict()
-    for name, df in tables.items():
-        if "event_id" in df.columns:
-            tables[name] = df.assign(event_id=df["event_id"].replace(ids))
-    renamed = fits.assign(event_id=fits["event_id"].map(ids))
-    par = source.source_parameters(renamed)
-    numeric = par.assign(event_id=par["event_id"].astype(int))
-    with warnings.catch_warnings():
-        # seis's own warnings only: third-party ones (obsplus's on import)
-        # are not this test's.
-        warnings.filterwarnings("error", category=SeisWarning)
-        out = source.spectral_magnitudes(tables, renamed, numeric)
-    mw = out.magnitudes[out.magnitudes["magnitude_type"] == "Mw"]
-    assert mw["event_id"].tolist() == ["1", "2"]
-    np.testing.assert_allclose(mw["mag"], par["mw"])
-    near = par.astype({"mw_stations": float})
-    near.loc[0, "mw_stations"] -= 1e-10
-    with pytest.raises(ValueError, match="mw_stations differs"):
-        source.spectral_magnitudes(tables, renamed, near)
-    with pytest.raises(ValueError, match="n_iqr must be non-negative"):
-        source.spectral_magnitudes(tables, renamed, par.assign(n_iqr=-np.inf))
+    bad = s_fits().copy()
+    bad.loc[0, "mw"] = 6.0
+    for kw in ({}, {"n_iqr": np.inf}):
+        par = source.source_parameters(bad, **kw)
+        m = T.to_tables(source.spectral_magnitudes(d.catalog, bad, **kw)).magnitudes
+        mw = m[m.magnitude_type == "Mw"]
+        assert mw.mag.tolist() == par.mw.tolist()
+        assert mw.station_count.tolist() == par.mw_stations.tolist()
+    one = bad[bad.event_id != bad.event_id[0]]
+    with pytest.warns(MagnitudeFailedWarning, match="event/0"):
+        cat = source.spectral_magnitudes(d.catalog, one)
+    assert [len(event.magnitudes) for event in cat] == [0, 2]
 
 
 def test_geometry_uses_the_instrument_and_its_burial_depth():
@@ -815,8 +766,7 @@ def test_station_magnitudes_round_trip(tmp_path):
 
     want = None
     for events in (d.catalog, T.to_tables(d.catalog), T.to_pydantic(d.catalog)):
-        par = source.source_parameters(fits)
-        out = source.spectral_magnitudes(events, fits, par)
+        out = source.spectral_magnitudes(events, fits)
         out = source.local_magnitudes(out, d.inventory, wa)
         cat = T.to_obspy(out)
         got = summary(cat)

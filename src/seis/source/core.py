@@ -1532,9 +1532,7 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
         (fits averaged: one per instrument, as in SourceSpec; which ones,
         `averaged_fits()`), and
         ``mw_stations``, ``energy_stations`` and ``me_stations`` (distinct
-        stations among the fits averaged, the magnitudes' station count),
-        and ``n_iqr`` (the outlier limit, ``inf`` for none, which
-        `spectral_magnitudes()` reads).
+        stations among the fits averaged, the magnitudes' station count).
 
     Notes
     -----
@@ -1564,13 +1562,11 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     stress drop of every station alike, so the intervals do not show it: keep
     ``params[params.snr >= 5]``.
     """
-    k = _n_iqr(n_iqr)
-    good, out, weights = _averages(fits, k)
+    good, out, weights = _averages(fits, _n_iqr(n_iqr))
     snr = good["snr"] if "snr" in good else np.full(len(good), np.nan)
     snr = pd.Series(floats(snr, "fits.snr")).where(weights["fc"] > 0)
     snr = snr.groupby(pd.factorize(good["event_id"])[0]).median()
     out.insert(2, "snr", snr.to_numpy())
-    out["n_iqr"] = np.inf if k is None else k
     return out
 
 
@@ -1633,7 +1629,7 @@ def _averages(fits: pd.DataFrame, k: float | None):
     """
     The good fits of ``fits`` (status 0) in event order, with ``_row``,
     their position in ``fits``; the table of `source_parameters()` without
-    its ``n_iqr`` column; and each good fit's weight in its event's
+    its ``snr``; and each good fit's weight in its event's
     average of each parameter.
     """
     required = ("event_id", "network", "station", "status", "mw")
@@ -1698,52 +1694,8 @@ def _averages(fits: pd.DataFrame, k: float | None):
     return good, out, weights
 
 
-# The columns of source_parameters() that spectral_magnitudes() reads.
-_MAGNITUDE_FIELDS = (
-    "mw",
-    "mw_lower",
-    "mw_upper",
-    "mw_stations",
-    "me",
-    "me_lower",
-    "me_upper",
-    "me_stations",
-    "m0",
-    "fc",
-    "stress_drop",
-    "energy",
-    "t_star",
-    "radius",
-)
-
-
-def _check_parameters(parameters: pd.DataFrame, again: pd.DataFrame) -> None:
-    """
-    Raise a ``ValueError`` naming the first of the event ids and
-    `_MAGNITUDE_FIELDS` where ``parameters`` differs from ``again``, the
-    parameters recomputed from the fits.
-    """
-    differ = "parameters are not the source_parameters() of fits: {} differs"
-    ids = parameters["event_id"].astype(str)
-    if ids.duplicated().any() or set(ids) != set(again["event_id"]):
-        raise ValueError(differ.format("event_id"))
-    redo = again.set_index("event_id").loc[ids]
-    for name in _MAGNITUDE_FIELDS:
-        mine = parameters[name].to_numpy(dtype=np.float64)
-        # (Station counts are counts: equal, not close.)
-        rtol = 0.0 if name.endswith("_stations") else 1e-9
-        if not np.allclose(
-            redo[name].to_numpy(dtype=np.float64),
-            mine,
-            rtol=rtol,
-            atol=0.0,
-            equal_nan=True,
-        ):
-            raise ValueError(differ.format(name))
-
-
 @cite("satriano2024sourcespec", *_CITE_MOMENT, *_CITE_ENERGY_MAGNITUDE)
-def spectral_magnitudes(catalog, fits: pd.DataFrame, parameters: pd.DataFrame):
+def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr=None):
     r"""
     Add the moment and energy magnitudes of `source_parameters()`, with
     their station magnitudes, to their events.
@@ -1769,44 +1721,22 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, parameters: pd.DataFrame):
     catalog : obspy.core.event.Catalog, pydantic catalog or EventTables
         The events.
     fits : pandas.DataFrame
-        The table of `fit_spectra()` that ``parameters`` averages.
-    parameters : pandas.DataFrame
-        The table of `source_parameters()` of ``fits``.
+        The table of `fit_spectra()`. To leave out events, leave out their fits.
+    n_iqr : float, optional
+        Outlier limit in interquartile ranges, as in `source_parameters()`
+        (default 1.5); ``numpy.inf`` keeps every fit.
 
     Returns
     -------
     obspy.core.event.Catalog, pydantic catalog or EventTables
         The catalog, of the kind of ``catalog``, with the magnitudes.
         Events without a magnitude raise a `MagnitudeFailedWarning`.
-
-    Raises
-    ------
-    ValueError
-        If ``parameters`` is not the table of `source_parameters()` of
-        ``fits``: a column is missing, or its event ids or a value it
-        uses differ from the parameters of ``fits`` (the error names the
-        column).
     """
-    missing = [
-        c
-        for c in ("event_id", "n_iqr", *_MAGNITUDE_FIELDS)
-        if c not in parameters.columns
-    ]
-    if missing:
-        raise ValueError(
-            f"parameters must be a table of source_parameters(); missing {missing}"
-        )
-    limit = pd.unique(parameters["n_iqr"].to_numpy(dtype=np.float64))
-    if len(limit) > 1:
-        raise ValueError("parameters must come from one source_parameters() call")
-    good, again, weights = _averages(fits, _n_iqr(limit[0]) if len(limit) else None)
-    _check_parameters(parameters, again)
+    good, par, weights = _averages(fits, _n_iqr(n_iqr))
     T.check_input(catalog)
     tables = T.to_tables(catalog)
     refs = C.origins(tables)
-    # The magnitudes are the recomputed parameters (event ids as str, as
-    # the tables', counts as int), which the check found equal.
-    par = again[again["event_id"].isin(refs.index)]
+    par = par[par["event_id"].isin(refs.index)]
     has = np.isfinite(par["mw"].to_numpy(dtype=np.float64))
     lost = set(refs.index) - set(par.loc[has, "event_id"])
     _warn.warn_events(MagnitudeFailedWarning, "have no moment magnitude", sorted(lost))

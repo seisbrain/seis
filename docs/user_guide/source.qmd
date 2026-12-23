@@ -13,7 +13,7 @@ Background, method, validation and licence: [About source parameters](../about/s
 | catalog with picks, velocity records | displacement spectra with noise and weights | `source.spectra` |
 | spectra, stations, 1D model | per-station Mw, fc, t*, M0, radius, stress drop, Er, Me | `source.fit_spectra` |
 | per-station fits | event averages with uncertainties, outliers rejected | `source.source_parameters` |
-| fits and their event averages | `Mw` and `Me` magnitudes with station magnitudes in the catalog | `source.spectral_magnitudes` |
+| per-station fits | `Mw` and `Me` magnitudes with station magnitudes in the catalog | `source.spectral_magnitudes` |
 | records in m, m/s or m/s² | PGD, PGV or PGA per channel | `source.peak_ground_motion` |
 | two horizontal components | larger, geometric mean, vector sum, RotD50, RotD100 (median and largest over rotation angles) | `source.horizontal_peaks` |
 | velocity records | Wood-Anderson records | `source.wood_anderson` |
@@ -92,10 +92,10 @@ used = source.averaged_fits(fits)
 used.groupby("event_id")[["mw_used", "fc_used", "stress_drop_used"]].sum()
 ```
 
-Write the averages into the catalog as `Mw` and `Me` magnitudes, with a station magnitude per fit and its weight in the average:
+Write the averages into the catalog as `Mw` and `Me` magnitudes, with a station magnitude per fit and its weight in the average. To leave out events, leave out their fits:
 
 ```{python}
-cat = source.spectral_magnitudes(data.catalog, fits, params)
+cat = source.spectral_magnitudes(data.catalog, fits)
 mw = cat.magnitudes.iloc[0]
 print(mw.comments[0])
 contribution = mw.station_magnitude_contributions[0]

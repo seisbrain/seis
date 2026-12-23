@@ -105,8 +105,22 @@ def metres_to_degrees(metres):
     return np.degrees(np.asarray(metres, dtype=np.float64) / EARTH_RADIUS)
 
 
+def azimuthal_gaps(event: np.ndarray, azimuth: np.ndarray, n: int) -> np.ndarray:
+    """The largest gap (degrees) between the azimuths of each of ``n`` events,
+    360 for one without any. ``event`` is the event of each azimuth."""
+    gaps = np.full(n, 360.0)
+    order = np.lexsort((azimuth, event))
+    event, azimuth = event[order], azimuth[order]
+    bounds = np.flatnonzero(np.diff(event)) + 1
+    for e, a in zip(np.split(event, bounds), np.split(azimuth, bounds), strict=True):
+        if len(a):
+            gaps[e[0]] = np.diff(np.append(a, a[0] + 360.0)).max()
+    return gaps
+
+
 __all__ = [
     "EARTH_RADIUS",
+    "azimuthal_gaps",
     "degrees_to_metres",
     "distance",
     "ecef",

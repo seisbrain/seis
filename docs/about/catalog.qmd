@@ -207,7 +207,11 @@ What the intervals do not know of:
 | a fifth | 2.3 | 2 % | 0.59 |
 | a tenth | 1.9 | 1 % | 0.59 |
 
-The aftershocks then last too long as well: $\tau$ is 100 to 300 years in these catalogs of 10 years. So a $\tau$ as long as the catalog is a warning. The example from California [below](#validation) has it: 31 years in a catalog of 36, with a branching ratio of 0.91.
+The aftershocks then last too long as well: $\tau$ is 100 to 300 years in these catalogs of 10 years.
+
+`fit_etas` warns of a branching ratio of 1 or more, and of a $\tau$ more than 10 times as long as the catalog. A shorter $\tau$ says little, as a short catalog can't see the end of the aftershocks. In 480 fits with background events all over the region, of catalogs of 1 to 30 years with true branching ratios of 0.3 to 0.85, $\tau$ came out up to 11 times as long as the catalog, and four fits warned, all of one year. In 480 fits each with the background in a half, a fifth and a tenth of the region, 82 %, 99.6 % and 100 % of the fits warned whose branching ratio was more than 0.15 too large.
+
+Events that are missing all the time do the same: with half of those of magnitude 2.7 missing and nearly all below 2.5, a completeness magnitude of 2 or 2.5 gave a warning in 23 of 24 catalogs, and one of 3 in none of 12. The example from California [below](#validation) has a $\tau$ of 31 years in a catalog of 36 and a branching ratio of 0.91, which gives no warning.
 
 **Small events missed after large ones.** From 100 catalogs of about 5800 events with an $\alpha$ of 1.4, the events below $M - 4.5 - 0.75 \log_{10} t$, $t$ days after each earthquake of magnitude $M$ of 5 and above, were removed [@helmstetter2006]: 1 % of all. That makes $\alpha$ 1.35, and $k$ 4 % too large. The interval of $\alpha$ then holds the truth in 50 % of the catalogs. A completeness magnitude 0.5 higher makes that 72 %, and 1.0 higher 87 %.
 

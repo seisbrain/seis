@@ -18,9 +18,9 @@ records, where it finds earthquakes far too small to be picked.
 ```python
 from seis import detect, examples
 
-ex = examples.make_swarm()
+ex, before = examples.make_swarm(), examples.make_swarm(1, 0)
 detectors = detect.make_detectors(ex.catalog, ex.waveforms, pre=1.0, post=8.0)
-detectors = detect.set_thresholds(detectors, ex.waveforms, false_alarm_rate=1.0)
+detectors = detect.set_thresholds(detectors, before.waveforms)
 detections = detect.scan(ex.waveforms, detectors)
 catalog = detect.associate(detections, detectors, min_stations=3)
 ```

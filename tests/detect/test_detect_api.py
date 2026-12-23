@@ -66,7 +66,6 @@ def same(a, b):
     """Two results of the detectors, bit for bit."""
     pd.testing.assert_frame_equal(a.table, b.table, check_exact=True)
     pd.testing.assert_frame_equal(a.events, b.events, check_exact=True)
-    pd.testing.assert_frame_equal(a.noise, b.noise, check_exact=True)
     for x, y in zip((*a.bases, *a.waveforms), (*b.bases, *b.waveforms), strict=True):
         np.testing.assert_array_equal(x, y)
 
@@ -243,20 +242,6 @@ def test_a_station_without_picks_has_no_detectors(data):
     assert len(detect.scan(more, detectors)) == len(detect.scan(records, detectors))
 
 
-def test_a_channel_with_nothing_of_the_events_finds_none(data):
-    """Of the detectors nothing is left on a channel that is 1e5 times as
-    small as the others in the records that they are made of."""
-    ex, records, _ = data
-    small = np.array([[1e-5], [1.0], [1.0]])
-    record = records[0].update(data=records[0].data * small)
-    with pytest.warns(MissingWaveformWarning, match="16 pick"):
-        made = detect.make_detectors(ex.catalog, record, **dh.WINDOW)
-    made = detect.set_thresholds(made)
-    with pytest.warns(MissingWaveformWarning, match="HHE"):
-        found = detect.scan(record.select(channel="HHZ"), made)
-    assert not len(found)
-
-
 def test_order_and_kind_of_input_change_nothing(data, detections):
     ex, records, detectors = data
     rng = np.random.default_rng(0)
@@ -326,80 +311,67 @@ def test_parts_of_the_records_change_nothing(data, detections, monkeypatch):
     _, records, detectors = data
     monkeypatch.setattr(_scan, "CHUNK", 7919)
     found = detect.scan(records, detectors)
-    exact = ["detector", "station", "time", "event_id", "n_channels"]
+    exact = ["detector", "station", "time", "event_id"]
     pd.testing.assert_frame_equal(found[exact], detections[exact])
     np.testing.assert_allclose(found["statistic"], detections["statistic"], rtol=1e-9)
 
 
-def test_gaps_and_dead_channels(data, detections):
-    """A gap costs the windows that it is in; a channel that is missing or
-    still leaves the others."""
-    ex, records, detectors = data
+def test_detectors_need_all_their_channels(data, detections):
+    """A gap of one channel costs the windows that it is in, as one of all does;
+    with a value for what is missing, only the gap of all costs any."""
+    _, records, detectors = data
     first = records[0]
     time, x = first.get_array("time"), np.array(first.data)
-    n = x.shape[1]
-    x[2, : n // 2] = 0.25  # (E stands still)
-    parts = [
-        dh.patch(x[:, : n // 3], "S000", time[0]),
-        dh.patch(x[:, n // 3 + 4000 :], "S000", time[n // 3 + 4000]),
-    ]
-    with pytest.warns(MissingWaveformWarning) as warned:
-        found = detect.scan(seis.spool(parts), detectors)
-    messages = " ".join(str(w.message) for w in warned)
-    assert "XX.S000..HHE (" in messages or "XX.S000..HHE" in messages
-    assert "XX.S000..HH[ENZ] (0.03 h)" in messages
-    half = time[n // 2]
-    assert set(found["n_channels"][found["time"] < half - np.timedelta64(9, "s")]) == {
-        2
-    }
-    assert set(found["n_channels"][found["time"] > half + np.timedelta64(2, "s")]) == {
-        3
-    }
-    plain = detections[detections["station"] == "S000"]
-    later = plain["time"] > half + np.timedelta64(2, "s")
+    third, half = (np.arange(len(time)) > len(time) // n for n in (3, 2))
+    gap = np.arange(len(time)) - len(time) // 3
+    x[2, ~half] = np.nan
+    parts = [dh.patch(x[:, of], "S000", time[of][0]) for of in (~third, gap > 4000)]
+    plain = detections[detections["station"] == "S000"].reset_index(drop=True)
     exact = ["detector", "time", "event_id"]
+    with pytest.warns(MissingWaveformWarning, match="fill_value") as warned:
+        found = detect.scan(seis.spool(parts), detectors)
+    assert "XX.S000..HH (2.00 h)" in str(warned[-1].message)
+    # (a window from a second before the arrival on)
+    whole = plain["time"] > time[half][0] + np.timedelta64(1, "s")
     pd.testing.assert_frame_equal(
-        found.loc[found["time"] > half + np.timedelta64(2, "s"), exact].reset_index(
-            drop=True
-        ),
-        plain.loc[later, exact].reset_index(drop=True),
+        found[exact], plain.loc[whole, exact].reset_index(drop=True)
     )
-    # Two of three channels find most of the events of all three, without more
-    # false alarms.
-    lost = (time[n // 3] - np.timedelta64(9, "s"), time[n // 3 + 4000])
-    rest = plain[~plain["time"].between(*lost) & ~later]
-    two = found[found["time"] < half]
-    assert (dh.matched(rest["time"], two["time"]) >= 0).mean() > 0.6
-    assert (dh.matched(two["time"], dh.arrivals(ex)["S000"]) < 0).sum() <= 1
+    with pytest.warns(MissingWaveformWarning, match="fill_value") as warned:
+        found = detect.scan(seis.spool(parts), detectors, fill_value=0.0)
+    assert "XX.S000..HH (0.03 h)" in str(warned[-1].message)
+    later = found["time"] > time[half][0] + np.timedelta64(9, "s")
+    assert (~later).sum() > 5
+    zero = seis.spool([dh.patch(np.nan_to_num(x), "S000", time[0])])
+    other = detect.scan(zero, detectors)
+    lost = time[gap == 0][0] - np.timedelta64(9, "s"), time[gap == 4001][0]
+    rest = other[~other["time"].between(*lost)].reset_index(drop=True)
+    pd.testing.assert_frame_equal(found[exact], rest[exact])
 
 
-def test_an_instrument_that_stands_still_is_said(data):
-    ex, records, _ = data
-    still = records[0].update(data=np.full_like(records[0].data, 0.25))
-    with pytest.warns(MissingWaveformWarning, match="16 pick"):
-        only = detect.make_detectors(ex.catalog, records[:1], **dh.WINDOW)
-    with pytest.warns(MissingWaveformWarning, match=r"XX.S000..HHE \(4.00 h\)"):
-        assert not len(detect.scan(still, detect.set_thresholds(only)))
-
-
-@pytest.mark.parametrize("value", [1e-4, 0.0, np.nan])
-def test_a_channel_that_is_dead_in_a_part_of_the_window(value):
-    ex, record, detectors, at = one_event()
-    x = np.array(record.data)
-    x[2, : at + 75] = value
-    with pytest.warns(MissingWaveformWarning, match="HHE"):
-        (found,) = detect.scan(record.update(data=x), detectors).itertuples()
-    assert found.time == ex.catalog.picks["time"].iloc[0].round("25ms")
-    assert found.n_channels == 2 and found.statistic == pytest.approx(1.0)
-
-
-def test_noise_of_few_counts_does_not_stand_still():
-    """It has runs of equal samples, but not of 200."""
-    from seis.detect._records import instruments
-
-    counts = np.rint(0.3 * np.random.default_rng(0).normal(size=(3, dh.DAY)))
-    (records,) = instruments(dh.patch(counts, "S000"))
-    assert np.isfinite(records.read(0, dh.DAY, 360)).all()
+@pytest.mark.parametrize("missing", ["file", "nan"])
+def test_a_channel_that_is_missing_throughout(data, missing):
+    _, records, detectors = data
+    record = records[0]
+    lost = np.array([1.0, 1.0, np.nan])[:, None] * record.data
+    two = record.select(channel=["HHZ", "HHN"])
+    if missing == "nan":
+        two = record.update(data=lost)
+    with pytest.warns(MissingWaveformWarning, match=r"fill_value.*HH \(4.00 h\)"):
+        assert not len(detect.scan(two, detectors))
+    filled = record.update(data=np.nan_to_num(lost))
+    found = detect.scan(two, detectors, fill_value=0.0)
+    assert len(found) > 5
+    pd.testing.assert_frame_equal(found, detect.scan(filled, detectors))
+    # There is no noise of all channels; that of the others gives thresholds
+    # when they are filled.
+    theory = detect.set_thresholds(detectors)
+    with pytest.warns(MissingWaveformWarning, match="thresholds of theory"):
+        same(detect.set_thresholds(detectors, two), theory)
+    with pytest.warns(MissingWaveformWarning, match="thresholds of theory"):
+        ready = detect.set_thresholds(detectors, two, fill_value=0.0)
+    here = detectors.table["station"] == "S000"
+    other = ready.table["threshold"] != theory.table["threshold"]
+    assert (other == here).all()
 
 
 def test_noise_goes_on_after_a_gap():
@@ -415,6 +387,24 @@ def test_noise_goes_on_after_a_gap():
     )
     assert parts == pytest.approx(whole, rel=0.1)
     assert parts < 0.5 * theory
+
+
+def test_events_without_a_signal_make_no_detectors():
+    ex, record, *_ = one_event()
+    still = record.update(data=np.zeros_like(record.data))
+    with pytest.warns(MissingWaveformWarning, match="1 pick"):
+        assert not len(detect.make_detectors(ex.catalog, still, **dh.WINDOW).table)
+
+
+def test_a_quiet_station_of_integer_counts():
+    """A sample is as good as another, however many are equal in a row."""
+    ex, record, detectors, _ = one_event()
+    counts = np.rint(np.array(record.data) * 1e6)
+    assert (np.diff(counts) == 0).mean() > 0.5
+    quiet = record.update(data=counts)
+    (found,) = detect.scan(quiet, detectors).itertuples()
+    assert found.statistic > 0.95
+    assert len(detect.make_detectors(ex.catalog, quiet, **dh.WINDOW).table) == 1
 
 
 def test_a_pick_between_two_files():
@@ -447,6 +437,31 @@ def test_overlapping_events_where_two_parts_meet():
     later = detect.scan(dh.patch(data[:, 1000:], "S000", start), detectors)
     assert len(whole) == 2
     pd.testing.assert_frame_equal(whole, later, rtol=1e-9)
+
+
+def test_no_two_detections_at_the_same_sample(data):
+    """Of several detectors the best counts, however close detections may be."""
+    ex, records, _ = data
+    single = detect.make_detectors(ex.catalog, records, **dh.WINDOW, min_cc=0.9999)
+    found = detect.scan(records, detect.set_thresholds(single), min_separation=0.0)
+    assert len(found) > 24
+    assert not found.duplicated(["station", "time"]).any()
+
+
+def test_one_earthquake_is_one_detection():
+    """What its detector explains of it does not count again, where the detector
+    has a second arrival that is like the first."""
+    ex, record, _, at = one_event()
+    event = np.array(record.data[:, at - 40 : at + 320])
+    data = np.array(record.data)
+    data[:, at + 80 : at + 440] += 0.3 * event
+    made = detect.make_detectors(ex.catalog, record.update(data=data), **dh.WINDOW)
+    made = detect.set_thresholds(made)
+    for x in (record.data, data):
+        found = detect.scan(record.update(data=x), made)
+        assert found["time"].tolist() == [
+            ex.catalog.picks["time"].iloc[0].round("25ms")
+        ]
 
 
 def test_picks_are_of_the_instrument_that_detected():

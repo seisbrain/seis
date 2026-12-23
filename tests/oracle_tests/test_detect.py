@@ -19,7 +19,6 @@ import numpy as np
 from shared import EQCORRSCAN, requires_reference
 
 from seis import detect
-from seis.detect._detectors import noise_table
 from seis.detect._law import Law
 
 pytestmark = requires_reference(EQCORRSCAN)
@@ -45,12 +44,13 @@ def test_statistic_and_detections_match_eqcorrscan():
     np.testing.assert_allclose(theirs["statistic"], c[theirs["index"]], atol=5e-5)
     # seis's own detections, but for those next to a better one.
     law = Law(10.0, len(basis) / 2, 150.0 - len(basis) / 2)
-    rate = np.exp(law.log_rate(threshold))
-    ready = dataclasses.replace(
-        detectors,
-        table=detectors.table.assign(threshold=threshold, false_alarm_rate=rate),
-        noise=noise_table({(0, "ENZ"): law}),
+    table = detectors.table.assign(
+        threshold=threshold,
+        false_alarm_rate=np.exp(law.log_rate(threshold)),
+        noise_dimension=2 * (law.a + law.b),
+        noise_log_scale=law.log_scale,
     )
+    ready = dataclasses.replace(detectors, table=table)
     ours = detect.scan(records, ready)
     index = (ours["time"] - records[0].get_array("time")[0]).dt.total_seconds()
     index = np.rint(index * dh.RATE).astype(int) - 40

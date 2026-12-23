@@ -93,7 +93,7 @@ def test_threshold(data):
     assert ours < detex < 2.5 * ours
     # The distributions are the same one: of so many dimensions.
     assert 2 * a == pytest.approx(ready.table["n_dimensions"][0], rel=0.25)
-    assert 2 * (a + b) == pytest.approx(ready.noise["dimension"][0], rel=0.35)
+    assert 2 * (a + b) == pytest.approx(ready.table["noise_dimension"][0], rel=0.35)
 
 
 def detex_magnitudes(window, waveforms, basis, magnitudes):

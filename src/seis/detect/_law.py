@@ -10,12 +10,12 @@ from scipy import optimize, signal, special
 
 DAY = 86400.0
 
-#: The peaks of noise that a law is fitted to: the largest, but for this share
-#: of them at the top, which may be earthquakes.
+#: A law is fitted to so many peaks of noise, the largest: it says how rare the
+#: rarest are, and noise that is not Gaussian has another law for the small ones.
 PEAKS = 300
+#: Of this share of them, the largest, only the number counts: they may be small
+#: earthquakes.
 CENSORED = 0.1
-#: The shares of the peaks of noise with earthquakes that these do not reach.
-LOWER = 0.05, 0.3
 
 
 class Law(NamedTuple):
@@ -121,15 +121,3 @@ def fitted(peaks: np.ndarray, per_day: float, dimensions: int) -> Law:
     bounds = guess - 1.5, guess + 1.5
     found = optimize.minimize_scalar(misfit, bounds=bounds, method="bounded")
     return law(float(np.exp(found.x)))
-
-
-def lower(peaks: np.ndarray, per_day: float, dimensions: int) -> Law:
-    """
-    The law that has as many of the ``peaks`` of `fitted()` as there are below
-    two small ones, whatever the larger ones are: some may be earthquakes.
-    """
-    shares, a = np.array(LOWER), dimensions / 2
-    x, rate = np.quantile(peaks, shares), -np.log(shares)
-    rise, fall = (a - 0.5) * np.log(x), np.log1p(-x)
-    b = 0.5 + (np.log(rate) - rise) @ [1.0, -1.0] / (fall @ [1.0, -1.0])
-    return Law(np.log(rate[0] * per_day) - rise[0] - (b - 0.5) * fall[0], a, b)

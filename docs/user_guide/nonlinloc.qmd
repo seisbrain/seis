@@ -312,7 +312,7 @@ All options: [`locate`](../reference/locate.nonlinloc.locate.qmd), [`travel_time
 
 The search covers the stations and `margin` around them. An event outside cannot be found there. Most often its best point is then at a side, and it is rejected: `LocationFailedWarning` names the side (in a projection turned against north, the end of its x or y axis) and what to raise. But it can also get a place inside the grid with a small ellipse. Of 20 made-up events 100 km east of a network, 10 were rejected and 10 placed, a median of 41 km wrong with a semi-major axis of 7 km. Their RMS of 2 s gives them away, and a `PoorFitWarning` names events whose RMS is over 3 times the pick and model errors. `margin=100000.0` found all 20, to 1.2 km.
 
-Where much of the probability lies at a side or the bottom, a `SearchEdgeWarning` says so: the grid cuts it off, so the uncertainties are too small. With travel-time grids of your own, compute them with the same `margin`.
+Where much of the probability lies at a side or the bottom, a `SearchEdgeWarning` says so: the grid cuts it off, so the uncertainties are too small. With travel-time grids of your own (`grids=`) of a 1D model, compute them with the same `margin`. The search ends where 3D grids end, at the area that all of them cover, whatever the `margin`. 2D grids do not shorten it sideways, nor do any grids a `search_grid` of your own: picks whose grids do not reach its sides are left out, with a `PickSkippedWarning` that gives its extent.
 
 A `PoorFitWarning` for all events points to the model, its units (m/s), the stations' coordinates or the clock; for a few events also to wrong picks, which the EDT methods may have left out of a good location.
 

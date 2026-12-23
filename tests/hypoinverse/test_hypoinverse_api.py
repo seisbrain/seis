@@ -1104,6 +1104,74 @@ def test_a_start_that_stops_far_from_the_stations_is_no_other_minimum():
         hp.locate(event, data.inventory, data.model, d2far=15000.0, **kw)
 
 
+def test_each_start_is_checked_for_itself():
+    """The start 12000 m below the top reaches the lowest RMS, but with two
+    readings fewer; the one at 500 m, which finds the right depth of 25 m
+    with all of them, is named all the same."""
+    vp = np.array([4500.0, 5600.0, 6100.0, 6700.0, 7900.0])
+    tops = [0.0, 3000.0, 10000.0, 20000.0, 32000.0]
+    data = make_synthetic(
+        n_events=80,
+        n_stations=6,
+        model=velocity.layered_model(tops, vp, vp / 1.75),
+        station_radius=60000.0,
+        depth_range=(20.0, 300.0),
+        pick_noise=0.15,
+        seed=2,
+    )
+    kw = dict(use_catalog_trial=False)
+    (said,) = other_minimum(data.catalog[56:57], data, **kw)
+    assert "given 5570 m, RMS 0.17 s; other 13 m, RMS 0.089 s" in said
+
+
+KM_MODELS = {
+    "layered": lambda: CrustModel.layered(np.array([5.0, 6.0]), np.array([0.0, 4e3])),
+    "linear_gradient": lambda: CrustModel.linear_gradient(6.0, 0.0001),
+    "gradient_over_halfspace": lambda: CrustModel.gradient_over_halfspace(
+        5.0, 0.0001, 5000.0, 6.0
+    ),
+    "table": lambda: CrustModel.table(
+        "T",
+        1 / 6.0,
+        np.array([0.0]),
+        np.array([6.0]),
+        (1000.0, 2, 0.0, 0, 1000.0, 2, 0.0, 0),
+        np.zeros(3, np.int64),
+        np.zeros((3, 3), np.int64),
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", KM_MODELS)
+def test_models_in_km_per_s_are_refused(kind, dataset):
+    """Whatever the kind of the model, for P and for S, and from arrays too."""
+    model = KM_MODELS[kind]()
+    assert model.kind == kind
+    good, data = layered(), exact_picks(layered(), EVENTS[:1])
+    rule = r"must be in m/s, got at most 6 \(km/s\?\)"
+    catalog, stations = dataset.catalog, dataset.inventory
+    with pytest.raises(ValueError, match=f"^velocity_model: {rule}"):
+        locate(catalog, stations, model)
+    with pytest.raises(ValueError, match=f"^s_velocity_model: {rule}"):
+        locate(catalog, stations, good, s_velocity_model=model)
+    with pytest.raises(ValueError, match=f"^p_model: {rule}"):
+        locate_arrays(**data, p_model=model)
+    with pytest.raises(ValueError, match=f"^s_model: {rule}"):
+        locate_arrays(**data, p_model=good, s_model=model)
+
+
+def test_the_check_of_the_units_copies_no_table(monkeypatch):
+    """It reads the fastest velocity alone: `CrustModel.parameters()` copies
+    every travel time of a table."""
+
+    class Model:
+        _fastest = 6000.0
+
+    monkeypatch.setattr(hp.core, "CrustModel", Model)
+    model = Model()
+    assert hp.core._models(model, None, None, None) == (model, {})
+
+
 @pytest.mark.parametrize("noise", [0.0, 0.05])
 def test_well_located_events_have_no_other_minimum(noise):
     data = make_synthetic(n_events=40, pick_noise=noise, seed=8)
@@ -1127,4 +1195,4 @@ def test_a_gradient_model_has_second_starts_too(monkeypatch):
         out = hp.locate(data.catalog, data.inventory, model, trial_depth=9000.0)
     assert len(hp.origin_table(out)) == 3
     top = model.min_depth
-    assert starts == [[9000.0], [top + 500.0, top + 12000.0]] and top != 0.0
+    assert starts == [[9000.0], [top + 500.0], [top + 12000.0]] and top != 0.0

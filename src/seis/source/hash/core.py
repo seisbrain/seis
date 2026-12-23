@@ -787,7 +787,8 @@ def focal_mechanisms(
     PoorFitWarning
         For events whose S/P ratios misfit their mechanism by far more than
         ``sp_noise``, as P/S ratios or logarithms do. They can have a good
-        grade.
+        grade. Not with ``legacy_hash_v12``, whose misfits are those of a
+        wrong mechanism.
         Another for events with a mechanism whose depth no location found: of the depth
         type ``"operator assigned"``, or exactly the depth of many others; and,
         with velocity models, for those less than 100 m below the top of a model
@@ -927,7 +928,9 @@ def focal_mechanisms(
         )
         _warn_coverage(out, arrays["polarity"])
         _warn_fixed_depths(inputs.events, out["status"] == 0, arrays)
-        _warn_ratio_misfit(out, DEFAULTS.value("sp_noise", sp_noise))
+        # (HASH v1.2's misfit is that of another mechanism)
+        if not DEFAULTS.value("legacy_hash_v12", legacy_hash_v12):
+            _warn_ratio_misfit(out, DEFAULTS.value("sp_noise", sp_noise))
         _warn.warn_events(
             DepthClampedWarning,
             "with trial depths below the takeoff tables",

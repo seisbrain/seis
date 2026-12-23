@@ -333,6 +333,32 @@ def test_skipped_events_dropped_data_and_failures(dataset):
     assert (frame["cluster"].iloc[12:14] == -1).all()
 
 
+def test_an_unusable_time_fails_both_events_in_any_order(dataset):
+    """Two times that are NaN, 0-1 and 0-2: all three events fail, whichever
+    row comes first, and the others are relocated the same."""
+    dt = core_dt(dataset.catalog).assign(kind="cc", cc=0.9)
+    ids = dataset.truth["event_id"].tolist()
+    rows = [
+        dt.index[(dt["event_id_1"] == ids[0]) & (dt["event_id_2"] == ids[k])][0]
+        for k in (1, 2)
+    ]
+    dt.loc[rows, "dt"] = np.nan
+    rest = dt.drop(index=rows)
+    frames = []
+    for first in (rows, rows[::-1]):
+        with pytest.warns(LocationFailedWarning, match=r"^3 event\(s\) not relocated"):
+            frames.append(
+                hypodd.relocate_tables(
+                    dataset.catalog,
+                    dataset.inventory,
+                    dataset.model,
+                    differential_times=pd.concat([dt.loc[first], rest]),
+                )
+            )
+    assert frames[0]["status"].tolist() == [4, 4, 4] + [0] * 9
+    pd.testing.assert_frame_equal(*frames)
+
+
 def test_warnings_point_at_the_caller(dataset):
     catalog = to_obspy(dataset.catalog)
     catalog.append(Event())

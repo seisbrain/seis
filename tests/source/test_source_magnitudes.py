@@ -19,6 +19,7 @@ from seis.core import tables as T
 from seis.core import to_obspy
 from seis.warnings import (
     ChannelSkippedWarning,
+    FewStationsWarning,
     MagnitudeFailedWarning,
     MissingWaveformWarning,
 )
@@ -221,8 +222,95 @@ def test_noise_has_no_local_magnitude():
     np.testing.assert_allclose(some.mag, good.mag, atol=0.1)
     with pytest.warns(MagnitudeFailedWarning), pytest.warns(ChannelSkippedWarning):
         assert ml(records(codes)).empty
-    with pytest.warns(ChannelSkippedWarning):
+    with pytest.warns(FewStationsWarning), pytest.warns(ChannelSkippedWarning):
         ml(records(codes, before_p=3.1))
+
+
+def test_the_record_with_the_noise_is_measured():
+    """Of two that hold the window of the peak, whatever their order."""
+    d = dataset()
+    tables = T.to_tables(d.catalog)
+    p = tables.picks.query("station == 'S000' and phase_hint == 'P'").iloc[[0]]
+    at = UTCDateTime(ns=p.time.iloc[0].value)
+    codes = dict(network=p.network.iloc[0], station="S000", channel="HHN")
+    steady = 1e-6 * np.cos(2 * np.pi * 5.0 * np.arange(2101) / 100.0)
+    whole = Trace(steady, codes | {"sampling_rate": 100.0, "starttime": at - 5})
+    late, later = whole.slice(at - 2).copy(), whole.slice(at - 1.5)
+    some, short = whole.slice(at - 4), whole.slice(at - 4, at + 13.5)
+    gone, hole = whole.copy(), whole.copy()
+    gone.data[:400] = hole.data[900] = np.nan  # (in its noise, and in the window)
+    for records in (
+        *([whole, late], [late, whole], [later, whole, late]),
+        *([gone, some], [some, gone], [hole, some], [some, hole]),
+    ):
+        with (
+            pytest.warns(MagnitudeFailedWarning),
+            pytest.warns(ChannelSkippedWarning, match=r"HHN \(.*: 1\.0\)"),
+        ):
+            source.local_magnitudes(
+                tables.replace(picks=p), d.inventory, Stream(records)
+            )
+    # Without any noise that can be measured there is no check.
+    for records in ([gone], [gone, late], [late, gone]):
+        with pytest.warns(MagnitudeFailedWarning) as caught:
+            out = source.local_magnitudes(
+                tables.replace(picks=p), d.inventory, Stream(records)
+            )
+        assert len(caught) == 1 and len(out.magnitudes) == 1 + len(tables.magnitudes)
+    # Nor by a record that ends before the window does, and before the peak.
+    late.data[-220] = gone.data[-220] = 1e-4
+    for records in ([late, short], [short, late], [gone, short], [short, gone]):
+        with pytest.warns(MagnitudeFailedWarning):
+            out = source.local_magnitudes(
+                tables.replace(picks=p), d.inventory, Stream(records)
+            )
+        np.testing.assert_allclose(out.amplitudes.generic_amplitude.iloc[-1], 1e-4)
+
+
+def test_magnitudes_of_few_stations_after_noise_was_left_out_are_named():
+    """One `FewStationsWarning`, only where whole stations were lost to noise."""
+    d = dataset()
+    rng = np.random.default_rng(0)
+
+    def ml(noise, stations=(0, 1, 2, 3, 4, 5, 6, 7), **kw):
+        """MLs with noise in the channels whose code starts with one of ``noise``."""
+        kept = [f"S00{k}" for k in stations]
+        out = Stream([tr for tr in d.stream.copy() if tr.stats.station in kept])
+        for tr in out:
+            if f"{tr.stats.station}.{tr.stats.channel}".startswith(tuple(noise)):
+                tr.data = rng.normal(0.0, 1e-9, len(tr.data))
+        with warnings.catch_warnings(record=True) as got:
+            warnings.simplefilter("always")
+            cat = source.local_magnitudes(
+                d.catalog, d.inventory, source.wood_anderson(out), **kw
+            )
+        told = [str(w.message) for w in got if w.category is FewStationsWarning]
+        weak = any(w.category is ChannelSkippedWarning for w in got)
+        return T.to_tables(cat).magnitudes, told, weak
+
+    few, told, _ = ml([f"S00{k}" for k in range(6)])
+    assert few.station_count.tolist() == [2, 2]
+    assert len(told) == 1
+    assert all(f"{e} (2)" in told[0] for e in few.event_id)
+
+    channel = sorted(tr.stats.channel for tr in d.stream if tr.stats.station == "S006")[
+        0
+    ]
+    assert channel[-1] in "E1"
+    for noise, stations, kw, weak in (
+        ([], (6, 7), {}, False),  # never more than two stations
+        ([f"S006.{channel}"], (6, 7), {}, True),  # a channel, but no station lost
+        ([], (5, 6, 7), {"n_iqr": 0.0}, False),  # outliers, not noise
+        (["S000", "S001"], range(8), {"min_snr": 0}, False),  # noise not looked at
+    ):
+        mags, told, skipped = ml(noise, stations, **kw)
+        assert told == [], (noise, stations, kw)
+        assert skipped is weak
+        if len(stations) < 4:
+            assert (mags.station_count < 3).all()
+    # Three stations are enough.
+    mags, told, skipped = ml([f"S00{k}" for k in range(5)], n_iqr=np.inf)
+    assert (mags.station_count.tolist(), told, skipped) == ([3, 3], [], True)
 
 
 def test_the_noise_ends_at_the_origin_time_without_a_p_pick():

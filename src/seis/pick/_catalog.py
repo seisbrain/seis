@@ -16,7 +16,11 @@ from seis.core import _lanes, _objects, _warn
 from seis.core import tables as T
 from seis.core.select import _hints, phase_kind, pick_errors
 from seis.core.times import to_datetime64
-from seis.warnings import ChannelSkippedWarning, PickSkippedWarning
+from seis.warnings import (
+    ChannelSkippedWarning,
+    PickSkippedWarning,
+    SuspectPickWarning,
+)
 from seis.waveform._xcorr import CHANNELS
 
 #: Start of the pick comment that holds the probabilities.
@@ -26,6 +30,9 @@ COMMENT_PREFIX = "seis.pick.polarity"
 _GENERATED = re.compile(rf"{re.escape(COMMENT_PREFIX)} \w+: p_up=")
 
 _LABELS = {1: "positive", -1: "negative", 0: "undecidable"}
+
+#: The status (`seis.pick.POLARITY_STATUS`) of picks after the first motion.
+LATE = 5
 
 
 @dataclass
@@ -223,13 +230,23 @@ def results(
     """
     The polarity label and comment of each pick of ``picks`` from the
     binding's result ``r`` for the rows of ``p`` (picks not measured are
-    left unchanged with one `PickSkippedWarning` per status). A polarity
+    left unchanged with one `PickSkippedWarning` per status; late ones are
+    undecidable, with one `SuspectPickWarning`). A polarity
     the pick already has (undecidable is none) is kept unless ``overwrite``.
     """
     n = len(picks)
     labels = pick_labels(picks)
     status = np.asarray(r["status"], dtype=np.int64)
-    for code in np.unique(status[status != 0]):
+    ok = (status == 0) | (status == LATE)
+    _warn.warn_events(
+        SuspectPickWarning,
+        "come after the record has left the noise: their first motions are "
+        "before the pick, so their polarities are undecidable. Refine them first "
+        "(seis.pick.refine()), on the same record, filtered with zerophase=False",
+        [labels[i] for i in p.rows[status == LATE]],
+        noun="pick(s)",
+    )
+    for code in np.unique(status[~ok]):
         _warn.warn_events(
             PickSkippedWarning,
             f"left unchanged: {status_text[int(code)]}",
@@ -240,7 +257,6 @@ def results(
     polarity: list = [None] * n
     comment: list = [None] * n
     p_up, p_down = np.full(n, np.nan), np.full(n, np.nan)
-    ok = status == 0
     for row, pol, up, down in zip(
         p.rows[ok],
         np.asarray(r["polarity"])[ok],

@@ -65,7 +65,8 @@ SLOWEST_S = 2000.0
 
 def check_station_settings(settings: pd.DataFrame | None) -> pd.DataFrame | None:
     """``station_settings`` with every column (`STATION_SETTINGS`) filled,
-    one row per network and station; ``ValueError`` for a bad table."""
+    one row per network and station that has a weight and a component to use;
+    ``ValueError`` for a bad table."""
     if settings is None:
         return None
     if not isinstance(settings, pd.DataFrame):
@@ -96,6 +97,7 @@ def check_station_settings(settings: pd.DataFrame | None) -> pd.DataFrame | None
     w = out["weight"].to_numpy()
     if not np.all(np.isfinite(w) & (w >= 0)):
         raise ValueError("station_settings weights must be finite and non-negative")
+    out = out[(w > 0) & out[["use_z", "use_n", "use_e"]].any(axis=1)]
     return out.reset_index(drop=True)
 
 
@@ -177,7 +179,7 @@ class Records:
     The records of one event: the stations used (rows of the channel
     table with ``top``, the model top's elevation, and ``receiver_depth``
     below it), ``data`` and ``noise`` (station, Z N E, time), ``offset``
-    (station, 3; the mean of up to a window of each record before the origin
+    (station, 3; the median of up to a window of each record before the origin
     time, 0 of one that starts there), ``weights`` (station, 3), the
     per-station bands, ``start`` (s after the origin
     of each station's first sample) and the channels used.
@@ -201,9 +203,15 @@ OTHER_RATE = (
     "the records to one rate (patch.resample())"
 )
 
-#: Why an instrument of a station that is used is not.
-OTHER_INSTRUMENT = (
-    "with several instruments, of which the first with a window at the event's "
+#: Why a station whose records end too early, or begin too late, is not used.
+TOO_SHORT = (
+    "whose records do not cover the window, which starts at the origin time: "
+    "window_length= sets its length"
+)
+
+#: Why a sensor of a station that is used is not.
+OTHER_SENSOR = (
+    "with several sensors, of which the first with a window at the event's "
     "sampling rate is used, and left out"
 )
 
@@ -283,7 +291,7 @@ def _why_not(
             "with a gap in the window, or components of different sampling rates "
             "or sample times"
         )
-    return "whose records do not cover the window, which starts at the origin time"
+    return TOO_SHORT
 
 
 def _window(
@@ -384,6 +392,11 @@ def records(
                     break
         return out
 
+    def sensor(comps: dict[str, list[int]]) -> tuple[str, str]:
+        """The location and the instrument letter, whatever the band."""
+        k = comps["Z"][0]
+        return lanes.location[k], lanes.channel[k][1:2]
+
     def leave_out(why: str, key, more: str = "") -> None:
         name = f"{'.'.join(key)} ({event_id}{more})"
         missing_waveforms.setdefault(why, []).append(name)
@@ -401,16 +414,18 @@ def records(
     for key in known:
         own = instruments.get(key, [])
         if key in chosen:
-            rest = [lanes.ids[c["Z"][0]] for c in own if c is not chosen[key][0]]
+            rest = {sensor(c): lanes.ids[c["Z"][0]] for c in own}
+            del rest[sensor(chosen[key][0])]
             if rest:
-                leave_out(OTHER_INSTRUMENT, key, f": {', '.join(rest)}")
+                leave_out(OTHER_SENSOR, key, f": {', '.join(rest.values())}")
         elif other := [r for r in rates if key in at_rate[r]]:
             leave_out(OTHER_RATE, key, f": {other[0]:g} Hz, not {rate:g} Hz")
         elif key in quiet:
             missing_noise.append(f"{'.'.join(key)} ({event_id})")
         else:
             length = window_samples / rate if window_length is None else window_length
-            leave_out(_why_not(lanes, own, origin_ns, length), key)
+            why = _why_not(lanes, own, origin_ns, length)
+            leave_out(why, key, f": {length:.4g} s" if why == TOO_SHORT else "")
     if not chosen:
         return None
     if noise and noise_duration is not None and round(noise_duration * rate) < 2:
@@ -461,7 +476,8 @@ def records(
         if noise:
             noise_rows.append([p[:-n] for p in parts])
         quiet = [lanes.samples(k)[max(first - n, 0) : first] for k, first, _ in trio]
-        offset.append([np.mean(x, dtype=np.float64) if len(x) else 0.0 for x in quiet])
+        # (the median, as a mean would take in a transient)
+        offset.append([np.median(x) if len(x) else 0.0 for x in quiet])
         start.append(trio[0][2])
         used.extend(k for k, *_ in trio)
     if noise and noise_duration is None:

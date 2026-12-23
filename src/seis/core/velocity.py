@@ -377,11 +377,11 @@ def _check_metres(vp: np.ndarray, name: str = "velocity_model.vp") -> None:
         raise ValueError(f"{name}: must be in m/s, got at most {fastest:g} (km/s?)")
 
 
-def _check_density(density: np.ndarray) -> None:
+def _check_density(density: np.ndarray, name: str = "density") -> None:
     """`_check_metres()` of densities: all below 50 are in g/cm³, not kg/m³."""
     if density.size and density.min() > 0 and (most := density.max()) < _LEAST_DENSITY:
         raise ValueError(
-            f"density: must be in kg/m³ (2700, not 2.7), got at most {most:g}"
+            f"{name}: must be in kg/m³ (2700, not 2.7), got at most {most:g}"
         )
 
 

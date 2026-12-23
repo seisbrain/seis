@@ -22,7 +22,7 @@ from shared import PICK_WEIGHTS, env_flag, weighted_picks_catalog
 
 import seis
 import seis.locate.hypoinverse as hypo
-from seis import examples, greens
+from seis import examples, greens, source
 from seis.core import _pydantic as sc
 from seis.core import _relative as relative
 from seis.core import select, to_obspy, traveltime, velocity
@@ -479,6 +479,9 @@ class TestVelocity:
         columns = {name: table[name].to_numpy() for name in table}
         grid = dict(source_depths=[2e3], distances=[1e4], sampling_rate=2.0)
         medium = dict(vp=5e3, vs=2.9e3, density=density)
+        data = examples.make_source(n_events=1, n_stations=2)
+        spectra = (data.catalog, data.inventory, data.model)
+        spectra += (source.spectra(data.catalog, data.waveforms),)
         for make in (
             lambda: layered_model(
                 table["depth"], table["vp"], table["vs"], density=rho
@@ -490,6 +493,7 @@ class TestVelocity:
             lambda: greens.qseis.compute_arrays(**columns, duration=20.0, **grid),
             lambda: greens.wholespace.compute(**medium, **grid),
             lambda: greens.wholespace.compute_arrays(**medium, **grid),
+            lambda: source.fit_spectra(*spectra, density=density),
         ):
             with pytest.raises(ValueError, match=got) if refused else nullcontext():
                 make()

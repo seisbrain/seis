@@ -37,6 +37,7 @@ from seis.warnings import (
 )
 
 NAMES = "ABCDE"
+USE = ("use_z", "use_n", "use_e")
 
 
 def run(stream, stations=STATIONS, **kw):
@@ -106,11 +107,12 @@ def test_every_reason_of_a_station_left_out():
         "B": "with a gap in the window",
         "C": "do not cover the window",
         "D": "at another sampling rate",
-        "E": "with several instruments",
+        "E": "with several sensors",
     }.items():
         (message,) = (m for why, m in text.items() if reason in why)
         assert message.startswith("1 station(s) ") and f"XX.{name} (" in message
         assert name != "E" or "XX.E..HNZ" in message
+        assert name != "C" or ("0: 100 s)" in message and "window_length=" in message)
     assert len(text) == 5
     out, said = run(dataset().stream.select(component="[ZN]"))
     assert not len(out.focal_mechanisms)
@@ -240,7 +242,7 @@ def test_the_stations_that_fit_worst():
     assert len(fits) == 3 and fits == sorted(fits, key=lambda x: x[1])
 
 
-def test_a_mean_of_the_records_is_no_signal():
+def test_an_offset_of_the_records_is_no_signal():
     """That before the origin time is removed, from the noise too."""
     stream = noisy(dataset().stream, 0.02)
     offset = 10 * max(np.abs(tr.data).max() for tr in stream)
@@ -257,6 +259,70 @@ def test_a_mean_of_the_records_is_no_signal():
             assert b[name] == pytest.approx(a[name], abs=1e-9 * np.linalg.norm(TRUTH))
     # nothing before the origin time, nothing to remove
     run(dataset().stream.slice(T0))
+
+
+def test_a_transient_before_the_origin_time_is_no_offset():
+    """It is not in the window, and changes nothing there."""
+    stream = dataset().stream.copy()
+    peak = max(np.abs(tr.data).max() for tr in stream)
+    want, _ = run(stream)
+    for tr in stream:
+        tr.data[10:20] += 10 * peak
+    out, said = run(stream)
+    assert not said
+    a, b = (x.focal_mechanisms["moment_tensor"].iloc[0][0].tensor for x in (want, out))
+    assert a == b
+
+
+@pytest.mark.parametrize("unused", [{"weight": 0.0}, dict.fromkeys(USE, False)])
+def test_a_station_that_is_not_used_counts_for_nothing(unused, windows):
+    """Three at another rate, the farthest and a dead one among them."""
+    stream = faster(dataset().stream, "CDE")
+    for tr in stream.select(station="D"):
+        tr.data = 0.0 * tr.data
+    settings = pd.DataFrame({"network": "XX", "station": list(NAMES)})
+    settings[["weight", *USE]] = [1.0, True, True, True]
+    settings.loc[2:, list(unused)] = list(unused.values())
+    kw = dict(window_length=None, min_variance_reduction=1.0)
+    out, said = run(stream, station_settings=settings, **kw)
+    assert used(out) == "AB"
+    # (B, at 40.1 km, sets the window)
+    assert windows == [41] and MissingWaveformWarning not in said
+    assert not any(f"XX.{name}" in said[PoorFitWarning][0] for name in "CDE")
+    assert out.magnitudes["station_count"].iloc[-1] == 2
+
+
+def test_another_band_of_the_sensor_used_is_no_news():
+    """As BH beside HH is routine (here BX beside XX); another location or
+    instrument is named."""
+    stream = dataset().stream
+    first = stream.select(station="A")
+    for code, location, named in (
+        ("BX", "", False),
+        ("XN", "", True),
+        ("BX", "10", True),
+    ):
+        extra = [
+            restated(tr, channel=code + tr.stats.channel[-1], location=location)
+            for tr in first
+        ]
+        _, said = run(obspy.Stream([*stream, *extra]))
+        if not named:
+            assert MissingWaveformWarning not in said
+            continue
+        (message,) = said[MissingWaveformWarning]
+        assert "with several sensors" in message
+        assert message.endswith(
+            f"XX.A (smi:local/isola-test/0: XX.A.{location}.{code}Z)"
+        )
+
+
+def test_records_shorter_than_the_default_window():
+    """200 s at 2 Hz are too short for 1024 samples; the warning says so."""
+    out, said = run(dataset().stream, window_length=None)
+    assert not len(out.focal_mechanisms)
+    (message,) = said[MissingWaveformWarning]
+    assert "window_length= sets its length" in message and "0: 512 s)" in message
 
 
 @pytest.mark.parametrize(("freqmax", "coarse"), [(0.1, False), (0.45, True)])

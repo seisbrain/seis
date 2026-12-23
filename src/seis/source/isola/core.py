@@ -479,7 +479,7 @@ def moment_tensors(
 
     For each event's reference origin (preferred, else last), the window
     of every station with three components (Z, N, E) starts at the
-    origin time and lasts ``window_length``; the mean of up to as much
+    origin time and lasts ``window_length``; the median of up to as much
     before it is removed from the record. The elementary seismograms
     of each trial source (a vertical line of ``depths`` below the
     epicentre by default, or a grid, or ``trial_sources``) come from a
@@ -537,9 +537,10 @@ def moment_tensors(
     search_radius : float, default 0
         Half-width (m) of that grid; 0 for the epicentre alone.
     window_length : float, optional
-        Length of the records' window (s). If None, ISOLA's 1024 samples or,
-        if longer, the farthest station's distance over 2000 m/s, which holds
-        its S waves, as far as every station's records go. With the
+        Length of the records' window (s). If None, ISOLA's 1024 samples,
+        which the records must hold (512 s at 2 Hz: give a length for shorter
+        ones), lengthened to the farthest station's distance over 2000 m/s,
+        which holds its S waves, as far as every station's records go. With the
         ``"toeplitz"``, ``"nonstationary"`` and ``"noise"`` covariances,
         which are slow for a long window, always 1024 samples.
     noise_duration : float, optional
@@ -1020,7 +1021,7 @@ def _invert(
     # (filtered from rest, an offset would be a step at the window's start)
     noise = rec.noise
     if noise is not None:
-        noise = noise - noise.mean(-1, keepdims=True)
+        noise = noise - np.median(noise, axis=-1, keepdims=True)
     return moment_tensors_arrays(
         rec.data - rec.offset[..., None],
         elementary,

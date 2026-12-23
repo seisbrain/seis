@@ -20,6 +20,8 @@ MISSED, FEWEST, OCTAVES = 2, 4, 0.4
 #: The wavelengths a line can tell: from so many times its spacing to this part
 #: of its length.
 SHORTEST, LONGEST = 2.0, 1.0 / 3.0
+#: From this part of its strength on, another ridge may as well be the curve.
+RIVAL = 0.5
 #: Repeats are left out in turn from so many on, in at most so many groups.
 REPEATS, GROUPS = 3, 20
 #: The error that repeats have in common, as a part of the width of a peak.
@@ -189,11 +191,19 @@ def _ahead(found, ridge, j) -> float:
     return last + (last - found.slowness[back]) / ran * (j - found.row[ridge[-1]])
 
 
-def strongest(found, ridges, frequency) -> np.ndarray:
-    """The ridge with the largest heights over the logarithm of the frequency."""
+def strongest(found, ridges, frequency) -> tuple[np.ndarray, np.ndarray | None]:
+    """The ridge with the largest heights over the logarithm of the frequency,
+    and the next one with half its frequencies or more in common with it, if that
+    is nearly as strong."""
     span = np.gradient(np.log(frequency))
-    strength = [np.sum(found.height[r] * span[found.row[r]]) for r in ridges]
-    return ridges[np.argmax(strength)]
+    strength = np.array([np.sum(found.height[r] * span[found.row[r]]) for r in ridges])
+    first, *others = np.argsort(-strength, kind="stable")
+    for n in others:
+        if strength[n] < RIVAL * strength[first]:
+            break
+        if np.isin(found.row[ridges[n]], found.row[ridges[first]]).mean() >= 0.5:
+            return ridges[first], ridges[n]
+    return ridges[first], None
 
 
 def through(found, ridges, frequency, width, points) -> tuple[np.ndarray, list]:
@@ -226,8 +236,9 @@ def pick(images, options) -> SimpleNamespace:
     """
     The curve of the mean of the ``images`` of `read()`: its ``table``; ``why``
     each period of the images has no velocity ("" for one); the points of the
-    guide that are ``lost``; and whether the image is too ``coarse`` for its peak
-    at each row.
+    guide that are ``lost``; the middle (period, velocity) of a ``rival`` nearly as
+    strong, or None; and whether the image is too ``coarse`` for its peak at each
+    row.
     """
     frequency, slowness = images.frequency, images.slowness
     sums, total = images.groups.sum(axis=0), images.counts.sum()
@@ -246,11 +257,14 @@ def pick(images, options) -> SimpleNamespace:
     left[found.row[rising]] = why[rising]  # (that of the highest peak stays)
     found = SimpleNamespace(**{k: x[why == "none"] for k, x in vars(found).items()})
 
-    ridges, lost = follow(found, frequency, width), []
+    ridges, lost, rival = follow(found, frequency, width), [], None
     if options.guide is not None:
         at, lost = through(found, ridges, frequency, width, options.guide)
     elif ridges:
-        at = strongest(found, ridges, frequency)
+        at, other = strongest(found, ridges, frequency)
+        if other is not None:
+            middle = other[len(other) // 2]
+            rival = 1.0 / frequency[found.row[middle]], 1.0 / found.slowness[middle]
     else:
         at = np.empty(0, dtype=np.int64)
     at = at[::-1]  # (periods increase)
@@ -273,7 +287,8 @@ def pick(images, options) -> SimpleNamespace:
         }
     )
     apart = np.interp(s, slowness[1:], np.diff(slowness))
-    return SimpleNamespace(table=table, why=left, lost=lost, coarse=apart > 0.5 * width)
+    coarse = apart > 0.5 * width
+    return SimpleNamespace(table=table, why=left, lost=lost, rival=rival, coarse=coarse)
 
 
 def _of_phases(height, channels) -> np.ndarray:

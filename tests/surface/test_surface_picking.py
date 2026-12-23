@@ -6,12 +6,15 @@ soil. The comparison with swprocess is in ``tests/oracle_tests/test_surface.py``
 
 from __future__ import annotations
 
+import functools
 import re
 import warnings
 
 import numpy as np
 import pandas as pd
 import pytest
+import surface_helpers
+from surface_helpers import CHANNELS, SPACING
 
 import seis
 import seis.warnings as sw
@@ -19,7 +22,6 @@ from seis import surface
 from seis.core import velocity
 
 SPEEDS = np.arange(100.0, 700.0, 2.0)
-CHANNELS, SPACING, RATE, SAMPLES = 48, 2.0, 500.0, 1000
 LENGTH = (CHANNELS - 1) * SPACING
 
 
@@ -51,31 +53,8 @@ def truth(soil):
 
 @pytest.fixture(scope="module")
 def shots(truth):
-    """Makes a patch of shots before the line, of a pulse of 20 Hz: each with the
-    fundamental mode, a ``second`` one and noise of its own."""
-
-    def make(n=1, *, second=0.0, noise=0.1, seed=0, back=False):
-        rng = np.random.default_rng(seed)
-        f = np.fft.rfftfreq(SAMPLES, 1.0 / RATE)
-        on = (f > 2.5) & (f < 80.0)
-        x = np.arange(CHANNELS) * SPACING
-        pulse = (f[on] / 20) ** 2 * np.exp(1 - (f[on] / 20) ** 2 - 0.2j * np.pi * f[on])
-        u = np.zeros((CHANNELS, len(f)), complex)
-        for mode, size in enumerate((1.0, second)):
-            if size:
-                late = (x[::-1] if back else x)[:, None] / truth(1 / f[on], mode)
-                wave = size * pulse * np.exp(-2j * np.pi * f[on] * late)
-                u[:, on] += np.where(np.isfinite(late), wave, 0.0)
-        u = np.fft.irfft(u, SAMPLES)
-        data = u + noise * np.abs(u).max() * rng.normal(size=(n, *u.shape))
-        coords = {
-            "shot": np.arange(n),
-            "distance": seis.get_coord(x, units="m"),
-            "time": np.arange(SAMPLES) / RATE * 1e9 * np.timedelta64(1, "ns"),
-        }
-        return seis.Patch(data, coords, ("shot", "distance", "time"))
-
-    return make
+    """Makes a patch of shots before the line."""
+    return functools.partial(surface_helpers.shots, truth)
 
 
 def image(patch, **kwargs):
@@ -177,13 +156,17 @@ def two(shots):
 
 
 def test_the_strongest_curve(two, truth, soil):
-    """It is the fundamental mode, and the model agrees."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", sw.PeriodSkippedWarning)
-        warnings.simplefilter("error", sw.CurveWarning)
-        got = surface.pick_dispersion(two, velocity_model=soil)
+    """It is the fundamental mode, and the model agrees; a warning gives a point
+    of the other one, with which it is picked."""
+    with pytest.warns(sw.CurveWarning) as caught:
+        got = quietly(two, velocity_model=soil)
     assert set(got["mode"]) == {0}
     assert np.median(np.abs(errors(got, truth)[0])) < 0.02
+    (told,) = caught
+    found = re.search(r"another curve, at (.*) m/s and (.*) s, is", str(told.message))
+    velocity, period = map(float, found.groups())
+    other = quietly(two, guide=[(period, velocity)], mode=1)
+    assert np.median(np.abs(errors(other, truth, 1)[0])) < 0.02
 
 
 @pytest.mark.parametrize("how", ["guide", "range"])

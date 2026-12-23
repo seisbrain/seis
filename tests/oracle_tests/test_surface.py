@@ -1,6 +1,7 @@
 """
 Surface-wave dispersion (`seis.surface`) against srfdis96, srfdrr96, srfdrl96
-and sacmft96 (``seis.test.reference.surface``) and disba 0.7.0.
+and sacmft96 (``seis.test.reference.surface``), disba 0.7.0, swprocess 0.3.0,
+SeisLib 1.2.1 and NoisePy 0.9.93.
 
 **The originals** stop refining a phase velocity once it is bracketed to 1e-6
 of itself and return their last trial, so phase velocities agree to 3e-6
@@ -28,6 +29,16 @@ slips of its interpolation shrink with the time between samples, so the records
 have one every 0.05 s: its times are half a sample early, as it takes the
 difference of two samples for the slope at the first, and its phases are up to
 a sample off, as it swaps the weights of the two (`HALF_SAMPLE`).
+
+**swprocess** makes the image of a shot that `seis.Patch.dispersion_phase_shift()`
+makes, to rounding, but for the first and the last channel, which it gives half
+the weight. It picks the maximum at each frequency.
+
+**SeisLib** measures phase velocities between two stations: of an earthquake as
+`seis.surface.measure_dispersion()` does with ``source_phase=0``, and of noise at
+the zeros of the correlation's spectrum. **NoisePy** picks group velocities as the
+maxima of a wavelet transform with 12 periods in an octave. These three methods
+are not seis's, so what is compared is how far both are from the known velocities.
 """
 
 from __future__ import annotations
@@ -37,9 +48,11 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
-from shared import requires_reference
+from shared import DISPERSION, requires_reference
+from surface_helpers import RATE, correlations, elsewhere, pulse, shots
 
 import seis
+import seis.warnings as sw
 from seis import surface
 from seis.surface import _measurement
 from seis.test.reference import surface as reference
@@ -317,3 +330,162 @@ def test_curves_are_those_of_sacmft96(kind):
     curves = surface.dispersion(MODELS["crust"], periods, wave=kind)
     true = arrays(curves)["group_velocity"][0]
     assert np.abs(got.velocity - true).mean() < np.abs(theirs - true).mean()
+
+
+OTHERS = requires_reference(DISPERSION)
+
+
+def known(model, periods, n_modes=1):
+    """Makes the function of the velocities that a model has between ``periods``."""
+    fine = np.geomspace(*periods, 400)
+    curves = arrays(surface.dispersion(model, fine, n_modes=n_modes))
+
+    def velocities(at, mode=0, kind="phase"):
+        c = curves[f"{kind}_velocity"][mode]
+        has = np.isfinite(c)
+        return np.interp(at, fine[has], c[has], right=np.nan)
+
+    return velocities
+
+
+@OTHERS
+@pytest.mark.parametrize("second", [0.0, 0.5])
+def test_the_image_and_the_picks_of_swprocess(second):
+    vs = np.array([180.0, 280.0, 450.0])
+    soil = layers(*zip([0, 4, 12], 2.2 * vs, vs, [1800, 1900, 2100], strict=True))
+    truth = known(soil, (0.01, 0.5), n_modes=2)
+    speeds, band = np.arange(100.0, 700.0, 2.0), (4.5, 50.5)
+    shot = shots(truth, second=second)
+    x, places = shot.data[0], shot.get_array("distance")
+    f, theirs, peaks = elsewhere(
+        "swprocess",
+        x=x,
+        step=1 / RATE,
+        places=places,
+        velocities=speeds,
+        band=band,
+    )
+    # every channel but the ends twice, for their weights
+    line = seis.Patch(
+        np.concatenate([x, x[1:-1]]),
+        {
+            "distance": seis.get_coord(np.r_[places, places[1:-1]], units="m"),
+            "time": shot.get_coord("time"),
+        },
+        ("distance", "time"),
+    )
+    band = band[0], band[1] + 0.5
+    twice = line.dispersion_phase_shift(speeds, approx_freq=band)
+    np.testing.assert_allclose(twice.get_array("frequency"), f, rtol=1e-12)
+    np.testing.assert_allclose(twice.data * places[-1], theirs, rtol=0, atol=1e-11)
+
+    image = shot.dispersion_phase_shift(speeds, approx_freq=band)
+    with pytest.warns(sw.PeriodSkippedWarning):
+        got = surface.pick_dispersion(image, min_height=0.5)
+    peaks = peaks[np.searchsorted(f, 1 / got.period.to_numpy() - 1e-6)]
+    apart, true = np.abs(got.velocity - peaks), truth(got.period)
+    assert len(got) > 35 and np.abs(got.velocity / true - 1).max() < 0.05
+    # apart where the largest maximum is another mode
+    alike = apart < 2.0
+    assert alike.mean() > 0.9 if second else alike.all()
+    assert (np.abs(peaks / true - 1)[~alike] > 0.03).all()
+
+
+@pytest.fixture(scope="module")
+def crust():
+    """The velocities of a crust, and a model of it that is 4 % off, with its
+    curve as SeisLib takes it: periods and km/s."""
+    model = MODELS["crust"]
+    guess = model.assign(vs=1.04 * model.vs)
+    periods = np.geomspace(4.0, 80.0, 200)
+    return (
+        known(model, (2.0, 200.0)),
+        guess,
+        np.stack([periods, known(guess, (3.0, 100.0))(periods) / 1e3], axis=1),
+    )
+
+
+@OTHERS
+@pytest.mark.parametrize("near, far", [(800e3, 1300e3), (1500e3, 2300e3)])
+def test_an_earthquake_at_two_stations_as_in_seislib(crust, near, far):
+    truth, guess, reference_curve = crust
+    periods, step = np.arange(16.0, 36.0, 2.0), 0.5
+    f = np.fft.rfftfreq(4096, step)
+    on = (f > 1 / 120) & (f < 1 / 3)
+    band = np.clip((f[on] - 1 / 120) * 200, 0, 1) * np.clip((1 / 3 - f[on]) * 8, 0, 1)
+    spectra = np.zeros((2, len(f)), complex)
+    late = np.array([[near], [far]]) / truth(1 / f[on])
+    spectra[:, on] = band * np.exp(-2j * np.pi * f[on] * late)
+    x = np.fft.irfft(spectra, 4096)
+    x += 0.01 * np.abs(x).max() * np.random.default_rng(1).normal(size=x.shape)
+    period, velocity = elsewhere(
+        "seislib_earthquake",
+        x=x,
+        step=step,
+        distances=[near / 1e3, far / 1e3],
+        reference=reference_curve,
+        periods=periods,
+    )
+    spectra = np.fft.rfft(x, 8192)
+    lags = np.fft.irfft(spectra[1] * np.conj(spectra[0]))
+    got = surface.measure_dispersion(
+        correlations(np.roll(lags, 1024)[:3072], step=step, first=-1024),
+        periods,
+        distance=far - near,
+        velocity_model=guess,
+        source_phase=0.0,
+    )
+    got = got[got.velocity_type == "phase"]
+    assert len(got) == len(periods)
+    true = truth(periods)
+    # (it gives a velocity for each number of cycles)
+    cycles = [1e3 * velocity[np.isclose(period, p, atol=0.01)] for p in periods]
+    theirs = [c[np.argmin(np.abs(c - v))] for c, v in zip(cycles, true, strict=True)]
+    np.testing.assert_allclose(got.velocity, theirs, rtol=8e-3)
+    np.testing.assert_allclose(got.velocity, true, rtol=4e-3)
+
+
+@OTHERS
+def test_noise_at_two_stations_as_in_seislib_and_noisepy(crust):
+    truth, guess, reference_curve = crust
+    distance, periods = 500e3, np.arange(8.0, 36.0, 2.0)
+    x = pulse(lambda t, wave, kind: truth(t, kind=kind), distance)
+    x += 0.02 * np.abs(x).max() * np.random.default_rng(1).normal(size=x.shape)
+    record = correlations(x)
+    got = surface.measure_dispersion(
+        record, periods, distance=distance, velocity_model=guess
+    )
+    phase, group = (got[got.velocity_type == kind] for kind in ("phase", "group"))
+    assert len(phase) == len(group) == len(periods)
+    f, velocity = elsewhere(
+        "seislib_noise",
+        x=np.roll(x, -1024),
+        step=1.0,
+        distance=distance / 1e3,
+        reference=np.stack(
+            [1 / reference_curve[::-1, 0], reference_curve[::-1, 1]], axis=1
+        ),
+        periods=(4.0, 60.0),
+    )
+    theirs = 1e3 * np.interp(1 / periods, f, velocity)
+    np.testing.assert_allclose(phase.velocity, theirs, rtol=8e-3)
+    np.testing.assert_allclose(phase.velocity, truth(periods), rtol=2e-3)
+
+    fine, speeds = np.arange(6.0, 40.0, 0.5), np.arange(2000.0, 4500.0, 10.0)
+    period, velocity = elsewhere(
+        "noisepy",
+        x=x[1024:],
+        step=1.0,
+        distance=distance,
+        periods=fine,
+        velocities=speeds,
+    )
+    theirs = velocity[np.searchsorted(period, periods)]
+    energy = surface.dispersion_energy(record, fine, speeds, distance=distance)
+    picked = surface.pick_dispersion(energy)
+    picked = np.interp(periods, picked.period, picked.velocity)
+    true = truth(periods, kind="group")
+    np.testing.assert_allclose(picked, theirs, rtol=0.03)
+    np.testing.assert_allclose(picked, true, rtol=0.015)
+    assert np.abs(picked - true).mean() < np.abs(theirs - true).mean()
+    np.testing.assert_allclose(group.velocity, true, rtol=0.015)

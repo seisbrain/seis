@@ -871,9 +871,10 @@ def pick_dispersion(
         For each reason why periods have no velocity: waves too short or too long
         for the line, peaks that are too low, or no curve there.
     CurveWarning
-        If the velocities of the image are too far apart for the width of its
-        peaks, no ridge passes a point of ``guide``, or the curve is nearer to
-        another mode of ``velocity_model``.
+        If another ridge at the same periods is at least half as strong, no ridge
+        passes a point of ``guide``, the curve is nearer to another mode of
+        ``velocity_model``, or the velocities of the image are too far apart for
+        the width of its peaks.
 
     Notes
     -----
@@ -952,6 +953,13 @@ def pick_dispersion(
         [f"{period:.3g} s" for period in table["period"][found.coarse]],
         noun="period(s)",
     )
+    if found.rival:
+        period, velocity = found.rival
+        _warn.warn(
+            sw.CurveWarning,
+            f"another curve, at {velocity:.4g} m/s and {period:.3g} s, is nearly as "
+            "strong: draw the image, and say with guide which of them to take",
+        )
     if velocity_model is not None and len(table):
         nearest = _nearest_mode(table, velocity_model)
         if nearest != mode:

@@ -135,6 +135,10 @@ FAULTNVC = "faultnvc"
 #: The oracle name of etas, the reference of the ETAS model:
 #: ``SEIS_ETAS_PYTHON`` names the Python of its environment.
 ETAS = "etas"
+#: The oracle name of swprocess, SeisLib and NoisePy, references of
+#: `seis.surface`'s measurements in one environment (``tests/surface/
+#: surface_helpers.py``): ``SEIS_DISPERSION_PYTHON`` names its Python.
+DISPERSION = "swprocess, seislib and noisepy"
 
 
 def requires_reference(*names: str):
@@ -143,7 +147,8 @@ def requires_reference(*names: str):
     ``scripts/build_reference.sh`` and found through ``SEIS_BIN_DIR``),
     :data:`ORACLE_PACKAGES`, :data:`HYPODD_EXAMPLES`, :data:`ISOLA_EXAMPLE`,
     :data:`SEISDVV`, :data:`TAUP_JAVA`, :data:`PYSATSI`, :data:`SEISMOSTATS`,
-    :data:`BRUCES`, :data:`FAULT_IMAGING`, :data:`FAULTNVC` or :data:`ETAS`.
+    :data:`BRUCES`, :data:`FAULT_IMAGING`, :data:`FAULTNVC`, :data:`ETAS` or
+    :data:`DISPERSION`.
 
     Such tests live in ``tests/oracle_tests``: ``tests/conftest.py`` skips
     them unless pytest runs with ``--oracle``, and then refuses to run when
@@ -153,7 +158,7 @@ def requires_reference(*names: str):
         set(PROGRAMS)
         | set(ORACLE_PACKAGES)
         | {HYPODD_EXAMPLES, ISOLA_EXAMPLE, SEISDVV, TAUP_JAVA, PYSATSI}
-        | {SEISMOSTATS, BRUCES, FAULT_IMAGING, FAULTNVC, ETAS}
+        | {SEISMOSTATS, BRUCES, FAULT_IMAGING, FAULTNVC, ETAS, DISPERSION}
     )
     unknown = sorted(set(names) - known)
     assert names and not unknown, f"unknown oracles: {unknown}"
@@ -258,8 +263,10 @@ def missing_oracles(names) -> list[str]:
                 f"pySATSI is missing: set {sh.PYSATSI_VARIABLE} to the Python of an "
                 f"environment with pysatsi=={sh.PYSATSI_VERSION}"
             )
-    if not {SEISMOSTATS, BRUCES, FAULT_IMAGING, FAULTNVC, ETAS}.isdisjoint(names):
+    own = {SEISMOSTATS, BRUCES, FAULT_IMAGING, FAULTNVC, ETAS, DISPERSION}
+    if not own.isdisjoint(names):
         import catalog_helpers
+        import surface_helpers
 
         for name, variable, content in (
             (SEISMOSTATS, catalog_helpers.SEISMOSTATS_VARIABLE, "seismostats==1.0.1"),
@@ -278,6 +285,11 @@ def missing_oracles(names) -> list[str]:
                 ETAS,
                 catalog_helpers.ETAS_VARIABLE,
                 "the package and the data that docs/developers/00-tests.qmd names",
+            ),
+            (
+                DISPERSION,
+                surface_helpers.DISPERSION_VARIABLE,
+                "swprocess==0.3.0, seislib==1.2.1 and noisepy-seis==0.9.93",
             ),
         ):
             if name in names and not catalog_helpers.have_python(variable):

@@ -2,7 +2,7 @@
 title: "Surface waves"
 ---
 
-`seis.surface` computes the dispersion of surface waves in a layered model: the phase and group velocities of the modes of Rayleigh and Love waves, and how each depends on the properties of each layer [@herrmann2013cps]. It also measures these velocities on the records of earthquakes and on correlations of noise, and finds the S velocities of the layers from them. Background, validation and licence: [About surface waves](../about/surface.qmd).
+`seis.surface` computes the dispersion of surface waves in a layered model: the phase and group velocities of the modes of Rayleigh and Love waves, and how each depends on the properties of each layer [@herrmann2013cps]. It also measures these velocities on the records of earthquakes, on correlations of noise and along lines of sensors, and finds the S velocities of the layers from them. Background, validation and licence: [About surface waves](../about/surface.qmd).
 
 ## Compute dispersion curves
 
@@ -281,7 +281,174 @@ curves.pivot(index="period", columns="velocity_type", values=["velocity", "uncer
   ```
 
 - **Both sides** of a correlation are averaged as far as it has both. One side alone, at positive or negative lags, will do.
+- **An earthquake at two stations** that are in line with it: correlate their records of it, and give `source_phase=0` for the phase velocities. Noise comes from everywhere, which turns the phase by π/4. With that default the velocities of an earthquake are 1 to 4 % too low for stations 12 to 3 wavelengths apart.
 - **Love waves** need the correlation of T with T: turn the channels of both stations to the azimuth of the pair before you correlate.
+
+## Measure curves along a line
+
+Shots, or the traffic beside a cable, recorded by a line of geophones or a fibre: `patch.dispersion_phase_shift()` images them, and `pick_dispersion` follows the curve in the image [@park1998]. The image tells for each phase velocity and frequency how well the channels agree once each is shifted by the time that a wave of that velocity takes to it, 1 where all do.
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: example data"
+soil_vs = np.array([180.0, 280.0, 500.0])
+soil = velocity.layered_model(
+    [0.0, 4.0, 14.0], 2.2 * soil_vs, soil_vs, density=[1800.0, 1900.0, 2100.0]
+)
+fine = np.geomspace(0.01, 0.5, 200)
+modes = surface.dispersion(soil, fine, n_modes=2).query("velocity_type == 'phase'")
+
+
+def travelled(f, distance, mode):
+    """The spectra of a wave of one mode after these distances."""
+    rows = modes[modes["mode"] == mode].dropna()
+    c = np.interp(1 / f, rows.period, rows.velocity, right=np.nan)
+    return np.nan_to_num(np.exp(-2j * np.pi * f * distance[:, None] / c))
+
+
+def recorded(spectra, noise):
+    """Their records, with noise of a part of the largest sample."""
+    x = np.fft.irfft(np.pad(spectra, [(0, 0), (1, 0)]))
+    return x + noise * np.abs(x).max() * rng.normal(size=x.shape)
+
+
+# four shots 10 m before a line of 48 geophones 2 m apart, with two modes
+rng = np.random.default_rng(2)
+geophones = 2.0 * np.arange(48)
+f = np.fft.rfftfreq(1000, 0.002)[1:]
+wave = travelled(f, geophones + 10, 0) + 0.7 * travelled(f, geophones + 10, 1)
+wave *= (f / 25) ** 2 * np.exp(-((f / 25) ** 2) - 0.2j * np.pi * f)
+shots = seis.spool([
+    seis.Patch.from_timeseries(
+        recorded(wave, 0.15), start=f"2024-01-01T00:0{k}", step=0.002, distance=geophones
+    )
+    for k in range(4)
+])
+```
+
+```{python}
+speeds = 1 / np.linspace(1 / 100, 1 / 900, 300)  # m/s, evenly spaced in slowness
+images = shots.dispersion_phase_shift(speeds, approx_resolution=1.0, approx_freq=(4.0, 60.0))
+fundamental = surface.pick_dispersion(images, min_height=0.5)
+fundamental.iloc[::8].round(3)
+```
+
+The shots are repeats: their mean image is picked, and how much they differ gives the `uncertainty`. `height` is the value of the image, and `n_wavelengths` the length of the line in wavelengths.
+
+A higher mode isn't looked for. Where you see one in the image, pick it on purpose: give a point on it, or the part of the image that holds it, `images.select(velocity=(250.0, 500.0), frequency=(15.0, 45.0))`, and name it with `mode`:
+
+```{python}
+higher = surface.pick_dispersion(
+    images, guide=[(1 / 30, 265.0)], mode=1, min_height=0.3  # s, m/s
+)
+```
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| fig-alt: "Image of the shots over frequency (4 to 60 Hz) and phase velocity (100 to 600 m/s) with two bright ridges, and the picks on them: the fundamental mode from 275 m/s at 10 Hz to 170 m/s at 42 Hz, the first higher mode from about 410 m/s at 13 Hz to 250 m/s at 48 Hz."
+stack = np.mean([one.data for one in images], axis=0)
+hertz = images[0].get_array("frequency")
+for ink, muted, paper, colors in themes.values():
+    fig, ax = plt.subplots(figsize=(8, 3.4), facecolor=paper)
+    shade = LinearSegmentedColormap.from_list("agreement", [paper, colors[0]])
+    ax.set_facecolor(paper)
+    ax.pcolormesh(hertz, speeds, stack, cmap=shade, shading="nearest", rasterized=True)
+    for picked, color, label in ((fundamental, colors[1], "mode 0"), (higher, colors[2], "mode 1")):
+        ax.errorbar(1 / picked.period, picked.velocity, picked.uncertainty, fmt="o", ms=3, lw=1, color=color, label=label)
+    ax.set_ylim(100, 600)
+    ax.set_xlabel("frequency (Hz)", color=ink)
+    ax.set_ylabel("phase velocity (m/s)", color=ink)
+    ax.tick_params(colors=muted, which="both")
+    for side, spine in ax.spines.items():
+        spine.set_visible(side in ("left", "bottom"))
+        spine.set_color(muted)
+    ax.legend(frameon=False, labelcolor=ink, fontsize=8)
+    plt.show()
+```
+
+Both go into [the inversion](#find-s-velocities-from-measured-curves):
+
+```{python}
+start = soil.assign(vs=[220.0, 220.0, 400.0])     # what is known without the curves
+below, _ = surface.invert_dispersion(
+    pd.concat([fundamental, higher]), start, vs_uncertainty=100.0
+)
+below[["depth", "vs", "vs_uncertainty"]].round(1)  # 180, 280 and 500 m/s are true
+```
+
+| To | Give |
+|---|---|
+| leave out doubtful peaks | `min_height`; 0.5 for shots |
+| pick longer waves than a third of the line | `max_wavelength` (m); near the source these are often wrong |
+| pick waves that travel towards the start of the line, or both ways | `direction="decreasing"` or `"both"` to `dispersion_phase_shift` |
+| image shots amid the line | `source_distance` to `dispersion_phase_shift` |
+| check which mode it is | `velocity_model`, layers you expect; a warning tells if the curve is nearer to another mode |
+
+: The options for lines {tbl-colwidths="[50,50]"}
+
+Before you use a curve:
+
+- **Draw it on the image.** With `min_height=0.5`, 1 to 2 % of the velocities picked on the shots of 99 made-up soils were more than 5 % off, and 2 to 3 % with a single shot; without it, 5 to 15 % ([numbers](../about/surface.qmd#picked-curves)). Most of the wrong ones are a whole curve on a higher mode. A `CurveWarning` tells of another curve that is nearly as strong, and gives a point for `guide`.
+- **The uncertainty** held the true velocity in 69 % of the cases, and twice it in 92 %. It leaves out what all shots have in common: the wrong mode, two modes that make one peak, waves too long for the line. On a higher mode it is too small: it held the truth in a third of the cases.
+- **Don't trust a higher mode on a short line**, where the ridges of two modes run into each other. With a point given on it, 4 % of the velocities were more than 5 % off.
+
+### A cable with traffic
+
+Cut the records into windows and image each. They need not be correlated, as the image compares only the phases of the channels:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: example data"
+# five minutes of a cable with 60 channels 5 m apart, 15 m beside a road with bumps
+channels = 5.0 * np.arange(60)
+f = np.fft.rfftfreq(15000, 0.02)[1:]
+heard = (f > 2) & (f < 22)
+traffic = np.zeros((60, f.size), complex)
+for _ in range(120):
+    far = np.hypot(channels - rng.uniform(-1000, 1300), 15.0)
+    bump = rng.lognormal(0, 0.7) * np.exp(-2j * np.pi * f[heard] * rng.uniform(0, 300))
+    traffic[:, heard] += bump * travelled(f[heard], far, 0) / np.sqrt(far)[:, None]
+cable = seis.Patch.from_timeseries(
+    recorded(traffic, 0.05), start="2024-01-01", step=0.02, distance=channels
+)
+```
+
+```{python}
+windows = seis.spool(cable).chunk(time=30)
+images = windows.dispersion_phase_shift(
+    speeds, approx_resolution=0.2, approx_freq=(3.0, 20.0), direction="both"
+)
+curve = surface.pick_dispersion(images, min_height=2 / np.sqrt(len(channels)))
+curve.iloc[::12].round(3)
+```
+
+- **Heights are lower** than for shots, as waves of many vehicles overlap. Channels that have nothing in common reach about one over the root of their number, so twice that is a good `min_height`.
+- **Take stretches** of some 100 to 1000 m, `cable.select(distance=(2000, 2500))`: the ground changes along a cable, and on long stretches a higher mode can be the strongest. In a test with two modes it was on 2.5 km, and the fundamental one on 1 km and less. Compare the curves of neighbouring stretches.
+- **The traffic must be in line with the cable.** A wave that comes from the side passes the channels too fast, and nothing in the image tells:
+
+| The traffic | The velocities, in tests on 500 m of cable | What to do |
+|---|---|---|
+| on a road along the cable, 15 m beside it | right to 0.3 % | |
+| the same, 100 m beside it | 1 % too high, the longest waves up to 5 % | give a smaller `max_wavelength` |
+| from everywhere | 2 % too high, the longest waves up to 10 % | the same |
+| on a road that crosses the cable | of no use | take the channels on one side of the crossing: 2 to 3 % too high |
+| from one side, at 45° to the cable | 42 % too high | take a stretch that a road runs along; to correlate the channels doesn't help |
+
+: Where the waves come from {tbl-colwidths="[35,35,30]"}
+
+### Pick a curve by hand
+
+Click some points along the curve in the image; the picks are then the peaks of the ridges that pass them:
+
+```python
+fig, ax = plt.subplots()
+ax.pcolormesh(images[0].get_array("frequency"), speeds, np.mean([one.data for one in images], axis=0))
+points = plt.ginput(-1, timeout=0)      # click along the curve; the middle button ends
+curve = surface.pick_dispersion(images, guide=[(1 / f, v) for f, v in points])
+```
+
+One point is enough for a curve without gaps. A `CurveWarning` names the points that no ridge passes.
 
 ## Find S velocities from measured curves
 

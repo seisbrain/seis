@@ -2461,7 +2461,8 @@ def local_magnitudes(
         no check). The noise window, as long, ends ``signal_pre_time`` before
         the P pick (at the origin time without one) and starts at least 1 s
         into the record, after the edge effects of the simulation. A record
-        with less than 1 s of noise is not checked.
+        with less than 1 s of noise is not checked: with the defaults, one that
+        starts less than 3 s before the P pick.
     n_iqr : float, optional
         Outlier limit in interquartile ranges (default 1.5); ``numpy.inf``
         keeps every station.

@@ -210,8 +210,8 @@ def test_noise_has_no_local_magnitude():
         warnings.simplefilter("error")
         good = ml(records([]))
         blind = ml(records(codes), min_snr=0)
-        # Records that start at P have no noise to compare with.
-        assert len(ml(records(codes, before_p=2.0))) == 2
+        # Records that start less than 3 s before P have too little noise.
+        assert len(ml(records(codes, before_p=2.9))) == 2
     pd.testing.assert_frame_equal(good[["mag"]], ml(records([]), min_snr=0)[["mag"]])
     assert len(blind) == 2  # the magnitude of the noise
     with pytest.warns(ChannelSkippedWarning, match=r"^12 .* less than 2 times") as got:
@@ -221,6 +221,8 @@ def test_noise_has_no_local_magnitude():
     np.testing.assert_allclose(some.mag, good.mag, atol=0.1)
     with pytest.warns(MagnitudeFailedWarning), pytest.warns(ChannelSkippedWarning):
         assert ml(records(codes)).empty
+    with pytest.warns(ChannelSkippedWarning):
+        ml(records(codes, before_p=3.1))
 
 
 def test_local_magnitudes_of_the_synthetic_catalog():

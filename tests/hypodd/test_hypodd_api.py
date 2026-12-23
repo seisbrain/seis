@@ -875,7 +875,7 @@ def test_solver(dataset):
     frame = dd(hypodd.relocate_tables, *args, solver="lsqr")
     assert frame["horizontal_uncertainty"].isna().all()
     # (more damping, a smaller condition number)
-    schedule = hypodd.DEFAULTS["iterations_ct"].copy()
+    schedule = hypodd.DEFAULTS["iterations"].copy()
     schedule[:, 9] = 10.0
     less = dd(hypodd.relocate_tables, *args, solver="lsqr", iterations=schedule)
     (few,), (many,) = (f.attrs["condition_number"].values() for f in (frame, less))
@@ -1127,8 +1127,11 @@ def test_travel_times():
 def test_defaults_and_status_tables():
     assert hypodd.DEFAULTS["ph2dt"]["max_separation"] == 10000.0
     assert hypodd.DEFAULTS["solver"] == "svd"
-    assert hypodd.DEFAULTS["iterations_ct"].shape == (3, 10)
-    assert hypodd.DEFAULTS["iterations_both"].shape == (4, 10)
+    sets = hypodd.DEFAULTS["iterations"]
+    assert sets.shape == (4, 10) and (sets[:, 0] == 4).all()
+    # Catalog times lead in the first two sets, correlation times in the last two.
+    lead = sets[:, 5] > sets[:, 1], sets[:, 6] > sets[:, 2]
+    assert np.array(lead).tolist() == [[True, True, False, False]] * 2
     assert hypodd.STATUS[0] == "relocated" and len(hypodd.STATUS) == 12
     assert hypodd.STATUS[hypodd.core._CLUSTER_FAILED] == "its cluster failed"
     assert hypodd.STATUS[-1].startswith("skipped")

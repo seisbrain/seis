@@ -423,8 +423,7 @@ def checked_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
 def data_kinds(table: pd.DataFrame) -> list[str]:
     """The kinds of data a checked table (`checked_differential_times()`)
     gives hypoDD: "cc" with a cross-correlation row, "ct" with a catalog
-    row or none (an empty table is catalog data without rows). They choose
-    the default iteration sets (IDAT)."""
+    row or none (an empty table is catalog data without rows) (IDAT)."""
     kind = table["kind"].to_numpy(dtype=object)
     is_cc = kind == "cc"
     return ["cc"] * bool(is_cc.any()) + ["ct"] * bool((~is_cc).any() or not len(kind))

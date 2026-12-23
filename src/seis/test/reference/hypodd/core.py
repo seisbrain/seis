@@ -344,13 +344,10 @@ def _dt_file(table, numbers, events, stations: _Stations, kind: str) -> tuple[st
 
 def _hypodd_inp(files: dict, model: pd.DataFrame, data: str, opt: dict) -> str:
     """hypoDD.inp in the version 2 format."""
-    iterations = opt["iterations"]
-    if iterations is None:
-        iterations = DEFAULTS[f"iterations_{data}"]
     # (a copy) The distance cutoffs WDCC and WDCT, m in seis, are km here;
     # seis's "off" (infinite or not positive) is hypoDD's -9, as hypoDD reads
     # other negative values as cutoffs (-0.009 changed its residuals).
-    iterations = np.array(iterations, dtype=np.float64)
+    iterations = np.array(opt["iterations"], dtype=np.float64)
     iterations[:, [4, 8]] /= 1000.0
     cutoffs = iterations[:, [3, 4, 7, 8]]
     on = (cutoffs > 0) & (cutoffs < np.inf)
@@ -580,7 +577,7 @@ def relocate(
         ),
         "min_obs": DEFAULTS.value("min_obs", min_obs),
         "remove_airquakes": DEFAULTS.value("remove_airquakes", remove_airquakes),
-        "iterations": iterations,
+        "iterations": DEFAULTS.value("iterations", iterations),
     }
     datum = float(km_model(velocity_model)["depth"].values[0])
     # For the output only: the picks are read from the objects, and the

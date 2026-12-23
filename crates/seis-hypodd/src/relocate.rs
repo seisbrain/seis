@@ -237,13 +237,13 @@ fn is_beyond(separation: f64, wd: f64) -> bool {
     separation > wd + 1e-9
 }
 
-/// Default iteration sets for the data used: three (catalog or
-/// cross-correlation data) or four (both) sets of four iterations, adapted
-/// from the HypoDD examples. Each set tightens the residual cutoff (none,
-/// 6 and 4 times the MAD-based spread); with both data types the catalog
-/// data dominate the first two sets (weights 1 and 0.5 against 0.01 and
-/// 0.005) and the cross-correlation data the last two. DAMP is 70.
-pub fn default_iterations(data: DataTypes) -> Vec<IterationSet> {
+/// Default iteration sets for any data: four sets of four iterations, adapted
+/// from the HypoDD examples. The catalog data lead in the first two sets
+/// (weights 1 and 0.5 against 0.01 and 0.005) and the cross-correlation data
+/// in the last two, and the residual cutoffs tighten (none, then 6 and 4
+/// times the MAD-based spread). Weights of data that are not given do
+/// nothing. DAMP is 70.
+pub fn default_iterations() -> Vec<IterationSet> {
     let set = |cc: (f64, f64, f64), ct: (f64, f64, f64)| IterationSet {
         niter: 4,
         wt_ccp: cc.0,
@@ -257,23 +257,12 @@ pub fn default_iterations(data: DataTypes) -> Vec<IterationSet> {
         damp: 70.0,
     };
     let none = f64::INFINITY;
-    let off = (0.0, 0.0, none);
-    match data {
-        DataTypes::Catalog => [none, 6.0, 4.0]
-            .iter()
-            .map(|&wr| set(off, (1.0, 0.5, wr)))
-            .collect(),
-        DataTypes::Cross => [none, 6.0, 4.0]
-            .iter()
-            .map(|&wr| set((1.0, 0.5, wr), off))
-            .collect(),
-        DataTypes::Both => vec![
-            set((0.01, 0.005, none), (1.0, 0.5, none)),
-            set((0.01, 0.005, none), (1.0, 0.5, 6.0)),
-            set((1.0, 0.5, 6.0), (0.01, 0.005, 6.0)),
-            set((1.0, 0.5, 4.0), (0.01, 0.005, 4.0)),
-        ],
-    }
+    vec![
+        set((0.01, 0.005, none), (1.0, 0.5, none)),
+        set((0.01, 0.005, none), (1.0, 0.5, 6.0)),
+        set((1.0, 0.5, 6.0), (0.01, 0.005, 6.0)),
+        set((1.0, 0.5, 4.0), (0.01, 0.005, 4.0)),
+    ]
 }
 
 /// hypoDD control parameters (the content of hypoDD.inp without file

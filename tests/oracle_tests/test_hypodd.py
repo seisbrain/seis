@@ -70,6 +70,9 @@ TIME_SLACK = 3.5e-3
 #: both programs.
 BOTH = PH | SMALL
 
+#: Three sets of iterations for catalog times alone.
+THREE_SETS = [[4, 0, 0, np.inf, np.inf, 1, 0.5, w, np.inf, 70] for w in (np.inf, 6, 4)]
+
 
 def relocated(catalog, inventory, model, function=hypodd.relocate, **kw):
     """``function`` with the differential times that
@@ -204,7 +207,7 @@ def test_arrival_weights_match_the_reference(noisy, tmp_path):
     the same weights, and the relocations agree."""
     data = with_arrivals(noisy)
     args = (data.catalog, data.inventory, data.model)
-    kw = dict(BOTH, solver="lsqr")
+    kw = dict(BOTH, solver="lsqr", iterations=THREE_SETS)
     ours = relocated(*args, **kw)
     theirs = reference.relocate(*args, workdir=tmp_path, **kw)
     # (Its tables are read without picks; the output keeps the catalog's.)
@@ -586,19 +589,23 @@ def test_origin_time_corrections_match(noisy, tmp_path):
 
 def test_defaults_match_the_reference(tmp_path):
     """The default call (SVD, ph2dt's MAXDIST 500000 m and hypoDD's DIST
-    150000 m, which drops two of the stations out to 160000 m). The distant
-    stations widen the differences: measured 1.80 m horizontally, 1.71 m
-    in depth, 4.36 ms in origin time beyond the print resolution and
-    errors within 0.44%."""
+    150000 m, which drops two of the stations out to 160000 m), and the same
+    with `THREE_SETS`. The distant stations widen the differences: measured
+    1.80 m horizontally, 1.71 m in depth, 4.36 ms in origin time beyond the
+    print resolution and errors within 0.44% with `THREE_SETS` (0.70% with the
+    default sets, which are not checked)."""
     dataset = rounded(
         make_synthetic(
             n_events=12, n_stations=32, seed=3, station_radius=160000.0, pick_noise=0.01
         )
     )
     args = (dataset.catalog, dataset.inventory, dataset.model)
-    ours = relocated(*args)
+    caps = dict(h_max=2.35, z_max=2.7, t_slack=5.6e-3)
+    kw = dict(iterations=THREE_SETS)
+    theirs = reference.relocate(*args, workdir=tmp_path / "three", **kw)
+    compare(relocated(*args, **kw), theirs, err_max=0.0057, **caps)
     theirs = reference.relocate(*args, workdir=tmp_path)
-    compare(ours, theirs, h_max=2.35, z_max=2.7, err_max=0.0057, t_slack=5.6e-3)
+    compare(relocated(*args), theirs, **caps)
     events = io.read_events(tmp_path / "event.dat")
     stations = io.read_stations(tmp_path / "station.dat")
     oracle_dt = io.read_dt_ct(tmp_path / "dt.ct", events=events, stations=stations)

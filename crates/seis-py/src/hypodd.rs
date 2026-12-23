@@ -407,7 +407,7 @@ settings! { HypoddConfig {
 
 /// The hypoDD configuration for `data` and `model` from the keyword
 /// parameters `params` (unknown names are ``TypeError`` of `function`), the
-/// ``iterations`` sets (default: those of `data`) and ``event_ids``,
+/// ``iterations`` sets (by default `default_iterations`) and ``event_ids``,
 /// validated.
 fn hypodd_config(
     data: DataTypes,
@@ -426,7 +426,7 @@ fn hypodd_config(
     )?;
     c.iterations = match iterations {
         Some(a) => iteration_sets(a)?,
-        None => default_iterations(data),
+        None => default_iterations(),
     };
     c.event_ids = match event_ids {
         Some(a) => {
@@ -447,11 +447,11 @@ fn placeholder_model() -> PyResult<LayeredModel> {
 /// Check the parameters of :func:`relocate` (keyword arguments, with the
 /// ``iterations`` sets and ``event_ids`` arrays it takes) without any data:
 /// ``TypeError`` for an unknown name, ``ValueError`` for a bad value or an
-/// invalid combination (``HypoddConfig::validate``). ``data`` (``"cc"``,
-/// ``"ct"`` or ``"both"``, the differential times that will be given)
-/// chooses the default iteration sets. ``model``, the ``(model_top,
-/// model_vp, model_vs)`` arrays of :func:`relocate`, is checked first, as
-/// :func:`relocate` checks it; by default no model is checked.
+/// invalid combination (``HypoddConfig::validate``). ``data`` is ``"cc"``,
+/// ``"ct"`` or ``"both"``, the differential times that will be given.
+/// ``model``, the ``(model_top, model_vp, model_vs)`` arrays of
+/// :func:`relocate`, is checked first, as :func:`relocate` checks it; by
+/// default no model is checked.
 #[pyfunction]
 #[pyo3(signature = (*, data="both", model=None, iterations=None, event_ids=None, **params))]
 fn check_params(
@@ -1195,18 +1195,13 @@ fn parse_sta<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
 }
 
 /// The Rust defaults of the parameters: ph2dt's under ``ph2dt``, the
-/// others hypoDD's, with the default iteration sets for each kind of data
-/// as ``iterations_cc``, ``iterations_ct`` and ``iterations_both``.
+/// others hypoDD's, with the default ``iteration_array`` as ``iterations``.
 fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("ph2dt", dump(py, &Ph2dtConfig::default())?)?;
     HypoddConfig::new(placeholder_model()?).dump(&d)?;
-    for (name, data) in DATA {
-        d.set_item(
-            format!("iterations_{name}"),
-            iteration_array(&default_iterations(*data)).into_pyarray(py),
-        )?;
-    }
+    let iterations = iteration_array(&default_iterations()).into_pyarray(py);
+    d.set_item("iterations", iterations)?;
     Ok(d)
 }
 

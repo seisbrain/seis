@@ -45,10 +45,8 @@ from seis.warnings import (
 DEFAULTS = Defaults(_hypodd.DEFAULTS)
 """
 Defaults of the parameters left ``None``, from the Rust crate: ph2dt's
-under ``"ph2dt"``, hypoDD's at the top level, with the default iteration
-sets for cross-correlation, catalog and both kinds of data as
-``iterations_cc``, ``iterations_ct`` and ``iterations_both`` ((n, 10)
-arrays).
+under ``"ph2dt"``, hypoDD's at the top level (``iterations`` an (n, 10)
+array).
 """
 
 LIMITS = MappingProxyType(dict(_hypodd.LIMITS))
@@ -306,8 +304,7 @@ def relocate_arrays(
     iterations : array_like, optional
         (n, 10) array of iteration sets (NITER, WTCCP, WTCCS, WRCC, WDCC, WTCTP, WTCTS,
         WRCT, WDCT, DAMP), as in hypoDD.inp but with the distance cutoffs WDCC and
-        WDCT in m; by default
-        ``DEFAULTS["iterations_<cc|ct|both>"]`` for the data given (see Notes).
+        WDCT in m; by default ``DEFAULTS["iterations"]`` (see Notes).
     cluster : int, default 0
         Relocate only this cluster (1-based; 0 for all) (CID).
     event_ids : array_like, optional
@@ -354,7 +351,9 @@ def relocate_arrays(
     The ``origin_time_correction`` of ``cross_dt`` is subtracted from ``dt``; NaN is
     unknown (-999 in dt.cc), and such rows are dropped, as hypoDD drops them.
 
-    In ``iterations`` a cutoff (WRCC, WDCC, WRCT, WDCT) of ``inf`` is none, and so is
+    By default catalog times lead in the first two sets of ``iterations`` and
+    correlation times in the last two. Weights of data that are not given do nothing.
+    A cutoff (WRCC, WDCC, WRCT, WDCT) of ``inf`` is none, and so is
     one that is not positive, as -9 in the user guide. A type
     weight (WTCCP, WTCCS, WTCTP, WTCTS) of -9, which the user guide calls "data not
     used", is read as -999, as the original program reads it: a weight of 999
@@ -1140,7 +1139,8 @@ def relocate(
         Remove events relocated above the model top; False resets their depth (IAQ).
     iterations : array_like, optional
         Iteration sets, an (n, 10) array (NSET and the iteration lines; see
-        `relocate_arrays()`); by default for the data given.
+        `relocate_arrays()`); by default ``DEFAULTS["iterations"]``, where catalog
+        times lead in the first two sets and correlation times in the last two.
 
     Returns
     -------
@@ -1228,8 +1228,8 @@ def relocate(
     cross-correlation; ``pd.concat`` joins them. ``kind`` tells the rows apart: "ct"
     rows are hypoDD's catalog data (dt.ct), "cc" rows its cross-correlation data
     (dt.cc); where it is missing it is inferred from ``cc`` (finite: "cc").
-    The kinds present choose the data hypoDD uses (IDAT) and the default
-    ``iterations``; an empty table is catalog data. ``dt`` is the travel time at
+    The kinds present are the data hypoDD uses (IDAT); an empty table is catalog
+    data. ``dt`` is the travel time at
     event 1 minus at event 2, less ``origin_time_correction`` where given (DT - OTC,
     as hypoDD applies dt.cc's OTC), and ``weight`` the data weight (it may be the
     correlation coefficient); ``cc`` is not used. Catalog rows with both optional

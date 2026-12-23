@@ -15,7 +15,7 @@
 //! (overlap-save), counted from its first sample. Each value depends on its
 //! block alone, so results are the same on any number of threads.
 
-use ndarray::{Array2, ArrayView2, ArrayView3, Axis};
+use ndarray::{Array2, ArrayView2, ArrayView3, Axis, s};
 use rayon::prelude::*;
 use realfft::num_complex::Complex;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
@@ -26,8 +26,9 @@ use crate::correlate::FLAT;
 use crate::error::{Result, XcorrError};
 
 /// A window with at most this share of the energy of its block (1e-8 in
-/// amplitude) is one without signal: the statistic would be rounding.
-const SILENT: f64 = 1e-16;
+/// amplitude) is looked at alone: of the block's transform it would have
+/// rounding.
+const FAINT: f64 = 1e-16;
 
 /// How far the products of the waveforms may be from those of orthonormal
 /// ones, and their means over a channel (times the root of the samples) from
@@ -51,8 +52,8 @@ impl<'a> Detectors<'a> {
     ///
     /// # Errors
     ///
-    /// If there is no detector or one has none, or they are not orthonormal, or a channel of
-    /// one has a mean.
+    /// If there is no detector or one has none, or they are not orthonormal,
+    /// or a channel of one has a mean.
     pub fn new(basis: ArrayView3<'a, f64>, offsets: &'a [usize]) -> Result<Self> {
         let (n, _, samples) = basis.dim();
         let ends = (offsets.first(), offsets.last());
@@ -88,7 +89,7 @@ impl<'a> Detectors<'a> {
     }
 
     /// Transforms `record` for them.
-    fn blocks(&self, record: ArrayView2<'_, f64>) -> Result<Blocks> {
+    fn blocks<'b>(&self, record: ArrayView2<'b, f64>) -> Result<Blocks<'b>> {
         let (_, channels, size) = self.basis.dim();
         if record.nrows() != channels || record.ncols() < size {
             return Err(XcorrError::invalid(format!(
@@ -203,39 +204,44 @@ pub struct Peaks {
 }
 
 /// A record, transformed.
-struct Blocks {
+struct Blocks<'a> {
+    record: ArrayView2<'a, f64>,
     forward: Arc<dyn RealToComplex<f64>>,
     inverse: Arc<dyn ComplexToReal<f64>>,
     /// The places of the window that a block has.
     hop: usize,
     /// The spectrum of each channel of each block.
     spectra: Vec<Vec<Complex<f64>>>,
-    /// The energy of each window about the means of its channels, 0 for a
-    /// silent one.
+    /// The energy of each window about the means of its channels, 0 for one
+    /// without signal and for the faint ones, whose places in each block
+    /// these are.
     energy: Vec<f64>,
+    faint: Vec<Vec<usize>>,
 }
 
-impl Blocks {
-    fn new(record: ArrayView2<'_, f64>, size: usize) -> Self {
+impl<'a> Blocks<'a> {
+    fn new(record: ArrayView2<'a, f64>, size: usize) -> Self {
         let length = (WINDOWS * size).next_power_of_two();
         let hop = length - size + 1;
         let mut planner = RealFftPlanner::new();
         let forward = planner.plan_fft_forward(length);
         let mut energy = vec![0.0; record.ncols() + 1 - size];
-        let spectra = (energy.par_chunks_mut(hop).enumerate())
+        let (spectra, faint) = (energy.par_chunks_mut(hop).enumerate())
             .map(|(block, energy)| {
                 let start = block * hop;
                 let samples = start..record.ncols().min(start + length);
                 let part = record.slice_axis(Axis(1), samples.into());
                 transformed(part, size, &*forward, energy)
             })
-            .collect();
+            .unzip();
         Self {
+            record,
             forward,
             inverse: planner.plan_fft_inverse(length),
             hop,
             spectra,
             energy,
+            faint,
         }
     }
 
@@ -271,9 +277,10 @@ impl Blocks {
                 self.inverse.make_scratch_vec(),
             )
         };
-        blocks.zip(&self.spectra).for_each_init(
+        let transformed = self.spectra.par_iter().zip(&self.faint).enumerate();
+        blocks.zip(transformed).for_each_init(
             work,
-            |(sum, real, scratch), ((out, energy), record)| {
+            |(sum, real, scratch), ((out, energy), (block, (record, faint)))| {
                 for waveform in waveforms.chunks(record.len()) {
                     sum.fill(Complex::default());
                     for (x, u) in record.chunks(half).zip(waveform.chunks(half)) {
@@ -297,21 +304,52 @@ impl Blocks {
                         0.0
                     };
                 }
+                for &k in faint {
+                    out[k] = alone(self.record, block * self.hop + k, basis);
+                }
             },
         );
     }
 }
 
+/// The samples of the window at `start` over the largest of them, each
+/// channel without its mean, and their energy; none for a constant.
+fn window(record: ArrayView2<'_, f64>, start: usize, size: usize) -> Option<(Array2<f64>, f64)> {
+    let mut x = record.slice(s![.., start..start + size]).to_owned();
+    let peak = x.iter().fold(0.0, |a: f64, x| a.max(x.abs()));
+    if peak == 0.0 {
+        return None;
+    }
+    x /= peak;
+    let energy = |x: &Array2<f64>| x.iter().map(|x| x * x).sum::<f64>();
+    let raw = energy(&x);
+    for mut channel in x.rows_mut() {
+        let mean = channel.sum() / size as f64;
+        channel -= mean;
+    }
+    let rest = energy(&x);
+    (rest > FLAT * raw).then_some((x, rest))
+}
+
+/// The statistic of one window by its definition.
+fn alone(record: ArrayView2<'_, f64>, start: usize, basis: ArrayView3<'_, f64>) -> f64 {
+    window(record, start, basis.dim().2).map_or(0.0, |(x, energy)| {
+        let part = |u: ArrayView2<'_, f64>| (&u * &x).sum().powi(2);
+        (basis.outer_iter().map(part).sum::<f64>() / energy).min(1.0)
+    })
+}
+
 /// The spectra of the channels of a block, one after the other, and into
 /// `energy` that of each window of `size` samples. Both are of samples over
 /// a power of two near the largest, less the mean of the block, so that no
-/// square overflows and an offset costs no digits.
+/// square overflows and an offset costs no digits. Also the places of the
+/// windows with signal that are too faint beside the rest.
 fn transformed(
     block: ArrayView2<'_, f64>,
     size: usize,
     forward: &dyn RealToComplex<f64>,
     energy: &mut [f64],
-) -> Vec<Complex<f64>> {
+) -> (Vec<Complex<f64>>, Vec<usize>) {
     let peak = block.iter().fold(0.0, |a: f64, x| a.max(x.abs()));
     // (in two steps, as one over the smallest numbers is infinite)
     let scale = (-peak.max(f64::MIN_POSITIVE).log2() / 2.0).round().exp2();
@@ -340,19 +378,24 @@ fn transformed(
         let done = forward.process_with_scratch(&mut real, spectrum, &mut scratch);
         done.expect("buffers of the plan's lengths");
     }
-    for energy in energy {
-        if *energy <= SILENT * total + FLAT * raw {
+    let mut faint = Vec::new();
+    for (k, energy) in energy.iter_mut().enumerate() {
+        if *energy <= FAINT * total + FLAT * raw {
             *energy = 0.0;
+            // (nothing is faint in a constant block)
+            if total > FLAT * raw && window(block, k, size).is_some() {
+                faint.push(k);
+            }
         }
     }
-    spectra
+    (spectra, faint)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::correlate::{Method, Plans, Workspace, normalized};
-    use ndarray::{Array3, array, s};
+    use ndarray::{Array3, array};
     use proptest::prelude::*;
 
     /// Noise that is the same each time, from -0.5 to 0.5.
@@ -479,6 +522,25 @@ mod tests {
             &quiet.slice(after).to_vec(),
             1e-8,
         );
+    }
+
+    #[test]
+    fn a_spike_changes_no_window_that_does_not_hold_it() {
+        let u = basis((2, 2, 30), 12);
+        let detectors = Detectors::new(u.view(), &[0, 1, 2]).unwrap();
+        let x = record(2, 900, 13);
+        let quiet = detectors.statistic(x.view()).unwrap();
+        for size in [1e5, 1e9, 1e12, 1e200] {
+            let mut spiked = x.clone();
+            spiked[[1, 400]] = size;
+            let found = detectors.statistic(spiked.view()).unwrap();
+            for part in [s![.., ..371], s![.., 401..]] {
+                let (found, quiet) = (found.slice(part), quiet.slice(part));
+                for (found, quiet) in found.rows().into_iter().zip(quiet.rows()) {
+                    close(&found.to_vec(), &quiet.to_vec(), 1e-6);
+                }
+            }
+        }
     }
 
     #[test]

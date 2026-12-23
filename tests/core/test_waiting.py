@@ -146,8 +146,13 @@ CALLS: dict[str, tuple[Callable[[], list], Callable[[Any, seis.Spool], Any]]] = 
 OTHERS = {
     "spool": "makes the spool, whose patches go on waiting",
     "pick.seisbench.annotations": "takes the result of a SeisBench model",
+    "source.fit_spectra": "takes the spectra that source.spectra computed",
 }
-WAVEFORMS = re.compile(r"^\w[\w, ]* : .*\b(Patch|Spool|Stream|Trace)\b", re.M)
+WAVEFORMS = re.compile(
+    # (grids and 3D velocity models are patches and spools too)
+    r"^(?!grids? |model |velocity_model )\w[\w, ]* : .*\b(Patch|Spool|Stream|Trace)\b",
+    re.M,
+)
 
 
 def functions() -> dict[str, Callable]:

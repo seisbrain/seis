@@ -1,8 +1,8 @@
 """
-Evenly sampled grids as `xarray.DataArray`.
+Evenly sampled grids, which are patches (`seis.Patch`).
 
 Every grid of seis (velocity models, travel-time and take-off angle grids,
-location PDFs) is a DataArray that follows one convention, checked by
+location PDFs) is a patch that follows one convention, checked by
 `check_grid()`:
 
 - **3D grids** have dims ``("x", "y", "depth")``: x east and y north in the
@@ -13,14 +13,13 @@ location PDFs) is a DataArray that follows one convention, checked by
 - **2D grids** (``TIME2D`` and ``ANGLE2D``, also ``INCLINATION2D``) have
   dims ``("distance", "depth")``: horizontal distance from the source and
   depth.
-- **Coordinates** are float64 metres: node ``i`` of an axis is at
-  ``origin + i * spacing``. The spacing is stored in ``attrs["spacing"]``
-  (a tuple, one value per dim) and is the authority: coordinates are built
-  from it by `make_grid()` and checked against it, never the other way
-  round. A unit-step ``isel``/``sel`` keeps a valid grid; a strided or
-  resampled selection does not (rebuild it with `make_grid()`).
-- **Values** are float32 or float64 numpy arrays (no dask), used without a
-  copy; any strides are accepted. They are SI, named by ``attrs["units"]``
+- **Coordinates** are evenly spaced metres that increase: node ``i`` of an
+  axis is at ``origin + i * spacing``. A coordinate knows its spacing
+  (``p.get_coord("depth").step``), also of one node, so what
+  `seis.Patch.select()` cuts from a grid is a grid. `geometry()` gives the
+  origin, spacing and shape.
+- **Values** are float32 or float64, used without a copy; any strides are
+  accepted. They are SI, named by the attr ``data_units``
   (``TIME`` s; ``VELOCITY`` and ``VELOCITY_METERS`` m/s, the 3D velocity
   models of `seis.core.velocity`; ``SLOWNESS`` s/m; ``DEPTH`` and
   ``LENGTH`` m), whatever the file holds: the grid types whose NonLinLoc
@@ -32,23 +31,26 @@ location PDFs) is a DataArray that follows one convention, checked by
   ``PROB_DENSITY`` files of NLLoc's grid search a density per km³ (not
   SI), where `seis.locate.nonlinloc.pdf_grid()` gives its logarithm, per
   m³.
-- **attrs**: ``grid_type`` (one of `GRID_TYPES`), ``spacing``,
-  ``projection`` (the lossless text of `~~seis.core.proj.Projection`,
-  see `projection_of()`), ``nll_transform`` (NonLinLoc's ``TRANSFORM``
-  line, when NonLinLoc can express the projection), and for time and angle
-  grids ``station`` (label ``NET_STA_LOC``, see `station_label()`),
-  ``source`` (x, y, depth m) and ``phase``; ``units``; for 2D grids
-  ``x0`` and ``dx``, the x origin and spacing of the NonLinLoc header
-  (which 2D grids do not use; kept so that headers round-trip exactly).
+- **attrs**: ``grid_type`` (one of `GRID_TYPES`), ``projection`` (the
+  lossless text of `~~seis.core.proj.Projection`, see `projection_of()`),
+  ``nll_transform`` (NonLinLoc's ``TRANSFORM`` line, when NonLinLoc can
+  express the projection), and for time and angle grids ``station`` (label
+  ``NET_STA_LOC``, see `station_label()`), ``source`` (x, y, depth m) and
+  ``phase``; ``data_units``; for 2D grids ``x0`` and ``dx``, the x origin
+  and spacing of the NonLinLoc header (which 2D grids do not use; kept so
+  that headers round-trip exactly).
 
-A travel-time grid with take-off angles is an `xarray.Dataset` with a
-``time`` and an ``angles`` variable. The angles stay packed (memory-mapped
-from ``.angle.buf`` files); `travel_time_and_angles()` reads them in
-Rust, and `unpack_angles()` unpacks them explicitly. Plain ``xarray``
-operations (``sel``, ``interp``, ``plot``, ``to_netcdf``) work on every grid, but
-``interp`` on packed angles is meaningless and on unpacked ones ignores
-NonLinLoc's rules (unwrapping at the 0/360 degree seam, the low-quality
-fallback): use `travel_time_and_angles()`.
+The grids of several stations and phases are one spool (`seis.Spool`):
+
+```python
+[times] = grids.select(station="XX_S01_--", phase="P", grid_type="TIME")
+```
+
+The take-off angles of a travel-time grid are a grid of their own with the
+same station and phase. They stay packed (memory-mapped from
+``.angle.buf`` files); `travel_time_and_angles()` reads them by NonLinLoc's
+rules (unwrapping at the 0/360 degree seam, the low-quality fallback), and
+`unpack_angles()` unpacks them.
 """
 
 from __future__ import annotations
@@ -59,9 +61,10 @@ import os
 from pathlib import Path
 
 import numpy as np
-import xarray as xr
 
+from seis._patch import Patch, Spool, get_coord
 from seis._seis import common as _common
+from seis._seis.patch import same_units
 from seis.core.proj import Projection, as_projection
 
 __all__ = [
@@ -75,7 +78,6 @@ __all__ = [
     "pack_angles",
     "projection_of",
     "station_label",
-    "time_dataset",
     "travel_time",
     "travel_time_and_angles",
     "unpack_angles",
@@ -145,14 +147,6 @@ def station_label(network: str, station: str, location: str = "") -> str:
     return f"{network}_{station}_{location or '--'}"
 
 
-def _name(grid_type: str) -> str | None:
-    if grid_type.startswith("TIME"):
-        return "time"
-    if grid_type.startswith("ANGLE"):
-        return "angles"
-    return None
-
-
 def _floats(name: str, values, n: int) -> tuple[float, ...]:
     try:
         out = tuple(float(v) for v in values)
@@ -161,13 +155,6 @@ def _floats(name: str, values, n: int) -> tuple[float, ...]:
     if len(out) != n or not all(math.isfinite(v) for v in out):
         raise ValueError(f"{name} must be {n} finite numbers, got {values!r}")
     return out
-
-
-def _coordinate(dim: str, origin: float, spacing: float, n: int):
-    attrs = {"units": "m"}
-    if dim == "depth":
-        attrs["positive"] = "down"
-    return (dim, origin + np.arange(n) * spacing, attrs)
 
 
 def make_grid(
@@ -179,7 +166,7 @@ def make_grid(
     projection=None,
     dims=None,
     **attrs,
-) -> xr.DataArray:
+) -> Patch:
     """
     A grid of values with node ``i`` of each axis at ``origin + i * spacing``.
 
@@ -193,8 +180,7 @@ def make_grid(
     origin : sequence of float
         Coordinate of the first node of each axis in m, one value per dim.
     spacing : sequence of float
-        Node spacing of each axis in m, one value per dim
-        (``attrs["spacing"]``).
+        Node spacing of each axis in m, one value per dim.
     grid_type : str
         One of `GRID_TYPES`.
     projection : seis.core.proj.Projection or str, optional
@@ -205,20 +191,19 @@ def make_grid(
         ``INCLINATION2D``).
     **attrs
         Other attrs: ``station``, ``source`` (x, y, depth m) and ``phase`` for
-        time and angle grids, ``units``, ``x0`` and ``dx`` for 2D grids.
+        time and angle grids, ``data_units``, ``x0`` and ``dx`` for 2D grids.
 
     Returns
     -------
-    xarray.DataArray
-        The grid, named ``time`` or ``angles`` for time and angle grids.
+    seis.Patch
+        The grid.
 
     Raises
     ------
     ValueError
         If the grid type, dims, origin, spacing or attrs are not valid.
     """
-    data = np.asarray(data).view()
-    data.flags.writeable = False  # (seis objects are immutable)
+    data = np.asarray(data)
     if grid_type not in GRID_TYPES:
         raise ValueError(
             f"unknown grid type {grid_type!r}; expected one of {GRID_TYPES}"
@@ -235,22 +220,21 @@ def make_grid(
     origin = _floats("origin", origin, data.ndim)
     spacing = _floats("spacing", spacing, data.ndim)
     coords = {
-        d: _coordinate(d, o, s, n)
+        d: get_coord(start=o, step=s, shape=n, units="m")
         for d, o, s, n in zip(dims, origin, spacing, data.shape, strict=True)
     }
-    a = {"grid_type": grid_type, "spacing": spacing}
+    a: dict = {"grid_type": grid_type}
     projection = as_projection(projection)
     if projection is not None:
         a["projection"] = projection.to_string()
         if projection.transform is not None:
             a["nll_transform"] = projection.transform
     if grid_type in _UNITS:
-        a["units"] = _UNITS[grid_type]
+        a["data_units"] = _UNITS[grid_type]
     a.update(attrs)
     if "source" in a and a["source"] is not None:
         a["source"] = _floats("source", a["source"], 3)
-    da = xr.DataArray(data, dims=dims, coords=coords, attrs=a, name=_name(grid_type))
-    return check_grid(da)
+    return check_grid(Patch(data, coords, dims, a))
 
 
 def evenly_spaced(c: np.ndarray, spacing: float) -> bool:
@@ -264,41 +248,34 @@ def evenly_spaced(c: np.ndarray, spacing: float) -> bool:
     return bool(np.max(np.abs(c - expected)) <= 1e-9 * spacing + ulps)
 
 
-def _check_axis(grid: xr.DataArray, dim: str, spacing: float) -> None:
-    if dim not in grid.coords:
-        raise ValueError(f"the grid has no {dim!r} coordinate; {_REBUILD}")
-    c = np.asarray(grid.coords[dim].values)
-    if c.ndim != 1 or c.dtype.kind not in "fiu":
-        raise ValueError(f"the {dim!r} coordinate must be 1-D numbers")
-    c = c.astype(np.float64, copy=False)
-    n = len(c)
-    if n == 0:
+def _check_axis(grid: Patch, dim: str) -> None:
+    coord = grid.get_coord(dim)
+    if not len(coord):
         raise ValueError(f"the grid has no nodes along {dim!r}")
-    if not np.all(np.isfinite(c)):
-        raise ValueError(f"the {dim!r} coordinate has non-finite values")
-    if not evenly_spaced(c, spacing):
+    if getattr(coord.dtype, "kind", None) not in ("f", "i", "u"):
+        raise ValueError(f"the {dim!r} coordinate must be numbers")
+    if coord.step is None or not coord.step > 0:
         raise ValueError(
-            f"the {dim!r} coordinates are not {c[0]} + i * {spacing} "
-            f"(attrs['spacing']): a strided or resampled selection changes the "
-            f"spacing; {_REBUILD}"
+            f"the {dim!r} coordinates must increase in even steps (the coordinate "
+            f"of one node states its step): {_REBUILD}"
         )
 
 
-def check_grid(grid):
+def check_grid(grid) -> Patch:
     """
     Check that a grid follows the grid convention and return it.
 
     The convention is described in the module documentation
-    (`seis.core.grid`). A Dataset is checked variable by variable.
+    (`seis.core.grid`).
 
     Parameters
     ----------
-    grid : xarray.DataArray or xarray.Dataset
-        The grid, or a Dataset of grids, to check.
+    grid : seis.Patch
+        The grid to check.
 
     Returns
     -------
-    xarray.DataArray or xarray.Dataset
+    seis.Patch
         ``grid`` itself.
 
     Raises
@@ -306,99 +283,103 @@ def check_grid(grid):
     ValueError
         Saying what is wrong, if ``grid`` does not follow the convention.
     """
-    if isinstance(grid, xr.Dataset):
-        if not grid.data_vars:
-            raise ValueError("the Dataset has no grids")
-        for name in grid.data_vars:
-            check_grid(grid[name])
-        return grid
-    if not isinstance(grid, xr.DataArray):
-        raise ValueError(
-            f"a grid is an xarray.DataArray (or a Dataset of them), not "
-            f"{type(grid).__name__}"
-        )
+    if not isinstance(grid, Patch):
+        hint = " (take one of the spool: grids[0])" if isinstance(grid, Spool) else ""
+        raise ValueError(f"a grid is a seis.Patch, not {type(grid).__name__}{hint}")
     attrs = grid.attrs
     grid_type = attrs.get("grid_type")
     if grid_type not in GRID_TYPES:
         raise ValueError(
-            f"attrs['grid_type'] must be one of {GRID_TYPES}, not {grid_type!r}"
+            f"the attr grid_type must be one of {GRID_TYPES}, not {grid_type!r}"
         )
     if grid_type in _FILE_POWERS:
         # (another unit would be scaled as SI when the grid is written; grids
         # saved by earlier versions name the files' km/s, s/km, ...)
-        unit = _UNITS[grid_type]
-        if attrs.get("units", unit) != unit:
+        unit, stated = _UNITS[grid_type], attrs.get("data_units")
+        if stated and not same_units(str(stated), unit):
             raise ValueError(
-                f"{grid_type} grids are in {unit}, not attrs['units'] = "
-                f"{attrs['units']!r}: convert the values and set the attr"
+                f"{grid_type} grids are in {unit}, not in {stated} (the attr "
+                "data_units): convert the values and set the attr"
             )
     want = DIMS_2D if grid_type in _TWO_D else DIMS_3D
     if grid.dims != want:
         raise ValueError(f"{grid_type} grids have dims {want}, not {grid.dims}")
-    data = grid.variable._data
-    if not isinstance(data, np.ndarray):
-        raise ValueError(
-            f"grid values must be a numpy array (loaded, not lazy), not "
-            f"{type(data).__name__}; use grid.load()"
-        )
-    allowed = (np.float32, np.float64)
-    if grid_type.startswith("ANGLE"):
-        allowed = (np.float32,)
-    if not any(data.dtype == t for t in allowed):
-        names = " or ".join(np.dtype(t).name for t in allowed)
-        raise ValueError(
-            f"{grid_type} grid values must be native {names}, not {data.dtype}"
-        )
-    spacing = attrs.get("spacing")
-    try:
-        spacing = _floats("attrs['spacing']", spacing, grid.ndim)
-    except ValueError:
-        raise ValueError(
-            f"attrs['spacing'] must be {grid.ndim} positive numbers (m), not "
-            f"{spacing!r}; {_REBUILD}"
-        ) from None
-    if not all(s > 0 for s in spacing):
-        raise ValueError(f"attrs['spacing'] must be positive, not {spacing}")
-    for dim, s in zip(want, spacing, strict=True):
-        _check_axis(grid, dim, s)
+    angles = grid_type.startswith("ANGLE")
+    if grid.dtype not in ((np.float32,) if angles else (np.float32, np.float64)):
+        names = "float32" if angles else "float32 or float64"
+        raise ValueError(f"{grid_type} grid values must be {names}, not {grid.dtype}")
+    for dim in want:
+        _check_axis(grid, dim)
     projection = attrs.get("projection")
     if projection is not None:
         if not isinstance(projection, str):
-            raise ValueError("attrs['projection'] must be the text of a Projection")
+            raise ValueError("the attr projection must be the text of a Projection")
         Projection.from_string(projection)
     if grid_type in _SOURCE_TYPES:
         station = attrs.get("station")
         if not isinstance(station, str) or not station or len(station.split()) != 1:
             raise ValueError(
-                f"{grid_type} grids need attrs['station'], a label without spaces"
+                f"{grid_type} grids need the attr station, a label without spaces"
             )
-        _floats("attrs['source']", attrs.get("source", ()), 3)
-    if "x0" in attrs:
-        _floats("attrs['x0']", (attrs["x0"],), 1)
-    if "dx" in attrs:
-        (dx,) = _floats("attrs['dx']", (attrs["dx"],), 1)
+        _floats("the attr source", attrs.get("source") or (), 3)
+    if attrs.get("x0") is not None:
+        _floats("the attr x0", (attrs["x0"],), 1)
+    if attrs.get("dx") is not None:
+        (dx,) = _floats("the attr dx", (attrs["dx"],), 1)
         if dx <= 0:
-            raise ValueError(f"attrs['dx'] must be positive, not {dx}")
+            raise ValueError(f"the attr dx must be positive, not {dx}")
     return grid
 
 
-def _first(grid) -> xr.DataArray:
-    """The time grid of a Dataset, its first grid otherwise; a DataArray itself."""
-    if isinstance(grid, xr.Dataset):
-        if "time" in grid.data_vars:
-            return grid["time"]
-        return grid[next(iter(grid.data_vars))]
-    return grid
+def time_grids(grids) -> list[tuple[Patch, Patch | None]]:
+    """
+    The travel-time grids among ``grids`` (a grid, a spool or a sequence of
+    grids), each with the angle grid of its station and phase, None without
+    one. Grids of other types, and angles without times, are refused.
+    """
+    if isinstance(grids, Patch):
+        grids = [grids]
+    times, angles = [], {}
+    for grid in grids:
+        attrs = check_grid(grid).attrs
+        grid_type = attrs["grid_type"]
+        if grid_type in ("TIME", "TIME2D"):
+            times.append(grid)
+        elif grid_type.startswith("ANGLE"):
+            key = attrs["station"], attrs.get("phase"), grid.ndim
+            if key in angles:
+                raise ValueError(f"two angle grids of {key[0]} {key[1]}")
+            angles[key] = grid
+        else:
+            raise ValueError(
+                "TIME or TIME2D grids are needed, with or without their ANGLE or "
+                f"ANGLE2D grids, not a {grid_type} grid"
+            )
+    pairs = []
+    for grid in times:
+        key = grid.attrs["station"], grid.attrs.get("phase"), grid.ndim
+        pairs.append((grid, angles.get(key)))
+        if key in angles:
+            _check_companion(grid, angles[key], f"the angles of {key[0]} {key[1]}")
+    alone = angles.keys() - {
+        (g.attrs["station"], g.attrs.get("phase"), g.ndim) for g in times
+    }
+    if alone:
+        names = sorted(f"{station} {phase}" for station, phase, _ in alone)
+        raise ValueError(f"angle grids without their time grids: {names}")
+    return pairs
 
 
-def geometry(grid) -> tuple[tuple[float, ...], tuple[float, ...], tuple[int, ...]]:
+def geometry(
+    grid: Patch,
+) -> tuple[tuple[float, ...], tuple[float, ...], tuple[int, ...]]:
     """
     The ``(origin, spacing, shape)`` of a grid.
 
     Parameters
     ----------
-    grid : xarray.DataArray or xarray.Dataset
-        A grid, or a Dataset of grids (its ``time`` grid, or else its first).
+    grid : seis.Patch
+        A grid.
 
     Returns
     -------
@@ -414,60 +395,42 @@ def geometry(grid) -> tuple[tuple[float, ...], tuple[float, ...], tuple[int, ...
     ValueError
         If the grid fails `check_grid()`.
     """
-    da = check_grid(_first(grid))
-    origin = tuple(float(da.coords[d].values[0]) for d in da.dims)
-    return origin, tuple(float(s) for s in da.attrs["spacing"]), tuple(da.shape)
+    coords = [check_grid(grid).get_coord(dim) for dim in grid.dims]
+    origin = tuple(float(c.min()) for c in coords)
+    return origin, tuple(float(c.step) for c in coords), grid.shape
 
 
-def projection_of(grid) -> Projection | None:
+def projection_of(grid: Patch) -> Projection | None:
     """
     The `~~seis.core.proj.Projection` of a grid, or None.
 
     Parameters
     ----------
-    grid : xarray.DataArray or xarray.Dataset
-        A grid; a Dataset without a ``projection`` attr gives that of its
-        ``time`` grid, or else its first.
+    grid : seis.Patch
+        A grid; one of a 3D velocity model, whose grids have one projection.
 
     Returns
     -------
     seis.core.proj.Projection or None
-        The projection of ``attrs["projection"]``, or None without one.
+        The projection of the attr ``projection``, or None without one.
     """
-    text = grid.attrs.get("projection")
-    if text is None and isinstance(grid, xr.Dataset):
-        text = _first(grid).attrs.get("projection")
-    return None if text is None else Projection.from_string(text)
+    return as_projection(grid.attrs.get("projection"))
 
 
-def _nll_arrays(da: xr.DataArray):
+def _nll_arrays(grid: Patch):
     """
-    The ``(values, origin, spacing)`` of a grid in NonLinLoc's 3D layout.
-
-    Parameters
-    ----------
-    da : xarray.DataArray
-        A grid that passes `check_grid()`.
-
-    Returns
-    -------
-    values : numpy.ndarray
-        The values themselves (a 2D grid with a leading axis of one node
-        added, as a view).
-    origin : list of float
-        Origin in m of x, y and depth (of a 2D grid: its header x axis,
-        ``attrs['x0']`` (default 0), then its distance and depth).
-    spacing : list of float
-        Spacing in m of x, y and depth (of a 2D grid: ``attrs['dx']``
-        (default the distance spacing), then its distance and depth).
+    The ``(values, origin, spacing)`` of a grid in NonLinLoc's 3D layout:
+    the values themselves (a 2D grid with a leading axis of one node added,
+    as a view) and lists of the origin and spacing (m) of x, y and depth (of
+    a 2D grid: its header x axis, the attrs ``x0`` (default 0) and ``dx``
+    (default the distance spacing), then its distance and depth).
     """
-    values = np.asarray(da.data)  # the numpy array itself (check_grid)
-    origin, spacing, _ = geometry(da)
-    if da.dims == DIMS_2D:
-        x0 = float(da.attrs.get("x0", 0.0))
-        dx = float(da.attrs.get("dx", spacing[0]))
-        return np.expand_dims(values, 0), [x0, *origin], [dx, *spacing]
-    return values, list(origin), list(spacing)
+    origin, spacing, _ = geometry(grid)
+    if grid.ndim == 2:
+        x0 = float(grid.attrs.get("x0", 0.0))
+        dx = float(grid.attrs.get("dx", spacing[0]))
+        return np.expand_dims(grid.data, 0), [x0, *origin], [dx, *spacing]
+    return grid.data, list(origin), list(spacing)
 
 
 def _points(*values) -> tuple[list[np.ndarray], tuple[int, ...]]:
@@ -497,7 +460,7 @@ def _points(*values) -> tuple[list[np.ndarray], tuple[int, ...]]:
     return out, shape
 
 
-def interpolate(grid: xr.DataArray, *coords) -> np.ndarray:
+def interpolate(grid: Patch, *coords) -> np.ndarray:
     """
     Trilinear interpolation of a grid at points.
 
@@ -509,7 +472,7 @@ def interpolate(grid: xr.DataArray, *coords) -> np.ndarray:
 
     Parameters
     ----------
-    grid : xarray.DataArray
+    grid : seis.Patch
         A grid other than an angle grid (angle grids hold packed words; use
         `travel_time_and_angles()` or `unpack_angles()`).
     *coords : float or array_like
@@ -532,24 +495,23 @@ def interpolate(grid: xr.DataArray, *coords) -> np.ndarray:
     return _interpolate(grid, coords, False)
 
 
-def _interpolate_addresses(grid: xr.DataArray, *coords):
+def _interpolate_addresses(grid: Patch, *coords):
     """`interpolate()` and the addresses of the arrays Rust read (for
     the zero-copy tests)."""
     return _interpolate(grid, coords, True)
 
 
-def _interpolate(grid: xr.DataArray, coords, debug: bool):
-    da = check_grid(grid)
-    grid_type = da.attrs["grid_type"]
+def _interpolate(grid: Patch, coords, debug: bool):
+    grid_type = check_grid(grid).attrs["grid_type"]
     if grid_type.startswith("ANGLE"):
         raise ValueError(
             "angle grids hold packed words; use travel_time_and_angles or unpack_angles"
         )
-    if len(coords) != da.ndim:
-        raise ValueError(f"{grid_type} grids take {da.ndim} coordinates {da.dims}")
+    if len(coords) != grid.ndim:
+        raise ValueError(f"{grid_type} grids take {grid.ndim} coordinates {grid.dims}")
     pts, shape = _points(*coords)
-    values, origin, spacing = _nll_arrays(da)
-    if da.ndim == 2:
+    values, origin, spacing = _nll_arrays(grid)
+    if grid.ndim == 2:
         pts = [np.broadcast_to(origin[0], pts[0].shape), *pts]
     out = _common.grid_interpolate(
         values, origin, spacing, *pts, _debug_input_addresses=debug
@@ -559,7 +521,7 @@ def _interpolate(grid: xr.DataArray, coords, debug: bool):
     return out.reshape(shape)
 
 
-def interpolate_latlon(grid: xr.DataArray, latitude, longitude, depth) -> np.ndarray:
+def interpolate_latlon(grid: Patch, latitude, longitude, depth) -> np.ndarray:
     """
     `interpolate()` of a 3D grid at geographic points.
 
@@ -567,8 +529,8 @@ def interpolate_latlon(grid: xr.DataArray, latitude, longitude, depth) -> np.nda
 
     Parameters
     ----------
-    grid : xarray.DataArray
-        A 3D grid with a projection (``attrs['projection']``).
+    grid : seis.Patch
+        A 3D grid with a projection.
     latitude : float or array_like
         Latitude in degrees.
     longitude : float or array_like
@@ -586,14 +548,13 @@ def interpolate_latlon(grid: xr.DataArray, latitude, longitude, depth) -> np.nda
     ValueError
         If the grid is not 3D or has no projection, or as `interpolate()`.
     """
-    da = check_grid(grid)
-    if da.ndim != 3:
+    if check_grid(grid).ndim != 3:
         raise ValueError("interpolate_latlon needs a 3D grid")
-    projection = projection_of(da)
+    projection = projection_of(grid)
     if projection is None:
-        raise ValueError("the grid has no projection (attrs['projection'])")
+        raise ValueError("the grid has no projection (the attr projection)")
     x, y = projection.to_xy(latitude, longitude)
-    return interpolate(da, x, y, depth)
+    return interpolate(grid, x, y, depth)
 
 
 def travel_time(grid, x, y, depth) -> np.ndarray:
@@ -601,14 +562,13 @@ def travel_time(grid, x, y, depth) -> np.ndarray:
     Travel times (s) from the source of a time grid to points.
 
     The times are read as NLLoc reads them: 2D grids by horizontal distance
-    from ``attrs['source']``.
+    from the attr ``source``.
 
     Parameters
     ----------
-    grid : xarray.DataArray or xarray.Dataset
-        A ``TIME``/``TIME2D`` DataArray, or a Dataset with ``time`` (and
-        packed ``angles``, which are not read; see
-        `travel_time_and_angles()`).
+    grid : seis.Patch or seis.Spool
+        A ``TIME`` or ``TIME2D`` grid, or a spool of one (and its angles,
+        which are not read; see `travel_time_and_angles()`).
     x : float or array_like
         x of the points in m; arrays or scalars, broadcast.
     y : float or array_like
@@ -625,13 +585,13 @@ def travel_time(grid, x, y, depth) -> np.ndarray:
     Raises
     ------
     ValueError
-        If ``grid`` is not a time grid, or the points are not valid (see
+        If ``grid`` is not one time grid, or the points are not valid (see
         `interpolate()`).
     """
     return _travel_times(grid, x, y, depth, False)["time"]
 
 
-def travel_time_and_angles(grid, x, y, depth) -> dict[str, np.ndarray]:
+def travel_time_and_angles(grids, x, y, depth) -> dict[str, np.ndarray]:
     """
     `travel_time()` and the take-off angles of a time grid with angles.
 
@@ -640,8 +600,9 @@ def travel_time_and_angles(grid, x, y, depth) -> dict[str, np.ndarray]:
 
     Parameters
     ----------
-    grid : xarray.Dataset
-        A Dataset grid with ``time`` and packed ``angles``.
+    grids : seis.Spool
+        A ``TIME`` or ``TIME2D`` grid and its angle grid, such as
+        ``grids.select(station="XX_S01_--", phase="P")``.
     x : float or array_like
         x of the points in m; arrays or scalars, broadcast.
     y : float or array_like
@@ -661,26 +622,25 @@ def travel_time_and_angles(grid, x, y, depth) -> dict[str, np.ndarray]:
     Raises
     ------
     ValueError
-        If ``grid`` has no angles or is not a time grid, or the points are not
-        valid (see `interpolate()`).
+        If ``grids`` is not one time grid and its angle grid, or the points
+        are not valid (see `interpolate()`).
     """
-    return _travel_times(grid, x, y, depth, True)
+    return _travel_times(grids, x, y, depth, True)
 
 
-def _travel_times(grid, x, y, depth, with_angles: bool) -> dict[str, np.ndarray]:
-    check_grid(grid)
-    times = _first(grid)
-    angles = grid.get("angles") if isinstance(grid, xr.Dataset) else None
-    if times.attrs["grid_type"] not in ("TIME", "TIME2D"):
-        raise ValueError("travel_time needs a TIME or TIME2D grid")
-    packed = None
-    if with_angles:
-        if angles is None:
-            raise ValueError("the grid has no angles (a Dataset with an 'angles' grid)")
-        # a Dataset's variables share their coordinates, so the shapes agree
-        packed = _nll_arrays(angles)[0]
+def _travel_times(grids, x, y, depth, with_angles: bool) -> dict[str, np.ndarray]:
+    pairs = time_grids(grids)
+    if len(pairs) != 1:
+        raise ValueError(
+            f"one travel-time grid is needed, not {len(pairs)}: select it, e.g. "
+            "grids.select(station='XX_S01_--', phase='P')"
+        )
+    [(times, angles)] = pairs
+    if with_angles and angles is None:
+        raise ValueError("the travel-time grid has no angle grid beside it")
     pts, shape = _points(x, y, depth)
     values, origin, spacing = _nll_arrays(times)
+    words = _nll_arrays(angles)[0] if with_angles and angles is not None else None
     out = _common.grid_travel_times(
         values,
         origin,
@@ -688,13 +648,13 @@ def _travel_times(grid, x, y, depth, with_angles: bool) -> dict[str, np.ndarray]
         list(times.attrs["source"]),
         *pts,
         mode="2D" if times.ndim == 2 else "3D",
-        angles=packed,
+        angles=words,
     )
     return {k: v.reshape(shape) for k, v in out.items()}
 
 
-def _projection_arg(da: xr.DataArray) -> Projection | None:
-    projection = projection_of(da)
+def _projection_arg(grid: Patch) -> Projection | None:
+    projection = projection_of(grid)
     if projection is not None and projection.transform is None:
         raise ValueError(
             f"projection {projection.to_string()!r} cannot be written in a NonLinLoc "
@@ -703,21 +663,21 @@ def _projection_arg(da: xr.DataArray) -> Projection | None:
     return projection
 
 
-def _header_args(da: xr.DataArray):
-    values, origin, spacing = _nll_arrays(da)
+def _header_args(grid: Patch):
+    values, origin, spacing = _nll_arrays(grid)
     source = None
-    if da.attrs["grid_type"] in _SOURCE_TYPES:
-        source = (da.attrs["station"], *_floats("source", da.attrs["source"], 3))
+    if grid.attrs["grid_type"] in _SOURCE_TYPES:
+        source = (grid.attrs["station"], *_floats("source", grid.attrs["source"], 3))
     return values, origin, spacing, source
 
 
-def grid_header(grid: xr.DataArray) -> str:
+def grid_header(grid: Patch) -> str:
     """
     The NonLinLoc ``.hdr`` text of a grid.
 
     Parameters
     ----------
-    grid : xarray.DataArray
+    grid : seis.Patch
         The grid; float64 values give a ``DOUBLE`` header, float32 a
         ``FLOAT`` one.
 
@@ -732,16 +692,15 @@ def grid_header(grid: xr.DataArray) -> str:
         If the grid fails `check_grid()` or its projection has no NonLinLoc
         ``TRANSFORM`` form (PROJ or custom ellipsoid, aeqd or merc).
     """
-    da = check_grid(grid)
-    values, origin, spacing, source = _header_args(da)
+    values, origin, spacing, source = _header_args(grid)
     return _common.format_grid_header(
         list(values.shape),
         origin,
         spacing,
-        da.attrs["grid_type"],
+        grid.attrs["grid_type"],
         float_type="DOUBLE" if values.dtype == np.float64 else "FLOAT",
         source=source,
-        projection=_projection_arg(da),
+        projection=_projection_arg(grid),
     )
 
 
@@ -768,10 +727,9 @@ def _root(path) -> Path:
     return path
 
 
-def _write(root: Path, da: xr.DataArray) -> None:
-    check_grid(da)
-    values, origin, spacing, source = _header_args(da)
-    power = _FILE_POWERS.get(da.attrs["grid_type"])
+def _write(root: Path, grid: Patch) -> None:
+    values, origin, spacing, source = _header_args(grid)
+    power = _FILE_POWERS.get(grid.attrs["grid_type"])
     if power is not None:
         values = _scaled(values, -power)
     _common.write_grid_files(
@@ -779,9 +737,9 @@ def _write(root: Path, da: xr.DataArray) -> None:
         values,
         origin,
         spacing,
-        da.attrs["grid_type"],
+        grid.attrs["grid_type"],
         source=source,
-        projection=_projection_arg(da),
+        projection=_projection_arg(grid),
     )
 
 
@@ -801,7 +759,7 @@ def _write_grid(grid, path) -> Path:
     grids that still map the old files keep their values (on Windows this
     needs POSIX rename semantics: NTFS, Windows 10 1607 or later).
 
-    A Dataset with ``time`` and ``angles`` is written to ``<root>`` and to
+    A spool of a time grid and its angles is written to ``<root>`` and to
     the angle root NonLinLoc reads with it (``.time`` replaced by
     ``.angle``), so ``root`` must end in ``.time``. A time grid written
     without angles to a ``.time`` root removes the angle files there, which
@@ -810,9 +768,8 @@ def _write_grid(grid, path) -> Path:
 
     Parameters
     ----------
-    grid : xarray.DataArray or xarray.Dataset
-        The grid, or a Dataset with ``time`` and ``angles`` (a Dataset without
-        ``angles`` is written as its ``time`` grid, or else its first).
+    grid : seis.Patch or seis.Spool
+        The grid, or a spool of it, or of a time grid and its angles.
     path : str or os.PathLike
         The ``.hdr`` file, the ``.buf`` file or the root.
 
@@ -824,25 +781,31 @@ def _write_grid(grid, path) -> Path:
     Raises
     ------
     ValueError
-        If the grid fails `check_grid()`, a Dataset with angles is written to
-        a root that does not end in ``.time``, or the projection has no
-        NonLinLoc ``TRANSFORM`` form.
+        If the grid fails `check_grid()`, a spool is not one grid, angles are
+        written to a root that does not end in ``.time``, or the projection
+        has no NonLinLoc ``TRANSFORM`` form.
     """
     root = _root(path)
-    if isinstance(grid, xr.Dataset):
-        check_grid(grid)
-        if "angles" in grid.data_vars:
-            if root.suffix != ".time":
-                raise ValueError(
-                    f"a time grid with angles is written to a root ending in .time, "
-                    f"not {root}"
-                )
-            _write(root, grid["time"])
-            _write(root.with_suffix(".angle"), grid["angles"])
-            return root
-        grid = _first(grid)
+    grids = [grid] if isinstance(grid, Patch) else list(grid)
+    angles = None
+    if len(grids) != 1:
+        pairs = time_grids(grids)
+        if len(pairs) != 1:
+            raise ValueError(
+                f"a file holds one grid, or a travel-time grid with its angles, not "
+                f"{len(pairs)} travel-time grids: select one, by station and phase"
+            )
+        [(grid, angles)] = pairs
+    else:
+        [grid] = grids
+    if angles is not None and root.suffix != ".time":
+        raise ValueError(
+            f"a time grid with angles is written to a root ending in .time, not {root}"
+        )
     _write(root, grid)
-    if grid.attrs["grid_type"] in ("TIME", "TIME2D") and root.suffix == ".time":
+    if angles is not None:
+        _write(root.with_suffix(".angle"), angles)
+    elif grid.attrs["grid_type"] in ("TIME", "TIME2D") and root.suffix == ".time":
         _remove_angles(root.with_suffix(".angle"))
     return root
 
@@ -861,8 +824,8 @@ def _remove_angles(aroot: Path) -> None:
 
 def _read_one(
     root: Path, mmap: bool, phase: str | None, file_units: bool = False
-) -> xr.DataArray:
-    """One grid file pair as a DataArray. ``file_units`` keeps the values
+) -> Patch:
+    """The grid of one file pair. ``file_units`` keeps the values
     in the file's units (for a reader that converts them itself; the units
     attr is then not theirs)."""
     hdr = root.with_name(root.name + ".hdr")
@@ -914,34 +877,28 @@ def _read_one(
     )
 
 
-def _check_companion(time, angles, what: str) -> None:
+def _check_companion(time: Patch, angles: Patch, what: str) -> None:
     """The angle grid of a time grid (``what``) must be on the same nodes."""
-    want = time.attrs["grid_type"].replace("TIME", "ANGLE")
-    same = (
-        angles.attrs["grid_type"] == want
-        and geometry(angles) == geometry(time)
-        and all(
-            angles.attrs.get(k) == time.attrs.get(k)
-            for k in ("projection", "x0", "dx", "station", "source")
-        )
+    same = geometry(angles) == geometry(time) and all(
+        angles.attrs.get(k) == time.attrs.get(k)
+        for k in ("projection", "x0", "dx", "station", "source")
     )
     if not same:
         raise ValueError(
-            f"{what} (grid type, origin, spacing, shape, projection and source "
-            "must match)"
+            f"{what} are not on the nodes of the travel-time grid (origin, spacing, "
+            "shape, projection and source must match)"
         )
 
 
-def _read_grid(path, *, mmap: bool = True, phase: str | None = None):
+def _read_grid(path, *, mmap: bool = True, phase: str | None = None) -> Spool:
     """
-    Read a NonLinLoc grid (``<root>.hdr`` and ``<root>.buf``) as a DataArray
+    Read a NonLinLoc grid (``<root>.hdr`` and ``<root>.buf``) as a spool of it
     (`seis.io.read_grid()`, format ``nonlinloc.grid``); the header's km
     become metres, and the values of the grid types whose files are in km
     become SI, a copy (see the module docstring).
 
     A travel-time grid ``<root>.time`` with an angle grid ``<root>.angle``
-    next to it is returned as a Dataset with ``time`` and (packed)
-    ``angles``.
+    next to it is returned with that grid (packed angles) as second patch.
 
     Parameters
     ----------
@@ -960,8 +917,8 @@ def _read_grid(path, *, mmap: bool = True, phase: str | None = None):
 
     Returns
     -------
-    xarray.DataArray or xarray.Dataset
-        The grid, or a Dataset with ``time`` and packed ``angles``.
+    seis.Spool
+        The grid, or a travel-time grid and its packed angles.
 
     Raises
     ------
@@ -971,57 +928,20 @@ def _read_grid(path, *, mmap: bool = True, phase: str | None = None):
         grid.
     """
     root = _root(path)
-    da = _read_one(root, mmap, phase)
-    if da.attrs["grid_type"] in ("TIME", "TIME2D") and root.suffix == ".time":
+    grid = _read_one(root, mmap, phase)
+    if grid.attrs["grid_type"] in ("TIME", "TIME2D") and root.suffix == ".time":
         aroot = root.with_suffix(".angle")
         if aroot.with_name(aroot.name + ".hdr").exists():
             angles = _read_one(aroot, mmap, phase)
-            _check_companion(da, angles, f"{aroot} is not on the nodes of {root}")
-            return xr.Dataset({"time": da, "angles": angles}, attrs=_time_attrs(da))
-    return da
+            want = grid.attrs["grid_type"].replace("TIME", "ANGLE")
+            if angles.attrs["grid_type"] != want:
+                raise ValueError(f"{aroot} is not the {want} grid of {root}")
+            _check_companion(grid, angles, f"the angles of {aroot}")
+            return Spool([grid, angles])
+    return Spool([grid])
 
 
-def time_dataset(time: xr.DataArray, angles: xr.DataArray) -> xr.Dataset:
-    """
-    A travel-time grid with take-off angles, as one Dataset.
-
-    The angle grid must be the time grid's: its ``ANGLE`` type, on the same
-    nodes, with the same projection and source.
-
-    Parameters
-    ----------
-    time : xarray.DataArray
-        A ``TIME`` or ``TIME2D`` grid (travel times in s).
-    angles : xarray.DataArray
-        The packed ``ANGLE``/``ANGLE2D`` grid on the same nodes.
-
-    Returns
-    -------
-    xarray.Dataset
-        ``time`` and ``angles``, with the time grid's projection, source and
-        2D header attrs.
-
-    Raises
-    ------
-    ValueError
-        If a grid fails `check_grid()`, ``time`` is not a time grid, or
-        ``angles`` is not its angle grid.
-    """
-    check_grid(time)
-    check_grid(angles)
-    if not time.attrs["grid_type"].startswith("TIME"):
-        raise ValueError("time must be a TIME or TIME2D grid")
-    _check_companion(time, angles, "the angle grid is not on the time grid's nodes")
-    return xr.Dataset({"time": time, "angles": angles}, attrs=_time_attrs(time))
-
-
-def _time_attrs(time: xr.DataArray) -> dict:
-    """The attrs of a travel-time Dataset: those of its time grid."""
-    keep = ("projection", "nll_transform", "station", "source", "phase", "x0", "dx")
-    return {k: time.attrs[k] for k in keep if k in time.attrs}
-
-
-def unpack_angles(grid) -> xr.Dataset:
+def unpack_angles(grid: Patch) -> dict[str, np.ndarray]:
     """
     Unpacked take-off angles of an angle grid.
 
@@ -1029,16 +949,16 @@ def unpack_angles(grid) -> xr.Dataset:
 
     Parameters
     ----------
-    grid : xarray.DataArray or xarray.Dataset
-        An ``ANGLE``/``ANGLE2D`` DataArray, or a Dataset with ``angles``.
+    grid : seis.Patch
+        An ``ANGLE`` or ``ANGLE2D`` grid.
 
     Returns
     -------
-    xarray.Dataset
-        A new Dataset on the grid's dims with ``azimuth`` (degrees clockwise
-        from the grid's north; in 2D grids ``azimuth_flag``, +1 for rays
-        leaving toward the station side and -1 away), ``dip`` (degrees from
-        the downward vertical) and ``quality`` (0-10). Edge nodes have no
+    dict of str to numpy.ndarray
+        Arrays on the grid's nodes: ``azimuth`` (degrees clockwise from the
+        grid's north; in 2D grids ``azimuth_flag``, +1 for rays leaving
+        toward the station side and -1 away), ``dip`` (degrees from the
+        downward vertical) and ``quality`` (0-10). Edge nodes have no
         angles: NaN, quality 0.
 
     Raises
@@ -1046,24 +966,12 @@ def unpack_angles(grid) -> xr.Dataset:
     ValueError
         If the grid fails `check_grid()` or is not an angle grid.
     """
-    da = grid["angles"] if isinstance(grid, xr.Dataset) else grid
-    check_grid(da)
-    if not da.attrs["grid_type"].startswith("ANGLE"):
+    if not check_grid(grid).attrs["grid_type"].startswith("ANGLE"):
         raise ValueError("unpack_angles needs an ANGLE or ANGLE2D grid")
-    values = _nll_arrays(da)[0]
-    azimuth, dip, quality = _common.unpack_angles(values)
-    if da.ndim == 2:
-        azimuth, dip, quality = azimuth[0], dip[0], quality[0]
-    name = "azimuth_flag" if da.ndim == 2 else "azimuth"
-    coords = {d: da.coords[d] for d in da.dims}
-    return xr.Dataset(
-        {
-            name: (da.dims, azimuth, {"units": "1" if da.ndim == 2 else "degrees"}),
-            "dip": (da.dims, dip, {"units": "degrees"}),
-            "quality": (da.dims, quality),
-        },
-        coords=coords,
-    )
+    azimuth, dip, quality = _common.unpack_angles(_nll_arrays(grid)[0])
+    if grid.ndim == 2:
+        return {"azimuth_flag": azimuth[0], "dip": dip[0], "quality": quality[0]}
+    return {"azimuth": azimuth, "dip": dip, "quality": quality}
 
 
 def pack_angles(azimuth, dip, quality) -> np.ndarray:

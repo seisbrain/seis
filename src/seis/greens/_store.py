@@ -6,20 +6,24 @@ manifest (`Store`), with `layered_block()`, `concat()` and
 
 from __future__ import annotations
 
-import copy
 import fnmatch
 import hashlib
 import json
 import math
+import operator
 import types
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from typing import Any
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
-from seis._patch import Patch
+from seis._patch import Patch, _convert, get_coord
+from seis._patch._coords import as_given
+from seis.core._checks import positive
+
+if TYPE_CHECKING:
+    from seis.greens._io import StoredBlock
 
 CONVENTIONS = "seis-greens-1"
 """The conventions a store follows (`Store.manifest`)."""
@@ -85,6 +89,10 @@ _ATTR_COLUMNS = (
 )
 
 
+#: What a store keeps of a block: a patch, or a block on disk.
+type _Handle = Patch | StoredBlock
+
+
 # ------------------------------------------------------------------ blocks
 
 
@@ -100,7 +108,7 @@ def layered_block(
     static,
     max_frequency: float,
     lead: float,
-) -> xr.DataArray:
+) -> Patch:
     """
     Build one block of a layered store.
 
@@ -135,10 +143,10 @@ def layered_block(
 
     Returns
     -------
-    xarray.DataArray
-        The block: float32 and read-only, with dims `LAYERED_DIMS`,
-        ``time`` the lag from ``t0`` (``0, dt, ...``), the non-dimensional
-        coordinates ``t0`` and ``static``, and the attributes
+    seis.Patch
+        The block: float32, with dims `LAYERED_DIMS`, ``time`` the lag
+        from ``t0`` (``0, dt, ...``), the coordinates ``t0`` and
+        ``static`` along the dimensions they depend on, and the attrs
         ``geometry="layered"``, ``lead``, ``max_frequency``,
         ``quantity="displacement"`` and ``source="step"``.
 
@@ -147,27 +155,25 @@ def layered_block(
     ValueError
         If the shapes or values do not form a block (see `check()`).
     """
-    values = _frozen(data, np.float32)
+    values = np.array(data, dtype=np.float32)  # (a copy: the caller may write to data)
     if values.ndim != 5:
         raise ValueError(
             f"data must have 5 dims {LAYERED_DIMS}, not shape {values.shape}"
         )
-    dt = float(dt)
-    if not (math.isfinite(dt) and dt > 0):
-        raise ValueError(f"dt must be positive and finite, not {dt}")
+    dt = positive("dt", dt)
     spatial = LAYERED_DIMS[:3]
-    block = xr.DataArray(
+    block = Patch(
         values,
-        dims=LAYERED_DIMS,
         coords={
-            "source_depth": np.asarray(source_depths, dtype=np.float64),
-            "receiver_depth": np.asarray(receiver_depths, dtype=np.float64),
-            "distance": np.asarray(distances, dtype=np.float64),
-            "component": np.asarray(list(components), dtype=object),
-            "time": np.arange(values.shape[-1]) * dt,
-            "t0": (spatial, _frozen(t0, np.float64)),
-            "static": (LAYERED_DIMS[:4], _frozen(static, np.float32)),
+            "source_depth": as_given(np.asarray(source_depths, dtype=np.float64)),
+            "receiver_depth": as_given(np.asarray(receiver_depths, dtype=np.float64)),
+            "distance": as_given(np.asarray(distances, dtype=np.float64)),
+            "component": list(components),
+            "time": get_coord(start=0.0, step=dt, shape=values.shape[-1]),
+            "t0": (spatial, np.asarray(t0, dtype=np.float64)),
+            "static": (LAYERED_DIMS[:4], np.asarray(static, dtype=np.float32)),
         },
+        dims=LAYERED_DIMS,
         attrs={
             "geometry": "layered",
             "lead": float(lead),
@@ -180,45 +186,35 @@ def layered_block(
     return block
 
 
-def _protected(a: np.ndarray) -> bool:
-    """Whether nothing can write ``a``'s memory through numpy: read-only,
-    and so is every array it views."""
-    while True:
-        if a.flags.writeable:
-            return False
-        if a.base is None:
-            return True
-        if not isinstance(a.base, np.ndarray):
-            return False
-        a = a.base
+def _single(block: Patch) -> Patch:
+    """The block with float32 samples."""
+    if block.dtype == np.float32:
+        return block
+    return block.update(data=block.data.astype(np.float32))
 
 
-def _frozen(a, dtype) -> np.ndarray:
-    """``a`` as a read-only array of ``dtype`` that no other reference can
-    change: itself if it already is one, else a copy."""
-    a = np.asarray(a)
-    if a.dtype != dtype or not _protected(a):
-        a = np.array(a, dtype=dtype)
-        a.flags.writeable = False
-    return a
+def labels(block: _Handle, dim: str) -> np.ndarray:
+    """The numbers that label a dimension. Lags are multiples of their step,
+    from which the labels of a patch differ by rounding: the digests of
+    stores and the output rate need the step itself."""
+    if dim == "time" and isinstance(block, Patch):
+        step = block.get_coord(dim).step
+        if step is not None:
+            return np.arange(block.shape[-1]) * float(step)
+    return np.asarray(block.get_array(dim), dtype=np.float64)
 
 
-def _read_only(block: xr.DataArray) -> xr.DataArray:
-    """``block`` owned by the store: a new DataArray with its own attributes
-    and read-only ``t0`` and ``static`` coordinates, and float32 values
-    read-only and unreachable from other references (copied where they are
-    not); the values of a lazy block stay lazy."""
-    if isinstance(block.variable._data, np.ndarray):
-        block = block.copy(data=_frozen(block.values, np.float32))
-    else:
-        block = block.copy(deep=False)
-    block.attrs = copy.deepcopy(dict(block.attrs))
-    coords = {
-        name: (block[name].dims, _frozen(block[name].values, block[name].dtype))
-        for name in ("t0", "static")
-        if name in block.coords
-    }
-    return block.assign_coords(coords)
+def names(block: _Handle, dim: str) -> list[str]:
+    """The text that labels a dimension."""
+    return [str(name) for name in block.get_array(dim)]
+
+
+def traces(block: _Handle, nodes: np.ndarray) -> np.ndarray:
+    """The traces (node, component, time) at ``nodes``, rows of the indices of
+    a source depth, a receiver depth and a distance."""
+    if isinstance(block, Patch):
+        return block.data[tuple(nodes.T)]
+    return block.traces(nodes)
 
 
 def _step(values: np.ndarray) -> float:
@@ -231,24 +227,24 @@ def _step(values: np.ndarray) -> float:
     return math.nan
 
 
-def _geometry(block: xr.DataArray) -> str:
+def _geometry(block: _Handle) -> str:
     return str(block.attrs.get("geometry", ""))
 
 
 def _block_problems(block, where: str = "the block") -> list[str]:
     """What makes ``block`` no block of a store (structure, coordinates,
     attributes; values are not read)."""
-    if not isinstance(block, xr.DataArray):
-        return [f"{where} must be an xarray.DataArray, not {type(block).__name__}"]
+    if not isinstance(block, Patch):
+        return [f"{where} must be a seis.Patch, not {type(block).__name__}"]
     geometry = _geometry(block)
     if geometry not in _SPATIAL:
         return [f"{where}: geometry must be 'layered' or '3d', not {geometry!r}"]
     dims = LAYERED_DIMS if geometry == "layered" else DIMS_3D
     if block.dims != dims:
         return [f"{where}: dims must be {dims}, not {block.dims}"]
-    missing = [d for d in dims if d not in block.coords]
+    coords = [(d, block.coords[d]) for d in dims]
+    missing = [d for d, coord in coords if len(coord) and coord._raw.is_blank]
     if missing:
-        # (xarray would make up positions 0, 1, ... for them.)
         return [f"{where}: it has no coordinate for {missing}"]
     problems = []
     if block.dtype != np.float32:
@@ -256,34 +252,32 @@ def _block_problems(block, where: str = "the block") -> list[str]:
     if 0 in block.shape:
         problems.append(f"{where}: no dim may be empty (shape {block.shape})")
     for dim in _SPATIAL[geometry]:
-        values = np.asarray(block[dim].values, dtype=np.float64)
+        values = np.asarray(block.get_array(dim), dtype=np.float64)
         if not np.all(np.isfinite(values)) or np.any(np.diff(values) <= 0):
             problems.append(f"{where}: {dim} must be finite and increase strictly")
-    if geometry == "layered" and np.any(block["distance"].values < 0):
+    if geometry == "layered" and np.any(block.get_array("distance") < 0):
         problems.append(f"{where}: distance must not be negative")
-    time = np.asarray(block["time"].values, dtype=np.float64)
+    time = np.asarray(block.get_array("time"), dtype=np.float64)
     if len(time) and time[0] != 0:
         problems.append(f"{where}: time is the lag from t0 and must start at 0")
     step = _step(time)
     if len(time) > 1 and not (step > 0):
         problems.append(f"{where}: time must be evenly sampled")
     if geometry == "layered":
-        names = [str(c) for c in block["component"].values]
-        allowed = MOMENT_COMPONENTS + FORCE_COMPONENTS
-        problems += _names(names, allowed, f"{where}: component")
+        allowed = {"component": MOMENT_COMPONENTS + FORCE_COMPONENTS}
     else:
-        names = [str(c) for c in block["receiver_component"].values]
-        problems += _names(
-            names, RECEIVER_COMPONENTS_3D, f"{where}: receiver_component"
-        )
-        names = [str(c) for c in block["source_component"].values]
-        problems += _names(names, SOURCE_COMPONENTS_3D, f"{where}: source_component")
+        allowed = {
+            "receiver_component": RECEIVER_COMPONENTS_3D,
+            "source_component": SOURCE_COMPONENTS_3D,
+        }
+    for dim, known in allowed.items():
+        problems += _names(names(block, dim), known, f"{where}: {dim}")
     spatial = _SPATIAL[geometry]
     static_dims = (*spatial, "component") if geometry == "layered" else block.dims[:-1]
     for name, want in (("t0", spatial), ("static", static_dims)):
         if name not in block.coords:
             problems.append(f"{where}: it has no {name} coordinate")
-        elif block[name].dims != tuple(want):
+        elif block.coords.dim_map[name] != tuple(want):
             problems.append(f"{where}: {name} must have dims {tuple(want)}")
     attrs = block.attrs
     for key in BLOCK_ATTRS:
@@ -315,12 +309,12 @@ def _block_problems(block, where: str = "the block") -> list[str]:
     return problems
 
 
-def _names(names: list[str], allowed: tuple, what: str) -> list[str]:
+def _names(given: list[str], allowed: tuple, what: str) -> list[str]:
     problems = []
-    unknown = [n for n in names if n not in allowed]
+    unknown = [n for n in given if n not in allowed]
     if unknown:
         problems.append(f"{what}: unknown names {unknown}; allowed are {list(allowed)}")
-    if len(set(names)) != len(names):
+    if len(set(given)) != len(given):
         problems.append(f"{what}: names repeat")
     return problems
 
@@ -333,11 +327,11 @@ def _raise(problems: list[str]) -> None:
 # ------------------------------------------------------------------- index
 
 
-def _index_row(block: xr.DataArray, location: str) -> dict:
+def _index_row(block: _Handle, location: str) -> dict:
     row: dict[str, Any] = {}
     for dim in _ALL_DIMS:
         if dim in block.dims:
-            values = np.asarray(block[dim].values, dtype=np.float64)
+            values = labels(block, dim)
             row[f"{dim}_min"] = float(values[0])
             row[f"{dim}_max"] = float(values[-1])
             row[f"{dim}_step"] = _step(values)
@@ -353,29 +347,25 @@ def _index_row(block: xr.DataArray, location: str) -> dict:
     row["station"] = str(attrs.get("station", "")) if geometry == "3d" else ""
     for key in ("receiver_x", "receiver_y", "receiver_z"):
         row[key] = float(attrs[key]) if geometry == "3d" else math.nan
-    if geometry == "layered":
-        names = block["component"].values
-    else:
-        names = block["source_component"].values
-    row["components"] = ",".join(str(c) for c in names)
+    dim = "component" if geometry == "layered" else "source_component"
+    row["components"] = ",".join(names(block, dim))
     row["grid_id"] = _grid_id(block)
     row["shape"] = tuple(int(n) for n in block.shape)
     row["location"] = location
     return row
 
 
-def _grid_id(block: xr.DataArray) -> str:
+def _grid_id(block: _Handle) -> str:
     """BLAKE2b digest (hex) of a block's grid: its spatial coordinates,
     component names and time sampling (the index keeps only their ends
     and steps)."""
     h = hashlib.blake2b(digest_size=16)
     for dim in block.dims:
-        h.update(str(dim).encode())
-        values = block[dim].values
-        if values.dtype.kind in "fiu":
-            h.update(np.ascontiguousarray(values, dtype=np.float64).tobytes())
+        h.update(dim.encode())
+        if dim in _ALL_DIMS:
+            h.update(labels(block, dim).tobytes())
         else:
-            h.update(repr([str(v) for v in values]).encode())
+            h.update(repr(names(block, dim)).encode())
     return h.hexdigest()
 
 
@@ -468,20 +458,18 @@ def _parameters_json(parameters) -> str:
 # ------------------------------------------------------------------- store
 
 
-#: A block of a store: a DataArray, or a function that opens one (lazily
-#: read stores).
-_Handle = xr.DataArray | Callable[[], xr.DataArray]
-
-
 class Store:
     """
     An immutable Green's-function store: blocks of basis traces, their
     index and a manifest.
 
-    A block is an `xarray.DataArray` of float32 displacement for a step
-    source, in a layered geometry (dims `LAYERED_DIMS`, built with
+    A block is a `seis.Patch` of float32 displacement for a step source,
+    in a layered geometry (dims `LAYERED_DIMS`, built with
     `layered_block()`) or a 3D one (dims `DIMS_3D`, one block per
-    station; provisional, and may change in a later version). The index
+    station; provisional, and may change in a later version). ``store[i]``
+    is a block, ``len(store)`` their number, and a loop over the store
+    gives each. A block of a store on disk is read whole each time, and
+    `seis.greens.seismograms()` reads only the traces it uses. The index
     has one row per block: ``{dim}_min``, ``{dim}_max`` and ``{dim}_step``
     for every dimensional coordinate (NaN where it does not apply or is
     uneven), the block attributes, the block's ``shape`` and its
@@ -491,9 +479,9 @@ class Store:
 
     Parameters
     ----------
-    blocks : sequence of xarray.DataArray
-        The blocks (see `check()` for the rules); values are stored as
-        float32 and read-only.
+    blocks : sequence of seis.Patch
+        The blocks (see `check()` for the rules), kept as float32. As for
+        any patch, the arrays they were made of must not change.
     model : pandas.DataFrame, optional
         The model as a table, one row per layer, with the columns
         `MODEL_COLUMNS` (``top`` m, ``vp`` and ``vs`` m/s, ``density``
@@ -522,6 +510,7 @@ class Store:
         source_depths=[5000.0], distances=[1000.0, 2000.0], sampling_rate=50.0,
     )
     store.index[["distance_min", "distance_max", "time_step"]]
+    store[0].select(distance=(1000.0, 1000.0), component="ZSS")
     ```
     """
 
@@ -529,7 +518,7 @@ class Store:
 
     def __init__(
         self,
-        blocks: Iterable[xr.DataArray],
+        blocks: Iterable[Patch],
         *,
         model=None,
         engine: str,
@@ -539,7 +528,7 @@ class Store:
     ):
         import seis
 
-        blocks = [_read_only(b) if isinstance(b, xr.DataArray) else b for b in blocks]
+        blocks = [_single(b) if isinstance(b, Patch) else b for b in blocks]
         problems = []
         for i, b in enumerate(blocks):
             problems += _block_problems(b, f"blocks[{i}]")
@@ -616,24 +605,15 @@ class Store:
         model, the engine and its parameters, and the projection."""
         return str(self._manifest["store_id"])
 
-    def _block(self, i: int) -> xr.DataArray:
-        # A shallow copy: changing its attributes or coordinates, or loading
-        # it, changes no store.
-        handle = self._handles[i]
-        block = handle if isinstance(handle, xr.DataArray) else handle()
-        return block.copy(deep=False)
+    def __getitem__(self, i: int) -> Patch:
+        i = operator.index(i)
+        if not -len(self) <= i < len(self):
+            raise IndexError(f"index {i} of a store of {len(self)} blocks")
+        block = self._handles[i]
+        return block if isinstance(block, Patch) else block.patch()
 
-    def blocks(self) -> list[xr.DataArray]:
-        """
-        The blocks as DataArrays.
-
-        Returns
-        -------
-        list of xarray.DataArray
-            One per index row, in order; blocks of a store read from disk
-            are opened lazily (values load when used).
-        """
-        return [self._block(i) for i in range(len(self))]
+    def __iter__(self) -> Iterator[Patch]:
+        return (self[i] for i in range(len(self)))
 
     def select(self, **kwargs) -> Store:
         """
@@ -749,14 +729,15 @@ class Store:
             sampling_rate=sampling_rate,
         )
 
-    def to_xarray(self) -> xr.DataArray:
+    def to_xarray(self):
         """
-        Return the store as one DataArray, if its blocks form one.
+        Return the store as one xarray array, if its blocks form one
+        (``pip install xarray``).
 
         Returns
         -------
         xarray.DataArray
-            The blocks combined by their coordinates (loaded).
+            The blocks combined by their coordinates.
 
         Raises
         ------
@@ -764,6 +745,7 @@ class Store:
             If the store is empty, or its blocks differ in geometry,
             components, sampling or length, or do not tile one grid.
         """
+        xr = _convert.import_xarray()
         if not len(self):
             raise ValueError("the store is empty")
         index = self._index
@@ -773,7 +755,7 @@ class Store:
                 "the blocks differ in geometry, components, sampling or length: "
                 "select a uniform subset first"
             )
-        blocks = [b.load() for b in self.blocks()]
+        blocks = [block.to_xarray() for block in self]
         if len(blocks) == 1:
             return blocks[0]
         try:
@@ -793,7 +775,7 @@ class Store:
         if nodes < grid:
             raise ValueError("the blocks do not tile one grid (it has holes)")
         da.attrs = dict(blocks[0].attrs)
-        return _read_only(da.astype(np.float32))
+        return da
 
 
 def _attr_match(column: pd.Series, value) -> np.ndarray:
@@ -858,13 +840,12 @@ def _overlaps(index: pd.DataFrame, box: dict) -> np.ndarray:
     return keep
 
 
-def _trim(handle: _Handle, box: dict, row: pd.Series):
+def _trim(block: _Handle, box: dict, row: pd.Series):
     """The part of a block in ``box`` (lazily) and its index row, or
     None if empty."""
-    block = handle if isinstance(handle, xr.DataArray) else handle()
     sel = {}
     for name, (lo, hi) in box.items():
-        values = np.asarray(block[name].values, dtype=np.float64)
+        values = labels(block, name)
         mask = np.ones(len(values), dtype=bool)
         if not np.isnan(lo):
             mask &= values >= lo
@@ -874,9 +855,21 @@ def _trim(handle: _Handle, box: dict, row: pd.Series):
         if not len(which):
             return None
         if len(which) < len(values):
-            sel[name] = slice(int(which[0]), int(which[-1]) + 1)
-    piece = block.isel(sel) if sel else block
+            sel[name] = (int(which[0]), int(which[-1]) + 1)
+    piece = _cut(block, sel) if sel else block
     return piece, _index_row(piece, str(row["location"]))
+
+
+def _cut(block: _Handle, ranges: dict[str, tuple[int, int]]) -> _Handle:
+    """The samples (start, stop) of spatial dimensions. Those of a patch keep
+    their labels, which its own `select` would make even again."""
+    piece = block.select(samples=True, **ranges)
+    if not isinstance(piece, Patch):
+        return piece
+    coords = {n: (piece.coords.dim_map[n], c) for n, c in piece.coords.items()}
+    for name in ranges:
+        coords[name] = ((name,), as_given(labels(block, name)[slice(*ranges[name])]))
+    return Patch(piece.data, coords, piece.dims, piece.attrs)
 
 
 def concat(stores: Iterable[Store]) -> Store:
@@ -990,17 +983,18 @@ def check(store: Store) -> None:
     rows = []
     for i in range(len(store)):
         where = f"block {i}"
-        block = store._block(i)
+        block = store[i]
         found = _block_problems(block, where)
         problems += found
         if found:
             continue
         for name in ("t0", "static"):
-            if not np.all(np.isfinite(block[name].values)):
+            if not np.all(np.isfinite(block.get_array(name))):
                 problems.append(f"{where}: {name} must be finite")
-        if not np.all(np.isfinite(block.values)):
+        if not np.all(np.isfinite(block.data)):
             problems.append(f"{where}: values must be finite")
-        rows.append(_index_row(block, str(store._index["location"].iloc[i])))
+        location = str(store._index["location"].iloc[i])
+        rows.append(_index_row(store._handles[i], location))
     if not problems:
         index = _index(rows) if rows else store._index.iloc[:0]
         if not index.equals(store._index.reset_index(drop=True)):

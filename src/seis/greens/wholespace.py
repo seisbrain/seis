@@ -16,11 +16,11 @@ from __future__ import annotations
 import json
 import math
 
-import numpy as np
 import pandas as pd
 
 from seis.citations import cite
-from seis.greens._engine import rate_groups
+from seis.core._checks import positive
+from seis.greens._engine import axis, rate_groups
 from seis.greens._store import FORCE_COMPONENTS, MOMENT_COMPONENTS, Store, layered_block
 
 __all__ = ["ENGINE", "compute", "compute_arrays"]
@@ -39,13 +39,6 @@ MAX_FREQUENCY_FRACTION = 0.1
 #: Samples (of the store's coarsest rate) from each trace's first sample to
 #: its P arrival.
 LEAD_SAMPLES = 2
-
-
-def _axis(values, name: str) -> np.ndarray:
-    arr = np.atleast_1d(np.asarray(values, dtype=np.float64))
-    if arr.ndim != 1 or not len(arr):
-        raise ValueError(f"{name} must be a non-empty 1-D sequence")
-    return arr
 
 
 @cite("aki2002")
@@ -96,21 +89,17 @@ def compute_arrays(
     """
     from seis._seis import greens as _greens
 
-    sd = _axis(source_depths, "source_depths")
-    rd = _axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")
-    d = _axis(distances, "distances")
+    sd = axis(source_depths, "source_depths")
+    rd = axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")
+    d = axis(distances, "distances")
     names = list(
         MOMENT_COMPONENTS + FORCE_COMPONENTS if components is None else components
     )
-    rate = float(sampling_rate)
-    if not (math.isfinite(rate) and rate > 0):
-        raise ValueError(f"sampling_rate must be positive and finite, not {rate}")
+    rate = positive("sampling_rate", sampling_rate)
     dt = 1.0 / rate
     n = None
     if duration is not None:
-        dur = float(duration)
-        if not (math.isfinite(dur) and dur > 0):
-            raise ValueError(f"duration must be positive and finite, not {dur}")
+        dur = positive("duration", duration)
         n = round(dur * rate) + 1
     out = _greens.wholespace(
         float(vp),
@@ -205,7 +194,7 @@ def compute(
     )
     ```
     """
-    d = _axis(distances, "distances")
+    d = axis(distances, "distances")
     blocks, groups = [], []
     rates = rate_groups(d, sampling_rate, duration)
     # One lead for every block (seismograms align traces on their first

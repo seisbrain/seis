@@ -19,11 +19,11 @@ The example picks with four problem picks added stand in for yours:
 #| code-summary: "Setup: the example's catalog and four problem picks"
 import pandas as pd
 
-from seis import core, examples
+from seis import examples
 
 ex = examples.load()
-tables = core.to_tables(ex.catalog)
-first = tables.picks.iloc[0].to_dict()  # a P pick at XX.S000, channel HHZ
+picks = ex.catalog.picks
+first = picks.iloc[0].to_dict()  # a P pick at XX.S000, channel HHZ
 problems = pd.DataFrame([
     first | {"resource_id": "smi:local/rejected", "evaluation_status": "rejected"},
     first | {"resource_id": "smi:local/bhz", "channel": "BHZ",
@@ -31,7 +31,7 @@ problems = pd.DataFrame([
     first | {"resource_id": "smi:local/unknown-phase", "phase_hint": "?"},
     first | {"resource_id": "smi:local/unknown-station", "station": "S999"},
 ])
-raw = tables.replace(picks=pd.concat([tables.picks, problems], ignore_index=True))
+raw = ex.catalog.replace(picks=pd.concat([picks, problems], ignore_index=True))
 ```
 
 ```{python}

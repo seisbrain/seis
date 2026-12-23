@@ -21,6 +21,7 @@ from typing import Any, NoReturn
 import numpy as np
 import pandas as pd
 
+from seis._optional import import_obspy
 from seis._seis import response as _rs
 from seis.citations import cite
 from seis.core._keys import is_inventory, keys
@@ -408,9 +409,8 @@ class Inventory(_Immutable):
         obspy.Inventory
             The ObsPy inventory.
         """
-        import obspy
-
-        return obspy.read_inventory(io.BytesIO(self._text()), format="STATIONXML")
+        text = io.BytesIO(self._text())
+        return import_obspy().read_inventory(text, format="STATIONXML")
 
     def write(self, path) -> None:
         """

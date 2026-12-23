@@ -79,7 +79,6 @@ PRIVATE = {
     # the seis.io sweep and the program io modules (finding 30)
     "seis.io": ["hash"],
     "seis.io.table": ["REQUIRED", "to_kind", "from_kind", "FORMATS"],
-    "seis.io.xarray": ["FORMATS"],
     "seis.io.grid": ["header_path", "FORMATS"],
     "seis.io.stationxml": ["read_stations", "inventory_of", "write_inventory"],
     "seis.locate.growclust.io": ["velocity_model_of"],
@@ -105,9 +104,9 @@ def test_one_public_pick_table():
     conversion, on the canonical event tables: the P and S first arrivals,
     with their phase kind and the arrival's weight."""
     from seis import examples
-    from seis.core import select, tables
+    from seis.core import select
 
-    t = tables.to_tables(examples.load().catalog)
+    t = examples.load().catalog
     picks = select.phase_picks(t)
     assert not hasattr(seis.core, "pick_table")
     assert set(picks["phase"]) == {"P", "S"}

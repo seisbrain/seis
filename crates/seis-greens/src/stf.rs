@@ -24,7 +24,9 @@
 //! is the central difference of the displacement, and its acceleration
 //! `(u[k + 1] - 2 u[k] + u[k - 1]) / dt²`.
 
-use crate::error::{Result, finite, invalid};
+use seis_check::{all_finite, positive};
+
+use crate::error::{Result, invalid};
 
 /// The most weights of one source time function (bounds memory).
 pub const MAX_WEIGHTS: usize = 1 << 24;
@@ -67,16 +69,6 @@ pub const RATE_AREA_TOLERANCE: f64 = 1e-3;
 
 const BRUNE_CUT: f64 = 31.0;
 
-fn positive(value: f64, name: &str) -> Result<()> {
-    if value.is_finite() && value > 0.0 {
-        Ok(())
-    } else {
-        Err(invalid(format!(
-            "{name} must be positive and finite, not {value}"
-        )))
-    }
-}
-
 impl Stf {
     /// The time (s) after which the function has reached its final value.
     pub fn duration(&self) -> f64 {
@@ -102,13 +94,16 @@ impl Stf {
     pub fn validate(&self) -> Result<()> {
         match self {
             Self::Step => Ok(()),
-            Self::Triangle(d) | Self::Boxcar(d) | Self::Brune(d) => positive(*d, "duration"),
+            Self::Triangle(d) | Self::Boxcar(d) | Self::Brune(d) => {
+                positive("duration", *d)?;
+                Ok(())
+            }
             Self::Rate { values, dt } => {
-                positive(*dt, "the moment rate's sampling interval")?;
+                positive("the moment rate's sampling interval", *dt)?;
                 if values.is_empty() {
                     return Err(invalid("the moment rate must not be empty"));
                 }
-                finite(values, "the moment rate")?;
+                all_finite("the moment rate", values)?;
                 let area = values.iter().sum::<f64>() * dt;
                 if (area - 1.0).abs() > RATE_AREA_TOLERANCE {
                     return Err(invalid(format!(
@@ -118,11 +113,12 @@ impl Stf {
                 Ok(())
             }
             Self::History { values, dt } => {
-                positive(*dt, "the history's sampling interval")?;
+                positive("the history's sampling interval", *dt)?;
                 if values.is_empty() {
                     return Err(invalid("the history must not be empty"));
                 }
-                finite(values, "the history")
+                all_finite("the history", values)?;
+                Ok(())
             }
         }
     }
@@ -183,7 +179,7 @@ impl Stf {
     /// first, and sum to 0.
     pub fn weights(&self, dt: f64, order: usize) -> Result<Vec<f64>> {
         self.validate()?;
-        positive(dt, "dt")?;
+        positive("dt", dt)?;
         if !dt.is_normal() {
             return Err(invalid(format!("dt {dt} is too small")));
         }

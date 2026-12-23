@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import obspy
-
-from seis import examples
+from shared import make_synthetic
 
 RATE = 100.0
 
@@ -45,7 +44,7 @@ def dataset_with_waveforms(
     or at ``rates[k]`` for event ``k``. Returns the
     noisy catalog, the stream, the exact catalog and the inventory.
     """
-    data = examples.make_synthetic(n_events=n_events, n_stations=n_stations, seed=seed)
+    data = make_synthetic(n_events=n_events, n_stations=n_stations, seed=seed)
     exact = data.catalog
     rng = np.random.default_rng(seed)
     st = obspy.Stream()

@@ -9,7 +9,7 @@ use std::process::Command;
 
 use seis_nonlinloc::Layer;
 
-pub use seis_core::env::flag;
+pub use seis_testsupport::env::flag;
 use seis_testsupport::oracle::program;
 use seis_testsupport::scratch_dir;
 

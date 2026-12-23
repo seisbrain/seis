@@ -10,7 +10,6 @@ publish = false
 [dependencies]
 seis-waveform = { path = "../seis-waveform" }
 libm = "0.2"
-nalgebra = { version = "0.33", default-features = false, features = ["std"] }
 ndarray.workspace = true
 rayon.workspace = true
 realfft.workspace = true

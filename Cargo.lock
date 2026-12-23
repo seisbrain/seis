@@ -365,7 +365,7 @@ dependencies = [
 [[package]]
 name = "dasrust"
 version = "0.0.1"
-source = "git+https://github.com/DASDAE/dasrust?rev=d30ef62078bd6a1d8a155de7130265349997c45d#d30ef62078bd6a1d8a155de7130265349997c45d"
+source = "git+https://github.com/DASDAE/dasrust?rev=ddf6413b842bb77b5c7e8333aa4a6dbeefa4edce#ddf6413b842bb77b5c7e8333aa4a6dbeefa4edce"
 dependencies = [
  "arrow-buffer",
  "dasrust-core",
@@ -376,7 +376,7 @@ dependencies = [
 [[package]]
 name = "dasrust-core"
 version = "0.0.1"
-source = "git+https://github.com/DASDAE/dasrust?rev=d30ef62078bd6a1d8a155de7130265349997c45d#d30ef62078bd6a1d8a155de7130265349997c45d"
+source = "git+https://github.com/DASDAE/dasrust?rev=ddf6413b842bb77b5c7e8333aa4a6dbeefa4edce#ddf6413b842bb77b5c7e8333aa4a6dbeefa4edce"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -1457,6 +1457,7 @@ dependencies = [
  "proptest",
  "rayon",
  "realfft",
+ "seis-check",
  "seis-waveform",
  "seis-xcorr",
  "thiserror",
@@ -1480,6 +1481,7 @@ dependencies = [
  "ndarray",
  "proptest",
  "rayon",
+ "seis-check",
  "seis-core",
  "seis-waveform",
  "thiserror",
@@ -1567,7 +1569,6 @@ dependencies = [
  "proptest",
  "rayon",
  "seis-core",
- "seis-source",
  "seis-waveform",
  "thiserror",
 ]
@@ -1724,6 +1725,7 @@ dependencies = [
  "rayon",
  "realfft",
  "rustfft",
+ "seis-check",
  "seis-waveform",
  "thiserror",
 ]
@@ -1739,7 +1741,6 @@ dependencies = [
  "rayon",
  "seis-check",
  "seis-core",
- "seis-source",
  "thiserror",
 ]
 
@@ -1749,7 +1750,6 @@ version = "0.0.1"
 dependencies = [
  "approx",
  "libm",
- "nalgebra",
  "ndarray",
  "proptest",
  "rayon",
@@ -1801,7 +1801,6 @@ version = "0.0.1"
 dependencies = [
  "flate2",
  "rayon",
- "seis-core",
 ]
 
 [[package]]

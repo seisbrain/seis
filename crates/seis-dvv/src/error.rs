@@ -9,6 +9,9 @@ pub enum DvvError {
     /// A parameter or an input is out of range or inconsistent.
     #[error("{0}")]
     Invalid(String),
+    /// A single value is out of range.
+    #[error(transparent)]
+    Check(#[from] seis_check::CheckError),
 }
 
 impl DvvError {

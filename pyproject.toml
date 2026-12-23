@@ -23,12 +23,10 @@ classifiers = [
 ]
 dependencies = [
   "numpy>=1.26",
-  "obspy>=1.5",
   "pandas>=3.0",
   "pyarrow>=19",
   "pydantic>=2",
   "scipy>=1.16",
-  "xarray>=2025.1",
 ]
 
 [project.optional-dependencies]
@@ -38,14 +36,20 @@ io = [
   "h5py>=3.10",
   "zarr>=3",
 ]
+# ObsPy's objects (Stream, Catalog, Inventory) and the file formats that only
+# ObsPy reads; seis's own need nothing more.
+obspy = ["obspy>=1.5"]
 # SeisBench's pickers for seis.pick.seisbench (pulls in torch); tested with 0.13.0.
 seisbench = ["seisbench>=0.5"]
 test = [
+  "seis[obspy]",
   # griffe parses the docstrings as the docs do (tests/core/test_docstrings.py)
   "griffe>=2.1",
   "hypothesis>=6",
   "pytest>=8",
   "pytest-cov",
+  # files and patches compared with xarray's; seis itself does not need it
+  "xarray>=2025.1",
 ]
 dev = [
   "seis[test,io]",
@@ -99,5 +103,13 @@ include = ["src/seis"]
 
 [tool.ty.analysis]
 # The compiled extension has no stubs; its members are typed as Any.
-# DASCore is optional.
-allowed-unresolved-imports = ["seis._seis", "seis._seis.**", "dascore"]
+# The others are optional.
+allowed-unresolved-imports = [
+  "seis._seis",
+  "seis._seis.**",
+  "dascore",
+  "h5netcdf",
+  "h5py",
+  "xarray",
+  "zarr",
+]

@@ -12,8 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-import xarray as xr
-from shared import layers_dataset
+from shared import assert_same_grids, layers_dataset, make_synthetic
 
 import seis.associate.octo as octo
 import seis.io as sio
@@ -22,9 +21,9 @@ import seis.locate.hypodd as hdd
 import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
+from seis import Spool
 from seis.core import to_tables, velocity
 from seis.core._relative import catalog_differential_times
-from seis.examples import make_synthetic
 from seis.exceptions import FormatError
 from seis.io import grid as agrid
 from seis.locate.hypoinverse import io as hpf
@@ -52,7 +51,7 @@ def files(tmp_path_factory) -> dict[str, Path]:
     return out
 
 
-def _model_3d(model: pd.DataFrame) -> xr.Dataset:
+def _model_3d(model: pd.DataFrame) -> Spool:
     x = np.arange(-80000.0, 81000.0, 4000.0)
     depth = np.arange(-2000.0, 41000.0, 4000.0)
     return velocity.layered_to_grid(
@@ -185,23 +184,22 @@ def test_nonlinloc(files, tmp_path):
             same_tables(nll.locate(tables, ds.inventory, path, **kw), want)
         grids = nll.travel_time_grids(ds.inventory, files["csv"], grid_spacing=2000.0)
         again = nll.travel_time_grids(ds.inventory, ds.model, grid_spacing=2000.0)
-        for key, grid in grids.items():
-            xr.testing.assert_identical(grid, again[key])
+        assert len(grids)
+        assert_same_grids(grids, again)
 
 
 def test_nonlinloc_model_grids(files, tmp_path):
     """A 3D model from NetCDF or from NonLinLoc model grids."""
     ds = dataset()
-    model = sio.read_velocity_model(files["3d"]).load()
-    agrid.write_grid(model["vp"], tmp_path / "m.P.mod")
-    agrid.write_grid(model["vs"], tmp_path / "m.S.mod")
+    model = sio.read_velocity_model(files["3d"])
+    for wave, grid in zip("PS", model, strict=True):
+        agrid.write_grid(grid, tmp_path / f"m.{wave}.mod")
     stations = ds.inventory.select(station="S00*")
     for path in (files["3d"], tmp_path / "m"):
         got = nll.travel_time_grids(stations, path)
         want = nll.travel_time_grids(stations, model)
-        assert got.keys() == want.keys()
-        for key, grid in got.items():
-            xr.testing.assert_identical(grid, want[key])
+        assert len(got)
+        assert_same_grids(got, want)
 
 
 # ------------------------------------------------------------------- HypoDD

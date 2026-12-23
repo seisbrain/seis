@@ -20,7 +20,6 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-import seis.io as sio
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import require_columns
@@ -51,7 +50,7 @@ from seis.core.stations import (
     warn_split_positions,
 )
 from seis.core.times import epoch_seconds
-from seis.core.velocity import check_layered_model, require_1d
+from seis.core.velocity import _checked_1d
 from seis.locate._relocated import carried_arrivals
 from seis.warnings import (
     DifferentialTimeSkippedWarning,
@@ -80,18 +79,16 @@ THREE_D_ALTERNATIVE = (
 )
 
 
-def model_path(model):
-    """A velocity model given as a path, read
-    (`seis.io.as_velocity_model()`; a 3D model refused); anything else
-    as given."""
-    return sio.as_velocity_model(model, program="HypoDD", only_1d=THREE_D_ALTERNATIVE)
+def checked_model(model) -> pd.DataFrame:
+    """A 1D velocity model, a table or a path, checked; 3D models are
+    refused."""
+    return _checked_1d(model, "HypoDD", THREE_D_ALTERNATIVE)
 
 
 def model_columns(model) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Layer tops (m below the datum), vp and vs (m/s) of a 1D model; 3D
-    models are refused."""
-    require_1d(model, "HypoDD", THREE_D_ALTERNATIVE)
-    model = check_layered_model(model)
+    """Layer tops (m below the datum), vp and vs (m/s) of a 1D model
+    (`checked_model()`)."""
+    model = checked_model(model)
     depth = model["depth"].values
     return depth - depth[0], model["vp"].values, model["vs"].values
 

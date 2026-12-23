@@ -21,10 +21,10 @@ from obspy import UTCDateTime
 from obspy.core import event as ev
 from obspy.core.event.base import QuantityError
 from obspy.core.util import AttribDict
-from shared import assert_frozen
+from shared import assert_frozen, load
 
 import seis.locate.hypoinverse as hypo
-from seis import core, examples
+from seis import core
 from seis.core import _frozen
 from seis.core import tables as T
 
@@ -34,7 +34,7 @@ FROZEN_CLASSES = sorted(_frozen._BASE, key=lambda c: c.__name__)
 
 @pytest.fixture(scope="module")
 def ex():
-    return examples.load()
+    return load()
 
 
 @pytest.fixture(scope="module")

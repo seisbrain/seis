@@ -19,9 +19,10 @@ ex = examples.load()
 located = hypo.locate(ex.catalog, ex.inventory, ex.model)
 dt = locate.catalog_differential_times(located)
 relocated = grow.relocate(located, ex.inventory, ex.model, differential_times=dt)
-o, t = relocated[0].preferred_origin(), ex.truth.iloc[0]
+origins = relocated.origins.query("preferred").set_index("event_id")
+o, t = origins.loc[ex.truth.event_id[0]], ex.truth.loc[0]
 print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
-print(o.comments[0].text)
+print(o.comments[0])
 ```
 
 Catalog differential times depend on the origin times, so make them from the catalog you relocate (`ex.differential_times` belong to `ex.catalog`'s starting origins).
@@ -113,7 +114,7 @@ three_d.assign(true_depth=three_d["event_id"].map(truth))[
 Relative relocation keeps the starting catalog's offset from the truth (here a few hundred metres in depth): it sharpens the cluster's shape, not its absolute position. [About GrowClust](../about/growclust.qmd) compares 3D and 1D relocations.
 
 - `labels=` skips stations that no differential time uses; `directory=` writes the grids as NonLinLoc files and returns them memory-mapped, for reuse (`seis.io.read_grid`). A 3D model passed as `velocity_model` raises `ValueError` naming these calls.
-- Grids from elsewhere go in the same way, keyed by station label and phase as `travel_time_grids` returns them; their projection is the relocation frame.
+- Grids from elsewhere go in the same way, as a spool or a list; the attrs `station` (label) and `phase` say whose each is. Their projection is the relocation frame.
 - A station takes the grids of its network and station (its one location, else its first channel's); a grid whose source is more than 1 m from its station warns (`GridSourceWarning`).
 
 ## Relocate from GrowClust files {#from-growclust-files}

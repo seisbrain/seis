@@ -17,7 +17,7 @@ import pandas as pd
 
 from seis.core._params import reject_unknown
 from seis.exceptions import FormatError
-from seis.io import _models, _obspy, grid, quakeml, stationxml, table, xarray
+from seis.io import _models, _netcdf, _obspy, grid, quakeml, stationxml, table
 from seis.io._format import KINDS, Format
 from seis.io._source import Source
 
@@ -30,7 +30,7 @@ def all_formats() -> tuple[Format, ...]:
 
     return (
         *table._FORMATS,
-        *xarray._FORMATS,
+        *_netcdf._FORMATS,
         *grid._FORMATS,
         *_models.FORMATS,
         *stationxml._FORMATS,

@@ -356,7 +356,7 @@ class TestRelative:
         assert 0 < len(dt) < len(full)
 
     def test_catalog_differential_times_brute_force(self):
-        from seis.examples import make_synthetic
+        from shared import make_synthetic
 
         cat = to_obspy(make_synthetic(n_events=8, n_stations=5, seed=7).catalog)
         e = cat.events
@@ -514,8 +514,9 @@ class TestVelocity:
             check(m[:0])
         with pytest.raises(ValueError, match="vp must be real numbers, not"):
             check(m.assign(vp=["a", "b"]))
-        with pytest.raises(ValueError, match="vs must be real numbers"):
-            check(m.assign(vs=np.array([3.0, "x"], dtype=object)))
+        for bad in ("x", 1j):
+            with pytest.raises(ValueError, match="vs must be real numbers"):
+                check(m.assign(vs=np.array([3.0, bad], dtype=object)))
         with pytest.raises(ValueError, match="finite"):
             check(m.assign(vs=[3.0, None]))
         with pytest.raises(ValueError, match="depth must be real numbers"):
@@ -547,11 +548,10 @@ class TestVelocity:
         assert velocity.is_layered(m) and not velocity.is_layered(grid)
         old = m.set_index("depth").to_xarray()
         assert not velocity.is_layered(old)
-        for other in ((5.0, 3.0), old):  # a 1D model was a Dataset once
+        # models were Datasets once, a grid of one is no model
+        for other in ((5.0, 3.0), old, old.expand_dims(x=[0.0]), grid[0]):
             with pytest.raises(TypeError, match=r"layered_model\(\).*3D"):
                 velocity.check_velocity_model(other)
-        with pytest.raises(ValueError, match="projection"):
-            velocity.check_velocity_model(old.expand_dims(x=[0.0]))
 
     def test_require_1d(self):
         m = layered_model([0.0], [5.0], [3.0])
@@ -564,6 +564,21 @@ class TestVelocity:
             ValueError, match=r"P supports 1D velocity models only; alt"
         ):
             velocity.require_1d(grid, "P", "alt")
+
+    def test_checked_1d(self, tmp_path):
+        """A table or a path of one, checked; a 3D model is refused."""
+        m = layered_model([0.0, 4.0], [5.0, 6.0], [3.0, 3.5])
+        m.to_csv(tmp_path / "model.csv", index=False)
+        for given in (m, tmp_path / "model.csv"):
+            got = velocity._checked_1d(given, "P", "alt")
+            pd.testing.assert_frame_equal(got[list(m.columns)], m)
+        with pytest.raises(ValueError, match="must be positive"):
+            velocity._checked_1d(m.assign(vp=-1.0), "P", "alt")
+        grid = velocity.layered_to_grid(
+            m, [0.0], [0.0], [0.0], "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0", spacing=1.0
+        )
+        with pytest.raises(ValueError, match="P supports 1D velocity models only; alt"):
+            velocity._checked_1d(grid, "P", "alt")
 
 
 class TestTravelTime:
@@ -1056,7 +1071,7 @@ class TestGrowClustInputs:
 )
 def test_env_flag_rule(monkeypatch, value, on):
     """The one rule of every environment switch (the same table as
-    ``seis_core::env``'s test)."""
+    ``seis_testsupport::env``'s test)."""
     if value is None:
         monkeypatch.delenv("SEIS_TEST_SWITCH", raising=False)
     else:

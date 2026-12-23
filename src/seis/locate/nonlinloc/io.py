@@ -489,7 +489,7 @@ def read_grid_header(path=None, *, text: str | None = None) -> dict:
 
     See Also
     --------
-    seis.io.read_grid : Read a grid file as an xarray grid.
+    seis.io.read_grid : Read a grid file.
     """
     return _common.parse_grid_header(source_text(path, text=text))
 

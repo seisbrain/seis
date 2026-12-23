@@ -104,7 +104,7 @@ pub(super) fn unknown(error: impl std::fmt::Display) -> PyErr {
 }
 
 /// What dasrust advises and seis does not have, and what it has.
-const ADVICE: [(&str, &str); 4] = [
+const ADVICE: [(&str, &str); 5] = [
     (
         "Use Patch.snap_coords to put the labels on a grid.",
         "Use interpolate with None for the labels to put the samples on a grid.",
@@ -114,6 +114,11 @@ const ADVICE: [(&str, &str); 4] = [
     (
         "the encoding Int32 holds it, as Auto finds",
         "encoding=\"INT32\" holds it, as does no encoding",
+    ),
+    (
+        "finish it where it can be, or keep an index elsewhere",
+        "open the directory once where it can be, or give seis.spool the paths of \
+         the files",
     ),
 ];
 
@@ -305,9 +310,7 @@ pub(super) fn data_in(array: &Bound<'_, PyUntypedArray>) -> PyResult<Data> {
 
 /// The labels of an array for `engine::coord`: dtype, shape and bytes in C
 /// order, copied.
-pub(super) fn labels_in(
-    array: &Bound<'_, PyUntypedArray>,
-) -> PyResult<(String, Vec<usize>, Vec<u8>)> {
+pub(super) fn labels_in(array: &Bound<'_, PyUntypedArray>) -> PyResult<engine::Labels> {
     let name: String = array.dtype().getattr("str")?.extract()?;
     let shape = array.shape().to_vec();
     let bytes = array.call_method0("tobytes")?.extract::<Vec<u8>>()?;

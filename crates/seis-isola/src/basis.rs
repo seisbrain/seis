@@ -60,9 +60,7 @@ pub const TO_BASIS: [[f64; 6]; 6] = [
 /// `strike`, `dip`, `rake` (degrees).
 #[must_use]
 pub fn double_couple(strike: f64, dip: f64, rake: f64, m0: f64) -> [f64; 6] {
-    let mut a = coefficients(&seis_source::tensor::tensor_from_plane(
-        strike, dip, rake, m0,
-    ));
+    let mut a = coefficients(&seis_core::tensor::tensor_from_plane(strike, dip, rake, m0));
     // exactly deviatoric
     a[5] = 0.0;
     a
@@ -125,8 +123,9 @@ pub fn tensor_covariance(c: &[f64; 36]) -> [f64; 36] {
 mod tests {
     use super::*;
     use approx::assert_abs_diff_eq;
+    use nalgebra::Matrix3;
     use proptest::prelude::*;
-    use seis_source::tensor::ned;
+    use seis_core::tensor::ned;
 
     #[test]
     fn basis_tensors_are_isolas() {
@@ -141,7 +140,7 @@ mod tests {
         for (k, (s, d, r)) in planes.into_iter().enumerate() {
             let mut e = [0.0; 6];
             e[k] = 1.0;
-            let want = seis_source::tensor::tensor_from_plane(s, d, r, 1.0);
+            let want = seis_core::tensor::tensor_from_plane(s, d, r, 1.0);
             let got = tensor(&e);
             for (x, y) in got.iter().zip(&want) {
                 assert_abs_diff_eq!(x, y, epsilon = 1e-12);
@@ -166,11 +165,8 @@ mod tests {
     #[test]
     fn determinant_is_the_tensors() {
         let a = [0.3, -1.2, 0.7, 0.4, -0.9, 0.0];
-        assert_abs_diff_eq!(
-            determinant(&a),
-            ned(&tensor(&a)).determinant(),
-            epsilon = 1e-12
-        );
+        let m = Matrix3::from(ned(&tensor(&a)));
+        assert_abs_diff_eq!(determinant(&a), m.determinant(), epsilon = 1e-12);
         let dc = double_couple(33.0, 61.0, -20.0, 2.0);
         assert_abs_diff_eq!(determinant(&dc), 0.0, epsilon = 1e-12);
         assert_eq!(dc[5], 0.0);

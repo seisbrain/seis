@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 
 import numpy as np
@@ -36,4 +37,20 @@ def as_1d(x, dtype, name: str) -> np.ndarray | None:
     return a
 
 
-__all__ = ["as_1d", "require_columns"]
+def positive(name: str, value) -> float:
+    """``value`` as a float, ``ValueError`` unless it is finite and above 0."""
+    v = float(value)
+    if not (math.isfinite(v) and v > 0):
+        raise ValueError(f"{name} must be positive and finite, got {v}")
+    return v
+
+
+def not_negative(name: str, value) -> float:
+    """``value`` as a float, ``ValueError`` unless it is finite and at least 0."""
+    v = float(value)
+    if not (math.isfinite(v) and v >= 0):
+        raise ValueError(f"{name} must be finite and not negative, got {v}")
+    return v
+
+
+__all__ = ["as_1d", "not_negative", "positive", "require_columns"]

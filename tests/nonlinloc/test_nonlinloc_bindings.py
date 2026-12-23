@@ -13,14 +13,15 @@ import pyarrow as pa
 import pytest
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
-from nll_helpers import SEARCH, Draws, is_mapped, pick_arrays, small_grids
+from nll_helpers import SEARCH, Draws, pick_arrays, small_grids
 from seis._seis import common as _common
 from seis._seis import nonlinloc as _nll
-from shared import SAMPLE_SEED, run_with_threads
+from shared import SAMPLE_SEED, assert_mapped, run_with_threads
 
+from seis import examples
+from seis.core import channel_table
 from seis.core import grid as G
 from seis.core.proj import Projection
-from seis.examples import make_synthetic
 from seis.locate import nonlinloc as nll
 from seis.test import assert_runs_on_seis_pool
 from seis.warnings import PickSkippedWarning
@@ -84,26 +85,29 @@ def test_locate_inputs_reach_rust_without_copies(grids, picks):
         assert a["offsets"] == _common._data_address(p["offsets"])
         assert a["weight"] == _common._data_address(kw["weight"])
         assert a["random_stream"] == _common._data_address(kw["random_stream"])
-        for i, x in enumerate(g.values()):
+        for i, (times, angles) in enumerate(G.time_grids(g)):
             # float32 grids: numpy's data pointer (common's helper takes
             # float64, int64 and bool)
-            assert a[f"grid_times[{i}]"] == x["time"].values.ctypes.data
-            assert a[f"grid_angles[{i}]"] == x["angles"].values.ctypes.data
+            assert a[f"grid_times[{i}]"] == times.data.ctypes.data
+            assert a[f"grid_angles[{i}]"] == angles.data.ctypes.data
         assert list(out["status"]) == [0, 0, 0]
 
 
 def test_memory_mapped_float32_grids_are_borrowed(grids, picks, tmp_path):
     files = []
-    for (label, phase), g in grids.items():
-        files.append(G._write_grid(g["time"], tmp_path / f"m.{phase}.{label}.time"))
-    mapped = [G._read_grid(f) for f in files]
-    assert all(is_mapped(g.values) and g.dtype == np.float32 for g in mapped)
+    for g in grids.select(grid_type="TIME2D"):
+        name = f"m.{g.attrs['phase']}.{g.attrs['station']}.time"
+        files.append(G._write_grid(g, tmp_path / name))
+    mapped = [g for f in files for g in G._read_grid(f)]
+    for g in mapped:
+        assert_mapped(g.data)
+        assert g.dtype == np.float32
     out = nll.locate_arrays(
         **picks, grids=mapped, search_grid=SEARCH, _debug_input_addresses=True
     )
     a = out["_input_addresses"]
     assert [a[f"grid_times[{i}]"] for i in range(len(mapped))] == [
-        g.values.ctypes.data for g in mapped
+        g.data.ctypes.data for g in mapped
     ]
     ref = nll.locate_arrays(**picks, grids=grids, search_grid=SEARCH)
     # float32 times: same cells, hypocenters within the oct-tree cell size
@@ -277,13 +281,10 @@ def test_validation(grids, picks):
     velocity = G.make_grid(
         np.zeros((2, 2, 2)), origin=(0, 0, 0), spacing=(1, 1, 1), grid_type="VELOCITY"
     )
-    with pytest.raises(ValueError, match="TIME/TIME2D"):
+    with pytest.raises(ValueError, match="TIME or TIME2D"):
         run(g=[velocity])
-    first = next(iter(grids.values()))
-    no_phase = first["time"].copy()
-    del no_phase.attrs["phase"]
-    with pytest.raises(ValueError, match="phase None"):
-        run(g=[no_phase])
+    with pytest.raises(ValueError, match="with a phase; that of station XX_S00_--"):
+        run(g=[grids[0].update_attrs(phase=None)])
 
 
 def test_text_inputs_of_every_kind(grids, picks):
@@ -378,16 +379,16 @@ def test_grid2time_to_files(tmp_path):
     assert [r["root"] for r in out] == [str(tmp_path / f"m.P.{s}") for s in "AB"]
     mem = _nll.grid2time(*args, phase="P", mode="2D")
     for r, m in zip(out, mem, strict=True):
-        g = G._read_grid(r["root"] + ".time")
-        assert G.projection_of(g) is None
-        np.testing.assert_array_equal(g["time"].values, m["times"][0])
+        t, a = G._read_grid(r["root"] + ".time")
+        assert G.projection_of(t) is None
+        np.testing.assert_array_equal(t.data, m["times"][0])
         np.testing.assert_array_equal(
-            g["angles"].values.view(np.uint32), m["angles"][0].view(np.uint32)
+            a.data.view(np.uint32), m["angles"][0].view(np.uint32)
         )
     # the TRANSFORM line of a projection
     proj = Projection.from_trans("SIMPLE 40 -120 10")
     (r, _) = _nll.grid2time(*args, **kw, prefix="p", projection=proj)
-    assert G.projection_of(G._read_grid(r["root"] + ".time")) == proj
+    assert G.projection_of(G._read_grid(r["root"] + ".time")[0]) == proj
     # a station outside the grid fails alone; default prefix "seis"
     xyz = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 99000.0]])
     out = _nll.grid2time(model, [0, 0, -1000], [500.0] * 3, ["A", "B"], xyz, **kw)
@@ -446,24 +447,17 @@ def test_low_level_grid_functions():
     assert set(r) == {"times", "angles"}
     assert r["times"].dtype == np.float32 and r["angles"].dtype == np.float32
     t = G.travel_time_and_angles(
-        G.time_dataset(
+        [
             G.make_grid(
-                r["times"][0],
+                r[name][0],
                 origin=(0, -1),
                 spacing=(0.5, 0.5),
-                grid_type="TIME2D",
+                grid_type=grid_type,
                 station="A",
                 source=(0, 0, 0),
-            ),
-            G.make_grid(
-                r["angles"][0],
-                origin=(0, -1),
-                spacing=(0.5, 0.5),
-                grid_type="ANGLE2D",
-                station="A",
-                source=(0, 0, 0),
-            ),
-        ),
+            )
+            for name, grid_type in (("times", "TIME2D"), ("angles", "ANGLE2D"))
+        ],
         3.0,
         4.0,
         0.0,
@@ -845,8 +839,8 @@ grid = nll.locate_arrays(**p, grids=grids, search_grid=SEARCH, search="grid",
                          keep_pdf=True, method="GAU_ANALYTIC")
 for r in (out, grid):
     r["search_info"] = r["search_info"].to_pylist()
-times = [g["time"].values for g in grids.values()]
-angles = [g["angles"].values for g in grids.values()]
+times = [g.data for g in grids.select(grid_type="TIME")]
+angles = [g.data for g in grids.select(grid_type="ANGLE")]
 sys.stdout.buffer.write(pickle.dumps((out, grid, times, angles)))
 """
 
@@ -921,11 +915,11 @@ def test_model_grid_inputs_are_borrowed():
         np.testing.assert_array_equal(out, 0.5 / v.astype(np.float64))
 
 
-DATASET = (
-    "from seis.examples import make_synthetic\n"
-    "from seis.locate import nonlinloc as nll\n"
-    "d = make_synthetic(n_events=2, n_stations=6, seed=3)\n"
-)
+def _pool_inputs() -> dict:
+    """Inputs of the pool checks (made here, as seis makes them on its pool)."""
+    ds = examples.make_synthetic(n_events=2, n_stations=6, seed=3)
+    stations = channel_table(ds.inventory)
+    return {"catalog": ds.catalog, "stations": stations, "model": ds.model}
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
@@ -933,8 +927,9 @@ def test_grid2time_runs_on_the_seis_pool():
     """Travel-time grids (Grid2Time, angles, projections) run on seis's
     pool, never on rayon's global one."""
     assert_runs_on_seis_pool(
-        DATASET
-        + "nll.travel_time_angle_grids(d.inventory, d.model, grid_spacing=1000.0)\n",
+        "from seis.locate import nonlinloc as nll\n"
+        "nll.travel_time_angle_grids(stations, model, grid_spacing=1000.0)\n",
+        given=_pool_inputs(),
         threads=3,
     )
 
@@ -943,18 +938,19 @@ def test_grid2time_runs_on_the_seis_pool():
 def test_locate_runs_on_the_seis_pool(tmp_path):
     """Locations on grids read from files (so no grid is computed in the
     checked process) run on seis's pool."""
-    ds = make_synthetic(n_events=2, n_stations=6, seed=3)
+    inputs = _pool_inputs()
     grids = nll.travel_time_angle_grids(
-        ds.inventory, ds.model, grid_spacing=1000.0, directory=tmp_path
+        inputs["stations"], inputs["model"], grid_spacing=1000.0, directory=tmp_path
     )
     assert_runs_on_seis_pool(
-        DATASET
-        + "import pathlib\n"
-        + f"paths = sorted(pathlib.Path({str(tmp_path)!r}).glob('*.time.hdr'))\n"
+        "import pathlib\n"
+        "from seis.locate import nonlinloc as nll\n"
+        f"paths = sorted(pathlib.Path({str(tmp_path)!r}).glob('*.time.hdr'))\n"
         "import seis.io as sio\n"
-        "grids = [sio.read_grid(p) for p in paths]\n"
+        "grids = [g for p in paths for g in sio.read_grid(p)]\n"
         f"assert len(grids) == {len(grids)}\n"
-        "nll.locate(d.catalog, d.inventory, grids=grids, search_spacing=2000.0, "
-        f"projection={G.projection_of(next(iter(grids.values()))).trans!r})\n",
+        "nll.locate(catalog, stations, grids=grids, search_spacing=2000.0, "
+        f"projection={G.projection_of(grids[0]).trans!r})\n",
+        given=inputs,
         threads=3,
     )

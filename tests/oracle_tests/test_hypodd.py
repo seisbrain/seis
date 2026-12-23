@@ -39,6 +39,7 @@ from seis._seis import hypodd as _hypodd
 from shared import (
     PICK_WEIGHTS,
     hypodd_examples,
+    make_synthetic,
     requires_reference,
     slow,
     weighted_picks_catalog,
@@ -50,7 +51,6 @@ from seis.core import to_obspy
 from seis.core._relative import DT_COLUMNS, catalog_differential_times
 from seis.core.stations import channel_table, station_table
 from seis.core.velocity import layered_model
-from seis.examples import make_synthetic
 from seis.locate.hypodd import io
 from seis.test.reference import hypodd as reference
 from seis.test.reference._programs import run_program

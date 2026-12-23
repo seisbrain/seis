@@ -23,18 +23,18 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 from seis._seis import real as _real
 from seis.associate.real.core import (
     _M_PER_DEGREE,
-    _TABLE_DIMS,
     _TABLE_PHASES,
     _table_columns,
+    _table_rows,
 )
 from seis.core._checks import require_columns
 from seis.core.select import phase_kind, rejected
 from seis.core.times import to_datetime64
+from seis.core.traveltime import _nodes
 from seis.io._source import creating_directory, open_source, write_text
 
 #: m per km.
@@ -289,8 +289,8 @@ def write_picks(picks: pd.DataFrame, directory, *, date) -> None:
             (out / f"{net}.{sta}.{k}.txt").write_text(text)
 
 
-def _table_dataset(d: dict) -> xr.Dataset:
-    """The Dataset (SI) of REAL's table columns ``d``; ``ValueError`` if
+def _table(d: dict) -> pd.DataFrame:
+    """The table (SI) of REAL's table columns ``d``; ``ValueError`` if
     its rows are not a grid."""
     distance, depth = d["distance"], d["depth"]
     nx = int(np.count_nonzero(depth == depth[0])) if len(depth) else 0
@@ -314,25 +314,14 @@ def _table_dataset(d: dict) -> xr.Dataset:
         "ray_parameter": 1.0 / _M_PER_DEGREE,
         "vertical_slowness": 1.0 / _M_PER_KM,
     }
-
-    def grid(column, dtype=float) -> np.ndarray:
-        """The P and S columns ``column`` of the rows on the table's dims."""
-        rows = [np.asarray(d[f"{p}_{column}"], dtype=dtype) for p in "ps"]
-        return np.stack([r.reshape(nz, nx).T for r in rows])
-
-    data = {v: (_TABLE_DIMS, grid(v) * f) for v, f in scale.items()}
-    data["phase_name"] = (_TABLE_DIMS, grid("phase", str))
-    return xr.Dataset(
-        data,
-        coords={
-            "phase": list(_TABLE_PHASES),
-            "distance": grid_x * _M_PER_DEGREE,
-            "depth": grid_z * _M_PER_KM,
-        },
-    )
+    table = _nodes(_TABLE_PHASES, grid_z * _M_PER_KM, grid_x * _M_PER_DEGREE)
+    for name, factor in scale.items():
+        table[name] = np.concatenate([d[f"p_{name}"], d[f"s_{name}"]]) * factor
+    table["phase_name"] = _str(np.concatenate([d["p_phase"], d["s_phase"]]))
+    return table
 
 
-def read_travel_time_table(path=None, *, text: str | None = None) -> xr.Dataset:
+def read_travel_time_table(path=None, *, text: str | None = None) -> pd.DataFrame:
     """
     Read REAL's travel-time table.
 
@@ -347,54 +336,50 @@ def read_travel_time_table(path=None, *, text: str | None = None) -> xr.Dataset:
 
     Returns
     -------
-    xarray.Dataset
-        The table of `seis.associate.real.travel_time_table()`: ``time``,
-        ``ray_parameter``, ``vertical_slowness`` and the file's phase names
-        ``phase_name``, in SI units on the dims (phase, distance, depth),
-        distances and depths in m (at REAL's 111.19 km a degree).
+    pandas.DataFrame
+        The table of `seis.associate.real.travel_time_table()`, a row for each
+        node and phase: ``phase`` (``"P"`` or ``"S"``), ``depth`` and
+        ``distance`` (m, at REAL's 111.19 km a degree), ``time`` (s),
+        ``ray_parameter`` and ``vertical_slowness`` (s/m), and ``phase_name``,
+        the file's name of the phase.
 
     Raises
     ------
     ValueError
         If the table cannot be read or its rows are not a grid.
     """
-    return _table_dataset(_real.parse_table(_text(path, text)))
+    return _table(_real.parse_table(_text(path, text)))
 
 
-def write_travel_time_table(table: xr.Dataset, path) -> None:
+def write_travel_time_table(table: pd.DataFrame, path) -> None:
     """
     Write a travel-time table in REAL's format.
 
     Parameters
     ----------
-    table : xarray.Dataset
+    table : pandas.DataFrame
         A table of `seis.associate.real.travel_time_table()` or
-        ``seis.taup.travel_time_table()`` (SI units, phases ``"P"`` and
-        ``"S"``); phase names ``phase_name`` default to ``"P"`` and
-        ``"S"``.
+        `seis.taup.travel_time_table()` (SI units, phases ``"P"`` and
+        ``"S"``), its rows in any order. The file's phase names are those of
+        the column ``phase_name``, or ``"P"`` and ``"S"`` without it.
     path : str, os.PathLike or binary file object
         Where to write.
 
     Raises
     ------
     ValueError
-        If ``table`` is not a travel-time table, or has a node without an
-        arrival (NaN), which REAL's format cannot hold.
+        If ``table`` lacks a column or is not a full grid, or has a node
+        without an arrival (NaN), which REAL's format cannot hold.
     """
     # REAL's units: degrees, km, s, s/degree and s/km
     factors = (1 / _M_PER_DEGREE, 1 / _M_PER_KM, 1, 1) + (_M_PER_DEGREE,) * 2
     factors += (_M_PER_KM,) * 2
-    cols = _table_columns(table, complete=True)
+    rows = _table_rows(table)
+    cols = _table_columns(rows, complete=True)
     cols = [c * f for c, f in zip(cols, factors, strict=True)]
     n = len(cols[0])
-    if "phase_name" in table:
-        named = table["phase_name"].broadcast_like(table["time"]).astype(str)
-        names = [
-            named.sel(phase=p).transpose("depth", "distance").to_numpy().ravel()
-            for p in _TABLE_PHASES
-        ]
-    else:
-        names = [np.full(n, p) for p in _TABLE_PHASES]
+    column = "phase_name" if "phase_name" in table else "phase"
+    names = [t[column].astype(str).to_numpy() for t in rows.values()]
     lines = [
         " ".join(repr(float(c[i])) for c in cols) + f" {names[0][i]} {names[1][i]}\n"
         for i in range(n)

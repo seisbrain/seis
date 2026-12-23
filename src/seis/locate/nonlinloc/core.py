@@ -14,31 +14,31 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 import seis.io as sio
+from seis._patch import Patch, Spool
 from seis._seis import nonlinloc as _nll
 from seis.citations import cite
 from seis.citations._bib import EIKONAL
 from seis.core import _warn
 from seis.core import tables as T
+from seis.core._checks import not_negative, positive
 from seis.core._params import Defaults, reject_unknown
 from seis.core.grid import (
     _nll_arrays,
-    check_grid,
     geometry,
     make_grid,
     projection_of,
     station_label,
-    time_dataset,
+    time_grids,
 )
-from seis.core.proj import Projection, as_projection
+from seis.core.proj import Projection, _centre_projection, as_projection
 from seis.core.stations import (
     StationsLike,
     at_sea_level,
@@ -51,6 +51,7 @@ from seis.core.velocity import (
     _is_3d,
     check_velocity_grid,
     check_velocity_model,
+    grids_of,
     is_layered,
 )
 from seis.locate import _delays
@@ -162,18 +163,6 @@ _REPLACED = {
 }
 
 
-def _centre_projection(lat: np.ndarray, lon: np.ndarray) -> Projection:
-    """
-    Azimuthal equidistant projection around the mean position; the mean
-    longitude is circular, so networks across the antimeridian work.
-    """
-    rad = np.radians(lon)
-    centre = math.degrees(math.atan2(np.sin(rad).mean(), np.cos(rad).mean()))
-    return Projection.from_trans(
-        f"AZIMUTHAL_EQUIDIST WGS-84 {float(lat.mean())!r} {centre!r} 0.0"
-    )
-
-
 def _solver(solver: str | None) -> str:
     """The travel-time solver, checked before any work."""
     solver = DEFAULTS.value("solver", solver)
@@ -244,8 +233,8 @@ _SIZING = ("grid_spacing", "margin", "max_distance", "max_depth", "top")
 _MODEL_VARIABLE = {"P": "vp", "S": "vs"}
 
 
-def _time_grid(r: dict, mode, origin, spacing, projection, attrs):
-    """The ``TIME``/``TIME2D`` grid (a Dataset with angles) of one result."""
+def _grids(r: dict, mode, origin, spacing, projection, attrs) -> list[Patch]:
+    """The ``TIME``/``TIME2D`` grid of one result, and its angles if any."""
     kw = dict(origin=origin, spacing=spacing, projection=projection, **attrs)
     two = ""
     times, angles = r["times"], r.get("angles")
@@ -256,78 +245,61 @@ def _time_grid(r: dict, mode, origin, spacing, projection, attrs):
         kw.update(x0=float(origin[0]), dx=float(spacing[0]))
         times = times[0]
         angles = None if angles is None else angles[0]
-    t = make_grid(times, grid_type=f"TIME{two}", **kw)
-    if angles is None:
-        return t
-    return time_dataset(t, make_grid(angles, grid_type=f"ANGLE{two}", **kw))
+    grids = [make_grid(times, grid_type=f"TIME{two}", **kw)]
+    if angles is not None:
+        grids.append(make_grid(angles, grid_type=f"ANGLE{two}", **kw))
+    return grids
 
 
 def _velocity_model(model, projection):
     """
     ``(model, origin, spacing, shape, frame)`` of a 3D velocity model: checked
-    (`seis.core.velocity.check_velocity_grid()`) within the node
-    limit, every variable in the model's frame (which ``projection``, if
-    given, must be), and cubic cells to rounding of the node coordinates,
-    whose common spacing is returned for all three axes.
+    (`seis.core.velocity.check_velocity_grid()`) within the node limit, in
+    its own frame (which ``projection``, if given, must be), and with cubic
+    cells to rounding of the node coordinates, whose common spacing is
+    returned for all three axes.
     """
     limit = LIMITS["max_grid_nodes"]
-    if isinstance(model, xr.Dataset) and any(
-        v.size > limit for v in model.data_vars.values()
-    ):
+    if _is_3d(model) and any(grid.size > limit for grid in model):
         raise ValueError(f"the 3D velocity model has more than {limit} nodes")
-    model = check_velocity_grid(model)
-    # variables without a grid_type are velocity grids (check_velocity_grid)
-    model = model.assign(
-        {
-            name: v.assign_attrs(grid_type="VELOCITY_METERS")
-            for name, v in model.data_vars.items()
-            if "grid_type" not in v.attrs
-        }
-    )
-    frame = projection_of(model)
+    vp = grids_of(check_velocity_grid(model))["vp"]
+    frame = projection_of(vp)
     assert frame is not None  # (check_velocity_grid)
-    for name, v in model.data_vars.items():
-        own = projection_of(v)
-        if own is not None and own != frame:
-            raise ValueError(
-                f"{name} is in projection {own.to_string()!r}, not the model's "
-                f"{frame.to_string()!r}"
-            )
     if projection is not None and as_projection(projection) != frame:
         raise ValueError(
             f"projection {projection!r} is not the frame of the 3D velocity model "
-            f"({model.attrs['projection']!r}); leave it out"
+            f"({frame.to_string()!r}); leave it out"
         )
-    origin, spacing, shape = geometry(model["vp"])
+    origin, spacing, shape = geometry(vp)
     # spacings inferred from node coordinates differ in the last bits
     if not np.allclose(spacing, spacing[0], rtol=1e-9, atol=0.0):
         raise ValueError(f"the model needs equal spacings on all axes, not {spacing}")
     return model, list(origin), [spacing[0]] * 3, list(shape), frame
 
 
-def _model_inputs(model: xr.Dataset, phases: list[str], projection, mode):
+def _model_inputs(model: Spool, phases: list[str], projection, mode):
     """``(models, origin, spacing, projection)`` of a 3D velocity model."""
     model, origin, spacing, _, frame = _velocity_model(model, projection)
     if mode != "3D":
         raise ValueError(
             "a 3D velocity model needs mode='3D' (2D grids assume a 1D model)"
         )
-    models = []
+    models, grids = [], grids_of(model)
     for phase in phases:
         name = _MODEL_VARIABLE.get(phase)
         if name is None:
             raise ValueError(f"phase must be 'P' or 'S', got {phase!r}")
-        if name not in model.data_vars:
+        if name not in grids:
             raise ValueError(f"phase {phase} needs {name} in the 3D velocity model")
         # SLOW_LEN = spacing / velocity of each cell, as Vel2Grid makes it
-        models.append(_nll.model_grid(model[name].data, spacing[0]))
+        models.append(_nll.model_grid(grids[name].data, spacing[0]))
     return models, origin, spacing, frame
 
 
 @cite(*EIKONAL)
 def travel_time_grids(
     stations: StationsLike,
-    velocity_model: pd.DataFrame | xr.Dataset | str | os.PathLike,
+    velocity_model: pd.DataFrame | Spool | str | os.PathLike,
     *,
     projection=None,
     phases: Sequence[str] = ("P", "S"),
@@ -341,7 +313,7 @@ def travel_time_grids(
     directory=None,
     max_memory: int | None = None,
     solver: str | None = None,
-) -> dict[tuple[str, str], xr.DataArray]:
+) -> Spool:
     """
     Compute travel-time grids for each station and phase.
 
@@ -362,7 +334,7 @@ def travel_time_grids(
         elevation less the burial depth); a label whose channels or epochs
         are at different positions gives a
         `seis.warnings.StationPositionWarning`.
-    velocity_model : pandas.DataFrame, xarray.Dataset, str or PathLike
+    velocity_model : pandas.DataFrame, seis.Spool, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), depths in m
         below sea level, velocities in m/s; the top layer is extended up to the highest
         station. Or a 3D model grid
@@ -414,12 +386,12 @@ def travel_time_grids(
 
     Returns
     -------
-    dict
-        ``{(label, phase): grid}``: a ``TIME2D`` or ``TIME`` grid
-        (`seis.core.grid`) per station and phase with ``station``,
-        ``source``, ``phase`` and ``projection`` attrs. Stations whose grid
-        fails (e.g. below the grid, or outside a 3D model) are left out
-        with a `GridFailedWarning`. `travel_time_angle_grids()`
+    seis.Spool
+        A ``TIME2D`` or ``TIME`` grid (`seis.core.grid`) per station and
+        phase with ``station``, ``source``, ``phase`` and ``projection``
+        attrs: ``grids.select(station="XX_S01_--", phase="P")[0]``. Stations
+        whose grid fails (e.g. below the grid, or outside a 3D model) are
+        left out with a `GridFailedWarning`. `travel_time_angle_grids()`
         also computes take-off angles.
 
     Notes
@@ -484,7 +456,7 @@ def travel_time_grids(
 @cite(*EIKONAL)
 def travel_time_angle_grids(
     stations: StationsLike,
-    velocity_model: pd.DataFrame | xr.Dataset | str | os.PathLike,
+    velocity_model: pd.DataFrame | Spool | str | os.PathLike,
     *,
     projection=None,
     phases: Sequence[str] = ("P", "S"),
@@ -498,13 +470,13 @@ def travel_time_angle_grids(
     directory=None,
     max_memory: int | None = None,
     solver: str | None = None,
-) -> dict[tuple[str, str], xr.Dataset]:
+) -> Spool:
     """
     Compute travel-time grids with take-off angles for each station and phase.
 
     `travel_time_grids()` (it takes the same parameters) with Grid2Time's
-    take-off angles: each grid is a Dataset of the ``time`` grid and its
-    packed ``angles`` (``ANGLE2D`` or ``ANGLE``; see
+    take-off angles: next to each travel-time grid is the (packed) grid of
+    its angles (``ANGLE2D`` or ``ANGLE``; see
     `seis.core.grid.unpack_angles()` and
     `seis.core.grid.travel_time_and_angles()`), the grids
     `locate()` reports take-off angles from. With ``directory``, the
@@ -521,7 +493,7 @@ def travel_time_angle_grids(
         elevation less the burial depth); a label whose channels or epochs
         are at different positions gives a
         `seis.warnings.StationPositionWarning`.
-    velocity_model : pandas.DataFrame, xarray.Dataset, str or PathLike
+    velocity_model : pandas.DataFrame, seis.Spool, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), depths in m
         below sea level, velocities in m/s; the top layer is extended up to the highest
         station. Or a 3D model grid
@@ -570,11 +542,11 @@ def travel_time_angle_grids(
 
     Returns
     -------
-    dict
-        ``{(label, phase): grid}``: a Dataset of ``time`` and packed
-        ``angles`` per station and phase, with the attrs of
-        `travel_time_grids()`' grids. Stations whose grid fails are
-        left out with a `GridFailedWarning`.
+    seis.Spool
+        The grids of `travel_time_grids()`, each followed by its angle grid,
+        which has the same attrs but for ``grid_type``:
+        ``grids.select(station="XX_S01_--", phase="P", grid_type="ANGLE*")``.
+        Stations whose grid fails are left out with a `GridFailedWarning`.
     """
     return _travel_time_grids(
         stations,
@@ -717,18 +689,17 @@ def _travel_time_grids(
         for phase in phases
         for label, sxyz in zip(lab, xyz, strict=True)
     ]
-    out, failed = {}, []
+    out: list[Patch] = []
+    failed = []
     for (phase, label, sxyz), r in zip(jobs, res, strict=True):
         if "error" in r:
             failed.append(f"{label} {phase}: {r['error']}")
             continue
         if "root" in r:
-            out[label, phase] = sio.read_grid(
-                r["root"] + ".time", "nonlinloc.grid", phase=phase
-            )
+            out += sio.read_grid(r["root"] + ".time", "nonlinloc.grid", phase=phase)
             continue
         attrs = dict(station=label, source=tuple(map(float, sxyz)), phase=phase)
-        out[label, phase] = _time_grid(r, mode, origin, spacings, projection, attrs)
+        out += _grids(r, mode, origin, spacings, projection, attrs)
     _warn.warn_events(
         GridFailedWarning,
         "failed",
@@ -736,7 +707,7 @@ def _travel_time_grids(
         noun="travel-time grid(s)",
         count=len(failed),
     )
-    return out
+    return Spool(out)
 
 
 def _layer_inputs(
@@ -770,11 +741,7 @@ def _layer_inputs(
             ).max()
             ny = math.ceil(float(reach) / spacing) + 2
         else:
-            reach = float(max_distance)
-            if not (math.isfinite(reach) and reach > 0):
-                raise ValueError(
-                    f"max_distance must be finite and > 0, got {max_distance!r}"
-                )
+            reach = positive("max_distance", max_distance)
             # nodes up to the first at or beyond max_distance (rounded so
             # that a multiple of the spacing is the last node), at least two
             ny = max(math.ceil(round(reach / spacing, 9)), 1) + 1
@@ -799,58 +766,29 @@ def _layer_inputs(
 # ------------------------------------------------------------- locate
 
 
-def _grid_list(grids) -> list:
-    """The grids of a ``{key: grid}`` mapping or an iterable of grids."""
-    if isinstance(grids, xr.DataArray | xr.Dataset):
-        raise ValueError(
-            "grids is a mapping or a sequence of travel-time grids, not one grid"
-        )
-    items = list(grids.values() if isinstance(grids, Mapping) else grids)
-    for g in items:
-        if not isinstance(g, xr.DataArray | xr.Dataset):
+def _grid_pairs(grids) -> list[tuple[Patch, Patch | None]]:
+    """The travel-time grids given, each with a phase, and their angle grids."""
+    pairs = time_grids(grids)
+    for times, _ in pairs:
+        if not isinstance(times.attrs.get("phase"), str):
             raise ValueError(
-                f"a travel-time grid is an xarray DataArray or Dataset, not "
-                f"{type(g).__name__}"
+                "locate needs travel-time grids with a phase; that of station "
+                f"{times.attrs['station']} has {times.attrs.get('phase')!r}"
             )
-        check_grid(g)
-    return items
+    return pairs
 
 
-def _time_and_angles(g) -> tuple[xr.DataArray, xr.DataArray | None]:
-    """The time grid and the packed angle grid (or None) of a travel-time grid."""
-    if isinstance(g, xr.DataArray):
-        return g, None
-    if "time" not in g.data_vars:
-        raise ValueError("a travel-time Dataset needs a 'time' grid")
-    return g["time"], g.get("angles")
-
-
-def _grid_phase(g):
-    """The phase of a travel-time grid: of its time grid, else its own."""
-    return _time_and_angles(g)[0].attrs.get("phase", g.attrs.get("phase"))
-
-
-def _grid_inputs(grids) -> dict:
+def _grid_inputs(pairs) -> dict:
     """The parallel ``grid_*`` lists of the binding."""
     times, angles, labels, phases, modes, origins, spacings, sources = (
         [] for _ in range(8)
     )
-    for g in _grid_list(grids):
-        t, a = _time_and_angles(g)
-        kind = t.attrs["grid_type"]
-        phase = _grid_phase(g)
-        if kind not in ("TIME", "TIME2D") or not isinstance(phase, str):
-            raise ValueError(
-                f"locate needs TIME/TIME2D grids with a station, a source and a "
-                f"phase; got a {kind} grid with phase {phase!r}"
-            )
-        if a is not None and a.attrs["grid_type"] != kind.replace("TIME", "ANGLE"):
-            raise ValueError(f"the angles of a {kind} grid must be its ANGLE grid")
+    for t, a in pairs:
         values, origin, spacing = _nll_arrays(t)
         times.append(values)
         angles.append(None if a is None else _nll_arrays(a)[0])
         labels.append(t.attrs["station"])
-        phases.append(phase)
+        phases.append(t.attrs["phase"])
         modes.append("2D" if t.ndim == 2 else "3D")
         origins.append(origin)
         spacings.append(spacing)
@@ -948,13 +886,13 @@ def locate_arrays(
     offsets : array_like of int
         Length events + 1: picks ``offsets[i]:offsets[i + 1]`` are event
         ``i``.
-    grids : mapping or iterable of grids
+    grids : seis.Spool or sequence of seis.Patch
         Travel-time grids (`seis.core.grid`), e.g. the result of
         `travel_time_grids()` or grids read with
-        `seis.io.read_grid()`: ``TIME``/``TIME2D`` DataArrays
-        with ``station``, ``source`` and ``phase`` attrs, or Datasets of
-        ``time`` and packed ``angles``; float32 or float64 values of any
-        strides (e.g. memory-mapped) are used without copying.
+        `seis.io.read_grid()`: ``TIME`` or ``TIME2D`` grids with ``station``,
+        ``source`` and ``phase`` attrs, with or without their packed angle
+        grids; float32 or float64 values of any strides (e.g. memory-mapped)
+        are used without copying.
     search_grid : tuple
         ``(shape, origin, spacing)`` of the search grid (``LOCGRID``; m, z
         depth below sea level). Every grid of a pick must cover it, or the
@@ -1158,7 +1096,7 @@ def locate_arrays(
         time,
         error,
         offsets,
-        grids,
+        _grid_pairs(grids),
         search_grid,
         weight=weight,
         instrument=instrument,
@@ -1218,7 +1156,8 @@ def _locate(
     _debug_input_addresses: bool = False,
     **params,
 ) -> dict:
-    """`locate_arrays` without its warnings (`locate` gives its own)."""
+    """`locate_arrays` of `_grid_pairs()` without its warnings (`locate` gives
+    its own)."""
     projection = params.get("projection")
     grid_inputs = _grid_inputs(grids)
     _check_delay_labels(params.get("delays"), station, grid_inputs["grid_station"])
@@ -1332,13 +1271,6 @@ def _model_search_grid(bounds, search_grid, max_depth, spacing):
     return search_grid
 
 
-def _positive(name: str, value) -> float:
-    v = float(value)
-    if not (math.isfinite(v) and v > 0):
-        raise ValueError(f"{name} must be finite and > 0, got {value!r}")
-    return v
-
-
 def _projection(grids, projection: Projection | None) -> Projection | None:
     """
     The map projection of a location: that of the grids, which must agree
@@ -1351,7 +1283,7 @@ def _projection(grids, projection: Projection | None) -> Projection | None:
     if grids is None:
         return projection
     found = set()
-    for g in grids:
+    for g, _ in grids:
         p = projection_of(g)
         found.add("NONE" if p is None or p.kind == "identity" else p.to_string())
     if len(found) > 1:
@@ -1376,8 +1308,7 @@ def _projection(grids, projection: Projection | None) -> Projection | None:
 def _known_phases(grids, phase_ids) -> set[str]:
     """Phase codes NLLoc resolves: those of the grids and phase ids."""
     ids = DEFAULTS["phase_ids"] if phase_ids is None else phase_ids
-    phases = {_grid_phase(g) for g in grids}
-    known = {p for p in phases if isinstance(p, str)}
+    known = {g.attrs["phase"] for g, _ in grids}
     return known | {c for p, codes in ids for c in (p, *codes)}
 
 
@@ -1409,7 +1340,7 @@ def _check_sources(velocity_model, grids, **grid_options) -> None:
 def locate(
     catalog,
     stations: StationsLike,
-    velocity_model: pd.DataFrame | xr.Dataset | str | os.PathLike | None = None,
+    velocity_model: pd.DataFrame | Spool | str | os.PathLike | None = None,
     *,
     grids=None,
     projection=None,
@@ -1472,7 +1403,7 @@ def locate(
         (``evaluation_status``) are not.
     stations : Inventory or DataFrame
         Coordinates of the picked channels.
-    velocity_model : pandas.DataFrame, xarray.Dataset, str or PathLike, optional
+    velocity_model : pandas.DataFrame, seis.Spool, str or PathLike, optional
         1D model (`seis.core.velocity.layered_model()`, depths m below
         sea level), or a 3D model grid
         (`seis.core.velocity.velocity_grid()`), whose travel-time grids
@@ -1480,7 +1411,7 @@ def locate(
         `seis.io.as_velocity_model()` (a control file's ``LAYER``
         statements, NonLinLoc model grids, a CSV table, NetCDF, ...). Not
         with ``grids``.
-    grids : mapping or iterable of grids, optional
+    grids : seis.Spool or sequence of seis.Patch, optional
         Precomputed travel-time grids, as in `locate_arrays()`; their
         projection is used. Not with ``velocity_model``, ``grid_spacing``
         or ``solver``.
@@ -1640,7 +1571,7 @@ def locate(
 
     ex = examples.load()
     located = nll.locate(ex.catalog, ex.inventory, ex.model)
-    depth = located[0].preferred_origin().depth
+    depth = located.origins.query("preferred")["depth"].iloc[0]
     print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")  # 8409 (8387)
     ```
 
@@ -1654,7 +1585,7 @@ def locate(
     T.check_input(catalog)
     _check_sources(velocity_model, grids, solver=solver, grid_spacing=grid_spacing)
     velocity_model = sio.as_velocity_model(velocity_model, program="NonLinLoc")
-    grids = None if grids is None else _grid_list(grids)
+    grids = None if grids is None else _grid_pairs(grids)
     model = None
     if grids is None and _is_3d(velocity_model):
         if grid_spacing is not None or margin is not None:
@@ -1665,18 +1596,16 @@ def locate(
         model, *bounds, projection = _velocity_model(velocity_model, projection)
     elif grids is None:
         velocity_model = check_velocity_model(velocity_model)
-    uncertainty = _positive(
+    uncertainty = positive(
         "pick_uncertainty", DEFAULTS.value("pick_uncertainty", pick_uncertainty)
     )
-    spacing = _positive(
+    spacing = positive(
         "search_spacing", DEFAULTS.value("search_spacing", search_spacing)
     )
-    grid_spacing = _positive(
+    grid_spacing = positive(
         "grid_spacing", DEFAULTS.value("grid_spacing", grid_spacing)
     )
-    margin = float(DEFAULTS.value("margin", margin))
-    if not (math.isfinite(margin) and margin >= 0):
-        raise ValueError(f"margin must be finite and >= 0, got {margin!r}")
+    margin = not_negative("margin", DEFAULTS.value("margin", margin))
     solver = _solver(solver)
     if max_depth is not None and not math.isfinite(float(max_depth)):
         raise ValueError(f"max_depth must be finite, got {max_depth!r}")
@@ -1727,14 +1656,15 @@ def locate(
                 DEFAULTS["max_depth"]
                 if grids is None
                 else min(
-                    o[-1] + (n[-1] - 1) * s[-1] for o, s, n in map(geometry, grids)
+                    o[-1] + (n[-1] - 1) * s[-1]
+                    for o, s, n in (geometry(g) for g, _ in grids)
                 )
             )
         bottom = float(max_depth)
         z_top = math.floor(az.min() / spacing) * spacing - spacing
         if grids is not None:
             # inside the grids: NLLoc rejects grids the search grid leaves
-            z_top = max([z_top, *(geometry(g)[0][-1] for g in grids)])
+            z_top = max([z_top, *(geometry(g)[0][-1] for g, _ in grids)])
             bottom = z_top + math.floor((bottom - z_top) / spacing) * spacing
         search_grid = _search_grid((ax, ay), z_top, bottom, margin, spacing)
     shape, origin, sp = search_grid
@@ -1743,7 +1673,7 @@ def locate(
     if model is not None:
         # the phases the model has velocities of; picks of the others have
         # no grid
-        phases = [p for p in wanted if _MODEL_VARIABLE[p] in model.data_vars]
+        phases = [p for p in wanted if _MODEL_VARIABLE[p] in grids_of(model)]
         computed = _travel_time_grids(
             receivers,
             model,
@@ -1762,7 +1692,7 @@ def locate(
             solver=solver,
             warn=False,
         )
-        grids = list(computed.values())
+        grids = _grid_pairs(computed)
     elif grids is None:
         assert is_layered(velocity_model)  # (checked above)
         # reach from each station to the far corners of the search grid,
@@ -1798,7 +1728,7 @@ def locate(
             solver=solver,
             warn=False,
         )
-        grids = list(computed.values())
+        grids = _grid_pairs(computed)
 
     known = _known_phases(grids, phase_ids)
     # the pick's own phase code (Pn, Pg...) selects grids, phase ids,
@@ -1897,7 +1827,7 @@ def _warn_edges(ids: np.ndarray, result: dict, search_grid) -> None:
     )
 
 
-def pdf_grid(result: dict, event: int, search_grid, *, projection=None) -> xr.DataArray:
+def pdf_grid(result: dict, event: int, search_grid, *, projection=None) -> Patch:
     r"""
     Return the grid-search pdf of one event as a ``PROB_DENSITY`` grid.
 
@@ -1915,7 +1845,7 @@ def pdf_grid(result: dict, event: int, search_grid, *, projection=None) -> xr.Da
 
     Returns
     -------
-    xarray.DataArray
+    seis.Patch
         A ``PROB_DENSITY`` grid (`seis.core.grid`): ln pdf (normalized
         over m³) at each search node (NaN where a pick has no travel time).
 

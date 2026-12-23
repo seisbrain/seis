@@ -18,7 +18,6 @@ from typing import TypedDict
 import numpy as np
 import pandas as pd
 
-import seis.io as sio
 from seis._seis import hypoinverse as _hyp
 from seis.core import _warn
 from seis.core import tables as T
@@ -35,7 +34,7 @@ from seis.core.select import (
 )
 from seis.core.stations import StationsLike, at_sea_level, receiver_elevation
 from seis.core.times import epoch_seconds, to_datetime64
-from seis.core.velocity import check_layered_model, require_1d
+from seis.core.velocity import _checked_1d
 from seis.locate import _delays
 from seis.warnings import (
     LocationFailedWarning,
@@ -211,11 +210,7 @@ def layered_model(
     ValueError
         For a 3D model: Hypoinverse supports 1D models only.
     """
-    velocity_model = sio.as_velocity_model(
-        velocity_model, program="Hypoinverse", only_1d=THREE_D_ALTERNATIVE
-    )
-    require_1d(velocity_model, "Hypoinverse", THREE_D_ALTERNATIVE)
-    model = check_layered_model(velocity_model)
+    model = _checked_1d(velocity_model, "Hypoinverse", THREE_D_ALTERNATIVE)
     wave = wave.upper()
     if wave not in ("P", "S"):
         raise ValueError(f"wave must be 'P' or 'S', got {wave!r}")

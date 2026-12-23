@@ -36,6 +36,7 @@ at sea level (`at_sea_level()`).
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeGuard, cast
 
@@ -308,6 +309,32 @@ def receiver_elevation(channels: pd.DataFrame) -> np.ndarray:
     elevation = channels["elevation"].to_numpy(dtype=np.float64)
     depth = channels["depth"].to_numpy(dtype=np.float64)
     return elevation - np.where(np.isnan(depth), 0.0, depth)
+
+
+def _model_top(rows: pd.DataFrame, datum) -> np.ndarray:
+    """The top of the model at each row's station (m above sea level):
+    ``datum``, or the station's ground, its elevation, if None."""
+    if datum is None:
+        return rows["elevation"].to_numpy(dtype=np.float64)
+    datum = float(datum)
+    if not math.isfinite(datum):
+        raise ValueError(f"datum must be finite, not {datum}")
+    return np.full(len(rows), datum)
+
+
+def _depth_below(top: np.ndarray, rows: pd.DataFrame) -> np.ndarray:
+    """The depth of each row's receiver (`receiver_elevation()`) below the
+    ``top`` of the model there (m); ``ValueError`` for one above it."""
+    depth = top - receiver_elevation(rows)
+    above = np.flatnonzero(depth < 0)
+    if len(above):
+        i = above[0]
+        name = ".".join(str(rows[c].iloc[i]) for c in ("network", "station"))
+        raise ValueError(
+            f"station {name}'s receiver is above the model's top ({top[i]} m "
+            "above sea level): give a higher datum"
+        )
+    return depth
 
 
 def _known_elevations(channels: pd.DataFrame) -> pd.DataFrame:

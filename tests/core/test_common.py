@@ -75,9 +75,19 @@ def test_auxiliary_plane():
     )
 
 
+def test_double_couples():
+    strike, dip, rake, m0 = np.array([[0.0, 0], [90, 45], [0, 90], [2, 3]])
+    got = common.double_couples(strike, dip, rake, m0)
+    assert got.flags.owndata is False and got.base is not None
+    want = [[0, 0, 0, 0, 0, -2], [3, 0, -3, 0, 0, 0]]
+    np.testing.assert_allclose(got, want, atol=1e-15)
+
+
 def test_length_mismatch():
     with pytest.raises(ValueError, match="dip has 3 elements but strike has 2"):
         common.auxiliary_plane(np.zeros(2), np.zeros(3), np.zeros(2))
+    with pytest.raises(ValueError, match="m0 has 1 elements but strike has 2"):
+        common.double_couples(np.zeros(2), np.zeros(2), np.zeros(2), np.zeros(1))
 
 
 def test_wrong_dtype():

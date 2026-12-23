@@ -57,7 +57,7 @@ Each entry gives the original location, the reason and the test that demonstrate
 
 - Original: `hysol.for` turns an upward error-ellipsoid axis down by adding 180 degrees to its azimuth, so an axis pointing due south and up gets 360.
 - Reason: seis's azimuths are in [0, 360) (`docs/about/conventions.qmd`, Angles); the port gives 0 for that axis.
-- Effect and tests: only an axis with an east component of exactly 0. `solve::tests::axis_directions`.
+- Effect and tests: only an axis with an east component of exactly 0, and one that is vertical but for rounding (horizontal part up to 1e-12 of the vertical one), whose azimuth is 0. `seis_core::geom::tests::trends_and_plunges`.
 
 ### CRL source depths are below sea level (`hylin.for`; legacy: below the reference elevation)
 

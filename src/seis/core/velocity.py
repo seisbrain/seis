@@ -1,8 +1,7 @@
 """
 Velocity models: one-dimensional layered models, which are tables
 (`pandas.DataFrame`, `layered_model()`), and three-dimensional model grids
-(`xarray.Dataset`, `velocity_grid()`). `check_velocity_model()` checks
-either.
+(`seis.Spool`, `velocity_grid()`). `check_velocity_model()` checks either.
 
 A 1D model has a row for each layer, from the top down, and the columns
 ``depth``, the top of the layer (m below sea level, strictly increasing;
@@ -26,13 +25,21 @@ constant. A table with a column ``discontinuity`` is no layered model but a
 TauP profile, whose velocities are linear between its points
 (`seis.taup.io`): `layered_model_from_profile()` cuts one into layers.
 
-A 3D model has ``vp`` and optionally ``vs`` (m/s, ``VELOCITY_METERS``
-grids) on dims ``("x", "y", "depth")`` (metres; see `seis.core.grid`)
-and a ``projection`` attr, the frame of x and y. Its values are cell
-values, as NonLinLoc's Vel2Grid writes them: the value at node
-``(i, j, k)`` is the velocity of the cell that extends from that node in
-+x, +y and +depth. For example, ``vp[0, 0, 0]`` of a grid with origin
-depth 0 and spacing 1000 m is the velocity between 0 and 1000 m depth.
+A 3D model is a spool of ``vp`` and optionally ``vs``: a grid each (m/s,
+``VELOCITY_METERS`` grids on ``("x", "y", "depth")`` in metres, see
+`seis.core.grid`), which the attr ``quantity`` names:
+
+```python
+model = velocity.velocity_grid(vp, vs, x=x, y=y, depth=depth, projection=frame)
+vp = model.select(quantity="vp")[0]
+shallow = model.select(depth=(None, 5000.0))  # cuts vp and vs
+```
+
+Its values are cell values, as NonLinLoc's Vel2Grid writes them: the value
+at node ``(i, j, k)`` is the velocity of the cell that extends from that
+node in +x, +y and +depth. For example, ``vp.data[0, 0, 0]`` of a grid with
+origin depth 0 and spacing 1000 m is the velocity between 0 and 1000 m
+depth.
 
 Both read the same way along depth: a value applies from its depth
 downward, a layer from its top and a 3D cell from its node.
@@ -46,14 +53,14 @@ from typing import TypeGuard
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 import seis.warnings as sw
+from seis._patch import Patch, Spool
 from seis.citations import cite
 from seis.core import _warn
 from seis.core._arrays import unmasked
-from seis.core.grid import evenly_spaced, geometry, make_grid
-from seis.core.proj import Projection, as_projection
+from seis.core.grid import evenly_spaced, geometry, make_grid, projection_of
+from seis.core.proj import as_projection
 
 __all__ = [
     "check_layered_model",
@@ -333,10 +340,9 @@ def is_layered(model) -> TypeGuard[pd.DataFrame]:
     return isinstance(model, pd.DataFrame)
 
 
-def _is_3d(model) -> TypeGuard[xr.Dataset]:
-    """Whether ``model`` is a Dataset, as 3D models are, and not one on the
-    single dim ``depth``, as 1D models were."""
-    return isinstance(model, xr.Dataset) and tuple(model.dims) != ("depth",)
+def _is_3d(model) -> TypeGuard[Spool]:
+    """Whether ``model`` is a spool, as 3D models are."""
+    return isinstance(model, Spool)
 
 
 def _layers(model) -> pd.DataFrame:
@@ -431,16 +437,16 @@ def _floats(values: np.ndarray, name: str) -> np.ndarray:
     return np.ascontiguousarray(values, dtype=np.float64)
 
 
-def check_velocity_model(model, *, cubic: bool = False) -> pd.DataFrame | xr.Dataset:
+def check_velocity_model(model, *, cubic: bool = False) -> pd.DataFrame | Spool:
     """
     Check a 1D or a 3D velocity model and return it.
 
-    A table is checked by `check_layered_model()`, a Dataset of grids by
+    A table is checked by `check_layered_model()`, a spool of grids by
     `check_velocity_grid()`.
 
     Parameters
     ----------
-    model : pandas.DataFrame or xarray.Dataset
+    model : pandas.DataFrame or seis.Spool
         A 1D model (`layered_model()`) or a 3D model (`velocity_grid()`).
     cubic : bool, default False
         Passed to `check_velocity_grid()` for a 3D model: require equal
@@ -448,7 +454,7 @@ def check_velocity_model(model, *, cubic: bool = False) -> pd.DataFrame | xr.Dat
 
     Returns
     -------
-    pandas.DataFrame or xarray.Dataset
+    pandas.DataFrame or seis.Spool
         The model, as the check of its kind returns it.
 
     Raises
@@ -464,7 +470,7 @@ def check_velocity_model(model, *, cubic: bool = False) -> pd.DataFrame | xr.Dat
         return check_velocity_grid(model, cubic=cubic)
     raise TypeError(
         "a velocity model is a table of layers (a pandas.DataFrame, "
-        "seis.core.velocity.layered_model()) or a 3D grid (an xarray.Dataset, "
+        "seis.core.velocity.layered_model()) or a spool of 3D grids ("
         f"seis.core.velocity.velocity_grid()), not {type(model).__name__}"
     )
 
@@ -564,7 +570,7 @@ def velocity_at(model: pd.DataFrame, depth, wave: str = "P") -> np.ndarray:
 
 def layered_to_grid(
     model: pd.DataFrame, x, y, depth, projection, *, spacing=None
-) -> xr.Dataset:
+) -> Spool:
     """
     A 1D model sampled onto a 3D model grid (`velocity_grid()`).
 
@@ -590,7 +596,7 @@ def layered_to_grid(
 
     Returns
     -------
-    xarray.Dataset
+    seis.Spool
         A 3D velocity model with ``vp`` and ``vs``, as `velocity_grid()`
         returns it.
 
@@ -612,7 +618,7 @@ def layered_to_grid(
         np.ascontiguousarray(np.broadcast_to(_velocity_at(model, centres, wave), shape))
         for wave in ("P", "S")
     )
-    return _dataset(vp, vs, origin, spacing, projection)
+    return _model(vp, vs, origin, spacing, projection)
 
 
 def _axis(name: str, values, spacing: float | None) -> tuple[float, float, int]:
@@ -643,30 +649,28 @@ def _axes(x, y, depth, spacing):
     return origin, spacing, shape
 
 
-def _dataset(vp, vs, origin, spacing, projection) -> xr.Dataset:
+def _model(vp, vs, origin, spacing, projection) -> Spool:
     projection = as_projection(projection)
     if projection is None:
         raise ValueError(
             "a 3D velocity model needs a projection (the frame of x and y)"
         )
-    variables = {"vp": vp} if vs is None else {"vp": vp, "vs": vs}
-    grids = {
-        name: make_grid(
-            v,
+    grids = [
+        make_grid(
+            values,
             origin=origin,
             spacing=spacing,
             grid_type="VELOCITY_METERS",
             projection=projection,
-        ).rename(name)
-        for name, v in variables.items()
-    }
-    attrs = {"projection": projection.to_string()}
-    if projection.transform is not None:
-        attrs["nll_transform"] = projection.transform
-    return check_velocity_grid(xr.Dataset(grids, attrs=attrs))
+            quantity=quantity,
+        )
+        for quantity, values in (("vp", vp), ("vs", vs))
+        if values is not None
+    ]
+    return check_velocity_grid(Spool(grids))
 
 
-def velocity_grid(vp, vs=None, *, x, y, depth, projection, spacing=None) -> xr.Dataset:
+def velocity_grid(vp, vs=None, *, x, y, depth, projection, spacing=None) -> Spool:
     """
     A 3D velocity model on evenly spaced nodes.
 
@@ -700,10 +704,10 @@ def velocity_grid(vp, vs=None, *, x, y, depth, projection, spacing=None) -> xr.D
 
     Returns
     -------
-    xarray.Dataset
-        ``vp`` (and ``vs``) on the dims ``("x", "y", "depth")`` (see
-        `seis.core.grid`) with a ``projection`` attr, checked by
-        `check_velocity_grid()`.
+    seis.Spool
+        A grid of ``vp`` (and one of ``vs``) on the dims ``("x", "y",
+        "depth")`` (see `seis.core.grid`), named by their attr ``quantity``
+        and checked by `check_velocity_grid()`.
 
     Raises
     ------
@@ -724,22 +728,34 @@ def velocity_grid(vp, vs=None, *, x, y, depth, projection, spacing=None) -> xr.D
         if v is not None and np.shape(v) != shape:
             raise ValueError(f"{name} has shape {np.shape(v)}; the axes give {shape}")
     vs = None if vs is None else np.asarray(vs)
-    return _dataset(vp, vs, origin, spacing, projection)
+    return _model(vp, vs, origin, spacing, projection)
 
 
-def check_velocity_grid(model, *, cubic: bool = False) -> xr.Dataset:
+def grids_of(model: Spool) -> dict[str, Patch]:
+    """The grids of a 3D model by quantity, ``vp`` and perhaps ``vs``."""
+    grids = {str(grid.attrs.get("quantity")): grid for grid in model}
+    if len(grids) != len(model) or set(grids) not in ({"vp"}, {"vp", "vs"}):
+        names = [grid.attrs.get("quantity") for grid in model]
+        raise ValueError(
+            "a 3D velocity model is a spool of a vp grid and at most one vs grid, "
+            f"named by their attr quantity; this one holds {names}"
+        )
+    return grids
+
+
+def check_velocity_grid(model, *, cubic: bool = False) -> Spool:
     """
     Check a 3D velocity model and return it.
 
-    A 3D model is a Dataset with a ``vp`` and an optional ``vs`` grid
+    A 3D model is a spool of a ``vp`` and an optional ``vs`` grid
     (`seis.core.grid.check_grid()`, grid type ``VELOCITY_METERS`` or
-    ``VELOCITY``, both m/s) and no other variables, of one geometry, with
-    finite positive velocities, ``vs`` below ``vp``, and a ``projection``
-    attr.
+    ``VELOCITY``, both m/s), named by their attr ``quantity``, of one
+    geometry and one projection, with finite positive velocities and ``vs``
+    below ``vp``.
 
     Parameters
     ----------
-    model : xarray.Dataset
+    model : seis.Spool
         The model to check.
     cubic : bool, default False
         Require all three spacings to be equal (NonLinLoc's travel-time
@@ -747,46 +763,36 @@ def check_velocity_grid(model, *, cubic: bool = False) -> xr.Dataset:
 
     Returns
     -------
-    xarray.Dataset
+    seis.Spool
         ``model`` itself.
 
     Raises
     ------
     ValueError
-        Saying what is wrong, also if ``model`` is not a Dataset.
+        Saying what is wrong, also if ``model`` is not a spool.
     """
-    if not isinstance(model, xr.Dataset):
+    if not isinstance(model, Spool):
         raise ValueError(
-            f"a 3D velocity model is an xarray.Dataset with vp (and vs), not "
-            f"{type(model).__name__}"
+            "a 3D velocity model is a seis.Spool of vp (and vs) grids, as "
+            f"seis.core.velocity.velocity_grid() makes it, not {type(model).__name__}"
         )
-    if "vp" not in model.data_vars:
-        raise ValueError("a 3D velocity model needs a 'vp' variable")
-    extra = set(model.data_vars) - {"vp", "vs"}
-    if extra:
-        raise ValueError(f"unknown velocity model variables {sorted(map(str, extra))}")
-    text = model.attrs.get("projection")
-    if not isinstance(text, str):
-        raise ValueError(
-            "a 3D velocity model needs attrs['projection'] (the frame of x and y)"
-        )
-    Projection.from_string(text)
-    geos = []
-    for name in model.data_vars:
-        da = model[name]
-        if da.attrs.get("grid_type") not in ("VELOCITY_METERS", "VELOCITY", None):
+    grids = grids_of(model)
+    vp = grids["vp"]
+    for name, grid in grids.items():
+        if grid.attrs.get("grid_type") not in ("VELOCITY_METERS", "VELOCITY"):
             raise ValueError(f"{name} must be a VELOCITY_METERS or VELOCITY grid (m/s)")
-        if "grid_type" not in da.attrs:
-            da = da.assign_attrs(grid_type="VELOCITY_METERS")
-        geos.append(geometry(da))
-        if geos[-1] != geos[0]:
+        if geometry(grid) != geometry(vp):
             raise ValueError("vp and vs must have the same geometry")
-        values = da.data
-        if not np.all(np.isfinite(values)) or not np.all(values > 0):
+        if projection_of(grid) is None or projection_of(grid) != projection_of(vp):
+            raise ValueError(
+                "the grids of a 3D velocity model need one projection (the frame of "
+                "x and y), in their attr projection"
+            )
+        if not np.all(np.isfinite(grid.data)) or not np.all(grid.data > 0):
             raise ValueError(f"{name} must be finite and positive")
-    if "vs" in model.data_vars and not np.all(model["vs"].data < model["vp"].data):
+    if "vs" in grids and not np.all(grids["vs"].data < vp.data):
         raise ValueError("vs must be smaller than vp everywhere")
-    spacing = geos[0][1]
+    spacing = geometry(vp)[1]
     if cubic and not (spacing[0] == spacing[1] == spacing[2]):
         raise ValueError(f"the model needs equal spacings on all axes, not {spacing}")
     return model
@@ -796,8 +802,7 @@ def require_1d(velocity_model, program: str, alternative: str) -> None:
     """
     Refuse a 3D velocity model given to a program that supports 1D models only.
 
-    A 3D model here is a Dataset that is not on the single dim ``depth``.
-    Anything else passes; the program checks it.
+    Anything but a spool, as 3D models are, passes; the program checks it.
 
     Parameters
     ----------
@@ -812,10 +817,26 @@ def require_1d(velocity_model, program: str, alternative: str) -> None:
     ------
     ValueError
         ``"<program> supports 1D velocity models only; <alternative>"`` for a
-        Dataset that is not on the single dim ``depth``.
+        3D model.
     """
     if _is_3d(velocity_model):
         raise ValueError(f"{program} supports 1D velocity models only; {alternative}")
+
+
+def _read_1d(velocity_model, program: str, alternative: str):
+    """The 1D model given to ``program``, read if it is a path and not yet
+    checked; a 3D model is refused (`require_1d()`)."""
+    from seis.io import as_velocity_model
+
+    model = as_velocity_model(velocity_model, program=program, only_1d=alternative)
+    require_1d(model, program, alternative)
+    return model
+
+
+def _checked_1d(velocity_model, program: str, alternative: str) -> pd.DataFrame:
+    """The 1D model given to ``program`` as a table or a path, checked
+    (`check_layered_model()`); a 3D model is refused (`require_1d()`)."""
+    return check_layered_model(_read_1d(velocity_model, program, alternative))
 
 
 def _with_depth(layers: pd.DataFrame) -> pd.DataFrame:
@@ -831,12 +852,9 @@ def _layer_table(velocity_model, columns, *, program: str) -> pd.DataFrame:
     one, for a program that needs more than ``vp`` and ``vs``. The tops of
     the layers are ``depth`` or ``top``, and named as in ``columns`` in the
     result. The program checks the values."""
-    from seis.io import as_velocity_model
-
-    only_1d = "give a layered model"
-    model = as_velocity_model(velocity_model, program=program, only_1d=only_1d)
-    require_1d(model, program, only_1d)
-    model = _with_depth(_layers(model))
+    model = _with_depth(
+        _layers(_read_1d(velocity_model, program, "give a layered model"))
+    )
     if "top" in columns:
         model = model.rename(columns={"depth": "top"})
     missing = [c for c in columns if c not in model.columns]

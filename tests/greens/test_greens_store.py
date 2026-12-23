@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import importlib.util
+
 import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
 from greens_helpers import MEDIUM, small_store
 
+import seis
+import seis.io as sio
 from seis import greens
 
 
@@ -32,11 +36,10 @@ def _store(*blocks, **kw):
     return greens.Store(list(blocks), engine="test", **kw)
 
 
-def block_3d(station="XX.A.", **attrs):
+def block_3d(station="XX.A.", coords=None, **attrs):
     shape = (3, 2, 2, 2, 3, 5)
-    da = xr.DataArray(
+    return seis.Patch(
         np.zeros(shape, dtype=np.float32),
-        dims=greens.DIMS_3D,
         coords={
             "receiver_component": ["E", "N", "Z"],
             "source_component": ["Fx", "Fz"],
@@ -46,7 +49,9 @@ def block_3d(station="XX.A.", **attrs):
             "time": np.arange(5) * 0.1,
             "t0": (("source_z", "source_y", "source_x"), np.zeros((2, 2, 3))),
             "static": (greens.DIMS_3D[:-1], np.zeros(shape[:-1], dtype=np.float32)),
-        },
+        }
+        | (coords or {}),
+        dims=greens.DIMS_3D,
         attrs={
             "geometry": "3d",
             "lead": 0.0,
@@ -60,14 +65,22 @@ def block_3d(station="XX.A.", **attrs):
             **attrs,
         },
     )
-    return da
+
+
+def changed(block, data=None, dims=None, drop=(), attrs=None, **coords):
+    """A block with other parts."""
+    kept = {n: (block.coords.dim_map[n], c) for n, c in block.coords.items()}
+    kept = {n: c for n, c in (kept | coords).items() if n not in drop}
+    data = block.data if data is None else data
+    attrs = dict(block.attrs) if attrs is None else attrs
+    return seis.Patch(data, kept, dims or block.dims, attrs)
 
 
 def test_layered_block_layout():
     b = _block()
     assert b.dims == greens.LAYERED_DIMS
     assert b.dtype == np.float32
-    assert not b.values.flags.writeable
+    assert not b.data.flags.writeable
     assert b.attrs == {
         "geometry": "layered",
         "lead": 0.0,
@@ -75,7 +88,8 @@ def test_layered_block_layout():
         "quantity": "displacement",
         "source": "step",
     }
-    np.testing.assert_allclose(b["time"], [0.0, 0.1, 0.2, 0.30000000000000004])
+    np.testing.assert_allclose(b.get_array("time"), [0.0, 0.1, 0.2, 0.3])
+    assert b.get_coord("time").step == 0.1
 
 
 @pytest.mark.parametrize(
@@ -100,35 +114,31 @@ def test_bad_blocks(change, message):
 
 def test_block_structure_problems():
     b = _block()
-    with pytest.raises(ValueError, match="DataArray"):
-        _store(b.values)
+    with pytest.raises(ValueError, match=r"must be a seis\.Patch, not ndarray"):
+        _store(b.data)
     with pytest.raises(ValueError, match="geometry"):
-        _store(b.assign_attrs(geometry="flat"))
+        _store(b.update_attrs(geometry="flat"))
     with pytest.raises(ValueError, match="dims"):
-        _store(b.transpose("time", ...))
+        _store(b.transpose(*b.dims[::-1]))
     with pytest.raises(ValueError, match="no t0"):
-        _store(b.drop_vars("t0"))
+        _store(changed(b, drop=["t0"]))
     with pytest.raises(ValueError, match="static must have dims"):
-        _store(b.assign_coords(static=(greens.LAYERED_DIMS[:3], np.zeros((2, 1, 3)))))
+        _store(changed(b, static=(greens.LAYERED_DIMS[:3], np.zeros((2, 1, 3)))))
     with pytest.raises(ValueError, match="no quantity"):
-        _store(
-            b.drop_attrs().assign_attrs(
-                geometry="layered", lead=0.0, max_frequency=2.0, source="step"
-            )
-        )
+        _store(changed(b, attrs={k: v for k, v in b.attrs.items() if k != "quantity"}))
     with pytest.raises(ValueError, match="quantity must be"):
-        _store(b.assign_attrs(quantity="velocity"))
+        _store(b.update_attrs(quantity="velocity"))
     with pytest.raises(ValueError, match="source must be"):
-        _store(b.assign_attrs(source="impulse"))
+        _store(b.update_attrs(source="impulse"))
     with pytest.raises(ValueError, match="time is the lag"):
-        _store(b.assign_coords(time=b["time"] + 1))
+        _store(changed(b, time=("time", b.get_array("time") + 1)))
     with pytest.raises(ValueError, match="evenly"):
-        _store(b.assign_coords(time=[0.0, 0.1, 0.3, 0.4]))
+        _store(changed(b, time=("time", [0.0, 0.1, 0.3, 0.4])))
     with pytest.raises(ValueError, match="engine"):
         greens.Store([b], engine="")
     # float64 values are stored as float32.
-    s = _store(b.astype(np.float64))
-    assert s.blocks()[0].dtype == np.float32
+    s = _store(b.update(data=b.data.astype(np.float64)))
+    assert s[0].dtype == np.float32
 
 
 def test_3d_blocks_are_validated():
@@ -141,10 +151,10 @@ def test_3d_blocks_are_validated():
         _store(block_3d(""))
     with pytest.raises(ValueError, match="receiver_x"):
         _store(block_3d(receiver_x=float("nan")))
-    bad = block_3d().assign_coords(receiver_component=["E", "N", "X"])
+    bad = block_3d(coords={"receiver_component": ["E", "N", "X"]})
     with pytest.raises(ValueError, match="receiver_component"):
         _store(bad)
-    bad = block_3d().assign_coords(source_component=["Fx", "Mzx"])
+    bad = block_3d(coords={"source_component": ["Fx", "Mzx"]})
     with pytest.raises(ValueError, match="source_component"):
         _store(bad)
     with pytest.raises(ValueError, match="projection"):
@@ -174,7 +184,7 @@ def test_store_is_immutable():
     with pytest.raises(TypeError):
         s.manifest["engine"] = "x"
     with pytest.raises(ValueError):
-        s.blocks()[0].values[0, 0, 0, 0, 0] = 1.0
+        s[0].data[0, 0, 0, 0, 0] = 1.0
     assert "wholespace" in repr(s)
 
 
@@ -242,9 +252,9 @@ def test_select_ranges_and_boxes():
     s = small_store(distances=np.arange(0.0, 4001.0, 1000.0))
     assert len(s.select()) == 1
     sub = s.select(distance=(500.0, 2500.0), source_depth=(None, 3000.0))
-    (block,) = sub.blocks()
-    np.testing.assert_array_equal(block["distance"], [1000.0, 2000.0])
-    np.testing.assert_array_equal(block["source_depth"], [3000.0])
+    (block,) = sub
+    np.testing.assert_array_equal(block.get_array("distance"), [1000.0, 2000.0])
+    np.testing.assert_array_equal(block.get_array("source_depth"), [3000.0])
     assert sub.index.iloc[0]["distance_min"] == 1000.0
     assert sub.store_id != s.store_id
     assert len(s.select(distance=(5000.0, 6000.0))) == 0
@@ -255,7 +265,7 @@ def test_select_ranges_and_boxes():
         source_depth=(3000.0, 4000.0),
     )
     assert len(boxes) == 2
-    assert [b["distance"].values.tolist() for b in boxes.blocks()] == [
+    assert [b.get_array("distance").tolist() for b in boxes] == [
         [0.0, 1000.0],
         [3000.0, 4000.0],
     ]
@@ -271,6 +281,34 @@ def test_select_ranges_and_boxes():
         s.select(depth=(0, 1))
     with pytest.raises(TypeError, match="time cannot"):
         s.select(time=(0, 1))
+
+
+def test_a_grid_keeps_the_numbers_it_was_given(tmp_path):
+    """Also where they are no whole metres, and evenly spaced but for their
+    last digit."""
+    distances, depths = [0.0, 0.1, 0.2, 0.3], np.arange(5, 9) * 333.3
+    s = small_store(distances=distances, source_depths=depths, components=["ZEX"])
+    # (as before the blocks were patches)
+    assert s.store_id == "07300c760325ce4e0ff26cf3b2ab4c89"
+    stores = [s]
+    if importlib.util.find_spec("zarr"):
+        sio.write_greens(s, tmp_path / "s.zarr")
+        stores.append(sio.read_greens(tmp_path / "s.zarr"))
+    for store in stores:
+        assert store[0].get_array("distance").tolist() == distances
+        assert store[0].get_array("source_depth").tolist() == depths.tolist()
+        for d in distances:
+            [block] = store.select(distance=(d, d))
+            assert block.get_array("distance").tolist() == [d]
+            assert store[0].select(distance=(d, d)).shape[2] == 1
+        assert len(store.select(source_depth=np.column_stack([depths, depths]))) == 4
+        some = store.select(distance=(None, 0.2))
+        assert some[0].get_array("distance").tolist() == distances[:3]
+        assert some[0].get_array("source_depth").tolist() == depths.tolist()
+        assert len(some.select(distance=(0.2, 0.2))) == 1
+    assert s[0] == stores[-1][0] == seis.Patch.from_xarray(s.to_xarray())
+    # an axis that a start and a step give to the bit has a step
+    assert small_store()[0].get_coord("distance").step == 2000.0
 
 
 def test_select_attributes():
@@ -338,7 +376,7 @@ def test_to_xarray():
     assert da.sizes["distance"] == 4
     assert da.dtype == np.float32
     assert da.attrs["geometry"] == "layered"
-    assert a.to_xarray().identical(a.blocks()[0])
+    assert seis.Patch.from_xarray(a.to_xarray()) == a[0]
     with pytest.raises(ValueError, match="empty"):
         a.select(distance=(9e9, 9e9)).to_xarray()
     c = small_store(distances=[0.0, 1000.0], duration=2.0)
@@ -358,11 +396,11 @@ def test_check_finds_problems():
     greens.check(s)
     with pytest.raises(TypeError):
         greens.check(1)
-    b = s.blocks()[0]
-    bad = b.copy(data=np.where(b.values == 0, np.nan, b.values).astype(np.float32))
+    b = s[0]
+    bad = b.update(data=np.where(b.data == 0, np.float32(np.nan), b.data))
     with pytest.raises(ValueError, match="values must be finite"):
         greens.check(greens.Store([bad], engine="x"))
-    nan_t0 = b.assign_coords(t0=b["t0"] * np.nan)
+    nan_t0 = changed(b, t0=(b.dims[:3], b.get_array("t0") * np.nan))
     with pytest.raises(ValueError, match="t0 must be finite"):
         greens.check(greens.Store([nan_t0], engine="x"))
     parts = (s._handles, s._index, dict(s.manifest), s._model)
@@ -382,12 +420,12 @@ def test_check_finds_problems():
         with pytest.raises(ValueError, match=message):
             greens.check(bad_store)
     unstructured = greens.Store._from_parts(
-        [b.transpose("time", ...)], parts[1], parts[2], parts[3]
+        [b.transpose(*b.dims[::-1])], parts[1], parts[2], parts[3]
     )
     with pytest.raises(ValueError, match="dims"):
         greens.check(unstructured)
     wide = greens.Store._from_parts(
-        [b.astype(np.float64)], parts[1], parts[2], parts[3]
+        [b.update(data=b.data.astype(np.float64))], parts[1], parts[2], parts[3]
     )
     with pytest.raises(ValueError, match="float32"):
         greens.check(wide)

@@ -7,12 +7,12 @@ from __future__ import annotations
 import platform
 import sys
 import warnings
+from dataclasses import replace
 
 import numpy as np
 import obspy
 import pandas as pd
 import pytest
-import xarray as xr
 from obspy import UTCDateTime
 from obspy.core.event import Arrival, Catalog, Event, Origin, Pick, WaveformStreamID
 from obspy.signal.cross_correlation import correlate, correlate_template, xcorr_max
@@ -332,34 +332,27 @@ def test_trim_to_errors():
     assert len(wf.trim_to(obspy.Stream(), picks, pre=1, post=1)) == 0
     # A clustering: of this stream only, and without phase.
     z = st.select(channel="HHZ")
-    ds = wf.cluster(z)
+    clusters = wf.cluster(z)
     with pytest.raises(TypeError, match="phase applies to picks"):
-        wf.trim_to(z, ds, phase="P", pre=1, post=1)
+        wf.trim_to(z, clusters, phase="P", pre=1, post=1)
     with pytest.raises(
         ValueError, match="the waveforms have 3 traces but the clustering 1"
     ):
-        wf.trim_to(st, ds, pre=1, post=1)
+        wf.trim_to(st, clusters, pre=1, post=1)
     moved = obspy.Stream([restated(z[0], starttime=z[0].stats.starttime + 0.01)])
     with pytest.raises(ValueError, match=r"trace 0 is XX\.A\.\.HHZ starting"):
-        wf.trim_to(moved, ds, pre=1, post=1)
-    with pytest.raises(
-        ValueError, match=r"not a wf\.cluster Dataset: no reference_time"
+        wf.trim_to(moved, clusters, pre=1, post=1)
+    traces = clusters.traces
+    for changed, match in (
+        (traces.drop(columns="reference_time"), r"columns \['reference_time'\]"),
+        (traces.assign(reference_time=pd.NaT), "reference times that are not times"),
+        (traces.assign(time_shift=np.inf), "time shifts that are not finite"),
     ):
-        wf.trim_to(z, xr.Dataset(), pre=1, post=1)
-    flipped = ds.assign(reference_time=ds.reference_time.rename(trace="other"))
-    with pytest.raises(ValueError, match="reference_time not on the dimension trace"):
-        wf.trim_to(z, flipped, pre=1, post=1)
-    nat = ds.copy(deep=True)
-    nat["reference_time"].values[0] = np.datetime64("NaT", "ns")
-    with pytest.raises(ValueError, match="reference times that are not times"):
-        wf.trim_to(z, nat, pre=1, post=1)
-    inf = ds.copy(deep=True)
-    inf["time_shift"].values[0] = np.inf
-    with pytest.raises(ValueError, match="time shifts that are not finite"):
-        wf.trim_to(z, inf, pre=1, post=1)
+        with pytest.raises(ValueError, match=match):
+            wf.trim_to(z, replace(clusters, traces=changed), pre=1, post=1)
     resampled = restated(z, sampling_rate=50.0)
     with pytest.raises(ValueError, match=r"has 50\.0 Hz but the clustering 100\.0"):
-        wf.trim_to(resampled, ds, pre=1, post=1)
+        wf.trim_to(resampled, clusters, pre=1, post=1)
     # Duplicate ids: the start times keep the traces apart, in order.
     two = obspy.Stream([z[0], restated(z[0], starttime=z[0].stats.starttime + 1)])
     pair = wf.cluster(two)
@@ -387,57 +380,55 @@ def shifted_stream(arrivals, n=1000, noise=0.02, seed=0, starts=None, freq=5.0):
     )
 
 
-def test_the_dataset():
+def test_the_three_parts():
     st = shifted_stream([5.0, 5.13, 4.91, 5.05])
     st += trace(st[0].data, T0, station="S00")  # a duplicate, kept apart
-    ds = wf.cluster(st, max_lag=0.5, linkage="average", min_cc=0.6)
-    assert dict(ds.sizes) == {"trace": 5, "other": 5, "step": 4, "entry": 4}
-    assert list(ds.seed_id.values) == [tr.id for tr in st]
-    assert (ds.starttime.values == np.datetime64(T0.ns, "ns")).all()
-    assert list(ds.entry.values) == ["cluster_1", "cluster_2", "distance", "count"]
-    assert ds.attrs == {
+    clusters = wf.cluster(st, max_lag=0.5, linkage="average", min_cc=0.6)
+    assert isinstance(clusters, wf.Clusters)
+    traces, pairs, linkage = clusters.traces, clusters.pairs, clusters.linkage
+    assert list(traces) == [
+        "seed_id",
+        "starttime",
+        "patch",
+        "cluster",
+        "time_shift",
+        "stack_cc",
+        "reference_time",
+    ]
+    assert traces["seed_id"].tolist() == [tr.id for tr in st]
+    assert traces["seed_id"].dtype == "str"
+    assert (traces["starttime"] == np.datetime64(T0.ns, "ns")).all()
+    assert pairs.dims == ("trace", "other") and linkage.shape == (4, 4)
+    assert pairs.get_coord("lag").units == "s"
+    assert pairs.attrs == {
         "max_lag": 0.5,
         "linkage": "average",
         "min_cc": 0.6,
         "sampling_rate": RATE,
     }
-    np.testing.assert_array_equal(ds.cc.values, ds.cc.values.T)
-    np.testing.assert_array_equal(ds.lag.values, -ds.lag.values.T)
-    np.testing.assert_array_equal(np.diag(ds.cc.values), 1.0)
-    np.testing.assert_array_equal(np.diag(ds.status.values), 0)
-    assert ds.cc.sel(trace=0, other=4) == pytest.approx(1.0)
+    lag, status = (pairs.get_array(name) for name in ("lag", "status"))
+    np.testing.assert_array_equal(pairs.data, pairs.data.T)
+    np.testing.assert_array_equal(lag, -lag.T)
+    np.testing.assert_array_equal(np.diag(pairs.data), 1.0)
+    np.testing.assert_array_equal(np.diag(status), 0)
+    # A selection takes the lags of the pairs it takes.
+    pair = pairs.select(trace=(0, 0), other=(4, 4))
+    assert pair.data == pairs.data[0, 4] == pytest.approx(1.0)
+    assert pair.get_array("lag") == lag[0, 4] == pytest.approx(0.0, abs=1e-6)
     # The arrays form, in SciPy's condensed order.
     out = wf.cluster_arrays(
         [tr.data for tr in st], RATE, max_lag=0.5, linkage="average", min_cc=0.6
     )
     upper = np.triu_indices(5, 1)
-    np.testing.assert_array_equal(ds.lag.values[upper], out["lag"])
-    np.testing.assert_array_equal(ds.linkage.values, out["linkage"])
-    np.testing.assert_array_equal(ds.time_shift.values, out["shift"])
-    tree = dendrogram(ds.linkage.values, no_plot=True)
+    np.testing.assert_array_equal(lag[upper], out["lag"])
+    np.testing.assert_array_equal(linkage, out["linkage"])
+    np.testing.assert_array_equal(traces["time_shift"], out["shift"])
+    tree = dendrogram(linkage, no_plot=True)
     assert sorted(tree["leaves"]) == [0, 1, 2, 3, 4]
     # Times without a window count from the start: the reference is the
     # start time less the shift.
-    expected = T0.ns - np.round(ds.time_shift.values * 1e9).astype(np.int64)
-    np.testing.assert_array_equal(ds.reference_time.values.astype(np.int64), expected)
-
-
-def test_the_dataset_saves_to_netcdf(tmp_path):
-    """Events hours apart, nanosecond reference times: read back, the
-    Dataset cuts the same windows."""
-    pytest.importorskip("h5netcdf")
-    st, picks, _ = events_stream(n=4)
-    windows = wf.trim_to(st.select(channel="HHZ"), picks, pre=1.0, post=3.0)
-    ds = wf.cluster(windows, max_lag=0.2)
-    path = tmp_path / "clusters.nc"
-    ds.to_netcdf(path, engine="h5netcdf")
-    back = xr.load_dataset(path, engine="h5netcdf")
-    np.testing.assert_array_equal(back.reference_time.values, ds.reference_time.values)
-    np.testing.assert_array_equal(back.linkage.values, ds.linkage.values)
-    a = cut(windows, ds, pre=0.5, post=1.0)
-    b = cut(windows, back, pre=0.5, post=1.0)
-    assert [w.start for w in a] == [w.start for w in b]
-    assert [w.offset for w in a] == [w.offset for w in b]
+    expected = T0.ns - np.round(traces["time_shift"] * 1e9).astype(np.int64)
+    np.testing.assert_array_equal(traces["reference_time"].astype(np.int64), expected)
 
 
 @pytest.mark.parametrize("linkage", ["single", "complete", "average", "weighted"])
@@ -446,13 +437,13 @@ def test_cluster_then_trim_to_lines_the_windows_up(linkage):
     arrivals = 5.0 + rng.uniform(-0.3, 0.3, 12)
     starts = rng.uniform(-0.05, 0.05, 12)  # off the sample grid too
     st = shifted_stream(arrivals, starts=starts)
-    ds = wf.cluster(st, max_lag=0.8, linkage=linkage)
-    shift = ds.time_shift.values
+    clusters = wf.cluster(st, max_lag=0.8, linkage=linkage)
+    shift = clusters.traces.time_shift.to_numpy()
     assert np.ptp(arrivals + shift) < 2e-3
     assert abs(shift.mean()) < 1e-9
-    assert set(ds.cluster.values) == {0}
-    assert (ds.stack_cc.values > 0.95).all()
-    out = cut(st, ds, pre=-4.0, post=6.0)
+    assert set(clusters.traces.cluster) == {0}
+    assert (clusters.traces.stack_cc > 0.95).all()
+    out = cut(st, clusters, pre=-4.0, post=6.0)
     # Each true arrival is at one time of its window, less the offset.
     at = np.array(
         [
@@ -481,18 +472,16 @@ def test_picks_then_cluster_refines_the_reference_times():
     )
     z = st.select(channel="HHZ")
     windows = wf.trim_to(z, picks, pre=1.5, post=3.0)
-    ds = wf.cluster(windows, max_lag=0.3)
+    clusters = wf.cluster(windows, max_lag=0.3)
     at_picks = [Window(patch) for patch in windows]
     arrival = [truth[w.labels["event_id"]] for w in at_picks]
     on_picks = [w.reference_time - a for w, a in zip(at_picks, arrival, strict=True)]
-    refined = [
-        UTCDateTime(ns=int(r)) - a
-        for r, a in zip(ds.reference_time.values.astype(np.int64), arrival, strict=True)
-    ]
+    refined = clusters.traces.reference_time.astype(np.int64)
+    refined = [UTCDateTime(ns=r) - a for r, a in zip(refined, arrival, strict=True)]
     assert np.ptp(on_picks) > 0.02
     assert np.ptp(refined) < 2e-3
     # Cut again around them: the windows line up, and keep their true times.
-    final = cut(windows, ds, pre=0.5, post=1.0)
+    final = cut(windows, clusters, pre=0.5, post=1.0)
     errors = [
         (a - w.start) - (0.5 - w.offset) for w, a in zip(final, arrival, strict=True)
     ]
@@ -512,13 +501,14 @@ def test_min_cc_splits_clusters_and_lone_traces_keep_their_times():
     data += [-wavelet(t, 5.0 - 0.04 * k, freq=11.0) for k in range(3)]
     data.insert(3, 0.3 * rng.standard_normal(t.size))
     st = obspy.Stream([trace(x, station=f"S{k}") for k, x in enumerate(data)])
-    ds = wf.cluster(st, max_lag=0.5, min_cc=0.8)
-    assert list(ds.cluster.values) == [0, 0, 0, 1, 0, 2, 2, 2]
-    assert ds.time_shift.values[3] == 0.0 and np.isnan(ds.stack_cc.values[3])
-    assert ds.reference_time.values[3] == np.datetime64(T0.ns, "ns")
+    clusters = wf.cluster(st, max_lag=0.5, min_cc=0.8)
+    traces = clusters.traces
+    assert traces.cluster.tolist() == [0, 0, 0, 1, 0, 2, 2, 2]
+    assert traces.time_shift[3] == 0.0 and np.isnan(traces.stack_cc[3])
+    assert traces.reference_time[3] == np.datetime64(T0.ns, "ns")
     for c in (0, 2):
-        assert abs(ds.time_shift.values[ds.cluster.values == c].mean()) < 1e-9
-    out = cut(st, ds, pre=-3.0, post=3.0)
+        assert abs(traces.time_shift[traces.cluster == c].mean()) < 1e-9
+    out = cut(st, clusters, pre=-3.0, post=3.0)
     assert out[3].labels["cluster"] == 1 and out[3].reference_time == T0
     assert out[3].start == T0 + 3.0
 
@@ -536,9 +526,9 @@ def test_stack_cc_is_the_correlation_with_the_other_traces():
         t = np.arange(n) / RATE
         x = wavelet(t, at) + 0.1 * rng.standard_normal(n)
         st += trace(x, station=f"S{k}")
-    ds = wf.cluster(st, max_lag=0.3)
-    assert set(ds.cluster.values) == {0}
-    shifts = ds.time_shift.values
+    clusters = wf.cluster(st, max_lag=0.3)
+    assert set(clusters.traces.cluster) == {0}
+    shifts = clusters.traces.time_shift.to_numpy()
     # Each at its nearest sample, as the stack is built.
     offsets = np.round((shifts - shifts.min()) * RATE).astype(int)
     grid = np.full((4, offsets.max() + max(lengths)), np.nan)
@@ -550,7 +540,7 @@ def test_stack_cc_is_the_correlation_with_the_other_traces():
         here = ~np.isnan(grid[k]) & (np.sum(~np.isnan(others), axis=0) > 0)
         stack = np.nanmean(others[:, here], axis=0)
         expected = np.corrcoef(grid[k, here], stack)[0, 1]
-        assert ds.stack_cc.values[k] == pytest.approx(expected, abs=1e-9)
+        assert clusters.traces.stack_cc[k] == pytest.approx(expected, abs=1e-9)
         assert 0.3 < expected < 0.99
 
 
@@ -638,10 +628,11 @@ def labelled(stream, name, values):
 
 def test_cluster_edge_cases():
     empty = wf.cluster(obspy.Stream())
-    assert empty.sizes["trace"] == 0 and empty.linkage.shape == (0, 4)
-    assert np.isnan(empty.attrs["sampling_rate"])
+    assert empty.traces.empty and empty.traces["starttime"].dtype == "datetime64[ns]"
+    assert empty.pairs.shape == (0, 0) and empty.linkage.shape == (0, 4)
+    assert np.isnan(empty.pairs.attrs["sampling_rate"])
     one = wf.cluster(trace(np.arange(10.0)))
-    assert one.time_shift.values[0] == 0.0 and one.cluster.values[0] == 0
+    assert one.traces.time_shift[0] == 0.0 and one.traces.cluster[0] == 0
     # Traces count from their start times, wherever those are: these, a
     # minute apart, are compared.
     st = obspy.Stream(
@@ -652,19 +643,19 @@ def test_cluster_edge_cases():
             for k in range(3)
         ]
     )
-    assert (wf.cluster(st, max_lag=0.1).status.values == 0).all()
+    assert (wf.cluster(st, max_lag=0.1).pairs.get_array("status") == 0).all()
     # Windows count from their reference times: these, a minute apart from
     # their starts, never overlap within the search, so stay apart, not moved.
     origins = [
         np.array([(tr.stats.starttime - 60 * k).ns], dtype="datetime64[ns]")
         for k, tr in enumerate(st)
     ]
-    ds = wf.cluster(labelled(st, "reference_time", origins), max_lag=0.1)
-    assert list(ds.cluster.values) == [0, 1, 2]
-    assert (ds.time_shift.values == 0).all()
-    assert (ds.status.values[np.triu_indices(3, 1)] == 1).all()
+    clusters = wf.cluster(labelled(st, "reference_time", origins), max_lag=0.1)
+    assert clusters.traces.cluster.tolist() == [0, 1, 2]
+    assert (clusters.traces.time_shift == 0).all()
+    assert (clusters.pairs.get_array("status")[np.triu_indices(3, 1)] == 1).all()
     np.testing.assert_array_equal(
-        ds.reference_time.values.astype(np.int64),
+        clusters.traces.reference_time.astype(np.int64),
         [tr.stats.starttime.ns - 60 * k * 10**9 for k, tr in enumerate(st)],
     )
 
@@ -773,9 +764,9 @@ def test_pair_lags_have_the_sign_of_the_differential_times(shift):
     )
     assert measured["lag"][0] == pytest.approx(shift, abs=1e-4)
     assert pair["lag"][0] == pytest.approx(measured["lag"][0], abs=1e-4)
-    ds = wf.cluster(obspy.Stream([trace(a), trace(b, station="B")]), max_lag=0.3)
-    assert ds.lag.sel(trace=0, other=1) == pair["lag"][0]
-    assert ds.lag.sel(trace=1, other=0) == -pair["lag"][0]
+    clusters = wf.cluster(obspy.Stream([trace(a), trace(b, station="B")]), max_lag=0.3)
+    lag = clusters.pairs.get_array("lag")
+    assert lag.tolist() == [[0.0, pair["lag"][0]], [-pair["lag"][0], 0.0]]
 
 
 @pytest.mark.parametrize("swap", [False, True])

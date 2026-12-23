@@ -32,7 +32,7 @@
 //!   the fault.
 //!
 //! Vectors are north, east, down ([`seis_core::geom`]); tensors are in
-//! QuakeML's order `rr, tt, pp, rt, rp, tp` ([`seis_source::tensor`]), with
+//! QuakeML's order `rr, tt, pp, rt, rp, tp` ([`seis_core::tensor`]), with
 //! tension positive. Bootstrap samples run in parallel on the current rayon
 //! pool, each with a random stream of its own, so results do not depend on
 //! the number of threads.

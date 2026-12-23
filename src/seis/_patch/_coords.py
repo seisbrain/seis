@@ -300,6 +300,18 @@ def get_coord(
     return Coord._of(raw)
 
 
+def as_given(labels: np.ndarray) -> Coord:
+    """
+    The coordinate of numbers, which stay what they are. `get_coord` keeps
+    evenly spaced ones as their start and step, and its labels can then differ
+    from them in the last digit; here they have no step where they would.
+    """
+    even = get_coord(labels)
+    if np.array_equal(even.values, labels):
+        return even
+    return Coord._of(_bindings.Coord.as_given(labels))
+
+
 def _labels(data):
     """Labels as a numpy array of numbers or ``datetime64[ns]``, or as a
     list or an Arrow array of text."""

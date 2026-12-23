@@ -10,7 +10,6 @@ A patch can hold several stations and channels, one row each: where the records 
 
 ```{python}
 import numpy as np
-import obspy
 import seis
 
 rng = np.random.default_rng(0)
@@ -149,6 +148,8 @@ print(spectra.dims, spectra.shape)
 Each channel's response is found in the inventory by its codes, at the start of the patch.
 
 ```{python}
+import obspy
+
 recorded = seis.Patch.from_obspy(obspy.read())
 velocity = recorded.remove_response(
     obspy.read_inventory(), output="VEL", pre_filt=(0.05, 0.1, 30, 35)
@@ -288,6 +289,6 @@ print(seis.spool(stream))        # ObsPy objects and DASCore patches and spools
 print(seis.Patch.from_xarray(array) == patch)
 ```
 
-`patch.to_dascore()` and `spool.to_dascore()` give DASCore's objects over the same samples, for its plots and the rest of its processing; `seis.Patch.from_dascore(p)` and `seis.spool(p)` bring them back. They need `pip install "dascore>=1.0.0b1"`.
+`patch.to_xarray()` needs `pip install xarray`. `patch.to_dascore()` and `spool.to_dascore()` give DASCore's objects over the same samples, for its plots and the rest of its processing; `seis.Patch.from_dascore(p)` and `seis.spool(p)` bring them back. They need `pip install "dascore>=1.0.0b1"`.
 
 All parameters: the [API reference](../reference/index.qmd).

@@ -1,5 +1,5 @@
 """seis.source.spectra: windows, spectra of synthetic Brune pulses and
-the Dataset."""
+the patch."""
 
 from __future__ import annotations
 
@@ -8,10 +8,17 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
-import xarray as xr
 from obspy import Stream, Trace
 from shared import restated
-from source_helpers import FC, T_STAR, dataset, s_pick, s_spectra
+from source_helpers import (
+    FC,
+    T_STAR,
+    assert_same_spectra,
+    dataset,
+    labels,
+    s_pick,
+    s_spectra,
+)
 
 import seis
 from seis import source
@@ -30,19 +37,31 @@ def brune_displacement(f, m0_over_c, fc, t_star):
     return m0_over_c / (1 + (f / fc) ** 2) * np.exp(-np.pi * f * t_star)
 
 
-def test_dataset_layout():
+def test_layout():
     spec = s_spectra()
-    assert spec.attrs["phase"] == "S"
-    assert spec.signal.dims == ("spectrum", "frequency")
+    assert spec.attrs["phase"] == "S" and spec.attrs["data_units"] == "m s"
+    assert spec.dims == ("spectrum", "frequency")
     # Three components and one combined spectrum per station and event.
-    assert spec.sizes["spectrum"] == 2 * 8 * 4
-    combined = spec.where(spec.combined, drop=True)
-    assert set(combined.channel.values) == {"HHH"}
-    assert (spec.signal_end - spec.signal_start == np.timedelta64(5, "s")).all()
-    noise = spec.noise_end - spec.noise_start
-    assert (noise == np.timedelta64(5, "s")).all()
-    assert (spec.noise_end <= spec.signal_start).all()
-    f = spec.frequency.values
+    assert len(spec.data) == 2 * 8 * 4
+    combined = spec.select(combined=spec.get_array("combined"))
+    assert labels(combined, "channel").tolist() == ["HHH"] * 2 * 8
+    for name in ("noise", "weight"):
+        assert spec.coords.dim_map[name] == spec.dims
+        assert spec.get_array(name).shape == spec.shape
+        # (a selection cuts them too)
+        np.testing.assert_array_equal(
+            combined.get_array(name), spec.get_array(name)[spec.get_array("combined")]
+        )
+    assert spec.get_coord("noise").units == "m s"
+    assert spec.get_coord("frequency").units == "Hz"
+    start, end, noise_start, noise_end = (
+        spec.get_array(name)
+        for name in ("signal_start", "signal_end", "noise_start", "noise_end")
+    )
+    assert (end - start == np.timedelta64(5, "s")).all()
+    assert (noise_end - noise_start == np.timedelta64(5, "s")).all()
+    assert (noise_end <= start).all()
+    f = spec.get_array("frequency")
     np.testing.assert_allclose(np.diff(np.log10(f)), 0.04, rtol=1e-9)
     assert f[0] == pytest.approx(0.5) and f[-1] <= 30.0
 
@@ -53,15 +72,15 @@ def test_combined_spectrum_shape_follows_brune():
     spec = s_spectra()
     d = dataset()
     events = list(d.truth.event_id)
-    for k in np.flatnonzero(spec.combined.values):
-        e = events.index(str(spec.event_id.values[k]))
-        f = spec.frequency.values
+    f, snr, weights = (spec.get_array(k) for k in ("frequency", "snr", "weight"))
+    for k in np.flatnonzero(spec.get_array("combined")):
+        e = events.index(labels(spec, "event_id")[k])
         shape = brune_displacement(f, 1.0, FC[e], T_STAR)
-        ratio = spec.signal.values[k] / shape
+        ratio = spec.data[k] / shape
         band = (f >= 1.0) & (f <= 15.0)
         assert np.ptp(np.log10(ratio[band])) < 0.05
-        assert spec.snr.values[k] > 10
-        weight = spec.weight.values[k]
+        assert snr[k] > 10
+        weight = weights[k]
         assert np.nanmax(weight) == 1.0 and np.nanmin(weight) > 0
 
 
@@ -71,8 +90,8 @@ def test_p_windows_end_at_the_s_pick():
     assert spec.attrs["phase"] == "P"
     s = source.spectra(d.catalog, d.stream)
     # Same stations; P windows end at most at the S pick.
-    assert spec.sizes["spectrum"] == s.sizes["spectrum"]
-    assert (spec.signal_end.values <= s.pick_time.values).all()
+    assert len(spec.data) == len(s.data)
+    assert (spec.get_array("signal_end") <= s.get_array("pick_time")).all()
 
 
 def test_windows():
@@ -127,7 +146,7 @@ def test_missing_and_short_traces_warn():
         pytest.warns(SpectrumSkippedWarning, match="S002") as skipped,
     ):
         spec = source.spectra(d.catalog, st)
-    assert not {"S000", "S001", "S002"} & set(spec.station.values)
+    assert not {"S000", "S001", "S002"} & set(labels(spec, "station"))
     texts = [str(w.message) for w in (*missing, *skipped)]
     assert not any("S002" in t and "record" in t for t in texts)
     assert not any("S001" in t and "window" in t for t in texts)
@@ -145,11 +164,11 @@ def test_gappy_traces_are_split_and_the_covering_segment_used():
         spec = source.spectra(cat, st)
     # One spectrum per channel and the combined one: the early segment is
     # not used.
-    assert spec.sizes["spectrum"] == 4
+    assert len(spec.data) == 4
     masked = d.stream.select(station="S002").copy().merge()
     masked += masked.select(channel="HHN")[0].copy()
     with pytest.warns(MissingWaveformWarning):
-        assert source.spectra(cat, masked.merge(method=1)).sizes["spectrum"] == 4
+        assert len(source.spectra(cat, masked.merge(method=1)).data) == 4
 
 
 def test_single_trace_input():
@@ -158,7 +177,7 @@ def test_single_trace_input():
     with pytest.warns(MissingWaveformWarning, match=r"S000, .*XX\.S003\.\.HHE \(") as w:
         spec = source.spectra(d.catalog, tr)
     assert {x.category for x in w} == {MissingWaveformWarning}
-    assert set(spec.channel.values) == {"HHE", "HHH"}
+    assert set(labels(spec, "channel")) == {"HHE", "HHH"}
 
 
 @pytest.mark.parametrize(
@@ -191,7 +210,7 @@ def test_events_without_origin_are_skipped():
     tables = tables.replace(origins=tables.origins.iloc[1:])
     with pytest.warns(EventSkippedWarning):
         spec = source.spectra(tables, d.stream)
-    assert len(set(spec.event_id.values)) == 1
+    assert len(set(labels(spec, "event_id"))) == 1
 
 
 def test_stations_without_a_pick_of_the_phase_have_no_spectrum():
@@ -200,7 +219,9 @@ def test_stations_without_a_pick_of_the_phase_have_no_spectrum():
     picks = tables.picks[tables.picks.phase_hint == "P"]
     tables = tables.replace(picks=picks)
     spec = source.spectra(tables, d.stream)
-    assert spec.sizes["spectrum"] == 0 and spec.sizes["frequency"] > 0
+    assert spec.shape[0] == 0 and spec.shape[1] > 0
+    fits = source.fit_spectra(d.catalog, d.inventory, d.model, spec)
+    assert fits.empty and {"station", "mw"} <= set(fits)
 
 
 def _clipped(
@@ -447,15 +468,15 @@ def test_quiet_window_troughs_are_not_flat_tops():
         ]
         return source.spectra(d.catalog, Stream(traces))
 
-    every = s_spectra().sizes["spectrum"]
+    every = len(s_spectra().data)
     for data in (masked, np.where(np.arange(len(gap)) == n, np.nan, gap)):
         with warnings.catch_warnings():
             warnings.simplefilter("error", ClippedWarning)
-            assert spectra_with(data).sizes["spectrum"] == every
+            assert len(spectra_with(data).data) == every
     # without the loud part, the troughs are at the record's extreme: the
     # instrument's spectra of that event are left out
     with pytest.warns(ClippedWarning, match="event/0:XX.S001..HHZ"):
-        assert spectra_with(quiet).sizes["spectrum"] < every
+        assert len(spectra_with(quiet).data) < every
     # a channel without a finite sample has no extremes, and no window
     dead = np.full(n, np.nan)
     with warnings.catch_warnings():
@@ -598,22 +619,17 @@ def test_spectra_leave_out_clipped_instruments():
         "4 record(s) flat-topped (at least 10 samples at or near their largest or "
         "smallest value: clipped?) left out with their instrument's other channels: "
     )
-    assert "S001" not in spec.station.values
-    assert set(spec.station.values) == set(s_spectra().station.values) - {"S001"}
-    # the combined spectra of the others are unchanged
-    combined = s_spectra().where(
-        s_spectra().combined & (s_spectra().station != "S001"), drop=True
-    )
-    np.testing.assert_array_equal(
-        spec.where(spec.combined, drop=True).signal.values, combined.signal.values
-    )
+    station = labels(s_spectra(), "station")
+    assert set(labels(spec, "station")) == set(station) - {"S001"}
+    # the spectra of the others are unchanged
+    np.testing.assert_array_equal(spec.data, s_spectra().data[station != "S001"])
     kept = source.spectra(d.catalog, st, clip_samples=0)
-    assert "S001" in kept.station.values
+    assert "S001" in labels(kept, "station")
     # one clipped component leaves out the whole instrument
     one = _clipped(d.stream, "S001", channels="N")
     with pytest.warns(ClippedWarning, match="S001"):
         spec = source.spectra(d.catalog, one)
-    assert "S001" not in spec.station.values
+    assert "S001" not in labels(spec, "station")
 
 
 def test_wood_anderson_leaves_out_clipped_traces():
@@ -651,8 +667,8 @@ def test_picks_without_a_phase_hint_take_their_arrival_phase():
         for p in event.picks:
             p.phase_hint = ""
     ours = source.spectra(bare, d.stream)
-    assert int(ours.combined.sum()) > 0
-    xr.testing.assert_identical(ours, source.spectra(d.catalog, d.stream))
+    assert ours.get_array("combined").any()
+    assert_same_spectra(ours, source.spectra(d.catalog, d.stream))
 
 
 def test_clipping_reads_the_window_the_spectrum_uses():

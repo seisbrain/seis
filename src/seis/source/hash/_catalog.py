@@ -9,13 +9,13 @@ event tables are all accepted.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
-import seis.io as sio
+from seis._patch import Spool
 from seis._seis import common
 from seis.core import _warn
 from seis.core import tables as T
@@ -32,7 +32,7 @@ from seis.core.select import (
     usable_origins,
 )
 from seis.core.stations import StationsLike
-from seis.core.velocity import check_layered_model, require_1d
+from seis.core.velocity import _checked_1d
 from seis.warnings import MissingRayWarning, MissingStationWarning, RatioSkippedWarning
 
 PROGRAM = "hash"
@@ -46,22 +46,22 @@ THREE_D_ALTERNATIVE = (
 )
 
 
-def velocity_model(model) -> pd.DataFrame:
-    """A 1D velocity model (a table, or a path read with
-    `seis.io.as_velocity_model()`), checked; 3D models refused."""
-    model = sio.as_velocity_model(model, program="HASH", only_1d=THREE_D_ALTERNATIVE)
-    require_1d(model, "HASH", THREE_D_ALTERNATIVE)
-    return check_layered_model(model)
+def checked_model(model) -> pd.DataFrame:
+    """A 1D velocity model, a table or a path, checked; 3D models are
+    refused."""
+    return _checked_1d(model, "HASH", THREE_D_ALTERNATIVE)
 
 
 def models(velocity_models) -> list[pd.DataFrame]:
     """The checked 1D velocity models as a list (empty for None); a model is
-    a table or a path (`velocity_model()`)."""
+    a table or a path (`checked_model()`)."""
     if velocity_models is None:
         return []
-    if isinstance(velocity_models, pd.DataFrame | xr.Dataset | str | os.PathLike):
+    # (a mapping of columns is no list of models: refused below)
+    one = pd.DataFrame | Spool | Mapping | str | os.PathLike
+    if isinstance(velocity_models, one):
         velocity_models = [velocity_models]
-    out = [velocity_model(model) for model in velocity_models]
+    out = [checked_model(model) for model in velocity_models]
     if not out:
         raise ValueError("give at least one velocity model")
     return out

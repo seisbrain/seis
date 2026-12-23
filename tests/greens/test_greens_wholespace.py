@@ -35,10 +35,10 @@ def _zne(ned: np.ndarray) -> np.ndarray:
 
 def _node_rows(store, n=6):
     """Random rows near the nodes of a store, the nodes they snap to."""
-    sd = RNG.choice(store.blocks()[0]["source_depth"].values, n)
-    d = RNG.choice(store.blocks()[0]["distance"].values, n)
+    sd = RNG.choice(store[0].get_array("source_depth"), n)
+    d = RNG.choice(store[0].get_array("distance"), n)
     jitter = RNG.uniform(-200, 200, n)
-    top = store.blocks()[0]["distance"].values[-1]
+    top = store[0].get_array("distance")[-1]
     return sd, np.clip(d + jitter, 0, top), d, RNG.uniform(0, 360, n)
 
 
@@ -361,7 +361,7 @@ def test_basis_seismograms_combine_to_seismograms():
         g = greens.basis_seismograms(store, src, sta, components="ZRT")
         st = greens.seismograms(store, src, sta, components="ZRT")
     assert g.dims == ("station", "component", "element", "time")
-    assert list(g["element"].values) == [
+    assert g.get_array("element").to_pylist() == [
         "Mrr",
         "Mtt",
         "Mpp",
@@ -373,11 +373,11 @@ def test_basis_seismograms_combine_to_seismograms():
         "Fz",
     ]
     m = np.concatenate([mt, [1e9, 2e9, 3e9]])
-    syn = (g * g["element"].copy(data=m)).sum("element")
+    syn = np.einsum("scet,e->sct", g.data, m)
     for i in range(2):
-        start = t + float(g["t0"][i])
+        start = t + float(g.get_array("t0")[i])
         assert st[i].get_array("time")[0] == np.datetime64(start.ns, "ns")
-        for x, y in zip(syn[i].values, st[i].data, strict=True):
+        for x, y in zip(syn[i], st[i].data, strict=True):
             np.testing.assert_allclose(x[: len(y)], y, atol=1e-9 * np.abs(y).max())
     one = greens.basis_seismograms(
         store, (0.0, 0.0, 3000.0), sta, elements=["Mrr"], interpolation="nearest"
@@ -389,15 +389,13 @@ def test_basis_seismograms_combine_to_seismograms():
 def test_point_traces_are_the_stored_traces():
     store = small_store()
     at = store.traces(source_depth=3900.0, distance=2100.0)
-    block = store.blocks()[0].sel(
-        source_depth=4000.0, distance=2000.0, receiver_depth=0.0
-    )
+    block = store[0].select(source_depth=(4000.0, 4000.0), distance=(2000.0, 2000.0))
     assert at.dims == ("channel", "time")
-    assert at.get_array("channel").to_pylist() == list(block["component"].values)
-    np.testing.assert_array_equal(at.data, block.values)
+    assert at.get_array("channel") == block.get_array("component")
+    np.testing.assert_array_equal(at.data, block.data[0, 0, 0])
     zss = at.select(channel="ZSS")
-    np.testing.assert_array_equal(zss.data[0], block.sel(component="ZSS").values)
-    start = obspy.UTCDateTime(0) + float(block["t0"])
+    np.testing.assert_array_equal(zss.data, block.select(component="ZSS").data[0, 0, 0])
+    start = obspy.UTCDateTime(0) + block.get_array("t0").item()
     assert at.get_array("time")[0] == np.datetime64(start.ns, "ns")
     lin = store.traces(
         source_depth=3500.0, distance=2000.0, interpolation="linear", sampling_rate=25.0

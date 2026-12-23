@@ -119,6 +119,14 @@ impl PyCoord {
         Ok(coord.into())
     }
 
+    /// The coordinate of these labels as they are: `make` holds evenly spaced
+    /// ones as a grid, whose labels can differ from them by rounding.
+    #[staticmethod]
+    fn as_given(labels: &Bound<'_, PyUntypedArray>) -> PyResult<PyCoord> {
+        let labels = values::labels_in(labels)?;
+        Ok(engine::as_given(labels).map_err(raised)?.into())
+    }
+
     /// The coordinate of these text labels.
     #[staticmethod]
     fn text(labels: &Bound<'_, PyAny>) -> PyResult<PyCoord> {

@@ -9,6 +9,8 @@ never crash; valid content perturbed in what the source layer normalizes
 from __future__ import annotations
 
 import io
+import tempfile
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -28,7 +30,6 @@ from shared import layers_dataset
 import seis.io as sio
 from seis.core.stations import channel_table
 from seis.io import _registry, _source, table
-from seis.io import xarray as axr
 
 READERS = {
     "stations": sio.read_stations,
@@ -55,7 +56,10 @@ def _valid_files() -> list[bytes]:
     out.append(buf.getvalue())
     out.append(model_1d().to_csv(index=False).encode())
     out.append(bytes(layers_dataset(model_1d()).to_netcdf(engine="scipy")))
-    out.append(bytes(model_3d().to_netcdf(engine="scipy")))
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "model.nc"
+        sio.write_velocity_model(model_3d(), path, engine="scipy")
+        out.append(path.read_bytes())
     return out
 
 
@@ -246,4 +250,4 @@ def test_netcdf_garbage_raises_value_error():
         if data.startswith(b"\x89HDF") and not HAS_HDF5:
             continue
         with pytest.raises(ValueError, match="not a readable"):
-            axr.read_netcdf(data)
+            sio.read_grid(data, "netcdf")

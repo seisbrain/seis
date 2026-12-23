@@ -32,8 +32,11 @@ from obspy import UTCDateTime
 from obspy.core import event as ev
 from obspy.core.event import Catalog
 
-from seis import examples
+from seis import Spool, examples
 from seis.core import _lanes
+from seis.core.grid import geometry
+from seis.core.tables import to_catalog
+from seis.core.times import to_utcdatetimes
 from seis.test.reference._programs import PROGRAMS, available_programs
 from seis.test.reference.pyocto import VERSION as PYOCTO_VERSION
 
@@ -61,7 +64,7 @@ def env_flag(name: str) -> bool:
     """
     Whether the environment switch ``name`` (``SEIS_SLOW_TESTS``,
     ``SEIS_GOLDEN_EXACT``, ...) is on. One rule for every switch, the same
-    as ``seis_core::env::flag`` in Rust: off when unset, empty, ``0``,
+    as ``seis_testsupport::env::flag`` in Rust: off when unset, empty, ``0``,
     ``false``, ``no`` or ``off``; on for ``1``, ``true``, ``yes`` or ``on``
     (case-insensitive, surrounding ASCII whitespace ignored); any other value
     raises ``ValueError``, so a misspelled switch cannot silently skip.
@@ -335,9 +338,32 @@ def restated(traces, **changes):
     return out
 
 
+def of_obspy(example):
+    """An example of `seis.examples` with its catalog (frozen), stations and
+    true times as ObsPy's objects, for the tests of what the programs make of
+    those."""
+    example.catalog = to_catalog(example.catalog)
+    example.inventory = example.inventory.to_obspy()
+    if "time" in example.truth:
+        times = to_utcdatetimes(example.truth["time"])
+        example.truth = example.truth.assign(time=times)
+    return example
+
+
+def load(name: str = "synthetic"):
+    """`of_obspy()` of `seis.examples.load()`."""
+    return of_obspy(examples.load(name))
+
+
+def make_synthetic(*args, **kwargs):
+    """`of_obspy()` of `seis.examples.make_synthetic()`."""
+    return of_obspy(examples.make_synthetic(*args, **kwargs))
+
+
 def source_example(*args, **kwargs):
-    """`seis.examples.make_source()`, with its records as a ``stream`` too."""
-    data = examples.make_source(*args, **kwargs)
+    """`of_obspy()` of `seis.examples.make_source()`, with its records as a
+    ``stream`` too."""
+    data = of_obspy(examples.make_source(*args, **kwargs))
     data.stream = data.waveforms.to_obspy()
     return data
 
@@ -766,6 +792,38 @@ def assert_same_layers(got: pd.DataFrame, want: pd.DataFrame) -> None:
     """Two 1D velocity models are equal to the last bit, and their names."""
     pd.testing.assert_frame_equal(got, want, check_exact=True)
     assert got.attrs == want.attrs
+
+
+def by_station(grids: Spool) -> dict[tuple[str, str], Spool]:
+    """The travel-time grid, and its angles if any, of each station and phase."""
+    keys = dict.fromkeys((g.attrs["station"], g.attrs["phase"]) for g in grids)
+    return {(s, p): grids.select(station=s, phase=p) for s, p in keys}
+
+
+def assert_same_grids(got, want) -> None:
+    """Grids of the same nodes and attrs, and of the same values to the bit."""
+    for grid, other in zip(got, want, strict=True):
+        assert grid.attrs == other.attrs and geometry(grid) == geometry(other)
+        assert grid.dtype == other.dtype and grid.data.tobytes() == other.data.tobytes()
+
+
+def assert_mapped(array: np.ndarray, mapped: bool = True) -> None:
+    """The memory of a read-only array is that of a file, or is not. Only
+    Linux tells: elsewhere this passes."""
+    assert not array.flags.writeable
+    if sys.platform != "linux":
+        return
+    address = array.__array_interface__["data"][0]
+    for line in Path("/proc/self/maps").read_text().splitlines():
+        first, last = (int(n, 16) for n in line.split()[0].split("-"))
+        if first <= address < last:
+            assert line.rstrip().endswith(".buf") == mapped, line
+
+
+def node_grid(table: pd.DataFrame, phase: str, column: str = "time") -> pd.DataFrame:
+    """A column of a phase of a travel-time table, distances by depths."""
+    rows = table[table["phase"] == phase]
+    return rows.pivot(index="distance", columns="depth", values=column)
 
 
 def layers_dataset(model: pd.DataFrame) -> xr.Dataset:

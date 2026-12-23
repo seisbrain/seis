@@ -8,6 +8,7 @@ fitted from 0.6 to 30 Hz."""
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 
 import seis.test.reference.source as reference
 from seis import examples, source
@@ -42,14 +43,14 @@ def setup(case, size):
     with its signal and noise windows, each copy with its own noise."""
     d = examples.make_source(n_events=1, n_stations=8, mw=3.0, fc=5.0)
     spec = source.spectra(d.catalog, d.waveforms)
-    k = int(np.flatnonzero(~spec.combined.values & (spec.channel.values == "HHN"))[0])
-    (patch,) = d.waveforms.select(
-        station=str(spec.station.values[k]), channel=str(spec.channel.values[k])
-    )
+    names = ("station", "channel", "signal_start", "noise_start")
+    windows = pd.DataFrame({k: np.asarray(spec.get_array(k)) for k in names})
+    window = windows[windows["channel"] == "HHN"].iloc[0]
+    (patch,) = d.waveforms.select(station=window["station"], channel="HHN")
     start = patch.get_array("time")[0]
     step = np.timedelta64(10, "ms")
-    first = round((spec.signal_start.values[k] - start) / step)
-    noise = round((spec.noise_start.values[k] - start) / step)
+    first = round((window["signal_start"] - start) / step)
+    noise = round((window["noise_start"] - start) / step)
     x = patch.data[0]
     rng = np.random.default_rng(0)
     scale = np.std(x[noise : noise + N])

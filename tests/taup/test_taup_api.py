@@ -11,7 +11,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
-from shared import layers_dataset
+from shared import layers_dataset, node_grid
 
 import seis.io as sio
 from seis import core, taup
@@ -408,25 +408,24 @@ def test_travel_time_table():
     t = taup.travel_time_table(
         CRUST, grid_spacing=5000.0, max_distance=100000.0, max_depth=30000.0
     )
-    assert t.time.dims == ("phase", "distance", "depth")
-    assert t.phase.values.tolist() == ["P", "S"]
-    assert t.distance.values[-1] == 100000.0 and t.depth.values[-1] == 30000.0
+    values = ["time", "ray_parameter", "takeoff_angle", "incidence_angle"]
+    assert t.columns.tolist() == ["phase", "depth", "distance", *values]
+    # phase by phase and depth by depth over the distances
+    nodes = pd.MultiIndex.from_product(
+        [["P", "S"], np.arange(7) * 5000.0, np.arange(21) * 5000.0]
+    )
+    assert pd.MultiIndex.from_frame(t[["phase", "depth", "distance"]]).equals(nodes)
+    assert t["phase"].dtype == "str" and t.index.equals(pd.RangeIndex(len(nodes)))
     assert t.attrs == {"model": "seis", "spacing": 5000.0, "receiver_depth": 0.0}
-    assert set(t.data_vars) == {
-        "time",
-        "ray_parameter",
-        "takeoff_angle",
-        "incidence_angle",
-    }
     # the first of the P phases at one node, from the arrays
     r = taup.travel_times_arrays(10000.0, 50000.0, phases="ttp", velocity_model=CRUST)
     k = np.argmin(r["time"])
-    node = t.sel(phase="P", distance=50000.0, depth=10000.0)
-    assert node.time.item() == r["time"][k]
-    assert node.ray_parameter.item() == r["ray_parameter"][k]
-    assert node.takeoff_angle.item() == r["takeoff_angle"][k]
-    assert node.incidence_angle.item() == r["incidence_angle"][k]
-    assert t.time.sel(phase="P", distance=0.0, depth=0.0).item() == 0.0
+    [node] = t.query("phase == 'P' and distance == 50000 and depth == 10000").to_dict(
+        "records"
+    )
+    for name in values:
+        assert node[name] == r[name][k], name
+    assert node_grid(t, "P").loc[0.0, 0.0] == 0.0
 
 
 def test_travel_time_table_phase_lists():
@@ -437,9 +436,10 @@ def test_travel_time_table_phase_lists():
         max_distance=300000.0,
         max_depth=10000.0,
     )
-    assert t.phase.values.tolist() == ["Pg", "first"]
-    pg, first = t.time.sel(phase="Pg"), t.time.sel(phase="first")
-    assert bool(((first <= pg) | pg.isnull()).all()) and bool(first.notnull().all())
+    assert t["phase"].unique().tolist() == ["Pg", "first"]
+    pg, first = (node_grid(t, p).to_numpy() for p in ("Pg", "first"))
+    assert np.isnan(pg).any() and np.isfinite(first).all()
+    assert ((first <= pg) | np.isnan(pg)).all()
     with pytest.raises(ValueError, match="grid_phases is a mapping"):
         taup.travel_time_table(grid_phases=["P"])
     with pytest.raises(ValueError, match="labels"):
@@ -457,7 +457,7 @@ def test_table_feeds_octo():
         CRUST, grid_spacing=2000.0, max_distance=60000.0, max_depth=20000.0
     )
     table = octo.TravelTimeTable.from_times(
-        t.time.sel(phase="P").values, t.time.sel(phase="S").values, 2000.0
+        node_grid(t, "P").to_numpy(), node_grid(t, "S").to_numpy(), 2000.0
     )
     assert "nx=31" in repr(table) and "nz=11" in repr(table)
 
@@ -470,19 +470,18 @@ def test_grids(synthetic):
         max_distance=150000.0,
         max_depth=30000.0,
     )
-    labels = {k[0] for k in grids}
-    assert {k[1] for k in grids} == {"P", "S"}
-    g = grids[next(iter(labels)), "P"]
+    assert {g.attrs["phase"] for g in grids} == {"P", "S"}
+    a, b = grids.select(phase="P")[:2]
+    g = a
     assert g.attrs["grid_type"] == "TIME2D" and g.attrs["phase"] == "P"
     assert g.dims == ("distance", "depth")
     core.grid.check_grid(g)
     t = taup.travel_time_table(
         CRUST, grid_spacing=2000.0, max_distance=150000.0, max_depth=30000.0
     )
-    np.testing.assert_array_equal(g.values, t.time.sel(phase="P").values)
+    np.testing.assert_array_equal(g.data, node_grid(t, "P"))
     # stations at one depth share the read-only values
-    a, b = (grids[k, "P"] for k in sorted(labels)[:2])
-    assert np.shares_memory(a.values, b.values) and not a.values.flags.writeable
+    assert np.shares_memory(a.data, b.data) and not a.data.flags.writeable
 
 
 def test_grids_locate_with_nonlinloc(synthetic):
@@ -528,26 +527,32 @@ def test_grids_keep_station_elevations(synthetic):
     kw = {"grid_spacing": 1000.0, "max_distance": 30000.0, "max_depth": 10000.0}
 
     def pick(grids, station):
-        return next(g for (label, ph), g in grids.items() if f"_{station}_" in label)
+        return grids.select(station=f"*_{station}_*", phase="P")[0]
+
+    def at(grid, **node):
+        [value] = grid.select(**{k: (v, v) for k, v in node.items()}).data.ravel()
+        return value
 
     grids = taup.travel_time_grids(chans, CRUST, **kw)
     up, low = pick(grids, high), pick(grids, chans["station"].iloc[-1])
-    assert up.depth.values[0] == -2000.0 and up.depth.values[-1] >= 10000.0
+    depth = up.get_array("depth")
+    assert depth[0] == -2000.0 and depth[-1] >= 10000.0
     assert up.attrs["source"][2] == -2000.0
-    assert math.copysign(1.0, low.depth.values[0]) == 1.0 == low.depth.values[1] / 1e3
+    depth = low.get_array("depth")
+    assert math.copysign(1.0, depth[0]) == 1.0 == depth[1] / 1e3
     table = taup.travel_time_table(CRUST, **{**kw, "max_depth": 12000.0})
-    want = table.time.sel(phase="P", distance=10000.0, depth=7000.0).item()
-    assert up.sel(distance=10000.0, depth=5000.0).item() == want
+    want = node_grid(table, "P").loc[10000.0, 7000.0]
+    assert at(up, distance=10000.0, depth=5000.0) == want
     # a common datum: every grid from -datum, the receivers buried below it
     grids = taup.travel_time_grids(chans, CRUST, datum=2500.0, **kw)
     up, low = pick(grids, high), pick(grids, chans["station"].iloc[-1])
-    assert up.depth.values[0] == low.depth.values[0] == -2500.0
+    assert [g.get_coord("depth").min() for g in (up, low)] == [-2500.0] * 2
     assert (up.attrs["source"][2], low.attrs["source"][2]) == (-2000.0, 0.0)
     table = taup.travel_time_table(
         CRUST, **{**kw, "max_depth": 13000.0}, receiver_depth=500.0
     )
-    want = table.time.sel(phase="P", distance=10000.0, depth=7000.0).item()
-    assert up.sel(distance=10000.0, depth=4500.0).item() == want
+    want = node_grid(table, "P").loc[10000.0, 7000.0]
+    assert at(up, distance=10000.0, depth=4500.0) == want
     with pytest.raises(ValueError, match="higher datum"):
         taup.travel_time_grids(chans, CRUST, datum=1000.0, **kw)
     # only each label's first channel is placed: a later one above the datum
@@ -568,7 +573,7 @@ def test_grids_keep_station_elevations(synthetic):
         with pytest.raises(ValueError, match=r"max_depth .* is above the model's top"):
             taup.travel_time_grids(stations, CRUST, **{**kw, "max_depth": 2000.0})
     grids = taup.travel_time_grids(deep, CRUST, **kw)
-    assert next(iter(grids.values())).depth.values[0] == 3000.0
+    assert grids[0].get_coord("depth").min() == 3000.0
 
 
 def test_phase_names_must_end_at_the_receiver():
@@ -596,7 +601,7 @@ def test_small_planets_and_the_antipode(tmp_path, synthetic):
         taup.travel_time_table(crust)
     layered = sio.read_velocity_model(crust, gradient_step=1000.0)
     t = taup.travel_time_table(layered, max_distance=300000.0, max_depth=10000.0)
-    assert t.time.sel(phase="P", distance=300000.0, depth=0.0).item() > 40.0
+    assert node_grid(t, "P").loc[300000.0, 0.0] > 40.0
     profile = taup.io.read_nd(crust)
     profile.attrs["radius"] = 1.0
     with pytest.raises(ValueError, match="radius attr"):
@@ -713,16 +718,15 @@ def test_tables_of_a_deeper_receiver():
     table = taup.travel_time_table(
         max_distance=3000.0, max_depth=3000.0, receiver_depth=1000.0
     )
-    assert np.isfinite(table.time.values).all()
-    p = table.time.sel(phase="P", distance=0.0, depth=0.0).item()
-    assert p == pytest.approx(1.0 / 5.8, rel=1e-6)
+    assert np.isfinite(table["time"]).all()
+    assert node_grid(table, "P").loc[0.0, 0.0] == pytest.approx(1.0 / 5.8, rel=1e-6)
     up = taup.travel_time_table(max_distance=3000.0, max_depth=3000.0)
+    down, up = table.query("depth == 0"), up.query("depth == 1000")
+    assert len(down) == len(up) == 8
     for name in ("time", "ray_parameter"):
-        assert table[name].sel(depth=0.0).values == pytest.approx(
-            up[name].sel(depth=1000.0).values, rel=1e-9
-        )
-    assert table.takeoff_angle.sel(depth=0.0).values == pytest.approx(
-        up.incidence_angle.sel(depth=1000.0).values, abs=1e-9
+        assert down[name].to_numpy() == pytest.approx(up[name].to_numpy(), rel=1e-9)
+    assert down["takeoff_angle"].to_numpy() == pytest.approx(
+        up["incidence_angle"].to_numpy(), abs=1e-9
     )
 
 
@@ -734,7 +738,7 @@ def test_tables_warn_skipped_phases_once(synthetic):
             max_depth=2000.0,
         )
     assert len([w for w in record if w.category is PhaseSkippedWarning]) == 1
-    assert np.isfinite(table.time.values).all()
+    assert np.isfinite(table["time"]).all()
     with pytest.warns(PhaseSkippedWarning) as record:
         taup.travel_time_grids(
             synthetic.inventory,
@@ -811,10 +815,8 @@ def test_results_are_read_only():
     p = taup.io.read_nd(_bundled("prem.nd"))
     assert not p.vp.values.flags.writeable and not p.depth.values.flags.writeable
     t = taup.travel_time_table(max_distance=2000.0, max_depth=2000.0)
-    for name in t.data_vars:
+    for name in t.columns.drop("phase"):
         assert not t[name].values.flags.writeable
-    with pytest.raises(ValueError):
-        t.time.values[0, 0, 0] = 1.0
 
 
 def test_limits_and_defaults():

@@ -149,29 +149,20 @@ def test_obspy_dense_first_arrivals():
     table = taup.travel_time_table(
         grid_spacing=step, max_distance=55 * step, max_depth=700000.0
     )
-    depths = table.depth.values
-    assert len(depths) == 3 and depths[1] > 0  # (0, 361 and 723 km)
-    compared = 0
-    for p, group in (("P", "ttp"), ("S", "tts")):
-        t = table.sel(phase=p)
-        for i, d in enumerate(t.distance.values):
-            for j, z in enumerate(depths):
-                deg = math.degrees(d / 6371000.0)
-                ref = _quiet(theirs.get_travel_times, z / 1000.0, deg, [group])
-                assert abs(t.time.values[i, j] - ref[0].time) <= TIME_TOL
-                assert (
-                    abs(t.takeoff_angle.values[i, j] - ref[0].takeoff_angle)
-                    <= ANGLE_TOL
-                )
-                want = ref[0].ray_param / 6371000.0
-                assert math.isclose(
-                    t.ray_parameter.values[i, j],
-                    want,
-                    rel_tol=RAY_PARAM_RTOL,
-                    abs_tol=1e-15,
-                )
-                compared += 1
-    assert compared == 2 * table.sizes["distance"] * 3
+    assert table["depth"].nunique() == 3  # (0, 361 and 723 km)
+    assert len(table) == 2 * 3 * 56
+    for node in table.itertuples():
+        deg = math.degrees(node.distance / 6371000.0)
+        group = {"P": "ttp", "S": "tts"}[node.phase]
+        ref = _quiet(theirs.get_travel_times, node.depth / 1000.0, deg, [group])[0]
+        assert abs(node.time - ref.time) <= TIME_TOL
+        assert abs(node.takeoff_angle - ref.takeoff_angle) <= ANGLE_TOL
+        assert math.isclose(
+            node.ray_parameter,
+            ref.ray_param / 6371000.0,
+            rel_tol=RAY_PARAM_RTOL,
+            abs_tol=1e-15,
+        )
 
 
 def _built(tmp_path, model):

@@ -2,9 +2,11 @@
 //! dev-dependency. For the golden tests: the FNV-1a digest, the rule for
 //! when exact digests are asserted, gzip text fixtures and tolerance pins
 //! ([`pins`]); each program keeps its own serialization order, precision,
-//! tolerances and fixture locations. For the others: finding the original
-//! programs ([`oracle`]), scratch directories and thread counts.
+//! tolerances and fixture locations. For the others: the on/off switches
+//! ([`env`]), finding the original programs ([`oracle`]), scratch
+//! directories and thread counts.
 
+pub mod env;
 pub mod oracle;
 pub mod pins;
 
@@ -76,11 +78,11 @@ pub fn fnv(bytes: impl AsRef<[u8]>) -> u64 {
 pub const GOLDEN_PLATFORM: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
 
 /// Whether exact digests are asserted: ``SEIS_GOLDEN_EXACT`` is on
-/// ([`seis_core::env::flag`], read first so that a bad value fails on
+/// ([`env::flag`], read first so that a bad value fails on
 /// every platform) on [`GOLDEN_PLATFORM`]. Set elsewhere, it is ignored
 /// with a note.
 pub fn exact_golden() -> bool {
-    let on = seis_core::env::flag("SEIS_GOLDEN_EXACT");
+    let on = env::flag("SEIS_GOLDEN_EXACT");
     if on && !GOLDEN_PLATFORM {
         note(
             "SEIS_GOLDEN_EXACT is set, but exact digests are only checked on linux \
@@ -196,7 +198,7 @@ mod tests {
     #[test]
     fn exact_golden_follows_the_switch() {
         // The switch as the test run sets it; a bad value would panic.
-        let on = seis_core::env::flag("SEIS_GOLDEN_EXACT");
+        let on = env::flag("SEIS_GOLDEN_EXACT");
         assert_eq!(exact_golden(), on && GOLDEN_PLATFORM);
         note("seis-testsupport: notes go to stderr");
     }

@@ -45,11 +45,7 @@ impl Grid<'_> {
 
     /// The lowest positive and the highest frequency of [`Grid::fft`].
     pub fn fft_span(delta: f64, nfft: usize) -> Result<(f64, f64)> {
-        if !(delta.is_finite() && delta > 0.0) {
-            return Err(ResponseError::invalid(format!(
-                "the sample interval must be finite and positive, got {delta}"
-            )));
-        }
+        seis_check::positive("the sample interval", delta)?;
         let num = nfft / 2 + 1;
         if num > MAX_FREQUENCIES {
             return Err(ResponseError::invalid(format!(

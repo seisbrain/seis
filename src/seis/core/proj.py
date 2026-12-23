@@ -27,6 +27,10 @@ and run in Rust without copying 1-D float64 arrays.
 
 from __future__ import annotations
 
+import math
+
+import numpy as np
+
 from seis._seis.common import Projection
 
 __all__ = ["Projection", "as_projection"]
@@ -69,3 +73,15 @@ def as_projection(projection) -> Projection | None:
     if words and words[0] in _KINDS:
         return Projection.from_string(projection)
     return Projection.from_trans(projection)
+
+
+def _centre_projection(lat: np.ndarray, lon: np.ndarray) -> Projection:
+    """
+    Azimuthal equidistant projection around the mean position; the mean
+    longitude is circular, so networks across the antimeridian work.
+    """
+    rad = np.radians(lon)
+    centre = math.degrees(math.atan2(np.sin(rad).mean(), np.cos(rad).mean()))
+    return Projection.from_trans(
+        f"AZIMUTHAL_EQUIDIST WGS-84 {float(lat.mean())!r} {centre!r} 0.0"
+    )

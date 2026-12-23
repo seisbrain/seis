@@ -8,20 +8,21 @@ Two layers:
   `read_stations()` (a channel table), `read_events()`
   (`seis.core.EventTables`, whose ``picks`` is the picks table),
   `read_differential_times()` (the differential time table),
-  `read_velocity_model()` (a table of layers for a 1D model, an
-  `xarray.Dataset` for a 3D one) and `read_grid()` (an
-  `xarray.DataArray` or Dataset), with a ``write_<kind>`` for each.
+  `read_velocity_model()` (a table of layers for a 1D model, a
+  `seis.Spool` of ``vp`` and ``vs`` for a 3D one) and `read_grid()` (a
+  `seis.Spool`), with a ``write_<kind>`` for each.
   Inventories are read by ``seis.read_inventory``. Green's-function
   stores (`seis.greens.Store`) are zarr stores: `read_greens()` and
   `write_greens()`.
 - **Format modules** read and write each format losslessly:
-  `seis.io.table` (CSV, Parquet), `seis.io.xarray` (NetCDF,
-  zarr), `seis.io.stationxml`, `seis.io.quakeml` (QuakeML as frozen
-  ObsPy catalogs) and `seis.io.grid` (NonLinLoc grid files).
+  `seis.io.table` (CSV, Parquet), `seis.io.stationxml`, `seis.io.quakeml`
+  (QuakeML as frozen ObsPy catalogs) and `seis.io.grid` (NonLinLoc grid
+  files). NetCDF and zarr hold a grid whole, so they have no functions of
+  their own.
 
 `formats()` lists the formats; `detect_format()` names the format
 of a file. A function's return type never depends on a keyword: where a
-kind has two types (velocity models, grids), the file decides.
+kind has two types (velocity models), the file decides.
 
 Sources. A reader's ``source`` is a path (``str`` or `os.PathLike`;
 a ``str`` is always a path), ``bytes``, or a binary or text file object;
@@ -96,7 +97,7 @@ if TYPE_CHECKING:  # the lazy names below, for type checkers
     from seis.greens._io import read_greens as read_greens
     from seis.greens._io import write_greens as write_greens
 
-# (Imported on first access: seis.greens needs ObsPy, the rest of this does not.)
+# (Imported on first access, as the rest of this does not need seis.greens.)
 __getattr__, __dir__ = _lazy.attributes(
     __name__,
     globals(),

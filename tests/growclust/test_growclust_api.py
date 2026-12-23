@@ -13,14 +13,13 @@ from growclust_helpers import COMMENT, cluster_arrays, small_tables, with_arrays
 from obspy import Catalog, UTCDateTime
 from obspy.core.event import Comment, Event, FocalMechanism, Origin
 from seis._seis import growclust as _growclust
-from shared import Unreadable
+from shared import Unreadable, make_synthetic
 
 from seis import locate
 from seis.core import _warn, to_obspy
 from seis.core import tables as T
 from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
-from seis.examples import make_synthetic
 from seis.locate import catalog_differential_times
 from seis.locate.growclust import (
     relocate,
@@ -299,7 +298,7 @@ def test_parameters(dataset, dts):
             dataset.inventory,
             dataset.model,
             differential_times=dts,
-            grids={},
+            grids=[],
         )
     with pytest.raises(ValueError, match="missing columns"):
         relocate(
@@ -533,13 +532,22 @@ def test_events_below_some_grid_tops_are_not_above_the_model(dataset, dts):
     12 km, unused by P-only times, do not put events at 8-10 km above
     the model."""
     import seis.locate.nonlinloc as nll
+    from seis.core.grid import geometry, make_grid
     from seis.locate.growclust import relocate_tables
 
     grids = nll.travel_time_grids(dataset.inventory, dataset.model)
-    deep = {
-        k: g.assign_coords(depth=g.depth + 12500.0) if k[1] == "S" else g
-        for k, g in grids.items()
-    }
+    deep = [
+        *grids.select(phase="P"),
+        *(
+            make_grid(
+                g.data,
+                origin=(0.0, geometry(g)[0][1] + 12500.0),
+                spacing=geometry(g)[1],
+                **g.attrs,
+            )
+            for g in grids.select(phase="S")
+        ),
+    ]
     with warnings.catch_warnings():
         warnings.simplefilter("error", OutsideModelWarning)
         table = relocate_tables(
@@ -816,7 +824,7 @@ def test_parameters_fail_fast(dataset, dts):
             relocate(bad, *args, differential_times=dts, **kw)
     with pytest.raises(ValueError, match="torgdifmax"):
         relocate(
-            bad, dataset.inventory, differential_times=dts, grids={}, torgdifmax=-1.0
+            bad, dataset.inventory, differential_times=dts, grids=[], torgdifmax=-1.0
         )
 
 

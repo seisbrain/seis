@@ -24,16 +24,11 @@ import seis
 import seis.io as sio
 from seis import core, examples
 from seis.io import quakeml
+from seis.test._selftest import CHECKS
 
 #: The modules that import ObsPy at their top (AGENTS.md, "ObsPy at the
-#: boundary"). The boundary: ObsPy's event objects and formats.
+#: boundary"): ObsPy's event objects and formats.
 BOUNDARY = {"seis.core._frozen", "seis.core._obspy"}
-#: Those that still do until the migration to patches and spools ends. Only
-#: take names off this list.
-UNTIL_MIGRATED = {
-    "seis.examples",
-    "seis.examples._synthetic",
-}
 #: Tools that compare seis with the original programs, ObsPy among them.
 COMPARISONS = ("seis.benchmark", "seis.test.reference")
 
@@ -67,7 +62,7 @@ def test_top_level_obspy_imports():
             continue
         if "obspy" in _imports(ast.parse(path.read_text(encoding="utf-8")).body):
             found.add(name)
-    assert found == BOUNDARY | UNTIL_MIGRATED
+    assert found == BOUNDARY
 
 
 def _blocked(code: str, *args, warn: str = "error::UserWarning") -> str:
@@ -98,7 +93,7 @@ for name in (
     "taup.compat", "citations", "warnings", "exceptions", "associate.octo",
     "associate.octo.compat", "associate.real", "associate.real.compat",
     "locate.growclust", "locate.hypodd", "locate.hypoinverse",
-    "locate.nonlinloc", "source", "source.hash", "greens", "test",
+    "locate.nonlinloc", "source", "source.hash", "greens", "examples", "test",
 ):
     importlib.import_module(f"seis.{name}")
 
@@ -110,9 +105,15 @@ import seis.locate.hypodd as hdd
 import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
-from seis import citations, core, greens, locate, taup
+from seis import citations, core, examples, greens, locate, taup
 
 tmp = Path(sys.argv[1])
+model = core.velocity.layered_model([0.0], [6000.0], [3500.0])
+ex = examples.make_synthetic(model=model, n_events=8)
+ex.truth.to_pickle(tmp / "truth.pickle")
+sio.write_events(ex.catalog, tmp / "events.xml")
+sio.write_stations(ex.inventory, tmp / "stations.xml")
+sio.write_velocity_model(model, tmp / "model.csv")
 model = tmp / "model.csv"
 stations = sio.read_stations(tmp / "stations.xml")
 tables = sio.read_events(tmp / "events.xml")
@@ -147,23 +148,18 @@ assert not [m for m in sys.modules if m.startswith("obspy.")]
 
 
 def test_programs_and_quakeml(tmp_path):
-    half_space = core.velocity.layered_model([0.0], [6000.0], [3500.0])
-    ex = examples.make_synthetic(model=half_space, n_events=8)
-    sio.write_events(ex.catalog, tmp_path / "events.xml")
-    ex.inventory.write(tmp_path / "stations.xml", format="STATIONXML")
-    sio.write_velocity_model(half_space, tmp_path / "model.csv")
     _blocked(PROGRAMS, str(tmp_path))
 
     cat = obspy.read_events(tmp_path / "mechanisms.xml")
-    truth = ex.truth.set_index("event_id")
-    assert [e.resource_id.id for e in cat] == ex.truth["event_id"].tolist()
+    truth = pd.read_pickle(tmp_path / "truth.pickle").set_index("event_id")
+    assert [e.resource_id.id for e in cat] == truth.index.tolist()
     for event in cat:
         origin, true = event.preferred_origin(), truth.loc[event.resource_id.id]
         assert origin.method_id.id == "smi:local/seis/method/hypoinverse"
         assert abs(origin.latitude - true["latitude"]) < 0.02
         assert abs(origin.longitude - true["longitude"]) < 0.02
         assert event.focal_mechanisms
-    times = core.times.to_datetime64(ex.truth["time"])
+    times = core.times.to_datetime64(truth["time"])
     for name in ("real.xml", "octo.xml"):
         found = core.to_tables(obspy.read_events(tmp_path / name)).origins["time"]
         late = found.to_numpy()[:, None] - times[None, :]
@@ -252,8 +248,64 @@ for wrong in (b"<FDSNStationXML/>", folder):
 """
 
 
+CONVERSIONS = """
+import pytest
+import seis
+from seis import core, examples
+from seis.core import times
+
+ex = examples.load()
+pydantic = core.to_pydantic(ex.catalog)
+text = "<!DOCTYPE q:quakeml><q:quakeml/>"
+for convert in (
+    lambda: core.to_catalog(ex.catalog),
+    lambda: core.to_obspy(ex.catalog),
+    pydantic.to_obspy,
+    ex.inventory.to_obspy,
+    lambda: times.to_utcdatetimes([0]),
+    lambda: seis.io.read_events(text=text),
+    lambda: seis.io.read_events(text=text, format="QUAKEML"),
+):
+    with pytest.raises((ImportError, ValueError), match="pip install 'seis.obspy.'"):
+        convert()
+"""
+
+
+def test_the_errors_where_obspy_is_needed():
+    _blocked(CONVERSIONS)
+
+
+SELF_TEST = """
+from seis.test import _selftest, test
+
+# (SeisBench needs ObsPy itself)
+_selftest.CHECKS = [c for c in _selftest.CHECKS if c[0] != "SeisBench conversions"]
+result = test(verbose=False)
+assert (result["status"] == "ok").all(), result.to_string()
+print(len(result))
+"""
+
+
+def test_the_self_test():
+    assert int(_blocked(SELF_TEST)) == len(CHECKS) - 1
+
+
+BENCHMARK = """
+from seis.benchmark import run
+run(["xcorr"], quick=True, out=sys.argv[1])
+"""
+
+
+def test_benchmarks_of_obspy_are_not_run(tmp_path):
+    said = _blocked(BENCHMARK, str(tmp_path))
+    assert (
+        "xcorr: not run, as ObsPy is not installed (pip install 'seis[obspy]')" in said
+    )
+    assert not list(tmp_path.glob("*.csv"))
+
+
 def test_station_tables(tmp_path):
-    inventory = examples.load().inventory.copy()
+    inventory = examples.load().inventory.to_obspy()
     channel = inventory[0][0][0]
     channel.start_date = obspy.UTCDateTime("2020-01-01T04:30:00")
     channel.end_date = obspy.UTCDateTime("2021-01-01T00:00:00.123456")

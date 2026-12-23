@@ -1,5 +1,5 @@
-"""Patches of arrays, and from and to DASCore, xarray and ObsPy. DASCore and
-ObsPy are imported only here, where a conversion asks for them."""
+"""Patches of arrays, and from and to DASCore, xarray and ObsPy, which are
+imported only here, where a conversion asks for them."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from fractions import Fraction
 
 import numpy as np
 
+from seis._optional import import_obspy
 from seis._patch._coords import Coord, _of_grid, get_coord
 from seis._seis import patch as _bindings
 from seis.warnings import ChannelSkippedWarning
@@ -34,12 +35,12 @@ def import_dascore():
     return dascore
 
 
-def import_obspy():
+def import_xarray():
     try:
-        import obspy
+        import xarray
     except ImportError as e:
-        raise ImportError("this conversion needs ObsPy: pip install obspy") from e
-    return obspy
+        raise ImportError("this conversion needs xarray: pip install xarray") from e
+    return xarray
 
 
 def _kept(data) -> np.ndarray:
@@ -104,9 +105,10 @@ def _coord_from_dascore(coord) -> Coord:
     return get_coord(coord.values, units=None if dtype.kind in "mM" else units)
 
 
-def to_xarray(patch):
-    import xarray as xr
-
+def labelled(patch) -> tuple[dict, dict]:
+    """The coordinates of a patch and its attrs as xarray and its files hold
+    them: each coordinate as the dimensions it lies along, its labels (text as
+    numpy's) and its own attrs, and the units of all under the name ``units``."""
     attrs = {k: v for k, v in patch.attrs.items() if v is not None}
     if "data_units" in attrs:  # (under xarray's name alone, to change there)
         attrs["units"] = attrs.pop("data_units")
@@ -115,7 +117,7 @@ def to_xarray(patch):
         if coord._raw.is_blank:
             continue
         on = patch.coords.dim_map[name]
-        if not on and len(coord) != 1:
+        if not on and coord._raw.size != 1:
             continue
         values = coord.values
         if coord._raw.is_text:
@@ -126,22 +128,34 @@ def to_xarray(patch):
         timed = values.dtype.kind in "mM"
         units = {} if coord.units is None or timed else {"units": coord.units}
         coords[name] = (on, values, units)
+    return coords, attrs
+
+
+def of_labelled(cls, data, dims, coords: dict, attrs: dict):
+    """The patch of samples with what `labelled()` gives. Text that labels
+    the whole patch becomes an attr."""
+    attrs = dict(attrs)
+    units = attrs.pop("units", None)
+    if units is not None:
+        attrs["data_units"] = units
+    named = {}
+    for name, (on, values, own) in coords.items():
+        if not on and isinstance(np.asarray(values).item(), str):
+            attrs[name] = np.asarray(values).item()
+            continue
+        named[name] = (on, get_coord(values, units=own.get("units")))
+    return cls(data, named, dims, attrs)
+
+
+def to_xarray(patch):
+    xr = import_xarray()
+    coords, attrs = labelled(patch)
     return xr.DataArray(patch.data, coords=coords, dims=patch.dims, attrs=attrs)
 
 
 def from_xarray(cls, array):
-    attrs = dict(array.attrs)
-    units = attrs.pop("units", None)
-    if units is not None:
-        attrs["data_units"] = units
-    coords = {}
-    for name, coord in array.coords.items():
-        if not coord.dims and isinstance(coord.item(), str):
-            attrs[name] = coord.item()
-            continue
-        labels = get_coord(coord.values, units=coord.attrs.get("units"))
-        coords[name] = (coord.dims, labels)
-    return cls(_kept(array.values), coords, array.dims, attrs)
+    coords = {n: (c.dims, c.values, c.attrs) for n, c in array.coords.items()}
+    return of_labelled(cls, _kept(array.values), array.dims, coords, array.attrs)
 
 
 def channels(patch, what: str):

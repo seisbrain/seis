@@ -26,7 +26,7 @@ from octo_helpers import (
     match,
     synthetic_picks,
 )
-from shared import layers_dataset
+from shared import layers_dataset, load, make_synthetic
 
 import seis
 import seis.associate.octo as po
@@ -37,7 +37,6 @@ from seis.core import velocity
 from seis.core.proj import Projection
 from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
-from seis.examples import load, make_synthetic
 from seis.exceptions import FormatError
 from seis.warnings import CompatWarning, MissingStationWarning, PickSkippedWarning
 

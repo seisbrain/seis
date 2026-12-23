@@ -9,7 +9,6 @@ publish = false
 
 [dependencies]
 seis-core = { path = "../seis-core" }
-seis-source = { path = "../seis-source" }
 seis-waveform = { path = "../seis-waveform" }
 nalgebra = { version = "0.33", default-features = false, features = ["std"] }
 ndarray.workspace = true

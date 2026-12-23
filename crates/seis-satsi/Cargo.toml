@@ -10,7 +10,6 @@ publish = false
 [dependencies]
 seis-check = { path = "../seis-check" }
 seis-core = { path = "../seis-core" }
-seis-source = { path = "../seis-source" }
 nalgebra = { version = "0.33", default-features = false, features = ["std"] }
 ndarray.workspace = true
 rayon.workspace = true

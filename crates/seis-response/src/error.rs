@@ -25,6 +25,12 @@ pub enum ResponseError {
     },
 }
 
+impl From<seis_check::CheckError> for ResponseError {
+    fn from(e: seis_check::CheckError) -> Self {
+        Self::Invalid(e.to_string())
+    }
+}
+
 impl ResponseError {
     /// [`ResponseError::Invalid`] with a formatted message.
     pub fn invalid(message: impl Into<String>) -> Self {

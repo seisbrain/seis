@@ -18,7 +18,7 @@
 //!   least about 1000 ulps;
 //! - exact digests [`GOLDEN`] (FNV-1a of the Debug text, every `f64` bit
 //!   for bit), only when ``SEIS_GOLDEN_EXACT`` is on
-//!   ([`seis_core::env::flag`]) on linux x86-64; otherwise a mismatch prints a note. Other math
+//!   ([`seis_testsupport::env::flag`]) on linux x86-64; otherwise a mismatch prints a note. Other math
 //!   libraries (or glibc's non-FMA code path) change the last bits of some
 //!   results.
 //!
@@ -51,12 +51,12 @@ use std::sync::OnceLock;
 use common::three_d::{self, Scenario};
 use common::{SynthSpec, example_model, example_tables, synthetic};
 use ndarray::Array3;
-use seis_core::env::flag;
 use seis_growclust::io::read_control_inputs;
 use seis_growclust::{
     Config, Datum, GridKind, GridValues, GrowClust3DOptions, Output, StationGrids, TravelTimeGrid,
     TravelTimeModel, TravelTimeTables, relocate_3d, relocate_with_tables,
 };
+use seis_testsupport::env::flag;
 use seis_testsupport::pins::Pins;
 use seis_testsupport::{exact_golden, fnv, note, on_threads, read_gz, write_gz};
 

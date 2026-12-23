@@ -390,6 +390,11 @@ class TestXarray:
         assert array.x.attrs == {"units": "m"} and "k" not in array.coords
         assert seis.Patch.from_xarray(array) == patch
 
+    def test_a_number_that_labels_the_whole_patch(self):
+        array = make_patch().to_xarray().assign_coords(depth=8000.0)
+        there = seis.Patch.from_xarray(array).to_xarray()
+        assert there.depth.item() == 8000.0 and there.depth.dims == ()
+
     def test_units_changed_in_xarray(self):
         array = make_patch(data_units="m/s").to_xarray()
         scaled = (array * 1000).assign_attrs(units="mm/s")

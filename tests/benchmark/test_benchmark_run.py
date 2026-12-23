@@ -172,6 +172,22 @@ def test_a_program_named_twice_runs_once(tmp_path, monkeypatch):
     assert ran == ["polarity", "xcorr"]
 
 
+@pytest.mark.parametrize("name", ["obspy", "another"])
+def test_programs_that_need_obspy_are_left_out_without_it(
+    name, tmp_path, monkeypatch, capsys
+):
+    def module(program):
+        raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+
+    monkeypatch.setattr(_run, "module", module)
+    if name != "obspy":
+        with pytest.raises(ModuleNotFoundError, match="another"):
+            _run.run(["xcorr"], quick=True, out=tmp_path)
+        return
+    _run.run(["xcorr"], quick=True, out=tmp_path)
+    assert "xcorr: not run, as ObsPy is not installed" in capsys.readouterr().out
+
+
 def test_the_default_output_is_a_new_dated_folder(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     first = seis.benchmark.run(["polarity"], sizes=[10], threads=[1], reps=1)

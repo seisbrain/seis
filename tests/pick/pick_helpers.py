@@ -69,13 +69,14 @@ def mechanism_waveforms(snr: float, seed: int = 0, freq: float = 6.0):
     ``truth`` maps (event position, station) to the true first motion
     (+1 or -1).
     """
-    from seis import examples
+    from shared import load
+
     from seis.core.geo import gps2dist_azimuth
     from seis.core.traveltime import first_arrival
     from seis.examples import radiation
     from seis.source import double_couple_tensor
 
-    ex = examples.load()
+    ex = load()
     tensor = double_couple_tensor(30.0, 60.0, 90.0, 1.0)
     stations = {s.code: s for net in ex.inventory for s in net}
     rng = np.random.default_rng(seed)

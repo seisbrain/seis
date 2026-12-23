@@ -8,9 +8,8 @@ import numpy as np
 import obspy
 import pandas as pd
 import pytest
-import xarray as xr
 from shared import restated
-from source_helpers import dataset, s_pick
+from source_helpers import assert_same_spectra, dataset, labels, s_pick
 
 import seis
 from seis import source
@@ -50,7 +49,7 @@ def gappy() -> obspy.Stream:
     return out
 
 
-def spectra(waveforms) -> xr.Dataset:
+def spectra(waveforms) -> seis.Patch:
     return source.spectra(dataset().catalog, waveforms)
 
 
@@ -83,9 +82,9 @@ FUNCTIONS = {
 class TestSameValues:
     def check(self, name, waveforms, stream):
         got, want = FUNCTIONS[name](waveforms), FUNCTIONS[name](stream)
-        if isinstance(want, xr.Dataset):
-            assert want.sizes["spectrum"]
-            xr.testing.assert_identical(got, want)
+        if isinstance(want, seis.Patch):
+            assert len(want.data)
+            assert_same_spectra(got, want)
         else:
             assert len(want)
             pd.testing.assert_frame_equal(got, want, check_exact=True)
@@ -228,7 +227,7 @@ def test_units_of_the_motion():
     # patches that are not asked for do not matter
     far = [restated(tr, station="FAR") for tr in d.stream[:3]]
     other = seis.Patch.from_obspy(obspy.Stream(far)).update_attrs(data_units="degC")
-    assert spectra([other, *patches]).identical(spectra(patches))
+    assert_same_spectra(spectra([other, *patches]), spectra(patches))
 
 
 def test_north_and_east_before_one_and_two():
@@ -301,9 +300,10 @@ def test_records_of_another_time_are_not_measured():
     spec = spectra(without)
     with pytest.warns(MissingWaveformWarning, match=r"HHN \(.*event/0\)$"):
         both = spectra(without + slow)
-    event = both.event_id == both.event_id[0]
-    expected = spec.isel(spectrum=spec.event_id == spec.event_id[0])
-    assert both.isel(spectrum=event).identical(expected)
+    first = labels(spec, "event_id")[0]
+    got, expected = (s.select(event_id=first) for s in (both, spec))
+    assert len(expected.data) == 8 * 4 - 1
+    assert_same_spectra(got, expected)
 
 
 def test_the_record_that_holds_the_window():
@@ -319,7 +319,7 @@ def test_the_record_that_holds_the_window():
         got = function(obspy.Stream([*short, *records]))
         expected = function(records)
         if function is spectra:
-            assert got.identical(expected)
+            assert_same_spectra(got, expected)
         else:
             pd.testing.assert_frame_equal(got, expected)
 
@@ -349,18 +349,18 @@ def test_each_row_is_of_its_channel():
     patches = [seis.Patch.from_obspy(stream[i : i + 3]) for i in range(1, 25, 3)]
     given = seis.Spool([seis.Patch.from_obspy(stream[0]), *patches])
     spec = spectra(given)
-    assert spec.sizes["spectrum"] == 2 * 8 * 4
+    assert len(spec.data) == 2 * 8 * 4
     amplitudes = magnitudes(given)
     assert len(amplitudes) == 2 * 8 * 2
     for tr in stream[1:]:
         codes = dict(station=tr.stats.station, channel=tr.stats.channel)
         alone = spectra(tr)
-        both = (spec.station == codes["station"]) & (spec.channel == codes["channel"])
-        assert both.sum() == 2
-        for name in ("signal", "noise", "weight", "snr"):
-            np.testing.assert_array_equal(
-                spec[name][both], alone[name][~alone.combined]
-            )
+        both = spec.select(**codes)
+        alone = alone.select(combined=~alone.get_array("combined"))
+        assert len(both.data) == 2
+        np.testing.assert_array_equal(both.data, alone.data)
+        for name in ("noise", "weight", "snr"):
+            np.testing.assert_array_equal(both.get_array(name), alone.get_array(name))
         rows = amplitudes.query("station == @codes['station']")
         rows = rows[rows["channel"] == codes["channel"]]
         assert len(rows) == (0 if tr.stats.channel == "HHZ" else 2)
@@ -382,7 +382,7 @@ def test_only_the_records_used_are_read(tmp_path):
     far.unlink()
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        assert source.spectra(d.catalog, spool).spectrum.size
+        assert len(source.spectra(d.catalog, spool).data)
     with pytest.raises((OSError, ValueError), match=r"far\.mseed"):
         spool.load()
 

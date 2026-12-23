@@ -17,24 +17,29 @@ from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
+from seis._patch import Spool
 from seis._seis import taup as _taup
 from seis.citations import cite
 from seis.core import _warn, geo
 from seis.core import grid as G
+from seis.core._checks import positive
 from seis.core._params import Defaults, reject_unknown
-from seis.core.proj import Projection, as_projection
-from seis.core.select import usable_origins
+from seis.core.proj import _centre_projection, as_projection
+from seis.core.select import _located_origins
 from seis.core.stations import (
     StationsLike,
+    _depth_below,
+    _model_top,
     at_sea_level,
     channel_table,
     first_channels,
+    receiver_elevation,
     warn_split_positions,
 )
 from seis.core.tables import to_tables
 from seis.core.times import from_seconds
+from seis.core.traveltime import _nodes
 from seis.core.velocity import (
     _PROFILE_COLUMN,
     check_layered_model,
@@ -42,7 +47,7 @@ from seis.core.velocity import (
     layer_nodes,
     require_1d,
 )
-from seis.warnings import DepthClampedWarning, EventSkippedWarning, PhaseSkippedWarning
+from seis.warnings import DepthClampedWarning, PhaseSkippedWarning
 
 DEFAULTS = Defaults(_taup.DEFAULTS)
 """
@@ -424,18 +429,6 @@ def travel_times_arrays(
 # ---------------------------------------------------------------- catalogs
 
 
-def _event_rows(catalog):
-    """The events' reference origins with a time, position and depth."""
-    ref, usable, _ = usable_origins(to_tables(catalog, read_picks=False))
-    _warn.warn_events(
-        EventSkippedWarning,
-        "left out (no reference origin with a time, latitude, longitude and depth)",
-        ref.loc[~usable, "event_id"],
-        stacklevel=3,
-    )
-    return ref[usable].reset_index(drop=True)
-
-
 class _Pairs:
     """
     The queries of a catalog function: every event (its reference origin)
@@ -447,7 +440,7 @@ class _Pairs:
     """
 
     def __init__(self, catalog, stations, tm, datum):
-        ref = _event_rows(catalog)
+        ref = _located_origins(to_tables(catalog, read_picks=False))
         chans = first_channels(channel_table(stations)).reset_index(drop=True)
         top, receiver_depth, receiver_sea = _tops(chans, datum)
         ne, ns = len(ref), len(chans)
@@ -514,25 +507,9 @@ def _tops(table: pd.DataFrame, datum) -> tuple[np.ndarray, np.ndarray, np.ndarra
     `seis.greens` places them, and below sea level (m). Stations without an
     elevation are at sea level (`seis.core.stations.at_sea_level()`).
     """
-    ground = at_sea_level(table)["elevation"].to_numpy(dtype=np.float64)
-    if datum is None:
-        top = ground
-    else:
-        datum = float(datum)
-        if not math.isfinite(datum):
-            raise ValueError(f"datum must be finite, not {datum}")
-        top = np.full(len(table), datum)
-    height = ground - table["depth"].to_numpy(dtype=np.float64)
-    depth = top - height
-    above = np.flatnonzero(depth < 0)
-    if len(above):
-        i = above[0]
-        name = ".".join(str(table[c].iloc[i]) for c in ("network", "station"))
-        raise ValueError(
-            f"station {name}'s receiver is above the model's top ({top[i]} m "
-            "above sea level): give a higher datum"
-        )
-    return top, depth, 0.0 - height  # (no -0.0)
+    table = at_sea_level(table)
+    top = _model_top(table, datum)
+    return top, _depth_below(top, table), 0.0 - receiver_elevation(table)  # (no -0.0)
 
 
 @cite("buland1983", "crotwell1999")
@@ -1136,12 +1113,10 @@ def _merge(parts: list[dict]) -> dict:
 # ---------------------------------------------------------------- tables
 
 
-def _reach(name: str, value) -> float:
-    """The reach ``name`` of a table's axis (m), its default if None."""
-    value = float(DEFAULTS.value(name, value))
-    if not (math.isfinite(value) and value > 0):
-        raise ValueError(f"{name} must be finite and > 0, got {value!r}")
-    return value
+def _positive(name: str, value) -> float:
+    """The reach or spacing ``name`` of a table's axis (m), its default if
+    None."""
+    return positive(name, DEFAULTS.value(name, value))
 
 
 def _count(name: str, reach: float, spacing: float) -> int:
@@ -1163,14 +1138,14 @@ def _axes(
     model's top, which is from ``tops[0]`` to ``tops[1]`` m above sea level,
     down to ``max_depth`` m below sea level under every top), checked before
     they are made."""
-    nx = _count("max_distance", _reach("max_distance", max_distance), spacing)
+    nx = _count("max_distance", _positive("max_distance", max_distance), spacing)
     if (nx - 1) * spacing > math.pi * radius:
         raise ValueError(
             f"the distance axis reaches {(nx - 1) * spacing:g} m, past the antipode "
             f"({math.pi * radius:g} m along the model's surface), where distances "
             "wrap: give a smaller max_distance"
         )
-    bottom = _reach("max_depth", max_depth)
+    bottom = _positive("max_depth", max_depth)
     if not bottom + tops[0] > 0:
         raise ValueError(
             f"max_depth ({bottom:g} m below sea level) is above the model's top "
@@ -1183,13 +1158,6 @@ def _axes(
             f"{LIMITS['max_queries']} nodes; use a larger grid_spacing"
         )
     return np.arange(nx) * spacing, np.arange(nz) * spacing
-
-
-def _spacing(grid_spacing) -> float:
-    spacing = float(DEFAULTS.value("grid_spacing", grid_spacing))
-    if not (math.isfinite(spacing) and spacing > 0):
-        raise ValueError(f"grid_spacing must be finite and > 0, got {spacing!r}")
-    return spacing
 
 
 def _table(tm, labels, distance, depth, receiver_depth, skipped: list):
@@ -1208,14 +1176,6 @@ def _table(tm, labels, distance, depth, receiver_depth, skipped: list):
     return out
 
 
-_TABLE_ATTRS = {
-    "time": {"units": "s", "long_name": "travel time"},
-    "ray_parameter": {"units": "s/m", "long_name": "ray parameter"},
-    "takeoff_angle": {"units": "degrees", "long_name": "takeoff angle from down"},
-    "incidence_angle": {"units": "degrees", "long_name": "incidence angle from up"},
-}
-
-
 @cite("buland1983", "crotwell1999")
 def travel_time_table(
     velocity_model=None,
@@ -1225,24 +1185,27 @@ def travel_time_table(
     max_distance: float | None = None,
     max_depth: float | None = None,
     receiver_depth: float | None = None,
-) -> xr.Dataset:
+) -> pd.DataFrame:
     """
     Compute a table of first arrivals by distance and source depth.
 
     Each node holds the earliest arrival among a label's phases (P: the
     first of TauP's ``p``, ``P``, ``Pn``, ``Pdiff``, ``PKP``, ``PKiKP`` and
     ``PKIKP``), with its ray parameter and angles: the table a program with
-    a 1D model interpolates instead of tracing rays. Its ``time`` values are
-    what `seis.associate.octo.TravelTimeTable.from_times()` takes (P and S,
-    with ``grid_spacing``), and `travel_time_grids()` gives the same times
-    as each station's ``TIME2D`` grids for NonLinLoc and GrowClust.
+    a 1D model interpolates instead of tracing rays.
+    `seis.associate.real.associate()` takes it as it is. The times of a phase
+    as a grid, ``rows.pivot(index="distance", columns="depth",
+    values="time")``, are what
+    `seis.associate.octo.TravelTimeTable.from_times()` takes, and
+    `travel_time_grids()` gives them as each station's ``TIME2D`` grids for
+    NonLinLoc and GrowClust.
 
     Parameters
     ----------
     velocity_model : str, os.PathLike or pandas.DataFrame, default "iasp91"
         The model, as for `travel_times_arrays()`.
     grid_phases : mapping, default {"P": ("ttp",), "S": ("tts",)}
-        Each label (str) of the table's ``phase`` dim and the TauP phase
+        Each label (str) of the table's column ``phase`` and the TauP phase
         names or groups (sequence of str) whose first arrival it holds,
         e.g. ``{"P": ["p", "P", "Pn", "Pg"]}``.
     grid_spacing : float, default 1000.0
@@ -1262,15 +1225,15 @@ def travel_time_table(
 
     Returns
     -------
-    xarray.Dataset
-        ``time`` (s), ``ray_parameter`` (s/m at the surface),
-        ``takeoff_angle`` (degrees from the downward vertical at the source)
-        and ``incidence_angle`` (degrees from the vertical at the receiver)
-        on dims ``(phase, distance, depth)``, float64 and read-only, NaN
-        where no phase of a label arrives; coordinates ``phase`` (the
-        labels), ``distance`` and ``depth`` (m); attrs ``model`` (its name),
-        ``spacing`` (m) and ``receiver_depth`` (m). Phases the model cannot
-        have give one `PhaseSkippedWarning`.
+    pandas.DataFrame
+        A row for each node: ``phase`` (the label), ``depth`` of the source
+        and ``distance`` (m), ``time`` (s), ``ray_parameter`` (s/m at the
+        surface), ``takeoff_angle`` (degrees from the downward vertical at
+        the source) and ``incidence_angle`` (degrees from the vertical at the
+        receiver), NaN where no phase of a label arrives. The rows go phase
+        by phase and depth by depth over the distances. The attrs are
+        ``model`` (its name), ``spacing`` (m) and ``receiver_depth`` (m).
+        Phases the model cannot have give one `PhaseSkippedWarning`.
 
     Raises
     ------
@@ -1285,23 +1248,21 @@ def travel_time_table(
     from seis import taup
 
     table = taup.travel_time_table("ak135", max_distance=200000.0, max_depth=40000.0)
-    table.time.sel(phase="P", distance=100000.0, depth=10000.0)
+    table.query("phase == 'P' and depth == 10000")  # times by distance
     ```
     """
     tm = _model(velocity_model)
     labels = _grid_phases(grid_phases)
-    spacing = _spacing(grid_spacing)
+    spacing = _positive("grid_spacing", grid_spacing)
     distance, depth = _axes(max_distance, max_depth, spacing, tm.radius)
     rd = float(DEFAULTS.value("receiver_depth", receiver_depth))
     skipped: list = []
     values = _table(tm, labels, distance, depth, rd, skipped)
     _warn_skipped(skipped)
-    dims = ("phase", "distance", "depth")
-    return xr.Dataset(
-        {k: (dims, v, _TABLE_ATTRS[k]) for k, v in values.items()},
-        coords={"phase": list(labels), "distance": distance, "depth": depth},
-        attrs={"model": tm.name, "spacing": spacing, "receiver_depth": rd},
-    )
+    table = _nodes(labels, depth, distance)
+    table = table.assign(**{k: v.swapaxes(1, 2).ravel() for k, v in values.items()})
+    table.attrs = {"model": tm.name, "spacing": spacing, "receiver_depth": rd}
+    return table
 
 
 def _receivers(stations: StationsLike, datum):
@@ -1325,16 +1286,6 @@ def _receivers(stations: StationsLike, datum):
     }
 
 
-def _centre_projection(lat: np.ndarray, lon: np.ndarray) -> Projection:
-    """Azimuthal equidistant projection around the mean position (the mean
-    longitude circular, for networks across the antimeridian)."""
-    rad = np.radians(lon)
-    centre = math.degrees(math.atan2(np.sin(rad).mean(), np.cos(rad).mean()))
-    return Projection.from_trans(
-        f"AZIMUTHAL_EQUIDIST WGS-84 {float(lat.mean())!r} {centre!r} 0.0"
-    )
-
-
 @cite("buland1983", "crotwell1999")
 def travel_time_grids(
     stations: StationsLike,
@@ -1346,19 +1297,18 @@ def travel_time_grids(
     max_distance: float | None = None,
     max_depth: float | None = None,
     datum: float | None = None,
-) -> dict[tuple[str, str], xr.DataArray]:
+) -> Spool:
     """
     Compute travel-time grids of each station and phase from a TauP model.
 
     The grids are `travel_time_table()`'s times as the ``TIME2D`` grids
     (`seis.core.grid`) that `seis.locate.nonlinloc.locate()` and
-    `seis.locate.growclust.relocate()` take as ``grids=``, keyed and
-    labelled as `seis.locate.nonlinloc.travel_time_grids()` keys and
-    labels its own. The model's surface hangs at ``datum`` (as in
-    `seis.greens` and `travel_times()`), so each grid's depth axis (m below
-    sea level) starts at ``-datum``, and stations above sea level keep their
-    elevation. Stations at the same depth below the model's top share one
-    read-only table.
+    `seis.locate.growclust.relocate()` take as ``grids=``, labelled as
+    `seis.locate.nonlinloc.travel_time_grids()` labels its own. The model's
+    surface hangs at ``datum`` (as in `seis.greens` and `travel_times()`), so
+    each grid's depth axis (m below sea level) starts at ``-datum``, and
+    stations above sea level keep their elevation. Stations at the same depth
+    below the model's top share one read-only table.
 
     Parameters
     ----------
@@ -1396,10 +1346,11 @@ def travel_time_grids(
 
     Returns
     -------
-    dict
-        ``{(label, phase): grid}``: a ``TIME2D`` grid (s) per station and
-        phase with ``station``, ``source`` (the station's x, y and receiver
-        depth in m below sea level), ``phase`` and ``projection`` attrs. The
+    seis.Spool
+        A ``TIME2D`` grid (s) per station and phase
+        (``grids.select(station="XX_S01_--", phase="P")[0]``) with
+        ``station``, ``source`` (the station's x, y and receiver depth in m
+        below sea level), ``phase`` and ``projection`` attrs. The
         distance axis is the arc along the model's surface (m), which the
         locators read as horizontal distance in their frame.
 
@@ -1411,7 +1362,7 @@ def travel_time_grids(
     """
     tm = _model(velocity_model)
     labels = _grid_phases(grid_phases)
-    spacing = _spacing(grid_spacing)
+    spacing = _positive("grid_spacing", grid_spacing)
     rows = _receivers(stations, datum)
     if not rows:
         raise ValueError("no stations")
@@ -1430,12 +1381,12 @@ def travel_time_grids(
         for rd in sorted(set(z))
     }
     _warn_skipped(skipped)
-    out = {}
+    out = []
     z0 = 0.0 - top  # (the grids' top, m below sea level; 0.0 - 0.0 is not -0.0)
     for label, xi, yi, ti, zi, z0i in zip(rows, x, y, top, z, z0, strict=True):
         times = tables[zi]
         for k, phase in enumerate(labels):
-            out[label, phase] = G.make_grid(
+            grid = G.make_grid(
                 times[k],
                 grid_type="TIME2D",
                 origin=(0.0, float(z0i)),
@@ -1447,7 +1398,8 @@ def travel_time_grids(
                 source=(float(xi), float(yi), float(zi - ti)),
                 phase=phase,
             )
-    return out
+            out.append(grid)
+    return Spool(out)
 
 
 __all__ = [

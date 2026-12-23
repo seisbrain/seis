@@ -3,6 +3,8 @@
 //! rules as established by black-box probes through ObsPy (see
 //! `PORTING.md`, "Stage normalization").
 
+use seis_check::{all_finite, finite};
+
 use crate::error::{ResponseError, Result};
 use crate::model::{CfTransfer, Filter, PzTransfer, Response, Sensitivity, Stage, Symmetry};
 use crate::shape::Shape;
@@ -89,23 +91,6 @@ pub struct Plan {
     pub ground_motion: bool,
 }
 
-fn finite(what: &str, v: f64) -> Result<f64> {
-    if v.is_finite() {
-        Ok(v)
-    } else {
-        Err(ResponseError::invalid(format!(
-            "{what} is not finite ({v})"
-        )))
-    }
-}
-
-fn all_finite(what: &str, v: &[f64]) -> Result<()> {
-    match v.iter().find(|x| !x.is_finite()) {
-        Some(x) => Err(ResponseError::invalid(format!("{what} include {x}"))),
-        None => Ok(()),
-    }
-}
-
 fn rate(stage: &Stage) -> Result<f64> {
     match stage.decimation {
         Some(d) if d.input_rate.is_finite() && d.input_rate > 0.0 => Ok(d.input_rate),
@@ -116,10 +101,8 @@ fn rate(stage: &Stage) -> Result<f64> {
 }
 
 fn correction(stage: &Stage) -> Result<f64> {
-    finite(
-        "the decimation correction",
-        stage.decimation.map_or(0.0, |d| d.correction),
-    )
+    let correction = stage.decimation.map_or(0.0, |d| d.correction);
+    Ok(finite("the decimation correction", correction)?)
 }
 
 /// The scalar of a stage whose gain `g` is normalized at its gain
@@ -224,11 +207,14 @@ fn stage_factor(
                     poles,
                 },
             };
-            let a0 = || {
+            let a0 = || -> Result<f64> {
                 if empty_digital {
                     Ok(1.0)
                 } else {
-                    finite("the normalization factor A0", *normalization_factor)
+                    Ok(finite(
+                        "the normalization factor A0",
+                        *normalization_factor,
+                    )?)
                 }
             };
             let scalar = match gain {
@@ -1076,7 +1062,10 @@ mod tests {
         for (stages, why) in [
             (vec![polynomial(1, &[1.0])], "does not depend"),
             (vec![polynomial(1, &[1.0, 0.0])], "does not depend"),
-            (vec![polynomial(1, &[1.0, f64::NAN])], "include NaN"),
+            (
+                vec![polynomial(1, &[1.0, f64::NAN])],
+                "coefficients[1]: must be finite, got NaN",
+            ),
             (
                 vec![polynomial(1, &[0.0, 1.0]), polynomial(2, &[0.0, 1.0])],
                 "stage 2: a second polynomial",
@@ -1087,7 +1076,7 @@ mod tests {
             ),
             (
                 vec![polynomial(1, &[0.0, 1.0]), gain(2, f64::INFINITY)],
-                "is not finite",
+                "must be finite, got inf",
             ),
         ] {
             let e = Polynomial::of(&response(stages, None), &def).unwrap_err();

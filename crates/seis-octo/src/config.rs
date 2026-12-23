@@ -161,9 +161,7 @@ impl Config {
             ("min_interevent_time", self.min_interevent_time),
             ("dfs_node_size", self.dfs_node_size),
         ] {
-            if !v.is_finite() {
-                return err(format!("{name} must be finite, not {v}"));
-            }
+            seis_check::finite(name, v)?;
         }
         if self.n_picks == 0 {
             return err("min_picks must be at least 1".into());

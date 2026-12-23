@@ -9,7 +9,6 @@ import numpy as np
 import obspy
 import pandas as pd
 import pytest
-import xarray as xr
 from shared import dvv_traces, source_example
 
 import seis
@@ -82,12 +81,15 @@ def cable(n=4, npts=800) -> obspy.Stream:
 
 
 def same(a, b):
-    """Equal results but for the places of patches: tables, datasets, or the
+    """Equal results but for the places of patches: tables, clusters, or the
     windows of a spool."""
     if isinstance(a, pd.DataFrame):
         pd.testing.assert_frame_equal(a, b, check_exact=True)
-    elif isinstance(a, xr.Dataset):
-        xr.testing.assert_identical(a.drop_vars("patch"), b.drop_vars("patch"))
+    elif isinstance(a, wf.Clusters):
+        traces = (x.traces.drop(columns="patch") for x in (a, b))
+        pd.testing.assert_frame_equal(*traces, check_exact=True)
+        assert a.pairs == b.pairs and a.pairs.attrs == b.pairs.attrs
+        np.testing.assert_array_equal(a.linkage, b.linkage)
     else:
         assert len(a) == len(b) > 0
         for x, y in zip(a, b, strict=True):
@@ -188,11 +190,12 @@ def test_cluster_parts_of_a_trace_with_a_gap():
     st = cable(2)
     mask = np.arange(800) == 600
     st[1].data = np.ma.masked_array(st[1].data, mask=mask)
-    ds = wf.cluster(st, max_lag=0.2)
-    assert ds.seed_id.values.tolist() == ["XX.S0..HHZ", "XX.S1..HHZ", "XX.S1..HHZ"]
-    assert ds.starttime.values[2] == ds.starttime.values[0] + np.timedelta64(6010, "ms")
-    assert ds.status.values[0, 1] == 0
-    assert ds.patch.values.tolist() == [0, 1, 2]
+    clusters = wf.cluster(st, max_lag=0.2)
+    traces, pairs = clusters.traces, clusters.pairs
+    assert traces.seed_id.tolist() == ["XX.S0..HHZ", "XX.S1..HHZ", "XX.S1..HHZ"]
+    assert traces.starttime[2] - traces.starttime[0] == np.timedelta64(6010, "ms")
+    assert pairs.get_array("status")[0, 1] == 0
+    assert traces.patch.tolist() == [0, 1, 2]
 
 
 def test_a_trace_that_cannot_be_used():
@@ -272,7 +275,7 @@ class TestPatches:
         [w] = wf.trim_to(line, self.PICKS, pre=1.0, post=2.0)
         assert w.dims == ("seed_id", "time")
         assert w.get_array("seed_id").to_pylist() == [".A..HHZ"]
-        assert wf.cluster(w).seed_id.values.tolist() == [".A..HHZ"]
+        assert wf.cluster(w).traces.seed_id.tolist() == [".A..HHZ"]
 
     @pytest.mark.parametrize(
         "patch",
@@ -308,7 +311,8 @@ class TestPatches:
         shifted = seis.Patch.from_obspy(cable(2))
         for value in (at, np.array([at])):
             patch = self.patch(reference_time=((), value))
-            lag = wf.cluster([patch, shifted], max_lag=2.5).lag.values
+            pairs = wf.cluster([patch, shifted], max_lag=2.5).pairs
+            lag = pairs.get_array("lag")
             # the same wavelet, 2 s after the one origin and 4 s after the other
             # (refined between samples, 10 ms apart, by a parabola)
             np.testing.assert_allclose(lag[:2, 2], 2.0, atol=1e-4)
@@ -378,7 +382,7 @@ class TestThroughObsPy:
         st.filter("bandpass", freqmin=1.0, freqmax=20.0, zerophase=True)
         clusters = wf.cluster(st, max_lag=0.3)
         picks = [w.get_array("reference_time")[0] for w in windows]
-        moved = clusters.reference_time.values - np.array(picks)
+        moved = clusters.traces.reference_time.to_numpy() - np.array(picks)
         assert (np.abs(moved) <= np.timedelta64(300, "ms")).all()
         # (windows of windows)
         again = wf.trim_to(st, clusters, pre=0.5, post=1.5)
@@ -388,13 +392,13 @@ class TestThroughObsPy:
     def test_other_windows(self, window):
         tr = cable(1)[0]
         tr.stats.window = window
-        assert wf.cluster(tr).reference_time.values[0] == T0_NS
+        assert wf.cluster(tr).traces.reference_time[0] == T0_NS
 
     def test_a_reference_time_of_the_user(self):
         tr = cable(1)[0]
         tr.stats.window = {"reference_time": str(T0 + 2), "event_id": None, "note": 1}
         out = wf.cluster(tr)
-        assert out.reference_time.values[0] == T0_NS + np.timedelta64(2, "s")
+        assert out.traces.reference_time[0] == T0_NS + np.timedelta64(2, "s")
         for waveforms in (tr, seis.spool(tr)):
             [w] = wf.trim_to(waveforms, out, pre=1.0, post=2.0)
             assert w.get_array("time")[0] == T0_NS + np.timedelta64(1, "s")
@@ -716,4 +720,4 @@ def test_nothing_is_left():
     with pytest.warns(MissingWindowWarning, match="2 trace"):
         out = wf.trim_to(cable(2), TestPatches.PICKS, pre=1.0, post=2.0)
     assert isinstance(out, seis.Spool) and len(out) == 0
-    assert wf.cluster(out).sizes["trace"] == 0
+    assert wf.cluster(out).traces.empty

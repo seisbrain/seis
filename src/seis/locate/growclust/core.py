@@ -9,18 +9,20 @@ from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 import seis.io as sio
+from seis._patch import Patch
 from seis._seis import growclust as _growclust
 from seis.core import _warn
 from seis.core import grid as G
+from seis.core import tables as T
 from seis.core._checks import require_columns
 from seis.core._keys import id_strings
 from seis.core._params import Defaults, reject_unknown
 from seis.core._relative import (
     check_differential_times,
     dt_events,
+    events_table,
     growclust_rxcor,
     travel_time_differences,
 )
@@ -35,13 +37,14 @@ from seis.core.stations import (
 )
 from seis.core.times import _checked_ns, epoch_seconds
 from seis.core.velocity import (
+    _checked_1d,
     check_layered_model,
-    check_velocity_model,
     is_layered,
     layer_nodes,
     layered_model,
-    require_1d,
 )
+from seis.locate._relocated import carried_arrivals, read_arrivals
+from seis.locate.growclust._catalog import PROGRAM, n_events, origin_rows
 from seis.warnings import (
     DifferentialTimeSkippedWarning,
     EventSkippedWarning,
@@ -51,8 +54,6 @@ from seis.warnings import (
     OutsideModelWarning,
     TimeOutOfRangeWarning,
 )
-
-PROGRAM = "growclust"
 
 #: The compiled original's table sizes; the default grids use the same
 #: spacing as the reference wrapper so that results are comparable.
@@ -258,22 +259,9 @@ _GRID_KINDS = {"TIME": "volume", "TIME2D": "distance"}
 _SOURCE_TOLERANCE = 1.0
 
 
-def _time_grid(grid) -> xr.DataArray:
-    """
-    The travel-time grid of ``grid`` (a ``TIME`` or ``TIME2D`` DataArray, or
-    the ``time`` variable of a Dataset with angles), checked by
-    `seis.core.grid.check_grid()`.
-    """
-    if isinstance(grid, xr.Dataset) and "time" in grid.data_vars:
-        grid = grid["time"]
-    if not isinstance(grid, xr.DataArray):
-        raise ValueError(
-            "a travel-time grid is a TIME or TIME2D xarray.DataArray (see "
-            f"seis.core.grid), or a Dataset with a time variable, not "
-            f"{type(grid).__name__}"
-        )
-    G.check_grid(grid)
-    grid_type = grid.attrs["grid_type"]
+def _time_grid(grid) -> Patch:
+    """``grid``, checked to be a ``TIME`` or ``TIME2D`` grid."""
+    grid_type = G.check_grid(grid).attrs["grid_type"]
     if grid_type not in _GRID_KINDS:
         raise ValueError(
             f"not a travel-time grid ({grid_type}): GrowClust takes TIME and "
@@ -282,7 +270,7 @@ def _time_grid(grid) -> xr.DataArray:
     return grid
 
 
-def _grid_spec(grid: xr.DataArray) -> tuple:
+def _grid_spec(grid: Patch) -> tuple:
     """``(values, kind, origin, spacing, scale)`` of a checked time grid for
     the binding: the values themselves (a 2D grid as a view with a leading
     axis of one node, GrowClust's distance layout)."""
@@ -540,7 +528,7 @@ def relocate_arrays(
         (GrowClust's rxcor), finite.
     tables : TravelTimeTables, optional
         Travel-time tables of a layered model (`travel_time_tables()`).
-    grids : list of xarray.DataArray or xarray.Dataset, optional
+    grids : seis.Spool or list of seis.Patch, optional
         ``TIME`` or ``TIME2D`` travel-time grids (`seis.core.grid`),
         in the frame of ``projection``; selects GrowClust3D and needs a
         ``projection``. Their values are read in place.
@@ -552,15 +540,15 @@ def relocate_arrays(
         The GrowClust3D frame (`seis.core.proj.Projection` or its
         text); selects GrowClust3D.
     min_cc, max_pair_station_distance, max_rms, min_pair_cc : optional
-        As in `relocate_tables()`.
+        As in `relocate()`.
     min_cc_keep, min_good, p_only, n_bootstrap, tdifmax : optional
-        As in `relocate_tables()`.
+        As in `relocate()`.
     distmax, distmax2, nclustshiftmin, hshiftmax, vshiftmax : optional
-        As in `relocate_tables()`.
+        As in `relocate()`.
     rmedmax, boxwid, n_iterations, norm, seed, samp_type, vp_vs_ratio : optional
-        As in `relocate_tables()`.
+        As in `relocate()`.
     maxlink, nbeststa, torgdifmax, shallow : optional
-        As in `relocate_tables()`; GrowClust3D only.
+        As in `relocate()`; GrowClust3D only.
     datum : float or str, optional
         Elevation (m above sea level) of the top of the tables, or
         ``"zero"`` (the default, sea level) or ``"stations"`` (the mean
@@ -990,44 +978,24 @@ def _inputs(
     return ids, ns, rows, arrays, stas
 
 
-def _grid_map(grids) -> dict:
-    """
-    ``(station label, phase)`` to grid, from a mapping with those keys or
-    from an iterable of grids by their ``station`` and ``phase`` attrs.
-    """
-    items: list[tuple[object, object]]
-    if isinstance(grids, Mapping):
-        items = list(grids.items())
-    elif isinstance(grids, xr.DataArray | xr.Dataset):
-        raise ValueError(
-            "grids is a mapping of (station label, phase) to grids, or an "
-            "iterable of grids, not one grid"
-        )
-    else:
-        items = []
-        for g in grids:
-            attrs = _time_grid(g).attrs
-            key = (attrs.get("station"), attrs.get("phase"))
-            if any(k == key for k, _ in items):
-                raise ValueError(f"grids has two grids of station and phase {key}")
-            items.append((key, g))
-    for key, _ in items:
-        ok = isinstance(key, tuple) and len(key) == 2
-        if not (ok and isinstance(key[0], str) and key[1] in ("P", "S")):
+def _location_grids(grids) -> dict[str, dict[str, dict[str, Patch]]]:
+    """``"NET_STA"`` to location label (``--`` for none) to phase to the
+    travel-time grid that names them in its attrs."""
+    out: dict[str, dict[str, dict[str, Patch]]] = {}
+    for grid, _ in G.time_grids(grids):
+        label, phase = grid.attrs["station"], grid.attrs.get("phase")
+        if phase not in ("P", "S"):
             raise ValueError(
-                f"grids are keyed by (station label, phase): a label such as "
-                f"'NET_STA_LOC' (seis.core.grid.station_label) and 'P' or "
-                f"'S', not {key!r}"
+                f"grids need the phase 'P' or 'S', not {phase!r} (station {label}): "
+                "leave others out, grids.select(phase=['P', 'S'])"
             )
-    return dict(items)
-
-
-def _location_grids(grids: Mapping) -> dict[str, dict[str, dict[str, object]]]:
-    """``"NET_STA"`` to location label (``--`` for none) to phase to grid."""
-    out: dict[str, dict[str, dict[str, object]]] = {}
-    for (label, phase), g in grids.items():
         prefix, _, location = label.rpartition("_")
-        out.setdefault(prefix, {}).setdefault(location, {})[phase] = g
+        phases = out.setdefault(prefix, {}).setdefault(location, {})
+        if phase in phases:
+            raise ValueError(
+                f"grids has two grids of station and phase {(label, phase)}"
+            )
+        phases[phase] = grid
     return out
 
 
@@ -1081,15 +1049,14 @@ def _station_grids(
 ):
     """
     The time grids and per-station indices for ``relocate_3d``, and the
-    projection, from a mapping of ``(label, phase)`` to grids (or an
-    iterable of grids): each station takes the grids of its network and
+    projection: each station takes the grids of its network and
     station, of the one location there is or else of its first channel's
     location; differential times at stations without any grid are dropped
     with a warning. The grids' projections (GrowClust3D's reading with
     ``legacy``) must be equal, and equal to ``projection`` when given.
     """
-    by_station = _location_grids(_grid_map(grids))
-    unique, slot, used = [], {}, []
+    by_station = _location_grids(grids)
+    used: list[tuple[int, Patch]] = []
     p_idx, s_idx = [], []
     for k, (n, s, loc) in enumerate(
         zip(stas["network"], stas["station"], stas["location"], strict=True)
@@ -1101,15 +1068,9 @@ def _station_grids(
             phases = locations.get(G.station_label(n, s, loc).rpartition("_")[2], {})
         for phase, out in (("P", p_idx), ("S", s_idx)):
             grid = phases.get(phase)
-            if grid is None:
-                out.append(-1)
-                continue
-            if id(grid) not in slot:
-                slot[id(grid)] = len(unique)
-                unique.append(_time_grid(grid))
-            out.append(slot[id(grid)])
-            if phase == "P" or phases.get("P") is not grid:
-                used.append((k, unique[slot[id(grid)]]))
+            out.append(-1 if grid is None else len(used))
+            if grid is not None:
+                used.append((k, grid))
     p_idx = np.asarray(p_idx, dtype=np.int64)
     s_idx = np.asarray(s_idx, dtype=np.int64)
     without = (p_idx < 0) & (s_idx < 0)
@@ -1126,7 +1087,7 @@ def _station_grids(
         )
         for name in ("event_1", "event_2", "station", "phase", "dt", "cc"):
             arrays[name] = arrays[name][~rows]
-    frames = [G.projection_of(g) for g in unique]
+    frames = [G.projection_of(g) for _, g in used]
     frames = [_frame(p) for p in frames if p is not None]
     projection = _frame(projection)
     if legacy:
@@ -1134,9 +1095,9 @@ def _station_grids(
         projection = None if projection is None else _growclust3d(projection)
     if projection is None:
         known = set(frames)
-        if not unique and not known:
+        if not used:
             raise ValueError(
-                "no station has travel-time grids (keys are station labels "
+                "no station has travel-time grids (their attr station is a label "
                 "NET_STA_LOC, see seis.core.grid.station_label)"
             )
         if len(known) != 1:
@@ -1154,7 +1115,7 @@ def _station_grids(
                 "take the grids' own with seis.core.grid.projection_of)"
             )
     _check_sources(used, stas, projection)
-    return unique, p_idx, s_idx, projection
+    return [grid for _, grid in used], p_idx, s_idx, projection
 
 
 #: Largest radius of curvature of the WGS84 ellipsoid (m, at the poles):
@@ -1210,14 +1171,10 @@ def _checked(options: Mapping, velocity_model, grids, projection):
     and ``grids``, and a 3D model refused with `THREE_D_ALTERNATIVE`."""
     if (velocity_model is None) == (grids is None):
         raise ValueError("give either a velocity_model or grids")
-    velocity_model = sio.as_velocity_model(
-        velocity_model, program="GrowClust", only_1d=THREE_D_ALTERNATIVE
-    )
-    require_1d(velocity_model, "GrowClust", THREE_D_ALTERNATIVE)
+    if velocity_model is not None:
+        velocity_model = _checked_1d(velocity_model, "GrowClust", THREE_D_ALTERNATIVE)
     with_grids = grids is not None
     config = _config(options, with_grids or projection is not None, with_grids)
-    if velocity_model is not None:
-        check_velocity_model(velocity_model)
     return velocity_model, config
 
 
@@ -1268,7 +1225,8 @@ def relocate_tables(
 
     The algorithm is GrowClust (Trugman & Shearer, 2017) with a 1D velocity
     model, or GrowClust3D (Trugman et al., 2023) with a projection or
-    travel-time grids. For a catalog use `seis.locate.growclust.relocate()`.
+    travel-time grids. For a catalog use `relocate()`, which describes the
+    arguments; the Notes here say how the inputs are read.
 
     Parameters
     ----------
@@ -1281,96 +1239,35 @@ def relocate_tables(
         `EventSkippedWarning`; give an explicit depth to include an event
         whose depth is unknown.
     stations : Inventory or pandas.DataFrame
-        An Inventory (seis's or ObsPy's), or a station or channel table with
-        ``network``, ``station``, ``latitude``, ``longitude`` and ``elevation``
-        (m).
+        As in `relocate()`.
     velocity_model : pandas.DataFrame, str or PathLike, optional
-        1D model (`seis.core.velocity.layered_model()`, depths in m
-        below sea level) for the travel-time tables, or the path of a 1D
-        model file, read with `seis.io.as_velocity_model()`; give this
-        or ``grids``. A 3D model goes in as its travel-time grids (see
-        Notes).
+        As in `relocate()`: give this or ``grids``.
     differential_times : pandas.DataFrame
-        The differential time table of the
-        [io guide](../user-guide/io.qmd#differential-times), with its ``cc``
-        column (keyword only; see Notes).
-    grids : Mapping or iterable, optional
-        Travel-time grids (``TIME`` or ``TIME2D`` DataArrays of
-        `seis.core.grid`, or Datasets with a ``time`` variable, as
-        `seis.locate.nonlinloc.travel_time_grids()` returns them), keyed by
-        ``(station label, phase)`` with labels ``NET_STA_LOC``
-        (`seis.core.grid.station_label()`) and phase ``"P"`` or
-        ``"S"``, or an iterable of grids with ``station`` and ``phase``
-        attrs; selects GrowClust3D.
+        As in `relocate()` (keyword only; see Notes).
+    grids : seis.Spool or sequence of seis.Patch, optional
+        As in `relocate()`; selects GrowClust3D.
     projection : Projection or str, optional
-        The GrowClust3D frame (`seis.core.proj.Projection` or its
-        text); selects GrowClust3D. With grids it defaults to theirs, and
-        must equal it.
-    min_cc : float, default 0.6
-        Smallest correlation of a "good" observation (``rmin``).
-    max_pair_station_distance : float, default 80000.0
-        Largest station distance (m) of a good observation (``delmax``).
-    max_rms : float, default 0.2
-        Largest RMS residual (s) of a cluster merge (``rmsmax``).
-    min_pair_cc : float, default 0.0
-        Smallest mean correlation of an event pair to keep the pair.
-    min_cc_keep : float, default 0.0
-        Smallest correlation of an observation to keep it at all (``rmincut``).
-    min_good : int, default 0
-        Smallest number of good observations to keep an event pair.
-    p_only : bool, default False
-        Keep only P differential times (``iponly``).
-    n_bootstrap : int, default 0
-        Number of bootstrap resamples for uncertainties (0: none; ``nboot``).
-    min_ray_parameter : float, default 0.0
-        Smallest P ray parameter (s/m) of a velocity model's tables.
+        As in `relocate()`; selects GrowClust3D.
+    min_cc, max_pair_station_distance, max_rms, min_pair_cc, min_cc_keep : float
+        As in `relocate()`.
+    min_good, n_bootstrap, nclustshiftmin, n_iterations, norm, seed, samp_type : int
+        As in `relocate()`.
+    min_ray_parameter, distmax, distmax2, hshiftmax, vshiftmax, rmedmax : float
+        As in `relocate()`.
     min_depth, max_depth, depth_spacing : float, optional
-        Depths of the travel-time tables of a 1D velocity model (m below
-        the datum): first, last and spacing, which is also the velocity
-        model's interpolation step. None: `seis.locate.growclust.table_grid()`'s
-        (0, 1.5 x the deepest event + 10000 m, at least 500 m).
+        As in `relocate()`.
     min_distance, max_distance, distance_spacing : float, optional
-        Distances of the travel-time tables (m): first, last and spacing.
-        None: `seis.locate.growclust.table_grid()`'s (0, the farthest station
-        + 20000 m, at least 1000 m).
-    distmax : float, default 8000.0
-        Largest distance (m) between two cluster centroids to try a merge.
-    distmax2 : float, default 6000.0
-        Largest distance (m) between the relocated centroids of a merge.
-    nclustshiftmin : int, default 1
-        Smallest cluster size (events) to which the shift limits apply.
-    hshiftmax : float, default 2000.0
-        Largest horizontal shift (m) of a cluster centroid in a merge.
-    vshiftmax : float, default 2000.0
-        Largest vertical shift (m) of a cluster centroid in a merge.
-    rmedmax : float, default 0.1
-        Largest median absolute residual (s) of a merge.
-    boxwid : float, default 3000.0
-        Initial width (m) of the shrinking search box.
-    n_iterations : int, default 15
-        Number of shrinking-box iterations.
-    norm : int, default 1
-        Misfit norm: 1 = L1, 2 = L2, 3 = robust L2 (``irelonorm``).
-    tdifmax : float, default 30.0
-        Largest absolute differential time (s); larger ones are left out.
-    seed : int, default 0
-        Seed of the bootstrap's random streams (``iseed``).
-    samp_type : int, default 2
-        Resampling: 1 = within each event pair, 2 = all differential times.
-    vp_vs_ratio : float, default 1.732
-        Vp/Vs of the S ray-parameter cut, or of a station's missing grid.
-    maxlink : int, default 12
-        GrowClust3D: largest number of event pairs linking two clusters.
-    nbeststa : int, default 24
-        GrowClust3D: number of best correlations averaged into a similarity.
-    torgdifmax : float, default 10.0
-        GrowClust3D: largest origin-time correction (s) of a merge.
-    shallow : str, default "flat"
-        GrowClust3D: travel times above the grid top (see Notes).
-    legacy_growclust : bool, default False
-        GrowClust3D: read the projections of grids (and ``projection``) as
-        GrowClust3D does, mapping NonLinLoc's ellipsoids to PROJ's (see
-        Notes).
+        As in `relocate()`.
+    boxwid, tdifmax, vp_vs_ratio : float
+        As in `relocate()`.
+    maxlink, nbeststa : int
+        As in `relocate()`; GrowClust3D only.
+    torgdifmax : float
+        As in `relocate()`; GrowClust3D only.
+    shallow : str
+        As in `relocate()`; GrowClust3D only.
+    p_only, legacy_growclust : bool
+        As in `relocate()`.
 
     Returns
     -------
@@ -1577,7 +1474,7 @@ def relocate_tables(
         )
         # above every grid's top, an event is outside the model whatever
         # stations it uses
-        top = min((float(g["depth"].min()) for g in unique), default=-math.inf)
+        top = min((g.get_coord("depth").min() for g in unique), default=-math.inf)
     else:
         assert is_layered(velocity_model)  # (checked above)
         deepest = float(arrays["depth"].max()) if len(rows) else 10000.0
@@ -1697,3 +1594,292 @@ def _result_table(ids, ns, events: pd.DataFrame, rows, results: dict) -> pd.Data
         out[name][rows] = ev[name]
     out["time"] = out["time"].view("datetime64[ns]")
     return pd.DataFrame(out, columns=list(RESULT_COLUMNS))
+
+
+def relocate(
+    catalog,
+    stations: StationsLike,
+    velocity_model: pd.DataFrame | str | os.PathLike | None = None,
+    *,
+    differential_times: pd.DataFrame,
+    grids=None,
+    projection=None,
+    min_cc: float | None = None,
+    max_pair_station_distance: float | None = None,
+    max_rms: float | None = None,
+    min_pair_cc: float | None = None,
+    min_cc_keep: float | None = None,
+    min_good: int | None = None,
+    p_only: bool | None = None,
+    n_bootstrap: int | None = None,
+    min_ray_parameter: float | None = None,
+    min_depth: float | None = None,
+    max_depth: float | None = None,
+    depth_spacing: float | None = None,
+    min_distance: float | None = None,
+    max_distance: float | None = None,
+    distance_spacing: float | None = None,
+    distmax: float | None = None,
+    distmax2: float | None = None,
+    nclustshiftmin: int | None = None,
+    hshiftmax: float | None = None,
+    vshiftmax: float | None = None,
+    rmedmax: float | None = None,
+    boxwid: float | None = None,
+    n_iterations: int | None = None,
+    norm: int | None = None,
+    tdifmax: float | None = None,
+    seed: int | None = None,
+    samp_type: int | None = None,
+    vp_vs_ratio: float | None = None,
+    maxlink: int | None = None,
+    nbeststa: int | None = None,
+    torgdifmax: float | None = None,
+    shallow: str | None = None,
+    legacy_growclust: bool | None = None,
+    **extra,
+):
+    """
+    Relocate a catalog with GrowClust or GrowClust3D.
+
+    The algorithm is GrowClust (Trugman & Shearer, 2017) with a 1D velocity
+    model, or GrowClust3D (Trugman et al., 2023) with a projection or
+    travel-time grids. For a plain events table use
+    `relocate_tables()`.
+
+    Parameters
+    ----------
+    catalog : Catalog, Event, EventTables or Mapping
+        An ObsPy or pydantic catalog or event, or event tables.
+    stations : Inventory or pandas.DataFrame
+        An Inventory (seis's or ObsPy's), or a station or channel table with
+        ``network``, ``station``, ``latitude``, ``longitude`` and ``elevation``
+        (m).
+    velocity_model : pandas.DataFrame, str or PathLike, optional
+        1D model (`seis.core.velocity.layered_model()`, depths in m
+        below sea level) for the travel-time tables, or the path of a 1D
+        model file, read with `seis.io.as_velocity_model()`; give this
+        or ``grids``. A 3D model goes in as its travel-time grids (see
+        Examples).
+    differential_times : pandas.DataFrame
+        The differential time table of the
+        [io guide](../user-guide/io.qmd#differential-times), with its ``cc``
+        column (keyword only; see `relocate_tables()`).
+    grids : seis.Spool or sequence of seis.Patch, optional
+        Travel-time grids (``TIME`` or ``TIME2D`` grids of `seis.core.grid`,
+        as `seis.locate.nonlinloc.travel_time_grids()` returns them; their
+        angle grids are not used), which name their station (``NET_STA_LOC``,
+        `seis.core.grid.station_label()`) and phase (``"P"`` or ``"S"``) in
+        their attrs; selects GrowClust3D.
+    projection : Projection or str, optional
+        The GrowClust3D frame (`seis.core.proj.Projection` or its
+        text); selects GrowClust3D. With grids it defaults to theirs, and
+        must equal it.
+    min_cc : float, default 0.6
+        Smallest correlation of a "good" observation (``rmin``).
+    max_pair_station_distance : float, default 80000.0
+        Largest station distance (m) of a good observation (``delmax``).
+    max_rms : float, default 0.2
+        Largest RMS residual (s) of a cluster merge (``rmsmax``).
+    min_pair_cc : float, default 0.0
+        Smallest mean correlation of an event pair to keep the pair.
+    min_cc_keep : float, default 0.0
+        Smallest correlation of an observation to keep it at all (``rmincut``).
+    min_good : int, default 0
+        Smallest number of good observations to keep an event pair.
+    p_only : bool, default False
+        Keep only P differential times (``iponly``).
+    n_bootstrap : int, default 0
+        Number of bootstrap resamples for uncertainties (0: none; ``nboot``).
+    min_ray_parameter : float, default 0.0
+        Smallest P ray parameter (s/m) of a velocity model's tables.
+    min_depth, max_depth, depth_spacing : float, optional
+        Depths of the travel-time tables of a 1D velocity model (m below
+        the datum): first, last and spacing, which is also the velocity
+        model's interpolation step. None: `table_grid()`'s
+        (0, 1.5 x the deepest event + 10000 m, at least 500 m).
+    min_distance, max_distance, distance_spacing : float, optional
+        Distances of the travel-time tables (m): first, last and spacing.
+        None: `table_grid()`'s (0, the farthest station
+        + 20000 m, at least 1000 m).
+    distmax : float, default 8000.0
+        Largest distance (m) between two cluster centroids to try a merge.
+    distmax2 : float, default 6000.0
+        Largest distance (m) between the relocated centroids of a merge.
+    nclustshiftmin : int, default 1
+        Smallest cluster size (events) to which the shift limits apply.
+    hshiftmax : float, default 2000.0
+        Largest horizontal shift (m) of a cluster centroid in a merge.
+    vshiftmax : float, default 2000.0
+        Largest vertical shift (m) of a cluster centroid in a merge.
+    rmedmax : float, default 0.1
+        Largest median absolute residual (s) of a merge.
+    boxwid : float, default 3000.0
+        Initial width (m) of the shrinking search box.
+    n_iterations : int, default 15
+        Number of shrinking-box iterations.
+    norm : int, default 1
+        Misfit norm: 1 = L1, 2 = L2, 3 = robust L2 (``irelonorm``).
+    tdifmax : float, default 30.0
+        Largest absolute differential time (s); larger ones are left out.
+    seed : int, default 0
+        Seed of the bootstrap's random streams (``iseed``).
+    samp_type : int, default 2
+        Resampling: 1 = within each event pair, 2 = all differential times.
+    vp_vs_ratio : float, default 1.732
+        Vp/Vs of the S ray-parameter cut, or of a station's missing grid.
+    maxlink : int, default 12
+        GrowClust3D: largest number of event pairs linking two clusters.
+    nbeststa : int, default 24
+        GrowClust3D: number of best correlations averaged into a similarity.
+    torgdifmax : float, default 10.0
+        GrowClust3D: largest origin-time correction (s) of a merge.
+    shallow : str, default "flat"
+        GrowClust3D: travel times above the grid top: ``"flat"``,
+        ``"reflect"``, ``"linear"`` or ``"throw"``.
+    legacy_growclust : bool, default False
+        GrowClust3D: read the projections of grids (and ``projection``) as
+        GrowClust3D does, mapping NonLinLoc's ellipsoids to PROJ's (see
+        `relocate_tables()`).
+    **extra
+        No other keywords: an unknown one raises ``TypeError``, as Python
+        does, and a keyword of the original program or of the former API
+        raises ``TypeError`` naming its replacement.
+
+    Returns
+    -------
+    Catalog or EventTables
+        The catalog, of the kind of ``catalog``, in which every relocated event
+        (part of a cluster of two or more) has a new preferred origin
+        (depth in m below sea level) with the cluster number, size, data
+        counts and residuals in a comment, the cluster, its size and the
+        P and S differential times used as seis's own fields (``cluster``,
+        ``cluster_size``, ``n_dt_p``, ``n_dt_s``: origin-table columns, see
+        `seis.core.tables.EventTables`), the RMS residual as
+        ``quality.standard_error``, with enough bootstrap resamples the MAD
+        uncertainties (horizontal in ``origin_uncertainty``, depth and time
+        errors; depth and time at confidence level 50), and the arrivals of
+        the origin it started from: their picks, phases and weights, with
+        the distances and azimuths from the new epicentre (no takeoff
+        angles or residuals, which belong to the old hypocentre; trace new
+        rays, e.g. with `seis.source.hash.focal_mechanisms()`'s
+        ``velocity_models``).
+        Other events keep their origins.
+
+    Raises
+    ------
+    TypeError
+        For a keyword name of the original (``rmin``, ``nboot``, ...),
+        which the message replaces, and for a DataFrame as ``catalog``.
+    ValueError
+        As `relocate_tables()`.
+
+    Warns
+    -----
+    SkippedWarning, AdjustedWarning, QualityWarning
+        The kinds that `relocate_tables()` lists.
+    DuplicateWarning
+        Objects that repeat a resource id within an event are used once.
+    TimeOutOfRangeWarning
+        Times outside ``datetime64[ns]`` of objects GrowClust does not use
+        are dropped (the shared warning, not
+        `seis.warnings.TimeOutOfRangeWarning`, which is for
+        relocated times).
+    EventSkippedWarning
+        Events that the tables leave out are unchanged.
+
+    Notes
+    -----
+    Parameters and sizes are checked before the catalog is read. Options
+    given as None take the value in `DEFAULTS`; see
+    `relocate_tables()` for the inputs and options.
+
+    The starting locations are the events' reference origins (the
+    preferred one, else the last; depths in m below sea level); events
+    without a time, latitude, longitude or depth there are left out with an
+    `seis.warnings.EventSkippedWarning`. Events are named by the
+    tables' event ids (``x#2`` for the second event with id ``x``), as
+    `seis.locate.catalog_differential_times()` names them.
+
+    Event tables in give event tables (`seis.core.tables.EventTables`)
+    with the new origins, not the result table of
+    `relocate_tables()`: the cluster, cluster size, pair
+    and differential-time counts and ``rms_p`` and ``rms_s`` of each event
+    are in its new origin's comment. For the table call
+    ``relocate_tables(seis.locate.events_table(catalog), ...)``, whose
+    ``attrs["travel_time_grid"]`` also gives the 1D travel-time grid used.
+
+    ``catalog`` is not changed. An ObsPy result is immutable
+    (`seis.core.to_catalog()`) and shares every unchanged object with
+    ``catalog`` (the existing origins, picks, ... of every event), so a full
+    copy is avoided; `seis.core.to_obspy()` gives an editable copy. A
+    pydantic result shares them too: deepcopy it to edit them.
+
+    Examples
+    --------
+    Relocate Hypoinverse locations with differential times computed from
+    them (differential times depend on the origin times they are relative to):
+
+    ```python
+    import seis.locate.growclust as grow
+    import seis.locate.hypoinverse as hypo
+    from seis import examples, locate
+
+    ex = examples.load()
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    dt = locate.catalog_differential_times(located)
+    relocated = grow.relocate(located, ex.inventory, ex.model, differential_times=dt)
+    origins = relocated.origins.query("preferred").set_index("event_id")
+    print(origins.loc[ex.truth.event_id[0]].comments[0])  # GrowClust cluster 1 ...
+    ```
+
+    With a 3D velocity model, compute its travel-time grids with NonLinLoc
+    first (``labels`` limits them to the stations the differential times
+    use), then relocate on them with GrowClust3D:
+
+    ```python
+    import seis.locate.nonlinloc as nll
+    from seis.core import channel_table, grid
+
+    ex3 = examples.load("synthetic3d")
+    dt3 = ex3.differential_times
+    stations = dt3[["network", "station"]].drop_duplicates()
+    used = channel_table(ex3.inventory).merge(stations)
+    labels = set(map(grid.station_label, used.network, used.station, used.location))
+    grids = nll.travel_time_grids(ex3.inventory, ex3.model, labels=sorted(labels))
+    relocated = grow.relocate(
+        ex3.catalog, ex3.inventory, differential_times=dt3, grids=grids
+    )
+    ```
+
+    More in the [GrowClust guide](../user-guide/growclust.qmd).
+    """
+    # The original's and the binding's names name their replacement.
+    reject_unknown("relocate", extra, _REPLACED)
+    if isinstance(catalog, pd.DataFrame):
+        raise TypeError(
+            "catalog must be a Catalog, Event or event tables; for an events "
+            "table (event_id, time, latitude, longitude, depth) use "
+            "seis.locate.growclust.relocate_tables"
+        )
+    T.check_input(catalog)
+    options = DEFAULTS.collect(locals(), _KEYWORDS + _GRID_KEYWORDS + _PYTHON_KEYWORDS)
+    # Parameters and sizes are checked before anything is read or copied.
+    velocity_model, config = _checked(options, velocity_model, grids, projection)
+    _check_sizes(n_events(catalog), None, len(differential_times), config)
+
+    # GrowClust reads no picks, but the new origins carry the arrivals.
+    tables = T.to_tables(catalog, read_picks=read_arrivals(catalog))
+    channels = channel_table(stations)
+    table = relocate_tables(
+        events_table(tables),
+        channels,
+        velocity_model,
+        differential_times=differential_times,
+        grids=grids,
+        projection=projection,
+        **options,
+    )
+    origins = origin_rows(table)
+    arrivals = carried_arrivals(tables, origins, channels, PROGRAM)
+    return T.output_results(catalog, tables, {"origins": origins, "arrivals": arrivals})

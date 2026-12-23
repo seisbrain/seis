@@ -10,7 +10,6 @@ from functools import partial
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 from seis._patch import Patch, Spool, get_coord
 from seis._patch._convert import recorded
@@ -28,7 +27,14 @@ from seis.greens._source import (
     events,
     source,
 )
-from seis.greens._store import FORCE_COMPONENTS, MOMENT_COMPONENTS, Store
+from seis.greens._store import (
+    FORCE_COMPONENTS,
+    MOMENT_COMPONENTS,
+    Store,
+    labels,
+    names,
+    traces,
+)
 from seis.warnings import CoarseStoreWarning, ShortSourceWarning
 
 DEFAULTS = Defaults(
@@ -81,7 +87,7 @@ class _Plan:
                 "layered blocks (store.select(geometry='layered'))"
             )
         self.store = store
-        self._opened: dict[int, tuple[xr.DataArray, tuple]] = {}
+        self._opened: dict[int, tuple] = {}
         index = store._index
         bounds = [
             tuple(index[f"{d}_{end}"].to_numpy() for end in ("min", "max"))
@@ -112,8 +118,8 @@ class _Plan:
         if not done.all():
             self._lattice(points, ~done, method)
 
-    def opened(self, b: int) -> xr.DataArray:
-        """Block ``b``, opened once."""
+    def opened(self, b: int):
+        """Block ``b``, opened once, its samples not read."""
         return self._open(b)[0]
 
     def axes(self, b: int) -> tuple:
@@ -122,8 +128,8 @@ class _Plan:
 
     def _open(self, b: int):
         if b not in self._opened:
-            block = self.store._block(b)
-            axes = tuple(np.asarray(block[d].values, dtype=np.float64) for d in _AXES)
+            block = self.store._handles[b]
+            axes = tuple(labels(block, d) for d in _AXES)
             self._opened[b] = (block, axes)
         return self._opened[b]
 
@@ -210,26 +216,22 @@ class _Plan:
             keys = self.local[used]
             nodes, inverse = np.unique(keys, axis=0, return_inverse=True)
             block = self.opened(b)
-            sel = {
-                d: xr.DataArray(nodes[:, j], dims="node") for j, d in enumerate(_AXES)
-            }
-            part = block.isel(sel).transpose("node", "component", "time")
+            at = tuple(nodes.T)
+            lags = labels(block, "time")
             set_of_block[b] = len(sets)
             corner_set[used] = len(sets)
             corner_node[used] = inverse.reshape(-1)
-            names = [str(c) for c in block["component"].values]
             sets.append(
                 (
-                    np.ascontiguousarray(part.values, dtype=np.float32),
-                    np.ascontiguousarray(part["t0"].values, dtype=np.float64),
+                    np.ascontiguousarray(traces(block, nodes), dtype=np.float32),
+                    np.ascontiguousarray(block.get_array("t0")[at], dtype=np.float64),
                     np.ascontiguousarray(
-                        part["static"].transpose("node", "component").values,
-                        dtype=np.float32,
+                        block.get_array("static")[at], dtype=np.float32
                     ),
-                    np.array([_SLOTS[n] for n in names], dtype=np.int64),
-                    float(block["time"].values[1] - block["time"].values[0])
-                    if block.sizes["time"] > 1
-                    else math.inf,
+                    np.array(
+                        [_SLOTS[n] for n in names(block, "component")], dtype=np.int64
+                    ),
+                    float(lags[1] - lags[0]) if len(lags) > 1 else math.inf,
                 )
             )
         used = list(set_of_block)
@@ -245,11 +247,8 @@ class _Plan:
 
     def components(self, blocks) -> set[str]:
         """The components every block of ``blocks`` has."""
-        names = None
-        for b in blocks:
-            here = {str(c) for c in self.opened(b)["component"].values}
-            names = here if names is None else names & here
-        return names or set()
+        found = [set(names(self.opened(b), "component")) for b in blocks]
+        return set.intersection(*found) if found else set()
 
 
 _AXES = ("source_depth", "receiver_depth", "distance")
@@ -503,25 +502,9 @@ def _stations(stations, receiver_depth, datum):
     if not len(table):
         raise ValueError("no stations given")
     table = cs.at_sea_level(table)
-    ground = table["elevation"].to_numpy(dtype=np.float64)
-    if datum is None:
-        top = ground
-    else:
-        datum = float(datum)
-        if not math.isfinite(datum):
-            raise ValueError(f"datum must be finite, not {datum}")
-        top = np.full(len(table), datum)
+    top = cs._model_top(table, datum)
     if receiver_depth is None:
-        # The receiver at its elevation less its burial depth.
-        depth = top - (ground - table["depth"].to_numpy(dtype=np.float64))
-        above = np.flatnonzero(depth < 0)
-        if len(above):
-            i = above[0]
-            name = ".".join(str(table[c].iloc[i]) for c in ("network", "station"))
-            raise ValueError(
-                f"station {name}'s receiver is above the model's top ({top[i]} m "
-                "above sea level): give a higher datum"
-            )
+        depth = cs._depth_below(top, table)
     else:
         depth = np.full(len(table), float(receiver_depth))
     return table, top, depth
@@ -992,11 +975,11 @@ def basis_seismograms_arrays(
     points = np.column_stack([sd, rd, dist])
     plan = _Plan(store, points, interpolation)
     used = np.unique(plan.block[plan.block >= 0])
-    names = _elements(plan.components(used), elements)
-    if not names:
+    wanted = _elements(plan.components(used), elements)
+    if not wanted:
         raise ValueError("the store has neither moment-tensor nor force components")
     sources = [
-        _unit(e, source_time_function, duration, stf_sampling_rate) for e in names
+        _unit(e, source_time_function, duration, stf_sampling_rate) for e in wanted
     ]
     ne = len(sources)
     # Pair (receiver r, element e) is row r * ne + e, its own group.
@@ -1029,7 +1012,7 @@ def basis_seismograms_arrays(
     return {
         "data": data,
         "t0": start,
-        "elements": names,
+        "elements": wanted,
         "components": components,
         "sampling_rate": out["sampling_rate"],
     }
@@ -1051,7 +1034,7 @@ def basis_seismograms(
     interpolation: str | None = None,
     receiver_depth: float | None = None,
     datum: float | None = None,
-) -> xr.DataArray:
+) -> Patch:
     """
     Compute the seismograms of unit moment-tensor and force elements at
     stations: the design matrix of a moment-tensor inversion.
@@ -1088,14 +1071,14 @@ def basis_seismograms(
 
     Returns
     -------
-    xarray.DataArray
+    seis.Patch
         Dims (station, component, element, time): ``station`` the
         ``NET.STA.LOC`` ids, ``time`` the lag (s) from ``t0``, a
-        coordinate on ``station`` with the time of each station's first
+        coordinate along ``station`` with the time of each station's first
         sample after the origin time (s); ``attrs`` hold ``origin_time``
         (ISO text: the start of the source time function), ``quantity``
-        and ``sampling_rate``. A source's
-        seismograms are ``(G * m).sum("element")`` with ``m`` the elements'
+        and ``sampling_rate``. A source's seismograms are
+        ``np.einsum("scet,e->sct", basis.data, m)`` with ``m`` the elements'
         values.
     """
     if isinstance(location, Source):
@@ -1139,16 +1122,16 @@ def basis_seismograms(
         f"{r.network}.{r.station}.{r.location}" for r in table.itertuples(index=False)
     ]
     nt = out["data"].shape[-1]
-    return xr.DataArray(
+    return Patch(
         out["data"],
-        dims=("station", "component", "element", "time"),
         coords={
             "station": ids,
             "component": list(out["components"]),
             "element": list(out["elements"]),
-            "time": np.arange(nt) / out["sampling_rate"],
+            "time": get_coord(start=0.0, step=1.0 / out["sampling_rate"], shape=nt),
             "t0": ("station", out["t0"]),
         },
+        dims=("station", "component", "element", "time"),
         attrs={
             "origin_time": str(src.time),
             "quantity": _option("quantity", quantity, MOTION),
@@ -1180,8 +1163,8 @@ def point_traces(
     dt_out = None if sampling_rate is None else 1.0 / _rate(sampling_rate)
     sets, corner_set, corner_node, dt, _ = plan.node_sets(dt_out)
     out = _greens().interpolate(sets, corner_set, corner_node, plan.weight, dt)
-    names = MOMENT_COMPONENTS + FORCE_COMPONENTS
+    known = MOMENT_COMPONENTS + FORCE_COMPONENTS
     start = from_seconds(float(out["t0"]), _EPOCH)[()]
-    channels = [names[s] for s in out["slots"]]
+    channels = [known[s] for s in out["slots"]]
     patch = Patch.from_timeseries(out["data"], start=start, step=dt, channel=channels)
     return patch.update_attrs(data_type="displacement")

@@ -4,6 +4,8 @@
 //!
 //! * [`geom`]: vector geometry, the eigenvectors of a symmetric 3x3 matrix
 //!   and focal mechanism parameterizations.
+//! * [`tensor`]: moment tensors, those of double couples and their parts,
+//!   planes and axes.
 //! * [`geo`]: flat-earth distances, kilometres-per-degree constants and
 //!   angle wrapping, with each port's exact expressions; WGS84 geodesic
 //!   distances and azimuths.
@@ -12,7 +14,6 @@
 //! * [`time`]: civil dates and times (proleptic Gregorian, UTC).
 //! * [`stats`]: median and MAD.
 //! * [`brent`]: Brent's root finder, as SciPy's `brentq`.
-//! * [`env`]: the on/off rule of the environment switches of the tests.
 //! * [`rng`]: the deterministic random number generator.
 //! * [`ray`]: rays through 1D models: `LAYERTRACE`, tables of first
 //!   arrivals from a fan of rays, and first arrivals in constant layers.
@@ -62,7 +63,6 @@
 //! Public License, version 3 (GPL-3.0-only).
 
 pub mod brent;
-pub mod env;
 pub mod frame;
 pub mod geo;
 pub mod geom;
@@ -72,6 +72,7 @@ pub mod proj;
 pub mod ray;
 pub mod rng;
 pub mod stats;
+pub mod tensor;
 pub mod text;
 pub mod time;
 pub mod units;

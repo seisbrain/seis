@@ -214,10 +214,11 @@ class _Responses:
     """The responses of channels: for each the place of its inventory in
     `inventories` (``which``) and its row there (``rows``). The first match is
     used, of the first inventory with one; `warn()` names those with more, and
-    those with another before their last sample. An epoch (of the channel, its
-    station or its network) that ends as the record starts counts where no other
-    contains the start, whatever the order of the inventories, and one whose
-    station or network is closed where no other is open in full."""
+    those with another before their last sample. Whatever the order of the
+    inventories, an epoch that ends as the record starts counts where no other
+    contains the start, then one whose station or network is closed where no
+    other is open in full, then one whose station or network ends as the record
+    starts where that of no other goes on."""
 
     def __init__(self, channels: list[Channel], inventory):
         from seis.inventory._diagnostics import every
@@ -226,10 +227,10 @@ class _Responses:
         ids, starts = [c.id for c in channels], [c.start for c in channels]
         self.channels, self.inventories = channels, inventories(inventory, ids)
         none = np.empty(0, dtype=np.int64)
-        found = [(none, none, none, none.astype(bool), none.astype(bool))]
+        found = [(none, none, none, *[none.astype(bool)] * 3)]
         for k, inv in enumerate(self.inventories):
-            rows, of, whole, ends = inv._responses(ids, starts)
-            found.append((np.full(len(rows), k), rows, of, ~ends, whole))
+            rows, of, whole, ends, above = inv._responses(ids, starts)
+            found.append((np.full(len(rows), k), rows, of, ~ends, whole, ~above))
         which, rows, of, *rules = map(np.concatenate, zip(*found, strict=True))
         use = np.ones(len(of), dtype=bool)
         for rule in rules:

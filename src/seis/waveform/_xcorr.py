@@ -403,10 +403,11 @@ def correlation_differential_times(
     traces of a pick are those of its station whose component is in
     ``channels`` for its phase, with the pick's location and band and
     instrument codes where it has them, and that hold the pick's time
-    (of overlapping traces, the one without missing samples around the pick,
-    then the one in which it is farthest from the ends, then the fastest,
-    then the first by code). Rows run in parallel in Rust; the
-    results do not depend on the number of threads.
+    (of overlapping traces, the one without missing samples in the window,
+    for event 2 also within ``max_lag`` of it, then the one in which the pick
+    is farthest from the ends, then the fastest, then the first by code).
+    Rows run in parallel in Rust; the results do not depend on the number of
+    threads.
 
     Examples
     --------
@@ -457,16 +458,16 @@ def correlation_differential_times(
     at_2 = np.searchsorted(used, links.pick_2)
     whole = partial(_whole, lanes, rates, held, window)
     one_1, one_2, found, absent, apart = _one_instrument(held, at_1, at_2, whole)
-    trace_1, trace_2 = held.trace[at_1, one_1], held.trace[at_2, one_2]
+    trace_1, trace_2 = held.trace[0, at_1, one_1], held.trace[1, at_2, one_2]
     both = found[:, None] & (trace_1 >= 0) & (trace_2 >= 0)
     kept = np.zeros(len(lanes), dtype=bool)
     kept[trace_1[both]] = kept[trace_2[both]] = True
-    asked = np.union1d(held.trace[held.own], np.flatnonzero(kept))
+    asked = np.union1d(held.trace[:, held.own], np.flatnonzero(kept))
     lanes.check_codes(asked[asked >= 0])
     place = np.append(np.cumsum(kept) - 1, -1)  # (-1 of no record stays)
     trace_1, trace_2 = (np.where(both, place[t], -1) for t in (trace_1, trace_2))
     lanes = lanes.take(kept)
-    index_1, index_2 = held.index[at_1, one_1], held.index[at_2, one_2]
+    index_1, index_2 = held.index[0, at_1, one_1], held.index[1, at_2, one_2]
     data, rates, pairs = _common_rates(lanes, (trace_1, index_1, trace_2, index_2))
     out = correlation_differential_times_arrays(
         data,
@@ -503,17 +504,17 @@ def correlation_differential_times(
 
 
 class _Held(NamedTuple):
-    """The records that hold picks, on each instrument of the pick's station."""
+    """The records that hold picks, on each instrument of the pick's station:
+    those for the first record of a pair (0), which needs the pick's window, and
+    for the second (1), which needs it moved by up to ``max_lag`` too."""
 
-    #: The lane and the pick's sample position in it, of (picks, instruments,
-    #: components); -1 and NaN where none holds the pick.
+    #: The lane and the pick's sample position in it, of (0 or 1, picks,
+    #: instruments, components); -1 and NaN where none holds the pick.
     trace: np.ndarray
     index: np.ndarray
-    #: Whether that record holds the pick's window too, as the first of a pair,
-    #: and the window moved by up to ``max_lag``, as the second; without missing
-    #: samples, which are looked for where there is a ``choice``.
-    first: np.ndarray
-    second: np.ndarray
+    #: Whether that record holds what it needs, without missing samples, which
+    #: are looked for where there is a ``choice``.
+    whole: np.ndarray
     #: Whether several instruments hold the pick.
     choice: np.ndarray
     #: The sensor of (picks, instruments): the bands of one sensor have the same
@@ -523,7 +524,7 @@ class _Held(NamedTuple):
     #: records of the components, at any time.
     own: np.ndarray
     #: How far a record is preferred: by its rate, that of a high-gain
-    #: seismometer (``HH`` before ``HN``) always before others.
+    #: seismometer (``HH`` before ``HN``) always before others. As `trace`.
     prefer: np.ndarray
     #: The location, band and instrument code of each pick, as a number.
     name: np.ndarray
@@ -565,14 +566,13 @@ def _held(
             sensor = location, code[:1] in _SHORT_PERIOD, code[1:]
             sensors[site][i] = numbers.setdefault(sensor, i)
     held = _Held(
-        trace=np.full((*shape, width), -1, np.int64),
-        index=np.full((*shape, width), np.nan),
-        first=np.zeros((*shape, width), dtype=bool),
-        second=np.zeros((*shape, width), dtype=bool),
+        trace=np.full((2, *shape, width), -1, np.int64),
+        index=np.full((2, *shape, width), np.nan),
+        whole=np.zeros((2, *shape, width), dtype=bool),
         sensor=np.full(shape, -1, np.int64),
         choice=np.zeros(len(picks), dtype=bool),
         own=np.zeros(shape, dtype=bool),
-        prefer=np.full((*shape, width), -np.inf),
+        prefer=np.full((2, *shape, width), -np.inf),
         name=np.zeros(len(picks), dtype=np.int64),
     )
     times = picks["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
@@ -581,7 +581,8 @@ def _held(
     for row, key in enumerate(zip(*codes, letters, strict=True)):
         alike.setdefault(key, []).append(row)
     names: dict[tuple, int] = {}
-    around = window[0] + window[2], window[1] + window[2]
+    pre, post, lag = window
+    roles = (0, 0.0), (1, lag)
     for (*site, location, code, components), alike_rows in alike.items():
         rows = np.array(alike_rows)
         held.sensor[rows] = sensors.get(tuple(site), -1)
@@ -591,24 +592,24 @@ def _held(
             held.own[np.ix_(rows, np.unique(instrument[own]))] = True
             of = np.array(lanes.on_channel((*site, "", "", 0), letter), dtype=np.int64)
             of = of[np.argsort(lanes.order[of])]  # (the first of equals is taken)
-            for i in np.unique(instrument[of]):
-                held.trace[rows, i, j], held.index[rows, i, j] = lanes.holding(
-                    of[instrument[of] == i], times[rows], around
+            for i, (role, more) in itertools.product(np.unique(instrument[of]), roles):
+                at = role, rows, i, j
+                held.trace[at], held.index[at] = lanes.holding(
+                    of[instrument[of] == i], times[rows], (pre + more, post + more)
                 )
-    there = np.nonzero(held.trace >= 0)
-    of = held.trace[there]
-    held.choice[:] = (held.trace >= 0).any(axis=2).sum(axis=1) > 1
-    several = held.choice[there[0]]
-    for whole, second in ((held.first, False), (held.second, True)):
-        begin, end = _span(held.index[there], rates[of], window, second)
+    high = np.array([code[:-1][1:2] == "H" for code in lanes.channel], dtype=bool)
+    held.choice[:] = (held.trace[0] >= 0).any(axis=2).sum(axis=1) > 1
+    for role, _ in roles:
+        there = (role, *np.nonzero(held.trace[role] >= 0))
+        of = held.trace[there]
+        begin, end = _span(held.index[there], rates[of], window, bool(role))
         good = (begin >= 0) & (end <= lanes.npts[of])
-        look = np.flatnonzero(good & several)
+        look = np.flatnonzero(good & held.choice[there[1]])
         n = lanes.finite(of[look], begin[look], end[look])
         good[look] = n == (end - begin)[look]
-        whole[there] = good
-    high = np.array([code[:-1][1:2] == "H" for code in lanes.channel], dtype=bool)
-    # (of the others below 0)
-    held.prefer[there] = np.where(high, rates, -1.0 / rates)[of]
+        held.whole[there] = good
+        # (of the others below 0)
+        held.prefer[there] = np.where(high, rates, -1.0 / rates)[of]
     return held
 
 
@@ -623,16 +624,16 @@ def _whole(
     """Whether the records of pairs, at the (picks, instrument) ``one`` and
     ``two``, both hold their windows, of (pairs, components): at the slower of
     the two rates, at which they are compared (`_common_rates()`)."""
-    lane_1, lane_2 = held.trace[one], held.trace[two]
-    good_1, good_2 = held.first[one], held.second[two]
+    lane_1, lane_2 = held.trace[0, *one], held.trace[1, *two]
+    good_1, good_2 = held.whole[0, *one], held.whole[1, *two]
     out = good_1 & good_2
     both = (lane_1 >= 0) & (lane_2 >= 0)
     look = np.broadcast_to(
         (held.choice[one[0]] | held.choice[two[0]])[:, None], both.shape
     )
     for lane, other, index, good, second in (
-        (lane_1, lane_2, held.index[one], good_2, False),
-        (lane_2, lane_1, held.index[two], good_1, True),
+        (lane_1, lane_2, held.index[0, *one], good_2, False),
+        (lane_2, lane_1, held.index[1, *two], good_1, True),
     ):
         fast = both & (rates[lane] > rates[other])
         if fast.any():
@@ -663,7 +664,7 @@ def _one_instrument(
     channels have no record at all and those whose picks lie in records of
     different instruments.
     """
-    holds = held.trace >= 0
+    holds = held.trace[0] >= 0  # (or 1: any record of the time)
     one_1, one_2, most = (np.zeros(len(at_1), dtype=np.int64) for _ in range(3))
     places = itertools.product(range(holds.shape[1]), repeat=2)
     places = sorted(places, key=lambda x: (x[0] != x[1], x))
@@ -677,7 +678,7 @@ def _one_instrument(
             whole = holding((a, i), (b, j))
             # (records without the windows are chosen last, to say why)
             count = 2 * whole.sum(axis=1) + (holds[a, i] & holds[b, j]).any(axis=1)
-            prefer = np.minimum(held.prefer[a, i], held.prefer[b, j])
+            prefer = np.minimum(held.prefer[0, a, i], held.prefer[1, b, j])
             prefer = np.where(whole, prefer, -np.inf).max(axis=1)
             equal = (count == most[k]) & ((i == j) | (one_1[k] != one_2[k]))
             better = (count > most[k]) | (equal & (prefer > best[k]))

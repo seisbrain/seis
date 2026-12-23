@@ -135,7 +135,7 @@ qc.drop(columns=["network", "location", "channel"]).round(3).head()
 
 The band can have gaps, so a corner between its ends is not necessarily well recorded.
 
-**t\* at a bound.** `t_star_at_bound` marks fits whose t\* is at `t_star_min` or `t_star_max`: the spectrum asks for less (or more) attenuation than that, and fc and the stress drop make up for it. They count in the averages. In 1,002 earthquakes near [Trona, California](../case_studies/01-trona-california.qmd), all were at the lower bound, and they went with the station: under 1 % of the fits at some, 62 to 79 % at others. A station where it always happens points at its site or its response; with an `snr` below about 3 it can be noise. `source.source_parameters(fits[~fits.t_star_at_bound])` leaves such fits out. Near Trona that cost 29 % of the fits, and the averages scattered more about their trend with magnitude: by 0.157 instead of 0.076 in log10 of fc, and by 0.343 instead of 0.205 in log10 of the stress drop.
+**t\* at a bound.** `t_star_at_bound` marks fits whose t\* is at `t_star_min` or `t_star_max`: the spectrum asks for less (or more) attenuation than that, and fc and the stress drop make up for it. They count in the averages. In 1,002 earthquakes near [Trona, California](../case-studies/trona-california.qmd), all were at the lower bound, and they went with the station: under 1 % of the fits at some, 62 to 79 % at others. A station where it always happens points at its site or its response; with an `snr` below about 3 it can be noise. `source.source_parameters(fits[~fits.t_star_at_bound])` leaves such fits out. Near Trona that cost 29 % of the fits, and the averages scattered more about their trend with magnitude: by 0.157 instead of 0.076 in log10 of fc, and by 0.343 instead of 0.205 in log10 of the stress drop.
 
 **Noise lowers the stress drop**, and the intervals don't show it, as it does so at every station: it adds to the spectrum above the corner. Averages of 20 made-up events of Mw 3 with fc = 8 Hz and t\* = 0.02 s, at eight stations with white noise:
 
@@ -315,7 +315,7 @@ wa = source.wood_anderson(vel)
 source.peak_ground_motion(wa)[["station", "channel", "peak"]]
 ```
 
-`local_magnitudes(catalog, inv, wa)` then gives ML from the events' picks; one `MissingWaveformWarning` lists the picked stations without a record, and the channels of which no record holds the pick. Compare it with an agency's ML of the same origin (`magnitude.origin_id`): an event can hold magnitudes of several origins. The case study [Crandall Canyon: source size](../case_studies/13-crandall-canyon-source.qmd) does all of this for the 2007 sequence in Utah.
+`local_magnitudes(catalog, inv, wa)` then gives ML from the events' picks; one `MissingWaveformWarning` lists the picked stations without a record, and the channels of which no record holds the pick. Compare it with an agency's ML of the same origin (`magnitude.origin_id`): an event can hold magnitudes of several origins. The case study [Crandall Canyon: source size](../case-studies/crandall-canyon-source.qmd) does all of this for the 2007 sequence in Utah.
 
 **Spectra need records of their own.** These corners suit magnitudes and peaks, but `spectra` reads 0.5 to 30 Hz, and a fit takes what `pre_filt` cut above 16 Hz for the source: corner frequencies of 3 to 8 Hz came out as 18 to 26 Hz, and stress drops 18 to 700 times too large. Remove the response with corners outside the band:
 

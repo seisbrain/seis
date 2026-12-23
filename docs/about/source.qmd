@@ -165,7 +165,7 @@ Otherwise, ML differs between agencies because of:
 
 The shape changes what fc means: at fc the Brune spectrum is at half its plateau, Boatwright's at 1/√2 and the general shape at `2^(−1/γ)`, and a steeper fall-off moves the fitted corner. The radius constants `k` [@brune1970; @kaneko2014; @madariaga1976] were derived for ω² circular sources and are applied to every shape unchanged, so corner frequencies, radii and stress drops are comparable only between fits of one shape. @abercrombie1995 found the ω⁻² model a good average for her borehole data, with real scatter in n.
 
-`n` is not fitted. @abercrombie1995 let n vary only with Q fixed or attenuation ignored; here t* is always free, and n and t* both set the decay above the corner (on the guide's example, n = 3 drives t* to its lower bound). Fitting both would need another grid dimension; fitting a few fixed shapes and comparing misfits, as the guide does, shows the same trade-off.
+`n` is not fitted. @abercrombie1995 let n vary only with Q fixed or attenuation ignored; here t* is free by default, and n and t* both set the decay above the corner (on the guide's example, n = 3 drives t* to its lower bound). Fitting both would need another grid dimension; fitting a few fixed shapes and comparing misfits, as the guide does, shows the same trade-off.
 
 ## Differences from SourceSpec
 

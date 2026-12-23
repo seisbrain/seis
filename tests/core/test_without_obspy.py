@@ -277,10 +277,8 @@ def test_the_errors_where_obspy_is_needed():
 
 
 SELF_TEST = """
-from seis.test import _selftest, test
+from seis.test import test
 
-# (SeisBench needs ObsPy itself)
-_selftest.CHECKS = [c for c in _selftest.CHECKS if c[0] != "SeisBench conversions"]
 result = test(verbose=False)
 assert (result["status"] == "ok").all(), result.to_string()
 print(len(result))
@@ -288,7 +286,7 @@ print(len(result))
 
 
 def test_the_self_test():
-    assert int(_blocked(SELF_TEST)) == len(CHECKS) - 1
+    assert int(_blocked(SELF_TEST)) == len(CHECKS)
 
 
 BENCHMARK = """

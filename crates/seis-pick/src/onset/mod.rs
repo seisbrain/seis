@@ -30,15 +30,13 @@ const BIG: i64 = i64::MAX / 4;
 /// ObsPy's ``trigger_onset``: a trigger switches on where `cf >= on` and
 /// off at the last sample before `cf` drops below `off`. A trigger longer
 /// than `max_len` samples is cut to `max_len` (a new one can start as soon
-/// as `cf` is above `on` again), or with `delete_long` dropped. NaN values
-/// are below both thresholds. `off` must not exceed `on` (ObsPy fails when
+/// as `cf` is above `on` again). NaN values are below both thresholds. `off` must not exceed `on` (ObsPy fails when
 /// no value reaches `off`).
 pub fn trigger_onset(
     cf: &[f64],
     on: f64,
     off: f64,
     max_len: Option<usize>,
-    delete_long: bool,
 ) -> Result<Vec<Trigger>, PickError> {
     let on = finite("on", on)?;
     let off = finite("off", off)?;
@@ -71,13 +69,8 @@ pub fn trigger_onset(
             ons.push_back(w[1]);
         }
     }
-    if delete_long {
-        offs.push_back(BIG);
-        ons.push_back(*ons.back().unwrap_or(&first));
-    } else {
-        // ind2 holds every index of ind1, so it is not empty.
-        offs.push_back(*ind2.last().unwrap_or(&first));
-    }
+    // ind2 holds every index of ind1, so it is not empty.
+    offs.push_back(*ind2.last().unwrap_or(&first));
     offs.push_back(cf.len() as i64);
     let max_len = max_len.map_or(BIG * 2, |m| (m as i64).min(BIG));
     let mut out = Vec::new();
@@ -94,10 +87,6 @@ pub fn trigger_onset(
         }
         let Some(&f) = offs.front() else { break };
         if f - o > max_len {
-            if delete_long {
-                ons.pop_front();
-                continue;
-            }
             offs.push_front(o + max_len);
         }
         let off = offs[0].min(cf.len() as i64 - 1);
@@ -217,49 +206,26 @@ mod tests {
         // Values from ObsPy 1.5.2.
         let cf = [0., 5., 5., 5., 0., 0., 5., 5., 5., 5., 5., 5.];
         assert_eq!(
-            trigger_onset(&cf, 4.0, 1.0, None, false).unwrap(),
+            trigger_onset(&cf, 4.0, 1.0, None).unwrap(),
             [t(1, 3), t(6, 11)]
         );
         assert_eq!(
-            trigger_onset(&cf, 4.0, 1.0, Some(2), false).unwrap(),
+            trigger_onset(&cf, 4.0, 1.0, Some(2)).unwrap(),
             [t(1, 3), t(6, 8)]
-        );
-        assert_eq!(
-            trigger_onset(&cf, 4.0, 1.0, Some(2), true).unwrap(),
-            [t(1, 3)]
-        );
-        assert_eq!(
-            trigger_onset(&cf, 4.0, 1.0, None, true).unwrap(),
-            [t(1, 3), t(6, 11)]
-        );
-        assert_eq!(
-            trigger_onset(&cf, 4.0, 1.0, Some(3), true).unwrap(),
-            [t(1, 3)]
         );
         // The off threshold keeps a trigger on.
         let cf = [0., 5., 2., 2., 0.5, 5.0, 0.0];
         assert_eq!(
-            trigger_onset(&cf, 4.0, 1.0, None, false).unwrap(),
+            trigger_onset(&cf, 4.0, 1.0, None).unwrap(),
             [t(1, 3), t(5, 5)]
         );
-        assert!(
-            trigger_onset(&cf, 9.0, 1.0, None, false)
-                .unwrap()
-                .is_empty()
-        );
-        assert!(
-            trigger_onset(&[], 1.0, 1.0, None, false)
-                .unwrap()
-                .is_empty()
-        );
-        assert!(trigger_onset(&cf, 1.0, 2.0, None, false).is_err());
-        assert!(trigger_onset(&cf, f64::NAN, 2.0, None, false).is_err());
-        assert!(trigger_onset(&cf, 1.0, f64::INFINITY, None, false).is_err());
+        assert!(trigger_onset(&cf, 9.0, 1.0, None).unwrap().is_empty());
+        assert!(trigger_onset(&[], 1.0, 1.0, None).unwrap().is_empty());
+        assert!(trigger_onset(&cf, 1.0, 2.0, None).is_err());
+        assert!(trigger_onset(&cf, f64::NAN, 2.0, None).is_err());
+        assert!(trigger_onset(&cf, 1.0, f64::INFINITY, None).is_err());
         let cf = [f64::NAN, 5.0, f64::NAN];
-        assert_eq!(
-            trigger_onset(&cf, 4.0, 1.0, None, false).unwrap(),
-            [t(1, 1)]
-        );
+        assert_eq!(trigger_onset(&cf, 4.0, 1.0, None).unwrap(), [t(1, 1)]);
     }
 
     #[test]
@@ -311,9 +277,8 @@ mod tests {
             on in 0.0f64..6.0,
             gap in 0.0f64..6.0,
             max_len in prop::option::of(0usize..30),
-            delete in any::<bool>(),
         ) {
-            let trig = trigger_onset(&cf, on, on - gap, max_len, delete).unwrap();
+            let trig = trigger_onset(&cf, on, on - gap, max_len).unwrap();
             for w in trig.windows(2) {
                 prop_assert!(w[0].off < w[1].on);
             }

@@ -347,7 +347,7 @@ class TestSteps:
         band = seis.spool(archive).select(station="ANMO").demean()
         want = files.select(station="ANMO").demean()
         found, expected = (
-            pick.trigger(spool, "classic", **settings) for spool in (band, want)
+            pick.trigger(spool, method="classic", **settings) for spool in (band, want)
         )
         assert len(found) and found["time"].equals(expected["time"])
         band.write(tmp_path / "out", "MSEED")

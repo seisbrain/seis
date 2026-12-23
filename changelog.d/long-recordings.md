@@ -5,4 +5,4 @@
 ### Changed
 
 - The deep-learning pickers cut a record that has to be resampled by other than a whole factor (40 or 125 Hz for a model at 100 Hz) to a whole number of samples at the model's rate. Before, as in SeisBench, one sample more or less at its end changed picks hours away ([#114](https://github.com/seisbrain/seis/issues/114)).
-- The deep-learning pickers take a sampling rate less than 1e-4 off the model's (99.9991 Hz) as that of a clock that drifts, instead of resampling it, which changed picks more. Its files are one recording, and the times of the picks are put right for the drift.
+- The deep-learning pickers take a sampling rate less than 1e-4 off the model's as that of the model, instead of resampling it, which changed picks more.

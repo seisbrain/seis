@@ -17,7 +17,7 @@ Patches process with the crate `dasrust`. This crate keeps what programs need: w
 ## Deviations
 
 1. **`Filter` input checks.** Corner frequencies that are not finite or at or above the Nyquist frequency (but the upper one of a band, which makes it a high-pass, as in ObsPy), a sampling rate of 0 and more than 1000 corners are errors that name the problem.
-2. **Interpolation** (`resample::lanczos_at`, and `lanczos_resample` for a slower rate). The kernel and the sums of ObsPy's `lanczos_interpolation` with `a=20`, which refuses a last sample that rounding puts beyond the end of the trace (31 samples at 100 Hz taken at 80 Hz); seis returns it. `lanczos_at` takes any places, not evenly spaced ones only. Test: `test_waveform_bindings.py::test_lanczos_resample_is_obspys`.
+2. **Interpolation** (`resample::lanczos_at`). The kernel and the sums of ObsPy's `lanczos_interpolation` with `a=20`, which refuses a last sample that rounding puts beyond the end of the trace (31 samples at 100 Hz taken at 80 Hz); seis returns it. `lanczos_at` takes any places, not evenly spaced ones only. Test: `test_waveform_bindings.py::test_lanczos_at_another_rate`.
 
 ## Tolerances
 

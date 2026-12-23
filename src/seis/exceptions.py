@@ -73,11 +73,6 @@ class _Signal(Exception):
     never reach a caller."""
 
 
-class _SelfTestSkipped(_Signal):
-    """A check of `seis.test.test()` that cannot run here: an optional
-    dependency is missing."""
-
-
 class _SelfTestFailed(_Signal):
     """A check of `seis.test.test()` whose result is not the expected one."""
 

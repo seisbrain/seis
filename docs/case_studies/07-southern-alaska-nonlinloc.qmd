@@ -13,7 +13,8 @@ This case study was conducted by an AI agent, and its results have not been revi
 ```{=html}
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/07-southern-alaska-nonlinloc/">
 <p class="seis-study-summary">NonLinLoc’s own southern Alaska sample relocated with seis: maximum-likelihood hypocentres against the original’s output, and a check for solutions stuck at the search ceiling.</p>
-<p class="seis-study-meta">Southern Alaska, USA · NonLinLoc · seis 0.1.0 (12fec0c), run 2026-12-19 · <a href="https://seisbrain.github.io/seis_studies/studies/07-southern-alaska-nonlinloc/">View on its own</a></p>
+<p><span class="seis-study-programs"><a href="../user-guide/nonlinloc.html">Locate · NonLinLoc</a></span></p>
+<p class="seis-study-meta">Southern Alaska, USA · seis 0.0.1 (a7a8943), run 2026-12-23 · <a href="https://seisbrain.github.io/seis_studies/studies/07-southern-alaska-nonlinloc/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/07-southern-alaska-nonlinloc/" title="Southern Alaska: NonLinLoc sample"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>

@@ -15,7 +15,6 @@ from seis._seis.common import _data_address
 from shared import fresh_value_error, run_with_threads
 from waveform_helpers import RATE, shifted_pair
 
-import seis.waveform as wf
 from seis.test import assert_runs_on_seis_pool
 
 A, B = shifted_pair(0.013, noise=0.05)
@@ -23,25 +22,19 @@ T1 = np.array([[0, 1], [1, -1]], dtype=np.int64)
 I1 = np.array([[300.0, 300.0], [300.0, 0.0]])
 T2 = np.array([[1, 0], [0, 0]], dtype=np.int64)
 I2 = np.array([[300.4, 300.0], [299.0, 0.0]])
+RATES = np.full(2, RATE)
+ROWS = [A, B], RATES, T1, I1, T2, I2
 TT = np.array([1.0, 2.0])
 COLUMNS = ["lag", "dt", "cc", "status", "n_components", "component"]
 
 
 def test_inputs_are_not_copied():
-    out = wf.correlation_differential_times_arrays(
-        [A, B],
-        RATE,
-        T1,
-        I1,
-        T2,
-        I2,
-        travel_time_1=TT,
-        travel_time_2=TT,
-        _debug_input_addresses=True,
-    )
+    travel = {"travel_time_1": TT, "travel_time_2": TT}
+    out = _xcorr.measure(*ROWS, **travel, _debug_input_addresses=True)
     expected = {
         "traces[0]": A,
         "traces[1]": B,
+        "sampling_rate": RATES,
         "trace_1": T1,
         "index_1": I1,
         "trace_2": T2,
@@ -50,9 +43,8 @@ def test_inputs_are_not_copied():
         "travel_time_2": TT,
     }
     seen = dict(out["_input_addresses"])
-    del seen["sampling_rate"]  # an array the API builds from the scalar RATE
     assert seen == {k: _data_address(v) for k, v in expected.items()}
-    plain = wf.correlation_differential_times_arrays([A, B], RATE, T1, I1, T2, I2)
+    plain = _xcorr.measure(*ROWS)
     assert "_input_addresses" not in plain
     # A 1-D row array is read as one column, still without a copy; so are
     # the rates, broadcast ones included.
@@ -71,7 +63,7 @@ def test_inputs_are_not_copied():
 
 
 def test_outputs_are_moved():
-    out = wf.correlation_differential_times_arrays([A, B], RATE, T1, I1, T2, I2)
+    out = _xcorr.measure(*ROWS)
     assert sorted(out) == sorted(COLUMNS)
     for key in COLUMNS:
         assert out[key].flags.owndata is False and out[key].base is not None, key
@@ -113,24 +105,34 @@ def test_binding_errors():
         _xcorr.measure([A, B], r, T1, I1, T2, I2, travel_time_2=np.array([1.0, np.inf]))
     with pytest.raises(ValueError, match="travel_time_1 has 1 values"):
         _xcorr.measure([A, B], r, T1, I1, T2, I2, travel_time_1=TT[:1])
-    assert {k: v for k, v in wf.DEFAULTS.items() if k != "channels"} == _xcorr.DEFAULTS
-    assert sorted(_xcorr.LIMITS) == ["max_rows"]
+    with pytest.raises(
+        ValueError, match=r"row 0: .* one sampling rate, not 100 and 40"
+    ):
+        _xcorr.measure([A, B, A], np.array([RATE, RATE, 40.0]), T1, I1, T2 * 2, I2)
 
 
-def test_strided_and_converted_inputs():
-    """Strided traces are copied, non-float64 ones converted; same results."""
-    base = wf.correlation_differential_times_arrays([A, B], RATE, T1, I1, T2, I2)
+def test_both_picks_on_one_trace():
+    """Within the search the window would find itself; far enough apart they are
+    measured."""
+    row, a, rate = np.array([0]), shifted_pair(0.02, noise=0.0)[0], np.array([RATE])
+    near = _xcorr.measure([a], rate, row, np.array([300.0]), row, np.array([310.0]))
+    assert near["status"].tolist() == [7] and np.isnan(near["lag"][0])
+    x = np.concatenate([a, a])
+    far = _xcorr.measure([x], rate, row, np.array([300.0]), row, np.array([900.0]))
+    assert far["status"].tolist() == [0]
+    assert far["lag"][0] == pytest.approx(0.0, abs=1e-4 / RATE)
+
+
+def test_strided_inputs():
+    """Are copied, with the same results; those of another type are refused."""
+    base = _xcorr.measure(*ROWS)
     wide = np.zeros((2, 2 * len(A)))
     wide[0, ::2], wide[1, ::2] = A, B
-    strided = _xcorr.measure(
-        [wide[0, ::2], wide[1, ::2]], np.array([RATE, RATE]), T1, I1, T2, I2
-    )
-    as_float32 = wf.correlation_differential_times_arrays(
-        [A.astype(np.float32), B.astype(np.float32)], RATE, T1, I1, T2, I2
-    )
+    strided = _xcorr.measure([wide[0, ::2], wide[1, ::2]], *ROWS[1:])
     for key in COLUMNS:
         np.testing.assert_array_equal(strided[key], base[key])
-    np.testing.assert_allclose(as_float32["lag"], base["lag"], atol=1e-6)
+    with pytest.raises(ValueError, match="must have dtype float64, got float32"):
+        _xcorr.measure([x.astype(np.float32) for x in ROWS[0]], *ROWS[1:])
 
 
 finite = st.floats(-1e6, 1e6, allow_nan=False)
@@ -189,7 +191,7 @@ def test_fuzz_never_crashes(call):
     ok = out["status"] == 0
     assert np.isfinite(out["lag"][ok]).all() and (np.abs(out["cc"][ok]) <= 1).all()
     assert np.isnan(out["cc"][~ok]).all()
-    assert set(out["status"].tolist()) <= set(wf.CORRELATION_STATUS)
+    assert set(out["status"].tolist()) <= set(range(8))
 
 
 _MEASURED: list[int] = []
@@ -247,10 +249,9 @@ def test_thread_count_does_not_change_results():
 def test_runs_on_the_seis_pool():
     assert_runs_on_seis_pool(
         "import numpy as np\n"
-        "import seis.waveform as wf\n"
+        "from seis._seis import xcorr\n"
         "x = np.random.default_rng(0).normal(size=(8, 3000))\n"
-        "t = np.arange(8)\n"
-        "wf.correlation_differential_times_arrays(\n"
-        "    x, 100.0, t, np.full(8, 1500.0), t[::-1].copy(), np.full(8, 1500.0))\n",
+        "t, at = np.arange(8), np.full(8, 1500.0)\n"
+        "xcorr.measure(list(x), np.full(8, 100.0), t, at, t[::-1].copy(), at)\n",
         threads=3,
     )

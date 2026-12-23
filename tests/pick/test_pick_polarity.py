@@ -1,4 +1,4 @@
-"""`seis.pick.polarity` and `polarity_arrays`: the API on both input kinds,
+"""`seis.pick.polarity`: the API on both input kinds,
 agreement with the pickers' polarities and with true first motions, the
 HASH chain, zero copy, fuzzing and thread-count determinism."""
 
@@ -15,7 +15,15 @@ import pandas as pd
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from pick_helpers import RATE, T0, mechanism_waveforms, trace, wavelet
+from pick_helpers import (
+    RATE,
+    T0,
+    mechanism_waveforms,
+    of_one,
+    polarity_at,
+    trace,
+    wavelet,
+)
 from seis._seis import pick as _pick
 from seis._seis.common import _data_address
 from shared import run_with_threads
@@ -29,7 +37,6 @@ from seis.warnings import (
     DataSkippedWarning,
     PickSkippedWarning,
     SeisWarning,
-    SuspectPickWarning,
 )
 
 N = 3000
@@ -89,29 +96,27 @@ def catalog_of(stream, at=2000, uncertainty=None):
 def test_arrays_clear_onsets_and_status():
     data = np.vstack([onset(1.0), onset(-1.0)])
     # Picks at the onsets.
-    r = pick.polarity_arrays(
-        data, RATE, [2000.0, 2000.0, 1e9, 50.0], 0.01, trace=[0, 1, 0, 0]
-    )
+    r = polarity_at(data[[0, 1, 0, 0]], [2000.0, 2000.0, 1e9, 50.0], 0.01)
     assert r["polarity"].tolist() == [1, -1, 0, 0]
     assert r["status"].tolist() == [0, 0, 1, 2]
     assert r["p_up"][0] > 0.8 and r["p_down"][1] > 0.8
     np.testing.assert_allclose(r["p_up"][:2] + r["p_down"][:2], 1.0, atol=1e-12)
     assert np.isnan(r["p_up"][2:]).all()
-    assert dict(pick.POLARITY_STATUS)[1].startswith("pick or its window")
+    assert _pick.POLARITY_STATUS[1].startswith("pick or its window")
     # The sign method gives no probabilities.
-    s = pick.polarity_arrays(data, RATE, [2000.0, 2000.0], trace=[0, 1], method="sign")
+    s = polarity_at(data, [2000.0, 2000.0], method="sign")
     assert s["polarity"].tolist() == [1, -1] and np.isnan(s["p_up"]).all()
     # One uncertainty per pick, NaN taking the default; 1-D data.
-    one = pick.polarity_arrays(data[0], RATE, [2000.0, 2000.0], [np.nan, 0.01])
+    one = polarity_at(data[0], [2000.0, 2000.0], [np.nan, 0.01])
     assert one["p_up"][0] == one["p_up"][1]
-    bad = pick.polarity_arrays(data[0], RATE, [2000.0], -1.0)
+    bad = polarity_at(data[0], [2000.0], -1.0)
     assert bad["status"].tolist() == [4]
 
 
 def test_probability_is_one_half_without_signal():
     rng = np.random.default_rng(1)
     noise = rng.normal(size=(200, 1000))
-    r = pick.polarity_arrays(noise, RATE, np.full(200, 500.0), trace=np.arange(200))
+    r = polarity_at(noise, np.full(200, 500.0))
     assert abs(r["p_up"].mean() - 0.5) < 0.03
     assert (r["polarity"] == 0).mean() > 0.6
 
@@ -119,7 +124,7 @@ def test_probability_is_one_half_without_signal():
 def test_pick_uncertainty_spreads_the_probability():
     x = onset(1.0, snr=200.0)
     p = [
-        pick.polarity_arrays(x, RATE, [2002.0], s, pick_offset=0.0)["p_up"][0]
+        polarity_at(x, [2002.0], s, pick_offset=0.0)["p_up"][0]
         for s in (0.0, 0.01, 0.03, 0.1)
     ]
     assert p[0] > 0.99 and p[-1] < 0.7
@@ -197,38 +202,42 @@ def test_undecidable_is_no_polarity(kind):
     assert labels(overwrite=True) == ["positive"] * 2
 
 
-@pytest.mark.parametrize("kind", ["frame", "tables"])
-def test_picks_after_the_first_motion_are_undecidable(kind):
+def test_refine_late_picks_first():
     """The first swing of 6 Hz ends 4 samples after the onset. A pick 6 samples
-    after it had the polarity of the second one; refined, it has the first's."""
-    [tr] = stream = stream_of(1.0)
-    late = picks_table([T0 + 20.06])
-    if kind == "tables":
-        late = T.to_tables(catalog_of(stream, at=2006))
-    with pytest.warns(SuspectPickWarning, match=r"^1 pick\(s\) come after .*Refine"):
-        got = pick.polarity(stream, late)
-    if kind == "tables":
-        assert got.picks["polarity"].tolist() == ["undecidable"]
-        assert got.picks["comments"][0][0].endswith("p_up=0.500000 p_down=0.500000")
-        return
-    assert got["polarity"].tolist() == ["undecidable"]
-    assert got[["p_up", "p_down"]].to_numpy().tolist() == [[0.5, 0.5]]
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        good = pick.polarity(stream, pick.refine(stream, got))
-        # what the caller says of the pick counts
-        assert (
-            pick.polarity(stream, late, pick_offset=-5.0)["polarity"][0] == "positive"
-        )
-    assert good["polarity"].tolist() == ["positive"]
-    raw = pick.polarity_arrays(tr.data, RATE, [2006.0, 2000.0])
-    assert raw["status"].tolist() == [5, 0]
-    assert raw["polarity"].tolist() == [0, 1]
-    for data in (tr.data, np.clip(tr.data, -500, 500)):  # also of a clipped record
-        for uncertainty in (0.0, 0.001):
-            sure = pick.polarity_arrays(data, RATE, [2006.0, 2000.0], uncertainty)
-            assert sure["status"].tolist() == [5, 0]
-    assert "before the pick" in pick.POLARITY_STATUS[5]
+    after it gets the polarity of the second one, and refined that of the first."""
+    stream, late = stream_of(1.0), picks_table([T0 + 20.06])
+    assert pick.polarity(stream, late)["polarity"].tolist() == ["negative"]
+    refined = pick.refine(stream, late)
+    assert pick.polarity(stream, refined)["polarity"].tolist() == ["positive"]
+    # what the caller says of the pick counts too
+    early = pick.polarity(stream, late, pick_offset=-5.0)
+    assert early["polarity"].tolist() == ["positive"]
+
+
+@pytest.mark.parametrize("kind", ["frame", "tables", "obspy"])
+@pytest.mark.parametrize("method", [m for m in _pick.METHODS if m != "filterpicker"])
+def test_picks_of_a_trigger_are_refined_first(method, kind):
+    """They come after the first motion: left as they are, in a table and in a
+    catalog, until `refine()` has moved them."""
+    stream = stream_of(1.0)
+    levels = {"carl": dict(sta=0.5, on=5.0, off=0.0)}.get(method, {})
+    found = pick.trigger(stream, method=method, **levels).iloc[:1]
+
+    def of_kind(picks):
+        if kind == "frame":
+            return picks
+        events = pd.DataFrame({"event_id": ["smi:local/e"]})
+        tables = T.EventTables(events, picks=picks.assign(event_id="smi:local/e"))
+        return tables if kind == "tables" else T.to_catalog(tables)
+
+    def polarities(picks):
+        out = pick.polarity(stream, of_kind(picks))
+        out = out if kind == "frame" else T.to_tables(out).picks
+        return out["polarity"].fillna("").tolist()
+
+    with pytest.warns(PickSkippedWarning, match=r"1 pick.*trigger.*refine\(\) first"):
+        assert polarities(found) == [""]
+    assert polarities(pick.refine(stream, found)) == ["positive"]
 
 
 def test_uncertainties_at_a_confidence_level_are_standard_deviations():
@@ -321,7 +330,7 @@ def test_the_uncertainties_of_the_picks():
             ],
         )
         assert not np.allclose(finer["p_up"], given["p_up"])
-    with pytest.raises(ValueError, match=r'pick_uncertainty: must .* or "own"'):
+    with pytest.raises(ValueError, match="pick_uncertainty"):
         pick.polarity(st_, picks, pick_uncertainty="its own")
 
 
@@ -350,7 +359,7 @@ def test_catalogs(kind):
     picks = T.to_tables(out).picks
     assert picks["polarity"].tolist() == ["positive", "negative"]
     comments = [c[-1] for c in picks["comments"]]
-    assert all(c.startswith(pick.POLARITY_COMMENT + " pugh: p_up=") for c in comments)
+    assert all(c.startswith("seis.pick.polarity pugh: p_up=") for c in comments)
     up = float(comments[0].split("p_up=")[1].split()[0])
     assert up > 0.9
     # The input is unchanged.
@@ -506,19 +515,17 @@ def test_parameters_are_checked_first():
     for bad in (
         {"min_probability": 0.4},
         {"method": "bayes"},
-        {"noise_window": -1.0},
+        {"noise_length": -1.0},
+        {"method": "sign", "min_probability": 0.9},
+        {"window_length": 0.1},
         {"pick_uncertainty": np.inf},
     ):
         with pytest.raises(ValueError):
             pick.polarity(obspy.Stream(), "not picks", **bad)
     with pytest.raises(TypeError):
         pick.polarity(obspy.Stream(), "not picks")
-    with pytest.raises(ValueError, match="overwrite"):
-        pick.polarity(obspy.Stream(), picks_table([]), overwrite="False")
-    with pytest.raises(ValueError, match="noise_window"):
-        pick.polarity_arrays(np.zeros(10), 100.0, [5.0], noise_window=0.001)
-    assert pick.DEFAULTS["polarity"]["method"] == "pugh"
-    assert pick.POLARITY_METHODS == ("pugh", "sign")
+    with pytest.raises(ValueError, match="noise_length"):
+        polarity_at(np.zeros(10), [5.0], noise_length=0.001)
 
 
 # ---------------------------------------------------- agreement and truth
@@ -533,8 +540,8 @@ def test_agrees_with_filterpicker_and_baer_on_clear_onsets():
         sign = 1.0 if seed % 2 else -1.0
         at = 2500 + 7 * seed
         x = onset(sign, at=at, snr=40.0, seed=seed)
-        fp = pick.filterpicker_arrays(x, RATE)
-        bk = pick.baer_arrays(x, RATE)
+        fp = of_one("filterpicker", x)
+        bk = of_one("baer", x)
         if not (len(fp["index"]) and len(bk["index"])):
             continue
         f_pol, b_pol = int(fp["polarity"][0]), int(bk["polarity"][0])
@@ -542,8 +549,8 @@ def test_agrees_with_filterpicker_and_baer_on_clear_onsets():
         if f_pol == 0 or f_pol != b_pol or not near:
             continue
         agreed += 1
-        r = pick.polarity_arrays(x, RATE, [float(fp["index"][0])], fp["uncertainty"])
-        s = pick.polarity_arrays(x, RATE, [float(fp["index"][0])], method="sign")
+        r = polarity_at(x, [fp["index"][0]], fp["uncertainty"][0])
+        s = polarity_at(x, [fp["index"][0]], method="sign")
         assert r["polarity"][0] in (f_pol, 0), (seed, r)
         decided += r["polarity"][0] == f_pol
         assert s["polarity"][0] == f_pol, (seed, s)
@@ -650,7 +657,6 @@ def test_zero_copy():
             ),
             "sampling_rate",
         ),
-        (lambda: _pick.check_params("nope"), "polarity"),
     ],
 )
 def test_invalid_input_raises_value_error(call, match):
@@ -678,17 +684,10 @@ def test_fuzz(data, rate, picks, method, window):
     trace_ = np.array([p[0] for p in picks], dtype=np.int64)
     index = np.array([p[1] for p in picks], dtype=np.float64)
     unc = np.array([p[2] for p in picks], dtype=np.float64)
+    option = {"pugh": "noise_length", "sign": "window_length"}[method]
+    how = {"method": method, option: window}
     try:
-        r = _pick.polarity(
-            data,
-            np.full(len(data), rate),
-            trace_,
-            index,
-            unc,
-            method=method,
-            noise_window=window,
-            window=window,
-        )
+        r = _pick.polarity(data, np.full(len(data), rate), trace_, index, unc, **how)
     except ValueError:
         return
     ok = r["status"] == 0

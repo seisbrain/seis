@@ -218,7 +218,7 @@ def test_triggers(method, theirs, params):
     """`trigger()` is `seis.pick.characteristic()`."""
     records = obspy.read()
     old = records.copy().trigger(theirs, **params)
-    new = pick.characteristic(seis.Spool.from_obspy(records), method, **params)
+    new = pick.characteristic(seis.Spool.from_obspy(records), method=method, **params)
     close(as_rows(new), as_rows(old), 1e-9)
 
 

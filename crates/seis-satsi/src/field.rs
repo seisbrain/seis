@@ -21,6 +21,7 @@ use seis_core::groups::root;
 use seis_core::lsqr::{LinearOperator, LsqrOptions, lsqr_op, par_norm};
 use seis_core::rng::Rng;
 
+use crate::driver::SatsiError;
 use crate::stress::{Elements, Products, add, elements, equations};
 
 /// Most groups of a call, those without mechanisms included.
@@ -251,12 +252,16 @@ impl Field {
     /// mechanisms; NaN for a group without neighbours whose mechanisms give
     /// none. `ties`, one for each pair, are the differences that the damping
     /// draws towards, times the square root of `damping`; zero if empty.
+    ///
+    /// An error for a group with neighbours in whose sum rounding takes more
+    /// than [`ROUNDING`] gives: a larger one would decide the directions that
+    /// its mechanisms leave to the neighbours.
     pub(crate) fn solve(
         &self,
         sums: &[Products],
         damping: f64,
         ties: &[Elements],
-    ) -> Vec<Elements> {
+    ) -> Result<Vec<Elements>, SatsiError> {
         // Start from one stress for each region, the answer for the largest
         // damping, which LSQR would find last. It is already the answer for
         // a group without neighbours.
@@ -266,7 +271,7 @@ impl Field {
             .map(|((x, _), degree)| x.unwrap_or([none(*degree); 5]))
             .collect();
         if self.pairs.is_empty() {
-            return out;
+            return Ok(out);
         }
         let root = damping.sqrt();
         let mut system = System {
@@ -281,13 +286,16 @@ impl Field {
             let rounding = ROUNDING * matrix.trace();
             let factor = |more: f64| {
                 let l = Cholesky::new(matrix + SMatrix::from_diagonal_element(rounding + more));
-                l.expect("a positive definite matrix").l()
+                l.map(|l| l.l()).ok_or(SatsiError::Rounding {
+                    group: g,
+                    sample: None,
+                })
             };
             let inverse =
-                factor(damping * self.degree[g]).solve_lower_triangular(&Matrix5::identity());
+                factor(damping * self.degree[g])?.solve_lower_triangular(&Matrix5::identity());
             system.turn[g] = inverse.expect("a positive diagonal").transpose();
             if rounding > 0.0 {
-                let l = factor(0.0);
+                let l = factor(0.0)?;
                 system.group[g] = l.transpose() * system.turn[g];
                 let known = l
                     .solve_lower_triangular(&right)
@@ -305,7 +313,7 @@ impl Field {
         for (x, step) in out.iter_mut().zip(system.turned(&y)) {
             *x = (SVector::from(*x) + step).into();
         }
-        out
+        Ok(out)
     }
 
     /// Whether the mechanisms of each group, with the products `each` in the
@@ -344,9 +352,9 @@ impl Field {
         units: &[&[usize]],
         given: Option<f64>,
         seed: u64,
-    ) -> Vec<Trial> {
+    ) -> Result<Vec<Trial>, SatsiError> {
         if self.pairs.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let mut place = vec![0; each.len()];
         let mut group_place = vec![0; self.n];
@@ -363,7 +371,7 @@ impl Field {
         order.retain(|u| self.degree[group[units[*u][0]]] > 0.0);
         order.sort_by_key(|u| group_place[group[units[*u][0]]]);
         if order.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let mut all = vec![[0.0; 20]; self.n];
         let mut parts = vec![(all.clone(), 0.0); FOLDS];
@@ -381,7 +389,7 @@ impl Field {
             let damping = given.unwrap_or(FIRST_DAMPING * 2f64.powi(out.len() as i32));
             let (stresses, left_out) = rayon::join(
                 || self.solve(&all, damping, &[]),
-                || -> Vec<f64> {
+                || -> Vec<Result<f64, SatsiError>> {
                     let one = |(part, count): &(Vec<Products>, f64)| {
                         let mut rest = all.clone();
                         for (rest, part) in rest.iter_mut().zip(part) {
@@ -389,11 +397,15 @@ impl Field {
                                 *a -= b;
                             }
                         }
-                        squared_misfit(part, *count, &self.solve(&rest, damping, &[]))
+                        let stresses = self.solve(&rest, damping, &[])?;
+                        Ok(squared_misfit(part, *count, &stresses))
                     };
                     parts.par_iter().map(one).collect()
                 },
             );
+            // (one after the other: any number of threads names the same group)
+            let stresses = stresses?;
+            let left_out = left_out.into_iter().collect::<Result<Vec<f64>, _>>()?;
             let rough = self
                 .pairs
                 .iter()
@@ -408,7 +420,7 @@ impl Field {
                 break;
             }
         }
-        out
+        Ok(out)
     }
 
     /// Whether the stresses of each region are the same but for [`ALIKE`].
@@ -545,7 +557,7 @@ mod tests {
             let damping = 10f64.powf(log_damping);
             let expected = dense(n, &field.pairs, &sums, damping, &ties);
             let given = if tied { &ties[..] } else { &[] };
-            let found = field.solve(&sums, damping, given);
+            let found = field.solve(&sums, damping, given).unwrap();
             for (a, b) in found.iter().flatten().zip(&expected) {
                 prop_assert!((a - b).abs() < 1e-6 * (1.0 + expected.amax()), "{a} {b}");
             }

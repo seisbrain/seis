@@ -332,6 +332,24 @@ def test_records_with_missing_samples_come_last(since, missing, sensor):
         assert a.tensor == b.tensor and a.variance_reduction == b.variance_reduction
 
 
+@pytest.mark.parametrize(("end", "length"), [(200, 59), (25, 50)])
+def test_missing_samples_after_the_first_window(windows, end, length):
+    """In what is taken for the farthest station too (59 samples, not 20), or as
+    far as the record without them goes."""
+    stream = dataset().stream.copy()
+    vertical = stream[0]
+    clean = stream[:1].slice(T0 - 5, T0 + end, nearest_sample=False).copy()
+    vertical.data[round((T0 + 20 - vertical.stats.starttime) * RATE)] = np.nan
+    want, _ = run(stream[1:] + clean, window_length=None)
+    a = want.focal_mechanisms["moment_tensor"].iloc[0][0]
+    for given in (stream + clean, clean + stream):
+        out, said = run(given, window_length=None)
+        b = out.focal_mechanisms["moment_tensor"].iloc[0][0]
+        assert a.tensor == b.tensor and a.variance_reduction == b.variance_reduction
+        assert MissingWaveformWarning not in said
+    assert windows == [length] * 3
+
+
 @pytest.mark.parametrize("missing", [slice(5, 6), slice(0, 40)])
 def test_missing_samples_before_the_origin_time(missing):
     """They are not in the median. Without any other the offset stays, here

@@ -538,6 +538,22 @@ class TestUsableRecords:
         fast[1].data[2550] = np.nan
         self.check([fast, self.pair(*[self.pulse(100.0, 10.0, 9.0)] * 2)], "", 0.0)
 
+    def test_missing_samples_beside_the_window(self):
+        """Within ``max_lag`` of it they count in the second record alone."""
+        x = np.random.default_rng(42).standard_normal(600)
+        hole = np.where(np.arange(600) == 260, np.nan, x)
+        cat, (one, two) = single_picks([(hole, 100.0, 3.0), (x, 100.0, 3.0)])
+        late = one.slice(one.stats.starttime + 2.8)  # (in the window)
+        for records in itertools.permutations([one, late, two]):
+            out = wf.correlation_differential_times(cat, obspy.Stream(records))
+            np.testing.assert_allclose(out["dt"], [0.0], atol=1e-3)
+        cat, (one, two) = single_picks([(x, 100.0, 3.0), (hole, 100.0, 3.0)])
+        clean = two.copy()
+        clean.data = x[:590]
+        for records in itertools.permutations([one, two, clean]):
+            out = wf.correlation_differential_times(cat, obspy.Stream(records))
+            np.testing.assert_allclose(out["dt"], [0.0], atol=1e-3)
+
     def test_a_window_lost_at_the_slower_rate(self):
         """The end of a record, or all of one with a hole, is lost where it is
         resampled to the rate of the other."""

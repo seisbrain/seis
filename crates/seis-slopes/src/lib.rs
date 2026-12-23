@@ -375,6 +375,16 @@ fn summit(left: f64, top: f64, right: f64) -> f64 {
     }
 }
 
+/// Whether [`local_slopes`] can scan a record of `shape` (channels, samples),
+/// for a caller that would have to read it first.
+///
+/// # Errors
+///
+/// As [`local_slopes`].
+pub fn check(shape: (usize, usize), params: &Params) -> Result<()> {
+    Scan::new(shape, params).map(drop)
+}
+
 /// The slope at each sample of `data` (channel, sample) and its semblance.
 ///
 /// # Errors

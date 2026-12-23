@@ -85,6 +85,13 @@ def local_slopes(
     - where all samples of a window are zero. A dead channel of zeros counts
       as a record that agrees with no other: set it to NaN.
 
+    The scan and its results take about 24 bytes a sample besides the patch,
+    up to 16 more where samples are not float64 or are missing: 2.4 GB for
+    1,000 channels of 100,000 samples. Give a long recording in parts, as
+    `seis.Spool.chunk()` cuts them, that overlap by the time window and twice
+    the time that the steepest slope takes to the farthest channel of a
+    window; that is what the results of each part lack.
+
     With $d$ the samples and $M$ the channels of a window that have a sample,
     the semblance of the slope $p$ at the channel $x$ and the time $t$ is
 
@@ -149,18 +156,21 @@ def _of_patch(
         strict=True,
     )
     by_channel = patch.dims[0] == across
+    slopes = float(min_slope), float(max_slope)
+    scan = {
+        "channel_step": dx,
+        "sample_step": dt,
+        "window_channels": n_channels,
+        "window_samples": n_samples,
+    }
+    # (all that can be refused is, before a file is read)
+    if patch.dtype.kind not in "fiu":
+        raise ValueError(f"waveforms: samples of {patch.dtype}, not real numbers")
+    shape = patch.shape if by_channel else patch.shape[::-1]
+    _slopes.check_params(*shape, *slopes, **scan)
     data = np.asarray(patch.data if by_channel else patch.data.T)
-    if data.dtype.kind not in "fiu":
-        raise ValueError(f"waveforms: samples of {data.dtype}, not real numbers")
-    found = _slopes.local_slopes(
-        data.astype(np.float64, copy=False),
-        float(min_slope),
-        float(max_slope),
-        channel_step=dx,
-        sample_step=dt,
-        window_channels=n_channels,
-        window_samples=n_samples,
-    )
+    data = data.astype(np.float64, copy=False)
+    found = _slopes.local_slopes(data, *slopes, **scan)
     slope, semblance = (
         _of(patch, found[name] if by_channel else found[name].T, units)
         for name, units in (("slope", "s/m"), ("semblance", None))

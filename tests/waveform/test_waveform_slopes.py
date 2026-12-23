@@ -199,6 +199,43 @@ def test_the_results_are_patches_like_the_input():
     np.testing.assert_array_equal(a, b)
 
 
+def test_parts_that_overlap_have_all_the_slopes():
+    # (the overlap of the docstring: the window, and twice 12 samples)
+    patch = as_patch(plane(1e-4, samples=1000))
+    parts = seis.spool(patch).chunk(time=0.2, overlap=0.02 + 2 * 0.012)
+    slopes, _ = wf.local_slopes(parts, *RANGE, **WINDOW)
+    whole, _ = wf.local_slopes(patch, *RANGE, **WINDOW)
+    at = {t: k for k, t in enumerate(patch.get_array("time").tolist())}
+    joined = np.full(patch.shape, np.nan)
+    for part in slopes:
+        found = np.isfinite(part.data[0])
+        columns = np.array([at[t] for t in part.get_array("time").tolist()])
+        joined[:, columns[found]] = part.data[:, found]
+    last = np.flatnonzero(np.isfinite(joined[0]))[-1]
+    np.testing.assert_allclose(joined[:, :last], whole.data[:, :last], atol=1e-12)
+    assert last > 800
+
+
+@pytest.mark.parametrize(
+    ("data", "limits", "match"),
+    [
+        (plane(0.0), (3e-4, -3e-4), "max_slope"),
+        (plane(0.0), (-1.0, 1.0), "the number of slopes"),
+        (plane(0.0, samples=40), RANGE, "the record"),
+        (plane(0.0).astype(complex), RANGE, "samples of complex128"),
+    ],
+)
+def test_what_is_refused_is_not_read(monkeypatch, data, limits, match):
+    patch = as_patch(data)
+
+    def read(self):
+        raise AssertionError("the samples were read")
+
+    monkeypatch.setattr(seis.Patch, "data", property(read))
+    with pytest.raises(ValueError, match=match):
+        wf.local_slopes(patch, *limits, **WINDOW)
+
+
 def test_a_spool_gives_two_spools():
     patches = [as_patch(plane(p)) for p in (1e-4, -1e-4)]
     found = wf.local_slopes(seis.Spool(patches), *RANGE, **WINDOW)

@@ -268,7 +268,7 @@ fn join<'a>(traces: Vec<Trace<'a>>, ids: &[TraceId]) -> Result<Vec<Trace<'a>>> {
 /// samples and starts no earlier, gives the samples of the two joined
 /// (``Trace.__add__``); `None` where `cur` holds all of `next`.
 pub(crate) fn takes_over(cur: &Span, next: &Span) -> Result<Option<usize>> {
-    let steps = time::sub(next.start, cur.end()?) * cur.sampling_rate;
+    let steps = time::seconds(next.start, cur.end()?) * cur.sampling_rate;
     let shared = (1.0 - time::round_away(steps)) as usize;
     let at = cur.npts.saturating_sub(shared);
     Ok((at + next.npts > cur.npts).then_some(at))
@@ -581,6 +581,28 @@ mod tests {
             let out = cleanup(vec![a, b], &[id("A", "HHZ")]).unwrap();
             assert_eq!(out.len(), 1);
             assert_eq!(out[0].data.as_ref(), want);
+        }
+    }
+
+    #[test]
+    fn records_of_short_samples_are_joined() {
+        // The starts of seis issue #191, and a file that rounds them to the
+        // microsecond.
+        let x: Vec<f64> = (0..700).map(|i| (f64::from(i) * 0.37).sin()).collect();
+        for (rate, first, second) in [
+            (5e5, 1_700_000_000 * S, 1_700_000_000 * S + 802_000),
+            (22e3, 1_700_001_548_267_771_000, 1_700_001_548_286_134_636),
+            (48e3, 1_704_067_200_000_592_000, 1_704_067_200_008_946_000),
+        ] {
+            let at = |start, x: &[f64]| Trace {
+                sampling_rate: rate,
+                ..tr(0, start, x.to_vec())
+            };
+            let shared = ((second - first) as f64 / 1e9 * rate).round() as usize;
+            let traces = vec![at(first, &x[..500]), at(second, &x[shared..])];
+            let out = cleanup(traces, &[id("A", "HHZ")]).unwrap();
+            assert_eq!(out.len(), 1, "{rate}");
+            assert_eq!(out[0].data.as_ref(), x, "{rate}");
         }
     }
 

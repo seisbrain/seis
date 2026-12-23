@@ -423,6 +423,39 @@ def test_the_last_samples_change_nothing(switching, monkeypatch, piece, rate, wh
         )
 
 
+@pytest.mark.parametrize(
+    ("rate", "first", "second"),
+    [
+        (500_000.0, 1_700_000_000 * 10**9, 1_700_000_030 * 10**9 + 2000),
+        (22_000.0, 1700001548267771000, 1700001570239043727),
+    ],
+)
+def test_records_of_short_samples_are_joined(synthetic, rate, first, second):
+    """Records of a laboratory that share samples (seis issue #191)."""
+    n, shift = int(35 * rate), round((second - first) * rate / 1e9)
+    x = np.random.default_rng(0).integers(-1000, 1000, n + shift).astype(np.int32)
+
+    def find(*parts):
+        return model_characteristic(
+            seis.Spool(
+                seis.Patch.from_timeseries(
+                    x[a:b],
+                    channel="XX.LAB..HHZ",
+                    start=np.datetime64(first + round(a * 1e9 / rate), "ns"),
+                    step=1 / rate,
+                )
+                for a, b in parts
+            ),
+            "phasenet",
+            weights="synthetic",
+        )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        [got], [want] = find((0, n), (shift, n + shift)), find((0, n + shift))
+    assert np.array_equal(got.data, want.data)
+
+
 class Clock:
     """A clock at ``T0`` that takes ``steps`` (ns) for 10 ms, each of them for
     five minutes."""

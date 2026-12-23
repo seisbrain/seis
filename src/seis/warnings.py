@@ -326,6 +326,22 @@ class QualityWarning(SeisWarning):
     warnings of quality."""
 
 
+class DifferentialTimeSignWarning(QualityWarning):
+    """
+    Cross-correlation differential times that run against those the starting
+    locations predict: ``dt`` must be the travel time of event 1 less that of
+    event 2. A reversed sign gives a wrong cluster that looks good.
+    """
+
+
+class UnlinkedGroupsWarning(QualityWarning):
+    """
+    Groups of events that no differential time links, which HypoDD relocated as
+    one cluster: their positions relative to each other mean nothing. Its
+    clustering is off where ``min_obs_ct`` and ``min_obs_cc`` ask for no links.
+    """
+
+
 class SearchEdgeWarning(QualityWarning):
     """
     Events whose best solution is at an end of the search, which bounds it
@@ -483,6 +499,7 @@ __all__ = [
     "CompatWarning",
     "CycleSkippingWarning",
     "DepthClampedWarning",
+    "DifferentialTimeSignWarning",
     "DifferentialTimeSkippedWarning",
     "DuplicatePickWarning",
     "DuplicateWarning",
@@ -528,5 +545,6 @@ __all__ = [
     "StationPositionWarning",
     "StationSkippedWarning",
     "TimeOutOfRangeWarning",
+    "UnlinkedGroupsWarning",
     "WavenumberCapWarning",
 ]

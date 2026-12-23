@@ -11,12 +11,15 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from numpy.lib.array_utils import byte_bounds
+from scipy.sparse import coo_array
+from scipy.sparse.csgraph import connected_components
 
 from seis._seis import hypodd as _hypodd
 from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._params import Defaults, reject_unknown
+from seis.core._relative import check_sign
 from seis.core.select import phase_codes
 from seis.core.stations import StationsLike
 from seis.locate._relocated import read_arrivals
@@ -34,7 +37,11 @@ from seis.locate.hypodd._catalog import (
     model_columns,
     results,
 )
-from seis.warnings import LocationFailedWarning, QualityWarning
+from seis.warnings import (
+    LocationFailedWarning,
+    QualityWarning,
+    UnlinkedGroupsWarning,
+)
 
 DEFAULTS = Defaults(
     {
@@ -864,6 +871,17 @@ def _run(
         )
     data, dropped = differential_time_columns(table, inputs)
     dropped.warn()
+    if "cc" in data:
+        cc, at, to = data["cc"], inputs.events, inputs.stations
+        check_sign(
+            (at["latitude"], at["longitude"], at["depth"]),
+            (to["latitude"], to["longitude"], -to["elevation"]),
+            cc["event_1"],
+            cc["event_2"],
+            cc["station"],
+            cc["phase"] == 1,
+            cc["dt"],
+        )
     hypodd_options: dict[str, Any] = {k: opt[k] for k in _HYPODD_KEYWORDS}
     hypodd_options["solver"] = solver
     result = relocate_arrays(
@@ -874,9 +892,38 @@ def _run(
         cross_dt=data.get("cc"),
         **hypodd_options,
     )
+    _warn_unlinked(result)
     frame = _origin_frame(inputs, result)
     frame.attrs["selection"] = {k: int(v) for k, v in result["selection"].items()}
     return inputs, frame
+
+
+def _warn_unlinked(result: dict) -> None:
+    """An `UnlinkedGroupsWarning` for the clusters whose events the
+    differential times used last leave in separate groups."""
+    events, used = result["events"], result["residuals"]
+    n = len(events["status"])
+    moved = np.flatnonzero(events["status"] == 0)
+    links = coo_array(
+        (np.ones(len(used["event_1"]), bool), (used["event_1"], used["event_2"])),
+        shape=(n, n),
+    )
+    group = connected_components(links, directed=False)[1]
+    sizes = pd.DataFrame({"cluster": events["cluster"][moved], "group": group[moved]})
+    sizes = sizes.value_counts().reset_index(name="events")
+    sizes = sizes[sizes["cluster"].duplicated(keep=False)]
+    _warn.warn_events(
+        UnlinkedGroupsWarning,
+        "with groups of events that no differential time links, relocated as one: "
+        "the positions of the groups relative to each other mean nothing. Give "
+        "min_obs_cc (4 to 8), or min_obs_ct with catalog times, to keep them apart",
+        [
+            f"{cluster} (groups of {', '.join(map(str, of['events'].iloc[:5]))}"
+            f"{', ...' if len(of) > 5 else ''} events)"
+            for cluster, of in sizes.groupby("cluster")
+        ],
+        noun="cluster(s)",
+    )
 
 
 def _cluster_sizes(cluster: np.ndarray, relocated: np.ndarray) -> np.ndarray:
@@ -1114,7 +1161,9 @@ def relocate(
         Largest station distance (m) from the events' centroid (DIST); ``inf`` is no
         limit, and so is a negative one; 0 keeps no station.
     min_obs_cc : int, default 0
-        Cross-correlation observations that link a pair into a cluster (OBSCC).
+        Cross-correlation observations that link a pair into a cluster (OBSCC). With
+        cross-correlation times only, 0 turns clustering off: groups that nothing links
+        are then relocated as one cluster, with an ``UnlinkedGroupsWarning``.
     min_obs_ct : int, default 8
         Catalog observations that link a pair into a cluster (OBSCT); with both kinds
         their sum is used, and 0 turns clustering off.
@@ -1184,6 +1233,11 @@ def relocate(
     DifferentialTimeSkippedWarning
         Differential times of unknown events, left out, and those with a negative
         weight or one above 0 but below 1e-5 (hypoDD uses no weight below 1e-5).
+    DifferentialTimeSignWarning
+        Cross-correlation times that run against those the starting locations
+        predict, as with a reversed sign.
+    UnlinkedGroupsWarning
+        Clusters of groups of events that no differential time links.
     LocationFailedWarning
         Events HypoDD does not relocate (named in one warning).
     QualityWarning

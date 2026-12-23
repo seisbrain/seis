@@ -324,7 +324,7 @@ def moment_tensors_arrays(
     -----
     Parameters left ``None`` take the value of `DEFAULTS`. float64 arrays
     are read without a copy. Results do not depend on the number of
-    threads (`seis.set_num_threads()`).
+    threads.
 
     Records and elementary seismograms are band-passed per station and
     integrated to displacement, then weighted by $w$. For trial source

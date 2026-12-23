@@ -366,15 +366,6 @@ def collect(
         )
     ]
     code = weight_codes(used["sigma"], weight_thresholds)
-    unused = used["resource_id"][code == 4]
-    _warn.warn_events(
-        PickSkippedWarning,
-        "not used, as their uncertainty is over the last of weight_thresholds "
-        f"({weight_thresholds[-1]:g} s)",
-        unused,
-        noun="pick(s)",
-        count=len(unused),
-    )
     event = used["event"].to_numpy(dtype=np.int64)
     event_offsets = offsets(event, len(ev))
     out = pd.DataFrame(

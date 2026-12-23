@@ -22,7 +22,25 @@ axis = o.max_horizontal_uncertainty
 print(f"68% horizontal uncertainty ellipse: semi-major axis {axis:.0f} m")
 ```
 
-The ellipse is the estimated uncertainty, not the true error. Only P and S first arrivals count ([which phases](basics.qmd#events-and-picks)).
+Your own files go in the same way ([Your data](workflow.qmd#your-data)): `nll.locate(sio.read_events("picks.xml"), sio.read_stations("stations.xml"), "model.csv")`, with `import seis.io as sio`.
+
+::: {.callout-important}
+## What the uncertainties hold
+
+The ellipse, the ellipsoid and the depth uncertainty (one standard deviation) hold the errors of your picks and a model error of 2 % of each travel time (at least 0.05 s, at most 2 s; `gau2`). For a right model that is cautious. A wrong Vp/Vs and station delays move all events alike, by more than that. On made-up events at 14 stations with P and S picks good to 0.05 s and 0.1 s (60 for each row):
+
+| Data | Median depth error | Median depth uncertainty | Depths within it | Epicentres in the 68 % ellipse |
+|---|---|---|---|---|
+| Right model | 0.4 km | 1.1 km | 92 % | 100 % |
+| No station within some 40 km | 1.3 km | 4.1 km | 83 % | 100 % |
+| Velocities 5 % too high | 1.3 km | 1.4 km | 48 % | 90 % |
+| Vp/Vs of 1.68 for a true 1.75 | 2.4 km | 1.4 km | 22 % | 90 % |
+| Station delays of 0.2 s (one standard deviation) left out | 3.3 km | 2.1 km | 23 % | 10 % |
+
+Give station delays as `delays`, measured on [station residuals](hypoinverse.qmd#station-residuals) or found by [`seis.locate.invert_velocity_model`](velocity_model.qmd), and raise `gau2` for a model you trust less.
+:::
+
+Only P and S first arrivals count ([which phases](basics.qmd#events-and-picks)).
 
 ## Reuse travel-time grids
 
@@ -280,7 +298,7 @@ Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-file
 | `margin` | 30000.0 | How far the search reaches beyond the stations on every side. Raise it for events outside the network ([below](#outside-the-grid)). |
 | `max_depth` | 40000.0 | Bottom of the search. |
 | `search_grid` | the stations and `margin`, to `max_depth` | `(shape, origin, spacing)` in m, instead of these. |
-| `method` | `"EDT_OT_WT"` | `"EDT"`, `"EDT_OT_WT"`, `"EDT_OT_WT_ML"` or `"GAU_ANALYTIC"`. |
+| `method` | `"EDT_OT_WT"` | `"EDT"`, `"EDT_OT_WT"`, `"EDT_OT_WT_ML"` or `"GAU_ANALYTIC"`. The EDT methods hardly notice a few wrong picks; `"GAU_ANALYTIC"` does: with one pick of 28 wrong by 2 s, its 68 % ellipse held 13 % of 60 epicentres. |
 | `gau2` | (0.02, 0.05, 2.0) | Model error added to the pick errors: a fraction of the travel time, at least and at most so many s. `(0.05, 0.1, 2.0)` for a poor model. |
 | `sigma_time` | 0.2 | One model error (s) for all travel times, only with `gau2=False` or `"GAU_ANALYTIC"`; elsewhere `gau2` replaces it, and giving it is an error. |
 | `pick_uncertainty` | 0.05 | Error of picks without one (s). A pick's own is a standard deviation: one at a confidence level is converted (0.196 s at 95 % is 0.100 s). |
@@ -307,6 +325,7 @@ A `PoorFitWarning` for all events points to the model, its units (m/s), the stat
 - **Codes** of `locate_arrays`: `status` (`seis.locate.nonlinloc.STATUS`, 0 located), and the reason codes `reason` (`REASONS`), `dropped_reason` (`DROP_REASONS`) and `arrival_ignored` (`IGNORE_REASONS`).
 - **[Warnings](basics.qmd#warnings):** `LocationFailedWarning`, `EventSkippedWarning`, `PickSkippedWarning`, `MissingStationWarning`, `MissingElevationWarning`, `DuplicatePickWarning`, `GridFailedWarning`, `SearchEdgeWarning`, `PoorFitWarning`.
 - **Search-grid edge:** a maximum likelihood on an edge of the search grid is bounded by the grid, not the data, and gives a `SearchEdgeWarning`. At the top it usually means missing station terms (`delays`) or a near-surface model that does not fit the data: sources pinned above the ground look like shallow events. At a side or the bottom, widen the grid (`margin`, `max_depth`, `search_grid`). The oct-tree search, as NonLinLoc, rejects an event at a side or the bottom (status `rejected`), but not at the top, so there the warning is the only sign.
+- **Outliers:** `arrivals` whose `time_residual` is large have a small `time_weight`; [list them](hypoinverse.qmd#find-outliers), as a wrong pick or phase is best corrected.
 
 ## Coming from NonLinLoc
 

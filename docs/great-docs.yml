@@ -639,9 +639,10 @@ reference:
         - source.isola.io.INV1_COLUMNS
         - source.isola.io.MODES
     - subtitle: SATSI
-      desc: The stress tensor of a group of focal mechanisms, with bootstrap uncertainties.
+      desc: The stress tensors of one or many groups of focal mechanisms, with bootstrap uncertainties.
       contents:
         - source.satsi.stress_tensor
+        - source.satsi.stress_field
         - source.satsi.stress_tensor_arrays
         - source.satsi.DEFAULTS
         - source.satsi.LIMITS

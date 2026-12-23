@@ -3,7 +3,7 @@ title: "SATSI"
 tbl-colwidths: [30, 20, 50]
 ---
 
-`seis.source.satsi.stress_tensor` finds the stress tensor that best explains the focal mechanisms of a group of earthquakes: the directions of the three principal stresses, their relative size and the direction of the largest horizontal compression, with bootstrap uncertainties [@michael1984; @michael1987; @skoumal2026pysatsi].
+`seis.source.satsi.stress_tensor` finds the stress tensor that best explains the focal mechanisms of a group of earthquakes: the directions of the three principal stresses, their relative size and the direction of the largest horizontal compression, with bootstrap uncertainties [@michael1984; @michael1987; @skoumal2026pysatsi]. `stress_field` does it for many groups at once, such as the cells of a map, and draws the stresses of neighbours together [@hardebeck2006].
 
 Background, validation and licence: [About SATSI](../about/satsi.qmd).
 
@@ -19,32 +19,44 @@ import pandas as pd
 from seis import core
 
 rng = np.random.default_rng(4)
-n = 60
-strike, dip = rng.uniform(0, 360, n), rng.uniform(30, 90, n)
-azimuth, down = np.radians(strike), np.radians(dip)
-along = np.stack([np.cos(azimuth), np.sin(azimuth), 0 * azimuth], axis=1)
-downdip = np.stack(
-    [-np.sin(azimuth) * np.cos(down), np.cos(azimuth) * np.cos(down), np.sin(down)],
-    axis=1,
-)
-normal = np.cross(downdip, along)  # north, east, down; into the hanging wall
-s1 = np.array([np.cos(np.radians(20)), np.sin(np.radians(20)), 0])
-s2 = np.array([0, 0, 1])
-phi = 0.6
-traction = -np.outer(normal @ s1, s1) - phi * np.outer(normal @ s2, s2)
-rake = np.degrees(
-    np.arctan2(-(traction * downdip).sum(axis=1), (traction * along).sum(axis=1))
-)
-strike, dip, rake = (  # errors of 8 degrees
-    angle + rng.normal(0, 8, n) for angle in (strike, dip, rake)
-)
-dip = np.clip(dip, 0, 90)
-events = [f"event {i}" for i in range(n)]
+
+
+def mechanisms_of(s1_azimuth):
+    """Focal mechanisms on random faults, each in a stress with S1 horizontal
+    toward its azimuth, S2 vertical and phi 0.6."""
+    n = len(s1_azimuth)
+    strike, dip = rng.uniform(0, 360, n), rng.uniform(30, 90, n)
+    azimuth, down = np.radians(strike), np.radians(dip)
+    along = np.stack([np.cos(azimuth), np.sin(azimuth), 0 * azimuth], axis=1)
+    downdip = np.stack(
+        [-np.sin(azimuth) * np.cos(down), np.cos(azimuth) * np.cos(down), np.sin(down)],
+        axis=1,
+    )
+    normal = np.cross(downdip, along)  # north, east, down; into the hanging wall
+    toward = np.radians(s1_azimuth)
+    s1 = np.stack([np.cos(toward), np.sin(toward), 0 * toward], axis=1)
+    s2 = np.array([[0, 0, 1]])
+    traction = -(normal * s1).sum(axis=1, keepdims=True) * s1
+    traction -= 0.6 * (normal * s2).sum(axis=1, keepdims=True) * s2
+    rake = np.degrees(
+        np.arctan2(-(traction * downdip).sum(axis=1), (traction * along).sum(axis=1))
+    )
+    strike, dip, rake = (  # errors of 8 degrees
+        angle + rng.normal(0, 8, n) for angle in (strike, dip, rake)
+    )
+    return pd.DataFrame(
+        {
+            "event_id": [f"event {i}" for i in range(n)],
+            "strike_1": strike,
+            "dip_1": np.clip(dip, 0, 90),
+            "rake_1": rake,
+        }
+    )
+
+
+mechanisms = mechanisms_of(np.full(60, 20.0))
 catalog = core.EventTables(
-    events=pd.DataFrame({"event_id": events}),
-    focal_mechanisms=pd.DataFrame(
-        {"event_id": events, "strike_1": strike, "dip_1": dip, "rake_1": rake}
-    ),
+    events=mechanisms[["event_id"]], focal_mechanisms=mechanisms
 )
 ```
 
@@ -109,7 +121,7 @@ plt.show()
 | `confidence_level` | 95 | Percentage of the samples that the uncertainties hold. |
 | `seed` | 0 | Random seed. |
 
-Every option is in [`seis.source.satsi.stress_tensor`](../reference/source.satsi.stress_tensor.qmd).
+Every option is in [`seis.source.satsi.stress_tensor`](../reference/source.satsi.stress_tensor.qmd). `stress_field` has the same, and those of its groups ([below](#map)).
 
 ## Read the results
 
@@ -129,6 +141,76 @@ out["samples"]["phi"].std().round(2)
 - **`phi`.** The method takes the shear stress to be equal on all faults. This draws `phi` toward 0.5, by up to 0.1, which `phi_uncertainty` does not include. Where all faults are close to failure and their planes are not known, `phi` can come out 0.3 too large; `max_iterations` helps ([numbers](../about/satsi.qmd#how-well-it-recovers-a-known-stress)).
 - **Equal stresses.** Where S1 and S2 are nearly equal (`phi` near 1), or S2 and S3 (`phi` near 0), the two axes turn freely about the third, and their uncertainties are large.
 - **A large misfit.** Where either plane may be the fault, mechanisms with errors of 10° give a `misfit_angle` of about 28° (21° if the faults are known). A much larger one can mean that the group holds more than one stress: split it by place or time and compare.
+
+## Map the stress of a region {#map}
+
+Here, 150 mechanisms along two faults stand in for the catalog of a region. S1 turns from 0° in the west to 50° in the east.
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: 150 mechanisms of a stress that turns"
+n = 150
+along, across = rng.uniform(-30, 30, n), rng.normal(0, 3, n)  # km
+second = rng.random(n) < 0.4
+east = along
+north = np.where(second, -0.6 * along + across, 12 + across)
+mechanisms = mechanisms_of(25 + east * 25 / 30)
+events = pd.DataFrame(
+    {
+        "event_id": mechanisms["event_id"],
+        "time": pd.date_range("2024-01-01", periods=n, freq="16h"),
+        "latitude": 35 + north / 111.2,
+        "longitude": -118 + east / (111.2 * np.cos(np.radians(35))),
+        "depth": rng.uniform(2_000, 14_000, n),
+    }
+)
+region = core.EventTables(events=events, focal_mechanisms=mechanisms)
+```
+
+```{python}
+stress, planes, trade_off = satsi.stress_field(region, horizontal_spacing=8_000)
+columns = ["latitude", "longitude", "n_mechanisms", "shmax_azimuth", "shmax_uncertainty"]
+stress[columns].head().round(2)
+```
+
+One inversion finds the stress of all cells. Beside the misfit of the slips, it keeps the differences between neighbours small, so a cell with few mechanisms is held by the cells around it. The direction of the largest horizontal compression (SHmax) on a map, with its 95 % uncertainty:
+
+```{python}
+#| fig-alt: "Map of cells of 8 km along two faults that cross. In each, a bar shows the direction of the largest horizontal compression, which turns from north in the west to north-east in the east, within a pair of wedges for its uncertainty."
+from matplotlib.collections import PatchCollection
+from matplotlib.patches import Wedge
+
+scale = 111.2 * np.array([1, np.cos(np.radians(stress["latitude"].mean()))])  # km
+place = (stress[["latitude", "longitude"]] - [35, -118]) * scale
+fig, ax = plt.subplots(figsize=(6, 4.5), layout="constrained")
+ax.plot(east, north, ".", color="0.6", markersize=3, zorder=0)
+wedges = []
+values = stress[["shmax_azimuth", "shmax_uncertainty"]]
+for (y, x), (azimuth, cone) in zip(place.to_numpy(), values.to_numpy()):
+    for angle in (90 - azimuth, 270 - azimuth):  # from east, counterclockwise
+        wedges.append(Wedge((x, y), 3.6, angle - cone, angle + cone))
+    dx, dy = 3.6 * np.sin(np.radians(azimuth)), 3.6 * np.cos(np.radians(azimuth))
+    ax.plot([x - dx, x + dx], [y - dy, y + dy], color="#7a2a10", linewidth=1)
+ax.add_collection(PatchCollection(wedges, color="#e8875f", alpha=0.7, linewidth=0))
+ax.set(xlabel="East (km)", ylabel="North (km)", aspect="equal")
+plt.show()
+```
+
+For a map of S1 itself, take `s1_azimuth`, `s1_plunge` and `s1_uncertainty`.
+
+- **Cells.** `horizontal_spacing` (m) divides the map into squares, `depth_breaks` (m) the depth into layers and `time_breaks` the time, all or some of them. Take cells as small as the changes you look for: few mechanisms in a cell are no loss, as its neighbours help, but a change of the stress within a cell stays hidden. Cells without mechanisms have no row; the stress of their neighbours still passes through them.
+- **Groups of your own.** Give a label for each event with `groups` (a Series or dict by `event_id`) and the pairs of labels that are neighbours with `neighbors`. Leave a pair out where you expect a sharp change, such as across a fault or a mainshock.
+- **How strongly neighbours are drawn together.** By default `stress_field` tries many values of the `damping` and takes the one that predicts best the slips of mechanisms left out. `trade_off` lists them all, and `stress.attrs["damping"]` is the one taken. `damping=0` inverts each cell alone, which tells what the neighbours did.
+- **Uncertainties** include how far a stress may lie from what its neighbours suggest. They held a known stress in the cells of made-up regions also where it turned from cell to cell ([numbers](../about/satsi.qmd#fields)). A cell whose events are all on one fault, or in one tight cluster, has wide ones, however many they are, if its neighbours have other faults. If all faults of the region have about the same direction, the stresses can be tens of degrees wrong with small uncertainties, and a warning comes only in the worst cases ([numbers](../about/satsi.qmd#fields)): look at the nodal planes first. At the edges of a region in which the stress turns steadily, cells with few mechanisms are drawn toward the middle, and can be more wrong than their uncertainty says.
+
+To compare the same cells before and after a mainshock:
+
+```{python}
+stress, planes, trade_off = satsi.stress_field(
+    region, horizontal_spacing=20_000, time_breaks=["2024-02-15"]
+)
+stress[["latitude", "longitude", "end_time", "shmax_azimuth", "shmax_uncertainty"]].head()
+```
 
 ## Let the stress choose the fault planes {#fault-planes}
 
@@ -153,7 +235,9 @@ If you know the faults, from aftershocks or the surface, give the fault plane as
 | `uncert_phi`, the uncertainty of the mean, which shrinks with `nboot` | `phi_uncertainty`, the range of the samples |
 | `ddir`, the dip direction | the strike |
 | `iteration_weight`, `convergence_threshold` | pySATSI's defaults, 0.5 and 1 % |
-
-Grids in space and time, and damping, are not included yet: run one group at a time.
+| `hspace`, `depth_breaks` in km | `horizontal_spacing`, `depth_breaks` in m, of `stress_field` |
+| `minev`, 15 | no smallest number: the damping holds cells with few mechanisms |
+| `damp_param` | `damping`, about its fourth power |
+| the knee of the trade-off curve | the `damping` that predicts best, in `trade_off` with the whole curve |
 
 ## References

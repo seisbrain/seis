@@ -353,13 +353,13 @@ does = "SATSI stress tensors"
 task = "Source"
 package = "seis.source.satsi"
 import = "import seis.source.satsi as satsi"
-functions = ["stress_tensor"]
+functions = ["stress_tensor", "stress_field"]
 crates = ["seis-satsi"]
 about = "satsi"
 original = "pySATSI 0.2.6 (USGS)"
 licence = "public domain; CC0 1.0 outside the US"
-oracle = "PyPI `pysatsi==0.2.6`, undamped, in an environment of its own (`SEIS_PYSATSI_PYTHON`)"
-papers = ["michael1984", "michael1987", "hardebeck2006", "skoumal2026pysatsi", "vavrycuk2014", "lund2007"]
+oracle = "PyPI `pysatsi==0.2.6`, in an environment of its own (`SEIS_PYSATSI_PYTHON`)"
+papers = ["michael1984", "michael1987", "hardebeck2006", "skoumal2026pysatsi", "vavrycuk2014", "lund2007", "wahba1983"]
 selftest = ["SATSI stress tensor"]
 oracle_tests = ["satsi"]
 benchmarks = []

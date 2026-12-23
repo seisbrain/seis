@@ -1,0 +1,372 @@
+"""`seis.source.satsi.stress_field`: the groups and cells, the damping, the
+uncertainties against known stresses, and its binding."""
+
+from __future__ import annotations
+
+import os
+import warnings
+
+import numpy as np
+import pandas as pd
+import pytest
+from satsi_helpers import apart, chain, directions, field, labels, tables
+from seis._seis import satsi as _satsi
+from shared import Draws, run_fuzz, run_with_threads
+
+import seis.source.satsi as satsi
+from seis import core
+from seis.warnings import EventSkippedWarning, IllConditionedWarning
+
+NAMES = ("s1", "s2", "s3")
+VALUES = [
+    "n_mechanisms",
+    *(f"tensor_{k}" for k in ("rr", "tt", "pp", "rt", "rp", "tp")),
+    *(f"{s}_{k}" for s in NAMES for k in ("azimuth", "plunge", "uncertainty")),
+    "shmax_azimuth",
+    "shmax_uncertainty",
+    "phi",
+    "phi_uncertainty",
+    "misfit_angle",
+    "condition_number",
+]
+#: metres of a degree of latitude
+DEGREE = np.radians(6_371_000.0)
+
+
+def located(planes, *, latitude=0.0, longitude=0.0, depth=5e3, time="2024-01-01"):
+    """`tables()` with an origin for each event."""
+    given = tables(*planes)
+    ids = given.events["event_id"]
+    origins = pd.DataFrame(
+        {
+            "event_id": ids,
+            "resource_id": [f"origin/{i}" for i in range(len(ids))],
+            "time": pd.to_datetime(time),
+            "latitude": latitude,
+            "longitude": longitude,
+            "depth": depth,
+        }
+    )
+    return core.EventTables(
+        events=given.events, origins=origins, focal_mechanisms=given.focal_mechanisms
+    )
+
+
+def axes_of(stress) -> np.ndarray:
+    """S1, S2 and S3 of each row, as unit vectors."""
+    return np.stack(
+        [directions(stress[f"{s}_azimuth"], stress[f"{s}_plunge"]) for s in NAMES], 1
+    )
+
+
+def cones(stress) -> np.ndarray:
+    return stress[[f"{s}_uncertainty" for s in NAMES]].to_numpy()
+
+
+def test_groups_of_ones_own():
+    """Labels of any kind; the tables, and each group as it is alone."""
+    _, planes, group = field([30, 40, 50], 20)
+    names = np.array(["north", "middle", "south"], dtype=object)
+    given = pd.Series(names[group], index=[f"event/{i}" for i in range(120)])
+    catalog = tables(*planes)
+    out = satsi.stress_field(catalog, groups=given, n_bootstrap=0)
+    stress, chosen, trade_off = out
+    assert list(stress) == ["group", *VALUES]
+    assert stress["group"].tolist() == names.tolist()
+    assert stress["n_mechanisms"].tolist() == [30, 40, 50]
+    assert np.isnan(stress.attrs["damping"]) and trade_off.empty
+    assert stress.attrs["confidence_level"] == 95
+    _, alone = satsi.stress_tensor(catalog)
+    assert list(chosen) == [*list(alone)[:2], "group", *list(alone)[2:]]
+    assert chosen["group"].tolist() == given.tolist()
+    for g, row in stress.iterrows():
+        *mine, _ = (x[group == g] for x in (*planes, group))
+        want = satsi.stress_tensor_arrays(*mine, n_bootstrap=0)
+        for name in ("s1_azimuth", "s3_plunge", "phi", "misfit_angle"):
+            assert row[name] == want[name]
+        np.testing.assert_array_equal(row[VALUES[1:7]].to_numpy(float), want["tensor"])
+    # numbers and tuples are labels too, in the order in which they come
+    pairs = {k: (int(g), "x") for k, g in labels(group).items()}
+    again, _, _ = satsi.stress_field(catalog, groups=pairs, n_bootstrap=0)
+    assert again["group"].tolist() == [(0, "x"), (1, "x"), (2, "x")]
+    pd.testing.assert_frame_equal(again[VALUES], stress[VALUES])
+
+
+def test_neighbours_and_the_damping():
+    truth, planes, group = field([15] * 8, 10)
+    catalog, given = tables(*planes), labels(group)
+    options = dict(groups=given, neighbors=chain(8), n_bootstrap=100)
+    stress, _, trade_off = satsi.stress_field(catalog, **options)
+    names = ["damping", "misfit", "roughness", "prediction_misfit", "is_chosen"]
+    assert list(trade_off) == names
+    best = trade_off["prediction_misfit"].idxmin()
+    assert trade_off["is_chosen"].tolist() == [k == best for k in trade_off.index]
+    assert stress.attrs["damping"] == trade_off["damping"][best]
+    assert trade_off["roughness"].is_monotonic_decreasing
+    assert trade_off["misfit"].is_monotonic_increasing
+    alone, _, none = satsi.stress_field(catalog, **options, damping=0.0)
+    assert none.empty and alone.attrs["damping"] == 0
+    errors = [apart(axes_of(x), truth)[:, 0].mean() for x in (stress, alone)]
+    assert errors[0] < 0.8 * errors[1]
+    # the damping that was chosen, given: the same, and one row
+    same, _, one = satsi.stress_field(
+        catalog, **options, damping=stress.attrs["damping"]
+    )
+    pd.testing.assert_frame_equal(same, stress)
+    assert len(one) == 1 and one["is_chosen"].all()
+    np.testing.assert_array_equal(one[names[1:4]], trade_off.loc[[best], names[1:4]])
+    # another seed draws other samples
+    other, _, _ = satsi.stress_field(catalog, **options, damping=4.0, seed=1)
+    first, _, _ = satsi.stress_field(catalog, **options, damping=4.0)
+    assert (other["s1_uncertainty"] != first["s1_uncertainty"]).all()
+
+
+def test_the_cells_of_a_grid():
+    """Events at known places: each is in the cell that it is written beside,
+    and the empty cells of the grid have no row."""
+    n = 60
+    _, planes, _ = field([n], 0)
+    rng = np.random.default_rng(3)
+    # 25 km from north to south and 9 km from west to east, at 60 degrees
+    north, east = rng.uniform(-12.5e3, 12.5e3, n), rng.uniform(-4.5e3, 4.5e3, n)
+    north[:2], east[:2] = [-12.5e3, 12.5e3], [-4.5e3, 4.5e3]
+    depth, day = rng.uniform(0, 20e3, n), rng.uniform(0, 10, n)
+    time = pd.Timestamp("2024-01-01") + pd.to_timedelta(day, "D")
+    catalog = located(
+        planes,
+        latitude=60 + north / DEGREE,
+        longitude=179.99 + 2 * east / DEGREE,  # (across 180 degrees)
+        depth=depth,
+        time=time,
+    )
+    stress, chosen, _ = satsi.stress_field(
+        catalog,
+        horizontal_spacing=10e3,
+        depth_breaks=[8e3, 15e3],
+        time_breaks=["2024-01-04"],
+        n_bootstrap=0,
+    )
+    places = ["latitude", "longitude", "min_depth", "max_depth"]
+    assert list(stress) == ["group", *places, "start_time", "end_time", *VALUES]
+    assert 6 < len(stress) <= 3 * 3 * 2 and stress["group"].is_monotonic_increasing
+    assert stress["n_mechanisms"].sum() == n
+    row = stress.set_index("group").loc[chosen["group"]].reset_index()
+    middle = (row["latitude"] - 60) * DEGREE
+    np.testing.assert_allclose(np.unique(middle), [-10e3, 0, 10e3], atol=1)
+    assert (np.abs(middle - north) <= 5e3 + 1).all()
+    np.testing.assert_allclose(row["longitude"], 179.99, atol=1e-6)
+    assert row["min_depth"].isin([-np.inf, 8e3, 15e3]).all()
+    assert ((row["min_depth"] <= depth) & (depth < row["max_depth"])).all()
+    early = (time < pd.Timestamp("2024-01-04")).tolist()
+    assert row["start_time"].isna().tolist() == early
+    assert row["end_time"].notna().tolist() == early
+    assert (row["end_time"].dropna() == pd.Timestamp("2024-01-04")).all()
+
+
+def test_a_grid_is_groups_with_its_neighbours():
+    """A square of four cells with one of them empty, and the same groups by
+    their labels."""
+    _, planes, group = field([20, 20, 0, 20], 15)
+    north, east = np.array([0, 0, 1, 1])[group], np.array([0, 1, 0, 1])[group]
+    place = dict(latitude=10e3 * north / DEGREE, longitude=10e3 * east / DEGREE)
+    catalog = located(planes, **place)
+    options = dict(damping=3.0, n_bootstrap=0)
+    # (cells of 7 km: two of them hold 10 km)
+    grid, chosen, _ = satsi.stress_field(catalog, horizontal_spacing=7e3, **options)
+    assert grid["group"].tolist() == [0, 1, 3]
+    assert chosen["group"].tolist() == group.tolist()
+    pairs = [(0, 1), (2, 3), (0, 2), (1, 3)]
+    own, _, _ = satsi.stress_field(
+        catalog, groups=labels(group), neighbors=pairs, **options
+    )
+    pd.testing.assert_frame_equal(grid[VALUES], own[VALUES])
+    # without the empty cell the ties are others
+    own, _, _ = satsi.stress_field(
+        catalog, groups=labels(group), neighbors=[(0, 1), (1, 3)], **options
+    )
+    assert (grid["phi"] - own["phi"]).abs().max() > 1e-4
+
+
+def test_events_that_are_left_out():
+    _, planes, group = field([20, 20], 10)
+    given = labels(group)
+    del given["event/3"]
+    given["event/5"] = None
+    given["event/none"] = 7
+    with pytest.warns(EventSkippedWarning, match="2 event.*a label.*event/3, event/5"):
+        stress, chosen, _ = satsi.stress_field(
+            tables(*planes), groups=given, neighbors=[(0, 1)], n_bootstrap=0
+        )
+    assert stress["group"].tolist() == [0, 1] and len(chosen) == 38
+    latitude = np.where(np.arange(40) == 4, np.nan, 0.0)
+    catalog = located(planes, latitude=latitude)
+    with pytest.warns(EventSkippedWarning, match="1 event.*latitude, longitude.*/4"):
+        stress, _, _ = satsi.stress_field(catalog, horizontal_spacing=1e3)
+    assert stress["n_mechanisms"].tolist() == [39]
+
+
+@pytest.mark.parametrize("kind", ["obspy", "pydantic"])
+def test_catalogs_give_the_same(kind):
+    _, planes, group = field([20, 20], 10)
+    given = located(planes, latitude=0.1 * group)
+    convert = {"obspy": core.to_catalog, "pydantic": core.to_pydantic}[kind]
+    options = dict(horizontal_spacing=9e3, n_bootstrap=0)
+    want = satsi.stress_field(given, **options)
+    got = satsi.stress_field(convert(given), **options)
+    pd.testing.assert_frame_equal(got[0], want[0], rtol=1e-6)
+    pd.testing.assert_frame_equal(got[2], want[2], rtol=1e-6)
+
+
+def test_groups_without_a_stress():
+    """Two mechanisms determine none alone, but do beside a neighbour."""
+    _, planes, group = field([40, 2, 2], 0)
+    given = np.array(["many", "beside", "alone"], dtype=object)[group]
+    with pytest.warns(IllConditionedWarning, match="1 group.*no stress: alone$"):
+        stress, chosen, _ = satsi.stress_field(
+            tables(*planes), groups=labels(given), neighbors=[("many", "beside")]
+        )
+    values = stress[VALUES[1:-1]].isna()
+    assert values.all(axis=1).tolist() == [False, False, True]
+    assert values.any(axis=1).tolist() == [False, False, True]
+    assert chosen["misfit_angle"].isna().tolist() == [False] * 42 + [True] * 2
+    assert cones(stress)[1, 0] > cones(stress)[0, 0]
+
+
+def test_mechanisms_that_are_alike():
+    """One orientation of the faults in one of three groups. Alone, its small
+    cones miss the truth, and a warning says so. Beside groups with varied
+    faults, the cones are wide in that group, and hold."""
+    held, wider = [], []
+    options = dict(n_bootstrap=200)
+    for seed in range(30):
+        normal = np.random.default_rng(100 + seed).normal(size=3)
+        truth, planes, group = field(
+            [40] * 3, 15, seed=seed, normals={1: normal / np.linalg.norm(normal)}
+        )
+        given = dict(groups=labels(group), **options)
+        with pytest.warns(IllConditionedWarning, match="too alike.*uncertainties: 1$"):
+            satsi.stress_field(tables(*planes), **given)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            stress, _, _ = satsi.stress_field(
+                tables(*planes), **given, neighbors=chain(3)
+            )
+        held.append(apart(axes_of(stress), truth) <= cones(stress))
+        wider.append(cones(stress)[1] / cones(stress)[[0, 2]].mean(axis=0))
+    assert np.mean(held, axis=0)[1].min() >= 0.9
+    assert np.median(wider) > 1.3
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({}, "give either a grid"),
+        (dict(depth_breaks=[1.0], groups={}), "give either a grid"),
+        (dict(depth_breaks=[1.0], neighbors=[]), "give either a grid"),
+        (dict(horizontal_spacing=0.0), "horizontal_spacing: must be above 0"),
+        (dict(horizontal_spacing=1e-3), "at most 100000 can be"),
+        (dict(horizontal_spacing=150.0, depth_breaks=range(99)), "at most 100000"),
+        (dict(depth_breaks=[2.0, 1.0]), "depth_breaks: must be increasing"),
+        (dict(depth_breaks=[np.nan]), "depth_breaks: must be increasing"),
+        (dict(depth_breaks=5.0), "depth_breaks: must be increasing"),
+        (dict(time_breaks=["2024-01-02", "2024-01-01"]), "time_breaks: must be"),
+        (dict(groups={"event/9": 1}), "no event with a focal mechanism has a label"),
+        (dict(groups=pd.Series([1, 2], index=["a", "a"])), "more than once"),
+        (dict(groups=labels([1, 1, 2]), neighbors=[(1, 2, 3)]), "pairs of labels"),
+        (dict(groups=labels([1, 1, 2]), neighbors=[("1", "2")]), "no label is one"),
+        (dict(groups=labels([1, 1, 2]), neighbors=[(1, 1)]), "two different groups"),
+        (dict(depth_breaks=[], damping=-1.0), "damping"),
+        (dict(depth_breaks=[], confidence_level=0.0), "confidence_level"),
+    ],
+)
+def test_bad_parameters(kwargs, match):
+    _, planes, _ = field([3], 0)
+    catalog = located(planes, latitude=[0.0, 0.1, 0.2], longitude=[0.0, 0.2, 0.1])
+    with pytest.raises(ValueError, match=match):
+        satsi.stress_field(catalog, **kwargs)
+
+
+def test_an_event_needs_an_origin():
+    _, planes, _ = field([3], 0)
+    with pytest.raises(ValueError, match=r"no event with .* an origin with depth"):
+        satsi.stress_field(tables(*planes), depth_breaks=[1e3])
+
+
+# the binding
+
+
+def arrays(sizes=(20, 20, 20), **kwargs):
+    _, planes, group = field(sizes, 10, **kwargs)
+    pairs = np.array(chain(len(sizes)), dtype=np.int64).reshape(-1, 2)
+    return [*planes, group.astype(np.int64), len(sizes), pairs]
+
+
+def test_inputs_reach_rust_without_copies():
+    given = arrays()
+    out = _satsi.stress_field(*given, n_bootstrap=5, _debug_input_addresses=True)
+    names = ("strike", "dip", "rake", "group", None, "neighbors")
+    want = {k: v.ctypes.data for k, v in zip(names, given, strict=True) if k}
+    assert out["_input_addresses"] == want
+    columns = [*out["stress"].values(), *out["planes"].values()]
+    columns += out["trade_off"].values()
+    assert all(a.flags.owndata is False and a.base is not None for a in columns)
+
+
+class FieldDraws(Draws):
+    def column(self, n, low, high):
+        values = [self.real(low, high) for _ in range(n)]
+        if n and self.integer(0, 9) == 0:
+            values[0] = self.choice([np.nan, np.inf, -1e300])
+        return np.array(values)
+
+    def groups(self, shape, n_groups):
+        n = int(np.prod(shape))
+        values = [self.integer(0, max(n_groups - 1, 0)) for _ in range(n)]
+        if n and self.integer(0, 9) == 0:
+            values[0] = self.choice([-1, n_groups, 2**62])
+        return np.array(values, dtype=np.int64).reshape(shape)
+
+
+def build(d: FieldDraws):
+    n, n_groups = d.integer(0, 12), d.integer(0, 5)
+    planes = [d.column(n, -360, 360), d.column(n, 0, 90), d.column(n, -180, 180)]
+    pairs = d.groups((d.integer(0, 4), 2), n_groups)
+    damping = d.choice([None, 0.0, 5e-324, 1e-3, 1.0, 1e6, 1.7e308])
+    given = [*planes, d.groups((n,), n_groups), n_groups, pairs, damping]
+    return given, dict(n_bootstrap=d.integer(0, 8), max_iterations=d.integer(0, 3))
+
+
+def check(case):
+    given, kwargs = case
+    out = _satsi.stress_field(*given, **kwargs)
+    stress = pd.DataFrame(out["stress"])
+    assert stress["group"].tolist() == sorted(set(given[3].tolist()))
+    assert len(out["shared_condition_number"]) == len(stress)
+    found = stress["phi"].notna()
+    assert (stress.loc[found, "phi"].between(0, 1)).all()
+    assert np.isfinite(stress.loc[found, "tensor_rr"]).all()
+    assert stress.loc[~found, "tensor_rr"].isna().all()
+    return True
+
+
+@pytest.mark.parametrize("sampled", [False, True])
+def test_fuzz_never_crashes(sampled):
+    """Any mechanisms, groups and neighbours give a result or a ValueError."""
+    run_fuzz(
+        build, check, (0.2, 0.8), sampled=sampled, max_examples=200, draws=FieldDraws
+    )
+
+
+SCRIPT = """
+import pickle, sys
+from seis._seis import satsi
+from test_satsi_field import arrays
+out = satsi.stress_field(*arrays((30, 0, 10, 25)), max_iterations=4, seed=3)
+sys.stdout.buffer.write(pickle.dumps(out))
+"""
+
+
+def test_thread_count_does_not_change_results():
+    here = os.path.dirname(os.path.abspath(__file__))
+    one, _ = run_with_threads(SCRIPT, path=[here, os.path.dirname(here)])
+    assert one["stress"]["group"].tolist() == [0, 2, 3]

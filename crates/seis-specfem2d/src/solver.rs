@@ -527,7 +527,9 @@ impl Solver {
                 size_of::<Memory<1>>(),
             ]
         };
-        let [solid, with, fluid, wet] = count.map(|n| n.div_ceil(L));
+        // (the last block of each strip may be nearly empty)
+        let strips = mesh.nx().min(STRIPS);
+        let [solid, with, fluid, wet] = count.map(|n| if n > 0 { n / L + strips } else { 0 });
         (solid + with) * sizes[0]
             + with * sizes[1]
             + (fluid + wet) * sizes[2]

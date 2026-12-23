@@ -53,15 +53,16 @@ ax.set(xlabel="time (s)", ylabel="x (m)", xlim=(-0.1, 1.2));
 | your own pulse | `source_time_function=` samples, with their `sampling_rate=` (Hz) and `start=`, the time of the first (s) |
 | several | a list of sources; `delay=` (s) sets each one's time 0 |
 
-Your own pulse is 0 before its first sample and keeps the last value after the last, as a permanent push or slip does. It needs at least 4 samples in a period of `max_frequency` and must be smooth: `simulate()` refuses one with more than a tenth of its spectrum's peak above `max_frequency`. It sees only the samples, so sample finely what changes quickly.
+Your own pulse is 0 before its first sample and keeps the last value after the last, as a permanent push or slip does. Give at least 10 samples in a period of `max_frequency`; between them it is a cubic spline, which then changes a record by about 0.1 % at most. The pulse must be smooth: `simulate()` refuses one if the spectrum of its rate of change (the differences of its samples) has more than a tenth of its peak above `max_frequency`. It sees only the samples, so sample finely what changes quickly.
 
 ```{python}
 t = np.arange(-0.1, 0.1, 1e-3)  # s
-bell = np.where(abs(t) < 0.05, np.cos(np.pi * t / 0.1) ** 2, 0.0)
+bell = np.where(abs(t) < 0.075, np.cos(np.pi * t / 0.15) ** 2, 0.0)
 thump = sf2.source(
     0.0, 20.0, force=[0.0, 0.0, -1e4],
     source_time_function=bell, sampling_rate=1000.0, start=-0.1,
 )
+dropped = sf2.simulate(mesh, thump, receivers, duration=1.2)
 ```
 
 The run begins `1.5 / frequency` before the first source's time 0, or at the first sample of your own pulse.

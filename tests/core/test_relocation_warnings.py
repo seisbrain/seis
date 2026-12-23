@@ -56,6 +56,23 @@ class TestSign:
             message = told[sw.DifferentialTimeSignWarning]
             assert message.startswith(f"the {len(reverse)} cross-correlation")
 
+    def test_times_that_are_not_used_say_nothing(self, program, dataset, cc_times):
+        """Neither the S times of a run with P only, nor, in HypoDD, times
+        without a weight, which may be NaN."""
+        is_p = cc_times["phase"] == "P"
+        sign = np.where(is_p, -1.0, 1.0)
+        dt = cc_times.assign(dt=cc_times["dt"] * sign)
+        only_p = {"phases": "P"} if program is hdd else {"p_only": True}
+        _, told = run(program, dataset, dt, **only_p)
+        count = f"the {is_p.sum()} cross-correlation"
+        assert told[sw.DifferentialTimeSignWarning].startswith(count)
+        if program is hdd:
+            dt = cc_times.assign(dt=-cc_times["dt"])
+            none = dt.iloc[:1].assign(dt=np.nan, weight=0.0)
+            _, told = run(program, dataset, pd.concat([dt, none], ignore_index=True))
+            count = f"the {len(dt)} cross-correlation"
+            assert told[sw.DifferentialTimeSignWarning].startswith(count)
+
     def test_good_times_are_quiet(self, program, dataset, cc_times):
         """Origin times that are off by seconds change no sign, nor does a
         program say so of the catalog's own times."""
@@ -93,6 +110,17 @@ class TestUnlinkedGroups:
         message = told[sw.UnlinkedGroupsWarning]
         assert message.startswith("1 cluster(s) with groups of events")
         assert message.endswith("1 (groups of 7, 5 events)")
+
+    def test_times_without_a_weight_link_nothing(self, dataset, apart, cc_times):
+        """Catalog times between the groups that the iterations give no weight."""
+        between = cc_times.drop(apart.index).assign(kind="ct", cc=np.nan)
+        dt = pd.concat([apart, between], ignore_index=True)
+        rows = [[5, 1, 1, -9, -9, ct, ct, -9, -9, 1] for ct in (0, 1)]
+        _, told = run(hdd, dataset, dt, min_obs_ct=0, iterations=rows[:1])
+        message = told[sw.UnlinkedGroupsWarning]
+        assert message.endswith("1 (groups of 7, 5 events)")
+        _, told = run(hdd, dataset, dt, min_obs_ct=0, iterations=rows[1:])
+        assert sw.UnlinkedGroupsWarning not in told
 
     def test_many_groups_are_counted_in_short(self, dataset, cc_times):
         """Pairs of events: the message names five groups."""

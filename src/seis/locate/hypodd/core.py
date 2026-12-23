@@ -873,6 +873,10 @@ def _run(
     dropped.warn()
     if "cc" in data:
         cc, at, to = data["cc"], inputs.events, inputs.stations
+        phases = DEFAULTS.value("phases", opt["phases"])
+        counts = np.isin(cc["phase"], ["PS".index(p) for p in phases])
+        counts &= (cc["weight"] > 0) & np.isfinite(cc["dt"])
+        cc = {k: v[counts] for k, v in cc.items()}
         check_sign(
             (at["latitude"], at["longitude"], at["depth"]),
             (to["latitude"], to["longitude"], -to["elevation"]),
@@ -900,9 +904,12 @@ def _run(
 
 def _warn_unlinked(result: dict) -> None:
     """An `UnlinkedGroupsWarning` for the clusters whose events the
-    differential times used last leave in separate groups."""
-    events, used = result["events"], result["residuals"]
+    differential times of the last iteration that had a weight leave in
+    separate groups."""
+    events, last = result["events"], result["residuals"]
     n = len(events["status"])
+    counts = last["weight"] > 0
+    used = {k: last[k][counts] for k in ("event_1", "event_2")}
     moved = np.flatnonzero(events["status"] == 0)
     links = coo_array(
         (np.ones(len(used["event_1"]), bool), (used["event_1"], used["event_2"])),

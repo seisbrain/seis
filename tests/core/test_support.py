@@ -21,6 +21,8 @@ from obspy.core import event as ev
 from shared import PICK_WEIGHTS, env_flag, weighted_picks_catalog
 
 import seis
+import seis.locate.hypoinverse as hypo
+from seis import examples
 from seis.core import _pydantic as sc
 from seis.core import _relative as relative
 from seis.core import select, to_obspy, traveltime, velocity
@@ -30,6 +32,7 @@ from seis.core.velocity import (
     layered_model,
     velocity_at,
 )
+from seis.surface import dispersion
 from seis.test.reference import _events as events
 from seis.warnings import (
     DuplicateWarning,
@@ -451,6 +454,15 @@ class TestVelocity:
             with pytest.raises(ValueError, match=got) if refused else nullcontext():
                 make()
         layered_model([0.0, 4.0], [20.0, 1500.0], [10.0, 500.0])
+        # what takes the table without layered_model(), or Hypoinverse's own model
+        table = pd.DataFrame({"depth": [0.0], "vp": vp, "vs": vp / 2, "density": 2e3})
+        with pytest.raises(ValueError, match=got) if refused else nullcontext():
+            dispersion(table, [1.0, 2.0])
+        data = examples.make_synthetic(n_events=1)
+        crust = hypo.CrustModel.layered(np.array([vp]), np.zeros(1))
+        with pytest.raises(ValueError, match=got):
+            slow = hypo.CrustModel.layered(np.array([8.0]), np.zeros(1))
+            hypo.locate(data.catalog, data.inventory, crust if refused else slow)
 
     def test_a_checked_model_is_a_new_table(self):
         depth, vp = np.array([0.0, 4.0]), np.array([5000.0, 6000.0])

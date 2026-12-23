@@ -122,8 +122,11 @@ A located event's preferred origin has a new id and method `smi:local/seis/metho
 The residual weighting gives readings that do not fit no weight, and no warning says so. List them, as a wrong pick or phase is best corrected:
 
 ```{python}
-picks = located.picks.set_index("resource_id")
-arrivals = located.arrivals.join(picks[["network", "station"]], on="pick_id")
+new = located.events["preferred_origin_id"]
+picks = located.picks[["event_id", "resource_id", "network", "station"]]
+arrivals = located.arrivals[located.arrivals["origin_id"].isin(new)].merge(
+    picks.rename(columns={"resource_id": "pick_id"}), on=["event_id", "pick_id"]
+)
 arrivals.loc[
     (arrivals["time_weight"] == 0) | (arrivals["time_residual"].abs() > 0.5),
     ["event_id", "network", "station", "phase", "time_residual", "time_weight"],

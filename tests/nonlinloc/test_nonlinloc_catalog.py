@@ -845,9 +845,27 @@ def test_events_beyond_a_side_name_it_and_what_to_give(tables):
 def test_what_widens_the_search():
     from seis.locate.nonlinloc.core import _widening
 
-    assert _widening(True, True, False) == "a larger search_grid"
-    assert "velocity model, which bounds" in _widening(False, False, True)
-    assert _widening(False, True, False).endswith("computed with the same")
+    assert _widening(True, True, False, False) == "a larger search_grid"
+    model = "a larger velocity model, which bounds the search"
+    assert _widening(False, False, True, False) == model
+    cut = _widening(False, False, True, True)
+    assert cut == f"a larger max_depth (bottom), or {model}"
+    assert _widening(False, True, False, True).endswith("computed with the same")
+
+
+@pytest.mark.parametrize(
+    "rotation, east", [(0, "east"), (5, "east"), (90, "low y"), (180, "low x")]
+)
+def test_the_sides_of_a_turned_grid_are_those_of_its_axes(tables, rotation, east):
+    """The x axis of a turned frame does not point east."""
+    grid = ([21, 21, 11], [-10000.0, -10000.0, 0.0], [1000.0] * 3)
+    said = messages(
+        tables,
+        shifted(tables, 40000.0),
+        search_grid=grid,
+        projection=f"SIMPLE 40 -120 {rotation}",
+    )[LocationFailedWarning]
+    assert f"({east})" in said
 
 
 def test_locations_that_fit_badly_warn():

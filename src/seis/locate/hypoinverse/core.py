@@ -15,7 +15,7 @@ from seis.core import tables as T
 from seis.core._checks import as_1d
 from seis.core._params import Defaults, reject_unknown
 from seis.core.stations import StationsLike
-from seis.core.velocity import is_layered, require_1d
+from seis.core.velocity import _check_metres, is_layered, require_1d
 from seis.locate.hypoinverse import _catalog
 from seis.locate.hypoinverse._catalog import (
     STATUS,
@@ -505,6 +505,10 @@ def _models(velocity_model, s_velocity_model, vp_vs_ratio, s_offset):
             f"or a read_crh result, got "
             f"{type(velocity_model).__name__}"
         )
+    # Layers and tables have an array of velocities, gradients a number of m/s.
+    given = velocity_model.parameters()
+    speed = given.get("velocity", given.get("velocities"))
+    _check_metres(np.asarray(speed if speed is not None else np.nan))
     s = {"s_model": s_velocity_model, "vp_vs_ratio": vp_vs_ratio, "s_offset": s_offset}
     return velocity_model, {k: v for k, v in s.items() if v is not None}
 
@@ -837,6 +841,7 @@ def _warn_other_minimum(inputs: _catalog.Inputs, out: dict, second: dict) -> Non
         (out["status"] == 0)
         & ~out["stopped_far"]
         & (second["status"] == 0)
+        & ~second["stopped_far"]
         & (np.abs(out["depth"] - second["depth"]) > 1000.0)
         & (other < 0.8 * rms)
         & (rms - other > 0.01)

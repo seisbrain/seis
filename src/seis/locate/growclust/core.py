@@ -863,6 +863,7 @@ def _inputs(
     stations: StationsLike,
     dts: pd.DataFrame,
     tdifmax: float,
+    p_only: bool,
 ):
     """
     Arrays for `relocate_arrays()` from the three tables. Column-wise
@@ -959,6 +960,8 @@ def _inputs(
     keep = known & (station >= 0)
     keep[large] = False
     cc = keep & (dts["kind"] == "cc").to_numpy()
+    if p_only:
+        cc &= ~is_s
     check_sign(
         (lat[rows], lon[rows], depth[rows]),
         (coords[st_rows, 0], coords[st_rows, 1], -coords[st_rows, 2]),
@@ -1474,6 +1477,7 @@ def relocate_tables(
         stations,
         differential_times,
         DEFAULTS["tdifmax"] if tdifmax is None else tdifmax,
+        DEFAULTS.value("p_only", options.get("p_only")),
     )
     if grids is not None:
         unique, p_idx, s_idx, projection = _station_grids(

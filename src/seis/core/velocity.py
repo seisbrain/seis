@@ -369,8 +369,9 @@ def _layers(model) -> pd.DataFrame:
 
 
 def _check_metres(vp: np.ndarray) -> None:
-    """Refuse P velocities that are all below 50: km/s, not m/s."""
-    if (fastest := vp.max()) < _SLOWEST_VP:
+    """Refuse P velocities that are all below 50: km/s, not m/s. None, or one
+    that is not positive, is another fault, which the caller refuses."""
+    if vp.size and vp.min() > 0 and (fastest := vp.max()) < _SLOWEST_VP:
         raise ValueError(
             f"velocity_model.vp: must be in m/s, got at most {fastest:g} (km/s?)"
         )
@@ -887,4 +888,7 @@ def _layer_table(velocity_model, columns, *, program: str) -> pd.DataFrame:
             f"{', '.join(missing)} (layered_model() takes density= in kg/m³, qp= "
             "and qs=, inf for no attenuation; a table or file has a column of each)"
         )
-    return pd.DataFrame({c: model[c].to_numpy(dtype=np.float64) for c in columns})
+    out = pd.DataFrame({c: model[c].to_numpy(dtype=np.float64) for c in columns})
+    if "vp" in columns:
+        _check_metres(out["vp"].to_numpy())
+    return out

@@ -176,7 +176,9 @@ def check_sign(
 
     observed, predicted = pattern(dt), pattern(time(event_1) - time(event_2))
     norm = np.sqrt((observed @ observed) * (predicted @ predicted))
-    n = len(np.unique([event_1, event_2]))
+    linked = np.zeros(len(elat), bool)
+    linked[event_1] = linked[event_2] = True
+    n = np.count_nonzero(linked)
     if norm > 0 and (r := (observed @ predicted) / norm) < -max(
         3.0 / np.sqrt(3.0 * n), 0.2
     ):

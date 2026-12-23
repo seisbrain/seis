@@ -1546,9 +1546,11 @@ class TestAttachEdgeCases:
         message = f"{name}.preferred: must be True in at most one row an event, got 2"
         with pytest.raises(ValueError, match=f"{message} for 'b'"):
             T.to_tables({name: rows})
-        text = rows.assign(preferred=["True", "False", "False"])
-        with pytest.raises(ValueError, match="preferred: must be True or False, got"):
-            T.to_tables({name: text})
+        for flags, got in ((["True", "False", "False"], "text"), ([-1, 0, 1], "-1")):
+            bad = rows.assign(preferred=flags)
+            with pytest.raises(ValueError, match=f"must be True or False, got {got}"):
+                T.to_tables({name: bad})
+        T.to_tables({name: rows.assign(preferred=[1.0, 0.0, np.nan])})
 
     def test_a_preferred_magnitude_counts(self):
         rows = {"event_id": ["a"] * 2, "mag": [1.0, 2.0], "preferred": [True, False]}

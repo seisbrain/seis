@@ -610,7 +610,10 @@ def _column(kind: str, values, n: int, bad: dict | None = None, name: str = ""):
         # (bool("False") is True)
         if s.dtype.kind == "O" and any(isinstance(v, str) for v in s):
             raise ValueError("must be True or False, got text")
-        return s.fillna(False).to_numpy(dtype=bool)
+        s = s.fillna(False)
+        if (other := ~s.isin([False, True])).any():  # (0 and 1 are these)
+            raise ValueError(f"must be True or False, got {s[other].iloc[0]}")
+        return s.to_numpy(dtype=bool)
     if kind == "optional_bool":
         if values is None:
             return pd.array([pd.NA] * n, dtype="boolean")

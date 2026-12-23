@@ -1648,7 +1648,12 @@ def locate(
     if max_depth is not None and not math.isfinite(float(max_depth)):
         raise ValueError(f"max_depth: must be finite, got {max_depth!r}")
     projection = _projection(grids, as_projection(projection))
-    widen = _widening(search_grid is not None, grids is not None, model is not None)
+    widen = _widening(
+        search_grid is not None,
+        grids is not None,
+        model is not None,
+        max_depth is not None,
+    )
     if model is not None:
         search_grid = _model_search_grid(bounds, search_grid, max_depth, spacing)
     _nll.check_params(
@@ -1798,25 +1803,39 @@ def locate(
         PickSkippedWarning, "not used", unused, noun="pick(s)", count=len(unused)
     )
     event_ids = ev["event_id"].to_numpy(dtype=object)[order]
-    located = _warn_failed(event_ids, result, search_grid, widen)
-    _warn_edges(event_ids, result, search_grid, widen)
+    sides = _side_labels(projection, search_grid)
+    located = _warn_failed(event_ids, result, search_grid, widen, sides)
+    _warn_edges(event_ids, result, search_grid, widen, sides)
     _warn_misfit(event_ids, result, picks["error"].to_numpy(dtype=np.float64))
     results = result_rows(tables, picks, order, result, projection, located)
     return T.output_results(catalog, tables, results)
 
 
-def _widening(own_grid: bool, own_times: bool, model_3d: bool) -> str:
-    """What to change where the search grid is too small."""
+def _widening(own_grid: bool, own_times: bool, model_3d: bool, cut: bool) -> str:
+    """What to change where the search grid is too small; ``cut``: a
+    ``max_depth`` was given."""
     if own_grid:
         return "a larger search_grid"
     if model_3d:
-        return "a larger velocity model, which bounds the search"
+        deeper = "a larger max_depth (bottom), or " if cut else ""
+        return f"{deeper}a larger velocity model, which bounds the search"
     too = ", with travel-time grids computed with the same" if own_times else ""
     return f"a larger margin (sides) or max_depth (bottom){too}"
 
 
 #: The sides of the search grid: names of the low and the high end of an axis.
 _SIDES = (("west", "east"), ("south", "north"), ("top", "bottom"))
+
+
+def _side_labels(projection, search_grid) -> tuple:
+    """`_SIDES`, or in a frame that is turned against north the ends of x and y."""
+    shape, origin, spacing = (np.asarray(v, dtype=np.float64) for v in search_grid)
+    x, y, _ = origin + (shape - 1) * spacing / 2
+    lat, lon = projection.to_latlon(np.array([x, x + 100.0]), np.array([y, y]))
+    east = ((lon[1] - lon[0] + 180.0) % 360.0 - 180.0) * np.cos(np.radians(lat[0]))
+    if abs(lat[1] - lat[0]) < 0.2 * east:
+        return _SIDES
+    return (("low x", "high x"), ("low y", "high y"), _SIDES[2])
 
 
 def _to_sides(points, search_grid) -> tuple[np.ndarray, np.ndarray]:
@@ -1830,12 +1849,14 @@ def _to_sides(points, search_grid) -> tuple[np.ndarray, np.ndarray]:
     return np.stack([points - origin, high - points], axis=-1), spacing[:, None]
 
 
-def _side_names(near: np.ndarray) -> str:
-    """The names of the sides where ``near`` (axes, low and high end)."""
-    return ", ".join(_SIDES[axis][end] for axis, end in np.argwhere(near))
+def _side_names(near: np.ndarray, sides) -> str:
+    """The names (of ``sides``) where ``near`` (axes, low and high end)."""
+    return ", ".join(sides[axis][end] for axis, end in np.argwhere(near))
 
 
-def _warn_failed(ids: np.ndarray, result: dict, search_grid, widen: str) -> np.ndarray:
+def _warn_failed(
+    ids: np.ndarray, result: dict, search_grid, widen: str, sides
+) -> np.ndarray:
     """
     Whether each event of ``result`` (event ids ``ids``) was located. One
     `LocationFailedWarning` lists the events rejected because their best point
@@ -1852,7 +1873,7 @@ def _warn_failed(ids: np.ndarray, result: dict, search_grid, widen: str) -> np.n
         if status[k] == "rejected":
             # the sides within a node, else the nearest (a large last cell)
             near = nodes[k] <= max(1.0, nodes[k].min())
-            outside.append(f"{ids[k]} ({_side_names(near)})")
+            outside.append(f"{ids[k]} ({_side_names(near, sides)})")
             continue
         reason = REASONS[int(result["reason"][k])]
         why = status[k] if reason == "none" else f"{status[k]}, {reason}"
@@ -1868,7 +1889,9 @@ def _warn_failed(ids: np.ndarray, result: dict, search_grid, widen: str) -> np.n
     return located
 
 
-def _warn_edges(ids: np.ndarray, result: dict, search_grid, widen: str) -> None:
+def _warn_edges(
+    ids: np.ndarray, result: dict, search_grid, widen: str, sides=_SIDES
+) -> None:
     """
     `SearchEdgeWarning` for the located events that the edges of
     ``search_grid`` bound: one for a maximum-likelihood hypocentre within half
@@ -1895,7 +1918,7 @@ def _warn_edges(ids: np.ndarray, result: dict, search_grid, widen: str) -> None:
         SearchEdgeWarning,
         "with the maximum likelihood on an edge of the search grid, which "
         "bounds it: widen the grid (margin, max_depth or search_grid)",
-        [f"{ids[k]} ({_side_names(edge[k])})" for k in np.flatnonzero(at_edge)],
+        [f"{ids[k]} ({_side_names(edge[k], sides)})" for k in np.flatnonzero(at_edge)],
     )
     distance, _ = _to_sides(result["expectation"], search_grid)
     variance = np.diagonal(result["covariance"], axis1=1, axis2=2)
@@ -1907,7 +1930,7 @@ def _warn_edges(ids: np.ndarray, result: dict, search_grid, widen: str) -> None:
         "with much of the probability at a side of the search grid, which cuts it "
         f"off, so that their uncertainties are too small: give {widen}",
         [
-            f"{ids[k]} ({_side_names(cut[k])})"
+            f"{ids[k]} ({_side_names(cut[k], sides)})"
             for k in np.flatnonzero(cut.any(axis=(1, 2)))
         ],
     )

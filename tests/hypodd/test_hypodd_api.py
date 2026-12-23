@@ -109,6 +109,10 @@ def test_lsqr_has_no_errors(dataset):
     )
     origin = out[0].preferred_origin()
     assert origin.origin_uncertainty is None and origin.depth_errors.uncertainty is None
+    with pytest.raises(TypeError, match="lsqr_errors"):
+        hypodd.relocate(
+            dataset.catalog, dataset.inventory, dataset.model, lsqr_errors=True
+        )
     out = dd(
         hypodd.relocate,
         dataset.catalog,

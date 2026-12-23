@@ -985,14 +985,12 @@ def other_minimum(catalog, data, **kw) -> list[str]:
     return [str(w.message) for w in caught if w.category is LocalMinimumWarning]
 
 
-def test_shallow_events_at_a_wrong_depth_warn():
-    """From the default start, Hypoinverse leaves shallow earthquakes
-    kilometres too deep, with small uncertainties, at an RMS that another start
-    improves clearly: one warning names them. Starts that find them give none."""
+def shallow_events(n_events: int):
+    """Events at depths of 20 to 300 m, for which the usual start is a bad one."""
     vp = np.array([4500.0, 5600.0, 6100.0, 6700.0, 7900.0])
     tops = [0.0, 3000.0, 10000.0, 20000.0, 32000.0]
-    data = make_synthetic(
-        n_events=8,
+    return make_synthetic(
+        n_events=n_events,
         n_stations=14,
         model=velocity.layered_model(tops, vp, vp / 1.75),
         station_radius=60000.0,
@@ -1000,6 +998,13 @@ def test_shallow_events_at_a_wrong_depth_warn():
         pick_noise=0.03,
         seed=5,
     )
+
+
+def test_shallow_events_at_a_wrong_depth_warn():
+    """From the default start, Hypoinverse leaves shallow earthquakes
+    kilometres too deep, with small uncertainties, at an RMS that another start
+    improves clearly: one warning names them. Starts that find them give none."""
+    data = shallow_events(8)
     truth = data.truth.set_index("event_id")["depth"]
     with pytest.warns(LocalMinimumWarning) as caught:
         table = hp.origin_table(
@@ -1025,6 +1030,16 @@ def test_shallow_events_at_a_wrong_depth_warn():
     assert other_minimum(data.catalog, data, max_iterations=0) == []
 
 
+def test_a_start_that_stops_far_from_the_stations_is_no_other_minimum():
+    """`locate()` would refuse it, so the warning does not name it."""
+    data = shallow_events(120)
+    event = "smi:local/seis/examples/event/110"
+    kw = dict(use_catalog_trial=False)
+    (anywhere,) = other_minimum(data.catalog, data, **kw)
+    (near,) = other_minimum(data.catalog, data, d2far=15000.0, **kw)
+    assert f"{event} (" in anywhere and f"{event} (" not in near
+
+
 @pytest.mark.parametrize("noise", [0.0, 0.05])
 def test_well_located_events_have_no_other_minimum(noise):
     data = make_synthetic(n_events=40, pick_noise=noise, seed=8)
@@ -1032,11 +1047,20 @@ def test_well_located_events_have_no_other_minimum(noise):
     assert other_minimum(data.catalog, data, use_catalog_trial=False) == []
 
 
-def test_a_gradient_model_has_second_starts_too():
+def test_a_gradient_model_has_second_starts_too(monkeypatch):
     """The second starts lie below the model's top, wherever it is."""
     data = make_synthetic(n_events=3, seed=8)
     model = CrustModel.linear_gradient(5500.0, 0.05, reference_elevation=-2000.0)
+    starts, arrays = [], hp.core.locate_arrays
+
+    def record(**kw):
+        starts.append(kw["trial_depth"])
+        return arrays(**kw)
+
+    monkeypatch.setattr(hp.core, "locate_arrays", record)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         out = hp.locate(data.catalog, data.inventory, model, trial_depth=9000.0)
     assert len(hp.origin_table(out)) == 3
+    top = model.min_depth
+    assert starts == [9000.0, [top + 500.0, top + 12000.0]] and top != 0.0

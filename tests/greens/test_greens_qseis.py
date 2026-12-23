@@ -539,6 +539,32 @@ def _band(data, rate, band):
     return sosfiltfilt(sos, data.astype(float), padtype="constant")
 
 
+def _off_the_whole_space(rate, band, **grid):
+    """The largest difference of `greens.qseis` without the free surface from
+    `greens.wholespace`, low- or band-passed well inside the store's band, as
+    a part of the largest trace of the same source kind and distance.
+    `greens.wholespace` samples 20 times as fast, as its samples are means."""
+    medium = {k: [v] for k, v in WHOLE_SPACE.items()}
+    model = pd.DataFrame({"top": [0.0]} | medium | {"qp": [np.inf], "qs": [np.inf]})
+    [q] = greens.qseis.compute(
+        model, **grid, components=COMPONENTS, sampling_rate=rate, settings={"isurf": 1}
+    )
+    [w] = greens.wholespace.compute(
+        **WHOLE_SPACE, **grid, components=COMPONENTS, sampling_rate=20 * rate
+    )
+    np.testing.assert_allclose(q.get_array("t0"), w.get_array("t0"), atol=1e-9)
+    a = _band(q.data, rate, band)
+    b = _band(w.data, 20 * rate, band)[..., ::20]
+    n = min(a.shape[-1], b.shape[-1])
+    err = np.abs(a[..., :n] - b[..., :n]).max(axis=-1)
+    peak = np.abs(b[..., :n]).max(axis=-1)
+    force = np.array([c.endswith("F") for c in COMPONENTS])
+    return max(
+        (err[..., kind] / peak[..., kind].max(-1, keepdims=True)).max()
+        for kind in (force, ~force)
+    )
+
+
 @pytest.mark.parametrize(
     ("depths", "distances", "rate", "band", "before", "after"),
     [
@@ -550,31 +576,25 @@ def _band(data, rate, band):
 def test_near_sources_and_narrow_bands_are_the_whole_space(
     depths, distances, rate, band, before, after
 ):
-    # Without the free surface, in a band well inside the store's.
-    # greens.wholespace samples 20 times as fast, as its samples are means.
-    # Within 4 % of the largest trace of each source kind at each distance
-    # (observed 3.2 % near, 3.1 % narrow; 62 % and 55 % with a taper a
-    # wavelength at the Nyquist frequency wide).
-    medium = {k: [v] for k, v in WHOLE_SPACE.items()}
-    model = pd.DataFrame({"top": [0.0]} | medium | {"qp": [np.inf], "qs": [np.inf]})
+    # Observed 3.2 % near and 3.1 % narrow; 62 % and 55 % with a taper a
+    # wavelength at the Nyquist frequency wide.
+    grid = dict(source_depths=depths, distances=distances, lead=before, duration=after)
+    assert _off_the_whole_space(rate, band, **grid) < 0.04
+
+
+def test_a_near_station_leaves_far_traces_alone():
+    # Observed 3.4 %. Tapered and summed as the nearest distance is, RDD
+    # 100 km away was 32 times its peak off, from the rounding of the kernels
+    # at high wavenumbers; with a taper a wavelength wide the traces 100 m
+    # away were 100 % off.
     grid = dict(
-        source_depths=depths,
-        distances=distances,
-        components=COMPONENTS,
-        lead=before,
-        duration=after,
+        source_depths=[5000.0],
+        receiver_depths=[4900.0],
+        distances=[100.0, 10000.0, 100000.0],
+        lead=8.0,
+        duration=60.0,
     )
-    [q] = greens.qseis.compute(model, **grid, sampling_rate=rate, settings={"isurf": 1})
-    [w] = greens.wholespace.compute(**WHOLE_SPACE, **grid, sampling_rate=20 * rate)
-    np.testing.assert_allclose(q.get_array("t0"), w.get_array("t0"), atol=1e-9)
-    a = _band(q.data, rate, band)
-    b = _band(w.data, 20 * rate, band)[..., ::20]
-    n = min(a.shape[-1], b.shape[-1])
-    err = np.abs(a[..., :n] - b[..., :n]).max(axis=-1)
-    peak = np.abs(b[..., :n]).max(axis=-1)
-    force = np.array([c.endswith("F") for c in COMPONENTS])
-    for kind in (force, ~force):
-        assert np.all(err[..., kind] < 0.04 * peak[..., kind].max(-1, keepdims=True))
+    assert _off_the_whole_space(2.0, 0.2, **grid) < 0.04
 
 
 def test_a_band_to_half_the_nyquist_frequency_does_not_ring():
@@ -639,7 +659,7 @@ def test_a_narrow_band_matches_hspec96_in_a_crust():
     # Velocity from 0.02 to 0.1 Hz of a source under slower layers, without
     # the dispersion of attenuation (which QSEIS leaves out). The relative
     # L2 difference of every trace, weak ones too, is within 4 % (observed
-    # 2.3 % at 10 km, 0.5 % at 30 km; 148 % and 20 % with the wavenumbers of
+    # 2.3 % at 10 km, 1.0 % at 30 km; 148 % and 20 % with the wavenumbers of
     # the fastest layer and a taper a wavelength wide).
     model = pd.DataFrame(
         {

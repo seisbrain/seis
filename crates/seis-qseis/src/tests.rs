@@ -809,7 +809,7 @@ fn invalid_requests() {
     };
     let scan = fine(p);
     assert!(
-        matches!(&scan, Err(QseisError::Failed(m)) if m.contains("did not decay")),
+        matches!(&scan, Err(QseisError::Limit(e)) if e.name.contains("per frequency")),
         "{scan:?}"
     );
     let wavenumbers = fine(Params {
@@ -1892,4 +1892,84 @@ fn long_late_windows_are_bounded() {
         matches!(&work, Err(QseisError::Limit(e)) if e.name.contains("work of a run")),
         "{work:?}"
     );
+}
+
+/// The spectra of a source under 30 m of soft ground (S velocity 250 m/s)
+/// up to 20 Hz, the band of traces at 40 Hz, at the surface 1, 3 and 10 km
+/// away; the sum over wavenumbers may end where the waves decay below
+/// `crossing` on the way.
+fn soft_ground(zs: f64, crossing: f64) -> Vec<Vec<realfft::num_complex::Complex64>> {
+    let model = Model::from_layers(
+        &[0.0, 30.0, 2000.0, 20000.0],
+        &[1500.0, 4500.0, 5800.0, 6800.0],
+        &[250.0, 2600.0, 3350.0, 3900.0],
+        &[1900.0, 2400.0, 2650.0, 2900.0],
+        &[60.0, 200.0, 400.0, 800.0],
+        &[30.0, 100.0, 200.0, 400.0],
+    )
+    .unwrap();
+    let (params, r) = (Params::default(), [1e3, 3e3, 1e4]);
+    let (t0, twindow, dt) = ([0.0; 3], 10.0, 0.025);
+    let s = model::Structure::new(&model, zs, 0.0, &r, &t0, twindow, dt, true, &params).unwrap();
+    let freq = wvint::Frequencies {
+        nf: 81,
+        nt: 81,
+        df: 0.25,
+        fi: params.supp_factor.ln() * 0.25 / std::f64::consts::TAU,
+        image_time: 10.0,
+        full_wave: true,
+        crossing,
+    };
+    wvint::integrate(&s, &r, &freq, &params).unwrap().spectrum
+}
+
+/// The sum over wavenumbers that ends where no wave crosses from source to
+/// receiver is the sum to the slowest layer, within 0.2 % of the largest
+/// value of each spectrum (observed 0.05 % for a
+/// source 500 m deep, 3e-6 for 5 km).
+#[test]
+fn the_sum_ends_where_no_wave_crosses() {
+    for zs in [500.0, 5000.0] {
+        let (cut, whole) = (soft_ground(zs, wvint::CROSSING), soft_ground(zs, 0.0));
+        assert_ne!(cut, whole);
+        for (a, b) in cut.iter().zip(&whole) {
+            let peak = b.iter().fold(0.0, |m: f64, v| m.max(v.norm()));
+            let err = a
+                .iter()
+                .zip(b)
+                .fold(0.0, |m: f64, (x, y)| m.max((x - y).norm()));
+            assert!(err <= 0.002 * peak, "{zs}: {err:e} of {peak:e}");
+        }
+    }
+}
+
+/// Nothing decays on the way from a source inside the soft layer, so its
+/// sum goes to the slowest layer's wavenumbers.
+#[test]
+fn a_source_in_soft_ground_keeps_every_wavenumber() {
+    assert_eq!(soft_ground(15.0, wvint::CROSSING), soft_ground(15.0, 0.0));
+}
+
+/// A trace is the same to the bit with and without nearer distances in the
+/// run: each has its own taper and its own end of the sum.
+#[test]
+fn a_trace_does_not_depend_on_nearer_distances() {
+    let depths = [(5000.0, 5000.0), (8000.0, 0.0)];
+    let (all, far) = ([1e3, 5e3, 2e4, 5e4], [2e4, 5e4]);
+    let components: Vec<usize> = (0..15).collect();
+    for (zs, zr) in depths {
+        let run = |r: &[f64]| {
+            let sampling = Sampling { dt: 0.2, n: 201 };
+            let params = Params {
+                t_start: -4.0,
+                ..Params::default()
+            };
+            compute(&crust(), &[zs], &[zr], r, &components, sampling, &params)
+                .unwrap()
+                .data
+        };
+        let (with, without) = (run(&all), run(&far));
+        let same = with.slice(ndarray::s![.., .., 2.., .., ..]) == without;
+        assert!(same, "{zs} {zr}");
+    }
 }

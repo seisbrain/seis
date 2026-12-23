@@ -7,9 +7,7 @@ use seis_check::{check_size, checked_product};
 
 use crate::kernel::{ICS, Kernel, MS, Medium, N_SOURCES, Solution};
 use crate::model::{EARTH_RADIUS, Structure, VS_VP_MIN};
-use crate::{
-    MAX_BESSEL_VALUES, MAX_WAVENUMBER_SCAN, MAX_WAVENUMBERS, MAX_WORK, Params, QseisError, Result,
-};
+use crate::{MAX_BESSEL_VALUES, MAX_WAVENUMBERS, MAX_WORK, Params, Result};
 
 /// The frequency sampling of a run.
 pub(crate) struct Frequencies {
@@ -27,6 +25,9 @@ pub(crate) struct Frequencies {
     pub image_time: f64,
     /// No slowness window: the integration limits come from a scan.
     pub full_wave: bool,
+    /// The full wave field's sum may end where a wave decays below this on
+    /// the way from source to receiver ([`CROSSING`]).
+    pub crossing: f64,
 }
 
 /// The spectra of a run: `spectrum[(source * 3 + component) * nr + ir]`
@@ -72,46 +73,89 @@ fn bessel(x: f64) -> [f64; 5] {
 
 /// The size of the response used to find the integration limits: the
 /// moment-tensor displacements at the receiver, times `k`.
-fn response_size(y: &Solution, k: f64, r1: f64) -> f64 {
+fn response_size(y: &Solution, k: f64) -> f64 {
     // Summed in QSEIS's order.
     let sum: f64 = (0..4)
         .flat_map(|j| [0, 2, 4].map(|i| y[i][j]))
         .map(|v| v.norm_sqr())
         .sum();
-    let mut yabs = sum.sqrt() * k;
-    if k * r1 > 1.0 {
-        yabs /= (k * r1).sqrt();
-    }
-    yabs
+    sum.sqrt() * k
 }
 
-/// The largest `r0` of the Gaussian taper, as a part of the smallest
-/// source-receiver distance: the taper smooths the near field over `r0 / 2`
-/// (PORTING.md, deviation 15).
+/// The largest `r0` of the Gaussian taper, as a part of the source-receiver
+/// distance: the taper smooths the near field over `r0 / 2` (PORTING.md,
+/// deviation 15).
 const SMOOTHING: f64 = 1.0 / 8.0;
 
-/// The wavenumber, from `least` on, at which the damped response of `kernel`
-/// falls below 1e-3 of its maximum.
+/// A wave that decays below this on the way from source to receiver does not
+/// reach it (PORTING.md, deviation 17).
+pub(crate) const CROSSING: f64 = 1e-4;
+
+/// Refuse a run whose distances need `samples` wavenumbers each (the
+/// largest first), before its tables are allocated.
+fn check_samples(nf: usize, layers: usize, samples: impl Iterator<Item = usize>) -> Result<()> {
+    let (mut most, mut total) = (0, 0usize);
+    for n in samples {
+        most = most.max(n);
+        total = total.saturating_add(n);
+    }
+    let name = "the wavenumbers per frequency (leave out the smallest distances, end the \
+                windows earlier, or raise max_frequency if they are shorter than 128 of its \
+                periods)";
+    check_size(name, most, MAX_WAVENUMBERS)?;
+    let name = "the work of a run, frequencies x wavenumbers x (sublayers + distances) (leave \
+                out the smallest distances, end the windows earlier, or lower max_frequency if \
+                they are longer than 128 of its periods)";
+    let work = most.saturating_mul(layers).saturating_add(total);
+    checked_product(name, &[nf, work], MAX_WORK)?;
+    let name = "the Bessel-function table (wavenumbers x distances x 5)";
+    checked_product(name, &[total, 5], MAX_BESSEL_VALUES)?;
+    Ok(())
+}
+
+/// The first wavenumber of each distance `r` that `may_end` its sum and at
+/// which its response, damped by `damping(k, i)`, is below 1e-3 of its
+/// maximum; at least that of the larger distances. `check` refuses too many
+/// wavenumbers (the samples of each distance).
 fn scan(
     kernel: &Kernel,
     dk: f64,
-    r1: f64,
-    least: f64,
-    damping: impl Fn(f64) -> f64,
-) -> Result<f64> {
+    r: &[f64],
+    may_end: impl Fn(f64) -> bool,
+    damping: impl Fn(f64, usize) -> f64,
+    check: impl Fn(&[usize]) -> Result<()>,
+) -> Result<Vec<f64>> {
     let eps = 1.0e-3;
-    let mut ymax: f64 = 0.0;
-    for ik in 1..=MAX_WAVENUMBER_SCAN {
+    let mut ymax = vec![0.0f64; r.len()];
+    // (0: not yet found)
+    let mut ends = vec![0usize; r.len()];
+    let mut ik = 0;
+    while ends.contains(&0) {
+        ik += 1;
         let k = ik as f64 * dk;
-        let yabs = response_size(&kernel.solve(k), k, r1) * damping(k);
-        ymax = ymax.max(yabs);
-        if k >= least && !(yabs > eps * ymax && yabs > 0.0) {
-            return Ok(k);
+        let size = response_size(&kernel.solve(k), k);
+        let may_end = may_end(k);
+        for (i, end) in ends.iter_mut().enumerate().filter(|(_, end)| **end == 0) {
+            let spread = if k * r[i] > 1.0 {
+                (k * r[i]).sqrt()
+            } else {
+                1.0
+            };
+            let yabs = size / spread * damping(k, i);
+            ymax[i] = ymax[i].max(yabs);
+            if may_end && !(yabs > eps * ymax[i] && yabs > 0.0) {
+                *end = ik;
+            }
+        }
+        if ik % 1024 == 0 {
+            let so_far = ends.iter().map(|&end| if end == 0 { ik } else { end });
+            check(&so_far.collect::<Vec<_>>())?;
         }
     }
-    Err(QseisError::Failed(format!(
-        "the wavenumber integrand did not decay within {MAX_WAVENUMBER_SCAN} samples"
-    )))
+    for i in (1..r.len()).rev() {
+        ends[i - 1] = ends[i - 1].max(ends[i]);
+    }
+    Ok(ends.iter().map(|&end| end as f64 * dk).collect())
 }
 
 /// Integrate over wavenumber at every frequency (`qswvint`).
@@ -183,56 +227,79 @@ pub(crate) fn integrate(
     // wavelengths at the Nyquist frequency, made for a wavelet far below
     // it; one keeps the near field of a band that reaches half of it, and
     // a narrower band does not widen it, nor a low sampling rate beyond a
-    // part of the distance (PORTING.md).
+    // part of the distance, each distance its own (PORTING.md).
     let nyquist = freq.nt as f64 * df;
     // (QSEIS keeps it at least 1 / (200 dk), which with the automatic,
     // finer step would smooth the near field over kilometres.)
-    let r0 = if params.legacy_qseis {
-        (10.0 * cmax / nyquist).max(1.0 / (200.0 * dk))
-    } else {
-        (cmax / nyquist).min(SMOOTHING * r[0].hypot(zdis))
-    };
+    let r0: Vec<f64> = r
+        .iter()
+        .map(|ri| {
+            if params.legacy_qseis {
+                (10.0 * cmax / nyquist).max(1.0 / (200.0 * dk))
+            } else {
+                (cmax / nyquist).min(SMOOTHING * ri.hypot(zdis))
+            }
+        })
+        .collect();
+    let gauss = |k: f64, r0: f64| (-0.25 * (k * r0).powi(2)).exp();
 
+    let check =
+        |samples: &[usize]| check_samples(nf, s.lp, samples.iter().map(|n| n.saturating_add(2)));
+    // The cut-offs of each distance at zero frequency and at fcut.
     let (kcut1, kcut2, lf1) = if freq.full_wave {
+        // QSEIS ends every sum as that of the nearest distance.
+        let near = if params.legacy_qseis { &r[..1] } else { r };
         let m = Medium::new(s, 0.0, fi);
-        let k1 = scan(&Kernel { s, m: &m }, dk, r[0], 0.0, |k| {
-            (-0.25 * (k * r0).powi(2)).exp()
-        })?;
+        let kernel = Kernel { s, m: &m };
+        let k1 = scan(&kernel, dk, near, |_| true, |k, i| gauss(k, r0[i]), check)?;
         let m = Medium::new(s, fcut, fi);
         let kc = 1.15 * pi2 * fcut / slowest;
-        let least = if params.legacy_qseis { 0.0 } else { kc };
-        let k2 = scan(&Kernel { s, m: &m }, dk, r[0], least, |k| {
-            if k > kc {
-                (-0.25 * ((k - kc) * r0).powi(2)).exp()
-            } else {
-                1.0
-            }
-        })?;
-        ([0.0, 0.0, 0.0, k1], [0.0, 0.0, k2.min(kc), k2], 0)
+        // The slowest wave of each layer on the way decays with
+        // exp(-sqrt(k² - (ω / c)²) h).
+        let crossing = |k: f64| {
+            let decay = |l: usize| {
+                let evanescent = (k * k - (pi2 * fcut / speed(l)).powi(2)).max(0.0);
+                s.hp[l] * evanescent.sqrt()
+            };
+            (-(lmin..lmax).map(decay).sum::<f64>()).exp()
+        };
+        let may_end = |k: f64| params.legacy_qseis || k >= kc || crossing(k) < freq.crossing;
+        let damping = |k: f64, i: usize| if k > kc { gauss(k - kc, r0[i]) } else { 1.0 };
+        let k2 = scan(&Kernel { s, m: &m }, dk, near, may_end, damping, check)?;
+        // (A sum that ends before kc is not tapered from its end: at lower
+        // frequencies it goes on past kc, in proportion.)
+        let from = if params.legacy_qseis {
+            k2[0].min(kc)
+        } else {
+            kc
+        };
+        let at = |k: &[f64], i: usize| k[i.min(k.len() - 1)];
+        (
+            (0..nr).map(|i| [0.0, 0.0, 0.0, at(&k1, i)]).collect(),
+            (0..nr).map(|i| [0.0, 0.0, from, at(&k2, i)]).collect(),
+            0,
+        )
     } else {
         let w = params.slw;
         let kcut2 = [0, 1, 2, 3].map(|i| pi2 * fcut * w[i]);
-        ([0.0; 4], kcut2, 1)
+        (vec![[0.0; 4]; nr], vec![kcut2; nr], 1)
     };
-    let nbsj = 2 + (kcut1[3].max(kcut2[3]) / dk).min(1e15) as usize;
-    let name = "the wavenumber samples per frequency (lower the windows' end or max_frequency, \
-                or give sample_rate)";
-    check_size(name, nbsj, MAX_WAVENUMBERS)?;
-    let name = "the work of a run, frequencies x wavenumbers x (sublayers + distances) (lower \
-                the windows' end or max_frequency, or give sample_rate)";
-    checked_product(name, &[nf, nbsj, s.lp + nr], MAX_WORK)?;
-    let name = "the Bessel-function table (wavenumbers x distances x 5)";
-    checked_product(name, &[nbsj, nr, 5], MAX_BESSEL_VALUES)?;
-    // bsj[ik][ir] = J_n(k r) / (z^2 + r^2)^ndtrans, n = -1..=3, ik from 1.
+    // The wavenumbers of each distance, never fewer than those of a larger.
+    let nbsj: Vec<usize> = (0..nr)
+        .map(|i| 2 + (kcut1[i][3].max(kcut2[i][3]) / dk).min(1e15) as usize)
+        .collect();
+    check_samples(nf, s.lp, nbsj.iter().copied())?;
+    // bsj[ik][ir] = J_n(k r) / (z^2 + r^2)^ndtrans, n = -1..=3, ik from 1, for
+    // the distances that have the wavenumber.
     let geospr: Vec<f64> = r
         .iter()
         .map(|ri| 1.0 / (zdis * zdis + ri * ri).powi(ndtrans as i32))
         .collect();
-    let bsj: Vec<Vec<[f64; 5]>> = (0..=nbsj)
+    let bsj: Vec<Vec<[f64; 5]>> = (0..=nbsj[0])
         .into_par_iter()
         .map(|ik| {
             let k = ik as f64 * dk;
-            (0..nr)
+            (0..nbsj.partition_point(|&n| n >= ik))
                 .map(|ir| bessel(k * r[ir]).map(|v| v * geospr[ir]))
                 .collect()
         })
@@ -259,11 +326,15 @@ pub(crate) fn integrate(
         let m = Medium::new(s, f, fi);
         let kernel = Kernel { s, m: &m };
         let scale = (f * f + (pi * fi).powi(2)).sqrt() / fcut;
-        let kcut: [f64; 4] = [0, 1, 2, 3].map(|i| kcut1[i] + (kcut2[i] - kcut1[i]) * scale);
-        let nk2 = (2 + (kcut[3] / dk).min(1e15) as usize).min(nbsj);
-        let nk1 = (1 + (kcut[0] / dk).min(1e15) as usize).min(nk2);
+        let kcut: Vec<[f64; 4]> = (0..nr)
+            .map(|ir| [0, 1, 2, 3].map(|i| kcut1[ir][i] + (kcut2[ir][i] - kcut1[ir][i]) * scale))
+            .collect();
+        let nk2: Vec<usize> = (0..nr)
+            .map(|ir| (2 + (kcut[ir][3] / dk).min(1e15) as usize).min(nbsj[ir]))
+            .collect();
+        let nk1 = (1 + (kcut[0][0] / dk).min(1e15) as usize).min(nk2[0]);
         let ik1 = 1.max(nk1.saturating_sub(ndtrans));
-        let ik2 = nk2 + ndtrans;
+        let ik2 = nk2[0] + ndtrans;
         // y[ik][i][source], i: z, (r + t)/2, (-r + t)/2 (volume change is
         // not ported).
         let mut y = vec![[[C::new(0.0, 0.0); N_SOURCES]; 3]; ik2 + 2];
@@ -297,19 +368,28 @@ pub(crate) fn integrate(
                 }
             }
         }
-        for ik in 1.max(nk1 + ndtrans)..=nk2 {
+        let mut fac = vec![0.0; nr];
+        for ik in 1.max(nk1 + ndtrans)..=nk2[0] {
             let k = ik as f64 * dk;
-            let mut fac = k * dk;
-            if !freq.full_wave {
-                fac *= taper(k, kcut);
-            } else if k > kcut[2] {
-                fac *= (-0.25 * ((k - kcut[2]) * r0).powi(2)).exp();
+            let near = nk2.partition_point(|&n| n >= ik);
+            for ir in 0..near {
+                fac[ir] = k * dk;
+                if !freq.full_wave {
+                    fac[ir] *= taper(k, kcut[ir]);
+                } else if k > kcut[ir][2] {
+                    fac[ir] *= gauss(k - kcut[ir][2], r0[ir]);
+                }
             }
-            let cfac = C::new(fac, 0.0);
             for j in 0..N_SOURCES {
                 let ms = (MS[j] + 1) as usize; // index of J_ms in the table
-                let (y0, y1, y2) = (y[ik][0][j] * cfac, y[ik][1][j] * cfac, y[ik][2][j] * cfac);
-                for ir in 0..nr {
+                let weighted = |fac: f64| y[ik].map(|v| v[j] * C::new(fac, 0.0));
+                let mut last = fac[0];
+                let [mut y0, mut y1, mut y2] = weighted(last);
+                for ir in 0..near {
+                    if fac[ir] != last {
+                        last = fac[ir];
+                        [y0, y1, y2] = weighted(last);
+                    }
                     let b = &bsj[ik][ir];
                     let yb0 = y0 * b[ms];
                     let yb1 = y1 * b[ms - 1];

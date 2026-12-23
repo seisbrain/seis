@@ -32,16 +32,10 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-import numpy as np
-
 
 def _frozen(value: Any) -> Any:
     """``value`` read-only: lists and tuples as tuples, mappings as
-    `Defaults`, numpy arrays as read-only views, at every depth."""
-    if isinstance(value, np.ndarray):
-        view = value.view()
-        view.flags.writeable = False
-        return view
+    `Defaults`, at every depth."""
     if isinstance(value, list | tuple):
         return tuple(_frozen(v) for v in value)
     if isinstance(value, Mapping):

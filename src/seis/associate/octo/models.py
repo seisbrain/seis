@@ -394,11 +394,10 @@ def station_tables(
         A 1D model, as for `travel_time_table()` (depths below sea level).
     stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         The stations of `associate()` (`seis.core.stations.channel_table()`):
-        one table per network and station code, named
-        ``NET.STA`` as `associate()` names them, at the place that
-        `associate()` gives it (elevation less burial depth of its first
-        location code; of its first epoch, so leave out epochs without
-        picks if it moved); or the stations of
+        one table per network and station code, named ``NET.STA`` as
+        `associate()` names them, at the receiver of its first location code
+        and epoch (elevation less burial depth), so leave out sensors and
+        epochs without picks if they are elsewhere; or the stations of
         `associate_tables()`, a DataFrame with id and depth (m below sea
         level of the receiver) columns and no latitude or longitude.
     max_distance : float

@@ -167,6 +167,20 @@ def test_the_order_of_sensors_apart_does_not_move_events(program, borehole):
             )
 
 
+@pytest.mark.parametrize("program", [octo, real], ids=["octo", "real"])
+def test_a_sensor_without_picks_does_not_place_the_station(program, borehole):
+    """Picks of the borehole sensors alone are at these, with no warning."""
+    _, deep, table, _ = borehole
+    v = (6000.0, 3500.0)
+    own = table[table["location"] == "10"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", StationPositionWarning)
+        want = program.associate(deep, own, v).origins["depth"].tolist()
+        for stations in (table, table.iloc[::-1]):
+            got = program.associate(deep, stations, v).origins["depth"].tolist()
+            assert len(got) == 1 and got == pytest.approx(want, rel=1e-12)
+
+
 def test_station_tables_are_at_the_places_of_the_association(borehole):
     """Whatever the order of the stations, also for picks of one sensor only."""
     _, deep, table, model = borehole

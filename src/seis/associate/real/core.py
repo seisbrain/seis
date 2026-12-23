@@ -775,7 +775,7 @@ def associate(
         An Inventory (seis's or ObsPy's) or a station DataFrame
         (`seis.core.stations.channel_table()`). A station of the
         associator is a network and station code, at the receiver of its first
-        location code in the epoch of its picks: two sensors of a station
+        location code with picks: two sensors of a station
         (location codes) count as one, and of their picks of one phase in one
         window that of the larger ``probability`` is used, else the earlier.
         Picks without coordinates (`seis.core.stations.StationLookup`) are left

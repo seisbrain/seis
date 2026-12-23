@@ -187,6 +187,7 @@ class TestObsPyOutput:
     def test_shares_nothing_and_can_be_edited(self):
         cat = T.to_catalog(rich_catalog())
         cat[0].extra = AttribDict(note=AttribDict(value=[1, 2], namespace="n"))
+        cat[0].extra.number = np.float64(1.5)
         before = copy.deepcopy(cat)
         given = self._parts(cat)
         for out in self._outputs(cat):

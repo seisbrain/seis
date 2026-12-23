@@ -37,6 +37,19 @@ pub enum SatsiError {
          that differ, and whose slips do not cancel out"
     )]
     Undetermined(usize),
+    /// So many mechanisms of a group with neighbours are on the same plane that
+    /// rounding hides what they do not determine.
+    #[error(
+        "group {group}: too many of its mechanisms{} are on the same plane: the rounding in \
+         their sum hides which part of the stress its neighbours decide",
+        sample.map_or(String::new(), |r| format!(", as drawn in bootstrap sample {r},"))
+    )]
+    Rounding {
+        group: usize,
+        /// The bootstrap sample, from 1, that drew them; `None` if it is the
+        /// mechanisms as given, or without a part of them.
+        sample: Option<u64>,
+    },
 }
 
 type Result<T> = std::result::Result<T, SatsiError>;
@@ -276,7 +289,7 @@ fn invert(
     let units: Vec<&[usize]> = order
         .chunk_by(|a, b| unit(a) < field.n && unit(a) == unit(b))
         .collect();
-    let trials = field.trials(&each, group, &units, damping, params.seed);
+    let trials = field.trials(&each, group, &units, damping, params.seed)?;
     // Neighbours none of which has a mechanism say nothing.
     let without = Field::new(field.n, vec![]);
     let field = if trials.is_empty() { &without } else { field };
@@ -308,7 +321,7 @@ fn invert(
         damping,
         scatter,
     };
-    let (mut samples, mut mean) = source.sample(&first, params);
+    let (mut samples, mut mean) = source.sample(&first, params)?;
     for _ in 0..params.n_iterations {
         let new: Vec<f64> = mechs
             .par_iter()
@@ -334,7 +347,7 @@ fn invert(
             .sum::<f64>()
             / mechs.len() as f64;
         first = new;
-        (samples, mean) = source.sample(&first, params);
+        (samples, mean) = source.sample(&first, params)?;
         if change < params.convergence_threshold {
             break;
         }
@@ -431,6 +444,10 @@ fn read(mechanisms: &Mechanisms<'_>, params: &Params) -> Result<(Vec<Mechanism>,
     Ok((mechs, first))
 }
 
+/// The stresses of the groups with mechanisms in each sample, and the mean of
+/// every group.
+type Stresses = (Vec<Vec<Elements>>, Vec<Option<Stress>>);
+
 /// What the samples are drawn from.
 struct Source<'a> {
     mechs: &'a [Mechanism],
@@ -455,7 +472,7 @@ impl Source<'_> {
     /// iterations differ by the probabilities `first` alone. It draws as many
     /// units as there are in all groups together, then the differences between
     /// neighbours.
-    fn sample(&self, first: &[f64], params: &Params) -> (Vec<Vec<Elements>>, Vec<Option<Stress>>) {
+    fn sample(&self, first: &[f64], params: &Params) -> Result<Stresses> {
         let Source {
             mechs,
             group,
@@ -464,9 +481,9 @@ impl Source<'_> {
             used,
             ..
         } = *self;
-        let solve = |sums: &[Products], ties: &[Elements]| -> Vec<Elements> {
-            let all = field.solve(sums, self.damping, ties);
-            used.iter().map(|g| all[*g]).collect()
+        let solve = |sums: &[Products], ties: &[Elements]| -> Result<Vec<Elements>> {
+            let all = field.solve(sums, self.damping, ties)?;
+            Ok(used.iter().map(|g| all[*g]).collect())
         };
         let mut sums = vec![[0.0; 20]; field.n];
         for (i, p) in first.iter().enumerate() {
@@ -477,6 +494,7 @@ impl Source<'_> {
         }
         let together = field.together(&sums);
         let determined = |g: usize| together[g].0.is_some() && together[g].1.is_finite();
+        let given = solve(&sums, &[])?;
         let bootstrap = (1..=params.n_bootstrap as u64).into_par_iter().map(|r| {
             let mut rng = Rng::for_stream(params.seed, r);
             let mut sums = vec![[0.0; 20]; field.n];
@@ -491,22 +509,36 @@ impl Source<'_> {
             }
             let mut difference = || [0.0; 5].map(|_| self.scatter * rng.normal());
             let ties: Vec<Elements> = field.pairs.iter().map(|_| difference()).collect();
-            solve(&sums, &ties)
+            solve(&sums, &ties).map_err(|error| match error {
+                SatsiError::Rounding { group, .. } => SatsiError::Rounding {
+                    group,
+                    sample: Some(r),
+                },
+                other => other,
+            })
         });
-        let samples: Vec<Vec<Elements>> = rayon::iter::once(solve(&sums, &[]))
-            .chain(bootstrap)
-            .collect();
+        let samples: Vec<Result<Vec<Elements>>> =
+            rayon::iter::once(Ok(given)).chain(bootstrap).collect();
+        // (the first error, for any number of threads)
+        let samples = samples.into_iter().collect::<Result<Vec<_>>>()?;
         let mut mean = vec![None; field.n];
-        for (at, g) in used.iter().enumerate().filter(|(_, g)| determined(**g)) {
+        let average = |(at, g): (usize, &usize)| -> Option<Stress> {
+            if !determined(*g) {
+                return None;
+            }
             let mut total = [0.0; 6];
             for s in stresses(&samples, at) {
                 for (a, b) in total.iter_mut().zip(&s.tensor) {
                     *a += b;
                 }
             }
-            mean[*g] = Stress::new(&total);
+            Stress::new(&total)
+        };
+        let means: Vec<Option<Stress>> = used.par_iter().enumerate().map(average).collect();
+        for (g, one) in used.iter().zip(means) {
+            mean[*g] = one;
         }
-        (samples, mean)
+        Ok((samples, mean))
     }
 }
 

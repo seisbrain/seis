@@ -506,7 +506,8 @@ def pick_pairs(
     if len(origins) < 2:  # no pair, so no picks to read (and to warn of)
         origins = origins.iloc[:0]
     picks = select.timed_picks(select.phase_picks(t.select(origins.index)))
-    picks = select.first_picks(picks).reset_index(drop=True)
+    picks = select.first_picks(picks)
+    picks = picks[picks["time_weight"] != 0.0].reset_index(drop=True)
     none = np.zeros(0, np.int64)
     empty = PickPairs(picks.iloc[:0], np.zeros(0), none, none)
     if not len(origins):
@@ -562,7 +563,8 @@ def catalog_differential_times(
     the same network and station by both events (the first pick of a
     station and phase in an event counts, `seis.core.select.first_picks()`),
     and at least ``min_observations`` of
-    them. This is the rule of every pair selection in seis except
+    them. Picks of weight 0, such as those a locator rejected, are not used.
+    This is the rule of every pair selection in seis except
     `seis.locate.hypodd.ph2dt_differential_times()`, which selects as
     HypoDD's ph2dt does; `seis.waveform.correlation_differential_times()`
     measures the same pairs by waveform cross-correlation.

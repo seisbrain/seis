@@ -181,6 +181,7 @@ def test_defaults_are_those_of_the_docstrings():
         "alpha": 50.0,
         "min_snr": 5.0,
         "min_wavelengths": 3.0,
+        "source_phase": 0.7853981633974483,
         "vs_uncertainty": None,
         "smoothing_length": None,
         "vp_rule": "brocher",

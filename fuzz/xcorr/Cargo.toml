@@ -10,6 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 ndarray = "0.17"
+rayon = "1.12"
 seis-xcorr = { path = "../../crates/seis-xcorr" }
 
 # Not part of the main workspace.
@@ -43,6 +44,13 @@ bench = false
 [[bin]]
 name = "linkage"
 path = "fuzz_targets/linkage.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "subspace"
+path = "fuzz_targets/subspace.rs"
 test = false
 doc = false
 bench = false

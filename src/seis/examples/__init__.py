@@ -5,7 +5,9 @@ Example datasets with known truth, for trying out and testing the programs.
   every guide of the documentation starts from one.
 - `make_synthetic()` and `make_source()` make new datasets with your own
   sizes, geometry, noise and seed (`SyntheticExample`, `SourceExample`),
-  and `make_dvv_pair()` waveforms of known velocity changes.
+  `make_swarm()` the continuous records of small earthquakes that are alike
+  (`SwarmExample`), and `make_dvv_pair()` waveforms of known velocity
+  changes.
 - `radiation()` gives the polarities and amplitudes of a mechanism
   (`seis.source.double_couple_tensor()`), as the datasets use them.
 
@@ -34,6 +36,7 @@ from seis.core.proj import Projection
 from seis.core.tables import EventTables
 from seis.core.times import from_seconds
 from seis.core.velocity import grids_of, layered_to_grid, velocity_grid
+from seis.examples._swarm import SwarmExample, make_swarm
 from seis.examples._synthetic import (
     DEFAULT_MODEL,
     SourceExample,
@@ -49,10 +52,12 @@ __all__ = [
     "DEFAULT_MODEL",
     "Example",
     "SourceExample",
+    "SwarmExample",
     "SyntheticExample",
     "load",
     "make_dvv_pair",
     "make_source",
+    "make_swarm",
     "make_synthetic",
     "names",
     "radiation",

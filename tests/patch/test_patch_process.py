@@ -279,6 +279,7 @@ class TestOthers:
         ("resample", {"time": 0.02, "window": "hann"}, "window"),
         ("stft", {"time": 0.5, "detrend": True}, "detrend"),
         ("correlate", {"seed_id": None, "other": None}, "other"),
+        ("whiten", {"time": None, "smooth": 1.0}, "smooth"),
         ("pass_filter", {"depth": (1.0, 10.0)}, "depth"),
         ("notch_filter", {"q": 30, "time": 5.0, "order": 2}, "order"),
         ("taper", {"time": 0.1, "p": 1}, "p"),
@@ -291,6 +292,12 @@ def test_an_argument_there_is_not(method, kwargs, name):
     match = rf"^{method}: '{name}' is neither an argument nor a dimension of .*seed_id"
     with pytest.raises(TypeError, match=match):
         getattr(make_patch(), method)(**kwargs)
+
+
+def test_a_water_level_needs_a_width():
+    """It is a part of the largest smoothed amplitude."""
+    with pytest.raises(ValueError, match=r"^water_level: needs .* smooth_size=0.05$"):
+        make_patch().whiten(time=None, water_level=0.1)
 
 
 class TestDascore:
@@ -312,6 +319,9 @@ class TestDascore:
             ("taper", ("parzen",), {"time": (None, 0.1)}),
             ("differentiate", ("time",), {"step": 3}),
             ("integrate", (("time",),), {"definite": True}),
+            ("whiten", (), {"time": None}),
+            ("whiten", (), {"smooth_size": 2.0, "time": (1.0, 2.0, 20.0, 30.0)}),
+            ("whiten", (2.0, 0.05), {"time": (5.0, 20.0)}),
         ],
     )
     def test_agrees(self, name, args, kwargs):

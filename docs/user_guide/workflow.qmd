@@ -21,6 +21,7 @@ Relocation and focal mechanisms are optional and independent: HASH takes located
 |---|---|---|
 | Pick P and S on raw records | [PhaseNet or EQTransformer](model_pick.qmd) | Trained networks that tell P from S; their weights are downloaded on first use. Other models: [SeisBench](seisbench.qmd) |
 | Pick without a trained model | [Classic pickers](pick.qmd) | STA/LTA, FilterPicker and Baer pick P on vertical components; AR-AIC picks P and S on three. You choose the filter and the thresholds |
+| Find small earthquakes near known ones | [Subspace detection](detect.qmd) | Records of the known events, whose waveforms it looks for; finds events too small to be picked, and only such as look like known ones |
 | Associate picks in a layered model | [Octo](octo.qmd) | An octree search of the whole volume |
 | Associate picks with constant velocities or a travel-time table | [REAL](real.qmd) | A grid search around the station of each P pick, with LOC-FLOW's defaults for machine-learning picks |
 | Locate events in a layered model | [Hypoinverse](hypoinverse.qmd) | Damped least squares: fast, with residuals and quality grades |

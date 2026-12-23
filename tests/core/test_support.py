@@ -1047,7 +1047,9 @@ class TestDifferentialTimeWeights:
 
     def test_mean_of_pick_weights(self):
         dt = relative.catalog_differential_times(self._catalog())
-        expected = [0.5 * (a + b) for a, b in zip(*self.WEIGHTS, strict=True)]
+        pairs = zip(*self.WEIGHTS, strict=True)
+        # (a pick of weight 0 is not used)
+        expected = [0.5 * (a + b) for a, b in pairs if a and b]
         assert dt["weight"].tolist() == pytest.approx(expected)
         assert dt["cc"].isna().all()
 
@@ -1061,12 +1063,14 @@ class TestDifferentialTimeWeights:
         dt = relative.catalog_differential_times(cat)
         first = self.WEIGHTS[0]
         second = [1.0, 1.0, 1.0, 0.0, 0.25, 1.0]
-        expected = [0.5 * (a + b) for a, b in zip(first, second, strict=True)]
+        pairs = zip(first, second, strict=True)
+        expected = [0.5 * (a + b) for a, b in pairs if a and b]
         assert dt["weight"].tolist() == pytest.approx(expected)
         # A pick without an arrival weighs 1.0.
         del cat[1].origins[0].arrivals[:]
         dt = relative.catalog_differential_times(cat)
-        assert dt["weight"].tolist() == pytest.approx([0.5 * (a + 1.0) for a in first])
+        expected = [0.5 * (a + 1.0) for a in first if a]
+        assert dt["weight"].tolist() == pytest.approx(expected)
 
 
 class TestGrowClustInputs:

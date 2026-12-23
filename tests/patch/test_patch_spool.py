@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import pickle
+import warnings
 from fractions import Fraction
 
 import numpy as np
@@ -13,6 +14,7 @@ from patch_helpers import START, make_patch, numbered
 
 import seis
 import seis.exceptions as se
+import seis.warnings as sw
 from seis.core import _lanes
 
 
@@ -494,6 +496,43 @@ class TestChunk:
         (one,) = seis.Spool([*parts, other]).chunk(time=6)
         assert one.coords["station"].values.to_pylist() == ["ANTO"]
 
+    def test_aligned_windows(self):
+        """Start at multiples of the distance between them from 1970 on, whatever
+        a record begins with; those that are not full are left out."""
+        late = make_patch(n=1000, start=START + np.timedelta64(730, "ms"))
+        parts = [
+            late.select(time=(0, 400), samples=True),
+            late.select(time=(450, 1000), samples=True),
+        ]
+        second = np.timedelta64(1, "s")
+
+        def starts(**options):
+            out = seis.Spool(parts).chunk(time=1.0, align=True, **options)
+            assert all(patch.shape[1] == 100 for patch in out) or options
+            return [(p.get_array("time")[0] - START) / second for p in out]
+
+        assert starts() == [1, 2, 3, 6, 7, 8, 9]
+        halves = [*np.arange(2, 8) / 2, *np.arange(11, 20) / 2]
+        assert starts(overlap=0.5) == halves
+        assert starts(keep_partial=True) == [0.73, 1, 2, 3, 4, 5.23, 6, 7, 8, 9, 10]
+        with pytest.raises(ValueError, match="align"):
+            seis.Spool(parts).chunk(time=None, align=True)
+
+    @pytest.mark.parametrize("off", [0, 1, -1, -100, -110])
+    def test_aligned_windows_of_a_clock_that_is_ahead(self, off):
+        """A sample up to a hundredth of the interval early is the first of its
+        window; its time stays."""
+        start = START + np.timedelta64(off, "us")
+        out = seis.Spool([make_patch(n=1000, start=start)]).chunk(time=2.0, align=True)
+        assert [patch.shape[1] for patch in out] == [200] * len(out)
+        first = (
+            START + np.arange(5) * np.timedelta64(2, "s") + np.timedelta64(off, "us")
+        )
+        if off < -100:
+            first = first[:-1] + np.timedelta64(10, "ms")
+        starts = [patch.get_array("time")[0] for patch in out]
+        np.testing.assert_array_equal(starts, first)
+
     def test_conflicts(self):
         first, then = hours(0, 100)
         spool = seis.Spool([first.update_attrs(gain=1), then.update_attrs(gain=2)])
@@ -520,6 +559,163 @@ class TestChunk:
         spool = seis.Spool([*hours(0), spectrum.dft("time")])
         with pytest.raises(ValueError, match="time: patch 1 has no such"):
             spool.chunk(time=None)
+
+
+class TestConcatenate:
+    def test_stations(self):
+        """Of the same times, in one patch; no samples are read before."""
+        names = [["ANMO"], ["COLA"], ["HRV", "KONO"]]
+        parts = [
+            make_patch(stations=tuple(of), start=START + np.timedelta64(hour, "h"))
+            for hour in (0, 1)
+            for of in names
+        ]
+        spool = seis.Spool(parts).detrend("time")
+        out = spool.concatenate(seed_id=None)
+        assert [patch.shape for patch in out] == [(4, 100)] * 2
+        assert out[0]._raw.is_pending
+        for patch, of in zip(out, (parts[:3], parts[3:]), strict=True):
+            want = np.concatenate([p.detrend("time").data for p in of])
+            np.testing.assert_array_equal(patch.data, want)
+            for name in ("seed_id", "station", "network"):
+                labels = [x for p in of for x in p.get_array(name).to_pylist()]
+                assert patch.get_array(name).to_pylist() == labels
+            assert patch.get_coord("time") == of[0].get_coord("time")
+        assert [len(p.data) for p in spool.concatenate(seed_id=2)] == [2, 2, 2, 2]
+
+    def test_a_fibre(self):
+        """The labels of one half before those of the other."""
+        data = np.random.default_rng(0).normal(size=(6, 50))
+        fibre = seis.Patch.from_timeseries(
+            data, start=START, step=0.01, distance=np.arange(6) * 10.0
+        )
+        near = fibre.select(distance=(0, 20))
+        far = fibre.select(distance=(30, None))
+        (whole,) = seis.Spool([near, far]).concatenate(distance=None)
+        assert whole == fibre
+
+    def test_along_time(self):
+        """With the gap between the parts left as it is."""
+        parts = [make_patch(start=START + np.timedelta64(s, "h")) for s in (0, 1)]
+        (whole,) = seis.Spool(parts).concatenate(time=None)
+        for name, axis in (("data", 1), ("time", 0)):
+            pieces = [p.data if axis else p.get_array(name) for p in parts]
+            got = whole.data if axis else whole.get_array(name)
+            np.testing.assert_array_equal(got, np.concatenate(pieces, axis=axis))
+
+    @pytest.mark.parametrize("rate", [100.0, 30.0])
+    def test_steps_in_other_terms(self, rate):
+        """The times that ObsPy's start and rate give are those of a grid of
+        the same start and step, at 30 Hz to a nanosecond."""
+        stats = {"station": "A", "channel": "HHZ", "sampling_rate": rate}
+        stats["starttime"] = obspy.UTCDateTime(2024, 1, 1)
+        a = seis.spool(obspy.Stream([obspy.Trace(np.ones(300), stats)]))[0]
+        b = seis.Patch.from_timeseries(
+            np.zeros(300), start="2024-01-01", step=1 / rate, channel=["XX.B..HHZ"]
+        )
+        assert a.get_coord("time")._raw.grid != b.get_coord("time")._raw.grid
+        (both,) = seis.Spool([a, b]).concatenate(seed_id=None)
+        assert both.get_coord("time") == a.get_coord("time")
+        want = np.repeat([1.0, 0.0], 300).reshape(2, 300)
+        np.testing.assert_array_equal(both.data, want)
+
+    @pytest.mark.parametrize(
+        ("late", "groups"),
+        [
+            # (in sampling intervals; the patches with the times of which)
+            ([0, 0.01], [0, 0]),
+            ([0, -0.01], [0, 0]),
+            ([0, 0.011], [0, 1]),
+            ([0, 0.1], [0, 1]),
+            ([0, 0.008, 0.016], [0, 0, 2]),
+            ([0.008, 0, 0.016], [0, 0, 0]),
+            ([0, 0.016, 0.01], [0, 1, 0]),
+        ],
+    )
+    def test_samples_almost_together(self, late, groups):
+        """Join at the times of the first in the spool that is near enough."""
+        parts = [
+            make_patch(stations=(f"S{k}",), start=START + np.timedelta64(int(x * 1e7)))
+            for k, x in enumerate(late)
+        ]
+        with warnings.catch_warnings(record=True) as said:
+            warnings.simplefilter("always")
+            out = seis.Spool(parts).concatenate(seed_id=None)
+        assert len(said) == (len(out) > 1)
+        found = {p.get_array("station").to_pylist()[0]: p for p in out}
+        assert sorted(found) == [f"S{k}" for k in sorted(set(groups))]
+        for first in set(groups):
+            of = [k for k, group in enumerate(groups) if group == first]
+            patch = found[f"S{first}"]
+            assert patch.get_array("station").to_pylist() == [f"S{k}" for k in of]
+            assert patch.get_coord("time") == parts[first].get_coord("time")
+            want = np.concatenate([parts[k].data for k in of])
+            np.testing.assert_array_equal(patch.data, want)
+
+    def test_rates_almost_the_same(self):
+        """Join where the last samples lie together too."""
+        rates = {"A": 100.0, "B": 100.0004, "C": 100.01, "D": 50.0}
+        parts = [
+            make_patch(stations=(name,), n=2000, step=1 / rate, start=START)
+            for name, rate in rates.items()
+        ]
+        parts = [
+            patch.update_attrs(sample_rate=rate)
+            for patch, rate in zip(parts, rates.values(), strict=True)
+        ]
+        with pytest.warns(sw.ChannelSkippedWarning) as said:
+            out = seis.Spool(parts).concatenate(seed_id=None)
+        assert [patch.shape for patch in out] == [(2, 2000), (1, 2000), (1, 2000)]
+        assert out[0].get_coord("time") == parts[0].get_coord("time")
+        assert [patch.attrs["sample_rate"] for patch in out] == [100.0, 100.01, 50.0]
+        (text,) = (str(warning.message) for warning in said)
+        assert "IU.C.00.BHZ (at 100.01 Hz)" in text
+        assert "IU.D.00.BHZ (at 50 Hz)" in text
+
+    def test_channels_between_the_samples_of_others(self):
+        """Get patches of their own, and are told once with how far they are
+        off; those of other times are not."""
+        late = np.timedelta64(3, "ms")
+        parts = [
+            make_patch(stations=(name,), start=START + np.timedelta64(s, "s") + off)
+            for s in (0, 1)
+            for name, off in (("A", 0), ("B", 0), ("C", late), ("D", -late))
+        ]
+        with pytest.warns(sw.ChannelSkippedWarning) as said:
+            out = seis.Spool(parts).concatenate(seed_id=None)
+        assert sorted(len(patch.data) for patch in out) == [1, 1, 1, 1, 2, 2]
+        (text,) = (str(warning.message) for warning in said)
+        assert text.startswith("2 channel(s) in patches of their own, as their samples")
+        assert "IU.D.00.BHZ (-3 ms)" in text
+        assert "IU.C.00.BHZ (+3 ms)" in text
+        # in a unit that shows it
+        for late, how in ((150, r"\+150 us"), (2_500, r"\+2.5 ms")):
+            start = START + np.timedelta64(late, "us")
+            other = make_patch(stations=("E",), start=start)
+            with pytest.warns(sw.ChannelSkippedWarning, match=rf"BHZ \({how}\)$"):
+                seis.Spool([*parts[:2], other]).concatenate(seed_id=None)
+
+    def test_a_small_drift_and_a_small_offset_together(self):
+        """Each is within a hundredth of a sample, their sum isn't."""
+        a = make_patch(n=1000, stations=("A",))
+        late = START + np.timedelta64(60, "us")
+        b = make_patch(n=1000, stations=("B",), start=late, step=0.01 + 6e-8)
+        with pytest.warns(sw.ChannelSkippedWarning, match=r"BHZ \(\+120 us\)$"):
+            out = seis.Spool([a, b]).concatenate(seed_id=None)
+        assert len(out) == 2
+
+    def test_wrong_use(self):
+        with pytest.raises(TypeError, match="concatenate takes one dimension"):
+            seis.Spool([make_patch()]).concatenate()
+        for wrong in (0, -1):
+            with pytest.raises(ValueError, match="seed_id"):
+                seis.Spool([make_patch()]).concatenate(seed_id=wrong)
+        with pytest.raises(TypeError, match=r"'depth' .* \(seed_id, time\)"):
+            seis.Spool([make_patch()]).concatenate(depth=None)
+        parts = [make_patch(stations=(x,), data_units=x) for x in ("M", "S")]
+        with pytest.raises(ValueError, match="data_units"):
+            seis.Spool(parts).concatenate(seed_id=None)
+        assert len(seis.Spool().concatenate(seed_id=None)) == 0
 
 
 class TestFiles:

@@ -214,8 +214,17 @@ impl Record {
 /// the end of one block of `size` values and the start of the next: nothing
 /// is taken off again, so what a loud arrival adds does not stay behind as
 /// rounding error in the quiet after it.
-fn window_sums(values: &[[f64; 2]], size: usize, tails: &mut Vec<[f64; 2]>, out: &mut [[f64; 2]]) {
-    debug_assert_eq!(out.len() + size, values.len() + 1);
+///
+/// # Panics
+///
+/// If `out` has not a value for each window.
+pub fn window_sums(
+    values: &[[f64; 2]],
+    size: usize,
+    tails: &mut Vec<[f64; 2]>,
+    out: &mut [[f64; 2]],
+) {
+    assert_eq!(out.len() + size, values.len() + 1);
     let add = |a: [f64; 2], b: [f64; 2]| [a[0] + b[0], a[1] + b[1]];
     fill(tails, size + 1, [0.0; 2]);
     for (block, sums) in out.chunks_mut(size).enumerate() {

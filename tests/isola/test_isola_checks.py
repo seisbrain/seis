@@ -129,7 +129,7 @@ def test_every_reason_of_a_station_left_out():
     text = {m[: m.index(": XX.")]: m for m in said[MissingWaveformWarning]}
     for name, reason in {
         "A": "without three components",
-        "B": "with a gap in the window",
+        "B": "with a gap or missing samples (NaN) in the window",
         "C": "do not cover the window",
         "D": "at another sampling rate",
         "E": "with several sensors",
@@ -348,6 +348,45 @@ def test_missing_samples_after_the_first_window(windows, end, length):
         assert a.tensor == b.tensor and a.variance_reduction == b.variance_reduction
         assert MissingWaveformWarning not in said
     assert windows == [length] * 3
+
+
+@pytest.mark.parametrize(
+    ("since", "options"),
+    [
+        (30.0, {}),  # in the window: the station is left out
+        (-5.0, {"covariance": "noise", "noise_duration": 10.0}),  # and here
+        (-15.0, {"covariance": "noise"}),  # the noise of all is as short
+        (15.0, {"window_length": None}),  # and here the window
+    ],
+)
+def test_missing_samples_are_a_gap(windows, since, options):
+    """Half a second of NaN at one station, or masked. (Before, the event had no
+    moment tensor: "data must be finite", without the station.)"""
+    options = {"window_length": 10.0 if "covariance" in options else 60.0} | options
+    noisy = dataset().stream.copy()
+    rng = np.random.default_rng(0)
+    for tr in noisy:
+        tr.data = tr.data + rng.normal(0.0, 1e-7, len(tr))
+    outs = []
+    for value in (np.nan, np.ma.masked):
+        stream = noisy.copy()
+        hole = stream.select(station="B")[0]
+        hole.data = np.ma.masked_array(hole.data, False)
+        first = round((T0 + since - hole.stats.starttime) * RATE)
+        hole.data[first : first + 2] = value
+        if value is np.nan:
+            hole.data = hole.data.data
+        outs.append(run(stream, **options))
+    (nan, said), (masked, said_of_a_gap) = outs
+    assert said == said_of_a_gap and EventSkippedWarning not in said
+    a, b = (x.focal_mechanisms["moment_tensor"].iloc[0][0] for x in (nan, masked))
+    for name in ("scalar_moment", "variance_reduction"):
+        assert getattr(a, name) == pytest.approx(getattr(b, name), rel=1e-9)
+    assert windows[0] == windows[1]
+    left_out = "noise_duration" in options or since == 30.0
+    assert used(nan) == ("ACDE" if left_out else NAMES)
+    if since != 15.0:
+        assert any("XX.B (" in message for message in said[MissingWaveformWarning])
 
 
 @pytest.mark.parametrize("missing", [slice(5, 6), slice(0, 40)])

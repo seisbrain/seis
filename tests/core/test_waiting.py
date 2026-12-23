@@ -20,7 +20,7 @@ from ml_helpers import synthetic_entry
 from shared import doc_sections, documented_objects
 
 import seis
-from seis import examples, source
+from seis import detect, examples, source
 from seis.core import _lanes
 from seis.core import tables as T
 from seis.pick import _registry
@@ -76,6 +76,10 @@ def pair() -> list:
     return [reference, *current]
 
 
+def correlations() -> list:
+    return [p.correlate(seed_id=None, max_lag=1.0) for p in records()]
+
+
 def displacements() -> list:
     return together(source.wood_anderson(events().waveforms))
 
@@ -84,11 +88,31 @@ def regional() -> list:
     return together(seis.spool(isola_helpers.dataset().stream))
 
 
+@cache
+def swarm() -> examples.SwarmExample:
+    return examples.make_swarm(4, 0, 2, duration=1200.0)
+
+
+@cache
+def detectors() -> detect.Detectors:
+    made = detect.make_detectors(swarm().catalog, swarm().waveforms, **WINDOW)
+    return detect.set_thresholds(made)
+
+
+def hours() -> list:
+    return together(swarm().waveforms)
+
+
 def dense() -> seis.Patch:
     data = np.random.default_rng(0).normal(size=(20, 400))
     return seis.Patch.from_timeseries(
         data, start="2024-01-01", step=1e-3, distance=np.arange(20) * 10.0
     )
+
+
+def images() -> list:
+    velocities = np.linspace(500.0, 5000.0, 50)
+    return [dense().dispersion_phase_shift(velocities) for _ in range(2)]
 
 
 def of_records(*args, **options) -> tuple:
@@ -103,6 +127,7 @@ def with_picks(**options) -> tuple:
     return records, lambda f, spool: f(spool, picks(), **options)
 
 
+WINDOW = {"pre": 1.0, "post": 8.0}
 NETWORK = {"weights": "synthetic"}
 LAGS = {"lag_window": (10.0, 60.0)}
 BAND = {**LAGS, "freqmin": 0.5, "freqmax": 2.0}
@@ -121,6 +146,12 @@ CALLS: dict[str, tuple[Callable[[], list], Callable[[Any, seis.Spool], Any]]] = 
     "pick.model_characteristic": of_records("phasenet", **NETWORK),
     "pick.seisbench.pick": (records, lambda f, spool: f(Model(), spool)),
     "pick.seisbench.characteristic": (records, lambda f, spool: f(Model(), spool)),
+    "detect.make_detectors": (
+        hours,
+        lambda f, spool: f(swarm().catalog, spool, **WINDOW),
+    ),
+    "detect.set_thresholds": (hours, lambda f, spool: f(detectors(), spool)),
+    "detect.scan": (hours, lambda f, spool: f(spool, detectors())),
     "waveform.trim_to": with_picks(pre=1.0, post=2.0),
     "waveform.cluster": of_records(),
     "waveform.correlation_differential_times": (
@@ -136,6 +167,11 @@ CALLS: dict[str, tuple[Callable[[], list], Callable[[Any, seis.Spool], Any]]] = 
     "waveform.mwcs": of_pair(**BAND, window_length=10.0),
     "waveform.wcc": of_pair(**LAGS, window_length=10.0),
     "waveform.dtw": of_pair(**LAGS),
+    "waveform.reject_windows": of_records(),
+    "waveform.stack": (
+        correlations,
+        lambda f, spool: f(spool, length=86400.0, step=3600.0),
+    ),
     "source.spectra": (records, lambda f, spool: f(events().catalog, spool)),
     "source.wood_anderson": of_records(),
     "source.local_magnitudes": (
@@ -153,6 +189,7 @@ CALLS: dict[str, tuple[Callable[[], list], Callable[[Any, seis.Spool], Any]]] = 
         records,
         lambda f, spool: f(spool, [0.1, 0.2], [2e3, 5e3], **catalogued()),
     ),
+    "surface.pick_dispersion": (images, lambda f, spool: f(spool)),
     "source.isola.moment_tensors": (
         regional,
         lambda f, spool: f(

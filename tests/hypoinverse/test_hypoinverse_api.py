@@ -274,6 +274,26 @@ def test_free_trial_depths_near_a_layer_top_do_not_trap():
     np.testing.assert_allclose(fixed, top, atol=1e-6)
 
 
+@pytest.mark.parametrize(("elevation", "depth"), [(0.0, 0.0), (500.0, -510.0)])
+def test_a_fixed_depth_above_the_model_is_held_at_its_top(dataset, elevation, depth):
+    """A blast on the ground. (Before, it was held at the trial depth, 5 km below
+    the top.) A free depth starts there, as 0 often means unknown."""
+    tables = T.to_tables(dataset.catalog)
+    stations = station_table(dataset, lambda k: elevation)
+
+    def located(depth, **kw):
+        catalog = tables.replace(origins=tables.origins.assign(depth=depth))
+        out = hp.locate(catalog, stations, dataset.model, **kw)
+        return hp.origin_table(out).query("preferred")
+
+    held = located(depth, fix_depth=True)
+    assert len(held) == len(tables.events)
+    assert (held["model_depth"] == 0.0).all() and (held["depth"] == -elevation).all()
+    assert (held["depth_type"] == "operator assigned").all()
+    free = [located(z)["depth"].tolist() for z in (depth, np.nan)]
+    assert free[0] == free[1]
+
+
 def test_free_trial_depths_near_a_thin_layer_start_below_it():
     """The middle of a thin layer is close to two layer tops, and as bad a
     start as they are. Under a layer thinner than 1 km the next top counts."""

@@ -609,9 +609,9 @@ def locate(
         epicenter (a latitude or longitude of exactly 0 counts as not given,
         as in Hypoinverse's files), its depth below sea level converted to a
         model depth with the depth datum at that epicenter (depths at or
-        above the model top count as not given), and its time (else the
-        earliest pick). Otherwise each event starts below the station of the
-        earliest weighted P, 2 s before it, at ``trial_depth``.
+        above the model top count as not given, unless ``fix_depth``), and its
+        time (else the earliest pick). Otherwise each event starts below the
+        station of the earliest weighted P, 2 s before it, at ``trial_depth``.
     weight_thresholds : sequence of float, default (0.05, 0.1, 0.2, 0.4)
         Pick uncertainties (s) at or below which weight codes 0, 1, 2 and 3
         are assigned (1 to 4 finite, non-negative values in increasing
@@ -646,7 +646,9 @@ def locate(
         middle of the next layer if that is thin too. Fixed depths and
         ``legacy_hypoinverse141`` start as given.
     fix_depth : bool, default False
-        Hold each depth fixed at its trial depth [ZTR fix flag].
+        Hold each depth fixed at its trial depth [ZTR fix flag]. Hypoinverse has
+        no sources above its model: a fixed depth above the top is held at the
+        top.
     min_picks : int, default 4
         Fewest weighted readings for a location [MIN].
     reading_error : float, default 0.1
@@ -752,6 +754,10 @@ def locate(
 
     Notes
     -----
+    The uncertainties hold for errors of the picks, not for a wrong velocity
+    model: with a made-up 3D earth located in its mean model by depth, 4 % of the
+    epicentres were inside their stated errors.
+
     Parameters and models are checked before the catalog is read. The
     settings are those of `seis.test.reference.hypoinverse.locate()`, which runs
     the original program on the same inputs.

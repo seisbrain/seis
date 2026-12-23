@@ -470,7 +470,7 @@ class TestLags:
         np.testing.assert_allclose(got["dvv"], CHANGES, atol=6e-4)
         assert got["seed_id"].tolist() == ["XX.B..", "XX.C..", "XX.D.."]
         assert got["starttime"].dtype == "datetime64[ns]"
-        assert got["starttime"].isna().all()
+        assert (got["starttime"] == np.datetime64("2024-01-01")).all()
 
         labels = correlated[0].get_coord("lag_time").values
         zero = -labels[0] / np.timedelta64(1, "s")

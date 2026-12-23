@@ -247,11 +247,10 @@ def _select(
     One instrument's window of ``n`` samples: the first three lanes, one per
     component, at the sampling rate ``rate`` that cover it (with ``noise``, and
     the noise of `records()` before it) and align within `ALIGNMENT` samples. Of
-    a component, one without missing samples in what is taken comes first, for a
-    window that may go on to ``reach`` samples as far as the lane does, then the
-    one with the most of these, then with the most samples before the window for
-    the median. The most samples to take before the window, and the lanes with the
-    sample and time each starts at (`_window()`), or None. Lanes are not joined.
+    a component, the one with the most samples of a window that may go on to
+    ``reach`` samples comes first, then the one with the most before it. The most
+    samples to take before the window, and the lanes with the sample and time each
+    starts at (`_window()`), or None. Lanes are not joined.
     """
     before, more = 0, 0
     if noise and noise_duration is not None:
@@ -261,10 +260,10 @@ def _select(
 
     def key(window: tuple[int, int, float]) -> tuple:
         k, first, _ = window
-        long = max(n, min(reach, int(lanes.npts[k]) - first))
-        quiet = lanes.finite(k, first - max(before + more, n), first)
-        holes = _holes(lanes, window, before + more, long)
-        return holes, -long, -int(quiet), lanes.order[k]
+        begin, end = _unbroken(lanes, k, first)
+        long = max(n, min(reach, end - first))
+        quiet = min(max(before + more, n), first - begin)
+        return -long, -quiet, lanes.order[k]
 
     covering = [
         [
@@ -288,12 +287,13 @@ def _select(
     return None
 
 
-def _holes(lanes: Lanes, window: tuple[int, int, float], before: int, n: int) -> bool:
-    """Whether samples are missing in the window that starts at a sample of a
-    lane, or in up to ``before`` before it."""
-    k, first, _ = window
-    begin = max(first - before, 0)
-    return bool(lanes.finite(k, begin, first + n) < first + n - begin)
+def _unbroken(lanes: Lanes, k: int, first: int) -> tuple[int, int]:
+    """Where the samples of lane ``k`` around ``first`` begin and end: at its ends
+    or at missing samples, which end a record as a gap does."""
+    lanes.samples(k)  # (held for the window, so that a patch is made once)
+    gone = lanes.missing(k)
+    at = np.searchsorted(gone, first)
+    return int(np.append(-1, gone)[at]) + 1, int(np.append(gone, lanes.npts[k])[at])
 
 
 def _why_not(
@@ -314,8 +314,8 @@ def _why_not(
 
     if any(all(reach(comps[c]) for c in COMPONENTS) for comps in own):
         return (
-            "with a gap in the window, or components of different sampling rates "
-            "or sample times"
+            "with a gap or missing samples (NaN) in the window, or components of "
+            "different sampling rates or sample times"
         )
     return TOO_SHORT
 
@@ -326,12 +326,15 @@ def _window(
     """
     The first sample of lane ``k`` at or after the origin time, and its
     time after the origin (s); None if the lane does not have ``n`` samples
-    from it and ``before`` more before it.
+    from it and ``before`` more before it, none of them missing.
     """
     rate = float(lanes.rate[k])
     offset = lanes.since(origin_ns, k) * rate
     first = int(np.ceil(offset - 1e-6))
     if first - before < 0 or first + n > lanes.npts[k]:
+        return None  # (a record of another time is not read)
+    begin, end = _unbroken(lanes, k, first)
+    if first - before < begin or first + n > end:
         return None
     return first, (first - offset) / rate
 
@@ -407,19 +410,15 @@ def records(
         return window_samples if window_length is None else round(window_length * rate)
 
     def windows(rate: float, noise: bool, noise_duration: float | None) -> dict:
-        """The first instrument of each station with a window at ``rate``, if
-        there is one without missing samples, and the window (`_select()`)."""
+        """The first instrument of each station with a window at ``rate``, and
+        the window (`_select()`)."""
         args = (rate, origin_ns, samples(rate), noise, noise_duration)
-
-        def holes(found) -> bool:
-            _, (before, trio) = found
-            return any(_holes(lanes, window, before, args[2]) for window in trio)
-
         out = {}
         for key in known:
-            every = ((c, _select(lanes, c, *args)) for c in instruments.get(key, []))
-            if found := [(c, window) for c, window in every if window is not None]:
-                out[key] = found[0] if len(found) == 1 else min(found, key=holes)
+            for comps in instruments.get(key, []):
+                if window := _select(lanes, comps, *args):
+                    out[key] = comps, window
+                    break
         return out
 
     def sensor(comps: dict[str, list[int]]) -> tuple[str, str]:
@@ -506,27 +505,20 @@ def records(
         at = lookup.channels.iloc[rows][["latitude", "longitude"]].to_numpy(np.float64)
         farthest = gps2dist_azimuth(*epicentre, at[:, 0], at[:, 1])[0].max()
 
-        def shortest() -> int:
-            """The samples that every record has."""
-            ends = (lanes.npts[k] - first for _, trio in kept for k, first, _ in trio)
-            return int(min(ends))
-
-        reach = max(n, min(math.ceil(farthest / SLOWEST_S * rate), shortest()))
-        # (where samples are missing in it, another record of the sensor may have
-        # them, or end before)
-        for i, (before, trio) in enumerate(kept):
-            if any(_holes(lanes, window, before, reach) for window in trio):
-                args = rate, origin_ns, n, noise, noise_duration, reach
-                kept[i] = _select(lanes, of[i], *args)
+        reach = max(n, math.ceil(farthest / SLOWEST_S * rate))
+        args = rate, origin_ns, n, noise, noise_duration, reach
+        kept = [_select(lanes, comps, *args) for comps in of]
         check(kept)
-        n = min(reach, shortest())
+        ends = (_unbroken(lanes, k, i)[1] - i for _, trio in kept for k, i, _ in trio)
+        n = min(reach, *ends)
     data, noise_rows, offset, start, used = [], [], [], [], []
     for before, trio in kept:
+        begin = [_unbroken(lanes, k, first)[0] for k, first, _ in trio]
         parts = [
             np.asarray(
-                lanes.samples(k)[max(first - before, 0) : first + n], dtype=np.float64
+                lanes.samples(k)[max(first - before, i) : first + n], dtype=np.float64
             )
-            for k, first, _ in trio
+            for (k, first, _), i in zip(trio, begin, strict=True)
         ]
         data.append(np.stack([p[-n:] for p in parts]))
         if noise:

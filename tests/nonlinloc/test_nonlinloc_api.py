@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import warnings
 
 import numpy as np
@@ -583,6 +584,24 @@ def test_grids_cover_the_search_for_any_search_spacing(synthetic, mode):
         shape, origin, _ = _search_grid(([lo, hi], [lo, hi]), 0.0, 1.0, 0.0, spacing)
         last = origin[0] + (shape[0] - 1) * spacing
         assert origin[0] == lo and last <= hi < last + spacing + 1e-9
+
+
+def test_2d_grids_do_not_shorten_the_search(synthetic):
+    """2D grids too small for the automatic search grid leave it as it is:
+    their picks are dropped, and the warning gives its extent, which is that
+    of the stations and ``margin``."""
+    ds = synthetic
+    small = nll.travel_time_grids(ds.inventory, ds.model, max_distance=60000.0)
+    with pytest.warns(PickSkippedWarning) as record:
+        nll.locate(ds.catalog, ds.inventory, grids=small)
+    [said] = [str(w.message) for w in record if w.category is PickSkippedWarning]
+    frame = G.projection_of(small[0])
+    where = np.array([(s.latitude, s.longitude) for net in ds.inventory for s in net])
+    for name, v in zip("xy", frame.to_xy(*where.T), strict=True):
+        low, high = re.search(rf"{name} (\S+) to (\S+) m", said).groups()
+        assert float(low) == pytest.approx(min(v) - 30000.0, abs=1.0)
+        assert max(v) + 29000.0 - 1.0 < float(high) <= max(v) + 30001.0
+    assert "margin" in said and "search_grid" in said
 
 
 @pytest.mark.parametrize("mode", ["2D", "3D"])

@@ -165,6 +165,23 @@ def test_every_program_uses_the_first_reading(data, program):
 
 
 @pytest.mark.parametrize(
+    "program", [_ph2dt, _catalog_times, _correlation_times], ids=lambda f: f.__name__
+)
+def test_picks_of_weight_0_are_not_used(data, program):
+    """As those a locator rejected: the differential times are those without
+    them, though the first of a station and phase counts."""
+    located = hypoinverse.locate(to_tables(data.catalog), data.inventory, data.model)
+    pick = located.picks["resource_id"].iloc[0]
+    of_it = located.arrivals["pick_id"] == pick
+    weight = located.arrivals["time_weight"].mask(of_it, 0.0)
+    rejected = located.replace(arrivals=located.arrivals.assign(time_weight=weight))
+    out, everything = program(data, rejected), program(data, located)
+    without = everything[(everything[["pick_id_1", "pick_id_2"]] != pick).all(axis=1)]
+    assert len(out) == len(everything) - 1
+    pd.testing.assert_frame_equal(out, without.reset_index(drop=True))
+
+
+@pytest.mark.parametrize(
     "program", [_ph2dt, _catalog_times, _spectra, _hash], ids=lambda f: f.__name__
 )
 def test_picks_of_events_left_out_are_not_counted(data, program):

@@ -123,6 +123,7 @@ band.attrs["history"]
 | sample at other times or places | `interpolate(time=times, method="lanczos")`, `interpolate(distance=[0.0, 5.0, 10.0])` (linear: 19 % off the amplitude at a fifth of the sampling rate) |
 | find the envelope, or the analytic signal | `envelope("time")`, `hilbert("time")` |
 | find onsets | `envelope("time").stalta(time=(0.5, 10.0))` |
+| image the dispersion of surface waves along a line | `dispersion_phase_shift(velocities)`, for [`pick_dispersion`](surface.qmd#measure-curves-along-a-line) |
 | correlate channels with one another | `correlate(seed_id="IU.ANMO.00.BHZ")`, `correlate(seed_id=None, normalize=True)` (all with all) |
 
 Numbers are in the units of the coordinate: seconds along `time`, and Hz for a band. Give a number its units to use others, as in `pass_filter(time=((0.1, "s"), (1.0, "s")))`, a band of periods. `pass_filter` runs forward and back unless you ask for `zerophase=False`.
@@ -134,23 +135,23 @@ Numbers are in the units of the coordinate: seconds along `time`, and Hz for a b
 `correlate` works on the channels of one patch, so take records of several files to common times first, and make one patch of them. Cut it into parts, correlate each and stack the results, here for two stations that record the same noise, the second 0.5 s later:
 
 ```{python}
+import seis.waveform as wf
+
 noise = rng.normal(size=360_050)  # an hour at 100 Hz
 first = seis.Patch.from_timeseries(noise[50:], start="2024-01-01", step=0.01, channel="XX.A..HHZ")
 second = seis.Patch.from_timeseries(noise[:-50], start="2024-01-01T00:00:00.004", step=0.01, channel="XX.B..HHZ")
 
 spans = [patch.get_coord("time") for patch in (first, second)]
 times = np.arange(max(t.min() for t in spans), min(t.max() for t in spans), np.timedelta64(10, "ms"))
-both = seis.Patch.from_timeseries(
-    np.concatenate([p.interpolate(time=times, method="lanczos").data for p in (first, second)]),
-    start=times[0], step=0.01, channel=["XX.A..HHZ", "XX.B..HHZ"],
-)
-lags = seis.spool(both).chunk(time=600).correlate(seed_id="XX.A..HHZ", normalize=True)
-stack = lags[0].update(data=np.mean([patch.data for patch in lags], axis=0))
+both = seis.Spool([p.interpolate(time=times, method="lanczos").load() for p in (first, second)])
+windows = both.chunk(time=600, align=True).concatenate(seed_id=None)
+lags = windows.correlate(seed_id="XX.A..HHZ", normalize=True, max_lag=10.0)
+stack = wf.stack(lags)[0]
 delay = stack.select(seed_id="XX.B..HHZ").data.ravel().argmax()
 print(len(lags), "parts;", stack.get_array("lag_time")[delay], "s")
 ```
 
-Such stacks, one for each day or hour, go straight into [the functions for velocity changes](dvv.qmd).
+Such stacks go straight into [the functions for velocity changes](dvv.qmd). [Correlate ambient noise](waveform.qmd#correlate-ambient-noise) has the other steps for noise.
 
 ## Compute spectra
 
@@ -185,8 +186,6 @@ velocity
 `wf.rotate` turns north and east into radial and transverse, with the azimuth from each station back to the source:
 
 ```{python}
-import seis.waveform as wf
-
 zrt = wf.rotate(velocity, "NE->RT", back_azimuth={"BW.RJOB": 57.1})  # degrees
 zrt.get_array("channel").to_pylist()
 ```

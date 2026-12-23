@@ -193,3 +193,32 @@ def test_dvv_waveforms_are_patches_a_day_apart():
         assert time[0] == np.datetime64("2020-01-01") + np.timedelta64(day, "D")
         assert time[-1] - time[0] == np.timedelta64(10, "s")
         assert patch.to_obspy()[0].id == "XX.DVV..HHZ"
+
+
+def test_a_swarm_is_in_its_records():
+    ex = examples.make_swarm(3, 5, 2, duration=1200.0, noise=1e-9, seed=4)
+    truth = ex.truth
+    assert len(truth) == 8 and truth["known"].sum() == 3
+    assert truth["time"].is_monotonic_increasing
+    assert set(ex.catalog.events["event_id"]) == set(truth["event_id"][truth["known"]])
+    assert (truth["magnitude"][truth["known"]] >= 1.0).all()
+    assert truth["magnitude"][~truth["known"]].between(-0.5, 1.0).all()
+    assert len(ex.catalog.picks) == 3 * 2 * 2
+    assert [p.shape for p in ex.waveforms] == [(3, 48000)] * 2
+    # Each pick is at an arrival: the record is still before P, and large at S.
+    record = {str(p.get_array("station")[0]): p for p in ex.waveforms}
+    for pick in ex.catalog.picks.itertuples():
+        patch = record[pick.station]
+        after = patch.get_array("time") - pick.time.to_datetime64()
+        z, n, _ = np.abs(patch.data)
+        near = np.abs(after) < np.timedelta64(400, "ms")
+        if pick.phase_hint == "P":
+            before = (after < -np.timedelta64(500, "ms")) & (
+                after > -np.timedelta64(1500, "ms")
+            )
+            assert z[near].max() > 5 * z[before].max()
+        else:
+            assert n[near].max() > 100e-9
+    # Of a seed the same.
+    again = examples.make_swarm(3, 5, 2, duration=1200.0, noise=1e-9, seed=4)
+    np.testing.assert_array_equal(again.waveforms[1].data, ex.waveforms[1].data)

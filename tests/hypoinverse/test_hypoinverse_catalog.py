@@ -421,8 +421,8 @@ def test_nan_and_infinite_uncertainties(dataset):
     picks[16].time = None  # left out, in the same warning
     with pytest.warns(PickSkippedWarning, match="infinite or negative") as record:
         origin = run(cat, dataset)[0].preferred_origin()
-    assert len(record) == 1
-    message = str(record[0].message)
+    message, unused = (str(w.message) for w in record)
+    assert unused.startswith("2 pick(s) not used") and ids[8] in unused
     assert message.startswith("4 pick(s)")
     assert all(ids[k] in message for k in (2, 4, 14, 16))
     assert (

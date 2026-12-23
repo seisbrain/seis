@@ -539,6 +539,16 @@ def test_a_given_trial_depth_counts_for_every_event(dataset):
     assert (np.abs(given - own) > 1000.0).all()
 
 
+def test_picks_of_a_large_uncertainty_are_counted(dataset):
+    """They get code 4, which Hypoinverse does not use."""
+    cat = T.to_tables(dataset.catalog[:1])
+    is_s = (cat.picks["phase_hint"].astype(str) == "S").to_numpy()
+    picks = cat.picks.assign(uncertainty=np.where(is_s, 0.5, 0.05))
+    rule = r"not used, as their uncertainty is over .* weight_thresholds \(0.4 s\)"
+    with pytest.warns(PickSkippedWarning, match=f"^{is_s.sum()} pick.*{rule}"):
+        locate(cat.replace(picks=picks), dataset.inventory, dataset.model)
+
+
 def test_depth_datum_counts_each_site_once(dataset):
     # Different elevations per station; the P (HHZ) and S (HHE) channels of
     # a station are one site, so the datum is the mean of the 5 closest

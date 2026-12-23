@@ -614,7 +614,8 @@ def locate(
     weight_thresholds : sequence of float, default (0.05, 0.1, 0.2, 0.4)
         Pick uncertainties (s) at or below which weight codes 0, 1, 2 and 3
         are assigned (1 to 4 finite, non-negative values in increasing
-        order); larger uncertainties get code 4 (unused). A pick's
+        order); larger uncertainties get code 4 (unused), with a
+        `PickSkippedWarning`. A pick's
         uncertainty follows seis's shared rule
         (`seis.core.select.derived_uncertainty()`): its
         ``time_errors.uncertainty``, else the mean of the lower and upper
@@ -733,8 +734,9 @@ def locate(
     PickSkippedWarning
         Rejected picks, picks without a station code or of a phase seis does
         not know, without a time or with an infinite or negative time
-        uncertainty, or more than 6 minutes from their event's reference
-        minute (skipped as Hypoinverse does).
+        uncertainty or one over the last of ``weight_thresholds``, or more
+        than 6 minutes from their event's reference minute (skipped as
+        Hypoinverse does).
     MissingStationWarning
         Picks on channels without coordinates.
     MissingElevationWarning

@@ -43,9 +43,9 @@ Settings of the association, from the Rust binding (read-only;
 along the surface, at REAL's 111.19 km a degree; ``max_depth`` and
 ``depth_spacing`` below sea level), velocities in m/s, times in s, angles
 and positions in degrees. ``None`` is computed from the data (see
-`associate_arrays()`). The pick thresholds, ``std0``, ``dtps``, ``nrt``,
-``drt`` and ``rsel`` are the settings of LOC-FLOW for
-machine-learning picks (Zhang et al., 2022).
+`associate_arrays()`), but ``search_radius`` must be given. The pick
+thresholds, ``std0``, ``dtps``, ``nrt``, ``drt`` and ``rsel`` are the settings
+of LOC-FLOW for machine-learning picks (Zhang et al., 2022).
 """
 
 #: Metres of a degree of arc (REAL's 111.19 km).
@@ -109,10 +109,21 @@ _KEYWORDS = (
 
 
 def _settings(params: Mapping, function: str) -> dict:
-    """The settings of ``params`` that are not None; ``TypeError`` for
-    unknown names."""
+    """The settings of ``params`` that are not None, checked before any data is
+    read; ``TypeError`` for unknown names, ``ValueError`` for a
+    ``search_radius`` in degrees."""
     reject_unknown(function, {k: v for k, v in params.items() if k not in DEFAULTS})
-    return {k: v for k, v in params.items() if v is not None}
+    settings = {k: v for k, v in params.items() if v is not None}
+    _real.check_params(**settings)
+    # (the binding has checked that it is a number, of whatever type)
+    radius = float(settings["search_radius"])
+    if radius < _SHORTEST_RADIUS:
+        raise ValueError(
+            f"search_radius: must be in metres and at least {_SHORTEST_RADIUS:g}, got "
+            f"{radius:g} (REAL's option is in degrees: {radius:g} degrees are "
+            f"{radius * _M_PER_DEGREE:.0f} m)"
+        )
+    return settings
 
 
 def _constant(model) -> tuple[float, float]:
@@ -548,22 +559,6 @@ def _warn_events(out: dict) -> None:
     warn_depth_edges(out["depth"], "max_depth", 0.0, bottom, within=1.0)
 
 
-def _check_model_params(params: Mapping, function: str) -> dict:
-    """The settings, checked before any data is read; ``ValueError`` for a
-    ``search_radius`` in degrees."""
-    settings = _settings(params, function)
-    _real.check_params(**settings)
-    # (the binding has checked that it is a number, of whatever type)
-    radius = float(settings.get("search_radius", _SHORTEST_RADIUS))
-    if radius < _SHORTEST_RADIUS:
-        raise ValueError(
-            f"search_radius: must be in metres and at least {_SHORTEST_RADIUS:g}, got "
-            f"{radius:g} (REAL's option is in degrees: {radius:g} degrees are "
-            f"{radius * _M_PER_DEGREE:.0f} m)"
-        )
-    return settings
-
-
 @cite("zhang2019real", "zhang2022locflow", "ingber1989")
 def associate_tables(
     picks: pd.DataFrame,
@@ -580,8 +575,8 @@ def associate_tables(
     picks, rejected ones (``evaluation_status``, where ``picks`` has it),
     picks without a time and picks at unknown stations are left out
     with a warning. As in `associate()`, only the stations with picks take
-    part, so that the defaults that come from the stations (the search
-    radius, the latitude centre and the cutoff distance) are the same.
+    part, so that the defaults that come from the stations (the latitude
+    centre and the cutoff distance) are the same.
 
     Parameters
     ----------
@@ -636,7 +631,7 @@ def associate_tables(
     --------
     associate_arrays : Gives the raw arrays.
     """
-    settings = _check_model_params(params, "associate_tables")
+    settings = _settings(params, "associate_tables")
     require_columns(stations, ("id", "latitude", "longitude", "elevation"), "stations")
     require_columns(picks, ("station", "phase", "time"), "picks")
     index = unique_ids(stations["id"].astype(str))
@@ -793,11 +788,12 @@ def associate(
         `seis.associate.real.io.read_travel_time_table()`). Layered models
         raise ``ValueError``: give their table,
         `seis.taup.travel_time_table()`, with ``vp0`` and ``vs0``.
-    search_radius : float, optional
+    search_radius : float
         Half-width of the grid of trial hypocentres around the initiating
         station (m along the surface, at REAL's 111.19 km a degree; REAL's
-        ``rx``). Default twice the median distance from a station to its
-        nearest neighbour. Less than 100 m is refused as a radius in degrees.
+        ``rx``), required: about the distance between stations, such as 40000
+        for a regional network. Less than 100 m is refused as a radius in
+        degrees.
     horizontal_spacing : float, optional
         Horizontal spacing of the grid (m; ``dx``). Default a fifth of
         ``search_radius``.
@@ -830,7 +826,7 @@ def associate(
     std0 : float, optional
         Largest spread of the origin times implied by an event's picks (s).
         On a grid coarser than some 8 km that of true events is larger: raise
-        it to 2 there (by default, with stations more than 20 km apart).
+        it to 2 there.
     dtps : float, optional
         Smallest S minus P time of a station (s).
     nrt : float, optional
@@ -923,12 +919,14 @@ def associate(
     model = layered_model([0.0], [6000.0], [3500.0])
     ds = make_synthetic(n_events=4, n_stations=16, model=model)
     picks = ds.catalog.picks.drop(columns="event_id")
-    events = real.associate(picks, ds.inventory, (6000.0, 3500.0))
+    events = real.associate(
+        picks, ds.inventory, (6000.0, 3500.0), search_radius=40_000.0
+    )
     print(len(events.events), "events")  # 4
     ```
     """
     keywords = DEFAULTS.collect(locals(), _KEYWORDS)
-    settings = _check_model_params({**params, **keywords}, "associate")
+    settings = _settings({**params, **keywords}, "associate")
     model, attrs = _model(velocity_model, _legacy(settings))
     prepared = prepare(picks, stations, MissingStationWarning)
     picks, use = prepared.picks, prepared.use

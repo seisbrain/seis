@@ -14,6 +14,9 @@ M_PER_DEGREE = 111_190.0
 #: Settings for small, fast runs.
 FAST = {"sanum": 200, "search_radius": 15_000.0, "horizontal_spacing": 2_500.0}
 
+#: A radius for the stations of `make_synthetic()`, some 20 km apart.
+WIDE = {"search_radius": 35_000.0}
+
 
 def stations(n: int = 5, spacing: float = 0.1, center=(42.0, 13.0)) -> pd.DataFrame:
     """An ``n`` by ``n`` grid of stations (degrees, elevation 0 m)."""

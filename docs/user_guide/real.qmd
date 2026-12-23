@@ -15,7 +15,7 @@ from seis.core import velocity
 model = velocity.layered_model([0.0], [6000.0], [3500.0])  # constant velocities (m/s)
 ds = examples.make_synthetic(model=model)
 picks = ds.catalog.picks.drop(columns="event_id")  # unassociated
-events = real.associate(picks, ds.inventory, (6000.0, 3500.0))
+events = real.associate(picks, ds.inventory, (6000.0, 3500.0), search_radius=40_000.0)
 print(len(events.events), len(events.picks))  # 6 192
 located = hypo.locate(events, ds.inventory, model)
 cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
@@ -43,26 +43,28 @@ from seis import taup
 
 layered = velocity.layered_model([0.0, 10_000.0], [5_000.0, 6_500.0], [2_900.0, 3_700.0])
 table = taup.travel_time_table(layered, max_distance=150_000.0, max_depth=30_000.0)
-events = real.associate(picks, ds.inventory, table, vp0=6200.0, vs0=3300.0)
+events = real.associate(picks, ds.inventory, table, vp0=6200.0, vs0=3300.0,
+                        search_radius=40_000.0)
 ```
 
 ## Set the main options
 
-Options left `None` take `seis.associate.real.DEFAULTS`; lengths in m, times in s.
+`search_radius` must be given; the other options, left `None`, take `seis.associate.real.DEFAULTS`. Lengths are in m, times in s.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `search_radius`, `horizontal_spacing` | from the stations; a fifth of the radius | Half-width and spacing of the grid around the initiating station (m along the surface). |
+| `search_radius` | none | Half-width of the grid of trial sources around the first station with a pick (m along the surface): about the distance between stations, such as 40000 for a regional network. |
+| `horizontal_spacing` | a fifth of `search_radius` | Spacing of that grid (m along the surface). |
 | `max_depth`, `depth_spacing` | 20000, 2000 | Depth range and spacing of the grid (m below sea level). Deeper events come out at `max_depth`, or not at all: a `SearchEdgeWarning` tells how many do. |
 | `min_p_picks`, `min_s_picks`, `min_picks`, `min_p_and_s_picks` | 3, 2, 8, 2 | Fewest P picks, S picks, picks and stations with both of an event. |
-| `std0` | 0.5 | Largest spread of the origin times the picks imply (s). Raise it to 2 where the grid is coarser than some 8 km, as it is by default with stations more than 20 km apart. |
+| `std0` | 0.5 | Largest spread of the origin times the picks imply (s). Raise it to 2 where the grid is coarser than some 8 km. |
 | `nxd` | none | Drops events whose nearest station is farther, with the depth, than this share of the stations' extent. |
 | `min_interevent_time` | 0 (at least `nrt` S windows) | Of candidates closer in time, the one with more distance-weighted picks is kept (s). |
 | `max_station_distance`, `max_azimuthal_gap` | the stations' extent, 360 | Farthest station counted (m) and largest azimuthal gap (degrees). |
 | `drt`, `nrt`, `rsel`, `dtps` | 0, 1.2, 4, 0.1 | REAL's ratios and S−P minimum, as in LOC-FLOW for machine-learning picks. |
 | `seed` | 0 | Seed of the relocation, which is reproducible. |
 
-The grid is the costly part: about `(2·search_radius/horizontal_spacing + 1)² · (max_depth/depth_spacing + 1)` nodes for every P pick. Keep `search_radius` near the station spacing and `horizontal_spacing` coarse; the relocation refines within two grid steps. An `EventSkippedWarning` tells when more than one in ten candidate events were left out by `std0` or `nxd`. For STA/LTA picks, REAL's demo raises the thresholds (`min_picks=12`, `min_p_and_s_picks=3`, `dtps=0.2`, `nrt=1`, `drt=0.25`, `nxd=0.2`). The other settings are documented with [`associate`](../reference/associate.real.associate.qmd).
+The grid is the costly part: about `(2·search_radius/horizontal_spacing + 1)² · (max_depth/depth_spacing + 1)` nodes for every P pick. Keep `horizontal_spacing` coarse; the relocation refines within two grid steps. An `EventSkippedWarning` tells when more than one in ten candidate events were left out by `std0` or `nxd`. For STA/LTA picks, REAL's demo raises the thresholds (`min_picks=12`, `min_p_and_s_picks=3`, `dtps=0.2`, `nrt=1`, `drt=0.25`, `nxd=0.2`). The other settings are documented with [`associate`](../reference/associate.real.associate.qmd).
 
 ## Run REAL command lines {#run-real-command-lines}
 

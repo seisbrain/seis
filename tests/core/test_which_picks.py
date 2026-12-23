@@ -198,8 +198,12 @@ def test_picks_of_events_left_out_are_not_counted(data, program):
     assert not kinds & {DuplicatePickWarning, PickSkippedWarning}
 
 
-@pytest.mark.parametrize("program", [octo, real], ids=["octo", "real"])
-def test_association_takes_every_reading_but_the_rejected(data, program):
+@pytest.mark.parametrize(
+    ("program", "options"),
+    [(octo, {}), (real, {"search_radius": 40e3})],
+    ids=["octo", "real"],
+)
+def test_association_takes_every_reading_but_the_rejected(data, program, options):
     """Picks without events have no first of an event; the rejected one,
     listed first, has the best of times and is not used."""
     tables = to_tables(data.catalog)
@@ -208,9 +212,9 @@ def test_association_takes_every_reading_but_the_rejected(data, program):
     model = (6000.0, 3500.0)
     with pytest.warns(PickSkippedWarning, match=r"^1 pick\(s\) with the eval.*S000"):
         out = program.associate(
-            picks.assign(evaluation_status=status), data.inventory, model
+            picks.assign(evaluation_status=status), data.inventory, model, **options
         )
-    everything = program.associate(picks, data.inventory, model)
+    everything = program.associate(picks, data.inventory, model, **options)
     first = picks["resource_id"].iloc[0]
     assert first in set(everything.arrivals["pick_id"])
     assert set(out.arrivals["pick_id"]) == set(everything.arrivals["pick_id"]) - {first}
@@ -269,7 +273,9 @@ def test_first_picks_keeps_order_and_index(data):
         lambda d, t, s: hypoinverse.locate(t, s, d.model).origins,
         lambda d, t, s: nonlinloc.locate(t, s, d.model, max_depth=3e4).origins,
         lambda d, t, s: octo.associate(t.picks, s, d.model).origins,
-        lambda d, t, s: real.associate(t.picks, s, (6000.0, 3500.0)).origins,
+        lambda d, t, s: (
+            real.associate(t.picks, s, (6000.0, 3500.0), search_radius=4e4).origins
+        ),
         lambda d, t, s: taup.travel_times(t, s, phases=("p", "P")),
         lambda d, t, s: _local_magnitudes(d, t, s),
     ],

@@ -141,7 +141,8 @@ greens.basis_seismograms(store, event, stations, interpolation="nearest")
 
 picks = tables.picks.drop(columns="event_id")
 speeds = 6000.0, 3500.0
-sio.write_events(real.associate(picks, stations, speeds), tmp / "real.xml")
+found = real.associate(picks, stations, speeds, search_radius=40_000.0)
+sio.write_events(found, tmp / "real.xml")
 sio.write_events(octo.associate(picks, stations, model), tmp / "octo.xml")
 assert not [m for m in sys.modules if m.startswith("obspy.")]
 """

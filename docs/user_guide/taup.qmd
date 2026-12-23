@@ -103,7 +103,7 @@ print(p.shape, p.loc[50000.0, 10000.0])
 
 | Program | Use |
 |---|---|
-| REAL | the table itself as the velocity model: `real.associate(picks, inventory, table, vp0=..., vs0=...)` |
+| REAL | the table itself as the velocity model: `real.associate(picks, inventory, table, vp0=..., vs0=..., search_radius=...)` |
 | Octo | `octo.TravelTimeTable.from_times(p.to_numpy(), s.to_numpy(), 1000.0)`, the two grids above, as the velocity model |
 | NonLinLoc, GrowClust | `grids = taup.travel_time_grids(inventory, model, ...)`, then `nll.locate(cat, inventory, grids=grids)` or `grow.relocate(..., grids=grids)` |
 

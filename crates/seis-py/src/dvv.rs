@@ -9,15 +9,12 @@
 //! ``check_params(method, **params)`` checks them without data. Current
 //! traces run in parallel on seis's pool; results do not depend on the
 //! number of threads. Outputs are Rust vectors and arrays moved into
-//! numpy, and WCC's two per-call bounds as floats.
+//! numpy, and WCC's safe bound as a float.
 
 use numpy::{Ix1, Ix2};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use seis_dvv::{
-    Input, MAX_DTW_CELLS, MAX_SPECTRUM_VALUES, MAX_STRETCH, STATUS, Side, dtw, mwcs, stretching,
-    wcc,
-};
+use seis_dvv::{Input, STATUS, Side, dtw, mwcs, stretching, wcc};
 
 use crate::common::settings::{Setting, Settings, apply, dump, expected};
 use crate::common::{Addresses, array_arg, columns, detach, functions, settings, value_error};
@@ -173,9 +170,8 @@ fn mwcs_py<'py>(
 
 /// dv/v by WCC. Returns a dict of ``dvv``, ``dvv_error``, ``intercept``,
 /// ``cc``, ``n_windows`` and ``status`` (one per current trace),
-/// ``window_lag`` and ``window_frequency`` (one per window), ``delay``,
-/// ``window_cc``, ``at_bound`` and ``used`` (traces x windows), and the
-/// float ``safe_max_dvv``.
+/// ``window_lag`` (one per window), ``delay`` and ``used`` (traces x
+/// windows), and the float ``safe_max_dvv``.
 #[pyfunction(name = "wcc")]
 #[pyo3(signature = (reference, current, sampling_rate, start_lag, _debug_input_addresses=false, **params))]
 fn wcc_py<'py>(
@@ -193,8 +189,7 @@ fn wcc_py<'py>(
     let input = w.input(&mut a, sampling_rate, start_lag)?;
     let m = detach(py, || wcc(&input, &p))?.map_err(value_error)?;
     let out = columns!(py, m; dvv, dvv_error, intercept, cc, n_windows, status,
-        window_lag, window_frequency, array delay, array window_cc, array at_bound, array used,
-        scalar safe_max_dvv)
+        window_lag, array delay, array used, scalar safe_max_dvv)
     .into_dict();
     a.attach(&out)?;
     Ok(out)
@@ -239,10 +234,5 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         status.set_item(code as i64, meaning)?;
     }
     m.add("STATUS", status)?;
-    let limits = PyDict::new(py);
-    limits.set_item("max_dtw_cells", MAX_DTW_CELLS)?;
-    limits.set_item("max_spectrum_values", MAX_SPECTRUM_VALUES)?;
-    limits.set_item("max_stretch", MAX_STRETCH)?;
-    m.add("LIMITS", limits)?;
     Ok(())
 }

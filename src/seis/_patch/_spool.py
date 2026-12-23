@@ -588,15 +588,15 @@ def spool(obj) -> Spool:
 
     A directory gives the patches of every file under it, in order of time.
     The first call opens all files and keeps an index of them in the
-    directory (``.dasrust_index.sqlite3``, the one that the Python package
-    dasrust keeps), or in the user's cache folder where the directory cannot
-    be written. Later calls read the index alone, which takes some seconds
-    for a million files, and do not see what has changed since:
-    `seis.Spool.update()` does. The patches are made from the index too: a
-    file is opened when its samples are used, and before that only the first
-    of each distinct set of channels (and one more where files hold a single
-    patch). A file that has changed since it was indexed is refused when its
-    samples are used. Files that are no waveforms are left out.
+    directory (``.dasrust_index_rust.sqlite3``), or in the user's cache
+    folder where the directory cannot be written. Later calls read the index
+    alone, which takes some seconds for a million files, and do not see what
+    has changed since: `seis.Spool.update()` does. The patches are made from
+    the index too: a file is opened when its samples are used, and before
+    that only the first of each distinct set of channels (and one more where
+    files hold a single patch). A file that has changed since it was indexed
+    is refused when its samples are used. Files that are no waveforms are
+    left out.
 
     In a miniSEED file, records join into one patch where the next one
     starts within half a sample of where the last one ends, as in ObsPy.

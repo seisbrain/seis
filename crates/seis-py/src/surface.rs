@@ -174,12 +174,5 @@ fn sensitivity<'py>(
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; dispersion, sensitivity, check_params);
     m.add("DEFAULTS", dump(m.py(), &Params::default())?)?;
-    // The largest inputs of a call (``seis.surface.LIMITS``).
-    let limits = PyDict::new(m.py());
-    limits.set_item("max_layers", seis_surface::MAX_LAYERS)?;
-    limits.set_item("max_values", seis_surface::MAX_VALUES)?;
-    limits.set_item("max_half_waves", seis_surface::MAX_HALF_WAVES)?;
-    limits.set_item("max_radians", seis_surface::MAX_RADIANS)?;
-    m.add("LIMITS", limits)?;
     Ok(())
 }

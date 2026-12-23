@@ -241,15 +241,14 @@ class TestTables:
 
     def test_rejected_picks_and_missing_elevations(self, table_case):
         """Rejected picks are left out, a station without an elevation is at
-        sea level; a warning counts each."""
+        sea level, with a warning."""
         st, pk, _ = table_case
         status = np.where(np.arange(len(pk)) < 3, "rejected", "")
         first = st["id"] == pk["station"].iloc[-1]
         sea = st.assign(elevation=st["elevation"].mask(first, 0.0))
-        with pytest.warns(PickSkippedWarning, match=r"^3 pick\(s\) with the eval"):
-            events, assignments = real.associate_tables(
-                pk.assign(evaluation_status=status), sea, (VP, VS), **FAST
-            )
+        events, assignments = real.associate_tables(
+            pk.assign(evaluation_status=status), sea, (VP, VS), **FAST
+        )
         assert len(assignments) and not {0, 1, 2} & set(assignments["pick_idx"])
         nan = st.assign(elevation=st["elevation"].mask(first))
         with pytest.warns(AdjustedWarning, match=r"^1 station"):

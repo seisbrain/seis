@@ -37,7 +37,7 @@ from seis.core._checks import as_1d, floats, require_columns
 from seis.core._params import Defaults, reject_unknown
 from seis.core.geo import wrap_longitude
 from seis.core.proj import Projection, as_projection
-from seis.core.select import rejected, warn_rejected
+from seis.core.select import rejected
 from seis.core.stations import (
     StationsLike,
     receiver_elevation,
@@ -655,9 +655,7 @@ def associate_tables(
     x, y, depth = (floats(stations[c], f"stations.{c}") for c in ("x", "y", "depth"))
     kind, ns, ok = usable_picks(picks["phase"], picks["time"])
     _warn_skipped(picks["phase"], ok)
-    bad = rejected(picks)
-    warn_rejected(picks.loc[ok & bad, "station"])
-    ok &= ~bad
+    ok &= ~rejected(picks)
     pick_ids = picks["station"].astype(str).reset_index(drop=True)
     station = index.get_indexer(pick_ids)
     _warn.warn_events(

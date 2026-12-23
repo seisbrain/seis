@@ -20,8 +20,6 @@ from seis.core.select import (
     PHASE_CODES,
     phase_kind,
     rejected,
-    seed_ids,
-    warn_rejected,
 )
 from seis.core.stations import (
     StationsLike,
@@ -148,17 +146,14 @@ def prepare(
     channel (`seis.core.stations.first_channels()`). Usable picks at
     stations without coordinates give one ``missing`` warning, stations
     without an elevation, taken at sea level, one
-    `seis.warnings.AdjustedWarning`. Rejected picks are not
-    associated, with one `seis.warnings.PickSkippedWarning`.
+    `seis.warnings.AdjustedWarning`. Rejected picks are not associated.
     """
     require_columns(picks, (*NSLC, "phase_hint", "time"), "picks")
     picks = picks.reset_index(drop=True)
     for col in NSLC:
         picks[col] = picks[col].astype(object).where(picks[col].notna(), "").astype(str)
     kind, ns, usable = usable_picks(picks["phase_hint"], picks["time"])
-    bad = rejected(picks)
-    warn_rejected(seed_ids(picks[usable & bad]))
-    candidate = usable & ~bad
+    candidate = usable & ~rejected(picks)
     key = picks["network"] + "." + picks["station"]
     wanted = keys(picks[candidate], "network", "station")
     places = station_places(first_channels(channel_table(stations), wanted))

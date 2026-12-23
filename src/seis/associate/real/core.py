@@ -24,7 +24,7 @@ from seis.core import tables as T
 from seis.core._checks import as_1d, floats, positive, require_columns
 from seis.core._params import Defaults, reject_unknown
 from seis.core.geo import azimuthal_gaps
-from seis.core.select import rejected, warn_rejected
+from seis.core.select import rejected
 from seis.core.stations import (
     StationsLike,
     receiver_elevation,
@@ -617,9 +617,7 @@ def associate_tables(
         pick_ids[ok & (station < 0)],
         noun="station(s) with picks",
     )
-    bad = rejected(picks)
-    warn_rejected(picks.loc[ok & bad, "station"])
-    use = ok & ~bad & (station >= 0)
+    use = ok & ~rejected(picks) & (station >= 0)
     seconds, phase, reference = relative_inputs(kind, ns, use, midnight=True)
     _warn_skipped(picks["phase"], ~ok, use & _legacy(settings) & (seconds > _MAXTIME))
     # the stations with picks, as `associate()` takes them (the defaults

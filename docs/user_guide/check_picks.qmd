@@ -5,7 +5,7 @@ title: "Check your picks"
 Every program that takes a catalog reads its picks with the same rules, and says in a warning how many picks it left out and why:
 
 - **Repeated readings:** one P and one S pick of each event at a station (network and station code) are used, the first listed, whatever their channels and hints: of a `Pg` and a `Pn` the first. The others are counted in a `DuplicatePickWarning`. HASH takes the first P pick that has a polarity.
-- **Status:** picks whose `evaluation_status` is `rejected` are left out with a `PickSkippedWarning`. Whether to keep unreviewed (automatic or preliminary) picks is your call.
+- **Status:** picks whose `evaluation_status` is `rejected` are never used, and no warning counts them. Whether to keep unreviewed (automatic or preliminary) picks is your call.
 - **Phases:** `P`, `S` and their first-arrival aliases (`Pg`, `Pn`, `Pb`, `P*` ...) are used. Other phases (`pP`, `PKP`) are left out without a warning, hints that name no phase (`?`, none) with a `PickSkippedWarning`. In a catalog, a pick without a hint takes the phase of its arrival.
 - **Stations:** a pick is at the first listed channel that fits its codes and time, else at the first of its station, with an `AdjustedWarning` where sensors at other positions would do as well ([Key concepts](basics.qmd#stations)). Picks at stations without coordinates are left out with a `MissingStationWarning`, those without a station code or a time with a `PickSkippedWarning`. A station without an elevation is taken at sea level, with an `AdjustedWarning`.
 - **Weights:** differential times, of picks or of waveforms, are not made from picks of weight 0 (their arrival's `time_weight`), such as those a locator rejected.

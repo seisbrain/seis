@@ -46,8 +46,8 @@ def reject_windows(windows, *, max_over_std: float = 10.0) -> Patch | Spool:
     Patch or Spool
         The windows, with NaN in place of the channels left out, of which
         `correlate()` and `stack()` make nothing: a patch for a patch, else a
-        spool. A warning names them, and those whose samples are all the same or
-        not all finite, which are left out too.
+        spool. Those whose samples are all the same or not all finite are left
+        out too, and a warning names them.
 
     Examples
     --------
@@ -82,19 +82,15 @@ def reject_windows(windows, *, max_over_std: float = 10.0) -> Patch | Spool:
     usual = pd.Series(std).groupby(channel).transform("median").to_numpy()
     loud = peak > max_over_std * usual
     names = [code if code.strip(".") else str(label) for code, label in channels]
-    for which, why in (
-        (loud, f"samples above {max_over_std:g} times the usual level"),
-        (broken, "samples that are all the same or not all finite"),
-    ):
-        _warn.warn_events(
-            MissingWaveformWarning,
-            f"left out of windows, for {why}",
-            [
-                f"{names[channel[k]]} at {lanes.times([0], [k]).astype('M8[s]')[0]}"
-                for k in np.flatnonzero(which)
-            ],
-            noun="channel(s)",
-        )
+    _warn.warn_events(
+        MissingWaveformWarning,
+        "left out of windows, for samples that are all the same or not all finite",
+        [
+            f"{names[channel[k]]} at {lanes.times([0], [k]).astype('M8[s]')[0]}"
+            for k in np.flatnonzero(broken)
+        ],
+        noun="channel(s)",
+    )
     out = broken | loud
     made = [
         _without(patch, out[first:last]) if out[first:last].any() else patch

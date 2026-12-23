@@ -59,6 +59,7 @@ How many false alarms there are on noise that the thresholds were not fitted to,
 
 - **With records** the number is right on noise that stays the same, to about 20 % at one station, which is how well a day of noise tells it. Bursts, which are not Gaussian, give up to twice as many as asked for at the smallest rates. The noise of a day says little of what happens once in a month: ask for one a day or more, and let several stations decide.
 - **Many detectors** at a station give as many as asked for or fewer, as they find the same noise: with 8 detectors of one event each, 6 (coloured) to 11 (white) a day instead of 10. On traffic they give more, 16 instead of 10 and 3 instead of 1.
+- **Without a channel** there are as many: on each of the seven sets of three channels, 23 to 43 a day where 30 were asked for (four days of each kind of noise for the detectors of two swarms, with twice the noise on one channel).
 - **Theory** assumes Gaussian noise with the spectrum of the events. Noise with energy at more frequencies has more independent samples, and there it is very safe: its thresholds are 1.5 (white) and 6 times (coloured) as high as those from records, which costs about 0.1 and 0.4 magnitude units. For the traffic, which has energy at fewer frequencies than the events, it is wrong by far.
 
 Stations that have to agree take most false alarms away. If each of $n$ has $\nu$ a day, independent of the others, chance makes $\binom n2\, 2 \nu^2 w$ events of two stations a day and $\binom n3\, 3 \nu^3 w^2$ of three, with $w$ the `max_time_difference` in days. For 5 stations, 1 s and 100 false alarms a day at each, that is 2.3 and 0.004.
@@ -69,27 +70,27 @@ Stations that have to agree take most false alarms away. If each of $n$ has $\nu
 
 | Noise | Known events | Spread | Subspace | Each known event as a template | STA/LTA |
 |---|---|---|---|---|---|
-| White | 8 | 60 m | -0.17 ± 0.06 | -0.20 ± 0.05 | 0.19 ± 0.04 |
+| White | 8 | 60 m | -0.16 ± 0.05 | -0.20 ± 0.05 | 0.19 ± 0.04 |
 | White | 8 | 150 m | -0.42 ± 0.05 | -0.44 ± 0.05 | -0.35 ± 0.05 |
 | White | 8 | 300 m | -0.43 ± 0.02 | -0.43 ± 0.01 | -0.57 ± 0.03 |
 | White | 30 | 300 m | -0.51 ± 0.03 | -0.53 ± 0.03 | -0.53 ± 0.05 |
-| Traffic | 8 | 60 m | -0.14 ± 0.03 | -0.15 ± 0.03 | 1.4 |
+| Traffic | 8 | 60 m | -0.07 ± 0.03 | -0.15 ± 0.03 | 1.4 |
 | Traffic | 8 | 150 m | -0.50 ± 0.04 | -0.55 ± 0.04 | 0.4 |
-| Traffic | 8 | 300 m | -0.62 ± 0.08 | -0.64 ± 0.08 | 0.2 |
+| Traffic | 8 | 300 m | -0.62 ± 0.08 | -0.63 ± 0.08 | 0.2 |
 
 : Magnitude units against one template (for STA/LTA in traffic the median, as in some of the records it finds hardly any) {tbl-colwidths="[12,14,12,20,24,18]"}
 
-- The subspace of all known events finds events 0.15 to 0.6 smaller than one template does; the more varied the source, the more it gains.
-- To run every known event as a template of its own finds as much, within 0.05, for twice as many waveforms at 60 m, and no more at 300 m, where few events share a detector. The subspace has fewer detections of one event by several detectors.
+- The subspace of all known events finds events 0.1 to 0.6 smaller than one template does; the more varied the source, the more it gains.
+- To run every known event as a template of its own finds as much, within 0.05 (0.08 in traffic at 60 m), for twice as many waveforms at 60 m, and no more at 300 m, where few events share a detector. The subspace has fewer detections of one event by several detectors.
 - STA/LTA of the energy (1 s against 30 s) needs no known events. In steady white noise it is as good once the known events are too few for the source region, and its threshold is that of an ideal station. Bursts take it away.
 
 **Times and magnitudes**, on the same kind of records with events within 150 m of each other (one standard deviation along each axis):
 
 | | Bias | Standard deviation | Stated |
 |---|---|---|---|
-| Magnitude at one station, below 0 | 0.00 | 0.07 | 0.08 |
-| Magnitude at one station, 0 to 1 | 0.00 | 0.04 | 0.05 |
-| Magnitude of an event, 5 stations | 0.00 | 0.034 | 0.036 |
+| Magnitude at one station, below 0 | 0.00 | 0.08 | 0.09 |
+| Magnitude at one station, 0 to 1 | -0.01 | 0.04 | 0.05 |
+| Magnitude of an event, 5 stations | 0.00 | 0.033 | 0.037 |
 | P pick of a new event (s) | -0.005 | 0.035 | 0.034 |
 | S pick of a new event (s) | -0.005 | 0.032 | 0.033 |
 
@@ -120,20 +121,20 @@ The routines behind each row are in [PORTING.md](https://github.com/seisbrain/se
 
 ## Performance
 
-One station, 3 channels at 40 Hz, windows of 9 s, on a Core Ultra 9 290HX that was shared with other work, so the times are good to a factor of 1.5:
+One station, 3 channels at 40 Hz, windows of 9 s, on a Core Ultra 9 290HX that was shared with other work, so the times are good to a factor of 2:
 
 | | One thread | 24 threads |
 |---|---|---|
-| A day, 100 detectors of 4 dimensions | 7 to 10 s | 0.6 to 1.5 s |
-| A day, 100 templates | 2 to 4 s | |
-| A day, one detector of 4 dimensions | 0.4 s | 0.1 to 0.4 s |
-| Their thresholds, 100 detectors | 10 to 13 s | 1 to 5 s |
-| EQcorrscan 0.5.2, a day, one detector of 4 dimensions | 9.3 s | |
-| EQcorrscan 0.5.2, a day, 10 templates (its correlation alone) | 0.8 s | |
+| A day, 100 detectors of 4 dimensions | 5 to 6 s | 0.6 to 1.3 s |
+| A day, 100 templates | 2.4 s | 0.4 s |
+| A day, one detector of 4 dimensions | 0.2 s | 0.1 s |
+| Thresholds of 100 detectors, for the seven sets of the channels | 28 to 32 s | 6 to 7 s |
+| EQcorrscan 0.5.2, a day, one detector of 4 dimensions | 4 s | |
+| EQcorrscan 0.5.2, a day, 10 templates (its correlation alone) | 0.5 s | |
 
 : Time by the number of threads {tbl-colwidths="[56,22,22]"}
 
-A month of ten stations in 300 miniSEED files (3.2 GB, 28 detectors with 101 dimensions together) takes 75 s on all threads, the thresholds 4 s. The process has 0.67 GB at its peak, as much as for two days of them.
+A month of ten stations in 300 miniSEED files (3.2 GB, 28 detectors with 101 dimensions together) takes 60 to 75 s on all threads, the thresholds 11 to 13 s. The process has 0.74 GB at its peak, as much as for two days of them.
 
 ## Limits
 
@@ -141,6 +142,7 @@ A month of ten stations in 300 miniSEED files (3.2 GB, 28 detectors with 101 dim
 - An emergent change of the noise, such as a machine that starts, makes false alarms if it looks like the events. Look at the detections of one station before you trust them.
 - The false alarms of nearby stations may not be independent, as large distant earthquakes and storms reach all of them.
 - Magnitudes come from amplitudes in one band. For events much larger than the known ones, whose corner frequency is in the band, they are too small.
+- In a swarm the earthquakes are left out of the noise as long as they can be told from it. With 8 known events and sources within 100 m of each other (one standard deviation along each axis), the thresholds are within 10 % of those of noise alone for up to 200 events an hour; with more of them theory takes over, with a warning. Where most events are little like the known ones (300 m) the thresholds are 1.2 times as high at 50 events an hour, twice as high at 100 and 5 times at 200, without a warning: small events are missed. Give `set_thresholds()` the records from before such a swarm.
 - Thresholds are for the noise of one time. For records of months, set them on records spread over them: `set_thresholds()` takes its day of noise in 144 pieces from the first to the last.
 
 ## Licence and attribution

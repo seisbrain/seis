@@ -61,4 +61,4 @@ Short windows (fewer than 2^15 template samples times lags, `correlate::FFT_WORK
 
 ## Speed
 
-The record is transformed in blocks of 8 windows, once for all detectors, and each detector takes one product and one inverse transform for each of its waveforms and blocks, in parallel over detectors and blocks: 5 to 7 ns for each sample and waveform (of three channels) on one thread of a Core Ultra 9 290HX that was shared with other work.
+The record is transformed in blocks of 8 windows, once for all detectors, and each detector takes one product and one inverse transform for each of its waveforms and blocks, in parallel over detectors and blocks: 3.5 to 4.5 ns for each sample and waveform (of three channels) on one thread of a Core Ultra 9 290HX that was shared with other work.

@@ -23,7 +23,7 @@
 //! ``Trace.decimate``, ``Trace.resample``, ``trigger_onset``,
 //! ``UTCDateTime`` arithmetic) is ObsPy 1.5.2's by the ObsPy Development
 //! Team, licensed under the GNU Lesser General Public License, version 3,
-//! here under the GPL as its section 2 permits; most of it comes from the
+//! here under the GPL as its section 2 permits; part of it comes from the
 //! crate ``seis-waveform``.
 //!
 //! **The graph templates** (``templates/*.onnx``, [`template`]) are the
@@ -73,8 +73,8 @@ pub use spec::{AnnotateParams, Bandpass, ModelSpec, Norm, NormAxes, Stacking};
 /// Largest window of a network (samples).
 pub const MAX_WINDOW: usize = 1 << 20;
 
-/// Largest trace (samples): 2^31, as seis-waveform's merge.
-pub const MAX_SAMPLES: usize = seis_waveform::trim::MAX_SAMPLES;
+/// Largest trace (samples).
+pub const MAX_SAMPLES: usize = 1 << 31;
 
 #[cfg(test)]
 pub(crate) mod tests {

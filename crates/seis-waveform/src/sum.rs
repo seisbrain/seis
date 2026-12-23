@@ -41,11 +41,6 @@ pub fn sum(x: &[f64]) -> f64 {
     0.0 + pairwise(0, x.len(), &|i| x[i])
 }
 
-/// ``np.sum`` of `f(i)` for `i` in `0..n`.
-pub fn sum_by(n: usize, f: impl Fn(usize) -> f64) -> f64 {
-    0.0 + pairwise(0, n, &f)
-}
-
 /// ``np.mean`` of a float64 array (NaN when empty, as numpy).
 #[must_use]
 pub fn mean(x: &[f64]) -> f64 {
@@ -72,6 +67,5 @@ mod tests {
         assert!(sum(&[-0.0, -0.0]).is_sign_positive());
         assert!(pairwise(0, 2, &|_| -0.0).is_sign_negative());
         assert!(mean(&[]).is_nan());
-        assert_eq!(sum_by(4, |i| i as f64), 6.0);
     }
 }

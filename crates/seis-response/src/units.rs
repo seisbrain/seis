@@ -198,8 +198,13 @@ mod tests {
                 Acceleration,
                 1.0,
             ),
-            ("CM/S**2|CM/(S**2)|CM/SEC**2|cm/s/s", Acceleration, 1e2),
-            ("MM/(SEC**2)", Acceleration, 1e3),
+            (
+                "CM/S**2|CM/(S**2)|CM/SEC**2|CM/(SEC**2)|cm/s/s",
+                Acceleration,
+                1e2,
+            ),
+            ("MM/S**2|MM/(S**2)|MM/SEC**2|MM/(SEC**2)", Acceleration, 1e3),
+            ("NM/S**2|NM/(S**2)|NM/SEC**2|NM/(SEC**2)", Acceleration, 1e9),
         ] {
             for name in names.split('|') {
                 let u = Unit::parse(Some(name));

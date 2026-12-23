@@ -13,14 +13,14 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
 use rayon::prelude::*;
-use seis_waveform::filter::{Band, Butterworth};
-use seis_waveform::merge::{self, Fill, MergeSpec, MergeTrace, Step, merge};
+use seis_waveform::butterworth::Filter;
+use seis_waveform::merge::{Step, step};
 use seis_waveform::time;
 
 use crate::error::{MlError, Result};
 use crate::group::Span;
 use crate::resample;
-use crate::spec::ModelSpec;
+use crate::spec::{Bandpass, ModelSpec};
 
 /// numpy's type number of float64 (``np.dtype("float64").num``), the data
 /// type of a trace after ObsPy filters or resamples it.
@@ -105,14 +105,6 @@ impl<'a> Trace<'a> {
             sampling_rate: self.sampling_rate,
             npts: self.data.len(),
             t_offset: 0.0,
-        }
-    }
-
-    /// The header with no samples.
-    fn clone_meta(&self) -> Trace<'a> {
-        Trace {
-            data: Cow::Owned(Vec::new()),
-            ..*self
         }
     }
 }
@@ -216,151 +208,103 @@ pub(crate) fn unlike(id: &TraceId, what: &str) -> MlError {
 pub fn cleanup<'a>(traces: Vec<Trace<'a>>, ids: &[TraceId]) -> Result<Vec<Trace<'a>>> {
     let traces: Vec<Trace<'a>> = traces.into_iter().filter(|t| !t.data.is_empty()).collect();
     let spans: Vec<Span> = traces.iter().map(Trace::span).collect();
-    let groups = by_id(&spans, ids)?;
-    let mixed: Vec<bool> = groups
-        .iter()
-        .map(|g| {
-            g.iter()
-                .any(|&i| differs(&traces[g[0]], &traces[i]).is_some())
-        })
-        .collect();
-    // Ids of several compatible traces: seis-waveform's merge, all at once.
-    let several: Vec<(usize, usize)> = groups
-        .iter()
-        .enumerate()
-        .filter(|(gi, g)| g.len() > 1 && !mixed[*gi])
-        .flat_map(|(gi, g)| g.iter().map(move |&i| (gi, i)))
-        .collect();
-    let inputs: Vec<MergeTrace<'_, f64>> = several
-        .iter()
-        .map(|&(gi, i)| MergeTrace {
-            data: &traces[i].data,
-            mask: None,
-            masked_container: false,
-            start: traces[i].start,
-            sampling_rate: traces[i].sampling_rate,
-            group: gi,
-        })
-        .collect();
-    let spec = MergeSpec {
-        method: -1,
-        fill: Fill::Masked,
-        interpolation_samples: 0,
-        misalignment_threshold: MISALIGNMENT,
-    };
-    let merged = merge(&inputs, &spec)?;
-    let mut results: Vec<Vec<Trace<'a>>> = (0..groups.len()).map(|_| Vec::new()).collect();
-    for m in merged {
-        let like = &traces[several[m.source].1];
-        results[m.group].push(Trace {
-            data: Cow::Owned(m.data),
-            start: m.start,
-            ..like.clone_meta()
-        });
-    }
     let mut slots: Vec<Option<Trace<'a>>> = traces.into_iter().map(Some).collect();
-    for (gi, g) in groups.iter().enumerate() {
-        if g.len() == 1 {
-            results[gi].push(slots[g[0]].take().expect("each trace once"));
-        } else if mixed[gi] {
-            let members: Vec<Trace<'a>> = g
-                .iter()
-                .map(|&i| slots[i].take().expect("each trace once"))
-                .collect();
-            results[gi] = cleanup_mixed(members, ids)?;
-        }
+    let groups: Vec<Vec<Trace<'a>>> = by_id(&spans, ids)?
+        .into_iter()
+        .map(|g| {
+            g.into_iter()
+                .map(|i| slots[i].take().expect("each trace once"))
+                .collect()
+        })
+        .collect();
+    // The error of the first id, whichever thread is first.
+    let joined: Vec<Result<Vec<Trace<'a>>>> =
+        groups.into_par_iter().map(|g| join(g, ids)).collect();
+    let mut out = Vec::with_capacity(spans.len());
+    for traces in joined {
+        out.extend(traces?);
     }
-    Ok(results.into_iter().flatten().collect())
+    Ok(out)
 }
 
-/// ``_cleanup``'s loop over the sorted traces of one id that are not all
-/// alike: the sample interval of the first trace sets the misalignment
-/// tolerance, and joining two traces that differ fails as in ObsPy.
-fn cleanup_mixed<'a>(traces: Vec<Trace<'a>>, ids: &[TraceId]) -> Result<Vec<Trace<'a>>> {
+/// ``_cleanup``'s loop over the sorted traces of one id: the sample interval
+/// of the first trace sets the misalignment tolerance.
+fn join<'a>(traces: Vec<Trace<'a>>, ids: &[TraceId]) -> Result<Vec<Trace<'a>>> {
     let mut it = traces.into_iter();
     let mut cur = it.next().expect("a group is not empty");
     let delta = time::delta(cur.sampling_rate);
     let mut out = Vec::new();
     for mut trace in it {
-        let (start, next) = merge::step(
+        let (start, next) = step(
             &cur.span().segment(),
             &trace.span().segment(),
             delta,
             MISALIGNMENT,
         )?;
         trace.start = start;
-        let join = match next {
+        let joins = match next {
             Step::Shares { held, new } => cur.data[held] == trace.data[new],
             Step::Follows => true,
             Step::Apart => false,
         };
-        if !join {
+        if !joins {
             out.push(std::mem::replace(&mut cur, trace));
             continue;
         }
         if let Some(what) = differs(&cur, &trace) {
             return Err(unlike(&ids[cur.id], what));
         }
-        let pair = [&cur, &trace].map(|t| MergeTrace {
-            data: &t.data,
-            mask: None,
-            masked_container: false,
-            start: t.start,
-            sampling_rate: t.sampling_rate,
-            group: 0,
-        });
-        let plain = MergeSpec {
-            method: 0,
-            fill: Fill::Masked,
-            interpolation_samples: 0,
-            misalignment_threshold: MISALIGNMENT,
-        };
-        let mut joined = merge(&pair, &plain)?;
-        debug_assert_eq!(joined.len(), 1);
-        let m = joined.swap_remove(0);
-        cur = Trace {
-            data: Cow::Owned(m.data),
-            start: m.start,
-            ..cur.clone_meta()
-        };
+        if let Some(at) = takes_over(&cur.span(), &trace.span())? {
+            let data = cur.data.to_mut();
+            data.truncate(at);
+            data.extend_from_slice(&trace.data);
+        }
     }
     out.push(cur);
     Ok(out)
 }
 
-/// The model's band-pass, if it has one.
-fn butterworth(spec: &ModelSpec) -> Option<Butterworth> {
-    spec.filter.map(|f| Butterworth {
-        band: Band::Bandpass(f.freqmin, f.freqmax),
-        corners: f.corners,
-        zerophase: f.zerophase,
-    })
+/// The sample of `cur` from which on `next`, which follows it or shares equal
+/// samples and starts no earlier, gives the samples of the two joined
+/// (``Trace.__add__``); `None` where `cur` holds all of `next`.
+pub(crate) fn takes_over(cur: &Span, next: &Span) -> Result<Option<usize>> {
+    let steps = time::sub(next.start, cur.end()?) * cur.sampling_rate;
+    let shared = (1.0 - time::round_away(steps)) as usize;
+    let at = cur.npts.saturating_sub(shared);
+    Ok((at + next.npts > cur.npts).then_some(at))
+}
+
+/// The model's band-pass at `sampling_rate`, if it has one.
+fn filter(spec: &ModelSpec, sampling_rate: f64) -> Result<Option<Filter>> {
+    let of = |f: Bandpass| {
+        let band = (f.freqmin, f.freqmax);
+        Filter::new(band, f.corners, f.zerophase, sampling_rate)
+    };
+    Ok(spec.filter.map(of).transpose()?)
 }
 
 /// The model's band-pass on one trace, if it has one, and whether it became
 /// a high-pass.
 pub(crate) fn bandpass(t: &mut Trace<'_>, spec: &ModelSpec) -> Result<bool> {
-    let Some(f) = butterworth(spec) else {
+    let Some(filter) = filter(spec, t.sampling_rate)? else {
         return Ok(false);
     };
-    let mut x = t.data.to_vec();
-    let design = seis_waveform::filter::filter(&mut x, t.sampling_rate, &f)?;
-    t.data = Cow::Owned(x);
+    filter.run(t.data.to_mut());
     t.dtype = FLOAT64;
-    Ok(design.became_highpass)
+    Ok(filter.is_highpass())
 }
 
 /// Whether [`bandpass`] becomes a high-pass for one of `traces`, or fails.
 pub(crate) fn check_bandpass(traces: &[Span], spec: &ModelSpec) -> Result<bool> {
-    let Some(f) = butterworth(spec) else {
+    if spec.filter.is_none() {
         return Ok(false);
-    };
+    }
     let mut highpass = false;
     let mut rates: Vec<f64> = Vec::new();
     for (i, t) in traces.iter().enumerate() {
         if t.npts > 0 && !rates.contains(&t.sampling_rate) {
-            let design = seis_waveform::filter::design(&f, t.sampling_rate);
-            highpass |= design.map_err(|e| e.at(i))?.became_highpass;
+            let filter = filter(spec, t.sampling_rate).map_err(|e| e.at(i))?;
+            highpass |= filter.is_some_and(|f| f.is_highpass());
             rates.push(t.sampling_rate);
         }
     }
@@ -382,10 +326,7 @@ pub fn preprocess(
         .par_iter_mut()
         .enumerate()
         .map(|(i, t)| {
-            let of_trace = |e| match e {
-                MlError::Waveform(w) => MlError::Waveform(w.at(i)),
-                other => other,
-            };
+            let of_trace = |e: MlError| e.at(i);
             let n = resample::whole(t.data.len(), t.sampling_rate, target);
             match &mut t.data {
                 Cow::Borrowed(x) => *x = &x[..n],
@@ -557,6 +498,122 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].id, 1);
         assert_eq!(out[1].data.as_ref(), [1.0, 2.0, 3.0, 4.0, 5.0]);
+    }
+
+    /// The starts (ms) and samples of what is made of traces of one id at 1 Hz.
+    fn joined(traces: &[(i64, &[f64])]) -> Vec<(i64, Vec<f64>)> {
+        let ms = S / 1000;
+        let traces = traces.iter().map(|&(at, x)| tr(0, at * ms, x.to_vec()));
+        let out = cleanup(traces.collect(), &[id("A", "HHZ")]).unwrap();
+        let of = |t: &Trace<'_>| (t.start / ms, t.data.to_vec());
+        out.iter().map(of).collect()
+    }
+
+    #[test]
+    fn joins_as_obspy() {
+        // Computed with ObsPy 1.5.2 (``Stream.merge(-1)``).
+        let count = |from: i32, n: i32| (from..from + n).map(f64::from).collect::<Vec<_>>();
+        let (five, ten) = (count(0, 5), count(0, 10));
+        let apart: [&[(i64, &[f64])]; 5] = [
+            // A gap, and an overlap that contradicts.
+            &[
+                (0, &count(1, 4)),
+                (6000, &count(10, 3)),
+                (8000, &count(20, 4)),
+            ],
+            &[
+                (0, &count(0, 6)),
+                (3000, &count(103, 6)),
+                (6000, &count(206, 5)),
+            ],
+            // One that contradicts within the other, and past its end.
+            &[(0, &ten), (3000, &[50.0, 51.0])],
+            &[(0, &count(0, 6)), (4000, &[70.0, 71.0])],
+            // Samples between the samples.
+            &[(0, &five), (4300, &count(4, 6))],
+        ];
+        for traces in apart {
+            let same: Vec<_> = traces.iter().map(|&(at, x)| (at, x.to_vec())).collect();
+            assert_eq!(joined(traces), same);
+        }
+        let one: [&[(i64, &[f64])]; 4] = [
+            // Up to a hundredth of a sample late or early.
+            &[(0, &five), (5003, &count(5, 5))],
+            &[(0, &five), (4998, &count(5, 5))],
+            // An overlap that agrees, and one within the other.
+            &[(0, &count(0, 7)), (4000, &count(4, 6))],
+            &[(0, &ten), (3000, &count(3, 4))],
+        ];
+        for traces in one {
+            assert_eq!(joined(traces), [(0, ten.clone())]);
+        }
+        assert_eq!(
+            joined(&[(0, &[1.0]), (0, &[1.0, 2.0, 3.0])]),
+            [(0, count(1, 3))]
+        );
+    }
+
+    #[test]
+    fn a_nan_agrees_with_nothing() {
+        let nan = f64::NAN;
+        assert_eq!(joined(&[(0, &[1.0, nan]), (1000, &[nan, 2.0])]).len(), 2);
+        let out = joined(&[(0, &[1.0, nan]), (2000, &[3.0])]);
+        assert!(out.len() == 1 && out[0].1[1].is_nan() && out[0].1[2] == 3.0);
+    }
+
+    #[test]
+    fn joins_where_a_sample_is_no_longer_than_times_resolve() {
+        // Times compare in whole microseconds: ObsPy counts samples between
+        // the traces that are not missing, or finds both to end together.
+        let at = |rate, start, x: &[f64]| {
+            let mut t = tr(0, start, x.to_vec());
+            t.sampling_rate = rate;
+            t
+        };
+        for (a, b, want) in [
+            (
+                at(1e6, 1500, &[1.0, 2.0, 3.0]),
+                at(1e6, 3500, &[3.0, 4.0]),
+                vec![1.0, 2.0, 3.0, 4.0],
+            ),
+            (at(5e5, 600, &[1.0]), at(5e5, 3200, &[2.0]), vec![1.0, 2.0]),
+        ] {
+            let out = cleanup(vec![a, b], &[id("A", "HHZ")]).unwrap();
+            assert_eq!(out.len(), 1);
+            assert_eq!(out[0].data.as_ref(), want);
+        }
+    }
+
+    #[test]
+    fn the_first_id_that_fails_is_named() {
+        let ids: Vec<TraceId> = (0..64).map(|i| id(&format!("S{i:02}"), "HHZ")).collect();
+        let traces: Vec<Trace<'_>> = (0..64)
+            .flat_map(|i| {
+                let mut b = tr(i, 3 * S, vec![1.0; 3]);
+                b.dtype = 11;
+                [tr(i, 0, vec![1.0; 3]), b]
+            })
+            .collect();
+        let e = cleanup(traces, &ids).unwrap_err().to_string();
+        assert!(e.contains("S00"), "{e}");
+    }
+
+    proptest::proptest! {
+        /// Pieces of a series in any order, that overlap, are the series.
+        #[test]
+        fn pieces_join_to_the_series(
+            cuts in proptest::collection::vec((0usize..200, 1usize..60), 1..8),
+            turn in 0usize..10,
+        ) {
+            let x: Vec<f64> = (0..260).map(|i| (f64::from(i) * 0.37).sin()).collect();
+            let mut pieces = vec![(0, 130), (120, 260)];
+            pieces.extend(cuts.iter().map(|&(a, n)| (a, a + n)));
+            let n = pieces.len();
+            pieces.rotate_left(turn % n);
+            let traces: Vec<(i64, &[f64])> =
+                pieces.iter().map(|&(a, b)| (a as i64 * 1000, &x[a..b])).collect();
+            proptest::prop_assert_eq!(joined(&traces), [(0, x.clone())]);
+        }
     }
 
     #[test]

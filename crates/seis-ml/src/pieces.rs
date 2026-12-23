@@ -123,13 +123,9 @@ impl Record {
         if self.dtype != next.dtype {
             return Err(stream::unlike(&ids[self.span.id], "data type"));
         }
-        let (end, next_end) = (self.span.end()?, next.span.end()?);
-        let steps = time::sub(next.span.start, end) * self.span.sampling_rate;
-        let shared = (1.0 - time::round_away(steps)) as usize;
-        if shared > 0 && time::key(next_end) <= time::key(end) {
+        let Some(at) = stream::takes_over(&self.span, &next.span)? else {
             return Ok(());
-        }
-        let at = self.span.npts.saturating_sub(shared);
+        };
         self.members.retain_mut(|(from, r)| {
             r.count = r.count.min(at.saturating_sub(*from));
             r.count > 0

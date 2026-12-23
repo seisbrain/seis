@@ -102,6 +102,14 @@ Results: example 1 and example 2 are identical to the oracle (2012 observations 
   - The count is the cluster's, not the run's. On example 1 and a copy of it as two clusters with one iteration, hypoDD.res, which holds the rows of the last cluster only, has the second cluster's weights untapered (`equal_clusters_match_oracle`).
   - Tests: `relocate::tests::distance_weights`, `distance_cutoff_tapers_after_a_successful_iteration` and `repeated_first_iteration_is_not_tapered`, and the oracle tests `example2_distance_weights_match_oracle`, `example1_airquake_repeat_is_not_tapered` and `equal_clusters_match_oracle`.
   - Before (issue #37), the port applied only the hard cutoff. On example 2 that gave the cc data of sets 3 to 5 (cc weight 1, WDCC 2, 2 and 0.3 km) too much weight at large separations, and the depths came out compressed against hypoDD's.
+- **First distance cutoff.** hypoDD also applies WDCC and WDCT while it reads the data, before it forms the clusters. Found from its log and hypoDD.res on made-up and example data:
+  - The first line of the iteration sets counts, also with NITER 0. WDCC cuts the cross-correlation data, WDCT the catalog data, each its own only. What is dropped stays away, whatever later sets say, and a cutoff of a later set drops nothing beforehand.
+  - It comes before MAXGAP and before the links of OBSCC and OBSCT are counted, and acts also where these are 0, and whatever the weights of the data types.
+  - It takes the 3-D separation of the catalog locations, also with ISTART 1. A pair exactly at the cutoff stays.
+  - An event left without data is in no cluster, nor listed as isolated; seis gives it the status "all data removed by the cutoffs".
+  - hypoDD's separation is on a plane of 111.0 km per degree with the cosine of the first event's latitude, so it differs from the true one by up to some tenths of a percent and depends on the order of the two events. seis takes the true separation, on WGS-84 about the pair; pairs that near to the cutoff can differ. (The iterations measure in the frame of the cluster's centre, which is larger by about 0.015% for a pair 110 km from it, so a pair that near to the cutoff can pass here and be cut in the first iteration.) In both a pair counts as beyond only by more than a micrometre, so that rounding decides nothing. One probe with an event at depth 0 was 2.2 m off this formula, for a reason not found; one across the antimeridian gave no result.
+  - Before, the port cut in the first iteration, after the clusters. In example 2 with WDCC 0.3 and WDCT 0.6 km in the first set hypoDD has two clusters, of 302 and 4 events, where the port relocated one of 308. In study 02 (Green River, seis_studies) with 2 and 5 km the port relocated 76 events, up to 1905 m from hypoDD's; now it relocates hypoDD's 79, within 1.1 m.
+  - Tests: `relocate::tests::first_distance_cutoff_comes_before_the_clusters`, and the oracle test `example2_first_distance_cutoff_matches_oracle`.
 - **Final weight.** The final weight is WGHT · WT(type) · distance taper · misfit.
 - **Permanent removal.** Data removed by a cutoff are removed for the rest of the run, as the logs' shrinking "# obs" counts show. In a set with any cutoff (WRCC, WDCC, WRCT or WDCT), and in an iteration repeated without its air quakes, so are data whose final weight is below 1e-5 (*Light data*). Otherwise, in a set without a cutoff, a weight of 1e-6 (WTCT 1e-6) keeps the data (`relocate::tests::residual_removal_threshold_is_permanent`). The 1e-5 threshold reproduces the oracle's removal counts in example 3: 4656 vs 4654, and 0.84% vs 0.8%. Without it the port removed 4532 and 0.26%.
 - **Unlinked events.** Events that lose all their data are removed.
@@ -443,7 +451,6 @@ Each of these source mutations was applied in turn and made at least the listed 
 
 ## Unknowns and deviations
 
-- **First distance cutoff and clusters.** hypoDD applies WDCC and WDCT of the first iteration set before it forms the clusters, the port in the first iteration, after them. Seen in example 2 with WDCC 0.3 and WDCT 0.6 km in the first set: hypoDD's log has two clusters, of 302 and 4 events, where the port relocates one of 308. With cutoffs that break no link needed by a cluster (1 and 2 km there) the two use the same rows. Not repaired yet.
 - **LSQR errors.** seis gives none (see above).
 - **Duplicate picks in ph2dt.** The port does not reproduce the oracle's repeated observations.
 - **MINOBS from 18 to 22 with flagged picks.** A few pairs at near-tied separations differ (see "MINOBS above MAXOBS").

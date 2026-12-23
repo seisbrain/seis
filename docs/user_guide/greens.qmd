@@ -86,7 +86,7 @@ for ax in axes[-1]:
 |---|---|
 | `quantity` | `"displacement"` (m, default), `"velocity"` or `"acceleration"` |
 | `components` | `"ZNE"` (default) or `"ZRT"` (R away from the source) |
-| `sampling_rate` | output rate (Hz); traces at other rates are resampled |
+| `sampling_rate` | output rate (Hz), needed where the traces used have several; those at other rates are resampled |
 | `interpolation` | `"linear"` (default) between grid nodes, or `"nearest"` |
 | `receiver_depth` | depth of every receiver below the model's top (m); from the station's elevation and burial depth by default |
 | `datum` | elevation of the model's top (m above sea level); each station's ground by default, so the model hangs below every station and a source's store depth is its depth plus the station's elevation |

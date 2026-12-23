@@ -700,8 +700,8 @@ class Store:
         interpolation : str
             ``"nearest"`` (the default) or ``"linear"``.
         sampling_rate : float, optional
-            The output rate (Hz); the lowest rate of the traces used if
-            None.
+            The output rate (Hz); that of the traces used if None. Needed
+            where they have several.
 
         Returns
         -------

@@ -6,6 +6,7 @@
   - Records of several sampling rates in one event are an error. Those of the rate that most stations have were used, so one station could exchange the others. Write `sampling_rate=100.0` to use the records at 100 Hz, or resample them to one rate (`patch.resample()`).
   - Of several sensors at a station, the first by location and channel code is used, `HH` before `HN`, whatever the order of the files. The first in the input was used, so the result changed with it, and the others were named in a `MissingWaveformWarning`. To use another sensor, give only its records.
 - `seis.surface.measure_dispersion` leaves no period out for a record too short to tell the noise: `snr` is NaN there, `min_snr` isn't applied, and `uncertainty` leaves the noise out. To ask for a long period took the short ones away. Write `curves.dropna(subset="snr")` for what it gave.
+- `seis.greens.seismograms`, its `_arrays` and `basis_` forms and `Store.traces` raise an error where the traces used have several sampling rates and no `sampling_rate` is given. They took the lowest, so that a far station changed the rate of all. Write `sampling_rate=10.0` for that.
 
 ### Removed
 

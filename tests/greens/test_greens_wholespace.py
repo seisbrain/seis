@@ -318,9 +318,14 @@ def test_mixed_rate_store_matches_a_single_rate_store():
         assert abs(a["start"][i] - b["start"][i] - shift * dt) < 1e-9
         got = b["data"][i, :, shift : shift + a["n"][i]]
         _assert_close(got, a["data"][i, :, : got.shape[1]], rtol=5e-3)
-    # The default rate is the lowest of the traces used.
-    c = greens.seismograms_arrays(mixed, **{**args, "sampling_rate": None})
-    assert c["sampling_rate"] == 50.0
+    # Traces of several rates need one; those of one rate keep it.
+    args["sampling_rate"] = None
+    with pytest.raises(
+        ValueError, match=r"has 100 and 50 Hz.*such as sampling_rate=50"
+    ):
+        greens.seismograms_arrays(mixed, **args)
+    near = {**args, "distance": 1000.0, "azimuth": 10.0}
+    assert greens.seismograms_arrays(mixed, **near)["sampling_rate"] == 100.0
 
 
 def test_sources_sum():

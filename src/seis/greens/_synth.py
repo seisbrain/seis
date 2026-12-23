@@ -207,7 +207,7 @@ class _Plan:
 
     def node_sets(self, dt_out: float | None):
         """The node traces of each block used, the corners as indices into
-        them, and the output interval (the largest interval used if None)."""
+        them, and the output interval (that of the traces if None)."""
         sets, set_of_block = [], {}
         corner_set = np.full(self.block.shape, -1, dtype=np.int64)
         corner_node = np.full(self.block.shape, -1, dtype=np.int64)
@@ -235,13 +235,19 @@ class _Plan:
                 )
             )
         used = list(set_of_block)
-        steps = [s[4] for s in sets if math.isfinite(s[4])]
         if dt_out is None:
+            steps = {f"{1.0 / s[4]:g}": s[4] for s in sets if math.isfinite(s[4])}
             if not steps:
                 raise ValueError(
                     "give a sampling_rate: every trace used has one sample"
                 )
-            dt_out = max(steps)
+            if len(steps) > 1:
+                lowest = max(steps, key=lambda rate: steps[rate])
+                raise ValueError(
+                    f"sampling_rate: the store has {' and '.join(steps)} Hz at these "
+                    f"distances, give one for all, such as sampling_rate={lowest}"
+                )
+            (dt_out,) = steps.values()
         sets = [s if math.isfinite(s[4]) else (*s[:4], dt_out) for s in sets]
         return sets, corner_set, corner_node, dt_out, used
 
@@ -579,9 +585,10 @@ def seismograms(
         source, T 90° clockwise from R seen from above, as ObsPy's
         ``rotate("NE->RT")``).
     sampling_rate : float, optional
-        Output rate (Hz); the lowest rate among the traces used if None.
-        Traces at other rates are resampled first (low-passed at 0.45 times
-        the new rate, zero phase, and interpolated, Lanczos a = 20).
+        Output rate (Hz); that of the store's traces if None. Needed where
+        the traces used have several rates. Traces at other rates are
+        resampled first (low-passed at 0.45 times the new rate, zero phase,
+        and interpolated, Lanczos a = 20).
     interpolation : str, optional
         ``"linear"`` (the default) in source depth, receiver depth and
         distance, or ``"nearest"``.
@@ -615,7 +622,8 @@ def seismograms(
     ------
     ValueError
         For a point outside the store, a store without the components a
-        source needs, a 3D store, or a bad option.
+        source needs, traces of several rates without ``sampling_rate``, a 3D
+        store, or a bad option.
 
     Warns
     -----

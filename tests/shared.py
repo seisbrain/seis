@@ -135,7 +135,7 @@ FAULTNVC = "faultnvc"
 #: The oracle name of etas, the reference of the ETAS model:
 #: ``SEIS_ETAS_PYTHON`` names the Python of its environment.
 ETAS = "etas"
-#: EQcorrscan (``tests/detect/eqcorrscan_helpers.py``) is the oracle of
+#: EQcorrscan (``tests/detect/detect_helpers.py``) is the oracle of
 #: ``seis.detect``: ``SEIS_EQCORRSCAN_PYTHON`` names the Python of its
 #: environment.
 EQCORRSCAN = "eqcorrscan"

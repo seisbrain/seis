@@ -1,6 +1,6 @@
 """
 Differential tests of the statistic of `seis.detect` against EQcorrscan 0.5.2
-(``tests/detect/eqcorrscan_helpers.py``), on a made-up swarm.
+(``tests/detect/detect_helpers.py``), on a made-up swarm.
 
 * The subspace detector of the same waveforms: the same detections at the same
   samples, with statistics to 5e-5. EQcorrscan counts the mean of a channel as
@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import detect_helpers as dh
 import numpy as np
-from eqcorrscan_helpers import eqcorrscan
 from shared import EQCORRSCAN, requires_reference
 
 from seis import detect
@@ -29,7 +28,7 @@ def test_statistic_and_detections_match_eqcorrscan():
     assert basis.shape == (6, 3, 360) and windows.shape == (8, 3, 360)
     record = np.array(records[0].data)[::-1]  # (E, N, Z)
     threshold, every = 0.12, 97
-    theirs = eqcorrscan(
+    theirs = dh.eqcorrscan(
         record,
         basis,
         windows,

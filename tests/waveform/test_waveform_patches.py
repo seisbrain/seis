@@ -31,7 +31,7 @@ BAND = {"freqmin": 0.5, "freqmax": 2.0}
 DVV = [
     ("stretching", BAND),
     ("mwcs", {"window_length": 10.0, **BAND}),
-    ("wcc", {"window_length": 10.0}),
+    ("wcc", {"window_length": 10.0, "max_dvv": 0.006}),
     ("dtw", {"b": 10, "max_dvv": 0.02}),
 ]
 
@@ -179,11 +179,12 @@ def test_dvv_of_a_trace_with_a_gap():
     reference, current = dvv_traces(dvv=[0.002, 0.002], correlation=True)
     mask = np.arange(len(reference)) == 700
     split = trace(np.ma.masked_array(current[1].data, mask=mask), rate=20.0)
+    wcc = {"window_length": 10.0, "max_dvv": 0.006, **LAGS}
     with pytest.warns(seis.warnings.DvvFailedWarning, match="2 of 3"):
-        table = wf.wcc(reference, [current[0], split], window_length=10.0, **LAGS)
+        table = wf.wcc(reference, [current[0], split], **wcc)
     assert table["status"].tolist() == [0, 6, 6]
     with pytest.raises(ValueError, match="one channel without gaps, got 2 records"):
-        wf.wcc(split, current, window_length=10.0, **LAGS)
+        wf.wcc(split, current, **wcc)
 
 
 def test_cluster_parts_of_a_trace_with_a_gap():

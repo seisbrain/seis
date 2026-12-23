@@ -35,9 +35,7 @@ fuzz_target!(|data: &[u8]| {
         for cc in out.window_cc.iter().filter(|v| !v.is_nan()) {
             assert!((-1.0..=1.0).contains(cc));
         }
-        // The bound searched is the parameter's, or the default.
-        assert_eq!(out.max_dvv, params.max_dvv.unwrap_or(out.default_max_dvv));
-        assert!(out.default_max_dvv > 0.0);
+        assert!(out.safe_max_dvv > 0.0);
         assert_eq!(out.window_frequency.len(), out.window_lag.len());
         // A window is fitted only with a finite delay inside the bound.
         for ((&used, &at_bound), &delay) in out.used.iter().zip(&out.at_bound).zip(&out.delay) {

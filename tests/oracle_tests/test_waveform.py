@@ -337,7 +337,7 @@ def test_wcc_matches_seisdvv_to_half_a_sample(oracle, k):
 def test_wcc_bound_differs_from_seisdvv_where_it_skips(oracle):
     # Over every lag, both skip a cycle in a window and get the sign of dv/v
     # wrong; seis's search bound (PORTING.md, "WCC search bound") recovers
-    # it, given or by default (half a period of the dominant frequency).
+    # it, also at half a period of the dominant frequency.
     k = next(k for k in _cases("wcc") if CASES[k][1] == "skipping")
     theirs = oracle[k]
     truth = DATA["skipping"]["dvv"][0]
@@ -349,10 +349,10 @@ def test_wcc_bound_differs_from_seisdvv_where_it_skips(oracle):
         reference, current, FS, start_lag=start, **{**params, "max_dvv": 0.015}
     )
     assert bounded["dvv"][0] == pytest.approx(truth, abs=5e-4)
-    del params["max_dvv"]
-    default = wf.wcc_arrays(reference, current, FS, start_lag=start, **params)
-    assert default["max_dvv"] < 0.02
-    assert default["dvv"][0] == pytest.approx(truth, abs=5e-4)
+    params["max_dvv"] = bounded["safe_max_dvv"]
+    assert params["max_dvv"] < 0.02
+    safe = wf.wcc_arrays(reference, current, FS, start_lag=start, **params)
+    assert safe["dvv"][0] == pytest.approx(truth, abs=5e-4)
 
 
 def _stretched_cc(reference, current, lag, samples, e):

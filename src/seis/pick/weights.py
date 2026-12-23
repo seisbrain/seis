@@ -269,7 +269,7 @@ def info(model: str, weights: str | None = None) -> dict[str, Any]:
         SeisBench's and the training data's); the model's inputs and
         outputs: ``component_order``, ``sampling_rate`` (Hz),
         ``window`` (s), ``labels`` (the classes of its probabilities, in
-        order); ``defaults``, the keywords of `seis.pick.model_pick()` and
+        order); ``defaults``, the options of `seis.pick.model_pick()` and
         its siblings as SeisBench sets them for the weight (``overlap``
         and ``blinding`` in s); ``files``, the file seis downloads and its
         SHA-256; ``directory``, where it is cached, and ``cached``.

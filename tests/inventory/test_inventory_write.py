@@ -213,7 +213,7 @@ def test_tables_as_obspy_writes_them():
     """The file of a table: valid, and the one ObsPy writes of the networks
     read from it, but for the names of the programs."""
     buf = io.BytesIO()
-    sio.write_stations(_table(), buf, format="stationxml")
+    sio.write_stations(_table(), buf, file_format="stationxml")
     ours = buf.getvalue()
     assert _valid(ours)
     inv = read(ours)
@@ -243,7 +243,7 @@ def test_tables_of_padded_codes_and_unused_rows():
         latitude=[1.5, np.nan],  # (a station's coordinates are its first row's)
     )
     buf = io.BytesIO()
-    sio.write_stations(table, buf, format="stationxml")
+    sio.write_stations(table, buf, file_format="stationxml")
     assert b'<Network code="XX">' in buf.getvalue()
     assert b'<Station code="A">' in buf.getvalue()
     assert (
@@ -253,12 +253,12 @@ def test_tables_of_padded_codes_and_unused_rows():
     with pytest.raises(
         ValueError, match=r"stations: the latitude of XX\.A: must be finite, got NaN"
     ):
-        sio.write_stations(table[::-1], buf, format="stationxml")
+        sio.write_stations(table[::-1], buf, file_format="stationxml")
 
 
 def test_tables_in_obspys_other_formats(tmp_path):
     table = _table().query("channel != ''")
-    sio.write_stations(table, tmp_path / "s.txt", format="STATIONTXT", level="channel")
+    sio.write_stations(table, tmp_path / "s.txt", file_format="STATIONTXT")
     lines = (tmp_path / "s.txt").read_text().splitlines()[1:]
     assert sorted(line.split("|")[1] for line in lines) == ["A", "A", "A", "C"]
 
@@ -274,12 +274,12 @@ def test_tables_of_documents_left_to_obspy(monkeypatch):
     """Documents seis's reader does not support are read by ObsPy if it is
     installed."""
     utf16 = TWO.decode().encode("utf-16")
-    assert len(sio.read_stations(utf16, format="stationxml")) == 2
+    assert len(sio.read_stations(utf16, file_format="stationxml")) == 2
     with pytest.raises(ValueError, match="<bytes>: malformed XML"):
         sio.read_stations(TWO[:-9])
     monkeypatch.setattr(_obspy, "installed", lambda: False)
     with pytest.raises(ValueError, match=r"UTF-16 .* not supported.*not installed"):
-        sio.read_stations(utf16, format="stationxml")
+        sio.read_stations(utf16, file_format="stationxml")
 
 
 def test_binding_checks_its_input():

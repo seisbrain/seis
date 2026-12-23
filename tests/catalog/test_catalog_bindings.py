@@ -14,8 +14,6 @@ from hypothesis.extra import numpy as hnp
 from seis._seis import catalog as _catalog
 from shared import run_with_threads
 
-from seis import catalog
-
 CALLS = {
     "b_value": (1.0,),
     "b_positive": (),
@@ -89,11 +87,11 @@ def test_keywords():
         _catalog.check_params(stability_range=-1.0)
     with pytest.raises((TypeError, ValueError), match="magnitudes"):
         _catalog.b_value(np.arange(3), 1.0)
-    assert _catalog.check_decluster_params(tau_min=1.0, threshold=1e-4) is None
+    assert _catalog.check_decluster_params(taumin=1.0, threshold=1e-4) is None
     with pytest.raises(TypeError, match="unexpected keyword argument 'xmeff'"):
         _catalog.check_decluster_params(xmeff=1.5)
-    with pytest.raises(ValueError, match=r"^radius_factor: expected a number"):
-        _catalog.check_decluster_params(radius_factor="10")
+    with pytest.raises(ValueError, match=r"^rfact: expected a number"):
+        _catalog.check_decluster_params(rfact="10")
     with pytest.raises(TypeError, match="unexpected keyword argument 'mu'"):
         _catalog.simulate_etas(*[np.zeros(0)] * 4, MODEL | {"mu": 1.0}, REGION, 0, 1)
 
@@ -110,13 +108,13 @@ def fault_columns() -> dict[str, np.ndarray]:
 
 
 def test_the_limit_of_the_trials_is_the_one_stated():
-    most = catalog.LIMITS["max_trials"]
+    most = 1_000_000
     for check, distance in (
         (_catalog.check_planes_params, [100.0]),
         (_catalog.check_faults_params, []),
     ):
         check(*distance, n_trials=most)
-        with pytest.raises(ValueError, match=f"^n_trials: must be from 1 to {most}, "):
+        with pytest.raises(ValueError, match=f"^n_trials: must be from 3 to {most}, "):
             check(*distance, n_trials=most + 1)
 
 
@@ -156,7 +154,7 @@ def test_faults_are_found_without_a_copy():
 
 
 @settings(deadline=None, max_examples=200)
-@given(data=st.data(), distance=st.floats(0.1, 1e7), samples=st.integers(1, 9))
+@given(data=st.data(), distance=st.floats(0.1, 1e7), samples=st.integers(3, 9))
 def test_fuzz_of_event_planes(data, distance, samples):
     n = data.draw(st.integers(0, 30))
     value = st.floats(-90, 90) | st.sampled_from([0.0, np.nan, np.inf, 1e300])
@@ -175,7 +173,7 @@ def test_fuzz_of_event_planes(data, distance, samples):
 
 
 @settings(deadline=None, max_examples=200)
-@given(data=st.data(), neighbors=st.integers(4, 40), trials=st.integers(1, 9))
+@given(data=st.data(), neighbors=st.integers(4, 40), trials=st.integers(3, 9))
 def test_fuzz_of_fault_planes(data, neighbors, trials):
     n = data.draw(st.integers(0, 40))
     value = st.floats(-90, 90) | st.sampled_from([0.0, np.nan, np.inf, 1e300])
@@ -245,23 +243,24 @@ import pickle, sys
 from catalog_helpers import located, on_fault, sample, sequences
 import numpy as np
 from seis import catalog
+from seis._seis import catalog as _catalog
 m = sample(np.random.default_rng(1), 50_000)
 out = [
-    catalog.b_value_arrays(m, 1.0),
-    catalog.b_positive_arrays(m),
-    catalog.completeness_magnitude_arrays(m, "b_value_stability"),
+    _catalog.b_value(m, 1.0),
+    _catalog.b_positive(m),
+    _catalog.completeness_magnitude(m, "b_value_stability"),
 ]
 events = {"events": sequences(1)[0]}
 for table in (
-    catalog.decluster_windows(events),
-    catalog.decluster_links(events, 2.0),
-    catalog.decluster_nearest_neighbors(events),
+    catalog.decluster(events),
+    catalog.decluster(events, method="links", completeness_magnitude=2.0),
+    catalog.decluster(events, method="windows"),
 ):
     table = table.fillna({"parent_event_id": ""})
     out.append({k: table[k].to_numpy() for k in table} | table.attrs)
 events = {"events": located(on_fault(np.random.default_rng(1), 200, 30, 60, 300))}
 errors = {"horizontal_uncertainty": 5, "depth_uncertainty": 9}
-planes = catalog.event_planes(events, 150, n_trials=50, **errors)
+planes = catalog.event_planes(events, max_separation=150, n_trials=50, **errors)
 out.append({k: planes[k].to_numpy() for k in planes})
 rng = np.random.default_rng(2)
 faults = [on_fault(rng, 200, 20, 80, 300), on_fault(rng, 200, 110, 40, 300) + 1000.0]

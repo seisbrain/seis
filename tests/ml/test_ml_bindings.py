@@ -4,7 +4,6 @@ weights: no trained weight is used here."""
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import os
 import sys
@@ -220,46 +219,11 @@ def test_inputs_are_not_copied():
         assert seen[key] == _data_address(args[key]), key
     assert "trace_channel[0].data" in seen
     assert "_input_addresses" not in annotate()
-    ann = annotate()
-    rules = [(1, 0.3, "pick"), (2, 0.3, "detection")]
-    out = _ml.classify_annotations(
-        ann["label"],
-        ann["start"],
-        ann["sampling_rate"],
-        ann["data"],
-        rules,
-        _debug_input_addresses=True,
-    )
-    seen = out["_input_addresses"]
-    assert seen["label"] == _data_address(ann["label"])
-    assert seen["data[1]"] == address(ann["data"][1])
     x = np.zeros((1, 3, 3001), dtype=np.float32)
     kw = dict(component_order="ZNE", norm="std", norm_axes="channel", taper=False)
     out = _ml.predict(NET, x, **kw, _debug_input_addresses=True)
     assert out["_input_addresses"] == {"windows": address(x)}
     assert moved(out["prediction"])
-
-
-def test_classify_annotations():
-    data = np.array([0.0, 0.2, 0.5, 0.9, 0.4, 0.1, 0.0], dtype=np.float32)
-    out = _ml.classify_annotations(
-        np.array([1]),
-        np.array([T0]),
-        np.array([10.0]),
-        [data],
-        [(1, 0.3, "pick"), (1, 0.3, "detection"), (0, 0.3, "pick")],
-    )
-    assert out["rule"].tolist() == [0, 1]
-    assert out["start"].tolist() == [T0 + 200_000_000] * 2
-    assert out["end"].tolist() == [T0 + 400_000_000] * 2
-    assert out["peak"].tolist() == [T0 + 300_000_000, T0 + 200_000_000]
-    assert out["peak_value"].dtype == np.float32
-    assert all(moved(out[k]) for k in ("trace", "rule", "start", "end", "peak"))
-    strided = np.repeat(data, 2)[::2]
-    again = _ml.classify_annotations(
-        np.array([1]), np.array([T0]), np.array([10.0]), [strided], [(1, 0.3, "pick")]
-    )
-    assert again["peak"].tolist() == [T0 + 300_000_000]
 
 
 def test_strided_traces_are_copied_and_give_the_same_annotations():
@@ -305,48 +269,6 @@ def test_annotate_checks_its_input(changes, match):
     ("call", "match"),
     [
         (
-            lambda: _ml.classify_annotations(
-                np.array([-1]), np.array([0]), np.array([1.0]), [np.zeros(3, "f4")], []
-            ),
-            "label",
-        ),
-        (
-            lambda: _ml.classify_annotations(
-                np.array([0]), np.array([0]), np.array([1.0]), [], []
-            ),
-            "label has 1",
-        ),
-        (
-            lambda: _ml.classify_annotations(
-                np.array([0]),
-                np.array([0]),
-                np.array([1.0]),
-                [np.zeros(3, "f4")],
-                [(0, 0.3, "onset")],
-            ),
-            "kind",
-        ),
-        (
-            lambda: _ml.classify_annotations(
-                np.array([0]),
-                np.array([0]),
-                np.array([1.0]),
-                [np.zeros(3, "f4")],
-                [(-1, 0.3, "pick")],
-            ),
-            "label",
-        ),
-        (
-            lambda: _ml.classify_annotations(
-                np.array([0]),
-                np.array([0]),
-                np.array([1.0]),
-                [np.zeros(3, "f4")],
-                [(0, -0.3, "pick")],
-            ),
-            "threshold",
-        ),
-        (
             lambda: _ml.predict(
                 NET,
                 np.zeros((1, 3, 10), "f4"),
@@ -356,16 +278,6 @@ def test_annotate_checks_its_input(changes, match):
                 taper=False,
             ),
             "windows must be",
-        ),
-        (  # broadcast: limited before anything is copied
-            lambda: _ml.classify_annotations(
-                np.array([0]),
-                np.array([0]),
-                np.array([1.0]),
-                [np.broadcast_to(np.float32(0), (2**31 + 1,))],
-                [(0, 0.3, "pick")],
-            ),
-            "samples of strided data",
         ),
         (
             lambda: _ml.predict(
@@ -380,7 +292,7 @@ def test_annotate_checks_its_input(changes, match):
         ),
     ],
 )
-def test_classify_and_predict_check_their_input(call, match):
+def test_predict_checks_its_input(call, match):
     with pytest.raises(ValueError, match=match):
         call()
 
@@ -434,6 +346,7 @@ def test_pick_checks_what_is_read():
         (dict(longest=-1), "longest"),
         (dict(rules=[(0, -0.2, "pick")]), "threshold"),
         (dict(rules=[(0, 0.2, "peak")]), "kind"),
+        (dict(rules=[(-1, 0.2, "pick")]), "label"),
         (dict(npts=np.array([1, 2])), "npts"),
         (dict(dtype=np.full(3, 2**40)), "type number"),
         (dict(npts=np.array([1, -2, 3])), r"npts\[1\]"),
@@ -557,39 +470,6 @@ def test_fuzz_predict(model, n, norm, specials, seed):
             assert probabilities([y[w]]) and not np.isnan(y[w]).any()
         else:
             assert np.isnan(y[w]).all()
-
-
-def test_classify_reads_contiguous_data_of_any_size():
-    # 1025 traces of 2**21 samples (one array, read in place): more samples
-    # than MAX_SAMPLES in all, as a day of EQTransformer for 83 stations
-    one = np.zeros(2**21, dtype=np.float32)
-    n = 1025
-    found = _ml.classify_annotations(
-        np.zeros(n, dtype=np.int64),
-        np.full(n, T0, dtype=np.int64),
-        np.full(n, 100.0),
-        [one] * n,
-        [(0, 0.5, "pick")],
-    )
-    assert len(found["trace"]) == 0
-
-
-@FUZZ
-@given(
-    st.lists(st.lists(values, max_size=60), max_size=3),
-    st.sampled_from([10.0, 1e-300, 1e300, 0.0, -1.0, np.nan]),
-    st.floats(allow_nan=True, allow_infinity=True),
-)
-def test_fuzz_classify(data, rate, threshold):
-    n = len(data)
-    with contextlib.suppress(ValueError), np.errstate(over="ignore"):
-        _ml.classify_annotations(
-            np.zeros(n, dtype=np.int64),
-            np.full(n, T0, dtype=np.int64),
-            np.full(n, rate),
-            [np.array(d, dtype=np.float64).astype(np.float32) for d in data],
-            [(0, threshold, "pick"), (0, threshold, "detection")],
-        )
 
 
 SCRIPT = """

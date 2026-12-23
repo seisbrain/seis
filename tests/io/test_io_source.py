@@ -15,7 +15,7 @@ from io_helpers import stations, time_grid
 from seis._seis import common as _common
 
 import seis.io as sio
-from seis.io import _source, table
+from seis.io import _source
 
 HAS_ZSTD = _source._zstd() is not None
 needs_zstd = pytest.mark.skipif(not HAS_ZSTD, reason="this Python has no zstd")
@@ -123,12 +123,11 @@ def test_writers_write_lf_only(tmp_path, synthetic):
     sio.write_stations(stations(), tmp_path / "s.csv")
     sio.write_stations(stations(), tmp_path / "s.xml")
     sio.write_events(synthetic.catalog, tmp_path / "c.xml")
-    table.write_csv(pd.DataFrame({"a": ["x", "y"]}), tmp_path / "t.csv")
-    for name in ("s.csv", "s.xml", "c.xml", "t.csv"):
+    for name in ("s.csv", "s.xml", "c.xml"):
         data = (tmp_path / name).read_bytes()
         assert b"\n" in data and b"\r" not in data, name
     buf = io.BytesIO()
-    sio.write_stations(stations(), buf, format="csv")
+    sio.write_stations(stations(), buf, file_format="csv")
     assert b"\r" not in buf.getvalue()
 
 
@@ -147,7 +146,7 @@ def test_writes_are_atomic(tmp_path):
     # a new write replaces the file whole
     sio.write_stations(stations().iloc[:1], path)
     assert path.read_bytes() != old
-    assert len(table.read_csv(path)) == 1
+    assert len(sio.read_stations(path)) == 1
 
 
 def test_library_writers_replace_atomically(tmp_path):
@@ -170,7 +169,7 @@ def test_library_writers_replace_atomically(tmp_path):
     with pytest.raises(IsADirectoryError), _source.replacing(store):
         pass
     with pytest.raises(IsADirectoryError):
-        sio.write_grid(time_grid(), store, format="netcdf")
+        sio.write_grid(time_grid(), store, file_format="netcdf")
     assert [p.name for p in store.iterdir()] == ["keep"]
 
 
@@ -199,7 +198,7 @@ def test_directories_are_created_whole_and_never_replaced(tmp_path):
 
 def test_file_objects_get_every_byte():
     whole = io.BytesIO()
-    table.write_csv(stations(), whole)
+    sio.write_stations(stations(), whole, "csv")
 
     class Trickle(io.RawIOBase):
         def __init__(self):
@@ -213,7 +212,7 @@ def test_file_objects_get_every_byte():
             return 1
 
     f = Trickle()
-    table.write_csv(stations(), f)
+    sio.write_stations(stations(), f, "csv")
     assert bytes(f.out) == whole.getvalue()
 
     class Stuck(Trickle):
@@ -221,7 +220,7 @@ def test_file_objects_get_every_byte():
             return 0
 
     with pytest.raises(OSError, match="took no bytes"):
-        table.write_csv(stations(), Stuck())
+        sio.write_stations(stations(), Stuck(), "csv")
 
     class Uncounted:
         def __init__(self):
@@ -231,7 +230,7 @@ def test_file_objects_get_every_byte():
             self.out += bytes(b)
 
     u = Uncounted()
-    table.write_csv(stations(), u)
+    sio.write_stations(stations(), u, "csv")
     assert u.out == whole.getvalue()
 
 

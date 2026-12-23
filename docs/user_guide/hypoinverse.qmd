@@ -29,20 +29,20 @@ located = hypo.locate(sio.read_events("picks.xml"), sio.read_stations("stations.
 ```
 
 - **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); of each event, the first P and the first S at a station ([Check your picks](check_picks.qmd)); pick uncertainties, as standard deviations, only weight the picks, and one above 0.4 s takes a pick out (`weight_thresholds` of the [settings](#settings)); picks with an infinite or negative uncertainty are left out.
-- **Model:** a 1D model (`seis.core.velocity.layered_model`) or a file of one. For Hypoinverse's own model types, pass a P `CrustModel`: CRH (constant-velocity layers), CRT (travel-time table), CRL or CRV (velocity gradients); give S by `vp_vs_ratio` or a second model, `s_velocity_model`.
+- **Model:** a 1D model (`seis.core.velocity.layered_model`) or a file of one; without a column `vs` give `vp_vs_ratio`. For Hypoinverse's own model types, pass a P `CrustModel`: CRH (constant-velocity layers), CRT (travel-time table), CRL or CRV (velocity gradients); give S by `vp_vs_ratio` or a second model, `s_velocity_model`.
 
 ## Choose the main options {#options}
 
 | Option | Default | Meaning |
 |---|---|---|
-| `vp_vs_ratio`, `s_velocity_model` | none | The S velocities, for a CRH file or a `CrustModel`, which have those of P alone: one of the two. |
+| `vp_vs_ratio`, `s_velocity_model` | none | The S velocities where the model has those of P alone: the ratio, or for a CRH file or a `CrustModel` a second one. |
 | `delays` | none | [Station delays](#station-residuals). |
 | `start_from` | `"catalog"` | An event starts at its epicentre and time; without an epicentre, or with `"station"`, below the station with the earliest P. |
-| `trial_depths` | none | Depth at which every event starts (m below the model top); of several, the result with the smallest residuals stays. Without it, an event starts at its own depth, or at 5000 m if it has none or one above the model. The result can depend on it, above all for [shallow events](#shallow-events). |
+| `trial_depths` | none | Depth at which every event starts (m below the model top); of several, the usable result with the smallest residuals stays. Without it, an event starts at its own depth, or at 5000 m if it has none or one above the model. The result can depend on it, above all for [shallow events](#shallow-events). |
 | `fix_depth` | False | Hold the depth at the start. An origin above the model, such as that of an event under a mountain, is held at the model top. An event without a depth is not located: give `trial_depths`. |
-| `min_picks` | 4 | Fewest picks that locate an event. Those count that keep a weight above 0.1, where the mean weight is 1. |
+| `min_picks` | 4 | Fewest picks that locate an event. Picks of a weight above 0.1 count (the mean weight is 1); `used_phase_count` counts those of any weight. |
 | `reading_error` | 0.1 | Error of a pick (s) from which ERH and ERZ are computed, whatever the picks' own uncertainties. |
-| `full_weight_distance` | 50000 | Least scale distance of the distance weights (m): this one, or that of the second closest station where it is farther. With the default `disw1` and `disw2` of the [settings](#settings), stations count fully up to it, less beyond it and not at all from three times it. |
+| `full_weight_distance` | 50000 | Stations count fully up to this distance (m), less and less beyond it, and not at all from three times it. Where the second closest station is farther, its distance takes the place of this one. |
 
 Hypoinverse's other parameters go in `settings` by its own names, only those you change: `settings={"dxfix": 10000.0}`. [All settings](#settings).
 
@@ -117,11 +117,12 @@ with warnings.catch_warnings():
     out = hypo.locate(cat, ex.inventory, ex.model)
 
 
-left = out.events.explode("comments").dropna(subset="comments")
-print(left["comments"].value_counts().to_string())
+comments = out.events["comments"].explode().dropna()
+own = comments[comments.str.startswith("Hypoinverse: not located")]
+print(own.value_counts().to_string())
 ```
 
-A located event's preferred origin has a new id and method `smi:local/seis/method/hypoinverse`.
+A located event's preferred origin has a new id and method `smi:local/seis/method/hypoinverse`. A comment of an earlier call stays when a later one locates the event.
 
 ## Find outliers
 
@@ -166,7 +167,7 @@ pd.concat(
 ).round(2)
 ```
 
-Where the two differ, the smaller RMS (`standard_error`) is only a hint: with noisy picks or a wrong model it can be that of the wrong depth. Compare with what you know of the area. `trial_depths=[500.0, 5000.0, 12000.0]` takes the smallest RMS for every event, which also moves well located ones: of 60 ordinary events with noisy picks 6 by more than 2 km, most of them away from the truth ([more](../about/hypoinverse.qmd#one-start-or-three)).
+Where the two differ, the smaller RMS (`standard_error`) is only a hint: with noisy picks or a wrong model it can be that of the wrong depth. Compare with what you know of the area. `trial_depths=[500.0, 5000.0, 12000.0]` takes the smallest RMS of the usable results for every event, which also moves well located ones: of 60 ordinary events with noisy picks 6 by more than 2 km, most of them away from the truth ([more](../about/hypoinverse.qmd#one-start-or-three)).
 
 ## Check unresolved depths {#unresolved-depths}
 
@@ -227,7 +228,7 @@ residuals = station_residuals(first)
 residuals.groupby(["phase", "station"])["time_residual"].median().unstack().round(2)
 ```
 
-The residuals at the biased locations are smaller than the delays, as the locations took up part of them, so they cannot serve as the delays. Measure the delays on events whose locations you trust (here the catalog's depths, held with `fix_depth`), and pass them as `delays`, `(station, phase, delay s)`:
+The residuals at the biased locations are smaller than the delays, as the locations took up part of them, so they cannot serve as the delays. Measure the delays on events whose locations you trust (here the catalog's depths, held with `fix_depth`), and pass them as `delays`, `(station, phase, delay s)`, positive where the picks come late. A delay of P leaves S alone; a station whose clock is late needs the same one for P and S:
 
 ```{python}
 held = hypo.locate(slow, ex.inventory, ex.model, fix_depth=True)
@@ -237,20 +238,7 @@ corrected = hypo.locate(slow, ex.inventory, ex.model, delays=delays)
 print(f"largest depth error {depth_error(corrected):.0f} m")
 ```
 
-The locations shift a little once the delays are in, so the residuals change: repeat until the delays settle, adding each round's median residual (over enough picks) to the delays:
-
-```{python}
-terms = {}
-for step in range(4):
-    delays = [(station, phase, d) for (station, phase), d in terms.items()]
-    held = hypo.locate(slow, ex.inventory, ex.model, fix_depth=True, delays=delays)
-    by_station = station_residuals(held).groupby(["station", "phase"])["time_residual"]
-    change = by_station.median()[by_station.size() >= 5]
-    terms = {k: terms.get(k, 0.0) + change.get(k, 0.0) for k in {*terms, *change.index}}
-    print(f"round {step}: largest change {change.abs().max():.3f} s")
-```
-
-With a few dozen events or more, [`seis.locate.invert_velocity_model`](velocity_model.qmd) finds the delays, the velocities and the locations together, and its table of delays goes in as `delays`.
+With a few dozen events or more, [`seis.locate.invert_velocity_model`](velocity_model.qmd) finds the delays, the velocities and the locations together, and its table of delays goes in as `delays`. Or [refine the delays](#refine-delays) in a loop.
 
 Each arrival's `time_correction` is its delay (none where 0). A station is named by its code, or as `NET.STA` where two networks share the code (the code alone then raises `ValueError`); `nll.locate` takes the same `delays`. Calibrate on events spread over the area you locate (analyst-reviewed locations, or locations from a 3D model such as [NonLinLoc](nonlinloc.qmd)'s): a station's delay depends on the paths to it.
 
@@ -262,7 +250,7 @@ A layered or table model (not a gradient model, CRL or CRV, whose depths are bel
 from seis import core
 from seis.core import velocity
 
-stations = core.station_table(ex.inventory).assign(elevation=2000.0)
+stations = core.channel_table(ex.inventory).assign(elevation=2000.0)
 m = ex.model
 moved = velocity.layered_model(m["depth"] - 3100.0, m["vp"], m["vs"])
 a = hypo.origin_table(hypo.locate(ex.catalog, stations, m))
@@ -308,8 +296,10 @@ os.chdir("../..")
 ```
 
 - An event starts from the location in its header, where there is one. Hypoinverse starts below a station unless told otherwise (`H71`): `start_from="station"`.
-- Read all the same: the trial of a terminator line, which goes before that of the header, and delays, which count for S times the `vp_vs_ratio`. Errors that name the event or station: a fix code (`-`, `X`, `O`), a trial depth without an epicentre, a pick of a station with a weight between 0 and 1, and network codes in one of the files only.
-- Picks of a station with the weight 0 are rejected.
+- A trial on a terminator line goes before that of the header. Trial depths, which are below the top of the model, become depths below sea level, for a model of layers and the default `ielmin`.
+- The delay of a station is that of P and, times the `vp_vs_ratio`, of S. `nll.locate` takes the table too.
+- Picks of a station with the weight 0 are rejected. A pick of a channel that the station file doesn't list takes the place of another channel of its station; Hypoinverse skips it.
+- What a catalog cannot hold, such as a fix code, is an error that names the event or the station.
 - A file may have several cards of a station, one for each channel: `locate` uses the first P and the first S of a station, Hypoinverse all.
 - The other readers give one file as it is: [reference](../reference/index.qmd#hypoinverse-files).
 
@@ -350,7 +340,9 @@ LOC
 STO
 ```
 
-The events are numbered by their place in the catalog, from 1. `write_delays` writes the station delays, one for P and S as in Hypoinverse's file (command `DEL`).
+The events are numbered by their place in the catalog, from 1. For the same results use `hypo.legacy.locate`, which takes what `hypo.locate` does and has the original's rounding and errors. The files round too, times to 0.01 s and velocities to 1 m/s, so that places come back within some 20 m, and a depth that the picks hold badly within a fraction of its uncertainty.
+
+`write_delays` writes station delays, which must be the same for P and S. Read them after the stations, with `DEL 1 'my.del'`: with the two models above, Hypoinverse takes the delays of the P model for S too, whatever `DEL 2` gives.
 
 ## Coming from Hypoinverse
 
@@ -361,7 +353,22 @@ The events are numbered by their place in the catalog, from 1. `write_delays` wr
 | Depths in km below the model top | `depth` in m below sea level; the model depth is `model_depth`. |
 | Truncated times, integer azimuths, four travel-time bugs | Fixed; `hypo.legacy.locate`, which takes the same options, has them ([differences](../about/hypoinverse.qmd#differences-from-the-original)). |
 
-## Settings
+## Refine the station delays {#refine-delays}
+
+The locations of [Check station residuals](#station-residuals) shift a little once the delays are in, so the residuals change: repeat until the delays settle, adding each round's median residual (over enough picks) to the delays:
+
+```{python}
+terms = {}
+for step in range(4):
+    delays = [(station, phase, d) for (station, phase), d in terms.items()]
+    held = hypo.locate(slow, ex.inventory, ex.model, fix_depth=True, delays=delays)
+    by_station = station_residuals(held).groupby(["station", "phase"])["time_residual"]
+    change = by_station.median()[by_station.size() >= 5]
+    terms = {k: terms.get(k, 0.0) + change.get(k, 0.0) for k in {*terms, *change.index}}
+    print(f"round {step}: largest change {change.abs().max():.3f} s")
+```
+
+## Settings {#settings}
 
 The names are Hypoinverse's, the defaults too; lengths are in m, times in s. The settings of depth steps (`dxfix`, `dzmax`, `dzair`) have no effect with `fix_depth`.
 

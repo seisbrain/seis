@@ -2,22 +2,18 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
-from typing import overload
 
 import pandas as pd
 
 from seis._patch import Spool
-from seis.core._params import reject_unknown
 from seis.core.tables import EventTables
 from seis.core.velocity import check_velocity_model, require_1d
 from seis.exceptions import FormatError
 from seis.io import _obspy, _registry
-from seis.io._format import Format
-from seis.io._models import THREE_D_ONLY, model_roots
+from seis.io._grid import _header_path
+from seis.io._models import model_roots
 from seis.io._source import Source, is_path, open_source, suffix
-from seis.io.grid import _header_path
 
 #: Kinds that content no seis format recognizes is tried with ObsPy for.
 _OBSPY_KINDS = ("events", "stations")
@@ -39,10 +35,11 @@ def _source(source, text) -> Source:
     return open_source(source, text=text)
 
 
-def _read(kind: str, function: str, source, format, text, options: dict):
-    fmt = None if format is None else _registry.resolve(format, kind, "read")
-    if fmt is not None:
-        _registry.check_options(fmt, options, "read", function)
+def _read(kind: str, source, file_format, text=None, **options):
+    """What ``source`` holds of ``kind``. An option that is not None is an error
+    for a format that doesn't take it."""
+    named = file_format is not None
+    fmt = _registry.resolve(file_format, kind, "read") if named else None
     src = _source(source, text)
     if fmt is None:
         try:
@@ -50,7 +47,6 @@ def _read(kind: str, function: str, source, format, text, options: dict):
         except FormatError as e:
             if kind not in _OBSPY_KINDS:
                 raise
-            reject_unknown(function, options)
             _obspy.require(str(e), FormatError)
             try:
                 return _obspy.detected(src, kind)
@@ -58,55 +54,54 @@ def _read(kind: str, function: str, source, format, text, options: dict):
                 raise FormatError(
                     f"{e}; ObsPy did not read it either ({obspy_error})"
                 ) from obspy_error
-        _registry.check_options(fmt, options, "read", function)
-    return fmt.read(src, kind, **options)
+    given = {k: v for k, v in options.items() if v is not None}
+    if unknown := given.keys() - set(fmt.read_options):
+        raise TypeError(
+            f"{src.name} is read as {fmt.name}, which takes no "
+            f"{', '.join(sorted(unknown))}"
+        )
+    return fmt.read(src, kind, **given)
 
 
-def _write(kind: str, function: str, data, path, format, options: dict) -> None:
-    if format is None:
+def _write(kind: str, data, path, file_format) -> None:
+    if file_format is None:
         extension = suffix(str(Path(path))) if is_path(path) else ""
         named = _registry.by_extension(extension, kind, "write") if extension else []
         if len(named) != 1:
             names = [f.name for f in _registry.all_formats() if kind in f.writes]
             raise FormatError(
-                f"cannot tell the format to write {kind} in from {path!r}; pass "
-                f"format= one of {names}"
+                f"cannot tell the format to write {kind} in from {path!r}; give "
+                f"file_format, one of {names}"
             )
-        fmt: Format = named[0]
+        fmt = named[0]
     else:
-        fmt = _registry.resolve(format, kind, "write")
-    _registry.check_options(fmt, options, "write", function)
+        fmt = _registry.resolve(file_format, kind, "write")
     assert fmt.write is not None  # (resolve and by_extension give writers)
-    fmt.write(data, path, kind, **options)
+    fmt.write(data, path, kind)
 
 
 # ------------------------------------------------------------------ readers
 
 
-def read_stations(source=None, format=None, *, text=None, **options) -> pd.DataFrame:
+def read_stations(source=None, file_format=None, *, text=None) -> pd.DataFrame:
     """
     Read stations as a channel table, which every program takes as ``stations``.
-
-    Formats: ``csv``, ``parquet`` and ``stationxml``, and ObsPy's inventory
-    formats by name (``format="STATIONTXT"``, ...); content no seis format
-    recognizes is read by ObsPy if it can.
 
     Parameters
     ----------
     source : str, os.PathLike, bytes or file object, optional
         A path, ``bytes`` or a file object (compressed or not).
-    format : str, optional
-        The format's name (`seis.io.formats()`); detected from the extension
-        and then the content when omitted.
+    file_format : str, optional
+        ``csv``, ``parquet``, ``stationxml``, another of `formats()` or one of
+        ObsPy's inventory formats (``"STATIONTXT"``). By default the extension
+        says it, else the content.
     text : str, optional
         Literal text to read instead of ``source``.
-    **options
-        The format's own keywords (see `seis.io`).
 
     Returns
     -------
     DataFrame
-        A channel table (`seis.core.stations.channel_table()`): network,
+        A channel table (`seis.core.channel_table()`): network,
         station, location, channel, latitude, longitude, elevation (m above
         sea level) and depth (the burial depth, m below the ground surface),
         and the epoch's start_date and end_date, one row per channel epoch.
@@ -116,8 +111,6 @@ def read_stations(source=None, format=None, *, text=None, **options) -> pd.DataF
     FormatError
         If the format is unknown or cannot be detected, and ObsPy did not
         read the content either.
-    TypeError
-        For a keyword the format does not take.
 
     Examples
     --------
@@ -127,31 +120,26 @@ def read_stations(source=None, format=None, *, text=None, **options) -> pd.DataF
     stations = sio.read_stations("stations.xml")
     ```
     """
-    return _read("stations", "read_stations", source, format, text, options)
+    return _read("stations", source, file_format, text)
 
 
-def read_events(source=None, format=None, *, text=None, **options) -> EventTables:
+def read_events(source=None, file_format=None, *, text=None) -> EventTables:
     """
     Read events as event tables, which every program takes as its catalog.
 
-    Events without an origin are kept.
-
-    Formats: ``quakeml``, and ObsPy's event formats by name
-    (``format="NORDIC"``, ...); content no seis format recognizes is read
-    by ObsPy if it can. For an ObsPy or pydantic catalog, convert the
-    tables with `seis.core.to_catalog()` or `seis.core.to_pydantic()`.
+    Events without an origin are kept. For an ObsPy or pydantic catalog,
+    convert the tables with `seis.core.to_catalog()` or
+    `seis.core.to_pydantic()`.
 
     Parameters
     ----------
     source : str, os.PathLike, bytes or file object, optional
         A path, ``bytes`` or a file object (compressed or not).
-    format : str, optional
-        The format's name (`seis.io.formats()`); detected from the extension
-        and then the content when omitted.
+    file_format : str, optional
+        ``quakeml``, another of `formats()` or one of ObsPy's event formats
+        (``"NORDIC"``). By default the extension says it, else the content.
     text : str, optional
         Literal text to read instead of ``source``.
-    **options
-        The format's own keywords (see `seis.io`).
 
     Returns
     -------
@@ -164,8 +152,6 @@ def read_events(source=None, format=None, *, text=None, **options) -> EventTable
     FormatError
         If the format is unknown or cannot be detected, and ObsPy did not
         read the content either.
-    TypeError
-        For a keyword the format does not take.
 
     Examples
     --------
@@ -176,29 +162,24 @@ def read_events(source=None, format=None, *, text=None, **options) -> EventTable
     tables.origins
     ```
     """
-    return _read("events", "read_events", source, format, text, options)
+    return _read("events", source, file_format, text)
 
 
 def read_differential_times(
-    source=None, format=None, *, text=None, **options
+    source=None, file_format=None, *, text=None
 ) -> pd.DataFrame:
     """
     Read differential times as the table the relative relocation programs take.
-
-    The programs take it as ``differential_times``. Formats: ``csv`` and
-    ``parquet``.
 
     Parameters
     ----------
     source : str, os.PathLike, bytes or file object, optional
         A path, ``bytes`` or a file object (compressed or not).
-    format : str, optional
-        The format's name (`seis.io.formats()`); detected from the extension
-        and then the content when omitted.
+    file_format : str, optional
+        ``csv`` or ``parquet``. By default the extension says it, else the
+        content.
     text : str, optional
         Literal text to read instead of ``source``.
-    **options
-        The format's own keywords (see `seis.io`).
 
     Returns
     -------
@@ -211,76 +192,53 @@ def read_differential_times(
     ------
     FormatError
         If the format is unknown or cannot be detected.
-    TypeError
-        For a keyword the format does not take.
     """
-    return _read(
-        "differential_times", "read_differential_times", source, format, text, options
-    )
+    return _read("differential_times", source, file_format, text)
 
 
 def read_velocity_model(
-    source=None, format=None, *, text=None, **options
+    source=None,
+    file_format=None,
+    *,
+    text=None,
+    vp_vs_ratio: float | None = None,
+    s_source=None,
+    gradient_step: float | None = None,
 ) -> pd.DataFrame | Spool:
     """
     Read a 1D or 3D velocity model.
 
     A 1D model is a table of layers (`seis.core.velocity.layered_model()`), a
     3D model a `seis.Spool` of ``vp`` (and ``vs``) grids
-    (`seis.core.velocity.velocity_grid()`). Whether the model is 1D
-    or 3D depends on the file, never on a keyword. A conversion that loses
-    information happens only with the option that asks for it.
+    (`seis.core.velocity.velocity_grid()`): the file decides which.
 
-    Formats (``format=``, else detected from the extension and then the
-    content):
-
-    - ``csv``, ``parquet``: a table of layers (one row per layer, ``depth``
-      of its top in m, ``vp`` and ``vs`` in m/s, optionally ``density`` in
-      kg/m³, ``qp`` and ``qs``), 1D.
-    - ``netcdf``, ``zarr``: a 3D model, or the 1D model of an older file.
-    - ``hypoinverse.crh`` (``.crh``): the layers of one wave, 1D. Needs
-      ``vp_vs_ratio=`` (S velocities are P / ``vp_vs_ratio``) or ``s_source=`` (a CRH
-      file of the S layers: the model's layers are split at the tops of
-      both files); without either, ``ValueError``.
-    - ``hypoinverse.crt`` (``.crt``): a travel-time table, not a velocity
-      model: ``ValueError``.
-    - ``growclust.vzmodel``: GrowClust's ``depth vp vs`` points (km,
-      km/s), 1D. Options: ``datum`` (m above sea level from which the
-      file measures depths, default 0; GrowClust's is the mean elevation
-      of the listed stations with station list format 2), ``vp_vs_ratio``
-      (a Vs of 0 is Vp / factor, default 1.732) and ``gradient_step``
-      (gradients are cut into layers of at most this many m, default 250);
-      only with ``format="growclust.vzmodel"``.
-    - ``nonlinloc.layer``: the ``LAYER`` statements of a NonLinLoc control
-      file (or a file of them), 1D. Velocity gradients are refused unless
-      ``gradient_step=`` (m) is given, which cuts them into layers that
-      thin (each at its mean velocity); densities are dropped.
-    - ``nonlinloc.model``: NonLinLoc model grids ``<root>.P.mod`` and, when
-      present, ``<root>.S.mod`` (any model grid type, converted to m/s),
-      3D; ``source`` names either grid's ``.hdr``, ``.buf`` or root, or
-      ``<root>``.
-    - ``hypodd.inp``: the model of a hypoDD.inp file, 1D, with its first
-      layer top at 0 as `seis.locate.hypodd.io.read_inputs()` puts it; only
-      with ``format="hypodd.inp"``.
-    - ``taup.nd`` (``.nd``), ``taup.tvel`` (``.tvel``): TauP's model files,
-      1D. Their velocities are linear between points: gradients are refused
-      unless ``gradient_step=`` (m) is given, which cuts them into layers
-      that thin (each at its mean velocity); fluid layers (an ocean, a core)
-      are refused, and density and Q are dropped. `seis.taup` takes the
-      files themselves, whole.
+    ``csv`` and ``parquet`` hold a table of layers (``depth`` of the top in m,
+    ``vp`` and ``vs`` in m/s, optionally ``density`` in kg/m³, ``qp`` and
+    ``qs``), ``netcdf`` and ``zarr`` a 3D model. The files of the programs are
+    in the [io guide](../user-guide/io.qmd#choose-the-format).
 
     Parameters
     ----------
     source : str, os.PathLike, bytes or file object, optional
         A path, ``bytes`` or a file object (compressed or not). NonLinLoc
-        model grids need a path.
-    format : str, optional
-        The format's name (`seis.io.formats()`), one of those above;
-        detected from the extension and then the content when omitted.
+        model grids need a path: ``<root>``, or either grid's file or root.
+    file_format : str, optional
+        The format's name (`formats()`). By default the extension says it,
+        else the content.
     text : str, optional
         Literal text to read instead of ``source``.
-    **options
-        The format's own keywords, listed above (see `seis.io`).
+    vp_vs_ratio : float, optional
+        Gives the S velocities, P / ``vp_vs_ratio``, of a file that has none:
+        ``csv``, ``parquet``, ``hypoinverse.crh``, ``hash.velocity``, and
+        ``growclust.vzmodel`` where they are 0.
+    s_source : str, os.PathLike, bytes or file object, optional
+        The CRH file of the S layers, of a ``hypoinverse.crh`` in place of
+        ``vp_vs_ratio``. The model has the layer tops of both files.
+    gradient_step : float, optional
+        Cuts velocity gradients into layers of at most this thickness (m), each
+        at its mean velocity. Without it a file with gradients is refused:
+        ``growclust.vzmodel``, ``hash.velocity``, ``nonlinloc.layer``,
+        ``taup.nd`` and ``taup.tvel`` may have them.
 
     Returns
     -------
@@ -292,11 +250,10 @@ def read_velocity_model(
     FormatError
         If the format is unknown or cannot be detected.
     TypeError
-        For a keyword the format does not take.
+        If the format doesn't take an option that is given.
     ValueError
-        For a CRH file without ``vp_vs_ratio`` or ``s_source``, a CRT file,
-        NonLinLoc or TauP velocity gradients without ``gradient_step``, or
-        a TauP model with fluid layers.
+        For a file that needs ``vp_vs_ratio`` or ``gradient_step``, or that
+        holds no such model.
 
     Examples
     --------
@@ -306,145 +263,72 @@ def read_velocity_model(
     model = sio.read_velocity_model("model.csv")
     model_3d = sio.read_velocity_model("model.nc")
     p_only = sio.read_velocity_model("model.crh", vp_vs_ratio=1.78)
+    gradients = sio.read_velocity_model("model.tvel", gradient_step=250.0)
     ```
     """
-    return _read("velocity_model", "read_velocity_model", source, format, text, options)
+    return _read(
+        "velocity_model",
+        source,
+        file_format,
+        text,
+        vp_vs_ratio=vp_vs_ratio,
+        s_source=s_source,
+        gradient_step=gradient_step,
+    )
 
 
-@overload
-def as_velocity_model(
-    value: str | os.PathLike,
-    *,
-    program: str,
-    only_1d: str | None = None,
-    format: str | None = None,
-    **options,
-) -> pd.DataFrame | Spool: ...
-
-
-@overload
-def as_velocity_model[T](
-    value: T,
-    *,
-    program: str,
-    only_1d: str | None = None,
-    format: str | None = None,
-    **options,
-) -> T: ...
-
-
-def as_velocity_model(value, *, program, only_1d=None, format=None, **options):
+def as_velocity_model(value, *, program: str, only_1d: str | None = None, **options):
     """
-    The velocity model a program is given, read from a file if it is a path.
-
-    A path is read with `read_velocity_model()` and checked
-    (`seis.core.velocity.check_velocity_model()`); anything else is returned
-    as given (the same object, not copied: the program checks it).
-
-    Parameters
-    ----------
-    value : str, os.PathLike or object
-        The model: a path (``str`` or `os.PathLike`) of a model file, or
-        anything else, returned as given.
-    program : str
-        The program's name, used in messages.
-    only_1d : str, optional
-        For a program that supports 1D models only, what to do with a 3D
-        model instead: a 3D model raises ``ValueError("<program> supports 1D
-        velocity models only; <only_1d>")``
-        (`seis.core.velocity.require_1d()`). NonLinLoc model grids are then
-        not read at all.
-    format : str, optional
-        The file's format, as for `read_velocity_model()`; a path only.
-    **options
-        The format's own keywords, as for `read_velocity_model()`; a path
-        only.
-
-    Returns
-    -------
-    pandas.DataFrame, seis.Spool or object
-        The checked model read from a path, else ``value`` itself.
-
-    Raises
-    ------
-    TypeError
-        If ``format`` or ``options`` are given with a value that is not a
-        path, or the format does not take an option.
-    ValueError
-        If ``only_1d`` is given and the model is 3D, or the model read is
-        not valid.
-    FormatError
-        If the file's format is unknown or cannot be detected.
-
-    Examples
-    --------
-    >>> import seis.io as sio
-    >>> model = sio.as_velocity_model("model.csv", program="HypoDD")  # doctest: +SKIP
+    The velocity model a program is given: read (`read_velocity_model()`, which
+    takes the ``options``) and checked if it is a path, else the same object,
+    which the program checks. ``only_1d`` is for a program that takes layers
+    only and says what to do with a 3D model instead (`require_1d()`).
     """
-    if not is_path(value):
-        if format is not None or options:
-            raise TypeError(
-                "format= and reading options apply to a path, not to a "
-                f"{type(value).__name__}"
-            )
-        return value
-    src = _source(value, None)
-    if format is None:
-        fmt = _registry.detect(src, "velocity_model")
-    else:
-        fmt = _registry.resolve(format, "velocity_model", "read")
-    taken = fmt.read_options or ()
-    unknown = [k for k in options if k not in taken]
-    if unknown:
-        raise TypeError(
-            f"{src.name} is read as {fmt.name}, which takes no {unknown[0]}= "
-            f"(it takes {list(taken)})"
-        )
-    if only_1d is not None and fmt.name in THREE_D_ONLY:
-        raise ValueError(f"{program} supports 1D velocity models only; {only_1d}")
-    model = fmt.read(src, "velocity_model", **options)
+    path = is_path(value)
+    model = read_velocity_model(value, **options) if path else value
     if only_1d is not None:
         require_1d(model, program, only_1d)
-    return check_velocity_model(model)
+    return check_velocity_model(model) if path else model
 
 
-def read_grid(source, format=None, **options) -> Spool:
+def read_grid(source, file_format=None, *, phase: str | None = None) -> Spool:
     """
     Read a grid (`seis.core.grid`), a travel-time grid with its take-off angles.
 
-    Formats: ``nonlinloc.grid`` (``<root>.hdr`` and ``<root>.buf``, whose
-    values are memory-mapped), ``netcdf`` and ``zarr``.
+    Coordinates are in m (``depth`` below sea level) and values SI (the attr
+    ``data_units``: m/s for velocities, s for travel times). The values of
+    NonLinLoc's files are mapped from the disk, but for the grid types in km
+    (``VELOCITY``, ``SLOWNESS``, ``VEL2``, ``SLOW2``, ``DEPTH``, ``LENGTH``),
+    which are converted. One type is not SI: ``PROB_DENSITY`` holds densities
+    per km³.
 
     Parameters
     ----------
     source : str, os.PathLike, bytes or file object
         The file; for ``nonlinloc.grid``, either file or the root.
-    format : str, optional
-        The format's name (`seis.io.formats()`); detected from the extension
-        and then the content when omitted.
-    **options
-        The format's own keywords: ``mmap`` and ``phase`` for
-        ``nonlinloc.grid`` (see `seis.io.grid.read_grid()`).
+    file_format : str, optional
+        ``nonlinloc.grid`` (``<root>.hdr`` and ``<root>.buf``), ``netcdf`` or
+        ``zarr``. By default the extension says it, else the content.
+    phase : str, optional
+        The phase of the travel times of ``nonlinloc.grid``, for a file whose
+        name doesn't say it (``<model>.<phase>.<station>.time``).
 
     Returns
     -------
     seis.Spool
         The grids of the file: one, or a travel-time grid and its take-off
         angles, or the ``vp`` and ``vs`` of a model.
-        Coordinates are in m (``depth`` below sea level), and values are SI
-        (the attr ``data_units``: m/s for velocities, s for travel times). The
-        NonLinLoc grid types whose files are in km are converted (see
-        `seis.io.grid.read_grid()`). One type is not SI: NonLinLoc's
-        ``PROB_DENSITY`` files hold a density per km³, read as it is.
 
     Raises
     ------
     FormatError
         If the format is unknown or cannot be detected.
     TypeError
-        For a keyword the format does not take.
+        If ``phase`` is given for another format.
+    ValueError
+        If the file is not a grid of its format.
     """
-    return _read("grid", "read_grid", source, format, None, options)
+    return _read("grid", source, file_format, phase=phase)
 
 
 def detect_format(source=None, kind: str | None = None, *, text=None) -> str:
@@ -459,7 +343,8 @@ def detect_format(source=None, kind: str | None = None, *, text=None) -> str:
     source : str, os.PathLike, bytes or file object, optional
         A path, ``bytes`` or a file object (compressed or not).
     kind : str, optional
-        The kind to read (one of `seis.io.KINDS`); any kind when None.
+        What is read: ``stations``, ``events``, ``differential_times``,
+        ``velocity_model`` or ``grid``; any of them by default.
     text : str, optional
         Literal text to look at instead of ``source``.
 
@@ -473,7 +358,7 @@ def detect_format(source=None, kind: str | None = None, *, text=None) -> str:
     FormatError
         If no format, or several, are recognized.
     ValueError
-        If ``kind`` is not one of `seis.io.KINDS`.
+        If ``kind`` is none of these.
 
     Examples
     --------
@@ -491,12 +376,14 @@ def detect_format(source=None, kind: str | None = None, *, text=None) -> str:
 # ------------------------------------------------------------------ writers
 
 
-def write_stations(stations, path, format=None, **options) -> None:
+def write_stations(stations, path, file_format=None) -> None:
     """
     Write stations as a table, StationXML or an ObsPy inventory format.
 
-    The formats are ``csv``, ``parquet`` (the channel table) or
-    ``stationxml``, or an ObsPy inventory format by name.
+    StationXML of a table has its networks, stations and channels with their
+    coordinates and epochs, and what its columns ``azimuth`` and ``dip``
+    (degrees), ``sampling_rate`` (Hz) and ``site`` hold; of an inventory
+    everything it has.
 
     Parameters
     ----------
@@ -504,31 +391,26 @@ def write_stations(stations, path, format=None, **options) -> None:
         An ObsPy or seis Inventory, or a station or channel table.
     path : str, os.PathLike or file object
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
-        ``.xz`` or ``.zst`` suffix for text formats), or a binary file object
-        for text and Parquet formats; text is UTF-8 with ``\\n`` line endings
-        on every platform.
-    format : str, optional
-        The format's name; taken from the extension of ``path`` when omitted
-        (see `seis.io`).
-    **options
-        The format's own keywords (see `seis.io`).
+        ``.xz`` or ``.zst`` suffix for text formats), or a binary file object.
+    file_format : str, optional
+        ``csv``, ``parquet`` (both the channel table), ``stationxml`` or one of
+        ObsPy's inventory formats (``"STATIONTXT"``). By default the extension
+        of ``path`` says it.
 
     Raises
     ------
     FormatError
         If the format is unknown, does not write stations, or cannot be told
         from the extension of ``path``.
-    TypeError
-        For a keyword the format does not take.
+    ValueError
+        If the format cannot hold a value (StationXML a latitude of 91).
     """
-    _write("stations", "write_stations", stations, path, format, options)
+    _write("stations", stations, path, file_format)
 
 
-def write_events(catalog, path, format=None, **options) -> None:
+def write_events(catalog, path, file_format=None) -> None:
     """
     Write events as QuakeML or an ObsPy event format.
-
-    The formats are ``quakeml``, or an ObsPy event format by name.
 
     Parameters
     ----------
@@ -536,27 +418,21 @@ def write_events(catalog, path, format=None, **options) -> None:
         Event tables, an ObsPy or a pydantic catalog.
     path : str, os.PathLike or file object
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
-        ``.xz`` or ``.zst`` suffix for text formats), or a binary file object
-        for text and Parquet formats; text is UTF-8 with ``\\n`` line endings
-        on every platform.
-    format : str, optional
-        The format's name; taken from the extension of ``path`` when omitted
-        (see `seis.io`).
-    **options
-        The format's own keywords (see `seis.io`).
+        ``.xz`` or ``.zst`` suffix), or a binary file object.
+    file_format : str, optional
+        ``quakeml`` or one of ObsPy's event formats (``"NORDIC"``). By default
+        the extension of ``path`` says it.
 
     Raises
     ------
     FormatError
         If the format is unknown, does not write events, or cannot be told
         from the extension of ``path``.
-    TypeError
-        For a keyword the format does not take.
     """
-    _write("events", "write_events", catalog, path, format, options)
+    _write("events", catalog, path, file_format)
 
 
-def write_differential_times(differential_times, path, format=None, **options) -> None:
+def write_differential_times(differential_times, path, file_format=None) -> None:
     """
     Write differential times as ``csv`` or ``parquet``.
 
@@ -568,104 +444,76 @@ def write_differential_times(differential_times, path, format=None, **options) -
         provenance columns are written too, other columns are not.
     path : str, os.PathLike or file object
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
-        ``.xz`` or ``.zst`` suffix for text formats), or a binary file object
-        for text and Parquet formats; text is UTF-8 with ``\\n`` line endings
-        on every platform.
-    format : str, optional
-        The format's name; taken from the extension of ``path`` when omitted
-        (see `seis.io`).
-    **options
-        The format's own keywords (see `seis.io`).
+        ``.xz`` or ``.zst`` suffix for CSV), or a binary file object.
+    file_format : str, optional
+        ``csv`` or ``parquet``. By default the extension of ``path`` says it.
 
     Raises
     ------
     FormatError
-        If the format is unknown, does not write differential times, or cannot be told
-        from the extension of ``path``.
-    TypeError
-        For a keyword the format does not take.
+        If the format is unknown, does not write differential times, or cannot
+        be told from the extension of ``path``.
     """
-    _write(
-        "differential_times",
-        "write_differential_times",
-        differential_times,
-        path,
-        format,
-        options,
-    )
+    _write("differential_times", differential_times, path, file_format)
 
 
-def write_velocity_model(model, path, format=None, **options) -> None:
+def write_velocity_model(model, path, file_format=None) -> None:
     """
-    Write a 1D or 3D velocity model as a table, NetCDF or zarr.
-
-    A 1D model is written as ``csv`` or ``parquet``, a 3D model as ``netcdf``
-    or ``zarr`` (a new store: ``FileExistsError`` if ``path`` exists).
+    Write a 1D velocity model as a table, a 3D one as NetCDF or zarr.
 
     Parameters
     ----------
     model : pandas.DataFrame or seis.Spool
-        A velocity model that `seis.core.velocity.check_velocity_model()`
-        accepts.
+        A model of layers (`seis.core.velocity.layered_model()`) or of grids
+        (`seis.core.velocity.velocity_grid()`).
     path : str, os.PathLike or file object
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
-        ``.xz`` or ``.zst`` suffix for text formats), or a binary file object
-        for text and Parquet formats; text is UTF-8 with ``\\n`` line endings
-        on every platform.
-    format : str, optional
-        The format's name; taken from the extension of ``path`` when omitted
-        (see `seis.io`).
-    **options
-        The format's own keywords (see `seis.io`).
+        ``.xz`` or ``.zst`` suffix for CSV), or a binary file object for a
+        table.
+    file_format : str, optional
+        ``csv`` or ``parquet``, ``netcdf`` or ``zarr``. By default the extension
+        of ``path`` says it.
 
     Raises
     ------
     FormatError
-        If the format is unknown, does not write velocity models, or cannot be told
-        from the extension of ``path``.
-    TypeError
-        For a keyword the format does not take.
+        If the format is unknown, does not write velocity models, or cannot be
+        told from the extension of ``path``.
     FileExistsError
         If ``path`` exists and the format is ``zarr``.
     """
-    _write("velocity_model", "write_velocity_model", model, path, format, options)
+    _write("velocity_model", model, path, file_format)
 
 
-def write_grid(grid, path, format=None, **options) -> None:
+def write_grid(grid, path, file_format=None) -> None:
     """
     Write a grid as NonLinLoc grid files, NetCDF or zarr.
 
-    The formats are ``nonlinloc.grid`` (``<root>.hdr`` and ``<root>.buf``,
-    each replaced atomically), ``netcdf`` or ``zarr`` (a new store:
-    ``FileExistsError`` if ``path`` exists).
+    NonLinLoc's files get its units (`read_grid()`), NetCDF and zarr the values
+    as they are. A travel-time grid with its angles goes to a root ending in
+    ``.time`` and the ``.angle`` next to it.
 
     Parameters
     ----------
     grid : seis.Patch or seis.Spool
         A grid, or a spool of it, of a travel-time grid and its take-off
-        angles, or of a 3D model: coordinates in m and values in SI (see
-        `read_grid()`). NonLinLoc files get NonLinLoc's units
-        (`seis.io.grid.write_grid()`), NetCDF and zarr the values as they
-        are.
-    path : str, os.PathLike or file object
-        A path, written atomically (compressed by a ``.gz``, ``.bz2``,
-        ``.xz`` or ``.zst`` suffix for text formats), or a binary file object
-        for text and Parquet formats; text is UTF-8 with ``\\n`` line endings
-        on every platform.
-    format : str, optional
-        The format's name; taken from the extension of ``path`` when omitted
-        (see `seis.io`).
-    **options
-        The format's own keywords (see `seis.io`).
+        angles, or of a 3D model: coordinates in m and values in SI.
+    path : str or os.PathLike
+        Where to write, atomically; for ``nonlinloc.grid``, the root or either
+        file.
+    file_format : str, optional
+        ``nonlinloc.grid`` (``<root>.hdr`` and ``<root>.buf``), ``netcdf`` or
+        ``zarr``. By default the extension of ``path`` says it.
 
     Raises
     ------
     FormatError
         If the format is unknown, does not write grids, or cannot be told
         from the extension of ``path``.
-    TypeError
-        For a keyword the format does not take.
+    ValueError
+        If the format cannot hold the grids (one grid a file, or a projection
+        that NonLinLoc doesn't know).
     FileExistsError
         If ``path`` exists and the format is ``zarr``.
     """
-    _write("grid", "write_grid", grid, path, format, options)
+    _write("grid", grid, path, file_format)

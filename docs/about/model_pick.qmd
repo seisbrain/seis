@@ -23,9 +23,12 @@ seis ports SeisBench's inference to Rust (the crate `seis-ml`), from its `annota
 
 A weight's file is SeisBench's own, downloaded from its host (or its mirror) on first use and checked against the SHA-256 seis pins; the state dict is read from the same bytes that were checked. What else seis needs of a weight (inputs, outputs, defaults) is in seis, taken from SeisBench's metadata file, which seis does not download; the oracle tests check that the two agree. seis reads the state dict without PyTorch, in bounded steps: an uncompressed, little-endian zip archive of limited size and members, a small pickle whose opcodes are listed and checked before it is run (no extension codes, no object construction), and an unpickler that builds nothing but empty ordered dicts and arrays within a budget of bytes and refuses any other global. Reading a file runs no code from it. Windows run in parallel, one per thread; the result does not depend on the number of threads or on `batch_size`.
 
+**A SeisBench model object** is run by SeisBench and PyTorch: seis calls its `classify()` or `annotate()` and makes the same tables and spools of what they give. SeisBench filters, resamples and merges a stream in place, so it gets an ObsPy stream of its own with copies of the samples, once for each [instrument](#several-instruments), all of its waveforms at once. `import seis` imports neither SeisBench nor PyTorch.
+
 ## Validation
 
-- **Against SeisBench, every weight** (`pytest --oracle`, `tests/oracle_tests/test_ml.py`, with `seisbench==0.13.0` on CPU PyTorch 2.16): on a messy stream of six stations (records at 100, 200 and 40 Hz; float64, float32 and int32 counts with a DC offset; a gap and a masked gap, an overlap that repeats its samples, a component 0.4 samples late, a NaN, a vertical-only instrument and one with 1 and 2 components), the probabilities of seis and SeisBench agree to within 5e-5 for 25 of the 26 weights, with the same instruments, start times and lengths, and NaN where SeisBench has NaN. The exception is PhaseNet's `phasenet_sn`, which is ill-conditioned: on random windows PyTorch's own float32 result differs from its float64 one by 2e-4 and tract's by 4e-4, so its tolerance is 1e-3. Picks and detections, at the weights' thresholds and at 0.05, are the same rows: time, phase, instrument, start and end to the nanosecond, strength within the tolerance. Of the 1,638 rows over all weights, 3 differ (two of EQTransformer's `scedc`, one of `phasenet_sn`), each where SeisBench's probability lies within the tolerance of a trigger level at the sample that differs; the test checks every such row against SeisBench's probabilities. With every annotation keyword set, for EQTransformer and for the 50 Hz `diting` PhaseNet, seis gives what SeisBench gives for the same keywords in its own names and units. On windows (`model_characteristic_arrays`), the normalisation and network agree with SeisBench's to 5e-5, constant components and DC offsets included. Both engines warn about the same kinds of input.
+- **Against SeisBench, every weight** (`pytest --oracle`, `tests/oracle_tests/test_ml.py`, with `seisbench==0.13.0` on CPU PyTorch 2.16): on a messy stream of six stations (records at 100, 200 and 40 Hz; float64, float32 and int32 counts with a DC offset; a gap and a masked gap, an overlap that repeats its samples, a component 0.4 samples late, a NaN, a vertical-only instrument and one with 1 and 2 components), the probabilities of seis and SeisBench agree to within 5e-5 for 25 of the 26 weights, with the same instruments, start times and lengths, and NaN where SeisBench has NaN. The exception is PhaseNet's `phasenet_sn`, which is ill-conditioned: on random windows PyTorch's own float32 result differs from its float64 one by 2e-4 and tract's by 4e-4, so its tolerance is 1e-3. Picks and detections, at the weights' thresholds and at 0.05, are the same rows: time, phase, instrument, start and end to the nanosecond, probability within the tolerance. Of the 1,638 rows over all weights, 3 differ (two of EQTransformer's `scedc`, one of `phasenet_sn`), each where SeisBench's probability lies within the tolerance of a trigger level at the sample that differs; the test checks every such row against SeisBench's probabilities. With every annotation keyword set, for EQTransformer and for the 50 Hz `diting` PhaseNet, seis gives what SeisBench gives for the same keywords in its own names and units. On single windows, the normalisation and network agree with SeisBench's to 5e-5, constant components and DC offsets included. Both engines warn about the same kinds of input. A SeisBench object gives through seis what it gives by itself, to the bit.
+- **Against known arrivals**: on synthetic records of four events at ten stations (`seis.examples.make_source()` with 3 % noise) PhaseNet's `original` weights pick 39 of the 40 P and 39 of the 40 S arrivals at thresholds of 0.1, all within 0.2 s of the true times (about 0.08 s early on these pulses). Octo associates them into the four events.
 - **The pipeline** (`crates/seis-ml/tests/seisbench.rs`): 22 messy streams, annotated and classified by SeisBench itself with a stand-in network whose arithmetic is exact, so that the comparison is of everything but the network: annotations within 2e-6, picks exact.
 - **The networks** (`network::tests::templates_run_as_in_pytorch`): each template, filled with synthetic weights, against SeisBench's PyTorch model, within 5e-5; float32 sums run in another order in tract.
 - **The normalisation** is PyTorch's float32 arithmetic bit for bit, its float32 sum included, so that a constant window or a large DC offset normalises as in PyTorch.
@@ -35,7 +38,7 @@ A weight's file is SeisBench's own, downloaded from its host (or its mirror) on 
 | What | seis | SeisBench | Size |
 |---|---|---|---|
 | The length of a record that is resampled, where its rate is no whole multiple of the model's | The record is cut at its end to a whole number of samples at the model's rate: at 40 Hz to an even number, at 125 Hz to a multiple of 5. | It is resampled whole, with ObsPy's `Trace.resample`, which takes amplitude away where the new length is not whole. One sample more or less at the end then changes picks hours away. | None where the length is whole. For six hours at 40 Hz with an odd number of samples: probabilities by up to 0.22, 16 of 984 picks in one result and not in the other, others by up to 90 ms. At 125 Hz: 6 of 1,035 picks ([#114](https://github.com/seisbrain/seis/issues/114)). |
-| A clock that drifts | A rate less than 1e-4 off the model's, or within 1e-5 of a ratio of whole numbers to it, is taken as that rate: 99.99998 Hz, the rate of a day whose last sample is 17 ms late, as 100 Hz. All records of an instrument are annotated on the time that its clock counted, so that files that follow each other or share samples are one recording, and components stay together after a gap. The picks are then put back on the true time. | Each record is resampled by itself. | [Clocks that drift](#clocks-that-drift) |
+| A sampling rate that is nearly the model's (99.9999998 Hz, that of a file that rounds the interval) | Within 1e-4 it is taken as the model's, if the times stay within a sample of those recorded. A clock that drifts by a sample or more is an error. | Each record is resampled by itself. | [Clocks that drift](#clocks-that-drift) |
 | Recordings of more than 4 million samples | `model_pick` and `model_detection` annotate them in pieces. | They are annotated whole. | [Long recordings](#long-recordings) |
 | Channels that the model does not read (`LOG`, `LDO`) | Left out before anything else. | They are filtered and resampled too. One at 1 Hz stops EQTransformer, whose band-pass cannot be applied to it. | No picks from SeisBench |
 | Channels sampled at 2 Hz or less | Left out, with a warning that names them. | Resampled to 100 Hz, or an error from the filter. | [Low sampling rates](#low-rates) |
@@ -49,7 +52,7 @@ Other differences (typed errors where SeisBench fails, limits, the order of the 
 
 A station often records the same ground motion more than once under one location code: `HH*` at 100 Hz, `BH*` at 40 Hz, `LH*` at 1 Hz, an accelerometer `HN*`. SeisBench sees only the last letter of the code, so `LHZ` takes the place of `HHZ`. In 3 hours of synthetic records PhaseNet finds 515 picks in `HH*`, none with `LH*` beside it, and 435 with `VHZ`, of which 253 are among the 515.
 
-seis annotates each instrument by itself, never two in one window, as their gains and responses differ. What one of them recorded changes no pick of another, and `channel` says which instrument a pick is of (the attr `instrument` for probabilities). SeisBench's own model objects are given one instrument at a time too. A hydrophone (`HDH`), which some models for the sea floor read, goes with each instrument beside it.
+seis annotates each instrument by itself, never two in one window, as their gains and responses differ. What one of them recorded changes no pick of another, and `channel` says which instrument a pick is of (the attr `instrument` for probabilities). SeisBench's own model objects are given one instrument at a time too. A hydrophone (`HDH`) has the code of another instrument too. A model that reads one, as some for the sea floor do, needs it under the seismometer's code (`HHH`).
 
 ## Low sampling rates {#low-rates}
 
@@ -57,17 +60,21 @@ At 2 Hz the Nyquist frequency is the lower corner of EQTransformer's band-pass, 
 
 ## Clocks that drift
 
-SeisBench resamples a record at 99.9991 Hz, so its picks between 99.99 and 100.01 Hz differ from those of seis. Both ways were compared with an exact clock on the same synthetic ground motion, at 99.9991, 99.995 and 99.99 Hz (weights `original`, thresholds of 0.3). The records are 60 s (PhaseNet, some 470 picks in each comparison) and 70 s long (EQTransformer, some 340) and begin at the same instants:
+SeisBench resamples a record at 99.9991 Hz. seis takes one less than 1e-4 off the model's rate as at that rate. Both ways were compared with an exact clock on the same synthetic ground motion, at 99.9991, 99.995 and 99.99 Hz (weights `original`, thresholds of 0.3). The records are 60 s (PhaseNet, some 470 picks in each comparison) and 70 s long (EQTransformer, some 340) and begin at the same instants:
 
-| | Picks in one result only | 95 % of the probabilities within | Mean time of the picks |
-|---|---|---|---|
-| Taken as a clock that drifts, as in seis | PhaseNet 2 to 5, EQTransformer 0 to 6 | 0.045, 0.026 | 0.7 ms early to 0.4 ms late |
-| Resampled, as in SeisBench | 31 to 38, 9 to 14 | 0.24, 0.080 | 1.4 to 5.5 ms early |
-| For scale: an exact clock, half a sample later | 5 to 6, 4 to 7 | 0.052, 0.030 | 0.1 ms early to 0.8 ms late |
+| | Picks in one result only | 95 % of the probabilities within |
+|---|---|---|
+| Taken as 100 Hz, as in seis | PhaseNet 2 to 5, EQTransformer 0 to 6 | 0.045, 0.026 |
+| Resampled, as in SeisBench | 31 to 38, 9 to 14 | 0.24, 0.080 |
+| For scale: an exact clock, half a sample later | 5 to 6, 4 to 7 | 0.052, 0.030 |
 
 At 99.95 Hz resampling is the better way, so the limit is not wider.
 
-The clock of an instrument is taken from all of its records: at each time it runs at the rate of the longest record there, and in a gap at the last one. The drift is known from the rates only. Files that state 100 Hz and start by a clock that drifts are not joined, as in SeisBench's merge, once a start is more than 1 % of a sample off: `spool.chunk(time=None)` joins them, with one even step from the first sample to the last. `model_characteristic` gives an unbroken stretch one even step from its first to its last sample, so over files of several rates the samples between are off by the difference (1.7 ms for an hour of which one half is 1.9e-6 slower).
+A file states a sampling rate, and the times of its records show the rate of the clock. Where the two differ by a sample or more over a record, seis does not pick but asks for waveforms at one rate: `waveforms.resample(time=0.01)`.
+
+Otherwise the rate is the one that the file states, and one that a file rounds is taken as the ratio it stands for, where that moves no sample by as much as one: SAC keeps 120 Hz as 119.99999, and its picks are those of miniSEED. A rate that has no ratio of whole numbers up to 10,000 to the model's is resampled whole, as in SeisBench, which takes more memory: 3.2 GB and not 1.3 GB for a day of three channels at 120 Hz.
+
+Files that state 100 Hz and start by a clock that drifts are not joined, as in SeisBench's merge, once a start is more than 1 % of a sample off: `spool.chunk(time=None)` joins them, with one even step from the first sample to the last.
 
 ## Long recordings
 
@@ -98,7 +105,7 @@ EQTransformer's filter leaves rounding in the data (up to 1e-5 of the largest sa
 
 Records of one channel that overlap are compared on the samples they share: equal ones are joined, others left out, as in SeisBench.
 
-Pieces that are resampled start at whole numbers of samples at both rates: at 40.96 Hz at multiples of 512, at 99.98 Hz at multiples of 9,998. Where the rates have no ratio of whole numbers up to 10,000, a record is read and resampled whole, and kept while pieces need it. That is so for a recorder at another rate than the model's whose clock is off by more than 1e-5, such as 200.01 Hz, and takes 2.6 GB for 6 hours of three channels, and more the longer the record is.
+Pieces that are resampled start at whole numbers of samples at both rates: at 40.96 Hz at multiples of 512, at 99.98 Hz at multiples of 9,998. A record at more than 10,000 times the model's rate is read and resampled whole.
 
 A NaN takes away the picks of the pieces that hold it where a filter or a Fourier resampling is used. In a recording annotated whole it takes away all of them.
 

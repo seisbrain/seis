@@ -30,6 +30,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from obspy import Trace
+from seis._seis import source as _src
 from shared import requires_reference
 from source_helpers import dataset
 
@@ -119,18 +120,16 @@ def sourcespec_spectrum(x, first, smooth=0.2, n=N):
 
 def ours(x, signal_first, noise_first, smooth=0.2, n=N):
     t0, n0 = signal_first / RATE, noise_first / RATE
-    return source.spectra_arrays(
+    length = (n - 1) / RATE
+    return _src.spectra(
         [x],
-        [RATE],
-        [0],
-        [t0],
-        [t0 + (n - 1) / RATE],
-        [n0],
-        [n0 + (n - 1) / RATE],
-        [-1],
+        np.array([RATE]),
+        np.array([0]),
+        *(np.array([at]) for at in (t0, t0 + length, n0, n0 + length)),
+        np.array([-1]),
         freqmin=3 * RATE / n,
         freqmax=FMAX,
-        smooth_width=smooth,
+        spectral_smooth_width_decades=smooth,
     )
 
 
@@ -249,7 +248,7 @@ def test_fit_matches_sourcespec_tnc(event):
     c = 4 * np.pi * rho * v**3 / (free * rad)
     scale = coeff / c
     one = np.ones(1)
-    got = source.fit_spectra_arrays(
+    got = _src.fit_spectra(
         f,
         (spec.data_logspaced * scale)[None, :],
         (noise.data_logspaced * scale)[None, :],
@@ -261,7 +260,7 @@ def test_fit_matches_sourcespec_tnc(event):
         one * v,
         one * rho,
         one * v,
-        one * rad,
+        radiation=rad,
     )
     assert got["status"][0] == 0
     # Our optimum fits at least as well.
@@ -276,7 +275,7 @@ def test_fit_matches_sourcespec_tnc(event):
     assert got["fc"][0] == pytest.approx(want[1], rel=0.005)
     assert got["t_star"][0] == pytest.approx(want[2], abs=5e-4)
     errs = [e[0] for e in want_err]
-    assert got["mw_lower"][0] == pytest.approx(errs[0], rel=0.5)
+    assert got["mw_lower_uncertainty"][0] == pytest.approx(errs[0], rel=0.5)
 
 
 def test_energy_pieces_match_sourcespec():
@@ -295,39 +294,37 @@ def test_energy_pieces_match_sourcespec():
 @pytest.mark.parametrize("phase", ["P", "S"])
 def test_energy_matches_sourcespec(phase):
     """The radiated energy of a fit against SourceSpec's assembly
-    (`radiated_energy_and_apparent_stress`): its coefficient for a
-    station-specific radiation pattern and receiver medium, the P/S energy
-    ratio, noise subtraction, the band and the finite-bandwidth correction.
+    (`radiated_energy_and_apparent_stress`): its coefficient for a receiver
+    medium, with the average radiation pattern, the P/S energy ratio, noise
+    subtraction and the finite-bandwidth correction.
     The integral is the trapezoid on the common grid (PORTING difference
     11), evaluated here with SourceSpec's integrand."""
     er = ssp()["ssp_radiated_energy"]
-    f = np.geomspace(0.5, 40.0, 60)
+    f = np.geomspace(0.5, 20.0, 60)
     u = 1e-6 / (1 + (f / 6.0) ** 2) * np.exp(-np.pi * f * 0.02)
     un = 0.05 * u * (f / 10.0) ** 0.5
-    r, rho, v, rad = 2e4, 2400.0, 4500.0, 0.4
-    medium = (r, 4.0, 2600.0, 6000.0, 3500.0, rho, v, rad)
-    got = source.fit_spectra_arrays(
+    r, rho, v = 2e4, 2400.0, 4500.0
+    medium = (r, 4.0, 2600.0, 6000.0, 3500.0, rho, v)
+    got = _src.fit_spectra(
         f,
         u[None, :],
         un[None, :],
         np.ones((1, len(f))),
-        *[[x] for x in medium],
+        *[np.array([x]) for x in medium],
         phase=phase,
-        energy_freqmax=20.0,
     )
     assert got["status"][0] == 0
     t_star, fc = got["t_star"][0], got["fc"][0]
-    band = f <= 20.0
 
     def integral(x):
-        data = (2 * np.pi * f * r * x * np.exp(np.pi * t_star * f))[band]
-        return np.trapezoid(data**2, f[band])
+        data = 2 * np.pi * f * r * x * np.exp(np.pi * t_star * f)
+        return np.trapezoid(data**2, f)
 
     average = 0.52 if phase == "P" else 0.62
-    coeff = er._radiated_energy_coefficient(rho, v, 2.0, rad, average)
+    coeff = er._radiated_energy_coefficient(rho, v, 2.0, average, average)
     coeff *= 1 + 15.6 if phase == "P" else 1 + 1 / 15.6
     want = coeff * (integral(u) - integral(un))
-    want /= er._finite_bandwidth_correction(None, fc, f[band][-1])
+    want /= er._finite_bandwidth_correction(None, fc, f[-1])
     assert got["energy"][0] == pytest.approx(want, rel=1e-9)
 
 
@@ -340,7 +337,7 @@ def test_summary_statistics_match_sourcespec():
     errors = np.vstack([err, err * 1.5]).T
     for log in (False, True):
         mean, std = stats._avg_and_std(v, errors, logarithmic=log)
-        out = source.core._src.summarize(
+        out = _src.summarize(
             v, err, err * 1.5, np.array([0, 12], dtype=np.int64), logarithmic=log
         )
         assert out["value"][0] == pytest.approx(mean, rel=1e-12)

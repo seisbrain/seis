@@ -31,6 +31,11 @@ class Law(NamedTuple):
     b: float
 
     @property
+    def dimension(self):
+        """The number of independent samples in a window."""
+        return 2.0 * (self.a + self.b)
+
+    @property
     def commonest(self):
         """The statistic that noise has most often: the law is for larger ones."""
         return np.maximum((self.a - 0.5) / (self.a + self.b - 1.0), 1e-9)

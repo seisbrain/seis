@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 from obspy import Stream, Trace
 from pick_helpers import RATE, T0, onset_signal, station_stream, trace
+from seis._seis import pick as _pick
+from shared import Unreadable
 
 import seis
 import seis.pick as ap
@@ -19,7 +22,9 @@ from seis.warnings import (
     PickSkippedWarning,
 )
 
-PICK_COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"] + list(ap.EXTRA_COLUMNS)
+PICK_COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"]
+PICK_COLUMNS += ["strength", "end_time", "period"]
+TRIGGERS = [m for m in _pick.METHODS if m != "filterpicker"]
 
 
 def seconds(df: pd.DataFrame, column: str = "time") -> np.ndarray:
@@ -41,15 +46,13 @@ def check_table(df: pd.DataFrame, method: str):
 
 
 #: carl's function is in data units and its defaults (ObsPy's tutorial, for
-#: counts) too high and slow for unit noise. FilterPicker's function
-#: reaches S1 on single noise samples, which its picker's confirmation
-#: (not a plain trigger) rejects.
-THRESHOLDS = {"carl": dict(on=1.0, off=0.0, sta=0.5), "filterpicker": dict(on=20.0)}
+#: counts) too high and slow for unit noise.
+THRESHOLDS = {"carl": dict(on=1.0, off=0.0, sta=0.5)}
 
 
-@pytest.mark.parametrize("method", ap.METHODS)
+@pytest.mark.parametrize("method", TRIGGERS)
 def test_trigger_picks_the_p_onsets(stream, method):
-    df = ap.trigger(stream, method, **THRESHOLDS.get(method, {}))
+    df = ap.trigger(stream, method=method, **THRESHOLDS.get(method, {}))
     check_table(df, method)
     assert set(df["channel"]) == {"HHZ"} and set(df["phase_hint"]) == {"P"}
     for sta, truth in (("A", 25.0), ("B", 20.0)):
@@ -60,79 +63,52 @@ def test_trigger_picks_the_p_onsets(stream, method):
 
 
 def test_trigger_phases_rule_picks_horizontals_as_s(stream):
-    df = ap.trigger(stream, "recursive", phases={"z": "P", "N": "S", "E": "S"})
+    df = ap.trigger(stream, phases={"z": "P", "N": "S", "E": "S"})
     assert set(df["channel"]) == {"HHZ", "HHN", "HHE"}
     assert set(df.loc[df["channel"] != "HHZ", "phase_hint"]) == {"S"}
-    assert ap.trigger(stream, phases={}).empty
 
 
 def test_trigger_without_phase_hint(stream):
     """Components mapped to None or "" are picked with an empty hint."""
-    labelled = ap.trigger(stream, "recursive")
+    labelled = ap.trigger(stream)
     for rule in ({"Z": None}, {"Z": ""}):
-        df = ap.trigger(stream, "recursive", phases=rule)
+        df = ap.trigger(stream, phases=rule)
         assert set(df["phase_hint"]) == {""}
         pd.testing.assert_frame_equal(
             df.drop(columns=["phase_hint", "resource_id", "creation_time"]),
             labelled.drop(columns=["phase_hint", "resource_id", "creation_time"]),
         )
-    both = ap.trigger(stream, "recursive", phases={"Z": None, "N": "S"})
+    both = ap.trigger(stream, phases={"Z": None, "N": "S"})
     assert set(zip(both["channel"], both["phase_hint"], strict=True)) == {
         ("HHZ", ""),
         ("HHN", "S"),
     }
 
 
-def test_trigger_times_give_back_sample_indices(stream):
-    """The pick table's times are on the sample grid: rounding (time -
-    starttime) * sampling_rate gives the indices of trigger_onset_arrays."""
+def test_trigger_times_are_on_the_sample_grid(stream):
+    """A trigger is from the first sample at ``on`` or above to the last before
+    the function is below ``off``, and its strength the largest value there."""
     z = stream.select(channel="HHZ")
-    df = ap.trigger(z, "recursive", on=2.0, off=0.5)
-    cf = ap.characteristic(z, "recursive")
-    for tr, c in zip(z, cf, strict=True):
+    df = ap.trigger(z, on=2.0, off=0.5)
+    for tr, c in zip(z, ap.characteristic(z), strict=True):
+        cf, on, want = c.data[0], None, []
+        for k, value in enumerate([*cf, 0.0]):
+            if on is None and value >= 2.0:
+                on = k
+            elif on is not None and value < 0.5:
+                want.append((on, k - 1, cf[on:k].max()))
+                on = None
         rows = df[df["station"] == tr.stats.station]
-        start = pd.Timestamp(tr.stats.starttime.ns)
-        rate = tr.stats.sampling_rate
-        index = ((rows["time"] - start).dt.total_seconds() * rate).round()
-        end = ((rows["end_time"] - start).dt.total_seconds() * rate).round()
-        r = ap.trigger_onset_arrays(c.data, rate, on=2.0, off=0.5)
-        assert len(r["index"]) > 1
-        np.testing.assert_array_equal(index.astype(int), r["index"])
-        np.testing.assert_array_equal(end.astype(int), r["end_index"])
-        np.testing.assert_array_equal(rows["strength"], r["strength"])
+        index, end = (np.round(seconds(rows, c) * RATE) for c in ("time", "end_time"))
+        assert len(want) > 1
+        assert list(zip(index, end, rows["strength"], strict=True)) == want
 
 
-def test_trigger_onset_arrays_kinds_and_nan():
-    cf = np.array([0.0, 3.0, 4.0, 2.0, 0.5, np.nan, 5.0, np.nan, 5.0, 1.0])
-    r = ap.trigger_onset_arrays(cf, 1.0, on=3.0, off=1.0)
-    assert list(r) == ["trace", "index", "end_index", "strength"]
-    assert r["index"].tolist() == [1, 6, 8] and r["end_index"].tolist() == [3, 6, 9]
-    assert r["strength"].tolist() == [4.0, 5.0, 5.0]
-    assert all(r[k].dtype == np.int64 for k in ("trace", "index", "end_index"))
-    two = ap.trigger_onset_arrays(np.vstack([cf, cf[::-1]]), [1.0, 2.0], on=3, off=1)
-    seq = ap.trigger_onset_arrays([cf, cf[::-1]], 1.0, on=3, off=1)
-    assert two["trace"].tolist() == seq["trace"].tolist() == [0, 0, 0, 1, 1, 1]
-    np.testing.assert_array_equal(two["index"], seq["index"])
-    cut = ap.trigger_onset_arrays(cf, 2.0, on=3.0, off=1.0, max_length=0.5)
-    assert cut["end_index"].tolist() == [2, 6, 9]
-    gone = ap.trigger_onset_arrays(
-        cf, 2.0, on=3.0, off=1.0, max_length=0.5, delete_long=True
-    )
-    assert gone["index"].tolist() == [6, 8]  # 8-9 spans max_length, not more
-    empty = ap.trigger_onset_arrays(np.zeros(0), 1.0, on=1.0, off=0.5)
-    assert all(len(v) == 0 for v in empty.values())
-    with pytest.raises(ValueError, match="off"):
-        ap.trigger_onset_arrays(cf, 1.0, on=1.0, off=2.0)
-    with pytest.raises(TypeError, match="trigger_onset_arrays"):
-        ap.trigger_onset_arrays(cf, 1.0, on=1.0, off=0.5, **{"max_len": 3})
-
-
-def test_trigger_max_length_and_delete_long(stream):
+def test_trigger_max_length(stream):
     long = ap.trigger(stream, on=2.0, off=0.5)
     cut = ap.trigger(stream, on=2.0, off=0.5, max_length=0.3)
-    gone = ap.trigger(stream, on=2.0, off=0.5, max_length=0.3, delete_long=True)
     span = (cut["end_time"] - cut["time"]).dt.total_seconds()
-    assert span.max() <= 0.3 + 1e-9 and len(gone) < len(long) <= len(cut)
+    assert span.max() <= 0.3 + 1e-9 and len(long) <= len(cut)
 
 
 def test_filterpicker_picks_with_uncertainty_and_polarity(stream):
@@ -143,8 +119,9 @@ def test_filterpicker_picks_with_uncertainty_and_polarity(stream):
     assert (df["uncertainty"] > 0).all() and (df["period"] > 0).all()
     assert set(df["polarity"]) <= {"positive", "negative", "undecidable"}
     assert (df["onset"] == "").all()
-    legacy = ap.filterpicker(stream, legacy_filterpicker110=True, up_window=0.3)
-    assert len(legacy)
+    legacy = ap.legacy.filterpicker(stream, up_window=0.3)
+    assert list(legacy) == PICK_COLUMNS
+    assert not legacy["strength"].equals(ap.filterpicker(stream, up_window=0.3))
 
 
 def test_baer_one_pick_per_trace(stream):
@@ -166,14 +143,6 @@ def test_ar_aic_p_and_s(stream):
         assert rows.loc["S", "channel"] in {"HHN", "HHE"}
 
 
-@pytest.mark.parametrize("name", ["lta_p", "window_s"])
-def test_ar_aic_names_the_phase_first(stream, name):
-    """ObsPy's order of the words is refused with the keyword to use."""
-    new = "_".join(reversed(name.split("_")))
-    with pytest.raises(TypeError, match=f"'{name}': use {new}$"):
-        ap.ar_aic(stream, **{name: 1.0})
-
-
 def test_ar_aic_groups_and_skips():
     st = station_stream(2)
     for tr in st:
@@ -181,8 +150,8 @@ def test_ar_aic_groups_and_skips():
     st[1].stats.starttime += 0.5  # trimmed to the common span
     st += Stream([trace("HHZ", onset_signal(3), station="C")])  # no horizontals
     with pytest.warns(MissingWaveformWarning, match=r"1 station\(s\).*XX\.C\.\.HH\?"):
-        df = ap.ar_aic(st, s_pick=False)
-    assert df["phase_hint"].tolist() == ["P"] and df["station"].tolist() == ["A"]
+        df = ap.ar_aic(st)
+    assert set(df["phase_hint"]) == {"P", "S"} and set(df["station"]) == {"A"}
     rates = st[:3].copy()
     rates[1].stats.sampling_rate = 50.0
     with pytest.warns(MissingWaveformWarning, match="different sampling rates"):
@@ -218,14 +187,16 @@ def test_ar_aic_keeps_every_recording():
 
 def test_refine_moves_late_picks_to_the_onset(stream):
     picks = ap.trigger(stream, on=8.0, off=1.0)
-    refined = ap.refine(stream, picks, window=(1.0, 0.5))
+    refined = ap.refine(stream, picks, pre=1.0, post=0.5)
     assert (seconds(refined) <= seconds(picks)).all()
     for sta, truth in (("A", 25.0), ("B", 20.0)):
         t = seconds(refined[refined["station"] == sta]).min()
         assert t == pytest.approx(truth, abs=0.02)
     assert seconds(picks).min() >= 20.03  # the triggers were late
+    assert set(refined["method_id"]) == {"smi:local/seis/method/pick/refine"}
+    changed = ["time", "method_id"]
     pd.testing.assert_frame_equal(
-        refined.drop(columns="time"), picks.drop(columns="time")
+        refined.drop(columns=changed), picks.drop(columns=changed)
     )
 
 
@@ -237,11 +208,14 @@ def test_refine_without_trace_or_minimum(stream):
     with pytest.warns(PickSkippedWarning, match=r"2 pick\(s\)"):
         out = ap.refine(stream, lost)
     assert out.loc[0, "time"] == lost.loc[0, "time"]
+    refined = out["method_id"].str.endswith("/refine")
+    assert not refined[:2].any() and refined[2:].all()
     flat = Stream([trace("HHZ", np.ones(6000), station=s) for s in ("A", "B")])
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         same = ap.refine(flat, picks)
-    pd.testing.assert_series_equal(same["time"], picks["time"])
+    for column in ("time", "method_id"):  # (not moved: still a trigger's)
+        pd.testing.assert_series_equal(same[column], picks[column])
 
 
 def test_refine_finds_traces_as_polarity_does():
@@ -340,68 +314,61 @@ def test_several_channels_hold_a_pick(codes):
         assert out["p_up"].isna().tolist() == [True, False]
 
 
-def test_refine_arrays():
-    x = onset_signal(4)
-    # The wavelet is 0 at sample 3000 (a sine), so it starts at 3001.
-    assert ap.refine_arrays(x, RATE, [3040]).tolist() == [3001]
-    two = np.stack([x, x[::-1].copy()])
-    out = ap.refine_arrays(two, RATE, [3040, 2990], trace=[0, 1], window=(0.5, 0.5))
-    assert out[0] == 3001 and out[1] != -1
-    assert ap.refine_arrays(x, RATE, [-5]).tolist() == [-1]
+def test_refine_a_wavelet():
+    """The wavelet is 0 at sample 3000 (a sine), so it starts at 3001."""
+    record = trace("HHZ", onset_signal(4))
+    time = pd.Timestamp((T0 + 30.4).ns)
+    pick = pd.DataFrame({"network": ["XX"], "station": ["A"], "time": [time]})
+    pick["channel"] = "HHZ"
+    assert seconds(ap.refine(record, pick)).tolist() == [30.01]
+    assert seconds(ap.refine(record, pick, pre=0.5, post=0.5)).tolist() == [30.01]
+    for wrong in ({"pre": -1.0}, {"post": np.nan}):
+        with pytest.raises(ValueError, match=next(iter(wrong))):
+            ap.refine(record, pick, **wrong)
 
 
 def test_characteristic_kinds():
-    """A patch gives a patch, all else a spool; arrays go through
-    characteristic_arrays, in the form they come."""
+    """A patch gives a patch, all else a spool."""
     x = onset_signal(5, n=2000, at=1500)
     st = Stream([trace("HHZ", x), trace("HHN", x * 2)])
-    cf = ap.characteristic(st, "classic", sta=0.1, lta=1.0)
+    how = dict(method="classic", sta=0.1, lta=1.0)
+    cf = ap.characteristic(st, **how)
     assert isinstance(cf, seis.Spool) and len(cf) == 2
     assert cf[0].coords == seis.spool(st)[0].coords
-    (one,) = ap.characteristic(st[0], "classic", sta=0.1, lta=1.0)
+    (one,) = ap.characteristic(st[0], **how)
     assert one == cf[0]
-    patch = ap.characteristic(seis.spool(st)[0], "classic", sta=0.1, lta=1.0)
+    patch = ap.characteristic(seis.spool(st)[0], **how)
     assert isinstance(patch, seis.Patch) and patch == one
-    none = ap.characteristic(Stream(), "classic")
+    none = ap.characteristic(Stream(), method="classic")
     assert isinstance(none, seis.Spool) and len(none) == 0
-    arr = ap.characteristic_arrays(x, RATE, "classic", sta=0.1, lta=1.0)
-    np.testing.assert_array_equal(arr, cf[0].data[0])
-    both = ap.characteristic_arrays(np.stack([x, x]), [RATE, 50.0], "z")
-    assert both.shape == (2, 2000) and not np.array_equal(both[0], both[1])
-    many = ap.characteristic_arrays([x, x[:10]], RATE, "recursive")
-    assert isinstance(many, list) and [len(c) for c in many] == [2000, 10]
-    assert ap.characteristic_arrays(np.empty((0, 5)), RATE).shape == (0, 5)
-    assert ap.characteristic_arrays(np.empty((3, 0)), RATE).shape == (3, 0)
-    # the function of an array chains into trigger_onset_arrays
-    r = ap.trigger_onset_arrays(arr, RATE, on=3.0, off=1.0)
-    assert len(r["index"]) and np.all(r["index"] >= 1400)
+    want = _pick.characteristic([x], np.array([RATE]), **how)[0]
+    np.testing.assert_array_equal(cf[0].data[0], want)
 
 
-def test_characteristic_errors():
-    x = np.zeros(100)
-    for data in (x, [x], None, 5):
-        with pytest.raises(TypeError, match="characteristic_arrays"):
-            ap.characteristic(data)
-    # the former array call names its replacement
-    with pytest.raises(TypeError, match="use characteristic_arrays"):
-        ap.characteristic(x, "classic", sampling_rate=RATE)
-    # windows are checked at the rate of a trace, an empty one too
-    with pytest.raises(ValueError, match="sta"):
-        ap.characteristic(trace("HHZ", np.zeros(0)), "classic", sta=-2.0)
-    with pytest.raises(TypeError, match="sampling_rate"):
-        ap.characteristic(Stream(), sampling_rate=1.0)
-    with pytest.raises(ValueError, match="1-D or 2-D"):
-        ap.characteristic_arrays(np.zeros((2, 2, 2)), 1.0)
+@pytest.mark.parametrize("function", [ap.characteristic, ap.trigger, ap.model_pick])
+def test_an_array_makes_a_patch_first(function):
+    for data in (np.zeros(100), np.zeros((2, 100)), [np.zeros(100)]):
+        with pytest.raises(TypeError, match=r"from_timeseries\(\) makes a patch"):
+            function(data)
+
+
+@pytest.mark.parametrize("function", [ap.characteristic, ap.trigger])
+def test_an_option_of_another_method(function):
+    """An error that names those of the method, before anything is read."""
+    with pytest.raises(ValueError, match='method "z" has no option "lta"; it has sta'):
+        function(Unreadable(), method="z", lta=3.0)
     with pytest.raises(ValueError, match="unknown method"):
-        ap.characteristic_arrays(x, 1.0, "nope")
-    with pytest.raises(TypeError, match="argument 'lta': method 'z' takes"):
-        ap.characteristic_arrays(x, 1.0, "z", lta=3.0)
-    with pytest.raises(TypeError, match="argument 'lta': method 'z' takes"):
-        ap.characteristic(Stream(), "z", lta=3.0)
-    with pytest.raises(
-        TypeError, match="baer\\(\\) got an unexpected keyword argument 'bogus'"
-    ):
-        ap.baer(Stream(), bogus=1)
+        function(Unreadable(), method="nope")
+    with pytest.raises(ValueError, match="sta"):
+        function(trace("HHZ", np.zeros(100)), sta=-2.0)
+
+
+def test_filterpicker_has_its_own_function():
+    """Its triggers need its confirmation, so it is no method of trigger()."""
+    with pytest.raises(ValueError, match="unknown method"):
+        ap.trigger(Unreadable(), method="filterpicker")
+    with pytest.raises(ValueError, match='has no option "sta"; it has filter_window'):
+        ap.characteristic(Unreadable(), method="filterpicker", sta=1.0)
 
 
 def test_gaps_split_traces():
@@ -430,8 +397,9 @@ def test_characteristic_splits_at_gaps(kind):
     starts = [round((part.stats.starttime - T0) * RATE) for part in out]
     assert starts == [3, 1100] and [len(part) for part in out] == [997, 4900]
     for part, at in zip(out, starts, strict=True):
-        want = ap.characteristic_arrays(x[at : at + len(part)], RATE, sta=0.1, lta=1.0)
-        np.testing.assert_array_equal(part.data, want)
+        alone = trace("HHZ", x[at : at + len(part)])
+        (want,) = ap.characteristic(alone, sta=0.1, lta=1.0)
+        np.testing.assert_array_equal(part.data, want.data[0])
     # a fully masked trace gives none, one without masked samples one patch
     blank = trace("HHZ", np.ma.masked_all(len(x)))
     assert len(ap.characteristic(blank)) == 0
@@ -449,48 +417,40 @@ def test_characteristic_splits_at_gaps(kind):
         np.testing.assert_array_equal(part.data, other.data)
 
 
-def test_empty_inputs():
-    for f in (ap.trigger, ap.filterpicker, ap.baer, ap.ar_aic):
-        df = f(Stream())
-        assert list(df.columns) == PICK_COLUMNS and df.empty
-    assert list(ap.empty_picks().columns) == PICK_COLUMNS
-    picks = ap.empty_picks()
-    assert ap.refine(Stream(), picks).empty
+PICKERS = [ap.trigger, ap.filterpicker, ap.baer, ap.ar_aic, ap.legacy.filterpicker]
 
 
-def test_array_forms():
-    x = onset_signal(7)
-    trig = ap.trigger_arrays([x, x], RATE, "carl", on=1.0, off=0.0)
-    assert set(trig["trace"]) == {0, 1}
-    fp = ap.filterpicker_arrays(x, RATE)
-    assert list(fp) == [
-        "trace",
-        "index",
-        "trigger",
-        "uncertainty",
-        "polarity",
-        "strength",
-        "band",
-        "period",
-    ]
-    # The last sample before the wavelet (0 at 3000, a sine) starts.
-    assert (fp["index"] == 3000).any()
-    assert ap.baer_arrays(x, RATE)["index"].tolist() == [3001]
-    z, n, e = station_stream(8)
-    ar = ap.ar_aic_arrays(z.data, n.data, e.data, RATE, legacy_obspy=True)
-    assert list(ar) == ["p", "s", "s_component"]
-    baer = ap.baer_arrays(x, RATE)
-    assert list(baer) == ["trace", "index", "polarity", "quality", "amplitude_ratio"]
-    assert list(trig) == ["trace", "index", "end_index", "strength"]
-    # Dicts of the binding's own arrays, moved into numpy without a copy.
-    for out in (trig, fp, baer, ar):
-        assert type(out) is dict
-        assert all(not a.flags.owndata and a.base is not None for a in out.values())
+@pytest.mark.parametrize("function", PICKERS)
+def test_nothing_to_pick(function):
+    """No channel of the components to pick is an error, no onset an empty table."""
+    with pytest.raises(ValueError, match="have none of component"):
+        function(Stream())
+    quiet = Stream([trace(f"HH{c}", np.ones(6000)) for c in "ZNE"])
+    df = function(quiet)
+    assert list(df.columns) == PICK_COLUMNS and df.empty
+    assert ap.refine(quiet, df).empty
+    assert ap.polarity(quiet, df).empty
 
 
-def test_defaults_are_read_only_and_complete():
-    with pytest.raises(TypeError):
-        ap.DEFAULTS["baer"]["min_up"] = 1.0  # ty: ignore[invalid-assignment]
-    assert ap.DEFAULTS["phases"] == {"Z": "P"}
-    for m in ap.METHODS:
-        assert {"on", "off"} <= set(ap.DEFAULTS[m])
+def test_no_channel_of_the_component(stream):
+    with pytest.raises(ValueError, match="none of component X"):
+        ap.trigger(stream, phases={"X": "P"})
+    match = r"""^phases: must be a dict such as {"Z": "P".*got \['Z', 'N'\]"""
+    with pytest.raises(TypeError, match=match):
+        ap.filterpicker(stream, phases=["Z", "N"])
+    with pytest.raises(ValueError, match=r"sta: must be shorter than lta \(0.5 s\)"):
+        ap.trigger(stream, sta=10, lta=0.5)
+    with pytest.raises(ValueError, match="none of component Z"):
+        ap.filterpicker(stream.select(channel="HHN"))
+
+
+def test_the_guide_has_every_option_of_a_method():
+    """In its tables, with the defaults of the methods, which are not in the
+    signatures."""
+    guide = Path(__file__).parents[2] / "docs" / "user_guide" / "pick.qmd"
+    text = guide.read_text(encoding="utf-8")
+    for methods in (_pick.METHODS, _pick.POLARITY_METHODS):
+        for method, options in methods.items():
+            row = next(x for x in text.splitlines() if f"| `{method}` |" in x)
+            for name, value in options.items():
+                assert f"`{name}` {value:g}".replace("-", "−") in row, (method, name)

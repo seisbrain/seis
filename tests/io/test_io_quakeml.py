@@ -27,7 +27,7 @@ from seis._seis import quakeml as _q
 
 import seis.io as sio
 from seis import core
-from seis.core import to_obspy, to_tables
+from seis.core import to_catalog, to_tables
 from seis.io import quakeml
 from seis.warnings import AdjustedWarning
 
@@ -136,16 +136,16 @@ class TestObsPyFiles:
     def test_tables_without_objects(self, path):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            direct = sio.read_events(path, format="quakeml")
+            direct = sio.read_events(path, file_format="quakeml")
             via = to_tables(quakeml.read_quakeml(path))
         tables_equal(direct, via)
 
 
 def assert_writes_as_obspy(obj) -> None:
     """Event tables, or a pydantic catalog or event, written without ObsPy
-    objects: the file ObsPy writes of `seis.core.to_obspy()` of it, with the
+    objects: the file ObsPy writes of `seis.core.to_catalog()` of it, with the
     warnings of writing that."""
-    cat = to_obspy(obj)
+    cat = to_catalog(obj)
     if isinstance(cat, obspy.core.event.Event):
         cat = obspy.Catalog([cat])
     with warnings.catch_warnings(record=True) as ours_w:
@@ -167,7 +167,7 @@ class TestTablesAndPydantic:
     def test_obspy_files(self, path):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            tables = sio.read_events(path, format="quakeml")
+            tables = sio.read_events(path, file_format="quakeml")
         assert_writes_as_obspy(tables)
         cat = core.to_pydantic(tables)
         assert_writes_as_obspy(cat)
@@ -179,7 +179,7 @@ class TestTablesAndPydantic:
         assert_writes_as_obspy(cat)
         tables = to_tables(cat)
         assert_writes_as_obspy(tables)
-        assert_writes_as_obspy(to_obspy(tables))
+        assert_writes_as_obspy(to_catalog(tables))
         # ObsPy reads back all of it but what QuakeML has no place for: a
         # seed_string, fractions in the errors of whole numbers.
         with warnings.catch_warnings():
@@ -231,7 +231,7 @@ class TestTablesAndPydantic:
             '<event publicID="e"><focalMechanism publicID="f"><momentTensor/>'
             "<nodalPlanes/></focalMechanism></event>"
         ).encode()
-        tables = sio.read_events(data, format="quakeml")
+        tables = sio.read_events(data, file_format="quakeml")
         assert tables.focal_mechanisms["moment_tensor"].tolist() == [()]
         assert b"momentTensor" not in quakeml.quakeml_bytes(tables)
         via = to_tables(quakeml.read_quakeml(data))
@@ -285,14 +285,14 @@ def test_fuzz_ids_as_obspy(text):
 
 
 def test_round_trips_with_obspy(tmp_path, synthetic):
-    cat = to_obspy(synthetic.catalog)
+    cat = to_catalog(synthetic.catalog)
     path = tmp_path / "c.xml"
-    quakeml.write_quakeml(cat, path)
+    sio.write_events(cat, path)
     assert path.read_bytes() == obspy_text(cat)
     back = obspy.read_events(path)
     assert differences(back, quakeml.read_quakeml(path)) == []
     tables = sio.read_events(path)
-    quakeml.write_quakeml(tables, tmp_path / "t.xml.gz")
+    sio.write_events(tables, tmp_path / "t.xml.gz")
     tables_equal(sio.read_events(tmp_path / "t.xml.gz"), tables)
 
 
@@ -305,8 +305,6 @@ def test_sources():
             assert differences(quakeml.read_quakeml(source), base) == []
     with pytest.warns(AdjustedWarning):
         assert differences(quakeml.read_quakeml(text=data.decode()), base) == []
-    with pytest.raises(TypeError):
-        sio.read_events(data, format="quakeml", bogus=1)
 
 
 def test_values_the_format_does_not_allow():
@@ -345,7 +343,7 @@ def test_documents_left_to_obspy():
         text.replace("?>", "?><!DOCTYPE q:quakeml>", 1).encode(),
     ):
         assert_reads_as_obspy(data)
-        tables = sio.read_events(data, format="quakeml")
+        tables = sio.read_events(data, file_format="quakeml")
         assert tables.events["event_id"].tolist() == ["smi:e"]
 
 
@@ -408,11 +406,11 @@ def test_reads_as_obspy_in_odd_cases(events):
     except ValueError:
         with pytest.raises(ValueError), warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            sio.read_events(data, format="quakeml")
+            sio.read_events(data, file_format="quakeml")
         return
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        tables_equal(sio.read_events(data, format="quakeml"), via)
+        tables_equal(sio.read_events(data, file_format="quakeml"), via)
 
 
 def test_tables_of_unusual_catalogs():
@@ -449,7 +447,7 @@ def test_tables_of_unusual_catalogs():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         via = to_tables(quakeml.read_quakeml(data))
-        direct = sio.read_events(data, format="quakeml")
+        direct = sio.read_events(data, file_format="quakeml")
     tables_equal(direct, via)
     assert direct.events["event_id"].tolist() == ["e", "e#2"]
     # Detected by content.
@@ -731,7 +729,7 @@ def test_references_stay_in_their_event(route):
     def read():
         if route == "catalog":
             return quakeml.read_quakeml(_two_events())
-        return core.to_catalog(sio.read_events(_two_events(), format="quakeml"))
+        return core.to_catalog(sio.read_events(_two_events(), file_format="quakeml"))
 
     first, second = read(), read()
     for cat in (first, second):
@@ -744,7 +742,7 @@ def test_references_stay_in_their_event(route):
 
 def test_writes_events(tmp_path):
     cat = quakeml.read_quakeml(DATA / "quakeml_1.2_origin.xml")
-    sio.write_events(cat[0], tmp_path / "one.xml", format="quakeml")
+    sio.write_events(cat[0], tmp_path / "one.xml", file_format="quakeml")
     assert len(quakeml.read_quakeml(tmp_path / "one.xml")) == 1
 
 
@@ -820,7 +818,7 @@ def test_tables_keep_nested_own_fields():
         "<s:quality><s:a>1</s:a></s:quality></focalMechanism></event>"
     ).encode()
     via = to_tables(quakeml.read_quakeml(data)).focal_mechanisms
-    direct = sio.read_events(data, format="quakeml").focal_mechanisms
+    direct = sio.read_events(data, file_format="quakeml").focal_mechanisms
     # (A text column: the text of a dict, or of ObsPy's AttribDict.)
     item = {"a": {"value": "1", "namespace": ns}}
     assert direct.pop("quality").tolist() == [str(item)]

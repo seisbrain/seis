@@ -4,9 +4,8 @@
 //! Each function takes the magnitudes, and declustering also the times and
 //! places of the events (1-D float64), read as views without a copy.
 //! Parameters are keyword arguments (``**params``); those left ``None`` take
-//! the Rust defaults. ``DEFAULTS`` has a section for each function, with the
-//! parameters it reads, and for ``completeness_magnitude`` one for each
-//! method; a function ignores the others. ``check_params`` checks those of
+//! the Rust defaults, which ``B_VALUE_DEFAULTS`` and the like have for each
+//! function of ``seis.catalog``. ``check_params`` checks those of
 //! the statistics without data, and ``check_decluster_params`` those of
 //! declustering. The work does not hold the GIL. It is serial except in
 //! ``decluster_nearest_neighbors``. Outputs are floats, ints and Rust
@@ -39,7 +38,7 @@ settings! { Params {
 } }
 
 settings! { DeclusterParams {
-    tau_min, tau_max, p, xk, radius_factor, fractal_dimension, b_value, threshold,
+    taumin, taumax, p1, xk, rfact, fractal_dimension, b_value, threshold,
 } }
 
 settings! { EtasParams {
@@ -53,7 +52,7 @@ settings! { Model {
 settings! { SimulationParams { max_magnitude, seed } }
 
 settings! { PlanesParams {
-    max_time_difference, min_events, min_planarity, n_trials, seed,
+    max_time_separation, min_events, min_planarity, n_trials, seed,
     confidence_level,
 } }
 
@@ -62,22 +61,21 @@ settings! { FaultsParams {
     confidence_level, as_original,
 } }
 
-/// The parameters of each section of ``DEFAULTS``.
-const SECTIONS: &[(&str, &[&str])] = &[
-    ("maximum_curvature", &["magnitude_bin", "correction"]),
-    ("goodness_of_fit", &["magnitude_bin", "min_goodness"]),
-    ("b_value_stability", &["magnitude_bin", "stability_range"]),
-    ("b_value", &["magnitude_bin"]),
-    ("b_positive", &["magnitude_bin", "min_difference"]),
+/// The parameters that a function of ``seis.catalog`` reads of those it shares
+/// with others, by the name of its defaults.
+const DEFAULTS: &[(&str, &[&str])] = &[
     (
-        "decluster_links",
-        &["tau_min", "tau_max", "p", "xk", "radius_factor"],
+        "COMPLETENESS_MAGNITUDE_DEFAULTS",
+        &[
+            "magnitude_bin",
+            "correction",
+            "min_goodness",
+            "stability_range",
+        ],
     ),
-    (
-        "decluster_nearest_neighbors",
-        &["fractal_dimension", "b_value", "threshold"],
-    ),
-    ("fit_etas", &["magnitude_bin"]),
+    ("B_VALUE_DEFAULTS", &["magnitude_bin"]),
+    ("B_POSITIVE_DEFAULTS", &["magnitude_bin", "min_difference"]),
+    ("FIT_ETAS_DEFAULTS", &["magnitude_bin"]),
 ];
 
 const COMPLETENESS_METHODS: &[(&str, Method)] = &[
@@ -495,7 +493,7 @@ fn on_events<'py, T: Send>(
 /// The plane at each event through those up to ``max_separation`` (m) from it.
 ///
 /// ``events`` is a dict of columns (float64): ``time`` (s, read with a
-/// ``max_time_difference`` only), ``latitude``, ``longitude``, ``depth`` (m)
+/// ``max_time_separation`` only), ``latitude``, ``longitude``, ``depth`` (m)
 /// and one standard deviation of the location: the semi-axes ``major_error``
 /// and ``minor_error`` (m) of the epicentre's ellipse, the ``error_azimuth``
 /// (degrees) of the major one, and ``depth_error`` (m). Returns a dict of
@@ -571,30 +569,24 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; event_planes, check_planes_params, fault_planes, check_faults_params);
     functions!(m; fit_etas, simulate_etas);
     let all = dump(m.py(), &Params::default())?;
-    all.update(dump(m.py(), &DeclusterParams::default())?.as_mapping())?;
-    let defaults = PyDict::new(m.py());
-    for (section, names) in SECTIONS {
+    for (function, names) in DEFAULTS {
         let values = PyDict::new(m.py());
         for name in *names {
             values.set_item(name, all.as_any().get_item(name)?)?;
         }
-        defaults.set_item(section, values)?;
+        m.add(*function, values)?;
     }
-    let planes = dump(m.py(), &PlanesParams::default())?;
-    defaults.set_item("event_planes", planes)?;
+    let decluster = dump(m.py(), &DeclusterParams::default())?;
+    m.add("DECLUSTER_DEFAULTS", decluster)?;
+    m.add(
+        "EVENT_PLANES_DEFAULTS",
+        dump(m.py(), &PlanesParams::default())?,
+    )?;
     let faults = dump(m.py(), &FaultsParams::default())?;
     faults.del_item("as_original")?;
-    defaults.set_item("fault_planes", faults)?;
+    m.add("FAULT_PLANES_DEFAULTS", faults)?;
     let simulation = dump(m.py(), &SimulationParams::default())?;
-    defaults.set_item("simulate_etas", simulation)?;
+    m.add("SIMULATE_ETAS_DEFAULTS", simulation)?;
     m.add("ETAS_PARAMETERS", <Model as Settings>::NAMES.to_vec())?;
-    m.add("DEFAULTS", defaults)?;
-    // The largest inputs of a call (``seis.catalog.LIMITS``).
-    let limits = PyDict::new(m.py());
-    limits.set_item("max_trials", planes::MAX_TRIALS)?;
-    limits.set_item("max_simulated_events", etas::MAX_EVENTS)?;
-    m.add("LIMITS", limits)?;
-    let methods: Vec<&str> = COMPLETENESS_METHODS.iter().map(|(name, _)| *name).collect();
-    m.add("COMPLETENESS_METHODS", methods)?;
     Ok(())
 }

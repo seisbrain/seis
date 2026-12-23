@@ -117,7 +117,7 @@ def first_arrival(
     Notes
     -----
     Depths are on the model's depth axis (m below sea level); a receiver
-    at elevation $e_r$ (`seis.core.stations.receiver_elevation()`) is at
+    at elevation $e_r$ (that of its channel less the burial depth) is at
     ``receiver_depth`` $= -e_r$. The layers between receiver and source,
     cut at the two depths, have thicknesses $h_j$ (m) and velocities $v_j$
     (m/s). The direct wave's ray parameter $p$ (s/m) is found by bisection

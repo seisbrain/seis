@@ -178,7 +178,7 @@ fn check(case: &Case, name: &str) {
         xleng: Some(case.xleng.unwrap_or(xleng_original)),
         top_boundary: case.top,
         legacy_hspec96: true,
-        reduction_velocity: Some(case.vred),
+        vred: Some(case.vred),
         lead: Some(-case.tshift),
         ..Params::default()
     };

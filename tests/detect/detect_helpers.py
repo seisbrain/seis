@@ -12,10 +12,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from scipy import signal
+from seis._seis import xcorr as _xcorr
 
 import seis
 from seis import detect, examples
 from seis.core.select import phase_picks
+from seis.detect import _threshold
 
 RATE = 40.0
 DAY = round(86400 * RATE)
@@ -81,14 +83,30 @@ def noise_records(rng, kind: str, stations, days: int = 1, first: int = 0):
     )
 
 
+def make(catalog, waveforms, noise=None, **options) -> detect.Detectors:
+    """Detectors of the window above, with the thresholds of theory if no noise is
+    given."""
+    return detect.make_detectors(catalog, waveforms, noise, **(WINDOW | options))
+
+
+def thresholds(detectors, noise=None, rate: float = 1.0) -> detect.Detectors:
+    """The same detectors with the thresholds of other noise, or another rate."""
+    return _threshold.with_thresholds(detectors, noise, rate)
+
+
+def statistic(record, basis) -> np.ndarray:
+    """The statistic of one detector with the window at each sample."""
+    record, ends = np.atleast_2d(record), np.array([0, len(basis)])
+    return _xcorr.subspace_statistic(record, basis, ends)[0]
+
+
 @functools.cache
 def swarm(**options) -> tuple:
     """A swarm, its records in the band of the detectors, and these with their
     thresholds."""
     ex = examples.make_swarm(**options)
     records = filtered(ex.waveforms)
-    detectors = detect.make_detectors(ex.catalog, records, **WINDOW)
-    return ex, records, detect.set_thresholds(detectors, records)
+    return ex, records, make(ex.catalog, records, records)
 
 
 def arrivals(ex) -> pd.DataFrame:

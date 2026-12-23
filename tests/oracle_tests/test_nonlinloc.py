@@ -30,7 +30,7 @@ from shared import (
 
 from seis import Spool
 from seis.core import grid as G
-from seis.core import to_obspy
+from seis.core import to_catalog
 from seis.locate import nonlinloc as nll
 from seis.test.reference.nonlinloc import locate as reference_locate
 
@@ -552,7 +552,7 @@ def test_both_apply_the_same_uncertainty_rule(tmp_path):
     from seis.locate.nonlinloc._catalog import collect
 
     ds = make_synthetic(n_events=2, seed=11)
-    cat = to_obspy(ds.catalog)
+    cat = to_catalog(ds.catalog)
     rules = [
         QuantityError(lower_uncertainty=0.1),
         QuantityError(upper_uncertainty=0.2),
@@ -644,7 +644,7 @@ def test_both_locate_an_event_with_an_unreadable_origin(tmp_path):
     from seis.locate.nonlinloc._catalog import collect
 
     ds = make_synthetic(n_events=2, seed=11)
-    cat = to_obspy(ds.catalog)
+    cat = to_catalog(ds.catalog)
     given = cat[0].preferred_origin()
     # where the event is, so the oracle's grid keeps its size
     old = Origin(

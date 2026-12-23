@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import functools
-import inspect
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -14,9 +12,9 @@ import seis.io as sio
 from seis._seis import hypoinverse as _hyp
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._params import Defaults, check_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.stations import StationsLike
-from seis.core.velocity import _check_metres, is_layered, require_1d
+from seis.core.velocity import _check_metres, _with_vs, is_layered, require_1d
 from seis.locate.hypoinverse import _catalog
 from seis.warnings import PickSkippedWarning
 
@@ -51,38 +49,22 @@ says what each one does.
 """
 
 
-def names_settings[**P, R](function: Callable[P, R]) -> Callable[P, R]:
-    """``function``, whose error for a setting given as a keyword says that it
-    goes in ``settings``."""
-    options = inspect.signature(function).parameters
-
-    @functools.wraps(function)
-    def call(*args: P.args, **kwargs: P.kwargs) -> R:
-        for name in kwargs:
-            if name in SETTINGS and name not in options:
-                raise TypeError(f"{name}: is a setting, settings={{{name!r}: ...}}")
-        return function(*args, **kwargs)
-
-    return call
-
-
 def _wrong_pair(name: str, model) -> TypeError:
     """The error for a ``model`` that is none of those that go together."""
     return TypeError(
         f"{name}: got {type(model).__name__}. There are a table "
-        "(seis.core.velocity.layered_model) or a file of one, which have the S "
-        "velocities; a CRH file with vp_vs_ratio or a CRH file as "
-        "s_velocity_model; and a CrustModel with vp_vs_ratio or a CrustModel as "
-        "s_velocity_model"
+        "(seis.core.velocity.layered_model) or a file of one; a CRH file with "
+        "vp_vs_ratio or a CRH file as s_velocity_model; and a CrustModel with "
+        "vp_vs_ratio or a CrustModel as s_velocity_model"
     )
 
 
 def _models(velocity_model, s_velocity_model, vp_vs_ratio):
     """
     The velocity model, a table or a `CrustModel`, and the binding's keywords
-    for the S velocities of a `CrustModel` (none for a table, which has its
-    own). A CRH file takes ``vp_vs_ratio`` or ``s_velocity_model``, a second
-    file, and is a table then.
+    for the S velocities of a `CrustModel` (none for a table, which gets them
+    by ``vp_vs_ratio`` where it has none). A CRH file takes ``vp_vs_ratio`` or
+    ``s_velocity_model``, a second file, and is a table then.
     """
     given = {"velocity_model": velocity_model, "s_velocity_model": s_velocity_model}
     for model in given.values():
@@ -99,14 +81,13 @@ def _models(velocity_model, s_velocity_model, vp_vs_ratio):
             **{k: v for k, v in options.items() if v is not None},
         )
         vp_vs_ratio = s_velocity_model = None
-    n_given = (vp_vs_ratio is not None) + (s_velocity_model is not None)
     if is_layered(velocity_model):
-        if n_given:
+        if s_velocity_model is not None:
             raise ValueError(
-                "velocity_model: a table has its own S velocities: give no "
-                "vp_vs_ratio or s_velocity_model"
+                "s_velocity_model: a table has its own S velocities (vs), or gets "
+                "them by vp_vs_ratio"
             )
-        return velocity_model, {}
+        return _with_vs(velocity_model, vp_vs_ratio), {}
     models = {"velocity_model": velocity_model}
     if s_velocity_model is not None:
         models["s_velocity_model"] = s_velocity_model
@@ -115,7 +96,7 @@ def _models(velocity_model, s_velocity_model, vp_vs_ratio):
             raise _wrong_pair(name, model)
         # (of any kind, in m/s and not km/s)
         _check_metres(np.array([model._fastest]), name)
-    if n_given != 1:
+    if (vp_vs_ratio is None) == (s_velocity_model is None):
         raise ValueError(
             "velocity_model: a CrustModel has the P velocities alone: give either "
             "vp_vs_ratio or s_velocity_model"
@@ -125,7 +106,7 @@ def _models(velocity_model, s_velocity_model, vp_vs_ratio):
     return velocity_model, {"vp_vs_ratio": vp_vs_ratio}
 
 
-@names_settings
+@takes_settings(SETTINGS)
 def locate(
     catalog,
     stations: StationsLike,
@@ -163,14 +144,15 @@ def locate(
         of one, or a `CrustModel` of the P velocities. Its top is put at the
         mean elevation of the stations closest to an event.
     vp_vs_ratio : float, optional
-        Ratio of the S to the P travel times, for a `CrustModel` or a CRH
-        file, which have the P velocities alone.
+        Ratio of the P to the S velocity, for a table without ``vs``, a CRH
+        file or a `CrustModel`, which have the P velocities alone.
     s_velocity_model : CrustModel, str or PathLike, optional
         The S velocities instead: a second `CrustModel`, or a second CRH file.
     delays : sequence of (str, str, float) or pandas.DataFrame, optional
         [Station delays](../user-guide/hypoinverse.qmd#station-residuals)
-        ``(station, phase, delay)`` in s, added to the travel times, or the
-        table of `seis.locate.invert_velocity_model()` or of
+        ``(station, phase, delay)`` in s, positive where the picks come late
+        (one of P leaves S alone), or the table of
+        `seis.locate.invert_velocity_model()` or of
         `seis.locate.hypoinverse.io.read_inputs()`. The station is a code, or
         ``NET.STA`` where two networks use it.
     start_from : str, default "catalog"
@@ -179,7 +161,7 @@ def locate(
         with the earliest P, as an event without an epicentre always does.
     trial_depths : float or sequence of float, optional
         Depth at which every event starts (m below the top of the model); of
-        several, the result with the smallest residuals stays. Without it, an
+        several, the usable result with the smallest residuals stays. Without it, an
         event starts at the depth of its origin, or at 5000 m if it has none
         or one above the model.
     fix_depth : bool, default False
@@ -192,10 +174,9 @@ def locate(
         Error of the picks (s), from which the uncertainties are computed. The
         uncertainties of the picks themselves only weight them.
     full_weight_distance : float, default 50000.0
-        Least scale distance of the distance weights (m): this one, or that of
-        the second closest station where it is farther. With the default
-        ``disw1`` and ``disw2`` stations count fully up to it, less and less
-        beyond it, and not at all from three times it.
+        Stations count fully up to this distance (m), less and less beyond it,
+        and not at all from three times it. Where the second closest station is
+        farther, its distance takes the place of this one.
     settings : dict, optional
         Hypoinverse's other parameters by its own names, only those you
         change, such as ``{"dxfix": 10000.0}``: see `SETTINGS`.
@@ -295,9 +276,11 @@ def _locate(
 def _reasons(picks: pd.DataFrame, status, stopped_far) -> dict[int, str]:
     """Why each event that was not located wasn't (row: reason), from its
     ``picks`` and the binding's ``status`` and ``stopped_far``."""
+    usable = picks[picks["code"] < 4].groupby("event").size()
+    channels = picks.groupby("event")["station_row"].nunique()
     out = {}
     for e in np.flatnonzero((status != 0) | stopped_far).tolist():
-        mine = picks[picks["event"] == e]
+        n = usable.get(e, 0)
         if status[e] == 0:
             out[e] = "its second closest station is farther than d2far"
         elif status[e] == 1:
@@ -306,15 +289,12 @@ def _reasons(picks: pd.DataFrame, status, stopped_far) -> dict[int, str]:
             out[e] = "the model has no travel time to a station"
         elif status[e] == 4:
             out[e] = "its origin is off the globe or below 1000 km"
-        elif (mine["code"] < 4).sum() < 4:
+        elif n < 4:
             out[e] = "fewer than 4 usable picks"
-        elif mine["station_row"].nunique() < 3:
+        elif channels[e] < 3:
             out[e] = "picks on fewer than 3 channels"
         else:
-            out[e] = (
-                "fewer than 4 picks kept a weight above 0.1, the others are too far "
-                "away or don't fit: see full_weight_distance and rmscut"
-            )
+            out[e] = f"of {n} usable picks fewer than 4 kept a weight above 0.1"
     return out
 
 

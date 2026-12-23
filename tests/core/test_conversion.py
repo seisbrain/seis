@@ -25,7 +25,7 @@ from obspy.core import event as ev
 from obspy.core.util import AttribDict
 from shared import as_kind
 
-from seis.core import _keys, to_obspy
+from seis.core import _keys, to_catalog
 from seis.core import _pydantic as sc
 from seis.core import tables as T
 from seis.test.reference import _events as E
@@ -144,7 +144,7 @@ class TestInputUnchanged:
         names = [(type(x), sorted(x.__dict__)) for x in _models(cat)]
         t = T.to_tables(cat)
         eid = t.events["event_id"].iloc[1]
-        out = T.to_obspy(T.output_results(cat, t, _new_origin(t, eid)))
+        out = T.to_catalog(T.output_results(cat, t, _new_origin(t, eid)))
         assert cat.model_dump() == before
         assert [(type(x), sorted(x.__dict__)) for x in _models(cat)] == names
         assert out.events[0].picks[0].waveform_id.location_code is None
@@ -250,7 +250,7 @@ class TestNeverAbort:
         assert out.events[2].picks == plain.picks  # the output keeps the objects
 
     def test_repeated_magnitude_id_keeps_its_event(self, small_synthetic):
-        cat = to_obspy(small_synthetic.catalog)
+        cat = to_catalog(small_synthetic.catalog)
         bad = cat.events[2]
         mag = ev.Magnitude(mag=1.0)
         bad.magnitudes = [mag, mag]  # no program reads magnitudes
@@ -277,17 +277,17 @@ class TestNeverAbort:
 
 
 class TestConvert:
-    """``to_obspy``, ``to_pydantic`` and ``to_tables``: kinds into kinds,
+    """``to_catalog``, ``to_pydantic`` and ``to_tables``: kinds into kinds,
     without obsplus's validators."""
 
     def test_obspy_and_pydantic_without_warnings(self, small_synthetic):
-        cat = to_obspy(small_synthetic.catalog)
+        cat = to_catalog(small_synthetic.catalog)
         names = _attribute_names(cat)
         with warnings.catch_warnings():
             warnings.simplefilter("error")  # (no 'Setting attribute "seed_string"')
             pyd = T.to_pydantic(cat)
-            back = T.to_obspy(pyd)
-            same = T.to_obspy(cat)
+            back = T.to_catalog(pyd)
+            same = T.to_catalog(cat)
         assert _attribute_names(cat) == names  # nothing written into the input
         assert isinstance(pyd, sc.Catalog) and isinstance(back, ev.Catalog)
         assert pyd.events[0].picks[0].waveform_id.seed_string.startswith("XX.")
@@ -307,9 +307,9 @@ class TestConvert:
         assert isinstance(one, sc.Event) and len(one.picks) == len(event.picks)
         t = T.to_tables(event)
         assert isinstance(t, T.EventTables) and len(t.picks) == len(event.picks)
-        assert isinstance(T.to_obspy(t), ev.Catalog)
+        assert isinstance(T.to_catalog(t), ev.Catalog)
         with pytest.raises(TypeError, match="expected an ObsPy"):
-            T.to_obspy(42)
+            T.to_catalog(42)
 
 
 class TestGeneratedIds:
@@ -370,7 +370,7 @@ class TestQuakeML:
         cat = rich_catalog(3)
         t = T.to_tables(cat)
         eid = t.events["event_id"].iloc[0]
-        out = T.to_obspy(T.output_results(cat, t, _new_origin(t, eid)))
+        out = T.to_catalog(T.output_results(cat, t, _new_origin(t, eid)))
         path = tmp_path / "out.xml"
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # ("smi:x/..." ids are not URIs)
@@ -404,7 +404,7 @@ class TestQuakeML:
 
 class TestStreams:
     def test_copies_share_a_stream(self, small_synthetic):
-        cat = small_synthetic.catalog + to_obspy(small_synthetic.catalog)
+        cat = small_synthetic.catalog + to_catalog(small_synthetic.catalog)
         t = T.to_tables(cat)
         n = len(small_synthetic.catalog)
         streams = T.stream_ids(t)
@@ -610,7 +610,7 @@ class TestUntimedOrigins:
         with pytest.warns(EventSkippedWarning, match="b"):
             cat = T.to_pydantic(t)
         assert [e.resource_id.id for e in cat.events] == ["a"]
-        assert len(T.to_obspy(t).events) == 2
+        assert len(T.to_catalog(t).events) == 2
 
     def test_single_event_to_pydantic_raises(self):
         event = _awkward_catalog().events[1]

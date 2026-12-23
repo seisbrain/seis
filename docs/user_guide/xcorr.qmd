@@ -68,7 +68,7 @@ cc[["event_id_2", "station", "channel", "phase", "dt", "cc", "weight", "lag"]].h
 
 | Choice | Default | Option |
 |---|---|---|
-| Pairs of events | hypocentres at most 10 km apart, and at least one pair of picks of the phases measured | `max_separation`, `min_obs` |
+| Pairs of events | hypocentres at most 10 km apart, and at least one pair of picks that was measured | `max_separation`, `min_obs` |
 | Phases and components | P on `Z`, S on the horizontals (`N`, `E`, `1`, `2`) that both events have. Only the phases that you name are measured: `{"P": "Z"}` leaves S out | `components={"P": "Z", "S": "NE12"}` |
 | Window | 0.25 s before to 1 s after each pick | `pre`, `post` |
 | Search | delays up to ±0.3 s; a peak on the edge is a failure | `max_lag` |
@@ -79,9 +79,17 @@ Both records of a pair come from one instrument, which is a location and the fir
 
 Both records must also have one sampling rate. Where a station changed its rate, `filtered.resample(time=(40.0, "Hz"))` gives all records the lower one. How the delay is refined to a fraction of a sample: [About waveform processing](../about/waveform.qmd#cross-correlation).
 
+For other windows for P than for S, measure each by itself and join the tables; `min_obs` then counts the pairs of one phase:
+
+```python
+p = wf.correlation_differential_times(cat, filtered, components={"P": "Z"}, post=0.7)
+s = wf.correlation_differential_times(cat, filtered, components={"S": "NE12"}, post=2.0)
+cc = pd.concat([p, s])
+```
+
 ### Find the pairs left out
 
-The table holds only the pairs that were measured. One `MissingWaveformWarning` counts those without usable waveforms: with a pick at a station that has no record of the components (named, such as stations you did not fetch), without records of one instrument at both events, or with a window that leaves its record, as at a gap. Pairs whose correlation failed, most often with the peak at `max_lag`, are left out without a warning. The table is never empty: where no two events are within `max_separation`, or no pair was measured, there is an error that says why. Here one station's S has no horizontals, and a search of ±0.05 s is too narrow for picks off by 30 ms:
+The table holds only the pairs that were measured. One `MissingWaveformWarning` counts those without usable waveforms: with a pick at a station that has no record of the components (named, such as stations you did not fetch), without records of one instrument at both events, or with a window that leaves its record, as at a gap. Pairs whose correlation failed, most often with the peak at `max_lag`, are left out without a warning. The table is never empty: where no two events are within `max_separation`, no pair was measured or none has `min_obs` of them, there is an error that says so. Here one station's S has no horizontals, and a search of ±0.05 s is too narrow for picks off by 30 ms:
 
 ```{python}
 import warnings
@@ -113,21 +121,22 @@ print(f"{len(recovered)} recovered, |lag| {lag.min():.3f} to {lag.max():.3f} s")
 
 ### Check the measurements
 
-A coefficient means little until compared with that of noise. Measure windows before each event's first arrival, keep coefficients above most of theirs, then count the stations that link each event pair:
+A coefficient means little until compared with that of noise. Measure windows before each event's first arrival, keep coefficients above most of theirs, then count the stations that link each event pair. The limit is one for each phase: that of S is the mean of two components, so its noise correlates less, and with one limit for both good times of S are lost.
 
 ```{python}
 early = picks["event_id"].map(origins) - pd.Timedelta(3, "s")  # before any arrival
 noise = cat.replace(picks=picks.assign(time=early))
 null = wf.correlation_differential_times(noise, filtered)
-threshold = null["cc"].quantile(0.99)
-good = cc[cc["cc"] >= threshold]
-print(f"noise cc 99th percentile {threshold:.2f}: {len(good)} of {len(cc)} kept")
+limit = null.groupby("phase")["cc"].quantile(0.99)
+good = cc[cc["cc"] >= cc["phase"].map(limit)]
+print(f"99 % of the noise is below {limit['P']:.2f} for P and {limit['S']:.2f} for S")
+print(f"{len(good)} of {len(cc)} kept")
 pair, station = ["event_id_1", "event_id_2"], ["network", "station"]
 links = good.drop_duplicates([*pair, *station]).groupby(pair).size()
 print(f"event pairs linked by fewer than 4 stations: {(links < 4).sum()} of {len(links)}")
 ```
 
-Here every measurement is well above the noise, so none is dropped; on real data the threshold removes the weak ones.
+Here every measurement is well above the noise, so none is dropped; on real data the limits remove the weak ones.
 
 Differential times of three events at one station and phase must close: dt(a, b) + dt(b, c) = dt(a, c). A misfit of a sample or more is worth inspecting:
 
@@ -159,7 +168,7 @@ hdd.io.write_dt_cc(numbered.assign(weight=numbered.cc), "xcordata.txt")  # GrowC
 
 ## Cut windows
 
-`wf.trim_to` cuts each channel to a window around a reference time: its pick, or the time where its waveform lines up with similar ones, from `wf.cluster`. Times stay true: windows keep the real UTC times of their samples. The windows are a `seis.Spool`, one patch each.
+`wf.trim_to` cuts windows of each channel around a reference time: a pick, or the time where its waveform lines up with similar ones, from `wf.cluster`. Times stay true: windows keep the real UTC times of their samples. The windows are a `seis.Spool`, one patch each.
 
 ```{python}
 #| code-fold: true
@@ -208,26 +217,40 @@ windows = wf.trim_to(waveforms, picks, pre=2.0, post=6.0)
 windows[0]
 ```
 
-Each window says where it was cut in its coordinates: `reference_time` (the pick), `event_id` and `pick_id`, so `windows.select(event_id="ev3")` takes those of one event. `windows.to_obspy()` puts them in the traces' `stats.window`. A window starts at the sample nearest `pick - pre`, at most half a sample from it; `offset` is the difference (s). Records without a pick in their time span, with picks of more than one event, or whose window reaches beyond their data are left out with one `MissingWaveformWarning`.
+Each window says where it was cut in its coordinates: `reference_time` (the pick), `event_id` and `pick_id`, so `windows.select(event_id="ev3")` takes those of one event. `windows.to_obspy()` puts them in the traces' `stats.window`. A window starts at the sample nearest `pick - pre`, at most half a sample from it; `offset` is the difference (s). Records without a pick in their time span, and windows that reach beyond the data, are left out with a `MissingWaveformWarning`.
+
+Records may be continuous: each gives a window for every event that it holds a pick of, in order of time. Here four hours of a swarm of eight events:
+
+```{python}
+from seis import examples
+
+swarm = examples.make_swarm()
+vertical = swarm.waveforms.chunk(time=None).select(station="S000", channel="HHZ")
+print(vertical, wf.trim_to(vertical, swarm.catalog, pre=1.0, post=8.0), sep="\n")
+```
 
 ### Cluster similar waveforms
 
-`wf.cluster` correlates every pair of waveforms, builds the dendrogram of their similarity (the tree in which the most similar waveforms and groups join first) and finds the shift that lines each one up with the others of its cluster. Filter first, before cutting, so that the ends of the windows are not those of the filter. Windows cut by `trim_to` are compared from their picks, so waveforms of different events can be clustered:
+`wf.cluster` correlates every pair of waveforms, builds the dendrogram of their similarity (the tree in which the most similar waveforms and groups join first) and finds the shift that lines each one up with the others of its cluster. Filter first, before cutting, so that the ends of the windows are not those of the filter. Windows cut by `trim_to` are compared from their picks, so waveforms of different events can be clustered. Take one component of one station: every window is compared with every other one, whatever its channel.
 
 ```{python}
 filtered = waveforms.pass_filter(time=(1.0, 15.0))  # 1 to 15 Hz
-clusters = wf.cluster(wf.trim_to(filtered, picks, pre=2.0, post=6.0), max_lag=0.2)
-clusters.traces[["seed_id", "cluster", "time_shift", "stack_cc"]].head(3)
+clusters = wf.cluster(wf.trim_to(filtered, picks, pre=2.0, post=6.0))
+clusters.traces[["event_id", "cluster", "time_shift", "stack_cc"]].head(3)
 ```
 
-`cluster` numbers the groups of similar waveforms: groups whose correlation stays below `min_cc` (0.5) are not lined up with each other. `stack_cc` is a waveform's correlation with the others of its group, lined up; a low one flags one that does not belong. Beside the table `traces`, the result has `pairs`, a [patch](patch.qmd) of each pair's correlation with its `lag` as a coordinate (NaN for a pair without a positive peak within `max_lag`), and `linkage`, the dendrogram as a SciPy linkage matrix:
+`cluster` numbers the groups of similar waveforms: groups whose correlation stays below `min_cc` (0.5) are not lined up with each other. `stack_cc` is a waveform's correlation with the others of its group, lined up; a low one flags one that does not belong. Beside the table `traces`, the result has `pairs`, a [patch](patch.qmd) of each pair's correlation with its `lag` as a coordinate, and `linkage`, the dendrogram as a SciPy linkage matrix. A NaN is a pair that was not measured, as it has no positive peak within `max_lag`, not one that is unlike.
+
+The detectors of [`seis.detect`](detect.qmd) group the events of a station too, but by all its components together, so their groups can differ: `detectors.events` says who is in which.
+
+The dendrogram shows which events are alike:
 
 ```{python}
 import matplotlib.pyplot as plt
 from scipy.cluster.hierarchy import dendrogram
 
 fig, ax = plt.subplots(figsize=(6, 3), layout="constrained")
-dendrogram(clusters.linkage, labels=list(picks.event_id),
+dendrogram(clusters.linkage, labels=list(clusters.traces["event_id"]),
            color_threshold=1 - clusters.pairs.attrs["min_cc"], ax=ax)
 ax.set_ylabel("1 - cc")
 plt.show()
@@ -266,7 +289,7 @@ Windows hold whole samples: each starts at the sample nearest the reference time
 |---|---|---|
 | `pre`, `post` | required | Seconds before and after the reference time, to the nanosecond (`trim_to`) |
 | `phase` | `"P"` | The picks to cut at, `"P"` or `"S"` (`trim_to` with picks only) |
-| `max_lag` | 1.0 s | Largest lag searched between two waveforms (`cluster`). So much at each end of a window is not compared: with windows of a few seconds take it short, here 0.2 s |
+| `max_lag` | 0.3 s | Largest lag searched between two waveforms (`cluster`). So much at each end of a window is not compared |
 | `min_cc` | 0.5 | Groups join, and are lined up, only at a correlation of at least this (`cluster`) |
 | `linkage` | `"single"` | How groups join: by their most similar pair; `"average"`, `"complete"` or `"weighted"` as in SciPy (`cluster`) |
 

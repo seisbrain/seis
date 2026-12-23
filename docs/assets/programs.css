@@ -34,6 +34,9 @@
   --program-seisbench: #4158bd;
   --program-sourcespec: #825eb9;
   --program-seisdvv: #9558b2;
+  --program-real: #9b3fae;
+  --program-isola: #6a4fc4;
+  --program-srfdis96: #0b7fb3;
 }
 html.quarto-dark,
 body.quarto-dark {
@@ -50,4 +53,7 @@ body.quarto-dark {
   --program-seisbench: #6985e7;
   --program-sourcespec: #a789db;
   --program-seisdvv: #ba7bd2;
+  --program-real: #c474d6;
+  --program-isola: #8a7ae6;
+  --program-srfdis96: #3d9fd6;
 }

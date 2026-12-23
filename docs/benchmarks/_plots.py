@@ -237,6 +237,10 @@ def speedups() -> pd.DataFrame:
                     "threads": n,
                 }
             )
+    most = max((r["threads"] for r in rows), default=1)
+    for r in rows:
+        if 1 < r["threads"] < most:
+            r["label"] += f" ({_threads(r['threads'])})"
     return pd.DataFrame(rows)
 
 
@@ -627,14 +631,24 @@ def problems(program: str) -> str:
 
 
 def load_note(program: str) -> str:
-    """The 1-minute load average around the program's run, and whether
-    it ran under load."""
+    """When the program was timed, with which libraries, the 1-minute load
+    average around the run, and whether it ran under load."""
     run = machine()["programs"].get(program, {})
     if not run:
         return ""
-    text = (
-        f"Measured {run['date'][:10]} · 1-minute load average "
-        f"{_load(run['load_start'])} (start) → {_load(run['load_end'])} (end)"
+    software = run.get("software", {})
+    libraries = [
+        f"{name} {software[name]}"
+        for name in ("Python", "NumPy", "SciPy", "ObsPy")
+        if software.get(name)
+    ]
+    text = " · ".join(
+        [
+            f"Measured {run['date'][:10]}",
+            *([f"with {_and(libraries)}"] if libraries else []),
+            f"1-minute load average {_load(run['load_start'])} (start) → "
+            f"{_load(run['load_end'])} (end)",
+        ]
     )
     if run.get("under_load"):
         text += " · **measured under load**"
@@ -717,16 +731,21 @@ def _ref_seconds(r: dict) -> str:
 def speedup_table() -> str:
     """`speedups` as a collapsible HTML table."""
     df = speedups()
+    n = int(df["threads"].max()) if len(df) else 1
+
+    def every(r):
+        fewer = f" on {_threads(r['threads'])}" if 1 < r["threads"] < n else ""
+        return _times(r["all"]) + fewer
+
     rows = "".join(
         "<tr>"
         f"<td>{html.escape(r['program'])}</td><td>{html.escape(r['case'])}</td>"
         f"<td>{html.escape(r['size'])}</td>"
         f"<td>{'own run' if r['reference'] == 'native' else 'Python call'}</td>"
-        f"<td>{_ref_seconds(r)}</td><td>{_times(r['one'])}</td><td>{_times(r['all'])}</td>"
+        f"<td>{_ref_seconds(r)}</td><td>{_times(r['one'])}</td><td>{every(r)}</td>"
         "</tr>"
         for r in df.to_dict("records")
     )
-    n = int(df["threads"].max()) if len(df) else 1
     head = (
         "<tr><th>program</th><th>case</th><th>size</th><th>original timed</th>"
         "<th>original (s)</th><th>seis, 1 thread</th>"
@@ -837,6 +856,9 @@ SOFTWARE = (
     ("GrowClust", ("GrowClust",)),
     ("HypoDD", ("hypoDD", "ph2dt")),
     ("HASH", ("HASH",)),
+    ("ISOLA", ("ISOLA",)),
+    ("REAL", ("REAL",)),
+    ("Computer Programs in Seismology", ("Computer Programs in Seismology",)),
     ("PyOcto", ("PyOcto",)),
     ("FilterPicker", ("FilterPicker",)),
     ("SourceSpec", ("SourceSpec",)),
@@ -865,7 +887,20 @@ def software_table() -> str:
 
         return describe
 
-    lines = [(label, _per_run(runs, row(names))) for label, names in SOFTWARE]
+    def recorded(names):
+        """The runs that looked for one of ``names``: older ones did not
+        look for every program."""
+        return {
+            k: r
+            for k, r in runs.items()
+            if any(n in r.get("software", {}) for n in names)
+        }
+
+    lines = [
+        (label, _per_run(here, row(names)))
+        for label, names in SOFTWARE
+        if (here := recorded(names))
+    ]
     return "| Software | Version |\n|---|---|\n" + "".join(
         f"| {k} | {v} |\n" for k, v in lines
     )

@@ -35,8 +35,9 @@ CASES = {
 VP, VS = 6000.0, 3500.0
 M_PER_DEGREE = 111_190.0
 LATITUDE = 40.0  # the generator's centre
-#: The grid (degrees and km, as REAL's -R) and the cutoff (degrees).
-RADIUS, DEPTH, SPACING, DEPTH_SPACING, CUTOFF = 0.1, 20.0, 0.02, 2.0, 1.0
+#: The grid (degrees and km, as REAL's -R) and the cutoff (degrees), within
+#: the stations' extent (0.789), to which REAL lowers a larger one.
+RADIUS, DEPTH, SPACING, DEPTH_SPACING, CUTOFF = 0.1, 20.0, 0.02, 2.0, 0.78
 
 
 def missing() -> str | None:

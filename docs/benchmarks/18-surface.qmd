@@ -1,0 +1,56 @@
+---
+title: "Surface-wave dispersion"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers (docs/benchmarks/_plots.py), found
+# from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "docs/benchmarks/_plots.py").exists())
+sys.path.insert(0, str(top / "docs" / "benchmarks"))
+import _plots as bp
+```
+
+seis and Computer Programs in Seismology 3.30 compute 5 modes of Rayleigh waves at 50 periods from 2 to 60 s, in models of 5 to 50 layers.
+
+The originals run on one thread. They were compiled with `-O3`, with which they compute 10 to 15 % faster than with `-O`. Their time includes starting the programs, reading the model and writing the results: about 0.7 ms for each program, as measured on a model of two layers at one period. That is much of their time for few layers.
+
+The calls take milliseconds, so their times scatter. In a second run on the quiet machine, the medians of seis's calls differed by up to 7 % on one thread, 14 % on 8 and 4 % on 16, and those of the originals' own runs by up to 10 %.
+
+The originals write their results in single precision, seis gives double. `srfdis96` can also miss modes; see [Differences from the originals](../about/surface.qmd#differences-from-the-originals).
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.load_note("surface"))
+print(bp.slower("surface"))
+print(bp.problems("surface"))
+```
+
+## Phase velocities
+
+seis against `srfdis96`. seis computes the group velocities too, `srfdis96` the phase velocities only.
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "surface", "dispersion")
+```
+
+## Velocities and derivatives
+
+The phase and group velocities, and their derivatives to the velocities and thickness of each layer: seis against `srfdis96` and `srfdrr96`, which take the group velocities from two searches at periods 1 % apart.
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "surface", "sensitivity")
+```
+
+[Raw timings (surface.csv)](data/surface.csv)

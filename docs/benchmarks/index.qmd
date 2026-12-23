@@ -51,7 +51,6 @@ print(bp.why("hypoinverse", "locate", (
 )))
 ```
 
-- **Trim with padding** (on one thread): seis writes every result into new memory, where ObsPy writes into the trace it already holds, and touching fresh memory costs page faults ([About waveform processing](../about/waveform.qmd#performance)); with all threads seis is faster.
 - **Classic STA/LTA**: ObsPy's C function makes one pass over each trace; seis is slower on one thread and on all, for a reason not yet profiled.
 - **Waveform clustering** (on one thread): seis does more than the original, refining every lag between samples and lining up the traces of each cluster; with all threads it is faster.
 
@@ -60,7 +59,7 @@ print(bp.why("hypoinverse", "locate", (
 - Both implementations use the same synthetic inputs.
 - Speed-ups compare seis's whole Python call with the original's own run where it is a separate program (its start and file I/O included, the Python that writes its files not), else with its Python call: the measure most favourable to the original.
 - In the case plots, *seis engine* isolates the computation. The original's *Python call* includes its wrapper.
-- Each thread count runs in a fresh process. PyOcto runs on as many threads as seis; the other originals on one, so the all-threads bars include parallelism they lack.
+- Each thread count runs in a fresh process. PyOcto and REAL run on as many threads as seis; the other originals on one, so the all-threads bars include parallelism they lack.
 - Timings show the median of repeated runs after a warm-up. Error bars show the range.
 
 ## Commit, hardware and software

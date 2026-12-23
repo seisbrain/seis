@@ -226,7 +226,7 @@ def test_original_side_of_real(monkeypatch, cache):
     (station, pickdir), kwargs = record.calls[0]
     assert station.is_file() and len(list(pickdir.iterdir())) == 2 * 16
     assert kwargs["D"].endswith("/40.0") and kwargs["threads"] == 2
-    assert kwargs["R"] == "0.1/20.0/0.02/2.0/0/360/1.0"
+    assert kwargs["R"] == "0.1/20.0/0.02/2.0/0/360/0.78"
     assert kwargs["V"] == "6.0/3.5" and kwargs["S"] == "3/2/8/2/0.5/0.1/1.2/0.0/0.5/4.0"
 
 

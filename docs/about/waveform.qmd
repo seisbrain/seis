@@ -185,7 +185,7 @@ In noise, plane-wave destruction leaned towards a slope of zero (0.14 s/km for t
 
 ## How it was made
 
-The classes are in `src/seis/_patch`: they add the dates of ObsPy's catalogs, conversions to and from ObsPy, and the removal of instrument responses (see [About instrument responses](inventory.qmd)) to `dasrust`, which does the processing. The channels of a patch, and the patches of a spool, are processed in parallel; results do not depend on the number of threads. `wf.rotate` was written from the definitions of the components in the [conventions](conventions.qmd#components-and-polarity).
+The classes are in `src/seis/_patch`: they add the dates of ObsPy's catalogs, conversions to and from ObsPy, and the removal of instrument responses (see [About instrument responses](inventory.qmd)) to `dasrust`, which does the processing. The channels of a patch are processed in parallel, and so are the patches of a spool that `spool.load()` computes; a loop over the spool computes one patch at a time. Results do not depend on the number of threads. `wf.rotate` was written from the definitions of the components in the [conventions](conventions.qmd#components-and-polarity).
 
 ### Cross-correlation
 
@@ -403,7 +403,7 @@ The full list, with the original routines and tests, is in [PORTING.md](https://
 
 ## Performance
 
-The [benchmarks](../benchmarks/01-waveform.qmd) time the processing against ObsPy.
+The [benchmarks](../benchmarks/waveform.qmd) time the processing against ObsPy.
 
 Cross-correlation: 20,000 pairs on 64 traces take 0.46 s on one thread and 0.05 s on 16 (16 CPUs), 46 and 448 times faster than an ObsPy loop over the same windows.
 

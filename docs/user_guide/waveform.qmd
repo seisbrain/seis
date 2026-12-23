@@ -58,7 +58,7 @@ print(band)
 band[0]
 ```
 
-Each method works on every patch by itself and returns a new spool: `raw` stays as it was, and its samples cannot be changed. Keep the result, since a call whose result is discarded does nothing. The numbers of a band are frequencies (Hz); those of `select(time=...)`, below, are times.
+Each method works on every patch by itself and returns a new spool: `raw` stays as it was, and its samples cannot be changed. Keep the result, since a call whose result is discarded does nothing. A loop over the new spool computes one patch at a time; `band.load()` first computes all of them, on all cores, and holds them in memory. The numbers of a band are frequencies (Hz); those of `select(time=...)`, below, are times.
 
 `pass_filter` runs forward and back unless you pass `zerophase=False`. Filter causally, as here, before picking: a zero-phase filter spreads an onset's energy to before it and makes picks early. Keep the default for plots, amplitudes and cross-correlation. See [Filtering before picking](pick.qmd#filtering-before-picking) and [Trace edges and tapers](pick.qmd#trace-edges-and-tapers).
 

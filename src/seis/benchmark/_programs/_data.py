@@ -64,6 +64,7 @@ def missing_programs(*names: str) -> str | None:
 
 
 def read_samples(spool) -> None:
-    """Read the samples of every patch: a spool may compute them only then."""
-    for patch in spool:
+    """Compute the samples of every patch and hold them, on all threads: read patch
+    by patch, a spool computes one patch at a time."""
+    for patch in spool.load():
         assert patch.data is not None

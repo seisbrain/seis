@@ -21,9 +21,11 @@ TITLE = "Surface-wave dispersion"
 SHORT = "srfdis96"
 ORIGINAL = "Computer Programs in Seismology 3.30 srfdis96, srfdrr96 (Fortran)"
 CASES = {
-    "dispersion": Case("layers", (5, 20, 50), quick=(5, 20), realistic=20),
+    "dispersion": Case(
+        "layers", (5, 20, 50), quick=(5, 20), realistic=20, label="velocities"
+    ),
     "sensitivity": Case(
-        "layers", (5, 20, 50), quick=(5, 20), realistic=20, label="with derivatives"
+        "layers", (5, 20, 50), quick=(5, 20), realistic=20, label="derivatives"
     ),
 }
 MODES = 5

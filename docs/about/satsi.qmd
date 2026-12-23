@@ -187,8 +187,6 @@ Fields of 6 by 6 cells of a known stress, with 4 or 20 mechanisms in a cell on a
 
 Where the stress is the same in all cells, the damping is stronger and the uncertainties are smaller: with faults within 10° of one direction they held the truth in 0 to 8 % of the cells. So no warning does not mean that the faults vary enough ([why](#one-direction)). Look at the nodal planes of the whole region first.
 
-**Time and memory.** With 24 threads on a machine that was busy with other work, 1200 cells with 10,000 mechanisms took 0.2 s to choose the damping and 2 s with 1000 bootstrap samples, with 0.4 GB of memory at most. 10,000 cells with 20,000 mechanisms took 6 s and 127 s, with 1 GB. Most of the time goes into the samples, and more of it the stronger the damping: for a large grid, try `n_bootstrap=0` or 100 first.
-
 ## Differences from the original
 
 The crate's `PORTING.md` lists all of them, each with its reason and test. Those that a user of pySATSI may notice:
@@ -202,12 +200,18 @@ The crate's `PORTING.md` lists all of them, each with its reason and test. Those
 - **Cells with few mechanisms:** pySATSI leaves out cells with fewer than 15 (`minev`). seis takes all, as the damping holds them and the uncertainty tells how well they are known.
 - **Depth layers:** with three layers or more, pySATSI 0.2.6 writes the numbers of the middle ones into its column of the time.
 
+## Performance
+
+A field of stress: with 24 threads on a machine that was busy with other work, 1200 cells with 10,000 mechanisms took 0.2 s to choose the damping and 2 s with 1000 bootstrap samples, with 0.4 GB of memory at most. 10,000 cells with 20,000 mechanisms took 6 s and 127 s, with 1 GB. Most of the time goes into the samples, and more of it the stronger the damping: for a large grid, try `n_bootstrap=0` or 100 first.
+
 ## Licence and attribution
 
 pySATSI is a work of the U.S. Government and in the public domain in the United States; elsewhere its authors waive their rights by CC0 1.0. seis is GPL-3.0-only.
 
 ## Limits
 
-One damping holds for the whole field, in space, depth and time alike: where the stress is smooth in most places and changes sharply in one, the change is smeared over the cells beside it. If you know where it is, leave out the pairs of `neighbors` across it. pySATSI's noise on the mechanisms, `Aphi`, plots, checkerboard tests and files are not included. Only the directions and the relative size of the principal stresses can be found from focal mechanisms, not the pressure or the size of the stress.
+- One damping holds for the whole field, in space, depth and time alike: where the stress is smooth in most places and changes sharply in one, the change is smeared over the cells beside it. If you know where it is, leave out the pairs of `neighbors` across it.
+- pySATSI's noise on the mechanisms, `Aphi`, plots, checkerboard tests and files are not included.
+- Only the directions and the relative size of the principal stresses can be found from focal mechanisms, not the pressure or the size of the stress.
 
 ## References

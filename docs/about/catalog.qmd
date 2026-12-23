@@ -327,6 +327,14 @@ etas also has a completeness that changes in time and space, a background and pr
 - Links of equal length count as one step, so the order of the events doesn't matter. An event with links of the same length to two groups is then in neither. FaultNVC puts it in the first.
 - Positions are latitude, longitude and depth on the ellipsoid, not coordinates of a flat Earth.
 
+## Performance
+
+These functions look at every pair of events:
+
+- `decluster_nearest_neighbors`: 100,000 events take 5 to 8 s on 24 threads, or a minute on one.
+- `fit_etas`: 10,500 events took 0.6 s and 15 MB, and 94,000 events 19 s and 100 MB, on 8 threads (etas took 37 s and 590 MB for the smaller catalog, on one).
+- `fault_planes`, in every trial: with 200 trials on 8 threads, 1,000 events take 0.1 s, 10,000 take 8 s and 30,000 take 33 s, on a machine with other work.
+
 ## Licence and attribution
 
 The completeness magnitudes, b-values and declustering are seis's own code, from the papers. SeismoStats (AGPL-3.0), bruces (BSD-3) and CLUSTER2000 (Paul Reasenberg, U.S. Geological Survey; it states no licence) are used by the tests only, as programs of their own: their results were compared. The source files of SeismoStats and CLUSTER2000 were not opened. CLUSTER2000 is downloaded for the tests and not distributed with seis.
@@ -342,13 +350,12 @@ The functions `fit_etas` and `simulate_etas` are a derivative work of etas 4.1.0
 - No uncertainty of the completeness magnitude, and none of the a-value.
 - One completeness magnitude for the whole catalog. For maps or time series of b, call the functions on parts of the catalog.
 - A gradual fade-out of detection biases b-positive too; the guide shows how `min_difference` helps.
-- Declustering has one set of windows, and no random thinning of the nearest neighbours ([Zaliapin and Ben-Zion, 2020](https://doi.org/10.1029/2018JB017120)). Every pair of events is compared for the nearest neighbours: 100,000 events take 5 to 8 s on 24 threads, or a minute on one.
+- Declustering has one set of windows, and no random thinning of the nearest neighbours ([Zaliapin and Ben-Zion, 2020](https://doi.org/10.1029/2018JB017120)).
 - Two events with the same epicentre are nearest neighbours at the distance 0, and so always of one cluster. Coordinates rounded to 0.01 degrees make many of these.
 - The background of the ETAS model is the same everywhere. Where it is on a few faults, part of it counts as aftershocks ([how much](#etas-truth)).
-- The ETAS model has one completeness magnitude for all times, no depths, and round zones of aftershocks, which those of large ruptures are not. A fit looks at every pair of events: 10,500 events took 0.6 s and 15 MB, and 94,000 events 19 s and 100 MB, on 8 threads (etas took 37 s and 590 MB for the smaller catalog, on one).
+- The ETAS model has one completeness magnitude for all times, no depths, and round zones of aftershocks, which those of large ruptures are not.
 - No keyword holds a parameter fixed, or gives other distributions than those above.
 - `event_planes` has no choice of `max_separation`, and takes the errors of location of different events as independent. So does `fault_planes`.
-- `fault_planes` compares all pairs of events in every trial: with 200 trials on 8 threads, 1,000 events take 0.1 s, 10,000 take 8 s and 30,000 take 33 s, on a machine with other work.
 - The planes are rectangles. A fault that bends is one plane or several, and the rectangle holds all its events, so one far from the others makes it longer.
 - `compare_planes` gives no uncertainty of its own: it depends on those of the planes, the mechanisms and the stress.
 

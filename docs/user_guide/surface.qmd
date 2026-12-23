@@ -363,3 +363,5 @@ Before you trust a result:
 | `-a0`, the filter's width | `alpha`, the same number |
 
 : Differences that change a script {tbl-colwidths="[45,55]"}
+
+## References

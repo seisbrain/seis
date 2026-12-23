@@ -60,7 +60,14 @@ They hold if the picks and the tops of the layers are right. `scripts/velocity_m
 - **Wrong tops are the danger**, and most often nothing warns of them. The first layer takes the blame: with its lower end 700 m too deep, its velocity came out 32 % too low in one case. Compare models with other tops.
 - **Real earths have structure in all directions**, and thousands of picks don't average it out: see [On real data](#on-real-data).
 
-## Compared with VELEST
+## Validation
+
+- **SciPy's `least_squares`** gets all unknowns at once, travel times from the formulas of direct and head waves, and derivatives from differences. Started from seis's answer, it moves velocities, delays and hypocentres by less than 0.1 of their uncertainties, and the uncertainties agree to 2 %. Because of the edges the sum has several minima: started elsewhere, on 14 data sets of 12 earthquakes, SciPy ended between 0.04 lower and 0.54 higher than seis, in sums of about 300, with velocities up to 0.28 of an uncertainty away.
+- **Known models** come back: from exact times to a few m/s, and from times with errors within the stated uncertainties as often as they should.
+- **VELEST**, as below, in `tests/oracle_tests/test_velocity.py`.
+- **Nothing depends** on the number of threads or on the order of events, picks and stations.
+
+### Compared with VELEST
 
 Both programs got the same 32 made-up data sets: 80 earthquakes at 16 stations, picks with errors of 0.05 s, station delays of 0.15 s, and start models that are 6 % off (standard deviations). VELEST ran with 20 iterations and dampings of 1 for the velocities and 0.1 for the delays. Its delays are compared less their mean, as it holds only one P delay at 0.
 
@@ -72,7 +79,7 @@ Both programs got the same 32 made-up data sets: 80 earthquakes at 16 stations, 
 
 VELEST rounds its input and output to 0.01 s, 0.01 km/s and about 10 m. In units of the uncertainties, the errors of seis's velocities are 0.8 times VELEST's. The test runs four of the data sets. It asks that the two agree within 3 uncertainties, and that seis's errors over all four are smaller.
 
-## On real data
+### On real data
 
 The picks are those of @braszus2024 for the Alps: 384 earthquakes and 27 389 picks at 578 stations within 130 km. Their minimum 1D model for these distances was found with VELEST, from uncertainties and start models of their own. seis started from one of 5.6, 6.0 and 6.3 km/s with a Vp/Vs of 1.73, in their layers.
 
@@ -88,25 +95,6 @@ The picks are those of @braszus2024 for the Alps: 384 earthquakes and 27 389 pic
 - What the layers can't explain is 0.20 s for P and 0.40 s for S. With the published velocities held, it is 0.20 and 0.41 s.
 - Deeper layers keep their start velocities, with a resolution of 0: within 130 km no first arrival comes from there.
 - **The stated uncertainties are too small here.** Two halves of the earthquakes, drawn at random, give velocities of the upper two layers that are 3 to 33 m/s apart, up to 5 times what the uncertainties say. In the third layer they are 200 to 350 m/s apart, up to 4 times. The west and the east are 13 to 59 m/s apart there, up to 8 times.
-
-## Validation
-
-- **SciPy's `least_squares`** gets all unknowns at once, travel times from the formulas of direct and head waves, and derivatives from differences. Started from seis's answer, it moves velocities, delays and hypocentres by less than 0.1 of their uncertainties, and the uncertainties agree to 2 %. Because of the edges the sum has several minima: started elsewhere, on 14 data sets of 12 earthquakes, SciPy ended between 0.04 lower and 0.54 higher than seis, in sums of about 300, with velocities up to 0.28 of an uncertainty away.
-- **Known models** come back: from exact times to a few m/s, and from times with errors within the stated uncertainties as often as they should.
-- **VELEST**, as above, in `tests/oracle_tests/test_velocity.py`.
-- **Nothing depends** on the number of threads or on the order of events, picks and stations.
-
-## Speed
-
-| Earthquakes | Stations | Picks | Start model alone | With 20 random ones |
-|---|---|---|---|---|
-| 100 | 16 | 3200 | 0.3 s | 2.2 s |
-| 1000 | 40 | 56 072 | 4.4 s | 31 s |
-| 400 | 600 | 28 713 | 30 s | 66 s |
-
-: Made-up catalogs, picks with errors of 0.1 s {tbl-colwidths="[18,16,16,25,25]"}
-
-These are upper limits: the processor (Intel Core Ultra 9 290HX Plus, 24 threads) was busy with other work. The number of stations matters most, as the equations have two unknowns for each. While you try things out, `n_trials=0` is quicker.
 
 ## Differences from VELEST
 
@@ -124,6 +112,22 @@ These follow from VELEST's user's guide and from its results on made-up picks. I
 
 : {tbl-colwidths="[50,50]"}
 
+## Performance
+
+| Earthquakes | Stations | Picks | Start model alone | With 20 random ones |
+|---|---|---|---|---|
+| 100 | 16 | 3200 | 0.3 s | 2.2 s |
+| 1000 | 40 | 56 072 | 4.4 s | 31 s |
+| 400 | 600 | 28 713 | 30 s | 66 s |
+
+: Made-up catalogs, picks with errors of 0.1 s {tbl-colwidths="[18,16,16,25,25]"}
+
+These are upper limits: the processor (Intel Core Ultra 9 290HX Plus, 24 threads) was busy with other work. The number of stations matters most, as the equations have two unknowns for each. While you try things out, `n_trials=0` is quicker.
+
+## Licence and attribution
+
+The function is seis's own code, GPL-3.0-only. VELEST, by W. L. Ellsworth, E. Kissling, U. Kradolfer, H. Maurer and others, states no licence. It is downloaded from ETH Zurich for the tests, run as a program of its own, and not distributed with seis. Its source was not opened, nor the translations of it that others published; its user's guide was read. If you use the function, cite @kissling1994, @crosson1976, @pavlis1980 and @tarantola1982.
+
 ## Limits
 
 - The tops of the layers stay. Try others by hand, and compare `p_time_uncertainty`.
@@ -132,9 +136,5 @@ These follow from VELEST's user's guide and from its results on made-up picks. I
 - An earthquake can't be above the highest station.
 - The covariance of the velocities among themselves isn't returned.
 - Memory grows as the square of the number of stations: 0.4 GB for the 578 above, so about 11 GB for 3000. Fewer `n_trials` need less.
-
-## Licence and attribution
-
-The function is seis's own code, GPL-3.0-only. VELEST, by W. L. Ellsworth, E. Kissling, U. Kradolfer, H. Maurer and others, states no licence. It is downloaded from ETH Zurich for the tests, run as a program of its own, and not distributed with seis. Its source was not opened, nor the translations of it that others published; its user's guide was read. If you use the function, cite @kissling1994, @crosson1976, @pavlis1980 and @tarantola1982.
 
 ## References

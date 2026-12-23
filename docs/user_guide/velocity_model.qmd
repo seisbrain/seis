@@ -140,3 +140,5 @@ len(wrong)
 | the number of iterations is yours to choose | it ends when nothing changes any more, and warns if it can't |
 
 : Differences that change a script {tbl-colwidths="[50,50]"}
+
+## References

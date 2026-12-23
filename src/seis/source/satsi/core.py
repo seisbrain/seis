@@ -194,8 +194,8 @@ def stress_tensor(
     direction that suits the mechanisms best and the nearer normal of the two
     nodal planes of each, as the root mean square of its sine. Faults of all
     directions have about 34 degrees (31 with 20 mechanisms, 27 with 6). In
-    simulations of whole regions, S1 was wrong by 4 degrees above 33, by 9
-    degrees between 24 and 30, and by 20 degrees below 24, often outside its
+    simulations of whole regions, S1 was wrong by 5 degrees above 33, by 10
+    degrees between 24 and 30, and by 22 degrees below 24, often outside its
     uncertainty. The warning comes only below 18, as faults close to failure in
     the stress have 20 to 31 too, and give the right one: the nodal planes tell
     them apart, as they are of two families.
@@ -289,7 +289,8 @@ def stress_field(
     n_bootstrap : int, default 1000
         Bootstrap samples: as many mechanisms as in all groups together, drawn
         with replacement, with differences between neighbours drawn at random
-        as large as the ``damping`` takes them to be. 0 gives no
+        as large as the ``damping`` takes them to be. A group whose mechanisms
+        are all alike counts as one mechanism (see the notes). 0 gives no
         uncertainties.
     confidence_level : float, default 95
         The percentage of the samples that the uncertainties hold, above 0 and
@@ -329,7 +330,8 @@ def stress_field(
         the ``misfit`` (the root mean square of the slip, of length 1, that is
         not explained), the ``roughness`` (that of the differences between
         neighbours), and the ``prediction_misfit``, which is the ``misfit`` of
-        mechanisms left out, a tenth at a time. It is smallest where
+        mechanisms left out, a tenth at a time (a group whose mechanisms are
+        all alike counts as one). It is smallest where
         ``is_chosen`` is true. A damping that is given is the only row.
 
     Raises
@@ -364,6 +366,8 @@ def stress_field(
     of the method, so many of them know the stress no better than few. Where a
     group with neighbours has only such, they are drawn, and left out to
     choose the ``damping``, all together. Its uncertainties are then large.
+    This holds for errors of 5 degrees, and with 10 only for a plain single
+    fault; otherwise the uncertainties are too small.
     Where the faults of all groups have about one direction, the
     uncertainties are too small, mostly without a warning. The
     ``plane_spread`` of all mechanisms together, from `stress_tensor()`, tells
@@ -376,10 +380,10 @@ def stress_field(
     **A change with time** keeps its size, as the periods between
     ``time_breaks`` stand apart. Where SHmax turned by 20 degrees everywhere at
     one of them, with 50 to 300 mechanisms in each period, the change came out
-    as 20 degrees, and the uncertainties held SHmax in 98 to 100 % of the cells.
-    Where nothing changed, at most 3 % of the cells showed a change larger than
-    its uncertainty. With ``damp_time=True`` the 20 degrees came out as 1 to 12,
-    held in 34 to 84 %, and the uncertainties were about a quarter narrower.
+    as 20 degrees, and the uncertainties held SHmax in 95 to 97 % of the cells.
+    Where nothing changed, at most 4 % of the cells showed a change larger than
+    its uncertainty. With ``damp_time=True`` the 20 degrees came out as 3 to 13,
+    held in 56 to 89 %, and the uncertainties were about a quarter narrower.
 
     Examples
     --------

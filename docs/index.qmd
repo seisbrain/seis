@@ -58,6 +58,8 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 
 [[Measure · dv/v]{.gd-cta-title} [Velocity changes from codas and noise]{.gd-cta-desc}](user-guide/dvv.qmd){.gd-cta-card}
 
+[[Measure · Local slopes]{.gd-cta-title} [Of the arrivals on dense arrays (DAS)]{.gd-cta-desc}](user-guide/slopes.qmd){.gd-cta-card}
+
 [[Measure · Catalogs]{.gd-cta-title} [Completeness, b-values, declustering]{.gd-cta-desc}](user-guide/catalog.qmd){.gd-cta-card}
 
 [[Measure · Fault planes]{.gd-cta-title} [Faults and their size from hypocentres]{.gd-cta-desc}](user-guide/catalog.qmd#planes){.gd-cta-card}
@@ -72,6 +74,7 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 ## Where to start
 
 - **I have continuous waveforms:** pick them with [PhaseNet or EQTransformer](user-guide/model_pick.qmd), which take raw records, or [process them](user-guide/waveform.qmd) and use a [classic picker](user-guide/pick.qmd).
+- **I have a DAS recording:** find the [slopes of its arrivals](user-guide/slopes.qmd).
 - **I have picks without event ids:** [associate them](user-guide/workflow.qmd#associate) with Octo or [REAL](user-guide/real.qmd), then locate.
 - **I have a catalog to locate or relocate:** the [Tutorial](user-guide/workflow.qmd), and [Which program?](user-guide/workflow.qmd#which-program) to choose.
 - **I want magnitudes or stress drops:** [Source parameters](user-guide/source.qmd).

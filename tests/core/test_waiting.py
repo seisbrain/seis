@@ -84,6 +84,13 @@ def regional() -> list:
     return together(seis.spool(isola_helpers.dataset().stream))
 
 
+def dense() -> seis.Patch:
+    data = np.random.default_rng(0).normal(size=(20, 400))
+    return seis.Patch.from_timeseries(
+        data, start="2024-01-01", step=1e-3, distance=np.arange(20) * 10.0
+    )
+
+
 def of_records(*args, **options) -> tuple:
     return records, lambda f, spool: f(spool, *args, **options)
 
@@ -121,6 +128,10 @@ CALLS: dict[str, tuple[Callable[[], list], Callable[[Any, seis.Spool], Any]]] = 
         lambda f, spool: f(events().catalog, spool, max_separation=1e5),
     ),
     "waveform.rotate": of_records("NE->RT", back_azimuth=30.0),
+    "waveform.local_slopes": (
+        lambda: [dense()],
+        lambda f, spool: f(spool, -5e-4, 5e-4, distance=80.0, time=0.05),
+    ),
     "waveform.stretching": of_pair(**BAND),
     "waveform.mwcs": of_pair(**BAND, window_length=10.0),
     "waveform.wcc": of_pair(**LAGS, window_length=10.0),

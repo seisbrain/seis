@@ -83,6 +83,7 @@ user_guide:
       - patch.qmd
       - xcorr.qmd
       - dvv.qmd
+      - slopes.qmd
   - section: Inventory
     contents:
       - inventory.qmd
@@ -228,7 +229,7 @@ reference:
   package: seis
   sections:
     - title: Waveforms
-      desc: Cross-correlation differential times, windows cut at picks or lined up by clustering similar waveforms, rotation of components, and velocity changes (dv/v). The processing of each record is on Patch and Spool.
+      desc: Cross-correlation differential times, windows cut at picks or lined up by clustering similar waveforms, rotation of components, velocity changes (dv/v), and local slopes on dense arrays (DAS). The processing of each record is on Patch and Spool.
       contents:
         - waveform.correlation_differential_times
         - waveform.correlation_differential_times_arrays
@@ -245,6 +246,7 @@ reference:
         - waveform.wcc_arrays
         - waveform.dtw
         - waveform.dtw_arrays
+        - waveform.local_slopes
         - waveform.CHANNELS
         - waveform.DEFAULTS
         - waveform.CLUSTER_DEFAULTS
@@ -255,6 +257,7 @@ reference:
         - waveform.DVV_DEFAULTS
         - waveform.DVV_LIMITS
         - waveform.DVV_STATUS
+        - waveform.SLOPE_LIMITS
     - title: Patches
       desc: Arrays of samples with labelled dimensions, of networks and of distributed acoustic sensing (DAS), with DASCore's names, and spools of them read from files.
       contents:

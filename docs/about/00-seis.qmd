@@ -34,6 +34,7 @@ seis is licensed under the [GNU General Public License v3.0](https://github.com/
 | [Waveform processing](waveform.qmd) | ObsPy 1.5.2 and the SciPy filters it calls | LGPL-3.0; BSD-3-Clause |
 | [Cross-correlation and clustering](waveform.qmd) | none (clustering follows the method of Detex) | BSD-3-Clause (Detex) |
 | [Velocity changes (dv/v)](waveform.qmd) | none (from the papers; SeisDvv.jl, MIT, is the tests' reference) | — |
+| [Local slopes (DAS)](waveform.qmd) | none (a scan of the semblance, from its definition) | — |
 | [Instrument responses](inventory.qmd) | ObsPy 1.5.2 | LGPL-3.0 |
 | [TauP](taup.qmd) | ObsPy 1.5.2 `obspy.taup` (a port of TauP Java), model files iasp91, ak135 and PREM from ObsPy | LGPL-3.0 |
 | [Surface-wave dispersion](surface.qmd) | Computer Programs in Seismology 3.30 (Herrmann), with the search for modes, the derivatives, the measurement of curves and the inversion from papers | MIT |

@@ -1668,6 +1668,7 @@ dependencies = [
  "seis-real",
  "seis-response",
  "seis-satsi",
+ "seis-slopes",
  "seis-source",
  "seis-stationxml",
  "seis-surface",
@@ -1743,6 +1744,17 @@ dependencies = [
  "seis-check",
  "seis-core",
  "thiserror",
+]
+
+[[package]]
+name = "seis-slopes"
+version = "0.0.1"
+dependencies = [
+ "approx",
+ "ndarray",
+ "proptest",
+ "rayon",
+ "seis-check",
 ]
 
 [[package]]

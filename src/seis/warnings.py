@@ -414,14 +414,6 @@ class FewStationsWarning(QualityWarning):
     """
 
 
-class PickUncertaintyWarning(QualityWarning):
-    """
-    `seis.pick.polarity()`: most picks are undecidable because of their own
-    time uncertainties, which the default would decide (set
-    ``pick_uncertainty=``, unless they are errors of the onset).
-    """
-
-
 class ModelComponentsWarning(QualityWarning):
     """
     Stations with both 1 and N (or 2 and E) components, which a picking
@@ -577,7 +569,6 @@ __all__ = [
     "PeriodSkippedWarning",
     "PhaseSkippedWarning",
     "PickSkippedWarning",
-    "PickUncertaintyWarning",
     "PolarityCoverageWarning",
     "PoorFitWarning",
     "QualityWarning",

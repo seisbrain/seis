@@ -861,7 +861,6 @@ reference:
         - warnings.PoorFitWarning
         - warnings.SuspectPickWarning
         - warnings.FewStationsWarning
-        - warnings.PickUncertaintyWarning
         - warnings.ModelComponentsWarning
         - warnings.CycleSkippingWarning
         - warnings.CurveWarning

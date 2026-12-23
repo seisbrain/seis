@@ -765,13 +765,29 @@ def location_samples(
 
     Parameters
     ----------
-    catalog, stations, velocity_model
-        The events, the stations and the velocity model, as `locate()` takes
-        them.
-    grids, projection, vp_vs_ratio, delays, grid_spacing, search_spacing, margin
-        As for `locate()`.
-    max_depth, pick_uncertainty, model_uncertainty, min_picks, settings
-        As for `locate()`.
+    catalog
+        The events, as `locate()` takes them; so are the others.
+    stations : Inventory or pandas.DataFrame
+        The stations.
+    velocity_model : pandas.DataFrame, seis.Spool or file, optional
+        The velocity model; not with ``grids``.
+    grids : seis.Spool, optional
+        Travel-time grids in place of a model.
+    projection : Projection or str, optional
+        Map projection of the stations.
+    vp_vs_ratio, max_depth : float, optional
+        Vp/Vs of the S times, and the bottom of the search (m).
+    delays : pandas.DataFrame or sequence of (str, str, float), optional
+        Delays of the stations (s).
+    grid_spacing, search_spacing, margin, pick_uncertainty : float
+        Spacings of the grids and of the search and its reach beyond the
+        stations (m), and the error of picks that have none (s).
+    model_uncertainty : sequence of float or False
+        Error of the travel times.
+    min_picks : int
+        Fewest picks that locate an event.
+    settings : dict, optional
+        NonLinLoc's other parameters: see `SETTINGS`.
 
     Returns
     -------

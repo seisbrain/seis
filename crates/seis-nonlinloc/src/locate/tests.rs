@@ -1494,5 +1494,5 @@ fn any_finite_correlation_length_is_valid() {
     c.validate().unwrap();
     c.gaussian.corr_len = f64::INFINITY;
     let err = c.validate().unwrap_err().to_string();
-    assert_eq!(err, "LOCGAU corr_len: must be finite, got inf");
+    assert_eq!(err, "corr_len: must be finite, got inf");
 }

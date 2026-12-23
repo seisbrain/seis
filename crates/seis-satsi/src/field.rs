@@ -286,7 +286,10 @@ impl Field {
             let rounding = ROUNDING * matrix.trace();
             let factor = |more: f64| {
                 let l = Cholesky::new(matrix + SMatrix::from_diagonal_element(rounding + more));
-                l.map(|l| l.l()).ok_or(SatsiError::Rounding(g))
+                l.map(|l| l.l()).ok_or(SatsiError::Rounding {
+                    group: g,
+                    sample: None,
+                })
             };
             let inverse =
                 factor(damping * self.degree[g])?.solve_lower_triangular(&Matrix5::identity());

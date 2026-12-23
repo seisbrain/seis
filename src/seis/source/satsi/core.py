@@ -340,8 +340,9 @@ def stress_field(
         be used; if the grid has more than ``LIMITS["max_groups"]`` cells; if
         there are more than 50 million samples, one for each group with
         mechanisms and each of ``n_bootstrap``; if a group with neighbours has
-        so many copies of one mechanism, tens of thousands, that rounding
-        hides what they do not determine; or for a parameter out of range.
+        so many mechanisms on one plane, thousands of them, that rounding
+        hides what they do not determine, as given or in a bootstrap sample; or
+        for a parameter out of range.
 
     Warns
     -----

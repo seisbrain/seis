@@ -37,13 +37,19 @@ pub enum SatsiError {
          that differ, and whose slips do not cancel out"
     )]
     Undetermined(usize),
-    /// So many mechanisms of a group with neighbours are the same that rounding
-    /// hides what they do not determine.
+    /// So many mechanisms of a group with neighbours are on the same plane that
+    /// rounding hides what they do not determine.
     #[error(
-        "group {0}: too many of its mechanisms are copies of the same one: the rounding in \
-         their sum hides which part of the stress its neighbours decide; leave out copies"
+        "group {group}: too many of its mechanisms{} are on the same plane: the rounding in \
+         their sum hides which part of the stress its neighbours decide",
+        sample.map_or(String::new(), |r| format!(", as drawn in bootstrap sample {r},"))
     )]
-    Rounding(usize),
+    Rounding {
+        group: usize,
+        /// The bootstrap sample, from 1, that drew them; `None` if it is the
+        /// mechanisms as given, or without a part of them.
+        sample: Option<u64>,
+    },
 }
 
 type Result<T> = std::result::Result<T, SatsiError>;
@@ -488,6 +494,7 @@ impl Source<'_> {
         }
         let together = field.together(&sums);
         let determined = |g: usize| together[g].0.is_some() && together[g].1.is_finite();
+        let given = solve(&sums, &[])?;
         let bootstrap = (1..=params.n_bootstrap as u64).into_par_iter().map(|r| {
             let mut rng = Rng::for_stream(params.seed, r);
             let mut sums = vec![[0.0; 20]; field.n];
@@ -502,11 +509,16 @@ impl Source<'_> {
             }
             let mut difference = || [0.0; 5].map(|_| self.scatter * rng.normal());
             let ties: Vec<Elements> = field.pairs.iter().map(|_| difference()).collect();
-            solve(&sums, &ties)
+            solve(&sums, &ties).map_err(|error| match error {
+                SatsiError::Rounding { group, .. } => SatsiError::Rounding {
+                    group,
+                    sample: Some(r),
+                },
+                other => other,
+            })
         });
-        let samples: Vec<Result<Vec<Elements>>> = rayon::iter::once(solve(&sums, &[]))
-            .chain(bootstrap)
-            .collect();
+        let samples: Vec<Result<Vec<Elements>>> =
+            rayon::iter::once(Ok(given)).chain(bootstrap).collect();
         // (the first error, for any number of threads)
         let samples = samples.into_iter().collect::<Result<Vec<_>>>()?;
         let mut mean = vec![None; field.n];

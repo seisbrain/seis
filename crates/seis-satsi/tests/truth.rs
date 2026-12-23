@@ -706,12 +706,12 @@ fn threads_and_the_order_of_neighbours_change_nothing() {
     assert_ne!(first.planes.fault_plane, one.planes.fault_plane);
 }
 
-/// The sum over many copies of one mechanism can carry more rounding than the
+/// The sum over many mechanisms on one plane can carry more rounding than the
 /// solver allows for. That is an error with the number of the group, not a
 /// stress: more of a correction would decide what the neighbours know, and
 /// turn SHmax of the first of these fields by 89 degrees.
 #[test]
-fn many_copies_of_one_mechanism_are_an_error() {
+fn too_many_mechanisms_on_one_plane_are_an_error() {
     let a = [(80.0, 70.0, -60.0)];
     let x = [
         (90.0, 22.5, 30.0),
@@ -739,8 +739,59 @@ fn many_copies_of_one_mechanism_are_an_error() {
         let row = Row::new(groups);
         let error = row.result(row.neighbors.view(), damping, &params(2));
         let error = error.unwrap_err();
-        assert_eq!(error, SatsiError::Rounding(bad));
-        assert!(error.to_string().starts_with(&format!("group {bad}: ")));
+        let expected = SatsiError::Rounding {
+            group: bad,
+            sample: None,
+        };
+        assert_eq!(error, expected);
+        let message = format!("group {bad}: too many of its mechanisms are on the same plane: ");
+        assert!(error.to_string().starts_with(&message));
+    }
+}
+
+/// Mechanisms that all differ, but on one plane, fail once a bootstrap sample
+/// draws them several times over. Where several samples fail, each in another
+/// group, the first is named, for any number of threads.
+#[test]
+fn the_first_sample_that_fails_is_named() {
+    let x = [
+        (90.0, 22.5, 30.0),
+        (120.0, 67.5, 150.0),
+        (330.0, 45.0, 150.0),
+    ];
+    let fault = |strike: f64, dip: f64, n: usize| {
+        let rake = |k: usize| -90.0 + 60.0 * k as f64 / (n - 1) as f64;
+        Group::new(
+            &(0..n).map(|k| (strike, dip, rake(k))).collect::<Vec<_>>(),
+            1.0,
+        )
+    };
+    // (the second field has the failure of its group 1 alone)
+    for (last, group, sample) in [((80.0, 70.0), 2, 1), ((0.0, 90.0), 1, 4)] {
+        let row = Row::new(vec![
+            Group::new(&x.repeat(5), 1.0),
+            fault(80.0, 70.0, 7_500),
+            fault(last.0, last.1, 10_000),
+        ]);
+        let run = |n_bootstrap: usize, threads: usize| {
+            let params = params(n_bootstrap);
+            let run = || row.result(row.neighbors.view(), Some(1.0), &params).err();
+            on_threads(threads, run)
+        };
+        assert_eq!(run(0, 1), None);
+        let error = run(20, 1);
+        assert_eq!(error, run(20, 3));
+        // (which sample is the first depends on the last bits)
+        if exact_golden() {
+            let error = error.unwrap();
+            let expected = SatsiError::Rounding {
+                group,
+                sample: Some(sample),
+            };
+            assert_eq!(error, expected);
+            let drawn = format!("mechanisms, as drawn in bootstrap sample {sample}, are on");
+            assert!(error.to_string().contains(&drawn), "{error}");
+        }
     }
 }
 

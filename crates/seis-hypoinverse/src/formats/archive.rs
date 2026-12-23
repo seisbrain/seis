@@ -11,7 +11,7 @@ use crate::error::{HypoError, format_error};
 /// Fields of a Y2000 summary (header) line. Input files use the time,
 /// epicenter and depth as an optional trial; output files carry the
 /// solution.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ArchiveHeader {
     /// Epoch seconds of the minute of the header time.
     pub minute: f64,
@@ -57,7 +57,7 @@ pub struct ArchiveHeader {
 }
 
 /// One phase (P or S) on a station line.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ArchiveReading {
     /// Remark columns without trailing blanks: onset, phase and first
     /// motion for P (columns 14-16, e.g. `IPU`), onset and phase for S
@@ -78,7 +78,7 @@ pub struct ArchiveReading {
 }
 
 /// One station line of an archive file.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ArchivePhase {
     /// Line number in the file.
     pub line: i64,

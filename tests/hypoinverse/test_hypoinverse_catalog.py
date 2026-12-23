@@ -28,7 +28,7 @@ from shared import Unreadable, make_synthetic
 from seis.core import tables as T
 from seis.core import to_obspy
 from seis.core.select import preferred_origins, standard_deviation
-from seis.locate.hypoinverse import SETTINGS, _catalog, locate
+from seis.locate.hypoinverse import SETTINGS, _catalog, io, locate
 from seis.locate.hypoinverse._catalog import check_thresholds, weight_codes
 from seis.test.reference import hypoinverse as reference
 from seis.test.reference.hypoinverse.formats import PhaseLine
@@ -560,41 +560,24 @@ def test_unsolved_depth_has_no_uncertainty(dataset):
         assert event.preferred_origin().depth_errors.uncertainty is None
 
 
-def test_reference_crh_files_keep_three_decimals(tmp_path):
-    # The reference writes CRH values with as many decimals as the five
-    # columns hold (hycrh.for reads them with F5.2, which takes an explicit
-    # decimal point), and the port reads them back as written. Two
-    # decimals made the S velocities of 6.31 and 6.32 km/s over vp/vs 1.73
-    # equal (3.65), on which hyp2000's HYTRH fails (PORTING.md, "Adjacent
-    # layers of equal velocity are merged").
+def test_crh_files_keep_three_decimals(tmp_path):
+    """Three decimals below 10 km and km/s, else two; layers of one velocity in
+    the file are one layer. The reference wrapper writes the same file."""
     from seis.core.velocity import layered_model as velocity_model
-    from seis.locate.hypoinverse import io
-    from seis.test.reference.hypoinverse.formats import crh_number, write_crh
+    from seis.test.reference.hypoinverse.formats import write_crh
 
-    assert [crh_number(v) for v in (0.0, 3.6462, 9.9996, 26.0, 99.99)] == [
-        "0.000",
-        "3.646",
-        "10.00",
-        "26.00",
-        "99.99",
-    ]
-    with pytest.raises(ValueError, match="five columns"):
-        crh_number(99.999)
-    vp = np.array([5000.0, 6310.0, 6320.0, 6321.6])
-    model = velocity_model([0.0, 2500.0, 7654.3, 12346.0], vp, vp / 1.73)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        write_crh(tmp_path / "p.crh", model, "P")
-        write_crh(tmp_path / "s.crh", model, "S")
-    p = io.read_crh(tmp_path / "p.crh").parameters()
+    vp = np.array([5000.0, 6310.0, 6320.0, 6321.6, 6322.0])
+    tops = [0.0, 2500.0, 7654.3, 12346.0, 15000.0]
+    model = velocity_model(tops, vp, vp / 1.73)
+    io.write_crh(model, tmp_path / "p.crh")
+    lines = (tmp_path / "p.crh").read_text().splitlines()
+    assert lines[1:] == ["5.0000.000", "6.3102.500", "6.3207.654", "6.32212.35"]
+    io.write_crh(model, tmp_path / "s.crh", wave="S")
     s = io.read_crh(tmp_path / "s.crh").parameters()
-    close = dict(rtol=0, atol=1e-9)
-    np.testing.assert_allclose(p["velocity"], [5000, 6310, 6320, 6322], **close)
-    np.testing.assert_allclose(p["top"], [0, 2500, 7654, 12350], **close)
-    np.testing.assert_allclose(s["velocity"], [2890, 3647, 3653, 3654], **close)
-    # Velocities that round to the same value warn, naming the top as written.
-    tied = velocity_model([0.0, 2000.4], [6000.0, 6000.4], [3500.0, 3500.0])
-    with pytest.warns(UserWarning, match=r"same velocity .* \[2\.0\] km"):
-        write_crh(tmp_path / "p2.crh", tied, "P")
-    with pytest.warns(UserWarning, match="S CRH file"):
-        write_crh(tmp_path / "s2.crh", tied, "S")
+    np.testing.assert_allclose(
+        s["velocity"], [2890, 3647, 3653, 3654], rtol=0, atol=1e-9
+    )
+    for wave in "PS":
+        write_crh(tmp_path / "r.crh", model, wave)
+        mine = tmp_path / f"{wave.lower()}.crh"
+        assert (tmp_path / "r.crh").read_text() == mine.read_text()

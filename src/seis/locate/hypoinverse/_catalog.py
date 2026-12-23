@@ -19,7 +19,6 @@ import pandas as pd
 from seis._seis import hypoinverse as _hyp
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._checks import floats
 from seis.core._keys import keys
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import metres_to_degrees
@@ -85,17 +84,12 @@ MAX_DELAY = 3600.0
 
 def check_delays(delays, vp_vs_ratio=None) -> dict[tuple[str, str], float]:
     """
-    ``delays``, a sequence of ``(station, phase, delay s)``, checked as
-    `seis.locate._delays.check_delays()` does, with phase ``"P"`` or
-    ``"S"`` and delays at most `MAX_DELAY` in size. A table with a column
-    ``delay``, as a delay file has it, holds that of P and, times
-    ``vp_vs_ratio`` where there is one, that of S (``hyloc.for``).
+    ``delays``, checked as `seis.locate._delays.check_delays()` does, with
+    phase ``"P"`` or ``"S"`` and delays at most `MAX_DELAY` in size.
     """
-    if isinstance(delays, pd.DataFrame) and "delay" in delays:
-        p = floats(delays["delay"], "delays.delay")
-        s = p if vp_vs_ratio is None else vp_vs_ratio * p
-        delays = delays.rename(columns={"delay": "p_delay"}).assign(s_delay=s)
-    return _delays.check_delays(delays, phases=tuple(PHASE_CODES), max_delay=MAX_DELAY)
+    return _delays.check_delays(
+        delays, vp_vs_ratio, phases=tuple(PHASE_CODES), max_delay=MAX_DELAY
+    )
 
 
 def weight_codes(uncertainty, limits: np.ndarray) -> np.ndarray:
@@ -173,9 +167,9 @@ class Inputs:
     in m (the receiver's, `seis.core.stations.receiver_elevation()`; a
     channel with receivers in several epochs has a row for each), and
     ``site``, shared by the channels of one network, station and location
-    at one position), in order of their first pick. ``known`` has the
-    ``network`` and ``station`` of every channel of the call's stations,
-    picked or not.
+    at one position, and ``receiver``, its row of ``known``), in order of
+    their first pick. ``known`` has the codes (`NSLC`) of every channel of the
+    call's stations, picked or not.
     """
 
     tables: T.EventTables
@@ -280,6 +274,7 @@ def _channels(
     table["latitude"] = coords["latitude"].to_numpy(dtype=np.float64)
     table["longitude"] = coords["longitude"].to_numpy(dtype=np.float64)
     table["elevation"] = receiver_elevation(coords)
+    table["receiver"] = receiver[first]
     # a site: one network, station and location at one position
     table["site"] = pd.factorize(
         keys(table, "network", "station", "location", *_POSITION),
@@ -408,7 +403,7 @@ def collect(
         )
     )
     events = pd.concat([events, trial], axis=1).assign(model_depth=np.nan)
-    known = located.channels[["network", "station"]]
+    known = located.channels[list(NSLC)]
     return Inputs(tables, events, out, event_offsets, channels, known)
 
 

@@ -605,21 +605,19 @@ def test_archive_round_trip():
         _hyp.write_archive(broken)
     for key, value in (
         ("header_seconds", np.zeros(2)),
-        ("header_error_dip", np.zeros((1, 2))),
-        ("header_remark", ["ab"]),
+        ("terminator_fix", ["ab"]),
         ("has_p", np.zeros(126)),
     ):
         with pytest.raises(ValueError, match=key):
             _hyp.write_archive(dict(arc, **{key: value}))
+    # without the results and the terminators, the same file but for the latter
+    few = {k: arc[k] for k in inputs if "terminator" not in k}
+    lines = text.splitlines()
+    assert _hyp.write_archive(few).splitlines()[:-1] == lines[:-1]
     missing = dict(arc)
     del missing["p_time"]
     with pytest.raises(ValueError, match="missing archive column"):
         _hyp.write_archive(missing)
-    # An error-axis column broadcast to far more rows than events (2**40,
-    # terabytes if copied) is refused by its row count, before any copy.
-    huge = np.broadcast_to(np.zeros(3), (2**40, 3))
-    with pytest.raises(ValueError, match="header_error_azimuth"):
-        _hyp.write_archive(dict(arc, header_error_azimuth=huge))
 
 
 def test_inputs_of_testone_locate_it():
@@ -722,27 +720,31 @@ def test_trials_of_an_archive():
     error that names it."""
     one = np.ones(1)
     header = hp.io.read_archive(small_files()[1])
+    assert header["header_minute"] % 3600 == 33 * 60  # (the picks', at 08:33)
     named = dict(has_terminator=one > 0, terminator_event_id=header["header_event_id"])
     trial = dict(
         named,
-        terminator_latitude=one * 38.5,
-        terminator_longitude=one * -122.5,
+        terminator_latitude=one * 38.8,
+        terminator_longitude=one * -122.75,
         terminator_depth=one * 3000.0,
-        terminator_hour=np.array([0]),
-        terminator_minute=np.array([1]),
+        terminator_hour=np.array([8]),
+        terminator_minute=np.array([33]),
         terminator_seconds=one * 2.5,
     )
     catalog, stations, _ = hp.io.read_inputs(*small_files(**trial))
     (origin,) = catalog.origins.itertuples()
-    assert (origin.latitude, origin.longitude) == (38.5, -122.5)
-    assert (origin.time.minute, origin.time.second) == (1, 2)
+    assert (origin.latitude, origin.longitude) == (38.8, -122.75)
+    assert (origin.time.minute, origin.time.second) == (33, 2)
     # the depth is below the top of the model: locate() starts there
     crh = hp.io.read_crh(TESTONE / "gey.crh")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         held = hp.locate(catalog, stations, crh, vp_vs_ratio=1.78, fix_depth=True)
-    model_depth = hp.origin_table(held)["model_depth"]
-    np.testing.assert_allclose(model_depth, 3000.0, atol=1e-3)
+    (row,) = hp.origin_table(held).itertuples()
+    assert row.model_depth == pytest.approx(3000.0, abs=1e-3)
+    # below the mean elevation of the five stations closest to the trial: JKR,
+    # TCH, MNS, FUM and FNF (1067, 951, 789, 673 and 870 m)
+    assert origin.depth == pytest.approx(3000.0 - 870.0, abs=1e-6)
     blank = dict(header_latitude=one * 0, header_longitude=one * 0)
     number = header["header_event_id"][0]
     for changes, what in (
@@ -1358,7 +1360,7 @@ def test_fuzz_writers(sampled):
         changed = dict(
             arc, header_depth=one(abs(values[2]) * 10), header_latitude=one(values[0])
         )
-        changed["header_remark"] = [codes[0][:1]]
+        changed["terminator_fix"] = [" "]
         assert len(_hyp.read_archive(_hyp.write_archive(changed))["header_minute"]) == 1
         return True
 

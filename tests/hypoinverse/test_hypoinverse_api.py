@@ -23,6 +23,7 @@ from shared import (
     written,
 )
 
+import seis.io as sio
 import seis.locate.hypoinverse as hp
 from seis.core import channel_table, to_obspy, velocity
 from seis.core import tables as T
@@ -212,7 +213,10 @@ def test_the_reason_is_the_true_one(dataset):
     assert said(no_ray) == ["the model has no travel time to a station"]
     assert said(two) == ["picks on fewer than 3 channels"]
     assert said(below) == ["its origin is off the globe or below 1000 km"]
-    assert said(light)[0].startswith("fewer than 4 picks kept a weight above 0.1")
+    n = (s_only[0].picks[0].phase_hint == "S") * len(s_only[0].picks)
+    assert n > 4 and said(light) == [
+        f"of {n} usable picks fewer than 4 kept a weight above 0.1"
+    ]
 
 
 def test_missing_stations_and_duplicate_picks_warn(dataset):
@@ -664,6 +668,7 @@ def test_options_that_contradict_each_other(dataset):
         (dataset.model, dict(settings={"itrlim": -1}), "itrlim"),
         (dataset.model, dict(vp_vs_ratio=1.7), "own S velocities"),
         (dataset.model, dict(s_velocity_model=p), "own S velocities"),
+        (dataset.model.drop(columns="vs"), {}, "has no vs: give vp_vs_ratio"),
         (p, {}, "either vp_vs_ratio or s_velocity_model"),
         (p, dict(vp_vs_ratio=1.7, s_velocity_model=p), "either vp_vs_ratio or"),
     ]:
@@ -697,13 +702,42 @@ def test_settings(dataset):
     )
     assert abs(one - two) > 100.0
     for function in (locate, legacy.locate):
-        with pytest.raises(TypeError, match=r"itrlim: is a setting, settings={"):
+        with pytest.raises(
+            TypeError, match=r"itrlim is no option of locate\(\): .*settings={"
+        ):
             function(*inputs, dataset.model, itrlim=30)
         with pytest.raises(TypeError, match="unexpected keyword argument 'nope'"):
             function(*inputs, dataset.model, nope=30)
     for settings in ({"posb": 0.1}, {"min_picks": 5}, {"nope": 1}):
         with pytest.raises((TypeError, ValueError), match=next(iter(settings))):
             locate(*inputs, dataset.model, settings=settings)
+
+
+@pytest.mark.parametrize("kind", ["table", "csv", "parquet"])
+def test_a_table_without_vs(dataset, tmp_path, kind):
+    """``vp_vs_ratio`` gives its S velocities; without it the error says so."""
+    model = dataset.model.drop(columns="vs")
+    want = dataset.model.assign(vs=dataset.model["vp"] / 1.75)
+    inputs = dataset.catalog[:2], dataset.inventory
+    if kind != "table":
+        path = tmp_path / f"model.{kind}"
+        write = getattr(sio.table, f"write_{kind}")
+        write(model, path)
+        write(want, whole := tmp_path / f"whole.{kind}")
+        model = path
+        with pytest.raises(ValueError, match="own S velocities"):
+            locate(*inputs, whole, vp_vs_ratio=1.75)
+        with pytest.raises(TypeError, match="vp_vs_ratio: is for velocity models"):
+            sio.read_stations(path, vp_vs_ratio=1.75)
+    with pytest.raises(ValueError, match="has no vs: give vp_vs_ratio"):
+        locate(*inputs, model)
+    got, own = (
+        hp.origin_table(locate(*inputs, m, **kw)).query("preferred")
+        for m, kw in ((model, {"vp_vs_ratio": 1.75}), (want, {}))
+    )
+    assert len(got) == 2
+    for name in ("latitude", "longitude", "depth"):
+        assert got[name].tolist() == own[name].tolist()
 
 
 def test_crust_models(dataset, tmp_path):
@@ -1115,6 +1149,7 @@ def test_exported_files_are_the_inputs(dataset, tmp_path):
     )
     want = locate(cat, dataset.inventory, dataset.model)
     got, want = hp.origin_table(got), hp.origin_table(want)
+    assert len(got) == len(want) == len(cat) > 0
     for column, atol in (("latitude", 5e-4), ("longitude", 5e-4), ("depth", 100.0)):
         np.testing.assert_allclose(got[column], want[column], atol=atol)
     np.testing.assert_allclose(got["used_phase_count"], want["used_phase_count"])
@@ -1130,6 +1165,7 @@ def test_exported_files_are_the_inputs(dataset, tmp_path):
     mine, theirs = (io.read_archive(tmp_path / f) for f in ("a.phs", "seis.phs"))
     for key in mine:
         if not key.startswith("terminator"):
+            assert len(mine[key])
             np.testing.assert_array_equal(mine[key], theirs[key], err_msg=key)
 
 
@@ -1150,7 +1186,18 @@ def test_exports_say_what_the_files_cannot_hold(dataset, tmp_path):
         io.write_delays(delays[:1], table, tmp_path / "x")
     with pytest.raises(ValueError, match="wave: must"):
         io.write_crh(dataset.model, tmp_path / "x", wave="Q")
-    unknown = pd.DataFrame({"network": ["XX"], "station": ["S001"], "p_delay": [0.1]})
-    unknown = unknown.assign(s_delay=0.1, elevation=3.0)
-    with pytest.raises(ValueError, match=r"delays: unknown column.*'elevation'"):
-        locate(dataset.catalog, table, dataset.model, delays=unknown)
+
+
+def test_delays_of_a_table(dataset):
+    """Other columns are left alone; ``delay`` beside one of a phase is an
+    error."""
+    table = pd.DataFrame({"network": ["XX"], "station": ["S001"], "elevation": [3.0]})
+    both = table.assign(p_delay=0.1, s_delay=0.2)
+    want = {("XX.S001", "P"): 0.1, ("XX.S001", "S"): 0.2}
+    assert _catalog.check_delays(both) == want
+    for column in ("p_delay", "s_delay"):
+        mixed = table.assign(delay=0.1, **{column: 0.5})
+        with pytest.raises(ValueError, match=f"for P and S, and there is {column} too"):
+            locate(dataset.catalog, dataset.inventory, dataset.model, delays=mixed)
+    with pytest.raises(ValueError, match="p_delay"):
+        locate(dataset.catalog, dataset.inventory, dataset.model, delays=table)

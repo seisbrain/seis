@@ -68,6 +68,8 @@ def write_stations(stations: StationsLike, path) -> None:
     """
     Write a Hypoinverse station file (format #2), a line per channel.
 
+    Positions are to 0.0001 minutes and whole metres.
+
     Parameters
     ----------
     stations : Inventory or pandas.DataFrame
@@ -125,9 +127,10 @@ def write_delays(delays, stations: StationsLike, path) -> None:
     ----------
     delays : sequence of (str, str, float) or pandas.DataFrame
         The station delays (s), as `seis.locate.hypoinverse.locate()` takes
-        them. The file has one delay for P and S: others are an error. With
-        ``POS`` Hypoinverse multiplies it for S by its Vp/Vs, as `locate()`
-        does with the table of `read_inputs()`.
+        them. The file has one delay for P and S: others are an error.
+        Hypoinverse multiplies it for S by its Vp/Vs (``POS``), as `locate()`
+        does with the table of `read_inputs()`, but not where S has a model of
+        its own (``SAL``).
     stations : Inventory or pandas.DataFrame
         The stations.
     path : str, os.PathLike or file object
@@ -176,8 +179,10 @@ def write_crh(velocity_model, path, *, wave: str = "P") -> None:
     """
     Write a Hypoinverse CRH file, the velocities of one wave in layers.
 
-    Any number of layers is written; the original Hypoinverse 1.41 reads
-    only the first 20 and ignores the rest without a word.
+    Velocities (km/s) and depths (km) have three decimals, from 10 on two.
+    Neighbours whose velocities are the same in the file are written as one
+    layer. Any number of layers is written; the original Hypoinverse 1.41
+    reads only the first 20 and ignores the rest without a word.
 
     Parameters
     ----------
@@ -247,8 +252,9 @@ def read_archive(path=None, *, text: str | None = None) -> dict:
     dict
         Columns per event: ``header_*`` (time as ``header_minute``, epoch
         seconds of the minute, plus ``header_seconds``; latitude and
-        longitude in degrees; ``header_depth`` the model depth and
-        ``header_geoid_depth`` the depth below sea level, in m;
+        longitude in degrees; ``header_depth`` in m, below sea level where
+        ``header_depth_type`` is ``G`` and else below the top of the model,
+        and ``header_geoid_depth`` in m below sea level;
         ``header_min_distance`` and the errors in m, ``header_error_*`` of
         shape ``(n, 3)``; ``header_datum`` in m above sea level),
         ``has_terminator`` and ``terminator_*`` (``terminator_depth`` in
@@ -271,7 +277,9 @@ def write_archive(catalog, stations: StationsLike, path) -> None:
 
     It has the picks that `seis.locate.hypoinverse.locate()` uses, with their
     weight codes, and as the trial of each event the epicentre, depth and time
-    of its preferred origin. Times are to 0.01 s, as the format has them.
+    of its preferred origin. The codes of a pick are those of its channel in
+    ``stations``, as `write_stations()` writes them. Times are to 0.01 s and
+    epicentres to 0.01 minutes, as the format has them.
 
     Parameters
     ----------
@@ -288,12 +296,14 @@ def write_archive(catalog, stations: StationsLike, path) -> None:
     picks = inputs.picks
     starts = inputs.card_starts()
     card, cards = np.cumsum(starts) - 1, picks[starts]
+    # (a station table without channels has other codes than the picks)
+    codes = inputs.known.iloc[inputs.stations["receiver"]]
+    codes = codes.iloc[cards["station_row"]].astype("str")
     rows, event = np.unique(cards["event"], return_inverse=True)
     trial = inputs.events.iloc[rows]
     time = np.round(trial["origin_time"].to_numpy(), 2)
     minute = 60.0 * np.floor(time / 60.0)
-    p_minute = 60.0 * np.floor(cards["seconds"].to_numpy() / 60.0)
-    columns = _blank_archive(len(rows), len(cards)) | {
+    columns: dict[str, object] = {
         "header_minute": minute,
         "header_seconds": time - minute,
         # (0 is the file's "not given")
@@ -302,36 +312,26 @@ def write_archive(catalog, stations: StationsLike, path) -> None:
         "header_depth": trial["model_depth"].fillna(0.0).to_numpy(),
         "header_event_id": rows + 1,
         "phase_event": event,
-        "phase_minute": p_minute,
-        **{f"phase_{c}": cards[c].astype("str") for c in NSLC},
-        "phase_location": cards["location"].astype("str").replace("", "--"),
+        "phase_minute": 60.0 * np.floor(cards["seconds"].to_numpy() / 60.0),
+        **{f"phase_{c}": codes[c] for c in NSLC},
+        "phase_location": codes["location"].replace("", "--"),
+        "phase_component": np.full(len(cards), ""),
     }
     onset = picks["onset"].map({"impulsive": "I", "emergent": "E"}).fillna(" ")
     polarity = picks["polarity"].map({"positive": "U", "negative": "D"}).fillna(" ")
     for phase, remark in (("P", onset + "P" + polarity), ("S", onset + "S")):
         mine = (picks["phase"] == phase).to_numpy()
         at, name = card[mine], phase.lower()
-        columns[f"has_{name}"][at] = True
-        for key, values in (
-            ("remark", remark),
-            ("weight_code", picks["code"]),
-            ("time", picks["seconds"]),
+        for key, values, none in (
+            ("has_" + name, np.ones(len(picks), dtype=bool), False),
+            (name + "_remark", remark.to_numpy(dtype=object), ""),
+            (name + "_weight_code", picks["code"].to_numpy(), 0),
+            (name + "_time", picks["seconds"].to_numpy(), 0.0),
         ):
-            columns[f"{name}_{key}"][at] = values.to_numpy()[mine]
+            column = np.full(len(cards), none, dtype=values.dtype)
+            column[at] = values[mine]
+            columns[key] = column
     write_text(path, _hyp.write_archive(columns))
-
-
-def _blank_archive(n_events: int, n_lines: int) -> dict:
-    """The columns of `read_archive()` with nothing in them."""
-    out = {}
-    for name, empty in text_arrays(_hyp.read_archive("")).items():
-        of_event = name.startswith(("header_", "terminator_", "has_terminator"))
-        n = n_events if of_event else n_lines
-        if isinstance(empty, np.ndarray):
-            out[name] = np.zeros((n, *empty.shape[1:]), dtype=empty.dtype)
-        else:
-            out[name] = np.full(n, "", dtype=object)
-    return out
 
 
 def read_inputs(
@@ -364,7 +364,9 @@ def read_inputs(
         the pick uncertainty (s) to which `locate()` gives that code. A pick of
         code 4 or more, or of a channel that the station file gives the weight
         0, is rejected. An event with an epicentre has an origin, from the
-        trial on its terminator line, else from its header.
+        trial on its terminator line, else from its header. Its depth is below
+        sea level: a depth below the top of the model, as every trial is, is
+        converted for a model of layers and the default ``ielmin``.
     stations : pandas.DataFrame
         The station table, without the channels of weight 0.
     delays : pandas.DataFrame
@@ -374,10 +376,8 @@ def read_inputs(
     Raises
     ------
     ValueError
-        For what `locate()` would not do: a pick of a channel with a weight
-        between 0 and 1, a fix code (``-``, ``X``, ``O``) or a trial depth
-        without an epicentre on a terminator line, and picks without network
-        codes where the stations have them, or the other way round.
+        For what a catalog cannot hold; the message names the event or the
+        station.
     """
     st = pd.DataFrame(read_stations(stations)).drop(columns="component")
     st["location"] = st["location"].replace("--", "")
@@ -403,18 +403,25 @@ def read_inputs(
         )
     table = pd.concat(picks).sort_values("line", kind="stable", ignore_index=True)
     table["location"] = table["location"].replace("--", "")
-    off = _channel_weights(table, st) == 0.0
-    table.loc[off, "evaluation_status"] = "rejected"
+    weight = _channel_weights(table, st)
+    table.loc[weight == 0.0, "evaluation_status"] = "rejected"
+    part = (weight > 0.0) & (weight < 1.0) & (table["evaluation_status"] == "")
+    if part.any():
+        raise ValueError(
+            f"stations: {seed_ids(table[part]).iloc[0]} has a weight between 0 and 1, "
+            "and picks: give it the weight 1 or 0"
+        )
     st = st[st["weight"] == 1.0].drop(columns="weight").reset_index(drop=True)
+    origins, of_model = _origins(d, ids)
     catalog = T.to_tables(
         {
             "events": pd.DataFrame({"event_id": ids}),
-            "origins": _origins(d, ids),
+            "origins": origins,
             "picks": table.drop(columns="line"),
         }
     )
-    model_depth = (d["header_depth_type"] != "G") & (d["header_datum"] == 0.0)
-    catalog = _below_sea_level(catalog, st, ids[model_depth])
+    if len(of_model):
+        catalog = _below_sea_level(catalog, st, of_model)
     de = pd.DataFrame(read_delays(text="") if delays is None else read_delays(delays))
     # The last line of a station counts, as in Hypoinverse.
     de = de.drop_duplicates(["network", "station"], keep="last")
@@ -424,15 +431,9 @@ def read_inputs(
 
 def _channel_weights(picks: pd.DataFrame, stations: pd.DataFrame) -> np.ndarray:
     """The weight of the channel of each pick in a station file, 1 of one that
-    it doesn't list; ``ValueError`` for what `read_inputs()` can't carry."""
+    it doesn't list; ``ValueError`` if one of the files has no network codes."""
     first = stations.drop_duplicates(list(NSLC))
     weight = picks[list(NSLC)].merge(first, how="left")["weight"].fillna(1.0)
-    part = ~weight.isin([0.0, 1.0]).to_numpy()
-    if part.any():
-        raise ValueError(
-            f"stations: {seed_ids(picks[part]).iloc[0]} has a weight between 0 and 1, "
-            "and picks: give it the weight 1 or 0"
-        )
     blank = (picks["network"] == "").to_numpy()
     named = (stations["network"] != "").to_numpy()
     here = picks["station"]
@@ -450,9 +451,17 @@ def _channel_weights(picks: pd.DataFrame, stations: pd.DataFrame) -> np.ndarray:
     return weight.to_numpy()
 
 
-def _origins(d: dict, ids: pd.Series) -> pd.DataFrame:
-    """The origins of an archive's events: their trials, those of the terminator
-    lines before those of the headers. A 0 is none, as in Hypoinverse."""
+def _origins(d: dict, ids: pd.Series) -> tuple[pd.DataFrame, pd.Series]:
+    """
+    The origins of an archive's events, and the events whose depth in them is
+    below the top of the model, not below sea level.
+
+    The trial of a terminator line goes before the header. A header that
+    Hypoinverse wrote has a flag: ``G`` for a depth below sea level, ``M`` for
+    one below the top of the model, whose height, the datum, it has too. The
+    header of a phase file has none and a trial depth. Trial depths are below
+    the top of the model; one of 0 is none, as in Hypoinverse.
+    """
 
     def refuse(events: np.ndarray, what: str) -> None:
         if events.any():
@@ -476,13 +485,13 @@ def _origins(d: dict, ids: pd.Series) -> pd.DataFrame:
         "longitude": np.where(own, lon, given("header_longitude")),
     }
     known = np.isfinite(place["latitude"]) & np.isfinite(place["longitude"])
-    # the header's depth is below sea level or below the top of the model
-    of_header = d["header_depth"] - np.where(
-        d["header_depth_type"] == "G", 0.0, d["header_datum"]
-    )
-    of_header = np.where(d["header_depth"] == 0.0, np.nan, of_header)
-    of_trial = given("terminator_depth") - d["header_datum"]
-    depth = np.where(np.isfinite(of_trial), of_trial, of_header)
+    flag = np.asarray(d["header_depth_type"], dtype=object)
+    located = np.isin(flag, ["G", "M"])
+    result = d["header_depth"] - np.where(flag == "M", d["header_datum"], 0.0)
+    trial = given("terminator_depth")
+    trial = np.where(np.isnan(trial) & ~located, given("header_depth"), trial)
+    of_model = np.isfinite(trial)
+    depth = np.where(of_model, trial, np.where(located, result, np.nan))
     refuse(
         ~known & np.isfinite(depth),
         "a trial depth and no epicentre, which a catalog cannot hold: take it out, "
@@ -494,7 +503,7 @@ def _origins(d: dict, ids: pd.Series) -> pd.DataFrame:
     start = d["header_minute"] + d["header_seconds"]
     day = 86400.0 * np.round((start - clock) / 86400.0)
     time = np.where(clock == 0.0, start, day + clock)
-    return pd.DataFrame(
+    origins = pd.DataFrame(
         {
             "event_id": ids,
             "time": to_datetime64(time),
@@ -502,21 +511,29 @@ def _origins(d: dict, ids: pd.Series) -> pd.DataFrame:
             "depth": depth,
             "preferred": True,
         }
-    )[known]
+    )
+    return origins[known], ids[known & of_model]
 
 
-def _below_sea_level(catalog, stations: pd.DataFrame, of_model: pd.Series):
+def _below_sea_level(
+    catalog: T.EventTables, stations: pd.DataFrame, of_model: pd.Series
+) -> T.EventTables:
     """The ``catalog`` with the depths of the events ``of_model``, which are below
-    the top of the model, below sea level, by the datum that `locate()` finds."""
+    the top of the model, below sea level, by the datum that `locate()` finds
+    at their epicentres (none without a pick, and the depth is then NaN)."""
+    some = {
+        name: rows[rows["event_id"].isin(of_model)]
+        for name in ("events", "origins", "picks")
+        for rows in (getattr(catalog, name),)
+    }
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        inputs = _inputs(catalog, stations)
-    datum = np.nan_to_num(_catalog.trial_datums(inputs, _LAYERS))
-    datum = pd.Series(datum, index=inputs.events["event_id"])
-    origins = catalog.origins
-    mine = origins["event_id"].isin(of_model)
-    shift = origins["event_id"].map(datum).where(mine, 0.0).to_numpy(dtype=np.float64)
-    return catalog.replace(origins=origins.assign(depth=origins["depth"] - shift))
+        inputs = _inputs(T.to_tables(some), stations)
+    datum = _catalog.trial_datums(inputs, _LAYERS)
+    shift = pd.Series(0.0, index=catalog.events["event_id"])
+    shift[inputs.events["event_id"]] = datum
+    depth = catalog.origins["depth"] - catalog.origins["event_id"].map(shift)
+    return catalog.replace(origins=catalog.origins.assign(depth=depth))
 
 
 #: Any model of layers: its top is at the depth datum.

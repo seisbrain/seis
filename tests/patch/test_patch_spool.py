@@ -492,20 +492,20 @@ class TestChunk:
             for patch in made:
                 assert (np.diff(sign * patch.data[:, 0]) > 0).all()
 
-    def test_whole_numbers_keep_their_labels(self):
-        """Channels numbered 25 and then 26 apart, which no grid holds."""
+    @pytest.mark.parametrize(("step", "patches"), [(25, 1), (26, 2)])
+    def test_whole_numbers(self, step, patches):
+        """Channel numbers 25 apart join; 26 apart, they stay apart from them."""
         labels = [
-            25 * np.arange(100, dtype="i4"),
-            2500 + 26 * np.arange(100, dtype="i4"),
+            k + by * np.arange(100, dtype="i4") for k, by in ((0, 25), (2500, step))
         ]
         parts = [
             seis.Patch(at.astype("f8"), {"channel": at}, "channel") for at in labels
         ]
-        whole = np.concatenate(labels)
-        for how, want in (({"channel": None}, whole), ({"channel": 4000}, whole[:158])):
-            (joined,) = seis.Spool(parts).chunk(**how)
-            np.testing.assert_array_equal(joined.data, want)
-            np.testing.assert_array_equal(joined.get_array("channel"), want)
+        joined = seis.Spool(parts).chunk(channel=None)
+        assert len(joined) == patches
+        for of in (lambda p: p.data, lambda p: p.get_array("channel")):
+            found = np.sort(np.concatenate([of(patch) for patch in joined]))
+            np.testing.assert_array_equal(found, np.concatenate(labels))
 
     def test_joining_in_turns(self):
         """As in one call, also where the starts are off the grid."""

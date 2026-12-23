@@ -229,9 +229,7 @@ class Spool(Processing):
         most one step, other labels by at most a fifth of one (and by what
         float32 labels are rounded). A patch that would need more than that
         starts another one, as a cable's section with another channel spacing
-        does. Whole numbers that no even spacing fits, such as channel
-        numbers 25 and then 26 apart, join with their own labels, and so do
-        labels that are not evenly spaced.
+        does. Labels that are not evenly spaced join as they are.
 
         Where patches have station codes (network, station, location and
         channel), each channel joins along ``time`` with its own next piece,

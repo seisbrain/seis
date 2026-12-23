@@ -460,6 +460,8 @@ class TestVelocity:
             dispersion(table, [1.0, 2.0])
         data = examples.make_synthetic(n_events=1)
         crust = hypo.CrustModel.layered(np.array([vp]), np.zeros(1))
+        # (a CrustModel has no vp)
+        got = got.replace(re.escape("velocity_model.vp"), "velocity_model")
         with pytest.raises(ValueError, match=got) if refused else nullcontext():
             hypo.locate(data.catalog, data.inventory, crust)
 

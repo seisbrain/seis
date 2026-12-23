@@ -29,7 +29,45 @@ from seis.core.stations import (
     warn_split_positions,
 )
 from seis.core.times import from_seconds, seconds_since, to_datetime64
-from seis.warnings import SeisWarning
+from seis.warnings import SearchEdgeWarning, SeisWarning
+
+#: Depth ranges below this (m) were probably meant in km.
+_SHORT_RANGE = 500.0
+
+
+def warn_depth_edges(
+    depth, name: str, top: float, bottom: float, within: float, above: bool = False
+) -> None:
+    """
+    One `seis.warnings.SearchEdgeWarning` for the events whose ``depth`` is
+    ``within`` m of the ``bottom`` of the depths searched (m below sea level),
+    and, where stations stand well ``above`` it, of the ``top``; or for a range so
+    short that it was probably meant in km. ``name`` is the setting to change.
+    """
+    if 0 < bottom - top < _SHORT_RANGE:
+        _warn.warn(
+            SearchEdgeWarning,
+            f"{name} spans only {bottom - top:g} m; depths are in metres",
+        )
+        return
+    n = len(depth)
+    deep = int((depth >= bottom - within).sum())
+    high = int((depth <= top + within).sum()) if above else 0
+    ends = []
+    if deep:
+        ends.append(
+            f"{deep} of {n} events are at the bottom of the depths searched "
+            f"({bottom:.0f} m below sea level): they may be deeper, and their "
+            "epicentres are then wrong too"
+        )
+    if high:
+        ends.append(
+            f"{high} of {n} events are at the top of the depths searched "
+            f"({top:.0f} m below sea level), under stations higher up: they may be "
+            "shallower"
+        )
+    if ends:
+        _warn.warn(SearchEdgeWarning, f"{'; '.join(ends)}. Give a larger {name}")
 
 
 def usable_picks(hints, times) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -88,7 +126,7 @@ class Prepared:
     latitude: np.ndarray
     longitude: np.ndarray
     #: The stations: the receiver (latitude, longitude, elevation, depth) of
-    #: the first pick of each ``key`` (``NET.STA.LOC``).
+    #: the first pick of each ``key`` (``NET.STA``).
     stations: pd.DataFrame
     #: The row in ``stations`` of each pick (-1 for picks not in ``use``).
     station: np.ndarray
@@ -100,14 +138,14 @@ def prepare(
     """
     Read a pick table (network, station, location, channel, phase_hint and
     time columns) and the stations of its usable picks: one station per
-    network, station and location of the picks' receivers
-    (`seis.core.stations.StationLookup`; the location of the receiver, also
-    where the pick's own code fell back to the station's), else of the
-    pick. Usable picks at stations without coordinates give one ``missing``
-    warning, stations whose picks have receivers at different positions
-    one `seis.warnings.StationPositionWarning`, and those without an elevation,
-    taken at sea level, one `seis.warnings.MissingElevationWarning`. Rejected
-    picks are not associated, with one `seis.warnings.PickSkippedWarning`.
+    network and station code, whatever its location codes, so that two
+    sensors at one site do not count as two stations. Usable picks at
+    stations without coordinates (`seis.core.stations.StationLookup`) give
+    one ``missing`` warning, stations whose picks have receivers at
+    different positions one `seis.warnings.StationPositionWarning`, and
+    those without an elevation, taken at sea level, one
+    `seis.warnings.MissingElevationWarning`. Rejected picks are not
+    associated, with one `seis.warnings.PickSkippedWarning`.
     """
     require_columns(picks, (*NSLC, "phase_hint", "time"), "picks")
     picks = picks.reset_index(drop=True)
@@ -120,18 +158,15 @@ def prepare(
     bad = rejected(picks)
     warn_rejected(seed_ids(picks[usable & bad]))
     candidate = usable & ~bad
+    key = picks["network"] + "." + picks["station"]
     _warn.warn_events(
         missing,
         "without coordinates left out",
-        (picks["network"] + "." + picks["station"])[candidate & ~located],
+        key[candidate & ~located],
         noun="station(s) with picks",
     )
     use = candidate & located
-    channels = lookup.channels
-    own = picks["network"] + "." + picks["station"] + "." + picks["location"]
-    found = channels["network"] + "." + channels["station"] + "." + channels["location"]
-    key = np.where(receiver >= 0, np.append(found, "")[receiver], own)
-    warn_split_positions(key[use], joined[use], "network, station and location")
+    warn_split_positions(key[use], joined[use], "station")
     first = at_sea_level(joined[use].assign(key=key[use]).drop_duplicates("key"))
     station = pd.Index(first["key"]).get_indexer(key).astype(np.int64)
     return Prepared(

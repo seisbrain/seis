@@ -332,10 +332,11 @@ def correlation_differential_times(
     ``BH`` and ``HH``, but not a short-period and a broadband sensor, as
     ``EH`` and ``HH``. Of several, the one with the most components whose
     records hold both windows is taken, then one band before two, then a
-    high-gain seismometer (``HH`` before ``HN``), then the fastest, then the
-    first by code. Picks that name one instrument are measured on that. Where
-    they name different ones, as ``HHZ`` for a small event and ``HNZ`` for a
-    large one, any that recorded both events is taken.
+    high-gain seismometer (``HH`` before ``HN``), then the one whose records
+    of these two picks are the fastest (the slower of the two counts), then
+    the first by code. Picks that name one instrument are measured on that.
+    Where they name different ones, as ``HHZ`` for a small event and ``HNZ``
+    for a large one, any that recorded both events is taken.
 
     Two traces of a pair at different sampling rates are compared at the
     slower rate: the faster one is resampled to it (low-passed at 0.45
@@ -512,6 +513,10 @@ class _Held(NamedTuple):
     #: The (picks, instruments) that the codes of the pick allow and that have
     #: records of the components, at any time.
     own: np.ndarray
+    #: How far an instrument is preferred for a pick, of (picks, instruments):
+    #: by the rate of its record there, a high-gain seismometer (``HH`` before
+    #: ``HN``) always before others.
+    prefer: np.ndarray
     #: The location, band and instrument code of each pick, as a number.
     name: np.ndarray
 
@@ -526,20 +531,18 @@ def _held(
     """The records of the components ``letters`` (a str per pick) that hold each
     pick and its ``window`` (``pre``, ``post`` and ``max_lag``, s). The
     instruments of a station (location, band and instrument code) are in the
-    order in which one is preferred: a high-gain seismometer (``HH`` before
-    ``HN``), then the fastest, then by code."""
+    order of these codes."""
     stations: dict[tuple, list[tuple]] = {}
     for (*site, location, code), channels in lanes.by_instrument.items():
         of = [k for same in channels.values() for k in same]
-        rank = code[1:2] != "H", -float(lanes.rate[of].max()), location, code
-        stations.setdefault(tuple(site), []).append((rank, of))
+        stations.setdefault(tuple(site), []).append((location, code, of))
     shape = len(picks), max(map(len, stations.values()), default=1)
     instrument = np.zeros(len(lanes), dtype=np.int64)
     sensors: dict[tuple, list[int]] = {}
     for site, found in stations.items():
         numbers: dict[tuple, int] = {}
         sensors[site] = [-1] * shape[1]
-        for i, ((*_, location, code), of) in enumerate(sorted(found)):
+        for i, (location, code, of) in enumerate(sorted(found)):
             instrument[of] = i
             sensor = location, code[:1] in _SHORT_PERIOD, code[1:]
             sensors[site][i] = numbers.setdefault(sensor, i)
@@ -550,6 +553,7 @@ def _held(
         second=np.zeros((*shape, width), dtype=bool),
         sensor=np.full(shape, -1, np.int64),
         own=np.zeros(shape, dtype=bool),
+        prefer=np.zeros(shape),
         name=np.zeros(len(picks), dtype=np.int64),
     )
     times = picks["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
@@ -577,6 +581,11 @@ def _held(
     pre, post, lag = (np.floor(t * lanes.rate[of] + 0.5) for t in window)
     room = np.minimum(at - pre, lanes.npts[of] - 1 - (at + post))
     held.first[there], held.second[there] = room >= 0, room >= lag
+    rate = _lanes.equal_rates(lanes.rate)
+    high = np.array([code[:-1][1:2] == "H" for code in lanes.channel], dtype=bool)
+    # (of the others below 0; -1 of no record is the last)
+    prefer = np.append(np.where(high, rate, -1.0 / rate), -np.inf)
+    held.prefer[:] = prefer[held.trace].max(axis=2)
     return held
 
 
@@ -586,9 +595,9 @@ def _one_instrument(held: _Held, at_1: np.ndarray, at_2: np.ndarray) -> tuple:
     ``held``): one sensor for both, as the records of two differ by more than
     the delay of the events. Of several, that with the most components whose
     windows both records hold, then one instrument before two bands, then the
-    station's first. The codes of both picks have to allow it, but where these
-    name different instruments and none that they allow holds the windows, any
-    instrument will do.
+    preferred one for these two records, then the first by code. The codes of
+    both picks have to allow it, but where these name different instruments and
+    none that they allow holds the windows, any instrument will do.
 
     Also which pairs have one, and of the others those with a pick whose
     channels have no record at all and those whose picks lie in records of
@@ -600,6 +609,7 @@ def _one_instrument(held: _Held, at_1: np.ndarray, at_2: np.ndarray) -> tuple:
     places = sorted(places, key=lambda x: (x[0] != x[1], x))
 
     def choose(rows: np.ndarray, own: np.ndarray) -> None:
+        best = np.full(len(at_1), np.inf)
         for i, j in places:
             same = (held.sensor[:, i] == held.sensor[:, j]) & (held.sensor[:, i] >= 0)
             k = rows[(same & own[:, i])[at_1[rows]] & own[at_2[rows], j]]
@@ -607,9 +617,12 @@ def _one_instrument(held: _Held, at_1: np.ndarray, at_2: np.ndarray) -> tuple:
             whole = (held.first[a, i] & held.second[b, j]).sum(axis=1)
             # (records without the windows are chosen last, to say why)
             count = 2 * whole + (holds[a, i] & holds[b, j]).any(axis=1)
-            better = count > most[k]
+            prefer = np.minimum(held.prefer[a, i], held.prefer[b, j])
+            equal = (count == most[k]) & ((i == j) | (one_1[k] != one_2[k]))
+            better = (count > most[k]) | (equal & (prefer > best[k]))
             k = k[better]
             one_1[k], one_2[k], most[k] = i, j, count[better]
+            best[k] = prefer[better]
 
     choose(np.arange(len(at_1)), held.own)
     differ = held.name[at_1] != held.name[at_2]

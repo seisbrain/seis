@@ -343,7 +343,9 @@ class SearchEdgeWarning(QualityWarning):
     Events whose best solution is at an end of the search, which bounds it
     instead of the data: NonLinLoc's maximum-likelihood hypocentre on an
     edge of the search grid, the top especially, or much of its probability
-    at a side; or ISOLA's best trial source or time shift.
+    at a side; ISOLA's best trial source or time shift; or the bottom or top
+    of the depths that Octo or REAL searches. Also a range of depths so small
+    that it was probably meant in km.
     """
 
 
@@ -392,6 +394,15 @@ class PoorFitWarning(QualityWarning):
     """
 
 
+class SuspectPickWarning(QualityWarning):
+    """
+    Picks that are probably not what they say, which make wrong results: S picks
+    at the time of a P (`seis.associate.octo.associate()`), P picks after
+    the first motion (`seis.pick.polarity()`), or the one P and one S that
+    `seis.pick.ar_aic()` gives for a long record.
+    """
+
+
 class FewStationsWarning(QualityWarning):
     """
     Local magnitudes of fewer than three stations, after others were left out
@@ -404,7 +415,7 @@ class PickUncertaintyWarning(QualityWarning):
     """
     `seis.pick.polarity()`: most picks are undecidable because of their own
     time uncertainties, which the default would decide (set
-    ``pick_uncertainty=``).
+    ``pick_uncertainty=``, unless they are errors of the onset).
     """
 
 
@@ -569,6 +580,7 @@ __all__ = [
     "SpectrumSkippedWarning",
     "StationPositionWarning",
     "StationSkippedWarning",
+    "SuspectPickWarning",
     "TimeOutOfRangeWarning",
     "UnlinkedGroupsWarning",
     "WavenumberCapWarning",

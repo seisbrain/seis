@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import weakref
 from fractions import Fraction
 from functools import partial
@@ -641,6 +642,23 @@ class TestChoice:
             time, *window = ((START + x).ns for x in (seconds, begin, end))
             assert lanes.covering(range(4), time, window) == chosen
         assert lanes.covering([2, 1], START.ns, (0, 0)) == ([], [z])
+
+    def test_covering_with_the_time_before(self):
+        """Of those that hold the window the one that holds the most before it;
+        of equals the longest, whatever their order."""
+        whole = trace(noise(1000))
+        late = trace(noise(700), start=START + 1)
+        later = trace(noise(700), start=START + 2)
+        window = (START + 3).ns, (START + 5).ns
+        for first in (0, 1.5, 2.5):
+            before = (START + first).ns, (START + 3).ns
+            for order in itertools.permutations([whole, late, later]):
+                lanes = _lanes.lanes([*order])
+                ((k,), _) = lanes.covering(range(3), window[0], window, before)
+                assert lanes.npts[k] == 1000
+        # The window comes first.
+        lanes = _lanes.lanes([trace(noise(400)), later])
+        assert lanes.covering([0, 1], window[0], window, before) == ([1], [])
 
     def test_common(self):
         z = trace(noise(500), start=START)

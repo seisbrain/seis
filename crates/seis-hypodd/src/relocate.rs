@@ -880,12 +880,14 @@ pub fn relocate_counted(
     }
     let pending = |res: &EventResults, e: usize| res.status[e] == EventStatus::Unlinked.code();
     // Bad data rows fail both of their events, unless they are too light to
-    // be used.
+    // be used or one of the events takes no part. Which events do is settled
+    // before the first row, so that the order of the rows doesn't matter.
+    let candidate: Vec<bool> = (0..n).map(|i| pending(res, i)).collect();
     if let Some(ct) = &ct {
         for k in 0..ct.len() {
             let (a, b) = (ct.ev1[k] as usize, ct.ev2[k] as usize);
             let light = ct.weight[k] < MIN_DATA_WEIGHT;
-            if !light && !ct.is_valid(k) && pending(res, a) && pending(res, b) {
+            if !light && !ct.is_valid(k) && candidate[a] && candidate[b] {
                 fail(res, a, EventStatus::InvalidCatalogDt, k);
                 fail(res, b, EventStatus::InvalidCatalogDt, k);
             }
@@ -895,7 +897,7 @@ pub fn relocate_counted(
         for k in 0..cc.len() {
             let (a, b) = (cc.ev1[k] as usize, cc.ev2[k] as usize);
             let light = cc.weight[k] < MIN_DATA_WEIGHT;
-            if !light && !cc.is_valid(k) && pending(res, a) && pending(res, b) {
+            if !light && !cc.is_valid(k) && candidate[a] && candidate[b] {
                 fail(res, a, EventStatus::InvalidCrossDt, k);
                 fail(res, b, EventStatus::InvalidCrossDt, k);
             }
@@ -3256,6 +3258,37 @@ mod tests {
         assert_eq!(relocated(&r), vec![1, 6, 7]);
         assert!(r.selection.bad_station > 0);
         assert!(r.residuals.station.iter().all(|&k| k != 3));
+        // A second bad row of event 2 fails its other event too, whichever
+        // of the two rows comes first, in one table or in both; the bad row
+        // with event 0, which takes no part, fails nothing.
+        let mut twice = ct.clone();
+        for (a, b) in [(2, 6), (0, 7)] {
+            let k = (0..ct.len())
+                .find(|&k| ct.ev1[k] == a && ct.ev2[k] == b)
+                .unwrap();
+            twice.tt1[k] = f64::NAN;
+        }
+        let mut backwards = twice.clone();
+        let b = &mut backwards;
+        for column in [&mut b.tt1, &mut b.tt2, &mut b.weight] {
+            column.reverse();
+        }
+        for column in [&mut b.ev1, &mut b.ev2, &mut b.station, &mut b.phase] {
+            column.reverse();
+        }
+        let mut across = cc.clone();
+        across.dt[(0..cc.len())
+            .find(|&k| cc.ev1[k] == 2 && cc.ev2[k] == 6)
+            .unwrap()] = f64::NAN;
+        for (ct, cc, code) in [
+            (twice, &cc, 3),
+            (backwards, &cc, 3),
+            (ct.clone(), &across, 4),
+        ] {
+            let r = run(&s, Some(&ct), Some(cc), &cfg);
+            assert_eq!(relocated(&r), vec![1, 7]);
+            assert_eq!(r.events.status[2..7], [3, 3, 4, 4, code]);
+        }
         // Rows too light to be used fail nothing.
         ct.weight[row] = 9e-6;
         cc.weight[crow] = 0.0;

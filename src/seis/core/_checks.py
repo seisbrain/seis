@@ -56,6 +56,31 @@ def not_negative(name: str, value) -> float:
     return v
 
 
+def floats(values, name: str | None = None) -> np.ndarray:
+    """
+    ``values``, a column of a table, as a float64 array, NaN where one is
+    missing, in whichever way pandas writes that: NaN, None or the ``pd.NA``
+    of its nullable and Arrow types. A float64 column is not copied, so don't
+    write into the result. ``ValueError``, naming the column ``name``, for
+    what is no number: text, dates, and time spans, whose counts would pass
+    for seconds.
+    """
+    column = pd.Series(values, copy=False)
+    if column.dtype == np.float64:
+        return column.to_numpy()
+    where = "" if name is None else f"{name}: "
+    if getattr(column.dtype, "kind", "") in "mM":
+        raise ValueError(
+            f"{where}must be numbers, got {column.dtype} (a time span in seconds is "
+            "its .dt.total_seconds())"
+        )
+    try:
+        numbers = pd.to_numeric(column, errors="raise")
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"{where}must be numbers: {e}") from e
+    return numbers.to_numpy(dtype=np.float64, na_value=np.nan)
+
+
 def each(name: str, values, good, rule: str) -> None:
     """``ValueError`` naming the first of ``values`` that isn't ``good``."""
     bad = np.flatnonzero(~np.asarray(good))
@@ -95,6 +120,7 @@ def one_or_each(name: str, values, n: int, of: str) -> np.ndarray:
 __all__ = [
     "as_1d",
     "each",
+    "floats",
     "not_negative",
     "numbers",
     "one_or_each",

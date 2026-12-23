@@ -20,14 +20,13 @@ import pandas as pd
 from seis._seis import octo as _po
 from seis.citations import cite
 from seis.citations._bib import EIKONAL
-from seis.core._checks import positive
-from seis.core._keys import keys
+from seis.core._checks import floats, positive
 from seis.core.stations import (
     StationsLike,
     at_sea_level,
     channel_table,
+    first_channels,
     receiver_elevation,
-    warn_split_positions,
 )
 from seis.core.velocity import _checked_1d, velocity_at
 
@@ -204,7 +203,7 @@ class StationTables:
     Parameters
     ----------
     tables : mapping of str to TravelTimeTable
-        The table of each station id (``NET.STA.LOC`` for `associate()`).
+        The table of each station id (``NET.STA`` for `associate()`).
     n_padding : int
         The station's depth node in every table: the nodes above it.
 
@@ -347,21 +346,17 @@ _Z_RENAMED = (
 def _station_depths(stations) -> tuple[list[str], np.ndarray]:
     """The ids and depths (m below sea level) of the stations of
     `station_tables()`: a projected table's id and depth, else one
-    receiver per network, station and location code of a channel table
-    (any table with latitude or longitude columns, whose depth is a burial
-    depth)."""
+    receiver per network and station code of a channel table (any table with
+    latitude or longitude columns, whose depth is a burial depth)."""
     cols = set(stations.columns) if isinstance(stations, pd.DataFrame) else set()
     if {"id", "z"} <= cols:
         raise ValueError(_Z_RENAMED)
     if {"id", "depth"} <= cols and not {"latitude", "longitude"} & cols:
         ids = stations["id"].astype(str).tolist()
-        depth = stations["depth"].to_numpy(dtype=float)
+        depth = floats(stations["depth"], "stations.depth")
     else:
-        channels = at_sea_level(channel_table(stations))
-        key = keys(channels, "network", "station", "location")
-        warn_split_positions(key, channels, "network, station and location")
-        first = channels.assign(_key=key).drop_duplicates("_key")
-        ids = [k.replace("\x00", ".") for k in first["_key"]]
+        first = at_sea_level(first_channels(channel_table(stations)))
+        ids = (first["network"] + "." + first["station"]).tolist()
         depth = -receiver_elevation(first)
     if len(set(ids)) != len(ids):
         raise ValueError("station ids must be unique")
@@ -397,8 +392,8 @@ def station_tables(
         A 1D model, as for `travel_time_table()` (depths below sea level).
     stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         The stations of `associate()` (`seis.core.stations.channel_table()`):
-        one table per network, station and location code, named
-        ``NET.STA.LOC`` as `associate()` names them, at the receiver of its
+        one table per network and station code, named
+        ``NET.STA`` as `associate()` names them, at the receiver of its
         first channel (elevation less burial depth); or the stations of
         `associate_tables()`, a DataFrame with id and depth (m below sea
         level of the receiver) columns and no latitude or longitude.

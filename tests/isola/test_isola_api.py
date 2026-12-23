@@ -292,6 +292,31 @@ def test_station_settings_and_warnings(monkeypatch):
     np.testing.assert_array_equal(rec.freqmax, [0.08, 0.1, 0.09])
 
 
+@pytest.mark.parametrize(
+    ("dtype", "missing"),
+    [
+        ("boolean", pd.NA),
+        ("bool[pyarrow]", pd.NA),
+        ("Int64", pd.NA),
+        (float, np.nan),
+        (object, np.nan),
+        (object, pd.NA),
+        (object, None),
+    ],
+)
+def test_missing_flags_of_station_settings_are_the_default(dtype, missing):
+    """A component is used unless its flag says no, whatever the column's type."""
+    from seis.source.isola._catalog import check_station_settings
+
+    settings = pd.DataFrame({"network": "XX", "station": ["A", "B", "C"]})
+    for name in ("use_z", "use_n", "use_e"):
+        settings[name] = pd.Series([False, missing, True], dtype=dtype)
+    settings["use_z"] = True
+    out = check_station_settings(settings)
+    assert out["use_n"].tolist() == out["use_e"].tolist() == [False, True, True]
+    assert out["use_n"].dtype == np.dtype(bool)
+
+
 def test_skipped_events_and_poor_fits():
     d = dataset()
     cat = catalog(2)

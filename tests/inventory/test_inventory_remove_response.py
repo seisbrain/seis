@@ -474,6 +474,28 @@ class TestChangesDuringTheRecord:
             warnings.filterwarnings("error", self.CHANGE)
             getattr(early, method)(inv)
 
+    @pytest.mark.parametrize("above", ["station", "network"])
+    @pytest.mark.parametrize("method", METHODS)
+    def test_another_epoch_of_the_station(self, method, above):
+        """Its channels may state no epoch of their own."""
+        st = stream_of([seismometer(1500.0)])
+        old, new = (inventory_of(st, [seismometer(s)]) for s in (1500.0, 6000.0))
+        first, second = (x[0] if above == "network" else x[0][0] for x in (old, new))
+        first.end_date = second.start_date = T0 + 2
+        # (one that ended long ago in the later epoch begins no more)
+        gone = inventory_of(st, [seismometer(9.0)], start=T0 - 99, end=T0 - 50)
+        new[0][0].channels += gone[0][0].channels
+        both = old + new
+        spool = seis.Spool.from_obspy(st)
+        with pytest.warns(ResponseWarning, match=self.CHANGE) as caught:
+            getattr(spool, method)(both)
+        (one,) = (w for w in caught if self.CHANGE in str(w.message))
+        assert str(one.message).endswith(f"XX.S0..HHZ at {str(T0 + 2)[:19]}.")
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", self.CHANGE)
+            getattr(spool.select(time=(None, str(T0 + 2))), method)(both)
+            getattr(spool.select(time=(str(T0 + 2), None)), method)(both)
+
     @pytest.mark.parametrize("method", METHODS)
     def test_an_epoch_with_the_same_response(self, method):
         """Many begin for another reason, as a new datalogger's clock."""

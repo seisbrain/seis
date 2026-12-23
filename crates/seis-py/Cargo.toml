@@ -46,8 +46,8 @@ arrow-schema = { version = "60.1", features = ["ffi"] }
 # Patches and spools (patch/): dasrust's Rust API, and its engine for the
 # coordinates the API does not reach yet. Both are pinned to one revision of
 # dasrust's main, newer than its release 0.0.1: the next release replaces it.
-dasrust = { git = "https://github.com/DASDAE/dasrust", rev = "d30ef62078bd6a1d8a155de7130265349997c45d", features = ["index"] }
-dasrust-core = { git = "https://github.com/DASDAE/dasrust", rev = "d30ef62078bd6a1d8a155de7130265349997c45d", default-features = false }
+dasrust = { git = "https://github.com/DASDAE/dasrust", rev = "ddf6413b842bb77b5c7e8333aa4a6dbeefa4edce", features = ["index"] }
+dasrust-core = { git = "https://github.com/DASDAE/dasrust", rev = "ddf6413b842bb77b5c7e8333aa4a6dbeefa4edce", default-features = false }
 ndarray.workspace = true
 numpy = "0.30"
 pyo3 = { version = "0.30", features = ["abi3-py314"] }

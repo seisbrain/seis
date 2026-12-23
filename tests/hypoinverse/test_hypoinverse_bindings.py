@@ -1362,11 +1362,11 @@ def test_thread_count_does_not_change_results():
 POOL_CODE = """
 import sys
 import numpy as np
-sys.path.insert(0, {here!r})
+sys.path[:0] = [{here!r}, {here!r} + "/.."]
 from hypoinverse_helpers import EVENTS, exact_picks, layered
 from seis._seis import hypoinverse as _hyp
 import seis.locate.hypoinverse as hp
-from seis.examples import make_synthetic
+from shared import make_synthetic
 model = layered()
 data = exact_picks(model, EVENTS)
 out = _hyp.locate(**data, p_model=model)

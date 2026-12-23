@@ -97,7 +97,7 @@ if TYPE_CHECKING:  # the lazy names below, for type checkers
     from seis.greens._io import read_greens as read_greens
     from seis.greens._io import write_greens as write_greens
 
-# (Imported on first access: seis.greens needs ObsPy, the rest of this does not.)
+# (Imported on first access, as the rest of this does not need seis.greens.)
 __getattr__, __dir__ = _lazy.attributes(
     __name__,
     globals(),

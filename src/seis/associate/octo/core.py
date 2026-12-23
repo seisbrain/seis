@@ -912,10 +912,10 @@ def associate(
 
     ```python
     import seis.associate.octo as octo
-    from seis import core, examples
+    from seis import examples
 
     ex = examples.load()
-    picks = core.to_tables(ex.catalog).picks.drop(columns="event_id")
+    picks = ex.catalog.picks.drop(columns="event_id")
     events = octo.associate(picks, ex.inventory, ex.model)
     print(len(events.events), "events,", len(events.picks), "picks")  # 12, 384
     ```

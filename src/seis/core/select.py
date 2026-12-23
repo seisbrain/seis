@@ -541,8 +541,8 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
     Examples
     --------
     >>> from seis import examples
-    >>> from seis.core import select, to_tables
-    >>> tables = to_tables(examples.make_synthetic(n_events=2).catalog)
+    >>> from seis.core import select
+    >>> tables = examples.make_synthetic(n_events=2).catalog
     >>> sorted(set(select.phase_picks(tables)["phase"]))
     ['P', 'S']
     """

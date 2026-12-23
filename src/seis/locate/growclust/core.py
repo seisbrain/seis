@@ -1829,7 +1829,8 @@ def relocate(
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
     dt = locate.catalog_differential_times(located)
     relocated = grow.relocate(located, ex.inventory, ex.model, differential_times=dt)
-    print(relocated[0].preferred_origin().comments[0].text)  # GrowClust cluster 1 ...
+    origins = relocated.origins.query("preferred").set_index("event_id")
+    print(origins.loc[ex.truth.event_id[0]].comments[0])  # GrowClust cluster 1 ...
     ```
 
     With a 3D velocity model, compute its travel-time grids with NonLinLoc

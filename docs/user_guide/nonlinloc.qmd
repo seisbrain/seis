@@ -16,9 +16,9 @@ from seis import examples
 
 ex = examples.load()
 located = nll.locate(ex.catalog, ex.inventory, ex.model)
-o, t = located[0].preferred_origin(), ex.truth.iloc[0]
+o, t = located.origins.query("preferred").iloc[0], ex.truth.iloc[0]
 print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
-axis = o.origin_uncertainty.max_horizontal_uncertainty
+axis = o.max_horizontal_uncertainty
 print(f"68% horizontal uncertainty ellipse: semi-major axis {axis:.0f} m")
 ```
 
@@ -43,12 +43,10 @@ Give `locate` a `velocity_model` or `grids`, not both.
 ```{python}
 import numpy as np
 
-from seis import core
 from seis.core import grid, tables, times
 
-event_tables = core.to_tables(ex.catalog)
-ids = event_tables.events["event_id"]
-picks = event_tables.picks.set_index("event_id").loc[ids].reset_index()  # by event
+ids = ex.catalog.events["event_id"]
+picks = ex.catalog.picks.set_index("event_id").loc[ids].reset_index()  # by event
 n = picks.groupby("event_id", sort=False).size()[ids].to_numpy()
 arrays = nll.locate_arrays(
     [grid.station_label(*c) for c in zip(picks.network, picks.station, picks.location)],
@@ -59,7 +57,7 @@ arrays = nll.locate_arrays(
     grids,
     ((41, 41, 21), (-20000.0, -20000.0, 0.0), (1000.0, 1000.0, 1000.0)),  # shape, origin, spacing (m)
     projection=grid.projection_of(grids[0]),
-    random_stream=tables.stream_ids(event_tables),  # the random streams locate uses
+    random_stream=tables.stream_ids(ex.catalog),  # the random streams locate uses
     keep_scatter=True,
 )
 samples = arrays["scatter"]  # east, north, depth (m) in the grids' projection
@@ -89,8 +87,8 @@ Pass a 3D model (`seis.core.velocity.velocity_grid`, cubic cells in a map projec
 ```{python}
 ex3 = examples.load("synthetic3d")
 located = nll.locate(ex3.catalog, ex3.inventory, velocity_model=ex3.model)
-o, t = located[0].preferred_origin(), ex3.truth.iloc[0]
-print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m), RMS {o.quality.standard_error * 1000:.1f} ms")
+o, t = located.origins.query("preferred").iloc[0], ex3.truth.iloc[0]
+print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m), RMS {o.standard_error * 1000:.1f} ms")
 ```
 
 The layered model alone misplaces these events by about 1000 m:
@@ -103,7 +101,7 @@ import numpy as np
 
 def error(catalog):
     """Distance (m) of each preferred origin from the true hypocentre."""
-    o = core.to_tables(catalog).origins.query("preferred").set_index("event_id")
+    o = catalog.origins.query("preferred").set_index("event_id")
     t = ex3.truth.set_index("event_id").loc[o.index]
     east = (o.longitude - t.longitude) * np.cos(np.radians(t.latitude)) * 111_195
     north = (o.latitude - t.latitude) * 111_195
@@ -131,27 +129,18 @@ home = os.getcwd()
 os.chdir(tempfile.mkdtemp())
 grids = nll.travel_time_angle_grids(ex.inventory, ex.model, directory="time")
 
-station, component, phase, time, error, offsets = [], [], [], [], [], [0]
-for event in ex.catalog:
-    for p in event.picks:
-        w = p.waveform_id
-        station.append(grid.station_label(w.network_code, w.station_code, w.location_code))
-        component.append(w.channel_code)
-        phase.append(p.phase_hint)
-        time.append(p.time.timestamp)
-        error.append(p.time_errors.uncertainty)
-    offsets.append(len(station))
 Path("stations.in").write_text(
     "".join(
-        f"GTSRCE {grid.station_label(n.code, s.code)} LATLON "
+        f"GTSRCE {grid.station_label(s.network, s.station)} LATLON "
         f"{s.latitude} {s.longitude} 0.0 {s.elevation / 1000}\n"  # the file's km
-        for n in ex.inventory
-        for s in n
+        for s in ex.inventory.stations.itertuples()
     )
 )
-nll.io.write_obs(
-    station, phase, time, error, offsets, "picks.obs",
-    component=component, public_id=[str(i) for i in range(len(ex.catalog))],
+nll.io.write_obs(  # `picks` and `n` from above
+    [grid.station_label(*c) for c in zip(picks.network, picks.station, picks.location)],
+    picks["phase_hint"], times.epoch_seconds(picks["time"]), picks["uncertainty"],
+    np.concatenate([[0], np.cumsum(n)]), "picks.obs",
+    component=picks["channel"], public_id=[str(i) for i in range(len(ids))],
 )
 
 Path("nlloc.in").write_text(f"""\

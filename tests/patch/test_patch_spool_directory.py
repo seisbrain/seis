@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
 import warnings
 
 import numpy as np
@@ -92,6 +97,36 @@ class TestIndex:
         finally:
             archive.chmod(0o755)
 
+    @pytest.mark.parametrize("every", [True, False])
+    def test_an_unfinished_index_that_cannot_be_written(self, archive, every):
+        """As in an archive that is read-only since its first indexing was
+        interrupted: what the index has by then is not given as the whole."""
+        seis.spool(archive)
+        base = sqlite3.connect(archive / INDEX)
+        base.execute("PRAGMA foreign_keys = ON")  # a file's patches go with it
+        base.execute("UPDATE meta_data SET last_indexed_ns = 0, native_indexed_ns = 0")
+        if not every:
+            base.execute("DELETE FROM sources WHERE source_path LIKE '%2.mseed'")
+        base.commit()
+        base.close()
+        (archive / INDEX).chmod(0o444)
+        archive.chmod(0o555)
+        try:
+            if os.access(archive, os.W_OK) or os.access(archive / INDEX, os.W_OK):
+                pytest.skip("this system or user writes it all the same")
+            with pytest.raises(ValueError, match="dasrust_index") as e:
+                seis.spool(archive)
+            if every:
+                assert "give seis.spool the paths of the files" in str(e.value)
+                assert "elsewhere" not in str(e.value)
+            else:  # (it stops at the first new file)
+                assert "Cannot write the index" in str(e.value)
+            assert len(seis.spool(by_time(archive))) == 6
+        finally:
+            archive.chmod(0o755)
+            (archive / INDEX).chmod(0o644)
+        assert len(seis.spool(archive)) == 6
+
     def test_a_selection_opens_no_file(self, archive):
         seis.spool(archive)
         gone(archive)
@@ -115,6 +150,67 @@ class TestIndex:
         for made in (now.select(station="ANMO"), now.demean()):
             with pytest.raises(ValueError, match="update"):
                 made.update()
+
+    def test_a_selection_after_another_spools_update(self, archive):
+        """It is of the patches that the spool holds, whatever the index says
+        by then (#170)."""
+        spool = seis.spool(archive)
+        new = archive / "NEW" / "0.mseed"
+        write(new, "NEW", 0)
+        # (of one size: with one time too, it could be taken for COLA's, renamed)
+        os.utime(new, (new.stat().st_mtime + 100,) * 2)
+        os.remove(archive / "COLA" / "0.mseed")
+        now = seis.spool(archive).update()
+        assert len(spool) == len(now) == 6
+        assert len(spool.select(station="COLA")) == 3
+        assert len(spool.select(station="NEW")) == 0
+        with pytest.raises(FileNotFoundError, match=r"0\.mseed"):
+            spool.select(station="COLA")[0]
+        later = spool.select(time=(hour(1), None))
+        assert starts(later) == [hour(1), hour(1), hour(2), hour(2)]
+        assert starts(now.select(station="COLA")) == [hour(1), hour(2)]
+        assert len(now.select(station="NEW")) == 1
+
+    def test_processes_that_open_a_new_directory_at_once(self, tmp_path):
+        """Each selects of all files, whichever of them makes the index
+        (#170)."""
+        stations, folders = [f"S{k}" for k in range(5)], []
+        for k in range(24):
+            folders.append(tmp_path / f"new{k}")
+            if k:
+                shutil.copytree(folders[0], folders[k])
+                continue
+            for station in stations:
+                folders[0].mkdir(exist_ok=True)
+                for n in range(20):
+                    write(folders[0] / station / f"{n}.mseed", station, n)
+        # (they wait for a line before each folder, to open it together)
+        code = (
+            "import sys, seis\n"
+            "print('ready', flush=True)\n"
+            "for folder in map(str.rstrip, sys.stdin):\n"
+            "    spool = seis.spool(folder)\n"
+            f"    held = [len(spool.select(station=s)) for s in {stations}]\n"
+            "    print(len(spool), *held, flush=True)\n"
+        )
+        pipes = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
+        command = [sys.executable, "-X", "utf8", "-c", code]
+        children = [subprocess.Popen(command, **pipes) for _ in range(4)]
+        # (one that hangs fails the test: its line is then empty)
+        limit = threading.Timer(300, lambda: [child.kill() for child in children])
+        limit.start()
+        try:
+            assert [c.stdout.readline() for c in children] == ["ready\n"] * 4
+            for folder in folders:
+                for child in children:
+                    child.stdin.write(f"{folder}\n")
+                    child.stdin.flush()
+                held = [child.stdout.readline().split() for child in children]
+                assert held == [["100"] + ["20"] * 5] * 4, folder.name
+        finally:
+            for child in children:
+                child.communicate()
+            limit.cancel()
 
     def test_update_of_what_was_made_of_it(self, archive):
         """Refused, or it would be without the new file and say nothing."""

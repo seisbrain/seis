@@ -2092,11 +2092,11 @@ def peak_ground_motion(waveforms) -> pd.DataFrame:
 
     Examples
     --------
-    >>> import numpy as np
-    >>> import obspy
+    >>> import seis
     >>> from seis import source
-    >>> tr = obspy.Trace(np.array([0.0, -2.0, 1.0]))
-    >>> float(source.peak_ground_motion(obspy.Stream([tr])).peak[0])
+    >>> x = [0.0, -2.0, 1.0]
+    >>> patch = seis.Patch.from_timeseries(x, start="2024-01-01", step=0.01)
+    >>> float(source.peak_ground_motion(patch).peak[0])
     2.0
     """
     lanes = _lanes.lanes(waveforms)
@@ -2378,7 +2378,7 @@ def local_magnitudes(
     >>> data = examples.make_source(n_events=1, n_stations=4)
     >>> wa = source.wood_anderson(data.waveforms)
     >>> cat = source.local_magnitudes(data.catalog, data.inventory, wa)
-    >>> cat[0].preferred_magnitude().magnitude_type
+    >>> cat.magnitudes["magnitude_type"].iloc[0]
     'ML'
     """
     reject_unknown("local_magnitudes", kwargs)

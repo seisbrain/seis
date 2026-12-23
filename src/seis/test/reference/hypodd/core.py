@@ -41,7 +41,7 @@ from scipy.stats import chi2
 
 from seis.core import tables as T
 from seis.core._keys import id_string
-from seis.core._relative import check_differential_times, event_numbers, station_codes
+from seis.core._relative import check_differential_times, station_codes
 from seis.core._uncertainty import standard_deviation
 from seis.core.stations import (
     StationLookup,
@@ -110,7 +110,6 @@ def _events(catalog, numbers: dict[str, int], datum: float):
     if T.object_kind(catalog) != "obspy":
         catalog = T.to_obspy(catalog)
     rows, objects = [], {}
-    # event_numbers lists the events in catalog order.
     for event_id, event in zip(numbers, T.events_of(catalog), strict=True):
         o = reference_origin(event)
         if o is None or o.time is None:
@@ -587,7 +586,7 @@ def relocate(
     # For the output only: the picks are read from the objects, and the
     # output (of the catalog's object kind) keeps the catalog's.
     tables = T.to_tables(catalog, read_picks=False)
-    numbers = event_numbers(catalog)
+    numbers = {name: k for k, name in enumerate(tables.events["event_id"], start=1)}
     events, objects = _events(catalog, numbers, datum)
     n = len(events)
     if solver is None:

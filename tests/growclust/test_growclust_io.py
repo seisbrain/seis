@@ -11,6 +11,7 @@ from growclust_helpers import read_vzmodel
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from seis._seis import growclust as _growclust
+from shared import make_synthetic
 
 from seis.core._relative import (
     DT_COLUMNS,
@@ -19,7 +20,6 @@ from seis.core._relative import (
 )
 from seis.core.select import PHASE_CODES
 from seis.core.velocity import layer_nodes
-from seis.examples import make_synthetic
 from seis.locate.growclust import io
 from seis.warnings import DifferentialTimeSkippedWarning
 

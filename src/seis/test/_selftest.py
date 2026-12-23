@@ -2,9 +2,9 @@
 The self-test: one small case through every program, in a few seconds.
 
 Every check calls seis's public API as a user would, on the example data
-(`seis.examples`, ObsPy's example waveforms for the processing checks)
-or on a few synthetic onsets, and compares the result with the known
-truth or with ObsPy. Nothing is downloaded and no original program runs.
+(`seis.examples`) or on a few synthetic signals, and compares the result
+with the known truth. Nothing is downloaded, no original program runs, and
+ObsPy is not needed.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import traceback
 import warnings
 from collections.abc import Callable
 from functools import cached_property
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
@@ -139,18 +140,6 @@ def _perturbed(located):
     return tables.replace(origins=origins)
 
 
-def _relative_difference(out, ref) -> float:
-    """The largest difference between the traces of two ObsPy streams,
-    relative to each reference trace's peak; their data must be finite."""
-    _expect(len(out) == len(ref), f"{len(out)} traces, not {len(ref)}")
-    diffs = []
-    for a, b in zip(out, ref, strict=True):
-        _expect(a.data.shape == b.data.shape, f"{a.id}: {a.stats.npts} samples")
-        _expect(np.isfinite(a.data).all(), f"{a.id}: data not finite")
-        diffs.append(np.abs(a.data - b.data).max() / np.abs(b.data).max())
-    return float(max(diffs))
-
-
 def _pick_errors(found: pd.DataFrame, truth: pd.DataFrame) -> np.ndarray:
     """The time (s) from each true pick to the nearest found pick of its
     station."""
@@ -168,95 +157,139 @@ def _pick_errors(found: pd.DataFrame, truth: pd.DataFrame) -> np.ndarray:
 
 def _check_examples(data: _Data) -> str:
     ex, src = data.example, data.source
-    stations = {(net.code, s.code) for net in ex.inventory for s in net}
-    picks = sum(len(event.picks) for event in ex.catalog)
-    _expect(len(ex.catalog) == len(ex.truth) == 12, f"{len(ex.catalog)} events")
-    _expect(len(stations) == 16, f"{len(stations)} stations, not 16")
+    events, stations = len(ex.catalog.events), len(ex.inventory.stations)
+    picks = len(ex.catalog.picks)
+    _expect(events == len(ex.truth) == 12, f"{events} events, not 12")
+    _expect(stations == 16, f"{stations} stations, not 16")
     _expect(picks == 2 * 12 * 16, f"{picks} picks, not {2 * 12 * 16}")
     channels = [len(patch.data) for patch in src.waveforms]
     _expect(channels == [3] * 2 * 4, f"records of {channels} channels, not 8 of 3")
     return (
-        f"{len(ex.catalog)} events, {len(stations)} stations, {picks} picks; "
+        f"{events} events, {stations} stations, {picks} picks; "
         f"{len(channels)} three-component records"
     )
 
 
 def _check_processing(data: _Data) -> str:
-    import obspy
-
     import seis
 
-    stream = obspy.read()  # three channels of one station
-    out = (
-        seis.spool(stream)
-        .detrend("time")
-        .taper(time=0.05)
-        .pass_filter(time=(1.0, 10.0), zerophase=False)
-        .integrate("time")
-    )
-    ref = (
-        stream.detrend("linear")
-        .taper(0.05)
-        .filter("bandpass", freqmin=1.0, freqmax=10.0)
-        .integrate()
-    )
-    diff = _relative_difference(out.to_obspy(), ref)  # (amplitudes too)
-    out = out.normalize("time", norm="max")
-    diff = max(diff, _relative_difference(out.to_obspy(), ref.normalize()))
-    _expect(diff < 1e-9, f"differs from ObsPy by {diff:.1e} (relative)")
-    # (resampling is not ObsPy's: it filters first)
-    start = "2024-01-01"
-    sine = [np.sin(2 * np.pi * 2.0 * np.arange(60 * r) / r) for r in (100, 50)]
-    wave = seis.Patch.from_timeseries(sine[0], start=start, step=0.01)
-    found = wave.resample(time=0.02).data[0]
-    _expect(len(found) == len(sine[1]), f"{len(found)} samples, not {len(sine[1])}")
-    off = float(np.abs(found - sine[1])[100:-100].max())
-    _expect(off < 1e-3, f"a resampled sine is off by {off:.1e}")
+    rate, f = 100.0, 3.0
+    t = np.arange(6000) / rate
+    wave = np.sin(2 * np.pi * f * t)
+    line = 5.0 + 0.3 * t
+    raw = line + wave + np.sin(2 * np.pi * 30.0 * t)
+    patch = seis.Patch.from_timeseries(raw, start="2024-01-01", step=1 / rate)
+    left = np.abs(patch.update(data=line[None]).detrend("time").data).max()
+    _expect(left < 1e-9, f"detrend leaves {left:.1e} of a line")
+    band = patch.detrend("time").pass_filter(time=(1.0, 10.0))
+    inner = slice(1000, -1000)  # 10 s off the ends
+    off = float(np.abs(band.data[0] - wave)[inner].max())
+    _expect(off < 1e-3, f"the sine in a trend and noise is off by {off:.1e}")
+    area = band.integrate("time").detrend("time").data[0]
+    want = -np.cos(2 * np.pi * f * t) / (2 * np.pi * f)
+    integral = float(np.abs(area - want)[inner].max() / want.max())
+    _expect(integral < 0.01, f"its integral is off by {integral:.1e}")
+    # Hann ends of 5 % each, and the largest sample made 1
+    ramp = 0.5 - 0.5 * np.cos(np.pi * np.arange(300) / 300)
+    ends = np.concatenate([ramp, np.ones(5400), ramp[::-1]])
+    tapered = np.abs(patch.taper(time=0.05).data[0] - ends * raw).max()
+    _expect(tapered < 1e-9, f"taper is off by {tapered:.1e}")
+    scaled = patch.normalize("time", norm="max").data[0]
+    scale = np.abs(scaled - raw / np.abs(raw).max()).max()
+    _expect(scale < 1e-12, f"normalize is off by {scale:.1e}")
+    half = band.resample(time=2 / rate).data[0]
+    _expect(len(half) == 3000, f"{len(half)} samples at half the rate, not 3000")
+    resampled = float(np.abs(half - wave[::2])[500:-500].max())
+    _expect(resampled < 1e-3, f"resampled, the sine is off by {resampled:.1e}")
     return (
-        f"detrend, taper, filter, integrate, normalize {len(out)} channels: "
-        f"ObsPy's to {diff:.0e}; a resampled sine to {off:.0e}"
+        f"a sine out of a trend and noise to {off:.0e}, its integral to "
+        f"{integral:.0e}, at half the rate to {resampled:.0e}"
     )
 
 
 def _check_patches(data: _Data) -> str:
-    import obspy
-
     import seis
 
-    stream = obspy.read()  # three channels of one station
+    def channels(spool):
+        """The samples by SEED id and start."""
+        return {
+            (name, patch.get_array("time")[0]): samples
+            for patch in spool
+            for name, samples in zip(
+                patch.get_array("seed_id").tolist(), patch.data, strict=True
+            )
+        }
+
     with tempfile.TemporaryDirectory() as folder:
-        path = Path(folder) / "day.mseed"
-        stream.write(path, "MSEED", encoding="FLOAT64")
-        spool = seis.spool(path).select(channel="EH[NE]")
-        back = {trace.id: trace for trace in spool.to_obspy()}
-    for trace in stream[1:]:
-        same = trace.id in back and np.array_equal(back[trace.id].data, trace.data)
-        _expect(same, f"{trace.id} is not as ObsPy wrote it")
-    _expect(len(back) == 2, f"selected {sorted(back)}, not EHN and EHE")
-    return f"{len(back)} of {len(stream)} channels read from miniSEED: ObsPy's exactly"
+        path = Path(folder) / "records.mseed"
+        data.source.waveforms.write(path, "MSEED", file_version=3)
+        back = channels(seis.spool(path).select(channel="HH[NE]"))
+    written = channels(data.source.waveforms)
+    horizontal = {key for key in written if key[0][-1] in "NE"}
+    right = len(horizontal) == 16 and set(back) == horizontal
+    _expect(right, f"selected {len(back)} channels, not the 16 horizontal ones")
+    for key in back:
+        same = np.array_equal(back[key], written[key])
+        _expect(same, f"{key[0]} is not as it was written")
+    return f"{len(back)} of {len(written)} channels read from miniSEED as written"
+
+
+#: A seismometer of 1 Hz and 0.7 of critical damping, 400 V s/m, and a digitizer
+#: of 1e6 counts/V, as StationXML.
+_STATION = """<?xml version="1.0" encoding="UTF-8"?>
+<FDSNStationXML xmlns="http://www.fdsn.org/xml/station/1" schemaVersion="1.2">
+<Source>seis</Source><Created>2024-01-01T00:00:00Z</Created>
+<Network code="XX"><Station code="A" startDate="2020-01-01T00:00:00Z">
+<Latitude>40</Latitude><Longitude>-120</Longitude><Elevation>0</Elevation>
+<Site><Name>A</Name></Site>
+<Channel code="HHZ" locationCode="" startDate="2020-01-01T00:00:00Z">
+<Latitude>40</Latitude><Longitude>-120</Longitude><Elevation>0</Elevation>
+<Depth>0</Depth><SampleRate>100</SampleRate><Response>
+<InstrumentSensitivity><Value>4e8</Value><Frequency>10</Frequency>
+<InputUnits><Name>m/s</Name></InputUnits>
+<OutputUnits><Name>count</Name></OutputUnits></InstrumentSensitivity>
+<Stage number="1"><PolesZeros>
+<InputUnits><Name>m/s</Name></InputUnits><OutputUnits><Name>V</Name></OutputUnits>
+<PzTransferFunctionType>LAPLACE (RADIANS/SECOND)</PzTransferFunctionType>
+<NormalizationFactor>1</NormalizationFactor>
+<NormalizationFrequency>10</NormalizationFrequency>
+<Zero number="0"><Real>0</Real><Imaginary>0</Imaginary></Zero>
+<Zero number="1"><Real>0</Real><Imaginary>0</Imaginary></Zero>
+<Pole number="0"><Real>{real}</Real><Imaginary>{imaginary}</Imaginary></Pole>
+<Pole number="1"><Real>{real}</Real><Imaginary>-{imaginary}</Imaginary></Pole>
+</PolesZeros><StageGain><Value>400</Value><Frequency>10</Frequency></StageGain></Stage>
+<Stage number="2"><StageGain><Value>1e6</Value><Frequency>10</Frequency></StageGain>
+</Stage></Response></Channel></Station></Network></FDSNStationXML>
+"""
 
 
 def _check_response(data: _Data) -> str:
-    import obspy
-
     import seis
 
-    inv = obspy.read_inventory()  # the inventory of ObsPy's example waveforms
-    options = dict(output="VEL", water_level=60)
-    out = seis.spool(obspy.read()).remove_response(inv, **options)
-    ref = obspy.read().remove_response(inv, **options)
-    diff = _relative_difference(out.to_obspy(), ref)
-    _expect(diff < 1e-9, f"differs from ObsPy by {diff:.1e} (relative)")
-    peak = max(np.abs(patch.data).max() for patch in out)
-    return f"{len(out)} channels to m/s (peak {peak:.2g} m/s): ObsPy's to {diff:.0e}"
+    w0, h = 2 * np.pi, 0.7
+    xml = _STATION.format(real=-h * w0, imaginary=w0 * np.sqrt(1 - h * h))
+    inventory = seis.read_inventory(BytesIO(xml.encode()))
+    # a sine of 2 Hz and 1e-6 m/s, as the instrument records it
+    w, t = 2 * np.pi * 2.0, np.arange(6000) / 100.0
+    response = 4e8 * (1j * w) ** 2 / ((1j * w) ** 2 + 2 * h * w0 * (1j * w) + w0**2)
+    counts = np.imag(1e-6 * response * np.exp(1j * w * t))
+    patch = seis.Patch.from_timeseries(
+        counts, start="2024-01-01", step=0.01, channel="XX.A..HHZ"
+    )
+    out = patch.remove_response(inventory, pre_filt=(0.5, 1.0, 8.0, 16.0))
+    _expect(np.isfinite(out.data).all(), "a sample is not finite")
+    off = float(np.abs(out.data[0] * 1e6 - np.sin(w * t))[1000:-1000].max())
+    _expect(off < 1e-4, f"the ground velocity is off by {off:.1e}")
+    _expect(out.attrs["data_units"] == "m/s", f"in {out.attrs['data_units']!r}")
+    return f"the velocity of a sine through a 1 Hz seismometer to {off:.0e}"
 
 
-def _late_picks(catalog, seconds: float):
-    """A copy of ``catalog`` with the picks of its second event ``seconds``
-    late."""
-    event = catalog[1]
-    picks = [p.replace(time=p.time + seconds) for p in event.picks]
-    return catalog.substitute(event, event.replace(picks=picks))
+def _late_picks(tables, seconds: float):
+    """``tables`` with the picks of their second event ``seconds`` late."""
+    picks = tables.picks
+    late = picks["event_id"] == tables.events["event_id"].iloc[1]
+    picks.loc[late, "time"] += pd.Timedelta(seconds, "s")
+    return tables.replace(picks=picks)
 
 
 def _check_correlation(data: _Data) -> str:
@@ -297,9 +330,8 @@ def _check_cluster(data: _Data) -> str:
     n = clusters.traces["cluster"].nunique()
     _expect(n == 1, f"{n} clusters of one waveform shape")
     # lined up, every reference time is the same time after its true P
-    true_p = np.array(
-        [p.time.ns for event in src.catalog for p in event.picks if p.phase_hint == "P"]
-    )
+    picks = src.catalog.picks
+    true_p = picks.loc[picks["phase_hint"] == "P", "time"].to_numpy().astype(int)
     reference = clusters.traces["reference_time"].to_numpy("datetime64[ns]").astype(int)
     offsets = (reference[:, None] - true_p[None, :]) * 1e-9  # s
     after = offsets[np.arange(len(offsets)), np.abs(offsets).argmin(axis=1)]
@@ -358,7 +390,7 @@ def _check_io(data: _Data) -> str:
         )
         sio.write_events(ex.catalog, d / "events.xml")
         picks = sio.read_events(d / "events.xml").picks
-    before = core.to_tables(ex.catalog).picks.set_index("resource_id")["time"]
+    before = ex.catalog.picks.set_index("resource_id")["time"]
     after = picks.set_index("resource_id")["time"]
     _expect(len(after) == len(before), f"{len(after)} of {len(before)} picks read")
     error = (after.loc[before.index] - before).abs().max()
@@ -504,10 +536,9 @@ def _check_surface(data: _Data) -> str:
 
 def _check_octo(data: _Data) -> str:
     import seis.associate.octo as octo
-    from seis import core
 
     ex = data.example
-    picks = core.to_tables(ex.catalog).picks
+    picks = ex.catalog.picks
     out = octo.associate(picks.drop(columns="event_id"), ex.inventory, ex.model)
 
     def groups(table):
@@ -527,13 +558,13 @@ def _check_octo(data: _Data) -> str:
 
 def _check_real(data: _Data) -> str:
     import seis.associate.real as real
-    from seis import core, examples
+    from seis import examples
     from seis.core import velocity
 
     # REAL takes constant velocities: the example's events in a half-space
     half_space = velocity.layered_model([0.0], [6000.0], [3500.0])
     ex = examples.make_synthetic(model=half_space)
-    picks = core.to_tables(ex.catalog).picks
+    picks = ex.catalog.picks
     out = real.associate(picks.drop(columns="event_id"), ex.inventory, (6000.0, 3500.0))
 
     def groups(table):
@@ -570,8 +601,8 @@ def _check_nonlinloc(data: _Data) -> str:
     import seis.locate.nonlinloc as nll
 
     ex = data.example
-    catalog = ex.catalog[:3]  # (three events: the grid search takes time)
-    truth = ex.truth[ex.truth["event_id"].isin([str(e.resource_id) for e in catalog])]
+    truth = ex.truth[:3]  # (three events: the grid search takes time)
+    catalog = ex.catalog.select(truth["event_id"])
     origins = _preferred(nll.locate(catalog, ex.inventory, ex.model))
     errors = _location_errors(origins, truth)
     _expect((origins["program"] == "nonlinloc").all(), "an event was not located")
@@ -754,14 +785,9 @@ def _check_magnitudes(data: _Data) -> str:
     src = data.source
     wa = source.wood_anderson(src.waveforms)
     cat = source.local_magnitudes(src.catalog, src.inventory, wa)
-    found = {
-        str(e.resource_id): m.mag
-        for e in cat
-        for m in e.magnitudes
-        if m.magnitude_type == "ML"
-    }
+    found = cat.magnitudes.query("magnitude_type == 'ML'").set_index("event_id")["mag"]
     _expect(len(found) == len(src.truth), f"{len(found)} of {len(src.truth)} ML")
-    ml = np.array([found[i] for i in src.truth["event_id"]])
+    ml = found.loc[src.truth["event_id"]].to_numpy()
     mw = src.truth["mw"].to_numpy()  # 2.5 and 3.5
     _expect(np.isfinite(ml).all(), "ML not finite")
     off = float(np.abs(ml - mw).max())
@@ -900,15 +926,20 @@ def _os_name() -> str:
 
 
 def _versions() -> dict[str, str]:
-    import obspy
+    from importlib.metadata import PackageNotFoundError, version
 
     import seis
+
+    try:
+        obspy = version("obspy")
+    except PackageNotFoundError:
+        obspy = "not installed"
 
     return {
         "seis": seis.__version__,
         "Python": platform.python_version(),
         "numpy": np.__version__,
-        "ObsPy": obspy.__version__,
+        "ObsPy": obspy,
         "platform": _os_name(),
     }
 
@@ -933,13 +964,12 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
     """
     Run short checks of seis's programs and report what works.
 
-    A quick check of an installation, in a few seconds, without the test
-    suite: each check runs one program on the example data
-    (`seis.examples`) or ObsPy's example waveforms, through the public
-    API, and compares the result with the known truth or with ObsPy. The
-    result lists the checks. That of SeisBench's conversions is skipped
-    without SeisBench, and the deep-learning pickers are not run, as their
-    weights are downloaded: nothing is downloaded here, and no original
+    A quick check of an installation, in a few seconds, without the test suite:
+    each check runs one program on the example data (`seis.examples`) or on
+    synthetic signals, through the public API, and compares the result with the
+    known truth. The result lists the checks. That of SeisBench's conversions
+    is skipped without SeisBench, and the deep-learning pickers are not run, as
+    their weights are downloaded: nothing is downloaded here, and no original
     program runs.
 
     A failed check does not stop the others and raises nothing: it is

@@ -175,7 +175,7 @@ On the synthetic example of the guide (picks off by 30 ms), the cross-correlatio
 #| code-fold: true
 #| code-summary: "Setup: synthetic waveforms and noisy picks (as in the guide)"
 import numpy as np
-import obspy
+import pandas as pd
 import seis
 import seis.waveform as wf
 from seis import examples, locate
@@ -188,30 +188,22 @@ def wavelet(t, freq):
     return np.exp(-((t * freq / 0.6) ** 2)) * np.cos(2 * np.pi * freq * t)
 
 
-st = obspy.Stream()
-for event in ex.catalog:
-    start = event.preferred_origin().time - 5.0
+records = []
+picks = ex.catalog.picks
+origins = ex.catalog.origins.set_index("event_id")["time"]
+for (event_id, sta), rows in picks.groupby(["event_id", "station"], sort=False):
+    start = origins[event_id] - pd.Timedelta(5, "s")
     t = np.arange(4000) / 100.0
-    arrivals = {}
-    for p in event.picks:
-        arrivals.setdefault(p.waveform_id.station_code, {})[p.phase_hint] = (
-            p.time - start
-        )
-    for sta, arrival in arrivals.items():
-        for comp, phase, freq in (("Z", "P", 5.0), ("N", "S", 3.0), ("E", "S", 3.0)):
-            x = 0.05 * rng.standard_normal(t.size)
-            if phase in arrival:
-                x += wavelet(t - arrival[phase], freq)
-            header = dict(
-                network="XX", station=sta, channel=f"HH{comp}",
-                sampling_rate=100.0, starttime=start,
-            )
-            st += obspy.Trace(x, header=header)
-cat = ex.catalog.replace(events=[  # picks with 30 ms of noise
-    e.replace(picks=[p.replace(time=p.time + rng.normal(0.0, 0.03)) for p in e.picks])
-    for e in ex.catalog
-])
-filtered = seis.spool(st).pass_filter(time=(1.0, 15.0))
+    arrival = (rows.set_index("phase_hint")["time"] - start).dt.total_seconds()
+    data = 0.05 * rng.standard_normal((3, t.size))
+    for x, phase, freq in zip(data, "PSS", (5.0, 3.0, 3.0)):
+        x += wavelet(t - arrival[phase], freq)
+    records.append(seis.Patch.from_timeseries(
+        data, start=start, step=0.01, channel=[f"XX.{sta}..HH{c}" for c in "ZNE"]
+    ))
+filtered = seis.spool(records).pass_filter(time=(1.0, 15.0))
+error = pd.to_timedelta(rng.normal(0.0, 0.03, len(picks)), unit="s")  # 30 ms
+cat = ex.catalog.replace(picks=picks.assign(time=picks["time"] + error))
 ```
 
 ```{python}

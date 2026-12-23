@@ -44,7 +44,7 @@ You need picks, a station table and a 1D velocity model. The bundled example dat
 from seis import core, examples
 
 ex = examples.load()
-picks = core.to_tables(ex.catalog).picks
+picks = ex.catalog.picks
 stations = core.channel_table(ex.inventory)  # as sio.read_stations returns
 model = ex.model
 ```

@@ -20,12 +20,17 @@ import numpy as np
 import pandas as pd
 import pytest
 from nll_helpers import epicentral_m
-from shared import assert_mapped, by_station, requires_reference, written
+from shared import (
+    assert_mapped,
+    by_station,
+    make_synthetic,
+    requires_reference,
+    written,
+)
 
 from seis import Spool
 from seis.core import grid as G
 from seis.core import to_obspy
-from seis.examples import make_synthetic
 from seis.locate import nonlinloc as nll
 from seis.test.reference.nonlinloc import locate as reference_locate
 
@@ -676,8 +681,9 @@ def test_nlloc_on_3d_grids(tmp_path):
     ``locate_arrays`` on its control and observation files, and against
     ``locate`` with the 3D model and the same search: the grid search is
     deterministic, so the maximum-likelihood nodes coincide."""
+    from shared import load
+
     from seis.core.stations import StationLookup
-    from seis.examples import load
     from seis.test.reference._events import pick_table
     from seis.test.reference._programs import run_program
     from seis.test.reference.nonlinloc.core import write_observations

@@ -28,7 +28,7 @@ from obspy.core.event import (
 )
 from obspy.geodetics import gps2dist_azimuth
 from seis._seis import nonlinloc as _nll
-from shared import Unreadable, assert_mapped, by_station
+from shared import Unreadable, assert_mapped, by_station, make_synthetic
 
 from seis.core import grid as G
 from seis.core import tables as T
@@ -37,7 +37,6 @@ from seis.core._params import Defaults
 from seis.core.proj import Projection, as_projection
 from seis.core.stations import StationLookup, channel_table
 from seis.core.velocity import layered_model
-from seis.examples import make_synthetic
 from seis.locate import nonlinloc as nll
 from seis.locate.nonlinloc._catalog import grid_stations
 from seis.locate.nonlinloc.core import _search_grid

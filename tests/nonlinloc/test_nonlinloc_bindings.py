@@ -18,9 +18,10 @@ from seis._seis import common as _common
 from seis._seis import nonlinloc as _nll
 from shared import SAMPLE_SEED, assert_mapped, run_with_threads
 
+from seis import examples
+from seis.core import channel_table
 from seis.core import grid as G
 from seis.core.proj import Projection
-from seis.examples import make_synthetic
 from seis.locate import nonlinloc as nll
 from seis.test import assert_runs_on_seis_pool
 from seis.warnings import PickSkippedWarning
@@ -914,11 +915,11 @@ def test_model_grid_inputs_are_borrowed():
         np.testing.assert_array_equal(out, 0.5 / v.astype(np.float64))
 
 
-DATASET = (
-    "from seis.examples import make_synthetic\n"
-    "from seis.locate import nonlinloc as nll\n"
-    "d = make_synthetic(n_events=2, n_stations=6, seed=3)\n"
-)
+def _pool_inputs() -> dict:
+    """Inputs of the pool checks (made here, as seis makes them on its pool)."""
+    ds = examples.make_synthetic(n_events=2, n_stations=6, seed=3)
+    stations = channel_table(ds.inventory)
+    return {"catalog": ds.catalog, "stations": stations, "model": ds.model}
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
@@ -926,8 +927,9 @@ def test_grid2time_runs_on_the_seis_pool():
     """Travel-time grids (Grid2Time, angles, projections) run on seis's
     pool, never on rayon's global one."""
     assert_runs_on_seis_pool(
-        DATASET
-        + "nll.travel_time_angle_grids(d.inventory, d.model, grid_spacing=1000.0)\n",
+        "from seis.locate import nonlinloc as nll\n"
+        "nll.travel_time_angle_grids(stations, model, grid_spacing=1000.0)\n",
+        given=_pool_inputs(),
         threads=3,
     )
 
@@ -936,18 +938,19 @@ def test_grid2time_runs_on_the_seis_pool():
 def test_locate_runs_on_the_seis_pool(tmp_path):
     """Locations on grids read from files (so no grid is computed in the
     checked process) run on seis's pool."""
-    ds = make_synthetic(n_events=2, n_stations=6, seed=3)
+    inputs = _pool_inputs()
     grids = nll.travel_time_angle_grids(
-        ds.inventory, ds.model, grid_spacing=1000.0, directory=tmp_path
+        inputs["stations"], inputs["model"], grid_spacing=1000.0, directory=tmp_path
     )
     assert_runs_on_seis_pool(
-        DATASET
-        + "import pathlib\n"
-        + f"paths = sorted(pathlib.Path({str(tmp_path)!r}).glob('*.time.hdr'))\n"
+        "import pathlib\n"
+        "from seis.locate import nonlinloc as nll\n"
+        f"paths = sorted(pathlib.Path({str(tmp_path)!r}).glob('*.time.hdr'))\n"
         "import seis.io as sio\n"
         "grids = [g for p in paths for g in sio.read_grid(p)]\n"
         f"assert len(grids) == {len(grids)}\n"
-        "nll.locate(d.catalog, d.inventory, grids=grids, search_spacing=2000.0, "
+        "nll.locate(catalog, stations, grids=grids, search_spacing=2000.0, "
         f"projection={G.projection_of(grids[0]).trans!r})\n",
+        given=inputs,
         threads=3,
     )

@@ -879,8 +879,8 @@ def focal_mechanisms(
     ex = examples.load()  # one mechanism: strike 30, dip 60, rake 90
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
     mechanisms = hash.focal_mechanisms(located, ex.inventory, ex.model)
-    plane = mechanisms[0].preferred_focal_mechanism().nodal_planes.nodal_plane_1
-    print(f"strike {plane.strike:.0f}, dip {plane.dip:.0f}, rake {plane.rake:.0f}")
+    fm = mechanisms.focal_mechanisms.query("preferred").iloc[0]
+    print(f"strike {fm.strike_1:.0f}, dip {fm.dip_1:.0f}, rake {fm.rake_1:.0f}")
     ```
 
     More in the [HASH guide](../user-guide/hash.qmd).

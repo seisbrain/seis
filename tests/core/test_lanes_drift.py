@@ -18,7 +18,7 @@ import pytest
 
 import seis
 import seis.waveform as wf
-from seis import examples, pick, source
+from seis import core, examples, pick, source
 from seis.core import _lanes
 
 T0 = obspy.UTCDateTime("2024-01-01")
@@ -278,7 +278,7 @@ class TestSource:
                 samples = trace.data.astype("f4")
                 late = lambda second, drift=drift: drift * second  # noqa: E731
                 record(path, samples, late, code=trace.id, zero=zero)
-            catalog = data.catalog
+            catalog = core.to_catalog(data.catalog)
             for pick_ in catalog[0].picks:
                 after = (pick_.time - zero) * drift
                 catalog = catalog.substitute(
@@ -293,6 +293,7 @@ class TestSource:
         want, found = (
             source.spectra(catalog, spool, phase=phase) for spool, catalog in events[1]
         )
+        assert found.shape == want.shape and want.shape[0] == 12
         np.testing.assert_allclose(found.data, want.data, rtol=1e-9)
         for name in ("noise", "weight", "snr"):
             ours, theirs = (spec.get_array(name) for spec in (found, want))

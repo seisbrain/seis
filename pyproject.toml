@@ -23,7 +23,6 @@ classifiers = [
 ]
 dependencies = [
   "numpy>=1.26",
-  "obspy>=1.5",
   "pandas>=3.0",
   "pyarrow>=19",
   "pydantic>=2",
@@ -37,9 +36,13 @@ io = [
   "h5py>=3.10",
   "zarr>=3",
 ]
+# ObsPy's objects (Stream, Catalog, Inventory) and the file formats that only
+# ObsPy reads; seis's own need nothing more.
+obspy = ["obspy>=1.5"]
 # SeisBench's pickers for seis.pick.seisbench (pulls in torch); tested with 0.13.0.
 seisbench = ["seisbench>=0.5"]
 test = [
+  "seis[obspy]",
   # griffe parses the docstrings as the docs do (tests/core/test_docstrings.py)
   "griffe>=2.1",
   "hypothesis>=6",

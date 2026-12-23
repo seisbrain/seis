@@ -16,6 +16,7 @@ from seis.associate._picks import (
     relative_inputs,
     unique_ids,
     usable_picks,
+    warn_depth_edges,
 )
 from seis.citations import cite
 from seis.core import _warn
@@ -32,7 +33,7 @@ from seis.core.stations import (
 from seis.core.times import from_seconds
 from seis.core.traveltime import _nodes
 from seis.core.velocity import check_layered_model, is_layered, require_1d
-from seis.warnings import MissingStationWarning, PickSkippedWarning
+from seis.warnings import EventSkippedWarning, MissingStationWarning, PickSkippedWarning
 
 DEFAULTS = Defaults(dict(_real.DEFAULTS))
 """
@@ -43,12 +44,15 @@ along the surface, at REAL's 111.19 km a degree; ``max_depth`` and
 ``depth_spacing`` below sea level), velocities in m/s, times in s, angles
 and positions in degrees. ``None`` is computed from the data (see
 `associate_arrays()`). The pick thresholds, ``std0``, ``dtps``, ``nrt``,
-``drt``, ``nxd`` and ``rsel`` are the settings of LOC-FLOW for
+``drt`` and ``rsel`` are the settings of LOC-FLOW for
 machine-learning picks (Zhang et al., 2022).
 """
 
 #: Metres of a degree of arc (REAL's 111.19 km).
 _M_PER_DEGREE = float(_real.M_PER_DEGREE)
+
+#: A smaller ``search_radius`` (m) is one in REAL's degrees.
+_SHORTEST_RADIUS = 100.0
 
 #: What to do instead of giving REAL a 3D velocity model.
 _ONLY_1D = "give a (vp, vs) pair"
@@ -521,10 +525,42 @@ def _weights(picks: pd.DataFrame) -> np.ndarray:
     return np.where(np.isfinite(w), w, 1.0)
 
 
+def _warn_events(out: dict) -> None:
+    """One `EventSkippedWarning` when more than one in ten candidate events
+    of a binding's result were left out by ``nxd`` or ``std0``, and one
+    `SearchEdgeWarning` for events at the deepest depth searched."""
+    resolved, n = out["resolved"], len(out["time"])
+    far, spread = resolved["n_too_far"], resolved["n_spread"]
+    lost = far + spread
+    if lost > 0.1 * (n + lost):
+        rules = {
+            "nearest station beyond nxd times the stations' extent": far,
+            "spread of the origin times above std0 (raise it, or give a finer "
+            "horizontal_spacing)": spread,
+        }
+        reasons = "; ".join(f"{rule}: {k}" for rule, k in rules.items() if k)
+        _warn.warn(
+            EventSkippedWarning,
+            f"{lost} of {n + lost} candidate events left out: {reasons}",
+        )
+    bottom = resolved["max_depth"]
+    # (the relocation stops at the deepest depth itself)
+    warn_depth_edges(out["depth"], "max_depth", 0.0, bottom, within=1.0)
+
+
 def _check_model_params(params: Mapping, function: str) -> dict:
-    """The settings, checked before any data is read."""
+    """The settings, checked before any data is read; ``ValueError`` for a
+    ``search_radius`` in degrees."""
     settings = _settings(params, function)
     _real.check_params(**settings)
+    # (the binding has checked that it is a number, of whatever type)
+    radius = float(settings.get("search_radius", _SHORTEST_RADIUS))
+    if radius < _SHORTEST_RADIUS:
+        raise ValueError(
+            f"search_radius: must be in metres and at least {_SHORTEST_RADIUS:g}, got "
+            f"{radius:g} (REAL's option is in degrees: {radius:g} degrees are "
+            f"{radius * _M_PER_DEGREE:.0f} m)"
+        )
     return settings
 
 
@@ -593,6 +629,8 @@ def associate_tables(
         For picks at stations not in ``stations``.
     MissingElevationWarning
         For stations without an elevation, taken at sea level.
+    EventSkippedWarning, SearchEdgeWarning
+        As `associate()`.
 
     See Also
     --------
@@ -644,6 +682,7 @@ def associate_tables(
         **codes,
         **settings,
     )
+    _warn_events(out)
     rows = np.flatnonzero(use)[out["pick_row"]]
     events = pd.DataFrame(
         {
@@ -671,20 +710,6 @@ def associate_tables(
     )
     picked = picks.set_flags(allows_duplicate_labels=True).iloc[rows]
     return events, pd.concat([assignments, picked.reset_index(drop=True)], axis=1)
-
-
-def _station_codes(keys: list[str]) -> tuple[list[str], list[str]]:
-    """REAL's network and station codes of ``NET.STA.LOC`` keys: the
-    station code, with the location where a network and station have
-    several."""
-    parts = [k.split(".") for k in keys]
-    pairs = pd.Series([f"{p[0]}.{p[1]}" for p in parts])
-    several = pairs.duplicated(keep=False).to_numpy()
-    codes = [
-        f"{p[1]}.{p[2]}" if many else p[1]
-        for p, many in zip(parts, several, strict=True)
-    ]
-    return [p[0] for p in parts], codes
 
 
 @cite("zhang2019real", "zhang2022locflow", "ingber1989")
@@ -749,10 +774,13 @@ def associate(
     stations
         An Inventory (seis's or ObsPy's) or a station DataFrame
         (`seis.core.stations.channel_table()`). A station of the
-        associator is the network, station and location code of the
-        channel its picks resolve to, at the receiver of its first pick
-        (`seis.core.stations.StationLookup`); picks without coordinates
-        are left out with a `MissingStationWarning`.
+        associator is a network and station code, at the receiver of its first
+        pick (`seis.core.stations.StationLookup`): two sensors of a station
+        (location codes) count as one, and of their picks of one phase in one
+        window that of the larger ``probability`` is used, else the earlier.
+        Picks without coordinates are left out with a `MissingStationWarning`,
+        and a station whose sensors are at different positions gives a
+        `StationPositionWarning`.
     velocity_model
         A ``(vp, vs)`` pair of velocities (m/s; straight rays), a 1D model
         with constant velocities (`seis.core.velocity.layered_model()`, or the
@@ -765,7 +793,7 @@ def associate(
         Half-width of the grid of trial hypocentres around the initiating
         station (m along the surface, at REAL's 111.19 km a degree; REAL's
         ``rx``). Default twice the median distance from a station to its
-        nearest neighbour.
+        nearest neighbour. Less than 100 m is refused as a radius in degrees.
     horizontal_spacing : float, optional
         Horizontal spacing of the grid (m; ``dx``). Default a fifth of
         ``search_radius``.
@@ -797,6 +825,8 @@ def associate(
         (``np0``, ``ns0``, ``nps0``, ``npsboth0``).
     std0 : float, optional
         Largest spread of the origin times implied by an event's picks (s).
+        On a grid coarser than some 8 km that of true events is larger: raise
+        it to 2 there (by default, with stations more than 20 km apart).
     dtps : float, optional
         Smallest S minus P time of a station (s).
     nrt : float, optional
@@ -806,8 +836,10 @@ def associate(
         After an event, picks within ``drt`` times the P window of its
         predicted P times stop initiating searches (ratio).
     nxd : float, optional
-        Events whose nearest station is farther than ``nxd`` times the
-        cutoff distance are dropped (ratio).
+        Events whose nearest station is farther, with their depth, than
+        ``nxd`` times the cutoff distance are dropped (ratio). Default no limit,
+        and REAL's 0.5 with ``legacy_real``, which drops most events under a
+        network of a few km, as they are deeper than it is wide.
     rsel : float, optional
         Picks whose residuals exceed ``rsel`` times the event's spread are
         dropped (ratio).
@@ -862,8 +894,16 @@ def associate(
         2,700,000 s.
     MissingStationWarning
         For picks at stations without coordinates.
+    StationPositionWarning
+        For stations whose picks have receivers at different positions: that
+        of the first pick is used.
     MissingElevationWarning
         For stations without an elevation, taken at sea level.
+    EventSkippedWarning
+        When more than one in ten candidate events are left out by ``std0`` or
+        ``nxd``, with the number by each.
+    SearchEdgeWarning
+        For events at ``max_depth``, and for a ``max_depth`` of less than 500 m.
 
     Examples
     --------
@@ -893,10 +933,8 @@ def associate(
     late = use & _legacy(settings) & (seconds > _MAXTIME)
     _warn_skipped(picks["phase_hint"], ~prepared.usable, late)
     first = prepared.stations
-    ids = first["key"].tolist()
-    if len(ids) == 0:
+    if len(first) == 0:
         return T.EventTables()
-    network, code = _station_codes(ids)
     out = _real.associate(
         first["latitude"].to_numpy(dtype=np.float64),
         first["longitude"].to_numpy(dtype=np.float64),
@@ -906,10 +944,11 @@ def associate(
         phase[use],
         _weights(picks)[use],
         model=model,
-        station_network=network,
-        station_code=code,
+        station_network=first["network"].tolist(),
+        station_code=first["station"].tolist(),
         **{**attrs, **settings},
     )
+    _warn_events(out)
     event = out["pick_event"]
     origins, arrivals = new_associations(
         "real",

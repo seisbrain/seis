@@ -72,6 +72,7 @@ The PyPI package is the differential oracle (`pytest --oracle`, with `pyocto==0.
 - Native tables have a node past each requested extent, so they serve every distance and depth up to `max_distance` and `max_depth`; PyOcto's sizes serve less than either, which `compat` keeps for its table files.
 - `associate` and `associate_tables` refuse a search that reaches above the table of a station with picks of station tables. PyOcto, and `OctoAssociator` with it, search there with no travel times to that station.
 - `seis.associate.octo` takes and returns m, m/s and s, and `associate_tables` classifies phases and reads times as `associate` does (first arrivals such as `Pg` or `p`, datetimes); `seis.associate.octo.compat` keeps PyOcto's km and km/s, its first-letter phases and float seconds, and takes PyOcto's model classes only.
+- A station is a network and station code, so that two sensors of a station (location codes) count as one in the minima. PyOcto counts the station ids it is given, and its `inventory_to_df` gives one for each location code, which `compat` keeps.
 - Projections do not apply datum transformations: pyproj shifts WGS84 coordinates to a CRS on another datum, seis projects them as given.
 
 The full list, with the original locations and tests, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-octo/PORTING.md).

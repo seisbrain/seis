@@ -72,7 +72,7 @@ fuzz_target!(|data: &[u8]| {
         dtps: b.f64(-1.0, 1.0),
         nrt: b.f64(0.1, 3.0),
         drt: b.f64(0.0, 2.0),
-        nxd: b.f64(0.0, 2.0),
+        nxd: b.bool().then(|| b.f64(0.0, 2.0)),
         rsel: b.f64(0.1, 8.0),
         sanum: b.below(60),
         seed: b.u8() as u64,

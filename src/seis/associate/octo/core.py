@@ -18,6 +18,7 @@ from seis.associate._picks import (
     relative_inputs,
     unique_ids,
     usable_picks,
+    warn_depth_edges,
 )
 from seis.associate.octo.models import (
     _THREE_D_ALTERNATIVE,
@@ -44,7 +45,11 @@ from seis.core.stations import (
 from seis.core.times import from_seconds
 from seis.core.velocity import velocity_at
 from seis.exceptions import FormatError
-from seis.warnings import MissingStationWarning, PickSkippedWarning
+from seis.warnings import (
+    MissingStationWarning,
+    PickSkippedWarning,
+    SuspectPickWarning,
+)
 
 DEFAULTS = Defaults(
     dict(_po.DEFAULTS)
@@ -818,13 +823,15 @@ def associate(
     stations
         An Inventory (seis's or ObsPy's) or a station DataFrame
         (`seis.core.stations.channel_table()`). A station of the
-        associator is the network, station and location code of the
-        channel its picks resolve to, at the receiver of its first pick
-        (`seis.core.stations.StationLookup`: by channel, else location,
+        associator is a network and station code, at the receiver of its first
+        pick (`seis.core.stations.StationLookup`: by channel, else location,
         else station, in the epoch of the pick time; elevation less burial
         depth, at sea level without an elevation, with a
-        `MissingElevationWarning`); picks without coordinates are
-        left out with a `MissingStationWarning`.
+        `MissingElevationWarning`). Two sensors of a station (location codes)
+        count as one: an event takes the earliest of their picks of a phase
+        that fits it, and sensors at different positions give a
+        `StationPositionWarning`. Picks without coordinates are left out with
+        a `MissingStationWarning`.
     velocity_model
         The association model: a 1D model (a table of constant layers,
         `seis.core.velocity.layered_model()`; a travel-time table is
@@ -905,6 +912,26 @@ def associate(
         station-specific table starts its ``z_padding_thickness`` above its
         station), or above sea level and above a station that is below the
         table's top (the table moves stations to its top).
+
+    Warns
+    -----
+    PickSkippedWarning
+        For picks that are not P or S first arrivals or have no time, and for
+        rejected picks.
+    MissingStationWarning
+        For picks at stations without coordinates.
+    StationPositionWarning
+        For stations whose picks have receivers at different positions: that
+        of the first pick is used.
+    MissingElevationWarning
+        For stations without an elevation, taken at sea level.
+    SuspectPickWarning
+        When many S picks of the events are at the time of their station's P
+        pick, where the event predicts them later: probably P arrivals on
+        horizontal channels, which make the depths too shallow.
+    SearchEdgeWarning
+        For events at the bottom of ``depth_range``, or at its top where stations
+        stand well above it, and for a ``depth_range`` of less than 500 m.
 
     Examples
     --------
@@ -987,6 +1014,25 @@ def associate(
         time_before=time_before,
         **params,
     )
+    pick = out["assignment_pick"]
+    _warn_s_at_p(
+        out["assignment_event"],
+        station[pick],
+        phase[pick],
+        seconds[pick],
+        out["assignment_residual"],
+    )
+    # (an event is at the centre of a node no larger than this)
+    node = float(
+        DEFAULTS.value("min_node_size_location", params.get("min_node_size_location"))
+    )
+    warn_depth_edges(
+        out["depth"],
+        "depth_range",
+        *depth_range,
+        within=node / 2,
+        above=bool(sz.min() < depth_range[0] - node),
+    )
     latitude, longitude = projection.to_latlon(out["x"], out["y"])
     origins, arrivals = new_associations(
         "octo",
@@ -998,10 +1044,38 @@ def associate(
         depth=out["depth"],
         n_picks=out["n_picks"],
         event=out["assignment_event"],
-        pick=out["assignment_pick"],
+        pick=pick,
         residual=out["assignment_residual"],
     )
     return T.new_events("octo", origins, prepared.picks, **arrivals)
+
+
+#: S picks closer to the P pick of their station than this (s), where the event
+#: predicts them more than twice as late, are probably P arrivals. No S of an
+#: event is, however close: its prediction is as early.
+_S_AT_P = 0.15
+
+
+def _warn_s_at_p(event, station, phase, time, residual) -> None:
+    """One `SuspectPickWarning` when more than one in twenty S picks of the
+    events (arrays of a value per associated pick) are at the time of the P
+    pick of their station (`_S_AT_P`)."""
+    a = pd.DataFrame(
+        {"event": event, "station": station, "time": time, "residual": residual}
+    )
+    s, p = a[phase == 1], a[phase == 0]
+    pairs = s.merge(p, on=["event", "station"], suffixes=("_s", "_p"))
+    after = pairs["time_s"] - pairs["time_p"]
+    predicted = after - (pairs["residual_s"] - pairs["residual_p"])
+    n = int(((after.abs() < _S_AT_P) & (predicted > 2 * _S_AT_P)).sum())
+    if n > 0.05 * len(s):
+        _warn.warn(
+            SuspectPickWarning,
+            f"{n} of {len(s)} S picks of the events are within {_S_AT_P:g} s of the P "
+            "pick of their station: they are probably P arrivals on horizontal "
+            "channels, which makes depths too shallow. Leave out S picks close to a P "
+            "pick",
+        )
 
 
 def _time_before(model, sx, sy, sz, xlim, ylim, depth_range) -> float:

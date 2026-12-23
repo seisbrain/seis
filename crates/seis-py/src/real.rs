@@ -463,12 +463,15 @@ fn associate<'py>(
         ("s_window", r.s_window),
         ("min_interevent_time", r.min_interevent_time),
         ("max_nearest_distance", to_m(r.max_nearest_distance)),
+        ("max_depth", to_m(c.max_depth)),
     ] {
         resolved.set_item(name, v)?;
     }
     resolved.set_item("grid_shape", r.grid_shape)?;
     resolved.set_item("n_candidates", r.n_candidates)?;
     resolved.set_item("n_selected", r.n_selected)?;
+    resolved.set_item("n_spread", r.n_spread)?;
+    resolved.set_item("n_too_far", r.n_too_far)?;
     let dict = cols.into_dict();
     dict.set_item("resolved", resolved)?;
     addr.attach(&dict)?;

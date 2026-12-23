@@ -391,10 +391,10 @@ class TestStationTables:
             depth_range=(-2500.0, 8000.0),
             grid_spacing=500.0,
         )
-        assert sorted(tables.tables) == ["XX.A.", "XX.B."]
+        assert sorted(tables.tables) == ["XX.A", "XX.B"]
         # the deepest receiver (400 m above sea level) needs 2100 m above it
         assert tables.n_padding == 5
-        resolved = po.resolve_model(tables, ["XX.B.", "XX.A."], tolerance=1.0)
+        resolved = po.resolve_model(tables, ["XX.B", "XX.A"], tolerance=1.0)
         assert resolved.kind == "station_tables"
         np.testing.assert_array_equal(resolved.z_padding_thickness, 2500.0)
         # every depth of depth_range at every station, within max_distance
@@ -420,12 +420,12 @@ class TestStationTables:
         # a directory round trip (PyOcto's layout)
         tables.write(tmp_path / "t")
         assert sorted(p.name for p in (tmp_path / "t").iterdir()) == [
-            "XX.A..pyocto",
-            "XX.B..pyocto",
+            "XX.A.pyocto",
+            "XX.B.pyocto",
             "n_padding",
         ]
         back = po.StationTables.read(tmp_path / "t")
-        assert back.n_padding == 5 and sorted(back.tables) == ["XX.A.", "XX.B."]
+        assert back.n_padding == 5 and sorted(back.tables) == ["XX.A", "XX.B"]
         assert "2 stations" in repr(back)
         # with an id column it is still a channel table: its depth is the
         # burial depth, not the receiver's
@@ -436,7 +436,7 @@ class TestStationTables:
             depth_range=(-2500.0, 8000.0),
             grid_spacing=500.0,
         )
-        assert same.n_padding == 5 and sorted(same.tables) == ["XX.A.", "XX.B."]
+        assert same.n_padding == 5 and sorted(same.tables) == ["XX.A", "XX.B"]
 
     def test_top_of_depth_range_at_a_whole_number_of_nodes(self):
         """A station 800 m down and depth_range[0] 1000 m (one node) above
@@ -1041,7 +1041,7 @@ class TestCatalog:
 
     def test_station_tables_of_picks_whose_location_falls_back(self):
         """Picks without a location code at stations listed with location
-        00 resolve to those channels and take the tables of NET.STA.00."""
+        00 resolve to those channels and take the tables of NET.STA."""
         picks, channels, proj, _, truth = _above_sea_level_tables()
         channels = channels.assign(location="00")
         frame = pd.DataFrame({"depth": [0.0], "vp": [VP_M], "vs": [VS_M]})
@@ -1052,7 +1052,7 @@ class TestCatalog:
             depth_range=(-3500.0, 13000.0),
             grid_spacing=500.0,
         )
-        assert all(k.endswith(".00") for k in model.tables)
+        assert list(model.tables) == ("XX." + channels["station"]).tolist()
         kw = dict(projection=proj, depth_range=(-3500.0, 10000.0)) | SMALL | ABOVE
         got = po.associate(picks, channels, model, **kw)
         want = po.associate(picks.assign(location="00"), channels, model, **kw)

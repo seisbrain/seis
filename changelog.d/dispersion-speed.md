@@ -1,0 +1,1 @@
+`surface.dispersion()` and `surface.sensitivity()` take about a fifth less time on one thread, with the same results to the last bit, and `surface.invert_dispersion()` gains from it. The derivatives to all properties of a layer are computed together, the root search takes over what is known at its bounds, and the tables of results are built at once.

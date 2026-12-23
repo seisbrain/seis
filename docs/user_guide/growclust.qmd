@@ -185,7 +185,7 @@ os.chdir("../..")
 
 : `ssprings.inp` (GrowClust's EXAMPLE) in seis {tbl-colwidths="[40,60]"}
 
-- **Travel-time grid:** without these keywords seis chooses one from the events and stations (`seis.locate.growclust.table_grid`); `table.attrs["travel_time_grid"]` gives the grid used. The depth spacing is also the model's sampling step, so another grid can change merges. An event deeper than the last table depth, or a station farther than the last distance, is an error; when the spacing does not divide the range, the last node falls short of `max_depth` or `max_distance` (0 to 10500 m by 2000 m ends at 10000 m).
+- **Travel-time grid:** without these keywords depths are every 500 m and distances every 1000 m, as far as the events and stations need (`seis.locate.growclust.table_grid`); `table.attrs["travel_time_grid"]` gives the grid used. The depth spacing is also the model's sampling step, so another grid can change merges. An event deeper than the last table depth, or a station farther than the last distance, is an error; when the spacing does not divide the range, the last node falls short of `max_depth` or `max_distance` (0 to 10500 m by 2000 m ends at 10000 m).
 - **Model datum:** the file's depths are below GrowClust's datum (mean station elevation with station format 2, else sea level); pass it as `datum=` (m) and get depths below sea level.
 - **Ids:** event ids are the file's numbers, as text.
 - **The original's output:** `grow.io.read_catalog` and `grow.io.read_clusters` read its catalog and cluster files with the result table's columns, to compare.

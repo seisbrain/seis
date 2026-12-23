@@ -389,8 +389,9 @@ def test_lower_level_functions():
         max_distance=70000.0,
         distance_spacing=1000.0,
     )
+    # Only the extent follows the data.
     big = table_grid(200000.0, 1000000.0)
-    assert big["depth_spacing"] == 1600.0 and big["distance_spacing"] == 2100.0
+    assert big == grid | dict(max_depth=310000.0, max_distance=1020000.0)
     # Up to the next whole km, as the reference wrapper's control file.
     assert table_grid(10001.0, 50001.0)["max_depth"] == 26000.0
     # weight= (HypoDD's column) names cc, also next to cc; cc is
@@ -406,6 +407,8 @@ def test_lower_level_functions():
 
     t = travel_time_tables(DEFAULT_MODEL, 10000.0, 50000.0, distance_spacing=5000.0)
     assert t.p.shape == (15, 51)
+    grid = travel_time_tables(DEFAULT_MODEL, 10000.0, 50000.0, depth_spacing=None).grid
+    assert (grid["depth_spacing"], grid["distance_spacing"]) == (500.0, 1000.0)
     assert t.fine_model[0][0] == 0.0
 
 

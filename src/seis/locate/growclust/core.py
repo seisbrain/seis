@@ -53,11 +53,6 @@ from seis.warnings import (
     TimeOutOfRangeWarning,
 )
 
-#: The compiled original's table sizes; the default grids use the same
-#: spacing as the reference wrapper so that results are comparable.
-_MAX_DEPTH_NODES = 201
-_MAX_DISTANCE_NODES = 501
-
 #: Keyword names that differ from the binding's (Rust) parameter names.
 _RUST_NAMES = {
     "min_cc": "rmin",
@@ -352,7 +347,8 @@ def table_grid(
     max_source_depth: float, max_station_distance: float
 ) -> dict[str, float]:
     """
-    Travel-time table grid parameters with the reference wrapper's spacing.
+    The grid of the travel-time tables unless options give another: depths every
+    500 m and distances every 1000 m, as far as the events and stations need.
 
     Parameters
     ----------
@@ -367,22 +363,17 @@ def table_grid(
     -------
     dict of str to float
         ``min_depth``, ``max_depth``, ``depth_spacing``, ``min_distance``,
-        ``max_distance`` and ``distance_spacing`` (m, whole multiples of 100 m), the
-        keywords of `TravelTimeTables`.
+        ``max_distance`` and ``distance_spacing`` (m), the keywords of
+        `TravelTimeTables`.
     """
-    # The reference wrapper's grid, computed in whole km and steps of
-    # 0.1 km as its control file has them: in whole multiples of 100 m,
-    # these become the same km in the binding.
-    dep1 = math.ceil(max_source_depth / 1000.0 * 1.5 + 10.0)
-    del1 = math.ceil(max_station_distance / 1000.0 + 20.0)
+    # (In whole km, as in a control file.)
     return {
         "min_depth": 0.0,
-        "max_depth": 1000.0 * dep1,
-        "depth_spacing": 100.0 * max(5, math.ceil(dep1 / (_MAX_DEPTH_NODES - 1) * 10)),
+        "max_depth": 1000.0 * math.ceil(max_source_depth / 1000.0 * 1.5 + 10.0),
+        "depth_spacing": 500.0,
         "min_distance": 0.0,
-        "max_distance": 1000.0 * del1,
-        "distance_spacing": 100.0
-        * max(10, math.ceil(del1 / (_MAX_DISTANCE_NODES - 1) * 10)),
+        "max_distance": 1000.0 * math.ceil(max_station_distance / 1000.0 + 20.0),
+        "distance_spacing": 1000.0,
     }
 
 
@@ -436,7 +427,7 @@ def travel_time_tables(
         **table_grid(max_source_depth, max_station_distance),
         "vp_vs_ratio": float((model["vp"].values / model["vs"].values).mean()),
         "min_ray_parameter": min_ray_parameter,
-        **params,
+        **{k: v for k, v in params.items() if v is not None},
     }
     return TravelTimeTables(depth, vp, vs, **kwargs)
 
@@ -1704,11 +1695,11 @@ def relocate(
         Depths of the travel-time tables of a 1D velocity model (m below
         the datum): first, last and spacing, which is also the velocity
         model's interpolation step. None: `table_grid()`'s
-        (0, 1.5 x the deepest event + 10000 m, at least 500 m).
+        (0, 1.5 x the deepest event + 10000 m, 500 m).
     min_distance, max_distance, distance_spacing : float, optional
         Distances of the travel-time tables (m): first, last and spacing.
         None: `table_grid()`'s (0, the farthest station
-        + 20000 m, at least 1000 m).
+        + 20000 m, 1000 m).
     distmax : float, default 8000.0
         Largest distance (m) between two cluster centroids to try a merge.
     distmax2 : float, default 6000.0

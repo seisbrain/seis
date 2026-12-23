@@ -106,12 +106,16 @@ def test_every_reason_of_a_station_left_out():
         "B": "with a gap in the window",
         "C": "do not cover the window",
         "D": "at another sampling rate",
-        "E": "with other instruments",
+        "E": "with several instruments",
     }.items():
         (message,) = (m for why, m in text.items() if reason in why)
         assert message.startswith("1 station(s) ") and f"XX.{name} (" in message
         assert name != "E" or "XX.E..HNZ" in message
     assert len(text) == 5
+    out, said = run(dataset().stream.select(component="[ZN]"))
+    assert not len(out.focal_mechanisms)
+    (message,) = said[MissingWaveformWarning]
+    assert message.startswith("5 station(s) without three components")
 
 
 @pytest.mark.parametrize(
@@ -220,18 +224,19 @@ def test_a_misfit_far_above_the_noise():
 
 
 def test_the_stations_that_fit_worst():
+    """A dead one, then one of the wrong polarity."""
     stream = dataset().stream.copy()
-    for tr in stream.select(station="D"):
-        tr.data = -tr.data
-    settings = pd.DataFrame({"network": "XX", "station": list("BCDE")})
-    settings["use_e"] = [True, True, True, False]
+    for tr in stream.select(station="[BD]"):
+        tr.data = (0.0 if tr.stats.station == "B" else -1.0) * tr.data
+    settings = pd.DataFrame({"network": "XX", "station": list(NAMES)})
+    settings["use_e"] = [True, True, True, True, False]
     out, said = run(stream, min_variance_reduction=0.99, station_settings=settings)
     (message,) = said[PoorFitWarning]
     (comment,) = out.focal_mechanisms["comments"].iloc[0]
     worst = message[message.index("worst: ") + 7 : -1]
     assert f"; worst fits {worst}" in comment
     fits = [(name, float(vr)) for name, vr in (x.split() for x in worst.split(", "))]
-    assert fits[0][0] == "XX.D" and fits[0][1] < 0
+    assert fits[0] == ("XX.B", -np.inf) and fits[1][0] == "XX.D" and fits[1][1] < 0
     assert len(fits) == 3 and fits == sorted(fits, key=lambda x: x[1])
 
 

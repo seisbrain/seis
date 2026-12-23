@@ -203,8 +203,8 @@ OTHER_RATE = (
 
 #: Why an instrument of a station that is used is not.
 OTHER_INSTRUMENT = (
-    "with other instruments, not used: of those at the event's sampling rate, the "
-    "one whose records come first is"
+    "with several instruments, of which the first with a window at the event's "
+    "sampling rate is used, and left out"
 )
 
 
@@ -409,7 +409,8 @@ def records(
         elif key in quiet:
             missing_noise.append(f"{'.'.join(key)} ({event_id})")
         else:
-            leave_out(_why_not(lanes, own, origin_ns, samples(rate) / rate), key)
+            length = window_samples / rate if window_length is None else window_length
+            leave_out(_why_not(lanes, own, origin_ns, length), key)
     if not chosen:
         return None
     if noise and noise_duration is not None and round(noise_duration * rate) < 2:

@@ -1149,9 +1149,9 @@ def _worst_stations(rec, out) -> str:
     data = (used * out["data"] ** 2).sum((1, 2))
     misfit = (used * (out["data"] - out["synthetic"]) ** 2).sum((1, 2))
     with np.errstate(divide="ignore", invalid="ignore"):
-        fit = 1.0 - misfit / data  # (NaN of a station without a signal: last)
+        fit = 1.0 - misfit / data  # (-inf of a dead station)
     names = (rec.stations["network"] + "." + rec.stations["station"]).tolist()
-    order = [i for i in np.argsort(fit, kind="stable")[:3] if np.isfinite(fit[i])]
+    order = [i for i in np.argsort(fit, kind="stable")[:3] if not np.isnan(fit[i])]
     return ", ".join(f"{names[i]} {fit[i]:.2f}" for i in order)
 
 

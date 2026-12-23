@@ -23,7 +23,7 @@ from seis.core._warn import skip_events, warn_events
 from seis.core.select import usable_origins
 from seis.core.times import epoch_seconds
 from seis.source.satsi import DEFAULTS as SATSI
-from seis.warnings import FitFailedWarning, PoorFitWarning
+from seis.warnings import PoorFitWarning
 
 
 def _location_errors(origins: pd.DataFrame, horizontal, depth) -> pd.DataFrame:
@@ -57,24 +57,6 @@ def _location_errors(origins: pd.DataFrame, horizontal, depth) -> pd.DataFrame:
     vertical = np.where(np.isnan(vertical), depth, vertical)
     names = ("major_error", "minor_error", "error_azimuth", "depth_error")
     return pd.DataFrame(dict(zip(names, (*ellipse, vertical), strict=True)))
-
-
-def _warn_of_left_out(events: np.ndarray, fraction: np.ndarray, least: float) -> None:
-    """Warn of the groups of events that too few trials found again for a plane,
-    if at least half of them did: a cloud without any fault has others."""
-    groups = [
-        f"{n} events ({part:.3g})"
-        for n, part in zip(events, fraction, strict=True)
-        if part >= 0.5
-    ]
-    warn_events(
-        FitFailedWarning,
-        f"left out, as fewer trials than min_plane_fraction ({least:g}) found them "
-        "again",
-        groups,
-        noun="group(s) of events",
-        count=len(groups),
-    )
 
 
 def _located(catalog, horizontal_uncertainty, depth_uncertainty):
@@ -320,8 +302,7 @@ def fault_planes(
         The number of trials (default 200).
     min_plane_fraction : float, optional
         The part of the trials that must find a plane again (default 0.8,
-        above 0 and at most 1). Lower it to see the planes that a warning says
-        were left out (see the notes).
+        above 0 and at most 1). Lower it to see groups that were found less often.
     seed : int, optional
         Seed of the random numbers (default 0). They decide how sure a plane
         is, so one with about ``min_plane_fraction`` can come or go with the
@@ -378,9 +359,6 @@ def fault_planes(
         For events whose depth was fixed (of the depth type ``"operator
         assigned"``). Leave them out: they lie on a level plane that is no
         fault.
-    FitFailedWarning
-        For groups of events that are left out, as at least half of the trials
-        but fewer than ``min_plane_fraction`` found them again.
 
     Notes
     -----
@@ -402,12 +380,9 @@ def fault_planes(
     so thick that the ``max_neighbors`` events around one have no plane, it is
     not found: take more of them.
 
-    **What is left out.** A warning names the groups of events that at least
-    half of the trials found, but fewer than ``min_plane_fraction``. In made-up
-    catalogs of several faults most of them were faults. A lower
-    ``min_plane_fraction`` returns them, but at 0.5 a random cloud of 500
-    events had a plane in 27 % of the cases. Groups that fewer than half of
-    the trials found are not named, and can be faults too.
+    **What is left out.** Lower ``min_plane_fraction`` to see groups that were
+    found less often. At 0.5 a random cloud of 500 events had a plane in 27 % of
+    the cases.
 
     **A zone, not a fault.** Compare ``thickness`` with the location errors. If
     it is several times larger, the plane goes through a zone of several
@@ -467,10 +442,6 @@ def fault_planes(
     _catalog.check_faults_params(**params)
     events, columns = _located(catalog, horizontal_uncertainty, depth_uncertainty)
     result = _catalog.fault_planes(columns, **params)
-    least = DEFAULTS["fault_planes"].value("min_plane_fraction", min_plane_fraction)
-    _warn_of_left_out(
-        result.pop("left_out_events"), result.pop("left_out_fraction"), least
-    )
     members = pd.DataFrame(
         {"event_id": events, **{k: result.pop(k) for k in ("plane_id", "membership")}}
     )

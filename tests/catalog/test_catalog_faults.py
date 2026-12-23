@@ -13,7 +13,7 @@ from shared import Unreadable
 
 from seis import catalog
 from seis.source import satsi
-from seis.warnings import EventSkippedWarning, FitFailedWarning, PoorFitWarning
+from seis.warnings import EventSkippedWarning, PoorFitWarning
 
 GIVEN = {"horizontal_uncertainty": 10.0, "depth_uncertainty": 20.0}
 PLANES = ["plane_id", "latitude", "longitude", "depth", "strike", "dip", "length"]
@@ -221,39 +221,18 @@ def test_no_fault_at_all():
 
 
 def test_planes_that_too_few_trials_find():
-    """A warning tells of them, and a lower limit returns them."""
+    """A lower limit returns them."""
     rng = np.random.default_rng(1)
     points = [on_fault(rng, 40, 110.0, 50.0, 300.0), rng.uniform(-1500, 1500, (20, 3))]
     points = np.concatenate(points)
     events = {"events": located(points + rng.normal(size=points.shape) * [10, 10, 20])}
-    with pytest.warns(FitFailedWarning, match="1 group.* left out") as told:
-        planes, members = catalog.fault_planes(events, **GIVEN)
+    planes, members = catalog.fault_planes(events, **GIVEN)
     assert len(planes) == 0 and (members["plane_id"] == -1).all()
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        planes, members = catalog.fault_planes(events, min_plane_fraction=0.5, **GIVEN)
+    planes, members = catalog.fault_planes(events, min_plane_fraction=0.5, **GIVEN)
     (plane,) = planes.itertuples()
     assert off(planes, 110.0, 50.0)[0] < 3.0
     assert 0.5 < plane.plane_fraction < 0.8
     assert plane.n_events == np.sum(members["plane_id"] == 0)
-    said = (
-        f"(0.8) found them again: {plane.n_events} events ({plane.plane_fraction:.3g})"
-    )
-    assert str(told[0].message).endswith(said)
-
-
-def test_no_warning_of_groups_that_few_trials_find():
-    """Such groups are in any large cloud."""
-    cloud = np.random.default_rng(0).uniform(-1500, 1500, (500, 3))
-    events = {"events": located(cloud)}
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        planes, _ = catalog.fault_planes(events, n_trials=50, **GIVEN)
-        weak, _ = catalog.fault_planes(
-            events, n_trials=50, min_plane_fraction=0.01, **GIVEN
-        )
-    assert len(planes) == 0
-    assert len(weak) > 0 and (weak["plane_fraction"] < 0.5).all()
 
 
 @pytest.mark.parametrize("which", ["event_planes", "fault_planes"])

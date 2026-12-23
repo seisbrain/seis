@@ -396,8 +396,8 @@ def compare_with_faultnvc(events: pd.DataFrame, **parameters) -> tuple[int, int]
     planes = binding.fault_planes(columns, as_original=True, **parameters)
     own = binding.fault_planes(columns, **parameters)
     plane_of = planes.pop("plane_id")
-    others = "membership", "left_out_events", "left_out_fraction"
-    planes = pd.DataFrame({k: v for k, v in planes.items() if k not in others})
+    del planes["membership"]
+    planes = pd.DataFrame(planes)
     distance = parameters["max_separation"]
     metres = flat(*(events[name] for name in ("latitude", "longitude", "depth")))
     places = pd.DataFrame(dict(zip("END", metres / 1000.0, strict=True)))

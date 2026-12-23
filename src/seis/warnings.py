@@ -232,9 +232,7 @@ class MechanismFailedWarning(FailedWarning):
 class FitFailedWarning(FailedWarning):
     """
     Spectra without a usable fit (see `seis.source.STATUS`); their rows
-    are kept with the status and left out of the event averages. Or groups of
-    events that look like a fault to `seis.catalog.fault_planes()`, but not in
-    enough of its trials.
+    are kept with the status and left out of the event averages.
     """
 
 

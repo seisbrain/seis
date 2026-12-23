@@ -304,22 +304,17 @@ cat = ex.catalog.replace(picks=picks.assign(polarity=""))  # without the polarit
 ```
 
 ```{python}
-import warnings
-
 import seis.source.hash as hash
 import seis.locate.hypoinverse as hypo
 
 located = hypo.locate(cat, ex.inventory, ex.model)
-with warnings.catch_warnings(record=True) as caught:
-    with_polarities = pick.polarity(waveforms, located)  # S picks: left unchanged
-    mechanisms = hash.focal_mechanisms(with_polarities, ex.inventory, ex.model)
-for w in caught:
-    print(f"{w.category.__name__}: {str(w.message)[:110]} ...")
+with_polarities = pick.polarity(waveforms, located)  # of the P picks
+mechanisms = hash.focal_mechanisms(with_polarities, ex.inventory, ex.model)
 fm = mechanisms.focal_mechanisms
 fm[fm["preferred"]][["strike_1", "dip_1", "rake_1", "station_polarity_count"]].round(0)
 ```
 
-The warning (shortened here) is expected: `polarity` measures P picks only and says so for the 192 S picks it leaves unchanged. The true mechanism has strike 30°, dip 60° and rake 90° (or 210°, 30°, 90°); with 14 to 16 polarities per event, expect the mechanisms up to about 20° (rotation angle) from it, about as far as the spread of the acceptable planes that HASH reports as the fault plane uncertainty ([HASH](hash.qmd#find-mechanisms-for-a-catalog)). Picks at near-nodal stations, where the first motion is weak, come out undecidable, and HASH uses the others.
+The true mechanism has strike 30°, dip 60° and rake 90° (or 210°, 30°, 90°); with 14 to 16 polarities per event, expect the mechanisms up to about 20° (rotation angle) from it, about as far as the spread of the acceptable planes that HASH reports as the fault plane uncertainty ([HASH](hash.qmd#find-mechanisms-for-a-catalog)). Picks at near-nodal stations, where the first motion is weak, come out undecidable, and HASH uses the others.
 
 ## All options {#options}
 

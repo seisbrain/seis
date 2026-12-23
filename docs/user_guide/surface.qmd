@@ -329,11 +329,11 @@ shots = seis.spool([
 ```{python}
 speeds = 1 / np.linspace(1 / 100, 1 / 900, 300)  # m/s, evenly spaced in slowness
 images = shots.dispersion_phase_shift(speeds, approx_resolution=1.0, approx_freq=(4.0, 60.0))
-fundamental = surface.pick_dispersion(images, min_height=0.5)
+fundamental = surface.pick_dispersion(images)
 fundamental.iloc[::8].round(3)
 ```
 
-The shots are repeats: their mean image is picked, and how much they differ gives the `uncertainty`. `height` is the value of the image, and `n_wavelengths` the length of the line in wavelengths.
+The shots are repeats: their mean image is picked. `height` is the value of the image, from which the `uncertainty` comes, and `n_wavelengths` the length of the line in wavelengths.
 
 A higher mode isn't looked for. Where you see one in the image, pick it on purpose: give a point on it, or the part of the image that holds it, `images.select(velocity=(250.0, 500.0), frequency=(15.0, 45.0))`, and name it with `mode`:
 
@@ -382,18 +382,18 @@ below[["depth", "vs", "vs_uncertainty"]].round(1)  # 180, 280 and 500 m/s are tr
 
 | To | Give |
 |---|---|
-| leave out doubtful peaks | `min_height`; 0.5 for shots |
+| pick lower peaks, of traffic or a higher mode | `min_height`, less than the default of 0.5 |
 | pick longer waves than a third of the line | `max_wavelength` (m); near the source these are often wrong |
 | pick waves that travel towards the start of the line, or both ways | `direction="decreasing"` or `"both"` to `dispersion_phase_shift` |
 | image shots amid the line | `source_distance` to `dispersion_phase_shift` |
-| check which mode it is | `velocity_model`, layers you expect; a warning tells if the curve is nearer to another mode |
+| check which mode it is | `surface.dispersion(layers, curve.period, n_modes=3)` with the layers you expect, and see which mode is nearest |
 
 : The options for lines {tbl-colwidths="[50,50]"}
 
 Before you use a curve:
 
-- **Draw it on the image.** With `min_height=0.5`, 1 to 2 % of the velocities picked on several shots over made-up soils were more than 5 % off, and 2 to 3 % on a single shot; without it, 5 to 15 % and 7 to 20 % ([numbers](../about/surface.qmd#picked-curves)). Most of the wrong ones are a whole curve on a higher mode. A `CurveWarning` tells of another curve that is at least half as strong, and gives a point for `guide`.
-- **The uncertainty** held the true velocity in 69 % of the cases, and twice it in 88 to 92 %. It leaves out what all shots have in common: the wrong mode, two modes that make one peak, waves too long for the line. On a higher mode it is too small: it held the truth in a third of the cases.
+- **Draw it on the image.** 1 to 2 % of the velocities picked on several shots over made-up soils were more than 5 % off, and 2 to 3 % on a single shot; with `min_height=0`, 5 to 15 % and 7 to 20 % ([numbers](../about/surface.qmd#picked-curves)). Most of the wrong ones are a whole curve on a higher mode. A `CurveWarning` tells of another curve that is at least half as strong, and gives a point for `guide`.
+- **The uncertainty** is that of a single shot, and held the true velocity in 71 to 73 % of the cases, and twice it in 92 to 95 %. For the mean of many shots it is too large, about 2.4 times from seven on. It can't tell of the wrong mode, of two modes that make one peak, or of waves too long for the line.
 - **Don't trust a higher mode on a short line**, where the ridges of two modes run into each other. With a point given on it, 4 % of the velocities were more than 5 % off.
 
 ### A cable with traffic
@@ -452,13 +452,13 @@ images = lags.dispersion_phase_shift(speeds, source_distance=250.0, approx_freq=
 
 ### Pick a curve by hand
 
-Click some points along the curve in the image; the picks are then the peaks of the ridges that pass them:
+Click some points along the curve in the image; the picks are then the peaks of the ridges that pass them. Traffic and higher modes need a smaller `min_height` here too.
 
 ```python
 fig, ax = plt.subplots()
 ax.pcolormesh(images[0].get_array("frequency"), speeds, np.mean([one.data for one in images], axis=0))
 points = plt.ginput(-1, timeout=0)      # click along the curve; the middle button ends
-curve = surface.pick_dispersion(images, guide=[(1 / f, v) for f, v in points])
+curve = surface.pick_dispersion(images, guide=[(1 / f, v) for f, v in points], min_height=0.15)
 ```
 
 One point is enough for a curve without gaps. A `CurveWarning` names the points that no ridge passes.

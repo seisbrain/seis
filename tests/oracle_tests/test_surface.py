@@ -381,7 +381,7 @@ def test_the_image_and_the_picks_of_swprocess(second):
 
     image = shot.dispersion_phase_shift(speeds, approx_freq=band)
     with pytest.warns(sw.PeriodSkippedWarning):
-        got = surface.pick_dispersion(image, min_height=0.5)
+        got = surface.pick_dispersion(image)
     peaks = peaks[np.searchsorted(f, 1 / got.period.to_numpy() - 1e-6)]
     apart, true = np.abs(got.velocity - peaks), truth(got.period)
     assert len(got) > 35 and np.abs(got.velocity / true - 1).max() < 0.05

@@ -804,8 +804,7 @@ def pick_dispersion(
     guide=None,
     wave: str | None = None,
     velocity_type: str | None = None,
-    velocity_model=None,
-    min_height: float | None = None,
+    min_height: float = 0.5,
     min_wavelength: float | None = None,
     max_wavelength: float | None = None,
 ) -> pd.DataFrame:
@@ -819,10 +818,10 @@ def pick_dispersion(
     ----------
     image : seis.Patch, seis.Spool or path
         Velocity against frequency or period, as `Patch.dispersion_phase_shift()`
-        and `dispersion_energy()` make it. Other dimensions, such as shots, and
-        the patches of a spool are repeats: their mean is picked. To look for the
-        curve in a part of the image, select it:
-        ``image.select(velocity=(300.0, 600.0))``.
+        and `dispersion_energy()` make it, in m/s, Hz and s where it states no
+        units. Other dimensions, such as shots, and the patches of a spool are
+        repeats: their mean is picked. To look for the curve in a part of the
+        image, select it: ``image.select(velocity=(300.0, 600.0))``.
     mode : int, default 0
         The mode that the curve is, by your judgement: it goes into the table and
         changes no pick. The strongest ridge is most often the fundamental mode,
@@ -838,13 +837,10 @@ def pick_dispersion(
     velocity_type : str, optional
         ``"phase"`` or ``"group"``. The default is what the image states, else
         ``"phase"``.
-    velocity_model : pandas.DataFrame or path, optional
-        Layers as for `dispersion()`, to check ``mode`` with: a warning tells if
-        the curve is nearer to another mode of the model. It changes no pick.
-    min_height : float, optional
-        Leave out peaks lower than this, before they are followed. The default
-        keeps all. 0.5 is a good start for `Patch.dispersion_phase_shift()`; see
-        Notes.
+    min_height : float, default 0.5
+        Leave out peaks lower than this, before they are followed. Waves of many
+        sources at once, such as traffic, and higher modes need less; the user
+        guide says how much.
     min_wavelength, max_wavelength : float, optional
         The wavelengths (m) to pick. The defaults are twice the spacing of the
         line and a third of its length, where the image states them.
@@ -856,14 +852,15 @@ def pick_dispersion(
         ``mode``, ``period`` (s), ``velocity`` (m/s), ``uncertainty`` (m/s, one
         standard deviation), ``height`` and ``n_wavelengths``, the length of the
         line in wavelengths (NaN where the image doesn't state it). The height
-        is that of the peak: how well the channels agree, 1 at best, or for an
-        image with a unit the part of the largest value of the period.
+        is that of the peak: how well the channels agree, 1 at best. Images of
+        something else, such as those made with ``normalize=None``, give it as a
+        part of the largest value of the period.
 
     Raises
     ------
     ValueError
-        If the image lacks velocities or periods, its patches differ in them, or
-        a value is not valid.
+        If the image lacks velocities or periods, its patches differ in them or
+        in the wave or type of velocity that they state, or a value is not valid.
 
     Warns
     -----
@@ -872,19 +869,19 @@ def pick_dispersion(
         for the line, peaks that are too low, or no curve there.
     CurveWarning
         If another ridge at the same periods is at least half as strong, no ridge
-        passes a point of ``guide``, the curve is nearer to another mode of
-        ``velocity_model``, or the velocities of the image are too far apart for
-        the width of its peaks.
+        passes a point of ``guide``, or the velocities of the image are too far
+        apart for the width of its peaks.
 
     Notes
     -----
-    From three repeats on, ``uncertainty`` comes from leaving out each in turn
-    (in up to 20 groups of neighbours), and 3 % of the width of a peak is added
-    for what all have in common. That width, as a part of the velocity, is the
-    wavelength over the length of the line. With fewer repeats it comes from the
-    height and the number of channels, and without a line half the width of the
-    peak is given, which is too much. It leaves out a curve that is another mode,
-    and two modes that make one peak.
+    ``uncertainty`` comes from the height of the peak and the number of channels.
+    Where the image states no line, or its values aren't how well the channels
+    agree, it is half the width of the peak, which is too much. It is that of one
+    image: for the mean of many it is up to twice too large. A curve that is
+    another mode, and two modes that make one peak, are not in it.
+
+    Where the velocities of the image, or their slownesses, are evenly spaced, a
+    peak is placed between them; else it is at the velocity of the highest value.
 
     How often picks are wrong, and what the limits do to that, is in the user
     guide.
@@ -898,7 +895,7 @@ def pick_dispersion(
     image = shots.dispersion_phase_shift(
         np.arange(100.0, 700.0, 2.0), approx_freq=(5.0, 50.0)
     )
-    curve = surface.pick_dispersion(image, min_height=0.5)
+    curve = surface.pick_dispersion(image)
     ```
     """
     if not isinstance(mode, int | np.integer) or mode is True or mode < 0:
@@ -913,7 +910,7 @@ def pick_dispersion(
     names = {"wave": ("rayleigh", "love"), "velocity_type": ("phase", "group")}
     given = {"wave": wave, "velocity_type": velocity_type}
     for name, allowed in names.items():
-        value = given[name] or images.attrs.get(name) or allowed[0]
+        value = given[name] or getattr(images, name) or allowed[0]
         if value not in allowed:
             raise ValueError(f"{name}: must be {allowed[0]!r} or {allowed[1]!r}")
         names[name] = value
@@ -923,10 +920,11 @@ def pick_dispersion(
         shortest = not_negative("min_wavelength", min_wavelength)
     if max_wavelength is not None:
         longest = positive("max_wavelength", max_wavelength)
-    if min_height is not None:
-        min_height = not_negative("min_height", min_height)
     options = SimpleNamespace(
-        guide=guide, min_height=min_height or 0.0, shortest=shortest, longest=longest
+        guide=guide,
+        min_height=not_negative("min_height", min_height),
+        shortest=shortest,
+        longest=longest,
     )
     found = _picking.pick(images, options)
     table = found.table
@@ -960,22 +958,4 @@ def pick_dispersion(
             f"another curve, at {velocity:.4g} m/s and {period:.3g} s, is at least "
             "half as strong: draw the image, and say with guide which of them to take",
         )
-    if velocity_model is not None and len(table):
-        nearest = _nearest_mode(table, velocity_model)
-        if nearest != mode:
-            what = f"the curve is nearer to mode {nearest} of velocity_model than to"
-            _warn.warn(sw.CurveWarning, f"{what} mode {mode}, which it is named")
     return table
-
-
-def _nearest_mode(curve, velocity_model) -> int:
-    """The mode of the model that is nearest to a table of one curve."""
-    of, mode = curve.iloc[0], int(curve["mode"].iloc[0])
-    model = dispersion(
-        velocity_model, curve["period"], wave=of["wave"], n_modes=mode + 3
-    )
-    model = model[model["velocity_type"] == of["velocity_type"]]
-    velocity = model["velocity"].to_numpy().reshape(mode + 3, -1)
-    # (a mode that lacks most of the periods is as far as can be)
-    off = np.abs(np.log(velocity / curve["velocity"].to_numpy()))
-    return int(np.argmin(np.median(np.nan_to_num(off, nan=np.inf), axis=1)))

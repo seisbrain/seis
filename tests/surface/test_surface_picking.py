@@ -83,7 +83,7 @@ def test_the_curve_of_a_line(shots, truth, soil):
     """The table is that of the fundamental mode, and goes into the inversion."""
     images = image(shots(4))
     with pytest.warns(sw.PeriodSkippedWarning) as caught:
-        got = surface.pick_dispersion(images, min_height=0.5)
+        got = surface.pick_dispersion(images)
     assert np.abs(errors(got, truth)[0]).max() < 0.02
     assert list(got) == [
         *("wave", "velocity_type", "mode", "period", "velocity", "uncertainty"),
@@ -102,13 +102,11 @@ def test_the_curve_of_a_line(shots, truth, soil):
     assert np.abs(model.vs[:2] / soil.vs[:2] - 1).max() < 0.03
 
 
-@pytest.mark.parametrize("repeats, of", [(1, 40), (6, 12)])
-def test_uncertainty(shots, truth, repeats, of):
-    """About two of three errors are within the stated one, with one image and
-    with repeats."""
+def test_uncertainty(shots, truth):
+    """About two of three errors of a single image are within the stated one."""
     ratio = []
-    for seed in range(of):
-        got = quietly(image(shots(repeats, noise=0.3, seed=seed)), min_height=0.5)
+    for seed in range(40):
+        got = quietly(image(shots(1, noise=0.3, seed=seed)))
         ratio.append(errors(got, truth)[1])
     ratio = np.abs(np.concatenate(ratio))
     assert 0.6 < (ratio < 1).mean() < 0.97
@@ -128,7 +126,7 @@ def test_repeats(shots):
 
 def test_waves_the_other_way(shots, truth):
     images = image(shots(4, back=True), direction="decreasing")
-    got = quietly(images, min_height=0.5)
+    got = quietly(images)
     assert len(got) > 15 and np.abs(errors(got, truth)[0]).max() < 0.02
 
 
@@ -155,22 +153,22 @@ def two(shots):
     return image(shots(4, second=1.0, noise=0.02))
 
 
-def test_the_strongest_curve(two, truth, soil):
-    """It is the fundamental mode, and the model agrees; a warning gives a point
-    of the other one, with which it is picked."""
+def test_the_strongest_curve(two, truth):
+    """It is the fundamental mode; a warning gives a point of the other one, with
+    which it is picked."""
     with pytest.warns(sw.CurveWarning) as caught:
-        got = quietly(two, velocity_model=soil)
+        got = quietly(two, min_height=0.0)
     assert set(got["mode"]) == {0}
     assert np.median(np.abs(errors(got, truth)[0])) < 0.02
     (told,) = caught
     found = re.search(r"another curve, at (.*) m/s and (.*) s, is", str(told.message))
     velocity, period = map(float, found.groups())
-    other = quietly(two, guide=[(period, velocity)], mode=1)
+    other = quietly(two, guide=[(period, velocity)], mode=1, min_height=0.0)
     assert np.median(np.abs(errors(other, truth, 1)[0])) < 0.02
 
 
 @pytest.mark.parametrize("how", ["guide", "range"])
-def test_a_higher_mode_on_purpose(two, truth, soil, how):
+def test_a_higher_mode_on_purpose(two, truth, how):
     """By a point on it, or in the part of the image that holds it."""
     if how == "guide":
         given = dict(image=two, guide=[(1 / 40, truth(1 / 40, 1))])
@@ -179,15 +177,9 @@ def test_a_higher_mode_on_purpose(two, truth, soil, how):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", sw.PeriodSkippedWarning)
         warnings.simplefilter("error", sw.CurveWarning)
-        got = surface.pick_dispersion(**given, mode=1, velocity_model=soil)
+        got = surface.pick_dispersion(**given, mode=1, min_height=0.3)
     assert len(got) >= 10 and set(got["mode"]) == {1}
     assert np.median(np.abs(errors(got, truth, 1)[0])) < 0.02
-
-
-def test_a_curve_of_a_wrong_name(two, soil, truth):
-    """The model tells of the higher mode taken for the fundamental one."""
-    with pytest.warns(sw.CurveWarning, match="nearer to mode 1 .* mode 0"):
-        quietly(two, guide=[(1 / 40, truth(1 / 40, 1))], velocity_model=soil)
 
 
 def test_points_on_the_pieces_of_a_curve(shots, truth):
@@ -223,8 +215,8 @@ def test_limits(shots):
         shorter = surface.pick_dispersion(images, min_wavelength=10.0)
     assert (shorter.velocity * shorter.period).min() >= 10.0
     noisy = image(shots(1, noise=2.0))
-    with pytest.warns(sw.PeriodSkippedWarning, match="below min_height"):
-        high = surface.pick_dispersion(noisy, min_height=0.5)
+    with pytest.warns(sw.PeriodSkippedWarning, match="below min_height, 0.5"):
+        high = surface.pick_dispersion(noisy)
     assert (high.height >= 0.5).all()
 
 
@@ -234,6 +226,17 @@ def test_too_few_velocities(shots):
     )
     with pytest.warns(sw.CurveWarning, match="too few velocities"):
         quietly(images)
+
+
+def test_uneven_velocities():
+    """The parabola through a peak takes even steps: over others it would rise
+    above the values."""
+    v = np.r_[np.arange(100.0, 200.0, 20.0), np.arange(200.0, 501.0)]
+    images = hills(v, 1.0 * np.arange(10, 31), 200.0, 3.0, data_units="dimensionless")
+    assert not len(quietly(images.update(data=0.4 * images.data)))
+    got = quietly(images)
+    np.testing.assert_allclose(got.velocity, 200.0)
+    np.testing.assert_allclose(got.height, 1.0)
 
 
 def test_noise_alone():
@@ -251,6 +254,99 @@ def test_noise_alone():
 
 
 # ------------------------------------------------------------- other images
+
+
+def hills(velocity, frequency, middle, width, **attrs) -> seis.Patch:
+    """An image of one ridge, 1 high, about the velocity ``middle``."""
+    v = np.asarray(velocity)[:, None]
+    data = np.exp(-(((v - middle) / width) ** 2)) * np.ones(len(frequency))
+    coords = {"velocity": velocity, "frequency": frequency}
+    return seis.Patch(data, coords, tuple(coords), attrs)
+
+
+def test_units():
+    """Of the labels, which are SI without them."""
+    v, f = np.linspace(2.0, 4.0, 201), np.linspace(30.0, 150.0, 25)
+    data = hills(v, f, 3.0, 0.1).data
+    v = seis.get_coord(v, units="km/s")
+    images = [
+        seis.Patch(data, {"velocity": v, name: labels}, ("velocity", name))
+        for name, labels in (
+            ("frequency", seis.get_coord(f, units="mHz")),
+            ("period", seis.get_coord(1e6 / f, units="ms")),
+        )
+    ]
+    for got in map(quietly, images):
+        np.testing.assert_allclose(got.velocity, 3000.0, rtol=1e-4)
+        np.testing.assert_allclose(got.period, 1e3 / f[::-1])
+
+
+def test_uneven_frequencies():
+    """A ridge goes on along its slope over a gap, past a weaker one beside it."""
+    f = np.r_[10.0:19.0, 21.0:31.0]
+    v = np.arange(100.0, 401.0)
+    true = 0.0035 + 0.00014 * (f - 10.0)
+    off = (1.0 / v[:, None] - true) / 0.00015
+    data = np.exp(-(off**2)) + 0.55 * (f >= 21) * np.exp(-((off + 0.4 / 0.15) ** 2))
+    coords = {"velocity": v, "frequency": f}
+    got = quietly(seis.Patch(data, coords, tuple(coords)))
+    np.testing.assert_allclose(got.velocity, 1.0 / true[::-1], rtol=1e-3)
+
+
+def test_the_width_of_the_weaker_ridge():
+    """Without a line the uncertainty is that of the peak that was picked."""
+    v, f = np.arange(100.0, 450.1, 0.5), np.arange(10.0, 31.0)
+    sharp, broad = hills(v, f, 200.0, 1.5), hills(v, f, 325.0, 30.0)
+    images = sharp.update(data=sharp.data + 0.7 * broad.data)
+    got = quietly(images, guide=[(0.05, 325.0)])
+    np.testing.assert_allclose(got.velocity, 325.0, atol=0.01)
+    np.testing.assert_allclose(got.uncertainty, 30.0 * np.sqrt(np.log(2)), rtol=0.02)
+
+
+@pytest.mark.parametrize("size", [1e-6, 8.0])
+def test_heights_that_are_no_coherence(size):
+    """An image that says so is taken relative to its highest values, though it
+    has no unit either."""
+    v, f = np.arange(100.0, 401.0, 2.0), np.arange(10.0, 41.0)
+    line = {"line_length": 94.0, "line_spacing": 2.0, "data_units": "dimensionless"}
+    images = hills(v, f, 200.0, 20.0, coherence=False, **line)
+    got = quietly(images.update(data=size * images.data))
+    assert len(got) == (f >= 200.0 * 3 / 94.0).sum()
+    np.testing.assert_allclose(got.height, 1.0, atol=1e-3)
+    # (and does not tell how far the channels are off)
+    width = got.velocity**2 * got.period / 94.0
+    np.testing.assert_allclose(got.uncertainty, width * np.hypot(1 / 1.6, 0.03))
+
+
+@pytest.mark.parametrize("size", [1e-6, 1.0])
+def test_spectra_as_they_are(size):
+    """The image of strains, which have no unit, says that it is no coherence."""
+    images = image(pulses(size=size), normalize=None, approx_freq=(9.5, 40.5))
+    got = quietly(images)
+    assert len(got) == images.shape[1]
+    np.testing.assert_allclose(got.velocity, 200.0, rtol=1e-3)
+    np.testing.assert_allclose(got.height, 1.0, atol=0.01)
+
+
+def pulses(speed=200.0, source=0.0, size=1.0) -> seis.Patch:
+    """A pulse that runs from the place ``source`` along the line."""
+    x, t = np.arange(CHANNELS) * SPACING, np.arange(1000) / 500.0
+    late = t - 0.3 - np.abs(x - source)[:, None] / speed
+    coords = {"distance": x, "time": np.arange(1000) * np.timedelta64(2, "ms")}
+    data = size * np.exp(-((late / 0.005) ** 2))
+    return seis.Patch(data, coords, tuple(coords), {"data_units": "dimensionless"})
+
+
+@pytest.mark.parametrize("source", [47.0, 47.1])
+def test_a_source_beside_the_middle(source):
+    """The channels are as far apart as they are, whatever their distances from
+    the source: waves too long for the line leave no curve of their alias."""
+    images = pulses(500.0, source).dispersion_phase_shift(
+        np.arange(50.0, 601.0), approx_freq=(12.0, 60.0), source_distance=source
+    )
+    got = quietly(images)
+    assert images.attrs["line_spacing"] == SPACING
+    np.testing.assert_allclose(got.velocity, 500.0, rtol=0.02)
 
 
 def test_an_image_of_group_velocities():
@@ -296,14 +392,14 @@ def test_refused_arguments(change, words):
         surface.pick_dispersion(flat(), **change)
 
 
-def flat(data=1.0, velocity=None, name="frequency", labels=None, dims=None):
+def flat(data=1.0, velocity=None, name="frequency", labels=None, **attrs):
     """An image that holds nothing."""
     coords = {
         "velocity": np.linspace(100.0, 500.0, 6) if velocity is None else velocity,
         name: 1.0 + np.arange(8) if labels is None else labels,
     }
     shape = tuple(len(x) for x in coords.values())
-    return seis.Patch(np.full(shape, data), coords, dims or tuple(coords))
+    return seis.Patch(np.full(shape, data), coords, tuple(coords), attrs)
 
 
 @pytest.mark.parametrize(
@@ -318,6 +414,19 @@ def flat(data=1.0, velocity=None, name="frequency", labels=None, dims=None):
         (flat(1j), "finite and real"),
         ([flat(), flat(velocity=np.linspace(100.0, 400.0, 6))], "the same velocity"),
         ([flat(), flat(name="period")], "the same frequency"),
+        ([flat(wave="rayleigh"), flat(wave="love")], "the same wave"),
+        (
+            [flat(velocity_type="group"), flat(velocity_type="phase")],
+            "the same velocity_type",
+        ),
+        (
+            flat(velocity=seis.get_coord(np.linspace(1.0, 2.0, 6), units="s/m")),
+            "velocity must be in m/s or a like unit, not s/m",
+        ),
+        (
+            flat(labels=seis.get_coord(np.arange(1.0, 9.0), units="m")),
+            "frequency must be in Hz or a like unit, not m",
+        ),
     ],
 )
 def test_refused_images(given, words):

@@ -445,9 +445,8 @@ class CycleSkippingWarning(QualityWarning):
 class CurveWarning(QualityWarning):
     """
     Curves of `seis.surface.pick_dispersion()` that may be wrong: another one is
-    at least half as strong, no ridge passes a point of ``guide``, a curve is
-    nearer to another mode of ``velocity_model``, or the image has too few
-    velocities for the width of its peaks.
+    at least half as strong, no ridge passes a point of ``guide``, or the image
+    has too few velocities for the width of its peaks.
     """
 
 

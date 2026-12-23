@@ -711,7 +711,8 @@ class Processing(ABC):
             count.
         normalize : str or None, default "phase"
             ``"phase"`` counts every channel alike, by dividing its spectrum
-            by its size. None stacks the spectra as they are.
+            by its size. None stacks the spectra as they are; the values then
+            have the size of these.
         direction : str, default "increasing"
             Which way the waves travel: to larger distances, to smaller ones
             (``"decreasing"``), or ``"both"``, the mean of the two images, for
@@ -723,11 +724,13 @@ class Processing(ABC):
             The image, on ``(velocity, frequency)``; further dimensions, as
             shots, stay in front of these, each with images of its own. Its
             attrs ``line_length`` and ``line_spacing`` (m), the median step
-            from one channel to the next, tell which wavelengths it can hold.
+            from one channel to the next, tell which wavelengths it can hold,
+            and ``coherence`` whether its values are how well the channels
+            agree.
 
         Notes
         -----
-        It is DASCore's image, by its arguments; ``direction`` and the two
+        It is DASCore's image, by its arguments; ``direction`` and these
         attrs are not DASCore's.
 
         Only waves along the line have the velocities of the image. One that

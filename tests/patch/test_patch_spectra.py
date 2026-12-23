@@ -374,6 +374,26 @@ class TestDispersion:
         assert up.attrs["line_spacing"] == 25.0
         # (the patch states no unit; the image states that it has none)
         assert up.attrs["data_units"] == "dimensionless"
+        assert up.attrs["coherence"] is True
+
+    @pytest.mark.parametrize("units", ["s", None])
+    def test_lags_in_seconds(self, units):
+        """Lags written as numbers are the lags they stand for."""
+        patch, lag = waves(), np.arange(2000) * 0.01
+        coords = [
+            {"distance": patch.coords["distance"], "lag_time": labels}
+            for labels in (
+                seis.get_coord(lag - 10.0, units=units),
+                (lag * 1e3).round().astype("timedelta64[ms]"),
+            )
+        ]
+        got, expected = (
+            seis.Patch(patch.data, held, tuple(held)).dispersion_phase_shift(
+                SPEEDS, approx_freq=(2.0, 20.0)
+            )
+            for held in coords
+        )
+        np.testing.assert_allclose(got.data, expected.data, atol=1e-9)
 
     def test_each_part_of_a_spool(self):
         """A spool gives an image for each of its patches."""

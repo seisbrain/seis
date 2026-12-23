@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
@@ -34,6 +35,13 @@ VELOCITY_DEFAULTS = Defaults(
 Defaults of the keywords of `invert_velocity_model()` left ``None``
 (read-only). ``vp_uncertainty`` and ``vs_uncertainty``, None here, come from
 the start model.
+"""
+
+VELOCITY_LIMITS = MappingProxyType(dict(_velocity.LIMITS))
+"""
+Largest inputs of `invert_velocity_model()` (read-only; more are a
+ValueError): ``max_layers``, ``max_stations``, ``max_picks`` and
+``max_trials`` (start models).
 """
 
 

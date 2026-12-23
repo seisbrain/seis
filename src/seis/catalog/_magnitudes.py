@@ -6,6 +6,7 @@ catalogs and of arrays of magnitudes.
 from __future__ import annotations
 
 import math
+from types import MappingProxyType
 
 import numpy as np
 
@@ -28,6 +29,14 @@ Defaults of the keywords left ``None``, by function: ``"b_value"``,
 ``"goodness_of_fit"`` and ``"b_value_stability"``. ``None`` for
 ``min_difference`` is one ``magnitude_bin`` and for ``threshold`` one found from
 the catalog.
+"""
+
+LIMITS = MappingProxyType(dict(_catalog.LIMITS))
+"""
+Largest calls of the functions with random numbers (read-only; more are a
+ValueError): ``max_trials``, the ``n_trials`` of `event_planes()` and
+`fault_planes()`, and ``max_simulated_events``, those of one catalog of
+`simulate_etas()`.
 """
 
 COMPLETENESS_METHODS = tuple(_catalog.COMPLETENESS_METHODS)

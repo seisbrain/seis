@@ -30,6 +30,13 @@ def test_the_docstring_states_the_defaults():
         assert locate.VELOCITY_DEFAULTS[name] == value
 
 
+def test_the_limit_of_the_trials_is_the_one_stated():
+    most = locate.VELOCITY_LIMITS["max_trials"]
+    V.check_params(n_trials=most)
+    with pytest.raises(ValueError, match=f"^n_trials: must be from 0 to {most}, got"):
+        V.check_params(n_trials=most + 1)
+
+
 @pytest.mark.parametrize(
     "name, value",
     [

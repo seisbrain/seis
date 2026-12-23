@@ -14,6 +14,8 @@ from hypothesis.extra import numpy as hnp
 from seis._seis import catalog as _catalog
 from shared import run_with_threads
 
+from seis import catalog
+
 CALLS = {
     "b_value": (1.0,),
     "b_positive": (),
@@ -105,6 +107,17 @@ def fault_columns() -> dict[str, np.ndarray]:
     errors = {"major_error": 6.0, "minor_error": 4.0, "error_azimuth": 30.0}
     errors |= {"depth_error": 9.0, "time": 0.0}
     return given | {name: np.full(60, value) for name, value in errors.items()}
+
+
+def test_the_limit_of_the_trials_is_the_one_stated():
+    most = catalog.LIMITS["max_trials"]
+    for check, distance in (
+        (_catalog.check_planes_params, [100.0]),
+        (_catalog.check_faults_params, []),
+    ):
+        check(*distance, n_trials=most)
+        with pytest.raises(ValueError, match=f"^n_trials: must be from 1 to {most}, "):
+            check(*distance, n_trials=most + 1)
 
 
 def test_events_on_a_fault_are_read_without_a_copy():

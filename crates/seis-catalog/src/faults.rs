@@ -23,7 +23,9 @@ use seis_core::rng::Rng;
 use seis_core::stats::median_in_place;
 
 use crate::hdbscan;
-use crate::planes::{Events, Hypocentre, MIN_FRACTION, Scatter, cone, hypocentres, strike_and_dip};
+use crate::planes::{
+    Events, Hypocentre, MAX_TRIALS, MIN_FRACTION, Scatter, cone, hypocentres, strike_and_dip,
+};
 
 /// The least ratio of the middle to the smallest eigenvalue of the events
 /// around one, for these to have a normal.
@@ -81,7 +83,7 @@ impl Params {
         let far = self.max_separation;
         require("max_separation", far, far > 0.0, "must be positive")?;
         positive("min_planarity", self.min_planarity)?;
-        within("n_trials", self.n_trials, 1, 1_000_000)?;
+        within("n_trials", self.n_trials, 1, MAX_TRIALS)?;
         between("confidence_level", self.confidence_level, 0.0, 100.0).map(drop)
     }
 }

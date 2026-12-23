@@ -40,7 +40,11 @@ from seis.core._relative import (
     check_differential_times,
     events_table,
 )
-from seis.locate._velocity import VELOCITY_DEFAULTS, invert_velocity_model
+from seis.locate._velocity import (
+    VELOCITY_DEFAULTS,
+    VELOCITY_LIMITS,
+    invert_velocity_model,
+)
 
 # The program subpackages, imported on first access (``seis.locate.growclust``).
 __getattr__, __dir__ = _lazy.attributes(
@@ -49,6 +53,7 @@ __getattr__, __dir__ = _lazy.attributes(
 
 __all__ = [
     "VELOCITY_DEFAULTS",
+    "VELOCITY_LIMITS",
     "catalog_differential_times",
     "check_differential_times",
     "events_table",

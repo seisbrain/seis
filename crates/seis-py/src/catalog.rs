@@ -584,6 +584,11 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     defaults.set_item("simulate_etas", simulation)?;
     m.add("ETAS_PARAMETERS", <Model as Settings>::NAMES.to_vec())?;
     m.add("DEFAULTS", defaults)?;
+    // The largest inputs of a call (``seis.catalog.LIMITS``).
+    let limits = PyDict::new(m.py());
+    limits.set_item("max_trials", planes::MAX_TRIALS)?;
+    limits.set_item("max_simulated_events", etas::MAX_EVENTS)?;
+    m.add("LIMITS", limits)?;
     let methods: Vec<&str> = COMPLETENESS_METHODS.iter().map(|(name, _)| *name).collect();
     m.add("COMPLETENESS_METHODS", methods)?;
     Ok(())

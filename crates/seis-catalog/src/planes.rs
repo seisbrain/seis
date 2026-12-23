@@ -14,6 +14,9 @@ use seis_core::neighbors::PointGrid;
 use seis_core::rng::Rng;
 use seis_core::stats::median_in_place;
 
+/// The most samples of [`event_planes`] and trials of
+/// [`fault_planes`](crate::faults::fault_planes).
+pub const MAX_TRIALS: usize = 1_000_000;
 /// The part of the samples that must give an event a plane.
 pub(crate) const MIN_FRACTION: f64 = 0.8;
 /// Most planes of samples held at a time (32 bytes each). A large catalog
@@ -87,7 +90,7 @@ impl Params {
         let n = self.min_events;
         require("min_events", n, n >= 4, "must be at least 4")?;
         positive("min_planarity", self.min_planarity)?;
-        within("n_trials", self.n_trials, 1, 1_000_000)?;
+        within("n_trials", self.n_trials, 1, MAX_TRIALS)?;
         between("confidence_level", self.confidence_level, 0.0, 100.0).map(drop)
     }
 }

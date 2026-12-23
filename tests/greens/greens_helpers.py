@@ -1,6 +1,6 @@
 """Helpers of the seis.greens tests: an independent closed form of the
-whole-space response (Aki and Richards, 2002, eqs. 4.23 and 4.29) and
-small stores."""
+whole-space response (Aki and Richards, 2002, eqs. 4.23 and 4.29), small
+stores, and the engines and the synthesis on plain arrays."""
 
 from __future__ import annotations
 
@@ -8,8 +8,11 @@ import math
 
 import numpy as np
 import pandas as pd
+from seis._seis import hspec96 as _hspec96
+from seis._seis import qseis as _qseis
 
 from seis import greens
+from seis.greens import _store, _synth
 
 MEDIUM = {"vp": 6000.0, "vs": 3464.0, "density": 2700.0}
 
@@ -142,3 +145,167 @@ def small_store(**kwargs) -> greens.Store:
     }
     args.update(kwargs)
     return greens.wholespace.compute(**args)
+
+
+def seismograms_arrays(
+    store,
+    *,
+    source_depth,
+    receiver_depth,
+    distance,
+    azimuth,
+    back_azimuth=None,
+    origin_time=None,
+    moment_tensor=None,
+    force=None,
+    group=None,
+    source_time_function=None,
+    duration=None,
+    source_sampling_rate=None,
+    quantity="displacement",
+    components="ZNE",
+    sampling_rate=None,
+    interpolation="linear",
+) -> dict:
+    """`greens.seismograms()` of source-receiver rows (or one value for all):
+    depths and distance (m), azimuths (degrees), the origin time (s), the
+    moment tensor and force. Rows of one ``group`` are summed. Returns ``data``
+    (group, component, time), ``start`` (s), ``n`` and ``group``."""
+    m_rows = None if moment_tensor is None else np.asarray(moment_tensor, float)
+    f_rows = None if force is None else np.asarray(force, float)
+    per_row = [source_depth, receiver_depth, distance, azimuth]
+    per_row += [v for v in (back_azimuth, origin_time, group) if v is not None]
+    lengths = [len(np.atleast_1d(v)) for v in per_row]
+    lengths += [len(v) for v in (m_rows, f_rows) if v is not None and v.ndim == 2]
+    n = max(lengths)
+    sd = _synth._array(source_depth, "source_depth", n)
+    rd = _synth._array(receiver_depth, "receiver_depth", n)
+    dist = _synth._array(distance, "distance", n)
+    az = _synth._array(azimuth, "azimuth", n)
+    baz = (
+        az + 180.0
+        if back_azimuth is None
+        else _synth._array(back_azimuth, "back_azimuth", n)
+    )
+    origin = (
+        np.zeros(n)
+        if origin_time is None
+        else _synth._array(origin_time, "origin_time", n)
+    )
+    mt = None if m_rows is None else np.broadcast_to(m_rows, (n, 6))
+    f = None if f_rows is None else np.broadcast_to(f_rows, (n, 3))
+    labels = np.arange(n) if group is None else np.asarray(group)
+    unique, inverse = np.unique(labels, return_inverse=True)
+    order = np.argsort(inverse, kind="stable")
+    sources = [
+        _synth._row_source(
+            None if mt is None else mt[i],
+            None if f is None else f[i],
+            source_time_function,
+            duration,
+            source_sampling_rate,
+        )
+        for i in order
+    ]
+    rows = {
+        "source": np.arange(n),
+        "origin": origin[order],
+        "source_depth": sd[order],
+        "receiver_depth": rd[order],
+        "distance": dist[order],
+        "azimuth": az[order],
+        "back_azimuth": baz[order],
+    }
+    counts = np.bincount(inverse, minlength=len(unique))
+    offsets = np.concatenate([[0], np.cumsum(counts)])
+    rotate = (
+        baz[order][offsets[:-1]]
+        if components == "ZRT"
+        else np.full(len(unique), np.nan)
+    )
+    out = _synth._run(
+        store,
+        sources,
+        rows,
+        offsets,
+        rotate,
+        quantity=quantity,
+        sampling_rate=sampling_rate,
+        interpolation=interpolation,
+    )
+    out["group"] = unique
+    out["components"] = components
+    return out
+
+
+def check(store) -> None:
+    """That a store is what the format says, its values included."""
+    rows = []
+    for i, block in enumerate(store):
+        assert not _store._block_problems(block)
+        assert all(np.isfinite(block.get_array(c)).all() for c in ("t0", "static"))
+        assert np.isfinite(block.data).all()
+        location = store._index["location"].iloc[i]
+        rows.append(_store._index_row(store._handles[i], location))
+    if rows:
+        pd.testing.assert_frame_equal(_store._index(rows), store._index)
+    manifest = store.manifest
+    assert manifest["conventions"] == _store.CONVENTIONS and manifest["seis_version"]
+    assert store.store_id == _store._store_id(store._index, store._model, manifest)
+
+
+def _grid(source_depths, receiver_depths, distances) -> list[np.ndarray]:
+    return [np.asarray(v, float) for v in (source_depths, receiver_depths, distances)]
+
+
+def hspec96_arrays(
+    model,
+    *,
+    source_depths,
+    distances,
+    receiver_depths=(0.0,),
+    sampling_rate,
+    duration,
+    components=_hspec96.COMPONENTS,
+    legacy=False,
+    **params,
+) -> dict:
+    """hspec96 at one sampling rate; ``duration`` (s) is the length of the
+    traces from their first sample."""
+    layers = [model[c].to_numpy() for c in _store.MODEL_COLUMNS]
+    grid = _grid(source_depths, receiver_depths, distances)
+    n = round(duration * sampling_rate) + 1
+    out = _hspec96.compute(
+        *layers, *grid, 1 / sampling_rate, n, list(components), legacy, **params
+    )
+    return out | {"components": list(components)}
+
+
+def qseis_arrays(
+    model,
+    *,
+    source_depths,
+    distances,
+    receiver_depths=(0.0,),
+    sampling_rate,
+    duration,
+    components=_qseis.COMPONENTS,
+    t0=None,
+    t_start=0.0,
+    t_reduce=0.0,
+    **params,
+) -> dict:
+    """QSEIS at one sampling rate, the traces ``duration`` (s) long and from
+    ``t0`` on, or QSEIS's ``t_start + distance / t_reduce``. ``model`` has six
+    arrays: the layers or, with ``layers=False``, QSEIS's nodes."""
+    grid = _grid(source_depths, receiver_depths, distances)
+    if t0 is None:
+        t0 = t_start + (grid[2] / t_reduce if t_reduce else 0.0 * grid[2])
+        t0 = np.broadcast_to(t0, [len(v) for v in grid])
+    layers = [np.asarray(v, float) for v in model]
+    n = round(duration * sampling_rate) + 1
+    t0 = np.ascontiguousarray(t0, float)
+    out = _qseis.compute(
+        layers, *grid, list(components), 1 / sampling_rate, n, t0, **params
+    )
+    return out | {"components": list(components)}

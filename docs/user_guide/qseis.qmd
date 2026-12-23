@@ -2,7 +2,7 @@
 title: "Layered models (QSEIS)"
 ---
 
-`seis.greens.qseis` computes a [Green's-function store](greens.qmd) for a layered, attenuating half-space by the reflectivity method of QSEIS [@wang1999]. Layers may carry gradients, fluids (an ocean on top) and the flat-earth transformation for distant stations. The store then gives synthetic seismograms for any moment tensor or force, as for the whole space.
+`seis.greens.qseis` computes a [Green's-function store](greens.qmd) for a layered, attenuating half-space by the reflectivity method of QSEIS [@wang1999]. Layers may be fluid (an ocean on top), and the flat-earth transformation takes care of distant stations.
 
 Background, validation and licence: [About QSEIS](../about/qseis.qmd).
 
@@ -28,12 +28,17 @@ store = greens.qseis.compute(
     source_depths=[8000.0, 10000.0, 12000.0],     # m
     distances=np.arange(1000.0, 30001.0, 1000.0), # positive, m
     sampling_rate=5.0,                            # Hz
-    duration=20.0,                                # s
+    duration=15.0,                                # s after the first P wave
 )
 store.index[["distance_min", "distance_max", "time_step", "max_frequency"]]
 ```
 
-The traces are displacement for a step source, as point samples of a zero-phase response that is flat to `max_frequency` (half the Nyquist frequency by default; each block records it) and tapered to zero at twice it by a half-cosine, as `greens.hspec96` defines it. A sampling rate of four times `max_frequency` is enough: nothing rings at the Nyquist frequency. Each trace starts `lead` seconds before its first P arrival (`greens.qseis.p_times`, the direct wave or a head wave, whichever comes first), the same lead for every block (stores join only with equal leads). The band-limited response rings before each arrival, and a trace loses what rings before its first sample, so the lead is four periods of the lowest `max_frequency` by default and at least one. By default the traces end 1.25 times the time that the slowest wave takes over the largest distance after the first P arrival; a `duration` counts from the start of the trace, so it must be longer than `lead`. Depths are measured below the model's first top.
+The traces are displacement for a step source, zero phase, flat to `max_frequency` (by default a quarter of the sampling rate; each block records it) and tapered to zero at twice it. Each starts `lead` before its first P wave, as it rings before a wave arrives (by default four periods of `max_frequency`, at least one), and goes on for `duration` after it (by default 1.25 times as long as the slowest wave takes over the largest distance).
+
+- **Depths** are below the model's first top. A source on a layer boundary is in the layer below it.
+- **Distances** a tenth of the shortest S wavelength apart are enough to [interpolate](greens.qmd#compute-seismograms) between; give closer ones for shallow sources.
+- **Attenuation** leaves velocities the same at every frequency. In [hspec96](hspec96.qmd#compute-a-store-for-a-layered-model) it does not, so the two differ by 3 to 7 % (37 to 92 km, 0.05 to 0.5 Hz), and with its `causal_q` off by about 0.1 %.
+- **Stores join** (`greens.concat`) only with equal leads.
 
 ```{python}
 #| fig-cap: "The vertical strike-slip basis trace (ZSS) at three distances, source at 8 km"
@@ -51,24 +56,9 @@ ax.set_ylabel("m per N·m")
 ax.legend();
 ```
 
-## Choose the controls
+## Keep a run short
 
-| Keyword | Meaning |
-|---|---|
-| `sampling_rate`, `duration` | Hz and s (from the start of each trace); scalars, functions of distance or `(from_distance, value)` rows, one block per pair of values |
-| `max_frequency` | top of the flat band (Hz, at most half the Nyquist frequency, the default); tapered to zero at twice it |
-| `lead` | seconds from each trace's first sample to its first P arrival; four periods of the lowest `max_frequency` by default, at least one |
-| `wavenumber_sampling` | by default the wavenumber step follows the windows, so traces converge for any duration; a number fixes it relative to the largest source-receiver distance, as QSEIS does (its usual 2.5 errs by up to 20 % in the force traces at the largest distance, and any fixed value grows worse in long windows) |
-| `aliasing_suppression` | how strongly waves wrapped around from after the window are damped (default 0.1) |
-| `sw_algorithm`, `slowness_window` | QSEIS's convergence transforms (with `legacy_qseis` only) and slowness cut-offs; the defaults give the full wave field |
-| `filter_surface_effects` | 0 with the free surface; 1 without it (a homogeneous model is then a whole space); 2 without it, a surface receiver's amplitude corrected |
-| `flat_earth` | the flat-earth transformation for a spherical Earth |
-| `gradient_resolution` | how finely gradients of `compute_arrays(gradients=True)` are cut into sublayers |
-| `legacy_qseis`, `wavelet_duration_samples` | reproduce the original's band limit (its wavelet, `wavelet_duration_samples` long) for comparisons with it |
-
-: QSEIS keywords {tbl-colwidths="[30,70]"}
-
-The cost grows with the number of source and receiver depths, the number of frequencies (twice `max_frequency` times the transform's period: the duration, at least 128 periods of `max_frequency` up to 65,536 samples, about the time from the origin to the traces' end, and from the traces' start to three times the slowest S wave's travel time) and the number of wavenumbers, which grows with that period too. Keep `duration` long enough for the waves to pass if the static displacement matters. Compute coarse rates far away with a table of rates:
+Large distances, long traces, a high `max_frequency` and many depths cost most. A short trace costs as much as 128 periods of `max_frequency` ([why](../about/qseis.qmd#method)). Compute coarse rates far away with a table of rates:
 
 ```{python}
 far = greens.qseis.compute(
@@ -76,17 +66,17 @@ far = greens.qseis.compute(
     source_depths=[8000.0],
     distances=[5000.0, 10000.0, 60000.0, 80000.0],
     sampling_rate=[(0.0, 10.0), (50000.0, 2.0)],   # 10 Hz to 50 km, 2 Hz beyond
-    duration=[(0.0, 20.0), (50000.0, 40.0)],
+    duration=[(0.0, 15.0), (50000.0, 30.0)],
     components=["ZSS", "RSS", "TSS"],
 )
 [(b.shape, b.attrs["max_frequency"]) for b in far]
 ```
 
-A narrower band costs less at the same sampling rate: only frequencies up to twice `max_frequency` are computed. Give one `max_frequency` for every block to keep the store's band the same throughout.
+Give one `max_frequency` for every block to keep the store's band the same throughout.
 
 ## Synthetic seismograms
 
-Use the store as any other, with [`greens.seismograms`](greens.qmd#compute-seismograms):
+With [`greens.seismograms`](greens.qmd#compute-seismograms):
 
 ```{python}
 event = greens.source(
@@ -100,7 +90,26 @@ stations = pd.DataFrame({
 })
 full = greens.qseis.compute(
     model, source_depths=[8000.0], distances=np.arange(250.0, 10001.0, 250.0),
-    sampling_rate=10.0, duration=15.0,
+    sampling_rate=10.0, duration=13.0,
 )
 greens.seismograms(full, event, stations, quantity="velocity")[0]
 ```
+
+## Settings {#settings}
+
+The parameters of `settings=`, with the names of QSEIS's input file and in SI units. `greens.qseis.SETTINGS` has the defaults. Give only those you change; a wrong name is an error.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `slw` | (0.0, 0.0, 0.0, 0.0) | Four slownesses (s/m) between which waves are kept, with a taper from the first to the second and from the third to the fourth. All 0: every wave. |
+| `sample_rate` | None | Fineness of the wavenumbers, relative to the largest distance. None: as fine as the traces are long; a number holds for short traces only. |
+| `supp_factor` | 0.1 | What is left of the waves that wrap around from after the period of the transform, between 0 and 1. |
+| `isurf` | 0 | 0 with the free surface, 1 without it, 2 without it and the amplitude at a receiver on the surface corrected. |
+| `sw_flat_earth_transform` | False | Flatten a spherical Earth: for distant stations. |
+| `vp_res` | 0.001 | Largest step of P velocity (a fraction, QSEIS's is in percent) between the thin layers that flattening makes of one. |
+| `vs_res` | 0.001 | The same for the S velocity. |
+| `ro_res` | 0.001 | The same for the density. These three need `sw_flat_earth_transform`. |
+
+: QSEIS {tbl-colwidths="[25,17,58]"}
+
+`greens.qseis.legacy.compute` takes the same arguments and does it as the original program, where seis [departs from it](../about/qseis.qmd#method). Its `settings` have two more: `sw_algorithm` (0; how many transforms speed up the sum over wavenumbers) and `wavelet_duration` (4 samples; the wavelet that limits the band in place of `max_frequency`).

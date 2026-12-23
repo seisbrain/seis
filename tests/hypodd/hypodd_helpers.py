@@ -12,7 +12,7 @@ from obspy.core.event import Arrival, Origin
 from seis._seis import hypodd as _hypodd
 from shared import make_synthetic
 
-from seis.core import to_obspy, to_tables
+from seis.core import to_catalog, to_tables
 from seis.core._relative import station_codes
 from seis.locate.hypodd import io
 from seis.locate.hypodd._catalog import (
@@ -148,7 +148,7 @@ def with_arrivals(dataset):
     later origin (not preferred) has arrivals of weight 0 for every pick,
     which must not be read.
     """
-    catalog = to_obspy(dataset.catalog)
+    catalog = to_catalog(dataset.catalog)
     k = 0
     for e, event in enumerate(catalog):
         origin = event.preferred_origin()

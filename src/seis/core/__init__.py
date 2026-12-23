@@ -5,8 +5,8 @@ The tables, models and helpers shared by every task.
   between them and ObsPy and pydantic catalogs (`to_tables()`,
   `to_catalog()`, `to_pydantic()`); `concat_tables()` joins several and
   `EventTables.select()` keeps some events.
-- `seis.core.stations`: station and channel tables (`station_table()`,
-  `channel_table()`) from inventories and tables.
+- `seis.core.stations`: `channel_table()`, the stations of an inventory or a
+  table.
 - `seis.core.select`: preferred origins, P/S picks
   (`~~seis.core.select.phase_picks()`), polarity codes, relative times,
   picks joined to stations.
@@ -31,12 +31,11 @@ Only what the API reference lists is stable. The rest of these modules serves
 the programs of seis and changes with them.
 """
 
-from seis.core.stations import channel_table, station_table
+from seis.core.stations import channel_table
 from seis.core.tables import (
     EventTables,
     concat_tables,
     to_catalog,
-    to_obspy,
     to_pydantic,
     to_tables,
 )
@@ -45,9 +44,7 @@ __all__ = [
     "EventTables",
     "channel_table",
     "concat_tables",
-    "station_table",
     "to_catalog",
-    "to_obspy",
     "to_pydantic",
     "to_tables",
 ]

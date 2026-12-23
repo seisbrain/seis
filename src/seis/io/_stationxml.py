@@ -1,11 +1,8 @@
 """
-FDSN StationXML: `write_stationxml()` (a Rust writer, ObsPy's for its own
-inventories); inventories are read by ``seis.read_inventory``.
-
-`seis.io.read_stations()` reads StationXML into a channel table
-(`seis.core.stations.channel_table()`); ObsPy's other inventory formats
-(``SC3ML``, ``STATIONTXT``, ``RESP``, ...) are read by ObsPy when named with
-``format=``.
+FDSN StationXML, read into a channel table (`seis.core.stations.channel_table()`)
+and written by Rust (an ObsPy inventory by ObsPy). ``seis.read_inventory`` reads
+inventories with this reader. ObsPy reads and writes its other inventory formats
+(``SC3ML``, ``STATIONTXT``, ...) where ``file_format`` names one.
 """
 
 from __future__ import annotations
@@ -24,8 +21,6 @@ from seis.core.times import ExactTime, text_ns
 from seis.io._format import Format
 from seis.io._source import Source, text_arrays, write_bytes
 from seis.warnings import MissingStationWarning
-
-__all__ = ["write_stationxml"]
 
 
 def _document(stations) -> bytes:
@@ -99,7 +94,7 @@ def _epoch(row) -> tuple[int | None, int | None]:
     )
 
 
-def _write_inventory(stations, path, format: str, **options) -> None:
+def _write_inventory(stations, path, format: str) -> None:
     """Write ``stations`` (an Inventory or a station table) with ObsPy's
     ``format`` writer to ``path`` (atomically) or a binary file object."""
     from seis.inventory import Inventory
@@ -109,45 +104,10 @@ def _write_inventory(stations, path, format: str, **options) -> None:
         if not isinstance(stations, Inventory):
             stations = Inventory.from_table(stations)
         stations = stations.to_obspy()
-    write_bytes(path, obspy_bytes(stations, format, "stations", options))
+    write_bytes(path, obspy_bytes(stations, format, "stations"))
 
 
-def write_stationxml(stations, path) -> None:
-    """
-    Write stations as FDSN StationXML.
-
-    A table gives networks, stations and channels with coordinates, epochs and
-    what its columns ``azimuth`` and ``dip`` (degrees), ``sampling_rate`` (Hz)
-    and ``site`` hold, if it has them. A `seis.Inventory` is written with
-    everything its file has for it, as the file has it (see
-    `seis.Inventory.write()`), an ObsPy inventory by ObsPy.
-
-    Parameters
-    ----------
-    stations : Inventory or DataFrame
-        A `seis.Inventory`, an ObsPy Inventory, or a station or channel table.
-    path : str, os.PathLike or file object
-        A path, written atomically and compressed by a ``.gz``, ``.bz2``,
-        ``.xz`` or ``.zst`` suffix, or a binary file object.
-
-    Raises
-    ------
-    ValueError
-        For a table with values StationXML does not allow (a latitude or dip
-        outside -90 to 90 degrees, a longitude outside -180 to 180, an azimuth
-        outside 0 to 360, a coordinate that is not finite).
-    """
-    from seis.inventory import Inventory
-
-    if isinstance(stations, Inventory):
-        stations.write(path)
-    elif is_inventory(stations):
-        _write_inventory(stations, path, "STATIONXML")
-    else:
-        write_bytes(path, _document(stations))
-
-
-def _read_inventory(src: Source, format: str | None = None, **options):
+def _read_inventory(src: Source, format: str | None = None):
     """The ``obspy.Inventory`` of a file read by ObsPy (``format`` None:
     detected)."""
     import obspy
@@ -156,15 +116,15 @@ def _read_inventory(src: Source, format: str | None = None, **options):
 
     try:
         with on_disk(src) as path:
-            return obspy.read_inventory(path, format, **options)
+            return obspy.read_inventory(path, format)
     except Exception as e:  # (ObsPy's readers raise many kinds)
         what = format or "an inventory"
         raise ValueError(f"{src.name}: not readable as {what}: {e}") from e
 
 
-def _read_stations(src: Source, format: str | None = None, **options) -> pd.DataFrame:
+def _read_stations(src: Source, format: str | None = None) -> pd.DataFrame:
     """The channel table of `_read_inventory()`."""
-    return channel_table(_read_inventory(src, format, **options))
+    return channel_table(_read_inventory(src, format))
 
 
 def parse_document(data: bytes):
@@ -259,8 +219,15 @@ def _read(src: Source, kind: str) -> pd.DataFrame:
     return document_table(document_frames(doc))
 
 
-def _write(data, dest, kind: str) -> None:
-    write_stationxml(data, dest)
+def _write(stations, dest, kind: str) -> None:
+    from seis.inventory import Inventory
+
+    if isinstance(stations, Inventory):
+        stations.write(dest)
+    elif is_inventory(stations):
+        _write_inventory(stations, dest, "STATIONXML")
+    else:
+        write_bytes(dest, _document(stations))
 
 
 def _sniff(src: Source, kind: str | None) -> bool:
@@ -272,7 +239,6 @@ def _sniff(src: Source, kind: str | None) -> bool:
 _FORMATS = (
     Format(
         name="stationxml",
-        module="seis.io.stationxml",
         description="FDSN StationXML 1.0-1.2 inventories",
         reads=("stations",),
         writes=("stations",),

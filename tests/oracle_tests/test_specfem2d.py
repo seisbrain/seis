@@ -38,7 +38,7 @@ LAYERED = velocity.layered_model(
 
 
 def layered(max_frequency=10.0) -> sf2.Mesh:
-    section = sf2.section(LAYERED, x=(-500.0, 3500.0), bottom=2000.0)
+    section = sf2.section(LAYERED, x=(-500.0, 3500.0), max_depth=2000.0)
     return sf2.mesh(section, max_frequency=max_frequency)
 
 
@@ -168,7 +168,7 @@ def sea(**quality) -> sf2.Mesh:
             **quality,
         }
     )
-    section = sf2.section(model, x=(-500.0, 3500.0), bottom=2000.0)
+    section = sf2.section(model, x=(-500.0, 3500.0), max_depth=2000.0)
     return sf2.mesh(section, max_frequency=10.0)
 
 
@@ -218,7 +218,7 @@ def test_attenuation_in_rock(source):
 
 def test_the_original_has_no_attenuation_of_sh_waves():
     model = LAYERED.assign(qp=[80.0, 90.0, 100.0], qs=[30.0, 40.0, 50.0])
-    section = sf2.section(model, x=(-500.0, 3500.0), bottom=2000.0)
+    section = sf2.section(model, x=(-500.0, 3500.0), max_depth=2000.0)
     mesh = sf2.mesh(section, max_frequency=10.0)
     source = {"x": 1111.0, "depth": 333.0, "force": 2.0}
     with pytest.raises(ProgramError, match="P_SV flag"):
@@ -234,7 +234,8 @@ def test_topography_basin_and_tunnel():
     dip = pd.DataFrame({"x": [-500.0, 3500.0], "depth": [300.0, 600.0]})
     turn = np.linspace(0.0, 2 * np.pi, 60, endpoint=False)
     section = sf2.section(
-        LAYERED, x=(-500.0, 3500.0), bottom=2000.0, surface=hill, interfaces={1: dip},
+        LAYERED, x=(-500.0, 3500.0), max_depth=2000.0, surface=hill,
+        interfaces={1: dip},
         bodies=[
             sf2.body([1500, 2000, 2400, 2900], [-10, 180, 150, -10], vp=1500, vs=800,
                      density=1800),
@@ -300,7 +301,7 @@ def test_an_example_of_the_original():
     section = sf2.section(
         rocks.assign(depth=[-3000.0, -2000.0, -1100.0]),
         x=(0.0, 4000.0),
-        bottom=0.0,
+        max_depth=0.0,
         surface=top,
         interfaces=dict(enumerate(inner, 1)),
         bodies=[sf2.body([*wall, *wall[::-1]], outline, **soft)],

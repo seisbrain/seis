@@ -11,12 +11,13 @@ import pandas as pd
 import pytest
 from obspy import Stream, Trace, UTCDateTime
 from obspy.signal.invsim import WOODANDERSON, estimate_magnitude, simulate_seismometer
+from seis._seis import source as _src
 from shared import rotation
 from source_helpers import MW, dataset
 
 from seis import source
 from seis.core import tables as T
-from seis.core import to_obspy
+from seis.core import to_catalog
 from seis.io import read_events
 from seis.warnings import (
     FitFailedWarning,
@@ -69,9 +70,10 @@ def test_source_spectrum_shapes(n, gamma):
 def test_source_spectrum_default_is_brune_bit_for_bit():
     f = np.geomspace(0.01, 1e3, 200)
     brune = source.source_spectrum(f, 3.0, 2.0, 0.03)
-    explicit = source.source_spectrum(f, 3.0, 2.0, 0.03, n=2, gamma=1.0)
+    shape = {k: _src.FIT_SPECTRA_DEFAULTS[k] for k in ("n", "gamma")}
+    assert shape == {"n": 2.0, "gamma": 1.0}
+    explicit = source.source_spectrum(f, 3.0, 2.0, 0.03, **shape)
     np.testing.assert_array_equal(brune, explicit)
-    assert source.DEFAULTS["n"] == 2.0 and source.DEFAULTS["gamma"] == 1.0
 
 
 @pytest.mark.parametrize(
@@ -109,6 +111,8 @@ def test_local_magnitude_matches_obspy():
         assert got == pytest.approx(want, abs=1e-12)
     # Hutton & Boore at 100 km is log10(A mm) + 3.
     assert source.local_magnitude(1e-3, 1e5) == pytest.approx(3.0)
+    default = _src.LOCAL_MAGNITUDES_DEFAULTS["distance_correction"]
+    assert default == "hutton_boore_1987"
 
 
 def test_iaspei_local_magnitude_is_its_closed_form():
@@ -163,8 +167,8 @@ def test_wood_anderson_matches_obspy():
     assert back.id == tr.id and back.stats.sampling_rate == 50.0
     np.testing.assert_allclose(back.data, want, atol=1e-9 * np.abs(want).max())
     # Displacement input is differentiated first, acceleration integrated.
-    disp = source.wood_anderson(Stream([tr]), motion="displacement")
-    acc = source.wood_anderson(Stream([tr]), motion="acceleration")
+    disp = source.wood_anderson(Stream([tr]), quantity="displacement")
+    acc = source.wood_anderson(Stream([tr]), quantity="acceleration")
     assert not np.allclose(disp[0].data, vel[0].data)
     assert not np.allclose(acc[0].data, vel[0].data)
 
@@ -261,7 +265,7 @@ def test_the_snr_of_each_channel_is_in_its_amplitude(tmp_path):
         )
         return cat, T.to_tables(cat).amplitudes
 
-    cat, table = amplitudes(None)
+    cat, table = amplitudes(2.0)
     assert (table.snr > 2).all()
     pd.testing.assert_series_equal(amplitudes(0)[1].snr, table.snr)
     row, picks = table.iloc[0], T.to_tables(d.catalog).picks
@@ -277,14 +281,14 @@ def test_the_snr_of_each_channel_is_in_its_amplitude(tmp_path):
     np.testing.assert_allclose(back.snr, table.snr)
     # a record that starts 1 s before the noise ends has none after its edge
     with pytest.warns(MissingWaveformWarning), pytest.warns(FitFailedWarning):
-        late = amplitudes(None, Stream([tr.slice(at - 1.0) for tr in records[:1]]))[1]
+        late = amplitudes(2.0, Stream([tr.slice(at - 1.0) for tr in records[:1]]))[1]
     assert len(late) == 1 and late.snr.isna().all()
     # nor is there a ratio to a noise of zero
     silent = records[0].copy()
     quiet = silent.times() < at + 0.5 - silent.stats.starttime
     silent.data = np.where(quiet, 0, silent.data)
     with pytest.warns(MissingWaveformWarning), pytest.warns(FitFailedWarning):
-        silent = amplitudes(None, Stream([silent]))[1]
+        silent = amplitudes(2.0, Stream([silent]))[1]
     assert len(silent) == 1 and silent.snr.isna().all()
 
 
@@ -367,8 +371,8 @@ def test_local_magnitudes_options_and_failures():
             st,
             distance_correction="bakun_joyner_1984",
             n_iqr=np.inf,
-            signal_pre_time=0.0,
-            ml_window_length=5.0,
+            pre=0.0,
+            window_length=5.0,
         )
     assert all(m.station_count == 7 for ev in cat for m in ev.magnitudes)
     # A record that ends with the S pick has no window.
@@ -389,24 +393,22 @@ def test_local_magnitudes_options_and_failures():
     # The input (a catalog or tables) is not changed.
     tables = T.to_tables(d.catalog)
     frames = copy.deepcopy(tables.as_dict())
-    before = to_obspy(d.catalog)
+    before = to_catalog(d.catalog)
     out = source.local_magnitudes(tables, d.inventory, wa)
     assert out is not tables and len(out.magnitudes) > len(tables.magnitudes)
     for name, df in tables.as_dict().items():
         pd.testing.assert_frame_equal(df, frames[name])
     source.local_magnitudes(d.catalog, d.inventory, wa)
     assert d.catalog == before
-    with pytest.raises(TypeError, match="inplace"):
-        source.local_magnitudes(tables, d.inventory, wa, inplace=True)
     for kw, match in [
-        (dict(ml_window_length=0.0), "ml_window_length"),
+        (dict(window_length=0.0), "window_length"),
+        (dict(pre=-1.0), "pre"),
+        (dict(min_snr=np.nan), "min_snr"),
         (dict(n_iqr=-1.0), "n_iqr"),
         (dict(distance_correction="x"), "distance_correction"),
     ]:
         with pytest.raises(ValueError, match=match):
             source.local_magnitudes(d.catalog, d.inventory, wa, **kw)
-    with pytest.raises(TypeError):
-        source.local_magnitudes(d.catalog, d.inventory, wa, window=3)
 
 
 def test_local_magnitudes_use_the_p_pick_without_s():
@@ -429,8 +431,7 @@ def test_peak_ground_motion():
     assert out.peak[0] == 3.0
     assert out.time[0] == pd.Timestamp(a.stats.starttime.ns + 1_000_000_000)
     assert np.isnan(out.peak[1]) and pd.isna(out.time[2])
-    arrays = source.peak_ground_motion_arrays([a.data])
-    assert arrays["index"][0] == 1
+    assert _src.peaks([a.data])["index"][0] == 1
 
 
 def test_peak_ground_motion_of_each_segment():
@@ -509,10 +510,13 @@ def test_horizontal_peaks_cut_to_the_common_span():
     assert list(out.channel) == ["HH", "SH"]
     assert out.larger[0] == 2.0
     assert out.vector_sum[1] == pytest.approx(np.sqrt(2))
-    arrays = source.horizontal_peaks_arrays([n.data], [n.data])
+    arrays = _src.horizontals([n.data], [n.data])
     assert arrays["vector_sum"][0] == pytest.approx(9 * np.sqrt(2))
     with pytest.raises(ValueError):
-        source.horizontal_peaks_arrays([n.data], [e.data])
+        _src.horizontals([n.data], [e.data])
+    for stream in ([n], [far_n, far_e], [other_rate, other_e]):
+        with pytest.raises(ValueError, match="no instrument has two horizontal comp"):
+            source.horizontal_peaks(Stream(stream))
 
 
 def test_horizontal_peaks_measure_every_segment():
@@ -566,7 +570,7 @@ def test_records_without_samples_hide_no_others():
     d = dataset()
     times = {
         p.waveform_id.station_code: p.time
-        for p in to_obspy(d.catalog)[0].picks
+        for p in to_catalog(d.catalog)[0].picks
         if p.phase_hint == "S"
     }
     codes = ("network", "station", "location", "channel", "sampling_rate")

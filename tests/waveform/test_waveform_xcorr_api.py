@@ -25,7 +25,7 @@ import seis.io as sio
 import seis.locate.growclust as grow
 import seis.locate.hypodd as hdd
 import seis.waveform as wf
-from seis.core import to_obspy
+from seis.core import to_catalog
 from seis.core._relative import (
     DT_COLUMNS,
     catalog_differential_times,
@@ -239,7 +239,7 @@ def data():
     event, and the times measured on them."""
     noisy, st, *_ = dataset_with_waveforms(n_events=4, n_stations=4)
     starts = [(ev.preferred_origin() or ev.origins[-1]).time - 5.0 for ev in noisy]
-    noisy = to_obspy(noisy)
+    noisy = to_catalog(noisy)
     for pick in (p for ev in noisy for p in ev.picks):
         pick.waveform_id.location_code = pick.waveform_id.channel_code = ""
     return noisy, st, starts, wf.correlation_differential_times(noisy, st)
@@ -333,7 +333,7 @@ class TestInstruments:
     @staticmethod
     def naming(noisy, codes):
         """The catalog with a channel and a location for the picks of each event."""
-        named = to_obspy(noisy)
+        named = to_catalog(noisy)
         for ev, (channel, location) in zip(named, codes, strict=True):
             for pick in ev.picks:
                 pick.waveform_id.channel_code = channel
@@ -402,7 +402,7 @@ class TestInstruments:
         out = wf.correlation_differential_times(noisy, records)
         assert set(out["n_components"]) == {1}
         assert (out["channel"] == np.where(out["phase"] == "P", "HHZ", "HHE")).all()
-        named = to_obspy(noisy)
+        named = to_catalog(noisy)
         for pick in (p for ev in named for p in ev.picks):
             pick.waveform_id.channel_code = "HHZ"
         out = wf.correlation_differential_times(named, st + self.beside(st, "HN"))
@@ -809,7 +809,7 @@ def test_picks_without_a_phase_hint_take_their_arrival_phase():
     noisy, st, _, _ = dataset_with_waveforms(noise=0.0, pick_noise=0.03)
     from obspy.core.event import Arrival
 
-    bare = to_obspy(noisy)
+    bare = to_catalog(noisy)
     for event in bare:
         event.preferred_origin().arrivals = [
             Arrival(pick_id=p.resource_id, phase=p.phase_hint) for p in event.picks

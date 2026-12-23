@@ -23,7 +23,7 @@ from seis._seis import hypodd as _hypodd
 
 import seis.io as sio
 import seis.locate.hypodd as hypodd
-from seis.core import to_obspy, to_tables
+from seis.core import to_catalog, to_tables
 from seis.core._relative import travel_time_differences
 from seis.core.velocity import layered_model
 from seis.locate.hypodd import io
@@ -490,7 +490,7 @@ def test_the_writers_take_what_relocate_takes(tmp_path):
     """A catalog of numbered events, an inventory, differential times of both
     kinds with an origin time correction, a schedule and settings."""
     ds = exact_dataset()
-    given = to_obspy(ds.catalog)
+    given = to_catalog(ds.catalog)
     for k, event in enumerate(given):
         event.magnitudes = [Magnitude(mag=1.0 + 0.1 * k)]
     catalog, numbers = sio.number_events(to_tables(given))

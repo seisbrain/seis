@@ -24,13 +24,13 @@ from hypodd_helpers import (
 from obspy import UTCDateTime
 from obspy.core.event import Arrival, Event, Origin, Pick, WaveformStreamID
 from seis._seis import hypodd as _hypodd
-from shared import Unreadable, as_kind, make_synthetic
+from shared import Unreadable, as_kind, make_synthetic, station_table
 
 import seis.locate.hypodd as hypodd
-from seis.core import to_obspy
+from seis.core import to_catalog
 from seis.core._relative import DT_COLUMNS
 from seis.core._relative import catalog_differential_times as core_dt
-from seis.core.stations import channel_table, station_table
+from seis.core.stations import channel_table
 from seis.core.tables import to_tables
 from seis.core.traveltime import first_arrival
 from seis.core.velocity import layered_model, layered_to_grid
@@ -218,7 +218,7 @@ def test_model_datum(dataset):
     """Moving the model, the events and the stations up by 1000 m together
     moves the results by 1000 m."""
     up = layered_model(dataset.model.depth - 1000.0, dataset.model.vp, dataset.model.vs)
-    catalog = to_obspy(dataset.catalog)
+    catalog = to_catalog(dataset.catalog)
     for event in catalog:
         event.preferred_origin().depth -= 1000.0
     inventory = station_table(dataset.inventory)
@@ -233,7 +233,7 @@ def test_model_datum(dataset):
 
 
 def test_skipped_events_dropped_data_and_failures(dataset):
-    catalog = to_obspy(dataset.catalog)
+    catalog = to_catalog(dataset.catalog)
     catalog.append(Event())  # no origin
     no_depth = Event(
         origins=[Origin(time=UTCDateTime(2024, 1, 1), latitude=40.0, longitude=-120.0)]
@@ -306,7 +306,7 @@ def test_wrong_numbers_are_errors(dataset, column, value, rule):
 
 
 def test_warnings_point_at_the_caller(dataset):
-    catalog = to_obspy(dataset.catalog)
+    catalog = to_catalog(dataset.catalog)
     catalog.append(Event())
     with pytest.warns(EventSkippedWarning) as record:
         dd(catalog, dataset.inventory, dataset.model)
@@ -321,7 +321,7 @@ def test_phase_and_weight_fallbacks(dataset):
 
     kw = PH
     base = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **kw)
-    catalog = to_obspy(dataset.catalog)
+    catalog = to_catalog(dataset.catalog)
     event = catalog[0]
     for pick in event.picks:
         event.preferred_origin().arrivals.append(
@@ -338,7 +338,7 @@ def test_phase_and_weight_fallbacks(dataset):
     assert event_id not in set(lost["event_id_1"]) | set(lost["event_id_2"])
     # Uncertainties do not weigh (they did before the shared rule: 0.5 s
     # gave (0.05 / 0.5)^2).
-    catalog = to_obspy(dataset.catalog)
+    catalog = to_catalog(dataset.catalog)
     for pick in catalog[0].picks:
         pick.time_errors = QuantityError(lower_uncertainty=0.4, upper_uncertainty=0.6)
     pd.testing.assert_frame_equal(
@@ -393,7 +393,7 @@ def test_picks_left_out_are_named(dataset):
     event, station and phase are left out with a warning each; a pick with
     several faults is named once."""
     base = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **PH)
-    catalog = to_obspy(dataset.catalog)
+    catalog = to_catalog(dataset.catalog)
     event, pick = catalog[0], catalog[0].picks[0]
     at = {"network_code": "XX", "station_code": "NOPE"}
     for changes in (
@@ -718,7 +718,7 @@ def test_no_uncertainty_without_redundant_data(dataset):
     uses none: neither says anything about the errors (they were 0)."""
     args = (dataset.catalog, dataset.inventory, dataset.model)
     last = pd.concat([PLAIN, PLAIN.assign(weight_ct_p=0.0, weight_ct_s=0.0)])
-    pair = to_obspy(dataset.catalog)[:2]
+    pair = to_catalog(dataset.catalog)[:2]
     dt = hypodd.ph2dt_differential_times(pair, dataset.inventory, **PH).head(4)
     exact = hypodd.relocate(
         pair, *args[1:], differential_times=dt, schedule=PLAIN, **SMALL
@@ -896,7 +896,7 @@ def test_flagged_picks_weigh_with_their_size(dataset):
     so no table of seis has a negative weight."""
     from obspy.core.event import Arrival
 
-    catalog = to_obspy(dataset.catalog)
+    catalog = to_catalog(dataset.catalog)
     for event in catalog:
         origin = event.preferred_origin()
         for pick in event.picks:
@@ -1152,7 +1152,7 @@ def test_tables_are_unchanged(dataset):
 def test_repeated_events_are_numbered(dataset):
     """An event that repeats another's id is ``<id>#2`` (before the
     migration: a ValueError 'event ids must be unique')."""
-    catalog = to_obspy(dataset.catalog)
+    catalog = to_catalog(dataset.catalog)
     catalog.append(catalog[0].copy())
     first = str(catalog[0].resource_id)
     frame = table(dd(catalog, dataset.inventory, dataset.model))
@@ -1165,7 +1165,7 @@ def test_repeated_events_are_numbered(dataset):
 def test_events_and_picks_without_ids(dataset):
     """An event without a resource id gets a content id, and its picks
     without ids are used (before the migration: an AttributeError)."""
-    catalog = to_obspy(dataset.catalog)
+    catalog = to_catalog(dataset.catalog)
     catalog[5].resource_id = None
     for pick in catalog[6].picks[:3]:
         pick.resource_id = None
@@ -1184,7 +1184,7 @@ def test_preferred_origin_of_another_event(dataset):
     """A preferred origin id naming another event's origin is not followed:
     the event starts from its own last origin (before the migration obsplus
     resolved the id globally, and the event started from the other's)."""
-    catalog = to_obspy(dataset.catalog)
+    catalog = to_catalog(dataset.catalog)
     catalog[3].preferred_origin_id = catalog[4].origins[0].resource_id
     frame = table(dd(catalog, dataset.inventory, dataset.model))
     base = table(dd(dataset.catalog, dataset.inventory, dataset.model))
@@ -1195,7 +1195,7 @@ def test_times_out_of_range(dataset):
     """A time of 2300 counts as missing: the pick is not used, and the event
     whose reference origin has it is not relocated."""
 
-    catalog = to_obspy(dataset.catalog)
+    catalog = to_catalog(dataset.catalog)
     catalog[1].picks[0].time = UTCDateTime(2300, 1, 1)
     catalog[2].origins[0].time = UTCDateTime(2300, 1, 1)
     with pytest.warns(SeisWarning) as record:
@@ -1212,7 +1212,7 @@ def test_repeated_pick_ids_keep_the_first(dataset):
     DataSkippedWarning (the same selection as before, which kept the first
     per station and phase)."""
 
-    catalog = to_obspy(dataset.catalog)
+    catalog = to_catalog(dataset.catalog)
     catalog[0].picks.append(catalog[0].picks[0].copy())
     catalog[0].picks[-1].time += 0.5
     with pytest.warns(DataSkippedWarning):
@@ -1238,7 +1238,7 @@ def test_negative_arrival_weights_flag_picks(dataset):
     its absolute value as the weight."""
     from obspy.core.event import Arrival
 
-    catalog = to_obspy(dataset.catalog)
+    catalog = to_catalog(dataset.catalog)
     origin = catalog[0].preferred_origin()
     for pick in catalog[0].picks:
         origin.arrivals.append(Arrival(pick_id=pick.resource_id, time_weight=-0.5))
@@ -1290,7 +1290,7 @@ def test_picks_are_read_only_where_needed(dataset, monkeypatch):
     assert not any(o.arrivals for e in out for o in e.origins)
     assert [len(e.picks) for e in out] == [len(e.picks) for e in dataset.catalog]
     # With an arrival to carry, a catalog relocation reads the picks.
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     origin = cat[0].preferred_origin()
     origin.arrivals.append(Arrival(pick_id=cat[0].picks[0].resource_id, phase="P"))
     read.clear()
@@ -1531,7 +1531,7 @@ def test_ph2dt_takes_no_velocity_model(dataset):
     with pytest.raises(TypeError, match="velocity_model"):
         hypodd.ph2dt_differential_times(*args, velocity_model=dataset.model)
     for shift in (1000.0, -3000.0, 50000.0):
-        catalog = to_obspy(dataset.catalog)
+        catalog = to_catalog(dataset.catalog)
         for event in catalog:
             event.preferred_origin().depth += shift
         stations = station_table(dataset.inventory)

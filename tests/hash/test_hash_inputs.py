@@ -13,7 +13,7 @@ from obspy.core.event import Event, Origin, Pick, WaveformStreamID
 from shared import make_synthetic
 
 import seis.io as sio
-from seis.core import to_obspy
+from seis.core import to_catalog
 from seis.core.geo import gps2dist_azimuth
 from seis.core.tables import to_tables
 from seis.core.velocity import layered_model
@@ -78,7 +78,7 @@ def test_inputs_give_the_catalog_result(dataset, rays):
 def test_inputs_follow_the_selection(dataset):
     """Skipped events are left out (with the warning), polarities only
     without sp_ratios, and the keywords are checked."""
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     cat[1].preferred_origin().depth = 500_000.0
     with pytest.warns(EventSkippedWarning, match="below the takeoff tables"):
         inputs = focal_mechanism_inputs(cat, dataset.inventory, dataset.model)

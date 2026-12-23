@@ -29,7 +29,7 @@ from seis.core._keys import is_inventory
 from seis.core.stations import CHANNEL_COLUMNS, _bounds, split_positions
 from seis.core.times import MAX_SECONDS, _scalar_ns
 from seis.inventory import _diagnostics
-from seis.io import stationxml
+from seis.io import _stationxml
 from seis.io._obspy import require
 from seis.io._source import open_source, write_bytes
 
@@ -115,7 +115,7 @@ class _Contents(_Immutable):
     __slots__ = ("doc", "epochs", "frames")
 
     def __init__(self, doc):
-        frames = stationxml.document_frames(doc)
+        frames = _stationxml.document_frames(doc)
         epochs = {
             kind: tuple(
                 np.array(
@@ -377,7 +377,7 @@ class Inventory(_Immutable):
             raise TypeError(
                 f"stations: must be a DataFrame, got {type(stations).__name__}"
             )
-        return _parsed(stationxml._document(stations))
+        return _parsed(_stationxml._document(stations))
 
     @classmethod
     def from_obspy(cls, inventory) -> Inventory:
@@ -474,7 +474,7 @@ class Inventory(_Immutable):
 
     def _channel_table(self) -> pd.DataFrame:
         """`seis.core.channel_table()` of the inventory."""
-        return stationxml.document_table(self._contents.frames, self._kept)
+        return _stationxml.document_table(self._contents.frames, self._kept)
 
     # -- selecting -----------------------------------------------------------
 
@@ -652,8 +652,7 @@ class Inventory(_Immutable):
         ------
         ValueError
             If the inventory does not have the channel (at that time), or has
-            it at several positions, more than
-            `seis.core.stations.POSITION_TOLERANCE` apart.
+            it at several positions, more than 1 m apart.
         """
         rows = self._rows(seed_id, time)
         positions = self._contents.frames["channels"][_POSITION].iloc[rows]
@@ -795,7 +794,7 @@ def _of_codes(inventory, seed_ids: list[str]):
 
 def _parsed(text: bytes) -> Inventory:
     """The inventory of a StationXML file that seis's reader reads."""
-    return Inventory._of(_Contents(stationxml.parse_document(text)))
+    return Inventory._of(_Contents(_stationxml.parse_document(text)))
 
 
 def _obspy_responses(inventory) -> list:
@@ -982,7 +981,7 @@ def _area(minlatitude, maxlatitude, minlongitude, maxlongitude):
     return inside
 
 
-def read_inventory(path, *, format: str | None = None) -> Inventory:
+def read_inventory(path, file_format: str | None = None) -> Inventory:
     """
     Read an inventory.
 
@@ -996,7 +995,7 @@ def read_inventory(path, *, format: str | None = None) -> Inventory:
     path : str, os.PathLike, bytes or file object
         One file, also compressed (gzip, bzip2, xz or zstd): no URL and no
         pattern of file names.
-    format : str, optional
+    file_format : str, optional
         ObsPy's name of the format (``"STATIONXML"``, ``"SC3ML"``, ...);
         detected by default.
 
@@ -1011,12 +1010,12 @@ def read_inventory(path, *, format: str | None = None) -> Inventory:
         If the file cannot be read.
     """
     src = open_source(path)
-    if format is None and stationxml._sniff(src, None):
-        format = "STATIONXML"
-    if format is not None and format.upper() == "STATIONXML":
-        doc = stationxml.read_document(src)
+    if file_format is None and _stationxml._sniff(src, None):
+        file_format = "STATIONXML"
+    if file_format is not None and file_format.upper() == "STATIONXML":
+        doc = _stationxml.read_document(src)
         if doc is not None:
             return Inventory._of(_Contents(doc))
     else:
         require(f"{src.name}: not StationXML, which seis reads")
-    return Inventory.from_obspy(stationxml._read_inventory(src, format))
+    return Inventory.from_obspy(_stationxml._read_inventory(src, file_format))

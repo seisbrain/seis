@@ -46,14 +46,15 @@ from shared import (
     make_synthetic,
     requires_reference,
     slow,
+    station_table,
     weighted_picks_catalog,
 )
 
 import seis.io as sio
 import seis.locate.hypodd as hypodd
-from seis.core import to_obspy, to_tables
+from seis.core import to_catalog, to_tables
 from seis.core._relative import DT_COLUMNS, catalog_differential_times
-from seis.core.stations import channel_table, station_table
+from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
 from seis.locate.hypodd import io
 from seis.locate.hypodd._catalog import schedule_array
@@ -103,7 +104,7 @@ def relocated(catalog, inventory, model, *, min_obs=8, settings=None, **kw):
 
 def rounded(dataset):
     """``dataset`` with origin times rounded to 20 ms."""
-    catalog = to_obspy(dataset.catalog)
+    catalog = to_catalog(dataset.catalog)
     for event in catalog:
         origin = event.preferred_origin()
         origin.time = UTCDateTime(round(origin.time.timestamp / 0.02) * 0.02)
@@ -244,7 +245,7 @@ def test_tiny_negative_weights_keep_their_flag(tmp_path):
     weight in full (four decimals would print -0.0000, an unflagged 0), so
     both programs keep every flagged pair."""
     data = make_synthetic(n_events=12, seed=3)
-    data.catalog = to_obspy(data.catalog)
+    data.catalog = to_catalog(data.catalog)
     first = data.catalog[0]
     origin = first.preferred_origin()
     for pick in first.picks:
@@ -287,7 +288,7 @@ def test_reference_inputs_keep_exact_values(noisy, tmp_path):
     from seis.core.stations import channel_table, first_channels, receiver_elevation
     from seis.test.reference import km_model
 
-    catalog, model = to_obspy(noisy.catalog), noisy.model
+    catalog, model = to_catalog(noisy.catalog), noisy.model
     rng = np.random.default_rng(5)
     stations = station_table(noisy.inventory)
     stations["elevation"] = rng.uniform(-100.0, 900.0, len(stations))
@@ -360,7 +361,7 @@ def test_reference_keeps_the_first_of_repeated_pick_ids(tmp_path):
     from copy import deepcopy
 
     data = make_synthetic(n_events=12, seed=3)
-    data.catalog = to_obspy(data.catalog)
+    data.catalog = to_catalog(data.catalog)
     event = data.catalog[0]
     picks = event.picks
     first = picks[0]
@@ -403,7 +404,7 @@ def test_moved_stations_match(noisy, tmp_path):
     table = channel_table(noisy.inventory)
     first = table["station"] == table["station"][0]
     start = min(e.preferred_origin().time for e in noisy.catalog) - 60
-    noisy = replace(noisy, catalog=to_obspy(noisy.catalog))
+    noisy = replace(noisy, catalog=to_catalog(noisy.catalog))
     picks = noisy.catalog[0].picks
     for origin in noisy.catalog[0].origins:
         origin.arrivals = []
@@ -801,7 +802,7 @@ def test_neighbours_without_a_pair_do_not_count(tmp_path):
     )
     tables = to_tables(ds.catalog)
     kept = np.random.default_rng(1).random(len(tables.picks)) > 0.55
-    catalog = to_obspy(tables.replace(picks=tables.picks[kept]))
+    catalog = to_catalog(tables.replace(picks=tables.picks[kept]))
     args = (catalog, ds.inventory, ds.model)
     reference.relocate(
         *args, solver="lsqr", schedule=hypodd.SCHEDULE.iloc[:1], workdir=tmp_path
@@ -990,12 +991,12 @@ class TestNumbering:
         return numbers
 
     def test_repeated_ids(self, noisy, tmp_path):
-        cat = noisy.catalog[:6] + to_obspy(noisy.catalog[:1])
+        cat = noisy.catalog[:6] + to_catalog(noisy.catalog[:1])
         numbers = self._check(cat, noisy.inventory, noisy.model, tmp_path)
         assert list(numbers)[6] == f"{cat[0].resource_id.id}#2"
 
     def test_event_without_id(self, noisy, tmp_path):
-        cat = to_obspy(noisy.catalog)
+        cat = to_catalog(noisy.catalog)
         cat.events[1].resource_id = None
         numbers = self._check(cat, noisy.inventory, noisy.model, tmp_path)
         assert list(numbers)[1].startswith("smi:local/seis/tables/event/")

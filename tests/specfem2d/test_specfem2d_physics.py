@@ -31,7 +31,7 @@ def simulated(source, receivers, *, per=1.5, q=(np.inf, np.inf), **more):
     model = velocity.layered_model(
         [0.0], [VP], [VS], density=[RHO], qp=[q[0]], qs=[q[1]]
     )
-    section = sf2.section(model, x=(0.0, 8000.0), bottom=4000.0)
+    section = sf2.section(model, x=(0.0, 8000.0), max_depth=4000.0)
     mesh = sf2.mesh(section, max_frequency=FMAX, elements_per_wavelength=per)
     return sf2.simulate(mesh, source, receivers, duration=CLEAN, **more)
 
@@ -263,7 +263,7 @@ def test_each_edge_absorbs_and_the_others_reflect(edge):
 
     def record(far, absorbing, force):
         model = velocity.layered_model([-far], [VP], [VS], density=[RHO])
-        section = sf2.section(model, x=(-far, 3000.0 + far), bottom=3000.0 + far)
+        section = sf2.section(model, x=(-far, 3000.0 + far), max_depth=3000.0 + far)
         mesh = sf2.mesh(section, max_frequency=FMAX)
         source = sf2.source(1500.0, 1500.0, frequency=F0, force=force)
         way = {"left": (-1, 0), "right": (1, 0), "bottom": (0, 1), "top": (0, -1)}
@@ -363,7 +363,7 @@ def test_attenuation_of_sh_waves():
 
 def test_pressure_in_water():
     water = pd.DataFrame({"depth": [0.0], "vp": 1500.0, "vs": 0.0, "density": 1000.0})
-    section = sf2.section(water, x=(0.0, 6000.0), bottom=3000.0)
+    section = sf2.section(water, x=(0.0, 6000.0), max_depth=3000.0)
     # (at the default size the time steps alone make 3 %)
     mesh = sf2.mesh(section, max_frequency=FMAX, elements_per_wavelength=3.0)
     source = sf2.source(3000.0, 310.0, frequency=F0, moment_tensor=MOMENT)
@@ -384,7 +384,7 @@ def test_a_slope_is_a_tilted_half_space(explosion):
     rock = velocity.layered_model([0.0], [VP], [VS], density=[RHO])
     ends = np.array([0.0, 8000.0])
     slope = pd.DataFrame({"x": ends, "depth": (ends - 4000.0) * np.tan(tilt)})
-    section = sf2.section(rock, x=tuple(ends), bottom=5000.0, surface=slope)
+    section = sf2.section(rock, x=tuple(ends), max_depth=5000.0, surface=slope)
     mesh = sf2.mesh(section, max_frequency=FMAX)
 
     def place(along, down):
@@ -416,7 +416,7 @@ def beside_a_cylinder(middle, material, per):
     cx, cd = middle
     rock = velocity.layered_model([0.0], [VP], [VS], density=[RHO])
     body = sf2.body(cx + 300.0 * np.cos(ROUND), cd + 300.0 * np.sin(ROUND), **material)
-    section = sf2.section(rock, x=(1500.0, 6500.0), bottom=5000.0, bodies=[body])
+    section = sf2.section(rock, x=(1500.0, 6500.0), max_depth=5000.0, bodies=[body])
     mesh = sf2.mesh(section, max_frequency=FMAX, elements_per_wavelength=per)
     source = np.array([-900.0, 150.0])
     at = np.array([[900.0, 0.0], [0.0, 700.0], [-300.0, -600.0], [600.0, -500.0]])

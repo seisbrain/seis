@@ -16,10 +16,10 @@ import pytest
 from growclust_helpers import with_arrays
 from obspy import UTCDateTime
 from obspy.core.event import Origin, ResourceIdentifier
-from shared import make_synthetic
+from shared import make_synthetic, station_table
 
 from seis import Inventory
-from seis.core import to_obspy
+from seis.core import to_catalog
 from seis.core._relative import events_table
 from seis.core.tables import to_pydantic, to_tables
 from seis.locate import catalog_differential_times
@@ -79,7 +79,7 @@ def test_reference_origin_is_the_events_own(dataset, dts, clean):
     """An event whose preferred id names another event's origin starts
     from its own last origin (ObsPy's ``preferred_origin`` follows the id
     to the other event's origin, which the port used before)."""
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     cat[1].preferred_origin_id = cat[2].origins[0].resource_id
     ev = events_table(cat)
     own = cat[1].origins[-1]
@@ -87,7 +87,7 @@ def test_reference_origin_is_the_events_own(dataset, dts, clean):
     rows, _ = run(cat, dataset, dts)
     assert rows == clean[0]
     # An extra older origin with another location is not used either.
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     extra = Origin(time=cat[0].origins[0].time, latitude=1.0, longitude=1.0)
     cat[0].origins.insert(0, extra)
     assert run(cat, dataset, dts)[0] == clean[0]
@@ -97,7 +97,7 @@ def test_events_without_ids_and_repeated_events(dataset):
     """Events without a resource id get one from their content and repeated
     events ``x#2``, as the differential times name them (before: a
     ``ValueError`` "event_id values must be unique")."""
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     cat[0].resource_id = None
     cat[1].resource_id = None
     cat.append(cat[2].copy())
@@ -120,7 +120,7 @@ def test_events_without_ids_and_repeated_events(dataset):
 
 def test_an_event_without_an_origin_time_is_left_out(dataset, dts):
     """Its reference origin is of 1500, which counts as missing."""
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     cat[1].origins[-1].time = UTCDateTime(1500, 1, 1)
     with pytest.warns(EventSkippedWarning, match="1 event"):
         out = relocate(
@@ -136,7 +136,7 @@ def test_results_reach_their_events(dataset, dts, dropped):
     """Each result row reaches its event of the catalog, also when the
     tables leave an event out (at the start or in the middle), which stays
     unchanged."""
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     cat[dropped].origins[-1].time = UTCDateTime(1500, 1, 1)
     with pytest.warns(EventSkippedWarning, match="1 event"):
         out, res = with_arrays(
@@ -244,12 +244,12 @@ def test_repeated_ids_warn_and_change_nothing(dataset, dts, clean):
     """A repeated origin id warns (``DataSkippedWarning``); a repeated pick
     id is not seen, since picks are not read without arrivals to carry,
     and both change nothing."""
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     cat[2].origins.insert(0, cat[2].origins[0].copy())
     with pytest.warns(DataSkippedWarning, match="repeat a resource id"):
         rows, _ = run(cat, dataset, dts)
     assert rows == clean[0]
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     cat[2].picks.append(cat[2].picks[0].copy())
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -293,7 +293,7 @@ def test_correlations(dataset, dts, clean):
 def test_events_table_keeps_nanoseconds(dataset):
     """Times are exact to the ns also when an event has none (before: a
     float column, rounded to about 0.1 us)."""
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     cat[3].origins = []
     cat[3].preferred_origin_id = None
     ev = events_table(cat)
@@ -387,11 +387,10 @@ def test_reference_inputs_are_built_independently(dataset):
     shared tables the rewrite uses), with the same rules."""
     from obspy.core.inventory import Station
 
-    from seis.core.stations import station_table
     from seis.test.reference._events import reference_origin
     from seis.test.reference.growclust.core import _station_rows
 
-    cat = to_obspy(dataset.catalog)
+    cat = to_catalog(dataset.catalog)
     cat[1].preferred_origin_id = cat[2].origins[0].resource_id
     assert reference_origin(cat[1]) is cat[1].origins[-1]
     assert reference_origin(cat[0]) is cat[0].preferred_origin()
@@ -417,7 +416,7 @@ def test_reference_inputs_leave_out_unusable_origins(dataset, tmp_path):
     a depth was relocated from sea level, which the port refuses."""
     from seis.test.reference.growclust.core import write_inputs
 
-    cat = to_obspy(dataset.catalog)[:6]
+    cat = to_catalog(dataset.catalog)[:6]
     for event in cat:
         event.magnitudes = []
     late = Origin(
@@ -474,7 +473,6 @@ def test_reference_station_reader_reads_missing_values(dataset, tmp_path, monkey
     "nan", so no differential time matched, and a TypeError for a None
     elevation); the largest distance skips NaN coordinates and is computed
     in blocks of events."""
-    from seis.core.stations import station_table
     from seis.test.reference.growclust import core as ref
 
     table = station_table(dataset.inventory)
@@ -524,7 +522,6 @@ def test_reference_inputs_keep_exact_values(dataset, tmp_path):
     coordinates, depths and elevations come back exactly too, as do a time
     that prints with an exponent and a cc without a value (``fill_cc``), and
     every xcordata line fits the 100 characters READ_XCORDATA reads."""
-    from seis.core.stations import station_table
     from seis.core.velocity import layered_model
     from seis.test.reference.growclust import core as ref
 
@@ -609,7 +606,7 @@ def test_relocated_origins_carry_the_arrivals(dataset, dts):
     import seis.source.hash as hash
     from seis.core.select import phase_picks
 
-    located = to_obspy(hypo.locate(dataset.catalog, dataset.inventory, dataset.model))
+    located = to_catalog(hypo.locate(dataset.catalog, dataset.inventory, dataset.model))
     for event in located:
         for pick in event.picks:  # phases only from the arrivals
             pick.phase_hint = None

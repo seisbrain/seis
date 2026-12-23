@@ -207,7 +207,7 @@ class Section:
         ``vs`` (m/s, 0 for a fluid), ``density`` (kg/m³), ``qp`` and ``qs``.
     x : tuple of float
         The two ends of the section (m).
-    bottom : float
+    max_depth : float
         Depth of its bottom (m below sea level).
     lines : tuple of (numpy.ndarray, numpy.ndarray)
         The top of each layer: the ``x`` and ``depth`` of its corners (m).
@@ -217,7 +217,7 @@ class Section:
 
     layers: pd.DataFrame
     x: tuple[float, float]
-    bottom: float
+    max_depth: float
     lines: tuple[tuple[np.ndarray, np.ndarray], ...]
     bodies: tuple[Body, ...]
 
@@ -308,7 +308,7 @@ class Mesh:
 
 
 def section(
-    velocity_model, *, x, bottom: float, surface=None, interfaces=None, bodies=()
+    velocity_model, *, x, max_depth: float, surface=None, interfaces=None, bodies=()
 ) -> Section:
     """
     The model of a vertical section: layers between two ends, maybe under a
@@ -323,10 +323,10 @@ def section(
         hold at the mesh's ``max_frequency`` over 2.5. A layer of water
         has a ``vs`` of 0 and no attenuation, in a table of your own
         (`layered_model()` takes none). The first layer's ``depth`` is the
-        free surface, and the last layer goes down to ``bottom``.
+        free surface, and the last layer goes down to ``max_depth``.
     x : (float, float)
         The two ends of the section (m).
-    bottom : float
+    max_depth : float
         Depth of the bottom (m below sea level).
     surface : pandas.DataFrame, optional
         The free surface: a table with ``x`` (m, increasing) and ``depth`` (m
@@ -360,7 +360,7 @@ def section(
     model = velocity.layered_model(
         [0.0, 200.0], [1800.0, 3000.0], [900.0, 1700.0], density=[2000.0, 2300.0]
     )
-    section = sf2.section(model, x=(0.0, 2000.0), bottom=1000.0)
+    section = sf2.section(model, x=(0.0, 2000.0), max_depth=1000.0)
     ```
     """
     model = _read_1d(velocity_model, "SPECFEM2D", "give a layered model")
@@ -373,7 +373,7 @@ def section(
         ends = []
     if len(ends) != 2 or not np.all(np.isfinite(ends)) or not ends[0] < ends[1]:
         raise ValueError(f"x: must be two increasing numbers, got {x!r}")
-    bottom = float(bottom)
+    max_depth = float(max_depth)
     ends = ends[0], ends[1]
     if not isinstance(interfaces, dict | None):
         raise TypeError(
@@ -395,9 +395,10 @@ def section(
         else:
             lines.append((frozen(ends, float), frozen([top, top], float)))
     last = float(max(lines[-1][1]))
-    if not (math.isfinite(bottom) and bottom > last):
+    if not (math.isfinite(max_depth) and max_depth > last):
         raise ValueError(
-            f"bottom: must be below the top of the last layer ({last} m), got {bottom}"
+            f"max_depth: must be below the top of the last layer ({last} m), "
+            f"got {max_depth}"
         )
     at = np.unique(np.concatenate([x for x, _ in lines]).clip(*ends))
     tops = np.array([np.interp(at, *line) for line in lines])
@@ -410,14 +411,14 @@ def section(
     bodies = tuple(bodies)
     if not all(isinstance(b, Body) for b in bodies):
         raise TypeError("bodies: must be a sequence of body()")
-    return Section(layers, ends, bottom, tuple(lines), bodies)
+    return Section(layers, ends, max_depth, tuple(lines), bodies)
 
 
 def mesh(
     section: Section,
     *,
     max_frequency: float,
-    elements_per_wavelength: float | None = None,
+    elements_per_wavelength: float = 1.5,
 ) -> Mesh:
     """
     Cut a section into elements.
@@ -460,15 +461,12 @@ def mesh(
         than 4,000,000 elements, or a body is too small for them, or would touch
         the surface or another body that its outline does not reach.
     """
-    from seis.simulate.specfem2d.core import DEFAULTS  # (core imports this module)
-
     if not isinstance(section, Section):
         raise TypeError(
             f"section: must be a Section, from section(), got {type(section).__name__}"
         )
     fmax = positive("max_frequency", max_frequency)
-    name = "elements_per_wavelength"
-    per = positive(name, DEFAULTS.value(name, elements_per_wavelength))
+    per = positive("elements_per_wavelength", elements_per_wavelength)
     if per < 1:
         raise ValueError(f"elements_per_wavelength: must be at least 1, got {per}")
     layers = section.layers
@@ -479,7 +477,7 @@ def mesh(
     ).fillna(np.inf)
     slowest = materials["vs"].where(materials["vs"] > 0, materials["vp"]).to_numpy()
     size = slowest / (fmax * per)
-    lines = [*section.lines, (np.array(section.x), np.full(2, section.bottom))]
+    lines = [*section.lines, (np.array(section.x), np.full(2, section.max_depth))]
     left, right = section.x
     # the thickest place of each layer, its steepest line, and the slowest
     # material in it
@@ -580,7 +578,7 @@ def _clipped(b: Body, section, rails) -> Body:
     ]
     x, depth = np.concatenate(parts, axis=1)
     x = x.clip(*section.x)
-    depth = np.maximum(depth, np.interp(x, *rails[0])).clip(None, section.bottom)
+    depth = np.maximum(depth, np.interp(x, *rails[0])).clip(None, section.max_depth)
     apart = np.hypot(x - np.roll(x, 1), depth - np.roll(depth, 1)) > 1e-9 * size
     return Body(x[apart], depth[apart], b.material)
 

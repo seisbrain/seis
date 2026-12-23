@@ -46,16 +46,6 @@ def default_duration(vp, vs, sd, rd, d, before, rate: float) -> float:
     return math.ceil(float(np.max(arrival + before)) * rate) / rate
 
 
-def check_duration(duration: float | None, before: float) -> None:
-    """Refuse a duration that ends before the first P arrival, ``before`` (s)
-    after the start."""
-    if duration is not None and duration <= before:
-        raise ValueError(
-            f"duration: {duration:g} s hold no wave, as the traces start {before:g} s "
-            f"before the first P arrival (lead): add these {before:g} s to it"
-        )
-
-
 def axis(values, name: str) -> np.ndarray:
     """The nodes ``name`` of a store as a contiguous float64 array."""
     arr = np.atleast_1d(np.asarray(values, dtype=np.float64))
@@ -103,27 +93,11 @@ def rate_groups(
     duration: float | Callable | Sequence | None = None,
 ) -> list[tuple[np.ndarray, float, float | None]]:
     """
-    Group distances by sampling rate and duration.
-
-    Parameters
-    ----------
-    distances : sequence of float
-        The distances of a store (m).
-    sampling_rate : float, callable or table
-        Hz: a number, a function of a distance array giving one rate per
-        distance, or ``(from_distance, rate)`` rows (each rate from its
-        distance to the next row's).
-    duration : float, callable or table, optional
-        Trace duration (s), given the same ways; None leaves it to the
-        engine.
-
-    Returns
-    -------
-    list of (numpy.ndarray, float, float or None)
-        One entry per run of consecutive distances of one (rate,
-        duration), in order: the indices of its distances, the rate and
-        the duration. Runs do not interleave, so neither do the blocks
-        made from them.
+    Runs of consecutive distances (m) of one sampling rate (Hz) and duration
+    (s; None: left to the engine), a block each: the indices of its distances,
+    the rate and the duration. Both are a number, a function of an array of
+    distances, or ``(from_distance, value)`` rows, each value from its distance
+    to the next row's.
     """
     d = np.asarray(distances, dtype=np.float64)
     if d.ndim != 1 or not len(d):

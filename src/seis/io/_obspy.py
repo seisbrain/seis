@@ -15,8 +15,8 @@ import tempfile
 from collections.abc import Generator
 
 from seis._seis import common as _common
-from seis.core.tables import EventTables, to_obspy, to_tables
-from seis.io import stationxml
+from seis.core.tables import EventTables, to_catalog, to_tables
+from seis.io import _stationxml
 from seis.io._format import Format
 from seis.io._source import Source, write_bytes
 
@@ -49,7 +49,7 @@ def on_disk(src: Source) -> Generator[str]:
         yield path
 
 
-def read_events(src: Source, format: str | None = None, **options) -> EventTables:
+def read_events(src: Source, format: str | None = None) -> EventTables:
     """
     The event tables of a file read by ``obspy.read_events`` (``format``
     None: detected by ObsPy).
@@ -58,36 +58,26 @@ def read_events(src: Source, format: str | None = None, **options) -> EventTable
 
     try:
         with on_disk(src) as path:
-            catalog = obspy.read_events(path, format=format, **options)
+            catalog = obspy.read_events(path, format=format)
     except TypeError:
-        raise  # (unknown keywords, and ObsPy's "unknown format")
+        raise  # (ObsPy's "unknown format")
     except Exception as e:  # (ObsPy's readers raise many kinds)
         what = format or "an event file"
         raise ValueError(f"{src.name}: not readable as {what}: {e}") from e
     return to_tables(catalog)
 
 
-def write_events(catalog, dest, format: str, **options) -> None:
-    """Write ``catalog`` (anything `seis.core.to_tables()` reads) with
-    ObsPy's ``format`` writer to ``dest``."""
-    catalog = to_obspy(catalog)
-    write_bytes(dest, obspy_bytes(catalog, format, "events", options))
-
-
-def _written(obj, target, format: str, options: dict):
+def _written(obj, target, format: str):
     """``obj.write(target, ...)``, or None if the writer cannot write to a
-    target of this kind (ObsPy's writers disagree on file objects); other
-    errors, a ``TypeError`` for an unknown keyword included, are raised."""
+    target of this kind (ObsPy's writers disagree on file objects)."""
     try:
-        obj.write(target, format=format, **options)
-    except (TypeError, AttributeError) as e:
-        if "keyword argument" in str(e):
-            raise
+        obj.write(target, format=format)
+    except (TypeError, AttributeError):
         return None
     return target
 
 
-def obspy_bytes(obj, format: str, what: str, options: dict) -> bytes:
+def obspy_bytes(obj, format: str, what: str) -> bytes:
     """
     The file ObsPy's ``obj.write`` writes in ``format``, written to memory:
     a binary buffer, or a text one for writers that write text (whose
@@ -97,21 +87,19 @@ def obspy_bytes(obj, format: str, what: str, options: dict) -> bytes:
     ``ValueError`` for a format that writes several files.
     """
     try:
-        buf = _written(obj, io.BytesIO(), format, options)
+        buf = _written(obj, io.BytesIO(), format)
         if buf is not None:
             return buf.getvalue()
-        text = _written(obj, io.StringIO(), format, options)
+        text = _written(obj, io.StringIO(), format)
         if text is not None:
             return text.getvalue().encode("utf-8")
         with tempfile.TemporaryDirectory(prefix="seis-io-") as tmp:
-            obj.write(os.path.join(tmp, "out"), format=format, **options)
+            obj.write(os.path.join(tmp, "out"), format=format)
             files = os.listdir(tmp)  # (a writer may add an extension)
             if len(files) != 1:
                 raise ValueError(f"it writes {len(files)} files, not one")
             with open(os.path.join(tmp, files[0]), "rb") as f:
                 return f.read()
-    except TypeError:
-        raise  # (unknown keywords)
     except Exception as e:  # (ObsPy's writers raise many kinds)
         raise ValueError(f"cannot write the {what} as {format}: {e}") from e
 
@@ -150,45 +138,35 @@ _GROUPS = {
 }
 
 
-def fallback(name: str, kind: str | None, mode: str) -> Format | None:
+def fallback(name: str, kind: str, mode: str) -> Format | None:
     """
     A format record for ObsPy's format ``name`` (case-insensitive) of
     ``kind`` (``mode`` "read" or "write"), or None if ObsPy has none or is
     not installed.
-    Options are passed to ObsPy unchecked.
     """
-    group = _GROUPS.get((kind, mode)) if kind is not None else None
+    group = _GROUPS.get((kind, mode))
     if group is None or not installed() or name.upper() not in _plugins(group):
         return None
     upper = name.upper()
-    if kind == "stations":
-        reads, writes = ("stations",), ("stations",)
 
-        def read(src, kind, **options):
-            return stationxml._read_stations(src, upper, **options)
+    def read(src, kind):
+        if kind == "stations":
+            return _stationxml._read_stations(src, upper)
+        return read_events(src, upper)
 
-        def write(data, dest, kind, **options):
-            stationxml._write_inventory(data, dest, upper, **options)
-
-    else:
-        reads, writes = ("events",), ("events",)
-
-        def read(src, kind, **options):
-            return read_events(src, upper, **options)
-
-        def write(data, dest, kind, **options):
-            write_events(data, dest, upper, **options)
+    def write(data, dest, kind) -> None:
+        if kind == "stations":
+            _stationxml._write_inventory(data, dest, upper)
+        else:
+            write_bytes(dest, obspy_bytes(to_catalog(data), upper, "events"))
 
     return Format(
         name=f"obspy:{upper}",
-        module="obspy",
         description=f"ObsPy's {upper} format",
-        reads=reads,
-        writes=writes,
+        reads=(kind,),
+        writes=(kind,),
         read=read,
         write=write,
-        read_options=None,
-        write_options=None,
     )
 
 
@@ -197,5 +175,5 @@ def detected(src: Source, kind: str):
     (events: ``obspy.read_events``; stations:
     ``seis.read_inventory``)."""
     if kind == "stations":
-        return stationxml._read_stations(src)
+        return _stationxml._read_stations(src)
     return read_events(src)

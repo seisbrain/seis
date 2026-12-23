@@ -2,20 +2,13 @@
 CSV and Parquet tables: station tables, differential times and 1D velocity
 models.
 
-The kind readers (`seis.io.read_stations()`,
-`seis.io.read_differential_times()`,
-`seis.io.read_velocity_model()`) convert a table to the kind's shared
-type; the functions here read and write the tables themselves, losslessly:
-
 - CSV is UTF-8 with a header line, comma separated, ``\\n`` line endings,
   no index column; a missing number is an empty field. A field cannot
-  hold a carriage return (it would read back as a line end). `read_csv()`
-  returns every column as text (pandas ``str``) exactly as in the file, so
-  codes such as location ``"00"`` and network ``"NA"`` stay text (pandas'
-  own ``read_csv`` makes them ``0`` and NaN); the kind readers convert the
-  numeric columns.
-- Parquet keeps the column types (`read_parquet()` returns them as
-  stored).
+  hold a carriage return (it would read back as a line end). Every column is
+  read as text first, so that codes such as location ``"00"`` and network
+  ``"NA"`` stay text (pandas' own ``read_csv`` makes them ``0`` and NaN), and
+  numbers are written with every digit.
+- Parquet keeps the column types.
 
 The columns of each kind:
 
@@ -59,9 +52,7 @@ from seis.core.velocity import (
     require_1d,
 )
 from seis.io._format import Format
-from seis.io._source import PREFIX, Source, open_source, write_bytes, write_text
-
-__all__ = ["read_csv", "read_parquet", "write_csv", "write_parquet"]
+from seis.io._source import PREFIX, Source, write_bytes, write_text
 
 #: Columns a table of each kind must have, and its numeric columns.
 _REQUIRED = {
@@ -86,6 +77,7 @@ _NUMERIC = {
 
 
 def _csv(src: Source) -> pd.DataFrame:
+    """A CSV table, every column as text."""
     # index_col=False: a row with more fields than the header is an error,
     # never pandas' guess that the first column is an index
     try:
@@ -99,65 +91,8 @@ def _csv(src: Source) -> pd.DataFrame:
         raise ValueError(f"{src.name}: not a CSV table: {e}") from e
 
 
-def read_csv(source=None, *, text: str | None = None) -> pd.DataFrame:
-    """
-    Read a CSV table (see the module docstring), every column as text.
-
-    Parameters
-    ----------
-    source : str, os.PathLike, bytes or file object, optional
-        A path, bytes or a file object, compressed or not.
-    text : str, optional
-        Literal text to read instead of ``source``.
-
-    Returns
-    -------
-    DataFrame
-        Every column as text (pandas ``str``), exactly as written.
-
-    Raises
-    ------
-    ValueError
-        If it is not a CSV table.
-    """
-    return _csv(open_source(source, text=text))
-
-
-def write_csv(table: pd.DataFrame, path) -> None:
-    """
-    Write a DataFrame as CSV (see the module docstring).
-
-    Numbers are written with every digit (``repr``), so they read back
-    exactly.
-
-    Parameters
-    ----------
-    table : DataFrame
-        The table to write, without its index.
-    path : str, os.PathLike or file object
-        A path, written atomically and compressed by a ``.gz``, ``.bz2``,
-        ``.xz`` or ``.zst`` suffix, or a binary file object.
-
-    Raises
-    ------
-    TypeError
-        If ``table`` is not a DataFrame.
-    ValueError
-        If a field or column name holds a carriage return, which a CSV file
-        cannot keep (write Parquet instead).
-    """
-    if not isinstance(table, pd.DataFrame):
-        raise TypeError(f"table: must be a DataFrame, got {type(table).__name__}")
-    text = table.to_csv(index=False, lineterminator="\n")
-    if "\r" in text:
-        raise ValueError(
-            "a field or column name holds a carriage return, which a CSV file "
-            "cannot keep (it reads back as a line end); write Parquet"
-        )
-    write_text(path, text)
-
-
 def _parquet(src: Source) -> pd.DataFrame:
+    """A Parquet table, its columns as stored."""
     data = src.path if src.path is not None else io.BytesIO(src.data())
     try:
         table = pd.read_parquet(data)
@@ -170,51 +105,6 @@ def _parquet(src: Source) -> pd.DataFrame:
     except Exception as e:  # (pyarrow, and pandas on bad metadata, raise many kinds)
         raise ValueError(f"{src.name}: not a Parquet table: {e}") from e
     return table
-
-
-def read_parquet(source=None) -> pd.DataFrame:
-    """
-    Read a Parquet table, its columns as stored.
-
-    Parameters
-    ----------
-    source : str, os.PathLike, bytes or file object, optional
-        A path, bytes or a file object.
-
-    Returns
-    -------
-    DataFrame
-        The table, its columns as stored.
-
-    Raises
-    ------
-    ValueError
-        If it is not a Parquet table.
-    """
-    return _parquet(open_source(source))
-
-
-def write_parquet(table: pd.DataFrame, path) -> None:
-    """
-    Write a DataFrame as Parquet, without its index.
-
-    Parameters
-    ----------
-    table : DataFrame
-        The table to write.
-    path : str, os.PathLike or file object
-        A path, written atomically, or a binary file object.
-
-    Raises
-    ------
-    TypeError
-        If ``table`` is not a DataFrame.
-    """
-    if not isinstance(table, pd.DataFrame):
-        raise TypeError(f"table: must be a DataFrame, got {type(table).__name__}")
-    buf = io.BytesIO()
-    table.to_parquet(buf, index=False)
-    write_bytes(path, buf.getvalue())
 
 
 # ------------------------------------------------------------------- kinds
@@ -284,7 +174,13 @@ def _read_csv(src: Source, kind: str):
 
 
 def _write_csv(data, dest, kind: str) -> None:
-    write_csv(_from_kind(data, kind), dest)
+    text = _from_kind(data, kind).to_csv(index=False, lineterminator="\n")
+    if "\r" in text:
+        raise ValueError(
+            "a field or column name holds a carriage return, which a CSV file "
+            "cannot keep (it reads back as a line end); write Parquet"
+        )
+    write_text(dest, text)
 
 
 def _read_parquet(src: Source, kind: str):
@@ -292,7 +188,9 @@ def _read_parquet(src: Source, kind: str):
 
 
 def _write_parquet(data, dest, kind: str) -> None:
-    write_parquet(_from_kind(data, kind), dest)
+    buf = io.BytesIO()
+    _from_kind(data, kind).to_parquet(buf, index=False)
+    write_bytes(dest, buf.getvalue())
 
 
 _KINDS = ("stations", "differential_times", "velocity_model")
@@ -300,7 +198,6 @@ _KINDS = ("stations", "differential_times", "velocity_model")
 _FORMATS = (
     Format(
         name="csv",
-        module="seis.io.table",
         description="CSV table (UTF-8, header line, comma separated)",
         reads=_KINDS,
         writes=_KINDS,
@@ -311,7 +208,6 @@ _FORMATS = (
     ),
     Format(
         name="parquet",
-        module="seis.io.table",
         description="Apache Parquet table",
         reads=_KINDS,
         writes=_KINDS,

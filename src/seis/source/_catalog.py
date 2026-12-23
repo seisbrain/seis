@@ -221,8 +221,6 @@ def fit_station_magnitudes(
     (the event magnitudes, by event id), and their contributions cells.
     """
     fits = good.assign(weight=weight)
-    if column not in fits.columns:
-        fits[column] = np.nan
     fits = fits[
         fits["event_id"].isin(event_value.dropna().index)
         & np.isfinite(fits[column].to_numpy(dtype=np.float64))
@@ -230,29 +228,22 @@ def fit_station_magnitudes(
     mag = fits[column].to_numpy(dtype=np.float64)
     events = fits["event_id"].to_numpy(dtype=object)
 
-    def error(suffix):
-        name = f"{column}{suffix}"
-        if name in fits.columns:
-            return fits[name].to_numpy(dtype=np.float64)
-        return np.full(len(fits), np.nan)
-
-    def text(name):
-        if name in fits.columns:
-            return fits[name].fillna("").astype(str).to_numpy(dtype=object)
-        return np.full(len(fits), "", dtype=object)
+    def error(end):
+        name = f"{column}_{end}_uncertainty"  # (Me has none)
+        return fits.get(name, pd.Series(np.nan, fits.index)).to_numpy(np.float64)
 
     rows = pd.DataFrame(
         {
             "event_id": events,
             "resource_id": T.new_ids(PROGRAM, "station_magnitude", len(fits)),
             "mag": mag,
-            "mag_lower_uncertainty": error("_lower"),
-            "mag_upper_uncertainty": error("_upper"),
+            "mag_lower_uncertainty": error("lower"),
+            "mag_upper_uncertainty": error("upper"),
             "origin_id": refs.loc[events, "resource_id"].to_numpy(dtype=object),
             "network": fits["network"].to_numpy(dtype=object),
             "station": fits["station"].to_numpy(dtype=object),
-            "location": text("location"),
-            "channel": np.array([c[:-1] for c in text("channel")], dtype=object),
+            "location": fits["location"].to_numpy(dtype=object),
+            "channel": fits["channel"].str[:-1].to_numpy(dtype=object),
             "amplitude_id": "",
             "station_magnitude_type": kind,
             "weight": fits["weight"].to_numpy(dtype=np.float64),

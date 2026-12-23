@@ -146,7 +146,7 @@ fn far_bottom_boundaries_act_late() {
     };
     let base = Params {
         top_boundary: Boundary::Halfspace,
-        reduction_velocity: Some(f64::INFINITY),
+        vred: Some(f64::INFINITY),
         lead: Some(0.0),
         xleng: Some(400000.0),
         ..Params::default()
@@ -342,7 +342,7 @@ fn bad_requests_are_refused() {
     assert_eq!(nyquist.max_frequency, 5.0);
     // a trace starts a period before its first arrival, unless legacy
     let late = Params {
-        reduction_velocity: Some(100.0),
+        vred: Some(100.0),
         lead: Some(0.0),
         ..Params::default()
     };

@@ -41,7 +41,7 @@ CSV columns are read as text first, so codes such as location `00` and network `
 
 ## Choose the format
 
-The format comes from the extension, else from the content. `detect_format` names the format a reader would use; `format=` overrides it, and `seis.exceptions.FormatError` (a `ValueError`) lists the candidates when no format, or several, match:
+The format comes from the extension, else from the content. `detect_format` names the format a reader would use; `file_format`, the second argument of every reader, overrides it, and `seis.exceptions.FormatError` (a `ValueError`) lists the candidates when no format, or several, match:
 
 ```{python}
 import seis.exceptions as se
@@ -65,21 +65,21 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 | `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf`, memory-mapped |
 | `stationxml` | stations | FDSN StationXML |
 | `quakeml` | events | QuakeML 1.2, read and written in Rust as ObsPy reads and writes it. Values the format does not allow (a latitude of `35,1`) are read as missing, and one `AdjustedWarning` names them |
-| `hypoinverse.crh` | 1D velocity models | one wave: give `vp_vs_ratio=` or a second CRH file (`s_source=`) |
-| `growclust.vzmodel` | 1D velocity models | only with `format="growclust.vzmodel"`, as its velocities are linear between the lines: write a table of layers as CSV; `datum=`, `vp_vs_ratio=`, `gradient_step=` (default 250 m) |
-| `nonlinloc.layer` | 1D velocity models | `LAYER` statements; gradient layers need `gradient_step=` (m) |
+| `hypoinverse.crh` | 1D velocity models | one wave: give `vp_vs_ratio` or a second CRH file (`s_source`) |
+| `growclust.vzmodel` | 1D velocity models | only by name, as its velocities are linear between the lines: write a table of layers as CSV; [gradients](#gradients); `vp_vs_ratio` where its S velocities are 0 |
+| `nonlinloc.layer` | 1D velocity models | `LAYER` statements; [gradients](#gradients) |
 | `nonlinloc.model` | 3D velocity models | `<root>.P.mod` and `<root>.S.mod` grids |
-| `hypodd.inp` | 1D velocity models | only with `format="hypodd.inp"` |
-| `taup.nd`, `taup.tvel` | 1D velocity models | TauP's model files (`.nd`, `.tvel`), as layers; gradients need `gradient_step=` (m); for travel times in a whole-planet file give its path to [`seis.taup`](taup.qmd), which keeps the file's profile and core; a crustal file goes to it as the layered model read here |
+| `hypodd.inp` | 1D velocity models | only by name |
+| `taup.nd`, `taup.tvel` | 1D velocity models | TauP's model files (`.nd`, `.tvel`), as layers; [gradients](#gradients); for travel times in a whole-planet file give its path to [`seis.taup`](taup.qmd), which keeps the file's profile and core; a crustal file goes to it as the layered model read here |
 | `hash.fpfit_phase`, `hash.scedc_phase` | events | read only; see [HASH](hash.qmd) |
 | `hash.stations`, `hash.stations_5char` | stations | read only |
-| `hash.velocity` | 1D velocity models | read only, with `vp_vs_ratio=` |
+| `hash.velocity` | 1D velocity models | read only, with `vp_vs_ratio`; [gradients](#gradients) |
 
-ObsPy's other event and inventory formats work by name (`format="NORDIC"`, `format="STATIONTXT"`). Names are case-insensitive, with aliases such as `nc` for `netcdf`.
+ObsPy's other event and inventory formats work by name (`sio.read_events(path, "NORDIC")`, `sio.read_stations(path, "STATIONTXT")`). Names are case-insensitive, with aliases such as `nc` for `netcdf`.
 
 ## Write a file
 
-Writers take the data, then a path (or a binary file object for text and Parquet formats); the format comes from `format=` or the extension, and `.gz`, `.bz2`, `.xz` or `.zst` compresses:
+Writers take the data, then a path (or a binary file object for text and Parquet formats), then `file_format` where the extension does not say it, and `.gz`, `.bz2`, `.xz` or `.zst` compresses:
 
 ```{python}
 sio.write_stations(stations, folder / "stations.parquet")
@@ -89,6 +89,35 @@ print(sio.read_stations(folder / "stations.xml").equals(stations))
 ```
 
 Writing over an existing zarr store raises `FileExistsError`: remove it first.
+
+## Save a catalog, picks and waveforms {#save}
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: a catalog, its picks and records"
+import obspy
+
+import seis
+from seis import examples
+
+catalog = examples.load().catalog
+picks = catalog.picks
+spool = seis.spool(obspy.read())
+```
+
+```{python}
+import pandas as pd
+
+sio.write_events(catalog, folder / "catalog.xml")    # QuakeML, of any kind of catalog
+picks.to_parquet(folder / "picks.parquet")           # any table: codes and times come back as they were
+spool.write(folder / "records", "MSEED")             # a miniSEED file for each patch
+
+catalog = sio.read_events(folder / "catalog.xml")
+picks = pd.read_parquet(folder / "picks.parquet")
+spool = seis.spool(folder / "records")
+```
+
+Parquet is best for tables with codes. From a CSV file pandas makes the number 0 of the location code `00` and a missing value of the network `NA`, unless you read it as text, `pd.read_csv(path, dtype=str, na_filter=False)`; the programs make numbers and times of the text. Write CSV without the index, `picks.drop(columns="comments").to_csv(path, index=False)` (comments are lists, which CSV does not hold). More on waveforms: [Write files](patch.qmd#write-files). An inventory is written with `inv.write("stations.xml")` ([Instrument responses](inventory.qmd#write-stationxml)).
 
 ## Read and write velocity models
 
@@ -117,14 +146,25 @@ print(vp.dims, vp.shape, vp.attrs["quantity"], vp.attrs["data_units"])
 
 A 3D model is a spool of its grids, which are patches: `vp`, then `vs` if it has one.
 
-Program model files read the same way; a conversion that would lose information needs its option:
+Program model files read the same way. A file of one wave needs the velocities of the other:
 
 ```{python}
 (folder / "model.crh").write_text("P model\n 5.50 0.00\n 6.20 5.00\n 8.00 25.00\n")
 print(sio.read_velocity_model(folder / "model.crh", vp_vs_ratio=1.73))
 ```
 
-Every program's `velocity_model` also takes a path. Reading options go to the program call where it has them (Hypoinverse's `vp_vs_ratio=` and `s_velocity_model=`); otherwise read the file with `read_velocity_model` first.
+Every program's `velocity_model` also takes a path. Where the file needs an option, read it with `read_velocity_model` first and give the model.
+
+### Models with gradients {#gradients}
+
+A layer has one velocity. A file whose velocities change linearly with depth is refused, by the reader and by every program that takes its path, unless you say how thick the layers may be that it is cut into (m):
+
+```{python}
+nd = "0.0 5.0 2.9 2.7\n10.0 6.0 3.5 2.8\n30.0 6.0 3.5 2.8\n"
+sio.read_velocity_model(text=nd, file_format="taup.nd", gradient_step=2500.0)
+```
+
+Each layer has the velocity at its middle, so thinner layers give times and angles closer to those of the gradient, and a model of more layers. A step at least as thick as the widest interval between the file's points makes one layer of each interval (1000 m for the models that come with HASH, such as `vz.socal`: 61 layers, and 241 with 250 m).
 
 ## Read NonLinLoc grids
 
@@ -133,20 +173,16 @@ Every program's `velocity_model` also takes a path. Reading options go to the pr
 ```{python}
 vp = model_3d.select(quantity="vp")[0]
 vp = vp.update(vp.data.astype("float32"))
-sio.write_grid(vp, folder / "layer.P.mod", format="nonlinloc.grid")
+sio.write_grid(vp, folder / "layer.P.mod", "nonlinloc.grid")
 [back] = sio.read_grid(folder / "layer.P.mod")
 print(back.attrs["grid_type"], back.shape, sio.detect_format(folder / "layer.P.mod"))
 ```
 
-## Read and write events
+## Read events
 
 `read_events` returns event tables, which every program takes; events without an origin are kept. `seis.core.to_catalog` and `seis.core.to_pydantic` convert them to catalogs.
 
 ```{python}
-from seis import examples
-
-cat = examples.make_synthetic(n_events=3).catalog
-sio.write_events(cat, folder / "catalog.xml")
 tables = sio.read_events(folder / "catalog.xml")
 print(tables)
 ```
@@ -180,7 +216,7 @@ Both relocators use `dt - origin_time_correction`, once, and both programs' dt.c
 ```{python}
 from seis import locate
 
-dt = locate.catalog_differential_times(cat, max_separation=50000.0)
+dt = locate.catalog_differential_times(catalog, max_separation=50000.0)
 sio.write_differential_times(dt, folder / "dt.parquet")
 print(sio.read_differential_times(folder / "dt.parquet").equals(dt))
 ```
@@ -210,7 +246,7 @@ print(hypo.io.read_delays(text="STA1  NA  0.12\n")["station"].tolist())
 HypoDD's files hold integer event ids, and their writers raise `ValueError` for any other id (`"smi:local/..."`, `"007"`). `number_events` numbers the events and returns the mapping back:
 
 ```{python}
-numbered, mapping = sio.number_events(cat)
+numbered, mapping = sio.number_events(catalog)
 print(mapping)
 print(numbered.events["event_id"].tolist())
 ```

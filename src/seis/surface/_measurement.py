@@ -568,12 +568,18 @@ def _phases(out, found, chain, other, ask, distance, reference) -> None:
     expected = ask * distance / reference.velocity
     cycles = (expected - kr) / (2.0 * np.pi)
     use = np.flatnonzero(out.why == "")
-    count = np.arange(np.floor(cycles[use].min()) - 1, np.ceil(cycles[use].max()) + 2)
-    phase = kr[use] + 2.0 * np.pi * count[:, None]
-    count, phase = (x[(phase > 0).all(axis=1)] for x in (count, phase))
     covariance = reference.covariance[np.ix_(use, use)]
     covariance = covariance + np.diag(REST**2 + (error[use] / expected[use]) ** 2)
-    off = phase / expected[use] - 1.0
+    # With n more cycles the phases are off by a + b n, as a share of the expected
+    # ones, so the misfit is a parabola in n. Its least value can lie outside the
+    # numbers that suit single periods. The three whole numbers around it, or from the
+    # lowest with a positive phase at all periods, hold the best and the second.
+    a, b = kr[use] / expected[use] - 1.0, 2.0 * np.pi / expected[use]
+    weighed = np.linalg.solve(covariance, b)
+    least = np.round(-(weighed @ a) / (weighed @ b))
+    lowest = np.floor(-kr[use].min() / (2.0 * np.pi)) + 1.0
+    count = max(least - 1.0, lowest) + np.arange(3.0)
+    off = a + b * count[:, None]
     misfit = (off * np.linalg.solve(covariance, off.T).T).sum(axis=1)
     best, second = np.argsort(misfit)[:2]
     out.settled = bool(misfit[best] < FITS and misfit[second] - misfit[best] > CLEAR)

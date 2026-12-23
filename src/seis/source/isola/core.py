@@ -508,7 +508,8 @@ def moment_tensors(
         event's stations of several rates, those of the rate that most
         have are used. A stream, or a `seis.Patch` or `seis.Spool` (anything
         `seis.spool()` reads), for all events, or a mapping of event ids
-        to them. A gap (masked samples) ends a record.
+        to them. A gap (masked samples) ends a record, and so do missing samples
+        (NaN): a record with some in the window does not hold it.
     freqmin, freqmax : float
         The band (Hz) of every station, unless ``station_settings`` gives
         its own. Required: the band a 1D model can fit depends on the
@@ -617,7 +618,7 @@ def moment_tensors(
     MissingWaveformWarning
         For stations not used, a warning for each reason: without three
         components, with records that do not cover the window or have a
-        gap in it, at another sampling rate than most of the event's
+        gap or missing samples in it, at another sampling rate than most of the event's
         usable stations, or (``covariance="noise"``) without the noise before
         the window; for the instruments of a used station that are not
         used; and for the station whose shorter noise cuts the others'

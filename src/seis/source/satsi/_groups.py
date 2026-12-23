@@ -51,6 +51,7 @@ def labels(
     ``neighbors`` names. Events without a label are left out with a warning.
     """
     groups = pd.Series(groups, dtype=object)
+    groups.index = groups.index.astype("str")  # as the event tables have them
     if not groups.index.is_unique:
         raise ValueError("groups: the index has an event_id more than once")
     given = groups.reindex(events)

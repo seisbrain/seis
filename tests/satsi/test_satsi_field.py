@@ -103,6 +103,31 @@ def test_groups_of_ones_own():
     pd.testing.assert_frame_equal(again[VALUES], stress[VALUES])
 
 
+def test_event_ids_that_are_numbers():
+    """The event tables have them as text, so ``groups`` may name them as in
+    the DataFrame that the tables come from."""
+    _, (strike, dip, rake), group = field([20, 20], 10)
+    ids = np.arange(100, 140)
+    planes = {"event_id": ids, "strike_1": strike, "dip_1": dip, "rake_1": rake}
+    given = {"focal_mechanisms": pd.DataFrame(planes)}
+    for groups in (pd.Series(group, ids), dict(zip(ids, group, strict=True))):
+        stress, _, _ = satsi.stress_field(given, groups=groups, n_bootstrap=0)
+        assert stress["n_mechanisms"].tolist() == [20, 20]
+
+
+def test_columns_of_other_names():
+    """The message has the names that the columns must have."""
+    planes = pd.DataFrame(field([20], 0)[1], ["strike", "dip", "rake"]).T
+    given = {"focal_mechanisms": planes.assign(event_id=np.arange(20).astype(str))}
+    wanted = "strike_1, dip_1 and rake_1 in the table focal_mechanisms"
+    for call in (satsi.stress_tensor, lambda x: satsi.stress_field(x, groups={"0": 1})):
+        with (
+            pytest.warns(EventSkippedWarning, match=wanted),
+            pytest.raises(ValueError, match=f"no event has the nodal .*{wanted}"),
+        ):
+            call(given)
+
+
 def test_labels_keep_their_kind():
     """Large integers beside a float stay apart, which as floats they would
     not; integers alone are a column of integers."""

@@ -11,7 +11,7 @@ import pandas as pd
 
 from seis._seis import satsi as _satsi
 from seis.core import _warn
-from seis.core._mechanism import ANGLES, mechanisms
+from seis.core._mechanism import ANGLES, PLANES, mechanisms
 from seis.core._params import Defaults
 from seis.core.tables import to_tables
 from seis.source.satsi._groups import cells, labels
@@ -67,6 +67,14 @@ def _invert(columns, params: dict[str, Any], **options) -> dict[str, Any]:
             f"{MAX_CONDITION_NUMBER}): it may lie outside the uncertainties",
         )
     return out
+
+
+def _mechanisms(catalog) -> pd.DataFrame:
+    """The `mechanisms()` of ``catalog``, or an error if there are none."""
+    rows = mechanisms(catalog)
+    if rows.empty:
+        raise ValueError(f"catalog: no event has {PLANES}")
+    return rows
 
 
 def _planes(rows: pd.DataFrame, chosen: dict[str, np.ndarray]) -> pd.DataFrame:
@@ -205,7 +213,7 @@ def stress_tensor(
     """
     params = DEFAULTS.collect(locals())
     _satsi.check_params(**params)
-    rows = mechanisms(catalog)
+    rows = _mechanisms(catalog)
     stress = _invert([rows[name] for name in ANGLES], params)
     planes = _planes(rows, stress.pop("planes"))
     return stress, planes
@@ -407,7 +415,7 @@ def stress_field(
     if damp_time and time_breaks is None:
         raise ValueError("damp_time: must be False without time_breaks, got True")
     tables = to_tables(catalog, need_origin=has_grid, read_picks=False)
-    rows = mechanisms(tables)
+    rows = _mechanisms(tables)
     events = rows["event_id"].to_numpy()
     if has_grid:
         found = cells(events, tables, *grid, damp_time=damp_time)

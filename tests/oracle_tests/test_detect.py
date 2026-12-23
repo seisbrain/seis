@@ -12,11 +12,15 @@ Differential tests of the statistic of `seis.detect` against EQcorrscan 0.5.2
 
 from __future__ import annotations
 
+import dataclasses
+
 import detect_helpers as dh
 import numpy as np
 from shared import EQCORRSCAN, requires_reference
 
 from seis import detect
+from seis.detect._detectors import noise_table
+from seis.detect._law import Law
 
 pytestmark = requires_reference(EQCORRSCAN)
 
@@ -40,10 +44,13 @@ def test_statistic_and_detections_match_eqcorrscan():
     c = detect.statistic_arrays(record, basis)
     np.testing.assert_allclose(theirs["statistic"], c[theirs["index"]], atol=5e-5)
     # seis's own detections, but for those next to a better one.
-    ready = detectors._replace(
-        threshold=threshold, noise_dimension=300.0, noise_log_scale=10.0
+    law = Law(10.0, len(basis) / 2, 150.0 - len(basis) / 2)
+    rate = np.exp(law.log_rate(threshold))
+    ready = dataclasses.replace(
+        detectors,
+        table=detectors.table.assign(threshold=threshold, false_alarm_rate=rate),
+        noise=noise_table({(0, "ENZ"): law}),
     )
-    ready = ready._replace(false_alarm_rate=np.exp(_log_rate(ready, threshold)))
     ours = detect.scan(records, ready)
     index = (ours["time"] - records[0].get_array("time")[0]).dt.total_seconds()
     index = np.rint(index * dh.RATE).astype(int) - 40
@@ -55,13 +62,3 @@ def test_statistic_and_detections_match_eqcorrscan():
             c = detect.statistic_arrays(record[channel], one / np.linalg.norm(one))
             cc = theirs["cc"][channel, event]
             np.testing.assert_allclose(cc**2, c[::every], atol=1e-6)
-
-
-def _log_rate(detectors, statistic):
-    """How often the noise of the first detector has this statistic."""
-    from seis.detect._law import Law
-
-    row = detectors.table.iloc[0]
-    a = row["n_dimensions"] / 2
-    law = Law(row["noise_log_scale"], a, row["noise_dimension"] / 2 - a)
-    return law.log_rate(statistic)

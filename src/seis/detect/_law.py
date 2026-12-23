@@ -14,6 +14,8 @@ DAY = 86400.0
 #: of them at the top, which may be earthquakes.
 PEAKS = 300
 CENSORED = 0.1
+#: The shares of the peaks of noise with earthquakes that these do not reach.
+LOWER = 0.05, 0.3
 
 
 class Law(NamedTuple):
@@ -49,14 +51,6 @@ class Law(NamedTuple):
         if above(self.commonest) <= 0.0:
             return self.commonest
         return float(optimize.brentq(above, self.commonest, 1.0 - 1e-15, xtol=1e-12))
-
-    def of_channels(self, share: float, dimensions: int) -> Law:
-        """The law of the part of a detector that is on this ``share`` of its
-        channels, of ``dimensions``."""
-        a, whole = dimensions / 2, (self.a + self.b) * share
-        b = max(whole - a, 1.0)
-        scale = self.log_scale + special.betaln(self.a, self.b) - special.betaln(a, b)
-        return Law(scale - 0.5 * np.log(share), a, b)
 
 
 def theoretical(basis: np.ndarray, windows: np.ndarray, rate: float) -> Law:
@@ -127,3 +121,15 @@ def fitted(peaks: np.ndarray, per_day: float, dimensions: int) -> Law:
     bounds = guess - 1.5, guess + 1.5
     found = optimize.minimize_scalar(misfit, bounds=bounds, method="bounded")
     return law(float(np.exp(found.x)))
+
+
+def lower(peaks: np.ndarray, per_day: float, dimensions: int) -> Law:
+    """
+    The law that has as many of the ``peaks`` of `fitted()` as there are below
+    two small ones, whatever the larger ones are: some may be earthquakes.
+    """
+    shares, a = np.array(LOWER), dimensions / 2
+    x, rate = np.quantile(peaks, shares), -np.log(shares)
+    rise, fall = (a - 0.5) * np.log(x), np.log1p(-x)
+    b = 0.5 + (np.log(rate) - rise) @ [1.0, -1.0] / (fall @ [1.0, -1.0])
+    return Law(np.log(rate[0] * per_day) - rise[0] - (b - 0.5) * fall[0], a, b)

@@ -21,6 +21,13 @@ pytestmark = pytest.mark.filterwarnings("ignore::seis.warnings.MissingWaveformWa
 STATIONS = ("S000", "S001")
 
 
+def one_event():
+    """The records of one event, their detector and the window on the event."""
+    ex = examples.make_swarm(1, 0, 1, duration=180.0)
+    detectors = detect.make_detectors(ex.catalog, ex.waveforms, **dh.WINDOW)
+    return ex, detect.set_thresholds(detectors), detectors.waveforms[0][0][::-1]
+
+
 @pytest.mark.parametrize(
     ("kind", "fitted", "theory"),
     [
@@ -52,6 +59,48 @@ def test_false_alarms(kind, fitted, theory):
             chance = 3 * np.sqrt(expected)
             count = (rates <= asked).sum()
             assert low * expected - chance <= count <= high * expected + chance
+
+
+@pytest.mark.parametrize("n_hidden", [400, 2000])
+def test_thresholds_from_the_records_of_a_swarm(n_hidden):
+    """Earthquakes in most of the records leave the thresholds nearly those of
+    noise alone; where hardly anything is left without them, theory has to do."""
+    span = {"n_stations": 1, "duration": 4 * 3600.0}
+    ex = examples.make_swarm(8, n_hidden, **span)
+    records = dh.filtered(ex.waveforms)
+    quiet = dh.filtered(examples.make_swarm(1, 0, **span, seed=1).waveforms)
+    made = detect.make_detectors(ex.catalog, records, **dh.WINDOW)
+    noise, swarm, theory = (
+        detect.set_thresholds(made, of, false_alarm_rate=10.0).table["threshold"][0]
+        for of in (quiet, records, None)
+    )
+    if n_hidden == 400:
+        assert swarm == pytest.approx(noise, rel=0.2) and swarm != theory
+    else:
+        assert swarm == theory
+        with pytest.warns(seis.warnings.MissingWaveformWarning, match="a fifth"):
+            detect.set_thresholds(made, records)
+
+
+def test_false_alarms_without_a_channel():
+    """As many as were asked for on each set of channels, where one has twice
+    the noise of the others and half of the signal."""
+    ex, _, _ = one_event()
+    record, rate, days = ex.waveforms[0], 50.0, 2
+    of = np.array([[1.0], [1.0], [2.0]])
+    record = record.update(data=record.data / of)
+    made = detect.make_detectors(ex.catalog, record, **dh.WINDOW)
+    rng = np.random.default_rng(1)
+    noise = [
+        dh.patch(of * dh.noise(rng, "white", dh.DAY), "S000") for _ in range(days + 1)
+    ]
+    made = detect.set_thresholds(made, noise[0], false_alarm_rate=rate)
+    for keep in ([0, 1], [0, 2], [2], [0, 1, 2]):
+        few = (x.select(channel=np.array(keep), samples=True) for x in noise[1:])
+        count = sum(len(detect.scan(x, made)) for x in few)
+        expected = rate * days
+        chance = 3 * np.sqrt(expected)
+        assert 0.7 * expected - chance <= count <= 1.4 * expected + chance
 
 
 def test_theory_holds_for_noise_of_the_spectrum_of_the_events():
@@ -189,6 +238,35 @@ def test_overlapping_events():
     assert set(found["event_id"]) <= set(known)
     size = ex.truth["magnitude"][0] - np.array([0.0, np.log10(3.0)])
     assert found["magnitude"].to_numpy() == pytest.approx(size, abs=0.25)
+
+
+def test_an_event_that_only_shows_without_another():
+    """3 s after one that is seven times as large, whose waves hide it."""
+    _, detectors, event = one_event()
+    data = 1e-7 * np.random.default_rng(42).standard_normal((3, 2000))
+    data[:, 400:760] += event
+    data[:, 520:880] += 0.15 * event
+    found = detect.scan(dh.patch(data, "S000"), detectors)
+    times = dh.NOISE_START + (np.array([440, 560]) * 25).astype("timedelta64[ms]")
+    assert dh.matched(found["time"], times).tolist() == [0, 1]
+    more = found["magnitude"].iloc[1] - found["magnitude"].iloc[0]
+    assert more == pytest.approx(np.log10(0.15), abs=0.05)
+
+
+@pytest.mark.parametrize("size", [0.1, 1.0])
+def test_the_uncertainty_of_one_magnitude_in_noise(size):
+    """The noise is uncorrelated with the event only on average."""
+    _, detectors, event = one_event()
+    rng, n, every = np.random.default_rng(42), 300, 1200
+    quiet = dh.patch(1e-7 * rng.standard_normal((3, 4 * 144000)), "S000")
+    detectors = detect.set_thresholds(detectors, quiet)
+    data = 1e-7 * rng.standard_normal((3, n * every))
+    for at in range(480, n * every, every):
+        data[:, at : at + 360] += size * event
+    found = detect.scan(dh.patch(data, "S000"), detectors)
+    assert len(found) == n
+    stated = found["magnitude_uncertainty"].mean()
+    assert found["magnitude"].std() == pytest.approx(stated, rel=0.2)
 
 
 def test_an_exchanged_sensor():

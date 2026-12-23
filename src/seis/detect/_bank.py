@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from typing import NamedTuple
 
 import numpy as np
@@ -23,7 +24,7 @@ class Tuned(NamedTuple):
     basis: np.ndarray
     offsets: np.ndarray
     #: How often noise gives a statistic, and the statistics from which on they
-    #: detect.
+    #: detect: none before `set_thresholds()`.
     laws: list[Law]
     thresholds: np.ndarray
 
@@ -35,6 +36,27 @@ class Tuned(NamedTuple):
     def peaks(self, data: np.ndarray) -> dict[str, np.ndarray]:
         """The peaks from the thresholds on."""
         return _xcorr.subspace_peaks(data, self.basis, self.offsets, self.thresholds)
+
+
+def channel_sets(count: int) -> list[np.ndarray]:
+    """Each set of so many channels that is not empty: whether it has each."""
+    sets = itertools.product([True, False], repeat=count)
+    return [np.array(live) for live in sets if any(live)]
+
+
+def letters(components: str, live: np.ndarray) -> str:
+    """The components that are there."""
+    return "".join(itertools.compress(components, live))
+
+
+def on_channels(basis: np.ndarray, live: np.ndarray) -> np.ndarray:
+    """What waveforms are on some of their channels, orthonormal again; none if
+    they have nothing there."""
+    if live.all():
+        return basis
+    part = basis[:, live]
+    _, singular, rows = np.linalg.svd(part.reshape(len(part), -1), full_matrices=False)
+    return rows[singular > 1e-3].reshape(-1, *part.shape[1:])
 
 
 class Bank:
@@ -70,11 +92,21 @@ class Bank:
         # (the detectors of a station share its false alarms)
         site = (codes[["network", "station"]] == list(records.site[:2])).all(axis=1)
         self.sharing = int(site.sum())
+        self._rate = table["false_alarm_rate"].to_numpy() / self.sharing
+        noise = detectors.noise[detectors.noise["detector"].isin(self.rows)]
+        self._laws = {
+            (row.detector, row.components): Law(
+                row.log_scale,
+                row.n_dimensions / 2,
+                (row.dimension - row.n_dimensions) / 2,
+            )
+            for row in noise.itertuples()
+        }
 
     def read(self, first: int, places: int) -> np.ndarray:
         """The records for so many places of the window from ``first`` on: a
         row for each component of the detectors, NaN where there is none."""
-        data = self._records.read(first, places + self.size - 1)
+        data = self._records.read(first, places + self.size - 1, self.size)
         out = np.full((len(self.components), data.shape[1]), np.nan)
         for row, component in enumerate(self.components):
             if component in self._records.components:
@@ -89,36 +121,17 @@ class Bank:
         return found
 
     def _tune(self, live: np.ndarray) -> Tuned:
-        table, kept, bases, laws = self._of.table, [], [], []
-        for i in self.rows.tolist():
-            basis = self._of.bases[i]
-            row = table.iloc[i]
-            a = len(basis) / 2
-            law = Law(row["noise_log_scale"], a, row["noise_dimension"] / 2 - a)
-            if not live.all():
-                # What the waveforms are on these channels, orthonormal again.
-                part = basis[:, live].reshape(len(basis), -1)
-                _, singular, part = np.linalg.svd(part, full_matrices=False)
-                part = part[singular > 1e-3]
-                if not len(part):
-                    continue
-                basis = part.reshape(len(part), -1, basis.shape[-1])
-                law = law.of_channels(live.mean(), len(part))
-            kept.append(i)
-            bases.append(basis)
-            laws.append(law)
-        share = table["false_alarm_rate"].iloc[kept].to_numpy() / self.sharing
-        # (none yet before `set_thresholds()`)
+        bases = {i: on_channels(self._of.bases[i], live) for i in self.rows.tolist()}
+        kept = [i for i, basis in bases.items() if len(basis)]
+        on = letters(self.components, live)
+        laws = [self._laws[i, on] for i in kept] if self._laws else []
         thresholds = [
-            law.level(r) if r > 0 else np.nan
-            for law, r in zip(laws, share, strict=True)
+            law.level(rate) for law, rate in zip(laws, self._rate[kept], strict=False)
         ]
         return Tuned(
             np.array(kept, dtype=np.int64),
-            np.concatenate(bases)
-            if bases
-            else np.empty((0, int(live.sum()), self.size)),
-            np.cumsum([0, *map(len, bases)], dtype=np.int64),
+            np.concatenate([np.empty((0, live.sum(), self.size)), *bases.values()]),
+            np.cumsum([0, *(len(bases[i]) for i in kept)], dtype=np.int64),
             laws,
             np.array(thresholds),
         )

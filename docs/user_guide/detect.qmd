@@ -52,7 +52,7 @@ detectors = detect.set_thresholds(detectors, records, false_alarm_rate=1.0)
 detectors.table[["station", "n_dimensions", "threshold"]]
 ```
 
-The noise is that of the records. They may have earthquakes in them. Give it a day or more if you have it, as here four hours say less of what happens once a day. Without records (`detect.set_thresholds(detectors)`) the thresholds are those of theory, which are safe for quiet stations and wrong for noisy ones ([how far off](../about/detect.qmd#false-alarms)).
+The noise is that of the records. They may have earthquakes in them, even many: these are left out. Give it a day or more if you have it, as here four hours say less of what happens once a day. Without records (`detect.set_thresholds(detectors)`) the thresholds are those of theory, which are safe for quiet stations and wrong for noisy ones ([how far off](../about/detect.qmd#false-alarms)).
 
 False alarms of several stations seldom agree on an origin time. Where an event needs three stations, ask for more of them and find smaller events: with 100 a day at each of 5 stations, chance makes an event of three detections about once in 250 days, if their noise is independent.
 

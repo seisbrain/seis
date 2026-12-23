@@ -14,10 +14,11 @@ from seis._seis import xcorr as _xcorr
 from shared import run_with_threads
 
 import seis
-from seis import detect
+from seis import detect, examples
 from seis.core.tables import to_catalog
 from seis.exceptions import SeisError
 from seis.warnings import EventSkippedWarning, MissingWaveformWarning
+from seis.waveform import correlation_differential_times
 
 SCRIPT = """
 import pickle
@@ -50,10 +51,22 @@ def detections(data):
     return detect.scan(records, detectors)
 
 
+def one_event():
+    """An example of one event, its record, the detector of it, and the sample
+    of the arrival."""
+    ex = examples.make_swarm(1, 0, 1, duration=180.0)
+    record = ex.waveforms[0]
+    made = detect.make_detectors(ex.catalog, record, **dh.WINDOW)
+    pick = ex.catalog.picks["time"].iloc[0].to_datetime64()
+    at = np.abs(record.get_array("time") - pick).argmin()
+    return ex, record, detect.set_thresholds(made), int(at)
+
+
 def same(a, b):
     """Two results of the detectors, bit for bit."""
     pd.testing.assert_frame_equal(a.table, b.table, check_exact=True)
     pd.testing.assert_frame_equal(a.events, b.events, check_exact=True)
+    pd.testing.assert_frame_equal(a.noise, b.noise, check_exact=True)
     for x, y in zip((*a.bases, *a.waveforms), (*b.bases, *b.waveforms), strict=True):
         np.testing.assert_array_equal(x, y)
 
@@ -369,6 +382,99 @@ def test_an_instrument_that_stands_still_is_said(data):
         assert not len(detect.scan(still, detect.set_thresholds(only)))
 
 
+@pytest.mark.parametrize("value", [1e-4, 0.0, np.nan])
+def test_a_channel_that_is_dead_in_a_part_of_the_window(value):
+    ex, record, detectors, at = one_event()
+    x = np.array(record.data)
+    x[2, : at + 75] = value
+    (found,) = detect.scan(record.update(data=x), detectors).itertuples()
+    assert found.time == ex.catalog.picks["time"].iloc[0].round("25ms")
+    assert found.n_channels == 2 and found.statistic == pytest.approx(1.0)
+
+
+def test_noise_of_few_counts_does_not_stand_still():
+    """It has runs of equal samples, but not of 200."""
+    from seis.detect._records import instruments
+
+    counts = np.rint(0.3 * np.random.default_rng(0).normal(size=(3, dh.DAY)))
+    (records,) = instruments(dh.patch(counts, "S000"))
+    assert np.isfinite(records.read(0, dh.DAY, 360)).all()
+
+
+def test_noise_goes_on_after_a_gap():
+    """Pieces of 2 minutes with gaps give the threshold of the whole."""
+    *_, detectors, _ = one_event()
+    rng = np.random.default_rng(42)
+    start = [dh.NOISE_START + np.timedelta64(121 * i, "s") for i in range(40)]
+    noise = [dh.patch(rng.standard_normal((3, 4800)), "S000", t) for t in start]
+    whole = dh.patch(np.concatenate([p.data for p in noise], axis=1), "S000")
+    parts, whole, theory = (
+        detect.set_thresholds(detectors, of).table["threshold"][0]
+        for of in (seis.spool(noise), whole, None)
+    )
+    assert parts == pytest.approx(whole, rel=0.1)
+    assert parts < 0.5 * theory
+
+
+def test_a_pick_between_two_files():
+    ex, record, detectors, _at = one_event()
+    time = record.get_array("time")
+    pick = ex.catalog.picks["time"].iloc[0]
+    end = np.searchsorted(time, pick.to_datetime64())
+    assert time[end - 1] < pick < time[end]
+    files = [
+        dh.patch(record.data[:, part], "S000", time[part][0])
+        for part in (slice(None, end), slice(end, None))
+    ]
+    made = detect.make_detectors(ex.catalog, seis.spool(files), **dh.WINDOW)
+    np.testing.assert_array_equal(made.waveforms[0], detectors.waveforms[0])
+
+
+def test_overlapping_events_where_two_parts_meet():
+    """What is taken out for the first is before the part of the second."""
+    from seis.detect import _scan
+
+    _, record, detectors, at = one_event()
+    event = np.array(record.data[:, at - 40 : at + 320])
+    data = 1e-7 * np.random.default_rng(42).normal(size=(3, _scan.CHUNK + 3000))
+    data[:, _scan.CHUNK - 460 : _scan.CHUNK - 100] += event
+    second = 0.3 * event
+    second[2] = np.roll(second[2], 3)
+    data[:, _scan.CHUNK : _scan.CHUNK + 360] += second
+    start = dh.NOISE_START + np.timedelta64(25, "s")
+    whole = detect.scan(dh.patch(data, "S000"), detectors)
+    later = detect.scan(dh.patch(data[:, 1000:], "S000", start), detectors)
+    assert len(whole) == 2
+    pd.testing.assert_frame_equal(whole, later, rtol=1e-9)
+
+
+def test_picks_are_of_the_instrument_that_detected():
+    """The catalog event was picked on another one of the station; the new
+    picks are on channels that have the waveforms."""
+    ex, record, *_ = one_event()
+    day = np.timedelta64(1, "D")
+    start = record.get_array("time")[0]
+    channel = [f"XX.S000.10.EH{c}" for c in "ZNE"]
+    first, later = (
+        seis.Patch.from_timeseries(
+            record.data, start=t, step=1 / 40, units="m/s", channel=channel
+        )
+        for t in (start, start + day)
+    )
+    both = seis.spool([record, first])
+    made = detect.make_detectors(ex.catalog, both, **dh.WINDOW)
+    made = detect.set_thresholds(made)
+    found = detect.scan(later, made)
+    assert found["location"].tolist() == ["10"]
+    events = detect.associate(found, made, min_stations=1)
+    new = events.picks.iloc[len(ex.catalog.picks) :]
+    codes = new.set_index("phase_hint")[["location", "channel"]]
+    assert codes.loc["P"].tolist() == ["10", "EHZ"]
+    assert codes.loc["S"].tolist() == ["10", "EHN"]
+    pairs = correlation_differential_times(events, seis.spool([record, first, later]))
+    assert len(pairs) == 2
+
+
 def test_thresholds(data):
     _, records, detectors = data
     assert detectors.table["threshold"].between(0.0, 1.0, inclusive="neither").all()
@@ -456,3 +562,7 @@ def test_statistic_arrays_checks_the_waveforms():
         detect.statistic_arrays(np.where(record == 0, np.nan, record), basis)
     with pytest.raises(ValueError, match="1 channels of at least 50 samples"):
         _xcorr.subspace_statistic(np.zeros((2, 90)), basis, np.array([0, 1]))
+    # A sample far larger than all others hides no window without it.
+    record[0] = 2.0**31
+    c = detect.statistic_arrays(record, basis)
+    assert c.argmax() == 30 and c[30] == pytest.approx(1.0)

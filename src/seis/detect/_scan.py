@@ -27,6 +27,9 @@ from ._records import Records, instruments, live_runs
 
 #: The places of the window that are looked at at once: 3.6 hours at 40 Hz.
 CHUNK = 1 << 19
+#: What is left of a larger event is not noise: where the records are looked at
+#: again, a detection counts from so many times the threshold on.
+AGAIN = 3.0
 
 _COLUMNS = {
     "detector": np.int64,
@@ -157,9 +160,20 @@ def scan(
     Notes
     -----
     `statistic_arrays()` has the statistic. No window lies across a gap. Where
-    a channel is missing, or does not move, for a part of a window, the
-    detectors are those of the other channels: their waveforms on these, made
-    orthonormal again, with the threshold for as many false alarms.
+    a channel is missing or stands still for a part of a window, the detectors
+    are those of the other channels: their waveforms on these, made orthonormal
+    again, with the threshold for as many false alarms. A channel stands still
+    where 200 samples in a row are equal, or as many as a window has if that is
+    fewer; noise with a standard deviation of 0.3 counts has that less than once
+    a year at 100 Hz. After a filter, that is so some seconds later, when what it
+    leaves is less than 1e-12 of the largest sample.
+
+    The detection that noise gives least often comes first. What its detector
+    explains is taken out of the records, and the others are judged by what is
+    left; so an event stays that overlaps with a larger one. Then the records
+    around them are looked at again, until there is nothing more. What is left
+    of a larger event is not noise, so there a detection counts only from three
+    times the threshold on.
 
     The magnitude is that of the events of the detector, each corrected by the
     ratio of the amplitudes and weighted by the squared correlation with it, as
@@ -271,13 +285,19 @@ class Peak(NamedTuple):
     live: np.ndarray
 
 
-def _peaks(
-    bank: Bank, data: np.ndarray, first: int, missing: np.ndarray
-) -> Iterator[Peak]:
-    """The peaks in ``data``, whose first place is ``first``; the places where a
-    channel (a row) is there are unmarked in ``missing``."""
+class Found(NamedTuple):
+    """A detection: its peak, the window of the records without the better
+    ones, and the energy that the noise before it would have in a window, NaN
+    if that is not known."""
+
+    peak: Peak
+    window: np.ndarray
+    before: float
+
+
+def _peaks(bank: Bank, data: np.ndarray, first: int) -> Iterator[Peak]:
+    """The peaks in ``data``, whose first place is ``first``."""
     for start, end, live in live_runs(data, bank.size):
-        missing[live, start:end] = False
         tuned = bank.tuned(live)
         if not len(tuned.detectors):
             continue
@@ -296,7 +316,10 @@ def _scan(
     added to ``missing``."""
     rate, size = records.rate, bank.size
     near = separation * rate
-    margin = int(np.ceil(near)) + 1 + size
+    # (what is taken out at one place depends on what was taken out up to a
+    # window before it, and so on: this is enough for all but long rows of
+    # overlapping events)
+    margin = int(np.ceil(near)) + 4 * size
     stretches = records.stretches(size)
     for (_, before), (after, _) in itertools.pairwise(stretches):
         missing[records.name] += (after - before - size + 1) / rate
@@ -304,31 +327,69 @@ def _scan(
     chunks = ((a, b, first) for a, b in stretches for first in range(a, b, CHUNK))
     for a, b, first in chunks:
         last = min(first + CHUNK, b)
-        # (with those that may be better on either side)
         low, high = max(a, first - margin), min(b, last + margin)
         data = bank.read(low, high - low)
         gone = np.ones((len(data), high - low), dtype=bool)
-        peaks = list(_peaks(bank, data, low, gone))
+        for start, end, live in live_runs(data, size):
+            gone[live, start:end] = False
         for name, places in zip(bank.components, gone, strict=True):
             count = np.count_nonzero(places[first - low : last - low])
             missing[".".join(records.site) + name] += count / rate
+        for peak, window, before in _taken_out(bank, data, near):
+            place = low + peak.place
+            if first <= place < last:
+                tuned = bank.tuned(peak.live)
+                rows.append(
+                    (
+                        peak.log_rate,
+                        tuned.detectors[peak.which],
+                        *records.site[:3],
+                        records.time(place + bank.before),
+                        peak.statistic,
+                        tuned.thresholds[peak.which],
+                        np.exp(peak.log_rate) * bank.sharing,
+                        np.count_nonzero(peak.live),
+                        *_likeness(detectors, tuned, peak, window, before),
+                    )
+                )
+    return rows
+
+
+def _taken_out(bank: Bank, data: np.ndarray, near: float) -> list[Found]:
+    """
+    The detections in ``data``, places counted from its start. The best comes
+    first, and each is taken out of ``data`` before the next is looked at: the
+    window on the S wave of an event is like that on the P wave of a smaller
+    one. What is left around them is looked at again, until there is nothing
+    more.
+    """
+    size, places = bank.size, data.shape[1] - bank.size + 1
+    times = 1.0
+    found: list[Found] = []
+    taken = np.zeros(data.shape[1], dtype=bool)
+    look = [(0, places)]
+    while look:
+        done = np.array([one.peak.place for one in found])
+        peaks = [
+            peak
+            for first, last in look
+            for peak in _peaks(bank, data[:, first : last + size - 1], first)
+            if not (np.abs(done - peak.place) < near).any()
+        ]
         rates = np.array([peak.log_rate for peak in peaks])
-        place = np.array([peak.place for peak in peaks], dtype=np.float64)
-        kept = np.flatnonzero(_apart(place, rates, near))
-        # The best first, each taken out of the records before the next is
-        # looked at: the window on the S wave of an event is like that on the P
-        # wave of a smaller one.
-        taken = np.zeros(data.shape[1], dtype=bool)
+        at = np.array([peak.place for peak in peaks], dtype=np.float64)
+        kept = np.flatnonzero(_apart(at, rates, near))
+        look = []
         for peak in (peaks[i] for i in kept[np.argsort(rates[kept], kind="stable")]):
             tuned = bank.tuned(peak.live)
             basis = tuned.basis[slice(*tuned.offsets[peak.which :][:2])]
-            begin = peak.place - low
+            begin = peak.place
             here = slice(begin, begin + size)
             window = level(data[peak.live, here])
             part = np.tensordot(np.tensordot(basis, window), basis, 1)
             if taken[here].any():
                 statistic = (part**2).sum() / (window**2).sum()
-                if statistic < tuned.thresholds[peak.which]:
+                if statistic < times * tuned.thresholds[peak.which]:
                     continue
                 log_rate = tuned.laws[peak.which].log_rate(statistic)
                 peak = peak._replace(statistic=statistic, log_rate=log_rate)
@@ -338,21 +399,22 @@ def _scan(
                 before = (earlier**2).mean() * window.size
             data[peak.live, here] -= part
             taken[here] = True
-            if first <= peak.place < last:
-                rows.append(
-                    (
-                        peak.log_rate,
-                        tuned.detectors[peak.which],
-                        *records.site[:3],
-                        records.time(peak.place + bank.before),
-                        peak.statistic,
-                        tuned.thresholds[peak.which],
-                        np.exp(peak.log_rate) * bank.sharing,
-                        np.count_nonzero(peak.live),
-                        *_likeness(detectors, tuned, peak, window, before),
-                    )
-                )
-    return rows
+            found.append(Found(peak, window, before))
+            # (each window that has some of this one, once)
+            first, last = max(begin - size + 1, 0), min(begin + size, places)
+            look.append((first, last))
+        look, times = _joined(look), AGAIN
+    return found
+
+
+def _joined(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The ranges in order, those that meet as one."""
+    out: list[tuple[int, int]] = []
+    for first, last in sorted(ranges):
+        if out and first <= out[-1][1]:
+            first, last = out[-1][0], max(out.pop()[1], last)
+        out.append((first, last))
+    return out
 
 
 def _likeness(
@@ -377,10 +439,11 @@ def _likeness(
         return events["event_id"].iloc[best], cc[best], np.nan, np.nan
     weight = weight / weight.sum()
     scatter = magnitude_variance(detectors) * (1.0 + (weight**2).sum())
-    # (energies of noise of so many dimensions differ by the root of 2 in them,
-    # and here two of them do)
-    law = tuned.laws[peak.which]
-    error = noise / signal / np.sqrt(2.0 * (law.a + law.b)) / np.log(10.0)
+    # Energies of noise of n dimensions have a variance of 2 / n of their square,
+    # and here two of them differ; and twice the product of signal and noise one
+    # of 4 / n of the energies of both.
+    law, ratio = tuned.laws[peak.which], noise / signal
+    error = np.sqrt((ratio + ratio**2) / (2.0 * (law.a + law.b))) / np.log(10.0)
     return (
         events["event_id"].iloc[best],
         cc[best],

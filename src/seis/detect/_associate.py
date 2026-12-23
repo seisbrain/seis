@@ -58,7 +58,7 @@ def associate(
         - the place of the event that it is most like, without an uncertainty:
           relocate it;
         - the picks of P and S that the events of its detectors have, moved to
-          it, with uncertainties;
+          it and to the instrument that detected it, with uncertainties;
         - a magnitude, the mean of its stations weighted by their
           uncertainties, if the events of the detectors have some.
 
@@ -219,12 +219,22 @@ def _moved_picks(
     picks = first_picks(timed_picks(picks))
     picks["stated"] = pick_errors(picks)[1] ** 2
     events = detectors.events[["detector", "event_id", "time"]]
-    events = events.join(table[[*codes, "sampling_rate"]], on="detector")
+    of = [*codes, "location", "instrument", "components", "sampling_rate"]
+    events = events.join(table[of], on="detector")
+    picks = picks.drop(columns="location")
     picks = events.merge(picks, on=["event_id", *codes], suffixes=("_of", ""))
     picks["after"] = (picks["time"] - picks["time_of"]).dt.total_seconds()
-    # One row for each detector and phase, the codes those of its first event.
+    # One row for each detector and phase, on the component of its first event.
     groups = picks.groupby(["detector", "phase"])
-    first = groups[[*codes, "location", "channel", "sampling_rate"]].first()
+    first = groups[[*of, "channel"]].first().reset_index("phase")
+    first["channel"] = [
+        instrument + _component(channel[-1:], components, phase)
+        for instrument, channel, components, phase in zip(
+            *(first[c] for c in ("instrument", "channel", "components", "phase")),
+            strict=True,
+        )
+    ]
+    first = first.set_index("phase", append=True)
     first["after"] = groups["after"].mean()
     scatter = groups["after"].var().fillna(0.0)
     stated = groups["stated"].mean() / groups.size()
@@ -253,6 +263,14 @@ def _moved_picks(
         "arrival_pick": np.arange(len(rows)),
         "phase": rows["phase"].to_numpy(),
     }
+
+
+def _component(picked: str, components: str, phase: str) -> str:
+    """The component for a pick on one that another instrument may have had: the
+    same, else the vertical one for P and a horizontal one for S, if any."""
+    if picked and picked in components:
+        return picked
+    return components[-1] if phase == "P" else components[0]
 
 
 def _magnitudes(found: pd.DataFrame, detectors: Detectors) -> pd.DataFrame:

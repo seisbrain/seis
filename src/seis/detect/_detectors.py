@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
@@ -21,6 +21,7 @@ from seis.core.select import (
 from seis.core.tables import EventTables, to_tables
 from seis.warnings import MissingWaveformWarning
 
+from ._law import Law
 from ._records import Records, instruments, live_runs
 
 
@@ -45,10 +46,8 @@ class Detectors:
         - ``n_events`` and ``n_dimensions``.
         - ``energy_captured``: the mean share (0 to 1) of the energy of the
           events that is in the subspace.
-        - ``false_alarm_rate`` (a day) and ``threshold`` (0 to 1), NaN before
-          `set_thresholds()`.
-        - ``noise_dimension`` and ``noise_log_scale``: how often noise gives a
-          statistic (see `set_thresholds()`), NaN before it.
+        - ``false_alarm_rate`` (a day) and ``threshold`` (0 to 1), with all
+          components, NaN before `set_thresholds()`.
     events : pandas.DataFrame
         A row for each event of each detector, by ``detector`` and time.
 
@@ -71,6 +70,14 @@ class Detectors:
         How much of the waveform is before and after the reference time (s).
     catalog : seis.core.tables.EventTables
         The catalog of the events.
+    noise : pandas.DataFrame
+        How often noise gives a statistic (see `set_thresholds()`, which makes
+        it), a row for each detector and set of its components, as it runs on
+        those that there are.
+
+        - ``detector`` and ``components``.
+        - ``n_dimensions``: those of the detector on these components.
+        - ``dimension`` and ``log_scale``: $N$ and the natural logarithm of $K$.
     """
 
     table: pd.DataFrame
@@ -80,6 +87,7 @@ class Detectors:
     pre: float
     post: float
     catalog: EventTables
+    noise: pd.DataFrame
 
     def __repr__(self) -> str:
         table = self.table
@@ -88,10 +96,6 @@ class Detectors:
             f"Detectors({len(table)} detectors of {self.events['event_id'].nunique()} "
             f"events at {stations} stations)"
         )
-
-    def _replace(self, **columns) -> Detectors:
-        """The same with other columns in ``table``."""
-        return replace(self, table=self.table.assign(**columns))
 
 
 def instrument_names(rows: pd.DataFrame) -> list[str]:
@@ -291,8 +295,7 @@ def make_detectors(
     names = ["network", "station", "location", "instrument", "components"]
     names += ["sampling_rate", "n_events", "n_dimensions", "energy_captured"]
     table = pd.DataFrame(rows, columns=names).rename_axis("detector")
-    for name in ("false_alarm_rate", "threshold", "noise_dimension", "noise_log_scale"):
-        table[name] = np.nan
+    table["false_alarm_rate"] = table["threshold"] = np.nan
     return Detectors(
         table=table,
         events=pd.concat(events, ignore_index=True) if events else _NO_EVENTS.copy(),
@@ -301,7 +304,20 @@ def make_detectors(
         pre=pre,
         post=post,
         catalog=tables,
+        noise=noise_table({}),
     )
+
+
+def noise_table(laws: dict[tuple[int, str], Law]) -> pd.DataFrame:
+    """`Detectors.noise` of the law of each detector and set of components."""
+    names = ["detector", "components", "n_dimensions", "dimension", "log_scale"]
+    rows = [
+        (i, on, round(2 * law.a), 2.0 * (law.a + law.b), law.log_scale)
+        for (i, on), law in sorted(
+            laws.items(), key=lambda x: (x[0][0], -len(x[0][1]), x[0][1])
+        )
+    ]
+    return pd.DataFrame(rows, columns=names)
 
 
 _NO_EVENTS = pd.DataFrame(
@@ -351,7 +367,7 @@ def _windows(
     at = records.index(picks["time"].to_numpy("datetime64[ns]").astype(np.int64))
     kept = np.flatnonzero(np.isfinite(at))
     first = np.rint(at[kept]).astype(np.int64) - before - lag
-    data = [records.read(i, size + 2 * lag) for i in first.tolist()]
+    data = [records.read(i, size + 2 * lag, size) for i in first.tolist()]
     there = []
     for x in data:
         _, _, live = next(live_runs(x[:, lag : lag + size], size), (0, 0, None))
@@ -395,7 +411,7 @@ def _groups(records: Records, cut: _Cut, alike: dict) -> Iterator[tuple]:
         if 0 <= at <= 2 * lag:
             lined[i] = cut.data[i][:, at : at + size]
         else:  # (a chain of events can move one by more than two of them are)
-            lined[i] = records.read(first, size)[cut.channels]
+            lined[i] = records.read(first, size, size)[cut.channels]
     whole = np.isfinite(lined).all(axis=(1, 2))
     for of in range(found["cluster"].max() + 1):
         group = np.flatnonzero((found["cluster"] == of) & whole)

@@ -9,6 +9,15 @@ import numpy as np
 
 from seis.core import _lanes
 
+#: So many equal samples in a row are of a channel that stands still, or as
+#: many as a window has if that is fewer. Noise of 0.3 counts gives 200 less
+#: than once a year at 100 Hz.
+STILL = 200
+#: Samples of this share of the largest are 0: what a filter leaves of a
+#: channel that stands still falls below it in some seconds, and no digitizer
+#: has as large a range.
+NOTHING = 1e-12
+
 
 class Records:
     """
@@ -62,21 +71,32 @@ class Records:
         return float(self._lanes.rate[self._lane[0]])
 
     def index(self, times: np.ndarray) -> np.ndarray:
-        """The place on the grid of each time (ns), NaN where there is no
-        record."""
+        """The place on the grid of each time (ns), NaN for one before all
+        records. One between two files is so far behind the end of the first."""
         lane, index = self._lanes.holding(self._lane.tolist(), times)
         order = np.argsort(self._lane)
         of = order[np.searchsorted(self._lane, lane, sorter=order) % len(order)]
-        return np.where(lane >= 0, self._first[of] + index, np.nan)
+        ends = self._lanes.end[self._lane]
+        order = np.argsort(ends, kind="stable")
+        before = order[np.searchsorted(ends[order], times) - 1]
+        since = (times - ends[before]) / 1e9 * self.rate
+        last = self._first[before] + self._lanes.npts[self._lane[before]] - 1
+        beyond = np.where(times > ends.min(), last + since, np.nan)
+        return np.where(lane >= 0, self._first[of] + index, beyond)
 
     def time(self, index: int) -> np.datetime64:
         """The time of a place on the grid that has a sample."""
         k = np.flatnonzero((self._first <= index) & (index < self._last))[0]
         return self._lanes.times([index - self._first[k]], [self._lane[k]])[0]
 
-    def read(self, first: int, count: int) -> np.ndarray:
-        """``count`` samples of each channel from ``first`` on, NaN where there
-        are none."""
+    def read(self, first: int, count: int, size: int) -> np.ndarray:
+        """``count`` samples of each channel from ``first`` on, for windows of
+        ``size`` samples: NaN where there are none or the channel stands
+        still."""
+        still = min(STILL, size)
+        # (so that a run of equal samples is seen that begins before or ends
+        # after these)
+        first, count = first - still, count + 2 * still
         out = np.full((len(self.components), count), np.nan)
         begin = np.maximum(self._first, first)
         end = np.minimum(self._last, first + count)
@@ -87,7 +107,12 @@ class Records:
         parts = self._lanes.read(lane, at, (end - begin)[here], again)
         for k, samples in zip(here[::-1], parts[::-1], strict=True):
             out[self._row[k], begin[k] - first : end[k] - first] = samples
-        return out
+        out[~np.isfinite(out)] = np.nan
+        for x in out:
+            large = np.abs(x)
+            x[large < NOTHING * np.fmax.reduce(large)] = 0.0
+            x[_equal(x, still)] = np.nan
+        return out[:, still:-still]
 
     def stretches(self, size: int) -> list[tuple[int, int]]:
         """The first and the last place, of a window of ``size`` samples, in
@@ -119,26 +144,30 @@ def instruments(waveforms) -> Iterator[Records]:
         yield Records(lanes, site, components)
 
 
+def _equal(x: np.ndarray, length: int) -> np.ndarray:
+    """Which samples are in a row of at least ``length`` that are equal."""
+    few = x[:: length // 2]  # (two of them are in such a row)
+    if not (few[1:] == few[:-1]).any():
+        return np.zeros(len(x), dtype=bool)
+    same = np.cumsum(np.append(0, x[1:] == x[:-1]))
+    starts = same[length - 1 :] - same[: 1 - length] == length - 1
+    so_far = np.cumsum(np.concatenate([[0], starts, np.zeros(length - 1, dtype=int)]))
+    return so_far[1:] > np.append(np.zeros(length - 1, dtype=int), so_far[:-length])
+
+
 def live_runs(data: np.ndarray, size: int) -> Iterator[tuple[int, int, np.ndarray]]:
     """
     The places of a window of ``size`` samples in ``data`` (a row per channel,
     NaN for missing samples) by the channels that are there for all of it: the
     first and last place (the last not included) of each run with the same
-    channels, and which they are. A channel that does not move over the window
-    is as good as missing.
+    channels, and which they are.
     """
     gone = np.isnan(data)
-    # (in a still window one sample in the half of it is as the one before)
-    few = data[:, :: max(size // 2, 1)]
-    if not gone.any() and not (few[:, 1:] == few[:, :-1]).any():
+    if not gone.any():
         yield 0, data.shape[1] - size + 1, np.ones(len(data), dtype=bool)
         return
-    missing = np.cumsum(gone, axis=1)
-    still = np.cumsum(data[:, 1:] == data[:, :-1], axis=1)
-    missing, still = (np.pad(x, ((0, 0), (1, 0))) for x in (missing, still))
-    there = (missing[:, size:] == missing[:, :-size]) & (
-        still[:, size - 1 :] - still[:, : 1 - size or None] < size - 1
-    )
+    missing = np.pad(np.cumsum(gone, axis=1), ((0, 0), (1, 0)))
+    there = missing[:, size:] == missing[:, :-size]
     ends = np.flatnonzero((np.diff(there) != 0).any(axis=0)) + 1
     ends = [0, *ends.tolist(), there.shape[1]]
     for first, last in itertools.pairwise(ends):

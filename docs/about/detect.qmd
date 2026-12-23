@@ -30,11 +30,15 @@ $$
 \nu(c) = K\, c^{(d-1)/2} (1-c)^{(N-d-1)/2} \quad \text{a day.}
 $$
 
-`set_thresholds()` fits $K$ and $N$ to the largest statistics of a day of the records and takes the $c$ at which $\nu$ is the rate that you asked for, divided by the number of detectors of the station.
+`set_thresholds()` fits $K$ and $N$ to the largest statistics of a day of the records and takes the $c$ at which $\nu$ is the rate that you asked for, divided by the number of detectors of the station. Each set of the channels has a law of its own, for where the others are missing.
 
-**Detections.** Of the peaks above the threshold the one that noise gives least often comes first, whichever detector it is of. What the detector explains of the record is subtracted before the next is looked at. So an event that overlaps with a larger one stays, and the S wave of an event, which resembles the P wave of a smaller one, is not a detection of its own.
+The records may hold earthquakes. Of each 5 s the largest statistic counts, and those that touch the window of a known event are left out, as are those that touch one that noise gives less than once in a hundred days. That is first judged by a law of the small peaks (it has as many of them below two levels, those that 5 % and 30 % of all are below), as in a swarm every large one may be an earthquake, and then by the law fitted to what is left. If that is less than a fifth of the records, the threshold is that of theory, with a warning.
 
-**Magnitudes.** Each event of the detector gives one, by the ratio of the amplitudes; their mean is weighted by the squared correlations. The energy of the noise, from the window before, is taken off first. Its uncertainty is that of the noise and of the scatter of the known magnitudes about their amplitudes.
+**Detections.** Of the peaks above the threshold the one that noise gives least often comes first, whichever detector it is of. What the detector explains of the record is subtracted before the next is looked at. So an event that overlaps with a larger one stays, and the S wave of an event, which resembles the P wave of a smaller one, is not a detection of its own. Then the records around the detections are looked at again, until there is nothing more; what is left of a larger event is not noise, so there a detection counts from three times the threshold on.
+
+**Missing channels.** A detector runs on the channels that are there for all of a window. One that stands still is missing: 200 equal samples in a row (or a window of them, if that is less), which noise with a standard deviation of 0.3 counts gives less than once a year at 100 Hz.
+
+**Magnitudes.** Each event of the detector gives one, by the ratio of the amplitudes; their mean is weighted by the squared correlations. The energy of the noise, from the window before, is taken off first. Its uncertainty is that of the noise, whose correlation with the event is 0 only on average, and of the scatter of the known magnitudes about their amplitudes.
 
 **Events.** The most similar known event of a detection says how long its reference time is after the origin time. Detections of several stations whose origin times agree are an event.
 
@@ -104,10 +108,10 @@ The errors of the smallest events are not normal: some of 4 % of the picks are o
 | | Detex | seis |
 |---|---|---|
 | Threshold | the level that one sample in 1e12 exceeds, by the fitted beta distribution | the level that noise reaches a given number of times a day |
-| Noise for it | windows at random, all samples | up to a day, the largest statistics of it, without known and evident events |
+| Noise for it | windows at random, all samples | up to a day, the largest statistics of it, without the known events and those that the smaller statistics show |
 | Magnitude | two: by the energy in the subspace, too small for events that are little like the known ones, and by the standard deviations, too large for small events | one between them: by all energy, without that of the noise |
-| Several detectors for one event | the best within a time | the best, then the next in what is left of the record |
-| Gaps, dead channels | a block of data with one is left out | no window across a gap; the detectors go on with the other channels |
+| Several detectors for one event | the best within a time | the best, then the next in what is left of the record, until there is none |
+| Gaps, dead channels | a block of data with one is left out | no window across a gap; the detectors go on with the other channels, with thresholds for these |
 | Picks of new events | none | those of the known events, moved, with uncertainties |
 
 : What differs {tbl-colwidths="[20,42,38]"}

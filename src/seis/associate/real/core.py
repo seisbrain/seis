@@ -537,13 +537,13 @@ def _weights(picks: pd.DataFrame) -> np.ndarray:
 
 
 def _warn_events(out: dict) -> None:
-    """One `EventSkippedWarning` when more than one in ten candidate events
-    of a binding's result were left out by ``nxd`` or ``std0``, and one
-    `SearchEdgeWarning` for events at the deepest depth searched."""
+    """One `EventSkippedWarning` for the candidate events of a binding's result
+    that were left out by ``nxd`` or ``std0``, and one `SearchEdgeWarning` for
+    events at the deepest depth searched."""
     resolved, n = out["resolved"], len(out["time"])
     far, spread = resolved["n_too_far"], resolved["n_spread"]
     lost = far + spread
-    if lost > 0.1 * (n + lost):
+    if lost:
         rules = {
             "nearest station beyond nxd times the stations' extent": far,
             "spread of the origin times above std0 (raise it, or give a finer "
@@ -900,8 +900,8 @@ def associate(
     MissingElevationWarning
         For stations without an elevation, taken at sea level.
     EventSkippedWarning
-        When more than one in ten candidate events are left out by ``std0`` or
-        ``nxd``, with the number by each.
+        For candidate events left out by ``std0`` or ``nxd``, with the number
+        by each.
     SearchEdgeWarning
         For events at the deepest depth searched (``max_depth``, or the last node
         with ``sanum=0``), and for a ``max_depth`` of less than 500 m.

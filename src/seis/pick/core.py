@@ -23,7 +23,6 @@ from seis.pick import _catalog as C
 from seis.warnings import (
     PickSkippedWarning,
     StationSkippedWarning,
-    SuspectPickWarning,
 )
 
 DEFAULTS = Defaults(_pick.DEFAULTS)
@@ -796,10 +795,6 @@ def ar_aic_arrays(z, n, e, sampling_rate, **params) -> dict[str, np.ndarray]:
 
 _HORIZONTALS = (("N", "E"), ("1", "2"))
 
-#: Records longer than this (s) may hold more events than the one that
-#: `ar_aic()` picks.
-_LONG_RECORD = 300.0
-
 
 def _stations(lanes: _lanes.Lanes) -> tuple[list[list[int]], list[str]]:
     """
@@ -875,8 +870,6 @@ def ar_aic(waveforms, **params) -> pd.DataFrame:
     StationSkippedWarning
         For groups left out (no vertical and two horizontals at the same
         time, or components of different sampling rates).
-    SuspectPickWarning
-        For records longer than 300 s.
 
     Notes
     -----
@@ -915,14 +908,6 @@ def ar_aic(waveforms, **params) -> pd.DataFrame:
         noun="station(s)",
     )
     used = [(group, *span) for group, span in spans if span is not None]
-    long = [lanes.ids[g[0]] for g, _, n in used if n > _LONG_RECORD * lanes.rate[g[0]]]
-    _warn.warn_events(
-        SuspectPickWarning,
-        f"longer than {_LONG_RECORD:g} s, each with one P and one S pick: cut windows "
-        "around the events first",
-        long,
-        noun="record(s)",
-    )
 
     def component(c: int) -> list[np.ndarray]:
         cut = [lanes.samples(g[c])[at[c] : at[c] + n] for g, at, n in used]

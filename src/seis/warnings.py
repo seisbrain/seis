@@ -399,10 +399,8 @@ class PoorFitWarning(QualityWarning):
 
 class SuspectPickWarning(QualityWarning):
     """
-    Picks that are probably not what they say, which make wrong results: S picks
-    at the time of a P (`seis.associate.octo.associate()`), P picks after
-    the first motion (`seis.pick.polarity()`), or the one P and one S that
-    `seis.pick.ar_aic()` gives for a long record.
+    P picks after the first motion, whose polarity would be that of a later
+    swing (`seis.pick.polarity()`).
     """
 
 

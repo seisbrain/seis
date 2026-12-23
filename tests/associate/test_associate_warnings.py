@@ -1,6 +1,6 @@
-"""What `octo.associate` and `real.associate` say of doubtful events: S picks at
-the time of a P, events at the ends of the depths searched, candidates left out,
-and lengths in another unit; and that they are quiet otherwise."""
+"""What `octo.associate` and `real.associate` say of doubtful events: at the ends
+of the depths searched, candidates left out, and lengths in another unit; and that
+they are quiet otherwise."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import re
 import warnings
 
 import numpy as np
-import pandas as pd
 import pytest
 
 import seis.associate.octo as octo
@@ -17,7 +16,7 @@ from seis.associate import _picks
 from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
 from seis.examples import make_synthetic
-from seis.warnings import EventSkippedWarning, SearchEdgeWarning, SuspectPickWarning
+from seis.warnings import EventSkippedWarning, SearchEdgeWarning
 
 V = (6000.0, 3500.0)
 MODEL = layered_model([0.0], [V[0]], [V[1]])
@@ -42,19 +41,6 @@ def associate(picks, inventory, **options):
     return real.associate(picks, inventory, V, **{"search_radius": 40e3} | options)
 
 
-def with_s_at_p(picks, share=1.0):
-    """The picks of ``share`` of the stations with an S pick 30 ms after each P."""
-    stations = sorted(picks["station"].unique())
-    some = picks["station"].isin(stations[: round(share * len(stations))])
-    p = picks[(picks["phase_hint"] == "P") & some]
-    s = p.assign(
-        phase_hint="S",
-        time=p["time"] + pd.Timedelta("30ms"),
-        resource_id=p["resource_id"] + "/s",
-    )
-    return pd.concat([picks, s], ignore_index=True)
-
-
 class TestOcto:
     @pytest.mark.parametrize("radius", [1000.0, 5000.0, 40000.0])
     def test_quiet_on_good_picks(self, radius):
@@ -64,23 +50,6 @@ class TestOcto:
             station_radius=radius, event_radius=radius / 5, depth_range=deep
         )
         out, said = run(octo.associate, picks, ds.inventory, V)
-        assert len(out.events) == 5 and said == {}
-
-    def test_s_picks_at_the_time_of_a_p(self):
-        ds, picks = synthetic(station_radius=15000.0, event_radius=3000.0)
-        out, said = run(octo.associate, with_s_at_p(picks), ds.inventory, V)
-        a = out.picks.pivot_table(
-            index=["event_id", "station"], columns="phase_hint", values="time"
-        )
-        at_p = int(((a["S"] - a["P"]) < pd.Timedelta("0.15s")).sum())
-        assert at_p > 10
-        message = said.pop(SuspectPickWarning)
-        assert message.startswith(f"{at_p} of 60 S picks of the events are within 0.15")
-        assert said == {}
-
-    def test_few_s_picks_at_the_time_of_a_p_are_left_to_chance(self):
-        ds, picks = synthetic(n_stations=30, station_radius=15000.0)
-        out, said = run(octo.associate, with_s_at_p(picks, 0.03), ds.inventory, V)
         assert len(out.events) == 5 and said == {}
 
     def test_events_below_the_depths_searched(self):
@@ -146,6 +115,13 @@ class TestReal:
             options = {"std0": std0, "max_azimuthal_gap": 10}
             out, said = run(associate, picks, ds.inventory, **options)
             assert len(out.events) == 0 and said == {}
+
+    def test_one_event_lost_of_many(self):
+        ds, picks = synthetic(n_events=12, n_stations=16, seed=0, pick_noise=0.3)
+        out, said = run(associate, picks, ds.inventory)
+        assert len(out.events) == 11
+        message = "1 of 12 candidate events left out: spread of the origin times"
+        assert said[EventSkippedWarning].startswith(message)
 
     def test_depths_in_km(self):
         ds, picks = synthetic()

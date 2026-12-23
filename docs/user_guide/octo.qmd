@@ -89,7 +89,7 @@ Options left `None` take `seis.associate.octo.DEFAULTS`; lengths in m, times in 
 | `min_interevent_time`, `max_pick_overlap` | 3, 4 | Events closer in time (s), or sharing more picks, are merged. |
 | `grid_spacing`, `solver` | 1000, `"plfd"` | Node spacing (m) and eikonal solver of tables from velocity models: `"plfd"` (Podvin–Lecomte finite differences) or `"fmm"` (fast marching). |
 
-Set `tolerance` and `pick_match_tolerance` from how well the model and the location predict arrival times (larger for a crude model or a sparse network); they are not windows for scoring automatic picks against reviewed ones. `depth_range` bounds the association only: a locator run afterwards can move depths outside it. S picks at the time of a P pick, as a [picker of horizontals](pick.qmd#phases) gives them, make the depths kilometres too shallow: a `SuspectPickWarning` tells when many of an association's S picks are such. It compares them with the event found, so it can miss picks that have moved the event itself, as under a network of a few km. The other settings are documented with [`associate_arrays`](../reference/associate.octo.associate_arrays.qmd).
+Set `tolerance` and `pick_match_tolerance` from how well the model and the location predict arrival times (larger for a crude model or a sparse network); they are not windows for scoring automatic picks against reviewed ones. `depth_range` bounds the association only: a locator run afterwards can move depths outside it. S picks at the time of a P pick, as a [picker of horizontals](pick.qmd#phases) gives them, make the depths kilometres too shallow: leave them out first. The other settings are documented with [`associate_arrays`](../reference/associate.octo.associate_arrays.qmd).
 
 ## Run PyOcto scripts
 

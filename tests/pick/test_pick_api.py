@@ -17,7 +17,6 @@ from seis.core._schema import PICK_SCHEMA
 from seis.warnings import (
     PickSkippedWarning,
     StationSkippedWarning,
-    SuspectPickWarning,
 )
 
 PICK_COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"] + list(ap.EXTRA_COLUMNS)
@@ -215,19 +214,6 @@ def test_ar_aic_keeps_every_recording():
         df = ap.ar_aic(first + second + lonely)
     p = np.sort(seconds(df[df["phase_hint"] == "P"]))
     np.testing.assert_allclose(p, [25.0, 3625.0], atol=0.1)
-
-
-def test_ar_aic_warns_of_long_records():
-    """One P and one S for a record of any length."""
-    st = station_stream(4)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        ap.ar_aic(st)
-    for tr in st:
-        quiet = np.random.default_rng(1).normal(size=int(310 * RATE))
-        tr.data = np.concatenate([quiet, tr.data])
-    with pytest.warns(SuspectPickWarning, match=r"^1 record\(s\) longer than 300 s"):
-        assert len(ap.ar_aic(st)) == 2
 
 
 def test_refine_moves_late_picks_to_the_onset(stream):

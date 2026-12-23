@@ -529,6 +529,34 @@ def test_picks_are_of_the_instrument_that_detected():
     assert new["channel"].to_dict() == {"P": "EHZ", "S": "EHE"}
 
 
+def test_picks_that_the_location_rejected_are_left_out():
+    """A wrong pick of a known event does not go on to the new ones."""
+    ex, record, made, _ = one_event()
+    p, s = ex.catalog.picks["resource_id"]
+    origin = ex.catalog.origins.iloc[0]
+    arrivals = pd.DataFrame(
+        {
+            "event_id": origin["event_id"],
+            "origin_id": origin["resource_id"],
+            "pick_id": [p, s],
+            "phase": ["P", "S"],
+            "time_weight": [1.0, 0.0],
+        }
+    )
+    located = ex.catalog.replace(arrivals=arrivals)
+    start = record.get_array("time")[0] + np.timedelta64(1, "D")
+    channel = [f"XX.S000..HH{c}" for c in "ZNE"]
+    later = seis.Patch.from_timeseries(
+        record.data, start=start, step=1 / 40, units="m/s", channel=channel
+    )
+    found = detect.scan(later, made)
+    made = dataclasses.replace(made, catalog=located)
+    events = detect.associate(found, made, min_stations=1)
+    assert events.picks["phase_hint"].tolist() == ["P", "S", "P"]
+    none = detect.make_detectors(located, record, phase="S", **dh.WINDOW)
+    assert len(none.table) == 0
+
+
 def test_thresholds(data):
     _, records, detectors = data
     assert detectors.table["threshold"].between(0.0, 1.0, inclusive="neither").all()

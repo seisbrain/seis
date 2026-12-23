@@ -136,7 +136,8 @@ def make_detectors(
     ----------
     catalog : Catalog or EventTables
         The events with their picks, and magnitudes for those of the
-        detections: anything `seis.core.tables.to_tables()` accepts.
+        detections: anything `seis.core.tables.to_tables()` accepts. Picks
+        that the location of an event gave no weight have no part in it.
     waveforms : obspy.Stream, Patch or Spool
         Records that hold the events: event waveforms or continuous ones, a
         stream or anything `seis.spool()` reads, filtered as the records to
@@ -234,7 +235,8 @@ def make_detectors(
     alike = {"max_lag": max_lag, "min_cc": min_cc}
     _xcorr.check_cluster_params(**alike)
     tables = to_tables(catalog)
-    picks = first_picks(timed_picks(phase_picks(tables, (phase,), arrivals=False)))
+    picks = first_picks(timed_picks(phase_picks(tables, (phase,))))
+    picks = picks[picks["time_weight"] != 0.0]
     # (in order of time, so that of the catalog does not matter)
     picks = picks.sort_values(["time", "event_id"], kind="stable")
     magnitude = preferred_magnitudes(tables)

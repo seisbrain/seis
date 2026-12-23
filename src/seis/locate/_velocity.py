@@ -90,8 +90,8 @@ def invert_velocity_model(
         fixed. The default is a tenth of the velocity.
     top_uncertainty : float or array_like, default 0
         How wrong the tops of the layers may be: one standard deviation in m,
-        for all layers or one for each (that of the first is not used). Each of
-        the ``n_trials`` start models then has tops of its own, drawn at random,
+        for all layers or one for each. 0 holds a top; the first is always held.
+        Each of the ``n_trials`` start models has tops of its own, drawn at random,
         so that ``vp_spread`` and ``vs_spread`` hold what wrong tops do to the
         velocities. The tops of the result stay those given.
     delay_uncertainty : float, default 0.3

@@ -673,6 +673,40 @@ mod tests {
         }
     }
 
+    /// How close conjugate gradients come at the dampings that are tried, on
+    /// maps with few mechanisms in a cell: a looser [`RESIDUAL`] fails.
+    #[test]
+    fn descends_to_the_solution() {
+        let side = 8;
+        let cells = (0..side * side).map(|g| (g, g / side, g % side));
+        let pairs = cells.flat_map(|(g, x, y)| {
+            let next = [(x + 1 < side, g + side), (y + 1 < side, g + 1)];
+            next.into_iter().filter(|n| n.0).map(move |(_, k)| [g, k])
+        });
+        let field = Field::new(side * side, pairs.collect());
+        for damping in [1.0 / 64.0, 1.0, 32.0, 1024.0, 262_144.0] {
+            let mut worst = 0.0f64;
+            for seed in 0..4 {
+                let mut rng = Rng::new(seed);
+                let one = |_| {
+                    let count = rng.below(5);
+                    some(&mut rng, count)
+                };
+                let sums: Vec<Products> = (0..field.n).map(one).collect();
+                let tie = |_: &[usize; 2]| [0; 5].map(|_| 0.5 * rng.normal());
+                let ties: Vec<Elements> = field.pairs.iter().map(tie).collect();
+                let expected = dense(field.n, &field.pairs, &sums, damping, &ties);
+                let found = field.descend(&sums, damping, &ties, &field.start(&sums));
+                let found = DVector::from_vec(found.expect("a solution").concat());
+                worst = worst.max((found - &expected).amax() / expected.amax());
+            }
+            // (what is left of the residual counts for more in the sum of all
+            // groups, the stronger they are tied)
+            let bound = if damping > 1024.0 { 1e-7 } else { 1e-10 };
+            assert!(worst < bound, "damping {damping}: {worst:e}");
+        }
+    }
+
     #[test]
     fn regions_and_repeated_pairs() {
         let field = Field::new(7, vec![[5, 3], [3, 5], [6, 2], [2, 3], [0, 4], [0, 4]]);

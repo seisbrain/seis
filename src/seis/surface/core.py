@@ -289,7 +289,9 @@ def invert_dispersion(
         exp(-distance / length), with the distance between the middles of two
         layers, and the half-space at its top. Jumps of the start model stay,
         as only its change is smooth. The default is 1/40 of the longest wave
-        (velocity times period) in ``curves``.
+        (velocity times period) in ``curves``: it follows the longest period, so
+        give ``smoothing_length`` when you compare inversions of different
+        curves.
     vp_rule : str, default "brocher"
         ``"brocher"`` changes P velocity and density with the S velocity, by
         the ratios of Brocher's (2005) relations, which are extrapolated above

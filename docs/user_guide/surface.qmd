@@ -546,7 +546,7 @@ for ink, muted, paper, colors in themes.values():
 |---|---|
 | how far off the start model may be | `vs_uncertainty` in m/s, for all layers or each (default: 0.4 of its Vs) |
 | that a layer is known | a `vs_uncertainty` of 0 for it |
-| over what depth its errors are alike | `smoothing_length` in m; longer is smoother (default: 1/40 of the longest wave) |
+| over what depth its errors are alike | `smoothing_length` in m; longer is smoother (default: 1/40 of the longest wave; it follows the longest period, so give a length when you compare inversions of different curves) |
 | that there is a sharp boundary | a jump in the start model there; it stays, as only the change is smooth |
 | that P velocity and density are known, or the ground is under water | `vp_rule="fixed"` |
 

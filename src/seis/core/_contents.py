@@ -109,21 +109,22 @@ def warn_between(joined, dim: str) -> None:
             continue
         time = patch.get_coord("time")
         if time.dtype.kind == "M" and (grid := time._raw.grid):
-            start, num, den, *_ = grid
-            found.append((start, num / den, patch))
+            start, num, den, _, phase = grid
+            found.append((start, num / den, phase / den, patch))
     found.sort(key=lambda of: of[0])
     together: list[list] = []
-    for start, step, patch in found:
+    for start, step, *rest in found:
         if not together or start - together[-1][0][0] >= step:
             together.append([])
-        together[-1].append((start, step, patch))
+        together[-1].append((start, step, *rest))
     off: dict[str, float] = {}
     for near in together:
-        first, interval, _ = max(near, key=lambda of: of[2].shape[of[2].get_axis(dim)])
-        for start, step, patch in near:
+        most = max(near, key=lambda of: of[-1].shape[of[-1].get_axis(dim)])
+        first, interval, fraction, _ = most
+        for start, step, part, patch in near:
             late = start - first
             late -= round(late / interval) * interval
-            if late or step != interval:
+            if late or step != interval or part != fraction:
                 for label in np.asarray(patch.get_array(dim)).tolist():
                     off[label] = max(off.get(label, 0.0), late / 1e9, key=abs)
     _warn.warn_events(

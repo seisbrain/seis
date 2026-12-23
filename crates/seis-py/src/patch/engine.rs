@@ -355,6 +355,26 @@ pub(super) fn relabelled(
     with_coords(patch, each_named(patch, of)?)
 }
 
+/// The patch with the steps of its grids in lowest terms, and the same
+/// labels: the engine takes two grids for different that start at other
+/// fractions of a nanosecond, also where no label shows it.
+pub(super) fn in_lowest_terms(patch: Patch) -> Result<Patch> {
+    let shared = |grid: &ExactGrid| grid.den / grid.step_ticks().den;
+    let reducible = |c: Coordinate<'_>| exact_grid(c.coord()).is_some_and(|g| shared(&g) > 1);
+    if !patch.coordinates().any(reducible) {
+        return Ok(patch);
+    }
+    relabelled(&patch, |c| {
+        let (Some(held), Some(grid)) = (c.coord().numeric(), exact_grid(c.coord())) else {
+            return Ok(c.coord().clone());
+        };
+        let (step, phase) = (grid.step_ticks(), grid.phase / shared(&grid));
+        let grid = ExactGrid::new(grid.origin, step.num, step.den, grid.count, 0, phase)?;
+        let coord = held.with_runs(vec![Run::Exact(grid)], None)?;
+        Ok(Coord::Numeric(Arc::new(coord)))
+    })
+}
+
 /// The patch with these times, each a coordinate of one label on no
 /// dimension, in place of its own of the same name.
 pub(super) fn dated<const N: usize>(patch: &Patch, times: [(&str, Num); N]) -> Result<Patch> {

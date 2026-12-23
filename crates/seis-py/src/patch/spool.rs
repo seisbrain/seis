@@ -392,6 +392,8 @@ impl PySpool {
         }
         let join = || {
             let patches = engine::of_one_rate(self.patches()?).map_err(raised)?;
+            let patches = patches.into_iter().map(engine::in_lowest_terms);
+            let patches: Vec<_> = patches.collect::<Result<_, _>>().map_err(raised)?;
             let spool = Spool::new(patches).and_then(|spool| spool.concatenate(dim, &how));
             Ok(self.made(&spool.map_err(raised)?))
         };

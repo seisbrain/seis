@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import pickle
+import warnings
 from fractions import Fraction
 
 import numpy as np
@@ -586,6 +587,31 @@ class TestConcatenate:
             pieces = [p.data if axis else p.get_array(name) for p in parts]
             got = whole.data if axis else whole.get_array(name)
             np.testing.assert_array_equal(got, np.concatenate(pieces, axis=axis))
+
+    @pytest.mark.parametrize(("rate", "patches"), [(100.0, 1), (30.0, 2)])
+    def test_steps_in_other_terms(self, rate, patches):
+        """The times that ObsPy's start and rate give are those of a grid with
+        the same labels; at 30 Hz they are a nanosecond apart, which is told."""
+        stats = {"station": "A", "channel": "HHZ", "sampling_rate": rate}
+        stats["starttime"] = obspy.UTCDateTime(2024, 1, 1)
+        a = seis.spool(obspy.Stream([obspy.Trace(np.ones(300), stats)]))[0]
+        b = seis.Patch.from_timeseries(
+            np.zeros(300), start="2024-01-01", step=1 / rate, channel=["XX.B..HHZ"]
+        )
+        times = [patch.get_coord("time") for patch in (a, b)]
+        assert times[0]._raw.grid != times[1]._raw.grid
+        assert (times[0] == times[1]) == (patches == 1)
+        with warnings.catch_warnings(record=True) as said:
+            warnings.simplefilter("always")
+            out = seis.Spool([a, b]).concatenate(seed_id=None)
+        assert len(out) == patches and len(said) == patches - 1
+        if patches == 1:
+            assert out[0].get_coord("time") == times[0]
+            np.testing.assert_array_equal(
+                out[0].data, np.repeat([1.0, 0.0], 300).reshape(2, 300)
+            )
+        else:
+            assert "XX.B..HHZ" in str(said[0].message)
 
     def test_channels_between_the_samples_of_others(self):
         """Get patches of their own, and are told once with how far they are

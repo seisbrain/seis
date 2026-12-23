@@ -46,8 +46,8 @@ use crate::error::{Result, SourceError};
 /// the catalog layer's, which sets the windows.
 pub const WINDOW_LENGTH: f64 = 5.0;
 /// Default time of the signal window before the pick (s), SourceSpec's
-/// ``signal_pre_time``.
-pub const SIGNAL_PRE_TIME: f64 = 1.0;
+/// ``pre``.
+pub const PRE: f64 = 1.0;
 /// Default start of the noise window before the P pick (s), SourceSpec's
 /// ``noise_pre_time``.
 pub const NOISE_PRE_TIME: f64 = 6.0;
@@ -139,7 +139,7 @@ impl SpectraParams {
                 self.taper_halfwidth
             )));
         }
-        positive("smooth_width", self.smooth_width)?;
+        positive("spectral_smooth_width_decades", self.smooth_width)?;
         positive("freqmin", self.freq_min)?;
         positive("freqmax", self.freq_max)?;
         if self.freq_max <= self.freq_min {
@@ -152,7 +152,7 @@ impl SpectraParams {
         if n > MAX_FREQUENCIES {
             return Err(SourceError::invalid(format!(
                 "the frequency grid would have {n} frequencies, more than {MAX_FREQUENCIES}; \
-                 widen smooth_width or narrow the band"
+                 widen spectral_smooth_width_decades or narrow the band"
             )));
         }
         Ok(())

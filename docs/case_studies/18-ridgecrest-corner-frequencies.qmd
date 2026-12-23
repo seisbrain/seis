@@ -13,7 +13,8 @@ This case study was conducted by an AI agent, and its results have not been revi
 ```{=html}
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/18-ridgecrest-corner-frequencies/">
 <p class="seis-study-summary">P and S source spectra fitted with seis for the two co-located aftershocks of the SCEC/USGS stress-drop validation study, compared with the ranges of Shearer et al. (2024) and with a first-pass SourceSpec 1.8 run on the same records.</p>
-<p class="seis-study-meta">Ridgecrest, California, USA · magnitudes and spectra, SourceSpec · seis 0.1.0 (12fec0c), run 2026-12-19 · <a href="https://seisbrain.github.io/seis_studies/studies/18-ridgecrest-corner-frequencies/">View on its own</a></p>
+<p><span class="seis-study-programs"><a href="../user-guide/inventory.html">Process · Responses</a> <a href="../user-guide/source.html">Measure · Source</a></span></p>
+<p class="seis-study-meta">Ridgecrest, California, USA · seis 0.0.1 (a7a8943), run 2026-12-23 · <a href="https://seisbrain.github.io/seis_studies/studies/18-ridgecrest-corner-frequencies/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/18-ridgecrest-corner-frequencies/" title="Ridgecrest: corner frequencies"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>

@@ -17,13 +17,13 @@ from real_helpers import (
     arrays,
     associate,
     constant_table,
+    named_stations,
     pick_table,
     picks,
-    station_table,
     stations,
 )
 from seis._seis import real as _real
-from shared import Unreadable, layers_dataset, make_synthetic, node_grid
+from shared import Unreadable, layers_dataset, make_synthetic, node_grid, station_table
 
 import seis.associate.real as real
 from seis import core, taup
@@ -216,7 +216,7 @@ class TestAssociate:
         """Only the stations with picks count, for the extent of the network and
         the mean latitude."""
         ds, pk = synthetic
-        st = core.station_table(ds.inventory)
+        st = station_table(ds.inventory)
         far = st.iloc[:1].assign(station="FAR", latitude=st["latitude"].max() + 1.0)
         want = real.associate(pk, st, V, **WIDE)
         got = real.associate(pk, pd.concat([st, far], ignore_index=True), V, **WIDE)
@@ -231,7 +231,7 @@ class TestAssociate:
         a = a[a["origin_id"] == origin["resource_id"]].merge(
             ev.picks, left_on="pick_id", right_on="resource_id"
         )
-        st = core.station_table(ds.inventory).set_index("station").loc[a["station"]]
+        st = station_table(ds.inventory).set_index("station").loc[a["station"]]
         d, _, _ = gps2dist_azimuth(
             origin["latitude"],
             origin["longitude"],
@@ -275,7 +275,7 @@ class TestVelocityModels:
                 [real_core._vertical_slowness(t[t["phase"] == p]) for p in "PS"]
             )
         )
-        st = core.station_table(ds.inventory)
+        st = station_table(ds.inventory)
         st = st.assign(id=st["network"] + "." + st["station"])
         day = pk["time"].min().floor("D")
         by_hand = pd.DataFrame(
@@ -348,7 +348,7 @@ class TestVelocityModels:
     @pytest.mark.parametrize("far", [None, 300e3, np.inf])
     def test_the_order_of_the_stations_changes_nothing(self, layered, far):
         ds, pk = layered
-        st = core.station_table(ds.inventory)
+        st = station_table(ds.inventory)
         options = WIDE | {"max_station_distance": far, "settings": {"rweig": 0.95}}
         want = real.associate(pk, st, LAYERS, **options)
         for order in (st.iloc[::-1], st.sort_values("longitude")):
@@ -359,7 +359,7 @@ class TestVelocityModels:
         """90 km from a network of 5 km: the table reaches both."""
         size = {"station_radius": 5e3, "event_radius": 2e3}
         ds = make_synthetic(n_events=4, n_stations=12, model=LAYERS, **size)
-        st = core.station_table(ds.inventory).assign(elevation=0.0)
+        st = station_table(ds.inventory).assign(elevation=0.0)
         centre = {"latref0": st["latitude"].mean(), "lonref0": st["longitude"].mean()}
         away = st.assign(longitude=st["longitude"] + 1.0)
         times = taup.travel_times(ds.catalog, away, LAYERS)
@@ -555,7 +555,7 @@ class TestLegacy:
         st, pk = table_case
         late = pk["time"] > pk["time"].median()
         moved = pk.assign(time=pk["time"].where(~late, pk["time"] + 32 * 86_400.0))
-        given = pick_table(moved), station_table(st), V
+        given = pick_table(moved), named_stations(st), V
         assert len(real.associate(*given, **WIDE).events) == 6
         with pytest.warns(PickSkippedWarning, match="2,700,000 s"):
             ev = real.legacy.associate(*given, **WIDE)
@@ -584,7 +584,7 @@ def test_the_grid_of_a_search_is_what_the_table_covers(monkeypatch, layered):
         kwargs, table = made.pop()
         assert kwargs["grid_spacing"] == spacing
         assert table["depth"].max() >= options.get("max_depth", 20e3)
-        st = core.station_table(ds.inventory)
+        st = station_table(ds.inventory)
         apart = [
             gps2dist_azimuth(a.latitude, a.longitude, st["latitude"], st["longitude"])[
                 0

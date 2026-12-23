@@ -68,16 +68,13 @@ def test_unknown_names_raise_attribute_errors(module):
 
 #: Implementation names that left the public namespaces (finding 31).
 PRIVATE = {
-    "seis.core": ["pick_table"],
+    "seis.core": ["pick_table", "station_table", "to_obspy"],
     "seis.core.select": ["event_picks", "phase_kind_codes"],
     "seis.core.grid": ["nll_arrays"],
     "seis.inventory": ["compile_responses", "warn_diagnostics"],
     "seis.locate.growclust": ["origin_rows"],
     # the seis.io sweep and the program io modules (finding 30)
-    "seis.io": ["hash"],
-    "seis.io.table": ["REQUIRED", "to_kind", "from_kind", "FORMATS"],
-    "seis.io.grid": ["header_path", "FORMATS"],
-    "seis.io.stationxml": ["read_stations", "inventory_of", "write_inventory"],
+    "seis.io": ["hash", "table", "grid", "stationxml", "KINDS"],
     "seis.locate.growclust.io": ["velocity_model_of"],
     "seis.locate.hypodd.io": ["EVENT_FLOATS", "RELOC_COLUMNS", "velocity_model_of"],
     "seis.locate.hypoinverse": ["read_dataset", "read_archive", "write_archive"],

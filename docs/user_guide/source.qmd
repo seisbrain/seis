@@ -69,7 +69,7 @@ ax.set_title("Mw 2.5 (blue) and 3.5 (orange); noise dotted")
 plt.show()
 ```
 
-Fit each combined spectrum. The velocity model gives the S velocity at the source and below each station; the density is 2500 kg/m³ unless given:
+Fit each combined spectrum. The velocity model gives the velocities at the source and below each station, and the density too if it has a column `density`. Otherwise it is 2500 kg/m³, or `density=`:
 
 ```{python}
 fits = source.fit_spectra(data.catalog, data.inventory, data.model, spec)
@@ -80,17 +80,26 @@ Average the stations:
 
 ```{python}
 params = source.source_parameters(fits)
-params[["event_id", "mw", "mw_lower", "fc", "t_star", "stress_drop", "energy", "me"]]
+params[["event_id", "mw", "mw_lower_uncertainty", "fc", "t_star", "stress_drop", "energy", "me"]]
 ```
 
-`<name>_lower` and `<name>_upper` are the spread between the stations, not the error of the mean. They are NaN for an event with one station, and don't hold errors common to all stations: velocities 10 % off move Mw by 0.09.
+`<name>_lower_uncertainty` and `<name>_upper_uncertainty` are distances from the value: the spread between the stations, not the error of the mean. They are NaN for an event with one station, and don't hold errors common to all stations, so they can be far too small: 0.0002 for the Mw of made-up records with little noise.
 
-Outliers are left out parameter by parameter, so a fit can count in the Mw average and not in the fc average. `averaged_fits` marks the fits of each average (`<name>_used`); count them by station, channel or phase:
+**What to publish** is the larger of this spread and the common errors. Velocities 10 % off move Mw by 0.09, and the stress drop hardly. Attenuation 10 % off moves fc and the stress drop, the more the nearer fc is to the top of the band (made-up events with t\* = 0.03 s, spectra up to 30 Hz):
+
+| fc | fc moves by | Stress drop by |
+|---|---|---|
+| 3 Hz | 8 to 9 % | −19 to +24 % |
+| 10 Hz | 10 to 12 % | −28 to +43 % |
+| 20 Hz | 15 to 22 % | −40 to +84 % |
+
+Outliers are left out parameter by parameter, so a fit can count in the Mw average and not in the fc average. `<name>_count` is the number of fits in each average, and `n_stations`, `mw_stations`, `energy_stations` and `me_stations` that of the distinct stations:
 
 ```{python}
-used = source.averaged_fits(fits)
-used.groupby("event_id")[["mw_used", "fc_used", "stress_drop_used"]].sum()
+params.filter(regex=r"^event_id$|^n_stations$|_count$|_stations$")
 ```
+
+To choose the fits yourself, leave out rows of the table before you average: `source.source_parameters(fits[fits.snr >= 5])`. A table that you wrote to CSV needs `pd.read_csv(path, dtype={"location": str})`, or a location code of 00 comes back as 0.
 
 Write the averages into the catalog as `Mw` and `Me` magnitudes, with a station magnitude per fit and its weight in the average. To leave out events, leave out their fits:
 
@@ -107,11 +116,11 @@ print(f"{station_mag.waveform_id.station_code}: Mw {station_mag.mag:.2f}, weight
 cat.magnitudes[["event_id", "magnitude_type", "mag"]].round(2)
 ```
 
-Options (windows, frequency band, fc and t* bounds, density, spreading, radius constant) are in the API reference of [`spectra`](../reference/source.spectra.qmd) and [`fit_spectra`](../reference/source.fit_spectra.qmd).
+The options (windows, frequency band, limits of fc and t*, radiation pattern, radius constant) are in the API reference of [`spectra`](../reference/source.spectra.qmd) and [`fit_spectra`](../reference/source.fit_spectra.qmd), and the rarely used parameters [below](#settings).
 
 ## Check the fits {#quality-control}
 
-`status` says whether a fit is usable (`source.STATUS`); fits with status 3 (fc within 10% of `fc_min`) or 4 (fc at `fc_max`) are left out of the averages. Worth flagging as well: `t_star_at_bound`, the band where the signal-to-noise weight is above 0.2 and the weight at fc, `snr`, `n_frequencies` and `energy_status` (`source.ENERGY_STATUS`):
+Only fits with a `status` of 0 count in the averages. `source.STATUS` says what the others mean: 3 is an fc within 10 % of its lower bound, and 4 one at its upper bound; a `FitFailedWarning` names them. Worth a look as well are the band where the signal-to-noise weight is above 0.2, the weight at fc, `snr`, `n_frequencies` and `energy_status` (`source.ENERGY_STATUS`):
 
 ```{python}
 keys = ["event_id", "network", "station", "location", "channel"]
@@ -123,19 +132,18 @@ band = pd.DataFrame({k: combined.get_array(k).to_pylist() for k in keys}).assign
     band_high=np.nanmax(fitted, axis=1),
     weight=list(weight),
 )
-qc = fits[[*keys, "status", "energy_status", "snr", "n_frequencies", "fc", "t_star", "t_star_at_bound"]]
+qc = fits[[*keys, "status", "energy_status", "snr", "n_frequencies", "fc", "t_star"]]
 qc = qc.merge(band, on=keys, how="left")
 log_f = np.log10(frequency)
 qc["fc_weight"] = [
     np.interp(np.log10(fc), log_f, w) for fc, w in zip(qc.fc, qc.pop("weight"))
 ]
-qc["fc_at_bound"] = qc.status.isin([3, 4])
 qc.drop(columns=["network", "location", "channel"]).round(3).head()
 ```
 
 The band can have gaps, so a corner between its ends is not necessarily well recorded.
 
-**t\* at a bound.** `t_star_at_bound` marks fits whose t\* is at `t_star_min` or `t_star_max`: the spectrum asks for less (or more) attenuation than that, and fc and the stress drop make up for it. They count in the averages. In 1,002 earthquakes near [Trona, California](../case-studies/trona-california.qmd), all were at the lower bound, and they went with the station: under 1 % of the fits at some, 62 to 79 % at others. A station where it always happens points at its site or its response; with an `snr` below about 3 it can be noise. `source.source_parameters(fits[~fits.t_star_at_bound])` leaves such fits out. Near Trona that cost 29 % of the fits, and the averages scattered more about their trend with magnitude: by 0.157 instead of 0.076 in log10 of fc, and by 0.343 instead of 0.205 in log10 of the stress drop.
+**t\* at a bound.** Where the spectrum asks for less (or more) attenuation than the limits of `t_star=` allow, `fits["t_star"]` equals the limit, and fc and the stress drop make up for it. Such a fit counts in the averages, as in SourceSpec. A station where it always happens points at its site or its response; with an `snr` below about 3 it can be noise. Leaving these fits out can make it worse. In 1,002 earthquakes near [Trona, California](../case-studies/trona-california.qmd), 29 % of the fits had t\* at the lower limit, under 1 % at some stations and 62 to 79 % at others. Without them the averages scattered more about their trend with magnitude: by 0.157 instead of 0.076 in log10 of fc, and by 0.343 instead of 0.205 in log10 of the stress drop.
 
 **Noise lowers the stress drop**, and the intervals don't show it, as it does so at every station: it adds to the spectrum above the corner. Averages of 20 made-up events of Mw 3 with fc = 8 Hz and t\* = 0.02 s, at eight stations with white noise:
 
@@ -146,39 +154,33 @@ The band can have gaps, so a corner between its ends is not necessarily well rec
 | 4 | 0.68 | 3 |
 | 3 | 0.52 | 1 |
 
-A higher corner frequency suffers more. Trust corner frequencies of fits with an `snr` above about 10; the column `snr` of `source_parameters` is the median of an event's fits, so keep `params[params.snr >= 5]`. The windows matter too: `window_length` (5 s by default) should be several times 1/fc.
+A higher corner frequency suffers more. Trust corner frequencies of fits with an `snr` above about 10; the column `fc_snr` of `source_parameters` is the median of the fits that count for fc, so keep `params[params.fc_snr >= 5]` for fc, radius and stress drop. Don't use it for Mw, which noise hardly changes: in one test it threw away 52 good values to catch 3 bad ones. The windows matter too: `window_length` (5 s by default) should be several times 1/fc.
 
-**Small events: the fc–t\* trade-off.** When fc is near or above the top of the band, the corner and the attenuation both steepen the fall-off, so a lower fc with a lower t\*, or a higher fc with a higher t\*, fit about equally well. Many fits with fc at `fc_max` (status 4), and stress drops that change systematically with magnitude, are this trade-off, not the source. Fix t\* with equal bounds, from a regional Q (t\* = travel time / Q) or from the larger events' fits, and compare fc and the misfit with the free fit; equal `fc_min` and `fc_max` fix fc the same way. A fixed parameter has no uncertainty and is never at a bound, and a wrong one is not seen: for an event with fc = 8 Hz and t\* = 0.02 s, half the true t\* gave 0.4 times the stress drop, and twice the true one 14 times. The bounds hold for every spectrum of the call, so this example fixes one t\* from the median travel time, a test of how fc depends on t\*; a constant Q, with t\* growing with each path's travel time, takes one call per group of similar travel times:
+**Small events: the fc–t\* trade-off.** When fc is near or above the top of the band, the corner and the attenuation both steepen the fall-off, so a lower fc with a lower t\*, or a higher fc with a higher t\*, fit about equally well. Many fits with fc at its upper bound (status 4), and stress drops that change systematically with magnitude, are this trade-off, not the source. Fix t\* with two equal limits, from a regional Q (t\* = travel time / Q) or from the larger events' fits, and compare fc and the misfit with the free fit; `fc=(f, f)` fixes fc the same way. A fixed parameter has no uncertainty and is never at a bound, and a wrong one is not seen: for an event with fc = 8 Hz and t\* = 0.02 s, half the true t\* gave 0.4 times the stress drop, and twice the true one 14 times. The bounds hold for every spectrum of the call, so this example fixes one t\* from the median travel time, a test of how fc depends on t\*; a constant Q, with t\* growing with each path's travel time, takes one call per group of similar travel times:
 
 ```{python}
 q = 600.0  # a regional S-wave Q (assumed)
 t_fixed = float(fits.travel_time.median() / q)
 fixed = source.fit_spectra(
-    data.catalog, data.inventory, data.model, spec, t_star_min=t_fixed, t_star_max=t_fixed
+    data.catalog, data.inventory, data.model, spec, t_star=(t_fixed, t_fixed)
 )
 pd.DataFrame({"fc_free": fits.fc, "fc_fixed": fixed.fc, "misfit_free": fits.misfit, "misfit_fixed": fixed.misfit}).round(3).head()
 ```
 
-The event table counts the contributors to each average: `<name>_count` (fits) and `n_stations`, `mw_stations`, `energy_stations`, `me_stations` (distinct stations):
-
-```{python}
-params.filter(regex=r"^event_id$|^n_stations$|_count$|_stations$")
-```
-
-**Missing energy.** A fit with status 0 can have no radiated energy: `energy`, `me` and `apparent_stress` are NaN, `fit_spectra` names it in one `FitFailedWarning`, and `energy_status` says why:
+**Missing energy.** A fit with status 0 can have no radiated energy: `energy`, `me` and `apparent_stress` are NaN, and `energy_status` says why:
 
 | `energy_status` | Cause |
 |---|---|
-| 2 | fewer than two fitted frequencies with a finite noise spectrum in the energy band |
+| 2 | fewer than two fitted frequencies with a finite noise spectrum |
 | 3 | the noise window's energy is at least the signal's (noisy records, or other arrivals in the noise window) |
 | 4 | the integrals overflow |
 | 5 | the [spectral shape](#spectral-shape) has no finite energy (`n` at or near 1.5 or below) or a corner too gradual to evaluate |
 
-Its Mw, fc and stress drop still count, so `energy_count` can be lower than `mw_count`. Lowering `energy_freqmax` to where the signal clearly exceeds the noise often gives an energy, but the finite-bandwidth correction then restores more of it.
+Its Mw, fc and stress drop still count, so `energy_count` can be lower than `mw_count`.
 
 ## Spectral shape {#spectral-shape}
 
-`fit_spectra` fits Brune's spectrum unless told otherwise. Two keywords set the shape of the source spectrum, held fixed during the fit:
+`fit_spectra` fits Brune's spectrum unless told otherwise. Two options set the shape of the source spectrum, held fixed during the fit:
 
 $$
 M_0(f) = \frac{M_0}{\left[ 1 + (f/f_c)^{\gamma n} \right]^{1/\gamma}},
@@ -186,7 +188,7 @@ $$
 
 with $M_0(f)$ the source's moment spectrum and $M_0$ its plateau, the seismic moment (both N·m), $f_c$ the corner frequency (Hz), $n$ (`n=`) the fall-off above the corner and $\gamma$ (`gamma=`) the sharpness of the corner:
 
-| Keywords | Shape |
+| Options | Shape |
 |---|---|
 | none (`n=2.0, gamma=1.0`) | Brune, as SourceSpec |
 | `gamma=2.0` | Boatwright: same f⁻² fall-off, sharper corner |
@@ -209,7 +211,7 @@ ax.legend()
 plt.show()
 ```
 
-To choose, fit the candidates and compare their misfits. The example's records are Brune pulses, so the default fits best; the other shapes also move fc and t* and put fits at a bound of either, with `n=3` all of them. `fit_spectra` reports those at a bound of fc in a `FitFailedWarning`:
+To choose, fit the candidates and compare their misfits. The example's records are Brune pulses, so the default fits best; the other shapes also move fc and t* and put fits at a bound of either, with `n=3` all of them:
 
 ```{python}
 import warnings
@@ -223,7 +225,7 @@ for label, kw in [("Brune", {}), ("Boatwright", {"gamma": 2.0}), ("n=3", {"n": 3
         shaped = source.fit_spectra(data.catalog, data.inventory, data.model, spec, **kw)
     rows.append({"shape": label, "misfit": shaped.misfit.median(), "fits": len(shaped),
                  "fc_at_bound": int(shaped.status.isin([3, 4]).sum()),
-                 "t_star_at_bound": int(shaped.t_star_at_bound.sum())})
+                 "t_star_at_bound": int(shaped.t_star.isin([0.001, 0.25]).sum())})
 pd.DataFrame(rows).round(4)
 ```
 
@@ -244,9 +246,9 @@ ML comes out 0.3 to 0.4 above Mw (2.5 and 3.5) here: ML and Mw are different sca
 
 **Noise has a magnitude too**, so a channel whose peak is less than `min_snr` (2) times that of the noise before P is left out with a `MissingWaveformWarning`. An event with three of eight stations of noise only got an ML of 1.55 ± 2.36 without this check, and 3.40 ± 0.03 with it (3.41 without noise). A record needs at least 3 s before the P pick for it; one that starts later is not checked, and has no `snr`.
 
-**An ML of one or two stations carries their sites.** Weak events are left with the stations that read high, and come out too large ([an example](../about/source.qmd#ml-of-few-stations)). Where magnitudes are compared or counted, leave out all with so few: `ml[ml.station_count >= 3]`.
+**An ML of one or two stations carries their sites.** Weak events are left with the stations that read high, so the ML of the smallest events comes out some tenths too high ([an example](../about/source.qmd#ml-of-few-stations)). Where magnitudes are compared or counted, leave out all with so few: `ml[ml.station_count >= 3]`.
 
-**A station without an S pick is measured from its P pick.** Make `ml_window_length` (15 s) several seconds longer than S − P (about 1 s for every 8 km) plus `signal_pre_time` (1 s), so that it holds the S wave, or its ML is that of the P wave.
+**A station without an S pick is measured from its P pick.** Make `window_length` (15 s) several seconds longer than S − P (about 1 s for every 8 km) plus `pre` (1 s), so that it holds the S wave, or its ML is that of the P wave.
 
 | `distance_correction=` | Curve |
 |---|---|
@@ -277,11 +279,13 @@ table = source.clipped_traces([*saturated, *data.waveforms.select(station="S00[1
 table[table.clipped][["station", "channel", "starttime", "flat_samples"]]
 ```
 
-The column `patch` says which patch of the spool a row is of.
+The column `patch` says which patch of the spool a row is of. `flat_samples` is the number of samples at the largest value of the channel or at the smallest, whichever is more.
+
+**Where a channel clips once, look at all its rows** with `flat_samples` above 1: short peaks reach full scale with a few samples only. In one test two records with 3 and 7 such samples were not marked, and gave an fc of 5.8 and 2.6 Hz where the other stations had 9.8 and 7.9.
 
 **Clipping with noise on top** (analog telemetry), or a channel stuck near full scale, is not found without `full_scale`: give a value a little below the level where the records flatten, such as `full_scale=8.0e6` for a 24-bit digitizer (8,388,608 counts).
 
-`spectra` and `wood_anderson` don't look for clipping, because removing the response hides it: run `clipped_traces` on the raw counts and leave out what it marks, before you remove the response, as in [Real data](#real-data).
+`spectra` and `wood_anderson` don't look for clipping, because removing the response hides it: run `clipped_traces` on the raw counts and leave out what it marks, before you remove the response, as in [Real data](#real-data). Leave out the whole instrument, not only the channel: `spectra` combines the components that are there, and one left with its vertical only gave an Mw of 0.36 for 3.0.
 
 ## Real data
 
@@ -316,9 +320,12 @@ single = seis.Spool(
     patch.select(seed_id=(k, k + 1), samples=True) for patch in raw for k in range(len(patch.data))
 )
 table = source.clipped_traces(single)  # so a row for each patch
-good = seis.Spool(patch for patch, bad in zip(single, table.clipped, strict=True) if not bad)
+# All channels of an instrument with a clipped one. (Of several events, group by the event too.)
+instrument = [table.network, table.station, table.location, table.channel.str[:-1]]
+clipped = table.clipped.groupby(instrument).transform("any")
+good = seis.Spool(patch for patch, bad in zip(single, clipped, strict=True) if not bad)
 
-vel = good.remove_response(inv, output="VEL", pre_filt=(0.15, 0.3, 16, 19), water_level=60)
+vel = good.remove_response(inv, output="VEL", pre_filt=(0.15, 0.3, 16, 19), water_level=None)
 wa = source.wood_anderson(vel)
 source.peak_ground_motion(wa)[["station", "channel", "peak"]]
 ```
@@ -328,7 +335,7 @@ source.peak_ground_motion(wa)[["station", "channel", "peak"]]
 **Spectra need records of their own.** These corners suit magnitudes and peaks, but `spectra` reads 0.5 to 30 Hz, and a fit takes what `pre_filt` cut above 16 Hz for the source: corner frequencies of 3 to 8 Hz came out as 18 to 26 Hz, and stress drops 18 to 700 times too large. Remove the response with corners outside the band:
 
 ```{python}
-broad = good.remove_response(inv, output="VEL", pre_filt=(0.15, 0.3, 40, 45), water_level=60)
+broad = good.remove_response(inv, output="VEL", pre_filt=(0.15, 0.3, 40, 45), water_level=None)
 # spec = source.spectra(catalog, broad)
 ```
 
@@ -344,13 +351,13 @@ print(pgv.head(3))
 source.horizontal_peaks(data.waveforms).head(3)
 ```
 
-For PGA, convert first: `acc = good.remove_response(inv, output="ACC")`. (`vel.differentiate("time")` weakens high frequencies: the PGA of a local event at 100 Hz comes out 13 to 25 % low.)
+For PGA, convert first, without a water level: `acc = good.remove_response(inv, output="ACC", pre_filt=(0.15, 0.3, 40, 45), water_level=None)`. The default of 60 dB [weakens high frequencies](inventory.qmd#remove-the-instrument-response): in eight made-up earthquakes of Mw 1.8 to 4.0, recorded by 120 s sensors, the PGA came out 7 to 27 % low. `vel.differentiate("time")` weakens them too, by 13 to 25 % at 100 Hz.
 
 ## Patches, spools and files
 
 Every function of this page that takes waveforms takes a `seis.Patch`, a `seis.Spool` ([Work with patches](patch.qmd)), the path of a file or an ObsPy stream, with the same values for the same records. `wood_anderson` gives a patch for a patch and a spool for the rest.
 
-A patch that states its units (the attr `data_units`) must have those the function reads: `spectra` and `wood_anderson` refuse `m/s^2` without `motion="acceleration"`, and `local_magnitudes` anything but metres. Without stated units, as in ObsPy traces and most files, the samples are taken as they are.
+A patch that states its units (the attr `data_units`) must have those the function reads: `spectra` and `wood_anderson` refuse `m/s^2` without `quantity="acceleration"`, and `local_magnitudes` anything but metres. Without stated units, as in ObsPy traces and most files, the samples are taken as they are.
 
 The rows of `peak_ground_motion` and `clipped_traces` follow the patches of a file, which can be in another order than ObsPy's traces; their column `patch` is the place of each row's patch in the spool.
 
@@ -359,12 +366,34 @@ The rows of `peak_ground_motion` and `clipped_traces` follow the patches of a fi
 | SourceSpec | seis |
 |---|---|
 | stress drop and apparent stress in MPa | Pa |
-| fc bounds widened to the starting fc | `fc_min` and `fc_max` hold |
+| fc bounds widened to the starting fc | the limits of `fc=` hold |
+| a P and an S coefficient of the radiation pattern | `radiation`, that of the phase fitted |
 | each spectrum on its own log frequency grid | one grid from `freqmin` for every spectrum, so fits near the band edges can differ |
 | a P window can end before P when S follows closely | a P window ends at the S pick |
 | ML window from an envelope trigger, Bakun & Joyner by default | from the S pick (else P), Hutton & Boore by default |
 
 The full list, the formulas and the comparisons are in [About source parameters](../about/source.qmd).
+
+## Settings {#settings}
+
+The parameters of `settings=` with SourceSpec's names and their defaults, `seis.source.SETTINGS`, lengths in m and times in s. Give only those you change: a wrong name is an error, and so is one of the two numbers of the geometric spreading with the model that doesn't use it.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `noise_pre_time` | 6 | Start of the noise window (s before the P pick). It is as long as that of the signal and ends no later than the P window starts, so a value below the length of the window plus `pre` changes nothing. Without a P pick it ends at the origin time. |
+| `taper_halfwidth` | 0.05 | Part of each window that is tapered at each end. |
+| `spectral_smooth_width_decades` | 0.2 | Width of the smoothing (decades of frequency); the frequencies are a fifth of it apart. |
+
+: `spectra` {tbl-colwidths="[32,14,54]"}
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `geom_spread_model` | r_power_n | Geometric spreading: `"r_power_n"` is $R^n$, with R the hypocentral distance; `"boatwright"` that of Boatwright and others (2002). |
+| `geom_spread_n_exponent` | 1 | n of `"r_power_n"`. |
+| `geom_spread_cutoff_distance` | 50000 | Distance (m) up to which `"boatwright"` is that of body waves. |
+| `weighting` | noise | `"noise"` takes the weights of the spectra, `"no_weight"` the same for all frequencies. |
+
+: `fit_spectra` {tbl-colwidths="[32,14,54]"}
 
 ## References
 

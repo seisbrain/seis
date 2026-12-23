@@ -320,7 +320,7 @@ class TestAssociate:
         picks = picks[picks["phase_hint"].isin(list(phases))]
         out = octo.associate(picks, dataset.inventory, dataset.model)
         assert isinstance(out, T.EventTables)
-        cat = T.to_obspy(out)
+        cat = T.to_catalog(out)
         assert len(cat) == len(dataset.truth)
         true_ids = set(T.to_tables(dataset.catalog).picks["resource_id"])
         for event in cat:
@@ -343,7 +343,9 @@ class TestAssociate:
 
         out = octo.associate(_unassociated(dataset), dataset.inventory, dataset.model)
         for program in (hypo, nll):
-            located = T.to_obspy(program.locate(out, dataset.inventory, dataset.model))
+            located = T.to_catalog(
+                program.locate(out, dataset.inventory, dataset.model)
+            )
             assert len(located) == len(dataset.truth)
             for event in located:
                 o = event.preferred_origin()

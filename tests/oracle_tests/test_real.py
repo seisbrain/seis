@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from real_helpers import VP, VS, picks, station_table, stations
+from real_helpers import VP, VS, named_stations, picks, stations
 from scipy.interpolate import RegularGridInterpolator
 from shared import env_flag, node_grid, requires_reference
 
@@ -290,7 +290,7 @@ def test_api_legacy_matches_real(tmp_path):
     back = rio.read_picks(tmp_path / "picks", st, date="2016-10-14")
     origins = real.legacy.associate(
         back,
-        station_table(st),
+        named_stations(st),
         (VP, VS),
         search_radius=0.15 * 111_190.0,
         horizontal_spacing=0.02 * 111_190.0,

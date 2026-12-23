@@ -7,7 +7,7 @@ title: "Key concepts"
 - **Results:** no function changes its input, and an ObsPy catalog that seis returns is yours to change; [Results](#results).
 - **Three layers:** `<verb>` takes catalogs or event tables, `<verb>_tables` DataFrames, `<verb>_arrays` numpy arrays; [Events and picks](#events-and-picks).
 - **Imports:** one short alias per module, the same in every example; [Import aliases](#import-aliases).
-- **Files:** `seis.io` reads and writes data files; waveforms with `seis.spool`, inventories with `seis.read_inventory`; [Files and formats](io.qmd).
+- **Files:** `seis.io` reads and writes data files; waveforms with `seis.spool`, inventories with `seis.read_inventory`; [Files and formats](io.qmd). To save a catalog, picks or waveforms: [three lines](io.qmd#save).
 :::
 
 What every program takes and returns, in which units. The location, relocation and focal-mechanism programs take events, then stations:
@@ -27,6 +27,7 @@ What every program takes and returns, in which units. The location, relocation a
 ## Events and picks
 
 - **In:** an ObsPy `Catalog` or `Event` [@beyreuther2010], a pydantic catalog (`core.to_pydantic`'s, or [obsplus](https://niosh-mining.github.io/obsplus/)'s), or [event tables](#event-tables).
+- **From a CSV file:** `{"events": pd.read_csv("events.csv", dtype={"event_id": str})}` is a catalog too, with the columns `event_id`, `time` (UTC), `latitude`, `longitude`, `depth` and `magnitude`; its picks are a second table, `"picks"`, read with `dtype=str, na_filter=False` so that [codes stay what they are](io.qmd#save) ([an example](velocity_model.qmd#find-a-model)). Depths are in m, positive down: a table in km goes through without a word, so multiply it by 1000 first.
 - **Out:** the same kind (event tables for Octo's pick-table input); `core.to_catalog`, `core.to_pydantic` and `core.to_tables` convert between kinds. Convert the input rather than the result to get tables of a pydantic catalog: pydantic times hold microseconds, so `hypo.locate(core.to_tables(cat), ...)` keeps nanosecond times that `core.to_tables(hypo.locate(cat, ...))` rounds.
 - **Tables:** the catalog functions take event tables directly. A few programs also have a `_tables` form for a standalone DataFrame interface, where the natural input is a table that is not a catalog:
 
@@ -40,18 +41,18 @@ What every program takes and returns, in which units. The location, relocation a
 
 ## Waveforms
 
-A `seis.Patch` is the channels of one record over time, as an array with labelled dimensions; a `seis.Spool` holds many patches, from files or memory. `seis.spool("day.mseed")` opens a file. Every function of waveforms takes a patch, a spool, the path of a file or an ObsPy stream (anything `seis.spool()` reads), with the same values for the same records. A gap separates two patches. Where records of a channel overlap, the functions that measure around a pick use the first listed that holds their whole window without a missing sample, else the first that holds the pick; to join records that overlap, call `spool.chunk(time=None)` first. The rows of a patch are labelled by their ids (`seed_id`, such as `IU.ANMO.00.BHZ`), and the codes are named as in the tables of seis: `spool.select(channel="*Z")`. [Process waveforms](waveform.qmd) and [Work with patches](patch.qmd).
+A `seis.Patch` is the channels of one record over time, as an array with labelled dimensions; a `seis.Spool` holds many patches, from files or memory. `seis.spool("day.mseed")` opens a file, and `seis.spool("records")` every file of a folder, in which it writes an index, `.dasrust_index_rust.sqlite3`. Every function of waveforms takes a patch, a spool, the path of a file or an ObsPy stream (anything `seis.spool()` reads), with the same values for the same records. A gap separates two patches. Where records of a channel overlap, the functions that measure around a pick use the first listed that holds their whole window without a missing sample, else the first that holds the pick; to join records that overlap, call `spool.chunk(time=None)` first. The rows of a patch are labelled by their ids (`seed_id`, such as `IU.ANMO.00.BHZ`), and the codes are named as in the tables of seis: `spool.select(channel="*Z")`. [Process waveforms](waveform.qmd) and [Work with patches](patch.qmd).
 
 ## Stations
 
 An inventory (`seis.Inventory` or `obspy.Inventory`), or a DataFrame with `network`, `station`, `latitude`, `longitude` and `elevation` (m), optionally `location`, `channel`, `depth` (burial depth, m) and the epoch's `start_date` and `end_date`. Picks at unknown stations are left out with a `MissingStationWarning`; a station without an elevation is taken at sea level, with an `AdjustedWarning`.
 
-Every program finds a pick's receiver with the same rule (`seis.core.stations.StationLookup`): a pick is at the first listed channel that fits its codes and is open at its time; if none fits, at the first listed channel of its station that is open then, else at the first listed.
+Every program finds a pick's receiver with the same rule: a pick is at the first listed channel that fits its codes and is open at its time; if none fits, at the first listed channel of its station that is open then, else at the first listed.
 
 - **Codes:** a pick's empty location or channel code fits every one, and `HH`, as a pick of a deep-learning model names its instrument, fits `HHZ`; a channel with exactly the pick's codes comes first. The pick keeps its own codes.
 - **Several positions:** an `AdjustedWarning` names the stations whose sensors are more than 1 m apart and whose picks do not say which one they are of. Give codes and times to the picks, or leave the other sensors out of the stations.
 - **One position per station:** GrowClust, HypoDD, Octo, REAL and `seis.locate.invert_velocity_model` take that of the station's first listed channel, with an `AdjustedWarning` where others are elsewhere. For a station that was moved, give an inventory of the time of your data. NonLinLoc has one position per location code, that of the receiver of its first pick.
-- **Elevation:** the receiver is at the station elevation less the channel's burial depth (`seis.core.stations.receiver_elevation`), in every program that uses elevations (HASH's takeoff tables are for receivers at the surface, as in HASH; Octo's PyOcto-compatible classes take your station table as PyOcto does).
+- **Elevation:** the receiver is at the station elevation less the channel's burial depth, in every program that uses elevations (HASH's takeoff tables are for receivers at the surface, as in HASH; Octo's PyOcto-compatible classes take your station table as PyOcto does).
 
 ## Velocity models and grids
 
@@ -110,7 +111,7 @@ import seis.locate.hypoinverse as hypo
 located = hypo.locate(ex.catalog, ex.inventory, model, trial_depth=8000.0, min_picks=6)
 ```
 
-GrowClust has its defaults in the signature, and its rarely used parameters in `settings`, a dict: `settings={"distmax": 5000.0}`; `seis.locate.growclust.SETTINGS` lists them. In the other programs `None` takes the default from the program's `DEFAULTS` (e.g. `seis.source.hash.DEFAULTS["n_trials"]` is 30). Invalid values raise `ValueError`, unknown keywords `TypeError`, both before the catalog is read. A `**extra` in a signature takes no other keywords: it only lets the original program's names fail with a hint naming the keyword to use.
+A program with a `SETTINGS`, such as GrowClust, has its defaults in the signature, and its rarely used parameters in `settings`, a dict: `settings={"distmax": 5000.0}`; `seis.locate.growclust.SETTINGS` lists them. Defaults that depend on the method or the weights are in the guides ([pickers](pick.qmd#options), [models](model_pick.qmd#settings)). In the other programs `None` takes the default from the program's `DEFAULTS` (e.g. `seis.source.hash.DEFAULTS["n_trials"]` is 30). Invalid values raise `ValueError`, unknown keywords `TypeError`, both before the catalog is read.
 
 ## Names and units
 
@@ -118,7 +119,7 @@ Every program uses the same names:
 
 | | Rule | Example |
 |---|---|---|
-| Functions | `<verb>` for catalogs and event tables, `<verb>_arrays` for numpy arrays, `<verb>_tables` only where noted above; GrowClust has `relocate` alone | `hdd.relocate`, `hdd.relocate_tables`, `hdd.relocate_arrays` |
+| Functions | `<verb>` for catalogs and event tables, `<verb>_arrays` for numpy arrays, `<verb>_tables` only where noted above; a program with a `SETTINGS` has `<verb>` alone | `hdd.relocate`, `hdd.relocate_tables`, `hdd.relocate_arrays` |
 | Inputs | events, then `stations`; the rest as in the table at the top | `hypo.locate(cat, inv, model)` |
 | Results | the kind of the input, which is never changed; convert with `core.to_catalog`, `core.to_pydantic`, `core.to_tables` | `core.to_catalog(hypo.locate(tables, ...))` |
 | Status | `STATUS` maps the codes of the `status` column | `seis.source.hash.STATUS` |
@@ -206,8 +207,7 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 | `import seis.io as sio` | one reader and writer per kind of data |
 | `from seis import taup` | TauP travel times, ray parameters and angles of any phase |
 | `from seis import surface` | dispersion of surface waves, in a model or measured on records, and S velocities from it |
-| `from seis import pick` | classic pickers, triggers and polarities; PhaseNet and EQTransformer without PyTorch |
-| `from seis.pick import seisbench` | SeisBench's pickers, run by SeisBench (SeisBench's own: `import seisbench.models as sbm`) |
+| `from seis import pick` | classic pickers, triggers and polarities; PhaseNet and EQTransformer without PyTorch, and SeisBench's other models with it |
 | `from seis import detect` | small earthquakes that look like known ones, with magnitudes and picks |
 | `import seis.associate.octo as octo` | Octo phase association |
 | `import seis.associate.real as real` | REAL phase association |

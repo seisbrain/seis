@@ -14,6 +14,8 @@ use seis_core::neighbors::PointGrid;
 use seis_core::rng::Rng;
 use seis_core::stats::median_in_place;
 
+/// The fewest samples, and trials: the normal of one alone is uncertain by 0.
+pub(crate) const MIN_TRIALS: usize = 3;
 /// The most samples of [`event_planes`] and trials of
 /// [`fault_planes`](crate::faults::fault_planes).
 pub const MAX_TRIALS: usize = 1_000_000;
@@ -28,8 +30,8 @@ const NO_PLANE: [f64; 4] = [f64::NAN; 4];
 /// The events of a catalog, one value per event in any order.
 #[derive(Clone, Copy, Debug)]
 pub struct Events<'a> {
-    /// Origin times (s) after any instant; read with a longest time
-    /// difference only.
+    /// Origin times (s) after any instant. They limit the neighbours with a
+    /// longest time only, and may be NaN without one.
     pub time: &'a [f64],
     /// Latitudes and longitudes (degrees, WGS84), and depths (m).
     pub latitude: &'a [f64],
@@ -49,7 +51,7 @@ pub struct Events<'a> {
 pub struct Params {
     /// The longest time (s) between an event and its neighbours; infinite
     /// for no limit.
-    pub max_time_difference: f64,
+    pub max_time_separation: f64,
     /// The fewest events of a plane, the one in the middle included: at least
     /// 4, as any three are on one.
     pub min_events: usize,
@@ -65,7 +67,7 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Self {
-            max_time_difference: f64::INFINITY,
+            max_time_separation: f64::INFINITY,
             min_events: 8,
             min_planarity: 5.0,
             n_trials: 1000,
@@ -80,9 +82,9 @@ impl Params {
     pub fn validate(&self, max_separation: f64) -> Result<()> {
         let ok = max_separation > 0.0;
         require("max_separation", max_separation, ok, "must be positive")?;
-        let time = self.max_time_difference;
+        let time = self.max_time_separation;
         require(
-            "max_time_difference",
+            "max_time_separation",
             time,
             time >= 0.0,
             "must not be negative",
@@ -90,7 +92,7 @@ impl Params {
         let n = self.min_events;
         require("min_events", n, n >= 4, "must be at least 4")?;
         positive("min_planarity", self.min_planarity)?;
-        within("n_trials", self.n_trials, 1, MAX_TRIALS)?;
+        within("n_trials", self.n_trials, MIN_TRIALS, MAX_TRIALS)?;
         between("confidence_level", self.confidence_level, 0.0, 100.0).map(drop)
     }
 }
@@ -238,7 +240,7 @@ struct Search<'a> {
     time: &'a [f64],
     params: &'a Params,
     max_separation: f64,
-    max_time_difference: f64,
+    max_time_separation: f64,
     /// The square of the mean location error (km^2). Events whose middle
     /// eigenvalue is no larger may as well be on a line.
     min_eigenvalue: f64,
@@ -251,7 +253,7 @@ impl Search<'_> {
         let mut events = Scatter::default();
         let add = |j: usize, _| {
             // (Without a limit, times may be NaN.)
-            if (self.time[j] - self.time[i]).abs() > self.max_time_difference {
+            if (self.time[j] - self.time[i]).abs() > self.max_time_separation {
                 return;
             }
             events.add(&offset(j));
@@ -338,7 +340,7 @@ fn in_blocks(
     max_held: usize,
 ) -> Result<EventPlanes> {
     params.validate(max_separation)?;
-    if params.max_time_difference < f64::INFINITY {
+    if params.max_time_separation < f64::INFINITY {
         all_finite("time", events.time)?;
     }
     let catalog = hypocentres(events)?;
@@ -350,7 +352,7 @@ fn in_blocks(
         time: events.time,
         params,
         max_separation: max_separation / 1000.0,
-        max_time_difference: params.max_time_difference,
+        max_time_separation: params.max_time_separation,
         min_eigenvalue: mean_error * mean_error,
     };
     let given: Vec<Vec3> = catalog.iter().map(|e| e.position).collect();
@@ -487,10 +489,10 @@ pub(crate) mod tests {
     }
 
     const EXACT: Params = Params {
-        max_time_difference: f64::INFINITY,
+        max_time_separation: f64::INFINITY,
         min_events: 8,
         min_planarity: 5.0,
-        n_trials: 1,
+        n_trials: MIN_TRIALS,
         seed: 0,
         confidence_level: 95.0,
     };
@@ -625,7 +627,7 @@ pub(crate) mod tests {
         let catalog = Catalog::new(&offsets, [46.0, 7.4], 0.0);
         for time in [f64::INFINITY, 30.0] {
             let mut params = Params {
-                max_time_difference: time,
+                max_time_separation: time,
                 ..EXACT
             };
             let planes = catalog.planes(130.0, &params);
@@ -670,10 +672,10 @@ pub(crate) mod tests {
         for (name, distance, params) in [
             ("max_separation", 0.0, EXACT),
             (
-                "max_time_difference",
+                "max_time_separation",
                 9.0,
                 Params {
-                    max_time_difference: -1.0,
+                    max_time_separation: -1.0,
                     ..EXACT
                 },
             ),
@@ -697,7 +699,7 @@ pub(crate) mod tests {
                 "n_trials",
                 9.0,
                 Params {
-                    n_trials: 0,
+                    n_trials: MIN_TRIALS - 1,
                     ..EXACT
                 },
             ),
@@ -730,7 +732,7 @@ pub(crate) mod tests {
             &untimed,
             9.0,
             &Params {
-                max_time_difference: 1.0,
+                max_time_separation: 1.0,
                 ..EXACT
             },
         );

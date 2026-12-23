@@ -58,4 +58,4 @@ pub mod measure;
 pub mod subspace;
 
 pub use error::{Result, XcorrError};
-pub use measure::{Combine, MAX_ROWS, Measurements, Params, Rows, STATUS, Status, measure};
+pub use measure::{Combine, MAX_ROWS, Measurements, Params, Rows, Status, measure};

@@ -44,9 +44,9 @@ Kinds (`seis.io.formats()`): `seis.io.read_events()` reads the phase files
 picks and rays, `seis.io.read_stations()` the station files
 (``hash.stations``, ``hash.stations_5char``) as channel tables and
 `seis.io.read_velocity_model()` a velocity file (``hash.velocity``, with
-``vp_vs_ratio=``) as a 1D model, each recognized by its content. The amplitude,
-correction and reversal files are no kind of their own and are read only
-here.
+``vp_vs_ratio`` and ``gradient_step``) as a 1D model, each recognized by its
+content. The amplitude, correction and reversal files are no kind of their
+own and are read only here.
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ from seis._seis import hash as _hash
 from seis.core import tables as T
 from seis.core.geo import metres_to_degrees
 from seis.core.stations import channel_table
-from seis.core.velocity import layered_model
+from seis.core.velocity import layered_model_from_profile
 from seis.io._format import Format
 from seis.io._source import PREFIX, Source, open_source
 
@@ -455,7 +455,8 @@ def read_velocity(path=None, *, text=None) -> pd.DataFrame:
         interpolates (an interface is two points at one depth).
         ``seis.source.hash.TakeoffTable(df.depth.values, df.vp.values)``
         tabulates the takeoff angles HASH computes from it;
-        `seis.io.read_velocity_model()` (``vp_vs_ratio=``) gives a 1D model
+        `seis.io.read_velocity_model()` (with ``vp_vs_ratio`` and
+        ``gradient_step``) gives a 1D model
         of constant layers.
 
     Raises
@@ -569,30 +570,15 @@ def _read_stations(parser):
     return read
 
 
-def _layers(depth: np.ndarray, vp: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Constant layers of a profile HASH interpolates between points: one
-    layer per pair of points at different depths, at their mean velocity
-    (the mean over the layer of a linear profile), and the last point's
-    velocity as the half-space; two points at one depth are an interface.
-    """
-    if len(depth) == 0:
-        raise ValueError("no velocity points")
-    if np.any(np.diff(depth) < 0):
-        raise ValueError("the depths of a velocity profile must not decrease")
-    if np.any(vp <= 0):
-        raise ValueError("the velocities of a profile must be positive")
-    thick = np.diff(depth) > 0
-    tops = np.append(depth[:-1][thick], depth[-1])
-    vps = np.append(((vp[:-1] + vp[1:]) / 2.0)[thick], vp[-1])
-    return tops, vps
-
-
-def _read_velocity(src: Source, kind: str, vp_vs_ratio=None) -> pd.DataFrame:
+def _read_velocity(
+    src: Source, kind: str, vp_vs_ratio=None, gradient_step=None
+) -> pd.DataFrame:
     if vp_vs_ratio is None:
         raise ValueError(
-            f"{src.name}: a HASH velocity file holds P velocities only; give "
-            "vp_vs_ratio= (S = P / vp_vs_ratio) to seis.io.read_velocity_model"
+            f"{src.name}: a HASH velocity file holds P velocities, linear between "
+            "its points: add vp_vs_ratio=1.75 (S = P / vp_vs_ratio) and "
+            "gradient_step=250.0, the largest thickness (m) of the layers to cut "
+            "them into, to the call of seis.io.read_velocity_model()"
         )
     d = _parse(_hash.parse_velocity, src)
     try:
@@ -602,8 +588,13 @@ def _read_velocity(src: Source, kind: str, vp_vs_ratio=None) -> pd.DataFrame:
             f"{src.name}: vp_vs_ratio must be a number, got {vp_vs_ratio!r}"
         ) from None
     try:
-        tops, vp = _layers(d["depth"], d["vp"])
-        return layered_model(tops, vp, vp / ratio, name="hash")
+        return layered_model_from_profile(
+            d["depth"],
+            d["vp"],
+            d["vp"] / ratio,
+            gradient_step=gradient_step,
+            name="hash",
+        )
     except ValueError as e:
         raise ValueError(f"{src.name}: {e}") from e
 
@@ -698,7 +689,6 @@ def _sniff_velocity(src: Source, kind: str | None) -> bool:
 _FORMATS = (
     Format(
         name="hash.fpfit_phase",
-        module="seis.source.hash.io",
         description="HASH hash_driver1 phase cards with rays (north1.phase)",
         reads=("events",),
         writes=(),
@@ -707,7 +697,6 @@ _FORMATS = (
     ),
     Format(
         name="hash.scedc_phase",
-        module="seis.source.hash.io",
         description="HASH hash_driver2/3 SCEDC phase cards (north2.phase)",
         reads=("events",),
         writes=(),
@@ -718,7 +707,6 @@ _FORMATS = (
     ),
     Format(
         name="hash.stations",
-        module="seis.source.hash.io",
         description="HASH GETSTAT_TRI station list (scsn.stations)",
         reads=("stations",),
         writes=(),
@@ -727,7 +715,6 @@ _FORMATS = (
     ),
     Format(
         name="hash.stations_5char",
-        module="seis.source.hash.io",
         description="HASH GETSTAT_SCSN station list, 5-character codes "
         "(scsn.stations_5char)",
         reads=("stations",),
@@ -739,13 +726,12 @@ _FORMATS = (
     ),
     Format(
         name="hash.velocity",
-        module="seis.source.hash.io",
         description="HASH velocity profile, depth and P velocity (vz.socal; "
-        "needs vp_vs_ratio=)",
+        "needs vp_vs_ratio and gradient_step)",
         reads=("velocity_model",),
         writes=(),
         read=_read_velocity,
         sniff=_sniff_velocity,
-        read_options=("vp_vs_ratio",),
+        read_options=("vp_vs_ratio", "gradient_step"),
     ),
 )

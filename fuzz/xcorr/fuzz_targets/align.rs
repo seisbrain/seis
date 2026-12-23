@@ -4,7 +4,7 @@
 //! coefficients in (0, 1]; `pairs` agrees bit for bit with the pairs of
 //! `cluster`; `align` along the clustering gives finite shifts and labels
 //! the clusters alike (or fails on a rate too small), and along a
-//! clustering with random edits (lags, statuses, dendrogram rows, lengths)
+//! clustering with random edits (lags, coefficients, dendrogram rows, lengths)
 //! gives a result or an error, never a panic.
 
 #![no_main]
@@ -42,11 +42,11 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(c.cluster.len(), n);
     assert_eq!(c.linkage.len(), n.saturating_sub(1));
     assert_eq!(c.pairs.cc.len(), n * n.saturating_sub(1) / 2);
-    for (cc, s) in c.pairs.cc.iter().zip(&c.pairs.status) {
-        assert!(*s != 0 || (*cc > 0.0 && *cc <= 1.0));
+    for (cc, lag) in c.pairs.cc.iter().zip(&c.pairs.lag) {
+        assert_eq!(cc.is_nan(), lag.is_nan());
+        assert!(cc.is_nan() || (*cc > 0.0 && *cc <= 1.0));
     }
     let p = pairs(&traces, &rates, &starts, params.max_lag).unwrap();
-    assert_eq!(p.status, c.pairs.status);
     let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     assert_eq!(bits(&p.cc), bits(&c.pairs.cc));
     assert_eq!(bits(&p.lag), bits(&c.pairs.lag));
@@ -68,9 +68,9 @@ fuzz_target!(|data: &[u8]| {
                 let k = b.below(edited.pairs.lag.len());
                 edited.pairs.lag[k] = b.f64(-1e3, 1e3);
             }
-            1 if !edited.pairs.status.is_empty() => {
-                let k = b.below(edited.pairs.status.len());
-                edited.pairs.status[k] = b.below(6) as i64 - 1;
+            1 if !edited.pairs.cc.is_empty() => {
+                let k = b.below(edited.pairs.cc.len());
+                edited.pairs.cc[k] = if b.bool() { f64::NAN } else { 0.9 };
             }
             2 if !edited.linkage.is_empty() => {
                 let k = b.below(edited.linkage.len());

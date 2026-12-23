@@ -119,7 +119,7 @@ def pick_table(pk: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def station_table(st: pd.DataFrame) -> pd.DataFrame:
+def named_stations(st: pd.DataFrame) -> pd.DataFrame:
     """The stations of `stations()` as `seis.associate.real` takes them."""
     return st.rename(columns={"code": "station"}).drop(columns="id")
 

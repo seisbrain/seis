@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from greens_helpers import small_store
+from greens_helpers import check, seismograms_arrays, small_store
 from shared import slow
 
 import seis.io as sio
@@ -36,7 +36,7 @@ def test_round_trip(tmp_path):
     for x, y in zip(a, b, strict=True):
         assert x == y and x.data.tobytes() == y.data.tobytes()
         assert x.get_coord("time").step == y.get_coord("time").step
-    greens.check(b)
+    check(b)
     with pytest.raises(FileExistsError):
         sio.write_greens(a, path)
 
@@ -75,7 +75,7 @@ def test_reads_are_lazy(tmp_path, monkeypatch):
     chunks.clear()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RiskySettingWarning)
-        got = greens.seismograms_arrays(
+        got = seismograms_arrays(
             lazy,
             source_depth=3500.0,
             receiver_depth=0.0,
@@ -83,7 +83,7 @@ def test_reads_are_lazy(tmp_path, monkeypatch):
             azimuth=10.0,
             moment_tensor=[1.0] * 6,
         )
-        want = greens.seismograms_arrays(
+        want = seismograms_arrays(
             store,
             source_depth=3500.0,
             receiver_depth=0.0,
@@ -122,16 +122,16 @@ def test_stations_of_many_depths_read_only_their_chunks(tmp_path, monkeypatch):
     where = {"source_depth": 3000.0, "receiver_depth": depths, "distance": distances}
     source = {"azimuth": 10.0, "moment_tensor": [1.0] * 6, "interpolation": "nearest"}
     monkeypatch.setattr(zarr.Array, "__getitem__", spy)
-    got = greens.seismograms_arrays(lazy, **where, **source)
+    got = seismograms_arrays(lazy, **where, **source)
     chunk = n * _io.CHUNK_DISTANCES * math.prod(store[0].shape[3:])
     assert len(sizes) == 3 and max(sizes) == chunk
-    want = greens.seismograms_arrays(store, **where, **source)
+    want = seismograms_arrays(store, **where, **source)
     np.testing.assert_array_equal(got["data"], want["data"])
     # a part of a block, cut within a chunk
     part = {"receiver_depth": (50.0, 300.0), "distance": (1500.0, 12000.0)}
     node = {"source_depth": 3000.0, "receiver_depth": 200.0, "distance": 9000.0}
     for held in (lazy, store):
-        got = greens.seismograms_arrays(held.select(**part), **node, **source)
+        got = seismograms_arrays(held.select(**part), **node, **source)
         np.testing.assert_array_equal(got["data"][0, :, 0], want["data"][0, :, 0])
 
 
@@ -156,7 +156,7 @@ def test_3d_round_trip(tmp_path):
     )
     sio.write_greens(s, tmp_path / "s.zarr")
     b = sio.read_greens(tmp_path / "s.zarr")
-    greens.check(b)
+    check(b)
     assert list(b.select(station="XX.B*").index["station"]) == ["XX.B."]
     assert b.manifest["projection"] == "utm:11N"
 
@@ -195,7 +195,7 @@ def test_lazy_select_and_seismograms_timing(tmp_path):
     mid = time.perf_counter()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SeisWarning)
-        out = greens.seismograms_arrays(
+        out = seismograms_arrays(
             sub,
             source_depth=10000.0,
             receiver_depth=0.0,
@@ -206,7 +206,7 @@ def test_lazy_select_and_seismograms_timing(tmp_path):
     end = time.perf_counter()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SeisWarning)
-        direct = greens.seismograms_arrays(
+        direct = seismograms_arrays(
             sio.read_greens(path),
             source_depth=10000.0,
             receiver_depth=0.0,
@@ -245,7 +245,7 @@ def test_lazy_stores_do_not_depend_on_the_working_directory(tmp_path, monkeypatc
     lazy = sio.read_greens("s.zarr")
     os.mkdir("elsewhere")
     monkeypatch.chdir("elsewhere")
-    greens.check(lazy)
+    check(lazy)
 
 
 def test_a_store_that_xarray_wrote(tmp_path):
@@ -254,12 +254,12 @@ def test_a_store_that_xarray_wrote(tmp_path):
     data = Path(__file__).parent / "data/store_zarr.zip"
     shutil.unpack_archive(data, tmp_path / "old.zarr")
     old = sio.read_greens(tmp_path / "old.zarr")
-    greens.check(old)
+    check(old)
     new = small_store(
         distances=[0.0, 1000.0, 2000.0],
         sampling_rate=[(0.0, 50.0), (1500.0, 25.0)],
         components=["ZEX", "REX"],
-        duration=1.0,
+        duration=0.92,
     )
     assert old.index.drop(columns="location").equals(new.index.drop(columns="location"))
     for a, b in zip(old, new, strict=True):

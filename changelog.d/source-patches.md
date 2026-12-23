@@ -4,7 +4,7 @@
 
 ### Changed
 
-- `seis.source.spectra`, `wood_anderson`, `local_magnitudes`, `horizontal_peaks` and `peak_ground_motion` refuse patches that state other units (`data_units`) than the function reads, such as `m/s^2` without `motion="acceleration"`, or the result of `wood_anderson` given to it again. Nothing is converted, and patches and ObsPy traces that state no units are taken as before.
+- `seis.source.spectra`, `wood_anderson`, `local_magnitudes`, `horizontal_peaks` and `peak_ground_motion` refuse patches that state other units (`data_units`) than the function reads, such as `m/s^2` without `quantity="acceleration"`, or the result of `wood_anderson` given to it again. Nothing is converted, and patches and ObsPy traces that state no units are taken as before.
 
 ### Fixed
 

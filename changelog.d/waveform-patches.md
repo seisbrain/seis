@@ -10,4 +10,4 @@
 - Windows can start 1 ns from before at sampling rates whose sample spacing is not a whole number of nanoseconds (1024 or 99.98 Hz, for example), and the `lag` of `cluster` differs by as much there.
 - `seis.waveform.correlation_differential_times` and `trim_to` at picks refuse a patch in which several channels have the codes of a pick.
 - `seis.waveform.cluster`, `trim_to` and the dv/v functions leave out the text records of log channels, so that their rows can have other positions than the traces of the stream.
-- Sampling rates that are the same to 1 part in 100,000, as those of one SAC file read by ObsPy and by seis, or those that a digitizer states record by record, are one rate in the dv/v functions and in `seis.waveform.correlation_differential_times`: such traces are neither refused nor resampled.
+- Sampling rates that are the same to 1 part in 100,000, as those of one SAC file read by ObsPy and by seis, or those that a digitizer states record by record, are one rate in the dv/v functions and in `seis.waveform.correlation_differential_times`: such traces are not refused.

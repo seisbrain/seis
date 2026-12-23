@@ -409,11 +409,12 @@ mod tests {
             let b = h.time(Phase::S, x, z, false, false);
             assert!((a - b).abs() < 0.02, "{a} {b}");
         }
-        // beyond the table: REAL's lookup reads a row of zeros, the nearest
-        // node clamps
+        // beyond the table: REAL's lookup reads a row of zeros, and there is
+        // no time otherwise, but for half a step
         assert_eq!(m.time(Phase::P, 50.0, 10.0, true, false), 0.0);
         assert!(m.time(Phase::P, f64::NAN, 10.0, true, false).is_nan());
-        assert!(m.time(Phase::P, 5.0, 10.0, false, false).is_finite());
+        assert!(m.time(Phase::P, 5.0, 10.0, false, false).is_nan());
+        assert!(m.time(Phase::P, 1.404, 10.0, false, false).is_finite());
         assert!(m.time(Phase::P, -5.0, -10.0, false, false).is_finite());
         assert_eq!(m.extent(), t.extent());
         assert!((m.trx().unwrap() - 1.4).abs() < 1e-12);

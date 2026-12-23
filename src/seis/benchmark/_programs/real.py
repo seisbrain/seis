@@ -22,7 +22,7 @@ from seis.associate.real import io as rio
 from seis.benchmark._harness import Case, timed
 from seis.benchmark._programs import _data
 from seis.core import velocity
-from seis.core.stations import station_table
+from seis.core.stations import channel_table, first_channels
 from seis.examples import make_synthetic
 
 TITLE = "REAL"
@@ -82,7 +82,7 @@ def prepare(case, inputs, impl):
         tempfile.mkdtemp(prefix="real-", dir=os.environ.get("SEIS_BENCH_CACHE"))
     )
     date = pd.Timestamp(picks["time"].min()).floor("D")
-    stations = station_table(inventory)
+    stations = first_channels(channel_table(inventory))
     rio.write_stations(stations, folder / "station.dat")
     rio.write_picks(picks, folder / "picks", date=date.to_datetime64())
     return folder, date, float(stations["latitude"].mean())

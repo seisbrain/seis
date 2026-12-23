@@ -108,7 +108,7 @@ def _events(catalog, numbers: dict[str, int], datum: float):
     origins by event id.
     """
     if T.object_kind(catalog) != "obspy":
-        catalog = T.to_obspy(catalog)
+        catalog = T.to_catalog(catalog)
     rows, objects = [], {}
     for event_id, event in zip(numbers, T.events_of(catalog), strict=True):
         o = reference_origin(event)

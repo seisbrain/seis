@@ -156,13 +156,13 @@ class TestWaiting:
         for patch in band:
             assert patch.data.any() and patch._raw.is_loaded
         band.write(folder / "out", "MSEED", name="{index}.mseed")
-        pick.trigger(band, "classic", sta=0.1, lta=1.0)
+        pick.trigger(band, method="classic", sta=0.1, lta=1.0)
         assert all(waits(patch) for patch in band)
         loaded = band.load()
         assert loaded == band and not any(waits(patch) for patch in loaded)
         # (nor does a patch keep what a function reads of its file)
         patch = files(folder)[0]
-        pick.trigger(patch, "classic", sta=0.1, lta=1.0)
+        pick.trigger(patch, method="classic", sta=0.1, lta=1.0)
         assert not patch._raw.is_loaded
 
     def test_a_folder_write_counts_what_is_read(self, folder, monkeypatch):
@@ -220,7 +220,7 @@ class TestWaiting:
         options = {"sta": 0.1, "lta": 2.0, "on": 1.5, "off": 0.5}
         made = ["resource_id", "creation_time"]
         lazy, held = (
-            pick.trigger(spool, "recursive", **options).drop(columns=made)
+            pick.trigger(spool, method="recursive", **options).drop(columns=made)
             for spool in (band, band.load())
         )
         assert len(lazy) and lazy.equals(held)
@@ -230,7 +230,7 @@ class TestWaiting:
         spool = seis.Spool([seis.Patch.from_obspy(obspy.read())])
         spool = spool.remove_response(obspy.read_inventory())
         uses = [
-            lambda patch: pick.trigger(patch, "classic", sta=0.1, lta=1.0),
+            lambda patch: pick.trigger(patch, method="classic", sta=0.1, lta=1.0),
             pick.filterpicker,
             lambda patch: patch.data,
             lambda patch: patch.demean().data,

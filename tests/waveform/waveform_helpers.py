@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import obspy
+from seis._seis import xcorr as _xcorr
 from shared import make_synthetic
 
 RATE = 100.0
@@ -23,6 +24,13 @@ def shifted_pair(shift: float, *, noise=0.02, n=600, at=3.0, freq=5.0, seed=0):
     a = wavelet(t - at, freq) + noise * rng.standard_normal(n)
     b = 0.7 * wavelet(t - at - shift, freq) + 0.7 * noise * rng.standard_normal(n)
     return a, b
+
+
+def cluster(data, starts=None, **params) -> dict[str, np.ndarray]:
+    """What the binding gives of traces at ``RATE``, starting together (s) if not said
+    otherwise."""
+    starts = np.zeros(len(data)) if starts is None else np.asarray(starts)
+    return _xcorr.cluster(list(data), np.full(len(data), RATE), starts, **params)
 
 
 def dataset_with_waveforms(

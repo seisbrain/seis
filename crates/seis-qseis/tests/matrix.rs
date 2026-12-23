@@ -39,7 +39,7 @@ const RECEIVER_DEPTHS: [f64; 2] = [0.0, SOURCE_DEPTH];
 const LEVEL_DISTANCES: [f64; 2] = [30e3, 100e3];
 const DISTANCES: [f64; 6] = [3e3, 10e3, 30e3, 100e3, 300e3, 1000e3];
 const WINDOWS: [f64; 4] = [10.0, 30.0, 100.0, 450.0];
-/// QSEIS's `aliasing_suppression` and hspec96's `alp`: the engines'
+/// QSEIS's `supp_factor` and hspec96's `alp`: the engines'
 /// defaults (0.1, and 2.5 for e^-2.5 = 0.082), and one damping (0.5 and
 /// ln 2).
 const DAMPINGS: [(f64, f64); 2] = [(0.1, 2.5), (0.5, std::f64::consts::LN_2)];
@@ -155,7 +155,7 @@ fn qseis(l: &Layers, zr: f64, r: f64, window: f64, t0: f64, suppression: f64) ->
         Sampling { dt, n },
         Some(starts.view()),
         &Params {
-            aliasing_suppression: suppression,
+            supp_factor: suppression,
             max_frequency: Some(max_frequency),
             ..Params::default()
         },

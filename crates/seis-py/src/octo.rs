@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use numpy::ndarray::{Array1, Array2, Zip};
-use numpy::{PyArray2, PyReadonlyArray1, PyReadonlyArray2};
+use numpy::{PyArray2, PyReadonlyArray1};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use seis_octo::{

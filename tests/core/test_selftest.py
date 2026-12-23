@@ -5,11 +5,8 @@ and a failed check is reported without stopping the others.
 
 from __future__ import annotations
 
-import importlib.machinery
-import importlib.util
 import io
 import sys
-import types
 from importlib import metadata
 
 import numpy as np
@@ -23,11 +20,8 @@ import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
 import seis.test as stest
 from seis import dvv
-from seis.exceptions import _SelfTestFailed, _SelfTestSkipped
+from seis.exceptions import _SelfTestFailed
 from seis.test import _selftest
-
-_SPEC = importlib.util.find_spec("seisbench")
-HAS_SEISBENCH = _SPEC is not None and _SPEC.origin is not None
 
 
 def only(*names):
@@ -46,10 +40,7 @@ def test_every_check_passes(result):
     # (that they cover the programs: scripts/programs.py)
     assert result["check"].tolist() == [name for name, _ in _selftest.CHECKS]
     assert result["check"].is_unique
-    not_ok = result[result["status"] != "ok"]
-    expected = [] if HAS_SEISBENCH else ["SeisBench conversions"]
-    assert not_ok["check"].tolist() == expected, not_ok.to_string()
-    assert (not_ok["status"] == "skipped").all()
+    assert (result["status"] == "ok").all(), result.to_string()
     assert (result["error"] == "").all()
     assert (result["detail"].str.len() > 0).all()
     assert (result["duration"] >= 0).all()
@@ -71,10 +62,7 @@ def test_verbose_prints_each_check_and_the_link(capsys):
     def failing(data):
         raise RuntimeError("boom")
 
-    def skipped(data):
-        raise _SelfTestSkipped("skipped (optional): not here")
-
-    checks = (("first", ok), ("second", failing), ("third", skipped))
+    checks = (("first", ok), ("second", failing))
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(_selftest, "CHECKS", checks)
         quiet = stest.test(verbose=False)
@@ -84,14 +72,13 @@ def test_verbose_prints_each_check_and_the_link(capsys):
     columns = ["check", "status", "detail"]
     assert quiet[columns].equals(loud[columns])
     lines = out.splitlines()
-    assert lines[0] == "seis self-test: 3 checks, one small case each"
+    assert lines[0] == "seis self-test: 2 checks, one small case each"
     assert any(line.startswith("first ") and " ok " in line for line in lines)
     assert any("FAILED" in line and "RuntimeError: boom" in line for line in lines)
-    assert any("skipped (optional): not here" in line for line in lines)
-    assert "3 checks in " in out and "1 ok, 1 FAILED, 1 skipped" in out
+    assert "2 checks in " in out and "1 ok, 1 FAILED" in out
     assert "| ObsPy " in out and f"| {loud.attrs['threads']} threads" in out
     assert lines[-1] == f"Run the full test suite: {_selftest.TESTS_URL}"
-    assert loud["status"].tolist() == ["ok", "FAILED", "skipped"]
+    assert loud["status"].tolist() == ["ok", "FAILED"]
     assert "RuntimeError: boom" in loud["error"][1]
 
 
@@ -223,94 +210,6 @@ def test_nan_results_fail():
         result = stest.test(verbose=False)
     assert result["status"].tolist() == ["FAILED"]
     assert "is off by nan" in result["detail"][0]
-
-
-def test_seisbench_is_optional():
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(_selftest.importlib.util, "find_spec", lambda name: None)
-        mp.setattr(_selftest, "CHECKS", only("SeisBench conversions"))
-        result = stest.test(verbose=False)
-    assert result["status"].tolist() == ["skipped"]
-    assert result["detail"][0] == "skipped (optional): seisbench is not installed"
-
-
-def test_a_seisbench_folder_is_not_an_install(tmp_path):
-    """A folder named seisbench on the path (as tests/seisbench) is a
-    namespace package, not SeisBench: the check skips."""
-    (tmp_path / "seisbench").mkdir()
-    with pytest.MonkeyPatch.context() as mp:
-        mp.syspath_prepend(str(tmp_path))
-        mp.delitem(sys.modules, "seisbench", raising=False)
-        mp.setattr(_selftest, "CHECKS", only("SeisBench conversions"))
-        result = stest.test(verbose=False)
-    if HAS_SEISBENCH:  # the installed package comes before a namespace one
-        assert result["status"].tolist() == ["ok"]
-    else:
-        assert result["status"].tolist() == ["skipped"]
-
-
-def test_a_broken_seisbench_fails():
-    """Installed but not importable is a failure, not a skip."""
-    spec = importlib.machinery.ModuleSpec("seisbench", None, origin="installed")
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(_selftest.importlib.util, "find_spec", lambda name: spec)
-        mp.setitem(sys.modules, "seisbench.util", None)
-        mp.setattr(_selftest, "CHECKS", only("SeisBench conversions"))
-        result = stest.test(verbose=False)
-    assert result["status"].tolist() == ["FAILED"]
-    assert result["detail"][0].startswith("ModuleNotFoundError")
-
-
-@pytest.mark.skipif(not HAS_SEISBENCH, reason="seisbench is not installed")
-def test_seisbench_conversions(result):
-    row = result.set_index("check").loc["SeisBench conversions"]
-    assert row["status"] == "ok"
-    assert row["detail"] == "2 picks and 1 detection converted"
-
-
-class _Pick:
-    """SeisBench's Pick (seisbench.util), by its arguments."""
-
-    def __init__(
-        self,
-        trace_id,
-        start_time=None,
-        end_time=None,
-        peak_time=None,
-        peak_value=None,
-        phase=None,
-        polarity=None,
-    ):
-        self.trace_id, self.phase, self.polarity = trace_id, phase, polarity
-        self.start_time, self.end_time, self.peak_time = start_time, end_time, peak_time
-        self.peak_value = peak_value
-
-
-class _Detection:
-    """SeisBench's Detection (seisbench.util), by its arguments."""
-
-    def __init__(self, trace_id, start_time, end_time, peak_value=None):
-        self.trace_id, self.start_time, self.end_time = trace_id, start_time, end_time
-        self.peak_value = peak_value
-
-
-def test_seisbench_conversions_with_stand_ins():
-    """The conversions need no SeisBench: stand-ins of its classes check
-    them where it is not installed (as in CI)."""
-    util = types.ModuleType("seisbench.util")
-    util.Pick, util.Detection = _Pick, _Detection
-    package = types.ModuleType("seisbench")
-    package.__spec__ = importlib.machinery.ModuleSpec(
-        "seisbench", None, origin="stand-in"
-    )
-    package.util = util
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setitem(sys.modules, "seisbench", package)
-        mp.setitem(sys.modules, "seisbench.util", util)
-        mp.setattr(_selftest, "CHECKS", only("SeisBench conversions"))
-        result = stest.test(verbose=False)
-    assert result["status"].tolist() == ["ok"], result["error"][0]
-    assert result["detail"][0] == "2 picks and 1 detection converted"
 
 
 def test_an_unknown_thread_count_is_reported(capsys):

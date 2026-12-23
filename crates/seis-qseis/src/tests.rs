@@ -266,14 +266,14 @@ fn whole_space_errors(
 /// wavenumber step and the default band. QSEIS approximates in ways that
 /// this geometry keeps small: the wavenumber sum repeats the source on
 /// rings 2π/dk apart, whose waves and slowly decaying static field (1/R
-/// for a force) reach the receiver (QSEIS's usual `wavenumber_sampling`
+/// for a force) reach the receiver (QSEIS's usual `sample_rate`
 /// 2.5 errs by up to 20 % on the forces at 8 km); and the Gaussian taper
 /// of high wavenumbers, exp(-(k r0 / 2)²), smooths the near field over
 /// r0 / 2.
 #[test]
 fn whole_space_basis() {
     let params = Params {
-        filter_surface_effects: 1,
+        isurf: 1,
         ..Params::default()
     };
     let (dt, n) = (0.01, 600);
@@ -295,15 +295,15 @@ fn whole_space_basis() {
 /// `MIN_WINDOW_PERIODS`, the damping undone after the band limit hardly
 /// weights the impulse, and every sample keeps within 2 % of each trace's
 /// peak (1.68 % at most; 1.62 % with 1024 periods, 6.2 % unpadded) even
-/// with strong `aliasing_suppression`.
+/// with strong `supp_factor`.
 #[test]
 fn narrow_bands_in_short_windows_keep_their_shape() {
     let (dt, n, fmax) = (0.1, 60, 1.0);
-    for aliasing_suppression in [0.1, 0.01] {
+    for supp_factor in [0.1, 0.01] {
         let params = Params {
-            filter_surface_effects: 1,
+            isurf: 1,
             max_frequency: Some(fmax),
-            aliasing_suppression,
+            supp_factor,
             ..Params::default()
         };
         let errors = whole_space_errors(
@@ -315,10 +315,7 @@ fn narrow_bands_in_short_windows_keep_their_shape() {
             n,
         );
         for (what, err) in errors {
-            assert!(
-                err < 0.02,
-                "{aliasing_suppression} {what}: {err:.4} of the peak"
-            );
+            assert!(err < 0.02, "{supp_factor} {what}: {err:.4} of the peak");
         }
     }
 }
@@ -336,9 +333,9 @@ fn band_is_flat_then_a_half_cosine() {
 #[test]
 fn whole_space_basis_legacy() {
     let params = Params {
-        filter_surface_effects: 1,
+        isurf: 1,
         legacy_qseis: true,
-        wavelet_duration_samples: Some(10.0),
+        wavelet_duration: Some(10.0),
         ..Params::default()
     };
     let (dt, n) = (0.01, 600);
@@ -445,12 +442,12 @@ fn every_algorithm_option_runs() {
             ..Params::default()
         },
         Params {
-            slowness_window: [5e-5, 1e-4, 5e-4, 7e-4],
-            filter_surface_effects: 1,
+            slw: [5e-5, 1e-4, 5e-4, 7e-4],
+            isurf: 1,
             ..Params::default()
         },
         Params {
-            flat_earth: true,
+            sw_flat_earth_transform: true,
             sw_algorithm: 1,
             legacy_qseis: true,
             ..Params::default()
@@ -524,57 +521,57 @@ fn invalid_parameters() {
         ),
         (
             Params {
-                slowness_window: [f64::NAN, 0.0, 0.0, 0.0],
+                slw: [f64::NAN, 0.0, 0.0, 0.0],
                 ..Params::default()
             },
             "finite",
         ),
         (
             Params {
-                slowness_window: [0.0, 1.0, 0.5, 2.0],
+                slw: [0.0, 1.0, 0.5, 2.0],
                 ..Params::default()
             },
-            "slowness_window",
+            "slw",
         ),
         (
             Params {
-                slowness_window: [0.0, 0.0, 0.0, 1.0],
+                slw: [0.0, 0.0, 0.0, 1.0],
                 ..Params::default()
             },
             "s3 > 0",
         ),
         (
             Params {
-                wavenumber_sampling: Some(0.5),
+                sample_rate: Some(0.5),
                 ..Params::default()
             },
-            "wavenumber_sampling",
+            "sample_rate",
         ),
         (
             Params {
-                aliasing_suppression: 1.0,
+                supp_factor: 1.0,
                 ..Params::default()
             },
-            "aliasing_suppression",
+            "supp_factor",
         ),
         (
             Params {
-                filter_surface_effects: 3,
+                isurf: 3,
                 ..Params::default()
             },
-            "filter_surface_effects",
+            "isurf",
         ),
         (
             Params {
-                wavelet_duration_samples: Some(0.5),
+                wavelet_duration: Some(0.5),
                 legacy_qseis: true,
                 ..Params::default()
             },
-            "wavelet_duration_samples: must be at least 1",
+            "wavelet_duration: must be at least 1",
         ),
         (
             Params {
-                wavelet_duration_samples: Some(4.0),
+                wavelet_duration: Some(4.0),
                 ..Params::default()
             },
             "only with legacy_qseis",
@@ -592,21 +589,21 @@ fn invalid_parameters() {
                 legacy_qseis: true,
                 ..Params::default()
             },
-            "does not apply with legacy_qseis",
+            "does not apply to legacy runs",
         ),
         (
             Params {
-                gradient_resolution: [0.0, 1.0, 1.0],
+                vp_res: 0.0,
                 ..Params::default()
             },
-            "gradient_resolution",
+            "vp_res",
         ),
         (
             Params {
-                gradient_resolution: [f64::INFINITY, 1.0, 1.0],
+                ro_res: f64::INFINITY,
                 ..Params::default()
             },
-            "gradient_resolution",
+            "ro_res",
         ),
     ];
     for (params, want) in cases {
@@ -718,7 +715,7 @@ fn invalid_requests() {
                 &[0],
                 s,
                 &Params {
-                    flat_earth: true,
+                    sw_flat_earth_transform: true,
                     ..p
                 },
             )
@@ -730,7 +727,7 @@ fn invalid_requests() {
                 &[0],
                 s,
                 &Params {
-                    flat_earth: true,
+                    sw_flat_earth_transform: true,
                     ..p
                 },
             )),
@@ -805,7 +802,7 @@ fn invalid_requests() {
             &Params {
                 // the window holds the P wave (0.354 s)
                 t_start: 0.3,
-                wavenumber_sampling: Some(1e6),
+                sample_rate: Some(1e6),
                 ..params
             },
         )
@@ -816,7 +813,7 @@ fn invalid_requests() {
         "{scan:?}"
     );
     let wavenumbers = fine(Params {
-        slowness_window: [0.0, 0.0, 5e-4, 7e-4],
+        slw: [0.0, 0.0, 5e-4, 7e-4],
         ..p
     });
     assert!(
@@ -834,8 +831,8 @@ fn invalid_requests() {
         &[0],
         Sampling { dt: 0.01, n: 1000 },
         &Params {
-            slowness_window: [0.0, 0.0, 5e-4, 7e-4],
-            wavenumber_sampling: Some(5000.0),
+            slw: [0.0, 0.0, 5e-4, 7e-4],
+            sample_rate: Some(5000.0),
             max_frequency: Some(0.5),
             ..p
         },
@@ -943,7 +940,9 @@ fn too_many_sublayers() {
     )
     .unwrap();
     let params = Params {
-        gradient_resolution: [1e-6; 3],
+        vp_res: 1e-6,
+        vs_res: 1e-6,
+        ro_res: 1e-6,
         ..Params::default()
     };
     let err = compute(&model, &[1e3], &[0.0], &[1e4], &[0], SAMPLING, &params).unwrap_err();
@@ -960,14 +959,18 @@ fn too_many_sublayers() {
     )
     .unwrap();
     let params = Params {
-        gradient_resolution: [1e-4, 1.0, 1.0],
+        vp_res: 1e-4,
+        vs_res: 1.0,
+        ro_res: 1.0,
         ..Params::default()
     };
     let times =
         |params: &Params| first_p_times(&model, &[10.0], &[0.0], &[1e3], params, Some(1e-5));
     assert!(times(&params).is_ok());
     let params = Params {
-        gradient_resolution: [2e-5, 1.0, 1.0],
+        vp_res: 2e-5,
+        vs_res: 1.0,
+        ro_res: 1.0,
         ..params
     };
     let err = times(&params).unwrap_err().to_string();
@@ -1001,7 +1004,7 @@ mod properties {
                 &[q, q], &[if vs0 > 0.0 { q } else { 0.0 }, q],
             ).unwrap();
             let params = Params {
-                t_start: -1.0, filter_surface_effects: surface, sw_algorithm: sw,
+                t_start: -1.0, isurf: surface, sw_algorithm: sw,
                 legacy_qseis: sw > 0, ..Params::default()
             };
             let sampling = Sampling { dt: 0.2, n: 64 };
@@ -1018,7 +1021,7 @@ mod properties {
                     // buried receiver.
                     let m = e.to_string();
                     prop_assert!(
-                        ["fluid", "no wave", "before its first P arrival", "filter_surface_effects=2"]
+                        ["fluid", "no wave", "before its first P arrival", "isurf=2"]
                             .iter()
                             .any(|s| m.contains(s)),
                         "{}",
@@ -1065,8 +1068,8 @@ fn narrow_bands_keep_the_static_displacement() {
         // (from 5 s before the origin, a lead of 1 / max_frequency)
         let params = Params {
             t_start: -5.0,
-            filter_surface_effects: 1,
-            wavenumber_sampling: Some(40.0),
+            isurf: 1,
+            sample_rate: Some(40.0),
             ..params
         };
         let out = compute(
@@ -1085,7 +1088,7 @@ fn narrow_bands_keep_the_static_displacement() {
         let band = run(
             Params {
                 max_frequency: Some(fmax),
-                aliasing_suppression: supp,
+                supp_factor: supp,
                 ..Params::default()
             },
             Smoothing::Band(fmax),
@@ -1095,8 +1098,8 @@ fn narrow_bands_keep_the_static_displacement() {
     for (samples, supp, over) in [(20.0, 0.1, 1.2), (40.0, 0.1, 1.4), (40.0, 0.01, 1.8)] {
         let legacy = run(
             Params {
-                wavelet_duration_samples: Some(samples),
-                aliasing_suppression: supp,
+                wavelet_duration: Some(samples),
+                supp_factor: supp,
                 legacy_qseis: true,
                 ..Params::default()
             },
@@ -1109,11 +1112,11 @@ fn narrow_bands_keep_the_static_displacement() {
 #[test]
 fn surface_correction_needs_surface_receivers() {
     let params = Params {
-        filter_surface_effects: 2,
+        isurf: 2,
         ..Params::default()
     };
     let err = crust_run(&[8000.0], &params).unwrap_err();
-    assert!(message(err).contains("filter_surface_effects=2"));
+    assert!(message(err).contains("isurf=2"));
     let all: Vec<usize> = (0..COMPONENTS.len()).collect();
     let out = compute(
         &crust(),
@@ -1304,7 +1307,7 @@ fn windows_start_before_head_waves_under_a_fast_lid() {
         .is_ok()
     );
     let flat = Params {
-        flat_earth: true,
+        sw_flat_earth_transform: true,
         ..Params::default()
     };
     let err = first_p_times(&model, &[4e6], &[0.0], &[r], &flat, None).unwrap_err();
@@ -1333,9 +1336,9 @@ fn first_p_times_are_the_runs() {
     .unwrap();
     let sampling = Sampling { dt: 0.1, n: 200 };
     let (zs, r) = (20000.0, 50000.0);
-    for (model, flat_earth) in [(&gradient, false), (&crust(), true)] {
+    for (model, sw_flat_earth_transform) in [(&gradient, false), (&crust(), true)] {
         let params = Params {
-            flat_earth,
+            sw_flat_earth_transform,
             ..Params::default()
         };
         let tp = first_p_times(model, &[zs], &[0.0], &[r], &params, Some(sampling.dt)).unwrap()
@@ -1377,7 +1380,7 @@ fn far_and_large_requests() {
     let p = Params::default();
     let m = crust();
     let flat = Params {
-        flat_earth: true,
+        sw_flat_earth_transform: true,
         ..p
     };
     let err = compute(&m, &[1e3], &[0.0], &[2.1e7], &[0], SAMPLING, &flat).unwrap_err();
@@ -1387,7 +1390,7 @@ fn far_and_large_requests() {
     let big = compute(&m, &depths, &depths, &[1e4], &all, SAMPLING, &p).unwrap_err();
     assert!(matches!(big, QseisError::Limit(e) if e.name.contains("output")));
     let wavelet = Params {
-        wavelet_duration_samples: Some(200.0),
+        wavelet_duration: Some(200.0),
         legacy_qseis: true,
         ..p
     };
@@ -1413,8 +1416,8 @@ fn overflowing_windows_fail() {
     let params = Params {
         t_start: -5.0,
         t_reduce: 7000.0,
-        aliasing_suppression: 1e-8,
-        wavenumber_sampling: Some(1.0),
+        supp_factor: 1e-8,
+        sample_rate: Some(1.0),
         ..Params::default()
     };
     let err = compute(
@@ -1431,7 +1434,7 @@ fn overflowing_windows_fail() {
     assert!(err.contains("an FFT of more than 1048576 samples"), "{err}");
     let legacy = Params {
         legacy_qseis: true,
-        aliasing_suppression: 1e-6,
+        supp_factor: 1e-6,
         ..params
     };
     let err = compute(
@@ -1523,7 +1526,7 @@ fn a_start_per_trace() {
 fn leads_of_a_period_keep_the_step() {
     let fmax = 5.0;
     let params = Params {
-        filter_surface_effects: 1,
+        isurf: 1,
         max_frequency: Some(fmax),
         ..Params::default()
     };
@@ -1569,7 +1572,7 @@ fn leads_of_a_period_keep_the_step() {
 }
 
 /// The wavenumber sum repeats the source every 2π/dk; with the automatic
-/// step, or a `wavenumber_sampling` of the largest source-receiver
+/// step, or a `sample_rate` of the largest source-receiver
 /// distance rather than the largest distance, an explosion 10 km below
 /// receivers 4 km away keeps its static displacement within 1 % (0.3 %
 /// and 0.4 % with a sampling of 40). QSEIS's dk at its sampling of 10
@@ -1580,10 +1583,10 @@ fn deep_sources_under_near_receivers_keep_the_static() {
     let fmax = 5.0;
     let (zs, zr, r) = (10000.0, 0.0, [4000.0]);
     let ex = component_indices(&["ZEX"]).unwrap();
-    let run = |wavenumber_sampling: Option<f64>| {
+    let run = |sample_rate: Option<f64>| {
         let params = Params {
-            filter_surface_effects: 1,
-            wavenumber_sampling,
+            isurf: 1,
+            sample_rate,
             ..Params::default()
         };
         let tp = first_p_times(&homogeneous(), &[zs], &[zr], &r, &params, None).unwrap();
@@ -1617,7 +1620,7 @@ fn deep_sources_under_near_receivers_keep_the_static() {
 /// whose largest part, the surface waves, is up to 700 times the P wave
 /// here) by `exp(2π |fi| t)`. Damped over the 51.2 s of the band's
 /// padding, the moment tensors' peaks were 2.25 times too large at the
-/// default `aliasing_suppression` (0.1) and 270 times at 0.03, with as much
+/// default `supp_factor` (0.1) and 270 times at 0.03, with as much
 /// before P; padded until the amplification is at most 100, still 5 % and
 /// 22 % off. Padded until it is at most `MAX_UNDAMPING` (10), both are
 /// within 0.1 % of a 450 s window damped by only 0.5 per period (so
@@ -1631,9 +1634,9 @@ fn far_windows_long_after_the_origin_keep_their_amplitude() {
     let fmax = 0.25 / dt;
     let tp = first_p_times(&model, &[zs], &[0.0], &r, &Params::default(), Some(dt)).unwrap();
     let starts = tp.mapv(|t| t - 4.0 / fmax);
-    let run = |aliasing_suppression: f64| {
+    let run = |supp_factor: f64| {
         let params = Params {
-            aliasing_suppression,
+            supp_factor,
             ..Params::default()
         };
         compute_with_starts(
@@ -1672,7 +1675,7 @@ fn far_windows_long_after_the_origin_keep_their_amplitude() {
 /// Far from the source in a crust the first arrival is a small head wave,
 /// and the surface waves arrive long after a short window: what the FFT
 /// wraps around from after its period comes back damped by only
-/// `aliasing_suppression`. Padded until the window's end alone, 10 s
+/// `supp_factor`. Padded until the window's end alone, 10 s
 /// windows 200 to 1000 km away were 14 % to 3390 % off (the Opus
 /// re-check). The period now reaches each trace's settling time: 10 s
 /// windows 300 km away match the first 10 s of 300 s ones within 1 % of
@@ -1720,7 +1723,7 @@ fn short_far_windows_in_a_crust_match_long_ones() {
 /// The automatic wavenumber step follows the windows: whole-space traces
 /// 6, 30 and 140 s long (a 1 Hz band at 10 samples per second) keep within
 /// 2 % of the closed form (1.63 % at most at every length). A fixed
-/// `wavenumber_sampling` of 10, the former default, ignores the window:
+/// `sample_rate` of 10, the former default, ignores the window:
 /// the forces drifted from S on by 15 % at 30 s and 68 % at 140 s (the
 /// Opus review; the test checks more than 10 % at 140 s), as the source's
 /// periodic images arrived in the windows.
@@ -1728,7 +1731,7 @@ fn short_far_windows_in_a_crust_match_long_ones() {
 fn long_windows_converge() {
     let fmax = 1.0;
     let params = Params {
-        filter_surface_effects: 1,
+        isurf: 1,
         max_frequency: Some(fmax),
         ..Params::default()
     };
@@ -1746,7 +1749,7 @@ fn long_windows_converge() {
         }
     }
     let fixed = Params {
-        wavenumber_sampling: Some(10.0),
+        sample_rate: Some(10.0),
         ..params
     };
     let errors = whole_space_errors(
@@ -1762,7 +1765,7 @@ fn long_windows_converge() {
 }
 
 /// `legacy_qseis` reproduces QSEIS, which has no automatic wavenumber
-/// step: without `wavenumber_sampling` it takes LEGACY_WAVENUMBER_SAMPLING.
+/// step: without `sample_rate` it takes LEGACY_WAVENUMBER_SAMPLING.
 #[test]
 fn legacy_runs_default_to_a_fixed_step() {
     let legacy = Params {
@@ -1770,7 +1773,7 @@ fn legacy_runs_default_to_a_fixed_step() {
         ..Params::default()
     };
     let given = Params {
-        wavenumber_sampling: Some(LEGACY_WAVENUMBER_SAMPLING),
+        sample_rate: Some(LEGACY_WAVENUMBER_SAMPLING),
         ..legacy
     };
     let a = crust_run(&[8000.0, 20000.0], &legacy).unwrap();
@@ -1863,7 +1866,7 @@ fn differential_transforms_need_legacy() {
 #[test]
 fn long_late_windows_are_bounded() {
     let narrow = Params {
-        slowness_window: [0.0, 0.0, 4e-4, 5e-4],
+        slw: [0.0, 0.0, 4e-4, 5e-4],
         ..Params::default()
     };
     let run = |n| {

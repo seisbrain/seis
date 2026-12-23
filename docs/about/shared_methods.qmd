@@ -34,7 +34,7 @@ Vectors and matrices are bold; $\log_{10}$ and $\ln$ are the decimal and natural
 
 ## Receiver elevation
 
-A receiver is placed at the elevation of its channel less the channel's burial depth (`seis.core.stations.receiver_elevation`):
+A receiver is placed at the elevation of its channel less the channel's burial depth:
 
 $$
 e_r = e - d,

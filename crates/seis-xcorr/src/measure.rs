@@ -4,7 +4,7 @@
 use ndarray::{ArrayView1, ArrayView2};
 use rayon::prelude::*;
 
-use crate::correlate::{self, Method, Plans, Workspace, interpolate, parabolic, peak};
+use crate::correlate::{self, Method, Plans, Workspace, interpolate, peak};
 use crate::error::{Result, XcorrError};
 
 /// Most rows (pairs times components) of one call.
@@ -109,49 +109,24 @@ pub enum Status {
     /// A window (or the search span around it) is not within its trace, or
     /// a pick index is not finite.
     OutsideTrace = 2,
-    /// The two traces have different sampling rates (or, with
-    /// [`Combine::Mean`], the components do).
-    RatesDiffer = 3,
     /// Non-finite samples in a window or its search span.
-    NotFinite = 4,
+    NotFinite = 3,
     /// A window holds constant data.
-    Flat = 5,
+    Flat = 4,
     /// The correlation peak is at the largest lag searched.
-    AtLagLimit = 6,
+    AtLagLimit = 5,
     /// No positive correlation (no correlation at all with
     /// `allow_negative`).
-    NoPeak = 7,
+    NoPeak = 6,
     /// Both picks are on one trace, so close that the search would
     /// slide the second window onto the first window's own samples.
-    SameSamples = 8,
+    SameSamples = 7,
 }
-
-/// Every status code with its meaning.
-pub const STATUS: [(Status, &str); 9] = [
-    (Status::Measured, "measured"),
-    (
-        Status::NoComponent,
-        "no component with a trace for both events",
-    ),
-    (
-        Status::OutsideTrace,
-        "window or lag search span outside its trace",
-    ),
-    (Status::RatesDiffer, "sampling rates differ"),
-    (Status::NotFinite, "non-finite samples in a window"),
-    (Status::Flat, "constant data in a window"),
-    (Status::AtLagLimit, "correlation peak at max_lag"),
-    (Status::NoPeak, "no positive correlation"),
-    (
-        Status::SameSamples,
-        "both windows on the same samples of one trace",
-    ),
-];
 
 /// The rows to measure: `trace_k[[r, j]]` is the trace of event `k` of
 /// row `r` for component `j` (-1: none), `index_k[[r, j]]` the pick's
 /// sample position in it (fractional). All four have the same shape
-/// (rows, components). `travel_time_k` (s, one per row; 0 when `None`)
+/// (rows, components), and the traces of a row one sampling rate. `travel_time_k` (s, one per row; 0 when `None`)
 /// are the picks' travel times, for [`Measurements::dt`].
 #[derive(Debug, Clone)]
 pub struct Rows<'a> {
@@ -369,18 +344,14 @@ pub(crate) fn pick(f: &Function, allow_negative: bool) -> std::result::Result<(f
 const OVERSHOOT: f64 = 0.01;
 
 /// The subsample offset and value of the peak `y0` between `ym` and `yp`:
-/// the cosine fit, else the parabola if the cosine's peak exceeds 1 by
-/// more than [`OVERSHOOT`] (the three samples are then far from a
-/// cosine), else the sample itself (`y0` at 1 is an exact match at its
-/// lag).
+/// the cosine fit, or the sample itself where the cosine peaks above 1 by
+/// more than [`OVERSHOOT`]: the three samples are then far from a cosine.
 fn refine(ym: f64, y0: f64, yp: f64) -> (f64, f64) {
-    for fit in [interpolate, parabolic] {
-        let (d, value) = fit(ym, y0, yp);
-        if value <= 1.0 + OVERSHOOT {
-            return (d, value.min(1.0));
-        }
+    let (d, value) = interpolate(ym, y0, yp);
+    if value > 1.0 + OVERSHOOT {
+        return (0.0, y0.min(1.0));
     }
-    (0.0, y0.min(1.0))
+    (d, value.min(1.0))
 }
 
 struct Measure<'a, 'r, T> {
@@ -403,9 +374,6 @@ impl<T: AsRef<[f64]> + Sync> Measure<'_, '_, T> {
         let rows = self.rows;
         let (t1, t2) = (rows.trace_1[[r, j]] as usize, rows.trace_2[[r, j]] as usize);
         let rate = self.call.rates[t1];
-        if self.call.rates[t2] != rate {
-            return Err(Status::RatesDiffer);
-        }
         let (i1, i2) = (rows.index_1[[r, j]], rows.index_2[[r, j]]);
         let (Some(c1), Some(c2)) = (center(i1), center(i2)) else {
             return Err(Status::OutsideTrace);
@@ -498,9 +466,6 @@ impl<T: AsRef<[f64]> + Sync> Measure<'_, '_, T> {
                 }
             }
             Combine::Mean => {
-                if work.functions.iter().any(|f| f.rate != first.rate) {
-                    return RowResult::failed(Status::RatesDiffer, n);
-                }
                 let mut mean = std::mem::take(&mut work.mean);
                 mean.clear();
                 mean.resize(first.values.len(), 0.0);
@@ -553,9 +518,10 @@ fn add_aligned(sum: &mut [f64], values: &[f64], shift: f64) {
     }
 }
 
-/// Checks the shapes and indices of `rows` against `n_traces`; returns
-/// the number of rows.
-fn check_rows(rows: &Rows<'_>, n_traces: usize) -> Result<usize> {
+/// Checks the shapes and indices of `rows` and that each has one of the
+/// traces' `rates`; returns the number of rows.
+fn check_rows(rows: &Rows<'_>, rates: ArrayView1<'_, f64>) -> Result<usize> {
+    let n_traces = rates.len();
     let shape = rows.trace_1.dim();
     for (name, s) in [
         ("index_1", rows.index_1.dim()),
@@ -602,6 +568,21 @@ fn check_rows(rows: &Rows<'_>, n_traces: usize) -> Result<usize> {
             )));
         }
     }
+    let pairs = rows.trace_1.rows().into_iter().zip(rows.trace_2.rows());
+    for (r, (a, b)) in pairs.enumerate() {
+        let mut rate = a
+            .iter()
+            .chain(b)
+            .filter(|t| **t >= 0)
+            .map(|t| rates[*t as usize]);
+        if let Some(first) = rate.next()
+            && let Some(other) = rate.find(|v| *v != first)
+        {
+            return Err(XcorrError::invalid(format!(
+                "row {r}: the traces must share one sampling rate, not {first} and {other} Hz"
+            )));
+        }
+    }
     Ok(n)
 }
 
@@ -620,8 +601,8 @@ fn check_rows(rows: &Rows<'_>, n_traces: usize) -> Result<usize> {
 ///
 /// # Errors
 ///
-/// Invalid parameters, shapes, trace indices or sampling rates. Bad data
-/// fails its row only ([`Status`]).
+/// Invalid parameters, shapes, trace indices or sampling rates, or a row of
+/// several rates. Bad data fails its row only ([`Status`]).
 pub fn measure<T: AsRef<[f64]> + Sync>(
     traces: &[T],
     rates: ArrayView1<'_, f64>,
@@ -645,7 +626,7 @@ pub fn measure<T: AsRef<[f64]> + Sync>(
             "sampling_rate[{i}]: must be finite and positive, got {r}"
         )));
     }
-    let n = check_rows(rows, traces.len())?;
+    let n = check_rows(rows, rates)?;
     let mut keys = Vec::new();
     for ((t, i), (u, k)) in rows
         .trace_1
@@ -881,13 +862,10 @@ mod tests {
 
     #[test]
     fn refinement_stays_within_a_coefficient() {
-        // A cosine through these overshoots 1 (1.17); the parabola is
-        // used.
+        // A cosine through these overshoots 1 (1.17): the sample itself.
         assert!(interpolate(-0.474, 0.28, -0.078).1 > 1.1);
-        let (d, v) = refine(-0.474, 0.28, -0.078);
-        assert!(v < 0.3 && d.abs() <= 0.5, "{d} {v}");
-        assert_eq!((d, v), parabolic(-0.474, 0.28, -0.078));
-        // Both fits overshoot: an exact match stays at its sample.
+        assert_eq!(refine(-0.474, 0.28, -0.078), (0.0, 0.28));
+        // So does an exact match next to a high coefficient.
         assert_eq!(refine(0.2, 1.0, 0.9), (0.0, 1.0));
         // A true cosine peak is kept as it is.
         let w = 0.3_f64;
@@ -959,10 +937,6 @@ mod tests {
             let c = Case::pair(a.clone(), b.clone(), rate, i1, i2);
             assert_eq!(status(&c, &p), Status::OutsideTrace as i64, "{i1} {i2}");
         }
-        // Rates differ.
-        let mut c = Case::pair(a.clone(), b.clone(), rate, 100.0, 100.0);
-        c.rates[1] = 2.0 * rate;
-        assert_eq!(status(&c, &p), Status::RatesDiffer as i64);
         // NaN in the window; in the search span (samples 86 to 114) of the
         // searched trace only, not the template's window (90 to 110); and
         // outside both.
@@ -1016,15 +990,8 @@ mod tests {
             ..tight
         };
         assert_eq!(status(&c, &best), Status::NoPeak as i64);
-        // Mean of components at different rates.
-        c.traces.push(c.traces[2].clone());
-        c.rates[2] = 2.0 * rate;
-        c.rates.push(2.0 * rate);
-        c.t1 = array![[0, 2]];
-        c.t2 = array![[1, 3]];
-        assert_eq!(status(&c, &p), Status::RatesDiffer as i64);
         // All components failing: the first component's reason.
-        c.t1 = array![[0, 0]];
+        c.traces[2] = vec![1.0; 200];
         c.i1 = array![[f64::NAN, 100.0]];
         assert_eq!(status(&c, &p), Status::OutsideTrace as i64);
         // Two picks on one trace, closer than the search: the second
@@ -1035,10 +1002,6 @@ mod tests {
         let lag = p.max_lag * rate;
         one.i2 = array![[100.0 + lag + 1.0]];
         assert_ne!(status(&one, &p), Status::SameSamples as i64);
-        assert_eq!(STATUS.len(), 9);
-        for (k, (s, _)) in STATUS.iter().enumerate() {
-            assert_eq!(*s as i64, k as i64);
-        }
     }
 
     fn flipped_wavelet(b: &[f64]) -> Vec<f64> {
@@ -1168,6 +1131,14 @@ mod tests {
         assert!(err(&c, &p).contains("trace_2[0, 0] is 2"));
         c.t2 = array![[-2]];
         assert!(err(&c, &p).contains("trace_2[0, 0] is -2"));
+        // Two rates in a row, of the events or of the components.
+        for (t1, t2) in [([0, -1], [1, -1]), ([0, 1], [0, 1])] {
+            let mut c = Case::pair(a.clone(), a.clone(), 10.0, 50.0, 50.0);
+            c.rates[1] = 20.0;
+            (c.t1, c.t2) = (array![t1], array![t2]);
+            (c.i1, c.i2) = (array![[50.0, 50.0]], array![[50.0, 50.0]]);
+            assert!(err(&c, &p).contains("row 0: the traces must share one"));
+        }
         let mut c = Case::pair(a.clone(), a, 10.0, 50.0, 50.0);
         c.tt = Some((array![1.0, 2.0], array![1.0, 2.0]));
         assert!(err(&c, &p).contains("travel_time_1 has 2 values"));

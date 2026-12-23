@@ -170,30 +170,4 @@ def reject_unknown(
         raise TypeError(message if hint is None else f"{message}: {hint}")
 
 
-def method_params(
-    function: str,
-    method: str,
-    keywords: Mapping[str, Iterable[str]],
-    params: Mapping[str, Any],
-) -> dict[str, Any]:
-    """
-    The values of ``params`` that are not None, for a public function whose
-    ``method`` decides which keywords it takes (``keywords``, by method).
-    Raises ``ValueError`` for an unknown method, and ``TypeError`` for a
-    keyword of another one, naming those this one takes.
-    """
-    if method not in tuple(keywords):
-        raise ValueError(f"unknown method {method!r}; use one of {list(keywords)}")
-    hint = f"method {method!r} takes {sorted(keywords[method])}"
-    unknown = {k: v for k, v in params.items() if k not in keywords[method]}
-    reject_unknown(function, unknown, dict.fromkeys(unknown, hint))
-    return {k: v for k, v in params.items() if v is not None}
-
-
-__all__ = [
-    "Defaults",
-    "check_settings",
-    "method_params",
-    "reject_unknown",
-    "takes_settings",
-]
+__all__ = ["Defaults", "check_settings", "reject_unknown", "takes_settings"]

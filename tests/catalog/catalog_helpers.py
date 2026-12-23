@@ -210,7 +210,7 @@ def run_elsewhere(variable: str, script: str, given):
     return json.loads(run.stdout.splitlines()[-1])  # (it prints lines of its own)
 
 
-def cluster2000(events: pd.DataFrame, radius_factor: int) -> np.ndarray:
+def cluster2000(events: pd.DataFrame, rfact: int) -> np.ndarray:
     """The cluster of each event (0: none) by CLUSTER2000 without location
     errors. It reads whole minutes of one year, hundredths of a minute of
     northern latitude and western longitude, and hundredths of a kilometre
@@ -225,7 +225,7 @@ def cluster2000(events: pd.DataFrame, radius_factor: int) -> np.ndarray:
         line += f"{round(e.depth / 10):5d}"
         lines.append(f"{line:85}   0   0".ljust(147) + f"{round(e.magnitude * 100):3d}")
     # HYPOINVERSE-2000 format, all years, magnitudes from 0 on
-    answers = ["events.arc", "2", "0 99", "0", str(radius_factor), "1"]
+    answers = ["events.arc", "2", "0 99", "0", str(rfact), "1"]
     with tempfile.TemporaryDirectory() as cwd:
         Path(cwd, "events.arc").write_text("\n".join(lines) + "\n")
         run_program("cluster2000x", cwd=cwd, stdin="\n".join(answers) + "\n")

@@ -201,30 +201,9 @@ _OTHER_PHASES = re.compile(
 
 def phase_kind(hints) -> np.ndarray:
     """
-    Return the kind of each phase hint: ``"P"``, ``"S"`` or ``""``.
-
-    The kind is the hint's in `FIRST_ARRIVALS` once stripped of
-    surrounding whitespace (``Pg``, ``Pn``, ``P*`` ... are ``"P"``), else
-    ``""``: a phase no program uses (``pP``, ``PKP``, ``?``, empty or
-    missing hints).
-
-    Parameters
-    ----------
-    hints : array_like of str
-        Phase hints, e.g. the ``phase_hint`` column of a pick table.
-
-    Returns
-    -------
-    numpy.ndarray
-        ``"P"``, ``"S"`` or ``""`` for each hint (object array).
-
-    Examples
-    --------
-    ```python
-    from seis.core import select
-
-    select.phase_kind(["P", "Sg", "pP", ""])  # ['P', 'S', '', '']
-    ```
+    ``"P"``, ``"S"`` or ``""`` for each phase hint (object array): the kind in
+    `FIRST_ARRIVALS` of the hint without surrounding whitespace, else ``""``,
+    a phase no program uses (``pP``, ``PKP``, ``?``, empty or missing).
     """
     codes, kinds = _phase_kind_codes(hints)
     return kinds[codes]
@@ -814,20 +793,7 @@ NSLC = ("network", "station", "location", "channel")
 
 
 def seed_ids(rows: pd.DataFrame) -> pd.Series:
-    """
-    Return the SEED id ``NET.STA.LOC.CHA`` of each row.
-
-    Parameters
-    ----------
-    rows : pandas.DataFrame
-        Rows with ``network``, ``station``, ``location`` and ``channel``
-        columns (text, ``""`` where unknown), e.g. a pick table.
-
-    Returns
-    -------
-    pandas.Series
-        The SEED id of each row, with the index of ``rows``.
-    """
+    """The SEED id ``NET.STA.LOC.CHA`` of each row (columns `NSLC`)."""
     net, sta, loc, cha = (rows[c] for c in NSLC)
     return net + "." + sta + "." + loc + "." + cha
 
@@ -887,9 +853,6 @@ def missing_stations(rows: pd.DataFrame, stations: StationsLike) -> list[str]:
 
 __all__ = [
     "FIRST_ARRIVALS",
-    "NSLC",
-    "PHASE_CODES",
-    "POLARITY_CODES",
     "LocatedPicks",
     "derived_uncertainty",
     "first_picks",
@@ -898,7 +861,6 @@ __all__ = [
     "missing_stations",
     "offsets",
     "phase_codes",
-    "phase_kind",
     "phase_picks",
     "pick_errors",
     "pick_weights",
@@ -909,7 +871,6 @@ __all__ = [
     "reference_origins",
     "rejected",
     "relative_seconds",
-    "seed_ids",
     "timed_picks",
     "usable_origins",
     "used_picks",

@@ -266,39 +266,10 @@ def is_channel_table(df) -> TypeGuard[pd.DataFrame]:
 
 def receiver_elevation(channels: pd.DataFrame) -> np.ndarray:
     """
-    The elevation of each row's sensor: its ``elevation`` less its burial
-    ``depth`` (m above sea level; a missing depth counts as 0, a missing
-    elevation gives NaN, which programs replace first, `at_sea_level()`).
-
-    Every program places receivers at this elevation. Programs with one
-    elevation per station take it from the station's first channel
-    (`first_channels()`).
-
-    Parameters
-    ----------
-    channels : pandas.DataFrame
-        Rows with ``elevation`` and ``depth`` columns, such as a channel
-        table (`channel_table()`) or picks joined to it
-        (`seis.core.select.join_stations()`).
-
-    Returns
-    -------
-    numpy.ndarray
-        Elevations in m (float64).
-
-    Notes
-    -----
-    The receiver elevation is
-
-    $$
-    e_r = e - d,
-    $$
-
-    with $e$ the ``elevation`` (m above sea level) and $d$ the burial
-    ``depth`` (m, positive down; 0 where missing). On the depth axis of
-    velocity models and grids (m below sea level) the receiver is at
-    $z_r = -e_r = d - e$. See
-    [About the shared methods](../about/shared_methods.qmd).
+    The elevation of the sensor of each row, where every program places the
+    receiver: its ``elevation`` less its burial ``depth`` (m above sea level;
+    a missing depth counts as 0, a missing elevation gives NaN, which programs
+    replace first, `at_sea_level()`).
     """
     elevation = channels["elevation"].to_numpy(dtype=np.float64)
     depth = channels["depth"].to_numpy(dtype=np.float64)
@@ -476,30 +447,6 @@ def first_channels(channels: pd.DataFrame, used=None) -> pd.DataFrame:
         channels, key = channels[rows], key[rows]
     warn_split_positions(key, channels, "station")
     return channels.drop_duplicates(["network", "station"])
-
-
-def station_table(stations: StationsLike) -> pd.DataFrame:
-    """
-    Return one row per network and station.
-
-    The coordinates are those of the first channel listed for the station;
-    a station with channels or epochs at different positions gives an
-    `seis.warnings.AdjustedWarning`.
-
-    Parameters
-    ----------
-    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
-        Anything `channel_table()` accepts.
-
-    Returns
-    -------
-    pandas.DataFrame
-        Columns network, station, latitude, longitude and elevation (m).
-    """
-    out = first_channels(channel_table(stations))
-    return out[
-        ["network", "station", "latitude", "longitude", "elevation"]
-    ].reset_index(drop=True)
 
 
 class StationLookup:
@@ -688,13 +635,10 @@ class StationLookup:
 __all__ = [
     "CHANNEL_COLUMNS",
     "POSITION_TOLERANCE",
-    "StationLookup",
     "StationsLike",
     "channel_table",
     "first_channels",
     "is_channel_table",
-    "receiver_elevation",
     "split_positions",
-    "station_table",
     "warn_split_positions",
 ]

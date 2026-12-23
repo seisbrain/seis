@@ -53,7 +53,7 @@ fn memory_does_not_grow_with_min_events() {
     let params = Params {
         max_neighbors: N,
         min_events: N / 2,
-        n_trials: 1,
+        n_trials: 3,
         ..Params::default()
     };
     let before = NOW.load(Relaxed);

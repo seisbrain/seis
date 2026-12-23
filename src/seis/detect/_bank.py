@@ -29,7 +29,7 @@ class Bank:
     """
 
     def __init__(
-        self, detectors: Detectors, records: Records, fill_value: float | None
+        self, detectors: Detectors, records: Records, fill_value: float | None = None
     ):
         table = detectors.table
         codes = table[["network", "station", "location", "instrument"]]
@@ -38,14 +38,14 @@ class Bank:
         self.rows = np.flatnonzero(mine)
         if not len(self.rows):
             return
-        table = table.iloc[self.rows]
-        first = table.iloc[0]
+        first = table.iloc[self.rows[0]]
         if not _lanes.same_rate(np.array(records.rate), first["sampling_rate"]):
             raise ValueError(
                 f"waveforms: {records.name} has {records.rate} Hz, its detectors "
                 f"{first['sampling_rate']} Hz; resample the records"
             )
-        self._records, self._components = records, first["components"]
+        self._detectors, self._records = detectors, records
+        self._components = first["components"]
         self._fill = np.nan if fill_value is None else fill_value
         window = detectors.pre + detectors.post
         self.size, self.before = split(window, detectors.pre, records.rate)
@@ -53,18 +53,20 @@ class Bank:
         # (waveform, channel, sample), and where those of each start and end
         self._basis = np.concatenate(self.bases)
         self._offsets = np.cumsum([0, *map(len, self.bases)], dtype=np.int64)
-        self.thresholds = table["threshold"].to_numpy()
-        a = table["n_dimensions"].to_numpy() / 2
-        b = table["noise_dimension"].to_numpy() / 2 - a
-        self._laws = table["noise_log_scale"].to_numpy(), a, b
         # (the detectors of a station share its false alarms)
         site = (codes[["network", "station"]] == list(records.site[:2])).all(axis=1)
         self.sharing = int(site.sum())
 
+    @property
+    def thresholds(self) -> np.ndarray:
+        """The statistic from which on each detector detects."""
+        return self._detectors.table["threshold"].to_numpy()[self.rows]
+
     def log_rate(self, which, statistic):
         """The logarithm of how often noise gives a statistic of a detector (a
         day)."""
-        return Law(*(x[which] for x in self._laws)).log_rate(statistic)
+        laws = np.array(self._detectors._laws)[self.rows[which]]
+        return Law(*laws.T).log_rate(statistic)
 
     def read(self, first: int, count: int) -> np.ndarray:
         """``count`` samples from ``first`` on: a row for each component of the

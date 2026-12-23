@@ -13,7 +13,7 @@ import pandas as pd
 import pytest
 import taup_helpers as th
 from seis._seis import taup as _taup
-from shared import layers_dataset, node_grid
+from shared import layers_dataset, node_grid, station_table
 
 import seis.io as sio
 from seis import core, taup
@@ -348,9 +348,7 @@ def test_travel_times_of_a_catalog(synthetic):
     origin = ref.loc[row["event_id"]]
     predicted = origin["time"] + pd.Timedelta(seconds=row["travel_time"])
     assert abs(row["time"] - predicted) <= pd.Timedelta(1, "ns")
-    st = (
-        core.station_table(synthetic.inventory).set_index("station").loc[row["station"]]
-    )
+    st = station_table(synthetic.inventory).set_index("station").loc[row["station"]]
     dist = core.geo.distance(
         origin["latitude"], origin["longitude"], st["latitude"], st["longitude"]
     )
@@ -362,13 +360,13 @@ def test_travel_times_of_a_catalog(synthetic):
         velocity_model=CRUST,
     )
     assert row["travel_time"] == r["time"][0]
-    n_events, n_stations = len(ref), len(core.station_table(synthetic.inventory))
+    n_events, n_stations = len(ref), len(station_table(synthetic.inventory))
     assert (
         set(df.groupby(["event_id", "station"]).size().index)
         == {
             (e, s)
             for e in ref.index
-            for s in core.station_table(synthetic.inventory)["station"]
+            for s in station_table(synthetic.inventory)["station"]
         }
         and n_events * n_stations > 0
     )
@@ -378,7 +376,7 @@ def test_pairs_without_an_arrival(synthetic):
     """The direct waves of a local event go up from it, as p and s: asking for
     P and S finds an arrival of few pairs, which one warning counts."""
     ds = synthetic
-    n = len(ds.catalog) * len(core.station_table(ds.inventory))
+    n = len(ds.catalog) * len(station_table(ds.inventory))
     with pytest.warns(DataSkippedWarning) as caught:
         df = taup.travel_times(ds.catalog, ds.inventory, CRUST, phases=["P", "S"])
     without = n - len(df.groupby(["event_id", "station"]))
@@ -739,9 +737,10 @@ def test_seis_io_formats(tmp_path):
     with pytest.raises(ValueError, match="fluid"):
         sio.read_velocity_model(_bundled("prem.nd"), gradient_step=1000.0)
     with pytest.raises(ValueError, match="not a TauP model"):
-        sio.read_velocity_model(text="1 2\n", format="taup.nd")
+        sio.read_velocity_model(text="1 2\n", file_format="taup.nd")
     assert (
-        sio.read_velocity_model(text=TVEL, format="taup.tvel").attrs["name"] == "seis"
+        sio.read_velocity_model(text=TVEL, file_format="taup.tvel").attrs["name"]
+        == "seis"
     )
 
 

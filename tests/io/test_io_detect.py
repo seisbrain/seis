@@ -20,10 +20,12 @@ from io_helpers import (
 from shared import assert_same_grids
 
 import seis.io as sio
+from seis.core import to_tables
 from seis.core.stations import channel_table
 from seis.exceptions import FormatError
-from seis.io import _netcdf, _obspy, _registry, table
-from seis.io import grid as agrid
+from seis.io import _netcdf, _obspy, _registry
+from seis.io._format import KINDS
+from seis.io._grid import _header_path
 
 VENDOR = Path(__file__).parents[2] / "vendor"
 #: Program files of vendor/: (format, file, kind).
@@ -50,7 +52,7 @@ def _samples(tmp_path, synthetic) -> list:
     if _netcdf._installed("zarr"):
         sio.write_velocity_model(model_3d(), tmp_path / "m.zarr")
         out["zarr"] = (tmp_path / "m.zarr", "velocity_model")
-    sio.write_grid(time_grid(), tmp_path / "g", format="nonlinloc.grid")
+    sio.write_grid(time_grid(), tmp_path / "g", file_format="nonlinloc.grid")
     out["nonlinloc.grid"] = (tmp_path / "g", "grid")
     sio.write_stations(stations(), tmp_path / "s.xml")
     out["stationxml"] = (tmp_path / "s.xml", "stations")
@@ -79,7 +81,7 @@ def test_each_format_is_detected_by_extension_and_by_content(tmp_path, synthetic
 
 
 def test_explicit_format_wins(tmp_path):
-    # Parquet content in a file named .csv, read with format=
+    # Parquet content in a file named .csv, read with file_format
     sio.write_stations(stations(), tmp_path / "s.parquet")
     (tmp_path / "s.csv").write_bytes((tmp_path / "s.parquet").read_bytes())
     want = channel_table(stations())
@@ -90,23 +92,25 @@ def test_explicit_format_wins(tmp_path):
     with pytest.raises(ValueError, match=r"not a CSV table|needs columns"):
         sio.read_stations(tmp_path / "s.csv")
     # names and aliases are case-insensitive
-    sio.write_grid(time_grid(), tmp_path / "g.nc", format="NC")
+    sio.write_grid(time_grid(), tmp_path / "g.nc", file_format="NC")
     [g] = sio.read_grid(tmp_path / "g.nc", "NetCDF")
     assert g.attrs["grid_type"] == "TIME"
 
 
 def test_unknown_and_wrong_formats():
     with pytest.raises(FormatError, match=r"unknown format 'nope'.*csv.*ObsPy"):
-        sio.read_stations(text="x", format="nope")
+        sio.read_stations(text="x", file_format="nope")
     with pytest.raises(FormatError, match="unknown format 'nope'") as e:
-        sio.read_differential_times(text="x", format="nope")
+        sio.read_differential_times(text="x", file_format="nope")
     assert "ObsPy" not in str(e.value)
     with pytest.raises(FormatError, match="'netcdf' does not read stations"):
-        sio.read_stations(text="x", format="netcdf")
+        sio.read_stations(text="x", file_format="netcdf")
     with pytest.raises(FormatError, match="'stationxml' does not write differential"):
-        sio.write_differential_times(differential_times(), "x.xml", format="stationxml")
-    with pytest.raises(TypeError, match="format: must be a str"):
-        sio.read_stations(text="x", format=3)
+        sio.write_differential_times(
+            differential_times(), "x.xml", file_format="stationxml"
+        )
+    with pytest.raises(TypeError, match="file_format: must be a str"):
+        sio.read_stations(text="x", file_format=3)
     assert isinstance(FormatError("x"), ValueError)
 
 
@@ -119,21 +123,50 @@ def test_undetected_content(tmp_path):
         sio.read_events(b"\x00\x01binary")
     with pytest.raises(FormatError, match="ObsPy did not read it either"):
         sio.read_stations(text="neither,stations\n1,2\n")
-    with pytest.raises(TypeError, match="unexpected keyword argument 'level'"):
-        sio.read_stations(b"\x00", level="station")
+
+
+def test_a_csv_file_of_events_is_a_table(tmp_path):
+    """The error says what goes into the programs instead, and it does."""
+    path = tmp_path / "regional.csv"
+    path.write_text(
+        "event_id,time,latitude,longitude,depth,magnitude\n"
+        "01,2020-01-01T00:00:05,35.0,-117.0,8000,2.5\n"
+        "02,2020-01-01T00:01:05,35.0,-117.0,9000,\n"
+    )
+    with pytest.raises(FormatError, match=r'pandas\.read_csv\(path, dtype=\{"event_id'):
+        sio.read_events(path)
+    # or all of it as text, as a table of codes is read
+    for options in {"dtype": {"event_id": str}}, {"dtype": str, "na_filter": False}:
+        tables = to_tables({"events": pd.read_csv(path, **options)})
+        assert tables.events["event_id"].tolist() == ["01", "02"]
+        assert tables.origins["depth"].tolist() == [8000.0, 9000.0]
+        assert tables.magnitudes["mag"].tolist() == [2.5]
+
+
+def test_picks_through_csv(tmp_path):
+    """Codes that pandas takes for numbers and missing values stay codes, as
+    the io guide reads them."""
+    codes = {"network": ["NA"], "station": ["001"], "location": ["00"]}
+    time = ["2020-01-01T00:00:07.123456789"]
+    given = {"event_id": ["01"], **codes, "time": time, "uncertainty": [0.05]}
+    want = to_tables({"picks": pd.DataFrame(given)}).picks
+    want.drop(columns="comments").to_csv(tmp_path / "picks.csv", index=False)
+    picks = pd.read_csv(tmp_path / "picks.csv", dtype=str, na_filter=False)
+    got = to_tables({"picks": picks}).picks
+    pd.testing.assert_frame_equal(got, want)
 
 
 def test_ambiguous_content(tmp_path):
     """A zarr store next to a grid header of the same name is both."""
     if not _netcdf._installed("zarr"):
         pytest.skip("needs seis[io] (zarr)")
-    sio.write_grid(time_grid(), tmp_path / "g", format="zarr")
-    sio.write_grid(time_grid(), tmp_path / "g", format="nonlinloc.grid")
+    sio.write_grid(time_grid(), tmp_path / "g", file_format="zarr")
+    sio.write_grid(time_grid(), tmp_path / "g", file_format="nonlinloc.grid")
     with pytest.raises(
         FormatError, match=r"several formats.*\['zarr', 'nonlinloc.grid'\]"
     ):
         sio.read_grid(tmp_path / "g")
-    [g] = sio.read_grid(tmp_path / "g", format="zarr")
+    [g] = sio.read_grid(tmp_path / "g", file_format="zarr")
     assert g.attrs["grid_type"] == "TIME"
 
 
@@ -146,14 +179,11 @@ def test_extension_shared_by_formats_falls_back_to_content(tmp_path):
 
 
 def test_options_are_checked(tmp_path):
-    with pytest.raises(TypeError, match=r"read_stations\(\) got an unexpected keyword"):
-        sio.read_stations(text=table._REQUIRED["stations"][0], format="csv", sep=";")
-    with pytest.raises(TypeError, match="unexpected keyword argument 'mmap'"):
-        sio.read_grid(tmp_path, format="netcdf", mmap=False)
-    with pytest.raises(TypeError, match=r"write_grid\(\) got an unexpected"):
-        sio.write_grid(time_grid(), tmp_path / "g", format="nonlinloc.grid", x=1)
-    with pytest.raises(TypeError, match="unexpected keyword argument 'sep'"):
-        sio.read_stations(b"network,station,latitude,longitude,elevation\n", sep=";")
+    sio.write_grid(time_grid(), tmp_path / "g.nc")
+    with pytest.raises(
+        TypeError, match=r"g\.nc is read as netcdf, which takes no phase"
+    ):
+        sio.read_grid(tmp_path / "g.nc", phase="S")
 
 
 def test_writer_formats_from_the_extension(tmp_path):
@@ -173,7 +203,7 @@ def test_large_csv_is_detected_from_its_start(tmp_path):
     assert len(data) > 64 << 10
     assert sio.detect_format(data, "stations") == "csv"
     assert len(sio.read_stations(data)) == 4000
-    assert agrid._header_path(Path("a.P.mod.buf")) == Path("a.P.mod.hdr")
+    assert _header_path(Path("a.P.mod.buf")) == Path("a.P.mod.hdr")
 
 
 def test_formats_table():
@@ -185,7 +215,6 @@ def test_formats_table():
         "writes",
         "extensions",
         "detect",
-        "module",
         "description",
     ]
     assert df["name"].tolist() == [f.name for f in _registry.all_formats()]
@@ -195,7 +224,7 @@ def test_formats_table():
         "hash.scedc_phase",
     }
     assert set(sio.formats("grid")["name"]) == {"netcdf", "zarr", "nonlinloc.grid"}
-    # (hypoDD.inp only with format=: its model section is not a model file;
+    # (hypoDD.inp only by name: its model section is not a model file;
     # TauP's models by extension; GrowClust's is a plain table of numbers)
     assert df.loc[~df["detect"], "name"].tolist() == [
         "growclust.vzmodel",
@@ -203,7 +232,7 @@ def test_formats_table():
         "taup.nd",
         "taup.tvel",
     ]
-    assert set(sio.KINDS) == {k for kinds in df["reads"] for k in kinds}
+    assert set(KINDS) == {k for kinds in df["reads"] for k in kinds}
     with pytest.raises(ValueError, match="kind: must be one of"):
         sio.formats("catalog")
     with pytest.raises(ValueError, match="kind: must be one of"):
@@ -218,25 +247,27 @@ def test_formats_table():
 
 def test_obspy_event_formats_by_name_and_by_content(tmp_path, synthetic):
     cat = synthetic.catalog
-    sio.write_events(cat, tmp_path / "c.zmap", format="zmap")
-    got = sio.read_events(tmp_path / "c.zmap", format="ZMAP")
+    sio.write_events(cat, tmp_path / "c.zmap", file_format="zmap")
+    got = sio.read_events(tmp_path / "c.zmap", file_format="ZMAP")
     assert len(got.events) == len(cat) and len(got.picks) == 0
     # detected by ObsPy when no seis format recognizes the content
     detected = sio.read_events((tmp_path / "c.zmap").read_bytes())
     assert len(detected.events) == len(cat)
     # ObsPy's CSV event format, by name, though seis has a csv format
     with pytest.warns(UserWarning, match="No magnitude"):
-        sio.write_events(cat, tmp_path / "c.csv", format="csv")
-    assert len(sio.read_events(tmp_path / "c.csv", format="CSV").events) == len(cat)
+        sio.write_events(cat, tmp_path / "c.csv", file_format="csv")
+    assert len(sio.read_events(tmp_path / "c.csv", file_format="CSV").events) == len(
+        cat
+    )
     with pytest.raises(ValueError, match="not readable as QuakeML"):
-        sio.read_events(text="<quakeml><broken", format="quakeml")
+        sio.read_events(text="<quakeml><broken", file_format="quakeml")
     with pytest.raises(ValueError, match="cannot write the events as SHAPEFILE"):
-        sio.write_events(cat, tmp_path / "c.shp", format="shapefile", bogus=1)
+        sio.write_events(cat, tmp_path / "c.shp", file_format="shapefile")
     with pytest.raises(TypeError):
         sio.write_events("not a catalog", tmp_path / "c.xml")
     # writers that take only a file name (NORDIC), or write several files
-    sio.write_events(cat, tmp_path / "c.nordic", format="nordic")
-    nordic = sio.read_events(tmp_path / "c.nordic", format="nordic")
+    sio.write_events(cat, tmp_path / "c.nordic", file_format="nordic")
+    nordic = sio.read_events(tmp_path / "c.nordic", file_format="nordic")
     assert len(nordic.events) == len(cat)
 
     class TwoFiles:
@@ -248,27 +279,24 @@ def test_obspy_event_formats_by_name_and_by_content(tmp_path, synthetic):
                     f.write("x")
 
     with pytest.raises(ValueError, match="writes 2 files, not one"):
-        _obspy.obspy_bytes(TwoFiles(), "TWO", "events", {})
-    # ObsPy's own keyword errors stay TypeErrors
-    with pytest.raises(TypeError, match="unexpected keyword argument 'bogus'"):
-        sio.write_events(cat, tmp_path / "c.txt", format="nordic", bogus=1)
+        _obspy.obspy_bytes(TwoFiles(), "TWO", "events")
 
 
 def test_obspy_inventory_formats(tmp_path, synthetic):
     inv = synthetic.inventory.copy()
     for channel in (c for n in inv for s in n for c in s):
         channel.start_date = obspy.UTCDateTime(2020, 1, 1)  # (ObsPy's reader needs it)
-    sio.write_stations(inv, tmp_path / "s.txt", format="stationtxt")
-    want = sio.read_stations(tmp_path / "s.txt", format="STATIONTXT")
+    sio.write_stations(inv, tmp_path / "s.txt", file_format="stationtxt")
+    want = sio.read_stations(tmp_path / "s.txt", file_format="STATIONTXT")
     assert len(want) == len(channel_table(inv))
     # detected by ObsPy
     pd.testing.assert_frame_equal(
         sio.read_stations((tmp_path / "s.txt").read_bytes()), want
     )
     with pytest.raises(ValueError, match="cannot write the stations as SHAPEFILE"):
-        sio.write_stations(inv, tmp_path / "s.shp", format="shapefile", bogus=1)
+        sio.write_stations(inv, tmp_path / "s.shp", file_format="shapefile")
     with pytest.raises(ValueError, match="not readable as SCML"):
-        sio.read_stations(b"<seiscomp><broken", format="scml")
+        sio.read_stations(b"<seiscomp><broken", file_format="scml")
 
 
 def test_errors_without_obspy(monkeypatch, tmp_path):
@@ -278,14 +306,13 @@ def test_errors_without_obspy(monkeypatch, tmp_path):
     with pytest.raises(FormatError, match=f"csv.*{more}"):
         sio.read_stations(b"no station file")
     with pytest.raises(FormatError, match=f"unknown format 'zmap'.*{more}"):
-        sio.write_events(None, tmp_path / "x", format="zmap")
+        sio.write_events(None, tmp_path / "x", file_format="zmap")
 
 
 def test_obspy_names_of_other_kinds_are_unknown():
-    assert _registry._obspy.fallback("ZMAP", None, "read") is None
     assert _registry._obspy.fallback("ZMAP", "grid", "read") is None
     with pytest.raises(FormatError, match="unknown format 'zmap'"):
-        sio.read_grid(b"x", format="zmap")
+        sio.read_grid(b"x", file_format="zmap")
 
 
 @needs_zarr
@@ -304,7 +331,7 @@ def test_velocity_tables_of_numbers():
     two = b"0.0 4.7\n1.0 4.99\n2.0 5.28\n"
     assert sio.detect_format(two, "velocity_model") == "hash.velocity"
     for three in ("0.0 4.7 2.7\n1.0 4.99 2.88\n", "0, 4.7, 2.7\n\n1, 5, 3\n"):
-        with pytest.raises(FormatError, match=r'format="growclust\.vzmodel" if'):
+        with pytest.raises(FormatError, match=r'\(path, "growclust\.vzmodel"\)'):
             sio.read_velocity_model(text=three)
     with pytest.raises(FormatError, match="no format of velocity_model"):
         sio.detect_format(two[:-1] + b" 2.0\n0 1\n", "velocity_model")

@@ -193,7 +193,7 @@ os.chdir("../..")
 | HypoDD | seis |
 |---|---|
 | Distances and separations in km (MAXSEP, DIST, WDCT, ...) | m; hypoDD's -9 for no limit is `inf` |
-| LSQR errors | NaN unless `lsqr_errors=True`, and not comparable with the original's |
+| LSQR errors | None (NaN): for errors take `solver="svd"` (up to 200 events), or GrowClust's bootstrap |
 
 All differences: [About HypoDD](../about/hypodd.qmd#differences-from-the-original).
 

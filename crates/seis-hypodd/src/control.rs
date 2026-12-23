@@ -315,7 +315,6 @@ pub fn parse_hypodd_inp(text: &str) -> Result<HypoddControl> {
             model,
             cluster,
             event_ids,
-            lsqr_errors: false,
         },
     })
 }

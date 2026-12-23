@@ -276,7 +276,6 @@ def relocate_arrays(
     iterations=None,
     cluster: int | None = None,
     event_ids=None,
-    lsqr_errors: bool | None = None,
     _debug_input_addresses: bool = False,
 ) -> dict:
     r"""
@@ -316,7 +315,7 @@ def relocate_arrays(
     solver : str, default "lsqr"
         "svd" (location errors) or "lsqr" (ISOLV); clusters of more than
         ``LIMITS["max_svd_events"]`` events are a ValueError with SVD.
-    remove_airquakes, lsqr_errors : bool
+    remove_airquakes : bool
         As in `relocate()`.
     iterations : array_like, optional
         (n, 10) array of iteration sets (NITER, WTCCP, WTCCS, WRCC, WDCC, WTCTP, WTCTS,
@@ -380,9 +379,6 @@ def relocate_arrays(
     are given. Warnings and errors name a set by its row counted from 1 ("iteration set
     2" is the second row); no result holds a set number.
 
-    The LSQR error estimates of ``lsqr_errors`` are not comparable with hypoDD's (see
-    the crate's PORTING.md).
-
     In ``residuals``, the ``residual`` of a differential time of events $i$ and $j$
     at the receiver of pick $k$ is its double difference at the final locations (s):
 
@@ -440,7 +436,6 @@ def relocate_arrays(
         iterations=_iterations(iterations),
         cluster=cluster,
         event_ids=None if event_ids is None else np.asarray(event_ids, dtype=np.int64),
-        lsqr_errors=lsqr_errors,
         _debug_input_addresses=_debug_input_addresses,
     )
     if datum:
@@ -782,7 +777,6 @@ _HYPODD_KEYWORDS = (
     "solver",
     "remove_airquakes",
     "iterations",
-    "lsqr_errors",
 )
 
 #: Keywords of `relocate_tables()` and `relocate()`: the data and the
@@ -993,7 +987,6 @@ def relocate_tables(
     solver: str | None = None,
     remove_airquakes: bool | None = None,
     iterations: Sequence[Sequence[float]] | None = None,
-    lsqr_errors: bool | None = None,
 ) -> pd.DataFrame:
     """
     Relocate events with HypoDD's double-difference method into a table.
@@ -1023,7 +1016,7 @@ def relocate_tables(
         As in `relocate()`.
     min_obs_cc, min_obs_ct : int
         As in `relocate()`.
-    remove_airquakes, lsqr_errors : bool
+    remove_airquakes : bool
         As in `relocate()`.
     iterations : array_like, optional
         As in `relocate()`.
@@ -1035,12 +1028,11 @@ def relocate_tables(
         (`ORIGIN_COLUMNS`): ``event_id`` (as `seis.core.tables.to_tables()`
         gives it); the ``time``, ``latitude``, ``longitude`` and ``depth`` (m below sea
         level), relocated where ``relocated`` is True and the reference origin's
-        otherwise (missing without one); the location errors when the solver gives them
-        (SVD, or LSQR with ``lsqr_errors``), each 1.96 standard deviations, the
+        otherwise (missing without one); the location errors, which the SVD solver
+        gives (NaN with LSQR), each 1.96 standard deviations, the
         half-width of a 95% confidence interval (HypoDD's EX, EY, EZ: the diagonal of
         the solution covariance times the variance of the weighted residuals, 1.96 found
-        by black-box comparison; with LSQR its standard errors times 1.96, which the
-        user guide calls not meaningful), relative to the other events of the cluster,
+        by black-box comparison), relative to the other events of the cluster,
         not absolute: ``horizontal_uncertainty`` (m) with the min, max and azimuth of
         the max, the semi-axes of an ellipse along east and north that holds 95% in
         two dimensions if the east and north errors are uncorrelated (HypoDD gives no
@@ -1097,7 +1089,6 @@ def relocate(
     solver: str | None = None,
     remove_airquakes: bool | None = None,
     iterations: Sequence[Sequence[float]] | None = None,
-    lsqr_errors: bool | None = None,
 ):
     r"""
     Relocate a catalog with HypoDD's double-difference method.
@@ -1145,9 +1136,6 @@ def relocate(
     iterations : array_like, optional
         Iteration sets, an (n, 10) array (NSET and the iteration lines; see
         `relocate_arrays()`); by default for the data given.
-    lsqr_errors : bool, default False
-        Report LSQR location errors (NaN otherwise); they are not comparable with
-        hypoDD's.
 
     Returns
     -------
@@ -1160,8 +1148,8 @@ def relocate(
         size and the P and S differential times used as seis's own fields
         (``cluster``, ``cluster_size``, ``n_dt_p``, ``n_dt_s``: origin-table
         columns, see `seis.core.tables.EventTables`), the errors as origin
-        uncertainty, depth and time errors (95% confidence level) when the solver
-        gives them (SVD, or LSQR with ``lsqr_errors``), and the arrivals of the
+        uncertainty, depth and time errors (95% confidence level) with the SVD
+        solver (LSQR gives none), and the arrivals of the
         origin it started from: their picks, phases and weights, with the
         distances and azimuths from the new epicentre (no takeoff angles or
         residuals, which belong to the old hypocentre; trace new rays, e.g. with

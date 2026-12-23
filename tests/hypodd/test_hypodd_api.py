@@ -99,7 +99,7 @@ def test_relocation_recovers_relative_locations(dataset):
     assert all(len(e.origins) == 1 for e in dataset.catalog)
 
 
-def test_lsqr_has_no_errors_unless_asked(dataset):
+def test_lsqr_has_no_errors(dataset):
     out = dd(
         hypodd.relocate,
         dataset.catalog,
@@ -115,10 +115,8 @@ def test_lsqr_has_no_errors_unless_asked(dataset):
         dataset.inventory,
         dataset.model,
         solver="lsqr",
-        lsqr_errors=True,
         iterations=DAMPED,
     )
-    assert out[0].preferred_origin().depth_errors.uncertainty > 0
     # LSQR moves the centroid too, and recovers the relative locations
     # (measured 0.0120 m and 0.0083 m; caps 1.3 x).
     h, z = relative(out, dataset.truth)
@@ -1672,7 +1670,7 @@ def test_shared_parameters_are_documented_alike():
                 shared.add(name)
             else:
                 seen[name] = (function.__name__, line, text)
-    assert {"min_weight", "max_observations", "phases", "lsqr_errors"} <= shared
+    assert {"min_weight", "max_observations", "phases"} <= shared
     assert "max_centroid_distance" in shared
 
 

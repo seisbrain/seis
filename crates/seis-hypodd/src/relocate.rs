@@ -308,11 +308,6 @@ pub struct HypoddConfig {
     pub cluster: usize,
     /// ID: events to relocate (empty = all).
     pub event_ids: Vec<i64>,
-    /// Report LSQR error estimates (Paige-Saunders standard errors times
-    /// [`ERROR_SCALE`]). They are NaN by default: the user guide calls
-    /// LSQR errors not meaningful, and these do not reproduce the
-    /// original's values (PORTING.md).
-    pub lsqr_errors: bool,
 }
 
 impl HypoddConfig {
@@ -336,7 +331,6 @@ impl HypoddConfig {
             model,
             cluster: 0,
             event_ids: Vec::new(),
-            lsqr_errors: false,
         }
     }
 
@@ -443,7 +437,7 @@ pub struct EventResults {
     pub initial_y: Vec<f64>,
     /// Initial depth offset (m).
     pub initial_z: Vec<f64>,
-    /// East error (m; SVD, or LSQR with [`HypoddConfig::lsqr_errors`]).
+    /// East error (m; SVD only, NaN with LSQR).
     pub ex: Vec<f64>,
     /// North error (m).
     pub ey: Vec<f64>,
@@ -1980,15 +1974,9 @@ fn solve_iteration(
                     ..Default::default()
                 },
             )?;
-            // Paige & Saunders' standard errors, only on request: the user
-            // guide warns that LSQR errors are not meaningful, and they do
-            // not reproduce the oracle's values.
-            let se: Vec<f64> = if cfg.lsqr_errors {
-                l.se.iter().map(|v| ERROR_SCALE * v).collect()
-            } else {
-                vec![f64::NAN; ncols]
-            };
-            (l.x, se, l.acond, norms, scale)
+            // No errors: LSQR's own standard errors are far too small
+            // (PORTING.md, *LSQR errors*).
+            (l.x, vec![f64::NAN; ncols], l.acond, norms, scale)
         }
     };
     for (j, &k) in act.iter().enumerate() {
@@ -2274,20 +2262,9 @@ mod tests {
         );
         assert!(b.events.n_cc_p.iter().all(|&n| n > 0));
         assert!(b.iterations.cnd.iter().all(|&c| c > 0.0));
-        // LSQR errors only on request.
+        // LSQR gives no errors.
         assert!(b.events.ex.iter().all(|v| v.is_nan()));
         assert!(b.iterations.mean_ex.iter().all(|v| v.is_nan()));
-        let c = run(
-            &s,
-            Some(&ct),
-            Some(&cc),
-            &HypoddConfig {
-                lsqr_errors: true,
-                ..lsq
-            },
-        );
-        assert!(c.events.ex.iter().all(|v| v.is_finite() && *v > 0.0));
-        assert_eq!(c.events.lat, b.events.lat);
     }
 
     #[test]

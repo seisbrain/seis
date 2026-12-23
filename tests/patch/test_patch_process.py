@@ -279,6 +279,7 @@ class TestOthers:
         ("resample", {"time": 0.02, "window": "hann"}, "window"),
         ("stft", {"time": 0.5, "detrend": True}, "detrend"),
         ("correlate", {"seed_id": None, "other": None}, "other"),
+        ("whiten", {"time": None, "smooth": 1.0}, "smooth"),
         ("pass_filter", {"depth": (1.0, 10.0)}, "depth"),
         ("notch_filter", {"q": 30, "time": 5.0, "order": 2}, "order"),
         ("taper", {"time": 0.1, "p": 1}, "p"),
@@ -312,6 +313,9 @@ class TestDascore:
             ("taper", ("parzen",), {"time": (None, 0.1)}),
             ("differentiate", ("time",), {"step": 3}),
             ("integrate", (("time",),), {"definite": True}),
+            ("whiten", (), {"time": None}),
+            ("whiten", (), {"smooth_size": 2.0, "time": (1.0, 2.0, 20.0, 30.0)}),
+            ("whiten", (2.0, 0.05), {"time": (5.0, 20.0)}),
         ],
     )
     def test_agrees(self, name, args, kwargs):

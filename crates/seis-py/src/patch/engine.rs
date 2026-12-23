@@ -329,27 +329,49 @@ pub(super) fn seed_id(codes: &[String; 4]) -> String {
     mseed::seed_id(codes.each_ref().map(String::as_str))
 }
 
+/// A coordinate by its name, and the dimensions it lies on, None for one
+/// that is a dimension.
+type Named = (String, Option<Vec<String>>, Coord);
+
+/// What `of` gives for each coordinate of a patch, in its place.
+fn each_named(patch: &Patch, of: impl Fn(&Coordinate<'_>) -> Result<Coord>) -> Result<Vec<Named>> {
+    let named = |c: Coordinate<'_>| {
+        let on = (!patch.dims().iter().any(|dim| dim == c.name())).then(|| c.dims().to_vec());
+        Ok((c.name().to_string(), on, of(&c)?))
+    };
+    patch.coordinates().map(named).collect()
+}
+
+fn with_coords(patch: &Patch, coords: Vec<Named>) -> Result<Patch> {
+    let coords = manager(patch.dims().to_vec(), coords)?;
+    Patch::new(patch.data().clone(), coords, patch.attrs().clone())
+}
+
 /// The patch with the coordinate that `of` gives for each of its own.
 pub(super) fn relabelled(
     patch: &Patch,
     of: impl Fn(&Coordinate<'_>) -> Result<Coord>,
 ) -> Result<Patch> {
-    let mut coords = vec![];
-    for c in patch.coordinates() {
-        let on = (!patch.dims().iter().any(|dim| dim == c.name())).then(|| c.dims().to_vec());
-        coords.push((c.name().to_string(), on, of(&c)?));
+    with_coords(patch, each_named(patch, of)?)
+}
+
+/// The patch with these times, each a coordinate of one label on no
+/// dimension, in place of its own of the same name.
+pub(super) fn dated<const N: usize>(patch: &Patch, times: [(&str, Num); N]) -> Result<Patch> {
+    let mut coords = each_named(patch, |c| Ok(c.coord().clone()))?;
+    coords.retain(|(name, ..)| !times.iter().any(|(new, _)| new == name));
+    for (name, time) in times {
+        let past = || refused(format!("{name}: {time:?} is past what nanoseconds hold"));
+        let ns = time.ns_ticks().ok_or_else(past)?;
+        coords.push((name.into(), Some(vec![]), dasrust::times(&[ns], &[])?));
     }
-    let coords = manager(patch.dims().to_vec(), coords)?;
-    Patch::new(patch.data().clone(), coords, patch.attrs().clone())
+    with_coords(patch, coords)
 }
 
 /// The manager of these coordinates, each on the dimensions named, or a
 /// dimension itself. They are kept as they are: the engine's own builder
 /// would infer again whether the labels of `as_given` are evenly spaced.
-pub(super) fn manager(
-    dims: Vec<String>,
-    coords: Vec<(String, Option<Vec<String>>, Coord)>,
-) -> Result<CoordManager> {
+pub(super) fn manager(dims: Vec<String>, coords: Vec<Named>) -> Result<CoordManager> {
     let entries = (coords.into_iter())
         .map(|(name, on, coord)| Entry {
             dims: on.unwrap_or_else(|| vec![name.clone()]),

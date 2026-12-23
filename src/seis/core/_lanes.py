@@ -455,7 +455,7 @@ class Lanes:
                 time, _ = _axes(patch)
                 on = patch.coords.dim_map.get(name, (time,))
                 found = [] if time in on else patch.coords[name].values
-                found = np.atleast_1d(np.asarray(found))
+                found = np.asarray(found).ravel()
                 if len(found) == 1:
                     found = np.repeat(found, _lane_count(patch))
                 elif not on:  # (several along no dimension are of no channel)

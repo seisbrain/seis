@@ -238,6 +238,55 @@ class Processing(ABC):
         """
         return self._run(_bindings.Step.normalize(dim, norm, window, samples))
 
+    @cite("bensen2007")
+    def whiten(
+        self,
+        smooth_size: float | None = None,
+        water_level: float | None = None,
+        **dim,
+    ) -> Self:
+        """
+        Make the amplitudes of the spectrum even and keep its phases.
+
+        The spectrum of each channel is divided by its amplitudes, so that
+        no frequency where the noise is strong, such as those of the
+        microseisms, rules a correlation.
+
+        Parameters
+        ----------
+        smooth_size : float, optional
+            Divide by the mean of the amplitudes over this width instead (Hz
+            along dates, else one over the units of the coordinate). Peaks
+            narrower than it stay.
+        water_level : float, optional
+            The least mean to divide by, as a fraction (0 to 1) of the largest
+            of the patch, so that frequencies without a signal stay weak. The
+            largest is that of the loudest channel: whiten channels of
+            different gains before `seis.Spool.concatenate()` joins them, or
+            leave it out. It needs `smooth_size`.
+        **dim
+            The dimension, evenly sampled, and the frequencies to keep, in the
+            units of `smooth_size`: four, where the gain goes from 0 at the
+            first to 1 at the second, and from 1 at the third to 0 at the
+            last; two, where it rises from 0 at zero frequency and falls to 0
+            at the highest one; or None for all.
+
+        Returns
+        -------
+        Patch or Spool
+            The samples, float32 or float64. Only their form has a meaning,
+            not their size. A channel that is zero throughout or has a sample
+            that is not finite is NaN, and changes no other.
+
+        Examples
+        --------
+        ```python
+        white = patch.whiten(smooth_size=0.05, time=(0.08, 0.1, 1.5, 1.7))
+        ```
+        """
+        self._along("whiten", dim)
+        return self._run(_bindings.Step.whiten(dim, smooth_size, water_level))
+
     def taper(self, window_type: str = "hann", **dim) -> Self:
         """
         Scale the ends of a dimension down with the edges of a window.
@@ -619,6 +668,7 @@ class Processing(ABC):
         *,
         lag_dim: str | None = None,
         normalize: bool = False,
+        max_lag=None,
         **dim,
     ) -> Self:
         """
@@ -637,6 +687,11 @@ class Processing(ABC):
         normalize : bool, default False
             Whether to divide by the root of the product of the energies, so
             that the correlation is between -1 and 1.
+        max_lag : float or tuple, optional
+            The largest lag to compute and keep on both sides of zero: s along
+            time, else in the units of the coordinate, or with its units, as
+            ``(1.0, "min")``. All lags without it, which of long windows of
+            many channels take much memory.
         **dim
             The dimension of the channels, and the sources to correlate with
             along it: one label, a list of them, or None for all. Give
@@ -652,19 +707,25 @@ class Processing(ABC):
             in the middle and positive where the channel is later than the
             source, and the sources are a new last one:
             ``source_distance`` for ``distance``, and ``source_seed_id``, with
-            the ids, for ``seed_id``.
+            the ids, for ``seed_id``. The dates of the first and the last sample
+            that were correlated are the coordinates ``starttime`` and
+            ``endtime``.
+
+        See Also
+        --------
+        seis.waveform.stack : The mean of the correlations of many windows.
 
         Examples
         --------
         ```python
         lags = patch.correlate(seed_id="IU.ANMO.00.BHZ")
-        pairs = patch.correlate(seed_id=None, normalize=True)
+        pairs = patch.correlate(seed_id=None, normalize=True, max_lag=60.0)
         shot = fibre.correlate(distance=0.0)
         ```
         """
         self._along("correlate", dim)
         sources = {name: _places(name, at, text=True) for name, at in dim.items()}
-        step = _bindings.Step.correlate(sources, samples, lag_dim, normalize)
+        step = _bindings.Step.correlate(sources, samples, lag_dim, normalize, max_lag)
         return self._run(step)
 
     @cite(*OBSPY, "virtanen2020")

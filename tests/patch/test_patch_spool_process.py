@@ -40,6 +40,8 @@ def spool(*lengths) -> seis.Spool:
         ("hilbert", ("time",), {}),
         ("stalta", (), {"time": (0.1, 1.0)}),
         ("correlate", (), {"seed_id": "IU.COLA.00.BHZ"}),
+        ("correlate", (), {"seed_id": None, "max_lag": 0.5}),
+        ("whiten", (), {"smooth_size": 5.0, "time": (1.0, 40.0)}),
     ],
 )
 def test_each_patch_is_processed(name, args, kwargs):

@@ -147,7 +147,8 @@ class ChannelSkippedWarning(SkippedWarning):
     last letter of the code; by `model_pick()` also those sampled at 2 Hz or
     less, and at each time all but one instrument where a station has several;
     by `seis.waveform.rotate()` those without the other components at the same
-    times, or without an orientation; and by `seis.spool()` those of a miniSEED
+    times, or without an orientation; by `seis.source.local_magnitudes()` those
+    that hardly stand above the noise; and by `seis.spool()` those of a miniSEED
     file in an encoding that is not read, and, so by every function, the log
     channels (text, or a sampling rate of 0 Hz) of an ObsPy stream.
     """
@@ -358,11 +359,14 @@ class PoorFitWarning(QualityWarning):
     them badly; such an inversion, a velocity model from arrival times or a fit
     of `seis.catalog.fit_etas()` that stopped before its best model; such a fit
     with a ``branching_ratio`` or a ``tau`` that a wrong region gives; a velocity
-    model that depends on the start model; a fitted threshold of
+    model that depends on the start model; S/P ratios that misfit their mechanism
+    by far more than their noise; event averages of spectra with little more
+    signal than noise; a fitted threshold of
     `seis.catalog.decluster_nearest_neighbors()` that may mean nothing, as the
     distances do not form two groups; or events whose depths were fixed, which
     `seis.catalog.event_planes()` and `seis.catalog.fault_planes()` find on a
-    level plane that is no fault.
+    level plane that is no fault, and which, as those at the top of the velocity
+    model, can have a wrong mechanism of a good grade in `seis.source.hash`.
     """
 
 
@@ -455,9 +459,9 @@ class GridSourceWarning(QualityWarning):
 class ResponseWarning(QualityWarning):
     """
     A condition of instrument responses worth knowing about: several
-    matching responses, extrapolated response lists, polynomial offsets, or
-    sensitivities that differ from the stages (the message names the
-    channels).
+    matching responses, extrapolated response lists, polynomial offsets,
+    sensitivities that differ from the stages, or a removal whose ``pre_filt``
+    left less than the band of the spectra (the message names the channels).
     """
 
 

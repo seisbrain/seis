@@ -680,7 +680,8 @@ class Processing(ABC):
         pre_filt : sequence of float, optional
             Four corner frequencies (Hz), ``f1 < f2 <= f3 < f4``, of a cosine
             taper of the spectrum: one between ``f2`` and ``f3``, zero below
-            ``f1`` and above ``f4``.
+            ``f1`` and above ``f4``. The attr ``pre_filt`` of the result states
+            them, and `seis.source.spectra()` warns of a band beyond them.
         zero_mean : bool, default True
             Whether to take the mean out first.
         taper : bool, default True

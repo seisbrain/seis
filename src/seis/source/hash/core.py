@@ -15,6 +15,7 @@ from seis._seis import hash as _hash
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import as_1d
+from seis.core._fixed_depths import ASSIGNED, fixed_depths
 from seis.core._params import Defaults
 from seis.core.stations import StationsLike
 from seis.core.velocity import layer_nodes
@@ -31,6 +32,7 @@ from seis.warnings import (
     EventSkippedWarning,
     MechanismFailedWarning,
     PolarityCoverageWarning,
+    PoorFitWarning,
 )
 
 #: A 1D velocity model or a file of one.
@@ -656,8 +658,9 @@ def focal_mechanisms(
     Each event's reference origin (preferred, else last) and its P picks
     with a positive or negative polarity are used; impulsive onsets weigh
     twice as much as emergent ones, and a pick without an ``onset`` counts
-    as emergent. Picks of other phases, without a polarity or undecidable
-    are not used, nor are rejected ones (``evaluation_status``). A station
+    as emergent (with ``sp_ratios`` as impulsive). Picks of other phases,
+    without a polarity or undecidable are not used, nor are rejected ones
+    (``evaluation_status``). A station
     counts once an event, with its first such pick
     (`seis.core.select.first_picks()`), which needs no time: HASH reads none.
     Rays come from one of two sources:
@@ -701,7 +704,8 @@ def focal_mechanisms(
         `seis.locate.nonlinloc.locate()` and pass the located catalog without
         velocity models.
     sp_ratios : DataFrame, optional
-        S/P ratio table; when given, only impulsive polarities are used.
+        S/P ratio table; when given, the polarities of emergent picks are not
+        used, those of picks without an ``onset`` are.
     min_observations : int, default 8
         Fewest polarities (plus S/P ratios) for a mechanism.
     max_azimuthal_gap : float, default 90
@@ -780,6 +784,16 @@ def focal_mechanisms(
     PickSkippedWarning
         For rejected P picks, and picks without a station code or of a phase
         seis does not know, which are not used.
+    PoorFitWarning
+        For events whose S/P ratios misfit their mechanism by far more than
+        ``sp_noise``, as P/S ratios or logarithms do. They can have a good
+        grade.
+        Another for events with a mechanism whose depth no location found: of the depth
+        type ``"operator assigned"``, or exactly the depth of many others; and,
+        with velocity models, for those less than 100 m below the top of a model
+        or above it, as depths in km are that were read as metres. A depth
+        uncertainty of 5000 m or more lets the grade show it, and gives no
+        warning.
     MissingStationWarning
         For polarities and S/P ratios at stations without coordinates, which
         are not used.
@@ -808,9 +822,10 @@ def focal_mechanisms(
 
     ``depth_uncertainty`` applies to origins without a depth uncertainty or
     with 0; their own, as a standard deviation, takes precedence. 0 or less
-    means 1000 m,
-    as in HASH. Depths above the model's surface are clamped to it without
-    a warning.
+    means 1000 m, as in HASH. Trial depths above the model's surface are
+    clamped to it without a warning. Give depths that were fixed, not found,
+    the error they may have, 5000 m or more: with 1000 m a mechanism from a
+    wrong depth can be graded A.
 
     An uncertainty $u$ given at confidence level $p$ (%) becomes the
     standard deviation
@@ -911,6 +926,8 @@ def focal_mechanisms(
             [_failure(out, i, params) for i in np.flatnonzero(out["status"])],
         )
         _warn_coverage(out, arrays["polarity"])
+        _warn_fixed_depths(inputs.events, out["status"] == 0, arrays)
+        _warn_ratio_misfit(out, DEFAULTS.value("sp_noise", sp_noise))
         _warn.warn_events(
             DepthClampedWarning,
             "with trial depths below the takeoff tables",
@@ -969,6 +986,73 @@ def _warn_coverage(out: dict, polarity: np.ndarray) -> None:
         "rays sample one cone of the focal sphere, which constrains the "
         "planes only where they cross it",
         ring,
+    )
+
+
+#: Trial depths that vary by at least this much (m, one standard deviation)
+#: show in the grade that a fixed depth can be wrong (`_warn_fixed_depths()`).
+FIXED_DEPTH_ERROR = 5000.0
+#: A source less than this (m) below the top of a model is at the top
+#: (`_warn_fixed_depths()`): depths in km that were read as metres are.
+AT_THE_TOP = 100.0
+
+
+def _warn_fixed_depths(events: pd.DataFrame, solved: np.ndarray, arrays: dict) -> None:
+    """
+    The `PoorFitWarning` about the events with a mechanism (``solved``)
+    whose depth was fixed (`fixed_depths()`), or with takeoff tables
+    (``arrays``) is at their top or above, unless the trial depths vary by at
+    least `FIXED_DEPTH_ERROR`.
+    """
+    depth, kind = events["depth"].to_numpy(), events["depth_type"].to_numpy()
+    fixed = fixed_depths(depth, kind)
+    top, instead = np.zeros(len(events), dtype=bool), "stations, velocity_models and "
+    if "tables" in arrays:
+        surface = max(float(t.depths[0]) for t in arrays["tables"])
+        top, instead = depth < surface + AT_THE_TOP, ""
+        solved = solved & (arrays["depth_sigma"] < FIXED_DEPTH_ERROR)
+    found = (fixed | top) & solved
+    why = np.where(top, "at the top of the model or above", "as many others")
+    why = np.where(kind == ASSIGNED, ASSIGNED, why)
+    if not found.any():
+        return
+    named = [
+        f"{event} ({z:g} m, {reason})"
+        for event, z, reason in zip(
+            events["event_id"][found], depth[found], why[found], strict=True
+        )
+    ]
+    _warn.warn(
+        PoorFitWarning,
+        _warn.warning_message("whose depth is in doubt", named)
+        + ". A wrong depth gives wrong mechanisms of good grades. Give depths in m, "
+        f"and where they were fixed {instead}their error, {FIXED_DEPTH_ERROR:g} m "
+        "or more: the depth_uncertainty of the origins, or "
+        f"depth_uncertainty={FIXED_DEPTH_ERROR} where they have none",
+    )
+
+
+def _warn_ratio_misfit(out: dict, sp_noise: float) -> None:
+    """
+    One `PoorFitWarning` for the events whose S/P ratios misfit the preferred
+    mechanism by more than 1.5 times the largest sum that the search allows
+    without need, $Q_\\mathrm{tot} + Q_\\mathrm{extra}$ (see
+    `focal_mechanisms_arrays()`): right ratios with a scatter of ``sp_noise``
+    stay below it, whatever their number.
+    """
+    events, first = np.unique(out["solution_event"], return_index=True)
+    n, misfit = out["n_sp_ratios"][events], out["sp_misfit"][first]
+    allowed = np.maximum(n * sp_noise, 2.0) + np.maximum(n * sp_noise / 2, 2.0)
+    bad = n * misfit > 1.5 * allowed
+    _warn.warn_events(
+        PoorFitWarning,
+        f"with S/P ratios that misfit their mechanism by far more than sp_noise "
+        f"({sp_noise:g}): give linear S/P, not P/S or its logarithm, corrected for "
+        "the stations",
+        [
+            f"{out['event_id'][i]} ({n} ratios off by {m:.2f} in log10 on average)"
+            for i, n, m in zip(events[bad], n[bad], misfit[bad], strict=True)
+        ],
     )
 
 

@@ -95,9 +95,10 @@ class Inputs:
 
     ``events`` has one row per event, in the order of the catalog:
     ``event_id``, ``origin_id`` (the reference origin), ``latitude``,
-    ``longitude``, ``depth`` (m below sea level), ``horizontal_error`` (m,
-    0 when unknown) and ``depth_error`` (m, NaN when unknown), standard
-    deviations from the uncertainties and their confidence levels, and ``random_stream``
+    ``longitude``, ``depth`` (m below sea level), ``depth_type``,
+    ``horizontal_error`` (m, 0 when unknown) and ``depth_error`` (m, NaN when
+    unknown), standard deviations from the uncertainties and their confidence
+    levels, and ``random_stream``
     (the event's random stream, from its picks: `seis.core.tables.stream_ids()`).
     ``observations`` (`OBSERVATION_COLUMNS`) of event ``i`` are rows
     ``offsets[i]:offsets[i + 1]``: its polarities in pick order, then its
@@ -152,6 +153,7 @@ def _events(tables: T.EventTables, bottom: float | None):
             "latitude": coords[keep, 0],
             "longitude": coords[keep, 1],
             "depth": coords[keep, 2],
+            "depth_type": o["depth_type"].fillna("").to_numpy(dtype=object),
             "horizontal_error": np.where(_known(h_err), h_err, 0.0),
             "depth_error": np.where(_known(d_err), d_err, np.nan),
             "random_stream": T.stream_ids(tables)[keep],
@@ -354,7 +356,8 @@ def collect(
     (the first in pick order, whatever its polarity), and is left out if
     there is none (one `MissingRayWarning` for all such polarities
     and S/P ratios). S/P ratios (``sp_ratios``: event_id, network, station,
-    sp_ratio) take the station's ray the same way; ratios that are not
+    sp_ratio) take the station's ray the same way, and an unknown onset then
+    counts as impulsive, else as emergent; ratios that are not
     positive numbers, and ratios of no event in the catalog, are left out
     with one `RatioSkippedWarning` for each kind.
     """
@@ -363,10 +366,11 @@ def collect(
     picks = phase_picks(tables.select(events["event_id"]), ("P",), arrivals=False)
     picks["event"] = pd.Index(events["event_id"]).get_indexer(picks["event_id"])
     polarity = polarity_codes(picks["polarity"]).astype(np.int64)
+    impulsive = picks["onset"] == "impulsive"
+    if sp_ratios is not None:  # which leave out what is not impulsive
+        impulsive |= picks["onset"].fillna("") == ""
     picks = picks.assign(
-        polarity=polarity,
-        impulsive=(picks["onset"] == "impulsive").to_numpy(),
-        log_sp=0.0,
+        polarity=polarity, impulsive=impulsive.to_numpy(dtype=bool), log_sp=0.0
     )
     sp = None if sp_ratios is None else _sp_rows(events, sp_ratios, tables.events)
     if use_tables:

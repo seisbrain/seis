@@ -188,7 +188,7 @@ def magnitude_rows(
         mag_uncertainty=0.5 * (lower + upper),
         mag_lower_uncertainty=lower,
         mag_upper_uncertainty=upper,
-        mag_confidence_level=np.full(len(lower), ONE_SIGMA),
+        mag_confidence_level=np.where(np.isnan(lower), np.nan, ONE_SIGMA),
         magnitude_type=[kind] * len(lower),
         station_count=np.asarray(count, dtype=np.float64),
         method_id=[f"smi:local/seis/method/{PROGRAM}/{kind}"] * len(lower),

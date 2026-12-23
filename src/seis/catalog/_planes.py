@@ -17,6 +17,7 @@ from seis.citations import cite
 from seis.core import geo
 from seis.core import tables as T
 from seis.core._checks import not_negative
+from seis.core._fixed_depths import repeated_depths
 from seis.core._mechanism import mechanisms
 from seis.core._uncertainty import standard_deviation
 from seis.core._warn import skip_events, warn
@@ -62,15 +63,12 @@ def _location_errors(origins: pd.DataFrame, horizontal, depth) -> pd.DataFrame:
 def _warn_of_fixed_depths(depth: np.ndarray) -> None:
     """Warn if many events have one depth, unless about as many have the next
     one above or below: then the depths are only rounded."""
-    depths, n = np.unique(depth, return_counts=True)
-    beside = np.pad(n, 1)
-    beside = np.maximum(beside[:-2], beside[2:])
-    fixed = (n >= 10) & (n >= 0.05 * len(depth)) & (n >= 4 * beside)
-    if fixed.any():
-        at = " or ".join(f"{z:g}" for z in depths[fixed])
+    fixed = depth[repeated_depths(depth)]
+    if len(fixed):
+        at = " or ".join(f"{z:g}" for z in np.unique(fixed))
         warn(
             PoorFitWarning,
-            f"{n[fixed].sum()} of {len(depth)} events have a depth of exactly {at} m, "
+            f"{len(fixed)} of {len(depth)} events have a depth of exactly {at} m, "
             "as if it was fixed: they lie on a level plane that is no fault, so leave "
             "them out",
         )

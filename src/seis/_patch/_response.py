@@ -141,7 +141,10 @@ def remove_response(patches, inventory, output, *, stages, **options) -> list:
     for patch, own in zip(patches, held, strict=True):
         named = kind if motion[first : first + len(own)].all() else ""
         run = partial(_removed, removal, first)
-        made.append(_made(patch, run, named, "remove_response", f"({call})"))
+        one = _made(patch, run, named, "remove_response", f"({call})")
+        if kernel["pre_filt"] is not None:  # the band that is left, for `spectra()`
+            one = one.update_attrs(pre_filt=tuple(map(float, kernel["pre_filt"])))
+        made.append(one)
         first += len(own)
     return made
 

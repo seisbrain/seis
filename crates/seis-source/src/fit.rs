@@ -70,7 +70,7 @@ pub const ENERGY_STATUS: [(i64, &str); 6] = [
 ];
 
 /// Status codes of a fit (0 is success).
-pub const STATUS: [(i64, &str); 7] = [
+pub const STATUS: [(i64, &str); 8] = [
     (0, "fitted"),
     (1, "fewer than 4 usable frequencies"),
     (
@@ -84,6 +84,7 @@ pub const STATUS: [(i64, &str); 7] = [
         6,
         "invalid distance, velocity, density or radiation pattern",
     ),
+    (7, "t* at a bound of its search"),
 ];
 
 /// The wave of the spectra.
@@ -719,13 +720,17 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
     let opt = fit_shape(&f, &y, &w, bounds, shape);
     let [mw, fc, ts] = opt.params;
     let [e_mw, e_fc, e_ts] = opt.errors;
-    // A fixed fc (equal bounds) is not at a bound.
+    // A fixed fc or t* (equal bounds) is not at a bound.
     let (fc_lo, fc_hi) = bounds[1];
     let fc_free = fc_lo < fc_hi;
+    let (ts_lo, ts_hi) = bounds[2];
+    let near = |bound: f64| (ts - bound).abs() <= 1e-8 + 1e-4 * bound;
     let status = if fc_free && (fc - fc_lo).abs() <= 1e-8 + 0.1 * fc_lo {
         3
     } else if fc_free && (fc - fc_hi).abs() <= 1e-8 + 1e-4 * fc_hi {
         4
+    } else if ts_lo < ts_hi && (near(ts_lo) || near(ts_hi)) {
+        7
     } else if p.max_misfit.is_some_and(|m| opt.misfit > m) {
         5
     } else {
@@ -1395,6 +1400,24 @@ mod tests {
             ..FitParams::default()
         };
         assert_eq!(fit_spectra(&inputs(&c), &p).unwrap()[4].status, 4);
+        // t* (0.02 s) beyond a bound: a fit at the edge of its search, whose
+        // corner frequency makes up for it.
+        for p in [
+            FitParams {
+                t_star_min: 0.03,
+                ..FitParams::default()
+            },
+            FitParams {
+                t_star_max: 0.01,
+                ..FitParams::default()
+            },
+        ] {
+            assert_eq!(fit_spectra(&inputs(&c), &p).unwrap()[5].status, 7);
+        }
+        assert_eq!(
+            fit_spectra(&inputs(&c), &FitParams::default()).unwrap()[5].status,
+            0
+        );
         // Boatwright spreading, P waves and an energy band.
         let p = FitParams {
             geometric_spreading: SpreadingModel::Boatwright,

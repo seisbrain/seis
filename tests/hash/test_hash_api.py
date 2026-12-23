@@ -48,6 +48,7 @@ from seis.warnings import (
     MechanismFailedWarning,
     MissingRayWarning,
     MissingStationWarning,
+    PoorFitWarning,
     RatioSkippedWarning,
     SeisWarning,
 )
@@ -392,6 +393,26 @@ def test_sp_ratios(dataset):
         focal_mechanisms(dataset.catalog, sp_ratios=junk.drop(columns="sp_ratio"))
 
 
+def test_wrong_sp_ratios_warn():
+    """P/S for S/P, or the logarithm, can give grade A to wrong mechanisms;
+    right ratios with the scatter that ``sp_noise`` assumes do not warn."""
+    ds = true_origins(make_synthetic(n_events=8, n_stations=30, seed=3))
+    ratios = sp_ratios(ds, double_couple_tensor(*MECHANISM, 1.0))
+    ratios["sp_ratio"] *= 4.9  # HASH's $(v_P / v_S)^3$
+    args = (ds.catalog, ds.inventory, ds.model)
+    for noise in (0.15, 0.3, 0.5):
+        scatter = np.random.default_rng(1).normal(0.0, noise, len(ratios))
+        right = ratios.assign(sp_ratio=ratios.sp_ratio * 10**scatter)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            focal_mechanisms(*args, sp_ratios=right, sp_noise=noise)
+    for wrong in (1 / ratios.sp_ratio, np.log10(ratios.sp_ratio).clip(lower=1e-3)):
+        with pytest.warns(PoorFitWarning, match="misfit their mechanism") as got:
+            focal_mechanisms(*args, sp_ratios=ratios.assign(sp_ratio=wrong))
+        assert len(got) == 1
+        assert int(str(got[0].message).split()[0]) >= 6
+
+
 def test_polarities_at_unknown_stations_warn(dataset):
     """
     With velocity models, polarities at stations missing from ``stations``
@@ -496,29 +517,31 @@ def test_emergent_polarities_weigh_half():
 
 def test_missing_onset_and_distance(with_arrivals):
     """
-    A P pick without an onset counts as emergent (left out with S/P
-    ratios); an arrival without a distance counts as 0 m, so
-    max_station_distance never leaves it out.
+    A P pick without an onset counts as emergent, with S/P ratios as
+    impulsive (emergent ones are left out then); an arrival without a
+    distance counts as 0 m, so max_station_distance never leaves it out.
     """
     base = to_obspy(with_arrivals.catalog)[:2]
     kw = dict(n_trials=4, seed=1)
     ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM, 1.0))
     ratios = ratios[ratios["event_id"].isin([str(e.resource_id) for e in base])]
-    out = {}
-    for onset in (None, "emergent", "impulsive"):
+    out, both = {}, {}
+    for onset in (None, "emergent", "questionable", "impulsive"):
         cat = base.copy()
         for event in cat:
             for pick in event.picks:
                 pick.onset = onset
         out[onset] = mechanisms(focal_mechanisms(cat, **kw))
-        # With S/P ratios only impulsive polarities are used.
+        # With S/P ratios emergent polarities are not used.
         with_sp = focal_mechanisms(cat, sp_ratios=ratios, **kw)
         counts = [e.preferred_focal_mechanism().station_polarity_count for e in with_sp]
-        if onset == "impulsive":
+        both[onset] = mechanisms(with_sp)
+        if onset in (None, "impulsive"):
             assert all(counts), counts
         else:
             assert not any(counts), (onset, counts)
     assert out[None] == out["emergent"]
+    assert both[None] == both["impulsive"] != both["emergent"]
     # Distances: none within 1000 m, unless missing.
     with pytest.warns(MechanismFailedWarning):
         far = focal_mechanisms(base, max_station_distance=1000.0, **kw)
@@ -789,9 +812,8 @@ def test_warnings(dataset):
 
 
 def test_routine_conditions_do_not_warn(dataset):
-    """A source near or above the surface is clamped to it silently."""
+    """Trial depths above the surface are clamped to it silently."""
     cat = to_obspy(dataset.catalog)
-    cat[0].preferred_origin().depth = -500.0
     cat[1].preferred_origin().depth = 200.0
     cat[1].preferred_origin().depth_errors.uncertainty = 3000.0
     with warnings.catch_warnings():
@@ -1157,6 +1179,64 @@ def test_ray_azimuth_is_preferred(with_arrivals):
     used = after.observations["azimuth"].to_numpy()
     assert len(used) == len(before.observations) > 0
     assert np.isin(used, ray).all() and not np.isin(used, station).any()
+
+
+DEPTHS = {
+    "fixed at 0": 0.0,
+    "fixed at 10 km": 10_000.0,
+    "in km": lambda z: z / 1000.0,
+    "above the model": -500.0,
+}
+
+
+@pytest.mark.parametrize("depth", DEPTHS.values(), ids=DEPTHS)
+def test_depths_that_no_location_found_warn(depth):
+    """Fixed depths, and depths in km, give wrong mechanisms of good grades."""
+    ds = make_synthetic(
+        n_events=12, n_stations=30, mechanism=(20, 50, 0), depth_range=(8000, 14000)
+    )
+    tables = to_tables(true_origins(ds).catalog)
+    located = tables.origins.depth
+    moved = tables.origins.assign(depth=depth(located) if callable(depth) else depth)
+    args = (ds.inventory, ds.model)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        focal_mechanisms(tables, *args)
+        # Rounded to a kilometre, they still say about what was found.
+        rounded = tables.origins.assign(depth=located.round(-3))
+        focal_mechanisms(tables.replace(origins=rounded), *args)
+        # The error that such a depth may have shows in the grade instead.
+        far = focal_mechanisms(
+            tables.replace(origins=moved), *args, depth_uncertainty=5000.0
+        )
+    with pytest.warns(PoorFitWarning, match="12 event.* in doubt.*depth_unc") as got:
+        out = focal_mechanisms(tables.replace(origins=moved), *args)
+    assert len(got) == 1
+    if depth != 10_000.0:  # (which is about the true depth)
+        good = out.focal_mechanisms.quality.isin(["A", "B"]).sum()
+        assert good > far.focal_mechanisms.quality.isin(["A", "B"]).sum()
+
+
+def test_assigned_depths_warn(with_arrivals):
+    """A depth of the type "operator assigned" was not found, whatever error
+    its origin states (catalogs give some 2 km)."""
+    ds = with_arrivals
+    tables = to_tables(ds.catalog)
+    o = tables.origins
+    kinds = np.where(np.arange(len(o)) == 1, "operator assigned", "from location")
+    assigned = tables.replace(
+        origins=o.assign(depth_type=kinds, depth_uncertainty=1900.0)
+    )
+    event = re.escape(o.event_id[1])
+    match = f"^1 event.* in doubt: {event} \\(.* m, operator assigned\\)"
+    with pytest.warns(PoorFitWarning, match=match):
+        focal_mechanisms(assigned, ds.inventory, ds.model, n_trials=4)
+    # The rays of its arrivals were traced from that depth too.
+    with pytest.warns(PoorFitWarning, match="Give .* stations, velocity_models"):
+        focal_mechanisms(assigned, n_trials=4)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        focal_mechanisms(tables, n_trials=4)
 
 
 def test_one_sided_polarities_warn():

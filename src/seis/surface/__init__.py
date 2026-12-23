@@ -9,15 +9,15 @@ Computer Programs in Seismology do (Herrmann, 2013). `measure_dispersion()`
 measures the curves of earthquakes and of correlations of noise,
 `pick_dispersion()` those in the image of a line of sensors
 (`seis.Patch.dispersion_phase_shift()`), and `invert_dispersion()` finds the S
-velocities of the layers from them.
+velocities of the layers from them. `SETTINGS` has the names and defaults of
+their rarely used ``settings``.
 
 Units are SI: velocities in m/s, periods in s, depths and thicknesses in m,
 densities in kg/m³.
 """
 
 from seis.surface.core import (
-    DEFAULTS,
-    LIMITS,
+    SETTINGS,
     dispersion,
     dispersion_energy,
     invert_dispersion,
@@ -27,8 +27,7 @@ from seis.surface.core import (
 )
 
 __all__ = [
-    "DEFAULTS",
-    "LIMITS",
+    "SETTINGS",
     "dispersion",
     "dispersion_energy",
     "invert_dispersion",

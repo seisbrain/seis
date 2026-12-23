@@ -18,7 +18,8 @@ pub enum Side {
     Causal,
     /// Negative lags, `[-max_lag, -min_lag]`.
     Acausal,
-    /// Both, measured together (a symmetric correlation function).
+    /// Every side that the waveforms have, measured together: both of a
+    /// correlation function, the positive lags of an event coda.
     Both,
 }
 
@@ -177,8 +178,8 @@ impl Input<'_> {
             let last = ((hi - self.start_lag) * fs + SAMPLE_TOLERANCE).floor();
             if first < 0.0 || last > (n - 1) as f64 {
                 return Err(DvvError::invalid(format!(
-                    "lag_window: lags {lo} to {hi} s reach outside the traces' lags {} to \
-                     {end_lag} s (check start_lag and side)",
+                    "lag_window: the waveforms have lags from {} to {end_lag} s, not {lo} to \
+                     {hi} s; change lag_window, side or zero_lag",
                     self.start_lag
                 )));
             }
@@ -194,6 +195,9 @@ impl Input<'_> {
         };
         let (lo, hi) = window;
         let segments = match side {
+            // (a side without a lag, zero apart, isn't there)
+            Side::Both if self.start_lag * fs > -SAMPLE_TOLERANCE => vec![segment(lo, hi)?],
+            Side::Both if end_lag * fs < SAMPLE_TOLERANCE => vec![segment(-hi, -lo)?],
             Side::Causal => vec![segment(lo, hi)?],
             Side::Acausal => vec![segment(-hi, -lo)?],
             Side::Both => {
@@ -241,7 +245,7 @@ pub enum Status {
     /// No stretch gives a positive correlation.
     NoCorrelation = 5,
     /// The trace does not match the reference (sampling rate or number of
-    /// samples); set by ``seis.waveform``, which measures only matching
+    /// samples); set by ``seis.dvv``, which measures only matching
     /// traces.
     Mismatch = 6,
 }
@@ -448,6 +452,31 @@ mod tests {
         assert_eq!(g.len(), 62);
         assert_eq!(g.lag_extent(), (2.0, 5.0));
         assert!(inp.geometry((0.0, 5.0), Side::Both).is_err());
+        // lags on one side of zero only, from it or from beyond it: that side
+        for start in [0.0, 1.0] {
+            let one = Input {
+                start_lag: start,
+                ..inp.clone()
+            };
+            let g = one.geometry((2.0, 5.0), Side::Both).unwrap();
+            let first = 20 - (10.0 * start) as usize;
+            assert_eq!(g.segments, vec![Segment { first, len: 31 }]);
+            assert!(one.geometry((0.0, 5.0), Side::Both).is_ok() == (start == 0.0));
+            let other = Input {
+                start_lag: -20.0 - start,
+                ..inp.clone()
+            };
+            let g = other.geometry((2.0, 5.0), Side::Both).unwrap();
+            let first = 150 + (10.0 * start) as usize;
+            assert_eq!(g.segments, vec![Segment { first, len: 31 }]);
+        }
+        // some negative lags, but not those of the window
+        let part = Input {
+            start_lag: -1.0,
+            ..inp.clone()
+        };
+        assert!(part.geometry((2.0, 5.0), Side::Both).is_err());
+        assert!(part.geometry((2.0, 5.0), Side::Causal).is_ok());
         assert!(inp.geometry((2.0, 10.5), Side::Causal).is_err());
         assert!(inp.geometry((2.0, 2.05), Side::Causal).is_err());
     }

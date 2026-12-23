@@ -706,8 +706,9 @@ class Processing(ABC):
         distance_dim : str, default "distance"
             The dimension along the line, in m where it has no units.
         source_distance : float or tuple, optional
-            Where on the line the source is, for channels on both sides of
-            it: their distances from it then count.
+            Where on the line the source is, in m where the line has no units,
+            for channels on both sides of it: their distances from it then
+            count.
         normalize : str or None, default "phase"
             ``"phase"`` counts every channel alike, by dividing its spectrum
             by its size. None stacks the spectra as they are.

@@ -511,6 +511,7 @@ __all__ = [
     "ClippedWarning",
     "CoarseStoreWarning",
     "CompatWarning",
+    "CurveWarning",
     "CycleSkippingWarning",
     "DepthClampedWarning",
     "DifferentialTimeSkippedWarning",

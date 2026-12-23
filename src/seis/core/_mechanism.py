@@ -25,6 +25,12 @@ def tensor_from_planes(strike: float, dip: float, rake: float, m0: float) -> np.
 
 ANGLES = ("strike", "dip", "rake")
 
+#: What an event needs to count, and where it is.
+PLANES = (
+    "the nodal planes (strike_1, dip_1 and rake_1 in the table focal_mechanisms) "
+    "of a focal mechanism"
+)
+
 
 def mechanisms(catalog) -> pd.DataFrame:
     """
@@ -51,5 +57,5 @@ def mechanisms(catalog) -> pd.DataFrame:
         }
     )
     found = np.isfinite(out[list(ANGLES)].to_numpy(dtype=np.float64)).all(axis=1)
-    skip_events("without the nodal planes of a focal mechanism", events[~found])
+    skip_events(f"without {PLANES}", events[~found])
     return out[found].reset_index(drop=True)

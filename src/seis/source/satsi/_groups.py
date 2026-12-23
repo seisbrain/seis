@@ -51,6 +51,7 @@ def labels(
     ``neighbors`` names. Events without a label are left out with a warning.
     """
     groups = pd.Series(groups, dtype=object)
+    groups.index = groups.index.astype("str")  # as the event tables have them
     if not groups.index.is_unique:
         raise ValueError("groups: the index has an event_id more than once")
     given = groups.reindex(events)
@@ -124,14 +125,21 @@ def _layers(what: str, names, breaks: np.ndarray, values, ends) -> _Direction:
 
 
 def cells(
-    events: np.ndarray, tables, horizontal_spacing, depth_breaks, time_breaks
+    events: np.ndarray,
+    tables,
+    horizontal_spacing,
+    depth_breaks,
+    time_breaks,
+    *,
+    damp_time: bool,
 ) -> Groups:
     """
     The cells of a grid that the preferred origins of ``events`` are in:
     squares of ``horizontal_spacing`` (m), layers between ``depth_breaks`` (m)
     and times between ``time_breaks``; None does not divide the events. Cells
-    that share a side are neighbours. Events without the coordinates it takes
-    are left out with a warning.
+    that share a side are neighbours, those of different times only with
+    ``damp_time``. Events without the coordinates it takes are left out with a
+    warning.
     """
     spacing = horizontal_spacing
     if spacing is not None:
@@ -181,8 +189,9 @@ def cells(
     for direction, index in zip(directions, np.indices(shape), strict=True):
         for name, values in direction.columns.items():
             table[name] = values[index.ravel()]
-    pairs = []
-    for axis in range(len(shape)):
+    pairs = [np.empty((0, 2), dtype=np.int64)]
+    apart = time_breaks is not None and not damp_time
+    for axis in range(len(shape) - apart):  # (time is the last)
         along = np.moveaxis(number, axis, 0)
         pairs.append(np.stack([along[:-1].ravel(), along[1:].ravel()], axis=1))
     return Groups(row, table, _pairs(np.concatenate(pairs)))

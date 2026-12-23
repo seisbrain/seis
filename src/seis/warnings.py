@@ -386,7 +386,10 @@ class CycleSkippingWarning(QualityWarning):
     period away (cycle skipping): in some window, ``max_dvv`` times its
     central lag exceeds half a period of the reference's dominant
     frequency there (see `seis.waveform.wcc()`). The measurement is made as
-    asked; the default ``max_dvv`` lowers the risk.
+    asked; the default ``max_dvv`` lowers the risk. Or phase velocities whose
+    number of cycles the velocity model does not settle
+    (`seis.surface.measure_dispersion()`): longer periods, nearer stations or a
+    better model do.
     """
 
 

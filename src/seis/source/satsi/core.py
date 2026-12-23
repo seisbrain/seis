@@ -11,7 +11,7 @@ import pandas as pd
 
 from seis._seis import satsi as _satsi
 from seis.core import _warn
-from seis.core._mechanism import ANGLES, mechanisms
+from seis.core._mechanism import ANGLES, PLANES, mechanisms
 from seis.core._params import Defaults
 from seis.core.tables import to_tables
 from seis.source.satsi._groups import cells, labels
@@ -50,7 +50,7 @@ def _invert(columns, params: dict[str, Any], **options) -> dict[str, Any]:
     where they are too alike."""
     columns = [np.asarray(x, dtype=np.float64) for x in columns]
     out = _satsi.stress_tensor(*columns, **options, **params)
-    spread = out.pop("plane_spread")
+    spread = out["plane_spread"]
     if spread < _MIN_PLANE_SPREAD:
         _warn.warn(
             IllConditionedWarning,
@@ -67,6 +67,14 @@ def _invert(columns, params: dict[str, Any], **options) -> dict[str, Any]:
             f"{MAX_CONDITION_NUMBER}): it may lie outside the uncertainties",
         )
     return out
+
+
+def _mechanisms(catalog) -> pd.DataFrame:
+    """The `mechanisms()` of ``catalog``, or an error if there are none."""
+    rows = mechanisms(catalog)
+    if rows.empty:
+        raise ValueError(f"catalog: no event has {PLANES}")
+    return rows
 
 
 def _planes(rows: pd.DataFrame, chosen: dict[str, np.ndarray]) -> pd.DataFrame:
@@ -146,11 +154,12 @@ def stress_tensor(
         every direction), and ``shmax_uncertainty``; ``phi``, the relative
         size ``(S2 - S3) / (S1 - S3)``, and ``phi_uncertainty``;
         ``confidence_level``; ``misfit_angle``, the mean of the ``planes``;
-        and ``condition_number``, that of the equations, which is large where
-        the mechanisms are too alike to determine the stress. All angles are
-        in degrees. The values are means over the samples. The uncertainty of
-        an axis is the angle around it that holds ``confidence_level`` % of
-        the samples.
+        ``condition_number``, that of the equations, which is large where the
+        mechanisms are too alike to determine the stress; and
+        ``plane_spread``, how far the faults are from having one direction
+        (see the notes). All angles are in degrees. The values are means over
+        the samples. The uncertainty of an axis is the angle around it that
+        holds ``confidence_level`` % of the samples.
 
         ``tensor`` is the mean stress as an array ``[rr, tt, pp, rt, rp,
         tp]`` (r up, t south, p east, QuakeML's order), tension positive,
@@ -179,6 +188,19 @@ def stress_tensor(
         their faults have about one direction, or ``condition_number`` is
         above `MAX_CONDITION_NUMBER`.
 
+    Notes
+    -----
+    **Faults of one direction** give a wrong stress with small uncertainties.
+    ``plane_spread`` tells how far they are from it: the angle between the
+    direction that suits the mechanisms best and the nearer normal of the two
+    nodal planes of each, as the root mean square of its sine. Faults of all
+    directions have about 34 degrees (31 with 20 mechanisms, 27 with 6). In
+    simulations of whole regions, S1 was wrong by 4 degrees above 33, by 9
+    degrees between 24 and 30, and by 20 degrees below 24, often outside its
+    uncertainty. The warning comes only below 18, as faults close to failure in
+    the stress have 20 to 31 too, and give the right one: the nodal planes tell
+    them apart, as they are of two families.
+
     Examples
     --------
     ```python
@@ -191,7 +213,7 @@ def stress_tensor(
     """
     params = DEFAULTS.collect(locals())
     _satsi.check_params(**params)
-    rows = mechanisms(catalog)
+    rows = _mechanisms(catalog)
     stress = _invert([rows[name] for name in ANGLES], params)
     planes = _planes(rows, stress.pop("planes"))
     return stress, planes
@@ -203,6 +225,7 @@ def stress_field(
     horizontal_spacing: float | None = None,
     depth_breaks: Sequence[float] | None = None,
     time_breaks: Sequence | None = None,
+    damp_time: bool = False,
     groups: pd.Series | Mapping[str, Hashable] | None = None,
     neighbors: Iterable[tuple[Hashable, Hashable]] | None = None,
     damping: float | None = None,
@@ -244,14 +267,19 @@ def stress_field(
         the depth is not divided.
     time_breaks : sequence of time, optional
         The times (increasing) that divide the events, as ``depth_breaks``.
+    damp_time : bool, default False
+        Whether cells before and after one of the ``time_breaks`` are
+        neighbours too. That makes a change of the stress there too small, or
+        hides it: give True only for a stress known to be steady, whose
+        uncertainties are then narrower.
     groups : Series or dict, optional
         In place of a grid, a label for each event, by its ``event_id``.
         Labels can be anything a dict takes as a key.
     neighbors : iterable of pairs of labels, optional
         Which of the ``groups`` are neighbours. By default none are, and each
         group stands alone. In a grid, cells that share a side are, in depth
-        and time as on the map. Cells and labels without mechanisms have no
-        stress, but pass on that of their neighbours.
+        as on the map, and in time with ``damp_time``. Cells and labels without
+        mechanisms have no stress, but pass on that of their neighbours.
     damping : float, optional
         How much the squared differences between neighbours count, beside the
         squared misfits (slips have length 1, and the difference is the
@@ -286,8 +314,9 @@ def stress_field(
         ``start_time`` and ``end_time`` (NaT for the open ones). Then the
         values of `stress_tensor()` for each group, with the tensor in the
         columns ``tensor_rr``, ``tensor_tt``, ``tensor_pp``, ``tensor_rt``,
-        ``tensor_rp`` and ``tensor_tp``. ``misfit_angle`` and
-        ``condition_number`` are those of the group's own mechanisms.
+        ``tensor_rp`` and ``tensor_tp``. ``misfit_angle``,
+        ``condition_number`` and ``plane_spread`` are those of the group's own
+        mechanisms.
         ``attrs["damping"]`` is the damping taken (NaN if there are no
         neighbours and none is given), ``attrs["confidence_level"]`` the
         level.
@@ -336,13 +365,21 @@ def stress_field(
     group with neighbours has only such, they are drawn, and left out to
     choose the ``damping``, all together. Its uncertainties are then large.
     Where the faults of all groups have about one direction, the
-    uncertainties are too small. A warning says so if the directions are within
-    about 10 degrees. Those that scatter more look like faults close to
-    failure, which give the right stress: look at the nodal planes first.
+    uncertainties are too small, mostly without a warning. The
+    ``plane_spread`` of all mechanisms together, from `stress_tensor()`, tells
+    (see its notes); that of a group alone is small by chance if it has few.
 
     **Small cells** cost less than one would think, as the damping makes up for
     few mechanisms. Cells that are too large hide changes of the stress within
     them, which no uncertainty shows.
+
+    **A change with time** keeps its size, as the periods between
+    ``time_breaks`` stand apart. Where SHmax turned by 20 degrees everywhere at
+    one of them, with 50 to 300 mechanisms in each period, the change came out
+    as 20 degrees, and the uncertainties held SHmax in 98 to 100 % of the cells.
+    Where nothing changed, at most 3 % of the cells showed a change larger than
+    its uncertainty. With ``damp_time=True`` the 20 degrees came out as 1 to 12,
+    held in 34 to 84 %, and the uncertainties were about a quarter narrower.
 
     Examples
     --------
@@ -375,11 +412,13 @@ def stress_field(
             "give either a grid (horizontal_spacing, depth_breaks, time_breaks) or "
             "groups, with or without their neighbors"
         )
+    if damp_time and time_breaks is None:
+        raise ValueError("damp_time: must be False without time_breaks, got True")
     tables = to_tables(catalog, need_origin=has_grid, read_picks=False)
-    rows = mechanisms(tables)
+    rows = _mechanisms(tables)
     events = rows["event_id"].to_numpy()
     if has_grid:
-        found = cells(events, tables, *grid)
+        found = cells(events, tables, *grid, damp_time=damp_time)
     else:
         found = labels(events, groups, neighbors)
     kept = found.row >= 0

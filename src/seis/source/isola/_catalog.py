@@ -241,15 +241,17 @@ def _select(
     n: int,
     noise: bool,
     noise_duration: float | None,
+    reach: int = 0,
 ):
     """
     One instrument's window of ``n`` samples: the first three lanes, one per
     component, at the sampling rate ``rate`` that cover it (with ``noise``, and
     the noise of `records()` before it) and align within `ALIGNMENT` samples. Of
-    a component, one without missing samples in what is taken comes first, then
-    the one with the most samples before the window for the median. The most
-    samples to take before the window, and the lanes with the sample and time
-    each starts at (`_window()`), or None. Lanes are not joined.
+    a component, one without missing samples in what is taken comes first, for a
+    window that may go on to ``reach`` samples as far as the lane does, then the
+    one with the most of these, then with the most samples before the window for
+    the median. The most samples to take before the window, and the lanes with the
+    sample and time each starts at (`_window()`), or None. Lanes are not joined.
     """
     before, more = 0, 0
     if noise and noise_duration is not None:
@@ -259,8 +261,10 @@ def _select(
 
     def key(window: tuple[int, int, float]) -> tuple:
         k, first, _ = window
+        long = max(n, min(reach, int(lanes.npts[k]) - first))
         quiet = lanes.finite(k, first - max(before + more, n), first)
-        return _holes(lanes, window, before + more, n), -int(quiet), lanes.order[k]
+        holes = _holes(lanes, window, before + more, long)
+        return holes, -long, -int(quiet), lanes.order[k]
 
     covering = [
         [
@@ -478,25 +482,44 @@ def records(
             f"noise_duration={noise_duration} s is {round(noise_duration * rate)} "
             f"sample(s) at {rate} Hz: the noise covariance needs 2 or more"
         )
-    taken = [k for _, (_, trio) in chosen.values() for k, *_ in trio]
-    lanes.check_codes(taken)
-    advice = f'give the motion of the records (now motion="{motion}")'
-    lanes.check_units(taken, (MOTION[motion],), advice)
-    rows, kept = [], []
-    for key, (_, window) in chosen.items():
+
+    def check(windows: list) -> None:
+        """The codes and the units of the records taken."""
+        taken = [k for _, trio in windows for k, *_ in trio]
+        lanes.check_codes(taken)
+        advice = f'give the motion of the records (now motion="{motion}")'
+        lanes.check_units(taken, (MOTION[motion],), advice)
+
+    check([window for _, window in chosen.values()])
+    rows, kept, of = [], [], []
+    for key, (comps, window) in chosen.items():
         if (rate, key) in fault:
             fault[rate, key].append(f"{'.'.join(key)} ({event_id})")
             continue
         rows.append(receiver[rate, key])
         kept.append(window)
+        of.append(comps)
     if not rows:
         return None
     n = samples(rate)
     if epicentre is not None:
         at = lookup.channels.iloc[rows][["latitude", "longitude"]].to_numpy(np.float64)
         farthest = gps2dist_azimuth(*epicentre, at[:, 0], at[:, 1])[0].max()
-        have = min(lanes.npts[k] - first for _, trio in kept for k, first, _ in trio)
-        n = max(n, min(math.ceil(farthest / SLOWEST_S * rate), int(have)))
+
+        def shortest() -> int:
+            """The samples that every record has."""
+            ends = (lanes.npts[k] - first for _, trio in kept for k, first, _ in trio)
+            return int(min(ends))
+
+        reach = max(n, min(math.ceil(farthest / SLOWEST_S * rate), shortest()))
+        # (where samples are missing in it, another record of the sensor may have
+        # them, or end before)
+        for i, (before, trio) in enumerate(kept):
+            if any(_holes(lanes, window, before, reach) for window in trio):
+                args = rate, origin_ns, n, noise, noise_duration, reach
+                kept[i] = _select(lanes, of[i], *args)
+        check(kept)
+        n = min(reach, shortest())
     data, noise_rows, offset, start, used = [], [], [], [], []
     for before, trio in kept:
         parts = [

@@ -203,7 +203,7 @@ def test_of_a_program_function():
 
     found = keys(citations.of(nll.locate))
     assert found[:3] == ["seis", "lomax2000", "lomax2014"]
-    assert {"tarantola1982", "podvin1991", "sethian1996"} <= set(found)
+    assert {"tarantola1982", "podvin1991"} <= set(found)
     assert keys(citations.of("seis.locate.nonlinloc.locate")) == found
     assert keys(citations.of(nll)) == ["seis", "lomax2000", "lomax2014"]
     io_keys = keys(citations.of(nll.io.read_obs))

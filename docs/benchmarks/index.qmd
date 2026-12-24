@@ -36,7 +36,7 @@ bp.show(bp.speedup_figure)
 print(bp.speedup_table())
 ```
 
-In the table, *original timed* says which time of the original is compared: *own run* is the compiled program run on its own (its start and file I/O included), *Python call* a Python package's call (ObsPy, PyOcto, FilterPicker, SourceSpec).
+In the table, *original timed* says which time of the original is compared: *own run* is the compiled program run on its own (its start and file I/O included; for SeisDvv.jl, pySATSI and etas their calculation on data in memory), *Python call* a Python package's call (ObsPy, PyOcto, FilterPicker, SourceSpec).
 
 Where seis is slower:
 

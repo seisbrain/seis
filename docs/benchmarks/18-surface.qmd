@@ -15,7 +15,7 @@ sys.path.insert(0, str(top / "docs" / "benchmarks"))
 import _plots as bp
 ```
 
-seis and Computer Programs in Seismology 3.30 compute 5 modes of Rayleigh waves at 50 periods from 2 to 60 s, in models of 5 to 50 layers.
+seis and Computer Programs in Seismology 3.30 compute up to 5 modes of Rayleigh waves at 50 periods from 2 to 60 s, in models of 5 to 50 layers.
 
 The originals run on one thread. They were compiled with `-O3`, with which they compute 10 to 15 % faster than with `-O`. Their time includes starting the programs, reading the model and writing the results: about 0.7 ms for each program, as measured on a model of two layers at one period. That is much of their time for few layers.
 

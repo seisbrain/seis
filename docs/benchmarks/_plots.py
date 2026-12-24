@@ -645,7 +645,7 @@ def load_note(program: str) -> str:
     text = " · ".join(
         [
             f"Measured {run['date'][:10]}",
-            *([f"with {_and(libraries)}"] if libraries else []),
+            *([f"seis with {_and(libraries)}"] if libraries else []),
             f"1-minute load average {_load(run['load_start'])} (start) → "
             f"{_load(run['load_end'])} (end)",
         ]

@@ -575,9 +575,8 @@ def _fit(section, x, depth, material, rails, waves):
             )
     p, made, whose = laid(ways)
     for n, b in enumerate(bodies):
-        later = [bodies[k] for k in np.unique(whose[ways[n][0]]) if k != n]
-        wrong, own = _mismatch(p, b, whose == n, later)
-        if wrong >= WRONG * own:
+        wrong, own = _mismatch(p, b, whose == n, bodies[n + 1 :])
+        if wrong > WRONG * own:
             raise ValueError(
                 f"bodies[{n}]: would be {np.count_nonzero(whose == n)} elements, with "
                 "more than a quarter of its area wrong; leave it out, or take smaller "

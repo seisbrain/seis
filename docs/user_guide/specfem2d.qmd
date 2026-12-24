@@ -180,7 +180,7 @@ A core does about four million elements times steps in a second. `simulate()` re
 
 ## Keep the edges away {#edges}
 
-The sides and the bottom let waves out, but not all of them. They return less than a tenth of a wave that meets them within 20° of head-on (up to a sixth where vp is three times vs or more), up to half of one at 60°, and about a tenth of a surface wave. **Do not put them close to the sources and receivers.** In a half-space, with an explosion 300 m deep or a force up or along x, at the surface or 300 m deep, and receivers on the surface up to 1.5 km away, the edges changed the records by up to
+The sides and the bottom let waves out, but not all of them. They return less than a tenth of a wave that meets them within 20° of head-on where vp is 1.7 times vs (up to a sixth where it is three times vs or more), up to half of one at 60°, and about a tenth of a surface wave. **Do not put them close to the sources and receivers.** In a half-space, with an explosion 300 m deep or a force up or along x, at the surface or 300 m deep, and receivers on the surface up to 1.5 km away, the edges changed the records by up to
 
 | Distance to the edge | Sides | Bottom |
 |---|---|---|

@@ -1023,6 +1023,12 @@ def test_a_body_that_comes_out_wrong_is_refused():
     tunnel = sf2.body(1000 + 150 * x, 600 + 150 * depth)
     with pytest.raises(ValueError, match=r"bodies\[0\]: would be 0 elements, with"):
         cut(lining, tunnel)
+    # what a later body covers does not count, be it a part or all of it
+    upper = sf2.body([500, 1500, 1500, 500], [300, 300, 530, 530], **SOIL)
+    stiff = {"vp": 3000.0, "vs": 1700.0, "density": 2300.0}
+    lower = sf2.body([500, 1500, 1500, 500], [460, 460, 800, 800], **stiff)
+    assert area(cut(upper, lower), 2) == pytest.approx(1000 * 160, rel=0.01)
+    assert area(cut(upper, upper), 3) == pytest.approx(1000 * 230, rel=0.05)
 
 
 def test_pictures():

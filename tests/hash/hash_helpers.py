@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+from contextlib import contextmanager
+from unittest import mock
 
 from obspy.core.event import Arrival, QuantityError
 from obspy.geodetics import gps2dist_azimuth, kilometers2degrees
@@ -10,6 +12,7 @@ from obspy.geodetics import gps2dist_azimuth, kilometers2degrees
 from seis.core.traveltime import first_arrival
 from seis.core.velocity import layered_model
 from seis.examples import radiation
+from seis.source.hash import core
 from seis.test.reference._events import reference_origin
 
 
@@ -88,3 +91,20 @@ def shifted(model, metres):
     return layered_model(
         model.depth + metres, model.vp, model.vs, name=model.attrs["name"]
     )
+
+
+@contextmanager
+def engine_calls():
+    """A list of the calls of the engine that `focal_mechanisms()` makes in the
+    block: ``(arguments by name, columns)``."""
+    calls = []
+    names = ("azimuth", "distance", "polarity", "impulsive", "offsets")
+    engine = core.engine
+
+    def spy(*args, **kw):
+        out = engine(*args, **kw)
+        calls.append((dict(zip(names, args, strict=True)) | kw, out))
+        return out
+
+    with mock.patch.object(core, "engine", spy):
+        yield calls

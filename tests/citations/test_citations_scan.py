@@ -41,7 +41,7 @@ def test_every_import_form(project):
         (16, "seis.locate.nonlinloc.travel_time_grids"),
         (17, "seis.pick.filterpicker"),
         (18, "seis.locate.nonlinloc.locate"),
-        (19, "seis.source.hash.takeoff_table"),  # the star import
+        (19, "seis.source.hash.focal_mechanisms"),  # the star import
         (20, "seis.waveform.cluster"),
         (21, "seis.spool"),  # the method called on its result is not followed
         (22, "seis.Spool"),
@@ -55,7 +55,7 @@ def test_a_variable_of_the_same_name_is_a_use(project):
     assert uses_of(project, "same_name.py") == {
         (2, "seis.source.hash"),
         (4, "seis.source.hash"),  # what is done with `other` is not followed
-        (9, "seis.source.hash.takeoff_table"),
+        (9, "seis.source.hash.focal_mechanisms"),
     }
     assert uses_of(project, "conditional.py") == {
         (3, "seis.locate.growclust"),

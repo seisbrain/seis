@@ -21,8 +21,13 @@ from shared import SAMPLE_SEED, Draws, run_with_threads, slow
 from seis.core import channel_table
 from seis.examples import make_synthetic, radiation
 from seis.source import double_couple_tensor
-from seis.source.hash import LIMITS, TakeoffTable, focal_mechanisms_arrays
+from seis.source.hash.core import engine
 from seis.test import assert_runs_on_seis_pool
+
+TakeoffTable = _hash.TakeoffTable
+
+#: The most events of a call (``MAX_EVENTS`` of the crate).
+MAX_EVENTS = 1 << 22
 
 # Depths (m) and velocities (m/s) of a profile, and a small table grid (m).
 LAYERS = (
@@ -81,12 +86,12 @@ def strided(a):
 
 def test_inputs_reach_rust_without_copies(table):
     """The addresses Rust read are those of the caller's arrays, strided
-    ones included, through the public array API."""
+    ones included, through `seis.source.hash.core.engine`."""
     ev = events(n_events=2, n_obs=12)
     ev["log_sp_ratio"] = np.zeros(24)
     ev["random_stream"] = np.array([5, 9], np.int64)
     for arrays in (ev, {k: strided(v) for k, v in ev.items()}):
-        out = focal_mechanisms_arrays(**arrays, n_trials=2, _debug_input_addresses=True)
+        out = engine(**arrays, n_trials=2, _debug_input_addresses=True)
         seen = out["_input_addresses"]
         assert set(seen) == set(arrays)
         for key, value in arrays.items():
@@ -98,12 +103,10 @@ def test_inputs_reach_rust_without_copies(table):
     }
     by_tables["depth"] = np.array([5000.0, 9000.0])
     by_tables["depth_sigma"] = np.array([1000.0, 1000.0])
-    out = focal_mechanisms_arrays(
-        **by_tables, tables=[table], n_trials=2, _debug_input_addresses=True
-    )
+    out = engine(**by_tables, tables=[table], n_trials=2, _debug_input_addresses=True)
     for key, value in by_tables.items():
         assert out["_input_addresses"][key] == value.ctypes.data, key
-    assert "_input_addresses" not in focal_mechanisms_arrays(**ev, n_trials=1)
+    assert "_input_addresses" not in engine(**ev, n_trials=1)
 
 
 def test_misaligned_or_odd_strided_inputs_are_rejected(table):
@@ -123,14 +126,14 @@ def test_misaligned_or_odd_strided_inputs_are_rejected(table):
         table.takeoff(record["az"], np.zeros(12))
     with pytest.raises(ValueError, match="ascontiguousarray"):
         TakeoffTable(np.zeros(12, dtype=[("t", "u1"), ("d", "f8")])["d"], np.ones(12))
-    # The public API passes such arrays on unchanged: same error.
+    # `engine` passes such arrays on unchanged: same error.
     with pytest.raises(ValueError, match="ascontiguousarray"):
-        focal_mechanisms_arrays(**dict(ev, azimuth=record["az"]))
+        engine(**dict(ev, azimuth=record["az"]))
 
 
 def test_outputs_are_moved_not_copied():
     out = run(**events(), n_trials=3)
-    assert set(out) >= {"status", "strike", "acceptable_event", "used_takeoff"}
+    assert set(out) >= {"status", "strike", "used_event", "used_takeoff"}
     for key, arr in out.items():
         assert arr.flags.owndata is False, key
         assert arr.base is not None, key
@@ -182,15 +185,15 @@ def test_validation(table):
         dict(ev, offsets=np.array([0, 30, 20, 48], np.int64)),
         dict(
             ev,
-            offsets=np.broadcast_to(np.zeros(1, np.int64), (LIMITS["max_events"] + 2,)),
+            offsets=np.broadcast_to(np.zeros(1, np.int64), (MAX_EVENTS + 2,)),
         ),
         dict(ev, random_stream=np.zeros(2, np.int64)),
         dict(ev, n_trials=-1),
         dict(ev, n_trials=0),
         dict(ev, seed=-1),
-        dict(ev, min_observations=-3),
+        dict(ev, min_picks=-3),
         dict(ev, bad_fraction=np.nan),
-        dict(ev, grid_spacing=0.0),
+        dict(ev, dang=0.0),
         dict(ev, use_sp_ratios=True),
         dict(ev, tables=[table]),
         {k: v for k, v in ev.items() if k != "takeoff_sigma"},
@@ -201,7 +204,7 @@ def test_validation(table):
     with pytest.raises(TypeError):
         run(**dict(ev, polarity=ev["polarity"].astype(np.int8)))
     with pytest.raises(ValueError, match="one-dimensional"):
-        focal_mechanisms_arrays(**dict(ev, azimuth=ev["azimuth"].reshape(3, 16)))
+        engine(**dict(ev, azimuth=ev["azimuth"].reshape(3, 16)))
     with pytest.raises(ValueError):
         TakeoffTable(*LAYERS, n_rays=-1)
     with pytest.raises(ValueError):
@@ -225,7 +228,7 @@ def test_validation(table):
         TakeoffTable(many, many)
     with pytest.raises(ValueError, match="must be at most"):
         run(**dict(ev, azimuth=many, distance=many))
-    per_event = np.broadcast_to(np.zeros(1), LIMITS["max_events"] + 1)
+    per_event = np.broadcast_to(np.zeros(1), MAX_EVENTS + 1)
     for name in ("depth", "depth_sigma"):
         with pytest.raises(ValueError, match=f"length of {name}: must be at most"):
             run(**dict(ev, **{name: per_event}))
@@ -265,9 +268,9 @@ def test_invalid_observation_fails_only_its_event():
     ev = events()
     ev["takeoff"][20] = np.nan
     out = run(**ev, n_trials=2)
-    assert list(out["status"])[1] == 4
+    assert list(out["status"])[1] == 3
     assert out["invalid_observation"][1] == 20
-    assert out["status"][0] != 4 and out["status"][2] != 4
+    assert out["status"][0] != 3 and out["status"][2] != 3
     assert out["invalid_observation"][0] == -1
 
 
@@ -328,10 +331,9 @@ def build_inputs(d: Draws):
     if d.boolean():
         kw["random_stream"] = rng.integers(-(2**62), 2**62, n_events)
     kw["n_trials"] = d.integer(1, 4)
-    kw["grid_spacing"] = d.choice([10.0, 15.0, 20.0])
-    kw["max_mechanisms"] = d.integer(1, 60)
-    kw["max_output"] = d.integer(0, 5)
-    kw["min_observations"] = d.integer(1, 8)
+    kw["dang"] = d.choice([10.0, 15.0, 20.0])
+    kw["nmax0"] = d.integer(1, 60)
+    kw["min_picks"] = d.integer(1, 8)
     kw["bad_fraction"] = d.real(0.05, 0.3)
     kw["legacy_hash_v12"] = d.boolean()
     perturb = d.choice([None, None, None, "value", "length", "offsets", "param"])
@@ -360,14 +362,13 @@ def build_inputs(d: Draws):
             [
                 ("n_trials", 0),
                 ("n_trials", -1),
-                ("grid_spacing", np.nan),
-                ("grid_spacing", 0.0),
+                ("dang", np.nan),
+                ("dang", 0.0),
                 ("bad_fraction", np.nan),
-                ("cutoff_angle", np.inf),
-                ("max_mechanisms", 0),
-                ("max_output", -1),
+                ("cangle", np.inf),
+                ("nmax0", 0),
                 ("seed", -1),
-                ("min_observations", -1),
+                ("min_picks", -1),
                 ("max_station_distance", np.nan),
             ]
         )
@@ -389,14 +390,11 @@ def check_focal_mechanisms(case, outcomes: Counter) -> None:
     assert not must_fail, perturb
     n_events = len(kw["offsets"]) - 1
     assert len(out["status"]) == n_events
-    assert np.all(np.isin(out["status"], [0, 1, 2, 3, 4]))
+    assert np.all(np.isin(out["status"], [0, 1, 2, 3]))
     assert np.all(np.diff(out["solution_event"]) >= 0)
     ok = out["status"] == 0
     assert np.all(np.bincount(out["solution_event"], minlength=n_events)[ok] >= 1)
     assert np.all(np.isfinite(out["strike"]))
-    assert np.all(
-        np.bincount(out["acceptable_event"], minlength=n_events) <= kw["max_output"]
-    )
     outcomes["solved events"] += int(ok.sum())
     outcomes["events"] += n_events
     outcomes["calls with a solution"] += int(ok.any())
@@ -525,7 +523,7 @@ import numpy as np
 from seis._seis import hash as h
 from test_hash_bindings import LAYERS, SMALL_GRID, events
 ev = events(n_events=12, n_obs=20, seed=3)
-out = h.focal_mechanisms(**ev, n_trials=12, seed=9, max_mechanisms=40)
+out = h.focal_mechanisms(**ev, n_trials=12, seed=9, nmax0=40)
 t = h.TakeoffTable(*LAYERS, **SMALL_GRID)
 ev.pop("takeoff"); ev.pop("azimuth_sigma"); ev.pop("takeoff_sigma")
 ev["distance"] = ev["distance"] * 0.5
@@ -569,7 +567,7 @@ def test_thread_count_does_not_change_results():
     one, _ = run_with_threads(SCRIPT, path=[here, os.path.dirname(here)])
     # Enough happened to make the comparison meaningful.
     assert len(one[0]["strike"]) >= 12
-    assert len(one[1]["acceptable_strike"]) > 0
+    assert len(one[1]["strike"]) > 0
 
 
 KERNEL_SCRIPT = """
@@ -619,9 +617,7 @@ def kernel_run(setting):
 
 
 def test_kernel_override():
-    import seis.source.hash
-
-    assert seis.source.hash.kernel() in ("baseline", "avx2")
+    assert _hash.kernel() in ("baseline", "avx2")
     baseline = kernel_run("baseline")
     auto = kernel_run(None)
     assert baseline[0] == "baseline"
@@ -653,17 +649,3 @@ def test_unknown_keywords_are_errors_even_when_none():
     _hash.check_params(n_trials=None)
     with pytest.raises(TypeError, match="unexpected keyword argument 'n_trails'"):
         _hash.check_params(n_trails=None)
-
-
-def test_takeoff_tables_pickle():
-    """A takeoff table pickles (Green River case study: the tables of
-    `focal_mechanism_inputs` could not be saved): it is made again from
-    its arguments, with the same angles."""
-    import pickle
-
-    for table in (TakeoffTable(*LAYERS, **SMALL_GRID), TakeoffTable(*LAYERS)):
-        again = pickle.loads(pickle.dumps(table))
-        assert again is not table
-        np.testing.assert_array_equal(again.angles, table.angles)
-        np.testing.assert_array_equal(again.depths, table.depths)
-        np.testing.assert_array_equal(again.distances, table.distances)

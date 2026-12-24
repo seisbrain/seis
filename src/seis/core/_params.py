@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import functools
 import inspect
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Container, Iterable, Mapping
 from typing import Any
 
 
@@ -105,13 +105,13 @@ class Defaults(dict):
 
 def check_settings(
     settings: Mapping[str, Any] | None,
-    known: Mapping[str, Any],
+    known: Iterable[str],
     unused: Iterable[str] = (),
     given: str = "",
 ) -> dict[str, Any]:
     """
-    The ``settings`` that were given to a program (None: none), without those
-    that are None, as in ``known`` (its ``SETTINGS``). A name that isn't one
+    The ``settings`` that were given to a function (None: none), without those
+    that are None. ``known`` names the ones that it takes. Another name that isn't one
     of them is a ``ValueError`` that lists them, and so is one of ``unused``,
     those that have no effect in a run with ``given`` (e.g. ``"grids"``).
     """
@@ -122,6 +122,14 @@ def check_settings(
         if name in unused:
             raise ValueError(f"settings: {name!r} has no effect with {given}")
     return {k: v for k, v in settings.items() if v is not None}
+
+
+def check_given(options: Mapping[str, Any]) -> None:
+    """Error for an option that is None, of the ``options`` that have another
+    default: None is not the default, as it is in ``settings``."""
+    for name, value in options.items():
+        if value is None:
+            raise ValueError(f"{name}: must be given, got None")
 
 
 def refuse_unused(
@@ -137,11 +145,11 @@ def refuse_unused(
 
 
 def takes_settings[**P, R](
-    known: Mapping[str, Any],
+    known: Container[str],
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """
-    The decorator of a public function with ``settings`` (``known``: its
-    ``SETTINGS``): the ``TypeError`` of one given as a keyword says where it goes.
+    The decorator of a public function with ``settings`` (``known``: those that
+    it takes): the ``TypeError`` of one given as a keyword says where it goes.
     """
 
     def wrap(function: Callable[P, R]) -> Callable[P, R]:
@@ -177,4 +185,11 @@ def reject_unknown(
         raise TypeError(message if hint is None else f"{message}: {hint}")
 
 
-__all__ = ["Defaults", "check_settings", "reject_unknown", "takes_settings"]
+__all__ = [
+    "Defaults",
+    "check_given",
+    "check_settings",
+    "refuse_unused",
+    "reject_unknown",
+    "takes_settings",
+]

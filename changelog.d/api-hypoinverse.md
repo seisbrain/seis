@@ -5,6 +5,7 @@
   | Before | Now |
   |---|---|
   | `trial_depth` | `trial_depths`, one or several |
+  | `reading_error` | `pick_uncertainty`, as in the other programs |
   | `use_catalog_trial=False` | `start_from="station"` |
   | `distance_weighting=(4, 250000.0, 1.0, 3.0)` | `full_weight_distance=250000.0`; the other three are `itrdis`, `disw1`, `disw2` in `settings` |
   | `initial_distance_weighting` | `itrdi1`, `discu1`, `disw11`, `disw21` in `settings` |
@@ -13,7 +14,7 @@
   | `code_weights`, `s_weight`, `s_offset`, `rms_error_factor`, `min_datum_elevation`, `keep_weak_events` | `wtvals`, `swt`, `posb`, `ercof`, `ielmin`, `ljunk` in `settings` |
   | `dxfix`, `dzmax`, `dzair`, `damp`, `eigtol`, `rback`, `bacfac`, `dxmax`, `d2far`, `weight_thresholds` | the same names in `settings` |
   | `legacy_hypoinverse141=True` | `hypo.legacy.locate(...)`, with the same options |
-  | `**hypo.HYPOINVERSE_DEFAULTS` | `trial_depths=7000.0, reading_error=0.15` |
+  | `**hypo.HYPOINVERSE_DEFAULTS` | `trial_depths=7000.0, pick_uncertainty=0.15` |
   | `DEFAULTS` | the signature and `SETTINGS` |
 - A velocity table without the column `vs`, or a CSV or Parquet file of one, takes `vp_vs_ratio` in `hypo.locate`, and `sio.read_velocity_model("model.csv", vp_vs_ratio=1.75)` reads one.
 - Hypoinverse: a `CrustModel` of the P velocities needs `vp_vs_ratio` or `s_velocity_model`, as a CRH file does. Without them the S times were 1.73 times those of P, whatever the rocks.

@@ -18,15 +18,15 @@
       ],
       "recorded": "at the end of the run",
       "region": "Trona, California, USA",
-      "run_date": "2026-12-23",
-      "seis_commit": "a7a89439b874649913c50de03e79bcd06cae4691",
+      "run_date": "2026-12-24",
+      "seis_commit": "7b33ba50f331f06ae796c0f90014bcf1226708f7",
       "seis_version": "0.0.1",
       "slug": "01-trona-california",
       "subtitle": "16 December 2024 to 16 December 2026",
       "title": "Trona: two years of seismicity"
     },
     {
-      "description": "Mine collapses and a recurring cluster at the edge of the trona workings: depth resolution, relocation, what first-motion polarities can say about collapses, and magnitudes from clipped and regional records.",
+      "description": "Mine collapses and a recurring cluster at the edge of a trona mine’s permit: depth resolution, relocation, what first-motion polarities can say about collapses, and magnitudes from clipped and regional records.",
       "path": "studies/02-green-river-wyoming/",
       "programs": [
         "Process · Waveforms",
@@ -44,7 +44,7 @@
       "recorded": "at the end of the run",
       "region": "Green River trona district, Wyoming, USA",
       "run_date": "2026-12-23",
-      "seis_commit": "a7a89439b874649913c50de03e79bcd06cae4691",
+      "seis_commit": "7b33ba50f331f06ae796c0f90014bcf1226708f7",
       "seis_version": "0.0.1",
       "slug": "02-green-river-wyoming",
       "subtitle": "1970 to 17 December 2026",
@@ -276,7 +276,7 @@
       "recorded": "at the end of the run",
       "region": "Magna, Utah, USA",
       "run_date": "2026-12-23",
-      "seis_commit": "a7a89439b874649913c50de03e79bcd06cae4691",
+      "seis_commit": "7b33ba50f331f06ae796c0f90014bcf1226708f7",
       "seis_version": "0.0.1",
       "slug": "16-magna-relocation",
       "subtitle": "The first 48 hours of the 2020 Mw 5.7 Magna, Utah, sequence: 121 M ≥ 2 events",
@@ -332,7 +332,7 @@
       "recorded": "at the end of the run",
       "region": "La Habra, California, USA",
       "run_date": "2026-12-23",
-      "seis_commit": "32bcee6680254628d083cd4ec2ed1b3715aa16b4",
+      "seis_commit": "7b33ba50f331f06ae796c0f90014bcf1226708f7",
       "seis_version": "0.0.1",
       "slug": "19-la-habra-pipeline",
       "subtitle": "Four hours of 16 SCSN broadband stations around the 29 March 2014 Mw 5.1 La Habra earthquake",
@@ -354,6 +354,40 @@
       "subtitle": "Made-up earthquakes at known places",
       "synthetic": true,
       "title": "Synthetic: location with a wrong velocity model"
+    },
+    {
+      "description": "Whether HypoDD and GrowClust tell two parallel faults 150 or 500 m apart, and what delays from correlation add to the picks.",
+      "path": "studies/21-two-close-faults/",
+      "programs": [
+        "Locate · Hypoinverse",
+        "Relocate · GrowClust",
+        "Relocate · HypoDD"
+      ],
+      "recorded": "at the end of the run",
+      "region": "A made-up network",
+      "run_date": "2026-12-23",
+      "seis_commit": "7b33ba50f331f06ae796c0f90014bcf1226708f7",
+      "seis_version": "0.0.1",
+      "slug": "21-two-close-faults",
+      "subtitle": "Made-up earthquakes on two known planes",
+      "synthetic": true,
+      "title": "Synthetic: two close faults, relocated"
+    },
+    {
+      "description": "How far off ML, Mw, corner frequency and stress drop are when records are noisy, sites unknown and stations few.",
+      "path": "studies/22-small-magnitudes/",
+      "programs": [
+        "Measure · Source"
+      ],
+      "recorded": "at the end of the run",
+      "region": "A made-up network",
+      "run_date": "2026-12-23",
+      "seis_commit": "7b33ba50f331f06ae796c0f90014bcf1226708f7",
+      "seis_version": "0.0.1",
+      "slug": "22-small-magnitudes",
+      "subtitle": "Made-up earthquakes of known size",
+      "synthetic": true,
+      "title": "Synthetic: magnitudes and stress drops of small earthquakes"
     },
     {
       "description": "How many more events of a swarm subspace detection finds than triggers do, whether they are right, and what the fuller catalog changes in b and in the plane of the fault.",
@@ -397,6 +431,60 @@
       "subtitle": "Made-up records over known ground",
       "synthetic": true,
       "title": "Synthetic: a velocity profile from noise and shots"
+    },
+    {
+      "description": "Which of four pickers and two associators make a catalog of continuous records, from which magnitude on it is complete, and how many of its events never happened.",
+      "path": "studies/25-continuous-records/",
+      "programs": [
+        "Travel times · TauP",
+        "Pick · PhaseNet, EQTransformer",
+        "Pick · Classic pickers",
+        "Associate · Octo",
+        "Associate · REAL",
+        "Locate · Hypoinverse"
+      ],
+      "recorded": "at the end of the run",
+      "region": "A made-up network",
+      "run_date": "2026-12-24",
+      "seis_commit": "7b33ba50f331f06ae796c0f90014bcf1226708f7",
+      "seis_version": "0.0.1",
+      "slug": "25-continuous-records",
+      "subtitle": "Made-up earthquakes in a quiet and in a busy hour",
+      "synthetic": true,
+      "title": "Synthetic: continuous records to a catalog"
+    },
+    {
+      "description": "Phase velocities of surface waves from the same shots on a line of geophones and on two fibre cables, and the S velocities below, against a published study and a borehole.",
+      "path": "studies/31-hornsby-bend-surface-waves/",
+      "programs": [
+        "Surface waves · Dispersion"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Austin, Texas, USA",
+      "run_date": "2026-12-23",
+      "seis_commit": "1e99bfe49926b8dd5e358d983ac52949eb7a425a",
+      "seis_version": "0.0.1",
+      "slug": "31-hornsby-bend-surface-waves",
+      "subtitle": "Hammer and vibrator shots of 18 December 2020",
+      "title": "Hornsby Bend: geophones and fibre cables"
+    },
+    {
+      "description": "A year of noise at 20 stations around a mine in Utah, turned into the phase velocity of each pair of stations and compared with the published velocity of the same pair.",
+      "path": "studies/32-utah-ambient-noise/",
+      "programs": [
+        "Process · Waveforms",
+        "Process · Responses",
+        "Process · Cross-correlation",
+        "Surface waves · Dispersion"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Utah, United States",
+      "run_date": "2026-12-23",
+      "seis_commit": "1e99bfe49926b8dd5e358d983ac52949eb7a425a",
+      "seis_version": "0.0.1",
+      "slug": "32-utah-ambient-noise",
+      "subtitle": "November 2007 to October 2008",
+      "title": "Utah: phase velocities from noise"
     }
   ]
 }

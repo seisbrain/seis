@@ -1,6 +1,6 @@
 //! Uncertainty: posterior samples over the space-time grid (Vackář et
 //! al., 2017, eqs. 5-7), Bayesian-bootstrap station weights (BaBoo;
-//! Zahradník & Sokos, 2026) and the selection of the best cells.
+//! Zahradník & Sokos, 2026).
 
 use rayon::prelude::*;
 use seis_core::rng::Rng;
@@ -14,40 +14,6 @@ pub const POSTERIOR_STREAM: u64 = 1 << 40;
 
 /// The random stream of the posterior's allocation of samples to cells.
 pub const ALLOCATION_STREAM: u64 = 1 << 41;
-
-/// One solution kept by a bootstrap or jackknife replicate.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Candidate {
-    /// Trial source index.
-    pub point: usize,
-    /// Time shift index.
-    pub shift: usize,
-    /// Coefficients.
-    pub a: [f64; 6],
-    /// Correlation.
-    pub correlation: f64,
-    /// Variance reduction.
-    pub variance_reduction: f64,
-}
-
-/// Candidates ordered by correlation (descending, as the best solution
-/// is chosen: with a covariance, of the whitened data), then point and
-/// shift; NaN last.
-pub fn rank(c: &mut [Candidate]) {
-    let key = |c: &Candidate| {
-        if c.correlation.is_nan() {
-            f64::NEG_INFINITY
-        } else {
-            c.correlation
-        }
-    };
-    c.sort_by(|x, y| {
-        key(y)
-            .total_cmp(&key(x))
-            .then(x.point.cmp(&y.point))
-            .then(x.shift.cmp(&y.shift))
-    });
-}
 
 /// BaBoo's station weights of replicate `r`: a flat Dirichlet sample
 /// over the `used` stations, squared (it multiplies data and elementary
@@ -239,25 +205,6 @@ mod tests {
     }
 
     #[test]
-    fn ranking() {
-        // by correlation, not variance reduction (which a covariance
-        // makes differ)
-        let c = |p, corr| Candidate {
-            point: p,
-            shift: 0,
-            a: [0.0; 6],
-            correlation: corr,
-            variance_reduction: -corr,
-        };
-        let mut v = vec![c(0, 0.1), c(1, f64::NAN), c(2, 0.5), c(3, 0.5)];
-        rank(&mut v);
-        assert_eq!(
-            v.iter().map(|c| c.point).collect::<Vec<_>>(),
-            vec![2, 3, 0, 1]
-        );
-    }
-
-    #[test]
     fn samples_have_the_covariance() {
         // Gram diag(4, 1): Cm = scale * diag(1/4, 1)
         let mut g = [0.0; 36];
@@ -284,5 +231,37 @@ mod tests {
         assert_abs_diff_eq!(var(&y), 9.0, epsilon = 0.4);
         // the coefficients not solved for stay zero
         assert!(s.iter().all(|m| m[0] == 0.0));
+    }
+
+    #[test]
+    fn draws_have_the_exact_covariance() {
+        // a draw is a + root L^-T z of independent z: its covariance is
+        // scale L^-T L^-1, which with (G^T G) = L L^T is scale (G^T G)^-1
+        let g: [[f64; 6]; 12] = std::array::from_fn(|i| {
+            std::array::from_fn(|k| ((i * i * (k + 1) + 3 * k) as f64).sin())
+        });
+        let gram: M6 =
+            std::array::from_fn(|i| g.iter().map(|row| row[i / 6] * row[i % 6]).sum::<f64>());
+        let l = cholesky(&gram, 6).unwrap();
+        // column j: what a unit z_j adds, without its scale
+        let columns: Vec<[f64; 6]> = (0..6)
+            .map(|j| {
+                let mut z = std::array::from_fn(|i| f64::from(i == j));
+                back(&unpack(&pack(&l)), 6, &mut z);
+                z
+            })
+            .collect();
+        for r in 0..6 {
+            for c in 0..6 {
+                // (covariance x G^T G)[r][c]
+                let v: f64 = (0..6)
+                    .map(|k| {
+                        let cov: f64 = columns.iter().map(|x| x[r] * x[k]).sum();
+                        cov * gram[k * 6 + c]
+                    })
+                    .sum();
+                assert_abs_diff_eq!(v, f64::from(r == c), epsilon = 1e-9);
+            }
+        }
     }
 }

@@ -483,7 +483,7 @@ def test_instability_of_known_planes():
     square = (S1 * north) ** 2 + (S2 * up) ** 2 + (S3 * east) ** 2
     shear = np.sqrt(square - along**2)
     values = []
-    for mu in satsi.DEFAULTS["friction"]:
+    for mu in satsi.SETTINGS["friction"]:
         # The plane that fails first has these tractions.
         first = 0.5 / np.hypot(1, mu)
         middle = 0.5 * (S1 + S3) + 0.5 * mu / np.hypot(1, mu)

@@ -106,7 +106,7 @@ def test_the_table_is_the_bindings(pair, method):
 def test_the_settings_are_those_of_the_methods():
     for method in CALLS:
         for name in dvv.SETTINGS.keys() - _dvv.DEFAULTS[method].keys():
-            with pytest.raises(ValueError, match=f"'{name}' has no effect with"):
+            with pytest.raises(ValueError, match=f"no '{name}'; there are"):
                 run(method, None, None, settings={name: 1})
 
 

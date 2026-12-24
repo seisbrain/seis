@@ -54,9 +54,6 @@ pub struct Mechanisms<'a> {
     pub strike: ArrayView1<'a, f64>,
     pub dip: ArrayView1<'a, f64>,
     pub rake: ArrayView1<'a, f64>,
-    /// One probability for each, in place of
-    /// [`Params::fault_plane_probability`].
-    pub fault_plane_probability: Option<ArrayView1<'a, f64>>,
 }
 
 /// The parameters; the defaults are pySATSI's, but for the number of
@@ -72,7 +69,10 @@ pub struct Params {
     pub confidence_level: f64,
     /// Seed of the samples.
     pub seed: u64,
-    /// Most updates of the probabilities of the planes.
+    /// Whether the instability of the planes in the stress chooses between
+    /// them.
+    pub choose_planes: bool,
+    /// Most updates of the probabilities of the planes, with `choose_planes`.
     pub n_iterations: usize,
     /// Share of the new probability in an update.
     pub iteration_weight: f64,
@@ -91,7 +91,8 @@ impl Default for Params {
             n_bootstrap: 1000,
             confidence_level: 95.0,
             seed: 0,
-            n_iterations: 0,
+            choose_planes: false,
+            n_iterations: 10,
             iteration_weight: 0.5,
             instability_weight: 0.5,
             convergence_threshold: 0.01,
@@ -105,6 +106,11 @@ impl Params {
     pub fn validate(&self) -> std::result::Result<(), CheckError> {
         let prior = self.fault_plane_probability;
         within("fault_plane_probability", prior, 0.0, 1.0)?;
+        if self.choose_planes && (prior == 0.0 || prior == 1.0) {
+            let rule = "must be above 0 and below 1 with choose_planes, which would \
+                        change the planes that are known";
+            return Err(CheckError::value("fault_plane_probability", rule).got(prior));
+        }
         check_size("n_bootstrap", self.n_bootstrap, MAX_BOOTSTRAP)?;
         between("confidence_level", self.confidence_level, 0.0, 100.0)?;
         within("iteration_weight", self.iteration_weight, 0.0, 1.0)?;
@@ -184,6 +190,8 @@ pub struct GroupStress {
 pub struct Output {
     pub stress: GroupStress,
     pub planes: Planes,
+    /// As [`FieldOutput::converged`].
+    pub converged: bool,
     /// The stress of each sample: first the mechanisms themselves, on their
     /// more probable planes, then the bootstrap samples.
     pub samples: Vec<Stress>,
@@ -201,11 +209,10 @@ pub struct FieldOutput {
     pub trials: Vec<Trial>,
     /// The damping given, else the best of those tried; NaN without either.
     pub damping: f64,
-    /// For each of `group`, the condition number of all mechanisms that share
-    /// in its stress: its own, those of its neighbours, of theirs and so on.
-    pub shared_condition_number: Vec<f64>,
-    /// [`GroupStress::plane_spread`] of the same mechanisms.
-    pub shared_plane_spread: Vec<f64>,
+    /// Whether the probabilities of the planes came to rest
+    /// (`convergence_threshold`); true without `choose_planes`, false with it
+    /// if no group has a stress.
+    pub converged: bool,
 }
 
 /// A mechanism as the inversion uses it.
@@ -226,6 +233,7 @@ pub fn run(mechanisms: &Mechanisms<'_>, params: &Params) -> Result<Output> {
     Ok(Output {
         stress: stress.ok_or(SatsiError::Undetermined(n))?,
         planes: out.planes,
+        converged: out.converged,
         samples: stresses(&samples, 0),
     })
 }
@@ -233,7 +241,8 @@ pub fn run(mechanisms: &Mechanisms<'_>, params: &Params) -> Result<Output> {
 /// The stresses of many groups at once, with the squared differences between
 /// neighbours, times `damping`, added to the squared misfit; by default the
 /// damping that predicts best the mechanisms left out ([`Trial`]). With a
-/// damping of 0 no group has neighbours.
+/// damping of 0 no group has neighbours. A damping for groups with mechanisms
+/// none of which is connected with another is an error.
 pub fn run_field(
     mechanisms: &Mechanisms<'_>,
     groups: &Groups<'_>,
@@ -244,6 +253,10 @@ pub fn run_field(
         nonnegative("damping", damping)?;
     }
     let (mut field, group) = Field::checked(groups, mechanisms.strike.len())?;
+    if damping.is_some() && field.pairs.is_empty() {
+        let error = CheckError::value("damping", "has no effect on groups without neighbors");
+        return Err(error.into());
+    }
     if damping == Some(0.0) {
         field = Field::new(field.n, vec![]);
     }
@@ -284,9 +297,6 @@ fn invert(
         .chunk_by(|a, b| unit(a) < field.n && unit(a) == unit(b))
         .collect();
     let trials = field.trials(&each, group, &units, damping, params.seed)?;
-    // Neighbours none of which has a mechanism say nothing.
-    let without = Field::new(field.n, vec![]);
-    let field = if trials.is_empty() { &without } else { field };
     let best = trials
         .iter()
         .min_by(|a, b| a.prediction_misfit.total_cmp(&b.prediction_misfit));
@@ -316,7 +326,9 @@ fn invert(
         scatter,
     };
     let (mut samples, mut mean) = source.sample(&first, params)?;
-    for _ in 0..params.n_iterations {
+    let updates = usize::from(params.choose_planes) * params.n_iterations;
+    let mut converged = updates == 0;
+    for _ in 0..updates {
         let new: Vec<f64> = mechs
             .par_iter()
             .zip(&first)
@@ -334,15 +346,18 @@ fn invert(
                 )
             })
             .collect();
+        // (NaN, and so never at rest, if no group has a stress)
+        let known = group.iter().filter(|g| mean[**g].is_some()).count();
         let change = new
             .iter()
             .zip(&first)
             .map(|(a, b)| (a - b).abs())
             .sum::<f64>()
-            / mechs.len() as f64;
+            / known as f64;
         first = new;
         (samples, mean) = source.sample(&first, params)?;
-        if change < params.convergence_threshold {
+        converged = change < params.convergence_threshold;
+        if converged {
             break;
         }
     }
@@ -362,29 +377,23 @@ fn invert(
         }
     }
     let mut faults = vec![Vec::new(); field.n];
-    let mut shared = vec![Vec::new(); field.n];
     for ((m, p), g) in mechs.iter().zip(&first).zip(group) {
         // (a plane that cannot be the fault does not count)
         let normal = if *p > 0.0 { m.normal } else { m.slip };
         let other = if *p < 1.0 { m.slip } else { m.normal };
         faults[*g].push([normal, other]);
-        shared[field.region[*g]].push([normal, other]);
     }
-    let spreads = |planes: &[Vec<_>]| -> Vec<f64> {
-        planes.par_iter().map(|each| plane_spread(each)).collect()
-    };
-    let (own, shared) = (spreads(&faults), spreads(&shared));
+    let spread: Vec<f64> = faults.par_iter().map(|each| plane_spread(each)).collect();
     let average = |(at, &g): (usize, &usize)| {
         let (count, total) = misfits[g];
         GroupStress {
             n_mechanisms: n_mechanisms[g],
             misfit_angle: total / f64::from(count),
             condition_number: elements(&sums[g]).1,
-            plane_spread: own[g],
+            plane_spread: spread[g],
             ..averages(&samples, at, mean[g].as_ref(), params.confidence_level)
         }
     };
-    let together = field.together(&sums);
     Ok((
         FieldOutput {
             stresses: used.par_iter().enumerate().map(average).collect(),
@@ -392,8 +401,7 @@ fn invert(
             planes,
             trials,
             damping,
-            shared_condition_number: used.iter().map(|g| together[*g].1).collect(),
-            shared_plane_spread: used.iter().map(|g| shared[field.region[*g]]).collect(),
+            converged,
         },
         samples,
     ))
@@ -401,12 +409,7 @@ fn invert(
 
 /// The checked mechanisms, and the probability of the plane given of each.
 fn read(mechanisms: &Mechanisms<'_>, params: &Params) -> Result<(Vec<Mechanism>, Vec<f64>)> {
-    let Mechanisms {
-        strike,
-        dip,
-        rake,
-        fault_plane_probability: prior,
-    } = mechanisms;
+    let Mechanisms { strike, dip, rake } = mechanisms;
     let n = check_size("strike", strike.len(), MAX_MECHANISMS)?;
     require_len("dip", dip.len(), n)?;
     require_len("rake", rake.len(), n)?;
@@ -415,15 +418,6 @@ fn read(mechanisms: &Mechanisms<'_>, params: &Params) -> Result<(Vec<Mechanism>,
         (0.0..=90.0).contains(d)
     })?;
     all_finite("rake", rake)?;
-    let mut first = vec![params.fault_plane_probability; n];
-    if let Some(prior) = prior {
-        let name = "fault_plane_probability";
-        require_len(name, prior.len(), n)?;
-        each(name, prior, "must be from 0 to 1", |p| {
-            (0.0..=1.0).contains(p)
-        })?;
-        first = prior.to_vec();
-    }
     let mechs = (0..n)
         .into_par_iter()
         .map(|i| {
@@ -435,7 +429,7 @@ fn read(mechanisms: &Mechanisms<'_>, params: &Params) -> Result<(Vec<Mechanism>,
             }
         })
         .collect();
-    Ok((mechs, first))
+    Ok((mechs, vec![params.fault_plane_probability; n]))
 }
 
 /// The stresses of the groups with mechanisms in each sample, and the mean of

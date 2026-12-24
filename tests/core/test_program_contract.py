@@ -183,8 +183,10 @@ PROGRAMS = {
         verb="focal_mechanisms",
         data=lambda: _catalog_data(n_events=3, n_stations=16, seed=5),
         call=lambda f, x, d, **kw: f(x, d.inventory, d.model, n_trials=4, **kw),
-        bad=(dict(grid_spacing=0.5), "grid_spacing"),
+        bad=(dict(settings=dict(dang=0.5)), "dang"),
         summary=mechanisms,
+        defaults="SETTINGS",
+        skip={"no stations": "an error, as no polarity has a ray"},
     ),
     "hypoinverse": Program(
         package="seis.locate.hypoinverse",
@@ -249,10 +251,11 @@ PROGRAMS = {
             None,
             d.stream,
             store=d.store,
-            **(d.kw | dict(n_bootstrap=0) | kw),
+            **(d.kw | kw),
         ),
-        bad=(dict(horizontal_spacing=0.0), "horizontal_spacing"),
+        bad=(dict(freqmin=-1.0), "freqmin"),
         summary=mechanisms,
+        defaults="SETTINGS",
     ),
     "real": Program(
         package="seis.associate.real",
@@ -540,7 +543,7 @@ def test_a_station_without_coordinates_is_left_out(prog, column, value):
     ):
         stations = table.assign(**{column: table[column].mask(broken, value)})
         if without.empty and "no stations" in prog.skip:
-            with pytest.raises(ValueError, match="no event"):
+            with pytest.raises(ValueError, match=r"no event|no others"):
                 _run_with_stations(prog, stations)
             continue
         result, messages = _run_and_warnings(prog, stations)

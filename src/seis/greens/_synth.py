@@ -17,7 +17,7 @@ from seis._patch._convert import recorded
 from seis.citations import cite
 from seis.core import _warn
 from seis.core._lanes import MOTION
-from seis.core._params import Defaults, check_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.times import from_seconds, seconds_since
 from seis.greens._source import (
     FORCE_ELEMENTS,
@@ -37,6 +37,9 @@ from seis.greens._store import (
     traces,
 )
 from seis.warnings import RiskySettingWarning
+
+#: The settings of `basis_seismograms()`.
+_BASIS = ("interpolation",)
 
 SETTINGS = Defaults({"interpolation": "linear", "channel_prefix": "XX"})
 """
@@ -449,8 +452,9 @@ def _run(
         highest = math.inf
     elif highest > held * (1 + 1e-9):
         raise ValueError(
-            f"store: holds frequencies up to {held:g} Hz, and up to {highest:g} Hz "
-            "are used; compute it with a higher max_frequency or sampling_rate, or "
+            f"store: every block of it that is used must hold all frequencies up to "
+            f"{highest:g} Hz, and one holds up to {held:g} Hz; compute it with a "
+            "higher max_frequency or sampling_rate, or "
             "use lower ones"
         )
     _warn_fine(sources, dt)
@@ -528,14 +532,15 @@ def _geometry(sources: list[Source], table: pd.DataFrame):
     return dist, az, baz  # (station, source)
 
 
-def _settings(settings, unused=(), given="") -> dict:
-    """`SETTINGS` with those given."""
-    out = SETTINGS | check_settings(settings, SETTINGS, unused, given)
+def _settings(settings, known) -> dict:
+    """`SETTINGS` with those given, of the ``known`` ones."""
+    out = SETTINGS | check_settings(settings, known)
     _option("interpolation", out["interpolation"], ("linear", "nearest"))
     return out
 
 
 @cite("brune1970")
+@takes_settings(SETTINGS)
 def seismograms(
     store: Store,
     sources,
@@ -640,7 +645,7 @@ def seismograms(
 
     More in the [guide](../user-guide/greens.qmd#compute-seismograms).
     """
-    interpolation, prefix = _settings(settings).values()
+    interpolation, prefix = _settings(settings, SETTINGS).values()
     _option("quantity", quantity, MOTION)
     _option("components", components, ("ZNE", "ZRT"))
     if not isinstance(prefix, str) or len(prefix) != 2:
@@ -837,7 +842,22 @@ def basis_arrays(
     }
 
 
+def ends(store: Store, points: np.ndarray) -> np.ndarray:
+    """When the store's traces end at each of ``points`` (rows of source depth,
+    receiver depth and distance, m): s after the origin time, of the first of the
+    nodes around it. `basis_arrays()` goes on with their final values."""
+    plan = _Plan(store, points, "linear")
+    out = np.full(plan.block.shape, np.inf)
+    for b in np.unique(plan.block[plan.block >= 0]):
+        here = plan.block == b
+        block = plan.opened(b)
+        end = block.get_array("t0") + labels(block, "time")[-1]
+        out[here] = end[tuple(plan.local[here].T)]
+    return np.where(plan.weight > 0, out, np.inf).min(axis=1)
+
+
 @cite("brune1970")
+@takes_settings(_BASIS)
 def basis_seismograms(
     store: Store,
     location,
@@ -922,8 +942,7 @@ def basis_seismograms(
 
     More in the [guide](../user-guide/greens.qmd#invert-for-a-moment-tensor).
     """
-    unused = ["channel_prefix"]
-    interpolation = _settings(settings, unused, "basis_seismograms()")["interpolation"]
+    interpolation = _settings(settings, _BASIS)["interpolation"]
     if isinstance(location, Source):
         src = location
     elif isinstance(location, tuple):

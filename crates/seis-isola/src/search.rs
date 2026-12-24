@@ -2,7 +2,7 @@
 //! CNSINV and FIXINV). Each trial source is reduced to per-station blocks
 //! (Gram matrices and cross-correlations of its elementary seismograms
 //! with the data), from which every time shift, station weighting
-//! (bootstrap, jackknife) and mode is solved without the seismograms.
+//! (bootstrap) and mode is solved without the seismograms.
 
 use ndarray::{ArrayView4, Axis};
 use seis_waveform::butterworth::Filter;
@@ -559,6 +559,9 @@ pub fn cell(ev: &Event<'_>, sums: &Sums, t: usize, scoring: Scoring) -> (Cell, O
             let free = solve(&l, 5, b);
             let con = constrain(&free, fit_gram);
             constrained = con.accepted;
+            if !constrained && !ev.legacy {
+                return (Cell::NONE, None);
+            }
             let da: [f64; 6] = std::array::from_fn(|i| con.a[i] - free[i]);
             let kept = form(fit_gram, &free, &free, 5) - form(fit_gram, &da, &da, 5);
             (con.a, (kept.max(0.0) / fit_dd).sqrt())
@@ -1104,11 +1107,22 @@ mod tests {
         }
         // the double couple and the fixed mechanism in the same metric:
         // correlation^2 = 1 - whitened misfit / whitened power
+        let mut refused = 0;
         for mode in [Mode::DoubleCouple, Mode::Fixed] {
             let ev = event(mode, false);
             let sums = Sums::new(&ev, &Blocks::new(&ev, &w), None);
             for (t, &tau) in shifts.iter().enumerate() {
                 let (got, _) = cell(&ev, &sums, t, SCORE);
+                if mode == Mode::DoubleCouple {
+                    // no solution where no double couple keeps half of the fit
+                    let (ata, atb) = dense_normal(&ev, &w, tau, true);
+                    let free = solve(&cholesky(&ata, 5).unwrap(), 5, &atb);
+                    assert_eq!(got.valid(), constrain(&free, &ata).accepted, "{tau}");
+                    if !got.valid() {
+                        refused += 1;
+                        continue;
+                    }
+                }
                 let (_, misfit) = dense_fit(&ev, &w, tau, Some(&got.a));
                 let power: f64 = ev.dcd.iter().sum();
                 assert_abs_diff_eq!(
@@ -1118,6 +1132,7 @@ mod tests {
                 );
             }
         }
+        assert_eq!(refused, 1);
         // and solved in it: the fixed mechanism's moment is the vertex of
         // the whitened misfit's parabola (none if negative), the double
         // couple a stationary point of the whitened misfit over strike,

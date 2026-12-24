@@ -27,6 +27,7 @@ from seis._seis import hypodd as _hypodd
 from shared import Unreadable, as_kind, make_synthetic, station_table
 
 import seis.locate.hypodd as hypodd
+from seis import examples
 from seis.core import to_catalog
 from seis.core._relative import DT_COLUMNS
 from seis.core._relative import catalog_differential_times as core_dt
@@ -1469,7 +1470,7 @@ def test_cutoffs_not_partners_when_partners_remain():
     )
     status = [_hypodd.EVENT_STATUS[int(s)] for s in r["events"]["status"]]
     assert status == [
-        "the schedule removed all its differential times",
+        "fewer than 4 differential times remain",
         "relocated above the surface",
         "relocated",
         "relocated",
@@ -1564,3 +1565,70 @@ def test_relocated_origins_carry_the_arrivals(dataset):
     carried = tables.arrivals[tables.arrivals["origin_id"].isin(new["resource_id"])]
     assert len(carried) == len(T.to_tables(located).arrivals)
     assert carried["takeoff_angle"].isna().all() and carried["distance"].notna().all()
+
+
+def test_an_event_that_runs_off_is_left_out():
+    """Two stations 10 m apart whose times contradict each other by 0.5 s move
+    the first event thousands of kilometres; the others are relocated."""
+    ex = examples.load()
+    first, others = ex.truth["event_id"].iloc[0], len(ex.truth) - 1
+    stations = channel_table(ex.inventory)
+    twin = stations[stations["station"] == stations["station"].iloc[0]]
+    twin = twin.assign(station="TWIN", latitude=twin["latitude"] + 10 / 111e3)
+    times = ex.differential_times
+    its = (times[["event_id_1", "event_id_2"]] == first).any(axis=1)
+    at = (times["station"] == stations["station"].iloc[0]) & (times["phase"] == "P")
+    one = times[its & at].iloc[:1]
+    with pytest.warns(LocationFailedWarning, match="beyond the range of the local"):
+        out = hypodd.relocate(
+            ex.catalog,
+            pd.concat([stations, twin], ignore_index=True),
+            ex.model,
+            differential_times=pd.concat(
+                [times[~its], one, one.assign(station="TWIN", dt=one["dt"] + 0.5)],
+                ignore_index=True,
+            ),
+            solver="lsqr",
+            schedule=hypodd.SCHEDULE.assign(damping=1e-6, max_residual_ct=np.inf),
+            min_obs=1,
+        )
+    moved = out.origins.query("preferred")["method_id"].str.endswith("/hypodd")
+    assert moved.sum() == others
+
+
+@pytest.mark.parametrize(
+    ("n", "weight", "relocated"), [(3, 0.5, False), (4, 0.5, True), (5, 0.0, False)]
+)
+def test_an_event_needs_four_times(n, weight, relocated):
+    """As many as its place and time have unknowns. One is of S: with a weight
+    of 0 for S it holds nothing."""
+    ex = examples.load()
+    first, times = ex.truth["event_id"].iloc[0], ex.differential_times
+    its = (times[["event_id_1", "event_id_2"]] == first).any(axis=1)
+    p, s = (times[its & (times["phase"] == phase)] for phase in "PS")
+    p = p.iloc[:: len(ex.truth)][: 3 if weight == 0 else n - 1]
+    few = pd.concat([p, s.iloc[: n - len(p)]])
+    assert len(few) == n
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        out = hypodd.relocate(
+            ex.catalog,
+            ex.inventory,
+            ex.model,
+            differential_times=pd.concat([times[~its], few], ignore_index=True),
+            solver="lsqr",
+            schedule=hypodd.SCHEDULE.assign(weight_ct_s=weight),
+            min_obs=1,
+        )
+    origins = out.origins.query("preferred").set_index("event_id")
+    assert origins["method_id"][first].endswith("/hypodd") == relocated
+    assert (len(record) == 0) == relocated
+    if relocated:
+        return
+    message = str(record[0].message)
+    assert "fewer than 4 differential times remain" in message
+    # the others' own shift, without that of the event that left
+    start = ex.catalog.origins.set_index("event_id")["depth"]
+    moved = (origins["depth"] - start).drop(first).mean()
+    said = float(re.search(r"moved (\d+) m along", message)[1])
+    assert said >= abs(moved) - 1

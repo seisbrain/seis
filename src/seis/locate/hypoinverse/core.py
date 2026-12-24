@@ -37,7 +37,7 @@ _OPTIONS = (
     "trial_depths",
     "fix_depth",
     "min_picks",
-    "reading_error",
+    "pick_uncertainty",
     "full_weight_distance",
 )
 
@@ -123,7 +123,7 @@ def locate(
     trial_depths: float | Sequence[float] | None = None,
     fix_depth: bool = False,
     min_picks: int = 4,
-    reading_error: float = 0.1,
+    pick_uncertainty: float = 0.1,
     full_weight_distance: float = 50000.0,
     settings: Mapping | None = None,
 ):
@@ -174,7 +174,7 @@ def locate(
     min_picks : int, default 4
         Fewest picks that locate an event, 4 or more. Those count that keep a
         weight above 0.1, where the mean weight of the picks is 1.
-    reading_error : float, default 0.1
+    pick_uncertainty : float, default 0.1
         Error of the picks (s), from which the uncertainties are computed. The
         uncertainties of the picks themselves only weight them.
     full_weight_distance : float, default 50000.0

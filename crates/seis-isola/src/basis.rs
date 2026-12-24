@@ -89,36 +89,6 @@ pub fn determinant_gradient(a: &[f64; 6]) -> [f64; 6] {
     ]
 }
 
-/// The coefficient covariance `c` (6 x 6, row major) as the covariance
-/// of the tensor in QuakeML's order.
-#[must_use]
-pub fn tensor_covariance(c: &[f64; 36]) -> [f64; 36] {
-    // M = T a with T the matrix of `tensor`
-    let mut t = [[0.0; 6]; 6];
-    for (k, row) in t.iter_mut().enumerate() {
-        let mut e = [0.0; 6];
-        e[k] = 1.0;
-        let col = tensor(&e);
-        for (j, v) in row.iter_mut().enumerate() {
-            *v = col[j];
-        }
-    }
-    // t[k][j] = T[j][k]
-    let mut out = [0.0; 36];
-    for i in 0..6 {
-        for j in 0..6 {
-            let mut s = 0.0;
-            for k in 0..6 {
-                for l in 0..6 {
-                    s += t[k][i] * c[k * 6 + l] * t[l][j];
-                }
-            }
-            out[i * 6 + j] = s;
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,25 +140,6 @@ mod tests {
         let dc = double_couple(33.0, 61.0, -20.0, 2.0);
         assert_abs_diff_eq!(determinant(&dc), 0.0, epsilon = 1e-12);
         assert_eq!(dc[5], 0.0);
-    }
-
-    #[test]
-    fn covariance_maps_like_tensors() {
-        // a rank-one covariance v v^T maps to (T v)(T v)^T
-        let v = [1.0, 2.0, -1.0, 0.5, 0.25, -3.0];
-        let mut c = [0.0; 36];
-        for i in 0..6 {
-            for j in 0..6 {
-                c[i * 6 + j] = v[i] * v[j];
-            }
-        }
-        let tv = tensor(&v);
-        let out = tensor_covariance(&c);
-        for i in 0..6 {
-            for j in 0..6 {
-                assert_abs_diff_eq!(out[i * 6 + j], tv[i] * tv[j], epsilon = 1e-12);
-            }
-        }
     }
 
     proptest! {

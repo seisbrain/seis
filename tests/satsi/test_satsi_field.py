@@ -4,7 +4,6 @@ uncertainties against known stresses, and its binding."""
 from __future__ import annotations
 
 import os
-import warnings
 
 import numpy as np
 import pandas as pd
@@ -20,6 +19,7 @@ from satsi_helpers import (
     tables,
     turned,
 )
+from satsi_helpers import stress as stress_of
 from seis._seis import satsi as _satsi
 from shared import run_fuzz, run_with_threads
 
@@ -92,7 +92,7 @@ def test_groups_of_ones_own():
     assert chosen["group"].tolist() == given.tolist()
     for g, row in stress.iterrows():
         *mine, _ = (x[group == g] for x in (*planes, group))
-        want = satsi.stress_tensor_arrays(*mine, n_bootstrap=0)
+        want = stress_of(*mine, n_bootstrap=0)
         for name in ("s1_azimuth", "s3_plunge", "phi", "misfit_angle"):
             assert row[name] == want[name]
         np.testing.assert_array_equal(row[VALUES[1:7]].to_numpy(float), want["tensor"])
@@ -261,7 +261,7 @@ def test_a_grid_is_groups_with_its_neighbours():
 @pytest.mark.parametrize("turn", [0.0, 20.0])
 def test_a_change_with_time(turn):
     """SHmax turns everywhere at a time between two periods of 100 mechanisms:
-    the change and its uncertainty, with and without ties across the time."""
+    the change and its uncertainty."""
     rng = np.random.default_rng(4)
     axes = turned(directions([0.0, 0.0, 90.0], [0.0, 90.0, 0.0]), 20.0)
     periods = [mechanisms(rng, turned(axes, a), 0.5, 100)[:3] for a in (0.0, turn)]
@@ -288,8 +288,6 @@ def test_a_change_with_time(turn):
         change, uncertainty = changes(**kwargs)
         assert (np.abs(change - turn) <= uncertainty).mean() >= 0.95
         assert (np.abs(change) > uncertainty).mean() == (turn > 0)
-    if turn:
-        assert changes(**grid, damp_time=True)[0].median() < 0.7 * turn
 
 
 def test_events_that_are_left_out():
@@ -326,15 +324,17 @@ def test_groups_without_a_stress():
     """Two mechanisms determine none alone, but do beside a neighbour."""
     _, planes, group = field([40, 2, 2], 0)
     given = np.array(["many", "beside", "alone"], dtype=object)[group]
-    with pytest.warns(PoorFitWarning, match="1 group.*no stress: alone$"):
-        stress, chosen, _ = satsi.stress_field(
-            tables(*planes), groups=labels(given), neighbors=[("many", "beside")]
-        )
+    stress, chosen, _ = satsi.stress_field(
+        tables(*planes), groups=labels(given), neighbors=[("many", "beside")]
+    )
     values = stress[VALUES[1:-2]].isna()
     assert values.all(axis=1).tolist() == [False, False, True]
     assert values.any(axis=1).tolist() == [False, False, True]
     assert chosen["misfit_angle"].isna().tolist() == [False] * 42 + [True] * 2
     assert cones(stress)[1, 0] > cones(stress)[0, 0]
+    _, planes, group = field([2, 2], 0)
+    with pytest.warns(PoorFitWarning, match="2 group.*no stress, and none with one: "):
+        satsi.stress_field(tables(*planes), groups=labels(group))
 
 
 def test_too_many_mechanisms_on_one_plane():
@@ -362,9 +362,8 @@ def test_too_many_mechanisms_on_one_plane():
 
 
 def test_mechanisms_that_are_alike():
-    """One orientation of the faults in one of three groups. Alone, its small
-    cones miss the truth, and a warning says so. Beside groups with varied
-    faults, the cones are wide in that group, and hold."""
+    """One orientation of the faults in one of three groups. Beside groups with
+    varied faults, the cones are wide in that group, and hold."""
     held, wider = [], []
     options = dict(n_bootstrap=200)
     for seed in range(30):
@@ -372,14 +371,9 @@ def test_mechanisms_that_are_alike():
         truth, planes, group = field(
             [40] * 3, 15, seed=seed, normals={1: normal / np.linalg.norm(normal)}
         )
-        given = dict(groups=labels(group), **options)
-        with pytest.warns(PoorFitWarning, match="too alike.*uncertainties: 1$"):
-            satsi.stress_field(tables(*planes), **given)
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            stress, _, _ = satsi.stress_field(
-                tables(*planes), **given, neighbors=chain(3)
-            )
+        stress, _, _ = satsi.stress_field(
+            tables(*planes), groups=labels(group), neighbors=chain(3), **options
+        )
         held.append(apart(axes_of(stress), truth) <= cones(stress))
         wider.append(cones(stress)[1] / cones(stress)[[0, 2]].mean(axis=0))
     assert np.mean(held, axis=0)[1].min() >= 0.9
@@ -399,11 +393,15 @@ def test_mechanisms_that_are_alike():
         (dict(depth_breaks=[np.nan]), "depth_breaks: must be increasing"),
         (dict(depth_breaks=5.0), "depth_breaks: must be increasing"),
         (dict(time_breaks=["2024-01-02", "2024-01-01"]), "time_breaks: must be"),
-        (dict(horizontal_spacing=1e3, damp_time=True), "damp_time: must be False"),
+        (dict(groups=labels([1, 1, 2]), damping=1.0), "damping: has no effect"),
+        (dict(time_breaks=["2024-01-02"], damping=1.0), "damping: has no effect"),
         (dict(groups={"event/9": 1}), "no event with a focal mechanism has a label"),
         (dict(groups=pd.Series([1, 2], index=["a", "a"])), "more than once"),
         (dict(groups=labels([1, 1, 2]), neighbors=[(1, 2, 3)]), "pairs of labels"),
         (dict(groups=labels([1, 1, 2]), neighbors=[("1", "2")]), "no label is one"),
+        (dict(groups=labels([1, 1, 2]), neighbors=[(1, "2")]), "'2' is no label in"),
+        (dict(groups=labels([1, 1, 2]), neighbors=[], damping=2.0), "damping: has no"),
+        (dict(horizontal_spacing=1e7, damping=2.0), "damping: has no effect"),
         (dict(groups=labels([1, 1, 2]), neighbors=[(1, 1)]), "two different groups"),
         (dict(depth_breaks=[], damping=-1.0), "damping"),
         (dict(depth_breaks=[], confidence_level=0.0), "confidence_level"),
@@ -414,6 +412,19 @@ def test_bad_parameters(kwargs, match):
     catalog = located(planes, latitude=[0.0, 0.1, 0.2], longitude=[0.0, 0.2, 0.1])
     with pytest.raises(ValueError, match=match):
         satsi.stress_field(catalog, **kwargs)
+
+
+def test_a_neighbour_that_lost_its_mechanisms():
+    """A label of ``groups`` whose events have no mechanism is no wrong one."""
+    _, planes, _ = field([3, 3], 0)
+    catalog = tables(*planes)
+    given = labels([1, 1, 1, 2, 2, 2])
+    given["event/other"] = 3
+    pairs = [(1, 2), (2, 3)]
+    stress, _, _ = satsi.stress_field(
+        catalog, groups=given, neighbors=pairs, n_bootstrap=0
+    )
+    assert stress["group"].tolist() == [1, 2]
 
 
 def test_an_event_needs_an_origin():
@@ -455,9 +466,11 @@ def build(d: FieldDraws):
     n, n_groups = d.integer(0, 12), d.integer(0, 5)
     planes = [d.column(n, -360, 360), d.column(n, 0, 90), d.column(n, -180, 180)]
     pairs = d.groups((d.integer(0, 4), 2), n_groups)
-    damping = d.choice([None, 0.0, 5e-324, 1e-3, 1.0, 1e6, 1.7e308])
+    # (an error where no two groups are connected)
+    values = [0.0, 5e-324, 1e-3, 1.0, 1e6, 1.7e308]
+    damping = d.choice(values) if len(pairs) and d.integer(0, 1) else None
     given = [*planes, d.groups((n,), n_groups), n_groups, pairs, damping]
-    return given, dict(n_bootstrap=d.integer(0, 8), max_iterations=d.integer(0, 3))
+    return given, dict(n_bootstrap=d.integer(0, 8), choose_planes=d.integer(0, 1) == 1)
 
 
 def check(case):
@@ -465,7 +478,6 @@ def check(case):
     out = _satsi.stress_field(*given, **kwargs)
     stress = pd.DataFrame(out["stress"])
     assert stress["group"].tolist() == sorted(set(given[3].tolist()))
-    assert len(out["shared_condition_number"]) == len(stress)
     found = stress["phi"].notna()
     assert (stress.loc[found, "phi"].between(0, 1)).all()
     assert np.isfinite(stress.loc[found, "tensor_rr"]).all()
@@ -485,7 +497,7 @@ SCRIPT = """
 import pickle, sys
 from seis._seis import satsi
 from test_satsi_field import arrays
-out = satsi.stress_field(*arrays((30, 0, 10, 25)), max_iterations=4, seed=3)
+out = satsi.stress_field(*arrays((30, 0, 10, 25)), choose_planes=True, seed=3)
 sys.stdout.buffer.write(pickle.dumps(out))
 """
 

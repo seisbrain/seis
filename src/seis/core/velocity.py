@@ -380,25 +380,25 @@ def _check_density(density: np.ndarray, name: str = "density") -> None:
 
 def check_layered_model(model) -> pd.DataFrame:
     """
-    A 1D model, checked: a table with the columns ``depth``, ``vp`` and ``vs``,
-    optionally ``density``, ``qp`` and ``qs``, at least one layer, finite
-    values (``qp`` and ``qs`` may be ``inf``), strictly increasing depths,
-    positive properties, ``vs`` below ``vp``, and somewhere a ``vp`` of 50 m/s
-    or more (less is a model in km/s) and a ``density`` of 50 kg/m³ or more
-    (less is one in g/cm³). Depths in km cannot be told from thin layers and are
-    not refused.
+    A 1D model, checked: a table with the columns ``depth`` (or ``top``),
+    ``vp`` and ``vs``, optionally ``density``, ``qp`` and ``qs``, at least one
+    layer, finite values (``qp`` and ``qs`` may be ``inf``), strictly increasing
+    depths, positive properties, ``vs`` below ``vp``, and somewhere a ``vp`` of
+    50 m/s or more (less is a model in km/s) and a ``density`` of 50 kg/m³ or
+    more (less is one in g/cm³). Depths in km cannot be told from thin layers
+    and are not refused.
 
     The result is a new table of these columns, float64 and in this order, with
     rows numbered from 0 and ``attrs["name"]`` (``"seis"`` if ``model`` has no
     name). ``TypeError`` for anything but a table, ``ValueError`` for another
     fault.
     """
-    model = _layers(model)
+    model = _with_depth(_layers(model))
     names = [c for c in (*_LAYER_COLUMNS, *_OPTIONAL_LAYER_COLUMNS) if c in model]
     if not set(_LAYER_COLUMNS) <= set(names):
         raise ValueError(
-            "a 1D velocity model has the columns depth, vp and vs, and may have "
-            f"density, qp and qs; this table has {list(model.columns)}"
+            "a 1D velocity model has the columns depth (or top), vp and vs, and may "
+            f"have density, qp and qs; this table has {list(model.columns)}"
         )
     if not len(model):
         raise ValueError("a 1D velocity model needs at least one layer")
@@ -747,6 +747,7 @@ def _with_depth(layers: pd.DataFrame) -> pd.DataFrame:
 def _with_vs(layers: pd.DataFrame, vp_vs_ratio: float | None) -> pd.DataFrame:
     """A table of layers with its S velocities: ``vp`` over ``vp_vs_ratio`` where
     it has no ``vs``; ``ValueError`` for neither and for both."""
+    layers = _with_depth(layers)
     require_columns(layers, ("depth", "vp"), "velocity_model")
     if "vs" in layers:
         if vp_vs_ratio is not None:

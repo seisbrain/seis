@@ -391,7 +391,7 @@ def _settings() -> dict:
 
 def test_settings():
     c = _settings()
-    assert c["reading_error"] == 0.1 and c["dxfix"] == 7000.0
+    assert c["pick_uncertainty"] == 0.1 and c["dxfix"] == 7000.0
     assert c["dquit"] == 40.0 and c["d2far"] == 250000.0
     assert c["full_weight_distance"] == 50000.0
     assert "legacy" not in _hyp.DEFAULTS
@@ -1112,7 +1112,7 @@ def pick_sets(d: Draws):
                     {"ljunk": True},
                     {"min_picks": 20},
                     {"trial_depths": [0.0, 10000.0, 30000.0]},
-                    {"reading_error": -1.0},
+                    {"pick_uncertainty": -1.0},
                 ]
             )
         )

@@ -36,6 +36,7 @@ struct Setup {
     weights: Array2<f64>,
     fmin: Array1<f64>,
     fmax: Array1<f64>,
+    distance: Array1<f64>,
     noise: Array3<f64>,
 }
 
@@ -49,6 +50,7 @@ impl Setup {
             weights,
             fmin: Array1::from_vec(vec![0.02, 0.0, 0.03, 0.02]),
             fmax: Array1::from_vec(vec![0.4, 0.5, 0.35, f64::INFINITY]),
+            distance: Array1::from_vec(vec![1.0, 9.0, 3.0, 2.0]),
             noise: Array3::from_shape_fn((NS, 3, 200), |(s, c, t)| {
                 ((t * 11 + s * 3 + c * 7) as f64 * 0.61).sin() * 0.05
             }),
@@ -61,7 +63,7 @@ impl Setup {
             weights: self.weights.view(),
             freq_min: self.fmin.view(),
             freq_max: self.fmax.view(),
-            distance: None,
+            distance: self.distance.view(),
             noise: Some(self.noise.view()),
             sampling_rate: SR,
         }
@@ -71,12 +73,9 @@ impl Setup {
 fn params() -> Params {
     Params {
         mode: Mode::Full,
-        time_shift_min: 0.0,
-        time_shift_max: 2.0,
+        time_shift: [0.0, 2.0],
         n_samples: 200,
         n_bootstrap: 5,
-        n_best: 2,
-        jackknife: true,
         seed: 11,
         ..Params::default()
     }
@@ -87,14 +86,11 @@ const TRUTH: [f64; 6] = [0.4, -0.7, 0.3, 0.9, -0.2, 0.5];
 #[test]
 fn recovers_the_truth() {
     let g = elements(5);
-    let setup = Setup::new(records(&g, 3, TRUTH, 6, 0.0));
     for mode in [Mode::Full, Mode::Deviatoric] {
-        let mut truth = TRUTH;
-        if mode == Mode::Deviatoric {
-            // remove the isotropic part
-            let iso = (truth[0] + truth[1] + truth[2]) / 3.0;
+        let mut truth = TRUTH; // (its trace is 0)
+        if mode == Mode::Full {
             for v in &mut truth[..3] {
-                *v -= iso;
+                *v += 0.5;
             }
         }
         let setup = Setup::new(records(&g, 3, truth, 6, 0.0));
@@ -106,28 +102,23 @@ fn recovers_the_truth() {
             assert_abs_diff_eq!(out.tensor[[3, out.best_shift, k]], truth[k], epsilon = 1e-6);
         }
         assert!(out.variance_reduction[[3, out.best_shift]] > 1.0 - 1e-9);
-        assert_abs_diff_eq!(out.variance_reduction_cd, 1.0, epsilon = 1e-9);
-        assert_eq!(out.point_shift[3], out.best_shift);
         assert!(out.condition_number[[3, out.best_shift]] >= 1.0);
         // the synthetic is the processed data
         for (x, y) in out.synthetic.iter().zip(out.data.iter()) {
             assert_abs_diff_eq!(x, y, epsilon = 1e-9);
         }
-        assert!(out.station_variance_reduction[[3, 1]] > 0.999);
         assert_eq!(out.samples.tensor.len(), 200);
-        assert_eq!(out.bootstrap.tensor.len(), 10);
-        assert_eq!(out.jackknife.replicate, vec![0, 1, 2, 3]);
-        for m in &out.jackknife.tensor {
+        // every replicate finds the truth
+        assert_eq!(out.bootstrap.point, vec![3; 5]);
+        assert_eq!(out.bootstrap.shift, vec![out.best_shift; 5]);
+        for m in &out.bootstrap.tensor {
             for k in 0..6 {
                 assert_abs_diff_eq!(m[k], truth[k], epsilon = 1e-5);
             }
         }
         let total: f64 = out.probability.iter().sum();
         assert_abs_diff_eq!(total, 1.0, epsilon = 1e-9);
-        assert!(out.model_covariance.iter().all(|v| v.is_finite()));
-        assert_eq!(out.passes, 1);
     }
-    let _ = setup;
 }
 
 #[test]
@@ -172,7 +163,7 @@ fn double_couple_and_fixed() {
     for mode in [Mode::DoubleCouple, Mode::Fixed] {
         let p = Params {
             mode,
-            mechanism: vec![120.0, 40.0, -70.0],
+            mechanism: (mode == Mode::Fixed).then_some([120.0, 40.0, -70.0]),
             ..params()
         };
         let out = run(&setup.inputs(), &mut Arrays(g.view()), &p).unwrap();
@@ -182,7 +173,6 @@ fn double_couple_and_fixed() {
         }
         assert!(out.samples.tensor.is_empty());
         assert!(out.probability.iter().all(|v| v.is_nan()));
-        assert!(out.model_covariance.iter().all(|v| v.is_nan()));
         assert_eq!(
             out.constrained[[1, out.best_shift]],
             mode == Mode::DoubleCouple
@@ -213,9 +203,6 @@ fn covariances() {
         for k in 0..6 {
             assert_abs_diff_eq!(out.tensor[[2, 5, k]], TRUTH[k], epsilon = 0.05);
         }
-        assert!(out.data_variance.is_nan());
-        assert_eq!(out.passes, if kind == Kind::Noise { 1 } else { 3 });
-        assert!(out.variance_reduction_cd < 1.0);
         assert_eq!(out.samples.tensor.len(), 200);
     }
 }
@@ -271,38 +258,28 @@ fn chunks_and_threads_change_nothing() {
 fn data_variance() {
     let g = elements(2);
     let setup = Setup::new(records(&g, 0, TRUTH, 3, 0.05));
-    let base = run(&setup.inputs(), &mut Arrays(g.view()), &params()).unwrap();
-    // the weakest used station by default; the farthest with distances
-    let peaks: Vec<f64> = (0..NS)
-        .map(|s| {
-            (0..3)
-                .filter(|&c| setup.weights[[s, c]] > 0.0)
-                .flat_map(|c| base.data.slice(s![s, c, ..]).to_vec())
-                .fold(0.0f64, |m, v| m.max(v.abs()))
-        })
-        .collect();
-    let weakest = peaks.iter().fold(f64::INFINITY, |m, v| m.min(*v));
-    assert_abs_diff_eq!(base.data_variance, weakest * weakest, epsilon = 1e-15);
-    let dist = Array1::from_vec(vec![1.0, 9.0, 3.0, 2.0]);
-    let inp = Inputs {
-        distance: Some(dist.view()),
-        ..setup.inputs()
-    };
-    let far = run(&inp, &mut Arrays(g.view()), &params()).unwrap();
-    assert_abs_diff_eq!(far.data_variance, peaks[1] * peaks[1], epsilon = 1e-15);
-    let given = run(
-        &setup.inputs(),
-        &mut Arrays(g.view()),
-        &Params {
-            data_variance: Some(1e6),
+    let of = |data_variance| {
+        let p = Params {
+            data_variance,
+            n_samples: 20_000,
             ..params()
-        },
-    )
-    .unwrap();
-    assert_eq!(given.data_variance, 1e6);
-    // the posterior narrows with the variance
-    let spread = |o: &seis_isola::Output| o.model_covariance[[0, 0]];
-    assert!(spread(&given) > spread(&base));
+        };
+        run(&setup.inputs(), &mut Arrays(g.view()), &p).unwrap()
+    };
+    // that of the farthest used station by default
+    let base = of(None);
+    let peak = (0..3)
+        .filter(|&c| setup.weights[[1, c]] > 0.0)
+        .flat_map(|c| base.data.slice(s![1, c, ..]).to_vec())
+        .fold(0.0f64, |m, v| m.max(v.abs()));
+    assert_eq!(format!("{base:?}"), format!("{:?}", of(Some(peak * peak))));
+    // the posterior widens with the variance
+    let spread = |o: &seis_isola::Output| {
+        let at: Vec<f64> = o.samples.tensor.iter().map(|m| m[0]).collect();
+        let mean = at.iter().sum::<f64>() / at.len() as f64;
+        at.iter().map(|v| (v - mean).powi(2)).sum::<f64>()
+    };
+    assert!(spread(&of(Some(1e6))) > spread(&base));
 }
 
 fn invalid(inp: &Inputs<'_>, g: &Array5<f64>, p: &Params) -> String {
@@ -409,7 +386,7 @@ fn rejects_bad_inputs() {
     assert!(
         invalid(
             &Inputs {
-                distance: Some(d.view()),
+                distance: d.view(),
                 ..inp
             },
             &g,
@@ -452,7 +429,22 @@ fn rejects_bad_inputs() {
             mode: Mode::Fixed,
             ..params()
         })
-        .contains("mechanism")
+        .contains("needs this setting")
+    );
+    assert!(
+        bad(Params {
+            mode: Mode::Fixed,
+            mechanism: Some([0.0, f64::NAN, 0.0]),
+            ..params()
+        })
+        .contains("needs this setting")
+    );
+    assert!(
+        bad(Params {
+            mechanism: Some([0.0, 90.0, 0.0]),
+            ..params()
+        })
+        .contains("no effect")
     );
     assert!(
         bad(Params {
@@ -483,27 +475,15 @@ fn rejects_bad_inputs() {
         })
         .contains("covariance_iterations")
     );
-    assert!(
-        bad(Params {
-            n_best: 0,
-            ..params()
-        })
-        .contains("n_best")
-    );
-    assert!(
-        bad(Params {
-            time_shift_max: -1.0,
-            ..params()
-        })
-        .contains("ordered")
-    );
-    assert!(
-        bad(Params {
-            time_shift_min: f64::NAN,
-            ..params()
-        })
-        .contains("ordered")
-    );
+    for time_shift in [[0.0, -1.0], [f64::NAN, 2.0], [0.0, f64::INFINITY]] {
+        assert!(
+            bad(Params {
+                time_shift,
+                ..params()
+            })
+            .contains("in order")
+        );
+    }
     assert!(
         bad(Params {
             time_shift_step: Some(0.0),
@@ -513,7 +493,7 @@ fn rejects_bad_inputs() {
     );
     assert!(
         bad(Params {
-            time_shift_max: 1e6,
+            time_shift: [0.0, 1e6],
             ..params()
         })
         .contains("shorter")
@@ -531,23 +511,15 @@ fn rejects_bad_inputs() {
 fn limits() {
     let g = elements(1);
     let setup = Setup::new(records(&g, 0, TRUTH, 3, 0.0));
-    let too_large = |p: Params| {
-        matches!(
-            run(&setup.inputs(), &mut Arrays(g.view()), &p),
-            Err(IsolaError::TooLarge(_))
-        )
-    };
-    let step = Params {
-        time_shift_min: -50.0,
-        time_shift_max: 50.0,
+    // replicates times trial sources, before any is computed
+    let p = Params {
+        n_bootstrap: 100_000,
         ..params()
     };
-    assert!(run(&setup.inputs(), &mut Arrays(g.view()), &step).is_ok());
-    assert!(too_large(Params {
-        n_bootstrap: 100_000,
-        n_best: 300,
-        ..step
-    }));
+    assert!(matches!(
+        run(&setup.inputs(), &mut Many, &p),
+        Err(IsolaError::TooLarge(_))
+    ));
     assert!(
         run(
             &setup.inputs(),
@@ -559,6 +531,26 @@ fn limits() {
         )
         .is_err()
     );
+}
+
+/// More trial sources than anybody computes.
+struct Many;
+
+impl Elementary for Many {
+    fn n_points(&self) -> usize {
+        1_000_000
+    }
+    fn chunk_points(&self) -> usize {
+        1
+    }
+    fn chunk(
+        &mut self,
+        _start: usize,
+        _stop: usize,
+        _f: &mut (dyn FnMut(ArrayView5<'_, f64>) -> Result<()> + Send),
+    ) -> Result<()> {
+        unreachable!()
+    }
 }
 
 /// Delivers the wrong number of trial sources.
@@ -602,10 +594,8 @@ fn nearly_empty_windows_have_no_solution() {
     let g = elements(2);
     let setup = Setup::new(records(&g, 1, TRUTH, 4, 0.01));
     let p = Params {
-        time_shift_min: -((N - 2) as f64) / SR,
-        time_shift_max: (N - 1) as f64 / SR,
+        time_shift: [-((N - 2) as f64) / SR, (N - 1) as f64 / SR],
         n_bootstrap: 0,
-        jackknife: false,
         ..params()
     };
     let out = run(&setup.inputs(), &mut Arrays(g.view()), &p).unwrap();

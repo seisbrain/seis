@@ -1,18 +1,12 @@
 """
 ISOLA's own files: the station table (``allstat.dat``), the inversion
-settings (``inpinv.dat``), records (``<station>raw.dat``), elementary
-seismograms (``elemse<nn>.dat``), the crustal model (``crustal.dat``)
-and ISOLA's results (``inv1.dat``, ``inv3.dat``, ``corr<nn>.dat``).
+settings (``inpinv.dat``), records (``<station>raw.dat``), the crustal model
+(``crustal.dat``) and ISOLA's results (``inv1.dat``, ``inv3.dat``, ``corr<nn>.dat``).
 Readers return the files as written, in seis's units (m, m/s, kg/m³,
 s, Hz) and QuakeML's moment-tensor order; writers take them.
 
-The elementary seismograms of an ISOLA file are those of its six basis
-tensors (Kikuchi & Kanamori, 1991), which `read_elemse()` returns;
-`read_elemse_inputs()` returns those of the unit elements ``Mrr, Mtt,
-Mpp, Mrt, Mrp, Mtp`` that `seis.source.isola.moment_tensors_arrays()`
-takes, and `write_elemse()` converts them back. Records and elementary
-seismograms hold the components north, east and vertical (up), in this
-order (ISOLA's NS, EW, Z).
+Records hold the components north, east and vertical (up), in this order
+(ISOLA's NS, EW, Z).
 """
 
 from __future__ import annotations
@@ -23,7 +17,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from seis.io._source import open_source, source_text, write_bytes, write_text
+from seis.io._source import source_text, write_text
 
 MODES = {1: "full", 2: "deviatoric", 3: "double_couple", 4: "fixed"}
 """ISOLA's inversion modes (``inpinv.dat``) and seis's names."""
@@ -72,32 +66,6 @@ CORR_COLUMNS = (
     "scalar_moment",
 )
 """The columns of `read_corr()`."""
-
-# Element seismograms (Mrr..Mtp) of the basis ones (e1..e6), and back:
-# G_rr = (e4 + e5 + e6)/3, G_tt = (-2 e4 + e5 + e6)/3,
-# G_pp = (e4 - 2 e5 + e6)/3, G_rt = e2, G_rp = e3, G_tp = -e1.
-_FROM_BASIS = np.array(
-    [
-        [0.0, 0.0, 0.0, 1 / 3, 1 / 3, 1 / 3],
-        [0.0, 0.0, 0.0, -2 / 3, 1 / 3, 1 / 3],
-        [0.0, 0.0, 0.0, 1 / 3, -2 / 3, 1 / 3],
-        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
-        [-1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    ]
-)
-# e1 = -G_tp, e2 = G_rt, e3 = G_rp, e4 = G_rr - G_tt, e5 = G_rr - G_pp,
-# e6 = G_rr + G_tt + G_pp.
-_TO_BASIS = np.array(
-    [
-        [0.0, 0.0, 0.0, 0.0, 0.0, -1.0],
-        [0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
-        [1.0, -1.0, 0.0, 0.0, 0.0, 0.0],
-        [1.0, 0.0, -1.0, 0.0, 0.0, 0.0],
-        [1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
-    ]
-)
 
 
 def _rows(table: pd.DataFrame) -> Iterable[Any]:
@@ -262,9 +230,8 @@ def write_inpinv(settings: dict, path) -> None:
         ``f4``, Hz; ISOLA reads the bands of ``allstat.dat``) and
         ``data_variance`` (m²). ISOLA searches the time shifts
         ``shift_first``, ``shift_first + shift_step`` and on up to
-        ``shift_last``, as `seis.source.isola.moment_tensors_arrays()`
-        with ``time_shift_min``, ``time_shift_step`` and
-        ``time_shift_max`` of these times ``dt``.
+        ``shift_last``, as `seis.source.isola.moment_tensors()` with these
+        times ``dt`` in ``time_shift`` and the setting ``time_shift_step``.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """
@@ -361,96 +328,6 @@ def write_raw(data, path, *, dt: float) -> None:
     _write_lines(
         path, [" ".join(f"{v:14.6e}" for v in row) for row in np.column_stack([t, d.T])]
     )
-
-
-def read_elemse(path, *, n_stations: int) -> np.ndarray:
-    """
-    Read an ISOLA file of elementary seismograms (``elemse<nn>.dat``) as
-    written.
-
-    Parameters
-    ----------
-    path : str, os.PathLike, bytes or file object
-        The file: a path, its contents, or a binary file object
-        (compressed or not); binary (stream) little-endian float32, per
-        station, per basis tensor and per sample the time and the NS, EW
-        and Z samples. The file is binary, so there is no ``text=``.
-    n_stations : int
-        Stations in the file (the lines of ``allstat.dat``).
-
-    Returns
-    -------
-    numpy.ndarray
-        Shape (station, 6, time, 4): per station and basis tensor
-        ``e1`` to ``e6`` (Kikuchi & Kanamori, 1991), per sample the time
-        (s) and the NS, EW and Z samples (m for 1 N·m).
-
-    Raises
-    ------
-    ValueError
-        If the file's size is not that of ``n_stations`` stations.
-    """
-    source = open_source(path)
-    data = source.data()
-    raw = np.frombuffer(data[: len(data) // 4 * 4], dtype="<f4")
-    per = int(n_stations) * 6 * 4
-    if n_stations < 1 or raw.size == 0 or len(data) % 4 or raw.size % per:
-        raise ValueError(
-            f"{source.name}: {len(data)} bytes are not the elementary "
-            f"seismograms of {n_stations} stations"
-        )
-    return raw.reshape(n_stations, 6, -1, 4).astype(np.float64)
-
-
-def read_elemse_inputs(path, *, n_stations: int) -> np.ndarray:
-    """
-    Read an ISOLA file of elementary seismograms (``elemse<nn>.dat``) as
-    the elementary seismograms of
-    `seis.source.isola.moment_tensors_arrays()`.
-
-    Parameters
-    ----------
-    path, n_stations : optional
-        As `read_elemse()`.
-
-    Returns
-    -------
-    numpy.ndarray
-        Shape (station, 3, 6, time): the seismograms of the unit elements
-        ``Mrr, Mtt, Mpp, Mrt, Mrp, Mtp`` (1 N·m each) at the components
-        NS, EW, Z.
-
-    Raises
-    ------
-    ValueError
-        As `read_elemse()`.
-    """
-    basis = read_elemse(path, n_stations=n_stations)[..., 1:]
-    # (station, basis, time, component) -> (station, component, element, time)
-    return np.einsum("ek,sktc->scet", _FROM_BASIS, basis)
-
-
-def write_elemse(elementary, path, *, dt: float) -> None:
-    """
-    Write an ISOLA file of elementary seismograms (``elemse<nn>.dat``).
-
-    Parameters
-    ----------
-    elementary : array_like of float
-        Shape (station, 3, 6, time), as `read_elemse_inputs()` returns.
-    path : str, os.PathLike or file object
-        The file: a path (written atomically) or a binary file object.
-    dt : float
-        The time step (s).
-    """
-    g = np.asarray(elementary, dtype=np.float64)
-    if g.ndim != 4 or g.shape[1:3] != (3, 6):
-        raise ValueError(
-            f"elementary must have shape (station, 3, 6, time), not {g.shape}"
-        )
-    basis = np.einsum("ke,scet->sktc", _TO_BASIS, g)
-    t = np.broadcast_to(np.arange(g.shape[3]) * dt, basis.shape[:3])[..., None]
-    write_bytes(path, np.concatenate([t, basis], axis=-1).astype("<f4").tobytes())
 
 
 def read_crustal(path=None, *, text: str | None = None) -> pd.DataFrame:
@@ -651,15 +528,12 @@ __all__ = [
     "read_allstat",
     "read_corr",
     "read_crustal",
-    "read_elemse",
-    "read_elemse_inputs",
     "read_inpinv",
     "read_inv1",
     "read_inv3",
     "read_raw",
     "write_allstat",
     "write_crustal",
-    "write_elemse",
     "write_inpinv",
     "write_raw",
 ]

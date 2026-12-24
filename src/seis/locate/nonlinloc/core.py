@@ -29,6 +29,7 @@ from seis.core import tables as T
 from seis.core._checks import not_negative, positive
 from seis.core._params import (
     Defaults,
+    check_given,
     check_settings,
     refuse_unused,
     takes_settings,
@@ -198,7 +199,7 @@ def _model_inputs(model, phases: list[str], projection):
 
 
 @cite("podvin1991")
-@takes_settings(SETTINGS)
+@takes_settings(_nll.GRID_DEFAULTS)
 def travel_time_grids(
     stations: StationsLike,
     velocity_model: pd.DataFrame | Spool | str | os.PathLike,
@@ -677,7 +678,7 @@ def _used_delays(delays: dict, known: set[str]) -> dict[tuple[str, str], float]:
 
 
 @cite("tarantola1982", "podvin1991")
-@takes_settings(SETTINGS)
+@takes_settings(_LOCATE_SETTINGS)
 def locate(
     catalog,
     stations: StationsLike,
@@ -776,7 +777,7 @@ def locate(
 
 
 @cite("tarantola1982", "podvin1991")
-@takes_settings(SETTINGS)
+@takes_settings(_LOCATE_SETTINGS)
 def location_samples(
     catalog,
     stations: StationsLike,
@@ -936,6 +937,14 @@ def _locate(
     # parameters first, so errors come before any work on the catalog
     given = locals()
     T.check_input(catalog)
+    names = (
+        "grid_spacing",
+        "margin",
+        "pick_uncertainty",
+        "model_uncertainty",
+        "min_picks",
+    )
+    check_given({name: given[name] for name in names})
     if (velocity_model is None) == (grids is None):
         raise ValueError("velocity_model: give one, or grids, and not both")
     settings = check_settings(settings, _LOCATE_SETTINGS)

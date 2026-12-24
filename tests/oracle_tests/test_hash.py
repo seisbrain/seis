@@ -17,14 +17,14 @@ from hash_helpers import (
     sp_ratios,
     true_origins,
 )
-from obspy.core.event import OriginUncertainty
 from shared import make_synthetic, requires_reference, rotation
 
+import seis.io as sio
 from seis.core import to_catalog
-from seis.core._params import Defaults
 from seis.source import double_couple_tensor
-from seis.source.hash import DEFAULTS, focal_mechanisms, focal_mechanisms_arrays
+from seis.source.hash import focal_mechanisms, legacy
 from seis.source.hash import io as hio
+from seis.source.hash.core import engine
 from seis.test.reference.hash import focal_mechanisms as reference
 
 pytestmark = requires_reference("hash_seis")
@@ -42,14 +42,7 @@ def dataset():
         depth_range=(4000.0, 18000.0),
         seed=11,
     )
-    ds = add_arrivals(true_origins(ds))
-    # Written to HASH's input (which does not use it).
-    ds.catalog = to_catalog(ds.catalog)
-    for event in ds.catalog:
-        event.preferred_origin().origin_uncertainty = OriginUncertainty(
-            horizontal_uncertainty=500.0
-        )
-    return ds
+    return add_arrivals(true_origins(ds))
 
 
 def summary(cat):
@@ -83,33 +76,18 @@ def run_both(ds, **kw):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         ref = summary(reference(ds.catalog, **kw))
-        new = summary(focal_mechanisms(ds.catalog, legacy_hash_v12=True, **kw))
+        new = summary(legacy.focal_mechanisms(ds.catalog, **kw))
     return ref, new
 
 
-def test_defaults_come_from_the_port(dataset, monkeypatch):
-    """The oracle's defaults are the port's: seis.source.hash.DEFAULTS."""
+def test_the_oracle_takes_the_options_of_the_port(dataset, monkeypatch):
+    """The oracle's options and settings have the port's names and defaults,
+    and reach hash_seis."""
     port = inspect.signature(focal_mechanisms).parameters
     ref = inspect.signature(reference).parameters
-    shared = set(port) & set(ref)
-    assert {"n_trials", "azimuth_uncertainty", "takeoff_uncertainty"} <= shared
-    assert all(ref[name].default == port[name].default for name in shared)
-    # Changed defaults reach hash_seis.
+    assert set(port) - set(ref) == {"seed"}
+    assert all(ref[name].default == port[name].default for name in set(port) - {"seed"})
     mod = importlib.import_module("seis.test.reference.hash.core")
-    changed = dict(
-        min_observations=7,
-        max_azimuthal_gap=80.0,
-        max_takeoff_gap=50.0,
-        grid_spacing=4.0,
-        n_trials=9,
-        bad_fraction=0.2,
-        max_station_distance=110000.0,
-        cutoff_angle=40.0,
-        min_multiple_probability=0.2,
-        sp_noise=0.4,
-        azimuth_uncertainty=3.0,
-    )
-    monkeypatch.setattr(mod, "DEFAULTS", Defaults({**DEFAULTS, **changed}))
     seen = {}
 
     def spy(inputs, *args, **kw):
@@ -126,16 +104,39 @@ def test_defaults_come_from_the_port(dataset, monkeypatch):
             arrival.takeoff_angle_errors.uncertainty = error and 3.0
     reference(cat)
     # max_station_distance in HASH's km
-    assert seen["control"] == "7 80 50 4.0 9 500 0.2 110.0 40.0 0.2"
-    assert (seen["sp_noise"], seen["azimuth_uncertainty"]) == (0.4, 3.0)
+    assert seen["control"] == "8 90 60 5.0 30 500 0.1 120.0 45.0 0.1"
+    assert (seen["sp_noise"], seen["azimuth_uncertainty"]) == (0.3, 5.0)
     # The uncertainties too: the catalog's own, and values for missing ones.
     assert seen["takeoff_sigma"] == {10.0, 3.0}
-    assert seen["depth_error"] == [1000.0, 300.0]
-    reference(cat, takeoff_uncertainty=7.0, depth_uncertainty=2000.0)
+    reference(
+        cat,
+        min_picks=7,
+        max_azimuthal_gap=80.0,
+        max_takeoff_gap=50.0,
+        n_trials=9,
+        bad_fraction=0.2,
+        max_station_distance=110000.0,
+        settings={
+            "dang": 4.0,
+            "cangle": 40.0,
+            "prob_max": 0.2,
+            "qbadfac": 0.4,
+            "sazi": 3.0,
+            "sthe": 7.0,
+        },
+    )
+    assert seen["control"] == "7 80 50 4.0 9 500 0.2 110.0 40.0 0.2"
+    assert (seen["sp_noise"], seen["azimuth_uncertainty"]) == (0.4, 3.0)
     assert seen["takeoff_sigma"] == {7.0}
+    models = (dataset.inventory, dataset.model)
+    reference(cat, *models)
+    assert seen["depth_error"] == [1000.0, 300.0]
+    reference(cat, *models, depth_uncertainty=2000.0)
     assert seen["depth_error"] == [2000.0, 2000.0]
     with pytest.raises(ValueError, match="whole degrees"):
         reference(cat, max_azimuthal_gap=80.5)
+    with pytest.raises(ValueError, match="'nmax0' has no effect"):
+        reference(cat, settings={"nmax0": 100})
 
 
 @pytest.mark.parametrize("mode", ["rays", "tables", "sp_ratios"])
@@ -150,7 +151,7 @@ def test_single_trial_matches(dataset, mode):
     """
     kw = dict(n_trials=1)
     if mode != "rays":
-        kw.update(stations=dataset.inventory, velocity_models=dataset.model)
+        kw.update(stations=dataset.inventory, velocity_model=dataset.model)
     if mode == "sp_ratios":
         kw.update(sp_ratios=sp_ratios(dataset, double_couple_tensor(*MECHANISM, 1.0)))
     ref, new = run_both(dataset, **kw)
@@ -193,22 +194,17 @@ def test_single_trial_matches(dataset, mode):
     assert max(rot) < 5.0
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-def test_monte_carlo_accuracy_matches(dataset, legacy):
+@pytest.mark.parametrize("port", [focal_mechanisms, legacy.focal_mechanisms])
+def test_monte_carlo_accuracy_matches(dataset, port):
     """
     With 30 trials the programs draw different random numbers: compare how
     far each is from the true mechanism over 24 events.
     """
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        kw = dict(stations=dataset.inventory, velocity_models=dataset.model)
+        kw = dict(stations=dataset.inventory, velocity_model=dataset.model)
         ref = summary(reference(dataset.catalog, **kw))
-        runs = [
-            summary(
-                focal_mechanisms(dataset.catalog, seed=s, legacy_hash_v12=legacy, **kw)
-            )
-            for s in range(2)
-        ]
+        runs = [summary(port(dataset.catalog, seed=s, **kw)) for s in range(2)]
     err_ref = [rotation(r[0], MECHANISM) for r in ref if r]
     err_new = [rotation(r[0], MECHANISM) for new in runs for r in new if r]
     assert len(err_ref) >= 20 and len(err_new) >= 40
@@ -216,7 +212,7 @@ def test_monte_carlo_accuracy_matches(dataset, legacy):
     # (measured: original 18.3, rewrite 17.2 to 18.6 over four seeds).
     assert np.mean(err_new) < np.mean(err_ref) + 3.0
     grade = lambda s: np.mean([ord(r[1]) - ord("A") for r in s if r])  # noqa: E731
-    if legacy:
+    if port is legacy.focal_mechanisms:
         # Same grades on average (measured 0.83 for both; 0.79 to 0.83).
         assert abs(grade(runs[0]) - grade(ref)) < 0.2
     else:
@@ -238,16 +234,16 @@ def test_depths_below_sea_level(dataset):
     kw = dict(stations=dataset.inventory, n_trials=1)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        a = summary(reference(dataset.catalog, velocity_models=dataset.model, **kw))
+        a = summary(reference(dataset.catalog, velocity_model=dataset.model, **kw))
         b = summary(
-            reference(raised, velocity_models=shifted(dataset.model, -2000.0), **kw)
+            reference(raised, velocity_model=shifted(dataset.model, -2000.0), **kw)
         )
     assert sum(r is not None for r in a) >= 20
     assert a == b
     with pytest.raises(ValueError, match="same surface depth"):
         reference(
             dataset.catalog,
-            velocity_models=[dataset.model, shifted(dataset.model, -2000.0)],
+            velocity_model=[dataset.model, shifted(dataset.model, -2000.0)],
             **kw,
         )
 
@@ -257,7 +253,8 @@ def test_example1_from_the_files():
     read with seis.source.hash.io, against the vendored example1.out: the
     polarity counts exactly, and the preferred mechanisms within the
     Monte-Carlo noise of the two random generators (as test_mc's tolerance:
-    median rotation at most 10 degrees, at most 2 of 24 events beyond 25)."""
+    median rotation at most 10 degrees, at most 2 of 24 events beyond 25).
+    Both with the file's own uncertainties and through the function."""
     vendor = Path(__file__).parents[2] / "vendor" / "hash"
     events, picks = hio.read_fpfit_phase(vendor / "north1.phase")
     picks = hio.apply_reversals(
@@ -267,7 +264,7 @@ def test_example1_from_the_files():
     picks = picks.assign(polarity=polarity)[polarity.notna() & (picks["weight"] <= 1)]
     counts = picks.groupby("event_id", sort=False).size()
     counts = counts.reindex(events["event_id"], fill_value=0)
-    out = focal_mechanisms_arrays(
+    out = engine(
         picks["azimuth"].to_numpy() % 360.0,
         picks["epicentral_distance"].to_numpy(),
         picks["polarity"].to_numpy(np.int64),
@@ -277,34 +274,54 @@ def test_example1_from_the_files():
         # blank uncertainties: no perturbation, as in HASH
         azimuth_sigma=picks["azimuth_uncertainty"].fillna(0.0).to_numpy(),
         takeoff_sigma=picks["takeoff_uncertainty"].fillna(0.0).to_numpy(),
-        event_id=events["event_id"].to_numpy(),
-        # example1.inp; maxout is max_output (nmax0, 500, is max_mechanisms)
-        min_observations=8,
+        # example1.inp
+        min_picks=8,
         max_azimuthal_gap=90,
         max_takeoff_gap=60,
-        grid_spacing=5,
+        dang=5,
         n_trials=30,
-        max_output=300,
         bad_fraction=0.1,
         max_station_distance=120000.0,
-        cutoff_angle=45,
-        min_multiple_probability=0.25,
+        cangle=45,
+        prob_max=0.25,
         legacy_hash_v12=True,
     )
+    # and through the function: the rays then vary by its defaults, 5 degrees in
+    # azimuth, where the file has 1 or none
+    tables = sio.read_events(vendor / "north1.phase")
+    fixed = hio.apply_reversals(
+        tables.picks, tables.origins, hio.read_reversals(vendor / "scsn.reverse")
+    )
+    catalog = legacy.focal_mechanisms(
+        tables.replace(picks=fixed), settings={"prob_max": 0.25}
+    )
+    best = catalog.focal_mechanisms.query("preferred").set_index("event_id")
     rows = [line.split() for line in (vendor / "example1.out").read_text().splitlines()]
     ref = pd.DataFrame(
         [(r[0], *map(float, r[21:24]), int(r[26])) for r in rows],
         columns=["event_id", "strike", "dip", "rake", "n_polarities"],
     ).drop_duplicates("event_id")
-    assert list(ref["event_id"]) == list(out["event_id"])
+    assert list(ref["event_id"]) == list(events["event_id"])
     assert list(ref["n_polarities"]) == list(out["n_polarities"])
     first = np.searchsorted(out["solution_event"], np.arange(len(ref)))
-    angles = [
-        rotation(
-            (r.strike, r.dip, r.rake),
-            (out["strike"][i], out["dip"][i], out["rake"][i]),
-        )
-        for r, i in zip(ref.itertuples(), first, strict=True)
-    ]
-    assert np.median(angles) <= 10.0, angles
-    assert sum(a > 25.0 for a in angles) <= 2, angles
+    assert out["solution_event"][first].tolist() == list(range(len(ref)))
+    best = best.loc[ref["event_id"]]
+    # HASH counts a station of event 3150947 twice, whose card is there twice
+    twice = picks.duplicated(["event_id", "network", "station"])
+    twice = (
+        picks["event_id"][twice].value_counts().reindex(ref["event_id"], fill_value=0)
+    )
+    assert twice.sum() == 1
+    counts = ref["n_polarities"].to_numpy() - twice.to_numpy()
+    assert counts.tolist() == best["station_polarity_count"].tolist()
+    same = [out[name][first] for name in ("strike", "dip", "rake")]
+    varied = [best[f"{name}_1"] for name in ("strike", "dip", "rake")]
+    for planes in (same, varied):
+        angles = [
+            rotation((r.strike, r.dip, r.rake), plane)
+            for r, plane in zip(
+                ref.itertuples(), zip(*planes, strict=True), strict=True
+            )
+        ]
+        assert np.median(angles) <= 10.0, angles
+        assert sum(a > 25.0 for a in angles) <= 2, angles

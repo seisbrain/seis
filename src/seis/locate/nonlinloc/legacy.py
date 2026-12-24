@@ -17,10 +17,10 @@ import pandas as pd
 from seis._patch import Patch, Spool
 from seis.core._params import takes_settings
 from seis.core.stations import StationsLike
-from seis.locate.nonlinloc.core import SETTINGS, _locate_catalog
+from seis.locate.nonlinloc.core import _LOCATE_SETTINGS, _locate_catalog
 
 
-@takes_settings(SETTINGS)
+@takes_settings(_LOCATE_SETTINGS)
 def locate(
     catalog,
     stations: StationsLike,

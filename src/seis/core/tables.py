@@ -84,6 +84,7 @@ import seis
 from seis.core import _objects, _warn
 from seis.core._checks import floats
 from seis.core._keys import (
+    id_string,
     id_strings,
     is_event,
     is_obspy,
@@ -1767,11 +1768,15 @@ def _attach_objects(source, combined: EventTables, results, output: str):
 def _comments(event, key: str, texts: list, k) -> list:
     """
     The event's comments followed by new ones of ``texts``, with ids under
-    the event's id in the tables (``key``).
+    the event's id in the tables (``key``), numbered on from the highest.
     """
     old = list(event.comments)
+    start = f"{key}/comment/"
+    ids = [id_string(c.resource_id) for c in old]
+    numbers = [i.removeprefix(start) for i in ids if i.startswith(start)]
+    first = max((int(n) + 1 for n in numbers if n.isdecimal()), default=0)
     return old + [
-        k.new("Comment", resource_id=k.rid(f"{key}/comment/{len(old) + i}"), text=t)
+        k.new("Comment", resource_id=k.rid(f"{start}{first + i}"), text=t)
         for i, t in enumerate(texts)
     ]
 

@@ -99,6 +99,24 @@ def test_fpfit_phase_is_read_as_hash_driver1_reads_it():
     assert picks["takeoff"].between(0, 180).all()
 
 
+def test_uncertainties_of_a_phase_file():
+    """0 and a blank mean that none is given; a negative one is an error, where
+    its card is used."""
+    lines = (HASH / "north1.phase").read_text().splitlines()[:40]
+
+    def run(value):
+        card = lines[1]
+        assert card[79:82] == " 10"
+        text = "\n".join([lines[0], f"{card[:79]}{value:>3}{card[82:]}", *lines[2:]])
+        events = sio.read_events(text=text, file_format="hash.fpfit_phase")
+        found = hash.focal_mechanisms(events, min_picks=1, n_trials=2)
+        return found.focal_mechanisms["strike_1"].tolist()
+
+    assert run("0") == run("") == run("10") != run("40")
+    with pytest.raises(ValueError, match=r"got -9 at .*\.IR2 of event 3143312$"):
+        run("-9")
+
+
 def test_scedc_phase_amplitudes_and_corrections_give_driver3_counts():
     """north2.phase, north3.amp, north3.statcor and scsn.stations: the
     impulsive polarities and S/P ratios hash_driver3 used (example3.out)
@@ -180,7 +198,7 @@ def test_small_files_are_read_column_by_column():
         vz = hio.read_velocity(HASH / f"vz.{name}")
         assert list(vz.columns) == ["depth", "vp"]
         assert len(vz) > 10 and (np.diff(vz["depth"]) >= 0).all()
-        table = hash.TakeoffTable(vz["depth"].to_numpy(), vz["vp"].to_numpy())
+        table = _hash.TakeoffTable(vz["depth"].to_numpy(), vz["vp"].to_numpy())
         assert table.depths[0] == 0.0
 
 

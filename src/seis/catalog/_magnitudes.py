@@ -13,7 +13,7 @@ import numpy as np
 from seis._seis import catalog as _catalog
 from seis.citations import cite
 from seis.core import tables as T
-from seis.core._params import Defaults, check_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core._warn import skip_events
 from seis.core.select import preferred_magnitudes, usable_origins
 
@@ -60,8 +60,8 @@ def of_method(settings, method: str, names: Mapping[str, tuple]) -> dict:
     if method not in names:
         choices = ", ".join(map(repr, names))
         raise ValueError(f"method: must be one of {choices}, got {method!r}")
-    known = {name: SETTINGS[name] for of in names.values() for name in of}
-    others = known.keys() - set(names[method])
+    known = sum(names.values(), ())
+    others = set(known) - set(names[method])
     return check_settings(settings, known, others, f"method={method!r}")
 
 
@@ -87,6 +87,7 @@ def _magnitudes(catalog, *, in_time_order: bool = False) -> np.ndarray:
 
 
 @cite("wiemer2000", "cao2002", "woessner2005", "tinti1987", "shi1982")
+@takes_settings(sum(COMPLETENESS.values(), ()))
 def completeness_magnitude(
     catalog,
     *,

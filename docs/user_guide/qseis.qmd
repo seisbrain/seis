@@ -58,7 +58,7 @@ ax.legend();
 
 ## Keep a run short
 
-Large distances, long traces, a high `max_frequency` and many depths cost most. A short trace costs as much as 128 periods of `max_frequency` ([why](../about/qseis.qmd#method)). Compute coarse rates far away with a table of rates:
+Large distances, long traces, a high `max_frequency` and many depths cost most. So do soft ground at high frequencies and distances much shorter than a wavelength, most of all with source and receiver at one depth ([more](../about/qseis.qmd#limits)). A short trace costs as much as 128 periods of `max_frequency` ([why](../about/qseis.qmd#method)). Compute coarse rates far away with a table of rates:
 
 ```{python}
 far = greens.qseis.compute(

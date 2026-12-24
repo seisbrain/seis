@@ -57,7 +57,7 @@ $$
 \mathbf{C} = \sigma^2 \sum_j \frac{\mathbf{v}_j \mathbf{v}_j^T}{s_j^2 + \epsilon^2}, \qquad \sigma^2 = \sigma_r^2 + f \, \mathrm{RMS}^2 ,
 $$
 
-where $\sigma_r$ is `reading_error` (s) and $f$ is `ercof` [@klein2002, p. 110, 112]. The sum runs over every solved parameter; the $\epsilon^2$ term is the program's (the guide gives $\sigma^2 \mathbf{V}\mathbf{S}^{-2}\mathbf{V}^T$), and a parameter not solved for (a held depth) gets the placeholder variance 999 km². ERH and ERZ are the largest horizontal and vertical projections of the principal standard errors:
+where $\sigma_r$ is `pick_uncertainty` (s) and $f$ is `ercof` [@klein2002, p. 110, 112]. The sum runs over every solved parameter; the $\epsilon^2$ term is the program's (the guide gives $\sigma^2 \mathbf{V}\mathbf{S}^{-2}\mathbf{V}^T$), and a parameter not solved for (a held depth) gets the placeholder variance 999 km². ERH and ERZ are the largest horizontal and vertical projections of the principal standard errors:
 
 $$
 \mathrm{ERH} = \max_i L_i \sqrt{e_{i,x}^2 + e_{i,y}^2}, \qquad \mathrm{ERZ} = \max_i L_i \, |e_{i,z}| , \qquad L_i = \min\!\left(\sqrt{\lambda_i}, 99\ \mathrm{km}\right),
@@ -147,7 +147,7 @@ The weight of an arrival is Hypoinverse's final weight, scaled to a mean of 1 ov
 - **Trial depths near a layer top:** a free trial depth within 200 m of a layer top, also one from an event's own origin, starts 500 m below it; of two such tops the deeper one counts. If the layer there is thinner than 1 km, the start is below the next top instead (once), or in the middle of the next layer if that is thin too. Hypoinverse starts at the trial depth itself, where rays to distant stations may have no depth derivative, so that the depth never moves. `hypo.legacy.locate` and fixed depths start as given.
 - **Where an event starts:** at the epicentre, time and depth of its origin in the catalog; one without an epicentre starts below its earliest station, as in the original. An origin above the model top, which hangs at the mean elevation of the closest stations, is no error: a free depth starts at 5000 m and a fixed one is held at the top. In mountains and in catalogs with depths above sea level such origins are common: 73 of the 121 events of the [Green River study](../case-studies/green-river-wyoming.qmd), none of 2,662 around Trona, California.
 - **Station elevation:** each channel is given the elevation of its sensor, the inventory's elevation less its burial depth, in the channel's epoch at the pick time (see [Stations](../user-guide/basics.qmd#stations)); the depth datum is computed from these elevations.
-- **Defaults:** Hypoinverse's, but for the trial depth (5000 m for events without a depth, not 7000 m) and `reading_error` (0.10 s, not 0.15 s).
+- **Defaults:** Hypoinverse's, but for the trial depth (5000 m for events without a depth, not 7000 m) and `pick_uncertainty` (0.10 s, not 0.15 s).
 - **Pick weights:** uncertainties follow seis's shared rule (the uncertainty, else the mean of both bounds, else the one given, converted from its confidence level to one standard deviation); picks with an infinite or negative uncertainty are left out with a warning; `weight_thresholds` must be 1 to 4 finite, non-negative, increasing values. ERZ is recorded at the one-sigma confidence level (68.27), ERH without a level; a held or unsolved depth or epicentre, which Hypoinverse gives its placeholder error of 31.61 km (a variance of 999 km²), gets no uncertainty in the catalog.
 - `hypo.legacy.locate` restores the truncation, rounding and four travel-time bugs.
 
@@ -190,7 +190,7 @@ Hypoinverse's commands and what replaces them (lengths in m, not km). The settin
 | `SAL` | `s_velocity_model` | |
 | `DEL` | `delays` | |
 | `H71`, trials in the phase file | `start_from` | |
-| `ERR`, `ERC` | `reading_error` | `ercof` |
+| `ERR`, `ERC` | `pick_uncertainty` | `ercof` |
 | `DIS` | `full_weight_distance` | `itrdis`, `disw1`, `disw2` |
 | `DI1` | | `itrdi1`, `discu1`, `disw11`, `disw21` |
 | `RMS` | | `itrres`, `rmscut`, `rmsw1`, `rmsw2` |

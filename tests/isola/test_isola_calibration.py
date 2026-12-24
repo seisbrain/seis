@@ -63,6 +63,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
+from isola_helpers import solve
 from shared import slow
 
 import seis.source.isola as isola
@@ -101,8 +102,7 @@ def options(rate: float, **kw) -> dict:
             freqmax=np.inf,
             motion="displacement",
             mode="full",
-            time_shift_min=-MAX_SHIFT / rate,
-            time_shift_max=MAX_SHIFT / rate,
+            time_shift=(-MAX_SHIFT / rate, MAX_SHIFT / rate),
             n_bootstrap=0,
         )
         | kw
@@ -135,7 +135,7 @@ def error_ratios(
         elif covariance == "noise":
             shape = (N_STATIONS, 3, N * noise_windows)
             kw_r["noise"] = SIGMA * rng.standard_normal(shape)
-        out = isola.moment_tensors_arrays(data, g, **kw_r)
+        out = solve(data, g, **kw_r)
         stats = isola.core._posterior(
             out["samples"], out["probability"], points, out["shifts"]
         )
@@ -176,7 +176,7 @@ def test_one_sigma_matches_the_errors(covariance):
     [({}, 1.8, 2.6), ({"freqmin": 0.02, "freqmax": 0.08}, 1.5, 2.3)],
 )
 def test_isola_residual_covariance_understates_the_errors(band, low, high):
-    """ISOLA's untapered residual autocovariance (``legacy_isola``; at
+    """ISOLA's untapered residual autocovariance (`legacy`; at
     1 Hz its sample interval changes nothing): the tensor's and Mw's
     errors about twice too small, the centroid's about three times."""
     ratio = error_ratios(1.0, "toeplitz", legacy_isola=True, **band)
@@ -239,17 +239,21 @@ def test_exponential_understates_the_errors(kw, low, high, best_cell):
 
 @pytest.mark.parametrize("rate", [1.0, 10.0])
 def test_one_cell_model_covariance_is_exact(rate):
-    """One trial source and shift: the model covariance is
-    sigma^2 (G^T G)^-1 at any rate, and ISOLA's (``legacy_isola``) is it
+    """One trial source and shift: the covariance of the posterior samples is
+    sigma^2 (G^T G)^-1 at any rate, and ISOLA's (`legacy`) is it
     over the sample interval."""
     g = elementary()[TRUE_POINT : TRUE_POINT + 1]
     data = np.einsum("scet,e->sct", g[0], TRUTH)
     data = data + SIGMA * np.random.default_rng(3).standard_normal(data.shape)
-    kw = options(rate, n_samples=0, data_variance=SIGMA**2)
-    kw.update(time_shift_min=0.0, time_shift_max=0.0)
+    kw = options(rate, n_samples=1_000_000, data_variance=SIGMA**2)
+    kw.update(time_shift=(0.0, 0.0))
     design = g[0].transpose(0, 1, 3, 2).reshape(-1, 6)
     want = SIGMA**2 * np.linalg.inv(design.T @ design)
-    ours = isola.moment_tensors_arrays(data, g, **kw)
-    np.testing.assert_allclose(ours["model_covariance"], want, rtol=1e-9)
-    theirs = isola.moment_tensors_arrays(data, g, legacy_isola=True, **kw)
-    np.testing.assert_allclose(theirs["model_covariance"], want * rate, rtol=1e-9)
+
+    def close(out, want):
+        """The covariance of a million samples (five of its errors)."""
+        got = np.cov(out["samples"]["tensor"], rowvar=False)
+        assert np.abs(got - want).max() < 0.007 * np.sqrt(np.diag(want)).max() ** 2
+
+    close(solve(data, g, **kw), want)
+    close(solve(data, g, legacy_isola=True, **kw), want * rate)

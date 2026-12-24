@@ -842,12 +842,10 @@ def _check_isola(data: _Data) -> str:
         store=store,
         freqmin=0.02,
         freqmax=0.15,
-        depths=depths,
         window_length=90.0,
-        time_shift_min=-2.0,
-        time_shift_max=2.0,
-        n_samples=100,
-        n_bootstrap=5,
+        trial_depths=depths,
+        time_shift=(-2.0, 2.0),
+        settings={"n_samples": 100, "n_bootstrap": 5},
     )
     mechanisms = out.focal_mechanisms
     _expect(len(mechanisms) == 1, f"{len(mechanisms)} moment tensors")
@@ -882,8 +880,10 @@ def _check_satsi(data: _Data) -> str:
     rake = np.degrees(
         np.arctan2(-(traction * down).sum(axis=1), (traction * along).sum(axis=1))
     )
-    out = satsi.stress_tensor_arrays(
-        strike, dip, rake, fault_plane_probability=1.0, n_bootstrap=200
+    columns = {"strike_1": strike, "dip_1": dip, "rake_1": rake}
+    rows = pd.DataFrame(columns).assign(event_id=[f"event/{i}" for i in range(40)])
+    out, _ = satsi.stress_tensor(
+        {"focal_mechanisms": rows}, fault_plane_probability=1.0, n_bootstrap=200
     )
     error = min(out["s1_azimuth"] % 180, -out["s1_azimuth"] % 180)
     _expect(max(error, out["s1_plunge"]) < 10.0, f"S1 {error:.0f} deg from north")

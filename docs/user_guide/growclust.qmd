@@ -66,7 +66,7 @@ One row per pair, station and phase, in the [differential-time table](io.qmd#dif
 - **Leave out** phases or stations by selecting the rows: `dt[dt["phase"] == "P"]`, `dt[dt["station"].isin(near)]`. Times with a negative `cc` are not used.
 - **Good times** have a `cc` of at least `min_good_cc`. A pair's similarity is the sum of their `cc`, and clusters grow from the most similar pair down. Good times alone count for `min_obs`, in the numbers of times and in the residuals.
 - **`fill_cc`** is what times without a `cc` (catalog times, those of a dt.cc file) count as; without it they are an error. 1.0 is right for catalog times alone. Together with measured ones, 1.0 merges pairs with many catalog times first, and 0.0 leaves the ranking and the statistics to the measured ones ([below](#both-kinds)). Which is better differs from case to case.
-- **Large catalogs:** the rows, and the run time, grow with the square of the event density. Check `len(dt)` on a subset first, and lower `max_separation` or raise `min_observations` of `locate.catalog_differential_times`, or stop each event's search at the `max_neighbors` of `hdd.ph2dt_differential_times`.
+- **Large catalogs:** the rows, and the run time, grow with the square of the event density. Check `len(dt)` on a subset first, and lower `max_separation` or raise `min_obs` of `locate.catalog_differential_times`, or stop each event's search at the `max_neighbors` of `hdd.ph2dt_differential_times`.
 
 ### Rank by the measured correlations {#both-kinds}
 
@@ -133,7 +133,7 @@ Each relocated event has a new preferred origin:
 
 : Results of an event {tbl-colwidths="[30,38,32]"}
 
-- The new origin carries the arrivals of the origin it started from (distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and `velocity_models`.
+- The new origin carries the arrivals of the origin it started from (distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and a `velocity_model`.
 - Events relocated above the top of the model (the datum of a 1D model) are kept and listed by a `SearchEdgeWarning`; HypoDD leaves such airquakes out. Check the model's top and the depths before trusting them.
 - The other events keep their origins, one of an earlier run with its `cluster` too. A comment says why:
 

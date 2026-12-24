@@ -378,7 +378,7 @@ def array_runs():
         ("hypodd", "seis._seis.hypodd.relocate", hdd.relocate, {}),
         (
             "hash",
-            "seis.source.hash.core.focal_mechanisms_arrays",
+            "seis.source.hash.core.engine",
             hash.focal_mechanisms,
             None,
         ),
@@ -527,7 +527,9 @@ def test_datum_keywords_have_a_datum_row():
     programs = set()
     for name, obj in OBJECTS:
         try:
-            params = inspect.signature(obj).parameters
+            params = (
+                obj if name.endswith(".SETTINGS") else inspect.signature(obj).parameters
+            )
         except (TypeError, ValueError):
             continue
         if "datum" in params:

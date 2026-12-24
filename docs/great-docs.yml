@@ -518,13 +518,8 @@ reference:
       desc: First-motion and S/P amplitude ratio focal mechanisms.
       contents:
         - source.hash.focal_mechanisms
-        - source.hash.focal_mechanism_inputs
-        - source.hash.focal_mechanisms_arrays
-        - source.hash.takeoff_table
-        - source.hash.TakeoffTable
-        - source.hash.DEFAULTS
-        - source.hash.LIMITS
-        - source.hash.STATUS
+        - source.hash.SETTINGS
+        - source.hash.legacy.focal_mechanisms
     - subtitle: HASH files
       desc: The input files of HASH's sample drivers, each read as written; seis.io's readers give the tables focal_mechanisms takes.
       contents:
@@ -541,11 +536,8 @@ reference:
       desc: Centroid moment tensors from three-component waveforms by ISOLA's grid search, with data covariances, posterior samples and the Bayesian bootstrap.
       contents:
         - source.isola.moment_tensors
-        - source.isola.moment_tensors_arrays
-        - source.isola.DEFAULTS
-        - source.isola.LIMITS
-        - source.isola.MAX_CONDITION_NUMBER
-        - source.isola.MIN_VARIANCE_REDUCTION
+        - source.isola.SETTINGS
+        - source.isola.legacy.moment_tensors
     - subtitle: ISOLA files
       desc: ISOLA's input and output files, read and written in seis's units.
       contents:
@@ -555,9 +547,6 @@ reference:
         - source.isola.io.write_inpinv
         - source.isola.io.read_raw
         - source.isola.io.write_raw
-        - source.isola.io.read_elemse
-        - source.isola.io.read_elemse_inputs
-        - source.isola.io.write_elemse
         - source.isola.io.read_crustal
         - source.isola.io.write_crustal
         - source.isola.io.read_inv1
@@ -572,10 +561,7 @@ reference:
       contents:
         - source.satsi.stress_tensor
         - source.satsi.stress_field
-        - source.satsi.stress_tensor_arrays
-        - source.satsi.DEFAULTS
-        - source.satsi.LIMITS
-        - source.satsi.MAX_CONDITION_NUMBER
+        - source.satsi.SETTINGS
     - title: Catalog
       desc: Completeness magnitudes and b-values of catalogs, declustering, the ETAS model, and fault planes from events.
       contents:

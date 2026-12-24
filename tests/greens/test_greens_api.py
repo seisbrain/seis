@@ -505,7 +505,7 @@ def test_options_and_errors():
         for function in (greens.seismograms, greens.basis_seismograms):
             with pytest.raises(ValueError, match=match):
                 function(store, src, sta, **change)
-    with pytest.raises(ValueError, match="'channel_prefix' has no effect with basis"):
+    with pytest.raises(ValueError, match="no 'channel_prefix'; there are interp"):
         greens.basis_seismograms(store, src, sta, settings={"channel_prefix": "HH"})
     with pytest.raises(ValueError, match="sampling_rate: must be finite and positive"):
         _rows(store, sampling_rate=-1.0)

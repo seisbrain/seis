@@ -32,7 +32,6 @@
 - Octo and REAL: a pick table needs `network`, `station`, `phase_hint` and `time` only.
 - `octo.station_tables` keeps the search and the depths of the stations it was made for, and `associate` refuses others, for which the tables have no travel times or wrong ones. Stations without coordinates are an error.
 - Octo and REAL refuse different picks with one `resource_id`, a `max_residual` or `max_rms` of 0, a `min_pick_fraction` above 1, a `probability` that is no number (a missing one counts as 1), and settings that have no effect in the run.
-- A setting of Octo or REAL given as a keyword is an error that says that it goes in `settings`.
 
 ### Removed
 

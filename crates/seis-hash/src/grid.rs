@@ -46,7 +46,7 @@ pub(crate) struct GridColumns<'a> {
 pub(crate) fn check_spacing(spacing: f64) -> Result<(), HashError> {
     if !(spacing.is_finite() && spacing >= MIN_GRID_SPACING) {
         return Err(HashError::param(
-            "grid_spacing",
+            "dang",
             format!("must be a finite angle of at least {MIN_GRID_SPACING} degrees, got {spacing}"),
         ));
     }

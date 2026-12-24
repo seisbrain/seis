@@ -94,9 +94,13 @@ PROGRAMS = {
     "seis.simulate.specfem2d.source": (None, {}),
     "seis.source.clipped_traces": (None, {}),
     "seis.source.fit_spectra": ("source.FIT_SPECTRA_DEFAULTS", {}),
+    "seis.source.hash.focal_mechanisms": ("hash.DEFAULTS", {}),
     "seis.source.horizontal_peaks": (None, {}),
+    "seis.source.isola.moment_tensors": ("isola.DEFAULTS", {"velocity_model": MODEL}),
     "seis.source.local_magnitudes": ("source.LOCAL_MAGNITUDES_DEFAULTS", {}),
     "seis.source.peak_ground_motion": (None, {}),
+    "seis.source.satsi.stress_field": ("satsi.DEFAULTS", {}),
+    "seis.source.satsi.stress_tensor": ("satsi.DEFAULTS", {}),
     "seis.source.source_parameters": ("source.SOURCE_PARAMETERS_DEFAULTS", {}),
     "seis.source.spectra": ("source.SPECTRA_DEFAULTS", {}),
     "seis.source.spectral_magnitudes": ("source.SOURCE_PARAMETERS_DEFAULTS", {}),
@@ -140,12 +144,14 @@ INPUTS = {
     "end": "the last time",
     "fits": "the table of seis.source.fit_spectra()",
     "grids": "travel-time grids of the stations",
+    "groups": "a label for each event",
     "image": "patches of heights by velocity and frequency",
     "latitude": "of a point (degrees)",
     "location": "the point of a source, or something with one",
     "longitude": "of a point (degrees)",
     "mesh": "that of seis.simulate.specfem2d.mesh()",
     "model": "a deep-learning picker: a name, or a SeisBench object",
+    "neighbors": "pairs of the groups that are neighbours",
     "noise": "records without the events of the catalog",
     "parameters": "those of the ETAS model",
     "periods": "of the waves (s)",
@@ -158,8 +164,10 @@ INPUTS = {
     "s_velocity_model": "the S velocities, where velocity_model has the P alone",
     "section": "that of seis.simulate.specfem2d.section()",
     "sources": "one or several, of any kind",
+    "sp_ratios": "a table of S/P amplitude ratios",
     "spectra": "the patch of seis.source.spectra()",
     "start": "the first time, of a catalog or of the samples of a source",
+    "station_settings": "a table of the stations to use, their weights and bands",
     "stations": "an inventory or a station table",
     "store": "Green's functions",
     "stores": "several of them",
@@ -179,13 +187,19 @@ OPTIONS = {
     "amplitude_window": "length of the signal whose amplitude is taken (s)",
     "angles": "whether take-off angles are computed too",
     "azimuth": "direction of a section or to a receiver (degrees from north)",
+    "bad_fraction": "share of the data that may be wrong",
     "bodies": "regions of another material",
+    "choose_planes": "whether the stress chooses between the nodal planes",
     "clip_samples": "samples at full scale that make a record clipped",
     "component": "the one of the components that is recorded",
     "components": "those that are computed or measured",
+    "confidence_level": "share of the samples that an uncertainty holds (%)",
+    "covariance": "how the noise of the data is described",
+    "damping": "how much the differences between neighbours count",
     "datum": "elevation of the model's surface (m above sea level)",
     "delay": "time by which a source is late (s)",
     "density": "density of the rock (kg/m³)",
+    "depth_breaks": "depths that divide the events into layers (m)",
     "depth_spacing": "vertical spacing of what is searched (m)",
     "depth_uncertainty": "standard deviation of the depths (m)",
     "detection_threshold": "probability from which an earthquake is found",
@@ -198,6 +212,7 @@ OPTIONS = {
     "energy": "share of the energy of its events that a detector captures",
     "extra_depths": "more depths to give pierce points at (m below sea level)",
     "false_alarm_rate": "false detections that are expected in a day",
+    "fault_plane_probability": "of the preferred nodal plane",
     "fc": "lowest and highest corner frequency (Hz)",
     "fill_cc": "correlation of the differential times that have none",
     "fill_value": "what stands for samples that are missing",
@@ -214,7 +229,7 @@ OPTIONS = {
     "gauge_length": "length over which strain is measured (m)",
     "grid_spacing": "spacing of the nodes of a travel-time table or grid (m)",
     "guide": "points (period, velocity) that the curve passes",
-    "horizontal_spacing": "horizontal spacing of what is searched (m)",
+    "horizontal_spacing": "horizontal spacing of the nodes or the cells (m)",
     "horizontal_uncertainty": "standard deviation of the epicentres (m)",
     "interfaces": "tops of layers that are not flat",
     "labels": "the grid labels of some of the stations",
@@ -225,6 +240,7 @@ OPTIONS = {
     "lta": "length of the long-term average (s)",
     "magnitude_bin": "width of the bins of the magnitudes",
     "margin": "how far outside the outermost stations is searched (m)",
+    "max_azimuthal_gap": "largest angle between the azimuths of the stations (deg)",
     "max_depth": "largest depth that is searched or computed (m)",
     "max_distance": "largest distance (m)",
     "max_down": "how long a trigger may fall below its level (s)",
@@ -240,6 +256,7 @@ OPTIONS = {
     "max_rms": "largest RMS residual that is accepted (s)",
     "max_separation": "largest distance between the hypocentres of two events (m)",
     "max_station_distance": "farthest station that is used (m)",
+    "max_takeoff_gap": "largest angle between the takeoff angles of the rays (deg)",
     "max_time_difference": "how far the origin times of one event may differ (s)",
     "max_time_separation": "largest time between two events (s)",
     "method": "the algorithm",
@@ -258,6 +275,7 @@ OPTIONS = {
     "min_snr": "least signal-to-noise ratio",
     "min_stations": "fewest stations that must have detected an event",
     "min_up": "how long a trigger must last (s)",
+    "mode": "what the moment tensor can be",
     "model_uncertainty": "error of the travel times (s): a share of them, in limits",
     "moment_tensor": "that of a source (N m)",
     "n": "fall-off of a spectrum above its corner",
@@ -290,7 +308,6 @@ OPTIONS = {
     "radiation": "average radiation pattern of a phase",
     "radius_constant": "k of the source radius k β / fc",
     "ratio": "factor of the long-term average",
-    "reading_error": "error of the picks (s), for the uncertainties",
     "receiver_depth": "depth of the receiver (m)",
     "receiver_depths": "those of the receivers (m)",
     "s_lta": "length of the long-term average for S (s)",
@@ -300,7 +317,7 @@ OPTIONS = {
     "s_window": "length of the window of the variance for S (s)",
     "sampling_rate": "samples per second (Hz)",
     "schedule": "the sets of iterations, a row for each",
-    "search_radius": "half the width of the grid of trial sources (m)",
+    "search_radius": "half the width of the square that is searched (m)",
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
     "side": "the lags of a correlation that are used: causal, acausal or both",
@@ -314,7 +331,9 @@ OPTIONS = {
     "start_from": "the places that a location or relocation starts from",
     "surface": "the free surface where it is not flat",
     "t_star": "lowest and highest attenuation time t* (s)",
-    "trial_depths": "depths at which every event starts (m)",
+    "time_breaks": "times that divide the events",
+    "time_shift": "first and last trial time after the origin time (s)",
+    "trial_depths": "depths that are tried, or that events start at (m)",
     "trigger_threshold": "level that starts a trigger",
     "up_window": "length of the average of a trigger (s)",
     "update_threshold": "level below which samples count as noise",
@@ -425,9 +444,11 @@ def test_defaults_are_rusts(package):
     assert settings.keys() <= known or not bound
 
 
-@pytest.mark.parametrize(
-    "path", [path for path in PROGRAMS if "settings" in parameters(found(path))]
-)
+#: The functions with ``settings``.
+WITH_SETTINGS = [path for path in PROGRAMS if "settings" in parameters(found(path))]
+
+
+@pytest.mark.parametrize("path", WITH_SETTINGS)
 def test_a_wrong_setting_is_an_error(path):
     """It lists the right ones, before the catalog is read."""
     function = found(path)
@@ -440,20 +461,20 @@ def test_a_wrong_setting_is_an_error(path):
     assert all(name in str(error.value) for name in settings)
 
 
-#: The functions that say where a setting given as a keyword goes.
-HINTS = [
-    "seis.associate.octo.associate",
-    "seis.associate.real.associate",
-]
-
-
-@pytest.mark.parametrize("path", HINTS)
+@pytest.mark.parametrize("path", WITH_SETTINGS)
 def test_a_setting_as_a_keyword(path):
-    """The error says that it goes in ``settings``."""
-    function, settings = found(path), settings_of(path.rpartition(".")[0])
-    for name, value in settings.items():
-        says = f"{name} is no option of {function.__name__}.*it goes in settings"
-        with pytest.raises(TypeError, match=says):
+    """The error says that it goes in ``settings``, if the function has it; it is
+    Python's own for a setting of another function."""
+    function, needs = found(path), PROGRAMS[path][1]
+    required = [k for k, p in parameters(function).items() if p.default is p.empty]
+    call = dict.fromkeys(required, Unreadable()) | needs
+    with pytest.raises(ValueError, match="there are") as error:
+        function(**call, settings={"bogus": 1})
+    own = str(error.value).split("there are ")[1].split(", ")
+    for name, value in settings_of(path.rpartition(".")[0]).items():
+        goes = f"{name} is no option of {function.__name__}.*it goes in settings"
+        other = f"unexpected keyword argument '{name}'"
+        with pytest.raises(TypeError, match=goes if name in own else other):
             function(**{name: value})
 
 

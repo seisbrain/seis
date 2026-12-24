@@ -641,7 +641,7 @@ def test_relocated_origins_carry_the_arrivals(dataset, dts):
     assert origin.time_errors.confidence_level == 50.0
     assert origin.origin_uncertainty.horizontal_uncertainty > 0
     assert origin.origin_uncertainty.confidence_level is None
-    with pytest.warns(DataSkippedWarning, match="give stations and velocity"):
+    with pytest.raises(ValueError, match="give stations and a velocity_model"):
         hash.focal_mechanisms(out, n_trials=1)
     with warnings.catch_warnings():
         warnings.simplefilter("error", DataSkippedWarning)

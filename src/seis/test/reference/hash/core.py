@@ -13,10 +13,11 @@ import pandas as pd
 
 from seis.core import _warn
 from seis.core import tables as T
+from seis.core._params import check_settings
 from seis.core.stations import StationsLike
 from seis.core.velocity import _nodes
 from seis.exceptions import ProgramError
-from seis.source.hash import DEFAULTS
+from seis.source.hash import SETTINGS
 from seis.source.hash._catalog import (
     SOLUTION_COLUMNS,
     Inputs,
@@ -88,7 +89,8 @@ def write_input(
     from 1 in their order). ``inputs`` and ``top`` are in seis's metres; the
     file is in HASH's km. Depths are written below ``top`` (m below sea
     level), the surface of the velocity models, and takeoff angles from the
-    upward vertical (HASH's convention; 0 when the tables provide them).
+    upward vertical (HASH's convention; 0 when the tables provide them). The
+    horizontal error of an event is 0: the driver reads it for nothing.
     """
     obs = inputs.observations
     # itertuples gives namedtuples (the stubs say plain tuples)
@@ -98,7 +100,7 @@ def write_input(
             lo, hi = inputs.offsets[k], inputs.offsets[k + 1]
             fh.write(
                 f"{k + 1} {hi - lo} {ev.latitude:.6f} {ev.longitude:.6f} "
-                f"{(ev.depth - top) / 1000.0:.4f} {ev.horizontal_error / 1000.0:.4f} "
+                f"{(ev.depth - top) / 1000.0:.4f} 0 "
                 f"{ev.depth_error / 1000.0:.4f}\n"
             )
             for ob in obs.iloc[lo:hi].itertuples(index=False):
@@ -163,22 +165,17 @@ def read_output(path) -> tuple[list[Mechanism], pd.DataFrame, pd.DataFrame]:
 def focal_mechanisms(
     catalog,
     stations: StationsLike | None = None,
-    velocity_models: pd.DataFrame | Sequence[pd.DataFrame] | None = None,
+    velocity_model: pd.DataFrame | Sequence[pd.DataFrame] | None = None,
     *,
     sp_ratios: pd.DataFrame | None = None,
-    min_observations: int | None = None,
-    max_azimuthal_gap: int | None = None,
-    max_takeoff_gap: int | None = None,
-    grid_spacing: float | None = None,
-    n_trials: int | None = None,
-    bad_fraction: float | None = None,
-    max_station_distance: float | None = None,
-    cutoff_angle: float | None = None,
-    min_multiple_probability: float | None = None,
-    sp_noise: float | None = None,
-    azimuth_uncertainty: float | None = None,
-    takeoff_uncertainty: float | None = None,
+    min_picks: int = 8,
+    max_azimuthal_gap: float = 90.0,
+    max_takeoff_gap: float = 60.0,
+    max_station_distance: float = 120_000.0,
+    bad_fraction: float = 0.1,
     depth_uncertainty: float | None = None,
+    n_trials: int = 30,
+    settings: dict | None = None,
     workdir: str | os.PathLike | None = None,
     timeout: float | None = None,
 ):
@@ -189,42 +186,35 @@ def focal_mechanisms(
     same events, observations and warnings; any input kind, returned as
     the input's kind). The parameters it shares with
     `seis.source.hash.focal_mechanisms()` have the same names, meanings and
-    defaults (`seis.source.hash.DEFAULTS`); it has no ``max_mechanisms``,
-    ``max_depth``, ``seed`` or ``legacy_hash_v12``, and works
-    within the limits compiled into HASH: up to 10 velocity models, which
-    must share their surface depth; tables to 100000 m below the models'
-    surface (deeper events are skipped) and to 300000 m distance; at most 500
-    trials and 1000 observations per event; a grid spacing of at least 2
-    degrees; whole-degree gap limits. Each event's preferred solution and
-    its multiples are added as focal mechanisms; ``catalog`` is not
+    defaults; it has no ``seed``, and no ``nmax0`` and ``dep2`` in
+    ``settings``, as it works within the limits compiled into HASH: up to 10
+    velocity models, which must share their surface depth; tables to 100000 m
+    below the models' surface (deeper events are skipped) and to 300000 m
+    distance; at most 500 trials and 1000 observations per event; a grid spacing
+    of at least 2 degrees; whole-degree gap limits. Each event's preferred
+    solution and its multiples are added as focal mechanisms; ``catalog`` is not
     changed.
     """
     T.check_input(catalog)
-    min_observations = DEFAULTS.value("min_observations", min_observations)
-    max_azimuthal_gap = _whole("max_azimuthal_gap", max_azimuthal_gap)
-    max_takeoff_gap = _whole("max_takeoff_gap", max_takeoff_gap)
-    grid_spacing = DEFAULTS.value("grid_spacing", grid_spacing)
-    n_trials = DEFAULTS.value("n_trials", n_trials)
-    bad_fraction = DEFAULTS.value("bad_fraction", bad_fraction)
-    max_station_distance = DEFAULTS.value("max_station_distance", max_station_distance)
-    cutoff_angle = DEFAULTS.value("cutoff_angle", cutoff_angle)
-    min_multiple_probability = DEFAULTS.value(
-        "min_multiple_probability", min_multiple_probability
+    known = SETTINGS | check_settings(
+        settings, SETTINGS, ("nmax0", "dep2"), "the original, which fixes it"
     )
-    sp_noise = DEFAULTS.value("sp_noise", sp_noise)
-    azimuth_uncertainty = DEFAULTS.value("azimuth_uncertainty", azimuth_uncertainty)
-    if grid_spacing < MIN_GRID_SPACING:
-        raise ValueError(f"grid_spacing must be at least {MIN_GRID_SPACING}")
+    if known["dang"] < MIN_GRID_SPACING:
+        raise ValueError(f"dang must be at least {MIN_GRID_SPACING}")
     if not 1 <= n_trials <= MAX_TRIALS:
         raise ValueError(f"n_trials must be between 1 and {MAX_TRIALS}")
+    gaps = (
+        _whole("max_azimuthal_gap", max_azimuthal_gap),
+        _whole("max_takeoff_gap", max_takeoff_gap),
+    )
     check_sp_ratios(sp_ratios)
-    model_list = models(velocity_models)
+    model_list = [] if velocity_model is None else models(velocity_model)
     top = 0.0
     if model_list:
         if len(model_list) > MAX_VELOCITY_MODELS:
             raise ValueError(f"give 1 to {MAX_VELOCITY_MODELS} velocity models")
         if stations is None:
-            raise ValueError("stations are needed when velocity_models are given")
+            raise ValueError("stations: needed with a velocity_model")
         tops = {float(m["depth"].values[0]) for m in model_list}
         if len(tops) > 1:
             raise ValueError("HASH needs velocity models with the same surface depth")
@@ -234,14 +224,14 @@ def focal_mechanisms(
         stations,
         bool(model_list),
         sp_ratios=sp_ratios,
-        takeoff_uncertainty=takeoff_uncertainty,
+        takeoff_uncertainty=known["sthe"],
         depth_uncertainty=depth_uncertainty,
         bottom=top + MAX_TABLE_DEPTH if model_list else None,
     )
     _warn.warn_events(
         EventSkippedWarning,
         "skipped",
-        inputs.skipped,
+        [f"{e} ({why})" for e, why in inputs.skipped.items()],
     )
     counts = np.diff(inputs.offsets)
     if (counts > MAX_OBSERVATIONS).any():
@@ -254,12 +244,12 @@ def focal_mechanisms(
             model_list,
             top,
             sp_ratios is not None,
-            control=f"{min_observations} {max_azimuthal_gap} {max_takeoff_gap} "
-            f"{grid_spacing} {n_trials} {MAX_OUTPUT} {bad_fraction} "
+            control=f"{min_picks} {gaps[0]} {gaps[1]} "
+            f"{known['dang']} {n_trials} {MAX_OUTPUT} {bad_fraction} "
             f"{max_station_distance / 1000.0} "
-            f"{cutoff_angle} {min_multiple_probability}",
-            sp_noise=sp_noise,
-            azimuth_uncertainty=azimuth_uncertainty,
+            f"{known['cangle']} {known['prob_max']}",
+            sp_noise=known["qbadfac"],
+            azimuth_uncertainty=known["sazi"],
             workdir=workdir,
             timeout=timeout,
         )
@@ -284,8 +274,7 @@ def focal_mechanisms(
 
 
 def _whole(name: str, value) -> int:
-    """A gap limit (or its default) as the whole degrees HASH reads."""
-    value = DEFAULTS.value(name, value)
+    """A gap limit as the whole degrees HASH reads."""
     if value != int(value):
         raise ValueError(f"HASH reads {name} in whole degrees, got {value}")
     return int(value)

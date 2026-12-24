@@ -11,6 +11,7 @@ import numpy as np
 import obspy
 import pandas as pd
 from obspy.core.event import Catalog, Event, Origin, ResourceIdentifier
+from seis._seis import isola as _isola
 
 #: A three-layer crust over a half-space, with density and Q.
 MODEL = pd.DataFrame(
@@ -52,14 +53,17 @@ T0 = obspy.UTCDateTime(2024, 1, 1)
 QUICK = dict(
     freqmin=0.02,
     freqmax=0.1,
-    depths=DEPTHS,
+    trial_depths=DEPTHS,
     window_length=100.0,
-    datum=0.0,
-    time_shift_min=-3.0,
-    time_shift_max=3.0,
-    n_samples=100,
-    n_bootstrap=3,
+    time_shift=(-3.0, 3.0),
+    settings={"datum": 0.0, "n_bootstrap": 3, "n_samples": 100},
 )
+
+
+def quick(**kw) -> dict:
+    """`QUICK` with ``kw``, its ``settings`` added to those there."""
+    settings = QUICK["settings"] | kw.pop("settings", {})
+    return QUICK | kw | {"settings": settings}
 
 
 @functools.cache
@@ -127,6 +131,43 @@ def dataset() -> SimpleNamespace:
     )
 
 
+def solve(
+    data,
+    elementary,
+    *,
+    sampling_rate,
+    freqmin,
+    freqmax,
+    weights=None,
+    distance=None,
+    noise=None,
+    n_points=None,
+    chunk_points=None,
+    **params,
+) -> dict:
+    """The binding's search with ``elementary`` as an array or a callable, one
+    band for all stations or one each, weights of 1 and distances of 0."""
+    ns = len(data)
+    if not callable(elementary):
+        g, elementary = elementary, lambda start, stop: g[start:stop]
+        n_points = len(g)
+    return _isola.moment_tensors(
+        data,
+        elementary,
+        np.ones((ns, 3)) if weights is None else weights,
+        *(
+            np.full(ns, f) if np.ndim(f) == 0 else np.array(f)
+            for f in (freqmin, freqmax)
+        ),
+        sampling_rate,
+        np.zeros(ns) if distance is None else np.array(distance),
+        n_points=n_points,
+        chunk_points=chunk_points or max(n_points, 1),
+        noise=noise,
+        **params,
+    )
+
+
 def elementary_arrays(n_points=3, n_stations=4, n=200, seed=0):
     """Elementary seismograms (point, station, 3, 6, time) of smooth random
     pulses, differing between trial sources."""
@@ -160,7 +201,9 @@ __all__ = [
     "catalog",
     "dataset",
     "elementary_arrays",
+    "quick",
     "records",
+    "solve",
     "store",
     "synthetic_data",
 ]

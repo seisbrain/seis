@@ -180,7 +180,7 @@ class TestCharacteristic:
                 cf = pick.characteristic(given)
                 assert cf.shape == given.shape and 0 in cf.shape
                 assert cf.data.dtype == np.float64
-                codes = cf.get_array("channel").to_pylist()
+                codes = cf.get_array("channel").tolist()
                 assert codes == ["HHZ", "HHN", "HHE"]
         time = np.array([], dtype="M8[ns]")
         line = seis.Patch(np.array([], dtype=np.int32), {"time": time}, ("time",))
@@ -272,7 +272,7 @@ def test_rows_of_the_same_codes():
         # rows that hold no pick do not matter
         assert function(patch, picks[:0]).empty
     one = patch.select(distance=1, samples=True)
-    got = pick.polarity(one, picks[:1], overwrite=True)
+    got = pick.polarity(one, pick.refine(one, picks[:1]), overwrite=True)
     assert got["polarity"].tolist() == ["negative"]
 
 

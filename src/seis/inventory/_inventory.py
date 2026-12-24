@@ -242,8 +242,9 @@ class Response(_Immutable):
         frequencies : array_like
             The frequencies (Hz), one-dimensional.
         output : str, default "VEL"
-            The ground motion: ``"DISP"`` (m), ``"VEL"`` (m/s), ``"ACC"``
-            (m/s²) or ``"DEF"`` (the units the first stage used takes).
+            The ground motion: ``"DISP"`` (m), ``"VEL"`` (m/s) or ``"ACC"``
+            (m/s²); or ``"DEF"``, what the first stage used takes. That is
+            in m, m/s or m/s² too, also where the stage takes nm/s.
         start_stage, end_stage : int, optional
             The numbers of the first and of the last stage used (by default
             all are).

@@ -171,6 +171,8 @@ pd.concat(
 
 Where the two differ, the smaller RMS (`standard_error`) is only a hint: with noisy picks or a wrong model it can be that of the wrong depth. Compare with what you know of the area. `trial_depths=[500.0, 5000.0, 12000.0]` takes the smallest RMS of the usable results for every event, which also moves well located ones: of 60 ordinary events with noisy picks 6 by more than 2 km, most of them away from the truth ([more](../about/hypoinverse.qmd#one-start-or-three)).
 
+**With P picks alone, outside the network,** the epicentre too depends on the start and can stop short of the event, by 10 km and more with 6 picks, and ERH does not show it: give a start near it or S picks.
+
 ## Check unresolved depths {#unresolved-depths}
 
 Remark `-` means the depth was held or some direction (often the depth) was not resolved; check `depth_uncertainty` and the geometry of those events:

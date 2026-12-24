@@ -13,10 +13,12 @@ from seis.warnings import MissingWaveformWarning
 
 from ._bank import Bank
 from ._detectors import (
+    WINDOWS_BEFORE,
     Detectors,
     instrument_names,
     level,
     magnitude_variance,
+    window_energies,
 )
 from ._records import Records, instruments, whole
 
@@ -81,7 +83,7 @@ def scan(
         - ``event_id``: the event of the detector that it is most like, and ``cc``,
           its correlation with that, negative for the opposite polarity.
         - ``magnitude`` and ``magnitude_uncertainty`` (one standard deviation),
-          NaN if no event of the detector has a magnitude.
+          NaN if no event of the detector has a magnitude and is above the noise.
 
     Examples
     --------
@@ -195,11 +197,11 @@ def _scan(
         for first in range(start, end, CHUNK)
     )
     for first, last in parts:
-        low = first - margin
+        low = first - margin - WINDOWS_BEFORE * size
         data = bank.read(low, last + margin + size - 1 - low)
         for a, b in whole(data, size):
             idle -= max(min(low + b, last) - max(low + a, first), 0)
-        for place, which, statistic, window, before in _taken_out(bank, data, near):
+        for place, which, statistic, window, noise in _taken_out(bank, data, near):
             if first <= low + place < last:
                 number, log_rate = bank.rows[which], bank.log_rate(which, statistic)
                 rows.append(
@@ -211,7 +213,7 @@ def _scan(
                         statistic,
                         bank.thresholds[which],
                         np.exp(log_rate) * bank.sharing,
-                        *_likeness(detectors, number, statistic, window, before),
+                        *_likeness(detectors, number, statistic, window, noise),
                     )
                 )
     return rows, idle / rate
@@ -220,8 +222,8 @@ def _scan(
 def _taken_out(bank: Bank, data: np.ndarray, near: float) -> Iterator[tuple]:
     """
     The detections in ``data``: the place, the detector, the statistic, the
-    window of the records without the better ones, and the energy that the noise
-    before it would have in a window.
+    window of the records without the better ones, and the energy of the noise in
+    a window, as those before it say (NaN if there are none).
 
     The best comes first, and each is taken out of ``data`` before the next peak
     is judged: the window on the S wave of an event is like that on the P wave of
@@ -237,8 +239,9 @@ def _taken_out(bank: Bank, data: np.ndarray, near: float) -> Iterator[tuple]:
         part = np.tensordot(np.tensordot(basis, window), basis, 1)
         left = min((part**2).sum() / (window**2).sum(), 1.0)
         if left >= bank.thresholds[which[i]]:
-            earlier = level(data[:, max(begin - bank.size, 0) : max(begin, 1)])
-            yield begin, which[i], left, window, (earlier**2).mean() * window.size
+            earlier = data[:, max(begin - WINDOWS_BEFORE * bank.size, 0) : begin]
+            noise = pd.Series(window_energies(earlier, bank.size).sum(axis=0)).median()
+            yield begin, which[i], left, window, noise
             data[:, here] -= part
 
 
@@ -247,31 +250,33 @@ def _likeness(
     number: int,
     statistic: float,
     window: np.ndarray,
-    before: float,
+    noise: float,
 ) -> tuple[str, float, float, float]:
     """The event of a detector that a detected ``window`` is most like, its
-    correlation with it, and its magnitude with the uncertainty. ``before`` is
-    the energy that a window before it would have, NaN if that is not known."""
+    correlation with it, and its magnitude with the uncertainty. ``noise`` is the
+    energy of the noise in a window, NaN if that is not known."""
     known = detectors.waveforms[number]
     events = detectors.events[detectors.events["detector"] == number]
     energies, energy = (known**2).sum(axis=(1, 2)), float((window**2).sum())
     cc = np.tensordot(known, window) / np.sqrt(energies * energy)
     best = int(np.abs(cc).argmax())
-    # The energy of the noise is as before the window, but at most what is not
-    # in the subspace: there may be another earthquake before it.
-    noise = np.fmin(before, (1.0 - statistic) * energy)
-    signal = energy - noise
-    magnitude = events["magnitude"].to_numpy() + 0.5 * np.log10(signal / energies)
+    # The signal is what the noise leaves, but at least the energy in the subspace
+    # times the share of signal in the known event: that event has its own magnitude.
+    share = events["amplitude"].to_numpy() ** 2 / energies
+    signal = np.maximum(np.fmax(energy - noise, 0.0), statistic * energy * share)
+    larger = 0.5 * np.log10(signal / (energies * share))
+    magnitude = events["magnitude"].to_numpy() + larger
     weight = np.where(np.isfinite(magnitude), cc**2, 0.0)
     if not weight.any():
         return events["event_id"].iloc[best], cc[best], np.nan, np.nan
     weight = weight / weight.sum()
     scatter = magnitude_variance(detectors) * (1.0 + (weight**2).sum())
-    # Energies of noise of n dimensions have a variance of 2 / n of their square,
-    # and here two of them differ; and twice the product of signal and noise one
-    # of 4 / n of the energies of both.
-    n, ratio = detectors._laws[number].dimension, noise / signal
-    error = np.sqrt((ratio + ratio**2) / n) / np.log(10.0)
+    # The energy of noise of n independent samples has a variance of 2 / n of its
+    # square, and twice the product of signal and noise one of 4 / n of the energies
+    # of both. The uncertainty is what one standard deviation more of signal adds.
+    law, ratio = detectors._laws[number], np.maximum(energy / signal, 1.0) - 1.0
+    more = np.sqrt(4.0 * ratio / law.dimension + 2.0 * ratio**2 / law.samples)
+    error = np.nansum(weight * 0.5 * np.log10(1.0 + more))
     return (
         events["event_id"].iloc[best],
         cc[best],

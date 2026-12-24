@@ -67,6 +67,21 @@ def test_strike_slip_axes():
     assert row["n_plunge"] == pytest.approx(90.0)
 
 
+def test_a_table_is_read_by_the_names_of_its_columns():
+    m = np.random.default_rng(0).normal(size=(3, 6))
+    names = ["m_rr", "m_tt", "m_pp", "m_rt", "m_rp", "m_tp"]
+    table, want = pd.DataFrame(m, columns=names), source.decompose_moment_tensor(m)
+    for given in (table, table[names[::-1]], table.assign(event_id="a")):
+        got = source.decompose_moment_tensor(given)
+        pd.testing.assert_frame_equal(got, want)
+    missing = table.astype("Float64")
+    missing.loc[1, "m_rt"] = pd.NA
+    got = source.decompose_moment_tensor(missing)
+    assert got["scalar_moment"].isna().tolist() == [False, True, False]
+    with pytest.raises(ValueError, match=r"tensor table is missing columns \['m_tp'\]"):
+        source.decompose_moment_tensor(table.drop(columns="m_tp"))
+
+
 @pytest.mark.parametrize(
     ("tensor", "iso", "clvd"),
     [
@@ -77,6 +92,9 @@ def test_strike_slip_axes():
         # Isotropic 1 plus a deviatoric part of largest magnitude 2:
         # c_iso = 1/3, and the rest a CLVD.
         ([3.0, 0.0, 0.0, 0, 0, 0], 1 / 3, 2 / 3),
+        # Of opposite signs: over the sum of the parts (Vavryčuk, 2015, eq. 10).
+        # Over the largest eigenvalue of the tensor, c_iso would be 1/2.
+        ([-1.0, 2.0, 2.0, 0, 0, 0], 1 / 3, -2 / 3),
     ],
 )
 def test_fractions(tensor, iso, clvd):

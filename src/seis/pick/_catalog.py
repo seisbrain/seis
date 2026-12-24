@@ -16,7 +16,8 @@ import pandas as pd
 from seis._seis import pick as _pick
 from seis.core import _lanes, _objects, _warn
 from seis.core import tables as T
-from seis.core.select import _hints, phase_kind, pick_errors
+from seis.core._checks import code_text
+from seis.core.select import NSLC, _hints, phase_kind, pick_errors
 from seis.core.times import to_datetime64
 from seis.warnings import MissingWaveformWarning, PickSkippedWarning
 from seis.waveform._xcorr import CHANNELS
@@ -67,6 +68,8 @@ def _text(df: pd.DataFrame, name: str) -> np.ndarray:
     """Column ``name`` as str ("" where missing or absent), object array."""
     if name not in df:
         return np.full(len(df), "", dtype=object)
+    if name in NSLC:
+        return code_text(df[name], f"picks.{name}").to_numpy()
     return df[name].astype(object).where(df[name].notna(), "").astype(str).to_numpy()
 
 
@@ -149,7 +152,8 @@ def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters, window):
     The lane of each pick of ``rows`` (positions in ``picks``): that of the
     pick's station, location and band and instrument codes (where the pick
     has them) which holds the pick's time and, of several records, the
-    ``window`` around it (s before and after; `Lanes.find()`), of the first of
+    ``window`` around it (s before and after, of all picks or of each;
+    `Lanes.find()`), of the first of
     its component ``letters`` (a str per row) with one. The empty location of a
     pick with a channel code is one too: channels without a location code go
     before the others. Picks that
@@ -163,10 +167,12 @@ def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters, window):
     net, sta, loc, cha = (
         _text(picks, c) for c in ("network", "station", "location", "channel")
     )
+    before, after = (np.broadcast_to(w, len(picks)) for w in window)
     found, lane, index, missing, several = [], [], [], [], {}
     for i, wanted in zip(rows, letters, strict=True):
         pick = (net[i], sta[i], loc[i], cha[i], ns[i])
-        holders = [lanes.find(pick, c, window) for c in wanted]
+        around = float(before[i]), float(after[i])
+        holders = [lanes.find(pick, c, around) for c in wanted]
         if cha[i]:
             own = [[h for h in x if lanes.location[h[0]] == loc[i]] for x in holders]
             holders = own + holders
@@ -197,7 +203,7 @@ def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters, window):
     )
 
 
-def plan(lanes: _lanes.Lanes, given: Rows, window: tuple[float, float]) -> Plan:
+def plan(lanes: _lanes.Lanes, given: Rows, window: tuple) -> Plan:
     """
     The P picks of ``given`` (`p_picks()`) but those of a trigger, paired with
     the vertical lane that holds them and the ``window`` around them; the others

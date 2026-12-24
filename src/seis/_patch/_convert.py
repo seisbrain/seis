@@ -120,8 +120,6 @@ def labelled(patch) -> tuple[dict, dict]:
         if not on and coord._raw.size != 1:
             continue
         values = coord.values
-        if coord._raw.is_text:
-            values = np.array(values.to_pylist(), dtype=str)
         if not on:
             values = values.reshape(())
         # (a time's units are its dtype's)
@@ -417,8 +415,6 @@ def _seconds_read(time):
 def _along(name: str, labels, rows: int) -> Coord:
     """The coordinate of the rows that an argument gives: a label for each or
     one for all, distances in metres where they state no units."""
-    if hasattr(labels, "as_py"):  # (one label of Arrow's, as of a patch)
-        labels = labels.as_py()
     coord = get_coord([labels] * rows if np.ndim(labels) == 0 else labels)
     if coord.shape != (rows,):
         raise ValueError(
@@ -436,7 +432,7 @@ def _ids(channel: Coord) -> list[list[str]]:
     """The codes of the channels' labels, none unless all are full ids."""
     if not channel._raw.is_text:
         return []
-    ids = [label.split(".") for label in channel.values.to_pylist()]
+    ids = [label.split(".") for label in channel.values.tolist()]
     if not all(len(codes) > 3 for codes in ids):
         return []
 

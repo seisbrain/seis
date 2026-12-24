@@ -109,7 +109,7 @@ class TestMseed:
         for version in (2, 3):
             patch.write(tmp_path / "a.mseed", "MSEED", version)
             (back,) = seis.spool(tmp_path / "a.mseed")
-            assert back.get_array("channel").to_pylist() == [channel]
+            assert back.get_array("channel").tolist() == [channel]
             if version == 2:  # (ObsPy reads no other)
                 (trace,) = obspy.read(tmp_path / "a.mseed")
                 assert trace.stats.channel == channel

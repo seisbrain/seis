@@ -31,6 +31,8 @@ arrivals[["station", "distance", "phase", "time", "travel_time"]].head(4)
 
 : The columns of `travel_times` {tbl-colwidths="[34,12,54]"}
 
+The Earth's flattening is left out: distances are between geographic latitudes on a sphere, as in ObsPy and TauP. In 300 random pairs of a far event and a station that put the first P off by 0.6 s in the median and 2.3 s at most, the first S by 0.8 s and 4.3 s; at 300 km from an event P is at most 0.2 s off and S 0.4 s.
+
 ### Get the first P and S {#first}
 
 By default you get all the waves that can be the first P or the first S. As the earliest come first, this leaves one P and one S for each event and station:
@@ -126,7 +128,8 @@ model = velocity.layered_model(
 
 Depths in a model count from its surface. By default that is the ground of each station, so every station sees the whole model below it. `datum=2000.0` puts it 2000 m above sea level for all stations instead; no station may be above it.
 
-- **An event above the surface**, as in mountains, counts as at the surface, with a warning. In reality its waves arrive up to some tenths of a second later: 0.0 to 0.3 s for P and to 0.65 s for S, for an event 1500 m above a valley station.
+- **Far events:** without `datum` their P and S arrive earlier at a higher station, not later: P by 0.3 s for 2000 m at 30 degrees. Give the `datum` for them.
+- **An event above the surface**, as in mountains, counts as at the surface, with a warning. In reality its waves arrive up to some tenths of a second later: 0.0 to 0.30 s for P and to 0.53 s for S, for an event 1500 m above a valley station in the example's model.
 - **Layers above sea level** (a negative `depth`) are an error: add the height of the first to all depths and give it as `datum`.
 
 ## Ray paths and pierce points {#rays}
@@ -238,11 +241,11 @@ print(at.data.item(), "s at 50 km from a source at 10 km")
 | `max_depth` | 100000 | Largest depth (m), rounded up to the next node: of the table below the model's surface, of the grids below sea level. |
 | `receiver_depth` | 0 | Of the table: depth of the station (m below the model's surface). |
 | `datum` | none | Of the grids: [the model's surface](#datum). An event must be below the top of every grid, so for events above sea level give a `datum` above them all. |
-| `projection` | none | Of the grids: the map projection of the stations; without it, one around their middle. |
+| `projection` | none | Of the grids: the map projection of the stations; without it, [NonLinLoc's](nonlinloc.qmd#settings) around their middle. |
 
 : Options of the table and the grids {tbl-colwidths="[20,14,66]"}
 
-`seis.locate.nonlinloc.travel_time_grids` leaves the layers at their depths below sea level and lets the first one reach up to the stations, where TauP moves the whole model up, so the two differ a little near the surface.
+The grids of `seis.locate.nonlinloc.travel_time_grids` differ from these. They are for a flat Earth: for depths to 40 km TauP's P is up to 0.08 s earlier at 100 km and 0.21 s at 300 km, its S 0.15 s and 0.37 s. They also leave the layers at their depths below sea level and let the first one reach up to the stations, where TauP moves the whole model up.
 
 ## Coming from ObsPy
 

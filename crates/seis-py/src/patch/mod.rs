@@ -179,17 +179,12 @@ impl PyCoord {
     #[getter]
     fn labels<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let make = || Ok::<_, PyErr>(values::labels_out(py, &self.coord)?.unbind());
-        let labels = self.labels.get_or_try_init(py, make)?.bind(py);
-        if self.is_text() {
-            Ok(labels.clone())
-        } else {
-            values::viewed(labels)
-        }
+        values::viewed(self.labels.get_or_try_init(py, make)?.bind(py))
     }
 
-    /// The dtype of the labels, which are not made for it; None for text.
+    /// The dtype of the labels, which are not made for it.
     #[getter]
-    fn dtype(&self) -> Option<String> {
+    fn dtype(&self) -> String {
         engine::descr(&self.coord)
     }
 

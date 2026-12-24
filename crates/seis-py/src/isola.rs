@@ -3,18 +3,17 @@
 //!
 //! ``moment_tensors`` inverts one event. The records (``data``, station x
 //! 3 x time), weights (station x 3), bands (``freqmin``, ``freqmax``
-//! per station), ``distance`` and ``noise`` are float64 arrays read as
-//! views without a copy. ``elementary`` is a callable
-//! ``elementary(start, stop)`` returning a float64 array (trial source,
-//! station, 3, 6, time), also read as a view, for trial sources
-//! ``start..stop``: the search streams ``chunk_points`` of the ``n_points``
-//! at a time and never holds them all (the callable runs with the GIL, the
-//! search without). Parameters are keyword arguments (``**params``); those
-//! left ``None`` take the Rust defaults (``DEFAULTS``), and
-//! ``check_params(**params)`` checks them without data, with those that only
-//! the Python layer uses. Trial sources
-//! run in parallel on seis's pool; results do not depend on the number of
-//! threads. The outputs are Rust arrays moved into numpy.
+//! per station) and ``noise`` are float64 arrays read as views without a
+//! copy. ``elementary`` is a callable ``elementary(start, stop)`` returning
+//! a float64 array (trial source, station, 3, 6, time), also read as a view,
+//! for trial sources ``start..stop``: the search streams ``chunk_points`` of
+//! the ``n_points`` at a time and never holds them all (the callable runs
+//! with the GIL, the search without). Parameters are keyword arguments
+//! (``**params``); those left ``None`` take the Rust defaults
+//! (``DEFAULTS``), and ``check_params(**params)`` checks them without data,
+//! with those that only the Python layer uses. Trial sources run in parallel
+//! on seis's pool; results do not depend on the number of threads. The
+//! outputs are Rust arrays moved into numpy.
 
 use numpy::PyReadonlyArray;
 use numpy::ndarray::{Array2, ArrayView5, Ix1, Ix2, Ix3, Ix5};
@@ -257,7 +256,7 @@ fn output<'py>(py: Python<'py>, o: Output) -> PyResult<Bound<'py, PyDict>> {
 /// of the ``bootstrap``.
 #[pyfunction]
 #[pyo3(signature = (
-    data, elementary, weights, freqmin, freqmax, sampling_rate, distance, *,
+    data, elementary, weights, freqmin, freqmax, sampling_rate, *,
     n_points, chunk_points, noise=None, _debug_input_addresses=false, **params
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -269,7 +268,6 @@ fn moment_tensors<'py>(
     freqmin: &Bound<'py, PyAny>,
     freqmax: &Bound<'py, PyAny>,
     sampling_rate: f64,
-    distance: &Bound<'py, PyAny>,
     n_points: usize,
     chunk_points: usize,
     noise: Option<&Bound<'py, PyAny>>,
@@ -283,7 +281,6 @@ fn moment_tensors<'py>(
     let weights: PyReadonlyArray<'_, f64, Ix2> = array_arg(weights, "weights")?;
     let fmin: PyReadonlyArray<'_, f64, Ix1> = array_arg(freqmin, "freqmin")?;
     let fmax: PyReadonlyArray<'_, f64, Ix1> = array_arg(freqmax, "freqmax")?;
-    let distance: PyReadonlyArray<'_, f64, Ix1> = array_arg(distance, "distance")?;
     let noise: Option<PyReadonlyArray<'_, f64, Ix3>> =
         noise.map(|z| array_arg(z, "noise")).transpose()?;
     let inputs = Inputs {
@@ -291,7 +288,6 @@ fn moment_tensors<'py>(
         weights: a.view(&weights, "weights")?,
         freq_min: a.view(&fmin, "freqmin")?,
         freq_max: a.view(&fmax, "freqmax")?,
-        distance: a.view(&distance, "distance")?,
         noise: a.view_opt(&noise, "noise")?,
         sampling_rate,
     };

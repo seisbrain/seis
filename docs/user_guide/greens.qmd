@@ -82,7 +82,7 @@ for ax in axes[-1]:
     ax.set_xlabel("Time after the origin (s)")
 ```
 
-`sources` is a `greens.source(...)` with a moment tensor or force, a catalog, event tables, or a list of them. An event has a moment tensor or else a nodal plane with Mw, placed and timed as the [Conventions](../about/conventions.qmd#greens-functions) say: an ISOLA or GCMT result at its centroid. The seismograms of all are summed. A force is `force=[east, north, up]` in N, constant or as a history sampled at `sampling_rate`. The source time function is `"step"` (the default), `"triangle"`, `"boxcar"` or `"brune"` with a `duration`, or a moment-rate array of unit area with its `sampling_rate`.
+`sources` is a `greens.source(...)` with a moment tensor or force, a catalog, event tables, or a list of them. An event has a moment tensor or else a nodal plane with Mw, placed and timed as the [Conventions](../about/conventions.qmd#greens-functions) say: an ISOLA or GCMT result at its centroid. The seismograms of all are summed into one record for each station: for one of each event, call it once for each. In a sum, the amplitudes of every source but the earliest are up to 5 % too small at a tenth of the store's sampling rate and 29 % at a quarter of it; with a `sampling_rate` four times the store's they are 2 % too small there. A force is `force=[east, north, up]` in N, constant or as a history sampled at `sampling_rate`. The source time function is `"step"` (the default), `"triangle"`, `"boxcar"` or `"brune"` with a `duration`, or a moment-rate array of unit area with its `sampling_rate`.
 
 | Option | Meaning |
 |---|---|
@@ -95,7 +95,7 @@ for ax in axes[-1]:
 
 : Options of `seismograms` {tbl-colwidths="[25,75]"}
 
-A `seis.warnings.RiskySettingWarning` says that the grid is too coarse to interpolate in: its nodes are more than a tenth of an S wavelength apart at the store's `max_frequency`, or at the inverse of the shortest source duration if that is lower. Compute the store with more distances and depths, or with the `max_frequency` that you filter to.
+A `seis.warnings.RiskySettingWarning` says that the grid is too coarse to interpolate in: its nodes are more than a tenth of an S wavelength apart at the store's `max_frequency`, or at the inverse of the shortest source duration if that is lower. Compute the store with more distances and depths, or with the `max_frequency` that you filter to. It also says that a moment tensor lies between two depths of the store in different layers, where its seismograms jump: give the store a source depth at the top of the layer and one 1 mm above it.
 
 A source less than 8 km deep needs closer distances than that at low frequencies, in proportion to its depth and down to a third, as its surface waves change faster with distance; [`compute_for_pairs`](hspec96.qmd#compute-a-store-for-your-stations) does it for you.
 

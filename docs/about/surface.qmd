@@ -42,15 +42,15 @@ A mode must be slower than the S waves of the half-space. A faster wave loses en
 
 `measure_dispersion()` passes a record through narrow filters, one after the other. The largest envelope behind each filter is where the wave group of that period arrives, and the distance over that time is the group velocity [@dziewonski1969].
 
-**The filters** are $e^{-\alpha (f/f_k - 1)^2}$, with a width of $1/\sqrt{2\alpha}$ of their frequency $f_k$: 10 % with the default $\alpha = 50$. They are 0.4 widths apart. A record's spectrum is seldom flat, so what passes a filter has another mean frequency than the filter. The period is therefore measured on the wave at the envelope's maximum and not taken from the filter. The velocities at the periods asked for are interpolated.
+**The filters** are $e^{-\alpha (f/f_k - 1)^2}$, with a width of $1/\sqrt{2\alpha}$ of their frequency $f_k$: 10 % with the default $\alpha = 50$. They are 0.4 widths apart. A record's spectrum is seldom flat, so what passes a filter has another mean frequency than the filter. The period is therefore measured on the wave at the envelope's maximum and not taken from the filter [@levshin1992]. The velocities at the periods asked for are interpolated.
 
 **Which maximum.** The curve starts at the strongest one at the longest period, where higher modes are weakest, or nearest to `guide`. From there it goes on to the nearest maximum behind the next filter, in both directions, until that is further away than the envelope is wide. If this gives no curve, the strongest maximum at the next shorter period is tried, and so on. With `min_snr=0`, periods at which the record is too short to tell the noise are tried last, as their maximum can be noise.
 
 **One wave or two.** The envelope of a single wave group behind a filter of width $\beta$ (rad/s) has the width $\tau$ with $(\beta\tau)^2 = 1 + (\beta^2\, dt/d\omega)^2$, where $t(\omega)$ is the arrival time along the curve. Where two modes overlap, or the source sends out next to nothing, the envelope is wider or narrower. If $(\beta\tau)^2$ is more than 30 % off, the curve ends one filter width before. A smaller difference counts in the uncertainty.
 
-Why it ends, and doesn't go on with a larger uncertainty: beyond such a place the arrivals can be those of the other wave. Its envelope is that of a single wave again, so nothing there tells. This was tried on synthetic seismograms of 16 random earths that no constant was set on. Without the end, 82 % of the periods had a velocity and not 72 %, but 8 % of the velocities were more than 5 % off and not 4 %. Of those beyond such a place that were stated to be good to 2 %, one in ten was more than 5 % off, and of the others one in a hundred. Ending only the group velocities, as a velocity model can tell the wave of a phase velocity, did well on simulated noise but not on real: in a year of correlations between 20 stations, 157 velocities that could be compared with published ones had a settled number of cycles and not 210, and 3 of them were a cycle off and not none.
+Why it ends, and doesn't go on with a larger uncertainty: beyond such a place the arrivals can be those of the other wave. Its envelope is that of a single wave again, so nothing there tells. This was tried on synthetic seismograms of 16 random earths that no constant was set on. Without the end, 82 % of the periods had a velocity and not 72 %, but 8 % of the velocities were more than 5 % off and not 5 %. Of those beyond such a place that were stated to be good to 2 %, one in ten was more than 5 % off, and of the others one in a hundred. Ending only the group velocities, as a velocity model can tell the wave of a phase velocity, did well on simulated noise but not on real: in a year of correlations between 20 stations, 157 velocities that could be compared with published ones had a settled number of cycles and not 210, and 3 of them were a cycle off and not none.
 
-**The width of the filter** moves the maximum by $\frac{1}{4}\beta^2\, d^2t/d\omega^2$, as it averages the arrival times over its band [@levshin1992]. That is computed from the curve and taken out, and counts in the uncertainty in full.
+**The width of the filter** moves the maximum where the curve bends. If the phase of the wave is taken to third order around the filter's frequency, the maximum of the envelope comes $\frac{1}{2\tau^2}\, d^2t/d\omega^2$ later than the arrival time $t(\omega)$ of the frequency measured on it, to first order in that curvature. This is computed from the curve and taken out, and counts in the uncertainty in full.
 
 **Phase velocities** come from correlations, whose phase at zero lag is known. With $\varphi$ the phase of the filtered correlation at the maximum,
 
@@ -59,6 +59,8 @@ $$k r = \omega t - \varphi + \frac{\pi}{4} - \frac{1}{2}\arctan\!\left(\beta^2 \
 The $\pi/4$ is that of a wave from sources all around the two stations [@bensen2007; @lin2008], and the arctangent is the turn that a dispersive wave gets from the filter. $N$ is one number for the curve: from filter to filter the phase must change as the arrival time says, which leaves a single $N$ to be chosen by the velocity model.
 
 A wrong $N$ adds the same phase at all periods, and a wrong model about the same share of it, so the whole curve tells them apart. Each $N$ gives a phase $k r$ at each period, and $\boldsymbol\delta$ are its relative differences from that of the model, $k r / (k r)_\mathrm{model} - 1$. They are weighed by the covariance $\mathbf{C}$ that they would have if the S velocity of each layer of the model were 5 % off (one standard deviation). The errors of two layers at depths $z_1$ and $z_2$ have the correlation $\exp(-|\ln(z_1/z_2)|/2)$, and the derivatives of the phase velocity turn them into those of the phases; 0.3 % is added for what this leaves out, and the error of the measured phase. The misfit $\boldsymbol\delta^T\mathbf{C}^{-1}\boldsymbol\delta$ is a parabola in $N$, and the $N$ with the smallest is taken. If that is above 25, or another $N$ has less than 9 more, the number is in doubt: a `RiskySettingWarning` says so, and `cycles_settled` is False.
+
+**Love waves of noise** need one more term. Noise from all around gives vertical channels the correlation $J_0(kr)$, which the $\pi/4$ is for. Transverse channels record only the cosine of the angle at which a Love wave crosses the line of the stations, and that gives $J_0(kr) - J_2(kr)$ [@aki1957]. Its phase is $1/(kr)$ ahead, which is taken off $kr$: 0.3 % at 3 wavelengths, 0.1 % at 5. With a `source_phase` of 0, for an earthquake in line, it isn't. The group velocities are too high by about as much. That is left in, as records without noise have about that uncertainty there, and others a larger one.
 
 **The uncertainty** is the root of a sum of squares:
 
@@ -105,12 +107,12 @@ The first term is the misfit of the data $d$ with uncertainties $\sigma$. The se
 
 ### Measured curves {#measured-uncertainties}
 
-**Earthquakes:** 10,957 velocities at periods from 6 to 50 s were measured on synthetic seismograms (`seis.greens.hspec96`) for random mechanisms at depths of 4 to 24 km, with noise of 0, 1 and 3 % of the largest amplitude. 84 % are within the stated uncertainty of the model's curve, 96 % within twice and 98 % within three times; the median stated is 1.0 %. The 0.1 period for the source was chosen on seismograms of this kind.
+**Earthquakes:** 11,032 velocities at periods from 6 to 50 s were measured on synthetic seismograms (`seis.greens.hspec96`) for random mechanisms at depths of 4 to 24 km, with noise of 0, 1 and 3 % of the largest amplitude. 83 % are within the stated uncertainty of the model's curve, 96 % within twice and 98 % within three times; the median stated is 1.0 %. The 0.1 period for the source was chosen on seismograms of this kind.
 
 | Distance | 200 km | 350 km | 500 km | 800 km | 1200 km |
 |---|---|---|---|---|---|
-| within 1 | 74 % | 82 % | 85 % | 87 % | 86 % |
-| within 2 | 93 % | 96 % | 96 % | 96 % | 96 % |
+| within 1 | 73 % | 82 % | 85 % | 87 % | 86 % |
+| within 2 | 93 % | 96 % | 97 % | 96 % | 96 % |
 
 : Share of velocities within the stated uncertainty and twice that {tbl-colwidths="[25,15,15,15,15,15]"}
 
@@ -118,9 +120,9 @@ These come from one earth. In 16 random ones, at random depths and distances, it
 
 The rest are mostly near the zeros of the source's radiation, where the phase of the source changes quickly with the period. No single record shows this; other earthquakes do.
 
-**Correlations** of noise from 2000 sources all around, with noise of 2, 5 and 10 % added, at 200 to 800 km: the root mean square of true over stated error is 0.9 to 1.0 for group and 0.9 to 1.1 for phase velocities. The ratios stay below 1 when the sources are 70 % stronger than average on one side and as much weaker on the other.
+**Correlations** of noise from 2000 sources all around, with noise of 2, 5 and 10 % added, at 200 to 800 km: the root mean square of true over stated error is 0.8 to 1.0 for group and 0.9 to 1.1 for phase velocities. The ratios are up to 0.1 larger when the sources are 70 % stronger than average on one side and as much weaker on the other.
 
-They are too small when the noise comes from few places. With 3000 sources at random azimuths the ratio is 1.2 for group and 1.8 for phase velocities, with 300 it is 1.3 and 2.2. The errors are still small then (the median is 0.4 % and 0.07 % with 3000), but the correlation can't tell how large they are. If all the noise comes from one direction, 20° off the line of the stations, the velocities are 2 to 8 % too high; from exactly along the line, the phase velocities are 0.6 to 3.5 % too low.
+They are too small when the noise comes from few places. With 3000 sources at random azimuths the ratio is 1.2 for group and 2.5 for phase velocities, with 300 it is 1.5 and 3.6. The errors are still small then (the median is 0.3 % and 0.08 % with 3000), but the correlation can't tell how large they are. If all the noise comes from one direction, 20° off the line of the stations, the velocities are 2 to 8 % too high; from exactly along the line, the phase velocities are 0.6 to 3.5 % too low.
 
 #### The number of cycles {#number-of-cycles}
 
@@ -198,7 +200,7 @@ This is the true error divided by the stated one. It would be 1 if the uncertain
 - **A wrong minimum (42 runs).** Started from the true earth, the inversion ends at a lower sum.
 - **Another model that fits about as well (4 runs).**
 
-So start from more than one model, and take a sharp boundary that you know of as a top of a layer. The numbers are from `scripts/surface_inversion_errors.py`. In them P velocity and density follow Brocher's relations in the earth too; where they don't, the errors are larger: a wrong rule moved Vs by one to three standard deviations in the cases tried.
+So start from more than one model, and take a sharp boundary that you know of as a top of a layer, with a jump of the start model there. The numbers are from `scripts/surface_inversion_errors.py`. In them P velocity and density follow Brocher's relations in the earth too; where they don't, the errors are larger: a wrong rule moved Vs by one to three standard deviations in the cases tried.
 
 ## How it was made
 
@@ -236,12 +238,12 @@ NoisePy's module can't be imported from its release, so the test runs the one fu
 
 | | stations | Rayleigh waves | Love waves | difference, median | largest |
 |---|---|---|---|---|---|
-| Mineral, Virginia, 2011 (Mw 5.8, a thrust) | 9 | 69 of 81 periods | 75 of 81 | 1.3 % | 6.7 % |
-| Mount Carmel, Illinois, 2008 (Mw 5.2, strike-slip) | 5 | 13 of 45 | 42 of 45 | 1.3 % | 12.5 % |
+| Mineral, Virginia, 2011 (Mw 5.8, a thrust) | 9 | 69 of 81 periods | 75 of 81 | 1.3 % | 7.6 % |
+| Mount Carmel, Illinois, 2008 (Mw 5.2, strike-slip) | 5 | 13 of 45 | 43 of 45 | 1.4 % | 13.6 % |
 
 : Measured group velocities against the model of the region {tbl-colwidths="[34,10,18,14,14,10]"}
 
-Most Rayleigh curves of the strike-slip earthquake end early because the envelope isn't that of a single wave. In synthetic seismograms that happens near a zero of the source's radiation; whether it is the reason here was not checked. The 12.5 % is a velocity at 40 s with an uncertainty of 7 %. The example of the guide (COWI, 1300 km) is one of the stations that fit best: all its velocities are within 3 %, and half within 1 %.
+Most Rayleigh curves of the strike-slip earthquake end early because the envelope isn't that of a single wave. In synthetic seismograms that happens near a zero of the source's radiation; whether it is the reason here was not checked. The 13.6 % is a velocity at 40 s with an uncertainty of 8 %. The example of the guide (COWI, 1300 km) is one of the stations that fit best: all its velocities are within 3 %, and half within 1 %.
 
 The tests also check that known models come back, that errors are as large as stated when the earth is drawn as the start model's uncertainty says, and that layers out of reach stay as they were.
 
@@ -251,7 +253,7 @@ The tests also check that known models come back, that errors are as large as st
 
 **Measured curves.** `sacmft96` writes the ten largest envelopes at each period and leaves the choice to the user, who picks a curve on the plot of `do_mft`. seis follows one and says where it ends. The other differences:
 
-- **The width of the filter** is corrected for. On noise-free Love waves at 900 km, seis's group velocities are off by 1.6 m/s on average and those of `sacmft96` by 2.3 m/s.
+- **The width of the filter** is corrected for. On noise-free Love waves at 900 km, seis's group velocities are off by 0.5 m/s on average and those of `sacmft96` by 2.3 m/s.
 - **Filters** of `sacmft96` end where they are $e^{-\pi}$ of their peak. seis's have no end.
 - **Two slips.** `sacmft96` gives arrival times half a sample early, as it takes the difference of two samples for the slope at the first. Its phases are up to a sample off, as it swaps the weights of the two samples between which it interpolates. Both shrink with the sampling interval: at 1 Hz and 500 km, half a sample is 0.3 % of 3 km/s.
 

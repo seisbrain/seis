@@ -763,7 +763,7 @@ class TestCut:
         patch = seis.Patch(noise(9), coords, ("time",), {"station": "A"})
         out = _lanes.lanes([patch.update_attrs(tag="other"), patch]).cut(1, 2, 3)
         assert out.dims == ("seed_id", "time") and out.shape == (1, 3)
-        assert out.get_array("seed_id").to_pylist() == [".A.."]
+        assert out.get_array("seed_id").tolist() == [".A.."]
         assert out.get_array("weight").tolist() == [2.0, 3.0, 4.0]
         assert out.attrs["station"] == "A"
         np.testing.assert_array_equal(out.data, patch.data[None, 2:5])
@@ -846,9 +846,9 @@ class TestLike:
         patch = seis.Patch.from_obspy(obspy.Stream(network(4)))
         lanes = _lanes.lanes(patch).take(np.array([False, True, False, True]))
         out = lanes.like(lanes.data)
-        assert out.get_array("station").to_pylist() == ["S001", "S003"]
-        ids = patch.get_array("seed_id").to_pylist()
-        assert out.get_array("seed_id").to_pylist() == [ids[1], ids[3]]
+        assert out.get_array("station").tolist() == ["S001", "S003"]
+        ids = patch.get_array("seed_id").tolist()
+        assert out.get_array("seed_id").tolist() == [ids[1], ids[3]]
         np.testing.assert_array_equal(out.data, patch.data[[1, 3]])
         none = lanes.take([])
         out = none.like(none.data)
@@ -944,7 +944,7 @@ class TestLike:
             out = lanes.pieces([_lanes.Piece(k, 0, 5, channel="HHR") for k in (0, 1)])
             want = ["XX.A..HHR", "YY.B.10.HHR"]
             assert _lanes.lanes(out).ids == want
-            assert out.get_array("seed_id").to_pylist() == want
+            assert out.get_array("seed_id").tolist() == want
 
     def test_used(self):
         """Each lane once, and the place of each choice."""

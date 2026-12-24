@@ -556,5 +556,6 @@ fn interpolate<'py>(
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; wholespace, corners, stf_weights, synthesize, interpolate);
     m.add("COMPONENTS", COMPONENTS.to_vec())?;
+    m.add("MAX_SAMPLES", synth::MAX_SAMPLES)?;
     Ok(())
 }

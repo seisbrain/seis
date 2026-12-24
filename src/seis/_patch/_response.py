@@ -51,8 +51,10 @@ def _options(
             raise TypeError(f"{name}: {value!r} is neither True nor False")
     if water_level is not None:
         water_level = _number("water_level", water_level)
-        if not math.isfinite(water_level):
-            raise ValueError(f"water_level: {water_level} is neither finite nor None")
+        if not 0.0 <= water_level < math.inf:
+            raise ValueError(
+                f"water_level: must be at least 0 (dB) or None, got {water_level:g}"
+            )
     if pre_filt is not None:
         if np.shape(pre_filt) != (4,):
             raise ValueError(f"pre_filt: {pre_filt!r} is not four frequencies")
@@ -109,6 +111,11 @@ def _channels(patches, method: str) -> list[list[Channel]]:
     def read(patch) -> list[Channel]:
         if not patch.size:
             raise ValueError(f"{method}: the patch has no samples")
+        if _rs.ground_motion(units := patch.attrs.get("data_units")):
+            raise ValueError(
+                f"{method}: must be given raw records, got samples in {units}; if they "
+                "are raw, correct the units with update_attrs(data_units=...)"
+            )
         codes, time = _convert.channels(patch, method)
         # (the interval of the rate that the file states, so files of one clock
         # that drifts share the spectra of their responses)

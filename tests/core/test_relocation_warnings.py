@@ -119,8 +119,8 @@ class TestNotRelocated:
         out, told = run(grow, dataset, dt, catalog, **WIDE)
         reasons = {
             unlinked: "no usable differential times",
-            wrong: "no link to another event within the limits: see distmax, max_rms, "
-            "hshiftmax and vshiftmax",
+            wrong: "no link to another event within the limits distmax=20000 m, "
+            "hshiftmax=10000 m, vshiftmax=10000 m, max_rms=0.2 s and min_obs=0",
         }
         message = told[sw.LocationFailedWarning]
         assert message.startswith("2 event(s) of 12 not relocated (")

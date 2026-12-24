@@ -573,6 +573,16 @@ def test_the_end_of_the_run_may_cut_a_pulse(delay, duration, own):
     np.testing.assert_array_equal(short, long[:, : short.shape[1]])
 
 
+@pytest.mark.parametrize("run", [sf2.simulate, sf2.requirements])
+@pytest.mark.parametrize(("delays", "first"), [([5.0], 0), ([6.0, 5.0], 1)])
+def test_a_run_that_ends_before_the_first_pulse_is_refused(run, delays, first):
+    late = [sf2.source(600.0, 100.0, **SHOT, delay=d) for d in delays]
+    message = rf"duration: must be more than 4.625 s, .*sources\[{first}\]; .*got 4.6$"
+    with pytest.raises(ValueError, match=message):
+        run(small(), late, RECEIVERS, duration=4.6)
+    run(small(), late, RECEIVERS, duration=4.7)
+
+
 @pytest.mark.parametrize("rate", [100.0, 300.0, 1024.0, 77.123, 1000 / 7])
 @pytest.mark.parametrize("time", ["1970-01-01", "2024-05-06T07:08:09.123456789"])
 def test_a_sample_is_at_time_zero(rate, time):
@@ -965,27 +975,27 @@ def test_a_body_touches_only_what_its_outline_does():
     assert area(cut(one, side), -1) == pytest.approx(3200.0, rel=1e-6)
 
 
-@pytest.mark.parametrize(
-    ("x", "depth", "off"),
-    [
-        ([600, 1400, 1000], [300, 300, 700], 0.1),  # three sides
-        # thinner than an element, so that it comes out thicker
-        ([1350, 830, 820, 1030], [650, 680, 630, 620], 0.5),
-    ],
-)
-def test_bodies_that_no_block_fits(x, depth, off):
-    section = sf2.section(ROCK, **KEYS, bodies=[sf2.body(x, depth, **SOIL)])
+def test_a_body_of_three_sides():
+    """Which no block fits."""
+    wedge = sf2.body([600, 1400, 1000], [300, 300, 700], **SOIL)
+    mesh = sf2.mesh(sf2.section(ROCK, **KEYS, bodies=[wedge]), max_frequency=10.0)
+    assert area(mesh, 2) == pytest.approx(0.5 * 800 * 400, rel=0.1)
+
+
+def test_a_soft_zone_that_dips():
+    """Its elements must be shorter than those of the rock around it."""
+    zone = sf2.body([600, 785, 1102, 917], [350, 350, 900, 900], **SOIL)
+    section = sf2.section(ROCK, **KEYS, bodies=[zone])
     mesh = sf2.mesh(section, max_frequency=10.0)
-    want = 0.5 * abs(np.dot(x, np.roll(depth, -1)) - np.dot(depth, np.roll(x, -1)))
-    assert area(mesh, 2) == pytest.approx(want, rel=off)
+    assert area(mesh, 2) == pytest.approx(185 * 550, rel=0.02)
 
 
 def test_a_slanted_dyke():
     """Along the diagonal of the elements, which no block fits."""
-    dyke = sf2.body([500, 620, 1400, 1280], [900, 900, 350, 350], **SOIL)
+    dyke = sf2.body([500, 700, 1400, 1200], [900, 900, 350, 350], **SOIL)
     section = sf2.section(ROCK, **KEYS, bodies=[dyke])
     mesh = sf2.mesh(section, max_frequency=10.0)
-    assert area(mesh, 2) == pytest.approx(120 * 550, rel=0.1)
+    assert area(mesh, 2) == pytest.approx(200 * 550, rel=0.1)
     # smaller than an element, and beside the section
     speck = sf2.body([700, 701, 701], [150, 150, 151], **SOIL)
     square = sf2.body([700, 701, 701, 700], [150, 150, 151, 151], **SOIL)
@@ -994,6 +1004,31 @@ def test_a_slanted_dyke():
         section = sf2.section(ROCK, **KEYS, bodies=[dyke, lost])
         with pytest.raises(ValueError, match=r"bodies\[1\]: holds the middle of no"):
             sf2.mesh(section, max_frequency=10.0)
+
+
+def test_a_body_that_comes_out_wrong_is_refused():
+    def cut(*bodies, per=1.5):
+        section = sf2.section(ROCK, **KEYS, bodies=bodies)
+        return sf2.mesh(section, max_frequency=10.0, elements_per_wavelength=per)
+
+    # a bed thinner than an element
+    bed = sf2.body([1350, 830, 820, 1030], [650, 680, 630, 620], **SOIL)
+    with pytest.raises(ValueError, match=r"bodies\[0\]: .* a quarter of its area"):
+        cut(bed)
+    assert area(cut(bed, per=3.0), 2) == pytest.approx(17900, rel=0.02)
+    # the tunnel in it takes all elements of a lining
+    around = np.linspace(0, 2 * np.pi, 60, endpoint=False)
+    x, depth = np.cos(around), np.sin(around)
+    lining = sf2.body(1000 + 150.3 * x, 600 + 150.3 * depth, **SOIL)
+    tunnel = sf2.body(1000 + 150 * x, 600 + 150 * depth)
+    with pytest.raises(ValueError, match=r"bodies\[0\]: would be 0 elements, with"):
+        cut(lining, tunnel)
+    # what a later body covers does not count, be it a part or all of it
+    upper = sf2.body([500, 1500, 1500, 500], [300, 300, 530, 530], **SOIL)
+    stiff = {"vp": 3000.0, "vs": 1700.0, "density": 2300.0}
+    lower = sf2.body([500, 1500, 1500, 500], [460, 460, 800, 800], **stiff)
+    assert area(cut(upper, lower), 2) == pytest.approx(1000 * 160, rel=0.01)
+    assert area(cut(upper, upper), 3) == pytest.approx(1000 * 230, rel=0.05)
 
 
 def test_pictures():

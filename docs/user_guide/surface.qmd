@@ -224,6 +224,7 @@ A period that can't be trusted has no row. Each option that leaves periods out h
 - **Ask for periods 20 % apart or more** if the curve goes into an inversion. The filters of closer ones overlap, so their errors are alike, and the inversion then states uncertainties that are too small.
 - **See where a curve ends.** Two modes that arrive together make one wave of neither velocity, so the curve ends there, whatever the options ([why](../about/surface.qmd#measuring-a-curve)). `guide` picks a mode only where it arrives apart.
 - **Compare several earthquakes.** Where a source sends out few waves of a period, its curve can be off by up to half a period of time.
+- **Look for a `PoorFitWarning`** if events follow each other within minutes. Each gets the strongest wave that arrives while its own can, so one wave may be measured for two events. The velocities of one of them are then wrong, by 20 to 30 % for events 30 s apart at 400 km. The warning names the record and the events. Keep only the rows of the event that sent the wave, mostly the larger one.
 
 ## Measure curves from noise
 
@@ -417,6 +418,7 @@ below[["depth", "vs", "vs_uncertainty"]].round(1)  # 180, 280 and 500 m/s are tr
 Before you use a curve:
 
 - **Draw it on the image.** 1 to 2 % of the velocities picked on several shots over made-up soils were more than 5 % off, and 2 to 3 % on a single shot ([numbers](../about/surface.qmd#picked-curves)). Most of the wrong ones are a whole curve on a higher mode. A `PoorFitWarning` tells of another curve that is at least half as high, and gives a point for `guide`.
+- **Over soft ground, strike on the soft ground itself, or strike from both ends and compare the curves at the frequencies that both have.** Where they differ, at least one follows another wave, and its uncertainty does not show it; where they share hardly a frequency, that is no sign of agreement. If the ground gets stiffer with depth and you can tell the modes apart, expect the slower curve to be the fundamental mode. In one [simulated basin](https://seisbrain.github.io/seis_studies/studies/29-fibre-over-a-basin/) with a floor that rises to one side, shots from beyond that side gave curves twice too fast with an uncertainty of 1 to 2 %, and the slower curve was right in every pair that could be compared.
 - **The uncertainty** is that of a single shot, and held the true velocity in 71 to 73 % of the cases, and twice it in 92 to 95 %. For the mean of many shots it is too large, about 2.4 times from seven on. It can't tell of the wrong mode, of two modes that make one peak, or of waves too long for the line.
 - **Don't trust a higher mode on a short line**, where the ridges of two modes run into each other. With a point given on it, 4 % of the velocities were more than 5 % off.
 
@@ -598,7 +600,7 @@ The default of 0.4 is wide, as the curves may be all that you have.
 Before you trust a model of `invert_dispersion()`:
 
 - **Look for a `PoorFitWarning`.** A misfit above 1.2 usually means layers too thick at the top, a curve given the wrong mode, or uncertainties that are too small. An `rms_misfit` far below 1 means uncertainties larger than the scatter of the velocities.
-- **Start from a second model.** If the results differ by more than their uncertainties, the curves alone don't decide.
+- **Start from a second model.** If the results differ by more than their uncertainties, the curves alone don't decide. If they agree, that proves nothing next to a sharp boundary: beside one, eight smooth start models ended alike. Where Vs rises from 1500 to 2400 m/s at 1 km, a layer beside the step was more than 5 uncertainties off in 3 of 24 runs, without a warning. Put the jump in the start model: then none was more than 3 off.
 - **Compare `vs_uncertainty` with `start_vs_uncertainty`.** Where they are the same share of Vs, the curves say nothing about the layer.
 
 [How far to trust it](../about/surface.qmd#how-far-to-trust-the-uncertainties) has the numbers.
@@ -610,7 +612,7 @@ The parameters of `settings=`, only those you change, such as `settings={"alpha"
 | Setting | Default | Of | Meaning |
 |---|---|---|---|
 | `alpha` | 50 | `measure_dispersion`, `dispersion_energy` | How narrow the filters are: a larger one separates periods better, and waves in time worse. |
-| `min_wavelengths` | 3 | `measure_dispersion` | Periods with fewer wavelengths between source and station have no velocity. |
+| `min_wavelengths` | 3 | `measure_dispersion` | Periods with a smaller `n_wavelengths` have no velocity. That is the arrival time in periods, in the crust some 10 % more than the distance in wavelengths. |
 | `source_phase` | 0.785398 | `measure_dispersion` | The phase (rad) that the source gives the waves of a correlation: π/4 for noise from everywhere, 0 for one in line with the stations. |
 | `spherical` | False | `dispersion`, `sensitivity`, `invert_dispersion` | Whether the layers are those of a sphere of 6371 km, not of a flat earth. |
 | `max_iterations` | 100 | `invert_dispersion` | Steps of the search for the model before it gives up, with a `PoorFitWarning`. |

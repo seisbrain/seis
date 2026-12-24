@@ -296,10 +296,10 @@ mod tests {
         assert_eq!(within("x", 1, 1, 3), Ok(1));
         assert_eq!(within("x", 0.5, 0.0, 0.5), Ok(0.5));
         assert_eq!(between("x", 1, 0, 2), Ok(1));
-        for level in [0.0, 100.0, f64::NAN] {
-            let rule = "confidence_level: must be above 0 and below 100, got";
+        for level in [0.95, 100.0, f64::NAN] {
+            let rule = "confidence_level: must be above 1 and below 100, got";
             assert_eq!(
-                message(between("confidence_level", level, 0.0, 100.0)),
+                message(between("confidence_level", level, 1.0, 100.0)),
                 format!("{rule} {level}")
             );
         }

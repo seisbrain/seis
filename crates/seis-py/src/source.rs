@@ -765,6 +765,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // (the phase is that of the spectra)
     m.getattr("FIT_SPECTRA_DEFAULTS")?.del_item("phase")?;
     m.add("DENSITY", fit::DENSITY)?;
+    m.add("NYQUIST_SHARE", spectrum::NYQUIST_SHARE)?;
     let more = [
         ("window_length", local::ML_WINDOW_LENGTH),
         ("pre", spectrum::PRE),

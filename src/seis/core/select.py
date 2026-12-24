@@ -29,7 +29,7 @@ import pandas as pd
 import pyarrow as pa
 
 from seis.core import _warn
-from seis.core._checks import require_columns
+from seis.core._checks import code_text, require_columns
 from seis.core._keys import isin, keys
 from seis.core._uncertainty import standard_deviation
 from seis.core.stations import StationLookup, StationsLike
@@ -465,7 +465,11 @@ def _pick_table(picks: pd.DataFrame) -> pd.DataFrame:
     text = (*NSLC, "event_id", "phase_hint")
     errors = ("uncertainty", "lower_uncertainty", "upper_uncertainty")
     new = {
-        c: picks[c].astype(object).fillna("").astype(str) for c in text if c in picks
+        c: code_text(picks[c], f"picks.{c}")
+        if c in NSLC
+        else picks[c].astype(object).fillna("").astype(str)
+        for c in text
+        if c in picks
     }
     empty = {c: "" for c in text} | {c: np.nan for c in errors}
     return picks.assign(**{c: v for c, v in empty.items() if c not in picks}, **new)

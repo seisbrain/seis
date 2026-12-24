@@ -10,32 +10,27 @@ read them here, so the same list works in both.
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
 
-from seis.core._checks import floats, require_columns
+from seis.core._checks import code_text, floats, require_columns
 
 _COLUMNS = {"p_delay": "P", "s_delay": "S"}
 
 
 def check_delays(
-    delays,
-    vp_vs_ratio: float | None = None,
-    *,
-    phases: Collection[str] | None = None,
-    max_delay: float = math.inf,
+    delays, vp_vs_ratio: float | None = None, *, max_delay: float = math.inf
 ) -> dict[tuple[str, str], float]:
     """
     ``delays``, a sequence of ``(station, phase, delay s)``, as a mapping
     from ``(station, phase)`` to the delay, checked (``ValueError``): a
-    station code or ``NET.STA``, a phase of ``phases`` (any phase code
-    when None), a finite delay at most ``max_delay`` in size, and each
-    station and phase once. A table has a row per station: ``network``,
-    ``station``, ``p_delay`` and ``s_delay`` (missing for none); or ``delay``
-    in place of the two, as Hypoinverse's delay file has it: that of P and,
-    times the ``vp_vs_ratio`` where the call has one, of S.
+    station code or ``NET.STA``, the phase P or S, a finite delay at most
+    ``max_delay`` in size, and each station and phase once. A table has a row
+    per station: ``network``, ``station``, ``p_delay`` and ``s_delay`` (missing
+    for none); or ``delay`` in place of the two, as Hypoinverse's delay file has
+    it: that of P and, times the ``vp_vs_ratio`` where the call has one, of S.
     """
     if isinstance(delays, pd.DataFrame):
         if "delay" in delays:
@@ -48,7 +43,8 @@ def check_delays(
             s = p if vp_vs_ratio is None else vp_vs_ratio * p
             delays = delays.assign(p_delay=p, s_delay=s)
         require_columns(delays, ("network", "station", *_COLUMNS), "delays")
-        names = delays["network"] + "." + delays["station"]
+        codes = [code_text(delays[c], f"delays.{c}") for c in ("network", "station")]
+        names = codes[0] + "." + codes[1]
         delays = [
             (name, phase, delay)
             for column, phase in _COLUMNS.items()
@@ -76,12 +72,8 @@ def check_delays(
             raise ValueError(
                 f"delays: the station must be a code or NET.STA, not {station!r}"
             )
-        if phases is None:
-            if not isinstance(phase, str) or not phase:
-                raise ValueError(f"delays: the phase must be a code, not {phase!r}")
-        elif not isinstance(phase, str) or phase not in phases:
-            names = " or ".join(repr(p) for p in phases)
-            raise ValueError(f"delays: the phase must be {names}, not {phase!r}")
+        if phase not in ("P", "S"):
+            raise ValueError(f"delays: the phase must be 'P' or 'S', not {phase!r}")
         if not (math.isfinite(value) and abs(value) <= max_delay):
             limit = "" if math.isinf(max_delay) else f" and at most {max_delay:g} s"
             raise ValueError(

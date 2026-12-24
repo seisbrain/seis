@@ -11,7 +11,7 @@ from seis.warnings import MissingWaveformWarning
 
 from . import _law
 from ._bank import Bank
-from ._detectors import Detectors, instrument_names
+from ._detectors import Detectors, instrument_names, window_energies
 from ._records import Records, instruments
 
 #: The noise is cut in bins of this length (s), of which each gives its largest
@@ -83,10 +83,13 @@ def _fitted(detectors: Detectors, bank: Bank, records: Records) -> list[_law.Law
         some = np.random.default_rng(0).choice(len(pieces), PIECES, replace=False)
         pieces = [pieces[i] for i in np.sort(some).tolist()]
     peaks, start = [np.empty((len(bank.rows), 0))], [np.empty(0, dtype=np.int64)]
+    energies = []
     for first, count in pieces:
-        found, at = bank.maxima(bank.read(first, count + bank.size - 1), bins)
+        data = bank.read(first, count + bank.size - 1)
+        found, at = bank.maxima(data, bins)
         peaks.append(found)
         start.append(first + at)
+        energies.append(window_energies(data, bank.size).sum(axis=0))
     largest: np.ndarray = np.concatenate(peaks, axis=1)
     at = np.concatenate(start)
     # Without the bins that hold a part of the window of a known event, and
@@ -101,7 +104,8 @@ def _fitted(detectors: Detectors, bank: Bank, records: Records) -> list[_law.Law
     if noise.shape[1] < FEWEST:
         return []
     per_day = _law.DAY * records.rate / bins
+    samples = _law.independent_samples(np.concatenate(energies))
     return [
-        _law.fitted(row, per_day, len(basis))
+        _law.fitted(row, per_day, len(basis), samples)
         for row, basis in zip(noise, bank.bases, strict=True)
     ]

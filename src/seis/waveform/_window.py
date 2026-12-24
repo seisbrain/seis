@@ -109,8 +109,10 @@ def cluster(
     """
     Cluster waveforms by similarity, and find what lines them up.
 
-    Every two traces are correlated and the most similar ones joined first, as in
-    Detex. Nothing is cut or moved: `trim_to()` cuts the lined-up windows.
+    Every two traces are correlated, whatever their station and channel, and the most
+    similar ones joined first, as in Detex. To group earthquakes, give the traces of
+    one channel: ``windows.select(station="S000", location="00", channel="HHZ")``.
+    Nothing is cut or moved: `trim_to()` cuts the lined-up windows.
 
     Parameters
     ----------

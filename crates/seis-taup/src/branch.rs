@@ -244,7 +244,8 @@ impl TauBranch {
         let top = layers[top_num];
         let mut new_time = 0.0;
         let mut new_dist = 0.0;
-        if top.bot_p >= p && top.top_p >= p {
+        // (A ray that turns above the branch, whatever its top layer.)
+        if p <= self.max_ray_param && top.bot_p >= p && top.top_p >= p {
             let mut times = vec![];
             let mut dists = vec![];
             for (k, l) in layers.iter().enumerate().take(bot_num + 1).skip(top_num) {

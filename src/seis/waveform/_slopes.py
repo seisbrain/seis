@@ -34,8 +34,10 @@ def local_slopes(
         sampled. NaN marks missing samples and channels.
     min_slope, max_slope : float
         The range of slopes to try (s/m, one over the apparent velocity),
-        positive where arrivals come later at larger distances. Arrivals
-        steeper than the range get a slope at its end, or a wrong one.
+        positive where arrivals come later at larger distances. Take it
+        wider than the slopes that you look for: where the best is the first
+        or the last one tried, both results are NaN, since the end of a range
+        is no measurement.
     samples : bool, default False
         Whether the windows are numbers of samples, odd ones.
     **dim
@@ -76,7 +78,8 @@ def local_slopes(
       so does the missing channel itself; they are of fewer channels, with
       which noise reaches a higher semblance;
     - where all samples of a window are zero. A dead channel of zeros counts
-      as a record that agrees with no other: set it to NaN.
+      as a record that agrees with no other: set it to NaN;
+    - where the best slope is the first or the last one tried.
 
     The scan and its results take about 24 bytes a sample besides the patch,
     up to 16 more where samples are not float64 or are missing: 2.4 GB for

@@ -76,7 +76,8 @@ The tests compare with ObsPy and evalresp, in CI on Linux, macOS and Windows. On
 - **No in-place processing**: a new patch or spool is returned, as by every seis method, and an inventory never changes.
 - **Warnings** come as one `seis.warnings.ResponseWarning` per kind and call, listing the traces.
 - **Missing responses**: one `ValueError` names every channel without a response (each once, at the start of its first record); ObsPy stops at the first.
-- **Parameters** are checked before any trace is touched: `pre_filt` must be four increasing finite frequencies, `taper_fraction` between 0 and 1, `water_level` finite or `None`.
+- **Parameters** are checked before any trace is touched: `pre_filt` must be four increasing finite frequencies, `taper_fraction` between 0 and 1, `water_level` at least 0 or `None`.
+- **Records that are ground motion already** (m, m/s or m/s² in `data_units`) are refused. ObsPy's traces state no units, and a response can be removed twice.
 - **Well-formedness** is checked as lxml does, but the reader is not a validating XML parser: the few documents lxml refuses for non-ASCII characters it does not allow in names or text nodes over 10 MB are read.
 
 The full lists, with tests and tolerances, are in the PORTING.md of [responses](https://github.com/seisbrain/seis/blob/main/crates/seis-response/PORTING.md) and of [the StationXML reader](https://github.com/seisbrain/seis/blob/main/crates/seis-stationxml/PORTING.md).

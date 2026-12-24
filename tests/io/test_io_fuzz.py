@@ -227,14 +227,17 @@ def test_valid_tables_read_the_same_however_encoded(data):
 )
 def test_any_station_codes_round_trip_through_csv(codes, coords):
     """Codes of any text (commas, quotes, newlines, "NA", "00", "") and
-    any finite coordinates write and read back exactly."""
+    any finite coordinates write and read back exactly, latitudes up to the poles."""
     df = pd.DataFrame(
         codes, columns=["network", "station", "location", "channel"]
     ).drop_duplicates(ignore_index=True)
     n = len(df)
     values = np.resize(np.asarray(coords), (4, n))
     df = df.assign(
-        latitude=values[0], longitude=values[1], elevation=values[2], depth=values[3]
+        latitude=np.clip(values[0], -90.0, 90.0),
+        longitude=values[1],
+        elevation=values[2],
+        depth=values[3],
     )
     buf = io.BytesIO()
     sio.write_stations(df, buf, file_format="csv")

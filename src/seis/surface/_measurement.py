@@ -542,22 +542,22 @@ def measure(waves, periods, wanted, distance, options, reference) -> SimpleNames
     why[:] = ""
     why[ask < omega[0]], why[ask > omega[-1]] = curve.ends
 
-    # A filter averages the arrival time over its band, a Gaussian of variance
-    # band²/2 in power: that adds a quarter of band² times the curvature.
-    reach = np.minimum(reach, 2.0 * band)
+    # Where the curve bends, the maximum of an envelope is late by half the curvature
+    # over the envelope's squared width.
+    reach, width = np.minimum(reach, 3.0 * band), found.width[chain]
     lower, upper = (np.interp(omega + s * reach, omega, time) for s in (-1, 1))
-    added = (lower - 2.0 * time + upper)[wide] * (0.5 * band[wide] / reach[wide]) ** 2
-    added = np.interp(omega, omega[wide], added)
+    late = 0.5 * (lower - 2.0 * time + upper)[wide] / (reach * width)[wide] ** 2
+    late = np.interp(omega, omega[wide], late)
 
     # noise, or other waves, as a share of the wave
     near = np.abs(omega[:, None] - omega) <= band[:, None]
     other = np.sqrt(4.0 / 3.0 * (near @ curve.odd**2) / near.sum(axis=1))
     other = np.fmax(other, 1.0 / found.snr[chain])
-    error = other * band * found.width[chain] ** 2 / np.sqrt(2.0)
+    error = other * band * width**2 / np.sqrt(2.0)
     source = options.source_error * 2.0 * np.pi / omega
-    error = np.sqrt(error**2 + added**2 + source**2)
+    error = np.sqrt(error**2 + late**2 + source**2)
 
-    time_at = np.interp(ask, omega, time - added)
+    time_at = np.interp(ask, omega, time - late)
     out.velocity[0] = distance / time_at
     out.uncertainty[0] = out.velocity[0] * np.interp(ask, omega, error) / time_at
     out.snr = np.interp(ask, omega, found.snr[chain])
@@ -601,6 +601,7 @@ def _phases(out, found, chain, other, ask, distance, reference, options) -> None
     best, second = np.argsort(misfit)[:2]
     out.settled = bool(misfit[best] < FITS and misfit[second] - misfit[best] > CLEAR)
     kr += 2.0 * np.pi * count[best]
+    kr /= 1.0 + options.ahead / kr**2  # (less 1 / kr, but never negative)
     out.velocity[1] = ask * distance / kr
     out.uncertainty[1] = out.velocity[1] / kr * error
     out.cycles_from_reference[1] = cycles - count[best]
@@ -636,3 +637,18 @@ def result(records, wave: str, periods, curves) -> pd.DataFrame:
             "cycles_settled": settled | (kind == 0),
         }
     )
+
+
+def shared_waves(records, curves) -> list[str]:
+    """The records in which one wave is measured for two events, with these: at one
+    period it arrives less than a period apart."""
+    rows = curves.drop_duplicates(["record", "period"])
+    rows = rows.join(records[["lane", "start"]], on="record")
+    rows["arrival"] = rows["distance"] / rows["velocity"] - rows["start"]
+    rows = rows.sort_values(["lane", "period", "arrival"])
+    by = rows.groupby(["lane", "period"])
+    near = by["arrival"].diff() < rows["period"]
+    first, second = by["event_id"].shift()[near], rows["event_id"][near]
+    pairs = (sorted(ids) for ids in zip(first, second, strict=True))
+    names = zip(rows["seed_id"][near], pairs, strict=True)
+    return list(dict.fromkeys(f"{name} ({a}, {b})" for name, (a, b) in names))

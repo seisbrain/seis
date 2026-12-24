@@ -32,8 +32,8 @@ def _phased(
     the component ""; no lane at all is a ``ValueError``."""
     if not isinstance(phases, Mapping):
         raise TypeError(
-            'phases: must be a dict such as {"Z": "P", "N": "S", "E": "S"}, got '
-            f"{phases!r}"
+            'phases: must be a dict such as {"Z": "P", "N": "S", "E": "S", '
+            f'"1": "S", "2": "S"}}, got {phases!r}'
         )
     rule = {str(k).upper(): hint or "" for k, hint in phases.items()}
     lanes = _lanes.lanes(_of_components(waveforms, {*rule, ""}))
@@ -127,7 +127,7 @@ def characteristic(
 
     Each method has its own options, with the defaults of the
     [guide](../user-guide/pick.qmd#options). An option of another method is an
-    error.
+    error. Those of `trigger()` are of each record less its median.
 
     Parameters
     ----------
@@ -146,9 +146,9 @@ def characteristic(
     Returns
     -------
     Patch or Spool
-        The functions with the coordinates of the waveforms: a patch for a
-        patch, else a spool, held in memory. A trace with gaps gives one for
-        each part.
+        The functions with the coordinates of the waveforms, NaN while the
+        averages warm up: a patch for a patch, else a spool, held in memory.
+        A trace with gaps gives one for each part.
 
     Examples
     --------
@@ -194,7 +194,8 @@ def trigger(
 
     Each method has its own windows and thresholds, with the defaults of the
     [guide](../user-guide/pick.qmd#options). An option of another method is an
-    error.
+    error. The median of each record is taken out first, as an offset hides
+    arrivals.
 
     Parameters
     ----------
@@ -215,7 +216,9 @@ def trigger(
         Longest trigger (s). A longer one ends there, and another can begin.
     phases : dict, default {"Z": "P"}
         Which components to pick, and the phase that they are labelled with:
-        only the vertical ones, as P. ``None`` as a phase picks without a label.
+        only the vertical ones, as P. A letter that is not listed is not picked,
+        so the horizontals need all of theirs: ``{"Z": "P", "N": "S", "E": "S",
+        "1": "S", "2": "S"}``. ``None`` as a phase picks without a label.
 
     Returns
     -------
@@ -293,7 +296,9 @@ def filterpicker(
     pandas.DataFrame
         One row for each pick, with its ``uncertainty`` (s), its ``polarity``,
         the level at the trigger as ``strength`` and the ``period`` (s) of the
-        band that triggered.
+        band that triggered. The uncertainty is the time from the pick to the
+        trigger, a 40th of the period at least and no standard deviation: an
+        emergent onset is often farther away.
 
     Examples
     --------
@@ -527,7 +532,8 @@ def refine(
 
     Useful after a trigger, which comes late: the window around each pick is
     split where the two parts differ most in their variance. Give the raw
-    records, as a filter delays the onset or hides the first motion.
+    records, as a filter delays the onset or hides the first motion. It suits
+    sharp onsets: a good pick of an emergent one moves late.
 
     Parameters
     ----------
@@ -537,6 +543,7 @@ def refine(
         A pick table: at least ``network``, ``station`` and ``time``.
     pre, post : float, default 1.0 and 0.5
         The window begins ``pre`` (s) before a pick and ends ``post`` after it.
+        A pick that is off by as much as that can move farther away.
 
     Returns
     -------
@@ -634,10 +641,11 @@ def polarity(
         With less a pick is ``"undecidable"``.
     pick_uncertainty : float or "own", optional
         ``"pugh"``: standard deviation (s) of the times of all picks, 0.01 by
-        default. ``"own"`` takes each pick's own uncertainty.
+        default. ``"own"`` takes each pick's own uncertainty. One below a sample
+        counts as one sample.
     pick_offset : float, optional
         ``"pugh"``: how far after the pick the onset is expected, in
-        ``pick_uncertainty``, 1.0 by default. Negative for picks that come late.
+        ``pick_uncertainty``, 0.0 by default. Negative for picks that come late.
     noise_length : float, optional
         ``"pugh"``: length (s) of the noise before the pick, 1.0 by default.
     window_length : float, optional
@@ -680,11 +688,17 @@ def polarity(
     none = np.zeros(0)
     _pick.polarity([], none, none.astype(np.int64), none, **params)  # (checks them)
     rows = C.read_picks(picks)
-    around = (
-        _POLARITY["noise_length"] if noise_length is None else noise_length,
-        _POLARITY["window_length"] if window_length is None else window_length,
-    )
-    p = C.plan(_lanes.lanes(waveforms), rows, around)
+    lanes = _lanes.lanes(waveforms)
+    given = _POLARITY | {k: v for k, v in params.items() if v is not None}
+    around = 0.0, given["window_length"]
+    if method == "pugh":
+        # Ten uncertainties, of a sample at least, on both sides of the onset.
+        sigma = C.pick_errors(rows.picks)[1] if own else given["pick_uncertainty"]
+        sigma = np.where(np.isfinite(sigma), sigma, given["pick_uncertainty"])
+        sigma = np.maximum(sigma, 1 / lanes.rate.min(initial=np.inf))
+        reach, late = _pick.POLARITY_SIGMAS * sigma, given["pick_offset"] * sigma
+        around = given["noise_length"] + reach - late, reach + late
+    p = C.plan(lanes, rows, around)
 
     def kernel(data, rates, trace, picks):
         uncertainty = p.uncertainty[picks] if own else None

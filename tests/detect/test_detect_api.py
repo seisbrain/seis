@@ -96,7 +96,9 @@ def test_the_groups_and_their_waveforms(data):
         assert captured[-1] >= 0.9 and (captured[:-1] < 0.9).all()
         mine = events[events["detector"] == i]
         np.testing.assert_allclose(mine["energy_captured"], share[:, -1])
-        np.testing.assert_allclose(mine["amplitude"], np.linalg.norm(rows, axis=1))
+        # (without the noise, which has less than a fiftieth of the energy)
+        share = mine["amplitude"] ** 2 / (rows**2).sum(axis=1)
+        assert share.between(0.98, 1.0, inclusive="left").all()
         assert row["energy_captured"] == pytest.approx(captured[-1])
         assert mine["time"].is_monotonic_increasing
     # Events are lined up: closer to each other than their picks (30 ms) are.
@@ -304,9 +306,7 @@ def test_parts_of_the_records_change_nothing(data, detections, monkeypatch):
     _, records, detectors = data
     monkeypatch.setattr(_scan, "CHUNK", 7919)
     found = detect.scan(records, detectors)
-    exact = ["detector", "station", "time", "event_id"]
-    pd.testing.assert_frame_equal(found[exact], detections[exact])
-    np.testing.assert_allclose(found["statistic"], detections["statistic"], rtol=1e-9)
+    pd.testing.assert_frame_equal(found, detections, rtol=1e-9)
 
 
 def test_detectors_need_all_their_channels(data, detections):
@@ -565,14 +565,15 @@ def test_thresholds(data):
     # all, and that is the threshold.
     from seis.detect import _law
 
-    assert _law.Law(0.0, 1.0, 100.0).level(1e3) == _law.Law(0.0, 1.0, 100.0).commonest
+    law = _law.Law(0.0, 1.0, 100.0, 200.0)
+    assert law.level(1e3) == law.commonest
     # A law that the largest peaks can't have is passed over without a warning.
     rng = np.random.default_rng(0)
     peaks = rng.beta(10, 140, (17280, 30)).max(axis=1)
     quakes = 0.1 * rng.exponential(size=17280) * (rng.random(17280) < 0.05)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        law = _law.fitted(np.minimum(peaks + quakes, 0.99), 17280.0, 20)
+        law = _law.fitted(np.minimum(peaks + quakes, 0.99), 17280.0, 20, 300.0)
     assert np.isfinite(law).all()
 
 
@@ -640,6 +641,26 @@ def test_events_of_stations(data, detections):
     twice = pd.concat([detections[detections["station"] == "S000"]] * 2)
     twice["time"] += pd.to_timedelta(np.arange(len(twice)) % 2 * 0.1, unit="s")
     assert detect.associate(twice, detectors) is ex.catalog
+
+
+def test_which_events_are_known(data, detections):
+    """Those that the detectors were made of. The others of a catalog come back as
+    new ones, which their author tells from those that were given."""
+    ex, records, detectors = data
+    half = ex.catalog.select(ex.catalog.events["event_id"][::2])
+    made = dh.make(half, records, records)
+    found = detect.associate(detect.scan(records, made), made)
+    new = found.select(found.events.query("author == 'seis/detect'")["event_id"])
+    assert len(found.events) == len(half.events) + len(new.events)
+    true = ex.truth["time"][ex.truth["known"]]
+    assert (dh.matched(true, new.origins["time"]) >= 0).sum() == 4
+    # The detections of two days, one after the other, are those of one scan.
+    whole = detect.associate(detections, detectors)
+    new = whole.events.query("author == 'seis/detect'")
+    assert len(new) == len(whole.events) - 8
+    days = [detections[:40], detections[40:].reset_index(drop=True)]
+    again = detect.associate(pd.concat(days), detectors)
+    assert again.events["event_id"].tolist() == whole.events["event_id"].tolist()
 
 
 def test_the_statistic_checks_the_waveforms():

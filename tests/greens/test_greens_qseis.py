@@ -66,7 +66,7 @@ def test_compute_gives_a_store():
     assert block.dims == LAYERED_DIMS
     assert block.dtype == np.float32 and not block.data.flags.writeable
     assert block.shape == (1, 1, 2, 15, 121)
-    assert block.get_array("component").to_pylist() == COMPONENTS
+    assert block.get_array("component").tolist() == COMPONENTS
     assert block.get_array("receiver_depth").tolist() == [0.0]
     np.testing.assert_allclose(block.get_array("time"), np.arange(121) * 0.1)
     # Each trace starts the lead before its P arrival: four periods of the
@@ -94,7 +94,7 @@ def test_compute_matches_the_binding():
     raw = arrays(components=["ZSS", "THF"], t0=block.get_array("t0"))
     np.testing.assert_array_equal(block.data, raw["data"].astype(np.float32))
     np.testing.assert_array_equal(block.get_array("t0"), raw["t0"])
-    assert block.get_array("component").to_pylist() == ["ZSS", "THF"]
+    assert block.get_array("component").tolist() == ["ZSS", "THF"]
     assert raw["dt"] == 0.1
     assert raw["max_frequency"] == 2.5
 

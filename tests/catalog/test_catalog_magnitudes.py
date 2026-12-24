@@ -3,6 +3,7 @@ known, and on the kinds of catalog it reads."""
 
 from __future__ import annotations
 
+import inspect
 import re
 import warnings
 
@@ -351,3 +352,15 @@ def test_akis_formula():
     b = 1 / (LN10 * (m.mean() - 0.95))
     assert fit["b_value"] == pytest.approx(b, rel=1e-12)
     assert fit["b_value_uncertainty"] == pytest.approx(b / np.sqrt(1000), rel=0.1)
+
+
+@pytest.mark.parametrize("name", ("completeness_magnitude", "b_value", "b_positive"))
+def test_the_examples_of_the_docstrings(name, capsys):
+    """They run as they stand, and print what their comments say."""
+    doc = inspect.getdoc(getattr(catalog, name))
+    example = re.search(r"```python\n(.*?)```", doc, re.S)[1]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        exec(example, {})
+    said = re.findall(r"^print\(.*\)  # (.*)$", example, re.M)
+    assert said and capsys.readouterr().out.splitlines() == said

@@ -278,16 +278,22 @@ def test_columns_that_no_table_has():
     silent(core.to_tables, {"picks": more["picks"].drop(columns="event_id")[:0]})
 
 
-#: The functions that read event ids, by the name of the column in their messages.
+#: The functions that read event ids, by the table and the name that the column has
+#: in their messages.
 ID_READERS = {
-    "events.event_id": lambda ids: core.to_tables(
+    ("events", "events.event_id"): lambda ids: core.to_tables(
         {"events": EVENTS[:3].assign(event_id=ids)}
     ),
-    "picks.event_id": lambda ids: core.to_tables({"picks": PICKS.assign(event_id=ids)}),
-    "differential times.event_id_2": lambda ids: check_differential_times(
+    ("picks", "picks.event_id"): lambda ids: core.to_tables(
+        {"picks": PICKS.assign(event_id=ids)}
+    ),
+    ("phase picks", "picks.event_id"): lambda ids: phase_picks(
+        PICKS.assign(event_id=ids)
+    ),
+    ("pairs", "differential times.event_id_2"): lambda ids: check_differential_times(
         PICKS.assign(network="XX", event_id_1="a", event_id_2=ids, phase="P", dt=0.1)
     ),
-    "sp_ratios.event_id": lambda ids: _sp_rows(
+    ("S/P ratios", "sp_ratios.event_id"): lambda ids: _sp_rows(
         _NUMBERED, PICKS.assign(network="XX", event_id=ids, sp_ratio=2.0), _NUMBERED
     ),
 }
@@ -295,10 +301,11 @@ ID_READERS = {
 _NUMBERED = pd.DataFrame({"event_id": ["1", "2", "3"], "source_id": ""})
 
 
-@pytest.mark.parametrize("name", ID_READERS)
-def test_an_event_id_read_as_a_float(name):
+@pytest.mark.parametrize("reader", ID_READERS, ids=lambda reader: reader[0])
+def test_an_event_id_read_as_a_float(reader):
     """pandas makes 1.0 of an event 1 in a column with a gap."""
-    read, column = ID_READERS[name], name.rpartition(".")[2]
+    read, name = ID_READERS[reader], reader[1]
+    column = name.rpartition(".")[2]
     message = rf'^{re.escape(name)}: must be text, got 1\.0 .*\{{"{column}": str\}}\)$'
     for ids in ([1.0, np.nan, 3.0], [1.0, 2.0, 3.0]):  # (the gap taken out)
         with pytest.raises(ValueError, match=message):
@@ -310,7 +317,7 @@ def test_an_event_id_read_as_a_float(name):
 def test_a_differential_time_without_an_event():
     message = r"^differential times\.event_id_2\[1\]: must name an event, got nan$"
     with pytest.raises(ValueError, match=message):
-        ID_READERS["differential times.event_id_2"](["1", np.nan, "3"])
+        ID_READERS["pairs", "differential times.event_id_2"](["1", np.nan, "3"])
 
 
 def test_ids_of_picks_to_associate():

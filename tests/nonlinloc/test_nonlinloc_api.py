@@ -1461,6 +1461,22 @@ def test_a_file_is_as_the_same_table_in_memory(synthetic, tmp_path, suffix):
     assert (a.time, a.latitude, a.depth) == (b.time, b.latitude, b.depth)
 
 
+def test_a_crh_file_takes_the_ratio(synthetic, tmp_path):
+    """It has P velocities alone, in the file's km: as such a table does."""
+    ds = synthetic
+    path = tmp_path / "model.crh"
+    rows = zip(ds.model["vp"] / 1e3, ds.model["depth"] / 1e3, strict=True)
+    path.write_text("TEST\n" + "".join(f"{v:.2f} {z:.2f}\n" for v, z in rows))
+    kw = dict(vp_vs_ratio=1.7, grid_spacing=1000.0)
+    table = ds.model[["depth", "vp"]]
+    a, b = (
+        nll.locate(ds.catalog[:1], ds.inventory, m, **kw)[0].preferred_origin()
+        for m in (table, path)
+    )
+    assert str(a.method_id).endswith("nonlinloc")
+    assert (a.time, a.latitude, a.depth) == (b.time, b.latitude, b.depth)
+
+
 def test_max_distance_is_the_last_distance_node():
     """An explicit ``max_distance`` gives distance nodes up to the first at or
     beyond it (NLLoc's ``VGGRID 2 ny`` with ``ny = max_distance / spacing +

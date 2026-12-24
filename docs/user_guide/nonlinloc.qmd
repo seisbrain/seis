@@ -45,6 +45,8 @@ Files too: `nll.locate(sio.read_events("picks.xml"), sio.read_stations("stations
 
 - **`depth_uncertainty`** is the best sign, then the distance to the nearest station: with velocities 5 % too high the median depth error was 0.6 km for events deeper than their nearest station is far, and 3.7 km where that station was over four times as far. The RMS says nothing about the depth.
 - **At the top of the search,** 1 to 2 km above the highest station (with a 3D model, its top; with your own grids, never above theirs), a depth is a bound and not a measurement. Where it cannot be told from the top, the origin's comment says "the depth is not resolved: it may be at the top of the search". With velocities 5 % too high, the median depth error of these events was 5.1 km, and 0.9 km of the others. Many such events point to a model that is too fast or has its depths in km, or to missing `delays`.
+- **Two places can fit.** An earthquake at La Habra, California, with 8 picks got a depth of 1.7 ± 7.1 km: 73 % of its [samples](#samples) lie about 2 km deep, the others 7 km farther north and 17 km deep. The origin shows only one of the two.
+- **By the search alone** a place moves: with another `margin`, by 10 to 50 m across for ordinary events (medians of three data sets), much less than their uncertainty. `max_num_nodes=100000` in the [settings](#settings) makes that a third less and takes four to five times as long.
 - **Station elevations in km** give hardly a sign: the depths are too large by as much as the stations are high.
 
 ```{python}
@@ -81,7 +83,7 @@ An event at a side or the bottom, or within one standard deviation of it, gives 
 
 ## Draw where an event may be {#samples}
 
-`location_samples` takes what `locate` takes and returns places drawn from each event's probability. It locates the events again, so give it the few that you want to draw. With few picks do: the most probable place, `depth` of the origin, need not be in the middle of the possible ones, and P and S at two stations fit two places. Of 500 events with 4 picks, the middle depth of the samples was over 2 km from the most probable one for 67 %.
+`location_samples` takes what `locate` takes and returns places drawn from each event's probability. It locates the events again, so give it the few that you want to draw. With few picks do: the most probable place, `depth` of the origin, need not be in the middle of the possible ones. Of 500 events with 4 picks, the middle depth of the samples was over 2 km from the most probable one for 67 %.
 
 ```{python}
 few = ex.catalog.select(ex.catalog.events.event_id[:3])
@@ -118,7 +120,7 @@ plt.show()
 | `delays` | none | Station delays, as [Hypoinverse's](hypoinverse.qmd#station-residuals). |
 | `margin` | 30000 | How far the search reaches beyond the stations on every side (m). Raise it for events [outside the network](#outside-the-grid). |
 | `max_depth` | 40000 | Bottom of the search (m below sea level). |
-| `grid_spacing` | 500 | Spacing (m) of the travel-time grids. The search itself is finer: `min_node_size` of the [settings](#settings). |
+| `grid_spacing` | 500 | Spacing (m) of the travel-time grids. At 500 the origin times of the example are 0.014 s early, at 250 half of that. The search itself is finer: `min_node_size` of the [settings](#settings). |
 | `pick_uncertainty` | 0.05 | For picks without one: their error (s), P and S alike, so give S picks their own if they are worse. A pick's own is a standard deviation: one at a confidence level is converted (0.196 s at 95 % is 0.100 s). |
 | `model_uncertainty` | (0.02, 0.05, 2.0) | Error of the travel times, added to those of the picks: a fraction of the travel time, at least and at most so many s. `(0.05, 0.1, 2.0)` for a poor model. |
 | `min_picks` | 4 | Fewest picks that locate an event. |

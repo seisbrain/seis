@@ -109,7 +109,8 @@ def test_picks_to_probabilities_to_double_differences(network):
     assert len(origins_of(located, "nonlinloc")) == len(ex.truth)
     origins = origins_of(moved, "hypodd")
     assert len(origins) == len(ex.truth)
-    assert_near(origins, ex.truth, 100, 0.01)
+    # (travel-time grids of 500 m make the origin times 0.014 s early, of 250 m half)
+    assert_near(origins, ex.truth, 100, 0.02)
 
 
 def test_records_and_picks_to_a_moment_tensor():

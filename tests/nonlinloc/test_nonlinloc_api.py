@@ -1528,3 +1528,91 @@ def test_max_distance_is_the_last_distance_node():
     for bad in (0.0, -1.0, math.nan, math.inf):
         with pytest.raises(ValueError, match="max_distance"):
             nll.travel_time_grids(stations(), MODEL, max_distance=bad)
+
+
+def _network(width: float, n: int = 6) -> pd.DataFrame:
+    """Stations at sea level in a network ``width`` m wide from west to east."""
+    x = np.linspace(-0.5, 0.5, n) * width
+    y = np.resize([0.3, -0.35, 0.1], n) * width
+    lat, lon = as_projection(
+        Projection.from_proj("aeqd", "WGS84", 40.0, -110.0)
+    ).to_latlon(x, y)
+    codes = [f"S{i}" for i in range(n)]
+    return pd.DataFrame(
+        dict(network="XX", station=codes, latitude=lat, longitude=lon, elevation=0.0)
+    )
+
+
+@pytest.mark.parametrize(
+    ("width", "expected"),
+    [(5000.0, 100.0), (200.0, 20.0), (25_000.0, 500.0), (100_000.0, 500.0)],
+)
+def test_default_spacing_follows_the_network(width, expected):
+    """A fiftieth of the width, from 20 to 500 m, for grids and locations."""
+    kw = dict(phases=["P"], margin=1000.0, max_depth=2000.0, labels=["XX_S0_--"])
+    grid = nll.travel_time_grids(_network(width), MODEL, **kw)[0]
+    spacing = np.diff(grid.get_array("depth"))
+    assert np.allclose(spacing, expected, rtol=1e-3)
+    if expected == 500.0:
+        assert np.all(spacing == 500.0)
+
+
+def test_default_spacing_of_one_station_and_of_3d_grids():
+    """500 m where there is no width, and for 3D grids of a layered model."""
+    kw = dict(phases=["P"], margin=2000.0, max_depth=2000.0)
+    one = nll.travel_time_grids(_network(5000.0)[:1], MODEL, **kw)[0]
+    three = [
+        nll.travel_time_grids(
+            _network(5000.0), MODEL, settings={"grid_mode": mode}, **kw
+        )[0]
+        for mode in ("3D", "GRID3D")
+    ]
+    for grid in (one, *three):
+        assert np.allclose(np.diff(grid.get_array("depth")), 500.0)
+
+
+def test_shallow_events_of_a_small_network():
+    """Events 450 m under a network 2.2 km wide are found there, not in the air;
+    legacy mode keeps the spacing of 500 m."""
+    stations = _network(2200.0, 8)
+    model = layered_model(
+        [0.0, 150.0, 520.0], [2200.0, 3400.0, 4200.0], [1100.0, 1900.0, 2400.0]
+    )
+    kw = dict(grid_spacing=5.0, margin=1000.0, max_depth=1500.0)
+    grids = nll.travel_time_grids(stations, model, **kw)
+    projection = as_projection(Projection.from_proj("aeqd", "WGS84", 40.0, -110.0))
+    x, y = projection.to_xy(stations["latitude"], stations["longitude"])
+    start, rows = pd.Timestamp("2030-01-01"), []
+    depths = {"a": 300.0, "b": 450.0, "c": 600.0}
+    for event, depth in depths.items():
+        for name, distance in zip(
+            stations["station"], np.hypot(x - 100.0, y + 50.0), strict=True
+        ):
+            for phase in "PS":
+                grid = grids.select(station=f"XX_{name}_--", phase=phase)[0]
+                time = _time_at(grid, distance, depth)
+                rows.append(
+                    (event, "XX", name, phase, start + pd.Timedelta(time, "s"), 0.004)
+                )
+    names = ["event_id", "network", "station", "phase_hint", "time", "uncertainty"]
+    picks = {"picks": pd.DataFrame(rows, columns=names)}
+    found = nll.locate(picks, stations, model).origins.set_index("event_id")["depth"]
+    for event, depth in depths.items():
+        assert abs(found[event] - depth) < 60.0
+    # the spacing of each: that of the tables, and the original's
+    tables = nll.travel_time_grids(stations, model, phases=["P"])[0]
+    spacing = float(np.diff(tables.get_array("depth"))[0])
+    given = nll.locate(picks, stations, model, grid_spacing=spacing).origins
+    assert np.allclose(given["depth"], found.to_numpy(), atol=1e-6)
+    legacy = nll.legacy.locate(picks, stations, model).origins["depth"]
+    wide = nll.legacy.locate(picks, stations, model, grid_spacing=500.0).origins
+    assert np.array_equal(legacy, wide["depth"])
+    assert (legacy - found.to_numpy()).abs().max() > 100.0
+
+
+def _time_at(grid, distance: float, depth: float) -> float:
+    """The travel time (s) at a place, linear between the nodes of a 2D grid."""
+    r, z = grid.get_array("distance"), grid.get_array("depth")
+    times = np.asarray(grid.transpose("distance", "depth").data)
+    column = [np.interp(distance, r, times[:, k]) for k in range(len(z))]
+    return float(np.interp(depth, z, column))

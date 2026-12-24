@@ -29,7 +29,7 @@ def locate(
     grids: Spool | Sequence[Patch] | None = None,
     vp_vs_ratio: float | None = None,
     delays: Sequence[tuple[str, str, float]] | pd.DataFrame | None = None,
-    grid_spacing: float = 500.0,
+    grid_spacing: float | None = None,
     margin: float = 30000.0,
     max_depth: float | None = None,
     pick_uncertainty: float = 0.05,
@@ -41,7 +41,7 @@ def locate(
     Locate the events of a catalog as NonLinLoc does, errors included.
 
     The parameters and the result are those of
-    `seis.locate.nonlinloc.locate()`.
+    `seis.locate.nonlinloc.locate()`, but ``grid_spacing`` is 500 m without one.
     """
     return _locate_catalog(True, **locals())
 

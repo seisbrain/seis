@@ -252,6 +252,8 @@ picks[["time", "polarity", "p_up", "p_down"]]
 
 Only P picks are measured, on the vertical channel of their station; picks of other phases stay as they are. P picks that do not say which of several vertical channels (`HHZ`, `HNZ`) they are on stay unchanged with a `PickSkippedWarning`.
 
+**`"positive"` is up.** A vertical channel with a `dip` of 90 in the inventory points down, and its polarities come out reversed. Turn its records first, `wf.rotate(waveforms, "->ZNE", inventory=inventory)`, or swap the polarities of a station that has the vertical alone.
+
 **Refine the picks of a trigger first.** They come after the first motion, where a later swing gives the wrong polarity with a high probability, so `polarity` leaves them unchanged too until [`refine`](#refine) has moved them. Of 1,800 trigger picks of weak synthetic arrivals of 3 to 25 Hz, 2 of the 1,269 polarities found after `refine` were wrong. Refine the picks of `filterpicker` and `baer` too: of those on 12,800 sharp synthetic arrivals, 16,811 instead of 13,850 then got a polarity, with 11 wrong instead of 50.
 
 **A polarity is no sign of an arrival.** The probabilities say which way the trace goes at the pick, and in noise it goes up or down too: at 100 samples a second, a fifth of the picks in white noise got a polarity, and two thirds of those in noise below 10 Hz. They mean something only for picks on a clear onset.

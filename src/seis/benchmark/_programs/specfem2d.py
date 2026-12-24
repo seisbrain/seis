@@ -1,5 +1,5 @@
 """Waves in a vertical section: `seis.simulate.specfem2d` against SPECFEM2D
-on the same mesh with the same time steps: P-SV waves of an explosion in 1 s,
+on the same mesh with the same time steps: P-SV waves until 1 s after an explosion,
 for sections of 10 to 60 rows of elements and twice as many columns."""
 
 from __future__ import annotations
@@ -22,6 +22,8 @@ CASES = {
 }
 DURATION = 1.0
 FREQUENCY = 4.0
+#: That of the time steps, so that seis records every step, as SPECFEM2D does.
+SAMPLING_RATE = 700.0
 
 
 def missing() -> str | None:
@@ -43,13 +45,13 @@ def setup(case, size):
 
 def run_seis(case, inputs, threads):
     with timed((sf2.core._specfem2d, "simulate")) as engine:
-        sf2.simulate(*inputs, duration=DURATION)
+        sf2.simulate(*inputs, duration=DURATION, sampling_rate=SAMPLING_RATE)
     return {"engine": engine[0]}
 
 
 def run_original(case, inputs, threads):
     mesh, source, receivers = inputs
-    needs = sf2.requirements(*inputs, duration=DURATION)
+    needs = sf2.requirements(*inputs, duration=DURATION, sampling_rate=SAMPLING_RATE)
     push = {"x": source.x, "depth": source.depth, "moment": (1.0, 1.0, 0.0)}
     with timed((core, "run_program")) as native:
         reference.seismograms(
@@ -60,7 +62,7 @@ def run_original(case, inputs, threads):
             frequency=FREQUENCY,
             step=needs["time_step"],
             n_steps=needs["steps"],
-            lead=needs["steps"] * needs["time_step"] - DURATION,
+            lead=(needs["steps"] - 1) * needs["time_step"] - DURATION,
             quantity="velocity",
         )
     return {"native": native[0]}

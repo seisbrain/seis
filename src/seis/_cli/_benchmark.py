@@ -24,7 +24,8 @@ def add(commands) -> None:
         "inputs, and print a summary. Writes one CSV per program and "
         "machine.json. An original that is not available (reference "
         "programs in SEIS_BIN_DIR; pyocto, filterpicker and sourcespec "
-        "installed; SeisDvv.jl through SEIS_SEISDVV_PROJECT) is reported "
+        "installed; SeisDvv.jl through SEIS_SEISDVV_PROJECT, pySATSI and etas "
+        "through SEIS_PYSATSI_PYTHON and SEIS_ETAS_PYTHON) is reported "
         "as such, and seis is timed alone.",
     )
     sub.add_argument(
@@ -35,15 +36,8 @@ def add(commands) -> None:
         metavar="NAME",
         help=f"programs to run (default: all): {', '.join(PROGRAMS)}",
     )
-    sizes = sub.add_mutually_exclusive_group()
-    sizes.add_argument(
+    sub.add_argument(
         "--quick", action="store_true", help="the small sizes, 2 repetitions"
-    )
-    sizes.add_argument(
-        "--sizes",
-        type=_ints,
-        metavar="N,N",
-        help="these input sizes for every case (in each case's unit)",
     )
     sub.add_argument(
         "--threads",
@@ -85,7 +79,6 @@ def run(args) -> int:
         benchmark(
             args.program,
             quick=args.quick,
-            sizes=args.sizes,
             threads=args.threads,
             seis_only=args.seis_only,
             reps=args.reps,

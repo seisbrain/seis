@@ -17,7 +17,7 @@ import _plots as bp
 
 seis and GrowClust relocate clustered events using differential times (3 ms of added noise) from 16 stations and correlations between 0.5 and 1.
 
-seis also fixes 3 bugs of GrowClust; see [Differences from the original](../about/growclust.qmd#differences-from-the-original).
+seis also fixes bugs of GrowClust; see [Differences from the original](../about/growclust.qmd#differences-from-the-original).
 
 ```{python}
 #| echo: false

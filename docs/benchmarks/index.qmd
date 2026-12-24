@@ -15,12 +15,6 @@ sys.path.insert(0, str(top / "docs" / "benchmarks"))
 import _plots as bp
 ```
 
-```{python}
-#| echo: false
-#| output: asis
-print(bp.provisional_note())
-```
-
 The summary compares seis with the original programs at a realistic size of each case. Speed-up is the original's runtime divided by that of seis, so values below 1× mean seis was slower.
 
 ```{python}
@@ -36,31 +30,24 @@ bp.show(bp.speedup_figure)
 print(bp.speedup_table())
 ```
 
-In the table, *original timed* says which time of the original is compared: *own run* is the compiled program run on its own (its start and file I/O included), *Python call* a Python package's call (ObsPy, PyOcto, FilterPicker, SourceSpec).
+In the table, *original timed* says which time of the original is compared: *own run* is the compiled program run on its own (its start and file I/O included; for SeisDvv.jl, pySATSI and etas their calculation on data in memory), *Python call* a Python package's call (ObsPy, PyOcto, FilterPicker, SourceSpec).
 
-Where seis is slower:
+## Where seis is slower
 
-```{python}
-#| echo: false
-#| output: asis
-print(bp.why("hypoinverse", "locate", (
-    "- **Hypoinverse** ({one} on one thread): hyp2000 takes {original_per} per "
-    "event in its own run. seis's location itself takes a few percent of its "
-    "call; reading the catalog and building the located one take the "
-    "rest, and dominate at this size."
-)))
-```
+seis is slower on 15 of the 132 inputs that are timed. Most of them are small jobs: only classic STA/LTA of 100 traces and more takes longer than 0.1 s.
 
-- **Trim with padding** (on one thread): seis writes every result into new memory, where ObsPy writes into the trace it already holds, and touching fresh memory costs page faults ([About waveform processing](../about/waveform.qmd#performance)); with all threads seis is faster.
-- **Classic STA/LTA**: ObsPy's C function makes one pass over each trace; seis is slower on one thread and on all, for a reason not yet profiled.
-- **Waveform clustering** (on one thread): seis does more than the original, refining every lag between samples and lining up the traces of each cluster; with all threads it is faster.
+- **Hypoinverse with 10 and 100 events:** 48 and 64 ms against 7 and 47 ms, nearly all of it for reading the catalog and the stations and making the located catalog, while from 1,000 events on seis is twice as fast.
+- **Getting TauP's models ready:** 22 ms for one model against 6 ms, as ObsPy loads a model that it ships ready-made and seis builds it from the model file, once per process.
+- **A single trace of 100,000 samples:** taper and merge, and on all threads also filter and integrate, by 0.1 to 0.9 ms, as each call has a fixed cost, mostly for looking up how much memory is free, and one trace gains nothing from more threads.
+- **Phase velocities of surface waves on one thread:** by 0.3 ms with 5 layers and 0.1 ms with 20, as seis computes the group velocities too and about 0.9 ms of its call is Python around the calculation.
+- **Classic STA/LTA:** on one thread at every size, 0.40 against 0.32 s for 300 traces, and for a single trace on all threads too. Recursive STA/LTA is slower for a single trace, by 0.1 ms.
 
 ## Method
 
 - Both implementations use the same synthetic inputs.
-- Speed-ups compare seis's whole Python call with the original's own run where it is a separate program (its start and file I/O included, the Python that writes its files not), else with its Python call: the measure most favourable to the original.
-- In the case plots, *seis engine* isolates the computation. The original's *Python call* includes its wrapper.
-- Each thread count runs in a fresh process. PyOcto runs on as many threads as seis; the other originals on one, so the all-threads bars include parallelism they lack.
+- Speed-ups compare seis's whole call with the time of the original that the table names, the one most favourable to the original. Cross-correlation, pickers, moment tensors (ISOLA), source spectra and TauP are called with arrays, below the functions that take patches and catalogs.
+- In the case plots, *seis engine* is the time in seis's array-level functions. The original's *Python call* includes its wrapper.
+- Each thread count runs in a fresh process. PyOcto and REAL run on as many threads as seis, pySATSI in as many processes; the other originals on one, so the all-threads bars include parallelism they lack.
 - Timings show the median of repeated runs after a warm-up. Error bars show the range.
 
 ## Commit, hardware and software
@@ -78,9 +65,9 @@ print(bp.load_table())
 ```bash
 seis benchmark --quick                      # small sizes
 seis benchmark --program hash growclust     # two programs, full size
-seis benchmark --out docs/benchmarks/data   # all (about 4 h): these pages
+seis benchmark --out docs/benchmarks/data   # all (about 5½ h): these pages
 ```
 
-It prints a summary and writes one CSV per program and `machine.json` to a new folder `seis-benchmark-<date>` (or `--out`); [Command line](../user-guide/cli.qmd) lists the options.
+It prints a summary and writes one CSV per program and `machine.json` to a new folder `seis-benchmark-<date>` (or `--out`); [Command line](../user-guide/cli.qmd) lists the options. The timings here have 25 repetitions of `surface` and 10 of `isola` (`--reps`).
 
-For all comparisons, point `SEIS_BIN_DIR` at the reference binaries, install `pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six` from PyPI, and set `SEIS_SEISDVV_PROJECT` for SeisDvv.jl (see [Running the tests](../developers/tests.qmd)). If an original is missing, the command reports “original not available” and times seis alone.
+For all comparisons, point `SEIS_BIN_DIR` at the reference binaries, install `pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six` from PyPI, and set `SEIS_SEISDVV_PROJECT` for SeisDvv.jl, `SEIS_PYSATSI_PYTHON` and `SEIS_ETAS_PYTHON` for pySATSI and etas (see [Running the tests](../developers/tests.qmd)). If an original is missing, the command reports “original not available” and times seis alone; comparisons that need ObsPy are left out where it is not installed.

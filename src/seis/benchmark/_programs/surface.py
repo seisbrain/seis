@@ -1,5 +1,5 @@
 """Surface waves: `seis.surface` against srfdis96 and srfdrr96 of Computer
-Programs in Seismology: 5 modes of Rayleigh waves at 50 periods from 2 to 60
+Programs in Seismology: up to 5 modes of Rayleigh waves at 50 periods from 2 to 60
 s, in crusts of 5 to 50 layers.
 
 ``dispersion`` is the phase velocities (seis gives the group velocities with
@@ -19,11 +19,14 @@ from seis.test.reference._workdir import working_directory
 
 TITLE = "Surface-wave dispersion"
 SHORT = "srfdis96"
+SHORT_BY_CASE = {"sensitivity": "srfdis96 + srfdrr96"}
 ORIGINAL = "Computer Programs in Seismology 3.30 srfdis96, srfdrr96 (Fortran)"
 CASES = {
-    "dispersion": Case("layers", (5, 20, 50), quick=(5, 20), realistic=20),
+    "dispersion": Case(
+        "layers", (5, 20, 50), quick=(5, 20), realistic=20, label="velocities"
+    ),
     "sensitivity": Case(
-        "layers", (5, 20, 50), quick=(5, 20), realistic=20, label="with derivatives"
+        "layers", (5, 20, 50), quick=(5, 20), realistic=20, label="derivatives"
     ),
 }
 MODES = 5

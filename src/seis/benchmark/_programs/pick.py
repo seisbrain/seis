@@ -61,9 +61,9 @@ def setup(case, size):
 def run_seis(case, data, threads):
     rate = np.full(len(data), RATE)
     if case == "filterpicker":
-        _pick.filterpicker(data, rate)
+        _pick.filterpicker(data, rate, characteristic=True)
     elif case == "baer":
-        _pick.baer(data, rate)
+        _pick.baer(data, rate, characteristic=True)
     elif case == "ar_aic":
         _pick.ar_aic(data[0::3], data[1::3], data[2::3], rate[0::3])
     else:

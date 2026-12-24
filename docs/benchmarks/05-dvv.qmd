@@ -19,6 +19,8 @@ seis and SeisDvv.jl estimate dv/v from the 20–180 s window of synthetic 200 s 
 
 SeisDvv.jl runs on one thread, timed inside Julia after compilation.
 
+Both look for changes up to 2 % (`max_dvv=0.02`) in stretching and DTW. In WCC only seis has such a limit, on the delay it searches in each window: SeisDvv.jl looks at every lag. MWCS has none in either.
+
 No bugs are counted against SeisDvv.jl; the differences are listed in [Differences from SeisDvv.jl](../about/waveform.qmd#differences-from-seisdvv.jl).
 
 ```{python}

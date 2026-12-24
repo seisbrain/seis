@@ -37,4 +37,6 @@ PROGRAMS = (
     "taup",
     "surface",
     "specfem2d",
+    "satsi",
+    "etas",
 )

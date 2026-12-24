@@ -17,7 +17,7 @@ import _plots as bp
 
 seis and NonLinLoc 7.1.07 compute travel-time grids and run an octree search over the same volume using noisy P and S picks from 16 stations.
 
-seis also fixes 4 bugs of NonLinLoc, and several cases where it loops or reads undefined values; see [Differences from the original](../about/nonlinloc.qmd#differences-from-the-original).
+seis also fixes bugs of NonLinLoc, and several cases where it loops or reads undefined values; see [Differences from the original](../about/nonlinloc.qmd#differences-from-the-original).
 
 ```{python}
 #| echo: false

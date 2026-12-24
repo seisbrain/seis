@@ -181,6 +181,10 @@ class Processing(ABC):
         """
         Take the mean out along a dimension.
 
+        The mean of float32 samples is rounded, as NumPy's is: far from zero,
+        as in raw records of millions of counts, a part of it can stay. Give
+        such samples as float64.
+
         Parameters
         ----------
         dim : str, default "time"
@@ -870,9 +874,11 @@ class Processing(ABC):
             it once with `seis.Inventory.from_obspy()`.
         output : {"VEL", "DISP", "ACC", "DEF"}
             The result: ground velocity (m/s), displacement (m) or
-            acceleration (m/s²), or the response's own units. For a sensor of
-            something else, such as pressure, ``"VEL"`` is ``"DEF"``. A
-            polynomial response gives the units it is for.
+            acceleration (m/s²), or what the response is for, such as
+            pressure (``"DEF"``). Ground motion comes out in m, m/s or m/s²
+            from ``"DEF"`` too, also where the response is for nm/s. For a
+            sensor of something else ``"VEL"`` is ``"DEF"``. A polynomial
+            response gives the units it is for.
         water_level : float or None, default 60
             The water level of the inverse spectrum (dB), None for none. 60,
             ObsPy's default, weakens the high frequencies of accelerations
@@ -908,8 +914,9 @@ class Processing(ABC):
         ------
         ValueError
             If a channel has no response in the inventory (the error names
-            every such channel), an argument is out of its range, or
-            ``"DISP"`` or ``"ACC"`` is asked of a sensor of something else
+            every such channel), the samples are ground motion already (m,
+            m/s or m/s² in ``data_units``), an argument is out of its range,
+            or ``"DISP"`` or ``"ACC"`` is asked of a sensor of something else
             than ground motion.
         TypeError
             For the path of an inventory, which `seis.read_inventory()` reads.
@@ -990,7 +997,8 @@ class Processing(ABC):
         ------
         ValueError
             If a channel has no response in the inventory, or one whose
-            sensitivity is missing, zero or not finite.
+            sensitivity is missing, zero or not finite, or if the samples are
+            ground motion already.
         TypeError
             For the path of an inventory, which `seis.read_inventory()` reads.
 

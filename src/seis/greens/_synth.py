@@ -346,6 +346,42 @@ def _warn_coarse(
         )
 
 
+def _warn_layers(plan: _Plan, rows: dict, sources: list[Source]) -> None:
+    """A `RiskySettingWarning` if a moment tensor takes traces of the store from
+    another layer than its own: they jump at an interface, by about the ratio of
+    the elastic moduli."""
+    model = plan.store._model
+    if len(model) < 2:
+        return
+    top = model["top"].to_numpy() - model["top"].iloc[0]
+    moduli = np.array([model["density"] * model[v] ** 2 for v in ("vp", "vs")])
+
+    def at(depth):  # (rounded: on an interface but for a rounding error is on it)
+        layer = np.searchsorted(top, np.round(depth, 6), side="right") - 1
+        return moduli[:, np.maximum(layer, 0)]
+
+    depth = np.asarray(rows["source_depth"], dtype=np.float64)
+    nodes = np.array([_coordinate(plan, k, 0) for k in range(8)]).T
+    with np.errstate(divide="ignore", invalid="ignore"):  # (no vs in water)
+        off = np.nan_to_num(abs(at(nodes) / at(depth)[..., None] - 1.0)).max(axis=0)
+    off = (plan.weight * off).sum(axis=1)
+    off[[sources[i].moment_tensor is None for i in rows["source"]]] = 0.0
+    # As much as nodes at the largest spacing may lose.
+    if off.max(initial=0.0) > 1.0 - math.cos(math.pi * NODE_SPACING):
+        k = off.argmax()
+        near = np.unique(nodes[k][plan.weight[k] > 0])
+        ends = np.append(near, depth[k])
+        tops = top[(top > ends.min()) & (top <= ends.max())]
+        taken, begins = (" and ".join(f"{z:.8g}" for z in d) for d in (near, tops))
+        _warn.warn(
+            RiskySettingWarning,
+            f"a moment tensor at source depth {depth[k]:.8g} m is made from the "
+            f"store's depths {taken} m, and a layer begins at {begins} m, where its "
+            "seismograms jump: they are approximate; compute the store with a source "
+            "depth there and one 1 mm above it",
+        )
+
+
 def _coordinate(plan: _Plan, k: int, d: int) -> np.ndarray:
     out = np.full(len(plan.block), np.nan)
     for b in np.unique(plan.block[:, k][plan.block[:, k] >= 0]):
@@ -459,6 +495,7 @@ def _run(
         )
     _warn_fine(sources, dt)
     _warn_coarse(plan, used, sources, interpolation, highest)
+    _warn_layers(plan, rows, sources)
     terms = _terms(sources, dt, quantity)
     n_groups = len(groups) - 1
     # Times relative to the earliest origin: an epoch clock would cost
@@ -470,6 +507,13 @@ def _run(
     resolution = 2 * np.spacing(np.abs(origin).max()) if len(origin) else 0.0
     whole = np.round(relative / dt) * dt
     relative = np.where(np.abs(relative - whole) <= resolution, whole, relative)
+    span = relative.max(initial=0.0)
+    if 3 * n_groups * span / dt > _greens().MAX_SAMPLES:
+        raise ValueError(
+            "sources: all are summed into one record for each station, and those of "
+            f"{n_groups} stations over {span / 86400:.3g} days at {1 / dt:g} Hz are "
+            "too long; call it once for each event"
+        )
     start = (
         np.full(n_groups, np.nan)
         if start is None
@@ -554,11 +598,12 @@ def seismograms(
     settings: Mapping | None = None,
 ) -> Spool:
     """
-    Compute synthetic seismograms from a layered store.
+    Sum the seismograms of all sources into one record for each station.
 
-    Each source's contribution at each station is interpolated from the
-    store's basis traces, combined for its moment tensor and force, convolved
-    with its source time function and rotated; those of all sources are summed.
+    For a record of each event, call it once for each. Each source's
+    contribution at each station is interpolated from the traces of a layered
+    store, combined for its moment tensor and force, convolved with its source
+    time function and rotated.
 
     Parameters
     ----------
@@ -572,8 +617,11 @@ def seismograms(
         computed at, else its reference origin, timed as
         [Conventions](../about/conventions.qmd#greens-functions) say.
     stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
-        Anything `seis.core.stations.channel_table()` reads; one output per
-        network and station, at its first channel's position.
+        An inventory, or a table with ``network``, ``station``, ``latitude``,
+        ``longitude`` and ``elevation`` (m; if none is known at a position it is
+        0, with a warning) and, if you like, the other columns that
+        `seis.core.stations.channel_table()` reads. One output per network and
+        station, at its first channel's position.
     quantity : str, default "displacement"
         ``"displacement"`` (m), ``"velocity"`` (m/s) or ``"acceleration"``
         (m/s²).
@@ -612,14 +660,16 @@ def seismograms(
     ValueError
         For a point outside the store, a store without the components a
         source needs, traces of several rates without ``sampling_rate``, a 3D
-        store, or a bad option.
+        store, sources too far apart in time for one record of each station, or a
+        bad option.
 
     Warns
     -----
     RiskySettingWarning
         Linear interpolation between nodes more than a tenth of the
-        shortest S wavelength apart, or a source time function sampled more
-        finely than the seismograms.
+        shortest S wavelength apart; a moment tensor made from depths of the
+        store in another layer than its own; or a source time function sampled
+        more finely than the seismograms.
 
     Examples
     --------

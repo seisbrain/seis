@@ -39,6 +39,21 @@ def _mechanisms(catalog) -> pd.DataFrame:
     return rows
 
 
+def _angles(rows: pd.DataFrame, fault_plane_probability: float) -> list[np.ndarray]:
+    """The strike, dip and rake of the mechanisms ``rows``, or an error if some do
+    not say which of their planes has a ``fault_plane_probability`` that is not
+    the same for both."""
+    either = rows["event_id"][rows["is_either"]]
+    if len(either) and fault_plane_probability != 0.5:
+        raise ValueError(
+            "fault_plane_probability: must be 0.5 where a mechanism has two nodal "
+            "planes and no preferred_plane (1 or 2), got "
+            f"{fault_plane_probability} with "
+            + _warn.warning_message("without one", either, limit=3)
+        )
+    return [rows[name].to_numpy(np.float64) for name in ANGLES]
+
+
 def _planes(rows: pd.DataFrame, chosen: dict[str, np.ndarray]) -> pd.DataFrame:
     """The table of the ``chosen`` planes of the mechanisms ``rows``."""
     first = chosen["fault_plane"] == 1
@@ -74,9 +89,10 @@ def stress_tensor(
         gives them. Each event counts with its preferred, else first,
         mechanism.
     fault_plane_probability : float, default 0.5
-        The probability (0 to 1) that the preferred nodal plane of a
-        mechanism (plane 1 where it names none) is the fault; 1 if the faults
-        are known, which allows no ``choose_planes``.
+        The probability (0 to 1) that the preferred nodal plane of a mechanism
+        is the fault; 1 if the faults are known, which allows no
+        ``choose_planes``. Unless it is 0.5, each mechanism must say which plane
+        it prefers (``preferred_plane``, 1 or 2), or have only one.
     choose_planes : bool, default False
         Whether the nodal plane that is closer to failure in the stress found
         becomes the more probable fault, and the stress is found again, until the
@@ -87,7 +103,7 @@ def stress_tensor(
         mechanisms as given, drawn with replacement, on either plane. 0 gives
         no uncertainties (NaN).
     confidence_level : float, default 95.0
-        The percentage of the samples that the uncertainties hold, above 0 and
+        The percentage of the samples that the uncertainties hold, above 1 and
         below 100.
     seed : int, default 0
         Seed of the bootstrap samples.
@@ -151,9 +167,8 @@ def stress_tensor(
     check_given(params)
     _satsi.check_params(**params, **settings)
     rows = _mechanisms(catalog)
-    stress = _satsi.stress_tensor(
-        *(rows[name].to_numpy(np.float64) for name in ANGLES), **params, **settings
-    )
+    angles = _angles(rows, fault_plane_probability)
+    stress = _satsi.stress_tensor(*angles, **params, **settings)
     planes = _planes(rows, stress.pop("planes"))
     return stress, planes
 
@@ -224,7 +239,7 @@ def stress_field(
         left out as one to choose the ``damping``: they share an error, which
         more of them do not make smaller.
     confidence_level : float, default 95.0
-        The percentage of the samples that the uncertainties hold, above 0 and
+        The percentage of the samples that the uncertainties hold, above 1 and
         below 100.
     seed : int, default 0
         Seed of the bootstrap samples, and of the mechanisms left out in turn
@@ -302,11 +317,12 @@ def stress_field(
     else:
         found = labels(events, groups, neighbors)
     kept = found.row >= 0
-    rows = rows[kept]
+    rows, row = rows[kept], found.row[kept]
+    angles = _angles(rows, fault_plane_probability)
     try:
         out = _satsi.stress_field(
-            *(rows[name].to_numpy(np.float64) for name in ANGLES),
-            found.row[kept],
+            *angles,
+            row,
             len(found.table),
             found.neighbors,
             damping,
@@ -335,7 +351,7 @@ def stress_field(
     stress.attrs["confidence_level"] = confidence_level
     stress.attrs["converged"] = out["converged"]
     planes = _planes(rows, out["planes"])
-    planes.insert(2, "group", found.table["group"].to_numpy()[found.row[kept]])
+    planes.insert(2, "group", found.table["group"].to_numpy()[row])
     trade_off = pd.DataFrame(out["trade_off"])
     trade_off["is_chosen"] = trade_off["damping"] == out["damping"]
     return stress, planes, trade_off

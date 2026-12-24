@@ -10,7 +10,8 @@ picks of a catalog. `read_control()`, `read_obs()`, `read_hyp()`,
 reader takes a ``path`` (a path, ``bytes`` or a file object, compressed or
 not) or ``text=`` (not the binary scatter files). Writers take the ``path``
 last: a path (written atomically) or a binary file object. NonLinLoc grids are
-read and written by `seis.io.read_grid()` and `seis.io.write_grid()`.
+read and written by `seis.io.read_grid()` and `seis.io.write_grid()`, and
+`seis.io.read_events()` reads observations as a catalog.
 
 Times are float seconds since 1970-01-01 (UTC, no leap seconds).
 Coordinates, lengths and velocities read from or written to the files are
@@ -35,7 +36,9 @@ from seis.core.grid import _label_codes
 from seis.core.select import phase_kind
 from seis.core.stations import StationsLike
 from seis.core.times import epoch_seconds, to_datetime64
+from seis.io._format import Format
 from seis.io._source import (
+    Source,
     is_path,
     open_source,
     source_text,
@@ -231,12 +234,17 @@ def _delays(
     delays: list[tuple[str, str, float]], labels: list[str]
 ) -> list[tuple[str, str, float]]:
     """
-    Delays by grid label (``LOCDELAY``) as `locate()` takes them, by station: the
-    ``labels`` (``GTSRCE``) of a station must have the same. NLLoc takes the first
-    of a label that fits a pick, by its code or as P or S, so their order stays.
+    Delays by grid label (``LOCDELAY``) as `locate()` takes them, by station and
+    for P and S: the ``labels`` (``GTSRCE``) of a station must have the same. NLLoc
+    takes the first of a label that fits a pick, so the first of each phase counts.
     """
     given: dict[str, dict[str, float]] = {}
     for label, phase, value in delays:
+        if phase not in ("P", "S"):
+            raise ValueError(
+                f"LOCDELAY: the phase of {label} must be P or S, not {phase}: "
+                "locate() has one delay for all picks of P, and one for those of S"
+            )
         given.setdefault(label, {}).setdefault(phase, value)
     out: dict[str, dict[str, float]] = {}
     codes = _codes(labels)
@@ -279,7 +287,7 @@ def _events(files: list[dict], exclude: list[tuple[str, str]]) -> T.EventTables:
         bad = np.flatnonzero(bad & ~out)
         if len(bad):
             raise ValueError(
-                f"LOCFILES: the {phase[bad[0]]} pick of {label[bad[0]]} has {what}"
+                f"NLLOC_OBS: the {phase[bad[0]]} pick of {label[bad[0]]} has {what}"
             )
 
     refuse(d["weight"] != 1.0, "a weight between 0 and 1: give it 1 or 0")
@@ -319,6 +327,8 @@ def read_obs(
 ) -> dict:
     """
     Read every column of an NLLOC_OBS observation file, as written.
+
+    For a catalog with the picks: ``seis.io.read_events("picks.obs")``.
 
     Phases are kept as written. ``QUAL`` errors are quality classes, turned
     into errors by ``qual2err`` as NLLoc reads them (``error_type`` ``GAU``
@@ -520,6 +530,28 @@ def read_grid_header(path=None, *, text: str | None = None) -> dict:
     seis.io.read_grid : Read a grid file.
     """
     return _common.parse_grid_header(source_text(path, text=text))
+
+
+# ------------------------------------------------------------------ kinds
+
+
+def _read_events(src: Source, kind: str) -> T.EventTables:
+    return _events([read_obs(src.data())], [])
+
+
+#: The formats of `seis.io`'s kind-level readers.
+_FORMATS = (
+    Format(
+        name="nonlinloc.obs",
+        description="NonLinLoc phase file (NLLOC_OBS)",
+        reads=("events",),
+        writes=(),
+        read=_read_events,
+        sniff=None,  # (`read_obs` passes over the lines of other files)
+        extensions=(".obs",),
+        aliases=("nlloc_obs",),
+    ),
+)
 
 
 __all__ = [

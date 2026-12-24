@@ -141,14 +141,32 @@ def test_a_given_window_that_ends_before_the_s_waves():
     assert RiskySettingWarning not in run(dataset().stream, window_length=30.0)[1]
 
 
+@pytest.mark.parametrize(("start", "said_p"), [(-5.5, None), (-6.5, "-0.")])
+def test_a_source_whose_waves_begin_before_the_window(start, said_p):
+    """The nearest station is 36 km away, at least 5.8 s for a P wave. A source
+    earlier than that is not found as it was."""
+    out, said = run(records(shift=start), time_shift=(-8.0, 3.0))
+    (mt,) = out.focal_mechanisms["moment_tensor"].iloc[0]
+    names = ("m_rr", "m_tt", "m_pp", "m_rt", "m_rp", "m_tp")
+    found = np.array([getattr(mt.tensor, name) for name in names])
+    off = np.linalg.norm(found - TRUTH) / np.linalg.norm(TRUTH)
+    if said_p is None:
+        assert off < 0.01 and not said
+        return
+    (message,) = said.pop(RiskySettingWarning)
+    assert "give an earlier origin time: " in message
+    assert f"(time shift {start} s, P wave at {said_p}" in message
+    assert off > 0.1 and not said
+
+
 def test_errors_of_the_centroid_are_not_below_its_grid():
     """A strong signal leaves the probability to one cell; its width is known."""
     out, _ = run(dataset().stream, settings=dict(n_samples=10, data_variance=1e-30))
     row = out.origins.iloc[-1]
     assert row["depth_uncertainty"] == pytest.approx(1000.0 / np.sqrt(12.0))
     assert row["time_uncertainty"] == pytest.approx(0.5 / np.sqrt(12.0))
-    kw = dict(trial_depths=8000.0, time_shift=(1.0, 1.0), settings={"n_samples": 10})
-    out, _ = run(dataset().stream, **kw)
+    kw = dict(trial_depths=8000.0, time_shift=(1.0, 1.0))
+    out, _ = run(dataset().stream, **kw, settings={"data_variance": 1e-30})
     assert out.origins.iloc[-1][["depth_uncertainty", "time_uncertainty"]].isna().all()
     # a spread over more cells is kept, and the spacing is that at the best
     nodes = np.array([1.0, 2.0, 6.0, 2.0])
@@ -156,6 +174,20 @@ def test_errors_of_the_centroid_are_not_below_its_grid():
     assert core._at_least_a_cell(0.1, nodes, 1.0) == pytest.approx(1 / np.sqrt(12.0))
     assert core._at_least_a_cell(0.1, nodes, 2.0) == pytest.approx(2.5 / np.sqrt(12.0))
     assert np.isnan(core._at_least_a_cell(np.nan, nodes, 1.0))
+
+
+@pytest.mark.parametrize("variance", [None, 1e-12])
+def test_no_errors_without_the_variance_of_the_noise(variance):
+    settings = {"n_samples": 10, "data_variance": variance}
+    out, said = run(dataset().stream, settings=settings)
+    assert not said
+    (mt,) = out.focal_mechanisms["moment_tensor"].iloc[0]
+    assert (mt.tensor.m_rr_errors.uncertainty is None) == (variance is None)
+    rows = pd.concat([out.origins.iloc[-1], out.magnitudes.iloc[-1]])
+    kinds = ["depth", "time", "mag"]
+    for name in ("uncertainty", "confidence_level"):
+        errors = rows[[f"{kind}_{name}" for kind in kinds]]
+        assert errors.isna().all() if variance is None else (errors > 0).all()
 
 
 def noisy(stream, scale):

@@ -41,7 +41,7 @@ from seis.core.proj import Projection, as_projection
 from seis.core.stations import StationLookup, channel_table
 from seis.core.velocity import layered_model
 from seis.locate import nonlinloc as nll
-from seis.locate.nonlinloc._catalog import grid_stations
+from seis.locate.nonlinloc._catalog import M_PER_DEG, grid_stations
 from seis.locate.nonlinloc.core import _WHY, _box
 from seis.warnings import (
     AdjustedWarning,
@@ -863,7 +863,7 @@ def test_travel_time_grids_options():
         sta, MODEL, max_depth=5000.0, grid_spacing=1000.0, phases=["S"], angles=True
     )[0]
     p = G.projection_of(g)
-    assert p.kind == "aeqd_sphere" and p.rotation == 0.0
+    assert p.kind == "tmerc" and p.rotation == 0.0
     assert (p.latitude, p.longitude) == pytest.approx((40.0, -120.0), abs=0.05)
     with pytest.raises(TypeError, match=r"layered_model\(\)\) or a spool of 3D"):
         nll.travel_time_grids(sta, 1, angles=True)
@@ -998,14 +998,17 @@ def test_location_samples_are_what_the_errors_come_from(synthetic, located):
     for name, samples in out.groupby("event_id"):
         o = events[name]
         assert 900 < len(samples) <= 1000
-        got = samples[["latitude", "longitude", "depth"]]
-        spread = got.std(ddof=0).to_numpy()
+        got = samples[["latitude", "longitude", "depth"]].to_numpy()
+        # in m on the map, whose degrees are not quite those of the errors
+        frame = as_projection(re.search(r"\((.*)\)", o.comments[1].text)[1])
+        spread = np.std([*frame.to_xy(*got[:, :2].T), got[:, 2]], axis=1)
         want = [
-            o[f"{c}_errors"].uncertainty for c in ("latitude", "longitude", "depth")
+            o[f"{c}_errors"].uncertainty for c in ("longitude", "latitude", "depth")
         ]
-        np.testing.assert_allclose(spread, want, rtol=2e-3)
-        far = np.abs(got.mean().to_numpy() - [o.latitude, o.longitude, o.depth])
-        assert np.all(far < spread)
+        degree = np.array([math.cos(math.radians(o.latitude)), 1.0]) * M_PER_DEG
+        np.testing.assert_allclose(spread, want * np.append(degree, 1.0), rtol=1e-6)
+        far = np.abs(got.mean(axis=0) - [o.latitude, o.longitude, o.depth])
+        assert np.all(far < got.std(axis=0))
     # the options and settings of locate, and the same samples again
     some = dict(settings={"num_scatter": 50}, min_picks=33)
     few = nll.location_samples(

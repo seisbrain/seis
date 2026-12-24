@@ -270,12 +270,13 @@ def full_event(k: int) -> ev.Event:
         )
         for m in range(3)
     ]
-    # seis's own fields (HASH's grade, probability and count).
+    # seis's own fields (HASH's grade, probability, count and S/P misfit).
     for m, fm in enumerate(mechanisms):
         fm.extra = AttribDict(
             quality={"value": "ABC"[m], "namespace": schema.NAMESPACE},
             probability={"value": d.f(), "namespace": schema.NAMESPACE},
             n_acceptable={"value": d.f(), "namespace": schema.NAMESPACE},
+            sp_misfit={"value": d.f(), "namespace": schema.NAMESPACE},
         )
     magnitudes = [
         ev.Magnitude(
@@ -836,7 +837,8 @@ class TestMappingInput:
                 "extra": [1, 2, 3],
             }
         )
-        t = T.to_tables({"picks": picks})
+        with pytest.warns(DataSkippedWarning, match=r"^picks: columns \['extra'\]"):
+            t = T.to_tables({"picks": picks})
         assert t.events["event_id"].tolist() == ["e1", "e2"]
         assert "extra" not in t.picks
         assert (
@@ -873,11 +875,12 @@ class TestMappingInput:
         obsplus = pytest.importorskip("obsplus")
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            frames = {
-                "events": obsplus.events_to_df(full),
-                "picks": obsplus.picks_to_df(full),
-            }
-        t = T.to_tables(frames)
+            names = ("events", "picks", "arrivals", "amplitudes")
+            frames = {name: getattr(obsplus, f"{name}_to_df")(full) for name in names}
+        with warnings.catch_warnings():  # of columns that no table has
+            warnings.simplefilter("error", DataSkippedWarning)
+            T.to_tables({**frames, "origins": T.to_tables(full).origins})
+        t = T.to_tables({"events": frames["events"], "picks": frames["picks"]})
         assert len(t.picks) == 9 and len(t.origins) == 3
         mine = T.to_tables(full).picks
         np.testing.assert_array_equal(
@@ -3225,7 +3228,8 @@ class TestImmutableAndReplace:
         picks = t.picks.drop(columns=["onset"]).assign(mine=1)
         picks["polarity"] = picks["polarity"].astype(object)
         new_event = picks.iloc[:1].assign(event_id="smi:local/new", resource_id="")
-        new = t.replace(picks=pd.concat([picks, new_event], ignore_index=True))
+        with pytest.warns(DataSkippedWarning, match=r"^picks: columns \['mine'\]"):
+            new = t.replace(picks=pd.concat([picks, new_event], ignore_index=True))
         assert list(new.picks.columns) == list(t.picks.columns)
         assert (new.picks["onset"] == "").all()
         assert new.picks.dtypes.equals(t.picks.dtypes)

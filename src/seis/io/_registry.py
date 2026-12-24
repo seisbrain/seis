@@ -25,6 +25,7 @@ from seis.io._source import Source
 def all_formats() -> tuple[Format, ...]:
     """Every format, in the order of `formats()`. The programs' formats
     are imported on first use: their packages import `seis.io`."""
+    from seis.locate.nonlinloc import io as nonlinloc_io
     from seis.source.hash import io as hash_io
 
     return (
@@ -34,6 +35,7 @@ def all_formats() -> tuple[Format, ...]:
         *_models.FORMATS,
         *_stationxml._FORMATS,
         *quakeml._FORMATS,
+        *nonlinloc_io._FORMATS,
         *hash_io._FORMATS,
     )
 

@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from seis._seis.patch import same_units
-from seis.core._checks import floats
+from seis.core._checks import code_text, floats
 from seis.core._keys import pydantic_schema
 from seis.core._lanes import MOTION, Lanes, equal_rates
 from seis.core._uncertainty import ONE_SIGMA
@@ -68,8 +68,8 @@ def check_station_settings(settings: pd.DataFrame | None) -> pd.DataFrame | None
             f"network, station, {', '.join(STATION_SETTINGS)}"
         )
     out = settings.copy()
-    out["network"] = out["network"].astype(str)
-    out["station"] = out["station"].astype(str)
+    for name in ("network", "station"):
+        out[name] = code_text(out[name], f"station_settings.{name}")
     if out.duplicated(["network", "station"]).any():
         raise ValueError("station_settings repeats a network and station")
     for name, default in STATION_SETTINGS.items():

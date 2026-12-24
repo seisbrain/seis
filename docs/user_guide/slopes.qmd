@@ -34,16 +34,16 @@ print(f"{sure.mean():.1%} of the samples, median {np.median(slopes.data[sure]):.
 
 | Argument | Meaning |
 |---|---|
-| `min_slope`, `max_slope` | the range of slopes (s/m), positive for arrivals that come later at larger distances. Take the slowest wave you expect: 2e-3 for 500 m/s |
+| `min_slope`, `max_slope` | the range of slopes (s/m), positive for arrivals that come later at larger distances. Take it wider than the slowest wave you expect (2e-3 for 500 m/s): where the best slope is an end of the range, both results are NaN |
 | `distance`, `time` | the window around each sample (m, s), or numbers of samples with `samples=True`. Some 9 channels, and one or two periods of the waves |
 
 : {tbl-colwidths="[24,76]"}
 
-Both results are patches like the record (spools for a spool or files), NaN where there is nothing to measure: near its start and end, where most channels of a window are missing (NaN), and in silence. Set dead channels to NaN first: zeros count as records.
+Both results are patches like the record (spools for a spool or files), NaN where there is nothing to measure: near its start and end, where most channels of a window are missing (NaN), in silence, and where the best slope is an end of the range. Set dead channels to NaN first: zeros count as records.
 
 ## Check the result
 
-Keep only the slopes that are sure: there is one wherever there are samples, in noise too. The semblance says how well the channels agree along it (along the slope of the scan nearest to it), from 0 to 1. On a DAS recording of an earthquake off Chile (1 to 4 Hz, channels 20 m apart), the slopes were measured twice, from the even and from the odd channels, and each odd channel was predicted from even ones along the slopes:
+Keep only the slopes that are sure: there is one at most samples, in noise too. The semblance says how well the channels agree along it (along the slope of the scan nearest to it), from 0 to 1. On a DAS recording of an earthquake off Chile (1 to 4 Hz, channels 20 m apart), the slopes were measured twice, from the even and from the odd channels, and each odd channel was predicted from even ones along the slopes:
 
 | Semblance | Share of the samples | Median difference of the two slopes (s/km) | Median correlation of prediction and record, 102 m between the channels used |
 |---|---:|---:|---:|
@@ -54,9 +54,9 @@ Keep only the slopes that are sure: there is one wherever there are samples, in 
 | 0.5 to 0.7 | 9 % | 0.09 | 0.55 |
 | above 0.7 | 1 % | 0.05 | 0.82 |
 
-: Slopes by their semblance {tbl-colwidths="[16,20,32,32]"}
+: Slopes by their semblance, those at the ends of the range counted in {tbl-colwidths="[16,20,32,32]"}
 
-A low limit is not enough: before the icequake below, 29 % of the noise has scattered slopes with a semblance above 0.3, and 0.4 % with one above 0.5. Start at 0.5, look at the slopes that stay, and raise the limit until those in the noise before the first arrival are gone. The outermost channels have fewer neighbours, so noise there reaches a higher semblance.
+A low limit is not enough: before the icequake below, 29 % of the noise has scattered slopes with a semblance above 0.3, and 0.4 % with one above 0.5 (the ends of the range counted in). Start at 0.5, look at the slopes that stay, and raise the limit until those in the noise before the first arrival are gone. The outermost channels have fewer neighbours, so noise there reaches a higher semblance.
 
 ![An icequake on a fibre on the Rutford Ice Stream, Antarctica: the record (20 to 150 Hz), and its slopes where the semblance is above 0.3 and above 0.5. Data: Hudson and others (2021), [doi:10.5281/zenodo.4778368](https://doi.org/10.5281/zenodo.4778368), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), filtered and cut.](images/local-slopes-icequake.png)
 

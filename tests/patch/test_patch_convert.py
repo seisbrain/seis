@@ -48,13 +48,13 @@ class TestTimeseries:
         """The label of a channel gives back its codes."""
         stats = {"network": "XX", "station": "A.B%2E", "channel": "HHZ"}
         patch = seis.Patch.from_obspy(obspy.Trace(np.arange(8.0), stats))
-        ids = patch.get_array("seed_id").to_pylist()
+        ids = patch.get_array("seed_id").tolist()
         again = seis.Patch.from_timeseries(
             patch.data, start="2024-01-01", step=1.0, channel=ids
         )
         assert ids == ["XX.A%2EB%252E..HHZ"]
-        assert again.get_array("seed_id").to_pylist() == ids
-        assert again.get_array("station").to_pylist() == ["A.B%2E"]
+        assert again.get_array("seed_id").tolist() == ids
+        assert again.get_array("station").tolist() == ["A.B%2E"]
 
     @pytest.mark.parametrize(
         ("name", "codes"),
@@ -68,9 +68,9 @@ class TestTimeseries:
     def test_ids_of_rare_codes(self, name, codes):
         """Read back as they are written: the location keeps its dots."""
         patch = self.make(channel=["IU.ANMO.00.BHZ", name])
-        assert patch.get_array("seed_id").to_pylist() == ["IU.ANMO.00.BHZ", name]
+        assert patch.get_array("seed_id").tolist() == ["IU.ANMO.00.BHZ", name]
         names = ("network", "station", "location", "channel")
-        assert tuple(patch.get_array(n).to_pylist()[1] for n in names) == codes
+        assert tuple(patch.get_array(n).tolist()[1] for n in names) == codes
 
     def test_ids_make_the_patch_of_a_file(self):
         """The one of ObsPy's traces, which is the reader's."""
@@ -90,7 +90,7 @@ class TestTimeseries:
     def test_other_names_label_the_channels(self):
         assert self.make().get_array("channel").tolist() == [0, 1]
         patch = self.make(channel=["BHZ", "IU.ANMO.00.BHZ"])  # (not all are ids)
-        assert patch.get_array("channel").to_pylist() == ["BHZ", "IU.ANMO.00.BHZ"]
+        assert patch.get_array("channel").tolist() == ["BHZ", "IU.ANMO.00.BHZ"]
         assert set(patch.coords) == {"channel", "time"}
         assert self.make(channel=[7, 9]).get_array("channel").tolist() == [7, 9]
 
@@ -105,11 +105,11 @@ class TestTimeseries:
         )
         assert set(patch.coords) == {"channel", "time", "network", "station", "depth"}
         assert patch.dims == ("channel", "time")
-        assert patch.get_array("network").to_pylist() == ["XX", "XX"]
+        assert patch.get_array("network").tolist() == ["XX", "XX"]
         assert patch.select(station="B").get_array("depth").tolist() == [250.0]
         # a label of another patch stands for all
         other = self.make(coords={"station": patch.get_array("station")[0]})
-        assert other.get_array("station").to_pylist() == ["A", "A"]
+        assert other.get_array("station").tolist() == ["A", "A"]
 
     def test_distance(self):
         """In metres; the dimension where it alone tells the channels apart."""
@@ -251,9 +251,9 @@ class TestObsPy:
         stream = obspy.read()
         patch = seis.Patch.from_obspy(stream)
         assert patch.shape == (3, 3000)
-        assert patch.get_array("channel").to_pylist() == ["EHZ", "EHN", "EHE"]
-        assert patch.get_array("source_id")[0].as_py() == "FDSN:BW_RJOB__E_H_Z"
-        ids = patch.get_array("seed_id").to_pylist()
+        assert patch.get_array("channel").tolist() == ["EHZ", "EHN", "EHE"]
+        assert patch.get_array("source_id")[0] == "FDSN:BW_RJOB__E_H_Z"
+        ids = patch.get_array("seed_id").tolist()
         assert ids == [trace.id for trace in stream]
         assert patch.get_coord("time").step_exact == Fraction(1, 100)
         assert seis.Patch.from_obspy(patch.to_obspy()) == patch

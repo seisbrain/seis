@@ -946,6 +946,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("AR_AIC_DEFAULTS", dump(py, &ArParams::default())?)?;
     m.add("REFINE_DEFAULTS", dump(py, &refine_defaults())?)?;
     m.add("POLARITY_METHODS", polarity_methods(py)?)?;
+    m.add("POLARITY_SIGMAS", seis_pick::polarity::WINDOW_SIGMAS)?;
     let status = PyDict::new(py);
     for (code, meaning) in seis_pick::polarity::STATUS {
         status.set_item(code as i64, meaning)?;

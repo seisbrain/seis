@@ -19,9 +19,10 @@ M = 1e15 * np.array([0.8, -0.3, -0.5, 0.4, -0.2, 0.6])
 FULL = M + 0.5e15 * np.r_[np.ones(3), np.zeros(3)]
 DEVIATORIC = M - np.r_[np.full(3, M[:3].mean()), np.zeros(3)]
 
-#: Keywords of a noise-free run without uncertainty.
+#: Keywords of a noise-free run: the probability of its cells, and no samples.
 PLAIN = dict(
     sampling_rate=1.0,
+    data_variance=1e24,
     freqmin=0.0,
     freqmax=np.inf,
     motion="displacement",
@@ -130,7 +131,7 @@ def test_posterior_and_bootstrap():
         synthetic_data(g, 0, M)
         + 0.05 * np.abs(M).max() * rng.standard_normal((4, 3, 200)) * np.abs(g).max()
     )
-    kw = dict(mode="full", n_samples=400, n_bootstrap=20, seed=3)
+    kw = dict(mode="full", n_samples=400, n_bootstrap=20, seed=3, data_variance=1e30)
     out = run(data, g, **kw)
     p = out["probability"]
     assert np.isclose(np.nansum(p), 1.0)
@@ -139,6 +140,7 @@ def test_posterior_and_bootstrap():
     counts = np.zeros_like(p)
     np.add.at(counts, (s["point"], s["shift"]), 1)
     np.testing.assert_allclose(counts / 400, p, atol=1 / 400 + 1e-12)
+    assert (counts > 0).sum() > 3
     b = out["bootstrap"]
     assert b["tensor"].shape == (20, 6) and len(np.unique(b["tensor"][:, 0])) == 20
     again = run(data, g, **kw)
@@ -164,9 +166,9 @@ def test_covariances(covariance):
     assert np.nanmax(out["correlation"]) <= 1 + 1e-12
 
 
-def test_weights_bands_and_data_variance():
+def test_weights_and_bands():
     """A zero weight leaves a component out (its records do not matter); per-station
-    bands; ISOLA's default data variance, from the farthest station used."""
+    bands."""
     g = elementary_arrays()
     data = synthetic_data(g, 1, M)
     w = np.ones((4, 3))
@@ -175,20 +177,28 @@ def test_weights_bands_and_data_variance():
         weights=w,
         freqmin=[0.01, 0.02, 0.0, 0.01],
         freqmax=[0.3, 0.2, 0.4, np.inf],
-        distance=[1e4, 5e4, 6e4, 3e4],
         mode="full",
-        n_samples=10,
     )
     out = run(data, g, **kw)
     spoiled = data.copy()
     spoiled[2] *= -3.0
     other = run(spoiled, g, **kw)
     np.testing.assert_array_equal(other["tensor"], out["tensor"])
-    peak = np.abs(out["data"][1]).max()
-    for variance, same in ((peak**2, True), (2.0, False)):
-        given = run(data, g, data_variance=variance, **kw)
-        samples = (x["samples"]["tensor"] for x in (given, out))
-        assert np.array_equal(*samples) == same
+
+
+def test_no_posterior_without_a_data_variance():
+    """But the same tensors, in ISOLA's way too."""
+    g = elementary_arrays()
+    data = synthetic_data(g, 1, M)
+    for legacy in (False, True):
+        with_one, without = (
+            run(data, g, n_samples=10, data_variance=v, legacy_isola=legacy)
+            for v in (1e24, None)
+        )
+        assert len(with_one["samples"]["tensor"]) == 10
+        assert not len(without["samples"]["tensor"])
+        assert np.isnan(without["probability"]).all()
+        np.testing.assert_array_equal(without["tensor"], with_one["tensor"])
 
 
 def test_inputs_reach_rust_without_copies():
@@ -198,7 +208,6 @@ def test_inputs_reach_rust_without_copies():
         weights=np.ones((4, 3)),
         freqmin=np.full(4, 0.01),
         freqmax=np.full(4, 0.3),
-        distance=np.full(4, 1e4),
         noise=np.ones((4, 3, 50)),
     )
     ones = dict(n_points=3, chunk_points=3)
@@ -296,6 +305,7 @@ def build(d: IsolaDraws):
         mode=d.choice(["full", "deviatoric", "double_couple", "fixed"]),
         mechanism=d.choice([None, (10.0, 50.0, 80.0), (np.nan, 0.0, 0.0)]),
         covariance=d.choice(["none", "exponential", "toeplitz", "nonstationary"]),
+        data_variance=d.choice([None, 1.0]),
         time_shift=(d.choice([-2.0, 0.0, np.inf]), d.choice([2.0, 0.0, -5.0])),
         n_samples=d.integer(0, 30),
         n_bootstrap=d.integer(0, 3),
@@ -349,7 +359,7 @@ def test_runs_on_the_seis_pool():
         "g = np.random.default_rng(0).standard_normal((40, 6, 3, 6, 400))\n"
         "ones = np.ones(6)\n"
         "isola.moment_tensors(g[3].sum(axis=2), lambda a, b: g[a:b], np.ones((6, 3)),"
-        " 0 * ones, np.inf * ones, 1.0, ones, n_points=40, chunk_points=40,"
+        " 0 * ones, np.inf * ones, 1.0, n_points=40, chunk_points=40,"
         " mode='full', n_samples=0, n_bootstrap=50)\n",
         threads=3,
     )

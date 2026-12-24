@@ -2,12 +2,12 @@
 Detection of earthquakes that look like known ones, after Detex.
 
 Earthquakes that are near each other and slip alike give nearly the same
-records at a station. A subspace detector has the few waveforms that the
-records of such a group are made of, and looks for them in continuous
-records, where it finds earthquakes far too small to be picked.
+records at a station. A detector has the waveforms of a known event, or the few
+that those of a group are made of (a subspace detector), and looks for them in
+continuous records, where it finds earthquakes far too small to be picked.
 
-- `make_detectors()` groups the events of a catalog at each station and makes
-  a detector of each group, with a threshold from a rate of false alarms.
+- `make_detectors()` makes a detector of each event of a catalog, or of each
+  group of events, at each station, with a threshold from a rate of false alarms.
 - `scan()` runs them over records of any length: the detections of each
   station, with magnitudes.
 - `associate()` joins those of several stations into events with origins,

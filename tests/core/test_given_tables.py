@@ -1,0 +1,416 @@
+"""
+Slips in the tables that a user gives. Each is an error or one warning, and the
+right table beside it is read without a word.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+import warnings
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import seis
+from seis import Inventory, catalog, core, examples
+from seis.associate import _picks as associate
+from seis.associate.real import io as real
+from seis.core import velocity
+from seis.core._relative import check_differential_times
+from seis.core.select import phase_picks
+from seis.core.stations import StationLookup, channel_table
+from seis.core.times import to_datetime64
+from seis.core.traveltime import first_arrival
+from seis.locate._delays import check_delays
+from seis.locate.hypoinverse.core import _models
+from seis.locate.nonlinloc.core import _model, travel_time_grids
+from seis.pick._catalog import pick_labels
+from seis.simulate.specfem2d.core import _stations
+from seis.source.hash._catalog import _sp_rows
+from seis.source.isola._catalog import check_station_settings
+from seis.taup.core import _layered_model
+from seis.warnings import DataSkippedWarning, RiskySettingWarning
+from seis.waveform._window import _pick_table
+
+
+def silent(call, *args, **kwargs):
+    """What ``call`` returns, any warning an error."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        return call(*args, **kwargs)
+
+
+# ----------------------------------------------------- codes read as numbers
+
+
+def stations_file(locations, **options) -> pd.DataFrame:
+    """Stations 1001, 1002, ... with these location codes, as pandas reads them
+    from a CSV file."""
+    lines = ["network,station,location,channel,latitude,longitude,elevation"]
+    lines += [
+        f"XX,{1001 + k},{code},HHZ,48.{k},11.0,500" for k, code in enumerate(locations)
+    ]
+    return pd.read_csv(io.StringIO("\n".join(lines)), **options)
+
+
+@pytest.mark.parametrize("read", [channel_table, Inventory.from_table])
+@pytest.mark.parametrize(("codes", "number"), [(["00", ""], "0.0"), (["00", "10"], 0)])
+def test_a_location_read_as_a_number(codes, number, read):
+    """pandas makes 0 of a location 00, and 0.0 beside an empty one."""
+    message = (
+        f"stations.location: must be text, got {number} (a code read as a number? "
+        'read the file with dtype={"location": str})'
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        read(stations_file(codes))
+    # A station's number is its code, and a column without a code is empty.
+    right = silent(channel_table, stations_file(codes, dtype={"location": str}))
+    assert right["location"].tolist() == codes
+    assert right["station"].tolist() == ["1001", "1002"]
+    empty = silent(channel_table, stations_file(["", ""]))
+    assert empty["location"].tolist() == ["", ""]
+
+
+#: Two rows for each table with codes: picks, times, delays, receivers, ...
+ROWS = pd.DataFrame(
+    {
+        "network": "XX",
+        "station": [1001, 1002],
+        "location": "00",
+        "channel": "HHZ",
+        "phase_hint": "P",
+        "time": pd.to_datetime(["2024-01-01T00:00:01", "2024-01-01T00:00:02"]),
+        "latitude": [48.0, 48.1],
+        "longitude": 11.0,
+        "elevation": 500.0,
+    }
+)
+
+_EVENTS = pd.DataFrame({"event_id": ["e"], "source_id": [""]})
+
+#: The functions that read such a table, by the table and the name it has in
+#: their messages.
+READERS = {
+    ("event tables", "picks"): lambda rows: core.to_tables(
+        {"picks": rows.assign(event_id="e")[["event_id", *ROWS.columns[:6]]]}
+    ),
+    ("picks to associate", "picks"): lambda rows: associate.prepare(rows, ROWS),
+    ("phase picks", "picks"): phase_picks,
+    ("picks to measure", "picks"): pick_labels,
+    ("picks of windows", "picks"): lambda rows: _pick_table(rows, "P"),
+    ("REAL's picks", "picks"): lambda rows: real.write_picks(
+        rows, "picks", date="2024-01-01"
+    ),
+    ("REAL's stations", "stations"): lambda rows: real.write_stations(
+        rows, io.BytesIO()
+    ),
+    ("stations of REAL's picks", "stations"): lambda rows: real.read_picks(
+        "picks", rows, date="2024-01-01"
+    ),
+    ("differential times", "differential times"): lambda rows: check_differential_times(
+        rows.assign(event_id_1="a", event_id_2="b", phase="P", dt=0.1)
+    ),
+    ("delays", "delays"): lambda rows: check_delays(rows.assign(delay=0.1)),
+    ("ISOLA", "station_settings"): lambda rows: check_station_settings(
+        rows[["network", "station"]]
+    ),
+    ("S/P ratios", "sp_ratios"): lambda rows: _sp_rows(
+        _EVENTS, rows.assign(event_id="e", sp_ratio=2.0), _EVENTS
+    ),
+    ("receivers", "receivers"): lambda rows: _stations(
+        rows.assign(x=[0.0, 1.0], depth=0.0), {"Z": (0, 0, 1)}, "XX"
+    ),
+}
+
+
+@pytest.mark.parametrize("reader", READERS, ids=lambda reader: reader[0])
+def test_a_station_read_as_a_float(reader, tmp_path, monkeypatch):
+    """A station 1001 beside one without a code."""
+    monkeypatch.chdir(tmp_path)
+    read = READERS[reader]
+    message = (
+        rf'^{reader[1]}\.station: must be text, got 1001\.0 .*\{{"station": str\}}\)$'
+    )
+    with pytest.raises(ValueError, match=message):
+        read(ROWS.assign(station=[1001.0, np.nan]))
+    silent(read, ROWS)
+
+
+def test_a_location_of_rows_to_be_placed():
+    """Not that of the location "0", if there is one."""
+    lookup = StationLookup(stations_file(["00", "0"], dtype={"location": str}))
+    rows = stations_file([0])[["network", "station", "location", "channel"]]
+    with pytest.raises(ValueError, match=r"^location: must be text, got 0 "):
+        lookup.resolve(rows)
+    assert silent(lookup.resolve, rows.assign(location="00")).tolist() == [0]
+
+
+def test_codes_of_mixed_types():
+    """A number among texts, as pandas reads a long file in parts."""
+    table = stations_file(["00", "10"], dtype={"location": str})
+    for location in ([0, "10"], ["00", 10.0], ["00", np.float32(10)]):
+        mixed = table.assign(location=pd.Series(location, dtype=object))
+        with pytest.raises(ValueError, match=r"^stations\.location: must be text"):
+            channel_table(mixed)
+    mixed = table.assign(station=pd.Series([1001, "A"], dtype=object))
+    assert silent(channel_table, mixed)["station"].tolist() == ["1001", "A"]
+
+
+# --------------------------------------------------------------- times as text
+
+NOON = np.datetime64("2007-03-01T12:30:00", "ns")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "01.03.2007",  # pandas reads 3 January
+        "03/04/2020 12:30:00",
+        "24.08.2009",
+        "07-03-01",
+        "1 March 2007",
+        "12:30",  # today
+        "2007-13-01",
+        "2007-03-01 12:30 UTC+2",  # pandas adds the two hours
+        "2007-03-21 12.30",  # ObsPy reads 2 March, 01:01:02.3
+        "2007,5,6",  # ObsPy reads 1 June
+        "2007-060T12:30",
+        "2007 Mar 1",
+    ],
+)
+def test_text_that_is_no_time(text):
+    """Its date would be a guess, or it has a form of its own."""
+    message = re.escape(f"cannot read {text!r} as a time: write it as 2007-03-01T12:30")
+    for given in (text, [text], ["2007-03-01", None, text], [text, NOON]):
+        with pytest.raises(ValueError, match=f"^{message}"):
+            to_datetime64(given)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2007-03-01T12:30:00",
+        "2007-03-01 12:30",
+        "2007/3/1 12:30:00.000",
+        "20070301T1230",
+        "2007-03-01T14:30:00+02:00",
+        " 2007-03-01T12:30:00Z ",
+    ],
+)
+def test_text_with_the_year_first(text):
+    for given in (text, [text], ["", text], ["2007-03-01", None, text], [text, NOON]):
+        times = np.ravel(silent(to_datetime64, given))
+        assert times[0 if given[-1] is NOON else -1] == NOON
+
+
+def test_a_time_of_every_kind_of_table():
+    """One reader serves them all."""
+    day, right = "01.03.2007", "2007-03-01"
+    event = pd.DataFrame({"event_id": ["a"], "latitude": 48.0, "longitude": 11.0})
+    stations = stations_file(["00"], dtype={"location": str})
+    patch = seis.Patch.from_timeseries(np.zeros(3), start=right, step=1.0)
+    readers = {
+        "events.time": lambda time: core.to_tables({"events": event.assign(time=time)}),
+        "stations.start_date": lambda time: channel_table(
+            stations.assign(start_date=time)
+        ),
+        "starttime": lambda time: Inventory.from_table(stations).select(starttime=time),
+        "time": lambda time: patch.select(time=(time, None)),
+    }
+    for name, read in readers.items():
+        message = f"cannot read '{day}' as a time: write it as 2007-03-01T12:30:00"
+        with pytest.raises(ValueError, match=message) as error:
+            read(day)
+        assert "." not in name or str(error.value).startswith(f"{name}: ")
+        silent(read, right)
+
+
+# ------------------------------------------------------- tables of events
+
+#: Four events in California, as a user has them.
+EVENTS = pd.DataFrame(
+    {
+        "event_id": ["a", "b", "c", "d"],
+        "time": pd.date_range("2024-01-01", periods=4, freq="h"),
+        "latitude": [37.1, 37.2, 37.3, 37.4],
+        "longitude": -119.5,
+        "depth": [7850.0, 12300.0, 9000.0, 10000.0],
+        "magnitude": [2.0, 1.1, 1.7, 2.4],
+    }
+)
+PICKS = pd.DataFrame(
+    {
+        "event_id": ["a", "b", "c"],
+        "station": "S",
+        "phase_hint": "P",
+        "time": EVENTS["time"][:3] + pd.Timedelta(seconds=5),
+    }
+)
+
+
+def one_warning(category, message: str, call, *args, **kwargs):
+    """What ``call`` returns, after this one warning."""
+    with pytest.warns(category, match=f"^{re.escape(message)}$") as record:
+        out = call(*args, **kwargs)
+    assert len(record) == 1
+    return out
+
+
+def test_columns_that_no_table_has():
+    names = {"latitude": "lat", "longitude": "lon", "magnitude": "mag"}
+    slip = {"events": EVENTS.rename(columns=names)}
+    left_out = "are not columns of this table and are left out"
+    message = f"events: columns ['lat', 'lon', 'mag'] {left_out}"
+    tables = one_warning(DataSkippedWarning, message, core.to_tables, slip)
+    assert np.isnan(tables.origins["latitude"]).all() and not len(tables.magnitudes)
+    slip["picks"] = PICKS.rename(columns={"phase_hint": "phase"})
+    message = f"{message}; picks: columns ['phase'] {left_out}"
+    one_warning(DataSkippedWarning, message, core.EventTables, **slip)
+
+    tables = silent(core.to_tables, {"events": EVENTS, "picks": PICKS})
+    # Tables that seis made, whatever a program or a user adds to them.
+    more = {name: df.assign(mine=1) for name, df in tables.as_dict().items()}
+    silent(core.to_tables, more)
+    silent(tables.replace, **more)
+    silent(core.to_tables, {"picks": more["picks"].drop(columns="event_id")[:0]})
+
+
+def test_columns_that_programs_add():
+    """The tables by event of the programs, joined to a user's events."""
+    rng, n = np.random.default_rng(1), 40
+    events = pd.DataFrame(
+        {
+            "event_id": [f"smi:local/{k}" for k in range(n)],
+            "time": pd.date_range("2024-01-01", periods=n, freq="D"),
+            "latitude": rng.normal(37.0, 0.01, n),
+            "longitude": rng.normal(-119.5, 0.01, n),
+            "depth": rng.normal(8000.0, 500.0, n),
+            "magnitude": rng.exponential(0.4, n) + 1.0,
+        }
+    )
+    given = {"events": events}
+    errors = {"horizontal_uncertainty": 100.0, "depth_uncertainty": 100.0}
+    planes = {"max_separation": 5000.0, "n_trials": 5, **errors}
+    region = [(36.5, -120.0), (36.5, -119.0), (37.5, -119.0), (37.5, -120.0)]
+    parameters = {
+        **{"background_rate": 1.0, "k": 0.1, "alpha": 1.5, "c": 600.0, "p": 1.1},
+        **{"tau": 1e8, "d": 1e6, "gamma": 1.2, "q": 1.7, "b_value": 1.0},
+        "reference_magnitude": 1.0,
+    }
+    with warnings.catch_warnings():  # (of what so few events can tell)
+        warnings.simplefilter("ignore")
+        joined = [
+            catalog.decluster(given),
+            catalog.event_planes(given, **planes),
+            catalog.fault_planes(given, **planes)[1],
+            catalog.fit_etas(given, 1.0, region)[1],
+        ]
+    for rows in joined:
+        assert len(rows) and len(rows.columns) > 2
+        silent(core.to_tables, {"events": events.merge(rows, on="event_id")})
+    days = "2024-01-01", "2024-02-01"
+    _, parents = catalog.simulate_etas(parameters, region, *days, seed=1)
+    silent(core.to_tables, {"events": parents})
+
+
+def test_an_events_table_without_all_events():
+    """It would keep the others, whose origins and picks are there."""
+    tables = core.to_tables({"events": EVENTS, "picks": PICKS})
+    message = (
+        "events: must hold the 4 events of the other tables, got 2 of them "
+        "(tables.select(event_ids) gives the tables of some events)"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        tables.replace(events=tables.events[:2])
+    two = silent(tables.select, ["a", "b"])
+    assert len(two.origins) == len(two.picks) == 2
+    turned = silent(tables.replace, events=tables.events[::-1])
+    assert turned.events["event_id"].tolist() == ["d", "c", "b", "a"]
+    # Given with it, the other tables add the events that it lacks.
+    first = {name: df[:2] for name, df in tables.as_dict().items()}
+    first["events"] = first["events"][:1]
+    assert silent(tables.replace, **first).events["event_id"].tolist() == ["a", "b"]
+
+
+@pytest.mark.parametrize("name", ["events", "origins", "stations"])
+def test_a_latitude_beyond_a_pole(name):
+    read = channel_table
+    right = EVENTS.assign(network="XX", station=EVENTS["event_id"], elevation=0.0)
+    if name != "stations":
+        right = EVENTS
+        read = lambda rows: core.to_tables({name: rows.drop(columns="magnitude")})  # noqa: E731
+    turned = {"latitude": "longitude", "longitude": "latitude"}
+    message = (
+        f"{name}.latitude: must be within -90 and 90, got -119.5 "
+        f"({'XX.a' if name == 'stations' else 'a'}): exchanged with the longitude?"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        read(right.rename(columns=turned))
+    silent(read, right)
+    silent(read, right.assign(latitude=[90.0, -90.0, 0.0, np.nan]))
+    if name == "stations":  # as text and numbers of the right types already
+        turned = read(right).rename(columns=turned)[channel_table(right).columns]
+        with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+            read(turned)
+
+
+def test_events_without_coordinates():
+    """Their times are not lost."""
+    plain = EVENTS[["event_id", "time", "magnitude"]]
+    origins = silent(core.to_tables, {"events": plain}).origins
+    assert origins["time"].tolist() == EVENTS["time"].tolist()
+    assert origins[["latitude", "longitude", "depth"]].isna().all(axis=None)
+    fits = [silent(catalog.b_positive, {"events": df}) for df in (plain, EVENTS)]
+    pd.testing.assert_series_equal(*map(pd.Series, fits))
+    # An event without a time or place has no origin, but its magnitude.
+    plain = plain.assign(time=[pd.NaT, *plain["time"][1:]])
+    tables = silent(core.to_tables, {"events": plain})
+    assert tables.origins["event_id"].tolist() == ["b", "c", "d"]
+    assert len(silent(core.to_pydantic, tables).events) == 4
+    assert not len(core.to_tables({"events": EVENTS[["event_id", "depth"]]}).origins)
+
+
+def test_event_depths_in_km():
+    km = EVENTS.assign(depth=EVENTS["depth"] / 1000)
+    message = "events.depth: must be in m, the deepest is 12.3 (km?)"
+    tables = one_warning(RiskySettingWarning, message, core.to_tables, {"events": km})
+    given = {"events": EVENTS[["event_id"]], "origins": km.drop(columns="magnitude")}
+    message = message.replace("events", "origins")
+    one_warning(RiskySettingWarning, message, core.to_tables, given)
+    # A fixed depth, one known depth, a mine with a deeper event, seis's own table.
+    for depth in (10.0, [np.nan, 12.3, np.nan, np.nan], [-20.0, 5.0, 150.0, 0.0]):
+        silent(core.to_tables, {"events": EVENTS.assign(depth=depth)})
+    silent(core.to_tables, {"origins": tables.origins})
+
+
+#: The readers of a layered model, of all the programs that have one.
+MODEL_READERS = {
+    "most programs": lambda model: velocity._checked_1d(model, "HypoDD", ""),
+    "Hypoinverse": lambda model: _models(model, None, None),
+    "NonLinLoc": lambda model: _model(model, None),
+    "NonLinLoc's grids": lambda model: travel_time_grids(
+        channel_table(stations_file(["00"], dtype=str)),
+        model,
+        max_distance=3000.0,
+        max_depth=3000.0,
+        angles=False,
+    ),
+    "TauP": _layered_model,
+    "a ray": lambda model: first_arrival(model, 10.0, 5.0, "P"),
+    "the examples": lambda model: examples.make_synthetic(model=model, n_events=2),
+}
+
+
+@pytest.mark.parametrize("reader", MODEL_READERS)
+def test_layers_in_km(reader):
+    read = MODEL_READERS[reader]
+    vp = np.array([5000.0, 6000.0, 8000.0])
+    model = silent(velocity.layered_model, [0.0, 4.0, 15.0], vp, vp / 1.75)
+    message = "velocity_model.depth: must be in m, the deepest layer starts at 15 (km?)"
+    one_warning(RiskySettingWarning, message, read, model)
+    silent(read, model.assign(depth=model["depth"] * 1000))
+    silent(read, model[:1])
+    # Soil is ordinary there.
+    silent(velocity._layer_table, model, ["depth", "vp"], program="seis.surface")

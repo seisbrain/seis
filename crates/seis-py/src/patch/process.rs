@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use dasrust::{
     Amount, Antialias, Band, Coordinate, Correlate, Decimate, Detrend, Dft, Differentiate, Dims,
-    Direction, Edges, Error, Integrate, LabelKind, Labels, Norm, Normalize, PassFilter, Patch,
-    PhaseShift, Resample, Result, Sources, Stalta, Stft, Taper, Trend, Whiten, Window, labels,
-    range,
+    Direction, Edges, Error, Integrate, Kind, LabelKind, Labels, Norm, Normalize, PassFilter,
+    Patch, PhaseShift, Resample, Result, Sources, Stalta, Stft, Taper, Trend, Whiten, Window,
+    labels, range,
 };
 use numpy::PyReadonlyArray1;
 use numpy::datetime::{Datetime, Timedelta, units::Nanoseconds};
@@ -55,6 +55,31 @@ fn filtered(patch: &Patch, dim: &str, band: &Band, options: &PassFilter) -> Resu
             engine::rate(&grid) / 2.0
         )))
     })
+}
+
+/// The resampling of dasrust to what is `given`. An interval that leaves no
+/// sample, as a rate taken for one does, is refused.
+fn resampled(
+    patch: &Patch,
+    dim: &str,
+    (to, given): (&Amount, &str),
+    options: &Resample,
+) -> Result<Patch> {
+    let made = patch.resample(dim, to.clone(), options);
+    let none = match &made {
+        Ok(made) => made.coordinate(dim)?.coord().size() == 0,
+        Err(error) => error.kind() == Some(Kind::ZeroDivision),
+    };
+    if !none {
+        return made;
+    }
+    let rate = match dim {
+        "time" => "; a rate is written as time=(50.0, \"Hz\")",
+        _ => "",
+    };
+    Err(engine::refused(format!(
+        "{dim}: an interval of {given} leaves no sample of the record{rate}"
+    )))
 }
 
 /// The two items of a tuple or a list of two.
@@ -557,9 +582,11 @@ impl PyStep {
         if !above {
             return Err(value_error(format!("{dim}: {number} is not above 0")));
         }
-        let to = amount(&dim, &to)?;
+        let (given, to) = (to.to_string(), amount(&dim, &to)?);
         let options = Resample::default().samples(samples);
-        Ok(PyStep::new(move |p| p.resample(&dim, to.clone(), &options)))
+        Ok(PyStep::new(move |p| {
+            resampled(p, &dim, (&to, &given), &options)
+        }))
     }
 
     #[staticmethod]

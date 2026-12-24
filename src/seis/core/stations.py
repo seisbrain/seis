@@ -32,7 +32,7 @@ import numpy as np
 import pandas as pd
 
 from seis.core import _warn
-from seis.core._checks import floats, require_columns
+from seis.core._checks import check_latitudes, code_text, floats, require_columns
 from seis.core._keys import is_inventory, isin, keys
 from seis.core.times import _checked_ns, _scalar_ns
 from seis.warnings import (
@@ -108,6 +108,7 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
         If ``stations`` is neither an Inventory nor a DataFrame.
     """
     if is_channel_table(stations):
+        check_latitudes(stations, "stations", ["network", "station"])
         return stations
     return _channel_rows(stations).reset_index(drop=True)
 
@@ -160,9 +161,10 @@ def _all_rows(stations: StationsLike) -> pd.DataFrame:
             f"{type(stations).__name__} (read a file with seis.io.read_stations())"
         )
     for col in _CODES:
-        df[col] = df[col].astype(object).where(df[col].notna(), "").astype(str)
+        df[col] = code_text(df[col], f"stations.{col}")
     for col in ("latitude", "longitude", "elevation"):
         df[col] = floats(df[col], f"stations.{col}")
+    check_latitudes(df, "stations", ["network", "station"])
     depth = floats(df["depth"], "stations.depth")
     df["depth"] = np.where(np.isnan(depth), 0.0, depth)
     start, early_start, late_start = _bounds(df["start_date"])
@@ -239,7 +241,10 @@ def _bounds(values: pd.Series) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Nanoseconds of epoch bounds (int64, NaT for missing and out of
     range) and the masks of those before and after ``datetime64[ns]``."""
     objects = values.to_numpy(dtype=object)
-    ns, bad = _checked_ns(objects)
+    try:
+        ns, bad = _checked_ns(objects)
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"stations.{values.name}: {e}") from e
     late = np.zeros(len(ns), dtype=bool)
     late[bad] = [_after_range(v) for v in objects[bad]]
     return ns, bad & ~late, late
@@ -541,7 +546,7 @@ class StationLookup:
             ns = _checked_ns(times)[0].reshape(-1)
             if len(ns) != n:
                 raise ValueError(f"times: {len(ns)} values for {n} rows")
-        codes = rows[_CODES].astype(object).where(rows[_CODES].notna(), "")
+        codes = pd.DataFrame({c: code_text(rows[c], c) for c in _CODES})
         code, distinct = pd.factorize(keys(codes, *_CODES))
         order = np.argsort(code, kind="stable")
         bounds = np.searchsorted(code[order], np.arange(len(distinct) + 1))

@@ -12,7 +12,7 @@ title: "Files and formats"
 | velocity models | `read_velocity_model` | a `DataFrame` with a row per layer (1D), or a spool of grids (3D) | `write_velocity_model` |
 | grids | `read_grid` | a spool of grids (`seis.core.grid`), of one or several | `write_grid` |
 
-Waveforms are read by `seis.spool` ([Work with patches](patch.qmd#read-files)), inventories by `seis.read_inventory` ([Instrument responses](inventory.qmd)), everything else by `seis.io`. Program files without a kind here (Hypoinverse archives, HypoDD and GrowClust inputs, NonLinLoc observations) are read by each program's own `io` module ([below](#read-and-write-a-programs-own-files)).
+Waveforms are read by `seis.spool` ([Work with patches](patch.qmd#read-files)), inventories by `seis.read_inventory` ([Instrument responses](inventory.qmd)), everything else by `seis.io`. Program files without a kind here (Hypoinverse archives, HypoDD and GrowClust inputs) are read by each program's own `io` module ([below](#read-and-write-a-programs-own-files)).
 
 ## Read a file
 
@@ -71,6 +71,7 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 | `nonlinloc.model` | 3D velocity models | `<root>.P.mod` and `<root>.S.mod` grids |
 | `hypodd.inp` | 1D velocity models | only by name |
 | `taup.nd`, `taup.tvel` | 1D velocity models | TauP's model files (`.nd`, `.tvel`), as layers; [gradients](#gradients); for travel times in a whole-planet file give its path to [`seis.taup`](taup.qmd), which keeps the file's profile and core; a crustal file goes to it as the layered model read here |
+| `nonlinloc.obs` | events | NonLinLoc's phase files (`NLLOC_OBS`), as picks, by name or by the ending `.obs`; [written](nonlinloc.qmd#files) by `nll.io.write_obs` |
 | `hash.fpfit_phase`, `hash.scedc_phase` | events | read only; see [HASH](hash.qmd) |
 | `hash.stations`, `hash.stations_5char` | stations | read only |
 | `hash.velocity` | 1D velocity models | read only, with `vp_vs_ratio`; [gradients](#gradients) |
@@ -88,7 +89,7 @@ sio.write_stations(stations, folder / "stations.csv.xz")    # compressed CSV
 print(sio.read_stations(folder / "stations.xml").equals(stations))
 ```
 
-Writing over an existing zarr store raises `FileExistsError`: remove it first.
+Stations have a row for each channel epoch, without its azimuth, dip and sampling rate: to keep these, write the inventory ([StationXML](inventory.qmd#write-stationxml)). Writing over an existing zarr store raises `FileExistsError`: remove it first.
 
 ## Save a catalog, picks and waveforms {#save}
 
@@ -117,7 +118,7 @@ picks = pd.read_parquet(folder / "picks.parquet")
 spool = seis.spool(folder / "records")
 ```
 
-Only QuakeML brings back a whole catalog. Parquet is best for tables with codes, but doesn't take the lists of objects that `events` and `magnitudes` of a catalog can hold. From a CSV file pandas makes the number 0 of the location code `00` and a missing value of the network `NA`, unless you read it as text, `pd.read_csv(path, dtype=str, na_filter=False)`; the programs make numbers and times of the text. Write CSV without the index, `picks.drop(columns="comments").to_csv(path, index=False)` (comments are lists, which CSV does not hold). More on waveforms: [Write files](patch.qmd#write-files). An inventory is written with `inv.write("stations.xml")` ([Instrument responses](inventory.qmd#write-stationxml)).
+Only QuakeML brings back a whole catalog. Its ids are URIs, so an event `101` comes back as `smi:local/101`, and the rows of a table can come in another order: match them by id. Parquet is best for tables with codes, but doesn't take the lists of objects that `events` and `magnitudes` of a catalog can hold. From a CSV file pandas makes the number 0 of the location code `00` and a missing value of the network `NA`, unless you read it as text, `pd.read_csv(path, dtype=str, na_filter=False)`; the programs make numbers and times of the text. Write CSV without the index, `picks.drop(columns="comments").to_csv(path, index=False)` (comments are lists, which CSV does not hold). More on waveforms: [Write files](patch.qmd#write-files). An inventory is written with `inv.write("stations.xml")` ([Instrument responses](inventory.qmd#write-stationxml)).
 
 ## Read and write velocity models
 

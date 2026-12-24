@@ -82,12 +82,10 @@ MAX_DELAY = 3600.0
 
 def check_delays(delays, vp_vs_ratio=None) -> dict[tuple[str, str], float]:
     """
-    ``delays``, checked as `seis.locate._delays.check_delays()` does, with
-    phase ``"P"`` or ``"S"`` and delays at most `MAX_DELAY` in size.
+    ``delays``, checked as `seis.locate._delays.check_delays()` does, and at
+    most `MAX_DELAY` in size.
     """
-    return _delays.check_delays(
-        delays, vp_vs_ratio, phases=tuple(PHASE_CODES), max_delay=MAX_DELAY
-    )
+    return _delays.check_delays(delays, vp_vs_ratio, max_delay=MAX_DELAY)
 
 
 def weight_codes(uncertainty, limits: np.ndarray) -> np.ndarray:

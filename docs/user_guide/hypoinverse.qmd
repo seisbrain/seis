@@ -393,7 +393,7 @@ The names are Hypoinverse's, the defaults too; lengths are in m, times in s. The
 | `rmsw1` | 1.5 | less weight from this times it, |
 | `rmsw2` | 3 | none from this times it. |
 | `ljunk` | False | Locate an event without these two rules where they would leave fewer than 4 picks, instead of giving it up. |
-| `weight_thresholds` | (0.05, 0.1, 0.2, 0.4) | Largest uncertainties (s) of the weight codes 0 to 3; a pick above the last is not used. The name is seis's, as Hypoinverse reads codes. |
+| `weight_thresholds` | (0.05, 0.1, 0.2, 0.4) | Largest uncertainties (s) of the weight codes 0 to 3; a pick above the last has no weight. The name is seis's, as Hypoinverse reads codes. |
 | `wtvals` | (1.0, 0.75, 0.5, 0.25) | Weights of the codes 0 to 3. Without pick uncertainties every pick has code 0. |
 | `swt` | 1 | Weight of S beside P. |
 | `posb` | 0 | Constant (s) added to the S times that `vp_vs_ratio` gives, for a `CrustModel` only. |

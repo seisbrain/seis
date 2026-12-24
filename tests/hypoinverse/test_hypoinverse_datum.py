@@ -327,7 +327,7 @@ def test_the_guides_test_event_keeps_its_model():
     assert one.depth == pytest.approx(1740.0, abs=10.0)
 
 
-def test_a_depth_without_an_epicentre_is_held(two_groups):
+def test_a_depth_without_an_epicentre_is_held(two_groups, tmp_path):
     """Below sea level, though the event starts next to its earliest station."""
     catalog, stations, table, truth = two_groups
     rows = truth.assign(
@@ -340,3 +340,45 @@ def test_a_depth_without_an_epicentre_is_held(two_groups):
     catalog = catalog.replace(origins=rows)
     held = locate(catalog, stations, table, start_from="catalog", fix_depth=True)
     np.testing.assert_allclose(held["depth"], truth["depth"], atol=1e-6)
+    # an archive has no depth then, which its reader would refuse
+    hypo.io.write_archive(catalog, stations, tmp_path / "a.phs")
+    hypo.io.write_stations(stations, tmp_path / "a.sta")
+    again, _, _ = hypo.io.read_inputs(tmp_path / "a.sta", tmp_path / "a.phs")
+    assert len(again.events) == 60 and len(again.origins) == 0
+
+
+@pytest.mark.parametrize("elevation", [1234.567, 0.1, -37.3])
+def test_unround_heights_and_depths(elevation):
+    """The layers may start, or have a top, exactly at stations whose mean height
+    does not come out exact."""
+    vp = [2000.0, 4567.8, 5678.9, 6789.1]
+    tops = [-3210.9 - elevation, -elevation, 3333.3, 12345.6]
+    rng = np.random.default_rng(3)
+    layers = ([-elevation, *tops[2:]], vp[1:])
+    catalog, stations, level, truth = made_up(
+        layers, ring(rng, elevation), sources(rng, n=12)
+    )
+    above = velocity.layered_model(tops, np.array(vp), np.array(vp) / RATIO)
+    found = locate(catalog, stations, level)
+    error = np.abs(found["depth"].to_numpy() - truth["depth"].to_numpy())
+    assert error.max() < 40.0  # (a shorter step ends the iterations)
+    for options in ({}, {"trial_depths": 100.0}):
+        want = locate(catalog, stations, level, **options)
+        got = locate(catalog, stations, above, **options)
+        assert columns(got) == columns(want)
+
+
+def test_the_height_is_that_of_the_picks_epoch(two_groups):
+    """Stations that stood elsewhere before, and channels listed twice."""
+    catalog, stations, table, _ = two_groups
+    want = locate(catalog, stations, table)
+    now = stations.assign(start_date=pd.Timestamp("2020-01-01"))
+    before = stations.assign(
+        elevation=stations["elevation"] + 700.0, end_date=pd.Timestamp("2020-01-01")
+    )
+    both = pd.concat([before, now], ignore_index=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert columns(locate(catalog, both, table)) == columns(want)
+        twice = pd.concat([stations, stations], ignore_index=True)
+        assert columns(locate(catalog, twice, table)) == columns(want)

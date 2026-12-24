@@ -131,6 +131,19 @@ A standard deviation of 3 is a factor of 20. The `resolution` of a parameter is 
 
 **The plane of an event.** If at least 80 % of the samples gave a plane, the mean normal is the main axis of their orientation tensor $\sum_s \mathbf{n}_s \mathbf{n}_s^T$, for which a normal and its opposite are the same. `normal_uncertainty` is the angle about it that holds `confidence_level` % of the $\mathbf{n}_s$. It counts the samples that gave a plane only.
 
+### Depth errors {#depth-errors}
+
+A plane is fitted to the located events, whose scatter is that of the fault and that of the location errors. Equal errors in all directions don't turn it. A depth error larger than the horizontal ones makes it steeper, and all samples and trials alike, so `normal_uncertainty` doesn't show it. `event_planes` has the errors twice, as its samples move events that already have them. Medians for made-up faults of 300 events:
+
+| Fault, true dip | Errors (horizontal, depth) | `event_planes`: `max_separation`, dip, cone | `fault_planes`: dip, cone | Its cone holds the true normal |
+|---|---|---|---|---|
+| 600 by 300 m, 60° | 5 m, 32 m | 200 m, 65°, 3.1° | 64°, 4.0° | 8 of 8 |
+| 300 by 150 m, 60° | 5 m, 32 m | 200 m, 75°, 1.9° | 69°, 7.7° | 1 of 8 |
+| 2 by 1 km, 45° | 50 m, 100 m | 2 km, 50°, 1.9° | 47°, 5.2° | 10 of 10 |
+| 2 by 1 km, 45° | 50 m, 250 m | 2 km, 74°, 2.2° | 65°, 12° | 0 of 4 |
+
+The cone of `event_planes` held the true normal for at most 6 % of the events in these rows. hypo_fault_imaging gives the same dips. On a fault much larger than `max_separation` the dip of `event_planes` is right, as this distance cuts the events off by their located positions.
+
 ### How many events a plane needs {#min-events}
 
 A few events are often close to a plane by chance. The part of random groups of events in a ball, without location errors, that has $\lambda_2 / \lambda_3 > 5$:

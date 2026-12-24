@@ -403,7 +403,7 @@ This takes the parameters as known, so the true range is wider even where the mo
 
 ## The orientation of faults {#planes}
 
-`catalog.event_planes` fits a plane to the events around each event, up to `max_separation` from it. Where events are on a fault, that is the orientation of the fault, without a focal mechanism. It needs no magnitudes, but relocated events, as errors of location as large as the fault hide it, and it takes the errors into account: it moves all events at random within them, 1000 times, and keeps the planes that at least 80 % of these samples have.
+`catalog.event_planes` fits a plane to the events around each event, up to `max_separation` from it. Where events are on a fault, that is the orientation of the fault, without a focal mechanism. It needs no magnitudes, but relocated events, as errors of location as large as the fault hide it, and their errors: it moves all events at random within these, 1000 times, and keeps the planes that at least 80 % of these samples have.
 
 Two made-up faults that meet, with 400 events each:
 
@@ -481,6 +481,7 @@ plt.show()
 ```
 
 - **Too small** a distance leaves too few events around each one: a plane needs `min_events` (8), and errors of location are large compared with the distance.
+- **Depth errors larger than those of the epicentre** make the dip too steep where a fault ends within `max_separation`, and `normal_uncertainty` doesn't show it. On a made-up fault of 300 by 150 m with a dip of 60 degrees, and errors of 5 m and 32 m in depth, the dip was 75 degrees with a `normal_uncertainty` of 2. On a fault much larger than `max_separation` the dip is right ([numbers](../about/catalog.qmd#depth-errors)).
 - **Too large** a distance mixes faults. Events near the place where they meet then have no plane, or one that belongs to neither fault. `normal_uncertainty` doesn't show this (it is about 1 degree there), as it is of the errors of location only.
 
 The options to know:
@@ -562,6 +563,8 @@ plt.show()
 - `normal_uncertainty` is the angle around its normal that holds 95 % of its normals in the trials.
 - `thickness` is how far the events are from the plane (m, root mean square). If it is several times the location errors, this is a zone of several faults or a bent one, for which `event_planes` says more, however high the `plane_fraction`.
 - `membership` of an event is the part of these trials in which it was on the plane. In made-up catalogs 97 % of the events with 0.95 or more were on that fault, but only half to two thirds of those below 0.6.
+
+**Depth errors.** Compare the `width` of a fault with the depth errors of its events. If these are larger than the horizontal errors and more than about a tenth of the width, the dip is too steep, and `normal_uncertainty` often doesn't hold the true normal: with errors of 5 m and 32 m in depth, a made-up fault of 150 m width and a dip of 60 degrees came out with 69 degrees ([numbers](../about/catalog.qmd#depth-errors)).
 
 **What is missed.** A fault that is not in the table can still be there. In made-up catalogs of three faults that often cross, 76 % of the faults were found with location errors of 50 m, and 39 % with 200 m ([more cases](../about/catalog.qmd#known-faults)). Three options change that:
 

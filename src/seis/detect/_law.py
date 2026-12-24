@@ -29,10 +29,12 @@ class Law(NamedTuple):
     log_scale: float
     a: float
     b: float
+    #: The number of independent samples that the energy of noise in a window has.
+    samples: float
 
     @property
     def dimension(self):
-        """The number of independent samples in a window."""
+        """The number of independent samples in a window, for the statistic."""
         return 2.0 * (self.a + self.b)
 
     @property
@@ -88,14 +90,27 @@ def theoretical(basis: np.ndarray, windows: np.ndarray, rate: float) -> Law:
         - special.betaln(a, b),
         a,
         b,
+        dimension,
     )
 
 
-def fitted(peaks: np.ndarray, per_day: float, dimensions: int) -> Law:
+def independent_samples(energies: np.ndarray) -> float:
+    """
+    The number of independent samples in a window of noise, from the ``energies`` of
+    windows that follow one another. With n samples the logarithm of the energy
+    differs by 2 / √n from one window to the next (one standard deviation). It is the
+    median that is taken: few windows hold an earthquake, and noise that grows within
+    hours changes little between two.
+    """
+    change = np.abs(np.diff(np.log(energies[energies > 0.0])))
+    return (2.0 * 0.6745 / np.median(change)) ** 2
+
+
+def fitted(peaks: np.ndarray, per_day: float, dimensions: int, samples: float) -> Law:
     """
     The law that the largest of ``peaks`` have (the largest statistic of each
     of as many pieces of noise, ``per_day`` of them a day), by maximum
-    likelihood.
+    likelihood; ``samples`` is only passed on.
     """
     peaks = np.sort(peaks)
     n = len(peaks)
@@ -108,7 +123,7 @@ def fitted(peaks: np.ndarray, per_day: float, dimensions: int) -> Law:
 
     def law(b):
         rise = (a - 0.5) * np.log(low) + (b - 0.5) * np.log1p(-low)
-        return Law(np.log(expected * per_day) - rise, a, b)
+        return Law(np.log(expected * per_day) - rise, a, b, samples)
 
     def misfit(log_b):
         of = law(np.exp(log_b))

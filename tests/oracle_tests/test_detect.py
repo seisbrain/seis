@@ -43,7 +43,7 @@ def test_statistic_and_detections_match_eqcorrscan():
     c = dh.statistic(record, basis)
     np.testing.assert_allclose(theirs["statistic"], c[theirs["index"]], atol=5e-5)
     # seis's own detections, but for those next to a better one.
-    law = Law(10.0, len(basis) / 2, 150.0 - len(basis) / 2)
+    law = Law(10.0, len(basis) / 2, 150.0 - len(basis) / 2, 300.0)
     table = detectors.table.assign(threshold=threshold)
     ready = dataclasses.replace(detectors, table=table, _laws=(law,))
     ours = detect.scan(records, ready)

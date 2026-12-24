@@ -40,10 +40,12 @@ $$
 
 $$
 M = \frac{\sum_e r_e^2 M_e}{\sum_e r_e^2}, \qquad
-M_e = m_e + \frac{1}{2} \log_{10} \frac{\mathbf x^T \mathbf x - E_n}{\mathbf w_e^T \mathbf w_e},
+M_e = m_e + \frac{1}{2} \log_{10} \max\left(\frac{\mathbf x^T \mathbf x - E_x}{\mathbf w_e^T \mathbf w_e - E_e}, \frac{c\, \mathbf x^T \mathbf x}{\mathbf w_e^T \mathbf w_e}\right),
 $$
 
-where $\mathbf w_e$ is the window of the event and $E_n$ the energy of the noise, that of the window before $\mathbf x$ but at most what is outside the subspace. One unit is a factor of ten in amplitude. The uncertainty is that of the noise, whose correlation with the event is 0 only on average, and of the scatter of the known magnitudes about their amplitudes. This scatter is that of all known events of the instrument, so it is right where they are at one place. Where the catalog holds several groups with different paths to the station it is too large: 0.55 stated for a true 0.07, for two swarms of which one has a tenth of the other's amplitudes at the same magnitude. It counts as shared by all stations, which is too much where they match different known events. An error that all known magnitudes have in common is not in it.
+where $\mathbf w_e$ is the window of the event, and $E_x$ and $E_e$ are the energies of the noise in the two windows: the median energy of the ten windows before, of which few hold another earthquake. The second ratio is that of the energy in the subspace. It counts for detections that are hardly above the noise. A known event that is itself detected has its own magnitude by both, and one that is not above the noise gives none. One unit is a factor of ten in amplitude.
+
+The uncertainty has two parts. That of the noise is what one standard deviation more of energy in the signal would add to the magnitude: the noise is uncorrelated with the event only on average, and its energy is not the same in all windows. How much it changes from one window to the next is taken from the records of noise, or without these from the spectrum of the events. The other part is the scatter of the known magnitudes about their amplitudes. It is that of all known events of the instrument, so it is right where they are at one place. Where the catalog holds several groups with different paths to the station it is too large: 0.6 stated for a true 0.1, for two swarms of which one has a tenth of the other's amplitudes at the same magnitude. It counts as shared by all stations, which is too much where they match different known events. An error that all known magnitudes have in common is not in it. With a single known event at an instrument, the errors of its magnitude and its amplitude are not in it either.
 
 **Events.** The most similar known event of a detection says how long its reference time is after the origin time. Of all times the one comes first within `max_time_difference` of which most stations have a detection, and of as many the one with the largest statistics, and so on with those that are left. The time of the event is the median of the origin times of its stations. Its uncertainty is their standard deviation, together with that of a sampling interval, since a detection is on a sample; a single station gives none.
 
@@ -84,7 +86,7 @@ By default a station with a dead channel finds nothing while the channel is dead
 
 : False alarms a day at a station with a channel missing {tbl-colwidths="[50,25,25]"}
 
-At a station with white noise (8 known events, 150 m) the events that it finds without one of three channels are 0.15 magnitude units larger than with all of them, and their magnitudes are 0.11 too small, as the energy of the channel is missing. Detectors made from records of the two other channels find as much, with the right magnitudes and thresholds: they are the better way where a channel is dead for long.
+At a station with white noise (8 known events, 150 m) the events that it finds without one of three channels are 0.13 magnitude units larger than with all of them, and their magnitudes are 0.10 too small, as the energy of the channel is missing. Detectors made from records of the two other channels find as much, with the right magnitudes and thresholds: they are the better way where a channel is dead for long.
 
 ## Validation
 
@@ -106,21 +108,21 @@ At a station with white noise (8 known events, 150 m) the events that it finds w
 - To run every known event as a template of its own finds as much, within 0.05 (0.08 in traffic at 60 m), for twice as many waveforms at 60 m, and no more at 300 m, where few events share a detector. The subspace has fewer detections of one event by several detectors.
 - STA/LTA of the energy (1 s against 30 s) needs no known events. In steady white noise it is as good once the known events are too few for the source region, and its threshold is that of an ideal station. Bursts take it away.
 
-**Times and magnitudes**, on the same kind of records with events within 150 m of each other (one standard deviation along each axis):
+**Times and magnitudes**, on the same kind of records with 8 known events, each a detector, within 150 m of each other (one standard deviation along each axis):
 
 | | Bias | Standard deviation | Stated |
 |---|---|---|---|
-| Magnitude at one station, below 0 | 0.00 | 0.08 | 0.09 |
-| Magnitude at one station, 0 to 1 | -0.01 | 0.04 | 0.05 |
-| Magnitude of an event, 5 stations | 0.00 | 0.031 | 0.036 |
-| P pick of a new event (s) | -0.004 | 0.033 | 0.035 |
-| S pick of a new event (s) | -0.003 | 0.030 | 0.033 |
+| Magnitude at one station, below 0 | 0.00 | 0.08 | 0.08 |
+| Magnitude at one station, 0 to 1 | -0.01 | 0.05 | 0.06 |
+| Magnitude of an event, 5 stations | 0.00 | 0.039 | 0.047 |
+| P pick of a new event (s) | -0.002 | 0.040 | 0.031 |
+| S pick of a new event (s) | 0.000 | 0.037 | 0.031 |
 
 : Errors against the truth, and the uncertainties that seis states {tbl-colwidths="[46,14,22,18]"}
 
-The errors of the smallest events are not normal: some of 4 % of the picks are off by a cycle of the waveform. Cross-correlation of the picks finds them ([Cross-correlate and cluster](../user-guide/xcorr.qmd)).
+The uncertainties of the picks are somewhat too small, as a detector of one event cannot tell how well others line up with it: 60 % of the P picks are off by less than one of them and 91 % by less than two. One pick in a hundred is off by 0.1 s or more, half a cycle of the waveform. Cross-correlation of the picks finds them ([Cross-correlate and cluster](../user-guide/xcorr.qmd)).
 
-**Detex** is Python 2 code of 2015 that no Python of today runs, and its examples download their data, so it was read, not run. A test writes its formulas out and compares: the statistic is the same to 1e-12 for one component, the number of dimensions is the same, the beta distribution fitted at every sample has the same parameters within the errors of the fit, and the magnitudes of seis lie between the two of Detex.
+**Detex** is Python 2 code of 2015 that no Python of today runs, and its examples download their data, so it was read, not run. A test writes its formulas out and compares: the statistic is the same to 1e-12 for one component, the number of dimensions is the same, the beta distribution fitted at every sample has the same parameters within the errors of the fit, and the magnitudes of seis, for events smaller than the known ones, lie between the two of Detex.
 
 **EQcorrscan** 0.5.2 (LGPL-3.0) is run as an oracle in an environment of its own. With the same waveforms its subspace detector finds the same detections, with statistics to 5e-5 (it works in single precision), and its correlation coefficients, squared, are the statistic of one event to 1e-6.
 
@@ -133,7 +135,7 @@ The errors of the smallest events are not normal: some of 4 % of the picks are o
 | Threshold | the level that one sample in 1e12 exceeds, by the fitted beta distribution | the level that noise reaches a given number of times a day |
 | Events of a detector | groups that correlate with at least 0.5 | one event; groups with `min_cc=0.5` |
 | Noise for it | windows at random, all samples | up to a day, the largest statistics of it, without the known events |
-| Magnitude | two: by the energy in the subspace, too small for events that are little like the known ones, and by the standard deviations, too large for small events | one between them: by all energy, without that of the noise |
+| Magnitude | two: by the energy in the subspace, too small for events that are little like the known ones, and by the standard deviations, too large for small events | one, for small events between them: by all energy, without that of the noise |
 | Several detectors for one event | the best within a time | the best, then the next in what is left of the record |
 | Gaps, dead channels | a block of data with one is left out | no window across a gap of any channel, or with a `fill_value` of all channels |
 | Picks of new events | none | those of the known events, moved, with uncertainties |
@@ -165,9 +167,10 @@ A month of ten stations in 300 miniSEED files (3.2 GB, 28 to 32 detectors with s
 - An emergent change of the noise, such as a machine that starts, makes false alarms if it looks like the events. Look at the detections of one station before you trust them.
 - The false alarms of nearby stations may not be independent, as large distant earthquakes and storms reach all of them.
 - Magnitudes come from amplitudes in one band. For events much larger than the known ones, whose corner frequency is in the band, they are too small.
+- The noise of a magnitude is that of the ten windows before, and in a dense sequence these hold other earthquakes. With windows of 9 s and events at random times that are half like the known ones, 5 % of the magnitudes are off by more than 0.1 at one event in 70 s, 13 % at one in 30 s and a third at one in 15 s.
 - Unknown earthquakes in the noise raise the thresholds, without a warning, and small events are missed. For a detector of 8 known events, sources within 150 m of each other (one standard deviation along each axis) and a day of records, up to 30 unknown events do no harm; with 100 the thresholds are twice as high and a fifth of the events is missed, with 300 six times and two thirds. In four hours 20 do no harm, 50 cost up to a seventh of the events, and 400 nine tenths or more. Give `make_detectors()` noise from before a swarm: with that, none of this is lost.
 - An event within the window of a larger one is found only if it has a peak of its own. In windows of 9 s, of events that came 2 to 5 s after one four times as large 89 % were found, and after one ten times as large 18 %; of those that came 5 to 8 s after it, all and 92 %.
-- What the known events do not explain of a larger one is left in the records and can make a detection some seconds after it: about 5 for 1500 events here.
+- What the known events do not explain of a larger one is left in the records and can make a detection some seconds after it: about 5 for 1500 events here. Coloured noise has thresholds of a quarter of those in white noise, and there 8 of 100 events above the noise and half like the known ones had a second detection, an S-P time before or after the first.
 - Thresholds are for the noise of one time. For records of months, give noise spread over them: a day of it is taken, in 144 pieces of 10 minutes from anywhere.
 
 ## Licence and attribution

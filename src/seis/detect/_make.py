@@ -15,7 +15,7 @@ from seis.core.select import preferred_magnitudes, used_picks
 from seis.core.tables import to_tables
 from seis.warnings import MissingWaveformWarning
 
-from ._detectors import Detectors, level, split
+from ._detectors import WINDOWS_BEFORE, Detectors, level, split, window_energies
 from ._records import Records, instruments
 from ._threshold import with_thresholds
 
@@ -126,11 +126,12 @@ def make_detectors(
         recorded[records.site[:2]] = here
         times = here["time"].to_numpy("datetime64[ns]").astype(np.int64)
         found = _groups(records, times, pre, post, alike)
-        for components, group, reference, lined in found:
+        for components, group, reference, lined, of_noise in found:
             of = here.iloc[group]
             used.update(of["resource_id"])
             basis, amplitudes, energies = _subspace(lined, energy)
             captured = (amplitudes[:, : len(basis)] ** 2).sum(axis=1)
+            signal = energies - of_noise
             events.append(
                 pd.DataFrame(
                     {
@@ -138,7 +139,7 @@ def make_detectors(
                         "event_id": of["event_id"].to_numpy(),
                         "time": [records.time(i) for i in reference.tolist()],
                         "energy_captured": captured / energies,
-                        "amplitude": np.sqrt(energies),
+                        "amplitude": np.sqrt(np.where(signal > 0.0, signal, np.nan)),
                         "magnitude": magnitude[of["event_id"]].to_numpy(),
                     }
                 )
@@ -189,17 +190,23 @@ def _groups(
 ) -> Iterator[tuple]:
     """The components of the detectors; and the events of each group (the places
     of their picks in ``times``, ns), those of their reference times on the grid
-    of the records, and their windows lined up."""
+    of the records, their windows lined up, and the energy of the noise in each."""
     rate = records.rate
     size, before = split(pre + post, pre, rate)
     lag = math.floor(alike["max_lag"] * rate + 0.5)  # (as the kernel rounds)
 
     def cut(reference):
-        first = np.rint(reference).astype(np.int64) - before
-        return level(np.array([records.read(i, size) for i in first.tolist()]))
+        """The windows of the events, and the energies of the channels in those
+        before."""
+        windows, earlier = [], []
+        for i in (np.rint(reference).astype(np.int64) - before).tolist():
+            part = records.read(i - WINDOWS_BEFORE * size, (WINDOWS_BEFORE + 1) * size)
+            windows.append(level(part[:, -size:]))
+            earlier.append(window_energies(part[:, :-size], size))
+        return np.array(windows), np.array(earlier)
 
     at = records.index(times)
-    windows = cut(at)
+    windows, earlier = cut(at)
     windows[np.nansum(windows**2, axis=(1, 2)) == 0.0] = np.nan  # (no signal)
     there = np.isfinite(windows).all(axis=-1)
     if not there.any():
@@ -209,7 +216,7 @@ def _groups(
     most = np.flatnonzero(sets[::-1][counts[::-1].argmax()])
     components = "".join(records.components[c] for c in most)
     events = np.flatnonzero(there[:, most].all(axis=1))
-    at, windows = at[events], windows[events][:, most]
+    at, windows, earlier = at[events], windows[events][:, most], earlier[events]
     if alike["min_cc"] == 1.0:  # (each by itself, with nothing to compare)
         cluster, reference, lined = np.arange(len(events)), np.rint(at), windows
     else:
@@ -221,11 +228,16 @@ def _groups(
         start = (np.rint(at) - at) / rate
         found = _xcorr.cluster(list(joined), np.full(len(events), rate), start, **alike)
         cluster, reference = found["cluster"], np.rint(at - found["shift"] * rate)
-        lined = cut(reference)[:, most]
+        lined, earlier = cut(reference)
+        lined = lined[:, most]
     good = np.isfinite(lined).all(axis=(1, 2))
+    noise = pd.DataFrame(earlier[:, most].sum(axis=1)).median(axis=1)
+    # (none is known of an event without a whole window before it)
+    noise = noise.fillna(0.0).to_numpy()
+    at = reference.astype(np.int64)
     for of in np.unique(cluster[good]):
         group = np.flatnonzero((cluster == of) & good)
-        yield components, events[group], reference[group].astype(np.int64), lined[group]
+        yield components, events[group], at[group], lined[group], noise[group]
 
 
 def _subspace(

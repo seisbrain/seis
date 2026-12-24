@@ -27,6 +27,7 @@ from seis.core._relative import (
     dt_table,
     travel_time_differences,
 )
+from seis.core.geo import gps2dist_azimuth, wrap_longitude
 from seis.core.select import (
     first_picks,
     phase_codes,
@@ -66,9 +67,9 @@ DT_TOLERANCE = 2e-6
 #: hold 1 - exp(-1.96**2 / 2) = 85.4%.
 _ELLIPSE_95 = math.sqrt(-2.0 * math.log(0.05)) / 1.96
 
-#: The event status of the events of a cluster that failed numerically
-#: (``EVENT_STATUS``).
-_CLUSTER_FAILED = 9
+#: Event statuses (``EVENT_STATUS``): an impossible place or time, no time left
+#: after the selection, and of a cluster that failed numerically.
+_INVALID, _NO_TIME, _CLUSTER_FAILED = 2, 5, 9
 
 #: The weight below which the crate does not use a differential time.
 MIN_WEIGHT = 1e-5
@@ -293,7 +294,7 @@ def checked_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
         raise ValueError(
             "differential times: nothing to relocate, as the table has no rows: it is "
             "of a single event, of a selection that matches none, or of limits "
-            "(min_obs, max_separation) that leave no pair"
+            "(min_obs, max_separation, maxdist) that leave no pair"
         )
     values = table["dt"].to_numpy(np.float64)
     if {"travel_time_1", "travel_time_2"} <= set(table.columns):
@@ -377,6 +378,25 @@ def differential_time_columns(
     return out, dropped
 
 
+def out_of_reach(
+    inputs: Inputs, status: np.ndarray, columns: dict[str, dict], limit: float
+) -> np.ndarray:
+    """Which events of the ``status`` `_NO_TIME` have times in ``columns``, but none
+    of a station within ``limit`` (m) of the mean epicentre."""
+    lost, timed = status == _NO_TIME, np.zeros(len(status), dtype=bool)
+    if not lost.any():
+        return lost
+    lat, lon = (inputs.events[k][status != _INVALID] for k in ("latitude", "longitude"))
+    middle = lat.mean(), lon[0] + wrap_longitude(lon - lon[0]).mean()
+    st = inputs.stations
+    near = gps2dist_azimuth(*middle, st["latitude"], st["longitude"])[0] <= limit
+    for times in columns.values():
+        for event in (times["event_1"], times["event_2"]):
+            timed[event] = True
+            lost[event[near[times["station"]]]] = False
+    return lost & timed
+
+
 def dt_frame(dt: dict, picks: pd.DataFrame, travel_times) -> pd.DataFrame:
     """The differential time table (`seis.core._relative.dt_table()`)
     of ph2dt's ``dt`` columns, whose ``pick_1`` and ``pick_2`` are rows of
@@ -408,13 +428,21 @@ def _comment(row) -> str:
     )
 
 
-def result_rows(inputs: Inputs, out: dict, stations: StationsLike) -> dict:
+def result_rows(
+    inputs: Inputs,
+    out: dict,
+    stations: StationsLike,
+    columns: dict[str, dict],
+    limit: float,
+) -> dict:
     """
     The new ``origins`` of the relocated events, with the ``arrivals`` of the
     origins they started from, and the ``events`` rows with a comment that says
-    why another was not relocated, from the binding's results ``out``.
+    why another was not relocated, from the binding's results ``out`` for the
+    times in ``columns`` and a ``max_station_distance`` of ``limit``.
     """
     ev = pd.DataFrame(out["events"]).assign(event_id=inputs.event_ids)
+    far = out_of_reach(inputs, ev["status"].to_numpy(), columns, limit)
     failed = ev[ev["status"] != 0]
     ev = ev[ev["status"] == 0].reset_index(drop=True)
     last = out["iterations"]  # (a cluster's iterations in order: the last counts)
@@ -458,9 +486,13 @@ def result_rows(inputs: Inputs, out: dict, stations: StationsLike) -> dict:
     )
     # (the message is of a cluster that failed, not of events that left it)
     why = [
-        _hypodd.EVENT_STATUS[status]
+        f"no station within max_station_distance={limit:g} m"
+        if beyond
+        else _hypodd.EVENT_STATUS[status]
         + (f": {messages[cluster]}" if status == _CLUSTER_FAILED else "")
-        for status, cluster in zip(failed["status"], failed["cluster"], strict=True)
+        for status, cluster, beyond in zip(
+            failed["status"], failed["cluster"], far[failed.index], strict=True
+        )
     ]
     # (how far the middle of the events that stayed moved, in the cluster of the most)
     change = pd.DataFrame({c: ev[c] - ev[f"initial_{c}"] for c in "xyz"})

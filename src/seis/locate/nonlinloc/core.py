@@ -1026,6 +1026,8 @@ def _locate(
             spacing,
         )
     shape, origin, sp = search_grid
+    cx = [origin[0], origin[0] + (shape[0] - 1) * sp[0]]
+    cy = [origin[1], origin[1] + (shape[1] - 1) * sp[1]]
     if grids is None:
         # S times from the P grids with vp_vs_ratio, as NLLoc's GTFILES P
         phases = ["P"] if vp_vs_ratio is not None else ["P", "S"]
@@ -1035,8 +1037,6 @@ def _locate(
         # reach from each station to the far corners of the search grid,
         # and the top above every station: the grids of the picked stations
         # are those computed for all stations
-        cx = [origin[0], origin[0] + (shape[0] - 1) * sp[0]]
-        cy = [origin[1], origin[1] + (shape[1] - 1) * sp[1]]
         reach = max(
             math.hypot(a - x, b - y)
             for x, y in zip(ax, ay, strict=True)
@@ -1113,7 +1113,13 @@ def _locate(
         count=len(left),
     )
     sides = _side_labels(projection, search_grid)
-    why = _failed(out, search_grid, sides)
+    # (from the middle of the search volume, as max_dist_sta_grid; the receivers
+    # with picks come first, in the order of the picks)
+    x, y = projection.to_xy(receivers["latitude"], receivers["longitude"])
+    away = np.hypot(x - np.mean(cx), y - np.mean(cy))
+    away = away[pd.factorize(picks["receiver"])[0]]
+    out["nearest"] = np.minimum.reduceat(away, offsets[:-1])
+    why = _failed(out, search_grid, sides, settings.get("max_dist_sta_grid", math.inf))
     located = np.ones(len(order), dtype=bool)
     located[list(why)] = False
     why = {ids[order[k]]: reason for k, reason in why.items()}
@@ -1174,10 +1180,12 @@ _WHY = {
 }
 
 
-def _failed(out: dict, search_grid, sides) -> dict[int, str]:
+def _failed(out: dict, search_grid, sides, limit: float) -> dict[int, str]:
     """
     Why each event of ``out`` that was not located wasn't (row: reason). An
     event is rejected where its best point is at a side of the search volume.
+    ``out["nearest"]`` is the distance (m) of its nearest station, and ``limit``
+    the ``max_dist_sta_grid``.
     """
     distance, spacing = _to_sides(out["hypocenter"], search_grid)
     nodes = distance / spacing
@@ -1192,7 +1200,10 @@ def _failed(out: dict, search_grid, sides) -> dict[int, str]:
                 f"({_side_names(near, sides)}): enlarge the volume at that side"
             )
         else:
-            failed[k] = _WHY[_nll.REASONS[int(out["reason"][k])]]
+            reason = _nll.REASONS[int(out["reason"][k])]
+            failed[k] = _WHY[reason]
+            if reason == "too_few_phases" and out["nearest"][k] > limit > 0:
+                failed[k] = f"no station within max_dist_sta_grid={limit:g} m"
     return failed
 
 

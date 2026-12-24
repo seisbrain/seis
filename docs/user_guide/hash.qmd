@@ -93,7 +93,7 @@ Each solution is a row of `cat.focal_mechanisms` (for an ObsPy catalog, a `Focal
 
 : Results of an event {tbl-colwidths="[30,30,40]"}
 
-An event without a mechanism has a comment that says why, such as `HASH: no mechanism in this run (F: too few observations, 5 of min_picks 8)`: grade E is a gap, F too few observations, and an event without a grade has no origin to start from, or one below the model's tables. A new run replaces these comments, but the mechanisms of earlier runs stay. A `FitFailedWarning` comes only if no event has a mechanism.
+An event without a mechanism has a comment that says why, such as `HASH: no mechanism in this run (F: too few observations, 5 of min_picks 8)`: grade E is a gap, F too few observations or no station within `max_station_distance`, and an event without a grade has no origin to start from, or one below the model's tables. A new run replaces these comments, but the mechanisms of earlier runs stay. A `FitFailedWarning` comes only if no event has a mechanism.
 
 ## Check what the polarities constrain {#coverage}
 

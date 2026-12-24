@@ -263,6 +263,8 @@ def run(
         **params,
     )
     ids = ev["event_id"].to_numpy(dtype=object)
+    event = np.repeat(np.arange(len(ids)), np.diff(inputs.offsets))
+    out["nearest"] = obs["distance"].groupby(event).min().reindex(range(len(ids)))
     failed = {ids[i]: _failure(out, i, options) for i in np.flatnonzero(out["status"])}
     if len(failed) == len(ids):
         _warn.warn_events(
@@ -298,9 +300,12 @@ _NOTE = "HASH: no mechanism in this run"
 
 def _failure(out: dict, i, options: dict) -> str:
     """The grade of event ``i``, which has no mechanism, and why; for a gap, the
-    gaps and their limits."""
-    code = int(out["status"][i])
-    text = f"{out['quality'][i]}: {STATUS[code]}"
+    gaps and their limits. ``out["nearest"]`` is the distance (m) of its nearest
+    station."""
+    code, grade = int(out["status"][i]), out["quality"][i]
+    if code == 1 and out["nearest"][i] > (limit := options["max_station_distance"]):
+        return f"{grade}: no station within max_station_distance={limit:g} m"
+    text = f"{grade}: {STATUS[code]}"
     if code == 1:
         n = out["n_polarities"][i] + out["n_sp_ratios"][i]
         text += f", {n} of min_picks {options['min_picks']}" if n else ", none"

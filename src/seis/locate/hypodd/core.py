@@ -286,7 +286,7 @@ def relocate(
     _warn_raised(inputs, out, tops[0])
     _warn_unlinked(out)
     out["events"]["depth"] += tops[0]
-    results = result_rows(inputs, out, stations)
+    results = result_rows(inputs, out, stations, columns, max_station_distance)
     return T.output_results(catalog, tables, results)
 
 

@@ -802,8 +802,27 @@ def test_no_mechanism_without_an_observation(dataset):
         )
         assert not out[0].focal_mechanisms and out[1].focal_mechanisms
         assert out[0].comments[-1].text == (
-            "HASH: no mechanism in this run (F: too few observations, none)"
+            "HASH: no mechanism in this run "
+            "(F: no station within max_station_distance=120000 m)"
         )
+
+
+def test_a_distance_limit_without_a_station_is_named(dataset):
+    """One in km, by a slip; an event without a polarity is no such case."""
+    t = to_tables(dataset.catalog)
+    first = t.picks["event_id"] == t.events["event_id"][0]
+    t = t.replace(picks=t.picks.assign(polarity=t.picks["polarity"].mask(first)))
+    args = (t, dataset.inventory, dataset.model)
+    with pytest.warns(FitFailedWarning, match="within max_station_distance=120 m"):
+        out = focal_mechanisms(*args, max_station_distance=120.0)
+    begin = "HASH: no mechanism in this run (F: "
+    none, *far = (comments[-1] for comments in out.events["comments"])
+    assert none == f"{begin}too few observations, none)"
+    assert set(far) == {f"{begin}no station within max_station_distance=120 m)"}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        found = focal_mechanisms(*args).events["comments"]
+    assert [bool(comments) for comments in found] == [True] + [False] * len(far)
 
 
 def test_an_event_without_ratios_is_as_if_none_were_given(dataset):

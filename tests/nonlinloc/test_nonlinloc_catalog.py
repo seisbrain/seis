@@ -17,6 +17,7 @@ import pytest
 from nll_helpers import with_arrays
 from obspy import Catalog
 from obspy.core.event import Event, Pick, QuantityError
+from obspy.geodetics import gps2dist_azimuth
 from shared import Unreadable
 
 from seis.core import _pydantic as schema
@@ -766,6 +767,36 @@ def test_a_resolved_depth_near_the_top_has_no_comment(synthetic):
             said.append((above, TOP in o["comments"][0]))
             assert above < 0.0 or o["depth_uncertainty"] < 500.0
     assert said == [(900.0, False)] * 2 + [(-900.0, True)] * 2
+
+
+def test_a_distance_limit_without_a_station_is_named(synthetic, two):
+    """One in km, by a slip; and an event whose own stations are all too far."""
+    table = channel_table(synthetic.inventory)
+    middle = table["latitude"].mean(), table["longitude"].mean()
+    away = {
+        code: gps2dist_azimuth(*middle, lat, lon)[0]
+        for code, lat, lon in zip(
+            table["station"], table["latitude"], table["longitude"], strict=True
+        )
+    }
+    limit = round(np.median(list(away.values())))
+    search = {
+        "projection": "TRANS_MERC WGS-84 {} {} 0.0".format(*middle),
+        "search_grid": ((61, 61, 31), (-3e4, -3e4, -1e3), (1e3, 1e3, 1e3)),
+    }
+    tables = T.to_tables(two)
+    far = tables.picks["station"].map(away) > limit
+    second = tables.picks["event_id"] == tables.events["event_id"][1]
+    tables = tables.replace(picks=tables.picks[far | second])
+
+    def says(**limits):
+        out = quiet_locate(tables, synthetic, settings=search | limits)
+        return list(T.to_tables(out).events["comments"])
+
+    named = "NonLinLoc: not located (no station within max_dist_sta_grid={:g} m)"
+    assert says() == [(), ()]
+    assert says(max_dist_sta_grid=limit) == [(named.format(limit),), ()]
+    assert says(max_dist_sta_grid=limit / 1e3) == [(named.format(limit / 1e3),)] * 2
 
 
 def test_the_comment_is_the_newest_runs(synthetic, two):
